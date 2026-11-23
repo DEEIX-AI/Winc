@@ -480,7 +480,7 @@ pub fn locate(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rec
 }
 
 /// 绘制「以列表显示」图标，约 12×10：左侧三个圆点，右侧三道等长的横线，表示平铺的各行。
-pub fn list_view(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+pub fn list_view(frame: &mut Frame<'_>, center: (f32, f32), _scale: f32, color: Color, clip: Rect) {
     let (icon, extent) = (Icon::List, fit(11.0, 15.5));
     draw(frame, icon, center, extent, RING_STROKE, color, clip);
 }
