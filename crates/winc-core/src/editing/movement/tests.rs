@@ -41,6 +41,37 @@ fn words() {
 }
 
 #[test]
+fn next_word_end_stops_before_trailing_spaces() {
+    let text = Rope::from_str("第294期   ");
+    assert_eq!(next_word_end(&text, 0), 5);
+    assert_eq!(next_word_end(&text, 5), 8);
+}
+
+#[test]
+fn next_word_end_skips_spaces_before_a_word() {
+    let text = Rope::from_str("foo  bar");
+    assert_eq!((next_word_end(&text, 0), next_word_end(&text, 3)), (3, 8));
+}
+
+#[test]
+fn next_word_end_stops_at_each_class_boundary() {
+    let text = Rope::from_str("foo.bar");
+    assert_eq!(next_word_end(&text, 0), 3);
+    assert_eq!(next_word_end(&text, 3), 4);
+    assert_eq!(next_word_end(&text, 4), 7);
+}
+
+#[test]
+fn next_word_end_crosses_a_line_only_from_its_end() {
+    let text = Rope::from_str("foo  \r\n\n  bar");
+    assert_eq!(next_word_end(&text, 3), 5);
+    assert_eq!(next_word_end(&text, 5), 7);
+    assert_eq!(next_word_end(&text, 7), 8);
+    assert_eq!(next_word_end(&text, 8), 13);
+    assert_eq!(next_word_end(&text, 13), 13);
+}
+
+#[test]
 fn vertical_keeps_goal_cell() {
     let text = Rope::from_str("abcdef\n中文\nabcdef");
     let (pos, goal) = vertical(&text, 3, 1, None, 4);

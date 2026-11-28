@@ -261,17 +261,32 @@ pub fn delete_to_line_end(text: &impl Lines, selection: Selection) -> Option<Tra
 
 /// 返回向后删除一个字素（`word` 为真时删除一个词）的事务；有选区时删除选区。
 pub fn delete_forward(text: &impl Lines, selection: Selection, word: bool) -> Option<Transaction> {
+    delete_forward_to(text, selection, |text, pos| {
+        if word {
+            movement::next_word(text, pos)
+        } else {
+            movement::next_grapheme(text, pos)
+        }
+    })
+}
+
+/// 返回向后删除到词尾的事务。有选区时删除选区。
+pub fn delete_to_word_end(text: &impl Lines, selection: Selection) -> Option<Transaction> {
+    delete_forward_to(text, selection, movement::next_word_end)
+}
+
+/// 有选区时删除选区，否则删除从光标到 `end` 返回的位置之间的文本。
+fn delete_forward_to<T: Lines>(
+    text: &T,
+    selection: Selection,
+    end: impl FnOnce(&T, usize) -> usize,
+) -> Option<Transaction> {
     if !selection.is_empty() {
         return delete_range(text, selection, selection.from(), selection.to());
     }
 
     let pos = selection.head;
-    let to = if word {
-        movement::next_word(text, pos)
-    } else {
-        movement::next_grapheme(text, pos)
-    };
-    delete_range(text, selection, pos, to)
+    delete_range(text, selection, pos, end(text, pos))
 }
 
 /// 返回回车（插入换行）的事务。

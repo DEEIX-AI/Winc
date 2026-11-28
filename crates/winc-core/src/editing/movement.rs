@@ -156,6 +156,34 @@ pub fn next_word(text: &impl Lines, pos: usize) -> usize {
     text.line_start(line) + i
 }
 
+/// 返回向右跳过空白、再跳过一段同类字符后的位置。
+///
+/// 当前行只剩空白时停在行末。从行末出发时等同于 [`next_grapheme`]。
+pub fn next_word_end(text: &impl Lines, pos: usize) -> usize {
+    let (line, col) = text.pos_to_line_col(pos);
+    let content = text.line_content(line);
+    let slice = content.slice();
+
+    if col >= slice.len_chars() {
+        return next_grapheme(text, pos);
+    }
+
+    let mut chars = slice.chars_at(col).map(class_of).peekable();
+    let mut i = col;
+
+    while chars.next_if_eq(&Class::Space).is_some() {
+        i += 1;
+    }
+
+    if let Some(&class) = chars.peek() {
+        while chars.next_if_eq(&class).is_some() {
+            i += 1;
+        }
+    }
+
+    text.line_start(line) + i
+}
+
 /// 返回双击选词的位置范围 `(起点, 终点)`，终点不含。
 ///
 /// 范围是包含 `pos` 的同类字符区间。`pos` 紧跟在单词字符之后、且当前字符不是单词字符时，选中
