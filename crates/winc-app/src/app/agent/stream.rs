@@ -338,18 +338,17 @@ pub(super) fn plan_chunk(
 
 fn next_unit(s: &str, ctx: &LineContext, can_hold: bool) -> Unit {
     if let Some((fence_ch, fence_len)) = ctx.in_fence {
-        if ctx.line_indent_only
-            && let Some(unit) = try_closing_fence(s, ctx.line_indent_spaces, fence_ch, fence_len, can_hold)
-        {
-            return unit;
-        }
-        return next_grapheme(s);
+        let closing = ctx
+            .line_indent_only
+            .then(|| try_closing_fence(s, ctx.line_indent_spaces, fence_ch, fence_len, can_hold))
+            .flatten();
+        return closing.unwrap_or_else(|| next_grapheme(s));
     }
 
-    if ctx.line_start || ctx.line_indent_only {
-        if let Some(unit) = try_line_start(s, ctx, can_hold, true) {
-            return unit;
-        }
+    if (ctx.line_start || ctx.line_indent_only)
+        && let Some(unit) = try_line_start(s, ctx, can_hold, true)
+    {
+        return unit;
     }
 
     next_inline_unit(s, ctx.prev_char, can_hold)
@@ -407,10 +406,12 @@ fn try_line_start(
     allow_blockquote: bool,
 ) -> Option<Unit> {
     let bytes = s.as_bytes();
-    if ctx.line_start && bytes.len() <= MAX_LEADING_SPACE_HOLD && can_hold {
-        if bytes.iter().all(|&b| matches!(b, b' ' | b'\t')) {
-            return Some(Unit::Hold);
-        }
+    if ctx.line_start
+        && bytes.len() <= MAX_LEADING_SPACE_HOLD
+        && can_hold
+        && bytes.iter().all(|&b| matches!(b, b' ' | b'\t'))
+    {
+        return Some(Unit::Hold);
     }
 
     let max_spaces = 3usize.saturating_sub(ctx.line_indent_spaces);
