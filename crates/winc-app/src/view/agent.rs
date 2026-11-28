@@ -746,6 +746,11 @@ fn permission_label(mode: PermissionMode) -> &'static str {
 }
 
 fn draw_permissions(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, body: Rect, button: Rect) {
+    const MENU_PADDING: f32 = 4.0;
+    const OPTION_GAP: f32 = 3.0;
+    const OPTION_VERTICAL_PADDING: f32 = 4.0;
+    const OPTION_MAX_HEIGHT: f32 = 46.0;
+
     let p = app.palette;
     let items: Vec<(String, String, bool, bool, Hit)> = if panel.backend == Backend::Codex {
         [
@@ -792,20 +797,22 @@ fn draw_permissions(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, body: R
     let count = items.len() as f32;
     let width = body.w.min(420.0);
     let bottom = button.y - BUTTON_GAP;
-    let row_h = ((bottom - body.y - 2.0 * BUTTON_GAP) / count).clamp(0.0, 43.0);
-    let menu_h = count * row_h + 2.0 * BUTTON_GAP;
+    let gaps = (count - 1.0) * OPTION_GAP;
+    let row_h =
+        ((bottom - body.y - 2.0 * MENU_PADDING - gaps) / count).clamp(0.0, OPTION_MAX_HEIGHT);
+    let menu_h = count * row_h + gaps + 2.0 * MENU_PADDING;
     let menu = Rect::new(body.x, bottom - menu_h, width, menu_h);
     surface(frame, menu, p.popup_bg, p.border, RADIUS_ROW + 4.0, body);
     let (x, y) = app.mouse();
     for (index, (name, description, selected, warning, hit)) in items.into_iter().enumerate() {
         let row = Rect::new(
-            menu.x + BUTTON_GAP,
-            menu.y + BUTTON_GAP + index as f32 * row_h,
-            (menu.w - 2.0 * BUTTON_GAP).max(0.0),
+            menu.x + MENU_PADDING,
+            menu.y + MENU_PADDING + index as f32 * (row_h + OPTION_GAP),
+            (menu.w - 2.0 * MENU_PADDING).max(0.0),
             row_h,
         );
         draw_button(frame, p, row, menu, row.contains(x, y), selected);
-        let text = row.inset(SIDEBAR_GAP, 0.0);
+        let text = row.inset(SIDEBAR_GAP, OPTION_VERTICAL_PADDING);
         let has_detail = row_h >= 36.0 && !description.is_empty();
         let title = Rect::new(
             text.x,

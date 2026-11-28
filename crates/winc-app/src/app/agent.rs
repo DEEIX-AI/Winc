@@ -1409,6 +1409,32 @@ impl Panel {
         true
     }
 
+    fn needs_workspace_prompt(&self) -> bool {
+        if !self.workspace_prompt_required {
+            return false;
+        }
+        if self
+            .current()
+            .is_some_and(|session| !session.transcript.cards.is_empty())
+        {
+            return false;
+        }
+        let Some(main_root) = self.workspace_root.as_deref() else {
+            return true;
+        };
+        if self
+            .selected_worktree
+            .as_deref()
+            .is_some_and(|root| root != main_root)
+        {
+            return false;
+        }
+        self.current()
+            .map(|session| session.session.cwd.as_path())
+            .filter(|root| !root.as_os_str().is_empty())
+            .is_none_or(|root| root == main_root)
+    }
+
     pub(super) fn apply_saved_preferences(&mut self, state: &winc_config::State) {
         let prefs = state
             .agent_preferences
@@ -2021,11 +2047,7 @@ impl Panel {
         if self.workspace_prompt.is_some() {
             return;
         }
-        if self.workspace_prompt_required
-            && self
-                .current()
-                .is_none_or(|session| session.transcript.cards.is_empty())
-        {
+        if self.needs_workspace_prompt() {
             self.workspace_prompt = Some(WorkspacePrompt { scroll: 0 });
             return;
         }
@@ -6848,6 +6870,60 @@ mod tests {
                         if session == "second-confirmed" && text == "second pane"
                 ))
         );
+
+        let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::remove_dir_all(&wt_path);
+    }
+
+    #[test]
+    fn second_agent_pane_skips_workspace_prompt_for_session_in_linked_worktree() {
+        let base = test_temp_dir("agent-wt-linked-session");
+        std::fs::create_dir_all(base.join(".git")).unwrap();
+        let wt_path =
+            base.with_file_name(format!("agent-wt-linked-session-{}", std::process::id()));
+        std::fs::create_dir_all(&wt_path).unwrap();
+
+        let mut app = app_in_dir(&base);
+        app.toggle_agent();
+        app.toggle_agent_split();
+        assert!(app.agent_peer.is_some());
+
+        let (provider, commands, _) = RecordingProvider::new();
+        {
+            let peer = app.agent_peer.as_mut().unwrap();
+            assert!(peer.workspace_prompt_required);
+            peer.provider = Some(Box::new(provider));
+            peer.connection = Connection::Ready;
+            peer.selected_worktree = Some(wt_path.clone());
+            peer.opening = Some(Opening {
+                request: 1,
+                send: false,
+                is_new: true,
+            });
+            peer.event(Event::SessionOpened(
+                1,
+                Session {
+                    id: "linked".into(),
+                    cwd: wt_path.clone(),
+                    title: String::new(),
+                    model: None,
+                    effort: None,
+                },
+                Vec::new(),
+                None,
+            ));
+            peer.field.set_text("linked worktree prompt");
+        }
+
+        app.swap_agent_panes();
+        app.agent_send();
+
+        assert!(!app.agent.as_ref().unwrap().workspace_prompt_open());
+        assert!(commands.borrow().iter().any(|(_, command)| matches!(
+            command,
+            Command::Send { session, text, .. }
+                if session == "linked" && text == "linked worktree prompt"
+        )));
 
         let _ = std::fs::remove_dir_all(&base);
         let _ = std::fs::remove_dir_all(&wt_path);
