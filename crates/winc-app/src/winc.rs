@@ -63,11 +63,11 @@ impl WindowProxy {
     /// # Errors
     ///
     /// 事件循环已经结束时返回 [`EventLoopClosed`]，里面是没送出去的事件。
-    pub fn send_event(&self, event: UserEvent) -> Result<(), EventLoopClosed<UserEvent>> {
+    pub fn send_event(&self, event: UserEvent) -> Result<(), Box<EventLoopClosed<UserEvent>>> {
         let envelope = Envelope { to: self.to, event };
         self.inner
             .send_event(envelope)
-            .map_err(|EventLoopClosed(envelope)| EventLoopClosed(envelope.event))
+            .map_err(|EventLoopClosed(envelope)| Box::new(EventLoopClosed(envelope.event)))
     }
 
     /// 同一个事件循环、交给当前窗口的代理：菜单栏、⌘Q、程序坞的回调用它。

@@ -12,7 +12,7 @@ use std::path::PathBuf;
 /// Agent backend selectable in the editor.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum Backend {
-    /// OpenAI Codex App Server.
+    /// `OpenAI` Codex App Server.
     #[default]
     Codex,
     /// Claude Agent SDK through the ACP adapter.
@@ -41,6 +41,10 @@ impl Backend {
     }
 
     /// Starts the selected backend on a supervised connection.
+    ///
+    /// # Errors
+    ///
+    /// Returns an I/O error when the backend process or transport cannot be started.
     pub fn connect(
         self,
         root: PathBuf,

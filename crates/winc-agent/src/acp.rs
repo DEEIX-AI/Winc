@@ -632,10 +632,8 @@ impl<'a> AcpClient<'a> {
             .unwrap_or_default();
         let detail = ["rawInput", "content", "locations"]
             .into_iter()
-            .filter_map(|field| {
-                (!tool[field].is_null())
-                    .then(|| serde_json::to_string_pretty(&tool[field]).unwrap_or_default())
-            })
+            .filter(|field| !tool[field].is_null())
+            .map(|field| serde_json::to_string_pretty(&tool[field]).unwrap_or_default())
             .collect::<Vec<_>>()
             .join("\n");
         let details = format!("{name}\n{detail}");
