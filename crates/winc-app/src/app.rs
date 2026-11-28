@@ -4,6 +4,7 @@
 //! `view/` 读取这些状态绘制一帧。事件从 `winit` 的事件循环进入，经 `keyboard`、`mouse` 转成
 //! [`Action`](crate::keymap::Action)，或直接修改状态。
 
+pub(crate) mod agent;
 pub(crate) mod animation;
 pub(crate) mod diff;
 pub(crate) mod editor;
@@ -140,6 +141,22 @@ type OrderedTask = Box<dyn FnOnce() + Send>;
 /// 后台线程和系统回调（面板、菜单、提示框）送回事件循环的事件。
 #[derive(Debug)]
 pub enum UserEvent {
+    /// A batch of Codex events is ready.
+    Agent,
+    /// Validated a project-local path from a Codex reply.
+    AgentPath(PathBuf, Option<PathBuf>, agent::Link, bool),
+    /// Background Git worktree listing or creation for the Agent panel completed.
+    AgentWorktrees,
+    /// Background revert of Agent-modified files completed.
+    AgentReverted(
+        PathBuf,
+        Option<winc_agent::TurnKey>,
+        Vec<PathBuf>,
+        Vec<String>,
+        Option<String>,
+    ),
+    /// Background pre-turn checkpoint snapshot completed for an Agent turn.
+    AgentCheckpoint(PathBuf, winc_agent::TurnKey, agent::TurnCheckpoint),
     /// 打开或另存为面板已关闭；取消时路径为 `None`。
     Picked(Pick, Option<PathBuf>),
     /// 全局搜索产生了新结果，或已搜索完成。
@@ -489,6 +506,8 @@ pub enum Focus {
     SettingsSearch,
     /// 侧栏提交视图的提交信息输入框。
     CommitMessage,
+    /// Multiline input for the Codex panel.
+    Agent,
     /// 侧栏提交视图的改动列表。
     CommitList,
     /// 文件视图底部大纲的符号列表。
@@ -668,7 +687,10 @@ impl Hover {
             self,
             Hover::TreeTool(_)
                 | Hover::TerminalHeader(
-                    terminal::HeaderHit::Position
+                    terminal::HeaderHit::New
+                        | terminal::HeaderHit::Close(_)
+                        | terminal::HeaderHit::SearchClose
+                        | terminal::HeaderHit::Position
                         | terminal::HeaderHit::SearchDialog
                         | terminal::HeaderHit::Maximize
                         | terminal::HeaderHit::Editor
@@ -683,6 +705,7 @@ impl Hover {
                     StatusItem::Position
                         | StatusItem::Terminal
                         | StatusItem::GitPanel
+                        | StatusItem::Agent
                         | StatusItem::Remote
                         | StatusItem::Settings
                 )
@@ -695,6 +718,8 @@ impl Hover {
                 )
                 | Hover::Commit(CommitTarget::Generate)
                 | Hover::SidebarButton
+                | Hover::WindowControl(_)
+                | Hover::NewTab
                 | Hover::Tab(..)
                 | Hover::TabList
                 | Hover::Preview(_)
@@ -800,6 +825,10 @@ impl Hover {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Drag {
     None,
+    AgentText,
+    AgentDivider {
+        grab: f32,
+    },
     /// 拖动设置卡片的标题行；`grab` 是按下处相对卡片左上角的位置。
     SettingsCard {
         grab: (f32, f32),
@@ -1030,6 +1059,12 @@ pub struct App {
     pub editor: Editor,
     /// 终端面板（终端模块）。
     pub(crate) terminal: terminal::TerminalPanel,
+    /// Allocated when the Codex panel first opens.
+    pub(crate) agent: Option<Box<agent::Panel>>,
+    pub(crate) agent_peer: Option<Box<agent::Panel>>,
+    pub(crate) agent_split: bool,
+    pub(crate) agent_focus_right: bool,
+    pub(crate) agent_worktrees: agent::WorktreeChannel,
     /// 当前目录的运行配置。
     pub(crate) run: terminal::run::RunConfigs,
     /// 当前生效的配置。
@@ -1313,6 +1348,7 @@ impl App {
             UserEvent::Wrapped => self.poll_wraps(),
             UserEvent::Compared => self.poll_compares(),
             UserEvent::FilesCompared => self.poll_file_compares(),
+            UserEvent::AgentWorktrees => self.poll_agent_worktrees(),
             other => debug_assert!(false, "{other:?} 不是后台任务做完的事件"),
         }
     }

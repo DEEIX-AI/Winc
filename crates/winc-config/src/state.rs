@@ -48,9 +48,43 @@ impl State {
     }
 }
 
+/// Approval and sandbox settings for a new turn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PermissionMode {
+    /// Ask the user to approve access outside the workspace sandbox.
+    #[default]
+    Ask,
+    /// Route approval requests to Codex automatic review.
+    AutoReview,
+    /// Run without filesystem or network sandboxing.
+    FullAccess,
+}
+
+/// Per-agent saved defaults restored for new sessions.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AgentPreferences {
+    /// Last selected execution/permission mode ID (for ACP agents).
+    pub mode: Option<String>,
+    /// Last selected model ID.
+    pub model: Option<String>,
+    /// Last selected reasoning effort / thinking level.
+    pub effort: Option<String>,
+}
+
+impl AgentPreferences {
+    /// Returns whether no preference has been stored.
+    pub fn is_empty(&self) -> bool {
+        self.mode.is_none() && self.model.is_none() && self.effort.is_none()
+    }
+}
+
 /// 由程序维护的运行状态：最近目录、各目录的现场和项目工具选择。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct State {
+    /// 用户上次选择的 Codex 权限模式。
+    pub agent_permissions: PermissionMode,
+    /// 各 Agent 上次选择的授权方式、模型和推理强度，键为 Agent 标识（如 `antigravity`、`claude`）。
+    pub agent_preferences: BTreeMap<String, AgentPreferences>,
     /// 最近打开的目录，最新的在前，不重复。
     pub recent: Vec<PathBuf>,
     /// 最近打开的文件，最新的在前，不重复；所有窗口共用。
@@ -647,6 +681,12 @@ impl State {
             .get("pdfThumbnailsHidden")
             .and_then(Json::as_bool)
             .unwrap_or(false);
+        state.agent_permissions = match root.get("agentPermissions").and_then(Json::as_str) {
+            Some("autoReview") => PermissionMode::AutoReview,
+            Some("fullAccess") => PermissionMode::FullAccess,
+            _ => PermissionMode::Ask,
+        };
+        state.agent_preferences = agent_preferences(root.get("agentPreferences"));
         state.markdown_toc_pinned =
             root.get("markdownTocPinned").and_then(Json::as_bool) == Some(true);
         state.vim_keys_noticed = root.get("vimKeysNoticed").and_then(Json::as_bool) == Some(true);
@@ -815,6 +855,17 @@ impl State {
         }
         if self.pdf_thumbnails_hidden {
             fields.push(("pdfThumbnailsHidden", Json::Bool(true)));
+        }
+        let permissions = match self.agent_permissions {
+            PermissionMode::Ask => None,
+            PermissionMode::AutoReview => Some("autoReview"),
+            PermissionMode::FullAccess => Some("fullAccess"),
+        };
+        if let Some(permissions) = permissions {
+            fields.push(("agentPermissions", Json::String(permissions.into())));
+        }
+        if let Some(preferences) = agent_preferences_json(&self.agent_preferences) {
+            fields.push(("agentPreferences", preferences));
         }
         if self.markdown_toc_pinned {
             fields.push(("markdownTocPinned", Json::Bool(true)));
@@ -1211,189 +1262,17 @@ fn vim_marks(
     marks
 }
 
-/// 编辑区拆分成的窗格：排列、各窗格的标签和前台的窗格。
-#[derive(Debug, Clone, PartialEq)]
-pub struct SessionPanes {
-    /// 窗格的排列，叶子是 `panes` 中的序号。
-    pub tree: PaneNode,
-    /// 各窗格的标签。
-    pub panes: Vec<SessionPane>,
-    /// 前台的窗格（`panes` 中的序号）。
-    pub focused: usize,
-}
-
-/// 窗格排列的节点。
-#[derive(Debug, Clone, PartialEq)]
-pub enum PaneNode {
-    /// 一个窗格（`SessionPanes::panes` 中的序号）。
-    Pane(usize),
-    /// 拆成两半：`column` 为真时上下排，`share` 是前一半所占的比例。
-    Split {
-        /// 是否上下排。
-        column: bool,
-        /// 前一半所占的比例。
-        share: f32,
-        /// 前一半。
-        first: Box<PaneNode>,
-        /// 后一半。
-        second: Box<PaneNode>,
-    },
-}
-
-/// 一个窗格的标签：`Session::tabs` 中的序号，以及其中的当前标签。
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct SessionPane {
-    /// 标签，按标签栏中的顺序。
-    pub tabs: Vec<usize>,
-    /// 当前标签。
-    pub active: Option<usize>,
-}
-
-/// 读取 `"panes"`：格式不对时返回 `None`，只是不恢复拆分。
-fn read_panes(value: &Json) -> Option<SessionPanes> {
-    let object = value.as_object()?;
-    let index = |v: &Json| {
-        v.as_number()
-            .filter(|n| n.is_finite() && *n >= 0.0)
-            .map(|n| n as usize)
-    };
-    let panes = (object.get("panes")?.as_array()?.iter())
-        .map(|pane| {
-            let pane = pane.as_object()?;
-            let tabs = pane
-                .get("tabs")?
-                .as_array()?
-                .iter()
-                .filter_map(index)
-                .collect();
-            Some(SessionPane {
-                tabs,
-                active: pane.get("active").and_then(index),
-            })
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let tree = read_node(object.get("tree")?, 0)?;
-    let focused = object.get("focused").and_then(index).unwrap_or(0);
-    Some(SessionPanes {
-        tree,
-        panes,
-        focused,
-    })
-}
-
-/// 读取窗格排列的一个节点；嵌套过深时放弃。
-fn read_node(value: &Json, depth: usize) -> Option<PaneNode> {
-    if depth > 32 {
-        return None;
-    }
-    let object = value.as_object()?;
-    if let Some(pane) = object.get("pane") {
-        let at = pane.as_number().filter(|n| n.is_finite() && *n >= 0.0)?;
-        return Some(PaneNode::Pane(at as usize));
-    }
-    let share = object.get("share")?.as_number()?.clamp(0.05, 0.95) as f32;
-    Some(PaneNode::Split {
-        column: object.get("split")?.as_str()? == "column",
-        share,
-        first: Box::new(read_node(object.get("first")?, depth + 1)?),
-        second: Box::new(read_node(object.get("second")?, depth + 1)?),
-    })
-}
-
-/// 返回写进 `state.json` 的窗格，格式见 [`read_panes`]。
-fn panes_json(panes: &SessionPanes) -> Json {
-    let pane = |p: &SessionPane| {
-        let tabs = p.tabs.iter().map(|&t| Json::Number(t as f64)).collect();
-        let mut items = vec![("tabs", Json::Array(tabs))];
-        if let Some(active) = p.active {
-            items.push(("active", Json::Number(active as f64)));
-        }
-        Json::object(items)
-    };
-    Json::object(vec![
-        ("tree", node_json(&panes.tree)),
-        ("panes", Json::Array(panes.panes.iter().map(pane).collect())),
-        ("focused", Json::Number(panes.focused as f64)),
-    ])
-}
-
-fn node_json(node: &PaneNode) -> Json {
-    match node {
-        PaneNode::Pane(at) => Json::object(vec![("pane", Json::Number(*at as f64))]),
-        PaneNode::Split {
-            column,
-            share,
-            first,
-            second,
-        } => Json::object(vec![
-            (
-                "split",
-                Json::String(if *column { "column" } else { "row" }.into()),
-            ),
-            ("share", Json::Number(f64::from(*share))),
-            ("first", node_json(first)),
-            ("second", node_json(second)),
-        ]),
-    }
-}
-
-/// 返回写进 `state.json` 的窗口大小和位置，格式见 [`window_frame`]。
-fn window_json(frame: &WindowFrame) -> Json {
-    let mut window = vec![
-        ("width", Json::Number(frame.width)),
-        ("height", Json::Number(frame.height)),
-        ("scale", Json::Number(frame.scale)),
-        ("maximized", Json::Bool(frame.maximized)),
-    ];
-    if let Some((x, y)) = frame.position {
-        window.push(("x", Json::Number(x)));
-        window.push(("y", Json::Number(y)));
-    }
-    Json::object(window)
-}
-
-/// 从 `state.json` 的 `window` 一节读出窗口的大小和位置；缺项或者数值不合理时为 `None`。
-/// 读取 `previewMode`：对象按种类取各自的方式，字符串用于全部种类。
-fn preview_modes(json: Option<&Json>) -> BTreeMap<String, String> {
-    const KINDS: [&str; 3] = ["markdown", "svg", "table"];
-    let valid = |mode: &&str| matches!(*mode, "split" | "preview");
-    match json {
-        Some(Json::Object(modes)) => (modes.iter())
-            .filter(|(kind, _)| KINDS.contains(&kind.as_str()))
-            .filter_map(|(kind, mode)| {
-                Some((kind.clone(), mode.as_str().filter(valid)?.to_owned()))
-            })
-            .collect(),
-        Some(Json::String(mode)) if valid(&mode.as_str()) => {
-            KINDS.map(|kind| (kind.to_owned(), mode.clone())).into()
-        }
-        _ => BTreeMap::new(),
-    }
-}
-
-fn window_frame(json: &std::collections::BTreeMap<String, Json>) -> Option<WindowFrame> {
-    let number = |key: &str| json.get(key).and_then(Json::as_number);
-    let (width, height, scale) = (number("width")?, number("height")?, number("scale")?);
-    (width > 0.0 && height > 0.0 && scale > 0.0).then_some(WindowFrame {
-        position: number("x").zip(number("y")),
-        width,
-        height,
-        scale,
-        maximized: json
-            .get("maximized")
-            .and_then(Json::as_bool)
-            .unwrap_or(false),
-    })
-}
-
 mod chosen;
+mod serialize;
+use chosen::read_chosen;
+use serialize::*;
+pub use serialize::{PaneNode, SessionPane, SessionPanes};
 mod places;
 mod rename;
 mod repositories;
 mod session;
 mod terminal;
 pub mod writer;
-use chosen::read_chosen;
 pub use places::{FilePlace, MAX_PLACES};
 use places::{read_file_places, read_views, write_file_places};
 pub use repositories::SessionRepositories;

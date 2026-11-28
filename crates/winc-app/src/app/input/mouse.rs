@@ -83,7 +83,8 @@ impl App {
         let was_scrollbar = matches!(self.pointer.drag, Drag::Scrollbar { .. });
         let was_divider = matches!(
             self.pointer.drag,
-            Drag::Splitter { .. }
+            Drag::AgentDivider { .. }
+                | Drag::Splitter { .. }
                 | Drag::TerminalDivider { .. }
                 | Drag::GitPanelDivider { .. }
                 | Drag::SplitDivider { .. }
@@ -137,6 +138,21 @@ impl App {
     pub(in crate::app) fn on_wheel_event(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
         let fresh = self.note_wheel_gesture(delta, phase);
         let (x, y) = self.pointer.mouse;
+        if !self.covered_by_overlay(x, y)
+            && !self.overlays.picker.open
+            && self.agent_rects().body.contains(x, y)
+        {
+            let pixels = match delta {
+                MouseScrollDelta::LineDelta(_, lines) => -lines * 60.0,
+                MouseScrollDelta::PixelDelta(p) => {
+                    let scale = self.frame.renderer.as_ref().map_or(1.0, Renderer::scale);
+                    -(p.y as f32) / scale
+                }
+            };
+            if self.scroll_agent(x, y, pixels) {
+                return;
+            }
+        }
         // 在文件中查找的对话框（或底部面板的「搜索」）在鼠标下、上面没有盖着别的东西时才交给它：
         // 设置、对话框、提示框、菜单和命令面板都在它上面。
         let search =

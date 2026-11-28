@@ -18,6 +18,7 @@ use crate::layout::{
     row_actions, scrollbar_thumb, theme_tile,
 };
 
+mod agent;
 mod animation;
 mod editor;
 #[cfg(unix)]
@@ -107,7 +108,7 @@ fn app_with(path: &Path, dark: bool) -> App {
 }
 
 /// 创建刚启动时的离屏界面：没有打开的目录，没有标签，没有历史记录。
-fn blank_app(dark: bool) -> App {
+pub(super) fn blank_app(dark: bool) -> App {
     let palette = Palette::for_dark(dark);
     let mut app = App::for_test(Editor::default(), Config::default());
     app.palette = palette;
@@ -245,7 +246,7 @@ fn tree_row_center(app: &App, index: usize) -> (f32, f32) {
 /// 绘制一帧并保存为 `{name}.png`，并将文件路径输出到标准错误。
 ///
 /// 目录取环境变量 `WINC_SNAPSHOT_DIR`；未设置时使用系统临时目录下的 `winc-snapshots`。
-fn shoot(app: &mut App, name: &str) {
+pub(super) fn shoot(app: &mut App, name: &str) {
     paint(app);
     let renderer = app.frame.renderer.take().unwrap();
 

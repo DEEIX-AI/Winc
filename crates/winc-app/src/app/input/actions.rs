@@ -44,12 +44,18 @@ impl App {
             }
         };
         let panel = self.key_context() == Context::Panel;
-        // 焦点在终端的输入框里：编辑用的快捷键作用于输入框。
-        if matches!(self.focus, Focus::TerminalFind | Focus::TerminalRename)
-            && matches!(action, Copy | Cut | Paste | SelectAll | Undo | Redo)
+        // 编辑用的快捷键作用于当前的终端或 Codex 输入框。
+        if matches!(
+            self.focus,
+            Focus::TerminalFind | Focus::TerminalRename | Focus::Agent
+        ) && matches!(action, Copy | Cut | Paste | SelectAll | Undo | Redo)
         {
             match action {
-                Copy => self.copy_field(false),
+                Copy => {
+                    if self.focus != Focus::Agent || !self.copy_agent_text() {
+                        self.copy_field(false);
+                    }
+                }
                 Cut => self.copy_field(true),
                 Paste => self.paste(),
                 SelectAll => self.edit_field(|field| {
@@ -480,6 +486,9 @@ impl App {
             PreviewSelected => self.open_selected(true),
 
             ToggleSidebar => self.toggle_sidebar(),
+            ToggleAgent => self.toggle_agent(),
+            AgentAttachFile => self.agent_attach(false),
+            AgentAttachSelection => self.agent_attach(true),
             FocusSidebar => self.focus_sidebar(),
             ShowFiles => self.show_files(),
             IncreaseFontSize => self.step_font_size(Some(true)),

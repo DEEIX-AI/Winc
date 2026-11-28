@@ -77,9 +77,10 @@ fn crate_clippy_configs_repeat_the_root_settings() {
 /// `winc-app` 的逻辑层（`app/`）只在帧入口调用绘制层，并以字段持有绘制缓存的类型。
 #[test]
 fn app_logic_does_not_reference_the_view() {
-    const ALLOWED: [&str; 5] = [
+    const ALLOWED: [&str; 6] = [
         "view::draw",
         "view::base",
+        "view::agent::CardLayout",
         "view::LineTokens",
         "view::MinimapRows",
         "view::RulerCache",

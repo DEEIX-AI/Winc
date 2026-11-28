@@ -24,6 +24,8 @@ pub enum DropZone {
     Tree(PathBuf),
     /// 终端：输入转义过的路径。
     Terminal,
+    /// Agent 面板：作为上下文附件或图片附到输入框。
+    Agent,
     /// 其他位置：文件在编辑区打开，目录切换为工作区。落在编辑区里时记着落点所在的窗格，
     /// 以及贴近的那条边（文件在那一侧拆出的新窗格里打开）。
     Open(Option<PaneDrop>),
@@ -43,6 +45,9 @@ impl App {
     ///
     /// 文件树显示搜索面板或侧栏收起时，落在侧栏位置上也算打开。
     pub(in crate::app) fn drop_zone(&self, x: f32, y: f32) -> DropZone {
+        if self.agent_takes_drop(x, y) {
+            return DropZone::Agent;
+        }
         if self.terminal_takes_drop(x, y) {
             return DropZone::Terminal;
         }
@@ -106,6 +111,11 @@ impl App {
                     self.drop_path_on_terminal(path);
                 }
             }
+            Some(DropZone::Agent) => {
+                for path in &paths {
+                    self.agent_drop_file(path, x, y);
+                }
+            }
             Some(DropZone::Open(_)) | None => {}
         }
         self.request_redraw();
@@ -117,6 +127,7 @@ impl App {
         match self.drop_zone(x, y) {
             DropZone::Tree(dir) => super::tree_drag::drop_dir(paths, dir, copy).map(DropZone::Tree),
             DropZone::Terminal => Some(DropZone::Terminal),
+            DropZone::Agent => Some(DropZone::Agent),
             DropZone::Open(_) => None,
         }
     }
@@ -182,6 +193,10 @@ impl App {
             DropZone::Tree(dir) => Some(dir),
             DropZone::Terminal => {
                 self.drop_path_on_terminal(path);
+                return;
+            }
+            DropZone::Agent => {
+                self.agent_drop_file(path, x, y);
                 return;
             }
             DropZone::Open(Some(PaneDrop {

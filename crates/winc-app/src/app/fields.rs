@@ -21,6 +21,7 @@ impl App {
             Focus::Prompt => self.prompt_field_mut(),
             Focus::GlobalQuery => Some(&mut self.panels.global.query),
             Focus::CommitMessage => Some(&mut self.git.commit.message),
+            Focus::Agent => self.agent.as_mut().map(|panel| panel.active_field_mut()),
             Focus::GlobalReplace => Some(&mut self.panels.global.replace),
             Focus::GlobalInclude => Some(&mut self.panels.global.include),
             Focus::GlobalExclude => Some(&mut self.panels.global.exclude),
@@ -69,6 +70,7 @@ impl App {
                     self.global_changed(false);
                 }
                 Focus::Picker => self.picker_refresh(),
+                Focus::Agent => self.composer_changed(),
                 Focus::Setting => self.settings_live_font(),
                 Focus::LogFilter => self.log_filter_changed(),
                 Focus::TerminalFind => self.terminal_find_changed(),

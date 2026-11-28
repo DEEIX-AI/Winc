@@ -368,6 +368,21 @@ impl App {
 
     /// 返回鼠标所在输入框对应的焦点；只考虑正在显示的输入框。
     pub(in crate::app) fn field_at(&self, x: f32, y: f32) -> Option<Focus> {
+        if self
+            .agent
+            .iter()
+            .chain(self.agent_peer.iter().filter(|_| self.agent_split))
+            .filter(|panel| panel.shown && panel.rects.body.w > 0.0)
+            .any(|panel| {
+                panel.field.view.area.contains(x, y)
+                    || (panel.tab == crate::app::agent::Tab::Chat
+                        && panel
+                            .elicitation()
+                            .is_some_and(|e| e.texts.iter().any(|f| f.view.area.contains(x, y))))
+            })
+        {
+            return Some(Focus::Agent);
+        }
         let visible = [
             (Focus::Search, self.bars.find.open, &self.bars.find.input),
             (

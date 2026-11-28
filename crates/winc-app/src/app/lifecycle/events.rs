@@ -496,6 +496,17 @@ impl App {
             #[cfg(all(unix, not(target_os = "macos")))]
             UserEvent::PickFailed(kind, error) => self.pick_failed(kind, error.as_deref()),
             UserEvent::Searched => self.poll_global(),
+            UserEvent::Agent => self.poll_agent(),
+            UserEvent::AgentPath(root, real, link, diff) => {
+                self.finish_agent_link(root, real, link, diff)
+            }
+            UserEvent::AgentWorktrees => self.poll_agent_worktrees(),
+            UserEvent::AgentReverted(root, turn, reverted, failed, backup) => {
+                self.finish_agent_revert(root, turn, reverted, failed, backup)
+            }
+            UserEvent::AgentCheckpoint(root, turn, checkpoint) => {
+                self.store_agent_checkpoint(root, turn, checkpoint)
+            }
             UserEvent::Definitions => self.poll_definitions(),
             UserEvent::FilesChanged => self.files_changed(),
             UserEvent::GitQuestion => self.poll_git_questions(),
@@ -764,6 +775,7 @@ impl App {
         earliest(&mut wake, self.reading_tick(now));
         earliest(&mut wake, self.terminal_settle_tick(now));
         earliest(&mut wake, self.auto_save_tick(now));
+        earliest(&mut wake, self.agent_timer_tick(now));
         let copying = self.copy_tick(now);
         earliest(&mut wake, copying);
 
@@ -916,6 +928,7 @@ impl App {
 
     /// 在事件循环结束前收尾：等待后台保存完成，停止格式化，补写同意退出后的修改，记录会话状态。
     pub(crate) fn prepare_exit(&mut self) {
+        self.close_agent();
         // 等待后台保存的大文件写完，避免留下写入不完整的临时文件。
         self.wait_for_saves();
         self.cancel_all_formatting();

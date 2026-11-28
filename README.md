@@ -62,6 +62,8 @@ Image, SVG, and PDF previews zoom with Ctrl (⌘ on macOS) and the wheel, a pinc
 `+`, `-`, and `0`, keeping the point under the pointer in place. Scroll or drag to pan, and
 double-click to fit the window again.
 
+The native Codex panel is available for local projects. See [Codex setup and architecture](crates/winc-agent/README.md).
+
 ## Platforms
 
 | Platform | Requirements | Package |
@@ -121,9 +123,11 @@ On macOS the app is launched by the system and does not inherit the environment 
 winc builds with Rust 1.99.1; `rust-toolchain.toml` selects the toolchain automatically.
 
 ```bash
-cargo run --release                 # build and run
-cargo run --release -- <path>       # open a file or folder
+cargo build --locked --release -p winc -p winc-pty
+cargo run --locked --release -p winc -- <path>  # omit <path> to start with an empty window
 ```
+
+Keep the two executables together in `target/release` so Winc can launch the integrated terminal.
 
 For versioning, signing configuration and release workflows, see [Releasing winc](release/README.md).
 

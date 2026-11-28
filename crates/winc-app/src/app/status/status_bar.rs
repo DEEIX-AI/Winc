@@ -34,6 +34,8 @@ pub enum StatusItem {
     Terminal,
     /// Git 面板的开关（日志在 Git 面板中时在终端开关左边）。
     GitPanel,
+    /// Codex sidebar toggle.
+    Agent,
     /// 连接远端主机的按钮（远程模块开着时在终端开关左边）：点击打开主机面板。
     Remote,
     /// 设置按钮（始终在最右边）：点击打开设置。
@@ -60,6 +62,9 @@ impl App {
     /// 分支名弹出的是提交视图里同一个分支选择器（往上展开），不另做一套菜单：切换、新建、同步都
     /// 在一处。
     pub(in crate::app) fn open_status_menu(&mut self, item: StatusItem) {
+        if item == StatusItem::Agent {
+            return self.toggle_agent();
+        }
         if item == StatusItem::Terminal {
             return self.click_terminal_button();
         }
@@ -101,6 +106,7 @@ impl App {
             (
                 StatusItem::Position
                 | StatusItem::Branch
+                | StatusItem::Agent
                 | StatusItem::Terminal
                 | StatusItem::GitPanel
                 | StatusItem::Remote

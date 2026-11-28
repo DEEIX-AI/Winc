@@ -18,35 +18,10 @@ use crate::field::{TextField, Unit};
 use crate::keymap::{self, Action, Context, Lookup, Os, Stroke};
 use crate::theme::KEYS_ROW;
 
-/// 文件树键入跳转的重置间隔（毫秒，取自调参）。
-///
-/// 两次键入相隔超过该值时，重新从第一个字符开始匹配。该间隔足以连续键入文件名的前几个字符，
-/// 停顿后的新一次查找也不会接在旧字符之后。
-const TYPE_RESET: std::time::Duration = std::time::Duration::from_millis(800);
-
-/// 两段组合键的第一段按下后等待第二段的最长时间（5 秒）。
-///
-/// 超过后等待作废，按键恢复原来的含义：否则离开键盘一段时间后的第一次按键会被当作第二段
-/// 吞掉。取自调参：长于看一眼状态栏提示再按第二段所需的时间。
-const CHORD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// 等待第二段的两段组合键。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PendingChord {
-    /// 已按下的第一段。
-    first: Stroke,
-    /// 等待作废的时刻。
-    until: Instant,
-}
-
-impl PendingChord {
-    /// 创建从现在起等待第二段的组合键，第一段为 `first`。
-    pub(crate) fn new(first: Stroke) -> Self {
-        let until = Instant::now() + CHORD_TIMEOUT;
-        Self { first, until }
-    }
-}
-
+mod state;
+pub use state::ImeState;
+pub(crate) use state::TYPE_RESET;
+pub(in crate::app) use state::{EditorKey, PendingChord};
 impl App {
     /// 处理键盘按下事件 `event`。
     ///
@@ -123,7 +98,41 @@ impl App {
         if self.diagram_view_key(&event.logical_key, &base, cmd) {
             return;
         }
+        if self.focus == Focus::Agent
+            && event.logical_key == Key::Named(NamedKey::Escape)
+            && let Some(panel) = &mut self.agent
+        {
+            if panel.cancel_workspace_prompt() {
+                self.request_redraw();
+                return;
+            }
+            if std::mem::take(&mut panel.permissions_open)
+                || std::mem::take(&mut panel.worktree_open)
+            {
+                self.request_redraw();
+                return;
+            }
+            if let Some(elicit) = panel.elicitation_mut()
+                && elicit.focused_field.take().is_some()
+            {
+                self.ime.field_preedit.clear();
+                self.request_redraw();
+                return;
+            }
+            if panel.cancel_history_input() {
+                self.ime.field_preedit.clear();
+                self.request_redraw();
+                return;
+            }
+        }
         // 链接地址的补全列表开着时，选择、写入和关掉列表的键先给它。
+        if self.focus == Focus::Agent
+            && self.ime.field_preedit.is_empty()
+            && !cmd
+            && self.agent_completion_key(&event.logical_key)
+        {
+            return;
+        }
         if self.suggest_key(&event.logical_key) {
             return;
         }
@@ -177,6 +186,80 @@ impl App {
             | Focus::GlobalExclude => self.on_key_panel_field(event, &base, cmd),
             Focus::Results => self.on_key_results(event),
             Focus::CommitMessage => self.on_key_commit_message(event, &base, cmd),
+            Focus::Agent
+                if event.logical_key == Key::Named(NamedKey::Enter)
+                    && self.ime.field_preedit.is_empty() =>
+            {
+                if self
+                    .agent
+                    .as_ref()
+                    .is_some_and(|panel| panel.history_field_focused())
+                {
+                    if let Some(panel) = &mut self.agent {
+                        if panel.history_ui.renaming.is_some() {
+                            panel.commit_rename_session();
+                        } else {
+                            panel.open_first_filtered_history();
+                        }
+                    }
+                    self.request_redraw();
+                } else if self
+                    .agent
+                    .as_ref()
+                    .is_some_and(|panel| panel.elicitation_field_focused())
+                {
+                    if let Some(panel) = &mut self.agent {
+                        panel.submit_elicitation();
+                    }
+                    self.request_redraw();
+                } else if self.pointer.modifiers.shift_key() {
+                    self.edit_field(|field| field.insert("\n"));
+                } else {
+                    self.agent_send();
+                }
+            }
+            Focus::Agent
+                if event.logical_key == Key::Named(NamedKey::Escape)
+                    && self.ime.field_preedit.is_empty() =>
+            {
+                self.toggle_agent()
+            }
+            Focus::Agent
+                if self.ime.field_preedit.is_empty()
+                    && matches!(
+                        event.logical_key,
+                        Key::Named(NamedKey::PageUp | NamedKey::PageDown)
+                    ) =>
+            {
+                if let Some(panel) = &mut self.agent {
+                    let direction = if event.logical_key == Key::Named(NamedKey::PageUp) {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                    panel.scroll_viewport(direction * (panel.viewport.h - 24.0).max(24.0));
+                    self.request_redraw();
+                }
+            }
+            Focus::Agent
+                if self.ime.field_preedit.is_empty()
+                    && self.pointer.modifiers.alt_key()
+                    && matches!(
+                        event.logical_key,
+                        Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown)
+                    ) =>
+            {
+                self.edit_field(|field| {
+                    field.recall(event.logical_key == Key::Named(NamedKey::ArrowUp))
+                });
+            }
+            Focus::Agent if cmd && base == "c" => {
+                if !self.copy_agent_text() {
+                    self.on_key_field(event, &base, cmd);
+                }
+            }
+            Focus::Agent if cmd && base == "v" => self.paste(),
+            Focus::Agent => self.on_key_field(event, &base, cmd),
             Focus::CommitList => self.on_key_commit_list(event),
             Focus::Outline => self.outline_key(&event.logical_key),
             Focus::LogFilter => self.on_key_log_filter(event, &base, cmd),
@@ -1411,43 +1494,6 @@ impl App {
                 LogicalPosition::new(f64::from(area.x) * zoom, f64::from(area.y) * zoom),
                 LogicalSize::new(f64::from(area.w) * zoom, f64::from(area.h) * zoom),
             );
-        }
-    }
-}
-
-/// 输入法的状态：正在组字的文字，以及候选框的定位。
-#[derive(Default)]
-pub struct ImeState {
-    /// 编辑区中输入法正在组字的文字。
-    pub preedit: String,
-    /// 输入框中输入法正在组字的文字。
-    pub field_preedit: String,
-    /// 输入法在组字文字中的光标（字节偏移），报告的是一段范围时取其终点；输入法要求隐藏光标时
-    /// 为 `None`。
-    pub(crate) preedit_cursor: Option<usize>,
-    /// 输入法候选框应出现的位置。
-    pub(crate) cursor: Option<cpui_render::Rect>,
-    pub(in crate::app) last_area: Option<cpui_render::Rect>,
-    /// 上一次告知窗口的输入法是否启用；尚未告知时为 `None`。
-    pub(in crate::app) allowed: Option<bool>,
-}
-
-/// 交给编辑区的一次按键：键、键入的文字，以及是否为按住不放时的重复。
-///
-/// 键位表中等同于方向键、删除键的命令（见 [`App::press_editor_key`]）也以这种形式交给编辑区。
-pub(in crate::app) struct EditorKey<'a> {
-    pub key: &'a Key,
-    pub text: Option<&'a str>,
-    pub repeat: bool,
-}
-
-impl<'a> EditorKey<'a> {
-    /// 返回窗口送来的按键 `event` 对应的编辑区按键。
-    pub(in crate::app) fn of(event: &'a KeyEvent) -> Self {
-        EditorKey {
-            key: &event.logical_key,
-            text: event.text.as_deref(),
-            repeat: event.repeat,
         }
     }
 }

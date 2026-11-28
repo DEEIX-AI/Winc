@@ -33,6 +33,14 @@ impl App {
         if self.combined_takes_pointer(x, y) && self.combined_mouse_down(button) {
             return;
         }
+        if button == MouseButton::Left
+            && !self.covered_by_overlay(x, y)
+            && !self.overlays.picker.open
+            && self.preview.markdown.diagram.is_none()
+            && self.agent_click(x, y)
+        {
+            return;
+        }
 
         // 点在前台以外的窗格里：先把它换到前台，这次按下按它的位置处理。
         if let Some(pane) = self.background_pane_at(x, y)

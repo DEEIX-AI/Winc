@@ -4,9 +4,10 @@ use cpui_render::{Font, Renderer};
 
 use super::*;
 
-/// 返回鼠标所在元素的提示（提示所依附的区域与文字）；见 `workspace::panel::tooltip`。
+/// 返回鼠标所在元素的提示（提示所依附的区域与文字）；见 `agent::tooltip` 和
+/// `workspace::panel::tooltip`。
 pub(crate) fn tooltip(app: &App) -> Option<(Rect, String)> {
-    workspace::panel::tooltip(app)
+    super::agent::tooltip(app).or_else(|| workspace::panel::tooltip(app))
 }
 
 pub(crate) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) {

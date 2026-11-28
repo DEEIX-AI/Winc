@@ -64,11 +64,11 @@ impl WindowProxy {
     /// # Errors
     ///
     /// 事件循环已经结束时返回 [`EventLoopClosed`]，里面是没送出去的事件。
-    pub fn send_event(&self, event: UserEvent) -> Result<(), EventLoopClosed<UserEvent>> {
+    pub fn send_event(&self, event: UserEvent) -> Result<(), Box<EventLoopClosed<UserEvent>>> {
         let envelope = Envelope { to: self.to, event };
         self.inner
             .send_event(envelope)
-            .map_err(|EventLoopClosed(envelope)| EventLoopClosed(envelope.event))
+            .map_err(|EventLoopClosed(envelope)| Box::new(EventLoopClosed(envelope.event)))
     }
 
     /// 同一个事件循环、交给当前窗口的代理：菜单栏、⌘Q、程序坞的回调用它。
@@ -520,6 +520,7 @@ impl Winc {
     fn settle(&mut self) -> (Vec<Request>, bool) {
         self.sync_config();
         self.drop_closed();
+        self.refresh_agent_writers();
         for slot in &mut self.windows {
             slot.app.finish_waiting();
         }
@@ -565,6 +566,23 @@ impl Winc {
         self.dragged_over = to;
         if let Some(app) = to.and_then(|key| self.by_key(key)) {
             app.drag_over(paths, copy);
+        }
+    }
+
+    /// Updates the write-conflict warning in windows that have connected Codex.
+    fn refresh_agent_writers(&mut self) {
+        for index in 0..self.windows.len() {
+            let Some((root, _)) = self.windows[index].app.agent_writers() else {
+                continue;
+            };
+            let writers: usize = self
+                .windows
+                .iter()
+                .filter_map(|slot| slot.app.agent_writers())
+                .filter(|(other, _)| *other == root)
+                .map(|(_, count)| count)
+                .sum();
+            self.windows[index].app.set_agent_parallel(writers > 1);
         }
     }
 

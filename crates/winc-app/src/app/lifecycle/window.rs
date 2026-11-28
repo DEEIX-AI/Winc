@@ -30,8 +30,14 @@ impl App {
 
     /// 处理光标离开窗口：清除悬停状态，并解除标签宽度的锁定。
     pub(crate) fn cursor_left(&mut self) {
+        let (x, y) = self.pointer.mouse;
         self.pointer.cursor_inside = false;
-        if self.tabs.width_lock.take().is_some() {
+        if self.tabs.width_lock.take().is_some()
+            || self
+                .agent
+                .as_ref()
+                .is_some_and(|panel| panel.shown && panel.viewport.contains(x, y))
+        {
             self.request_redraw();
         }
         self.set_hover(Hover::None);
@@ -82,6 +88,7 @@ impl App {
     /// 全屏的窗口不直接隐藏，否则留下黑色的全屏空间：还有别的窗口时它随后被关掉，由系统退出
     /// 全屏；否则先退出全屏，完成后再隐藏（[`App::finish_hiding`]）。
     pub(super) fn hide_window(&mut self) {
+        self.close_agent();
         self.window.hidden = true;
         #[cfg(target_os = "macos")]
         if let Some(window) = (self.window.handle.as_ref()).filter(|w| w.fullscreen().is_some())
@@ -395,6 +402,7 @@ impl App {
         }
 
         self.place_git_panel();
+        self.layout_agent();
         self.place_terminal();
         self.place_window_controls();
         self.place_panes();
@@ -782,6 +790,7 @@ impl App {
         self.run_when_loaded();
         self.advance_search();
         self.advance_images();
+        self.advance_agent_stream(Instant::now());
     }
 
     /// 按各区域在屏幕上的滚动位置（见 `App::begin_scroll_frame`）用 `renderer` 绘制并提交一帧，

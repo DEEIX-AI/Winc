@@ -5,6 +5,7 @@ mod appearance;
 mod editor;
 #[cfg(unix)]
 mod format;
+mod git;
 mod search;
 mod shortcuts;
 mod terminal;
@@ -329,9 +330,12 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
     assert_eq!(app.settings.selected, Setting::KeySearch);
     assert_eq!(app.settings_layout().page, SettingsPage::Keys);
     assert_eq!(app.focus, Focus::KeySearch);
-    // 向回走一步，回到模块页最后的远程开关，焦点回到浮层；再往回是终端开关和 Git 开关；再走
-    // 一步是 AI 页的最后一项，走过该页的五项后是终端页的最后一项（macOS 上是「Meta 键」，
-    // 其他平台是「终端应用优先」）。
+    // 向回走一步，回到模块页最后的 Agent 开关，焦点回到浮层；再往回经过远程、终端和 Git
+    // 开关；再走一步是 AI 页的最后一项，走过该页的五项后是终端页的最后一项（macOS 上是
+    // 「Meta 键」，其他平台是「终端应用优先」）。
+    app.settings_move(false);
+    assert_eq!(app.settings.selected, Setting::AgentExpandProcess);
+    assert_eq!(app.focus, Focus::Settings);
     app.settings_move(false);
     assert_eq!(app.settings.selected, Setting::RemoteModule);
     assert_eq!(app.focus, Focus::Settings);
@@ -1473,28 +1477,4 @@ fn the_window_frame_is_noted_once_resizing_settles() {
     assert_eq!(app.window.frame_due, None);
 
     std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// 截图：「Git」页，含拉取方式和它的菜单。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_settings_git_page() {
-    let dir = sample_folder("settings-git-shot");
-    let mut app = app_with(&dir.join("short.rs"), false);
-    app.open_settings();
-    app.settings_toggle(Setting::GitModule);
-    app.settings_show_page(SettingsPage::Git);
-    paint(&mut app);
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    shoot(&mut app, "settings-git");
-    let row = (app.settings_layout().rows.iter())
-        .find(|row| row.setting == Setting::GitPullMode)
-        .unwrap()
-        .control;
-    app.on_mouse_move(row.x + 4.0, row.y + 4.0);
-    app.on_mouse_down(winit::event::MouseButton::Left);
-    app.on_mouse_up(winit::event::MouseButton::Left);
-    paint(&mut app);
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    shoot(&mut app, "settings-git-pull-menu");
 }

@@ -25,6 +25,7 @@ use crate::keymap::{self, Action};
 use crate::layout::{SearchParts, drawn_scroll, drawn_scroll_line, scrollbar_thumb};
 use crate::theme::*;
 
+pub(crate) mod agent;
 mod alert;
 mod controls;
 mod dialog;
@@ -187,6 +188,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         round_editor_corners(app, frame);
     }
     terminal::draw_terminal(app, frame);
+    agent::draw(app, frame);
     // 最大化的 Git 面板盖在侧栏和编辑区上面：两者的圆角先修整好，面板再画在上面。
     let git_full = app.git.panel.full && app.git_panel_shown();
     if git_full {
@@ -324,7 +326,7 @@ fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
     alert::draw(app, frame);
 }
 
-/// 把侧栏、编辑区（以及终端面板）的四角改为圆角。
+/// 把侧栏、编辑区和右侧面板的四角改为圆角。
 ///
 /// 卡片内容按直角矩形绘制，最后用窗口底色覆盖四角圆弧外侧的部分；之后绘制的浮层不受影响。
 /// `editor`、`sidebar` 为假时不修整编辑区、侧栏：最大化的面板正盖在它上面，它的圆角已在面板
@@ -336,14 +338,22 @@ fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool, sidebar: 
     if sidebar && l.sidebar.right() > 0.0 {
         frame.round_surface_corners(l.sidebar, RADIUS_ISLAND, p.frame_bg);
     }
-    if editor {
+    let agent_maximized = app
+        .agent
+        .as_ref()
+        .is_some_and(|panel| panel.shown && panel.maximized && panel.rects.body.w > 0.0);
+    if editor && !agent_maximized {
         round_editor_corners(app, frame);
     }
-    if l.terminal.h > 0.0 {
+    if l.terminal.h > 0.0 && !agent_maximized {
         frame.round_surface_corners(l.terminal, RADIUS_ISLAND, p.frame_bg);
     }
     if l.git_panel.h > 0.0 {
         frame.round_surface_corners(l.git_panel, RADIUS_ISLAND, p.frame_bg);
+    }
+    let agent = app.agent_rects().body;
+    if agent.w > 0.0 && agent.h > 0.0 {
+        frame.round_corners(agent, RADIUS_ISLAND, p.frame_bg);
     }
 }
 
@@ -357,16 +367,40 @@ fn round_editor_corners(app: &App, frame: &mut Frame<'_>) {
 /// 底色与文件树中放置目标的颜色相同；拖到文件树上时由文件树标出目标目录。
 fn draw_file_drop(app: &App, frame: &mut Frame<'_>) {
     let l = &app.layout;
-    let area = match app.file_hover() {
-        Some(DropZone::Terminal) => l.terminal,
-        Some(DropZone::Open(Some(drop))) => {
-            let Some(area) = app.drop_area(drop.pane, drop.edge) else {
-                return;
-            };
-            area
+    let (mx, my) = app.mouse();
+    let area = if app.file_hover() == Some(&DropZone::Agent)
+        || (app.tree_dragging().is_some() && app.agent_takes_drop(mx, my))
+    {
+        let whole = app.agent_rects().body;
+        if app.agent_split {
+            let left_w = ((whole.w - 1.0) * 0.5).floor().max(0.0);
+            if mx >= whole.x + whole.w * 0.5 {
+                let right_x = whole.x + left_w + 1.0;
+                Rect::new(
+                    right_x,
+                    whole.y,
+                    (whole.right() - right_x).max(0.0),
+                    whole.h,
+                )
+            } else {
+                Rect::new(whole.x, whole.y, left_w, whole.h)
+            }
+        } else {
+            whole
         }
-        Some(DropZone::Open(None)) => app.editor_card(),
-        Some(DropZone::Tree(_)) | None => return,
+    } else {
+        match app.file_hover() {
+            Some(DropZone::Terminal) => l.terminal,
+            Some(DropZone::Agent) => unreachable!(),
+            Some(DropZone::Open(Some(drop))) => {
+                let Some(area) = app.drop_area(drop.pane, drop.edge) else {
+                    return;
+                };
+                area
+            }
+            Some(DropZone::Open(None)) => app.editor_card(),
+            Some(DropZone::Tree(_)) | None => return,
+        }
     };
     let area = area.inset(6.0, 6.0);
     frame.rect_clipped(area, RADIUS_ISLAND - 4.0, app.palette.drop_target, area);

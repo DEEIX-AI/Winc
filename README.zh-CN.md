@@ -60,6 +60,8 @@ Windows 上的标题栏和窗口边缘也支持触摸操作，吸附效果与鼠
 图片、SVG 和 PDF 预览可按住 Ctrl（macOS 为 ⌘）滚动、双指捏合，或按 Ctrl/⌘ 加 `+`、`-`、`0` 缩放，
 鼠标所指的位置保持不动。放大后滚动或拖动查看，双击恢复适应窗口。
 
+本地项目可使用原生 Codex 侧边栏。详见 [Codex 配置与架构说明](crates/winc-agent/README.md)。
+
 ## 平台
 
 | 平台 | 要求 | 安装包 |
@@ -115,9 +117,11 @@ macOS 上的应用由系统启动，不继承 shell 的环境变量；需要保�
 需要 Rust 1.99.1，`rust-toolchain.toml` 会自动选用工具链。
 
 ```bash
-cargo run --release                 # 构建并运行
-cargo run --release -- <路径>        # 打开文件或目录
+cargo build --locked --release -p winc -p winc-pty
+cargo run --locked --release -p winc -- <路径>  # 省略路径可打开空窗口
 ```
+
+主程序和终端组件都在 `target/release`，请将两个可执行文件放在同一目录。
 
 版本同步、签名配置和发布流程见[发布说明](release/README.md)。
 
