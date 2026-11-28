@@ -2212,6 +2212,8 @@ fn draw_chat(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect) {
         selection: panel.selection,
         card: 0,
     };
+    let scrollbar_opacity = panel.scrollbar_opacity(app.animations_on());
+    let mut hide_scrollbar = false;
     if let Some(chat) = panel.transcript().filter(|chat| !chat.cards.is_empty()) {
         chat.layout_processes(
             app.config.agent_expand_process.unwrap_or(true),
@@ -2592,7 +2594,7 @@ fn draw_chat(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect) {
                 .map(Card::display_height)
                 .sum::<f32>();
         if total > area.h {
-            let opacity = panel.scrollbar_opacity(app.animations_on());
+            let opacity = scrollbar_opacity;
             if opacity > 0.005 {
                 let thumb = (area.h * area.h / total).max(18.0).min(area.h);
                 let fraction = if at_bottom {
@@ -2609,7 +2611,7 @@ fn draw_chat(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect) {
                 );
             }
         } else {
-            panel.hide_scrollbar();
+            hide_scrollbar = true;
         }
         if let Some(enabled) = older.filter(|_| first == 0 && offset == 0.0) {
             let label = if enabled {
@@ -2644,6 +2646,9 @@ fn draw_chat(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect) {
             .button(button, label, Hit::Follow, true, true);
             hits.splice(0..0, overlay);
         }
+    }
+    if hide_scrollbar {
+        panel.hide_scrollbar();
     }
     panel.hits = hits;
     panel.text_hits = text.hits;
