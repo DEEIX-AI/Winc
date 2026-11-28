@@ -2,7 +2,7 @@
 //! - P0-1: Revert / Revert All buttons in the Changes tab
 //! - P0-2: Plan mode toggle & Review target menu
 //! - P0-4: History search filter (with clear button), inline session rename, and Fork/Rename/Archive actions
-//! - P0-5: Multi-file attachment chips (with Auto-context pill and overflow badge) & multi-image strip
+//! - P0-5: Multi-file attachment chips (with overflow badge) & multi-image strip
 
 use winc_agent::ReviewTarget;
 
@@ -59,57 +59,19 @@ pub(super) fn draw_images_strip(
     }
 }
 
-/// Draws the Auto-context toggle pill and removable attachment chips for attached files/selections.
+/// Draws removable attachment chips for attached files/selections.
 pub(super) fn draw_attachments_strip(
     app: &App,
     frame: &mut Frame<'_>,
     panel: &mut Panel,
     area: Rect,
-    auto_chip: Option<(&str, bool)>,
 ) {
-    if (panel.attachments.is_empty() && auto_chip.is_none()) || area.w <= 0.0 || area.h <= 0.0 {
+    if panel.attachments.is_empty() || area.w <= 0.0 || area.h <= 0.0 {
         return;
     }
     let p = app.palette;
     let (mx, my) = app.mouse();
     let mut x = area.x;
-
-    if let Some((auto_label, auto_on)) = auto_chip {
-        let remaining = (area.right() - x).max(0.0);
-        let text_w = frame
-            .measure(FontKind::Ui, app.fonts.ui_small, auto_label)
-            .ceil();
-        let max_auto = if panel.attachments.is_empty() {
-            remaining
-        } else {
-            remaining.min((area.w * 0.45).max(58.0))
-        };
-        let pill_w = (text_w + 14.0).min(max_auto);
-        if pill_w >= 28.0 {
-            let pill = Rect::new(x, area.y, pill_w, area.h);
-            draw_button(
-                frame,
-                p,
-                pill,
-                area,
-                app.cursor_inside() && pill.contains(mx, my),
-                auto_on,
-            );
-            let inner = pill.inset(7.0, 0.0);
-            let shown = ellipsize(frame, auto_label, app.fonts.ui_small, inner.w);
-            ui_text_small(
-                frame,
-                app,
-                inner.x,
-                inner,
-                &shown,
-                if auto_on { p.text } else { p.text_muted },
-                inner,
-            );
-            panel.hits.push((pill, Hit::ToggleAutoContext));
-            x = pill.right() + BUTTON_GAP;
-        }
-    }
 
     let count = panel.attachments.len();
     for (index, attached) in panel.attachments.iter().enumerate() {
@@ -147,7 +109,7 @@ pub(super) fn draw_attachments_strip(
         let text_w = frame
             .measure(FontKind::Ui, app.fonts.ui_small, &label)
             .ceil();
-        let max_chip = if count == 1 && auto_chip.is_none() {
+        let max_chip = if count == 1 {
             cap
         } else {
             cap.min((area.w * 0.55).max(88.0))
@@ -185,71 +147,6 @@ pub(super) fn draw_attachments_strip(
             text_rect,
         );
         x = chip.right() + BUTTON_GAP;
-    }
-}
-
-/// Draws the code review target popup anchored above the Review button.
-pub(super) fn draw_review_menu(
-    app: &App,
-    frame: &mut Frame<'_>,
-    panel: &mut Panel,
-    body: Rect,
-    button: Rect,
-) {
-    let p = app.palette;
-    let mut items: Vec<(String, String, ReviewTarget)> = vec![(
-        t!("agent-review-uncommitted").to_owned(),
-        t!("agent-review-uncommitted-detail").to_owned(),
-        ReviewTarget::UncommittedChanges,
-    )];
-    for branch in app.agent_review_branches(panel) {
-        let title = t!("agent-review-branch", branch = branch.as_str());
-        let detail = t!("agent-review-branch-detail", branch = branch.as_str());
-        items.push((title, detail, ReviewTarget::BaseBranch(branch)));
-    }
-    let count = items.len() as f32;
-    let width = body.w.min(340.0);
-    let bottom = button.y - BUTTON_GAP;
-    let row_h = ((bottom - body.y - 2.0 * BUTTON_GAP) / count).clamp(0.0, 43.0);
-    if row_h < 16.0 {
-        return;
-    }
-    let menu_h = count * row_h + 2.0 * BUTTON_GAP;
-    let x = (button.right() - width).clamp(body.x, (body.right() - width).max(body.x));
-    let menu = Rect::new(x, bottom - menu_h, width, menu_h);
-    surface(frame, menu, p.popup_bg, p.border, RADIUS_ROW + 4.0, body);
-    let (mx, my) = app.mouse();
-    for (index, (title, detail, target)) in items.into_iter().enumerate() {
-        let row = Rect::new(
-            menu.x + BUTTON_GAP,
-            menu.y + BUTTON_GAP + index as f32 * row_h,
-            (menu.w - 2.0 * BUTTON_GAP).max(0.0),
-            row_h,
-        );
-        draw_button(
-            frame,
-            p,
-            row,
-            menu,
-            app.cursor_inside() && row.contains(mx, my),
-            false,
-        );
-        let text = row.inset(SIDEBAR_GAP, 0.0);
-        let has_detail = row_h >= 36.0 && !detail.is_empty();
-        let title_rect = Rect::new(text.x, text.y, text.w, if has_detail { 21.0 } else { row_h });
-        let shown = ellipsize(frame, &title, app.fonts.ui, title_rect.w);
-        ui_text(frame, app, title_rect.x, title_rect, &shown, p.text, row);
-        if has_detail {
-            let sub = Rect::new(
-                text.x,
-                title_rect.bottom(),
-                text.w,
-                row.bottom() - title_rect.bottom(),
-            );
-            let shown_detail = ellipsize(frame, &detail, app.fonts.ui_small, sub.w);
-            ui_text_small(frame, app, sub.x, sub, &shown_detail, p.text_muted, row);
-        }
-        panel.hits.push((row, Hit::StartReview(target)));
     }
 }
 

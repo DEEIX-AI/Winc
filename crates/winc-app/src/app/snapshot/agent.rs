@@ -114,7 +114,7 @@ fn standalone_agent_shows_a_composer_without_file_actions() {
         !panel
             .hits
             .iter()
-            .any(|(_, hit)| matches!(hit, crate::app::agent::Hit::Attach(_)))
+            .any(|(_, hit)| matches!(hit, crate::app::agent::Hit::StartReview(_)))
     );
     let (close, _) = panel
         .hits

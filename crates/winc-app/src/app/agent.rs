@@ -865,7 +865,6 @@ struct Opening {
 }
 
 struct WorkspacePrompt {
-    auto_context: Option<std::rc::Rc<editor::Attachment>>,
     scroll: usize,
 }
 
@@ -1153,14 +1152,10 @@ pub(crate) enum Hit {
     ToggleProcess(usize),
     ScrollTable(usize, usize, usize, f32),
     Decide(u64, ApprovalDecision),
-    Attach(bool),
     Detach(usize),
     RemoveImage(usize),
-    TogglePlan,
-    ToggleReview,
     StartReview(winc_agent::ReviewTarget),
     Compact,
-    ToggleAutoContext,
     RevertAll,
     RevertFile(PathBuf),
     WorkspacePromptConfirm,
@@ -1266,8 +1261,6 @@ pub(crate) struct Panel {
     pub(crate) workspace_parallel: bool,
     pub(crate) attachments: Vec<std::rc::Rc<editor::Attachment>>,
     pub(crate) images: Vec<std::rc::Rc<DraftImage>>,
-    pending_auto_context: Option<std::rc::Rc<editor::Attachment>>,
-    pub(crate) auto_context: bool,
     pub(crate) history_ui: management::HistoryState,
     pub(crate) capabilities: winc_agent::Capabilities,
     default_plan_mode: bool,
@@ -1275,7 +1268,6 @@ pub(crate) struct Panel {
     pub(crate) tab: Tab,
     pub(crate) permissions: PermissionMode,
     pub(crate) permissions_open: bool,
-    pub(crate) review_open: bool,
     catalog: Catalog,
     default_model: Option<String>,
     default_effort: Option<String>,
@@ -1330,8 +1322,6 @@ impl Panel {
             workspace_parallel: false,
             attachments: Vec::new(),
             images: Vec::new(),
-            pending_auto_context: None,
-            auto_context: true,
             history_ui: management::HistoryState::default(),
             capabilities: winc_agent::Capabilities::default(),
             default_plan_mode: false,
@@ -1339,7 +1329,6 @@ impl Panel {
             tab: Tab::Chat,
             permissions: PermissionMode::Ask,
             permissions_open: false,
-            review_open: false,
             catalog: Catalog::default(),
             default_model: None,
             default_effort: None,
@@ -1412,12 +1401,11 @@ impl Panel {
         if !self.workspace_prompt_can_confirm() {
             return false;
         }
-        let Some(prompt) = self.workspace_prompt.take() else {
+        let Some(_) = self.workspace_prompt.take() else {
             return false;
         };
         self.workspace_prompt_required = false;
-        self.pending_auto_context = prompt.auto_context;
-        self.send_with_auto(None);
+        self.send();
         true
     }
 
@@ -1948,11 +1936,11 @@ impl Panel {
         self.images = draft.images;
     }
 
-    fn enqueue_with_auto(&mut self, auto_context: Option<editor::Attachment>) {
+    fn enqueue(&mut self) {
         if !self.can_send() {
             return;
         }
-        let mut draft = self.draft_message();
+        let draft = self.draft_message();
         let Some(session) = self.current_mut() else {
             return;
         };
@@ -1960,14 +1948,6 @@ impl Panel {
             session.queue.insert(index.min(session.queue.len()), draft);
             self.put_draft(previous);
         } else {
-            if let Some(auto) = auto_context
-                && !draft
-                    .attachments
-                    .iter()
-                    .any(|item| item.path_str() == auto.path_str())
-            {
-                draft.attachments.push(std::rc::Rc::new(auto));
-            }
             session.queue.push_back(draft);
             self.field.set_text("");
             self.attachments.clear();
@@ -2035,18 +2015,10 @@ impl Panel {
     }
 
     fn send(&mut self) {
-        self.send_with_auto(None);
-    }
-
-    fn send_with_auto(&mut self, auto_context: Option<editor::Attachment>) {
         if !self.can_send() {
             return;
         }
-        let auto_context = auto_context
-            .map(std::rc::Rc::new)
-            .or_else(|| self.pending_auto_context.take());
         if self.workspace_prompt.is_some() {
-            self.pending_auto_context = auto_context;
             return;
         }
         if self.workspace_prompt_required
@@ -2054,14 +2026,10 @@ impl Panel {
                 .current()
                 .is_none_or(|session| session.transcript.cards.is_empty())
         {
-            self.workspace_prompt = Some(WorkspacePrompt {
-                auto_context,
-                scroll: 0,
-            });
+            self.workspace_prompt = Some(WorkspacePrompt { scroll: 0 });
             return;
         }
         let Some(session) = self.current() else {
-            self.pending_auto_context = auto_context;
             self.new_conversation(true);
             return;
         };
@@ -2069,14 +2037,6 @@ impl Panel {
         let mut prompt = text.clone();
         for attachment in &self.attachments {
             attachment.append_to(&mut prompt);
-        }
-        if let Some(auto) = &auto_context
-            && !self
-                .attachments
-                .iter()
-                .any(|item| item.path_str() == auto.path_str())
-        {
-            auto.append_to(&mut prompt);
         }
         if !session.loaded {
             return;
@@ -2253,7 +2213,6 @@ impl Panel {
                     session.send_request = None;
                     session.stop_request = None;
                 }
-                self.pending_auto_context = None;
             }
             Event::RequestFailed(id, error) => {
                 if self.rate_limits_request == Some(id) {
@@ -2268,7 +2227,6 @@ impl Panel {
                 self.catalog_failed(id);
                 if self.opening.is_some_and(|opening| opening.request == id) {
                     self.opening = None;
-                    self.pending_auto_context = None;
                 }
                 let mut trigger_deferred_send = false;
                 let selected = self.selected.clone();
@@ -3045,7 +3003,6 @@ impl App {
             panel.shown = false;
             panel.permissions_open = false;
             panel.worktree_open = false;
-            panel.review_open = false;
             panel.hide_scrollbar();
             panel.flush_all_streams();
             panel.hits.clear();
@@ -3093,7 +3050,6 @@ impl App {
         };
         panel.permissions_open = false;
         panel.worktree_open = false;
-        panel.review_open = false;
         panel.provider = None;
         panel.accepts_images = panel.backend == Backend::Codex;
         panel.capabilities = winc_agent::Capabilities::default();
@@ -3439,13 +3395,12 @@ impl App {
             self.request_redraw();
             return;
         }
-        let auto_context = self.active_auto_context();
         let prompt_opened;
         if let Some(panel) = &mut self.agent {
             if panel.can_stop() || panel.editing_queue() {
-                panel.enqueue_with_auto(auto_context);
+                panel.enqueue();
             } else {
-                panel.send_with_auto(auto_context);
+                panel.send();
             }
             prompt_opened = panel.workspace_prompt_open();
             self.persist_agent_preferences();
@@ -3680,8 +3635,7 @@ impl App {
             if let Some(panel) = &mut self.agent {
                 let prompt_closed = panel.cancel_workspace_prompt();
                 let overlay_closed = std::mem::take(&mut panel.permissions_open)
-                    || std::mem::take(&mut panel.worktree_open)
-                    || std::mem::take(&mut panel.review_open);
+                    || std::mem::take(&mut panel.worktree_open);
                 if prompt_closed || overlay_closed {
                     self.request_redraw();
                 }
@@ -3758,21 +3712,6 @@ impl App {
                     Hit::CreateWorktree => self.create_agent_worktree(),
                     _ => {}
                 }
-            }
-            self.request_redraw();
-            return true;
-        }
-        if panel.review_open {
-            panel.review_open = false;
-            if let Some(Hit::StartReview(target)) =
-                panel.hits.iter().find_map(|(rect, hit)| match hit {
-                    Hit::StartReview(target) if rect.contains(x, y) => {
-                        Some(Hit::StartReview(target.clone()))
-                    }
-                    _ => None,
-                })
-            {
-                panel.start_review(target);
             }
             self.request_redraw();
             return true;
@@ -3886,29 +3825,8 @@ impl App {
                         layout.scroll_table(section, table, pixels);
                     }
                 }
-                Hit::Attach(selection) => self.agent_attach(selection),
                 Hit::Detach(index) => panel.remove_attachment(index),
                 Hit::RemoveImage(index) => panel.remove_image(index),
-                Hit::TogglePlan => {
-                    if panel.toggle_plan_mode() {
-                        let label = if panel.plan_mode() {
-                            t!("agent-plan-mode-on")
-                        } else {
-                            t!("agent-plan-mode-off")
-                        };
-                        self.flash(label);
-                    }
-                }
-                Hit::ToggleReview => {
-                    panel.permissions_open = false;
-                    panel.worktree_open = false;
-                    if panel.capabilities.review && !panel.standalone && panel.git_repo.is_some() {
-                        panel.review_open = true;
-                        self.focus = Focus::Agent;
-                    } else {
-                        panel.start_review(winc_agent::ReviewTarget::UncommittedChanges);
-                    }
-                }
                 Hit::StartReview(target) => {
                     panel.start_review(target);
                 }
@@ -3916,9 +3834,6 @@ impl App {
                     if panel.compact_session() {
                         self.flash(t!("agent-compact-started"));
                     }
-                }
-                Hit::ToggleAutoContext => {
-                    panel.auto_context = !panel.auto_context;
                 }
                 Hit::RevertAll => self.agent_revert_all(),
                 Hit::RevertFile(path) => {
@@ -3954,14 +3869,12 @@ impl App {
                 }
                 Hit::TogglePermissions => {
                     panel.worktree_open = false;
-                    panel.review_open = false;
                     panel.permissions_open = true;
                     self.focus = Focus::Agent;
                 }
                 Hit::SetPermissions(_) | Hit::SetMode(_) => {}
                 Hit::ToggleWorktrees => {
                     panel.permissions_open = false;
-                    panel.review_open = false;
                     panel.worktree_open = true;
                     self.focus = Focus::Agent;
                     self.refresh_agent_worktrees();
@@ -4187,7 +4100,6 @@ impl App {
         next.worktrees = panel.worktrees.clone();
         next.worktree_creating = panel.worktree_creating;
         next.worktree_open = false;
-        next.review_open = false;
         next.show_tab(Tab::Chat);
         panel.show_tab(Tab::Chat);
         let old = std::mem::replace(panel, next);
@@ -7321,8 +7233,19 @@ mod tests {
             },
         ];
 
-        // Toggle Plan mode on via UI button.
-        click_hit(&mut app, |h| matches!(h, Hit::TogglePlan));
+        paint(&mut app);
+        assert!(
+            !app.agent
+                .as_ref()
+                .unwrap()
+                .hits
+                .iter()
+                .any(|(_, hit)| matches!(hit, Hit::StartReview(_)))
+        );
+
+        // Plan mode remains available through the slash command.
+        app.agent.as_mut().unwrap().field.set_text("/plan");
+        app.agent_send();
         assert!(app.agent.as_ref().unwrap().plan_mode());
         assert!(app.agent.as_ref().unwrap().default_plan_mode);
 
@@ -7414,27 +7337,13 @@ mod tests {
             .unwrap()
             .event(Event::TurnEnded(turn_s2.clone(), TurnStatus::Completed));
 
-        // Review menu exposes UncommittedChanges and non-current BaseBranch("main").
-        click_hit(&mut app, |h| matches!(h, Hit::ToggleReview));
-        assert!(app.agent.as_ref().unwrap().review_open);
-        paint(&mut app);
-        let hits = &app.agent.as_ref().unwrap().hits;
-        assert!(hits.iter().any(|(_, h)| matches!(
-            h,
-            Hit::StartReview(winc_agent::ReviewTarget::UncommittedChanges)
-        )));
-        assert!(hits.iter().any(|(_, h)| matches!(
-            h,
-            Hit::StartReview(winc_agent::ReviewTarget::BaseBranch(branch)) if branch == "main"
-        )));
-
-        click_hit(&mut app, |h| {
-            matches!(
-                h,
-                Hit::StartReview(winc_agent::ReviewTarget::BaseBranch(branch)) if branch == "main"
-            )
-        });
-        assert!(!app.agent.as_ref().unwrap().review_open);
+        // Review targets remain available through the slash command.
+        app.agent
+            .as_mut()
+            .unwrap()
+            .field
+            .set_text("/review base main");
+        app.agent_send();
         assert!(commands.borrow().iter().any(|(_, cmd)| matches!(
             cmd,
             Command::Review { session, target }
@@ -7812,7 +7721,7 @@ mod tests {
         clippy::disallowed_methods,
         reason = "unit test creates temporary workspace files and drop fixtures"
     )]
-    fn p0_multi_attachments_auto_context_live_at_and_drops() {
+    fn multi_attachments_live_at_and_drops() {
         let base = test_temp_dir("agent-p0-attach");
         std::fs::create_dir_all(base.join("a")).unwrap();
         std::fs::create_dir_all(base.join("b")).unwrap();
@@ -7914,25 +7823,20 @@ mod tests {
             panel.images.clear();
         }
 
-        // Auto-context attaches active file once, deduplicates against manual attach, and can toggle off.
+        // The active file is no longer attached automatically.
         app.open_path(&root.join("a/mod.rs"));
-        assert_eq!(
-            app.active_auto_context_file_name(app.agent.as_ref().unwrap())
-                .as_deref(),
-            Some("mod.rs")
-        );
         paint(&mut app);
         assert!(
-            app.agent
+            !app.agent
                 .as_ref()
                 .unwrap()
                 .hits
                 .iter()
-                .any(|(_, h)| matches!(h, Hit::ToggleAutoContext))
+                .any(|(_, hit)| matches!(hit, Hit::StartReview(_)))
         );
         app.agent.as_mut().unwrap().field.set_text("explain");
         app.agent_send();
-        let req1 = commands
+        let (req1_id, req1_text) = commands
             .borrow()
             .iter()
             .rev()
@@ -7940,8 +7844,8 @@ mod tests {
                 Command::Send { text, .. } => Some((*id, text.clone())),
                 _ => None,
             })
-            .expect("auto-context Send");
-        assert!(req1.1.contains("a/mod.rs") || req1.1.contains("a\\mod.rs"));
+            .expect("plain Send");
+        assert_eq!(req1_text, "explain");
         let turn1 = TurnKey {
             session: "s1".into(),
             turn: "t1".into(),
@@ -7949,44 +7853,22 @@ mod tests {
         app.agent
             .as_mut()
             .unwrap()
-            .event(Event::TurnStarted(Some(req1.0), turn1.clone()));
+            .event(Event::TurnStarted(Some(req1_id), turn1.clone()));
         app.agent
             .as_mut()
             .unwrap()
             .event(Event::TurnEnded(turn1, TurnStatus::Completed));
 
+        // Manual attach remains available through the existing command/shortcut.
         app.agent_attach(false);
-        app.agent.as_mut().unwrap().field.set_text("explain again");
-        app.agent_send();
-        let req2 = commands
-            .borrow()
-            .iter()
-            .rev()
-            .find_map(|(id, cmd)| match cmd {
-                Command::Send { text, .. } => Some((*id, text.clone())),
-                _ => None,
-            })
-            .expect("dedup Send");
-        assert!(!req2.1.contains("Active editor file:"));
-        let turn2 = TurnKey {
-            session: "s1".into(),
-            turn: "t2".into(),
-        };
+        assert_eq!(app.agent.as_ref().unwrap().attachments.len(), 1);
         app.agent
             .as_mut()
             .unwrap()
-            .event(Event::TurnStarted(Some(req2.0), turn2.clone()));
-        app.agent
-            .as_mut()
-            .unwrap()
-            .event(Event::TurnEnded(turn2, TurnStatus::Completed));
-
-        click_hit(&mut app, |h| matches!(h, Hit::ToggleAutoContext));
-        assert!(!app.agent.as_ref().unwrap().auto_context);
-        app.agent.as_mut().unwrap().attachments.clear();
-        app.agent.as_mut().unwrap().field.set_text("plain");
+            .field
+            .set_text("explain attached");
         app.agent_send();
-        let req3_text = commands
+        let req2_text = commands
             .borrow()
             .iter()
             .rev()
@@ -7994,8 +7876,8 @@ mod tests {
                 Command::Send { text, .. } => Some(text.clone()),
                 _ => None,
             })
-            .expect("plain Send");
-        assert!(!req3_text.contains("mod.rs"));
+            .expect("attached Send");
+        assert!(req2_text.contains("a/mod.rs") || req2_text.contains("a\\mod.rs"));
 
         // Live `@` file completion on composer change.
         let panel = app.agent.as_mut().unwrap();
@@ -8227,7 +8109,7 @@ mod tests {
             };
             panel.event(Event::TurnStarted(None, turn.clone()));
             panel.field.set_text("queued in s1");
-            panel.enqueue_with_auto(None);
+            panel.enqueue();
             panel.event(Event::TurnEnded(turn, TurnStatus::Completed));
         }
         commands.borrow_mut().clear();

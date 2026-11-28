@@ -123,7 +123,6 @@ impl Panel {
 
     /// Starts an inline code review via native RPC (`review/start`) or ACP `/review`.
     pub(super) fn start_review(&mut self, target: ReviewTarget) -> bool {
-        self.review_open = false;
         if !self.can_review() {
             return false;
         }
