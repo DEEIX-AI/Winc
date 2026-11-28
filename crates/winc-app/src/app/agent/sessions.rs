@@ -431,6 +431,7 @@ impl Panel {
         self.selection = None;
         self.completion = composer::Completion::default();
         self.scroll = 0.0;
+        self.hide_scrollbar();
     }
 }
 

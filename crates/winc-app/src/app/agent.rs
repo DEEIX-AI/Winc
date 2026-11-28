@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 mod composer;
 mod editor;
+mod scrollbar;
 mod sessions;
 mod stream;
 pub(crate) use editor::Link;
@@ -1176,6 +1177,7 @@ pub(crate) struct Panel {
     opening: Option<Opening>,
     approvals: Vec<Approval>,
     elicitations: Vec<ElicitationDraft>,
+    scrollbar: scrollbar::ScrollbarReveal,
     timer_wake: Option<Instant>,
 }
 
@@ -1229,8 +1231,25 @@ impl Panel {
             opening: None,
             approvals: Vec::new(),
             elicitations: Vec::new(),
+            scrollbar: scrollbar::ScrollbarReveal::default(),
             timer_wake: None,
         }
+    }
+
+    pub(super) fn reveal_scrollbar(&mut self, now: Instant, animate: bool) {
+        self.scrollbar.on_scroll(now, animate);
+    }
+
+    pub(crate) fn hide_scrollbar(&mut self) {
+        self.scrollbar.hide();
+    }
+
+    pub(crate) fn scrollbar_opacity(&mut self, animate: bool) -> f32 {
+        self.scrollbar.opacity_at(Instant::now(), animate)
+    }
+
+    fn scrollbar_animating(&self, now: Instant) -> bool {
+        self.scrollbar.animating_at(now)
     }
 
     pub(super) fn apply_saved_preferences(&mut self, state: &winc_config::State) {
@@ -2575,6 +2594,7 @@ impl App {
             panel.shown = false;
             panel.permissions_open = false;
             panel.worktree_open = false;
+            panel.hide_scrollbar();
             panel.flush_all_streams();
             panel.hits.clear();
             if self.focus == Focus::Agent {
@@ -2724,6 +2744,19 @@ impl App {
     }
 
     fn agent_pane_timer_tick(&mut self, now: Instant) -> Option<Instant> {
+        let animations_on = self.animations_on();
+        let (scrollbar_wake, scrollbar_redraw) = {
+            let panel = self.agent.as_mut()?;
+            if panel.shown {
+                panel.scrollbar.tick(now, animations_on)
+            } else {
+                panel.scrollbar.hide();
+                (None, false)
+            }
+        };
+        if scrollbar_redraw {
+            self.request_redraw();
+        }
         let panel = self.agent.as_mut()?;
         let quota_wake = if panel.shown
             && panel.connection == Connection::Ready
@@ -2740,6 +2773,7 @@ impl App {
         } else {
             None
         };
+        let base_wake = quota_wake.into_iter().chain(scrollbar_wake).min();
         let process_animating = panel.tab == Tab::Chat
             && panel.approval().is_none()
             && panel
@@ -2747,12 +2781,12 @@ impl App {
                 .is_some_and(|session| session.transcript.process_animating);
         if !panel.shown || !(panel.busy() || process_animating || panel.worktree_creating) {
             panel.timer_wake = None;
-            return quota_wake;
+            return base_wake;
         }
         if let Some(wake) = panel.timer_wake
             && now < wake
         {
-            return Some(quota_wake.map_or(wake, |quota| quota.min(wake)));
+            return Some(base_wake.map_or(wake, |base| base.min(wake)));
         }
         let next = now + Duration::from_millis(if process_animating { 16 } else { 33 });
         let redraw = panel.timer_wake.is_some();
@@ -2760,7 +2794,7 @@ impl App {
         if redraw {
             self.request_redraw();
         }
-        Some(quota_wake.map_or(next, |quota| quota.min(next)))
+        Some(base_wake.map_or(next, |base| base.min(next)))
     }
 
     pub(super) fn advance_agent_stream(&mut self, now: Instant) {
@@ -2807,16 +2841,18 @@ impl App {
         if !self.animations_on() {
             return false;
         }
+        let now = Instant::now();
         let active = |panel: &Panel| {
             panel.shown
-                && panel.tab == Tab::Chat
-                && panel.approval().is_none()
-                && panel.elicitation().is_none()
-                && panel.current().is_some_and(|session| {
-                    session.transcript.has_stream_pending()
-                        || session.transcript.follow_animating
-                        || session.transcript.process_animating
-                })
+                && (panel.scrollbar_animating(now)
+                    || (panel.tab == Tab::Chat
+                        && panel.approval().is_none()
+                        && panel.elicitation().is_none()
+                        && panel.current().is_some_and(|session| {
+                            session.transcript.has_stream_pending()
+                                || session.transcript.follow_animating
+                                || session.transcript.process_animating
+                        })))
         };
         self.agent.as_deref().is_some_and(active)
             || (self.agent_split && self.agent_peer.as_deref().is_some_and(active))
@@ -3693,6 +3729,7 @@ impl App {
         if !self.agent_rects().body.contains(x, y) {
             return false;
         }
+        let animations_on = self.animations_on();
         if let Some(panel) = &mut self.agent {
             if panel.queue_viewport.contains(x, y) {
                 panel.queue_scroll = (panel.queue_scroll + pixels).max(0.0);
@@ -3700,6 +3737,9 @@ impl App {
                 panel.field.wheel_scroll(pixels);
             } else if panel.viewport.contains(x, y) {
                 panel.scroll_viewport(pixels);
+                if pixels != 0.0 {
+                    panel.reveal_scrollbar(Instant::now(), animations_on);
+                }
             }
             self.request_redraw();
         }
@@ -5836,5 +5876,85 @@ mod tests {
         assert!(panel.worktrees.len() >= 2);
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn chat_scrollbar_stays_hidden_until_mouse_scroll_and_fades_out_after_hold() {
+        let (mut app, key) = test_panel(0);
+        app.config.ui_animations = Some(true);
+        app.agent.as_mut().unwrap().event(Event::Delta(
+            key.clone(),
+            "long".into(),
+            DeltaKind::Message,
+            "- Line in overflowing conversation\n".repeat(120),
+        ));
+        paint(&mut app);
+
+        let now = Instant::now();
+        {
+            let panel = app.agent.as_mut().unwrap();
+            assert_eq!(panel.scrollbar.opacity_at(now, true), 0.0);
+        }
+        assert!(!app.agent_animating());
+
+        // Streaming updates (auto-follow) keep the overlay scrollbar hidden.
+        app.agent.as_mut().unwrap().ingest_event(
+            Event::Delta(
+                key,
+                "long".into(),
+                DeltaKind::Message,
+                "- More streamed lines\n".repeat(20),
+            ),
+            true,
+        );
+        app.advance_agent_stream(now + Duration::from_millis(16));
+        paint(&mut app);
+        assert_eq!(
+            app.agent
+                .as_mut()
+                .unwrap()
+                .scrollbar
+                .opacity_at(now + Duration::from_millis(32), true),
+            0.0
+        );
+
+        // Explicit mouse scroll reveals the scrollbar and schedules hold expiry.
+        let area = app.agent.as_ref().unwrap().viewport;
+        assert!(app.scroll_agent(area.x + 5.0, area.y + 5.0, -120.0));
+        assert!(app.agent_animating());
+        let t_scroll = Instant::now();
+        assert!(
+            app.agent
+                .as_mut()
+                .unwrap()
+                .scrollbar
+                .opacity_at(t_scroll + Duration::from_millis(50), true)
+                > 0.0
+        );
+        let wake = app.agent_timer_tick(t_scroll + Duration::from_millis(10));
+        assert!(wake.is_some());
+
+        // After SCROLLBAR_HOLD expires, agent_timer_tick initiates fade-out to 0.0.
+        let after_hold = t_scroll + scrollbar::SCROLLBAR_HOLD + Duration::from_millis(5);
+        app.agent_timer_tick(after_hold);
+        assert!(app.agent.as_ref().unwrap().scrollbar.animating_at(after_hold));
+        let mid_fade = app
+            .agent
+            .as_mut()
+            .unwrap()
+            .scrollbar
+            .opacity_at(after_hold + Duration::from_millis(150), true);
+        assert!(mid_fade > 0.0 && mid_fade < 1.0);
+
+        let faded = after_hold + scrollbar::SCROLLBAR_HIDE;
+        assert_eq!(
+            app.agent
+                .as_mut()
+                .unwrap()
+                .scrollbar
+                .opacity_at(faded, true),
+            0.0
+        );
+        assert!(!app.agent.as_ref().unwrap().scrollbar.animating_at(faded));
     }
 }

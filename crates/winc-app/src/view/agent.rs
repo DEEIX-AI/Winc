@@ -2176,21 +2176,26 @@ fn draw_elicitation(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel, are
     panel.max_scroll = (content_h - viewport.h).max(0.0);
     panel.scroll = panel.scroll.min(panel.max_scroll);
     if content_h > viewport.h {
-        let thumb = (viewport.h * viewport.h / content_h)
-            .max(18.0)
-            .min(viewport.h);
-        let fraction = if panel.max_scroll > 0.0 {
-            (panel.scroll / panel.max_scroll).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let thumb_y = viewport.y + (viewport.h - thumb) * fraction;
-        frame.rect_clipped(
-            Rect::new(viewport.right() - 4.0, thumb_y, 3.0, thumb),
-            p.border,
-            2.0,
-            viewport,
-        );
+        let opacity = panel.scrollbar_opacity(app.animations_on());
+        if opacity > 0.005 {
+            let thumb = (viewport.h * viewport.h / content_h)
+                .max(18.0)
+                .min(viewport.h);
+            let fraction = if panel.max_scroll > 0.0 {
+                (panel.scroll / panel.max_scroll).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let thumb_y = viewport.y + (viewport.h - thumb) * fraction;
+            frame.rect_clipped(
+                Rect::new(viewport.right() - 4.0, thumb_y, 3.0, thumb),
+                p.border.alpha(p.border.a * opacity),
+                2.0,
+                viewport,
+            );
+        }
+    } else {
+        panel.hide_scrollbar();
     }
     panel.hits = hits;
     if let Some(cursor) = ime_cursor {
@@ -2589,19 +2594,24 @@ fn draw_chat(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect) {
                 .map(Card::display_height)
                 .sum::<f32>();
         if total > area.h {
-            let thumb = (area.h * area.h / total).max(18.0).min(area.h);
-            let fraction = if at_bottom {
-                1.0
-            } else {
-                (position / (total - area.h)).clamp(0.0, 1.0)
-            };
-            let y = area.y + (area.h - thumb) * fraction;
-            frame.rect_clipped(
-                Rect::new(area.right() - 4.0, y, 3.0, thumb),
-                app.palette.border,
-                2.0,
-                area,
-            );
+            let opacity = panel.scrollbar_opacity(app.animations_on());
+            if opacity > 0.005 {
+                let thumb = (area.h * area.h / total).max(18.0).min(area.h);
+                let fraction = if at_bottom {
+                    1.0
+                } else {
+                    (position / (total - area.h)).clamp(0.0, 1.0)
+                };
+                let y = area.y + (area.h - thumb) * fraction;
+                frame.rect_clipped(
+                    Rect::new(area.right() - 4.0, y, 3.0, thumb),
+                    app.palette.border.alpha(app.palette.border.a * opacity),
+                    2.0,
+                    area,
+                );
+            }
+        } else {
+            panel.hide_scrollbar();
         }
         if let Some(enabled) = older.filter(|_| first == 0 && offset == 0.0) {
             let label = if enabled {
