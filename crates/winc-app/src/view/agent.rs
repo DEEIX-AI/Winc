@@ -1577,12 +1577,10 @@ fn draw_catalog(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect)
         Tab::History => panel
             .history()
             .iter()
+            // Freshly created sessions without any prompt are not worth listing.
+            .filter(|session| !session.title.trim().is_empty())
             .map(|session| {
-                let title = if session.title.is_empty() {
-                    t!("agent-untitled").into()
-                } else {
-                    session.title.replace(['\n', '\r'], " ")
-                };
+                let title = session.title.replace(['\n', '\r'], " ");
                 let title = if panel.pending(&session.id) {
                     t!("agent-session-active", name = title.as_str())
                 } else {
