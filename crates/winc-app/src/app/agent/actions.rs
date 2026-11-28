@@ -17,8 +17,7 @@ impl Panel {
                 .current()
                 .map_or(self.default_plan_mode, |session| session.plan_mode);
         }
-        self.current_mode()
-            .is_some_and(is_plan_mode_option)
+        self.current_mode().is_some_and(is_plan_mode_option)
     }
 
     /// Explicitly sets Plan Mode on or off when supported by the backend.

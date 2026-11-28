@@ -111,19 +111,16 @@ impl App {
                 .current()
                 .and_then(|s| s.turn_checkpoints.get(key).cloned())
         });
-        let trusted_fp = winc_editor::git::find_root(&root).and_then(|repo| self.state.trusted_repo(&repo));
-        let backup = match stash_revert_backup(
-            self.git.tool.get().as_ref(),
-            &root,
-            &valid,
-            trusted_fp,
-        ) {
-            Ok(backup) => backup,
-            Err(error) => {
-                self.flash(t!("agent-revert-failed", error = error.as_str()));
-                return;
-            }
-        };
+        let trusted_fp =
+            winc_editor::git::find_root(&root).and_then(|repo| self.state.trusted_repo(&repo));
+        let backup =
+            match stash_revert_backup(self.git.tool.get().as_ref(), &root, &valid, trusted_fp) {
+                Ok(backup) => backup,
+                Err(error) => {
+                    self.flash(t!("agent-revert-failed", error = error.as_str()));
+                    return;
+                }
+            };
 
         let trash = self.trash;
         let Some(proxy) = self.link.proxy.clone() else {
@@ -386,10 +383,7 @@ fn stash_tip(git: Option<&winc_editor::git::Git>, repo: &Path) -> Result<Option<
     if let Some(git) = git {
         return Ok(git.stash_tip(repo));
     }
-    let output = run_git(
-        repo,
-        &["rev-parse", "--verify", "--quiet", "refs/stash"],
-    )?;
+    let output = run_git(repo, &["rev-parse", "--verify", "--quiet", "refs/stash"])?;
     if !output.status.success() {
         return Ok(None);
     }
@@ -455,8 +449,7 @@ fn revert_in_root(
             let restored = match entry {
                 Some(bytes) => (|| -> Result<(), String> {
                     if let Some(parent) = path.parent() {
-                        winc_backend::fs::create_dir_all(parent)
-                            .map_err(|err| err.to_string())?;
+                        winc_backend::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
                     }
                     winc_backend::fs::write(path, bytes).map_err(|err| err.to_string())
                 })(),
@@ -484,11 +477,7 @@ fn revert_in_root(
         }
 
         let Some(repo_root) = repo.as_deref() else {
-            failed.push(format!(
-                "{}: {}",
-                rel.display(),
-                t!("agent-revert-no-git")
-            ));
+            failed.push(format!("{}: {}", rel.display(), t!("agent-revert-no-git")));
             continue;
         };
         let repo_rel = path.strip_prefix(repo_root).unwrap_or(rel);
@@ -591,8 +580,15 @@ fn restore_with_git_cli(
     let head_spec = format!("HEAD:{rel_arg}");
     let in_head = run(&["cat-file", "-e", &head_spec]).map_err(|err| err.to_string())?;
     if in_head.status.success() {
-        let out = run(&["restore", "--source=HEAD", "--staged", "--worktree", "--", rel_arg])
-            .map_err(|err| err.to_string())?;
+        let out = run(&[
+            "restore",
+            "--source=HEAD",
+            "--staged",
+            "--worktree",
+            "--",
+            rel_arg,
+        ])
+        .map_err(|err| err.to_string())?;
         if out.status.success() {
             return Ok(());
         }
@@ -609,7 +605,8 @@ fn restore_with_git_cli(
     }
 
     // Not present in HEAD: verify status command also works before trashing untracked/newly-added file.
-    let status = run(&["status", "--porcelain=v1", "--", rel_arg]).map_err(|err| err.to_string())?;
+    let status =
+        run(&["status", "--porcelain=v1", "--", rel_arg]).map_err(|err| err.to_string())?;
     if !status.status.success() {
         return Err(String::from_utf8_lossy(&status.stderr).trim().to_owned());
     }

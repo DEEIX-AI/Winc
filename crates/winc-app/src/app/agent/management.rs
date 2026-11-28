@@ -174,8 +174,10 @@ impl Panel {
     pub(super) fn session_archived(&mut self, id: &str) {
         self.catalog.history.retain(|entry| entry.id != id);
         self.conversations.remove(id);
-        self.approvals.retain(|approval| approval.turn.session != id);
-        self.elicitations.retain(|draft| draft.request.session != id);
+        self.approvals
+            .retain(|approval| approval.turn.session != id);
+        self.elicitations
+            .retain(|draft| draft.request.session != id);
         if self.selected.as_deref() == Some(id) {
             self.selected = None;
             self.field.set_text("");

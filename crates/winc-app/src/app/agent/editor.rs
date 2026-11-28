@@ -49,16 +49,11 @@ impl Attachment {
     }
 
     pub(crate) fn label_with_disambiguation(&self, all: &[Rc<Self>]) -> String {
-        let my_name = Path::new(&self.path)
-            .file_name()
-            .and_then(|n| n.to_str());
+        let my_name = Path::new(&self.path).file_name().and_then(|n| n.to_str());
         let duplicate = my_name.is_some_and(|name| {
             all.iter()
                 .filter(|other| {
-                    Path::new(&other.path)
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        == Some(name)
+                    Path::new(&other.path).file_name().and_then(|n| n.to_str()) == Some(name)
                 })
                 .count()
                 > 1

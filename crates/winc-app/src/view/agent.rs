@@ -363,20 +363,16 @@ fn draw_catalog(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect)
                 )
             })
             .collect(),
-        Tab::Backends => [
-            Backend::Codex,
-            Backend::Claude,
-            Backend::Antigravity,
-        ]
-        .into_iter()
-        .map(|backend| {
-            (
-                backend.name().into(),
-                Hit::ChooseBackend(backend),
-                panel.backend == backend,
-            )
-        })
-        .collect(),
+        Tab::Backends => [Backend::Codex, Backend::Claude, Backend::Antigravity]
+            .into_iter()
+            .map(|backend| {
+                (
+                    backend.name().into(),
+                    Hit::ChooseBackend(backend),
+                    panel.backend == backend,
+                )
+            })
+            .collect(),
         _ => return,
     };
     if panel.tab == Tab::Models {
@@ -733,9 +729,11 @@ impl SelectionPaint {
                 }
             }
         }
-        let (words, paragraphs, section_len) = match self.ranges.as_ref().filter(|ranges| {
-            ranges.card == self.card && ranges.section == section
-        }) {
+        let (words, paragraphs, section_len) = match self
+            .ranges
+            .as_ref()
+            .filter(|ranges| ranges.card == self.card && ranges.section == section)
+        {
             Some(ranges) => (
                 ranges.words.clone(),
                 ranges.paragraphs.clone(),

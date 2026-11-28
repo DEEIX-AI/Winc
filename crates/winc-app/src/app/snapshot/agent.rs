@@ -189,13 +189,7 @@ fn agent_split_draws_solid_divider_without_bleeding_editor_underneath() {
 
     let root = sample_folder("agent-split-divider");
     let mut app = app_with(&root, false);
-    let file = app
-        .editor
-        .workspace
-        .as_ref()
-        .unwrap()
-        .root
-        .join("short.rs");
+    let file = app.editor.workspace.as_ref().unwrap().root.join("short.rs");
     app.open_path(&file);
     app.toggle_agent();
     app.agent.as_mut().unwrap().width = 600.0;

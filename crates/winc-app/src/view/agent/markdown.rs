@@ -176,10 +176,7 @@ pub(super) fn draw(
                         clip,
                         span.advances.clone(),
                         rich.text(),
-                        rich.text()
-                            .trim_end_matches(['\r', '\n'])
-                            .chars()
-                            .count(),
+                        rich.text().trim_end_matches(['\r', '\n']).chars().count(),
                     );
                 }
                 actions.frame.text_faux(

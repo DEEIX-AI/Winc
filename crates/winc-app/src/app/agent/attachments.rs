@@ -14,11 +14,7 @@ impl Panel {
     /// Adds or refreshes a text/code attachment in the composer.
     pub(super) fn push_attachment(&mut self, attached: editor::Attachment) -> bool {
         let key = attached.key();
-        if let Some(existing) = self
-            .attachments
-            .iter_mut()
-            .find(|item| item.key() == key)
-        {
+        if let Some(existing) = self.attachments.iter_mut().find(|item| item.key() == key) {
             *existing = Rc::new(attached);
             return true;
         }
@@ -41,11 +37,9 @@ impl Panel {
     pub(super) fn remove_attachment(&mut self, index: usize) {
         if index < self.attachments.len() {
             self.attachments.remove(index);
-            if self
-                .error
-                .as_deref()
-                .is_some_and(|error| error == t!("agent-attachments-limit", count = MAX_ATTACHMENTS))
-            {
+            if self.error.as_deref().is_some_and(|error| {
+                error == t!("agent-attachments-limit", count = MAX_ATTACHMENTS)
+            }) {
                 self.error = None;
             }
         }

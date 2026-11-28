@@ -182,15 +182,12 @@ fn expanded_text_selection(
             .copied()
             .find(|&(start, end)| start <= point.offset && point.offset < end)
             .or_else(|| {
-                point
-                    .offset
-                    .checked_sub(1)
-                    .and_then(|at| {
-                        words
-                            .iter()
-                            .copied()
-                            .find(|&(start, end)| start <= at && at < end)
-                    })
+                point.offset.checked_sub(1).and_then(|at| {
+                    words
+                        .iter()
+                        .copied()
+                        .find(|&(start, end)| start <= at && at < end)
+                })
             }),
         3 => paragraphs
             .iter()

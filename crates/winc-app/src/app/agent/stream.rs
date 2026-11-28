@@ -61,7 +61,11 @@ impl HoldState {
             return true;
         };
         if rest_len > state.observed_len {
-            state.first_held = if state.timed_out { now } else { state.first_held };
+            state.first_held = if state.timed_out {
+                now
+            } else {
+                state.first_held
+            };
             state.last_growth = now;
             state.observed_len = rest_len;
             state.timed_out = false;
@@ -191,9 +195,9 @@ impl LineContext {
                     }
                     LineFenceProbe::Run { ch: fch, len }
                     | LineFenceProbe::CloseTrail { ch: fch, len }
-                        if self
-                            .in_fence
-                            .is_some_and(|(open_ch, open_len)| open_ch == fch && len >= open_len) =>
+                        if self.in_fence.is_some_and(|(open_ch, open_len)| {
+                            open_ch == fch && len >= open_len
+                        }) =>
                     {
                         self.in_fence = None;
                     }
@@ -220,8 +224,7 @@ impl LineContext {
             }
             self.table_line.has_pipe |= ch == '|';
             self.table_line.has_dash |= ch == '-';
-            self.table_line.separator_chars &=
-                matches!(ch, '|' | '-' | ':' | ' ' | '\t' | '\r');
+            self.table_line.separator_chars &= matches!(ch, '|' | '-' | ':' | ' ' | '\t' | '\r');
             self.line_start = false;
             if self.line_indent_only {
                 if ch == ' ' && self.line_indent_spaces < 3 {
@@ -294,12 +297,7 @@ enum Unit {
 }
 
 /// Plans how many bytes to release from `rest` within `budget` columns.
-pub(super) fn plan_chunk(
-    rest: &str,
-    ctx: &LineContext,
-    budget: f32,
-    can_hold: bool,
-) -> ChunkPlan {
+pub(super) fn plan_chunk(rest: &str, ctx: &LineContext, budget: f32, can_hold: bool) -> ChunkPlan {
     let mut ctx = *ctx;
     let mut take_bytes = 0usize;
     let mut spent = 0.0f32;
@@ -679,9 +677,7 @@ fn try_list_prefix(s: &str, can_hold: bool) -> Option<Unit> {
         // Optional task checkbox: `[ ] `, `[x] `, `[X] `.
         if i < bytes.len() && bytes[i] == b'[' {
             let rem = &bytes[i..];
-            if matches!(rem, b"[" | b"[ " | b"[x" | b"[X" | b"[ ]" | b"[x]" | b"[X]")
-                && can_hold
-            {
+            if matches!(rem, b"[" | b"[ " | b"[x" | b"[X" | b"[ ]" | b"[x]" | b"[X]") && can_hold {
                 return Some(Unit::Hold);
             }
             if rem.len() >= 4
@@ -779,7 +775,11 @@ fn table_tail_unit(s: &str, table_header_end: usize, can_hold: bool) -> Unit {
         if bytes[row] != b'|' {
             return table_release(s, line_start);
         }
-        let Some(nl) = bytes[at..limit].iter().position(|&b| b == b'\n').map(|i| at + i) else {
+        let Some(nl) = bytes[at..limit]
+            .iter()
+            .position(|&b| b == b'\n')
+            .map(|i| at + i)
+        else {
             return if can_hold {
                 Unit::Hold
             } else {
@@ -1014,7 +1014,8 @@ fn try_link_or_image(s: &str, is_image: bool, can_hold: bool) -> Option<Unit> {
         }
     }
     let Some(label_end) = label_end else {
-        return (i == bytes.len() && bytes.len() < MAX_LINK_BYTES && can_hold).then_some(Unit::Hold);
+        return (i == bytes.len() && bytes.len() < MAX_LINK_BYTES && can_hold)
+            .then_some(Unit::Hold);
     };
     let after_bracket = label_end + 1;
     if after_bracket == bytes.len() {
@@ -1529,10 +1530,7 @@ mod tests {
             plan_chunk("[agent.rs](file:///C:/repo", &ctx, 20.0, true),
             ChunkPlan::Hold
         );
-        assert_eq!(
-            plan_chunk("[agent.rs]", &ctx, 20.0, true),
-            ChunkPlan::Hold
-        );
+        assert_eq!(plan_chunk("[agent.rs]", &ctx, 20.0, true), ChunkPlan::Hold);
         assert_eq!(
             plan_chunk("[agent.rs](file:///C:/repo", &ctx, 20.0, false),
             ChunkPlan::Release {
@@ -1729,10 +1727,7 @@ mod tests {
 
         revealed.push_str(body);
         let before_close = LineContext::from_revealed(&revealed);
-        assert_eq!(
-            plan_chunk("``", &before_close, 10.0, true),
-            ChunkPlan::Hold
-        );
+        assert_eq!(plan_chunk("``", &before_close, 10.0, true), ChunkPlan::Hold);
         assert_eq!(
             plan_chunk("```\nafter", &before_close, 1.0, true),
             ChunkPlan::Release {
@@ -1791,10 +1786,7 @@ mod tests {
                 cost: 5.0,
             }
         );
-        assert_eq!(
-            plan_chunk("Title\n-", &ctx, 10.0, true),
-            ChunkPlan::Hold
-        );
+        assert_eq!(plan_chunk("Title\n-", &ctx, 10.0, true), ChunkPlan::Hold);
 
         let bold = "**first line\nsecond line**";
         assert_eq!(
@@ -1901,7 +1893,12 @@ mod tests {
         HoldState::mark_held(&mut long_hold, t0, 1);
         for step in 1..=6 {
             let now = t0 + Duration::from_millis(step * 240);
-            assert!(HoldState::can_hold(&mut long_hold, now, 1 + step as usize, true));
+            assert!(HoldState::can_hold(
+                &mut long_hold,
+                now,
+                1 + step as usize,
+                true
+            ));
         }
         let past_max = t0 + STREAM_HOLD_MAX_TIMEOUT;
         assert!(!HoldState::can_hold(&mut long_hold, past_max, 99, true));

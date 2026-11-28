@@ -150,7 +150,10 @@ mod tests {
 
         let mid_out = expired + Duration::from_millis(150);
         let v_out = bar.opacity_at(mid_out, true);
-        assert!(v_out > 0.0 && v_out < 1.0, "expected mid fade-out, got {v_out}");
+        assert!(
+            v_out > 0.0 && v_out < 1.0,
+            "expected mid fade-out, got {v_out}"
+        );
         assert!(bar.animating_at(mid_out));
 
         let hidden = expired + SCROLLBAR_HIDE;
@@ -193,10 +196,7 @@ mod tests {
         bar.on_scroll(t0, false);
         assert_eq!(bar.opacity_at(t0, false), 1.0);
         assert!(!bar.animating_at(t0));
-        assert_eq!(
-            bar.tick(t0 + SCROLLBAR_HOLD, false),
-            (None, true)
-        );
+        assert_eq!(bar.tick(t0 + SCROLLBAR_HOLD, false), (None, true));
         assert_eq!(bar.opacity_at(t0 + SCROLLBAR_HOLD, false), 0.0);
         assert!(!bar.animating_at(t0 + SCROLLBAR_HOLD));
     }

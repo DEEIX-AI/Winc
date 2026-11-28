@@ -23,8 +23,7 @@ fn turn_input(text: String, images: &[std::sync::Arc<[u8]>]) -> Vec<Value> {
     if !text.is_empty() || images.is_empty() {
         input.push(json!({"type": "text", "text": text, "text_elements": []}));
     }
-    const BASE64: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     for image in images {
         let mut url = String::with_capacity(22 + image.len().div_ceil(3) * 4);
         url.push_str("data:image/png;base64,");
@@ -453,12 +452,7 @@ impl Protocol {
                             "Plan mode: analyze the workspace and propose a clear step-by-step plan without modifying files.\n\n{text}"
                         )
                     };
-                    (
-                        "on-request",
-                        "user",
-                        json!({"type": "readOnly"}),
-                        wire_text,
-                    )
+                    ("on-request", "user", json!({"type": "readOnly"}), wire_text)
                 } else {
                     let (approval, reviewer) = match permissions {
                         PermissionMode::Ask => ("on-request", "user"),
@@ -1337,7 +1331,9 @@ mod tests {
                 .contains("Plan mode")
         );
 
-        let (req, reply) = protocol.command(2, Command::Compact("t1".into()), root).unwrap();
+        let (req, reply) = protocol
+            .command(2, Command::Compact("t1".into()), root)
+            .unwrap();
         assert_eq!(req["method"], "thread/compact/start");
         assert!(matches!(
             protocol.reply(2, reply.unwrap(), &json!({}), root),
@@ -1417,10 +1413,14 @@ mod tests {
                 .is_err()
         );
 
-        let (req, _) = protocol.command(5, Command::ForkSession("t1".into()), root).unwrap();
+        let (req, _) = protocol
+            .command(5, Command::ForkSession("t1".into()), root)
+            .unwrap();
         assert_eq!(req["method"], "thread/fork");
 
-        let (req, reply) = protocol.command(6, Command::ArchiveSession("t1".into()), root).unwrap();
+        let (req, reply) = protocol
+            .command(6, Command::ArchiveSession("t1".into()), root)
+            .unwrap();
         assert_eq!(req["method"], "thread/archive");
         assert!(matches!(
             protocol.reply(6, reply.unwrap(), &json!({}), root),

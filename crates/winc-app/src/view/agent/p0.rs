@@ -43,7 +43,12 @@ pub(super) fn draw_images_strip(
         surface(frame, preview, p.editor_bg, p.border, RADIUS_ROW, clip);
         frame.pixels_scaled(fit, pixels.width, pixels.height, &pixels.rgba, preview);
         let close_size = size.min(18.0);
-        let remove = Rect::new(preview.right() - close_size, preview.y, close_size, close_size);
+        let remove = Rect::new(
+            preview.right() - close_size,
+            preview.y,
+            close_size,
+            close_size,
+        );
         surface(frame, remove, p.group_bg, p.border, RADIUS_ROW, clip);
         draw_button(
             frame,
@@ -151,12 +156,7 @@ pub(super) fn draw_attachments_strip(
 }
 
 /// Draws the Changes tab with per-file Diff + Revert buttons and a top Review / Revert All bar.
-pub(super) fn draw_changes_tab(
-    app: &App,
-    frame: &mut Frame<'_>,
-    panel: &mut Panel,
-    area: Rect,
-) {
+pub(super) fn draw_changes_tab(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect) {
     let Some(changes) = panel.changes().filter(|changes| !changes.is_empty()) else {
         let row = Rect::new(area.x, area.y, area.w, ROW);
         ui_text(
@@ -397,7 +397,12 @@ pub(super) fn draw_history_tab(
     panel.hits.push((search_box, Hit::HistorySearchFocus));
 
     let list_top = search_box.bottom() + SIDEBAR_LIST_GAP;
-    let list_area = Rect::new(area.x, list_top, area.w, (area.bottom() - list_top).max(0.0));
+    let list_area = Rect::new(
+        area.x,
+        list_top,
+        area.w,
+        (area.bottom() - list_top).max(0.0),
+    );
     panel.viewport = list_area;
 
     let selected_id = panel.selected_id().map(str::to_owned);
@@ -476,8 +481,14 @@ pub(super) fn draw_history_tab(
             );
             let inner = row.inset(6.0, 1.0).intersect(list_area);
             if let Some((_, ref mut field)) = panel.history_ui.renaming
-                && let Some(cursor) =
-                    draw_bar_field(app, frame, inner, field, t!("agent-rename-placeholder"), focused)
+                && let Some(cursor) = draw_bar_field(
+                    app,
+                    frame,
+                    inner,
+                    field,
+                    t!("agent-rename-placeholder"),
+                    focused,
+                )
             {
                 rename_cursor = Some(cursor);
             }

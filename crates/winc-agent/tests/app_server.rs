@@ -6,7 +6,11 @@ use std::time::{Duration, Instant};
 
 use winc_agent::{AgentProvider, Backend, CodexProvider, Command, Event, TurnStatus};
 
-fn wait(provider: &mut dyn AgentProvider, timeout: Duration, mut inspect: impl FnMut(Event) -> bool) {
+fn wait(
+    provider: &mut dyn AgentProvider,
+    timeout: Duration,
+    mut inspect: impl FnMut(Event) -> bool,
+) {
     let deadline = Instant::now() + timeout;
     loop {
         for event in provider.drain() {

@@ -339,9 +339,10 @@ fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool, sidebar: 
     if sidebar && l.sidebar.right() > 0.0 {
         frame.round_corners(l.sidebar, RADIUS_ISLAND, p.frame_bg);
     }
-    let agent_maximized = app.agent.as_ref().is_some_and(|panel| {
-        panel.shown && panel.maximized && panel.rects.body.w > 0.0
-    });
+    let agent_maximized = app
+        .agent
+        .as_ref()
+        .is_some_and(|panel| panel.shown && panel.maximized && panel.rects.body.w > 0.0);
     if editor && !agent_maximized {
         round_editor_corners(app, frame);
     }
@@ -376,7 +377,12 @@ fn draw_file_drop(app: &App, frame: &mut Frame<'_>) {
             let left_w = ((whole.w - 1.0) * 0.5).floor().max(0.0);
             if mx >= whole.x + whole.w * 0.5 {
                 let right_x = whole.x + left_w + 1.0;
-                Rect::new(right_x, whole.y, (whole.right() - right_x).max(0.0), whole.h)
+                Rect::new(
+                    right_x,
+                    whole.y,
+                    (whole.right() - right_x).max(0.0),
+                    whole.h,
+                )
             } else {
                 Rect::new(whole.x, whole.y, left_w, whole.h)
             }
