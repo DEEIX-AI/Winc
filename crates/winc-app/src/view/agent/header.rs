@@ -32,13 +32,14 @@ pub(super) fn draw_session_actions(
         if button.w <= 0.0 || button.h <= 0.0 {
             continue;
         }
-        draw_button(
+        draw_button_rounded(
             frame,
             p,
             button,
             button,
             active && button.contains(x, y),
             false,
+            RADIUS_BAR,
         );
         let color = if active { p.text_muted } else { p.text_dim };
         match hit {

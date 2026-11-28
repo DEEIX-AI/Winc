@@ -1,4 +1,6 @@
 agent-title = Codex
+agent-toggle-open = 打开 Agent 面板
+agent-toggle-close = 关闭 { $name }
 agent-notification-completed = Winc · Agent 任务已完成
 agent-notification-completed-body = 会话「{ $session }」的任务已完成。
 agent-process = 执行过程

@@ -1,4 +1,6 @@
 agent-title = Codex
+agent-toggle-open = Open Agent panel
+agent-toggle-close = Close { $name }
 agent-notification-completed = Winc · Agent task complete
 agent-notification-completed-body = The task in “{ $session }” has completed.
 agent-process = Execution process

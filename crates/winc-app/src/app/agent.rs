@@ -50,6 +50,13 @@ impl App {
         self.config.agent_enabled.unwrap_or(true)
     }
 
+    /// 当前选中的 Agent 名称；面板尚未创建时使用默认 Agent。
+    pub(crate) fn agent_name(&self) -> &'static str {
+        self.agent
+            .as_deref()
+            .map_or_else(|| Backend::default().name(), |panel| panel.backend.name())
+    }
+
     pub(crate) fn agent_writers(&self) -> Option<(&Path, usize)> {
         let panel = self.agent.as_ref()?;
         let root = panel.root.as_deref()?;

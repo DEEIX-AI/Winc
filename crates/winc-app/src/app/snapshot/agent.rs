@@ -76,6 +76,94 @@ fn agent_configuration_hides_the_entry_point() {
 }
 
 #[test]
+fn agent_entry_tooltip_names_the_agent_panel_and_active_backend() {
+    let mut app = blank_app(false);
+    app.pointer.cursor_inside = true;
+    paint(&mut app);
+    let button = codex_button(&app).unwrap();
+
+    let tooltip = |app: &mut App| {
+        app.on_mouse_move(button.0, button.1);
+        crate::view::tests::tooltip(app).unwrap().1
+    };
+    let open = winc_i18n::t!("agent-toggle-open").to_owned();
+    assert!(tooltip(&mut app).starts_with(&open));
+    if std::env::var_os("WINC_SNAPSHOT_DIR").is_some() {
+        shoot(&mut app, "agent-entry-tooltip");
+    }
+
+    app.toggle_agent();
+    app.agent.as_mut().unwrap().backend = winc_agent::Backend::Claude;
+    paint(&mut app);
+    let close = winc_i18n::t!("agent-toggle-close", name = "Claude").to_owned();
+    assert!(tooltip(&mut app).starts_with(&close));
+}
+
+#[test]
+fn agent_panel_and_actions_have_rounded_corners() {
+    use crate::app::agent::{Connection, Hit};
+
+    let mut app = blank_app(false);
+    app.window.controls = true;
+    app.pointer.cursor_inside = true;
+    paint(&mut app);
+    let entry = codex_button(&app).unwrap();
+    app.toggle_agent();
+    app.on_mouse_move(entry.0, entry.1);
+    paint(&mut app);
+
+    let entry_rect = app
+        .hits
+        .status
+        .iter()
+        .find_map(|(rect, item)| (*item == StatusItem::Agent).then_some(*rect))
+        .unwrap();
+    let background_sample = (entry_rect.x + 3.0, entry_rect.y + 4.0);
+    app.on_mouse_move(0.0, 0.0);
+    paint(&mut app);
+    assert!(near(pixel(&app, background_sample), app.palette.frame_bg));
+
+    app.on_mouse_move(entry.0, entry.1);
+    paint(&mut app);
+    let agent_hover = pixel(&app, background_sample);
+    assert!(!near(agent_hover, app.palette.frame_bg));
+    let outside = (entry_rect.x + 1.0, entry_rect.y + 1.0);
+    assert!(!near(pixel(&app, outside), app.palette.hover));
+
+    let settings = app
+        .hits
+        .status
+        .iter()
+        .find_map(|(rect, item)| (*item == StatusItem::Settings).then_some(*rect))
+        .unwrap();
+    app.on_mouse_move(settings.x + settings.w / 2.0, settings.y + settings.h / 2.0);
+    paint(&mut app);
+    let settings_sample = (settings.x + 3.0, settings.y + 4.0);
+    assert_eq!(pixel(&app, settings_sample), agent_hover);
+
+    app.agent.as_mut().unwrap().connection = Connection::Ready;
+    paint(&mut app);
+    let new = app
+        .agent
+        .as_ref()
+        .unwrap()
+        .hits
+        .iter()
+        .find_map(|(rect, hit)| matches!(hit, Hit::New).then_some(*rect))
+        .unwrap();
+    app.on_mouse_move(new.x + new.w * 0.5, new.y + new.h * 0.5);
+    paint(&mut app);
+    let outside = (new.x + 1.0, new.y + 1.0);
+    assert!(!near(pixel(&app, outside), app.palette.hover));
+
+    let panel = app.agent_rects().body;
+    assert!(near(
+        pixel(&app, (panel.x + 1.0, panel.y + 1.0)),
+        app.palette.frame_bg
+    ));
+}
+
+#[test]
 fn agent_attaches_the_editor_selection_and_opens_local_references() {
     let root = sample_folder("agent-context");
     let mut app = app_with(&root, false);

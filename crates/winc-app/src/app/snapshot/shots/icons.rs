@@ -31,6 +31,8 @@ fn snapshot_icon_sheet() {
         Box::new(|f, c, k, r| icons::chevron(f, c, 8.0, Direction::Down, k, r)),
         Box::new(|f, c, k, r| icons::close(f, c, 9.0, k, r)),
         Box::new(|f, c, k, r| icons::plus(f, c, 10.0, k, r)),
+        Box::new(icons::codex),
+        Box::new(icons::new_conversation),
     ];
     let mut row2: Vec<Draw> = vec![
         Box::new(|f, (x, y), k, r| icons::folder(f, (x - 7.5, y - 6.0), false, k, r)),

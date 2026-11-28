@@ -988,10 +988,13 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         }
         Hover::Status(item @ crate::app::StatusItem::Agent) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            Some((
-                rect,
-                with_key(t!("cmd-toggle-agent"), Some(Action::ToggleAgent)),
-            ))
+            let open = app.agent.as_ref().is_some_and(|panel| panel.shown);
+            let label = if open {
+                t!("agent-toggle-close", name = app.agent_name())
+            } else {
+                t!("agent-toggle-open").to_owned()
+            };
+            Some((rect, with_key(&label, Some(Action::ToggleAgent))))
         }
         Hover::Status(item @ crate::app::StatusItem::Terminal) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;

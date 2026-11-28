@@ -381,7 +381,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         let (pill, center) = icon_slot(bar, &mut right, BOX_INK, 1.0);
         let hovered = app.pointer.hover == Hover::Status(item);
         let open = app.agent.as_ref().is_some_and(|panel| panel.shown);
-        draw_button(frame, p, pill, bar, hovered, open);
+        draw_button(frame, p, pill, bar, hovered, false);
         let color = if open {
             p.accent
         } else if hovered {
