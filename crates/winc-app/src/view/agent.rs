@@ -294,38 +294,8 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel) {
     let input_width = (body.w - 2.0 * composer_pad).max(0.0);
     let wrap = wrap_area_field(app, frame, input_width, &mut panel.field, focused);
     let input_h = wrap.lines().clamp(2, 3) as f32 * fields::AREA_LINE;
-    let can_attach = project_matches
-        && !panel.standalone
-        && app
-            .editor
-            .active()
-            .is_some_and(|doc| doc.path.is_some() && doc.holds_file_text());
     let has_attachment = !panel.attachments.is_empty();
-    let show_attach = can_attach;
-    let has_plan = panel.has_plan_control();
-    let plan_on = panel.plan_mode();
-    let has_review = panel.has_review_control();
-    let can_review_turn = panel.can_review();
-    let auto_name = if project_matches && !panel.standalone {
-        app.active_auto_context_file_name(panel)
-    } else {
-        None
-    };
-    let auto_chip_label = if project_matches && !panel.standalone {
-        Some(match auto_name.as_deref() {
-            Some(name) if panel.auto_context => t!("agent-auto-context-file", name = name),
-            _ => t!("agent-auto-context").to_owned(),
-        })
-    } else {
-        None
-    };
-    let show_selection = show_attach
-        && app
-            .editor
-            .active()
-            .is_some_and(|doc| !doc.selection.is_empty());
-    let has_context =
-        has_attachment || panel.standalone || has_plan || has_review || auto_chip_label.is_some();
+    let has_context = has_attachment || panel.standalone;
     let context_h = if has_context {
         BUTTON_SMALL + SIDEBAR_LIST_GAP
     } else {
@@ -378,13 +348,6 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel) {
     } else {
         0.0
     };
-    let attach_label = t!("agent-attach-file");
-    let selection_label = t!("agent-attach-selection");
-    let selection_space = if show_selection {
-        button_width(app, frame, selection_label) + BUTTON_GAP
-    } else {
-        0.0
-    };
     let model = panel
         .model()
         .map_or(t!("agent-model"), |model| model.name.as_str());
@@ -410,30 +373,8 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel) {
         0.0
     };
     let permission_space = (permission_end - footer.x - BUTTON_GAP - model_w - model_gap).max(0.0);
-    let (permission_w, attach_w) = if show_attach {
-        let available = (permission_space - BUTTON_GAP - selection_space).max(0.0);
-        let attach_w = button_width(app, frame, attach_label)
-            .min((available - permission_width).max(available / 2.0));
-        (permission_width.min(available - attach_w), attach_w)
-    } else {
-        (permission_width.min(permission_space), 0.0)
-    };
+    let permission_w = permission_width.min(permission_space);
     let permission = Rect::new(footer.x, footer.y, permission_w, footer.h);
-    let attach = Rect::new(
-        permission_end - BUTTON_GAP - attach_w,
-        footer.y,
-        attach_w,
-        footer.h,
-    );
-    let selection_w = (selection_space - BUTTON_GAP)
-        .max(0.0)
-        .min((attach.x - BUTTON_GAP - footer.x).max(0.0));
-    let selection = Rect::new(
-        attach.x - BUTTON_GAP - selection_w,
-        footer.y,
-        selection_w,
-        footer.h,
-    );
     let model_x = if permission.w > 0.0 {
         permission.right() + BUTTON_GAP
     } else {
@@ -442,32 +383,7 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel) {
     let model_control = Rect::new(model_x, footer.y, model_w, footer.h);
 
     let context = Rect::new(footer.x, footer.y - context_h, footer.w, footer.h);
-    let plan_label = t!("agent-plan-mode");
-    let plan_w = if has_plan {
-        button_width(app, frame, plan_label).min(context.w)
-    } else {
-        0.0
-    };
-    let plan_rect = Rect::new(context.right() - plan_w, context.y, plan_w, context.h);
-    let mut right_edge = if has_plan {
-        plan_rect.x - BUTTON_GAP
-    } else {
-        context.right()
-    };
-    let review_label = t!("agent-review");
-    let review_w = if has_review {
-        button_width(app, frame, review_label).min((right_edge - context.x).max(0.0))
-    } else {
-        0.0
-    };
-    let review_rect = Rect::new(right_edge - review_w, context.y, review_w, context.h);
-    let review_button = if has_review && review_w > 0.0 {
-        right_edge = review_rect.x - BUTTON_GAP;
-        Some(review_rect)
-    } else {
-        None
-    };
-    let context_end = right_edge;
+    let context_end = context.right();
     let queue_count = panel.queued().count();
     let queue_content_h = queue_count as f32 * BUTTON;
     let queue_h = (queue_content_h + SIDEBAR_GAP).min((composer.y - top).max(0.0) * 0.35);
@@ -649,26 +565,7 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel) {
                 project_matches,
             );
         }
-        if show_attach {
-            if show_selection && selection.w > 0.0 {
-                actions.button(selection, selection_label, Hit::Attach(true), false, true);
-            }
-            actions.button(attach, attach_label, Hit::Attach(false), false, true);
-        }
-        if has_plan {
-            actions.button(plan_rect, plan_label, Hit::TogglePlan, plan_on, true);
-        }
-        if let Some(review_rect) = review_button {
-            actions.button(
-                review_rect,
-                review_label,
-                Hit::ToggleReview,
-                panel.review_open,
-                can_review_turn,
-            );
-        }
         if !has_attachment
-            && auto_chip_label.is_none()
             && panel.standalone
             && context.w >= 205.0
         {
@@ -690,22 +587,14 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel) {
             );
         }
     }
-    if has_attachment || auto_chip_label.is_some() {
+    if has_attachment {
         let strip = Rect::new(
             context.x,
             context.y,
             (context_end - context.x).max(0.0),
             context.h,
         );
-        p0::draw_attachments_strip(
-            app,
-            frame,
-            panel,
-            strip,
-            auto_chip_label
-                .as_deref()
-                .map(|label| (label, panel.auto_context)),
-        );
+        p0::draw_attachments_strip(app, frame, panel, strip);
     }
     let cursor = draw_area_field(
         app,
@@ -775,10 +664,6 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel) {
         && let Some(button) = worktree_button
     {
         draw_worktrees(app, frame, panel, body, button);
-    } else if panel.review_open
-        && let Some(button) = review_button
-    {
-        p0::draw_review_menu(app, frame, panel, body, button);
     } else if focused && app.ime.field_preedit.is_empty() {
         let choices: Vec<_> = panel.completion.items().collect();
         let total = choices.len();
@@ -3209,9 +3094,6 @@ pub(super) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 Hit::SwitchProject => t!("agent-switch-project"),
                 Hit::ToggleWorktrees => t!("agent-worktree-tooltip"),
                 Hit::Compact => t!("agent-compact-tooltip"),
-                Hit::TogglePlan => t!("agent-plan-tooltip"),
-                Hit::ToggleReview => t!("agent-review-tooltip"),
-                Hit::ToggleAutoContext => t!("agent-auto-context-tooltip"),
                 Hit::RevertAll | Hit::RevertFile(_) | Hit::RevertTurnFiles(..) => {
                     t!("agent-revert-tooltip")
                 }

@@ -1,4 +1,4 @@
-//! Editor context, auto-context, and local file navigation for the Codex panel.
+//! Editor context and local file navigation for the Codex panel.
 
 use std::path::{Component, Path};
 use std::rc::Rc;
@@ -15,7 +15,6 @@ pub(crate) struct Attachment {
     text: String,
     dirty: bool,
     selection: bool,
-    body_omitted: bool,
 }
 
 impl Attachment {
@@ -34,28 +33,11 @@ impl Attachment {
             text,
             dirty,
             selection,
-            body_omitted: false,
-        }
-    }
-
-    pub(super) fn reference(path: String, line: usize, dirty: bool) -> Self {
-        Self {
-            path,
-            first: line,
-            last: line,
-            text: String::new(),
-            dirty,
-            selection: false,
-            body_omitted: true,
         }
     }
 
     pub(super) fn key(&self) -> (&str, usize, usize) {
         (&self.path, self.first, self.last)
-    }
-
-    pub(super) fn path_str(&self) -> &str {
-        &self.path
     }
 
     pub(crate) fn label(&self) -> String {
@@ -112,15 +94,6 @@ impl Attachment {
 
     pub(super) fn append_to(&self, prompt: &mut String) {
         use std::fmt::Write;
-        if self.body_omitted {
-            let suffix = if self.dirty { " (unsaved)" } else { "" };
-            let _ = write!(
-                prompt,
-                "\n\nActive editor file: {} (line {}){suffix}",
-                self.path, self.first
-            );
-            return;
-        }
         let source = if self.dirty {
             "unsaved editor buffer"
         } else {
@@ -314,55 +287,6 @@ impl Conversation {
 }
 
 impl App {
-    /// Returns the active editor file attachment for Auto-context when enabled and within project.
-    pub(super) fn active_auto_context(&self) -> Option<Attachment> {
-        let panel = self.agent.as_ref()?;
-        if panel.standalone || !panel.auto_context || !self.agent_matches_workspace(panel) {
-            return None;
-        }
-        let ws = self
-            .editor
-            .workspace
-            .as_ref()
-            .filter(|ws| !winc_backend::is_remote(&ws.root))?;
-        let doc = self.editor.active()?;
-        let selection = !doc.selection.is_empty();
-        if let Some(attached) = attachment(doc, &ws.root, selection) {
-            return Some(attached);
-        }
-        let rel = doc
-            .path
-            .as_ref()?
-            .strip_prefix(&ws.root)
-            .ok()?
-            .to_str()?
-            .to_owned();
-        if !doc.holds_file_text() {
-            return None;
-        }
-        let line = doc
-            .text()
-            .rope()
-            .map_or(1, |rope| rope.char_to_line(doc.selection.head) + 1);
-        Some(Attachment::reference(rel, line, doc.is_dirty()))
-    }
-
-    /// Returns the short filename label for the Auto-context pill when an editor file is active.
-    pub(crate) fn active_auto_context_file_name(&self, panel: &Panel) -> Option<String> {
-        if panel.standalone || !self.agent_matches_workspace(panel) {
-            return None;
-        }
-        let ws = self
-            .editor
-            .workspace
-            .as_ref()
-            .filter(|ws| !winc_backend::is_remote(&ws.root))?;
-        let doc = self.editor.active().filter(|doc| doc.holds_file_text())?;
-        let rel = doc.path.as_ref()?.strip_prefix(&ws.root).ok()?;
-        let name = rel.file_name().and_then(|n| n.to_str()).or_else(|| rel.to_str())?;
-        Some(name.to_owned())
-    }
-
     pub(in crate::app) fn agent_attach(&mut self, selection: bool) {
         let attached = self
             .editor

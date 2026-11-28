@@ -123,7 +123,6 @@ impl App {
         {
             if std::mem::take(&mut panel.permissions_open)
                 || std::mem::take(&mut panel.worktree_open)
-                || std::mem::take(&mut panel.review_open)
             {
                 self.request_redraw();
                 return;
