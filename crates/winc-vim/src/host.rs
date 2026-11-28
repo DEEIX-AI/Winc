@@ -28,6 +28,8 @@ pub enum Input {
         /// 是否按词删除。
         word: bool,
     },
+    /// 向后删除到词尾。
+    DeleteToWordEnd,
     /// 删除光标到行首之间的文本。
     DeleteToLineStart,
     /// 插入一级缩进。

@@ -36,6 +36,11 @@ pub enum Command {
         /// 是否扩展选区（按住 Shift）。
         extend: bool,
     },
+    /// 光标右移到词尾，`extend` 为真时保留选区起点。
+    MoveToWordEnd {
+        /// 是否扩展选区（按住 Shift）。
+        extend: bool,
+    },
     /// 光标上移一行，按显示列对齐。
     MoveUp {
         /// 是否扩展选区（按住 Shift）。
@@ -106,6 +111,8 @@ pub enum Command {
         /// 是否按词删除，而不是按字素。
         word: bool,
     },
+    /// 向后删除到词尾，有选区时删除选区。
+    DeleteToWordEnd,
     /// 删除光标到行首之间的文本（`⌘⌫`）。
     DeleteToLineStart,
     /// 删除光标到行尾之间的文本；光标在行尾时删除换行符。
@@ -189,6 +196,7 @@ impl Command {
             self,
             Command::MoveLeft { .. }
                 | Command::MoveRight { .. }
+                | Command::MoveToWordEnd { .. }
                 | Command::MoveUp { .. }
                 | Command::MoveDown { .. }
                 | Command::PageUp { .. }
@@ -301,6 +309,7 @@ impl Document {
                     command,
                     Command::MoveLeft { .. }
                         | Command::MoveRight { .. }
+                        | Command::MoveToWordEnd { .. }
                         | Command::DocEnd { extend: false }
                 );
                 self.selection = self.moved(command);
@@ -392,6 +401,9 @@ impl Document {
                     movement::next_grapheme(text, sel.head)
                 };
                 sel.moved_to(pos, extend)
+            }
+            Command::MoveToWordEnd { extend } => {
+                sel.moved_to(movement::next_word_end(text, sel.head), extend)
             }
             Command::LineStart { extend } => {
                 let pos = self
@@ -501,6 +513,7 @@ impl Document {
                 }
             }
             &Command::Delete { word } => edit::delete_forward(text, sel, word),
+            Command::DeleteToWordEnd => edit::delete_to_word_end(text, sel),
             Command::DeleteToLineStart => edit::delete_to_line_start(text, sel),
             Command::DeleteToLineEnd => edit::delete_to_line_end(text, sel),
             Command::Indent => Some(edit::indent(text, sel, &options)),

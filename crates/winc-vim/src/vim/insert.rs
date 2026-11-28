@@ -627,7 +627,7 @@ impl Vim {
                 Input::DeleteToLineStart => "\u{15}",
                 Input::IndentLine => "\u{14}",
                 Input::Outdent => "\u{4}",
-                Input::Delete { .. } | Input::Indent => "",
+                Input::Delete { .. } | Input::DeleteToWordEnd | Input::Indent => "",
             });
         }
         shared.registers.set_special('.', typed);

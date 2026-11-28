@@ -397,15 +397,17 @@ impl App {
         // 带 `⌘` / `Ctrl` 但键位表中没有的组合不处理，不会被当作输入或移动。
         let control = cmd || (cfg!(target_os = "macos") && self.pointer.modifiers.control_key());
 
-        // macOS：`⌘←` / `⌘→` 到行首行尾，`⌘↑` / `⌘↓` 到文件首尾，`⌥←` / `⌥→` 按词移动；
-        // 其他平台用 `Ctrl←` / `Ctrl→` 按词移动。
+        // macOS 上 `⌘` 加方向键移到行首行尾或文件首尾，`⌥←` 到词首，`⌥→` 到词尾。
+        // 其他平台用 `Ctrl←` / `Ctrl→` 移到词首。
+        let mac = Os::CURRENT == Os::Mac;
         let extend = shift;
-        let word = if cfg!(target_os = "macos") {
+        let word = if mac {
             self.pointer.modifiers.alt_key()
         } else {
             cmd
         };
-        let jump = cfg!(target_os = "macos") && cmd;
+        let jump = mac && cmd;
+        let word_end = mac && word;
 
         let command = match event.key {
             Key::Named(NamedKey::ArrowLeft) if jump => Command::LineStart { extend },
@@ -413,6 +415,7 @@ impl App {
             Key::Named(NamedKey::ArrowUp) if jump => Command::DocStart { extend },
             Key::Named(NamedKey::ArrowDown) if jump => Command::DocEnd { extend },
             Key::Named(NamedKey::ArrowLeft) => Command::MoveLeft { word, extend },
+            Key::Named(NamedKey::ArrowRight) if word_end => Command::MoveToWordEnd { extend },
             Key::Named(NamedKey::ArrowRight) => Command::MoveRight { word, extend },
             // 移动行、复制行在键位表中定义；没有匹配的 `⌥↑` / `⌥↓` 组合不处理。
             Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown)
@@ -435,6 +438,7 @@ impl App {
             Key::Named(NamedKey::Tab) if shift => Command::Outdent,
             Key::Named(NamedKey::Tab) => Command::Indent,
             Key::Named(NamedKey::Backspace) => Command::Backspace { word },
+            Key::Named(NamedKey::Delete) if word_end => Command::DeleteToWordEnd,
             Key::Named(NamedKey::Delete) => Command::Delete { word },
             Key::Named(NamedKey::Escape) => {
                 if self.bars.find.open {

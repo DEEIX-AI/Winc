@@ -109,6 +109,18 @@ fn paste_spreads_lines_when_the_counts_match() {
 }
 
 #[test]
+fn word_end_movement_applies_to_every_cursor() {
+    let mut d = doc("第294期   foo\nfoo  bar", &[0, 12]);
+    run(&mut d, Command::MoveToWordEnd { extend: false });
+    assert_eq!(heads(&d), [5, 15]);
+    run(&mut d, Command::MoveToWordEnd { extend: true });
+    assert_eq!(
+        d.selections(),
+        (vec![Selection::new(5, 11), Selection::new(15, 20)], 1)
+    );
+}
+
+#[test]
 fn movement_applies_to_every_cursor_and_merges_collisions() {
     let mut d = doc("one two\nthree four\nab", &[0, 8, 19]);
     let right = |word, extend| Command::MoveRight { word, extend };

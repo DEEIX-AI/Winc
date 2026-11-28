@@ -358,6 +358,7 @@ impl Host for TestHost {
                 Input::Backspace { word: true } => delete(movement::prev_word(rope, head), head),
                 Input::Delete { word: false } => delete(head, movement::next_grapheme(rope, head)),
                 Input::Delete { word: true } => delete(head, movement::next_word(rope, head)),
+                Input::DeleteToWordEnd => return edit::delete_to_word_end(rope, selection),
                 Input::DeleteToLineStart => delete(rope.line_start(rope.line_of(head)), head),
                 Input::IndentLine => return reindent(rope, head, true),
                 Input::Outdent => return reindent(rope, head, false),

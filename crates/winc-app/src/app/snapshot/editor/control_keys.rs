@@ -93,6 +93,64 @@ fn arrow_and_delete_commands_act_like_the_keys() {
     app.pointer.modifiers = winit::keyboard::ModifiersState::empty();
 }
 
+#[test]
+fn forward_word_keys_follow_the_platform() {
+    use crate::app::input::keyboard::EditorKey;
+    use crate::keymap::Os;
+    use winit::keyboard::{Key, ModifiersState, NamedKey};
+
+    let mut app = editor_with("forward-word-keys", "第294期   foo  bar", 0);
+    let mac = Os::CURRENT == Os::Mac;
+    let modifier = if mac {
+        ModifiersState::ALT
+    } else {
+        ModifiersState::CONTROL
+    };
+    let press = |app: &mut App, key, modifiers| {
+        app.pointer.modifiers = modifiers;
+        app.on_key_editor(
+            &EditorKey {
+                key: &Key::Named(key),
+                text: None,
+                repeat: false,
+            },
+            !mac,
+        );
+    };
+
+    press(&mut app, NamedKey::ArrowRight, modifier);
+    let (first, second, remaining) = if mac {
+        (5, 11, "   foo  bar")
+    } else {
+        (8, 13, "foo  bar")
+    };
+    assert_eq!(head(&app), first);
+    press(
+        &mut app,
+        NamedKey::ArrowRight,
+        modifier | ModifiersState::SHIFT,
+    );
+    assert_eq!(
+        app.editor.active().unwrap().selection,
+        winc_core::Selection::new(first, second)
+    );
+    app.select(0, 0);
+    press(&mut app, NamedKey::Delete, modifier);
+    assert_eq!(text(&app), remaining);
+}
+
+#[test]
+fn vim_insert_repeat_preserves_word_end_deletion() {
+    let mut app = editor_with("repeat-word-end-deletion", "foo  bar\nbaz  qux\n", 0);
+    app.config.vim_enabled = Some(true);
+    app.vim_apply_config();
+    app.vim_feed("i");
+    app.run(winc_editor::Command::DeleteToWordEnd);
+    assert_eq!(text(&app), "  bar\nbaz  qux\n");
+    app.vim_feed("<Esc>j0.");
+    assert_eq!(text(&app), "  bar\n  qux\n");
+}
+
 /// 滚到中间：光标所在行停在编辑区的正中，光标不动。
 #[test]
 fn scroll_to_center_puts_the_caret_line_in_the_middle() {

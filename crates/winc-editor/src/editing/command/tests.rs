@@ -122,6 +122,27 @@ fn backspace_keeps_what_is_not_an_empty_pair() {
 }
 
 #[test]
+fn delete_to_word_end_preserves_following_whitespace() {
+    let mut d = doc("a.txt", "第294期   foo", 0);
+    d.execute(Command::DeleteToWordEnd, 10, 4);
+    assert_eq!(text(&d), "   foo");
+    assert_eq!(d.selection, Selection::point(0));
+    d.execute(Command::DeleteToWordEnd, 10, 4);
+    assert_eq!(text(&d), "");
+    d.execute(Command::Undo, 10, 4);
+    assert_eq!(text(&d), "   foo");
+}
+
+#[test]
+fn delete_to_word_end_prefers_the_selection() {
+    let mut d = doc("a.txt", "foo  bar", 0);
+    d.selection = Selection::new(2, 1);
+    d.execute(Command::DeleteToWordEnd, 10, 4);
+    assert_eq!(text(&d), "fo  bar");
+    assert_eq!(d.selection, Selection::point(1));
+}
+
+#[test]
 fn backspacing_a_word_does_not_remove_the_pair() {
     let mut d = doc("a.py", "()", 1);
     d.execute(Command::Backspace { word: true }, 10, 4);

@@ -168,6 +168,7 @@ impl Host for DocHost<'_> {
             Input::Newline => Command::Newline,
             Input::Backspace { word } => Command::Backspace { word: *word },
             Input::Delete { word } => Command::Delete { word: *word },
+            Input::DeleteToWordEnd => Command::DeleteToWordEnd,
             Input::DeleteToLineStart => Command::DeleteToLineStart,
             Input::Indent => Command::Indent,
             Input::Outdent => Command::Outdent,

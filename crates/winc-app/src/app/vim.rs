@@ -1017,6 +1017,7 @@ impl App {
             Command::Newline => Input::Newline,
             Command::Backspace { word } => Input::Backspace { word: *word },
             Command::Delete { word } => Input::Delete { word: *word },
+            Command::DeleteToWordEnd => Input::DeleteToWordEnd,
             Command::DeleteToLineStart => Input::DeleteToLineStart,
             Command::Indent => Input::Indent,
             Command::Outdent => Input::Outdent,
