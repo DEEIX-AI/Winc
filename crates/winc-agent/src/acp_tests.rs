@@ -186,7 +186,10 @@ fn session_config_options_tier_and_idle_usage_update() {
     let mut events = Vec::new();
     client.initialize().unwrap();
     let init = outbound.recv().unwrap();
-    assert_eq!(init["params"]["clientCapabilities"]["elicitation"]["form"], json!({}));
+    assert_eq!(
+        init["params"]["clientCapabilities"]["elicitation"]["form"],
+        json!({})
+    );
 
     client
         .receive(json!({"id":0,"result":{"protocolVersion":1}}), &mut events)
@@ -242,7 +245,11 @@ fn session_config_options_tier_and_idle_usage_update() {
         )
         .unwrap();
 
-    assert!(events.iter().any(|e| matches!(e, Event::AccountTier(Some(t)) if t == "Google AI Pro")));
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::AccountTier(Some(t)) if t == "Google AI Pro"))
+    );
     assert!(events.iter().any(|e| matches!(
         e,
         Event::SessionModes(s, modes, Some(cur))
@@ -266,12 +273,23 @@ fn session_config_options_tier_and_idle_usage_update() {
             &mut events,
         )
         .unwrap();
-    assert!(events.iter().any(|e| matches!(e, Event::Tokens(k, 0, 0, Some(1048576)) if k.session == "s1")));
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Tokens(k, 0, 0, Some(1048576)) if k.session == "s1"))
+    );
     assert!(events.iter().any(|e| matches!(e, Event::SessionCost(s, a, c) if s == "s1" && (*a - 0.12).abs() < 1e-6 && c == "USD")));
 
     // Switching mode & model issues session/set_config_option.
     client
-        .command(3, Command::SetMode { session: "s1".into(), mode: "auto".into() }, &mut events)
+        .command(
+            3,
+            Command::SetMode {
+                session: "s1".into(),
+                mode: "auto".into(),
+            },
+            &mut events,
+        )
         .unwrap();
     let req = outbound.recv().unwrap();
     assert_eq!(req["method"], "session/set_config_option");
@@ -279,7 +297,14 @@ fn session_config_options_tier_and_idle_usage_update() {
     assert_eq!(req["params"]["value"], "auto");
 
     client
-        .command(4, Command::SetModel { session: "s1".into(), model: "gpt-oss-120b".into() }, &mut events)
+        .command(
+            4,
+            Command::SetModel {
+                session: "s1".into(),
+                model: "gpt-oss-120b".into(),
+            },
+            &mut events,
+        )
         .unwrap();
     let req = outbound.recv().unwrap();
     assert_eq!(req["params"]["configId"], "model");
@@ -375,7 +400,11 @@ fn elicitation_form_parses_options_and_submits_response() {
     assert_eq!(reply["id"], "elicit-1");
     assert_eq!(reply["result"]["action"], "accept");
     assert_eq!(reply["result"]["content"]["q1"], "2");
-    assert!(events.iter().any(|e| matches!(e, Event::ElicitationResolved(id) if *id == elicit.id)));
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::ElicitationResolved(id) if *id == elicit.id))
+    );
 }
 
 #[test]
@@ -494,9 +523,19 @@ fn history_list_and_session_load_replay_past_turns() {
     assert_eq!(turns[1].items.len(), 2);
     assert_eq!(turns[1].items[0].text, "Second question");
     assert_eq!(turns[1].items[1].text, "Second reply");
-    assert!(events.iter().any(|e| matches!(e, Event::Tokens(k, 420, 420, Some(1048576)) if k.session == "hist-1")));
-    assert!(events.iter().any(|e| matches!(e, Event::SessionModes(s, _, Some(cur)) if s == "hist-1" && cur == "auto")));
-    assert!(events.iter().any(|e| matches!(e, Event::AccountTier(Some(t)) if t == "Google AI Pro")));
+    assert!(
+        events.iter().any(
+            |e| matches!(e, Event::Tokens(k, 420, 420, Some(1048576)) if k.session == "hist-1")
+        )
+    );
+    assert!(events.iter().any(
+        |e| matches!(e, Event::SessionModes(s, _, Some(cur)) if s == "hist-1" && cur == "auto")
+    ));
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::AccountTier(Some(t)) if t == "Google AI Pro"))
+    );
 }
 
 #[test]
@@ -660,7 +699,10 @@ fn history_matches_windows_uri_cwd_sorts_by_updated_at_and_falls_back_to_resume(
             .unwrap();
     }
     client
-        .receive(json!({"id": 4, "result": {"sessionId": "uri-slash"}}), &mut events)
+        .receive(
+            json!({"id": 4, "result": {"sessionId": "uri-slash"}}),
+            &mut events,
+        )
         .unwrap();
     let Some(Event::SessionOpened(4, _, turns, None)) = events.first() else {
         panic!("expected SessionOpened");
@@ -876,7 +918,10 @@ fn available_commands_update_parses_commands_and_defers_during_load() {
         .unwrap();
     assert!(events.is_empty());
     client
-        .receive(json!({"id": 3, "result": {"sessionId": "hist-1"}}), &mut events)
+        .receive(
+            json!({"id": 3, "result": {"sessionId": "hist-1"}}),
+            &mut events,
+        )
         .unwrap();
     assert!(matches!(events.first(), Some(Event::SessionOpened(3, ..))));
     assert!(events.iter().any(|e| matches!(
@@ -906,7 +951,11 @@ fn fork_capability_and_multi_image_prompt_encode_wire_requests() {
             &mut events,
         )
         .unwrap();
-    assert!(events.iter().any(|e| matches!(e, Event::Capabilities(c) if c.fork)));
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Capabilities(c) if c.fork))
+    );
     events.clear();
 
     client
@@ -916,9 +965,16 @@ fn fork_capability_and_multi_image_prompt_encode_wire_requests() {
     assert_eq!(req["method"], "session/fork");
     assert_eq!(req["params"]["sessionId"], "parent-1");
     client
-        .receive(json!({"id": 2, "result": {"sessionId": "fork-1"}}), &mut events)
+        .receive(
+            json!({"id": 2, "result": {"sessionId": "fork-1"}}),
+            &mut events,
+        )
         .unwrap();
-    assert!(events.iter().any(|e| matches!(e, Event::SessionOpened(2, s, _, _) if s.id == "fork-1")));
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::SessionOpened(2, s, _, _) if s.id == "fork-1"))
+    );
 
     let img1: std::sync::Arc<[u8]> = std::sync::Arc::from(&[1_u8, 2, 3][..]);
     let img2: std::sync::Arc<[u8]> = std::sync::Arc::from(&[4_u8, 5, 6][..]);
@@ -943,4 +999,98 @@ fn fork_capability_and_multi_image_prompt_encode_wire_requests() {
     assert_eq!(prompt.len(), 3);
     assert_eq!(prompt[1]["type"], "image");
     assert_eq!(prompt[2]["type"], "image");
+}
+
+#[test]
+fn new_session_defers_early_updates_until_after_session_opened() {
+    let (wire, outbound) = std::sync::mpsc::sync_channel(16);
+    let mut client = AcpClient::new(PathBuf::from("workspace"), &wire);
+    let mut events = Vec::new();
+    client
+        .receive(
+            json!({"id": 0, "result": {"protocolVersion": 1}}),
+            &mut events,
+        )
+        .unwrap();
+    events.clear();
+
+    client.command(2, Command::NewSession, &mut events).unwrap();
+    let _ = outbound.recv().unwrap();
+
+    // Early updates arriving before NewSessionResponse must be buffered and emitted after SessionOpened.
+    for update in [
+        json!({
+            "sessionUpdate": "config_option_update",
+            "configOptions": [
+                {
+                    "id": "model",
+                    "category": "model",
+                    "currentValue": "gemini-4-neon",
+                    "options": [
+                        {"value": "gemini-3-flash", "name": "Gemini 3 Flash"},
+                        {"value": "gemini-4-neon", "name": "Gemini 4 Neon"}
+                    ]
+                },
+                {
+                    "id": "reasoning_effort",
+                    "category": "model_config",
+                    "currentValue": "low",
+                    "options": [
+                        {"value": "low", "name": "Low"},
+                        {"value": "high", "name": "High"}
+                    ]
+                }
+            ]
+        }),
+        json!({
+            "sessionUpdate": "available_commands_update",
+            "availableCommands": [{"name": "plan", "description": "Make a plan"}]
+        }),
+        json!({
+            "sessionUpdate": "usage_update",
+            "used": 120,
+            "size": 1000
+        }),
+    ] {
+        client
+            .receive(
+                json!({
+                    "method": "session/update",
+                    "params": {"sessionId": "s-early", "update": update}
+                }),
+                &mut events,
+            )
+            .unwrap();
+    }
+    assert!(events.is_empty());
+
+    client
+        .receive(
+            json!({"id": 2, "result": {"sessionId": "s-early"}}),
+            &mut events,
+        )
+        .unwrap();
+
+    assert!(matches!(
+        events.first(),
+        Some(Event::SessionOpened(2, session, _, None)) if session.id == "s-early"
+    ));
+    assert!(events.iter().skip(1).any(|e| matches!(
+        e,
+        Event::SessionModels {
+            session,
+            current_model: Some(model),
+            current_effort: Some(effort),
+            ..
+        } if session == "s-early" && model == "gemini-4-neon" && effort == "low"
+    )));
+    assert!(events.iter().skip(1).any(|e| matches!(
+        e,
+        Event::SessionCommands(session, cmds)
+            if session == "s-early" && cmds.len() == 1 && cmds[0].name == "plan"
+    )));
+    assert!(events.iter().skip(1).any(|e| matches!(
+        e,
+        Event::Tokens(key, 120, 120, Some(1000)) if key.session == "s-early"
+    )));
 }

@@ -197,3 +197,6 @@ agent-archive-busy = 请等待当前任务结束后再归档
 agent-fork-tooltip = 从该会话分叉新对话
 agent-rename-tooltip = 重命名会话
 agent-archive-tooltip = 归档会话
+agent-worktree-prompt-title = 切换对话工作区
+agent-worktree-prompt-detail = 可切换到独立的 Git 工作区，或新建一个工作区，避免与当前 Local 目录的修改冲突。确认后将继续对话。
+agent-worktree-prompt-confirm = 确认

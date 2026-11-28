@@ -200,3 +200,6 @@ agent-archive-busy = Wait for the active task to finish before archiving
 agent-fork-tooltip = Fork into a new chat
 agent-rename-tooltip = Rename chat
 agent-archive-tooltip = Archive chat
+agent-worktree-prompt-title = Switch chat worktree
+agent-worktree-prompt-detail = Switch to an existing Git worktree or create a new one to avoid conflicting edits with Local. Your message will be sent after confirming.
+agent-worktree-prompt-confirm = Confirm

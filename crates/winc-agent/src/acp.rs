@@ -242,9 +242,11 @@ impl LoadingSession {
                     {
                         existing.text = text;
                     } else {
-                        self.turns[t_idx]
-                            .items
-                            .push(make_item("plan".into(), ItemKind::Plan, text));
+                        self.turns[t_idx].items.push(make_item(
+                            "plan".into(),
+                            ItemKind::Plan,
+                            text,
+                        ));
                     }
                 }
             }
@@ -278,6 +280,7 @@ pub(crate) struct AcpClient<'a> {
     sessions: HashSet<String>,
     titles: HashMap<String, String>,
     loading: HashMap<String, LoadingSession>,
+    pending_updates: HashMap<String, Vec<Event>>,
     configs: HashMap<String, SessionConfigState>,
     turns: HashMap<String, ActiveTurn>,
     approvals: HashMap<u64, PendingApproval>,
@@ -302,6 +305,7 @@ impl<'a> AcpClient<'a> {
             sessions: HashSet::new(),
             titles: HashMap::new(),
             loading: HashMap::new(),
+            pending_updates: HashMap::new(),
             configs: HashMap::new(),
             turns: HashMap::new(),
             approvals: HashMap::new(),
@@ -412,12 +416,7 @@ impl<'a> AcpClient<'a> {
         Ok(())
     }
 
-    fn apply_session_config(
-        &mut self,
-        session: &str,
-        payload: &Value,
-        events: &mut Vec<Event>,
-    ) {
+    fn apply_session_config(&mut self, session: &str, payload: &Value, events: &mut Vec<Event>) {
         let cfg = self.configs.entry(session.into()).or_default();
         let mut saw_config_mode = false;
         let mut saw_config_model = false;
@@ -426,6 +425,7 @@ impl<'a> AcpClient<'a> {
             let mut mode_opt = None;
             let mut model_opt = None;
             let mut effort_opt = None;
+            let mut fallback_effort_opt = None;
             for option in options {
                 let Some(id) = option["id"].as_str() else {
                     continue;
@@ -435,12 +435,21 @@ impl<'a> AcpClient<'a> {
                     Some("mode") => mode_opt = Some((id, option)),
                     Some("model") => model_opt = Some((id, option)),
                     Some("thought_level") => effort_opt = Some((id, option)),
+                    Some("model_config")
+                        if matches!(id, "thought_level" | "thinking" | "reasoning_effort") =>
+                    {
+                        fallback_effort_opt = Some((id, option));
+                    }
                     None if id == "mode" => mode_opt = Some((id, option)),
                     None if id == "model" => model_opt = Some((id, option)),
                     None if id == "thought_level" => effort_opt = Some((id, option)),
+                    None if matches!(id, "thinking" | "reasoning_effort") => {
+                        fallback_effort_opt = Some((id, option));
+                    }
                     _ => {}
                 }
             }
+            let effort_opt = effort_opt.or(fallback_effort_opt);
 
             if let Some((id, option)) = mode_opt {
                 saw_config_mode = true;
@@ -660,6 +669,37 @@ impl<'a> AcpClient<'a> {
         Ok(())
     }
 
+    fn defer_or_emit(
+        &mut self,
+        session: &str,
+        incoming: impl IntoIterator<Item = Event>,
+        events: &mut Vec<Event>,
+    ) {
+        if let Some(loading) = self.loading.get_mut(session) {
+            loading.deferred_events.extend(incoming);
+            return;
+        }
+        let awaiting_open = !self.sessions.contains(session)
+            && self.requests.values().any(|(_, req)| match req {
+                Request::Session => true,
+                Request::Resume(id) | Request::Load(id) => id == session,
+                _ => false,
+            });
+        if awaiting_open {
+            if self.pending_updates.len() < 16 || self.pending_updates.contains_key(session) {
+                let queue = self.pending_updates.entry(session.to_owned()).or_default();
+                for event in incoming {
+                    if queue.len() >= 64 {
+                        break;
+                    }
+                    queue.push(event);
+                }
+            }
+        } else {
+            events.extend(incoming);
+        }
+    }
+
     fn update(&mut self, params: &Value, events: &mut Vec<Event>) {
         let Some(session) = params["sessionId"].as_str() else {
             return;
@@ -680,7 +720,11 @@ impl<'a> AcpClient<'a> {
                         self.titles.insert(session.into(), bounded.clone());
                     }
                     if !is_loading {
-                        events.push(Event::SessionTitle(session.into(), Some(bounded)));
+                        self.defer_or_emit(
+                            session,
+                            [Event::SessionTitle(session.into(), Some(bounded))],
+                            events,
+                        );
                     }
                 }
                 return;
@@ -688,11 +732,7 @@ impl<'a> AcpClient<'a> {
             Some("config_option_update") => {
                 let mut config_events = Vec::new();
                 self.apply_session_config(session, update, &mut config_events);
-                if let Some(loading) = self.loading.get_mut(session) {
-                    loading.deferred_events.extend(config_events);
-                } else {
-                    events.extend(config_events);
-                }
+                self.defer_or_emit(session, config_events, events);
                 return;
             }
             Some("current_mode_update") => {
@@ -704,11 +744,7 @@ impl<'a> AcpClient<'a> {
                         cfg.modes.clone(),
                         cfg.current_mode.clone(),
                     );
-                    if let Some(loading) = self.loading.get_mut(session) {
-                        loading.deferred_events.push(event);
-                    } else {
-                        events.push(event);
-                    }
+                    self.defer_or_emit(session, [event], events);
                 }
                 return;
             }
@@ -716,11 +752,7 @@ impl<'a> AcpClient<'a> {
                 if let Some(entries) = update["availableCommands"].as_array() {
                     let commands = parse_available_commands(entries);
                     let event = Event::SessionCommands(session.into(), commands);
-                    if let Some(loading) = self.loading.get_mut(session) {
-                        loading.deferred_events.push(event);
-                    } else {
-                        events.push(event);
-                    }
+                    self.defer_or_emit(session, [event], events);
                 }
                 return;
             }
@@ -747,11 +779,7 @@ impl<'a> AcpClient<'a> {
                         prefix(currency, 32).into(),
                     ));
                 }
-                if let Some(loading) = self.loading.get_mut(session) {
-                    loading.deferred_events.extend(usage_events);
-                } else {
-                    events.extend(usage_events);
-                }
+                self.defer_or_emit(session, usage_events, events);
                 return;
             }
             _ => {}
@@ -997,9 +1025,9 @@ impl WireClient for AcpClient<'_> {
                         for (key, value) in entries {
                             let val = match value {
                                 ElicitationValue::String(s) => Value::String(s),
-                                ElicitationValue::Strings(list) => Value::Array(
-                                    list.into_iter().map(Value::String).collect(),
-                                ),
+                                ElicitationValue::Strings(list) => {
+                                    Value::Array(list.into_iter().map(Value::String).collect())
+                                }
                                 ElicitationValue::Bool(b) => Value::Bool(b),
                                 ElicitationValue::Integer(n) => json!(n),
                                 ElicitationValue::Number(n) => json!(n),
@@ -1040,7 +1068,10 @@ impl WireClient for AcpClient<'_> {
                 self.request(
                     id,
                     "session/resume",
-                    json!(ResumeSessionRequest::new(session.clone(), self.root.clone())),
+                    json!(ResumeSessionRequest::new(
+                        session.clone(),
+                        self.root.clone()
+                    )),
                     Request::Resume(session),
                 )?;
             }
@@ -1048,7 +1079,11 @@ impl WireClient for AcpClient<'_> {
                 self.request(
                     id,
                     "session/list",
-                    json!(ListSessionsRequest::new().cwd(self.root.clone()).cursor(cursor)),
+                    json!(
+                        ListSessionsRequest::new()
+                            .cwd(self.root.clone())
+                            .cursor(cursor)
+                    ),
                     Request::History,
                 )?;
             }
@@ -1096,7 +1131,11 @@ impl WireClient for AcpClient<'_> {
                 return Err(Failure::Protocol);
             }
             self.images = handshake.agent_capabilities.prompt_capabilities.image;
-            self.can_list = handshake.agent_capabilities.session_capabilities.list.is_some();
+            self.can_list = handshake
+                .agent_capabilities
+                .session_capabilities
+                .list
+                .is_some();
             self.can_load = handshake.agent_capabilities.load_session
                 || result["agentCapabilities"]["sessionCapabilities"]["load"].is_object();
             self.can_resume = handshake
@@ -1134,6 +1173,9 @@ impl WireClient for AcpClient<'_> {
                         vec![],
                         None,
                     ));
+                    if let Some(early) = self.pending_updates.remove(&session_id) {
+                        events.extend(early);
+                    }
                     self.emit_session_meta(&session_id, result, events);
                 } else {
                     self.reject_or_auth(id, error, events);
@@ -1153,12 +1195,13 @@ impl WireClient for AcpClient<'_> {
                             Request::Resume(session_id),
                         )?;
                     } else {
+                        self.pending_updates.remove(&session_id);
                         self.reject_or_auth(id, error, events);
                     }
                 } else {
                     self.sessions.insert(session_id.clone());
-                    let (turns, deferred) = loading
-                        .map_or_else(|| (Vec::new(), Vec::new()), LoadingSession::finish);
+                    let (turns, deferred) =
+                        loading.map_or_else(|| (Vec::new(), Vec::new()), LoadingSession::finish);
                     events.push(Event::SessionOpened(
                         id,
                         self.session(session_id.clone()),
@@ -1166,11 +1209,15 @@ impl WireClient for AcpClient<'_> {
                         None,
                     ));
                     events.extend(deferred);
+                    if let Some(early) = self.pending_updates.remove(&session_id) {
+                        events.extend(early);
+                    }
                     self.emit_session_meta(&session_id, result, events);
                 }
             }
             Request::Resume(session_id) => {
                 if error.is_some() {
+                    self.pending_updates.remove(&session_id);
                     self.reject_or_auth(id, error, events);
                 } else {
                     self.sessions.insert(session_id.clone());
@@ -1180,6 +1227,9 @@ impl WireClient for AcpClient<'_> {
                         vec![],
                         None,
                     ));
+                    if let Some(early) = self.pending_updates.remove(&session_id) {
+                        events.extend(early);
+                    }
                     self.emit_session_meta(&session_id, result, events);
                 }
             }
@@ -1197,13 +1247,13 @@ impl WireClient for AcpClient<'_> {
                         let matches_root = match entry["cwd"].as_str().filter(|s| !s.is_empty()) {
                             Some(cwd) => {
                                 same_root(&normalize_acp_path(cwd), &self.root)
-                                    || entry["additionalDirectories"]
-                                        .as_array()
-                                        .is_some_and(|dirs| {
+                                    || entry["additionalDirectories"].as_array().is_some_and(
+                                        |dirs| {
                                             dirs.iter().filter_map(Value::as_str).any(|dir| {
                                                 same_root(&normalize_acp_path(dir), &self.root)
                                             })
-                                        })
+                                        },
+                                    )
                             }
                             None => true,
                         };
@@ -1338,6 +1388,14 @@ impl WireClient for AcpClient<'_> {
         });
         self.loading
             .retain(|_, loading| self.requests.contains_key(&loading.request_id));
+        if !self.requests.values().any(|(_, req)| {
+            matches!(
+                req,
+                Request::Session | Request::Resume(_) | Request::Load(_)
+            )
+        }) {
+            self.pending_updates.clear();
+        }
         let expired: Vec<_> = self
             .approvals
             .iter()
@@ -1488,7 +1546,11 @@ fn parse_elicitation_fields(schema: &Value) -> Vec<ElicitationField> {
         .map(|list| list.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
     let mut keys: Vec<&String> = properties.keys().collect();
-    keys.sort_by(|a, b| natural_field_key(a).cmp(&natural_field_key(b)).then_with(|| a.cmp(b)));
+    keys.sort_by(|a, b| {
+        natural_field_key(a)
+            .cmp(&natural_field_key(b))
+            .then_with(|| a.cmp(b))
+    });
 
     let mut fields = Vec::new();
     for key in keys.into_iter().take(64) {
@@ -1509,7 +1571,12 @@ fn parse_elicitation_fields(schema: &Value) -> Vec<ElicitationField> {
                             .collect()
                     })
                     .unwrap_or_default();
-                (ElicitationFieldKind::MultiSelect(options), None, defaults, None)
+                (
+                    ElicitationFieldKind::MultiSelect(options),
+                    None,
+                    defaults,
+                    None,
+                )
             }
             "boolean" => (
                 ElicitationFieldKind::Boolean,

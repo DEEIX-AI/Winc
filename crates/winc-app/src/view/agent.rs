@@ -667,11 +667,7 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel) {
                 can_review_turn,
             );
         }
-        if !has_attachment
-            && auto_chip_label.is_none()
-            && panel.standalone
-            && context.w >= 205.0
-        {
+        if !has_attachment && auto_chip_label.is_none() && panel.standalone && context.w >= 205.0 {
             let end = context_end;
             let hint = Rect::new(
                 context.x + 3.0,
@@ -769,7 +765,9 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel) {
             Tab::Models | Tab::Backends => draw_catalog(app, frame, panel, area),
         }
     }
-    if panel.permissions_open {
+    if panel.workspace_prompt_open() {
+        draw_workspace_prompt(app, frame, panel, body);
+    } else if panel.permissions_open {
         draw_permissions(app, frame, panel, body, permission);
     } else if panel.worktree_open
         && let Some(button) = worktree_button
@@ -920,7 +918,12 @@ fn draw_permissions(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, body: R
         draw_button(frame, p, row, menu, row.contains(x, y), selected);
         let text = row.inset(SIDEBAR_GAP, 0.0);
         let has_detail = row_h >= 36.0 && !description.is_empty();
-        let title = Rect::new(text.x, text.y, text.w, if has_detail { 21.0 } else { row_h });
+        let title = Rect::new(
+            text.x,
+            text.y,
+            text.w,
+            if has_detail { 21.0 } else { row_h },
+        );
         let label = if selected {
             format!("✓  {name}")
         } else {
@@ -948,6 +951,188 @@ fn draw_permissions(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, body: R
             );
         }
         panel.hits.push((row, hit));
+    }
+}
+
+fn draw_workspace_prompt(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, body: Rect) {
+    const MAX_ROWS: usize = 6;
+    let p = app.palette;
+    let width = (body.w - 2.0 * SIDEBAR_GAP).min(420.0);
+    if width < 180.0 || body.h < 170.0 {
+        return;
+    }
+    let entries = panel.worktree_entries();
+    let can_create = panel.has_git_worktree_control();
+    let detail = t!("agent-worktree-prompt-detail");
+    let detail_w = (width - 4.0 * SIDEBAR_GAP).max(1.0);
+    let detail_lines = wrap_text(&detail, detail_w, |text| {
+        frame.measure(FontKind::Ui, app.fonts.ui_small, text)
+    });
+    let title_h = 22.0;
+    let detail_h = detail_lines.len() as f32 * 15.0;
+    let header_h = 2.0 * SIDEBAR_GAP + title_h + 4.0 + detail_h;
+    let row_h = 34.0;
+    let button_h = 30.0;
+    let footer_h = button_h + 2.0 * SIDEBAR_GAP;
+    let available_rows = ((body.h - header_h - footer_h) / row_h).floor().max(1.0) as usize;
+    let total_rows = entries.len() + usize::from(can_create);
+    let visible_rows = total_rows.min(available_rows).min(MAX_ROWS);
+    let scroll = panel
+        .workspace_prompt_scroll()
+        .min(total_rows.saturating_sub(visible_rows));
+    let height = (header_h + visible_rows as f32 * row_h + footer_h).min(body.h);
+    frame.rect(body, p.editor_bg.alpha(0.88));
+    let modal = Rect::new(
+        body.x + ((body.w - width) * 0.5).max(0.0),
+        body.y + ((body.h - height) * 0.5).max(0.0),
+        width,
+        height,
+    );
+    surface(frame, modal, p.popup_bg, p.border, RADIUS_ROW + 4.0, body);
+    let inner = Rect::new(
+        modal.x + 2.0 * SIDEBAR_GAP,
+        modal.y + SIDEBAR_GAP,
+        (modal.w - 4.0 * SIDEBAR_GAP).max(1.0),
+        (modal.h - 2.0 * SIDEBAR_GAP).max(1.0),
+    );
+    let title = Rect::new(inner.x, inner.y, inner.w, title_h);
+    let title_text = t!("agent-worktree-prompt-title");
+    ui_text(frame, app, title.x, title, &title_text, p.text, title);
+    let mut y = title.bottom() + 4.0;
+    for line in detail_lines {
+        let line_rect = Rect::new(inner.x, y, inner.w, 15.0);
+        let line_text = ellipsize(frame, &line, app.fonts.ui_small, line_rect.w);
+        ui_text_small(
+            frame,
+            app,
+            line_rect.x,
+            line_rect,
+            &line_text,
+            p.text_muted,
+            line_rect,
+        );
+        y += 15.0;
+    }
+    y = modal.y + header_h;
+    let (mx, my) = app.mouse();
+    let busy = can_create && panel.worktree_creating;
+    for index in scroll..(scroll + visible_rows).min(total_rows) {
+        let row = Rect::new(inner.x, y, inner.w, row_h);
+        let (name, description, selected, hit) = if index < entries.len() {
+            let (name, description, selected, target) = &entries[index];
+            (
+                name.clone(),
+                description.clone(),
+                *selected,
+                Some(Hit::SelectWorktree(target.clone())),
+            )
+        } else if can_create {
+            let name = if busy {
+                t!("agent-worktree-creating").to_owned()
+            } else {
+                format!("+  {}", t!("agent-worktree-new"))
+            };
+            (
+                name,
+                t!("agent-worktree-new-detail").to_owned(),
+                false,
+                Some(Hit::CreateWorktree),
+            )
+        } else {
+            break;
+        };
+        let enabled = !busy;
+        draw_button(
+            frame,
+            p,
+            row,
+            modal,
+            enabled && app.cursor_inside() && row.contains(mx, my),
+            selected,
+        );
+        let text = row.inset(SIDEBAR_GAP, 0.0);
+        let title_rect = Rect::new(text.x, text.y, text.w, 19.0);
+        let label = ellipsize(frame, &name, app.fonts.ui, title_rect.w);
+        ui_text(
+            frame,
+            app,
+            title_rect.x,
+            title_rect,
+            &label,
+            if enabled { p.text } else { p.text_dim },
+            row,
+        );
+        let detail_rect = Rect::new(text.x, title_rect.bottom(), text.w, 13.0);
+        let detail = ellipsize(frame, &description, app.fonts.ui_small, detail_rect.w);
+        ui_text_small(
+            frame,
+            app,
+            detail_rect.x,
+            detail_rect,
+            &detail,
+            p.text_muted,
+            row,
+        );
+        if enabled && let Some(hit) = hit {
+            panel.hits.push((row, hit));
+        }
+        y += row_h;
+    }
+    let footer_y = modal.bottom() - SIDEBAR_GAP - button_h;
+    let cancel_label = t!("common-cancel");
+    let confirm_label = t!("agent-worktree-prompt-confirm");
+    let cancel_w = button_width(app, frame, &cancel_label).max(68.0);
+    let confirm_w = button_width(app, frame, &confirm_label).max(76.0);
+    let gap = SIDEBAR_GAP;
+    let confirm = Rect::new(
+        modal.right() - 2.0 * SIDEBAR_GAP - confirm_w,
+        footer_y,
+        confirm_w,
+        button_h,
+    );
+    let cancel = Rect::new(confirm.x - gap - cancel_w, footer_y, cancel_w, button_h);
+    let hovered = app.cursor_inside();
+    draw_button(
+        frame,
+        p,
+        cancel,
+        modal,
+        hovered && cancel.contains(mx, my),
+        false,
+    );
+    let cancel_text = ellipsize(frame, &cancel_label, app.fonts.ui_small, cancel.w - 18.0);
+    ui_text_small(
+        frame,
+        app,
+        cancel.x + 9.0,
+        cancel,
+        &cancel_text,
+        p.text,
+        cancel,
+    );
+    panel.hits.push((cancel, Hit::WorkspacePromptCancel));
+
+    let can_confirm = panel.workspace_prompt_can_confirm() && !busy;
+    draw_button(
+        frame,
+        p,
+        confirm,
+        modal,
+        can_confirm && hovered && confirm.contains(mx, my),
+        false,
+    );
+    let confirm_text = ellipsize(frame, &confirm_label, app.fonts.ui_small, confirm.w - 18.0);
+    ui_text_small(
+        frame,
+        app,
+        confirm.x + 9.0,
+        confirm,
+        &confirm_text,
+        if can_confirm { p.accent } else { p.text_dim },
+        confirm,
+    );
+    if can_confirm {
+        panel.hits.push((confirm, Hit::WorkspacePromptConfirm));
     }
 }
 
@@ -993,7 +1178,12 @@ fn draw_worktrees(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, body: Rec
         );
         let text = row.inset(SIDEBAR_GAP, 0.0);
         let has_detail = row_h >= 36.0 && !detail.is_empty();
-        let title = Rect::new(text.x, text.y, text.w, if has_detail { 21.0 } else { row_h });
+        let title = Rect::new(
+            text.x,
+            text.y,
+            text.w,
+            if has_detail { 21.0 } else { row_h },
+        );
         let label = if selected {
             format!("✓  {name}")
         } else {
@@ -1046,7 +1236,12 @@ fn draw_worktrees(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, body: Rec
     );
     let text = row.inset(SIDEBAR_GAP, 0.0);
     let has_detail = row_h >= 36.0 && !create_detail.is_empty();
-    let title = Rect::new(text.x, text.y, text.w, if has_detail { 21.0 } else { row_h });
+    let title = Rect::new(
+        text.x,
+        text.y,
+        text.w,
+        if has_detail { 21.0 } else { row_h },
+    );
     let label = ellipsize(frame, &create_label, app.fonts.ui, title.w);
     ui_text(
         frame,
@@ -1237,7 +1432,13 @@ fn draw_session_usage(
             frame,
             hits: &mut panel.hits,
         }
-        .button(compact_rect, compact_label, Hit::Compact, false, can_compact);
+        .button(
+            compact_rect,
+            compact_label,
+            Hit::Compact,
+            false,
+            can_compact,
+        );
     }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1328,7 +1529,12 @@ fn draw_session_usage(
     for (text, color) in quotas {
         if inline {
             let width = frame.measure(FontKind::Ui, app.fonts.ui_small, &text);
-            let bounds = Rect::new(x, detail.y, width.min(detail.right() - x).max(0.0), detail_line_height);
+            let bounds = Rect::new(
+                x,
+                detail.y,
+                width.min(detail.right() - x).max(0.0),
+                detail_line_height,
+            );
             ui_text_small(frame, app, x, bounds, &text, color, bounds);
             x += width + SIDEBAR_GAP;
         } else {
@@ -1510,7 +1716,15 @@ fn draw_status(
         } else {
             p.text_muted
         };
-        ui_text_small(frame, app, text_area.x, text_area, &text, text_color, text_area);
+        ui_text_small(
+            frame,
+            app,
+            text_area.x,
+            text_area,
+            &text,
+            text_color,
+            text_area,
+        );
         icons::chevron(
             frame,
             (rect.right() - 8.0, cy),
@@ -1828,8 +2042,18 @@ fn draw_elicitation(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel, are
             hits: &mut panel.hits,
         };
         let specs = [
-            (t!("agent-question-submit"), Hit::ElicitSubmit, true, can_submit),
-            (t!("agent-question-decline"), Hit::ElicitDecline, false, true),
+            (
+                t!("agent-question-submit"),
+                Hit::ElicitSubmit,
+                true,
+                can_submit,
+            ),
+            (
+                t!("agent-question-decline"),
+                Hit::ElicitDecline,
+                false,
+                true,
+            ),
             (t!("agent-question-cancel"), Hit::ElicitCancel, false, true),
         ];
         let width = ((action_row.w + BUTTON_GAP) / specs.len() as f32 - BUTTON_GAP).min(110.0);
@@ -1862,7 +2086,8 @@ fn draw_elicitation(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel, are
     if let Some(draft) = panel.elicitation_mut() {
         let message = draft.request.message.trim();
         let show_message = !message.is_empty()
-            && !(draft.request.fields.len() == 1 && draft.request.fields[0].title.trim() == message);
+            && !(draft.request.fields.len() == 1
+                && draft.request.fields[0].title.trim() == message);
         if show_message {
             for line in wrap_text(message, width, |text| {
                 frame.measure(FontKind::Ui, app.fonts.ui_small, text)
@@ -1901,7 +2126,15 @@ fn draw_elicitation(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel, are
             }) {
                 let row = Rect::new(viewport.x, y, width, ROW);
                 if row.bottom() > viewport.y && row.y < viewport.bottom() {
-                    ui_text(frame, app, row.x, row, line, p.text, row.intersect(viewport));
+                    ui_text(
+                        frame,
+                        app,
+                        row.x,
+                        row,
+                        line,
+                        p.text,
+                        row.intersect(viewport),
+                    );
                 }
                 y += ROW;
             }
@@ -1929,8 +2162,8 @@ fn draw_elicitation(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel, are
             match draft.request.fields[field_index].kind.clone() {
                 ElicitationFieldKind::SingleSelect(options) => {
                     for option in &options {
-                        let selected = draft.single[field_index].as_deref()
-                            == Some(option.value.as_str());
+                        let selected =
+                            draft.single[field_index].as_deref() == Some(option.value.as_str());
                         let text_w = (width - 34.0).max(4.0);
                         let label_lines: Vec<String> = wrap_text(&option.label, text_w, |t| {
                             frame.measure(FontKind::Ui, app.fonts.ui, t)
@@ -1980,7 +2213,12 @@ fn draw_elicitation(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel, are
                                 viewport,
                             );
                             if selected {
-                                frame.rect_clipped(outer.inset(3.0, 3.0), p.editor_bg, 2.0, viewport);
+                                frame.rect_clipped(
+                                    outer.inset(3.0, 3.0),
+                                    p.editor_bg,
+                                    2.0,
+                                    viewport,
+                                );
                             }
                             let mut ty = card.y + 5.0;
                             for line in &label_lines {
@@ -2000,9 +2238,7 @@ fn draw_elicitation(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel, are
                 }
                 ElicitationFieldKind::MultiSelect(options) => {
                     for option in &options {
-                        let selected = draft.multi[field_index]
-                            .iter()
-                            .any(|v| v == &option.value);
+                        let selected = draft.multi[field_index].iter().any(|v| v == &option.value);
                         let text_w = (width - 34.0).max(4.0);
                         let label_lines: Vec<String> = wrap_text(&option.label, text_w, |t| {
                             frame.measure(FontKind::Ui, app.fonts.ui, t)
@@ -2048,7 +2284,15 @@ fn draw_elicitation(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel, are
                                 viewport,
                             );
                             if selected {
-                                ui_text_small(frame, app, check.x + 1.5, check, "✓", p.editor_bg, hit);
+                                ui_text_small(
+                                    frame,
+                                    app,
+                                    check.x + 1.5,
+                                    check,
+                                    "✓",
+                                    p.editor_bg,
+                                    hit,
+                                );
                             }
                             let mut ty = card.y + 5.0;
                             for line in &label_lines {
@@ -2237,9 +2481,7 @@ fn draw_chat(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect) {
                 && prev_ordinal - chat.first < chat.cards.len()
             {
                 let prev_first = prev_ordinal - chat.first;
-                if prev_first > target_first
-                    || target_first - prev_first > FOLLOW_MAX_CARDS_GAP
-                {
+                if prev_first > target_first || target_first - prev_first > FOLLOW_MAX_CARDS_GAP {
                     chat.follow_animating = false;
                     chat.follow_smooth = false;
                     chat.follow_last_tick = None;

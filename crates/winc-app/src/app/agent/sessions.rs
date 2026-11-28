@@ -30,11 +30,52 @@ pub(super) struct Catalog {
     pub(super) models: Vec<Model>,
     pub(super) skills: Vec<SlashCommand>,
     history_cursor: Option<String>,
-    model_cursor: Option<String>,
+    pub(super) model_cursor: Option<String>,
     history_request: Option<u64>,
     history_reset: bool,
     model_request: Option<u64>,
     pub(super) skills_request: Option<u64>,
+}
+
+pub(super) fn resolve_model<'a>(
+    models: &'a [Model],
+    session_model: Option<&str>,
+    default_model: Option<&str>,
+) -> Option<&'a Model> {
+    let chosen = session_model.or(default_model);
+    models
+        .iter()
+        .find(|model| Some(model.id.as_str()) == chosen)
+        .or_else(|| models.iter().find(|model| model.is_default))
+        .or_else(|| models.first())
+}
+
+pub(super) fn resolve_effort<'a>(
+    models: &'a [Model],
+    session_model: Option<&str>,
+    session_effort: Option<&str>,
+    default_model: Option<&str>,
+    default_effort: Option<&str>,
+) -> Option<&'a str> {
+    let model = resolve_model(models, session_model, default_model)?;
+    let chosen_model = session_model.or(default_model);
+    if Some(model.id.as_str()) == chosen_model {
+        let candidate = session_effort.or(default_effort);
+        model
+            .efforts
+            .iter()
+            .find(|item| Some(item.as_str()) == candidate)
+            .map(String::as_str)
+            .or(model.default_effort.as_deref())
+    } else {
+        model.default_effort.as_deref().or_else(|| {
+            model
+                .efforts
+                .iter()
+                .find(|item| Some(item.as_str()) == default_effort)
+                .map(String::as_str)
+        })
+    }
 }
 
 impl Panel {
@@ -54,25 +95,30 @@ impl Panel {
         self.selected.as_deref()
     }
 
+    pub(super) fn model_for(&self, session: Option<&Conversation>) -> Option<&Model> {
+        resolve_model(
+            self.models(),
+            session.and_then(|s| s.model.as_deref()),
+            self.default_model.as_deref(),
+        )
+    }
+
+    pub(super) fn effort_for<'a>(&'a self, session: Option<&'a Conversation>) -> Option<&'a str> {
+        resolve_effort(
+            self.models(),
+            session.and_then(|s| s.model.as_deref()),
+            session.and_then(|s| s.effort.as_deref()),
+            self.default_model.as_deref(),
+            self.default_effort.as_deref(),
+        )
+    }
+
     pub(crate) fn model(&self) -> Option<&Model> {
-        let chosen = self
-            .current()
-            .and_then(|s| s.model.as_deref())
-            .or(self.default_model.as_deref());
-        self.models()
-            .iter()
-            .find(|model| Some(model.id.as_str()) == chosen)
-            .or_else(|| self.models().iter().find(|model| model.is_default))
-            .or_else(|| self.models().first())
+        self.model_for(self.current())
     }
 
     pub(crate) fn effort(&self) -> Option<&str> {
-        let model = self.model()?;
-        self.current()
-            .and_then(|s| s.effort.as_deref())
-            .or(self.default_effort.as_deref())
-            .filter(|effort| model.efforts.iter().any(|item| item == effort))
-            .or(model.default_effort.as_deref())
+        self.effort_for(self.current())
     }
 
     pub(crate) fn more(&self) -> bool {
@@ -247,6 +293,45 @@ impl Panel {
             }
         }
         self.catalog.model_cursor = cursor;
+        if self.backend == Backend::Codex
+            && self.catalog.model_cursor.is_none()
+            && !self.catalog.models.is_empty()
+        {
+            let fallback = self
+                .catalog
+                .models
+                .iter()
+                .find(|model| model.is_default)
+                .or_else(|| self.catalog.models.first());
+            let fallback_id = fallback.map(|model| model.id.clone());
+            let fallback_effort = fallback.and_then(|model| model.default_effort.clone());
+            for conv in self.conversations.values_mut() {
+                let inherit_default_effort =
+                    conv.model.is_none() || conv.model.as_deref() == self.default_model.as_deref();
+                let candidate = conv.model.as_deref().or(self.default_model.as_deref());
+                if let Some(matched) = self
+                    .catalog
+                    .models
+                    .iter()
+                    .find(|model| Some(model.id.as_str()) == candidate)
+                {
+                    conv.model = Some(matched.id.clone());
+                    let effort_candidate = if inherit_default_effort {
+                        conv.effort.as_deref().or(self.default_effort.as_deref())
+                    } else {
+                        conv.effort.as_deref()
+                    };
+                    conv.effort = effort_candidate
+                        .filter(|effort| matched.efforts.iter().any(|item| item == effort))
+                        .map(str::to_owned)
+                        .or_else(|| matched.default_effort.clone());
+                } else if let Some(id) = &fallback_id {
+                    conv.model = Some(id.clone());
+                    conv.effort.clone_from(&fallback_effort);
+                }
+            }
+            self.remember_active_preferences();
+        }
     }
 
     pub(super) fn skills_received(&mut self, request: u64, skills: Vec<SlashCommand>) {
@@ -294,7 +379,7 @@ impl Panel {
         }
     }
 
-    pub(super) fn choose_model(&mut self, id: String) -> (bool, Option<String>) {
+    pub(super) fn choose_model(&mut self, id: String) {
         let already_selected = self.model().is_some_and(|model| model.id == id);
         let effort = if already_selected {
             self.effort().map(str::to_owned)
@@ -306,34 +391,41 @@ impl Panel {
         };
         if let Some(session) = self.current_mut() {
             session.model = Some(id.clone());
-            session.effort = effort.clone();
+            session.effort.clone_from(&effort);
             session.pending_restore.model = None;
             session.pending_restore.effort = None;
             session.pending_restore.awaiting_model = None;
             session.pending_restore.model_request = None;
+            session.pending_restore.awaiting_effort = None;
+            session.pending_restore.effort_request = None;
         }
         self.default_model = Some(id.clone());
-        self.default_effort = effort.clone();
-        self.saved_preferences.model = Some(id.clone());
-        if !already_selected {
-            self.saved_preferences.effort = effort.clone();
-        }
+        self.default_effort.clone_from(&effort);
+        self.update_saved_preferences(|prefs| {
+            prefs.model = Some(id.clone());
+            if !already_selected || prefs.effort.is_none() {
+                prefs.effort = effort;
+            }
+        });
         if self.backend != Backend::Codex
             && let Some(session) = self.selected.clone()
         {
             self.submit(Command::SetModel { session, model: id });
         }
         self.show_tab(Tab::Chat);
-        (!already_selected, effort)
     }
 
     pub(super) fn choose_effort(&mut self, effort: String) {
         if let Some(session) = self.current_mut() {
             session.effort = Some(effort.clone());
             session.pending_restore.effort = None;
+            session.pending_restore.awaiting_effort = None;
+            session.pending_restore.effort_request = None;
         }
         self.default_effort = Some(effort.clone());
-        self.saved_preferences.effort = Some(effort.clone());
+        self.update_saved_preferences(|prefs| {
+            prefs.effort = Some(effort.clone());
+        });
         if self.backend != Backend::Codex
             && let Some(session) = self.selected.clone()
         {
@@ -346,8 +438,12 @@ impl Panel {
         if let Some(session) = self.current_mut() {
             session.mode = Some(mode.clone());
             session.pending_restore.mode = None;
+            session.pending_restore.awaiting_mode = None;
+            session.pending_restore.mode_request = None;
         }
-        self.saved_preferences.mode = Some(mode.clone());
+        self.update_saved_preferences(|prefs| {
+            prefs.mode = Some(mode.clone());
+        });
         if let Some(session) = self.selected.clone() {
             self.submit(Command::SetMode { session, mode });
         }
@@ -416,6 +512,7 @@ impl Panel {
                 }
             }
             self.selected = Some(id);
+            self.remember_active_preferences();
         }
         self.show_tab(Tab::Chat);
     }

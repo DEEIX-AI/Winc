@@ -121,6 +121,10 @@ impl App {
             && event.logical_key == Key::Named(NamedKey::Escape)
             && let Some(panel) = &mut self.agent
         {
+            if panel.cancel_workspace_prompt() {
+                self.request_redraw();
+                return;
+            }
             if std::mem::take(&mut panel.permissions_open)
                 || std::mem::take(&mut panel.worktree_open)
                 || std::mem::take(&mut panel.review_open)

@@ -32,14 +32,8 @@ impl Slash {
 enum Choice {
     File(String),
     Slash(Slash),
-    AgentCommand {
-        label: String,
-        description: String,
-    },
-    Skill {
-        label: String,
-        description: String,
-    },
+    AgentCommand { label: String, description: String },
+    Skill { label: String, description: String },
 }
 
 #[derive(Default)]
@@ -128,7 +122,10 @@ impl App {
         panel.completion = Completion::default();
         if let Some(prefix) = slash_start(panel.field.text()) {
             let ready = panel.connection == Connection::Ready;
-            let query = prefix.strip_prefix('/').unwrap_or_default().to_ascii_lowercase();
+            let query = prefix
+                .strip_prefix('/')
+                .unwrap_or_default()
+                .to_ascii_lowercase();
             let local_choices = [
                 (Slash::New, ready && panel.opening.is_none()),
                 (Slash::Resume, ready),
@@ -369,7 +366,10 @@ impl App {
                 let panel = self.agent.as_mut().expect("active agent");
                 panel.field.set_text("");
                 match command {
-                    Slash::New => panel.new_conversation(false),
+                    Slash::New => {
+                        panel.new_conversation(false);
+                        self.persist_agent_preferences();
+                    }
                     Slash::Resume => panel.show_tab(Tab::History),
                     Slash::Diff => panel.show_tab(Tab::Changes),
                     Slash::Model => panel.show_tab(Tab::Models),
@@ -508,10 +508,7 @@ mod tests {
         // Local /new is not duplicated by the provider's "new".
         app.agent.as_mut().unwrap().field.set_text("/new");
         app.composer_changed();
-        assert_eq!(
-            app.agent.as_ref().unwrap().completion.items().count(),
-            1
-        );
+        assert_eq!(app.agent.as_ref().unwrap().completion.items().count(), 1);
     }
 
     #[test]
@@ -549,7 +546,10 @@ mod tests {
             vec![("$code-review".to_owned(), Some("Review changes".to_owned()))]
         );
         app.agent_complete(0);
-        assert_eq!(app.agent.as_ref().unwrap().field.text(), "请用 $code-review ");
+        assert_eq!(
+            app.agent.as_ref().unwrap().field.text(),
+            "请用 $code-review "
+        );
 
         // `/` prefix also surfaces Codex skills and inserts `$code-review `.
         let panel = app.agent.as_mut().unwrap();

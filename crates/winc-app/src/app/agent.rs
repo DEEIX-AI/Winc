@@ -375,7 +375,14 @@ impl Transcript {
         text
     }
 
-    fn apply_delta(&mut self, turn: TurnKey, id: String, kind: DeltaKind, text: &str, finished: bool) {
+    fn apply_delta(
+        &mut self,
+        turn: TurnKey,
+        id: String,
+        kind: DeltaKind,
+        text: &str,
+        finished: bool,
+    ) {
         if text.is_empty() {
             return;
         }
@@ -473,15 +480,14 @@ impl Transcript {
             self.stream_hold = None;
             return false;
         }
-        let dt = self
-            .stream_last_tick
-            .map_or(1.0 / 60.0, |prev| {
-                now.saturating_duration_since(prev).as_secs_f32().clamp(0.0, 0.05)
-            });
+        let dt = self.stream_last_tick.map_or(1.0 / 60.0, |prev| {
+            now.saturating_duration_since(prev)
+                .as_secs_f32()
+                .clamp(0.0, 0.05)
+        });
         self.stream_last_tick = Some(now);
         let backlog = self.stream_backlog_cols();
-        let extra =
-            (backlog - stream::STREAM_RAMP_THRESHOLD).max(0.0) * stream::STREAM_RAMP_GAIN;
+        let extra = (backlog - stream::STREAM_RAMP_THRESHOLD).max(0.0) * stream::STREAM_RAMP_GAIN;
         let rate = (stream::STREAM_BASE_COLS_PER_SEC + extra).clamp(
             stream::STREAM_BASE_COLS_PER_SEC,
             stream::STREAM_MAX_COLS_PER_SEC,
@@ -577,7 +583,13 @@ impl Transcript {
         while let Some(front) = self.stream_queue.pop_front() {
             let rest = front.remaining();
             let is_finished = finished_turn == Some(&front.turn);
-            self.apply_delta(front.turn.clone(), front.id.clone(), front.kind, rest, is_finished);
+            self.apply_delta(
+                front.turn.clone(),
+                front.id.clone(),
+                front.kind,
+                rest,
+                is_finished,
+            );
         }
         self.stream_bytes = 0;
         self.stream_last_tick = None;
@@ -586,7 +598,11 @@ impl Transcript {
         true
     }
 
-    fn flush_stream_matching(&mut self, mut predicate: impl FnMut(&BufferedDelta) -> bool, finished_turn: Option<&TurnKey>) {
+    fn flush_stream_matching(
+        &mut self,
+        mut predicate: impl FnMut(&BufferedDelta) -> bool,
+        finished_turn: Option<&TurnKey>,
+    ) {
         if self.stream_queue.is_empty() {
             return;
         }
@@ -598,7 +614,13 @@ impl Transcript {
                 let rest = entry.remaining();
                 self.stream_bytes = self.stream_bytes.saturating_sub(rest.len());
                 let is_finished = finished_turn == Some(&entry.turn);
-                self.apply_delta(entry.turn.clone(), entry.id.clone(), entry.kind, rest, is_finished);
+                self.apply_delta(
+                    entry.turn.clone(),
+                    entry.id.clone(),
+                    entry.kind,
+                    rest,
+                    is_finished,
+                );
             } else {
                 kept.push_back(entry);
             }
@@ -614,7 +636,10 @@ impl Transcript {
     }
 
     fn reconcile_buffered_item(&mut self, turn: &TurnKey, item: &mut Item) -> bool {
-        if !matches!(item.kind, ItemKind::Message | ItemKind::Commentary | ItemKind::Plan) {
+        if !matches!(
+            item.kind,
+            ItemKind::Message | ItemKind::Commentary | ItemKind::Plan
+        ) {
             return false;
         }
         let has_buffered = self
@@ -812,10 +837,24 @@ pub(crate) struct QueuedMessage {
 #[derive(Default)]
 struct PendingRestore {
     mode: Option<String>,
+    awaiting_mode: Option<String>,
+    mode_request: Option<u64>,
     model: Option<String>,
     effort: Option<String>,
     awaiting_model: Option<String>,
     model_request: Option<u64>,
+    awaiting_effort: Option<String>,
+    effort_request: Option<u64>,
+    send_after_restore: bool,
+}
+
+impl PendingRestore {
+    fn has_pending_work(&self) -> bool {
+        self.mode.is_some()
+            || self.model.is_some()
+            || self.awaiting_model.is_some()
+            || self.effort.is_some()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -823,6 +862,11 @@ struct Opening {
     request: u64,
     send: bool,
     is_new: bool,
+}
+
+struct WorkspacePrompt {
+    auto_context: Option<std::rc::Rc<editor::Attachment>>,
+    scroll: usize,
 }
 
 struct Conversation {
@@ -958,10 +1002,9 @@ impl ElicitationDraft {
     fn paired_other_index(&self, field_index: usize) -> Option<usize> {
         let name = &self.request.fields.get(field_index)?.name;
         let other = format!("{name}_other");
-        self.request
-            .fields
-            .iter()
-            .position(|field| field.name == other && matches!(field.kind, ElicitationFieldKind::Text))
+        self.request.fields.iter().position(|field| {
+            field.name == other && matches!(field.kind, ElicitationFieldKind::Text)
+        })
     }
 
     fn paired_select_index(&self, other_index: usize) -> Option<usize> {
@@ -1052,12 +1095,18 @@ impl ElicitationDraft {
                     }
                 }
                 ElicitationFieldKind::Boolean => {
-                    out.push((field.name.clone(), ElicitationValue::Bool(self.bools[index])));
+                    out.push((
+                        field.name.clone(),
+                        ElicitationValue::Bool(self.bools[index]),
+                    ));
                 }
                 ElicitationFieldKind::Text => {
                     let text = self.texts[index].text().trim();
                     if !text.is_empty() {
-                        out.push((field.name.clone(), ElicitationValue::String(text.to_owned())));
+                        out.push((
+                            field.name.clone(),
+                            ElicitationValue::String(text.to_owned()),
+                        ));
                     } else if field.required {
                         return None;
                     }
@@ -1116,6 +1165,8 @@ pub(crate) enum Hit {
     RevertFile(PathBuf),
     RevertTurn(TurnKey),
     RevertTurnFiles(TurnKey, Vec<PathBuf>),
+    WorkspacePromptConfirm,
+    WorkspacePromptCancel,
     HistorySearchFocus,
     HistorySearchClear,
     HistoryRenameFocus,
@@ -1203,6 +1254,8 @@ pub(crate) struct Panel {
     pub(crate) worktrees: Vec<winc_editor::git::Worktree>,
     pub(crate) worktree_open: bool,
     pub(crate) worktree_creating: bool,
+    workspace_prompt_required: bool,
+    workspace_prompt: Option<WorkspacePrompt>,
     pub(crate) standalone: bool,
     pub(crate) hits: Vec<(Rect, Hit)>,
     pub(crate) viewport: Rect,
@@ -1229,6 +1282,7 @@ pub(crate) struct Panel {
     default_model: Option<String>,
     default_effort: Option<String>,
     saved_preferences: winc_config::AgentPreferences,
+    preferences_dirty: bool,
     pub(crate) backend: Backend,
     parked_backends: HashMap<Backend, Box<Panel>>,
     provider: Option<Box<dyn AgentProvider>>,
@@ -1264,6 +1318,8 @@ impl Panel {
             worktrees: Vec::new(),
             worktree_open: false,
             worktree_creating: false,
+            workspace_prompt_required: false,
+            workspace_prompt: None,
             standalone: false,
             hits: Vec::new(),
             viewport: Rect::default(),
@@ -1290,6 +1346,7 @@ impl Panel {
             default_model: None,
             default_effort: None,
             saved_preferences: winc_config::AgentPreferences::default(),
+            preferences_dirty: false,
             backend: Backend::default(),
             parked_backends: HashMap::new(),
             provider: None,
@@ -1320,6 +1377,52 @@ impl Panel {
         self.scrollbar.animating_at(now)
     }
 
+    pub(crate) fn workspace_prompt_open(&self) -> bool {
+        self.workspace_prompt.is_some()
+    }
+
+    pub(crate) fn workspace_prompt_can_confirm(&self) -> bool {
+        self.workspace_prompt.is_some() && self.can_send()
+    }
+
+    pub(crate) fn workspace_prompt_scroll(&self) -> usize {
+        self.workspace_prompt
+            .as_ref()
+            .map_or(0, |prompt| prompt.scroll)
+    }
+
+    pub(crate) fn scroll_workspace_prompt(&mut self, pixels: f32) -> bool {
+        const VISIBLE_ROWS: usize = 6;
+        let max = (self.worktree_entries().len() + usize::from(self.has_git_worktree_control()))
+            .saturating_sub(VISIBLE_ROWS);
+        let Some(prompt) = &mut self.workspace_prompt else {
+            return false;
+        };
+        if pixels < 0.0 {
+            prompt.scroll = (prompt.scroll + 1).min(max);
+        } else if pixels > 0.0 {
+            prompt.scroll = prompt.scroll.saturating_sub(1);
+        }
+        true
+    }
+
+    pub(crate) fn cancel_workspace_prompt(&mut self) -> bool {
+        self.workspace_prompt.take().is_some()
+    }
+
+    pub(crate) fn confirm_workspace_prompt(&mut self) -> bool {
+        if !self.workspace_prompt_can_confirm() {
+            return false;
+        }
+        let Some(prompt) = self.workspace_prompt.take() else {
+            return false;
+        };
+        self.workspace_prompt_required = false;
+        self.pending_auto_context = prompt.auto_context;
+        self.send_with_auto(None);
+        true
+    }
+
     pub(super) fn apply_saved_preferences(&mut self, state: &winc_config::State) {
         let prefs = state
             .agent_preferences
@@ -1327,10 +1430,62 @@ impl Panel {
             .cloned()
             .unwrap_or_default();
         self.saved_preferences = prefs.clone();
-        if self.backend == Backend::Codex {
-            self.default_model = prefs.model;
-            self.default_effort = prefs.effort;
+        self.default_model = prefs.model;
+        self.default_effort = prefs.effort;
+        self.preferences_dirty = false;
+    }
+
+    pub(super) fn update_saved_preferences(
+        &mut self,
+        update: impl FnOnce(&mut winc_config::AgentPreferences),
+    ) {
+        let mut next = self.saved_preferences.clone();
+        update(&mut next);
+        if next != self.saved_preferences {
+            self.saved_preferences = next;
+            self.preferences_dirty = true;
         }
+    }
+
+    pub(super) fn remember_active_preferences(&mut self) {
+        let Some(conv) = self.current() else {
+            return;
+        };
+        let mode = conv.mode.clone();
+        let mut model = conv.model.clone();
+        let mut effort = conv.effort.clone();
+        if self.backend == Backend::Codex
+            && !self.catalog.models.is_empty()
+            && self.catalog.model_cursor.is_none()
+        {
+            model = sessions::resolve_model(
+                &self.catalog.models,
+                model.as_deref(),
+                self.default_model.as_deref(),
+            )
+            .map(|m| m.id.clone());
+            effort = sessions::resolve_effort(
+                &self.catalog.models,
+                conv.model.as_deref(),
+                effort.as_deref(),
+                self.default_model.as_deref(),
+                self.default_effort.as_deref(),
+            )
+            .map(str::to_owned);
+        }
+        if let Some(m) = &model {
+            self.default_model = Some(m.clone());
+            self.default_effort.clone_from(&effort);
+        }
+        self.update_saved_preferences(|prefs| {
+            if let Some(mode) = mode {
+                prefs.mode = Some(mode);
+            }
+            if let Some(model) = model {
+                prefs.model = Some(model);
+                prefs.effort = effort;
+            }
+        });
     }
 
     pub(crate) fn modes(&self) -> &[ModeOption] {
@@ -1421,9 +1576,7 @@ impl Panel {
             selected_listed |= selected;
             entries.push((name, detail, selected, Some(wt.path.clone())));
         }
-        if !selected_listed
-            && let Some(path) = &self.selected_worktree
-        {
+        if !selected_listed && let Some(path) = &self.selected_worktree {
             entries.push((
                 winc_editor::git::repo_name(path),
                 String::new(),
@@ -1605,7 +1758,9 @@ impl Panel {
             && self.approval().is_none()
             && self.elicitation().is_none()
             && self.current().is_none_or(|session| {
-                session.send_request.is_none() && session.stop_request.is_none()
+                session.send_request.is_none()
+                    && session.stop_request.is_none()
+                    && !session.pending_restore.send_after_restore
             })
             && self.current().is_none_or(|session| session.loaded)
             && (!self.field.text().trim().is_empty()
@@ -1767,6 +1922,7 @@ impl Panel {
     }
 
     fn new_conversation(&mut self, send: bool) {
+        self.remember_active_preferences();
         if self.connection == Connection::Ready
             && self.opening.is_none()
             && let Some(id) = self.submit(Command::NewSession)
@@ -1867,8 +2023,8 @@ impl Panel {
                 session: session_id.to_owned(),
                 text: prompt,
                 images,
-                model: session.model.clone(),
-                effort: session.effort.clone(),
+                model: self.model_for(Some(session)).map(|model| model.id.clone()),
+                effort: self.effort_for(Some(session)).map(str::to_owned),
                 permissions: self.permissions,
                 plan_mode: self.capabilities.plan_mode && session.plan_mode,
             }
@@ -1901,6 +2057,21 @@ impl Panel {
         let auto_context = auto_context
             .map(std::rc::Rc::new)
             .or_else(|| self.pending_auto_context.take());
+        if self.workspace_prompt.is_some() {
+            self.pending_auto_context = auto_context;
+            return;
+        }
+        if self.workspace_prompt_required
+            && self
+                .current()
+                .is_none_or(|session| session.transcript.cards.is_empty())
+        {
+            self.workspace_prompt = Some(WorkspacePrompt {
+                auto_context,
+                scroll: 0,
+            });
+            return;
+        }
         let Some(session) = self.current() else {
             self.pending_auto_context = auto_context;
             self.new_conversation(true);
@@ -2111,14 +2282,33 @@ impl Panel {
                     self.opening = None;
                     self.pending_auto_context = None;
                 }
+                let mut trigger_deferred_send = false;
+                let selected = self.selected.clone();
                 for session in self.conversations.values_mut() {
                     if session.compact_request == Some(id) {
                         session.compact_request = None;
+                    }
+                    if session.pending_restore.mode_request == Some(id) {
+                        session.pending_restore.mode_request = None;
+                        session.pending_restore.awaiting_mode = None;
                     }
                     if session.pending_restore.model_request == Some(id) {
                         session.pending_restore.model_request = None;
                         session.pending_restore.awaiting_model = None;
                         session.pending_restore.effort = None;
+                        session.pending_restore.awaiting_effort = None;
+                        session.pending_restore.effort_request = None;
+                    }
+                    if session.pending_restore.effort_request == Some(id) {
+                        session.pending_restore.effort_request = None;
+                        session.pending_restore.awaiting_effort = None;
+                    }
+                    if selected.as_deref() == Some(session.session.id.as_str())
+                        && session.pending_restore.send_after_restore
+                        && !session.pending_restore.has_pending_work()
+                    {
+                        session.pending_restore.send_after_restore = false;
+                        trigger_deferred_send = true;
                     }
                     if let Some(sent) = session
                         .send_request
@@ -2146,6 +2336,9 @@ impl Panel {
                     if session.stop_request == Some(id) {
                         session.stop_request = None;
                     }
+                }
+                if trigger_deferred_send {
+                    self.send();
                 }
             }
             Event::SessionOpened(id, mut session, history, older_cursor) => {
@@ -2190,18 +2383,56 @@ impl Panel {
                 if is_new && self.capabilities.plan_mode {
                     conversation.plan_mode = self.default_plan_mode;
                 }
-                if is_new && self.backend != Backend::Codex {
-                    conversation.pending_restore = PendingRestore {
-                        mode: self.saved_preferences.mode.clone(),
-                        model: self.saved_preferences.model.clone(),
-                        effort: self.saved_preferences.effort.clone(),
-                        awaiting_model: None,
-                        model_request: None,
-                    };
-                }
-                if conversation.model.is_none() && !history.is_empty() {
-                    conversation.model = conversation.session.model.clone();
-                    conversation.effort = conversation.session.effort.clone();
+                let mut defer_send = false;
+                if is_new {
+                    if self.backend == Backend::Codex {
+                        let seed_model = self
+                            .saved_preferences
+                            .model
+                            .as_deref()
+                            .or(self.default_model.as_deref());
+                        let seed_effort = self
+                            .saved_preferences
+                            .effort
+                            .as_deref()
+                            .or(self.default_effort.as_deref());
+                        if !self.catalog.models.is_empty() && self.catalog.model_cursor.is_none() {
+                            conversation.model =
+                                sessions::resolve_model(&self.catalog.models, seed_model, None)
+                                    .map(|model| model.id.clone());
+                            conversation.effort = sessions::resolve_effort(
+                                &self.catalog.models,
+                                seed_model,
+                                seed_effort,
+                                None,
+                                None,
+                            )
+                            .map(str::to_owned);
+                        } else {
+                            conversation.model = seed_model.map(str::to_owned);
+                            conversation.effort = seed_effort.map(str::to_owned);
+                        }
+                    } else {
+                        conversation.mode.clone_from(&self.saved_preferences.mode);
+                        conversation.model.clone_from(&self.saved_preferences.model);
+                        conversation
+                            .effort
+                            .clone_from(&self.saved_preferences.effort);
+                        defer_send = send && !self.saved_preferences.is_empty();
+                        conversation.pending_restore = PendingRestore {
+                            mode: self.saved_preferences.mode.clone(),
+                            model: self.saved_preferences.model.clone(),
+                            effort: self.saved_preferences.effort.clone(),
+                            send_after_restore: defer_send,
+                            ..PendingRestore::default()
+                        };
+                    }
+                } else {
+                    conversation.pending_restore = PendingRestore::default();
+                    if conversation.model.is_none() && conversation.session.model.is_some() {
+                        conversation.model = conversation.session.model.clone();
+                        conversation.effort = conversation.session.effort.clone();
+                    }
                 }
                 if !history.is_empty() && conversation.running.is_none() {
                     conversation.transcript.clear();
@@ -2245,7 +2476,7 @@ impl Panel {
                     }
                 }
                 self.select(key);
-                if send {
+                if send && !defer_send {
                     self.send();
                 }
             }
@@ -2472,6 +2703,8 @@ impl Panel {
             }
             Event::SessionModes(session, modes, current) => {
                 let mut apply_mode = None;
+                let mut trigger_deferred_send = false;
+                let is_selected = self.selected.as_deref() == Some(session.as_str());
                 if let Some(conv) = self.conversations.get_mut(&session) {
                     conv.modes = modes;
                     conv.mode = current;
@@ -2479,15 +2712,48 @@ impl Panel {
                         if conv.modes.iter().any(|mode| mode.id == target) {
                             if conv.mode.as_deref() != Some(target.as_str()) {
                                 conv.mode = Some(target.clone());
+                                conv.pending_restore.awaiting_mode = Some(target.clone());
                                 apply_mode = Some(target);
                             }
                         } else if conv.modes.is_empty() {
                             conv.pending_restore.mode = Some(target);
                         }
                     }
+                    if apply_mode.is_none()
+                        && let Some(expected) = conv.pending_restore.awaiting_mode.clone()
+                    {
+                        if conv.mode.as_deref() == Some(expected.as_str()) {
+                            conv.pending_restore.awaiting_mode = None;
+                            conv.pending_restore.mode_request = None;
+                        } else {
+                            conv.mode = Some(expected);
+                        }
+                    }
+                    if is_selected
+                        && conv.pending_restore.send_after_restore
+                        && !conv.pending_restore.has_pending_work()
+                    {
+                        conv.pending_restore.send_after_restore = false;
+                        trigger_deferred_send = true;
+                    }
+                }
+                if is_selected {
+                    self.remember_active_preferences();
                 }
                 if let Some(mode) = apply_mode {
-                    self.submit(Command::SetMode { session, mode });
+                    if let Some(req_id) = self.submit(Command::SetMode {
+                        session: session.clone(),
+                        mode,
+                    }) {
+                        if let Some(conv) = self.conversations.get_mut(&session) {
+                            conv.pending_restore.mode_request = Some(req_id);
+                        }
+                    } else if let Some(conv) = self.conversations.get_mut(&session) {
+                        conv.pending_restore.awaiting_mode = None;
+                    }
+                }
+                if trigger_deferred_send {
+                    self.send();
                 }
             }
             Event::SessionCommands(session, commands) => {
@@ -2501,13 +2767,14 @@ impl Panel {
                 current_model,
                 current_effort,
             } => {
-                let is_selected = self.selected.as_deref() == Some(session.as_str())
-                    || self.catalog.models.is_empty();
-                if is_selected {
+                let is_selected_session = self.selected.as_deref() == Some(session.as_str());
+                let update_catalog = is_selected_session || self.catalog.models.is_empty();
+                if update_catalog {
                     self.catalog.models = models.clone();
                 }
                 let mut apply_model = None;
                 let mut apply_effort = None;
+                let mut trigger_deferred_send = false;
                 let mut effective_model = current_model.clone();
                 let mut effective_effort = current_effort.clone();
                 if let Some(conv) = self.conversations.get_mut(&session) {
@@ -2528,21 +2795,24 @@ impl Panel {
                         }
                     }
 
-                    let waiting_for_model =
-                        if let Some(expected) = conv.pending_restore.awaiting_model.clone() {
-                            if apply_model.is_none()
-                                && conv.model.as_deref() == Some(expected.as_str())
-                            {
-                                conv.pending_restore.awaiting_model = None;
-                                conv.pending_restore.model_request = None;
-                                false
-                            } else {
-                                conv.model = Some(expected);
-                                true
-                            }
-                        } else {
+                    let waiting_for_model = if let Some(expected) =
+                        conv.pending_restore.awaiting_model.clone()
+                    {
+                        if apply_model.is_none() && conv.model.as_deref() == Some(expected.as_str())
+                        {
+                            conv.pending_restore.awaiting_model = None;
+                            conv.pending_restore.model_request = None;
                             false
-                        };
+                        } else {
+                            conv.model = Some(expected);
+                            if let Some(target_effort) = conv.pending_restore.effort.clone() {
+                                conv.effort = Some(target_effort);
+                            }
+                            true
+                        }
+                    } else {
+                        false
+                    };
 
                     if apply_model.is_none()
                         && !waiting_for_model
@@ -2556,6 +2826,7 @@ impl Panel {
                                 && conv.effort.as_deref() != Some(target_effort.as_str())
                             {
                                 conv.effort = Some(target_effort.clone());
+                                conv.pending_restore.awaiting_effort = Some(target_effort.clone());
                                 apply_effort = Some(target_effort);
                             }
                         } else if models.is_empty() {
@@ -2563,10 +2834,32 @@ impl Panel {
                         }
                     }
 
+                    if apply_effort.is_none()
+                        && !waiting_for_model
+                        && let Some(expected) = conv.pending_restore.awaiting_effort.clone()
+                    {
+                        if conv.effort.as_deref() == Some(expected.as_str()) {
+                            conv.pending_restore.awaiting_effort = None;
+                            conv.pending_restore.effort_request = None;
+                        } else {
+                            conv.effort = Some(expected);
+                        }
+                    }
+
                     effective_model.clone_from(&conv.model);
                     effective_effort.clone_from(&conv.effort);
+
+                    if is_selected_session
+                        && conv.pending_restore.send_after_restore
+                        && !conv.pending_restore.has_pending_work()
+                    {
+                        conv.pending_restore.send_after_restore = false;
+                        trigger_deferred_send = true;
+                    }
                 }
-                if is_selected {
+                if is_selected_session {
+                    self.remember_active_preferences();
+                } else if self.selected.is_none() && update_catalog {
                     self.default_model = effective_model;
                     self.default_effort = effective_effort;
                 }
@@ -2581,10 +2874,29 @@ impl Panel {
                     } else if let Some(conv) = self.conversations.get_mut(&session) {
                         conv.pending_restore.awaiting_model = None;
                         conv.pending_restore.effort = None;
+                        if is_selected_session
+                            && conv.pending_restore.send_after_restore
+                            && !conv.pending_restore.has_pending_work()
+                        {
+                            conv.pending_restore.send_after_restore = false;
+                            trigger_deferred_send = true;
+                        }
                     }
                 }
                 if let Some(effort) = apply_effort {
-                    self.submit(Command::SetEffort { session, effort });
+                    if let Some(req_id) = self.submit(Command::SetEffort {
+                        session: session.clone(),
+                        effort,
+                    }) {
+                        if let Some(conv) = self.conversations.get_mut(&session) {
+                            conv.pending_restore.effort_request = Some(req_id);
+                        }
+                    } else if let Some(conv) = self.conversations.get_mut(&session) {
+                        conv.pending_restore.awaiting_effort = None;
+                    }
+                }
+                if trigger_deferred_send {
+                    self.send();
                 }
             }
             Event::Elicitation(elicit) => {
@@ -2618,11 +2930,17 @@ impl Panel {
             }
             Event::Acknowledged(id) => {
                 for session in self.conversations.values_mut() {
+                    if session.pending_restore.mode_request == Some(id) {
+                        session.pending_restore.mode_request = None;
+                    }
                     if session.pending_restore.model_request == Some(id) {
                         session.pending_restore.model_request = None;
                     }
                     if session.compact_request == Some(id) {
                         session.compact_request = None;
+                    }
+                    if session.pending_restore.effort_request == Some(id) {
+                        session.pending_restore.effort_request = None;
                     }
                 }
             }
@@ -2672,9 +2990,7 @@ fn next_agent_worktree_branch(
     let mut index = 1usize;
     loop {
         let candidate = format!("agent-{index}");
-        let taken_branch = branches
-            .iter()
-            .any(|b| !b.remote && b.name == candidate);
+        let taken_branch = branches.iter().any(|b| !b.remote && b.name == candidate);
         let taken_tree = worktrees
             .iter()
             .any(|w| w.branch() == Some(candidate.as_str()));
@@ -2771,6 +3087,7 @@ impl App {
     }
 
     fn connect_agent(&mut self) {
+        self.persist_agent_preferences();
         let workspace_root = self
             .editor
             .workspace
@@ -3091,6 +3408,7 @@ impl App {
         if !shown && !panel.any_active() && panel.backend == Backend::Codex {
             panel.provider = None;
         }
+        self.persist_agent_preferences();
         if !touched.is_empty() {
             self.sync_documents(|path| touched.iter().any(|changed| changed == path));
         }
@@ -3122,18 +3440,35 @@ impl App {
         if !self.ime.field_preedit.is_empty() || !self.agent_project_matches() {
             return;
         }
+        if self
+            .agent
+            .as_mut()
+            .is_some_and(|panel| panel.confirm_workspace_prompt())
+        {
+            self.persist_agent_preferences();
+            self.request_redraw();
+            return;
+        }
         if self.try_dispatch_agent_slash() {
             self.request_redraw();
             return;
         }
         let auto_context = self.active_auto_context();
+        let prompt_opened;
         if let Some(panel) = &mut self.agent {
             if panel.can_stop() || panel.editing_queue() {
                 panel.enqueue_with_auto(auto_context);
             } else {
                 panel.send_with_auto(auto_context);
             }
+            prompt_opened = panel.workspace_prompt_open();
+            self.persist_agent_preferences();
             self.request_redraw();
+        } else {
+            prompt_opened = false;
+        }
+        if prompt_opened {
+            self.refresh_agent_worktrees();
         }
     }
 
@@ -3356,22 +3691,55 @@ impl App {
             || self.window_control_at(x, y).is_some()
             || self.resize_edge_at(x, y).is_some()
         {
-            if let Some(panel) = &mut self.agent
-                && (std::mem::take(&mut panel.permissions_open)
+            if let Some(panel) = &mut self.agent {
+                let prompt_closed = panel.cancel_workspace_prompt();
+                let overlay_closed = std::mem::take(&mut panel.permissions_open)
                     || std::mem::take(&mut panel.worktree_open)
-                    || std::mem::take(&mut panel.review_open))
-            {
-                self.request_redraw();
+                    || std::mem::take(&mut panel.review_open);
+                if prompt_closed || overlay_closed {
+                    self.request_redraw();
+                }
             }
             return false;
         }
         let Some(panel) = &mut self.agent else {
             return false;
         };
+        if panel.workspace_prompt_open() {
+            let hit = panel.hits.iter().find_map(|(rect, hit)| {
+                if !rect.contains(x, y) {
+                    return None;
+                }
+                match hit {
+                    Hit::SelectWorktree(target) => Some(Hit::SelectWorktree(target.clone())),
+                    Hit::CreateWorktree => Some(Hit::CreateWorktree),
+                    Hit::WorkspacePromptConfirm => Some(Hit::WorkspacePromptConfirm),
+                    Hit::WorkspacePromptCancel => Some(Hit::WorkspacePromptCancel),
+                    _ => None,
+                }
+            });
+            match hit {
+                Some(Hit::SelectWorktree(target)) => self.choose_agent_worktree(target),
+                Some(Hit::CreateWorktree) => self.create_agent_worktree(),
+                Some(Hit::WorkspacePromptConfirm) => {
+                    if panel.confirm_workspace_prompt() {
+                        self.persist_agent_preferences();
+                    }
+                }
+                Some(Hit::WorkspacePromptCancel) | None => {
+                    panel.cancel_workspace_prompt();
+                }
+                _ => {}
+            }
+            self.request_redraw();
+            return true;
+        }
         if panel.permissions_open {
             panel.permissions_open = false;
             if let Some(hit) = panel.hits.iter().find_map(|(rect, hit)| match hit {
-                Hit::SetPermissions(mode) if rect.contains(x, y) => Some(Hit::SetPermissions(*mode)),
+                Hit::SetPermissions(mode) if rect.contains(x, y) => {
+                    Some(Hit::SetPermissions(*mode))
+                }
                 Hit::SetMode(mode) if rect.contains(x, y) => Some(Hit::SetMode(mode.clone())),
                 _ => None,
             }) {
@@ -3381,12 +3749,8 @@ impl App {
                         self.update_state(move |state| state.agent_permissions = mode);
                     }
                     Hit::SetMode(mode) => {
-                        let backend = panel.backend.key().to_owned();
-                        panel.choose_mode(mode.clone());
-                        self.update_state(move |state| {
-                            state.agent_preferences.entry(backend).or_default().mode = Some(mode);
-                        });
-                        self.sync_agent_preferences();
+                        panel.choose_mode(mode);
+                        self.persist_agent_preferences();
                     }
                     _ => {}
                 }
@@ -3414,12 +3778,14 @@ impl App {
         }
         if panel.review_open {
             panel.review_open = false;
-            if let Some(Hit::StartReview(target)) = panel.hits.iter().find_map(|(rect, hit)| match hit {
-                Hit::StartReview(target) if rect.contains(x, y) => {
-                    Some(Hit::StartReview(target.clone()))
-                }
-                _ => None,
-            }) {
+            if let Some(Hit::StartReview(target)) =
+                panel.hits.iter().find_map(|(rect, hit)| match hit {
+                    Hit::StartReview(target) if rect.contains(x, y) => {
+                        Some(Hit::StartReview(target.clone()))
+                    }
+                    _ => None,
+                })
+            {
                 panel.start_review(target);
             }
             self.request_redraw();
@@ -3650,28 +4016,11 @@ impl App {
                 Hit::ChooseBackend(backend) => self.choose_agent_backend(backend),
                 Hit::Show(tab) => panel.show_tab(if panel.tab == tab { Tab::Chat } else { tab }),
                 Hit::ChooseSession(id) => panel.choose(id),
-                Hit::ChooseModel(id) => {
-                    let backend = panel.backend.key().to_owned();
-                    let (changed, effort) = panel.choose_model(id.clone());
-                    self.update_state(move |state| {
-                        let prefs = state.agent_preferences.entry(backend).or_default();
-                        prefs.model = Some(id);
-                        if changed {
-                            prefs.effort = effort;
-                        }
-                    });
-                    self.sync_agent_preferences();
-                }
-                Hit::ChooseEffort(effort) => {
-                    let backend = panel.backend.key().to_owned();
-                    panel.choose_effort(effort.clone());
-                    self.update_state(move |state| {
-                        state.agent_preferences.entry(backend).or_default().effort = Some(effort);
-                    });
-                    self.sync_agent_preferences();
-                }
+                Hit::ChooseModel(id) => panel.choose_model(id),
+                Hit::ChooseEffort(effort) => panel.choose_effort(effort),
                 Hit::More => panel.next_page(),
                 Hit::Older => panel.load_older(),
+                Hit::WorkspacePromptConfirm | Hit::WorkspacePromptCancel => {}
                 Hit::SwitchProject => {
                     if !panel.any_active() {
                         self.connect_agent();
@@ -3682,6 +4031,7 @@ impl App {
                     panel.submit(Command::Approve { approval, decision });
                 }
             }
+            self.persist_agent_preferences();
         } else if y < TOP_BAR_END {
             return false;
         } else if let Some(hit) = panel.text_hits.iter().find(|hit| hit.rect.contains(x, y)) {
@@ -3766,21 +4116,66 @@ impl App {
     }
 
     pub(in crate::app) fn sync_agent_preferences(&mut self) {
-        if let Some(panel) = &mut self.agent {
-            panel.apply_saved_preferences(&self.state);
-            for parked in panel.parked_backends.values_mut() {
-                parked.apply_saved_preferences(&self.state);
+        let sync_panel = |panel: &mut Panel, state: &winc_config::State| {
+            if !panel.preferences_dirty {
+                panel.apply_saved_preferences(state);
             }
+            for parked in panel.parked_backends.values_mut() {
+                if !parked.preferences_dirty {
+                    parked.apply_saved_preferences(state);
+                }
+            }
+        };
+        if let Some(panel) = &mut self.agent {
+            sync_panel(panel, &self.state);
         }
         if let Some(peer) = &mut self.agent_peer {
-            peer.apply_saved_preferences(&self.state);
-            for parked in peer.parked_backends.values_mut() {
-                parked.apply_saved_preferences(&self.state);
-            }
+            sync_panel(peer, &self.state);
         }
     }
 
+    pub(in crate::app) fn persist_agent_preferences(&mut self) {
+        let mut updates = Vec::new();
+        let collect =
+            |panel: &mut Panel, updates: &mut Vec<(String, winc_config::AgentPreferences)>| {
+                if std::mem::take(&mut panel.preferences_dirty) {
+                    updates.push((
+                        panel.backend.key().to_owned(),
+                        panel.saved_preferences.clone(),
+                    ));
+                }
+                for parked in panel.parked_backends.values_mut() {
+                    if std::mem::take(&mut parked.preferences_dirty) {
+                        updates.push((
+                            parked.backend.key().to_owned(),
+                            parked.saved_preferences.clone(),
+                        ));
+                    }
+                }
+            };
+        if let Some(panel) = &mut self.agent {
+            collect(panel, &mut updates);
+        }
+        if let Some(peer) = &mut self.agent_peer {
+            collect(peer, &mut updates);
+        }
+        if updates.is_empty() {
+            return;
+        }
+        self.update_state(move |state| {
+            for (key, prefs) in updates {
+                if prefs.is_empty() {
+                    state.agent_preferences.remove(&key);
+                } else {
+                    state.agent_preferences.insert(key, prefs);
+                }
+            }
+        });
+        self.sync_agent_preferences();
+    }
+
     fn choose_agent_backend(&mut self, backend: Backend) {
+        self.persist_agent_preferences();
         let Some(panel) = self.agent.as_mut() else {
             return;
         };
@@ -3820,8 +4215,8 @@ impl App {
             .selected_worktree
             .as_ref()
             .or(panel.workspace_root.as_ref());
-        let reconnect = panel.provider.is_none()
-            || (!panel.standalone && panel.root.as_ref() != expected_root);
+        let reconnect =
+            panel.provider.is_none() || (!panel.standalone && panel.root.as_ref() != expected_root);
         if reconnect
             || !self
                 .agent
@@ -3922,7 +4317,14 @@ impl App {
                 let target = winc_editor::host::arg(&repo, &dir);
                 git.operate(
                     &repo,
-                    &["worktree", "add", "-b", &branch, "--end-of-options", &target],
+                    &[
+                        "worktree",
+                        "add",
+                        "-b",
+                        &branch,
+                        "--end-of-options",
+                        &target,
+                    ],
                 )?;
                 let _ = git.copy_ignored(&repo, &dir, &copy_globs, &cancel);
                 let refreshed = git.worktrees(&repo, &cancel).unwrap_or_default();
@@ -3951,34 +4353,35 @@ impl App {
         if outcomes.is_empty() {
             return;
         }
-        let apply_list = |panel: &mut Panel,
-                          repo: &Path,
-                          worktrees: &Result<Vec<winc_editor::git::Worktree>, ()>| {
-            if panel.git_repo.as_deref() == Some(repo) {
-                match worktrees {
-                    Ok(list) => panel.worktrees = list.clone(),
-                    Err(()) => {
-                        panel.git_repo = None;
-                        panel.selected_worktree = None;
-                        panel.worktrees.clear();
-                        panel.worktree_open = false;
-                        panel.worktree_creating = false;
-                    }
-                }
-            }
-            for parked in panel.parked_backends.values_mut() {
-                if parked.git_repo.as_deref() == Some(repo) {
+        let apply_list =
+            |panel: &mut Panel,
+             repo: &Path,
+             worktrees: &Result<Vec<winc_editor::git::Worktree>, ()>| {
+                if panel.git_repo.as_deref() == Some(repo) {
                     match worktrees {
-                        Ok(list) => parked.worktrees = list.clone(),
+                        Ok(list) => panel.worktrees = list.clone(),
                         Err(()) => {
-                            parked.git_repo = None;
-                            parked.selected_worktree = None;
-                            parked.worktrees.clear();
+                            panel.git_repo = None;
+                            panel.selected_worktree = None;
+                            panel.worktrees.clear();
+                            panel.worktree_open = false;
+                            panel.worktree_creating = false;
                         }
                     }
                 }
-            }
-        };
+                for parked in panel.parked_backends.values_mut() {
+                    if parked.git_repo.as_deref() == Some(repo) {
+                        match worktrees {
+                            Ok(list) => parked.worktrees = list.clone(),
+                            Err(()) => {
+                                parked.git_repo = None;
+                                parked.selected_worktree = None;
+                                parked.worktrees.clear();
+                            }
+                        }
+                    }
+                }
+            };
         for outcome in outcomes {
             match outcome {
                 WorktreeOutcome::Listed { repo, worktrees } => {
@@ -4020,7 +4423,8 @@ impl App {
                             }
                         }
                         Err(error) => {
-                            let message = t!("agent-worktree-create-failed", error = error.as_str());
+                            let message =
+                                t!("agent-worktree-create-failed", error = error.as_str());
                             self.flash(message);
                         }
                     }
@@ -4057,6 +4461,7 @@ impl App {
                 peer.permissions = active.permissions;
                 peer.backend = active.backend;
             }
+            peer.workspace_prompt_required = true;
             peer.apply_saved_preferences(&self.state);
             self.agent_peer = Some(peer);
             self.swap_agent_panes();
@@ -4087,6 +4492,11 @@ impl App {
         }
         let animations_on = self.animations_on();
         if let Some(panel) = &mut self.agent {
+            if panel.workspace_prompt_open() {
+                panel.scroll_workspace_prompt(pixels);
+                self.request_redraw();
+                return true;
+            }
             if panel.queue_viewport.contains(x, y) {
                 panel.queue_scroll = (panel.queue_scroll + pixels).max(0.0);
             } else if panel.field.view.area.contains(x, y) {
@@ -4178,7 +4588,10 @@ mod tests {
             .iter()
             .find_map(|(r, h)| matches!(h, Hit::SetMode(id) if id == "auto").then_some(*r))
             .unwrap();
-        assert!(app.agent_click(auto_rect.x + auto_rect.w / 2.0, auto_rect.y + auto_rect.h / 2.0));
+        assert!(app.agent_click(
+            auto_rect.x + auto_rect.w / 2.0,
+            auto_rect.y + auto_rect.h / 2.0
+        ));
         assert_eq!(
             app.agent
                 .as_ref()
@@ -4349,9 +4762,10 @@ mod tests {
         click(&mut app, &|h| matches!(h, Hit::TogglePermissions));
         click(&mut app, &|h| matches!(h, Hit::SetMode(id) if id == "auto"));
         click(&mut app, &|h| matches!(h, Hit::Show(Tab::Models)));
-        click(&mut app, &|h| {
-            matches!(h, Hit::ChooseModel(id) if id == "gemini-4-neon")
-        });
+        click(
+            &mut app,
+            &|h| matches!(h, Hit::ChooseModel(id) if id == "gemini-4-neon"),
+        );
         app.agent.as_mut().unwrap().event(Event::SessionModels {
             session: turn.session.clone(),
             models: neon_active_models(),
@@ -4359,9 +4773,10 @@ mod tests {
             current_effort: Some("high".into()),
         });
         click(&mut app, &|h| matches!(h, Hit::Show(Tab::Models)));
-        click(&mut app, &|h| {
-            matches!(h, Hit::ChooseEffort(effort) if effort == "low")
-        });
+        click(
+            &mut app,
+            &|h| matches!(h, Hit::ChooseEffort(effort) if effort == "low"),
+        );
 
         assert_eq!(
             app.state.agent_preferences.get("antigravity"),
@@ -4431,11 +4846,15 @@ mod tests {
             current_effort: None,
         });
         click(&mut app, &|h| matches!(h, Hit::TogglePermissions));
-        click(&mut app, &|h| matches!(h, Hit::SetMode(id) if id == "acceptEdits"));
+        click(
+            &mut app,
+            &|h| matches!(h, Hit::SetMode(id) if id == "acceptEdits"),
+        );
         click(&mut app, &|h| matches!(h, Hit::Show(Tab::Models)));
-        click(&mut app, &|h| {
-            matches!(h, Hit::ChooseModel(id) if id == "claude-sonnet-4")
-        });
+        click(
+            &mut app,
+            &|h| matches!(h, Hit::ChooseModel(id) if id == "claude-sonnet-4"),
+        );
 
         assert_eq!(
             app.state.agent_preferences.get("claude"),
@@ -4446,7 +4865,10 @@ mod tests {
             })
         );
         assert_eq!(
-            app.state.agent_preferences.get("antigravity").and_then(|p| p.mode.as_deref()),
+            app.state
+                .agent_preferences
+                .get("antigravity")
+                .and_then(|p| p.mode.as_deref()),
             Some("auto")
         );
 
@@ -4480,7 +4902,11 @@ mod tests {
             Vec::new(),
             None,
         ));
-        panel.event(Event::SessionModes("s2".into(), modes(), Some("default".into())));
+        panel.event(Event::SessionModes(
+            "s2".into(),
+            modes(),
+            Some("default".into()),
+        ));
         panel.event(Event::SessionModels {
             session: "s2".into(),
             models: flash_active_models(),
@@ -4507,7 +4933,11 @@ mod tests {
         // An intermediate SetMode response with the old model must not trigger SetEffort early
         // or flicker the selected model away from gemini-4-neon.
         ag_commands.borrow_mut().clear();
-        panel.event(Event::SessionModes("s2".into(), modes(), Some("auto".into())));
+        panel.event(Event::SessionModes(
+            "s2".into(),
+            modes(),
+            Some("auto".into()),
+        ));
         panel.event(Event::SessionModels {
             session: "s2".into(),
             models: flash_active_models(),
@@ -5782,7 +6212,12 @@ mod tests {
 
         // 1. Prefix releases cleanly while incomplete link `[agent` is held.
         app.agent.as_mut().unwrap().ingest_event(
-            Event::Delta(turn.clone(), "m1".into(), DeltaKind::Message, "请查看 [agent".into()),
+            Event::Delta(
+                turn.clone(),
+                "m1".into(),
+                DeltaKind::Message,
+                "请查看 [agent".into(),
+            ),
             true,
         );
         let mut now = Instant::now();
@@ -5849,7 +6284,10 @@ mod tests {
             now += Duration::from_millis(16);
             app.advance_agent_stream(now);
         }
-        assert_eq!(card_text(&mut app), "请查看 [agent.rs](file:///C:/repo/agent.rs) 的改动");
+        assert_eq!(
+            card_text(&mut app),
+            "请查看 [agent.rs](file:///C:/repo/agent.rs) 的改动"
+        );
 
         // 4. Unclosed `[unclosed` falls back cleanly after STREAM_HOLD_IDLE_TIMEOUT.
         app.agent.as_mut().unwrap().ingest_event(
@@ -5858,7 +6296,10 @@ mod tests {
         );
         now += Duration::from_millis(16);
         app.advance_agent_stream(now);
-        assert_eq!(card_text(&mut app), "请查看 [agent.rs](file:///C:/repo/agent.rs) 的改动 ");
+        assert_eq!(
+            card_text(&mut app),
+            "请查看 [agent.rs](file:///C:/repo/agent.rs) 的改动 "
+        );
 
         for _ in 0..40 {
             if !app
@@ -5874,7 +6315,14 @@ mod tests {
             now += Duration::from_millis(16);
             app.advance_agent_stream(now);
         }
-        assert!(!app.agent.as_mut().unwrap().transcript().unwrap().has_stream_pending());
+        assert!(
+            !app.agent
+                .as_mut()
+                .unwrap()
+                .transcript()
+                .unwrap()
+                .has_stream_pending()
+        );
         assert_eq!(
             card_text(&mut app),
             "请查看 [agent.rs](file:///C:/repo/agent.rs) 的改动 [unclosed"
@@ -6179,6 +6627,194 @@ mod tests {
     }
 
     #[test]
+    fn second_agent_pane_prompts_for_workspace_before_its_first_send() {
+        let base = test_temp_dir("agent-wt-first-send");
+        std::fs::create_dir_all(base.join(".git")).unwrap();
+        let wt_path = base.with_file_name(format!("agent-wt-first-send-{}", std::process::id()));
+        std::fs::create_dir_all(&wt_path).unwrap();
+
+        let mut app = app_in_dir(&base);
+        app.toggle_agent();
+        let (first_provider, first_commands, _) = RecordingProvider::new();
+        {
+            let panel = app.agent.as_mut().unwrap();
+            panel.provider = Some(Box::new(first_provider));
+            panel.width = 560.0;
+            panel.connection = Connection::Ready;
+            panel.opening = Some(Opening {
+                request: 1,
+                send: false,
+                is_new: true,
+            });
+            panel.event(Event::SessionOpened(
+                1,
+                Session {
+                    id: "first".into(),
+                    cwd: base.clone(),
+                    title: String::new(),
+                    model: None,
+                    effort: None,
+                },
+                Vec::new(),
+                None,
+            ));
+            panel.field.set_text("first pane");
+        }
+        app.agent_send();
+        assert!(!app.agent.as_ref().unwrap().workspace_prompt_open());
+        assert!(first_commands.borrow().iter().any(|(_, command)| matches!(
+            command,
+            Command::Send { session, text, .. } if session == "first" && text == "first pane"
+        )));
+
+        app.toggle_agent_split();
+        assert!(app.agent_peer.is_some());
+        let (second_provider, second_commands, _) = RecordingProvider::new();
+        {
+            let peer = app.agent_peer.as_mut().unwrap();
+            peer.provider = Some(Box::new(second_provider));
+            peer.width = 560.0;
+            peer.connection = Connection::Ready;
+            peer.worktrees = vec![
+                winc_editor::git::Worktree {
+                    path: base.clone(),
+                    head: Some(winc_editor::git::Head::Branch("main".into())),
+                    oid: Some("1111111".into()),
+                    locked: false,
+                    prunable: false,
+                },
+                winc_editor::git::Worktree {
+                    path: wt_path.clone(),
+                    head: Some(winc_editor::git::Head::Branch("isolated".into())),
+                    oid: Some("2222222".into()),
+                    locked: false,
+                    prunable: false,
+                },
+            ];
+            peer.opening = Some(Opening {
+                request: 2,
+                send: false,
+                is_new: true,
+            });
+            peer.event(Event::SessionOpened(
+                2,
+                Session {
+                    id: "second".into(),
+                    cwd: base.clone(),
+                    title: String::new(),
+                    model: None,
+                    effort: None,
+                },
+                Vec::new(),
+                None,
+            ));
+            peer.field.set_text("second pane");
+        }
+        app.swap_agent_panes();
+        app.agent_send();
+
+        let panel = app.agent.as_ref().unwrap();
+        assert!(panel.workspace_prompt_open());
+        assert!(
+            second_commands
+                .borrow()
+                .iter()
+                .all(|(_, command)| !matches!(
+                    command,
+                    Command::Send { text, .. } if text == "second pane"
+                ))
+        );
+
+        paint(&mut app);
+        let panel = app.agent.as_ref().unwrap();
+        assert!(
+            panel
+                .hits
+                .iter()
+                .any(|(_, hit)| matches!(hit, Hit::WorkspacePromptConfirm))
+        );
+        assert!(
+            panel
+                .hits
+                .iter()
+                .any(|(_, hit)| matches!(hit, Hit::CreateWorktree))
+        );
+        let worktree_row = panel
+            .hits
+            .iter()
+            .find_map(|(rect, hit)| {
+                matches!(hit, Hit::SelectWorktree(Some(path)) if path == &wt_path).then_some(*rect)
+            })
+            .expect("worktree row in first-send prompt");
+        assert!(app.agent_click(
+            worktree_row.x + worktree_row.w * 0.5,
+            worktree_row.y + worktree_row.h * 0.5
+        ));
+        assert!(app.agent.as_ref().unwrap().workspace_prompt_open());
+        assert_eq!(
+            app.agent.as_ref().unwrap().selected_worktree.as_ref(),
+            Some(&wt_path)
+        );
+        assert!(
+            second_commands
+                .borrow()
+                .iter()
+                .all(|(_, command)| !matches!(
+                    command,
+                    Command::Send { text, .. } if text == "second pane"
+                ))
+        );
+
+        let (confirmed_provider, confirmed_commands, _) = RecordingProvider::new();
+        {
+            let panel = app.agent.as_mut().unwrap();
+            panel.provider = Some(Box::new(confirmed_provider));
+            panel.connection = Connection::Ready;
+            panel.opening = Some(Opening {
+                request: 3,
+                send: false,
+                is_new: true,
+            });
+            panel.event(Event::SessionOpened(
+                3,
+                Session {
+                    id: "second-confirmed".into(),
+                    cwd: wt_path.clone(),
+                    title: String::new(),
+                    model: None,
+                    effort: None,
+                },
+                Vec::new(),
+                None,
+            ));
+        }
+        paint(&mut app);
+        let confirm = app
+            .agent
+            .as_ref()
+            .unwrap()
+            .hits
+            .iter()
+            .find_map(|(rect, hit)| matches!(hit, Hit::WorkspacePromptConfirm).then_some(*rect))
+            .expect("confirm button");
+        assert!(app.agent_click(confirm.x + confirm.w * 0.5, confirm.y + confirm.h * 0.5));
+        assert!(!app.agent.as_ref().unwrap().workspace_prompt_open());
+        assert!(
+            confirmed_commands
+                .borrow()
+                .iter()
+                .any(|(_, command)| matches!(
+                    command,
+                    Command::Send { session, text, .. }
+                        if session == "second-confirmed" && text == "second pane"
+                ))
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::remove_dir_all(&wt_path);
+    }
+
+    #[test]
     fn worktree_create_creates_real_git_worktree_and_switches_agent_to_it() {
         let base = test_temp_dir("agent-wt-create");
         let repo = base.join("repo");
@@ -6216,15 +6852,12 @@ mod tests {
         app.create_agent_worktree();
         let panel = app.agent.as_ref().unwrap();
         assert!(!panel.worktree_creating);
-        let created = panel
-            .selected_worktree
-            .clone()
-            .unwrap_or_else(|| {
-                panic!(
-                    "new worktree should be created and selected; flash = {:?}",
-                    app.status.message
-                )
-            });
+        let created = panel.selected_worktree.clone().unwrap_or_else(|| {
+            panic!(
+                "new worktree should be created and selected; flash = {:?}",
+                app.status.message
+            )
+        });
         assert!(created.is_dir());
         assert_ne!(created, editor_root);
         assert_eq!(panel.root.as_ref(), Some(&created));
@@ -6350,7 +6983,9 @@ mod tests {
             session: "s1".into(),
             turn: "t1".into(),
         };
-        events.borrow_mut().push(Event::TurnStarted(None, turn1.clone()));
+        events
+            .borrow_mut()
+            .push(Event::TurnStarted(None, turn1.clone()));
         app.poll_agent();
         assert_eq!(
             app.agent
@@ -6401,7 +7036,9 @@ mod tests {
             session: "s1".into(),
             turn: "t2".into(),
         };
-        events.borrow_mut().push(Event::TurnStarted(None, turn2.clone()));
+        events
+            .borrow_mut()
+            .push(Event::TurnStarted(None, turn2.clone()));
         app.poll_agent();
         let cp2 = app
             .agent
@@ -6412,7 +7049,10 @@ mod tests {
             .turn_checkpoints
             .get(&turn2)
             .unwrap();
-        assert_eq!(cp2.dirty_files.get(&root.join("a.txt")), Some(&Some(b"t1\n".to_vec())));
+        assert_eq!(
+            cp2.dirty_files.get(&root.join("a.txt")),
+            Some(&Some(b"t1\n".to_vec()))
+        );
         assert_eq!(
             cp2.dirty_files.get(&root.join("new.txt")),
             Some(&Some(b"created\n".to_vec()))
@@ -6476,8 +7116,14 @@ mod tests {
         ));
         paint(&mut app);
         let hits = &app.agent.as_ref().unwrap().hits;
-        assert!(hits.iter().any(|(_, h)| matches!(h, Hit::RevertTurn(t) if t == &turn1)));
-        assert!(hits.iter().any(|(_, h)| matches!(h, Hit::RevertTurn(t) if t == &turn2)));
+        assert!(
+            hits.iter()
+                .any(|(_, h)| matches!(h, Hit::RevertTurn(t) if t == &turn1))
+        );
+        assert!(
+            hits.iter()
+                .any(|(_, h)| matches!(h, Hit::RevertTurn(t) if t == &turn2))
+        );
         assert!(hits.iter().any(|(_, h)| {
             matches!(h, Hit::RevertTurnFiles(t, files) if t == &turn2 && files.contains(&root.join("a.txt")))
         }));
@@ -6491,7 +7137,10 @@ mod tests {
         );
 
         click_hit(&mut app, |h| matches!(h, Hit::RevertTurn(t) if t == &turn1));
-        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "dirty\n");
+        assert_eq!(
+            std::fs::read_to_string(root.join("a.txt")).unwrap(),
+            "dirty\n"
+        );
         assert!(!root.join("new.txt").exists());
 
         let _ = std::fs::remove_dir_all(&base);
@@ -6671,10 +7320,12 @@ mod tests {
             Hit::StartReview(winc_agent::ReviewTarget::BaseBranch(branch)) if branch == "main"
         )));
 
-        click_hit(&mut app, |h| matches!(
-            h,
-            Hit::StartReview(winc_agent::ReviewTarget::BaseBranch(branch)) if branch == "main"
-        ));
+        click_hit(&mut app, |h| {
+            matches!(
+                h,
+                Hit::StartReview(winc_agent::ReviewTarget::BaseBranch(branch)) if branch == "main"
+            )
+        });
         assert!(!app.agent.as_ref().unwrap().review_open);
         assert!(commands.borrow().iter().any(|(_, cmd)| matches!(
             cmd,
@@ -6754,7 +7405,9 @@ mod tests {
         let compact_reqs: Vec<u64> = commands
             .borrow()
             .iter()
-            .filter_map(|(id, cmd)| matches!(cmd, Command::Compact(s) if s == "sample").then_some(*id))
+            .filter_map(|(id, cmd)| {
+                matches!(cmd, Command::Compact(s) if s == "sample").then_some(*id)
+            })
             .collect();
         assert_eq!(compact_reqs.len(), 1);
 
@@ -6946,7 +7599,10 @@ mod tests {
                 .any(|(_, h)| matches!(h, Hit::ForkSession(id) if id == "s1"))
         );
 
-        click_hit(&mut app, |h| matches!(h, Hit::StartRenameSession(id) if id == "s1"));
+        click_hit(
+            &mut app,
+            |h| matches!(h, Hit::StartRenameSession(id) if id == "s1"),
+        );
         app.agent
             .as_mut()
             .unwrap()
@@ -7059,22 +7715,10 @@ mod tests {
         std::fs::write(base.join("dot.png"), &png).unwrap();
 
         // Selection labels include `:first-last` even when first == 1; whole-file omits range.
-        let sel = editor::Attachment::new(
-            "notes.txt".into(),
-            1,
-            3,
-            "l1\nl2\nl3".into(),
-            false,
-            true,
-        );
-        let full = editor::Attachment::new(
-            "notes.txt".into(),
-            1,
-            3,
-            "l1\nl2\nl3".into(),
-            false,
-            false,
-        );
+        let sel =
+            editor::Attachment::new("notes.txt".into(), 1, 3, "l1\nl2\nl3".into(), false, true);
+        let full =
+            editor::Attachment::new("notes.txt".into(), 1, 3, "l1\nl2\nl3".into(), false, false);
         assert_eq!(sel.label(), "notes.txt:1-3");
         assert_eq!(full.label(), "notes.txt");
 
@@ -7278,5 +7922,618 @@ mod tests {
         assert_eq!(panel.images.len(), 1);
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn codex_remembers_previous_session_model_across_new_resumed_and_reopened_sessions() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        struct MockCodex {
+            commands: Rc<RefCell<Vec<Command>>>,
+            events: Rc<RefCell<Vec<Event>>>,
+        }
+        impl AgentProvider for MockCodex {
+            fn submit(&mut self, command: Command) -> Result<u64, SubmitError> {
+                let mut list = self.commands.borrow_mut();
+                let id = (list.len() + 2) as u64;
+                list.push(command);
+                Ok(id)
+            }
+            fn drain(&mut self) -> Vec<Event> {
+                std::mem::take(&mut *self.events.borrow_mut())
+            }
+        }
+
+        let codex_models = || {
+            vec![
+                winc_agent::Model {
+                    id: "gpt-5".into(),
+                    name: "GPT-5".into(),
+                    efforts: vec!["low".into(), "medium".into(), "high".into()],
+                    default_effort: Some("medium".into()),
+                    is_default: true,
+                },
+                winc_agent::Model {
+                    id: "o3".into(),
+                    name: "o3".into(),
+                    efforts: vec!["medium".into(), "high".into()],
+                    default_effort: Some("high".into()),
+                    is_default: false,
+                },
+            ]
+        };
+
+        let click = |app: &mut App, matches_hit: &dyn Fn(&Hit) -> bool| {
+            paint(app);
+            let rect = app
+                .agent
+                .as_ref()
+                .unwrap()
+                .hits
+                .iter()
+                .find_map(|(rect, hit)| matches_hit(hit).then_some(*rect))
+                .unwrap();
+            assert!(app.agent_click(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+        };
+
+        let commands = Rc::new(RefCell::new(Vec::new()));
+        let events = Rc::new(RefCell::new(vec![Event::Ready {
+            login_required: false,
+        }]));
+        let mut app = blank_app(false);
+        app.toggle_agent();
+        app.agent.as_mut().unwrap().provider = Some(Box::new(MockCodex {
+            commands: Rc::clone(&commands),
+            events: Rc::clone(&events),
+        }));
+        app.poll_agent();
+
+        let (new_req, model_req) = {
+            let list = commands.borrow();
+            let new_idx = list
+                .iter()
+                .position(|cmd| matches!(cmd, Command::NewSession))
+                .unwrap();
+            let model_idx = list
+                .iter()
+                .position(|cmd| matches!(cmd, Command::Models(None)))
+                .unwrap();
+            ((new_idx + 2) as u64, (model_idx + 2) as u64)
+        };
+        commands.borrow_mut().clear();
+
+        events.borrow_mut().extend([
+            Event::Models(model_req, codex_models(), None),
+            Event::SessionOpened(
+                new_req,
+                Session {
+                    id: "s1".into(),
+                    cwd: PathBuf::from("/project"),
+                    title: "Session 1".into(),
+                    model: None,
+                    effort: None,
+                },
+                Vec::new(),
+                None,
+            ),
+        ]);
+        app.poll_agent();
+        {
+            let panel = app.agent.as_ref().unwrap();
+            assert_eq!(panel.model().map(|m| m.id.as_str()), Some("gpt-5"));
+            assert_eq!(panel.effort(), Some("medium"));
+        }
+
+        // User chooses o3 / medium in s1.
+        click(&mut app, &|h| matches!(h, Hit::Show(Tab::Models)));
+        click(
+            &mut app,
+            &|h| matches!(h, Hit::ChooseModel(id) if id == "o3"),
+        );
+        click(&mut app, &|h| matches!(h, Hit::Show(Tab::Models)));
+        click(
+            &mut app,
+            &|h| matches!(h, Hit::ChooseEffort(e) if e == "medium"),
+        );
+        assert_eq!(
+            app.state.agent_preferences.get("codex"),
+            Some(&winc_config::AgentPreferences {
+                mode: None,
+                model: Some("o3".into()),
+                effort: Some("medium".into()),
+            })
+        );
+
+        // Opening s2 inherits s1's model & effort.
+        commands.borrow_mut().clear();
+        click(&mut app, &|h| matches!(h, Hit::New));
+        let s2_req = app.agent.as_ref().unwrap().opening.unwrap().request;
+        events.borrow_mut().push(Event::SessionOpened(
+            s2_req,
+            Session {
+                id: "s2".into(),
+                cwd: PathBuf::from("/project"),
+                title: "Session 2".into(),
+                model: None,
+                effort: None,
+            },
+            Vec::new(),
+            None,
+        ));
+        app.poll_agent();
+        {
+            let panel = app.agent.as_ref().unwrap();
+            assert_eq!(panel.selected_id(), Some("s2"));
+            assert_eq!(panel.model().map(|m| m.id.as_str()), Some("o3"));
+            assert_eq!(panel.effort(), Some("medium"));
+        }
+
+        // Changing s2 to gpt-5 / low does not mutate s1's pinned model.
+        click(&mut app, &|h| matches!(h, Hit::Show(Tab::Models)));
+        click(
+            &mut app,
+            &|h| matches!(h, Hit::ChooseModel(id) if id == "gpt-5"),
+        );
+        click(&mut app, &|h| matches!(h, Hit::Show(Tab::Models)));
+        click(
+            &mut app,
+            &|h| matches!(h, Hit::ChooseEffort(e) if e == "low"),
+        );
+        assert_eq!(
+            app.state.agent_preferences.get("codex"),
+            Some(&winc_config::AgentPreferences {
+                mode: None,
+                model: Some("gpt-5".into()),
+                effort: Some("low".into()),
+            })
+        );
+
+        // Switching back to s1 preserves o3 / medium and updates remembered preference to s1.
+        click(&mut app, &|h| matches!(h, Hit::Show(Tab::History)));
+        click(
+            &mut app,
+            &|h| matches!(h, Hit::ChooseSession(id) if id == "s1"),
+        );
+        {
+            let panel = app.agent.as_ref().unwrap();
+            assert_eq!(panel.selected_id(), Some("s1"));
+            assert_eq!(panel.model().map(|m| m.id.as_str()), Some("o3"));
+            assert_eq!(panel.effort(), Some("medium"));
+        }
+        assert_eq!(
+            app.state.agent_preferences.get("codex"),
+            Some(&winc_config::AgentPreferences {
+                mode: None,
+                model: Some("o3".into()),
+                effort: Some("medium".into()),
+            })
+        );
+
+        // Queued send in s1 uses s1's pinned model & effort, not s2's.
+        {
+            let panel = app.agent.as_mut().unwrap();
+            let turn = TurnKey {
+                session: "s1".into(),
+                turn: "t1".into(),
+            };
+            panel.event(Event::TurnStarted(None, turn.clone()));
+            panel.field.set_text("queued in s1");
+            panel.enqueue_with_auto(None);
+            panel.event(Event::TurnEnded(turn, TurnStatus::Completed));
+        }
+        commands.borrow_mut().clear();
+        app.poll_agent();
+        assert!(commands.borrow().iter().any(|cmd| matches!(
+            cmd,
+            Command::Send { session, text, model, effort, .. }
+                if session == "s1" && text == "queued in s1"
+                    && model.as_deref() == Some("o3")
+                    && effort.as_deref() == Some("medium")
+        )));
+
+        // Opening s3 after s1 inherits s1's o3 / medium.
+        click(&mut app, &|h| matches!(h, Hit::New));
+        let s3_req = app.agent.as_ref().unwrap().opening.unwrap().request;
+        events.borrow_mut().push(Event::SessionOpened(
+            s3_req,
+            Session {
+                id: "s3".into(),
+                cwd: PathBuf::from("/project"),
+                title: String::new(),
+                model: None,
+                effort: None,
+            },
+            Vec::new(),
+            None,
+        ));
+        app.poll_agent();
+        {
+            let panel = app.agent.as_ref().unwrap();
+            assert_eq!(panel.selected_id(), Some("s3"));
+            assert_eq!(panel.model().map(|m| m.id.as_str()), Some("o3"));
+            assert_eq!(panel.effort(), Some("medium"));
+        }
+
+        // Resuming a historical Codex thread (even with empty turns) remembers its model & effort.
+        app.agent.as_mut().unwrap().choose("hist-1".into());
+        let hist_req = app.agent.as_ref().unwrap().opening.unwrap().request;
+        events.borrow_mut().push(Event::SessionOpened(
+            hist_req,
+            Session {
+                id: "hist-1".into(),
+                cwd: PathBuf::from("/project"),
+                title: "Historical".into(),
+                model: Some("gpt-5".into()),
+                effort: Some("high".into()),
+            },
+            Vec::new(),
+            None,
+        ));
+        app.poll_agent();
+        {
+            let panel = app.agent.as_ref().unwrap();
+            assert_eq!(panel.model().map(|m| m.id.as_str()), Some("gpt-5"));
+            assert_eq!(panel.effort(), Some("high"));
+        }
+        assert_eq!(
+            app.state.agent_preferences.get("codex"),
+            Some(&winc_config::AgentPreferences {
+                mode: None,
+                model: Some("gpt-5".into()),
+                effort: Some("high".into()),
+            })
+        );
+
+        // Reopening Winc restores the last remembered Codex model & effort for a new session.
+        let mut reopened = blank_app(false);
+        reopened.state = winc_config::State::parse(&app.state.to_json());
+        reopened.toggle_agent();
+        let reopened_cmds = Rc::new(RefCell::new(Vec::new()));
+        let reopened_events = Rc::new(RefCell::new(vec![Event::Ready {
+            login_required: false,
+        }]));
+        reopened.agent.as_mut().unwrap().provider = Some(Box::new(MockCodex {
+            commands: Rc::clone(&reopened_cmds),
+            events: Rc::clone(&reopened_events),
+        }));
+        reopened.poll_agent();
+        let (r_new, r_models) = {
+            let list = reopened_cmds.borrow();
+            let new_idx = list
+                .iter()
+                .position(|cmd| matches!(cmd, Command::NewSession))
+                .unwrap();
+            let model_idx = list
+                .iter()
+                .position(|cmd| matches!(cmd, Command::Models(None)))
+                .unwrap();
+            ((new_idx + 2) as u64, (model_idx + 2) as u64)
+        };
+        reopened_events.borrow_mut().extend([
+            Event::SessionOpened(
+                r_new,
+                Session {
+                    id: "s4".into(),
+                    cwd: PathBuf::from("/project"),
+                    title: String::new(),
+                    model: None,
+                    effort: None,
+                },
+                Vec::new(),
+                None,
+            ),
+            Event::Models(r_models, codex_models(), None),
+        ]);
+        reopened.poll_agent();
+        let panel = reopened.agent.as_ref().unwrap();
+        assert_eq!(panel.model().map(|m| m.id.as_str()), Some("gpt-5"));
+        assert_eq!(panel.effort(), Some("high"));
+    }
+
+    #[test]
+    fn acp_remembers_previous_session_model_from_history_switch_mid_session_and_deferred_send() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        struct MockAcp {
+            commands: Rc<RefCell<Vec<Command>>>,
+            events: Rc<RefCell<Vec<Event>>>,
+        }
+        impl AgentProvider for MockAcp {
+            fn submit(&mut self, command: Command) -> Result<u64, SubmitError> {
+                let mut list = self.commands.borrow_mut();
+                let id = (list.len() + 2) as u64;
+                list.push(command);
+                Ok(id)
+            }
+            fn drain(&mut self) -> Vec<Event> {
+                std::mem::take(&mut *self.events.borrow_mut())
+            }
+        }
+
+        let modes = || {
+            vec![
+                ModeOption {
+                    id: "default".into(),
+                    name: "Default".into(),
+                    description: String::new(),
+                },
+                ModeOption {
+                    id: "auto".into(),
+                    name: "Auto".into(),
+                    description: String::new(),
+                },
+            ]
+        };
+        let flash_active = || {
+            vec![
+                winc_agent::Model {
+                    id: "gemini-3-flash".into(),
+                    name: "Gemini 3 Flash".into(),
+                    efforts: vec!["low".into(), "medium".into()],
+                    default_effort: Some("medium".into()),
+                    is_default: false,
+                },
+                winc_agent::Model {
+                    id: "gemini-4-neon".into(),
+                    name: "Gemini 4 Neon".into(),
+                    efforts: Vec::new(),
+                    default_effort: None,
+                    is_default: false,
+                },
+            ]
+        };
+        let neon_active = || {
+            vec![
+                winc_agent::Model {
+                    id: "gemini-3-flash".into(),
+                    name: "Gemini 3 Flash".into(),
+                    efforts: Vec::new(),
+                    default_effort: None,
+                    is_default: false,
+                },
+                winc_agent::Model {
+                    id: "gemini-4-neon".into(),
+                    name: "Gemini 4 Neon".into(),
+                    efforts: vec!["low".into(), "high".into()],
+                    default_effort: Some("high".into()),
+                    is_default: false,
+                },
+            ]
+        };
+        let click = |app: &mut App, matches_hit: &dyn Fn(&Hit) -> bool| {
+            paint(app);
+            let rect = app
+                .agent
+                .as_ref()
+                .unwrap()
+                .hits
+                .iter()
+                .find_map(|(rect, hit)| matches_hit(hit).then_some(*rect))
+                .unwrap();
+            assert!(app.agent_click(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+        };
+
+        let mut app = blank_app(false);
+        app.toggle_agent();
+        app.choose_agent_backend(Backend::Antigravity);
+        let commands = Rc::new(RefCell::new(Vec::new()));
+        let events = Rc::new(RefCell::new(vec![Event::Ready {
+            login_required: false,
+        }]));
+        app.agent.as_mut().unwrap().provider = Some(Box::new(MockAcp {
+            commands: Rc::clone(&commands),
+            events: Rc::clone(&events),
+        }));
+        app.poll_agent();
+        let s1_req = app.agent.as_ref().unwrap().opening.unwrap().request;
+
+        events.borrow_mut().extend([
+            Event::SessionOpened(
+                s1_req,
+                Session {
+                    id: "s1".into(),
+                    cwd: PathBuf::from("/project"),
+                    title: "Session 1".into(),
+                    model: None,
+                    effort: None,
+                },
+                Vec::new(),
+                None,
+            ),
+            Event::SessionModes("s1".into(), modes(), Some("default".into())),
+            Event::SessionModels {
+                session: "s1".into(),
+                models: flash_active(),
+                current_model: Some("gemini-3-flash".into()),
+                current_effort: Some("medium".into()),
+            },
+        ]);
+        app.poll_agent();
+        assert_eq!(
+            app.state.agent_preferences.get("antigravity"),
+            Some(&winc_config::AgentPreferences {
+                mode: Some("default".into()),
+                model: Some("gemini-3-flash".into()),
+                effort: Some("medium".into()),
+            })
+        );
+
+        // Mid-session server config_option_update (e.g. via /model) automatically updates memory.
+        events.borrow_mut().extend([
+            Event::SessionModes("s1".into(), modes(), Some("auto".into())),
+            Event::SessionModels {
+                session: "s1".into(),
+                models: neon_active(),
+                current_model: Some("gemini-4-neon".into()),
+                current_effort: Some("high".into()),
+            },
+        ]);
+        app.poll_agent();
+        assert_eq!(
+            app.state.agent_preferences.get("antigravity"),
+            Some(&winc_config::AgentPreferences {
+                mode: Some("auto".into()),
+                model: Some("gemini-4-neon".into()),
+                effort: Some("high".into()),
+            })
+        );
+
+        // Resuming a historical session updates remembered preference to that session's config.
+        commands.borrow_mut().clear();
+        app.agent.as_mut().unwrap().choose("hist-1".into());
+        let hist_req = app.agent.as_ref().unwrap().opening.unwrap().request;
+        events.borrow_mut().extend([
+            Event::SessionOpened(
+                hist_req,
+                Session {
+                    id: "hist-1".into(),
+                    cwd: PathBuf::from("/project"),
+                    title: "Past".into(),
+                    model: None,
+                    effort: None,
+                },
+                Vec::new(),
+                None,
+            ),
+            Event::SessionModes("hist-1".into(), modes(), Some("default".into())),
+            Event::SessionModels {
+                session: "hist-1".into(),
+                models: flash_active(),
+                current_model: Some("gemini-3-flash".into()),
+                current_effort: Some("low".into()),
+            },
+        ]);
+        app.poll_agent();
+        assert!(commands.borrow().iter().all(|cmd| !matches!(
+            cmd,
+            Command::SetMode { .. } | Command::SetModel { .. } | Command::SetEffort { .. }
+        )));
+        assert_eq!(
+            app.state.agent_preferences.get("antigravity"),
+            Some(&winc_config::AgentPreferences {
+                mode: Some("default".into()),
+                model: Some("gemini-3-flash".into()),
+                effort: Some("low".into()),
+            })
+        );
+
+        // Switching back to loaded s1 remembers s1's config again.
+        click(&mut app, &|h| matches!(h, Hit::Show(Tab::History)));
+        click(
+            &mut app,
+            &|h| matches!(h, Hit::ChooseSession(id) if id == "s1"),
+        );
+        assert_eq!(
+            app.state.agent_preferences.get("antigravity"),
+            Some(&winc_config::AgentPreferences {
+                mode: Some("auto".into()),
+                model: Some("gemini-4-neon".into()),
+                effort: Some("high".into()),
+            })
+        );
+
+        // Reopen Winc and send a prompt before a session opens: send waits until restore finishes.
+        let mut reopened = blank_app(false);
+        reopened.state = winc_config::State::parse(&app.state.to_json());
+        reopened.toggle_agent();
+        reopened.choose_agent_backend(Backend::Antigravity);
+        let reopened_cmds = Rc::new(RefCell::new(Vec::new()));
+        let reopened_events = Rc::new(RefCell::new(Vec::new()));
+        {
+            let panel = reopened.agent.as_mut().unwrap();
+            panel.provider = Some(Box::new(MockAcp {
+                commands: Rc::clone(&reopened_cmds),
+                events: Rc::clone(&reopened_events),
+            }));
+            panel.connection = Connection::Ready;
+            panel.field.set_text("hello from first prompt");
+        }
+        reopened.agent_send();
+        let s2_req = reopened.agent.as_ref().unwrap().opening.unwrap().request;
+
+        reopened_events.borrow_mut().extend([
+            Event::SessionOpened(
+                s2_req,
+                Session {
+                    id: "s2".into(),
+                    cwd: PathBuf::from("/project"),
+                    title: String::new(),
+                    model: None,
+                    effort: None,
+                },
+                Vec::new(),
+                None,
+            ),
+            Event::SessionModes("s2".into(), modes(), Some("default".into())),
+            Event::SessionModels {
+                session: "s2".into(),
+                models: flash_active(),
+                current_model: Some("gemini-3-flash".into()),
+                current_effort: Some("medium".into()),
+            },
+        ]);
+        reopened.poll_agent();
+        assert!(reopened_cmds.borrow().iter().any(|cmd| matches!(
+            cmd,
+            Command::SetMode { session, mode } if session == "s2" && mode == "auto"
+        )));
+        assert!(reopened_cmds.borrow().iter().any(|cmd| matches!(
+            cmd,
+            Command::SetModel { session, model } if session == "s2" && model == "gemini-4-neon"
+        )));
+        assert!(
+            !reopened_cmds
+                .borrow()
+                .iter()
+                .any(|cmd| matches!(cmd, Command::Send { .. }))
+        );
+        assert!(!reopened.agent.as_ref().unwrap().can_send());
+
+        // Mode ack arrives, still waiting on SetModel.
+        reopened_events.borrow_mut().push(Event::SessionModes(
+            "s2".into(),
+            modes(),
+            Some("auto".into()),
+        ));
+        reopened.poll_agent();
+        assert!(
+            !reopened_cmds
+                .borrow()
+                .iter()
+                .any(|cmd| matches!(cmd, Command::Send { .. }))
+        );
+
+        // SetModel completes -> SetEffort("high") is queued before the deferred Send.
+        reopened_cmds.borrow_mut().clear();
+        reopened_events.borrow_mut().push(Event::SessionModels {
+            session: "s2".into(),
+            models: neon_active(),
+            current_model: Some("gemini-4-neon".into()),
+            current_effort: Some("low".into()),
+        });
+        reopened.poll_agent();
+        let cmds = reopened_cmds.borrow();
+        let effort_pos = cmds
+            .iter()
+            .position(|cmd| {
+                matches!(
+                    cmd,
+                    Command::SetEffort { session, effort } if session == "s2" && effort == "high"
+                )
+            })
+            .expect("SetEffort should be submitted before Send");
+        let send_pos = cmds
+            .iter()
+            .position(|cmd| {
+                matches!(
+                    cmd,
+                    Command::Send { session, text, .. }
+                        if session == "s2" && text == "hello from first prompt"
+                )
+            })
+            .expect("deferred Send should be submitted");
+        assert!(effort_pos < send_pos);
     }
 }
