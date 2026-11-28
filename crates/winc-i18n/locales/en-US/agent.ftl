@@ -121,7 +121,10 @@ agent-sat = Saturday
 agent-sun = Sunday
 agent-next-weekday = Next { $day }
 
+agent-maximize-panel = Maximize agent panel
+agent-restore-panel = Restore agent panel
 agent-split = Split / merge chats
+agent-close-sidebar = Close agent sidebar
 agent-backend-connecting = Connecting to agent…
 agent-backend-unavailable = Agent unavailable.
 agent-backend-failed = The agent could not finish the task.
