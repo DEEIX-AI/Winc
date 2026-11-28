@@ -1751,6 +1751,17 @@ impl Panel {
             || !self.elicitations.is_empty()
     }
 
+    pub(crate) fn backend_switch_blocked(&self) -> bool {
+        let initializing_new_session = self.opening.is_some_and(|opening| opening.is_new)
+            && self
+                .conversations
+                .values()
+                .all(|session| session.running.is_none() && session.send_request.is_none())
+            && self.approvals.is_empty()
+            && self.elicitations.is_empty();
+        self.any_active() && !initializing_new_session
+    }
+
     pub(crate) fn can_send(&self) -> bool {
         self.connection == Connection::Ready
             && self.catalog_ready()
@@ -4183,7 +4194,7 @@ impl App {
             panel.show_tab(Tab::Chat);
             return;
         }
-        if panel.any_active() {
+        if panel.backend_switch_blocked() {
             return;
         }
 
@@ -5277,6 +5288,49 @@ mod tests {
     }
 
     #[test]
+    fn backend_picker_switches_while_the_focused_split_pane_initializes_a_session() {
+        let (mut app, _) = test_panel(0);
+        app.toggle_agent_split();
+        assert!(app.agent_split);
+
+        let panel = app.agent.as_mut().unwrap();
+        panel.show_tab(Tab::Backends);
+        panel.opening = Some(Opening {
+            request: 42,
+            send: false,
+            is_new: true,
+        });
+        assert!(!panel.backend_switch_blocked());
+
+        paint(&mut app);
+        assert!(
+            app.agent
+                .as_ref()
+                .unwrap()
+                .hits
+                .iter()
+                .any(|(_, hit)| matches!(hit, Hit::ChooseBackend(Backend::Antigravity)))
+        );
+
+        app.choose_agent_backend(Backend::Antigravity);
+        let panel = app.agent.as_ref().unwrap();
+        assert_eq!(panel.backend, Backend::Antigravity);
+        assert_eq!(
+            panel
+                .parked_backends
+                .get(&Backend::Codex)
+                .and_then(|parked| parked.opening)
+                .map(|opening| opening.request),
+            Some(42)
+        );
+
+        app.choose_agent_backend(Backend::Codex);
+        let panel = app.agent.as_ref().unwrap();
+        assert_eq!(panel.backend, Backend::Codex);
+        assert_eq!(panel.opening.map(|opening| opening.request), Some(42));
+    }
+
+    #[test]
     fn split_panes_preserve_independent_drafts_and_focus() {
         let (mut app, _) = test_panel(0);
         app.agent.as_mut().unwrap().field.set_text("left draft");
@@ -6327,6 +6381,114 @@ mod tests {
             card_text(&mut app),
             "请查看 [agent.rs](file:///C:/repo/agent.rs) 的改动 [unclosed"
         );
+    }
+
+    #[test]
+    fn multiline_markdown_structures_hold_across_deltas_before_reflowing() {
+        let (mut app, turn) = test_panel(0);
+        app.config.ui_animations = Some(true);
+        app.agent
+            .as_mut()
+            .unwrap()
+            .event(Event::TurnStarted(None, turn.clone()));
+
+        let card_text = |app: &mut App| {
+            app.agent
+                .as_mut()
+                .unwrap()
+                .transcript()
+                .unwrap()
+                .cards
+                .front()
+                .map(|card| card.item.text.clone())
+                .unwrap_or_default()
+        };
+        let table = "| Name | Value |\n| --- | --- |\n| one | 1 |\n";
+        app.agent.as_mut().unwrap().ingest_event(
+            Event::Delta(
+                turn.clone(),
+                "m1".into(),
+                DeltaKind::Message,
+                table.into(),
+            ),
+            true,
+        );
+        let mut now = Instant::now();
+        for _ in 0..5 {
+            now += Duration::from_millis(16);
+            app.advance_agent_stream(now);
+        }
+        assert_eq!(card_text(&mut app), "");
+
+        app.agent.as_mut().unwrap().ingest_event(
+            Event::Delta(
+                turn.clone(),
+                "m1".into(),
+                DeltaKind::Message,
+                "\nDone.".into(),
+            ),
+            true,
+        );
+        let mut saw_atomic_table = false;
+        while app
+            .agent
+            .as_mut()
+            .unwrap()
+            .transcript()
+            .unwrap()
+            .has_stream_pending()
+        {
+            now += Duration::from_millis(16);
+            app.advance_agent_stream(now);
+            let revealed = card_text(&mut app);
+            if !revealed.is_empty() {
+                assert!(
+                    revealed.starts_with(table),
+                    "partial table leaked to UI: {revealed:?}"
+                );
+                saw_atomic_table = true;
+            }
+        }
+        assert!(saw_atomic_table);
+        assert_eq!(card_text(&mut app), format!("{table}\nDone."));
+
+        let styled = "**first line\nsecond line**";
+        app.agent.as_mut().unwrap().ingest_event(
+            Event::Delta(
+                turn.clone(),
+                "m1".into(),
+                DeltaKind::Message,
+                "**first line\n".into(),
+            ),
+            true,
+        );
+        now += Duration::from_millis(16);
+        app.advance_agent_stream(now);
+        assert!(
+            !card_text(&mut app).contains("**first line"),
+            "partial multiline emphasis leaked to UI"
+        );
+        app.agent.as_mut().unwrap().ingest_event(
+            Event::Delta(
+                turn,
+                "m1".into(),
+                DeltaKind::Message,
+                "second line** done.".into(),
+            ),
+            true,
+        );
+        while app
+            .agent
+            .as_mut()
+            .unwrap()
+            .transcript()
+            .unwrap()
+            .has_stream_pending()
+        {
+            now += Duration::from_millis(16);
+            app.advance_agent_stream(now);
+        }
+        assert!(card_text(&mut app).contains(styled));
     }
 
     #[test]
