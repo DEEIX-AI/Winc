@@ -25,10 +25,11 @@ fn prompt_response_finishes_the_turn_after_streamed_updates() {
             Command::Send {
                 session: "s".into(),
                 text: "hello".into(),
-                image: None,
+                images: Vec::new(),
                 model: None,
                 effort: None,
                 permissions: PermissionMode::Ask,
+                plan_mode: false,
             },
             &mut events,
         )
@@ -883,4 +884,63 @@ fn available_commands_update_parses_commands_and_defers_during_load() {
         Event::SessionCommands(session, list)
             if session == "hist-1" && list.len() == 1 && list[0].name == "compact"
     )));
+}
+
+#[test]
+fn fork_capability_and_multi_image_prompt_encode_wire_requests() {
+    let (wire, outbound) = std::sync::mpsc::sync_channel(16);
+    let mut client = AcpClient::new(PathBuf::from("workspace"), &wire);
+    let mut events = Vec::new();
+    client
+        .receive(
+            json!({
+                "id": 0,
+                "result": {
+                    "protocolVersion": 1,
+                    "agentCapabilities": {
+                        "promptCapabilities": {"image": true},
+                        "sessionCapabilities": {"fork": {}}
+                    }
+                }
+            }),
+            &mut events,
+        )
+        .unwrap();
+    assert!(events.iter().any(|e| matches!(e, Event::Capabilities(c) if c.fork)));
+    events.clear();
+
+    client
+        .command(2, Command::ForkSession("parent-1".into()), &mut events)
+        .unwrap();
+    let req = outbound.recv().unwrap();
+    assert_eq!(req["method"], "session/fork");
+    assert_eq!(req["params"]["sessionId"], "parent-1");
+    client
+        .receive(json!({"id": 2, "result": {"sessionId": "fork-1"}}), &mut events)
+        .unwrap();
+    assert!(events.iter().any(|e| matches!(e, Event::SessionOpened(2, s, _, _) if s.id == "fork-1")));
+
+    let img1: std::sync::Arc<[u8]> = std::sync::Arc::from(&[1_u8, 2, 3][..]);
+    let img2: std::sync::Arc<[u8]> = std::sync::Arc::from(&[4_u8, 5, 6][..]);
+    client
+        .command(
+            3,
+            Command::Send {
+                session: "fork-1".into(),
+                text: "Compare these".into(),
+                images: vec![img1, img2],
+                model: None,
+                effort: None,
+                permissions: PermissionMode::Ask,
+                plan_mode: false,
+            },
+            &mut events,
+        )
+        .unwrap();
+    let req = outbound.recv().unwrap();
+    assert_eq!(req["method"], "session/prompt");
+    let prompt = req["params"]["prompt"].as_array().unwrap();
+    assert_eq!(prompt.len(), 3);
+    assert_eq!(prompt[1]["type"], "image");
+    assert_eq!(prompt[2]["type"], "image");
 }

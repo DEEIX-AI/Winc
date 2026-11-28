@@ -3,11 +3,16 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
+mod actions;
+mod attachments;
 mod composer;
 mod editor;
+mod management;
+mod revert;
 mod sessions;
 mod stream;
-pub(crate) use editor::Link;
+pub(crate) use editor::{Link, reported_files};
+pub(crate) use revert::TurnCheckpoint;
 use sessions::Catalog;
 pub(crate) use sessions::Tab;
 
@@ -79,7 +84,7 @@ impl Card {
     fn is_process(&self) -> bool {
         !matches!(
             self.item.kind,
-            ItemKind::User | ItemKind::Message | ItemKind::Error
+            ItemKind::User | ItemKind::Message | ItemKind::Compaction | ItemKind::Error
         )
     }
 
@@ -108,8 +113,8 @@ struct Submission {
     id: u64,
     steer: bool,
     text: String,
-    attachment: Option<std::rc::Rc<editor::Attachment>>,
-    image: Option<std::rc::Rc<DraftImage>>,
+    attachments: Vec<std::rc::Rc<editor::Attachment>>,
+    images: Vec<std::rc::Rc<DraftImage>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -777,8 +782,8 @@ enum TurnTiming {
 #[derive(Clone)]
 pub(crate) struct QueuedMessage {
     pub(crate) text: String,
-    attachment: Option<std::rc::Rc<editor::Attachment>>,
-    image: Option<std::rc::Rc<DraftImage>>,
+    attachments: Vec<std::rc::Rc<editor::Attachment>>,
+    images: Vec<std::rc::Rc<DraftImage>>,
 }
 
 #[derive(Default)]
@@ -809,8 +814,9 @@ struct Conversation {
     status: Option<TurnStatus>,
     tokens: (u64, u64, Option<u64>),
     draft: TextField,
-    attachment: Option<std::rc::Rc<editor::Attachment>>,
-    image: Option<std::rc::Rc<DraftImage>>,
+    attachments: Vec<std::rc::Rc<editor::Attachment>>,
+    images: Vec<std::rc::Rc<DraftImage>>,
+    plan_mode: bool,
     model: Option<String>,
     effort: Option<String>,
     loaded: bool,
@@ -819,6 +825,11 @@ struct Conversation {
     finished: Option<TurnKey>,
     changes: BTreeMap<PathBuf, editor::Change>,
     change_turn: Option<TurnKey>,
+    turn_changes: HashMap<TurnKey, BTreeMap<PathBuf, editor::Change>>,
+    turn_change_order: VecDeque<TurnKey>,
+    turn_checkpoints: HashMap<TurnKey, TurnCheckpoint>,
+    turn_checkpoint_order: VecDeque<TurnKey>,
+    compact_request: Option<u64>,
     modes: Vec<ModeOption>,
     mode: Option<String>,
     commands: Vec<SlashCommand>,
@@ -840,8 +851,9 @@ impl Conversation {
             status: None,
             tokens: (0, 0, None),
             draft: TextField::multiline(),
-            attachment: None,
-            image: None,
+            attachments: Vec::new(),
+            images: Vec::new(),
+            plan_mode: false,
             model: None,
             effort: None,
             loaded: true,
@@ -850,6 +862,11 @@ impl Conversation {
             finished: None,
             changes: BTreeMap::new(),
             change_turn: None,
+            turn_changes: HashMap::new(),
+            turn_change_order: VecDeque::new(),
+            turn_checkpoints: HashMap::new(),
+            turn_checkpoint_order: VecDeque::new(),
+            compact_request: None,
             modes: Vec::new(),
             mode: None,
             commands: Vec::new(),
@@ -1065,8 +1082,23 @@ pub(crate) enum Hit {
     ScrollTable(usize, usize, usize, f32),
     Decide(u64, ApprovalDecision),
     Attach(bool),
-    Detach,
-    RemoveImage,
+    Detach(usize),
+    RemoveImage(usize),
+    TogglePlan,
+    ToggleReview,
+    StartReview(winc_agent::ReviewTarget),
+    Compact,
+    ToggleAutoContext,
+    RevertAll,
+    RevertFile(PathBuf),
+    RevertTurn(TurnKey),
+    RevertTurnFiles(TurnKey, Vec<PathBuf>),
+    HistorySearchFocus,
+    HistorySearchClear,
+    HistoryRenameFocus,
+    StartRenameSession(String),
+    ArchiveSession(String),
+    ForkSession(String),
     TogglePermissions,
     SetPermissions(PermissionMode),
     SetMode(String),
@@ -1158,11 +1190,18 @@ pub(crate) struct Panel {
     pub(crate) scroll: f32,
     pub(crate) max_scroll: f32,
     pub(crate) workspace_parallel: bool,
-    pub(crate) attachment: Option<std::rc::Rc<editor::Attachment>>,
-    pub(crate) image: Option<std::rc::Rc<DraftImage>>,
+    pub(crate) attachments: Vec<std::rc::Rc<editor::Attachment>>,
+    pub(crate) images: Vec<std::rc::Rc<DraftImage>>,
+    pending_auto_context: Option<std::rc::Rc<editor::Attachment>>,
+    pub(crate) auto_context: bool,
+    pub(crate) history_ui: management::HistoryState,
+    pub(crate) capabilities: winc_agent::Capabilities,
+    default_plan_mode: bool,
+    previous_non_plan_mode: Option<String>,
     pub(crate) tab: Tab,
     pub(crate) permissions: PermissionMode,
     pub(crate) permissions_open: bool,
+    pub(crate) review_open: bool,
     catalog: Catalog,
     default_model: Option<String>,
     default_effort: Option<String>,
@@ -1211,11 +1250,18 @@ impl Panel {
             scroll: 0.0,
             max_scroll: 0.0,
             workspace_parallel: false,
-            attachment: None,
-            image: None,
+            attachments: Vec::new(),
+            images: Vec::new(),
+            pending_auto_context: None,
+            auto_context: true,
+            history_ui: management::HistoryState::default(),
+            capabilities: winc_agent::Capabilities::default(),
+            default_plan_mode: false,
+            previous_non_plan_mode: None,
             tab: Tab::Chat,
             permissions: PermissionMode::Ask,
             permissions_open: false,
+            review_open: false,
             catalog: Catalog::default(),
             default_model: None,
             default_effort: None,
@@ -1378,6 +1424,11 @@ impl Panel {
     }
 
     pub(crate) fn active_field_mut(&mut self) -> &mut TextField {
+        if self.history_field_focused() {
+            return self
+                .history_active_field_mut()
+                .expect("focused history field");
+        }
         if self.tab == Tab::Chat && self.approval().is_none() {
             let selected = self.selected.as_ref();
             if let Some(index) = self.elicitations.iter().position(|draft| {
@@ -1441,6 +1492,27 @@ impl Panel {
         self.current().map(|session| &session.changes)
     }
 
+    pub(crate) fn turn_revert_snapshot(
+        &self,
+    ) -> HashMap<TurnKey, std::collections::HashSet<PathBuf>> {
+        let Some(session) = self.current() else {
+            return HashMap::new();
+        };
+        let mut map: HashMap<TurnKey, std::collections::HashSet<PathBuf>> = session
+            .turn_changes
+            .iter()
+            .map(|(turn, changes)| (turn.clone(), changes.keys().cloned().collect()))
+            .collect();
+        if let Some(turn) = &session.change_turn
+            && !session.changes.is_empty()
+        {
+            map.entry(turn.clone())
+                .or_default()
+                .extend(session.changes.keys().cloned());
+        }
+        map
+    }
+
     pub(crate) fn busy(&self) -> bool {
         self.current()
             .is_some_and(|s| s.running.is_some() || s.send_request.is_some())
@@ -1496,8 +1568,8 @@ impl Panel {
             })
             && self.current().is_none_or(|session| session.loaded)
             && (!self.field.text().trim().is_empty()
-                || self.attachment.is_some()
-                || self.image.is_some())
+                || !self.attachments.is_empty()
+                || !self.images.is_empty())
     }
 
     pub(crate) fn can_stop(&self) -> bool {
@@ -1532,6 +1604,7 @@ impl Panel {
             Connection::Ready if self.approval().is_some() => t!("agent-awaiting"),
             Connection::Ready if self.elicitation().is_some() => t!("agent-awaiting-input"),
             Connection::Ready if self.opening.is_some() => t!("agent-opening"),
+            Connection::Ready if self.compacting() => t!("agent-compact-started"),
             Connection::Ready if self.busy() => t!("agent-running"),
             Connection::Ready => match self.current().and_then(|s| s.status) {
                 Some(TurnStatus::Interrupted) => t!("agent-interrupted"),
@@ -1679,22 +1752,22 @@ impl Panel {
     fn draft_message(&self) -> QueuedMessage {
         QueuedMessage {
             text: self.field.text().to_owned(),
-            attachment: self.attachment.clone(),
-            image: self.image.clone(),
+            attachments: self.attachments.clone(),
+            images: self.images.clone(),
         }
     }
 
     fn put_draft(&mut self, draft: QueuedMessage) {
         self.field.set_text(&draft.text);
-        self.attachment = draft.attachment;
-        self.image = draft.image;
+        self.attachments = draft.attachments;
+        self.images = draft.images;
     }
 
-    fn enqueue(&mut self) {
+    fn enqueue_with_auto(&mut self, auto_context: Option<editor::Attachment>) {
         if !self.can_send() {
             return;
         }
-        let draft = self.draft_message();
+        let mut draft = self.draft_message();
         let Some(session) = self.current_mut() else {
             return;
         };
@@ -1702,10 +1775,18 @@ impl Panel {
             session.queue.insert(index.min(session.queue.len()), draft);
             self.put_draft(previous);
         } else {
+            if let Some(auto) = auto_context
+                && !draft
+                    .attachments
+                    .iter()
+                    .any(|item| item.path_str() == auto.path_str())
+            {
+                draft.attachments.push(std::rc::Rc::new(auto));
+            }
             session.queue.push_back(draft);
             self.field.set_text("");
-            self.attachment = None;
-            self.image = None;
+            self.attachments.clear();
+            self.images.clear();
         }
     }
 
@@ -1729,25 +1810,26 @@ impl Panel {
             return;
         };
         let mut prompt = draft.text.clone();
-        if let Some(attachment) = &draft.attachment {
+        for attachment in &draft.attachments {
             attachment.append_to(&mut prompt);
         }
-        let image = draft.image.as_ref().map(|image| image.png.clone());
+        let images: Vec<_> = draft.images.iter().map(|image| image.png.clone()).collect();
         let steer = session.running.is_some();
         let command = if let Some(turn) = session.running.clone() {
             Command::Steer {
                 turn,
                 text: prompt,
-                image,
+                images,
             }
         } else {
             Command::Send {
                 session: session_id.to_owned(),
                 text: prompt,
-                image,
+                images,
                 model: session.model.clone(),
                 effort: session.effort.clone(),
                 permissions: self.permissions,
+                plan_mode: self.capabilities.plan_mode && session.plan_mode,
             }
         };
         if let Some(id) = self.submit(command) {
@@ -1761,46 +1843,63 @@ impl Panel {
                 id,
                 steer,
                 text: draft.text,
-                attachment: draft.attachment,
-                image: draft.image,
+                attachments: draft.attachments,
+                images: draft.images,
             });
         }
     }
 
     fn send(&mut self) {
+        self.send_with_auto(None);
+    }
+
+    fn send_with_auto(&mut self, auto_context: Option<editor::Attachment>) {
         if !self.can_send() {
             return;
         }
+        let auto_context = auto_context
+            .map(std::rc::Rc::new)
+            .or_else(|| self.pending_auto_context.take());
         let Some(session) = self.current() else {
+            self.pending_auto_context = auto_context;
             self.new_conversation(true);
             return;
         };
         let text = self.field.text().to_owned();
         let mut prompt = text.clone();
-        if let Some(attachment) = &self.attachment {
+        for attachment in &self.attachments {
             attachment.append_to(&mut prompt);
+        }
+        if let Some(auto) = &auto_context
+            && !self
+                .attachments
+                .iter()
+                .any(|item| item.path_str() == auto.path_str())
+        {
+            auto.append_to(&mut prompt);
         }
         if !session.loaded {
             return;
         }
-        let attachment = self.attachment.clone();
-        let image = self.image.clone();
-        let png = image.as_ref().map(|image| image.png.clone());
+        let attachments = self.attachments.clone();
+        let images = self.images.clone();
+        let pngs: Vec<_> = images.iter().map(|image| image.png.clone()).collect();
         let steer = session.running.is_some();
         let command = if let Some(turn) = session.running.clone() {
             Command::Steer {
                 turn,
                 text: prompt,
-                image: png,
+                images: pngs,
             }
         } else {
             Command::Send {
                 session: session.session.id.clone(),
                 text: prompt,
-                image: png,
+                images: pngs,
                 model: self.model().map(|model| model.id.clone()),
                 effort: self.effort().map(str::to_owned),
                 permissions: self.permissions,
+                plan_mode: self.capabilities.plan_mode && self.plan_mode(),
             }
         };
         if let Some(id) = self.submit(command) {
@@ -1815,8 +1914,8 @@ impl Panel {
                 id,
                 steer,
                 text,
-                attachment,
-                image,
+                attachments,
+                images,
             });
             self.show_tab(Tab::Chat);
         }
@@ -1842,29 +1941,31 @@ impl Panel {
             .conversations
             .get_mut(session_id)
             .expect("matching session");
-        let (field, attachment, image) = if self.selected.as_deref() == Some(session_id) {
-            (&mut self.field, &mut self.attachment, &mut self.image)
+        let (field, attachments, images) = if self.selected.as_deref() == Some(session_id) {
+            (&mut self.field, &mut self.attachments, &mut self.images)
         } else {
             (
                 &mut session.draft,
-                &mut session.attachment,
-                &mut session.image,
+                &mut session.attachments,
+                &mut session.images,
             )
         };
         field.remember_text(&sent.text);
         if field.text() == sent.text {
             field.set_text("");
         }
-        if matches!((&sent.attachment, &*attachment),
-            (Some(sent), Some(current)) if std::rc::Rc::ptr_eq(sent, current))
-        {
-            *attachment = None;
-        }
-        if matches!((&sent.image, &*image),
-            (Some(sent), Some(current)) if std::rc::Rc::ptr_eq(sent, current))
-        {
-            *image = None;
-        }
+        attachments.retain(|current| {
+            !sent
+                .attachments
+                .iter()
+                .any(|sent| std::rc::Rc::ptr_eq(sent, current))
+        });
+        images.retain(|current| {
+            !sent
+                .images
+                .iter()
+                .any(|sent| std::rc::Rc::ptr_eq(sent, current))
+        });
     }
 
     fn stop(&mut self) {
@@ -1916,6 +2017,8 @@ impl Panel {
                 }
             }
             Event::ImageInput(supported) => self.accepts_images = supported,
+            Event::Capabilities(capabilities) => self.capabilities = capabilities,
+            Event::SessionArchived(id) => self.session_archived(&id),
             Event::RateLimits(limits) => {
                 self.rate_limits = limits;
                 self.rate_limits_request = None;
@@ -1936,12 +2039,13 @@ impl Panel {
                     if let Some(sent) = session.send_request.as_ref().filter(|sent| sent.queued) {
                         session.queue.push_front(QueuedMessage {
                             text: sent.text.clone(),
-                            attachment: sent.attachment.clone(),
-                            image: sent.image.clone(),
+                            attachments: sent.attachments.clone(),
+                            images: sent.images.clone(),
                         });
                     }
                     session.loaded = false;
                     session.older_request = None;
+                    session.compact_request = None;
                     if session.running.take().is_some() || session.send_request.take().is_some() {
                         session.status = Some(TurnStatus::Failed);
                     }
@@ -1949,6 +2053,7 @@ impl Panel {
                     session.send_request = None;
                     session.stop_request = None;
                 }
+                self.pending_auto_context = None;
             }
             Event::RequestFailed(id, error) => {
                 if self.rate_limits_request == Some(id) {
@@ -1963,8 +2068,12 @@ impl Panel {
                 self.catalog_failed(id);
                 if self.opening.is_some_and(|opening| opening.request == id) {
                     self.opening = None;
+                    self.pending_auto_context = None;
                 }
                 for session in self.conversations.values_mut() {
+                    if session.compact_request == Some(id) {
+                        session.compact_request = None;
+                    }
                     if session.pending_restore.model_request == Some(id) {
                         session.pending_restore.model_request = None;
                         session.pending_restore.awaiting_model = None;
@@ -1977,8 +2086,8 @@ impl Panel {
                     {
                         session.queue.push_front(QueuedMessage {
                             text: sent.text.clone(),
-                            attachment: sent.attachment.clone(),
-                            image: sent.image.clone(),
+                            attachments: sent.attachments.clone(),
+                            images: sent.images.clone(),
                         });
                         session.status = Some(TurnStatus::Failed);
                     }
@@ -2037,6 +2146,9 @@ impl Panel {
                 conversation.loaded = true;
                 conversation.older_cursor = older_cursor;
                 conversation.session = session;
+                if is_new && self.capabilities.plan_mode {
+                    conversation.plan_mode = self.default_plan_mode;
+                }
                 if is_new && self.backend != Backend::Codex {
                     conversation.pending_restore = PendingRestore {
                         mode: self.saved_preferences.mode.clone(),
@@ -2054,6 +2166,8 @@ impl Panel {
                     conversation.transcript.clear();
                     conversation.changes.clear();
                     conversation.change_turn = None;
+                    conversation.turn_changes.clear();
+                    conversation.turn_change_order.clear();
                     let root = self.root.as_deref();
                     let last_turn = history.last().map(|turn| turn.key.clone());
                     if last_turn != conversation.finished {
@@ -2061,13 +2175,16 @@ impl Panel {
                     }
                     for turn in history {
                         for item in turn.items {
-                            if Some(&turn.key) == last_turn.as_ref()
-                                && item.kind == ItemKind::FileChange
+                            if item.kind == ItemKind::FileChange
                                 && item.status == "completed"
                                 && let Some(root) = root
                             {
                                 for (path, stat) in editor::reported_changes(root, &item) {
-                                    conversation.note_change(&turn.key, path, true, stat);
+                                    if Some(&turn.key) == last_turn.as_ref() {
+                                        conversation.note_change(&turn.key, path, true, stat);
+                                    } else {
+                                        conversation.note_turn_change(&turn.key, path, true, stat);
+                                    }
                                 }
                             }
                             let mut card = Card::new(
@@ -2172,6 +2289,12 @@ impl Panel {
             Event::Item(turn, mut item, done) => {
                 if item.kind == ItemKind::User {
                     self.seed_title(&turn.session, &item.text);
+                }
+                if item.kind == ItemKind::Compaction
+                    && done
+                    && let Some(session) = self.conversations.get_mut(&turn.session)
+                {
+                    session.compact_request = None;
                 }
                 let files = self
                     .root
@@ -2457,6 +2580,9 @@ impl Panel {
                     if session.pending_restore.model_request == Some(id) {
                         session.pending_restore.model_request = None;
                     }
+                    if session.compact_request == Some(id) {
+                        session.compact_request = None;
+                    }
                 }
             }
         }
@@ -2575,6 +2701,7 @@ impl App {
             panel.shown = false;
             panel.permissions_open = false;
             panel.worktree_open = false;
+            panel.review_open = false;
             panel.flush_all_streams();
             panel.hits.clear();
             if self.focus == Focus::Agent {
@@ -2621,8 +2748,10 @@ impl App {
         };
         panel.permissions_open = false;
         panel.worktree_open = false;
+        panel.review_open = false;
         panel.provider = None;
         panel.accepts_images = panel.backend == Backend::Codex;
+        panel.capabilities = winc_agent::Capabilities::default();
         panel.connection = Connection::Unavailable;
         if let Some(ws_root) = &workspace_root {
             if winc_backend::is_remote(ws_root) {
@@ -2677,8 +2806,9 @@ impl App {
             panel.catalog = Catalog::default();
             panel.conversations.clear();
             panel.selected = None;
-            panel.attachment = None;
-            panel.image = None;
+            panel.attachments.clear();
+            panel.images.clear();
+            panel.history_ui = management::HistoryState::default();
             panel.default_model = None;
             panel.default_effort = None;
         }
@@ -2846,10 +2976,22 @@ impl App {
         let mut hidden_approval = false;
         let mut touched = Vec::new();
         let mut notices = Vec::new();
+        let mut checkpoints = Vec::new();
         for event in events {
             notices.extend(panel.completion_notice(&event, focused));
             hidden_approval |=
                 !panel.shown && matches!(event, Event::Approval(_) | Event::Elicitation(_));
+            if let Event::TurnStarted(_, turn) = &event
+                && !panel.standalone
+                && let Some(root) = panel.root.as_ref()
+                && !winc_backend::is_remote(root)
+                && panel
+                    .conversations
+                    .get(&turn.session)
+                    .is_some_and(|session| !session.turn_checkpoints.contains_key(turn))
+            {
+                checkpoints.push((root.clone(), turn.clone()));
+            }
             if let Event::Item(_, item, true) = &event
                 && item.kind == ItemKind::FileChange
             {
@@ -2894,6 +3036,9 @@ impl App {
         if !touched.is_empty() {
             self.sync_documents(|path| touched.iter().any(|changed| changed == path));
         }
+        for (root, turn) in checkpoints {
+            self.capture_agent_checkpoint(root, turn);
+        }
         if shown {
             self.request_redraw();
         } else if hidden_approval {
@@ -2905,47 +3050,144 @@ impl App {
         let Some(panel) = &mut self.agent else {
             return false;
         };
+        if panel.history_field_focused() || panel.elicitation_field_focused() {
+            return false;
+        }
         let Some(png) = self.clipboard.png() else {
             return false;
         };
-        if !panel.accepts_images {
-            panel.error = Some(t!("agent-image-unsupported").into());
-        } else if png.len() > 5 * 1024 * 1024 {
-            panel.error = Some(t!("agent-image-too-large").into());
-        } else {
-            match winc_preview::image::decode_bytes(&png) {
-                Ok(pixels) => {
-                    let scale = (96.0 / pixels.width.max(pixels.height) as f32).min(1.0);
-                    let width = ((pixels.width as f32 * scale).round() as u32).max(1);
-                    let height = ((pixels.height as f32 * scale).round() as u32).max(1);
-                    let preview = winc_preview::image::resize(&pixels, width, height);
-                    panel.image = Some(std::rc::Rc::new(DraftImage {
-                        png: png.into(),
-                        preview,
-                    }));
-                    if panel.error.as_deref().is_some_and(|error| {
-                        error == t!("agent-image-too-large") || error == t!("agent-image-invalid")
-                    }) {
-                        panel.error = None;
-                    }
-                }
-                Err(_) => panel.error = Some(t!("agent-image-invalid").into()),
-            }
-        }
+        panel.push_image_bytes(png);
         true
     }
 
     pub(super) fn agent_send(&mut self) {
-        if self.ime.field_preedit.is_empty()
-            && self.agent_project_matches()
-            && let Some(panel) = &mut self.agent
-        {
+        if !self.ime.field_preedit.is_empty() || !self.agent_project_matches() {
+            return;
+        }
+        if self.try_dispatch_agent_slash() {
+            self.request_redraw();
+            return;
+        }
+        let auto_context = self.active_auto_context();
+        if let Some(panel) = &mut self.agent {
             if panel.can_stop() || panel.editing_queue() {
-                panel.enqueue();
+                panel.enqueue_with_auto(auto_context);
             } else {
-                panel.send();
+                panel.send_with_auto(auto_context);
             }
             self.request_redraw();
+        }
+    }
+
+    fn try_dispatch_agent_slash(&mut self) -> bool {
+        let Some(panel) = self.agent.as_ref() else {
+            return false;
+        };
+        if panel.editing_queue() || !panel.attachments.is_empty() || !panel.images.is_empty() {
+            return false;
+        }
+        let trimmed = panel.field.text().trim();
+        if !trimmed.starts_with('/') {
+            return false;
+        }
+        let (head, rest) = match trimmed.split_once(char::is_whitespace) {
+            Some((head, rest)) => (head, rest.trim()),
+            None => (trimmed, ""),
+        };
+        let command = head.to_ascii_lowercase();
+        let ready = panel.connection == Connection::Ready;
+        match command.as_str() {
+            "/new" if rest.is_empty() && ready && panel.opening.is_none() => {
+                let panel = self.agent.as_mut().expect("active agent");
+                panel.field.set_text("");
+                panel.completion = composer::Completion::default();
+                panel.new_conversation(false);
+                true
+            }
+            "/resume" if rest.is_empty() && ready => {
+                let panel = self.agent.as_mut().expect("active agent");
+                panel.field.set_text("");
+                panel.completion = composer::Completion::default();
+                panel.show_tab(Tab::History);
+                true
+            }
+            "/diff" if rest.is_empty() && panel.current().is_some() => {
+                let panel = self.agent.as_mut().expect("active agent");
+                panel.field.set_text("");
+                panel.completion = composer::Completion::default();
+                panel.show_tab(Tab::Changes);
+                true
+            }
+            "/model" if rest.is_empty() && !panel.models().is_empty() => {
+                let panel = self.agent.as_mut().expect("active agent");
+                panel.field.set_text("");
+                panel.completion = composer::Completion::default();
+                panel.show_tab(Tab::Models);
+                true
+            }
+            "/compact" if rest.is_empty() && panel.can_compact() => {
+                let panel = self.agent.as_mut().expect("active agent");
+                panel.field.set_text("");
+                panel.completion = composer::Completion::default();
+                if panel.compact_session() {
+                    self.flash(t!("agent-compact-started"));
+                }
+                true
+            }
+            "/fork" if rest.is_empty() && panel.can_fork() && panel.selected.is_some() => {
+                let panel = self.agent.as_mut().expect("active agent");
+                panel.field.set_text("");
+                panel.completion = composer::Completion::default();
+                panel.fork_current_session();
+                true
+            }
+            "/plan" if panel.has_plan_control() => {
+                if rest.is_empty() {
+                    let panel = self.agent.as_mut().expect("active agent");
+                    panel.field.set_text("");
+                    panel.completion = composer::Completion::default();
+                    if panel.toggle_plan_mode() {
+                        let label = if panel.plan_mode() {
+                            t!("agent-plan-mode-on")
+                        } else {
+                            t!("agent-plan-mode-off")
+                        };
+                        self.flash(label);
+                    }
+                    true
+                } else {
+                    let rest = rest.to_owned();
+                    let panel = self.agent.as_mut().expect("active agent");
+                    panel.set_plan_mode(true);
+                    panel.field.set_text(&rest);
+                    panel.field.set_caret(rest.len(), false);
+                    panel.completion = composer::Completion::default();
+                    false
+                }
+            }
+            "/review" if panel.can_review() => {
+                let branches = self.agent_review_branches(panel);
+                let target = if rest.is_empty() {
+                    winc_agent::ReviewTarget::UncommittedChanges
+                } else if let Some(branch) = rest
+                    .strip_prefix("base ")
+                    .or_else(|| rest.strip_prefix("--base "))
+                    .map(str::trim)
+                    .filter(|b| !b.is_empty())
+                {
+                    winc_agent::ReviewTarget::BaseBranch(branch.to_owned())
+                } else if branches.iter().any(|branch| branch == rest) {
+                    winc_agent::ReviewTarget::BaseBranch(rest.to_owned())
+                } else {
+                    winc_agent::ReviewTarget::Custom(rest.to_owned())
+                };
+                let panel = self.agent.as_mut().expect("active agent");
+                panel.field.set_text("");
+                panel.completion = composer::Completion::default();
+                panel.start_review(target);
+                true
+            }
+            _ => false,
         }
     }
 
@@ -3058,7 +3300,8 @@ impl App {
         {
             if let Some(panel) = &mut self.agent
                 && (std::mem::take(&mut panel.permissions_open)
-                    || std::mem::take(&mut panel.worktree_open))
+                    || std::mem::take(&mut panel.worktree_open)
+                    || std::mem::take(&mut panel.review_open))
             {
                 self.request_redraw();
             }
@@ -3111,7 +3354,21 @@ impl App {
             self.request_redraw();
             return true;
         }
+        if panel.review_open {
+            panel.review_open = false;
+            if let Some(Hit::StartReview(target)) = panel.hits.iter().find_map(|(rect, hit)| match hit {
+                Hit::StartReview(target) if rect.contains(x, y) => {
+                    Some(Hit::StartReview(target.clone()))
+                }
+                _ => None,
+            }) {
+                panel.start_review(target);
+            }
+            self.request_redraw();
+            return true;
+        }
         if panel.field.view.area.contains(x, y) {
+            panel.clear_history_focus();
             if let Some(elicit) = panel.elicitation_mut() {
                 elicit.focused_field = None;
             }
@@ -3123,6 +3380,12 @@ impl App {
             .iter()
             .find_map(|(rect, hit)| rect.contains(x, y).then(|| hit.clone()))
         {
+            if !matches!(
+                hit,
+                Hit::HistorySearchFocus | Hit::HistoryRenameFocus | Hit::StartRenameSession(_)
+            ) {
+                panel.clear_history_focus();
+            }
             match hit {
                 Hit::New => {
                     if self.agent_project_matches() {
@@ -3214,16 +3477,85 @@ impl App {
                     }
                 }
                 Hit::Attach(selection) => self.agent_attach(selection),
-                Hit::Detach => panel.attachment = None,
-                Hit::RemoveImage => panel.image = None,
+                Hit::Detach(index) => panel.remove_attachment(index),
+                Hit::RemoveImage(index) => panel.remove_image(index),
+                Hit::TogglePlan => {
+                    if panel.toggle_plan_mode() {
+                        let label = if panel.plan_mode() {
+                            t!("agent-plan-mode-on")
+                        } else {
+                            t!("agent-plan-mode-off")
+                        };
+                        self.flash(label);
+                    }
+                }
+                Hit::ToggleReview => {
+                    panel.permissions_open = false;
+                    panel.worktree_open = false;
+                    if panel.capabilities.review && !panel.standalone && panel.git_repo.is_some() {
+                        panel.review_open = true;
+                        self.focus = Focus::Agent;
+                    } else {
+                        panel.start_review(winc_agent::ReviewTarget::UncommittedChanges);
+                    }
+                }
+                Hit::StartReview(target) => {
+                    panel.start_review(target);
+                }
+                Hit::Compact => {
+                    if panel.compact_session() {
+                        self.flash(t!("agent-compact-started"));
+                    }
+                }
+                Hit::ToggleAutoContext => {
+                    panel.auto_context = !panel.auto_context;
+                }
+                Hit::RevertAll => self.agent_revert_all(),
+                Hit::RevertFile(path) => {
+                    let turn = panel.current().and_then(|s| s.change_turn.clone());
+                    self.agent_revert_files(vec![path], turn);
+                }
+                Hit::RevertTurn(turn) => self.agent_revert_turn(turn),
+                Hit::RevertTurnFiles(turn, files) => {
+                    self.agent_revert_files(files, Some(turn));
+                }
+                Hit::HistorySearchFocus => {
+                    panel.focus_history_filter();
+                    self.focus = Focus::Agent;
+                    self.click_field(x, y);
+                }
+                Hit::HistorySearchClear => {
+                    panel.clear_history_filter();
+                    self.focus = Focus::Agent;
+                }
+                Hit::HistoryRenameFocus => {
+                    self.focus = Focus::Agent;
+                    self.click_field(x, y);
+                }
+                Hit::StartRenameSession(id) => {
+                    panel.start_rename_session(id);
+                    self.focus = Focus::Agent;
+                }
+                Hit::ArchiveSession(id) => {
+                    if panel.pending(&id) {
+                        self.flash(t!("agent-archive-busy"));
+                    } else {
+                        panel.archive_session(id);
+                    }
+                }
+                Hit::ForkSession(id) => {
+                    panel.fork_session(id);
+                }
                 Hit::TogglePermissions => {
                     panel.worktree_open = false;
+                    panel.review_open = false;
                     panel.permissions_open = true;
                     self.focus = Focus::Agent;
                 }
                 Hit::SetPermissions(_) | Hit::SetMode(_) => {}
                 Hit::ToggleWorktrees => {
                     panel.permissions_open = false;
+                    panel.review_open = false;
                     panel.worktree_open = true;
                     self.focus = Focus::Agent;
                     self.refresh_agent_worktrees();
@@ -3304,6 +3636,7 @@ impl App {
             self.focus = Focus::Agent;
             self.pointer.drag = Drag::AgentText;
         } else {
+            panel.clear_history_focus();
             panel.selection = None;
         }
         self.request_redraw();
@@ -3419,6 +3752,7 @@ impl App {
         next.worktrees = panel.worktrees.clone();
         next.worktree_creating = panel.worktree_creating;
         next.worktree_open = false;
+        next.review_open = false;
         next.show_tab(Tab::Chat);
         panel.show_tab(Tab::Chat);
         let old = std::mem::replace(panel, next);
@@ -4519,8 +4853,8 @@ mod tests {
             id: 999,
             steer: false,
             text: "same text".into(),
-            attachment: None,
-            image: None,
+            attachments: Vec::new(),
+            images: Vec::new(),
         });
         panel.acknowledge_submission(&turn.session, 999, false);
         assert_eq!(panel.field.text(), "same text");
@@ -4566,14 +4900,14 @@ mod tests {
         app.paste();
         paint(&mut app);
         let panel = app.agent.as_ref().unwrap();
-        assert!(panel.image.is_some());
+        assert_eq!(panel.images.len(), 1);
         let remove = panel
             .hits
             .iter()
-            .find_map(|(rect, hit)| matches!(hit, Hit::RemoveImage).then_some(*rect))
+            .find_map(|(rect, hit)| matches!(hit, Hit::RemoveImage(0)).then_some(*rect))
             .unwrap();
         assert!(app.agent_click(remove.x + remove.w / 2.0, remove.y + remove.h / 2.0));
-        assert!(app.agent.as_ref().unwrap().image.is_none());
+        assert!(app.agent.as_ref().unwrap().images.is_empty());
     }
 
     #[test]
@@ -5834,6 +6168,1052 @@ mod tests {
         assert_eq!(panel.root.as_ref(), Some(&created));
         assert_eq!(app.editor.root(), Some(editor_root.as_path()));
         assert!(panel.worktrees.len() >= 2);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    type RecordedCommands = std::rc::Rc<std::cell::RefCell<Vec<(u64, Command)>>>;
+    type RecordedEvents = std::rc::Rc<std::cell::RefCell<Vec<Event>>>;
+
+    struct RecordingProvider {
+        commands: RecordedCommands,
+        events: RecordedEvents,
+        next_id: u64,
+    }
+
+    impl RecordingProvider {
+        fn new() -> (Self, RecordedCommands, RecordedEvents) {
+            let commands = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            (
+                Self {
+                    commands: std::rc::Rc::clone(&commands),
+                    events: std::rc::Rc::clone(&events),
+                    next_id: 1,
+                },
+                commands,
+                events,
+            )
+        }
+    }
+
+    impl AgentProvider for RecordingProvider {
+        fn submit(&mut self, command: Command) -> Result<u64, SubmitError> {
+            let id = self.next_id;
+            self.next_id += 1;
+            self.commands.borrow_mut().push((id, command));
+            Ok(id)
+        }
+
+        fn drain(&mut self) -> Vec<Event> {
+            std::mem::take(&mut *self.events.borrow_mut())
+        }
+    }
+
+    fn click_hit(app: &mut App, predicate: impl Fn(&Hit) -> bool) {
+        paint(app);
+        let rect = app
+            .agent
+            .as_ref()
+            .unwrap()
+            .hits
+            .iter()
+            .find_map(|(rect, hit)| predicate(hit).then_some(*rect))
+            .expect("expected matching Hit rect");
+        assert!(app.agent_click(rect.x + rect.w * 0.5, rect.y + rect.h * 0.5));
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "unit test creates a temporary local git repo and verifies files on disk"
+    )]
+    fn p0_revert_checkpoints_and_turn_file_actions() {
+        let base = test_temp_dir("agent-p0-revert");
+        let repo = base.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let run_git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .output()
+        };
+        let Ok(init) = run_git(&["init", "-b", "main"]) else {
+            let _ = std::fs::remove_dir_all(&base);
+            return;
+        };
+        if !init.status.success() {
+            let _ = std::fs::remove_dir_all(&base);
+            return;
+        }
+        let _ = run_git(&["config", "user.email", "test@example.com"]);
+        let _ = run_git(&["config", "user.name", "Test"]);
+        std::fs::write(repo.join("a.txt"), "v0\n").unwrap();
+        let _ = run_git(&["add", "a.txt"]);
+        let commit = run_git(&["commit", "-m", "initial"]).unwrap();
+        assert!(commit.status.success());
+
+        // Pre-turn uncommitted edit on disk before Turn 1 starts.
+        std::fs::write(repo.join("a.txt"), "dirty\n").unwrap();
+
+        let mut app = app_in_dir(&repo);
+        app.trash = |path| std::fs::remove_file(path);
+        app.toggle_agent();
+        let (provider, _, events) = RecordingProvider::new();
+        let panel = app.agent.as_mut().unwrap();
+        panel.provider = Some(Box::new(provider));
+        panel.width = 560.0;
+        panel.connection = Connection::Ready;
+        panel.opening = Some(Opening {
+            request: 1,
+            send: false,
+            is_new: true,
+        });
+        panel.event(Event::SessionOpened(
+            1,
+            Session {
+                id: "s1".into(),
+                cwd: repo.clone(),
+                title: "Revert test".into(),
+                model: None,
+                effort: None,
+            },
+            Vec::new(),
+            None,
+        ));
+        let root = app.agent.as_ref().unwrap().root.clone().unwrap();
+
+        // Turn 1: captures "dirty\n", writes "t1\n" and creates "new.txt".
+        let turn1 = TurnKey {
+            session: "s1".into(),
+            turn: "t1".into(),
+        };
+        events.borrow_mut().push(Event::TurnStarted(None, turn1.clone()));
+        app.poll_agent();
+        assert_eq!(
+            app.agent
+                .as_ref()
+                .unwrap()
+                .current()
+                .unwrap()
+                .turn_checkpoints
+                .get(&turn1)
+                .and_then(|cp| cp.dirty_files.get(&root.join("a.txt")))
+                .cloned(),
+            Some(Some(b"dirty\n".to_vec()))
+        );
+
+        std::fs::write(root.join("a.txt"), "t1\n").unwrap();
+        std::fs::write(root.join("new.txt"), "created\n").unwrap();
+        let panel = app.agent.as_mut().unwrap();
+        panel.event(Event::Item(
+            turn1.clone(),
+            Item {
+                id: "fc1".into(),
+                kind: ItemKind::FileChange,
+                text: String::new(),
+                output: String::new(),
+                status: "completed".into(),
+                files: vec![PathBuf::from("a.txt"), PathBuf::from("new.txt")],
+                file_stats: Vec::new(),
+            },
+            true,
+        ));
+        panel.event(Event::Item(
+            turn1.clone(),
+            Item {
+                id: "m1".into(),
+                kind: ItemKind::Message,
+                text: "done 1".into(),
+                output: String::new(),
+                status: "completed".into(),
+                files: Vec::new(),
+                file_stats: Vec::new(),
+            },
+            true,
+        ));
+        panel.event(Event::TurnEnded(turn1.clone(), TurnStatus::Completed));
+
+        // Turn 2: captures "t1\n" and "created\n", overwrites "a.txt" -> "t2\n".
+        let turn2 = TurnKey {
+            session: "s1".into(),
+            turn: "t2".into(),
+        };
+        events.borrow_mut().push(Event::TurnStarted(None, turn2.clone()));
+        app.poll_agent();
+        let cp2 = app
+            .agent
+            .as_ref()
+            .unwrap()
+            .current()
+            .unwrap()
+            .turn_checkpoints
+            .get(&turn2)
+            .unwrap();
+        assert_eq!(cp2.dirty_files.get(&root.join("a.txt")), Some(&Some(b"t1\n".to_vec())));
+        assert_eq!(
+            cp2.dirty_files.get(&root.join("new.txt")),
+            Some(&Some(b"created\n".to_vec()))
+        );
+
+        std::fs::write(root.join("a.txt"), "t2\n").unwrap();
+        let panel = app.agent.as_mut().unwrap();
+        panel.event(Event::Item(
+            turn2.clone(),
+            Item {
+                id: "fc2".into(),
+                kind: ItemKind::FileChange,
+                text: String::new(),
+                output: String::new(),
+                status: "completed".into(),
+                files: vec![PathBuf::from("a.txt")],
+                file_stats: Vec::new(),
+            },
+            true,
+        ));
+        panel.event(Event::Item(
+            turn2.clone(),
+            Item {
+                id: "m2".into(),
+                kind: ItemKind::Message,
+                text: "done 2".into(),
+                output: String::new(),
+                status: "completed".into(),
+                files: Vec::new(),
+                file_stats: Vec::new(),
+            },
+            true,
+        ));
+        panel.event(Event::TurnEnded(turn2.clone(), TurnStatus::Completed));
+
+        // Changes tab exposes RevertAll and RevertFile for Turn 2.
+        app.agent.as_mut().unwrap().show_tab(Tab::Changes);
+        paint(&mut app);
+        let hits = &app.agent.as_ref().unwrap().hits;
+        assert!(hits.iter().any(|(_, h)| matches!(h, Hit::RevertAll)));
+        assert!(
+            hits.iter()
+                .any(|(_, h)| matches!(h, Hit::RevertFile(p) if p == &root.join("a.txt")))
+        );
+
+        // Chat tab exposes per-turn RevertTurn and expandable FileChange RevertTurnFiles.
+        app.agent.as_mut().unwrap().show_tab(Tab::Chat);
+        paint(&mut app);
+        let toggle_turn2 = app
+            .agent
+            .as_ref()
+            .unwrap()
+            .hits
+            .iter()
+            .rev()
+            .find_map(|(r, h)| matches!(h, Hit::ToggleProcess(_)).then_some(*r))
+            .expect("Turn 2 process toggle");
+        assert!(app.agent_click(
+            toggle_turn2.x + toggle_turn2.w * 0.5,
+            toggle_turn2.y + toggle_turn2.h * 0.5
+        ));
+        paint(&mut app);
+        let hits = &app.agent.as_ref().unwrap().hits;
+        assert!(hits.iter().any(|(_, h)| matches!(h, Hit::RevertTurn(t) if t == &turn1)));
+        assert!(hits.iter().any(|(_, h)| matches!(h, Hit::RevertTurn(t) if t == &turn2)));
+        assert!(hits.iter().any(|(_, h)| {
+            matches!(h, Hit::RevertTurnFiles(t, files) if t == &turn2 && files.contains(&root.join("a.txt")))
+        }));
+
+        // Revert Turn 2 restores Turn 1's state, then reverting Turn 1 restores pre-turn dirty edit.
+        click_hit(&mut app, |h| matches!(h, Hit::RevertTurn(t) if t == &turn2));
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "t1\n");
+        assert_eq!(
+            std::fs::read_to_string(root.join("new.txt")).unwrap(),
+            "created\n"
+        );
+
+        click_hit(&mut app, |h| matches!(h, Hit::RevertTurn(t) if t == &turn1));
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "dirty\n");
+        assert!(!root.join("new.txt").exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "unit test creates a temporary local git marker"
+    )]
+    fn p0_plan_mode_and_review_flows() {
+        let base = test_temp_dir("agent-p0-plan-review");
+        std::fs::create_dir_all(base.join(".git")).unwrap();
+        let mut app = app_in_dir(&base);
+        app.toggle_agent();
+        let (provider, commands, _) = RecordingProvider::new();
+        {
+            let panel = app.agent.as_mut().unwrap();
+            panel.provider = Some(Box::new(provider));
+            panel.width = 560.0;
+            panel.connection = Connection::Ready;
+            panel.capabilities = winc_agent::Capabilities {
+                plan_mode: true,
+                review: true,
+                ..Default::default()
+            };
+            panel.opening = Some(Opening {
+                request: 1,
+                send: false,
+                is_new: true,
+            });
+            panel.event(Event::SessionOpened(
+                1,
+                Session {
+                    id: "s1".into(),
+                    cwd: base.clone(),
+                    title: String::new(),
+                    model: None,
+                    effort: None,
+                },
+                Vec::new(),
+                None,
+            ));
+        }
+        app.git.root = app.agent.as_ref().unwrap().git_repo.clone();
+        app.git.branches = vec![
+            winc_editor::git::Branch {
+                name: "feature".into(),
+                remote: false,
+                current: true,
+                upstream: None,
+                gone: false,
+                oid: String::new(),
+                time: 0,
+                local: String::new(),
+                ahead: 0,
+                behind: 0,
+            },
+            winc_editor::git::Branch {
+                name: "main".into(),
+                remote: false,
+                current: false,
+                upstream: None,
+                gone: false,
+                oid: String::new(),
+                time: 0,
+                local: String::new(),
+                ahead: 0,
+                behind: 0,
+            },
+        ];
+
+        // Toggle Plan mode on via UI button.
+        click_hit(&mut app, |h| matches!(h, Hit::TogglePlan));
+        assert!(app.agent.as_ref().unwrap().plan_mode());
+        assert!(app.agent.as_ref().unwrap().default_plan_mode);
+
+        app.agent.as_mut().unwrap().field.set_text("design api");
+        app.agent_send();
+        let send_req_1 = commands
+            .borrow()
+            .iter()
+            .rev()
+            .find_map(|(id, cmd)| {
+                matches!(
+                    cmd,
+                    Command::Send { session, text, plan_mode: true, .. }
+                        if session == "s1" && text == "design api"
+                )
+                .then_some(*id)
+            })
+            .expect("expected Send with plan_mode: true");
+        let turn_s1 = TurnKey {
+            session: "s1".into(),
+            turn: "t1".into(),
+        };
+        app.agent
+            .as_mut()
+            .unwrap()
+            .event(Event::TurnStarted(Some(send_req_1), turn_s1.clone()));
+        app.agent
+            .as_mut()
+            .unwrap()
+            .event(Event::TurnEnded(turn_s1, TurnStatus::Completed));
+
+        // New session inherits default_plan_mode == true.
+        app.agent.as_mut().unwrap().new_conversation(false);
+        let new_req = commands
+            .borrow()
+            .iter()
+            .rev()
+            .find_map(|(id, cmd)| matches!(cmd, Command::NewSession).then_some(*id))
+            .expect("expected NewSession");
+        app.agent.as_mut().unwrap().event(Event::SessionOpened(
+            new_req,
+            Session {
+                id: "s2".into(),
+                cwd: base.clone(),
+                title: String::new(),
+                model: None,
+                effort: None,
+            },
+            Vec::new(),
+            None,
+        ));
+        assert!(app.agent.as_ref().unwrap().plan_mode());
+
+        // `/plan` toggles off, `/plan <prompt>` enables plan mode and submits prompt.
+        app.agent.as_mut().unwrap().field.set_text("/plan");
+        app.agent_send();
+        assert!(!app.agent.as_ref().unwrap().plan_mode());
+
+        app.agent
+            .as_mut()
+            .unwrap()
+            .field
+            .set_text("/plan outline steps");
+        app.agent_send();
+        assert!(app.agent.as_ref().unwrap().plan_mode());
+        let send_req_2 = commands
+            .borrow()
+            .iter()
+            .rev()
+            .find_map(|(id, cmd)| {
+                matches!(
+                    cmd,
+                    Command::Send { session, text, plan_mode: true, .. }
+                        if session == "s2" && text == "outline steps"
+                )
+                .then_some(*id)
+            })
+            .expect("expected `/plan outline steps` submission");
+        let turn_s2 = TurnKey {
+            session: "s2".into(),
+            turn: "t2".into(),
+        };
+        app.agent
+            .as_mut()
+            .unwrap()
+            .event(Event::TurnStarted(Some(send_req_2), turn_s2.clone()));
+        app.agent
+            .as_mut()
+            .unwrap()
+            .event(Event::TurnEnded(turn_s2.clone(), TurnStatus::Completed));
+
+        // Review menu exposes UncommittedChanges and non-current BaseBranch("main").
+        click_hit(&mut app, |h| matches!(h, Hit::ToggleReview));
+        assert!(app.agent.as_ref().unwrap().review_open);
+        paint(&mut app);
+        let hits = &app.agent.as_ref().unwrap().hits;
+        assert!(hits.iter().any(|(_, h)| matches!(
+            h,
+            Hit::StartReview(winc_agent::ReviewTarget::UncommittedChanges)
+        )));
+        assert!(hits.iter().any(|(_, h)| matches!(
+            h,
+            Hit::StartReview(winc_agent::ReviewTarget::BaseBranch(branch)) if branch == "main"
+        )));
+
+        click_hit(&mut app, |h| matches!(
+            h,
+            Hit::StartReview(winc_agent::ReviewTarget::BaseBranch(branch)) if branch == "main"
+        ));
+        assert!(!app.agent.as_ref().unwrap().review_open);
+        assert!(commands.borrow().iter().any(|(_, cmd)| matches!(
+            cmd,
+            Command::Review { session, target }
+                if session == "s2"
+                    && target == &winc_agent::ReviewTarget::BaseBranch("main".into())
+        )));
+
+        app.agent
+            .as_mut()
+            .unwrap()
+            .field
+            .set_text("/review check edge cases");
+        app.agent_send();
+        assert!(commands.borrow().iter().any(|(_, cmd)| matches!(
+            cmd,
+            Command::Review { session, target }
+                if session == "s2"
+                    && target == &winc_agent::ReviewTarget::Custom("check edge cases".into())
+        )));
+
+        app.agent.as_mut().unwrap().event(Event::Item(
+            turn_s2,
+            Item {
+                id: "rev-2".into(),
+                kind: ItemKind::Message,
+                text: "Review ok".into(),
+                output: String::new(),
+                status: "completed".into(),
+                files: Vec::new(),
+                file_stats: Vec::new(),
+            },
+            true,
+        ));
+        assert!(
+            app.agent
+                .as_mut()
+                .unwrap()
+                .transcript()
+                .unwrap()
+                .cards
+                .iter()
+                .any(|card| card.item.text == "Review ok")
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn p0_compact_button_slash_guard_and_card() {
+        let (mut app, turn) = test_panel(0);
+        let (provider, commands, _) = RecordingProvider::new();
+        {
+            let panel = app.agent.as_mut().unwrap();
+            panel.provider = Some(Box::new(provider));
+            panel.width = 560.0;
+            panel.capabilities.compact = true;
+            panel.connection = Connection::Ready;
+            panel.event(Event::Tokens(turn.clone(), 95_000, 95_000, Some(100_000)));
+        }
+
+        paint(&mut app);
+        assert!(
+            app.agent
+                .as_ref()
+                .unwrap()
+                .hits
+                .iter()
+                .any(|(_, h)| matches!(h, Hit::Compact))
+        );
+
+        // Button submits Command::Compact once and blocks duplicate requests until acknowledged.
+        click_hit(&mut app, |h| matches!(h, Hit::Compact));
+        assert!(app.agent.as_ref().unwrap().compacting());
+        assert!(!app.agent.as_ref().unwrap().can_compact());
+        assert!(!app.agent.as_mut().unwrap().compact_session());
+        let compact_reqs: Vec<u64> = commands
+            .borrow()
+            .iter()
+            .filter_map(|(id, cmd)| matches!(cmd, Command::Compact(s) if s == "sample").then_some(*id))
+            .collect();
+        assert_eq!(compact_reqs.len(), 1);
+
+        app.agent
+            .as_mut()
+            .unwrap()
+            .event(Event::Acknowledged(compact_reqs[0]));
+        assert!(!app.agent.as_ref().unwrap().compacting());
+        assert!(app.agent.as_ref().unwrap().can_compact());
+
+        // `/compact` triggers another compaction and clears the composer.
+        app.agent.as_mut().unwrap().field.set_text("/compact");
+        app.agent_send();
+        assert_eq!(app.agent.as_ref().unwrap().field.text(), "");
+        let compact_count = commands
+            .borrow()
+            .iter()
+            .filter(|(_, cmd)| matches!(cmd, Command::Compact(s) if s == "sample"))
+            .count();
+        assert_eq!(compact_count, 2);
+
+        // ItemKind::Compaction stays visible even when the preceding process collapses.
+        let panel = app.agent.as_mut().unwrap();
+        panel.event(Event::TurnStarted(None, turn.clone()));
+        panel.event(Event::Item(
+            turn.clone(),
+            Item {
+                id: "cmd1".into(),
+                kind: ItemKind::Command,
+                text: "ls".into(),
+                output: String::new(),
+                status: "completed".into(),
+                files: Vec::new(),
+                file_stats: Vec::new(),
+            },
+            true,
+        ));
+        panel.event(Event::Item(
+            turn.clone(),
+            Item {
+                id: "cmp1".into(),
+                kind: ItemKind::Compaction,
+                text: "Context compacted".into(),
+                output: String::new(),
+                status: "completed".into(),
+                files: Vec::new(),
+                file_stats: Vec::new(),
+            },
+            true,
+        ));
+        panel.event(Event::TurnEnded(turn, TurnStatus::Completed));
+        paint(&mut app);
+
+        let compaction = app
+            .agent
+            .as_mut()
+            .unwrap()
+            .transcript()
+            .unwrap()
+            .cards
+            .iter()
+            .find(|card| card.item.kind == ItemKind::Compaction)
+            .expect("compaction card in transcript");
+        assert!(compaction.display_height() > 0.0);
+    }
+
+    #[test]
+    fn p0_history_search_focus_rename_archive_and_fork() {
+        let mut app = blank_app(false);
+        app.toggle_agent();
+        let (provider, commands, _) = RecordingProvider::new();
+        {
+            let panel = app.agent.as_mut().unwrap();
+            panel.provider = Some(Box::new(provider));
+            panel.width = 560.0;
+            panel.connection = Connection::Ready;
+            panel.capabilities = winc_agent::Capabilities {
+                rename: true,
+                archive: true,
+                fork: true,
+                ..Default::default()
+            };
+            panel.opening = Some(Opening {
+                request: 1,
+                send: false,
+                is_new: true,
+            });
+            panel.event(Event::SessionOpened(
+                1,
+                Session {
+                    id: "s1".into(),
+                    cwd: PathBuf::from("/project"),
+                    title: "Fix login".into(),
+                    model: None,
+                    effort: None,
+                },
+                Vec::new(),
+                None,
+            ));
+            panel.refresh_history();
+        }
+        let hist_req = commands
+            .borrow()
+            .iter()
+            .rev()
+            .find_map(|(id, cmd)| matches!(cmd, Command::History(None)).then_some(*id))
+            .expect("history request");
+        app.agent.as_mut().unwrap().event(Event::History(
+            hist_req,
+            vec![
+                Session {
+                    id: "s1".into(),
+                    cwd: PathBuf::from("/project"),
+                    title: "Fix login".into(),
+                    model: None,
+                    effort: None,
+                },
+                Session {
+                    id: "s2".into(),
+                    cwd: PathBuf::from("/project"),
+                    title: "Add dark mode".into(),
+                    model: None,
+                    effort: None,
+                },
+            ],
+            None,
+        ));
+
+        app.agent.as_mut().unwrap().show_tab(Tab::History);
+        click_hit(&mut app, |h| matches!(h, Hit::HistorySearchFocus));
+        app.agent
+            .as_mut()
+            .unwrap()
+            .active_field_mut()
+            .set_text("dark");
+        app.composer_changed();
+        let filtered: Vec<&str> = app
+            .agent
+            .as_ref()
+            .unwrap()
+            .filtered_history()
+            .iter()
+            .map(|s| s.id.as_str())
+            .collect();
+        assert_eq!(filtered, vec!["s2"]);
+        paint(&mut app);
+        assert!(
+            app.agent
+                .as_ref()
+                .unwrap()
+                .hits
+                .iter()
+                .any(|(_, h)| matches!(h, Hit::HistorySearchClear))
+        );
+
+        // Regression: clicking the composer clears History search focus.
+        let composer = app.agent.as_ref().unwrap().field.view.area;
+        assert!(app.agent_click(composer.x + composer.w * 0.5, composer.y + composer.h * 0.5));
+        assert!(!app.agent.as_ref().unwrap().history_field_focused());
+
+        click_hit(&mut app, |h| matches!(h, Hit::HistorySearchFocus));
+        click_hit(&mut app, |h| matches!(h, Hit::HistorySearchClear));
+        assert_eq!(app.agent.as_ref().unwrap().filtered_history().len(), 2);
+
+        // Hovering row "s1" reveals Rename, Archive, and Fork actions; rename commits updated title.
+        paint(&mut app);
+        let row_s1 = app
+            .agent
+            .as_ref()
+            .unwrap()
+            .hits
+            .iter()
+            .find_map(|(r, h)| matches!(h, Hit::ChooseSession(id) if id == "s1").then_some(*r))
+            .expect("session s1 row");
+        app.pointer.cursor_inside = true;
+        app.on_mouse_move(row_s1.x + row_s1.w * 0.5, row_s1.y + row_s1.h * 0.5);
+        paint(&mut app);
+        let hits = &app.agent.as_ref().unwrap().hits;
+        assert!(
+            hits.iter()
+                .any(|(_, h)| matches!(h, Hit::StartRenameSession(id) if id == "s1"))
+        );
+        assert!(
+            hits.iter()
+                .any(|(_, h)| matches!(h, Hit::ArchiveSession(id) if id == "s1"))
+        );
+        assert!(
+            hits.iter()
+                .any(|(_, h)| matches!(h, Hit::ForkSession(id) if id == "s1"))
+        );
+
+        click_hit(&mut app, |h| matches!(h, Hit::StartRenameSession(id) if id == "s1"));
+        app.agent
+            .as_mut()
+            .unwrap()
+            .active_field_mut()
+            .set_text("Renamed login");
+        assert!(app.agent.as_mut().unwrap().commit_rename_session());
+        assert!(commands.borrow().iter().any(|(_, cmd)| matches!(
+            cmd,
+            Command::RenameSession { session, title } if session == "s1" && title == "Renamed login"
+        )));
+        assert_eq!(
+            app.agent
+                .as_ref()
+                .unwrap()
+                .history()
+                .iter()
+                .find(|s| s.id == "s1")
+                .map(|s| s.title.as_str()),
+            Some("Renamed login")
+        );
+
+        // Archive is blocked while active turn is running; once idle it clears selected draft/attachments.
+        let busy_turn = TurnKey {
+            session: "s1".into(),
+            turn: "t-busy".into(),
+        };
+        app.agent
+            .as_mut()
+            .unwrap()
+            .event(Event::TurnStarted(None, busy_turn.clone()));
+        app.agent.as_mut().unwrap().archive_session("s1".into());
+        assert!(
+            !commands
+                .borrow()
+                .iter()
+                .any(|(_, cmd)| matches!(cmd, Command::ArchiveSession(_)))
+        );
+        app.agent
+            .as_mut()
+            .unwrap()
+            .event(Event::TurnEnded(busy_turn, TurnStatus::Completed));
+
+        {
+            let panel = app.agent.as_mut().unwrap();
+            panel.field.set_text("unsent draft");
+            panel.push_attachment(editor::Attachment::new(
+                "file.rs".into(),
+                1,
+                1,
+                "fn x() {}".into(),
+                false,
+                false,
+            ));
+            panel.archive_session("s1".into());
+        }
+        assert!(
+            commands
+                .borrow()
+                .iter()
+                .any(|(_, cmd)| matches!(cmd, Command::ArchiveSession(id) if id == "s1"))
+        );
+        let panel = app.agent.as_ref().unwrap();
+        assert_eq!(panel.selected_id(), None);
+        assert!(panel.field.text().is_empty());
+        assert!(panel.attachments.is_empty());
+
+        // Fork current session via `/fork`.
+        app.agent.as_mut().unwrap().choose("s2".into());
+        let resume_req = commands
+            .borrow()
+            .iter()
+            .rev()
+            .find_map(|(id, cmd)| matches!(cmd, Command::Resume(s) if s == "s2").then_some(*id))
+            .expect("resume s2");
+        app.agent.as_mut().unwrap().event(Event::SessionOpened(
+            resume_req,
+            Session {
+                id: "s2".into(),
+                cwd: PathBuf::from("/project"),
+                title: "Add dark mode".into(),
+                model: None,
+                effort: None,
+            },
+            Vec::new(),
+            None,
+        ));
+        app.agent.as_mut().unwrap().field.set_text("/fork");
+        app.agent_send();
+        assert!(
+            commands
+                .borrow()
+                .iter()
+                .any(|(_, cmd)| matches!(cmd, Command::ForkSession(id) if id == "s2"))
+        );
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "unit test creates temporary workspace files and drop fixtures"
+    )]
+    fn p0_multi_attachments_auto_context_live_at_and_drops() {
+        let base = test_temp_dir("agent-p0-attach");
+        std::fs::create_dir_all(base.join("a")).unwrap();
+        std::fs::create_dir_all(base.join("b")).unwrap();
+        std::fs::write(base.join("a/mod.rs"), "fn a() {}\n").unwrap();
+        std::fs::write(base.join("b/mod.rs"), "fn b() {}\n").unwrap();
+        std::fs::write(base.join("notes.txt"), "l1\nl2\nl3\n").unwrap();
+        let png = winc_editor::paste::encode_png(1, 1, &[255, 0, 0, 255]).unwrap();
+        std::fs::write(base.join("dot.png"), &png).unwrap();
+
+        // Selection labels include `:first-last` even when first == 1; whole-file omits range.
+        let sel = editor::Attachment::new(
+            "notes.txt".into(),
+            1,
+            3,
+            "l1\nl2\nl3".into(),
+            false,
+            true,
+        );
+        let full = editor::Attachment::new(
+            "notes.txt".into(),
+            1,
+            3,
+            "l1\nl2\nl3".into(),
+            false,
+            false,
+        );
+        assert_eq!(sel.label(), "notes.txt:1-3");
+        assert_eq!(full.label(), "notes.txt");
+
+        // Same-basename attachments disambiguate with parent folder.
+        let dup = vec![
+            std::rc::Rc::new(editor::Attachment::new(
+                "a/mod.rs".into(),
+                1,
+                1,
+                "fn a() {}".into(),
+                false,
+                false,
+            )),
+            std::rc::Rc::new(editor::Attachment::new(
+                "b/mod.rs".into(),
+                1,
+                1,
+                "fn b() {}".into(),
+                false,
+                false,
+            )),
+        ];
+        assert_eq!(dup[0].label_with_disambiguation(&dup), "a/mod.rs");
+        assert_eq!(dup[1].label_with_disambiguation(&dup), "b/mod.rs");
+
+        let mut app = app_in_dir(&base);
+        let root = app.editor.workspace.as_ref().unwrap().root.clone();
+        app.toggle_agent();
+        let (provider, commands, _) = RecordingProvider::new();
+        {
+            let panel = app.agent.as_mut().unwrap();
+            panel.provider = Some(Box::new(provider));
+            panel.width = 560.0;
+            panel.connection = Connection::Ready;
+            panel.accepts_images = true;
+            panel.opening = Some(Opening {
+                request: 1,
+                send: false,
+                is_new: true,
+            });
+            panel.event(Event::SessionOpened(
+                1,
+                Session {
+                    id: "s1".into(),
+                    cwd: root.clone(),
+                    title: String::new(),
+                    model: None,
+                    effort: None,
+                },
+                Vec::new(),
+                None,
+            ));
+
+            // Limits set errors and removing an item clears the corresponding limit error.
+            for i in 0..attachments::MAX_ATTACHMENTS {
+                assert!(panel.push_attachment(editor::Attachment::new(
+                    format!("f{i}.rs"),
+                    1,
+                    1,
+                    "x".into(),
+                    false,
+                    false,
+                )));
+            }
+            assert!(!panel.push_attachment(editor::Attachment::new(
+                "overflow.rs".into(),
+                1,
+                1,
+                "x".into(),
+                false,
+                false,
+            )));
+            assert!(panel.error.is_some());
+            panel.remove_attachment(0);
+            assert!(panel.error.is_none());
+            panel.attachments.clear();
+
+            for _ in 0..attachments::MAX_IMAGES {
+                assert!(panel.push_image_bytes(png.clone()));
+            }
+            assert!(!panel.push_image_bytes(png));
+            assert!(panel.error.is_some());
+            panel.remove_image(0);
+            assert!(panel.error.is_none());
+            panel.images.clear();
+        }
+
+        // Auto-context attaches active file once, deduplicates against manual attach, and can toggle off.
+        app.open_path(&root.join("a/mod.rs"));
+        assert_eq!(
+            app.active_auto_context_file_name(app.agent.as_ref().unwrap())
+                .as_deref(),
+            Some("mod.rs")
+        );
+        paint(&mut app);
+        assert!(
+            app.agent
+                .as_ref()
+                .unwrap()
+                .hits
+                .iter()
+                .any(|(_, h)| matches!(h, Hit::ToggleAutoContext))
+        );
+        app.agent.as_mut().unwrap().field.set_text("explain");
+        app.agent_send();
+        let req1 = commands
+            .borrow()
+            .iter()
+            .rev()
+            .find_map(|(id, cmd)| match cmd {
+                Command::Send { text, .. } => Some((*id, text.clone())),
+                _ => None,
+            })
+            .expect("auto-context Send");
+        assert!(req1.1.contains("a/mod.rs") || req1.1.contains("a\\mod.rs"));
+        let turn1 = TurnKey {
+            session: "s1".into(),
+            turn: "t1".into(),
+        };
+        app.agent
+            .as_mut()
+            .unwrap()
+            .event(Event::TurnStarted(Some(req1.0), turn1.clone()));
+        app.agent
+            .as_mut()
+            .unwrap()
+            .event(Event::TurnEnded(turn1, TurnStatus::Completed));
+
+        app.agent_attach(false);
+        app.agent.as_mut().unwrap().field.set_text("explain again");
+        app.agent_send();
+        let req2 = commands
+            .borrow()
+            .iter()
+            .rev()
+            .find_map(|(id, cmd)| match cmd {
+                Command::Send { text, .. } => Some((*id, text.clone())),
+                _ => None,
+            })
+            .expect("dedup Send");
+        assert!(!req2.1.contains("Active editor file:"));
+        let turn2 = TurnKey {
+            session: "s1".into(),
+            turn: "t2".into(),
+        };
+        app.agent
+            .as_mut()
+            .unwrap()
+            .event(Event::TurnStarted(Some(req2.0), turn2.clone()));
+        app.agent
+            .as_mut()
+            .unwrap()
+            .event(Event::TurnEnded(turn2, TurnStatus::Completed));
+
+        click_hit(&mut app, |h| matches!(h, Hit::ToggleAutoContext));
+        assert!(!app.agent.as_ref().unwrap().auto_context);
+        app.agent.as_mut().unwrap().attachments.clear();
+        app.agent.as_mut().unwrap().field.set_text("plain");
+        app.agent_send();
+        let req3_text = commands
+            .borrow()
+            .iter()
+            .rev()
+            .find_map(|(_, cmd)| match cmd {
+                Command::Send { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .expect("plain Send");
+        assert!(!req3_text.contains("mod.rs"));
+
+        // Live `@` file completion on composer change.
+        let panel = app.agent.as_mut().unwrap();
+        panel.field.set_text("see @notes");
+        let len = panel.field.text().len();
+        panel.field.set_caret(len, false);
+        app.composer_changed();
+        assert!(
+            app.agent
+                .as_ref()
+                .unwrap()
+                .completion
+                .items()
+                .any(|(label, _, _)| label.ends_with("notes.txt"))
+        );
+
+        // External file drops attach text files and images inside the Agent panel only.
+        paint(&mut app);
+        let body = app.agent.as_ref().unwrap().rects.body;
+        let (cx, cy) = (body.x + body.w * 0.5, body.y + body.h * 0.5);
+        assert!(app.agent_takes_drop(cx, cy));
+        assert!(!app.agent_takes_drop(1.0, 1.0));
+        app.drop_file_at(&root.join("notes.txt"), cx, cy);
+        app.drop_file_at(&root.join("dot.png"), cx, cy);
+        let panel = app.agent.as_ref().unwrap();
+        assert!(
+            panel
+                .attachments
+                .iter()
+                .any(|item| item.path().ends_with("notes.txt"))
+        );
+        assert_eq!(panel.images.len(), 1);
 
         let _ = std::fs::remove_dir_all(&base);
     }

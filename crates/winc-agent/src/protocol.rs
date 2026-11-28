@@ -18,14 +18,14 @@ pub(super) fn append(text: &mut String, value: &str, limit: usize) {
     text.push_str(crate::prefix(value, limit.saturating_sub(text.len())));
 }
 
-fn turn_input(text: String, image: Option<&[u8]>) -> Vec<Value> {
+fn turn_input(text: String, images: &[std::sync::Arc<[u8]>]) -> Vec<Value> {
     let mut input = Vec::new();
-    if !text.is_empty() || image.is_none() {
+    if !text.is_empty() || images.is_empty() {
         input.push(json!({"type": "text", "text": text, "text_elements": []}));
     }
-    if let Some(image) = image {
-        const BASE64: &[u8; 64] =
-            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const BASE64: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for image in images {
         let mut url = String::with_capacity(22 + image.len().div_ceil(3) * 4);
         url.push_str("data:image/png;base64,");
         for chunk in image.chunks(3) {
@@ -232,6 +232,18 @@ fn item(value: &Value) -> Option<Item> {
                 ItemKind::Message
             }
         }
+        "enteredReviewMode" => {
+            text = bounded(value["review"].as_str().unwrap_or_default(), MAX_OUTPUT);
+            ItemKind::Commentary
+        }
+        "exitedReviewMode" => {
+            text = bounded(value["review"].as_str().unwrap_or_default(), MAX_MESSAGE);
+            ItemKind::Message
+        }
+        "contextCompaction" => {
+            text = bounded(value["text"].as_str().unwrap_or_default(), MAX_OUTPUT);
+            ItemKind::Compaction
+        }
         "commandExecution" => {
             text = bounded(value["command"].as_str().unwrap_or_default(), MAX_OUTPUT);
             output = bounded(
@@ -357,6 +369,11 @@ pub(super) enum Reply {
     Send(String),
     Steer(TurnKey),
     Stop,
+    Compact,
+    RenameSession(String, String),
+    ArchiveSession(String),
+    ForkSession,
+    Review(String),
 }
 
 struct PendingApproval {
@@ -421,21 +438,39 @@ impl Protocol {
             Command::Send {
                 session,
                 text,
-                image,
+                images,
                 model,
                 effort,
                 permissions,
+                plan_mode,
             } if self.loaded.contains(&session) => {
                 use crate::PermissionMode;
-                let (approval, reviewer) = match permissions {
-                    PermissionMode::Ask => ("on-request", "user"),
-                    PermissionMode::AutoReview => ("on-request", "auto_review"),
-                    PermissionMode::FullAccess => ("never", "user"),
-                };
-                let sandbox = if permissions == PermissionMode::FullAccess {
-                    json!({"type": "dangerFullAccess"})
+                let (approval, reviewer, sandbox, wire_text) = if plan_mode {
+                    let wire_text = if text.trim().is_empty() {
+                        "Plan mode: analyze the workspace and propose a clear step-by-step plan without modifying files.".to_owned()
+                    } else {
+                        format!(
+                            "Plan mode: analyze the workspace and propose a clear step-by-step plan without modifying files.\n\n{text}"
+                        )
+                    };
+                    (
+                        "on-request",
+                        "user",
+                        json!({"type": "readOnly"}),
+                        wire_text,
+                    )
                 } else {
-                    json!({"type": "workspaceWrite", "networkAccess": false})
+                    let (approval, reviewer) = match permissions {
+                        PermissionMode::Ask => ("on-request", "user"),
+                        PermissionMode::AutoReview => ("on-request", "auto_review"),
+                        PermissionMode::FullAccess => ("never", "user"),
+                    };
+                    let sandbox = if permissions == PermissionMode::FullAccess {
+                        json!({"type": "dangerFullAccess"})
+                    } else {
+                        json!({"type": "workspaceWrite", "networkAccess": false})
+                    };
+                    (approval, reviewer, sandbox, text)
                 };
                 (
                     "turn/start",
@@ -443,19 +478,81 @@ impl Protocol {
                         "threadId": session, "cwd": root, "model": model, "effort": effort,
                         "approvalPolicy": approval, "approvalsReviewer": reviewer,
                         "sandboxPolicy": sandbox,
-                        "input": turn_input(text, image.as_deref()),
+                        "input": turn_input(wire_text, &images),
                     }),
                     Reply::Send(session),
                 )
             }
-            Command::Steer { turn, text, image } if self.loaded.contains(&turn.session) => (
+            Command::Steer { turn, text, images } if self.loaded.contains(&turn.session) => (
                 "turn/steer",
                 json!({
                     "threadId": turn.session, "expectedTurnId": turn.turn,
-                    "input": turn_input(text, image.as_deref()),
+                    "input": turn_input(text, &images),
                 }),
                 Reply::Steer(turn),
             ),
+            Command::Compact(session) if self.loaded.contains(&session) => (
+                "thread/compact/start",
+                json!({"threadId": session}),
+                Reply::Compact,
+            ),
+            Command::RenameSession { session, title } => {
+                let name = bounded(title.trim(), 256);
+                (
+                    "thread/name/set",
+                    json!({"threadId": session, "name": name}),
+                    Reply::RenameSession(session, name),
+                )
+            }
+            Command::ArchiveSession(session) => (
+                "thread/archive",
+                json!({"threadId": session}),
+                Reply::ArchiveSession(session),
+            ),
+            Command::ForkSession(session) => (
+                "thread/fork",
+                json!({
+                    "threadId": session, "cwd": root,
+                    "approvalPolicy": "on-request", "approvalsReviewer": "user",
+                    "sandbox": "workspace-write",
+                }),
+                Reply::ForkSession,
+            ),
+            Command::Review { session, target } if self.loaded.contains(&session) => {
+                let target = match target {
+                    ReviewTarget::UncommittedChanges => json!({"type": "uncommittedChanges"}),
+                    ReviewTarget::BaseBranch(branch) => {
+                        let branch = branch.trim();
+                        if branch.is_empty() {
+                            return Err(Failure::Rejected(-32602));
+                        }
+                        json!({
+                            "type": "baseBranch",
+                            "branch": bounded(branch, 256),
+                        })
+                    }
+                    ReviewTarget::Custom(instructions) => {
+                        let instructions = instructions.trim();
+                        if instructions.is_empty() {
+                            json!({"type": "uncommittedChanges"})
+                        } else {
+                            json!({
+                                "type": "custom",
+                                "instructions": bounded(instructions, MAX_MESSAGE),
+                            })
+                        }
+                    }
+                };
+                (
+                    "review/start",
+                    json!({
+                        "threadId": session,
+                        "delivery": "inline",
+                        "target": target,
+                    }),
+                    Reply::Review(session),
+                )
+            }
             Command::Stop(turn) if self.loaded.contains(&turn.session) => (
                 "turn/interrupt",
                 json!({"threadId": turn.session, "turnId": turn.turn}),
@@ -521,7 +618,7 @@ impl Protocol {
                 let (turns, next) = turns_page(&session, result)?;
                 Event::Older(id, session, turns, next)
             }
-            Reply::VerifySession(_) | Reply::Resume => return None,
+            Reply::VerifySession(_) | Reply::Resume | Reply::ForkSession => return None,
             Reply::History => {
                 let sessions: Vec<_> = array(&result["data"])
                     .iter()
@@ -547,7 +644,21 @@ impl Protocol {
                 }
                 Event::Steered(id, turn.session)
             }
-            Reply::Stop => Event::Acknowledged(id),
+            Reply::Stop | Reply::Compact => Event::Acknowledged(id),
+            Reply::RenameSession(session, title) => {
+                Event::SessionTitle(session, (!title.is_empty()).then_some(title))
+            }
+            Reply::ArchiveSession(session) => {
+                self.loaded.remove(&session);
+                Event::SessionArchived(session)
+            }
+            Reply::Review(session) => {
+                if let Some(turn) = turn(&session, &result["turn"]) {
+                    Event::TurnStarted(Some(id), turn.key)
+                } else {
+                    Event::Acknowledged(id)
+                }
+            }
         })
     }
 
@@ -606,6 +717,26 @@ impl Protocol {
                 params["threadName"]
                     .as_str()
                     .map(|name| bounded(name, 1024)),
+            ),
+            "thread/archived" => {
+                self.loaded.remove(session);
+                Event::SessionArchived(session.to_owned())
+            }
+            "thread/compacted" => Event::Item(
+                TurnKey {
+                    session: session.to_owned(),
+                    turn: string(&params["turnId"]).unwrap_or_else(|| "\0compact".into()),
+                },
+                Item {
+                    id: "\0context-compaction".into(),
+                    kind: ItemKind::Compaction,
+                    text: String::new(),
+                    output: String::new(),
+                    status: "completed".into(),
+                    files: Vec::new(),
+                    file_stats: Vec::new(),
+                },
+                true,
             ),
             "turn/started" | "turn/completed" => {
                 let Some(turn) = turn(session, &params["turn"]) else {
@@ -1058,10 +1189,11 @@ mod tests {
                     Command::Send {
                         session: "thread".into(),
                         text: "Hello".into(),
-                        image: None,
+                        images: Vec::new(),
                         model: None,
                         effort: None,
                         permissions,
+                        plan_mode: false,
                     },
                     Path::new("/workspace"),
                 )
@@ -1165,11 +1297,190 @@ mod tests {
 
     #[test]
     fn turn_input_includes_png_as_an_image() {
-        let input = turn_input("Describe this".into(), Some(&[0x89, b'P', b'N', b'G']));
+        let img1: std::sync::Arc<[u8]> = std::sync::Arc::from(&[0x89, b'P', b'N', b'G'][..]);
+        let img2: std::sync::Arc<[u8]> = std::sync::Arc::from(&[0_u8][..]);
+        let input = turn_input("Describe this".into(), &[img1, img2.clone()]);
         assert_eq!(input[0]["text"], "Describe this");
         assert_eq!(input[1]["type"], "image");
         assert_eq!(input[1]["url"], "data:image/png;base64,iVBORw==");
-        assert_eq!(turn_input(String::new(), Some(&[0])).len(), 1);
+        assert_eq!(input[2]["type"], "image");
+        assert_eq!(turn_input(String::new(), &[img2]).len(), 1);
+    }
+
+    #[test]
+    fn p0_codex_commands_encode_plan_compact_review_rename_archive_and_fork() {
+        let mut protocol = Protocol::default();
+        let root = Path::new("/project");
+        protocol.loaded.insert("t1".into());
+
+        // Plan mode forces readOnly sandbox and prefixes plan instruction even for empty text.
+        let (req, _) = protocol
+            .command(
+                1,
+                Command::Send {
+                    session: "t1".into(),
+                    text: String::new(),
+                    images: Vec::new(),
+                    model: None,
+                    effort: None,
+                    permissions: PermissionMode::FullAccess,
+                    plan_mode: true,
+                },
+                root,
+            )
+            .unwrap();
+        assert_eq!(req["params"]["sandboxPolicy"]["type"], "readOnly");
+        assert!(
+            req["params"]["input"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Plan mode")
+        );
+
+        let (req, reply) = protocol.command(2, Command::Compact("t1".into()), root).unwrap();
+        assert_eq!(req["method"], "thread/compact/start");
+        assert!(matches!(
+            protocol.reply(2, reply.unwrap(), &json!({}), root),
+            Some(Event::Acknowledged(2))
+        ));
+
+        let (req, reply) = protocol
+            .command(
+                3,
+                Command::RenameSession {
+                    session: "t1".into(),
+                    title: "Renamed".into(),
+                },
+                root,
+            )
+            .unwrap();
+        assert_eq!(req["method"], "thread/name/set");
+        assert_eq!(req["params"]["name"], "Renamed");
+        assert!(matches!(
+            protocol.reply(3, reply.unwrap(), &json!({}), root),
+            Some(Event::SessionTitle(s, Some(t))) if s == "t1" && t == "Renamed"
+        ));
+
+        let (req, reply) = protocol
+            .command(
+                4,
+                Command::Review {
+                    session: "t1".into(),
+                    target: ReviewTarget::UncommittedChanges,
+                },
+                root,
+            )
+            .unwrap();
+        assert_eq!(req["method"], "review/start");
+        assert_eq!(req["params"]["target"]["type"], "uncommittedChanges");
+        assert!(matches!(
+            protocol.reply(4, reply.unwrap(), &json!({}), root),
+            Some(Event::Acknowledged(4))
+        ));
+
+        let (req, _) = protocol
+            .command(
+                7,
+                Command::Review {
+                    session: "t1".into(),
+                    target: ReviewTarget::BaseBranch("main".into()),
+                },
+                root,
+            )
+            .unwrap();
+        assert_eq!(req["params"]["target"]["type"], "baseBranch");
+        assert_eq!(req["params"]["target"]["branch"], "main");
+
+        let (req, _) = protocol
+            .command(
+                8,
+                Command::Review {
+                    session: "t1".into(),
+                    target: ReviewTarget::Custom("Focus on safety".into()),
+                },
+                root,
+            )
+            .unwrap();
+        assert_eq!(req["params"]["target"]["type"], "custom");
+        assert_eq!(req["params"]["target"]["instructions"], "Focus on safety");
+
+        assert!(
+            protocol
+                .command(
+                    9,
+                    Command::Review {
+                        session: "t1".into(),
+                        target: ReviewTarget::BaseBranch("  ".into()),
+                    },
+                    root,
+                )
+                .is_err()
+        );
+
+        let (req, _) = protocol.command(5, Command::ForkSession("t1".into()), root).unwrap();
+        assert_eq!(req["method"], "thread/fork");
+
+        let (req, reply) = protocol.command(6, Command::ArchiveSession("t1".into()), root).unwrap();
+        assert_eq!(req["method"], "thread/archive");
+        assert!(matches!(
+            protocol.reply(6, reply.unwrap(), &json!({}), root),
+            Some(Event::SessionArchived(s)) if s == "t1"
+        ));
+        assert!(!protocol.loaded.contains("t1"));
+    }
+
+    #[test]
+    fn parses_review_mode_and_compaction_items_and_notifications() {
+        let mut protocol = Protocol::default();
+        let mut events = Vec::new();
+        protocol.notification(
+            "item/started",
+            &json!({
+                "threadId": "t1",
+                "turnId": "turn-1",
+                "item": {"id": "rev-1", "type": "enteredReviewMode", "review": "current changes"}
+            }),
+            &mut events,
+        );
+        protocol.notification(
+            "item/completed",
+            &json!({
+                "threadId": "t1",
+                "turnId": "turn-1",
+                "item": {"id": "rev-2", "type": "exitedReviewMode", "review": "### Findings\nNo bugs."}
+            }),
+            &mut events,
+        );
+        protocol.notification(
+            "item/completed",
+            &json!({
+                "threadId": "t1",
+                "turnId": "turn-1",
+                "item": {"id": "cmp-1", "type": "contextCompaction", "status": "completed"}
+            }),
+            &mut events,
+        );
+        protocol.notification(
+            "thread/compacted",
+            &json!({"threadId": "t1", "turnId": "turn-2"}),
+            &mut events,
+        );
+        assert!(matches!(
+            events.as_slice(),
+            [
+                Event::Item(_, entered, false),
+                Event::Item(_, exited, true),
+                Event::Item(_, compacted_item, true),
+                Event::Item(compacted_turn, compacted_notif, true),
+            ]
+                if entered.kind == ItemKind::Commentary
+                    && entered.text == "current changes"
+                    && exited.kind == ItemKind::Message
+                    && exited.text.contains("No bugs.")
+                    && compacted_item.kind == ItemKind::Compaction
+                    && compacted_notif.kind == ItemKind::Compaction
+                    && compacted_turn.turn == "turn-2"
+        ));
     }
 
     #[test]

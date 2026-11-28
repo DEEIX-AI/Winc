@@ -191,13 +191,14 @@ impl App {
             return;
         }
 
-        if self
-            .layout
-            .terminal
-            .contains(self.pointer.mouse.0, self.pointer.mouse.1)
-        {
+        let (x, y) = self.pointer.mouse;
+        if self.agent_takes_drop(x, y) {
+            for path in &drag.paths {
+                self.agent_drop_file(path, x, y);
+            }
+        } else if self.layout.terminal.contains(x, y) {
             // 拖进终端：插入路径，不移动文件。
-            if self.terminal_takes_drop(self.pointer.mouse.0, self.pointer.mouse.1) {
+            if self.terminal_takes_drop(x, y) {
                 for path in &drag.paths {
                     self.drop_path_on_terminal(path);
                 }

@@ -57,10 +57,11 @@ fn handles_approval_and_interrupt_over_stdio() {
         .submit(Command::Send {
             session: "s".into(),
             text: "你好".into(),
-            image: None,
+            images: Vec::new(),
             model: None,
             effort: None,
             permissions: winc_agent::PermissionMode::Ask,
+            plan_mode: false,
         })
         .unwrap();
     let mut streamed = String::new();
@@ -132,7 +133,7 @@ fn handles_approval_and_interrupt_over_stdio() {
         .submit(Command::Steer {
             turn: turn.clone(),
             text: "Continue".into(),
-            image: None,
+            images: Vec::new(),
         })
         .unwrap();
     wait(
@@ -190,10 +191,11 @@ fn live_codex_turn() {
         .submit(Command::Send {
             session: session.clone(),
             text: "Create result.txt in the current directory containing WINC_OK on its own line, and then reply WINC_OK. Only modify that file.".into(),
-            image: None,
+            images: Vec::new(),
             model,
             effort: None,
             permissions: winc_agent::PermissionMode::Ask,
+            plan_mode: false,
         })
         .unwrap();
     let mut streamed = String::new();

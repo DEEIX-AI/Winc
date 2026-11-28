@@ -8,6 +8,10 @@ pub(crate) enum Slash {
     Resume,
     Diff,
     Model,
+    Compact,
+    Plan,
+    Review,
+    Fork,
 }
 
 impl Slash {
@@ -17,6 +21,10 @@ impl Slash {
             Self::Resume => "/resume",
             Self::Diff => "/diff",
             Self::Model => "/model",
+            Self::Compact => "/compact",
+            Self::Plan => "/plan",
+            Self::Review => "/review",
+            Self::Fork => "/fork",
         }
     }
 }
@@ -104,6 +112,12 @@ fn file_start(text: &str, caret: usize) -> Option<(usize, &str)> {
 impl App {
     pub(in crate::app) fn composer_changed(&mut self) {
         let Some(panel) = &mut self.agent else { return };
+        if panel.history_field_focused() {
+            if panel.history_ui.renaming.is_none() {
+                panel.scroll = 0.0;
+            }
+            return;
+        }
         if let Some(elicit) = panel.elicitation_mut()
             && elicit.focused_field.is_some()
         {
@@ -120,6 +134,10 @@ impl App {
                 (Slash::Resume, ready),
                 (Slash::Diff, panel.current().is_some()),
                 (Slash::Model, !panel.models().is_empty()),
+                (Slash::Compact, panel.can_compact()),
+                (Slash::Plan, panel.has_plan_control()),
+                (Slash::Review, panel.can_review()),
+                (Slash::Fork, panel.can_fork() && panel.selected.is_some()),
             ];
             let mut local_names = Vec::new();
             for (command, enabled) in local_choices {
@@ -208,6 +226,38 @@ impl App {
             if !panel.completion.choices.is_empty() {
                 panel.completion.file_range = Some(start..panel.field.caret());
             }
+        } else if let Some((start, query)) = file_start(panel.field.text(), panel.field.caret()) {
+            let caret = panel.field.caret();
+            let Some(root) = panel
+                .workspace_root
+                .clone()
+                .or_else(|| panel.root.clone())
+                .filter(|_| !panel.standalone)
+            else {
+                return;
+            };
+            let query = query.to_owned();
+            self.prepare_index();
+            let index = &mut self.overlays.picker.index;
+            let choices: Vec<_> = index
+                .search(&query)
+                .into_iter()
+                .filter_map(|item| {
+                    let path = index.absolute(item)?;
+                    let relative = path.strip_prefix(&root).ok()?.to_str()?;
+                    Some(Choice::File(relative.to_owned()))
+                })
+                .take(6)
+                .collect();
+            if !choices.is_empty()
+                && let Some(panel) = self.agent.as_mut()
+            {
+                panel.completion = Completion {
+                    choices,
+                    selected: 0,
+                    file_range: Some(start..caret),
+                };
+            }
         }
     }
 
@@ -218,6 +268,9 @@ impl App {
         let Some(panel) = &mut self.agent else {
             return false;
         };
+        if panel.history_field_focused() || panel.elicitation_field_focused() {
+            return false;
+        }
         let completion = &mut panel.completion;
         if !completion.choices.is_empty() {
             match key {
@@ -320,6 +373,27 @@ impl App {
                     Slash::Resume => panel.show_tab(Tab::History),
                     Slash::Diff => panel.show_tab(Tab::Changes),
                     Slash::Model => panel.show_tab(Tab::Models),
+                    Slash::Compact => {
+                        if panel.compact_session() {
+                            self.flash(t!("agent-compact-started"));
+                        }
+                    }
+                    Slash::Plan => {
+                        if panel.toggle_plan_mode() {
+                            let label = if panel.plan_mode() {
+                                t!("agent-plan-mode-on")
+                            } else {
+                                t!("agent-plan-mode-off")
+                            };
+                            self.flash(label);
+                        }
+                    }
+                    Slash::Review => {
+                        panel.start_review(winc_agent::ReviewTarget::UncommittedChanges);
+                    }
+                    Slash::Fork => {
+                        panel.fork_current_session();
+                    }
                 }
             }
             Choice::AgentCommand { label, .. } => {

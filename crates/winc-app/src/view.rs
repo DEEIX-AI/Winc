@@ -367,16 +367,35 @@ fn round_editor_corners(app: &App, frame: &mut Frame<'_>) {
 /// 底色与文件树中放置目标的颜色相同；拖到文件树上时由文件树标出目标目录。
 fn draw_file_drop(app: &App, frame: &mut Frame<'_>) {
     let l = &app.layout;
-    let area = match app.file_hover() {
-        Some(DropZone::Terminal) => l.terminal,
-        Some(DropZone::Open(Some(drop))) => {
-            let Some(area) = app.drop_area(drop.pane, drop.edge) else {
-                return;
-            };
-            area
+    let (mx, my) = app.mouse();
+    let area = if app.file_hover() == Some(&DropZone::Agent)
+        || (app.tree_dragging().is_some() && app.agent_takes_drop(mx, my))
+    {
+        let whole = app.agent_rects().body;
+        if app.agent_split {
+            let left_w = ((whole.w - 1.0) * 0.5).floor().max(0.0);
+            if mx >= whole.x + whole.w * 0.5 {
+                let right_x = whole.x + left_w + 1.0;
+                Rect::new(right_x, whole.y, (whole.right() - right_x).max(0.0), whole.h)
+            } else {
+                Rect::new(whole.x, whole.y, left_w, whole.h)
+            }
+        } else {
+            whole
         }
-        Some(DropZone::Open(None)) => app.editor_card(),
-        Some(DropZone::Tree(_)) | None => return,
+    } else {
+        match app.file_hover() {
+            Some(DropZone::Terminal) => l.terminal,
+            Some(DropZone::Agent) => unreachable!(),
+            Some(DropZone::Open(Some(drop))) => {
+                let Some(area) = app.drop_area(drop.pane, drop.edge) else {
+                    return;
+                };
+                area
+            }
+            Some(DropZone::Open(None)) => app.editor_card(),
+            Some(DropZone::Tree(_)) | None => return,
+        }
     };
     let area = area.inset(6.0, 6.0);
     frame.rect_clipped(area, app.palette.drop_target, RADIUS_ISLAND - 4.0, area);

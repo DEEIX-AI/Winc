@@ -1,6 +1,7 @@
 //! Paints the Codex panel with the existing renderer and multiline input field.
 
 mod markdown;
+mod p0;
 
 use winc_agent::{
     ApprovalDecision, ApprovalKind, Backend, ElicitationFieldKind, ItemKind, PermissionMode,
@@ -278,17 +279,19 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel) {
             top += ROW;
         }
     }
-    let focused = app.focus == Focus::Agent && !panel.elicitation_field_focused();
+    let focused = app.focus == Focus::Agent
+        && !panel.elicitation_field_focused()
+        && !panel.history_field_focused();
     let has_permissions = panel.has_permission_control();
     let has_models = panel.has_model_control();
     let composer_pad = 10.0;
     let composer_pad_y = 8.0;
-    let preview_size = 44.0_f32.min(body.w * 0.3);
-    let preview_gutter = panel
-        .image
-        .as_ref()
-        .map_or(0.0, |_| preview_size + SIDEBAR_GAP);
-    let input_width = (body.w - 2.0 * composer_pad - preview_gutter).max(0.0);
+    let images_h = if panel.images.is_empty() {
+        0.0
+    } else {
+        p0::IMAGE_THUMB + SIDEBAR_LIST_GAP
+    };
+    let input_width = (body.w - 2.0 * composer_pad).max(0.0);
     let wrap = wrap_area_field(app, frame, input_width, &mut panel.field, focused);
     let input_h = wrap.lines().clamp(2, 3) as f32 * fields::AREA_LINE;
     let can_attach = project_matches
@@ -297,20 +300,39 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel) {
             .editor
             .active()
             .is_some_and(|doc| doc.path.is_some() && doc.holds_file_text());
-    let has_attachment = panel.attachment.is_some();
-    let show_attach = can_attach && !has_attachment;
+    let has_attachment = !panel.attachments.is_empty();
+    let show_attach = can_attach;
+    let has_plan = panel.has_plan_control();
+    let plan_on = panel.plan_mode();
+    let has_review = panel.has_review_control();
+    let can_review_turn = panel.can_review();
+    let auto_name = if project_matches && !panel.standalone {
+        app.active_auto_context_file_name(panel)
+    } else {
+        None
+    };
+    let auto_chip_label = if project_matches && !panel.standalone {
+        Some(match auto_name.as_deref() {
+            Some(name) if panel.auto_context => t!("agent-auto-context-file", name = name),
+            _ => t!("agent-auto-context").to_owned(),
+        })
+    } else {
+        None
+    };
     let show_selection = show_attach
         && app
             .editor
             .active()
             .is_some_and(|doc| !doc.selection.is_empty());
-    let has_context = has_attachment || panel.standalone;
+    let has_context =
+        has_attachment || panel.standalone || has_plan || has_review || auto_chip_label.is_some();
     let context_h = if has_context {
         BUTTON_SMALL + SIDEBAR_LIST_GAP
     } else {
         0.0
     };
-    let composer_h = input_h + BUTTON_SMALL + 2.0 * composer_pad_y + SIDEBAR_LIST_GAP + context_h;
+    let composer_h =
+        input_h + BUTTON_SMALL + 2.0 * composer_pad_y + SIDEBAR_LIST_GAP + context_h + images_h;
     let composer = Rect::new(body.x, body.bottom() - composer_h, body.w, composer_h);
     let footer = Rect::new(
         composer.x + composer_pad,
@@ -420,7 +442,32 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel) {
     let model_control = Rect::new(model_x, footer.y, model_w, footer.h);
 
     let context = Rect::new(footer.x, footer.y - context_h, footer.w, footer.h);
-    let context_end = context.right();
+    let plan_label = t!("agent-plan-mode");
+    let plan_w = if has_plan {
+        button_width(app, frame, plan_label).min(context.w)
+    } else {
+        0.0
+    };
+    let plan_rect = Rect::new(context.right() - plan_w, context.y, plan_w, context.h);
+    let mut right_edge = if has_plan {
+        plan_rect.x - BUTTON_GAP
+    } else {
+        context.right()
+    };
+    let review_label = t!("agent-review");
+    let review_w = if has_review {
+        button_width(app, frame, review_label).min((right_edge - context.x).max(0.0))
+    } else {
+        0.0
+    };
+    let review_rect = Rect::new(right_edge - review_w, context.y, review_w, context.h);
+    let review_button = if has_review && review_w > 0.0 {
+        right_edge = review_rect.x - BUTTON_GAP;
+        Some(review_rect)
+    } else {
+        None
+    };
+    let context_end = right_edge;
     let queue_count = panel.queued().count();
     let queue_content_h = queue_count as f32 * BUTTON;
     let queue_h = (queue_content_h + SIDEBAR_GAP).min((composer.y - top).max(0.0) * 0.35);
@@ -446,9 +493,15 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel) {
 
     let field = Rect::new(
         composer.x + composer_pad,
-        composer.y + composer_pad_y,
-        (composer.w - 2.0 * composer_pad - preview_gutter).max(0.0),
+        composer.y + composer_pad_y + images_h,
+        (composer.w - 2.0 * composer_pad).max(0.0),
         input_h,
+    );
+    let images_area = Rect::new(
+        composer.x + composer_pad,
+        composer.y + composer_pad_y,
+        (composer.w - 2.0 * composer_pad).max(0.0),
+        p0::IMAGE_THUMB,
     );
     surface(
         frame,
@@ -465,7 +518,7 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel) {
     if has_models {
         draw_session_controls(app, frame, panel, model_control, &model_text);
     }
-    let attachment_path = panel.attachment.as_ref().map(|attached| attached.path());
+    p0::draw_images_strip(app, frame, panel, images_area, composer);
     if queue_count > 0 {
         frame.rect_clipped(queue, p.group_bg, RADIUS_TAB, body);
         let bottom = Rect::new(queue.x, queue.bottom() - RADIUS_TAB, queue.w, RADIUS_TAB);
@@ -542,56 +595,6 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel) {
             frame,
             hits: &mut panel.hits,
         };
-        if let Some(image) = &panel.image {
-            let preview = Rect::new(
-                field.right() + SIDEBAR_GAP,
-                field.y,
-                preview_size,
-                preview_size,
-            );
-            let pixels = &image.preview;
-            let scale = preview_size / pixels.width.max(pixels.height) as f32;
-            let width = pixels.width as f32 * scale;
-            let height = pixels.height as f32 * scale;
-            let fit = Rect::new(
-                preview.x + (preview.w - width) / 2.0,
-                preview.y + (preview.h - height) / 2.0,
-                width,
-                height,
-            );
-            surface(
-                actions.frame,
-                preview,
-                p.editor_bg,
-                p.border,
-                RADIUS_ROW,
-                composer,
-            );
-            actions
-                .frame
-                .pixels_scaled(fit, pixels.width, pixels.height, &pixels.rgba, preview);
-            let size = preview_size.min(18.0);
-            let remove = Rect::new(preview.right() - size, preview.y, size, size);
-            surface(
-                actions.frame,
-                remove,
-                p.group_bg,
-                p.border,
-                RADIUS_ROW,
-                composer,
-            );
-            let (x, y) = app.mouse();
-            draw_button(
-                actions.frame,
-                p,
-                remove,
-                composer,
-                remove.contains(x, y),
-                false,
-            );
-            icons::close(actions.frame, center(remove), 8.0, p.text, remove);
-            actions.hits.push((remove, Hit::RemoveImage));
-        }
         actions.button(send, send_label, Hit::Send, true, can_send);
         if can_review {
             actions.button(
@@ -652,32 +655,23 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel) {
             }
             actions.button(attach, attach_label, Hit::Attach(false), false, true);
         }
-        if let Some(path) = attachment_path {
-            let end = context_end;
-            let remove = Rect::new(
-                context.x,
-                context.y,
-                (end - context.x - 4.0).clamp(0.0, 58.0),
-                context.h,
+        if has_plan {
+            actions.button(plan_rect, plan_label, Hit::TogglePlan, plan_on, true);
+        }
+        if let Some(review_rect) = review_button {
+            actions.button(
+                review_rect,
+                review_label,
+                Hit::ToggleReview,
+                panel.review_open,
+                can_review_turn,
             );
-            actions.button(remove, t!("agent-detach"), Hit::Detach, false, true);
-            let bounds = Rect::new(
-                remove.right() + 3.0,
-                context.y,
-                (end - remove.right() - 7.0).max(0.0),
-                context.h,
-            );
-            let path = ellipsize(actions.frame, path, app.fonts.ui_small, bounds.w);
-            ui_text_small(
-                actions.frame,
-                app,
-                bounds.x,
-                bounds,
-                &path,
-                p.text_muted,
-                bounds,
-            );
-        } else if panel.standalone && context.w >= 205.0 {
+        }
+        if !has_attachment
+            && auto_chip_label.is_none()
+            && panel.standalone
+            && context.w >= 205.0
+        {
             let end = context_end;
             let hint = Rect::new(
                 context.x + 3.0,
@@ -695,6 +689,23 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel) {
                 hint,
             );
         }
+    }
+    if has_attachment || auto_chip_label.is_some() {
+        let strip = Rect::new(
+            context.x,
+            context.y,
+            (context_end - context.x).max(0.0),
+            context.h,
+        );
+        p0::draw_attachments_strip(
+            app,
+            frame,
+            panel,
+            strip,
+            auto_chip_label
+                .as_deref()
+                .map(|label| (label, panel.auto_context)),
+        );
     }
     let cursor = draw_area_field(
         app,
@@ -753,8 +764,9 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel) {
                     draw_chat(app, frame, panel, chat);
                 }
             }
-            Tab::Changes => draw_changes(app, frame, panel, area),
-            Tab::History | Tab::Models | Tab::Backends => draw_catalog(app, frame, panel, area),
+            Tab::Changes => p0::draw_changes_tab(app, frame, panel, area),
+            Tab::History => p0::draw_history_tab(app, frame, panel, area),
+            Tab::Models | Tab::Backends => draw_catalog(app, frame, panel, area),
         }
     }
     if panel.permissions_open {
@@ -763,6 +775,10 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, panel: &mut Panel) {
         && let Some(button) = worktree_button
     {
         draw_worktrees(app, frame, panel, body, button);
+    } else if panel.review_open
+        && let Some(button) = review_button
+    {
+        p0::draw_review_menu(app, frame, panel, body, button);
     } else if focused && app.ime.field_preedit.is_empty() {
         let choices: Vec<_> = panel.completion.items().collect();
         let total = choices.len();
@@ -1160,7 +1176,7 @@ fn draw_session_actions(
 fn draw_session_usage(
     app: &App,
     frame: &mut Frame<'_>,
-    panel: &Panel,
+    panel: &mut Panel,
     body: Rect,
     top: f32,
 ) -> f32 {
@@ -1175,9 +1191,16 @@ fn draw_session_usage(
         let track = Rect::new(body.x, top + 4.0, body.w, 2.0);
         frame.rect_clipped(track, p.switch_off, 1.0, track);
         if let Some(fraction) = fraction {
+            let color = if *fraction >= 0.90 {
+                p.error
+            } else if *fraction >= 0.75 {
+                p.warning
+            } else {
+                p.accent
+            };
             frame.rect_clipped(
                 Rect::new(track.x, track.y, track.w * fraction, track.h),
-                p.accent,
+                color,
                 1.0,
                 track,
             );
@@ -1186,7 +1209,36 @@ fn draw_session_usage(
     } else {
         top
     };
-    let detail = Rect::new(body.x, detail_top, body.w, detail_line_height);
+    let can_compact = panel.can_compact();
+    let compacting = panel.compacting();
+    let show_compact = summary.is_some() && (can_compact || compacting);
+    let compact_label = if compacting {
+        t!("agent-compacting")
+    } else {
+        t!("agent-compact")
+    };
+    let compact_w = if show_compact {
+        button_width(app, frame, compact_label).min(body.w * 0.4)
+    } else {
+        0.0
+    };
+    let detail_w = if compact_w > 0.0 {
+        (body.w - compact_w - BUTTON_GAP).max(0.0)
+    } else {
+        body.w
+    };
+    let detail = Rect::new(body.x, detail_top, detail_w, detail_line_height);
+    if compact_w > 0.0 {
+        let btn_h = detail_line_height.min(BUTTON_SMALL);
+        let btn_y = detail_top + (detail_line_height - btn_h) * 0.5;
+        let compact_rect = Rect::new(body.right() - compact_w, btn_y, compact_w, btn_h);
+        Actions {
+            app,
+            frame,
+            hits: &mut panel.hits,
+        }
+        .button(compact_rect, compact_label, Hit::Compact, false, can_compact);
+    }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs());
@@ -1574,25 +1626,7 @@ fn draw_empty_chat(app: &App, frame: &mut Frame<'_>, area: Rect, backend: Backen
 
 fn draw_catalog(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect) {
     let mut rows: Vec<(String, Hit, bool)> = match panel.tab {
-        Tab::History => panel
-            .history()
-            .iter()
-            // Freshly created sessions without any prompt are not worth listing.
-            .filter(|session| !session.title.trim().is_empty())
-            .map(|session| {
-                let title = session.title.replace(['\n', '\r'], " ");
-                let title = if panel.pending(&session.id) {
-                    t!("agent-session-active", name = title.as_str())
-                } else {
-                    title
-                };
-                (
-                    title,
-                    Hit::ChooseSession(session.id.clone()),
-                    panel.selected_id() == Some(&session.id),
-                )
-            })
-            .collect(),
+        Tab::History => Vec::new(),
         Tab::Models => panel
             .models()
             .iter()
@@ -1677,75 +1711,6 @@ fn draw_catalog(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect)
         let row = Rect::new(area.x, y, area.w, TREE_ROW).intersect(area);
         actions.button(row, &label, hit, selected, !switching || selected);
     }
-}
-
-fn draw_changes(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect) {
-    let Some(changes) = panel.changes().filter(|changes| !changes.is_empty()) else {
-        let row = Rect::new(area.x, area.y, area.w, ROW);
-        ui_text(
-            frame,
-            app,
-            row.x,
-            row,
-            t!("agent-change-empty"),
-            app.palette.text_muted,
-            area,
-        );
-        panel.viewport = area;
-        panel.max_scroll = 0.0;
-        return;
-    };
-    let stride = ROW * 2.0 + 5.0;
-    let max = (changes.len() as f32 * stride - area.h).max(0.0);
-    let scroll = panel.scroll.min(max);
-    let start = (scroll / stride) as usize;
-    let mut hits = Vec::new();
-    let mut actions = Actions {
-        app,
-        frame,
-        hits: &mut hits,
-    };
-    for (index, (path, change)) in changes.iter().enumerate().skip(start) {
-        let y = area.y + index as f32 * stride - scroll;
-        if y >= area.bottom() {
-            break;
-        }
-        let link = Link::from_path(path.clone());
-        let label = panel
-            .root
-            .as_deref()
-            .and_then(|root| path.strip_prefix(root).ok())
-            .unwrap_or(path)
-            .display()
-            .to_string();
-        let open = Rect::new(area.x, y, (area.w - 67.0).max(0.0), ROW).intersect(area);
-        let diff = Rect::new(area.right() - 63.0, y, 63.0, ROW).intersect(area);
-        actions.button(open, &label, Hit::Open(link.clone(), false), false, true);
-        actions.button(diff, t!("agent-diff"), Hit::Open(link, true), false, true);
-        let row = Rect::new(area.x + 5.0, y + ROW, area.w - 5.0, ROW);
-        let tag = if change.reported {
-            t!("agent-change-reported")
-        } else {
-            t!("agent-change-observed")
-        };
-        let tag = change.stat.map_or_else(
-            || tag.to_owned(),
-            |stat| format!("{tag}   +{} −{}", stat.added, stat.removed),
-        );
-        ui_text(
-            actions.frame,
-            app,
-            row.x,
-            row,
-            &tag,
-            app.palette.text_muted,
-            area,
-        );
-    }
-    panel.hits.extend(hits);
-    panel.viewport = area;
-    panel.max_scroll = max;
-    panel.scroll = scroll;
 }
 
 fn draw_approval(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect) {
@@ -2201,6 +2166,9 @@ fn draw_chat(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect) {
     panel.viewport = area;
     let older = panel.older();
     let backend = panel.backend;
+    let busy = panel.busy();
+    let panel_root = panel.root.clone();
+    let revert_map = panel.turn_revert_snapshot();
     let mut hits = std::mem::take(&mut panel.hits);
     let mut text = SelectionPaint {
         hits: std::mem::take(&mut panel.text_hits),
@@ -2208,6 +2176,14 @@ fn draw_chat(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect) {
         card: 0,
     };
     if let Some(chat) = panel.transcript().filter(|chat| !chat.cards.is_empty()) {
+        let mut last_message_for_turn = std::collections::HashMap::new();
+        if !revert_map.is_empty() {
+            for (idx, card) in chat.cards.iter().enumerate() {
+                if card.item.kind == ItemKind::Message && revert_map.contains_key(&card.turn) {
+                    last_message_for_turn.insert(card.turn.clone(), chat.first + idx);
+                }
+            }
+        }
         chat.layout_processes(
             app.config.agent_expand_process.unwrap_or(true),
             app.animations_on(),
@@ -2416,6 +2392,7 @@ fn draw_chat(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect) {
                     ItemKind::Test => t!("agent-test"),
                     ItemKind::Subagent => t!("agent-subagent"),
                     ItemKind::Plan => t!("agent-plan"),
+                    ItemKind::Compaction => t!("agent-compacted"),
                     ItemKind::Error => t!("agent-turn-error"),
                     ItemKind::FileChange => t!("agent-files"),
                     ItemKind::Tool => t!("agent-tool"),
@@ -2462,35 +2439,87 @@ fn draw_chat(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect) {
                             p.text_muted,
                             time.intersect(area),
                         );
+                        if card.item.kind == ItemKind::Message
+                            && last_message_for_turn.get(&card.turn) == Some(&ordinal)
+                        {
+                            let revert_label = t!("agent-revert-turn");
+                            let revert_w = button_width(app, actions.frame, revert_label)
+                                .min((time.x - block.x - CARD_PAD - BUTTON_GAP).max(0.0));
+                            if revert_w >= 28.0 {
+                                let revert_rect = Rect::new(
+                                    time.x - BUTTON_GAP - revert_w,
+                                    copy.y,
+                                    revert_w,
+                                    copy.h,
+                                )
+                                .intersect(area);
+                                actions.button(
+                                    revert_rect,
+                                    revert_label,
+                                    Hit::RevertTurn(card.turn.clone()),
+                                    false,
+                                    !busy,
+                                );
+                            }
+                        }
                     }
                 } else if card.item.kind != ItemKind::Commentary {
-                    let status = if card.item.status.is_empty() {
+                    let label = if card.item.kind == ItemKind::Compaction {
                         if card.done {
-                            t!("agent-done-tool")
+                            t!("agent-compacted").to_owned()
                         } else {
-                            t!("agent-running-tool")
+                            t!("agent-compacting").to_owned()
                         }
                     } else {
-                        match card.item.status.as_str() {
-                            "inProgress" => t!("agent-running-tool"),
-                            "completed" => t!("agent-done-tool"),
-                            "failed" => t!("agent-failed"),
-                            "declined" => t!("agent-deny"),
-                            "interrupted" | "cancelled" => t!("agent-interrupted"),
-                            status => status,
+                        let status = if card.item.status.is_empty() {
+                            if card.done {
+                                t!("agent-done-tool")
+                            } else {
+                                t!("agent-running-tool")
+                            }
+                        } else {
+                            match card.item.status.as_str() {
+                                "inProgress" => t!("agent-running-tool"),
+                                "completed" => t!("agent-done-tool"),
+                                "failed" => t!("agent-failed"),
+                                "declined" => t!("agent-deny"),
+                                "interrupted" | "cancelled" => t!("agent-interrupted"),
+                                status => status,
+                            }
+                        };
+                        if compact {
+                            let preview = winc_agent::prefix(&card.item.text, 180)
+                                .split_whitespace()
+                                .collect::<Vec<_>>()
+                                .join(" ");
+                            format!("{name} · {status}  {preview}")
+                        } else {
+                            format!("{name} · {status}")
                         }
-                    };
-                    let label = if compact {
-                        let preview = winc_agent::prefix(&card.item.text, 180)
-                            .split_whitespace()
-                            .collect::<Vec<_>>()
-                            .join(" ");
-                        format!("{name} · {status}  {preview}")
-                    } else {
-                        format!("{name} · {status}")
                     };
                     let header = Rect::new(block.x + 1.0, y, (block.w - 2.0).max(0.0), TREE_ROW);
-                    draw_tool_heading(&mut actions, card, ordinal, header, area, &label);
+                    let revert_files = if card.item.kind == ItemKind::FileChange
+                        && card.done
+                        && !card.item.files.is_empty()
+                        && let Some(changed) = revert_map.get(&card.turn)
+                    {
+                        crate::app::agent::reported_files(panel_root.as_deref(), &card.item.files)
+                            .into_iter()
+                            .filter(|full| changed.contains(full))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    draw_tool_heading(
+                        &mut actions,
+                        card,
+                        ordinal,
+                        header,
+                        area,
+                        &label,
+                        revert_files,
+                        !busy,
+                    );
                 }
                 let row_top = y + header_height + content_top(card.item.kind);
                 let clip = Rect::new(
@@ -2639,6 +2668,7 @@ fn draw_chat(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect) {
     panel.text_hits = text.hits;
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_tool_heading(
     actions: &mut Actions<'_, '_, '_>,
     card: &Card,
@@ -2646,6 +2676,8 @@ fn draw_tool_heading(
     row: Rect,
     clip: Rect,
     label: &str,
+    revert_files: Vec<std::path::PathBuf>,
+    revert_enabled: bool,
 ) {
     let app = actions.app;
     let frame = &mut actions.frame;
@@ -2654,22 +2686,29 @@ fn draw_tool_heading(
     if hit.w <= 0.0 || hit.h <= 0.0 {
         return;
     }
+    let is_compaction = card.item.kind == ItemKind::Compaction;
     let (x, y) = app.mouse();
-    draw_button(frame, p, row, clip, hit.contains(x, y), false);
-    let right = row.right() - 10.0;
-    icons::chevron(
-        frame,
-        (right, center(row).1),
-        7.0,
-        if card.expanded {
-            icons::Direction::Down
-        } else {
-            icons::Direction::Right
-        },
-        p.text_muted,
-        hit,
-    );
-    let mut end = right - 10.0;
+    if !is_compaction {
+        draw_button(frame, p, row, clip, hit.contains(x, y), false);
+    }
+    let mut end = if is_compaction {
+        row.right() - 8.0
+    } else {
+        let right = row.right() - 10.0;
+        icons::chevron(
+            frame,
+            (right, center(row).1),
+            7.0,
+            if card.expanded {
+                icons::Direction::Down
+            } else {
+                icons::Direction::Right
+            },
+            p.text_muted,
+            hit,
+        );
+        right - 10.0
+    };
     if card.item.kind == ItemKind::FileChange
         && !card.item.files.is_empty()
         && card.item.files.len() == card.item.file_stats.len()
@@ -2703,6 +2742,23 @@ fn draw_tool_heading(
             }
         }
     }
+    if !revert_files.is_empty() {
+        let revert_label = t!("agent-revert");
+        let w = button_width(app, actions.frame, revert_label)
+            .min((end - row.x - row.w * 0.35).max(0.0));
+        if w >= 28.0 {
+            let btn = Rect::new(end - w, row.y + 2.0, w, row.h - 4.0).intersect(hit);
+            actions.button(
+                btn,
+                revert_label,
+                Hit::RevertTurnFiles(card.turn.clone(), revert_files),
+                false,
+                revert_enabled,
+            );
+            end = btn.x - SIDEBAR_LIST_GAP;
+        }
+    }
+    let frame = &mut actions.frame;
     let glyph = (row.x + 11.0, center(row).1);
     match card.item.status.as_str() {
         "completed" => icons::done(frame, glyph, p.text_muted, hit),
@@ -2731,7 +2787,9 @@ fn draw_tool_heading(
         p.text_muted,
         text.intersect(hit),
     );
-    actions.hits.push((hit, Hit::Expand(ordinal)));
+    if !is_compaction {
+        actions.hits.push((hit, Hit::Expand(ordinal)));
+    }
 }
 
 pub(crate) struct CardLayout {
@@ -2824,6 +2882,7 @@ fn compact_tool_card(card: &Card) -> bool {
                 | ItemKind::Search
                 | ItemKind::Test
                 | ItemKind::Subagent
+                | ItemKind::Compaction
                 | ItemKind::FileChange
                 | ItemKind::Tool
         )
@@ -3149,6 +3208,17 @@ pub(super) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 Hit::Retry => t!("agent-reconnect"),
                 Hit::SwitchProject => t!("agent-switch-project"),
                 Hit::ToggleWorktrees => t!("agent-worktree-tooltip"),
+                Hit::Compact => t!("agent-compact-tooltip"),
+                Hit::TogglePlan => t!("agent-plan-tooltip"),
+                Hit::ToggleReview => t!("agent-review-tooltip"),
+                Hit::ToggleAutoContext => t!("agent-auto-context-tooltip"),
+                Hit::RevertAll | Hit::RevertFile(_) | Hit::RevertTurnFiles(..) => {
+                    t!("agent-revert-tooltip")
+                }
+                Hit::RevertTurn(_) => t!("agent-revert-turn-tooltip"),
+                Hit::ForkSession(_) => t!("agent-fork-tooltip"),
+                Hit::StartRenameSession(_) => t!("agent-rename-tooltip"),
+                Hit::ArchiveSession(_) => t!("agent-archive-tooltip"),
                 _ => return None,
             };
             Some((*rect, label.to_owned()))
