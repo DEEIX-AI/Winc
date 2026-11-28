@@ -1697,7 +1697,7 @@ fn draw_catalog(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect)
     panel.max_scroll = (rows.len() as f32 * stride - area.h).max(0.0);
     panel.scroll = panel.scroll.min(panel.max_scroll);
     let first = (panel.scroll / stride) as usize;
-    let switching = panel.tab == Tab::Backends && panel.any_active();
+    let switching = panel.tab == Tab::Backends && panel.backend_switch_blocked();
     let mut actions = Actions {
         app,
         frame,

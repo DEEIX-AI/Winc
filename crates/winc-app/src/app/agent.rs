@@ -1557,6 +1557,17 @@ impl Panel {
             || !self.elicitations.is_empty()
     }
 
+    pub(crate) fn backend_switch_blocked(&self) -> bool {
+        let initializing_new_session = self.opening.is_some_and(|opening| opening.is_new)
+            && self
+                .conversations
+                .values()
+                .all(|session| session.running.is_none() && session.send_request.is_none())
+            && self.approvals.is_empty()
+            && self.elicitations.is_empty();
+        self.any_active() && !initializing_new_session
+    }
+
     pub(crate) fn can_send(&self) -> bool {
         self.connection == Connection::Ready
             && self.catalog_ready()
@@ -3730,7 +3741,7 @@ impl App {
             panel.show_tab(Tab::Chat);
             return;
         }
-        if panel.any_active() {
+        if panel.backend_switch_blocked() {
             return;
         }
 
@@ -4782,6 +4793,49 @@ mod tests {
             app.agent.as_ref().unwrap().field.text(),
             "antigravity draft"
         );
+    }
+
+    #[test]
+    fn backend_picker_switches_while_the_focused_split_pane_initializes_a_session() {
+        let (mut app, _) = test_panel(0);
+        app.toggle_agent_split();
+        assert!(app.agent_split);
+
+        let panel = app.agent.as_mut().unwrap();
+        panel.show_tab(Tab::Backends);
+        panel.opening = Some(Opening {
+            request: 42,
+            send: false,
+            is_new: true,
+        });
+        assert!(!panel.backend_switch_blocked());
+
+        paint(&mut app);
+        assert!(
+            app.agent
+                .as_ref()
+                .unwrap()
+                .hits
+                .iter()
+                .any(|(_, hit)| matches!(hit, Hit::ChooseBackend(Backend::Antigravity)))
+        );
+
+        app.choose_agent_backend(Backend::Antigravity);
+        let panel = app.agent.as_ref().unwrap();
+        assert_eq!(panel.backend, Backend::Antigravity);
+        assert_eq!(
+            panel
+                .parked_backends
+                .get(&Backend::Codex)
+                .and_then(|parked| parked.opening)
+                .map(|opening| opening.request),
+            Some(42)
+        );
+
+        app.choose_agent_backend(Backend::Codex);
+        let panel = app.agent.as_ref().unwrap();
+        assert_eq!(panel.backend, Backend::Codex);
+        assert_eq!(panel.opening.map(|opening| opening.request), Some(42));
     }
 
     #[test]
