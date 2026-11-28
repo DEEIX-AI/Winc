@@ -949,6 +949,7 @@ impl Actions<'_, '_, '_> {
             Hit::Expand(_)
                 | Hit::ToggleProcess(_)
                 | Hit::Open(_, false)
+                | Hit::OpenUrl(_)
                 | Hit::ChooseSession(_)
                 | Hit::ChooseModel(_)
                 | Hit::ChooseEffort(_)

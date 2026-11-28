@@ -351,6 +351,15 @@ impl App {
         });
     }
 
+    pub(super) fn agent_open_url(&mut self, url: String) {
+        if let Err(error) = crate::system::open_url(&url) {
+            self.flash(t!(
+                "preview-markdown-link-open-failed",
+                error = error.to_string()
+            ));
+        }
+    }
+
     pub(in crate::app) fn finish_agent_link(
         &mut self,
         root: PathBuf,

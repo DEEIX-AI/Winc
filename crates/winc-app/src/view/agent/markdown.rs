@@ -15,6 +15,14 @@ use winc_typeset::{Colors, Cx, Env, Item as Mark, LaidBlock, Memo, Out, Span};
 
 use super::*;
 
+fn link_hit(raw: &str, explicit: bool) -> Option<Hit> {
+    if crate::system::openable_url(raw) {
+        Some(Hit::OpenUrl(raw.to_owned()))
+    } else {
+        Link::parse(raw, explicit).map(|link| Hit::Open(link, false))
+    }
+}
+
 /// 对话正文字号的行高系数（中英混排更舒展）。
 const BODY_LINE: f32 = 1.6;
 /// 标题行高系数。
@@ -182,7 +190,7 @@ pub(super) fn draw(
                     .text(*font, (left + x, top + baseline), text, *color, clip);
                 if span.is_some() {
                     for word in text.split_whitespace() {
-                        if let Some(link) = Link::parse(word, false) {
+                        if let Some(hit) = link_hit(word, false) {
                             let index = word.as_ptr() as usize - text.as_ptr() as usize;
                             let dx = actions.frame.measure(*font, &text[..index]);
                             let width = actions.frame.measure(*font, word);
@@ -193,7 +201,7 @@ pub(super) fn draw(
                                 font.size + 3.0,
                             )
                             .intersect(clip);
-                            controls.push((r, Hit::Open(link, false)));
+                            controls.push((r, hit));
                         }
                     }
                 }
@@ -234,8 +242,8 @@ pub(super) fn draw(
                 actions.frame.polygon(&moved, *color, clip);
             }
             Mark::Link { rect, url } => {
-                if let Some(link) = Link::parse(url, true) {
-                    controls.push((at(rect).intersect(clip), Hit::Open(link, false)));
+                if let Some(hit) = link_hit(url, true) {
+                    controls.push((at(rect).intersect(clip), hit));
                 }
             }
             Mark::Code {
@@ -390,3 +398,25 @@ pub(super) fn draw_copy_icon(
 /// Agent 对话 Markdown 的配色集合，由当前 Winc 主题的 [`Palette`] 派生。
 mod flow;
 use flow::{BlockEnv, ChatStyle, ChatTypeset, block_margins};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn markdown_links_distinguish_web_urls_from_project_paths() {
+        assert!(matches!(
+            link_hit("https://example.com/docs", true),
+            Some(Hit::OpenUrl(url)) if url == "https://example.com/docs"
+        ));
+        assert!(matches!(
+            link_hit("mailto:support@winc.si", true),
+            Some(Hit::OpenUrl(url)) if url == "mailto:support@winc.si"
+        ));
+        assert!(matches!(
+            link_hit("src/main.rs:2", true),
+            Some(Hit::Open(_, false))
+        ));
+        assert!(link_hit("file://host/unsafe", true).is_none());
+    }
+}

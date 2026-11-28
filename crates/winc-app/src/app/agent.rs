@@ -1005,6 +1005,7 @@ impl App {
                     }
                 }
                 Hit::Open(link, diff) => self.agent_open_link(link, diff),
+                Hit::OpenUrl(url) => self.agent_open_url(url),
                 Hit::Decide(approval, decision) => {
                     panel.submit(Command::Approve { approval, decision });
                 }

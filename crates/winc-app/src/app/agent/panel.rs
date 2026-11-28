@@ -365,6 +365,7 @@ pub(crate) enum Hit {
     Older,
     SwitchProject,
     Open(Link, bool),
+    OpenUrl(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
