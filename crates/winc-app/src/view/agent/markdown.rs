@@ -175,6 +175,11 @@ pub(super) fn draw(
                         rect,
                         clip,
                         span.advances.clone(),
+                        rich.text(),
+                        rich.text()
+                            .trim_end_matches(['\r', '\n'])
+                            .chars()
+                            .count(),
                     );
                 }
                 actions.frame.text_faux(

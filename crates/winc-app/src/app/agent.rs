@@ -130,6 +130,9 @@ pub(crate) struct TextHit {
     pub(crate) rect: Rect,
     pub(crate) x: f32,
     pub(crate) advances: std::sync::Arc<[f32]>,
+    pub(crate) words: std::sync::Arc<[(usize, usize)]>,
+    pub(crate) paragraphs: std::sync::Arc<[(usize, usize)]>,
+    pub(crate) section_len: usize,
 }
 
 impl TextHit {
@@ -161,6 +164,51 @@ impl TextSelection {
     pub(crate) fn ordered(self) -> (TextPoint, TextPoint) {
         (self.anchor.min(self.head), self.anchor.max(self.head))
     }
+}
+
+fn expanded_text_selection(
+    point: TextPoint,
+    clicks: u8,
+    words: &[(usize, usize)],
+    paragraphs: &[(usize, usize)],
+    section_len: usize,
+) -> (TextPoint, TextPoint) {
+    let bounds = match clicks {
+        2 => words
+            .iter()
+            .copied()
+            .find(|&(start, end)| start <= point.offset && point.offset < end)
+            .or_else(|| {
+                point
+                    .offset
+                    .checked_sub(1)
+                    .and_then(|at| {
+                        words
+                            .iter()
+                            .copied()
+                            .find(|&(start, end)| start <= at && at < end)
+                    })
+            }),
+        3 => paragraphs
+            .iter()
+            .copied()
+            .find(|&(start, end)| start <= point.offset && point.offset < end)
+            .or(Some((0, section_len))),
+        _ => None,
+    };
+    let Some((start, end)) = bounds else {
+        return (point, point);
+    };
+    (
+        TextPoint {
+            offset: start,
+            ..point
+        },
+        TextPoint {
+            offset: end,
+            ..point
+        },
+    )
 }
 
 struct BufferedDelta {
@@ -3951,15 +3999,31 @@ impl App {
             self.persist_agent_preferences();
         } else if y < TOP_BAR_END {
             return false;
-        } else if let Some(hit) = panel.text_hits.iter().find(|hit| hit.rect.contains(x, y)) {
-            let point = hit.position(x);
-            panel.selection = Some(TextSelection {
-                card: hit.card,
-                anchor: point,
-                head: point,
-            });
+        } else if let Some((card, point, words, paragraphs, section_len)) = panel
+            .text_hits
+            .iter()
+            .find(|hit| hit.rect.contains(x, y))
+            .map(|hit| {
+                (
+                    hit.card,
+                    hit.position(x),
+                    hit.words.clone(),
+                    hit.paragraphs.clone(),
+                    hit.section_len,
+                )
+            })
+        {
+            let clicks = self.click_count(x, y);
+            let (anchor, head) =
+                expanded_text_selection(point, clicks, &words, &paragraphs, section_len);
+            let panel = self.agent.as_mut().expect("agent hit area");
+            panel.selection = Some(TextSelection { card, anchor, head });
             self.focus = Focus::Agent;
-            self.pointer.drag = Drag::AgentText;
+            self.pointer.drag = if clicks == 1 {
+                Drag::AgentText
+            } else {
+                Drag::None
+            };
         } else {
             panel.clear_history_focus();
             panel.selection = None;
@@ -5941,6 +6005,62 @@ mod tests {
                 "项目"
             );
         }
+    }
+
+    #[test]
+    fn agent_text_double_and_triple_click_select_word_and_paragraph() {
+        let (mut app, key) = test_panel(0);
+        app.agent.as_mut().unwrap().event(Event::Delta(
+            key,
+            "clicks".into(),
+            DeltaKind::Message,
+            "alpha beta gamma".into(),
+        ));
+        paint(&mut app);
+        let (x, y) = {
+            let hit = app
+                .agent
+                .as_ref()
+                .unwrap()
+                .text_hits
+                .iter()
+                .find(|hit| hit.point.section == 0)
+                .unwrap();
+            let (start, end) = hit
+                .words
+                .iter()
+                .copied()
+                .find(|&(start, end)| end - start == 4)
+                .unwrap();
+            let local = start.saturating_sub(hit.point.offset);
+            let length = end - start;
+            (
+                hit.x
+                    + hit.advances[..local].iter().sum::<f32>()
+                    + hit.advances[local..local + length].iter().sum::<f32>() / 2.0,
+                hit.rect.y + hit.rect.h / 2.0,
+            )
+        };
+        let selected_text = |app: &mut App| {
+            let selection = app.agent.as_ref().unwrap().selection.unwrap();
+            let card = app
+                .agent
+                .as_mut()
+                .unwrap()
+                .transcript()
+                .unwrap()
+                .cards
+                .front()
+                .unwrap();
+            card.layout.as_ref().unwrap().selected_text(selection)
+        };
+
+        assert!(app.agent_click(x, y));
+        assert!(app.agent_click(x, y));
+        assert_eq!(selected_text(&mut app), "beta");
+
+        assert!(app.agent_click(x, y));
+        assert_eq!(selected_text(&mut app), "alpha beta gamma");
     }
 
     #[test]

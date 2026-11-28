@@ -2315,6 +2315,7 @@ fn draw_chat(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect) {
         hits: std::mem::take(&mut panel.text_hits),
         selection: panel.selection,
         card: 0,
+        ranges: None,
     };
     let scrollbar_opacity = panel.scrollbar_opacity(app.animations_on());
     let mut hide_scrollbar = false;
@@ -2645,6 +2646,8 @@ fn draw_chat(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect) {
                                 rect,
                                 clip,
                                 line.advances.clone(),
+                                &line.text,
+                                line.text.trim_end_matches(['\r', '\n']).chars().count(),
                             );
                             actions.frame.text(
                                 line.font,
@@ -3120,6 +3123,15 @@ struct SelectionPaint {
     hits: Vec<TextHit>,
     selection: Option<TextSelection>,
     card: usize,
+    ranges: Option<TextSectionRanges>,
+}
+
+struct TextSectionRanges {
+    card: usize,
+    section: usize,
+    words: std::sync::Arc<[(usize, usize)]>,
+    paragraphs: std::sync::Arc<[(usize, usize)]>,
+    section_len: usize,
 }
 
 impl SelectionPaint {
@@ -3134,6 +3146,8 @@ impl SelectionPaint {
         rect: Rect,
         clip: Rect,
         advances: std::sync::Arc<[f32]>,
+        text: &str,
+        section_len: usize,
     ) {
         let width = advances.iter().sum();
         let rect = Rect::new(x, rect.y, width, rect.h);
@@ -3168,14 +3182,80 @@ impl SelectionPaint {
                 }
             }
         }
+        let (words, paragraphs, section_len) = match self.ranges.as_ref().filter(|ranges| {
+            ranges.card == self.card && ranges.section == section
+        }) {
+            Some(ranges) => (
+                ranges.words.clone(),
+                ranges.paragraphs.clone(),
+                ranges.section_len,
+            ),
+            None => {
+                let words: std::sync::Arc<[(usize, usize)]> = word_ranges(text).into();
+                let paragraphs: std::sync::Arc<[(usize, usize)]> = paragraph_ranges(text).into();
+                self.ranges = Some(TextSectionRanges {
+                    card: self.card,
+                    section,
+                    words: words.clone(),
+                    paragraphs: paragraphs.clone(),
+                    section_len,
+                });
+                (words, paragraphs, section_len)
+            }
+        };
         self.hits.push(TextHit {
             card: self.card,
             point: TextPoint { section, offset },
             rect: hit,
             x,
             advances,
+            words,
+            paragraphs,
+            section_len,
         });
     }
+}
+
+fn word_ranges(text: &str) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut start = 0;
+    let mut previous = None;
+    for (offset, ch) in text.chars().enumerate() {
+        let class = if ch.is_whitespace() {
+            0
+        } else if ch.is_alphanumeric() || ch == '_' {
+            1
+        } else {
+            2
+        };
+        if previous.is_some_and(|previous| previous != class) {
+            ranges.push((start, offset));
+            start = offset;
+        }
+        previous = Some(class);
+    }
+    if previous.is_some() {
+        ranges.push((start, text.chars().count()));
+    }
+    ranges
+}
+
+fn paragraph_ranges(text: &str) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut start = 0;
+    for (offset, ch) in text.chars().enumerate() {
+        if ch == '\n' {
+            if start < offset {
+                ranges.push((start, offset));
+            }
+            start = offset + 1;
+        }
+    }
+    let end = text.trim_end_matches(['\r', '\n']).chars().count();
+    if start < end {
+        ranges.push((start, end));
+    }
+    ranges
 }
 
 fn paint_lines(frame: &mut Frame<'_>, app: &App, lines: &[Line], x: f32, top: f32, clip: Rect) {
