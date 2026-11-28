@@ -227,7 +227,29 @@ impl Transcript {
         self.process_animating = false;
         let mut first = 0;
         while first < self.cards.len() {
-            let turn = &self.cards[first].turn;
+            let turn = self.cards[first].turn.clone();
+            let turn = &turn;
+            // ACP agents send progress notes as ordinary messages. A message that is
+            // followed by tools or a plan in the same turn is an intermediate note, not
+            // the final reply, so treat it as commentary and fold it with the process.
+            let turn_end = first
+                + self
+                    .cards
+                    .iter()
+                    .skip(first)
+                    .take_while(|card| card.turn == *turn)
+                    .count();
+            if let Some(last_process) = (first..turn_end)
+                .rev()
+                .find(|&index| self.cards[index].is_process())
+            {
+                for card in self.cards.range_mut(first..last_process) {
+                    if card.item.kind == ItemKind::Message {
+                        card.item.kind = ItemKind::Commentary;
+                        card.dirty = true;
+                    }
+                }
+            }
             let mut end = first;
             let mut leader = None;
             let mut tools = 0;
