@@ -5874,6 +5874,114 @@ mod tests {
     }
 
     #[test]
+    fn multiline_markdown_structures_hold_across_deltas_before_reflowing() {
+        let (mut app, turn) = test_panel(0);
+        app.config.ui_animations = Some(true);
+        app.agent
+            .as_mut()
+            .unwrap()
+            .event(Event::TurnStarted(None, turn.clone()));
+
+        let card_text = |app: &mut App| {
+            app.agent
+                .as_mut()
+                .unwrap()
+                .transcript()
+                .unwrap()
+                .cards
+                .front()
+                .map(|card| card.item.text.clone())
+                .unwrap_or_default()
+        };
+        let table = "| Name | Value |\n| --- | --- |\n| one | 1 |\n";
+        app.agent.as_mut().unwrap().ingest_event(
+            Event::Delta(
+                turn.clone(),
+                "m1".into(),
+                DeltaKind::Message,
+                table.into(),
+            ),
+            true,
+        );
+        let mut now = Instant::now();
+        for _ in 0..5 {
+            now += Duration::from_millis(16);
+            app.advance_agent_stream(now);
+        }
+        assert_eq!(card_text(&mut app), "");
+
+        app.agent.as_mut().unwrap().ingest_event(
+            Event::Delta(
+                turn.clone(),
+                "m1".into(),
+                DeltaKind::Message,
+                "\nDone.".into(),
+            ),
+            true,
+        );
+        let mut saw_atomic_table = false;
+        while app
+            .agent
+            .as_mut()
+            .unwrap()
+            .transcript()
+            .unwrap()
+            .has_stream_pending()
+        {
+            now += Duration::from_millis(16);
+            app.advance_agent_stream(now);
+            let revealed = card_text(&mut app);
+            if !revealed.is_empty() {
+                assert!(
+                    revealed.starts_with(table),
+                    "partial table leaked to UI: {revealed:?}"
+                );
+                saw_atomic_table = true;
+            }
+        }
+        assert!(saw_atomic_table);
+        assert_eq!(card_text(&mut app), format!("{table}\nDone."));
+
+        let styled = "**first line\nsecond line**";
+        app.agent.as_mut().unwrap().ingest_event(
+            Event::Delta(
+                turn.clone(),
+                "m1".into(),
+                DeltaKind::Message,
+                "**first line\n".into(),
+            ),
+            true,
+        );
+        now += Duration::from_millis(16);
+        app.advance_agent_stream(now);
+        assert!(
+            !card_text(&mut app).contains("**first line"),
+            "partial multiline emphasis leaked to UI"
+        );
+        app.agent.as_mut().unwrap().ingest_event(
+            Event::Delta(
+                turn,
+                "m1".into(),
+                DeltaKind::Message,
+                "second line** done.".into(),
+            ),
+            true,
+        );
+        while app
+            .agent
+            .as_mut()
+            .unwrap()
+            .transcript()
+            .unwrap()
+            .has_stream_pending()
+        {
+            now += Duration::from_millis(16);
+            app.advance_agent_stream(now);
+        }
+        assert!(card_text(&mut app).contains(styled));
+    }
+
+    #[test]
     fn smooth_follow_glides_toward_bottom_and_detaches_without_jump_on_scroll_up() {
         let (mut app, turn) = test_panel(0);
         app.config.ui_animations = Some(true);

@@ -1,9 +1,10 @@
 //! Markdown-aware atomic chunking for smooth Agent transcript streaming.
 //!
 //! Buffers incomplete Markdown syntax (such as `[label](url)`, inline code,
-//! emphasis/bold, ATX headings, list/quote markers, fenced code headers, and
-//! table rows) briefly until their closing token arrives so partial syntax does
-//! not flicker and re-layout across frames.
+//! emphasis/bold, ATX/setext headings, list/quote markers, fenced code headers,
+//! and tables) briefly until their closing token or block boundary arrives.
+//! Plain words and multiline inline spans are also released atomically so text
+//! does not flicker or re-wrap across frames.
 
 use std::time::{Duration, Instant};
 
@@ -19,15 +20,18 @@ pub(super) const STREAM_HOLD_MAX_TIMEOUT: Duration = Duration::from_millis(1500)
 const MAX_LINK_BYTES: usize = 512;
 const MAX_AUTOLINK_BYTES: usize = 256;
 const MAX_HTML_TAG_BYTES: usize = 48;
-const MAX_INLINE_CODE_BYTES: usize = 128;
-const MAX_INLINE_STYLE_BYTES: usize = 96;
+const MAX_INLINE_CODE_BYTES: usize = 512;
+const MAX_INLINE_STYLE_BYTES: usize = 512;
 const MAX_INLINE_MATH_BYTES: usize = 80;
 const MAX_DISPLAY_MATH_BYTES: usize = 160;
 const MAX_FENCE_LINE_BYTES: usize = 64;
 const MAX_TABLE_ROW_BYTES: usize = 256;
+const MAX_TABLE_BLOCK_BYTES: usize = 4096;
+const MAX_SETEXT_LINE_BYTES: usize = 256;
 const MAX_RULE_LINE_BYTES: usize = 32;
 const MAX_ALERT_LINE_BYTES: usize = 32;
 const MAX_LEADING_SPACE_HOLD: usize = 8;
+const MAX_WORD_BYTES: usize = 96;
 const MAX_ATOMIC_COST: f32 = 24.0;
 
 /// Tracks how long the stream buffer has been waiting on an unclosed construct.
@@ -122,22 +126,38 @@ enum LineFenceProbe {
 #[derive(Clone, Copy)]
 pub(super) struct LineContext {
     pub(super) in_fence: Option<(u8, usize)>,
+    pub(super) in_table: bool,
     pub(super) line_start: bool,
     pub(super) line_indent_only: bool,
     pub(super) line_indent_spaces: usize,
     pub(super) prev_char: Option<char>,
     probe: LineFenceProbe,
+    table_line: TableLine,
+    previous_table_line: TableLine,
+}
+
+#[derive(Clone, Copy, Default)]
+struct TableLine {
+    has_pipe: bool,
+    has_dash: bool,
+    separator_chars: bool,
 }
 
 impl Default for LineContext {
     fn default() -> Self {
         Self {
             in_fence: None,
+            in_table: false,
             line_start: true,
             line_indent_only: true,
             line_indent_spaces: 0,
             prev_char: None,
             probe: LineFenceProbe::Indent(0),
+            table_line: TableLine {
+                separator_chars: true,
+                ..TableLine::default()
+            },
+            previous_table_line: TableLine::default(),
         }
     }
 }
@@ -179,12 +199,29 @@ impl LineContext {
                     }
                     _ => {}
                 }
+                let separator = self.table_line.has_pipe
+                    && self.table_line.has_dash
+                    && self.table_line.separator_chars;
+                if self.previous_table_line.has_pipe && separator {
+                    self.in_table = true;
+                } else if self.in_table && !self.table_line.has_pipe {
+                    self.in_table = false;
+                }
+                self.previous_table_line = self.table_line;
+                self.table_line = TableLine {
+                    separator_chars: true,
+                    ..TableLine::default()
+                };
                 self.line_start = true;
                 self.line_indent_only = true;
                 self.line_indent_spaces = 0;
                 self.probe = LineFenceProbe::Indent(0);
                 continue;
             }
+            self.table_line.has_pipe |= ch == '|';
+            self.table_line.has_dash |= ch == '-';
+            self.table_line.separator_chars &=
+                matches!(ch, '|' | '-' | ':' | ' ' | '\t' | '\r');
             self.line_start = false;
             if self.line_indent_only {
                 if ch == ' ' && self.line_indent_spaces < 3 {
@@ -394,10 +431,13 @@ fn try_line_start(
     if let Some(unit) = try_heading_prefix(s, indent, can_hold) {
         return Some(unit);
     }
+    if let Some(unit) = try_setext_heading(s, indent, can_hold) {
+        return Some(unit);
+    }
     if let Some(unit) = try_list_prefix(s, can_hold) {
         return Some(unit);
     }
-    if let Some(unit) = try_table_row(s, indent, can_hold) {
+    if let Some(unit) = try_table_row(s, indent, can_hold, ctx.in_table) {
         return Some(unit);
     }
     None
@@ -452,6 +492,50 @@ fn try_heading_prefix(s: &str, indent: usize, can_hold: bool) -> Option<Unit> {
         i += 1;
     }
     Some(attach_after_prefix(s, i, Some(' '), can_hold))
+}
+
+fn try_setext_heading(s: &str, indent: usize, can_hold: bool) -> Option<Unit> {
+    let bytes = s.as_bytes();
+    let first = *bytes.get(indent)?;
+    if matches!(first, b'#' | b'>' | b'|' | b'*' | b'+' | b'`' | b'~') {
+        return None;
+    }
+    let limit = MAX_SETEXT_LINE_BYTES.min(bytes.len());
+    let nl = bytes[indent..limit]
+        .iter()
+        .position(|&b| b == b'\n')
+        .map(|at| indent + at)?;
+    let mut underline = nl + 1;
+    let mut spaces = 0usize;
+    while underline < bytes.len() && spaces < 3 && bytes[underline] == b' ' {
+        underline += 1;
+        spaces += 1;
+    }
+    let marker = *bytes.get(underline)?;
+    if !matches!(marker, b'=' | b'-') {
+        return None;
+    }
+    let mut end = underline;
+    while end < bytes.len() && bytes[end] == marker {
+        end += 1;
+    }
+    if end == bytes.len() {
+        return can_hold.then_some(Unit::Hold);
+    }
+    let mut tail = end;
+    while tail < bytes.len() && matches!(bytes[tail], b' ' | b'\t' | b'\r') {
+        tail += 1;
+    }
+    if tail == bytes.len() {
+        return can_hold.then_some(Unit::Hold);
+    }
+    if bytes[tail] != b'\n' {
+        return None;
+    }
+    Some(Unit::Emit {
+        bytes: tail + 1,
+        cost: 5.0,
+    })
 }
 
 fn try_blockquote_prefix(s: &str, indent: usize, can_hold: bool) -> Option<Unit> {
@@ -524,11 +608,13 @@ fn try_blockquote_prefix(s: &str, indent: usize, can_hold: bool) -> Option<Unit>
     let body = &s[i..];
     let inner_ctx = LineContext {
         in_fence: None,
+        in_table: false,
         line_start: true,
         line_indent_only: true,
         line_indent_spaces: 0,
         prev_char: Some(' '),
         probe: LineFenceProbe::Indent(0),
+        ..LineContext::default()
     };
     if let Some(unit) = try_line_start(body, &inner_ctx, can_hold, false) {
         return Some(match unit {
@@ -634,7 +720,7 @@ fn try_list_prefix(s: &str, can_hold: bool) -> Option<Unit> {
     Some(attach_after_prefix(s, prefix_end, Some(' '), can_hold))
 }
 
-fn try_table_row(s: &str, indent: usize, can_hold: bool) -> Option<Unit> {
+fn try_table_row(s: &str, indent: usize, can_hold: bool, in_table: bool) -> Option<Unit> {
     let bytes = s.as_bytes();
     if bytes.get(indent) != Some(&b'|') {
         return None;
@@ -650,11 +736,13 @@ fn try_table_row(s: &str, indent: usize, can_hold: bool) -> Option<Unit> {
     let Some(nl) = nl else {
         return (bytes.len() <= MAX_TABLE_ROW_BYTES && can_hold).then_some(Unit::Hold);
     };
+    if in_table {
+        return Some(table_tail_unit(s, 0, can_hold));
+    }
     let after = &s[nl + 1..];
     if let Some(sep_end) = complete_table_separator_line(after) {
-        let total = nl + 1 + sep_end;
-        let cost = visible_inline_columns(&s[..nl]).clamp(4.0, MAX_ATOMIC_COST);
-        return Some(Unit::Emit { bytes: total, cost });
+        let tail = sep_end;
+        return Some(table_tail_unit(s, nl + 1 + tail, can_hold));
     }
     if is_incomplete_table_separator_prefix(after) && can_hold {
         return Some(Unit::Hold);
@@ -664,6 +752,60 @@ fn try_table_row(s: &str, indent: usize, can_hold: bool) -> Option<Unit> {
         bytes: nl + 1,
         cost,
     })
+}
+
+fn table_tail_unit(s: &str, table_header_end: usize, can_hold: bool) -> Unit {
+    // GFM recalculates every column width when a row is added. Keep the whole
+    // table together until a blank/non-table line proves the block is complete.
+    let bytes = s.as_bytes();
+    let mut at = table_header_end;
+    let limit = MAX_TABLE_BLOCK_BYTES.min(bytes.len());
+    while at < limit {
+        let line_start = at;
+        let mut row = line_start;
+        let mut spaces = 0usize;
+        while row < limit && spaces < 3 && bytes[row] == b' ' {
+            row += 1;
+            spaces += 1;
+        }
+        if row == limit {
+            return if can_hold {
+                Unit::Hold
+            } else {
+                table_release(s, char_boundary_before(s, limit))
+            };
+        }
+        if bytes[row] != b'|' {
+            return table_release(s, line_start);
+        }
+        let Some(nl) = bytes[at..limit].iter().position(|&b| b == b'\n').map(|i| at + i) else {
+            return if can_hold {
+                Unit::Hold
+            } else {
+                table_release(s, char_boundary_before(s, limit))
+            };
+        };
+        at = nl + 1;
+    }
+    if can_hold {
+        Unit::Hold
+    } else {
+        let complete = s[..limit].rfind('\n').map_or(table_header_end, |nl| nl + 1);
+        table_release(s, complete)
+    }
+}
+
+fn table_release(s: &str, bytes: usize) -> Unit {
+    let cost = visible_inline_columns(&s[..bytes]).clamp(4.0, MAX_ATOMIC_COST);
+    Unit::Emit { bytes, cost }
+}
+
+fn char_boundary_before(s: &str, at: usize) -> usize {
+    let mut at = at.min(s.len());
+    while !s.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
 }
 
 fn complete_table_separator_line(s: &str) -> Option<usize> {
@@ -772,7 +914,51 @@ fn next_inline_unit(s: &str, prev_char: Option<char>, can_hold: bool) -> Unit {
         }
         _ => {}
     }
+    if let Some(unit) = try_word(s, can_hold) {
+        return unit;
+    }
     next_grapheme(s)
+}
+
+fn try_word(s: &str, can_hold: bool) -> Option<Unit> {
+    // Revealing half a word near the wrap boundary makes it jump to the next
+    // visual line as soon as the remaining letters arrive.
+    let first = s.chars().next()?;
+    if !first.is_alphanumeric() || (first as u32) >= 0x1100 {
+        return None;
+    }
+    let mut end = 0usize;
+    for ch in s.chars() {
+        let letter = ch.is_alphanumeric() && (ch as u32) < 0x1100;
+        if letter || matches!(ch, '\'' | '’' | '-') || is_combining_or_modifier(ch) {
+            end += ch.len_utf8();
+        } else {
+            break;
+        }
+        if end >= MAX_WORD_BYTES {
+            break;
+        }
+    }
+    if end == 0 {
+        return None;
+    }
+    if end == s.len() {
+        return can_hold.then_some(Unit::Hold);
+    }
+    let next = s[end..].chars().next()?;
+    if next.is_whitespace() {
+        while end < s.len() {
+            let ch = s[end..].chars().next()?;
+            if !matches!(ch, ' ' | '\t') {
+                break;
+            }
+            end += ch.len_utf8();
+        }
+    }
+    Some(Unit::Emit {
+        bytes: end,
+        cost: visible_inline_columns(&s[..end]),
+    })
 }
 
 fn try_escape(s: &str, can_hold: bool) -> Option<Unit> {
@@ -963,7 +1149,22 @@ fn try_inline_code(s: &str, can_hold: bool) -> Option<Unit> {
     let mut i = open;
     while i < limit {
         match bytes[i] {
-            b'\n' | b'\r' => return None,
+            b'\n' => {
+                if bytes.get(i + 1) == Some(&b'\n') {
+                    return None;
+                }
+                i += 1;
+            }
+            b'\r' => {
+                if bytes.get(i + 1) == Some(&b'\n') {
+                    if bytes.get(i + 2) == Some(&b'\n') {
+                        return None;
+                    }
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
             b'`' => {
                 let mut close = 0usize;
                 while i + close < bytes.len() && bytes[i + close] == b'`' {
@@ -1040,7 +1241,27 @@ fn try_inline_style(s: &str, prev_char: Option<char>, can_hold: bool) -> Option<
     while i < bytes.len() && i < cap {
         let b = bytes[i];
         match b {
-            b'\n' | b'\r' => return None,
+            b'\n' => {
+                if bytes.get(i + 1) == Some(&b'\n') {
+                    return None;
+                }
+                prev_ws = true;
+                i += 1;
+                continue;
+            }
+            b'\r' => {
+                if bytes.get(i + 1) == Some(&b'\n') {
+                    if bytes.get(i + 2) == Some(&b'\n') {
+                        return None;
+                    }
+                    prev_ws = true;
+                    i += 2;
+                } else {
+                    prev_ws = true;
+                    i += 1;
+                }
+                continue;
+            }
             b'\\' => {
                 if i + 1 >= bytes.len() {
                     return (bytes.len() <= cap && can_hold).then_some(Unit::Hold);
@@ -1326,8 +1547,28 @@ mod tests {
         assert_eq!(
             plan_chunk("[auto-sync] skipped", &ctx, 5.0, true),
             ChunkPlan::Release {
-                bytes: 5,
-                cost: 5.0,
+                bytes: 1,
+                cost: 1.0,
+            }
+        );
+    }
+
+    #[test]
+    fn plain_words_release_only_after_they_are_complete() {
+        let ctx = LineContext::default();
+        assert_eq!(plan_chunk("Answ", &ctx, 20.0, true), ChunkPlan::Hold);
+        assert_eq!(
+            plan_chunk("Answer next", &ctx, 1.0, true),
+            ChunkPlan::Release {
+                bytes: "Answer ".len(),
+                cost: "Answer ".len() as f32,
+            }
+        );
+        assert_eq!(
+            plan_chunk("Answ", &ctx, 20.0, false),
+            ChunkPlan::Release {
+                bytes: 4,
+                cost: 4.0,
             }
         );
     }
@@ -1396,10 +1637,10 @@ mod tests {
 
         let ctx_after_word = LineContext::from_revealed("foo");
         assert_eq!(
-            plan_chunk("_bar_baz", &ctx_after_word, 3.0, true),
+            plan_chunk("_bar_baz", &ctx_after_word, 4.0, true),
             ChunkPlan::Release {
-                bytes: 3,
-                cost: 3.0,
+                bytes: 4,
+                cost: 4.0,
             }
         );
     }
@@ -1503,23 +1744,71 @@ mod tests {
     }
 
     #[test]
-    fn markdown_table_bundles_header_and_separator_and_releases_rows() {
+    fn markdown_tables_hold_until_the_block_ends_and_release_atomically() {
         let ctx = LineContext::default();
         let header = "| 列1 | 列2 |\n| --- | --- |\n";
         let row = "| 值1 | 值2 |\n";
+        let next_row = "| 值3 | 值4 |\n";
+        let tail = "\nAfter\n";
+        let incomplete = format!("{header}{row}");
+        assert_eq!(plan_chunk(&incomplete, &ctx, 10.0, true), ChunkPlan::Hold);
         assert_eq!(
-            plan_chunk(&format!("{header}{row}"), &ctx, 1.0, true),
+            plan_chunk(&incomplete, &ctx, 10.0, false),
             ChunkPlan::Release {
-                bytes: header.len(),
-                cost: 13.0,
+                bytes: incomplete.len(),
+                cost: 24.0,
             }
         );
-        let row_ctx = LineContext::from_revealed(header);
+
         assert_eq!(
-            plan_chunk(row, &row_ctx, 1.0, true),
+            plan_chunk(&format!("{header}{row}{tail}"), &ctx, 1.0, true),
             ChunkPlan::Release {
-                bytes: row.len(),
-                cost: 13.0,
+                bytes: header.len() + row.len(),
+                cost: 24.0,
+            }
+        );
+        let table = format!("{header}{row}");
+        let row_ctx = LineContext::from_revealed(&table);
+        assert!(row_ctx.in_table);
+        assert_eq!(
+            plan_chunk(&format!("{next_row}{tail}"), &row_ctx, 1.0, true),
+            ChunkPlan::Release {
+                bytes: next_row.len(),
+                cost: 24.0,
+            }
+        );
+    }
+
+    #[test]
+    fn setext_headings_and_multiline_inline_constructs_release_atomically() {
+        let ctx = LineContext::default();
+        let heading = "Title\n---\n";
+        assert_eq!(
+            plan_chunk(heading, &ctx, 1.0, true),
+            ChunkPlan::Release {
+                bytes: heading.len(),
+                cost: 5.0,
+            }
+        );
+        assert_eq!(
+            plan_chunk("Title\n-", &ctx, 10.0, true),
+            ChunkPlan::Hold
+        );
+
+        let bold = "**first line\nsecond line**";
+        assert_eq!(
+            plan_chunk(&format!("{bold} after"), &ctx, 1.0, true),
+            ChunkPlan::Release {
+                bytes: bold.len(),
+                cost: 20.0,
+            }
+        );
+        let code = "`first line\nsecond line`";
+        assert_eq!(
+            plan_chunk(&format!("{code} after"), &ctx, 1.0, true),
+            ChunkPlan::Release {
+                bytes: code.len(),
+                cost: 20.0,
             }
         );
     }
@@ -1528,14 +1817,14 @@ mod tests {
     fn currency_and_comparisons_do_not_false_trigger_while_math_releases_atomically() {
         let ctx = LineContext::default();
         assert_eq!(
-            plan_chunk("$100 到 $200", &ctx, 4.0, true),
+            plan_chunk("$100 到 $200", &ctx, 5.0, true),
             ChunkPlan::Release {
-                bytes: 4,
-                cost: 4.0,
+                bytes: 5,
+                cost: 5.0,
             }
         );
         assert_eq!(
-            plan_chunk("< b", &LineContext::from_revealed("a "), 3.0, true),
+            plan_chunk("< b", &LineContext::from_revealed("a "), 3.0, false),
             ChunkPlan::Release {
                 bytes: 3,
                 cost: 3.0,
