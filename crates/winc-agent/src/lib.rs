@@ -130,14 +130,16 @@ pub enum Command {
         session: String,
         /// User prompt with optional editor context.
         text: String,
-        /// Optional clipboard image, encoded as PNG.
-        image: Option<std::sync::Arc<[u8]>>,
+        /// Optional attached images, encoded as PNG.
+        images: Vec<std::sync::Arc<[u8]>>,
         /// Model ID from discovery.
         model: Option<String>,
         /// Reasoning effort from the selected model.
         effort: Option<String>,
         /// Permissions for this turn.
         permissions: PermissionMode,
+        /// Request a read-only planning turn without modifying files.
+        plan_mode: bool,
     },
     /// Add guidance to the identified active turn.
     Steer {
@@ -145,8 +147,28 @@ pub enum Command {
         turn: TurnKey,
         /// Guidance and optional editor context.
         text: String,
-        /// Optional clipboard image, encoded as PNG.
-        image: Option<std::sync::Arc<[u8]>>,
+        /// Optional attached images, encoded as PNG.
+        images: Vec<std::sync::Arc<[u8]>>,
+    },
+    /// Compact the loaded session's context window.
+    Compact(String),
+    /// Rename a historical or active session.
+    RenameSession {
+        /// Session ID.
+        session: String,
+        /// New display title.
+        title: String,
+    },
+    /// Archive a session so it is removed from active history.
+    ArchiveSession(String),
+    /// Fork a session into a new branch.
+    ForkSession(String),
+    /// Start an inline code review turn for the loaded session.
+    Review {
+        /// Loaded session ID.
+        session: String,
+        /// Target scope for the review.
+        target: ReviewTarget,
     },
     /// Interrupt a specific session's active turn.
     Stop(TurnKey),
@@ -185,6 +207,34 @@ pub enum Command {
         /// Explicit user response.
         response: ElicitationResponse,
     },
+}
+
+/// Target scope for `review/start`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReviewTarget {
+    /// Review uncommitted working tree changes.
+    UncommittedChanges,
+    /// Review changes relative to a base branch.
+    BaseBranch(String),
+    /// Review using custom instructions.
+    Custom(String),
+}
+
+/// Optional operations advertised by the connected backend.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Capabilities {
+    /// Compact the active session's context window.
+    pub compact: bool,
+    /// Fork a session into a new branch.
+    pub fork: bool,
+    /// Rename a session.
+    pub rename: bool,
+    /// Archive/hide a session from history.
+    pub archive: bool,
+    /// Run a native inline code review turn.
+    pub review: bool,
+    /// Native plan-mode toggle on turns.
+    pub plan_mode: bool,
 }
 
 /// A session execution or permission mode advertised by the provider.
@@ -410,6 +460,8 @@ pub enum ItemKind {
     Subagent,
     /// Current plan and step status.
     Plan,
+    /// Context window compaction marker.
+    Compaction,
     /// A turn failure reported by the server.
     Error,
     /// A file change.
@@ -515,6 +567,8 @@ pub enum Event {
     RateLimits(Vec<RateLimitWindow>),
     /// Whether the backend accepts images in prompts.
     ImageInput(bool),
+    /// Optional operations supported by the connected backend.
+    Capabilities(Capabilities),
     /// The handshake completed and the account was checked.
     Ready {
         /// Whether Codex requires authentication and has no active account.
@@ -550,6 +604,8 @@ pub enum Event {
     ApprovalExpired(u64),
     /// A loaded session has a new title.
     SessionTitle(String, Option<String>),
+    /// A session was archived and should be removed from history.
+    SessionArchived(String),
     /// An approval is no longer waiting for a decision.
     ApprovalResolved(u64),
     /// Guidance accepted for the active turn.

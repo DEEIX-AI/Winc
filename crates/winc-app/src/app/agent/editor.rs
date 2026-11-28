@@ -1,10 +1,12 @@
-//! Editor context and local file navigation for the Codex panel.
+//! Editor context, auto-context, and local file navigation for the Codex panel.
 
 use std::path::{Component, Path};
+use std::rc::Rc;
 
 use super::*;
 
 const MAX_CHANGES: usize = 256;
+const MAX_TURN_CHANGES: usize = 64;
 
 pub(crate) struct Attachment {
     path: String,
@@ -12,15 +14,113 @@ pub(crate) struct Attachment {
     last: usize,
     text: String,
     dirty: bool,
+    selection: bool,
+    body_omitted: bool,
 }
 
 impl Attachment {
+    pub(super) fn new(
+        path: String,
+        first: usize,
+        last: usize,
+        text: String,
+        dirty: bool,
+        selection: bool,
+    ) -> Self {
+        Self {
+            path,
+            first,
+            last,
+            text,
+            dirty,
+            selection,
+            body_omitted: false,
+        }
+    }
+
+    pub(super) fn reference(path: String, line: usize, dirty: bool) -> Self {
+        Self {
+            path,
+            first: line,
+            last: line,
+            text: String::new(),
+            dirty,
+            selection: false,
+            body_omitted: true,
+        }
+    }
+
+    pub(super) fn key(&self) -> (&str, usize, usize) {
+        (&self.path, self.first, self.last)
+    }
+
+    pub(super) fn path_str(&self) -> &str {
+        &self.path
+    }
+
+    pub(crate) fn label(&self) -> String {
+        let name = Path::new(&self.path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&self.path);
+        self.format_with_name(name)
+    }
+
+    pub(crate) fn label_with_disambiguation(&self, all: &[Rc<Self>]) -> String {
+        let my_name = Path::new(&self.path)
+            .file_name()
+            .and_then(|n| n.to_str());
+        let duplicate = my_name.is_some_and(|name| {
+            all.iter()
+                .filter(|other| {
+                    Path::new(&other.path)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        == Some(name)
+                })
+                .count()
+                > 1
+        });
+        if duplicate
+            && let Some(parent) = Path::new(&self.path)
+                .parent()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+            && let Some(name) = my_name
+        {
+            return self.format_with_name(&format!("{parent}/{name}"));
+        }
+        self.label()
+    }
+
+    fn format_with_name(&self, name: &str) -> String {
+        if self.selection {
+            if self.first == self.last {
+                format!("{name}:{}", self.first)
+            } else {
+                format!("{name}:{}-{}", self.first, self.last)
+            }
+        } else {
+            name.to_owned()
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn path(&self) -> &str {
         &self.path
     }
 
     pub(super) fn append_to(&self, prompt: &mut String) {
         use std::fmt::Write;
+        if self.body_omitted {
+            let suffix = if self.dirty { " (unsaved)" } else { "" };
+            let _ = write!(
+                prompt,
+                "\n\nActive editor file: {} (line {}){suffix}",
+                self.path, self.first
+            );
+            return;
+        }
         let source = if self.dirty {
             "unsaved editor buffer"
         } else {
@@ -100,7 +200,7 @@ impl Link {
     }
 }
 
-fn project_path(root: &Path, path: &Path) -> Option<PathBuf> {
+pub(super) fn project_path(root: &Path, path: &Path) -> Option<PathBuf> {
     let full = root.join(path);
     let relative = full.strip_prefix(root).ok()?;
     if relative.as_os_str().is_empty()
@@ -129,13 +229,14 @@ fn attachment(doc: &winc_editor::Document, root: &Path, selection: bool) -> Opti
     if start == end || rope.char_to_byte(end) - rope.char_to_byte(start) >= MAX_BODY {
         return None;
     }
-    Some(Attachment {
+    Some(Attachment::new(
         path,
-        first: rope.char_to_line(start) + 1,
-        last: rope.char_to_line(end - 1) + 1,
-        text: rope.slice(start..end).to_string(),
-        dirty: doc.is_dirty(),
-    })
+        rope.char_to_line(start) + 1,
+        rope.char_to_line(end - 1) + 1,
+        rope.slice(start..end).to_string(),
+        doc.is_dirty(),
+        selection,
+    ))
 }
 
 #[derive(Default)]
@@ -145,6 +246,24 @@ pub(crate) struct Change {
 }
 
 impl Conversation {
+    fn record_change(
+        map: &mut BTreeMap<PathBuf, Change>,
+        path: PathBuf,
+        reported: bool,
+        stat: Option<LineChanges>,
+    ) {
+        if let Some(current) = map.get_mut(&path) {
+            current.reported |= reported;
+            if let Some(stat) = stat {
+                let total = current.stat.get_or_insert_default();
+                total.added += stat.added;
+                total.removed += stat.removed;
+            }
+        } else if map.len() < MAX_CHANGES {
+            map.insert(path, Change { reported, stat });
+        }
+    }
+
     pub(super) fn note_change(
         &mut self,
         turn: &TurnKey,
@@ -156,20 +275,94 @@ impl Conversation {
             self.change_turn = Some(turn.clone());
             self.changes.clear();
         }
-        if let Some(current) = self.changes.get_mut(&path) {
-            current.reported |= reported;
-            if let Some(stat) = stat {
-                let total = current.stat.get_or_insert_default();
-                total.added += stat.added;
-                total.removed += stat.removed;
+        Self::record_change(&mut self.changes, path.clone(), reported, stat);
+        self.note_turn_change(turn, path, reported, stat);
+    }
+
+    pub(super) fn note_turn_change(
+        &mut self,
+        turn: &TurnKey,
+        path: PathBuf,
+        reported: bool,
+        stat: Option<LineChanges>,
+    ) {
+        let had_turn = self.turn_changes.contains_key(turn);
+        let map = self.turn_changes.entry(turn.clone()).or_default();
+        Self::record_change(map, path, reported, stat);
+        if !had_turn {
+            self.turn_change_order.push_back(turn.clone());
+            while self.turn_change_order.len() > MAX_TURN_CHANGES {
+                if let Some(old) = self.turn_change_order.pop_front() {
+                    self.turn_changes.remove(&old);
+                }
             }
-        } else if self.changes.len() < MAX_CHANGES {
-            self.changes.insert(path, Change { reported, stat });
+        }
+    }
+
+    pub(super) fn store_checkpoint(&mut self, turn: TurnKey, checkpoint: revert::TurnCheckpoint) {
+        let had_turn = self.turn_checkpoints.contains_key(&turn);
+        self.turn_checkpoints.insert(turn.clone(), checkpoint);
+        if !had_turn {
+            self.turn_checkpoint_order.push_back(turn);
+            while self.turn_checkpoint_order.len() > revert::MAX_TURN_CHECKPOINTS {
+                if let Some(old) = self.turn_checkpoint_order.pop_front() {
+                    self.turn_checkpoints.remove(&old);
+                }
+            }
         }
     }
 }
 
 impl App {
+    /// Returns the active editor file attachment for Auto-context when enabled and within project.
+    pub(super) fn active_auto_context(&self) -> Option<Attachment> {
+        let panel = self.agent.as_ref()?;
+        if panel.standalone || !panel.auto_context || !self.agent_matches_workspace(panel) {
+            return None;
+        }
+        let ws = self
+            .editor
+            .workspace
+            .as_ref()
+            .filter(|ws| !winc_backend::is_remote(&ws.root))?;
+        let doc = self.editor.active()?;
+        let selection = !doc.selection.is_empty();
+        if let Some(attached) = attachment(doc, &ws.root, selection) {
+            return Some(attached);
+        }
+        let rel = doc
+            .path
+            .as_ref()?
+            .strip_prefix(&ws.root)
+            .ok()?
+            .to_str()?
+            .to_owned();
+        if !doc.holds_file_text() {
+            return None;
+        }
+        let line = doc
+            .text()
+            .rope()
+            .map_or(1, |rope| rope.char_to_line(doc.selection.head) + 1);
+        Some(Attachment::reference(rel, line, doc.is_dirty()))
+    }
+
+    /// Returns the short filename label for the Auto-context pill when an editor file is active.
+    pub(crate) fn active_auto_context_file_name(&self, panel: &Panel) -> Option<String> {
+        if panel.standalone || !self.agent_matches_workspace(panel) {
+            return None;
+        }
+        let ws = self
+            .editor
+            .workspace
+            .as_ref()
+            .filter(|ws| !winc_backend::is_remote(&ws.root))?;
+        let doc = self.editor.active().filter(|doc| doc.holds_file_text())?;
+        let rel = doc.path.as_ref()?.strip_prefix(&ws.root).ok()?;
+        let name = rel.file_name().and_then(|n| n.to_str()).or_else(|| rel.to_str())?;
+        Some(name.to_owned())
+    }
+
     pub(in crate::app) fn agent_attach(&mut self, selection: bool) {
         let attached = self
             .editor
@@ -191,7 +384,8 @@ impl App {
         if self.agent_project_matches()
             && let Some(panel) = &mut self.agent
         {
-            panel.attachment = Some(std::rc::Rc::new(attached));
+            panel.clear_history_focus();
+            panel.push_attachment(attached);
             self.focus = Focus::Agent;
             self.request_redraw();
         }
@@ -302,7 +496,7 @@ pub(super) fn reported_changes(root: &Path, item: &Item) -> Vec<(PathBuf, Option
         .collect()
 }
 
-pub(super) fn reported_files(root: Option<&Path>, files: &[PathBuf]) -> Vec<PathBuf> {
+pub(crate) fn reported_files(root: Option<&Path>, files: &[PathBuf]) -> Vec<PathBuf> {
     root.map_or_else(Vec::new, |root| {
         files
             .iter()

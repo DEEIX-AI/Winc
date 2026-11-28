@@ -364,6 +364,7 @@ fn standalone_directory(root: &Path) -> Result<PathBuf, Failure> {
     std::fs::create_dir_all(parent).map_err(|_| Failure::Workspace)?;
     let parent = winc_config::files::canonicalize(parent).map_err(|_| Failure::Workspace)?;
     let root = parent.join(root.file_name().ok_or(Failure::Workspace)?);
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -605,7 +606,7 @@ impl<'a> Client<'a> {
                     Err(error) => events.push(Event::RequestFailed(id, error)),
                 }
             }
-            Reply::Resume => {
+            Reply::Resume | Reply::ForkSession => {
                 if let Some(session) = self.protocol.opened(&result, &self.root) {
                     self.send_request(id, request(id, "thread/turns/list", json!({
                         "threadId": session.id, "limit": 16, "sortDirection": "desc", "itemsView": "full",
@@ -620,6 +621,14 @@ impl<'a> Client<'a> {
             reply => {
                 if matches!(reply, Reply::Account) {
                     self.ready = true;
+                    events.push(Event::Capabilities(Capabilities {
+                        compact: true,
+                        fork: true,
+                        rename: true,
+                        archive: true,
+                        review: true,
+                        plan_mode: true,
+                    }));
                 }
                 events.push(
                     self.protocol

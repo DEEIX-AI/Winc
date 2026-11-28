@@ -24,6 +24,7 @@ enum Request {
     Session,
     Load(String),
     Resume(String),
+    Fork,
     History,
     Prompt(String),
     Config(String),
@@ -272,6 +273,7 @@ pub(crate) struct AcpClient<'a> {
     can_list: bool,
     can_load: bool,
     can_resume: bool,
+    can_fork: bool,
     requests: HashMap<u64, (Instant, Request)>,
     sessions: HashSet<String>,
     titles: HashMap<String, String>,
@@ -295,6 +297,7 @@ impl<'a> AcpClient<'a> {
             can_list: false,
             can_load: false,
             can_resume: false,
+            can_fork: false,
             requests: HashMap::new(),
             sessions: HashSet::new(),
             titles: HashMap::new(),
@@ -835,15 +838,15 @@ impl WireClient for AcpClient<'_> {
             Command::Send {
                 session,
                 text,
-                image,
+                images,
                 ..
             } if self.sessions.contains(&session)
                 && !self.turns.contains_key(&session)
                 && self.requests.len() < 64
-                && (image.is_none() || self.images) =>
+                && (images.is_empty() || self.images) =>
             {
                 let mut prompt = vec![ContentBlock::Text(TextContent::new(text.clone()))];
-                if let Some(image) = image {
+                for image in images {
                     prompt.push(ContentBlock::Image(ImageContent::new(
                         base64::engine::general_purpose::STANDARD.encode(image),
                         "image/png",
@@ -866,6 +869,14 @@ impl WireClient for AcpClient<'_> {
                     make_item("user".into(), ItemKind::User, text),
                     true,
                 ));
+            }
+            Command::ForkSession(session) if self.can_fork && self.requests.len() < 64 => {
+                self.request(
+                    id,
+                    "session/fork",
+                    json!({"sessionId": session, "cwd": self.root, "mcpServers": []}),
+                    Request::Fork,
+                )?;
             }
             Command::Stop(key)
                 if self
@@ -1093,8 +1104,17 @@ impl WireClient for AcpClient<'_> {
                 .session_capabilities
                 .resume
                 .is_some();
+            self.can_fork = result["agentCapabilities"]["sessionCapabilities"]["fork"].is_object();
             self.ready = true;
             events.push(Event::ImageInput(self.images));
+            events.push(Event::Capabilities(Capabilities {
+                compact: false,
+                fork: self.can_fork,
+                rename: false,
+                archive: false,
+                review: false,
+                plan_mode: false,
+            }));
             events.push(Event::Ready {
                 login_required: false,
             });
@@ -1104,7 +1124,7 @@ impl WireClient for AcpClient<'_> {
             return Ok(());
         };
         match request {
-            Request::Session => {
+            Request::Session | Request::Fork => {
                 if let Some(session) = result["sessionId"].as_str().filter(|id| !id.is_empty()) {
                     let session_id = session.to_owned();
                     self.sessions.insert(session_id.clone());

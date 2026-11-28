@@ -500,6 +500,12 @@ impl App {
                 self.finish_agent_link(root, real, link, diff)
             }
             UserEvent::AgentWorktrees => self.poll_agent_worktrees(),
+            UserEvent::AgentReverted(root, turn, reverted, failed) => {
+                self.finish_agent_revert(root, turn, reverted, failed)
+            }
+            UserEvent::AgentCheckpoint(root, turn, checkpoint) => {
+                self.store_agent_checkpoint(root, turn, checkpoint)
+            }
             UserEvent::Definitions => self.poll_definitions(),
             UserEvent::FilesChanged => self.files_changed(),
             UserEvent::GitQuestion => self.poll_git_questions(),

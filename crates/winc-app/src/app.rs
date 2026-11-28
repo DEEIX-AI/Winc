@@ -141,6 +141,15 @@ pub enum UserEvent {
     AgentPath(PathBuf, Option<PathBuf>, agent::Link, bool),
     /// Background Git worktree listing or creation for the Agent panel completed.
     AgentWorktrees,
+    /// Background revert of Agent-modified files completed.
+    AgentReverted(
+        PathBuf,
+        Option<winc_agent::TurnKey>,
+        Vec<PathBuf>,
+        Vec<String>,
+    ),
+    /// Background pre-turn checkpoint snapshot completed for an Agent turn.
+    AgentCheckpoint(PathBuf, winc_agent::TurnKey, agent::TurnCheckpoint),
     /// 打开或另存为面板已关闭；取消时路径为 `None`。
     Picked(Pick, Option<PathBuf>),
     /// 全局搜索产生了新结果，或已搜索完成。

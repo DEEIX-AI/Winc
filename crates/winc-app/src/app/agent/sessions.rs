@@ -400,19 +400,19 @@ impl Panel {
                 session.flush_stream();
                 session.transcript.reset_follow_state();
                 session.draft = std::mem::replace(&mut self.field, TextField::multiline());
-                session.attachment = self.attachment.take();
-                session.image = self.image.take();
+                session.attachments = std::mem::take(&mut self.attachments);
+                session.images = std::mem::take(&mut self.images);
             }
             if let Some(session) = self.conversations.get_mut(&id) {
                 // The first submitted prompt starts in the unattached composer.
                 if had_selection || self.field.text().is_empty() {
                     std::mem::swap(&mut self.field, &mut session.draft);
                 }
-                if had_selection || session.image.is_some() {
-                    self.image = session.image.take();
+                if had_selection || !session.images.is_empty() {
+                    self.images = std::mem::take(&mut session.images);
                 }
-                if session.attachment.is_some() {
-                    self.attachment = session.attachment.take();
+                if had_selection || !session.attachments.is_empty() {
+                    self.attachments = std::mem::take(&mut session.attachments);
                 }
             }
             self.selected = Some(id);
@@ -423,6 +423,9 @@ impl Panel {
     pub(super) fn show_tab(&mut self, tab: Tab) {
         if tab != Tab::Chat {
             self.flush_all_streams();
+        }
+        if tab != Tab::History {
+            self.clear_history_focus();
         }
         if tab == Tab::History && self.tab != Tab::History && self.connection == Connection::Ready {
             self.refresh_history();
@@ -464,8 +467,8 @@ mod tests {
             id: 9,
             steer: false,
             text: "first prompt".into(),
-            attachment: None,
-            image: None,
+            attachments: Vec::new(),
+            images: Vec::new(),
         });
         panel.select("second".into());
         panel.field.set_text("second draft");

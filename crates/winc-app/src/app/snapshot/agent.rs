@@ -23,7 +23,7 @@ fn agent_panel_is_lazy_and_uses_the_multiline_input_pipeline() {
     let panel = app.agent.as_ref().unwrap();
     assert!(panel.standalone);
     assert!(app.agent_matches_workspace(panel));
-    assert!(panel.attachment.is_none());
+    assert!(panel.attachments.is_empty());
     assert!(app.editor.workspace.is_none());
     assert!(app.editor.active().is_none());
     assert!(app.layout.editor.w < editor_width);
@@ -82,7 +82,7 @@ fn agent_attaches_the_editor_selection_and_opens_local_references() {
     app.go_to(1, 4, 7);
     app.agent_attach(true);
     let panel = app.agent.as_ref().unwrap();
-    assert_eq!(panel.attachment.as_ref().unwrap().path(), "short.rs");
+    assert_eq!(panel.attachments[0].path(), "short.rs");
 
     let link = crate::app::agent::Link::parse("a.txt:2:5", true).unwrap();
     app.finish_agent_link(root.clone(), Some(root.join("a.txt")), link, false);

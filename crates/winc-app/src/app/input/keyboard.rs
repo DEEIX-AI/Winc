@@ -123,6 +123,7 @@ impl App {
         {
             if std::mem::take(&mut panel.permissions_open)
                 || std::mem::take(&mut panel.worktree_open)
+                || std::mem::take(&mut panel.review_open)
             {
                 self.request_redraw();
                 return;
@@ -130,6 +131,11 @@ impl App {
             if let Some(elicit) = panel.elicitation_mut()
                 && elicit.focused_field.take().is_some()
             {
+                self.ime.field_preedit.clear();
+                self.request_redraw();
+                return;
+            }
+            if panel.cancel_history_input() {
                 self.ime.field_preedit.clear();
                 self.request_redraw();
                 return;
@@ -201,6 +207,19 @@ impl App {
                     && self.ime.field_preedit.is_empty() =>
             {
                 if self
+                    .agent
+                    .as_ref()
+                    .is_some_and(|panel| panel.history_field_focused())
+                {
+                    if let Some(panel) = &mut self.agent {
+                        if panel.history_ui.renaming.is_some() {
+                            panel.commit_rename_session();
+                        } else {
+                            panel.open_first_filtered_history();
+                        }
+                    }
+                    self.request_redraw();
+                } else if self
                     .agent
                     .as_ref()
                     .is_some_and(|panel| panel.elicitation_field_focused())
