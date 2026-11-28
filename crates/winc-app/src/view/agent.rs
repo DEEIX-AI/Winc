@@ -898,38 +898,36 @@ pub(super) fn tooltip(app: &App) -> Option<(Rect, String)> {
     if !app.cursor_inside() {
         return None;
     }
-    let panel = app.agent.as_ref()?;
+    let panel = app.agent.as_deref()?;
     if !panel.shown {
         return None;
     }
     let (x, y) = app.mouse();
-    panel
-        .hits
-        .iter()
-        .chain(
-            app.agent_peer
-                .iter()
-                .filter(|_| app.agent_split)
-                .flat_map(|peer| &peer.hits),
-        )
-        .find_map(|(rect, hit)| {
-            if !rect.contains(x, y) {
-                return None;
-            }
-            let label = match hit {
-                Hit::Split => t!("agent-split"),
-                Hit::New => t!("agent-new"),
-                Hit::Show(Tab::History) => t!("agent-history"),
-                Hit::Retry => t!("agent-reconnect"),
-                Hit::SwitchProject => t!("agent-switch-project"),
-                Hit::ToggleWorktrees => t!("agent-worktree-tooltip"),
-                Hit::Compact => t!("agent-compact-tooltip"),
-                Hit::RevertAll | Hit::RevertFile(_) => t!("agent-revert-tooltip"),
-                Hit::ForkSession(_) => t!("agent-fork-tooltip"),
-                Hit::StartRenameSession(_) => t!("agent-rename-tooltip"),
-                Hit::ArchiveSession(_) => t!("agent-archive-tooltip"),
-                _ => return None,
-            };
-            Some((*rect, label.to_owned()))
+    std::iter::once(panel)
+        .chain(app.agent_peer.as_deref().filter(|_| app.agent_split))
+        .find_map(|panel| {
+            panel.hits.iter().find_map(|(rect, hit)| {
+                if !rect.contains(x, y) {
+                    return None;
+                }
+                let label = match hit {
+                    Hit::Maximize if panel.maximized => t!("agent-restore-panel"),
+                    Hit::Maximize => t!("agent-maximize-panel"),
+                    Hit::Split => t!("agent-split"),
+                    Hit::Close => t!("agent-close-sidebar"),
+                    Hit::New => t!("agent-new"),
+                    Hit::Show(Tab::History) => t!("agent-history"),
+                    Hit::Retry => t!("agent-reconnect"),
+                    Hit::SwitchProject => t!("agent-switch-project"),
+                    Hit::ToggleWorktrees => t!("agent-worktree-tooltip"),
+                    Hit::Compact => t!("agent-compact-tooltip"),
+                    Hit::RevertAll | Hit::RevertFile(_) => t!("agent-revert-tooltip"),
+                    Hit::ForkSession(_) => t!("agent-fork-tooltip"),
+                    Hit::StartRenameSession(_) => t!("agent-rename-tooltip"),
+                    Hit::ArchiveSession(_) => t!("agent-archive-tooltip"),
+                    _ => return None,
+                };
+                Some((*rect, label.to_owned()))
+            })
         })
 }

@@ -183,6 +183,58 @@ fn agent_header_groups_session_actions_before_panel_controls() {
 }
 
 #[test]
+fn agent_header_panel_controls_show_state_aware_tooltips() {
+    use crate::app::agent::Hit;
+
+    let mut app = blank_app(false);
+    app.window.controls = true;
+    app.toggle_agent();
+    app.pointer.cursor_inside = true;
+    paint(&mut app);
+
+    let control = |app: &App, wanted: &dyn Fn(&Hit) -> bool| {
+        app.agent
+            .as_ref()
+            .unwrap()
+            .hits
+            .iter()
+            .find_map(|(rect, hit)| wanted(hit).then_some(*rect))
+            .unwrap()
+    };
+    let hover = |app: &mut App, rect: Rect| {
+        app.on_mouse_move(rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+        crate::view::tests::tooltip(app).unwrap()
+    };
+
+    let maximize = control(&app, &|hit| matches!(hit, Hit::Maximize));
+    assert_eq!(
+        hover(&mut app, maximize),
+        (maximize, winc_i18n::t!("agent-maximize-panel").to_owned())
+    );
+
+    app.agent.as_mut().unwrap().maximized = true;
+    app.relayout();
+    paint(&mut app);
+    let restore = control(&app, &|hit| matches!(hit, Hit::Maximize));
+    assert_eq!(
+        hover(&mut app, restore),
+        (restore, winc_i18n::t!("agent-restore-panel").to_owned())
+    );
+
+    let split = control(&app, &|hit| matches!(hit, Hit::Split));
+    assert_eq!(
+        hover(&mut app, split),
+        (split, winc_i18n::t!("agent-split").to_owned())
+    );
+
+    let close = control(&app, &|hit| matches!(hit, Hit::Close));
+    assert_eq!(
+        hover(&mut app, close),
+        (close, winc_i18n::t!("agent-close-sidebar").to_owned())
+    );
+}
+
+#[test]
 fn agent_split_draws_solid_divider_without_bleeding_editor_underneath() {
     use crate::app::agent::Hit;
     use winit::window::CursorIcon;
