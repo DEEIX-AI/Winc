@@ -147,6 +147,7 @@ pub enum UserEvent {
         Option<winc_agent::TurnKey>,
         Vec<PathBuf>,
         Vec<String>,
+        Option<String>,
     ),
     /// Background pre-turn checkpoint snapshot completed for an Agent turn.
     AgentCheckpoint(PathBuf, winc_agent::TurnKey, agent::TurnCheckpoint),

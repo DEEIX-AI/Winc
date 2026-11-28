@@ -845,7 +845,7 @@ fn agent_preferences_round_trip_per_agent_and_ignore_empty_entries() {
                 },
             ),
             (
-                "gemini".into(),
+                "stale".into(),
                 AgentPreferences {
                     mode: Some("yolo".into()),
                     model: None,
@@ -868,7 +868,7 @@ fn agent_preferences_round_trip_per_agent_and_ignore_empty_entries() {
         })
     );
     assert_eq!(
-        parsed.agent_preferences.get("gemini"),
+        parsed.agent_preferences.get("stale"),
         Some(&AgentPreferences {
             mode: Some("yolo".into()),
             model: None,

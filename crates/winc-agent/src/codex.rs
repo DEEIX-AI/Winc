@@ -194,7 +194,6 @@ fn supervise(
 ) -> Result<(), Failure> {
     let (executable, args): (PathBuf, &[&str]) = match backend {
         Backend::Codex => (codex_path(executable)?, &["app-server"]),
-        Backend::Gemini => (acp_path("gemini")?, &["--acp"]),
         Backend::Antigravity => (acp_path("agy")?, &["acp"]),
         Backend::Claude => (acp_path("claude-agent-acp")?, &[]),
     };

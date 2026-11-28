@@ -1860,7 +1860,6 @@ fn draw_catalog(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect)
         Tab::Backends => [
             Backend::Codex,
             Backend::Claude,
-            Backend::Gemini,
             Backend::Antigravity,
         ]
         .into_iter()
@@ -2415,9 +2414,6 @@ fn draw_chat(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect) {
     panel.viewport = area;
     let older = panel.older();
     let backend = panel.backend;
-    let busy = panel.busy();
-    let panel_root = panel.root.clone();
-    let revert_map = panel.turn_revert_snapshot();
     let mut hits = std::mem::take(&mut panel.hits);
     let mut text = SelectionPaint {
         hits: std::mem::take(&mut panel.text_hits),
@@ -2427,14 +2423,6 @@ fn draw_chat(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect) {
     let scrollbar_opacity = panel.scrollbar_opacity(app.animations_on());
     let mut hide_scrollbar = false;
     if let Some(chat) = panel.transcript().filter(|chat| !chat.cards.is_empty()) {
-        let mut last_message_for_turn = std::collections::HashMap::new();
-        if !revert_map.is_empty() {
-            for (idx, card) in chat.cards.iter().enumerate() {
-                if card.item.kind == ItemKind::Message && revert_map.contains_key(&card.turn) {
-                    last_message_for_turn.insert(card.turn.clone(), chat.first + idx);
-                }
-            }
-        }
         chat.layout_processes(
             app.config.agent_expand_process.unwrap_or(true),
             app.animations_on(),
@@ -2688,29 +2676,6 @@ fn draw_chat(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect) {
                             p.text_muted,
                             time.intersect(area),
                         );
-                        if card.item.kind == ItemKind::Message
-                            && last_message_for_turn.get(&card.turn) == Some(&ordinal)
-                        {
-                            let revert_label = t!("agent-revert-turn");
-                            let revert_w = button_width(app, actions.frame, revert_label)
-                                .min((time.x - block.x - CARD_PAD - BUTTON_GAP).max(0.0));
-                            if revert_w >= 28.0 {
-                                let revert_rect = Rect::new(
-                                    time.x - BUTTON_GAP - revert_w,
-                                    copy.y,
-                                    revert_w,
-                                    copy.h,
-                                )
-                                .intersect(area);
-                                actions.button(
-                                    revert_rect,
-                                    revert_label,
-                                    Hit::RevertTurn(card.turn.clone()),
-                                    false,
-                                    !busy,
-                                );
-                            }
-                        }
                     }
                 } else if card.item.kind != ItemKind::Commentary {
                     let label = if card.item.kind == ItemKind::Compaction {
@@ -2747,18 +2712,6 @@ fn draw_chat(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect) {
                         }
                     };
                     let header = Rect::new(block.x + 1.0, y, (block.w - 2.0).max(0.0), TREE_ROW);
-                    let revert_files = if card.item.kind == ItemKind::FileChange
-                        && card.done
-                        && !card.item.files.is_empty()
-                        && let Some(changed) = revert_map.get(&card.turn)
-                    {
-                        crate::app::agent::reported_files(panel_root.as_deref(), &card.item.files)
-                            .into_iter()
-                            .filter(|full| changed.contains(full))
-                            .collect()
-                    } else {
-                        Vec::new()
-                    };
                     draw_tool_heading(
                         &mut actions,
                         card,
@@ -2766,8 +2719,6 @@ fn draw_chat(app: &App, frame: &mut Frame<'_>, panel: &mut Panel, area: Rect) {
                         header,
                         area,
                         &label,
-                        revert_files,
-                        !busy,
                     );
                 }
                 let row_top = y + header_height + content_top(card.item.kind);
@@ -2933,8 +2884,6 @@ fn draw_tool_heading(
     row: Rect,
     clip: Rect,
     label: &str,
-    revert_files: Vec<std::path::PathBuf>,
-    revert_enabled: bool,
 ) {
     let app = actions.app;
     let frame = &mut actions.frame;
@@ -2997,22 +2946,6 @@ fn draw_tool_heading(
                 ui_text_small(frame, app, badge.x + 4.0, badge, &text, color, hit);
                 end = badge.x - SIDEBAR_LIST_GAP;
             }
-        }
-    }
-    if !revert_files.is_empty() {
-        let revert_label = t!("agent-revert");
-        let w = button_width(app, actions.frame, revert_label)
-            .min((end - row.x - row.w * 0.35).max(0.0));
-        if w >= 28.0 {
-            let btn = Rect::new(end - w, row.y + 2.0, w, row.h - 4.0).intersect(hit);
-            actions.button(
-                btn,
-                revert_label,
-                Hit::RevertTurnFiles(card.turn.clone(), revert_files),
-                false,
-                revert_enabled,
-            );
-            end = btn.x - SIDEBAR_LIST_GAP;
         }
     }
     let frame = &mut actions.frame;
@@ -3469,10 +3402,7 @@ pub(super) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 Hit::TogglePlan => t!("agent-plan-tooltip"),
                 Hit::ToggleReview => t!("agent-review-tooltip"),
                 Hit::ToggleAutoContext => t!("agent-auto-context-tooltip"),
-                Hit::RevertAll | Hit::RevertFile(_) | Hit::RevertTurnFiles(..) => {
-                    t!("agent-revert-tooltip")
-                }
-                Hit::RevertTurn(_) => t!("agent-revert-turn-tooltip"),
+                Hit::RevertAll | Hit::RevertFile(_) => t!("agent-revert-tooltip"),
                 Hit::ForkSession(_) => t!("agent-fork-tooltip"),
                 Hit::StartRenameSession(_) => t!("agent-rename-tooltip"),
                 Hit::ArchiveSession(_) => t!("agent-archive-tooltip"),

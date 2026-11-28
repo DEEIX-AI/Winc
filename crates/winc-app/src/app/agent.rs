@@ -12,7 +12,7 @@ mod revert;
 mod scrollbar;
 mod sessions;
 mod stream;
-pub(crate) use editor::{Link, reported_files};
+pub(crate) use editor::Link;
 pub(crate) use revert::TurnCheckpoint;
 use sessions::Catalog;
 pub(crate) use sessions::Tab;
@@ -1163,8 +1163,6 @@ pub(crate) enum Hit {
     ToggleAutoContext,
     RevertAll,
     RevertFile(PathBuf),
-    RevertTurn(TurnKey),
-    RevertTurnFiles(TurnKey, Vec<PathBuf>),
     WorkspacePromptConfirm,
     WorkspacePromptCancel,
     HistorySearchFocus,
@@ -1686,27 +1684,6 @@ impl Panel {
         self.current().map(|session| &session.changes)
     }
 
-    pub(crate) fn turn_revert_snapshot(
-        &self,
-    ) -> HashMap<TurnKey, std::collections::HashSet<PathBuf>> {
-        let Some(session) = self.current() else {
-            return HashMap::new();
-        };
-        let mut map: HashMap<TurnKey, std::collections::HashSet<PathBuf>> = session
-            .turn_changes
-            .iter()
-            .map(|(turn, changes)| (turn.clone(), changes.keys().cloned().collect()))
-            .collect();
-        if let Some(turn) = &session.change_turn
-            && !session.changes.is_empty()
-        {
-            map.entry(turn.clone())
-                .or_default()
-                .extend(session.changes.keys().cloned());
-        }
-        map
-    }
-
     pub(crate) fn busy(&self) -> bool {
         self.current()
             .is_some_and(|s| s.running.is_some() || s.send_request.is_some())
@@ -1802,7 +1779,7 @@ impl Panel {
             Connection::Login => match self.backend {
                 Backend::Codex => t!("agent-login"),
                 Backend::Antigravity => t!("agent-antigravity-login"),
-                Backend::Claude | Backend::Gemini => t!("agent-backend-login"),
+                Backend::Claude => t!("agent-backend-login"),
             },
             Connection::Unavailable if self.backend != Backend::Codex => {
                 t!("agent-backend-unavailable")
@@ -3017,7 +2994,6 @@ fn failure(backend: Backend, error: Failure) -> String {
         Failure::ExecutableNotFound => match backend {
             Backend::Codex => t!("agent-no-executable").into(),
             Backend::Claude => t!("agent-no-claude").into(),
-            Backend::Gemini => t!("agent-no-gemini").into(),
             Backend::Antigravity => t!("agent-no-antigravity").into(),
         },
         Failure::Workspace => t!("agent-no-workspace").into(),
@@ -3113,7 +3089,6 @@ impl App {
         let standalone_dir = match panel.backend {
             Backend::Codex => "codex-chat",
             Backend::Claude => "claude-chat",
-            Backend::Gemini => "gemini-chat",
             Backend::Antigravity => "antigravity-chat",
         };
         panel.permissions_open = false;
@@ -3949,10 +3924,6 @@ impl App {
                 Hit::RevertFile(path) => {
                     let turn = panel.current().and_then(|s| s.change_turn.clone());
                     self.agent_revert_files(vec![path], turn);
-                }
-                Hit::RevertTurn(turn) => self.agent_revert_turn(turn),
-                Hit::RevertTurnFiles(turn, files) => {
-                    self.agent_revert_files(files, Some(turn));
                 }
                 Hit::HistorySearchFocus => {
                     panel.focus_history_filter();
@@ -5245,12 +5216,6 @@ mod tests {
                 .hits
                 .iter()
                 .any(|(_, hit)| matches!(hit, Hit::ChooseBackend(Backend::Claude)))
-        );
-        assert!(
-            panel
-                .hits
-                .iter()
-                .any(|(_, hit)| matches!(hit, Hit::ChooseBackend(Backend::Gemini)))
         );
         assert!(
             panel
@@ -7250,7 +7215,7 @@ mod tests {
         ));
         panel.event(Event::TurnEnded(turn2.clone(), TurnStatus::Completed));
 
-        // Changes tab exposes RevertAll and RevertFile for Turn 2.
+        // Revert actions live only in the Changes tab.
         app.agent.as_mut().unwrap().show_tab(Tab::Changes);
         paint(&mut app);
         let hits = &app.agent.as_ref().unwrap().hits;
@@ -7260,50 +7225,31 @@ mod tests {
                 .any(|(_, h)| matches!(h, Hit::RevertFile(p) if p == &root.join("a.txt")))
         );
 
-        // Chat tab exposes per-turn RevertTurn and expandable FileChange RevertTurnFiles.
+        // Chat history never exposes a direct revert action.
         app.agent.as_mut().unwrap().show_tab(Tab::Chat);
-        paint(&mut app);
-        let toggle_turn2 = app
-            .agent
-            .as_ref()
-            .unwrap()
-            .hits
-            .iter()
-            .rev()
-            .find_map(|(r, h)| matches!(h, Hit::ToggleProcess(_)).then_some(*r))
-            .expect("Turn 2 process toggle");
-        assert!(app.agent_click(
-            toggle_turn2.x + toggle_turn2.w * 0.5,
-            toggle_turn2.y + toggle_turn2.h * 0.5
-        ));
         paint(&mut app);
         let hits = &app.agent.as_ref().unwrap().hits;
         assert!(
             hits.iter()
-                .any(|(_, h)| matches!(h, Hit::RevertTurn(t) if t == &turn1))
+                .all(|(_, hit)| !matches!(hit, Hit::RevertAll | Hit::RevertFile(_)))
         );
-        assert!(
-            hits.iter()
-                .any(|(_, h)| matches!(h, Hit::RevertTurn(t) if t == &turn2))
-        );
-        assert!(hits.iter().any(|(_, h)| {
-            matches!(h, Hit::RevertTurnFiles(t, files) if t == &turn2 && files.contains(&root.join("a.txt")))
-        }));
 
-        // Revert Turn 2 restores Turn 1's state, then reverting Turn 1 restores pre-turn dirty edit.
-        click_hit(&mut app, |h| matches!(h, Hit::RevertTurn(t) if t == &turn2));
+        // Revert all from the Changes tab keeps a Git stash recovery point.
+        app.agent.as_mut().unwrap().show_tab(Tab::Changes);
+        click_hit(&mut app, |h| matches!(h, Hit::RevertAll));
         assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "t1\n");
         assert_eq!(
             std::fs::read_to_string(root.join("new.txt")).unwrap(),
             "created\n"
         );
-
-        click_hit(&mut app, |h| matches!(h, Hit::RevertTurn(t) if t == &turn1));
-        assert_eq!(
-            std::fs::read_to_string(root.join("a.txt")).unwrap(),
-            "dirty\n"
+        let stashes = std::process::Command::new("git")
+            .args(["-C", repo.to_str().unwrap(), "stash", "list"])
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&stashes.stdout).contains("winc-agent-revert-"),
+            "revert must leave a recoverable Git stash"
         );
-        assert!(!root.join("new.txt").exists());
 
         let _ = std::fs::remove_dir_all(&base);
     }

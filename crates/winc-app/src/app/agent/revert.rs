@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use winc_editor::format::Cancel;
 
@@ -79,25 +80,6 @@ impl App {
         self.agent_revert_files(paths, turn);
     }
 
-    /// Reverts all recorded file modifications from a specific turn.
-    pub(super) fn agent_revert_turn(&mut self, turn: TurnKey) {
-        let Some(paths) = self.agent.as_ref().and_then(|panel| {
-            let session = panel.current()?;
-            let paths: Vec<PathBuf> = session
-                .turn_changes
-                .get(&turn)
-                .map(|map| map.keys().cloned().collect())
-                .or_else(|| {
-                    (session.change_turn.as_ref() == Some(&turn))
-                        .then(|| session.changes.keys().cloned().collect())
-                })?;
-            (!paths.is_empty()).then_some(paths)
-        }) else {
-            return;
-        };
-        self.agent_revert_files(paths, Some(turn));
-    }
-
     /// Reverts the requested project-local files to their pre-turn state (or `HEAD`).
     pub(super) fn agent_revert_files(&mut self, paths: Vec<PathBuf>, turn: Option<TurnKey>) {
         let Some(panel) = self.agent.as_ref() else {
@@ -130,6 +112,18 @@ impl App {
                 .and_then(|s| s.turn_checkpoints.get(key).cloned())
         });
         let trusted_fp = winc_editor::git::find_root(&root).and_then(|repo| self.state.trusted_repo(&repo));
+        let backup = match stash_revert_backup(
+            self.git.tool.get().as_ref(),
+            &root,
+            &valid,
+            trusted_fp,
+        ) {
+            Ok(backup) => backup,
+            Err(error) => {
+                self.flash(t!("agent-revert-failed", error = error.as_str()));
+                return;
+            }
+        };
 
         let trash = self.trash;
         let Some(proxy) = self.link.proxy.clone() else {
@@ -142,7 +136,7 @@ impl App {
                 checkpoint.as_ref(),
                 trash,
             );
-            self.finish_agent_revert(root, turn, reverted, failed);
+            self.finish_agent_revert(root, turn, reverted, failed, backup);
             return;
         };
         let root_for_event = root.clone();
@@ -161,6 +155,7 @@ impl App {
                 turn,
                 reverted,
                 failed,
+                backup,
             ));
         });
     }
@@ -172,6 +167,7 @@ impl App {
         turn: Option<TurnKey>,
         reverted: Vec<PathBuf>,
         failed: Vec<String>,
+        backup: Option<String>,
     ) {
         let drop_reverted = |panel: &mut Panel| {
             if panel.root.as_deref() != Some(root.as_path()) {
@@ -219,7 +215,16 @@ impl App {
             let message = failed.join("; ");
             self.flash(t!("agent-revert-failed", error = message.as_str()));
         } else if !reverted.is_empty() {
-            self.flash(t!("agent-revert-done", count = reverted.len()));
+            if let Some(stash) = backup {
+                let stash = &stash[..stash.len().min(8)];
+                self.flash(t!(
+                    "agent-revert-done-stashed",
+                    count = reverted.len(),
+                    stash = stash
+                ));
+            } else {
+                self.flash(t!("agent-revert-done", count = reverted.len()));
+            }
         }
         self.request_redraw();
     }
@@ -320,6 +325,114 @@ fn dirty_paths_with_git_cli(repo: &Path) -> Vec<PathBuf> {
         }
     }
     out_paths
+}
+
+fn stash_revert_backup(
+    git: Option<&winc_editor::git::Git>,
+    root: &Path,
+    paths: &[PathBuf],
+    trusted_fp: Option<u64>,
+) -> Result<Option<String>, String> {
+    let Some(repo) = winc_editor::git::find_root(root) else {
+        return Ok(None);
+    };
+    let git = git.filter(|git| git.reaches(&repo));
+    if let (Some(git), Some(fingerprint)) = (git, trusted_fp) {
+        git.trust(&repo, fingerprint);
+    }
+    let relative: Vec<String> = paths
+        .iter()
+        .filter_map(|path| path.strip_prefix(&repo).ok())
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .filter(|path| !path.is_empty())
+        .collect();
+    if relative.is_empty() {
+        return Ok(None);
+    }
+    let before = stash_tip(git, &repo)?;
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs());
+    let message = format!("winc-agent-revert-{seconds}");
+    let mut args = vec![
+        "stash".to_owned(),
+        "push".to_owned(),
+        "--include-untracked".to_owned(),
+        "--message".to_owned(),
+        message,
+        "--".to_owned(),
+    ];
+    args.extend(relative);
+    operate_git(git, &repo, &args)?;
+    let Some(after) = stash_tip(git, &repo)? else {
+        return Ok(None);
+    };
+    if before.as_deref() == Some(after.as_str()) {
+        return Ok(None);
+    }
+    let short = &after[..after.len().min(8)];
+    let apply = ["stash", "apply", "--index", after.as_str()];
+    if let Err(error) = operate_git(git, &repo, &apply) {
+        return Err(format!(
+            "{}; {}",
+            error,
+            t!("agent-revert-backup-kept", stash = short)
+        ));
+    }
+    Ok(Some(after))
+}
+
+fn stash_tip(git: Option<&winc_editor::git::Git>, repo: &Path) -> Result<Option<String>, String> {
+    if let Some(git) = git {
+        return Ok(git.stash_tip(repo));
+    }
+    let output = run_git(
+        repo,
+        &["rev-parse", "--verify", "--quiet", "refs/stash"],
+    )?;
+    if !output.status.success() {
+        return Ok(None);
+    }
+    let tip = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    Ok((!tip.is_empty()).then_some(tip))
+}
+
+fn operate_git(
+    git: Option<&winc_editor::git::Git>,
+    repo: &Path,
+    args: &[impl AsRef<std::ffi::OsStr>],
+) -> Result<String, String> {
+    if let Some(git) = git {
+        return git.operate(repo, args);
+    }
+    let output = run_git(repo, args)?;
+    if output.status.success() {
+        return Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned());
+    }
+    let error = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    Err(if error.is_empty() {
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    } else {
+        error
+    })
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "Git stash snapshots run in the background before destructive Agent reverts"
+)]
+fn run_git(
+    repo: &Path,
+    args: &[impl AsRef<std::ffi::OsStr>],
+) -> Result<std::process::Output, String> {
+    let mut command = std::process::Command::new("git");
+    command.arg("-C").arg(repo).args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    command.output().map_err(|error| error.to_string())
 }
 
 fn revert_in_root(

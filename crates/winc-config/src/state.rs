@@ -83,7 +83,7 @@ impl AgentPreferences {
 pub struct State {
     /// 用户上次选择的 Codex 权限模式。
     pub agent_permissions: PermissionMode,
-    /// 各 Agent 上次选择的授权方式、模型和推理强度，键为 Agent 标识（如 `antigravity`、`claude`、`gemini`）。
+    /// 各 Agent 上次选择的授权方式、模型和推理强度，键为 Agent 标识（如 `antigravity`、`claude`）。
     pub agent_preferences: BTreeMap<String, AgentPreferences>,
     /// 最近打开的目录，最新的在前，不重复。
     pub recent: Vec<PathBuf>,

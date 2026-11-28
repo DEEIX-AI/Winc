@@ -17,8 +17,6 @@ pub enum Backend {
     Codex,
     /// Claude Agent SDK through the ACP adapter.
     Claude,
-    /// Gemini CLI in ACP mode.
-    Gemini,
     /// Antigravity CLI in ACP mode.
     Antigravity,
 }
@@ -29,7 +27,6 @@ impl Backend {
         match self {
             Self::Codex => "Codex",
             Self::Claude => "Claude",
-            Self::Gemini => "Gemini",
             Self::Antigravity => "Antigravity",
         }
     }
@@ -39,7 +36,6 @@ impl Backend {
         match self {
             Self::Codex => "codex",
             Self::Claude => "claude",
-            Self::Gemini => "gemini",
             Self::Antigravity => "antigravity",
         }
     }
