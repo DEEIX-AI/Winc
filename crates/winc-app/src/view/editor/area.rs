@@ -91,7 +91,8 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
     let conflicts = app.conflicts(index);
     let mut merge_hits = Vec::new();
 
-    // 与 `HEAD` 比较得到的改动绘制在行号右侧；改动卡片打开的一处在文字区铺一层底色。
+    // 与 `HEAD` 或已保存的版本比较得到的改动绘制在行号右侧；改动卡片打开的一处在文字区铺一层
+    // 底色。
     app.update_line_changes(index);
     let id = app.editor.documents[index].id;
 

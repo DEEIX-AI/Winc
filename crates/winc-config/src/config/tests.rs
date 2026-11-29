@@ -386,6 +386,7 @@ fn round_trips_through_json() {
         align_columns: Some(false),
         whole_lines: Some(true),
         minimap: Some(true),
+        mark_unsaved_changes: Some(true),
         outline: Some(false),
         render_whitespace: Some(RenderWhitespace::Trailing),
         diff_inline: Some(true),
@@ -472,6 +473,7 @@ fn round_trips_through_json() {
         git_log_placement: Some(LogPlacement::Editor),
         git_path: Some("C:\\Tools\\wslgit.exe".to_string()),
         remote_enabled: Some(true),
+        remote_remember_passwords: Some(false),
         remote_local_folders: BTreeMap::from([
             ("devbox:2222:/home/me".to_string(), r"Z:\".to_string()),
             ("me@build:/".to_string(), "~/mnt/build".to_string()),

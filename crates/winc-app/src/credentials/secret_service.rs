@@ -8,8 +8,6 @@ use std::collections::HashMap;
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 
-use super::SERVICE;
-
 const BUS: &str = "org.freedesktop.secrets";
 const ROOT: &str = "/org/freedesktop/secrets";
 /// 没有对象时接口返回的路径。
@@ -80,18 +78,18 @@ impl Session {
         String::from_utf8(value).map_err(|e| zbus::Error::Failure(e.to_string()))
     }
 
-    /// 在默认的密钥环中创建条目，替换属性相同的条目。
-    fn create(&self, name: &str, secret: &str) -> zbus::Result<()> {
+    /// 在默认的密钥环中创建服务 `service` 的条目，替换属性相同的条目。
+    fn create(&self, service: &str, name: &str, secret: &str) -> zbus::Result<()> {
         let collection: OwnedObjectPath = self.service()?.call("ReadAlias", &("default",))?;
         if collection.as_str() == NONE {
             return Err(zbus::Error::Failure("no default collection".to_owned()));
         }
-        let label = format!("{SERVICE}: {name}");
+        let label = format!("{service}: {name}");
         let mut properties: HashMap<&str, Value<'_>> = HashMap::new();
         properties.insert("org.freedesktop.Secret.Item.Label", Value::from(label));
         properties.insert(
             "org.freedesktop.Secret.Item.Attributes",
-            Value::from(attributes(Some(name))),
+            Value::from(attributes(service, Some(name))),
         );
         let secret = (
             ObjectPath::from(&self.path),
@@ -119,9 +117,9 @@ fn proxy<'a>(connection: &Connection, path: &'a str, interface: &str) -> zbus::R
     Proxy::new(connection, BUS, path, interface)
 }
 
-/// 返回条目的属性；`name` 为 `None` 时匹配全部条目。
-fn attributes(name: Option<&str>) -> HashMap<&str, &str> {
-    let mut attributes = HashMap::from([("service", SERVICE)]);
+/// 返回服务 `service` 的条目的属性；`name` 为 `None` 时匹配该服务的全部条目。
+fn attributes<'a>(service: &'a str, name: Option<&'a str>) -> HashMap<&'a str, &'a str> {
+    let mut attributes = HashMap::from([("service", service)]);
     if let Some(name) = name {
         attributes.insert("name", name);
     }
@@ -132,32 +130,37 @@ pub(super) fn available() -> bool {
     Session::open().is_ok()
 }
 
-pub(super) fn get(name: &str) -> Option<String> {
+pub(super) fn get(service: &str, name: &str) -> Option<String> {
     let session = Session::open().ok()?;
-    let items = session.search(&attributes(Some(name))).ok()?;
+    let items = session.search(&attributes(service, Some(name))).ok()?;
     session.secret(items.first()?).ok()
 }
 
-pub(super) fn set(name: &str, secret: &str) -> bool {
-    Session::open().is_ok_and(|session| session.create(name, secret).is_ok())
+pub(super) fn set(service: &str, name: &str, secret: &str) -> bool {
+    Session::open().is_ok_and(|session| session.create(service, name, secret).is_ok())
 }
 
-pub(super) fn delete(name: &str) {
+pub(super) fn delete(service: &str, name: &str) {
     let Ok(session) = Session::open() else {
         return;
     };
-    for item in session.search(&attributes(Some(name))).unwrap_or_default() {
+    for item in session
+        .search(&attributes(service, Some(name)))
+        .unwrap_or_default()
+    {
         if let Ok(item) = proxy(&session.connection, item.as_str(), "Item") {
             let _ = item.call::<_, _, OwnedObjectPath>("Delete", &());
         }
     }
 }
 
-pub(super) fn names() -> Vec<String> {
+pub(super) fn names(service: &str) -> Vec<String> {
     let Ok(session) = Session::open() else {
         return Vec::new();
     };
-    let items = session.search(&attributes(None)).unwrap_or_default();
+    let items = session
+        .search(&attributes(service, None))
+        .unwrap_or_default();
     items
         .iter()
         .filter_map(|item| {

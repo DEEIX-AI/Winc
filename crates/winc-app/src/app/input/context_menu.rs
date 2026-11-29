@@ -1167,6 +1167,8 @@ pub enum MenuTarget {
     TerminalShells,
     /// 提交视图改动列表里的一个文件。
     CommitFile(PathBuf),
+    /// 提交视图中一个仓库的标题行（含「没有更改的仓库」下的各行）：该仓库的根目录。
+    Repository(PathBuf),
     /// 新建工作树对话框的「基于」。
     FormBase,
     /// 推送对话框的远程。

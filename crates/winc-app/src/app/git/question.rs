@@ -414,6 +414,8 @@ impl App {
             | Prompt::HostKey { .. } => (TextField::masked(), DialogPart::Branch),
         };
         self.git.branch.asking = Some((asker, reply));
+        // 登录密码默认不记住；同一次连接中勾选过的，再次询问时保持勾选。
+        let checked = !matches!(prompt, Prompt::SshPassword { .. }) || self.remote_password_kept();
         let offered = remember.is_some();
         self.git.branch.remember = remember;
         // 远端仓库的操作提出的请求：答复会发到那台主机上，对话框标明它。
@@ -424,9 +426,9 @@ impl App {
             Asker::Remote => None,
         };
         self.show_form_dialog(FormKind::Question(prompt, origin), name, focus);
-        // 「记住密码」借用 `checkout` 一项，默认勾选。
+        // 「记住密码」借用 `checkout` 一项：HTTP(S) 密码默认勾选，SSH 登录密码见 `checked`。
         if let Some(dialog) = &mut self.overlays.form_dialog {
-            dialog.checkout = offered;
+            dialog.checkout = offered && checked;
         }
     }
 
@@ -462,8 +464,19 @@ impl App {
             let asker = self.git.branch.asking.as_ref().map(|(asker, _)| *asker);
             self.git.branch.password = asker.map(|asker| (asker, server.clone(), password));
         }
+        // 远程连接的登录密码：勾选「记住密码」时记下，连接成功后保存。
+        let login = match (prompt, &self.git.branch.asking) {
+            (Prompt::SshPassword { account, host }, Some((Asker::Remote, _))) => {
+                Some(format!("{account}@{host}"))
+            }
+            _ => None,
+        };
+        let chosen = self.git.branch.remember.is_some() && dialog.checkout;
         if let Some(flag) = self.git.branch.remember.take() {
             flag.store(dialog.checkout, std::sync::atomic::Ordering::Relaxed);
+        }
+        if let Some(login) = login {
+            self.keep_remote_password(login, &answer, chosen);
         }
         let asker = self.git.branch.asking.take().map(|(asker, reply)| {
             let _ = reply.send(answer);

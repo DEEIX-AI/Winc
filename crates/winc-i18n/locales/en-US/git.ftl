@@ -809,6 +809,8 @@ git-change-popup-modified = { $count ->
    *[other] Modified { $count } lines
 }
 git-change-popup-not-in-head = New file, not in the last commit
+git-change-popup-saved = Saved version
+git-change-popup-not-saved = Not in the saved version
 git-change-popup-more-lines = { $count ->
     [one] { $count } more line not shown
    *[other] { $count } more lines not shown

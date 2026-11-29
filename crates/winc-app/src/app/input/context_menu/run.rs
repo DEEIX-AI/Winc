@@ -48,6 +48,7 @@ impl App {
             MenuTarget::Tree(path) => self.run_tree_command(command, path),
             MenuTarget::Tab(id) => self.run_tab_command(command, id),
             MenuTarget::CommitFile(path) => self.run_commit_file_command(command, path),
+            MenuTarget::Repository(root) => self.run_repository_command(command, &root),
             // 提交上的分支子菜单：分支按弹出菜单时的列表解释。
             MenuTarget::LogCommit(_) | MenuTarget::HistoryCommit(_)
                 if let MenuCommand::GitBranch(op, i) = command =>
@@ -694,6 +695,17 @@ impl App {
             MenuCommand::RemoveBookmark => self.set_bookmark(false),
             MenuCommand::ListBookmarks => self.list_bookmarks(),
             MenuCommand::CopyReference => self.copy_reference(false),
+            _ => {}
+        }
+    }
+
+    /// 执行提交视图中仓库标题行的菜单命令，都作用于该仓库的根目录 `root`。
+    fn run_repository_command(&mut self, command: MenuCommand, root: &Path) {
+        match command {
+            MenuCommand::Reveal => self.reveal_in_file_manager(root),
+            MenuCommand::OpenInTerminal => self.open_in_terminal(Some(root)),
+            MenuCommand::CopyPath => self.copy_path(root, false),
+            MenuCommand::CopyRelativePath => self.copy_path(root, true),
             _ => {}
         }
     }

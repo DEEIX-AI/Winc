@@ -8,6 +8,7 @@
 //! 模块关闭时命令不可用，不启动 `ssh`；关闭模块会断开已有的连接。
 
 pub(crate) mod mounts;
+pub(crate) mod passwords;
 pub(crate) mod picker;
 mod programs;
 mod shell_setup;
@@ -117,6 +118,9 @@ pub(crate) struct RemoteState {
     questions: (Sender<Question>, Receiver<Question>),
     /// 用户是否关闭了本次连接的询问对话框：随后的失败按取消提示。
     pub(in crate::app) declined: bool,
+    /// 本次连接中用户勾选「记住密码」后答复的登录密码：（`用户@主机`，密码）。只在连接期间
+    /// 留在内存中，连接成功后保存到系统的凭据存储（见 [`passwords`]）。
+    password: Option<(String, String)>,
     /// 是否已提示过当前目录所在主机的连接中断：重新连接之前不重复提示。
     lost: bool,
     /// 中止正在进行的连接；没有连接在进行时为 `None`。
@@ -148,6 +152,7 @@ impl Default for RemoteState {
             outcome: Arc::default(),
             questions: channel(),
             declined: false,
+            password: None,
             lost: false,
             abort: None,
             stage: Arc::default(),
@@ -917,6 +922,8 @@ impl App {
         self.remote.connecting = Some(target.clone());
         self.remote.after = after;
         self.remote.declined = false;
+        self.remote.password = None;
+        let allowed = self.config.remote_remember_passwords == Some(true);
         let slot = Arc::clone(&self.remote.outcome);
         let wake = self.link.proxy.clone();
         let staged = wake.clone();
@@ -934,12 +941,20 @@ impl App {
                 };
                 Arc::new(notify) as Notify
             });
-            let listener = wake.filter(|_| !quiet).and_then(|proxy| {
-                Listener::bind(false, move |question| {
-                    let _ = questions.send(question);
-                    let _ = proxy.send_event(UserEvent::RemoteQuestion);
-                })
-            });
+            let passwords = passwords::Passwords::new(target.as_str(), allowed);
+            let listener = match wake {
+                Some(proxy) if !quiet => Listener::bind(false, move |question| {
+                    if let Some(question) = passwords.screen(question) {
+                        let _ = questions.send(question);
+                        let _ = proxy.send_event(UserEvent::RemoteQuestion);
+                    }
+                }),
+                // 自动重新连接只用保存的密码答复，其余请求按取消答复，同不提问时直接失败。
+                _ if quiet && passwords.saved() => Listener::bind(false, move |question| {
+                    drop(passwords.screen(question));
+                }),
+                _ => None,
+            };
             let report = |reached| {
                 *stage.lock().unwrap_or_else(PoisonError::into_inner) = Some(reached);
                 if let Some(proxy) = &staged {
@@ -993,6 +1008,7 @@ impl App {
             Ok(_) if aborted => Err(String::new()),
             other => other,
         };
+        self.settle_remote_password(target.as_str(), outcome.is_ok());
         // 连接的提示到此为止；它的按钮已经没有可取消的对象。
         self.dismiss_notice(NoticeKey::Connect);
         // 经对话框连接：失败的原因写在对话框里（用户取消了询问时不写），改了可以再连。

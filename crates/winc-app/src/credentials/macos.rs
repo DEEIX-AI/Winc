@@ -5,29 +5,27 @@ use security_framework::passwords::{
     delete_generic_password, get_generic_password, set_generic_password,
 };
 
-use super::SERVICE;
-
 pub(super) fn available() -> bool {
     true
 }
 
-pub(super) fn get(name: &str) -> Option<String> {
-    let secret = get_generic_password(SERVICE, name).ok()?;
+pub(super) fn get(service: &str, name: &str) -> Option<String> {
+    let secret = get_generic_password(service, name).ok()?;
     String::from_utf8(secret).ok()
 }
 
-pub(super) fn set(name: &str, secret: &str) -> bool {
-    set_generic_password(SERVICE, name, secret.as_bytes()).is_ok()
+pub(super) fn set(service: &str, name: &str, secret: &str) -> bool {
+    set_generic_password(service, name, secret.as_bytes()).is_ok()
 }
 
-pub(super) fn delete(name: &str) {
-    let _ = delete_generic_password(SERVICE, name);
+pub(super) fn delete(service: &str, name: &str) {
+    let _ = delete_generic_password(service, name);
 }
 
-pub(super) fn names() -> Vec<String> {
+pub(super) fn names(service: &str) -> Vec<String> {
     let found = ItemSearchOptions::new()
         .class(ItemClass::generic_password())
-        .service(SERVICE)
+        .service(service)
         .limit(Limit::All)
         .load_attributes(true)
         .search()

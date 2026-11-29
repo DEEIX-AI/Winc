@@ -648,6 +648,8 @@ git-change-popup-added = 新增 { $count } 行
 git-change-popup-deleted = 删除 { $count } 行
 git-change-popup-modified = 修改 { $count } 行
 git-change-popup-not-in-head = 新文件，上次提交中不存在
+git-change-popup-saved = 已保存的版本
+git-change-popup-not-saved = 已保存的版本中不存在
 git-change-popup-more-lines = 另有 { $count } 行未显示
 
 ## 提交视图的文件列表

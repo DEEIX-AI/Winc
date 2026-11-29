@@ -1,4 +1,4 @@
-//! 设置的分类：各页的标题和每页分组列出的设置项。
+//! 设置的分类：各页的标题、每页分组列出的设置项，以及每个设置项所在的页。
 
 use super::*;
 
@@ -22,6 +22,8 @@ pub enum SettingsPage {
     Git,
     /// 终端：默认 shell、面板位置、字体、字号、字重和终端行为。
     Terminal,
+    /// 远程：SSH 远程的选项；模块关闭时不列出。
+    Remote,
     /// AI：模型服务的地址、密钥、接口协议、调用的模型和超时时间。
     Ai,
     /// 模块：可选模块的开关。
@@ -37,11 +39,12 @@ pub enum SettingsPage {
 pub struct Modules {
     pub git: bool,
     pub terminal: bool,
+    pub remote: bool,
 }
 
 impl SettingsPage {
     /// 全部分类，顺序与分类栏从上到下的顺序一致。
-    pub const ALL: [SettingsPage; 12] = [
+    pub const ALL: [SettingsPage; 13] = [
         SettingsPage::General,
         SettingsPage::Appearance,
         SettingsPage::Editor,
@@ -50,6 +53,7 @@ impl SettingsPage {
         SettingsPage::Format,
         SettingsPage::Git,
         SettingsPage::Terminal,
+        SettingsPage::Remote,
         SettingsPage::Ai,
         SettingsPage::Modules,
         SettingsPage::Keys,
@@ -61,6 +65,7 @@ impl SettingsPage {
         Self::ALL.into_iter().filter(move |&page| match page {
             SettingsPage::Git => modules.git,
             SettingsPage::Terminal => modules.terminal,
+            SettingsPage::Remote => modules.remote,
             _ => true,
         })
     }
@@ -76,6 +81,7 @@ impl SettingsPage {
             SettingsPage::Format => t!("settings-page-format"),
             SettingsPage::Git => t!("settings-page-git"),
             SettingsPage::Terminal => t!("settings-page-terminal"),
+            SettingsPage::Remote => t!("settings-page-remote"),
             SettingsPage::Ai => t!("settings-page-ai"),
             SettingsPage::Modules => t!("settings-page-modules"),
             SettingsPage::Keys => t!("settings-page-keys"),
@@ -169,7 +175,13 @@ impl SettingsPage {
                 ),
                 group(
                     t!("settings-group-display"),
-                    vec![S::LineNumbers, S::EditorRulers, S::Minimap, S::StickyScroll],
+                    vec![
+                        S::LineNumbers,
+                        S::EditorRulers,
+                        S::Minimap,
+                        S::StickyScroll,
+                        S::UnsavedChanges,
+                    ],
                 ),
                 group(
                     t!("settings-group-text"),
@@ -335,6 +347,10 @@ impl SettingsPage {
                     S::AiTimeout,
                 ],
             )],
+            SettingsPage::Remote => vec![group(
+                t!("settings-group-sign-in"),
+                vec![S::RemoteRememberPasswords],
+            )],
             SettingsPage::Modules => vec![group(
                 t!("settings-page-modules"),
                 vec![S::GitModule, S::TerminalModule, S::RemoteModule],
@@ -382,6 +398,106 @@ impl SettingsPage {
         match self {
             SettingsPage::Keys => Setting::KeySearch,
             page => page.sections(&Listed::default())[0].items[0],
+        }
+    }
+}
+
+impl Setting {
+    /// 返回该设置项所在的页。
+    pub fn page(self) -> SettingsPage {
+        use Setting as S;
+        match self {
+            S::Language | S::RestoreFolder | S::NewFileOnStartup | S::RestoreWindow => {
+                SettingsPage::General
+            }
+            S::AutoSave | S::HotExit | S::ConfirmClose | S::QuitOnLastWindowClose => {
+                SettingsPage::General
+            }
+            S::CheckUpdates | S::SystemProxy => SettingsPage::General,
+            S::Theme | S::LightTheme | S::DarkTheme | S::UiFont | S::UiSize | S::FontWeight => {
+                SettingsPage::Appearance
+            }
+            S::Zoom | S::StatusBar | S::Animations | S::SmoothScrolling | S::SystemTitleBar => {
+                SettingsPage::Appearance
+            }
+            S::BackgroundImage | S::BackgroundFit | S::BackgroundOpacity | S::NewTheme(_) => {
+                SettingsPage::Appearance
+            }
+            S::EditorFont | S::EditorSize | S::EditorFontWeight | S::TabWidth => {
+                SettingsPage::Editor
+            }
+            S::EditorLigatures => SettingsPage::Editor,
+            S::LineNumbers | S::WordWrap | S::EditorRulers => SettingsPage::Editor,
+            S::AlignColumns => SettingsPage::Editor,
+            S::Minimap | S::StickyScroll | S::RenderWhitespace | S::RenderLineEndings => {
+                SettingsPage::Editor
+            }
+            S::UnsavedChanges => SettingsPage::Editor,
+            S::WholeLines | S::CursorStyle | S::SmoothCaret => SettingsPage::Editor,
+            S::CursorBlinking | S::DragAndDrop => SettingsPage::Editor,
+            S::FullTabNames => SettingsPage::Files,
+            S::DefaultLanguage | S::DetectLanguageOnPaste | S::VimMode | S::VimClipboard => {
+                SettingsPage::Editor
+            }
+            S::VimRelativeNumber | S::VimYankHighlight | S::VimKey(_) => SettingsPage::Editor,
+            S::PreviewOnClick | S::DropFolder | S::CompactFolders | S::Outline | S::FindInFiles => {
+                SettingsPage::Files
+            }
+            S::AutoReveal => SettingsPage::Files,
+            S::MarkdownFont
+            | S::MarkdownSize
+            | S::TextWidth
+            | S::MarkdownLineNumbers
+            | S::MarkdownDrag => SettingsPage::Markdown,
+            S::RemoteImages | S::MarkdownShortcuts | S::MarkdownFocus | S::MarkdownTypewriter => {
+                SettingsPage::Markdown
+            }
+            S::MarkdownSelectionToolbar | S::LatexPath | S::SplitPreviewPosition => {
+                SettingsPage::Markdown
+            }
+            S::FormatOnSave | S::FixOnSave | S::SkipOnSave | S::FormatCommand(_) => {
+                SettingsPage::Format
+            }
+            S::FixCommand(_) | S::AddLanguage | S::AddFixLanguage => SettingsPage::Format,
+            S::TerminalShell | S::TerminalPosition | S::TerminalTabPosition | S::TerminalFont => {
+                SettingsPage::Terminal
+            }
+            S::TerminalSize | S::TerminalFontWeight | S::TerminalCopyOnSelect => {
+                SettingsPage::Terminal
+            }
+            S::TerminalRightClick | S::TerminalCursorStyle | S::TerminalCursorBlinking => {
+                SettingsPage::Terminal
+            }
+            S::TerminalConfirmClose | S::TerminalPrompt | S::TerminalShellIntegration => {
+                SettingsPage::Terminal
+            }
+            S::TerminalApplicationPriority | S::TerminalOptionAsMeta => SettingsPage::Terminal,
+            S::GitPath
+            | S::GitOpenWorktree
+            | S::GitLogPlacement
+            | S::GitStagingArea
+            | S::GitTree
+            | S::DiffInline
+            | S::DiffCollapse => SettingsPage::Git,
+            S::GitCombinedDiff | S::GitScanDepth => SettingsPage::Git,
+            S::GitInlineBlame | S::GitPullMode | S::GitConfirmPush | S::GitAutoFetch => {
+                SettingsPage::Git
+            }
+            S::GitCommitHistory | S::GitLineCounts => SettingsPage::Git,
+            S::GitRememberCredentials | S::GitTrustAllRepositories => SettingsPage::Git,
+            S::GitGenerateCommitMessage => SettingsPage::Git,
+            S::AiBaseUrl | S::AiApiKey | S::AiProtocol | S::AiModel | S::AiTimeout => {
+                SettingsPage::Ai
+            }
+            S::ExplorerMenu | S::FileAssociations => SettingsPage::General,
+            S::ExportSettings | S::ImportSettings => SettingsPage::General,
+            S::GitModule | S::TerminalModule | S::RemoteModule => SettingsPage::Modules,
+            S::RemoteRememberPasswords => SettingsPage::Remote,
+            S::Version | S::Updates | S::ReleaseNotes | S::Website | S::Repository => {
+                SettingsPage::About
+            }
+            S::Community | S::License => SettingsPage::About,
+            S::Keymap | S::KeyMatches | S::KeySearch => SettingsPage::Keys,
         }
     }
 }

@@ -1,8 +1,9 @@
-//! 点击行号栏改动标记后打开的卡片：上方是标题栏，下方是该处改动在 `HEAD` 中的原内容。
+//! 点击行号栏改动标记后打开的卡片：上方是标题栏，下方是该处改动在基准（`HEAD` 或已保存的
+//! 版本）中的原内容。
 //!
 //! 标题栏左侧是与标记同色的竖条、「修改 2 行」（或「新增」「删除」）和基准版本，右侧是「1 / 4」、
 //! 上一处、下一处、回滚、在差异视图中打开、关闭。原内容是回滚后会回来、保留改动则被替换掉的
-//! 文字，使用删除的底色，每行前有「−」，开启行号时还显示该行在 `HEAD` 中的行号。
+//! 文字，使用删除的底色，每行前有「−」，开启行号时还显示该行在基准中的行号。
 //! 卡片与编辑区同宽，位于 `ChangePopup::anchor` 指定的各行下方，空间不足时位于上方，
 //! 上下边落在行的分界上。坐标均为逻辑像素，原点在窗口左上角。
 
@@ -66,11 +67,14 @@ pub(in crate::view) fn draw_change_popup(app: &mut App, frame: &mut Frame<'_>) {
         (_, true) => t!("git-change-popup-deleted", count = lines),
         _ => t!("git-change-popup-modified", count = lines),
     };
-    // 说明下方内容所属的版本；新增的块没有原内容，说明该内容不在 `HEAD` 中。
-    let note = match (hunk.old.is_empty(), app.git.changes.short_head()) {
-        (true, _) => t!("git-change-popup-not-in-head").to_owned(),
-        (false, Some(oid)) => format!("HEAD · {oid}"),
-        (false, None) => "HEAD".to_owned(),
+    // 说明下方内容所属的版本；新增的块没有原内容，说明该内容不在基准中。
+    let saved = app.git.changes.against_saved(popup.doc);
+    let note = match (hunk.old.is_empty(), saved, app.git.changes.short_head()) {
+        (true, true, _) => t!("git-change-popup-not-saved").to_owned(),
+        (true, false, _) => t!("git-change-popup-not-in-head").to_owned(),
+        (false, true, _) => t!("git-change-popup-saved").to_owned(),
+        (false, false, Some(oid)) => format!("HEAD · {oid}"),
+        (false, false, None) => "HEAD".to_owned(),
     };
     let mut counter = String::new();
     let _ = write!(counter, "{} / {count}", popup.hunk + 1);

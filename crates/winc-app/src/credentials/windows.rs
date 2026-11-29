@@ -11,11 +11,9 @@ use windows_sys::Win32::Security::Credentials::{
     CredFree, CredReadW, CredWriteW,
 };
 
-use super::SERVICE;
-
-/// 返回条目 `name` 在凭据管理器中的目标名，以 NUL 结尾。
-fn target(name: &str) -> Vec<u16> {
-    format!("{SERVICE}:{name}")
+/// 返回服务 `service` 的条目 `name` 在凭据管理器中的目标名，以 NUL 结尾。
+fn target(service: &str, name: &str) -> Vec<u16> {
+    format!("{service}:{name}")
         .encode_utf16()
         .chain([0])
         .collect()
@@ -25,8 +23,8 @@ pub(super) fn available() -> bool {
     true
 }
 
-pub(super) fn get(name: &str) -> Option<String> {
-    let target = target(name);
+pub(super) fn get(service: &str, name: &str) -> Option<String> {
+    let target = target(service, name);
     let mut found = MaybeUninit::<*mut CREDENTIALW>::uninit();
     // SAFETY: `target` 以 NUL 结尾，`found` 是有效的输出指针。
     let read = unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, found.as_mut_ptr()) };
@@ -53,8 +51,8 @@ pub(super) fn get(name: &str) -> Option<String> {
     String::from_utf8(secret).ok()
 }
 
-pub(super) fn set(name: &str, secret: &str) -> bool {
-    let mut target = target(name);
+pub(super) fn set(service: &str, name: &str, secret: &str) -> bool {
+    let mut target = target(service, name);
     let mut secret = secret.as_bytes().to_vec();
     let Ok(size) = u32::try_from(secret.len()) else {
         return false;
@@ -80,14 +78,14 @@ pub(super) fn set(name: &str, secret: &str) -> bool {
     unsafe { CredWriteW(&credential, 0) != 0 }
 }
 
-pub(super) fn delete(name: &str) {
-    let target = target(name);
+pub(super) fn delete(service: &str, name: &str) {
+    let target = target(service, name);
     // SAFETY: `target` 以 NUL 结尾。
     unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) };
 }
 
-pub(super) fn names() -> Vec<String> {
-    let filter = target("*");
+pub(super) fn names(service: &str) -> Vec<String> {
+    let filter = target(service, "*");
     let mut count = 0;
     let mut found = MaybeUninit::<*mut *mut CREDENTIALW>::uninit();
     // SAFETY: `filter` 以 NUL 结尾，`count`、`found` 是有效的输出指针。
@@ -100,7 +98,7 @@ pub(super) fn names() -> Vec<String> {
     if found.is_null() {
         return Vec::new();
     }
-    let prefix = format!("{SERVICE}:");
+    let prefix = format!("{service}:");
     // SAFETY: `found` 非空，指向 `count` 个凭据指针；非空的目标名以 NUL 结尾。
     let names = unsafe {
         std::slice::from_raw_parts(found, count as usize)

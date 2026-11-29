@@ -358,3 +358,167 @@ fn shoot_overview_ruler() {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+/// 不在仓库中的文件：默认不标；开启「标记未保存的修改」后与已保存的版本比较，修改、删除、新增的
+/// 行都有标记，卡片可以回滚；没有未保存的修改（撤销回去、保存之后）时不标，保存后按新的版本比较。
+#[test]
+fn unsaved_changes_are_marked_against_the_saved_version_when_turned_on() {
+    let dir = sample_folder("unsaved-marks");
+    let path = dir.join("notes.txt");
+    let text: String = (0..20).map(|i| format!("line {i}\n")).collect();
+    std::fs::write(&path, &text).unwrap();
+    let mut app = app_with(&path, false);
+    let settle = |app: &mut App| {
+        paint(app);
+        paint(app);
+    };
+    let edit_at = |app: &mut App, line: usize, inserted: &str| {
+        let pos = app.editor.active().unwrap().text().line_start(line);
+        app.select(pos, pos);
+        app.run(winc_editor::Command::Insert(inserted.into()));
+        settle(app);
+    };
+    settle(&mut app);
+    let id = app.editor.active().unwrap().id;
+    let hunks = |app: &App| app.git.changes.hunks(id).to_vec();
+
+    edit_at(&mut app, 2, "x");
+    assert!(hunks(&app).is_empty());
+    assert!(!app.switch_on(Setting::UnsavedChanges));
+    app.settings_toggle(Setting::UnsavedChanges);
+    assert!(app.switch_on(Setting::UnsavedChanges));
+    assert_eq!(app.config.mark_unsaved_changes, Some(true));
+    settle(&mut app);
+    let found = hunks(&app);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!((found[0].old.clone(), found[0].new.clone()), (2..3, 2..3));
+    assert!(app.git.changes.against_saved(id));
+
+    // 新增一行、删掉最后一行：各是一处改动。
+    edit_at(&mut app, 10, "added\n");
+    let end = app.editor.active().unwrap().text().end_pos();
+    let last = app.editor.active().unwrap().text().line_start(20);
+    app.select(last, end);
+    app.run(winc_editor::Command::Insert(String::new()));
+    settle(&mut app);
+    let found = hunks(&app);
+    assert_eq!(found.len(), 3, "{found:?}");
+    assert!(found[1].old.is_empty() && found[2].new.is_empty());
+
+    // 卡片：说明是已保存的版本；回滚第一处，第 3 行恢复为已保存的内容。
+    app.select(0, 0);
+    app.editor.active_mut().unwrap().scroll_line = 0.0;
+    settle(&mut app);
+    let l = app.layout;
+    let (x, y) = (
+        crate::app::mark_x(l.gutter, true) + 1.0,
+        l.text.y + 2.5 * app.fonts.line_height,
+    );
+    assert_eq!(app.hover_at(x, y), Hover::ChangeMark(0));
+    click(&mut app, (x, y));
+    assert!(app.git.changes.popup.is_some());
+    app.press_change(ChangeTarget::Revert);
+    settle(&mut app);
+    let now = app
+        .editor
+        .active()
+        .unwrap()
+        .text_range(0, usize::MAX)
+        .unwrap();
+    assert!(now.starts_with("line 0\nline 1\nline 2\n"), "{now}");
+    assert_eq!(hunks(&app).len(), 2);
+
+    // 撤销回已保存的内容：没有未保存的修改，不标。
+    while app.editor.active().unwrap().is_dirty() {
+        app.run(winc_editor::Command::Undo);
+    }
+    settle(&mut app);
+    assert!(hunks(&app).is_empty());
+
+    // 保存之后不标；再改，按新保存的版本比较。
+    edit_at(&mut app, 0, "y");
+    assert_eq!(hunks(&app).len(), 1);
+    assert!(app.run_action(Action::Save));
+    settle(&mut app);
+    assert!(!app.editor.active().unwrap().is_dirty());
+    assert!(hunks(&app).is_empty());
+    edit_at(&mut app, 5, "z");
+    let found = hunks(&app);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].new, 5..6);
+
+    // 关掉设置：不再标。
+    app.settings_toggle(Setting::UnsavedChanges);
+    settle(&mut app);
+    assert!(hunks(&app).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 仓库中、`HEAD` 里有的文件仍与 `HEAD` 比较，开启「标记未保存的修改」也一样；尚未提交的新文件
+/// 改为与已保存的版本比较。
+#[test]
+fn files_in_head_keep_git_marks_and_new_files_fall_back_to_the_saved_version() {
+    let Some((mut app, root)) = git_app("git-unsaved-marks", true) else {
+        return;
+    };
+    app.config.mark_unsaved_changes = Some(true);
+    app.open_path(&root.join("src/main.rs"));
+    paint(&mut app);
+    paint(&mut app);
+    let id = app.editor.active().unwrap().id;
+    assert_eq!(app.git.changes.hunks(id).len(), 2);
+    assert!(!app.git.changes.against_saved(id));
+
+    let new = root.join("src/fresh.rs");
+    std::fs::write(&new, "fn fresh() {}\n").unwrap();
+    app.open_path(&new);
+    paint(&mut app);
+    paint(&mut app);
+    let id = app.editor.active().unwrap().id;
+    assert!(app.git.changes.hunks(id).is_empty());
+    app.select(0, 0);
+    app.run(winc_editor::Command::Insert("// note\n".into()));
+    paint(&mut app);
+    paint(&mut app);
+    assert_eq!(app.git.changes.hunks(id).len(), 1);
+    assert!(app.git.changes.against_saved(id));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 截图：不在仓库中的文件开启「标记未保存的修改」后，行号栏的修改、新增、删除标记和打开的卡片。
+#[test]
+#[ignore = "截图，手动运行"]
+fn shoot_unsaved_change_marks() {
+    for dark in [false, true] {
+        let name = if dark {
+            "unsaved-marks-dark"
+        } else {
+            "unsaved-marks-light"
+        };
+        let dir = sample_folder(name);
+        let path = dir.join("notes.txt");
+        let text: String = (0..20).map(|i| format!("line {i}\n")).collect();
+        std::fs::write(&path, &text).unwrap();
+        let mut app = app_with(&path, dark);
+        app.config.mark_unsaved_changes = Some(true);
+        let doc = app.editor.active().unwrap();
+        let (a, b) = (doc.text().line_start(2), doc.text().line_start(8));
+        app.select(b, b);
+        app.run(winc_editor::Command::Insert("added line\n".into()));
+        app.select(a, a);
+        app.run(winc_editor::Command::Insert("edited ".into()));
+        let doc = app.editor.active().unwrap();
+        let (from, to) = (doc.text().line_start(14), doc.text().line_start(15));
+        app.select(from, to);
+        app.run(winc_editor::Command::Insert(String::new()));
+        app.select(0, 0);
+        paint(&mut app);
+        paint(&mut app);
+        let l = app.layout;
+        let x = crate::app::mark_x(l.gutter, true) + 1.0;
+        let y = l.text.y + 2.5 * app.fonts.line_height;
+        click(&mut app, (x, y));
+        shoot(&mut app, name);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

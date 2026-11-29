@@ -818,3 +818,61 @@ fn switching_from_a_scrolled_list_keeps_the_clicked_row_in_place() {
 
     let _ = std::fs::remove_dir_all(a.parent().unwrap());
 }
+
+/// 右键「提交」面板里的仓库行：菜单同文件树中目录的四项，都作用于点中的那个仓库的根目录，不切换
+/// 当前仓库；当前仓库、有更改的其他仓库和「没有更改的仓库」下的各行都有这个菜单。仓库就是打开的
+/// 目录时没有相对路径，同文件树的根目录。
+#[test]
+fn repository_rows_offer_the_folder_menu_for_their_own_root() {
+    use crate::app::input::context_menu::repository_menu;
+
+    let Some((mut app, a, b)) = two_repositories("git-repository-menu", false) else {
+        return;
+    };
+    app.run_action(Action::ShowCommit);
+    paint(&mut app);
+    assert_eq!(app.git.root.as_ref(), Some(&a));
+    let hit = |app: &App, t: CommitTarget| app.hits.commit.iter().find(|(_, h)| *h == t).unwrap().0;
+    let all = vec![
+        (MenuCommand::Reveal, true),
+        (MenuCommand::OpenInTerminal, true),
+        (MenuCommand::CopyPath, true),
+        (MenuCommand::CopyRelativePath, true),
+    ];
+
+    let current = hit(&app, CommitTarget::CurrentRepository);
+    right_click(&mut app, (current.x + 60.0, current.y + 4.0));
+    assert_eq!(menu_commands(&app), all);
+    app.run_menu_command(MenuCommand::CopyRelativePath);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("a"));
+
+    // 另一个仓库：终端从它的根目录打开，当前仓库不变。
+    let header = hit(&app, CommitTarget::OtherRepository(1));
+    right_click(&mut app, (header.x + 60.0, header.y + 4.0));
+    assert_eq!(menu_commands(&app), all);
+    app.run_menu_command(MenuCommand::OpenInTerminal);
+    assert_eq!(app.opened_terminal.as_deref(), Some(b.as_path()));
+    assert_eq!(app.git.root.as_ref(), Some(&a));
+
+    // 没有更改的仓库收在「没有更改的仓库」一组里，展开后右键其中的一行。
+    git_in(&b, &["checkout", "-q", "--", "."]);
+    std::fs::remove_file(b.join("src/new.rs")).unwrap();
+    app.git_refresh();
+    app.poll_git();
+    app.git_read_summaries();
+    app.poll_git();
+    app.press_commit(CommitTarget::QuietRepositories);
+    app.git.commit.fold_motion = None;
+    assert_eq!(app.commit_other_rows().last(), Some(&OtherRow::Quiet(1)));
+    paint(&mut app);
+    let quiet = hit(&app, CommitTarget::OtherRepository(1));
+    right_click(&mut app, (quiet.x + 60.0, quiet.y + 4.0));
+    assert_eq!(menu_commands(&app), all);
+    app.run_menu_command(MenuCommand::CopyPath);
+    assert_eq!(app.clipboard.copied.as_deref(), b.to_str());
+    assert_eq!(app.git.root.as_ref(), Some(&a));
+
+    let root = repository_menu(false);
+    assert!(!root.contains(&MenuEntry::Item(MenuCommand::CopyRelativePath, true)));
+    let _ = std::fs::remove_dir_all(a.parent().unwrap());
+}

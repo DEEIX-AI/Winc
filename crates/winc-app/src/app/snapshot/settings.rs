@@ -479,13 +479,26 @@ fn settings_pages_are_listed_on_the_left() {
         .map(|&(page, _)| page)
         .collect();
     let expected: Vec<SettingsPage> = (SettingsPage::ALL.into_iter())
-        .filter(|&page| !matches!(page, SettingsPage::Terminal | SettingsPage::Git))
+        .filter(|&page| {
+            !matches!(
+                page,
+                SettingsPage::Terminal | SettingsPage::Git | SettingsPage::Remote
+            )
+        })
         .collect();
     assert_eq!(pages, expected);
 
     // 分类栏列出每一页，每页只放属于该页的设置项；所有页合起来恰好是全部设置，不遗漏也不重复。
+    // 「记住 SSH 密码」默认关闭，只在远程页中列出。
+    assert!(!app.switch_on(Setting::RemoteRememberPasswords));
+    assert_eq!(
+        Setting::RemoteRememberPasswords.page(),
+        SettingsPage::Remote
+    );
+
     app.config.terminal_enabled = Some(true);
     app.config.git_enabled = Some(true);
+    app.config.remote_enabled = Some(true);
     let layout = app.settings_layout();
     assert_eq!(layout.pages.len(), SettingsPage::ALL.len());
     for &(_, row) in &layout.pages {
@@ -499,6 +512,7 @@ fn settings_pages_are_listed_on_the_left() {
             listed: &app.settings.listed,
             terminal: 1.0,
             git: 1.0,
+            remote: 1.0,
             editing: None,
             scroll: 0.0,
             offset: (0.0, 0.0),

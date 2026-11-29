@@ -149,6 +149,8 @@ impl App {
             MenuTarget::StashRow(i)
         } else if let Some(oid) = self.history_context_target(x, y) {
             MenuTarget::HistoryCommit(oid)
+        } else if let Some(root) = self.commit_repository_target(x, y) {
+            MenuTarget::Repository(root)
         } else if let Some(path) = self.commit_context_target(x, y) {
             MenuTarget::CommitFile(path)
         } else if self.in_commit_overflow(x, y) {
@@ -210,6 +212,25 @@ impl App {
             CommitTarget::Stash(i) | CommitTarget::StashApply(i) | CommitTarget::StashMenu(i) => {
                 Some(i)
             }
+            _ => None,
+        }
+    }
+
+    /// 右键点在提交视图里一个仓库的标题行上（标题、折叠箭头、分支或勾选框）：返回该仓库的
+    /// 根目录。多仓库时才有这些行；当前仓库与其他仓库、没有更改的仓库都一样，不切换当前仓库。
+    fn commit_repository_target(&self, x: f32, y: f32) -> Option<PathBuf> {
+        if !self.commit_shown() || self.git.commit.hits_generation != self.git.generation {
+            return None;
+        }
+        match hit(&self.hits.commit, x, y)? {
+            CommitTarget::CurrentRepository
+            | CommitTarget::CurrentFold
+            | CommitTarget::CurrentBranch
+            | CommitTarget::CurrentCheck => self.git.root.clone(),
+            CommitTarget::OtherRepository(i)
+            | CommitTarget::OtherFold(i)
+            | CommitTarget::OtherBranch(i)
+            | CommitTarget::OtherGroupCheck(i) => self.git.repositories.get(i).cloned(),
             _ => None,
         }
     }
@@ -793,6 +814,7 @@ impl App {
                 }
                 menu
             }
+            MenuTarget::Repository(root) => repository_menu(self.relative_path(root).is_some()),
             MenuTarget::SearchResult(path, m) => {
                 let g = &self.panels.global;
                 let dir = m.is_none() && !g.engine.results.iter().any(|f| &f.path == path);
@@ -912,7 +934,9 @@ impl App {
         let place = match &target {
             MenuTarget::Tree(path) => path.as_deref().or(self.editor.root()),
             MenuTarget::Tab(id) => (self.editor.document(*id)).and_then(|d| d.path.as_deref()),
-            MenuTarget::CommitFile(path) | MenuTarget::LogFile(_, path) => Some(path.as_path()),
+            MenuTarget::CommitFile(path)
+            | MenuTarget::LogFile(_, path)
+            | MenuTarget::Repository(path) => Some(path.as_path()),
             _ => None,
         };
         let entries = match place {
@@ -937,7 +961,7 @@ impl App {
             | MenuTarget::LogCommit(_) => Context::Editor,
             MenuTarget::Terminal(..) | MenuTarget::TerminalTab(_) => Context::Terminal,
             MenuTarget::SearchResult(..) => Context::Panel,
-            MenuTarget::CommitFile(_) => Context::Changes,
+            MenuTarget::CommitFile(_) | MenuTarget::Repository(_) => Context::Changes,
             _ => Context::Other,
         };
         // 状态栏的菜单行为类似弹出式按钮：当前选中的项显示在被点击的位置上。

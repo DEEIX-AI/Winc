@@ -55,6 +55,8 @@ impl App {
         let trust_all = old.git_trust_all_repositories != new.git_trust_all_repositories;
         let forget_credentials = old.git_remember_credentials != Some(false)
             && new.git_remember_credentials == Some(false);
+        let forget_passwords = old.remote_remember_passwords == Some(true)
+            && new.remote_remember_passwords != Some(true);
         let title_bar = old.ui_native_title_bar != new.ui_native_title_bar;
         let stop_terminal =
             old.terminal_enabled != new.terminal_enabled && new.terminal_enabled == Some(false);
@@ -122,6 +124,9 @@ impl App {
         }
         if forget_credentials {
             crate::app::git::question::forget_credentials();
+        }
+        if forget_passwords {
+            crate::app::remote::passwords::forget_all();
         }
         if stop_terminal {
             self.stop_terminal();

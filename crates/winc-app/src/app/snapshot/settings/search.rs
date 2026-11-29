@@ -198,12 +198,18 @@ fn changed_settings_can_be_reset() {
         app.settings.changed,
         [Setting::EditorSize, Setting::WordWrap]
     );
+    // 「自动换行」不一定在测试窗口的可见范围内：先滚到它所在的一行。
+    let layout = app.settings_layout();
+    let row = layout.row(Setting::WordWrap).unwrap().row;
+    let top = row.y - layout.body.y + app.settings.scroll;
+    app.settings.scroll = top.clamp(0.0, layout.max_scroll());
     paint(&mut app);
     click_part(&mut app, SettingsPart::Reset(Setting::WordWrap));
     assert!(!app.switch_on(Setting::WordWrap) && app.config.word_wrap.is_none());
     // 其余各项不变。
     assert_eq!(app.config.editor_size, Some(17.0));
     assert_eq!(app.settings.changed, [Setting::EditorSize]);
+    app.settings.scroll = 0.0;
     paint(&mut app);
     assert_eq!(app.hits.reset_links.len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
@@ -248,6 +254,7 @@ fn every_switch_is_named_after_the_config_entry_it_writes() {
     let modules = crate::layout::Modules {
         git: true,
         terminal: true,
+        remote: true,
     };
     for setting in Setting::all(&Default::default(), modules) {
         let Some(key) = setting.key() else { continue };
