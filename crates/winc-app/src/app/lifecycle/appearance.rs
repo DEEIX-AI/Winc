@@ -286,26 +286,44 @@ fn preferred_mono() -> Vec<FontSpec> {
 pub(in crate::app) fn configured_fonts(configured: &Option<String>) -> Vec<FontSpec> {
     let requests = resolve_font_list(configured.as_deref());
     let spec = |request| match request {
-        winc_config::FontRequest::Name(name) => FontSpec::Name(name),
+        winc_config::FontRequest::Name(name) => resolve_configured_name(name),
         winc_config::FontRequest::Path(path) => FontSpec::Path(path),
     };
     requests.into_iter().map(spec).collect()
+}
+
+/// 把配置里的字体名转成渲染层的 `FontSpec`。
+///
+/// Windows 上先解析到该字族最接近常规字重（Regular）的字体文件，避免渲染层按文件名字典序
+/// 先命中 `*-Bold.ttf`、`*-Black.ttf`；找不到或为 `.ttc` 集合时保留字体名交由渲染层解析。
+fn resolve_configured_name(name: String) -> FontSpec {
+    #[cfg(windows)]
+    if let Some(path) = crate::windows::resolve_regular_font(&name) {
+        return FontSpec::Path(path);
+    }
+    FontSpec::Name(name)
 }
 
 /// 配置的字体列表中第一个不可用的字体，及其写法和原因；都可用或未配置时返回 `None`。
 pub(in crate::app) fn unusable_font(
     configured: &Option<String>,
 ) -> Option<(FontSpec, String, FontError)> {
-    configured_fonts(configured).into_iter().find_map(|spec| {
-        let error = spec.check().err()?;
-        let name = match &spec {
-            FontSpec::Name(name) => name.clone(),
-            FontSpec::Path(path) => path.display().to_string(),
-            // 配置里的字体只有名字和路径两种写法。
-            _ => return None,
-        };
-        Some((spec, name, error))
-    })
+    resolve_font_list(configured.as_deref())
+        .into_iter()
+        .find_map(|request| {
+            let (spec, name) = match request {
+                winc_config::FontRequest::Name(name) => {
+                    let spec = resolve_configured_name(name.clone());
+                    (spec, name)
+                }
+                winc_config::FontRequest::Path(path) => {
+                    let name = path.display().to_string();
+                    (FontSpec::Path(path), name)
+                }
+            };
+            let error = spec.check().err()?;
+            Some((spec, name, error))
+        })
 }
 
 /// 返回启动时固定给窗口的主题。

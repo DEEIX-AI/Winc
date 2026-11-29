@@ -8,6 +8,7 @@ mod display_link;
 #[cfg_attr(test, allow(dead_code))]
 mod drag;
 mod file_dialog;
+mod font;
 mod jump_list;
 mod pointer;
 mod reveal;
@@ -18,6 +19,7 @@ pub use display_link::DisplayLink;
 #[cfg_attr(test, allow(unused_imports))]
 pub use drag::drag_files;
 pub use file_dialog::{DialogOwner, MainWindow, raise_file_dialog};
+pub use font::resolve_regular_font;
 pub use jump_list::sync_jump_list;
 pub use pointer::{mouse_location, topmost_at_cursor};
 pub use reveal::reveal_in_file_manager;
