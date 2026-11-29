@@ -452,3 +452,93 @@ fn lua_long_brackets_hide_their_lines() {
     );
     assert_eq!(names("lua", text), ["quoted", "commented"]);
 }
+
+#[test]
+fn dart_and_flutter_symbols() {
+    let text = "\
+import 'package:flutter/material.dart';
+
+// class CommentedOut {}
+/* void inBlockComment() {} */
+
+const String kAppTitle = 'Winc';
+final globalCounter = 0;
+
+enum Status { loading, success, error }
+
+mixin LoggerMixin {
+  void log(String msg) {
+    print(msg);
+  }
+}
+
+extension StringExt on String {
+  bool get isBlank => trim().isEmpty;
+}
+
+extension on int {
+  int doubled() => this * 2;
+}
+
+typedef IntList = List<int>;
+
+class CounterPage extends StatefulWidget {
+  final String title;
+  late final AnimationController controller;
+  static const double padding = 16;
+
+  const CounterPage({super.key, required this.title});
+  CounterPage.named(this.title);
+
+  String get label => title;
+  set label(String value) => print(value);
+
+  @override
+  Widget build(
+    BuildContext context,
+  ) {
+    final next = 1;
+    if (next > 0) {
+      return Scaffold(
+        body: Text(title),
+      );
+    }
+    return const SizedBox.shrink();
+  }
+}
+
+Future<String> loadData() async {
+  return 'data';
+}
+";
+
+    assert_eq!(
+        outline("dart", text),
+        [
+            ("kAppTitle".into(), "变量", None),
+            ("globalCounter".into(), "变量", None),
+            ("Status".into(), "类型", None),
+            ("LoggerMixin".into(), "类型", None),
+            ("log".into(), "方法", Some("LoggerMixin".into())),
+            ("StringExt".into(), "模块", None),
+            ("isBlank".into(), "方法", Some("StringExt".into())),
+            ("int".into(), "模块", None),
+            ("doubled".into(), "方法", Some("int".into())),
+            ("IntList".into(), "类型", None),
+            ("CounterPage".into(), "类型", None),
+            ("title".into(), "变量", Some("CounterPage".into())),
+            ("controller".into(), "变量", Some("CounterPage".into())),
+            ("padding".into(), "变量", Some("CounterPage".into())),
+            ("CounterPage".into(), "方法", Some("CounterPage".into())),
+            (
+                "CounterPage.named".into(),
+                "方法",
+                Some("CounterPage".into())
+            ),
+            ("label".into(), "方法", Some("CounterPage".into())),
+            ("label".into(), "方法", Some("CounterPage".into())),
+            ("build".into(), "方法", Some("CounterPage".into())),
+            ("loadData".into(), "函数", None),
+        ]
+    );
+}

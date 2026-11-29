@@ -224,6 +224,107 @@ static SQL_CREATE: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
+/// Dart 的类型声明：`class`、`enum`、`mixin`（含 `mixin class`）。
+static DART_TYPE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"^\s*ANNOTATIONS(?:(?:abstract|base|final|interface|sealed|mixin)\s+)*(?P<kw>class|enum|mixin)\s+(?P<name>IDENT)",
+    )
+});
+
+/// Dart 的 `extension` 与 `extension type` 声明。
+static DART_EXTENSION: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"^\s*ANNOTATIONSextension\s+(?:(?P<type_kw>type)\s+(?:const\s+)?(?P<type_name>IDENT)|(?:(?P<name>IDENT)\s+)?on\s+(?P<target>IDENT)|(?P<gen_name>IDENT)\s*<[^>]*>\s+on\s+(?P<gen_target>IDENT))",
+    )
+});
+
+/// Dart 的 `typedef` 类型别名。
+static DART_TYPEDEF: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"^\s*ANNOTATIONStypedef\s+(?:(?:[\w$]+(?:<[^;=(\n]+>)?\??\s+)?(?P<old_name>IDENT)\s*(?:<[^>]*>)?\s*\(|(?P<name>IDENT)\s*(?:<[^>]*>)?\s*=)",
+    )
+});
+
+/// Dart 的 getter / setter。
+static DART_ACCESSOR: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"^\s*ANNOTATIONS(?:(?:static|external|override)\s+)*(?:[\w$]+(?:<[^;=(\n]+>)?\??\s+)?(?P<kw>get|set)\s+(?P<name>IDENT)\s*(?:\([^)]*\))?\s*(?:=>|\{|;)",
+    )
+});
+
+/// Dart 的类构造函数（含命名构造函数 `ClassName.named`）。
+static DART_CONSTRUCTOR: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"^\s*ANNOTATIONS(?:(?:const|factory|external)\s+)*(?P<name>IDENT(?:\.IDENT)?)\s*\(")
+});
+
+/// Dart 的函数与方法声明（支持单行及左括号换行的多行签名）。
+static DART_FUNCTION: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"^\s*ANNOTATIONS(?:(?:static|external|override)\s+)*(?:(?P<ret>[\w$]+(?:<[^;=(\n]+>)?\??)\s+)?(?P<name>IDENT)\s*(?:<[^>]*>)?\s*\(",
+    )
+});
+
+/// Dart 的顶层变量与类字段声明。
+static DART_VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"^\s*ANNOTATIONS(?:(?:late|static|const|final|covariant|external|var)\s+(?:[\w$]+(?:<[^;=(\n]+>)?\??\s+)?|[\w$]+(?:<[^;=(\n]+>)?\??\s+)(?P<name>IDENT)\s*(?:=|;)",
+    )
+});
+
+/// Dart 中不能作为函数名或变量名的关键字。
+const DART_KEYWORDS: &[&str] = &[
+    "assert",
+    "await",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "default",
+    "do",
+    "else",
+    "enum",
+    "export",
+    "extends",
+    "extension",
+    "external",
+    "factory",
+    "false",
+    "final",
+    "finally",
+    "for",
+    "if",
+    "implements",
+    "import",
+    "in",
+    "interface",
+    "is",
+    "late",
+    "library",
+    "mixin",
+    "new",
+    "null",
+    "on",
+    "operator",
+    "part",
+    "rethrow",
+    "return",
+    "sealed",
+    "super",
+    "switch",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typedef",
+    "var",
+    "void",
+    "while",
+    "with",
+    "yield",
+];
+
 /// 不能作为方法名的关键字。
 ///
 /// 它们后接括号和 `{` 的写法是控制语句或调用，如 `if (x) {`、`while (y) {`，不是方法定义。
@@ -279,7 +380,14 @@ pub fn symbols(text: &Rope, language: &Language) -> Vec<Symbol> {
         if skip.line(content, language) {
             continue;
         }
-        let recognized = if c_family {
+        let recognized = if language.id == "dart" {
+            let indent = indent_width(content);
+            let mut active = parents.as_slice();
+            while active.last().is_some_and(|(l, ..)| *l >= indent) {
+                active = &active[..active.len() - 1];
+            }
+            recognize_dart(content, indent, active.last())
+        } else if c_family {
             let recognized = recognize_c(content, &c);
             c.advance(content);
             recognized
@@ -795,6 +903,80 @@ fn recognize(
         && let Some(caps) = PY_ASSIGN.captures(content)
     {
         return found(&caps, SymbolKind::Variable);
+    }
+    None
+}
+
+/// 识别 Dart / Flutter 的符号：类、枚举、mixin、extension、typedef、函数、方法、构造函数、
+/// getter/setter，以及顶层变量与类字段；函数或方法体内的局部变量与调用不列出。
+fn recognize_dart(
+    content: &str,
+    indent: usize,
+    parent: Option<&(usize, String, SymbolKind)>,
+) -> Option<(String, SymbolKind, usize, usize, Option<String>)> {
+    let found = |name: regex::Match<'_>, kind: SymbolKind| {
+        let col = content[..name.start()].chars().count();
+        Some((name.as_str().to_owned(), kind, col, indent, None))
+    };
+
+    if let Some(caps) = DART_TYPE.captures(content) {
+        return found(caps.name("name")?, SymbolKind::Type);
+    }
+    if let Some(caps) = DART_EXTENSION.captures(content) {
+        if caps.name("type_kw").is_some()
+            && let Some(name) = caps.name("type_name")
+        {
+            return found(name, SymbolKind::Type);
+        }
+        if let Some(name) = caps
+            .name("name")
+            .or_else(|| caps.name("gen_name"))
+            .or_else(|| caps.name("target"))
+            .or_else(|| caps.name("gen_target"))
+        {
+            return found(name, SymbolKind::Module);
+        }
+    }
+    if let Some(caps) = DART_TYPEDEF.captures(content) {
+        let name = caps.name("name").or_else(|| caps.name("old_name"))?;
+        return found(name, SymbolKind::Type);
+    }
+
+    // 不在函数或方法体内时才识别成员与顶层声明，避免把局部调用、Widget 构造与局部变量当成符号。
+    let in_body = matches!(
+        parent,
+        Some((_, _, SymbolKind::Function | SymbolKind::Method))
+    );
+    if in_body {
+        return None;
+    }
+
+    if let Some(caps) = DART_ACCESSOR.captures(content) {
+        let name = caps.name("name")?;
+        if !DART_KEYWORDS.contains(&name.as_str()) {
+            return found(name, SymbolKind::Function);
+        }
+    }
+    if let Some((_, owner, SymbolKind::Type)) = parent
+        && let Some(caps) = DART_CONSTRUCTOR.captures(content)
+    {
+        let name = caps.name("name")?;
+        let head = name.as_str().split('.').next().unwrap_or_default();
+        if head == owner {
+            return found(name, SymbolKind::Function);
+        }
+    }
+    if let Some(caps) = DART_VARIABLE.captures(content) {
+        let name = caps.name("name")?;
+        if !DART_KEYWORDS.contains(&name.as_str()) && !NOT_NAMES.contains(&name.as_str()) {
+            return found(name, SymbolKind::Variable);
+        }
+    }
+    if let Some(caps) = DART_FUNCTION.captures(content) {
+        let name = caps.name("name")?;
+        if !DART_KEYWORDS.contains(&name.as_str()) && !NOT_NAMES.contains(&name.as_str()) {
+            return found(name, SymbolKind::Function);
+        }
     }
     None
 }
