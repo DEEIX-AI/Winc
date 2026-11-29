@@ -542,3 +542,67 @@ Future<String> loadData() async {
         ]
     );
 }
+
+#[test]
+fn dart_directives_initializers_enums_and_contextual_names() {
+    let text = "\
+library my_lib;
+part 'part.dart';
+import 'package:flutter/material.dart';
+export 'src/widgets.dart';
+
+final router = GoRouter(
+  routes: [
+    GoRoute(
+      path: '/',
+      builder: (context, state) {
+        return HomePage();
+      },
+    ),
+  ],
+);
+
+final List<Widget> pages = [
+  HomePage(),
+  SettingsPage(),
+];
+
+enum Planet {
+  mercury(mass: 3.3),
+  venus(mass: 4.8);
+
+  final double mass;
+  const Planet({required this.mass});
+
+  double get weight => mass * 9.8;
+}
+
+extension<T> on List<T> {
+  T? firstOrNull() => isEmpty ? null : first;
+}
+
+class EventBus {
+  void on(String event) {}
+  void late() {}
+  void factory() {}
+}
+";
+
+    assert_eq!(
+        outline("dart", text),
+        [
+            ("router".into(), "变量", None),
+            ("pages".into(), "变量", None),
+            ("Planet".into(), "类型", None),
+            ("mass".into(), "变量", Some("Planet".into())),
+            ("Planet".into(), "方法", Some("Planet".into())),
+            ("weight".into(), "方法", Some("Planet".into())),
+            ("List".into(), "模块", None),
+            ("firstOrNull".into(), "方法", Some("List".into())),
+            ("EventBus".into(), "类型", None),
+            ("on".into(), "方法", Some("EventBus".into())),
+            ("late".into(), "方法", Some("EventBus".into())),
+            ("factory".into(), "方法", Some("EventBus".into())),
+        ]
+    );
+}

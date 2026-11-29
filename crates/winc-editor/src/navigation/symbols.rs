@@ -24,7 +24,7 @@ pub enum SymbolKind {
     Type,
     /// 模块、命名空间。
     Module,
-    /// 顶层的常量或变量。
+    /// 顶层的常量、变量或类字段。
     Variable,
     /// Markdown 标题。
     Heading,
@@ -234,7 +234,7 @@ static DART_TYPE: LazyLock<Regex> = LazyLock::new(|| {
 /// Dart 的 `extension` 与 `extension type` 声明。
 static DART_EXTENSION: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"^\s*ANNOTATIONSextension\s+(?:(?P<type_kw>type)\s+(?:const\s+)?(?P<type_name>IDENT)|(?:(?P<name>IDENT)\s+)?on\s+(?P<target>IDENT)|(?P<gen_name>IDENT)\s*<[^>]*>\s+on\s+(?P<gen_target>IDENT))",
+        r"^\s*ANNOTATIONSextension(?:\s+(?P<type_kw>type)\s+(?:const\s+)?(?P<type_name>IDENT)|(?:\s+(?P<name>IDENT))?(?:\s*<[^>]*>)?\s+on\s+(?P<target>IDENT))",
     )
 });
 
@@ -271,58 +271,16 @@ static DART_VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-/// Dart 中不能作为函数名或变量名的关键字。
-const DART_KEYWORDS: &[&str] = &[
-    "assert",
-    "await",
-    "break",
-    "case",
-    "catch",
-    "class",
-    "const",
-    "continue",
-    "default",
-    "do",
-    "else",
-    "enum",
-    "export",
-    "extends",
-    "extension",
-    "external",
-    "factory",
-    "false",
-    "final",
-    "finally",
-    "for",
-    "if",
-    "implements",
-    "import",
-    "in",
-    "interface",
-    "is",
-    "late",
-    "library",
-    "mixin",
-    "new",
-    "null",
-    "on",
-    "operator",
-    "part",
-    "rethrow",
-    "return",
-    "sealed",
-    "super",
-    "switch",
-    "this",
-    "throw",
-    "true",
-    "try",
-    "typedef",
-    "var",
-    "void",
-    "while",
+/// Dart 的编译指令行（`library`、`part`、`import`、`export`）。
+static DART_DIRECTIVE: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"^\s*(?:library|part|import|export)\s+"));
+
+/// Dart 的保留字，不能用作标识符。
+const DART_RESERVED: &[&str] = &[
+    "assert", "break", "case", "catch", "class", "const", "continue", "default", "do", "else",
+    "enum", "extends", "false", "final", "finally", "for", "if", "in", "is", "new", "null",
+    "rethrow", "return", "super", "switch", "this", "throw", "true", "try", "var", "void", "while",
     "with",
-    "yield",
 ];
 
 /// 不能作为方法名的关键字。
@@ -370,6 +328,7 @@ pub fn symbols(text: &Rope, language: &Language) -> Vec<Symbol> {
     let mut skip = Skip::default();
     let mut line = String::new();
     let mut c = CContext::default();
+    let mut dart = DartContext::default();
     let c_family = is_c_family(language);
 
     for (i, slice) in text.lines().enumerate() {
@@ -382,11 +341,20 @@ pub fn symbols(text: &Rope, language: &Language) -> Vec<Symbol> {
         }
         let recognized = if language.id == "dart" {
             let indent = indent_width(content);
-            let mut active = parents.as_slice();
-            while active.last().is_some_and(|(l, ..)| *l >= indent) {
-                active = &active[..active.len() - 1];
-            }
-            recognize_dart(content, indent, active.last())
+            let parent = parents.iter().rev().find(|(level, ..)| *level < indent);
+            let recognized = if dart.in_open_initializer() || dart.in_enum_values() {
+                None
+            } else {
+                recognize_dart(content, indent, parent)
+            };
+            let started_enum = recognized.as_ref().is_some_and(|(_, kind, ..)| {
+                *kind == SymbolKind::Type
+                    && DART_TYPE
+                        .captures(content)
+                        .is_some_and(|caps| &caps["kw"] == "enum")
+            });
+            dart.advance(content, started_enum);
+            recognized
         } else if c_family {
             let recognized = recognize_c(content, &c);
             c.advance(content);
@@ -907,13 +875,118 @@ fn recognize(
     None
 }
 
+/// 识别 Dart / Flutter 符号所需的跨行上下文：跟踪尚未闭合的初始化表达式（`(`、`[`、`{`）
+/// 以及增强型 `enum` 常量列表（第一个 `;` 之前）。
+#[derive(Default)]
+struct DartContext {
+    /// 尚未闭合的圆括号层数。
+    paren: usize,
+    /// 尚未闭合的方括号层数。
+    bracket: usize,
+    /// 初始化表达式或参数列表中尚未闭合的花括号层数。
+    init_brace: usize,
+    /// 是否正处于赋值初始化（`=` 之后、尚未遇到 `;`）中。
+    in_initializer: bool,
+    /// 是否处于增强型 `enum` 的常量列表中（`enum ... {` 之后、第一个 `;` 之前）。
+    enum_values: bool,
+    /// `enum` 常量列表所在的花括号层数。
+    enum_brace: usize,
+    /// 块注释状态。
+    block_comment: bool,
+}
+
+impl DartContext {
+    /// 当前行开头是否位于尚未闭合的多行初始化表达式内。
+    fn in_open_initializer(&self) -> bool {
+        self.paren > 0 || self.bracket > 0 || self.init_brace > 0 || self.in_initializer
+    }
+
+    /// 当前行开头是否位于 `enum` 常量列表（第一个 `;` 之前）内。
+    fn in_enum_values(&self) -> bool {
+        self.enum_values
+    }
+
+    /// 扫描 `content` 更新括号深度、初始化状态与 `enum` 常量列表状态。
+    fn advance(&mut self, content: &str, started_enum: bool) {
+        let bytes = content.as_bytes();
+        let mut i = 0;
+        let mut pending_enum = started_enum;
+        while i < bytes.len() {
+            let prev = i.checked_sub(1).map(|p| bytes[p]);
+            let next = bytes.get(i + 1).copied();
+            if self.block_comment {
+                let closed = bytes[i] == b'*' && next == Some(b'/');
+                self.block_comment = !closed;
+                i += if closed { 2 } else { 1 };
+                continue;
+            }
+            match bytes[i] {
+                b'/' if next == Some(b'/') => break,
+                b'/' if next == Some(b'*') => {
+                    self.block_comment = true;
+                    i += 1;
+                }
+                quote @ (b'"' | b'\'') => {
+                    i += 1;
+                    while i < bytes.len() && bytes[i] != quote {
+                        i += if bytes[i] == b'\\' { 2 } else { 1 };
+                    }
+                }
+                b'(' => self.paren += 1,
+                b')' => self.paren = self.paren.saturating_sub(1),
+                b'[' => self.bracket += 1,
+                b']' => self.bracket = self.bracket.saturating_sub(1),
+                b'{' => {
+                    if pending_enum {
+                        pending_enum = false;
+                        self.enum_values = true;
+                        self.enum_brace = 1;
+                    } else if self.enum_values {
+                        self.enum_brace += 1;
+                    } else if self.in_initializer || self.paren > 0 || self.bracket > 0 {
+                        self.init_brace += 1;
+                    }
+                }
+                b'}' => {
+                    if self.enum_values {
+                        self.enum_brace = self.enum_brace.saturating_sub(1);
+                        if self.enum_brace == 0 {
+                            self.enum_values = false;
+                        }
+                    } else {
+                        self.init_brace = self.init_brace.saturating_sub(1);
+                    }
+                }
+                b'=' if self.paren == 0 && self.bracket == 0 && self.init_brace == 0 => {
+                    let is_op = matches!(prev, Some(b'!' | b'<' | b'>' | b'='))
+                        || matches!(next, Some(b'=' | b'>'));
+                    if !is_op {
+                        self.in_initializer = true;
+                    }
+                }
+                b';' if self.paren == 0 && self.bracket == 0 && self.init_brace == 0 => {
+                    self.in_initializer = false;
+                    if self.enum_values && self.enum_brace == 1 {
+                        self.enum_values = false;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+}
+
 /// 识别 Dart / Flutter 的符号：类、枚举、mixin、extension、typedef、函数、方法、构造函数、
-/// getter/setter，以及顶层变量与类字段；函数或方法体内的局部变量与调用不列出。
+/// getter/setter，以及顶层变量与类字段；指令行以及函数或方法体内的局部变量与调用不列出。
 fn recognize_dart(
     content: &str,
     indent: usize,
     parent: Option<&(usize, String, SymbolKind)>,
 ) -> Option<(String, SymbolKind, usize, usize, Option<String>)> {
+    if DART_DIRECTIVE.is_match(content) {
+        return None;
+    }
     let found = |name: regex::Match<'_>, kind: SymbolKind| {
         let col = content[..name.start()].chars().count();
         Some((name.as_str().to_owned(), kind, col, indent, None))
@@ -928,12 +1001,7 @@ fn recognize_dart(
         {
             return found(name, SymbolKind::Type);
         }
-        if let Some(name) = caps
-            .name("name")
-            .or_else(|| caps.name("gen_name"))
-            .or_else(|| caps.name("target"))
-            .or_else(|| caps.name("gen_target"))
-        {
+        if let Some(name) = caps.name("name").or_else(|| caps.name("target")) {
             return found(name, SymbolKind::Module);
         }
     }
@@ -953,7 +1021,7 @@ fn recognize_dart(
 
     if let Some(caps) = DART_ACCESSOR.captures(content) {
         let name = caps.name("name")?;
-        if !DART_KEYWORDS.contains(&name.as_str()) {
+        if !DART_RESERVED.contains(&name.as_str()) {
             return found(name, SymbolKind::Function);
         }
     }
@@ -968,13 +1036,13 @@ fn recognize_dart(
     }
     if let Some(caps) = DART_VARIABLE.captures(content) {
         let name = caps.name("name")?;
-        if !DART_KEYWORDS.contains(&name.as_str()) && !NOT_NAMES.contains(&name.as_str()) {
+        if !DART_RESERVED.contains(&name.as_str()) {
             return found(name, SymbolKind::Variable);
         }
     }
     if let Some(caps) = DART_FUNCTION.captures(content) {
         let name = caps.name("name")?;
-        if !DART_KEYWORDS.contains(&name.as_str()) && !NOT_NAMES.contains(&name.as_str()) {
+        if !DART_RESERVED.contains(&name.as_str()) {
             return found(name, SymbolKind::Function);
         }
     }
