@@ -118,6 +118,54 @@ pub fn show_without_focus(window: &Window) {
 /// `NSWindowStyleMaskFullScreen`：窗口处于全屏（或正在进入全屏）时 `styleMask` 含这一位。
 const STYLE_FULL_SCREEN: usize = 1 << 14;
 
+/// `NSWindowStyleMaskFullSizeContentView`：内容视图延伸到系统标题栏和标签栏下面。
+const STYLE_FULL_SIZE_CONTENT_VIEW: usize = 1 << 15;
+
+/// 只在 Winc 明确请求时合并窗口，避免系统自动合并用户选择独立打开的窗口。
+pub fn use_explicit_window_tabs(window: &Window) {
+    if let Some(window) = ns_window(window) {
+        // SAFETY: 主线程上的有效 NSWindow；`setTabbingMode:` 接受 NSInteger，
+        // 2 是 NSWindowTabbingModeDisallowed。
+        unsafe { msg_send![window, setTabbingMode: 2isize] }
+    }
+}
+
+/// 将尚未显示的 `tab` 插到 `parent` 的系统标签组中。
+pub fn add_project_tab(parent: &Window, tab: &Window) {
+    if let (Some(parent), Some(tab)) = (ns_window(parent), ns_window(tab)) {
+        // SAFETY: 两个 NSWindow 都由仍存活的 winit 窗口持有，在主线程使用。NSWindowOrderingMode
+        // 是 NSInteger，1 是 NSWindowAbove，在来源标签之后插入。
+        unsafe { msg_send![parent, addTabbedWindow: tab, ordered: 1isize] }
+    }
+}
+
+/// 有系统标签栏时让内容位于系统栏下方，返回标签栏是否显示。
+pub fn sync_project_tab_chrome(window: &Window) -> bool {
+    let Some(window) = ns_window(window) else {
+        return false;
+    };
+    // SAFETY: 窗口在主线程有效，使用 NSWindow 和 NSWindowTabGroup 的公开 API。
+    // `tabGroup` 允许返回空指针；矩形、样式位和 BOOL 的类型与 AppKit 声明一致。
+    unsafe {
+        let group: *mut AnyObject = msg_send![window, tabGroup];
+        let tab_bar = group.as_ref().is_some_and(|group| {
+            let shown: bool = msg_send![group, isTabBarVisible];
+            shown
+        });
+        let style: usize = msg_send![window, styleMask];
+        let full_size = style & STYLE_FULL_SIZE_CONTENT_VIEW != 0;
+        if style & STYLE_FULL_SCREEN == 0 && full_size == tab_bar {
+            let frame: CGRect = msg_send![window, frame];
+            let style = style ^ STYLE_FULL_SIZE_CONTENT_VIEW;
+            let () = msg_send![window, setStyleMask: style];
+            let () = msg_send![window, setTitlebarAppearsTransparent: !tab_bar];
+            // AppKit 会改变外框来保住原来的内容尺寸；保留外框以免切换时移动或放大窗口。
+            let () = msg_send![window, setFrame: frame, display: false];
+        }
+        tab_bar
+    }
+}
+
 /// 窗口的红绿灯：窗口模式下放进顶栏并垂直居中，全屏时交还给 `AppKit`。
 ///
 /// 全屏时 `AppKit` 在屏幕顶部显示的标题栏中绘制红绿灯，并按其默认位置排列：进入全屏的过渡开始时
@@ -291,6 +339,10 @@ impl Lights {
         // SAFETY: `ns_window` 是本结构持有的 NSWindow，只在主线程上使用。用到的都是 NSWindow /
         // NSView 的公开方法，返回值先判空再使用。
         unsafe {
+            let style: usize = msg_send![ns_window, styleMask];
+            if style & STYLE_FULL_SIZE_CONTENT_VIEW == 0 {
+                return None;
+            }
             let buttons = BUTTONS.map(|kind| {
                 let button: *mut AnyObject = msg_send![ns_window, standardWindowButton: kind];
                 button.as_ref()

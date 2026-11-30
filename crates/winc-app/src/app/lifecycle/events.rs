@@ -113,6 +113,7 @@ impl ApplicationHandler<UserEvent> for App {
 
         #[cfg(target_os = "macos")]
         {
+            crate::macos::use_explicit_window_tabs(&window);
             crate::macos::keep_title_bar_drags(&window);
             crate::macos::hook_text_input(&window);
             crate::macos::expose_selection(&window);
@@ -179,6 +180,11 @@ impl ApplicationHandler<UserEvent> for App {
 
         self.frame.renderer = Some(renderer);
         self.window.handle = Some(window.clone());
+        #[cfg(target_os = "macos")]
+        if let Some(parent) = self.opening.tab_parent.take() {
+            crate::macos::add_project_tab(&parent, &window);
+            self.sync_project_tab_chrome();
+        }
         self.start_setup_intro();
         self.note_window_frame();
         window.set_ime_allowed(true);
@@ -317,6 +323,8 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 self.cancel_touch();
+                #[cfg(target_os = "macos")]
+                self.sync_project_tab_chrome();
                 self.window_frame_changed();
                 #[cfg(windows)]
                 let restoring = self.window.minimized && matches!(event, WindowEvent::Resized(_));
@@ -345,6 +353,11 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::ThemeChanged(theme) => self.system_theme_changed(theme),
             WindowEvent::Focused(focused) => {
+                #[cfg(target_os = "macos")]
+                if focused {
+                    self.sync_project_tab_chrome();
+                    self.place_traffic_lights();
+                }
                 // 窗口在文件对话框打开期间被激活（任务栏、Alt+Tab）：对话框回到前台。
                 #[cfg(windows)]
                 if focused && let Some(window) = &self.window.handle {
@@ -618,8 +631,8 @@ impl App {
             | UserEvent::SystemThemeChanged(_)
             | UserEvent::ThemesLoaded(_) => {}
             UserEvent::Move(paths, dir, never_ask) => self.confirm_move(&paths, &dir, never_ask),
-            UserEvent::OpenFolderIn(path, new_window, never_ask) => {
-                self.open_folder_in(&path, new_window, never_ask);
+            UserEvent::OpenFolderIn(path, placement, never_ask) => {
+                self.open_folder_in(&path, placement, never_ask);
             }
             UserEvent::AttachFolder(path) => self.add_folder(&path),
             UserEvent::Pasted(done, failure, copying) => {

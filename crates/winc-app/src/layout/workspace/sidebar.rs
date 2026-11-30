@@ -173,8 +173,7 @@ pub const BASE_VIEWS: [SidebarView; 2] = [SidebarView::Files, SidebarView::Searc
 ///
 /// 两个按钮里的图标宽度不同（16 和 14），因此按图标可见的左边缘对齐，而不是按按钮对齐：侧栏
 /// 收起和展开时，红绿灯到第一个图标的距离都是 [`LIGHTS_GAP`]。没有红绿灯时按钮距卡片左边缘 8。
-pub(in crate::layout) fn first_button_x(icon_width: f32) -> f32 {
-    let end = traffic_lights_end();
+pub(in crate::layout) fn first_button_x(icon_width: f32, end: f32) -> f32 {
     if end > 0.0 {
         end + LIGHTS_GAP - (BUTTON - icon_width) / 2.0
     } else {

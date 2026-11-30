@@ -159,25 +159,6 @@ impl Layout {
         let main_w = (width - m - main_x).max(0.0);
         let top_bar = Rect::new(main_x, m, main_w, TOP_BAR);
 
-        // 侧栏开关固定在红绿灯右侧，侧栏展开、收起和动画期间位置不变，连续点击时无需重新定位。
-        // 侧栏收起时标签从开关右侧开始，与开关相隔 `TAB_GAP`，和标签之间的间距相同；
-        // 侧栏展开时开关右边是视图切换图标（`view_tabs`）。
-        let button_y = m + (TOP_BAR - BUTTON) / 2.0;
-        let sidebar_button = Rect::new(
-            first_button_x(icons::SIDEBAR_WIDTH),
-            button_y,
-            BUTTON,
-            BUTTON,
-        );
-        let tabs_x = (main_x + TAB_INSET).max(sidebar_button.right() + TAB_GAP);
-        // 标签栏延伸到顶栏右端：查找由快捷键打开，设置的入口位于菜单栏和命令面板中。
-        let tabs = Rect::new(
-            tabs_x,
-            m,
-            (top_bar.right() - 8.0 - tabs_x).max(0.0),
-            TOP_BAR,
-        );
-
         let editor = Rect::new(main_x, TOP_BAR_END, main_w, (body_h - TOP_BAR_END).max(0.0));
         let gutter = Rect::new(editor.x, editor.y, gutter_width, editor.h);
         let text = Rect::new(
@@ -209,17 +190,17 @@ impl Layout {
             Rect::default()
         };
 
-        Layout {
+        let mut layout = Layout {
             window,
             sidebar,
             sidebar_header,
             tree,
             outline: Rect::default(),
             splitter,
-            sidebar_button,
+            sidebar_button: Rect::default(),
             top_bar,
             controls: Rect::default(),
-            tabs,
+            tabs: Rect::default(),
             preview: Rect::default(),
             browser: Rect::default(),
             run_file: Rect::default(),
@@ -238,7 +219,27 @@ impl Layout {
             column: Rect::default(),
             git_panel: Rect::default(),
             git_divider: Rect::default(),
-        }
+        };
+        layout.place_top_bar(traffic_lights_end());
+        layout
+    }
+
+    /// 在编辑器顶栏排布侧栏开关和文件标签。红绿灯在顶栏之外时，`lights_end` 为零。
+    pub(crate) fn place_top_bar(&mut self, lights_end: f32) {
+        // 侧栏开关在侧栏展开、收起和动画期间位置相同。
+        self.sidebar_button = Rect::new(
+            first_button_x(icons::SIDEBAR_WIDTH, lights_end),
+            self.top_bar.y + (TOP_BAR - BUTTON) / 2.0,
+            BUTTON,
+            BUTTON,
+        );
+        let x = (self.top_bar.x + TAB_INSET).max(self.sidebar_button.right() + TAB_GAP);
+        self.tabs = Rect::new(
+            x,
+            self.top_bar.y,
+            (self.top_bar.right() - 8.0 - x).max(0.0),
+            TOP_BAR,
+        );
     }
 }
 

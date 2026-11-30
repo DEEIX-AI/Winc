@@ -241,7 +241,7 @@ fn hidden_sidebar_moves_button_next_to_traffic_lights() {
     assert_eq!(layout.editor.x, ISLAND_MARGIN);
     assert_eq!(
         layout.sidebar_button.x,
-        first_button_x(icons::SIDEBAR_WIDTH)
+        first_button_x(icons::SIDEBAR_WIDTH, traffic_lights_end())
     );
     assert!(layout.tabs.x > layout.sidebar_button.right());
     // 顶栏右端不放按钮，标签栏延伸到编辑区卡片的右端，只留出边距。

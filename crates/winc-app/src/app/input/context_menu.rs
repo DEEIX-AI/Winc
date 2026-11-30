@@ -113,6 +113,9 @@ pub enum MenuCommand {
     SaveProjectAs,
     /// 选择项目文件并打开。
     OpenProject,
+    /// 选择目录，在当前窗口的新项目标签中打开。
+    #[cfg(target_os = "macos")]
+    OpenProjectTab,
     /// 保存尚无项目文件的项目。
     SaveProject,
     /// 关闭项目，窗口中是项目时代替「关闭目录」。
@@ -626,6 +629,8 @@ impl MenuCommand {
             MenuCommand::RenameGroup => t!("menu-rename-group"),
             MenuCommand::SaveProjectAs => t!("cmd-save-project-as"),
             MenuCommand::OpenProject => t!("cmd-open-project"),
+            #[cfg(target_os = "macos")]
+            MenuCommand::OpenProjectTab => t!("workspace-open-folder-in-project-tab"),
             MenuCommand::SaveProject => t!("menu-save-project"),
             MenuCommand::OpenGroup(_) => t!("menu-open-group"),
             MenuCommand::GroupFolder(..) => "",

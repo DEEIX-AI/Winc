@@ -4,6 +4,18 @@ use std::sync::PoisonError;
 
 use super::*;
 
+/// 选择在哪里打开另一个目录或项目。
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum FolderPlacement {
+    /// 替换本窗口的工作区。
+    Replace,
+    /// 在独立窗口中打开。
+    Window,
+    /// 在同一个 macOS 窗口中开一个项目标签。
+    #[cfg(target_os = "macos")]
+    ProjectTab,
+}
+
 /// 开始页（没有打开目录时）上可以点击的项。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartAction {
@@ -42,11 +54,21 @@ pub enum StartAction {
 impl App {
     /// 打开目录 `path`（「打开」面板、最近列表、拖进窗口）。
     ///
-    /// 窗口里已经开着另一个目录时，按 `editor.openFolderInNewWindow` 在新窗口或此窗口打开；
-    /// 没有设置时弹出提示框询问。其余情况同 [`Self::switch_folder`]。
+    /// 窗口里已经开着另一个目录时，按设置决定打开位置；没有设置时弹出提示框询问。
+    /// 其余情况同 [`Self::switch_folder`]。
     /// `path` 可以是项目文件（见 [`super::project`]），按其第一个目录判断；该目录位于未连接的
     /// 远端主机时先连接，再打开项目。
     pub(in crate::app) fn open_folder(&mut self, path: &Path) {
+        self.open_folder_with(path, None);
+    }
+
+    /// 明确要求以项目标签打开目录，空窗口则直接使用当前工作区。
+    #[cfg(target_os = "macos")]
+    pub(in crate::app) fn open_folder_in_project_tab(&mut self, path: &Path) {
+        self.open_folder_with(path, Some(FolderPlacement::ProjectTab));
+    }
+
+    fn open_folder_with(&mut self, path: &Path, placement: Option<FolderPlacement>) {
         let Some((root, project)) = self.folder_target(path) else {
             return;
         };
@@ -55,7 +77,7 @@ impl App {
             && let Some(file) = self.remote.project.take()
             && self.project_of(&file).is_ok_and(|p| p.root == root)
         {
-            self.open_folder(&file);
+            self.open_folder_with(&file, placement);
             return;
         }
         if let Some(project) = &project
@@ -72,6 +94,15 @@ impl App {
             self.switch_folder(&target);
             return;
         }
+        if let Some(placement) = placement {
+            self.open_folder_in(&target, placement, false);
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if self.config.open_folder_in_project_tab == Some(true) {
+            self.open_folder_in(&target, FolderPlacement::ProjectTab, false);
+            return;
+        }
         match self.config.open_folder_in_new_window {
             Some(true) => self.new_window(Some(target)),
             Some(false) => self.switch_folder(&target),
@@ -79,11 +110,7 @@ impl App {
         }
     }
 
-    /// 询问在新窗口还是此窗口打开目录 `target`，或者把它加入当前项目。
-    ///
-    /// 按钮从右向左为「此窗口」（↩）、「新窗口」、「添加到此项目」、「取消」（Esc），上方是
-    /// 「不再询问」勾选框；「添加到此项目」仅在 `target` 可加入当前项目时出现，选择它不记录
-    /// 「不再询问」。
+    /// 询问在哪里打开目录 `target`。macOS 提供新项目标签；可以加入当前项目时也提供该选项。
     /// 没有窗口（测试中）时直接在此窗口打开。
     fn ask_open_folder(&mut self, target: PathBuf) {
         if self.window.handle.is_some() {
@@ -99,50 +126,77 @@ impl App {
             );
             let attach =
                 (self.editor.workspace.as_ref()).is_some_and(|ws| ws.can_add_folder(&target));
-            let mut buttons = vec![
-                AlertButton::new(t!("workspace-open-folder-this-window")),
-                AlertButton::new(t!("workspace-open-folder-new-window")),
+            let choices = [
+                (
+                    t!("workspace-open-folder-this-window"),
+                    FolderPlacement::Replace,
+                ),
+                #[cfg(target_os = "macos")]
+                (
+                    t!("workspace-open-folder-project-tab"),
+                    FolderPlacement::ProjectTab,
+                ),
+                (
+                    t!("workspace-open-folder-new-window"),
+                    FolderPlacement::Window,
+                ),
             ];
+            let mut buttons: Vec<_> = choices
+                .iter()
+                .map(|(title, _)| AlertButton::new(title))
+                .collect();
             if attach {
                 buttons.push(AlertButton::new(t!("workspace-open-folder-attach")));
             }
             buttons.push(AlertButton::cancel(t!("common-cancel")));
             let asked = Some((t!("workspace-tree-dont-ask"), false));
-            self.show_alert(
-                &message,
-                &detail,
-                buttons,
-                asked,
-                move |index, never| match index {
-                    0 | 1 => Some(UserEvent::OpenFolderIn(target.clone(), index == 1, never)),
-                    2 if attach => Some(UserEvent::AttachFolder(target.clone())),
-                    _ => None,
-                },
-            );
+            self.show_alert(&message, &detail, buttons, asked, move |index, never| {
+                if let Some(&(_, placement)) = choices.get(index) {
+                    Some(UserEvent::OpenFolderIn(target.clone(), placement, never))
+                } else {
+                    (attach && index == choices.len())
+                        .then(|| UserEvent::AttachFolder(target.clone()))
+                }
+            });
             return;
         }
 
         self.switch_folder(&target);
     }
 
-    /// 处理「要在哪里打开」提示框上的选择：`new_window` 为真时在新窗口打开 `path`，否则在此
-    /// 窗口打开。
-    ///
-    /// `never_ask` 为真（勾选了「不再询问」）时把这次的选择写入配置，之后不再询问。
+    /// 在选定的位置打开 `path`，勾选了「不再询问」时记下这次的选择。
     pub(in crate::app) fn open_folder_in(
         &mut self,
         path: &Path,
-        new_window: bool,
+        placement: FolderPlacement,
         never_ask: bool,
     ) {
         if never_ask {
-            self.config.open_folder_in_new_window = Some(new_window);
+            self.config.open_folder_in_new_window = match placement {
+                FolderPlacement::Replace => Some(false),
+                FolderPlacement::Window => Some(true),
+                #[cfg(target_os = "macos")]
+                FolderPlacement::ProjectTab => None,
+            };
+            #[cfg(target_os = "macos")]
+            {
+                self.config.open_folder_in_project_tab =
+                    matches!(placement, FolderPlacement::ProjectTab).then_some(true);
+            }
             self.save_config();
         }
-        if new_window {
-            self.new_window(Some(path.to_path_buf()));
-        } else {
-            self.switch_folder(path);
+        match placement {
+            FolderPlacement::Replace => self.switch_folder(path),
+            FolderPlacement::Window => self.new_window(Some(path.to_path_buf())),
+            #[cfg(target_os = "macos")]
+            FolderPlacement::ProjectTab => {
+                if let Some(parent) = self.link.key {
+                    self.link.shared.request(crate::winc::Request::ProjectTab {
+                        parent,
+                        folder: path.to_path_buf(),
+                    });
+                }
+            }
         }
     }
 

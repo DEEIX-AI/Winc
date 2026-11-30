@@ -83,6 +83,8 @@ workspace-open-folder-where = Where do you want to open “{ $name }”?
 workspace-open-folder-where-detail = Opening it in this window closes “{ $current }” and its tabs and terminals.
 workspace-open-folder-this-window = This Window
 workspace-open-folder-new-window = New Window
+workspace-open-folder-project-tab = New Project Tab
+workspace-open-folder-in-project-tab = Open Folder in New Project Tab…
 workspace-open-folder-attach = Add to This Project
 
 ## Start page

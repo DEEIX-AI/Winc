@@ -439,6 +439,8 @@ fn switching_folders_keeps_each_folders_tabs() {
             MenuCommand::NewWindow,
             MenuCommand::OpenFolder,
             MenuCommand::OpenProject,
+            #[cfg(target_os = "macos")]
+            MenuCommand::OpenProjectTab,
             MenuCommand::AddFolder,
             MenuCommand::SaveProject,
             MenuCommand::CloseFolder
@@ -474,10 +476,9 @@ fn switching_folders_keeps_each_folders_tabs() {
         })
         .collect();
     let folder_icon = crate::app::input::context_menu::MenuIcon::Folder;
-    assert_eq!(
-        icons,
-        [Some(folder_icon), None, None, None, None, None, None]
-    );
+    assert_eq!(icons.len(), commands.len());
+    assert_eq!(icons[0], Some(folder_icon));
+    assert!(icons[1..].iter().all(Option::is_none));
     let row = popup.row_rects[0];
     let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
     let scale = image.width as f32 / app.layout.window.w;
@@ -487,9 +488,11 @@ fn switching_folders_keeps_each_folders_tabs() {
         (x0 as usize..x1 as usize).any(|x| image.pixels[y * image.width as usize + x] == solid)
     });
     assert!(drawn, "目录图标没有画出来");
-    // 其余两项只有文字；用词统一为「目录」而不是「文件夹」，与开始页、文件树一致。
+    // 目录相关的命令只有文字，用词与开始页、文件树一致。
     for (command, title) in [
         (MenuCommand::OpenFolder, "打开目录…"),
+        #[cfg(target_os = "macos")]
+        (MenuCommand::OpenProjectTab, "在新项目标签中打开目录…"),
         (MenuCommand::CloseFolder, "关闭目录"),
     ] {
         assert!(app.menu_icon(command).is_none(), "{command:?}");

@@ -251,6 +251,8 @@ impl App {
             opening: crate::app::lifecycle::Opening {
                 cascade: None,
                 fullscreen: false,
+                #[cfg(target_os = "macos")]
+                tab_parent: None,
                 #[cfg(all(unix, not(target_os = "macos")))]
                 activation: None,
             },

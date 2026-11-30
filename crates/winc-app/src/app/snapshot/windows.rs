@@ -206,7 +206,8 @@ fn opening_another_folder_follows_the_new_window_setting() {
 
     // 提示框上选了「此窗口」并勾选「不再询问」：在此窗口打开，记下这次的选择。
     winc.app(a).config.open_folder_in_new_window = None;
-    winc.app(a).open_folder_in(&root, false, true);
+    winc.app(a)
+        .open_folder_in(&root, crate::app::workspace::FolderPlacement::Replace, true);
     assert_eq!(winc.app(a).config.open_folder_in_new_window, Some(false));
     assert_eq!(winc.app(a).editor.root(), Some(root.as_path()));
     let (requests, _) = winc.settle_for_test();
@@ -215,6 +216,46 @@ fn opening_another_folder_follows_the_new_window_setting() {
     // 设成在此窗口打开：直接替换。
     winc.app(a).open_path(&src);
     assert_eq!(winc.app(a).editor.root(), Some(src.as_path()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn opening_a_project_tab_keeps_the_current_workspace_and_routes_to_its_window() {
+    use crate::app::workspace::FolderPlacement;
+
+    let (mut winc, a, b, dir) = two_windows("windows-project-tab");
+    winc.settle_for_test();
+    winc.set_active(b);
+    let root = winc_config::files::canonicalize(&dir).unwrap();
+    let src = winc.app(a).editor.root().unwrap().to_path_buf();
+    winc.app(a).run(Command::Insert("// unsaved\n".into()));
+    let expected = [Request::ProjectTab {
+        parent: a,
+        folder: root.clone(),
+    }];
+
+    // 请求跟着负责打开项目的窗口，即使另一个窗口在前台。
+    winc.app(a)
+        .open_folder_in(&root, FolderPlacement::ProjectTab, true);
+    let (requests, _) = winc.settle_for_test();
+    assert_eq!(requests, expected);
+    assert_eq!(winc.app(a).editor.root(), Some(src.as_path()));
+    assert!(winc.app(a).editor.active().unwrap().is_dirty());
+    assert_eq!(winc.app(a).config.open_folder_in_project_tab, Some(true));
+    assert_eq!(winc.app(a).config.open_folder_in_new_window, None);
+
+    // 记住选择后，正常的打开目录入口仍然发出同样的请求。
+    winc.app(a).open_path(&root);
+    let (requests, _) = winc.settle_for_test();
+    assert_eq!(requests, expected);
+
+    // 项目菜单里的显式入口仍然可以使用，即使普通打开设为独立窗口。
+    winc.app(a).config.open_folder_in_project_tab = None;
+    winc.app(a).config.open_folder_in_new_window = Some(true);
+    winc.app(a).on_picked(Pick::OpenProjectTab, Some(root));
+    let (requests, _) = winc.settle_for_test();
+    assert_eq!(requests, expected);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

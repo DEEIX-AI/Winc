@@ -213,8 +213,8 @@ pub enum UserEvent {
     /// 文件树拖动后确认了「移动」：第一个参数中的各个路径移入第二个参数指定的目录；
     /// 勾选「不再询问」时第三个参数为 `true`。
     Move(Vec<PathBuf>, PathBuf, bool),
-    /// 「要在哪里打开」提示框中做了选择：目录、是否在新窗口打开、是否勾选了「不再询问」。
-    OpenFolderIn(PathBuf, bool, bool),
+    /// 「要在哪里打开」提示框中做了选择：目录、打开位置、是否勾选了「不再询问」。
+    OpenFolderIn(PathBuf, workspace::FolderPlacement, bool),
     /// 「要在哪里打开」提示框中选择了「添加到此项目」：该目录加入当前项目。
     AttachFolder(PathBuf),
     /// 后台格式化已有结果。

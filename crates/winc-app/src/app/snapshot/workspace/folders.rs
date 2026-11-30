@@ -39,7 +39,7 @@ fn a_folder_can_be_added_to_the_window_and_removed() {
     assert!(blank.contains(&MenuCommand::AddFolder));
     assert!(!blank.contains(&MenuCommand::RemoveFolder));
 
-    // 项目菜单里「打开目录…」的下一项是「添加目录到窗口…」；没有打开目录时没有这一项。
+    // 项目菜单的打开命令之后是「添加目录到窗口…」；没有打开目录时没有这一项。
     let project = |app: &mut App| -> Vec<MenuCommand> {
         app.open_context_menu(MenuTarget::Project, (10.0, 10.0));
         let menu = app.overlays.context_menu.take().unwrap();
@@ -55,8 +55,17 @@ fn a_folder_can_be_added_to_the_window_and_removed() {
         .iter()
         .position(|c| *c == MenuCommand::OpenFolder)
         .unwrap();
-    assert_eq!(menu.get(open + 1), Some(&MenuCommand::OpenProject));
-    assert_eq!(menu.get(open + 2), Some(&MenuCommand::AddFolder));
+    assert_eq!(
+        &menu[open + 1..],
+        &[
+            MenuCommand::OpenProject,
+            #[cfg(target_os = "macos")]
+            MenuCommand::OpenProjectTab,
+            MenuCommand::AddFolder,
+            MenuCommand::SaveProject,
+            MenuCommand::CloseFolder,
+        ]
+    );
     assert!(!project(&mut blank_app(false)).contains(&MenuCommand::AddFolder));
 
     app.add_folder(&other);

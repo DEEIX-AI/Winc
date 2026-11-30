@@ -98,6 +98,8 @@ pub struct Config {
     ///
     /// 提示框上勾选「不再询问」后写入当时的选择。
     pub open_folder_in_new_window: Option<bool>,
+    /// macOS 上在当前窗口的新项目标签中打开其他目录；为真时优先于 `openFolderInNewWindow`。
+    pub open_folder_in_project_tab: Option<bool>,
     /// 滚动时，把已滚出可视区域的函数、类、标题的开头行固定在编辑区顶部，默认为开。
     pub sticky_scroll: Option<bool>,
     /// 自动换行：按编辑区宽度把长行断开显示（不修改文件），默认为否。

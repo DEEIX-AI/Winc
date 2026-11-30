@@ -208,6 +208,8 @@ impl App {
                 MenuCommand::RenameGroup => self.ask_rename_group(),
                 MenuCommand::SaveProjectAs | MenuCommand::SaveProject => self.ask_save_project(),
                 MenuCommand::OpenProject => self.pick(Pick::OpenProject),
+                #[cfg(target_os = "macos")]
+                MenuCommand::OpenProjectTab => self.pick(Pick::OpenProjectTab),
                 MenuCommand::OpenGroup(i) => self.open_group(i),
                 MenuCommand::GroupFolder(i, j) => self.open_group_folder(i, j),
                 MenuCommand::OpenWslFolder(i) => {

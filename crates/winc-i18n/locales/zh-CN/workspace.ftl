@@ -74,6 +74,8 @@ workspace-open-folder-where = 要在何处打开「{ $name }」？
 workspace-open-folder-where-detail = 在此窗口中打开将关闭「{ $current }」及其标签页和终端。
 workspace-open-folder-this-window = 此窗口
 workspace-open-folder-new-window = 新窗口
+workspace-open-folder-project-tab = 新项目标签
+workspace-open-folder-in-project-tab = 在新项目标签中打开目录…
 workspace-open-folder-attach = 添加到此项目
 
 ## 开始页
