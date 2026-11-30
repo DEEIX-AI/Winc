@@ -87,6 +87,26 @@ fn indentation_and_line_endings_chosen_in_the_status_bar() {
 }
 
 #[test]
+fn bracket_depths_follow_the_code() {
+    let mut doc = Document::from_text(DocumentId(1), "fn a() {\n    b();\n}\n}\n");
+    doc.set_language("a.rs");
+    assert!(doc.bracket_colors());
+
+    assert_eq!(doc.bracket_depth(0, 10), Some(0));
+    assert_eq!(doc.bracket_depth(1, 10), Some(1));
+    assert_eq!(doc.bracket_depth(2, 10), Some(1));
+    assert_eq!(doc.known_bracket_depth(2), Some(1));
+    assert_eq!(doc.known_bracket_depth(3), None);
+    // 多出来的右括号不把深度减到 0 以下。
+    assert_eq!(doc.bracket_depth(3, 10), Some(0));
+
+    // 普通文本没有词法信息，不给括号上色。
+    let plain = Document::from_text(DocumentId(2), "{\n}\n");
+    assert!(!plain.bracket_colors());
+    assert_eq!(plain.known_bracket_depth(1), None);
+}
+
+#[test]
 fn save_round_trip_preserves_bytes() {
     let dir = scratch("save");
     let path = dir.join("a.py");

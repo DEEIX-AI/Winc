@@ -30,10 +30,15 @@ pub(in crate::view) fn token_font(kind: TokenKind, size: f32) -> Font {
 
 /// 绘制自动换行时一行中的一段（`range` 范围内的字符），从第 `start` 格开始（后续各段先留出缩进），
 /// 返回绘制结束时的格数。
+///
+/// `classes` 是整行的括号颜色层级（见 [`winc_syntax::brackets`]），按字符下标取用；为空时不按层级
+/// 上色，括号与其他文字一样使用词法颜色。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_glyph_run(
     app: &App,
     frame: &mut Frame<'_>,
     (chars, range, tokens): (&[char], Range<usize>, &[winc_syntax::Token]),
+    classes: &[u8],
     (origin_x, start): (f32, usize),
     baseline: f32,
     tab_width: usize,
@@ -64,10 +69,17 @@ pub(super) fn draw_glyph_run(
             .filter(|t| t.start <= col)
             .map_or(TokenKind::Text, |t| t.kind);
         let font = (token_font(kind, app.fonts.code), cell);
-        let (at, color) = ((x, baseline), p.token(kind));
+        let color = bracket_color(p, classes, col).unwrap_or_else(|| p.token(kind));
+        let (at, color) = ((x, baseline), color);
         joined = col + draw_grid_char(frame, font, at, (segment, col), color, clip);
     }
     cells
+}
+
+/// 返回字符 `col` 的括号配色；不是参与配对的括号或 `classes` 没有这一项时返回 `None`。
+fn bracket_color(p: &crate::theme::Palette, classes: &[u8], col: usize) -> Option<Color> {
+    let level = usize::from(*classes.get(col)?);
+    p.brackets.get(level).copied()
 }
 
 /// 计算自动换行时一行中列 `from..to` 的文本所在的各段，对每段调用 `f(段号, 起点格, 终点格)`。
@@ -169,12 +181,16 @@ pub(in crate::view) fn draw_whitespace_mark(
 }
 
 /// 绘制一行的字符，按 `tokens` 着色，返回本行占用的格数。
+///
+/// `classes` 是这一行的括号颜色层级（见 [`winc_syntax::brackets`]），按字符下标取用；为空或对应
+/// 位置不是参与配对的括号时，使用词法颜色。
 #[allow(clippy::too_many_arguments)]
 pub(in crate::view) fn draw_glyphs(
     app: &App,
     frame: &mut Frame<'_>,
     chars: &[char],
     tokens: &[winc_syntax::Token],
+    classes: &[u8],
     origin_x: f32,
     baseline: f32,
     tab_width: usize,
@@ -214,13 +230,19 @@ pub(in crate::view) fn draw_glyphs(
         let current = tokens.get(token).filter(|t| t.start <= col);
         let kind = current.map_or(TokenKind::Text, |t| t.kind);
         let font = (token_font(kind, app.fonts.code), cell);
-        let (at, color) = ((x, baseline), p.token(kind));
-        // 连字只在同一种颜色之内：到所在记号的末尾，或到下一个记号的开头。
+        let bracket = bracket_color(p, classes, col);
+        let color = bracket.unwrap_or_else(|| p.token(kind));
+        let (at, color) = ((x, baseline), color);
+        // 连字只在同一种颜色之内：到所在记号的末尾，或到下一个记号的开头。括号单独绘制，
+        // 相邻的不同层级不会被连成一个颜色。
         let limit = match current {
             Some(t) => t.end,
             None => tokens.get(token).map_or(chars.len(), |t| t.start),
         };
-        if ligatures && let Some(end) = ligature_run(chars, col, limit) {
+        if ligatures
+            && bracket.is_none()
+            && let Some(end) = ligature_run(chars, col, limit)
+        {
             let run: String = chars[col..end].iter().collect();
             if frame.cell_ligatures(font.0, at, cell, &run, color, clip) {
                 joined = end;

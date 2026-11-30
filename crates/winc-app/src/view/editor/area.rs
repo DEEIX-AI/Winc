@@ -64,6 +64,7 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
     let span = (origin_x, layout.text.right(), app.metrics.cell);
     let read_cap = line_read_cap(doc, columns.is_some(), span, (layout.text.x, tab_width));
     let mut pending = false;
+    let brackets = doc.bracket_colors();
     let states: Vec<Option<LineState>> = segments
         .iter()
         .map(|range| {
@@ -71,6 +72,12 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             // 行未读全时，下一行的高亮状态无法由该行顺推：先推算到本段最后一行，绘制时逐行取用。
             if read_cap < MAX_LINE_BYTES {
                 doc.highlight_state(range.end.saturating_sub(1), HIGHLIGHT_BUDGET);
+            }
+            // 括号配色需要本段各行行首的深度：先推算到本段最后一行，绘制时逐行取用。
+            if brackets {
+                pending |= doc
+                    .bracket_depth(range.end.saturating_sub(1), HIGHLIGHT_BUDGET)
+                    .is_none();
             }
             // 精确的状态尚未推算到时（远距离跳转之后），先按附近的内容推算的近似状态着色。
             pending |= start.is_none();
@@ -397,6 +404,8 @@ struct Scratch {
     cells: Vec<usize>,
     fields: Vec<usize>,
     tokens: Vec<Token>,
+    /// 本行各字符的括号颜色层级（见 [`winc_syntax::brackets::classes`]），按行复用。
+    bracket_classes: Vec<u8>,
     number: String,
     /// 上一个非空行的缩进（单元格）；空行按该缩进绘制缩进参考线。
     guide_indent: usize,
@@ -431,6 +440,7 @@ impl Scratch {
             cells: Vec::new(),
             fields: Vec::new(),
             tokens: Vec::with_capacity(32),
+            bracket_classes: Vec::new(),
             number: String::new(),
             guide_indent: 0,
             folded_hits: Vec::new(),

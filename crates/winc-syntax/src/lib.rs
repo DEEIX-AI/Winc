@@ -1,8 +1,10 @@
 //! 语法高亮：按编译后的规则逐行做词法分析，跨行结构的状态记录在行首的 [`LineState`] 中。
 //!
 //! [`Highlighter`] 按文档逐行缓存行首状态，编辑后从修改行开始失效，绘制时只推算可见区域。
-//! 本 crate 不依赖绘制与主题：token 只标出类别，颜色由 `winc-app` 决定。
+//! 同一遍推算里顺带累加每行行首的括号深度，供 [`brackets`] 按嵌套层级给括号上色；本 crate 不依赖
+//! 绘制与主题：token 只标出类别，颜色由 `winc-app` 决定。
 
+pub mod brackets;
 pub mod columns;
 mod dfa;
 mod lang;
@@ -32,6 +34,11 @@ pub struct Highlighter {
     ///
     /// 长度等于已推算的行数，且不小于 1。
     states: Vec<LineState>,
+    /// `depths[i]` 是第 `i` 行行首的括号深度，与 `states` 等长。
+    ///
+    /// 括号深度只用于括号配对着色：字符串和注释里的括号不计入，多出来的右括号不会把深度减到
+    /// 0 以下。
+    depths: Vec<u16>,
     /// 大文件按 [`Self::state_near`] 推算出的一段连续行首状态：`near[i]` 是第
     /// `near_from + i` 行行首的状态，`near[0]` 从 [`Language::start_state`] 开始推算。
     ///
@@ -47,6 +54,7 @@ impl Highlighter {
         Self {
             language,
             states: vec![language.start_state()],
+            depths: vec![0],
             near: Vec::new(),
             near_from: 0,
         }
@@ -63,9 +71,18 @@ impl Highlighter {
         self.states.get(line).or_else(near).copied()
     }
 
+    /// 返回已推算出的第 `line` 行行首的括号深度，不做新的推算；尚未推算到该行时返回 `None`。
+    ///
+    /// 只有 [`Self::state_at`] 推算过的行才有精确的深度；[`Self::state_near`] 不累加深度，
+    /// 大文件回看的一段没有结果。
+    pub fn known_depth(&self, line: usize) -> Option<u16> {
+        self.depths.get(line).copied()
+    }
+
     /// 丢弃第 `line` 行之后各行行首的状态；在第 `line` 行发生编辑后调用。
     pub fn invalidate_from(&mut self, line: usize) {
         self.states.truncate(line + 1);
+        self.depths.truncate(line + 1);
         match line.checked_sub(self.near_from) {
             Some(kept) => self.near.truncate(kept + 1),
             None => self.near.clear(),
@@ -82,7 +99,7 @@ impl Highlighter {
         let end = start + target.saturating_sub(start).min(budget);
 
         if end > start {
-            let (language, states) = (self.language, &mut self.states);
+            let (language, states, depths) = (self.language, &mut self.states, &mut self.depths);
 
             text.visit_short_lines(start, MAX_LINE_BYTES, |index, _, content| {
                 if index >= end {
@@ -90,7 +107,12 @@ impl Highlighter {
                 }
 
                 let state = states[states.len() - 1];
-                states.push(content.map_or(state, |line| scan(language, line, state)));
+                let depth = depths[depths.len() - 1];
+                let (next, next_depth) = content.map_or((state, depth), |line| {
+                    scan_with_depth(language, line, state, depth)
+                });
+                states.push(next);
+                depths.push(next_depth);
                 ControlFlow::Continue(())
             });
         }
@@ -113,7 +135,7 @@ impl Highlighter {
             if index >= target {
                 return ControlFlow::Break(());
             }
-            state = content.map_or(state, |line| scan(self.language, line, state));
+            state = content.map_or(state, |line| scan_state(self.language, line, state));
             ControlFlow::Continue(())
         });
         Some(state)
@@ -149,7 +171,7 @@ impl Highlighter {
                         return ControlFlow::Break(());
                     }
                     let state = near[near.len() - 1];
-                    near.push(content.map_or(state, |line| scan(language, line, state)));
+                    near.push(content.map_or(state, |line| scan_state(language, line, state)));
                     ControlFlow::Continue(())
                 },
             );
@@ -162,11 +184,42 @@ impl Highlighter {
 ///
 /// 超过 `MAX_LINE_CHARS` 个字符的行不分析，直接返回 `state`，避免截断位置落在字符串或块注释
 /// 中间时后续整个文件都按字符串着色。
-fn scan(language: &Language, line: &str, state: LineState) -> LineState {
-    if line.len() > MAX_LINE_CHARS && line.chars().nth(MAX_LINE_CHARS).is_some() {
+fn scan_state(language: &Language, line: &str, state: LineState) -> LineState {
+    if overlong(line) {
         return state;
     }
     lexer::scan_line(language, line, state)
+}
+
+/// 推算下一行行首的状态和括号深度。
+///
+/// 没有括号的行只需推算状态；有括号时生成这一行的词法结果，跳过字符串和注释后再数括号。
+fn scan_with_depth(
+    language: &Language,
+    line: &str,
+    state: LineState,
+    depth: u16,
+) -> (LineState, u16) {
+    if overlong(line) {
+        return (state, depth);
+    }
+    if !brackets::has_bracket(line) {
+        return (lexer::scan_line(language, line, state), depth);
+    }
+    thread_local! {
+        /// 推算括号深度时这一行的词法结果，按行复用。
+        static TOKENS: std::cell::RefCell<Vec<Token>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+    TOKENS.with_borrow_mut(|tokens| {
+        let next = lexer::highlight_text(language, line, state, tokens);
+        (next, brackets::advance(line, tokens, depth))
+    })
+}
+
+/// 本行是否超过 [`MAX_LINE_CHARS`] 个字符。
+fn overlong(line: &str) -> bool {
+    line.len() > MAX_LINE_CHARS && line.chars().nth(MAX_LINE_CHARS).is_some()
 }
 
 #[cfg(test)]
