@@ -237,6 +237,7 @@ pub(in crate::view) fn draw_change_popup(app: &mut App, frame: &mut Frame<'_>) {
                 frame,
                 &line.chars,
                 &line.tokens,
+                &[],
                 code_x,
                 baseline,
                 tab,

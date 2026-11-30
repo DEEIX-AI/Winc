@@ -486,6 +486,7 @@ fn draw_side_pane(
             frame,
             &chars,
             &tokens,
+            &[],
             text.x + PANE_PAD,
             baseline,
             tab_width,

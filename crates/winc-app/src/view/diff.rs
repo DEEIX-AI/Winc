@@ -796,6 +796,8 @@ fn draw_body(
     });
     let mut chars: Vec<char> = Vec::with_capacity(256);
     let mut tokens = Vec::with_capacity(32);
+    // 这一行各字符的括号颜色层级；切换行时重新计算（见下方 `draw_glyphs`）。
+    let mut bracket_classes: Vec<u8> = Vec::new();
     let mut number = String::new();
     let view_wrap = view.wrap();
 
@@ -968,6 +970,13 @@ fn draw_body(
                 state.unwrap_or_default(),
                 &mut tokens,
             );
+            // 括号按嵌套层级上色；行首深度尚未推算到时先按词法颜色绘制。
+            bracket_classes.clear();
+            if language.compiled.is_some()
+                && let Some(depth) = text_side.highlighter.known_depth(line)
+            {
+                winc_syntax::brackets::classes(&chars, &tokens, depth, &mut bracket_classes);
+            }
         }
         // 本行各字符之前的格数在首次使用时计算一次，改动的字符、查找结果、选区、光标均按列查表。
         // 本段之外的列限制到本段的两端，绘制宽度为 0。
@@ -1134,6 +1143,7 @@ fn draw_body(
             frame,
             &chars,
             &tokens,
+            &bracket_classes,
             origin_x + lead * app.metrics.cell,
             baseline,
             tab_width,

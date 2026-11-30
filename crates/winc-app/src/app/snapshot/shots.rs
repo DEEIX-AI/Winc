@@ -565,6 +565,33 @@ fn snapshot_editor_fold_motion() {
 
 #[test]
 #[ignore = "截图，手动运行"]
+fn snapshot_bracket_colors() {
+    let dir = sample_folder("shot-brackets");
+    let file = dir.join("nested.rs");
+    std::fs::write(
+        &file,
+        r#"fn main() {
+    let n = (((((((1))))))) + [(2)];
+    let s = "((((( 字符串里的括号 )))))";
+    // ((((( 注释里的括号 )))))
+    if n > 0 {
+        println!("{{x}}");
+    }
+}
+"#,
+    )
+    .unwrap();
+
+    for dark in [false, true] {
+        let mut app = app_with(&file, dark);
+        let theme = if dark { "dark" } else { "light" };
+        shoot(&mut app, &format!("bracket-colors-{theme}"));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+#[ignore = "截图，手动运行"]
 fn snapshot_disk_conflict() {
     let dir = sample_folder("disk-conflict");
     let dir = winc_config::files::canonicalize(&dir).unwrap();

@@ -1200,6 +1200,34 @@ impl Document {
         self.highlighter.known_state(line)
     }
 
+    /// 本文件的括号是否按嵌套层级上色。
+    ///
+    /// 普通文本没有词法信息，无法区分代码与字符串、注释中的括号；大文件的高亮只从可见区域上方
+    /// 回看一段，括号深度无法从头精确推算。两种情况都不上色。
+    pub fn bracket_colors(&self) -> bool {
+        self.text.rope().is_some() && self.highlighter.language().compiled.is_some()
+    }
+
+    /// 返回第 `line` 行（从 0 起）行首的括号深度，尚未推算到时返回 `None`。
+    ///
+    /// 深度从文件开头逐行累加，每次最多向后推算 `budget` 行；与高亮状态的推算共用结果。
+    /// 括号配色不可用时见 [`Self::bracket_colors`]，始终返回 `None`。
+    pub fn bracket_depth(&mut self, line: usize, budget: usize) -> Option<u16> {
+        if !self.bracket_colors() {
+            return None;
+        }
+        self.highlight_state(line, budget)?;
+        self.highlighter.known_depth(line)
+    }
+
+    /// 返回已推算出的第 `line` 行行首的括号深度，不触发新的推算；尚未推算到时返回 `None`。
+    pub fn known_bracket_depth(&self, line: usize) -> Option<u16> {
+        if !self.bracket_colors() {
+            return None;
+        }
+        self.highlighter.known_depth(line)
+    }
+
     /// 返回编辑区显示 `rows` 各行时固定在顶部的块（粘滞滚动，从外层到内层，最多 `max` 个），
     /// 以及高亮是否已推算到位。
     ///

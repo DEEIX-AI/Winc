@@ -42,6 +42,37 @@ fn astro_frontmatter_states() {
 }
 
 #[test]
+fn depths_track_brackets_and_invalidate() {
+    let text = Rope::from_str("fn a() {\n    let x = (1);\n}\n");
+    let mut highlighter = Highlighter::new(detect("a.rs"));
+
+    assert_eq!(highlighter.known_depth(0), Some(0));
+    assert_eq!(highlighter.state_at(&text, 2, 10), Some(LineState::Normal));
+    assert_eq!(highlighter.known_depth(1), Some(1));
+    assert_eq!(highlighter.known_depth(2), Some(1));
+    assert_eq!(highlighter.known_depth(3), None);
+
+    assert_eq!(highlighter.state_at(&text, 3, 10), Some(LineState::Normal));
+    assert_eq!(highlighter.known_depth(3), Some(0));
+
+    // 编辑第 2 行后，第 2 行行首的深度仍然有效，之后各行重新推算。
+    highlighter.invalidate_from(2);
+    assert_eq!(highlighter.known_depth(2), Some(1));
+    assert_eq!(highlighter.known_depth(3), None);
+}
+
+#[test]
+fn multiline_strings_do_not_change_depth() {
+    let text = Rope::from_str("s = \"\"\"{\n}\n\"\"\"\n)\n");
+    let mut highlighter = Highlighter::new(detect("a.py"));
+
+    assert_eq!(highlighter.state_at(&text, 4, 10), Some(LineState::Normal));
+    for line in 0..=4 {
+        assert_eq!(highlighter.known_depth(line), Some(0), "line {line}");
+    }
+}
+
+#[test]
 fn state_near_uses_only_nearby_lines() {
     let text = Rope::from_str("x = 1\n\"\"\"doc\nstill doc\nmore\n\"\"\"\n");
     let mut highlighter = Highlighter::new(detect("a.py"));

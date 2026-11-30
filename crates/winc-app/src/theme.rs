@@ -187,6 +187,10 @@ pub struct Palette {
     pub syntax_decorator: Color,
     /// 配置文件中的键、样式表中的属性名。
     pub syntax_property: Color,
+    /// 括号配对着色的六种颜色，按嵌套层级循环（第 `深度 % 6` 种）。
+    ///
+    /// 取自主题的语法色，深浅主题和自定义主题都能保持对比度；按色相拉开，相邻层级容易区分。
+    pub brackets: [Color; 6],
 
     /// 终端的 16 色（黑、红、绿、黄、蓝、品红、青、白，再是各自的亮色）。
     pub ansi: [Color; 16],
@@ -485,6 +489,14 @@ impl Palette {
             syntax_function: t.syntax[6],
             syntax_decorator: t.syntax[7],
             syntax_property: t.syntax[8],
+            brackets: [
+                t.syntax[6],
+                t.syntax[1],
+                t.syntax[3],
+                t.syntax[2],
+                t.syntax[4],
+                t.syntax[7],
+            ],
             ansi: t.ansi,
         }
     }
