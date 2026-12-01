@@ -63,6 +63,11 @@ const FINISH_WAIT: Duration = Duration::from_millis(2 * HANGUP_GRACE.as_millis()
 ///
 /// 300 ms 取自调参：两次查询之间不读进程信息，刷屏时不会每帧都查。
 const PROCESS_INTERVAL: Duration = Duration::from_millis(300);
+/// 收到输入后继续按 [`PROCESS_INTERVAL`] 查询前台进程的时长。
+///
+/// shell 收到回车后才启动命令，机器繁忙时可能晚于发帧后的两次查询；2 s 取足余量，其间最多
+/// 多查 7 次，开销可以忽略。
+const PROCESS_GRACE: Duration = Duration::from_secs(2);
 
 struct Tab {
     /// 终端仿真状态：屏幕、回滚缓冲、命令块和待发事件。
@@ -91,6 +96,8 @@ struct Tab {
     process_due: bool,
     /// 这次查询之后是否还要再查一次：发帧时命令可能还没启动，没有输出的命令不会再发帧。
     process_recheck: bool,
+    /// 收到输入后继续查询前台进程的期限，见 [`PROCESS_GRACE`]。
+    process_until: Option<Instant>,
     /// 收到 [`ToHelper::Stop`] 以后：挂断时的前台作业，以及到期仍未退出时强制结束的时刻。
     stopping: Option<(Option<pty::Pid>, Instant)>,
     /// 启动时写入过 `banner`（运行配置的标签）：程序退出时写入命令结束标记，见
@@ -409,6 +416,8 @@ impl Helper {
                 let keep = admit(&mut tab.pasting, tab.input.len(), bytes.len(), rest);
                 if keep && tab.pty.is_some() && !tab.eof {
                     tab.input.extend(&bytes);
+                    tab.process_until = Some(Instant::now() + PROCESS_GRACE);
+                    tab.process_due = true;
                     // 先直接写一次：多数时候写得进去，不必等下一轮 poll，按键早一轮到 shell。
                     write_input(tab);
                 }
@@ -597,6 +606,7 @@ impl Helper {
                         process_checked: None,
                         process_due: false,
                         process_recheck: false,
+                        process_until: None,
                         stopping: None,
                         banner: !banner.is_empty(),
                     },
@@ -751,10 +761,11 @@ impl Helper {
     }
 }
 
-/// 发过帧以后查一次前台进程，变了就通知主程序，并在间隔之后再查，直到前后两次的结果相同。
+/// 发过帧以后查一次前台进程，变了就通知主程序。
 ///
 /// 离上次查询不到 [`PROCESS_INTERVAL`] 时先记下，到时间再查（`timeout` 按时醒来）：命令结束
-/// 以后没有新的输出，标签上的名字也要换回来。
+/// 以后没有新的输出，标签上的名字也要换回来。前台是 shell 以外的程序时一直按间隔查询：一串
+/// 命令中后面的命令没有输出时不会再发帧；收到输入后的 [`PROCESS_GRACE`] 内同样继续查询。
 fn check_process(id: u16, tab: &mut Tab, now: Instant, messages: &mut Vec<FromHelper>) {
     if !tab.process_due
         || tab
@@ -763,18 +774,21 @@ fn check_process(id: u16, tab: &mut Tab, now: Instant, messages: &mut Vec<FromHe
     {
         return;
     }
-    tab.process_due = std::mem::take(&mut tab.process_recheck);
     tab.process_checked = Some(now);
-    if let Some(pty) = &tab.pty
-        && let Some(found) = pty.foreground()
+    let Some(pty) = &tab.pty else {
+        tab.process_due = false;
+        return;
+    };
+    let found = pty.foreground();
+    let running = (found.as_ref()).is_some_and(|&(pid, _)| pid != pty.session());
+    let waiting = tab.process_until.is_some_and(|until| now < until);
+    tab.process_due = std::mem::take(&mut tab.process_recheck) || running || waiting;
+    if let Some(found) = found
         && tab.process.as_ref() != Some(&found)
     {
         let name = found.1.clone();
         tab.process = Some(found);
         messages.push(FromHelper::Process { tab: id, name });
-        // 查到的可能是一串命令中途的一个（`sleep 0.1; cat` 的 `sleep`），之后的命令没有输出时
-        // 不会再发帧。
-        tab.process_due = true;
     }
 }
 

@@ -239,6 +239,34 @@ fn a_silent_command_after_a_chain_is_still_found() {
     c.until(|_, m| matches!(m, FromHelper::Process { name, .. } if name == "cat"));
 }
 
+/// 一串命令中前面的命令较长：之后启动的、没有输出的命令仍能查到。
+#[test]
+fn a_silent_command_after_a_long_one_is_still_found() {
+    let mut c = Client::start();
+    c.spawn(1, "/bin/sh", &["-i"]);
+    c.send(ToHelper::Input {
+        tab: 1,
+        bytes: b"sleep 1; cat\n".to_vec(),
+        rest: 0,
+    });
+    c.until(|_, m| matches!(m, FromHelper::Process { name, .. } if name == "sleep"));
+    c.until(|_, m| matches!(m, FromHelper::Process { name, .. } if name == "cat"));
+}
+
+/// shell 收到回车后过一会儿才启动命令（内建的 `read` 先等 1 秒，前台仍是 shell），命令也没有
+/// 输出：发帧之后的两次查询都只看到 shell，之后仍要查到前台的命令。
+#[test]
+fn a_command_the_shell_starts_late_is_still_found() {
+    let mut c = Client::start();
+    c.spawn(1, "/bin/bash", &["-i"]);
+    c.send(ToHelper::Input {
+        tab: 1,
+        bytes: b"read -t 1 x; cat\n".to_vec(),
+        rest: 0,
+    });
+    c.until(|_, m| matches!(m, FromHelper::Process { name, .. } if name == "cat"));
+}
+
 #[test]
 fn closing_the_last_tab_ends_the_helper_and_its_processes() {
     let mut c = Client::start();
