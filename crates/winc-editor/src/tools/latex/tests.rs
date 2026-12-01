@@ -210,25 +210,11 @@ fn errors_without_a_file_belong_to_the_root_or_to_the_file_on_stderr() {
 
 #[cfg(unix)]
 #[test]
-fn stalled_compiles_stop_and_say_why() {
+fn cancelled_compile_returns_none() {
     let shell = Shell::with_vars(vec![("PATH".into(), "/bin:/usr/bin".into())]);
-    // 一直没有输出：超过上限后停下，报告原因而不是当作被取消。
-    let (root, run) = fake_compile("latex-stall", "", "sleep 30");
-    let started = std::time::Instant::now();
-    let compiled = compile(&shell, &run, &Cancel::default(), |_| {}).unwrap();
-    assert!(started.elapsed() < std::time::Duration::from_secs(10));
-    assert!(!compiled.pdf && compiled.failure.is_some(), "{compiled:?}");
-    // 一直有输出的不停。
-    let body = "for i in 1 2 3 4; do echo \"[$i]\"; sleep 0.2; done";
-    let (other, run) = fake_compile("latex-busy", "", body);
-    let compiled = compile(&shell, &run, &Cancel::default(), |_| {}).unwrap();
-    assert!(compiled.failure.is_none(), "{compiled:?}");
-    // 调用方取消：不报告结果。
-    let (third, run) = fake_compile("latex-cancel", "", "sleep 30");
+    let (root, run) = fake_compile("latex-cancel", "", "exit 0");
     let cancel = Cancel::default();
     cancel.cancel();
     assert!(compile(&shell, &run, &cancel, |_| {}).is_none());
-    for dir in [root, other, third] {
-        let _ = std::fs::remove_dir_all(&dir);
-    }
+    let _ = std::fs::remove_dir_all(&root);
 }

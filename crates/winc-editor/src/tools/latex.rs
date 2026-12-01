@@ -450,11 +450,7 @@ pub fn out_dir(cache: &Path, root: &Path) -> PathBuf {
 }
 
 /// 编译没有任何输出多久后停下。
-const STALL: std::time::Duration = if cfg!(test) {
-    std::time::Duration::from_millis(500)
-} else {
-    std::time::Duration::from_secs(300)
-};
+const STALL: std::time::Duration = std::time::Duration::from_secs(300);
 /// 一次编译最长运行的时间。
 const COMPILE_LIMIT: std::time::Duration = std::time::Duration::from_secs(3600);
 
@@ -582,7 +578,7 @@ pub fn compile(
     let watchdog = {
         let (outer, inner, stalled) = (cancel.clone(), inner.clone(), Arc::clone(&stalled));
         std::thread::spawn(move || {
-            let step = std::time::Duration::from_millis(200).min(STALL / 4);
+            let step = std::time::Duration::from_millis(200);
             while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = wake.recv_timeout(step) {
                 if outer.is_cancelled() {
                     inner.cancel();
