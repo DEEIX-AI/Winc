@@ -21,6 +21,10 @@ const specifications = {
     ["nsis", "-setup.exe", "update"], ["msi", ".msi", "update"], ["portable", "-portable.zip", "download"],
     ["updates", "appcast-windows.xml", "feed"],
   ],
+  "windows-arm64": [
+    ["nsis", "-setup.exe", "update"], ["msi", ".msi", "update"], ["portable", "-portable.zip", "download"],
+    ["updates", "appcast-windows-arm64.xml", "feed"],
+  ],
 };
 export const releasePlatforms = Object.keys(specifications);
 

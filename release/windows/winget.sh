@@ -21,4 +21,5 @@ echo "$komac_sha256  $workdir/komac.tar.gz" | sha256sum --check --quiet
 tar -xzf "$workdir/komac.tar.gz" -C "$workdir" komac
 # The installers only: the portable zip is not a winget package.
 GITHUB_TOKEN="$WINGET_TOKEN" "$workdir/komac" update "$identifier" --version "$version" \
-  --urls "$base/Winc-$version-windows-x64-setup.exe" "$base/Winc-$version-windows-x64.msi" --submit
+  --urls "$base/Winc-$version-windows-x64-setup.exe" "$base/Winc-$version-windows-x64.msi" \
+  "$base/Winc-$version-windows-arm64-setup.exe" "$base/Winc-$version-windows-arm64.msi" --submit

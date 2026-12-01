@@ -79,6 +79,9 @@ function releaseNotes(version) {
 ${arch ? `| Arch Linux · x86_64 | \`${arch.name}\` |\n` : ""}| Windows · x86_64 | \`${stem}-windows-x64-setup.exe\` |
 | Windows · x86_64 · MSI | \`${stem}-windows-x64.msi\` |
 | Windows · x86_64 · Portable | \`${stem}-windows-x64-portable.zip\` |
+| Windows · ARM64 | \`${stem}-windows-arm64-setup.exe\` |
+| Windows · ARM64 · MSI | \`${stem}-windows-arm64.msi\` |
+| Windows · ARM64 · Portable | \`${stem}-windows-arm64-portable.zip\` |
 
 Checksums are in \`SHA256SUMS\`. The signed \`appcast-*.xml\` files are the in-app update feeds deployed to winc.si.
 `;

@@ -1,6 +1,6 @@
 //! Linux 版（AppImage）和 Windows 版（安装包）的 appcast：`appcast-linux.xml`、
-//! `appcast-linux-arm64.xml`、`appcast-windows.xml`。应用内更新读取本平台的那一个，从其中取
-//! 更新包与签名。
+//! `appcast-linux-arm64.xml`、`appcast-windows.xml`、`appcast-windows-arm64.xml`。
+//! 应用内更新读取本平台的那一个，从其中取更新包与签名。
 //!
 //! 每个更新包一项，文件名须为 `winc-<版本>-<架构>.AppImage` 或 `winc-<版本>-<架构>-setup.exe`。
 //! 更新包和 appcast 都用 `sign_update` 签名（EdDSA），`sign_update` 把 appcast 的签名写在文件末尾的
@@ -21,11 +21,12 @@ pub enum Platform {
 }
 
 impl Platform {
-    /// 架构 `arch` 的应用内更新请求的 appcast 文件名；Linux 的两种架构各有一份。
+    /// 架构 `arch` 的应用内更新请求的 appcast 文件名；Linux 和 Windows 的两种架构各有一份。
     fn feed_file(self, arch: &str) -> &'static str {
         match (self, arch) {
             (Self::Linux, "aarch64") => "appcast-linux-arm64.xml",
             (Self::Linux, _) => "appcast-linux.xml",
+            (Self::Windows, "aarch64") => "appcast-windows-arm64.xml",
             (Self::Windows, _) => "appcast-windows.xml",
         }
     }
@@ -132,7 +133,10 @@ fn parse_name(name: &str, suffix: &str) -> Option<(String, String)> {
         .or_else(|| rest.strip_suffix("-windows-x64"))
     {
         (version, "x86_64")
-    } else if let Some(version) = rest.strip_suffix("-linux-arm64") {
+    } else if let Some(version) = rest
+        .strip_suffix("-linux-arm64")
+        .or_else(|| rest.strip_suffix("-windows-arm64"))
+    {
         (version, "aarch64")
     } else {
         rest.rsplit_once('-')?

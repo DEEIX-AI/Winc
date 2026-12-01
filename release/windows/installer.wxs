@@ -28,7 +28,7 @@
   <!-- UUIDv5(DNS, com.deeix.winc); keep this product family stable across releases. -->
   <Product Id="*" Name="Winc" Language="1033" Version="$(var.Version)" Manufacturer="DEEIX"
            UpgradeCode="00FDC6A5-D527-59AE-B4A5-E051B25222F3">
-    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64"/>
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"/>
     <MajorUpgrade AllowDowngrades="yes" Schedule="afterInstallInitialize"/>
     <Property Id="REINSTALLMODE" Value="amus"/>
     <MediaTemplate EmbedCab="yes"/>

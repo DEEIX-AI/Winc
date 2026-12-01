@@ -191,7 +191,12 @@ fn release_appcast_matches_packages() {
     let bytes = std::fs::read(bundle.join("updates").join(FEED_FILE)).unwrap();
     let xml =
         std::str::from_utf8(signed_part(&bytes, &key).expect("signed release appcast")).unwrap();
-    #[cfg(windows)]
+    #[cfg(all(windows, target_arch = "aarch64"))]
+    let packages = [
+        (Some("nsis"), "nsis", "windows-arm64-setup.exe"),
+        (Some("msi"), "msi", "windows-arm64.msi"),
+    ];
+    #[cfg(all(windows, not(target_arch = "aarch64")))]
     let packages = [
         (Some("nsis"), "nsis", "windows-x64-setup.exe"),
         (Some("msi"), "msi", "windows-x64.msi"),

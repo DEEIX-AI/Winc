@@ -1,12 +1,31 @@
 # Places the pinned conpty.dll and OpenConsole.exe in a directory, normally beside winc-pty.exe.
 # They come from Microsoft's NuGet package and are not committed to this repository.
-param([Parameter(Mandatory)][string]$Destination)
+param(
+    [Parameter(Mandatory)][string]$Destination,
+    [ValidateSet('x86_64-pc-windows-msvc', 'aarch64-pc-windows-msvc')][string]$Target = $(
+        if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq [Runtime.InteropServices.Architecture]::Arm64) {
+            'aarch64-pc-windows-msvc'
+        } else {
+            'x86_64-pc-windows-msvc'
+        }
+    )
+)
 $ErrorActionPreference = 'Stop'
 $version = '1.25.260930003'
 $sha256 = '02b07b349af66d801159bdf9e440d4a1ce78bb951f37fc8609731665afdae7ee'
-$files = @{
-    'runtimes/win-x64/native/conpty.dll'        = 'conpty.dll'
-    'build/native/runtimes/x64/OpenConsole.exe' = 'OpenConsole.exe'
+$files = switch ($Target) {
+    'x86_64-pc-windows-msvc' {
+        @{
+            'runtimes/win-x64/native/conpty.dll'        = 'conpty.dll'
+            'build/native/runtimes/x64/OpenConsole.exe' = 'OpenConsole.exe'
+        }
+    }
+    'aarch64-pc-windows-msvc' {
+        @{
+            'runtimes/win-arm64/native/conpty.dll'        = 'conpty.dll'
+            'build/native/runtimes/arm64/OpenConsole.exe' = 'OpenConsole.exe'
+        }
+    }
 }
 $id = 'microsoft.windows.console.conpty'
 $url = "https://api.nuget.org/v3-flatcontainer/$id/$version/$id.$version.nupkg"

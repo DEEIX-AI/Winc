@@ -1,5 +1,10 @@
 param([string]$Target = 'x86_64-pc-windows-msvc')
 $ErrorActionPreference = 'Stop'
+$platform = switch ($Target) {
+    'x86_64-pc-windows-msvc'  { 'windows-x64' }
+    'aarch64-pc-windows-msvc' { 'windows-arm64' }
+    default { throw "unsupported Windows target: $Target" }
+}
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $version = (& node "$PSScriptRoot/../common/version.mjs").Trim()
 if ($LASTEXITCODE -ne 0) { throw 'cannot read the VERSION file' }
@@ -19,7 +24,7 @@ foreach ($kind in @('nsis', 'msi')) {
     $directory = Join-Path $work "$kind installation with spaces"
     $suffix = if ($kind -eq 'nsis') { '-setup.exe' } else { '.msi' }
     # msiexec cannot open a package path written with forward slashes (error 1619).
-    $setup = (Resolve-Path "$bundle/$kind/Winc-$version-windows-x64$suffix").Path
+    $setup = (Resolve-Path "$bundle/$kind/Winc-$version-$platform$suffix").Path
     $classes = if ($kind -eq 'nsis') { 'HKCU:\Software\Classes' } else { 'HKLM:\Software\Classes' }
     $appPath = "$(if ($kind -eq 'nsis') { 'HKCU:' } else { 'HKLM:' })\Software\Microsoft\Windows\CurrentVersion\App Paths\winc.exe"
     # An earlier NSIS version listed winc in each type's OpenWithProgids; installing must remove it.
@@ -177,5 +182,5 @@ foreach ($kind in @('nsis', 'msi')) {
     if (Test-Path -LiteralPath $appPath) { throw "${kind}: uninstall left the App Paths entry behind" }
     if (Test-Path -LiteralPath (Join-Path $menu 'Winc.lnk')) { throw "${kind}: uninstall left the Start menu shortcut behind" }
 }
-Expand-Archive "$bundle/portable/Winc-$version-windows-x64-portable.zip" "$work/portable" -Force
+Expand-Archive "$bundle/portable/Winc-$version-$platform-portable.zip" "$work/portable" -Force
 if ((Test-Path "$work/portable/winc-installation") -or -not (Test-Path "$work/portable/winc-pty.exe") -or -not (Test-Path "$work/portable/conpty.dll") -or -not (Test-Path "$work/portable/OpenConsole.exe") -or -not (Test-Path "$work/portable/bin/winc") -or -not (Test-Path "$work/portable/winc-watch") -or -not (Test-Path "$work/portable/winc-server-Linux-x86_64") -or -not (Test-Path "$work/portable/winc-server-Linux-aarch64") -or -not (Test-Path "$work/portable/winc-server-Darwin-arm64") -or -not (Test-Path "$work/portable/winc-server-Darwin-x86_64") -or -not (Test-Path "$work/portable/winc-server-Windows-x86_64") -or -not (Test-Path "$work/portable/winc-server-Windows-aarch64") -or -not (Test-Path "$work/portable/data/README.txt")) { throw 'invalid portable layout' }
