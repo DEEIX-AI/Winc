@@ -451,7 +451,7 @@ pub fn out_dir(cache: &Path, root: &Path) -> PathBuf {
 
 /// 编译没有任何输出多久后停下。
 const STALL: std::time::Duration = if cfg!(test) {
-    std::time::Duration::from_millis(300)
+    std::time::Duration::from_millis(500)
 } else {
     std::time::Duration::from_secs(300)
 };
@@ -550,6 +550,9 @@ pub fn compile(
     cancel: &Cancel,
     progress: impl Fn(Progress) + Send + Sync + 'static,
 ) -> Option<Compiled> {
+    if cancel.is_cancelled() {
+        return None;
+    }
     let started = std::time::SystemTime::now();
     if let Some(out) = job.pdf.parent() {
         let _ = std::fs::create_dir_all(out);
@@ -579,13 +582,14 @@ pub fn compile(
     let watchdog = {
         let (outer, inner, stalled) = (cancel.clone(), inner.clone(), Arc::clone(&stalled));
         std::thread::spawn(move || {
-            let step = std::time::Duration::from_millis(200);
+            let step = std::time::Duration::from_millis(200).min(STALL / 4);
             while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = wake.recv_timeout(step) {
-                let quiet = heard.lock().is_ok_and(|at| at.elapsed() > STALL);
-                if quiet {
-                    stalled.store(true, Ordering::Relaxed);
+                if outer.is_cancelled() {
+                    inner.cancel();
+                    return;
                 }
-                if quiet || outer.is_cancelled() {
+                if heard.lock().is_ok_and(|at| at.elapsed() > STALL) {
+                    stalled.store(true, Ordering::Relaxed);
                     inner.cancel();
                     return;
                 }
@@ -597,7 +601,9 @@ pub fn compile(
     let _ = watchdog.join();
     let output = match run {
         Ok(output) => output,
-        Err(RunError::Cancelled) if !stalled.load(Ordering::Relaxed) => return None,
+        Err(RunError::Cancelled) if cancel.is_cancelled() || !stalled.load(Ordering::Relaxed) => {
+            return None;
+        }
         Err(RunError::Cancelled) => {
             let minutes = STALL.as_secs() / 60;
             return Some(Compiled {

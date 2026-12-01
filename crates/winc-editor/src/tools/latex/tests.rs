@@ -219,7 +219,7 @@ fn stalled_compiles_stop_and_say_why() {
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
     assert!(!compiled.pdf && compiled.failure.is_some(), "{compiled:?}");
     // 一直有输出的不停。
-    let body = "for i in 1 2 3; do echo \"[$i]\"; sleep 0.15; done";
+    let body = "for i in 1 2 3 4; do echo \"[$i]\"; sleep 0.2; done";
     let (other, run) = fake_compile("latex-busy", "", body);
     let compiled = compile(&shell, &run, &Cancel::default(), |_| {}).unwrap();
     assert!(compiled.failure.is_none(), "{compiled:?}");
