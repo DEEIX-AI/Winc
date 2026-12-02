@@ -324,6 +324,24 @@ pub fn set_extension_languages<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a
         .unwrap_or_else(PoisonError::into_inner) = table;
 }
 
+/// 返回这些语言的内置和用户指定的扩展名，可用于在另一台主机上按同样的语言范围查找。
+pub fn extensions_for(accepts: impl Fn(&Language) -> bool) -> Vec<String> {
+    let custom = EXTENSION_LANGUAGES
+        .read()
+        .unwrap_or_else(PoisonError::into_inner);
+    languages()
+        .iter()
+        .filter(|l| accepts(l))
+        .flat_map(|l| l.extensions.iter().map(|ext| (*ext).to_owned()))
+        .chain(
+            custom
+                .iter()
+                .filter(|(_, l)| accepts(l))
+                .map(|(ext, _)| ext.clone()),
+        )
+        .collect()
+}
+
 /// 返回可以由用户指定语言的扩展名（小写）：内置规则认不出文件名 `file_name`，且它有扩展名。
 ///
 /// 以点开头、此外没有点的名字（如 `.env`）没有扩展名。

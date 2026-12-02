@@ -7,6 +7,7 @@
 //! - 注释中的命中，以及代码语言中字符串里的命中（样式表的类名在 HTML 中写在属性值里，不剔除）；
 //! - 其他同名定义（另一个文件中的同名 `struct Item0`）。
 
+use std::ops::ControlFlow;
 use std::path::Path;
 
 use ropey::Rope;
@@ -100,6 +101,28 @@ impl Filter {
         self.ignore_case
     }
 
+    /// 复核候选文件，只有通过词法检查的名字才占用配额。
+    pub fn wrapped_definitions(
+        &self,
+        text: &impl winc_core::Lines,
+        language: &'static Language,
+        limit: usize,
+    ) -> Vec<winc_search::LineMatch> {
+        let mut found = Vec::new();
+        if limit != 0 {
+            self.finder
+                .visit_wrapped(text, language, |row, line, bytes| {
+                    found.push(winc_search::LineMatch::at(row, line, bytes));
+                    if found.len() == limit {
+                        ControlFlow::Break(())
+                    } else {
+                        ControlFlow::Continue(())
+                    }
+                });
+        }
+        found
+    }
+
     /// 返回被查找的名字。
     pub fn name(&self) -> String {
         self.name.iter().collect()
@@ -173,6 +196,14 @@ impl Filter {
         }
         // 样式表的类名、id 写在 HTML 的属性值里，这类语言中字符串里的名字同样是用法。
         let strings_count = self.origin.names_in_strings;
+        let mut wrapped = Vec::new();
+        if super::definition::c_signature::enabled(self.origin) {
+            self.finder
+                .visit_wrapped(text, language, |row, line, bytes| {
+                    wrapped.push((row, line[..bytes.start].chars().count()));
+                    ControlFlow::Continue(())
+                });
+        }
         let kinds = token_kinds(text, language, matches);
         let mut line_text = String::new();
         matches
@@ -191,7 +222,8 @@ impl Filter {
                     _ => false,
                 };
                 let defined = self.finder.definition_at(text, line, &line_text, language);
-                let elsewhere_defined = defined.is_some_and(|d| d.col == col);
+                let elsewhere_defined = defined.is_some_and(|d| d.col == col)
+                    || wrapped.binary_search(&(line, col)).is_ok();
                 self.is_name_at(&chars, col) && !in_text && !elsewhere_defined
             })
             .collect()

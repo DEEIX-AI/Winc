@@ -954,3 +954,53 @@ fn a_member_call_goes_to_the_receiver_type_not_the_same_name_here() {
     app.close_picker();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn deferred_c_definitions_prefer_ordinary_dependencies_then_dirty_project_headers() {
+    let dir = sample_folder("deferred-c-definitions");
+    let caller = dir.join("main.cpp");
+    let header = dir.join("api.hpp");
+    let dep = dir.join("node_modules/lib.hpp");
+    std::fs::create_dir_all(dep.parent().unwrap()).unwrap();
+    std::fs::write(dir.join(".ignore"), "node_modules/\n").unwrap();
+    std::fs::write(
+        &caller,
+        "void use(Api& api) { normal(); target(); api.dep_only(); }\n",
+    )
+    .unwrap();
+    std::fs::write(&header, "").unwrap();
+    std::fs::write(
+        &dep,
+        "void normal();\nvoid\ntarget();\nstruct Api {\n    void\n    dep_only();\n};\n",
+    )
+    .unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_path(&header);
+    app.run(Command::Insert(
+        "/*\nint\ndep_only();\n*/\nunsigned long /* 名字 */ target\n(int, int);\nint\nnormal();\n"
+            .into(),
+    ));
+    app.open_path(&caller);
+    caret_on(&mut app, "normal", 0);
+    app.go_to_definition();
+    assert_eq!(active_name(&app), "lib.hpp");
+    assert_eq!(selected_text(&app), "normal");
+
+    app.open_path(&caller);
+    caret_on(&mut app, "target", 0);
+    app.go_to_definition();
+    assert_eq!(active_name(&app), "api.hpp");
+    assert_eq!(selected_text(&app), "target");
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.from()), (4, 23));
+    app.go_to_definition();
+    assert_eq!(active_name(&app), "main.cpp");
+    assert_eq!(selected_text(&app), "target");
+
+    // 项目中的候选位于块注释内，继续复核依赖。
+    caret_on(&mut app, "dep_only", 0);
+    app.go_to_definition();
+    assert_eq!(active_name(&app), "lib.hpp");
+    assert_eq!(selected_text(&app), "dep_only");
+    std::fs::remove_dir_all(dir).unwrap();
+}

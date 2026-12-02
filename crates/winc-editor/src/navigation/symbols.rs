@@ -140,11 +140,11 @@ static C_MEMBER_START: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// 向后读取函数签名的行数上限（行）：每个参数各占一行时可容纳十余个参数，超出时不列出该函数。
-const C_SIGNATURE_LINES: usize = 16;
+pub(super) const C_SIGNATURE_LINES: usize = 16;
 
 /// 向后读取函数签名的字节数上限（字节）：[`C_SIGNATURE_LINES`] 行、每行 256 字节，用于限制
 /// 单行极长的文件中每个候选行的读取量。
-const C_SIGNATURE_BYTES: usize = 4096;
+pub(super) const C_SIGNATURE_BYTES: usize = 4096;
 
 /// C、C++ 的函数定义：行首（无缩进）是返回类型，其后是名字和左括号，该行不含分号。
 static C_FUNCTION: LazyLock<Regex> = LazyLock::new(|| {
@@ -576,7 +576,7 @@ fn recognize_c_member(
         next.extend(slice.chunks());
         body = signature.scan(&next);
     }
-    if body != Some(true) {
+    if body != Some(SignatureEnd::Body) {
         return None;
     }
     let col = content[..name.start()].chars().count();
@@ -590,7 +590,7 @@ fn recognize_c_member(
 }
 
 /// 逐行读取函数左括号之后的内容，判断签名之后是函数体还是声明的结尾。
-struct CSignature {
+pub(super) struct CSignature {
     /// 尚未闭合的圆括号层数；从参数列表内开始，为 0 时位于参数列表之后。
     depth: usize,
     /// 位于块注释内。
@@ -606,13 +606,19 @@ impl Default for CSignature {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SignatureEnd {
+    Body,
+    Declaration,
+    Rejected,
+}
+
 impl CSignature {
-    /// 读入一行 `line`：读到函数体的左花括号或构造函数初始化列表的 `:` 时返回 `Some(true)`，
-    /// 读到声明的结尾或函数签名中不会出现的符号时返回 `Some(false)`，尚无结论时返回 `None`。
+    /// 找到函数体、声明结尾或非法尾部时给出结论；未结束时继续读下一行。
     ///
     /// 注释、字符串和字符字面量中的内容不参与判断；圆括号内（参数、默认值、`noexcept(…)`）
     /// 只计括号层数。
-    fn scan(&mut self, line: &str) -> Option<bool> {
+    pub(super) fn scan(&mut self, line: &str) -> Option<SignatureEnd> {
         let bytes = line.as_bytes();
         let mut i = 0;
         while i < bytes.len() {
@@ -636,17 +642,25 @@ impl CSignature {
                     }
                 }
                 b'(' => self.depth += 1,
-                b')' if self.depth == 0 => return Some(false),
+                b')' if self.depth == 0 => return Some(SignatureEnd::Rejected),
                 b')' => self.depth -= 1,
                 _ if self.depth > 0 => {}
-                b'{' => return Some(true),
+                b'{' => return Some(SignatureEnd::Body),
                 // `::` 是尾置返回类型中的限定名；单个 `:` 之后是构造函数的初始化列表。
                 b':' if next == Some(b':') => i += 1,
-                b':' => return Some(true),
+                b':' => return Some(SignatureEnd::Body),
                 // `->` 之后是尾置返回类型。
                 b'-' if next == Some(b'>') => i += 1,
-                b';' | b'=' | b'}' | b',' | b'?' | b'.' | b'+' | b'-' | b'/' | b'|' | b'^'
-                | b'!' | b'%' => return Some(false),
+                b';' => return Some(SignatureEnd::Declaration),
+                b'=' if line[i + 1..]
+                    .trim_start()
+                    .strip_prefix('0')
+                    .is_some_and(|s| s.trim_start().starts_with(';')) =>
+                {
+                    return Some(SignatureEnd::Declaration);
+                }
+                b'=' | b'}' | b',' | b'?' | b'.' | b'+' | b'-' | b'/' | b'|' | b'^' | b'!'
+                | b'%' => return Some(SignatureEnd::Rejected),
                 _ => {}
             }
             i += 1;

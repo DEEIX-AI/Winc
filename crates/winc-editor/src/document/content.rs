@@ -20,6 +20,15 @@ pub enum Content {
 }
 
 impl Content {
+    /// 以打开文档时的编码和分行规则读取文本（大文件按需读行）。
+    ///
+    /// # Errors
+    ///
+    /// 文件无法作为文本文档打开时返回打开错误。
+    pub fn read(path: &std::path::Path) -> Result<Self, super::OpenError> {
+        super::disk::load(path, false).map(|loaded| loaded.text)
+    }
+
     /// 返回普通文档的 `Rope`；大文件返回 `None`。
     pub fn rope(&self) -> Option<&Rope> {
         match self {

@@ -79,6 +79,41 @@ fn definitions_are_found_from_either_side_of_a_diff() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn a_read_only_diff_finds_a_split_declaration_in_a_project_header() {
+    let dir = sample_folder("diff-split-declaration");
+    let main = dir.join("main.cpp");
+    std::fs::write(&main, "").unwrap();
+    std::fs::write(
+        dir.join("api.hpp"),
+        "struct Api {\n    void\n    run();\n};\n",
+    )
+    .unwrap();
+    let cpp = winc_syntax::detect("main.cpp");
+    let view = DiffView::new(
+        DiffSide::new(
+            "HEAD",
+            "void use(Api& api) {\n    api.run();\n}\n",
+            None,
+            cpp,
+        ),
+        DiffSide::new("main.cpp", "", Some(main), cpp),
+    );
+    let mut app = app_with(&dir, false);
+    app.editor.show_diff("main.cpp", view);
+    read_caret(&mut app, LEFT, 1, 9);
+    app.go_to_definition();
+    assert_eq!(active_name(&app), "api.hpp");
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.from()), (2, 4));
+    assert_eq!(
+        doc.text_range(doc.selection.from(), doc.selection.to())
+            .unwrap(),
+        "run"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// `⌘` 单击（其他平台为 `Ctrl` 单击）右侧的名字：转到定义，不拖选。
 #[test]
 fn a_jump_click_in_a_diff_goes_to_the_definition() {

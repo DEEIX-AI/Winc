@@ -4,7 +4,11 @@
 //! 每处定义带有类别（[`Kind`]）。带缩进的绑定、赋值和形参是局部变量，用法只在当前文件中查找；
 //! 赋值之前已有定义时是重新赋值，不算定义。C 系语言类型在前的声明另有写法。
 
+pub(super) mod c_signature;
+
+use std::ops::{ControlFlow, Range};
 use std::path::Path;
+use std::sync::OnceLock;
 
 use regex::Regex;
 use ropey::Rope;
@@ -388,6 +392,18 @@ pub fn query(name: &str, ignore_case: bool) -> Query {
     }
 }
 
+/// 项目范围的定义查询。C/C++ 同时收集候选文件，依赖目录的普通定义也优先于它们。
+pub fn project_query(name: &str, ignore_case: bool, language: &Language) -> Query {
+    let mut query = query(name, ignore_case);
+    if c_signature::enabled(language) {
+        query.candidate = Some(winc_search::CandidatePattern {
+            pattern: c_signature::pattern(name),
+            extensions: winc_syntax::extensions_for(c_signature::enabled),
+        });
+    }
+    query
+}
+
 /// 把各写法的正则合并为一个，把第 `i` 条中的捕获组命名为 `k<i>`。
 fn combine(forms: &[(String, Form)], ignore_case: bool) -> String {
     let body = forms
@@ -405,6 +421,7 @@ fn combine(forms: &[(String, Form)], ignore_case: bool) -> String {
 
 /// 某个名字的定义查找器。
 pub struct Finder {
+    wrapped_head: OnceLock<Option<Regex>>,
     regex: Regex,
     name: String,
     ignore_case: bool,
@@ -429,11 +446,28 @@ impl Finder {
             .map(|(i, (_, form))| (format!("k{i}"), form))
             .collect();
         Some(Finder {
+            wrapped_head: OnceLock::new(),
             regex,
             name: name.to_owned(),
             ignore_case,
             forms,
         })
+    }
+
+    /// 在同一份文本上定位并复核折行声明，传回名字在原行中的字节范围。
+    pub(super) fn visit_wrapped(
+        &self,
+        text: &impl winc_core::Lines,
+        language: &'static Language,
+        hit: impl FnMut(usize, &str, Range<usize>) -> ControlFlow<()>,
+    ) {
+        if c_signature::enabled(language)
+            && let Some(head) = self
+                .wrapped_head
+                .get_or_init(|| Regex::new(&c_signature::pattern(&self.name)).ok())
+        {
+            c_signature::visit(text, language, &self.name, head, hit);
+        }
     }
 
     /// 返回正在查找的定义名。
@@ -509,6 +543,7 @@ impl Finder {
         let mut line = String::new();
         let mut found = Vec::new();
         let lowered = self.name.to_lowercase();
+        let mut seen_name = false;
         for (i, slice) in text.lines().enumerate() {
             // 先做字符串包含检查：不含该名字的行无需运行正则。
             line.clear();
@@ -518,18 +553,35 @@ impl Finder {
             } else {
                 line.contains(&self.name)
             };
+            seen_name |= contains;
             if contains && let Some(definition) = self.definition_at(text, i, &line, language) {
                 found.push((i, definition));
             }
         }
         let positions: Vec<(usize, usize)> = found.iter().map(|(l, d)| (*l, d.col)).collect();
         let kinds = token_kinds(text, language, &positions);
-        found
+        let mut found: Vec<_> = found
             .into_iter()
             .zip(kinds)
             .filter(|(_, kind)| !kind.is_some_and(is_text))
             .map(|(found, _)| found)
-            .collect()
+            .collect();
+        if seen_name && c_signature::enabled(language) {
+            self.visit_wrapped(text, language, |row, line, bytes| {
+                found.push((
+                    row,
+                    Definition {
+                        col: line[..bytes.start].chars().count(),
+                        kind: Kind::Declaration,
+                        indented: line.starts_with(char::is_whitespace),
+                    },
+                ));
+                ControlFlow::Continue(())
+            });
+            found.sort_by_key(|(line, d)| (*line, d.col));
+            found.dedup_by_key(|(line, d)| (*line, d.col));
+        }
+        found
     }
 }
 

@@ -43,6 +43,17 @@ fn c_macro_invocations_with_blocks_are_usages() {
 }
 
 #[test]
+fn a_wrapped_c_function_and_a_block_macro_call_have_different_usages() {
+    let text = "int\neach_index(int i, int n) { return i + n; }\n\
+                #define each_index(i, n) for (int i = 0; i < (n); ++i)\n\
+                void loop(void) {\n    each_index(i, 3) { }\n}\n";
+    assert_eq!(
+        judge("caller.cpp", "main.c", "each_index", text),
+        [(1, 0, false), (2, 8, false), (4, 4, true)]
+    );
+}
+
+#[test]
 fn unrelated_languages_are_skipped() {
     let filter = Filter::new("helper", winc_syntax::detect("a.ts")).unwrap();
     let rope = Rope::from_str("x = helper() + 1\n");

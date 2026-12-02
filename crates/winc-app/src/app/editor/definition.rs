@@ -6,7 +6,7 @@
 //! 其余在项目中全字搜索后，再在后台按词法分析剔除注释、字符串、
 //! 无关语言和其他同名定义中的命中（见 `winc_editor::usages`）。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
@@ -149,8 +149,7 @@ pub struct DefinitionSearch {
     /// 搜索的根目录和条件（由 `start_place_search` 填入）；在项目里找不到定义时用它们再到依赖
     /// 目录里找一遍。
     scope: Option<(PathBuf, Query)>,
-    /// 是否已经在依赖目录里找过（见 [`App::search_dependencies`]）。
-    in_dependencies: bool,
+    phase: SearchPhase,
     /// 在依赖目录里找到这一刻还没找完时，提示正在查找；提示过以后为 `None`。
     hint_due: Option<Instant>,
     /// 是否提示过正在依赖目录中查找：找完时收起这条提示。
@@ -160,6 +159,14 @@ pub struct DefinitionSearch {
     /// 搜索结束时用户已经换了标签或挪了光标，就不再弹浮窗、提示或跳转：
     /// 把结果放到其他位置只会打断用户。
     origin: Option<(DocumentId, usize)>,
+}
+
+enum SearchPhase {
+    Project,
+    /// 查依赖时，保留项目中尚未复核的候选文件。
+    Dependencies(BTreeMap<PathBuf, String>),
+    /// 此时每条结果的列都是复核得到的名字位置。
+    Wrapped,
 }
 
 impl App {
@@ -350,7 +357,7 @@ impl App {
         let Some(root) = self.editor.root().map(Path::to_path_buf) else {
             return self.no_definition(&name, at_caret);
         };
-        let query = definition::query(&name, filter.ignore_case());
+        let query = definition::project_query(&name, filter.ignore_case(), language);
         let search = DefinitionSearch {
             engine: ProjectSearch::default(),
             name,
@@ -363,7 +370,7 @@ impl App {
             receiver,
             origin: None,
             scope: None,
-            in_dependencies: false,
+            phase: SearchPhase::Project,
             hint_due: None,
             hinted: false,
         };
@@ -453,7 +460,7 @@ impl App {
             receiver: None,
             origin: None,
             scope: None,
-            in_dependencies: false,
+            phase: SearchPhase::Project,
             hint_due: None,
             hinted: false,
         };
@@ -472,11 +479,12 @@ impl App {
                 let _ = proxy.send_event(UserEvent::Definitions);
             }
         };
-        match search.in_dependencies {
-            true => search
+        match search.phase {
+            SearchPhase::Dependencies(_) => search
                 .engine
                 .start_in_dependencies(root, query, dirty, wake),
-            false => search.engine.start(root, query, dirty, wake),
+            SearchPhase::Project => search.engine.start(root, query, dirty, wake),
+            SearchPhase::Wrapped => unreachable!("候选复核不遍历目录"),
         }
         search.scope = Some((root.to_path_buf(), query.clone()));
         search.origin = self.navigation_here();
@@ -518,19 +526,9 @@ impl App {
             let dirty: HashMap<PathBuf, Rope> = self.dirty_ropes().into_iter().collect();
             let filter = Arc::clone(&search.filter);
             let usages = search.usages_of.is_some();
-            match self.link.proxy.clone() {
-                None => search.engine.results = filter_results(&filter, usages, results, &dirty),
-                Some(proxy) => {
-                    let (sender, receiver) = mpsc::channel();
-                    std::thread::spawn(move || {
-                        let _ = sender.send(filter_results(&filter, usages, results, &dirty));
-                        let _ = proxy.send_event(UserEvent::Definitions);
-                    });
-                    search.filtering = Some(receiver);
-                    self.jumps.definitions = Some(search);
-                    return;
-                }
-            }
+            return self.filter_places(search, move || {
+                filter_results(&filter, usages, results, &dirty)
+            });
         }
         self.finish_place_search(search);
     }
@@ -566,7 +564,8 @@ impl App {
                         path: file.path.clone(),
                         relative: file.relative.clone(),
                         line: m.line,
-                        col: usages.map(|_| m.cols.start),
+                        col: (usages.is_some() || matches!(search.phase, SearchPhase::Wrapped))
+                            .then_some(m.cols.start),
                         protocol_range: None,
                         preview: m.preview.clone(),
                         marks: name_in_preview(&m.preview, m.highlight.clone(), &name)
@@ -617,15 +616,24 @@ impl App {
             });
         }
 
+        if items.is_empty() && usages.is_none() && !search.at_caret {
+            match &search.phase {
+                SearchPhase::Project => return self.search_dependencies(search),
+                SearchPhase::Dependencies(project)
+                    if !(project.is_empty() && search.engine.candidates.is_empty()) =>
+                {
+                    return self.check_wrapped(search);
+                }
+                _ => {}
+            }
+        }
+
         // 正在查找的提示到此为止。
         if search.hinted {
             self.jumps.name_hint = None;
         }
         match (items.len(), usages) {
             (0, Some(_)) => self.hint_at_name(t!("editor-usages-not-found", name = name.as_str())),
-            (0, None) if !search.in_dependencies && !search.at_caret => {
-                return self.search_dependencies(search);
-            }
             (0, None) => self.no_definition(&name, search.at_caret),
             (1, _) => self.open_place(&items[0], &name),
             (_, Some(_)) => self.show_places(PlacesKind::Usages, name, items),
@@ -641,10 +649,89 @@ impl App {
             return self.no_definition(&search.name, search.at_caret);
         };
         search.hint_due = Some(Instant::now() + DEPENDENCY_HINT_DELAY);
-        search.in_dependencies = true;
+        search.phase = SearchPhase::Dependencies(std::mem::take(&mut search.engine.candidates));
         search.filtering = None;
         search.engine.results.clear();
         self.start_place_search(search, &root, &query);
+    }
+
+    /// 两个范围的普通查找均落空。只复核遍历时标记过的文件，项目优先。
+    fn check_wrapped(&mut self, mut search: DefinitionSearch) {
+        let SearchPhase::Dependencies(mut project) =
+            std::mem::replace(&mut search.phase, SearchPhase::Wrapped)
+        else {
+            return;
+        };
+        let mut dependencies = std::mem::take(&mut search.engine.candidates);
+        project.remove(&search.from);
+        dependencies.remove(&search.from);
+        let filter = Arc::downgrade(&search.filter);
+        let dirty: HashMap<_, _> = self.dirty_ropes().into_iter().collect();
+        let check = move || {
+            for files in [project, dependencies] {
+                let mut remaining = winc_editor::MAX_RESULTS;
+                let mut results = Vec::new();
+                for (path, relative) in files {
+                    // 发起新查找或关闭文档后，无需再打开下一个候选文件。
+                    let Some(filter) = filter.upgrade() else {
+                        return Vec::new();
+                    };
+                    let text = match dirty.get(&path) {
+                        Some(rope) => winc_editor::Content::Rope(rope.clone()),
+                        None => {
+                            let Ok(text) = winc_editor::Content::read(&path) else {
+                                continue;
+                            };
+                            text
+                        }
+                    };
+                    let language = winc_syntax::detect(&winc_editor::display_name(&path));
+                    let matches = filter.wrapped_definitions(&text, language, remaining);
+                    if !matches.is_empty() {
+                        remaining -= matches.len();
+                        results.push(FileResult {
+                            path,
+                            relative,
+                            matches,
+                            lossy: false,
+                        });
+                        if remaining == 0 {
+                            break;
+                        }
+                    }
+                }
+                if !results.is_empty() {
+                    return results;
+                }
+            }
+            Vec::new()
+        };
+        search.hint_due = None;
+        if search.hinted {
+            search.hinted = false;
+            self.jumps.name_hint = None;
+        }
+        self.filter_places(search, check);
+    }
+
+    /// 事件循环中在后台复核，测试中直接处理同一批结果。
+    fn filter_places(
+        &mut self,
+        mut search: DefinitionSearch,
+        check: impl FnOnce() -> Vec<FileResult> + Send + 'static,
+    ) {
+        if let Some(proxy) = self.link.proxy.clone() {
+            let (sender, receiver) = mpsc::channel();
+            search.filtering = Some(receiver);
+            self.jumps.definitions = Some(search);
+            std::thread::spawn(move || {
+                let _ = sender.send(check());
+                let _ = proxy.send_event(UserEvent::Definitions);
+            });
+        } else {
+            search.engine.results = check();
+            self.finish_place_search(search);
+        }
     }
 
     /// 在依赖目录里找定义找到现在还没找完：在名字旁提示一次正在查找；返回下次要检查的时刻。

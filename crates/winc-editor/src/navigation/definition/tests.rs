@@ -470,3 +470,84 @@ fn untyped_functions_are_macro_calls_in_c() {
         assert_eq!(!found.is_empty(), defined, "{file}");
     }
 }
+
+#[test]
+fn wrapped_c_signatures_keep_the_name_position() {
+    let finder = Finder::new("add", false, false).unwrap();
+    for (file, source, expected) in [
+        ("f.c", "int\nadd(int a, int b)\n{\n}\n", Some((1, 0))),
+        ("f.c", "int add\r\n(int a, int b);\r\n", Some((0, 4))),
+        (
+            "f.hpp",
+            "struct C {\n    long add\n    (int a, int b) const;\n};\n",
+            Some((1, 9)),
+        ),
+        (
+            "f.cpp",
+            "void f() {\n    Guard add(\n        mutex);\n}\n",
+            None,
+        ),
+        ("f.c", "int f() {\n    return\nadd(1, 2);\n}\n", None),
+        (
+            "f.c",
+            "void f() {\n    int x;\n    add(\n        x);\n}\n",
+            None,
+        ),
+        ("f.c", "/* int\nadd(int a, int b); */\n", None),
+        (
+            "f.c",
+            "int\n// 返回值\n\nadd(\n  int a, /* ; { */\n  int b);",
+            Some((3, 0)),
+        ),
+        ("f.c", "int add // 函数名\n(int a);", Some((0, 4))),
+        ("f.c", "int add\n= compute(1);", None),
+        ("f.c", "int bigger_add\n(int a);", None),
+        ("f.cpp", "    default:\n        add();", None),
+        ("f.cpp", "    retry:\n        add();", None),
+        ("f.cpp", "    x*\n        add();", None),
+        ("f.cpp", "    x* add\n        ();", None),
+        ("f.cpp", "    api::\n        add();", None),
+        ("f.cpp", "    compl add\n        ();", None),
+        ("f.cpp", "    bitand add\n        ();", None),
+        (
+            "f.hpp",
+            "struct C {\n    int\n    add(\n        const Token& t);\n};",
+            Some((2, 4)),
+        ),
+        (
+            "f.hpp",
+            "struct Api {\n    int\n    add();\n};",
+            Some((2, 4)),
+        ),
+        ("f.h", "  unsigned long\n  add(int, int);", Some((1, 2))),
+        ("f.h", "int /***/ /* 中文 add */ add\n();", Some((0, 23))),
+        ("f.h", "/*\nint /* nested */ add\n(1);", None),
+        ("f.rs", "int\nadd(int a, int b);\n", None),
+    ] {
+        let found = finder.in_text(&Rope::from_str(source), winc_syntax::detect(file));
+        let positions: Vec<_> = found.iter().map(|(line, d)| (*line, d.col)).collect();
+        assert_eq!(
+            positions,
+            expected.into_iter().collect::<Vec<_>>(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn wrapped_results_spend_the_quota_on_code_and_use_original_columns() {
+    let language = winc_syntax::detect("api.hpp");
+    let filter = crate::usages::Filter::new("target", language).unwrap();
+    let source = Rope::from_str(
+        "/*\nint\ntarget();\n*/\nint /* target 中文 */ target\n(int);\nunsigned long\n  target();",
+    );
+    for limit in [1, 2] {
+        let found = filter.wrapped_definitions(&source, language, limit);
+        assert_eq!(found.len(), limit);
+        assert_eq!((found[0].line, found[0].cols.clone()), (4, 20..26));
+        assert_eq!(&found[0].preview[found[0].highlight.clone()], "target");
+        if limit == 2 {
+            assert_eq!((found[1].line, &found[1].cols), (7, &(2..8)));
+        }
+    }
+}

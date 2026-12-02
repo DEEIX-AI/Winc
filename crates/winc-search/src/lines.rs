@@ -25,6 +25,25 @@ pub struct LineMatch {
     pub highlight: Range<usize>,
 }
 
+impl LineMatch {
+    /// 用名字在原行内的字节范围构造结果；列和预览与逐行搜索使用相同的规则。
+    ///
+    /// # Panics
+    ///
+    /// 范围越界或端点不在字符边界时 panic。
+    pub fn at(index: usize, line: &str, bytes: Range<usize>) -> Self {
+        let start = line[..bytes.start].chars().count();
+        let cols = start..start + line[bytes.clone()].chars().count();
+        let (preview, highlight) = preview(line, bytes.start, bytes.end);
+        Self {
+            line: index,
+            cols,
+            preview,
+            highlight,
+        }
+    }
+}
+
 /// 搜索内存中的文本（已打开且有未保存修改的文档），最多收 `limit` 处。
 pub fn search_lines(matcher: &Matcher, text: &impl Lines, limit: usize) -> Vec<LineMatch> {
     if matcher.is_multiline() {
