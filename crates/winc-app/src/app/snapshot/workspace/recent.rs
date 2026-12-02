@@ -191,11 +191,7 @@ fn recent_files_follow_the_folders_in_the_panel() {
     let mut app = app_with(&alpha, false);
     app.state.recent = vec![canonical(&alpha), canonical(&bravo)];
     let outside = canonical(&bravo.join("short.rs"));
-    let target = crate::cli::Target {
-        path: outside.clone(),
-        line: None,
-        col: None,
-    };
+    let target = crate::cli::Target::path(outside.clone());
     app.open_files(&[target]);
     app.open_path(&alpha.join("src/main.rs"));
     assert_eq!(app.state.recent_files, std::slice::from_ref(&outside));

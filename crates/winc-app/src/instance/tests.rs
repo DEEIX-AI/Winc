@@ -3,10 +3,20 @@
 use super::*;
 
 fn target(path: &str, line: Option<usize>, col: Option<usize>) -> Target {
+    let pos = line.map(|l| match col {
+        Some(c) => TargetPos::line_col((l + 1) as i64, c + 1),
+        None => TargetPos::line((l + 1) as i64),
+    });
     Target {
         path: PathBuf::from(path),
-        line,
-        col,
+        pos,
+    }
+}
+
+fn target_pos(path: &str, pos: TargetPos) -> Target {
+    Target {
+        path: PathBuf::from(path),
+        pos: Some(pos),
     }
 }
 
@@ -61,6 +71,41 @@ fn messages_round_trip() {
     assert_eq!(decode(b"winc-open 3\n"), None);
     assert_eq!(decode(b"winc-open 3\n\nmove\0/p\0"), None);
     assert_eq!(decode(b"winc-open 3\n\ndiff\0/p\0"), None);
+
+    // 扩展位置（范围、倒数行、偏移）使用第 4 版消息并完整往返还原。
+    let extended_targets = vec![
+        target_pos(
+            "/p/range.rs",
+            TargetPos::LineCol {
+                line: 10,
+                col: Some(5),
+                end_line: Some(20),
+                end_col: Some(10),
+            },
+        ),
+        target_pos("/p/tail.rs", TargetPos::line(-2)),
+        target_pos("/p/off.rs", TargetPos::Offset(128)),
+        target("/p/plain.rs", None, None),
+    ];
+    for tok in [None, Some(token)] {
+        let msg = launch(&extended_targets, tok);
+        assert!(encode(&msg).starts_with(HELLO_POS.as_bytes()));
+        round_trip(msg);
+    }
+    let with_diff = Launch {
+        diffs: vec![Diff {
+            left: PathBuf::from("/p/old.rs"),
+            right: PathBuf::from("/p/new.rs"),
+        }],
+        ..launch(&extended_targets, Some(token))
+    };
+    assert!(encode(&with_diff).starts_with(HELLO_POS.as_bytes()));
+    round_trip(with_diff);
+    assert_eq!(decode(b"winc-open 4\n"), None);
+    assert_eq!(decode(b"winc-open 4\n\nopen\0/p\0"), None);
+    assert_eq!(decode(b"winc-open 4\n\nopen\0/p\0bad\0"), None);
+    assert_eq!(decode(b"winc-open 4\n\nopen\0/p\0l:0:::\0"), None);
+    assert_eq!(decode(b"winc-open 4\n\nopen\0/p\0l:1:0::\0"), None);
 }
 
 #[test]
@@ -106,6 +151,45 @@ fn tokens_fall_back_to_the_first_version_for_older_wincs() {
         ..launch(Some("t"))
     };
     assert!(!deliver(&compared, older));
+    assert_eq!(sent.take().len(), 1);
+
+    // 第 4 版（扩展位置）被旧版拒绝后，降级为仅保留起始行/列的旧版协议（有令牌可继续退回第 1 版）。
+    let range_launch = Launch {
+        targets: vec![target_pos(
+            "/p/a.rs",
+            TargetPos::LineCol {
+                line: 10,
+                col: Some(5),
+                end_line: Some(20),
+                end_col: Some(10),
+            },
+        )],
+        diffs: Vec::new(),
+        token: Some("t".to_owned()),
+    };
+    let only_v3_or_less = |message: &[u8]| {
+        sent.borrow_mut().push(message.to_vec());
+        let ok =
+            message.starts_with(HELLO_TOKEN.as_bytes()) || message.starts_with(HELLO.as_bytes());
+        Ok(if ok { "ok\n" } else { "" }.to_owned())
+    };
+    assert!(deliver(&range_launch, only_v3_or_less));
+    let messages = sent.take();
+    assert_eq!(messages.len(), 2);
+    assert!(messages[0].starts_with(HELLO_POS.as_bytes()));
+    assert!(messages[1].starts_with(HELLO_TOKEN.as_bytes()));
+    assert_eq!(decode(&messages[1]), Some(downgrade_launch(&range_launch)));
+
+    // 如果对方只认第 1 版，第 4 版 -> 第 2 版 -> 第 1 版连续回退。
+    assert!(deliver(&range_launch, older));
+    let messages = sent.take();
+    assert_eq!(messages.len(), 3);
+    assert!(messages[0].starts_with(HELLO_POS.as_bytes()));
+    assert!(messages[1].starts_with(HELLO_TOKEN.as_bytes()));
+    assert!(messages[2].starts_with(HELLO.as_bytes()));
+
+    // 第 4 版收到 `busy` 时不降级也不重发。
+    assert!(!deliver(&range_launch, busy));
     assert_eq!(sent.take().len(), 1);
 }
 

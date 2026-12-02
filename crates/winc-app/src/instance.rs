@@ -3,8 +3,9 @@
 //! 已在运行的 winc 持有 [`AppLock`]（每个用户只有一个），等待连接的位置由 `app_socket_path`
 //! 或 `app_pipe_name` 决定，后者只在 Windows 上使用。Unix 套接字放在只有当前用户能创建的目录中，
 //! 命名管道拒绝来自其他主机的连接。消息格式为一行版本号，第 2 版在其后另有一行激活令牌（见
-//! [`LaunchTokens`]），第 3 版另带要比较的文件，格式见 [`encode`]。没有激活令牌、也没有要比较的
-//! 文件时发送第 1 版消息。
+//! [`LaunchTokens`]），第 3 版另带要比较的文件，第 4 版支持带范围/偏移的完整
+//! [`winc_editor::goto::TargetPos`]，格式见 [`encode`]。没有激活令牌、要比较的文件及扩展位置时
+//! 发送第 1 版消息。
 //!
 //! 持有 [`AppLock`] 的进程正在退出时回 `busy`，连接失败时新进程自己打开目标。
 
@@ -15,6 +16,8 @@
 
 use std::path::{Path, PathBuf};
 
+use winc_editor::goto::TargetPos;
+
 use crate::cli::{Diff, Target};
 
 /// 消息的第一行：协议名和版本。第 1 版不带激活令牌。
@@ -23,6 +26,8 @@ const HELLO: &str = "winc-open 1\n";
 const HELLO_TOKEN: &str = "winc-open 2\n";
 /// 带要比较的文件的消息（第 3 版）的第一行，下一行是令牌（没有时为空行）。
 const HELLO_DIFF: &str = "winc-open 3\n";
+/// 带扩展目标位置（范围/倒数行/偏移）的消息（第 4 版）的第一行，下一行是令牌（没有时为空行）。
+const HELLO_POS: &str = "winc-open 4\n";
 
 /// 新启动的 winc 交来的内容。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -170,18 +175,112 @@ fn private_dir(dir: &Path) -> bool {
     dir.is_dir()
 }
 
+/// 目标是否带有超出旧版 `line`/`col` 表示能力的扩展位置（范围、倒数行或偏移）。
+fn needs_extended_pos(target: &Target) -> bool {
+    match target.pos {
+        None => false,
+        Some(TargetPos::Offset(_)) => true,
+        Some(TargetPos::LineCol {
+            line,
+            end_line,
+            end_col,
+            ..
+        }) => line <= 0 || end_line.is_some() || end_col.is_some(),
+    }
+}
+
+/// 把 `pos` 编码为第 4 版协议的位置字段文本。
+fn encode_pos(pos: Option<TargetPos>) -> String {
+    let opt = |n: Option<usize>| n.map_or_else(String::new, |v| v.to_string());
+    match pos {
+        None => String::new(),
+        Some(TargetPos::Offset(off)) => format!("o:{off}"),
+        Some(TargetPos::LineCol {
+            line,
+            col,
+            end_line,
+            end_col,
+        }) => format!("l:{line}:{}:{}:{}", opt(col), opt(end_line), opt(end_col)),
+    }
+}
+
+/// 把第 4 版协议的位置字段字节解码为 `Option<TargetPos>`。
+fn decode_pos(bytes: &[u8]) -> Option<Option<TargetPos>> {
+    if bytes.is_empty() {
+        return Some(None);
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    if let Some(off) = text.strip_prefix("o:") {
+        let off = off.parse::<isize>().ok()?;
+        return Some(Some(TargetPos::Offset(off)));
+    }
+    let rest = text.strip_prefix("l:")?;
+    let mut parts = rest.split(':');
+    let line: i64 = parts.next()?.parse().ok()?;
+    let opt = |s: &str| -> Option<Option<usize>> {
+        if s.is_empty() {
+            return Some(None);
+        }
+        s.parse::<usize>().ok().filter(|&n| n > 0).map(Some)
+    };
+    let col = opt(parts.next()?)?;
+    let end_line = opt(parts.next()?)?;
+    let end_col = opt(parts.next()?)?;
+    if line == 0 || parts.next().is_some() {
+        return None;
+    }
+    Some(Some(TargetPos::LineCol {
+        line,
+        col,
+        end_line,
+        end_col,
+    }))
+}
+
+/// 把带扩展位置的 `launch` 降级为仅保留起始 `line`/`col` 的兼容版本（供旧版实例回退使用）。
+fn downgrade_launch(launch: &Launch) -> Launch {
+    let targets = launch
+        .targets
+        .iter()
+        .map(|t| Target {
+            path: t.path.clone(),
+            pos: t.pos.and_then(|p| p.line_col_0()).and_then(|(l, c)| {
+                Some(TargetPos::LineCol {
+                    line: i64::try_from(l.checked_add(1)?).ok()?,
+                    col: match c {
+                        Some(c) => Some(c.checked_add(1)?),
+                        None => None,
+                    },
+                    end_line: None,
+                    end_col: None,
+                })
+            }),
+        })
+        .collect();
+    Launch {
+        targets,
+        diffs: launch.diffs.clone(),
+        token: launch.token.clone(),
+    }
+}
+
 /// 把 `launch` 编码成消息字节。
 ///
 /// 第 1、2 版在消息头之后每项依次为路径、行号、列号三个以 NUL 结尾的字段，行号与列号从 0 起，
 /// 未指定时为空。有要比较的文件时用第 3 版：每项先写种类，`open` 之后同上，`diff` 之后是左右
-/// 两个路径。
+/// 两个路径。存在范围/倒数行/偏移目标时用第 4 版：`open` 之后为路径与编码后的 `TargetPos`。
 fn encode(launch: &Launch) -> Vec<u8> {
     let token = launch.token.as_deref().filter(|token| valid_token(token));
-    let tagged = !launch.diffs.is_empty();
-    let mut out = match (tagged, token) {
-        (true, token) => format!("{HELLO_DIFF}{}\n", token.unwrap_or_default()).into_bytes(),
-        (false, Some(token)) => format!("{HELLO_TOKEN}{token}\n").into_bytes(),
-        (false, None) => HELLO.as_bytes().to_vec(),
+    let extended = launch.targets.iter().any(needs_extended_pos);
+    let tagged = extended || !launch.diffs.is_empty();
+    let mut out = if extended {
+        format!("{HELLO_POS}{}\n", token.unwrap_or_default()).into_bytes()
+    } else {
+        match (tagged, token) {
+            (true, token) => format!("{HELLO_DIFF}{}\n", token.unwrap_or_default()).into_bytes(),
+            (false, Some(token)) => format!("{HELLO_TOKEN}{token}\n").into_bytes(),
+            (false, None) => HELLO.as_bytes().to_vec(),
+        }
     };
     let mut field = |bytes: &[u8]| {
         out.extend_from_slice(bytes);
@@ -192,8 +291,16 @@ fn encode(launch: &Launch) -> Vec<u8> {
             field(b"open");
         }
         field(target.path.as_os_str().as_encoded_bytes());
-        for n in [target.line, target.col] {
-            field(n.map(|n| n.to_string()).unwrap_or_default().as_bytes());
+        if extended {
+            field(encode_pos(target.pos).as_bytes());
+        } else {
+            let (line, col) = target
+                .pos
+                .and_then(|p| p.line_col_0())
+                .map_or((None, None), |(l, c)| (Some(l), c));
+            for n in [line, col] {
+                field(n.map(|n| n.to_string()).unwrap_or_default().as_bytes());
+            }
         }
     }
     for diff in &launch.diffs {
@@ -210,7 +317,11 @@ fn decode(bytes: &[u8]) -> Option<Launch> {
         let end = rest.iter().position(|&b| b == b'\n')?;
         Some((std::str::from_utf8(&rest[..end]).ok()?.to_owned(), end + 1))
     };
-    let (token, targets, diffs) = if let Some(rest) = bytes.strip_prefix(HELLO_DIFF.as_bytes()) {
+    let (token, targets, diffs) = if let Some(rest) = bytes.strip_prefix(HELLO_POS.as_bytes()) {
+        let (token, start) = token_line(rest)?;
+        let (targets, diffs) = decode_items_v4(&rest[start..])?;
+        (Some(token), targets, diffs)
+    } else if let Some(rest) = bytes.strip_prefix(HELLO_DIFF.as_bytes()) {
         let (token, start) = token_line(rest)?;
         let (targets, diffs) = decode_items(&rest[start..])?;
         (Some(token), targets, diffs)
@@ -264,7 +375,30 @@ fn decode_items(body: &[u8]) -> Option<(Vec<Target>, Vec<Diff>)> {
     Some((targets, diffs))
 }
 
-/// 由路径、行号、列号三个字段还原目标；行号、列号为空时未指定，不是数字时返回 `None`。
+/// 解码第 4 版消息头之后的各项：支持扩展 `TargetPos` 的打开目标和要比较的文件；格式不对时返回 `None`。
+fn decode_items_v4(body: &[u8]) -> Option<(Vec<Target>, Vec<Diff>)> {
+    let (mut targets, mut diffs) = (Vec::new(), Vec::new());
+    if body.is_empty() {
+        return Some((targets, diffs));
+    }
+    let mut fields = body.strip_suffix(&[0])?.split(|&b| b == 0);
+    while let Some(kind) = fields.next() {
+        match kind {
+            b"open" => targets.push(Target {
+                path: path_from_bytes(fields.next()?)?,
+                pos: decode_pos(fields.next()?)?,
+            }),
+            b"diff" => diffs.push(Diff {
+                left: path_from_bytes(fields.next()?)?,
+                right: path_from_bytes(fields.next()?)?,
+            }),
+            _ => return None,
+        }
+    }
+    Some((targets, diffs))
+}
+
+/// 由路径、0 起行号、0 起列号三个字段还原目标；行号、列号为空时未指定，不是数字时返回 `None`。
 fn target_from(path: &[u8], line: &[u8], col: &[u8]) -> Option<Target> {
     let number = |field: &[u8]| -> Option<Option<usize>> {
         if field.is_empty() {
@@ -272,26 +406,47 @@ fn target_from(path: &[u8], line: &[u8], col: &[u8]) -> Option<Target> {
         }
         std::str::from_utf8(field).ok()?.parse().ok().map(Some)
     };
+    let line0 = number(line)?;
+    let col0 = number(col)?;
+    let pos = match line0 {
+        Some(l) => Some(TargetPos::LineCol {
+            line: i64::try_from(l.checked_add(1)?).ok()?,
+            col: match col0 {
+                Some(c) => Some(c.checked_add(1)?),
+                None => None,
+            },
+            end_line: None,
+            end_col: None,
+        }),
+        None => None,
+    };
     Some(Target {
         path: path_from_bytes(path)?,
-        line: number(line)?,
-        col: number(col)?,
+        pos,
     })
 }
 
 /// 经 `send` 把 `launch` 交出，返回对方是否已收下。
 ///
-/// `send` 发出一条消息并返回对方答复的一行，对方未答复即断开时为空字符串。带令牌的第 2 版消息
-/// 未得到答复时，对方是不支持第 2 版的较早版本，改发第 1 版消息；答复 `busy` 时不重发。第 3 版
-/// 消息没有可退回的版本，未收下时由新进程自己打开。
+/// `send` 发出一条消息并返回对方答复的一行，对方未答复即断开时为空字符串。第 4 版消息未得到
+/// 答复时降级为仅带起始行/列的旧版协议重试；带令牌的第 2 版消息未得到答复时，对方是不支持第 2 版的
+/// 较早版本，改发第 1 版消息；答复 `busy` 时不重发。第 3 版消息没有可退回的版本，未收下时由新进程自己打开。
 fn deliver(launch: &Launch, send: impl Fn(&[u8]) -> std::io::Result<String>) -> bool {
     let reply = |launch: &Launch| send(&encode(launch));
-    let token = launch.token.as_deref().is_some_and(valid_token);
-    match reply(launch) {
-        Ok(line) if line.is_empty() && token && launch.diffs.is_empty() => {
+    let mut current = launch.clone();
+    if current.targets.iter().any(needs_extended_pos) {
+        match reply(&current) {
+            Ok(line) if line == "ok\n" => return true,
+            Ok(line) if line.is_empty() => current = downgrade_launch(&current),
+            Ok(_) | Err(_) => return false,
+        }
+    }
+    let token = current.token.as_deref().is_some_and(valid_token);
+    match reply(&current) {
+        Ok(line) if line.is_empty() && token && current.diffs.is_empty() => {
             let untokened = Launch {
                 token: None,
-                ..launch.clone()
+                ..current
             };
             reply(&untokened).is_ok_and(|line| line == "ok\n")
         }

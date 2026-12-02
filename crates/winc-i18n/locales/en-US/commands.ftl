@@ -364,6 +364,7 @@ cmd-cli-usage =
       winc ssh://host/folder [ssh://host/file:line[:col]]
                             Open a folder on a remote host and files in it (needs the Remote module)
       winc -                Read standard input (e.g. cargo build 2>&1 | winc -)
+      -g, --goto            Open file:line[:col] (accepted for editor CLI compatibility)
       -d, --diff file1 file2
                             Compare two files side by side; repeatable (e.g. git difftool: winc -w -d "$LOCAL" "$REMOTE")
       -w, --wait            Exit after all of the files’ tabs are closed (e.g. git config core.editor "winc -w")

@@ -167,11 +167,7 @@ fn open_targets(targets: Vec<Target>) {
 
 /// 不带行号的一项目标。
 fn whole(path: PathBuf) -> Target {
-    Target {
-        path,
-        line: None,
-        col: None,
-    }
+    Target::path(path)
 }
 
 /// 取出 NSURL 数组中的文件和 `winc://` 链接，跳过其他网址。

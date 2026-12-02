@@ -18,11 +18,7 @@ fn wait_loaded(app: &mut App) {
 }
 
 fn target(path: &Path) -> crate::cli::Target {
-    crate::cli::Target {
-        path: path.to_path_buf(),
-        line: None,
-        col: None,
-    }
+    crate::cli::Target::path(path.to_path_buf())
 }
 
 /// 交给正在运行的窗口打开的不存在的文件：新文件，状态栏说明保存后才写入磁盘；没改过时不记入

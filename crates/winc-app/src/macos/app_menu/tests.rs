@@ -126,10 +126,12 @@ fn opened_urls_reach_the_handler_as_targets() {
         let () = msg_send![object, application: null, openURLs: urls];
         let () = msg_send![object, release];
     }
-    let at = |path: &str, line, col| Target {
+    let at = |path: &str, line: Option<usize>, col: Option<usize>| Target {
         path: PathBuf::from(path),
-        line,
-        col,
+        pos: line.map(|l| match col {
+            Some(c) => winc_editor::goto::TargetPos::line_col((l + 1) as i64, c + 1),
+            None => winc_editor::goto::TargetPos::line((l + 1) as i64),
+        }),
     };
     assert_eq!(
         *OPENED.lock().unwrap(),

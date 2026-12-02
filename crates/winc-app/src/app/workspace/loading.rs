@@ -90,10 +90,13 @@ impl Default for Loads {
 }
 
 impl App {
-    /// 启动时没有读取的当前标签交给后台读取；`jumps` 中的文档读好以后跳到（行，列）。
-    pub(crate) fn load_at_launch(&mut self, jumps: Vec<(DocumentId, usize, usize)>) {
-        for (id, line, col) in jumps {
-            let then: Then = Box::new(move |app| app.jump_to(line, col, 0));
+    /// 启动时没有读取的当前标签交给后台读取；`jumps` 中的文档读好以后跳到指定位置。
+    pub(crate) fn load_at_launch(
+        &mut self,
+        jumps: Vec<(DocumentId, winc_editor::goto::TargetPos)>,
+    ) {
+        for (id, pos) in jumps {
+            let then: Then = Box::new(move |app| app.jump_to_target(pos));
             self.disk.loads.then.push((id, then));
         }
         self.load_active_in_background();

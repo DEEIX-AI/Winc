@@ -364,6 +364,7 @@ cmd-cli-usage =
       winc ssh://主机/目录 [ssh://主机/文件:行[:列]]
                             打开远端主机上的目录和其中的文件（需要启用远程模块）
       winc -                读取标准输入（例如 cargo build 2>&1 | winc -）
+      -g, --goto            打开 `文件:行[:列]`（兼容常见编辑器参数习惯）
       -d, --diff 文件1 文件2
                             并排比较两个文件，可多次给出（例如 git difftool：winc -w -d "$LOCAL" "$REMOTE"）
       -w, --wait            文件的标签页全部关闭后再退出（例如 git config core.editor "winc -w"）

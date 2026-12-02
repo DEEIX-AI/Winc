@@ -167,10 +167,22 @@ fn waiting_and_new_instances_stay_in_the_foreground() {
 #[test]
 fn launching_a_bundle_passes_absolute_targets() {
     use crate::cli::Target;
-    let target = |path: &str, line, col| Target {
+    use winc_editor::goto::TargetPos;
+    let target = |path: &str, line: Option<usize>, col: Option<usize>| Target {
         path: path.into(),
-        line,
-        col,
+        pos: line.map(|l| match col {
+            Some(c) => TargetPos::line_col((l + 1) as i64, c + 1),
+            None => TargetPos::line((l + 1) as i64),
+        }),
+    };
+    let range_target = Target {
+        path: "/d.rs".into(),
+        pos: Some(TargetPos::LineCol {
+            line: 2,
+            col: Some(3),
+            end_line: Some(4),
+            end_col: Some(5),
+        }),
     };
     let bundle = Path::new("/Applications/My Apps/winc.app");
     let none = open_arguments(bundle, &Args::default());
@@ -181,14 +193,18 @@ fn launching_a_bundle_passes_absolute_targets() {
             target("/p", None, None),
             target("/a b.rs", Some(11), Some(4)),
             target("/c.rs", Some(0), None),
+            range_target,
             target("relative", None, None),
         ],
         ..Args::default()
     };
     let cwd = std::env::current_dir().unwrap().join("relative");
     let out = open_arguments(bundle, &args);
-    assert_eq!(&out[3..7], ["--args", "/p", "/a b.rs:12:5", "/c.rs:1"]);
-    assert_eq!(out[7], cwd.as_os_str());
+    assert_eq!(
+        &out[3..8],
+        ["--args", "/p", "/a b.rs:12:5", "/c.rs:1", "/d.rs:2:3-4:5"]
+    );
+    assert_eq!(out[8], cwd.as_os_str());
 
     // 要比较的文件写成 `--diff` 和两个绝对路径。
     let args = Args {
@@ -211,11 +227,7 @@ fn only_unreadable_targets_are_reported() {
     let locked = dir.join("locked.txt");
     std::fs::write(&locked, "").unwrap();
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
-    let target = |path: std::path::PathBuf| Target {
-        path,
-        line: None,
-        col: None,
-    };
+    let target = |path: std::path::PathBuf| Target::path(path);
     let mut args = Args {
         targets: vec![
             target(locked.clone()),

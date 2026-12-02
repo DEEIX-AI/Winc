@@ -917,11 +917,7 @@ impl Winc {
             self.open_remote(event_loop, open, token);
             return;
         }
-        let rights = diffs.iter().map(|diff| Target {
-            path: diff.right.clone(),
-            line: None,
-            col: None,
-        });
+        let rights = diffs.iter().map(|diff| Target::path(diff.right.clone()));
         let chosen: Vec<Target> = targets.iter().cloned().chain(rights).collect();
         let key = match self.window_for(&chosen) {
             Ok(key) => key,

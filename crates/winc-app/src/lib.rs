@@ -394,15 +394,15 @@ pub fn run() {
 pub(crate) struct Opened {
     /// 需要提示用户的问题。
     pub problems: Vec<String>,
-    /// 还没有读取的文档读好以后要跳到的（行，列），从 0 起。
-    pub jumps: Vec<(winc_editor::DocumentId, usize, usize)>,
+    /// 还没有读取的文档读好以后要跳到的位置。
+    pub jumps: Vec<(winc_editor::DocumentId, winc_editor::goto::TargetPos)>,
     /// 要打开的项目文件，在窗口建好后打开（见 [`App::open_folder_now`]）。
     pub project: Option<PathBuf>,
 }
 
 /// 按命令行参数打开目录和文件。
 ///
-/// 只给出文件时不打开其所在的目录；`文件:行` 形式的目标会跳到对应行（行号和列号从 0 起）。
+/// 只给出文件时不打开其所在的目录；`文件:行` 等形式的目标会跳到对应位置并选中目标范围。
 /// 不存在的文件打开为新文件，保存时才写入磁盘（见 [`Editor::open_tab_or_new`]）。
 /// 大文件只开标签不读取，留给窗口在后台读取（见 [`App::load_at_launch`]）。临时打开（`--wait`、
 /// `-`）时不接受目录。远端的目标（`ssh://`）跳过：连接之后才能打开，见 [`cli::remote_open`]。
@@ -446,19 +446,23 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
         }
         let index = editor.open_tab_or_new(&target.path);
         if winc_editor::opens_as_large(&target.path) {
-            if let Some(line) = target.line {
-                jumps.push((editor.documents[index].id, line, target.col.unwrap_or(0)));
+            if let Some(pos) = target.pos {
+                jumps.push((editor.documents[index].id, pos));
             }
             first_file.get_or_insert(index);
             continue;
         }
         editor.load(index);
-        if let Some(line) = target.line {
+        if let Some(target_pos) = target.pos {
             let doc = &mut editor.documents[index];
             let text = doc.text();
-            let line = line.min(text.line_count().saturating_sub(1));
-            let pos = text.line_col_to_pos(line, target.col.unwrap_or(0));
-            doc.selection = winc_core::Selection::point(pos);
+            let (start, end) = target_pos.resolve(
+                text.line_count(),
+                text.end_pos(),
+                |l, c| text.line_col_to_pos(l, c),
+                |l| text.line_len(l),
+            );
+            doc.selection = winc_core::Selection::new(start, end);
         }
         first_file.get_or_insert(index);
     }
