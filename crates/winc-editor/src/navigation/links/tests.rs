@@ -99,3 +99,19 @@ fn wikilinks_give_the_name_without_the_label() {
     assert_eq!(at("[[^]]", true), None);
     assert_eq!(at("[[a]]^ b", true), None);
 }
+
+#[test]
+fn file_locations_with_line_numbers_are_found() {
+    assert_eq!(
+        at("// see src/ma^in.rs:42:5 for details", false),
+        Some((
+            "src/main.rs:42:5".to_owned(),
+            Target::Location {
+                path: "src/main.rs".to_owned(),
+                pos: goto::TargetPos::line_col(42, 5),
+            }
+        ))
+    );
+    // 不带行号的裸路径不会误判为编辑器文本链接。
+    assert_eq!(at("// see src/ma^in.rs", false), None);
+}

@@ -1,6 +1,8 @@
-//! 文本中的链接：找出一行中某一列所在的网址、Markdown 链接或维基链接。
+//! 文本中的链接：找出一行中某一列所在的网址、Markdown 链接、维基链接或带行号的文件位置。
 
 use std::ops::Range;
+
+use super::goto::{self, TargetPos};
 
 #[cfg(test)]
 mod tests;
@@ -12,6 +14,13 @@ pub enum Target {
     Address(String),
     /// 维基链接 `[[名字]]` 中的名字，可以带 `#标题`，不含 `|` 之后的显示文字。
     Wiki(String),
+    /// 带有行号（和可选列号/范围）的文件路径，例如 `src/main.rs:42:5`。
+    Location {
+        /// 文件路径（原文）。
+        path: String,
+        /// 目标行/列/范围。
+        pos: TargetPos,
+    },
 }
 
 /// 一行中的一处链接。
@@ -25,8 +34,8 @@ pub struct Link {
 
 /// 返回 `line` 中第 `col` 列（字符，从 0 起）所在的链接。
 ///
-/// 各种文件中都识别 `http://`、`https://` 开头的网址；`markdown` 为真时还识别
-/// `[文字](地址)` 和 `[[名字]]`，范围是整个写法。
+/// 各种文件中都识别 `http://`、`https://` 开头的网址以及带行号的文件位置（`路径:行[:列]` 等）；
+/// `markdown` 为真时还识别 `[文字](地址)` 和 `[[名字]]`，范围是整个写法。
 pub fn link_at(line: &str, col: usize, markdown: bool) -> Option<Link> {
     let chars: Vec<char> = line.chars().collect();
     if col >= chars.len() {
@@ -34,10 +43,28 @@ pub fn link_at(line: &str, col: usize, markdown: bool) -> Option<Link> {
     }
     let found = (markdown.then(|| wiki_at(&chars, col)).flatten())
         .or_else(|| markdown.then(|| inline_at(&chars, col)).flatten())
-        .or_else(|| url_at(&chars, col));
+        .or_else(|| url_at(&chars, col))
+        .or_else(|| location_at(&chars, col));
     found.filter(|link| match &link.target {
         Target::Address(address) | Target::Wiki(address) => !address.is_empty(),
+        Target::Location { path, .. } => !path.is_empty(),
     })
+}
+
+/// 返回包住第 `col` 列的带行号文件位置（`src/main.rs:10:5`、`src/a.ts(3, 15)` 等）。
+fn location_at(chars: &[char], col: usize) -> Option<Link> {
+    goto::scan_locations(chars, false)
+        .into_iter()
+        .find(|loc| (loc.start..loc.end).contains(&col))
+        .and_then(|loc| {
+            Some(Link {
+                cols: loc.start..loc.end,
+                target: Target::Location {
+                    path: loc.path,
+                    pos: loc.pos?,
+                },
+            })
+        })
 }
 
 /// 返回 `chars` 中从 `from` 起第一处 `pattern` 的位置。

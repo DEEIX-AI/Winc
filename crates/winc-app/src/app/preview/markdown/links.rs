@@ -67,7 +67,13 @@ impl App {
             return known;
         }
         let broken = match url.strip_prefix('#') {
-            Some(anchor) if anchor.starts_with("fn-") || anchor.starts_with("fnref-") => None,
+            Some(anchor)
+                if anchor.starts_with("fn-")
+                    || anchor.starts_with("fnref-")
+                    || winc_editor::goto::parse_fragment_target(anchor).is_some() =>
+            {
+                None
+            }
             // 收起的一节中的块没有排版，同时按解析结果中的标题查找。
             Some(anchor) => {
                 let key = percent_decode(anchor).to_lowercase();
@@ -166,11 +172,36 @@ impl App {
             return;
         }
         if let Some(anchor) = url.strip_prefix('#') {
-            // 没有显示预览时在源代码中跳到标题行。
+            let frag_pos = winc_editor::goto::parse_fragment_target(anchor);
             if shown_area(self).is_some() {
-                self.jump_to_anchor(anchor);
+                let key = percent_decode(anchor).to_lowercase();
+                let parsed_has = self
+                    .preview
+                    .markdown
+                    .parsed
+                    .as_ref()
+                    .is_some_and(|p| p.heading_keys().contains(&Some(key)));
+                if laid::anchor_box(self, anchor).is_some()
+                    || parsed_has
+                    || self.has_markdown_heading(anchor)
+                    || frag_pos.is_none()
+                {
+                    self.jump_to_anchor(anchor);
+                } else if let Some(pos) = frag_pos {
+                    if self.editor.active().map(|d| d.preview_mode()) == Some(PreviewMode::Preview)
+                    {
+                        self.set_preview_mode(PreviewMode::Split);
+                    }
+                    self.preview.markdown.focused = false;
+                    self.focus = crate::app::Focus::Editor;
+                    self.go_to_target(pos);
+                }
             } else if !self.go_to_heading(anchor) {
-                self.flash(t!("preview-markdown-heading-not-found"));
+                if let Some(pos) = frag_pos {
+                    self.go_to_target(pos);
+                } else {
+                    self.flash(t!("preview-markdown-heading-not-found"));
+                }
             }
             return;
         }

@@ -884,7 +884,7 @@ impl App {
     /// 在编辑器中打开预览里链接指向的本地文件。
     ///
     /// 目标同为 Markdown 时沿用当前的显示方式（分栏或只看预览）；`其他.md#标题` 在排版完成后
-    /// 滚动到该标题。
+    /// 滚动到该标题，`其他文件#L10` 或 `:10:5` 直接在编辑器中跳转到目标行列。
     fn open_markdown_file(&mut self, path: &Path, url: &str) {
         let source = self.editor.active().map(|d| (d.id, d.preview_mode()));
         let count = self.editor.documents.len();
@@ -892,15 +892,44 @@ impl App {
             .split_once('#')
             .map(|(_, anchor)| anchor.to_owned())
             .filter(|a| !a.is_empty());
+        let frag_pos = anchor
+            .as_deref()
+            .and_then(winc_editor::goto::parse_fragment_target);
+        let raw_before = url.split(['#', '?']).next().unwrap_or_default();
+        let (raw_clean, raw_pos) = winc_editor::goto::split_filter_range(raw_before);
+        let decoded_before = percent_decode(raw_before);
+        let opened_as_whole = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|name| decoded_before.ends_with(name));
+        let path_pos = (!raw_clean.is_empty() && !opened_as_whole)
+            .then_some(raw_pos)
+            .flatten();
         self.open_path_then(path, move |app| {
             let Some(doc) = app.editor.active() else {
                 return;
             };
             let id = doc.id;
-            if let Some((_, mode)) = source
-                && doc.can_preview()
-                && doc.preview_mode() == PreviewMode::Source
-            {
+            let switch_mode = source.and_then(|(_, mode)| {
+                (doc.can_preview() && doc.preview_mode() == PreviewMode::Source).then_some(mode)
+            });
+            let matches_heading = anchor
+                .as_deref()
+                .is_some_and(|a| app.has_markdown_heading(a));
+            if !matches_heading && let Some(pos) = frag_pos.or(path_pos) {
+                if app.editor.active().map(|d| d.preview_mode()) == Some(PreviewMode::Preview) {
+                    let target_mode = match source {
+                        Some((_, PreviewMode::Source)) => PreviewMode::Source,
+                        _ => PreviewMode::Split,
+                    };
+                    app.set_preview_mode(target_mode);
+                }
+                app.preview.markdown.focused = false;
+                app.focus = crate::app::Focus::Editor;
+                app.go_to_target(pos);
+                return;
+            }
+            if let Some(mode) = switch_mode {
                 app.set_preview_mode(mode);
             }
             match anchor {

@@ -150,6 +150,50 @@ fn following_a_link_to_an_existing_tab_keeps_its_close_behavior() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// 其他语言中只认网址和注释中存在的文件行号链接；`[文字](地址)` 和 `[[名字]]` 是代码。
+#[test]
+fn only_urls_are_links_outside_markdown() {
+    let dir = sample_folder("source-links-code");
+    let code = "// https://winc.si\nlet a = b[i](x); let c = [[1]];\n";
+    std::fs::write(dir.join("a.rs"), code).unwrap();
+    let mut app = app_with(&dir.join("a.rs"), false);
+    let link = |app: &mut App, text: &str| {
+        caret_in(app, text);
+        app.link_at_caret().and_then(|link| link.url)
+    };
+    assert_eq!(link(&mut app, "https").as_deref(), Some("https://winc.si"));
+    assert_eq!(link(&mut app, "[i]"), None);
+    assert_eq!(link(&mut app, "[[1"), None);
+
+    // 代码注释里存在的 `路径:行:列` 可以作为链接直接跳过去；不存在的不认。
+    let helper = dir.join("helper.rs");
+    std::fs::write(&helper, "line1\nline2\nline3\n").unwrap();
+    let comment_doc = dir.join("main.rs");
+    std::fs::write(&comment_doc, "// see helper.rs:2:3 and missing.rs:2:3\n").unwrap();
+    app.open_path(&comment_doc);
+    caret_in(&mut app, "missing");
+    assert_eq!(app.link_at_caret(), None);
+    caret_in(&mut app, "helper");
+    assert!(app.open_link_at_caret());
+    let opened = app.editor.active().unwrap();
+    assert_eq!(opened.path.as_deref(), Some(helper.as_path()));
+    assert_eq!(opened.text().pos_to_line_col(opened.selection.head), (1, 2));
+
+    let unc_doc = dir.join("unc.rs");
+    std::fs::write(
+        &unc_doc,
+        "// \\\\host\\share\\file.rs:1 and //host/share/file.rs:1\n",
+    )
+    .unwrap();
+    app.open_path(&unc_doc);
+    caret_in(&mut app, "\\\\host");
+    assert_eq!(app.link_at_caret(), None);
+    caret_in(&mut app, "//host");
+    assert_eq!(app.link_at_caret(), None);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 按住修饰键时鼠标下的链接记下来（绘制下划线），单击打开；不按修饰键时单击只放置光标。
 #[test]
 fn clicking_with_the_modifier_opens_the_link_under_the_mouse() {
@@ -187,5 +231,120 @@ fn clicking_with_the_modifier_opens_the_link_under_the_mouse() {
     app.on_mouse_up(MouseButton::Left);
     let opened = app.editor.active().unwrap().path.clone();
     assert_eq!(opened, Some(dir.join("near/note.md")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn markdown_numeric_headings_take_precedence_over_line_anchors() {
+    let dir = winc_config::files::canonicalize(sample_folder("numeric-heading-anchors")).unwrap();
+    let main_md = dir.join("main.md");
+    let year_md = dir.join("year.md");
+    std::fs::write(
+        &main_md,
+        "[2026](#2026) [other](year.md#2026) [line](#L5)\n\n## 2026\n\nbody\n\nend\n",
+    )
+    .unwrap();
+    std::fs::write(&year_md, "intro\n\n## 2026\n\nline4\n\nline6\n").unwrap();
+
+    let mut app = app_with(&main_md, false);
+    caret_in(&mut app, "[2026]");
+    assert!(app.open_link_at_caret());
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (2, 0));
+
+    // 无对应标题时，#L5 仍按行号跳转。
+    caret_in(&mut app, "[line]");
+    assert!(app.open_link_at_caret());
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (4, 0));
+
+    // 跨文件数字标题锚点同样跳到目标文件的标题行而非文末。
+    caret_in(&mut app, "[other]");
+    assert!(app.open_link_at_caret());
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.path.as_deref(), Some(year_md.as_path()));
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (2, 0));
+
+    // 跨文件不存在对应标题的 #L4 仍按行号跳转。
+    let line_md = dir.join("line.md");
+    std::fs::write(&line_md, "[other-line](year.md#L4)\n").unwrap();
+    app.open_path(&line_md);
+    caret_in(&mut app, "[other-line]");
+    assert!(app.open_link_at_caret());
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.path.as_deref(), Some(year_md.as_path()));
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (3, 0));
+
+    // 只看预览模式下点击 #L 行号链接与跨文件行号链接，自动切出纯预览并落到目标行。
+    app.open_path(&main_md);
+    app.set_preview_mode(winc_editor::PreviewMode::Preview);
+    paint(&mut app);
+    app.open_link("#L5");
+    let doc = app.editor.active().unwrap();
+    assert_ne!(doc.preview_mode(), winc_editor::PreviewMode::Preview);
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (4, 0));
+
+    app.open_path(&year_md);
+    app.set_preview_mode(winc_editor::PreviewMode::Preview);
+    app.open_path(&line_md);
+    app.set_preview_mode(winc_editor::PreviewMode::Preview);
+    paint(&mut app);
+    app.open_link("year.md#L4");
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.path.as_deref(), Some(year_md.as_path()));
+    assert_eq!(doc.preview_mode(), winc_editor::PreviewMode::Split);
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (3, 0));
+
+    // `%3A` 转义冒号保留为文件名，未编码的 `:行:列` 拆为目标文件。
+    assert_eq!(
+        crate::app::preview::markdown::local_target(&main_md, "note%3A12"),
+        Some(dir.join("note:12"))
+    );
+    assert_eq!(
+        crate::app::preview::markdown::local_target(&main_md, "a%20b.rs:10:5"),
+        Some(dir.join("a b.rs"))
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn remote_document_links_resolve_on_remote_host_instead_of_client_fs() {
+    let dir = sample_folder("remote-doc-links");
+    let mut app = app_with(&dir, false);
+    let target = winc_backend::Target::new("me@devbox").unwrap();
+    let remote_root = winc_backend::virtual_path(&target, b"/home/me/project");
+    let remote_doc = winc_backend::virtual_path(&target, b"/home/me/project/logs/build.log");
+    let remote_main = winc_backend::virtual_path(&target, b"/home/me/project/src/main.rs");
+    let remote_lib = winc_backend::virtual_path(&target, b"/home/me/project/src/lib.rs");
+
+    app.editor.workspace = Some(winc_editor::Workspace::open_later(&remote_root).unwrap());
+    app.new_file();
+    app.run(winc_editor::Command::Insert(
+        "/home/me/project/src/main.rs:10:5 ../src/lib.rs:3 /etc/passwd:1\n".into(),
+    ));
+    app.editor.active_mut().unwrap().path = Some(remote_doc);
+
+    caret_in(&mut app, "/home/me/project/src/main.rs");
+    let link = app
+        .link_at_caret()
+        .expect("远端项目内的绝对路径应识别为链接");
+    assert_eq!(
+        link.location,
+        Some((remote_main, winc_editor::goto::TargetPos::line_col(10, 5)))
+    );
+
+    caret_in(&mut app, "../src/lib.rs");
+    let rel_link = app
+        .link_at_caret()
+        .expect("远端项目内的相对路径应识别为链接");
+    assert_eq!(
+        rel_link.location,
+        Some((remote_lib, winc_editor::goto::TargetPos::line(3)))
+    );
+
+    caret_in(&mut app, "/etc/passwd");
+    assert_eq!(app.link_at_caret(), None);
+
     let _ = std::fs::remove_dir_all(&dir);
 }

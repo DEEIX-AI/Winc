@@ -25,6 +25,8 @@ pub(crate) struct TextLink {
     /// 地址，写法同预览中链接的地址：维基链接以 [`WIKI`] 开头；为 `None` 时是名字，单击转到
     /// 定义。
     pub url: Option<String>,
+    /// 指向带行号的源文件位置（解析后的路径，目标行/列/范围）；网址/Markdown/维基链接为 `None`。
+    pub location: Option<(PathBuf, winc_editor::goto::TargetPos)>,
 }
 
 impl App {
@@ -50,9 +52,81 @@ impl App {
         let content = doc.text_range(start, start + len)?;
         let markdown = doc.highlighter.language().id == "markdown";
         let link = link_at(&content, col, markdown)?;
-        let url = match link.target {
-            LinkTarget::Address(address) => address,
-            LinkTarget::Wiki(name) => format!("{WIKI}{name}"),
+        let (url, location) = match link.target {
+            LinkTarget::Address(address) => (address, None),
+            LinkTarget::Wiki(name) => (format!("{WIKI}{name}"), None),
+            LinkTarget::Location { path, pos } => {
+                if winc_backend::names_host(&path) {
+                    return None;
+                }
+                let raw = PathBuf::from(&path);
+                if winc_backend::is_remote(&raw) {
+                    return None;
+                }
+                let host_context = doc.path.as_deref().or_else(|| self.editor.root());
+                let remote_host = host_context.is_some_and(winc_backend::is_remote);
+                let has_windows_drive = |s: &str| {
+                    let b = s.as_bytes();
+                    b.len() >= 3
+                        && b[0].is_ascii_alphabetic()
+                        && b[1] == b':'
+                        && matches!(b[2], b'/' | b'\\')
+                };
+                if remote_host && has_windows_drive(&path) {
+                    return None;
+                }
+                let candidates_for = |rel_or_abs: &Path| -> Vec<PathBuf> {
+                    let mut list = Vec::new();
+                    if remote_host {
+                        let Some(s) = rel_or_abs.to_str() else {
+                            return list;
+                        };
+                        if let Some(parent) = doc.path.as_deref().and_then(Path::parent)
+                            && let Some(p) = winc_backend::resolve(parent, s)
+                        {
+                            list.push(p);
+                        }
+                        if let Some(root) = self.editor.root()
+                            && let Some(p) = winc_backend::resolve(root, s)
+                            && !list.contains(&p)
+                        {
+                            list.push(p);
+                        }
+                        return list;
+                    }
+                    let translated = match host_context {
+                        Some(ctx) => winc_editor::wsl::from_terminal(ctx, rel_or_abs.to_path_buf()),
+                        None => rel_or_abs.to_path_buf(),
+                    };
+                    if translated.is_absolute() {
+                        list.push(translated);
+                        return list;
+                    }
+                    if let Some(parent) = doc.path.as_deref().and_then(Path::parent) {
+                        list.push(parent.join(&translated));
+                    }
+                    if let Some(root) = self.editor.root() {
+                        let p = root.join(&translated);
+                        if !list.contains(&p) {
+                            list.push(p);
+                        }
+                    }
+                    list
+                };
+                let mut candidates = candidates_for(&raw);
+                let is_abs = raw.is_absolute() || path.starts_with('/');
+                if !is_abs && let Some(stripped) = winc_editor::goto::strip_diff_prefix(&raw) {
+                    for p in candidates_for(stripped) {
+                        if !candidates.contains(&p) {
+                            candidates.push(p);
+                        }
+                    }
+                }
+                let resolved = candidates
+                    .into_iter()
+                    .find(|p| self.terminal_target(p, true) && !self.is_folder(p))?;
+                (path, Some((resolved, pos)))
+            }
         };
         Some(TextLink {
             doc: doc.id,
@@ -60,6 +134,7 @@ impl App {
             from: start + link.cols.start,
             to: start + link.cols.end,
             url: Some(url),
+            location,
         })
     }
 
@@ -104,6 +179,7 @@ impl App {
             from: start + range.start,
             to: start + range.end,
             url: None,
+            location: None,
         })
     }
 
@@ -115,10 +191,18 @@ impl App {
 
     /// 打开光标处的链接，返回光标是否在链接上。
     pub(in crate::app) fn open_link_at_caret(&mut self) -> bool {
-        let Some(url) = self.link_at_caret().and_then(|link| link.url) else {
+        let Some(link) = self.link_at_caret() else {
             return false;
         };
-        self.open_link(&url);
+        if let Some((path, pos)) = link.location {
+            self.open_path(&path);
+            self.jump_to_target(pos);
+        } else {
+            let Some(url) = link.url else {
+                return false;
+            };
+            self.open_link(&url);
+        }
         true
     }
 
@@ -140,6 +224,26 @@ impl App {
             self.pointer.link = link;
             self.request_redraw();
         }
+    }
+
+    /// 当前活动 Markdown 文档中是否存在与 `anchor` 匹配的标题。
+    pub(in crate::app) fn has_markdown_heading(&self, anchor: &str) -> bool {
+        let Some(doc) = self
+            .editor
+            .active()
+            .filter(|doc| doc.highlighter.language().id == "markdown")
+        else {
+            return false;
+        };
+        let Some(text) = doc.text_range(0, usize::MAX) else {
+            return false;
+        };
+        let wanted = crate::app::preview::markdown::percent_decode(anchor).to_lowercase();
+        winc_preview::markdown::parse(&text)
+            .heading_keys()
+            .into_iter()
+            .flatten()
+            .any(|key| key == wanted)
     }
 
     /// 在源代码中跳到锚点 `anchor` 对应的标题行，返回是否找到；锚点的算法同预览。

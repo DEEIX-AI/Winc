@@ -170,20 +170,40 @@ pub(crate) fn local_target(doc: &Path, url: &str) -> Option<PathBuf> {
         }
         None => url,
     };
-    let path = url.split(['#', '?']).next().unwrap_or_default();
-    if path.is_empty() {
+    let path_part = url.split(['#', '?']).next().unwrap_or_default();
+    if path_part.is_empty() {
         return None;
     }
-    let path = percent_decode(path);
-    if winc_backend::names_host(&path) {
-        return None;
+    let trimmed_drive = match path_part.as_bytes() {
+        [b'/', drive, b':', ..] if drive.is_ascii_alphabetic() => &path_part[1..],
+        _ => path_part,
+    };
+    let decode_local = |s: &str| -> Option<String> {
+        let mut decoded = percent_decode(s);
+        if matches!(decoded.as_bytes(), [b'/', drive, b':', ..] if drive.is_ascii_alphabetic()) {
+            decoded.remove(0);
+        }
+        (!winc_backend::names_host(&decoded)).then_some(decoded)
+    };
+    let resolve_rel = |s: &str| -> Option<PathBuf> {
+        let p = Path::new(s);
+        Some(if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            doc.parent()?.join(p)
+        })
+    };
+    let whole = decode_local(trimmed_drive)?;
+    let whole_path = resolve_rel(&whole)?;
+    if !winc_backend::is_remote(&whole_path) && winc_backend::fs::exists(&whole_path) {
+        return Some(whole_path);
     }
-    let path = Path::new(&path);
-    Some(if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        doc.parent()?.join(path)
-    })
+    let (raw_clean, _) = winc_editor::goto::split_filter_range(trimmed_drive);
+    if raw_clean.is_empty() || raw_clean == trimmed_drive {
+        return Some(whole_path);
+    }
+    let clean = decode_local(raw_clean)?;
+    resolve_rel(&clean)
 }
 
 /// 还原网址里 `%xx` 形式的转义；不是合法 UTF-8 时原样返回。
