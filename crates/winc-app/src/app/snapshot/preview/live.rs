@@ -851,3 +851,274 @@ fn later_checkboxes_follow_text_typed_before_the_parse() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 回归：行中含有 emoji 或连续中文标点（如 `（（`、`）：`，含直接字符、短码、折行与语法高亮
+/// 代码块）时，End、→ 和点击行尾都能移到行尾，且光标横坐标与实际绘制的文字末尾一致。
+#[test]
+fn emoji_lines_reach_visual_line_end_on_end_arrow_and_click() {
+    use winit::keyboard::{Key, NamedKey};
+
+    fn open_rendered_preview(name: &str, text: &str, width: f32) -> (App, std::path::PathBuf) {
+        let (mut app, dir) = live_doc(name, text);
+        let fonts = crate::app::lifecycle::appearance::font_set(&app.config);
+        app.frame.renderer = Some(OffscreenRenderer::unpooled(
+            cpui_render::Renderer::offscreen_with(width, 600.0, 2.0, app.palette.editor_bg, &fonts)
+                .unwrap(),
+        ));
+        app.preview.markdown.layout = None;
+        settle(&mut app);
+        (app, dir)
+    }
+
+    /// 在单次绘制中校验 `row_y` 同行文字段的绘制终点与测量宽度一致，返回（该行最右绘制位置，
+    /// 整个文档的不同显示行数）。
+    fn measure_drawn_row(app: &mut App, row_y: f32) -> (f32, usize) {
+        let mut baselines: Vec<f32> = Vec::new();
+        let mut rightmost = 0.0_f32;
+        let laid = app.preview.markdown.layout.take().unwrap();
+        app.frame.renderer.as_mut().unwrap().draw(|frame| {
+            for (i, entry) in laid.blocks.iter().enumerate() {
+                for item in &entry.block.items {
+                    if let winc_typeset::Item::Text {
+                        x,
+                        baseline,
+                        text: slice,
+                        font,
+                        span: Some(span),
+                        ..
+                    } = item
+                    {
+                        let y = laid.pad
+                            + crate::app::preview::markdown::laid::line_box(
+                                laid.tops[i] + baseline,
+                                font.size,
+                            )
+                            .0;
+                        if baselines.iter().all(|&b| (b - y).abs() >= 0.5) {
+                            baselines.push(y);
+                        }
+                        if (y - row_y).abs() < 0.5 {
+                            let end = slice.draw(
+                                frame,
+                                *font,
+                                (*x, *baseline),
+                                cpui_render::Color::hex(0xffffff),
+                                frame.bounds(),
+                            );
+                            let measured = x + span.advances.iter().sum::<f32>();
+                            assert!(
+                                (end - measured).abs() < 0.01,
+                                "{:?} 绘制到 {end}，量出 {measured}",
+                                &**slice
+                            );
+                            rightmost = rightmost.max(end);
+                        }
+                    }
+                }
+            }
+        });
+        app.preview.markdown.layout = Some(laid);
+        (rightmost, baselines.len())
+    }
+
+    /// 校验 `source` 处光标横坐标与所在显示行的实际绘制右边缘一致，且点击右侧空白命中 `source`。
+    fn assert_caret_at_drawn_end(app: &mut App, source: usize, label: &str) -> (f32, usize) {
+        let (cx, cy, ch) = app
+            .preview
+            .markdown
+            .layout
+            .as_ref()
+            .unwrap()
+            .caret_point(source)
+            .unwrap();
+        let (drawn, rows) = measure_drawn_row(app, cy);
+        assert!(
+            (cx - drawn).abs() < 0.01,
+            "{label}: 行尾光标 {cx} 与绘制末尾 {drawn} 不一致"
+        );
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let sy = app.preview.markdown.area.y - app.preview.markdown.scroll() + cy + ch / 2.0;
+        let sx = laid.left + laid.width() - 1.0;
+        assert_eq!(
+            crate::app::preview::markdown::laid::source_at(app, sx, sy),
+            Some(source),
+            "{label}: 点击行尾右侧未命中预期位置"
+        );
+        (cy, rows)
+    }
+
+    fn press_arrow_right(app: &mut App) {
+        if !app.markdown_key(&Key::Named(NamedKey::ArrowRight), false) {
+            app.run(winc_editor::Command::MoveRight {
+                word: false,
+                extend: false,
+            });
+        }
+        paint(app);
+    }
+
+    let cases = [
+        (
+            "md-emoji-literal",
+            "- 🔍 追踪 (tracing)：记录每次 LLM 调用的详细信息\n- 📊 监控 (monitoring)：实时查看应用性能\n",
+            800.0,
+            None,
+        ),
+        (
+            "md-emoji-shortcode",
+            "- :mag: 追踪 (tracing)：记录每次 LLM 调用的详细信息\n",
+            800.0,
+            None,
+        ),
+        (
+            "md-emoji-wrapped",
+            "- 🔍 追踪 (tracing)：记录每次 LLM 调用的详细信息\n",
+            460.0,
+            Some("🔍"),
+        ),
+        (
+            "md-cjk-punct",
+            "- 追踪（（tracing））：记录每次 LLM 调用的详细信息\n",
+            800.0,
+            None,
+        ),
+        (
+            "md-cjk-punct-wrapped",
+            "- 追踪（（tracing））：记录每次 LLM 调用的详细信息\n",
+            460.0,
+            Some("追踪"),
+        ),
+    ];
+
+    for (name, text, width, wrapped_first) in cases {
+        let (mut app, dir) = open_rendered_preview(name, text, width);
+        let line_end = text.find('\n').unwrap();
+
+        // 1. 放在最后一个字之前按 End，到达行尾。
+        put_caret(&mut app, "息", false);
+        assert!(
+            app.markdown_key(&Key::Named(NamedKey::End), false),
+            "{name}"
+        );
+        paint(&mut app);
+        assert_eq!(
+            app.live_caret_source(),
+            Some(line_end),
+            "{name}: End 未到行尾"
+        );
+
+        // 2. 光标在行尾时的横坐标与该行实际绘制右边缘一致，点击右侧同样命中行尾。
+        let (_, rows) = assert_caret_at_drawn_end(&mut app, line_end, name);
+        if wrapped_first.is_some() {
+            assert!(rows >= 2, "{name}: 预期发生折行，实际仅 {rows} 行");
+        }
+
+        // 3. 折行首行按 End 与点击行尾右侧，光标停在该行视觉末尾。
+        if let Some(first_needle) = wrapped_first {
+            put_caret(&mut app, first_needle, false);
+            let first_y = app
+                .preview
+                .markdown
+                .layout
+                .as_ref()
+                .unwrap()
+                .caret_point(app.live_caret_source().unwrap())
+                .unwrap()
+                .1;
+            assert!(
+                app.markdown_key(&Key::Named(NamedKey::End), false),
+                "{name}: 折行首行 End"
+            );
+            paint(&mut app);
+            let first_end = app.live_caret_source().unwrap();
+            assert!(first_end < line_end, "{name}: 首行 End 应停在折行处");
+            let (fy, _) =
+                assert_caret_at_drawn_end(&mut app, first_end, &format!("{name} 折行首行"));
+            assert!(
+                (fy - first_y).abs() < 0.5,
+                "{name}: 折行首行 End 跳到了下一行"
+            );
+        }
+
+        // 4. 从最后一个字之前按 → 也能到达行尾。
+        put_caret(&mut app, "息", false);
+        press_arrow_right(&mut app);
+        assert_eq!(
+            app.live_caret_source(),
+            Some(line_end),
+            "{name}: 按 → 未能移到行尾"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // 5. 语法高亮代码块（未折行 + 窄宽折行，含单码点 emoji、ZWJ/键帽序列与连续中文标点）：
+    // 移到行尾（Command::LineEnd、→、点击右侧）时，光标横坐标与绘制右边缘一致。
+    let family = "👨\u{200d}👩\u{200d}👧";
+    let keycap = "1\u{fe0f}\u{20e3}";
+    let code_cases = [
+        (
+            "md-emoji-code",
+            format!(
+                "```rust\nlet x = \"🔍\"; // 🔍 追踪\nlet y = \"{family} 追踪\"; // {keycap}\n```\n"
+            ),
+            800.0,
+            false,
+        ),
+        (
+            "md-emoji-code-wrapped",
+            format!(
+                "```rust\nlet x = \"word {family} word {family} tracing {keycap}\"; // 🔍 追踪\n```\n"
+            ),
+            460.0,
+            true,
+        ),
+        (
+            "md-cjk-punct-code-wrapped",
+            "```rust\nlet x = \"追踪（（tracing））：记录每次调用的详细信息\"; // （（测试）：\n```\n"
+                .to_owned(),
+            460.0,
+            true,
+        ),
+    ];
+    for (name, code_md, width, wrapped) in code_cases {
+        let (mut app, dir) = open_rendered_preview(name, &code_md, width);
+        for needle in ["let x", "let y"] {
+            let Some(start) = code_md.find(needle) else {
+                continue;
+            };
+            let line_end = start + code_md[start..].find('\n').unwrap();
+            put_caret(&mut app, needle, false);
+            // 代码块中 End 交由编辑区执行 `Command::LineEnd`。
+            assert!(!app.markdown_key(&Key::Named(NamedKey::End), false));
+            app.run(winc_editor::Command::LineEnd { extend: false });
+            paint(&mut app);
+            assert_eq!(
+                app.live_caret_source(),
+                Some(line_end),
+                "{name} {needle}: LineEnd 未到行尾"
+            );
+            let (_, rows) =
+                assert_caret_at_drawn_end(&mut app, line_end, &format!("{name} {needle}"));
+            if wrapped {
+                assert!(
+                    rows >= 2,
+                    "{name} {needle}: 预期代码块发生折行，实际仅 {rows} 行"
+                );
+            }
+            // 从行尾前一个字符按 → 到达行尾。
+            let prev = code_md[..line_end].char_indices().next_back().unwrap().0;
+            let doc = app.editor.active_mut().unwrap();
+            let pos = doc.text().rope().unwrap().byte_to_char(prev);
+            doc.selection = winc_core::Selection::point(pos);
+            paint(&mut app);
+            press_arrow_right(&mut app);
+            assert_eq!(
+                app.live_caret_source(),
+                Some(line_end),
+                "{name} {needle}: 按 → 未到行尾"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -150,60 +150,117 @@ impl Cx<'_, '_> {
                 }
             }
         }
-        // 同一行同一颜色的字合成一段，`run` 是攒着的一段：文字、每个字的宽度、在块文字里的
-        // 起点、横坐标、颜色、在原文中的位置。代码行与原文逐字节相同（制表符换成的空格也是
-        // 一个字节），没有不连续之处。
-        let size = row.size;
-        let baseline = |top: f32| top + (row.line_h - row.ascent - row.descent) / 2.0 + row.ascent;
-        let flush = |out: &mut Vec<Item>,
-                     run: &mut (String, Vec<f32>, usize, f32, Option<Color>, Option<u32>),
-                     top: f32| {
-            if !run.0.is_empty() {
-                out.push(Item::Text {
-                    x: run.3,
-                    baseline: baseline(top),
-                    text: std::mem::take(&mut run.0).into(),
-                    font: Font::mono(size),
-                    color: run.4.unwrap_or(text_color),
-                    span: Some(Span {
-                        start: run.2,
-                        advances: std::mem::take(&mut run.1).into(),
-                        source: run.5,
-                        jumps: None,
-                    }),
-                });
+        // 同一 emoji 序列（如代码中的键帽 `1️⃣`）归入首字符颜色，避免着色边界把序列拆开。
+        let emoji_unit_len = |i: usize| -> usize {
+            if chars
+                .get(i + 1)
+                .is_some_and(|&next| winc_emoji::may_join(chars[i], next))
+            {
+                winc_emoji::sequence_len(chars[i..].iter().copied())
+            } else {
+                1
             }
-            run.4 = None;
         };
+        let mut unit_start = 0;
+        while unit_start < chars.len() {
+            let len = emoji_unit_len(unit_start);
+            if len > 1 {
+                let color = colors[unit_start];
+                colors[unit_start + 1..unit_start + len].fill(color);
+            }
+            unit_start += len;
+        }
+        // 同一行同一颜色的字合成一段；代码行与原文逐字节相同（制表符换成的空格也是
+        // 一个字节），没有不连续之处。
+        #[derive(Default)]
+        struct CodeRun {
+            text: String,
+            advances: Vec<f32>,
+            /// 当前段在块文本（`self.chars`）中的起始字符偏移。
+            char_offset: usize,
+            x: f32,
+            color: Option<Color>,
+            source: Option<u32>,
+            /// 当前段在本行 `chars` 切片中的起始下标。
+            line_index: usize,
+        }
+
+        let size = row.size;
+        let font = Font::mono(size);
+        let baseline = |top: f32| top + (row.line_h - row.ascent - row.descent) / 2.0 + row.ascent;
+        // 按同色段分别量宽，与每段实际绘制的子串一致。
+        let mut widths = Vec::with_capacity(chars.len());
+        let mut seg = 0;
+        while seg < chars.len() {
+            let color = colors[seg];
+            let end = seg + colors[seg..].iter().take_while(|&&c| c == color).count();
+            widths.extend(self.frame.advances(font, &chars[seg..end]));
+            seg = end;
+        }
+        let mut flush =
+            |frame: &mut Frame<'_>, run: &mut CodeRun, end: usize, pen: &mut f32, top: f32| {
+                if !run.text.is_empty() {
+                    let color = run.color.unwrap_or(text_color);
+                    let mut advances = std::mem::take(&mut run.advances);
+                    // 同一颜色的段被折行切开时，按实际绘制的子串重新量宽，使光标与绘制一致。
+                    let split = (run.line_index > 0 && colors[run.line_index - 1] == color)
+                        || (end < chars.len() && colors[end] == color);
+                    if split {
+                        advances = frame.advances(font, &chars[run.line_index..end]);
+                        *pen = run.x + advances.iter().sum::<f32>();
+                    }
+                    out.push(Item::Text {
+                        x: run.x,
+                        baseline: baseline(top),
+                        text: std::mem::take(&mut run.text).into(),
+                        font,
+                        color,
+                        span: Some(Span {
+                            start: run.char_offset,
+                            advances: advances.into(),
+                            source: run.source,
+                            jumps: None,
+                        }),
+                    });
+                }
+                run.color = None;
+            };
         let (mut top, mut pen) = (0.0, 0.0);
-        let mut run = (String::new(), Vec::new(), 0, 0.0, None, None);
+        let mut run = CodeRun::default();
         let mut byte = 0;
-        // emoji 序列的宽度记在第一个字符上，其余字符为 0，不会在序列中间折行。
-        let widths = self.frame.advances(Font::mono(size), &chars);
-        for (i, &c) in chars.iter().enumerate() {
-            let w = widths[i];
-            if pen + w > row.room && pen > 0.0 {
-                flush(out, &mut run, top);
+        let mut i = 0;
+        while i < chars.len() {
+            let len = emoji_unit_len(i);
+            let unit_w: f32 = widths[i..i + len].iter().sum();
+            if run.color.is_some_and(|rc| rc != colors[i]) {
+                flush(self.frame, &mut run, i, &mut pen, top);
+            }
+            // 按 emoji 序列整体折行，即使回退字体给后续字符分配非零宽度也不会拆开序列。
+            if pen + unit_w > row.room && pen > 0.0 {
+                flush(self.frame, &mut run, i, &mut pen, top);
                 top += row.line_h;
                 pen = 0.0;
             }
-            if run.4.is_some_and(|rc| rc != colors[i]) {
-                flush(out, &mut run, top);
+            if run.text.is_empty() {
+                run.char_offset = self.chars;
+                run.x = pen;
+                run.source = source.map(|s| s + byte);
+                run.line_index = i;
             }
-            if run.0.is_empty() {
-                run.2 = self.chars;
-                run.3 = pen;
-                run.5 = source.map(|s| s + byte);
+            run.color = Some(colors[i]);
+            for j in i..i + len {
+                let c = chars[j];
+                let w = widths[j];
+                byte += c.len_utf8() as u32;
+                run.text.push(c);
+                run.advances.push(w);
+                self.text.push(c);
+                self.chars += 1;
+                pen += w;
             }
-            byte += c.len_utf8() as u32;
-            run.4 = Some(colors[i]);
-            run.0.push(c);
-            run.1.push(w);
-            self.text.push(c);
-            self.chars += 1;
-            pen += w;
+            i += len;
         }
-        flush(out, &mut run, top);
+        flush(self.frame, &mut run, chars.len(), &mut pen, top);
         // 空行留一段没有字的文字：光标在空行上时也有位置可画，块文字里也占一个换行。
         if chars.is_empty() {
             out.push(Item::Text {

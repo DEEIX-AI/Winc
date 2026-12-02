@@ -22,14 +22,14 @@ use crate::ImageSlot;
 const SEQUENCE_LOOKBACK: usize = 16;
 
 /// 字符 `c` 接在 `atoms` 末尾的若干字符之后组成 emoji 序列时，返回序列第一个字符在 `atoms`
-/// 中的下标；只看样式 `run` 相同的连续字符，取最长的一个序列。
-fn sequence_start(atoms: &[Atom], c: char, run: usize) -> Option<usize> {
+/// 中的下标；只看样式 `run` 和原文来源状态相同的连续字符，取最长的一个序列。
+fn sequence_start(atoms: &[Atom], c: char, run: usize, sourced: bool) -> Option<usize> {
     let tail: Vec<char> = atoms
         .iter()
         .rev()
         .take(SEQUENCE_LOOKBACK)
         .map_while(|a| match a.kind {
-            AtomKind::Char(p) if a.run == run => Some(p),
+            AtomKind::Char(p) if a.run == run && a.source.is_some() == sourced => Some(p),
             _ => None,
         })
         .collect();
@@ -37,6 +37,14 @@ fn sequence_start(atoms: &[Atom], c: char, run: usize) -> Option<usize> {
         let unit = tail[..count].iter().rev().copied().chain([c]);
         (winc_emoji::sequence_len(unit) == count + 1).then(|| atoms.len() - count)
     })
+}
+
+/// 两个原子是否属于同一段待绘制的文字（同为字符、同一样式、同为原文或同为生成文字）。
+fn same_text_segment(a: &Atom, b: &Atom) -> bool {
+    matches!(a.kind, AtomKind::Char(_))
+        && matches!(b.kind, AtomKind::Char(_))
+        && a.run == b.run
+        && a.source.is_some() == b.source.is_some()
 }
 
 struct Atom {
@@ -358,8 +366,74 @@ impl Cx<'_, '_> {
         (atoms, runs, paragraph)
     }
 
-    /// 按绘制的方式量出每个字的宽度：连着的同一样式的字作为一段，按整段文字 `paragraph`
-    /// 选用标点的字体（见 [`cpui_render::Frame::advances_in`]）。
+    /// 按绘制方式量出 `atoms[span]` 里每个字的宽度，并返回该段在 `paragraph` 中的字节范围；
+    /// emoji 序列（见 `push_char`）的宽度归到第一个字上。
+    fn measure_segment(
+        &mut self,
+        atoms: &mut [Atom],
+        span: Range<usize>,
+        runs: &[RunStyle],
+        paragraph: &str,
+    ) -> Range<usize> {
+        let end = atoms
+            .get(span.end)
+            .map_or(paragraph.len(), |a| a.paragraph_at);
+        let segment = &mut atoms[span];
+        let range = segment[0].paragraph_at..end;
+        let font = runs[segment[0].run].font;
+        let widths = self.frame.advances_in(font, paragraph, range.clone());
+        // emoji 序列（见 `push_char`）的宽度记在第一个字上：渲染层不按序列绘制时（字体中
+        // 没有该序列）逐字给出宽度。
+        let mut first = 0;
+        for (k, width) in widths.into_iter().enumerate() {
+            if k > 0 && segment[k].joined {
+                segment[first].width += width;
+                segment[k].width = 0.0;
+            } else {
+                segment[k].width = width;
+                first = k;
+            }
+        }
+        range
+    }
+
+    /// 折行切断了 `atoms[line]` 两端的某段连续文字时，按实际绘制的范围重新量宽，
+    /// 使记录的 `Span::advances` 与 `TextSlice::draw` 绘制的宽度一致。
+    fn remeasure_split_line(
+        &mut self,
+        atoms: &mut [Atom],
+        line: Range<usize>,
+        runs: &[RunStyle],
+        paragraph: &str,
+    ) {
+        if line.is_empty() {
+            return;
+        }
+        let split_before =
+            line.start > 0 && same_text_segment(&atoms[line.start - 1], &atoms[line.start]);
+        let split_after =
+            line.end < atoms.len() && same_text_segment(&atoms[line.end - 1], &atoms[line.end]);
+        let mut first_end = line.start;
+        if split_before {
+            first_end = line.start + 1;
+            while first_end < line.end && same_text_segment(&atoms[line.start], &atoms[first_end]) {
+                first_end += 1;
+            }
+            self.measure_segment(atoms, line.start..first_end, runs, paragraph);
+        }
+        if split_after && first_end < line.end {
+            let mut seg_start = line.end - 1;
+            while seg_start > line.start
+                && same_text_segment(&atoms[seg_start - 1], &atoms[seg_start])
+            {
+                seg_start -= 1;
+            }
+            self.measure_segment(atoms, seg_start..line.end, runs, paragraph);
+        }
+    }
+
+    /// 按绘制的方式量出每个字的宽度：连着的同一样式且来源状态相同（同为原文或同为生成文字）的字
+    /// 作为一段，按整段文字 `paragraph` 选用标点的字体（见 [`cpui_render::Frame::advances_in`]）。
     ///
     /// 一段文字整体绘制时有字距、连字，标点的字体随前后的文字而定，逐字量出的宽度与之不同，
     /// 后面的文字错位。段中有需要整形的字符（见 [`needs_shaping`]）时还标出字形簇
@@ -372,30 +446,13 @@ impl Cx<'_, '_> {
                 continue;
             }
             let start = i;
-            let run = atoms[i].run;
-            while i < atoms.len()
-                && atoms[i].run == run
-                && matches!(atoms[i].kind, AtomKind::Char(_))
-            {
+            while i < atoms.len() && same_text_segment(&atoms[start], &atoms[i]) {
                 i += 1;
             }
-            let end = atoms.get(i).map_or(paragraph.len(), |a| a.paragraph_at);
-            let range = atoms[start].paragraph_at..end;
+            let range = self.measure_segment(atoms, start..i, runs, paragraph);
             let segment = &mut atoms[start..i];
             let len = segment.len();
-            let font = runs[run].font;
-            let widths = self.frame.advances_in(font, paragraph, range.clone());
-            // emoji 序列（见 `push_char`）的宽度记在第一个字上：渲染层不按序列绘制时（字体中
-            // 没有该序列）逐字给出宽度。
-            let mut first = 0;
-            for (k, width) in widths.into_iter().enumerate() {
-                if segment[k].joined {
-                    segment[first].width += width;
-                } else {
-                    segment[k].width = width;
-                    first = k;
-                }
-            }
+            let font = runs[segment[0].run].font;
             let text = &paragraph[range];
             if !text.chars().any(needs_shaping) {
                 continue;
@@ -425,7 +482,7 @@ impl Cx<'_, '_> {
         });
         // 与前面的字符组成 emoji 序列：中间不换行，宽度记在第一个字符上（见 `measure_runs`）。
         if prev.is_some_and(|p| winc_emoji::may_join(p, c))
-            && let Some(start) = sequence_start(atoms, c, run)
+            && let Some(start) = sequence_start(atoms, c, run, source.is_some())
         {
             for atom in &mut atoms[start + 1..] {
                 atom.brk = false;
@@ -471,7 +528,7 @@ impl Cx<'_, '_> {
         para: Para,
         out: &mut Vec<Item>,
     ) -> Flow {
-        let (atoms, runs, paragraph) = self.atoms(inline, para, width);
+        let (mut atoms, runs, paragraph) = self.atoms(inline, para, width);
         let lines = break_lines(&atoms, width);
         let links = inline_links(inline);
         // 没有文字的段落（只有记号的列表项）仍记下原文位置，可编辑的预览中光标落在该行。
@@ -494,6 +551,7 @@ impl Cx<'_, '_> {
                 self.chars += 1;
             }
             prev_end = line.end;
+            self.remeasure_split_line(&mut atoms, line.clone(), &runs, &paragraph);
             let atoms = &atoms[line.clone()];
             // 行高取正文的行距，图片较高时增加该行的高度；基线以下保留正文的下行高度。
             let (mut ascent, mut descent) = (main.ascent, main.descent);

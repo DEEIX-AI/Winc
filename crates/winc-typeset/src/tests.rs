@@ -37,7 +37,12 @@ fn lay_in(
             frame,
             base: 16.0,
             prose: FontKind::Ui,
-            token: &|_| TOKEN,
+            token: &|kind| match kind {
+                TokenKind::Text => TEXT,
+                TokenKind::String => Color::hex(0x008000),
+                TokenKind::Comment => Color::hex(0x606060),
+                _ => TOKEN,
+            },
             surface: Color::hex(0xffffff),
             accent,
             colors: Colors::new(TEXT, Color::hex(0x808080), accent, false),
@@ -126,6 +131,28 @@ fn text_items_end_where_they_are_drawn() {
         ),
         ("他说<b>“OK</b>”，**中文**——*English*", 80.0),
         ("中文  \n——English", 600.0),
+        ("- 🔍 追踪 (tracing)：记录每次 LLM 调用的详细信息", 600.0),
+        ("- 🔍 追踪 (tracing)：记录每次 LLM 调用的详细信息", 45.0),
+        ("- :mag: 追踪 (tracing)：记录每次 LLM 调用的详细信息", 600.0),
+        ("- 追踪 :mag: 记录每次 LLM 调用的详细信息", 600.0),
+        ("- 追踪（（tracing））：记录每次 LLM 调用的详细信息", 600.0),
+        ("- 追踪（（tracing））：记录每次 LLM 调用的详细信息", 45.0),
+        (
+            "```rust\nlet x = \"🔍\"; // 🔍 追踪\nlet y = \"🔍 追踪\";\n```\n",
+            600.0,
+        ),
+        (
+            "```rust\nlet x = \"🔍\"; // 🔍 追踪\nlet y = \"🔍 追踪\";\n```\n",
+            100.0,
+        ),
+        (
+            "```rust\nlet x = \"追踪（（tracing））：记录\"; // （（测试）：\n```\n",
+            600.0,
+        ),
+        (
+            "```rust\nlet x = \"追踪（（tracing））：记录\"; // （（测试）：\n```\n",
+            80.0,
+        ),
     ] {
         let laid = lay_in(&mut renderer, markdown, width, &HashMap::new(), (0.0, 0.0));
         renderer.draw(|frame| {
@@ -284,11 +311,13 @@ fn emoji_sequences_are_laid_out_as_one_piece() {
             .collect()
     };
     let family = "👨\u{200d}👩\u{200d}👧";
+    let keycap = "1\u{fe0f}\u{20e3}";
     for (markdown, unit) in [
         (format!("a {family} b"), family),
         ("a 👍\u{1f3fd} b".to_owned(), "👍\u{1f3fd}"),
         ("a ⚠\u{fe0f} b".to_owned(), "⚠\u{fe0f}"),
         (format!("```\na {family} b\n```"), family),
+        (format!("```rust\nlet k = {keycap};\n```"), keycap),
     ] {
         let laid = lay(&markdown, 600.0);
         let found = spans(&laid[0].0);
@@ -303,10 +332,18 @@ fn emoji_sequences_are_laid_out_as_one_piece() {
         }
     }
     // 很窄时在序列前后折行，序列中间不折：每一行的文字要么含整个序列，要么不含其中的字符。
-    let laid = lay(&format!("word {family} word {family} word"), 40.0);
-    for (_, _, _, text) in texts(&laid[0].0) {
-        let inside = text.chars().filter(|c| family.contains(*c)).count();
-        assert!(inside % family.chars().count() == 0, "{text:?}");
+    for (markdown, width) in [
+        (format!("word {family} word {family} word"), 40.0),
+        (
+            format!("```rust\nlet s = \"word {family} word {family} word\";\n```"),
+            80.0,
+        ),
+    ] {
+        let laid = lay(&markdown, width);
+        for (_, _, _, text) in texts(&laid[0].0) {
+            let inside = text.chars().filter(|c| family.contains(*c)).count();
+            assert!(inside % family.chars().count() == 0, "{markdown}: {text:?}");
+        }
     }
 }
 
