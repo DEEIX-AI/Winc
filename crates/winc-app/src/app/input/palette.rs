@@ -159,18 +159,9 @@ impl App {
         }
     }
 
-    /// 是否正在列出命令，即输入框以 `>` 开头且不在「位置」、分支、最近目录等列表中。
+    /// 是否正在列出命令，即输入框以 `>` 开头且处于文本快速打开模式。
     pub(crate) fn picker_lists_commands(&self) -> bool {
-        self.overlays.picker.places.is_none()
-            && !self.picker_lists_branches()
-            && !self.picker_lists_locations()
-            && !self.overlays.picker.folders
-            && !self.overlays.picker.languages
-            && !self.overlays.picker.recent_files
-            && !self.overlays.picker.notices
-            && self.overlays.picker.vim_list.is_none()
-            && self.overlays.picker.remote.is_none()
-            && self.overlays.picker.input.text().starts_with('>')
+        self.picker_in_text_mode() && self.overlays.picker.input.text().starts_with('>')
     }
 
     /// 按当前查询刷新命令列表；查询为空时，最近执行过的命令排在最前。

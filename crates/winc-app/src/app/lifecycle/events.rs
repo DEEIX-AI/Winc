@@ -623,6 +623,8 @@ impl App {
                 self.folder_drop_chosen(&path, into, add, remember);
             }
             UserEvent::Indexed => self.picker_indexed(),
+            UserEvent::WorkspaceSymbols => self.poll_workspace_symbols(),
+            UserEvent::PickerSearch => self.poll_picker_search(),
             UserEvent::QuitRequested => self.ask_quit(),
             UserEvent::SaveChoice(choice) => self.answer_save_prompt(choice),
             UserEvent::Overwrite(id, choice) => self.answer_overwrite(id, choice),

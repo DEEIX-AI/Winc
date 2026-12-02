@@ -327,6 +327,10 @@ impl App {
         }
         self.git_paths_changed(&changes.paths, changes.rescan, changes.git);
         self.overlays.picker.index.apply(changes);
+        self.overlays.picker.workspace_symbols.invalidate();
+        if self.overlays.picker.open && self.picker_lists_workspace_symbols() {
+            self.workspace_symbols_refresh();
+        }
 
         self.relayout();
         self.clamp_scroll();

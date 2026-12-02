@@ -34,6 +34,11 @@ pub(crate) struct SwitchList {
 }
 
 impl App {
+    /// 最近使用过的文档标识列表（最近的在前）。
+    pub(in crate::app) fn recent_order(&self) -> &[DocumentId] {
+        &self.tab_switch.recent
+    }
+
     /// 记下当前标签页为最近使用的；列表打开期间不记录，选择过程不改变顺序。
     ///
     /// 由 [`App::relayout`] 调用：每帧绘制前以及切换标签页之后都会执行。

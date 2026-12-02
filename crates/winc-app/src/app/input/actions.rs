@@ -96,14 +96,9 @@ impl App {
             ShowCommands => self.toggle_palette(),
             QuickOpen => {
                 if self.overlays.picker.open
+                    && self.picker_in_text_mode()
                     && !self.picker_lists_commands()
                     && !self.picker_lists_symbols()
-                    && !self.overlays.picker.folders
-                    && !self.overlays.picker.recent_files
-                    && !self.overlays.picker.languages
-                    && !self.overlays.picker.notices
-                    && self.overlays.picker.vim_list.is_none()
-                    && self.overlays.picker.remote.is_none()
                 {
                     self.close_picker();
                 } else {

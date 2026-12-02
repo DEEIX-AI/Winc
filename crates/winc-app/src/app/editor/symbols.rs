@@ -59,18 +59,18 @@ impl App {
         self.request_redraw();
     }
 
-    /// 是否正在列出符号，即输入框以 `@` 开头且不在「位置」列表中。
+    /// 当前文件符号列表中查询（去掉开头的 `@` 或 `@:`）在符号名 `text` 里命中的字符下标。
+    pub(crate) fn symbol_matched(&self, text: &str) -> Vec<usize> {
+        let raw = self.overlays.picker.input.text();
+        let query = raw
+            .strip_prefix("@:")
+            .unwrap_or_else(|| raw.trim_start_matches('@'));
+        input::palette::matched(&input::palette::needle(query), text)
+    }
+
+    /// 是否正在列出符号，即输入框以 `@` 开头且处于文本快速打开模式。
     pub(crate) fn picker_lists_symbols(&self) -> bool {
-        self.overlays.picker.places.is_none()
-            && !self.picker_lists_branches()
-            && !self.picker_lists_locations()
-            && !self.overlays.picker.folders
-            && !self.overlays.picker.languages
-            && !self.overlays.picker.recent_files
-            && !self.overlays.picker.notices
-            && self.overlays.picker.vim_list.is_none()
-            && self.overlays.picker.remote.is_none()
-            && self.overlays.picker.input.text().starts_with('@')
+        self.picker_in_text_mode() && self.overlays.picker.input.text().starts_with('@')
     }
 
     /// 按当前查询刷新符号列表。
@@ -109,21 +109,39 @@ impl App {
             });
         }
 
-        let needle =
-            input::palette::needle(self.overlays.picker.input.text().trim_start_matches('@'));
-        // 查询为空时符号保持文件中的顺序，缩进能读出层级；有查询时按匹配度重排，缩进会显得浮空。
+        let raw = self.overlays.picker.input.text();
+        let grouped = raw.starts_with("@:");
+        let query = if grouped {
+            &raw[2..]
+        } else {
+            raw.trim_start_matches('@')
+        };
+        let needle = input::palette::needle(query);
+        // 查询为空且未按种类分组时符号保持文件中的顺序，缩进能读出层级；
+        // 有查询或按种类分组时会重排，缩进会显得浮空。
         if let Some(list) = self.overlays.picker.symbols.as_mut() {
-            list.indented = needle.is_empty();
+            list.indented = needle.is_empty() && !grouped;
         }
         let Some(list) = &self.overlays.picker.symbols else {
             return;
         };
-
         let caret_line = self
             .editor
             .active()
             .map(|d| d.text().pos_to_line_col(d.selection.head).0);
-        let mut scored: Vec<(u32, usize)> = list
+        let kind_rank = |kind: winc_editor::symbols::SymbolKind| -> u8 {
+            use winc_editor::symbols::SymbolKind;
+            match kind {
+                SymbolKind::Type => 0,
+                SymbolKind::Module => 1,
+                SymbolKind::Function => 2,
+                SymbolKind::Method => 3,
+                SymbolKind::Variable => 4,
+                SymbolKind::Heading => 5,
+                SymbolKind::Section => 6,
+            }
+        };
+        let mut scored: Vec<(u8, u32, usize)> = list
             .items
             .iter()
             .enumerate()
@@ -133,7 +151,8 @@ impl App {
                 } else {
                     input::palette::rate(&needle, &s.name)?
                 };
-                Some((score, i))
+                let group = if grouped { kind_rank(s.kind) } else { 0 };
+                Some((group, score, i))
             })
             .collect();
         scored.sort();
@@ -141,14 +160,14 @@ impl App {
         // 使列表打开时就定位在当前位置。
         if needle.is_empty()
             && let Some(caret) = caret_line
+            && let Some(target_idx) = list.items.iter().rposition(|s| s.line <= caret)
         {
-            self.overlays.picker.selected = list
-                .items
+            self.overlays.picker.selected = scored
                 .iter()
-                .rposition(|s| s.line <= caret)
+                .position(|&(_, _, idx)| idx == target_idx)
                 .unwrap_or(0);
         }
-        self.overlays.picker.hits = scored.into_iter().map(|(_, i)| i).collect();
+        self.overlays.picker.hits = scored.into_iter().map(|(_, _, i)| i).collect();
         self.symbols_preview();
     }
 

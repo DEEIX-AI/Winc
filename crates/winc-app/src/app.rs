@@ -161,6 +161,10 @@ pub enum UserEvent {
     Searched,
     /// 快速打开的文件索引已建好。
     Indexed,
+    /// 快速打开（`#`）的后台工作区符号扫描有新进展。
+    WorkspaceSymbols,
+    /// 快速打开（`%`）的后台全文搜索有新进展。
+    PickerSearch,
     /// macOS 上按下 ⌘Q（或程序坞中的「退出」）。
     ///
     /// 系统侧的退出已被取消，由事件循环按关闭窗口的规则处理。

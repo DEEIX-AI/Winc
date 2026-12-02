@@ -1,8 +1,13 @@
 //! 快速打开面板（`⌘P`）：面板的开关、查询、选择，以及最近打开的文件。
 //!
-//! 输入框内容以 `>` 开头时进入命令面板（见 `palette.rs`），以 `@` 开头时列出当前文件的符号。
+//! 输入框前缀：`>` 命令面板、`@` / `@:` 当前文件符号、`#` 工作区符号、`:` / `::` 跳行与偏移、
+//! `% ` 快速文本搜索、`edt ` / `edt mru ` 已打开标签、`?` 前缀帮助。
+
+mod modes;
+pub(crate) use modes::HELP_ENTRIES;
 
 use super::*;
+use crate::app::scroll::set_scroll_line;
 use crate::layout::PickerParts;
 
 /// 结果列表中一行的高度（逻辑像素）。
@@ -86,35 +91,69 @@ impl PickerMotion {
     }
 }
 
-/// 把快速打开（`⌘P`）的查询拆成文件名和末尾的 `:行[:列]`。
+/// 把快速打开（`⌘P`）的查询拆成文件名和末尾的位置后缀（兼容未输入完的后缀）。
 ///
-/// 例如 `main.rs:42` 拆成（`main.rs`，`42`），`main.rs:42:7` 拆成（`main.rs`，`42:7`），
-/// `:42` 拆成（空，`42`）。冒号后面的部分不是数字时不拆分。
-pub(super) fn split_goto(query: &str) -> (&str, Option<&str>) {
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    let Some((head, last)) = query.rsplit_once(':') else {
-        return (query, None);
+/// 例如 `main.rs:42`、`main.rs:42-`、`main.rs:42:7-`、`main.rs:`、`main.rs(3, 15)`、
+/// `main.rs#L10-L`、`Foo.cs:line 10` 等；纯跳转 `:42`、`::500` 拆成（空，位置）。
+pub(super) fn split_goto(query: &str) -> (&str, Option<winc_editor::goto::TargetPos>) {
+    winc_editor::goto::split_quick_open(query)
+}
+
+fn strip_root_prefix(query: &str, root: &Path) -> Option<String> {
+    strip_root_prefix_with(query, root, cfg!(windows))
+}
+
+fn strip_root_prefix_with(query: &str, root: &Path, ignore_ascii_case: bool) -> Option<String> {
+    let root_s = root.to_string_lossy().replace('\\', "/");
+    let root_trimmed = root_s.trim_end_matches('/');
+    if root_trimmed.is_empty() {
+        return None;
+    }
+    let q_norm = query.replace('\\', "/");
+    let prefix = q_norm.get(..root_trimmed.len())?;
+    let matches = if ignore_ascii_case {
+        prefix.eq_ignore_ascii_case(root_trimmed)
+    } else {
+        prefix == root_trimmed
     };
-    if !digits(last) {
-        return (query, None);
-    }
-    match head.rsplit_once(':') {
-        Some((file, line)) if digits(line) => (file, Some(&query[file.len() + 1..])),
-        _ => (head, Some(last)),
-    }
+    (matches && q_norm.as_bytes().get(root_trimmed.len()) == Some(&b'/'))
+        .then(|| q_norm[root_trimmed.len() + 1..].to_owned())
 }
 
 impl App {
+    /// 规整快速打开的查询路径：去掉工作区绝对路径前缀与前导 `./`、`.\`、`/`。
+    fn quick_open_query<'a>(&self, raw: &'a str) -> std::borrow::Cow<'a, str> {
+        let trimmed = raw.trim();
+        if let Some(root) = self.editor.root()
+            && let Some(rel) = strip_root_prefix(trimmed, root)
+        {
+            return std::borrow::Cow::Owned(rel);
+        }
+        let cleaned = trimmed
+            .trim_start_matches("./")
+            .trim_start_matches(".\\")
+            .trim_start_matches('/');
+        std::borrow::Cow::Borrowed(cleaned)
+    }
+
     /// 返回文件列表第 `i` 行（`Picker::hits` 中的下标）路径里命中查询的字符下标，绘制时标出
-    /// 这些字符；末尾的 `:行:列` 不参与匹配。
+    /// 这些字符；末尾的 `:行:列` 等位置后缀不参与匹配。
     pub(crate) fn picker_matched(&self, i: usize) -> Vec<usize> {
         let (query, _) = split_goto(self.overlays.picker.input.text());
+        let clean = self.quick_open_query(query);
         self.overlays
             .picker
             .hits
             .get(i)
             .map_or_else(Vec::new, |&index| {
-                self.overlays.picker.index.matched(query, index)
+                let m = self.overlays.picker.index.matched(&clean, index);
+                if !m.is_empty() {
+                    return m;
+                }
+                winc_editor::goto::strip_diff_prefix(Path::new(clean.as_ref()))
+                    .and_then(|p| p.to_str())
+                    .map(|stripped| self.overlays.picker.index.matched(stripped, index))
+                    .unwrap_or_default()
             })
     }
 
@@ -166,6 +205,12 @@ impl App {
     /// 位置浮窗关闭后淡出：按关闭时的状态再绘制 100 ms（见 [`PlacesGhost`]）。
     pub(in crate::app) fn close_picker(&mut self) {
         self.drop_symbols();
+        self.drop_goto_preview();
+        self.overlays.picker.goto_only = false;
+        self.overlays.picker.goto = None;
+        self.overlays.picker.workspace_symbols.cancel();
+        self.cancel_picker_text_search();
+        self.overlays.picker.editors.clear();
         self.overlays.picker.index.forget_query();
         self.overlays.picker.open = false;
         self.overlays.picker.branch_rows = None;
@@ -320,6 +365,64 @@ impl App {
         rect
     }
 
+    /// 面板是否处于输入前缀模式（即非位置浮窗、分支/位置选择器、目录、最近文件、语言、提示、Vim、远端）。
+    pub(crate) fn picker_in_text_mode(&self) -> bool {
+        self.overlays.picker.places.is_none()
+            && !self.picker_lists_branches()
+            && !self.picker_lists_locations()
+            && !self.overlays.picker.folders
+            && !self.overlays.picker.recent_files
+            && !self.overlays.picker.languages
+            && !self.overlays.picker.notices
+            && self.overlays.picker.vim_list.is_none()
+            && self.overlays.picker.remote.is_none()
+    }
+
+    /// 是否正在列出工作区符号（`#`）。
+    pub(crate) fn picker_lists_workspace_symbols(&self) -> bool {
+        self.picker_in_text_mode() && self.overlays.picker.input.text().starts_with('#')
+    }
+
+    /// 是否正在进行快速文本搜索（`%`）。
+    pub(crate) fn picker_lists_text_search(&self) -> bool {
+        self.picker_in_text_mode() && self.overlays.picker.input.text().starts_with('%')
+    }
+
+    /// 是否正在列出已打开编辑器（`edt ` / `edt mru `）。
+    pub(crate) fn picker_lists_editors(&self) -> bool {
+        self.picker_in_text_mode()
+            && modes::parse_editors_prefix(self.overlays.picker.input.text()).is_some()
+    }
+
+    /// 是否正在列出前缀帮助（`?`）。
+    pub(crate) fn picker_lists_help(&self) -> bool {
+        self.picker_in_text_mode() && self.overlays.picker.input.text().starts_with('?')
+    }
+
+    /// 是否处于当前文件跳行模式（`:` / `::`）。
+    pub(crate) fn picker_is_goto_only(&self) -> bool {
+        self.picker_in_text_mode()
+            && self
+                .overlays
+                .picker
+                .input
+                .text()
+                .trim_start()
+                .starts_with(':')
+    }
+
+    fn drop_goto_preview(&mut self) {
+        if let Some((id, scroll_line, scroll_x)) = self.overlays.picker.goto_origin.take() {
+            if let Some(doc) = self.editor.document_mut(id) {
+                set_scroll_line(doc, scroll_line);
+                doc.scroll_x = scroll_x;
+            }
+            if self.scroll.glide.as_ref().is_some_and(|g| g.doc == id) {
+                self.scroll.glide = None;
+            }
+        }
+    }
+
     /// 按输入框中的文字重新生成结果列表，每次键入都调用。
     pub(in crate::app) fn picker_refresh(&mut self) {
         self.overlays.picker.selected = 0;
@@ -327,63 +430,156 @@ impl App {
         self.overlays.picker.recent = 0;
         if self.overlays.picker.places.is_some() {
             self.overlays.picker.goto = None;
+            self.overlays.picker.goto_only = false;
+            self.drop_goto_preview();
             self.places_refresh();
             return;
         }
         self.overlays.picker.fold = None;
         if self.picker_lists_branches() {
             self.overlays.picker.goto = None;
+            self.overlays.picker.goto_only = false;
+            self.drop_goto_preview();
             self.drop_symbols();
             self.branch_picker_refresh();
             return;
         }
         if self.picker_lists_locations() {
             self.overlays.picker.goto = None;
+            self.overlays.picker.goto_only = false;
+            self.drop_goto_preview();
             self.drop_symbols();
             self.location_picker_refresh();
             return;
         }
         if self.overlays.picker.folders {
             self.overlays.picker.goto = None;
+            self.overlays.picker.goto_only = false;
+            self.drop_goto_preview();
             self.drop_symbols();
             self.folder_picker_refresh();
             return;
         }
         if self.overlays.picker.languages {
             self.overlays.picker.goto = None;
+            self.overlays.picker.goto_only = false;
+            self.drop_goto_preview();
             self.drop_symbols();
             self.language_picker_refresh();
             return;
         }
         if self.overlays.picker.notices {
             self.overlays.picker.goto = None;
+            self.overlays.picker.goto_only = false;
+            self.drop_goto_preview();
             self.drop_symbols();
             self.notice_history_refresh();
             return;
         }
         if self.overlays.picker.remote.is_some() {
             self.overlays.picker.goto = None;
+            self.overlays.picker.goto_only = false;
+            self.drop_goto_preview();
             self.drop_symbols();
             self.remote_picker_refresh();
             return;
         }
         if self.overlays.picker.vim_list.is_some() {
             self.overlays.picker.goto = None;
+            self.overlays.picker.goto_only = false;
+            self.drop_goto_preview();
             self.drop_symbols();
             self.vim_list_refresh();
             return;
         }
         if self.picker_lists_symbols() {
             self.overlays.picker.goto = None;
+            self.overlays.picker.goto_only = false;
+            self.drop_goto_preview();
+            self.cancel_picker_text_search();
             self.symbols_refresh();
             return;
         }
         self.drop_symbols();
         if self.picker_lists_commands() {
             self.overlays.picker.goto = None;
+            self.overlays.picker.goto_only = false;
+            self.drop_goto_preview();
+            self.cancel_picker_text_search();
             self.palette_refresh();
             return;
         }
+        if self.picker_lists_help() {
+            self.overlays.picker.goto = None;
+            self.overlays.picker.goto_only = false;
+            self.drop_goto_preview();
+            self.cancel_picker_text_search();
+            self.help_picker_refresh();
+            return;
+        }
+        if self.picker_lists_editors() {
+            self.overlays.picker.goto = None;
+            self.overlays.picker.goto_only = false;
+            self.drop_goto_preview();
+            self.cancel_picker_text_search();
+            self.editor_picker_refresh();
+            return;
+        }
+        if self.picker_lists_workspace_symbols() {
+            self.overlays.picker.goto = None;
+            self.overlays.picker.goto_only = false;
+            self.drop_goto_preview();
+            self.cancel_picker_text_search();
+            self.workspace_symbols_refresh();
+            return;
+        }
+        if self.picker_lists_text_search() {
+            self.overlays.picker.goto = None;
+            self.overlays.picker.goto_only = false;
+            self.drop_goto_preview();
+            self.picker_text_search_refresh();
+            return;
+        }
+        self.cancel_picker_text_search();
+
+        // 只写 `:行` / `::偏移` 时在当前文件内跳转（不要求打开目录），并实时预览滚动。
+        if self.picker_is_goto_only() {
+            self.overlays.picker.goto_only = true;
+            self.overlays.picker.hits.clear();
+            self.overlays.picker.index.forget_query();
+            let target = winc_editor::goto::parse_goto_input(self.overlays.picker.input.text());
+            self.overlays.picker.goto = target;
+            if self.overlays.picker.goto_origin.is_none() {
+                self.overlays.picker.goto_origin = self
+                    .editor
+                    .active()
+                    .map(|d| (d.id, d.scroll_line, d.scroll_x));
+            }
+            if let Some(pos) = target
+                && let Some(doc) = self.editor.active()
+            {
+                let text = doc.text();
+                let (start, _) = pos.resolve(
+                    text.line_count(),
+                    text.end_pos(),
+                    |l, c| text.line_col_to_pos(l, c),
+                    |l| text.line_len(l),
+                );
+                let (line, _) = text.pos_to_line_col(start);
+                self.preview_scroll_to_line(line, 1.0 / 3.0);
+            } else if let Some((id, scroll_line, scroll_x)) = self.overlays.picker.goto_origin {
+                if let Some(doc) = self.editor.document_mut(id) {
+                    set_scroll_line(doc, scroll_line);
+                    doc.scroll_x = scroll_x;
+                }
+                if self.scroll.glide.as_ref().is_some_and(|g| g.doc == id) {
+                    self.scroll.glide = None;
+                }
+            }
+            return;
+        }
+        self.overlays.picker.goto_only = false;
+        self.drop_goto_preview();
 
         // 没有打开目录（已关闭）时，文件表仍属于旧目录，不能列出。
         if self.editor.root().is_none() {
@@ -393,15 +589,8 @@ impl App {
         }
         self.prepare_index();
         let (query, goto) = split_goto(self.overlays.picker.input.text());
-        self.overlays.picker.goto = goto.map(str::to_owned);
-
-        // 只写了 `:行` 时在当前文件内跳转，不列出文件。
-        if query.trim().is_empty() && self.overlays.picker.goto.is_some() {
-            self.overlays.picker.hits.clear();
-            // 计数行不再显示上一次查询的命中数。
-            self.overlays.picker.index.forget_query();
-            return;
-        }
+        self.overlays.picker.goto = goto;
+        let clean = self.quick_open_query(query);
 
         // 最近打开过、文件表中没有的文件（被忽略或已删除）要看磁盘上是否还在，只看这几个；打开的
         // 标签仍然列出。远端的路径按 `may_be_file` 的规则，不阻塞界面。
@@ -418,19 +607,53 @@ impl App {
         // 「打开最近的文件」只在这些文件中查找。当前文件不列出：第一条是上一个文件，回车即可切回。
         if self.overlays.picker.recent_files {
             let active = self.editor.active().and_then(|d| d.path.as_deref());
-            let recent = visited.into_iter().filter(|path| Some(*path) != active);
-            self.overlays.picker.hits = self.overlays.picker.index.search_among(query, recent);
+            let recent: Vec<&Path> = visited
+                .into_iter()
+                .filter(|path| Some(*path) != active)
+                .collect();
+            let mut hits = self
+                .overlays
+                .picker
+                .index
+                .search_among(&clean, recent.iter().copied());
+            if hits.is_empty()
+                && let Some(stripped) =
+                    winc_editor::goto::strip_diff_prefix(Path::new(clean.as_ref()))
+                        .and_then(|p| p.to_str())
+            {
+                hits = self
+                    .overlays
+                    .picker
+                    .index
+                    .search_among(stripped, recent.iter().copied());
+            }
+            self.overlays.picker.hits = hits;
             // 每一行都是最近打开的，不另标出。
             self.overlays.picker.recent = 0;
             return;
         }
 
         let tabs = (self.editor.documents.iter()).filter_map(|doc| doc.path.as_deref());
-        let opened = visited.into_iter().chain(tabs);
-        self.overlays.picker.hits = self.overlays.picker.index.search_with_opened(query, opened);
+        let opened: Vec<&Path> = visited.into_iter().chain(tabs).collect();
+        let mut hits = self
+            .overlays
+            .picker
+            .index
+            .search_with_opened(&clean, opened.iter().copied());
+        if hits.is_empty()
+            && let Some(stripped) = winc_editor::goto::strip_diff_prefix(Path::new(clean.as_ref()))
+                .and_then(|p| p.to_str())
+        {
+            hits = self
+                .overlays
+                .picker
+                .index
+                .search_with_opened(stripped, opened.iter().copied());
+        }
+        self.overlays.picker.hits = hits;
 
         // 没有输入时，最近打开的文件排在最前面；第一条是上一个文件，因此 `⌘P` 加回车即可切回。
-        if query.trim().is_empty() {
+        if clean.trim().is_empty() && goto.is_none() {
             let active = self.editor.active().and_then(|d| d.path.as_deref());
             let recent: Vec<usize> = self
                 .history
@@ -513,16 +736,22 @@ impl App {
             return;
         }
 
-        let files = !self.picker_lists_commands()
-            && !self.picker_lists_symbols()
-            && !self.picker_lists_branches()
-            && !self.picker_lists_locations()
-            && !self.overlays.picker.folders
-            && !self.overlays.picker.languages
-            && !self.overlays.picker.notices
-            && self.overlays.picker.remote.is_none()
-            && self.overlays.picker.vim_list.is_none();
-        if self.overlays.picker.open && files && self.overlays.picker.places.is_none() {
+        if self.overlays.picker.open && self.picker_lists_workspace_symbols() {
+            self.picker_refresh();
+            self.request_redraw();
+            return;
+        }
+
+        let files = self.overlays.picker.recent_files
+            || (self.picker_in_text_mode()
+                && !self.picker_lists_commands()
+                && !self.picker_lists_symbols()
+                && !self.picker_lists_workspace_symbols()
+                && !self.picker_lists_text_search()
+                && !self.picker_lists_editors()
+                && !self.picker_lists_help()
+                && !self.picker_is_goto_only());
+        if self.overlays.picker.open && files {
             let scroll = self.overlays.picker.scroll;
             self.picker_refresh();
 
@@ -639,32 +868,52 @@ impl App {
             self.symbols_accept();
             return;
         }
+        if self.picker_lists_help() {
+            self.help_picker_accept();
+            return;
+        }
+        if self.picker_lists_editors() {
+            self.editor_picker_accept();
+            return;
+        }
+        if self.picker_lists_workspace_symbols() {
+            self.workspace_symbols_accept();
+            return;
+        }
+        if self.picker_lists_text_search() {
+            self.picker_text_search_accept();
+            return;
+        }
+        if self.overlays.picker.goto_only {
+            if let Some(pos) = self.overlays.picker.goto.take()
+                && self.editor.active.is_some()
+            {
+                self.overlays.picker.goto_origin = None;
+                self.close_picker();
+                self.focus = Focus::Editor;
+                self.go_to_target(pos);
+                self.request_redraw();
+            }
+            return;
+        }
         let goto = self.overlays.picker.goto.take();
-        let path = self
+        let Some(path) = self
             .overlays
             .picker
             .hits
             .get(self.overlays.picker.selected)
-            .and_then(|&index| self.overlays.picker.index.absolute(index));
+            .and_then(|&index| self.overlays.picker.index.absolute(index))
+        else {
+            return;
+        };
 
-        match (path, goto) {
-            (Some(path), goto) => {
-                self.close_picker();
-                self.editor.choose_spelling(&path);
-                self.open_path_then(&path, move |app| {
-                    if let Some(goto) = goto {
-                        app.goto_line(&goto);
-                    }
-                });
+        self.close_picker();
+        self.editor.choose_spelling(&path);
+        self.open_path_then(&path, move |app| {
+            if let Some(pos) = goto {
+                app.go_to_target(pos);
             }
-            // 只写了 `:行` 时，在当前文件内跳转。
-            (None, Some(goto)) if self.editor.active.is_some() => {
-                self.close_picker();
-                self.focus = Focus::Editor;
-                self.goto_line(&goto);
-            }
-            (None, _) => return,
-        }
+        });
 
         self.request_redraw();
     }
@@ -681,6 +930,7 @@ impl App {
     ///
     /// 文件表在后台只更新这几项，不等待目录监视的通知，也不重新遍历整个目录。
     pub(in crate::app) fn picker_touched(&mut self, paths: Vec<PathBuf>) {
+        self.overlays.picker.workspace_symbols.invalidate();
         self.overlays.picker.index.apply(winc_editor::Changes {
             paths,
             rescan: false,
@@ -693,6 +943,7 @@ impl App {
     /// 用户点击刷新目录，或没有监视目录时需要使用 `⌘P`，都会调用。
     pub(super) fn picker_invalidate(&mut self) {
         self.overlays.picker.stale = false;
+        self.overlays.picker.workspace_symbols.invalidate();
         let Some(root) = self.overlays.picker.index.root().map(Path::to_path_buf) else {
             return;
         };
@@ -771,8 +1022,18 @@ pub struct Picker {
     pub(crate) default: Option<usize>,
     /// 结果开头属于「最近打开」的条数（未输入查询时列在最前面）。
     pub(crate) recent: usize,
-    /// 查询末尾的 `:行` 或 `:行:列`，打开文件后跳转到该位置。
-    pub(crate) goto: Option<String>,
+    /// 查询末尾的位置后缀，打开文件后或当前文件内跳转到该位置。
+    pub(crate) goto: Option<winc_editor::goto::TargetPos>,
+    /// 输入框是否处于纯跳行模式（以 `:` 开头）。
+    pub(crate) goto_only: bool,
+    /// 在快速打开输入 `:行` 时保存的打开前滚动位置，取消或删掉 `:` 后复原。
+    pub(in crate::app) goto_origin: Option<(DocumentId, f64, f32)>,
+    /// 工作区符号缓存与后台扫描状态（`#`）。
+    pub(crate) workspace_symbols: modes::WorkspaceSymbolState,
+    /// 快速文本搜索状态（`%`）。
+    pub(crate) text_search: Option<modes::PickerTextSearch>,
+    /// 已打开编辑器列表（`edt ` / `edt mru `）。
+    pub(crate) editors: Vec<DocumentId>,
     /// 是否需要在下次打开 ⌘P 时于后台重新扫描文件表。
     ///
     /// 目录监视不可用时，窗口重新获得焦点后目录内容可能已有增删。
@@ -836,6 +1097,11 @@ impl Default for Picker {
             default: None,
             recent: 0,
             goto: None,
+            goto_only: false,
+            goto_origin: None,
+            workspace_symbols: modes::WorkspaceSymbolState::default(),
+            text_search: None,
+            editors: Vec::new(),
             stale: false,
             scroll: 0.0,
             symbols: None,

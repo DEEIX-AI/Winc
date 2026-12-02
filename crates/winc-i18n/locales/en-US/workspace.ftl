@@ -346,6 +346,42 @@ workspace-picker-indexing = Indexing files…
 workspace-restoring-tabs = Restoring tabs…
 workspace-picker-goto-line-column = Go to line { $line }, column { $column }
 workspace-picker-goto-line = Go to line { $line }
+workspace-picker-goto-range = Select lines { $start } to { $end }
+workspace-picker-goto-offset = Go to character offset { $offset }
+workspace-picker-goto-hint = Type line[:column], -line from end, or ::offset
+workspace-picker-workspace-symbols = { $count ->
+        [one] { $count } workspace symbol
+       *[other] { $count } workspace symbols
+    }
+workspace-picker-workspace-symbols-loading = Indexing workspace symbols…
+workspace-picker-no-matching-workspace-symbols = No matching workspace symbols
+workspace-picker-text-search = { $count ->
+        [one] { $count } match
+       *[other] { $count } matches
+    }
+workspace-picker-text-search-searching = Searching…
+workspace-picker-text-search-hint = Type text to search across the workspace…
+workspace-picker-no-matching-text = No matching text
+workspace-picker-editors = { $count ->
+        [one] { $count } open editor
+       *[other] { $count } open editors
+    }
+workspace-picker-no-open-editors = No open editors
+workspace-picker-no-matching-editors = No matching open editors
+workspace-picker-active-editor = Active
+workspace-picker-help = { $count ->
+        [one] { $count } prefix
+       *[other] { $count } prefixes
+    }
+workspace-picker-help-files = Go to file in workspace (supports :line:col, #L10, (line, col))
+workspace-picker-help-commands = Show and run commands
+workspace-picker-help-symbols = Go to symbol in active file
+workspace-picker-help-symbols-grouped = Go to symbol in active file grouped by kind
+workspace-picker-help-workspace-symbols = Go to symbol across workspace
+workspace-picker-help-goto = Go to line[:column], negative line, or ::offset
+workspace-picker-help-text-search = Quick text search across workspace
+workspace-picker-help-editors = Switch among open editors
+workspace-picker-help-editors-mru = Switch among open editors by most recently used
 workspace-picker-folder-empty = No files in this folder
 workspace-picker-unlisted = The remote host couldn’t list its files; reopen this panel to retry
 workspace-picker-no-matching-files = No matching files. Ignored files are listed only after you open them in this window.

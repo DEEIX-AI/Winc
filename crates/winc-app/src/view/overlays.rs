@@ -3,6 +3,8 @@
 //! 各元素的几何由 `crate::layout` 计算；本模块按当前状态绘制，并把可点击的按钮记入
 //! `App` 上对应的 `*_hits` 表，点击处理在 `app` 各模块中。
 
+mod modes;
+
 use winc_core::Lines;
 use winc_i18n::t;
 
@@ -368,6 +370,30 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
                 "workspace-picker-symbols",
                 count = app_mut.overlays.picker.hits.len()
             )
+        } else if app_mut.picker_lists_help() {
+            t!(
+                "workspace-picker-help",
+                count = app_mut.overlays.picker.hits.len()
+            )
+        } else if app_mut.picker_lists_editors() {
+            t!(
+                "workspace-picker-editors",
+                count = app_mut.overlays.picker.hits.len()
+            )
+        } else if app_mut.picker_lists_workspace_symbols() {
+            t!(
+                "workspace-picker-workspace-symbols",
+                count = app_mut.overlays.picker.hits.len()
+            )
+        } else if app_mut.picker_lists_text_search() {
+            t!(
+                "workspace-picker-text-search",
+                count = app_mut.overlays.picker.hits.len()
+            )
+        } else if app_mut.overlays.picker.goto_only {
+            app_mut.editor.active().map_or_else(String::new, |doc| {
+                t!("workspace-goto-total", count = doc.text().line_count())
+            })
         } else {
             // 有查询时写成「命中数 / 总数」，否则只显示总数，无法看出筛选后的数量。
             let total = app_mut.overlays.picker.index.quick_open_len();
@@ -462,6 +488,26 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         draw_symbol_rows(app, frame, &parts);
         return;
     }
+    if app.picker_lists_help() {
+        modes::draw_help_rows(app, frame, &parts);
+        return;
+    }
+    if app.picker_lists_editors() {
+        modes::draw_editor_rows(app, frame, &parts);
+        return;
+    }
+    if app.picker_lists_workspace_symbols() {
+        modes::draw_workspace_symbol_rows(app, frame, &parts);
+        return;
+    }
+    if app.picker_lists_text_search() {
+        modes::draw_text_search_rows(app, frame, &parts);
+        return;
+    }
+    if app.overlays.picker.goto_only {
+        modes::draw_goto_only_row(app, frame, list);
+        return;
+    }
     if app.editor.root().is_none() {
         let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
         let message = t!("workspace-picker-no-folder");
@@ -492,32 +538,17 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
 
     if app.overlays.picker.hits.is_empty() {
         let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
-        let goto = app
-            .overlays
-            .picker
-            .goto
-            .as_deref()
-            .map(|g| match g.split_once(':') {
-                Some((line, col)) => t!(
-                    "workspace-picker-goto-line-column",
-                    line = line,
-                    column = col
-                ),
-                None => t!("workspace-picker-goto-line", line = g),
-            });
-        let message = match goto {
-            Some(goto) if app.editor.active.is_some() => goto,
-            _ if app.overlays.picker.recent_files => {
-                match app.overlays.picker.input.text().trim() {
-                    "" => t!("workspace-picker-no-recent-files").to_owned(),
-                    _ => t!("workspace-picker-no-matching-recent-files").to_owned(),
-                }
+        let message = if app.overlays.picker.recent_files {
+            match app.overlays.picker.input.text().trim() {
+                "" => t!("workspace-picker-no-recent-files").to_owned(),
+                _ => t!("workspace-picker-no-matching-recent-files").to_owned(),
             }
-            _ if app.overlays.picker.index.failed() => t!("workspace-picker-unlisted").to_owned(),
-            _ if app.overlays.picker.index.quick_open_len() == 0 => {
-                t!("workspace-picker-folder-empty").to_owned()
-            }
-            _ => t!("workspace-picker-no-matching-files").to_owned(),
+        } else if app.overlays.picker.index.failed() {
+            t!("workspace-picker-unlisted").to_owned()
+        } else if app.overlays.picker.index.quick_open_len() == 0 {
+            t!("workspace-picker-folder-empty").to_owned()
+        } else {
+            t!("workspace-picker-no-matching-files").to_owned()
         };
         ui_text(
             frame,
@@ -987,7 +1018,13 @@ fn draw_symbol_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         let name_x = row.x + PICKER_TEXT_X + indent;
         let room = (right - name_x - 16.0).max(0.0);
         let name = ellipsize(frame, &symbol.name, app.fonts.ui, room);
-        let x = ui_text(frame, app, name_x, row, &name, p.text, clip);
+        let marked = if name.len() == symbol.name.len() {
+            app.symbol_matched(&name)
+        } else {
+            Vec::new()
+        };
+        let at = (name_x, row);
+        let x = marked_label(frame, app, app.fonts.ui, at, &name, &marked, p.text, clip);
         let room = (right - x - 8.0 - 16.0).max(0.0);
         if !symbols.indented
             && let Some(container) = &symbol.container
