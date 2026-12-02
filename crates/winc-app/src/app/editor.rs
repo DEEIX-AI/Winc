@@ -59,6 +59,8 @@ pub(crate) struct InputBars {
     pub goto_input: Option<TextField>,
     /// 跳转条的当前用途。
     pub prompt_kind: PromptKind,
+    /// 打开「转到行」前文档的滚动位置：取消或输入无效时复原。
+    pub goto_origin: Option<(DocumentId, f64, f32)>,
 }
 
 /// 编辑区顶部输入条的当前用途。

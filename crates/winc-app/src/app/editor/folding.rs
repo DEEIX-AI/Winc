@@ -177,15 +177,31 @@ impl App {
     ///
     /// 该行在折叠块内时先展开。`only_if_off` 为 `true` 时，行已经可见则不滚动。
     pub(in crate::app) fn scroll_to_line(&mut self, line: usize, at: f32, only_if_off: bool) {
+        self.scroll_to_line_inner(line, at, only_if_off, true);
+    }
+
+    /// 实时预览滚动到第 `line` 行（从 0 起）：不展开折叠块（折叠块内的行对齐到折叠块首行），
+    /// 避免逐位输入行号或按 `Esc` 取消后破坏文档的折叠状态与原显示行位置。
+    pub(in crate::app) fn preview_scroll_to_line(&mut self, line: usize, at: f32) {
+        self.scroll_to_line_inner(line, at, true, false);
+    }
+
+    fn scroll_to_line_inner(
+        &mut self,
+        line: usize,
+        at: f32,
+        only_if_off: bool,
+        reveal_folds: bool,
+    ) {
         let visible = self.visible_lines() as f64;
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
-        doc.reveal(
-            doc.text()
-                .line_start(line.min(doc.text().line_count().saturating_sub(1))),
-        );
-        let row = doc.row_of(line) as f64;
+        let clamped_line = line.min(doc.text().line_count().saturating_sub(1));
+        if reveal_folds {
+            doc.reveal(doc.text().line_start(clamped_line));
+        }
+        let row = doc.row_of(clamped_line) as f64;
         if only_if_off && row >= doc.scroll_line && row < doc.scroll_line + visible - 1.0 {
             return;
         }

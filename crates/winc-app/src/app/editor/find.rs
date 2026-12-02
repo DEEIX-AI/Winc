@@ -590,7 +590,13 @@ impl App {
             return;
         }
         self.finish_name_input();
-        let field = TextField::with_filter(|c| c.is_ascii_digit() || c == ':');
+        self.bars.goto_origin = self
+            .editor
+            .active()
+            .map(|d| (d.id, d.scroll_line, d.scroll_x));
+        let field = TextField::with_filter(|c| {
+            c.is_ascii_digit() || matches!(c, ':' | ',' | '-' | ' ' | 'L' | 'l' | 'C' | 'c')
+        });
         self.open_prompt(PromptKind::GoTo, field);
     }
 
@@ -622,11 +628,54 @@ impl App {
         self.request_redraw();
     }
 
-    /// 关闭跳转条以及文件树中的名称输入行。
+    /// 复原打开跳转条前记录的滚动位置（并清除记录）。
+    pub(in crate::app) fn restore_goto_origin(&mut self) {
+        if let Some((id, scroll_line, scroll_x)) = self.bars.goto_origin.take() {
+            if let Some(doc) = self.editor.document_mut(id) {
+                set_scroll_line(doc, scroll_line);
+                doc.scroll_x = scroll_x;
+            }
+            if self.scroll.glide.as_ref().is_some_and(|g| g.doc == id) {
+                self.scroll.glide = None;
+            }
+        }
+    }
+
+    /// 输入「转到行」时实时滚动预览目标行；输入为空或无法解析时回到打开前的位置。
+    pub(in crate::app) fn goto_preview(&mut self) {
+        let Some(input) = self.bars.goto_input.as_ref().map(|f| f.text().to_owned()) else {
+            return;
+        };
+        if let Some(target) = winc_editor::goto::parse_goto_input(&input)
+            && let Some(doc) = self.editor.active()
+        {
+            let text = doc.text();
+            let (start, _) = target.resolve(
+                text.line_count(),
+                text.end_pos(),
+                |l, c| text.line_col_to_pos(l, c),
+                |l| text.line_len(l),
+            );
+            let (line, _) = text.pos_to_line_col(start);
+            self.preview_scroll_to_line(line, 1.0 / 3.0);
+        } else if let Some((id, scroll_line, scroll_x)) = self.bars.goto_origin {
+            if let Some(doc) = self.editor.document_mut(id) {
+                set_scroll_line(doc, scroll_line);
+                doc.scroll_x = scroll_x;
+            }
+            if self.scroll.glide.as_ref().is_some_and(|g| g.doc == id) {
+                self.scroll.glide = None;
+            }
+        }
+        self.request_redraw();
+    }
+
+    /// 关闭跳转条以及文件树中的名称输入行，未提交的跳转预览复原到打开前的滚动位置。
     pub(in crate::app) fn close_prompt(&mut self) {
         self.bars.goto_input = None;
         self.panels.name_input = None;
         self.ime.field_preedit.clear();
+        self.restore_goto_origin();
         self.relayout();
         self.request_redraw();
     }
@@ -658,16 +707,32 @@ impl App {
         self.request_redraw();
     }
 
-    /// 跳转到 `input` 指定的「行:列」（从 1 起），并把目标行滚动到可见区域顶部起约 1/3 处。
-    ///
-    /// 无法解析的部分按 1 处理；省略列时跳到行首。
+    /// 跳转到 `input` 指定的位置（`行[:列]`、负数倒数行、`::偏移` 或范围），并把目标行滚动
+    /// 到可见区域顶部起约 1/3 处；无法解析时复原跳转前的滚动位置，不再误跳第一行。
     pub(in crate::app) fn goto_line(&mut self, input: &str) {
-        let mut parts = input
-            .split(':')
-            .map(|s| s.trim().parse::<usize>().unwrap_or(1).max(1) - 1);
-        let line = parts.next().unwrap_or(0);
-        let col = parts.next().unwrap_or(0);
-        self.go_to(line, col, 0);
+        let Some(target) = winc_editor::goto::parse_goto_input(input) else {
+            self.restore_goto_origin();
+            return;
+        };
+        self.bars.goto_origin = None;
+        self.go_to_target(target);
+    }
+
+    /// 跳转到 [`winc_editor::goto::TargetPos`] 指定的位置或选区，并把起始行滚动到可见区域顶部起约 1/3 处。
+    pub(in crate::app) fn go_to_target(&mut self, target: winc_editor::goto::TargetPos) {
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        let text = doc.text();
+        let (start, end) = target.resolve(
+            text.line_count(),
+            text.end_pos(),
+            |l, c| text.line_col_to_pos(l, c),
+            |l| text.line_len(l),
+        );
+        let (line, _) = text.pos_to_line_col(start);
+        self.scroll_to_line(line, 1.0 / 3.0, false);
+        self.select(start, end);
     }
 
     /// 选中第 `line` 行第 `col` 列起的 `len` 个字符（行号、列号都从 0 起），并把该行滚动到可见

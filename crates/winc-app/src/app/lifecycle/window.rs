@@ -341,6 +341,7 @@ impl App {
         }
         if self.bars.goto_input.is_some() && self.focus != Focus::Prompt {
             self.bars.goto_input = None;
+            self.restore_goto_origin();
         }
         self.drop_moved_chord();
         // 切换到不能替换的标签时收起替换。

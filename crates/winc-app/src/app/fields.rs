@@ -70,6 +70,12 @@ impl App {
                 }
                 Focus::SearchDialog | Focus::SearchMask => self.search_dialog_changed(false),
                 Focus::Picker => self.picker_refresh(),
+                Focus::Prompt
+                    if self.panels.name_input.is_none()
+                        && self.bars.prompt_kind == PromptKind::GoTo =>
+                {
+                    self.goto_preview();
+                }
                 Focus::Setting => self.settings_live_font(),
                 Focus::LogFilter => self.log_filter_changed(),
                 Focus::TerminalFind => self.terminal_find_changed(),
