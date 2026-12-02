@@ -102,7 +102,7 @@ fn markers_are_found_wherever_the_rope_splits_them() {
 /// 先按块找 `<<<<<<<`，没有就不建 rope；跨块的标记同样找得到。
 #[test]
 fn files_are_checked_for_conflicts_block_by_block() {
-    let dir = crate::test_util::scratch("merge-file");
+    let dir = crate::test_util::scratch("conflict-blocks");
     let path = dir.join("big.txt");
     // 标记横跨 64 KiB 的读取块边界。
     let pad = "x".repeat((64 << 10) - 3);
