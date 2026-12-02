@@ -8,11 +8,12 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+use winc_editor::goto::TargetPos;
 use winc_i18n::t;
 use winc_pty::input::{self, Key as TermKey, Mods};
 use winc_pty::protocol::{Block, Line, Modes};
 
-use super::locate::locations;
+use super::locate::{locations_in_logical, strip_diff_prefix};
 use super::tab::{Point, Selection, Unit};
 use super::{App, Focus, Request};
 use crate::app::NoticeKind;
@@ -59,10 +60,8 @@ pub(crate) struct Spot {
     pub end: Point,
     /// 文件路径。
     pub path: PathBuf,
-    /// 行号，从 0 起。
-    pub line: usize,
-    /// 列号，从 0 起。
-    pub col: usize,
+    /// 目标位置（行/列/范围）。
+    pub pos: TargetPos,
 }
 
 /// 失败了、而且有输出。
@@ -478,43 +477,93 @@ impl App {
             .iter()
             .enumerate()
             .map(|(r, line)| (tab.history.1 + r as u64, line));
-        let mut spots: Vec<Spot> = Vec::new();
-        // 已经记下的（文件，行号）：输出可以有上万处位置，逐个与已有的比较耗时为平方级。
-        let mut seen: HashSet<(PathBuf, usize)> = HashSet::new();
+        let mut raw_spots: Vec<(Spot, Vec<PathBuf>)> = Vec::new();
+        let mut logical_group: Vec<(u64, &Line)> = Vec::new();
+        let mut flush_group = |group: &mut Vec<(u64, &Line)>| {
+            if group.is_empty() {
+                return;
+            }
+            let rows: Vec<&Line> = group.iter().map(|&(_, l)| l).collect();
+            for found in locations_in_logical(&rows) {
+                if found.pos.start_line_col().is_none() || winc_backend::names_host(&found.path) {
+                    continue;
+                }
+                let raw_path = PathBuf::from(&found.path);
+                let resolve = |raw: &PathBuf| -> Option<PathBuf> {
+                    let path = local(raw.clone())?;
+                    Some(match (&cwd, path.is_absolute()) {
+                        (Some(cwd), false) => cwd.join(path),
+                        _ => path,
+                    })
+                };
+                let Some(path) = resolve(&raw_path) else {
+                    continue;
+                };
+                let mut candidates = vec![path.clone()];
+                if !raw_path.is_absolute()
+                    && let Some(stripped) = strip_diff_prefix(&raw_path)
+                {
+                    if let Some(p) = resolve(&stripped.to_path_buf()) {
+                        candidates.push(p);
+                    }
+                    if let Some(r) = &root {
+                        let p = r.join(stripped);
+                        if !candidates.contains(&p) {
+                            candidates.push(p);
+                        }
+                    }
+                }
+                let start_line = group[found.start_row].0;
+                let end_line = group[found.end_row].0;
+                raw_spots.push((
+                    Spot {
+                        start: Point {
+                            line: start_line,
+                            col: found.start_col,
+                        },
+                        end: Point {
+                            line: end_line,
+                            col: found.end_col,
+                        },
+                        path,
+                        pos: found.pos,
+                    },
+                    candidates,
+                ));
+            }
+            group.clear();
+        };
         for (number, line) in history.chain(screen) {
             if number < output || number >= end {
                 continue;
             }
-            for found in locations(line, false) {
-                let Some(line_no) = found.line else { continue };
-                let Some(path) = local(PathBuf::from(&found.path)) else {
-                    continue;
-                };
-                let path = match (&cwd, path.is_absolute()) {
-                    (Some(cwd), false) => cwd.join(path),
-                    _ => path,
-                };
-                // 同一个位置报多次（rustc 的 `-->` 加上下面的注释）只算一处。
-                if !seen.insert((path.clone(), line_no)) {
-                    continue;
-                }
-                let point = |col| Point { line: number, col };
-                spots.push(Spot {
-                    start: point(found.start),
-                    end: point(found.end),
-                    path,
-                    line: line_no - 1,
-                    col: found.col.unwrap_or(1) - 1,
-                });
+            logical_group.push((number, line));
+            if !line.wrapped {
+                flush_group(&mut logical_group);
             }
         }
-        // 不是文件的位置不算（见 [`App::terminal_target`]）。
-        // 同一个文件通常报很多处：每个文件只查一次磁盘。
+        flush_group(&mut logical_group);
+        // 不是文件的位置不算（见 [`App::terminal_target`]），同一个文件只查一次磁盘；
+        // 同一个位置报多次（rustc 的 `-->` 加上下面的注释）只算一处。
         let mut files: HashMap<PathBuf, bool> = HashMap::new();
-        spots.retain(|spot| {
-            let is_file = || self.terminal_target(&spot.path, true) && !self.is_folder(&spot.path);
-            *files.entry(spot.path.clone()).or_insert_with(is_file)
-        });
+        let mut seen: HashSet<(PathBuf, i64)> = HashSet::new();
+        let mut spots: Vec<Spot> = Vec::new();
+        for (mut spot, candidates) in raw_spots {
+            let found_path = candidates.into_iter().find(|p| {
+                *files
+                    .entry(p.clone())
+                    .or_insert_with(|| self.terminal_target(p, true) && !self.is_folder(p))
+            });
+            let Some(path) = found_path else { continue };
+            let Some((line_key, _)) = spot.pos.start_line_col() else {
+                continue;
+            };
+            if !seen.insert((path.clone(), line_key)) {
+                continue;
+            }
+            spot.path = path;
+            spots.push(spot);
+        }
         let t = &mut self.terminal;
         if spots.is_empty() {
             t.errors = None;
@@ -577,7 +626,7 @@ impl App {
         }
         let Some(spot) = spot else { return false };
         self.open_path(&spot.path);
-        self.jump_to(spot.line, spot.col, 0);
+        self.jump_to_target(spot.pos);
         if self.editor.active().is_none() {
             self.focus = Focus::Terminal;
         }

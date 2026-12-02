@@ -47,11 +47,11 @@ fn command_hover_finds_urls_osc8_links_and_files() {
     paint(&mut app);
 
     let file = hover_link(&mut app, 0, 32).unwrap();
-    let Target::File { path, line, col } = &file.target else {
+    let Target::File { path, pos } = &file.target else {
         panic!("{file:?}");
     };
     assert!(path.ends_with("src/main.rs"));
-    assert_eq!((*line, *col), (Some(2), Some(5)));
+    assert_eq!(*pos, Some(winc_editor::goto::TargetPos::line_col(2, 5)));
 
     let osc8 = hover_link(&mut app, 0, 47).unwrap();
     assert_eq!(osc8.target, Target::Url("https://osc8.example/".into()));

@@ -1,4 +1,5 @@
-//! 位置识别的测试：常见编译器的 `文件:行:列` 写法、不误认时间与端口、格数而非字数。
+//! 位置识别的测试：常见编译器的 `文件:行:列` 写法、Windows 盘符与反斜杠、折行、
+//! 引号带空格路径、不误认时间与端口、格数而非字数。
 
 use super::*;
 
@@ -10,8 +11,10 @@ fn found(text: &str) -> Vec<(String, usize, Option<usize>, &str)> {
     locations(&line, false)
         .into_iter()
         .map(|l| {
+            let line_no = l.line().unwrap();
+            let col_no = l.col();
             let cells: String = text.chars().skip(l.start).take(l.end - l.start).collect();
-            (l.path, l.line.unwrap(), l.col, &*cells.leak())
+            (l.path, line_no, col_no, &*cells.leak())
         })
         .collect()
 }
@@ -36,10 +39,14 @@ fn recognizes_the_usual_compiler_formats() {
             "src/a.ts(3,15): error TS2322",
             &[("src/a.ts", 3, Some(15), "src/a.ts(3,15)")],
         ),
+        (
+            "src/a.ts(3, 15): error TS2322",
+            &[("src/a.ts", 3, Some(15), "src/a.ts(3, 15)")],
+        ),
         ("Foo.cs(12): warning", &[("Foo.cs", 12, None, "Foo.cs(12)")]),
         (
             r#"  File "/usr/lib/x.py", line 42, in <module>"#,
-            &[("/usr/lib/x.py", 42, None, "/usr/lib/x.py")],
+            &[("/usr/lib/x.py", 42, None, r#""/usr/lib/x.py", line 42"#)],
         ),
         (
             "./build.sh:3: and ../up/b.go:4:1",
@@ -47,6 +54,49 @@ fn recognizes_the_usual_compiler_formats() {
                 ("./build.sh", 3, None, "./build.sh:3"),
                 ("../up/b.go", 4, Some(1), "../up/b.go:4:1"),
             ],
+        ),
+        (
+            r"C:\proj\src\main.rs:10:5: error",
+            &[(
+                r"C:\proj\src\main.rs",
+                10,
+                Some(5),
+                r"C:\proj\src\main.rs:10:5",
+            )],
+        ),
+        (
+            r"src\Makefile:3: missing",
+            &[(r"src\Makefile", 3, None, r"src\Makefile:3")],
+        ),
+        (
+            "Foo.cs:line 1260",
+            &[("Foo.cs", 1260, None, "Foo.cs:line 1260")],
+        ),
+        (
+            r#""my dir/foo.py", line 42, col 7"#,
+            &[(
+                "my dir/foo.py",
+                42,
+                Some(7),
+                r#""my dir/foo.py", line 42, col 7"#,
+            )],
+        ),
+        (
+            "src/a.rs#L10-L20",
+            &[("src/a.rs", 10, None, "src/a.rs#L10-L20")],
+        ),
+        (
+            "src/a.rs[12, 4]",
+            &[("src/a.rs", 12, Some(4), "src/a.rs[12, 4]")],
+        ),
+        (
+            r#"File "script", line 3, in <module>"#,
+            &[("script", 3, None, r#""script", line 3"#)],
+        ),
+        ("foo.log:12:0 error", &[("foo.log", 12, None, "foo.log:12")]),
+        (
+            "foo.log:12:10:20:30 ERROR",
+            &[("foo.log", 12, Some(10), "foo.log:12:10")],
         ),
     ];
     for (text, expected) in cases {
@@ -81,7 +131,10 @@ fn links_also_take_bare_paths_and_urls() {
     };
     let paths: Vec<_> = locations(&line, true)
         .into_iter()
-        .map(|l| (l.path, l.line))
+        .map(|l| {
+            let line_no = l.line();
+            (l.path, line_no)
+        })
         .collect();
     assert!(paths.contains(&("src/main.rs".into(), None)), "{paths:?}");
     let found: Vec<String> = urls(&line).into_iter().map(|u| u.2).collect();
@@ -113,4 +166,31 @@ fn a_url_wrapped_over_several_rows_is_taken_whole() {
     assert_eq!(url_across(&rows, 2, 7), Some((0, 8, url.into())));
     assert_eq!(url_across(&rows, 0, 2), None);
     assert_eq!(url_across(&rows, 2, 9), None);
+}
+
+#[test]
+fn a_path_wrapped_over_rows_is_taken_whole() {
+    let row = |text: &str, wrapped: bool| Line {
+        text: text.into(),
+        wrapped,
+        ..Line::default()
+    };
+    let rows = [
+        row("at crates/winc-app/src/", true),
+        row("app/terminal/link.rs:42:5", false),
+    ];
+    let rows: Vec<&Line> = rows.iter().collect();
+    let hit = location_across(&rows, 0, 5, true).unwrap();
+    assert_eq!(hit.path, "crates/winc-app/src/app/terminal/link.rs");
+    assert_eq!(hit.pos, Some(TargetPos::line_col(42, 5)));
+    assert_eq!((hit.start, hit.end), (3, 23));
+
+    let hit2 = location_across(&rows, 1, 21, true).unwrap();
+    assert_eq!(hit2.path, "crates/winc-app/src/app/terminal/link.rs");
+    assert_eq!((hit2.start, hit2.end), (0, 25));
+
+    let logical = locations_in_logical(&rows);
+    assert_eq!(logical.len(), 1);
+    assert_eq!((logical[0].start_row, logical[0].start_col), (0, 3));
+    assert_eq!((logical[0].end_row, logical[0].end_col), (1, 25));
 }
