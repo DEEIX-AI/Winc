@@ -21,17 +21,21 @@ impl ProjectSearch {
         dirty: Arc<HashMap<PathBuf, Rope>>,
         refresh: Option<Refresh>,
     ) {
-        let (Some(matcher), Some(wake), Some(query)) = (&self.matcher, &self.wake, &self.query)
+        let (Some(compiled), Some(wake), Some(query)) = (&self.compiled, &self.wake, &self.query)
         else {
             return;
         };
         let (sender, receiver) = mpsc::channel();
-        let run = Arc::new(Run::default());
+        let run = Arc::new(Run {
+            budget: compiled.budget(MAX_RESULTS),
+            remote_failed: AtomicBool::default(),
+            remote: Mutex::default(),
+        });
         let walk = Walk {
             root: self.root.clone(),
             extra: Arc::clone(&self.labelled),
             query: query.clone(),
-            matcher: matcher.clone(),
+            compiled: compiled.clone(),
             source,
             dirty,
             run: Arc::clone(&run),
@@ -70,16 +74,6 @@ pub(super) struct Run {
     remote: Mutex<Vec<Stopper>>,
 }
 
-impl Default for Run {
-    fn default() -> Self {
-        Self {
-            budget: Budget::new(MAX_RESULTS),
-            remote_failed: AtomicBool::new(false),
-            remote: Mutex::default(),
-        }
-    }
-}
-
 impl Run {
     /// 让搜索尽快停止：本机的线程看到停止标志后退出，远端的搜索由服务进程结束。
     pub(super) fn stop(&self) {
@@ -106,7 +100,7 @@ pub(super) struct Walk {
     /// 一并搜索的附加目录：相对路径中的前缀和目录。
     pub(super) extra: Arc<[(String, PathBuf)]>,
     pub(super) query: Query,
-    pub(super) matcher: Matcher,
+    pub(super) compiled: CompiledQuery,
     pub(super) source: Source,
     pub(super) dirty: Arc<HashMap<PathBuf, Rope>>,
     pub(super) run: Arc<Run>,
@@ -162,12 +156,18 @@ impl Walk {
                 threads.spawn(|| self.search_remote(request, sender));
             }
             let paths = scope.paths(self.run.budget.stop_flag());
-            winc_search::search_parallel(paths, &self.matcher, &self.run.budget, {
+            winc_search::search_parallel(paths, &self.compiled, &self.run.budget, {
                 |searcher, path| {
-                    let found = match self.dirty.get(path) {
-                        Some(rope) => searcher.text(rope).map(|matches| (matches, false)),
-                        None => searcher.file(path),
+                    let (found, candidate) = match self.dirty.get(path) {
+                        Some(rope) => (
+                            searcher.text(rope).map(|matches| (matches, false)),
+                            searcher.candidate_in(path, rope.chunks()),
+                        ),
+                        None => searcher.scan_file(path),
                     };
+                    if candidate {
+                        self.mark_candidate(path, sender)?;
+                    }
                     match found {
                         Some((matches, lossy)) => {
                             self.emit(path.to_path_buf(), matches, lossy, sender)
@@ -189,7 +189,7 @@ impl Walk {
     /// 按内存中的内容搜索未命名的文档，结果以 [`untitled_key`] 为键、以名字为相对路径；达到
     /// 上限、或界面线程已不再接收时返回 `Break`。
     fn search_untitled(&self, untitled: &[Untitled], sender: &Sender<Message>) -> ControlFlow<()> {
-        let searcher = Searcher::new(&self.matcher, &self.run.budget);
+        let searcher = Searcher::new(&self.compiled, &self.run.budget);
         for doc in untitled {
             if self.run.budget.stopped() {
                 return ControlFlow::Break(());
@@ -200,6 +200,14 @@ impl Walk {
             }
         }
         ControlFlow::Continue(())
+    }
+
+    pub(super) fn mark_candidate(&self, path: &Path, sender: &Sender<Message>) -> ControlFlow<()> {
+        let relative = crate::workspace::tree::labelled_path(&self.root, &self.extra, path);
+        match sender.send(Message::Candidate(path.to_owned(), relative)) {
+            Ok(()) => ControlFlow::Continue(()),
+            Err(_) => ControlFlow::Break(()),
+        }
     }
 
     /// 记入一个文件的匹配并送给界面线程；达到上限、或界面线程已不再接收时返回 `Break`。

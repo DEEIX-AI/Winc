@@ -80,6 +80,8 @@ pub enum Record {
     },
     /// 遍历到了 [`Request::skip`] 中的第几个文件。
     Skipped(usize),
+    /// 需要在普通定义搜索落空后复核的文件。
+    Candidate(Vec<u8>),
     /// 搜索结束；`truncated` 表示达到了上限，`gave_up` 表示有行因正则回溯过多而放弃。
     End {
         /// 是否因达到上限而停止。
@@ -110,6 +112,9 @@ impl Request {
             Mode::Files => out.u8(2),
         };
         out.bytes(&self.root).list(&self.paths).list(&self.skip);
+        if let Some(rule) = &q.candidate {
+            out.text(&rule.pattern).texts(&rule.extensions);
+        }
         out.0
     }
 
@@ -129,6 +134,7 @@ impl Request {
             include_ignored: input.flag()?,
             exclude: input.text()?,
             required: input.text()?,
+            candidate: None,
         };
         let region = Some(input.text()?).filter(|region| !region.is_empty());
         let limit = usize::try_from(input.u64()?).map_err(|_| invalid())?;
@@ -140,7 +146,7 @@ impl Request {
             2 => Mode::Files,
             _ => return Err(invalid()),
         };
-        let request = Self {
+        let mut request = Self {
             query,
             region,
             limit,
@@ -149,6 +155,12 @@ impl Request {
             paths: input.list()?,
             skip: input.list()?,
         };
+        if !input.0.is_empty() {
+            request.query.candidate = Some(crate::CandidatePattern {
+                pattern: input.text()?,
+                extensions: input.texts()?,
+            });
+        }
         input.finish()?;
         Ok(request)
     }
@@ -174,6 +186,9 @@ pub fn write_record(output: &mut impl Write, record: &Record) -> io::Result<()> 
                     .text(&m.preview)
                     .range(&m.highlight);
             }
+        }
+        Record::Candidate(path) => {
+            out.u8(3).bytes(path);
         }
         Record::Skipped(index) => {
             out.u8(1).u64(*index as u64);
@@ -246,6 +261,7 @@ pub fn read_record(input: &mut impl Read) -> io::Result<Option<Record>> {
                 lossy,
             }
         }
+        3 => Record::Candidate(input.bytes()?.to_vec()),
         1 => Record::Skipped(input.usize()?),
         2 => Record::End {
             truncated: input.flag()?,
@@ -379,8 +395,7 @@ pub fn serve(request: &Request, output: impl Write + Send) -> io::Result<()> {
     use std::path::{Path, PathBuf};
     use std::sync::{Mutex, PoisonError};
 
-    use crate::engine::{Budget, Scope, search_parallel};
-    use crate::matcher::Matcher;
+    use crate::engine::{Scope, search_parallel};
     use crate::query::Filter;
 
     let path = |bytes: &[u8]| winc_backend::host_path::native(bytes);
@@ -395,7 +410,8 @@ pub fn serve(request: &Request, output: impl Write + Send) -> io::Result<()> {
         crate::text::set_region(region);
     }
     let query = &request.query;
-    let matcher = Matcher::requiring(&query.text, query.options(), &query.required)
+    let compiled = query
+        .compile()
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))?;
     let scope = match request.mode {
         Mode::Tree { ignored } => Scope::Tree {
@@ -421,10 +437,10 @@ pub fn serve(request: &Request, output: impl Write + Send) -> io::Result<()> {
             *failed.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
         })
     };
-    let budget = Budget::new(request.limit);
+    let budget = compiled.budget(request.limit);
     search_parallel(
         scope.paths(budget.stop_flag()),
-        &matcher,
+        &compiled,
         &budget,
         |searcher, file: &Path| {
             if let Some(&index) = skip.get(file) {
@@ -433,7 +449,11 @@ pub fn serve(request: &Request, output: impl Write + Send) -> io::Result<()> {
                     Err(()) => ControlFlow::Break(()),
                 };
             }
-            let Some((mut matches, lossy)) = searcher.file(file) else {
+            let (found, candidate) = searcher.scan_file(file);
+            if candidate && send(&Record::Candidate(winc_backend::host_path::wire(file))).is_err() {
+                return ControlFlow::Break(());
+            }
+            let Some((mut matches, lossy)) = found else {
                 return ControlFlow::Continue(());
             };
             let flow = budget.take(&mut matches);
@@ -455,7 +475,7 @@ pub fn serve(request: &Request, output: impl Write + Send) -> io::Result<()> {
     }
     let end = Record::End {
         truncated: budget.truncated(),
-        gave_up: matcher.gave_up(),
+        gave_up: compiled.matcher.gave_up(),
     };
     send(&end).map_err(|()| io::Error::from(io::ErrorKind::BrokenPipe))
 }

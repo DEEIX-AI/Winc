@@ -946,6 +946,26 @@ fn the_server_searches_a_folder_and_stops_when_asked() {
     );
     assert_eq!(host::read_record(&mut found).unwrap(), None);
 
+    // 普通匹配已收满，仍从同一次远端遍历送回跨块候选文件。
+    let marked = dir.join("src/api.h");
+    let padding = "x".repeat((256 << 10) - "x\nint\n".len());
+    std::fs::write(&marked, format!("x{padding}\nint\nneedle();\n")).unwrap();
+    let mut deferred = request("needle");
+    deferred.limit = 0;
+    deferred.query.candidate = Some(winc_search::CandidatePattern {
+        pattern: r"(?m)^int\s+needle\(".into(),
+        extensions: vec!["h".into()],
+    });
+    let mut found = BufReader::new(start(&deferred));
+    assert_eq!(
+        host::read_record(&mut found).unwrap(),
+        Some(Record::Candidate(marked.as_os_str().as_bytes().to_vec()))
+    );
+    assert!(matches!(
+        host::read_record(&mut found).unwrap(),
+        Some(Record::End { .. })
+    ));
+
     // 很多没有匹配的文件：远端还在遍历时结束它，不留下搜索的进程。
     for index in 0..20_000 {
         std::fs::write(dir.join(format!("f{index}.txt")), "nothing\n").unwrap();

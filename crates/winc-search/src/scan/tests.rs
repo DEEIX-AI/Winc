@@ -142,3 +142,53 @@ fn reading_in_chunks_finds_what_decoding_the_whole_file_finds() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn candidate_files_survive_the_ordinary_limit_and_decoding() {
+    use crate::{CandidatePattern, Query, Searcher};
+    let dir = std::env::temp_dir().join(format!("winc-search-candidates-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("api.h");
+    let query = Query {
+        text: "int target".into(),
+        required: "target".into(),
+        case_sensitive: true,
+        candidate: Some(CandidatePattern {
+            pattern: r"(?mR)^int\s+/\*[^*]*\*/\s+target\(".into(),
+            extensions: vec!["h".into()],
+        }),
+        ..Query::default()
+    };
+    let compiled = query.compile().unwrap();
+    let budget = compiled.budget(1);
+    let mut searcher = Searcher::new(&compiled, &budget);
+    let source = format!(
+        "int target();\n{}\nint\r\n/* 字 */ target();",
+        "x".repeat(BINARY_SNIFF)
+    );
+    std::fs::write(&path, &source).unwrap();
+    let (ordinary, marked) = searcher.scan_file(&path);
+    let (mut matches, _) = ordinary.unwrap();
+    assert!(marked);
+    assert_eq!(matches.len(), 1);
+    assert!(budget.take(&mut matches).is_continue());
+    assert!(budget.remaining().is_none() && !budget.stopped());
+
+    for bytes in [
+        [
+            vec![0xff, 0xfe],
+            source.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+        ]
+        .concat(),
+        {
+            let mut bytes = b"int\n/* \xff */ target();\n".to_vec();
+            bytes.resize(LARGE_FILE as usize + 1, b' ');
+            bytes
+        },
+    ] {
+        std::fs::write(&path, bytes).unwrap();
+        let (ordinary, marked) = searcher.scan_file(&path);
+        assert!(ordinary.is_none() && marked);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -4,6 +4,7 @@
 //! [`host`]）：两边按同一套规则判断二进制、识别编码、分行和匹配，搜出的行号、列与打开后的文本
 //! 一致。
 
+mod candidate;
 mod engine;
 mod file;
 pub mod host;
@@ -14,13 +15,14 @@ mod scan;
 pub mod text;
 mod walk;
 
+pub use candidate::CandidatePattern;
 pub use engine::{Budget, MAX_THREADS, Scope, Searcher, search_parallel};
 pub use file::{
     BINARY_SNIFF, LARGE_FILE, LINE_CAP, OPEN_LIMIT, complete_prefix, looks_binary, visible_len,
 };
 pub use lines::{LineMatch, for_each_line, search_lines};
 pub use matcher::*;
-pub use query::{Filter, GlobError, Query};
+pub use query::{CompiledQuery, Filter, GlobError, Query};
 pub use scan::search_file;
 pub use walk::{
     DEPENDENCY_FOLDERS, HIDDEN, MATCHER_DIRS, Probe, dependency_folders, descend, gather,

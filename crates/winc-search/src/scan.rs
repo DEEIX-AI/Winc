@@ -35,6 +35,17 @@ pub fn search_file(
     limit: usize,
     cancel: &AtomicBool,
 ) -> Option<(Vec<LineMatch>, bool)> {
+    scan_file(matcher, buffer, path, limit, cancel, None)
+}
+
+pub(crate) fn scan_file(
+    matcher: &Matcher,
+    buffer: &mut Vec<u8>,
+    path: &Path,
+    limit: usize,
+    cancel: &AtomicBool,
+    mut probe: Option<&mut crate::candidate::FileProbe<'_>>,
+) -> Option<(Vec<LineMatch>, bool)> {
     let mut opened = winc_backend::fs::open(path, 0).ok()?;
     let size = opened.metadata.len;
     if size > OPEN_LIMIT {
@@ -62,6 +73,9 @@ pub fn search_file(
         let text = shown
             .as_ref()
             .map_or(&*decoded.text, |(shown, ..)| shown.as_str());
+        if let Some(probe) = &mut probe {
+            probe.observe(text.as_bytes());
+        }
         let matches = if matcher.is_multiline() {
             let (text, starts) = joined_text(text);
             joined_matches(matcher, &text, &starts, limit)
@@ -91,6 +105,9 @@ pub fn search_file(
         bytes.try_reserve_exact(size as usize + 1).ok()?;
         file.read_to_end(&mut bytes).ok()?;
         let decoded = decode(&bytes);
+        if let Some(probe) = &mut probe {
+            probe.observe(decoded.text.as_bytes());
+        }
         let (text, starts) = joined_text(&decoded.text);
         let result = (
             joined_matches(matcher, &text, &starts, limit),
@@ -115,7 +132,7 @@ pub fn search_file(
     let streamed = if utf16_text(buffer) {
         None
     } else {
-        search.run(buffer, &mut file, left, large, cancel)
+        search.run(buffer, &mut file, left, large, cancel, probe.as_deref_mut())
     };
     drop(file);
     let result = match streamed {
@@ -127,6 +144,9 @@ pub fn search_file(
             // 从头再读一遍。
             opened.reader().ok()?.read_to_end(&mut bytes).ok()?;
             let decoded = decode(&bytes);
+            if let Some(probe) = probe {
+                probe.restart(&decoded.text);
+            }
             let mut matches = Vec::new();
             let _ = for_each_line(&decoded.text, 0, true, |index, line| {
                 collect(matcher, index, line, &mut matches, limit)
@@ -166,6 +186,7 @@ impl Stream<'_> {
         mut left: u64,
         large: bool,
         cancel: &AtomicBool,
+        mut probe: Option<&mut crate::candidate::FileProbe<'_>>,
     ) -> Option<()> {
         // 待搜索内容在 `buffer` 中的起点（字节偏移）；BOM 不算内容。
         let mut start = if buffer.starts_with(&UTF8_BOM) {
@@ -194,7 +215,12 @@ impl Stream<'_> {
                     None if large && data.len() > LINE_CAP => {
                         if !skipping {
                             let cut = visible_len(data, false, LINE_CAP);
-                            if self.line_lossy(&data[..cut]).is_break() {
+                            if let Some(probe) = &mut probe {
+                                probe.observe(String::from_utf8_lossy(&data[..cut]).as_bytes());
+                            }
+                            if self.line_lossy(&data[..cut]).is_break()
+                                && probe.as_ref().is_none_or(|p| p.found)
+                            {
                                 return Some(());
                             }
                             skipping = true;
@@ -225,15 +251,31 @@ impl Stream<'_> {
             // 先在整块中查找候选位置（`Matcher::block_find`），只对含候选的行逐行匹配，其余行只
             // 统计行数：大多数块里没有任何匹配。整块查找把 `\n`、`\r\n`、`\r` 都当作换行，而大
             // 文件只按 `\n` 分行、行内单独的 `\r` 是内容，含这种 `\r` 的块不能用整块查找。
-            let flow = if self.matcher.has_block()
-                && let Ok(text) = std::str::from_utf8(lines)
+            let utf8 = std::str::from_utf8(lines);
+            if let Some(probe) = &mut probe
+                && !probe.found
+            {
+                if large && utf8.is_err() {
+                    probe.observe(String::from_utf8_lossy(lines).as_bytes());
+                } else {
+                    probe.observe(lines);
+                }
+            }
+            // 普通匹配收满后只读到第一个候选标记。小文件仍检查编码，以便必要时重新解码。
+            let flow = if self.matches.len() >= self.limit {
+                if !large {
+                    utf8.ok()?;
+                }
+                ControlFlow::Break(())
+            } else if self.matcher.has_block()
+                && let Ok(text) = utf8
                 && !(large && has_lone_cr(lines))
             {
                 self.candidates(text, large, eof)
             } else if large {
                 self.large_lines(lines, eof)
             } else {
-                let text = std::str::from_utf8(lines).ok()?;
+                let text = utf8.ok()?;
                 let (matcher, limit, matches) = (self.matcher, self.limit, &mut self.matches);
                 for_each_line(text, self.index, eof, |index, line| {
                     collect(matcher, index, line, matches, limit)
@@ -241,7 +283,8 @@ impl Stream<'_> {
             };
             match flow {
                 ControlFlow::Continue(next) => self.index = next,
-                ControlFlow::Break(()) => return Some(()),
+                ControlFlow::Break(()) if probe.as_ref().is_none_or(|p| p.found) => return Some(()),
+                ControlFlow::Break(()) => {}
             }
             if eof || cancel.load(Relaxed) {
                 return Some(());

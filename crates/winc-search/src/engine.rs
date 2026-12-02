@@ -10,8 +10,7 @@ use std::thread;
 use winc_core::Lines;
 
 use crate::lines::{LineMatch, search_lines};
-use crate::matcher::Matcher;
-use crate::query::Filter;
+use crate::query::{CompiledQuery, Filter};
 use crate::scan::search_file;
 use crate::walk::{
     dependency_folders, is_listed_file, nested_repositories, walker, walker_with_ignored,
@@ -94,9 +93,10 @@ impl Scope {
 /// 一次搜索共用的匹配数上限与停止标志。
 pub struct Budget {
     limit: usize,
+    continue_at_limit: bool,
     /// 已记入的匹配数，由多个线程共用。
     count: AtomicUsize,
-    /// 是否因达到上限而停止，即结果不全。
+    /// 普通匹配数是否达到上限，结果可能不全。
     truncated: AtomicBool,
     /// 搜索是否应当停止：被取消，或达到了上限。
     stop: AtomicBool,
@@ -107,6 +107,7 @@ impl Budget {
     pub fn new(limit: usize) -> Self {
         Self {
             limit,
+            continue_at_limit: false,
             count: AtomicUsize::new(0),
             truncated: AtomicBool::new(false),
             stop: AtomicBool::new(false),
@@ -123,7 +124,7 @@ impl Budget {
     }
 
     /// 记入一个文件的匹配 `matches`，截去超出上限的部分（可能截空）；达到上限时记下结果不全，
-    /// 让各线程停止，返回 `Break`。
+    /// 常规搜索返回 `Break` 并停止，仍需标记候选文件时返回 `Continue`。
     pub fn take(&self, matches: &mut Vec<LineMatch>) -> ControlFlow<()> {
         let before = self.count.fetch_add(matches.len(), Relaxed);
         let left = self.limit.saturating_sub(before);
@@ -132,8 +133,12 @@ impl Budget {
         }
         matches.truncate(left);
         self.truncated.store(true, Relaxed);
-        self.stop();
-        ControlFlow::Break(())
+        if self.continue_at_limit {
+            ControlFlow::Continue(())
+        } else {
+            self.stop();
+            ControlFlow::Break(())
+        }
     }
 
     /// 记下结果不全：别处（远端主机上）的搜索达到了上限。
@@ -141,7 +146,7 @@ impl Budget {
         self.truncated.store(true, Relaxed);
     }
 
-    /// 是否因达到上限而停止，即结果不全。
+    /// 普通匹配数是否达到上限，结果可能不全。
     pub fn truncated(&self) -> bool {
         self.truncated.load(Relaxed)
     }
@@ -162,20 +167,30 @@ impl Budget {
     }
 }
 
+impl CompiledQuery {
+    /// 为一次遍历分配匹配数上限。普通匹配收满后，只有带候选规则的查询还需遍历文件。
+    pub fn budget(&self, limit: usize) -> Budget {
+        Budget {
+            continue_at_limit: self.candidates.is_some(),
+            ..Budget::new(limit)
+        }
+    }
+}
+
 /// 搜索文件的一个线程：各自持有匹配器的副本和读文件的缓冲。
 pub struct Searcher<'a> {
     /// 每个线程各一个：正则的每个副本有自己的缓存，多个线程共用一个时会争用缓存。
-    matcher: Matcher,
+    query: CompiledQuery,
     /// 读文件的缓冲，同一线程复用。
     buffer: Vec<u8>,
     budget: &'a Budget,
 }
 
 impl<'a> Searcher<'a> {
-    /// 按 `matcher` 搜索，匹配数计入 `budget`。
-    pub fn new(matcher: &Matcher, budget: &'a Budget) -> Self {
+    /// 按 `query` 搜索，匹配数计入 `budget`。
+    pub fn new(query: &CompiledQuery, budget: &'a Budget) -> Self {
         Self {
-            matcher: matcher.clone(),
+            query: query.clone(),
             buffer: Vec::new(),
             budget,
         }
@@ -186,7 +201,7 @@ impl<'a> Searcher<'a> {
     pub fn file(&mut self, path: &Path) -> Option<(Vec<LineMatch>, bool)> {
         let limit = self.budget.remaining()?;
         let (matches, lossy) = search_file(
-            &self.matcher,
+            &self.query.matcher,
             &mut self.buffer,
             path,
             limit,
@@ -195,9 +210,36 @@ impl<'a> Searcher<'a> {
         (!matches.is_empty()).then_some((matches, lossy))
     }
 
+    /// 同一遍读文件时同时记录普通匹配和候选文件标记。标记本身不占一个结果。
+    pub fn scan_file(&mut self, path: &Path) -> (Option<(Vec<LineMatch>, bool)>, bool) {
+        let Some(mut probe) = self.query.probe(path) else {
+            return (self.file(path), false);
+        };
+        let found = crate::scan::scan_file(
+            &self.query.matcher,
+            &mut self.buffer,
+            path,
+            self.budget.remaining().unwrap_or(0),
+            self.budget.stop_flag(),
+            Some(&mut probe),
+        );
+        let candidate = found.is_some() && probe.found;
+        (found.filter(|(matches, _)| !matches.is_empty()), candidate)
+    }
+
+    /// 在已打开文档的原文块中查找同一候选文件标记。
+    pub fn candidate_in<'b>(&self, path: &Path, chunks: impl Iterator<Item = &'b str>) -> bool {
+        self.query.probe(path).is_some_and(|mut probe| {
+            chunks.into_iter().any(|chunk| {
+                probe.observe(chunk.as_bytes());
+                probe.found
+            })
+        })
+    }
+
     /// 搜索内存中的文本（有未保存修改的文档）；没有匹配时返回 `None`。
     pub fn text(&self, text: &impl Lines) -> Option<Vec<LineMatch>> {
-        let matches = search_lines(&self.matcher, text, self.budget.remaining()?);
+        let matches = search_lines(&self.query.matcher, text, self.budget.remaining()?);
         (!matches.is_empty()).then_some(matches)
     }
 }
@@ -209,7 +251,7 @@ impl<'a> Searcher<'a> {
 /// 处理新的文件。
 pub fn search_parallel(
     paths: impl Iterator<Item = PathBuf>,
-    matcher: &Matcher,
+    query: &CompiledQuery,
     budget: &Budget,
     visit: impl Fn(&mut Searcher<'_>, &Path) -> ControlFlow<()> + Sync,
 ) {
@@ -226,14 +268,14 @@ pub fn search_parallel(
     thread::scope(|scope| {
         for _ in 1..threads {
             scope.spawn(|| {
-                let mut searcher = Searcher::new(matcher, budget);
+                let mut searcher = Searcher::new(query, budget);
                 while let Some(path) = queue.pop() {
                     handle(&mut searcher, &path);
                 }
             });
         }
 
-        let mut searcher = Searcher::new(matcher, budget);
+        let mut searcher = Searcher::new(query, budget);
         for path in paths {
             if budget.stopped() {
                 break;

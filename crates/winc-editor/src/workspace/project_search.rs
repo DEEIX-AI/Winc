@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex, PoisonError, atomic::Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use ropey::Rope;
-use winc_search::{Budget, Filter, Matcher, Searcher};
+use winc_search::{Budget, CompiledQuery, Filter, Searcher};
 pub use winc_search::{LineMatch, MAX_THREADS, Query};
 
 use crate::document::{Document, DocumentId};
@@ -110,6 +110,7 @@ enum SearchError {
 /// 后台线程发给界面线程的消息。
 enum Message {
     File(FileResult),
+    Candidate(PathBuf, String),
     Done,
 }
 
@@ -146,6 +147,8 @@ impl Drop for Job {
 pub struct ProjectSearch {
     /// 按路径排序；搜索过程中陆续插入新文件的结果。
     pub results: Vec<FileResult>,
+    /// 当前范围内可能需要复核的文件及其显示路径；不计入匹配结果。
+    pub candidates: std::collections::BTreeMap<PathBuf, String>,
     /// 当前结果对应的条件和工作区根目录。
     query: Option<Query>,
     root: PathBuf,
@@ -154,8 +157,8 @@ pub struct ProjectSearch {
     /// 各个附加目录在相对路径中的前缀和目录，每次 [`Self::start`] 时确定。
     labelled: Arc<[(String, PathBuf)]>,
     /// 按 `query` 编译好的匹配器，重新搜索个别文件时复用；查询为空或无法编译时为 `None`。
-    matcher: Option<Matcher>,
-    /// [`Self::start`] 收到的唤醒回调，后台重新搜索一批文件时同样使用；与 `matcher` 同时设置。
+    compiled: Option<CompiledQuery>,
+    /// [`Self::start`] 收到的唤醒回调，后台重新搜索一批文件时同样使用；与 `compiled` 同时设置。
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
     total: usize,
     truncated: bool,
@@ -242,8 +245,8 @@ impl ProjectSearch {
             return;
         }
 
-        let matcher = match Matcher::requiring(&query.text, query.options(), &query.required) {
-            Ok(matcher) => matcher,
+        let compiled = match query.compile() {
+            Ok(compiled) => compiled,
             Err(error) => {
                 let error = error.to_string();
                 let message = winc_i18n::t!("workspace-search-regex-error", error = error);
@@ -263,7 +266,7 @@ impl ProjectSearch {
             }
         };
 
-        self.matcher = Some(matcher);
+        self.compiled = Some(compiled);
         self.wake = Some(wake);
         let source = match mode {
             Mode::Dependencies => Source::Dependencies,
@@ -286,8 +289,9 @@ impl ProjectSearch {
         self.version += 1;
         self.job = None;
         self.results = Vec::new();
+        self.candidates.clear();
         self.query = None;
-        self.matcher = None;
+        self.compiled = None;
         self.wake = None;
         self.total = 0;
         self.truncated = false;
@@ -306,6 +310,9 @@ impl ProjectSearch {
         loop {
             match job.receiver.try_recv() {
                 Ok(Message::File(file)) => batch.push(file),
+                Ok(Message::Candidate(path, relative)) => {
+                    self.candidates.insert(path, relative);
+                }
                 Ok(Message::Done) | Err(TryRecvError::Disconnected) => {
                     done = true;
                     break;
@@ -322,14 +329,16 @@ impl ProjectSearch {
         let Some(job) = &self.job else {
             return;
         };
-        let batch = job
-            .receiver
-            .iter()
-            .map_while(|message| match message {
-                Message::File(file) => Some(file),
-                Message::Done => None,
-            })
-            .collect();
+        let mut batch = Vec::new();
+        for message in &job.receiver {
+            match message {
+                Message::File(file) => batch.push(file),
+                Message::Candidate(path, relative) => {
+                    self.candidates.insert(path, relative);
+                }
+                Message::Done => break,
+            }
+        }
         self.finish(batch, true);
     }
 
@@ -409,7 +418,9 @@ impl ProjectSearch {
     ///
     /// 按当前查询计：查询变化后重新编译匹配器，标记随之清除。
     pub fn gave_up(&self) -> bool {
-        self.matcher.as_ref().is_some_and(Matcher::gave_up)
+        self.compiled
+            .as_ref()
+            .is_some_and(|q| q.matcher().gave_up())
     }
 
     /// 返回正则表达式或 glob 有误时的说明；没有错误时返回 `None`。
@@ -457,7 +468,7 @@ impl ProjectSearch {
     /// [`Self::refresh_files`]），不在当前线程等待网络。后台正在重新搜索的一批文件中也有它时，
     /// 以这里的结果为准。
     pub fn refresh_file(&mut self, path: &Path, rope: Option<&Rope>) {
-        let Some(matcher) = &self.matcher else {
+        let Some(compiled) = &self.compiled else {
             return;
         };
         if rope.is_none() && winc_backend::is_remote(path) {
@@ -465,7 +476,7 @@ impl ProjectSearch {
             return;
         }
         let budget = Budget::new(MAX_RESULTS);
-        let mut searcher = Searcher::new(matcher, &budget);
+        let mut searcher = Searcher::new(compiled, &budget);
         let found = match rope {
             Some(rope) => searcher.text(rope).map(|matches| (matches, false)),
             None => searcher.file(path),
@@ -500,7 +511,7 @@ impl ProjectSearch {
     /// 这一批文件合计最多收 [`MAX_RESULTS`] 处。
     pub fn refresh_files(&mut self, files: impl IntoIterator<Item = (PathBuf, Option<Rope>)>) {
         let files: Vec<_> = files.into_iter().collect();
-        if self.matcher.is_none() || files.is_empty() {
+        if self.compiled.is_none() || files.is_empty() {
             return;
         }
         let (mut paths, mut dirty) = match &mut self.job {

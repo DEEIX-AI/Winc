@@ -8,7 +8,9 @@ use std::sync::atomic::AtomicBool;
 
 use winc_core::Lines;
 use winc_search::text::decode;
-use winc_search::{LARGE_FILE, Options, for_each_line, looks_binary, search_file, search_lines};
+use winc_search::{
+    LARGE_FILE, Matcher, Options, for_each_line, looks_binary, search_file, search_lines,
+};
 
 use super::*;
 use crate::test_util::scratch;

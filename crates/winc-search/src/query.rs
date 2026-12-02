@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use ignore::overrides::{Override, OverrideBuilder};
 
-use crate::matcher::Options;
+use crate::candidate::{CandidateFiles, FileProbe};
+use crate::matcher::{Matcher, Options};
 
 /// 在多个文件中搜索的条件：查询文本、匹配选项和路径过滤规则。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -28,9 +29,35 @@ pub struct Query {
     /// 每处匹配都含有的一段文字，大小写规则与 `case_sensitive` 相同，用于跳过不含它的内容；
     /// 为空时没有这项信息。
     pub required: String,
+    /// 在逐行搜索时额外标记符合条件的文件，留给调用方复核。
+    pub candidate: Option<crate::CandidatePattern>,
 }
 
 impl Query {
+    /// 编译一次项目查询，本机和远端的文件遍历使用同样的匹配规则。
+    ///
+    /// # Errors
+    ///
+    /// 查询或候选文件的正则表达式无效时返回错误说明。
+    pub fn compile(&self) -> Result<CompiledQuery, String> {
+        let matcher = Matcher::requiring(&self.text, self.options(), &self.required)?;
+        // 字节预筛选只适用于区分大小写的必含文字。
+        let required = if self.case_sensitive {
+            self.required.as_str()
+        } else {
+            ""
+        };
+        let candidates = self
+            .candidate
+            .as_ref()
+            .map(|rule| CandidateFiles::new(rule, required))
+            .transpose()?;
+        Ok(CompiledQuery {
+            matcher,
+            candidates,
+        })
+    }
+
     /// 返回匹配选项。
     pub fn options(&self) -> Options {
         Options {
@@ -38,6 +65,24 @@ impl Query {
             whole_word: self.whole_word,
             regex: self.regex,
         }
+    }
+}
+
+/// 项目搜索的匹配器和可选的候选文件规则。后台线程各持一份正则缓存。
+#[derive(Clone)]
+pub struct CompiledQuery {
+    pub(crate) matcher: Matcher,
+    pub(crate) candidates: Option<CandidateFiles>,
+}
+
+impl CompiledQuery {
+    /// 文本匹配器；各副本共用正则回溯超限的标志。
+    pub fn matcher(&self) -> &Matcher {
+        &self.matcher
+    }
+
+    pub(crate) fn probe(&self, path: &Path) -> Option<FileProbe<'_>> {
+        self.candidates.as_ref()?.probe(path)
     }
 }
 

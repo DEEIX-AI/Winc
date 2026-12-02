@@ -102,9 +102,7 @@ impl Walk {
 
     /// 在远端搜索并把结果送给界面线程；远端没能搜完时记下结果不全。
     pub(super) fn search_remote(&self, remote: &Remote, sender: &Sender<Message>) {
-        let Some(limit) = self.run.budget.remaining() else {
-            return;
-        };
+        let limit = self.run.budget.remaining().unwrap_or(0);
         if self.run.budget.stopped() {
             return;
         }
@@ -139,9 +137,16 @@ impl Walk {
                         self.run.budget.mark_truncated();
                     }
                     if gave_up {
-                        self.matcher.mark_gave_up();
+                        self.compiled.matcher().mark_gave_up();
                     }
                     return Ok(());
+                }
+                Some(Record::Candidate(path)) => {
+                    let path = winc_backend::virtual_path(&remote.target, &path);
+                    if self.mark_candidate(&path, sender).is_break() {
+                        return Ok(());
+                    }
+                    None
                 }
                 Some(Record::File {
                     path,
@@ -157,8 +162,17 @@ impl Walk {
                         .skipped
                         .get(index)
                         .ok_or(io::ErrorKind::InvalidData)?;
-                    (self.dirty.get(path))
-                        .and_then(|rope| Searcher::new(&self.matcher, &self.run.budget).text(rope))
+                    let Some(rope) = self.dirty.get(path) else {
+                        continue;
+                    };
+                    let searcher = Searcher::new(&self.compiled, &self.run.budget);
+                    if searcher.candidate_in(path, rope.chunks())
+                        && self.mark_candidate(path, sender).is_break()
+                    {
+                        return Ok(());
+                    }
+                    searcher
+                        .text(rope)
                         .map(|matches| (path.clone(), matches, false))
                 }
             };
