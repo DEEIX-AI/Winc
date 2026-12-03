@@ -36,6 +36,7 @@ lsp-elsewhere = Language server features for this file are provided in another w
 lsp-menu = Language Server
 lsp-log = Show Server Log
 lsp-log-name = “{ $server }” Log
+lsp-shared-log-name = “{ $server }” Shared Server Log
 lsp-problems = Show Problems
 lsp-no-problems = No problems reported by language servers
 lsp-problem-line = Line { $line }

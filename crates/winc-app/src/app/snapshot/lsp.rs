@@ -57,15 +57,23 @@ while IFS=' ' read -r header length && IFS= read -r blank; do
             fix='"codeActionProvider":{"resolveProvider":true},"executeCommandProvider":{"commands":["sample.fix"]}'
             cards='"hoverProvider":true,"documentHighlightProvider":true,"completionProvider":{"resolveProvider":true,"triggerCharacters":["."]},"signatureHelpProvider":{"triggerCharacters":["(",","]}'
             symbols='"documentSymbolProvider":true,"semanticTokensProvider":{"legend":{"tokenTypes":["parameter","function"],"tokenModifiers":[]},"full":{"delta":true},"range":true}'
-            send "{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"capabilities\":{$common,$sync,$edits,$fix,$cards,$symbols}}}"
+            workspace=
+            if [ "$fail" = folders ]; then
+                workspace=',"workspace":{"workspaceFolders":{"supported":true,"changeNotifications":"folders"}}'
+            fi
+            if [ "$fail" = first-fails ] && [ -f fail-initialize ]; then
+                exit 1
+            fi
+            send "{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"capabilities\":{$common,$sync,$edits,$fix,$cards,$symbols$workspace}}}"
             ;;
         *'"method":"textDocument/didOpen"'*)
             opened=${body#*'"uri":"'}
             opened=${opened%%'"'*}
             case "$body" in
                 *"$uri"*) diagnose "$uri" ;;
-                *) if [ "$fail" = every ]; then diagnose "$opened"; fi ;;
+                *) case "$fail" in every|folders|first-fails) diagnose "$opened" ;; esac ;;
             esac
+            if [ "$fail" = folders ]; then diagnose "$uri"; fi
             send '{"jsonrpc":"2.0","method":"$/progress","params":{"token":"index","value":{"kind":"begin","title":"Indexing","percentage":45}}}'
             ;;
         *'"method":"textDocument/didChange"'*)
@@ -132,6 +140,9 @@ while IFS=' ' read -r header length && IFS= read -r blank; do
             esac
             edit='[{"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":7}},"newText":"fixed"}]'
             send "{\"jsonrpc\":\"2.0\",\"id\":\"apply-1\",\"method\":\"workspace/applyEdit\",\"params\":{\"edit\":{\"changes\":{\"$uri\":$edit}}}}"
+            ;;
+        *'"method":"workspace/didChangeWorkspaceFolders"'*|*'"id":"apply-1"'*)
+            send '{"jsonrpc":"2.0","method":"window/logMessage","params":{"type":3,"message":"Acknowledged"}}'
             ;;
         *'"method":"textDocument/documentSymbol"'*)
             reply '[{"name":"Server symbol","kind":12,"range":{"start":{"line":0,"character":0},"end":{"line":2,"character":1}},"selectionRange":{"start":{"line":0,"character":3},"end":{"line":0,"character":7}}}]'

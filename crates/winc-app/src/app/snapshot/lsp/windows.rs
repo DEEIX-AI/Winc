@@ -557,3 +557,230 @@ fn edit_requests_queued_for_a_closing_window_are_answered() {
     });
     finish(winc, ws);
 }
+
+/// 创建两个相邻的独立项目，使用相同的命令和启动环境。
+fn sibling_projects(name: &str, mode: &str) -> (Workspace, ServerKey, tempfile::TempDir) {
+    let temp = tempfile::Builder::new().prefix(name).tempdir().unwrap();
+    let parent = winc_config::files::canonicalize(temp.path()).unwrap();
+    let dir = parent.join("alpha");
+    let other = parent.join("beta");
+    for root in [&dir, &other] {
+        winc_backend::fs::create_dir_all(root).unwrap();
+        winc_backend::fs::write(root.join("Cargo.toml"), "[package]\nname = \"sample\"\n").unwrap();
+        winc_backend::fs::write(root.join("short.rs"), "fn main() {}\n").unwrap();
+    }
+    let target = dir.join("unopened.rs");
+    winc_backend::fs::write(&target, "fn main() {}\n").unwrap();
+    let script = parent.join("fake-ls");
+    let trace = parent.join("messages.jsonl");
+    winc_backend::testing::write_script(&script, SERVER);
+    let uri = winc_lsp::file_uri(&target).unwrap();
+    let command = format!(
+        "\"{}\" \"{uri}\" \"{}\" {mode}",
+        script.display(),
+        trace.display()
+    );
+    let key = ServerKey {
+        root: dir.clone(),
+        program: script,
+        args: vec![uri.into(), trace.clone().into_os_string(), mode.into()],
+    };
+    let second = ServerKey {
+        root: other,
+        ..key.clone()
+    };
+    (
+        Workspace {
+            dir,
+            trace,
+            command,
+            key,
+        },
+        second,
+        temp,
+    )
+}
+
+/// 接收实际的后台唤醒，直到应用到达指定状态。
+fn wait_for_wake(
+    winc: &mut Winc,
+    wakes: &std::sync::mpsc::Receiver<u64>,
+    mut done: impl FnMut(&mut Winc) -> bool,
+) {
+    let until = Instant::now() + TIMEOUT;
+    loop {
+        winc.poll_lsp_for_test();
+        if done(winc) {
+            return;
+        }
+        wakes
+            .recv_timeout(until.saturating_duration_since(Instant::now()))
+            .unwrap();
+    }
+}
+
+/// 等待初始化期间仅登记第二个项目，获知能力后依次添加、隔离和移除目录。
+#[test]
+fn shared_lsp_projects_share_after_ready_and_keep_diagnostics_separate() {
+    let (ws, second, _temp) = sibling_projects("winc-lsp-share", "folders");
+    let mut winc = Winc::new(None, None);
+    let a = window(&mut winc, &ws, &ws.dir, &ws.dir.join("short.rs"));
+    let (wake, wakes) = std::sync::mpsc::channel();
+    winc.app(a).lsp_hub().borrow_mut().set_test_wake(wake);
+    winc.app(a).enable_lsp(ws.key.clone());
+    let b = window(&mut winc, &ws, &second.root, &second.root.join("short.rs"));
+    assert!(offers(winc.app(b), &second));
+    assert!(!winc.app(b).editor.active().unwrap().lsp_attached());
+    winc.app(b).enable_lsp(second.clone());
+    assert!(winc.app(b).lsp_hub().borrow().waiting(&second));
+    assert_eq!(
+        winc.app(b).lsp_status(),
+        Some(t!("lsp-starting", server = "fake-ls"))
+    );
+    let progress = t!("lsp-progress-percent", server = "fake-ls", percent = 45);
+    wait_for_wake(&mut winc, &wakes, |winc| {
+        [a, b].into_iter().all(|window| {
+            let app = winc.app(window);
+            diagnosed(app) && app.lsp_status().as_deref() == Some(progress.as_str())
+        })
+    });
+    assert_eq!(starts(&ws.trace), 1);
+
+    for (window, expected) in [(a, 2), (b, 1)] {
+        let app = winc.app(window);
+        let id = app.editor.active().unwrap().id;
+        app.run_lsp_command(MenuCommand::LspProblems, id);
+        let count = menu_commands(app)
+            .iter()
+            .filter(|(command, _)| matches!(command, MenuCommand::LspProblemFile(_)))
+            .count();
+        assert_eq!(count, expected);
+        app.dismiss_popup();
+    }
+
+    winc.app(b).jump_to(0, 5, 0);
+    winc.app(b).go_to_definition();
+    wait_for_wake(&mut winc, &wakes, |winc| {
+        winc.app(b).overlays.picker.places.is_some()
+    });
+    winc.app(b).close_picker();
+
+    let app = winc.app(b);
+    app.jump_to(0, 5, 0);
+    app.show_lsp_actions();
+    wait_for_wake(&mut winc, &wakes, |winc| {
+        winc.app(b).overlays.context_menu.is_some()
+    });
+    winc.set_active(a);
+    winc.app(b).run_menu_command(MenuCommand::LspApplyAction(0));
+    wait_for_wake(&mut winc, &wakes, |_| {
+        winc_backend::fs::read_to_string(&ws.trace)
+            .unwrap_or_default()
+            .contains(r#""id":"apply-1","result":{"applied":false"#)
+    });
+    assert_eq!(winc.app(a).editor.documents.len(), 1);
+    assert_eq!(winc.app(b).editor.documents.len(), 1);
+
+    winc.app(a).jump_to(0, 5, 0);
+    winc.app(a).show_lsp_actions();
+    wait_for_wake(&mut winc, &wakes, |winc| {
+        winc.app(a).overlays.context_menu.is_some()
+    });
+    winc.set_active(b);
+    winc.app(a).run_menu_command(MenuCommand::LspApplyAction(0));
+    wait_for_wake(&mut winc, &wakes, |_| {
+        winc_backend::fs::read_to_string(&ws.trace)
+            .unwrap_or_default()
+            .contains(r#""id":"apply-1","result":{"applied":true"#)
+    });
+    assert!(winc.app(a).editor.documents.iter().any(|doc| {
+        doc.path.as_deref() == Some(ws.dir.join("unopened.rs").as_path())
+            && doc
+                .text()
+                .rope()
+                .is_some_and(|text| text.to_string().starts_with("fn fixed("))
+    }));
+    assert_eq!(winc.app(b).editor.documents.len(), 1);
+
+    winc.app(b).stop_lsp(&second, true);
+    wait_for_wake(&mut winc, &wakes, |winc| {
+        diagnosed(winc.app(a)) && diagnosed(winc.app(b))
+    });
+    assert_eq!(starts(&ws.trace), 2);
+    winc.app(a).stop_lsp(&ws.key, false);
+    let first = winc_lsp::file_uri(&ws.dir).unwrap();
+    wait_for_wake(&mut winc, &wakes, |_| {
+        winc_backend::fs::read_to_string(&ws.trace)
+            .unwrap_or_default()
+            .lines()
+            .any(|line| {
+                line.contains(r#""method":"workspace/didChangeWorkspaceFolders""#)
+                    && line.contains(r#""removed":[{"uri":"#)
+                    && line.contains(&first)
+            })
+    });
+    assert!(!winc.app(a).editor.active().unwrap().lsp_attached());
+    assert!(diagnosed(winc.app(b)));
+    assert_eq!(starts(&ws.trace), 2);
+    winc_backend::fs::remove_all(&ws.dir).unwrap();
+    winc.app(b).stop_lsp(&second, true);
+    wait_for_wake(&mut winc, &wakes, |winc| diagnosed(winc.app(b)));
+    assert_eq!(starts(&ws.trace), 3);
+
+    winc.app(b).leave_lsp();
+    wait_for_wake(&mut winc, &wakes, |winc| !winc.lsp_running_for_test());
+    let calls = methods(&ws.trace);
+    assert_eq!(
+        &calls[calls.len() - 3..],
+        ["textDocument/didClose", "shutdown", "exit"]
+    );
+}
+
+/// 初始化未提供目录变更支持或直接失败时，等候的项目仍可启动。
+#[test]
+fn shared_lsp_projects_fall_back_after_initialization() {
+    for (mode, failed) in [("every", false), ("first-fails", true)] {
+        let (ws, second, _temp) = sibling_projects("winc-lsp-fallback", mode);
+        if failed {
+            winc_backend::fs::write(ws.dir.join("fail-initialize"), "").unwrap();
+        }
+        let mut winc = Winc::new(None, None);
+        let a = window(&mut winc, &ws, &ws.dir, &ws.dir.join("short.rs"));
+        let (wake, wakes) = std::sync::mpsc::channel();
+        let hub = winc.app(a).lsp_hub();
+        hub.borrow_mut().set_test_wake(wake);
+        winc.app(a).enable_lsp(ws.key.clone());
+        let b = window(&mut winc, &ws, &second.root, &second.root.join("short.rs"));
+        winc.app(b).enable_lsp(second.clone());
+        assert!(hub.borrow().waiting(&second));
+        wait_for_wake(&mut winc, &wakes, |winc| {
+            diagnosed(winc.app(b)) && (failed || diagnosed(winc.app(a)))
+        });
+        assert_eq!(starts(&ws.trace), 2);
+        assert!(
+            !methods(&ws.trace)
+                .iter()
+                .any(|method| method == "workspace/didChangeWorkspaceFolders")
+        );
+        assert_eq!(diagnosed(winc.app(a)), !failed);
+        if !failed {
+            let nested = second.root.join("nested");
+            let file = nested.join("lib.rs");
+            winc_backend::fs::create_dir_all(&nested).unwrap();
+            winc_backend::fs::write(nested.join("Cargo.toml"), "[package]\nname = \"nested\"\n")
+                .unwrap();
+            winc_backend::fs::write(&file, "fn nested() {}\n").unwrap();
+            let c = window(&mut winc, &ws, &nested, &file);
+            let app = winc.app(c);
+            app.config.lsp_auto_start = Some(true);
+            app.forget_lsp_probes();
+            let id = app.editor.active().unwrap().id;
+            app.probe_lsp(id, false);
+            assert_eq!(app.lsp_probed_server(id), Some(&second));
+            wait_for_wake(&mut winc, &wakes, |winc| diagnosed(winc.app(c)));
+            assert_eq!(starts(&ws.trace), 2);
+        }
+        winc.app(b).stop_all_lsp();
+        wait_for_wake(&mut winc, &wakes, |winc| !winc.lsp_running_for_test());
+    }
+}

@@ -65,8 +65,7 @@ impl App {
             && !self.state.lsp_ignored.contains(&key.root)
             && (self.config.lsp_auto_start == Some(true)
                 || self.state.lsp_approved.contains(&key.record()))
-            && !(self.link.shared.lsp.borrow().get(key))
-                .is_some_and(|server| server.client.is_none() && server.error.is_some())
+            && self.link.shared.lsp.borrow().allows_auto_start(key)
     }
 
     /// 记下用户为该项目启用了 `key`，之后需要时直接启动。

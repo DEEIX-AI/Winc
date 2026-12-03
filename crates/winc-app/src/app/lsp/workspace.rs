@@ -60,6 +60,8 @@ struct LoadedEdit {
 
 /// 后台读取的结果及处理后要执行的操作。
 pub(crate) struct WorkspaceResult {
+    /// 发起编辑的工作区。
+    key: ServerKey,
     /// 原服务器的运行标识。
     wake: u64,
     /// 完成后要执行的操作。
@@ -79,10 +81,17 @@ impl std::fmt::Debug for WorkspaceResult {
 
 impl App {
     /// 校验文档版本，已有内容直接使用，尚未打开的文件交给后台读取。
-    pub(super) fn apply_lsp_workspace(&mut self, wake: u64, edit: WorkspaceEdit, after: AfterEdit) {
-        let prepared = self.prepare_workspace(wake, edit);
+    pub(super) fn apply_lsp_workspace(
+        &mut self,
+        key: ServerKey,
+        wake: u64,
+        edit: WorkspaceEdit,
+        after: AfterEdit,
+    ) {
+        let prepared = self.prepare_workspace(&key, wake, edit);
         let Some((encoding, open, unopened)) = prepared else {
             self.finish_lsp_workspace(WorkspaceResult {
+                key,
                 wake,
                 after,
                 edit: None,
@@ -91,6 +100,7 @@ impl App {
         };
         if unopened.is_empty() {
             self.finish_lsp_workspace(WorkspaceResult {
+                key,
                 wake,
                 after,
                 edit: Some(Prepared {
@@ -115,6 +125,7 @@ impl App {
                 })
                 .collect::<Option<Vec<_>>>();
             WorkspaceResult {
+                key,
                 wake,
                 after,
                 edit: loaded.map(|loaded| Prepared { open, loaded }),
@@ -135,6 +146,7 @@ impl App {
     /// 任一目标已在另一个窗口中打开时舍弃整组编辑，无论该文档是否与服务器关联。
     fn prepare_workspace(
         &mut self,
+        key: &ServerKey,
         wake: u64,
         edit: WorkspaceEdit,
     ) -> Option<(PositionEncoding, Vec<OpenEdit>, Vec<Unopened>)> {
@@ -143,7 +155,12 @@ impl App {
         }
         let hub = self.lsp_hub();
         let hub = hub.borrow();
-        let (key, server) = hub.find(wake)?;
+        let server = hub
+            .get(key)
+            .filter(|server| server.live() && server.wake == wake)?;
+        if !hub.uses(key, self.lsp_owner()) {
+            return None;
+        }
         let encoding = server.caps.as_ref()?.encoding;
         let session = self.lsp.sessions.get(key);
         let mut open = Vec::new();
@@ -155,7 +172,9 @@ impl App {
             let given = winc_lsp::file_path(&item.uri)?;
             let path = self.editor.document_path(&given);
             // 另一个窗口中打开的文件可能有未保存的修改，在本窗口中修改会产生两份不同的副本。
-            if elsewhere(&item.uri)
+            if !server.allows_edit_path(key, &given)
+                || !server.allows_edit_path(key, &path)
+                || elsewhere(&item.uri)
                 || self.open_in_other_window(&path)
                 || self.open_in_other_window(&given)
             {
@@ -209,12 +228,42 @@ impl App {
 
     /// 确认从发起读取到现在目标未变，再按文档提交事务。
     pub(super) fn finish_lsp_workspace(&mut self, result: WorkspaceResult) {
-        let WorkspaceResult { wake, after, edit } = result;
+        let WorkspaceResult {
+            key,
+            wake,
+            after,
+            edit,
+        } = result;
         let hub = self.lsp_hub();
-        let Some(key) = hub.borrow().find(wake).map(|(key, _)| key.clone()) else {
-            return;
+        let owner = self.lsp_owner();
+        let permitted = {
+            let hub = hub.borrow();
+            let Some(server) = hub
+                .get(&key)
+                .filter(|server| server.live() && server.wake == wake)
+            else {
+                return;
+            };
+            if !hub.uses(&key, owner)
+                || matches!(after, AfterEdit::Reply(ticket) if !hub.owns_edit(&key, ticket, owner))
+            {
+                return;
+            }
+            edit.as_ref().is_some_and(|edit| {
+                edit.open.iter().all(|job| {
+                    self.editor
+                        .document(job.id)
+                        .and_then(|doc| doc.path.as_deref())
+                        .is_some_and(|path| {
+                            server.allows_edit_path(&key, path) && !self.open_in_other_window(path)
+                        })
+                }) && edit
+                    .loaded
+                    .iter()
+                    .all(|job| server.allows_edit_path(&key, &job.path))
+            })
         };
-        let applied = edit.is_some_and(|edit| self.commit_workspace(edit));
+        let applied = permitted && edit.is_some_and(|edit| self.commit_workspace(edit));
         if let AfterEdit::Reply(ticket) = after {
             let outcome = if applied {
                 Ok(())
@@ -225,7 +274,7 @@ impl App {
         } else if !applied {
             self.hint_at_name(t!("lsp-edit-failed"));
         } else if let AfterEdit::Action(Some(command)) = after {
-            self.execute_lsp_action(wake, command);
+            self.execute_lsp_action(&key, wake, command);
         }
     }
 

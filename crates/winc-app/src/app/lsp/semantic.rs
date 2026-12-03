@@ -279,9 +279,10 @@ impl App {
             return;
         };
         let hub = self.lsp_hub();
-        let options = (hub.borrow().servers())
-            .find(|(_, server)| server.wake == wake)
-            .and_then(|(_, server)| server.caps.as_ref()?.interactive.semantic.clone());
+        let options = hub
+            .borrow()
+            .find(wake)
+            .and_then(|server| server.caps.as_ref()?.interactive.semantic.clone());
         let Some(options) = options else {
             return;
         };
@@ -335,8 +336,18 @@ impl App {
             .editor
             .document(result.doc)
             .is_some_and(|doc| doc.revision == result.revision && doc.lsp_attached())
-            || !(self.link.shared.lsp.borrow().find(result.wake)).is_some_and(|(key, _)| {
-                (self.lsp.sessions.get(key)).is_some_and(|s| s.documents.contains_key(&result.doc))
+            || !self.lsp.key(result.doc).is_some_and(|key| {
+                self.link
+                    .shared
+                    .lsp
+                    .borrow()
+                    .get(key)
+                    .is_some_and(|server| server.live() && server.wake == result.wake)
+                    && self
+                        .lsp
+                        .sessions
+                        .get(key)
+                        .is_some_and(|s| s.documents.contains_key(&result.doc))
             })
         {
             return;

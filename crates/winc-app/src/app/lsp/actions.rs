@@ -269,32 +269,45 @@ impl App {
                         Box::new(action),
                     )))
             });
-        } else {
-            self.apply_lsp_action(wake, action);
+        } else if let Some(key) = self
+            .editor
+            .active()
+            .and_then(|doc| self.lsp.key(doc.id))
+            .cloned()
+        {
+            self.apply_lsp_action(key, wake, action);
         }
     }
 
     /// 先应用操作内的文本修改，再执行其命令。
-    pub(super) fn apply_lsp_action(&mut self, wake: u64, action: CodeAction) {
+    pub(super) fn apply_lsp_action(&mut self, key: ServerKey, wake: u64, action: CodeAction) {
         if let Some(edit) = action.edit {
-            self.apply_lsp_workspace(wake, edit, AfterEdit::Action(action.command));
+            self.apply_lsp_workspace(key, wake, edit, AfterEdit::Action(action.command));
         } else if let Some(command) = action.command {
-            self.execute_lsp_action(wake, command);
+            self.execute_lsp_action(&key, wake, command);
         }
     }
 
     /// 按原服务器的会话执行操作中的命令。
-    pub(super) fn execute_lsp_action(&mut self, wake: u64, command: ServerCommand) {
+    pub(super) fn execute_lsp_action(
+        &mut self,
+        key: &ServerKey,
+        wake: u64,
+        command: ServerCommand,
+    ) {
         let owner = self.lsp_owner();
         let hub = self.lsp_hub();
         let mut hub = hub.borrow_mut();
-        let Some(key) = hub.find(wake).map(|(key, _)| key.clone()) else {
+        if !hub
+            .get(key)
+            .is_some_and(|server| server.live() && server.wake == wake)
+        {
             return;
-        };
-        let session = self.lsp.sessions.get(&key);
+        }
+        let session = self.lsp.sessions.get(key);
         if let Some(sent) = session.and_then(|session| session.documents.values().next()) {
             let request = Request::Interactive(InteractiveRequest::Execute(command));
-            hub.request(&key, owner, sent.uri.clone(), sent.revision, request);
+            hub.request(key, owner, sent.uri.clone(), sent.revision, request);
         }
     }
 

@@ -33,7 +33,7 @@ use winc_lsp::{Capabilities, Client, Diagnostics, ProgressToken, ProgressValue};
 use super::{App, UserEvent};
 pub(crate) use completion::{CompletionRow, symbol_kind};
 pub(crate) use hub::Hub;
-use hub::{Delivery, Owner, Server};
+use hub::{Delivery, Owner};
 pub(crate) use rename::RenameMarks;
 
 /// 工作区内的一种服务器命令。共享可执行文件的语言可以使用同一个进程。
@@ -75,6 +75,8 @@ pub struct Probe {
     start: bool,
     /// 查找到的服务器和根目录；改用包含该文件的运行中服务器时为该服务器。
     server: Result<ServerKey, String>,
+    /// 工具链固定文件的散列。外层空值表示读取受阻，内层空值表示未找到文件。
+    pin: Option<Option<u64>>,
     /// 改用包含该文件的运行中服务器之前查找到的服务器；未改用时为 `None`。
     own: Option<ServerKey>,
 }
@@ -207,12 +209,14 @@ impl App {
         let shell = self.format.formatter.shell().clone();
         let work = move || {
             let homes = home_spellings(winc_editor::wsl::home_dir(&path));
+            let mut pin = None;
             let server = winc_lsp::root_for(&path, language, folder.as_deref(), &homes)
                 .ok_or_else(|| t!("lsp-unavailable").to_owned())
                 .and_then(|root| {
                     let command = shell
                         .lsp_command(language, &root, configured.as_deref())
                         .map_err(|error| error.to_string())?;
+                    pin = toolchain_pin(&root, &homes);
                     Ok(ServerKey {
                         root,
                         program: PathBuf::from(command.get_program()),
@@ -227,6 +231,7 @@ impl App {
                 configured,
                 start,
                 server,
+                pin,
                 own: None,
             }
         };
@@ -265,16 +270,14 @@ impl App {
         let start = probe.start;
         self.lsp.probes.insert(id, probe);
         self.link_lsp_probes();
-        let offer = (!start).then(|| self.lsp.key(id).cloned()).flatten();
-        if let Some(key) = offer {
+        if start {
+            self.lsp_start_found(id);
+        } else if let Some(key) = self.lsp.key(id).cloned() {
             if self.auto_starts_lsp(&key) {
                 self.start_lsp(key);
             } else {
                 self.offer_lsp(key);
             }
-        }
-        if start {
-            self.lsp_start_found(id);
         }
         self.sync_lsp_documents();
         self.request_redraw();
@@ -296,12 +299,20 @@ impl App {
                 continue;
             }
             let Ok(key) = &mut probe.server else { continue };
-            if probe.own.is_some() || ignored.contains(&key.root) {
+            let own = probe.own.as_ref().unwrap_or(key);
+            if ignored.contains(&own.root) {
                 continue;
             }
-            if let Some(running) = hub.containing(key, &probe.path) {
-                hub.join(&running, owner);
-                probe.own = Some(std::mem::replace(key, running));
+            if let Some(running) = hub.containing(own, &probe.path, probe.pin) {
+                if running != *key {
+                    let previous = std::mem::replace(key, running);
+                    if probe.own.is_none() {
+                        probe.own = Some(previous);
+                    }
+                }
+                hub.join(key, owner);
+            } else if let Some(own) = probe.own.take() {
+                *key = own;
             }
         }
     }
@@ -346,7 +357,14 @@ impl App {
         if !self.lsp_enabled() {
             return;
         }
+        let pin = self
+            .lsp
+            .probes
+            .values()
+            .find(|probe| probe.own.as_ref().or(probe.server.as_ref().ok()) == Some(&key))
+            .and_then(|probe| probe.pin);
         let launch = hub::Launch {
+            pin,
             shell: self.format.formatter.shell().clone(),
             proxy: self.link.proxy.clone(),
         };
@@ -394,6 +412,8 @@ impl App {
     /// 窗口关闭时解除全部文档关联，不再使用各服务器；其他窗口仍在使用的服务器继续运行。
     pub(crate) fn leave_lsp(&mut self) {
         self.lsp_hub().borrow_mut().leave(self.lsp_owner());
+        self.lsp.probes.clear();
+        self.lsp.pending.clear();
         let sessions = std::mem::take(&mut self.lsp.sessions);
         for (id, _) in sessions.into_values().flat_map(|session| session.documents) {
             if let Some(doc) = self.editor.document_mut(id) {
@@ -409,7 +429,7 @@ impl App {
         if !self.lsp_running() {
             return;
         }
-        (self.lsp_hub().borrow_mut()).stop_all(self.lsp_owner());
+        (self.lsp_hub().borrow_mut()).stop_all();
         self.receive_lsp();
         self.request_redraw();
     }
@@ -498,7 +518,7 @@ impl App {
     /// 关联同根目录下已读取的文档，解除已关闭、更名或换语言的文档。
     pub(in crate::app) fn sync_lsp_documents(&mut self) {
         let hub = self.lsp_hub();
-        if !hub.borrow().running() {
+        if !self.lsp_enabled() || !hub.borrow().running() {
             self.lsp.elsewhere.clear();
             return;
         }
@@ -514,37 +534,47 @@ impl App {
             .filter(|(_, server)| server.live() && server.caps.is_some())
             .map(|(key, server)| (key.clone(), server.caps.clone()))
             .collect();
-        for (key, caps) in keys {
-            let Some(caps) = caps else { continue };
-            let belongs = |doc: &Document| {
-                let Some(probe) = probes.get(&doc.id) else {
-                    return false;
-                };
-                probe.server.as_ref().ok() == Some(&key)
-                    && doc.path.as_ref() == Some(&probe.path)
-                    && doc.highlighter.language().id == probe.language
-                    && probe.configured.as_ref() == config.get(probe.language)
-                    && probe.folder == folder
-                    && doc.supports_lsp()
+        let belongs = |key: &ServerKey, doc: &Document| {
+            let Some(probe) = probes.get(&doc.id) else {
+                return false;
             };
-            if self.editor.documents.iter().any(&belongs) {
-                hub.join(&key, owner);
-            }
-            let session = self.lsp.sessions.entry(key.clone()).or_default();
-            let removed: Vec<_> = (session.documents)
-                .extract_if(|id, _| !self.editor.document(*id).is_some_and(belongs))
+            probe.server.as_ref().ok() == Some(key)
+                && doc.path.as_ref() == Some(&probe.path)
+                && doc.highlighter.language().id == probe.language
+                && probe.configured.as_ref() == config.get(probe.language)
+                && probe.folder == folder
+                && doc.supports_lsp()
+        };
+        // 关闭原有目录中的文档后再向新目录打开，以免同一个 URI 被重复登记。
+        for (key, session) in &mut self.lsp.sessions {
+            let removed: Vec<_> = session
+                .documents
+                .extract_if(|id, _| {
+                    !self
+                        .editor
+                        .document(*id)
+                        .is_some_and(|doc| belongs(key, doc))
+                })
                 .collect();
             for (id, sent) in removed {
                 detached.push(id);
-                let requests = session.requests.extract_if(|_, pending| pending.doc == id);
-                for (_, pending) in requests {
-                    hub.cancel(&key, pending.id);
+                for (_, pending) in session.requests.extract_if(|_, pending| pending.doc == id) {
+                    hub.cancel(key, pending.id);
                 }
-                hub.close(&key, &sent.uri, owner);
+                hub.close(key, &sent.uri, owner);
                 if let Some(doc) = self.editor.document_mut(id) {
                     doc.detach_lsp();
                 }
             }
+        }
+        for (key, caps) in keys {
+            let Some(caps) = caps else { continue };
+            let belongs = |doc: &Document| belongs(&key, doc);
+            if !self.editor.documents.iter().any(belongs) {
+                continue;
+            }
+            hub.join(&key, owner);
+            let session = self.lsp.sessions.entry(key.clone()).or_default();
             for doc in self.editor.documents.iter_mut().filter(|doc| belongs(doc)) {
                 if let Some(sent) = session.documents.get_mut(&doc.id)
                     && doc.lsp_attached()
@@ -670,6 +700,9 @@ impl App {
                     redraw |= active.as_ref() == Some(&key);
                 }
                 Delivery::Diagnostics(key, diagnostics) => {
+                    if !hub.borrow().uses(&key, self.lsp_owner()) {
+                        continue;
+                    }
                     let session = self.lsp.sessions.entry(key.clone()).or_default();
                     let (id, keep) = take_diagnostics(session, &mut self.editor, &diagnostics);
                     redraw |= id.is_some_and(|id| visible.contains(&id));
@@ -693,14 +726,22 @@ impl App {
                     let lane = (session.requests.iter())
                         .find_map(|(&lane, pending)| (pending.id == id).then_some(lane));
                     if let Some(pending) = lane.and_then(|lane| session.requests.remove(&lane))
-                        && hub.borrow().get(&key).is_some_and(Server::live)
+                        && hub
+                            .borrow()
+                            .get(&key)
+                            .is_some_and(|server| server.live() && server.wake == wake)
                         && revision == pending.revision
                         && (session.documents.get(&pending.doc)).is_some_and(|s| s.uri == uri)
                     {
                         responses.push((wake, pending, result));
                     }
                 }
-                Delivery::ApplyEdit { wake, ticket, edit } => edits.push((wake, ticket, edit)),
+                Delivery::ApplyEdit {
+                    key,
+                    wake,
+                    ticket,
+                    edit,
+                } => edits.push((key, wake, ticket, edit)),
                 Delivery::SemanticRefresh(key) => {
                     let docs: Vec<_> = (self.lsp.sessions.get(&key))
                         .map(|session| session.documents.keys().copied().collect())
@@ -720,12 +761,19 @@ impl App {
             self.close_lsp_problems();
         }
         // 服务器发起的编辑先于同步处理：尚未发送的修改说明编辑依据的是旧文本，据此拒绝。
-        for (wake, ticket, edit) in edits {
-            self.apply_lsp_workspace(wake, edit, workspace::AfterEdit::Reply(ticket));
+        for (key, wake, ticket, edit) in edits {
+            self.apply_lsp_workspace(key, wake, edit, workspace::AfterEdit::Reply(ticket));
         }
         self.sync_lsp_documents();
         for (wake, pending, result) in responses {
-            self.lsp_response(wake, pending, result);
+            if let Some(key) = self.lsp.key(pending.doc)
+                && hub
+                    .borrow()
+                    .get(key)
+                    .is_some_and(|server| server.live() && server.wake == wake)
+            {
+                self.lsp_response(wake, pending, result);
+            }
         }
         if redraw {
             self.request_redraw();
@@ -837,6 +885,36 @@ fn home_spellings(home: Option<PathBuf>) -> Vec<PathBuf> {
     let real = winc_config::files::canonicalize(&home).ok();
     let real = real.filter(|real| *real != home);
     std::iter::once(home).chain(real).collect()
+}
+
+/// 沿项目父目录查找最近的工具链固定文件。超出读取上限或访问失败时禁止跨目录共用。
+fn toolchain_pin(root: &std::path::Path, homes: &[PathBuf]) -> Option<Option<u64>> {
+    use std::hash::{Hash, Hasher};
+
+    const MARKERS: &[&str] = &[
+        "rust-toolchain.toml",
+        "rust-toolchain",
+        ".tool-versions",
+        "mise.toml",
+        ".mise.toml",
+    ];
+    for dir in root
+        .ancestors()
+        .take_while(|dir| !homes.iter().any(|home| home.starts_with(dir)))
+    {
+        for name in MARKERS {
+            match winc_backend::fs::read_range(dir.join(name), 0, 64 * 1024) {
+                Ok((bytes, true)) => {
+                    let mut hasher = std::hash::DefaultHasher::new();
+                    bytes.hash(&mut hasher);
+                    return Some(Some(hasher.finish()));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                _ => return None,
+            }
+        }
+    }
+    Some(None)
 }
 
 /// 需要回到界面线程处理的语言服务器后台结果。

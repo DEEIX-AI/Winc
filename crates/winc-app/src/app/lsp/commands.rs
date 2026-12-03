@@ -144,7 +144,11 @@ impl App {
         };
         let hub = self.link.shared.lsp.borrow();
         let Some(server) = hub.get(key) else {
-            return Some(LspState::Idle(Some(key)));
+            return Some(if hub.waiting(key) {
+                LspState::Starting(key)
+            } else {
+                LspState::Idle(Some(key))
+            });
         };
         Some(if let Some(error) = &server.error {
             LspState::Failed(key, error.clone())
@@ -184,13 +188,17 @@ impl App {
         let hub = self.link.shared.lsp.borrow();
         let server = key.and_then(|key| hub.get(key));
         let running = server.is_some_and(|s| s.client.is_some() && !s.stopping);
+        let waiting = key.is_some_and(|key| hub.waiting(key));
         let failed = server.is_some_and(|s| s.error.is_some());
         let logged = server.is_some();
         drop(hub);
         let eligible = doc.supports_lsp();
         let mut entries = vec![
-            MenuEntry::Item(MenuCommand::LspStart, eligible && !running && !failed),
-            MenuEntry::Item(MenuCommand::LspStop, running),
+            MenuEntry::Item(
+                MenuCommand::LspStart,
+                eligible && !running && !waiting && !failed,
+            ),
+            MenuEntry::Item(MenuCommand::LspStop, running || waiting),
             MenuEntry::Item(MenuCommand::LspRestart, eligible && (running || failed)),
         ];
         if full {
@@ -201,7 +209,7 @@ impl App {
                 MenuEntry::Separator,
             ]);
             // 已启用的项目不会再询问：此时提供停用，未启用时提供不再询问。
-            if running || self.lsp_approved(id) {
+            if running || waiting || self.lsp_approved(id) {
                 entries.push(MenuEntry::Item(MenuCommand::LspRevoke, true));
             } else {
                 entries.push(MenuEntry::Item(MenuCommand::LspSilence, key.is_some()));
@@ -263,6 +271,11 @@ impl App {
             return;
         };
         let mut text = server.log.join("\n");
+        let name = if server.shared() {
+            t!("lsp-shared-log-name", server = key.name())
+        } else {
+            t!("lsp-log-name", server = key.name())
+        };
         if let Some(client) = &server.client {
             text.push('\n');
             text.push_str(&client.stderr());
@@ -272,8 +285,7 @@ impl App {
             text.push_str(error);
         }
         drop(hub);
-        self.editor
-            .show_output(&t!("lsp-log-name", server = key.name()), text.trim());
+        self.editor.show_output(&name, text.trim());
         self.relayout();
         self.request_redraw();
     }
@@ -294,6 +306,12 @@ impl App {
             }
             let documents = self.lsp.sessions.get(key).map(|s| &s.documents);
             for diagnostics in server.diagnostics.values() {
+                if server.shared()
+                    && !winc_lsp::file_path(&diagnostics.uri)
+                        .is_some_and(|path| server.shows_path(key, &path))
+                {
+                    continue;
+                }
                 // 其他窗口打开的文件按该窗口中的文本定位，由该窗口列出。
                 if hub
                     .owner(key, &diagnostics.uri)

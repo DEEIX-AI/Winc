@@ -30,6 +30,7 @@ lsp-elsewhere = 此文件在另一个窗口中由语言服务器提供功能
 lsp-menu = 语言服务器
 lsp-log = 查看服务器日志
 lsp-log-name = 「{ $server }」日志
+lsp-shared-log-name = 「{ $server }」共享服务器日志
 lsp-problems = 查看问题
 lsp-no-problems = 暂无语言服务器报告的问题
 lsp-problem-line = 第 { $line } 行

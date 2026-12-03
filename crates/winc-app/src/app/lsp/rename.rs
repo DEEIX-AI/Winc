@@ -395,9 +395,12 @@ impl App {
                 .is_some_and(|d| d.in_provisional() && d.revision == state.revision)
         });
         self.revert_lsp_rename(false);
-        match edit.filter(|_| intact) {
-            Some(edit) => self.apply_lsp_workspace(wake, edit, workspace::AfterEdit::Rename),
-            None => self.hint_at_name(t!("lsp-edit-failed")),
+        if let Some(edit) = edit.filter(|_| intact)
+            && let Some(key) = self.lsp.key(doc).cloned()
+        {
+            self.apply_lsp_workspace(key, wake, edit, workspace::AfterEdit::Rename);
+        } else {
+            self.hint_at_name(t!("lsp-edit-failed"));
         }
     }
 

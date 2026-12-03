@@ -440,8 +440,9 @@ impl App {
             Feature::ResolveAction => {
                 if let Ok(Response::Interactive(InteractiveResponse::ResolvedAction(action))) =
                     result
+                    && let Some(key) = self.lsp.key(pending.doc).cloned()
                 {
-                    self.apply_lsp_action(wake, *action);
+                    self.apply_lsp_action(key, wake, *action);
                 } else {
                     self.hint_at_name(t!("lsp-edit-failed"));
                 }
