@@ -231,6 +231,17 @@ impl Client {
         lock(&self.shared.state).pid
     }
 
+    /// 排入工作区目录变更。仅在协商允许变更且相关文档按顺序开关时调用。
+    pub fn change_workspace_folder(&self, path: PathBuf, added: bool) {
+        let _ = self.send.send(Input::Folder(path, added));
+    }
+
+    /// 连接是否尚未关闭或结束。
+    pub fn live(&self) -> bool {
+        let state = lock(&self.shared.state);
+        !state.stopping && !state.finished
+    }
+
     /// 排入文档打开通知。应在收到就绪事件后调用。
     pub fn did_open(&self, uri: String, language: String, version: i32, text: Rope) {
         let _ = self.send.send(Input::Open {
@@ -553,6 +564,19 @@ enum Input {
     Reply(String),
     /// 待编码的工作区编辑应答。
     EditReply(crate::ServerRequestId, Result<(), String>),
+    /// 增减一个工作区目录。
+    Folder(PathBuf, bool),
+    /// 以原始协议标识查询工作区目录。
+    FoldersReply(String),
+    /// 调整服务器登记的监视模式，并发送应答。
+    WatchRegistration {
+        /// 登记或撤销登记的参数。
+        params: String,
+        /// 登记处理完成后发送的应答。
+        reply: String,
+        /// 是否增加登记。
+        added: bool,
+    },
     /// 已编码的文件变化通知。
     Watched(String),
     /// 读取结束或收集线程发现连接无法继续。

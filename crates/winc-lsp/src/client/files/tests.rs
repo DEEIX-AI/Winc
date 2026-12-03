@@ -69,11 +69,32 @@ fn the_plan_drops_covered_directories_and_never_recurses_above_the_root() {
         ],
     )];
     assert_eq!(
-        plan(&rules, Path::new("/work")),
+        plan(&rules, &[PathBuf::from("/work")]),
         [
             (PathBuf::from("/"), false),
             (PathBuf::from("/elsewhere"), true),
             (PathBuf::from("/work"), true),
+        ]
+    );
+
+    let second = PathBuf::from("/other");
+    let patterns = [(
+        "w".to_owned(),
+        vec![
+            rule(r#"{"globPattern":"/**/*.rs"}"#),
+            rule(r#"{"globPattern":"**/*.rs"}"#),
+            Rule {
+                base: second.clone(),
+                ..rule(r#"{"globPattern":"**/*.rs"}"#)
+            },
+        ],
+    )];
+    assert_eq!(
+        plan(&patterns, &[PathBuf::from("/work"), second.clone()]),
+        [
+            (PathBuf::from("/"), false),
+            (second, true),
+            (PathBuf::from("/work"), true)
         ]
     );
 }
@@ -98,6 +119,7 @@ fn changes_are_classified_by_what_is_on_disk() {
             "w".into(),
             vec![Rule::parse(Value::parse(&watcher).unwrap(), &dir).unwrap()],
         )],
+        roots: Vec::new(),
         watched: Vec::new(),
     };
     let batch = Batch {
@@ -130,6 +152,7 @@ fn changes_are_classified_by_what_is_on_disk() {
                 ..rules.registered[0].1[0].clone()
             }],
         )],
+        roots: Vec::new(),
         watched: Vec::new(),
     };
     let batch = Batch {
@@ -145,6 +168,7 @@ fn changes_are_classified_by_what_is_on_disk() {
 fn real_paths_are_reported_under_the_written_directory() {
     let rules = Rules {
         registered: Vec::new(),
+        roots: Vec::new(),
         watched: vec![Watched {
             base: PathBuf::from("/tmp/work"),
             real: Some(PathBuf::from("/private/tmp/work")),

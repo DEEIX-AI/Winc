@@ -1,8 +1,7 @@
 //! 按服务器登记的模式监视文件，把其他程序造成的新建、修改和删除报告给服务器。
 //!
-//! 服务器经 `client/registerCapability` 登记 `workspace/didChangeWatchedFiles` 的模式。系统通知
-//! （经由 `notify` crate）在监视线程合并 [`SETTLE`] 后，按文件此刻是否存在判定变化类型，再按模式
-//! 和监视类型筛选，合成一条通知交给写入线程。
+//! 服务器经 `client/registerCapability` 登记 `workspace/didChangeWatchedFiles` 的模式。
+//! 监视线程合并 [`SETTLE`] 内符合模式的系统事件，按文件是否存在判定变化类型并交给写入线程。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -52,6 +51,8 @@ impl Change {
 struct Rule {
     /// 起点目录。
     base: PathBuf,
+    /// 是否以各工作区目录为起点。
+    relative: bool,
     /// 相对于起点、以 `/` 分隔的路径要匹配的 glob。
     glob: GlobMatcher,
     /// glob 是否涉及起点以下的子目录。
@@ -66,12 +67,19 @@ impl Rule {
         let kinds = (watcher.field("kind").and_then(Value::number::<u8>))
             .unwrap_or(CREATE | CHANGE | DELETE);
         let pattern = watcher.field("globPattern")?;
-        let (base, glob) = match pattern.string() {
-            Some(text) => split(&text, root),
+        let (base, glob, relative) = match pattern.string() {
+            Some(text) => {
+                let (base, glob) = split(&text, root);
+                (base, glob, !Path::new(text.as_ref()).is_absolute())
+            }
             None => {
                 let uri = pattern.field("baseUri")?;
                 let uri = uri.string().or_else(|| uri.field("uri")?.string())?;
-                (crate::file_path(&uri)?, pattern.field("pattern")?.text()?)
+                (
+                    crate::file_path(&uri)?,
+                    pattern.field("pattern")?.text()?,
+                    false,
+                )
             }
         };
         let matcher = GlobBuilder::new(&glob)
@@ -82,6 +90,7 @@ impl Rule {
             .compile_matcher();
         Some(Rule {
             base,
+            relative,
             recursive: glob.contains('/') || glob.contains("**"),
             glob: matcher,
             kinds,
@@ -138,6 +147,8 @@ struct Watched {
 struct Rules {
     /// 按登记标识分组的模式。
     registered: Vec<(String, Vec<Rule>)>,
+    /// 用于限制监视范围的目录。
+    roots: Vec<PathBuf>,
     /// 正在监视的目录。
     watched: Vec<Watched>,
 }
@@ -166,12 +177,14 @@ impl Rules {
 
 /// 返回各模式需要监视的目录及是否递归，已去掉被递归监视覆盖的项。
 ///
-/// 包含服务器根目录 `root` 的上级目录只监视这一层：递归监视会把根目录之外的整棵上级目录树都登记
-/// 到系统，有的系统按目录计数，会占满监视名额。
-fn plan(rules: &[(String, Vec<Rule>)], root: &Path) -> Vec<(PathBuf, bool)> {
+/// 工作区目录的上级只监视一层，以免系统递归登记无关目录并耗尽监视名额。
+fn plan(rules: &[(String, Vec<Rule>)], roots: &[PathBuf]) -> Vec<(PathBuf, bool)> {
     let mut wanted: Vec<(PathBuf, bool)> = (rules.iter().flat_map(|(_, rules)| rules))
         .map(|rule| {
-            let above = root.starts_with(&rule.base) && rule.base != root;
+            let above = roots
+                .iter()
+                .any(|root| root.starts_with(&rule.base) && rule.base != *root)
+                && !roots.contains(&rule.base);
             (rule.base.clone(), rule.recursive && !above)
         })
         .collect();
@@ -210,16 +223,19 @@ enum Work {
     /// 一条系统通知。
     Event(notify::Result<notify::Event>),
     /// 按当前登记的模式调整监视的目录，完成后把附带的应答交给写入线程。
-    Rewatch(String),
+    Rewatch(Option<String>),
     /// 停止监视并结束线程。
     Stop,
 }
 
-/// 一台服务器的文件监视。登记在读取线程上记录，监视目录的调整和变化的合并在监视线程上进行：
-/// 递归监视大目录时系统逐个登记子目录，耗时与目录数成正比，不阻塞读取。释放时监视线程结束。
+/// 一台服务器的文件监视。写入线程记录模式和目录，监视线程调整系统监视并合并事件。
 pub(super) struct FileWatch {
-    /// 服务器根目录，相对模式的起点。
-    root: PathBuf,
+    /// 当前工作区目录。
+    roots: Vec<PathBuf>,
+    /// 已加入过的目录。
+    seen: Vec<PathBuf>,
+    /// 服务器登记的原始模式。
+    patterns: Vec<(String, Vec<Rule>)>,
     /// 登记的模式和正在监视的目录。
     rules: Arc<Mutex<Rules>>,
     /// 向写入线程提交应答和通知的通道。
@@ -231,10 +247,12 @@ pub(super) struct FileWatch {
 }
 
 impl FileWatch {
-    /// 为根目录为 `root` 的服务器准备监视，此时尚不监视任何目录。
-    pub(super) fn new(root: PathBuf, send: Sender<Input>, shared: Arc<Shared>) -> Self {
+    /// 为工作区目录准备监视，收到登记前不启动监视线程。
+    pub(super) fn new(roots: Vec<PathBuf>, send: Sender<Input>, shared: Arc<Shared>) -> Self {
         Self {
-            root,
+            seen: roots.clone(),
+            roots,
+            patterns: Vec::new(),
             rules: Arc::default(),
             send,
             shared,
@@ -261,7 +279,7 @@ impl FileWatch {
             let rules = watchers
                 .into_iter()
                 .flatten()
-                .filter_map(|watcher| Rule::parse(watcher, &self.root))
+                .filter_map(|watcher| Rule::parse(watcher, Path::new("")))
                 .collect();
             added.push((id, rules));
         }
@@ -269,8 +287,8 @@ impl FileWatch {
             let _ = self.send.send(Input::Reply(reply));
             return;
         }
-        lock(&self.rules).registered.extend(added);
-        self.rewatch(reply);
+        self.patterns.extend(added);
+        self.rewatch(Some(reply));
     }
 
     /// 按 `client/unregisterCapability` 的参数撤销登记，应答 `reply` 在监视目录调整完成后发出。
@@ -280,17 +298,53 @@ impl FileWatch {
         let ids: Vec<String> = (items.into_iter().flatten())
             .filter_map(|item| item.field("id").and_then(Value::text))
             .collect();
-        lock(&self.rules)
-            .registered
-            .retain(|(id, _)| !ids.contains(id));
-        self.rewatch(reply);
+        self.patterns.retain(|(id, _)| !ids.contains(id));
+        self.rewatch(Some(reply));
+    }
+
+    /// 随工作区目录调整模式的起点和监视范围。
+    pub(super) fn folders_changed(&mut self, roots: Vec<PathBuf>) {
+        for root in &roots {
+            if !self.seen.contains(root) {
+                self.seen.push(root.clone());
+            }
+        }
+        self.roots = roots;
+        self.rewatch(None);
     }
 
     /// 请监视线程按登记的模式调整监视的目录，需要时先启动监视线程。
     ///
     /// 没有监视线程且没有模式，或监视线程无法启动时，直接发出应答 `reply`。
-    fn rewatch(&mut self, reply: String) {
-        if self.worker.is_none() && !lock(&self.rules).registered.is_empty() {
+    fn rewatch(&mut self, reply: Option<String>) {
+        let mut registered = Vec::new();
+        for (id, patterns) in &self.patterns {
+            let mut rules = Vec::new();
+            for rule in patterns {
+                if rule.relative {
+                    rules.extend(self.roots.iter().map(|root| Rule {
+                        base: root.clone(),
+                        ..rule.clone()
+                    }));
+                } else {
+                    let folder = self
+                        .seen
+                        .iter()
+                        .filter(|root| rule.base.starts_with(root))
+                        .max_by_key(|root| root.components().count());
+                    if folder.is_none_or(|root| self.roots.contains(root)) {
+                        rules.push(rule.clone());
+                    }
+                }
+            }
+            registered.push((id.clone(), rules));
+        }
+        {
+            let mut rules = lock(&self.rules);
+            rules.registered = registered;
+            rules.roots.clone_from(&self.seen);
+        }
+        if self.worker.is_none() && !self.patterns.is_empty() {
             self.worker = self.start();
         }
         let reply = match &self.worker {
@@ -301,14 +355,15 @@ impl FileWatch {
             },
             None => reply,
         };
-        let _ = self.send.send(Input::Reply(reply));
+        if let Some(reply) = reply {
+            let _ = self.send.send(Input::Reply(reply));
+        }
     }
 
     /// 启动监视线程；失败时返回 `None`，服务器收不到文件变化。
     fn start(&self) -> Option<mpsc::Sender<Work>> {
         let (work, inbox) = mpsc::channel();
         let mut worker = Worker {
-            root: self.root.clone(),
             rules: Arc::clone(&self.rules),
             send: self.send.clone(),
             shared: Arc::clone(&self.shared),
@@ -333,8 +388,6 @@ impl Drop for FileWatch {
 
 /// 监视线程的状态：系统监视器及合并变化所需的共享数据。
 struct Worker {
-    /// 服务器根目录。
-    root: PathBuf,
     /// 登记的模式和正在监视的目录。
     rules: Arc<Mutex<Rules>>,
     /// 向写入线程提交应答和通知的通道。
@@ -381,14 +434,19 @@ impl Worker {
     }
 
     /// 让系统监视跟上登记的模式：停止多余的目录，开始新增的目录；之后发出应答 `reply`。
-    fn rewatch(&mut self, reply: String) {
+    fn rewatch(&mut self, reply: Option<String>) {
         self.adjust();
-        let _ = self.send.send(Input::Reply(reply));
+        if let Some(reply) = reply {
+            let _ = self.send.send(Input::Reply(reply));
+        }
     }
 
     /// 停止多余的目录，开始新增的目录。
     fn adjust(&mut self) {
-        let wanted = plan(&lock(&self.rules).registered, &self.root);
+        let wanted = {
+            let rules = lock(&self.rules);
+            plan(&rules.registered, &rules.roots)
+        };
         if wanted.is_empty() {
             self.watcher = None;
             lock(&self.rules).watched.clear();

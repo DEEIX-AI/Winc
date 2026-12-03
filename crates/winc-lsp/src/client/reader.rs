@@ -1,8 +1,6 @@
 //! 读取服务器输出，区分请求、通知与响应，并解码为客户端事件。
 
-use std::fmt::Write as _;
 use std::io::{self, BufReader, Read};
-use std::path::Path;
 
 use crate::json::Value;
 use crate::{protocol, transport};
@@ -53,14 +51,7 @@ impl<'a> Message<'a> {
 ///
 /// 读取失败或消息帧不完整、报头无效时返回错误。帧完整但正文超过上限或不是 UTF-8 JSON 时，
 /// 记入日志后跳过该条消息，不结束连接。
-pub(super) fn run(
-    stdout: impl Read,
-    send: &Sender<Input>,
-    shared: &Arc<Shared>,
-    root: &Path,
-    folder: &str,
-) -> io::Result<()> {
-    let mut files = files::FileWatch::new(root.to_path_buf(), send.clone(), Arc::clone(shared));
+pub(super) fn run(stdout: impl Read, send: &Sender<Input>, shared: &Arc<Shared>) -> io::Result<()> {
     let mut stdout = BufReader::new(stdout);
     let mut body = Vec::new();
     loop {
@@ -103,10 +94,18 @@ pub(super) fn run(
                             ));
                         }
                     } else {
-                        let reply = answer(id, &method, params, folder);
+                        let reply = answer(id, &method, params);
                         match method.as_ref() {
-                            "client/registerCapability" => files.register(params, reply),
-                            "client/unregisterCapability" => files.unregister(params, reply),
+                            "client/registerCapability" | "client/unregisterCapability" => {
+                                let _ = send.send(Input::WatchRegistration {
+                                    params: params.0.to_owned(),
+                                    reply,
+                                    added: method == "client/registerCapability",
+                                });
+                            }
+                            "workspace/workspaceFolders" => {
+                                let _ = send.send(Input::FoldersReply(id.0.to_owned()));
+                            }
                             "workspace/semanticTokens/refresh" => {
                                 shared.push(Event::SemanticRefresh);
                                 let _ = send.send(Input::Reply(reply));
@@ -225,7 +224,7 @@ fn decode(value: Value<'_>, kind: ResponseKind, resolve: bool) -> Option<Respons
 }
 
 /// 以原始请求标识构造响应。配置查询的每一项返回 `null`，未知方法返回方法不存在错误。
-fn answer(id: Value<'_>, method: &str, params: Value<'_>, folder: &str) -> String {
+fn answer(id: Value<'_>, method: &str, params: Value<'_>) -> String {
     let mut reply = format!(r#"{{"jsonrpc":"2.0","id":{},"#, id.0);
     match method {
         "workspace/configuration" => {
@@ -247,9 +246,6 @@ fn answer(id: Value<'_>, method: &str, params: Value<'_>, folder: &str) -> Strin
         | "client/registerCapability"
         | "client/unregisterCapability" => {
             reply.push_str(r#""result":null}"#);
-        }
-        "workspace/workspaceFolders" => {
-            let _ = write!(reply, r#""result":[{folder}]}}"#);
         }
         _ => reply.push_str(r#""error":{"code":-32601,"message":"Method not found"}}"#),
     }

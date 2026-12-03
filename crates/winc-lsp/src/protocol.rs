@@ -138,6 +138,8 @@ pub struct SyncOptions {
 /// 初始化后可用的协议特性。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Capabilities {
+    /// 是否接受工作区目录变更通知。
+    pub workspace_folders: bool,
     /// 协商得到的位置编码。
     pub encoding: PositionEncoding,
     /// 文档同步方式。
@@ -460,7 +462,16 @@ pub(crate) fn capabilities(value: Value<'_>) -> Option<Capabilities> {
         caps.field(name)
             .is_some_and(|value| value.is_true() || value.0.starts_with('{'))
     };
+    let folders = caps
+        .field("workspace")
+        .and_then(|w| w.field("workspaceFolders"));
     Some(Capabilities {
+        workspace_folders: folders.is_some_and(|folders| {
+            folders.field("supported").is_some_and(Value::is_true)
+                && folders
+                    .field("changeNotifications")
+                    .is_some_and(|value| value.is_true() || value.string().is_some())
+        }),
         encoding,
         sync: SyncOptions {
             open_close: sync.field("openClose").is_some_and(Value::is_true)

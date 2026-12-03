@@ -48,17 +48,15 @@ impl Fake {
         let send = client.send.clone();
         let shared = Arc::clone(&client.shared);
         std::thread::spawn(move || {
-            let result = reader::run(client_in, &send, &shared, &root, FOLDER);
+            let result = reader::run(client_in, &send, &shared);
             let _ = send.send(Input::Closed(result));
         });
         let shared = Arc::clone(&client.shared);
+        let files =
+            files::FileWatch::new(vec![root.clone()], client.send.clone(), Arc::clone(&shared));
         std::thread::spawn(move || {
-            let result = writer::run(
-                client_out,
-                &writer::initialize("file:///work", FOLDER),
-                &input,
-                &shared,
-            );
+            let folders = vec![(root, FOLDER.to_owned())];
+            let result = writer::run(client_out, "file:///work", folders, files, &input, &shared);
             shared.finish(result.err().map(|err| err.to_string()));
         });
         let (messages, received) = mpsc::channel();
@@ -173,14 +171,7 @@ fn reader_validates_the_whole_frame_and_keeps_first_rpc_fields() {
         "extra":[1,]
     }"#;
     transport::write(&mut frames, invalid).unwrap();
-    reader::run(
-        frames.as_slice(),
-        &client.send,
-        &client.shared,
-        Path::new("/work"),
-        FOLDER,
-    )
-    .unwrap();
+    reader::run(frames.as_slice(), &client.send, &client.shared).unwrap();
     assert!(
         matches!(&client.drain()[..], [Event::Log(log), Event::Log(skipped)]
         if log.message == "ready" && skipped.kind == 2 && !skipped.show)
@@ -232,14 +223,7 @@ fn reader_skips_an_invalid_message_and_keeps_reading() {
         r#"{"jsonrpc":"2.0","method":"window/logMessage","params":{"type":3,"message":"after"}}"#,
     )
     .unwrap();
-    reader::run(
-        frames.as_slice(),
-        &client.send,
-        &client.shared,
-        Path::new("/work"),
-        FOLDER,
-    )
-    .unwrap();
+    reader::run(frames.as_slice(), &client.send, &client.shared).unwrap();
     let events = client.drain();
     assert!(
         matches!(&events[..], [Event::Log(a), Event::Log(b), Event::Log(after)]
@@ -871,4 +855,49 @@ fn crashing_server_reports_exit_status_and_stderr() {
     assert!(ready);
     assert!(stopped.flatten().is_some());
     assert_eq!(client.stderr(), "crash-detail");
+}
+
+/// 工作区增加和移除分别先于打开通知和晚于关闭通知，目录查询返回当前列表。
+#[test]
+#[cfg(unix)]
+fn workspace_folder_changes_are_ordered_with_documents() {
+    let (client, mut server, wakes) = Fake::start();
+    server.initialize(r#"{"textDocumentSync":2,"workspace":{"workspaceFolders":{"supported":true,"changeNotifications":true}}}"#);
+    assert!(matches!(&events(&client, &wakes)[..], [Event::Ready(caps)] if caps.workspace_folders));
+
+    let root = PathBuf::from("/other");
+    let uri = "file:///other/b.rs";
+    let added = r#"{"uri":"file:///other","name":"other"}"#;
+    client.change_workspace_folder(root.clone(), true);
+    client.did_open(
+        uri.into(),
+        "rust".into(),
+        1,
+        Rope::from_str("fn other() {}"),
+    );
+    let message = server.receive("workspace/didChangeWorkspaceFolders");
+    let event = params(&message).field("event").unwrap();
+    assert_eq!(event.field("added").unwrap().0, format!("[{added}]"));
+    assert_eq!(event.field("removed").unwrap().0, "[]");
+    server.receive("textDocument/didOpen");
+    server.send(r#"{"jsonrpc":"2.0","id":"folders","method":"workspace/workspaceFolders"}"#);
+    let answer = server.response(r#""folders""#);
+    assert_eq!(
+        Value::parse(&answer).unwrap().field("result").unwrap().0,
+        format!("[{FOLDER},{added}]")
+    );
+
+    client.did_close(uri.into());
+    client.change_workspace_folder(root, false);
+    server.receive("textDocument/didClose");
+    let message = server.receive("workspace/didChangeWorkspaceFolders");
+    let event = params(&message).field("event").unwrap();
+    assert_eq!(event.field("added").unwrap().0, "[]");
+    assert_eq!(event.field("removed").unwrap().0, format!("[{added}]"));
+    server.send(r#"{"jsonrpc":"2.0","id":"folders","method":"workspace/workspaceFolders"}"#);
+    let answer = server.response(r#""folders""#);
+    assert_eq!(
+        Value::parse(&answer).unwrap().field("result").unwrap().0,
+        format!("[{FOLDER}]")
+    );
 }

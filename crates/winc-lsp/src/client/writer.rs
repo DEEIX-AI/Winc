@@ -43,8 +43,7 @@ pub(super) fn process(
     shared: &Arc<Shared>,
 ) -> io::Result<()> {
     let uri = file_uri(&root).ok_or_else(|| io::Error::other("Invalid language server root"))?;
-    let folder = folder(&root, &uri);
-    let initialize = initialize(&uri, &folder);
+    let folders = vec![(root.clone(), folder(&root, &uri))];
     if lock(&shared.state).stopping {
         return Ok(());
     }
@@ -75,19 +74,20 @@ pub(super) fn process(
     let reader = std::thread::Builder::new()
         .name("winc-lsp-reader".into())
         .spawn(move || {
-            let result = reader::run(stdout, &read_send, &read_shared, &root, &folder);
+            let result = reader::run(stdout, &read_send, &read_shared);
             let _ = read_send.send(Input::Closed(result));
         })?;
     let stderr_shared = Arc::clone(shared);
     let stderr_reader = std::thread::Builder::new()
         .name("winc-lsp-stderr".into())
         .spawn(move || read_stderr(stderr, &stderr_shared))?;
+    let files = files::FileWatch::new(vec![root], send.clone(), Arc::clone(shared));
     let watch_shared = Arc::clone(shared);
     let watcher = std::thread::Builder::new()
         .name("winc-lsp-watch".into())
         .spawn(move || watch(process, &send, &watch_shared))?;
 
-    let result = run(BufWriter::new(stdin), &initialize, recv, shared);
+    let result = run(BufWriter::new(stdin), &uri, folders, files, recv, shared);
     lock(&shared.state).writer_done = Some(result.is_ok());
     shared.notify.notify_all();
     let watched = watcher
@@ -285,11 +285,13 @@ struct FullChange {
 /// 握手失败、服务器提前关闭标准输出或传输错误时返回错误。
 pub(super) fn run(
     mut output: impl Write,
-    initialize: &str,
+    uri: &str,
+    mut folders: Vec<(PathBuf, String)>,
+    mut files: files::FileWatch,
     recv: &Receiver<Input>,
     shared: &Shared,
 ) -> io::Result<()> {
-    transport::write(&mut output, initialize)?;
+    transport::write(&mut output, &initialize(uri, &folder_list(&folders)))?;
     let mut caps: Option<Capabilities> = None;
     let mut full = HashMap::<String, FullChange>::new();
     let mut stopping = false;
@@ -364,6 +366,49 @@ pub(super) fn run(
                 exit_sent = true;
             }
             Input::Reply(reply) if !exit_sent => out = reply,
+            Input::FoldersReply(id) if !exit_sent => {
+                let folders = folder_list(&folders);
+                let _ = write!(out, r#"{{"jsonrpc":"2.0","id":{id},"result":[{folders}]}}"#);
+            }
+            Input::WatchRegistration {
+                params,
+                reply,
+                added,
+            } if !exit_sent => {
+                let params = json::Value(&params);
+                if added {
+                    files.register(params, reply);
+                } else {
+                    files.unregister(params, reply);
+                }
+            }
+            Input::Folder(path, added)
+                if !stopping && caps.as_ref().is_some_and(|caps| caps.workspace_folders) =>
+            {
+                let index = folders.iter().position(|(old, _)| *old == path);
+                let folder = match (added, index) {
+                    (true, None) => {
+                        let Some(uri) = file_uri(&path) else { continue };
+                        let folder = folder(&path, &uri);
+                        folders.push((path, folder.clone()));
+                        folder
+                    }
+                    (false, Some(index)) => folders.remove(index).1,
+                    _ => continue,
+                };
+                let (added, removed) = if added {
+                    (folder.as_str(), "")
+                } else {
+                    ("", folder.as_str())
+                };
+                let _ = write!(
+                    out,
+                    r#"{{"jsonrpc":"2.0","method":"workspace/didChangeWorkspaceFolders","params":{{"event":{{"added":[{added}],"removed":[{removed}]}}}}}}"#
+                );
+                transport::write(&mut output, &out)?;
+                out.clear();
+                files.folders_changed(folders.iter().map(|(path, _)| path.clone()).collect());
+            }
             Input::Watched(message) if !stopping && caps.is_some() => out = message,
             Input::EditReply(id, result) if !exit_sent => {
                 // 服务器收到应答后即认为文档已含该编辑。编辑可能涉及多个文档，
@@ -638,6 +683,15 @@ fn rope(out: &mut String, text: &Rope) {
         json::escape(out, chunk);
     }
     out.push('"');
+}
+
+/// 以逗号连接已编码的目录对象。
+fn folder_list(folders: &[(PathBuf, String)]) -> String {
+    folders
+        .iter()
+        .map(|(_, folder)| folder.as_str())
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// 将根目录的 URI 和显示名编码成工作区目录对象。
