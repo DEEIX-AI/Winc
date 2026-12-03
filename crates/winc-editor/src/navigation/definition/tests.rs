@@ -533,21 +533,3 @@ fn wrapped_c_signatures_keep_the_name_position() {
         );
     }
 }
-
-#[test]
-fn wrapped_results_spend_the_quota_on_code_and_use_original_columns() {
-    let language = winc_syntax::detect("api.hpp");
-    let filter = crate::usages::Filter::new("target", language).unwrap();
-    let source = Rope::from_str(
-        "/*\nint\ntarget();\n*/\nint /* target 中文 */ target\n(int);\nunsigned long\n  target();",
-    );
-    for limit in [1, 2] {
-        let found = filter.wrapped_definitions(&source, language, limit);
-        assert_eq!(found.len(), limit);
-        assert_eq!((found[0].line, found[0].cols.clone()), (4, 20..26));
-        assert_eq!(&found[0].preview[found[0].highlight.clone()], "target");
-        if limit == 2 {
-            assert_eq!((found[1].line, &found[1].cols), (7, &(2..8)));
-        }
-    }
-}

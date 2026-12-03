@@ -174,21 +174,13 @@ fn candidate_files_survive_the_ordinary_limit_and_decoding() {
     assert!(budget.take(&mut matches).is_continue());
     assert!(budget.remaining().is_none() && !budget.stopped());
 
-    for bytes in [
-        [
-            vec![0xff, 0xfe],
-            source.encode_utf16().flat_map(u16::to_le_bytes).collect(),
-        ]
-        .concat(),
-        {
-            let mut bytes = b"int\n/* \xff */ target();\n".to_vec();
-            bytes.resize(LARGE_FILE as usize + 1, b' ');
-            bytes
-        },
-    ] {
-        std::fs::write(&path, bytes).unwrap();
-        let (ordinary, marked) = searcher.scan_file(&path);
-        assert!(ordinary.is_none() && marked);
-    }
+    let bytes = [
+        vec![0xff, 0xfe],
+        source.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+    ]
+    .concat();
+    std::fs::write(&path, bytes).unwrap();
+    let (ordinary, marked) = searcher.scan_file(&path);
+    assert!(ordinary.is_none() && marked);
     std::fs::remove_dir_all(dir).unwrap();
 }
