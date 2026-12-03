@@ -116,3 +116,47 @@ fn an_environment_the_user_did_not_allow_is_left_alone() {
     // 原生 shell 没有集成脚本删除这个变量，由辅助进程删除。
     assert_eq!(value(&env, b"WINC_PYTHON"), None);
 }
+
+/// 用户为项目选择的环境（虚拟环境或 conda 环境）取代启动目录中的环境，已有同类的活动环境时也换上。
+#[test]
+fn the_chosen_environment_replaces_the_one_in_the_folder() {
+    let t = Temp::new("chosen");
+    t.venv(".venv");
+    t.venv("api-env");
+    let conda = t.0.join("conda").join("envs").join("ml");
+    std::fs::create_dir_all(conda.join("conda-meta")).unwrap();
+    std::fs::write(conda.join("python.exe"), []).unwrap();
+    let venv = t.0.join("api-env");
+    // 每项：环境的目录、记下目录的变量、加入 `PATH` 的目录、记下名字的变量和名字。
+    let cases = [
+        (
+            &venv,
+            b"VIRTUAL_ENV".as_slice(),
+            vec![venv.join("Scripts")],
+            (b"VIRTUAL_ENV_PROMPT".as_slice(), b"(api-env) ".as_slice()),
+        ),
+        (
+            &conda,
+            b"CONDA_PREFIX",
+            CONDA_DIRS.iter().map(|dir| conda.join(dir)).collect(),
+            (b"CONDA_DEFAULT_ENV", b"ml"),
+        ),
+    ];
+    for (root, key, dirs, (name, shown)) in cases {
+        let root_text = root.to_str().unwrap();
+        let mut env = vec![
+            (b"PATH".to_vec(), b"C:\\Windows".to_vec()),
+            (key.to_vec(), b"C:\\old".to_vec()),
+            (b"WINC_PYTHON_ENV".to_vec(), root_text.as_bytes().to_vec()),
+        ];
+        t.activate(b"cmd.exe", &[], &mut env);
+        let mut path: Vec<String> = (dirs.iter())
+            .map(|dir| dir.to_str().unwrap().trim_end_matches('\\').to_owned())
+            .collect();
+        path.push("C:\\Windows".to_owned());
+        assert_eq!(value(&env, b"PATH"), Some(path.join(";").as_bytes()));
+        assert_eq!(value(&env, key), Some(root_text.as_bytes()));
+        assert_eq!(value(&env, name), Some(shown));
+        assert_eq!(value(&env, b"WINC_PYTHON_ENV"), None);
+    }
+}

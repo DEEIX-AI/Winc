@@ -69,11 +69,9 @@ impl ApplicationHandler<UserEvent> for App {
         // 由应用绘制标题栏时不使用系统的边框和标题栏（见 `App::sync_title_bar`）。
         self.sync_title_bar();
         attributes = attributes.with_decorations(!self.window.controls);
-        // Windows 上去除系统边框的窗口默认没有阴影，与其他窗口重叠时无法区分边界。
         #[cfg(windows)]
         {
             use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
-            attributes = attributes.with_undecorated_shadow(true);
             // 图标由构建脚本嵌入可执行文件；窗口类没有默认图标，需要在此处指定。
             if let Ok(icon) = winit::window::Icon::from_resource(1, None) {
                 attributes = attributes
@@ -132,10 +130,15 @@ impl ApplicationHandler<UserEvent> for App {
         #[cfg(windows)]
         {
             self.touch.window_input = crate::windows::WindowInput::new(&window);
-            let maximized = frame.is_some_and(|frame| frame.maximized);
-            self.window.cloaked = crate::windows::show_cloaked(&window, maximized);
             // 同时把窗口的圆角偏好设为圆角：标题栏由应用绘制时，系统默认不一定绘制圆角。
             self.window.corners_supported = crate::windows::request_round_corners(&window);
+            crate::windows::keep_shadow(
+                &window,
+                self.window.corners_supported,
+                self.window.controls,
+            );
+            let maximized = frame.is_some_and(|frame| frame.maximized);
+            self.window.cloaked = crate::windows::show_cloaked(&window, maximized);
         }
 
         // 窗口初始即为最大化时无法测量还原后的大小，先使用记录的大小。
@@ -570,6 +573,7 @@ impl App {
             | UserEvent::TabsPrepared
             | UserEvent::Saved
             | UserEvent::Loaded
+            | UserEvent::HexCopied
             | UserEvent::Counted
             | UserEvent::BackedUp
             | UserEvent::Replaced
@@ -577,6 +581,7 @@ impl App {
             | UserEvent::Compared
             | UserEvent::FilesCompared) => self.finished(done),
             UserEvent::Rediffed => self.poll_rediffs(),
+            UserEvent::HexFetched => self.request_redraw(),
             UserEvent::Outline => self.poll_outline(),
             UserEvent::GitRollback(paths, to) => self.git_rollback(paths, to),
             UserEvent::GitSkip => {

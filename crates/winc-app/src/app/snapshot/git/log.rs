@@ -2,7 +2,6 @@
 
 use super::*;
 
-mod measure;
 mod menu;
 
 /// 在列表中无法完整显示的长说明，用于检查截短与悬停提示。
@@ -230,7 +229,7 @@ fn click_diff(app: &mut App, target: crate::app::DiffTarget) {
 
 /// 从日志打开的差异：侧栏仍是工作区的改动；差异上方写明提交，左侧文件栏只列出这个提交改动的
 /// 文件，点击在同一个标签里切换；日志改选其他提交后仍对应原提交；「返回日志」和 Esc 回到日志，
-/// 关掉差异标签后文件列表作废。
+/// 关掉差异标签后文件列表作废。日志详情标出差异标签正在显示的文件，随之切换，关掉标签后不再标出。
 #[test]
 fn a_history_diff_lists_its_files_beside_the_diff_and_keeps_the_sidebar() {
     use crate::app::DiffTarget;
@@ -249,6 +248,11 @@ fn a_history_diff_lists_its_files_beside_the_diff_and_keeps_the_sidebar() {
     app.git_refresh();
     show_all_log(&mut app);
     let log_index = app.editor.active.unwrap();
+    let row = app.log_view().unwrap().selected.unwrap();
+    let shown = |app: &App| {
+        let log = app.editor.documents[log_index].log.as_deref();
+        app.log_details_shown_file(log.unwrap())
+    };
     app.set_sidebar_view(SidebarView::Commit);
     app.press_log(LogTarget::File(0));
     app.poll_log();
@@ -276,14 +280,17 @@ fn a_history_diff_lists_its_files_beside_the_diff_and_keeps_the_sidebar() {
         app.editor.active().unwrap().id,
         app.editor.documents.len(),
     );
+    assert_eq!(shown(&app), Some(0));
     click_diff(&mut app, DiffTarget::File(1));
     assert!(title(&app).starts_with("two.txt · "));
     assert_eq!(app.editor.active().unwrap().id, doc);
     assert_eq!(app.editor.documents.len(), tabs);
+    assert_eq!(shown(&app), Some(1));
 
     // 日志标签改选另一个提交后，差异的文件栏仍是原提交的文件。
     app.activate_tab(log_index);
     app.select_log_row(1);
+    assert_eq!(shown(&app), None);
     app.activate_tab(diff_index);
     click_diff(&mut app, DiffTarget::File(0));
     assert!(title(&app).starts_with("one.txt · "));
@@ -295,9 +302,13 @@ fn a_history_diff_lists_its_files_beside_the_diff_and_keeps_the_sidebar() {
     app.diff_key(&Key::Named(NamedKey::Escape), false);
     assert!(app.log_active());
 
-    // 关掉差异标签后文件列表作废。
+    // 关掉差异标签后文件列表作废，日志详情也不再标出。
+    app.activate_tab(log_index);
+    app.select_log_row(row);
+    assert_eq!(shown(&app), Some(0));
     app.close_tab(diff_index);
     assert!(app.next_log_file(true).is_none() && app.next_log_file(false).is_none());
+    assert_eq!(shown(&app), None);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -586,39 +597,6 @@ fn log_filters_by_text_branch_and_author_and_shows_a_files_history() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 截图：一个提交上有多个长名称的分支和标签：
-/// 徽章截短并合并为「+N」，说明仍然可见；详情中显示全名。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_git_log_crowded_refs() {
-    for dark in [false, true] {
-        let theme = if dark { "dark" } else { "light" };
-        let Some((mut app, root)) = history_app(&format!("git-log-refs-{theme}"), 40, dark) else {
-            return;
-        };
-        for args in [
-            &["tag", "v3.1.8-fs-proxy-auth"][..],
-            &["branch", "github-desktop-fengwm64/v3.1.8-fs-proxy-auth"],
-            &["branch", "github-desktop-Sakuralaaa/main"],
-            &["tag", "v3.1.8"],
-        ] {
-            git_in(&root, args);
-        }
-        app.git_refresh();
-        app.run_action(Action::GitShowLog);
-        paint(&mut app);
-        // 选中带有多个引用的提交（`HEAD`）。
-        let row = app
-            .editor
-            .active()
-            .and_then(|d| d.log.as_deref())
-            .and_then(|v| v.commits.iter().position(|c| c.refs.len() >= 4))
-            .unwrap();
-        app.select_log_row(row);
-        shoot(&mut app, &format!("log-refs-{theme}"));
-    }
-}
-
 #[test]
 fn a_tag_can_be_created_on_a_commit_from_the_log() {
     use crate::app::input::context_menu::{MenuCommand, MenuEntry};
@@ -675,40 +653,6 @@ fn a_tag_can_be_created_on_a_commit_from_the_log() {
         "{refs:?}"
     );
     let _ = std::fs::remove_dir_all(&root);
-}
-
-/// 截图：`WINC_LOG_REPO` 指向的真实仓库的日志，只读，用于检查分支较多时的提交图。
-///
-/// `WINC_LOG_SCROLL` 指定滚动到的提交序号（默认 0），
-/// `WINC_LOG_SELECT` 指定选中的提交序号（默认 `HEAD`）。
-#[test]
-#[ignore]
-fn shoot_log_repo() {
-    let Ok(repo) = std::env::var("WINC_LOG_REPO") else {
-        return;
-    };
-    let number = |key: &str| {
-        std::env::var(key)
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-    };
-    for dark in [false, true] {
-        let theme = if dark { "dark" } else { "light" };
-        let mut app = app_with(Path::new(&repo), dark);
-        app.settings_toggle(Setting::GitModule);
-        if git_unusable(&app) {
-            return;
-        }
-        app.git_refresh();
-        app.run_action(Action::GitShowLog);
-        paint(&mut app);
-        if let Some(row) = number("WINC_LOG_SELECT") {
-            app.select_log_row(row);
-        }
-        app.editor.active_mut().unwrap().scroll_line =
-            number("WINC_LOG_SCROLL").unwrap_or(0) as f64;
-        shoot(&mut app, &format!("log-repo-{theme}"));
-    }
 }
 
 #[test]

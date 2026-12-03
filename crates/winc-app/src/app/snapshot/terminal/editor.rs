@@ -231,55 +231,6 @@ fn running_programs_are_asked_about_before_quitting() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_terminal_links_and_restart() {
-    let dir = sample_folder("terminal-links-shot");
-    let screen = format!(
-        "{}$ cargo build\r\nerror: oops\r\n  --> src/main.rs:2:5\r\nsee https://doc.rust-lang.org/error_codes\r\n$ ",
-        cwd(&dir)
-    );
-    let mut app = app_with(&dir.join("short.rs"), true);
-    show_terminal(&mut app, &screen);
-    hover_link(&mut app, 2, 8);
-    shoot(&mut app, "terminal-link-dark");
-    app.terminal_helper_gone();
-    shoot(&mut app, "terminal-crashed-dark");
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_terminal_prompt() {
-    let dir = sample_folder("terminal-prompt-shot");
-    let prompt = |dir: &str, ok: bool| {
-        format!(
-            "\x1b[34m\x1b[1m{dir}\x1b[22m\x1b[39m \x1b[35mmain\x1b[39m \x1b[{}m❯\x1b[39m ",
-            if ok { 32 } else { 31 }
-        )
-    };
-    let screen = [
-        prompt("~/project/winc", true),
-        "cargo build\r\n".into(),
-        "\x1b[1m\x1b[32m   Compiling\x1b[0m winc v0.1.0\r\n".into(),
-        "\x1b[1m\x1b[32m    Finished\x1b[0m `dev` profile in 3.2s\r\n".into(),
-        prompt("~/project/winc", true),
-        "lsof -i :30030\r\n".into(),
-        prompt("~/project/winc", false),
-        "ls\r\n".into(),
-        "Cargo.toml  \x1b[1;34mcrates\x1b[0m  \x1b[1;34mdocs\x1b[0m  README.md\r\n".into(),
-        prompt("~/project/winc", true),
-    ]
-    .concat();
-    for dark in [false, true] {
-        let mut app = app_with(&dir.join("short.rs"), dark);
-        show_terminal(&mut app, &screen);
-        let theme = if dark { "dark" } else { "light" };
-        shoot(&mut app, &format!("terminal-prompt-{theme}"));
-    }
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
 /// 标签栏上某个按钮的位置。
 ///
 /// # Panics
@@ -428,31 +379,6 @@ fn terminal_tabs_grow_shrink_and_reorder_by_dragging() {
     assert_eq!(header_hit(&app, HeaderHit::Tab(1)).x, third);
     assert_eq!(header_hit(&app, HeaderHit::New).x, plus);
 
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_terminal_tabs() {
-    use super::add_tab;
-    use std::time::Duration;
-    let dir = sample_folder("terminal-tabs-shot");
-    let mut app = app_with(&dir.join("short.rs"), true);
-    show_terminal(&mut app, "$ ");
-    add_tab(&mut app, "cargo", "$ ");
-    add_tab(&mut app, "zsh", "$ ");
-    app.terminal.tabs[1].title = "cargo watch -x test".into();
-    paint(&mut app);
-    shoot(&mut app, "terminal-tabs-dark");
-    // 新建的长到一半，拖着第一个往右走了一段。
-    app.terminal.strip.frozen = Some(Duration::from_millis(30));
-    add_tab(&mut app, "zsh", "$ ");
-    let tab = header_hit(&app, HeaderHit::Tab(0));
-    let (x, y) = (tab.x + 20.0, tab.y + tab.h / 2.0);
-    app.on_mouse_move(x, y);
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_move(x + 50.0, y);
-    shoot(&mut app, "terminal-tabs-moving-dark");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -731,85 +657,6 @@ fn bells_and_notifications_reach_the_user() {
     app.terminal_window_focused();
     assert_eq!(app.notices.text(), Some("测试通过"));
 
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_terminal_maximized() {
-    let dir = sample_folder("terminal-max-shot");
-    let lines: String = (0..300).map(|i| format!("line {i}\r\n")).collect();
-    for dark in [false, true] {
-        let mut app = app_with(&dir.join("short.rs"), dark);
-        let term = show_terminal(&mut app, &(lines.clone() + "$ "));
-        app.toggle_terminal_maximized();
-        paint(&mut app);
-        // 向上翻一段：显示滚动条。
-        app.scroll_terminal(120);
-        super::serve(&mut app, &term);
-        let theme = if dark { "dark" } else { "light" };
-        shoot(&mut app, &format!("terminal-maximized-{theme}"));
-    }
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_terminal_many_tabs() {
-    use super::add_tab;
-    let dir = sample_folder("terminal-many-shot");
-    let mut app = app_with(&dir.join("short.rs"), false);
-    app.config.terminal_right = Some(true);
-    show_terminal(&mut app, "$ ");
-    for name in ["cargo watch", "npm run dev", "htop", "ssh server", "python"] {
-        add_tab(&mut app, name, "$ ");
-    }
-    paint(&mut app);
-    shoot(&mut app, "terminal-many-tabs");
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_terminal_rename() {
-    use super::add_tab;
-    let dir = sample_folder("terminal-rename-shot");
-    for dark in [false, true] {
-        let mut app = app_with(&dir.join("short.rs"), dark);
-        show_terminal(&mut app, "$ ");
-        add_tab(&mut app, "zsh", "$ ");
-        app.open_terminal_rename(0);
-        paint(&mut app);
-        let theme = if dark { "dark" } else { "light" };
-        shoot(&mut app, &format!("terminal-rename-{theme}"));
-    }
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_terminal_right() {
-    use super::add_tab;
-    let dir = sample_folder("terminal-right-shot");
-    for dark in [false, true] {
-        let mut app = app_with(&dir.join("short.rs"), dark);
-        app.config.terminal_right = Some(true);
-        show_terminal(
-            &mut app,
-            "\x1b[34m\x1b[1m~/project/winc\x1b[0m \x1b[35mmain\x1b[0m \x1b[32m❯\x1b[0m ls\r\nCargo.toml  crates  docs\r\n\x1b[34m\x1b[1m~/project/winc\x1b[0m \x1b[32m❯\x1b[0m ",
-        );
-        add_tab(&mut app, "cargo", "$ ");
-        app.terminal.active = 0;
-        let theme = if dark { "dark" } else { "light" };
-        shoot(&mut app, &format!("terminal-right-{theme}"));
-        // 收起到一半，再到收好：状态栏的开关弹起，后台的命令失败了时带红点。
-        app.terminal.frozen = Some(std::time::Duration::from_millis(50));
-        app.set_terminal_open(false);
-        shoot(&mut app, &format!("terminal-right-hiding-{theme}"));
-        app.terminal.primary.motion = None;
-        app.terminal.tabs[1].unseen = Some(true);
-        shoot(&mut app, &format!("terminal-right-hidden-{theme}"));
-    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

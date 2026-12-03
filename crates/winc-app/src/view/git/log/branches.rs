@@ -282,7 +282,7 @@ fn draw_branch_row(
             icons::ref_icon(frame, icons::RefMark::Tag, at, p.text_dim, line.clip);
             out
         }
-        BranchRow::Create(_) => BranchOut {
+        BranchRow::Create(_) | BranchRow::CurrentHead(_) => BranchOut {
             spill: None,
             cut: false,
         },

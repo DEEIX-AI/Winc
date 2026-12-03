@@ -129,6 +129,8 @@ pub enum Event {
         /// 返回结果。
         result: Result<Response, RequestError>,
     },
+    /// 服务器要求重新请求全部文档的语义标记（`workspace/semanticTokens/refresh`）。
+    SemanticRefresh,
     /// 服务器请求应用文本修改。
     ApplyEdit {
         /// 必须在回应中使用的协议标识。
@@ -501,7 +503,7 @@ impl Shared {
     }
 }
 
-/// 应用及读取、收集线程交给写入线程的操作。
+/// 应用及读取线程、文件监视线程交给写入线程的操作。
 enum Input {
     /// 打开文档。
     Open {

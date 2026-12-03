@@ -330,7 +330,9 @@ impl App {
             ),
             LogConfirmed::DropCommit(plan) => super::super::rewrite::drop_prompt(plan),
             // 删除储藏、分支的确认在分支菜单中进行，不经过这里。
-            LogConfirmed::DropStash(_) | LogConfirmed::DeleteBranch(..) => {
+            LogConfirmed::DropStash(_)
+            | LogConfirmed::DropStashes(_)
+            | LogConfirmed::DeleteBranch(..) => {
                 return self.run_log_confirmed(op);
             }
         };
@@ -385,6 +387,14 @@ impl App {
                     t!("git-op-stash-drop", name = stash.name.as_str()),
                     move |git, root| git.stash(root, "drop", &stash.oid),
                 );
+            }
+            LogConfirmed::DropStashes(confirmed) => {
+                let (root, oids) = *confirmed;
+                if self.git.root.as_ref() == Some(&root) {
+                    self.git_operate(t!("git-op-stash-drop-all").into(), move |git, root| {
+                        git.drop_stashes(root, &oids)
+                    });
+                }
             }
             LogConfirmed::DeleteBranch(name, force) => self.run_delete_branch(name, force),
             LogConfirmed::DeleteTag(name, target) => self.delete_tag(name, target),

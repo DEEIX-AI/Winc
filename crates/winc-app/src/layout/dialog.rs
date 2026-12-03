@@ -56,7 +56,7 @@ pub enum DialogPart {
     RebaseUp,
     /// 把选中的行下移。
     RebaseDown,
-    /// 「基于」的分支菜单。
+    /// 展开分支选择器或远程菜单的字段。
     Base,
     /// 输入框右端的选择按钮：「位置」的选目录，连接对话框中密钥文件的选文件。
     Change,
@@ -93,7 +93,7 @@ pub struct DialogLayout {
     pub labels: Vec<Rect>,
     /// 分支名的输入框。
     pub branch: Rect,
-    /// 「基于」的分支菜单。
+    /// 展开分支选择器或远程菜单的字段。
     pub base: Rect,
     /// 「位置」：只读的目录，和它右端选目录的按钮（新建工作树才有）。
     pub location: Option<(Rect, Rect)>,

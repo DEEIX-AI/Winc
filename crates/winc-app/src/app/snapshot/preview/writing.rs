@@ -148,7 +148,7 @@ fn images_resize_by_dragging_the_handle_or_from_the_menu() {
 #[test]
 fn pasted_images_follow_the_folder_and_name_settings() {
     let (mut app, dir) = source_doc("md-paste-image", "");
-    app.paste_image(b"one");
+    app.paste_image(b"one".to_vec());
     assert_eq!(marked(&app), "![[image]](image.png)");
     assert!(dir.join("image.png").is_file());
 
@@ -156,12 +156,69 @@ fn pasted_images_follow_the_folder_and_name_settings() {
     app.config.markdown_image_name = Some("${filename}-shot".into());
     put_caret(&mut app, "png)", true);
     app.run(winc_editor::Command::Insert("\n".into()));
-    app.paste_image(b"two");
+    app.paste_image(b"two".to_vec());
     let pasted = "![image](image.png)\n![[NOTES-shot]](NOTES.assets/NOTES-shot.png)";
     assert_eq!(marked(&app), pasted);
     let saved = dir.join("NOTES.assets/NOTES-shot.png");
     assert_eq!(std::fs::read(saved).unwrap(), b"two");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// SSH 工作区中，界面线程不能等待远端文件操作，仍能粘贴图片并插入相对链接。
+#[test]
+fn pasting_images_into_remote_markdown_saves_files_and_inserts_links() {
+    use winc_backend::{host_path, remote, virtual_path};
+
+    #[cfg(unix)]
+    let _connections = super::super::remote::remote_test();
+
+    let dir = sample_folder("md-paste-remote");
+    let source = sample_folder("md-paste-remote-source");
+    let doc = dir.join("NOTES.md");
+    let image = source.join("copy.png");
+    std::fs::write(&doc, "").unwrap();
+    std::fs::write(&image, b"copied").unwrap();
+    let (requests, to_server) = std::io::pipe().unwrap();
+    let (replies, from_server) = std::io::pipe().unwrap();
+    let server = std::thread::spawn(move || {
+        let _ = remote::serve(requests, from_server);
+    });
+    let target = winc_backend::Target::new("md-paste-remote").unwrap();
+    remote::register(
+        target.clone(),
+        remote::Connection::over(replies, to_server).unwrap(),
+    );
+    #[cfg(not(unix))]
+    remote::forbid_blocking();
+
+    let mut app = blank_app(false);
+    app.open_folder(&virtual_path(&target, &host_path::wire(&dir)));
+    app.open_path(&virtual_path(&target, &host_path::wire(&doc)));
+    let png = winc_editor::paste::encode_png(1, 1, &[4, 124, 255, 255]).unwrap();
+    app.paste_image(png.clone());
+    assert_eq!(marked(&app), "![[image]](image.png)");
+    assert_eq!(std::fs::read(dir.join("image.png")).unwrap(), png);
+
+    app.config.markdown_image_folder = Some("${filename}.assets".into());
+    put_caret(&mut app, "png)", true);
+    app.run(winc_editor::Command::Insert("\n".into()));
+    app.copy_entry(&virtual_path(&target, &host_path::wire(&image)));
+    assert!(app.run_action(Action::Paste));
+    assert_eq!(
+        marked(&app),
+        "![image](image.png)\n![[copy]](NOTES.assets/copy.png)"
+    );
+    assert_eq!(
+        std::fs::read(dir.join("NOTES.assets/copy.png")).unwrap(),
+        b"copied"
+    );
+
+    row_of(&app, "NOTES.assets");
+
+    remote::disconnect(&target);
+    server.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&source);
 }
 
 /// 在 `](` 之后输入时列出目录里的文件：按输入筛选，图片只列图片；回车写入相对路径并补上 `)`，
@@ -351,6 +408,7 @@ fn typewriter_scroll_past_the_end_survives_file_changes() {
         paths: vec![path],
         rescan: false,
         git: false,
+        repository: false,
     });
     assert_eq!(app.editor.active().unwrap().scroll_line, scroll);
     // 滚轮向上滚一行同样不先滚回上限。
@@ -542,6 +600,58 @@ fn the_format_toolbar_stays_put_while_its_buttons_are_clicked() {
     assert!(app.hits.selection_card.is_some());
     let toolbar = app.preview.markdown.toolbar.unwrap();
     assert_eq!(toolbar.left, None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 在上方、下方插入行：源码中开出新行，光标移过去；可编辑的预览中不接手，`⇧↩`、`⌘↩` 仍由预览
+/// 处理（段内换行、勾选任务项）。
+#[test]
+fn inserting_lines_works_in_the_source_and_leaves_the_preview_keys_alone() {
+    let (mut app, dir) = source_doc("md-open-line", "甲乙\n丙\n");
+    put_caret(&mut app, "甲", true);
+    assert!(app.run_action(Action::InsertLineBelow));
+    assert!(app.run_action(Action::InsertLineAbove));
+    assert_eq!(marked(&app), "甲乙\n|\n\n丙\n");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let (mut app, dir) = live_doc("md-open-line-live", "甲乙\n");
+    put_caret(&mut app, "甲", true);
+    app.start_live_editing();
+    assert!(!app.run_action(Action::InsertLineBelow));
+    assert!(!app.run_action(Action::InsertLineAbove));
+    assert_eq!(doc_text(&app), "甲乙\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 回归（#901）：单独按修饰键和复制键不收起格式工具栏，一些划词工具在选中文字后模拟按下复制键；
+/// 其他按键收起。
+#[test]
+fn modifier_and_copy_keys_keep_the_format_toolbar() {
+    use crate::keymap::{KeyCode, Mods, Os, Stroke};
+    use winit::keyboard::{Key, NamedKey};
+
+    let (mut app, dir) = live_doc("md-toolbar-keys", "这是一段要强调的文字。\n");
+    select_with_toolbar(&mut app, "强调");
+    let cmd = if Os::CURRENT == Os::Mac {
+        Mods::META
+    } else {
+        Mods::CTRL
+    };
+    let stroke = |mods, c| {
+        Some(Stroke {
+            mods,
+            key: KeyCode::Char(c),
+        })
+    };
+    let cases = [
+        (Key::Named(NamedKey::Shift), None, true),
+        (Key::Character("c".into()), stroke(cmd, 'c'), true),
+        (Key::Character("x".into()), stroke(cmd, 'x'), false),
+        (Key::Character("a".into()), stroke(Mods::NONE, 'a'), false),
+    ];
+    for (key, stroke, keeps) in cases {
+        assert_eq!(app.keeps_selection_toolbar(&key, stroke), keeps, "{key:?}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

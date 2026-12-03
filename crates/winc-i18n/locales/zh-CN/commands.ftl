@@ -126,6 +126,8 @@ cmd-delete-all-right = 删除到行尾
 cmd-cut-to-line-end = 剪切到行尾
 cmd-transpose-letters = 交换前后的字符
 cmd-insert-line-break = 插入换行，光标不动
+cmd-insert-line-below = 在下方插入行
+cmd-insert-line-above = 在上方插入行
 cmd-scroll-to-center = 光标所在行滚到中间
 cmd-indent-lines = 增加缩进
 cmd-outdent-lines = 减少缩进
@@ -297,6 +299,7 @@ cmd-toggle-other-terminal-panel = 终端：展开或收起另一侧面板
 cmd-enable-terminal = 终端：启用内置终端
 cmd-run-configuration = 运行当前配置
 cmd-run-current-file = 运行当前文件
+cmd-select-python-interpreter = 选择 Python 解释器
 cmd-stop-configuration = 停止当前配置
 cmd-edit-run-configurations = 编辑运行配置
 cmd-send-http-request = 发送请求
@@ -348,6 +351,8 @@ cmd-show-preview-only = 仅显示预览
 
 cmd-no-selected-file = 未选中文件
 cmd-no-file-for-tab = 当前标签页未关联文件
+cmd-no-local-file-to-reveal = 没有可在文件管理器中显示的本地文件
+cmd-reveal-select-one-file = 请选择一个要在文件管理器中显示的条目
 cmd-no-selection = 未选中任何内容
 cmd-chord-unassigned = { $keys } 未分配任何命令
 cmd-chord-pending = 已按下 { $key }，请按第二个键…
@@ -360,13 +365,17 @@ cmd-cli-usage =
 
       winc                  恢复上次打开的目录
       winc .                打开当前目录
-      winc 文件:行[:列]     打开文件并转到指定行
+      winc 文件:行[:列]     打开文件并转到指定行，也可写范围（文件:10-20）
       winc 新文件           打开尚不存在的文件，保存时创建
       winc ssh://主机/目录 [ssh://主机/文件:行[:列]]
                             打开远端主机上的目录和其中的文件（需要启用远程模块）
       winc -                读取标准输入（例如 cargo build 2>&1 | winc -）
+      -g, --goto 文件:行[:列]
+                            与直接写「文件:行[:列]」相同，供以此写法调用编辑器的工具使用
       -d, --diff 文件1 文件2
                             并排比较两个文件，可多次给出（例如 git difftool：winc -w -d "$LOCAL" "$REMOTE"）
+      -m, --merge 当前 对方 共同祖先 结果
+                            三路合并，在结果文件中解决冲突（例如 git mergetool：winc -w -m "$LOCAL" "$REMOTE" "$BASE" "$MERGED"）
       -w, --wait            文件的标签页全部关闭后再退出（例如 git config core.editor "winc -w"）
       -n, --new-instance    不复用正在运行的 Winc，启动新进程（例如在 Winc 的终端中运行开发版本）
       -h, --help            显示帮助
@@ -380,6 +389,8 @@ cmd-cli-ssh-folders = ssh:// 参数中只能有一个目录，其余应为其中
 cmd-cli-wait-needs-file = --wait 需要指定文件
 cmd-cli-diff-needs-files = --diff 需要指定两个文件
 cmd-cli-diff-not-file = 「{ $path }」不存在或不是文件，--diff 只能比较已有的文件
+cmd-cli-merge-needs-files = --merge 需要依次指定当前、对方、共同祖先和结果四个文件
+cmd-cli-merge-not-file = 「{ $path }」不存在或不是文件，--merge 只能合并已有的文件
 cmd-cli-wsl-needs-name = --wsl 需要指定发行版名称
 cmd-cli-wait-needs-openable-file = --wait 需要至少一个可打开的文件
 cmd-cli-wait-folder = 「{ $path }」是目录，--wait 只能打开文件

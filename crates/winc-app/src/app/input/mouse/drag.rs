@@ -55,36 +55,54 @@ impl App {
         }
         // 对话框和设置浮层覆盖整个窗口：下方的按钮和文件树不响应悬停，只判断浮层内的各部分。
         if self.overlays.form_dialog.is_some() {
-            self.hover_form_dialog(x, y);
+            if self.picker_chooses_form_base() {
+                self.set_hover(self.hover_at(x, y));
+                self.update_cursor_icon();
+                if self.pointer.drag == Drag::Field
+                    && let Some(field) = self.focused_field()
+                {
+                    let pos = field.view.position_at_point(x, y);
+                    field.set_caret(pos, true);
+                    self.request_redraw();
+                }
+            } else {
+                self.hover_form_dialog(x, y);
+            }
             return;
         }
         if self.settings.open {
             // 拖动滚动条时下方的设置项不高亮；滑块在拖动和悬停时加深颜色。
-            let dragging = match self.pointer.drag {
+            let hover = match self.pointer.drag {
                 Drag::Scrollbar {
-                    bar: Scrollbar::Settings,
+                    bar: bar @ (Scrollbar::Settings | Scrollbar::SettingsNav),
                     grab,
                 } => {
-                    self.drag_settings_scrollbar(y, grab);
-                    true
+                    self.drag_settings_scrollbar(bar, y, grab);
+                    Some(Hover::Scrollbar(bar))
                 }
                 Drag::SettingsCard { grab } => {
                     self.drag_settings_card(x, y, grab);
-                    true
+                    Some(Hover::None)
                 }
-                _ => false,
+                _ => None,
             };
-            let part = (!dragging).then(|| self.settings_part_at(x, y)).flatten();
+            let part = hover
+                .is_none()
+                .then(|| self.settings_part_at(x, y))
+                .flatten();
             if part != self.settings.hover {
                 self.settings.hover = part;
                 self.request_redraw();
             }
-            let on_bar = dragging || part.is_none() && self.settings_scrollbar_at(x, y).is_some();
-            self.set_hover(if on_bar {
-                Hover::Scrollbar(Scrollbar::Settings)
-            } else {
+            let hover = hover.unwrap_or_else(|| {
+                if part.is_none()
+                    && let Some((bar, _)) = self.settings_scrollbar_at(x, y)
+                {
+                    return Hover::Scrollbar(bar);
+                }
                 Hover::None
             });
+            self.set_hover(hover);
 
             self.update_cursor_icon();
 
@@ -485,7 +503,7 @@ impl App {
             }
             // 设置浮层打开时已在前面的分支处理，不会执行到此处。
             Drag::Scrollbar {
-                bar: Scrollbar::Settings,
+                bar: Scrollbar::Settings | Scrollbar::SettingsNav,
                 ..
             } => {}
             Drag::Minimap { from, scroll } => self.drag_minimap(y, from, scroll),

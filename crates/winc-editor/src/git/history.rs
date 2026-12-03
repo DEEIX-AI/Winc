@@ -359,6 +359,27 @@ impl Git {
         self.operate(root, &["stash", verb, "--end-of-options", &stash.name])
     }
 
+    /// 删除确认时列出的储藏。按当前储藏编号从大到小删除，避免前一次删除改变后续编号。
+    ///
+    /// # Errors
+    ///
+    /// 列表读取或删除失败时返回 Git 的说明。
+    pub fn drop_stashes(&self, root: &Path, oids: &[String]) -> Result<String, String> {
+        let stashes = self.stashes(root, &Cancel::default())?;
+        if !oids.is_empty() && stashes.iter().map(|s| &s.oid).eq(oids) {
+            self.operate(root, &["stash", "clear"])?;
+        } else {
+            for stash in stashes
+                .iter()
+                .rev()
+                .filter(|stash| oids.contains(&stash.oid))
+            {
+                self.operate(root, &["stash", "drop", "--end-of-options", &stash.name])?;
+            }
+        }
+        Ok(String::new())
+    }
+
     /// 逐行追溯：返回每一行最后是哪次提交改的。
     ///
     /// `contents` 是编辑器里该文件当前的内容（含未保存的修改），改过还没提交的行算「未提交」。

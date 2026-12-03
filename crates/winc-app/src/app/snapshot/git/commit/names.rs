@@ -3,43 +3,6 @@
 use super::*;
 
 #[test]
-#[ignore = "截图，手动运行"]
-fn shoot_commit_overflow() {
-    for dark in [false, true] {
-        let name = if dark {
-            "overflow-dark"
-        } else {
-            "overflow-light"
-        };
-        let Some((dir, long)) = long_name_repo(name) else {
-            return;
-        };
-        let mut app = app_with(&dir, dark);
-        app.settings_toggle(Setting::GitModule);
-        app.run_action(Action::ShowCommit);
-        paint(&mut app);
-        let rows = app.commit_rows();
-        let status = app.git.status.clone().unwrap();
-        let i = rows
-            .iter()
-            .position(|r| {
-                matches!(r, CommitRow::File { index, .. }
-                    if status.entries[*index].path.ends_with(&long))
-            })
-            .unwrap();
-        let list = app.commit_parts().list;
-        // 滚到该行位于列表上部，悬停后截图。
-        let scroll = (i as f32 - 3.0) * COMMIT_ROW;
-        app.git.commit.scroll = scroll.clamp(0.0, app.commit_max_scroll());
-        paint(&mut app);
-        let y = list.y + i as f32 * COMMIT_ROW - app.git.commit.scroll + COMMIT_ROW / 2.0;
-        app.on_mouse_move(list.x + 120.0, y);
-        shoot(&mut app, name);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
-#[test]
 fn long_commit_messages_scroll_with_the_wheel() {
     // 回归：提交信息超过最大行数时，滚轮无法滚动，每帧都回到光标所在的行。
     let Some((mut app, root)) = git_app("git-commit-message-scroll", false) else {
@@ -119,28 +82,5 @@ fn files_staged_in_the_terminal_commit_what_is_in_the_working_tree() {
     );
     let status = app.git.status.clone().unwrap();
     assert!(status.entries.iter().all(|e| e.path != main));
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-/// 截图：侧栏较窄时按目录排列的改动列表（`commit-narrow-dirs`），检查并起来的目录名截短后
-/// 仍以淡色分隔符显示。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_commit_narrow_dirs() {
-    let Some((mut app, root)) = git_app("git-commit-narrow", false) else {
-        return;
-    };
-    let deep = root.join("crates/winc-app/src/app/snapshot/git");
-    std::fs::create_dir_all(&deep).unwrap();
-    std::fs::write(deep.join("commit.rs"), "a\n").unwrap();
-    let view = root.join("crates/winc-app/src/view/git");
-    std::fs::create_dir_all(&view).unwrap();
-    std::fs::write(view.join("commit.rs"), "b\n").unwrap();
-    app.git_refresh();
-    app.git.commit.set_flat(false);
-    app.panels.sidebar.width = 200.0;
-    app.relayout();
-    app.run_action(Action::ShowCommit);
-    shoot(&mut app, "commit-narrow-dirs");
     let _ = std::fs::remove_dir_all(&root);
 }

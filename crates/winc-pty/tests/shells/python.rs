@@ -237,3 +237,29 @@ fn an_environment_the_user_did_not_allow_is_not_loaded() {
         assert_eq!(sh.output(&block), "unset", "{shell}");
     }
 }
+
+#[test]
+fn the_chosen_environment_replaces_the_project_and_active_ones() {
+    for shell in ["bash", "zsh", "fish"] {
+        let t = Temp::new(&format!("python-chosen-{shell}"));
+        let root = project(&t, ".venv");
+        let chosen = project(&t, "envs/chosen").join("envs/chosen");
+        let extra = [
+            ("WINC_PYTHON_ENV", chosen.to_str().unwrap()),
+            ("VIRTUAL_ENV", "/existing"),
+        ];
+        let Some(mut sh) = start(shell, &t, &root, &extra) else {
+            continue;
+        };
+        let block = sh.run("printenv VIRTUAL_ENV; command -v python");
+        let expected = format!(
+            "{}\n{}",
+            chosen.display(),
+            chosen.join("bin/python").display()
+        );
+        assert_eq!(sh.output(&block), expected, "{shell}");
+        // 这个变量只给集成脚本读，不留在 shell 的环境里。
+        let block = sh.run("printenv WINC_PYTHON_ENV || echo unset");
+        assert_eq!(sh.output(&block), "unset", "{shell}");
+    }
+}

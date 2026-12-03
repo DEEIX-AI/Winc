@@ -1,7 +1,6 @@
-//! 浮层（⌘P、⇧⌘P、符号、⌃G 跳转条）的测试：焦点归属、快捷键关闭、点编辑区关闭、淡入淡出。
+//! 浮层（⌘P、⇧⌘P、符号、⌃G 跳转条）的测试：快捷键取走焦点时关闭。
 
 use super::*;
-use crate::app::animation::{Clock, DIALOG_IN, DIALOG_OUT};
 use crate::keymap::Action;
 
 fn opened(app: &App, which: Action) -> bool {
@@ -50,26 +49,4 @@ fn a_dialog_closes_when_a_shortcut_takes_its_focus() {
     }
     let _ = std::fs::remove_dir_all(&dir);
     assert!(bad.is_empty(), "{}", bad.join("\n"));
-}
-
-/// 截图：⌘P 面板和跳转条出现到三分之一、消失到一半。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_dialog_motion() {
-    let dir = sample_folder("dialog-motion-shot");
-    let mut app = app_with(&dir.join("short.rs"), true);
-    app.open_picker();
-    paint(&mut app);
-    app.overlays.picker.card.motion = Some((true, Clock::frozen(DIALOG_IN / 3, DIALOG_IN)));
-    shoot(&mut app, "dialog-picker-in");
-    app.overlays.picker.card.motion = None;
-    app.close_picker();
-    paint(&mut app);
-    app.overlays.picker.card.motion = Some((false, Clock::frozen(DIALOG_OUT / 2, DIALOG_OUT)));
-    app.open_goto();
-    paint(&mut app);
-    app.motion.bar_card.motion = Some((true, Clock::frozen(DIALOG_IN / 3, DIALOG_IN)));
-    app.overlays.picker.card.motion = Some((false, Clock::frozen(DIALOG_OUT / 2, DIALOG_OUT)));
-    shoot(&mut app, "dialog-bar-in-picker-out");
-    let _ = std::fs::remove_dir_all(&dir);
 }

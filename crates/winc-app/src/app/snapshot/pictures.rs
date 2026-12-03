@@ -48,6 +48,62 @@ fn placed(app: &App) -> (Rect, Rect) {
     (app.preview.picture_view.rect(picture, area).unwrap(), area)
 }
 
+/// 透明 PNG 的弧形边缘：按屏幕缩放放大时逐渐变透明，没有台阶；与原图大小相同、以及放大到
+/// 检查单个像素时保持原样。
+#[test]
+fn a_png_edge_blends_at_display_scale() {
+    let dir = sample_folder("picture-transparent-edge");
+    let path = dir.join("edge.png");
+    let rgba: Vec<u8> = (0..80 * 80)
+        .flat_map(|i| {
+            let (x, y) = ((i % 80) as f32 - 39.5, (i / 80) as f32 - 39.5);
+            if x * x + y * y < 28.0 * 28.0 {
+                [255, 0, 0, 255]
+            } else {
+                [0, 255, 255, 0]
+            }
+        })
+        .collect();
+    std::fs::write(
+        &path,
+        winc_editor::paste::encode_png(80, 80, &rgba).unwrap(),
+    )
+    .unwrap();
+    let mut app = app_with(&path, false);
+    // 圆心所在行的右边缘在原图第 68 列。
+    for (scale, zoom_in) in [(1.0, false), (1.25, false), (2.0, false), (2.0, true)] {
+        app.frame.renderer = Some(offscreen(&app, SIZE, scale));
+        app.wait_for_images();
+        if zoom_in {
+            let (rect, _) = placed(&app);
+            app.on_mouse_move(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+            for _ in 0..5 {
+                zoom(&mut app, true);
+            }
+        }
+        let (rect, _) = placed(&app);
+        let frame = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+        let x = (rect.x * scale).round() as usize;
+        let factor = rect.w * scale / 80.0;
+        let y = (rect.y * scale).round() as usize + (40.0 * factor) as usize;
+        let edge = x + (68.0 * factor) as usize;
+        let red = |x: usize| (frame.pixels[y * frame.width as usize + x] >> 16) & 255;
+        let (solid, last, first, clear) = (red(edge - 2), red(edge - 1), red(edge), red(edge + 1));
+        if scale == 1.0 || zoom_in {
+            if zoom_in {
+                assert_eq!(rect.w, 4.0 * 80.0);
+            }
+            assert_eq!((last, first), (solid, clear));
+        } else {
+            assert!(
+                solid > last && last > first && first > clear,
+                "{scale}: {solid}, {last}, {first}, {clear}"
+            );
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// 以一次新的触控板手势滚动 (`dx`, `dy`) 逻辑像素并重绘。
 fn scroll(app: &mut App, dx: f32, dy: f32) {
     let delta = PhysicalPosition::new(f64::from(dx * SCALE), f64::from(dy * SCALE));

@@ -2,13 +2,21 @@
 //!
 //! 图像取自嵌入 Windows 可执行文件的 `winc.ico` 中 256 像素的一项，与安装包中的图标一致。
 
+use std::sync::OnceLock;
+
 /// 应用图标 `winc.ico`：各尺寸的 PNG 依次存放，前面是图像目录。
 const ICO: &[u8] = include_bytes!("../../../assets/winc.ico");
 
-/// 解码窗口图标；图标文件损坏时返回 `None`，窗口不设图标。
+/// 返回窗口图标；图标文件损坏时返回 `None`，窗口不设图标。
+///
+/// 首次调用时解码，之后各窗口复用解码结果。
 pub(super) fn window_icon() -> Option<winit::window::Icon> {
-    let (pixels, width, height) = decode(largest_png(ICO)?)?;
-    winit::window::Icon::from_rgba(pixels, width, height).ok()
+    static ICON: OnceLock<Option<winit::window::Icon>> = OnceLock::new();
+    ICON.get_or_init(|| {
+        let (pixels, width, height) = decode(largest_png(ICO)?)?;
+        winit::window::Icon::from_rgba(pixels, width, height).ok()
+    })
+    .clone()
 }
 
 /// 返回 ICO 文件 `ico` 中 256 像素一项的 PNG 数据（目录中边长字节为 0 表示 256）。

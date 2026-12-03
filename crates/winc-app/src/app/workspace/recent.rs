@@ -135,6 +135,7 @@ impl App {
         self.overlays.picker.location_rows = None;
         self.overlays.picker.remote = None;
         self.overlays.picker.languages = false;
+        self.overlays.picker.python = None;
         self.overlays.picker.notices = false;
         self.overlays.picker.recent_files = false;
         self.overlays.picker.folders = true;

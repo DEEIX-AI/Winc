@@ -422,19 +422,30 @@ fn launch_bundle(args: &Args) -> Option<bool> {
 }
 
 /// 返回通过 `open` 启动应用包 `bundle` 的参数：各目标按 [`crate::cli::argument`] 写出，要比较的
-/// 文件写成 `--diff` 和两个绝对路径。
+/// 文件写成 `--diff` 和两个绝对路径，要合并的文件写成 `--merge` 和四个绝对路径。
+///
+/// 合并的结果文件由 `--merge` 再次列为目标，不另外写出。
 #[cfg(any(target_os = "macos", all(test, unix)))]
 fn open_arguments(bundle: &std::path::Path, args: &Args) -> Vec<std::ffi::OsString> {
+    use crate::instance::absolute;
+
     let mut out: Vec<std::ffi::OsString> = vec!["-n".into(), "-a".into(), bundle.into()];
     if args.targets.is_empty() && args.diffs.is_empty() {
         return out;
     }
     out.push("--args".into());
-    out.extend(args.targets.iter().map(crate::cli::argument));
+    let results: Vec<&std::path::Path> = args.merges.iter().map(|m| m.result.as_path()).collect();
+    let targets = (args.targets.iter()).filter(|t| !results.contains(&t.path.as_path()));
+    out.extend(targets.map(crate::cli::argument));
     for diff in &args.diffs {
         out.push("--diff".into());
-        out.push(crate::instance::absolute(&diff.left).into());
-        out.push(crate::instance::absolute(&diff.right).into());
+        out.push(absolute(&diff.left).into());
+        out.push(absolute(&diff.right).into());
+    }
+    for merge in &args.merges {
+        out.push("--merge".into());
+        let paths = [&merge.ours, &merge.theirs, &merge.base, &merge.result];
+        out.extend(paths.map(|path| absolute(path).into()));
     }
     out
 }

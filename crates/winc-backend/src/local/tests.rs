@@ -1,4 +1,4 @@
-//! 本机基础操作的测试：临时文件名的长度，以及目标被打开时的替换。
+//! 本机基础操作的测试：临时文件名的长度，目标被打开时的替换，以及关闭后删除的临时文件。
 
 use super::*;
 
@@ -50,5 +50,24 @@ fn files_held_open_are_replaced_by_moving_them_aside() {
         "旧文件回到原处"
     );
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 关闭后删除的临时文件可以读写；Unix 上新建后目录中即没有它，关闭后各平台上都不留下。
+#[test]
+fn scratch_files_leave_nothing_behind() {
+    use std::io::{Read, Seek, Write};
+
+    let dir = scratch("scratch");
+    let listed = || std::fs::read_dir(&dir).unwrap().count();
+    let mut file = scratch_file(&dir).unwrap();
+    file.write_all(b"cached").unwrap();
+    file.rewind().unwrap();
+    let mut read = String::new();
+    file.read_to_string(&mut read).unwrap();
+    assert_eq!(read, "cached");
+    assert_eq!(listed(), usize::from(cfg!(windows)));
+    drop(file);
+    assert_eq!(listed(), 0);
     std::fs::remove_dir_all(&dir).unwrap();
 }

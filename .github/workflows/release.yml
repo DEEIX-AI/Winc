@@ -2,6 +2,12 @@ name: Release
 
 # Coordinate shared inputs, native builds and publication in the source ref's
 # context. Tag code must never write caches in the default branch's scope.
+#
+# The macOS jobs run on GitHub's runner unless an Avrea runner is chosen, for when GitHub's macOS
+# runners are backed up. A manual run can pick `github` or `avrea`; with `auto`, and in runs
+# started by a tag push or by "Release · Tag", the repository variable RELEASE_MACOS_RUNNER
+# decides: `avrea` selects the Avrea runner, anything else or unset keeps GitHub's. The signing
+# keys then reach the Avrea runner, so it is chosen only for a run that needs it.
 on:
   push:
     tags:
@@ -13,6 +19,11 @@ on:
         description: "Existing tag to dispatch; leave empty to build the selected ref"
         type: string
         default: ""
+      macos_runner:
+        description: "Runner for the macOS jobs; auto follows RELEASE_MACOS_RUNNER"
+        type: choice
+        options: [auto, github, avrea]
+        default: auto
 
 permissions:
   contents: read
@@ -36,8 +47,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.release_tag }}
+          MACOS_RUNNER: ${{ inputs.macos_runner }}
         run: |
-          gh workflow run release.yml --ref "refs/tags/$RELEASE_TAG"
+          gh workflow run release.yml --ref "refs/tags/$RELEASE_TAG" -f macos_runner="$MACOS_RUNNER"
           echo "Release $RELEASE_TAG dispatched in its tag context." >> "$GITHUB_STEP_SUMMARY"
 
   prepare:
@@ -53,7 +65,11 @@ jobs:
   remote-servers:
     name: Remote servers
     needs: prepare
-    runs-on: macos-26
+    # The runner choice is described at the top of this file.
+    runs-on: >-
+      ${{ (inputs.macos_runner == 'avrea'
+      || (inputs.macos_runner != 'github' && vars.RELEASE_MACOS_RUNNER == 'avrea'))
+      && 'avrea-macos-26-8-vcpu' || 'macos-26' }}
     timeout-minutes: 30
     env:
       CARGO_INCREMENTAL: 0
@@ -137,6 +153,10 @@ jobs:
     with:
       source-sha: ${{ needs.prepare.outputs.source-sha }}
       arch: arm64
+      runner: >-
+        ${{ (inputs.macos_runner == 'avrea'
+        || (inputs.macos_runner != 'github' && vars.RELEASE_MACOS_RUNNER == 'avrea'))
+        && 'avrea-macos-26-8-vcpu' || 'macos-26' }}
     secrets: inherit
 
   macos-x64:
@@ -146,6 +166,10 @@ jobs:
     with:
       source-sha: ${{ needs.prepare.outputs.source-sha }}
       arch: x64
+      runner: >-
+        ${{ (inputs.macos_runner == 'avrea'
+        || (inputs.macos_runner != 'github' && vars.RELEASE_MACOS_RUNNER == 'avrea'))
+        && 'avrea-macos-26-8-vcpu' || 'macos-26' }}
     secrets: inherit
 
   linux-x64:

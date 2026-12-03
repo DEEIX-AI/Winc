@@ -213,6 +213,8 @@ pub enum DiffTarget {
     Split,
     /// 文件栏标题行上平铺与树的切换。
     FilesLayout,
+    /// 文件栏标题行上的「全部折叠」「全部展开」：有展开着的目录时全部折叠，否则全部展开。
+    FilesFoldAll,
     /// 文件栏里树的一个目录（[`App::log_files_rows`] 的下标）：点击收起或展开。
     FilesDir(usize),
     /// 文件栏里的第几个文件（提交的文件列表中的下标）。
@@ -334,6 +336,17 @@ pub(crate) struct DiffParts {
     pub include_x: f32,
 }
 
+impl DiffParts {
+    /// 两侧各自的断行宽度（显示列）：文字区宽度减去两边留白，按字符宽 `cell` 折算，至少 1 列。
+    pub(crate) fn wrap_columns(&self, cell: f32) -> [usize; 2] {
+        self.panes.map(|pane| {
+            ((pane.text.w - 2.0 * DIFF_TEXT_PAD) / cell)
+                .floor()
+                .max(1.0) as usize
+        })
+    }
+}
+
 /// 差异标签中一段未改动内容展开或折叠的过渡。
 ///
 /// 过渡期间差异保持该段展开的排版：该段的行自上而下逐行露出，其后的行向上收起尚未露出的高度。
@@ -383,6 +396,7 @@ impl App {
             DiffTarget::Blame(side, line) => self.click_diff_blame(side, line),
             DiffTarget::FilesToggle => self.toggle_log_files_panel(),
             DiffTarget::FilesLayout => self.toggle_diff_files_layout(),
+            DiffTarget::FilesFoldAll => self.fold_all_log_files(),
             DiffTarget::FilesDir(row) => {
                 let rows = self.log_files_rows();
                 if let Some(crate::app::git::log::LogFileRow::Dir { dir, .. }) = rows.get(row) {
@@ -863,8 +877,7 @@ impl App {
             return true;
         }
         let parts = diff_parts(editor, view, cell, self.diff.split_share);
-        let text_w = parts.panes[LEFT].text.w.min(parts.panes[RIGHT].text.w);
-        let cols = ((text_w - 2.0 * DIFF_TEXT_PAD) / cell).floor().max(1.0) as usize;
+        let cols = parts.wrap_columns(cell);
 
         // 按屏幕上右侧最上方的显示行定位：两侧在视图中线对齐，该行不一定是由滚动位置换算出的行。
         let visible = f64::from(parts.body.h / line_height);

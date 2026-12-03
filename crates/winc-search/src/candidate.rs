@@ -33,10 +33,10 @@ impl<'a> FileProbe<'a> {
         }
     }
 
-    pub fn restart(&mut self, decoded: &str) {
+    /// 按另一种编码从头重新读取文件之前，丢弃已有的标记。
+    pub fn reset(&mut self) {
         self.tail.clear();
         self.found = false;
-        self.observe(decoded.as_bytes());
     }
 
     pub fn observe(&mut self, block: &[u8]) {

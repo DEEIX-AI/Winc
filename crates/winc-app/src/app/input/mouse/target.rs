@@ -140,7 +140,7 @@ impl App {
         client
     }
 
-    /// 前台窗格标签栏中的控件：标签、新建和列表按钮、预览切换与浏览器按钮。
+    /// 前台窗格标签栏中的控件，包括终端和日志的「移至面板」按钮。
     pub(in crate::app) fn tab_bar_controls(&self) -> Vec<cpui_render::Rect> {
         let l = &self.layout;
         let mut controls = vec![self.tabs.new_tab];
@@ -160,7 +160,7 @@ impl App {
         if self.browser_page().is_some() {
             controls.push(l.browser);
         }
-        if self.editor.active().is_some_and(|doc| doc.terminal) {
+        if l.terminal_return.w > 0.0 {
             controls.push(l.terminal_return);
         }
         controls
@@ -310,6 +310,7 @@ impl App {
             Target::MarkdownText(Some(link)) => Hover::MarkdownLinkText(link),
             Target::ImageHandle => Hover::ImageHandle,
             Target::MarkdownHandle(_) => Hover::None,
+            Target::MarkdownInsert(element, side) => Hover::MarkdownInsert(element, side),
             Target::MarkdownText(None) | Target::PdfThumb(_) | Target::Picture | Target::Table => {
                 Hover::None
             }
@@ -395,6 +396,13 @@ impl App {
     }
 
     pub(super) fn target_at(&self, x: f32, y: f32) -> Target {
+        if self.picker_chooses_form_base() {
+            return if self.layout.picker.contains(x, y) {
+                Target::Picker
+            } else {
+                Target::Blocked
+            };
+        }
         let l = &self.layout;
         // 提示框和菜单自身的悬停与点击由调用方先行处理。
         if self.modal_open() {
@@ -729,8 +737,11 @@ impl App {
         if self.log_active() && self.log_parts().details.contains(x, y) {
             return Target::LogText;
         }
-        // 块的拖动把手位于正文左侧的留白中，先于标题指示条判断：窄窗口中两者的点击范围可能
-        // 重叠。展开的标题列表已在 `MarkdownPreview::element_at` 中排除。
+        // 块的拖动把手和上下插入按钮位于正文左侧的留白中，先于标题指示条判断：窄窗口中两者的
+        // 点击范围可能重叠。展开的标题列表已在 `MarkdownPreview::element_at` 中排除。
+        if let Some((element, side)) = self.markdown_insert_at(x, y) {
+            return Target::MarkdownInsert(element, side);
+        }
         if let Some(block) = self.markdown_handle_at(x, y) {
             return Target::MarkdownHandle(block);
         }
@@ -1034,6 +1045,7 @@ impl App {
             return;
         }
         let (x, y) = self.pointer.mouse;
+        self.track_markdown_drag_hover(x, y);
         let hover = self.hover_at(x, y);
         if hover != self.pointer.hover {
             self.set_hover(hover);
@@ -1094,7 +1106,14 @@ impl App {
         // 新建工作树对话框打开时只判断对话框自身：
         // 名称输入框上显示文本光标（I 形），其余位置显示箭头。
         if self.overlays.form_dialog.is_some() {
-            let icon = if self.dialog_part_at(x, y) == Some(crate::layout::DialogPart::Branch) {
+            let in_field = if self.picker_chooses_form_base() {
+                crate::app::workspace::picker::picker_parts(self, self.layout.picker)
+                    .bar
+                    .contains(x, y)
+            } else {
+                self.dialog_part_at(x, y) == Some(crate::layout::DialogPart::Branch)
+            };
+            let icon = if in_field {
                 CursorIcon::Text
             } else {
                 CursorIcon::Default
@@ -1267,6 +1286,7 @@ impl App {
                 | Hover::TerminalBlock(_)
                 | Hover::Diff(crate::app::DiffTarget::Sticky(..))
                 | Hover::MarkdownLink(_)
+                | Hover::MarkdownInsert(..)
                 | Hover::MarkdownToc(
                     crate::app::preview::markdown::TocTarget::Heading(_)
                         | crate::app::preview::markdown::TocTarget::Pin
@@ -1371,6 +1391,11 @@ pub(super) enum Target {
     MarkdownText(Option<usize>),
     /// Markdown 预览中可拖动单元的把手。
     MarkdownHandle(crate::app::preview::markdown::drag::Element),
+    /// Markdown 预览中拖动把手上方或下方的插入块按钮。
+    MarkdownInsert(
+        crate::app::preview::markdown::drag::Element,
+        crate::app::preview::markdown::drag::InsertSide,
+    ),
     /// 可编辑的预览中图片的把手。
     ImageHandle,
     /// 标签，参数为标签下标与是否位于关闭按钮上。

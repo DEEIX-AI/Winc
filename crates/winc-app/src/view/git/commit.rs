@@ -68,6 +68,8 @@ const AMEND_CHECK: f32 = 7.0;
 const AMEND_TEXT: f32 = 21.0;
 /// 「修改上次提交」文字右边可点击的宽度（逻辑像素）。
 const AMEND_END: f32 = 6.0;
+/// 数量徽标的高度（逻辑像素）：各处的徽标一样高，在所在行中上下居中。
+const COUNT_PILL: f32 = 14.0;
 
 /// 绘制提交视图，返回提交信息里光标的矩形（窗口坐标，逻辑像素），供输入法定位候选框。
 pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Option<Rect> {
@@ -715,7 +717,11 @@ pub(in crate::view) fn draw_count_pill_in(
 ) {
     let size = app.fonts.ui_small;
     let w = frame.measure(Font::ui(size), count) + 12.0;
-    let pill = Rect::new(row.right() - 4.0 - w, row.y + 5.0, w, row.h - 10.0);
+    // 只对行内的偏移取整：行高为奇数时（如分支选择器中让出分隔线的分组标题行）不落在半个
+    // 像素上，滚动时也与行一起移动。
+    let h = COUNT_PILL.min(row.h);
+    let top = row.y + ((row.h - h) / 2.0).round();
+    let pill = Rect::new(row.right() - 4.0 - w, top, w, h);
     frame.rect_clipped(pill, pill.h / 2.0, fill, clip);
     caps_label(frame, app, size, (pill.x + 6.0, pill), count, ink, clip);
 }

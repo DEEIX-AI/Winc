@@ -94,7 +94,7 @@ fn draw_search(app: &mut App, frame: &mut Frame<'_>, bar: Rect) {
         t!("git-location-picker-placeholder")
     } else if app.picker_compares_branch() {
         t!("git-compare-branch-picker-placeholder")
-    } else if app.picker_filters_log() {
+    } else if app.picker_filters_log() || app.picker_chooses_form_base() {
         t!("git-log-branch-picker-placeholder")
     } else {
         t!("git-branch-picker-placeholder")
@@ -564,7 +564,11 @@ fn draw_branch_rows(
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
+    let form_base = app
+        .picker_chooses_form_base()
+        .then(|| app.applied_form_base_row(rows));
     for i in drawn_rows(app, parts, rows.len()) {
+        let checked = form_base.map(|base| base == Some(i));
         // 展开的远程分支一组和其他分组一样，上沿有分隔线；选中时底色遮住它。收起时只有这一行，
         let group = matches!(
             rows[i],
@@ -608,6 +612,21 @@ fn draw_branch_rows(
                     BranchScope::Remote,
                 );
             }
+            BranchRow::CurrentHead(label) => {
+                let (icon, text) = line.columns(inner);
+                if checked == Some(true) {
+                    line.draw_check(frame, icon);
+                } else {
+                    icons::ref_icon(
+                        frame,
+                        crate::icons::RefMark::Commit,
+                        (icon, line.cy),
+                        line.dim,
+                        line.clip,
+                    );
+                }
+                line.draw_name(app, frame, (text, line.right()), label, line.text);
+            }
             // 和提交视图的组标题一样：小一号的次要色字，右端一个写数量的小圆角徽标。
             BranchRow::Locals {
                 recent,
@@ -646,7 +665,8 @@ fn draw_branch_rows(
                 let (icon, text) = line.columns(inner);
                 let mark = crate::icons::RefMark::Tag;
                 icons::ref_icon(frame, mark, (icon, line.cy), line.dim, line.clip);
-                let more = (!app.picker_compares_branch())
+                let more = app
+                    .picker_has_branch_menus()
                     .then(|| line.draw_more(app, frame, i, hits))
                     .flatten();
                 let name = app.git.tags.get(*index).map_or("", String::as_str);
@@ -674,6 +694,7 @@ fn draw_branch_rows(
                     depth: *depth + inner,
                     label,
                     now,
+                    checked,
                 };
                 draw_branch_row(app, frame, &line, i, &row, hits);
             }
@@ -717,11 +738,13 @@ struct BranchLine<'a> {
     label: &'a str,
     /// 此刻的 Unix 时间（秒）：写最后一次提交离现在多久。
     now: i64,
+    /// 表单起点的对勾状态。其他模式沿用当前分支标记。
+    checked: Option<bool>,
 }
 
-/// 绘制第 `i` 行的一个分支：当前分支打勾，右端淡色写它的上游（没有上游时写「当前」），被别的
-/// 工作树占着的写那个工作树，其余写最后一次提交的时间，都靠右对齐；选中的行和鼠标所在的行右端
-/// 换成「⋯」。
+/// 绘制第 `i` 行的一个分支：当前分支打勾（选择表单起点时是所选的起点），右端淡色写它的上游
+/// （没有上游时写「当前」），被别的工作树占着的写那个工作树，其余写最后一次提交的时间，都靠右
+/// 对齐。选中的行和鼠标所在的行右端换成「⋯」。
 fn draw_branch_row(
     app: &App,
     frame: &mut Frame<'_>,
@@ -733,9 +756,7 @@ fn draw_branch_row(
     let (check, text) = line.columns(row.depth);
     let branch = app.git.branches.get(row.index);
     let current = branch.is_some_and(|b| b.current);
-    // 名字前面一列：当前分支是对勾，其余是淡色的分支记号（远程分支用远程的记号），和标签一组
-    // 各行前面的标签记号同一个位置。
-    if current {
+    if row.checked.unwrap_or(current) {
         line.draw_check(frame, check);
     } else if let Some(branch) = branch {
         let mark = if branch.remote {
@@ -746,7 +767,8 @@ fn draw_branch_row(
         icons::ref_icon(frame, mark, (check, line.cy), line.dim, line.clip);
     }
     let mut right = line.right();
-    let more = (!app.picker_compares_branch())
+    let more = app
+        .picker_has_branch_menus()
         .then(|| line.draw_more(app, frame, i, hits))
         .flatten();
     let held = branch

@@ -30,9 +30,6 @@ pub struct TreeLabels<K = PathBuf> {
     animate: bool,
     /// 绘制的帧号，用来清除不再显示的行。
     frame: u64,
-    /// 测试中没有窗口时仍播放过渡，时钟停在刚开始的位置，结果不随实际时间变化。
-    #[cfg(test)]
-    pub(crate) animate_without_window: bool,
 }
 
 /// 一行名字的状态。
@@ -125,8 +122,6 @@ impl<K> Default for TreeLabels<K> {
             rows: RefCell::default(),
             animate: false,
             frame: 0,
-            #[cfg(test)]
-            animate_without_window: false,
         }
     }
 }
@@ -247,10 +242,6 @@ impl<K: Hash + Eq + Clone> TreeLabels<K> {
 
     /// 返回一次过渡的时钟。
     fn clock(&self) -> Clock {
-        #[cfg(test)]
-        if self.animate_without_window {
-            return Clock::stopped(STATUS_SLIDE, std::time::Duration::from_millis(1));
-        }
         Clock::new(STATUS_SLIDE)
     }
 
@@ -267,10 +258,6 @@ impl<K: Hash + Eq + Clone> TreeLabels<K> {
 impl App {
     /// 文件树名字本帧是否播放过渡；没有窗口、动态效果关闭时为假。
     pub(crate) fn animate_tree_labels(&mut self) -> bool {
-        #[cfg(test)]
-        if self.panels.tree.labels.animate_without_window {
-            return true;
-        }
         self.clock(STATUS_SLIDE).is_some()
     }
 
@@ -278,10 +265,6 @@ impl App {
     pub(crate) fn animate_commit_names(&mut self) -> bool {
         if !self.idle_pointer() {
             return false;
-        }
-        #[cfg(test)]
-        if self.git.commit.names.animate_without_window {
-            return true;
         }
         self.clock(STATUS_SLIDE).is_some()
     }

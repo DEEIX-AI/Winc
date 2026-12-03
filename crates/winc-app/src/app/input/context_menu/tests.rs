@@ -2,6 +2,13 @@
 
 use super::*;
 
+const SAVED_FILE: TabFileActions = TabFileActions {
+    opened: true,
+    copy: true,
+    relative: true,
+    reveal: true,
+};
+
 #[test]
 fn menus_show_the_key_for_where_they_open() {
     crate::keymap::install(crate::keymap::Preset::VsCode, &Default::default());
@@ -138,12 +145,21 @@ fn menus_depend_on_what_was_clicked() {
     assert!(!download(tree_selection_menu(2, false)));
 
     // 只有一个未命名的标签：关闭其他、关闭右侧、路径相关的命令都灰显。
-    let only = commands(tab_menu((0, 0), 1, 1, false, false, false, true));
+    let only = commands(tab_menu(
+        (0, 0),
+        1,
+        1,
+        TabFileActions::default(),
+        false,
+        true,
+    ));
     for command in [
         CloseOthers,
         CloseRight,
         CloseSaved,
         CopyPath,
+        CopyRelativePath,
+        CopyFileName,
         OpenWithDefaultApp,
         Reveal,
         RevealInTree,
@@ -153,17 +169,14 @@ fn menus_depend_on_what_was_clicked() {
     assert!(only.contains(&(Close, true)) && only.contains(&(CloseAll, true)));
 
     // 最后一个标签没有右侧，第一个没有左侧。
-    let last = commands(tab_menu((2, 2), 1, 3, true, true, true, true));
+    let saved_tabs = |span, selected| commands(tab_menu(span, selected, 3, SAVED_FILE, true, true));
+    let last = saved_tabs((2, 2), 1);
     assert!(last.contains(&(CloseRight, false)) && last.contains(&(CloseOthers, true)));
     assert!(last.contains(&(CloseLeft, true)));
-    assert!(commands(tab_menu((0, 0), 1, 3, true, true, true, true)).contains(&(CloseLeft, false)));
+    assert!(saved_tabs((0, 0), 1).contains(&(CloseLeft, false)));
     // 选中了全部标签时没有「其他」；选中的不相邻时有。
-    assert!(
-        commands(tab_menu((0, 2), 3, 3, true, true, true, true)).contains(&(CloseOthers, false))
-    );
-    assert!(
-        commands(tab_menu((0, 2), 2, 3, true, true, true, true)).contains(&(CloseOthers, true))
-    );
+    assert!(saved_tabs((0, 2), 3).contains(&(CloseOthers, false)));
+    assert!(saved_tabs((0, 2), 2).contains(&(CloseOthers, true)));
 
     // 可编辑的文件菜单项全部可用；只读的文件只能复制、复制代码引用，以及转到定义、查找引用。
     assert_eq!(
@@ -263,9 +276,9 @@ fn local_only_items_are_left_out_for_remote_files() {
         tree_menu(Some(EntryKind::File), true, true, false),
         tree_selection_menu(2, true),
         tree_menu(None, true, false, false),
-        tab_menu((0, 0), 1, 3, true, true, true, true),
-        commit_file_menu(true, true, &[]),
-        log_file_menu(true, true),
+        tab_menu((0, 0), 1, 3, SAVED_FILE, true, true),
+        commit_file_menu(true, true, true, &[]),
+        log_file_menu(true, true, true),
     ];
     for menu in menus {
         let before = items(&menu);

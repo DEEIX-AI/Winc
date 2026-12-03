@@ -57,8 +57,6 @@ menu-log-reset-branch = 将「{ $branch }」重置到此提交
 menu-log-reset-soft-desc = 更改全部保留在暂存区
 menu-log-reset-mixed-desc = 更改保留在工作区，不暂存
 menu-log-reset-hard-desc = 丢弃所有未提交的更改
-menu-form-base-current-branch = { $branch }（当前分支）
-menu-form-base-current-commit = 当前提交
 
 ## 分支菜单
 
@@ -164,8 +162,6 @@ menu-git-roll-back-change = 回滚此处更改
 menu-git-file-history = 显示文件历史
 menu-git-blame = 逐行追溯
 menu-git-stash = 储藏更改…
-menu-git-local-branches = 本地分支
-menu-git-remote-branches = 远程分支
 menu-log-checkout = 签出提交
 menu-log-new-worktree = 在新工作树中签出此提交
 menu-log-cherry-pick = 拣选到当前分支

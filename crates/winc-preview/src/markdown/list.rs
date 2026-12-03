@@ -14,6 +14,25 @@ pub struct ListItems {
     pub ordered: Option<OrderedList>,
 }
 
+impl ListItems {
+    /// 插到第 `slot` 个位置的新列表项的开头：照第 `item` 项第一行的写法（缩进、记号、记号后的
+    /// 空白，任务框不勾），记号的识别与回车续写新项相同（见 `enter::parse`）；有序列表按 `slot`
+    /// 编号，各项编号相同时保持原样。
+    pub fn new_item_prefix(&self, source: &str, item: usize, slot: usize) -> Option<String> {
+        let chunk = source.get(self.ranges.get(item)?.clone())?;
+        let first = chunk.split('\n').next()?.trim_end_matches('\r');
+        let prefix = super::enter::parse(first);
+        let marker = prefix.marker?;
+        let task = if marker.task { "[ ] " } else { "" };
+        let (quote, indent) = (prefix.quote, prefix.indent);
+        let template = format!("{quote}{indent}{}{}{task}", marker.bullet, marker.gap);
+        match &self.ordered {
+            Some(ordered) => ordered.renumber(&template, slot),
+            None => Some(template),
+        }
+    }
+}
+
 /// 有序列表的编号：起始编号、分隔符，以及各项编号是否相同。
 pub struct OrderedList {
     /// 第一项的编号，解析结果中的列表起始值。

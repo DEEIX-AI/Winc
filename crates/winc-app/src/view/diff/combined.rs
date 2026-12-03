@@ -253,6 +253,7 @@ fn draw_section_header(
         ui_text_small(frame, app, right, rect, &text, *color, clip);
         right -= STAT_GAP;
     }
+    hits.push((rect.intersect(clip), CombinedHit::Header(i)));
     // 悬停时的按钮在统计左边，统计的位置不随悬停变化。
     if active {
         let y = rect.y + (rect.h - BUTTON) / 2.0;
@@ -281,7 +282,6 @@ fn draw_section_header(
         let dir = ellipsize(frame, &dir, small, (name_clip.right() - x).max(0.0));
         ui_text_small(frame, app, x, rect, &dir, p.text_dim, name_clip);
     }
-    hits.push((rect.intersect(clip), CombinedHit::Header(i)));
 }
 
 /// 返回工具栏和段头上按钮 `hit` 的悬停提示（按钮矩形和提示文本）；段头本身没有提示。

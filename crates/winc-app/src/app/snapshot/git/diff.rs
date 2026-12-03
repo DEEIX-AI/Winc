@@ -8,6 +8,7 @@ mod navigate;
 mod open;
 mod side;
 mod sticky;
+mod wrap;
 
 /// 回归：单栏中顶部是删除的行、其下是新增的行时，固定行按屏幕上实际显示的行判断，不会把
 /// 下方仍可见的函数头也固定在顶部（同一行显示两次）。
@@ -48,55 +49,6 @@ fn unified_diffs_do_not_pin_headers_that_are_still_visible() {
         .collect();
     assert_eq!(pinned, [(LEFT, 0)]);
     std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// 截图：「»」替换一段改动后，该段颜色淡出到一半时的画面。
-#[test]
-#[ignore]
-fn shoot_diff_replace_fade() {
-    let dir = search_folder("git-diff-fade");
-    if !long_repo(&dir) {
-        return;
-    }
-    let mut app = app_with(&dir, false);
-    app.settings_toggle(Setting::GitModule);
-    let file = app.git.root.clone().unwrap().join("src/main.rs");
-    app.fetch_changes(&file, Target::Open);
-    paint(&mut app);
-    app.press_diff(DiffTarget::Revert(0));
-    let doc = app.editor.active().unwrap().id;
-    app.diff.fade = Some(crate::app::diff::DiffFade {
-        doc,
-        left: 5..6,
-        right: 5..6,
-        kind: crate::app::HunkKind::Modified,
-        clock: crate::app::animation::Clock::frozen(
-            std::time::Duration::from_millis(120),
-            std::time::Duration::from_millis(420),
-        ),
-    });
-    shoot(&mut app, "diff-fade");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 截图：在差异中查找，右侧标出匹配。
-#[test]
-#[ignore]
-fn shoot_diff_search() {
-    let dir = search_folder("git-diff-search");
-    if !long_repo(&dir) {
-        return;
-    }
-    let mut app = app_with(&dir.join("src/main.rs"), false);
-    app.settings_toggle(Setting::GitModule);
-    app.run_action(Action::GitShowChanges);
-    paint(&mut app);
-    app.run_action(Action::Find);
-    app.bars.find.input.set_text("value_4");
-    app.bars.search.query = "value_4".into();
-    app.search_changed();
-    shoot(&mut app, "diff-search");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// 截图：当前文件改动的并排差异，深浅两套配色。
@@ -218,7 +170,7 @@ fn find_in_a_commit_diff_searches_the_selected_snapshot() {
     let old = format!("左侧\n{common}old\n");
     let new = format!("右侧\n{common}命中二\n");
     let view = DiffView::new(side(&old), side(&new));
-    app.editor.show_diff_in(None, "main.rs", view);
+    app.editor.show_diff_in(None, "main.rs", view, None);
     paint(&mut app);
 
     let find = Stroke {
@@ -281,7 +233,8 @@ fn find_in_a_commit_diff_searches_the_selected_snapshot() {
     // 同一标签换成另一份差异后，同一侧的旧结果作废。
     let id = app.editor.active().unwrap().id;
     let deleted = DiffView::new(side("命中\n命中\n命中\n"), side("").with_missing(true));
-    app.editor.show_diff_in(Some(id), "deleted.rs", deleted);
+    app.editor
+        .show_diff_in(Some(id), "deleted.rs", deleted, None);
     app.advance_search();
     assert_eq!(app.bars.search.matches().len(), 3);
     app.find_next(false);
@@ -505,6 +458,7 @@ fn diffs_follow_the_file_and_skip_binaries_and_stale_previews() {
         paths: vec![main.clone()],
         rescan: false,
         git: false,
+        repository: false,
     });
     assert_eq!(new_text(&app), "fn main() { run() }\n");
     assert_eq!(app.editor.active().unwrap().id, active);
@@ -517,12 +471,14 @@ fn diffs_follow_the_file_and_skip_binaries_and_stale_previews() {
         paths: vec![root.join(".gitignore")],
         rescan: false,
         git: false,
+        repository: false,
     });
     let generation = app.git.generation;
     app.apply_changes(winc_editor::Changes {
         paths: vec![root.join("target/debug/app")],
         rescan: false,
         git: false,
+        repository: false,
     });
     assert_eq!(app.git.generation, generation);
 
@@ -546,112 +502,6 @@ fn diffs_follow_the_file_and_skip_binaries_and_stale_previews() {
         app.status.message
     );
     let _ = std::fs::remove_dir_all(&root);
-}
-
-/// 测量：滚动差异标签与滚动普通文件时每帧的绘制耗时。
-///
-/// 运行方式：`cargo test -p winc-app measure_diff_scroll -- --ignored --nocapture`。
-#[test]
-#[ignore]
-fn measure_diff_scroll() {
-    use std::time::Instant;
-    let dir = search_folder("git-diff-measure");
-    let text: String = (0..3000)
-        .map(|i| format!("    let value_{i} = compute(value_{i}, \"text {i}\");\n"))
-        .collect();
-    std::fs::write(dir.join("src/main.rs"), &text).unwrap();
-    if !make_repo(&dir) {
-        return;
-    }
-    let mut changed = String::new();
-    for (i, line) in text.lines().enumerate() {
-        match i % 25 {
-            0 => changed.push_str(&line.replace("compute", "recompute")),
-            7 => continue,
-            13 => {
-                changed.push_str(line);
-                changed.push_str("\n    extra();");
-            }
-            _ => changed.push_str(line),
-        }
-        changed.push('\n');
-    }
-    std::fs::write(dir.join("src/main.rs"), changed).unwrap();
-    let mut app = app_with(&dir.join("src/main.rs"), false);
-    app.settings_toggle(Setting::GitModule);
-    let frames = |app: &mut App, label: &str| {
-        paint(app);
-        let start = Instant::now();
-        for _ in 0..60 {
-            app.editor.active_mut().unwrap().scroll_line += 1.3;
-            app.clamp_scroll();
-            paint(app);
-        }
-        eprintln!("{label}: {:?} / 帧", start.elapsed() / 120);
-    };
-    frames(&mut app, "普通文件");
-    app.run_action(Action::GitShowChanges);
-    frames(&mut app, "差异");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 截图：工作区删除了 `HEAD` 中间的一大段，滚动到该段中部：
-/// 左侧逐行显示被删除的内容，右侧停在删除处。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_diff_long_deletion() {
-    for dark in [false, true] {
-        let name = if dark {
-            "deletion-dark"
-        } else {
-            "deletion-light"
-        };
-        let dir = search_folder(name);
-        if !make_repo(&dir) {
-            return;
-        }
-        let lines: Vec<String> = (0..120).map(|i| format!("let value_{i} = {i};")).collect();
-        std::fs::write(dir.join("long.rs"), lines.join("\n") + "\n").unwrap();
-        git_in(&dir, &["add", "-A"]);
-        git_in(&dir, &["commit", "-q", "-m", "long"]);
-        let kept: Vec<&String> = lines
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !(30..90).contains(i))
-            .map(|(_, l)| l)
-            .collect();
-        let kept: String = kept.iter().map(|l| format!("{l}\n")).collect();
-        std::fs::write(dir.join("long.rs"), kept).unwrap();
-        let mut app = app_with(&dir.join("long.rs"), dark);
-        app.settings_toggle(Setting::GitModule);
-        app.run_action(Action::GitShowChanges);
-        paint(&mut app);
-        let doc = app.editor.active_mut().unwrap();
-        let view = doc.diff.as_deref().unwrap();
-        let span = view.hunk_span(0);
-        doc.scroll_line = span.start + 20.0;
-        shoot(&mut app, name);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
-/// 截图：显示全部空白符的差异，深浅两套配色。
-#[test]
-#[ignore]
-fn shoot_diff_whitespace() {
-    for (dark, theme) in [(false, "light"), (true, "dark")] {
-        let dir = search_folder(&format!("whitespace-diff-shot-{theme}"));
-        if !long_repo(&dir) {
-            return;
-        }
-        let mut app = app_with(&dir.join("src/main.rs"), dark);
-        app.settings_toggle(Setting::GitModule);
-        app.run(winc_editor::Command::Insert("use std::fs;  \n".into()));
-        app.run_action(Action::GitShowChanges);
-        app.config.render_whitespace = Some(winc_config::RenderWhitespace::All);
-        shoot(&mut app, &format!("whitespace-diff-{theme}"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }
 
 /// 回归：差异标签自身没有路径，文件树按它对应的工作区文件定位。切回文件视图、切换到该标签、

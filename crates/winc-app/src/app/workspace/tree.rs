@@ -304,6 +304,24 @@ impl App {
         self.request_redraw();
     }
 
+    /// 让文件树按设置排序（`tree.sortOrder`）；需要补齐修改时间时在后台重读已缓存的目录。
+    pub(in crate::app) fn apply_tree_sort_order(&mut self) {
+        let order = self.config.tree_sort_order.unwrap_or_default();
+        let Some(ws) = &mut self.editor.workspace else {
+            return;
+        };
+        if ws.sort_order() == order {
+            return;
+        }
+        let needs_rescan = ws.set_sort_order(order);
+        if needs_rescan {
+            self.rescan_tree(|_| {});
+        }
+        self.panels.tree.motion = None;
+        self.clamp_tree_scroll();
+        self.request_redraw();
+    }
+
     /// 返回第 `index` 行里横坐标 `x` 处合并显示的目录；不在其中时返回 `None`。
     pub(in crate::app) fn tree_segment_at(&self, index: usize, x: f32) -> Option<PathBuf> {
         self.hits

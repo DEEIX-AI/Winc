@@ -251,9 +251,9 @@ impl App {
                             subject: source.subject.clone(),
                             detail: source.detail.clone(),
                         });
-                        let index = self
-                            .editor
-                            .show_diff_in(self.git.log.preview, &title, *view);
+                        let index =
+                            self.editor
+                                .show_diff_in(self.git.log.preview, &title, *view, None);
                         self.git.log.preview = Some(self.editor.documents[index].id);
                         self.select_log_diff(source, file);
                         self.sync_log_files_panel();

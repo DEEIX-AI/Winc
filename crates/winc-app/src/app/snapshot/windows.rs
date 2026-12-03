@@ -223,11 +223,7 @@ fn dropped_on_the_dock_icon_open_in_the_window_that_has_them_or_the_current_one(
     let (mut winc, a, b, dir) = two_windows("windows-dock");
     winc.settle_for_test();
     let src = winc_config::files::canonicalize(dir.join("src")).unwrap();
-    let target = |path: &Path| crate::cli::Target {
-        path: path.to_path_buf(),
-        line: None,
-        col: None,
-    };
+    let target = |path: &Path| crate::cli::Target::path(path.to_path_buf());
 
     // 开着它所在目录的窗口收下。
     assert_eq!(winc.window_for_test(&[target(&src.join("main.rs"))]), Ok(a));
@@ -263,11 +259,7 @@ fn local_files_skip_windows_on_a_remote_host() {
     let _abort = remote.begin_connection_for_test();
     let c = winc.add_detached(remote);
     winc.settle_for_test();
-    let target = |path: &Path| crate::cli::Target {
-        path: path.to_path_buf(),
-        line: None,
-        col: None,
-    };
+    let target = |path: &Path| crate::cli::Target::path(path.to_path_buf());
     let file = winc_config::files::canonicalize(&dir)
         .unwrap()
         .join("a.txt");
@@ -781,5 +773,29 @@ fn tabs_moved_to_a_new_window_keep_unsaved_changes_and_undo() {
             .unwrap(),
         ""
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 尚未读取的标签（例如恢复后从未切到的）移到新窗口后由新窗口读取，不停在「正在读取」。
+#[test]
+fn an_unread_tab_moved_to_a_new_window_is_read_there() {
+    let (mut winc, a, _, dir) = two_windows("windows-tab-move-unread");
+    let path = dir.join("notes.txt");
+    std::fs::write(&path, "笔记").unwrap();
+    let app = winc.app(a);
+    let index = app.editor.open_tab(&path);
+    let id = app.editor.documents[index].id;
+    assert!(app.editor.documents[index].is_pending());
+    app.move_tabs_to_new_window(&[id]);
+
+    let (requests, _) = winc.settle_for_test();
+    let [Request::MoveToNewWindow(_, handoff)] = requests.as_slice() else {
+        panic!("{requests:?}");
+    };
+    let c = winc.add_detached(blank_app(false));
+    winc.app(c).adopt_documents(handoff.take());
+    let doc = winc.app(c).editor.active().unwrap();
+    assert!(!doc.is_pending());
+    assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "笔记");
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -19,6 +19,8 @@ use crate::document::{STICKY_HIGHLIGHT_BUDGET, rope_starts_quoted};
 use crate::editing::folding::line_breaks;
 use crate::editing::scopes::{self, FoldRange, Scope, ScopeMemo};
 
+mod layout;
+
 /// 改动前后各自保留的未改动行数（行）。
 ///
 /// 取自调参：取值过小时，改动邻接的语句和块头被折叠，无法判断改动的上下文；取值过大时，长段未改动
@@ -262,7 +264,7 @@ impl Compared {
 ///
 /// 从差异中取出后单独持有：绘制时需要同时修改差异两侧的着色状态。
 #[derive(Debug, Clone)]
-pub struct UnifiedMap(Vec<(f64, [f64; 2])>);
+pub struct UnifiedMap(Arc<[(f64, [f64; 2])]>);
 
 impl UnifiedMap {
     /// 返回第 `side` 侧显示行 `row` 对应的滚动位置。
@@ -340,17 +342,18 @@ pub struct DiffView {
     ///
     /// 界面在该显示行上绘制收起标记。
     pub open_folds: Vec<(usize, usize)>,
-    /// 滚动位置的分段点：每段改动的开头和结尾各一个，（滚动位置，[左侧显示行，右侧显示行]），
-    /// 见 [`DiffView::row_at`]。
-    knots: Vec<(f64, [f64; 2])>,
+    /// 滚动位置的分段点：（滚动位置，[左侧显示行，右侧显示行]）。改动的两端和两侧断行数
+    /// 不同的未改动行各有分段点，见 [`DiffView::row_at`]。绘制时共享此表，避免逐帧复制。
+    knots: Arc<[(f64, [f64; 2])]>,
+    /// 各段改动的起始分段点在 `knots` 中的下标，结束点紧随其后。
+    hunk_knots: Vec<usize>,
     /// 是否折叠长段未改动的内容。
     collapse: bool,
     /// 是否单栏显示：未改动的行只显示一次，每段改动先排左侧的行，再排右侧的行。
     unified: bool,
-    /// 自动换行的（断行宽度，Tab 宽度），单位是显示列；不换行时为 `None`。
-    ///
-    /// 两侧使用同一宽度：未改动的行两侧断行结果相同、行数相等，滚动位置的换算依赖这一点。
-    wrap: Option<(usize, usize)>,
+    /// 自动换行的（[左侧断行宽度，右侧断行宽度]，Tab 宽度），单位是显示列。
+    /// 单栏时两侧使用较小宽度；不换行时为 `None`。
+    wrap: Option<([usize; 2], usize)>,
     /// 最近一次跳转到的改动序号，以及跳转后的滚动位置。
     ///
     /// 滚动位置未变时，「上一处」「下一处」和当前序号按该记录计算：最后几段改动无法滚动到顶部
@@ -388,9 +391,7 @@ pub struct DiffView {
     ///
     /// 按块提交时据此找到提交视图中的文件。
     pub repo_path: Option<PathBuf>,
-    /// 历史版本差异对应的文件路径，仅用于显示（见 [`DiffView::file_path`]）。
-    ///
-    /// 历史版本不能按块提交，因此不写入 [`DiffView::repo_path`]。
+    /// 只读快照对应的文件路径，例如历史版本或与自身比较的文件（见 [`DiffView::file_path`]）。
     pub snapshot_path: Option<PathBuf>,
     /// 标题栏上方的提交说明条：差异来自日志里的提交时有。
     pub banner: Option<DiffBanner>,
@@ -437,7 +438,8 @@ impl DiffView {
             hunk_rows: [Vec::new(), Vec::new()],
             fold_rows: Vec::new(),
             open_folds: Vec::new(),
-            knots: Vec::new(),
+            knots: Arc::from([]),
+            hunk_knots: Vec::new(),
             collapse: true,
             unified: false,
             wrap: None,
@@ -576,10 +578,11 @@ impl DiffView {
         self.blamed = [LEFT, RIGHT].map(|s| on && self.side(s).blame.is_some());
     }
 
-    /// 设置自动换行：`wrap` 是（断行宽度，Tab 宽度），单位是显示列，`None` 表示不换行。
+    /// 设置自动换行：`wrap` 是（[左侧断行宽度，右侧断行宽度]，Tab 宽度），单位是显示列，
+    /// `None` 表示不换行。
     ///
     /// 任一侧超过 [`WRAP_LINES`] 行时不换行：每次编辑都要重新断行。设置变化时返回 `true`。
-    pub fn set_wrap(&mut self, wrap: Option<(usize, usize)>) -> bool {
+    pub fn set_wrap(&mut self, wrap: Option<([usize; 2], usize)>) -> bool {
         let lines = self.old.text.len_lines().max(self.new.text.len_lines());
         let wrap = wrap.filter(|_| lines <= WRAP_LINES);
         if self.wrap == wrap {
@@ -590,9 +593,16 @@ impl DiffView {
         true
     }
 
-    /// 自动换行的（断行宽度，Tab 宽度），单位是显示列；不换行时为 `None`。
-    pub fn wrap(&self) -> Option<(usize, usize)> {
-        self.wrap
+    /// 第 `side` 侧自动换行的（断行宽度，Tab 宽度），单位是显示列；不换行时为 `None`。
+    pub fn wrap(&self, side: usize) -> Option<(usize, usize)> {
+        self.wrap.map(|(widths, tab)| {
+            let width = if self.unified {
+                widths[LEFT].min(widths[RIGHT])
+            } else {
+                widths[side]
+            };
+            (width, tab)
+        })
     }
 
     /// 是否自动换行。
@@ -607,7 +617,7 @@ impl DiffView {
         } else {
             &self.new.text
         };
-        match self.wrap {
+        match self.wrap(side) {
             Some((width, tab_width)) if line < text.len_lines() => {
                 line_breaks(text, line, width, tab_width, MAX_LINE_CHARS)
             }
@@ -631,7 +641,7 @@ impl DiffView {
     /// 超出该段时停在该段最后一个字符之前，不进入下一段。
     pub fn cell_in_row(&self, side: usize, row: usize, cell: usize) -> usize {
         let (Some((_, tab_width)), Some(SideRow::Line { line, part, .. })) =
-            (self.wrap, self.rows[side].get(row))
+            (self.wrap(side), self.rows[side].get(row))
         else {
             return cell;
         };
@@ -964,7 +974,7 @@ impl DiffView {
     /// 返回差异所比较的文件路径，供标签的图标和提示使用；没有对应文件时（如合并冲突两侧的
     /// 文本）返回 `None`。
     ///
-    /// 依次取历史版本的路径、仓库文件的路径、右侧和左侧的文件路径。
+    /// 依次取只读快照的路径、仓库文件的路径、右侧和左侧的文件路径。
     pub fn file_path(&self) -> Option<&std::path::Path> {
         (self.snapshot_path.as_deref())
             .or(self.repo_path.as_deref())
@@ -1120,20 +1130,23 @@ impl DiffView {
         if self.hunks.is_empty() {
             return None;
         }
-        // 分段点按每段改动的开头、结尾交替排列：不大于 `pos` 的分段点有 `n` 个时，其中开头有
-        // `(n + 1) / 2` 个，最后一个开头所属的改动即为结果。
-        let n = self.knots.partition_point(|k| k.0 <= pos.floor());
-        Some(n.div_ceil(2).saturating_sub(1))
+        let n = self
+            .hunk_knots
+            .partition_point(|&i| self.knots[i].0 <= pos.floor());
+        Some(n.saturating_sub(1))
     }
 
     /// 返回第 `hunk` 段改动开头的滚动位置。
     pub fn hunk_pos(&self, hunk: usize) -> f64 {
-        self.knots.get(hunk * 2).map_or(0.0, |&(pos, _)| pos)
+        self.hunk_knots.get(hunk).map_or(0.0, |&i| self.knots[i].0)
     }
 
     /// 返回第 `hunk` 段改动占用的滚动位置范围。
     pub fn hunk_span(&self, hunk: usize) -> Range<f64> {
-        let end = self.knots.get(hunk * 2 + 1).map_or(0.0, |&(pos, _)| pos);
+        let end = self
+            .hunk_knots
+            .get(hunk)
+            .map_or(0.0, |&i| self.knots[i + 1].0);
         self.hunk_pos(hunk)..end
     }
 
@@ -1179,133 +1192,6 @@ impl DiffView {
         }
         let parts = self.breaks(side, line).rows();
         rows.extend((0..parts).map(|part| SideRow::Line { line, hunk, part }));
-    }
-
-    /// 按改动和折叠状态重新排列两侧的显示行。
-    fn layout(&mut self) {
-        self.update_code_hidden();
-        let mut rows = [Vec::new(), Vec::new()];
-        let mut hunk_rows = [
-            Vec::with_capacity(self.hunks.len()),
-            Vec::with_capacity(self.hunks.len()),
-        ];
-        let (old_len, new_len) = (line_total(&self.old.text), line_total(&self.new.text));
-        let (mut a, mut b) = (0, 0);
-        let mut open_folds = Vec::new();
-
-        for gap in 0..=self.hunks.len() {
-            // 当前一段未改动的内容：从上一段改动之后到下一段改动之前，两侧行数相同。
-            let (a_end, b_end) = match self.hunks.get(gap) {
-                Some(h) => (h.old.start, h.new.start),
-                None => (old_len, new_len),
-            };
-            let len = a_end - a;
-            let first = gap == 0;
-            let last = gap == self.hunks.len();
-            // 文件开头只保留改动前的上下文，结尾只保留改动后的上下文。
-            let head = if first { 0 } else { CONTEXT };
-            let tail = if last { 0 } else { CONTEXT };
-            let fold = self.collapse
-                && !self.hunks.is_empty()
-                && !self.expanded.contains(&gap)
-                && len > head + tail + 1;
-            let same = |rows: &mut [Vec<SideRow>; 2], range: Range<usize>| {
-                for i in range {
-                    self.push_line(&mut rows[LEFT], LEFT, a + i, None);
-                    self.push_line(&mut rows[RIGHT], RIGHT, b + i, None);
-                }
-            };
-            if fold {
-                // 显示开头 `head` 行、结尾 `tail` 行，以及固定显示的行和其上下各 `CONTEXT` 行；
-                // 其余每个区间折叠为一行。两个显示区间只相隔一行时直接显示该行，不单独折叠。
-                let mut shown = vec![0..head, len - tail..len];
-                if let Some(p) = &self.pinned
-                    && p.start >= b
-                    && p.start <= b_end
-                {
-                    let from = (p.start - b).saturating_sub(CONTEXT);
-                    let to = (p.end.max(p.start) - b + CONTEXT).min(len);
-                    shown.push(from..to);
-                }
-                shown.retain(|r| !r.is_empty());
-                shown.sort_by_key(|r| r.start);
-                let mut at = 0;
-                for range in shown {
-                    let start = range.start.max(at);
-                    if start > at + 1 {
-                        rows[LEFT].push(SideRow::Fold {
-                            gap,
-                            lines: a + at..a + start,
-                        });
-                        rows[RIGHT].push(SideRow::Fold {
-                            gap,
-                            lines: b + at..b + start,
-                        });
-                    } else {
-                        same(&mut rows, at..start);
-                    }
-                    same(&mut rows, start..range.end.max(start));
-                    at = at.max(range.end);
-                }
-                if at < len {
-                    rows[LEFT].push(SideRow::Fold {
-                        gap,
-                        lines: a + at..a_end,
-                    });
-                    rows[RIGHT].push(SideRow::Fold {
-                        gap,
-                        lines: b + at..b_end,
-                    });
-                }
-            } else if self.collapse && !self.hunks.is_empty() && len > head + tail + 1 {
-                // 已展开的一段：记下重新折叠后第一个隐藏的行，界面在该行绘制收起标记。
-                same(&mut rows, 0..head);
-                open_folds.push((gap, rows[RIGHT].len()));
-                same(&mut rows, head..len);
-            } else {
-                same(&mut rows, 0..len);
-            }
-
-            let Some(h) = self.hunks.get(gap) else { break };
-            for (side, lines) in [(LEFT, &h.old), (RIGHT, &h.new)] {
-                let start = rows[side].len();
-                for line in lines.clone() {
-                    self.push_line(&mut rows[side], side, line, Some(gap));
-                }
-                hunk_rows[side].push(start..rows[side].len());
-            }
-            (a, b) = (h.old.end, h.new.end);
-        }
-        let folds = |rows: &[SideRow]| -> Vec<usize> {
-            (rows.iter().enumerate())
-                .filter(|(_, row)| matches!(row, SideRow::Fold { .. }))
-                .map(|(i, _)| i)
-                .collect()
-        };
-        // 折叠行总是在两侧成对加入，按顺序一一对应。
-        self.fold_rows = folds(&rows[LEFT])
-            .into_iter()
-            .zip(folds(&rows[RIGHT]))
-            .collect();
-        self.rows = rows;
-        self.open_folds = open_folds;
-        // 滚动位置：未改动的内容两侧逐行对应，每段改动占行数较多一侧的行数。
-        let mut knots = Vec::with_capacity(2 * self.hunks.len());
-        let (mut pos, mut prev) = (0usize, [0usize; 2]);
-        for (l, r) in hunk_rows[LEFT].iter().zip(&hunk_rows[RIGHT]) {
-            pos += r.start - prev[RIGHT];
-            knots.push((pos as f64, [l.start as f64, r.start as f64]));
-            // 并排时每段改动占行数较多一侧的行数，单栏时两侧的行上下排列。
-            pos += if self.unified {
-                l.len() + r.len()
-            } else {
-                l.len().max(r.len())
-            };
-            knots.push((pos as f64, [l.end as f64, r.end as f64]));
-            prev = [l.end, r.end];
-        }
-        self.knots = knots;
-        self.hunk_rows = hunk_rows;
     }
 }
 

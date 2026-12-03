@@ -546,6 +546,11 @@ pub fn rollback(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: R
     draw(frame, icon, center, extent, STROKE, color, clip);
 }
 
+/// 绘制删除图标。
+pub fn trash(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw(frame, Icon::Trash, center, 10.0, STROKE, color, clip);
+}
+
 /// 绘制对勾图标，约 `size` 宽：短的一笔向右下，长的一笔向右上。
 pub fn check(frame: &mut Frame<'_>, center: (f32, f32), size: f32, color: Color, clip: Rect) {
     let (icon, extent) = (Icon::Check, fit(size, 14.0));

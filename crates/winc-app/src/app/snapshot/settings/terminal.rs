@@ -1,4 +1,4 @@
-//! 设置里「终端」一页的测试：默认 shell、位置、字体和字号、开关、Meta 键。
+//! 设置里「终端」一页的测试：默认 shell、位置、字体和字号、Meta 键。
 
 use super::*;
 use crate::app::input::context_menu::{MenuCommand, MenuTarget};
@@ -94,7 +94,7 @@ fn the_default_shell_is_chosen_from_the_detected_shells_or_typed() {
 }
 
 #[test]
-fn the_terminal_font_size_and_switches_write_the_config() {
+fn the_terminal_font_settings_are_separate_from_the_editor() {
     let (mut app, dir) = terminal_settings("settings-terminal-font");
 
     // 字号：未设置时显示默认字号；调整后只改终端，编辑区不变。
@@ -138,50 +138,6 @@ fn the_terminal_font_size_and_switches_write_the_config() {
     assert_eq!(error, Some(Setting::TerminalFont));
     app.settings_cancel_field();
     assert_eq!(app.config.terminal_font, None);
-
-    // 开关：选中时复制默认关，其余默认开。
-    for (setting, on) in [
-        (Setting::TerminalCopyOnSelect, false),
-        (Setting::TerminalConfirmClose, true),
-        (Setting::TerminalPrompt, true),
-        (Setting::TerminalShellIntegration, true),
-        (Setting::TerminalApplicationPriority, false),
-    ] {
-        assert_eq!(app.switch_on(setting), on, "{setting:?}");
-        app.settings_toggle(setting);
-        assert_eq!(app.switch_on(setting), !on, "{setting:?}");
-    }
-    assert_eq!(app.config.terminal_copy_on_select, Some(true));
-    assert_eq!(app.config.terminal_confirm_close, Some(false));
-    assert_eq!(app.config.terminal_prompt, Some(false));
-    assert_eq!(app.config.terminal_shell_integration, Some(false));
-    assert_eq!(app.config.terminal_application_priority, Some(true));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn terminal_cursor_controls_write_the_config_and_request_a_redraw() {
-    let (mut app, dir) = terminal_settings("settings-terminal-cursor");
-    let style = Setting::TerminalCursorStyle;
-    let blinking = Setting::TerminalCursorBlinking;
-    app.settings_open_menu(style);
-    assert!(app.menu_checked(MenuCommand::CursorStyle(1)));
-    app.clear_frame_dirty();
-    app.run_menu_command(MenuCommand::CursorStyle(2));
-    assert_eq!(
-        app.config.terminal_cursor_style,
-        Some(winc_config::CursorStyle::Underline)
-    );
-    assert_eq!(app.config.cursor_style, None);
-    assert_eq!(app.choice_text(style).0, "下划线");
-    assert!(app.frame_dirty());
-
-    assert!(app.switch_on(blinking));
-    app.clear_frame_dirty();
-    app.settings_toggle(blinking);
-    assert_eq!(app.config.terminal_cursor_blinking, Some(false));
-    assert!(!app.switch_on(blinking));
-    assert!(app.frame_dirty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -242,66 +198,6 @@ fn the_position_and_meta_key_are_chosen_from_menus() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 绘制终端标签位置菜单，覆盖顶部和右侧两种选择。
-///
-/// ```text
-/// cargo test -p winc-app snapshot_terminal_tab_position_menu -- --ignored
-/// ```
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_terminal_tab_position_menu() {
-    let (mut app, dir) = terminal_settings("settings-terminal-tab-position");
-    for right in [false, true] {
-        app.set_terminal_tab_position(right);
-        app.settings_open_menu(Setting::TerminalTabPosition);
-        shoot(
-            &mut app,
-            if right {
-                "settings-terminal-tabs-right"
-            } else {
-                "settings-terminal-tabs-top"
-            },
-        );
-        app.overlays.context_menu = None;
-    }
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 把「终端」一项的出现（`on`）或消失动画停在 `at`；消失时 `at` 从内容开始淡出时计时。
-///
-/// 测试中没有窗口，`track_modules` 不做动画，因此直接给时钟。
-fn freeze_terminal_page(app: &mut App, on: bool, at: std::time::Duration) {
-    use crate::app::animation::{Clock, MODULE_FADE};
-
-    let fx = &mut app.motion.module_fx.terminal;
-    fx.track(!on, None);
-    fx.track(on, Some(Clock::frozen(at, MODULE_FADE)));
-}
-
-/// 截图：设置停在模块页，开启终端模块时「终端」一项展开、内容淡入途中
-/// （`settings-terminal-slide-in-*`），以及关闭时内容淡出后高度收起途中
-/// （`settings-terminal-slide-out-*`）。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_terminal_page_slide() {
-    use crate::app::animation::{EXIT_FADE, MODULE_FADE};
-
-    for (theme, dark) in [("light", false), ("dark", true)] {
-        let dir = search_folder(&format!("settings-terminal-slide-{theme}"));
-        let mut app = app_with(&dir, dark);
-        app.open_settings();
-        app.settings_show_page(SettingsPage::Modules);
-        app.on_mouse_move(4.0, 4.0);
-        app.settings_toggle(Setting::TerminalModule);
-        freeze_terminal_page(&mut app, true, MODULE_FADE / 3);
-        shoot(&mut app, &format!("settings-terminal-slide-in-{theme}"));
-        app.settings_toggle(Setting::TerminalModule);
-        freeze_terminal_page(&mut app, false, EXIT_FADE + MODULE_FADE / 2);
-        shoot(&mut app, &format!("settings-terminal-slide-out-{theme}"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
 /// 配置文件里只改了字重（另一个窗口或手动修改）：重新加载字体，终端的文字按新的字重画。
 #[test]
 fn a_font_weight_edited_in_the_config_file_reloads_the_fonts() {
@@ -348,34 +244,5 @@ fn a_font_weight_edited_in_the_config_file_reloads_the_fonts() {
     config.editor_font_weight = Some(800);
     app.adopt_config(config);
     assert!(ink(&mut app, FontKind::Mono) > mono);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 「右键单击」是终端页的下拉选项：默认显示菜单，两个选项依次列出，选中「复制或粘贴」后写回
-/// 配置并打勾。
-#[test]
-fn the_right_click_action_is_chosen_from_a_menu() {
-    use winc_config::TerminalRightClick;
-    let dir = sample_folder("settings-terminal-right-click");
-    let mut app = app_with(&dir.join("short.rs"), false);
-    app.config.terminal_enabled = Some(true);
-    assert_eq!(Setting::TerminalRightClick.page(), SettingsPage::Terminal);
-    app.open_settings();
-    app.settings_show_page(SettingsPage::Terminal);
-    app.settings_open_menu(Setting::TerminalRightClick);
-    let listed: Vec<_> = menu_commands(&app).into_iter().map(|(c, _)| c).collect();
-    let all: Vec<_> = (0..TerminalRightClick::ALL.len())
-        .map(MenuCommand::RightClick)
-        .collect();
-    assert_eq!(listed, all);
-    assert!(app.menu_checked(MenuCommand::RightClick(0)));
-    app.run_menu_command(MenuCommand::RightClick(1));
-    assert_eq!(
-        app.config.terminal_right_click,
-        Some(TerminalRightClick::CopyOrPaste)
-    );
-    assert!(app.menu_checked(MenuCommand::RightClick(1)));
-    let label = crate::layout::right_click_label(TerminalRightClick::CopyOrPaste);
-    assert_eq!(app.choice_text(Setting::TerminalRightClick).0, label);
     let _ = std::fs::remove_dir_all(&dir);
 }

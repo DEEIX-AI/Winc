@@ -1,7 +1,7 @@
 //! 按服务器登记的模式监视文件，把其他程序造成的新建、修改和删除报告给服务器。
 //!
 //! 服务器经 `client/registerCapability` 登记 `workspace/didChangeWatchedFiles` 的模式。系统通知
-//! （经由 `notify` crate）在后台线程合并 [`SETTLE`] 后，按文件此刻是否存在判定变化类型，再按模式
+//! （经由 `notify` crate）在监视线程合并 [`SETTLE`] 后，按文件此刻是否存在判定变化类型，再按模式
 //! 和监视类型筛选，合成一条通知交给写入线程。
 
 use std::collections::HashMap;
@@ -133,7 +133,7 @@ struct Watched {
     recursive: bool,
 }
 
-/// 各登记的模式和据此监视的目录，供登记线程与合并线程共用。
+/// 各登记的模式和据此监视的目录，供读取线程与监视线程共用。
 #[derive(Default)]
 struct Rules {
     /// 按登记标识分组的模式。
@@ -205,18 +205,29 @@ fn real_path(_base: &Path) -> Option<PathBuf> {
     None
 }
 
-/// 一台服务器的文件监视。没有登记的模式时不监视；释放时停止监视，合并线程随之结束。
+/// 交给监视线程的工作。
+enum Work {
+    /// 一条系统通知。
+    Event(notify::Result<notify::Event>),
+    /// 按当前登记的模式调整监视的目录，完成后把附带的应答交给写入线程。
+    Rewatch(String),
+    /// 停止监视并结束线程。
+    Stop,
+}
+
+/// 一台服务器的文件监视。登记在读取线程上记录，监视目录的调整和变化的合并在监视线程上进行：
+/// 递归监视大目录时系统逐个登记子目录，耗时与目录数成正比，不阻塞读取。释放时监视线程结束。
 pub(super) struct FileWatch {
     /// 服务器根目录，相对模式的起点。
     root: PathBuf,
     /// 登记的模式和正在监视的目录。
     rules: Arc<Mutex<Rules>>,
-    /// 向写入线程提交通知的通道。
+    /// 向写入线程提交应答和通知的通道。
     send: Sender<Input>,
     /// 记录丢失通知的日志。
     shared: Arc<Shared>,
-    /// 系统监视器，有模式时才创建。
-    watcher: Option<RecommendedWatcher>,
+    /// 向监视线程提交工作的通道，首次登记模式时创建。
+    worker: Option<mpsc::Sender<Work>>,
 }
 
 impl FileWatch {
@@ -227,17 +238,17 @@ impl FileWatch {
             rules: Arc::default(),
             send,
             shared,
-            watcher: None,
+            worker: None,
         }
     }
 
     /// 按 `client/registerCapability` 的参数登记文件监视，忽略其他方法的登记。
-    pub(super) fn register(&mut self, params: Value<'_>) {
-        let Some(items) = params.field("registrations").and_then(Value::array) else {
-            return;
-        };
+    ///
+    /// 应答 `reply` 在监视目录调整完成后发出，服务器收到应答时匹配的变化已能报告。
+    pub(super) fn register(&mut self, params: Value<'_>, reply: String) {
         let mut added = Vec::new();
-        for item in items {
+        let items = params.field("registrations").and_then(Value::array);
+        for item in items.into_iter().flatten() {
             let method = item.field("method").and_then(Value::string);
             if method.as_deref() != Some("workspace/didChangeWatchedFiles") {
                 continue;
@@ -254,29 +265,129 @@ impl FileWatch {
                 .collect();
             added.push((id, rules));
         }
-        if !added.is_empty() {
-            lock(&self.rules).registered.extend(added);
-            self.rewatch();
+        if added.is_empty() {
+            let _ = self.send.send(Input::Reply(reply));
+            return;
         }
+        lock(&self.rules).registered.extend(added);
+        self.rewatch(reply);
     }
 
-    /// 按 `client/unregisterCapability` 的参数撤销登记。
-    pub(super) fn unregister(&mut self, params: Value<'_>) {
+    /// 按 `client/unregisterCapability` 的参数撤销登记，应答 `reply` 在监视目录调整完成后发出。
+    pub(super) fn unregister(&mut self, params: Value<'_>, reply: String) {
         // 规范中该字段的拼写即为 `unregisterations`。
-        let Some(items) = params.field("unregisterations").and_then(Value::array) else {
-            return;
-        };
-        let ids: Vec<String> = items
+        let items = params.field("unregisterations").and_then(Value::array);
+        let ids: Vec<String> = (items.into_iter().flatten())
             .filter_map(|item| item.field("id").and_then(Value::text))
             .collect();
         lock(&self.rules)
             .registered
             .retain(|(id, _)| !ids.contains(id));
-        self.rewatch();
+        self.rewatch(reply);
     }
 
-    /// 让系统监视跟上登记的模式：停止多余的目录，开始新增的目录。
-    fn rewatch(&mut self) {
+    /// 请监视线程按登记的模式调整监视的目录，需要时先启动监视线程。
+    ///
+    /// 没有监视线程且没有模式，或监视线程无法启动时，直接发出应答 `reply`。
+    fn rewatch(&mut self, reply: String) {
+        if self.worker.is_none() && !lock(&self.rules).registered.is_empty() {
+            self.worker = self.start();
+        }
+        let reply = match &self.worker {
+            Some(worker) => match worker.send(Work::Rewatch(reply)) {
+                Ok(()) => return,
+                Err(mpsc::SendError(Work::Rewatch(reply))) => reply,
+                Err(_) => return,
+            },
+            None => reply,
+        };
+        let _ = self.send.send(Input::Reply(reply));
+    }
+
+    /// 启动监视线程；失败时返回 `None`，服务器收不到文件变化。
+    fn start(&self) -> Option<mpsc::Sender<Work>> {
+        let (work, inbox) = mpsc::channel();
+        let mut worker = Worker {
+            root: self.root.clone(),
+            rules: Arc::clone(&self.rules),
+            send: self.send.clone(),
+            shared: Arc::clone(&self.shared),
+            work: work.clone(),
+            watcher: None,
+        };
+        std::thread::Builder::new()
+            .name("winc-lsp-files".into())
+            .spawn(move || worker.run(&inbox))
+            .ok()?;
+        Some(work)
+    }
+}
+
+impl Drop for FileWatch {
+    fn drop(&mut self) {
+        if let Some(worker) = &self.worker {
+            let _ = worker.send(Work::Stop);
+        }
+    }
+}
+
+/// 监视线程的状态：系统监视器及合并变化所需的共享数据。
+struct Worker {
+    /// 服务器根目录。
+    root: PathBuf,
+    /// 登记的模式和正在监视的目录。
+    rules: Arc<Mutex<Rules>>,
+    /// 向写入线程提交应答和通知的通道。
+    send: Sender<Input>,
+    /// 记录丢失通知的日志。
+    shared: Arc<Shared>,
+    /// 本线程的工作通道，交给系统监视器投递通知。
+    work: mpsc::Sender<Work>,
+    /// 系统监视器，有要监视的目录时才创建。
+    watcher: Option<RecommendedWatcher>,
+}
+
+impl Worker {
+    /// 处理工作直到收到停止请求：收到第一条通知后再等 [`SETTLE`]，把这一批交给写入线程。
+    fn run(&mut self, inbox: &Receiver<Work>) {
+        while let Ok(first) = inbox.recv() {
+            let mut batch = Batch::default();
+            match first {
+                Work::Event(event) => batch.add(event),
+                Work::Rewatch(reply) => {
+                    self.rewatch(reply);
+                    continue;
+                }
+                Work::Stop => return,
+            }
+            let until = Instant::now() + SETTLE;
+            loop {
+                match inbox.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                    Ok(Work::Event(event)) => batch.add(event),
+                    Ok(Work::Rewatch(reply)) => self.rewatch(reply),
+                    Ok(Work::Stop) | Err(RecvTimeoutError::Disconnected) => return,
+                    Err(RecvTimeoutError::Timeout) => break,
+                }
+            }
+            if batch.lost {
+                super::reader::warn(&self.shared, "Some file changes could not be reported");
+            }
+            if let Some(message) = notification(&lock(&self.rules), batch)
+                && self.send.send(Input::Watched(message)).is_err()
+            {
+                return;
+            }
+        }
+    }
+
+    /// 让系统监视跟上登记的模式：停止多余的目录，开始新增的目录；之后发出应答 `reply`。
+    fn rewatch(&mut self, reply: String) {
+        self.adjust();
+        let _ = self.send.send(Input::Reply(reply));
+    }
+
+    /// 停止多余的目录，开始新增的目录。
+    fn adjust(&mut self) {
         let wanted = plan(&lock(&self.rules).registered, &self.root);
         if wanted.is_empty() {
             self.watcher = None;
@@ -284,7 +395,16 @@ impl FileWatch {
             return;
         }
         if self.watcher.is_none() {
-            self.watcher = self.start();
+            let work = self.work.clone();
+            // 不跟随符号链接：链接指向上级目录时会把整个上级目录树都监视上。
+            let config = notify::Config::default().with_follow_symlinks(false);
+            let watcher = RecommendedWatcher::new(
+                move |event| {
+                    let _ = work.send(Work::Event(event));
+                },
+                config,
+            );
+            self.watcher = watcher.ok();
         }
         let Some(watcher) = &mut self.watcher else {
             return;
@@ -321,28 +441,6 @@ impl FileWatch {
         }
         lock(&self.rules).watched = kept;
     }
-
-    /// 创建系统监视器和合并线程；任一失败时返回 `None`，服务器收不到文件变化。
-    fn start(&self) -> Option<RecommendedWatcher> {
-        let (events, received) = mpsc::channel();
-        // 不跟随符号链接：链接指向上级目录时会把整个上级目录树都监视上。
-        let config = notify::Config::default().with_follow_symlinks(false);
-        let watcher = RecommendedWatcher::new(
-            move |event| {
-                let _ = events.send(event);
-            },
-            config,
-        )
-        .ok()?;
-        let rules = Arc::clone(&self.rules);
-        let send = self.send.clone();
-        let shared = Arc::clone(&self.shared);
-        std::thread::Builder::new()
-            .name("winc-lsp-files".into())
-            .spawn(move || collect(&received, &rules, &send, &shared))
-            .ok()?;
-        Some(watcher)
-    }
 }
 
 /// 一批合并中的变化。
@@ -371,35 +469,6 @@ impl Batch {
         };
         for path in event.paths {
             *self.paths.entry(path).or_default() |= arrived;
-        }
-    }
-}
-
-/// 合并线程：收到第一条通知后再等 [`SETTLE`]，把这一批交给写入线程；监视器释放后结束。
-fn collect(
-    events: &Receiver<notify::Result<notify::Event>>,
-    rules: &Mutex<Rules>,
-    send: &Sender<Input>,
-    shared: &Shared,
-) {
-    while let Ok(first) = events.recv() {
-        let mut batch = Batch::default();
-        batch.add(first);
-        let until = Instant::now() + SETTLE;
-        loop {
-            match events.recv_timeout(until.saturating_duration_since(Instant::now())) {
-                Ok(event) => batch.add(event),
-                Err(RecvTimeoutError::Timeout) => break,
-                Err(RecvTimeoutError::Disconnected) => return,
-            }
-        }
-        if batch.lost {
-            super::reader::warn(shared, "Some file changes could not be reported");
-        }
-        if let Some(message) = notification(&lock(rules), batch)
-            && send.send(Input::Watched(message)).is_err()
-        {
-            return;
         }
     }
 }

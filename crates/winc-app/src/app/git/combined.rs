@@ -14,9 +14,9 @@ use super::diffs::{Target, prepare};
 use super::*;
 use crate::app::animation::{Clock, FOLD_ANIMATION};
 use crate::app::diff::{DIFF_HEADER, DiffTarget};
+use crate::app::diff_parts;
 use crate::app::git::blame::{BlameKey, blame_label};
 use crate::app::git::commit::CommitGroup;
-use crate::app::{DIFF_TEXT_PAD, diff_parts};
 use cpui_render::Rect;
 use winc_core::Selection;
 use winc_editor::diff_view::{LEFT, RIGHT};
@@ -26,6 +26,7 @@ use winit::event::MouseButton;
 mod blame;
 mod commit;
 mod find;
+mod selection;
 
 use commit::Arrival;
 pub(crate) use commit::Source;
@@ -154,7 +155,7 @@ pub(crate) struct CombinedTab {
     next_id: u32,
     /// 正换进标签的段（见 [`App::with_combined_section`]）。
     pub(crate) inside: Option<usize>,
-    /// 当前段：最近点过的段，按键和编辑的命令交给它；没有时为 `None`。
+    /// 当前段：最近点选或跳转到的段，按键和编辑的命令交给它。
     pub(crate) current: Option<usize>,
     /// 按着鼠标的那一段：松开之前移动、松开都交给它。
     pressed: Option<usize>,
@@ -895,22 +896,6 @@ impl App {
         self.request_redraw();
     }
 
-    /// 滚到 `path` 那一段（比较 `kind` 的那一段，没有时取这个文件的第一段），段头在视口顶边。
-    pub(in crate::app) fn combined_reveal_file(&mut self, path: &Path, kind: DiffKind) {
-        let Some(tab) = self.combined_tab() else {
-            return;
-        };
-        let sections = &tab.sections;
-        let found = (sections
-            .iter()
-            .position(|s| s.path == path && s.kind == kind))
-        .or_else(|| sections.iter().position(|s| s.path == path));
-        if let Some(i) = found {
-            let head = self.combined_heads()[i];
-            self.set_combined_scroll(head);
-        }
-    }
-
     /// 折叠或展开第 `i` 段（点段头），带过渡。视口顶边在这一段里时停在它的段头上。
     pub(in crate::app) fn toggle_combined_section(&mut self, i: usize) {
         let clock = self.clock(FOLD_ANIMATION);
@@ -1026,8 +1011,7 @@ impl App {
                 continue;
             };
             let parts = diff_parts(body, view, cell, self.diff.split_share);
-            let text_w = parts.panes[LEFT].text.w.min(parts.panes[RIGHT].text.w);
-            let cols = ((text_w - 2.0 * DIFF_TEXT_PAD) / cell).floor().max(1.0) as usize;
+            let cols = parts.wrap_columns(cell);
             changed |= view.set_wrap(wrap.then_some((cols, tab_width)));
         }
         if changed && let Some(anchor) = anchor {
@@ -1177,27 +1161,12 @@ impl App {
         };
         // 交给那一段跳：光标、当前标记和高亮与差异标签相同。
         if let Some(tab) = self.git.combined.as_mut() {
-            tab.current = Some(i);
+            tab.select_section(i);
         }
         self.with_combined_section(i, |app| app.go_to_hunk(hunk));
         let scroll = self.combined_scroll();
         if let Some(tab) = self.git.combined.as_mut() {
             tab.focus = Some((pos, scroll));
-        }
-    }
-
-    /// 跳到下一个（`forward`）或上一个文件的段头。
-    pub(in crate::app) fn step_combined_file(&mut self, forward: bool) {
-        let scroll = self.combined_scroll();
-        let heads = self.combined_heads();
-        let target = if forward {
-            heads.iter().copied().find(|&s| s > scroll + 0.01)
-        } else {
-            heads.iter().copied().rev().find(|&s| s < scroll - 0.01)
-        };
-        if let Some(start) = target {
-            self.set_combined_scroll(start);
-            self.glide_scroll(scroll);
         }
     }
 
@@ -1398,15 +1367,8 @@ impl App {
             return false;
         };
         if let Some(tab) = self.git.combined.as_mut() {
-            tab.current = Some(i);
+            tab.select_section(i);
             tab.pressed = Some(i);
-            // 别的段里的选区和光标不要了：同一时间只有当前段有选区。
-            for (at, section) in tab.sections.iter_mut().enumerate() {
-                if let (true, Body::Ready(view)) = (at != i, &mut section.body) {
-                    view.read_selection = None;
-                    view.editing = false;
-                }
-            }
         }
         self.with_combined_section(i, |app| app.on_mouse_down(button));
         true
@@ -1464,14 +1426,21 @@ impl App {
     /// 点了标签上的 `hit`。
     pub(in crate::app) fn press_combined(&mut self, hit: CombinedHit) {
         match hit {
-            // 按住 ⌥ 点段头：全部折叠或全部展开，跟着这一段要变成的样子。
-            CombinedHit::Header(i) if self.pointer.modifiers.alt_key() => {
-                self.finish_combined_fold(true);
-                let sections = self.combined_tab().map_or(&[][..], |t| &t.sections[..]);
-                let folded = sections.get(i).is_some_and(|s| s.folded);
-                self.fold_all_combined(!folded);
+            CombinedHit::Header(i) => {
+                if let Some(tab) = self.git.combined.as_mut() {
+                    tab.select_section(i);
+                }
+                self.focus = Focus::Editor;
+                if self.pointer.modifiers.alt_key() {
+                    // 按住 ⌥ 点段头：全部折叠或全部展开，跟着这一段要变成的样子。
+                    self.finish_combined_fold(true);
+                    let sections = self.combined_tab().map_or(&[][..], |t| &t.sections[..]);
+                    let folded = sections.get(i).is_some_and(|s| s.folded);
+                    self.fold_all_combined(!folded);
+                } else {
+                    self.toggle_combined_section(i);
+                }
             }
-            CombinedHit::Header(i) => self.toggle_combined_section(i),
             CombinedHit::OpenFile(i) => self.open_combined_file(i),
             CombinedHit::OpenDiff(i) => self.open_combined_diff(i),
             CombinedHit::Previous => self.step_combined_change(false),

@@ -266,55 +266,6 @@ fn a_clean_current_repository_commits_the_checked_files_of_others() {
     let _ = std::fs::remove_dir_all(a.parent().unwrap());
 }
 
-/// 截图：开着「显示全部仓库」的提交视图（`commit-all-repositories-*`）。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_commit_all_repositories() {
-    for dark in [false, true] {
-        let theme = if dark { "dark" } else { "light" };
-        let name = format!("commit-all-repositories-{theme}");
-        let Some((mut app, a, _)) = two_repositories(&name, dark) else {
-            return;
-        };
-        app.run_action(Action::ShowCommit);
-        paint(&mut app);
-        app.press_commit(CommitTarget::OtherCheck(1, 0));
-        shoot(&mut app, &name);
-        let _ = std::fs::remove_dir_all(a.parent().unwrap());
-    }
-}
-
-/// 截图：暂存区视图中列出其他仓库，另一个仓库有一个已暂存的文件（`commit-staging-others-*`）。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_commit_staging_others() {
-    for dark in [false, true] {
-        let theme = if dark { "dark" } else { "light" };
-        let name = format!("commit-staging-others-{theme}");
-        let Some((mut app, a, _)) = two_repositories(&name, dark) else {
-            return;
-        };
-        app.settings_toggle(Setting::GitStagingArea);
-        app.run_action(Action::ShowCommit);
-        app.run_commit_more_command(MenuCommand::CommitAllRepositories);
-        app.poll_git();
-        app.press_commit(CommitTarget::OtherStage(1, 0, true));
-        app.poll_commit();
-        app.poll_git();
-        // 鼠标停在未暂存的那一行上：行尾的状态字母换成「＋」。
-        paint(&mut app);
-        let rows = app.hits.commit.iter();
-        let row = rows
-            .clone()
-            .find(|(_, h)| *h == CommitTarget::OtherFile(1, 1));
-        if let Some((row, _)) = row.copied() {
-            app.on_mouse_move(row.x + 60.0, row.y + 4.0);
-        }
-        shoot(&mut app, &name);
-        let _ = std::fs::remove_dir_all(a.parent().unwrap());
-    }
-}
-
 /// 打开另一个仓库里的文件（提交视图开着时当前仓库不跟着换）：当前行追溯按文件所在的仓库跑；
 /// 未跟踪的文件不跑，也不提示失败。
 #[test]

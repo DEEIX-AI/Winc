@@ -81,7 +81,7 @@ fn app_logic_does_not_reference_the_view() {
         "view::draw",
         "view::base",
         "view::LineTokens",
-        "view::MinimapRows",
+        "view::MinimapCache",
         "view::RulerCache",
     ];
     fn scan(dir: &Path, found: &mut Vec<String>) {

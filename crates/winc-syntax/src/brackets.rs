@@ -1,8 +1,8 @@
 //! 括号对：找出不在注释和字符串中的括号，给出配对关系、嵌套层级，以及括号对引导线的位置。
 //!
-//! 解析结果按行缓存。一行只在文本、行首词法状态、语言或 Tab 宽度变化时重新分析；配对关系每次
-//! 按括号序列整体重建，代价与括号数成正比。文档中的一处连续改动只需重新分析改动所在的行到
-//! 未改动的后缀之间的各行，其余行沿用缓存。
+//! 解析结果按行缓存。一行只在文本、行首词法状态、语言或 Tab 宽度变化时重新分析，每次更新最多
+//! 分析 [`ParseContext::budget`] 行，其余留到下次更新；配对关系从第一处变化的行起重建。文档中的
+//! 一处连续改动只需重新分析改动所在的行到未改动的后缀之间的各行，其余行沿用缓存。
 //!
 //! 参与配对的是 `()`、`[]`、`{}`。位于注释、字符串和转义序列中的括号由逐行词法分析的
 //! token 判断，与语法着色使用同一套规则。
@@ -115,6 +115,9 @@ struct Bracket {
     partner: u32,
     /// 所在括号对的开括号（本表中的下标）；最外层时为 [`NONE`]。
     parent: u32,
+    /// 开括号入栈时外层括号的最小缩进（见 [`OpenBracket::min_indent`]）：该括号出栈之前外层的
+    /// 值不变，从中间一行起重建配对关系时据此恢复栈。闭括号不使用。
+    outer_min: u32,
     /// 引导线所在的显示列；单行括号对和未闭合的括号不使用。
     guide: u32,
 }
@@ -165,8 +168,10 @@ pub struct ParseContext {
     pub first_changed_line: usize,
     /// 未改动内容在新文档中的起始行；旧文档中的对应行按行数差算出。
     ///
-    /// 为 `None` 时重新分析整个文档。
+    /// 为 `None` 时从 `first_changed_line` 起重新分析到文档末尾。
     pub reuse: Option<usize>,
+    /// 本次更新最多分析的行数；其余的行留到下次更新（见 [`Brackets::pending`]）。
+    pub budget: usize,
 }
 
 /// 一个文档的括号对解析结果。
@@ -182,12 +187,19 @@ pub struct Brackets {
     parsed: bool,
     /// 上次更新时重新分析的行数。
     analyzed: usize,
-    /// 各行的词法状态和括号。
+    /// 各行的词法状态和括号，行数与文档相同。尚未分析的行是空记录，或是沿用的旧记录。
     lines: Vec<LineRecord>,
+    /// 已按当前内容分析过的开头行数：其后的行有待分析或核对行首词法状态。
+    checked: usize,
+    /// 此行及之后的记录各自与上一条记录衔接（行首状态等于上一行的行尾状态），之前未分析的行
+    /// 必须分析，不能因行首状态相同而沿用。
+    scan_until: usize,
     /// 全部括号，按位置排列。
     brackets: Vec<Bracket>,
     /// 每行行首最内层的开括号（`brackets` 中的下标）；没有时为 [`NONE`]。
     line_open: Vec<u32>,
+    /// 每行行首、计入该行缩进之前栈顶的最小缩进（见 [`OpenBracket::min_indent`]）。
+    line_min: Vec<u32>,
     /// 每行第一个括号的下标；末尾多一项，为最后一行的最后一个括号之后。
     line_first: Vec<u32>,
     /// 组装配对关系时使用的开括号栈，保留容量。
@@ -206,8 +218,11 @@ impl Brackets {
             parsed: false,
             analyzed: 0,
             lines: Vec::new(),
+            checked: 0,
+            scan_until: 0,
             brackets: Vec::new(),
             line_open: Vec::new(),
+            line_min: Vec::new(),
             line_first: Vec::new(),
             stack: Vec::new(),
             open_counts: [0; PAIRS.len()],
@@ -224,74 +239,127 @@ impl Brackets {
         self.language.id == language.id && self.tab_width == tab_width
     }
 
-    /// 按文档当前内容更新解析结果。
+    /// 是否还有尚未分析的行：需要再次调用 [`Self::update`]，期间的配对关系是近似的。
+    pub fn pending(&self) -> bool {
+        self.checked < self.lines.len()
+    }
+
+    /// 按文档当前内容更新解析结果，最多分析 `context.budget` 行。
     ///
-    /// 语言或 Tab 宽度变化时丢弃全部缓存。版本和参数都没变时不做任何事。
+    /// 语言或 Tab 宽度变化时丢弃全部缓存。版本和参数都没变、且已全部分析时不做任何事。
     pub fn update(&mut self, text: &impl Lines, context: &ParseContext) {
         let ParseContext {
             language,
             tab_width,
             revision,
-            first_changed_line,
-            reuse,
+            budget,
+            ..
         } = *context;
-        if self.parsed && self.revision == revision && self.matches(language, tab_width) {
+        let current = self.parsed && self.revision == revision && self.matches(language, tab_width);
+        if current && !self.pending() {
             self.analyzed = 0;
             return;
         }
-        let params_changed = !self.matches(language, tab_width);
-        if params_changed {
-            self.language = language;
-            self.tab_width = tab_width;
-            self.lines.clear();
+        if !current {
+            self.follow_edit(text.line_count(), context);
         }
+        // 之前的行与上次组装时相同，配对关系从这里起重建。
+        let from = self.checked;
         self.revision = revision;
-        let line_count = text.line_count();
-        let first = first_changed_line.min(line_count);
+        self.parsed = true;
+        self.analyzed = self.scan(text, budget);
+        self.assemble(from);
+    }
+
+    /// 按改动提示调整各行记录，使行数与新文档 `line_count` 行一致。
+    ///
+    /// 改动所在的行换成空记录，未改动的后缀整体移动，两者都留给 [`Self::scan`] 核对。
+    fn follow_edit(&mut self, line_count: usize, context: &ParseContext) {
+        let params_changed = !self.parsed || !self.matches(context.language, context.tab_width);
+        if params_changed {
+            self.language = context.language;
+            self.tab_width = context.tab_width;
+            self.lines.clear();
+            self.checked = 0;
+            self.scan_until = 0;
+        }
+        let first = context
+            .first_changed_line
+            .min(line_count)
+            .min(self.lines.len());
+        let old_count = self.lines.len();
         // 复用的后缀必须与改动后的文档行数一致，且不能伸进改动的各行。
-        let reuse = reuse.and_then(|new_line| {
-            let old_line = (new_line as i64) - (line_count as i64 - self.lines.len() as i64);
+        let reuse = context.reuse.and_then(|new_line| {
+            let old_line = (new_line as i64) - (line_count as i64 - old_count as i64);
             (0 <= old_line
-                && !params_changed
                 && new_line <= line_count
                 && first <= new_line
                 && first <= old_line as usize
-                && line_count - new_line == self.lines.len() - old_line as usize)
+                && line_count - new_line == old_count - old_line as usize)
                 .then_some((new_line, old_line as usize))
         });
+        let blank = || LineRecord {
+            start: context.language.start_state(),
+            end: context.language.start_state(),
+            indent: None,
+            brackets: Box::new([]),
+        };
         match reuse {
             Some((new_line, old_line)) => {
-                let mut old = std::mem::take(&mut self.lines);
-                let suffix = old.split_off(old_line);
-                old.truncate(first);
-                self.lines = old;
-                self.analyzed = new_line - first;
-                let start = self
-                    .lines
-                    .last()
-                    .map_or_else(|| language.start_state(), |record| record.end);
-                let end = scan_lines(&mut self.lines, text, context, first..new_line, start);
-                if suffix.first().is_none_or(|record| record.start == end) {
-                    self.lines.extend(suffix);
+                let suffix = self.lines.split_off(old_line);
+                self.lines.truncate(first);
+                self.lines.resize_with(new_line, blank);
+                self.lines.extend(suffix);
+                // 尚未分析完时，已分析的部分与沿用的记录在 `checked` 处不一定衔接，该行之前同样
+                // 必须分析。旧范围随后缀移动，落在改动中的并入改动的范围。
+                let until = if self.checked < old_count {
+                    self.scan_until.max(self.checked)
                 } else {
-                    scan_lines(&mut self.lines, text, context, new_line..line_count, end);
-                    self.analyzed = line_count - first;
-                }
+                    self.scan_until
+                };
+                self.scan_until = match until {
+                    until if until <= old_line => new_line,
+                    until => until - old_line + new_line,
+                };
             }
             None => {
-                self.lines.clear();
-                scan_lines(
-                    &mut self.lines,
-                    text,
-                    context,
-                    0..line_count,
-                    language.start_state(),
-                );
-                self.analyzed = line_count;
+                self.lines.truncate(first);
+                self.lines.resize_with(line_count, blank);
+                self.scan_until = line_count;
             }
         }
-        self.parsed = true;
-        self.assemble();
+        self.checked = self.checked.min(first);
+    }
+
+    /// 从第一行未核对的行起逐行分析，最多 `budget` 行；返回分析的行数。
+    ///
+    /// 遇到行首词法状态与沿用的记录相同、且之后没有必须分析的行时，其余各行全部沿用。
+    fn scan(&mut self, text: &impl Lines, budget: usize) -> usize {
+        let mut scanner = Scanner::new(self.language, self.tab_width);
+        let mut state = match self.checked.checked_sub(1) {
+            Some(line) => self.lines[line].end,
+            None => self.language.start_state(),
+        };
+        let mut analyzed = 0;
+        while self.checked < self.lines.len() {
+            let line = self.checked;
+            if line >= self.scan_until && self.lines[line].start == state {
+                self.checked = self.lines.len();
+                break;
+            }
+            if analyzed == budget {
+                break;
+            }
+            let record = scanner.analyze(text, line, state);
+            state = record.end;
+            self.lines[line] = record;
+            self.checked += 1;
+            analyzed += 1;
+        }
+        if !self.pending() {
+            self.scan_until = 0;
+        }
+        analyzed
     }
 
     /// 返回第 `line` 行行首仍处于打开状态的括号对的开括号，从最内层到最外层。
@@ -450,21 +518,44 @@ impl Brackets {
             && at <= (close.line as usize, close.col as usize)
     }
 
-    /// 按行记录重建全部括号的配对关系、层级、引导线列和每行行首的栈顶。
+    /// 从第 `from` 行起按行记录重建括号的配对关系、层级、引导线列和每行行首的栈顶；之前各行的
+    /// 结果沿用，栈按第 `from` 行行首的栈顶和各括号记下的外层最小缩进恢复。
     ///
     /// 组装时顺带维护每个开括号内各行的最小缩进：每行行首的缩进只计入栈顶，括号出栈时并入
-    /// 下一层，代价与行数和括号数之和成正比，不随未闭合括号的数量增长。配对时取最小缩进、
+    /// 下一层，代价与重建的行数和括号数之和成正比，不随未闭合括号的数量增长。配对时取最小缩进、
     /// 开括号列和闭括号列中的最小值，即竖线所在的列。
-    fn assemble(&mut self) {
+    fn assemble(&mut self, from: usize) {
         let lines = self.lines.len();
-        self.brackets.clear();
+        // 上次组装的结果只记到各行行首：从文档末尾起重建时退回到上次的最后一行。
+        let from = from.min(self.line_open.len().saturating_sub(1));
         self.stack.clear();
         self.open_counts = [0; PAIRS.len()];
-        self.line_open.clear();
+        let cut = self.line_first.get(from).map_or(0, |&first| first as usize);
+        let mut next = self.line_open.get(from).copied().unwrap_or(NONE);
+        let mut min_indent = self.line_min.get(from).copied().unwrap_or(NONE);
+        // 第 `from` 行行首仍未闭合的括号：配对在重建的部分中重新确定。
+        while next != NONE {
+            let bracket = &mut self.brackets[next as usize];
+            bracket.partner = NONE;
+            bracket.guide = NONE;
+            self.open_counts[bracket.ty as usize] += 1;
+            self.stack.push(OpenBracket {
+                index: next,
+                min_indent,
+            });
+            min_indent = bracket.outer_min;
+            next = bracket.parent;
+        }
+        self.stack.reverse();
+        self.brackets.truncate(cut);
+        self.line_open.truncate(from);
         self.line_open.resize(lines, NONE);
-        self.line_first.clear();
-        self.line_first.reserve(lines + 1);
-        for line in 0..lines {
+        self.line_min.truncate(from);
+        self.line_min.resize(lines, NONE);
+        self.line_first.truncate(from);
+        self.line_first.reserve(lines + 1 - from);
+        for line in from..lines {
+            self.line_min[line] = self.stack.last().map_or(NONE, |open| open.min_indent);
             if let Some(indent) = self.lines[line].indent
                 && let Some(top) = self.stack.last_mut()
             {
@@ -476,6 +567,7 @@ impl Brackets {
                 let raw = self.lines[line].brackets[index];
                 if raw.open {
                     let parent = self.stack.last().map_or(NONE, |open| open.index);
+                    let outer_min = self.stack.last().map_or(NONE, |open| open.min_indent);
                     let level = self.stack.len() as u32;
                     let index = self.brackets.len() as u32;
                     self.brackets.push(Bracket {
@@ -488,6 +580,7 @@ impl Brackets {
                         partner: NONE,
                         parent,
                         guide: NONE,
+                        outer_min,
                     });
                     self.stack.push(OpenBracket {
                         index,
@@ -536,6 +629,7 @@ impl Brackets {
                             partner: open,
                             parent,
                             guide: NONE,
+                            outer_min: NONE,
                         });
                     }
                     None => {
@@ -551,6 +645,7 @@ impl Brackets {
                             partner: NONE,
                             parent,
                             guide: NONE,
+                            outer_min: NONE,
                         });
                     }
                 }
@@ -602,24 +697,6 @@ impl Iterator for OpeningOn<'_> {
         }
         None
     }
-}
-
-/// 从第 `range.start` 行起逐行分析到 `range.end`，结果追加到 `lines`；返回下一行行首的词法状态。
-fn scan_lines(
-    lines: &mut Vec<LineRecord>,
-    text: &impl Lines,
-    context: &ParseContext,
-    range: Range<usize>,
-    start: LineState,
-) -> LineState {
-    let mut scanner = Scanner::new(context.language, context.tab_width);
-    let mut state = start;
-    for line in range {
-        let record = scanner.analyze(text, line, state);
-        state = record.end;
-        lines.push(record);
-    }
-    state
 }
 
 /// 逐行分析的缓冲区，跨行复用。

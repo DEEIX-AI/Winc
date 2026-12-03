@@ -171,24 +171,6 @@ fn the_first_launch_after_an_update_offers_the_release_notes() {
 
 #[test]
 #[ignore = "截图，手动运行"]
-fn shoot_release_notes() {
-    let notes = "## 0.2.0 · 2026-02-01\n\n### ✨ 新功能\n\n\
-- 新增「更新日志」，可在命令面板中打开（[#157](https://github.com/DEEIX-AI/Winc/issues/157)）\n\
-- 输入 `- [ ` 创建任务项\n\n### 🐛 修复\n\n- 修复预览含中文的 SVG 后内存占用偏高\n\n\
-## 0.1.0 · 2026-01-01\n\n- 第一个版本\n";
-    for dark in [false, true] {
-        let mut app = blank_app(dark);
-        let scope = crate::release_notes::Scope::All;
-        app.open_release_notes(scope.clone());
-        app.show_release_notes(crate::release_notes::select(notes, &scope, "0.2.0", ""));
-        settle(&mut app);
-        let theme = if dark { "dark" } else { "light" };
-        shoot(&mut app, &format!("release-notes-{theme}"));
-    }
-}
-
-#[test]
-#[ignore = "截图，手动运行"]
 fn shoot_docx() {
     for dark in [false, true] {
         let dir = sample_folder("md-docx-shot");

@@ -491,20 +491,21 @@ impl App {
     }
 
     /// 选中编号为 `tag` 的命令：关掉菜单，执行它。
+    ///
+    /// 菜单由 [`App::run_menu_command`] 取走，命令接着弹出的菜单（如「查看问题」）留着。
     fn choose_popup(&mut self, tag: isize) {
         let command = self
             .overlays
             .context_menu
             .as_ref()
             .and_then(|menu| MenuEntry::command_at(&menu.entries, tag));
-        if let Some(menu) = &mut self.overlays.context_menu {
-            menu.popup = None;
+        match command {
+            Some(command) => self.run_menu_command(command),
+            None => {
+                self.overlays.context_menu = None;
+                self.overlays.menu_button = None;
+            }
         }
-        if let Some(command) = command {
-            self.run_menu_command(command);
-        }
-        self.overlays.context_menu = None;
-        self.overlays.menu_button = None;
         // 同 `dismiss_popup`：按鼠标下方的部件恢复悬停和指针。
         self.refresh_pointer_hover();
         self.update_cursor_icon();

@@ -1,5 +1,5 @@
 //! 最近打开的目录（`⌃R`）的测试：列出与筛选、再按一次往下选、打开、移除、已不存在的目录，
-//! 按住 `⌥` 在新窗口打开，以及同名目录的区分；本窗口最近打开的文件（「打开最近的文件」）。
+//! 按住 `⌥` 在新窗口打开；本窗口最近打开的文件（「打开最近的文件」）。
 
 use super::*;
 use crate::keymap::Action;
@@ -142,46 +142,6 @@ fn recent_folders_can_be_removed_and_opened_in_a_new_window() {
     let _ = std::fs::remove_dir_all(&charlie);
 }
 
-/// 截图：开着一个目录时按 `⌃R`，列出另外三个最近的目录和两个最近的文件，第二个目录名命中查询。
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_recent_folders() {
-    let alpha = search_folder("recent-shot-alpha");
-    let others = ["winc-site", "notes", "nest-recent/winc"].map(sample_folder);
-    let mut app = app_with(&alpha, false);
-    app.state.recent = std::iter::once(&alpha)
-        .chain(&others)
-        .map(|p| canonical(p.as_path()))
-        .collect();
-    let files = [others[1].join("short.rs"), others[0].join("a.txt")];
-    app.state.recent_files = files.iter().map(|p| canonical(p)).collect();
-    app.run_action(Action::OpenRecent);
-    shoot(&mut app, "recent-folders");
-    app.overlays.picker.input.set_text("winc");
-    app.picker_refresh();
-    shoot(&mut app, "recent-folders-filtered");
-
-    let _ = std::fs::remove_dir_all(&alpha);
-    let _ = std::fs::remove_dir_all(&others[0]);
-    let _ = std::fs::remove_dir_all(&others[1]);
-    let _ = std::fs::remove_dir_all(others[2].parent().unwrap());
-}
-
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_same_named_recent_folders() {
-    let mut app = blank_app(false);
-    let deep = "/Volumes/archive/clients/very/long/path/to/the/workspaces";
-    app.state.recent = vec![
-        PathBuf::from(format!("{deep}/companyA/projects/winc")),
-        PathBuf::from("/Users/me/work/api"),
-        PathBuf::from(format!("{deep}/companyB/projects/winc")),
-    ];
-    shoot(&mut app, "recent-same-name-start");
-    app.open_recent_folders();
-    shoot(&mut app, "recent-same-name-picker");
-}
-
 /// 从窗口外打开的文件记入最近列表，在文件树里打开的不记；面板里文件排在目录之后，可以筛选、
 /// 打开、移除，已不存在的打开时移除并提示。
 #[test]
@@ -191,11 +151,7 @@ fn recent_files_follow_the_folders_in_the_panel() {
     let mut app = app_with(&alpha, false);
     app.state.recent = vec![canonical(&alpha), canonical(&bravo)];
     let outside = canonical(&bravo.join("short.rs"));
-    let target = crate::cli::Target {
-        path: outside.clone(),
-        line: None,
-        col: None,
-    };
+    let target = crate::cli::Target::path(outside.clone());
     app.open_files(&[target]);
     app.open_path(&alpha.join("src/main.rs"));
     assert_eq!(app.state.recent_files, std::slice::from_ref(&outside));

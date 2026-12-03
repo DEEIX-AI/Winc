@@ -19,6 +19,36 @@ fn dir_names_come_from_the_last_part_of_the_address() {
     }
 }
 
+/// 目录名必须是本机上单独的一个名称：克隆时拼接到所选的位置后，不能指向该位置之外，也不能
+/// 被 `git` 当作选项。
+#[test]
+fn addresses_without_a_usable_name_give_none() {
+    for url in [
+        "",
+        "..",
+        "https://host/..",
+        "https://host/.git",
+        "x/--upload-pack=y",
+    ] {
+        assert_eq!(repository_dir_name(url), None, "{url}");
+    }
+    // Windows 上 `C:foo` 是驱动器上的相对路径；末尾的点和空格会被系统去掉。
+    for (name, unix, windows) in [
+        ("repo", true, true),
+        ("a/b", false, false),
+        (r"a\b", false, false),
+        ("..", false, false),
+        ("-x", false, false),
+        ("C:foo", true, false),
+        ("a<b", true, false),
+        ("repo.", true, false),
+        ("repo ", true, false),
+    ] {
+        let valid = if cfg!(windows) { windows } else { unix };
+        assert_eq!(valid_dir_name(name), valid, "{name}");
+    }
+}
+
 /// 各阶段按出现的先后合成总进度，只增不减；远端主机上的阶段不计入，截在多字节字符中间的
 /// 输出等下一段读到后再解码。
 #[test]

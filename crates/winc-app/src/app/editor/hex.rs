@@ -2,6 +2,10 @@
 //!
 //! 绘制见 `view/editor/hex.rs`。每行一个编辑区行高，滚动用文档的通用逻辑（`scroll_line` 就是
 //! 第几行），顶上一行是列标题，不随内容滚动。
+//!
+//! 远端的文件按块在后台取回，取回后重绘；复制时在后台读取选中的字节，读完再放进剪贴板。
+
+use std::sync::{Arc, Mutex, PoisonError};
 
 use winc_editor::hex::{COPY_LIMIT, HexView, ROW, hex_text};
 use winc_i18n::t;
@@ -57,6 +61,18 @@ impl HexParts {
         ((cells / 3.0).floor().max(0.0) as u64).min(last)
     }
 }
+
+/// 远端文件的十六进制视图在后台读取的要复制的字节（见 [`App::copy_hex`]）。
+#[derive(Default)]
+pub(crate) struct HexCopy {
+    /// 最近一次复制的序号：较早发出的复制读完时不再放进剪贴板。
+    issued: u64,
+    /// 读完的复制：（序号，是否按文字复制，读到的字节）。
+    done: Arc<Mutex<Option<CopyDone>>>,
+}
+
+/// 后台读完的一次复制：（序号，是否按文字复制，读到的字节）。
+type CopyDone = (u64, bool, std::io::Result<Vec<u8>>);
 
 impl App {
     /// 当前标签是否是十六进制视图。
@@ -172,12 +188,66 @@ impl App {
             self.flash(t!("hex-copy-too-large", limit = limit));
             return;
         }
+        // 远端的文件在后台读取，读完由 `poll_hex_copy` 放进剪贴板。
+        if let Some(read) = view.fetch_bytes(range.clone()) {
+            self.hex_copy.issued += 1;
+            let (ticket, done) = (self.hex_copy.issued, Arc::clone(&self.hex_copy.done));
+            self.spawn_blocking_then(UserEvent::HexCopied, move || {
+                let bytes = read();
+                // 先后发出的复制可能先后颠倒地读完：不让较早的覆盖较晚的。
+                let mut done = done.lock().unwrap_or_else(PoisonError::into_inner);
+                if done.as_ref().is_none_or(|d| d.0 < ticket) {
+                    *done = Some((ticket, text, bytes));
+                }
+            });
+            return;
+        }
         let bytes = view.bytes(range.start, len);
+        self.copy_bytes(&bytes, text);
+    }
+
+    /// 把 `bytes` 放进剪贴板：`text` 时按 UTF-8 文字（无法解码的字节换成 U+FFFD），否则写成
+    /// 十六进制。
+    fn copy_bytes(&mut self, bytes: &[u8], text: bool) {
         let copied = match text {
-            true => String::from_utf8_lossy(&bytes).into_owned(),
-            false => hex_text(&bytes),
+            true => String::from_utf8_lossy(bytes).into_owned(),
+            false => hex_text(bytes),
         };
         self.set_clipboard(copied, false);
+    }
+
+    /// 收取后台读完的复制（见 [`App::copy_hex`]）：是最近一次复制时放进剪贴板，读取失败时提示
+    /// 原因。
+    pub(in crate::app) fn poll_hex_copy(&mut self) {
+        let done = self
+            .hex_copy
+            .done
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let Some((_, text, bytes)) = done.filter(|d| d.0 == self.hex_copy.issued) else {
+            return;
+        };
+        match bytes {
+            Ok(bytes) => self.copy_bytes(&bytes, text),
+            Err(e) => {
+                let message = t!("hex-copy-failed", error = e.to_string());
+                self.notify(NoticeKind::Error, message);
+            }
+        }
+    }
+
+    /// 第 `index` 个文档是远端文件的十六进制视图时，块在后台取回后重绘本窗口。
+    pub(in crate::app) fn wake_hex(&mut self, index: usize) {
+        let (Some(view), Some(proxy)) = (
+            self.editor.documents[index].hex.as_deref(),
+            self.link.proxy.clone(),
+        ) else {
+            return;
+        };
+        view.set_wake(move || {
+            let _ = proxy.send_event(UserEvent::HexFetched);
+        });
     }
 
     /// 打开「转到偏移」输入条：十六进制视图里 `⌃G` 转到字节，而不是行。

@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use winc_backend::fs::{self, SaveOptions};
 use winc_i18n::t;
 
-use super::git_common_dir;
+use super::pathspec::relative_all;
+use super::{Cancel, Git, STATUS_TIMEOUT, git_common_dir};
 
 /// 写入忽略规则的文件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -79,6 +80,24 @@ fn with_rule(mut content: Vec<u8>, rule: &[u8]) -> Option<Vec<u8>> {
     content.extend_from_slice(rule);
     content.extend_from_slice(newline);
     Some(content)
+}
+
+impl Git {
+    /// 仓库 `root` 中的目录 `dir`（绝对路径）下是否有已跟踪的文件，应在后台线程调用。
+    ///
+    /// 列出索引中位于 `dir` 下的文件（`git ls-files`），路径按字面匹配。整个目录写入忽略规则
+    /// 之前检查：忽略规则对已跟踪的文件不起作用，却会隐藏该目录中以后新增的文件。
+    ///
+    /// # Errors
+    ///
+    /// `git` 运行失败或超时时返回原因。
+    pub fn tracks_files_in(&self, root: &Path, dir: &Path) -> Result<bool, String> {
+        let mut command = self.command(root);
+        command.args(["ls-files", "-z", "--"]);
+        command.args(relative_all(root, &[dir.to_path_buf()]));
+        let stdout = self.run(&mut command, STATUS_TIMEOUT, &Cancel::default())?;
+        Ok(!stdout.is_empty())
+    }
 }
 
 #[cfg(test)]

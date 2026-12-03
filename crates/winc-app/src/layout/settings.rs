@@ -11,6 +11,7 @@ mod about;
 mod choices;
 mod controls;
 mod keys;
+mod nav;
 mod pages;
 
 pub use about::*;
@@ -159,6 +160,10 @@ pub enum Setting {
     BackgroundOpacity,
     /// 文件树把连续的单子目录合并显示为一行。
     CompactFolders,
+    /// 文件树的排序方式（`tree.sortOrder`）。
+    TreeSortOrder,
+    /// 文件树、快速打开和全局搜索排除的条目（`files.exclude`）。
+    FilesExclude,
     /// 切换、打开文件时在文件树中定位该文件。
     AutoReveal,
     /// 预览标签：在文件树中单击文件时在预览标签中打开。
@@ -175,7 +180,7 @@ pub enum Setting {
     MarkdownSize,
     /// Markdown 预览显示行号（`markdown.lineNumbers`）。
     MarkdownLineNumbers,
-    /// Markdown 预览允许拖动排序（`markdown.drag`）。
+    /// Markdown 预览显示块把手：拖动排序、在上下插入新块（`markdown.drag`）。
     MarkdownDrag,
     /// Markdown 文件的源代码也使用写作快捷键（`markdown.shortcuts`）。
     MarkdownShortcuts,
@@ -203,6 +208,8 @@ pub enum Setting {
     Repository,
     /// 「关于」页的社区群组（Telegram）链接。
     Community,
+    /// 「关于」页的赞助页链接。
+    Sponsor,
     /// 「关于」页的开源许可：许可证名称，链接到许可证全文。
     License,
     /// 界面字体。
@@ -456,6 +463,8 @@ impl Setting {
             S::BackgroundFit => "ui.backgroundFit",
             S::BackgroundOpacity => "ui.backgroundOpacity",
             S::CompactFolders => "tree.compactFolders",
+            S::TreeSortOrder => "tree.sortOrder",
+            S::FilesExclude => "files.exclude",
             S::AutoReveal => "tree.autoReveal",
             S::PreviewOnClick => "tree.previewOnClick",
             S::RemoteImages => "markdown.remoteImages",
@@ -525,7 +534,8 @@ impl Setting {
             // 各键的归属合在 `vim.handleKeys` 一项中，逐键改写和恢复默认。
             S::VimKey(_) => return None,
             S::AddFixLanguage | S::Version | S::Updates | S::ReleaseNotes => return None,
-            S::Website | S::Repository | S::Community | S::License | S::KeySearch => return None,
+            S::Website | S::Repository | S::Community | S::Sponsor | S::License => return None,
+            S::KeySearch => return None,
             S::Keymap
             | S::KeyMatches
             | S::NewTheme(_)
@@ -603,6 +613,8 @@ impl Setting {
             Setting::BackgroundOpacity => t!("settings-background-opacity"),
             Setting::Outline => t!("settings-outline"),
             Setting::CompactFolders => t!("settings-compact-folders"),
+            Setting::TreeSortOrder => t!("settings-tree-sort-order"),
+            Setting::FilesExclude => t!("settings-files-exclude"),
             Setting::AutoReveal => t!("settings-auto-reveal"),
             Setting::PreviewOnClick => t!("settings-preview-on-click"),
             Setting::RemoteImages => t!("settings-remote-images"),
@@ -621,6 +633,7 @@ impl Setting {
             Setting::Website => t!("settings-website"),
             Setting::Repository => "GitHub",
             Setting::Community => "Telegram",
+            Setting::Sponsor => t!("settings-sponsor"),
             Setting::License => t!("settings-license"),
             Setting::Updates => t!("settings-updates"),
             Setting::ReleaseNotes => t!("settings-release-notes"),
@@ -740,6 +753,8 @@ impl Setting {
             Setting::WholeLines => Some(t!("settings-whole-lines-desc")),
             Setting::Outline => Some(t!("settings-outline-desc")),
             Setting::CompactFolders => Some(t!("settings-compact-folders-desc")),
+            Setting::TreeSortOrder => Some(t!("settings-tree-sort-order-desc")),
+            Setting::FilesExclude => Some(t!("settings-files-exclude-desc")),
             Setting::AutoReveal => Some(t!("settings-auto-reveal-desc")),
             Setting::PreviewOnClick => Some(t!("settings-preview-on-click-desc")),
             Setting::Minimap => Some(t!("settings-minimap-desc")),
@@ -941,6 +956,7 @@ impl Setting {
             | Setting::GitPath
             | Setting::LatexPath
             | Setting::EditorRulers
+            | Setting::FilesExclude
             | Setting::AiBaseUrl
             | Setting::AiModel
             | Setting::AiApiKey => SettingControl::Command,
@@ -961,6 +977,7 @@ impl Setting {
             | Setting::TerminalTabPosition
             | Setting::TerminalOptionAsMeta
             | Setting::DropFolder
+            | Setting::TreeSortOrder
             | Setting::FindInFiles
             | Setting::AutoSave
             | Setting::CursorStyle
@@ -987,6 +1004,7 @@ impl Setting {
             | Setting::Website
             | Setting::Repository
             | Setting::Community
+            | Setting::Sponsor
             | Setting::License => SettingControl::Link,
             Setting::Updates | Setting::KeyMatches => SettingControl::Button,
             Setting::ExportSettings | Setting::ImportSettings => SettingControl::Button,
@@ -994,25 +1012,7 @@ impl Setting {
     }
 }
 
-impl Setting {
-    /// 是否为填写的文本（程序路径、接口地址、模型名、密钥）：没有可选的菜单，始终绘制为输入框。
-    pub fn is_text_field(self) -> bool {
-        matches!(
-            self,
-            Setting::GitPath | Setting::LatexPath | Setting::EditorRulers
-        ) || self.is_ai_text()
-    }
-
-    /// 是否为调用模型的一项文本设置：接口地址、模型名或密钥。
-    pub fn is_ai_text(self) -> bool {
-        matches!(
-            self,
-            Setting::AiBaseUrl | Setting::AiModel | Setting::AiApiKey
-        )
-    }
-}
-
-/// 设置页滚动条的轨道：贴着滚动区域 `area`（正文或快捷键列表）的右边，宽 4，上下各让出 4。
+/// 设置浮层的滚动条轨道：贴着滚动区域 `area` 的右边，宽 4，上下各让出 4。
 pub fn settings_track(area: Rect) -> Rect {
     Rect::new(area.right() - 7.0, area.y + 4.0, 4.0, area.h - 8.0)
 }
@@ -1105,6 +1105,8 @@ pub struct SettingsView<'a> {
     pub lsp: f32,
     /// 正在输入的设置项：输入格式化命令时换成更宽的输入框。
     pub editing: Option<Setting>,
+    /// 分类列表的滚动量（像素）。
+    pub nav_scroll: f32,
     /// 正文的滚动量（像素）。
     pub scroll: f32,
     /// 卡片相对窗口中央的偏移（逻辑像素），见 [`settings_card`]。
@@ -1180,6 +1182,12 @@ pub struct SettingsLayout {
     pub nav: Rect,
     /// 分类栏顶部的搜索框。
     pub search: Rect,
+    /// 分类列表可滚动的区域，搜索框固定在上方。
+    pub nav_body: Rect,
+    /// 分类列表限制到有效范围内的滚动量。
+    pub nav_scroll: f32,
+    /// 分类列表的最大滚动量。
+    pub nav_max_scroll: f32,
     /// 分类栏中的每一项及其位置。
     pub pages: Vec<(SettingsPage, Rect)>,
     /// 正在显示的页。
@@ -1240,6 +1248,7 @@ impl SettingsLayout {
             remote,
             lsp,
             editing,
+            nav_scroll,
             scroll,
             offset,
         } = view;
@@ -1247,31 +1256,20 @@ impl SettingsLayout {
         let card = settings_card(window, offset);
 
         let nav = Rect::new(card.x, card.y, SETTINGS_NAV_W.min(card.w), card.h);
-        // 搜索框与右侧标题行垂直居中对齐，各页列在其下。「语言服务器」「Git」「终端」「远程」四项的
-        // 高度按显示比例收放，下方各项随之滑动。
-        let search = Rect::new(
-            nav.x + 8.0,
-            card.y + (SETTINGS_HEADER - SETTINGS_CONTROL_H) / 2.0,
-            (nav.w - 16.0).max(0.0),
-            SETTINGS_CONTROL_H,
-        );
-        let mut y = search.bottom() + 8.0;
-        let pages = SettingsPage::ALL
-            .into_iter()
-            .filter_map(|page| {
-                let share = match page {
-                    SettingsPage::Terminal => terminal,
-                    SettingsPage::Git => git,
-                    SettingsPage::Remote => remote,
-                    SettingsPage::LanguageServices => lsp,
-                    _ => 1.0,
-                };
-                let h = SETTINGS_NAV_ROW * share;
-                let row = Rect::new(nav.x + 8.0, y, (nav.w - 16.0).max(0.0), h);
-                y += (SETTINGS_NAV_ROW + SETTINGS_NAV_GAP) * share;
-                (share > 0.0).then_some((page, row))
-            })
-            .collect();
+        // 「语言服务器」「Git」「终端」「远程」四项的高度按显示比例收放，下方各项随之滑动。
+        let nav::NavParts {
+            search,
+            list: nav_body,
+            scroll: nav_scroll,
+            max_scroll: nav_max_scroll,
+            pages,
+        } = nav::NavParts::compute(nav, nav_scroll, |page| match page {
+            SettingsPage::Terminal => terminal,
+            SettingsPage::Git => git,
+            SettingsPage::Remote => remote,
+            SettingsPage::LanguageServices => lsp,
+            _ => 1.0,
+        });
 
         let right = Rect::new(nav.right(), card.y, (card.w - nav.w).max(0.0), card.h);
         let header = Rect::new(right.x, right.y, right.w, SETTINGS_HEADER.min(right.h));
@@ -1373,6 +1371,9 @@ impl SettingsLayout {
             card,
             nav,
             search,
+            nav_body,
+            nav_scroll,
+            nav_max_scroll,
             pages,
             page,
             searching,
@@ -1412,7 +1413,9 @@ impl SettingsLayout {
             return Some(SettingsPart::SearchField);
         }
 
-        if let Some(&(page, _)) = self.pages.iter().find(|(_, r)| r.contains(x, y)) {
+        if self.nav_body.contains(x, y)
+            && let Some(&(page, _)) = self.pages.iter().find(|(_, r)| r.contains(x, y))
+        {
             return Some(SettingsPart::Page(page));
         }
 

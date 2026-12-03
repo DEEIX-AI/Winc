@@ -108,6 +108,9 @@ fn compare_view(
     );
     if paths[0] != paths[1] {
         view.file_pair = Some(FilePair { paths, versions });
+    } else {
+        let [_, right] = paths;
+        view.snapshot_path = Some(right);
     }
     Ok(view)
 }

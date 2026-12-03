@@ -500,6 +500,51 @@ fn pending_tabs_read_with_a_restored_encoding() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 远端文件的十六进制视图不在调用的线程上等待远端：缺的块交给后台读取，取回后唤醒；文件变化后
+/// 重新取回。选中的字节交给后台线程读取。
+#[cfg(unix)]
+#[test]
+fn a_remote_hex_view_fetches_blocks_in_the_background() {
+    use std::os::unix::ffi::OsStrExt;
+    use std::time::Duration;
+
+    let dir = crate::test_util::scratch("hex-remote");
+    let local = dir.join("data.bin");
+    std::fs::write(&local, b"MZ\x90\x00").unwrap();
+    let target = crate::test_util::loopback("hex-remote");
+    let far = winc_backend::virtual_path(&target, local.as_os_str().as_bytes());
+    let mut editor = Editor::default();
+    let index = editor.open(&far);
+    assert!(editor.show_hex(index) && editor.load(index));
+    let doc = &mut editor.documents[index];
+    let (woke, wakes) = std::sync::mpsc::channel();
+    doc.hex.as_ref().unwrap().set_wake(move || {
+        let _ = woke.send(());
+    });
+    let fetched = |doc: &Document, expected: &[u8]| {
+        let view = doc.hex.as_ref().unwrap();
+        assert!(view.bytes(0, 16).is_empty());
+        wakes.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(view.bytes(0, 16), expected);
+    };
+    fetched(doc, b"MZ\x90\x00");
+
+    std::fs::write(&local, b"PK\x03\x04more").unwrap();
+    assert!(matches!(
+        doc.check_disk(),
+        crate::DiskSync::Done(DiskChange::Reloaded)
+    ));
+    winc_backend::remote::forbid_blocking();
+    fetched(doc, b"PK\x03\x04more");
+
+    let view = doc.hex.as_mut().unwrap();
+    view.select_all();
+    let read = view.fetch_bytes(view.selection()).unwrap();
+    let copied = std::thread::spawn(read).join().unwrap().unwrap();
+    assert_eq!(copied, b"PK\x03\x04more");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// 大文件从十六进制视图按 UTF-8 切回文本后，文件变化时仍然重新读取，不因为「选过 UTF-8」而按
 /// 只能整个读入内存的方式读。
 #[test]

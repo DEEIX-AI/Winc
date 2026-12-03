@@ -83,6 +83,9 @@ pub(super) fn session_json(session: &Session) -> Json {
     if let Some(run) = &session.run {
         items.push(("run", Json::String(run.clone())));
     }
+    if let Some(python) = &session.python {
+        items.push(("python", path(python)));
+    }
     if !session.folders.is_empty() {
         let folders = session.folders.iter().map(&path);
         items.push(("folders", Json::Array(folders.collect())));

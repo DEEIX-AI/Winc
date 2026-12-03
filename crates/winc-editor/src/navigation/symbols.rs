@@ -199,6 +199,18 @@ static TOP_VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
 static PY_ASSIGN: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^(?P<name>IDENT)\s*(?::[^=]*)?=(?:[^=]|$)"));
 
+/// Jai 的声明以名字和冒号开头；双冒号后面的值决定是类型、过程、模块还是普通常量。
+static JAI_DECL: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?x) ^\s*(?:using\s+)?(?P<name>IDENT)\s*:
+        (?: :\s* (?:
+            (?P<ty>struct|enum_flags|enum|union|interface)\b
+          | (?P<module>\#import\b)
+          | (?P<proc>\(\s*(?:\)|$|(?:using\s+)?IDENT(?:\s*,\s*IDENT)*\s*:))
+        ))?",
+    )
+});
+
 /// shell 函数：`name() {` 或 `function name {`。
 static SHELL_FUNCTION: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^\s*(?:function\s+(?P<name>[\w.:-]+)|(?P<bare>[\w.:-]+)\s*\(\))"));
@@ -350,6 +362,8 @@ pub fn symbols(text: &Rope, language: &Language) -> Vec<Symbol> {
 /// `--[[…]]`）、Python 的三引号字符串、Markdown 的围栏代码块。
 #[derive(Default)]
 struct Skip {
+    /// Jai 的嵌套注释和 `#string` 定界符由高亮器跟踪。
+    jai: winc_syntax::LineState,
     /// 位于块注释内时，结束它的写法。
     block_comment: Option<&'static str>,
     /// 位于长括号内时，结束它的写法（`]`、若干个 `=`、`]`）。
@@ -363,6 +377,11 @@ struct Skip {
 impl Skip {
     /// 是否应跳过 `content` 这一行（位于注释、多行字符串或代码块内）；同时更新跨行状态。
     fn line(&mut self, content: &str, language: &Language) -> bool {
+        if language.id == "jai" {
+            let quoted = self.jai.is_quoted();
+            self.jai = winc_syntax::scan(language, content, self.jai);
+            return quoted;
+        }
         let trimmed = content.trim_start();
 
         if language.id == "markdown" {
@@ -685,6 +704,21 @@ fn recognize(
     };
 
     match language.id {
+        "jai" => {
+            let caps = JAI_DECL.captures(content)?;
+            let kind = if caps.name("ty").is_some() {
+                SymbolKind::Type
+            } else if caps.name("proc").is_some() {
+                SymbolKind::Function
+            } else if caps.name("module").is_some() {
+                SymbolKind::Module
+            } else if indent == 0 {
+                SymbolKind::Variable
+            } else {
+                return None;
+            };
+            return found(&caps, kind);
+        }
         "markdown" => {
             let caps = HEADING.captures(content)?;
             let level = caps["hashes"].len();

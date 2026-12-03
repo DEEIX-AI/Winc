@@ -117,10 +117,10 @@ enum Check {
     Statement,
     /// 名字之前是类型：不是语句关键字（[`NOT_TYPES`]），也不是乘法 `a * b` 或按位与 `a & b`。
     CDeclaration,
-    /// 不写返回类型的函数（`name(…) {`、`name() {`）：C 和 Objective-C 中不算定义。C 自 C99 起
-    /// 没有不写返回类型的函数定义，Objective-C 的方法写作 `- (类型)名字`，这类写法只能是后接
-    /// 代码块的宏调用（`each_index(i, n) {`）。`.h` 按 C 识别，C++ 头文件中类内的构造函数因此
-    /// 同样不算；仅凭一行无法与宏调用区分。
+    /// 不写返回类型的函数（`name(…) {`、`name() {`）：C 和 Objective-C 中只在返回类型单独写在
+    /// 上一行时算定义（[`return_type_above`]）。C 自 C99 起没有不写返回类型的函数定义，
+    /// Objective-C 的方法写作 `- (类型)名字`，其余情况只能是后接代码块的宏调用
+    /// （`each_index(i, n) {`）。`.h` 按 C 识别，C++ 头文件中类内的构造函数因此同样不算。
     UntypedFunction,
     /// 多行枚举的成员必须位于 `enum` 块内（[`in_enum`]），以区别逐行书写的实参；只看一行时不检查。
     Enumerator,
@@ -224,6 +224,10 @@ fn forms(name: &str, local: bool) -> Vec<(String, Form)> {
     all.extend([
         // Haskell 的类型签名 `name :: Int -> Int`。
         declaration(format!(r"^(?P<NAME>{escaped})\s+::\s")),
+        // Jai 声明：双冒号可以紧贴名字。限制右侧，避免把 C++ 的 `name::member` 当作定义。
+        declaration(format!(
+            r#"^\s*(?:using\s+)?(?P<NAME>{escaped})\s*::\s*(?:[(#"\d]|(?:struct|enum|enum_flags|union|interface)\b)"#
+        )),
         // Haskell 带参数的函数定义 `name x y = …`。
         declaration(format!(
             r"^(?P<NAME>{escaped})(?:\s+[a-z_][\w']*)+\s*=(?:[^=]|$)"
@@ -490,7 +494,7 @@ impl Finder {
     /// 返回语言为 `language` 的 `text` 中第 `index` 行（内容为 `line`）的定义。
     ///
     /// 多行枚举的成员必须位于 `enum` 块内；块内的 `NAME = 值,` 算声明而非赋值。不写返回类型的
-    /// 函数写法（`name(…) {`）在 C 和 Objective-C 中是宏调用，不算定义。
+    /// 函数写法（`name(…) {`）在 C 和 Objective-C 中只在上一行是返回类型时算定义。
     pub fn definition_at(
         &self,
         text: &Rope,
@@ -501,7 +505,9 @@ impl Finder {
         let (mut definition, check) = self.matched(line)?;
         match (check, definition.kind) {
             (Check::Enumerator, _) => in_enum(text, index).then_some(definition),
-            (Check::UntypedFunction, _) if matches!(language.id, "c" | "objective-c") => None,
+            (Check::UntypedFunction, _) if matches!(language.id, "c" | "objective-c") => {
+                (!definition.indented && return_type_above(text, index)).then_some(definition)
+            }
             (_, Kind::Assignment) if definition.indented && in_enum(text, index) => {
                 definition.kind = Kind::Declaration;
                 Some(definition)
@@ -603,6 +609,22 @@ fn returns_nothing(before: &str) -> bool {
         .next()
         .unwrap_or("");
     NOT_RETURN_TYPES.contains(&word)
+}
+
+/// `text` 中第 `index` 行的上一行是否为单独成行的返回类型（`static int`、`struct node *`）：
+/// 顶格书写，不是预处理指令，不含 `;`、`=`、花括号，以名字或 `*` 结尾且最后一个单词不是
+/// 语句关键字。
+fn return_type_above(text: &Rope, index: usize) -> bool {
+    let Some(above) = index.checked_sub(1) else {
+        return false;
+    };
+    let content: String = text.line(above).chars().collect();
+    let code = content.split("//").next().unwrap_or_default().trim_end();
+    let first = code.chars().next();
+    first.is_some_and(|c| !c.is_whitespace() && c != '#')
+        && !code.contains([';', '=', '{', '}'])
+        && code.ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '*')
+        && !returns_nothing(code)
 }
 
 /// 名字之前的部分 `before` 是否表明不是声明：最后一个单词是语句关键字（[`NOT_TYPES`]），或只有

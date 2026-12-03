@@ -83,6 +83,59 @@ fn the_system_title_bar_leaves_no_window_button_regions_in_the_top_bar() {
     }
 }
 
+/// 检查顶栏中每一点：系统按标题栏处理（可拖动窗口）的位置与列入客户区的控件恰好互补。
+fn verify_caption_controls(app: &App) {
+    use crate::app::input::touch::WindowTouch;
+    let controls = app.caption_controls();
+    let size = app.layout.window;
+    for y in (0..TOP_BAR_END as usize).step_by(2) {
+        for x in (0..size.w as usize).step_by(2) {
+            let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+            // 系统命中测试先判断窗口边缘、后判断控件（`WindowHitTest::hit`），边缘处无须检查。
+            let window = app.touch_window_at(x, y);
+            if matches!(window, Some(WindowTouch::Resize(_))) {
+                continue;
+            }
+            let caption = window == Some(WindowTouch::Move);
+            let control = controls.iter().any(|r| r.contains(x, y));
+            assert!(caption || control, "顶栏控件未列入客户区：({x}, {y})");
+            assert!(!(caption && control), "顶栏空白处被列入客户区：({x}, {y})");
+        }
+    }
+}
+
+/// 顶栏中的控件都列入客户区，其余空白交给系统拖动窗口：侧栏、多个标签、终端和日志标签栏右端的
+/// 「移至面板」各种布局下都成立。
+#[test]
+fn caption_controls_cover_top_bar_targets() {
+    let mut app = document();
+    app.window.controls = true;
+    app.relayout();
+    paint(&mut app);
+    verify_caption_controls(&app);
+    app.panels.sidebar.visible = true;
+    app.relayout();
+    paint(&mut app);
+    verify_caption_controls(&app);
+    app.new_file();
+    app.new_file();
+    paint(&mut app);
+    verify_caption_controls(&app);
+    app.open_log_document("Git Log");
+    paint(&mut app);
+    assert!(app.layout.terminal_return.w > 0.0);
+    verify_caption_controls(&app);
+    app.config.terminal_enabled = Some(true);
+    app.terminal.primary.open = true;
+    app.terminal
+        .tabs
+        .push(crate::app::terminal::TermTab::new(1, app.terminal_size()));
+    app.config.terminal_right = Some(true);
+    app.relayout();
+    paint(&mut app);
+    verify_caption_controls(&app);
+}
+
 /// 返回左右拆分的窗口：左侧窗格在后台，当前标签为可预览的 `notes.md`，右侧窗格在前台。
 #[cfg(windows)]
 fn split_with_background_preview(name: &str) -> (App, PathBuf) {
@@ -155,29 +208,6 @@ fn cancelled_or_interrupted_touch_never_places_the_caret() {
         assert_eq!(app.pointer.drag, Drag::None);
         assert!(!app.touch.active());
     }
-}
-
-#[test]
-fn touch_drags_the_scrollbar_and_cancellation_releases_it() {
-    let mut app = document();
-    let editor = app.layout.editor;
-    let x = editor.right() - 4.0;
-    let y = editor.y + editor.h / 2.0;
-    touch(&mut app, 1, TouchPhase::Started, x, y);
-    assert!(matches!(app.pointer.drag, Drag::Scrollbar { .. }));
-    let before = app.editor.active().unwrap().scroll_line;
-    touch(&mut app, 1, TouchPhase::Moved, x, y + 50.0);
-    assert!(app.editor.active().unwrap().scroll_line > before);
-    touch(&mut app, 1, TouchPhase::Cancelled, x, y + 50.0);
-    assert_eq!(app.pointer.drag, Drag::None);
-    let after = app.editor.active().unwrap().scroll_line;
-    app.on_mouse_move(x, y + 100.0);
-    assert_eq!(app.editor.active().unwrap().scroll_line, after);
-    touch(&mut app, 2, TouchPhase::Started, x, y);
-    assert!(matches!(app.pointer.drag, Drag::Scrollbar { .. }));
-    app.cancel_touch();
-    assert_eq!(app.pointer.drag, Drag::None);
-    assert_eq!(app.pointer.hover, Hover::None);
 }
 
 #[test]

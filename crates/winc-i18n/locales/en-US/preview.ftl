@@ -67,6 +67,8 @@ preview-markdown-link-open-failed = Couldn’t open the link: { $error }
 preview-markdown-cache-folder-invalid = Invalid cache folder
 preview-markdown-download-failed = Download failed
 preview-markdown-drop-restructures = Can’t move here: this would change the document structure
+preview-markdown-insert-above = Insert Block Above
+preview-markdown-insert-below = Insert Block Below
 
 ## Markdown table toolbar
 

@@ -244,3 +244,127 @@ fn dragging_past_the_sidebar_reaches_merged_folders_that_do_not_fit() {
     assert_eq!(app.tree_dragging().unwrap().target, None);
     app.on_mouse_up(MouseButton::Left);
 }
+
+#[test]
+fn tree_sort_order_setting_resorts_open_file_tree_and_resets_to_name() {
+    use std::time::{Duration, SystemTime};
+    use winc_config::TreeSortOrder;
+
+    let dir = sample_folder("tree-sort-order-setting");
+    let root = dir.join("project");
+    std::fs::create_dir_all(root.join("folder")).unwrap();
+    std::fs::write(root.join("a.txt"), "a").unwrap();
+    std::fs::write(root.join("b.txt"), "b").unwrap();
+    std::fs::write(root.join("c.txt"), "c").unwrap();
+    let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    for (name, offset) in [("a.txt", 10), ("b.txt", 30), ("c.txt", 20)] {
+        std::fs::File::options()
+            .write(true)
+            .open(root.join(name))
+            .unwrap()
+            .set_modified(base + Duration::from_secs(offset))
+            .unwrap();
+    }
+
+    let mut app = app_with(&root, false);
+    let names = |app: &App| -> Vec<String> {
+        app.editor
+            .workspace
+            .as_ref()
+            .unwrap()
+            .rows()
+            .iter()
+            .map(|e| e.name.clone())
+            .collect()
+    };
+    assert_eq!(names(&app), ["folder", "a.txt", "b.txt", "c.txt"]);
+
+    // 打开设置页的排序方式菜单并切换到「修改时间」：立即重排文件树并写入配置。
+    assert_eq!(Setting::TreeSortOrder.page(), SettingsPage::Files);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Files);
+    paint(&mut app);
+    app.settings_open_menu(Setting::TreeSortOrder);
+    assert!(app.menu_checked(MenuCommand::TreeSortOrder(0)));
+    app.run_menu_command(MenuCommand::TreeSortOrder(1));
+    assert_eq!(app.config.tree_sort_order, Some(TreeSortOrder::Modified));
+    assert_eq!(names(&app), ["folder", "b.txt", "c.txt", "a.txt"]);
+
+    // 恢复默认设置：退回按名称排序。
+    app.settings_reset(Setting::TreeSortOrder);
+    assert_eq!(app.config.tree_sort_order, None);
+    assert_eq!(names(&app), ["folder", "a.txt", "b.txt", "c.txt"]);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 排除的条目：设置页填写的规则替换默认名单，保存项目的 `.winc/config.json` 后追加其中的
+/// 规则；文件树和快速打开随即重新列出，恢复默认后回到默认名单。
+#[test]
+fn excluded_files_follow_the_setting_and_the_project_config() {
+    let dir = sample_folder("files-exclude");
+    let root = dir.join("project");
+    for file in [
+        ".git/HEAD",
+        "build/out.txt",
+        "src/main.rs",
+        ".winc/config.json",
+    ] {
+        std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+        std::fs::write(root.join(file), "{}").unwrap();
+    }
+    let mut app = app_with(&root, false);
+    let root = app.editor.root().unwrap().to_path_buf();
+    let listed = |app: &mut App| {
+        let ws = app.editor.workspace.as_ref().unwrap();
+        let rows: Vec<String> = ws.rows().iter().map(|e| e.name.clone()).collect();
+        app.open_picker();
+        app.overlays.picker.input.set_text("");
+        app.picker_refresh();
+        let picker = &app.overlays.picker;
+        let mut files: Vec<String> = (picker.hits.iter())
+            .map(|&i| picker.index.file(i).unwrap().path.to_owned())
+            .collect();
+        files.sort();
+        app.close_picker();
+        (rows, files)
+    };
+    let (rows, files) = listed(&mut app);
+    assert_eq!(rows, [".winc", "build", "src"]);
+    assert_eq!(files, [".winc/config.json", "build/out.txt", "src/main.rs"]);
+
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Files);
+    app.settings_start_editing(Setting::FilesExclude);
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("build, .winc")
+    });
+    app.settings_commit_field();
+    let patterns = ["build", ".winc"].map(String::from);
+    assert_eq!(app.config.files_exclude.as_deref(), Some(&patterns[..]));
+    let (rows, files) = listed(&mut app);
+    assert_eq!(rows, [".git", "src"]);
+    assert_eq!(files, [".git/HEAD", "src/main.rs"]);
+
+    app.close_settings();
+    app.open_path(&root.join(".winc/config.json"));
+    let config = app.editor.active().unwrap().id;
+    app.run_action(crate::keymap::Action::SelectAll);
+    let text = r#"{ "files": { "exclude": ["src"] } }"#;
+    app.run(winc_editor::Command::Insert(text.to_owned()));
+    assert!(app.save_document(config, None));
+    // 打开过的配置文件仍作为最近打开的文件列出。
+    let (rows, files) = listed(&mut app);
+    assert_eq!(rows, [".git"]);
+    assert_eq!(files, [".git/HEAD", ".winc/config.json"]);
+
+    app.settings_reset(Setting::FilesExclude);
+    assert_eq!(app.config.files_exclude, None);
+    let (rows, files) = listed(&mut app);
+    // 打开配置文件时展开了 `.winc`。
+    assert_eq!(rows, [".winc", "config.json", "build"]);
+    assert_eq!(files, [".winc/config.json", "build/out.txt"]);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

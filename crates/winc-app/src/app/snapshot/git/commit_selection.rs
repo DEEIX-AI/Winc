@@ -1,5 +1,5 @@
 //! 提交视图多选的测试：⌘ 单击与 ⇧ 单击选择改动、目录行选中其下文件，以及一起勾选、复制路径
-//! 与回滚。
+//! 与回滚，复制和定位的快捷键取列表的选区。
 
 use winit::keyboard::ModifiersState;
 
@@ -283,4 +283,113 @@ fn arrow_keys_fold_the_selected_changes_folders_and_backspace_reverts_it() {
     assert!(app.overlays.context_menu.is_some());
     assert_eq!(app.commit_selection(), std::slice::from_ref(&main));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 更改列表有焦点时，复制和定位的快捷键取列表的选区（含「显示全部仓库」时其他仓库的文件），
+/// 不取编辑区里无关的文件。
+#[test]
+fn file_shortcuts_follow_the_changes_list_selection() {
+    use crate::keymap::{self, Context, Preset};
+    use winc_editor::git::{Entry, Status};
+
+    let folder = sample_folder("git-changes-copy-paths");
+    let mut app = app_with(&folder, false);
+    let root = app.editor.root().unwrap().to_path_buf();
+    app.open_path(&root.join("short.rs"));
+    let current = root.join("a");
+    let other = root.join("b");
+    let status = |repo: &Path| Status {
+        entries: ["first.rs", "second.rs"]
+            .map(|name| Entry {
+                path: repo.join(name),
+                from: None,
+                staged: None,
+                unstaged: Some(Change::Modified),
+                is_dir: false,
+            })
+            .to_vec(),
+        ..Status::default()
+    };
+    // 离开 b 会保留它的状态，供「显示全部仓库」的文件列表读取。
+    app.git.root = Some(other.clone());
+    app.git.status = Some(status(&other));
+    app.git_set_root(None);
+    app.git.repositories = vec![current.clone(), other.clone()];
+    app.git.root = Some(current.clone());
+    app.git.status = Some(status(&current));
+    app.state.commit_all_repositories = Some(true);
+    app.git.commit.other_selected = Some((other.clone(), other.join("first.rs")));
+    app.focus = Focus::CommitList;
+    let mut custom = keymap::Custom::default();
+    custom.set(
+        Action::CopyFileName,
+        vec![keymap::parse_spec("ctrl+alt+f12").unwrap()],
+    );
+    keymap::install(Preset::VsCode, &custom);
+    let copy = |app: &mut App, action| {
+        let bindings = keymap::current();
+        let binding = bindings
+            .iter()
+            .find(|b| b.action == action && b.when.covers(Context::Changes))
+            .unwrap();
+        assert!(app.on_shortcut(binding.first));
+        if let Some(second) = binding.second {
+            assert!(app.on_shortcut(second));
+        }
+    };
+    copy(&mut app, Action::CopyPath);
+    assert_eq!(
+        app.clipboard.copied.as_deref().map(Path::new),
+        Some(other.join("first.rs").as_path())
+    );
+    copy(&mut app, Action::CopyFileName);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("first.rs"));
+
+    // Ctrl/⌘ 单击切回当前仓库并加选，快捷键按列表顺序复制，普通文档仍留在编辑区。
+    let toggle = |app: &mut App, index| {
+        app.pointer.modifiers = command_modifiers();
+        app.press_commit(CommitTarget::File(index));
+        app.pointer.modifiers = Default::default();
+    };
+    app.git.commit.hits_generation = app.git.generation;
+    toggle(&mut app, 1);
+    copy(&mut app, Action::CopyPath);
+    assert_eq!(
+        app.clipboard.copied.as_deref().map(Path::new),
+        Some(current.join("second.rs").as_path())
+    );
+    toggle(&mut app, 0);
+    copy(&mut app, Action::CopyRelativePath);
+    let copied = app.clipboard.copied.clone().unwrap();
+    assert_eq!(
+        copied.lines().map(Path::new).collect::<Vec<_>>(),
+        [Path::new("a/first.rs"), Path::new("a/second.rs")]
+    );
+    copy(&mut app, Action::CopyFileName);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("first.rs\nsecond.rs"));
+
+    // 文件管理器一次只显示一项，而且须是本机存在的文件。
+    let reveal = |app: &mut App| {
+        app.status.message = None;
+        let _ = app.notices.take_text();
+        assert!(app.run_action(Action::RevealInFinder));
+        let shown = app.status.message.as_deref().or(app.notices.text());
+        shown.map(str::to_owned)
+    };
+    let one = winc_i18n::t!("cmd-reveal-select-one-file");
+    assert_eq!(reveal(&mut app).as_deref(), Some(one));
+    toggle(&mut app, 1);
+    let missing = winc_i18n::t!("cmd-no-local-file-to-reveal");
+    assert_eq!(reveal(&mut app).as_deref(), Some(missing));
+
+    // 取消全部选择后，不能复制活动文档或之前在 b 中选过的文件。
+    toggle(&mut app, 0);
+    assert_eq!(
+        app.editor.active().unwrap().path.as_deref(),
+        Some(root.join("short.rs").as_path())
+    );
+    copy(&mut app, Action::CopyPath);
+    copy(&mut app, Action::CopyFileName);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("first.rs\nsecond.rs"));
+    std::fs::remove_dir_all(&folder).unwrap();
 }

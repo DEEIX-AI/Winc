@@ -217,6 +217,8 @@ pub struct Session {
     pub terminal: Option<TerminalSession>,
     /// 选中的运行配置的名字。
     pub run: Option<String>,
+    /// 用户为这组目录选择的 Python 解释器（可执行文件）；`None` 时按项目自动选择。
+    pub python: Option<PathBuf>,
     /// 附加的目录，按添加的顺序。
     pub folders: Vec<PathBuf>,
     /// 用户给这组目录起的名字；没有起名时为 `None`。
@@ -516,6 +518,7 @@ impl State {
                 folds,
                 terminal,
                 run: s.get("run").and_then(Json::as_str).map(str::to_owned),
+                python: s.get("python").and_then(Json::as_str).map(PathBuf::from),
                 folders,
                 readonly,
                 languages: read_chosen(s, "languages"),

@@ -16,6 +16,12 @@ use winc_lsp::Severity;
 /// 仅影响边缘处的标记。
 const OCCURRENCE_MARGIN: usize = 256;
 
+/// 当前行追溯与右侧滚动条（显示缩略图时为缩略图）之间的距离（逻辑像素），同查找条、提示卡片。
+const INLINE_BLAME_GAP: f32 = 8.0;
+/// 当前行追溯至少要有的宽度（逻辑像素，取自调参）：约能写下作者名的开头几个字；再窄时不写，
+/// 不只剩一个「…」。
+const INLINE_BLAME_MIN: f32 = 48.0;
+
 impl Screen<'_> {
     /// 绘制行 `line`：`line_start` 是行首的字符偏移，`content` 是本行的文字，`state` 是行首的
     /// 高亮状态，绘制后更新为下一行行首的状态。
@@ -862,8 +868,9 @@ impl Screen<'_> {
             }
         }
 
-        // 当前行追溯：行尾隔开两个字符宽，用小号淡色字写最后修改这一行的提交。截断、折叠的行
-        // 行尾另有内容，不写。
+        // 当前行追溯：行尾隔开两个字符宽，用小号淡色字写最后修改这一行的提交，不伸到滚动条下面；
+        // 放不下时截短并以「…」结尾，行尾不在可视区内或余下不足 `INLINE_BLAME_MIN` 时不写。截断、
+        // 折叠的行行尾另有内容，不写。
         if let Some((line, text)) = &self.line_blame
             && *line == row.line
             && row.ends
@@ -871,13 +878,23 @@ impl Screen<'_> {
             && !row.collapsed
         {
             let x = origin_x + (cells + 2) as f32 * self.cell;
-            let size = app.fonts.ui_small;
-            let hovered = app.pointer.hover == Hover::InlineBlame(row.line);
-            let color = if hovered { p.text_muted } else { p.text_dim };
-            let end = frame.text(Font::ui(size), (x, tail_baseline), text, color, text_rect);
-            let hit = Rect::new(x, tail_y, (end - x).max(0.0), self.lh).intersect(text_rect);
-            if hit.w > 0.0 && hit.h > 0.0 {
-                *inline_blame_hit = Some((hit, row.line));
+            let bar = if app.layout.minimap.w > 0.0 {
+                0.0
+            } else {
+                SCROLLBAR_HIT
+            };
+            let right = text_rect.right() - bar - INLINE_BLAME_GAP;
+            if x >= text_rect.x && right - x >= INLINE_BLAME_MIN {
+                let size = app.fonts.ui_small;
+                let shown = crate::view::truncate_end(frame, text, size, right - x);
+                let hovered = app.pointer.hover == Hover::InlineBlame(row.line);
+                let color = if hovered { p.text_muted } else { p.text_dim };
+                let clip = Rect::new(text_rect.x, text_rect.y, right - text_rect.x, text_rect.h);
+                let end = frame.text(Font::ui(size), (x, tail_baseline), &shown, color, clip);
+                let hit = Rect::new(x, tail_y, (end - x).max(0.0), self.lh).intersect(clip);
+                if hit.w > 0.0 && hit.h > 0.0 {
+                    *inline_blame_hit = Some((hit, row.line));
+                }
             }
         }
 

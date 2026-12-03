@@ -222,12 +222,14 @@ const GIT_DIRS: [(&str, &str); 5] = [
 
 /// 返回 Git Bash（Git for Windows 安装目录下的 `bin\bash.exe`）的路径；找不到时返回 `None`。
 ///
-/// `path` 是 `PATH` 中的目录，`var` 读取环境变量，`exists` 判断文件是否存在。先查 `PATH` 中
-/// 含 `git.exe` 的 `cmd` 目录（安装程序将 `<安装目录>\cmd` 加入 `PATH`），以找到自定义位置的
-/// 安装；再查 [`GIT_DIRS`] 中的默认安装目录。
+/// `path` 是 `PATH` 中的目录，`var` 读取环境变量，`installed` 是安装程序在注册表中登记的安装
+/// 目录，`exists` 判断文件是否存在。先查 `PATH` 中含 `git.exe` 的 `cmd` 目录（安装程序将
+/// `<安装目录>\cmd` 加入 `PATH`）；再查登记的目录，以找到自定义位置、又没有加入 `PATH` 的安装；
+/// 最后查 [`GIT_DIRS`] 中的默认安装目录。登记的目录下没有 Git Bash（已卸载或移走）时继续往下查。
 fn git_bash(
     path: &[String],
     var: impl Fn(&str) -> Option<String>,
+    installed: impl IntoIterator<Item = String>,
     exists: impl Fn(&str) -> bool,
 ) -> Option<String> {
     let on_path = path.iter().filter_map(|dir| {
@@ -240,6 +242,7 @@ fn git_bash(
         .into_iter()
         .filter_map(|(key, dir)| Some(format!(r"{}\{dir}", var(key)?)));
     let mut bash = on_path
+        .chain(installed)
         .chain(defaults)
         .map(|dir| format!(r"{dir}\bin\bash.exe"));
     bash.find(|bash| exists(bash))
@@ -293,7 +296,7 @@ pub(crate) fn remote_windows_shells(
         .map(|dir| dir.trim_end_matches('\\').to_owned())
         .collect();
     let has = |name: &str| dirs.iter().any(|dir| exists(&format!(r"{dir}\{name}")));
-    let git_bash = git_bash(&dirs, &var, &exists);
+    let git_bash = git_bash(&dirs, &var, [], &exists);
     let msys2 = msys2_shells(&var, &exists);
     windows_shells(has, git_bash.as_deref(), msys2, &[])
 }
@@ -338,7 +341,12 @@ fn detect() -> Vec<ShellChoice> {
         .map(|dir| dir.to_string_lossy().into_owned())
         .collect();
     let exists = |path: &str| std::path::Path::new(path).is_file();
-    let git_bash = git_bash(&dirs, |key| std::env::var(key).ok(), exists);
+    let git_bash = git_bash(
+        &dirs,
+        |key| std::env::var(key).ok(),
+        crate::system::git_for_windows_installs(),
+        exists,
+    );
     let msys2 = msys2_shells(|key| std::env::var(key).ok(), exists);
     let output = std::process::Command::new("wsl.exe")
         .args(["-l", "-q"])

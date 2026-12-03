@@ -207,8 +207,31 @@ fn terminal_numbers_follow_display_order_and_do_not_create_missing_tabs() {
     assert_eq!(app.terminal.tab().unwrap().id, id);
     assert_eq!(app.terminal.tabs.len(), count);
     assert_eq!(app.focus, Focus::Terminal);
+}
+
+/// 焦点在终端以外时，数字直达的键同样切换到对应终端并聚焦（#833）：面板收起时先打开；主面板
+/// 停靠着搜索结果时换回终端，「搜索」标签仍留在面板中。
+#[test]
+fn terminal_numbers_reach_the_terminal_from_outside() {
+    crate::keymap::install(crate::keymap::Preset::Idea, &Default::default());
+    let mut app = blank_app(false);
+    show_terminal(&mut app, "one");
+    add_tab(&mut app, "agent", "two");
+    let shown =
+        |app: &App| app.focus == Focus::Terminal && app.terminal.group_shown(app.terminal.group_at);
+
+    app.set_terminal_open(false);
     app.focus = Focus::Editor;
-    assert!(!app.on_shortcut(digit('9')));
+    assert!(app.on_shortcut(digit('1')));
+    assert_eq!(app.terminal.active, 0);
+    assert!(shown(&app));
+
+    app.dock_search_results();
+    app.focus = Focus::Editor;
+    assert!(app.on_shortcut(digit('2')));
+    assert_eq!(app.terminal.active, 1);
+    assert!(shown(&app));
+    assert!(app.search_dialog.docked && !app.docked_search_shown());
 }
 
 #[test]

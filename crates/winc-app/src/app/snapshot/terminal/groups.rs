@@ -202,40 +202,6 @@ fn groups_are_kept_in_the_session() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 分栏的样子：面板在下方时左右两栏，在右侧时上下两栏；再拖着一个标签到另一栏的末端。
-///
-/// 运行：`cargo test -p winc-app shoot_terminal_groups -- --ignored`，图片写到
-/// `WINC_SNAPSHOT_DIR`（默认为临时目录下的 `winc-snapshots`）。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_terminal_groups() {
-    let dir = sample_folder("terminal-groups-shot");
-    let prompt = "\x1b[34m~/winc\x1b[0m \x1b[35mmain\x1b[0m ❯ ls\r\nCargo.toml  src\r\n\x1b[34m~/winc\x1b[0m ❯ ";
-    for right in [false, true] {
-        let mut app = app_with(&dir.join("short.rs"), false);
-        app.config.terminal_right = Some(right);
-        show_terminal(&mut app, prompt);
-        let _ = add_tab(&mut app, "cargo", prompt);
-        let _ = add_tab(&mut app, "htop", prompt);
-        app.move_terminal_to_new_group();
-        app.focus_terminal_group(0);
-        paint(&mut app);
-        let side = if right { "right" } else { "bottom" };
-        shoot(&mut app, &format!("terminal-groups-{side}"));
-
-        // 按住第一栏的第一个标签，拖到第二栏的末端：标出要拆出的那一半。
-        let tab = group_hit(&app, 0, HeaderHit::Tab(0)).unwrap();
-        let card = app.terminal_group_cards()[1];
-        app.on_mouse_move(tab.x + 10.0, tab.y + tab.h / 2.0);
-        app.on_mouse_down(MouseButton::Left);
-        app.on_mouse_move(tab.x + 10.0, tab.y + 60.0);
-        app.on_mouse_move(card.right() - 30.0, card.bottom() - 30.0);
-        shoot(&mut app, &format!("terminal-groups-drag-{side}"));
-        app.on_mouse_up(MouseButton::Left);
-    }
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// 「终端中的下一个窗格」走过当前标签拆分出的各个终端后进下一栏，到最后一栏后回到第一栏；
 /// 「上一个」反过来，进上一栏时从它最后一个终端开始。
 #[test]

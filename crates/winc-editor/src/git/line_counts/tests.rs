@@ -61,7 +61,12 @@ fn line_counts_cover_staged_unstaged_partial_and_unborn() {
     let status = git.status(&root, &Cancel::default()).unwrap();
     // 读状态本身不统计行数。
     assert_eq!(status.line_counts, LineCounts::default());
-    let counts = git.line_counts(&root, &status, &Cancel::default());
+    let counts = git.line_counts(
+        &root,
+        &status,
+        &UntrackedLines::default(),
+        &Cancel::default(),
+    );
     let e = status.entries.iter().find(|e| e.path == unborn).unwrap();
     assert_eq!(counts.staged_of(e), Some((2, 0)));
     assert_eq!(counts.unstaged_of(e), Some((1, 0)));
@@ -106,7 +111,12 @@ fn line_counts_cover_staged_unstaged_partial_and_unborn() {
     std::fs::copy(&big, root.join("new-big.txt")).unwrap();
 
     let status = git.status(&root, &Cancel::default()).unwrap();
-    let counts = git.line_counts(&root, &status, &Cancel::default());
+    let counts = git.line_counts(
+        &root,
+        &status,
+        &UntrackedLines::default(),
+        &Cancel::default(),
+    );
     let find = |p: &Path| status.entries.iter().find(|e| e.path == p).unwrap();
     assert_eq!(counts.unstaged_of(find(&modified)), Some((2, 1)));
     assert_eq!(counts.whole_of(find(&modified)), Some((2, 1)));
@@ -154,7 +164,12 @@ fn tracked_files_past_the_limit_leave_untracked_counts_alone() {
     std::fs::write(&new, "a\nb\n").unwrap();
 
     let status = git.status(&root, &Cancel::default()).unwrap();
-    let counts = git.line_counts(&root, &status, &Cancel::default());
+    let counts = git.line_counts(
+        &root,
+        &status,
+        &UntrackedLines::default(),
+        &Cancel::default(),
+    );
     assert!(counts.staged.is_empty(), "{}", counts.staged.len());
     let new = status.entries.iter().find(|e| e.path == new).unwrap();
     assert_eq!(counts.unstaged_of(new), Some((2, 0)));

@@ -6,7 +6,6 @@ use winc_editor::Command;
 use winc_vim::{Code, Mode, Named, notation};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-use super::whitespace::changed;
 use super::*;
 use crate::app::vim::CaretShape;
 use crate::app::{Focus, PromptKind};
@@ -61,6 +60,11 @@ fn pixels(app: &mut App) -> Vec<u32> {
     paint(app);
     let renderer = app.frame.renderer.as_ref().unwrap();
     renderer.snapshot().unwrap().pixels.clone()
+}
+
+/// 返回两帧中不同的像素数。
+fn changed(a: &[u32], b: &[u32]) -> usize {
+    a.iter().zip(b).filter(|(a, b)| a != b).count()
 }
 
 /// 返回光标占用的像素数：光标亮、灭、再亮三帧中，随光标亮灭而变化的像素。

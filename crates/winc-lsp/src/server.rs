@@ -272,20 +272,58 @@ fn cargo_workspace(dir: &Path) -> Option<Vec<PathBuf>> {
 }
 
 /// 将本机的绝对路径转为文件 URI，保留 Unix 路径中的原始字节。
+///
+/// Windows 的盘符写作大写。百分号编码只保留字母、数字和 `/ - . _ ~ :`。
 pub fn file_uri(path: &Path) -> Option<String> {
     if !path.is_absolute() {
         return None;
     }
     let mut uri = String::from("file://");
     #[cfg(unix)]
-    let bytes = {
+    {
         use std::os::unix::ffi::OsStrExt;
-        path.as_os_str().as_bytes()
+        encode_uri_path(path.as_os_str().as_bytes(), &mut uri);
+    }
+    #[cfg(windows)]
+    {
+        let mut bytes = windows_uri_path(path.to_str()?).into_bytes();
+        upper_drive(&mut bytes);
+        encode_uri_path(&bytes, &mut uri);
+    }
+    Some(uri)
+}
+
+/// 将服务器给出的文件 URI 改写为 [`file_uri`] 的写法，使同一文件的 URI 可以逐字节比较。
+///
+/// 服务器常由路径重新生成 URI，盘符的大小写、`:` 是否写作 `%3A`、保留字符和非 ASCII 字符是否
+/// 编码都可能不同；解码后按同一规则重新编码即可消除差别。其他 URI 和无法解码的 URI 原样返回。
+pub(crate) fn canonical_uri(uri: &str) -> String {
+    canonical(uri, cfg!(windows))
+}
+
+/// 按 [`canonical_uri`] 改写 URI；`windows` 为真时把盘符改为大写。
+fn canonical(uri: &str, windows: bool) -> String {
+    let Some((host, path)) = (uri.strip_prefix("file://"))
+        .and_then(|rest| Some(rest.split_at(rest.find('/')?)))
+        .filter(|(_, path)| !path.contains(['#', '?']))
+    else {
+        return uri.to_owned();
     };
-    #[cfg(windows)]
-    let windows_path = windows_uri_path(path.to_str()?);
-    #[cfg(windows)]
-    let bytes = windows_path.as_bytes();
+    let Some(mut bytes) = percent_decode(path) else {
+        return uri.to_owned();
+    };
+    if windows {
+        upper_drive(&mut bytes);
+    }
+    let mut canonical = String::with_capacity(uri.len());
+    canonical.push_str("file://");
+    canonical.push_str(host);
+    encode_uri_path(&bytes, &mut canonical);
+    canonical
+}
+
+/// 把路径的字节按百分号编码追加到 `uri`，只保留字母、数字和 `/ - . _ ~ :`。
+fn encode_uri_path(bytes: &[u8], uri: &mut String) {
     for &byte in bytes {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'.' | b'_' | b'~' | b':') {
             uri.push(char::from(byte));
@@ -293,7 +331,33 @@ pub fn file_uri(path: &Path) -> Option<String> {
             let _ = write!(uri, "%{byte:02X}");
         }
     }
-    Some(uri)
+}
+
+/// 解码百分号编码；`%` 之后不是两位十六进制数时返回 `None`。
+fn percent_decode(text: &str) -> Option<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let Some((&byte, tail)) = rest.split_first() {
+        rest = tail;
+        if byte == b'%' {
+            let hex = std::str::from_utf8(rest.get(..2)?).ok()?;
+            if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
+            bytes.push(u8::from_str_radix(hex, 16).ok()?);
+            rest = &rest[2..];
+        } else {
+            bytes.push(byte);
+        }
+    }
+    Some(bytes)
+}
+
+/// 把以 `/` 开头的 URI 路径中的盘符改为大写。Windows 的盘符不区分大小写。
+fn upper_drive(path: &mut [u8]) {
+    if let [b'/', drive, b':', ..] = path {
+        drive.make_ascii_uppercase();
+    }
 }
 
 /// 将 Windows 绝对路径改写为文件 URI 中 `file://` 之后、编码之前的部分。
@@ -334,20 +398,7 @@ pub fn file_path(uri: &str) -> Option<PathBuf> {
         bytes.extend_from_slice(b"//");
         bytes.extend_from_slice(host.as_bytes());
     }
-    let mut rest = path.as_bytes();
-    while let Some((&byte, tail)) = rest.split_first() {
-        rest = tail;
-        if byte == b'%' {
-            let hex = std::str::from_utf8(rest.get(..2)?).ok()?;
-            if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return None;
-            }
-            bytes.push(u8::from_str_radix(hex, 16).ok()?);
-            rest = &rest[2..];
-        } else {
-            bytes.push(byte);
-        }
-    }
+    bytes.extend(percent_decode(path)?);
     if bytes.contains(&0) {
         return None;
     }

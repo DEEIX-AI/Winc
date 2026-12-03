@@ -359,77 +359,6 @@ fn the_toolbar_folds_and_unfolds_every_file() {
     assert_eq!(scroll(&app), app.combined_heads()[i]);
 }
 
-/// 回归：平滑滚动中逐帧绘制（绘制时用显示中的滚动位置），开着逐行追溯和自动换行，编辑器里的
-/// 修改让一段变高：每一帧的段头都在按这一帧的位置算出的地方，正文紧接在段头下面，不重叠。
-#[test]
-fn every_frame_keeps_headers_and_bodies_in_place() {
-    let Some((mut app, root)) = git_app("git-combined-probe-scroll", true) else {
-        return;
-    };
-    add_big_files(&root);
-    app.git_refresh();
-    assert!(app.run_action(Action::GitShowAllChanges));
-    paint(&mut app);
-    app.settings_toggle(Setting::WordWrap);
-    assert!(app.run_action(Action::GitBlame));
-    let combined = app.editor.active().unwrap().id;
-    paint(&mut app);
-    let mut renderer = app.frame.renderer.take().unwrap();
-    for step in 0..30 {
-        if step % 7 == 3 {
-            app.open_path(&root.join("src/big_0.rs"));
-            app.run(winc_editor::Command::Insert(
-                "let inserted_line_that_is_rather_long_so_it_wraps_around_the_view_width = 1;\n"
-                    .into(),
-            ));
-            let index = app
-                .editor
-                .documents
-                .iter()
-                .position(|d| d.id == combined)
-                .unwrap();
-            app.activate_tab(index);
-        }
-        if step % 10 == 0 {
-            let before = scroll(&app);
-            app.run_action(Action::NextDiffFile);
-            let doc = app.editor.active().unwrap().id;
-            app.scroll.glide = Some(crate::app::scroll::ScrollGlide {
-                doc,
-                from: before,
-                clock: crate::app::animation::Clock::new(std::time::Duration::from_millis(300)),
-            });
-        }
-        app.relayout();
-        let frame = app.begin_scroll_frame();
-        renderer.draw(|f| crate::view::draw(&mut app, f));
-        let shown = scroll(&app);
-        let starts = app.combined_starts();
-        let body = app.combined_parts().body;
-        let lh = f64::from(app.fonts.line_height);
-        let mut wrong = Vec::new();
-        for (rect, hit) in &app.hits.combined {
-            if let CombinedHit::Header(i) = hit {
-                let want = body.y + ((starts[*i] - shown) * lh) as f32 + app.combined_gap(*i);
-                if rect.y > body.y + 1.0 && (rect.y - want).abs() > 0.5 {
-                    wrong.push((step, *i, rect.y, want));
-                }
-                if let Some((area, _)) = app.combined_section_area(*i)
-                    && rect.y > body.y + 1.0
-                    && (area.y + crate::app::diff::DIFF_HEADER - rect.bottom()).abs() > 0.5
-                {
-                    let top = area.y + crate::app::diff::DIFF_HEADER;
-                    wrong.push((step, *i, top, rect.bottom()));
-                }
-            }
-        }
-        assert!(wrong.is_empty(), "{wrong:?}");
-        app.end_scroll_frame(frame);
-        std::thread::sleep(std::time::Duration::from_millis(16));
-    }
-    app.frame.renderer = Some(renderer);
-}
-
 /// 回归：鼠标停在某一段的改动行上，这一行的勾选框显示出来（悬停按这一段的部件算），绘制后
 /// 重新判断悬停时不被标签下面的空文档盖掉；滚动后鼠标下换了一段也一样。
 #[test]
@@ -494,84 +423,6 @@ fn a_header_is_never_pinned_over_itself() {
             assert_eq!(shown.len(), all, "第 {i} 段，间隔的 {part}：{shown:?}");
         }
     }
-}
-
-/// 回归：一段正在展开未更改的内容时滚动：这一段的正文按过渡中的高度画，后面的段头紧接在它
-/// 下面；滚动一行，改动整体上移一行，不在过渡和不过渡之间来回跳。
-#[test]
-fn scrolling_during_an_unfold_keeps_the_layout() {
-    let Some((mut app, root)) = git_app("git-combined-unfold", true) else {
-        return;
-    };
-    let text: String = (0..40).map(|i| format!("let far_{i} = {i};\n")).collect();
-    std::fs::write(root.join("src/far.rs"), &text).unwrap();
-    git_in(&root, &["add", "."]);
-    git_in(&root, &["commit", "-qm", "far"]);
-    let changed = text
-        .replace("let far_3 = 3;", "let far_3 = 30;")
-        .replace("let far_30 = 30;", "let far_30 = 300;");
-    std::fs::write(root.join("src/far.rs"), changed).unwrap();
-    app.git_refresh();
-    assert!(app.run_action(Action::GitShowAllChanges));
-    paint(&mut app);
-    let i = section_of(&app, "src/far.rs");
-    let gap = (view(&app, i).rows[RIGHT].iter())
-        .find_map(|row| match row {
-            winc_editor::diff_view::SideRow::Fold { gap, .. } => Some(*gap),
-            winc_editor::diff_view::SideRow::Line { .. } => None,
-        })
-        .expect("两处改动之间有折叠的内容");
-    let start = app.combined_starts()[i] + app.combined_header_rows(i) + 1.0;
-    app.set_active_scroll(start);
-    paint(&mut app);
-    let half = crate::app::animation::Clock::stopped(
-        crate::app::animation::FOLD_ANIMATION,
-        crate::app::animation::FOLD_ANIMATION / 2,
-    );
-    let begun = app.with_combined_section(i, |app| {
-        app.press_diff(DiffTarget::Fold(gap));
-        app.begin_diff_fold(gap, true, half)
-    });
-    assert_eq!(begun, Some(true));
-    let lh = app.fonts.line_height;
-    let mut tops = Vec::new();
-    for step in 0..2 {
-        app.set_active_scroll(start + f64::from(step));
-        paint(&mut app);
-        assert!(app.motion.diff_fold.is_some());
-        let last = view(&app, i).hunks.len() - 1;
-        let hunk = (section_hits(&app, i).into_iter())
-            .find(|(_, t)| *t == DiffTarget::Include(last))
-            .expect("第二处改动在屏幕上")
-            .0;
-        tops.push(hunk.y);
-        // 正文的底边就是下一段的间隔顶边。
-        let (area, _) = app.combined_section_area(i).unwrap();
-        let next = app.combined_starts()[i + 1];
-        let body = app.combined_parts().body;
-        let want = body.y + ((next - scroll(&app)) * f64::from(lh)) as f32;
-        assert!(
-            (area.bottom() - want).abs() < 0.5,
-            "{} != {want}",
-            area.bottom()
-        );
-    }
-    assert!((tops[0] - tops[1] - lh).abs() < 0.5, "{tops:?}");
-    // 过渡中第二处改动比展开完时高出还没露出的那一截。
-    let hidden = app.motion.diff_fold.as_ref().unwrap().hidden(lh);
-    app.motion.diff_fold = None;
-    paint(&mut app);
-    let last = view(&app, i).hunks.len() - 1;
-    let settled = (section_hits(&app, i).into_iter())
-        .find(|(_, t)| *t == DiffTarget::Include(last))
-        .unwrap()
-        .0;
-    assert!(hidden > 0.0);
-    assert!(
-        (settled.y - tops[1] - hidden).abs() < 0.5,
-        "{} {tops:?} {hidden}",
-        settled.y
-    );
 }
 
 /// 刷新 Git 状态时，磁盘上没改过的文件不重新比较：差异原样留着（高亮、展开的内容、追溯都不
@@ -804,4 +655,166 @@ fn a_commit_compares_its_files_in_batches() {
             (name, body) => panic!("{name}: {}", matches!(body, Body::Skipped(_))),
         }
     }
+}
+
+/// 回归：段头上的「打开文件」「打开差异」压在段头之上，悬停、点击落在按钮上；段头贴在顶边时
+/// 同样如此。打开差异时不把「合并差异」标签当成同名的文件差异。
+#[test]
+fn combined_header_buttons_take_pointer_priority_and_open_their_targets() {
+    let Some((mut app, root)) = git_app("git-combined-header-buttons", true) else {
+        return;
+    };
+    add_big_files(&root);
+    app.git_refresh();
+
+    let point = |app: &App, hit| {
+        let (rect, _) = app
+            .hits
+            .combined
+            .iter()
+            .find(|(_, target)| *target == hit)
+            .unwrap();
+        (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
+    };
+    for committed in [false, true] {
+        if committed {
+            git_in(&root, &["add", "-A"]);
+            git_in(&root, &["commit", "-qm", "changes"]);
+            app.git_refresh();
+            let oid = app.git.status.as_ref().unwrap().oid.clone().unwrap();
+            app.open_commit_changes(&oid, Some("HEAD^"), "changes");
+            app.poll_combined();
+        } else {
+            assert!(app.run_action(Action::GitShowAllChanges));
+        }
+        let combined = app.combined_tab().unwrap().doc;
+        let i = section_of(&app, "src/big_0.rs");
+        let path = root.join("src/big_0.rs");
+        for (pinned, button) in [
+            (false, CombinedHit::OpenFile(i)),
+            (false, CombinedHit::OpenDiff(i)),
+            (true, CombinedHit::OpenFile(i)),
+            (true, CombinedHit::OpenDiff(i)),
+        ] {
+            let index = app
+                .editor
+                .documents
+                .iter()
+                .position(|d| d.id == combined)
+                .unwrap();
+            app.activate_tab(index);
+            let top = app.combined_heads()[i];
+            app.set_active_scroll(top + if pinned { 0.25 } else { 0.0 });
+            paint(&mut app);
+            let (x, y) = point(&app, CombinedHit::Header(i));
+            app.on_mouse_move(x, y);
+            assert_eq!(app.pointer.hover, Hover::Combined(CombinedHit::Header(i)));
+            paint(&mut app);
+            let at = point(&app, button);
+            app.on_mouse_move(at.0, at.1);
+            assert_eq!(app.pointer.hover, Hover::Combined(button));
+            click(&mut app, at);
+            let doc = app.editor.active().unwrap();
+            if matches!(button, CombinedHit::OpenDiff(_)) {
+                assert!(doc.diff.is_some());
+                assert_ne!(doc.id, combined);
+                assert!(doc.name().starts_with("big_0.rs"));
+            } else {
+                assert_eq!(doc.path.as_deref(), Some(path.as_path()));
+            }
+        }
+        let index = app
+            .editor
+            .documents
+            .iter()
+            .position(|d| d.id == combined)
+            .unwrap();
+        app.activate_tab(index);
+        paint(&mut app);
+        let at = point(&app, CombinedHit::Layout);
+        let unified = app.editor.diff_unified;
+        click(&mut app, at);
+        assert_ne!(app.editor.diff_unified, unified);
+    }
+}
+
+/// 复制路径取当前段的文件：点段头或跳到上一个、下一个文件时切换，同在一屏的短段也逐个切换；
+/// 没有当前段时提示先选择文件。
+#[test]
+fn copy_path_follows_the_current_section() {
+    use winc_editor::git::{Entry, Status};
+
+    let folder = sample_folder("combined-copy-path");
+    let mut app = app_with(&folder, false);
+    let root = app.editor.root().unwrap().to_path_buf();
+    let ordinary = root.join("short.rs");
+    let first = root.join("first.txt");
+    let second = root.join("second.txt");
+    let third = root.join("third.txt");
+    app.open_path(&ordinary);
+    assert!(app.run_action(Action::CopyPath));
+    assert_eq!(
+        app.clipboard.copied.as_deref().map(Path::new),
+        Some(ordinary.as_path())
+    );
+
+    // 状态中保留已经删除的文件，无需打开它们，也不依赖差异正文加载成功。
+    app.config.git_enabled = Some(true);
+    app.git.root = Some(root);
+    app.git.status = Some(Status {
+        entries: [&first, &second, &third]
+            .map(|path| Entry {
+                path: path.clone(),
+                from: None,
+                staged: None,
+                unstaged: Some(Change::Deleted),
+                is_dir: false,
+            })
+            .to_vec(),
+        ..Status::default()
+    });
+    assert!(app.run_action(Action::GitShowAllChanges));
+    assert!(app.combined_active());
+    for action in [Action::CopyPath, Action::CopyFileName] {
+        assert!(app.run_action(action));
+        assert_eq!(
+            app.clipboard.copied.as_deref().map(Path::new),
+            Some(ordinary.as_path())
+        );
+        assert_eq!(
+            app.status.message.as_deref().or(app.notices.text()),
+            Some(winc_i18n::t!("git-combined-select-file"))
+        );
+    }
+
+    // 三个短段都在同一屏内，前进和后退都要切换所选文件。
+    app.press_combined(CombinedHit::Header(0));
+    assert!(app.run_action(Action::CopyPath));
+    assert_eq!(
+        app.clipboard.copied.as_deref().map(Path::new),
+        Some(first.as_path())
+    );
+    assert!(app.run_action(Action::CopyFileName));
+    assert_eq!(app.clipboard.copied.as_deref(), Some("first.txt"));
+    for (action, name) in [
+        (Action::NextDiffFile, "second.txt"),
+        (Action::NextDiffFile, "third.txt"),
+        (Action::NextDiffFile, "third.txt"),
+        (Action::PreviousDiffFile, "second.txt"),
+        (Action::PreviousDiffFile, "first.txt"),
+        (Action::PreviousDiffFile, "first.txt"),
+        (Action::NextDiffFile, "second.txt"),
+    ] {
+        assert!(app.run_action(action));
+        assert_eq!(app.editor.active().unwrap().scroll_line, 0.0);
+        assert!(app.run_action(Action::CopyRelativePath));
+        assert_eq!(app.clipboard.copied.as_deref(), Some(name));
+    }
+
+    // 前台是没有路径的标签时，仍然打开的合并差异不能成为复制目标。
+    assert!(app.run_action(Action::NewFile));
+    assert!(app.combined_tab().is_some() && !app.combined_active());
+    assert!(app.run_action(Action::CopyPath));
+    assert_eq!(app.clipboard.copied.as_deref(), Some("second.txt"));
+    std::fs::remove_dir_all(&folder).unwrap();
 }

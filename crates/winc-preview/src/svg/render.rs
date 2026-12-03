@@ -757,20 +757,6 @@ fn draw_image(image: &ImageItem, layer: &mut Layer, viewport: Affine) {
     let Some((area, left, top, mw)) = layer.clip_placement(placement) else {
         return;
     };
-    let texel = |x: isize, y: isize| -> [f32; 4] {
-        let (x, y) = (
-            x.clamp(0, w as isize - 1) as usize,
-            y.clamp(0, h as isize - 1) as usize,
-        );
-        let p = &source.rgba[(y * w + x) * 4..][..4];
-        let alpha = f32::from(p[3]) / 255.0;
-        [
-            f32::from(p[0]) * alpha,
-            f32::from(p[1]) * alpha,
-            f32::from(p[2]) * alpha,
-            f32::from(p[3]),
-        ]
-    };
     for y in area.y0..area.y1 {
         let row = (y as i32 - top) as usize * mw;
         for x in area.x0..area.x1 {
@@ -780,23 +766,9 @@ fn draw_image(image: &ImageItem, layer: &mut Layer, viewport: Affine) {
             }
             let (u, v) = inverse.apply(x as f32 + 0.5, y as f32 + 0.5);
             let px = if image.pixelated {
-                texel(u.floor() as isize, v.floor() as isize)
+                source.texel(u.floor() as isize, v.floor() as isize)
             } else {
-                let (u, v) = (u - 0.5, v - 0.5);
-                let (x0, y0) = (u.floor(), v.floor());
-                let (fx, fy) = (u - x0, v - y0);
-                let (x0, y0) = (x0 as isize, y0 as isize);
-                let (p00, p10, p01, p11) = (
-                    texel(x0, y0),
-                    texel(x0 + 1, y0),
-                    texel(x0, y0 + 1),
-                    texel(x0 + 1, y0 + 1),
-                );
-                std::array::from_fn(|i| {
-                    let top = p00[i] + (p10[i] - p00[i]) * fx;
-                    let bottom = p01[i] + (p11[i] - p01[i]) * fx;
-                    top + (bottom - top) * fy
-                })
+                source.bilinear(u, v)
             };
             let src = px.map(|c| c.round().clamp(0.0, 255.0) as u8);
             let dst = &mut layer.px[y * layer.width + x];

@@ -168,6 +168,11 @@ impl Card {
     }
 }
 
+/// 把未加缓动的进度 `t`（0 到 1）换算为三次缓出（先快后慢）的进度。
+pub(super) fn ease_out(t: f32) -> f32 {
+    1.0 - (1.0 - t).powi(3)
+}
+
 /// 一段动画的时钟：从开始起经过 `duration` 结束，进度按三次缓出（先快后慢）计算。
 #[derive(Debug, Clone, Copy)]
 pub struct Clock {
@@ -208,7 +213,7 @@ impl Clock {
 
     /// 返回应用缓出曲线之后的进度：0 表示刚开始，1 表示已结束。
     pub fn progress(&self) -> f32 {
-        1.0 - (1.0 - self.linear()).powi(3)
+        ease_out(self.linear())
     }
 
     /// 返回未加缓动的进度（经过的时间占时长的比例）：0 表示刚开始，1 表示已结束。

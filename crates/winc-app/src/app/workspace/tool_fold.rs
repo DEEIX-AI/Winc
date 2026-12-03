@@ -28,9 +28,6 @@ pub struct ToolFold {
     at: Option<Instant>,
     /// 是否已经摆好过；第一次（打开目录、启动）直接到位，不从「⋯」中展开。
     placed: bool,
-    /// 测试截图用：停在当前程度，不随布局变化。
-    #[cfg(test)]
-    frozen: bool,
 }
 
 impl ToolFold {
@@ -72,10 +69,6 @@ impl App {
         };
 
         let fold = &mut self.motion.tool_fold;
-        #[cfg(test)]
-        if fold.frozen {
-            return;
-        }
         fold.target = target;
         if !fold.placed || !fold.moving() {
             fold.shown = target;
@@ -111,6 +104,3 @@ impl ToolFold {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

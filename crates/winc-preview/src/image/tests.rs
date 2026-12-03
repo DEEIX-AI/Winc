@@ -303,6 +303,19 @@ fn big_pngs_shrink_row_by_row_like_the_whole_picture() {
 }
 
 #[test]
+fn bilinear_regions_interpolate_alpha_at_the_same_positions_as_the_full_image() {
+    let pixels = Pixels {
+        width: 2,
+        height: 2,
+        rgba: vec![0, 255, 0, 0, 0, 0, 255, 0, 255, 0, 0, 255, 255, 0, 0, 255],
+    };
+    let full = pixels.bilinear_region((3, 3), [0, 0, 3, 3]);
+    let part = pixels.bilinear_region((3, 3), [1, 1, 2, 1]);
+    assert_eq!(part.rgba, full.rgba[16..24]);
+    assert_eq!(part.rgba, [255, 0, 0, 128, 255, 0, 0, 128]);
+}
+
+#[test]
 fn shrinking_averages_and_keeps_transparent_edges_clean() {
     // 2×1：一个不透明的红、一个全透明的黑。缩成 1×1：颜色是红（全透明的像素不参与颜色平均），
     // 不透明度为一半。

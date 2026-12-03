@@ -165,11 +165,12 @@ impl Highlighter {
     }
 }
 
-/// 推算第 `line` 行之后下一行行首的状态。
+/// 推算 `language` 中行首状态为 `state` 的一行 `line` 之后，下一行行首的状态（位于注释、字符串
+/// 中等）；高亮以外，大纲识别符号时也据此跳过注释和多行字符串。
 ///
 /// 超过 `MAX_LINE_CHARS` 个字符的行不分析，直接返回 `state`，避免截断位置落在字符串或块注释
 /// 中间时后续整个文件都按字符串着色。
-fn scan(language: &Language, line: &str, state: LineState) -> LineState {
+pub fn scan(language: &Language, line: &str, state: LineState) -> LineState {
     if line.len() > MAX_LINE_CHARS && line.chars().nth(MAX_LINE_CHARS).is_some() {
         return state;
     }

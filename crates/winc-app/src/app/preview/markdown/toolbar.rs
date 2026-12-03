@@ -1,8 +1,10 @@
 //! 可编辑的预览中用鼠标选中文字后显示的格式工具栏（`markdown.selectionToolbar`）：选区不变时
 //! 显示，按钮执行对应的写作命令。
 
+use winit::keyboard::{Key, NamedKey};
+
 use super::*;
-use crate::keymap::Action;
+use crate::keymap::{Action, Lookup, Stroke};
 
 /// 显示格式工具栏的选区，以及工具栏固定的位置。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -114,6 +116,26 @@ impl App {
             });
         self.preview.markdown.toolbar = picked.filter(|_| enabled && self.markdown_live());
         self.request_redraw();
+    }
+
+    /// 按下 `key`（对应快捷键 `stroke`）后是否仍显示工具栏。
+    ///
+    /// 按键后不再显示，鼠标重新选中时再显示；不改变文字和选区的按键除外：单独按修饰键（快捷键
+    /// 的前半）和复制。一些划词工具在选中文字后模拟按下复制键，工具栏不因此消失。
+    pub(in crate::app) fn keeps_selection_toolbar(
+        &self,
+        key: &Key,
+        stroke: Option<Stroke>,
+    ) -> bool {
+        let modifier = matches!(
+            key,
+            Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super)
+        );
+        let copies = stroke.is_some_and(|stroke| {
+            let found = self.lookup_shortcut(stroke, None);
+            matches!(found, Lookup::Run(actions) if actions.first() == Some(&Action::Copy))
+        });
+        modifier || copies
     }
 
     /// 返回显示工具栏的选区；选区已改变时为 `None`。

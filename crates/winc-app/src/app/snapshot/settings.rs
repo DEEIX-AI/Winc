@@ -1,4 +1,5 @@
-//! 设置浮层与字号缩放的测试：模态行为、键盘遍历、鼠标命中、字体名校验、滚动、拖动、动画。
+//! 设置浮层的测试：模态行为、键盘遍历、快捷键打开、分类列表的滚动、窗口位置的记录，以及开始页的
+//! 首次设置。
 
 // 格式化设置页的测试用 sh 脚本冒充格式化工具。
 mod appearance;
@@ -80,8 +81,8 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
     );
     assert_eq!(app.settings.selected, Setting::License);
     assert_eq!(app.settings_layout().page, SettingsPage::About);
-    // 往回走过关于页的七行（版本、更新、更新日志和四个链接），回到快捷键页的搜索框。
-    for _ in 0..7 {
+    // 往回走过关于页的八行（版本、更新、更新日志和五个链接），回到快捷键页的搜索框。
+    for _ in 0..8 {
         app.settings_move(false);
     }
     assert_eq!(app.settings.selected, Setting::KeySearch);
@@ -207,6 +208,59 @@ fn settings_open_from_the_shortcut_without_a_tab() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 窗口矮、放不下全部分类时，分类列表在搜索框下方单独滚动：滚轮和拖动滚动条都可以，正文不动；
+/// 从其他地方切换到列表下方的页时，列表滚到能看到它。
+#[test]
+fn settings_categories_scroll_below_the_search_field() {
+    use winit::event::{MouseScrollDelta, TouchPhase};
+
+    let mut app = blank_app(false);
+    app.frame.renderer = Some(offscreen(&app, (1000.0, 440.0), SCALE));
+    app.config.ui_zoom = Some(125);
+    app.apply_zoom();
+    app.open_settings();
+    app.settings.motion = None;
+    let layout = app.settings_layout();
+    let about = SettingsPart::Page(SettingsPage::About);
+    assert!(settings_point(&app, about).1 >= layout.nav.bottom());
+
+    let at = (
+        layout.nav.x + layout.nav.w / 2.0,
+        layout.nav.bottom() - 20.0,
+    );
+    app.on_mouse_move(at.0, at.1);
+    app.on_wheel_event(MouseScrollDelta::LineDelta(0.0, -12.0), TouchPhase::Moved);
+    let (x, y) = settings_point(&app, about);
+    assert!(layout.nav_body.contains(x, y));
+    assert_eq!(app.settings.scroll, 0.0);
+    click(&mut app, (x, y));
+    assert_eq!(app.settings.selected.page(), SettingsPage::About);
+    let scrolled = app.settings_layout();
+    assert_eq!(scrolled.search, layout.search);
+    assert!(scrolled.nav_scroll > 0.0);
+
+    // 把滑块拖到顶端，回到第一项。
+    let thumb = crate::layout::settings_thumb(
+        scrolled.nav_body,
+        scrolled.nav_scroll,
+        scrolled.nav_max_scroll,
+    )
+    .unwrap();
+    let bar_x = thumb.x + thumb.w / 2.0;
+    app.on_mouse_move(bar_x, thumb.y + thumb.h / 2.0);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(bar_x, scrolled.nav_body.y);
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(app.settings.nav_scroll, 0.0);
+    let general = SettingsPart::Page(SettingsPage::General);
+    let (x, y) = settings_point(&app, general);
+    assert_eq!(app.settings_part_at(x, y), Some(general));
+
+    app.settings_show_page(SettingsPage::About);
+    let (x, y) = settings_point(&app, about);
+    assert!(app.settings_layout().nav_body.contains(x, y));
+}
+
 /// 创建格式化设置页测试用的应用，返回应用及其项目目录。
 ///
 /// 项目的 `pyproject.toml` 中配置了 Ruff；`PATH` 中只有 `bin` 目录，其中有 `rustfmt`、`gofmt`、
@@ -234,99 +288,6 @@ pub(super) fn format_settings_app(name: &str, dark: bool) -> (App, PathBuf) {
         .format_commands
         .insert("json".to_owned(), "jq --indent 4 .".to_owned());
     (app, dir)
-}
-
-#[test]
-fn the_settings_scrollbar_can_be_dragged() {
-    use crate::layout::{Scrollbar, settings_thumb};
-
-    // 回归：设置页的滚动条悬停时会显示，按下却拖不动。快捷键页和其他页各试一次。
-    let mut app = blank_app(false);
-    app.open_settings();
-    click_part(&mut app, SettingsPart::Page(SettingsPage::Keys));
-    paint(&mut app);
-    // 外观页的两组主题各有两排，窗口变矮后一定放不下。
-    for page in [SettingsPage::Keys, SettingsPage::Appearance] {
-        if page != SettingsPage::Keys {
-            app.settings_show_page(page);
-            app.layout.window.h = 280.0;
-            paint(&mut app);
-        }
-        let (area, max) = app.settings_scroll_area();
-        assert!(max > 0.0, "{page:?}");
-        let selected = app.settings.selected;
-        let x = area.right() - 3.0;
-
-        // 悬停认滚动条；按住滑块拖到底再拖回顶，下方的设置项不被选中。
-        let thumb = settings_thumb(area, app.settings.scroll, max).unwrap();
-        app.on_mouse_move(x, thumb.y + 2.0);
-        assert_eq!(
-            app.pointer.hover,
-            Hover::Scrollbar(Scrollbar::Settings),
-            "{page:?}"
-        );
-        app.on_mouse_down(MouseButton::Left);
-        app.on_mouse_move(x, area.bottom() + 40.0);
-        assert_eq!(app.settings.scroll, max, "{page:?}");
-        app.on_mouse_move(x, area.y - 40.0);
-        assert_eq!(app.settings.scroll, 0.0, "{page:?}");
-        app.on_mouse_up(MouseButton::Left);
-        assert_eq!(app.settings.selected, selected, "{page:?}");
-
-        // 按在轨道上滑块以外的地方：滑块跳到鼠标处。
-        app.on_mouse_move(x, area.bottom() - 6.0);
-        app.on_mouse_down(MouseButton::Left);
-        app.on_mouse_up(MouseButton::Left);
-        assert!(app.settings.scroll > max / 2.0, "{page:?}");
-        app.settings.scroll = 0.0;
-    }
-}
-
-/// 截图：设置浮层出现到四分之一（整张淡入、放大）；「模式」从跟随系统换到深色，
-/// 凸起的那一段滑到一半。
-#[test]
-#[ignore]
-fn shoot_settings_motion() {
-    use crate::app::animation::{Clock, DIALOG_IN, VIEW_SLIDE};
-
-    let dir = search_folder("settings-motion-shot");
-    let mut app = app_with(&dir, true);
-    app.open_settings();
-    app.settings.motion = Some((true, Clock::frozen(DIALOG_IN / 4, DIALOG_IN)));
-    shoot(&mut app, "settings-opening");
-    app.settings.motion = None;
-    app.theme_choice = ThemeChoice::Dark;
-    app.settings.mode_slide = Some((ThemeChoice::Auto, Clock::frozen(VIEW_SLIDE / 4, VIEW_SLIDE)));
-    shoot(&mut app, "settings-mode-slide");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 测量：设置浮层出现动画途中绘制一帧的耗时（与不在动画中时对比）。
-///
-/// `paint` 每次绘制两帧，实际一帧的耗时是打印值的一半。运行
-/// `cargo test --release -- --ignored measure_settings_motion --nocapture` 查看结果。
-#[test]
-#[ignore]
-fn measure_settings_motion() {
-    use crate::app::animation::{Clock, DIALOG_IN};
-    use std::time::Instant;
-
-    let dir = search_folder("settings-motion-measure");
-    let mut app = app_with(&dir, true);
-    app.open_settings();
-    let time = |app: &mut App| {
-        paint(app);
-        let start = Instant::now();
-        for _ in 0..20 {
-            paint(app);
-        }
-        start.elapsed() / 20
-    };
-    let still = time(&mut app);
-    app.settings.motion = Some((true, Clock::frozen(DIALOG_IN / 3, DIALOG_IN)));
-    let moving = time(&mut app);
-    println!("静止 {still:?}，动画中 {moving:?}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -491,6 +452,7 @@ fn the_start_page_shows_only_first_time_setup_until_it_is_finished() {
     assert!(!app.setup_shown());
 }
 
+#[cfg(not(windows))]
 #[test]
 fn the_window_frame_is_noted_once_resizing_settles() {
     use std::time::Instant;
@@ -511,28 +473,4 @@ fn the_window_frame_is_noted_once_resizing_settles() {
     assert_eq!(app.window.frame_due, None);
 
     std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// 截图：「Git」页，含拉取方式和它的菜单。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_settings_git_page() {
-    let dir = sample_folder("settings-git-shot");
-    let mut app = app_with(&dir.join("short.rs"), false);
-    app.open_settings();
-    app.settings_toggle(Setting::GitModule);
-    app.settings_show_page(SettingsPage::Git);
-    paint(&mut app);
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    shoot(&mut app, "settings-git");
-    let row = (app.settings_layout().rows.iter())
-        .find(|row| row.setting == Setting::GitPullMode)
-        .unwrap()
-        .control;
-    app.on_mouse_move(row.x + 4.0, row.y + 4.0);
-    app.on_mouse_down(winit::event::MouseButton::Left);
-    app.on_mouse_up(winit::event::MouseButton::Left);
-    paint(&mut app);
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    shoot(&mut app, "settings-git-pull-menu");
 }

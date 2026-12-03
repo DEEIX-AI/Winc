@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use super::*;
 use crate::app::preview::markdown::MarkdownPreview;
-use crate::app::preview::markdown::drag::{self, Element, ItemSlide};
+use crate::app::preview::markdown::drag::{self, Element, GutterHover, InsertSide, ItemSlide};
 
 /// 浮动卡片在内容左右两侧的留白（逻辑像素，取自调参）：略大于纵向留白 [`drag::CARD_PAD_Y`]，
 /// 卡片边缘不贴着文字。
@@ -133,23 +133,72 @@ pub(super) fn make_room(numbers: f32, (left, width): (f32, f32), right: f32) -> 
     (left + gutter, (width - overflow).max(1.0).floor())
 }
 
+/// 悬停在拖动把手或插入块按钮上时，在目标块下方铺一层淡色高亮底色。
+pub(super) fn draw_hover_highlight(app: &App, frame: &mut Frame<'_>, area: Rect) {
+    let md = &app.preview.markdown;
+    if md.drag.session.is_some() || !app.cursor_inside() || md.drag.gutter.is_none() {
+        return;
+    }
+    let Some(element) = md.drag.hover else {
+        return;
+    };
+    let Some(rect) = md.element_highlight_rect(app, element) else {
+        return;
+    };
+    const HIGHLIGHT_PAD_X: f32 = 6.0;
+    const HIGHLIGHT_PAD_Y: f32 = 3.0;
+    const HIGHLIGHT_RADIUS: f32 = 6.0;
+    let highlight = Rect::new(
+        rect.x - HIGHLIGHT_PAD_X,
+        rect.y - HIGHLIGHT_PAD_Y,
+        rect.w + HIGHLIGHT_PAD_X * 2.0,
+        rect.h + HIGHLIGHT_PAD_Y * 2.0,
+    );
+    frame.rect_clipped(
+        highlight,
+        HIGHLIGHT_RADIUS,
+        app.palette.accent.alpha(0.11),
+        area,
+    );
+}
+
 /// 绘制指针所指单元的拖动把手，以及拖动中的插入位置框和浮动卡片。
 ///
 /// 把手画在正文左侧的留白中，与单元的第一行对齐（见 [`drag::gutter`]）。插入位置框填在兄弟
 /// 单元让出的空位中（见 [`drag::BlockDrag::slot`]）；放置位置不改变顺序时不画。
 pub(super) fn draw(app: &App, frame: &mut Frame<'_>, area: Rect) {
     let p = &*app.palette;
-    let (mx, my) = app.mouse();
+    let (_, my) = app.mouse();
     let md = &app.preview.markdown;
     let Some(laid) = md.layout.as_ref() else {
         return;
     };
     if md.drag.session.is_none()
         && app.cursor_inside()
-        && let Some(element) = md.element_at(app, mx, my)
+        && let Some(element) = md.drag.hover
         && let Some(rect) = md.handle_rect(app, element)
     {
-        draw_grip(frame, p, rect, rect.contains(mx, my), area);
+        match md.drag.gutter {
+            Some(GutterHover::Insert(side)) => {
+                draw_grip(frame, p, rect, false, area);
+                if drag::can_insert(app, element, side) {
+                    let button = drag::insert_rect_from_handle(rect, side);
+                    draw_insert_plus(frame, p, button, area);
+                }
+            }
+            Some(GutterHover::Handle) => {
+                draw_grip(frame, p, rect, true, area);
+                for side in [InsertSide::Above, InsertSide::Below] {
+                    if drag::can_insert(app, element, side) {
+                        let button = drag::insert_rect_from_handle(rect, side);
+                        draw_insert_dash(frame, p, button, area);
+                    }
+                }
+            }
+            None => {
+                draw_grip(frame, p, rect, false, area);
+            }
+        }
     }
     let Some(drag) = md.drag.session.as_ref() else {
         if let Some(card) = md.drag.drop_card.as_ref() {
@@ -401,6 +450,31 @@ fn draw_grip(frame: &mut Frame<'_>, p: &Palette, rect: Rect, over: bool, clip: R
             frame.rect_clipped(dot, DOT / 2.0, color, clip);
         }
     }
+}
+
+/// 在 `rect` 中绘制未悬停的插入块提示：一条短横线，指针悬停在拖动把手上时显示在把手上下方。
+fn draw_insert_dash(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect) {
+    const DASH_W: f32 = 8.0;
+    const DASH_H: f32 = 1.5;
+    let bar = Rect::new(
+        rect.x + (rect.w - DASH_W) / 2.0,
+        rect.y + (rect.h - DASH_H) / 2.0,
+        DASH_W,
+        DASH_H,
+    );
+    frame.rect_clipped(bar, DASH_H / 2.0, p.text_muted.alpha(0.65), clip);
+}
+
+/// 在 `rect` 中绘制悬停状态的插入块图标：水平与竖直交叉的加号。
+fn draw_insert_plus(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect) {
+    const ARM: f32 = 4.0;
+    const THICKNESS: f32 = 1.5;
+    let cx = rect.x + rect.w / 2.0;
+    let cy = rect.y + rect.h / 2.0;
+    let horiz = Rect::new(cx - ARM, cy - THICKNESS / 2.0, ARM * 2.0, THICKNESS);
+    let vert = Rect::new(cx - THICKNESS / 2.0, cy - ARM, THICKNESS, ARM * 2.0);
+    frame.rect_clipped(horiz, THICKNESS / 2.0, p.text, clip);
+    frame.rect_clipped(vert, THICKNESS / 2.0, p.text, clip);
 }
 
 /// `item` 是否属于正在拖动的列表项：有原文位置的项按原文范围 `range` 判断；列表记号、勾选框

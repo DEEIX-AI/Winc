@@ -449,21 +449,6 @@ fn only_a_theme_following_the_system_changes_with_it() {
     assert!(!app.palette.dark);
 }
 
-/// 各档字重的截图：`cargo test -p winc-app shoot_font_weights -- --ignored`。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_font_weights() {
-    let dir = sample_folder("settings-font-weights");
-    let mut app = app_with(&dir.join("short.rs"), false);
-    app.run(Command::Insert("// 字重 weight 0123 fn main() {}\n".into()));
-    for weight in [300, 400, 500, 600, 700] {
-        app.config.ui_font_weight = Some(weight);
-        app.apply_fonts().unwrap();
-        shoot(&mut app, &format!("font-weight-{weight}"));
-    }
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
 /// 截取带背景图的界面：图片取环境变量 `WINC_BACKGROUND`，每套主题各截主界面、文件面板、设置
 /// 和各显示方式。
 #[test]

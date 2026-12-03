@@ -2,6 +2,25 @@
 
 use super::*;
 
+impl Setting {
+    /// 是否为填写的文本（程序路径、列表、接口地址、模型名、密钥）：没有可选的菜单，始终绘制为
+    /// 输入框。
+    pub fn is_text_field(self) -> bool {
+        matches!(
+            self,
+            Setting::GitPath | Setting::LatexPath | Setting::EditorRulers | Setting::FilesExclude
+        ) || self.is_ai_text()
+    }
+
+    /// 是否为调用模型的一项文本设置：接口地址、模型名或密钥。
+    pub fn is_ai_text(self) -> bool {
+        matches!(
+            self,
+            Setting::AiBaseUrl | Setting::AiModel | Setting::AiApiKey
+        )
+    }
+}
+
 /// 设置项右边的控件种类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingControl {

@@ -348,29 +348,6 @@ fn closing_the_last_tab_drops_a_pending_jump() {
 }
 
 #[test]
-#[ignore = "截图，手动运行"]
-fn shoot_result_dismiss_hover() {
-    for dark in [false, true] {
-        let name = if dark {
-            "dismiss-dark"
-        } else {
-            "dismiss-light"
-        };
-        let dir = search_folder(name);
-        let mut app = app_with(&dir, dark);
-        paint(&mut app);
-        app.open_global_search(false);
-        app.edit_field(|f| f.insert("config"));
-        app.run_global_search();
-        finish_search(&mut app);
-        let (_, dismiss) = row_actions(app.result_row_rect(1), false);
-        app.on_mouse_move(dismiss.x + 4.0, dismiss.y + 4.0);
-        shoot(&mut app, name);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
-#[test]
 fn switching_folders_keeps_the_search_view_and_searches_the_new_folder() {
     let first = search_folder("switch-keep-a");
     let second = search_folder("switch-keep-b");
@@ -402,88 +379,6 @@ fn switching_folders_keeps_the_search_view_and_searches_the_new_folder() {
     );
     let _ = std::fs::remove_dir_all(&first);
     let _ = std::fs::remove_dir_all(&second);
-}
-
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_search_no_results() {
-    for dark in [false, true] {
-        let name = if dark {
-            "noresult-dark"
-        } else {
-            "noresult-light"
-        };
-        let dir = search_folder(name);
-        let mut app = app_with(&dir, dark);
-        paint(&mut app);
-        app.open_global_search(false);
-        app.edit_field(|f| f.insert("1222"));
-        app.run_global_search();
-        finish_search(&mut app);
-        assert!(app.no_search_results());
-        assert_eq!(app.panel_parts().summary.h, 0.0);
-        shoot(&mut app, name);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_result_row_ends() {
-    // 结果行右端：文件行的匹配数（一位、两位）、匹配行的行号（一到三位）；鼠标分别停在文件行、
-    // 匹配行上，替换收起和展开各一张。
-    for dark in [false, true] {
-        let tag = if dark { "dark" } else { "light" };
-        let dir = search_folder(&format!("row-ends-{tag}"));
-        let long: String = (1..=130)
-            .map(|n| match n {
-                7 | 42 | 118 => "    let config = 1;\n".to_owned(),
-                _ => format!("// {n}\n"),
-            })
-            .collect();
-        std::fs::write(dir.join("src/long.rs"), long).unwrap();
-        let many = "config\n".repeat(12);
-        std::fs::write(dir.join("src/many.rs"), many).unwrap();
-        let mut app = app_with(&dir, dark);
-        paint(&mut app);
-        app.open_global_search(false);
-        app.edit_field(|f| f.insert("config"));
-        app.run_global_search();
-        finish_search(&mut app);
-        app.panels.global.collapsed.insert(
-            winc_config::files::canonicalize(&dir)
-                .unwrap()
-                .join("src/many.rs"),
-        );
-        app.panels.global.rebuild_rows();
-
-        for replace in [false, true] {
-            if app.panels.global.replace_open != replace {
-                app.press_panel_button(PanelButton::Expand);
-                app.panels.global.replace.set_text("settings");
-            }
-            app.focus = Focus::Results;
-            app.panels.global.selected = None;
-            paint(&mut app);
-            let mode = if replace { "replace" } else { "find" };
-            for (what, row) in [
-                ("file", ResultRow::File(2)),
-                ("match", ResultRow::Match(2, 2)),
-            ] {
-                let index = app
-                    .panels
-                    .global
-                    .rows()
-                    .iter()
-                    .position(|&r| r == row)
-                    .unwrap();
-                let rect = app.result_row_rect(index);
-                app.on_mouse_move(rect.x + 60.0, rect.y + rect.h / 2.0);
-                shoot(&mut app, &format!("row-ends-{mode}-{what}-{tag}"));
-            }
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }
 
 #[test]
@@ -573,30 +468,4 @@ fn search_results_open_in_the_preview_tab_until_double_clicked() {
     assert_eq!(app.preview_index(), None);
     assert_eq!(name(&app), "Cargo.toml");
     std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_long_result_file() {
-    let dir = search_folder("global-unfold-shot");
-    let deep = dir.join("src/aaa/deeply/nested/module/directory");
-    std::fs::create_dir_all(&deep).unwrap();
-    std::fs::write(deep.join("a_rather_long_file_name.rs"), "let config = 1;\n").unwrap();
-    let mut app = app_with(&dir, false);
-    app.panels.sidebar.width = 260.0;
-    app.relayout();
-    app.set_sidebar_view(SidebarView::Search);
-    app.panels.global.query.set_text("config");
-    app.run_global_search();
-    finish_search(&mut app);
-    paint(&mut app);
-    let files = &app.panels.global.engine.results;
-    let long = (app.panels.global.rows().iter())
-        .position(|r| matches!(r, ResultRow::File(f) if files[*f].relative.ends_with("name.rs")))
-        .unwrap();
-    let row = app.result_row_rect(long);
-    app.on_mouse_move(row.x + 60.0, row.y + row.h / 2.0);
-    paint(&mut app);
-    shoot(&mut app, "search-result-unfold");
-    let _ = std::fs::remove_dir_all(&dir);
 }

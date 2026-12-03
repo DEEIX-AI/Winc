@@ -89,6 +89,7 @@ fn outline(rows: &[BranchRow]) -> Vec<String> {
             BranchRow::Tag(index) => format!("tag {index}"),
             BranchRow::Branch { depth, label, .. } => format!("{}{label}", "  ".repeat(*depth)),
             BranchRow::Create(name) => format!("+ {name}"),
+            BranchRow::CurrentHead(label) => label.clone(),
         })
         .collect()
 }

@@ -1,4 +1,4 @@
-//! Git 模块整体的测试：开关、文件树装饰、上下文栏、视图切换、切换目录、损坏的仓库与耗时测量。
+//! Git 模块整体的测试：开关、文件树装饰、上下文栏、视图切换、切换目录与损坏的仓库。
 
 use super::*;
 
@@ -256,6 +256,7 @@ fn outside_changes_refresh_the_status_unless_git_ignores_them() {
         paths: vec![path],
         rescan: false,
         git: false,
+        repository: false,
     };
 
     // 被忽略目录中的变化和仓库之外的变化不触发状态刷新。
@@ -273,26 +274,6 @@ fn outside_changes_refresh_the_status_unless_git_ignores_them() {
     assert_eq!(app.git.change_of(&log), Some(Change::Modified));
 
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 截图：Git 模块启用时的文件树和状态栏，深浅两套配色。
-#[test]
-#[ignore]
-fn shoot_git_decorations() {
-    for dark in [false, true] {
-        let dir = search_folder(if dark {
-            "git-shot-dark"
-        } else {
-            "git-shot-light"
-        });
-        if !make_repo(&dir) {
-            return;
-        }
-        let mut app = app_with(&dir.join("src/main.rs"), dark);
-        app.settings_toggle(Setting::GitModule);
-        shoot(&mut app, if dark { "git-dark" } else { "git-light" });
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }
 
 /// 截图：每个主题各一张，左侧提交视图、右侧带语法高亮的 Rust 差异（三种改动齐全），
@@ -373,63 +354,6 @@ fn shoot_themes() {
     }
 }
 
-/// 截图：文件视图标题行的上下文栏（项目 ⌄、分支 ⌄），鼠标停在分支上，深浅两套配色。
-#[test]
-#[ignore]
-fn shoot_context_bar() {
-    for dark in [false, true] {
-        let name = if dark {
-            "context-dark"
-        } else {
-            "context-light"
-        };
-        let dir = search_folder(name);
-        if !long_repo(&dir) {
-            return;
-        }
-        let mut app = app_with(&dir, dark);
-        app.settings_toggle(Setting::GitModule);
-        paint(&mut app);
-        let project = app.hits.project;
-        app.on_mouse_move(project.x + 4.0, project.y + 4.0);
-        shoot(&mut app, name);
-        // 悬停提示：「名字 … 快捷键」两栏，快捷键是右边的淡色字。
-        let commit = app.sidebar_tabs()[2].0;
-        app.on_mouse_move(commit.x + 4.0, commit.y + 4.0);
-        app.overlays.tooltip.since = Some(
-            std::time::Instant::now()
-                - crate::theme::TOOLTIP_DELAY
-                - crate::app::animation::TOOLTIP_FADE,
-        );
-        shoot(&mut app, &format!("{name}-tip"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
-/// 截图：窄侧栏里的空搜索页，分支名很长（从末尾截短，项目徽章一直在），深浅两套配色。
-#[test]
-#[ignore]
-fn shoot_search_header() {
-    for dark in [false, true] {
-        let name = if dark {
-            "search-head-dark"
-        } else {
-            "search-head-light"
-        };
-        let dir = search_folder(name);
-        if !long_repo(&dir) {
-            return;
-        }
-        git_in(&dir, &["checkout", "-q", "-b", "grok_build_1.0.40"]);
-        let mut app = app_with(&dir, dark);
-        app.settings_toggle(Setting::GitModule);
-        app.panels.sidebar.width = 270.0;
-        app.run_action(Action::FindInFiles);
-        shoot(&mut app, name);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
 /// 尚未找到 git 时，由最先用到 git 的后台任务查找，结果留给之后的任务和界面线程，
 /// 避免每个任务各查一次并在用完后丢弃。
 #[test]
@@ -468,107 +392,6 @@ fn broken_repositories_explain_why_instead_of_loading_forever() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 测量：在本仓库上打开 Git 模块后，各个会在界面线程上发生的事情花多长时间。
-///
-/// 运行方式：`cargo test -p winc-app measure_git_costs -- --ignored --nocapture`。
-#[test]
-#[ignore]
-fn measure_git_costs() {
-    use std::time::Instant;
-    // 先克隆再测：本仓库可能正开在另一个 winc 窗口中，直接打开时会被转交给该窗口。
-    let source =
-        winc_config::files::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-            .unwrap();
-    let repo = std::env::temp_dir().join(format!("winc-measure-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&repo);
-    let cloned = Command::new("git")
-        .args(["clone", "-q", "--local"])
-        .arg(&source)
-        .arg(&repo)
-        .status()
-        .unwrap();
-    assert!(cloned.success());
-    let repo = winc_config::files::canonicalize(&repo).unwrap();
-    // 有改动、有编译产物：改几个文件，在 target/ 下放几千个文件。
-    std::fs::write(repo.join("crates/winc-app/src/lib.rs"), "// changed\n").unwrap();
-    std::fs::create_dir_all(repo.join("target/debug/deps")).unwrap();
-    for i in 0..4000 {
-        std::fs::write(repo.join(format!("target/debug/deps/x{i}.o")), "x").unwrap();
-    }
-    let mut app = app_with(&repo, false);
-    let file = repo.join("crates/winc-app/src/app.rs");
-    app.open_path(&file);
-    let time = |label: &str, n: u32, f: &mut dyn FnMut()| {
-        let start = Instant::now();
-        for _ in 0..n {
-            f();
-        }
-        eprintln!("{label}: {:?} / 次", start.elapsed() / n);
-    };
-    paint(&mut app);
-    time("画一帧（模块关）", 20, &mut || paint(&mut app));
-    app.settings_toggle(Setting::GitModule);
-    eprintln!(
-        "root = {:?}, enabled = {}, editor root = {:?}",
-        app.git.root,
-        app.git_enabled(),
-        app.editor.root()
-    );
-    eprintln!(
-        "entries = {:?}, problem = {:?}",
-        app.git.status.as_ref().map(|s| s.entries.len()),
-        app.git.problem
-    );
-    time("画一帧（模块开）", 20, &mut || paint(&mut app));
-    time("刷新状态（就地，含 git）", 3, &mut || {
-        app.git_refresh()
-    });
-    time("打字后画一帧", 20, &mut || {
-        app.run(winc_editor::Command::Insert("x".into()));
-        paint(&mut app);
-    });
-    let paths: Vec<PathBuf> = (0..4000)
-        .map(|i| repo.join(format!("target/debug/deps/x{i}.o")))
-        .collect();
-    let status = app.git.status.clone().unwrap();
-    time("算文件树装饰", 20, &mut || {
-        let _ = status.decorations(&repo);
-    });
-    app.run_action(Action::ShowCommit);
-    time("画一帧（提交视图）", 20, &mut || paint(&mut app));
-    let changes = winc_editor::Changes {
-        paths: paths.clone(),
-        rescan: false,
-        git: false,
-    };
-    let mut changes = Some(changes);
-    time("处理一批 4000 个 target 变化", 1, &mut || {
-        app.apply_changes(changes.take().unwrap());
-    });
-    let _ = std::fs::remove_dir_all(&repo);
-}
-
-/// 截图：从「文件」切到「提交」滑到一半（`view-slide-light`、`view-slide-dark`）。
-#[test]
-#[ignore]
-fn shoot_view_slide() {
-    use crate::app::animation::{Clock, VIEW_SLIDE};
-
-    for dark in [false, true] {
-        let theme = if dark { "dark" } else { "light" };
-        let Some((mut app, root)) = git_app_in(&format!("view-slide-{theme}"), false, dark) else {
-            return;
-        };
-        app.set_sidebar_view(SidebarView::Commit);
-        app.panels.sidebar.view_slide = Some((
-            SidebarView::Files,
-            Clock::frozen(VIEW_SLIDE / 3, VIEW_SLIDE),
-        ));
-        shoot(&mut app, &format!("view-slide-{theme}"));
-        let _ = std::fs::remove_dir_all(&root);
-    }
-}
-
 /// 切换目录：旧仓库的分支操作与写了一半的提交信息不带入新目录；旧仓库晚到的结果只在状态栏
 /// 提示一句，不在当前目录打开差异，也不改动当前状态。
 #[test]
@@ -605,44 +428,6 @@ fn switching_folders_leaves_the_old_repos_work_behind() {
 
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&other);
-}
-
-/// 把「提交」一段、终端开关、分支名的出现、消失动画停在 `at`，方向是 `on`。
-///
-/// 测试中没有窗口，`track_modules` 不做动画，因此直接给时钟。
-fn freeze_modules(app: &mut App, on: bool, at: std::time::Duration) {
-    use crate::app::animation::{Clock, EXIT_FADE, MODULE_FADE};
-
-    // 消失时宽度在内容淡出结束后才开始收起，`at` 从收起开始计时。
-    let at = if on { at } else { at + EXIT_FADE };
-    let fx = &mut app.motion.module_fx;
-    for p in [&mut fx.commit_tab, &mut fx.terminal, &mut fx.branch] {
-        p.track(!on, None);
-        p.track(on, Some(Clock::frozen(at, MODULE_FADE)));
-    }
-}
-
-/// 截图：打开 Git、终端模块时「提交」一段展开、终端开关和分支名淡入到四分之一
-/// （`module-fade-in-*`），以及关闭时淡出到四分之一（`module-fade-out-*`）。
-#[test]
-#[ignore]
-fn shoot_module_fade() {
-    use crate::app::animation::MODULE_FADE;
-
-    for dark in [false, true] {
-        let theme = if dark { "dark" } else { "light" };
-        let Some((mut app, root)) = git_app_in(&format!("module-fade-{theme}"), false, dark) else {
-            return;
-        };
-        app.settings_toggle(Setting::TerminalModule);
-        freeze_modules(&mut app, true, MODULE_FADE / 4);
-        shoot(&mut app, &format!("module-fade-in-{theme}"));
-        app.settings_toggle(Setting::GitModule);
-        app.settings_toggle(Setting::TerminalModule);
-        freeze_modules(&mut app, false, MODULE_FADE / 4);
-        shoot(&mut app, &format!("module-fade-out-{theme}"));
-        let _ = std::fs::remove_dir_all(&root);
-    }
 }
 
 /// 建一个放着多个仓库的目录：`a`、`group/b`、`group/deep/c`，打开它并等后台查找完成。
@@ -709,34 +494,6 @@ fn drafts_stay_with_their_location() {
     app.toggle_all_repositories();
     app.git_switch_repository(0);
     assert_eq!(app.git.commit.message.text(), "b 的草稿");
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// 截图：位置选择器。
-#[test]
-#[ignore]
-fn shoot_location_picker() {
-    let Some((mut app, dir)) = nested_repositories("git-location-shot") else {
-        return;
-    };
-    std::fs::write(dir.join("group/b/src/main.rs"), "fn changed() {}\n").unwrap();
-    let hotfix = dir.join("hotfix");
-    let hotfix = hotfix.to_str().unwrap();
-    git_in(
-        &dir.join("a"),
-        &["worktree", "add", "-q", "-b", "hotfix", hotfix],
-    );
-    app.run_action(Action::ShowCommit);
-    paint(&mut app);
-    app.git_discover();
-    let b = dir.join("group/b");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while std::time::Instant::now() < deadline && app.place_state(&b).changes == 0 {
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    shoot(&mut app, "git-context");
-    app.open_places(true);
-    shoot(&mut app, "location-picker");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

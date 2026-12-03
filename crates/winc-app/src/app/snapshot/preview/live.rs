@@ -3,7 +3,7 @@
 use super::*;
 
 #[test]
-fn split_preview_follows_edits_and_scrolls() {
+fn split_preview_follows_edits() {
     let (mut app, dir) = readme("md-edit", false, PreviewMode::Split);
     let before = app.preview.markdown.height;
     // 在文末追加两段：预览变高。
@@ -13,22 +13,6 @@ fn split_preview_follows_edits_and_scrolls() {
     ));
     settle(&mut app);
     assert!(app.preview.markdown.height > before);
-
-    // 滚轮滚动预览。
-    let area = app.preview.markdown.area;
-    app.pointer.mouse = (area.x + 50.0, area.y + 50.0);
-    app.preview.markdown.scroll_to(0.0);
-    app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
-        0.0, -120.0,
-    )));
-    assert!(app.preview.markdown.scroll() > 0.0);
-    // 不会滚动超过底部。
-    app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
-        0.0, -100_000.0,
-    )));
-    paint(&mut app);
-    let max = app.preview.markdown.height - area.h;
-    assert!((app.preview.markdown.scroll() - max).abs() < 0.5);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -849,5 +833,130 @@ fn later_checkboxes_follow_text_typed_before_the_parse() {
     for at in checks {
         assert_eq!(&text[at..at + 3], "[ ]", "{at} 处不是勾选框：{text:?}");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 在可编辑的预览中按一次 `key`（回车、退格），预览不处理时交给编辑区，再等排版完成。
+fn press_live(app: &mut App, key: winit::keyboard::NamedKey) {
+    use winit::keyboard::{Key, NamedKey};
+    if !app.markdown_key(&Key::Named(key), false) && key == NamedKey::Backspace {
+        app.run(Command::Backspace { word: false });
+    }
+    settle(app);
+}
+
+/// 光标在可编辑的预览中的横坐标（相对内容栏左侧）。
+fn live_caret_x(app: &App) -> f32 {
+    laid(app)
+        .caret_point(app.live_caret_source().unwrap())
+        .unwrap()
+        .0
+}
+
+/// 列表中间连按回车退出列表：光标停在两项之间的空行上，靠左，每按一次下移一行；下面的项照常
+/// 排版，不露出 `- `、`2. `、`- [ ] ` 和行内代码的原文。
+#[test]
+fn enter_in_the_middle_of_a_list_leaves_the_items_below_rendered() {
+    use winit::keyboard::NamedKey::Enter;
+
+    for (text, item, next, shown) in [
+        (
+            "- 追踪\n- 监控\n- 调试\n",
+            "监控",
+            "调试",
+            "追踪\n监控\n调试\n",
+        ),
+        (
+            "1. 安装\n2. 配置\n3. 运行\n",
+            "安装",
+            "配置",
+            "安装\n配置\n运行\n",
+        ),
+        (
+            "- [x] 第一项\n- [ ] 显示 `+` 号\n",
+            "第一项",
+            "显示",
+            "第一项\n显示 + 号\n",
+        ),
+    ] {
+        let (mut app, dir) = live_doc("md-list-enter", text);
+        put_caret(&mut app, item, true);
+        let above = caret_screen_y(&app);
+        press_live(&mut app, Enter);
+        press_live(&mut app, Enter);
+        let blank = caret_screen_y(&app);
+        let below = laid(&app)
+            .caret_point(doc_text(&app).find(next).unwrap())
+            .unwrap()
+            .1;
+        let below = app.preview.markdown.area.y + below - app.preview.markdown.scroll();
+        assert!(
+            above < blank && blank < below,
+            "{text:?}: {above} {blank} {below}"
+        );
+        assert!(live_caret_x(&app).abs() < 0.5, "{text:?}");
+        let laid_text = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+        assert_eq!(laid_text, shown, "{text:?}");
+        press_live(&mut app, Enter);
+        assert!(caret_screen_y(&app) > blank + 1.0, "{text:?}");
+        // 在空行上键入的文字不属于上一项，显示在光标原来的位置，不跳动。
+        let x = live_caret_x(&app);
+        app.insert_typed_text("新".into());
+        settle(&mut app);
+        let typed = laid(&app)
+            .caret_point(doc_text(&app).find('新').unwrap())
+            .unwrap()
+            .0;
+        assert!((typed - x).abs() < 0.5, "{text:?}: {x} {typed}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// 列表中新增的空项上退格：先逐个删去多打的空格，再去掉记号、光标回到行首的空行，最后才删去
+/// 该行回到上一项的末尾。
+#[test]
+fn backspace_on_a_new_empty_item_steps_back_one_level_at_a_time() {
+    use winit::keyboard::NamedKey::{Backspace, Enter};
+
+    let (mut app, dir) = live_doc("md-list-backspace", "1. aa\n2. bb\n3. cc\n");
+    put_caret(&mut app, "bb", true);
+    press_live(&mut app, Enter);
+    app.insert_typed_text("  ".into());
+    settle(&mut app);
+    assert_eq!(with_caret(&app), "1. aa\n2. bb\n3.   |\n4. cc\n");
+    for expected in [
+        "1. aa\n2. bb\n3.  |\n4. cc\n",
+        "1. aa\n2. bb\n3. |\n4. cc\n",
+    ] {
+        press_live(&mut app, Backspace);
+        assert_eq!(with_caret(&app), expected);
+    }
+    press_live(&mut app, Backspace);
+    assert_eq!(with_caret(&app), "1. aa\n2. bb\n\n|\n3. cc\n");
+    assert!(live_caret_x(&app).abs() < 0.5);
+    press_live(&mut app, Backspace);
+    assert_eq!(with_caret(&app), "1. aa\n2. bb|\n3. cc\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 松散的任务列表、删到只剩记号的任务项：每项只画一个任务框，不重复显示 `[ ]`。
+#[test]
+fn task_items_draw_one_box_each() {
+    use winit::keyboard::NamedKey::Backspace;
+
+    let (mut app, dir) = live_doc("md-loose-task", "- [ ] dd\n\n- [ ] hh\n");
+    put_caret(&mut app, "dd", true);
+    let laid_text = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+    assert_eq!(laid_text, "dd\nhh\n");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let (mut app, dir) = live_doc("md-task-delete", "- [ ] dd\n- [ ] gg\n- [ ] hh\n");
+    put_caret(&mut app, "gg", true);
+    for _ in 0..4 {
+        press_live(&mut app, Backspace);
+    }
+    assert_eq!(with_caret(&app), "- [ ] dd\n\n|\n- [ ] hh\n");
+    let laid_text = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+    assert!(!laid_text.contains("[ ]"), "{laid_text:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }

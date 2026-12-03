@@ -3,6 +3,7 @@
 use winc_i18n::t;
 
 use super::*;
+use crate::app::StartAction;
 
 /// 绘制编辑区不显示文本时的说明页：正中是描边的文档图标、一句原因和可用的操作按钮。
 ///
@@ -151,8 +152,9 @@ fn draw_page(
     app.hits.placeholder = hits;
 }
 
-/// 绘制打开了目录但没有标签时的欢迎页：几条常用操作，前面是图标，快捷键放在圆角键帽里。
-pub(super) fn draw_welcome(app: &App, frame: &mut Frame<'_>) {
+/// 绘制打开了目录但没有标签时的欢迎页：几条常用操作，前面是图标，快捷键放在圆角键帽里；
+/// 点击一项执行该命令，悬停时铺底色。
+pub(super) fn draw_welcome(app: &mut App, frame: &mut Frame<'_>) {
     #[derive(Clone, Copy)]
     enum Icon {
         Open,
@@ -213,10 +215,19 @@ pub(super) fn draw_welcome(app: &App, frame: &mut Frame<'_>) {
     let left = (editor.x + (editor.w - WIDTH) / 2.0).round();
     let top = (editor.y + (editor.h - items.len() as f32 * ROW) / 2.0).round();
 
+    let mut hits = Vec::with_capacity(items.len());
     for (i, (icon, action, key)) in items.into_iter().enumerate() {
         let row = Rect::new(left, top + i as f32 * ROW, WIDTH, ROW);
         let (cx, cy) = (row.x + 10.0, icon_center_y(app, row, app.fonts.ui));
         let color = p.text_muted;
+        // 悬停底色左右各多出 8，使图标与底色边缘留出间距；上下各收进 4，相邻两行的底色之间
+        // 留出空隙。点击范围与底色相同。
+        let target = StartAction::Command(key);
+        let pill = row.inset(-8.0, 4.0);
+        if app.pointer.hover == Hover::Start(target) {
+            frame.rect_clipped(pill, RADIUS_ROW, p.hover, editor);
+        }
+        hits.push((pill, target));
 
         match icon {
             Icon::Open => icons::folder(frame, (cx - 7.5, cy - 6.0), true, color, editor),
@@ -233,4 +244,5 @@ pub(super) fn draw_welcome(app: &App, frame: &mut Frame<'_>) {
             draw_keycap(app, frame, row, &key, editor);
         }
     }
+    app.hits.start = hits;
 }

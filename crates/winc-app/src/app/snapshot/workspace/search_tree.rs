@@ -100,32 +100,3 @@ fn directory_rows_dismiss_replace_and_offer_a_menu() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
-
-/// 树形结果的样子：浅色和深色，选中一个目录、鼠标停在一个文件上。
-///
-/// 运行：`cargo test -p winc-app shoot_search_tree -- --ignored`。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_search_tree() {
-    for dark in [false, true] {
-        let dir = tree_folder(if dark {
-            "search-tree-dark"
-        } else {
-            "search-tree-light"
-        });
-        let mut app = app_with(&dir, dark);
-        paint(&mut app);
-        app.open_global_search(false);
-        app.edit_field(|f| f.insert("config"));
-        app.run_global_search();
-        finish_search(&mut app);
-        app.toggle_search_tree();
-        app.focus = Focus::Results;
-        app.panels.global.select_row(row_named(&app, "src/"));
-        let row = app.result_row_rect(row_named(&app, "settings.rs"));
-        app.on_mouse_move(row.x + 80.0, row.y + row.h / 2.0);
-        let theme = if dark { "dark" } else { "light" };
-        shoot(&mut app, &format!("search-tree-{theme}"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}

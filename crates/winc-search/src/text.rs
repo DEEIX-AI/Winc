@@ -10,6 +10,9 @@
 use std::borrow::Cow;
 use std::sync::OnceLock;
 
+mod large;
+pub use large::{DecodedFile, Decoding, FileEncoding, decode_file, file_encoding};
+
 /// 文件的编码。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Encoding {
@@ -51,6 +54,11 @@ impl Encoding {
     /// 编码表示不了文本中的某个字符时，返回第一个这样的字符。
     pub fn encode(self, text: &str) -> Result<Vec<u8>, char> {
         encode(text, self)
+    }
+
+    /// 以这个编码写出时使用的字节顺序标记。无标记的编码返回空切片。
+    pub fn bom(self) -> &'static [u8] {
+        codec_and_bom(self).1
     }
 
     /// 返回写进备份头的名字，[`Encoding::from_key`] 能还原。
@@ -197,6 +205,19 @@ pub fn utf16_unmarked(bytes: &[u8]) -> Option<Encoding> {
     }
 }
 
+/// 由文件头识别 UTF-8 BOM、UTF-16 BOM 或可识别的无 BOM UTF-16。
+pub fn unicode_encoding(bytes: &[u8]) -> Option<Encoding> {
+    if bytes.starts_with(&UTF8_BOM) {
+        Some(Encoding::Utf8Bom)
+    } else if bytes.starts_with(&UTF16LE_BOM) {
+        Some(Encoding::Utf16Le)
+    } else if bytes.starts_with(&UTF16BE_BOM) {
+        Some(Encoding::Utf16Be)
+    } else {
+        utf16_unmarked(bytes)
+    }
+}
+
 /// 是否是 UTF-16 的文字（带 BOM，或 [`utf16_unmarked`]）：含大量 NUL，但不是二进制文件。
 pub fn utf16_text(bytes: &[u8]) -> bool {
     utf16_bom(bytes) || utf16_unmarked(bytes).is_some()
@@ -228,42 +249,21 @@ pub fn decode(bytes: &[u8]) -> Decoded<'_> {
 
 /// 与 [`decode`] 相同，但猜测编码时参考 `region`（顶级域名写法，如 `cn`、`tw`）。
 fn decode_in<'a>(bytes: &'a [u8], region: Option<&str>) -> Decoded<'a> {
-    if let Some(rest) = bytes.strip_prefix(&UTF8_BOM) {
-        return match std::str::from_utf8(rest) {
-            Ok(text) => Decoded {
-                text: Cow::Borrowed(text),
-                encoding: Encoding::Utf8Bom,
-            },
-            Err(_) => lossy(rest),
-        };
-    }
-    for (bom, encoding, codec) in [
-        (UTF16LE_BOM, Encoding::Utf16Le, encoding_rs::UTF_16LE),
-        (UTF16BE_BOM, Encoding::Utf16Be, encoding_rs::UTF_16BE),
-    ] {
-        if let Some(rest) = bytes.strip_prefix(&bom) {
-            return match codec.decode_without_bom_handling_and_without_replacement(rest) {
-                Some(text) => Decoded {
-                    text: Cow::Owned(text.into_owned()),
+    if let Some(encoding) = unicode_encoding(bytes) {
+        let (codec, bom) = codec_and_bom(encoding);
+        let rest = bytes.strip_prefix(bom).unwrap_or(bytes);
+        if encoding == Encoding::Utf8Bom {
+            return match std::str::from_utf8(rest) {
+                Ok(text) => Decoded {
+                    text: Cow::Borrowed(text),
                     encoding,
                 },
-                // 含不完整或损坏的字节时仍按 UTF-16 解码，损坏处替换为 U+FFFD，文档只读；
-                // 按 UTF-8 解码会得到夹杂大量 NUL 的乱码。
-                None => {
-                    let (text, _) = codec.decode_without_bom_handling(rest);
-                    Decoded {
-                        text: Cow::Owned(text.into_owned()),
-                        encoding: Encoding::Lossy,
-                    }
-                }
+                Err(_) => lossy(rest),
             };
         }
-    }
-    // 以 ASCII 为主的 UTF-16 夹着 NUL，也是合法的 UTF-8，要在那之前认出来。
-    if let Some(encoding) = utf16_unmarked(bytes) {
-        let (text, damaged) = decode_as(bytes, encoding);
+        let (text, damaged) = codec.decode_without_bom_handling(rest);
         return Decoded {
-            text: Cow::Owned(text),
+            text,
             encoding: if damaged { Encoding::Lossy } else { encoding },
         };
     }
@@ -280,8 +280,19 @@ fn decode_in<'a>(bytes: &'a [u8], region: Option<&str>) -> Decoded<'a> {
         return lossy(bytes);
     }
 
-    let mut detector = chardetng::EncodingDetector::new();
     let (sample, last) = detection_sample(bytes);
+    let encoding = guess_legacy(sample, last, region);
+    match encoding.decode_without_bom_handling_and_without_replacement(bytes) {
+        Some(text) if encoding != encoding_rs::UTF_8 => Decoded {
+            text: Cow::Owned(text.into_owned()),
+            encoding: Encoding::Legacy(encoding),
+        },
+        _ => lossy(bytes),
+    }
+}
+
+fn guess_legacy(sample: &[u8], last: bool, region: Option<&str>) -> &'static encoding_rs::Encoding {
+    let mut detector = chardetng::EncodingDetector::new();
     // 样本截在文件中间时，末尾可能是不完整的多字节字符：只在样本到达文件末尾时告知输入已
     // 结束，否则正确的编码会因末尾的半个字符被排除。
     detector.feed(sample, last);
@@ -289,17 +300,10 @@ fn decode_in<'a>(bytes: &'a [u8], region: Option<&str>) -> Decoded<'a> {
     // `encoding_rs` 的 GBK 解码器与 GB18030 相同（识别四字节扩展），编码器却只能写出 GBK 的
     // 两字节形式：猜成 GBK 的文件含四字节字符（emoji、生僻字）时保存会被拒绝，记成 GB18030
     // 才能写回。
-    let encoding = if guess == encoding_rs::GBK {
+    if guess == encoding_rs::GBK {
         encoding_rs::GB18030
     } else {
         guess
-    };
-    match encoding.decode_without_bom_handling_and_without_replacement(bytes) {
-        Some(text) if encoding != encoding_rs::UTF_8 => Decoded {
-            text: Cow::Owned(text.into_owned()),
-            encoding: Encoding::Legacy(encoding),
-        },
-        _ => lossy(bytes),
     }
 }
 
@@ -318,8 +322,14 @@ const DETECT_SAMPLE: usize = 64 << 10;
 fn detection_sample(bytes: &[u8]) -> (&[u8], bool) {
     let first = bytes.iter().position(|b| !b.is_ascii()).unwrap_or(0);
     let start = memchr::memrchr(b'\n', &bytes[..first]).map_or(0, |i| i + 1);
+    let start = sample_start(start as u64, first as u64) as usize;
     let end = bytes.len().min(start + DETECT_SAMPLE);
     (&bytes[start..end], end == bytes.len())
+}
+
+// 很长的 ASCII 行首不能占满样本；至少留出一半用于能区分编码的内容。
+fn sample_start(line_start: u64, first: u64) -> u64 {
+    line_start.max(first.saturating_sub(DETECT_SAMPLE as u64 / 2))
 }
 
 /// 是否大体是 UTF-8：合法的非 ASCII 字符数不少于损坏处（非法字节序列）个数的 8 倍。
@@ -327,29 +337,47 @@ fn detection_sample(bytes: &[u8]) -> (&[u8], bool) {
 /// GBK、Big5 等编码的字节恰好构成合法 UTF-8 多字节字符的情况很少，单字节编码（如 Windows 1252）
 /// 的非 ASCII 字节几乎都构不成；8 倍用于容忍少量拼接、截断造成的损坏。该倍数取自调参，作用范围
 /// 限于打开文件时的编码猜测。
-fn mostly_utf8(mut bytes: &[u8]) -> bool {
-    let (mut good, mut bad) = (0usize, 0usize);
-    loop {
-        match std::str::from_utf8(bytes) {
-            Ok(text) => {
-                good += text.chars().filter(|c| !c.is_ascii()).count();
-                break;
-            }
-            Err(e) => {
-                let (valid, rest) = bytes.split_at(e.valid_up_to());
-                // `valid` 是合法的 UTF-8，统计其中的非 ASCII 字符。
-                good += std::str::from_utf8(valid)
-                    .map_or(0, |t| t.chars().filter(|c| !c.is_ascii()).count());
-                bad += 1;
-                match e.error_len() {
-                    Some(n) => bytes = &rest[n..],
-                    // 末尾是不完整的字符。
-                    None => break,
+fn mostly_utf8(bytes: &[u8]) -> bool {
+    let mut counts = Utf8Counts::default();
+    counts.feed(bytes, true);
+    counts.mostly()
+}
+
+#[derive(Default)]
+struct Utf8Counts {
+    good: u64,
+    bad: u64,
+}
+
+impl Utf8Counts {
+    fn mostly(&self) -> bool {
+        self.good >= 8 * self.bad
+    }
+
+    /// 返回完整处理的字节数；块尾尚未结束的 UTF-8 字符留给下一块。
+    fn feed(&mut self, bytes: &[u8], last: bool) -> usize {
+        if bytes.is_ascii() {
+            return bytes.len();
+        }
+        let mut used = 0;
+        for chunk in bytes.utf8_chunks() {
+            let valid = chunk.valid();
+            self.good += valid.as_bytes().iter().filter(|&&b| b >= 0xc0).count() as u64;
+            used += valid.len();
+            let invalid = chunk.invalid();
+            if !invalid.is_empty() {
+                if !last
+                    && used + invalid.len() == bytes.len()
+                    && std::str::from_utf8(invalid).is_err_and(|e| e.error_len().is_none())
+                {
+                    return used;
                 }
+                self.bad += 1;
+                used += invalid.len();
             }
         }
+        used
     }
-    good >= 8 * bad
 }
 
 /// 把 `bytes` 按替换字符解码，编码记为 [`Encoding::Lossy`]。
@@ -387,7 +415,14 @@ pub fn decode_as(bytes: &[u8], encoding: Encoding) -> (String, bool) {
         };
         return (winc_core::transform::unescape_unicode_text(&text), false);
     }
-    let (codec, bom): (&'static encoding_rs::Encoding, &[u8]) = match encoding {
+    let (codec, bom) = codec_and_bom(encoding);
+    let bytes = bytes.strip_prefix(bom).unwrap_or(bytes);
+    let (text, had_errors) = codec.decode_without_bom_handling(bytes);
+    (text.into_owned(), had_errors)
+}
+
+fn codec_and_bom(encoding: Encoding) -> (&'static encoding_rs::Encoding, &'static [u8]) {
+    match encoding {
         Encoding::Utf8 | Encoding::Lossy | Encoding::Binary | Encoding::UnicodeEscapes { .. } => {
             (encoding_rs::UTF_8, &[])
         }
@@ -395,10 +430,7 @@ pub fn decode_as(bytes: &[u8], encoding: Encoding) -> (String, bool) {
         Encoding::Utf16Le => (encoding_rs::UTF_16LE, &UTF16LE_BOM),
         Encoding::Utf16Be => (encoding_rs::UTF_16BE, &UTF16BE_BOM),
         Encoding::Legacy(e) => (e, &[]),
-    };
-    let bytes = bytes.strip_prefix(bom).unwrap_or(bytes);
-    let (text, had_errors) = codec.decode_without_bom_handling(bytes);
-    (text.into_owned(), had_errors)
+    }
 }
 
 /// 按 `encoding` 把 `text` 编码为字节（带上该编码的 BOM）。

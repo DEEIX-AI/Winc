@@ -1,12 +1,14 @@
-//! 窗口圆角：Windows 11 起桌面窗口管理器为顶层窗口绘制圆角，最大化和贴靠时不绘制。
+//! 桌面窗口管理器绘制的窗口阴影与圆角。
 
 use std::sync::OnceLock;
 
 use windows_sys::Win32::Foundation::{BOOL, HWND};
 use windows_sys::Win32::Graphics::Dwm::{
-    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmExtendFrameIntoClientArea,
+    DwmSetWindowAttribute,
 };
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows_sys::Win32::UI::Controls::MARGINS;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
@@ -25,6 +27,32 @@ fn hwnd(window: &Window) -> Option<HWND> {
         RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as HWND),
         _ => None,
     }
+}
+
+/// 使去除系统边框、由应用绘制标题栏（`custom`）的窗口 `window` 保留阴影，与其他窗口重叠时
+/// 可以区分边界。
+///
+/// winit 的阴影选项在客户区上方留出一像素：系统支持圆角（`rounded`，Windows 11 起）时被系统
+/// 绘制的窗口边线盖住；Windows 10 上显示为黑线，改为把窗口框架向客户区延伸一像素，由背景盖住。
+#[allow(unsafe_code)] // DwmExtendFrameIntoClientArea
+pub fn keep_shadow(window: &Window, rounded: bool, custom: bool) {
+    use winit::platform::windows::WindowExtWindows;
+
+    if rounded {
+        window.set_undecorated_shadow(true);
+        return;
+    }
+    let Some(hwnd) = hwnd(window) else {
+        return;
+    };
+    let margins = MARGINS {
+        cxLeftWidth: 0,
+        cxRightWidth: 0,
+        cyTopHeight: i32::from(custom),
+        cyBottomHeight: 0,
+    };
+    // SAFETY: `hwnd` 属于仍然存活的 `window`，`margins` 在调用期间可读。
+    unsafe { DwmExtendFrameIntoClientArea(hwnd, &margins) };
 }
 
 /// 请求系统为窗口 `window` 绘制圆角；系统支持窗口圆角（Windows 11 起）时返回 `true`。

@@ -302,7 +302,7 @@ fn a_read_only_right_side_selects_and_copies_like_the_left() {
         side("let old = 1;\n"),
         side("let fresh = 2;\nlet more = 3;\n"),
     );
-    app.editor.show_diff_in(None, "main.rs", view);
+    app.editor.show_diff_in(None, "main.rs", view, None);
     paint(&mut app);
 
     let at = |app: &App, side: usize, line: usize, col: usize, gutter: bool| {

@@ -13,11 +13,16 @@
 //! 上用 Git Bash 等登录时运行原来的脚本，系统名归为 `Windows-<架构>`。
 //!
 //! 服务进程保存在 `<上传目录>/<内容摘要>/winc-server`（Windows 主机上加 `.exe`）：不同版本、不同
-//! 架构的程序摘要不同，互不覆盖。每次连接只保留用上的这一个版本，其余的随即删除。
+//! 架构的程序摘要不同，互不覆盖。每次连接只保留用上的这一个版本，其余的随即删除。上传中断（例如
+//! 连接被结束）留下的临时文件也在连接时删除。
+//!
+//! 登录阶段没有时限（可能在等待用户输入密码）；远端要求上传之后，长时间没有进展就结束连接并
+//! 报告超时（见 [`UPLOAD_STALL`]）。
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -29,8 +34,10 @@ use crate::Target;
 ///
 /// 脚本写成一行：`sh` 读完一整行才开始执行，此后才上传程序，上传的内容不会被 `sh` 当作脚本
 /// 读走。输出的每一行以 `winc:` 开头，与登录脚本的输出区分；先报告主机的系统。上传的内容先写入
-/// 临时文件，字节数相符后才改名；已有程序的字节数与本机的不符时重新上传。启动前删除上传目录中
-/// 其他版本：只删名字是小写十六进制摘要、其中只有服务进程的子目录，先删文件再删空目录，不递归。
+/// 临时文件 `winc-server.<进程号>`，字节数相符后才改名；已有程序的字节数与本机的不符时重新
+/// 上传。启动前清理上传目录中名字是小写十六进制摘要的子目录，其余内容不动：删除其中进程号已不
+/// 存在的临时文件（正在进行的上传不受影响）；其他版本的子目录中只有服务进程时删除它，再删除变空
+/// 的子目录。只删文件和空目录，不递归。
 const SCRIPT: &str = concat!(
     "dir=$1; shift; sys=$(uname -s)-$(uname -m); digest=; x=; ",
     "case $sys in MINGW*|MSYS*|CYGWIN*) sys=Windows-$(uname -m); x=.exe ;; esac; ",
@@ -52,9 +59,14 @@ const SCRIPT: &str = concat!(
     "fi; ",
     "for old in \"$dir\"/*; do name=${old##*/}; ",
     "rest=$(printf %s \"$name\" | tr -d 0-9a-f); ",
-    "if [ -z \"$rest\" ] && [ \"$name\" != \"$digest\" ] && ",
-    "[ \"$(ls -A \"$old\")\" = winc-server$x ]; then ",
-    "rm -f \"$old/winc-server$x\" && rmdir \"$old\"; fi; ",
+    "[ -n \"$name\" ] && [ -z \"$rest\" ] || continue; ",
+    "for tmp in \"$old/winc-server$x\".*; do pid=${tmp##*.}; ",
+    "case $pid in \"\"|*[!0-9]*) continue ;; esac; ",
+    "kill -0 \"$pid\" || rm -f \"$tmp\"; ",
+    "done; ",
+    "[ \"$name\" = \"$digest\" ] && continue; ",
+    "[ \"$(ls -A \"$old\")\" = winc-server$x ] && rm -f \"$old/winc-server$x\"; ",
+    "rmdir \"$old\"; ",
     "done 2>/dev/null; ",
     "echo \"winc:ready\"; exec \"$bin\"",
 );
@@ -81,6 +93,18 @@ const MESSAGE_MAX: usize = 4 << 10;
 ///
 /// 错误输出通常随子进程结束而关闭；`ssh` 留在后台的共用连接进程可能继续持有它，不能无限等待。
 const MESSAGE_WAIT: Duration = Duration::from_millis(500);
+
+/// 远端要求上传之后，允许连接没有进展的最长时间（60 秒）。
+///
+/// 进展是 `ssh` 接收了一段程序的内容（见 [`SEND_CHUNK`]）；读到脚本的下一行时上传阶段结束。
+/// 程序只有 2 到 3 MB，正常时内容持续送出，传完后远端保存并报告启动只需几秒；Windows 上安全
+/// 软件检查新程序可能再用去十几秒。超过这个时间判定上传卡住：结束连接并报告超时，不让用户一直
+/// 等待。
+const UPLOAD_STALL: Duration = Duration::from_secs(60);
+
+/// 上传时每次写入的最大字节数（64 KiB，常见的管道缓冲区大小）：一次写入整个程序会阻塞到全部
+/// 送出，期间看不到进展。
+const SEND_CHUNK: usize = 64 << 10;
 
 /// 一个系统上的服务进程。
 #[derive(Clone, Debug)]
@@ -163,7 +187,9 @@ impl Deploy {
     /// `target`，由 PowerShell 运行与引导脚本同样步骤的脚本，参数与 [`Deploy::ssh_command`] 相同。
     ///
     /// 脚本编码在 `-EncodedCommand` 中，命令行只有普通的词，cmd 和 PowerShell 都按原样传给
-    /// `powershell`；标准输入留给上传的程序和此后的请求。
+    /// `powershell`。标准输入留给上传的程序和此后的请求：`-InputFormat None` 使 PowerShell 不把
+    /// 重定向的标准输入当作管道的输入读走，否则它与脚本、服务进程争读同一份输入，上传的内容收不
+    /// 全，请求也会丢失。
     ///
     /// # Errors
     ///
@@ -176,7 +202,13 @@ impl Deploy {
         let mut command = ssh(target, options);
         command
             .args(["powershell", "-NoLogo", "-NoProfile", "-NonInteractive"])
-            .args(["-ExecutionPolicy", "Bypass", "-EncodedCommand"])
+            .args([
+                "-InputFormat",
+                "None",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-EncodedCommand",
+            ])
             .arg(base64(&utf16));
         Ok(command)
     }
@@ -205,11 +237,15 @@ impl Deploy {
 }
 
 /// Windows 主机上的引导脚本，由 PowerShell 运行，步骤与 [`SCRIPT`] 相同：报告系统，缺少服务
-/// 进程时从标准输入接收，删除其他版本，最后启动服务进程并等它退出。
+/// 进程时从标准输入接收，清理上传目录（规则相同），最后启动服务进程并等它退出。
 ///
 /// `@DIR@` 是上传目录的表达式，`@PROGRAMS@` 是系统名到摘要和字节数的表。输出直接写到标准输出的
 /// 字节流：经 PowerShell 的输出会被转换编码、加上 CRLF。服务进程不经 PowerShell 的管道启动，
 /// 继承标准输入输出，请求和应答的字节原样传递。
+///
+/// 上传的程序经标准输入的原始句柄读取：OpenSSH 的服务端以重叠方式创建标准输入的管道，
+/// `[Console]::OpenStandardInput()` 按同步方式读取这种管道时等不到内容。句柄先按异步方式打开，
+/// 不是重叠方式创建的（例如其他实现的服务端）时改按同步方式。
 const WINDOWS_SCRIPT: &str = r#"$ErrorActionPreference='Stop'
 $out=[Console]::OpenStandardOutput()
 function Say($t){$b=[Text.Encoding]::UTF8.GetBytes("winc:$t`n");$out.Write($b,0,$b.Length);$out.Flush()}
@@ -225,14 +261,21 @@ Say "need $sys"
 $tmp="$bin.$PID"
 try{
 New-Item -ItemType Directory -Force -Path (Split-Path $bin)|Out-Null
-$in=[Console]::OpenStandardInput();$f=[IO.File]::Create($tmp);$buf=New-Object byte[] 65536;$left=[long]$p[1]
+Add-Type -Namespace Winc -Name Std -MemberDefinition '[DllImport("kernel32.dll")]public static extern IntPtr GetStdHandle(int n);'
+$h=New-Object Microsoft.Win32.SafeHandles.SafeFileHandle -ArgumentList ([Winc.Std]::GetStdHandle(-10)),$false
+try{$in=New-Object IO.FileStream -ArgumentList $h,([IO.FileAccess]::Read),65536,$true}catch{$in=New-Object IO.FileStream -ArgumentList $h,([IO.FileAccess]::Read),65536,$false}
+$f=[IO.File]::Create($tmp);$buf=New-Object byte[] 65536;$left=[long]$p[1]
 while($left -gt 0){$n=$in.Read($buf,0,[int][Math]::Min($buf.Length,$left));if($n -le 0){break};$f.Write($buf,0,$n);$left-=$n}
 $f.Close()
 if($left -ne 0){throw 'short'}
 Move-Item -Force -LiteralPath $tmp -Destination $bin
 }catch{if($f){$f.Dispose()};Remove-Item -Force -LiteralPath $tmp -ErrorAction SilentlyContinue;Say 'failed';exit 1}
 }
-Get-ChildItem -LiteralPath $d -Directory -ErrorAction SilentlyContinue|Where-Object{$_.Name -cmatch '^[0-9a-f]+$' -and $_.Name -ne $p[0]}|ForEach-Object{$i=@(Get-ChildItem -LiteralPath $_.FullName -Force);if($i.Count -eq 1 -and $i[0].Name -eq 'winc-server.exe'){Remove-Item -Force -LiteralPath $i[0].FullName -ErrorAction SilentlyContinue;Remove-Item -LiteralPath $_.FullName -ErrorAction SilentlyContinue}}
+$live=@(Get-Process).Id
+Get-ChildItem -LiteralPath $d -Directory -ErrorAction SilentlyContinue|Where-Object{$_.Name -cmatch '^[0-9a-f]+$'}|ForEach-Object{
+Get-ChildItem -LiteralPath $_.FullName -File -Force -ErrorAction SilentlyContinue|Where-Object{$_.Name -cmatch '^winc-server\.exe\.(\d+)$' -and $live -notcontains $Matches[1]}|Remove-Item -Force -ErrorAction SilentlyContinue
+if($_.Name -ne $p[0]){$i=@(Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue);if($i.Count -eq 1 -and $i[0].Name -eq 'winc-server.exe'){Remove-Item -Force -LiteralPath $i[0].FullName -ErrorAction SilentlyContinue};try{[IO.Directory]::Delete($_.FullName)}catch{}}
+}
 Say 'ready'
 $s=New-Object Diagnostics.ProcessStartInfo $bin
 $s.UseShellExecute=$false
@@ -272,6 +315,8 @@ pub enum ConnectError {
     /// 子进程没有启动服务进程就结束了，例如登录失败或无法写入上传目录；内容是它的错误输出，
     /// 可能为空。
     Failed(String),
+    /// 远端要求上传之后，连接 60 秒没有进展：上传卡住，连接已结束。
+    TimedOut,
     /// 无法启动子进程，或启动服务进程后交换协议版本失败。
     Io(io::Error),
     /// 调用方中止了连接（见 [`Abort`]）。
@@ -285,6 +330,7 @@ impl std::fmt::Display for ConnectError {
             Self::Windows(_) => f.write_str("the remote host runs Windows"),
             Self::Failed(message) if message.is_empty() => f.write_str("connection failed"),
             Self::Failed(message) => f.write_str(message),
+            Self::TimedOut => f.write_str("installing the server program timed out"),
             Self::Io(error) => error.fmt(f),
             Self::Aborted => f.write_str("connection aborted"),
         }
@@ -295,7 +341,11 @@ impl std::error::Error for ConnectError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(error) => Some(error),
-            Self::Unsupported(_) | Self::Windows(_) | Self::Failed(_) | Self::Aborted => None,
+            Self::Unsupported(_)
+            | Self::Windows(_)
+            | Self::Failed(_)
+            | Self::TimedOut
+            | Self::Aborted => None,
         }
     }
 }
@@ -353,6 +403,15 @@ impl Abort {
         state.child.take().filter(|_| !state.aborted)
     }
 
+    /// 结束引导阶段的子进程，但不算作中止：子进程留待 [`Abort::take`] 交出，读写随即失败，由
+    /// 调用方说明原因。
+    fn kill(&self) {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(child) = state.child.as_mut() {
+            abandon(child);
+        }
+    }
+
     /// 结束并回收子进程。
     fn end(&self) {
         let child = (self.0.lock())
@@ -369,8 +428,9 @@ impl Connection {
     /// 启动 `command` 作为连接，由它运行 `deploy` 的引导命令（见 [`Deploy::ssh_command`]）：
     /// 把引导脚本写进它的标准输入，按需上传服务进程，并与启动后的服务进程交换协议版本。
     ///
-    /// `command` 的标准输入输出接到本进程；标准错误只用于在失败时说明原因。引导阶段没有时限
-    /// （登录可能在等待用户输入），调用方用 `abort` 中止。
+    /// `command` 的标准输入输出接到本进程；标准错误只用于在失败时说明原因。登录阶段没有时限
+    /// （可能在等待用户输入），调用方用 `abort` 中止；远端要求上传之后，连接 60 秒没有进展时
+    /// 返回 [`ConnectError::TimedOut`]。
     ///
     /// # Errors
     ///
@@ -442,10 +502,22 @@ impl Connection {
         let errors = Messages::collect(errors);
         let mut input = BufReader::new(input);
 
+        let watch = Watch::new(abort);
+        let report = |stage: Stage| {
+            match stage {
+                Stage::Uploading => watch.arm(),
+                Stage::Starting => watch.disarm(),
+            }
+            report(stage);
+        };
+        let mut sending = Beating {
+            inner: &mut output,
+            watch: &watch,
+        };
         let step = match windows {
-            None => bootstrap(&mut input, &mut output, deploy, report),
+            None => bootstrap(&mut input, &mut sending, deploy, &report),
             Some(shell) => read_line(&mut input).and_then(|line| {
-                let step = follow(line, &mut input, &mut output, deploy, report)?;
+                let step = follow(line, &mut input, &mut sending, deploy, &report)?;
                 // 脚本报告的是 Windows 的系统名；登录 shell 由调用方给出。
                 Ok(match step {
                     Step::Ready(_) => Step::Ready(Host::Windows(shell)),
@@ -467,10 +539,13 @@ impl Connection {
                 abandon(&mut child);
                 return Err(ConnectError::Windows(shell));
             }
-            // 读写失败也是因为子进程结束了：原因在它的错误输出中。
+            // 读写失败也是因为子进程结束了：上传卡住时由看守结束，否则原因在它的错误输出中。
             Ok(Step::Ended) | Err(_) => {
                 drop(output);
                 abandon(&mut child);
+                if watch.fired() {
+                    return Err(ConnectError::TimedOut);
+                }
                 return Err(ConnectError::Failed(errors.wait()));
             }
         };
@@ -487,6 +562,8 @@ impl Connection {
         match connection.hello() {
             Ok(()) => Ok(connection),
             Err(_) if abort.is_aborted() => Err(ConnectError::Aborted),
+            // 看守恰在报告启动的同时结束了子进程。
+            Err(_) if watch.fired() => Err(ConnectError::TimedOut),
             // 服务进程没能启动（例如目录不允许执行）：原因在错误输出中，握手的错误只是结果。
             Err(error) => Err(match errors.wait() {
                 reason if reason.is_empty() => ConnectError::Io(error),
@@ -628,6 +705,86 @@ pub(super) fn kill_group(child: &Child) {
     }
 }
 
+/// 上传阶段的看守：[`Watch::arm`] 之后，[`UPLOAD_STALL`] 之内既没有 [`Watch::beat`] 也没有
+/// [`Watch::disarm`] 时结束引导阶段的子进程，读写随之失败，[`Watch::fired`] 此后为真。看守的
+/// 线程在停止看守或看守被丢弃时退出。
+struct Watch {
+    abort: Abort,
+    beats: Mutex<Option<mpsc::Sender<()>>>,
+    fired: Arc<AtomicBool>,
+}
+
+impl Watch {
+    fn new(abort: &Abort) -> Self {
+        Self {
+            abort: abort.clone(),
+            beats: Mutex::new(None),
+            fired: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// 开始看守；已在看守时只记下一次进展。
+    fn arm(&self) {
+        let mut beats = self.beats.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(beat) = beats.as_ref() {
+            let _ = beat.send(());
+            return;
+        }
+        let (beat, beaten) = mpsc::channel();
+        let (abort, fired) = (self.abort.clone(), Arc::clone(&self.fired));
+        thread::spawn(move || {
+            loop {
+                match beaten.recv_timeout(UPLOAD_STALL) {
+                    Ok(()) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        fired.store(true, Ordering::SeqCst);
+                        abort.kill();
+                        return;
+                    }
+                }
+            }
+        });
+        *beats = Some(beat);
+    }
+
+    /// 记下一次进展；不在看守时什么也不做。
+    fn beat(&self) {
+        let beats = self.beats.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(beat) = beats.as_ref() {
+            let _ = beat.send(());
+        }
+    }
+
+    /// 停止看守。
+    fn disarm(&self) {
+        (self.beats.lock().unwrap_or_else(PoisonError::into_inner)).take();
+    }
+
+    /// 是否因为没有进展而结束了子进程。
+    fn fired(&self) -> bool {
+        self.fired.load(Ordering::SeqCst)
+    }
+}
+
+/// 把内容写入 `inner`，每次至多 [`SEND_CHUNK`] 字节，每写入一段就向看守记下一次进展。
+struct Beating<'a, W> {
+    inner: W,
+    watch: &'a Watch,
+}
+
+impl<W: Write> Write for Beating<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let written = self.inner.write(&buf[..buf.len().min(SEND_CHUNK)])?;
+        self.watch.beat();
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 /// 子进程的错误输出：由一个线程持续读取，只保留末尾的 [`MESSAGE_MAX`] 字节。
 ///
 /// 连接建立后线程继续读取并丢弃，避免子进程因管道写满而停住；子进程结束时线程退出。
@@ -757,6 +914,8 @@ mod tests {
         let args: Vec<_> = command.get_args().map(|a| a.to_str().unwrap()).collect();
         let encoded = args.last().unwrap();
         assert_eq!(args[args.len() - 2], "-EncodedCommand");
+        // PowerShell 不读重定向的标准输入，留给上传的程序和服务进程。
+        assert!(args.windows(2).any(|pair| pair == ["-InputFormat", "None"]));
         // 命令行中只有普通的词：Base64 的字母表在 cmd 和 PowerShell 中都没有特殊含义。
         assert!(
             encoded

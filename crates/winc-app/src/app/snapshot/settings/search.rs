@@ -252,22 +252,3 @@ fn search_reaches_the_keymap_and_command_shortcuts() {
     assert_eq!(app.settings.keys_query.text(), "转到行");
     assert_eq!(app.focus, Focus::KeySearch);
 }
-
-/// 搜索结果中「快捷键」组的截图：`cargo test -p winc-app shoot_search_shortcuts -- --ignored`。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_search_shortcuts() {
-    crate::keymap::install(
-        crate::keymap::Preset::Idea,
-        &crate::keymap::Custom::default(),
-    );
-    let mut app = blank_app(false);
-    app.open_settings();
-    for (query, name) in [
-        ("保存", "settings-search-save"),
-        ("快捷键", "settings-search-keys"),
-    ] {
-        search(&mut app, query);
-        shoot(&mut app, name);
-    }
-}

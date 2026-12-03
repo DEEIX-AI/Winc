@@ -26,6 +26,12 @@ const RANGE_DELAY: Duration = Duration::from_millis(70);
 /// 避免连续键入时反复重新分析全文，等待期间可先请求可见范围。
 const FULL_DELAY: Duration = Duration::from_millis(180);
 
+/// 全文请求被服务器拒绝或超时后，同一文档版本最多重试的次数。
+///
+/// 服务器加载项目或文本刚修改时会以错误（如 `ContentModified`）拒绝请求。第 n 次重试等待
+/// `FULL_DELAY` 的 2ⁿ 倍，4 次共约 5.4 s；加载更久时由服务器加载完成后的刷新请求补上。
+const FULL_RETRIES: u32 = 4;
+
 /// 换算为行号和字符列的一条语义标记。
 #[derive(Debug, Clone, Copy)]
 struct LineToken {
@@ -62,6 +68,8 @@ struct DocumentTokens {
     range: Option<Cache>,
     /// 最近一次换算的修改。绘制每行时复用，不重复查询改动日志。
     shift: Cell<Option<ShiftMemo>>,
+    /// 服务器要求重新请求后尚未收到新的全文标记；期间仍显示旧标记。
+    stale: bool,
 }
 
 impl DocumentTokens {
@@ -150,6 +158,8 @@ pub(super) struct Semantic {
     source: Option<(DocumentId, u64)>,
     /// 下一次全文请求的时间。
     full_due: Option<Instant>,
+    /// 当前文档版本已失败的全文请求数，不超过 [`FULL_RETRIES`]。
+    full_failures: u32,
     /// 当前要求覆盖的可见行范围。
     visible: Range<usize>,
     /// 下一次范围请求的时间。
@@ -189,15 +199,15 @@ impl App {
         let visible = top..bottom + 1;
         let state = &mut self.lsp.semantic;
         let changed = state.source != Some(source);
-        let has_full = state
-            .entries
-            .get(&source.0)
-            .and_then(|entry| entry.full.as_ref())
+        let entry = state.entries.get(&source.0);
+        let has_full = (entry.and_then(|entry| entry.full.as_ref()))
             .is_some_and(|cache| cache.revision == source.1);
+        let stale = entry.is_some_and(|entry| entry.stale);
         let viewport_changed = state.visible != visible || changed;
         if changed {
             state.source = Some(source);
-            state.full_due = (full && !has_full).then_some(now + FULL_DELAY);
+            state.full_failures = 0;
+            state.full_due = (full && (!has_full || stale)).then_some(now + FULL_DELAY);
             self.cancel_lsp(Lane::SemanticFull);
         }
         if viewport_changed {
@@ -356,6 +366,7 @@ impl App {
         } else {
             entry.full = Some(cache);
             entry.range = None;
+            entry.stale = false;
             if state.source == Some((result.doc, result.revision)) {
                 state.range_due = None;
                 self.cancel_lsp(Lane::SemanticRange);
@@ -371,6 +382,33 @@ impl App {
                 .any(|pane| pane.active == Some(result.doc))
         {
             self.request_redraw();
+        }
+    }
+
+    /// 全文请求被服务器拒绝或超时后，按倍增的间隔重新请求，同一文档版本至多 [`FULL_RETRIES`] 次。
+    pub(super) fn lsp_semantic_failed(&mut self, pending: &features::Pending) {
+        let state = &mut self.lsp.semantic;
+        if state.source != Some((pending.doc, pending.revision))
+            || state.full_due.is_some()
+            || state.full_failures >= FULL_RETRIES
+        {
+            return;
+        }
+        state.full_failures += 1;
+        state.full_due = Some(Instant::now() + FULL_DELAY * (1 << state.full_failures));
+    }
+
+    /// 把 `docs` 的标记记为过期并重新请求当前文档的全文标记；新标记到达前仍显示旧标记。
+    pub(super) fn refresh_semantic(&mut self, docs: &[DocumentId]) {
+        let state = &mut self.lsp.semantic;
+        for doc in docs {
+            if let Some(entry) = state.entries.get_mut(doc) {
+                entry.stale = true;
+            }
+            // 清除记录的来源后，下一次计时按文档已切换处理，取消进行中的请求并重新排定。
+            if state.source.is_some_and(|(id, _)| id == *doc) {
+                state.source = None;
+            }
         }
     }
 

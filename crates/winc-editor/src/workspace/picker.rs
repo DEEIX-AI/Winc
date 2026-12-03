@@ -20,7 +20,7 @@ use winc_search::Probe;
 
 use crate::background;
 use crate::workspace::listing::probe_remote;
-use crate::workspace::tree::{HIDDEN, folder_prefixes, is_listed_file, walker};
+use crate::workspace::tree::{folder_prefixes, is_listed_file, walker};
 use crate::workspace::watch::Changes;
 
 /// 索引收录的最大文件数（个，取自调参）。

@@ -15,7 +15,9 @@ set -l remote_open "$WINC_REMOTE_OPEN"
 set -e WINC_NONCE WINC_REMOTE_OPEN
 # `WINC_PYTHON=0` 时不加载启动目录中的 Python 环境：用户没有允许这个目录。
 set -g __winc_python "$WINC_PYTHON"
-set -e WINC_PYTHON
+# 用户为项目选择的环境的目录；为空时找启动目录中的环境。
+set -g __winc_python_env "$WINC_PYTHON_ENV"
+set -e WINC_PYTHON WINC_PYTHON_ENV
 
 status is-interactive; or exit
 set -q __winc_hooked; and exit

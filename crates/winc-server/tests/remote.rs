@@ -697,6 +697,17 @@ fn the_server_is_uploaded_once_and_started_from_the_upload_directory() {
     }
     std::fs::write(home.join("bbbb/kept by someone"), "").unwrap();
     std::fs::write(home.join("readme"), "").unwrap();
+    // 中断的上传留下的临时文件，名字以写入它的进程号结尾：进程已不存在的（进程号取不会出现的
+    // 最大值），以及仍在进行的（本进程）。
+    let (gone, running) = (
+        "winc-server.2147483647",
+        format!("winc-server.{}", std::process::id()),
+    );
+    std::fs::create_dir(home.join("cccc")).unwrap();
+    for temporary in [home.join("cccc").join(gone), home.join("0af3").join(gone)] {
+        std::fs::write(temporary, "partial").unwrap();
+    }
+    std::fs::write(home.join("0af3").join(&running), "partial").unwrap();
 
     // 第二次连接：程序已在，不再上传。这里给出的内容长度相同但不是程序，若被上传则无法启动。
     let mut reused = deploy.clone();
@@ -711,12 +722,20 @@ fn the_server_is_uploaded_once_and_started_from_the_upload_directory() {
     std::fs::set_permissions(&installed, PermissionsExt::from_mode(0o700)).unwrap();
     drop(Connection::deploy(bootstrap(&deploy), &deploy, &remote::Abort::default()).unwrap());
     assert!(std::fs::read(&installed).unwrap() == deploy.programs[0].content);
-    // 连接时只清理旧版本：名字是摘要、其中只有程序本身的目录。其余的都不动。
-    let mut left: Vec<_> = (std::fs::read_dir(&home).unwrap())
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    left.sort();
-    assert_eq!(left, ["0af3", "bbbb", "notes", "readme"]);
+    // 连接时只清理名字是摘要的目录：删除进程已不存在的临时文件，删除只有程序本身或因此变空的
+    // 旧版本目录。其余的都不动。
+    let names = |dir: &Path| {
+        let mut names: Vec<_> = (std::fs::read_dir(dir).unwrap())
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&home), ["0af3", "bbbb", "notes", "readme"]);
+    assert_eq!(
+        names(&home.join("0af3")),
+        ["winc-server".to_owned(), running]
+    );
     assert!(home.join("bbbb/winc-server").is_file() && home.join("notes/winc-server").is_file());
 
     // 以 `~/` 开头的上传目录相对于主目录。
@@ -915,6 +934,7 @@ fn the_server_searches_a_folder_and_stops_when_asked() {
         root: dir.as_os_str().as_bytes().to_vec(),
         paths: vec![dir.as_os_str().as_bytes().to_vec()],
         skip: Vec::new(),
+        exclude: host::Exclusion::default(),
     };
     let start = |request: &Request| {
         let exec = remote::Exec::this_server()

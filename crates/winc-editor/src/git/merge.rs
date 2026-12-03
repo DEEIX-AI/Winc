@@ -2,6 +2,7 @@
 //! （`merge.conflictStyle=diff3` 时才有）、`=======`、`>>>>>>>` 标记。
 //!
 //! 按用户选的当前、对方、两者都要算出替换整段（连同标记行）的文本；替换是文档里的普通修改。
+//! 命令行给出三个文件时（`winc -m`），由 [`Git::merge_file`] 先合并出带冲突标记的结果。
 
 use std::ops::Range;
 use std::path::Path;
@@ -9,10 +10,46 @@ use std::path::Path;
 use ropey::{Rope, RopeSlice};
 use winc_core::diff::{LineHunk, line_hunks};
 
+use super::*;
+
 /// 冲突两侧名字最多保留的长度（`char` 数）。
 ///
 /// 名字一般是分支名或提交号，长度有限；截断过长的名字，避免把整行复制进内存。
 const LABEL_LIMIT: usize = 192;
+
+impl Git {
+    /// 以 `base` 为共同祖先合并 `ours` 和 `theirs`（`git merge-file`），返回合并结果。
+    ///
+    /// 冲突处写入带共同祖先的标记（`--diff3`），三段的名字依次为 `labels`。不需要仓库，在 `dir`
+    /// 中运行；耗时与文件大小成正比，应在后台线程调用。
+    ///
+    /// # Errors
+    ///
+    /// `git` 运行失败、超时、被取消，或无法合并（例如二进制文件）时返回原因。
+    pub fn merge_file(
+        &self,
+        dir: &Path,
+        [ours, base, theirs]: [&Path; 3],
+        labels: [&str; 3],
+        cancel: &Cancel,
+    ) -> Result<Vec<u8>, String> {
+        let mut command = self.command(dir);
+        command.args(["merge-file", "-p", "--diff3"]);
+        for label in labels {
+            command.arg("-L").arg(label);
+        }
+        command.arg("--").args([ours, base, theirs]);
+        command.stderr(Stdio::piped());
+        // 退出码是冲突的段数（超过 127 时为 127），出错时为负数。
+        match process::run(&mut command, Vec::new(), SHOW_TIMEOUT, cancel) {
+            Ok(output) if output.status.code().is_some_and(|c| (0..128).contains(&c)) => {
+                Ok(output.stdout)
+            }
+            Ok(output) => Err(failure(&output.stderr)),
+            Err(e) => Err(describe(&e)),
+        }
+    }
+}
 
 /// 文件里的一段冲突，行号从 0 起。
 #[derive(Debug, Clone, PartialEq, Eq)]

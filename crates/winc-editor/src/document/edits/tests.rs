@@ -57,6 +57,7 @@ fn a_gap_in_the_log_means_nothing_is_known() {
             old: 2..2,
             new: 2..3,
         },
+        true,
     );
     log.push(2, 2, 3);
     log.set_bytes(
@@ -65,6 +66,7 @@ fn a_gap_in_the_log_means_nothing_is_known() {
             old: 3..3,
             new: 3..4,
         },
+        true,
     );
     assert_eq!(log.unchanged_since(0, 2), (2, 3));
     assert_eq!(

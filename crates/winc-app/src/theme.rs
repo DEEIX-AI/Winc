@@ -101,6 +101,10 @@ pub struct Palette {
     /// 带少量强调色，深度为 `selected` 的一半。若使用中性灰，与悬停的浅灰差别过小，
     /// 焦点在编辑区时无法分辨选中的是哪一行。
     pub selected_unfocused: Color,
+    /// 文件树中编辑区当前打开的文件所在行的底色，半透明。
+    ///
+    /// 用中性灰，比悬停深：文件名的颜色只表示 Git 状态，带强调色的底色只表示选中。
+    pub current_file: Color,
     /// 关闭状态的开关底色；开启状态使用 `accent`。
     pub switch_off: Color,
     /// 开关滑块的底色。
@@ -436,6 +440,7 @@ impl Palette {
             } else {
                 mix(t.accent_fill, t.card, 0.08)
             },
+            current_file: ink.alpha(if dark { 0.08 } else { 0.07 }),
             switch_off: ink.alpha(if dark { 0.16 } else { 0.14 }),
             switch_knob: WHITE,
             separator: ink.alpha(if dark { 0.06 } else { 0.07 }),

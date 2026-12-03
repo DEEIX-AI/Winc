@@ -1,74 +1,9 @@
 //! 诊断的显示：概览标尺上的标记、未使用与弃用的文字样式，以及合并悬停说明和快速修复的
 //! 诊断卡片。
 
-use winc_lsp::{Diagnostic, DiagnosticTags, Position, PositionEncoding, Range, Severity, SyncKind};
-
 use super::interactive::{idle, ready};
 use super::*;
 use crate::app::input::context_menu::MenuTarget;
-
-/// 返回第 `line` 行 `start..end` 列（UTF-16）的诊断。
-fn item(
-    line: usize,
-    (start, end): (usize, usize),
-    severity: Severity,
-    tags: DiagnosticTags,
-) -> Diagnostic {
-    Diagnostic {
-        range: Range {
-            start: Position {
-                line,
-                character: start,
-            },
-            end: Position {
-                line,
-                character: end,
-            },
-        },
-        severity: Some(severity),
-        message: format!("{severity:?}"),
-        source: Some("sample".into()),
-        code: None,
-        tags,
-    }
-}
-
-/// 未使用的标记。
-const UNNECESSARY: DiagnosticTags = DiagnosticTags {
-    unnecessary: true,
-    deprecated: false,
-};
-
-/// 弃用的标记。
-const DEPRECATED: DiagnosticTags = DiagnosticTags {
-    unnecessary: false,
-    deprecated: true,
-};
-
-/// 带未使用的导入、弃用的调用和未使用的变量的示例代码，其后补足 `rows` 行；`dark` 为是否使用
-/// 深色配色。
-fn tagged_app(name: &str, rows: usize, dark: bool) -> (App, PathBuf) {
-    let dir = sample_folder(name);
-    let file = dir.join("tagged.rs");
-    let mut code = String::from(
-        "use std::fmt;\nfn main() {\n    let old = legacy();\n    let unused = 1;\n}\n",
-    );
-    code.push_str(&"// filler\n".repeat(rows));
-    std::fs::write(&file, code).unwrap();
-    let mut app = app_with(&file, dark);
-    app.config.lsp_enabled = Some(true);
-    let doc = app.editor.active_mut().unwrap();
-    doc.attach_lsp(PositionEncoding::Utf16, SyncKind::None)
-        .unwrap();
-    let items = vec![
-        item(0, (4, 12), Severity::Hint, UNNECESSARY),
-        item(2, (14, 20), Severity::Hint, DEPRECATED),
-        item(3, (8, 14), Severity::Warning, UNNECESSARY),
-    ];
-    assert!(doc.set_lsp_diagnostics(doc.revision, items));
-    paint(&mut app);
-    (app, dir)
-}
 
 /// 统计 `rect` 中颜色接近 `color` 的像素数。
 pub(super) fn count(app: &App, rect: Rect, color: Color) -> usize {
@@ -170,57 +105,4 @@ fn diagnostic_card_merges_hover_and_opens_quick_fixes() {
     );
     assert_eq!(app.lsp_action_group_label(0).title, t!("lsp-quick-fix"));
     finish_server_fixture(app, dir);
-}
-
-/// 截取合并说明与快速修复的诊断卡片、点「快速修复」后的分组菜单、跳转后带「快速修复」的卡片，
-/// 以及未使用、弃用的文字和概览标尺上的标记；浅色与深色各一组，深色的文件名以 `-dark` 结尾。
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_lsp_diagnostic_card() {
-    for dark in [false, true] {
-        let tag = if dark { "-dark" } else { "" };
-        let (mut app, dir, _) = ready("shot-lsp-card");
-        use_theme(&mut app, dark);
-        hover_card(&mut app);
-        shoot(&mut app, &format!("lsp-diagnostic-card{tag}"));
-        let fix = app.hits.lsp_diagnostic_card.unwrap().fix.unwrap();
-        app.on_mouse_move(fix.x + fix.w / 2.0, fix.y + fix.h / 2.0);
-        shoot(&mut app, &format!("lsp-diagnostic-card-fix{tag}"));
-        app.on_mouse_down(MouseButton::Left);
-        shoot(&mut app, &format!("lsp-quick-fix-menu{tag}"));
-        // 跳转到诊断后，光标处的代码操作到达时卡片补上「快速修复」。
-        app.dismiss_popup();
-        app.jump_to(1, 0, 0);
-        app.run_action(crate::keymap::Action::LspNextProblem);
-        idle(&mut app);
-        wait_for(&mut app, |app| {
-            let hint = app.jumps.name_hint.as_ref();
-            hint.and_then(|hint| hint.card.as_ref())
-                .is_some_and(|card| app.lsp_quick_fix_ready(card))
-        });
-        shoot(&mut app, &format!("lsp-diagnostic-jump-fix{tag}"));
-        finish_server_fixture(app, dir);
-
-        let (mut app, dir) = tagged_app("shot-lsp-tags", 300, dark);
-        let doc = app.editor.active_mut().unwrap();
-        let mut items = vec![
-            item(0, (4, 12), Severity::Hint, UNNECESSARY),
-            item(2, (14, 20), Severity::Hint, DEPRECATED),
-            item(3, (8, 14), Severity::Warning, UNNECESSARY),
-        ];
-        for (line, severity) in [(40, Severity::Warning), (41, Severity::Warning)]
-            .into_iter()
-            .chain([(120, Severity::Warning), (200, Severity::Warning)])
-            .chain([
-                (90, Severity::Error),
-                (200, Severity::Error),
-                (260, Severity::Error),
-            ])
-        {
-            items.push(item(line, (0, 2), severity, DiagnosticTags::default()));
-        }
-        assert!(doc.set_lsp_diagnostics(doc.revision, items));
-        shoot(&mut app, &format!("lsp-diagnostic-styles{tag}"));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
 }

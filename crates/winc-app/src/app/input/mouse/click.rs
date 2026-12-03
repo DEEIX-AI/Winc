@@ -50,6 +50,7 @@ impl App {
         }
         let (x, y) = self.pointer.mouse;
         if button == MouseButton::Left
+            && !self.picker_chooses_form_base()
             && self
                 .hits
                 .lsp_actions
@@ -71,6 +72,18 @@ impl App {
             || self.popup_mouse_down(button)
             || self.tab_switch_mouse_down()
         {
+            return;
+        }
+
+        let control_click = cfg!(target_os = "macos")
+            && button == MouseButton::Left
+            && self.pointer.modifiers.control_key();
+        if self.picker_chooses_form_base() {
+            if button == MouseButton::Left && !control_click {
+                self.click_picker(x, y);
+            } else if !self.layout.picker.contains(x, y) {
+                self.close_picker();
+            }
             return;
         }
 
@@ -180,9 +193,6 @@ impl App {
         }
 
         // 右键菜单。macOS 上 `⌃` 加单击也弹出这个菜单，这是系统约定。
-        let control_click = cfg!(target_os = "macos")
-            && button == MouseButton::Left
-            && self.pointer.modifiers.control_key();
         if button == MouseButton::Right || control_click {
             // 全屏查看的图上不提供右键菜单，被遮住的预览也不响应。
             if self
@@ -245,6 +255,7 @@ impl App {
             target,
             Target::MarkdownText(_)
                 | Target::MarkdownHandle(_)
+                | Target::MarkdownInsert(..)
                 | Target::Scrollbar(Scrollbar::Markdown | Scrollbar::MarkdownTable, _)
         );
         if !keeps_preview && self.preview.markdown.focused {
@@ -328,6 +339,9 @@ impl App {
             Target::MarkdownToc(target) => self.press_toc(target),
             Target::MarkdownText(_) => self.click_markdown(x, y),
             Target::MarkdownHandle(element) => self.start_markdown_drag(element, y),
+            Target::MarkdownInsert(element, side) => {
+                self.insert_markdown_block(element, side);
+            }
             Target::ImageHandle => {
                 if let Some(image) = self.image_handle_at(x, y) {
                     self.start_image_resize(image, x);
@@ -641,8 +655,13 @@ impl App {
         }
     }
 
-    /// 处理顶栏空白处的点击：拖动窗口；双击时按系统设置缩放或最小化窗口。全屏时都不做。
+    /// 处理顶栏空白处的点击：拖动窗口；双击时按系统设置缩放或最小化窗口，全屏时都不做。双击
+    /// 标签区的空白处新建未命名文件（见 [`Self::title_bar_new_file`]）。
     fn click_title_bar(&mut self, x: f32, y: f32) {
+        let double = self.title_bar_pressed(x, y);
+        if double && self.title_bar_new_file(x, y) {
+            return;
+        }
         if self.window.fullscreen {
             return;
         }
@@ -650,7 +669,7 @@ impl App {
         // 因此移动时，普通点击的连击记录随之作废（见 `App::after_expanded_change`）；顶栏的记录
         // 保留，在同一处空白再按一下仍是双击顶栏。
         self.end_pane_hold();
-        if self.title_bar_pressed(x, y) && self.title_bar_zooms_at(x) {
+        if double && self.title_bar_zooms_at(x) {
             self.title_bar_double_click();
         } else if let Some(window) = &self.window.handle {
             let _ = window.drag_window();
@@ -667,6 +686,17 @@ impl App {
         } else {
             4.0
         }
+    }
+
+    /// 双击顶栏空白处 (`x`, `y`) 时，落在当前窗格标签区的空白处则新建未命名文件，返回是否新建。
+    ///
+    /// 标签区以外的顶栏（侧栏上方、窗口按钮旁）仍执行标题栏的双击动作。
+    pub(in crate::app) fn title_bar_new_file(&mut self, x: f32, y: f32) -> bool {
+        let inside = self.layout.tabs.contains(x, y);
+        if inside {
+            self.new_file();
+        }
+        inside
     }
 
     /// 是否在双击顶栏空白处横坐标 `x`（逻辑像素）的位置时执行标题栏的双击动作。

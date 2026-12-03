@@ -102,7 +102,7 @@ fn markers_are_found_wherever_the_rope_splits_them() {
 /// 先按块找 `<<<<<<<`，没有就不建 rope；跨块的标记同样找得到。
 #[test]
 fn files_are_checked_for_conflicts_block_by_block() {
-    let dir = crate::test_util::scratch("merge-file");
+    let dir = crate::test_util::scratch("conflict-blocks");
     let path = dir.join("big.txt");
     // 标记横跨 64 KiB 的读取块边界。
     let pad = "x".repeat((64 << 10) - 3);
@@ -178,4 +178,38 @@ fn segments_connect_conflicts_and_merged_changes_to_the_file() {
         (segments[1].file.clone(), segments[1].side.clone()),
         (7..8, 3..4)
     );
+}
+
+/// 命令行的三路合并（`winc -m`）：两侧的修改不重叠时直接合并；重叠时写入带共同祖先和名字的
+/// 冲突标记，能被 [`find_conflicts`] 认出。
+#[test]
+fn three_files_merge_with_marked_conflicts() {
+    let Some(git) = crate::git::tests::real_git() else {
+        return;
+    };
+    let dir = crate::test_util::scratch("merge-file");
+    let write = |name: &str, text: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    let base = write("base.txt", "a\nb\nc\nd\ne\n");
+    let ours = write("ours.txt", "a\nB\nc\nd\ne\n");
+    let theirs = write("theirs.txt", "a\nb\nc\nD\ne\n");
+    let clash = write("clash.txt", "a\nX\nc\nd\ne\n");
+    let cancel = Cancel::default();
+    let labels = ["ours.txt", "base.txt", "theirs.txt"];
+    let merge = |theirs: &Path| git.merge_file(&dir, [&ours, &base, theirs], labels, &cancel);
+    assert_eq!(merge(&theirs).unwrap(), b"a\nB\nc\nD\ne\n");
+
+    let merged = String::from_utf8(merge(&clash).unwrap()).unwrap();
+    let conflicts = find_conflicts(&Rope::from_str(&merged));
+    assert_eq!(conflicts.len(), 1, "{merged}");
+    let conflict = &conflicts[0];
+    assert!(conflict.base.is_some());
+    assert_eq!(
+        (conflict.ours_label.as_str(), conflict.theirs_label.as_str()),
+        ("ours.txt", "theirs.txt")
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -134,12 +134,8 @@ impl App {
         }
     }
 
-    /// 把 `moved` 作为一次编辑应用到当前文档，各选区随内容映射到新位置；返回是否已应用。
-    ///
-    /// 文档只读、是大文件或超过 [`EDIT_LIMIT`]，或改写后的原文不再解析出原来的各块时，在状态栏
-    /// 说明原因，不改动原文。块结构的核对需要重新解析全文，上一次解析超过 [`INLINE_PARSE`] 的
-    /// 文档不核对。
-    pub(super) fn commit_text_move(&mut self, moved: &TextMove) -> bool {
+    /// 检查当前文档是否可由拖动或插入块改写；只读或超过编辑上限时在状态栏提示并返回 `false`。
+    pub(super) fn check_markdown_editable(&mut self) -> bool {
         let Some(doc) = self.editor.active() else {
             return false;
         };
@@ -153,6 +149,21 @@ impl App {
             self.flash(t!("editor-large-whole-file"));
             return false;
         }
+        true
+    }
+
+    /// 把 `moved` 作为一次编辑应用到当前文档，各选区随内容映射到新位置；返回是否已应用。
+    ///
+    /// 文档只读、是大文件或超过 [`EDIT_LIMIT`]，或改写后的原文不再解析出原来的各块时，在状态栏
+    /// 说明原因，不改动原文。块结构的核对需要重新解析全文，上一次解析超过 [`INLINE_PARSE`] 的
+    /// 文档不核对。
+    pub(super) fn commit_text_move(&mut self, moved: &TextMove) -> bool {
+        if !self.check_markdown_editable() {
+            return false;
+        }
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
         let Some(rope) = doc.text().rope() else {
             return false;
         };

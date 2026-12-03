@@ -119,6 +119,12 @@ impl Shell {
         Some(listing.find(name))
     }
 
+    /// 返回取到的环境中的 `PATH`，不等待：尚未取到环境时返回 `None`。
+    pub fn path_now(&self) -> Option<OsString> {
+        let vars = self.0.fixed.as_ref().or_else(|| self.0.vars.get())?;
+        path_value(vars, cfg!(windows)).map(OsStr::to_os_string)
+    }
+
     /// 重新列出 `PATH` 各目录的文件，返回清单是否有变化。
     ///
     /// 要读取每个目录，应在后台线程调用；第一次调用要先取到环境，会等待。

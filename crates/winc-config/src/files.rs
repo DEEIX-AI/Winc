@@ -69,6 +69,38 @@ pub(crate) fn config_dir() -> Option<PathBuf> {
     portable_dir().or_else(user_config_dir)
 }
 
+/// 返回存放可以随时删除的缓存的目录；无法确定用户目录时返回 `None`。目录不一定已经存在。
+///
+/// 各平台按自己的约定：
+///
+/// - macOS：`~/Library/Caches/winc`
+/// - Linux：`$XDG_CACHE_HOME/winc`，未设置时为 `~/.cache/winc`
+/// - Windows：`%LOCALAPPDATA%\winc\cache`（不随账户漫游）
+///
+/// 便携版放在便携数据目录的 `cache` 中（见 [`portable_dir`]）。
+pub fn cache_dir() -> Option<PathBuf> {
+    if let Some(dir) = portable_dir() {
+        return Some(dir.join("cache"));
+    }
+    let home = || std::env::var_os("HOME").map(PathBuf::from);
+    // XDG 规范要求绝对路径，相对路径的设置按未设置处理。
+    let absolute = |dir: PathBuf| dir.is_absolute().then_some(dir);
+    if cfg!(target_os = "macos") {
+        home().map(|home| home.join("Library").join("Caches").join("winc"))
+    } else if cfg!(target_os = "windows") {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .or_else(home)
+            .map(|dir| dir.join("winc").join("cache"))
+    } else {
+        std::env::var_os("XDG_CACHE_HOME")
+            .map(PathBuf::from)
+            .and_then(absolute)
+            .or_else(|| home().map(|home| home.join(".cache")))
+            .map(|dir| dir.join("winc"))
+    }
+}
+
 /// 返回用户目录中 winc 的配置目录，不考虑便携版；无法确定用户目录时返回 `None`。
 pub(crate) fn user_config_dir() -> Option<PathBuf> {
     let home = || std::env::var_os("HOME").map(PathBuf::from);

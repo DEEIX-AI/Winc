@@ -1,4 +1,4 @@
-//! 交互式变基对话框的测试：从日志发起、调整顺序和处理方式、按键、开始变基和截图。
+//! 交互式变基对话框的测试：从日志发起、调整顺序和处理方式、按键、开始变基。
 
 use winc_editor::git::RebaseAction;
 
@@ -105,19 +105,4 @@ fn keys_select_move_and_set_actions() {
     assert!(app.overlays.form_dialog.is_none());
     assert_eq!(subjects(&dir), ["b", "a"]);
     assert!(dir.join("c.txt").exists() && !dir.join("d.txt").exists());
-}
-
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_rebase_dialog() {
-    let Some((mut app, _dir)) = rebasing("rebase-shot") else {
-        return;
-    };
-    letter(&mut app, "p");
-    key(&mut app, NamedKey::ArrowDown);
-    letter(&mut app, "d");
-    key(&mut app, NamedKey::ArrowDown);
-    letter(&mut app, "f");
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    shoot(&mut app, "git-rebase");
 }

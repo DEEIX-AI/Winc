@@ -599,6 +599,9 @@ fn draw_tree_entry(
     } else {
         row_color(p, selected, focused, hovered)
     };
+    if !selected && shows_current(app, entry) {
+        frame.rect_corners(pill.0, pill.1, p.current_file, clip);
+    }
     if let Some(color) = background {
         frame.rect_corners(pill.0, pill.1, color, clip);
     }
@@ -652,7 +655,7 @@ fn draw_tree_entry(
         None => (tree.right(), overflows),
     };
 
-    let color = tree_entry_color(app, entry, selected);
+    let color = tree_entry_color(app, entry);
     let text_clip = Rect::new(clip.x, clip.y, (text_right - clip.x).max(0.0), clip.h);
     let text_clip = text_clip.intersect(clip);
     // 内容变化途中，名字只露出到当前宽度。
@@ -895,24 +898,27 @@ fn tree_row_pill(row: Rect, overflows: bool) -> (Rect, [f32; 4]) {
     }
 }
 
-/// 返回文件树中 `entry` 名称的颜色：编辑区中当前打开的文件用强调色标出（已选中时除外）；
-/// 其余有 Git 状态的用状态色，被 Git 忽略的用淡色，都没有的用正文色。
+/// 是否把 `entry` 标为编辑区中当前打开的文件（整行铺 [`Palette::current_file`]）。
 ///
-/// 按住另一个文件、尚未松开时，当前打开的文件不用强调色：选中在按下时移走，文件在松开时才
-/// 打开，其间若改用强调色，该文件会在按下与松开之间多一次颜色变化。
+/// 按住另一个文件、尚未松开时不标出：选中在按下时移走，文件在松开时才打开，其间若仍标出，
+/// 该文件会在按下与松开之间多一次变化。
+fn shows_current(app: &App, entry: &Entry) -> bool {
+    let active = app.editor.active().and_then(|d| d.path.as_deref());
+    !app.tree_open_pending() && active == Some(entry.path.as_path())
+}
+
+/// 返回文件树中 `entry` 名称的颜色：有 Git 状态的用状态色，被 Git 忽略的用淡色，都没有的用
+/// 正文色。当前打开的文件由整行的底色标出（[`shows_current`]），名称的颜色只表示 Git 状态。
 ///
 /// 文件树中的行与放不下时在编辑区上方继续绘制的部分共用该颜色，使两段颜色连续。
-fn tree_entry_color(app: &App, entry: &Entry, selected: bool) -> Color {
+fn tree_entry_color(app: &App, entry: &Entry) -> Color {
     let p = &app.palette;
-    let active = app.editor.active().and_then(|d| d.path.as_deref());
-    let is_active = !app.tree_open_pending() && active == Some(entry.path.as_path());
     let color = match app.git.change_of(&entry.path) {
-        Some(change) if !is_active || selected => git_color(p, change),
-        _ if is_active && !selected => p.accent,
+        Some(change) => git_color(p, change),
         // 被 Git 忽略的条目（`target/`、`node_modules/` 及其中的项）用淡色绘制，
         // 表示其不受版本控制。
-        _ if app.git.is_ignored(&entry.path) => p.text_dim,
-        _ => p.text,
+        None if app.git.is_ignored(&entry.path) => p.text_dim,
+        None => p.text,
     };
     // 剪切了、还没粘贴的项绘制得更淡；合并显示的目录逐级判断（见 `draw_chain`）。
     if entry.chain().is_empty() && app.link.shared.cut_files.borrow().contains(&entry.path) {
@@ -1042,8 +1048,11 @@ fn draw_overflow_band(
     let selected = ws.is_selected(index);
     let focused = app.focus == Focus::Tree;
 
-    // 底层先垫一层侧栏底色，再叠半透明的选中色，使颜色与文件树中的那一段一致。
+    // 底层先垫一层侧栏底色，再叠半透明的当前文件、选中色，使颜色与文件树中的那一段一致。
     frame.rect_corners(rect, radii, p.sidebar_bg, clip);
+    if !selected && shows_current(app, entry) {
+        frame.rect_corners(rect, radii, p.current_file, clip);
+    }
 
     // 收回时与侧栏内的那一段用同一个底色，一起淡出，两段不割裂。
     let tint = match view.filter(|_| closing) {
@@ -1054,7 +1063,7 @@ fn draw_overflow_band(
         frame.rect_corners(rect, radii, color, clip);
     }
 
-    let color = tree_entry_color(app, entry, selected);
+    let color = tree_entry_color(app, entry);
     if let Some(view) = view.filter(|view| closing && !view.old.is_empty()) {
         // 收回中的内容：相同的前缀不淡，其余随过渡淡出。
         let step = chain_step(app, frame);

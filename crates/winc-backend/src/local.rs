@@ -1,4 +1,5 @@
-//! 只作用于本机文件的基础操作：原子替换用的临时文件、落盘和改名。
+//! 只作用于本机文件的基础操作：原子替换用的临时文件、落盘和改名，以及关闭后删除的临时文件和
+//! 按偏移写入。
 //!
 //! 参数是本机路径和已打开的本机文件，不接受虚拟路径；[`fs::save`](crate::fs::save) 的本机实现
 //! 和只访问本机的调用方（配置、备份）使用。
@@ -89,6 +90,77 @@ pub(crate) fn delete_on_close(path: &Path) {
     }
     #[cfg(not(windows))]
     let _ = path;
+}
+
+/// 在 `dir` 中新建一个只有本进程使用的临时文件，以读写方式打开并返回。
+///
+/// 文件在最后一个句柄关闭时由系统删除，进程异常退出也不会留下：Unix 上新建后立即删除目录项，
+/// 已打开的句柄仍可读写；Windows 上带 `FILE_FLAG_DELETE_ON_CLOSE` 打开。`dir` 不存在时先建立。
+///
+/// # Errors
+///
+/// 无法建立目录、新建文件或删除目录项时返回对应的错误。
+pub fn scratch_file(dir: &Path) -> std::io::Result<std::fs::File> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    /// 本进程内新建的序号，同一纳秒内新建多个时名字也不同。
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    std::fs::create_dir_all(dir)?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let serial = NEXT.fetch_add(1, Ordering::Relaxed);
+    let path = dir.join(format!(".winc-{}-{stamp}-{serial}", std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        /// `GENERIC_READ | GENERIC_WRITE | DELETE`：关闭后删除要求有删除权限。
+        const ACCESS: u32 = 0x8000_0000 | 0x4000_0000 | 0x0001_0000;
+        /// `FILE_FLAG_DELETE_ON_CLOSE`。
+        const DELETE_ON_CLOSE: u32 = 0x0400_0000;
+        /// 允许别人读、写、删除（`FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`）。
+        const SHARE_ALL: u32 = 0x7;
+        options
+            .access_mode(ACCESS)
+            .share_mode(SHARE_ALL)
+            .custom_flags(DELETE_ON_CLOSE);
+    }
+    let file = options.open(&path)?;
+    #[cfg(unix)]
+    std::fs::remove_file(&path)?;
+    Ok(file)
+}
+
+/// 把 `buf` 整个写到 `file` 中字节偏移 `offset` 处，不依赖文件当前的读写位置：同一文件的其他
+/// 句柄同时按偏移读取时，写入的位置不受影响。Windows 上写入后读写位置随之移动。
+///
+/// # Errors
+///
+/// 与系统的按偏移写入（Unix 的 `pwrite`，Windows 的 `seek_write`）相同。
+pub fn write_at(file: &std::fs::File, mut offset: u64, mut buf: &[u8]) -> std::io::Result<()> {
+    while !buf.is_empty() {
+        #[cfg(unix)]
+        let written = std::os::unix::fs::FileExt::write_at(file, buf, offset);
+        #[cfg(windows)]
+        let written = std::os::windows::fs::FileExt::seek_write(file, buf, offset);
+        match written {
+            Ok(0) => return Err(std::io::ErrorKind::WriteZero.into()),
+            Ok(n) => {
+                buf = &buf[n..];
+                offset += n as u64;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 /// 在 `dir` 里为名为 `name` 的文件新建原子写入用的临时文件，返回路径和打开的文件。

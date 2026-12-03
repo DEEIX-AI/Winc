@@ -6,7 +6,7 @@ config-root-not-object = The top level of the configuration file should be an ob
 config-unknown-key = Unknown setting { $key }; ignored
 config-project-read-failed = Couldn’t read ({ $error }); ignored
 config-project-invalid-json = Not a valid JSON object; ignored
-config-project-unsupported-key = Project settings support only format; ignored { $key }
+config-project-unsupported-key = Project settings support only format and files; ignored { $key }
 
 ## 用户主题（themes/*.json）。
 
@@ -42,6 +42,7 @@ config-log-placement-invalid = { $name } must be panel or editor; ignored
 config-auto-save-invalid = { $name } must be off, onFocusChange, or afterDelay; ignored
 config-drop-folder-invalid = { $name } must be ask, add, or open; ignored
 config-find-in-files-invalid = { $name } must be sidebar or dialog; ignored
+config-tree-sort-order-invalid = { $name } must be name or modified; ignored
 config-keymap-invalid = { $name } must be idea or vscode; ignored
 config-shortcuts-invalid = { $name } should be an object whose values are arrays of keys; ignored
 config-shortcut-unknown-command = Unknown command “{ $name }” in keyboard.shortcuts; ignored

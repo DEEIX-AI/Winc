@@ -446,7 +446,8 @@ impl App {
             return;
         };
         // 运行配置不经过交互式 shell 的集成脚本，不涉及 Python 环境的加载。
-        let env = environment(self.config.terminal_prompt != Some(false), true);
+        let prompt = self.config.terminal_prompt != Some(false);
+        let env = environment(prompt, &super::python::TermPython::Found);
         let shell = self.config.terminal_shell.as_deref();
         let (launch, env) = run_launch(&config, &root, shell, cfg!(windows), env);
         let banner = banner(&config, launch_kind(&launch, cfg!(windows)));

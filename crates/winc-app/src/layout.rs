@@ -79,6 +79,8 @@ pub struct Layout {
     pub text: Rect,
     /// 编辑区右侧的缩略图；没有显示时宽度为 0。
     pub minimap: Rect,
+    /// 缩略图中一行的高度（逻辑像素）：[`MINIMAP_ROW`] 向下取整到整物理像素，至少两个物理像素。
+    pub minimap_row_height: f32,
     /// 悬浮在编辑区右上角的查找条，展开替换时为两行高；关闭时尺寸为 0。
     pub search: Rect,
     /// 快速打开面板（⌘P）：输入框加结果列表；关闭时尺寸为 0。
@@ -234,6 +236,7 @@ impl Layout {
             gutter,
             text,
             minimap: Rect::default(),
+            minimap_row_height: MINIMAP_ROW,
             search,
             picker,
             status,
@@ -245,6 +248,11 @@ impl Layout {
             git_panel: Rect::default(),
             git_divider: Rect::default(),
         }
+    }
+
+    /// 返回缩略图容纳的显示行数，包含底部部分可见的一行。
+    pub fn minimap_visible_rows(&self) -> usize {
+        (self.minimap.h / self.minimap_row_height).ceil() as usize
     }
 }
 
@@ -529,6 +537,8 @@ pub enum Scrollbar {
     TableHorizontal,
     /// 设置页（含快捷键列表）的竖直滚动条。
     Settings,
+    /// 设置浮层的分类列表滚动条。
+    SettingsNav,
 }
 
 /// 返回缩略图最上方显示的行：`total` 行超出 `shown` 行时，随滚动位置 `scroll`（最大为 `max`）

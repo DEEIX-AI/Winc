@@ -4,8 +4,8 @@
 //! `TreeState::drag`）、工具栏收起（`tool_fold`）、两个文件的比较（`compare`）、
 //! 监视磁盘变化（`watch`）、打开与保存（`loading`、`files`、`background_save`）、
 //! 标签切换与拖动（`tab_drag`）、按最近使用切换标签页（`tab_switch`）、快速打开（`picker`）、
-//! 最近打开的目录（`recent`）、全局搜索（`global`）、在文件中查找的对话框（`search_dialog`）
-//! 和拖入文件（`file_drop`）。
+//! 最近打开的目录（`recent`）、全局搜索（`global`）、在文件中查找的对话框（`search_dialog`）、
+//! 排除的条目（`exclude`）和拖入文件（`file_drop`）。
 
 use super::*;
 
@@ -14,6 +14,7 @@ pub(super) mod compare;
 mod copy_prompt;
 pub(crate) use copy_prompt::PromptCopyError;
 pub(super) mod copying;
+pub(super) mod exclude;
 pub(super) mod file_drop;
 pub(super) mod file_work;
 pub(super) mod files;

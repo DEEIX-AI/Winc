@@ -667,7 +667,8 @@ pub(super) fn initialize(uri: &str, folder: &str) -> String {
     out.push_str(concat!(
         r#","capabilities":{"general":{"positionEncodings":["utf-32","utf-16"]},"#,
         r#""workspace":{"workspaceFolders":true,"configuration":true,"applyEdit":true,"workspaceEdit":{"documentChanges":true},"#,
-        r#""didChangeWatchedFiles":{"dynamicRegistration":true,"relativePatternSupport":true}},"#,
+        r#""didChangeWatchedFiles":{"dynamicRegistration":true,"relativePatternSupport":true},"#,
+        r#""semanticTokens":{"refreshSupport":true}},"#,
         r#""window":{"workDoneProgress":true},"#,
         r#""textDocument":{"publishDiagnostics":{"versionSupport":true,"tagSupport":{"valueSet":[1,2]}},"#,
         r#""definition":{"linkSupport":true},"#,

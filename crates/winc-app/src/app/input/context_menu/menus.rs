@@ -46,9 +46,8 @@ pub fn indent_menu(size_title: &str, editable: bool) -> Vec<MenuEntry> {
 /// 返回状态栏编码菜单的菜单项：两个子菜单「通过编码重新打开」「通过编码保存」，内容是各种编码；
 /// 「Unicode 转义」只在 `properties` 为真（`.properties` 文件）时列出。
 ///
-/// `reopen` 返回能否按某种编码重新打开（未命名的文档都不能，大文件只能用 UTF-8），`hex` 表示能否
-/// 改按十六进制查看（有对应的文件就能）；`save` 返回能否改用某种编码保存（只读的文档都不能，大
-/// 文件只能用 UTF-8）。
+/// `reopen` 返回能否按某种编码重新打开，`hex` 表示能否改按十六进制查看，`save` 返回能否改用
+/// 某种编码保存。
 pub fn encoding_menu(
     properties: bool,
     reopen: impl Fn(Encoding) -> bool,
@@ -262,19 +261,29 @@ pub fn tree_selection_menu(files: usize, remote: bool) -> Vec<MenuEntry> {
     menu
 }
 
+/// 标签栏菜单中与文件有关的各项是否可用。
+#[derive(Clone, Copy, Default)]
+pub struct TabFileActions {
+    /// 标签就是磁盘上的文件：可以用默认应用打开、在文件树中显示。
+    pub opened: bool,
+    /// 有可复制的路径：文件本身，或差异所比较的文件。
+    pub copy: bool,
+    /// 可复制的路径在打开的目录里。
+    pub relative: bool,
+    /// 系统文件管理器能显示它。
+    pub reveal: bool,
+}
+
 /// 返回标签栏菜单的菜单项：右键点的是第 `first` 到第 `last` 个标签（从 0 起，只点击了一个标签时
 /// 两者相同；多选时是选中的最左、最右一个），其中 `selected` 个是菜单作用的（多选时选中的
 /// 个数，否则是 1），共 `count` 个。
 ///
-/// `has_path` 表示该文档有路径，`in_workspace` 表示该文档在已打开的目录内，`any_saved`
-/// 表示是否有没有未保存修改的标签，`movable` 表示作用的标签都是文件或未命名的文档，可以移到
-/// 新窗口。
+/// `any_saved` 表示是否有不含未保存修改的标签，`movable` 表示作用的标签都可以移到新窗口。
 pub fn tab_menu(
     (first, last): (usize, usize),
     selected: usize,
     count: usize,
-    has_path: bool,
-    in_workspace: bool,
+    file: TabFileActions,
     any_saved: bool,
     movable: bool,
 ) -> Vec<MenuEntry> {
@@ -295,13 +304,13 @@ pub fn tab_menu(
         Item(MoveToSplitDown, count > 1),
         Item(MoveToNewWindow, movable),
         Separator,
-        Item(CopyPath, has_path),
-        Item(CopyRelativePath, in_workspace),
-        Item(CopyFileName, has_path),
+        Item(CopyPath, file.copy),
+        Item(CopyRelativePath, file.relative),
+        Item(CopyFileName, file.copy),
         Separator,
-        Item(OpenWithDefaultApp, has_path),
-        Item(Reveal, has_path),
-        Item(RevealInTree, in_workspace),
+        Item(OpenWithDefaultApp, file.opened),
+        Item(Reveal, file.reveal),
+        Item(RevealInTree, file.opened && file.relative),
     ]
 }
 
@@ -444,9 +453,9 @@ fn ref_submenus(
 /// 日志详情里一个改动文件的右键菜单：显示这次的差异、打开工作区里的文件、显示文件历史，
 /// 在文件树、文件管理器中显示，复制路径、相对路径和文件名。
 ///
-/// `exists` 为 `false`（文件已不在磁盘上）时，打开、定位的几项灰显。`in_workspace` 表示
-/// 文件在打开的目录里。
-pub fn log_file_menu(exists: bool, in_workspace: bool) -> Vec<MenuEntry> {
+/// `exists` 决定工作区的文件能否打开，`in_workspace` 表示它在打开的目录里；`reveal`
+/// 表示本机文件管理器能否显示它。
+pub fn log_file_menu(exists: bool, in_workspace: bool, reveal: bool) -> Vec<MenuEntry> {
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
 
@@ -457,32 +466,12 @@ pub fn log_file_menu(exists: bool, in_workspace: bool) -> Vec<MenuEntry> {
         Item(FileHistory, true),
         Separator,
         Item(RevealInTree, exists && in_workspace),
-        Item(Reveal, exists),
+        Item(Reveal, reveal),
         Separator,
         Item(CopyPath, true),
         Item(CopyRelativePath, in_workspace),
         Item(CopyFileName, true),
     ]
-}
-
-/// 新建工作树对话框「基于」的菜单项：当前分支，然后是其余的本地分支、远程分支两组。
-pub fn form_base_menu(branches: &[winc_editor::git::Branch]) -> Vec<MenuEntry> {
-    use MenuCommand::*;
-    use MenuEntry::{Item, Separator};
-
-    let mut menu = vec![Item(FormBase(0), true)];
-    for remote in [false, true] {
-        let group: Vec<usize> = (0..branches.len())
-            .filter(|&i| branches[i].remote == remote && !branches[i].current)
-            .collect();
-        if group.is_empty() {
-            continue;
-        }
-        menu.push(Separator);
-        menu.push(Item(GitHeading(remote), false));
-        menu.extend(group.into_iter().map(|i| Item(FormBase(i + 1), true)));
-    }
-    menu
 }
 
 /// 返回「加入 .gitignore」「加入 .git/info/exclude」两个子菜单，各列出范围 `kinds`；`kinds`
@@ -508,11 +497,12 @@ pub fn ignore_menus(kinds: &[crate::app::git::commit::IgnoreKind]) -> Vec<MenuEn
 /// 返回提交视图里一个文件的菜单项：显示差异、打开文件，回滚、储藏、加入忽略规则，在文件树中
 /// 显示、在文件管理器中显示，复制路径、相对路径和文件名。
 ///
-/// `exists` 表示文件还在磁盘上，删掉的文件不能打开、不能在文件管理器中显示；`in_workspace`
-/// 表示它在打开的目录里。`ignore` 是可以加入忽略规则的各种范围（见 [`ignore_menus`]）。
+/// `exists`、`in_workspace` 和 `reveal` 的含义同 [`log_file_menu`]。`ignore` 是可以加入
+/// 忽略规则的各种范围（见 [`ignore_menus`]）。
 pub fn commit_file_menu(
     exists: bool,
     in_workspace: bool,
+    reveal: bool,
     ignore: &[crate::app::git::commit::IgnoreKind],
 ) -> Vec<MenuEntry> {
     use MenuCommand::*;
@@ -529,7 +519,7 @@ pub fn commit_file_menu(
     menu.extend([
         Separator,
         Item(RevealInTree, exists && in_workspace),
-        Item(Reveal, exists),
+        Item(Reveal, reveal),
         Separator,
         Item(CopyPath, true),
         Item(CopyRelativePath, in_workspace),

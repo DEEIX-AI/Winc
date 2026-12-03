@@ -10,6 +10,7 @@ use winc_backend::remote;
 
 use super::*;
 use crate::app::git::form::FormKind;
+use crate::app::terminal::python::TermPython;
 use crate::keymap::Action;
 use winc_pty::protocol::Modes;
 
@@ -20,7 +21,7 @@ mod terminal_open;
 
 static CONNECTIONS: RwLock<()> = RwLock::new(());
 
-fn remote_test() -> RwLockReadGuard<'static, ()> {
+pub(super) fn remote_test() -> RwLockReadGuard<'static, ()> {
     let guard = CONNECTIONS
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -530,70 +531,6 @@ fn disabling_the_remote_module_disconnects_hosts_and_keeps_recent_folders() {
     assert!(app.state.recent.contains(&root));
 }
 
-/// 截图：开始页、主机面板、目录面板（浏览与筛选）和打开远端目录后的窗口。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_remote_picker() {
-    let _connections = remote_test();
-    let dir = sample_folder("remote-shots").canonicalize().unwrap();
-    for name in ["docs", "scripts", "tests", ".config"] {
-        std::fs::create_dir_all(dir.join(name)).unwrap();
-    }
-    // 状态栏：浅色主题下终端开关左边的连接按钮。
-    let mut light = blank_app(false);
-    light.config.remote_enabled = Some(true);
-    light.config.terminal_enabled = Some(true);
-    shoot(&mut light, "remote-status-light");
-
-    let mut app = blank_app(true);
-    app.config.remote_enabled = Some(true);
-    app.config.terminal_enabled = Some(true);
-    shoot(&mut app, "remote-start");
-
-    let target = loopback("devbox");
-    app.open_remote_picker();
-    shoot(&mut app, "remote-hosts");
-    // 新主机的对话框：空的、填写有误的、连接失败的。
-    app.picker_accept();
-    shoot(&mut app, "remote-dialog");
-    app.open_connect_dialog("root@152.53.50.196", "22022", true);
-    shoot(&mut app, "remote-dialog-failed");
-    app.close_form_dialog();
-    app.picker_move(true);
-    app.picker_accept();
-    typed(&mut app, &format!("{}/", dir.display()));
-    shoot(&mut app, "remote-browse");
-    typed(&mut app, "s");
-    shoot(&mut app, "remote-browse-filter");
-    typed(&mut app, "zzz");
-    shoot(&mut app, "remote-browse-none");
-    for _ in 0..4 {
-        app.edit_field(|field| field.delete(crate::field::Unit::Char, false));
-    }
-    app.picker_accept();
-    shoot(&mut app, "remote-workspace");
-    // 打开过的远端目录列在主机面板的最前面。
-    app.open_remote_picker();
-    shoot(&mut app, "remote-hosts-recent");
-    // 选中最近的目录（行尾有「✕」）和主机（提示可以修改）。
-    app.picker_move(true);
-    shoot(&mut app, "remote-hosts-forget");
-    app.picker_move(true);
-    shoot(&mut app, "remote-hosts-edit");
-    app.overlays.picker.selected = 0;
-    typed(&mut app, "me@staging:~/app");
-    shoot(&mut app, "remote-hosts-typed");
-    app.close_picker();
-    // 不经对话框的连接：右上角的提示带转动的图标和「取消」。
-    app.pin_notice(
-        crate::app::NoticeKey::Connect,
-        "正在向 devbox 安装服务程序…",
-        crate::app::NoticeAction::CancelConnect,
-    );
-    shoot(&mut app, "remote-notice");
-    remote::disconnect(&target);
-}
-
 #[test]
 fn a_long_copy_shows_its_progress_and_can_be_cancelled() {
     use std::sync::Arc;
@@ -969,7 +906,10 @@ fn folders_on_a_remote_host_are_not_taken_for_files() {
     // Python 环境：远端的目录按文件树上看得到的判断。看得到环境的目录同样经过询问（测试中没有
     // 窗口，按同意处理）；看不到的不加载，不会不经询问就加载远端的环境。
     app.terminal.want = vec![Vec::new(), want.as_os_str().as_bytes().to_vec()];
-    assert_eq!(app.python_choices(), Some(vec![true, false]));
+    assert_eq!(
+        app.python_choices(),
+        Some(vec![TermPython::Found, TermPython::Off])
+    );
 
     remote::disconnect(&target);
     let _ = std::fs::remove_dir_all(&dir);

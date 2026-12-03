@@ -112,37 +112,3 @@ fn other_repository_rows_act_in_place() {
     assert_eq!(app.git.root.as_ref(), Some(&a));
     let _ = std::fs::remove_dir_all(a.parent().unwrap());
 }
-
-/// 截图：暂存区视图中悬停改动行（`commit-actions-*`）和另一个仓库的行（`commit-actions-other-*`）。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_commit_row_buttons() {
-    for dark in [false, true] {
-        let theme = if dark { "dark" } else { "light" };
-        let name = format!("commit-actions-{theme}");
-        let Some((mut app, a, b)) = two_repositories(&name, dark) else {
-            return;
-        };
-        app.settings_toggle(Setting::GitStagingArea);
-        app.run_action(Action::ShowCommit);
-        if !app.commit_shows_others() {
-            app.run_commit_more_command(MenuCommand::CommitAllRepositories);
-        }
-        app.git_read_summaries();
-        app.poll_git();
-        paint(&mut app);
-        let main = a.join("src/main.rs");
-        let entries = app.git.status.as_ref().unwrap().entries.clone();
-        let index = entries.iter().position(|e| e.path == main).unwrap();
-        let row = hit(&app, CommitTarget::File(index)).unwrap();
-        app.on_mouse_move(row.x + 60.0, row.y + row.h / 2.0);
-        paint(&mut app);
-        shoot(&mut app, &name);
-        let other = other_entry(&app, 1, &b.join("src/main.rs"));
-        let row = hit(&app, CommitTarget::OtherFile(1, other)).unwrap();
-        app.on_mouse_move(row.x + 60.0, row.y + row.h / 2.0);
-        paint(&mut app);
-        shoot(&mut app, &format!("commit-actions-other-{theme}"));
-        let _ = std::fs::remove_dir_all(a.parent().unwrap());
-    }
-}

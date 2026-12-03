@@ -21,11 +21,12 @@ pub(in crate::app) const MIN_HEIGHT: f64 = 420.0;
 /// 取 128。
 const VISIBLE_MARGIN: f64 = 128.0;
 
-/// 窗口大小或位置最后一次变化之后，等待多久再记录窗口的大小和位置。
+/// 窗口大小或位置最后一次变化之后，等待多久再记录窗口的大小和位置；Windows 上不等待（见
+/// [`App::window_frame_changed`]）。
 ///
 /// macOS 的缩放和还原动画逐帧改变窗口大小，除最后几帧外 `isZoomed` 均为否，动画中的大小不能当作
 /// 正常大小记录。在 Apple M4 Pro、macOS 27.2 上实测，缩放和还原动画各约 340 ms；取 500 ms，
-/// 记录时动画已结束。
+/// 记录时动画已结束。Linux 的 X11 上大小和最大化状态分别送达，大小可能先到，同样要等待。
 pub(in crate::app) const FRAME_SETTLE: Duration = Duration::from_millis(500);
 
 /// 一台显示器。
@@ -196,9 +197,17 @@ pub(super) fn screens(event_loop: &ActiveEventLoop) -> Vec<Screen> {
 }
 
 impl App {
-    /// 安排在 [`FRAME_SETTLE`] 之后记录窗口的大小和位置；在此之前再次调用时推迟到新的时刻。
+    /// 窗口移动或改变大小时调用：记录窗口的大小和位置，或安排在 [`FRAME_SETTLE`] 之后记录，在此
+    /// 之前再次调用时推迟到新的时刻。
+    ///
+    /// Windows 上立即记录：等待期间窗口被最大化或最小化时，正常窗口的大小和位置已无从读取；
+    /// 最大化后的大小盖满可用区域（见 [`covers`]），不会被当作正常大小记下。
     pub(in crate::app) fn window_frame_changed(&mut self) {
-        self.window.frame_due = Some(Instant::now() + FRAME_SETTLE);
+        if cfg!(windows) {
+            self.note_window_frame();
+        } else {
+            self.window.frame_due = Some(Instant::now() + FRAME_SETTLE);
+        }
     }
 
     /// 到达安排的时刻时记录窗口的大小和位置，返回下一次唤醒的时刻；没有待记录的变化时返回 `None`。

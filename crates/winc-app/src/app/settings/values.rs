@@ -43,6 +43,12 @@ impl App {
         } else if setting == Setting::DropFolder {
             let choice = self.config.drop_folder.unwrap_or_default();
             (crate::layout::drop_folder_label(choice).to_owned(), false)
+        } else if setting == Setting::TreeSortOrder {
+            let choice = self.config.tree_sort_order.unwrap_or_default();
+            (
+                crate::layout::tree_sort_order_label(choice).to_owned(),
+                false,
+            )
         } else if setting == Setting::FindInFiles {
             let choice = self.search_style();
             (crate::layout::search_style_label(choice).to_owned(), false)

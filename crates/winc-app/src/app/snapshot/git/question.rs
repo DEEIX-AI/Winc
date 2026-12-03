@@ -1,10 +1,10 @@
-//! Git 询问对话框的测试：登录、取消、遮盖文字、主机密钥确认、操作结束时的关闭和截图。
+//! Git 询问对话框的测试：登录、取消、遮盖文字、主机密钥确认、操作结束时的关闭。
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 
-use crate::askpass::{InputKind, Prompt, Question};
+use crate::askpass::{Prompt, Question};
 use crate::layout::DialogPart;
 
 use super::*;
@@ -245,45 +245,6 @@ fn cancelling_a_sign_in_remembers_nothing() {
     assert!(answers.try_recv().is_err());
     assert!(!remember.load(Ordering::Relaxed));
     assert!(app.git.branch.remember.is_none());
-}
-
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_question_dialogs() {
-    let other = Prompt::Other {
-        text: "(me@host) Verification code:".into(),
-        input: InputKind::Secret,
-    };
-    let cases = [
-        ("sign-in", username()),
-        ("password", password()),
-        ("key", passphrase()),
-        ("host", host_key()),
-        ("other", other),
-    ];
-    for (name, prompt) in cases {
-        // 登录的两种对话框带「记住密码」。
-        let remembers = prompt.origin().is_some();
-        let first = if remembers {
-            passphrase()
-        } else {
-            prompt.clone()
-        };
-        let (mut app, _answers) = asking(&format!("question-shot-{name}"), first);
-        let _remembering = remembers.then(|| {
-            typed(&mut app, "phrase");
-            enter(&mut app);
-            ask_remembering(&mut app, prompt)
-        });
-        if name == "sign-in" {
-            typed(&mut app, "me-example");
-            enter(&mut app);
-        }
-        typed(&mut app, "s3cret");
-        // 等待卡片的入场动画结束。
-        std::thread::sleep(std::time::Duration::from_millis(400));
-        shoot(&mut app, &format!("question-{name}"));
-    }
 }
 
 #[test]

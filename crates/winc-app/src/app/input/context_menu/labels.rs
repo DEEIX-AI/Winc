@@ -153,13 +153,6 @@ impl App {
             MenuCommand::CommitMessage(_) | MenuCommand::CommitCoAuthor(_) => self
                 .compose_menu_label(command)
                 .unwrap_or_else(|| MenuLabel::plain("")),
-            MenuCommand::FormBase(0) => match self.git.branches.iter().find(|b| b.current) {
-                Some(b) => MenuLabel::plain(&t!("menu-form-base-current-branch", branch = &b.name)),
-                None => MenuLabel::plain(t!("menu-form-base-current-commit")),
-            },
-            MenuCommand::FormBase(i) => {
-                MenuLabel::plain(self.git.branches.get(i - 1).map_or("", |b| b.name.as_str()))
-            }
             MenuCommand::FormRemote(i) => {
                 MenuLabel::plain(self.git.remotes.get(i).map_or("", String::as_str))
             }

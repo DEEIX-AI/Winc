@@ -132,3 +132,58 @@ fn a_restored_window_below_the_minimum_size_returns_to_its_normal_size() {
         None
     );
 }
+
+#[cfg(windows)]
+#[test]
+#[ignore = "creates a temporary window; requires an interactive Windows desktop"]
+fn maximizing_immediately_after_a_move_keeps_the_new_normal_frame() {
+    use std::sync::Arc;
+
+    use winit::application::ApplicationHandler;
+    use winit::event::WindowEvent;
+    use winit::event_loop::EventLoop;
+    use winit::platform::windows::EventLoopBuilderExtWindows;
+    use winit::window::{Window, WindowId};
+
+    struct TestApp(bool);
+    impl ApplicationHandler for TestApp {
+        fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+            let window = Arc::new(
+                event_loop
+                    .create_window(
+                        Window::default_attributes()
+                            .with_decorations(false)
+                            .with_visible(false)
+                            .with_inner_size(winit::dpi::LogicalSize::new(720.0, 480.0)),
+                    )
+                    .unwrap(),
+            );
+            let mut app = App::for_test(Default::default(), Default::default());
+            app.window.handle = Some(Arc::clone(&window));
+            assert!(crate::windows::show_cloaked(&window, false));
+            app.note_window_frame();
+            let before = app.window.frame.unwrap();
+            let (x, y) = before.position.unwrap();
+            window.set_outer_position(PhysicalPosition::new(x + 40.0, y + 30.0));
+            let pos = window.outer_position().unwrap();
+            let moved = (f64::from(pos.x), f64::from(pos.y));
+            assert_ne!(moved, (x, y));
+
+            app.window_frame_changed();
+            window.set_maximized(true);
+            let saved = app.window_frame_now().unwrap();
+            assert!(saved.maximized);
+            assert_eq!(saved.position, Some(moved));
+
+            self.0 = true;
+            event_loop.exit();
+        }
+
+        fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
+    }
+
+    let event_loop = EventLoop::builder().with_any_thread(true).build().unwrap();
+    let mut app = TestApp(false);
+    event_loop.run_app(&mut app).unwrap();
+    assert!(app.0);
+}

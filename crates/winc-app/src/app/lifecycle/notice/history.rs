@@ -22,6 +22,7 @@ impl App {
         picker.vim_list = None;
         picker.remote = None;
         picker.languages = false;
+        picker.python = None;
         picker.notices = true;
         picker.recent_files = false;
         picker.open = true;

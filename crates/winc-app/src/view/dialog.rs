@@ -991,7 +991,7 @@ fn draw_location(
     match &plan.dir {
         Some(dir) if empty => {
             let parent = dir.parent().unwrap_or(dir);
-            let head = format!("{}/", winc_editor::display_path(parent, None));
+            let head = crate::app::git::worktree::worktree_location_prefix(parent);
             let tail = t!("common-dialog-branch-name");
             let room = area.w - frame.measure(Font::ui(size), tail);
             let head = ellipsize(frame, &head, size, room.max(0.0));
@@ -999,7 +999,7 @@ fn draw_location(
             ui_text(frame, app, end, rect, tail, p.text_dim, area);
         }
         Some(dir) => {
-            let text = winc_editor::display_path(dir, None);
+            let text = crate::app::git::worktree::worktree_display_path(dir, None);
             let text = ellipsize(frame, &text, size, area.w);
             ui_text(frame, app, area.x, rect, &text, p.text_muted, area);
         }

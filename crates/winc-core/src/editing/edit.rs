@@ -325,6 +325,33 @@ pub fn newline(text: &impl Lines, selection: Selection, options: &EditOptions<'_
     transaction
 }
 
+/// 返回在选区覆盖的行下方（`below` 为真）或上方开一个新行的事务，光标移到新行，不拆分当前行。
+///
+/// 下方的新行同回车（[`newline`]）一样沿用缩进、必要时多缩进一级；上方的新行沿用当前行的缩进。
+pub fn open_line(
+    text: &impl Lines,
+    selection: Selection,
+    below: bool,
+    options: &EditOptions<'_>,
+) -> Transaction {
+    let (first, last) = selected_lines(text, selection);
+    let mut transaction = if below {
+        newline(text, Selection::point(text.line_end(last)), options)
+    } else {
+        let start = text.line_start(first);
+        let indent: String = (text.line_content(first).slice().chars())
+            .take_while(|&c| c == ' ' || c == '\t')
+            .collect();
+        let inserted = format!("{indent}{}", options.line_ending);
+        let mut transaction =
+            replace_selection(text, Selection::point(start), &inserted, EditKind::Other);
+        transaction.after = Selection::point(start + indent.chars().count());
+        transaction
+    };
+    transaction.before = selection;
+    transaction
+}
+
 /// 不需要结束标签的 HTML 空元素：其后换行不多缩进。
 ///
 /// 依据 HTML 规范中不允许有内容、因此省略结束标签的元素列表。

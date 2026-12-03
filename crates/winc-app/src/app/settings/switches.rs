@@ -165,7 +165,8 @@ impl App {
                 self.config.markdown_drag = Some(on);
                 if !on {
                     self.cancel_markdown_block_drag();
-                    self.preview.markdown.drag.hover = None;
+                    self.preview.markdown.drag.clear_hover();
+                    self.preview.markdown.drag.dismissed_at = None;
                 }
                 self.refresh_pointer_hover();
                 self.relayout();

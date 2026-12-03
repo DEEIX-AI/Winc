@@ -586,8 +586,8 @@ impl App {
     }
 
     /// 点击第 `repo` 个仓库中的第 `entry` 个文件：选中该文件并在预览标签中比较差异，不切换当前
-    /// 仓库；双击时打开文件。`side` 是暂存区视图中这一行所在的部分（`Some(true)` 为已暂存），
-    /// 勾选式下为 `None`，决定比较哪两份内容。
+    /// 仓库。双击时打开文件，冲突文件的预览随即关闭。
+    /// `side` 决定比较的内容：`Some(true)` 为已暂存，`None` 为勾选式。
     fn select_other_file(&mut self, (repo, entry): (usize, usize), side: Option<bool>) {
         let read = |root: &Path, status: &Status| {
             let entry = status.entries.get(entry)?;
@@ -599,6 +599,9 @@ impl App {
         self.focus = Focus::CommitList;
         let (x, y) = self.pointer.mouse;
         if self.click_count(x, y) >= 2 && self.may_be_file(&path) {
+            if conflicted {
+                self.cancel_conflict_preview(&path);
+            }
             self.open_path(&path);
             self.focus = Focus::Editor;
             return;
@@ -611,6 +614,9 @@ impl App {
             Some(false) => DiffKind::Unstaged,
             None => DiffKind::Whole,
         };
+        if conflicted {
+            self.remember_conflict_preview(path.clone());
+        }
         self.git.preview_seq += 1;
         self.fetch_diff(&path, Target::Preview(self.git.preview_seq), kind);
         self.request_redraw();

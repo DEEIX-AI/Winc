@@ -10,29 +10,21 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use ignore::WalkBuilder;
 
-/// 文件树中不显示的目录和文件名（按名字精确匹配），快速打开的文件索引同样跳过。
-pub const HIDDEN: &[&str] = &[
-    ".git",
-    ".svn",
-    ".hg",
-    ".idea",
-    ".DS_Store",
-    "__pycache__",
-    ".mypy_cache",
-    ".pytest_cache",
-];
+use crate::exclude::{excluded, rules_for};
 
 /// 返回遍历工作区目录的配置，快速打开的文件索引和全局搜索共用，两者看到的文件相同。
 ///
-/// 遵守各级 `.gitignore`、`.ignore` 和全局的忽略规则，不进入指向目录的符号链接，跳过
-/// [`HIDDEN`] 中的名字；指向文件的符号链接是否收录由 [`is_listed_file`] 判断。
+/// 遵守各级 `.gitignore`、`.ignore` 和全局的忽略规则，不进入指向目录的符号链接，跳过 `dir`
+/// 所在的根目录排除的条目（[`rules_for`]）；指向文件的符号链接是否收录由 [`is_listed_file`]
+/// 判断。
 ///
 /// 在版本库内时 `.gitignore` 只到版本库的根目录为止，与 Git 相同，上级目录的规则不影响版本库。
 /// 不在版本库内时 `.gitignore` 同样生效：下载的源码包也不会列出 `node_modules` 这类目录。
 pub fn walker(dir: &Path) -> WalkBuilder {
     let mut builder = WalkBuilder::new(dir);
     // `hidden(false)` 关闭 `ignore` 对以 `.` 开头的名字的过滤：`.github`、`.editorconfig`
-    // 仍然收录，只有 [`HIDDEN`] 中的名字由 `filter_entry` 跳过。
+    // 仍然收录，只有排除的条目由 `filter_entry` 跳过。
+    let (_, rules) = rules_for(dir);
     builder
         .hidden(false)
         .parents(true)
@@ -42,11 +34,14 @@ pub fn walker(dir: &Path) -> WalkBuilder {
         .git_exclude(true)
         .require_git(in_repository(dir))
         .follow_links(false)
-        .filter_entry(|entry| !HIDDEN.contains(&entry.file_name().to_string_lossy().as_ref()));
+        .filter_entry(move |entry| {
+            let dir = entry.file_type().is_some_and(|kind| kind.is_dir());
+            !rules.excludes(entry.path(), dir)
+        });
     builder
 }
 
-/// 同 [`walker`]，但不遵守忽略规则，只跳过 [`HIDDEN`] 中的名字。
+/// 同 [`walker`]，但不遵守忽略规则，只跳过排除的条目。
 pub fn walker_with_ignored(dir: &Path) -> WalkBuilder {
     let mut builder = walker(dir);
     builder
@@ -98,12 +93,14 @@ pub fn nested_repositories(dir: &Path, cancel: &AtomicBool) -> Vec<PathBuf> {
             let Ok(entries) = winc_backend::fs::read_dir(root.join(&rel)) else {
                 continue;
             };
+            let parent = root.join(&rel);
+            let (_, rules) = rules_for(&parent);
             for entry in entries.flatten() {
-                let Some(name) = entry.name.to_str().filter(|n| !HIDDEN.contains(n)) else {
+                // 指向目录的符号链接不进入，与遍历相同。
+                let Some(name) = entry.name.to_str().filter(|_| entry.kind.is_dir()) else {
                     continue;
                 };
-                // 指向目录的符号链接不进入，与遍历相同。
-                if !entry.kind.is_dir() {
+                if rules.excludes_child(&parent, name, true) {
                     continue;
                 }
                 let child = match rel.is_empty() {
@@ -139,7 +136,7 @@ pub fn is_listed_file(kind: impl Into<winc_backend::fs::Kind>, path: &Path) -> b
 pub enum Probe {
     /// 已不存在。
     Missing,
-    /// 存在，但不收录：被忽略、在 [`HIDDEN`] 中，或不是文件也不是目录。
+    /// 存在，但不收录：被忽略、不列出（[`rules_for`]），或不是文件也不是目录。
     Unlisted,
     /// 收录的文件。
     File,
@@ -326,8 +323,8 @@ pub const DEPENDENCY_FOLDERS: [&str; 5] = ["node_modules", ".venv", "venv", "ven
 /// 往下找依赖目录的层数：根目录下一层和两层（如 `frontend/node_modules`）。
 const DEPENDENCY_DEPTH: usize = 2;
 
-/// 返回 `dir` 下两层以内（如 `frontend/node_modules`）的依赖目录，按路径排序；不进依赖目录和隐藏的目录
-/// （[`HIDDEN`]）里找，不跟随符号链接。
+/// 返回 `dir` 下两层以内（如 `frontend/node_modules`）的依赖目录，按路径排序；不进依赖目录和不
+/// 列出的目录（[`rules_for`]）里找，不跟随符号链接。
 pub fn dependency_folders(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut level = vec![dir.to_path_buf()];
@@ -343,7 +340,7 @@ pub fn dependency_folders(dir: &Path) -> Vec<PathBuf> {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
                 match name.as_deref() {
                     Some(name) if DEPENDENCY_FOLDERS.contains(&name) => found.push(path),
-                    Some(name) if HIDDEN.contains(&name) => {}
+                    Some(_) if excluded(&path, true) => {}
                     Some(_) => next.push(path),
                     None => {}
                 }

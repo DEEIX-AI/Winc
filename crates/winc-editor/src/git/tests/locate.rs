@@ -2,6 +2,18 @@
 
 use super::*;
 
+/// 设置的程序不存在时报告设置的写法，不退回 `PATH` 里的 `git`。
+#[test]
+fn a_missing_configured_program_is_reported_by_name() {
+    let shell = Shell::with_vars(std::env::vars_os().collect());
+    let missing = crate::test_util::scratch("no-git").join("bin").join("git");
+    for program in [missing.to_str().unwrap(), "winc-no-such-git-program"] {
+        let error = Git::find_with(&shell, Some(program)).unwrap_err();
+        assert_eq!(error, Unavailable::NotFound(program.to_owned()));
+        assert!(error.to_string().contains(program), "{program}");
+    }
+}
+
 /// 凭据助手的取值交给 shell 执行：路径加单引号，其中的单引号转义，反斜杠换成斜杠。
 #[test]
 fn the_credential_helper_value_quotes_the_program_for_the_shell() {

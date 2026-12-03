@@ -79,12 +79,25 @@ impl App {
         let prev = i.checked_sub(1).map(|k| &parsed.leaves[k]);
         let prev = prev.map(|l| (l, current(&l.range)));
         let next = parsed.leaves.get(i).map(|l| (l, current(&l.range)));
+        // 光标位于同一顶层块（如列表）内两段之间的空行上，且在下一叶子块所在行之前时，不属于
+        // 下一叶子块的记号；归到上一叶子块之后的空行处理，避免把下一项的原文拼进 `leaf` 导致
+        // 露出原始列表标记，也不跨块回退到上一顶层块。
+        let in_same_block_gap =
+            |p: &Option<(&winc_preview::markdown::LeafRange, std::ops::Range<usize>)>,
+             n: &std::ops::Range<usize>| {
+                line_end < n.start
+                    && rope.line(line).chars().all(char::is_whitespace)
+                    && p.as_ref()
+                        .is_some_and(|(_, prev)| block_of(prev.start) == block_of(caret))
+            };
         let (kind, found, leaf, gap) = match (prev, next) {
             (Some((l, p)), _) if caret <= tail(&p) => (l, p.clone(), p.start..tail(&p), false),
             // 光标在块的标记上（引用的 `>`、提示块的 `[!NOTE]`、列表的序号），尚未到达其第一个
             // 叶子块：取该叶子块，从光标所在行显示原文。
-            (_, Some((l, n)))
-                if block_of(n.start).is_some() && block_of(n.start) == block_of(caret) =>
+            (ref p, Some((l, n)))
+                if block_of(n.start).is_some()
+                    && block_of(n.start) == block_of(caret)
+                    && !in_same_block_gap(p, &n) =>
             {
                 (l, n.clone(), line_start.min(n.start)..n.end, false)
             }
@@ -285,8 +298,8 @@ impl App {
     /// 光标位置 `pos`（字符偏移）落在不显示的块标记中时，返回移动方向上最近的可见位置；
     /// 否则返回 `pos`。
     ///
-    /// 向后（`forward`）时取该行内容的开头，向前时取上方最近一个非空行的末尾；上方没有内容时
-    /// 留在该行内容的开头。
+    /// 向后（`forward`）时取该行内容的开头，向前时取上方最近一个非空行的末尾或可见空段落的
+    /// 行首；上方没有内容时留在该行内容的开头。
     pub(super) fn live_visible(&self, pos: usize, forward: bool) -> usize {
         let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
             return pos;
@@ -297,9 +310,16 @@ impl App {
         if pos - start >= hidden {
             return pos;
         }
-        let blank = |l: usize| rope.line(l).chars().all(char::is_whitespace);
-        match (0..line).rev().find(|&l| !blank(l)) {
-            Some(above) if !forward => line_end(rope, above),
+        let hidden_blank =
+            |l: usize| rope.line(l).chars().all(char::is_whitespace) && !self.live_blank_line(l);
+        match (0..line).rev().find(|&l| !hidden_blank(l)) {
+            Some(above) if !forward => {
+                if self.live_blank_line(above) {
+                    rope.line_to_char(above)
+                } else {
+                    line_end(rope, above)
+                }
+            }
             _ => start + hidden,
         }
     }

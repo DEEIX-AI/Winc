@@ -95,7 +95,7 @@ impl App {
             Command::Backspace { .. } | Command::Delete { .. } => (from, to, ""),
             Command::DeleteToLineStart => (if empty { start } else { from }, to, ""),
             Command::DeleteToLineEnd => (from, if empty { end } else { to }, ""),
-            Command::Newline | Command::LineBreakInsert => {
+            Command::Newline | Command::LineBreakInsert | Command::OpenLine { .. } => {
                 self.commit_lsp_rename();
                 return true;
             }

@@ -668,3 +668,146 @@ fn a_stopped_rebase_shows_its_progress_and_can_skip_the_commit() {
     assert!(text.contains("let value_10 = 1000; // other"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn conflict_double_click_removes_only_the_preview_it_opened() {
+    let dir = search_folder("git-conflict-double-click");
+    if !conflicted_repo(&dir) {
+        return;
+    }
+    let Some((mut app, root)) = open_git_app(&dir, false) else {
+        return;
+    };
+    app.config.git_combined_diff = Some(false);
+    app.run_action(Action::ShowCommit);
+    let path = root.join("src/main.rs");
+    let index = app
+        .git
+        .status
+        .as_ref()
+        .unwrap()
+        .entries
+        .iter()
+        .position(|entry| entry.path == path)
+        .unwrap();
+    for existing in [false, true] {
+        let separate = existing.then(|| {
+            app.fetch_changes(&path, Target::Open);
+            app.editor.active().unwrap().id
+        });
+        paint(&mut app);
+        let (rect, _) = app
+            .hits
+            .commit
+            .iter()
+            .find(|(_, target)| *target == CommitTarget::File(index))
+            .unwrap();
+        let at = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+        app.pointer.last_click = None;
+        click(&mut app, at);
+        let preview = app.editor.active().unwrap();
+        assert!(preview.diff.is_some());
+        let preview = preview.id;
+        app.pointer.last_click.as_mut().unwrap().at = std::time::Instant::now();
+        click(&mut app, at);
+        assert_eq!(
+            app.editor.active().unwrap().path.as_deref(),
+            Some(path.as_path())
+        );
+        assert_eq!(app.conflicts(app.editor.active.unwrap()).len(), 1);
+        assert_eq!(app.editor.document(preview).is_some(), existing);
+        assert_eq!(separate, existing.then_some(preview));
+    }
+}
+
+#[test]
+fn other_repository_conflict_double_click_discards_a_late_diff() {
+    let dir = search_folder("git-other-conflict-double-click");
+    if !conflicted_repo(&dir) {
+        return;
+    }
+    let Some((mut app, root)) = open_git_app(&dir, false) else {
+        return;
+    };
+    let other = search_folder("git-other-conflict-current");
+    assert!(make_repo(&other));
+    app.git.repositories = vec![root.clone(), other.clone()];
+    app.git_set_root(Some(other));
+    app.run_action(Action::ShowCommit);
+    paint(&mut app);
+    let path = root.join("src/main.rs");
+    let index = app
+        .other_status(0, |_, status| {
+            status
+                .entries
+                .iter()
+                .position(|entry| entry.path == path && entry.conflicted())
+        })
+        .flatten()
+        .unwrap();
+    let target = CommitTarget::OtherFile(0, index);
+    app.press_commit(target);
+    assert!(app.editor.active().unwrap().diff.is_some());
+    let seq = app.git.preview_seq;
+    app.close_tab(app.editor.active.unwrap());
+    app.pointer.last_click.as_mut().unwrap().at = std::time::Instant::now();
+    app.press_commit(target);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.path.as_deref(), Some(path.as_path()));
+    let id = doc.id;
+    assert_eq!(app.conflicts(app.editor.active.unwrap()).len(), 1);
+    let tabs = app.editor.documents.len();
+
+    app.deliver_delayed_preview(&root, &path, seq);
+    assert_eq!(app.editor.active().unwrap().id, id);
+    assert_eq!(app.editor.documents.len(), tabs);
+}
+
+/// 命令行要求的三路合并（`winc -m`）：结果文件打开后写入带冲突标记的合并结果，不需要仓库；
+/// 三栏合并的两侧读取给出的文件。全部解决后「完成合并」保存结果并关闭标签。
+///
+/// 样本用 CRLF：还不存在的结果文件沿用合并出的换行，正文中不混入多余的 `\r`。
+#[test]
+fn command_line_merges_resolve_into_the_result_file() {
+    let dir = sample_folder("merge-command-line");
+    let write = |name: &str, text: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, text.replace('\n', "\r\n")).unwrap();
+        path.to_string_lossy().into_owned()
+    };
+    let base = write("base.txt", "one\ntwo\nthree\n");
+    let ours = write("ours.txt", "one\nTWO mine\nthree\n");
+    let theirs = write("theirs.txt", "one\nTWO yours\nthree\n");
+    let result = dir.join("result.txt");
+    let args = ["-m", &ours, &theirs, &base, &result.to_string_lossy()];
+    let args = crate::cli::parse(args.map(Into::into)).unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_files(&args.targets);
+    app.start_merges(&args.merges);
+    let index = app.editor.active.unwrap();
+    if app.conflicts(index).is_empty() {
+        // 没有 `git` 时合并失败，提示原因。
+        return;
+    }
+    assert!(app.active_external_merge() && app.active_unmerged());
+    let doc = &app.editor.documents[index];
+    assert!(doc.is_dirty());
+    assert_eq!(doc.line_ending, winc_core::LineEnding::CrLf);
+    assert!(!doc.text().rope().unwrap().to_string().contains("\r\r"));
+
+    app.press_merge(MergeTarget::ThreePane);
+    let panes = app.git.merge.panes.as_ref().unwrap();
+    let sides = (panes.sides.each_ref()).map(|side| side.text.to_string().replace('\r', ""));
+    assert_eq!(sides, ["one\nTWO mine\nthree\n", "one\nTWO yours\nthree\n"]);
+    app.press_merge(MergeTarget::ThreePane);
+
+    app.press_merge(MergeTarget::All(Pick::Theirs));
+    app.press_merge(MergeTarget::MarkResolved);
+    assert_eq!(
+        std::fs::read_to_string(&result).unwrap(),
+        "one\r\nTWO yours\r\nthree\r\n"
+    );
+    let open = |app: &App| (app.editor.documents.iter()).any(|d| d.name() == "result.txt");
+    assert!(!open(&app));
+    let _ = std::fs::remove_dir_all(&dir);
+}

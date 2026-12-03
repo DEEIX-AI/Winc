@@ -15,7 +15,7 @@ mod reveal;
 mod touch;
 
 pub use cloak::{set_cloaked, show_cloaked};
-pub use corners::{corner_radius, request_round_corners};
+pub use corners::{corner_radius, keep_shadow, request_round_corners};
 pub use display_link::DisplayLink;
 #[cfg_attr(test, allow(unused_imports))]
 pub use drag::drag_files;

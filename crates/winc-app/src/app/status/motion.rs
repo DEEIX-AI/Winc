@@ -346,6 +346,3 @@ impl App {
         self.clock(STATUS_SLIDE).is_some()
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -97,9 +97,6 @@ impl App {
         }
         // 日志的作者筛选：现在用着的那一项。
         let query = self.log_view().map(|v| &v.query);
-        if let MenuCommand::FormBase(i) = command {
-            return Some(self.form_base_chosen(i));
-        }
         if let MenuCommand::FormRemote(i) = command {
             return Some(self.form_remote_chosen(i));
         }
@@ -215,6 +212,10 @@ impl App {
             MenuCommand::DropFolder(i) => {
                 winc_config::FolderDrop::ALL.get(i)
                     == Some(&self.config.drop_folder.unwrap_or_default())
+            }
+            MenuCommand::TreeSortOrder(i) => {
+                winc_config::TreeSortOrder::ALL.get(i)
+                    == Some(&self.config.tree_sort_order.unwrap_or_default())
             }
             MenuCommand::AutoSave(i) => {
                 winc_config::AutoSave::ALL.get(i)

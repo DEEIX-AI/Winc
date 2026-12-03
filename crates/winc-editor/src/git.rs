@@ -28,7 +28,7 @@ pub use ignore_rules::{IgnoreFile, add_ignore_rule};
 pub use output::{on_output, output_since, output_snapshot, output_text};
 pub use pending::{FilePatch, PatchLimits, PendingPatch};
 pub use rebase::{RebaseAction, RebaseCommit, RebasePlan, RebaseStep, rebase_todo};
-pub use remote::{CloneProgress, Remote, TagTarget, repository_dir_name};
+pub use remote::{CloneProgress, Remote, TagTarget, repository_dir_name, valid_dir_name};
 pub use sync::{Carried, MINIMUM_VERSION, Outgoing, Synced};
 mod discover;
 pub use discover::{
@@ -37,7 +37,7 @@ pub use discover::{
 };
 mod history;
 mod line_counts;
-pub use line_counts::LineCounts;
+pub use line_counts::{LineCounts, UntrackedLines};
 mod locate;
 mod msys;
 pub use locate::runs_here;

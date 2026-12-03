@@ -281,6 +281,50 @@ fn a_short_file_preview_is_read_once() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 预览的代码可以横向滚动（#843）：匹配在长行的右端时先露出匹配；横向滚轮（鼠标滚轮按住
+/// `Shift`）在代码上滚动代码，不超出最长的一行；换了选中处后恢复为露出匹配。
+#[test]
+fn the_preview_scrolls_sideways_to_long_lines() {
+    use winit::event::{MouseScrollDelta, TouchPhase};
+
+    let dir = search_folder("search-preview-wide");
+    let wide = format!(
+        "let {} = far_marker;\nlet near_marker = 1;\n",
+        "x".repeat(300)
+    );
+    std::fs::write(dir.join("src/wide.rs"), wide).unwrap();
+    let mut app = app_with(&dir, false);
+    paint(&mut app);
+    app.open_search_dialog();
+    app.search_dialog.query.set_text("_marker");
+    app.search_dialog_changed(true);
+    app.search_dialog.engine.wait();
+    app.poll_search_dialog(Instant::now());
+    paint(&mut app);
+    let preview = |app: &App| app.hits.search_preview.unwrap();
+    let far = preview(&app);
+    assert!(far.scroll > 0.0 && far.max >= far.scroll, "{far:?}");
+
+    let at = (far.area.x + far.area.w / 2.0, far.area.y + 10.0);
+    app.on_mouse_move(at.0, at.1);
+    app.on_wheel_event(
+        MouseScrollDelta::PixelDelta((400.0, 0.0).into()),
+        TouchPhase::Moved,
+    );
+    paint(&mut app);
+    assert!(preview(&app).scroll < far.scroll);
+    app.pointer.modifiers = winit::keyboard::ModifiersState::SHIFT;
+    app.on_wheel_event(MouseScrollDelta::LineDelta(0.0, -100.0), TouchPhase::Moved);
+    paint(&mut app);
+    assert_eq!(preview(&app).scroll, far.max);
+    assert_eq!(app.search_dialog.scroll, 0.0, "横向滚动滚到了列表");
+
+    app.search_dialog_select(1);
+    paint(&mut app);
+    assert_eq!(app.search_dialog.preview_x, None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 换了查询而新的结果还没到时，列表留着上一次的结果（淡色），新的结果到了再换上并回到第一条。
 #[test]
 fn old_results_stay_until_new_ones_arrive() {
@@ -312,34 +356,6 @@ fn old_results_stay_until_new_ones_arrive() {
     assert!(app.search_dialog.hits.len() < before);
     assert_eq!(app.search_dialog.selected, 0);
     std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// 对话框的样子（浅色和深色）：四周留同样的边距，标题、输入的文字和列表的图标在同一列，预览
-/// 一直排到底边；侧栏搜索标题行上是「在对话框中打开」的按钮。
-///
-/// 运行：`cargo test -p winc-app shoot_search_dialog -- --ignored`。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_search_dialog() {
-    for dark in [false, true] {
-        let dir = search_folder(if dark {
-            "dialog-shot-dark"
-        } else {
-            "dialog-shot-light"
-        });
-        let mut app = app_with(&dir.join("src/main.rs"), dark);
-        paint(&mut app);
-        app.open_global_search(false);
-        app.open_search_dialog();
-        app.search_dialog.query.set_text("config");
-        app.search_dialog_changed(true);
-        app.search_dialog.engine.wait();
-        app.poll_search_dialog(Instant::now());
-        paint(&mut app);
-        let theme = if dark { "dark" } else { "light" };
-        shoot(&mut app, &format!("search-dialog-{theme}"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }
 
 /// 回归：开着在文件中查找的对话框时打开设置，鼠标在两者重叠处滚动：滚的是上面的设置，不是下面
@@ -430,30 +446,4 @@ fn right_clicks_on_the_search_tab_reach_no_menu() {
     right_click(&mut app, at);
     assert!(app.overlays.context_menu.is_none());
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 截图：搜索 Vue 文件中 `<script>` 里的名字，列表和预览都按脚本着色。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_search_dialog_vue() {
-    let dir = search_folder("search-dialog-vue-shot");
-    let filler = "const filler = ref(0)\n".repeat(30);
-    let template = "<template>\n  <div class=\"app\">{{ count }}</div>\n</template>\n";
-    let script = "<script setup lang=\"ts\">\nimport { ref } from 'vue'\n";
-    let text = format!("{template}{script}{filler}const count = ref(1) // count\n</script>\n");
-    std::fs::write(dir.join("src/App.vue"), text).unwrap();
-    let mut app = app_with(&dir, false);
-    paint(&mut app);
-    app.open_search_dialog();
-    app.search_dialog.query.set_text("count");
-    app.search_dialog_changed(true);
-    app.search_dialog.engine.wait();
-    for _ in 0..50 {
-        app.poll_search_dialog(Instant::now());
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    app.search_dialog.selected = 1;
-    paint(&mut app);
-    shoot(&mut app, "search-dialog-vue");
-    std::fs::remove_dir_all(&dir).unwrap();
 }

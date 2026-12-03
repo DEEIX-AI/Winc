@@ -9,11 +9,13 @@ use winc_preview::svg;
 
 /// 棋盘格的边长（逻辑像素）。
 const CHECKER: f32 = 8.0;
-/// SVG 光栅化的范围在可见部分四周多出的宽度（逻辑像素）。
+/// 预览缓存在可见部分四周多出的宽度（逻辑像素）。
 ///
 /// 平移不超过该宽度时沿用已有的位图，不重新光栅化。取自调参：64 时位图比可见部分每边多
 /// 64 逻辑像素，1400 × 900 的预览区域中内存约增加四分之一；更大的值使内存按面积增长。
-const VECTOR_OVERSCAN: f32 = 64.0;
+const OVERSCAN: f32 = 64.0;
+/// 一个原像素占至少四个逻辑像素时，按方块绘制，便于高倍放大时检查单个像素。
+const PIXEL_ZOOM: f32 = 4.0;
 /// SVG 整张图的低分辨率位图长边的上限（物理像素）。
 ///
 /// 该位图只在清晰的位图尚未覆盖的位置短暂显示。取自调参：1024 时位图不超过 4 MB，放大到
@@ -213,9 +215,11 @@ fn blit(frame: &mut Frame<'_>, rect: Rect, size: (u32, u32), pixels: &Pixels, cl
 
 /// 绘制位图；`shown` 是这一帧的位置，`goal` 是缩放过渡结束后的位置。
 ///
-/// 显示大小不小于解码后保留的像素时直接取最近的像素绘制，只处理预览区域内的部分，不另存
-/// 位图。缩小时使用按面积平均缩小后的缓存，大小不超过保留的像素；每个缩放倍数缩小一次，
-/// 耗时很短，直接在当前线程进行。
+/// 与原图大小相同，或一个原像素占至少 [`PIXEL_ZOOM`] 个逻辑像素（检查单个像素）时，直接取
+/// 最近的像素绘制，不另存位图。缩小时使用按面积平均缩小后的整张缓存，大小不超过保留的像素；
+/// 每个缩放倍数缩小一次，耗时很短，直接在当前线程进行。其余放大的大小按双线性插值，只在后台
+/// 绘制可见部分及四周 [`OVERSCAN`]，与 SVG 相同：完成之前、以及平移超出已绘制的范围时，把已有
+/// 的位图缩放到这一帧的位置，其余位置取最近的像素绘制原图。
 fn draw_raster(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -223,43 +227,74 @@ fn draw_raster(
     pixels: &Pixels,
     (shown, goal): (&Placed, &Placed),
 ) {
-    let (size, clip) = (goal.size, shown.clip);
-    let rect = shown.whole();
-    let cached = (app.preview.picture_cache.as_ref())
+    let size = goal.size;
+    let (width, height) = (pixels.width, pixels.height);
+    // 大小是否不小于保留的像素：放大，或与原图相同。
+    let enlarged = |size: (u32, u32)| size.0 >= width && size.1 >= height;
+    let zoom = PIXEL_ZOOM * goal.scale;
+    let inspected = size.0 as f32 >= width as f32 * zoom && size.1 as f32 >= height as f32 * zoom;
+    if size == (width, height) || inspected {
+        app.preview.picture_cache = None;
+        return blit(frame, shown.whole(), shown.size, pixels, shown.clip);
+    }
+    let Some(seen) = goal.seen() else {
+        return;
+    };
+    let same = (app.preview.picture_cache.as_ref())
+        .filter(|c| c.doc == id && Arc::ptr_eq(&c.picture, picture));
+    let sharp = same.and_then(|c| c.sharp.as_ref());
+    if !sharp.is_some_and(|r| r.covers(size, seen)) {
+        if enlarged(size) {
+            let over = (OVERSCAN * goal.scale).round() as u32;
+            app.render_picture(id, picture, size, padded_region(seen, size, over), false);
+        } else {
+            app.preview.picture_cache = Some(PictureCache {
+                doc: id,
+                picture: Arc::clone(picture),
+                sharp: Some(Raster {
+                    pixels: picture.render(size.0, size.1),
+                    size,
+                    origin: (0, 0),
+                }),
+                base: None,
+            });
+        }
+    }
+    // 这一帧不小于保留的像素时，不再拉伸缩小后的位图，原图更清晰。
+    let sharp = (app.preview.picture_cache.as_ref())
         .filter(|c| c.doc == id && Arc::ptr_eq(&c.picture, picture))
         .and_then(|c| c.sharp.as_ref())
-        .map(|sharp| sharp.size);
-    // 大小是否不小于保留的像素，可以直接绘制。
-    let direct = |size: (u32, u32)| size.0 >= pixels.width && size.1 >= pixels.height;
-    if direct(shown.size) || (direct(size) && cached.is_none()) {
-        // 过渡结束后也直接绘制时释放缩小后的缓存；向缩小过渡时留给之后的各帧。
-        if direct(size) {
-            app.preview.picture_cache = None;
-        }
-        return blit(frame, rect, shown.size, pixels, clip);
+        .filter(|r| r.size == shown.size || enlarged(r.size) || !enlarged(shown.size))
+        .map(|r| (r, shown.part(r)));
+    // 原图只画在插值后的位图之外：半透明的内容叠画两次会变深。
+    let visible = shown.whole().intersect(shown.clip);
+    for strip in outside(visible, sharp.as_ref().map(|(_, at)| *at)) {
+        blit(frame, shown.whole(), shown.size, pixels, strip);
     }
-    // 这一帧小于保留的像素：绘制按面积平均缩小后的缓存，直接缩小原图会出现锯齿。向放大过渡
-    // 时沿用过渡开始前的缓存，不为中间的大小重新缩小。
-    if !direct(size) && cached != Some(size) {
-        app.preview.picture_cache = Some(PictureCache {
-            doc: id,
-            picture: Arc::clone(picture),
-            sharp: Some(Raster {
-                pixels: picture.render(size.0, size.1),
-                size,
-                origin: (0, 0),
-            }),
-            base: None,
-        });
+    if let Some((raster, at)) = sharp {
+        draw_part(frame, shown, raster, at);
     }
-    if let Some(sharp) = app
-        .preview
-        .picture_cache
-        .as_ref()
-        .and_then(|c| c.sharp.as_ref())
-    {
-        blit(frame, rect, shown.size, &sharp.pixels, clip);
+}
+
+/// 把缓存的位图 `raster` 画到它在这一帧的位置 `at`：按这一帧的大小绘制的逐像素绘制，缩放
+/// 过渡中沿用的旧位图取最近的像素缩放。
+fn draw_part(frame: &mut Frame<'_>, shown: &Placed, raster: &Raster, at: Rect) {
+    let px = &raster.pixels;
+    if raster.size == shown.size {
+        frame.pixels((at.x, at.y), px.width, px.height, &px.rgba, shown.clip);
+    } else {
+        frame.pixels_scaled(at, px.width, px.height, &px.rgba, shown.clip);
     }
+}
+
+/// 把可见范围向四周扩展 `over` 个物理像素，返回图片范围内的 (x, y, 宽, 高)。
+fn padded_region([x0, y0, x1, y1]: [u32; 4], size: (u32, u32), over: u32) -> [u32; 4] {
+    let (left, top) = (x0.saturating_sub(over), y0.saturating_sub(over));
+    let (right, bottom) = (
+        x1.saturating_add(over).min(size.0),
+        y1.saturating_add(over).min(size.1),
+    );
+    [left, top, right - left, bottom - top]
 }
 
 /// 返回大小 `size`（宽、高，像素）按比例缩小到长边不超过 `limit` 的大小；未超过时原样返回。
@@ -274,7 +309,7 @@ fn bounded(size: (u32, u32), limit: u32) -> (u32, u32) {
 
 /// 绘制 SVG；`shown` 是这一帧的位置，`goal` 是缩放过渡结束后的位置。
 ///
-/// 按 `goal` 的大小光栅化预览区域内的部分，四周多出 `VECTOR_OVERSCAN`，位图大小与缩放倍数无关；光栅
+/// 按 `goal` 的大小光栅化预览区域内的部分，四周多出 `OVERSCAN`，位图大小与缩放倍数无关；光栅
 /// 化的长边不超过 [`svg::MAX_EDGE`]，超过时按比例缩小后放大显示。带滤镜的 SVG 光栅化一次可能耗时较
 /// 长，交给后台线程：完成之前、以及平移超出已光栅化的范围时，把已有的位图缩放到这一帧的位置，其余位
 /// 置显示整张图的低分辨率位图（`PictureCache::base`）；长边不超过 `BASE_EDGE` 的图整张光栅化。
@@ -304,10 +339,9 @@ fn draw_vector(
         .picture_cache
         .as_ref()
         .filter(|c| c.doc == id && Arc::ptr_eq(&c.picture, picture));
-    let covered = same.and_then(|c| c.sharp.as_ref()).is_some_and(|r| {
-        let (right, bottom) = (r.origin.0 + r.pixels.width, r.origin.1 + r.pixels.height);
-        r.size == raster && r.origin.0 <= x0 && r.origin.1 <= y0 && right >= x1 && bottom >= y1
-    });
+    let covered = same
+        .and_then(|c| c.sharp.as_ref())
+        .is_some_and(|r| r.covers(raster, [x0, y0, x1, y1]));
     let based = small || same.is_some_and(|c| c.base.is_some());
     if same.is_none() {
         app.preview.picture_cache = None;
@@ -320,11 +354,9 @@ fn draw_vector(
         let over = if small {
             0
         } else {
-            (VECTOR_OVERSCAN * goal.scale).round() as u32
+            (OVERSCAN * goal.scale).round() as u32
         };
-        let (left, top) = (x0.saturating_sub(over), y0.saturating_sub(over));
-        let (right, bottom) = ((x1 + over).min(raster.0), (y1 + over).min(raster.1));
-        let region = [left, top, right - left, bottom - top];
+        let region = padded_region([x0, y0, x1, y1], raster, over);
         app.render_picture(id, picture, raster, region, false);
     }
 
@@ -341,12 +373,7 @@ fn draw_vector(
         }
     }
     if let Some((raster, at)) = sharp {
-        let px = &raster.pixels;
-        if raster.size == shown.size {
-            frame.pixels((at.x, at.y), px.width, px.height, &px.rgba, shown.clip);
-        } else {
-            frame.pixels_scaled(at, px.width, px.height, &px.rgba, shown.clip);
-        }
+        draw_part(frame, shown, raster, at);
     }
 }
 

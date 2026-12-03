@@ -97,17 +97,3 @@ fn a_list_marker_under_the_vim_caret_is_shown_once() {
     assert_eq!(generated_markers(&app), ["4."]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
-
-/// 截取预览中 Vim 模式的块状光标和可视模式的选区。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_vim_preview() {
-    let text = "# Title\n\nfirst paragraph with **bold** words here\n\nsecond paragraph\n";
-    let (mut app, dir) = vim_preview("md-vim-shot", text);
-    put_caret(&mut app, "paragraph with", false);
-    vim(&mut app, "l");
-    shoot(&mut app, "vim-preview-normal");
-    vim(&mut app, "vee");
-    shoot(&mut app, "vim-preview-visual");
-    let _ = std::fs::remove_dir_all(&dir);
-}

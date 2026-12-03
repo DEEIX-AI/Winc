@@ -17,11 +17,14 @@ impl App {
     ) -> Self {
         // 启动时打开的目录在界面创建之前读入，此处补充设置文件树的显示方式。
         let compact = config.compact_folders != Some(false);
+        let sort_order = config.tree_sort_order.unwrap_or_default();
         let staging = config.git_staging_area == Some(true);
         let docked =
             config.git_log_placement.unwrap_or_default() == winc_config::LogPlacement::Panel;
+        let mut needs_sort_rescan = false;
         if let Some(ws) = &mut editor.workspace {
             ws.set_compact(compact);
+            needs_sort_rescan = ws.set_sort_order(sort_order);
         }
         // 启动时恢复的标签同样计入最近打开的文件，当前标签排在最前。
         let recent_files = {
@@ -105,7 +108,7 @@ impl App {
                 wraps: Arc::default(),
                 compares: Default::default(),
                 line_tokens: Default::default(),
-                minimap_rows: Default::default(),
+                minimap: Default::default(),
                 max_scroll_x: None,
                 line_widths: ((winc_editor::DocumentId(0), 0, 0), Default::default()),
                 ruler_cache: None,
@@ -186,6 +189,7 @@ impl App {
                 find: Default::default(),
                 goto_input: None,
                 prompt_kind: PromptKind::GoTo,
+                goto_origin: None,
             },
             word_highlights: Vec::new(),
             search_dialog: Default::default(),
@@ -219,6 +223,7 @@ impl App {
             settings: SettingsState::default(),
             format: FormatState::new(formatter()),
             http: Default::default(),
+            hex_copy: Default::default(),
             git: {
                 let mut git = git::GitState::default();
                 git.commit.set_compact(compact);
@@ -261,6 +266,9 @@ impl App {
         };
         if app.config.vim_enabled == Some(true) {
             app.vim_apply_config();
+        }
+        if needs_sort_rescan {
+            app.rescan_tree(|_| {});
         }
         app
     }

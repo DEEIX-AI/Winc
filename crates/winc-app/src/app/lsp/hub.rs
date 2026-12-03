@@ -97,6 +97,8 @@ pub(super) enum Delivery {
         /// 已解码的编辑。
         edit: WorkspaceEdit,
     },
+    /// 服务器要求重新请求语义标记：窗口作废该服务器文档的标记。
+    SemanticRefresh(ServerKey),
     /// 本窗口发起的重新启动未能启动进程，附带原因。
     Failed(String),
 }
@@ -539,6 +541,7 @@ impl Hub {
         };
         let mut mail = Vec::new();
         let mut changed = false;
+        let mut refresh = false;
         let mut stopped = false;
         for event in client.drain() {
             match event {
@@ -558,6 +561,7 @@ impl Hub {
                         }
                     }
                 }
+                Event::SemanticRefresh if !server.stopping => refresh = true,
                 Event::Progress(progress) => {
                     track_progress(&mut server.progress, progress);
                     changed = true;
@@ -622,6 +626,9 @@ impl Hub {
         }
         if changed {
             self.broadcast(key, || Delivery::Changed(key.clone()));
+        }
+        if refresh {
+            self.broadcast(key, || Delivery::SemanticRefresh(key.clone()));
         }
         if stopped {
             self.exited(key);

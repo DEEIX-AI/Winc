@@ -6,7 +6,7 @@ config-root-not-object = 配置文件的顶层应为对象，已使用默认设�
 config-unknown-key = 无法识别 { $key }，已忽略
 config-project-read-failed = 无法读取（{ $error }），已忽略
 config-project-invalid-json = 不是有效的 JSON 对象，已忽略
-config-project-unsupported-key = 项目设置仅支持 format，已忽略 { $key }
+config-project-unsupported-key = 项目设置仅支持 format 和 files，已忽略 { $key }
 
 ## 用户主题（themes/*.json）。
 
@@ -42,6 +42,7 @@ config-log-placement-invalid = { $name } 的值只能是 panel 或 editor，已�
 config-auto-save-invalid = { $name } 的值只能是 off、onFocusChange 或 afterDelay，已忽略
 config-drop-folder-invalid = { $name } 的值只能是 ask、add 或 open，已忽略
 config-find-in-files-invalid = { $name } 的值只能是 sidebar 或 dialog，已忽略
+config-tree-sort-order-invalid = { $name } 的值只能是 name 或 modified，已忽略
 config-keymap-invalid = { $name } 的值只能是 idea 或 vscode，已忽略
 config-shortcuts-invalid = { $name } 应为对象，各项的值为按键写法的数组，已忽略
 config-shortcut-unknown-command = keyboard.shortcuts 中的命令「{ $name }」不存在，已忽略

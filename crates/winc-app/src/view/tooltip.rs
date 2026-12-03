@@ -83,7 +83,7 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
     use crate::app::animation::TipPlace;
     use crate::app::git::log::LogTarget;
     let place = match app.pointer.hover {
-        Hover::RulerChange(_) => TipPlace::Beside,
+        Hover::RulerChange(_) | Hover::MarkdownInsert(..) => TipPlace::Beside,
         // 列表的一行：提示从开始悬停时鼠标的位置开始。
         Hover::Log(LogTarget::Row(_) | LogTarget::BranchRow(_) | LogTarget::File(_)) => {
             TipPlace::Pointer
@@ -168,6 +168,19 @@ fn button_tip(app: &App) -> Option<(Rect, String)> {
                 rect,
                 crate::layout::with_key(tool.label(), Some(tool.action())),
             )
+        }
+        // Markdown 预览拖动把手上下方的插入块按钮：提示在上方或下方插入块。
+        Hover::MarkdownInsert(element, side) => {
+            let rect = app.preview.markdown.insert_rect(app, element, side)?;
+            let label = match side {
+                crate::app::preview::markdown::drag::InsertSide::Above => {
+                    t!("preview-markdown-insert-above")
+                }
+                crate::app::preview::markdown::drag::InsertSide::Below => {
+                    t!("preview-markdown-insert-below")
+                }
+            };
+            (rect, label.to_owned())
         }
         _ => return None,
     })
@@ -285,6 +298,11 @@ fn log_tip(app: &App) -> Option<(Rect, String)> {
                 (Some(&(rect, _)), Some(tip)) => (rect, tip),
                 _ => return None,
             }
+        }
+        // 日志详情里改动的文件一行右端的「全部折叠」「全部展开」。
+        Hover::Log(target @ crate::app::git::log::LogTarget::FilesFoldAll) => {
+            let hit = app.hits.log.iter().find(|(_, t)| *t == target)?;
+            (hit.0, fold_all_tip(&app.log_file_layout()))
         }
         // 日志列表中延伸到右端仍放不下的提交说明：提示整句。
         Hover::Log(crate::app::git::log::LogTarget::Row(i)) if app.git.log.clipped == Some(i) => {
@@ -453,13 +471,17 @@ fn tip_rect(
     use crate::app::animation::TipPlace;
 
     if place == TipPlace::Beside {
-        // 概览标尺紧靠窗口右边缘：提示放在标尺左侧、与鼠标同高，不遮挡鼠标所指的标记。
-        Rect::new(
-            button.x - 8.0 - width,
-            button.y + button.h / 2.0 - height / 2.0,
-            width,
-            height,
-        )
+        // 默认放在目标左侧、垂直居中，不遮挡鼠标和右侧正文；左侧放不下时改到右侧。
+        let left = button.x - 8.0 - width;
+        let x = if left >= 4.0 {
+            left
+        } else {
+            let right = (app.layout.window.right() - width - 4.0).max(4.0);
+            (button.right() + 8.0).min(right)
+        };
+        let top = (app.layout.window.bottom() - height - 4.0).max(4.0);
+        let y = (button.y + button.h / 2.0 - height / 2.0).clamp(4.0, top);
+        Rect::new(x, y, width, height)
     } else {
         let (up, down) = (button.y - 6.0 - height, button.bottom() + 6.0);
         let fits_up = up >= bounds.y;
@@ -928,4 +950,13 @@ pub(super) fn tip_lines(
         lines.extend(wrapped.into_iter().map(|line| (line, i == 0)));
     }
     lines
+}
+
+/// 文件列表标题行上「全部折叠」「全部展开」的提示，与按钮当前的作用一致（见
+/// [`crate::app::git::log::dirs_open`]）。
+pub(in crate::view) fn fold_all_tip(rows: &[crate::app::git::log::LogFileRow]) -> String {
+    match crate::app::git::log::dirs_open(rows) {
+        Some(true) => t!("menu-commit-collapse-all").to_owned(),
+        _ => t!("menu-commit-expand-all").to_owned(),
+    }
 }

@@ -138,6 +138,7 @@ LangString OpenFolderVerb ${LANG_SIMPCHINESE} "在 Winc 中打开"
   !insertmacro ${Action} IPP c
   !insertmacro ${Action} IPR project
   !insertmacro ${Action} IXX c
+  !insertmacro ${Action} JAI code
   !insertmacro ${Action} JAVA code
   !insertmacro ${Action} JBUILDER code
   !insertmacro ${Action} JL code

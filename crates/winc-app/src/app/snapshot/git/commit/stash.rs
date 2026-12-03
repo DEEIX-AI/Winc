@@ -2,50 +2,6 @@
 
 use super::*;
 
-/// 截图：改动列表下面展开的储藏一组（`commit-stashes`），鼠标停在第一条上（「应用」和「⋯」），
-/// 储藏超过五条时最后一行是「还有 N 条」。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_commit_stashes() {
-    let Some((mut app, root)) = git_app("commit-stashes", false) else {
-        return;
-    };
-    git_in(&root, &["add", "-A"]);
-    git_in(&root, &["commit", "-q", "-m", "base"]);
-    for (i, note) in [
-        "改登录",
-        "试一下新写法",
-        "调日志刷新",
-        "备份配置",
-        "临时打点",
-        "旧方案",
-    ]
-    .iter()
-    .enumerate()
-    {
-        std::fs::write(root.join("src/main.rs"), format!("fn main() {{ {i}; }}\n")).unwrap();
-        git_in(&root, &["stash", "push", "-q", "-m", note]);
-    }
-    std::fs::write(root.join("src/main.rs"), "fn main() { now(); }\n").unwrap();
-    app.git_refresh();
-    app.run_action(Action::ShowCommit);
-    app.press_commit(CommitTarget::Stashes);
-    paint(&mut app);
-    let (row, _) = *(app.hits.commit.iter())
-        .find(|(_, t)| *t == CommitTarget::Stash(0))
-        .unwrap();
-    app.on_mouse_move(row.x + 20.0, row.y + row.h / 2.0);
-    shoot(&mut app, "commit-stashes");
-    // 打开第一条储藏：它的文件列在下面，正在查看的文件处于选中状态。
-    std::fs::write(root.join("notes.txt"), "draft\n").unwrap();
-    git_in(&root, &["stash", "push", "-q", "-u", "-m", "带一个新文件"]);
-    app.git_refresh();
-    paint(&mut app);
-    app.press_commit(CommitTarget::Stash(0));
-    shoot(&mut app, "commit-stash-files");
-    let _ = std::fs::remove_dir_all(&root);
-}
-
 /// 改动列表下面的储藏一组：默认收起；展开后每条一行。单击在储藏的预览标签里打开它的第一个文件，
 /// 差异里的下一个文件在这条储藏的文件之间切换，一起收进去的未跟踪文件排在后面；悬停时的「应用」
 /// 把改动放回工作区。
@@ -127,4 +83,67 @@ fn stashes_are_listed_below_the_changes_and_open_their_files() {
     assert!(root.join("notes.txt").exists());
     assert_eq!(app.git.stashes.len(), 1);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn drop_all_stashes_confirms_the_list_and_leaves_a_new_stash() {
+    let Some((mut app, root)) = git_app("git-drop-stashes", false) else {
+        return;
+    };
+    let path = root.join("src/main.rs");
+    let stash = |name: &str| {
+        std::fs::write(&path, format!("{name}\n")).unwrap();
+        git_in(&root, &["stash", "push", "-qm", name]);
+    };
+    for name in ["first", "second", "third"] {
+        stash(name);
+    }
+    app.git_refresh();
+    app.run_action(Action::ShowCommit);
+    paint(&mut app);
+    let (head, _) = app
+        .hits
+        .commit
+        .iter()
+        .find(|(_, target)| *target == CommitTarget::Stashes)
+        .copied()
+        .unwrap();
+    app.on_mouse_move(head.x + 12.0, head.y + head.h / 2.0);
+    paint(&mut app);
+    let (button, _) = app
+        .hits
+        .commit
+        .iter()
+        .find(|(_, target)| *target == CommitTarget::StashDropAll)
+        .copied()
+        .unwrap();
+    click(
+        &mut app,
+        (button.x + button.w / 2.0, button.y + button.h / 2.0),
+    );
+    assert_eq!(
+        app.overlays.alert.as_ref().unwrap().message,
+        winc_i18n::t!("git-stash-drop-all-confirm", count = 3)
+    );
+
+    git_in(&root, &["stash", "drop", "-q", "stash@{1}"]);
+    stash("new");
+    app.git_refresh();
+    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+    assert_eq!(app.git.stashes.len(), 1);
+    assert!(app.git.stashes[0].message.ends_with("new"));
+
+    app.confirm_drop_all_stashes();
+    let other = search_folder("git-drop-stashes-other");
+    assert!(make_repo(&other));
+    let started = app.git.branch.started;
+    app.git_set_root(Some(other));
+    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+    assert_eq!(app.git.branch.started, started);
+    app.git_set_root(Some(root.clone()));
+    assert_eq!(app.git.stashes.len(), 1);
+
+    app.confirm_drop_all_stashes();
+    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+    assert!(app.git.stashes.is_empty());
 }

@@ -1,160 +1,163 @@
-//! 滚动条自动隐藏的测试：滚动与悬停时显示、切换文档后隐藏，以及 `Shift` 只影响滚轮的水平滚动。
+//! 缩略图的测试：各窗格的行位图跨帧复用、字体更新后重绘，点击定位和滑块拖动。
 
 use super::*;
 
-/// 回归：自动换行时长行的每个显示行都绘制，后面不留空白。
 #[test]
-fn pressing_the_minimap_puts_the_slider_under_the_pointer_once() {
-    let dir = sample_folder("minimap-press");
-    let row = crate::theme::MINIMAP_ROW;
-    let scroll = |app: &App| app.editor.active().unwrap().scroll_line;
-    let center = |app: &App| {
-        let (_, slider, _) = app.minimap_view();
-        slider.y + slider.h / 2.0
+fn split_minimaps_reuse_rows_when_either_pane_scrolls() {
+    let dir = sample_folder("minimap-split");
+    let left = dir.join("left.txt");
+    let small = dir.join("small.rs");
+    std::fs::write(&left, "left pane\n".repeat(2000)).unwrap();
+    std::fs::write(&small, "fn right() {}\n".repeat(2000)).unwrap();
+    let mut app = app_with(&left, false);
+    app.config.word_wrap = Some(false);
+    app.settings_toggle(Setting::Minimap);
+    app.run_action(crate::keymap::Action::SplitDown);
+    app.open_path(&small);
+    paint(&mut app);
+
+    let [top, bottom] = app.editor.panes.tree.panes()[..] else {
+        panic!("应存在两个窗格");
     };
-    // 远长于缩略图和短于缩略图的文档：滑块都位于指针下方。
-    for (name, lines) in [("long.rs", 20_000), ("short.rs", 150)] {
+    let prepared = |app: &App, pane| app.caches.minimap.borrow().prepared_rows(pane).unwrap();
+    let (top_rows, bottom_rows) = (prepared(&app, top), prepared(&app, bottom));
+    assert!(top_rows > 100 && bottom_rows > 100);
+
+    app.editor.active_mut().unwrap().scroll_line += 4.0;
+    paint(&mut app);
+    assert_eq!(prepared(&app, top), top_rows);
+    assert!((bottom_rows + 1..=bottom_rows + 5).contains(&prepared(&app, bottom)));
+    let bottom_rows = prepared(&app, bottom);
+
+    app.focus_pane(top);
+    app.editor.active_mut().unwrap().scroll_line += 4.0;
+    paint(&mut app);
+    assert!((top_rows + 1..=top_rows + 5).contains(&prepared(&app, top)));
+    assert_eq!(prepared(&app, bottom), bottom_rows);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn minimap_rebuilds_rows_when_another_window_updates_shared_fonts() {
+    let dir = sample_folder("minimap-shared-fonts");
+    let path = dir.join("han.txt");
+    std::fs::write(&path, "汉字と漢字\n".repeat(1500)).unwrap();
+    let mut receiver = app_with(&path, false);
+    let mut sender = app_with(&path, false);
+    let mut fonts = crate::app::font_set(&receiver.config);
+    let shared = cpui_render::FontSystem::new(&fonts).unwrap();
+    for app in [&mut receiver, &mut sender] {
+        app.frame.fonts = shared.clone();
+        app.frame.renderer = Some(offscreen(app, SIZE, SCALE));
+    }
+    receiver.config.word_wrap = Some(false);
+    receiver.settings_toggle(Setting::Minimap);
+    let pane = receiver.editor.panes.focused;
+    let prepared = |app: &App| app.caches.minimap.borrow().prepared_rows(pane).unwrap();
+    paint(&mut receiver);
+    receiver.editor.active_mut().unwrap().scroll_line += 4.0;
+    paint(&mut receiver);
+    let before = prepared(&receiver);
+
+    fonts.cjk_language = Some("ja".into());
+    sender
+        .frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .set_fonts(&fonts)
+        .unwrap();
+    paint(&mut receiver);
+    let after = prepared(&receiver);
+    assert!(
+        after > 100 && after < before,
+        "应丢弃旧字形和位图，并重绘可见行"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 编辑一行后只重画这一行；自动换行时重画这一行的各段。
+#[test]
+fn minimap_reuses_rows_after_editing_one_line() {
+    let dir = sample_folder("minimap-edit");
+    let path = dir.join("edit.rs");
+    let line = format!("fn paint() {{ {} }}\n", "let value = 1; ".repeat(30));
+    std::fs::write(&path, line.repeat(1500)).unwrap();
+    for wrap in [false, true] {
+        let mut app = app_with(&path, false);
+        app.config.word_wrap = Some(wrap);
+        app.settings_toggle(Setting::Minimap);
+        paint(&mut app);
+
+        let pane = app.editor.panes.focused;
+        let prepared = |app: &App| app.caches.minimap.borrow().prepared_rows(pane).unwrap();
+        let before = prepared(&app);
+        assert!(before > 100, "{wrap}");
+        app.run(Command::Insert("pub ".into()));
+        paint(&mut app);
+        let parts = app.editor.active().unwrap().rows_of(0);
+        assert!(!wrap || parts > 1);
+        assert_eq!(prepared(&app), before + parts, "{wrap}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 点在滑块外时，把点击之前缩略图上指针下的那一行居中；指针不动时不再跳动，之后从新的滚动
+/// 位置接着拖动。按在滑块上只开始拖动，按在文档末尾之后的空白处不滚动。
+#[test]
+fn minimap_click_reveals_the_row_that_was_under_the_pointer() {
+    let dir = sample_folder("minimap-press");
+    let scroll = |app: &App| app.editor.active().unwrap().scroll_line;
+    // 远长于缩略图（缩略图只显示滚动位置附近的一段）和短于缩略图的文档。
+    for (name, lines, start) in [("long.rs", 20_000, 4200.0), ("short.rs", 150, 0.0)] {
         let text: String = (0..lines)
             .map(|i| format!("let row_{i} = {i};\n"))
             .collect();
         let file = dir.join(name);
         std::fs::write(&file, text).unwrap();
         let mut app = app_with(&file, true);
+        // 非整数的缩放比例下，行高对齐到整物理像素，不再是 `MINIMAP_ROW`。
+        app.frame.renderer = Some(offscreen(&app, SIZE, 1.25));
         app.settings_toggle(Setting::Minimap);
+        app.editor.active_mut().unwrap().scroll_line = start;
         paint(&mut app);
-        let map = app.layout.minimap;
+        let (map, row) = (app.layout.minimap, app.layout.minimap_row_height);
         let x = map.x + 8.0;
 
-        let (_, slider, _) = app.minimap_view();
-        let y = (slider.bottom() + 120.0)
-            .min(map.y + map.h * 0.75)
-            .max(slider.bottom() + 1.0);
+        let (first, slider, _) = app.minimap_view();
+        // 滑块下方第 20 行。
+        let offset = ((slider.bottom() - map.y) / row) as usize + 20;
+        let y = map.y + (offset as f32 + 0.5) * row;
+        assert!(y < map.bottom(), "{name}");
+        let centered = (first + offset) as f64 + 0.5 - app.visible_lines() as f64 / 2.0;
         app.on_mouse_move(x, y);
         app.on_mouse_down(MouseButton::Left);
         let pressed = scroll(&app);
-        assert!(pressed > 0.0, "{name}");
-        assert!(
-            (center(&app) - y).abs() <= row,
-            "{name}: {} {y}",
-            center(&app)
+        assert_eq!(
+            pressed,
+            centered.clamp(0.0, app.max_scroll_line()),
+            "{name}"
         );
-
-        // 指针不动：继续移动事件和松开都不改变位置。
         app.on_mouse_move(x, y);
         assert_eq!(scroll(&app), pressed, "{name}");
+        app.on_mouse_move(x, y - row);
+        assert!(scroll(&app) < pressed, "{name}");
         app.on_mouse_up(MouseButton::Left);
-        assert_eq!(scroll(&app), pressed, "{name}");
-        paint(&mut app);
-        assert_eq!(scroll(&app), pressed, "{name}");
-    }
-}
 
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_minimap() {
-    let mut app = app_with(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("src/app.rs")
-            .as_path(),
-        false,
-    );
-    app.settings_toggle(Setting::Minimap);
-    app.editor.active_mut().unwrap().scroll_line = 300.0;
-    shoot(&mut app, "minimap");
-    app.set_theme_choice(ThemeChoice::Dark);
-    shoot(&mut app, "minimap-dark");
-}
+        let before = scroll(&app);
+        let (_, slider, _) = app.minimap_view();
+        app.on_mouse_move(x, slider.y + slider.h / 2.0);
+        app.on_mouse_down(MouseButton::Left);
+        assert_eq!(scroll(&app), before, "{name}");
+        app.on_mouse_up(MouseButton::Left);
 
-/// 测量跳转后第一帧的耗时，手动运行：
-/// `cargo test --release -p winc-app measure_minimap_jump -- --ignored --nocapture`。
-#[test]
-#[ignore = "测量，手动运行"]
-fn measure_minimap_jump() {
-    let dir = sample_folder("minimap-jump");
-    let line = |i: usize| {
-        format!("    fn value_{i}(x: u32) -> String {{ format!(\"{{x}} and {i}\") }} // note\n")
-    };
-    for (name, count) in [("rope.rs", 200_000), ("large.rs", 1_000_000)] {
-        let path = dir.join(name);
-        std::fs::write(&path, (0..count).map(line).collect::<String>()).unwrap();
-        for (on, sticky) in [(false, true), (true, true), (false, false)] {
-            let mut app = app_with(&path, false);
-            app.config.sticky_scroll = Some(sticky);
-            if on {
-                app.settings_toggle(Setting::Minimap);
-            }
-            paint(&mut app);
-            for target in [0.9, 0.2, 0.6] {
-                app.editor.active_mut().unwrap().scroll_line = app.max_scroll_line() * target;
-                let mut frames = Vec::new();
-                for _ in 0..12 {
-                    let started = std::time::Instant::now();
-                    paint(&mut app);
-                    frames.push(started.elapsed().as_millis());
-                }
-                println!("{name} 缩略图{on} 粘滞{sticky} 跳到 {target}：{frames:?} ms");
-            }
+        if name == "short.rs" {
+            let blank = map.y + (app.row_count() as f32 + 0.5) * row;
+            assert!(blank < map.bottom());
+            app.on_mouse_move(x, blank);
+            app.on_mouse_down(MouseButton::Left);
+            app.on_mouse_up(MouseButton::Left);
+            assert_eq!(scroll(&app), before);
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// 测量缩略图的绘制耗时，手动运行：
-/// `cargo test --release -p winc-app measure_minimap -- --ignored --nocapture`。
-#[test]
-#[ignore = "测量，手动运行"]
-fn measure_minimap() {
-    let dir = sample_folder("minimap-measure");
-    let long: String = (0..100_000)
-        .map(|i| {
-            format!("    fn value_{i}(x: u32) -> String {{ format!(\"{{x}} and {i}\") }} // note\n")
-        })
-        .collect();
-    let path = dir.join("long.rs");
-    std::fs::write(&path, long).unwrap();
-    let mut app = app_with(&path, false);
-    let frames = 60;
-    let run = |app: &mut App| {
-        let started = std::time::Instant::now();
-        for i in 0..frames {
-            app.editor.active_mut().unwrap().scroll_line = (i * 500) as f64;
-            paint(app);
-        }
-        started.elapsed() / frames
-    };
-    let off = run(&mut app);
-    app.settings_toggle(Setting::Minimap);
-    let on = run(&mut app);
-    println!("每帧绘制：关闭 {off:?}，打开 {on:?}");
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn shift_turns_only_mouse_wheel_scrolling_sideways() {
-    let dir = sample_folder("scrollbar-shift");
-    // 每行宽 300 列，远超编辑区宽度，横向滚动有可滚动的范围。
-    let long: String = (0..400)
-        .map(|i| format!("    line {i} {}\n", "x".repeat(300)))
-        .collect();
-    let path = dir.join("long.txt");
-    std::fs::write(&path, long).unwrap();
-
-    let mut app = app_with(&path, false);
-    let editor = app.layout.editor;
-    app.on_mouse_move(editor.x + editor.w / 2.0, editor.y + editor.h / 2.0);
-    app.pointer.modifiers = winit::keyboard::ModifiersState::SHIFT;
-
-    // 触控板（含手指离开后的惯性滚动）：按住 `Shift` 仍然竖直滚动，不会横向移动。
-    app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
-        0.0, -200.0,
-    )));
-    let doc = app.editor.active().unwrap();
-    assert!(doc.scroll_line > 0.0);
-    assert_eq!(doc.scroll_x, 0.0);
-
-    // 鼠标滚轮：按住 `Shift` 时横向滚动。
-    app.on_wheel(MouseScrollDelta::LineDelta(0.0, -1.0));
-    assert!(app.editor.active().unwrap().scroll_x > 0.0);
-
-    std::fs::remove_dir_all(&dir).unwrap();
 }

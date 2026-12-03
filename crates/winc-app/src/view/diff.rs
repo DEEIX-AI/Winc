@@ -798,7 +798,7 @@ fn draw_body(
     let mut chars: Vec<char> = Vec::with_capacity(256);
     let mut tokens = Vec::with_capacity(32);
     let mut number = String::new();
-    let view_wrap = view.wrap();
+    let view_wrap = [LEFT, RIGHT].map(|side| view.wrap(side));
 
     draw_fade(app, frame, view, parts, &row_y);
 
@@ -952,7 +952,7 @@ fn draw_body(
         if loaded != Some((side, line)) {
             loaded = Some((side, line));
             line_chars(text_side, line, &mut chars);
-            breaks = match view_wrap {
+            breaks = match view_wrap[side] {
                 Some((width, tab)) => wrap::breaks(&chars, width, tab),
                 None => Breaks::default(),
             };

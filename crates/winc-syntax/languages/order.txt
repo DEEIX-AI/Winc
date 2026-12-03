@@ -23,6 +23,7 @@ perl
 r
 dart
 zig
+jai
 haskell
 elixir
 erlang

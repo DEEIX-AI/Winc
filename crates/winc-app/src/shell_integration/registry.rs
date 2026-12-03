@@ -80,6 +80,7 @@ pub(super) const FILE_TYPES: &[&str] = &[
     "IPP",
     "IPR",
     "IXX",
+    "JAI",
     "JAVA",
     "JBUILDER",
     "JL",

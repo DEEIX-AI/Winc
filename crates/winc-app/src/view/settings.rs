@@ -117,7 +117,15 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     frame.rect_corners(layout.nav, [r, 0.0, 0.0, r], p.group_bg, layout.card);
 
     let search_caret = draw_search(app, frame, layout);
-    draw_nav(app, frame, layout);
+    frame.within(layout.nav_body, |frame| draw_nav(app, frame, layout));
+    // 分类放不下时，列表右侧的滚动条与正文的相同：滚动时或鼠标移到右边缘时显示。
+    let thumb = settings_thumb(layout.nav_body, layout.nav_scroll, layout.nav_max_scroll);
+    let area = thumb.map(|_| layout.nav_body);
+    let look = app.scrollbar_look(ScrollArea::SettingsNav, 0, layout.nav_scroll, area);
+    if let Some(thumb) = thumb {
+        let color = look.color(app.palette.scrollbar, app.palette.scrollbar_active);
+        frame.rounded(thumb, 2.0, color);
+    }
     draw_header(app, frame, layout);
 
     // 滚动内容被限制在标题下方的区域内：滚到上方的行不会压在标题上，滚到下方的行不会绘制到
@@ -861,6 +869,10 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         Setting::EditorRulers => (
             crate::app::rulers_text(&app.config.editor_rulers),
             t!("settings-editor-rulers-none"),
+        ),
+        Setting::FilesExclude => (
+            crate::app::exclude_text(&app.config.files_exclude),
+            t!("settings-files-exclude-none"),
         ),
         Setting::AiBaseUrl => (
             app.config.ai_base_url.clone(),

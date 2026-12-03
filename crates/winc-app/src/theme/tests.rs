@@ -2,13 +2,6 @@
 
 use super::*;
 
-impl Palette {
-    /// 返回默认的深色（`dark` 为 `true`）或浅色主题，供测试和截图使用。
-    pub fn for_dark(dark: bool) -> &'static Palette {
-        if dark { &WINC_NIGHT } else { &WINC_DAY }
-    }
-}
-
 #[test]
 fn file_kinds_follow_whole_names_then_extensions() {
     use FileGlyph::*;

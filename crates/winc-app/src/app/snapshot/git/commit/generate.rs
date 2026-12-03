@@ -121,36 +121,3 @@ fn the_api_key_is_masked_in_settings() {
     assert_eq!(app.config.ai_api_key.as_deref(), Some("sk-1234567890abcd"));
     assert!(app.settings.editing.is_none());
 }
-
-/// 截图：提交卡片底行的「生成提交信息」（`commit-generate`）、设置的 AI 页（`settings-ai`），
-/// 以及 Git 页的开关（`settings-git-generate`）。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_commit_generate() {
-    let Some((mut app, root)) = git_app("git-generate-shot", false) else {
-        return;
-    };
-    app.config.ai_model = Some("gpt-5".into());
-    app.config.git_generate_commit_message = Some(true);
-    app.config.ai_api_key = Some("sk-proj-1234567890abcd".into());
-    app.run_action(Action::ShowCommit);
-    app.layout.sidebar.w = 320.0;
-    app.relayout();
-    app.git.commit.message.set_text("修复");
-    paint(&mut app);
-    let button = app.commit_parts().generate.unwrap();
-    app.on_mouse_move(button.x + 4.0, button.y + 4.0);
-    paint(&mut app);
-    std::thread::sleep(std::time::Duration::from_millis(700));
-    paint(&mut app);
-    shoot(&mut app, "commit-generate");
-    app.show_setting(Setting::AiModel);
-    paint(&mut app);
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    shoot(&mut app, "settings-ai");
-    app.show_setting(Setting::GitGenerateCommitMessage);
-    paint(&mut app);
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    shoot(&mut app, "settings-git-generate");
-    let _ = std::fs::remove_dir_all(&root);
-}

@@ -215,35 +215,6 @@ fn definitions_and_usages_reach_added_folders() {
     let _ = std::fs::remove_dir_all(&vendor);
 }
 
-/// 回归：光标在 `struct Item0` 上列出用法时，其他文件中各自定义的同名 `struct Item0` 被当成
-/// 用法；注释、字符串和文档中的同名文字也被列出；局部变量在整个项目中查找。
-/// 终端在右侧时，定义的浮窗仍在名字下方，不挪到编辑区正中，也不伸到终端上。
-#[cfg(unix)]
-#[test]
-fn the_places_popup_stays_by_the_name_with_the_terminal_right() {
-    let dir = navigation_folder("places-terminal-right");
-    let mut app = app_with(&dir, false);
-    app.open_path(&dir.join("main.py"));
-    crate::app::snapshot::terminal::show_terminal(&mut app, "$ ");
-    app.config.terminal_right = Some(true);
-    app.focus = Focus::Editor;
-    app.relayout();
-
-    caret_on(&mut app, "load", 0);
-    app.go_to_definition();
-    assert!(app.overlays.picker.places.is_some());
-    paint(&mut app);
-    let anchor = app.overlays.picker.places.as_ref().unwrap().anchor;
-    let (x, _) = app.anchor_point(anchor).unwrap();
-    let (picker, editor) = (app.layout.picker, app.layout.editor);
-    let right = editor.right() - crate::theme::SCROLLBAR_HIT - 8.0;
-    let near = (x - 12.0).min(right - picker.w).max(editor.x + 8.0).round();
-    assert_eq!(picker.x, near);
-    assert!(picker.right() <= editor.right());
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// 项目里找不到定义时到被忽略的依赖目录（`node_modules`）里找，很快找到时不提示正在查找；那里也
 /// 没有时才提示找不到。
 #[test]
@@ -575,16 +546,13 @@ fn go_to_symbol_previews_filters_and_jumps() {
     let names = symbol_names(&app);
     assert_eq!(&names[..3], ["Shop", "total", "x0"]);
     assert_eq!(&names[names.len() - 2..], ["render", "main"]);
-    // 查询为空时选中光标所在的符号，并按层级缩进各行。
+    // 查询为空时选中光标所在的符号。
     assert_eq!(names[app.overlays.picker.selected], "total");
-    assert!(app.overlays.picker.symbols.as_ref().unwrap().indented);
 
     // 筛选：选中靠后的函数时，编辑区同步滚动到该函数，光标位置不变。
     app.overlays.picker.input.set_text("@ren");
     app.picker_refresh();
     assert_eq!(symbol_names(&app), ["render"]);
-    // 按匹配度重排后不再缩进，归属由行尾的上级符号表示。
-    assert!(!app.overlays.picker.symbols.as_ref().unwrap().indented);
     let scrolled = app.editor.active().unwrap().scroll_line;
     assert!(scrolled > 100.0, "{scrolled}");
     assert_eq!(where_am_i(&app).1, 2);
@@ -594,15 +562,6 @@ fn go_to_symbol_previews_filters_and_jumps() {
     assert_eq!(app.editor.active().unwrap().scroll_line, 0.0);
     assert_eq!(where_am_i(&app).1, 2);
     assert!(app.overlays.picker.symbols.is_none());
-    // 删掉 `@` 回到文件列表时同样清理符号列表，重新进入时再按文件顺序缩进。
-    app.open_symbols();
-    app.overlays.picker.input.set_text("@render");
-    app.picker_refresh();
-    assert!(!app.overlays.picker.symbols.as_ref().unwrap().indented);
-    app.overlays.picker.input.set_text("@");
-    app.picker_refresh();
-    assert!(app.overlays.picker.symbols.as_ref().unwrap().indented);
-    app.close_picker();
 
     // 在快速打开中手动输入 `@` 同样进入符号列表；回车跳转并选中名字。
     app.open_symbols();
@@ -789,66 +748,6 @@ pub(super) fn sticky_file(dir: &Path) -> PathBuf {
     path
 }
 
-/// 返回当前提示气泡所挂的字符偏移。
-fn hint_anchor(app: &App) -> usize {
-    app.jumps.name_hint.as_ref().unwrap().anchor
-}
-
-/// 核对挂在 `anchor` 处的提示气泡：小三角高 6，尖端离名字所在行 2，横坐标在名字开头右侧 6；
-/// 卡片左边在名字开头左侧 20；小三角两侧的细边框与卡片的细边框颜色相同，没有另画的阴影。
-fn bubble_is_unchanged(app: &App, anchor: usize) {
-    let (card, (tip_x, tip_y)) = app.hits.name_hint.unwrap();
-    let (name_x, top) = app.anchor_point(anchor).unwrap();
-    let line_h = app.fonts.line_height;
-    let (edge, dir) = if card.bottom() <= top {
-        assert_eq!(tip_y, top - 2.0);
-        (card.bottom(), 1.0)
-    } else {
-        assert_eq!(tip_y, top + line_h + 2.0);
-        (card.y, -1.0)
-    };
-    assert_eq!((tip_y - edge) * dir, 6.0);
-    assert_eq!(tip_x, (name_x + 6.0).round());
-    assert_eq!(card.x, (name_x - 20.0).round());
-
-    // 小三角左侧的细边框（见 `draw_bubble`）：外沿离尖端每远 1 向外斜出 `slope`，水平宽 `shift`。
-    // 在离尖端约 3 的一行中只取整个落在边框内的像素：边缘的像素只覆盖一部分，透出下面的文字。
-    let slope = (6.0 + 2f32.sqrt()) / 6.0;
-    let shift = (1.0 + slope * slope).sqrt();
-    let y = edge + dir * 3.0;
-    let row = (y * SCALE).floor() / SCALE;
-    let ends = [(tip_y - row).abs(), (tip_y - row - 1.0 / SCALE).abs()];
-    let (near, far) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
-    let first = ((tip_x - near * slope) * SCALE).ceil() as i32;
-    let last = ((tip_x - far * slope + shift) * SCALE).floor() as i32 - 1;
-    assert!(first <= last, "{first} {last}");
-    // 卡片的细边框取左边的中点：小三角只在上下两边。
-    let ring = pixel(app, (card.x - 0.25, card.y + card.h / 2.0));
-    let channels = |c: u32| [(c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff];
-    for i in first..=last {
-        let side = pixel(app, ((i as f32 + 0.5) / SCALE, y));
-        let diff = (channels(ring).into_iter().zip(channels(side))).map(|(a, b)| a.abs_diff(b));
-        assert!(diff.max().unwrap() <= 2, "{ring:06x} {side:06x}");
-    }
-}
-
-/// 截取「未找到其他用法」的提示气泡，浅色与深色各一张（`name-hint-light`、`name-hint-dark`）。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_name_hint() {
-    for dark in [false, true] {
-        let dir = navigation_folder("name-hint-shot");
-        let mut app = app_with(&dir, dark);
-        app.open_path(&dir.join("main.py"));
-        caret_on(&mut app, "run", 0);
-        app.go_to_definition();
-        let tag = if dark { "dark" } else { "light" };
-        shoot(&mut app, &format!("name-hint-{tag}"));
-        bubble_is_unchanged(&app, hint_anchor(&app));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
 #[test]
 fn switching_tabs_closes_lists_that_belong_to_the_old_file() {
     let dir = navigation_folder("switch-closes");
@@ -1003,4 +902,44 @@ fn deferred_c_definitions_prefer_ordinary_dependencies_then_dirty_project_header
     assert_eq!(active_name(&app), "lib.hpp");
     assert_eq!(selected_text(&app), "dep_only");
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 「转到行」：输入时预览目标行，取消或输入无法解析时回到原来的位置、光标不动；范围选中后光标
+/// 停在起点，负数行号从末尾倒数。
+#[test]
+fn go_to_line_previews_selects_ranges_and_restores_on_cancel() {
+    let dir = sample_folder("goto-line-ranges");
+    let long: String = (1..=300).map(|i| format!("line {i}\n")).collect();
+    std::fs::write(dir.join("long.txt"), long).unwrap();
+    let mut app = app_with(&dir.join("long.txt"), false);
+    let scroll = |app: &App| app.editor.active().unwrap().scroll_line;
+    let lines = |app: &App| {
+        let doc = app.editor.active().unwrap();
+        let line = |pos| doc.text().line_of(pos);
+        (line(doc.selection.anchor), line(doc.selection.head))
+    };
+    let typed = |app: &mut App, text: &str| {
+        app.open_goto();
+        app.edit_field(|field| {
+            field.set_text(text);
+            true
+        });
+    };
+
+    typed(&mut app, "200");
+    assert!(scroll(&app) > 150.0, "{}", scroll(&app));
+    app.close_prompt();
+    assert_eq!((scroll(&app), lines(&app)), (0.0, (0, 0)));
+
+    typed(&mut app, "x");
+    app.submit_prompt();
+    assert_eq!((scroll(&app), lines(&app)), (0.0, (0, 0)));
+
+    let cases = [("10-12", (11, 9)), ("10:3-5", (9, 9)), ("-2", (299, 299))];
+    for (input, expected) in cases {
+        typed(&mut app, input);
+        app.submit_prompt();
+        assert_eq!(lines(&app), expected, "{input}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

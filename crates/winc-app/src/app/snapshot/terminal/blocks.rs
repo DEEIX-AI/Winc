@@ -23,13 +23,6 @@ fn command(cmd: &str, output: &[&str], exit: i32) -> String {
     out
 }
 
-/// 已按回车执行 `sleep 2`、尚无输出时的屏幕：光标停在下一行行首。
-fn sleeping() -> String {
-    format!(
-        "\x1b]133;A\x07$ \x1b]133;B\x07sleep 2\r\n\x1b]133;C;nonce={NONCE};cmdline_url=sleep%202\x07"
-    )
-}
-
 /// 当前目录（OSC 7）。
 fn cwd(dir: &std::path::Path) -> String {
     format!("\x1b]7;file://host{}\x07", dir.display())
@@ -170,21 +163,6 @@ fn the_menu_on_a_command_copies_it_and_its_output() {
     let (_, items) = right_click(&mut app, 1);
     assert_eq!(items[2], (MenuCommand::Rerun, false));
 
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_terminal_running() {
-    let dir = sample_folder("terminal-running-shot");
-    for dark in [false, true] {
-        let mut app = app_with(&dir.join("short.rs"), dark);
-        let screen = [command("ls", &["a", "b"], 0), sleeping()].concat();
-        let mut term = show_terminal(&mut app, &screen);
-        sync_blocks(&mut app, &mut term);
-        let theme = if dark { "dark" } else { "light" };
-        shoot(&mut app, &format!("terminal-running-{theme}"));
-    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

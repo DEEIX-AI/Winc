@@ -70,9 +70,7 @@ jobs:
       # Artifacts do not keep file modes, and some packages copy the servers as they are.
       - name: Restore executable bits
         run: chmod +x target/remote-server/winc-server-*
-      # Arch Linux itself is x86_64 only.
       - name: Bundle and verify Arch package
-        if: inputs.arch == 'x64'
         run: bash release/linux/arch/package.sh "$TARGET"
       - name: Bundle and verify RPM package
         run: bash release/linux/rpm/package.sh "$TARGET"

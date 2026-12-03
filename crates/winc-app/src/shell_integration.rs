@@ -20,37 +20,17 @@ pub(crate) struct Integration {
     pub types: bool,
 }
 
-#[cfg(test)]
-thread_local! {
-    /// 本线程的测试是否把「系统集成」一组列出来（见 [`list_in_tests`]）。
-    static LISTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// 让本线程的测试列出「系统集成」一组及其全部各项：在其他平台上截图用。
-#[cfg(test)]
-pub(crate) fn list_in_tests(on: bool) {
-    LISTED.set(on);
-}
-
-/// 本线程的测试是否要求列出这一组；不是测试时为否。
-fn listed_in_tests() -> bool {
-    #[cfg(test)]
-    return LISTED.get();
-    #[cfg(not(test))]
-    false
-}
-
 /// 设置中是否列出「系统集成」一组：只在 Windows 上。
 pub(crate) fn available() -> bool {
-    cfg!(windows) || listed_in_tests()
+    cfg!(windows)
 }
 
 /// 设置中是否列出「关联文件类型」：由安装程序装在当前用户之下时才有各类型的登记可列。
 pub(crate) fn types_available() -> bool {
     #[cfg(windows)]
-    return windows::per_user() || listed_in_tests();
+    return windows::per_user();
     #[cfg(not(windows))]
-    listed_in_tests()
+    false
 }
 
 /// 读出右键菜单和文件类型此刻的状态；其他平台上都是关。

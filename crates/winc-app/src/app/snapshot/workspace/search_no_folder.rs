@@ -1,4 +1,4 @@
-//! 未打开目录时的侧栏搜索：只搜打开的文件和未命名的文档，打开、关闭目录时的切换，以及截图。
+//! 未打开目录时的侧栏搜索：只搜打开的文件和未命名的文档，打开、关闭目录时的切换。
 
 use super::*;
 use crate::app::input::context_menu::{MenuCommand, MenuTarget};
@@ -103,29 +103,5 @@ fn opening_and_closing_a_folder_switches_the_search_scope() {
     let query = app.panels.global.query.view.area;
     click(&mut app, center(query));
     assert_eq!(app.focus, Focus::GlobalQuery);
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 截图：未打开目录时的搜索面板，查找内容为空时的「打开目录」，以及展开过滤条件后的结果。
-#[test]
-#[ignore = "手动生成截图"]
-fn search_sidebar_no_folder_screenshots() {
-    let dir = sample_folder("search-sidebar-no-folder-screenshots");
-    for (dark, theme) in [(false, "light"), (true, "dark")] {
-        let mut app = blank_app(dark);
-        open_documents(&mut app, &dir);
-        app.open_global_search(false);
-        app.panels.global.query.set_text("");
-        app.global_changed(true);
-        shoot(&mut app, &format!("search-sidebar-no-folder-{theme}"));
-        app.panels.global.details_open = true;
-        app.panels.global.query.insert("main");
-        app.global_changed(true);
-        finish_search(&mut app);
-        shoot(
-            &mut app,
-            &format!("search-sidebar-no-folder-results-{theme}"),
-        );
-    }
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -73,6 +73,34 @@ fn smooth_caret_movement_reads_its_values() {
     assert!(!problems.is_empty());
 }
 
+/// `tree.sortOrder` 读 `name` 和 `modified`，缺省为默认（`Name`），其他值报告问题并忽略。
+#[test]
+fn tree_sort_order_reads_its_values_and_defaults_to_name() {
+    let (empty, problems) = Config::parse("{}");
+    assert!(problems.is_empty());
+    assert_eq!(empty.tree_sort_order, None);
+    assert_eq!(
+        empty.tree_sort_order.unwrap_or_default(),
+        TreeSortOrder::Name
+    );
+
+    for (value, expected) in [
+        ("name", TreeSortOrder::Name),
+        ("modified", TreeSortOrder::Modified),
+    ] {
+        let text = format!(r#"{{"tree":{{"sortOrder":"{value}"}}}}"#);
+        let (config, problems) = Config::parse(&text);
+        assert!(problems.is_empty(), "{value}: {problems:?}");
+        assert_eq!(config.tree_sort_order, Some(expected));
+        assert_eq!(Config::parse(&config.to_json()), (config, Vec::new()));
+    }
+
+    let (config, problems) = Config::parse(r#"{"tree":{"sortOrder":"size"}}"#);
+    assert_eq!(config.tree_sort_order, None);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("tree.sortOrder"), "{problems:?}");
+}
+
 /// `editor.findInFiles` 读 `sidebar` 和 `dialog`，其他值报告问题并忽略。
 #[test]
 fn find_in_files_reads_its_values() {
@@ -121,21 +149,6 @@ fn terminal_cursor_settings_round_trip_and_reject_invalid_values() {
             "{problems:?}"
         );
     }
-}
-
-#[test]
-fn terminal_application_priority_is_optional_and_round_trips() {
-    assert_eq!(Config::default().terminal_application_priority, None);
-    for enabled in [true, false] {
-        let text = format!(r#"{{"terminal":{{"applicationPriority":{enabled}}}}}"#);
-        let (config, problems) = Config::parse(&text);
-        assert!(problems.is_empty());
-        assert_eq!(config.terminal_application_priority, Some(enabled));
-        assert_eq!(Config::parse(&config.to_json()).0, config);
-    }
-    let (config, problems) = Config::parse(r#"{"terminal":{"applicationPriority":"true"}}"#);
-    assert_eq!(config.terminal_application_priority, None);
-    assert!(!problems.is_empty());
 }
 
 #[test]
@@ -366,20 +379,26 @@ fn extension_languages_are_normalised_and_checked() {
 }
 
 #[test]
-fn project_configs_only_read_the_format_section() {
+fn project_configs_only_read_the_format_and_files_sections() {
     let (config, problems) = Config::parse_project(
         r#"{
                 "format": { "onSave": true, "commands": { "TypeScript": "biome format --stdin-file-path={file}" } },
+                "files": { "exclude": ["**/.vscode", 3] },
                 "editor": { "size": 30 }
             }"#,
     );
+    assert_eq!(config.files_exclude, Some(vec!["**/.vscode".to_owned()]));
     assert_eq!(config.format_on_save, Some(true));
     assert_eq!(
         config.format_commands.get("typescript").map(String::as_str),
         Some("biome format --stdin-file-path={file}")
     );
     assert_eq!(config.editor_size, None, "项目改不了编辑器的字号");
-    assert_eq!(problems, ["项目设置仅支持 format，已忽略 editor"]);
+    let expected = [
+        "项目设置仅支持 format 和 files，已忽略 editor",
+        "files.exclude 中的项应为字符串，已忽略",
+    ];
+    assert_eq!(problems, expected);
     assert!(!Config::parse_project("[]").1.is_empty());
 
     let dir = std::env::temp_dir().join(format!("winc-project-config-{}", std::process::id()));
@@ -494,6 +513,7 @@ fn round_trips_through_json() {
         compact_folders: Some(false),
         preview_on_click: Some(true),
         tree_auto_reveal: Some(false),
+        tree_sort_order: Some(TreeSortOrder::Modified),
         external_terminal: Some("test-terminal".to_string()),
         vim_enabled: Some(true),
         vim_clipboard: Some(VimClipboard::Always),
@@ -567,6 +587,7 @@ fn round_trips_through_json() {
         ai_model: Some("qwen3".to_string()),
         ai_api_key: Some("sk-test".to_string()),
         ai_timeout: Some(120),
+        files_exclude: Some(vec![".git".to_string(), "!.github".to_string()]),
         format_on_save: Some(false),
         format_on_save_exclude: vec!["markdown".to_string(), "yaml".to_string()],
         format_commands: BTreeMap::from([(

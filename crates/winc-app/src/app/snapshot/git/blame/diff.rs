@@ -183,25 +183,3 @@ fn a_history_diff_keeps_blame_across_its_files() {
     assert_eq!(summary(&app, RIGHT, 0).as_deref(), Some("换端口"));
     let _ = std::fs::remove_dir_all(&root);
 }
-
-/// 截图：差异两侧都开着逐行追溯（`diff-blame`）。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_diff_blame() {
-    let Some((mut app, root)) = git_app("git-diff-blame-shot", false) else {
-        return;
-    };
-    blame_repo(&root);
-    let file = root.join("src/server.rs");
-    let text = std::fs::read_to_string(&file).unwrap();
-    let text = text.replace("        handle(stream);\n", "        handle(stream)?;\n");
-    std::fs::write(&file, text).unwrap();
-    app.git_refresh();
-    app.git_preview_changes(&file);
-    app.toggle_diff_blame();
-    paint(&mut app);
-    let column = parts(&app).panes[LEFT].blame;
-    app.on_mouse_move(column.x + 40.0, column.y + 2.5 * app.fonts.line_height);
-    shoot(&mut app, "diff-blame");
-    let _ = std::fs::remove_dir_all(&root);
-}

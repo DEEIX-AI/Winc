@@ -35,10 +35,11 @@ export function releaseAssets(platform, version) {
     directory, extension: suffix, update: role === "update", feed: role === "feed",
     name: role === "feed" ? suffix : `Winc-${version}-${platform}${suffix}`,
   }));
-  if (platform === "linux-x64" && /^\d+\.\d+\.\d+$/.test(version)) {
+  const archMachine = { "linux-x64": "x86_64", "linux-arm64": "aarch64" }[platform];
+  if (archMachine && /^\d+\.\d+\.\d+$/.test(version)) {
     assets.push({
       directory: "arch", extension: ".pkg.tar.zst", update: false, feed: false,
-      name: `winc-${version}-1-x86_64.pkg.tar.zst`,
+      name: `winc-${version}-1-${archMachine}.pkg.tar.zst`,
     });
   }
   return assets;

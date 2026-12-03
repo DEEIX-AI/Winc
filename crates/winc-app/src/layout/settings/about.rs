@@ -9,6 +9,9 @@ use cpui_render::Rect;
 /// 社区群组（Telegram）的地址。
 const COMMUNITY_URL: &str = "https://t.me/deeix_chat";
 
+/// 官网赞助页的地址：页面上列出各种赞助方式，渠道变化时不必改动应用。
+const SPONSOR_URL: &str = "https://winc.si/sponsor";
+
 /// 链接文字与其后外链箭头之间的距离，加上箭头的宽度（逻辑像素）。
 pub const LINK_ICON_W: f32 = 6.0 + 9.0;
 
@@ -72,6 +75,7 @@ pub fn about_value(setting: Setting) -> Option<String> {
         Setting::Website => env!("CARGO_PKG_HOMEPAGE"),
         Setting::Repository => env!("CARGO_PKG_REPOSITORY"),
         Setting::Community => COMMUNITY_URL,
+        Setting::Sponsor => SPONSOR_URL,
         Setting::License => env!("CARGO_PKG_LICENSE"),
         _ => return None,
     };
@@ -86,6 +90,7 @@ pub fn about_link(setting: Setting) -> Option<String> {
         Setting::Website => env!("CARGO_PKG_HOMEPAGE").to_owned(),
         Setting::Repository => repository.to_owned(),
         Setting::Community => COMMUNITY_URL.to_owned(),
+        Setting::Sponsor => SPONSOR_URL.to_owned(),
         Setting::License => format!("{repository}/blob/HEAD/LICENSE"),
         _ => return None,
     })

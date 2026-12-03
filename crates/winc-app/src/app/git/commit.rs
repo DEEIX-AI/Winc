@@ -541,6 +541,8 @@ pub enum CommitTarget {
     History(HistoryTarget),
     /// 储藏一组的标题：收起或展开。
     Stashes,
+    /// 删除储藏组中的全部条目。
+    StashDropAll,
     /// 第几条储藏（`GitState::stashes` 的下标）那一行：在预览标签里看它的改动。
     Stash(usize),
     /// 正在查看的储藏下面列出的一个文件（`PeekView::files` 的下标）：在预览标签里看它。
@@ -1002,6 +1004,7 @@ impl CommitState {
     /// 清掉选中的文件和多选（换目录时）。
     pub(crate) fn clear_selection(&mut self) {
         self.selected = None;
+        self.other_selected = None;
         self.marked.clear();
         self.anchor = None;
         self.cursor = None;

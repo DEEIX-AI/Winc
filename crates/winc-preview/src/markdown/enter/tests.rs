@@ -217,8 +217,9 @@ fn items_after_a_new_one_are_renumbered() {
     assert!(renumber("- ", ["- 乙"].iter()).is_empty());
     // 引用中的列表、位数变化的序号。
     assert_eq!(renumber("> 10. ", ["> 10. 乙"].iter()), vec![(0, 2..4, 11)]);
-    // 上一层的项不属于这个列表。
+    // 上一层的项、分隔符不同（`.` 与 `)`）的项不属于这个列表。
     assert!(renumber("   2. ", ["2. 外层"].iter()).is_empty());
+    assert!(renumber("1. ", ["5) 乙"].iter()).is_empty());
 }
 
 #[test]
@@ -335,4 +336,28 @@ fn task_boxes_are_found_after_quotes_and_markers() {
     assert_eq!(task_box("- [ ] 甲"), Some((2, false)));
     assert_eq!(task_box("> 1. [x] 乙"), Some((5, true)));
     assert_eq!(task_box("- 丙"), None);
+}
+
+#[test]
+fn extra_spaces_after_a_marker_are_deleted_one_by_one() {
+    // 记号后多于一个空格时按普通删除逐个删空格，不提前移除记号。
+    assert_eq!(delete("-  "), None);
+    assert_eq!(delete("1.   "), None);
+    assert!(is_empty_top_level_list_marker("- ", ""));
+    assert!(is_empty_top_level_list_marker("4. ", "  "));
+    assert!(!is_empty_top_level_list_marker("4.  ", ""));
+    assert!(!is_empty_top_level_list_marker("  - ", ""));
+    assert!(!is_empty_top_level_list_marker("- [ ] ", ""));
+    assert!(!is_empty_top_level_list_marker("- ", "乙"));
+}
+
+/// 去掉中间的空行后，下一项与上一项是否属于同一个列表：记号同种才算。
+#[test]
+fn items_of_the_same_list_are_recognised_above_blank_lines() {
+    assert!(same_list("1. dd", ["2. ff", "1. aa"].iter().copied()));
+    assert!(same_list("1. dd", ["   - 子项", "2. ff"].iter().copied()));
+    assert!(same_list("- dd", ["- ff"].iter().copied()));
+    assert!(!same_list("- dd", ["2. ff"].iter().copied()));
+    assert!(!same_list("1) dd", ["2. ff"].iter().copied()));
+    assert!(!same_list("1. dd", ["普通段落"].iter().copied()));
 }

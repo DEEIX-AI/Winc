@@ -141,14 +141,16 @@ fn list(
         return;
     };
     let mut matcher = matcher;
+    let parent = root.join(dir);
+    let (_, rules) = winc_search::rules_for(&parent);
     for entry in entries.flatten() {
         let Some(name) = entry.name.to_str() else {
             continue;
         };
-        if HIDDEN.contains(&name) {
+        let kind = entry.kind;
+        if rules.excludes_child(&parent, name, kind.is_dir()) {
             continue;
         }
-        let kind = entry.kind;
         // `entry.path()` 需要分配，只为符号链接计算。
         let file = kind.is_file() || kind.is_symlink() && is_listed_file(kind, &entry.path());
         if !file && !kind.is_dir() {

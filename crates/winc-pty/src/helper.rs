@@ -1022,6 +1022,8 @@ fn environment(env: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<(Vec<u8>, Vec<u8>)> {
         b"VSCODE_",
         b"WT_",
     ];
+    // 集成脚本（以及 Windows 原生 shell 的环境加载）读取的设置。
+    const SCRIPT_VARS: &[&[u8]] = &[b"WINC_PROMPT", b"WINC_PYTHON", b"WINC_PYTHON_ENV"];
     const REPLACED: &[&[u8]] = &[
         b"TERM",
         b"COLORTERM",
@@ -1030,12 +1032,12 @@ fn environment(env: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<(Vec<u8>, Vec<u8>)> {
     ];
     let mut env: Vec<_> = env
         .into_iter()
-        // winc 自己用的变量不给 shell；WINC_PROMPT、WINC_PYTHON 留给集成脚本，脚本读完即删除。
+        // winc 自己用的变量不给 shell；`SCRIPT_VARS` 留给集成脚本，脚本读完即删除。
         .filter(|(key, _)| {
             !REPLACED.contains(&&key[..])
                 && !SESSION.contains(&&key[..])
                 && !SESSION_PREFIXES.iter().any(|p| key.starts_with(p))
-                && (!key.starts_with(b"WINC_") || key == b"WINC_PROMPT" || key == b"WINC_PYTHON")
+                && (!key.starts_with(b"WINC_") || SCRIPT_VARS.contains(&&key[..]))
         })
         .collect();
     // 只声明编码的区域名：macOS 上是 `UTF-8`，其他系统上是 `C.UTF-8`。

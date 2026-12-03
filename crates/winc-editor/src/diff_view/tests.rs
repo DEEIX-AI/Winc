@@ -3,6 +3,8 @@
 
 use super::*;
 
+mod wrap;
+
 fn view(old: &str, new: &str) -> DiffView {
     let language = winc_syntax::detect("a.rs");
     DiffView::new(

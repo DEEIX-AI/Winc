@@ -36,11 +36,12 @@ impl App {
         let cancel = Cancel::default();
         self.git.line_counts_running = Some(cancel.clone());
         let slot = Arc::clone(&self.git.line_counts_done);
+        let cache = Arc::clone(&self.git.untracked_lines);
         self.spawn_git(UserEvent::GitStatus, move |tool| {
             let Ok(git) = tool else {
                 return;
             };
-            let counts = git.line_counts(&root, &status, &cancel);
+            let counts = git.line_counts(&root, &status, &cache, &cancel);
             if !cancel.is_cancelled() {
                 *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some((serial, counts));
             }

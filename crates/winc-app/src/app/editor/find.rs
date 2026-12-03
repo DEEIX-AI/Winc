@@ -3,6 +3,7 @@
 //! 查找条的状态由 [`Search`] 保存；本模块负责打开、更新和关闭它，并把当前匹配滚动到可见
 //! 区域。跳转条只解析行号和列号。
 
+use winc_editor::goto::{self, TargetPos};
 use winc_i18n::t;
 
 use super::*;
@@ -590,7 +591,7 @@ impl App {
             return;
         }
         self.finish_name_input();
-        let field = TextField::with_filter(|c| c.is_ascii_digit() || c == ':');
+        let field = TextField::with_filter(|c| c.is_ascii_digit() || matches!(c, ':' | ',' | '-'));
         self.open_prompt(PromptKind::GoTo, field);
     }
 
@@ -622,11 +623,58 @@ impl App {
         self.request_redraw();
     }
 
-    /// 关闭跳转条以及文件树中的名称输入行。
+    /// 预览跳转：把 `target` 的起点所在的行滚动到可见区域顶部起约 1/3 处，不移动光标；`target`
+    /// 为 `None` 时回到预览前的位置。
+    ///
+    /// 第一次预览时记下当前的滚动位置（[`InputBars::goto_origin`]），由 [`App::end_goto_preview`]
+    /// 清除。
+    pub(in crate::app) fn preview_goto(&mut self, target: Option<TargetPos>) {
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        let origin = (doc.id, doc.scroll_line, doc.scroll_x);
+        let line = target.map(|target| doc.text().line_of(target.resolve(doc.text()).0));
+        self.bars.goto_origin.get_or_insert(origin);
+        match line {
+            Some(line) => self.scroll_to_line(line, 1.0 / 3.0, true),
+            None => self.scroll_to_goto_origin(),
+        }
+        self.request_redraw();
+    }
+
+    /// 结束跳转的预览：`keep` 为假时回到预览前的滚动位置。
+    pub(in crate::app) fn end_goto_preview(&mut self, keep: bool) {
+        if !keep {
+            self.scroll_to_goto_origin();
+        }
+        self.bars.goto_origin = None;
+    }
+
+    /// 回到预览前记下的滚动位置。
+    fn scroll_to_goto_origin(&mut self) {
+        let Some((id, line, x)) = self.bars.goto_origin else {
+            return;
+        };
+        if let Some(doc) = self.editor.document_mut(id) {
+            set_scroll_line(doc, line);
+            doc.scroll_x = x;
+        }
+        if self
+            .scroll
+            .glide
+            .as_ref()
+            .is_some_and(|glide| glide.doc == id)
+        {
+            self.scroll.glide = None;
+        }
+    }
+
+    /// 关闭跳转条以及文件树中的名称输入行；「转到行」没有确认时回到预览前的位置。
     pub(in crate::app) fn close_prompt(&mut self) {
         self.bars.goto_input = None;
         self.panels.name_input = None;
         self.ime.field_preedit.clear();
+        self.end_goto_preview(false);
         self.relayout();
         self.request_redraw();
     }
@@ -658,16 +706,27 @@ impl App {
         self.request_redraw();
     }
 
-    /// 跳转到 `input` 指定的「行:列」（从 1 起），并把目标行滚动到可见区域顶部起约 1/3 处。
-    ///
-    /// 无法解析的部分按 1 处理；省略列时跳到行首。
+    /// 跳转到「转到行」中输入的位置（见 [`goto::parse_position`]）；无法解析时回到预览前的位置，
+    /// 光标不动。
     pub(in crate::app) fn goto_line(&mut self, input: &str) {
-        let mut parts = input
-            .split(':')
-            .map(|s| s.trim().parse::<usize>().unwrap_or(1).max(1) - 1);
-        let line = parts.next().unwrap_or(0);
-        let col = parts.next().unwrap_or(0);
-        self.go_to(line, col, 0);
+        let target = goto::parse_position(input);
+        self.end_goto_preview(target.is_some());
+        if let Some(target) = target {
+            self.go_to_target(target);
+        }
+    }
+
+    /// 选中 `target` 指定的位置或范围，并把起点所在的行滚动到可见区域顶部起约 1/3 处。
+    ///
+    /// 范围的光标停在起点：范围比窗口高时，显示的是起点而不是终点。
+    pub(in crate::app) fn go_to_target(&mut self, target: TargetPos) {
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        let (start, end) = target.resolve(doc.text());
+        let line = doc.text().line_of(start);
+        self.scroll_to_line(line, 1.0 / 3.0, false);
+        self.select(end, start);
     }
 
     /// 选中第 `line` 行第 `col` 列起的 `len` 个字符（行号、列号都从 0 起），并把该行滚动到可见

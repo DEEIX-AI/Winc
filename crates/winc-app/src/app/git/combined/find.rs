@@ -84,11 +84,7 @@ impl App {
             return;
         };
         tab.found = Some((start, end));
-        for section in &mut tab.sections {
-            if let Body::Ready(view) = &mut section.body {
-                view.read_selection = None;
-            }
-        }
+        tab.select_section(i);
         let section = &mut tab.sections[i];
         section.folded = false;
         let Body::Ready(view) = &mut section.body else {

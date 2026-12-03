@@ -1,4 +1,4 @@
-//! 交互请求通过真实管道的应用测试和手动截图。
+//! 交互请求通过真实管道的应用测试。
 
 use winc_editor::Command;
 use winc_syntax::{Token, TokenKind};
@@ -24,9 +24,21 @@ pub(super) fn attach(mut app: App, key: ServerKey) -> App {
 }
 
 /// 返回解析补全候选时在后台等待 0.5 秒再应答、不阻塞其他请求的服务器脚本。
+///
+/// 后台的应答可能与主循环的应答同时写出，各条消息加锁整条写出，消息头与正文不会交错。
 pub(super) fn slow_resolve() -> String {
+    let send = r#"send() {
+    printf 'Content-Length: %s\r\n\r\n%s' "${#1}" "$1"
+}"#;
+    let locked = r#"send() {
+    until mkdir "$trace.lock" 2>/dev/null; do sleep 0.01; done
+    printf 'Content-Length: %s\r\n\r\n%s' "${#1}" "$1"
+    rmdir "$trace.lock"
+}"#;
+    assert!(SERVER.contains(send), "服务器脚本的 send 已改动");
     let reply = r#""// imported\n"}]}'"#;
     SERVER
+        .replace(send, locked)
         .replace(
             "\"completionItem/resolve\"'*)\n            reply",
             "\"completionItem/resolve\"'*)\n            sleep 0.5 && reply",
@@ -467,129 +479,6 @@ fn lsp_symbols_feed_the_picker_and_sticky_ranges() {
     assert_eq!(scopes.len(), 1);
     assert_eq!(scopes[0].start, 0);
     assert_eq!(scopes[0].end, Some(2));
-    finish_server_fixture(app, dir);
-}
-
-/// 截取带有代码和普通说明的悬停提示；浅色与深色各一张，深色的文件名以 `-dark` 结尾（以下同）。
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_lsp_hover() {
-    for dark in [false, true] {
-        let tag = if dark { "-dark" } else { "" };
-        let (mut app, dir, _) = ready("shot-lsp-hover");
-        use_theme(&mut app, dark);
-        app.jump_to(0, 3, 0);
-        app.show_lsp_hover();
-        wait_for(&mut app, |app| app.lsp_hover_card().is_some());
-        shoot(&mut app, &format!("lsp-hover{tag}"));
-        finish_server_fixture(app, dir);
-    }
-}
-
-/// 截取带类别图标和签名说明的补全卡片。
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_lsp_completion() {
-    for dark in [false, true] {
-        let tag = if dark { "-dark" } else { "" };
-        let (mut app, dir, _) = ready("shot-lsp-completion");
-        use_theme(&mut app, dark);
-        app.show_lsp_completion();
-        wait_for(&mut app, |app| {
-            matches!(
-                app.preview.markdown.suggest.hits.first(),
-                Some(Hit::LanguageServer(..))
-            )
-        });
-        shoot(&mut app, &format!("lsp-completion{tag}"));
-        finish_server_fixture(app, dir);
-    }
-}
-
-/// 截取补全列表旁选中候选的说明卡片。
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_lsp_completion_doc() {
-    for dark in [false, true] {
-        let tag = if dark { "-dark" } else { "" };
-        let (mut app, dir, _) = ready("shot-lsp-completion-doc");
-        use_theme(&mut app, dark);
-        app.show_lsp_completion();
-        wait_for(&mut app, |app| app.preview.markdown.suggest.hits.len() == 2);
-        step(&mut app, NamedKey::ArrowDown);
-        idle(&mut app);
-        wait_for(&mut app, |app| doc_texts(app) == MAINLAND_DOC);
-        shoot(&mut app, &format!("lsp-completion-doc{tag}"));
-        finish_server_fixture(app, dir);
-    }
-}
-
-/// 截取强调活动参数的签名提示。
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_lsp_signature() {
-    for dark in [false, true] {
-        let tag = if dark { "-dark" } else { "" };
-        let (mut app, dir, _) = ready("shot-lsp-signature");
-        use_theme(&mut app, dark);
-        open_signature(&mut app);
-        shoot(&mut app, &format!("lsp-signature{tag}"));
-        finish_server_fixture(app, dir);
-    }
-}
-
-/// 截取编辑区行号栏的快速修复灯泡和操作菜单。
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_lsp_code_actions() {
-    for dark in [false, true] {
-        let tag = if dark { "-dark" } else { "" };
-        let (mut app, dir, _) = ready("shot-lsp-code-actions");
-        use_theme(&mut app, dark);
-        idle(&mut app);
-        wait_for(&mut app, |app| app.lsp_action_line().is_some());
-        shoot(&mut app, &format!("lsp-code-action-bulb{tag}"));
-        show_actions(&mut app);
-        shoot(&mut app, &format!("lsp-code-action-menu{tag}"));
-        finish_server_fixture(app, dir);
-    }
-}
-
-/// 截取服务器格式化后仍可编辑的文档。
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_lsp_format() {
-    let (mut app, dir, _) = ready("shot-lsp-format");
-    app.format_active();
-    wait_for(&mut app, |app| text(app).starts_with("fn pretty_main("));
-    shoot(&mut app, "lsp-format");
-    finish_server_fixture(app, dir);
-}
-
-/// 截取带语义标记的正常编辑区。
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_lsp_semantic_highlighting() {
-    let (mut app, dir, _) = ready("shot-lsp-semantic");
-    idle(&mut app);
-    wait_for(&mut app, |app| token(app).is_some());
-    shoot(&mut app, "lsp-semantic-highlighting");
-    finish_server_fixture(app, dir);
-}
-
-/// 截取服务器提供的符号列表和大纲。
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_lsp_document_symbols() {
-    let (mut app, dir, _) = ready("shot-lsp-symbols");
-    show_symbols(&mut app);
-    shoot(&mut app, "lsp-document-symbols");
-    app.close_picker();
-    app.show_outline();
-    app.sync_outline(Instant::now() + Duration::from_secs(1));
-    shoot(&mut app, "lsp-outline-symbols");
-    crate::app::scroll::set_scroll_line(app.editor.active_mut().unwrap(), 1.25);
-    shoot(&mut app, "lsp-sticky-symbols");
     finish_server_fixture(app, dir);
 }
 

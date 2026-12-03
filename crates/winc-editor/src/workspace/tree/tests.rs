@@ -688,6 +688,34 @@ fn a_folder_in_a_wsl_distro_is_named_with_the_distro() {
     assert_eq!(in_distro("Debian", &root), "/ [WSL: Debian]");
 }
 
+/// 附加文件夹的边界：新建、改名限制在所在的文件夹内；文件夹本身不能改名，也不能移进另一个
+/// 文件夹；已在某个文件夹之内、包含某个文件夹的目录不能再加入；根目录不能移除。
+#[test]
+fn extra_folders_keep_their_boundaries() {
+    let base = crate::test_util::scratch("ws-folders");
+    fs::create_dir_all(base.join("main/src")).unwrap();
+    fs::create_dir_all(base.join("other")).unwrap();
+    let mut ws = Workspace::open(&base.join("main")).unwrap();
+    let main = ws.root.clone();
+    let other = ws.add_folder(&base.join("other")).unwrap();
+
+    let made = ws.create(&other, "new.txt", EntryKind::File).unwrap();
+    assert_eq!(made, other.join("new.txt"));
+    assert!(ws.rename(&made, "../escape.txt").is_err());
+    assert!(made.is_file() && !base.join("escape.txt").exists());
+
+    assert!(ws.rename(&other, "renamed").is_err() && other.is_dir());
+    assert!(ws.move_into(&main, &other).is_err() && main.is_dir());
+    assert!(ws.move_into(&other, &main.join("src")).is_err() && other.is_dir());
+
+    for dir in [main.join("src"), base.clone(), other.clone()] {
+        assert!(ws.add_folder(&dir).is_err(), "{}", dir.display());
+    }
+    assert!(!ws.remove_folder(&main));
+    assert!(ws.remove_folder(&other));
+    fs::remove_dir_all(base).unwrap();
+}
+
 /// 新建和改名的目标必须留在所在的目录之下：名字经 `join` 之后多出的各段都是普通的名字。
 #[test]
 fn created_and_renamed_entries_stay_below_their_folder() {
@@ -832,6 +860,179 @@ fn revealing_after_a_fetch_selects_the_file_without_the_disk() {
         .fetch_to_reveal(&other.root.join("guide/intro.md"))
         .unwrap();
     assert!(fetched.adopt(fetch.run()).is_none());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn sort_entries_orders_folders_first_by_name_or_modified_with_name_tie_breaker() {
+    use winc_backend::fs::Stamp;
+
+    let entry = |name: &str, kind: EntryKind, secs: Option<i64>| DirEntry {
+        path: PathBuf::from(name),
+        name: name.to_owned(),
+        kind,
+        symlink: false,
+        modified: secs.map(|secs| Stamp { secs, nanos: 0 }),
+    };
+
+    let sample = vec![
+        entry("file10.txt", EntryKind::File, Some(200)),
+        entry("file2.txt", EntryKind::File, Some(200)),
+        entry("newest.txt", EntryKind::File, Some(300)),
+        entry("oldest.txt", EntryKind::File, Some(100)),
+        entry("unknown_b.txt", EntryKind::File, None),
+        entry("unknown_a.txt", EntryKind::File, None),
+        entry("dir_old", EntryKind::Dir, Some(10)),
+        entry("dir_new", EntryKind::Dir, Some(500)),
+        entry("dir_tie_b", EntryKind::Dir, Some(50)),
+        entry("dir_tie_a", EntryKind::Dir, Some(50)),
+        entry("dir_none", EntryKind::Dir, None),
+    ];
+
+    let mut by_name = sample.clone();
+    sort_entries(&mut by_name, TreeSortOrder::Name);
+    let names: Vec<&str> = by_name.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "dir_new",
+            "dir_none",
+            "dir_old",
+            "dir_tie_a",
+            "dir_tie_b",
+            "file2.txt",
+            "file10.txt",
+            "newest.txt",
+            "oldest.txt",
+            "unknown_a.txt",
+            "unknown_b.txt",
+        ]
+    );
+
+    let mut by_modified = sample;
+    sort_entries(&mut by_modified, TreeSortOrder::Modified);
+    let names: Vec<&str> = by_modified.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "dir_new",
+            "dir_tie_a",
+            "dir_tie_b",
+            "dir_old",
+            "dir_none",
+            "newest.txt",
+            "file2.txt",
+            "file10.txt",
+            "oldest.txt",
+            "unknown_a.txt",
+            "unknown_b.txt",
+        ]
+    );
+}
+
+#[test]
+fn workspace_switches_between_name_and_modified_sort_orders_and_refreshes_on_write() {
+    use std::time::{Duration, SystemTime};
+
+    let root = crate::test_util::scratch("ws-sort-modified");
+    fs::create_dir_all(root.join("alpha_dir")).unwrap();
+    fs::create_dir_all(root.join("sub")).unwrap();
+    fs::write(root.join("alpha.txt"), "a").unwrap();
+    fs::write(root.join("beta.txt"), "b").unwrap();
+    fs::write(root.join("gamma.txt"), "g").unwrap();
+    fs::write(root.join("sub/old.txt"), "1").unwrap();
+    fs::write(root.join("sub/new.txt"), "2").unwrap();
+
+    let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let set_mtime = |path: PathBuf, offset: u64| {
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(base + Duration::from_secs(offset))
+            .unwrap();
+    };
+    set_mtime(root.join("alpha.txt"), 10);
+    set_mtime(root.join("beta.txt"), 30);
+    set_mtime(root.join("gamma.txt"), 20);
+    set_mtime(root.join("sub/old.txt"), 10);
+    set_mtime(root.join("sub/new.txt"), 40);
+
+    let mut ws = Workspace::open(&root).unwrap();
+    let root = ws.root.clone();
+    ws.set_compact(false);
+    ws.reveal(&root.join("sub/old.txt"));
+
+    let names =
+        |ws: &Workspace| -> Vec<String> { ws.rows().iter().map(|e| e.name.clone()).collect() };
+    // 默认按名称排序：目录在前，同类按名称自然排序。
+    assert_eq!(ws.sort_order(), TreeSortOrder::Name);
+    assert_eq!(
+        names(&ws),
+        [
+            "alpha_dir",
+            "sub",
+            "new.txt",
+            "old.txt",
+            "alpha.txt",
+            "beta.txt",
+            "gamma.txt",
+        ]
+    );
+
+    // 切换到按修改时间排序：不阻塞当前线程，通知调用方后台重扫，换入后重排且选中项保持不变。
+    assert!(ws.set_sort_order(TreeSortOrder::Modified));
+    assert_eq!(ws.sort_order(), TreeSortOrder::Modified);
+    let listing = ws.scan(None).run();
+    assert!(ws.apply_scan(listing));
+    let rows = names(&ws);
+    let sub_pos = rows.iter().position(|n| n == "sub").unwrap();
+    let alpha_dir_pos = rows.iter().position(|n| n == "alpha_dir").unwrap();
+    let beta_pos = rows.iter().position(|n| n == "beta.txt").unwrap();
+    assert!(sub_pos < beta_pos && alpha_dir_pos < beta_pos);
+    assert_eq!(&rows[sub_pos + 1..sub_pos + 3], ["new.txt", "old.txt"]);
+    assert_eq!(
+        &rows[rows.len() - 3..],
+        ["beta.txt", "gamma.txt", "alpha.txt"]
+    );
+    assert_eq!(ws.selected_entry().unwrap().path, root.join("sub/old.txt"));
+
+    // 更新 alpha.txt 的修改时间后刷新：它立刻排到文件最前。
+    set_mtime(root.join("alpha.txt"), 100);
+    assert!(ws.refresh_paths(&[root.join("alpha.txt")]));
+    let rows = names(&ws);
+    assert_eq!(
+        &rows[rows.len() - 3..],
+        ["alpha.txt", "beta.txt", "gamma.txt"]
+    );
+
+    // 折叠目录内出现文件变动时，按修改时间排序会把已缓存的父目录纳入重扫。
+    let nested = root.join("alpha_dir/new.rs");
+    assert_eq!(
+        ws.scan(Some(std::slice::from_ref(&nested))).dirs(),
+        std::slice::from_ref(&root)
+    );
+
+    // 切回按名称排序：立即从缓存重排，且不再为折叠目录内的变动额外重扫父目录。
+    assert!(!ws.set_sort_order(TreeSortOrder::Name));
+    assert!(
+        ws.scan(Some(std::slice::from_ref(&nested)))
+            .dirs()
+            .is_empty()
+    );
+    assert_eq!(
+        names(&ws),
+        [
+            "alpha_dir",
+            "sub",
+            "new.txt",
+            "old.txt",
+            "alpha.txt",
+            "beta.txt",
+            "gamma.txt",
+        ]
+    );
 
     let _ = fs::remove_dir_all(&root);
 }

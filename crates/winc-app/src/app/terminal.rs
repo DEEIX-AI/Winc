@@ -19,6 +19,7 @@ pub(crate) mod link;
 pub(crate) mod local_paste;
 mod locate;
 mod pointer;
+pub(crate) mod python;
 mod remote_open;
 pub(crate) mod run;
 mod session;

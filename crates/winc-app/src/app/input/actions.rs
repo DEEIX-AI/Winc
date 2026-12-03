@@ -96,14 +96,9 @@ impl App {
             ShowCommands => self.toggle_palette(),
             QuickOpen => {
                 if self.overlays.picker.open
+                    && self.picker_in_text_mode()
                     && !self.picker_lists_commands()
                     && !self.picker_lists_symbols()
-                    && !self.overlays.picker.folders
-                    && !self.overlays.picker.recent_files
-                    && !self.overlays.picker.languages
-                    && !self.overlays.picker.notices
-                    && self.overlays.picker.vim_list.is_none()
-                    && self.overlays.picker.remote.is_none()
                 {
                     self.close_picker();
                 } else {
@@ -205,14 +200,13 @@ impl App {
             CloseFolder => self.close_folder(),
             // 只有一个窗口，关闭窗口就是退出，未保存的内容按退出的流程备份或询问。
             CloseWindow => self.request_close_window(),
-            CopyPath | CopyRelativePath | CopyFileName | RevealInFinder => {
-                match self.shortcut_target() {
-                    Some(path) if action == RevealInFinder => self.reveal_in_file_manager(&path),
-                    Some(path) if action == CopyFileName => self.copy_file_names(&[path]),
-                    Some(path) => self.copy_path(&path, action == CopyRelativePath),
-                    None => self.flash(winc_i18n::t!("cmd-no-selected-file")),
-                }
+            CopyPath | CopyRelativePath | CopyActivePath | CopyFileName => {
+                self.copy_path_action(action)
             }
+            RevealInFinder | RevealActiveFile => match self.reveal_action_path(action) {
+                Ok(path) => self.reveal_in_file_manager(&path),
+                Err(message) => self.flash(message),
+            },
             CopyAsPrompt => {
                 let paths = self
                     .editor
@@ -229,13 +223,6 @@ impl App {
                 self.open_in_terminal(target.as_deref());
             }
             RevealActiveInTree => self.locate_active_in_tree(),
-            CopyActivePath | RevealActiveFile => {
-                match self.editor.active().and_then(|d| d.path.clone()) {
-                    Some(path) if action == RevealActiveFile => self.reveal_in_file_manager(&path),
-                    Some(path) => self.copy_path(&path, false),
-                    None => self.flash(winc_i18n::t!("cmd-no-file-for-tab")),
-                }
-            }
             Restart => self.restart(),
             Quit => self.ask_quit(),
 
@@ -336,6 +323,8 @@ impl App {
             CutToLineEnd => self.cut_to_line_end(),
             TransposeLetters => editing(self, Command::TransposeChars),
             InsertLineBreak => editing(self, Command::LineBreakInsert),
+            InsertLineBelow => editing(self, Command::OpenLine { below: true }),
+            InsertLineAbove => editing(self, Command::OpenLine { below: false }),
             ScrollToCenter => self.recenter_caret(),
             IndentLines => editing(self, Command::IndentLines),
             OutdentLines => editing(self, Command::Outdent),
@@ -678,6 +667,7 @@ impl App {
             EnableTerminal => self.settings_toggle(crate::layout::Setting::TerminalModule),
             RunConfiguration => self.run_current_config(),
             RunCurrentFile => self.run_active_file(),
+            SelectPythonInterpreter => self.open_python_picker(),
             StopConfiguration => self.stop_current_config(),
             EditRunConfigurations => self.edit_run_configs(),
             SendHttpRequest => return self.send_http_request(None),
@@ -716,6 +706,74 @@ impl App {
         }
         self.request_redraw();
         true
+    }
+
+    /// 复制路径、相对路径或文件名：文件树、搜索结果和更改列表有焦点时取其中选中的各项，
+    /// 否则（以及「复制当前文件路径」）取当前标签所代表的文件。
+    fn copy_path_action(&mut self, action: Action) {
+        let active_only = action == Action::CopyActivePath;
+        let from_editor =
+            active_only || !matches!(self.focus, Focus::Tree | Focus::Results | Focus::CommitList);
+        let paths = if from_editor {
+            self.editor
+                .active()
+                .and_then(|doc| self.document_file_target(doc.id))
+                .map(Path::to_owned)
+                .into_iter()
+                .collect()
+        } else if self.focus == Focus::CommitList {
+            self.selected_commit_paths()
+        } else {
+            self.shortcut_target().into_iter().collect()
+        };
+        match paths.as_slice() {
+            [] if from_editor && self.combined_active() => {
+                self.flash(winc_i18n::t!("git-combined-select-file"));
+            }
+            [] if active_only => self.flash(winc_i18n::t!("cmd-no-file-for-tab")),
+            [] => self.flash(winc_i18n::t!("cmd-no-selected-file")),
+            paths if action == Action::CopyFileName => self.copy_file_names(paths),
+            paths => self.copy_paths(paths, action == Action::CopyRelativePath),
+        }
+    }
+
+    /// 「在文件管理器中显示」所指的文件：文件树、搜索结果和更改列表有焦点时取其中选中的一项，
+    /// 否则取当前标签所代表的文件；没有时返回提示文字。
+    fn reveal_action_path(&self, action: Action) -> Result<PathBuf, &'static str> {
+        match (action, self.focus) {
+            (Action::RevealInFinder, Focus::Tree | Focus::Results) => self
+                .shortcut_target()
+                .ok_or(winc_i18n::t!("cmd-no-selected-file")),
+            (Action::RevealInFinder, Focus::CommitList) => {
+                let paths = self.selected_commit_paths();
+                let [path] = paths.as_slice() else {
+                    return Err(winc_i18n::t!("cmd-reveal-select-one-file"));
+                };
+                self.local_entry_type(path)
+                    .map(|_| path.clone())
+                    .ok_or(winc_i18n::t!("cmd-no-local-file-to-reveal"))
+            }
+            _ => {
+                if let Some(path) = self
+                    .editor
+                    .active()
+                    .and_then(|doc| self.document_reveal_path(doc.id))
+                {
+                    return Ok(path.to_path_buf());
+                }
+                if self.combined_active()
+                    && self.combined_tab().and_then(|tab| tab.current).is_none()
+                {
+                    Err(winc_i18n::t!("git-combined-select-file"))
+                } else if self.diff_active() || self.combined_active() {
+                    Err(winc_i18n::t!("cmd-no-local-file-to-reveal"))
+                } else if action == Action::RevealActiveFile {
+                    Err(winc_i18n::t!("cmd-no-file-for-tab"))
+                } else {
+                    Err(winc_i18n::t!("cmd-no-selected-file"))
+                }
+            }
+        }
     }
 
     /// 命令当前是否可用：属于某个模块的命令只在模块开着时可用。
@@ -808,6 +866,10 @@ impl App {
                 return false;
             }
             Action::StopConfiguration if !self.run_config_running() => return false,
+            // 可编辑的预览中 `⇧↩`、`⌘↩` 另有用途（段内换行、勾选任务项、表格加行），交给预览。
+            Action::InsertLineBelow | Action::InsertLineAbove if self.markdown_live() => {
+                return false;
+            }
             // 写作命令只在编辑 Markdown 时可用；其余位置同一个键执行其他命令。专注、打字机模式
             // 不受 `markdown.shortcuts` 影响。
             Action::MarkdownFocusMode | Action::MarkdownTypewriterMode => {

@@ -20,6 +20,7 @@ pub(super) fn probe_remote(
         root: at.path,
         paths: paths.to_vec(),
         layers,
+        exclude: host::Exclusion::of(root),
     };
     let exec = Exec::this_server().arg(host::FILES).stdin(listing.encode());
     let mut input = std::io::BufReader::new(winc_backend::remote::spawn(root, &exec).ok()?);

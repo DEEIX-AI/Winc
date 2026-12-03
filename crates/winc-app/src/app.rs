@@ -78,9 +78,9 @@ pub(crate) use lifecycle::title_bar::resize_cursor;
 pub(crate) use lifecycle::wallpaper::Layer as WallpaperLayer;
 use lifecycle::window::frame_interval;
 pub(crate) use scroll::ScrollTarget;
-pub(crate) use settings::rulers_text;
 pub(crate) use settings::shortcuts::KeyEdit;
 pub use settings::{DialogCache, SettingsState};
+pub(crate) use settings::{exclude_text, rulers_text};
 pub(crate) use status::install_extension_languages;
 pub(crate) use status::language_picker::LanguageRow;
 pub use status::motion::{StatusEntry, StatusKey, StatusMotion, StatusRow};
@@ -416,6 +416,10 @@ pub enum UserEvent {
     Saved,
     /// 后台已读取一个刚打开的文件。
     Loaded,
+    /// 远端文件的十六进制视图在后台取回了一块。
+    HexFetched,
+    /// 远端文件的十六进制视图在后台读完了要复制的字节。
+    HexCopied,
     /// 后台已数好 Markdown 文档的字数。
     Counted,
     /// 后台已写入一批热退出备份。
@@ -887,6 +891,8 @@ pub struct App {
     pub format: FormatState,
     /// `.http` 请求文件中正在发送的请求和各文档的请求行。
     pub(crate) http: editor::http::HttpState,
+    /// 远端文件的十六进制视图在后台读取的要复制的字节。
+    pub(crate) hex_copy: editor::hex::HexCopy,
     /// Git 模块：仓库状态、文件树装饰，以及提交、日志、追溯、分支、合并各视图的状态。
     ///
     /// 模块关闭时为空。
@@ -926,18 +932,6 @@ impl App {
     pub(crate) fn request_redraw(&mut self) {
         self.frame.dirty = true;
         self.fetch_tree();
-    }
-
-    /// 测试用：本帧是否有重绘请求。
-    #[cfg(test)]
-    pub(crate) fn frame_dirty(&self) -> bool {
-        self.frame.dirty
-    }
-
-    /// 测试用：清除重绘请求，便于观察后续操作是否再次请求。
-    #[cfg(test)]
-    pub(crate) fn clear_frame_dirty(&mut self) {
-        self.frame.dirty = false;
     }
 
     /// 在后台线程上执行 `job`，完成后发送事件 `done` 唤醒界面线程处理结果（[`App::finished`]）。
@@ -1049,6 +1043,7 @@ impl App {
             UserEvent::TabsPrepared => self.poll_prepared_tabs(),
             UserEvent::Saved => self.poll_saves(),
             UserEvent::Loaded => self.poll_loads(),
+            UserEvent::HexCopied => self.poll_hex_copy(),
             UserEvent::Counted => self.poll_words(),
             UserEvent::BackedUp => self.collect_backups(false),
             UserEvent::Replaced => self.poll_replace_all(),

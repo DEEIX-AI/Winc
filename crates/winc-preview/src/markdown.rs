@@ -598,9 +598,10 @@ pub fn parse(text: &str) -> Markdown {
         {
             builder.start_at = block_start;
         }
+        let is_task_marker = matches!(event, Event::TaskListMarker(_));
         (builder.start, builder.cursor, builder.end) = (block_start, range.start, range.end);
         builder.event(event);
-        if builder.inline.is_some() {
+        if builder.inline.is_some() && !is_task_marker {
             let leaf = builder.leaf.get_or_insert(block_start..range.end);
             *leaf = leaf.start.min(block_start)..leaf.end.max(range.end);
         }
@@ -1022,6 +1023,9 @@ impl Builder<'_> {
                 if let Some(Container::Item(task, _)) = self.stack.last_mut() {
                     *task = Some((checked, self.start));
                 }
+                // 松散任务列表会先产生包含 `[ ]` 的段落事件，重置叶子范围，使其与紧凑列表一致
+                // 从任务正文开始，避免实时编辑时重复显示 `[ ]`。
+                self.leaf = None;
             }
         }
     }
@@ -1158,11 +1162,14 @@ impl Builder<'_> {
                         Some(table) => table,
                         // 语言为 math 的围栏代码块是单独成行的公式。
                         None if lang.eq_ignore_ascii_case("math") => Block::Math(text, self.start),
-                        None => Block::Code {
-                            lang,
-                            text,
-                            map: std::mem::take(&mut self.code_map),
-                        },
+                        None => {
+                            let mut map = std::mem::take(&mut self.code_map);
+                            // 空围栏代码块没有代码行，仍记下围栏起点以便定位其后的空行与光标。
+                            if map.is_empty() && !self.in_html {
+                                map.push(0, self.start, 0);
+                            }
+                            Block::Code { lang, text, map }
+                        }
                     };
                     self.push_block(block);
                 }
@@ -1315,12 +1322,7 @@ impl Builder<'_> {
             .root
             .iter()
             .zip(&self.ranges)
-            .map(|(block, range)| {
-                let mut hasher = DefaultHasher::new();
-                block.hash(&mut hasher);
-                source.get(range.clone()).hash(&mut hasher);
-                hasher.finish()
-            })
+            .map(|(block, range)| block_hash(block, source.get(range.clone())))
             .collect();
         // 按起点排好，去掉落在前一个里面的（HTML 块里写的 Markdown 段落）。
         self.leaves
@@ -1359,6 +1361,15 @@ impl Builder<'_> {
         };
         self.end(tag);
     }
+}
+
+/// 计算顶层块及其对应原文的哈希：只改了标记（列表记号、缩进）时内容不变，块里记下的
+/// 原文位置却变了，因此将原文一并计入。
+pub(super) fn block_hash(block: &Block, source: Option<&str>) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    block.hash(&mut hasher);
+    source.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// 给标题生成锚点的规则：转成小写，空格换成 `-`，去掉其他标点（保留 `-`、`_`）。

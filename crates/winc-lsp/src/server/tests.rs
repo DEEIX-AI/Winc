@@ -410,3 +410,29 @@ fn windows_verbatim_prefixes_are_removed_from_uris() {
         assert_eq!(windows_uri_path(path), expected, "{path:?}");
     }
 }
+
+/// 服务器重新生成的 URI 改写后与发送时的 URI 逐字节相同，诊断才能对应到已打开的文档。
+#[test]
+fn server_uris_are_rewritten_to_the_sent_form() {
+    for (uri, windows, expected) in [
+        ("file:///c:/x/a.rs", true, "file:///C:/x/a.rs"),
+        ("file:///c%3A/x/a.rs", true, "file:///C:/x/a.rs"),
+        ("file:///C%3a/x/a.rs", true, "file:///C:/x/a.rs"),
+        // Unix 上 `c:` 只是普通的目录名，大小写有区别。
+        ("file:///c:/x/a.rs", false, "file:///c:/x/a.rs"),
+        (
+            "file:///x/@+()[]!$&'*,;=.rs",
+            false,
+            "file:///x/%40%2B%28%29%5B%5D%21%24%26%27%2A%2C%3B%3D.rs",
+        ),
+        ("file:///x/中 a.rs", false, "file:///x/%E4%B8%AD%20a.rs"),
+        ("file:///x/%e4%b8%ad.rs", false, "file:///x/%E4%B8%AD.rs"),
+        ("file://server/share/a.rs", true, "file://server/share/a.rs"),
+        ("file:///x/bad%2", false, "file:///x/bad%2"),
+        ("untitled:Untitled-1", false, "untitled:Untitled-1"),
+    ] {
+        assert_eq!(canonical(uri, windows), expected, "{uri:?}");
+    }
+    let sent = file_uri(&std::env::current_dir().unwrap().join("a b@中.rs")).unwrap();
+    assert_eq!(canonical_uri(&sent), sent);
+}

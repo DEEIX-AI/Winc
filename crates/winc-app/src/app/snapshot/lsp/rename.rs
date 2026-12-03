@@ -1,4 +1,4 @@
-//! 就地重命名的应用测试：各处出现同步编辑，确认、取消与撤销记录，状态栏提示和截图。
+//! 就地重命名的应用测试：各处出现同步编辑，确认、取消与撤销记录，状态栏提示。
 
 use winc_core::Selection;
 use winc_editor::Command;
@@ -437,22 +437,6 @@ fn lsp_rename_copies_and_cuts_only_the_name() {
     assert_eq!(text(&app), original.replace("main", "mai"));
     assert!(press(&mut app, NamedKey::Escape));
     finish_server_fixture(app, dir);
-}
-
-/// 截取重命名进行中的名称和其他出现。
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_lsp_rename() {
-    for dark in [false, true] {
-        let tag = if dark { "-dark" } else { "" };
-        let (mut app, dir, _) = ready("shot-lsp-rename");
-        use_theme(&mut app, dark);
-        add_references(&mut app);
-        open_rename(&mut app);
-        app.run(Command::Insert("harbor".into()));
-        shoot(&mut app, &format!("lsp-rename-inline{tag}"));
-        finish_server_fixture(app, dir);
-    }
 }
 
 /// 确认服务器不支持准备重命名和文档高亮时，以光标处的名称开始，只编辑名称本身。

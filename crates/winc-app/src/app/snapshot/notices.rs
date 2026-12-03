@@ -23,31 +23,6 @@ fn busy_notices_stay_until_their_source_ends() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 截取提示栈：正在进行的连接、带按钮和说明的警告、出错，浅色与深色各一张。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_notice_stack() {
-    for dark in [false, true] {
-        let dir = sample_folder("notice-stack-shot");
-        let mut app = app_with(&dir.join("short.rs"), dark);
-        let tag = if dark { "dark" } else { "light" };
-        app.pin_notice(
-            NoticeKey::Connect,
-            "正在连接 devbox…",
-            NoticeAction::CancelConnect,
-        );
-        app.notify_detailed(
-            NoticeKind::Warning,
-            "推送被拒绝",
-            "远端包含本地没有的提交，请先拉取",
-            NoticeAction::GitOutput,
-        );
-        app.notify(NoticeKind::Error, "无法保存「short.rs」：磁盘已满");
-        shoot(&mut app, &format!("notice-stack-{tag}"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
 /// 错过的出错在状态栏留下提醒；点击提醒在面板中列出最近的提示并清除提醒；选中带按钮的提示
 /// 执行按钮，没有按钮的复制消息。
 #[test]
@@ -86,24 +61,4 @@ fn missed_notices_lead_to_the_recent_list() {
     app.picker_accept();
     assert!(app.editor.active().is_some_and(|doc| doc.title.is_some()));
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 截取错过提示的提醒和最近的提示列表，浅色与深色各一组。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_notice_history() {
-    for dark in [false, true] {
-        let dir = sample_folder("notice-history-shot");
-        let mut app = app_with(&dir.join("short.rs"), dark);
-        let tag = if dark { "dark" } else { "light" };
-        app.notify(NoticeKind::Done, "已下载「short.rs」");
-        app.notify(NoticeKind::Info, "不同主机之间不能移动，已改为复制");
-        app.notify_with(NoticeKind::Warning, "推送被拒绝", NoticeAction::GitOutput);
-        app.notify(NoticeKind::Error, "无法保存「short.rs」：磁盘已满");
-        app.notice_tick(Instant::now() + Duration::from_secs(60));
-        shoot(&mut app, &format!("notice-missed-{tag}"));
-        app.open_notice_history();
-        shoot(&mut app, &format!("notice-history-{tag}"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

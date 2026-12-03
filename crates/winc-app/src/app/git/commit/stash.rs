@@ -1,4 +1,5 @@
 //! 提交视图底部的储藏：一组可以收起的行，每条储藏一行。
+//! 删除全部储藏时按确认当时的提交号处理。
 //!
 //! 一组贴在改动列表下面，展开、收起时往上拉开、往下收回，改动列表随之变矮（`TREE_ANIMATION`）。
 //!
@@ -9,6 +10,7 @@
 use winc_editor::git::Stash;
 
 use super::*;
+use crate::app::git::log::LogConfirmed;
 use peek::PeekFiles;
 
 /// 储藏一组展开时最多占几行（行），连同「还有 N 条」：再多会把上面的改动列表挤得太矮。
@@ -32,6 +34,34 @@ pub(crate) enum StashLine {
 pub(crate) const STASH_GAP: f32 = SIDEBAR_LIST_GAP / 2.0;
 
 impl App {
+    /// 确认后仅删除当前仓库此时列出的储藏。
+    pub(in crate::app) fn confirm_drop_all_stashes(&mut self) {
+        if self.git.stashes.is_empty() || self.git.branch.running.is_some() {
+            return;
+        }
+        let Some(root) = self.git.root.clone() else {
+            return;
+        };
+        let oids: Vec<_> = self
+            .git
+            .stashes
+            .iter()
+            .map(|stash| stash.oid.clone())
+            .collect();
+        let count = oids.len();
+        self.show_confirm(
+            &t!("git-stash-drop-all-confirm", count = count),
+            t!("git-stash-drop-all-confirm-detail"),
+            t!("git-stash-drop-confirm-button"),
+            move |ok| {
+                ok.then(|| {
+                    let confirmed = Box::new((root.clone(), oids.clone()));
+                    UserEvent::GitLogConfirmed(LogConfirmed::DropStashes(confirmed))
+                })
+            },
+        );
+    }
+
     /// 储藏一组展开时直接列出的储藏：最多 [`STASH_ROWS`] 行；再多时留出最后一行写「还有 N 条」。
     pub(crate) fn shown_stashes(&self) -> &[Stash] {
         let stashes = self.git.stashes.as_slice();

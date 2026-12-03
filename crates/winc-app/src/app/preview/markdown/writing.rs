@@ -152,6 +152,10 @@ impl App {
             return;
         }
         let (link, select) = paragraph::link(&text, url.as_deref().map(str::trim), image);
+        let (link, select) = match (from == to).then(|| self.live_blank_gaps()).flatten() {
+            Some(gaps) => gaps.pad(&link, select),
+            None => (link, select),
+        };
         let crlf = doc.line_ending == winc_core::LineEnding::CrLf;
         let at = |byte: usize| from + chars_in(&link, byte, crlf);
         let select = (at(select.start), at(select.end));
@@ -194,6 +198,17 @@ impl App {
         text: &str,
         select: Range<usize>,
     ) {
+        let gaps = (first == last && !text.trim().is_empty())
+            .then(|| self.live_blank_gaps())
+            .flatten();
+        let (padded, select) = match gaps {
+            Some(gaps) => {
+                let (padded, select) = gaps.pad(text, select);
+                (std::borrow::Cow::Owned(padded), select)
+            }
+            None => (std::borrow::Cow::Borrowed(text), select),
+        };
+        let text = padded.as_ref();
         let Some(doc) = self.editor.active() else {
             return;
         };

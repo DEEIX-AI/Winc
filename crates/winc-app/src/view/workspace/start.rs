@@ -682,6 +682,7 @@ fn action_icon(app: &App, frame: &mut Frame<'_>, action: StartAction, row: Rect)
         | StartAction::SetupNext
         | StartAction::SetupBack
         | StartAction::SetupKeymap(_)
-        | StartAction::FinishSetup => {}
+        | StartAction::FinishSetup
+        | StartAction::Command(_) => {}
     }
 }

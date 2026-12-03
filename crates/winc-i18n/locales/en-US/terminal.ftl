@@ -113,6 +113,16 @@ terminal-python-confirm = Load this project’s Python environment in terminals?
 terminal-python-confirm-detail = The environment is at { $path }. Once loaded, its programs run ahead of system commands with the same name. Load it only if you trust this project.
 terminal-python-confirm-action = Load
 terminal-python-confirm-decline = Don’t Load
+terminal-python-placeholder = Select a Python interpreter or enter its path…
+terminal-python-count = { $count ->
+    [one] 1 interpreter
+   *[other] { $count } interpreters
+}
+terminal-python-none = No matching interpreters
+terminal-python-auto = Automatic
+terminal-python-auto-detail = The project’s virtual environment, uv or Poetry; otherwise the system interpreter
+terminal-python-chosen = Python interpreter: { $name }
+terminal-python-remote = Selecting a Python interpreter isn’t supported for remote folders
 terminal-run-config-problem = Run configurations (.winc/run.json): { $problem }
 terminal-run-create-failed = Couldn’t create run configurations: { $error }
 terminal-run-add = Add Run Configuration

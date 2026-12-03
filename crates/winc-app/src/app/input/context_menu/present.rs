@@ -428,6 +428,9 @@ impl App {
             MenuTarget::DropFolder => (0..winc_config::FolderDrop::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::DropFolder(i), true))
                 .collect(),
+            MenuTarget::TreeSortOrder => (0..winc_config::TreeSortOrder::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::TreeSortOrder(i), true))
+                .collect(),
             MenuTarget::AutoSave => (0..winc_config::AutoSave::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::AutoSave(i), true))
                 .collect(),
@@ -789,12 +792,18 @@ impl App {
                 };
                 let movable = (targets.iter().filter_map(|&t| self.editor.document(t)))
                     .all(crate::app::workspace::tab_windows::movable);
+                // 差异标签没有自己的路径，复制和定位的是它所比较的文件。
+                let file = self.document_file_target(*id);
                 let mut menu = tab_menu(
                     span,
                     targets.len(),
                     docs.len(),
-                    path.is_some(),
-                    path.is_some_and(|p| self.relative_path(p).is_some()),
+                    TabFileActions {
+                        opened: path.is_some(),
+                        copy: file.is_some(),
+                        relative: file.is_some_and(|p| self.relative_path(p).is_some()),
+                        reveal: self.document_reveal_path(*id).is_some(),
+                    },
                     docs.iter().any(|d| !d.is_dirty()),
                     movable,
                 );
@@ -848,14 +857,13 @@ impl App {
                 // 十六进制视图没有文本，按文件的大小判断是不是大文件。
                 let large = doc.is_large()
                     || (doc.hex.as_deref()).is_some_and(|v| v.size() > winc_editor::LARGE_FILE);
-                let utf8_only = doc.hex.is_some() && large;
                 // 「Unicode 转义」只用于 `.properties` 文件。
                 let properties = (doc.path.as_deref())
                     .and_then(std::path::Path::extension)
                     .is_some_and(|e| e.eq_ignore_ascii_case("properties"));
                 let reopen = |encoding| {
                     doc.path.is_some()
-                        && (!large || utf8_only && encoding == winc_editor::Encoding::Utf8)
+                        && (!large || winc_editor::encoding::large_reopen_encoding(encoding))
                 };
                 let hex = doc.path.is_some() && doc.hex.is_none();
                 encoding_menu(properties, reopen, hex, |encoding| {
@@ -890,9 +898,11 @@ impl App {
                 commit_selection_menu(any_exists)
             }
             MenuTarget::CommitFile(path) => {
+                // 更改列表中有未跟踪的目录，目录也可以在文件管理器中显示。
                 let mut menu = commit_file_menu(
                     self.may_exist(path),
                     self.relative_path(path).is_some(),
+                    self.local_entry_type(path).is_some(),
                     &self.ignore_kinds(path),
                 );
                 // 暂存区视图中在「回滚」之前加暂存、取消暂存，按该文件现在的状态列出。
@@ -970,15 +980,16 @@ impl App {
             MenuTarget::RebaseAction(_) => (crate::app::git::rebase::REBASE_ACTIONS.iter())
                 .map(|&action| MenuEntry::Item(MenuCommand::RebaseAction(action), true))
                 .collect(),
-            MenuTarget::FormBase => form_base_menu(&self.git.branches),
             // 以 `-` 开头的远程名不能推送，不列出。
             MenuTarget::FormRemote => (self.git.remotes.iter().enumerate())
                 .filter(|(_, remote)| !remote.starts_with('-'))
                 .map(|(i, _)| MenuEntry::Item(MenuCommand::FormRemote(i), true))
                 .collect(),
-            MenuTarget::LogFile(_, path) => {
-                log_file_menu(self.may_exist(path), self.relative_path(path).is_some())
-            }
+            MenuTarget::LogFile(_, path) => log_file_menu(
+                self.may_exist(path),
+                self.relative_path(path).is_some(),
+                self.can_reveal_file(path),
+            ),
             MenuTarget::LogCommit(oid) | MenuTarget::HistoryCommit(oid) => {
                 let in_log = matches!(target, MenuTarget::LogCommit(_));
                 let commit = self.log_commit(oid, in_log);
@@ -1030,7 +1041,7 @@ impl App {
         // 菜单所指的文件在远端主机上：不列出只能在本机执行的项。
         let place = match &target {
             MenuTarget::Tree(path) => path.as_deref().or(self.editor.root()),
-            MenuTarget::Tab(id) => (self.editor.document(*id)).and_then(|d| d.path.as_deref()),
+            MenuTarget::Tab(id) => self.document_file_target(*id),
             MenuTarget::CommitFile(path)
             | MenuTarget::LogFile(_, path)
             | MenuTarget::Repository(path) => Some(path.as_path()),
@@ -1080,6 +1091,7 @@ impl App {
                 | MenuTarget::AiProtocol
                 | MenuTarget::LogPlacement
                 | MenuTarget::DropFolder
+                | MenuTarget::TreeSortOrder
                 | MenuTarget::SearchStyle
                 | MenuTarget::AutoSave
                 | MenuTarget::CursorStyle(_)
@@ -1110,6 +1122,7 @@ impl App {
             MenuTarget::AiProtocol => Some(Setting::AiProtocol),
             MenuTarget::LogPlacement => Some(Setting::GitLogPlacement),
             MenuTarget::DropFolder => Some(Setting::DropFolder),
+            MenuTarget::TreeSortOrder => Some(Setting::TreeSortOrder),
             MenuTarget::SearchStyle => Some(Setting::FindInFiles),
             MenuTarget::AutoSave => Some(Setting::AutoSave),
             MenuTarget::CursorStyle(setting) => Some(setting),
@@ -1142,7 +1155,6 @@ impl App {
             MenuTarget::StashRow(_) | MenuTarget::StashList => {
                 (Vec::new(), self.git.stashes.clone())
             }
-            MenuTarget::FormBase => (self.git.branches.clone(), Vec::new()),
             _ => Default::default(),
         };
         self.overlays.context_menu = Some(ContextMenu {

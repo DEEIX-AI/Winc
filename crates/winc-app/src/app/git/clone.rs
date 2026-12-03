@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 
 use winc_editor::format::Cancel;
-use winc_editor::git::repository_dir_name;
+use winc_editor::git::{repository_dir_name, valid_dir_name};
 use winc_i18n::t;
 
 use super::branch::Then;
@@ -51,11 +51,6 @@ fn check_target(dir: &Path) -> CloneTarget {
     } else {
         CloneTarget::Free
     }
-}
-
-/// 名称 `name` 能否用作目标目录名：不含路径分隔符，不是 `.`、`..`，不以 `-` 开头。
-fn valid_dir_name(name: &str) -> bool {
-    !name.contains(['/', '\\']) && name != "." && name != ".." && !name.starts_with('-')
 }
 
 /// 返回当前用户的主目录；相应的环境变量未设置时返回 `None`。
@@ -131,7 +126,7 @@ impl App {
             (None, None)
         } else if url.starts_with('-') || typed.is_empty() && repository_dir_name(url).is_none() {
             (Some(t!("git-clone-invalid-url")), None)
-        } else if !valid_dir_name(typed) {
+        } else if !typed.is_empty() && !valid_dir_name(typed) {
             (Some(t!("git-clone-invalid-name")), name)
         } else if parent.is_none() || checked == Some(CloneTarget::NoParent) {
             (Some(t!("git-clone-no-parent")), None)

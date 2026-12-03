@@ -1,4 +1,6 @@
 //! 磁盘上的原文：分段并行扫描以建立检查点索引，按行号或字符位置定位并读取字节。
+//!
+//! 远端的原文先复制到本机（[`Mirror`]）：界面线程上按需读取的都是本机的副本。
 
 use super::*;
 
@@ -13,9 +15,53 @@ pub(super) struct Checkpoint {
     pub(super) char: u64,
 }
 
+/// 远端文件在本机的副本：[`Original::file`] 指向副本，内容都从副本读取；远端的文件只用来核对
+/// 原有的末尾、取回末尾追加的内容（见 `LargeText::grow`）。
+pub(super) struct Mirror {
+    /// 远端的文件。
+    remote: Handle,
+    /// 本机的副本，可写：取回的追加内容写在副本的同一位置。
+    copy: Arc<std::fs::File>,
+}
+
+impl Mirror {
+    /// 创建副本 `copy`（内容已与 `remote` 相同）对应的记录。
+    pub(super) fn new(remote: Handle, copy: std::fs::File) -> Self {
+        Self {
+            remote,
+            copy: Arc::new(copy),
+        }
+    }
+
+    /// 取回远端文件字节偏移 `from..to` 的内容，写到副本的同一位置；应在后台线程调用。
+    pub(super) fn fetch(&self, from: u64, to: u64) -> io::Result<()> {
+        let mut buf = vec![0; CHUNK];
+        let mut at = from;
+        while at < to {
+            let want = usize::try_from(to - at).map_or(buf.len(), |n| n.min(buf.len()));
+            let n = self.remote.read_full(at, &mut buf[..want])?;
+            if n == 0 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            winc_backend::local::write_at(&self.copy, at, &buf[..n])?;
+            at += n as u64;
+        }
+        Ok(())
+    }
+
+    fn try_clone(&self) -> io::Result<Self> {
+        Ok(Self {
+            remote: self.remote.try_clone()?,
+            copy: Arc::clone(&self.copy),
+        })
+    }
+}
+
 /// 磁盘上的原文件及其行索引。
 pub(super) struct Original {
     pub(super) file: Handle,
+    /// 原文在远端时，本机副本与远端文件的对应；`file` 指向副本。
+    pub(super) mirror: Option<Mirror>,
     /// 文件开头是否有 UTF-8 BOM。
     pub(super) bom: bool,
     /// 内容在文件中的起点（字节偏移）：有 BOM 时跳过它。
@@ -78,6 +124,7 @@ impl Original {
     pub(super) fn try_clone(&self) -> io::Result<Self> {
         Ok(Self {
             file: self.file.try_clone()?,
+            mirror: self.mirror.as_ref().map(Mirror::try_clone).transpose()?,
             checkpoints: self.checkpoints.clone(),
             marks: self.marks.clone(),
             tail: self.tail.clone(),
@@ -85,15 +132,19 @@ impl Original {
         })
     }
 
-    /// 原有内容的末尾（最多 4 KiB）是否与建索引时记录的 `tail` 相同。
+    /// 原文实际所在的文件：远端的原文是远端的文件，否则是 `file`。
+    pub(super) fn source(&self) -> &Handle {
+        self.mirror
+            .as_ref()
+            .map_or(&self.file, |mirror| &mirror.remote)
+    }
+
+    /// 原有内容的末尾（最多 4 KiB）是否与建索引时记录的 `tail` 相同；远端的原文与远端的文件
+    /// 比较。
     ///
     /// 相同时认定原有内容没有变化，文件变长只是因为在末尾追加了内容。
     pub(super) fn tail_intact(&self) -> bool {
-        let check = self.len.min(4 << 10);
-        let mut now = vec![0; check as usize];
-        self.file
-            .read_full(self.base + self.len - check, &mut now)
-            .is_ok_and(|n| n == now.len() && now == self.tail)
+        tail_intact(self.source(), self.base, self.len, &self.tail)
     }
 
     /// 打开 `file` 并按 `workers` 个线程分段扫描并建立索引（实际线程数见 [`LargeText::open`]）。
@@ -109,6 +160,7 @@ impl Original {
 
         let mut original = Original {
             file,
+            mirror: None,
             bom,
             base,
             size: metadata.len,
@@ -278,6 +330,14 @@ impl Original {
 
         (at.byte, at.line)
     }
+}
+
+/// 检查原文末尾是否与打开时相同。转码副本的字节位置不同，要核对原文的字节。
+pub(super) fn tail_intact(file: &Handle, base: u64, len: u64, tail: &[u8]) -> bool {
+    let check = len.min(4 << 10);
+    let mut now = vec![0; check as usize];
+    file.read_full(base + len - check, &mut now)
+        .is_ok_and(|n| n == now.len() && now == tail)
 }
 
 /// 返回各段的分界字节偏移（含起点 0 和终点 `len`）。

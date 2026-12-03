@@ -117,6 +117,16 @@ impl FileFolds {
             self.version += 1;
         }
     }
+
+    /// 把文件组 `id` 里收起的目录换成 `dirs`（全部收起、全部展开）；`dirs` 为空时全部展开。
+    pub(super) fn set_all(&mut self, id: &str, dirs: HashSet<String>) {
+        if self.id == id && self.dirs == dirs {
+            return;
+        }
+        self.id = id.to_owned();
+        self.dirs = dirs;
+        self.version += 1;
+    }
 }
 
 /// 文件 `file` 相对仓库根目录 `root` 的路径；不在根目录下时只取文件名。
@@ -126,6 +136,32 @@ fn relative<'a>(root: Option<&Path>, file: &'a CommitFile) -> &'a Path {
         Some(rel) => rel,
         None => path.file_name().map_or(path.as_path(), Path::new),
     }
+}
+
+/// 各行里的目录中有没有展开着的；没有目录行（平铺、或文件都在根目录下）时为 `None`。标题行的
+/// 「全部折叠」「全部展开」按它切换。
+pub(crate) fn dirs_open(rows: &[LogFileRow]) -> Option<bool> {
+    let mut dirs = rows.iter().filter_map(|row| match row {
+        LogFileRow::Dir { open, .. } => Some(*open),
+        LogFileRow::File { .. } => None,
+    });
+    let first = dirs.next()?;
+    Some(first || dirs.any(|open| open))
+}
+
+/// 文件 `files` 排成树并全部展开时的各个目录（相对仓库根目录），全部收起时都记为收起。
+pub(super) fn tree_dirs(
+    root: Option<&Path>,
+    files: &[CommitFile],
+    shape: RowsShape,
+) -> HashSet<String> {
+    let rows = log_file_rows(root, files, shape, &HashSet::new());
+    rows.into_iter()
+        .filter_map(|row| match row {
+            LogFileRow::Dir { dir, .. } => Some(dir),
+            LogFileRow::File { .. } => None,
+        })
+        .collect()
 }
 
 /// 改动的文件 `files` 怎么排：平铺时按原来的顺序一个文件一行；否则同文件视图排成树，先是目录、
@@ -441,7 +477,9 @@ impl App {
                 self.copy_path(&path, command == MenuCommand::CopyRelativePath);
             }
             MenuCommand::CopyFileName => self.copy_file_names(&[path]),
-            MenuCommand::Reveal => self.reveal_in_file_manager(&path),
+            MenuCommand::Reveal if self.can_reveal_file(&path) => {
+                self.reveal_in_file_manager(&path)
+            }
             MenuCommand::RevealInTree => {
                 self.show_files();
                 self.reveal_path(&path);
@@ -498,10 +536,6 @@ impl App {
 
     /// 文件列表里的名字本帧是否播放过渡；没有窗口、动态效果关闭时为假。
     pub(crate) fn animate_log_names(&mut self) -> bool {
-        #[cfg(test)]
-        if self.git.log.details_names.animate_without_window {
-            return true;
-        }
         self.clock(crate::app::status::motion::STATUS_SLIDE)
             .is_some()
     }
@@ -557,6 +591,25 @@ impl App {
         self.git.log.details_folds.toggle(&id, dir);
         let after = self.log_file_layout();
         self.git.log.details_fold = self.file_fold(row, before, after);
+        self.request_redraw();
+    }
+
+    /// 收起详情里当前文件组的全部目录；已经全部收起时全部展开。不播放收起、展开的动画。
+    pub(in crate::app) fn fold_all_log_details(&mut self) {
+        let Some(open) = dirs_open(&self.log_file_layout()) else {
+            return;
+        };
+        let (id, shape) = self.log_details_shape();
+        let dirs = match open {
+            true => tree_dirs(
+                self.active_log_root(),
+                self.log_shown_files().unwrap_or_default(),
+                shape,
+            ),
+            false => HashSet::new(),
+        };
+        self.git.log.details_folds.set_all(&id, dirs);
+        self.git.log.details_fold = None;
         self.request_redraw();
     }
 

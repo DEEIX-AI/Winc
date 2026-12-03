@@ -211,7 +211,46 @@ pub(super) fn diff_title(path: &Path, kind: DiffKind) -> String {
     }
 }
 
+/// 单击冲突文件后等待双击确认的差异请求及其预览标签。
+pub(super) struct ConflictPreview {
+    path: PathBuf,
+    seq: u64,
+    tab: Option<DocumentId>,
+}
+
 impl App {
+    /// 记录冲突文件单击发起的比较，双击时可以撤销这一次预览。
+    pub(super) fn remember_conflict_preview(&mut self, path: PathBuf) {
+        self.git.conflict_preview = Some(ConflictPreview {
+            path,
+            seq: self.git.preview_seq + 1,
+            tab: None,
+        });
+    }
+
+    /// 取消尚未完成的比较，或关闭这次单击占用的预览标签。
+    pub(super) fn cancel_conflict_preview(&mut self, path: &Path) {
+        let Some(preview) = self.git.conflict_preview.take() else {
+            return;
+        };
+        if preview.path != path || preview.seq != self.git.preview_seq {
+            return;
+        }
+        self.git.preview_seq += 1;
+        if let Some(id) = preview.tab
+            && self.git.commit.preview == Some(id)
+            && self
+                .git
+                .diff_tabs
+                .get(&id)
+                .is_some_and(|tab| tab.path == path)
+            && let Some(index) = self.editor.documents.iter().position(|doc| doc.id == id)
+        {
+            self.close_tab(index);
+            self.git.commit.preview = None;
+        }
+    }
+
     /// 编辑器中打开着的 `path` 的快照，比较时右侧用它（含未保存的修改）；没有打开时为
     /// `Ok(None)`，读磁盘。
     ///
@@ -417,6 +456,8 @@ impl App {
             };
             let name = winc_editor::display_name(&tab.path).into_owned();
             let title = diff_title(&tab.path, tab.kind);
+            // 合并差异标签的标题随正在查看的段变化，可能与单独的文件差异同名。
+            let combined = self.combined_tab().map(|tab| tab.doc);
             let index = match prepared.target {
                 Target::Refresh(id) => {
                     // 替换内容，保留滚动位置。
@@ -441,14 +482,25 @@ impl App {
                     self.flash(text);
                     continue;
                 }
-                Target::Preview(_) => {
-                    let index = self
-                        .editor
-                        .show_diff_in(self.git.commit.preview, &title, view);
-                    self.git.commit.preview = Some(self.editor.documents[index].id);
+                Target::Preview(seq) => {
+                    let slot = self.git.commit.preview;
+                    let count = self.editor.documents.len();
+                    let index = self.editor.show_diff_in(slot, &title, view, combined);
+                    let id = self.editor.documents[index].id;
+                    if let Some(preview) = &mut self.git.conflict_preview
+                        && preview.seq == seq
+                    {
+                        // 按标题找到的已有差异标签不属于这次预览。
+                        if Some(id) == slot || self.editor.documents.len() > count {
+                            preview.tab = Some(id);
+                            self.git.commit.preview = Some(id);
+                        }
+                    } else {
+                        self.git.commit.preview = Some(id);
+                    }
                     index
                 }
-                Target::Open => self.editor.show_diff(&title, view),
+                Target::Open => self.editor.show_diff_in(None, &title, view, combined),
             };
             let id = self.editor.documents[index].id;
             self.git.diff_tabs.insert(id, tab);

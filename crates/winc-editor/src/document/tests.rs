@@ -9,6 +9,7 @@ use crate::test_util::scratch;
 use std::fs;
 use std::time::SystemTime;
 
+mod large_encodings;
 mod unicode_escapes;
 
 #[cfg(unix)]
@@ -699,6 +700,76 @@ fn large_files_edit_save_and_undo() {
 }
 
 #[test]
+fn large_gb18030_opens_edits_and_saves_in_its_original_encoding() {
+    let dir = scratch("large-gb18030");
+    let path = dir.join("alltable.tab");
+    let header = "<!Entity=sldscal type=模型表文件>\r\n";
+    let row = "标识\t中文名称\t最高电压类型\t区域编号\t😀\r\n";
+    let gb = Encoding::Legacy(encoding_rs::GB18030);
+    let mut bytes = gb.encode(header).unwrap();
+    let encoded_row = gb.encode(row).unwrap();
+    let rows = (LARGE_FILE as usize - bytes.len()) / encoded_row.len();
+    bytes.extend(encoded_row.repeat(rows));
+    let last_row = bytes.len() - encoded_row.len();
+    bytes.resize(LARGE_FILE as usize, b' ');
+    fs::write(&path, &bytes).unwrap();
+    let small = Document::open(DocumentId(1), path.clone()).unwrap();
+    assert!(!small.is_large());
+    assert_eq!(small.encoding, gb);
+    assert_eq!(small.text().line_content(rows).slice(), row.trim_end());
+    drop(small);
+    bytes.push(b'!');
+    fs::write(&path, &bytes).unwrap();
+
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    assert!(doc.is_large());
+    assert_eq!(doc.encoding, gb);
+    assert_eq!(doc.text().line_content(0).slice(), header.trim_end());
+    assert_eq!(doc.text().line_content(rows).slice(), row.trim_end());
+    doc.selection = Selection::point(doc.text().line_start(rows));
+    doc.execute(Command::Insert("改😀".into()), 10, 4);
+    let job = doc.begin_save().unwrap().unwrap();
+    doc.finish_save(job.run()).unwrap();
+    bytes.splice(last_row..last_row, gb.encode("改😀").unwrap());
+    assert!(fs::read(&path).unwrap() == bytes);
+    assert_eq!(
+        doc.text().line_content(rows).slice(),
+        format!("改😀{}", row.trim_end()).as_str()
+    );
+    // 手动重开时，选 UTF-8 会显示坏字节；改回 GB18030 后恢复中文。
+    doc.reopen_with_encoding(Encoding::Utf8).unwrap();
+    assert_eq!(doc.encoding, Encoding::Lossy);
+    doc.reopen_with_encoding(gb).unwrap();
+    assert_eq!(
+        doc.text().line_content(rows).slice(),
+        format!("改😀{}", row.trim_end()).as_str()
+    );
+
+    // 末尾只写了四字节字符的一半。自动识别与手选编码都不能把损坏的文件作为可写文本。
+    bytes.extend_from_slice(&[0x94, 0x39]);
+    fs::write(&path, &bytes).unwrap();
+    let mut damaged = Document::open(DocumentId(2), path.clone()).unwrap();
+    assert_eq!(damaged.encoding, Encoding::Lossy);
+    damaged.reopen_with_encoding(gb).unwrap();
+    assert!(damaged.readonly && damaged.save().is_err());
+    assert_eq!(damaged.text().line_content(0).slice(), header.trim_end());
+    assert!(
+        damaged
+            .text()
+            .line_content(rows + 1)
+            .slice()
+            .to_string()
+            .ends_with("!�")
+    );
+    assert!(fs::read(&path).unwrap() == bytes);
+    // 转码副本仍然完整，但用户改写了原文件，不能把编辑器的旧内容覆盖回去。
+    fs::write(&path, b"external").unwrap();
+    assert!(doc.save().is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"external");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn large_file_refuses_to_save_after_external_change() {
     let dir = scratch("large-ext");
     let path = dir.join("big.log");
@@ -713,7 +784,7 @@ fn large_file_refuses_to_save_after_external_change() {
 }
 
 #[test]
-fn large_files_still_save_after_the_original_grows_but_only_as_utf8() {
+fn large_files_still_save_after_the_original_grows() {
     use std::io::Write as _;
 
     let dir = scratch("large-grow");
@@ -731,9 +802,10 @@ fn large_files_still_save_after_the_original_grows_but_only_as_utf8() {
     let saved = fs::read(&copy).unwrap();
     assert_eq!(saved, format!("a{content}").as_bytes());
 
-    // 片段原样写出原文件的字节：只能用 UTF-8 保存，带或不带 BOM。
-    assert!(!doc.can_save_with(Encoding::Utf16Le));
-    assert!(!doc.set_save_encoding(Encoding::Legacy(encoding_rs::GBK)));
+    // 原文件按需读取，也可以分块写成其他编码。
+    assert!(doc.can_save_with(Encoding::Utf16Le));
+    assert!(doc.can_save_with(Encoding::Legacy(encoding_rs::GB18030)));
+    assert!(doc.set_save_encoding(Encoding::Legacy(encoding_rs::GBK)));
     assert!(doc.set_save_encoding(Encoding::Utf8Bom));
     assert_eq!(doc.encoding, Encoding::Utf8Bom);
     fs::remove_dir_all(&dir).unwrap();
@@ -974,22 +1046,6 @@ fn binary_files_reopen_with_a_chosen_encoding_and_keep_it() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
-/// 回归：文件在打开后增长到超过 `LARGE_FILE` 时，「按编码重新打开」仍把整个文件读入内存再解码。
-#[test]
-fn reopening_with_an_encoding_refuses_files_grown_past_the_large_limit() {
-    let dir = scratch("reopen-large");
-    let path = dir.join("grown.txt");
-    fs::write(&path, "short\n").unwrap();
-    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
-    fs::write(&path, "x".repeat(LARGE_FILE as usize + 1)).unwrap();
-    let error = doc
-        .reopen_with_encoding(Encoding::Legacy(encoding_rs::GBK))
-        .unwrap_err();
-    assert_eq!(error, t!("editor-large-utf8-only"));
-    assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "short\n");
-    fs::remove_dir_all(&dir).unwrap();
-}
-
 /// 回归：有多个硬链接的大文件保存时被改名替换，链接随之断开（属于其他用户的文件同样会改变属主）。
 #[cfg(unix)]
 #[test]
@@ -1168,6 +1224,50 @@ fn large_files_wrap_whole_lines_in_the_background() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 远端的大文件复制到本机后按需读取：读取都在本机的副本上进行，断开连接、不允许等待远端的
+/// 线程（界面线程）上同样读得到（回归 #830：曾显示为只有行号的空白）。远端的文件只在末尾追加
+/// 时只取回追加的部分；编辑后保存写回远端，再次保存不把自己写入的修改当作原文被改写。
+#[cfg(unix)]
+#[test]
+fn a_large_remote_file_reads_from_a_local_copy() {
+    use std::io::Write as _;
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = scratch("remote-large");
+    let local = dir.join("events.jsonl");
+    let line = "{\"event\":\"中文\"}\n";
+    let count = LARGE_FILE as usize / line.len() + 1;
+    fs::write(&local, line.repeat(count)).unwrap();
+    let target = crate::test_util::loopback("document-remote-large");
+    let far = winc_backend::virtual_path(&target, local.as_os_str().as_bytes());
+
+    let mut doc = Document::open(DocumentId(1), far).unwrap();
+    assert!(doc.is_large() && !doc.readonly);
+    assert_eq!(doc.text().line_count(), count + 1);
+
+    let mut file = fs::File::options().append(true).open(&local).unwrap();
+    file.write_all("尾部\n".as_bytes()).unwrap();
+    file.set_modified(SystemTime::now() + std::time::Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Appended);
+    assert_eq!(doc.text().line_content(count).slice(), "尾部");
+
+    for round in ["x", "y"] {
+        doc.selection = Selection::point(0);
+        doc.execute(Command::Insert(round.into()), 10, 4);
+        doc.save().unwrap();
+        assert!(!doc.is_dirty(), "{round}");
+    }
+    // 副本分块并行取回，写回的内容逐字节与原文相同。
+    let saved = fs::read_to_string(&local).unwrap();
+    assert!(saved == format!("yx{}尾部\n", line.repeat(count)));
+
+    winc_backend::remote::disconnect(&target);
+    winc_backend::remote::forbid_blocking();
+    assert_eq!(doc.text().line_content(count - 1).slice(), line.trim_end());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 /// 远端主机上的文档：打开、编辑、保存和外部修改的检测都经连接进行，行为与本机的文档相同。
 #[cfg(unix)]
 #[test]
@@ -1315,13 +1415,13 @@ fn edit(doc: &mut Document, start: usize, removed: &str, inserted: &str) {
 #[test]
 fn bracket_guides_follow_edits_and_reuse_the_suffix() {
     let mut doc = Document::from_text(DocumentId(1), "fn a() {\n}\n");
-    doc.update_brackets(4);
+    doc.update_brackets(4, usize::MAX);
     let guides = doc.brackets().unwrap().pairs_in(0..2);
     assert_eq!(guides.len(), 1);
     assert_eq!((guides[0].open.line, guides[0].close.line), (0, 1));
 
     edit(&mut doc, 9, "", "    x();\n");
-    doc.update_brackets(4);
+    doc.update_brackets(4, usize::MAX);
     let guides = doc.brackets().unwrap().pairs_in(0..3);
     assert_eq!(guides.len(), 1);
     assert_eq!((guides[0].open.line, guides[0].close.line), (0, 2));
@@ -1330,7 +1430,7 @@ fn bracket_guides_follow_edits_and_reuse_the_suffix() {
     // 与从头解析的结果一致。
     let text = doc.text().substring(0, doc.text().end_pos());
     let mut fresh = Document::from_text(DocumentId(2), &text);
-    fresh.update_brackets(4);
+    fresh.update_brackets(4, usize::MAX);
     assert_eq!(
         doc.brackets().unwrap().parsed(),
         fresh.brackets().unwrap().parsed()
@@ -1341,7 +1441,7 @@ fn bracket_guides_follow_edits_and_reuse_the_suffix() {
 #[test]
 fn clearing_brackets_drops_the_parse() {
     let mut doc = Document::from_text(DocumentId(1), "{\n}\n");
-    doc.update_brackets(4);
+    doc.update_brackets(4, usize::MAX);
     assert!(doc.brackets().is_some());
     doc.clear_brackets();
     assert!(doc.brackets().is_none());

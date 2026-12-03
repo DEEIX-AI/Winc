@@ -136,6 +136,45 @@ fn regions_come_from_the_system_language() {
 }
 
 #[test]
+fn streaming_detection_matches_whole_file_at_character_boundaries() {
+    use std::io::{Read, Seek, Write};
+
+    let mut file = winc_backend::local::scratch_file(&std::env::temp_dir()).unwrap();
+    let mut unmarked = Encoding::Utf16Be
+        .encode(&"ASCII heading\r\n".repeat(100))
+        .unwrap();
+    unmarked.drain(..2);
+    let mut broken_wide = Encoding::Utf16Le.encode("好😀").unwrap();
+    broken_wide.pop();
+    let mut utf8 = vec![b'a'; DETECT_SAMPLE - 1];
+    utf8.extend_from_slice("😀终".as_bytes());
+    let mut damaged = UTF8_BOM.to_vec();
+    damaged.extend_from_slice(b"a\xffb");
+    let mut mostly = vec![0xff; 16];
+    mostly.extend_from_slice("中".repeat(DETECT_SAMPLE).as_bytes());
+    for bytes in [unmarked, broken_wide, utf8, damaged, mostly] {
+        file.set_len(0).unwrap();
+        file.rewind().unwrap();
+        file.write_all(&bytes).unwrap();
+        let expected = decode(&bytes);
+        let handle = file.try_clone().unwrap().into();
+        let dir = std::env::temp_dir();
+        let result = decode_file(&handle, bytes.len() as u64, None, &dir, &|| Ok(())).unwrap();
+        assert_eq!(result.encoding, expected.encoding);
+        let text = match result.copy {
+            Some(mut copy) => {
+                let mut text = String::new();
+                copy.read_to_string(&mut text).unwrap();
+                text.strip_prefix('\u{feff}').unwrap().to_owned()
+            }
+            None => String::from_utf8_lossy(bytes.strip_prefix(&UTF8_BOM).unwrap_or(&bytes))
+                .into_owned(),
+        };
+        assert_eq!(text, expected.text);
+    }
+}
+
+#[test]
 fn damaged_utf8_stays_utf8() {
     // 中文 UTF-8 文本中间有一个损坏的字节：仍按 UTF-8 处理，损坏的字节显示为 U+FFFD，
     // 不猜成其他编码。

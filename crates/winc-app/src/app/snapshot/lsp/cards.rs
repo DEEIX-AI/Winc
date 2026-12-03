@@ -1,7 +1,6 @@
 //! 语言提示卡片的交互：指针移入后保持显示，内容较长时在卡片内滚动，选择并复制其中的文字，
 //! 点击说明中的链接。
 
-use winit::event::{MouseScrollDelta, TouchPhase};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::CursorIcon;
 
@@ -126,11 +125,6 @@ fn click(app: &mut App, at: (f32, f32), count: usize) {
     paint(app);
 }
 
-/// 竖直滚动 `lines` 格滚轮（正数向上）。
-fn wheel(app: &mut App, lines: f32) {
-    app.on_wheel_event(MouseScrollDelta::LineDelta(0.0, lines), TouchPhase::Moved);
-}
-
 /// 拖动选择跨越代码、分隔线和折行的段落，复制得到源文字；双击选词，三击选整段。
 #[test]
 fn selection_follows_wrapped_rows_and_code_blocks_and_copies_the_source() {
@@ -243,37 +237,4 @@ fn links_open_on_click_and_show_a_pointer() {
     assert!(path.ends_with("linked.rs"), "{path:?}");
     assert!(app.lsp_tip_text().is_none());
     finish_server_fixture(app, dir);
-}
-
-/// 截取滚动后带选区的长说明卡片，以及合并长说明、滚动后的诊断卡片；浅色与深色各一组，深色的
-/// 文件名以 `-dark` 结尾。
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_lsp_hover_scrolled() {
-    for dark in [false, true] {
-        let tag = if dark { "-dark" } else { "" };
-        let (mut app, dir) = long_app("shot-lsp-hover-scrolled");
-        use_theme(&mut app, dark);
-        hover_main(&mut app);
-        let hit = tip(&app, TipCard::Hover);
-        app.on_mouse_move(hit.view.x + 40.0, hit.view.y + 40.0);
-        wheel(&mut app, -2.0);
-        paint(&mut app);
-        let first = para_of(&app, "Paragraph 03");
-        let from = point(&app, TipCard::Hover, (0, first, 15), 0.5);
-        let to = point(&app, TipCard::Hover, (0, first + 1, 40), 0.5);
-        drag(&mut app, from, to);
-        app.on_mouse_move(to.0, to.1);
-        shoot(&mut app, &format!("lsp-hover-scrolled{tag}"));
-        finish_server_fixture(app, dir);
-
-        let (mut app, dir) = long_app("shot-lsp-diagnostic-scrolled");
-        use_theme(&mut app, dark);
-        super::diagnostics::hover_card(&mut app);
-        let hit = tip(&app, TipCard::Diagnostic);
-        app.on_mouse_move(hit.view.x + 40.0, hit.view.y + 40.0);
-        wheel(&mut app, -1.0);
-        shoot(&mut app, &format!("lsp-diagnostic-scrolled{tag}"));
-        finish_server_fixture(app, dir);
-    }
 }

@@ -529,46 +529,6 @@ fn files_staged_in_the_terminal_show_as_checked_and_commit_the_index() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 截图：暂存区视图（`commit-staging-*`），有已暂存、只暂存了一部分、未暂存和未跟踪的文件，鼠标
-/// 停在「更改」中的一行上，行尾是「回滚」「暂存」。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_staging_view() {
-    for dark in [false, true] {
-        let theme = if dark { "dark" } else { "light" };
-        let dir = search_folder(&format!("commit-staging-{theme}"));
-        if !long_repo(&dir) {
-            return;
-        }
-        std::fs::write(dir.join("src/config.rs"), "pub struct Config;\n").unwrap();
-        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
-        std::fs::write(dir.join("notes.md"), "# notes\n").unwrap();
-        git_in(&dir, &["add", "src/config.rs", "src/main.rs"]);
-        let main = std::fs::read_to_string(dir.join("src/main.rs")).unwrap();
-        let later = main.replace("let value_30 = 30;", "let value_30 = 3000;");
-        std::fs::write(dir.join("src/main.rs"), later).unwrap();
-        let mut app = app_with(&dir, dark);
-        app.git.commit.set_staging(true);
-        app.settings_toggle(Setting::GitModule);
-        app.run_action(Action::ShowCommit);
-        app.edit_field(|f| f.insert("调整配置"));
-        paint(&mut app);
-        let rows = app.commit_rows();
-        let changes = rows
-            .iter()
-            .position(|r| *r == CommitRow::Group(CommitGroup::Changes));
-        let index = match rows.get(changes.unwrap() + 1) {
-            Some(CommitRow::File { index, .. }) => *index,
-            _ => return,
-        };
-        let listed = |(_, t): &&(Rect, CommitTarget)| *t == CommitTarget::File(index);
-        let row = app.hits.commit.iter().rfind(listed).unwrap().0;
-        app.on_mouse_move(row.x + 60.0, row.y + 4.0);
-        shoot(&mut app, &format!("commit-staging-{theme}"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
 /// 「暂存全部更改」在暂存区视图中包含未跟踪的文件，勾选式下不包含。
 #[test]
 fn stage_all_matches_the_changes_group() {

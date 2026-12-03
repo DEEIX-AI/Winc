@@ -304,61 +304,6 @@ fn remotes_can_be_added_changed_and_removed() {
     assert!(names(&app).iter().all(|r| r.name != "up"));
 }
 
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_repository_dialogs() {
-    let dir = search_folder("git-repository-shots");
-    let Some(work) = repo_with_remote(&dir) else {
-        return;
-    };
-    let Some(mut app) = git_app(&work) else {
-        return;
-    };
-    app.open_clone_dialog();
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    shoot(&mut app, "git-clone-empty");
-    let form = app.overlays.form_dialog.as_mut().unwrap();
-    let url = "https://github.com/DEEIX-AI/Winc.git";
-    form.name.set_text(url);
-    form.name.set_caret(url.len(), false);
-    form.focus = DialogPart::Second;
-    shoot(&mut app, "git-clone-filled");
-    // 目标目录已存在且不为空。
-    std::fs::create_dir_all(work.parent().unwrap().join("Winc/src")).unwrap();
-    app.refresh_clone_check();
-    shoot(&mut app, "git-clone-occupied");
-    let form = app.overlays.form_dialog.as_mut().unwrap();
-    form.second.set_text("Winc-2");
-    form.second.set_caret("Winc-2".len(), false);
-    form.focus = DialogPart::Second;
-    app.refresh_clone_check();
-    shoot(&mut app, "git-clone-renamed");
-    // 克隆中：主按钮显示总进度，「取消」可以按。
-    let form = app.overlays.form_dialog.as_mut().unwrap();
-    form.running = Some(0);
-    form.focus = DialogPart::Cancel;
-    app.git
-        .clone_progress
-        .store(45, std::sync::atomic::Ordering::Relaxed);
-    // 主按钮换字后按字定宽，等加宽的过渡结束。
-    paint(&mut app);
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    shoot(&mut app, "git-clone-running");
-    let form = app.overlays.form_dialog.as_mut().unwrap();
-    form.running = None;
-    let error = "unable to access 'https://github.com/DEEIX-AI/Winc.git/': \
-                 Could not resolve host: github.com";
-    form.error = Some(error.into());
-    shoot(&mut app, "git-clone-failed");
-    app.close_form_dialog();
-    app.run_branch_command(MenuCommand::GitAddRemote);
-    let form = app.overlays.form_dialog.as_mut().unwrap();
-    form.name.set_text("upstream");
-    form.second.set_text("https://github.com/DEEIX-AI/Winc.git");
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    shoot(&mut app, "git-remote-add");
-}
-
 /// 打开的目录不是仓库时，提交视图给出「初始化仓库」和「克隆仓库…」；初始化以后按项目类型生成
 /// `.gitignore`，开着的 Git 输出标签不用重开就看得到这条命令。
 #[test]
@@ -540,52 +485,6 @@ fn pull_from_and_push_to_choose_another_remote() {
         app.run_action(action);
         assert!(app.overlays.form_dialog.is_none(), "{action:?}");
     }
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 截图：打开的目录不是仓库时的提交视图（`commit-no-repository`）。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_commit_no_repository() {
-    let dir = search_folder("commit-no-repository");
-    let Some(mut app) = git_app(&dir) else {
-        return;
-    };
-    app.run_action(Action::ShowCommit);
-    app.git_take_scan();
-    shoot(&mut app, "commit-no-repository");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 截图：推送对话框，列出会送出的提交（`push-preview`）。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_push_preview() {
-    let dir = sample_folder("push-preview");
-    let Some(work) = repo_with_remote(&dir) else {
-        return;
-    };
-    for subject in [
-        "修复登录页的焦点顺序",
-        "日志刷新后保留选中的提交",
-        "补上推送前的预览",
-    ] {
-        let made = Command::new("git")
-            .arg("-C")
-            .arg(&work)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(["-c", "commit.gpgsign=false"])
-            .args(["commit", "-q", "--allow-empty", "-m", subject])
-            .output();
-        assert!(made.is_ok_and(|o| o.status.success()));
-    }
-    let Some(mut app) = git_app(&work) else {
-        return;
-    };
-    app.git_refresh();
-    app.run_action(Action::ShowCommit);
-    app.ask_push(crate::app::git::commit::PushIntent::Push);
-    shoot(&mut app, "push-preview");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

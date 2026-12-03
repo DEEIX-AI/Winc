@@ -12,6 +12,7 @@ pub struct DirScan {
     root: PathBuf,
     dirs: Vec<PathBuf>,
     expanded: Vec<PathBuf>,
+    sort_order: TreeSortOrder,
 }
 
 /// 后台读好的目录内容，见 [`DirScan::run`]，交给 [`Workspace::apply_scan`]。
@@ -22,6 +23,8 @@ pub struct DirListing {
     dirs: Vec<(PathBuf, Read)>,
     /// 已展开、但已经不是目录的路径。
     gone: Vec<PathBuf>,
+    /// 读取时采用的排序方式。
+    sort_order: TreeSortOrder,
 }
 
 /// 读取一个目录的结果。
@@ -48,7 +51,8 @@ impl DirScan {
     /// 通常在后台线程上调用。在不能等待读取的线程上调用时，读不了的目录不当作已不存在，
     /// 由 [`Workspace::apply_scan`] 记下，留待后台重读。
     pub fn run(self) -> DirListing {
-        let read = |dir: &Path| match list_dir(dir) {
+        let sort_order = self.sort_order;
+        let read = |dir: &Path| match list_dir_sorted(dir, sort_order) {
             Ok(fresh) => Read::Listed(fresh),
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => Read::Blocked,
             Err(error) if winc_backend::fs::is_absent(&error) => Read::Absent,
@@ -80,6 +84,7 @@ impl DirScan {
             dirs: self.dirs.into_iter().zip(read).collect(),
             gone,
             root: self.root,
+            sort_order,
         }
     }
 }
@@ -132,7 +137,8 @@ impl DirListing {
 
 impl Workspace {
     /// 返回 `paths` 在磁盘上发生变化（被其他程序新建、删除或改名）以后要重读的目录：已缓存且
-    /// 受影响的目录（路径所在的目录，以及路径本身是目录时的该目录）。
+    /// 受影响的目录（路径所在的目录，以及路径本身是目录时的该目录）；按修改时间排序时还会包含
+    /// 所在目录的父目录（子项变动会更新所在目录自身的修改时间，其排序位置记录在父目录缓存中）。
     ///
     /// `paths` 为 `None`（整个重新扫描）时是全部已缓存的目录。
     pub fn scan(&self, paths: Option<&[PathBuf]>) -> DirScan {
@@ -140,7 +146,12 @@ impl Workspace {
             Some(paths) => {
                 let mut dirs: HashSet<&Path> = HashSet::new();
                 for path in paths {
-                    dirs.extend(path.parent());
+                    if let Some(parent) = path.parent() {
+                        dirs.insert(parent);
+                        if self.sort_order == TreeSortOrder::Modified {
+                            dirs.extend(parent.parent());
+                        }
+                    }
                     dirs.insert(path);
                 }
                 dirs.into_iter()
@@ -155,6 +166,7 @@ impl Workspace {
             root: self.root.clone(),
             dirs,
             expanded: self.expanded.iter().cloned().collect(),
+            sort_order: self.sort_order,
         }
     }
 
@@ -173,6 +185,7 @@ impl Workspace {
             root: self.root.clone(),
             dirs,
             expanded: self.expanded.iter().cloned().collect(),
+            sort_order: self.sort_order,
         })
     }
 
@@ -185,6 +198,8 @@ impl Workspace {
             return false;
         }
         let mut changed = false;
+        let stale_order = listing.sort_order != self.sort_order;
+        let need_mtime = stale_order && self.sort_order == TreeSortOrder::Modified;
         for (dir, read) in listing.dirs {
             if matches!(read, Read::Blocked) {
                 self.missing.want(dir);
@@ -195,10 +210,16 @@ impl Workspace {
                 // 此前未能读取的目录：读到的内容（已不存在的按空目录）写入缓存。
                 (None, read @ (Read::Listed(_) | Read::Absent)) if awaited => {
                     self.missing.opening &= dir != self.root;
-                    let fresh = match read {
+                    let mut fresh = match read {
                         Read::Listed(fresh) => fresh,
                         _ => Vec::new(),
                     };
+                    if stale_order {
+                        sort_entries(&mut fresh, self.sort_order);
+                    }
+                    if need_mtime && !fresh.is_empty() {
+                        self.missing.want(dir.clone());
+                    }
                     self.children.insert(dir.clone(), fresh.into());
                     // 展开时没能读到它：现在补上对其下连续单子目录的展开。
                     if self.missing.chains.remove(&dir) && self.expanded.contains(&dir) {
@@ -219,12 +240,20 @@ impl Workspace {
                     self.children.remove(&dir);
                     changed = true;
                 }
-                (Some(cached), Read::Listed(fresh)) => {
+                (Some(cached), Read::Listed(mut fresh)) => {
+                    if stale_order {
+                        sort_entries(&mut fresh, self.sort_order);
+                    }
+                    if need_mtime && !fresh.is_empty() {
+                        self.missing.want(dir.clone());
+                    }
                     let same = cached.len() == fresh.len()
-                        && cached
-                            .iter()
-                            .zip(&fresh)
-                            .all(|(a, b)| a.path == b.path && a.kind == b.kind);
+                        && cached.iter().zip(&fresh).all(|(a, b)| {
+                            a.path == b.path
+                                && a.kind == b.kind
+                                && (self.sort_order != TreeSortOrder::Modified
+                                    || a.modified == b.modified)
+                        });
                     if !same {
                         self.children.insert(dir, fresh.into());
                         changed = true;

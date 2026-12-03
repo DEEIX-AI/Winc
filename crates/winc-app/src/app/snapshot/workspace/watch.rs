@@ -23,6 +23,7 @@ fn changes(dir: &Path, paths: &[&str]) -> Changes {
         paths: paths.iter().map(|p| dir.join(p)).collect(),
         rescan: false,
         git: false,
+        repository: false,
     }
 }
 
@@ -176,6 +177,7 @@ fn search_results_follow_only_the_files_that_changed() {
         paths: Vec::new(),
         rescan: true,
         git: false,
+        repository: false,
     });
     finish_search(&mut app);
     assert!(files(&app).contains(&"new.rs".to_owned()));
@@ -538,12 +540,13 @@ fn plain_folder_app(name: &str) -> (App, PathBuf) {
     (app, root)
 }
 
-/// 只报告某个 `.git` 本身或其中的状态文件变化的一批通知。
+/// 只报告某个 `.git` 本身出现或消失的一批通知。
 fn git_changed() -> Changes {
     Changes {
         paths: Vec::new(),
         rescan: false,
         git: true,
+        repository: true,
     }
 }
 

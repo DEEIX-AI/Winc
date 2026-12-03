@@ -377,24 +377,3 @@ fn shoot_blame() {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
-
-/// 截图：当前行追溯（`inline-blame-light`、`inline-blame-dark`），光标在第 4 行。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_inline_blame() {
-    for dark in [false, true] {
-        let theme = if dark { "dark" } else { "light" };
-        let name = format!("git-inline-blame-shot-{theme}");
-        let Some((mut app, root)) = git_app_in(&name, false, dark) else {
-            return;
-        };
-        blame_repo(&root);
-        app.git_refresh();
-        app.open_path(&root.join("src/server.rs"));
-        paint(&mut app);
-        let at = app.editor.active().unwrap().text().line_start(3) + 8;
-        app.select(at, at);
-        shoot(&mut app, &format!("inline-blame-{theme}"));
-        let _ = std::fs::remove_dir_all(&root);
-    }
-}

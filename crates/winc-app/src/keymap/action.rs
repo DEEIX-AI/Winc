@@ -174,6 +174,8 @@ pub enum Action {
     TransposeLetters,
     /// 在光标处换行，光标留在原处。
     InsertLineBreak,
+    InsertLineBelow,
+    InsertLineAbove,
     /// 把光标所在行滚到编辑区中间。
     ScrollToCenter,
     IndentLines,
@@ -416,6 +418,8 @@ pub enum Action {
     RunConfiguration,
     /// 在终端中运行当前标签的文件（见 `App::run_active_file`）。
     RunCurrentFile,
+    /// 选择运行按钮和新建的终端使用的 Python 解释器（见 `App::open_python_picker`）。
+    SelectPythonInterpreter,
     /// 停止当前选中的配置。
     StopConfiguration,
     /// 打开运行配置文件。
@@ -654,6 +658,8 @@ impl Action {
             CutToLineEnd => t!("cmd-cut-to-line-end"),
             TransposeLetters => t!("cmd-transpose-letters"),
             InsertLineBreak => t!("cmd-insert-line-break"),
+            InsertLineBelow => t!("cmd-insert-line-below"),
+            InsertLineAbove => t!("cmd-insert-line-above"),
             ScrollToCenter => t!("cmd-scroll-to-center"),
             IndentLines => t!("cmd-indent-lines"),
             OutdentLines => t!("cmd-outdent-lines"),
@@ -825,6 +831,7 @@ impl Action {
             EnableTerminal => t!("cmd-enable-terminal"),
             RunConfiguration => t!("cmd-run-configuration"),
             RunCurrentFile => t!("cmd-run-current-file"),
+            SelectPythonInterpreter => t!("cmd-select-python-interpreter"),
             SendHttpRequest => t!("cmd-send-http-request"),
             StopConfiguration => t!("cmd-stop-configuration"),
             EditRunConfigurations => t!("cmd-edit-run-configurations"),
@@ -983,6 +990,8 @@ impl Action {
             | CutToLineEnd
             | TransposeLetters
             | InsertLineBreak
+            | InsertLineBelow
+            | InsertLineAbove
             | ScrollToCenter
             | IndentLines
             | OutdentLines
@@ -1145,6 +1154,7 @@ impl Action {
             | EnableTerminal
             | RunConfiguration
             | RunCurrentFile
+            | SelectPythonInterpreter
             | StopConfiguration
             | EditRunConfigurations
             | SendHttpRequest
@@ -1367,6 +1377,7 @@ impl Action {
             | Action::ToggleOtherTerminalPanel
             | Action::RunConfiguration
             | Action::RunCurrentFile
+            | Action::SelectPythonInterpreter
             | Action::StopConfiguration
             | Action::EditRunConfigurations
             | Action::ClearTerminal

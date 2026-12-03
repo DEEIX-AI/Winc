@@ -214,6 +214,40 @@ fn drop_text_moves_or_copies_the_selection() {
 }
 
 #[test]
+fn open_line_starts_a_line_below_or_above_without_splitting() {
+    // （原文，选区，是否在下方，结果，光标）
+    let cases = [
+        // 光标不在行尾：照样开在下方，行尾的冒号多缩进一级。
+        (
+            "    if x:",
+            Selection::point(6),
+            true,
+            "    if x:\n        ",
+            18,
+        ),
+        ("    a\nb", Selection::new(1, 7), true, "    a\nb\n", 8),
+        (
+            "a\n    bc",
+            Selection::point(8),
+            false,
+            "a\n    \n    bc",
+            6,
+        ),
+        ("ab", Selection::new(0, 2), false, "\nab", 0),
+    ];
+    for (text, selection, below, out, caret) in cases {
+        let (after, sel, _) = run(text, selection, |t, s| {
+            Some(open_line(t, s, below, &OPTIONS))
+        });
+        assert_eq!(
+            (after.as_str(), sel),
+            (out, Selection::point(caret)),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
 fn copy_lines_up_and_down() {
     let opts = OPTIONS;
     let mut text = Rope::from_str("ab\ncd\n");

@@ -165,7 +165,7 @@ pub(in crate::view) fn draw_merge_card(
         .iter()
         .map(|&b| match b {
             MergeTarget::Previous | MergeTarget::Next => BUTTON_SMALL,
-            b => frame.measure(Font::ui(font), all_label(b)) + 16.0,
+            b => frame.measure(Font::ui(font), all_label(app, b)) + 16.0,
         })
         .collect();
     let buttons_w: f32 = widths.iter().sum::<f32>() + 4.0 * (widths.len() - 1) as f32;
@@ -230,7 +230,7 @@ pub(in crate::view) fn draw_merge_card(
                     app,
                     rect.x + 8.0,
                     rect,
-                    all_label(target),
+                    all_label(app, target),
                     p.accent,
                     card,
                 );
@@ -242,11 +242,21 @@ pub(in crate::view) fn draw_merge_card(
     Some(card)
 }
 
-fn all_label(target: MergeTarget) -> &'static str {
+fn all_label(app: &App, target: MergeTarget) -> &'static str {
     match target {
         MergeTarget::All(Pick::Ours) => t!("git-merge-accept-all-current"),
         MergeTarget::All(Pick::Theirs) => t!("git-merge-accept-all-incoming"),
+        MergeTarget::MarkResolved => done_label(app),
         other => label(other),
+    }
+}
+
+/// 冲突全部解决后的按钮文字：命令行要求的三路合并是「完成合并」（保存并关闭），其余是「标记为
+/// 已解决」（`git add`）。
+fn done_label(app: &App) -> &'static str {
+    match app.active_external_merge() {
+        true => t!("git-merge-complete"),
+        false => t!("git-merge-mark-resolved"),
     }
 }
 
@@ -637,7 +647,7 @@ fn draw_merge_chrome(
     ] {
         x += button(frame, x, text, ButtonRole::Normal, count > 0, target) + 8.0;
     }
-    let done = t!("git-merge-mark-resolved");
+    let done = done_label(app);
     let exit = t!("git-merge-close-three-pane");
     let done_w = width(frame, done);
     let exit_w = width(frame, exit);

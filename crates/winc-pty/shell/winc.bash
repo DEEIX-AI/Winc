@@ -9,7 +9,9 @@ _winc_python_root=$PWD
 _winc_python_script=${BASH_SOURCE[0]%/*}/../python.sh
 # `WINC_PYTHON=0` 时不加载启动目录中的 Python 环境：用户没有允许这个目录。
 _winc_python=${WINC_PYTHON-1}
-builtin unset WINC_PROMPT WINC_PYTHON
+# 用户为项目选择的环境的目录；为空时找启动目录中的环境。
+_winc_python_env=${WINC_PYTHON_ENV-}
+builtin unset WINC_PROMPT WINC_PYTHON WINC_PYTHON_ENV
 # 命令行报告附带的随机数，保存在未导出的变量中，供 OSC 133 验证。
 _winc_nonce=${WINC_NONCE-}
 _winc_remote_open=${WINC_REMOTE_OPEN-}

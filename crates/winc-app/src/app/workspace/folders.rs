@@ -191,6 +191,7 @@ impl App {
     /// 附加目录或项目名称变化后：重新监视，写回项目文件，记录现场和最近列表，更新窗口标题并重新
     /// 布局。
     pub(in crate::app) fn folders_changed(&mut self) {
+        self.refresh_exclude();
         self.watch_extra_folders();
         self.write_back_project();
         self.remember_workspace();

@@ -1,4 +1,4 @@
-//! 快速打开面板（⌘P）的测试：匹配与排序、最近打开、`文件:行:列` 跳转、选中项的移动、
+//! 快速打开面板（⌘P）的测试：匹配与排序、最近打开、选区预填、`文件:行:列` 跳转、选中项的移动、
 //! 滚动与卡片高度动画。
 
 use super::*;
@@ -150,7 +150,8 @@ fn picker_lists_recent_files_first_and_jumps_to_a_line() {
     // `文件:行:列`：打开文件并跳转到该位置（输入的行号、列号从 1 起）。
     app.overlays.picker.input.set_text("main.rs:2:5");
     app.picker_refresh();
-    assert_eq!(app.overlays.picker.goto.as_deref(), Some("2:5"));
+    let goto = winc_editor::goto::TargetPos::point(2, Some(5));
+    assert_eq!(app.overlays.picker.goto, Some(goto));
     assert_eq!(path(&app, 0), "src/main.rs");
     app.picker_accept();
     assert_eq!(app.focus, Focus::Editor);
@@ -176,6 +177,42 @@ fn picker_lists_recent_files_first_and_jumps_to_a_line() {
     app.picker_refresh();
     assert_eq!(path(&app, 0), "added.rs");
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 文件名后面的范围打开后选中，光标停在起点；粘贴的绝对路径和 `git diff` 的 `a/` 路径同样
+/// 找到文件。只写位置时预览目标行，关闭面板后回到原来的位置，光标不动。
+#[test]
+fn quick_open_positions_select_ranges_and_preview_lines() {
+    let dir = sample_folder("picker-positions");
+    let long: String = (1..=300).map(|i| format!("line {i}\n")).collect();
+    std::fs::write(dir.join("long.txt"), long).unwrap();
+    let mut app = app_with(&dir, false);
+    let pasted = format!("{}/src/main.rs:2", app.editor.root().unwrap().display());
+    for query in ["main.rs:2-3", "a/src/main.rs#L2-L3", &pasted] {
+        app.open_picker();
+        app.overlays.picker.input.set_text(query);
+        app.picker_refresh();
+        app.picker_accept();
+        let doc = app.editor.active().unwrap();
+        assert_eq!(doc.name(), "main.rs", "{query}");
+        assert_eq!(doc.text().line_of(doc.selection.head), 1, "{query}");
+    }
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().line_of(doc.selection.anchor), 1);
+
+    app.open_path(&dir.join("long.txt"));
+    let scroll = |app: &App| app.editor.active().unwrap().scroll_line;
+    let before = scroll(&app);
+    app.open_picker();
+    app.overlays.picker.input.set_text(":200");
+    app.picker_refresh();
+    assert!(app.overlays.picker.hits.is_empty());
+    assert!(scroll(&app) > 150.0, "{}", scroll(&app));
+    app.close_picker();
+    assert_eq!(scroll(&app), before);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().line_of(doc.selection.head), 0);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -217,5 +254,36 @@ fn rewalking_the_folder_keeps_listing_the_old_table() {
     app.overlays.picker.index = winc_editor::FileIndex::spawn(&dir, || {});
     assert!(app.picker_indexing());
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 编辑区有选区时，快速打开用选中的文字预填查询并全选，键入即替换；只有光标时、以及「打开
+/// 最近的文件」都不预填。
+#[test]
+fn quick_open_prefills_the_selected_text() {
+    let dir = search_folder("picker-selection");
+    let mut app = app_with(&dir.join("src/main.rs"), false);
+    let text = app
+        .editor
+        .active()
+        .unwrap()
+        .text_range(0, usize::MAX)
+        .unwrap();
+    let from = text[..text.find("config").unwrap()].chars().count();
+    app.select(from, from + "config".len());
+    app.open_picker();
+    let picker = &app.overlays.picker;
+    assert_eq!(picker.input.text(), "config");
+    assert_eq!(picker.input.selected_text(), "config");
+    assert!(!picker.hits.is_empty());
+    app.close_picker();
+
+    app.open_recent_files();
+    assert!(app.overlays.picker.input.text().is_empty());
+    app.close_picker();
+
+    app.select(from, from);
+    app.open_picker();
+    assert!(app.overlays.picker.input.text().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }

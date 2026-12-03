@@ -1,5 +1,6 @@
 //! 十六进制视图的绘制：顶上一行列标题，下面每行一个偏移、16 个字节的十六进制和它们的 ASCII；
-//! 选中的字节在两栏里同时铺底色，值为 0 的字节和不可显示的字符用淡色。
+//! 选中的字节在两栏里同时铺底色，值为 0 的字节和不可显示的字符用淡色。远端的文件还没取回的
+//! 字节在十六进制一栏里用淡色的「··」占位，取回后重绘。
 //!
 //! 交互和各栏的位置见 `crate::app::editor::hex`。
 
@@ -47,10 +48,11 @@ pub(super) fn draw_hex(app: &mut App, frame: &mut Frame<'_>, index: usize) {
         let baseline = baseline_in(band, ascent, descent);
         let start = row * ROW;
         let bytes = view.bytes(start, ROW);
+        let len = ROW.min(view.size().saturating_sub(start));
 
         // 这一行里选中的字节：两栏各铺一块连续的底色。
         let from = selection.start.max(start);
-        let to = selection.end.min(start + bytes.len() as u64);
+        let to = selection.end.min(start + len);
         if from < to {
             let (a, b) = (from - start, to - start - 1);
             let half = parts.cell / 2.0;
@@ -82,6 +84,17 @@ pub(super) fn draw_hex(app: &mut App, frame: &mut Frame<'_>, index: usize) {
             colors,
             &mut run,
         );
+        if (bytes.len() as u64) < len {
+            let missing = bytes.len() as u64..len;
+            draw_missing(
+                frame,
+                &parts,
+                missing,
+                (size, baseline, body),
+                p.text_dim,
+                &mut run,
+            );
+        }
     }
 
     let content = editor_content_height(rows, body.h, lh);
@@ -137,6 +150,26 @@ fn draw_row(
             frame.text(Font::mono(size), (x, baseline), run, shade, clip);
         }
     }
+}
+
+/// 在十六进制一栏里为一行中还没取回的第 `missing` 个字节画占位的「··」，颜色 `dim`。
+fn draw_missing(
+    frame: &mut Frame<'_>,
+    parts: &HexParts,
+    missing: std::ops::Range<u64>,
+    (size, baseline, clip): (f32, f32, Rect),
+    dim: Color,
+    run: &mut String,
+) {
+    run.clear();
+    for i in missing.clone() {
+        if i > missing.start {
+            run.push_str(if i == ROW / 2 { "  " } else { " " });
+        }
+        run.push_str("··");
+    }
+    let x = parts.hex_at(missing.start);
+    frame.text(Font::mono(size), (x, baseline), run, dim, clip);
 }
 
 /// 绘制顶上的列标题：「偏移」，以及十六进制一栏各列的序号 `00`…`0F`；下边一条分隔线。

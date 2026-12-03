@@ -63,6 +63,18 @@ fn hover_block(app: &mut App, block: usize) -> (f32, f32) {
     hover_element(app, Element::Block(block))
 }
 
+/// 只点一下把手不改动文档，也不选中文字。
+#[test]
+fn clicking_the_handle_alone_does_not_edit_or_select() {
+    let (mut app, dir) = drag_doc("md-block-click", "甲\n\n乙\n\n丙\n");
+    let (hx, hy) = hover_block(&mut app, 0);
+    super::click(&mut app, (hx, hy));
+    settle(&mut app);
+    assert_eq!(doc_text(&app), "甲\n\n乙\n\n丙\n");
+    assert!(app.editor.active().unwrap().selection.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn dragging_the_last_block_up_adds_the_separator() {
     let (mut app, dir) = drag_doc("md-block-drag-up", "甲\n\n乙\n\n丙\n");
@@ -336,6 +348,20 @@ fn drag_first_over_third(app: &mut App) -> f32 {
     app.on_mouse_move(hx, top - 4.0);
     assert!(app.preview.markdown.drag.session.is_some());
     hx
+}
+
+/// 拖动中松开另一个键取消拖动，之后松开左键不改动文档。
+#[test]
+fn releasing_another_button_cancels_the_block_drag() {
+    let (mut app, dir) = drag_doc("md-drag-other-button", "甲\n\n乙\n\n丙\n");
+    drag_first_over_third(&mut app);
+    app.on_mouse_up(MouseButton::Right);
+    assert!(app.preview.markdown.drag.session.is_none());
+    assert_eq!(app.pointer.drag, Drag::None);
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), "甲\n\n乙\n\n丙\n");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

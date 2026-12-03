@@ -377,16 +377,18 @@ impl App {
             _ => None,
         };
         if let Some(range) = viewport {
-            if self
-                .editor
-                .document(pending.doc)
-                .is_some_and(|doc| doc.revision == pending.revision)
-                && let Ok(Response::Interactive(
+            let current = (self.editor.document(pending.doc))
+                .is_some_and(|doc| doc.revision == pending.revision);
+            match result {
+                Ok(Response::Interactive(
                     InteractiveResponse::SemanticFull(tokens)
                     | InteractiveResponse::SemanticRange(tokens),
-                )) = result
-            {
-                self.lsp_semantic_result(wake, &pending, tokens, range);
+                )) if current => self.lsp_semantic_result(wake, &pending, tokens, range),
+                // 可见范围在滚动时重新请求；全文只在编辑后请求，失败时需要重试。
+                Err(RequestError::Server(_) | RequestError::Timeout) if range.is_none() => {
+                    self.lsp_semantic_failed(&pending);
+                }
+                _ => {}
             }
             return;
         }

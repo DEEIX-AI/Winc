@@ -27,15 +27,24 @@ fn the_start_page_opens_the_clone_dialog_when_git_is_enabled() {
     assert!(app.overlays.form_dialog.is_some());
 }
 
+/// 打开了目录但没有标签时，欢迎页上的操作可以点击，执行对应的命令（#923）。
 #[test]
-#[ignore = "截图，手动运行"]
-fn shoot_start_page_clone_entry() {
-    for (theme, dark) in [("light", false), ("dark", true)] {
-        let mut app = blank_app(dark);
-        shoot(&mut app, &format!("start-page-git-off-{theme}"));
-        app.config.git_enabled = Some(true);
-        shoot(&mut app, &format!("start-page-git-on-{theme}"));
-    }
+fn the_welcome_page_runs_the_clicked_command() {
+    use crate::keymap::Action;
+
+    let dir = sample_folder("welcome-click");
+    let mut app = app_with(&dir, false);
+    paint(&mut app);
+    assert!(app.editor.documents.is_empty());
+    let new_file = StartAction::Command(Action::NewFile);
+    let row =
+        (app.hits.start.iter()).find_map(|&(row, action)| (action == new_file).then_some(row));
+    let row = row.unwrap();
+    app.on_mouse_move(row.x + 10.0, row.y + 10.0);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(app.editor.documents.len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -974,6 +983,17 @@ fn a_large_file_from_the_command_line_is_read_after_the_window_opens() {
     let head = doc.selection.head;
     assert_eq!(doc.text().line_of(head), 7);
     assert_eq!(head - doc.text().line_start(7), 2);
+
+    // 带范围的目标：冷启动和交给正在运行的窗口都选中整个范围，光标停在起点。
+    let ranged = dir.join("range.txt");
+    std::fs::write(&ranged, "abcdef\nghijkl\n").unwrap();
+    let parsed = crate::cli::parse([format!("{}#L1C2-L2C3", ranged.display()).into()]).unwrap();
+    let mut cold = Editor::default();
+    assert!(crate::open_targets(&mut cold, &parsed).problems.is_empty());
+    let selection = |doc: &winc_editor::Document| (doc.selection.anchor, doc.selection.head);
+    assert_eq!(selection(cold.active().unwrap()), (9, 1));
+    app.open_files(&parsed.targets);
+    assert_eq!(selection(app.editor.active().unwrap()), (9, 1));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

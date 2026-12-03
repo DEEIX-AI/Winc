@@ -927,7 +927,13 @@ impl Winc {
             }
             return;
         }
-        self.open_targets(event_loop, &launch.targets, &launch.diffs, launch.token);
+        let crate::instance::Launch {
+            targets,
+            diffs,
+            merges,
+            token,
+        } = launch;
+        self.open_targets(event_loop, &targets, (&diffs, &merges), token);
     }
 
     /// 系统交来了要打开的 `targets`（拖到程序坞的图标上、文件管理器里的「打开方式」、`winc://`
@@ -942,29 +948,26 @@ impl Winc {
             path: crate::instance::absolute(&target.path),
             ..target.clone()
         });
-        self.open_targets(event_loop, &targets.collect::<Vec<_>>(), &[], None);
+        self.open_targets(event_loop, &targets.collect::<Vec<_>>(), (&[], &[]), None);
     }
 
     /// 把 `targets` 和要比较的文件 `diffs` 开在合适的窗口里（窗口见 [`Self::window_for`]，要比较
-    /// 的文件按右侧的文件选窗口），并把该窗口切到前台。
+    /// 的文件按右侧的文件选窗口），开始三路合并 `merges`（结果文件已在 `targets` 中），并把该窗口
+    /// 切到前台。
     ///
     /// `token` 是新启动的 winc 交来的激活令牌（见 [`App::set_activation`]）。
     fn open_targets(
         &mut self,
         event_loop: &ActiveEventLoop,
         targets: &[Target],
-        diffs: &[crate::cli::Diff],
+        (diffs, merges): (&[crate::cli::Diff], &[crate::cli::Merge]),
         mut token: Option<String>,
     ) {
         if let Some(open) = crate::cli::remote_open(targets) {
             self.open_remote(event_loop, open, token);
             return;
         }
-        let rights = diffs.iter().map(|diff| Target {
-            path: diff.right.clone(),
-            line: None,
-            col: None,
-        });
+        let rights = diffs.iter().map(|diff| Target::path(diff.right.clone()));
         let chosen: Vec<Target> = targets.iter().cloned().chain(rights).collect();
         let key = match self.window_for(&chosen) {
             Ok(key) => key,
@@ -981,6 +984,7 @@ impl Winc {
             app.set_activation(token);
             app.open_files(targets);
             app.open_diffs(diffs);
+            app.start_merges(merges);
         }
     }
 

@@ -39,11 +39,12 @@ impl Builder<'_> {
                 rest = after;
                 continue;
             }
-            if rest.starts_with('<')
-                && let Some(end) = rest.find('>')
+            if let Some(after) = rest.strip_prefix('<')
+                && opens_tag(after)
+                && let Some(end) = tag_end(rest, 1)
             {
-                self.tag(&rest[1..end], block);
-                rest = &rest[end + 1..];
+                self.tag(&rest[1..end - 1], block);
+                rest = &rest[end..];
                 continue;
             }
             // 文字到下一个 `<` 为止（行内 HTML 的文字不在这里，由 pulldown-cmark 当普通文字给出）。
@@ -304,25 +305,30 @@ impl Builder<'_> {
         if !name.eq_ignore_ascii_case("<pre") || !(after == '>' || after.is_whitespace()) {
             return None;
         }
-        let open = rest.find('>')?;
-        let close = rest
+        let open = tag_end(rest, 1)?;
+        let close = rest[open..]
             .to_ascii_lowercase()
             .find("</pre>")
-            .unwrap_or(rest.len());
-        let body = &rest[open + 1..close.max(open + 1)];
-        let mut lang = attribute(&rest[1..open], "class");
+            .map_or(rest.len(), |at| open + at);
+        let body = &rest[open..close];
+        let mut lang = attribute(&rest[1..open - 1], "class");
         let mut code = String::new();
         let mut s = body;
         while let Some(i) = s.find('<') {
             code.push_str(&s[..i]);
-            let Some(end) = s[i..].find('>') else {
+            if !opens_tag(&s[i + 1..]) {
+                code.push('<');
+                s = &s[i + 1..];
+                continue;
+            }
+            let Some(end) = tag_end(s, i + 1) else {
                 s = "";
                 break;
             };
             if lang.is_none() {
-                lang = attribute(&s[i + 1..i + end], "class");
+                lang = attribute(&s[i + 1..end - 1], "class");
             }
-            s = &s[i + end + 1..];
+            s = &s[end..];
         }
         code.push_str(s);
         let code = decode_entities(&code);
@@ -394,6 +400,37 @@ impl Builder<'_> {
 
 fn is_heading(name: &str) -> bool {
     matches!(name.as_bytes(), [b'h', b'1'..=b'6'])
+}
+
+/// `<` 之后的文字 `after` 是否开始一个标签：与 HTML 相同，`<` 后紧跟字母（标签名）、`/`、`!`
+/// 或 `?` 时才是标签，否则 `<` 是文字中的字符（如代码中的 `a < b`）。
+fn opens_tag(after: &str) -> bool {
+    after.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'))
+}
+
+/// 返回从 `from` 起结束标签的 `>` 之后的位置；属性值的引号之内的 `>` 不结束标签。
+///
+/// 与 HTML 相同，只有紧跟在 `=`（中间可有空白）之后的引号括起属性值；属性名和不加引号的属性值
+/// 中的引号是普通字符（如 `alt=it's`）。
+pub(super) fn tag_end(text: &str, from: usize) -> Option<usize> {
+    let mut chars = text[from..].char_indices();
+    let mut value = false;
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '>' => return Some(from + i + 1),
+            '"' | '\'' if value => {
+                chars.find(|&(_, q)| q == c)?;
+            }
+            '=' => {
+                value = true;
+                continue;
+            }
+            c if value && c.is_whitespace() => continue,
+            _ => {}
+        }
+        value = false;
+    }
+    None
 }
 
 /// 取 HTML 标签 `tag`（尖括号里的内容）中属性 `key` 的值；引号可有可无。

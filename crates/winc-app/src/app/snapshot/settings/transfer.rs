@@ -100,20 +100,3 @@ fn a_file_that_is_not_a_settings_file_changes_nothing() {
     assert_eq!(app.notices.text(), Some("「notes.json」不是有效的设置文件"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
-
-/// 截图：通用页末尾的「设置文件」一组。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_settings_file_group() {
-    let dir = search_folder("settings-transfer-shot");
-    let mut app = app_with(&dir, false);
-    app.open_settings();
-    app.settings_show_page(SettingsPage::General);
-    let layout = app.settings_layout();
-    let row = layout.row(Setting::ImportSettings).unwrap().row;
-    app.settings.scroll += (row.bottom() - layout.body.bottom() + 40.0).max(0.0);
-    paint(&mut app);
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    shoot(&mut app, "settings-file-group");
-    std::fs::remove_dir_all(&dir).unwrap();
-}

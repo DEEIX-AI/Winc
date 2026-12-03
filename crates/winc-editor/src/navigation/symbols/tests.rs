@@ -18,6 +18,23 @@ fn names(language: &str, text: &str) -> Vec<String> {
 }
 
 #[test]
+fn jai_declarations_skip_local_bindings_comments_and_here_strings() {
+    let source = "Point :: struct {}\nusing B :: #import \"Basic\";\nLIMIT :: (2 + 3);\n\
+                  msg :: #string END\nfake :: () {}\nEND;\n\
+                  /* /* inner */\nhidden :: () {}\n*/\nmain::() {\n    x := LIMIT;\n}\n";
+    assert_eq!(
+        outline("jai", source),
+        [
+            ("Point".into(), "类型", None),
+            ("B".into(), "模块", None),
+            ("LIMIT".into(), "变量", None),
+            ("msg".into(), "变量", None),
+            ("main".into(), "函数", None),
+        ]
+    );
+}
+
+#[test]
 fn rust_items_and_impls() {
     // 样本的 `//!` 注释和块注释中各含有一个 `fn`，二者都不应被识别为符号。
     let text = "\

@@ -27,8 +27,11 @@ pub struct SaveJob {
 
 /// 发起保存时的内容。
 enum Snapshot {
-    /// 大文件的片段表副本，以及是否在文件开头写入 UTF-8 BOM。
-    Large { text: Box<LargeText>, bom: bool },
+    /// 大文件的片段表副本和写出编码。
+    Large {
+        text: Box<LargeText>,
+        encoding: Encoding,
+    },
     /// 普通文档的文本、编码，以及上次读写时文件的修改时间和大小。
     Rope {
         rope: Rope,
@@ -100,16 +103,25 @@ impl SaveJob {
         let mut changed = None;
         let result = match &self.text {
             // 片段引用原文件的字节范围，不用原地写入（会先截断原文件）。
-            Snapshot::Large { text, bom } => write_atomic(&self.target, *bom, false, |out| {
-                text.write_to(out)
-            })
-            .map(|written| Written {
-                fresh: winc_backend::fs::open(&self.target, 0)
-                    .and_then(|opened| LargeText::open(opened.into_handle()))
-                    .ok(),
-                mtime: written.modified,
-                len: written.len,
-            }),
+            Snapshot::Large { text, encoding } => {
+                write_atomic(&self.target, *encoding == Encoding::Utf8Bom, false, |out| {
+                    text.write_as(out, *encoding)
+                })
+                .map(|written| Written {
+                    fresh: winc_backend::fs::open(&self.target, 0)
+                        .and_then(|opened| read_large(&self.target, opened, Some(*encoding), None))
+                        .inspect_err(|e| {
+                            eprintln!(
+                                "winc: 无法为保存后的文件 {} 重建索引（{e}）",
+                                self.target.display()
+                            )
+                        })
+                        .ok()
+                        .and_then(|(text, found)| (found == *encoding).then_some(text)),
+                    mtime: written.modified,
+                    len: written.len,
+                })
+            }
             Snapshot::Rope {
                 rope,
                 encoding,
@@ -174,7 +186,7 @@ impl Document {
             }
             Content::Large(large) => Snapshot::Large {
                 text: Box::new(large.try_clone()?),
-                bom: self.encoding == Encoding::Utf8Bom,
+                encoding: self.encoding,
             },
         };
         Ok(Some(SaveJob {

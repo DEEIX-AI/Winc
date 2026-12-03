@@ -17,6 +17,7 @@ impl App {
                 | CommitTarget::DirCheck(_)
                 | CommitTarget::DirStage(..)
                 | CommitTarget::DirRevert(_)
+                | CommitTarget::StashDropAll
                 | CommitTarget::Stash(_)
                 | CommitTarget::StashFile(_)
                 | CommitTarget::StashApply(_)
@@ -33,6 +34,7 @@ impl App {
         match target {
             CommitTarget::History(target) => self.press_history(target),
             CommitTarget::Stashes
+            | CommitTarget::StashDropAll
             | CommitTarget::Stash(_)
             | CommitTarget::StashFile(_)
             | CommitTarget::StashApply(_)
@@ -216,9 +218,10 @@ impl App {
             }
             CommitTarget::Check(i) => self.toggle_commit_check(i),
             CommitTarget::File(i) => {
-                let Some(path) = self.commit_entry(i).map(|e| e.path.clone()) else {
+                let Some(entry) = self.commit_entry(i) else {
                     return;
                 };
+                let (path, conflicted) = (entry.path.clone(), entry.conflicted());
                 self.focus = Focus::CommitList;
                 let (x, y) = self.pointer.mouse;
                 let row = self.commit_file_row_at(y, i);
@@ -239,11 +242,18 @@ impl App {
                 }
                 // 双击打开文件本身，单击选中并预览差异。同一个文件在两组各有一行时，记下点的是
                 // 哪一行：预览按它所在的组比较，之后用键盘也从这一行移动。
+                let preview = conflicted && self.config.git_combined_diff != Some(true);
                 if self.click_count(x, y) >= 2 && self.may_be_file(&path) {
+                    if preview {
+                        self.cancel_conflict_preview(&path);
+                    }
                     self.open_path(&path);
                     self.focus = Focus::Editor;
                 } else {
                     self.set_commit_cursor(&path, row);
+                    if preview {
+                        self.remember_conflict_preview(path.clone());
+                    }
                     self.select_commit_file(path);
                 }
             }
@@ -312,10 +322,11 @@ impl App {
         self.request_redraw();
     }
 
-    /// 处理贮藏列表中的目标：展开、查看、应用和菜单。
+    /// 处理贮藏列表中的目标：展开、查看、应用、批量删除和菜单。
     fn press_commit_stash(&mut self, target: CommitTarget) {
         match target {
             CommitTarget::Stashes => self.toggle_stashes(),
+            CommitTarget::StashDropAll => self.confirm_drop_all_stashes(),
             CommitTarget::Stash(i) => self.show_stash(i),
             CommitTarget::StashFile(at) => self.open_peek_file(at),
             CommitTarget::StashApply(i) => {

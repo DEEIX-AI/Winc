@@ -465,22 +465,3 @@ fn single_clicks_preview_files_in_one_tab() {
     assert_eq!(app.editor.documents.len(), before);
     let _ = std::fs::remove_dir_all(&dir);
 }
-
-/// 截图：预览标签（名称倾斜）和设置中的开关。
-#[test]
-#[ignore]
-fn shoot_preview_tab() {
-    let dir = sample_folder("preview-shot");
-    let mut app = app_with(&dir, false);
-    app.config.preview_on_click = Some(true);
-    paint(&mut app);
-    let dir = winc_config::files::canonicalize(&dir).unwrap();
-    click_tree_file(&mut app, &dir, "Cargo.toml", 2);
-    click_tree_file(&mut app, &dir, "short.rs", 1);
-    shoot(&mut app, "preview-tab-light");
-    app.open_settings();
-    app.settings_show_page(crate::layout::SettingsPage::Files);
-    app.settings.scroll = app.settings_layout().max_scroll();
-    shoot(&mut app, "preview-tab-settings-light");
-    let _ = std::fs::remove_dir_all(&dir);
-}

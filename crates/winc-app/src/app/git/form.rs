@@ -2,6 +2,7 @@
 //!
 //! 窗口正中的功能对话框，填名称、选起点，按「创建」执行；和设置浮层同属模态卡片，各种表单共用一套
 //! 状态、几何和绘制，只是行和选项不同（[`FormKind`]）。`git`、`ssh` 的输入请求同样使用该对话框。
+//! 新建分支或工作树时，「基于」通过浮在表单上方的分支选择器搜索和选择。
 //! 按「创建」执行的操作随输入的名称变化（[`FormPlan`]）：新建工作树时可能是新建分支、签出已有的、
 //! 跟踪远程的，或者已经在别的工作树里签出着（主按钮换成「打开」）；不能做的原因写在框里。
 
@@ -359,6 +360,9 @@ impl App {
 
     /// 关闭表单对话框，焦点还给打开之前的地方。
     pub(in crate::app) fn close_form_dialog(&mut self) {
+        if self.picker_chooses_form_base() {
+            self.close_picker();
+        }
         let Some(dialog) = self.overlays.form_dialog.take() else {
             return;
         };
@@ -1001,12 +1005,12 @@ impl App {
             }
             DialogPart::Base => {
                 use crate::app::input::context_menu::{MenuTarget, menu_below};
-                let base = self.dialog_layout().base;
-                let target = match shown {
-                    Some(FormKind::Transfer(_)) => MenuTarget::FormRemote,
-                    _ => MenuTarget::FormBase,
-                };
-                self.open_context_menu(target, menu_below(base));
+                if matches!(shown, Some(FormKind::Transfer(_))) {
+                    let base = self.dialog_layout().base;
+                    self.open_context_menu(MenuTarget::FormRemote, menu_below(base));
+                } else {
+                    self.open_branch_picker(crate::app::GitAnchor::FormBase);
+                }
             }
             DialogPart::Change if connecting => self.pick(crate::app::Pick::KeyFile),
             DialogPart::Change => self.pick(crate::app::Pick::WorktreeFolder),
@@ -1048,28 +1052,13 @@ impl App {
         }
     }
 
-    /// 把对话框的起点设为「基于」菜单中选的分支 `base`；`None` 是当前分支。
+    /// 设置表单起点或传输目标。新建分支和工作树时，`None` 表示当前提交。
     pub(in crate::app) fn choose_form_base(&mut self, base: Option<String>) {
         if let Some(dialog) = &mut self.overlays.form_dialog {
             dialog.base = base;
         }
         self.refresh_transfer_list();
         self.request_redraw();
-    }
-
-    /// 「基于」菜单里第 `i` 项是不是现在选的起点。
-    pub(in crate::app) fn form_base_chosen(&self, i: usize) -> bool {
-        let Some(dialog) = &self.overlays.form_dialog else {
-            return false;
-        };
-        match i.checked_sub(1) {
-            None => dialog.base.is_none(),
-            Some(i) => self
-                .git
-                .branches
-                .get(i)
-                .is_some_and(|b| dialog.base.as_deref() == Some(b.name.as_str())),
-        }
     }
 
     /// 推送或拉取对话框的目标（远程、分支）改了以后，在后台重读会送出或带来的提交，读到时由

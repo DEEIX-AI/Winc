@@ -1209,6 +1209,10 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             let count = app.git_other_changes();
             (count > 0).then(|| (rect, t!("git-tip-other-worktrees", count = count)))
         }
+        Hover::Commit(target @ CommitTarget::StashDropAll) => {
+            let rect = app.hits.commit.iter().find(|(_, t)| *t == target)?.0;
+            Some((rect, t!("git-stash-drop-all").to_owned()))
+        }
         Hover::Commit(target @ CommitTarget::WorktreeNew) => {
             let rect = app.hits.commit.iter().find(|(_, t)| *t == target)?.0;
             Some((rect, t!("git-branch-picker-new-worktree").to_owned()))
@@ -1331,6 +1335,9 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                     t!("workspace-tip-show-as-tree").to_owned()
                 }
                 DiffTarget::FilesLayout => t!("workspace-tip-show-as-list").to_owned(),
+                DiffTarget::FilesFoldAll => {
+                    crate::view::tooltip::fold_all_tip(&app.log_files_rows())
+                }
                 // 文件栏里截短或改过名的文件：完整路径；其余文件不提示。
                 DiffTarget::File(i) => app.log_diff_file_tip(i)?,
                 DiffTarget::CopyHunk(_, winc_editor::diff_view::LEFT) => {

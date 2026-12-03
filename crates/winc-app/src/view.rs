@@ -44,7 +44,7 @@ mod terminal;
 mod tooltip;
 mod workspace;
 
-pub(crate) use editor::{LineTokens, MinimapRows, RulerCache};
+pub(crate) use editor::{LineTokens, MinimapCache, RulerCache};
 use fields::*;
 use overlays::{draw_conflict, draw_goto, draw_notice_stack, draw_picker, draw_search};
 use status::draw_status;
@@ -225,10 +225,11 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         let rect = app.prompt_bar();
         draw_moving_card(app, frame, Card::Bar, rect, draw_goto);
     }
-    if picker_open {
+    let form_picker = app.picker_chooses_form_base();
+    if picker_open && !form_picker {
         let rect = app.layout.picker;
         draw_moving_card(app, frame, Card::Picker, rect, draw_picker);
-    } else if app.overlays.picker.open {
+    } else if app.overlays.picker.open && !form_picker {
         draw_picker(app, frame);
     } else if let Some(ghost) = &app.overlays.picker.places_out {
         editor::places::draw_ghost(app, frame, ghost);
@@ -249,6 +250,10 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     dialog::draw_ghost(app, frame);
     if dialog_open {
         dialog::draw(app, frame);
+        if form_picker {
+            let rect = app.layout.picker;
+            draw_moving_card(app, frame, Card::Picker, rect, draw_picker);
+        }
         draw_modal(app, frame);
         return;
     }
@@ -1078,7 +1083,12 @@ fn truncate_end<'a>(frame: &mut Frame<'_>, text: &'a str, size: f32, max: f32) -
 
 /// 把字号为 `size` 的界面文本截短到 `max`（逻辑像素）以内，超出时从中间截断，保留开头和
 /// 结尾（例如文件扩展名）。
-fn ellipsize<'a>(frame: &mut Frame<'_>, text: &'a str, size: f32, max: f32) -> Cow<'a, str> {
+pub(crate) fn ellipsize<'a>(
+    frame: &mut Frame<'_>,
+    text: &'a str,
+    size: f32,
+    max: f32,
+) -> Cow<'a, str> {
     fit(frame, text, size, max, true)
 }
 

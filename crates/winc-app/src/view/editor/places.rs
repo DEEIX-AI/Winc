@@ -338,16 +338,18 @@ pub(in crate::view) fn draw_code_with(
     alpha: f32,
 ) {
     let highlight = app.place_highlight(&place.path, place.line);
-    draw_code_from(app, frame, place, area, alpha, highlight);
+    draw_code_from(app, frame, place, (area, None), alpha, highlight);
 }
 
 /// 与 [`draw_code_with`] 相同，按语言 `language` 从行首状态 `state` 开始着色，返回下一行行首的
 /// 状态：连续绘制几行时依次传下去，跨行的结构（块注释、Vue 的 `<script>`）中的行也能着色。
+///
+/// `scroll` 为横向滚动量（逻辑像素）：给出时整行左移这么多，不再为露出匹配而省略行首。
 pub(in crate::view) fn draw_code_from(
     app: &App,
     frame: &mut Frame<'_>,
     place: &Place,
-    area: Rect,
+    (area, scroll): (Rect, Option<f32>),
     alpha: f32,
     (language, state): (&'static winc_syntax::Language, LineState),
 ) -> LineState {
@@ -362,9 +364,11 @@ pub(in crate::view) fn draw_code_from(
     let cell = app.metrics.cell;
     let fit = (area.w / cell).floor() as usize;
     let skip = match place.marks.first() {
+        Some(_) if scroll.is_some() => 0,
         Some(mark) if mark.end + 2 > fit => (mark.end + 4).saturating_sub(fit).min(mark.start),
         _ => 0,
     };
+    let origin = area.x - scroll.unwrap_or(0.0);
     let (ascent, descent) = (app.metrics.mono.ascent, app.metrics.mono.descent);
     let baseline = (area.y + (area.h - (ascent + descent)) / 2.0 + ascent).round();
     let size = app.fonts.code;
@@ -384,9 +388,10 @@ pub(in crate::view) fn draw_code_from(
             cells += width;
             (col, c, at, width)
         })
-        .take_while(|&(_, _, at, _)| area.x + at as f32 * cell <= area.right())
+        .take_while(|&(_, _, at, _)| origin + at as f32 * cell <= area.right())
+        .filter(|&(_, _, at, width)| origin + (at + width) as f32 * cell >= area.x)
         .collect();
-    let x_of = |cells: usize| area.x + cells as f32 * cell;
+    let x_of = |cells: usize| origin + cells as f32 * cell;
 
     for mark in &place.marks {
         let span: Vec<_> = placed

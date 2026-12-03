@@ -10,13 +10,17 @@ on:
         description: arm64 or x64
         required: true
         type: string
+      runner:
+        description: The runner label, chosen by the release workflow
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner }}
     # The signing keys are secrets of the release environment: a job gets them only on a v* tag
     # and after a maintainer approves the run. No deployment is recorded.
     environment:

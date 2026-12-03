@@ -109,3 +109,23 @@ fn wide_spacing_after_the_marker_counts_as_one_column() {
         "10.      代码\n    续\n"
     );
 }
+
+#[test]
+fn new_item_prefix_preserves_marker_indent_task_and_numbering() {
+    let text = "  * 甲\n  * 乙\n";
+    let list = split_list_items(text).unwrap();
+    assert_eq!(list.new_item_prefix(text, 0, 1).as_deref(), Some("  * "));
+
+    let text = "- [x] 甲\n- [ ] 乙\n";
+    let list = split_list_items(text).unwrap();
+    assert_eq!(list.new_item_prefix(text, 0, 1).as_deref(), Some("- [ ] "));
+
+    let text = "5) 甲\n6) 乙\n";
+    let list = split_list_items(text).unwrap();
+    assert_eq!(list.new_item_prefix(text, 0, 1).as_deref(), Some("6) "));
+    assert_eq!(list.new_item_prefix(text, 1, 2).as_deref(), Some("7) "));
+
+    let text = "1. 甲\n1. 乙\n";
+    let list = split_list_items(text).unwrap();
+    assert_eq!(list.new_item_prefix(text, 0, 2).as_deref(), Some("1. "));
+}

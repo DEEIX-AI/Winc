@@ -23,8 +23,6 @@ static TICKS: Mutex<Vec<(usize, Tick)>> = Mutex::new(Vec::new());
 
 /// 实现 `- (void)wincFrame:(CADisplayLink *)link`：屏幕每次刷新时推进动画。
 extern "C-unwind" fn frame(this: *mut AnyObject, _cmd: Sel, _link: *mut AnyObject) {
-    #[cfg(test)]
-    tests::FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     // 先取出回调、放开锁再调：回调里请求重画，不会回到这里，但不必在锁里做事。
     let tick = TICKS.lock().ok().and_then(|ticks| {
         let found = ticks.iter().find(|(target, _)| *target == this as usize);

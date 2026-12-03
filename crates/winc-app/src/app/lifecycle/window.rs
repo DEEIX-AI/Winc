@@ -33,7 +33,7 @@ impl App {
         self.pointer.cursor_inside = false;
         self.dismiss_lsp_hover();
         self.overlays.tooltip.lsp_dismissed = false;
-        if self.tabs.width_lock.take().is_some() {
+        if self.tabs.width_lock.take().is_some() || self.preview.markdown.drag.clear_hover() {
             self.request_redraw();
         }
         self.set_hover(Hover::None);
@@ -130,8 +130,8 @@ impl App {
             }
             self.open_path_or_new(&target.path);
             self.note_opened_file(&target.path);
-            if let Some(line) = target.line {
-                self.jump_to(line, target.col.unwrap_or(0), 0);
+            if let Some(pos) = target.pos {
+                self.jump_to_target(pos);
             }
         }
         self.raise();
@@ -341,6 +341,8 @@ impl App {
         }
         if self.bars.goto_input.is_some() && self.focus != Focus::Prompt {
             self.bars.goto_input = None;
+            // 焦点移到了别处（例如点了编辑区）：停在预览的位置，不再滚回去。
+            self.end_goto_preview(true);
         }
         self.drop_moved_chord();
         // 切换到不能替换的标签时收起替换。
@@ -354,6 +356,7 @@ impl App {
             return;
         };
         let (w, h) = renderer.logical_size();
+        let scale = renderer.scale();
 
         // 隐藏状态栏时留下和窗口其他三边一样的边距，卡片不贴着窗口底边。
         // Vim 模式的命令行占状态栏所在的一行：状态栏隐藏时临时显示。
@@ -391,6 +394,9 @@ impl App {
             self.gutter_width(),
             status_height,
         );
+        // 缩略图的行高取整到物理像素，行与行之间不出现半个像素的接缝；至少两个物理像素，微缩
+        // 字形才有笔画可见。
+        self.layout.minimap_row_height = (MINIMAP_ROW * scale).floor().max(2.0) / scale;
         // 差异标签：查找条放在差异的标题栏下面，不遮住标题栏右端的按钮。
         let diff = self.editor.active().and_then(|d| d.diff.as_deref());
         if let Some(view) = diff.filter(|_| self.layout.search.h > 0.0) {
@@ -808,6 +814,10 @@ impl App {
     ///
     /// 同时让渲染器的背景图与配置一致（见 `App::sync_wallpaper`）。
     pub(in crate::app) fn declare_base(&mut self, renderer: &mut cpui_render::Renderer) {
+        self.caches
+            .minimap
+            .get_mut()
+            .sync_fonts(renderer.font_system().revision());
         self.sync_wallpaper(renderer);
         let (window, scale) = (self.layout.window, renderer.scale());
         if self.settings_reuses_base(window, scale) {

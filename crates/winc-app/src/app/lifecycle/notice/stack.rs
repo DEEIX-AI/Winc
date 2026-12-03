@@ -312,6 +312,7 @@ impl Notices {
 #[cfg(test)]
 impl Notices {
     /// 立即移除全部提示。
+    #[cfg(unix)]
     pub(crate) fn clear(&mut self) {
         self.cards.clear();
     }

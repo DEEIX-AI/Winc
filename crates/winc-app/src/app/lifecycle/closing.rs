@@ -529,6 +529,7 @@ impl App {
         }
         if let Some(doc) = self.editor.close(index) {
             self.lsp_documents_changed();
+            self.cancel_load(doc.id);
             self.forget_git_document(doc.id, doc.path.as_deref());
             self.preview.markdown.forget(doc.id);
             self.preview.latex.forget(doc.id);
@@ -560,6 +561,7 @@ impl App {
             if doc.terminal {
                 self.close_editor_terminal_session(doc.id);
             }
+            self.cancel_load(doc.id);
             self.forget_git_document(doc.id, doc.path.as_deref());
             self.preview.markdown.forget(doc.id);
             self.preview.latex.forget(doc.id);

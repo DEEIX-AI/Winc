@@ -103,12 +103,18 @@ pub(super) fn run(
                             ));
                         }
                     } else {
+                        let reply = answer(id, &method, params, folder);
                         match method.as_ref() {
-                            "client/registerCapability" => files.register(params),
-                            "client/unregisterCapability" => files.unregister(params),
-                            _ => {}
+                            "client/registerCapability" => files.register(params, reply),
+                            "client/unregisterCapability" => files.unregister(params, reply),
+                            "workspace/semanticTokens/refresh" => {
+                                shared.push(Event::SemanticRefresh);
+                                let _ = send.send(Input::Reply(reply));
+                            }
+                            _ => {
+                                let _ = send.send(Input::Reply(reply));
+                            }
                         }
-                        let _ = send.send(Input::Reply(answer(id, &method, params, folder)));
                     }
                 }
             } else {
@@ -237,6 +243,7 @@ fn answer(id: Value<'_>, method: &str, params: Value<'_>, folder: &str) -> Strin
             }
         }
         "window/workDoneProgress/create"
+        | "workspace/semanticTokens/refresh"
         | "client/registerCapability"
         | "client/unregisterCapability" => {
             reply.push_str(r#""result":null}"#);

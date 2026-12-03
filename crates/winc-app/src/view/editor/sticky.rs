@@ -18,8 +18,19 @@ pub(super) fn draw_sticky(app: &mut App, frame: &mut Frame<'_>, index: usize) {
 
     let layout = app.layout;
     let text_rect = layout.text;
-    // 固定行覆盖到编辑区右边缘，阴影同样横贯整个宽度；滚动条之后绘制在固定行之上。
-    let area = Rect::new(layout.editor.x, text_rect.y, layout.editor.w, text_rect.h);
+    // 固定行覆盖到缩略图左边（没有缩略图时到编辑区右边缘），阴影同样只横贯这段宽度，不压在
+    // 缩略图上；滚动条之后绘制在固定行之上。
+    let right = if layout.minimap.w > 0.0 {
+        layout.minimap.x
+    } else {
+        layout.editor.right()
+    };
+    let area = Rect::new(
+        layout.editor.x,
+        text_rect.y,
+        right - layout.editor.x,
+        text_rect.h,
+    );
     let states: Vec<Option<LineState>> = rows
         .iter()
         .map(|row| app.editor.documents[index].highlight_state(row.line, HIGHLIGHT_BUDGET))

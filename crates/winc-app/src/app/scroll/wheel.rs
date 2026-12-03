@@ -7,15 +7,19 @@ use super::*;
 
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-/// 鼠标滚轮滚动一格的距离（逻辑像素）；macOS 上不使用。
+use crate::app::animation::ease_out;
+
+/// 其他系统上鼠标滚轮滚动一格的距离（逻辑像素）。
 ///
-/// 依据滚轮一格的增量：Windows 的 `WHEEL_DELTA` 和 Wayland 的 `axis_value120` 都将一格记为 120，
-/// 每单位合 1 逻辑像素。
-#[cfg(not(target_os = "macos"))]
+/// 依据 Wayland 的 `axis_value120`：一格记为 120，每单位合 1 逻辑像素。
+#[cfg(not(any(windows, target_os = "macos")))]
 const WHEEL_NOTCH: f32 = 120.0;
-/// Windows 上滚轮一格默认滚动的行数（行），依据 `SPI_GETWHEELSCROLLLINES` 的默认值。
-#[cfg(windows)]
-const WHEEL_LINES: f32 = 3.0;
+
+/// macOS 上鼠标滚轮一格滚动的行数，横向滚动时为字符数。
+///
+/// macOS 没有每格行数的设置，系统已按滚动速度放大报告的格数；取 Windows 的默认设置 3。
+#[cfg(target_os = "macos")]
+const WHEEL_LINES: u32 = 3;
 
 /// 两次触控板滚动事件的间隔超过该值时视为新的手势（毫秒）。
 ///
@@ -28,26 +32,10 @@ pub(in crate::app) const WHEEL_GESTURE_GAP: Duration = Duration::from_millis(150
 /// 之间暂停；手势结束后在 120 Hz 屏幕上至多多绘制 3 帧。
 const SCROLL_INPUT_HOLD: Duration = Duration::from_millis(20);
 
-/// 鼠标滚轮过渡的最短时长（毫秒）。
+/// 鼠标滚轮一段过渡的基础时长，取跳转式滚动的时长。
 ///
-/// 等于 60 Hz 屏幕上的 3 帧：更短时过渡只有一至两帧，与直接滚动没有区别。
-const WHEEL_GLIDE_MIN: Duration = Duration::from_millis(50);
-/// 鼠标滚轮过渡时长与两格间隔之比。
-///
-/// 由缓出曲线决定：经过一半时长时已完成 87.5%。匀速转动滚轮时，每格到来之前尚未完成的滚动
-/// 稳定在一格的七分之一左右，画面不会越来越落后于滚轮。
-const WHEEL_GLIDE_RATIO: u32 = 2;
-
-/// 返回鼠标滚轮一格的过渡时长：与上一格的间隔 `interval` 的 [`WHEEL_GLIDE_RATIO`] 倍，限制在
-/// [`WHEEL_GLIDE_MIN`] 与 `SCROLL_GLIDE` 之间；没有上一格时为 `SCROLL_GLIDE`。
-///
-/// 快速转动滚轮时各格间隔短，过渡随之缩短，画面紧随滚轮；单独的一格按完整时长过渡。
-pub(in crate::app) fn wheel_glide_length(interval: Option<Duration>) -> Duration {
-    let full = crate::app::animation::SCROLL_GLIDE;
-    interval.map_or(full, |interval| {
-        (interval * WHEEL_GLIDE_RATIO).clamp(WHEEL_GLIDE_MIN, full)
-    })
-}
+/// 同方向连续滚动时，新一段的时长为此值与上一段已运行时间之和，速度不在每格之间从零重新开始。
+const WHEEL_GLIDE_DURATION: Duration = crate::app::animation::SCROLL_GLIDE;
 
 /// 触控板手势锁定的滚动方向。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,17 +65,21 @@ impl Axis {
     }
 }
 
-/// 鼠标滚轮单次滚动的过渡状态：一格的距离分多帧完成。
+/// 鼠标滚轮的过渡状态：一次或连续多格滚动的距离分多帧完成。
 ///
 /// 开始时记下滚动的区域，各帧都滚动该区域；鼠标移到其他区域后不改变。
 #[derive(Debug, Clone)]
 pub struct WheelGlide {
-    /// 本次过渡的总距离（横，纵），单位为逻辑像素。
-    pub total: (f32, f32),
-    /// 已完成的比例，取值 0 到 1。
-    pub done: f32,
-    /// 本次过渡的时钟。
-    pub clock: Clock,
+    /// 本段过渡的起点到目标的总距离（横，纵），单位为逻辑像素。
+    distance: (f32, f32),
+    /// 本段已经应用的比例（缓出之后），取值 0 到 1。
+    applied: f32,
+    /// 本段过渡的开始时刻；同方向续接时为上一帧的时刻。
+    started: Instant,
+    /// 本段过渡的时长；同方向续接时随上一段已运行的时间延长。
+    duration: Duration,
+    /// 上一帧应用距离的时刻，续接新一段时作为起点。
+    sampled: Instant,
     /// 滚动的区域。
     pub(crate) target: ScrollTarget,
     /// 开始时鼠标的位置（逻辑像素），见 [`App::scroll_target_by`]。
@@ -101,8 +93,37 @@ pub struct WheelGlide {
 impl WheelGlide {
     /// 返回尚未完成的距离（横，纵）（逻辑像素）。
     fn rest(&self) -> (f32, f32) {
-        let left = 1.0 - self.done;
-        (self.total.0 * left, self.total.1 * left)
+        let left = 1.0 - self.applied;
+        (self.distance.0 * left, self.distance.1 * left)
+    }
+
+    /// 同方向的新滚动到达时，把尚未完成的距离与新距离合并，并从上一帧的位置继续。
+    ///
+    /// 新一段的时长包含上一段已经运行的时间，见 [`WHEEL_GLIDE_DURATION`]。方向相反或上一段
+    /// 已经结束（没有余下的距离）时返回 `false`，由调用方开始一段新的过渡。
+    fn extend(&mut self, delta: (f32, f32)) -> bool {
+        let left = self.rest();
+        if left.0 * delta.0 + left.1 * delta.1 <= 0.0 {
+            return false;
+        }
+        let ran = self.sampled.saturating_duration_since(self.started);
+        self.distance = (left.0 + delta.0, left.1 + delta.1);
+        self.applied = 0.0;
+        self.started = self.sampled;
+        self.duration = WHEEL_GLIDE_DURATION + ran;
+        true
+    }
+
+    /// 在时刻 `now` 应用本帧应滚动的距离，返回该距离以及过渡是否已经结束。
+    fn take_step(&mut self, now: Instant) -> ((f32, f32), bool) {
+        let elapsed = now.saturating_duration_since(self.started).as_secs_f32();
+        let progress = (elapsed / self.duration.as_secs_f32()).min(1.0);
+        let applied = ease_out(progress);
+        let fraction = applied - self.applied;
+        self.applied = applied;
+        self.sampled = now;
+        let delta = (self.distance.0 * fraction, self.distance.1 * fraction);
+        (delta, progress >= 1.0)
     }
 }
 
@@ -111,8 +132,6 @@ impl WheelGlide {
 pub struct Wheel {
     /// 鼠标滚轮滚动的过渡状态；没有进行中的过渡时为 `None`。
     pub(crate) glide: Option<WheelGlide>,
-    /// 上一次鼠标滚轮整格滚动的时刻，用于按两格的间隔确定过渡时长。
-    pub(in crate::app) at: Option<Instant>,
     /// 调整字号时累计的滚动量（档），满一档调整一次。
     pub(in crate::app) zoom: f32,
     /// 当前的触控板手势是否用于调整字号。
@@ -208,17 +227,11 @@ impl App {
         // 滚轮和触控板由用户直接控制：该区域的跳转过渡停在屏幕上显示的位置，从该位置继续。
         self.settle_glide_of(target);
         self.scroll.fling = None;
-        let glide = self
-            .wheel_glides(delta)
-            .then(|| self.next_wheel_glide())
-            .flatten()
-            .and_then(|length| self.clock(length));
-        match glide {
-            Some(clock) => self.start_wheel_glide((dx, dy), clock),
-            None => {
-                let shift = self.wheel_shift(dx, line);
-                self.scroll_target_by(target, origin, shift, (dx, dy));
-            }
+        if self.wheel_glides(delta) && self.next_wheel_glide() {
+            self.start_wheel_glide((dx, dy));
+        } else {
+            let shift = self.wheel_shift(dx, line);
+            self.scroll_target_by(target, origin, shift, (dx, dy));
         }
         self.pace_wheel_frame();
     }
@@ -246,9 +259,9 @@ impl App {
     /// 鼠标滚轮滚动一格的距离（逻辑像素），依次为横向和竖直。
     ///
     /// - 终端中为 3 行：每行作为一次滚轮事件发给终端中的程序。
-    /// - macOS 上为 3 行：系统按滚动的速度增加每格的行数。
-    /// - Windows 上为 `WHEEL_NOTCH`，按系统设置的行数相对默认的 `WHEEL_LINES` 缩放；设置为
-    ///   一次滚动一屏时为编辑区的一屏。横向按系统设置的字符数，每个字符一个字符宽度。
+    /// - macOS 上为 3 行（`WHEEL_LINES`）：系统按滚动的速度增加每格的行数。
+    /// - Windows 上为系统设置的行数；设置为一次滚动一屏时为编辑区的一屏。
+    /// - 以上两者每行一个编辑区的行高；横向按同样的字符数，每个字符一个字符宽度。
     /// - 其他系统上为 `WHEEL_NOTCH`。
     pub(in crate::app) fn wheel_step(&self) -> (f32, f32) {
         let (x, y) = self.pointer.mouse;
@@ -258,16 +271,15 @@ impl App {
                 self.fonts.terminal_line_height * 3.0,
             );
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         {
-            (self.metrics.cell * 3.0, self.fonts.line_height * 3.0)
-        }
-        #[cfg(windows)]
-        {
+            #[cfg(windows)]
             let (rows, chars) = crate::windows::wheel_scroll_amounts();
+            #[cfg(target_os = "macos")]
+            let (rows, chars) = (Some(WHEEL_LINES), WHEEL_LINES);
             let line = self.fonts.line_height;
             let page = (self.layout.text.h - line).max(line);
-            let y = rows.map_or(page, |rows| rows as f32 / WHEEL_LINES * WHEEL_NOTCH);
+            let y = rows.map_or(page, |rows| rows as f32 * line);
             (chars as f32 * self.metrics.cell, y)
         }
         #[cfg(not(any(windows, target_os = "macos")))]
@@ -276,25 +288,20 @@ impl App {
         }
     }
 
-    /// 返回本格鼠标滚轮滚动的过渡时长（见 [`wheel_glide_length`]），并记录本格的时刻；不使用
-    /// 过渡时返回 `None`，直接滚动。
+    /// 是否对鼠标滚轮使用过渡。
     ///
-    /// 只有 macOS 上存在显示链接、并且开着平滑滚动（`editor.smoothScrolling`）时使用过渡。
-    /// Windows 上每格立即滚动；其他系统上按计时器绘制，帧与屏幕刷新不同步，过渡只增加绘制量
-    /// 而不会更平滑。
-    fn next_wheel_glide(&mut self) -> Option<Duration> {
-        let now = Instant::now();
-        let interval = self
-            .scroll
-            .wheel
-            .at
-            .replace(now)
-            .map(|at| now.duration_since(at));
-        #[cfg(target_os = "macos")]
+    /// 只有存在显示链接、开着平滑滚动（`editor.smoothScrolling`）和界面动画时使用过渡。
+    /// Windows 和 macOS 14 起按显示器的刷新率绘制；其他系统上按计时器绘制，帧与屏幕刷新不同步，
+    /// 过渡只增加绘制量而不会更平滑。
+    fn next_wheel_glide(&self) -> bool {
+        #[cfg(any(target_os = "macos", windows))]
         let follows_refresh = self.frame.display_link.is_some();
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         let follows_refresh = false;
-        (follows_refresh && self.smooth_scrolling()).then(|| wheel_glide_length(interval))
+        follows_refresh
+            && self.smooth_scrolling()
+            && self.window.handle.is_some()
+            && self.animations_on()
     }
 
     /// 鼠标滚轮是否平滑滚动（`editor.smoothScrolling`，没写时为是）。
@@ -302,36 +309,44 @@ impl App {
         self.config.smooth_scrolling != Some(false)
     }
 
-    /// 在鼠标所在的区域追加滚动距离 `delta`（逻辑像素），按 `clock` 重新计时。
+    /// 在鼠标所在的区域追加滚动距离 `delta`（逻辑像素）。
     ///
-    /// 进行中的过渡滚动同一区域时，未完成的距离计入新的总距离；滚动其他区域时，未完成的距离
-    /// 立即作用于原来的区域，原来的区域在另一个窗格里时丢掉。
-    pub(in crate::app) fn start_wheel_glide(&mut self, delta: (f32, f32), clock: Clock) {
+    /// 进行中的过渡滚动同一区域且方向相同时，从当前画面位置继续并累积目标；方向相反时从当前
+    /// 位置重新开始。滚动其他区域时，未完成的距离立即作用于原来的区域，原来的区域在另一个
+    /// 窗格里时丢掉。
+    fn start_wheel_glide(&mut self, delta: (f32, f32)) {
         let origin = self.pointer.mouse;
         let target = self.scroll_target_at(origin.0, origin.1);
         let shift = self.wheel_shift(delta.0, true);
-        let mut rest = (0.0, 0.0);
+        let now = Instant::now();
         let pane = self.editor.panes.focused;
-        if let Some(glide) = self.scroll.wheel.glide.take().filter(|g| g.pane == pane) {
-            if glide.target == target && glide.shift == shift {
-                rest = glide.rest();
-            } else {
+        let mut continued = false;
+        if let Some(mut glide) = self.scroll.wheel.glide.take().filter(|g| g.pane == pane) {
+            let same_place = glide.target == target && glide.shift == shift;
+            if same_place && glide.extend(delta) {
+                self.scroll.wheel.glide = Some(glide);
+                continued = true;
+            } else if !same_place {
                 self.scroll_target_by(glide.target, glide.origin, glide.shift, glide.rest());
             }
         }
-        self.scroll.wheel.glide = Some(WheelGlide {
-            total: (rest.0 + delta.0, rest.1 + delta.1),
-            done: 0.0,
-            clock,
-            target,
-            origin,
-            shift,
-            pane,
-        });
+        if !continued {
+            self.scroll.wheel.glide = Some(WheelGlide {
+                distance: delta,
+                applied: 0.0,
+                started: now,
+                duration: WHEEL_GLIDE_DURATION,
+                sampled: now,
+                target,
+                origin,
+                shift,
+                pane,
+            });
+        }
         self.request_redraw();
     }
 
-    /// 应用本帧对应的滚动距离，绘制前调用；时钟结束时清除过渡状态。
+    /// 应用本帧对应的滚动距离，绘制前调用；过渡结束时清除过渡状态。
     ///
     /// 记下的区域已不可滚动时（切换了标签页、关闭了面板）丢弃余下的距离。
     pub(in crate::app) fn advance_wheel_glide(&mut self) {
@@ -351,17 +366,14 @@ impl App {
         self.step_wheel_glide();
     }
 
-    /// 按时钟应用本帧的一段滚动距离。
+    /// 应用本帧的一段滚动距离。
     fn step_wheel_glide(&mut self) {
         let Some(glide) = &mut self.scroll.wheel.glide else {
             return;
         };
         let (target, origin, shift) = (glide.target, glide.origin, glide.shift);
-        let progress = glide.clock.progress();
-        let step = progress - glide.done;
-        glide.done = progress;
-        let delta = (glide.total.0 * step, glide.total.1 * step);
-        let done = glide.clock.done();
+        let now = Instant::now();
+        let (delta, done) = glide.take_step(now);
         let gone = self.scroll_target_at(origin.0, origin.1) != target;
         if done || gone {
             self.scroll.wheel.glide = None;

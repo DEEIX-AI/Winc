@@ -61,8 +61,6 @@ menu-log-reset-branch = Reset “{ $branch }” to This Commit
 menu-log-reset-soft-desc = Keep all changes staged
 menu-log-reset-mixed-desc = Keep changes in the working tree, unstaged
 menu-log-reset-hard-desc = Discard all uncommitted changes
-menu-form-base-current-branch = { $branch } (Current Branch)
-menu-form-base-current-commit = Current Commit
 
 ## Branch menu
 
@@ -174,8 +172,6 @@ menu-git-roll-back-change = Roll Back This Change
 menu-git-file-history = Show File History
 menu-git-blame = Blame
 menu-git-stash = Stash Changes…
-menu-git-local-branches = Local Branches
-menu-git-remote-branches = Remote Branches
 menu-log-checkout = Check Out Commit
 menu-log-new-worktree = Check Out This Commit in New Worktree
 menu-log-cherry-pick = Cherry-Pick onto Current Branch

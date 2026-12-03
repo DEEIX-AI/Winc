@@ -67,7 +67,8 @@ impl App {
 
     /// 把 `path` 按范围 `kind` 写入当前仓库的忽略文件 `file`，完成后重新读取状态。
     ///
-    /// 在后台写入，已有相同的一行时不重复写入；完成或失败时提示。
+    /// 在后台写入，已有相同的一行时不重复写入；完成或失败时提示。忽略整个目录时，目录中有
+    /// 已跟踪的文件则不写入并提示原因。
     pub(in crate::app) fn git_ignore(&mut self, path: &Path, file: IgnoreFile, kind: IgnoreKind) {
         let Some(root) = self.git.root.as_deref() else {
             return;
@@ -83,7 +84,19 @@ impl App {
             IgnoreFile::Gitignore => t!("git-op-ignore", pattern = line.as_str()),
             IgnoreFile::Exclude => t!("git-op-exclude", pattern = line.as_str()),
         };
-        self.git_operate(what, move |_, root| {
+        // 整个目录写入规则前确认其中没有已跟踪的文件：文件树中目录的状态取自其中有更改的文件，
+        // 已跟踪且未修改的文件不计入。
+        let dir = match kind {
+            IgnoreKind::Directory => Some(path.to_path_buf()),
+            IgnoreKind::Folder => path.parent().map(Path::to_path_buf),
+            IgnoreKind::File | IgnoreKind::Extension => None,
+        };
+        self.git_operate(what, move |git, root| {
+            if let Some(dir) = dir
+                && git.tracks_files_in(root, &dir)?
+            {
+                return Err(t!("git-ignore-tracked-folder").to_owned());
+            }
             winc_editor::git::add_ignore_rule(root, file, &line).map(|()| String::new())
         });
     }

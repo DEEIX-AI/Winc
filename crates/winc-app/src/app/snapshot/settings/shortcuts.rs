@@ -300,63 +300,6 @@ fn a_global_key_takes_the_terminal_key() {
     );
 }
 
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_keys_page() {
-    for dark in [false, true] {
-        crate::keymap::install(Preset::Idea, &Custom::default());
-        let mut app = blank_app(dark);
-        app.open_settings();
-        click_part(&mut app, SettingsPart::Page(SettingsPage::Keys));
-        paint(&mut app);
-        let mut custom = Custom::default();
-        custom.set(
-            Action::GoToLine,
-            vec![(key(KeyCode::Char('g'), command()), None)],
-        );
-        app.change_shortcuts(|c| *c = custom);
-        show_row(&mut app, Action::GoToLine);
-        let theme = if dark { "dark" } else { "light" };
-        shoot(&mut app, &format!("keys-hover-{theme}"));
-        show_row(&mut app, Action::QuickOpen);
-        click_part(&mut app, SettingsPart::KeyRow(Action::QuickOpen));
-        app.key_edit_stroke(key(KeyCode::Char('d'), command()));
-        shoot(&mut app, &format!("keys-edit-{theme}"));
-        // 展开到一半的一帧。
-        let at = std::time::Duration::from_millis(40);
-        let clock =
-            crate::app::animation::Clock::stopped(crate::app::animation::TREE_ANIMATION, at);
-        app.settings.key_slide = Some((None, clock));
-        shoot(&mut app, &format!("keys-slide-{theme}"));
-        app.settings.key_slide = None;
-    }
-}
-
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_setup_keys() {
-    use crate::keymap::import::{Editor, Source};
-    for dark in [false, true] {
-        let mut app = blank_app(dark);
-        app.state.setup_pending = true;
-        app.setup_next();
-        app.setup.sources = vec![
-            Source {
-                kind: Editor::Idea,
-                name: "IntelliJ IDEA 2025.3".to_owned(),
-                dir: std::env::temp_dir(),
-            },
-            Source {
-                kind: Editor::VsCode,
-                name: "VS Code".to_owned(),
-                dir: std::env::temp_dir(),
-            },
-        ];
-        let theme = if dark { "dark" } else { "light" };
-        shoot(&mut app, &format!("setup-keys-{theme}"));
-    }
-}
-
 /// 回归：修改快捷键后保存或放弃，键盘焦点回到页内的搜索框，接着打字、`↓` 不跳去设置的搜索框
 /// 或别的页。
 #[test]

@@ -8,7 +8,7 @@ use std::sync::mpsc::Sender;
 
 use winc_backend::remote::{self, Exec};
 use winc_backend::{Location, Target};
-use winc_search::host::{self, Mode, Record, Request};
+use winc_search::host::{self, Exclusion, Mode, Record, Request};
 
 use super::*;
 
@@ -84,6 +84,7 @@ impl Walk {
                 (place.target == at.target).then(|| (place.path, path.clone()))
             })
             .unzip();
+        let exclude = Exclusion::of(&dir);
         Remote {
             at: dir,
             target: at.target.clone(),
@@ -95,6 +96,7 @@ impl Walk {
                 root,
                 paths,
                 skip,
+                exclude,
             },
             skipped,
         }

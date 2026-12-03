@@ -77,8 +77,6 @@ impl App {
             return;
         }
         self.dismiss_lsp_tooltip();
-        // 按键后不再显示格式工具栏，鼠标重新选中时再显示。
-        self.preview.markdown.toolbar = None;
 
         let m = self.pointer.modifiers;
         let cmd = if cfg!(target_os = "macos") {
@@ -90,6 +88,15 @@ impl App {
             Key::Character(s) => s.to_lowercase(),
             _ => String::new(),
         };
+        let stroke = self.stroke_of(
+            &event.logical_key,
+            &base,
+            event.physical_key,
+            event.location,
+        );
+        if !self.keeps_selection_toolbar(&event.logical_key, stroke) {
+            self.preview.markdown.toolbar = None;
+        }
 
         self.reset_blink();
         self.request_redraw();
@@ -139,6 +146,14 @@ impl App {
         }
         // 新建工作树对话框也是模态窗口。
         if self.overlays.form_dialog.is_some() {
+            if self.picker_chooses_form_base() {
+                if cmd && base == "v" {
+                    self.paste();
+                } else {
+                    self.on_key_picker(event, &base, cmd);
+                }
+                return;
+            }
             self.on_key_dialog(event, &base, cmd);
             return;
         }
@@ -170,12 +185,6 @@ impl App {
 
         // 快捷键都定义在键位表中，先查表；不是快捷键的按键（打字、方向键、回车）再交给
         // 焦点所在的部件。
-        let stroke = self.stroke_of(
-            &event.logical_key,
-            &base,
-            event.physical_key,
-            event.location,
-        );
         if let Some(stroke) = stroke
             && self.on_shortcut(stroke)
         {
@@ -431,12 +440,11 @@ impl App {
 
     /// 返回按键触发 `action` 时实际执行的命令。
     ///
-    /// macOS 上没有打开的标签时，「关闭标签页」的快捷键改为关闭窗口：关掉最后一个标签后再按
-    /// 一次 `⌘W` 关闭窗口。只对按键生效，在命令面板里选「关闭标签页」不会关闭窗口。焦点在 Git
-    /// 面板中时关闭的是面板中的日志。
+    /// 没有打开的标签时（开始页），「关闭标签页」的快捷键改为关闭窗口：关掉最后一个标签后再按
+    /// 一次 `⌘W`（其他平台为 `Ctrl+W`）关闭窗口，关的是最后一个窗口时按平台的规则退出。只对按键
+    /// 生效，在命令面板里选「关闭标签页」不会关闭窗口。焦点在 Git 面板中时关闭的是面板中的日志。
     pub(in crate::app) fn keyboard_action(&self, action: Action) -> Action {
-        if cfg!(target_os = "macos")
-            && action == Action::CloseTab
+        if action == Action::CloseTab
             && self.editor.documents.is_empty()
             && !self.git_panel_focused()
         {

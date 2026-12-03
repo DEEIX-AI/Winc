@@ -285,7 +285,15 @@ pub(super) fn draw_details(
         }
         return y + 22.0;
     };
-    draw_files(app, frame, files, (x, y, width), area, (hits, long_files))
+    draw_files(
+        app,
+        frame,
+        files,
+        (x, y, width),
+        area,
+        (hits, long_files),
+        app.log_details_shown_file(view),
+    )
 }
 
 /// 详情里「所在分支」一项最多写几行，其余的收成「+N」。
@@ -439,7 +447,15 @@ fn draw_compare(
             );
             y + 22.0
         }
-        Some(files) => draw_files(app, frame, files, (x, y, width), area, (hits, long_files)),
+        Some(files) => draw_files(
+            app,
+            frame,
+            files,
+            (x, y, width),
+            area,
+            (hits, long_files),
+            app.log_details_shown_file(view),
+        ),
         None if app.log_quiet() => y,
         None => {
             let row = Rect::new(x, y, width, 22.0);

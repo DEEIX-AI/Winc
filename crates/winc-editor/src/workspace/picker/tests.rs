@@ -442,7 +442,8 @@ fn walking_layer_by_layer_follows_the_same_ignore_rules_as_the_walker() {
     let table = collect(&root, MAX_FILES, &cancel);
     let mut walked: Vec<String> = walker(&root)
         .filter_entry(|e| {
-            e.depth() == 0 || !HIDDEN.contains(&e.file_name().to_string_lossy().as_ref())
+            let dir = e.file_type().is_some_and(|t| t.is_dir());
+            e.depth() == 0 || !winc_search::excluded(e.path(), dir)
         })
         .build()
         .flatten()
@@ -699,6 +700,7 @@ fn changes_wait_for_the_running_job_and_are_applied_after_it() {
         paths: vec![root.join("b.rs")],
         rescan: false,
         git: false,
+        repository: false,
     });
     // 建表时可能已经看到了 `b.rs`，暂存的变化仍会被处理。
     let mut paths = Vec::new();
@@ -717,6 +719,7 @@ fn changes_wait_for_the_running_job_and_are_applied_after_it() {
         paths: vec![root.join("a.rs")],
         rescan: false,
         git: false,
+        repository: false,
     });
     woken
         .recv_timeout(std::time::Duration::from_secs(10))
@@ -746,6 +749,7 @@ fn too_many_changes_while_busy_become_one_walk() {
         paths: many,
         rescan: false,
         git: false,
+        repository: false,
     });
     assert!(index.queued.is_empty() && index.rewalk);
     // 已经确定要重新遍历，之后收到的变化不必再记录。
@@ -753,6 +757,7 @@ fn too_many_changes_while_busy_become_one_walk() {
         paths: vec![root.join("a.rs")],
         rescan: false,
         git: false,
+        repository: false,
     });
     assert!(index.queued.is_empty());
     // 后台还在遍历时系统要求重新扫描（编译时持续写入）：不打断它，同样记为完成后重新遍历。
@@ -761,6 +766,7 @@ fn too_many_changes_while_busy_become_one_walk() {
         paths: Vec::new(),
         rescan: true,
         git: false,
+        repository: false,
     });
     assert!(index.rewalk && !cancel.load(Ordering::Relaxed));
 

@@ -163,15 +163,25 @@ impl App {
         let search =
             self.search_dialog_part_at(x, y).is_some() || self.docked_part_at(x, y).is_some();
         if search && !self.covered_by_overlay(x, y) {
-            let dy = match delta {
-                MouseScrollDelta::LineDelta(_, lines) => -lines * 3.0 * crate::app::PICKER_ROW,
+            let (dx, dy) = match delta {
+                MouseScrollDelta::LineDelta(cols, lines) => {
+                    let line = 3.0 * crate::app::PICKER_ROW;
+                    (cols * line, -lines * line)
+                }
                 MouseScrollDelta::PixelDelta(p) => {
                     let scale =
                         (self.frame.renderer.as_ref()).map_or(1.0, |renderer| renderer.scale());
-                    -(p.y as f32) / scale
+                    (p.x as f32 / scale, -(p.y as f32) / scale)
                 }
             };
-            self.scroll_search_dialog(dy);
+            // 预览的代码上横向滚动（鼠标滚轮按住 `Shift`）滚动代码，其余滚动结果列表。
+            let on_code = (self.hits.search_preview).is_some_and(|p| p.area.contains(x, y));
+            let line = matches!(delta, MouseScrollDelta::LineDelta(..));
+            let shifted = on_code && self.pointer.modifiers.shift_key() && line && dx == 0.0;
+            let (dx, dy) = if shifted { (-dy, 0.0) } else { (dx, dy) };
+            if !(on_code && dx.abs() > dy.abs() && self.scroll_search_preview(dx)) {
+                self.scroll_search_dialog(dy);
+            }
             return;
         }
         let wheel = move |app: &mut App| {

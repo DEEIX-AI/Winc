@@ -3,8 +3,6 @@
 
 use winc_editor::{PreviewMode, TableState};
 
-mod split;
-
 use super::*;
 
 /// 把 `files`（包中路径，内容）原样存成 zip 文件并返回字节，不压缩、CRC 写 0。
@@ -323,26 +321,6 @@ fn damaged_workbooks_say_why() {
     app.wait_for_tables();
     let view = app.editor.active().unwrap().table.as_deref().unwrap();
     assert!(matches!(&view.state, TableState::Failed(reason) if !reason.is_empty()));
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// 截图：关闭按列对齐后的 csv，按原文排布并按列着色，长行自动换行。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_csv_as_written() {
-    let dir = search_folder("table-as-written-shot");
-    let path = dir.join("data.csv");
-    let rows = "1,Alice,\"Paris, France\",3.5\n2,Bob,Berlin,4\n3,Chen,北京,12\n";
-    let note = "a long note that runs past the width of a narrow window ".repeat(3);
-    let text = format!("id,name,city,score,note\n{rows}4,Dana,Oslo,7,{note}\n");
-    std::fs::write(&path, text).unwrap();
-    let mut app = app_with(&path, false);
-    paint(&mut app);
-    shoot(&mut app, "csv-aligned");
-    app.settings_toggle(Setting::AlignColumns);
-    app.settings_toggle(Setting::WordWrap);
-    paint(&mut app);
-    shoot(&mut app, "csv-as-written");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

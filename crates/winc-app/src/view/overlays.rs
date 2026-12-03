@@ -4,6 +4,7 @@
 //! `App` 上对应的 `*_hits` 表，点击处理在 `app` 各模块中。
 
 use winc_core::Lines;
+use winc_editor::goto::TargetPos;
 use winc_i18n::t;
 
 use super::*;
@@ -355,6 +356,9 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         } else if app_mut.overlays.picker.languages {
             let count = winc_syntax::languages().len();
             t!("workspace-picker-languages", count = count)
+        } else if let Some(list) = &app_mut.overlays.picker.python {
+            let count = list.found.len();
+            t!("terminal-python-count", count = count)
         } else if app_mut.overlays.picker.notices {
             let count = app_mut.notices.history().len();
             t!("workspace-picker-notices", count = count)
@@ -368,6 +372,9 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
                 "workspace-picker-symbols",
                 count = app_mut.overlays.picker.hits.len()
             )
+        } else if picker_goes_to_line(app_mut) {
+            let total = app_mut.editor.active().map_or(0, |d| d.text().line_count());
+            t!("workspace-goto-total", count = total)
         } else {
             // 有查询时写成「命中数 / 总数」，否则只显示总数，无法看出筛选后的数量。
             let total = app_mut.overlays.picker.index.quick_open_len();
@@ -393,6 +400,8 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         t!("workspace-picker-recent-files-placeholder")
     } else if app.overlays.picker.languages {
         t!("workspace-picker-languages-placeholder")
+    } else if app.overlays.picker.python.is_some() {
+        t!("terminal-python-placeholder")
     } else if app.overlays.picker.notices {
         t!("workspace-picker-notices-placeholder")
     } else if app.overlays.picker.remote.is_some() {
@@ -450,6 +459,10 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         draw_language_rows(app, frame, &parts);
         return;
     }
+    if app.overlays.picker.python.is_some() {
+        draw_python_rows(app, frame, &parts);
+        return;
+    }
     if app.overlays.picker.notices {
         draw_notice_rows(app, frame, &parts);
         return;
@@ -492,21 +505,13 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
 
     if app.overlays.picker.hits.is_empty() {
         let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
-        let goto = app
-            .overlays
-            .picker
-            .goto
-            .as_deref()
-            .map(|g| match g.split_once(':') {
-                Some((line, col)) => t!(
-                    "workspace-picker-goto-line-column",
-                    line = line,
-                    column = col
-                ),
-                None => t!("workspace-picker-goto-line", line = g),
-            });
-        let message = match goto {
-            Some(goto) if app.editor.active.is_some() => goto,
+        let message = match app.overlays.picker.goto {
+            _ if !picker_goes_to_line(app) => None,
+            Some(goto) => Some(goto_message(goto)),
+            None => Some(t!("workspace-picker-goto-hint").to_owned()),
+        };
+        let message = match message {
+            Some(message) => message,
             _ if app.overlays.picker.recent_files => {
                 match app.overlays.picker.input.text().trim() {
                     "" => t!("workspace-picker-no-recent-files").to_owned(),
@@ -858,6 +863,68 @@ fn draw_language_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         let at = (row.x + PICKER_TEXT_X, row);
         let clip = Rect::new(clip.x, clip.y, (right - clip.x).max(0.0), clip.h);
         marked_label(frame, app, app.fonts.ui, at, title, &marked, p.text, clip);
+    }
+}
+
+/// 绘制 Python 解释器：每行开头是 Python 的图标（「自动选择」没有），名字中命中查询的字标出，
+/// 右侧淡色写出路径，当前的选择后面打勾。路径过长时从中间截短，最多占行宽的一半。
+fn draw_python_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
+    use crate::app::terminal::python::picker::PythonRow;
+    let p = &*app.palette;
+    let list = parts.list;
+    let Some(python) = app.overlays.picker.python.as_ref() else {
+        return;
+    };
+    if app.overlays.picker.hits.is_empty() {
+        let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
+        let message = t!("terminal-python-none");
+        ui_text(
+            frame,
+            app,
+            list.x + PICKER_TEXT_X,
+            row,
+            message,
+            p.text_dim,
+            list,
+        );
+        return;
+    }
+    let chosen = app.chosen_python();
+    let language = winc_syntax::languages().iter().find(|l| l.id == "python");
+    let scroll = drawn_scroll(app.overlays.picker.scroll);
+    for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
+        let Some(item) = python.row(app.overlays.picker.hits[i]) else {
+            continue;
+        };
+        let row = parts.row(i, scroll);
+        let clip = row.intersect(list);
+        draw_pick_row(app, frame, row, i, clip);
+        let cy = icon_center_y(app, row, app.fonts.ui);
+        let current = match item {
+            PythonRow::Auto => chosen.is_none(),
+            PythonRow::Interpreter(found) => chosen.as_ref() == Some(&found.python),
+        };
+        if let (PythonRow::Interpreter(_), Some(language)) = (item, language) {
+            let (glyph, color) = p.language_icon(language);
+            icons::file(frame, (row.x + PICKER_ICON_X, cy - 7.5), glyph, color, clip);
+        }
+        let mut right = row.right() - 14.0;
+        if current {
+            right -= 9.0;
+            icons::check(frame, (right + 4.5, cy), 9.0, p.accent, clip);
+            right -= 12.0;
+        }
+        let detail = python.detail(item);
+        let size = app.fonts.ui_small;
+        let detail = crate::view::ellipsize(frame, &detail, size, row.w / 2.0);
+        right -= frame.measure(Font::ui(size), &detail);
+        ui_text_small(frame, app, right, row, &detail, p.text_dim, clip);
+        right -= 16.0;
+        let title = python.title(item);
+        let marked = app.python_matched(i);
+        let at = (row.x + PICKER_TEXT_X, row);
+        let clip = Rect::new(clip.x, clip.y, (right - clip.x).max(0.0), clip.h);
+        marked_label(frame, app, app.fonts.ui, at, &title, &marked, p.text, clip);
     }
 }
 
@@ -1319,4 +1386,53 @@ fn draw_notice(app: &App, frame: &mut Frame<'_>, notice: &Notice, top: f32) -> N
         button,
         close,
     }
+}
+
+/// 快速打开是否只写了位置（`:行`）：在当前文件中跳转，不列出文件。
+fn picker_goes_to_line(app: &App) -> bool {
+    app.picker_in_text_mode()
+        && app
+            .overlays
+            .picker
+            .input
+            .text()
+            .trim_start()
+            .starts_with(':')
+}
+
+/// 快速打开中只写位置时的说明：转到哪一处，或选中哪一段。
+fn goto_message(goto: TargetPos) -> String {
+    // 行号、列号按文字传入：作为数字时会按界面语言加上千位分隔符。
+    let place = |line: i64, col: Option<usize>| {
+        let line = line.to_string();
+        match col {
+            Some(col) => {
+                let column = col.to_string();
+                t!(
+                    "workspace-picker-place-line-column",
+                    line = line,
+                    column = column
+                )
+            }
+            None => t!("workspace-picker-place-line", line = line),
+        }
+    };
+    let line = goto.line.unsigned_abs().to_string();
+    match (goto.end, goto.col) {
+        (Some((end, col)), _) => {
+            let (start, end) = (place(goto.line, goto.col), place(end as i64, col));
+            t!("workspace-picker-goto-range", start = start, end = end)
+        }
+        _ if goto.line < 0 => t!("workspace-picker-goto-last-line", line = line),
+        (None, Some(col)) => {
+            let column = col.to_string();
+            t!(
+                "workspace-picker-goto-line-column",
+                line = line,
+                column = column
+            )
+        }
+        (None, None) => t!("workspace-picker-goto-line", line = line),
+    }
+    .to_owned()
 }

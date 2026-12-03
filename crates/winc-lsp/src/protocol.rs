@@ -38,7 +38,7 @@ pub struct DiagnosticTags {
 /// 同一文档的一次诊断发布。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostics {
-    /// 文档 URI。
+    /// 文档 URI，已改写为 [`crate::file_uri`] 的写法，可与发送时的 URI 逐字节比较。
     pub uri: String,
     /// 生成诊断时的协议文档版本。
     pub version: Option<i32>,
@@ -347,7 +347,7 @@ fn list<'a, T>(value: Value<'a>, mut decode: impl FnMut(Value<'a>) -> Option<T>)
 /// 解码服务器对一个文档发布的全部诊断及可选的协议文档版本。
 pub(crate) fn diagnostics(value: Value<'_>) -> Option<Diagnostics> {
     Some(Diagnostics {
-        uri: value.field("uri")?.text()?,
+        uri: crate::server::canonical_uri(&value.field("uri")?.text()?),
         version: value.field("version").and_then(Value::number),
         items: list(value.field("diagnostics")?, diagnostic)?,
     })

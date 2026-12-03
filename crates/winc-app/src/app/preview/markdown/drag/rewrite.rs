@@ -240,12 +240,7 @@ pub(super) fn moved_block<S: Source + ?Sized>(
     let range = ranges.get(block).filter(|range| !range.is_empty())?;
     let start = line_start(source, range.start.min(len));
     // 下一块按原文中的位置找：脚注在解析结果中排在最后，范围可能落在前面的正文之间。
-    let end = (ranges.iter())
-        .filter(|range| !range.is_empty())
-        .map(|range| range.start.min(len))
-        .filter(|&at| at > range.start)
-        .min()
-        .map_or(len, |at| line_start(source, at));
+    let end = next_block_start(source, ranges, range.start);
     let final_eol = source.bytes_before(len).next() == Some(b'\n');
     let to_end = target == ranges.len();
     let destination = match ranges.get(target) {
@@ -406,7 +401,7 @@ fn common_ends(old: &str, new: &str) -> (usize, usize) {
 }
 
 /// 返回块或列表项正文的末尾（去掉末尾的空行）。
-fn body_end(chunk: &str) -> usize {
+pub(super) fn body_end(chunk: &str) -> usize {
     let mut end = chunk.len();
     while end > 0 && matches!(chunk.as_bytes()[end - 1], b'\n' | b'\r') {
         end -= 1;
@@ -429,7 +424,7 @@ fn body_end(chunk: &str) -> usize {
 /// 返回 `at` 所在行的行首：`at` 之前只有缩进时退到行首，否则不变。
 ///
 /// 解析结果中缩进代码块的范围从缩进之后开始；移动时缩进属于块，不留在原处。
-fn line_start<S: Source + ?Sized>(source: &S, at: usize) -> usize {
+pub(super) fn line_start<S: Source + ?Sized>(source: &S, at: usize) -> usize {
     let mut indent = 0;
     for byte in source.bytes_before(at) {
         match byte {
@@ -441,8 +436,24 @@ fn line_start<S: Source + ?Sized>(source: &S, at: usize) -> usize {
     at - indent
 }
 
+/// 返回原文中位于 `after` 之后的下一个非空块的行首字节偏移；没有时返回原文末尾。
+pub(super) fn next_block_start<S: Source + ?Sized>(
+    source: &S,
+    ranges: &[Range<usize>],
+    after: usize,
+) -> usize {
+    let len = source.len_bytes();
+    ranges
+        .iter()
+        .filter(|range| !range.is_empty())
+        .map(|range| range.start.min(len))
+        .filter(|&at| at > after)
+        .min()
+        .map_or(len, |at| line_start(source, at))
+}
+
 /// 返回要在行首 `at` 处补的行尾数，使 `at` 之前的内容以空行结束；文首和已有空行时为 0。
-fn missing_breaks<S: Source + ?Sized>(source: &S, at: usize) -> usize {
+pub(super) fn missing_breaks<S: Source + ?Sized>(source: &S, at: usize) -> usize {
     let mut breaks = 0;
     for byte in source.bytes_before(at) {
         match byte {

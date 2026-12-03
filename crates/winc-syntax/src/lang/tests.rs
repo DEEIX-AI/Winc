@@ -190,6 +190,7 @@ fn detects_common_languages_and_names() {
         ("a.R", "R"),
         ("main.dart", "Dart"),
         ("build.zig", "Zig"),
+        ("main.jai", "Jai"),
         ("Main.hs", "Haskell"),
         ("mix.exs", "Elixir"),
         ("a.erl", "Erlang"),

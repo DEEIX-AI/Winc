@@ -5,6 +5,9 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+
+use winc_backend::fs::Stamp;
 
 use super::*;
 
@@ -62,13 +65,26 @@ impl LineCounts {
     }
 }
 
+/// 未跟踪文件的行数缓存，按绝对路径索引，供 [`Git::line_counts`] 只重新统计有变化的文件。
+///
+/// 每项记录统计时文件的（修改时间，大小，行数）；行数为 0 表示二进制或没有文本行。修改时间
+/// 与大小都相同时沿用记录的行数。可由多个线程共用，各仓库的项互不影响。
+#[derive(Debug, Default)]
+pub struct UntrackedLines(Mutex<HashMap<PathBuf, (Stamp, u64, usize)>>);
+
 impl Git {
     /// 统计 `status` 中各文件的文本增删行数，应在后台线程调用。
     ///
     /// 已跟踪文件比较内容（`git diff --numstat`），未跟踪文件的每一行都记为新增；大于 1 MiB 的
     /// 文件不计。有变化的已跟踪文件、未跟踪文件各自多于 1000 个时，该类不统计。失败或取消时返回
-    /// 已统计的部分。
-    pub fn line_counts(&self, root: &Path, status: &Status, cancel: &Cancel) -> LineCounts {
+    /// 已统计的部分。未跟踪文件只重新统计 `cache` 中没有或已变化的部分。
+    pub fn line_counts(
+        &self,
+        root: &Path,
+        status: &Status,
+        cache: &UntrackedLines,
+        cancel: &Cancel,
+    ) -> LineCounts {
         let mut staged_paths = Vec::new();
         let mut unstaged_paths = Vec::new();
         let mut partial = Vec::new();
@@ -114,7 +130,7 @@ impl Git {
             });
             let added = (!untracked.is_empty()).then(|| {
                 let paths = &untracked;
-                scope.spawn(move || self.untracked_line_counts(root, paths, cancel))
+                scope.spawn(move || self.untracked_line_counts(root, paths, cache, cancel))
             });
             let take = |h: Option<
                 std::thread::ScopedJoinHandle<'_, HashMap<PathBuf, (usize, usize)>>,
@@ -145,11 +161,13 @@ impl Git {
     ///
     /// 在仓库所在的系统上读取内容，按 Git 的规则（含 `diff` 属性）跳过二进制文件。空文件和大于
     /// [`LINE_COUNT_BIG_FILE`] 的文件不记入：`git grep` 不受 `core.bigFileThreshold` 限制，先按
-    /// 文件大小筛选。
+    /// 文件大小筛选。修改时间和大小与 `cache` 中记录相同的文件不再读取；仓库 `root` 中不在
+    /// `paths` 里的记录随之移除。
     fn untracked_line_counts(
         &self,
         root: &Path,
         paths: &[PathBuf],
+        cache: &UntrackedLines,
         cancel: &Cancel,
     ) -> HashMap<PathBuf, (usize, usize)> {
         let counted = |m: &winc_backend::fs::Metadata| {
@@ -157,15 +175,41 @@ impl Git {
         };
         let sizes = winc_backend::fs::metadata_many(paths);
         let files: Vec<_> = (paths.iter().zip(sizes))
-            .filter(|(_, m)| m.as_ref().is_ok_and(counted))
-            .map(|(path, _)| path.clone())
+            .filter_map(|(path, m)| Some((path, m.ok().filter(counted)?)))
+            .map(|(path, m)| (path.clone(), m.modified.map(|at| (at, m.len))))
             .collect();
         let mut stats = HashMap::new();
-        if files.is_empty() {
-            return stats;
+        let mut fresh = HashMap::new();
+        let mut stale = Vec::new();
+        {
+            let known = cache.0.lock().unwrap_or_else(PoisonError::into_inner);
+            for (path, stamp) in &files {
+                match known
+                    .get(path)
+                    .filter(|(at, len, _)| Some((*at, *len)) == *stamp)
+                {
+                    Some(&(at, len, lines)) => {
+                        if lines > 0 {
+                            stats.insert(path.clone(), (lines, 0));
+                        }
+                        fresh.insert(path.clone(), (at, len, lines));
+                    }
+                    None => stale.push((path.clone(), *stamp)),
+                }
+            }
         }
-        for batch in path_batches(root, &files) {
+        // 各批都成功时，输出中没有的文件才能记为 0 行；否则只记录输出中有的文件。
+        let mut complete = true;
+        let stale_paths: Vec<PathBuf> = stale.iter().map(|(path, _)| path.clone()).collect();
+        // 没有路径时 `git grep` 会搜索整个仓库。
+        let batches = if stale.is_empty() {
+            Vec::new()
+        } else {
+            path_batches(root, &stale_paths)
+        };
+        for batch in batches {
             if cancel.is_cancelled() {
+                complete = false;
                 break;
             }
             // `^` 匹配每一行，包括末尾没有换行符的一行；`-G` 使其不受 `grep.patternType` 影响。
@@ -179,10 +223,21 @@ impl Git {
             ]);
             command.args(["--no-color", "-I", "-H", "-c", "-z", "-G", "-e", "^", "--"]);
             command.args(batch);
-            if let Ok(stdout) = self.run(&mut command, STATUS_TIMEOUT, cancel) {
-                stats.extend(parse_grep_counts(&stdout, root));
+            match self.run(&mut command, STATUS_TIMEOUT, cancel) {
+                Ok(stdout) => stats.extend(parse_grep_counts(&stdout, root)),
+                Err(_) => complete = false,
             }
         }
+        // 取不到修改时间的文件不记录，每次重新统计。
+        for (path, stamp) in stale {
+            let lines = stats.get(&path).map(|&(added, _)| added);
+            if let (Some((at, len)), Some(lines)) = (stamp, lines.or(complete.then_some(0))) {
+                fresh.insert(path, (at, len, lines));
+            }
+        }
+        let mut known = cache.0.lock().unwrap_or_else(PoisonError::into_inner);
+        known.retain(|path, _| !path.starts_with(root));
+        known.extend(fresh);
         stats
     }
 

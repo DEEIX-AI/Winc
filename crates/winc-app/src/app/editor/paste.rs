@@ -6,12 +6,42 @@
 //! 新文件，先在文件树中给出建议的名字，按 `↩` 确认。
 
 use winc_editor::paste::{self, CopyError, Snippet};
-use winc_editor::{Workspace, display_name};
+use winc_editor::{Document, Workspace, display_name};
 use winc_i18n::t;
 
 use super::*;
 use crate::app::workspace::copying::copy_outcome;
 use crate::winc::RemoteCopy;
+
+/// 粘贴开始时的文档和选区。文件操作结束后只在原来的编辑位置插入链接。
+struct PasteTarget {
+    id: DocumentId,
+    path: Option<PathBuf>,
+    revision: u64,
+    selection: Selection,
+    extra: Vec<Selection>,
+}
+
+impl PasteTarget {
+    fn new(doc: &Document) -> Self {
+        Self {
+            id: doc.id,
+            path: doc.path.clone(),
+            revision: doc.revision,
+            selection: doc.selection,
+            extra: doc.extra_selections().to_vec(),
+        }
+    }
+
+    /// `doc` 是否仍是同一个文档，内容和选区都没有变。
+    fn matches(&self, doc: &Document) -> bool {
+        self.id == doc.id
+            && self.path == doc.path
+            && self.revision == doc.revision
+            && self.selection == doc.selection
+            && self.extra == doc.extra_selections()
+    }
+}
 
 impl App {
     /// 返回剪贴板中的文件（从系统文件管理器或文件树中复制的）；没有时为空。
@@ -121,7 +151,7 @@ impl App {
     pub(super) fn paste_into_editor(&mut self) {
         let files = self.clipboard_files();
         if !files.is_empty() {
-            self.paste_files(&files);
+            self.paste_files(files);
         } else if let Some(text) = self.clipboard_text() {
             // 网址和表格单元格的改写（`markdown_paste`）优先于可编辑的预览中 HTML 的转换。
             let markdown = match self.markdown_paste(&text) {
@@ -133,7 +163,7 @@ impl App {
                 None => self.paste_text(text),
             }
         } else if let Some(png) = self.clipboard_png() {
-            self.paste_image(&png);
+            self.paste_image(png);
         }
     }
 
@@ -169,61 +199,81 @@ impl App {
     ///
     /// Markdown 文档中写成链接（图片写成 `![…](…)`），项目之外的图片先复制到图片目录；其他文档
     /// 中写成文件的绝对路径，每行一个。
-    fn paste_files(&mut self, files: &[PathBuf]) {
+    fn paste_files(&mut self, files: Vec<PathBuf>) {
         if !self.can_paste_into_document() {
             return;
         }
-        let Some(doc_dir) = self.markdown_dir() else {
-            // 远端的文件写成那台主机上的路径，不写虚拟路径。
-            let paths: Vec<_> = files
-                .iter()
-                .map(|p| winc_backend::native_lossy(p))
-                .collect();
-            self.run(Command::Paste(paths.join("\n")));
+        let dir = match self.markdown_dir() {
+            Some(Some(dir)) => dir,
+            Some(None) => {
+                self.insert_snippet(paste::markdown_links(None, None, &files));
+                return;
+            }
+            None => {
+                // 远端的文件写成那台主机上的路径，不写虚拟路径。
+                let paths: Vec<_> = files
+                    .iter()
+                    .map(|p| winc_backend::native_lossy(p))
+                    .collect();
+                self.run(Command::Paste(paths.join("\n")));
+                return;
+            }
+        };
+        let Some(doc) = self.editor.active() else {
             return;
         };
-
-        let root = self.editor.root().map(Path::to_path_buf);
-        let folder = self.markdown_image_folder();
-        let targets = match (&doc_dir, &folder) {
-            (Some(dir), Some(folder)) => {
-                match paste::bring_images(dir, folder, root.as_deref(), files) {
-                    Ok(targets) => targets,
-                    Err(CopyError { path, error, done }) => {
-                        self.notify(
-                            NoticeKind::Error,
-                            t!(
-                                "editor-paste-copy-failed",
-                                name = display_name(&path),
-                                error = error.to_string()
-                            ),
-                        );
-                        // 失败之前已复制的图片保留在磁盘上，同样刷新显示。
-                        self.files_created(
-                            done.into_iter().filter(|t| !files.contains(t)).collect(),
-                        );
-                        return;
-                    }
-                }
-            }
-            _ => files.to_vec(),
+        let Some(path) = &doc.path else {
+            return;
         };
-        let mut copied: Vec<PathBuf> = targets
-            .iter()
-            .filter(|t| !files.contains(t))
-            .cloned()
-            .collect();
-        // 图片目录可能是新建的，一并刷新。
-        copied.extend(folder.filter(|f| !copied.is_empty() && doc_dir.as_ref() != Some(f)));
-        let snippet = paste::markdown_links(doc_dir.as_deref(), root.as_deref(), &targets);
-        self.insert_snippet(snippet);
-        self.files_created(copied);
+        let target = PasteTarget::new(doc);
+        let root = self.editor.root().map(Path::to_path_buf);
+        let folder = paste::image_folder(path, self.config.markdown_image_folder.as_deref());
+        // 复制和计算相对链接都会解析真实路径：源、目标、项目目录中任一路径在远端都在后台处理。
+        let at = work_place(&folder, [&dir].into_iter().chain(&root).chain(&files));
+        self.file_work(
+            &at,
+            move || {
+                let (targets, error) =
+                    match paste::bring_images(&dir, &folder, root.as_deref(), &files) {
+                        Ok(targets) => (targets, None),
+                        Err(CopyError { path, error, done }) => (done, Some((path, error))),
+                    };
+                let mut copied: Vec<PathBuf> = targets
+                    .iter()
+                    .filter(|p| !files.contains(p))
+                    .cloned()
+                    .collect();
+                if !copied.is_empty() && folder != dir {
+                    copied.push(folder);
+                }
+                let snippet = match error {
+                    Some(error) => Err(error),
+                    None => Ok(paste::markdown_links(Some(&dir), root.as_deref(), &targets)),
+                };
+                (snippet, copied)
+            },
+            move |app, (snippet, copied)| {
+                match snippet {
+                    Ok(snippet) => app.finish_markdown_paste(&target, snippet),
+                    Err((path, error)) => app.notify(
+                        NoticeKind::Error,
+                        t!(
+                            "editor-paste-copy-failed",
+                            name = display_name(&path),
+                            error = error.to_string()
+                        ),
+                    ),
+                }
+                // 失败之前已复制的图片保留在磁盘上，同样刷新显示。
+                app.files_created(copied);
+            },
+        );
     }
 
     /// 把剪贴板中的图片 `png` 存入图片目录，在当前文档中插入 `![主名](…)` 并选中替代文字。
     ///
     /// 其他文档、尚未保存的 Markdown 文档中不能粘贴图片，提示原因。
-    pub(in crate::app) fn paste_image(&mut self, png: &[u8]) {
+    pub(in crate::app) fn paste_image(&mut self, png: Vec<u8>) {
         let dir = match self.markdown_dir() {
             Some(Some(dir)) => dir,
             Some(None) => {
@@ -239,34 +289,50 @@ impl App {
             return;
         }
 
-        let Some(doc) = self.editor.active().and_then(|d| d.path.clone()) else {
+        let Some(doc) = self.editor.active() else {
             return;
         };
-        let folder = paste::image_folder(&doc, self.config.markdown_image_folder.as_deref());
+        let Some(path) = &doc.path else {
+            return;
+        };
+        let target = PasteTarget::new(doc);
+        let root = self.editor.root().map(Path::to_path_buf);
+        let folder = paste::image_folder(path, self.config.markdown_image_folder.as_deref());
         let setting = self.config.markdown_image_name.as_deref();
-        let name = paste::image_name(&doc, setting, local_stamp);
-        match paste::save_image(&folder, &name, png) {
-            Ok(path) => {
-                let root = self.editor.root().map(Path::to_path_buf);
+        let name = paste::image_name(path, setting, local_stamp);
+        let at = work_place(&folder, [&dir].into_iter().chain(&root));
+        self.file_work(
+            &at,
+            move || {
+                let path = paste::save_image(&folder, &name, &png)?;
                 let snippet =
                     paste::markdown_links(Some(&dir), root.as_deref(), std::slice::from_ref(&path));
-                self.insert_snippet(snippet);
                 let mut created = vec![path];
                 created.extend((folder != dir).then_some(folder));
-                self.files_created(created);
-            }
-            Err(e) => self.notify(
-                NoticeKind::Error,
-                t!("editor-paste-image-save-failed", error = e.to_string()),
-            ),
-        }
+                Ok::<_, std::io::Error>((snippet, created))
+            },
+            move |app, outcome| match outcome {
+                Ok((snippet, created)) => {
+                    app.finish_markdown_paste(&target, snippet);
+                    app.files_created(created);
+                }
+                Err(e) => app.notify(
+                    NoticeKind::Error,
+                    t!("editor-paste-image-save-failed", error = e.to_string()),
+                ),
+            },
+        );
     }
 
-    /// 返回当前文档的图片目录（`markdown.imageFolder`）；文档尚未保存时为 `None`。
-    fn markdown_image_folder(&self) -> Option<PathBuf> {
-        let doc = self.editor.active()?.path.as_deref()?;
-        let setting = self.config.markdown_image_folder.as_deref();
-        Some(paste::image_folder(doc, setting))
+    /// 文件写好后插入链接 `snippet`。远端的文件在后台读写，其间文档或选区变了时不插入（旧的
+    /// 粘贴会替换掉新的选区），只提示文件已保存；文档变得不能编辑时由
+    /// [`Self::can_paste_into_document`] 提示原因。
+    fn finish_markdown_paste(&mut self, target: &PasteTarget, snippet: Snippet) {
+        if !self.editor.active().is_some_and(|doc| target.matches(doc)) {
+            self.notify(NoticeKind::Warning, t!("editor-paste-link-skipped"));
+        } else if self.can_paste_into_document() {
+            self.insert_snippet(snippet);
+        }
     }
 
     /// 在光标处插入 `snippet`，并选中其中的占位文字（有时）。
@@ -284,7 +350,9 @@ impl App {
         if paths.is_empty() {
             return;
         }
-        if let Some(ws) = self.editor.workspace.as_mut() {
+        if paths.iter().any(|path| winc_backend::is_remote(path)) {
+            self.rescan_tree_paths(&paths);
+        } else if let Some(ws) = self.editor.workspace.as_mut() {
             ws.refresh_paths(&paths);
         }
         self.picker_touched(paths);
@@ -382,8 +450,45 @@ impl App {
     }
 }
 
+/// 返回文件操作在哪里执行：`paths` 中有远端路径时取它，在后台处理；否则取 `folder`（见
+/// [`App::file_work`]）。
+fn work_place<'a>(folder: &'a Path, mut paths: impl Iterator<Item = &'a PathBuf>) -> PathBuf {
+    let remote = paths.find(|path| winc_backend::is_remote(path));
+    remote.map_or(folder, PathBuf::as_path).to_path_buf()
+}
+
 /// 返回当前本地时间，格式为 `20261119-153012`，用于图片名中的 `${date}`。
 fn local_stamp() -> String {
     let (y, mo, d, h, mi, sec) = crate::system::local_time();
     format!("{y:04}{mo:02}{d:02}-{h:02}{mi:02}{sec:02}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 后台写完文件时选区已经变了：不插入链接，选区保持原样，提示未插入。
+    #[test]
+    fn pending_markdown_paste_does_not_use_a_changed_selection() {
+        let mut editor = Editor::default();
+        editor.new_untitled();
+        let mut app = App::for_test(editor, Config::default());
+        app.run(Command::Insert("keep this text".into()));
+        let target = PasteTarget::new(app.editor.active().unwrap());
+        app.select(0, 4);
+        app.finish_markdown_paste(
+            &target,
+            Snippet {
+                text: "![image](image.png)".into(),
+                placeholder: None,
+            },
+        );
+        let doc = app.editor.active().unwrap();
+        assert_eq!(
+            doc.text_range(0, usize::MAX).as_deref(),
+            Some("keep this text")
+        );
+        assert_eq!((doc.selection.from(), doc.selection.to()), (0, 4));
+        assert_eq!(app.notices.text(), Some(t!("editor-paste-link-skipped")));
+    }
 }

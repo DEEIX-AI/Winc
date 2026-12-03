@@ -88,6 +88,17 @@ fn terminal_switching_uses_one_key_set_and_leaves_program_paging() {
             let stroke = Stroke { key, mods: focus };
             let found = lookup(&idea, stroke, None, Context::Terminal);
             assert_eq!(found, Lookup::Run(vec![action]), "{os:?}");
+            // 终端以外同样切换到这个终端，只有 macOS 上 VS Code 方案的 `Ctrl+数字` 切换编辑器
+            // 标签。
+            let found = lookup(&idea, stroke, None, Context::Tree);
+            assert_eq!(found, Lookup::Run(vec![action]), "{os:?}");
+            let tab = Action::TAB_FOCUS[index];
+            let expected = if os == Os::Mac { tab } else { action };
+            assert_eq!(
+                runs(os, focus, key, Context::Tree),
+                Some(expected),
+                "{os:?}"
+            );
         }
     }
 }
@@ -654,6 +665,8 @@ fn edits_in_diff_matches_the_diff_command_list() {
         CutToLineEnd,
         TransposeLetters,
         InsertLineBreak,
+        InsertLineBelow,
+        InsertLineAbove,
         IndentLines,
         OutdentLines,
         MoveLinesUp,

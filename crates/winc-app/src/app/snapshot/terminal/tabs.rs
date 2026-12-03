@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::terminal::HeaderHit;
+use crate::app::terminal::python::TermPython;
 
 fn tab_hit(app: &App, index: usize) -> Rect {
     app.hits
@@ -10,14 +11,6 @@ fn tab_hit(app: &App, index: usize) -> Rect {
         .find(|(_, hit)| *hit == HeaderHit::Tab(index))
         .unwrap()
         .0
-}
-
-/// 固定标签列表的展开、收起进度；收起的时间包含内容先淡出的阶段。
-fn freeze_tab_position(app: &mut App, right: bool, at: std::time::Duration) {
-    use crate::app::animation::{Clock, MODULE_FADE};
-    let position = &mut app.terminal.strip.position;
-    position.track(!right, None);
-    position.track(right, Some(Clock::frozen(at, MODULE_FADE)));
 }
 
 #[test]
@@ -106,117 +99,6 @@ fn changing_tab_orientation_preserves_terminals_and_ends_the_old_drag() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// 绘制竖向终端列表，覆盖浅色、深色主题及新建入口的悬停和菜单状态。
-///
-/// ```text
-/// cargo test -p winc-app snapshot_terminal_vertical_tabs -- --ignored
-/// ```
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_terminal_vertical_tabs() {
-    use crate::app::terminal::shells::ShellChoice;
-    let dir = sample_folder("terminal-vertical-shot");
-    std::fs::create_dir_all(dir.join(".winc")).unwrap();
-    std::fs::write(
-        dir.join(".winc/run.json"),
-        r#"{"configurations": [{"name": "test", "command": "cargo test"}]}"#,
-    )
-    .unwrap();
-    for dark in [false, true] {
-        for right in [false, true] {
-            let mut app = app_with(&dir.join("short.rs"), dark);
-            app.config.terminal_enabled = Some(true);
-            app.config.terminal_right = Some(right);
-            app.config.terminal_vertical_tabs = Some(true);
-            app.reload_run_configs();
-            assert_eq!(app.run.current().unwrap().name, "test");
-            show_terminal(
-                &mut app,
-                "(.venv) project ❯ cargo test\r\n   Compiling winc-app\r\n",
-            );
-            app.terminal.shells = ["zsh", "bash"]
-                .into_iter()
-                .map(|name| ShellChoice {
-                    name: name.into(),
-                    command: format!("/bin/{name}"),
-                })
-                .collect();
-            for name in ["python", "cargo watch", "ssh server"] {
-                add_tab(&mut app, name, "$ ");
-            }
-            app.activate_terminal_tab(0);
-            let theme = if dark { "dark" } else { "light" };
-            let position = if right { "right" } else { "bottom" };
-            shoot(&mut app, &format!("terminal-vertical-{position}-{theme}"));
-            let new = app
-                .hits
-                .terminal
-                .iter()
-                .find(|(_, hit)| *hit == HeaderHit::New)
-                .unwrap()
-                .0;
-            app.on_mouse_move(new.x + new.w / 2.0, new.y + new.h / 2.0);
-            shoot(
-                &mut app,
-                &format!("terminal-vertical-{position}-{theme}-hover"),
-            );
-            let menu = app
-                .hits
-                .terminal
-                .iter()
-                .find(|(_, hit)| *hit == HeaderHit::ShellMenu)
-                .unwrap()
-                .0;
-            click(&mut app, (menu.x + menu.w / 2.0, menu.y + menu.h / 2.0));
-            shoot(
-                &mut app,
-                &format!("terminal-vertical-{position}-{theme}-menu"),
-            );
-        }
-    }
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// 绘制标签位置切换的开始、中间及结束状态。
-///
-/// ```text
-/// cargo test -p winc-app snapshot_terminal_tab_position_motion -- --ignored
-/// ```
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_terminal_tab_position_motion() {
-    use crate::app::animation::{EXIT_FADE, MODULE_FADE};
-    use std::time::Duration;
-
-    let dir = sample_folder("terminal-position-motion-shot");
-    for (dark, right) in [(false, false), (true, true)] {
-        let mut app = app_with(&dir.join("short.rs"), dark);
-        app.config.terminal_right = Some(right);
-        show_terminal(
-            &mut app,
-            "(.venv) project ❯ cargo test\r\n   Compiling winc-app\r\n",
-        );
-        add_tab(&mut app, "python", "$ ");
-        add_tab(&mut app, "cargo watch", "$ ");
-        app.activate_terminal_tab(0);
-        paint(&mut app);
-        let placement = if right { "right-dark" } else { "bottom-light" };
-        for (on, at, phase) in [
-            (true, Duration::ZERO, "in-start"),
-            (true, MODULE_FADE / 3, "in-middle"),
-            (true, MODULE_FADE, "in-end"),
-            (false, EXIT_FADE / 2, "out-start"),
-            (false, EXIT_FADE + MODULE_FADE / 2, "out-middle"),
-            (false, EXIT_FADE + MODULE_FADE, "out-end"),
-        ] {
-            app.config.terminal_vertical_tabs = Some(on);
-            freeze_tab_position(&mut app, on, at);
-            shoot(&mut app, &format!("terminal-position-{placement}-{phase}"));
-        }
-    }
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
 #[test]
 fn find_and_error_state_follow_the_tab_they_belong_to() {
     let mut app = blank_app(false);
@@ -259,23 +141,27 @@ fn a_python_environment_follows_the_recorded_answer() {
     let dir = app.editor.root().expect("打开了目录").to_path_buf();
     app.terminal.want = vec![Vec::new()];
     // 目录里没有环境：没有可加载的，也不需要询问。
-    assert_eq!(app.python_choices(), Some(vec![true]));
+    assert_eq!(app.python_choices(), Some(vec![TermPython::Found]));
 
     let venv = dir.join(".venv");
     std::fs::create_dir_all(&venv).unwrap();
     std::fs::write(venv.join("pyvenv.cfg"), "home = /usr/bin\n").unwrap();
     // 测试中没有窗口，无法询问：按同意处理。
-    assert_eq!(app.python_choices(), Some(vec![true]));
+    assert_eq!(app.python_choices(), Some(vec![TermPython::Found]));
 
     // 拒绝只在本次运行中有效，不写入状态；同意长期记录，并覆盖此前的拒绝。
     app.answered_python_environment(venv.clone(), false);
-    assert_eq!(app.python_choices(), Some(vec![false]));
+    assert_eq!(app.python_choices(), Some(vec![TermPython::Off]));
     assert_eq!(app.state.trusted_repo(&venv), None);
     app.terminal.python_declined.clear();
-    assert_eq!(app.python_choices(), Some(vec![true]), "下次启动时重新询问");
+    assert_eq!(
+        app.python_choices(),
+        Some(vec![TermPython::Found]),
+        "下次启动时重新询问"
+    );
     app.answered_python_environment(venv.clone(), false);
     app.answered_python_environment(venv.clone(), true);
-    assert_eq!(app.python_choices(), Some(vec![true]));
+    assert_eq!(app.python_choices(), Some(vec![TermPython::Found]));
     assert_eq!(app.state.trusted_repo(&venv), Some(1));
 
     // 正在询问时等着建的标签不建。
@@ -285,7 +171,7 @@ fn a_python_environment_follows_the_recorded_answer() {
 
     // 关掉 shell 集成时不加载。
     app.config.terminal_shell_integration = Some(false);
-    assert_eq!(app.python_choices(), Some(vec![false]));
+    assert_eq!(app.python_choices(), Some(vec![TermPython::Off]));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -380,41 +266,5 @@ fn a_split_terminal_tab_shows_its_terminals_side_by_side() {
     app.terminal.put_group(0, all, at);
     app.close_terminal_tab(0);
     assert!(app.terminal.tabs.is_empty());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 拆分的标签在竖向列表里的样子：浅色、深色，鼠标停在一个终端上。
-///
-/// 运行：`cargo test -p winc-app shoot_terminal_split_list -- --ignored`。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_terminal_split_list() {
-    use crate::app::terminal::HeaderHit;
-
-    let dir = sample_folder("terminal-split-list-shot");
-    for dark in [false, true] {
-        let mut app = app_with(&dir.join("short.rs"), dark);
-        app.config.terminal_vertical_tabs = Some(true);
-        show_terminal(
-            &mut app,
-            "~/project ❯ cargo test\r\n   Compiling winc-app\r\n",
-        );
-        let size = app.terminal_size();
-        add_tab(&mut app, "python", "$ ");
-        add_tab(&mut app, "ssh server", "$ ");
-        let (mut all, _) = crate::app::terminal::take_group(&mut app.terminal.tabs, 0);
-        all.push(TermTab::new(98, size));
-        all.push(TermTab::new(99, size));
-        app.terminal.put_group(0, all, 1);
-        app.activate_terminal_tab(0);
-        paint(&mut app);
-        let row = (app.hits.terminal.iter())
-            .find(|(_, h)| *h == HeaderHit::Pane(0, 2))
-            .unwrap()
-            .0;
-        app.on_mouse_move(row.x + 30.0, row.y + row.h / 2.0);
-        let theme = if dark { "dark" } else { "light" };
-        shoot(&mut app, &format!("terminal-split-list-{theme}"));
-    }
     let _ = std::fs::remove_dir_all(&dir);
 }

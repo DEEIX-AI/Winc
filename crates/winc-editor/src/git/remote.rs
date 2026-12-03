@@ -30,8 +30,23 @@ pub fn repository_dir_name(url: &str) -> Option<String> {
     let url = url.trim().trim_end_matches(['/', '\\']);
     let last = url.rsplit(['/', '\\', ':']).next()?;
     let name = last.strip_suffix(".git").unwrap_or(last);
-    let valid = !name.is_empty() && name != "." && name != ".." && !name.starts_with('-');
-    valid.then(|| name.to_owned())
+    valid_dir_name(name).then(|| name.to_owned())
+}
+
+/// 名称 `name` 能否用作新目录的名称：本机上恰好是一个普通的路径组成部分，不含路径分隔符，
+/// 不以 `-` 开头（`git` 会把它当作选项）。
+///
+/// Windows 上另外排除文件名中不允许的字符（`<>:"|?*` 和控制字符）以及末尾的点和空格：
+/// `C:foo` 是驱动器 `C:` 上的相对路径，拼接到其他目录后会指向该目录之外。
+pub fn valid_dir_name(name: &str) -> bool {
+    let mut parts = Path::new(name).components();
+    let single = matches!(
+        (parts.next(), parts.next()),
+        (Some(std::path::Component::Normal(part)), None) if part == name
+    );
+    let reserved = |c: char| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*');
+    let windows = cfg!(windows) && (name.contains(reserved) || name.ends_with(['.', ' ']));
+    single && !windows && !name.contains(['/', '\\']) && !name.starts_with('-')
 }
 
 /// 克隆各阶段在总进度中所占的百分点，依次为接收对象、解析差异、检出文件（取自调参：接收对象

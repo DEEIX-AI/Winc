@@ -342,33 +342,6 @@ fn a_declined_latexmkrc_can_be_asked_about_again() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 截图：分栏显示编译出的 PDF，右上角写错误数，行号栏标出出错的行（`latex-pdf`）。
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_latex_pdf() {
-    let dir = sample_folder("latex-pdf-shot");
-    let main = dir.join("main.tex");
-    let text =
-        "\\documentclass{article}\n\\begin{document}\n第一页\n\\oops\n第二页\n\\end{document}\n";
-    std::fs::write(&main, text).unwrap();
-    let mut app = app_with(&main, false);
-    app.config.latex_path = Some(fake_latexmk(&dir).display().to_string());
-    paint(&mut app);
-    app.set_preview_mode(PreviewMode::Split);
-    paint(&mut app);
-    wait_for_latex(&mut app);
-    let bar = app.hits.latex_status;
-    app.on_mouse_move(bar.x + bar.w / 2.0, bar.y + bar.h / 2.0);
-    paint(&mut app);
-    shoot(&mut app, "latex-pdf");
-    // 点错误数：下方列出各处错误。
-    app.open_latex_problems();
-    paint(&mut app);
-    shoot(&mut app, "latex-problems");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// 用真的 TeX 编译：环境变量 `WINC_TEST_TECTONIC` 给出 `tectonic` 程序时运行，截图
 /// `latex-real`。两页的文档，第 4 行有一处错误。
 #[cfg(target_os = "macos")]
@@ -487,55 +460,5 @@ fn settings_show_which_tex_was_found() {
     });
     app.settings_commit_field();
     assert_eq!(app.config.latex_path, None);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 截图：设置里「LaTeX 程序」一行，自动找到了程序（`latex-setting`）。
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_latex_setting() {
-    let dir = sample_folder("latex-setting-shot");
-    let mut app = app_with(&dir.join("a.txt"), false);
-    let script = fake_latexmk(&dir);
-    app.config.latex_path = Some(script.display().to_string());
-    app.open_settings();
-    wait_for_tool(&mut app);
-    // 找到之后清空设置：一行显示自动找到的程序。
-    app.config.latex_path = None;
-    app.focus_settings_search();
-    app.edit_field(|f| {
-        f.set_text("LaTeX");
-        true
-    });
-    paint(&mut app);
-    shoot(&mut app, "latex-setting");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 截图：第一次编译时的说明页，显示正在下载的宏包（`latex-waiting`）。
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_latex_waiting() {
-    let dir = sample_folder("latex-waiting-shot");
-    let main = dir.join("main.tex");
-    std::fs::write(
-        &main,
-        "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n",
-    )
-    .unwrap();
-    let mut app = app_with(&main, false);
-    app.config.latex_path = Some(fake_latexmk(&dir).display().to_string());
-    paint(&mut app);
-    app.set_preview_mode(PreviewMode::Split);
-    app.advance_previews();
-    while !(app.latex_status()).is_some_and(|(text, _)| text.contains("tcolorbox")) {
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        app.advance_previews();
-    }
-    paint(&mut app);
-    shoot(&mut app, "latex-waiting");
-    wait_for_latex(&mut app);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -64,12 +64,6 @@ impl App {
             // 分支、储藏的下标按弹出菜单时的列表解释：菜单打开期间状态刷新后，
             // 最新列表中相同下标的项可能是另一个分支。
             MenuTarget::RebaseAction(row) => self.run_rebase_action_command(row, command),
-            MenuTarget::FormBase => {
-                if let MenuCommand::FormBase(i) = command {
-                    let base = i.checked_sub(1).and_then(|i| menu.branches.get(i));
-                    self.choose_form_base(base.map(|b| b.name.clone()));
-                }
-            }
             MenuTarget::FormRemote => {
                 if let MenuCommand::FormRemote(i) = command {
                     let remote = self.git.remotes.get(i).cloned();
@@ -305,6 +299,13 @@ impl App {
                     && let Some(&choice) = winc_config::FolderDrop::ALL.get(i)
                 {
                     self.set_drop_folder(choice);
+                }
+            }
+            MenuTarget::TreeSortOrder => {
+                if let MenuCommand::TreeSortOrder(i) = command
+                    && let Some(&choice) = winc_config::TreeSortOrder::ALL.get(i)
+                {
+                    self.set_tree_sort_order(choice);
                 }
             }
             MenuTarget::AutoSave => {
@@ -546,7 +547,9 @@ impl App {
             MenuTarget::CommitMore => self.run_commit_more_command(command),
             // 按弹出菜单时记下的那份储藏找：菜单开着的时候储藏的编号可能已经变了。
             MenuTarget::StashRow(_) | MenuTarget::StashList => {
-                if let MenuCommand::GitStashOp(op, i) = command
+                if command == MenuCommand::GitDropAllStashes {
+                    self.confirm_drop_all_stashes();
+                } else if let MenuCommand::GitStashOp(op, i) = command
                     && let Some(stash) = menu.stashes.get(i).cloned()
                 {
                     self.run_stash_op(op, stash);
@@ -914,12 +917,12 @@ impl App {
                 self.close_tabs(ids);
             }
             MenuCommand::CopyPath | MenuCommand::CopyRelativePath => {
-                if let Some(path) = path {
+                if let Some(path) = self.document_file_target(id).map(Path::to_owned) {
                     self.copy_path(&path, command == MenuCommand::CopyRelativePath);
                 }
             }
             MenuCommand::CopyFileName => {
-                if let Some(path) = path {
+                if let Some(path) = self.document_file_target(id).map(Path::to_owned) {
                     self.copy_file_names(&[path]);
                 }
             }
@@ -929,7 +932,7 @@ impl App {
                 }
             }
             MenuCommand::Reveal => {
-                if let Some(path) = path {
+                if let Some(path) = self.document_reveal_path(id).map(Path::to_owned) {
                     self.reveal_in_file_manager(&path);
                 }
             }

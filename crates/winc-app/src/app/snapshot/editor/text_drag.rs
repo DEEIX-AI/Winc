@@ -257,20 +257,3 @@ fn with_drag_and_drop_off_pressing_on_the_selection_selects_anew() {
     assert_eq!(selected(&app), (6, 19));
     let _ = std::fs::remove_dir_all(&dir);
 }
-
-/// 截图：拖动选中的文字途中，将放下的位置显示一条竖线，浅色、深色各一张。运行方式：
-/// `cargo test -p winc-app shoot_text_drag -- --ignored`，图片写到 `WINC_SNAPSHOT_DIR`
-/// （默认是系统临时目录下的 `winc-snapshots`）。
-#[test]
-#[ignore = "截图"]
-fn shoot_text_drag() {
-    for (tag, dark) in [("light", false), ("dark", true)] {
-        let (mut app, dir) = drag_app(&format!("text-drag-shot-{tag}"), dark);
-        let (from, to) = (over(&app, 0, 6), before(&app, 1, 4));
-        app.on_mouse_move(from.0, from.1);
-        app.on_mouse_down(MouseButton::Left);
-        app.on_mouse_move(to.0, to.1);
-        shoot(&mut app, &format!("text-drag-{tag}"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}

@@ -50,6 +50,8 @@ fn os_version() -> Option<String> {
 /// [`windows_name`]。注册表中的值不受程序兼容模式的影响。
 #[cfg(windows)]
 fn os_version() -> Option<String> {
+    use super::registry;
+
     let key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
     let build: u32 = registry::string(key, "CurrentBuildNumber")?.parse().ok()?;
     let release = registry::string(key, "DisplayVersion");
@@ -153,9 +155,6 @@ fn kernel() -> Option<String> {
     };
     Some(format!("{} {}", text(&info.sysname)?, text(&info.release)?))
 }
-
-#[cfg(windows)]
-mod registry;
 
 #[cfg(test)]
 mod tests;

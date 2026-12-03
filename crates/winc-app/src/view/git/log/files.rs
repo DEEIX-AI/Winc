@@ -10,7 +10,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use crate::app::animation::stage;
-use crate::app::git::log::{LogFileRow, PanelFold, RowName};
+use crate::app::git::log::{LogFileRow, PanelFold, RowName, dirs_open};
 use crate::app::{LabelCause, LabelView, TreeLabels};
 use crate::theme::TREE_INDENT;
 use crate::view::git::commit::{dir_parts, draw_name, file_parts, parts_width, shown_width};
@@ -24,7 +24,8 @@ pub(in crate::view) const ROW_PAD: f32 = 6.0;
 /// 绘制改动的文件：标题行「N 个文件 +A −D」，下面是 [`draw_file_list`] 画的各行。
 ///
 /// 从 `(x, y)` 开始画，宽 `width`，返回画完后的 y 坐标；坐标都是逻辑像素。名字展开后仍写不下、
-/// 或改过名的文件记进 `long_files`：悬停时提示完整的路径。
+/// 或改过名的文件记进 `long_files`：悬停时提示完整的路径。`shown` 是差异标签正在显示的文件
+/// （见 [`App::log_details_shown_file`]）。
 pub(super) fn draw_files(
     app: &App,
     frame: &mut Frame<'_>,
@@ -32,15 +33,24 @@ pub(super) fn draw_files(
     (x, mut y, width): (f32, f32, f32),
     area: Rect,
     (hits, long_files): (&mut Vec<(Rect, LogTarget)>, &mut Vec<usize>),
+    shown: Option<usize>,
 ) -> f32 {
     let flat = app.log_details_flat();
-    let hovered = app.pointer.hover == Hover::Log(LogTarget::FilesLayout);
-    let button = draw_files_title(app, frame, files, (x, y, width, flat), area, hovered);
-    hits.push((button.intersect(area), LogTarget::FilesLayout));
-    y += 26.0;
-
     let fold = app.git.log.details_fold.as_ref();
     let rows = fold.map_or_else(|| app.log_file_rows_of(files), |f| Rc::clone(&f.rows));
+    let hovered = match app.pointer.hover {
+        Hover::Log(LogTarget::FilesLayout) => Some(TitlePart::Layout),
+        Hover::Log(LogTarget::FilesFoldAll) => Some(TitlePart::FoldAll),
+        _ => None,
+    };
+    let open = dirs_open(&rows);
+    let title = draw_files_title(app, frame, files, (x, y, width, flat), open, hovered, area);
+    hits.push((title.layout.intersect(area), LogTarget::FilesLayout));
+    if let Some(rect) = title.fold {
+        hits.push((rect.intersect(area), LogTarget::FilesFoldAll));
+    }
+    y += 26.0;
+
     let hover = match app.pointer.hover {
         Hover::Log(LogTarget::FilesDir(n)) => Some(FileHit::Dir(n)),
         Hover::Log(LogTarget::File(i)) => Some(FileHit::File(i)),
@@ -60,8 +70,12 @@ pub(super) fn draw_files(
             spill: None,
         },
     };
-    // 键盘选中的文件（按 `Tab` 进入文件列表以后）铺选中的底色。
-    let chosen = (app.git.log.file, app.focus == app.log_focus());
+    // 键盘正在操作文件列表时标出键盘选中的行；否则标出差异标签正在显示的文件，与提交视图的
+    // 改动列表相同。
+    let chosen = match app.git.log.file {
+        Some(file) if app.focus == app.log_focus() => (Some(file), true),
+        cursor => (shown.or(cursor), false),
+    };
     let out = draw_file_list(app, frame, &list, hover, chosen);
     for (rect, hit) in out.hits {
         hits.push((rect, hit.log()));
@@ -215,40 +229,95 @@ pub(in crate::view) fn fold_slot<R>(
     )
 }
 
+/// 文件列表标题行右端的按钮位置。
+#[derive(Debug, Clone, Copy)]
+pub(in crate::view) struct FilesTitle {
+    /// 平铺与树的切换。
+    pub layout: Rect,
+    /// 「全部折叠」「全部展开」：只在排成树、且有目录时才有。
+    pub fold: Option<Rect>,
+}
+
+/// 标题行上鼠标停着的按钮。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::view) enum TitlePart {
+    Layout,
+    FoldAll,
+}
+
 /// 文件列表的标题行：「N 个文件 +A −D」，右端是平铺与树的切换按钮（图标是切换以后的样子；
 /// `flat` 是现在是否平铺），返回按钮的位置。详情一栏和差异的文件栏共用。
+///
+/// `open` 是各行里的目录中有没有展开着的（见 [`dirs_open`]）；有目录时切换按钮左边还有「全部
+/// 折叠」「全部展开」，同搜索结果的标题行：有展开着的目录时全部折叠，否则全部展开。
 pub(in crate::view) fn draw_files_title(
     app: &App,
     frame: &mut Frame<'_>,
     files: &[CommitFile],
     (x, y, width, flat): (f32, f32, f32, bool),
+    open: Option<bool>,
+    hovered: Option<TitlePart>,
     area: Rect,
-    hovered: bool,
-) -> Rect {
+) -> FilesTitle {
     let p = &*app.palette;
     let (added, removed) = files
         .iter()
         .filter_map(|f| f.lines)
         .fold((0, 0), |(a, d), (x, y)| (a + x, d + y));
-    // 标题行高 22 逻辑像素（取自调参），下面留 4 逻辑像素再开始画文件。
-    let row = Rect::new(x, y, width, 22.0);
-    let count = t!("git-log-files-changed", count = files.len());
-    let end = ui_text_small(frame, app, x, row, &count, p.text_muted, area);
-    let added = format!("+{added}");
-    let end = ui_text_small(frame, app, end + 10.0, row, &added, p.git_added, area);
-    let removed = format!("−{removed}");
-    ui_text_small(frame, app, end + 6.0, row, &removed, p.git_deleted, area);
-    // 图标（宽 13）的右端与文件行增删方块的右端对齐。
+    // 按钮各宽 24、间隔 2 逻辑像素，从右往左排；切换按钮图标（宽 13）的右端与文件行增删方块的
+    // 右端对齐。
     let cx = x + width + ROW_PAD - BLOCKS_INSET - 6.5;
-    let button = Rect::new(cx - 12.0, y - 1.0, 24.0, 24.0);
-    draw_button(frame, p, button, area, hovered, false);
-    let ink = if hovered { p.text } else { p.text_muted };
-    let at = (cx, button.y + button.h / 2.0);
+    let layout = Rect::new(cx - 12.0, y - 1.0, 24.0, 24.0);
+    let fold = open
+        .filter(|_| !flat)
+        .map(|_| Rect::new(layout.x - 26.0, layout.y, 24.0, 24.0));
+    // 标题行高 22 逻辑像素（取自调参），下面留 4 逻辑像素再开始画文件。统计文字只画到按钮
+    // 左边，窄栏里截断而不压在按钮上。
+    let row = Rect::new(x, y, width, 22.0);
+    let first = fold.unwrap_or(layout);
+    let room = Rect::new(x, row.y, (first.x - 4.0 - x).max(0.0), row.h).intersect(area);
+    let count = t!("git-log-files-changed", count = files.len());
+    let end = ui_text_small(frame, app, x, row, &count, p.text_muted, room);
+    let added = format!("+{added}");
+    let end = ui_text_small(frame, app, end + 10.0, row, &added, p.git_added, room);
+    let removed = format!("−{removed}");
+    ui_text_small(frame, app, end + 6.0, row, &removed, p.git_deleted, room);
+
+    let ink = |part| match hovered == Some(part) {
+        true => p.text,
+        false => p.text_muted,
+    };
+    draw_button(
+        frame,
+        p,
+        layout,
+        area,
+        hovered == Some(TitlePart::Layout),
+        false,
+    );
+    let at = (cx, layout.y + layout.h / 2.0);
     match flat {
-        true => icons::tree_view(frame, at, ink, area),
-        false => icons::list_view(frame, at, ink, area),
+        true => icons::tree_view(frame, at, ink(TitlePart::Layout), area),
+        false => icons::list_view(frame, at, ink(TitlePart::Layout), area),
     }
-    button
+    if let Some(button) = fold {
+        draw_button(
+            frame,
+            p,
+            button,
+            area,
+            hovered == Some(TitlePart::FoldAll),
+            false,
+        );
+        let at = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+        let ink = ink(TitlePart::FoldAll);
+        // 图标是点击以后的样子，同搜索结果的标题行。
+        match open {
+            Some(true) => icons::collapse_all(frame, at, ink, area),
+            _ => icons::expand_all(frame, at, ink, area),
+        }
+    }
+    FilesTitle { layout, fold }
 }
 
 /// 树里第 `depth` 层箭头的中心：箭头的左端与标题的文字对齐，每深一层缩进 `TREE_INDENT`；缩进

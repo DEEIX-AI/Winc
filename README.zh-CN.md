@@ -14,6 +14,7 @@
 
 <p align="center">
   <a href="https://winc.si"><img alt="Website" src="https://img.shields.io/badge/Website-winc.si-black" /></a>
+  <a href="https://winc.si/zh-cn/sponsor"><img alt="Sponsor" src="https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa" /></a>
   <a href="./LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPL--3.0--or--later-blue" /></a>
   <a href="https://github.com/DEEIX-AI/cpui"><img alt="Built with CPUI" src="https://img.shields.io/badge/Built%20with-CPUI-6e40c9" /></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-b7410e" />
@@ -85,7 +86,7 @@ scoop bucket add extras; scoop install extras/winc
 sudo pacman -S winc
 ```
 
-也可以改用 winc 的签名软件源。以下命令添加该软件源并排在其他软件源之前，使 pacman 从中安装和更新 winc；已添加过的再运行一次即可调整顺序。
+也可以改用 winc 的签名软件源，它同时提供 Arch Linux ARM（aarch64）的包。以下命令添加该软件源并排在其他软件源之前，使 pacman 从中安装和更新 winc；已添加过的再运行一次即可调整顺序。
 
 ```bash
 curl --proto '=https' --tlsv1.2 -fLO https://winc.si/releases/arch/install-arch.sh && sudo bash install-arch.sh
@@ -156,9 +157,29 @@ cargo xtask bench                   # 测启动、内存、滚动，对照性能
 
 欢迎贡献。提交合并请求前请阅读 [CONTRIBUTING.md](.github/CONTRIBUTING.md)，合并请求请提到 `dev` 分支。所有贡献者都要签署[贡献者许可协议](.github/CLA.md)，并遵守[行为准则](.github/CODE_OF_CONDUCT.md)。报告安全漏洞见 [SECURITY.md](.github/SECURITY.md)。
 
-## 合作与赞助
+## 赞助
 
-如果你希望与 Winc 合作或赞助 Winc，欢迎写信至 [support@deeix.com](mailto:support@deeix.com)。
+Winc 免费开源，感谢每一位赞助者。您的支持将持续投入 Winc 的开发与维护。
+
+- **个人**：爱发电按月支持，或微信扫码赞赏
+- **企业**：接受赞助与合作，来信请注明来意
+- **基础设施**：提供 CI 运行器、服务器等资源
+
+个人赞助请前往官方页面 [winc.si/sponsor](https://winc.si/sponsor)，或：
+
+<details>
+<summary>爱发电与微信赞赏码</summary>
+<br>
+
+爱发电：[afdian.com/a/chenyme](https://afdian.com/a/chenyme)
+
+<img src="https://winc.si/sponsor/wechat.jpg" alt="微信赞赏码" width="220">
+
+</details>
+
+企业与基础设施赞助请联系 [support@deeix.com](mailto:support@deeix.com) 或 [chenyme03@gmail.com](mailto:chenyme03@gmail.com)。
+
+希望列入赞助者名单？请发邮件至 [support@deeix.com](mailto:support@deeix.com)，注明昵称，可附想说的话。
 
 ## 联系我们
 

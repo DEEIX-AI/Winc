@@ -6,9 +6,13 @@
 //!
 //! 卡片上的「三栏合并」在文件两侧显示当前与对方的完整版本：中间仍是可编辑的文档，光标不在其中的冲突
 //! 折叠为一行；两侧只读并随中间滚动，连接带上有采用该侧的按钮，底部为整个文件的操作。
+//!
+//! 命令行要求的三路合并（`winc -m`）在同一个界面中解决，见 [`external`]。
+
+mod external;
 
 use crate::app::scroll::set_scroll_line;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -46,7 +50,7 @@ pub enum MergeTarget {
     Next,
     /// 所有冲突都按某一侧解决。
     All(Pick),
-    /// 冲突全部解决后运行 `git add`，标记为已解决。
+    /// 冲突全部解决后运行 `git add`，标记为已解决；命令行要求的三路合并则保存并关闭标签。
     MarkResolved,
     /// 打开或关闭三栏合并。
     ThreePane,
@@ -117,6 +121,10 @@ pub(crate) struct MergeState {
     loaded: Option<(Sender<SidesLoaded>, Receiver<SidesLoaded>)>,
     /// 后台计算对齐的结果。
     aligned: Option<(Sender<SidesAligned>, Receiver<SidesAligned>)>,
+    /// 命令行要求的三路合并，按开始的顺序排列。
+    external: Vec<external::External>,
+    /// 后台合并三个版本的结果。
+    merged: Option<(Sender<external::Merged>, Receiver<external::Merged>)>,
 }
 
 impl MergeState {
@@ -136,10 +144,10 @@ impl App {
     ///
     /// Git 模块关闭、标签不显示文本或文档为大文件时没有冲突。
     pub(crate) fn conflicts(&mut self, index: usize) -> Arc<Vec<Conflict>> {
-        let enabled = self.git_enabled();
         let Some(doc) = self.editor.documents.get(index) else {
             return Arc::default();
         };
+        let enabled = self.git_enabled() || self.external_merge(doc.id).is_some();
         let key = (doc.id, doc.revision);
         if let Some((id, revision, found)) = &self.git.merge.cache
             && (*id, *revision) == key
@@ -154,8 +162,12 @@ impl App {
         found
     }
 
-    /// 当前文件在仓库状态中是否仍标记为冲突（冲突标记已全部移除，但尚未 `git add`）。
+    /// 当前文件在仓库状态中是否仍标记为冲突（冲突标记已全部移除，但尚未 `git add`）；命令行要求
+    /// 的三路合并在完成之前同样算作未合并。
     pub(crate) fn active_unmerged(&self) -> bool {
+        if self.active_external_merge() {
+            return true;
+        }
         let Some(path) = self.editor.active().and_then(|d| d.path.as_deref()) else {
             return false;
         };
@@ -164,6 +176,11 @@ impl App {
                 e.shown() == Change::Conflicted && self.editor.document_path(&e.path) == path
             })
         })
+    }
+
+    /// 当前标签是否为命令行要求的三路合并的结果。
+    pub(crate) fn active_external_merge(&self) -> bool {
+        (self.editor.active()).is_some_and(|doc| self.external_merge(doc.id).is_some())
     }
 
     /// 处理对 `target` 的点击。
@@ -198,6 +215,9 @@ impl App {
             return;
         };
         let (id, path) = (doc.id, doc.path.clone());
+        if let Some(path) = path.clone().filter(|_| self.external_merge(id).is_some()) {
+            return self.load_external_sides(id, path);
+        }
         let (Some(path), Some(root)) = (path, self.git.root.clone()) else {
             return;
         };
@@ -216,8 +236,9 @@ impl App {
         });
     }
 
-    /// 接收后台读取的两侧与计算完成的对齐。
+    /// 接收后台读取的两侧、计算完成的对齐，以及命令行要求的三路合并的结果。
     pub(in crate::app) fn poll_merge_sides(&mut self) {
+        self.take_merged();
         let finished: Vec<SidesAligned> = (self.git.merge.aligned.as_ref())
             .map(|(_, results)| results.try_iter().collect())
             .unwrap_or_default();
@@ -529,7 +550,9 @@ impl App {
             return;
         }
         let left = self.conflicts(index).len();
+        let external = self.active_external_merge();
         self.flash(match (left, pick) {
+            (0, _) if external => t!("git-merge-ready").to_owned(),
             (0, _) => t!("git-merge-all-resolved").to_owned(),
             (n, Pick::Ours) => t!("git-merge-picked-current", count = n),
             (n, Pick::Theirs) => t!("git-merge-picked-incoming", count = n),
@@ -680,7 +703,8 @@ impl App {
         }
     }
 
-    /// 在冲突全部解决后保存文件，再运行 `git add` 将其标记为已解决。
+    /// 在冲突全部解决后保存文件，再运行 `git add` 将其标记为已解决；命令行要求的三路合并则保存
+    /// 并关闭标签。
     fn mark_resolved(&mut self) {
         let Some(index) = self.editor.active else {
             return;
@@ -691,6 +715,9 @@ impl App {
         }
         let doc = &self.editor.documents[index];
         let (id, dirty) = (doc.id, doc.is_dirty());
+        if self.external_merge(id).is_some() {
+            return self.complete_external_merge(id);
+        }
         let Some(path) = doc.path.clone() else {
             return;
         };

@@ -224,6 +224,8 @@ pub struct Config {
     pub preview_on_click: Option<bool>,
     /// 切换、打开文件时是否在文件树中展开并选中该文件；未设置时为是。
     pub tree_auto_reveal: Option<bool>,
+    /// 文件树的排序方式，默认为按名称排序。
+    pub tree_sort_order: Option<TreeSortOrder>,
     /// 「在外部终端中打开」使用的终端程序；未设置时使用系统默认的终端程序。
     pub external_terminal: Option<String>,
     /// 是否开启 Vim 模式，默认为否。
@@ -380,6 +382,10 @@ pub struct Config {
     /// 等待模型响应的最长时间（秒），默认 [`Config::AI_TIMEOUT`]，可用范围见
     /// [`Config::AI_TIMEOUT_RANGE`]。
     pub ai_timeout: Option<u64>,
+    /// 文件树、快速打开、全局搜索和目录监视排除的条目（`files.exclude`），按 `.gitignore`
+    /// 的写法；为 `None` 时使用默认的名单（`winc_search::DEFAULT_EXCLUDE`）。项目配置中的规则
+    /// 追加在用户配置之后。
+    pub files_exclude: Option<Vec<String>>,
     /// 保存时先格式化，默认为否。
     pub format_on_save: Option<bool>,
     /// 保存时不格式化的语言（语言的 id）；手动格式化（`⇧⌥F`）仍然生效。
@@ -515,6 +521,21 @@ pub enum FolderDrop {
 impl FolderDrop {
     /// 全部取值，按设置菜单中的顺序排列。
     pub const ALL: [Self; 3] = [Self::Ask, Self::Add, Self::Open];
+}
+
+/// 文件树的排序方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TreeSortOrder {
+    /// 目录在前，同类按名称自然排序。
+    #[default]
+    Name,
+    /// 目录在前，同类按修改时间倒序（最近修改的在前），时间相同时按名称自然排序。
+    Modified,
+}
+
+impl TreeSortOrder {
+    /// 全部取值，按设置菜单中的顺序排列。
+    pub const ALL: [Self; 2] = [Self::Name, Self::Modified];
 }
 
 /// 拉取当前分支时怎样并入上游的提交。
@@ -1060,7 +1081,8 @@ impl Config {
         out
     }
 
-    /// 读取项目配置（`root` 下的 `.winc/config.json`），只认 `format` 一节，其他内容报告后忽略。
+    /// 读取项目配置（`root` 下的 `.winc/config.json`），只认 `format`、`files` 两节，其他内容
+    /// 报告后忽略。
     ///
     /// 文件不存在时返回 `None`；无法读取或无法理解的部分与用户配置相同，退回默认值并报告。
     /// 远端主机上的目录没有项目配置：这里只读本机的文件，项目配置管的格式化也只在本机运行。
@@ -1091,6 +1113,8 @@ impl Config {
         for (key, value) in object {
             if key == "format" {
                 read_section(&mut config, "format", FORMAT, value, &mut problems);
+            } else if key == "files" {
+                read_section(&mut config, "files", FILES, value, &mut problems);
             } else {
                 problems.push(t!("config-project-unsupported-key", key = key.as_str()));
             }
@@ -1195,7 +1219,7 @@ pub fn themes_dir() -> Option<PathBuf> {
 }
 
 /// 返回项目配置文件的路径：`root`（打开的目录）下的 `.winc/config.json`。
-pub(crate) fn project_config_path(root: &Path) -> PathBuf {
+pub fn project_config_path(root: &Path) -> PathBuf {
     root.join(".winc").join("config.json")
 }
 

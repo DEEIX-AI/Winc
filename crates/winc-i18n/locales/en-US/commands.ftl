@@ -126,6 +126,8 @@ cmd-delete-all-right = Delete to Line End
 cmd-cut-to-line-end = Cut to Line End
 cmd-transpose-letters = Transpose Characters
 cmd-insert-line-break = Insert Line Break After Cursor
+cmd-insert-line-below = Insert Line Below
+cmd-insert-line-above = Insert Line Above
 cmd-scroll-to-center = Scroll Cursor Line to Center
 cmd-indent-lines = Indent Line
 cmd-outdent-lines = Outdent Line
@@ -297,6 +299,7 @@ cmd-toggle-other-terminal-panel = Terminal: Toggle Other Panel
 cmd-enable-terminal = Terminal: Enable Built-in Terminal
 cmd-run-configuration = Run Current Configuration
 cmd-run-current-file = Run Current File
+cmd-select-python-interpreter = Select Python Interpreter
 cmd-stop-configuration = Stop Current Configuration
 cmd-edit-run-configurations = Edit Run Configurations
 cmd-send-http-request = Send Request
@@ -348,6 +351,8 @@ cmd-show-preview-only = Show Preview Only
 
 cmd-no-selected-file = No file selected
 cmd-no-file-for-tab = The current tab has no file
+cmd-no-local-file-to-reveal = No local file to show in the file manager
+cmd-reveal-select-one-file = Select one item to show in the file manager
 cmd-no-selection = Nothing selected
 cmd-chord-unassigned = { $keys } isn’t assigned to any command
 cmd-chord-pending = { $key } was pressed. Press the second key…
@@ -360,13 +365,17 @@ cmd-cli-usage =
 
       winc                  Restore the last opened folder
       winc .                Open the current folder
-      winc file:line[:col]  Open a file and go to that line
+      winc file:line[:col]  Open a file and go to that line; a range also works (file:10-20)
       winc new-file         Open a file that doesn’t exist yet; it’s created on save
       winc ssh://host/folder [ssh://host/file:line[:col]]
                             Open a folder on a remote host and files in it (needs the Remote module)
       winc -                Read standard input (e.g. cargo build 2>&1 | winc -)
+      -g, --goto file:line[:col]
+                            Same as file:line[:col], for tools that call the editor this way
       -d, --diff file1 file2
                             Compare two files side by side; repeatable (e.g. git difftool: winc -w -d "$LOCAL" "$REMOTE")
+      -m, --merge current incoming base result
+                            Three-way merge, resolving conflicts in the result file (e.g. git mergetool: winc -w -m "$LOCAL" "$REMOTE" "$BASE" "$MERGED")
       -w, --wait            Exit after all of the files’ tabs are closed (e.g. git config core.editor "winc -w")
       -n, --new-instance    Start a separate process instead of handing off to the running Winc
       -h, --help            Show this help
@@ -380,6 +389,8 @@ cmd-cli-ssh-folders = Only one ssh:// argument can be a folder; the others must 
 cmd-cli-wait-needs-file = --wait requires a file
 cmd-cli-diff-needs-files = --diff requires two files
 cmd-cli-diff-not-file = “{ $path }” doesn’t exist or isn’t a file; --diff compares existing files only
+cmd-cli-merge-needs-files = --merge requires four files: current, incoming, base and result
+cmd-cli-merge-not-file = “{ $path }” doesn’t exist or isn’t a file; --merge merges existing files only
 cmd-cli-wsl-needs-name = --wsl requires a distribution name
 cmd-cli-wait-needs-openable-file = --wait requires at least one file that can be opened
 cmd-cli-wait-folder = “{ $path }” is a folder; --wait can only open files

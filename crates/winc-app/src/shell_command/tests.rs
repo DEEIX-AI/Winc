@@ -167,10 +167,12 @@ fn waiting_and_new_instances_stay_in_the_foreground() {
 #[test]
 fn launching_a_bundle_passes_absolute_targets() {
     use crate::cli::Target;
-    let target = |path: &str, line, col| Target {
+    let target = |path: &str, line: Option<usize>, col: Option<usize>| Target {
         path: path.into(),
-        line,
-        col,
+        pos: line.map(|line: usize| {
+            let col = col.map(|col: usize| col + 1);
+            winc_editor::goto::TargetPos::point(line as i64 + 1, col)
+        }),
     };
     let bundle = Path::new("/Applications/My Apps/winc.app");
     let none = open_arguments(bundle, &Args::default());
@@ -201,6 +203,11 @@ fn launching_a_bundle_passes_absolute_targets() {
     let out = open_arguments(bundle, &args);
     assert_eq!(&out[3..6], ["--args", "--diff", "/p/a.rs"]);
     assert_eq!(out[6], cwd.as_os_str());
+
+    // 要合并的文件写成 `--merge` 和四个绝对路径；结果文件由它列为目标，不重复写出。
+    let args = crate::cli::parse(["-m", "/l", "/r", "/b", "/out"].map(Into::into)).unwrap();
+    let out = open_arguments(bundle, &args);
+    assert_eq!(&out[3..], ["--args", "--merge", "/l", "/r", "/b", "/out"]);
 }
 
 #[test]
@@ -211,11 +218,7 @@ fn only_unreadable_targets_are_reported() {
     let locked = dir.join("locked.txt");
     std::fs::write(&locked, "").unwrap();
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
-    let target = |path: std::path::PathBuf| Target {
-        path,
-        line: None,
-        col: None,
-    };
+    let target = Target::path;
     let mut args = Args {
         targets: vec![
             target(locked.clone()),

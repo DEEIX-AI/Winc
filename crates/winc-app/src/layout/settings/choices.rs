@@ -91,6 +91,16 @@ pub fn drop_folder_label(choice: winc_config::FolderDrop) -> &'static str {
     }
 }
 
+/// 返回文件树「排序方式」设置中选项 `choice` 的名字。
+pub fn tree_sort_order_label(choice: winc_config::TreeSortOrder) -> &'static str {
+    use winc_config::TreeSortOrder::{Modified, Name};
+
+    match choice {
+        Name => t!("settings-tree-sort-order-name"),
+        Modified => t!("settings-tree-sort-order-modified"),
+    }
+}
+
 /// 返回打开工作树的方式 `choice` 在设置中显示的名称。
 pub fn open_worktree_label(choice: winc_config::WorktreeOpen) -> &'static str {
     use winc_config::WorktreeOpen::{Ask, CurrentWindow, NewWindow};

@@ -16,7 +16,6 @@ of releasing it again. To retry a failed build, rerun the Release workflow on th
 | `.github/workflows/release-tag.yml` | Tags each merge into `main` and starts the Release workflow |
 | `.github/workflows/release.yml` | Entry point: prepare, the six platform builds, and the draft |
 | `.github/workflows/release-arch-repo.yml` | Stages the signed Arch repository after a stable release is published |
-| `.github/workflows/release-winget.yml` | Opens the winget-pkgs pull request after a stable release is published |
 | `.github/workflows/release-{prepare,macos,linux,windows}.yml` | Reusable jobs called by `release.yml` |
 | `.github/actions/build-setup/` | Shared source check and toolchain setup; pins the release Rust version |
 | `release/macos/` | `package.sh` (app, dmg, appcast), `verify.sh`, and Apple signing setup |
@@ -95,8 +94,11 @@ rpmbuild derives the glibc requirement, and the window system libraries loaded a
 required by soname, so it installs on Fedora 40 or newer, RHEL 8 or newer and openSUSE Tumbleweed;
 it is installed into AlmaLinux 8, which has glibc 2.28, as part of the build. Debian and RPM
 prerelease versions use `~` so the final release sorts after its betas.
-Stable `X.Y.Z` releases also include `winc-<version>-1-x86_64.pkg.tar.zst` built from the same
-x86_64 Linux binaries. The Arch package uses pacman for updates.
+Stable `X.Y.Z` releases also include `winc-<version>-1-x86_64.pkg.tar.zst` and
+`winc-<version>-1-aarch64.pkg.tar.zst`, each built from the Linux binaries of its architecture.
+Arch Linux ARM has no official container image, so the aarch64 package is built and verified in
+one imported from its root filesystem, whose signature is checked against the fingerprint of its
+build system key. The Arch packages use pacman for updates.
 
 Each release also has six signed appcasts for the in-app updater: `appcast-macos-arm64.xml`,
 `appcast-macos-x86_64.xml`, `appcast-linux.xml` (x86_64), `appcast-linux-arm64.xml`,
@@ -110,12 +112,9 @@ opens the downloads page, or suggests `pacman -Syu` for the Arch package. `SHA25
 
 Both read the published GitHub Release; neither is built here.
 
-- **winget** (`DEEIX-AI.Winc`): `release-winget.yml` runs `release/windows/winget.sh` when a stable
-  release is published. It hands the `-setup.exe` and `.msi` URLs to a pinned Komac, which opens the
-  pull request in microsoft/winget-pkgs. It needs the `WINGET_TOKEN` Secret: a classic token with
-  the `public_repo` scope. That scope can write to every public repository the account can, so use
-  an account that has nothing but a fork of winget-pkgs. Without the Secret the job does nothing.
-  The installers update themselves, so winget only sees the newer version.
+- **winget** (`DEEIX-AI.Winc`): the manifest lives in microsoft/winget-pkgs; this repository does
+  not submit new versions to it. The installers update themselves, so winget only sees the newer
+  version.
 - **Scoop** (`winc`, in the Extras bucket): the manifest lives in ScoopInstaller/Extras and its bot
   follows new releases. It depends on these names staying as they are: the tag `v<version>`, the
   asset `Winc-<version>-windows-x64-portable.zip`, `SHA256SUMS`, and `winc.exe`, `bin\winc.cmd` and
@@ -170,12 +169,12 @@ the first deployment.
 For local signing, set the same fingerprint and run `bash release/linux/arch/prepare-repo.sh --tag
 v1.2.3 --out target/winc-arch-v1.2.3` on an Arch machine with the signing key and an authenticated `gh`.
 
-On x86_64 Arch Linux or an Arch-based distribution (CachyOS, EndeavourOS, Omarchy and others that
-set `ID_LIKE=arch` or ship `/etc/arch-release`), download and run the installer to configure the
-signed repository and install Winc. The installer places the repository ahead of the others in
-`/etc/pacman.conf`, because pacman takes a package from the first repository that has it and Arch's
-`extra` repository also ships winc; running it again moves an existing entry there. It then runs a
-full system upgrade and prompts for confirmation.
+On x86_64 Arch Linux, aarch64 Arch Linux ARM or an Arch-based distribution (CachyOS, EndeavourOS,
+Omarchy and others that set `ID_LIKE=arch` or ship `/etc/arch-release`), download and run the
+installer to configure the signed repository and install Winc. The installer places the repository
+ahead of the others in `/etc/pacman.conf`, because pacman takes a package from the first repository
+that has it and Arch's `extra` repository also ships winc; running it again moves an existing entry
+there. It then runs a full system upgrade and prompts for confirmation.
 
 ```bash
 curl --proto '=https' --tlsv1.2 -fL -o install-arch.sh \
@@ -191,7 +190,7 @@ Once the repository is configured, install with `sudo pacman -Syu winc` and upda
 Before uploading, macOS checks both container contents, architectures, minimum system versions,
 signatures and notarization where configured. Linux checks the newest glibc symbol the programs
 need, the AppImage for bundled Wayland libraries, inspects the deb, installs the rpm in clean
-containers, and installs the stable Arch package in a clean container. Windows checks
+containers, and installs the stable Arch packages in clean containers. Windows checks
 signatures and exercises NSIS/MSI installation and the update launcher using paths containing spaces.
 
 The single publication job requires all six verified target artifacts. It refuses missing,

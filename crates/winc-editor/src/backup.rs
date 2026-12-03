@@ -496,7 +496,7 @@ impl Editor {
 
 /// 把备份记下的编码、行尾和语言设回 `doc`。
 ///
-/// 文档不能按记下的编码保存（大文件只能用 UTF-8）时保留文档自己的编码。
+/// 文档不能按记下的编码保存时保留文档自己的编码。
 fn restore_format(doc: &mut Document, backup: &Backup) {
     if let Some(encoding) = backup.encoding {
         doc.set_save_encoding(encoding);

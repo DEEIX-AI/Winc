@@ -4,7 +4,7 @@ use std::sync::PoisonError;
 
 use super::*;
 
-/// 开始页（没有打开目录时）上可以点击的项。
+/// 开始页（没有打开目录时）和欢迎页（打开了目录但没有标签时）上可以点击的项。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartAction {
     /// 打开应用设置（`⌘,`）。
@@ -39,6 +39,8 @@ pub enum StartAction {
     SetupKeymap(usize),
     /// 「首次设置」快捷键一页底部的「完成」：结束首次设置。
     FinishSetup,
+    /// 欢迎页上的一项常用操作：执行该命令，同按它的快捷键。
+    Command(crate::keymap::Action),
 }
 
 impl App {
@@ -203,6 +205,8 @@ impl App {
         if let Some(index) = self.startup_file_index() {
             self.discard_tab(self.editor.documents[index].id);
         }
+        // 规则先登记好，目录读出的第一层就不列出这些条目。
+        self.register_exclude(path);
         // 有事件循环时目录交给后台读：它可能在很慢的磁盘或网络盘上。测试中就地读。
         let opened = match self.link.proxy {
             Some(_) => self.editor.open_folder_later(path),
@@ -222,6 +226,7 @@ impl App {
         }
 
         self.apply_compact_folders();
+        self.apply_tree_sort_order();
         if let Some(project) = &project {
             self.load_project(project);
         }
@@ -544,6 +549,8 @@ impl App {
             // 沿用状态文件中的记录。
             let repositories = (state.session_for(&folder)).map(|s| s.repositories.clone());
             let repositories = repositories.unwrap_or_default();
+            // 选择的 Python 解释器在选择时已写入（`App::choose_python`），同样沿用。
+            let python = state.session_for(&folder).and_then(|s| s.python.clone());
             state.set_session(Session {
                 folder,
                 tabs,
@@ -553,6 +560,7 @@ impl App {
                 folds,
                 terminal,
                 run,
+                python,
                 folders,
                 name,
                 project,
@@ -742,6 +750,9 @@ impl App {
             StartAction::SetupBack => self.setup_back(),
             StartAction::SetupKeymap(choice) => self.setup_choose(choice),
             StartAction::FinishSetup => self.finish_setup(),
+            StartAction::Command(action) => {
+                self.run_action(action);
+            }
             StartAction::Module(module) => {
                 use crate::keymap::Module;
                 self.settings_toggle(match module {

@@ -384,29 +384,6 @@ fn the_outline_lists_pdf_bookmarks_and_turns_to_their_pages() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 截图：大纲列出 PDF 的书签，当前页的书签高亮。深浅两套配色。
-#[cfg(any(target_os = "macos", windows))]
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_pdf_outline() {
-    for dark in [false, true] {
-        let dir = sample_folder("pdf-outline-shot");
-        let path = dir.join("论文.pdf");
-        std::fs::write(&path, outlined_pdf(12, &BOOKMARKS)).unwrap();
-        let mut app = open_pdf(&path, dark);
-        app.run_action(crate::keymap::Action::ShowOutline);
-        paint(&mut app);
-        app.scroll_pdf_to_place(1, 0.37);
-        for _ in 0..3 {
-            paint(&mut app);
-            app.wait_for_pdf();
-        }
-        let theme = if dark { "dark" } else { "light" };
-        shoot(&mut app, &format!("pdf-outline-{theme}"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
 #[cfg(any(target_os = "macos", windows))]
 #[test]
 #[ignore = "截图，手动运行"]

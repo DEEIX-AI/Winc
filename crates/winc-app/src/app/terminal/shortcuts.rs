@@ -16,9 +16,14 @@ impl App {
             self.focus = Focus::Terminal;
             self.terminal.strip.revealed = None;
             let dock = self.terminal.group_dock(self.terminal.group_at);
-            if !self.terminal.dock_visible(dock) {
+            // 主面板正停靠着搜索结果时换回终端，「搜索」标签仍留在面板中。
+            let search = dock == Dock::Primary && std::mem::take(&mut self.search_dialog.in_panel);
+            let hidden = !self.terminal.dock_visible(dock);
+            if hidden {
                 self.reveal_terminal_dock(dock);
                 self.set_dock_open(dock, true);
+            }
+            if search || hidden {
                 self.relayout();
             }
             self.reset_blink();

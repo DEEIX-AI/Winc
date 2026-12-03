@@ -13,6 +13,7 @@ use crate::app::settings::{EXPORTED_SETTINGS, SETTINGS_EXTENSIONS};
 use crate::system;
 
 mod pick;
+mod reveal;
 pub use pick::Pick;
 
 /// 「停止输入后」自动保存时，最后一次修改之后等待的时间。
@@ -495,26 +496,6 @@ impl App {
             self.notify(
                 NoticeKind::Error,
                 t!("workspace-open-default-app-failed", error = e.to_string()),
-            );
-        }
-    }
-
-    /// 在系统文件管理器中显示 `path`；失败时提示原因。
-    ///
-    /// 远端的文件在挂载到本机的目录之内时（配置项 `remote.localFolders`）显示本机上的那一份；
-    /// 没有挂载时说明可以怎样设置。
-    pub(in crate::app) fn reveal_in_file_manager(&mut self, path: &Path) {
-        let Some(path) = self.local_copy(path, t!("workspace-remote-reveal-unmapped")) else {
-            return;
-        };
-        if let Err(e) = system::reveal_in_file_manager(&path) {
-            self.notify(
-                NoticeKind::Error,
-                t!(
-                    "workspace-reveal-failed",
-                    action = system::reveal_label(),
-                    error = e.to_string()
-                ),
             );
         }
     }
@@ -1053,6 +1034,7 @@ impl App {
                 self.latex_saved(id);
                 self.lsp_saved(id);
                 self.run_file_saved(id);
+                self.exclude_file_saved(id);
                 if saved_as {
                     if let Some((other, _)) = other {
                         self.close_documents(&[other]);
@@ -1062,6 +1044,14 @@ impl App {
                         ws.refresh_paths(std::slice::from_ref(path));
                     }
                     self.picker_touched(path.into_iter().collect());
+                } else if let Some(path) = self.editor.document(id).and_then(|d| d.path.clone())
+                    && self
+                        .editor
+                        .workspace
+                        .as_ref()
+                        .is_some_and(|ws| ws.sort_order() == winc_config::TreeSortOrder::Modified)
+                {
+                    self.rescan_tree_paths(std::slice::from_ref(&path));
                 }
                 true
             }

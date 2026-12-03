@@ -26,6 +26,7 @@ fn context(
         revision,
         first_changed_line,
         reuse,
+        budget: usize::MAX,
     }
 }
 
@@ -284,6 +285,41 @@ fn an_edit_reuses_the_unchanged_suffix() {
     brackets.update(&new, &context(language, 2, 0, Some(1)));
     assert_eq!(brackets.analyzed, 1);
     assert_eq!(summary(&brackets), vec![(0, 0, '{', 0, None)]);
+
+    // 每次最多分析 2 行：分几次更新完成，中途又有改动（在中间打开块注释）时结果仍与从头解析
+    // 一致，引导线的列也相同。
+    let before = "fn a() {\n  if x {\n      y();\n  }\n}\nfn b() {\n    z();\n}\n";
+    let after = "fn a() {\n  if x {\n/*    y();\n  }\n}\nfn b() {\n    z();\n}\n";
+    let mut brackets = Brackets::new(language, 4);
+    let step = |brackets: &mut Brackets, text: &Rope, context: ParseContext| {
+        brackets.update(
+            text,
+            &ParseContext {
+                budget: 2,
+                ..context
+            },
+        );
+    };
+    let old = Rope::from_str(before);
+    step(&mut brackets, &old, context(language, 1, 0, None));
+    step(&mut brackets, &old, context(language, 1, 0, None));
+    assert!(brackets.pending());
+    let new = Rope::from_str(after);
+    step(&mut brackets, &new, context(language, 2, 2, Some(3)));
+    while brackets.pending() {
+        step(&mut brackets, &new, context(language, 2, 2, Some(3)));
+    }
+    let fresh = parse(after, "rust");
+    assert_eq!(summary(&brackets), summary(&fresh));
+    assert_eq!(guides(&brackets, 0..9), guides(&fresh, 0..9));
+    let new = Rope::from_str(before);
+    step(&mut brackets, &new, context(language, 3, 2, Some(3)));
+    while brackets.pending() {
+        step(&mut brackets, &new, context(language, 3, 2, Some(3)));
+    }
+    let fresh = parse(before, "rust");
+    assert_eq!(summary(&brackets), summary(&fresh));
+    assert_eq!(guides(&brackets, 0..9), guides(&fresh, 0..9));
 }
 
 #[test]

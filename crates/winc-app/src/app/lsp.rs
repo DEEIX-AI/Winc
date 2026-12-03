@@ -701,6 +701,12 @@ impl App {
                     }
                 }
                 Delivery::ApplyEdit { wake, ticket, edit } => edits.push((wake, ticket, edit)),
+                Delivery::SemanticRefresh(key) => {
+                    let docs: Vec<_> = (self.lsp.sessions.get(&key))
+                        .map(|session| session.documents.keys().copied().collect())
+                        .unwrap_or_default();
+                    self.refresh_semantic(&docs);
+                }
                 Delivery::Failed(error) => self.notify(
                     crate::app::NoticeKind::Error,
                     t!("lsp-start-failed", error = error.as_str()),

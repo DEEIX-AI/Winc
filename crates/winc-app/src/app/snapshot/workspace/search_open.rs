@@ -100,29 +100,3 @@ fn open_files_only_searches_open_and_untitled_documents() {
     assert_eq!(names(&app), ["Cargo.toml", "src/config.rs", "src/main.rs"]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
-
-/// 截图：「包含」右端的「仅在打开的文件中搜索」开关，打开并悬停。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_open_files_toggle() {
-    for dark in [false, true] {
-        let name = if dark {
-            "search-open-only-dark"
-        } else {
-            "search-open-only-light"
-        };
-        let dir = search_folder(name);
-        let mut app = app_with(&dir, dark);
-        paint(&mut app);
-        app.open_global_search(false);
-        app.panels.global.details_open = true;
-        app.panels.global.open_only = true;
-        app.edit_field(|f| f.insert("config"));
-        app.run_global_search();
-        finish_search(&mut app);
-        let toggle = app.panel_parts().open_toggle;
-        app.on_mouse_move(toggle.x + 4.0, toggle.y + 4.0);
-        shoot(&mut app, name);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-}

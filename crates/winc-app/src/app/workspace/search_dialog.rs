@@ -130,6 +130,9 @@ pub struct SearchDialog {
     pub(crate) scroll: f32,
     /// 预览区的内容，见 [`Context`]。
     context: Option<Context>,
+    /// 预览区代码的横向滚动量（逻辑像素）；`None` 时自动滚到露出匹配，换了选中处时恢复为
+    /// `None`。
+    pub(crate) preview_x: Option<f32>,
     /// 结果各行的高亮状态，见 [`rows::RowStates`]。
     pub(crate) rows: rows::RowStates,
     /// 新的搜索还没有结果，列出的仍是上一次的结果（淡色显示）。
@@ -640,6 +643,18 @@ impl App {
         self.request_redraw();
     }
 
+    /// 横向滚动预览区的代码 `dx`（逻辑像素，向右滚动为负），范围按上一帧绘制的预览计算，见
+    /// [`Hits::search_preview`](crate::app::hits::Hits::search_preview)；返回预览是否可以
+    /// 横向滚动。
+    pub(in crate::app) fn scroll_search_preview(&mut self, dx: f32) -> bool {
+        let Some(preview) = self.hits.search_preview.filter(|p| p.max > 0.0) else {
+            return false;
+        };
+        self.search_dialog.preview_x = Some((preview.scroll - dx).clamp(0.0, preview.max));
+        self.request_redraw();
+        true
+    }
+
     /// 切换搜索选项（区分大小写、全字匹配、正则）。
     pub(in crate::app) fn toggle_search_dialog_option(&mut self, button: PanelButton) {
         let d = &mut self.search_dialog;
@@ -963,6 +978,9 @@ impl App {
         if let Some(c) = cached {
             // 上次没有读到内容的也记着（各行为空）：不在每一帧重新读取。
             return (!c.lines.is_empty()).then(|| (c.at.1, c.first, c.lines.clone(), c.state));
+        }
+        if (d.context.as_ref()).is_none_or(|c| c.at != key) {
+            self.search_dialog.preview_x = None;
         }
         let first = key.1.saturating_sub(count / 2);
         let open = (self.editor.documents.iter_mut()).find(|doc| doc.path.as_ref() == Some(&key.0));
