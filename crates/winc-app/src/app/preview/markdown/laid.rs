@@ -1356,6 +1356,10 @@ pub(crate) const COPY: &str = "\u{1}copy:";
 /// 图的全屏按钮的「链接」地址：点击后全屏查看 `MarkdownPreview::expand` 中的图。
 pub(crate) const EXPAND: &str = "\u{1}expand";
 
+/// 代码块的「在终端中运行」按钮的「链接」地址：点击后把复制按钮所在代码块的代码送到终端执行
+/// （见 `App::run_in_terminal`）。
+pub(crate) const RUN: &str = "\u{1}run";
+
 /// 勾选框链接的地址前缀，其后为 `[ ]` 在原文中的位置（字节偏移）；点击时切换勾选状态。
 pub(crate) const TASK: &str = "\u{1}task:";
 /// 标题折叠箭头的地址前缀，其后为标题的键（`Section::key`）；点击时收起或展开这一节。

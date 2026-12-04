@@ -1037,7 +1037,9 @@ impl App {
             Key::Named(NamedKey::ArrowRight) => doc.scroll_x += cell * 4.0,
             _ => return,
         }
-        set_scroll_line(doc, doc.scroll_line.floor());
+        if !matches!(key, Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight)) {
+            set_scroll_line(doc, doc.scroll_line.floor());
+        }
         self.clamp_scroll();
         self.request_redraw();
     }

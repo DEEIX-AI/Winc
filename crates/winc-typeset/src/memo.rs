@@ -210,10 +210,12 @@ impl Item {
                 rect: r,
                 text,
                 diagram,
+                command,
             } => Item::Code {
                 rect: rect(r),
                 text: Arc::clone(text),
                 diagram: *diagram,
+                command: *command,
             },
             Item::Path {
                 rect: r,

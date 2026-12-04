@@ -98,6 +98,7 @@ curl --proto '=https' --tlsv1.2 -fLO https://winc.si/releases/arch/install-arch.
 
 ```bash
 winc .                  # 打开当前目录
+winc -a .               # 将当前目录添加到当前窗口
 winc file.rs:12:5       # 打开文件并跳到指定的行和列
 winc --wait file        # 等标签页关闭后再退出，例如作为 Git 的编辑器
 cargo build 2>&1 | winc -   # 读取标准输入

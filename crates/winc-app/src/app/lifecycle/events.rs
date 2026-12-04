@@ -504,6 +504,7 @@ impl App {
             self.withdraw_selection();
             // Vim 的历史与大写标记随之写入状态文件，进程意外中止时不丢失本次运行的内容。
             self.vim_persist();
+            self.hand_tree_drag_out();
             self.drop_drags();
         }
 
@@ -734,6 +735,7 @@ impl App {
                 self.answer_git_trust(&root, fingerprint, trusted);
             }
             UserEvent::FormatterReady => self.formatter_ready(),
+            UserEvent::ToolsProbed => self.tools_probed(),
             UserEvent::StdinRead => self.poll_stdin(),
             UserEvent::ReopenEncoding(id, encoding) => self.reopen_with_encoding(id, encoding),
             UserEvent::ShowHex(id) => self.show_hex_now(id),

@@ -3,8 +3,8 @@
 //! 已在运行的 winc 持有 [`AppLock`]（每个用户只有一个），等待连接的位置由 `app_socket_path`
 //! 或 `app_pipe_name` 决定，后者只在 Windows 上使用。Unix 套接字放在只有当前用户能创建的目录中，
 //! 命名管道拒绝来自其他主机的连接。消息格式为一行版本号，第 2 版在其后另有一行激活令牌（见
-//! [`LaunchTokens`]），第 3 版另带要比较的文件，第 4 版的位置可以带范围，格式见 [`encode`]。
-//! 没有激活令牌、要比较的文件和范围时发送第 1 版消息。
+//! [`LaunchTokens`]），第 3 版添加带种类的项目，第 4 版的位置可以带范围，格式见 [`encode`]。
+//! 没有激活令牌、带种类的项目和范围时发送第 1 版消息。
 //!
 //! 持有 [`AppLock`] 的进程正在退出时回 `busy`，连接失败时新进程自己打开目标。
 
@@ -31,8 +31,10 @@ const HELLO_POS: &str = "winc-open 4\n";
 /// 新启动的 winc 交来的内容。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Launch {
-    /// 要打开的目录和文件；与 `diffs` 都为空时把当前窗口切到前台。
+    /// 要打开的目录和文件；与 `folders`、`diffs` 都为空时把当前窗口切到前台。
     pub targets: Vec<Target>,
+    /// 要加到本机项目窗口的目录（`--add`）。
+    pub folders: Vec<PathBuf>,
     /// 要比较的文件（`--diff`）。
     pub diffs: Vec<Diff>,
     /// 要三路合并的文件（`--merge`）；结果文件同时列在 `targets` 中。
@@ -242,13 +244,16 @@ fn without_ranges(launch: &Launch) -> Launch {
 /// 把 `launch` 编码成消息字节。
 ///
 /// 第 1、2 版在消息头之后每项依次为路径、行号、列号三个以 NUL 结尾的字段，行号与列号从 0 起，
-/// 未指定时为空。有要比较或合并的文件时用第 3 版：每项先写种类，`open` 之后同上，`diff` 之后是
-/// 左右两个路径，`merge` 之后依次是当前、对方、共同祖先和结果。位置带范围时用第 4 版：同第 3 版，
+/// 未指定时为空。第 3 版每项先写种类，`open` 之后同上，`diff` 之后是左右两个路径，`merge`
+/// 之后依次是当前、对方、共同祖先和结果，`add` 之后是目录路径。位置带范围时用第 4 版：同第 3 版，
 /// `open` 之后是路径和位置（见 [`encode_pos`]）。
 fn encode(launch: &Launch) -> Vec<u8> {
     let token = launch.token.as_deref().filter(|token| valid_token(token));
     let extended = launch.targets.iter().any(ranged);
-    let tagged = extended || !launch.diffs.is_empty() || !launch.merges.is_empty();
+    let tagged = extended
+        || !launch.diffs.is_empty()
+        || !launch.merges.is_empty()
+        || !launch.folders.is_empty();
     let mut out = if extended {
         format!("{HELLO_POS}{}\n", token.unwrap_or_default()).into_bytes()
     } else {
@@ -276,6 +281,10 @@ fn encode(launch: &Launch) -> Vec<u8> {
                 field(n.map(|n| n.to_string()).unwrap_or_default().as_bytes());
             }
         }
+    }
+    for folder in &launch.folders {
+        field(b"add");
+        field(folder.as_os_str().as_encoded_bytes());
     }
     for diff in &launch.diffs {
         field(b"diff");
@@ -365,6 +374,7 @@ fn decode_items(body: &[u8], ranged: bool) -> Option<Launch> {
             b"open" => {
                 (launch.targets).push(target_from(fields.next()?, fields.next()?, fields.next()?)?)
             }
+            b"add" => launch.folders.push(path_from_bytes(fields.next()?)?),
             b"diff" => launch.diffs.push(Diff {
                 left: path_from_bytes(fields.next()?)?,
                 right: path_from_bytes(fields.next()?)?,
@@ -424,7 +434,8 @@ fn deliver(launch: &Launch, send: impl Fn(&[u8]) -> std::io::Result<String>) -> 
             if line.is_empty()
                 && token
                 && current.diffs.is_empty()
-                && current.merges.is_empty() =>
+                && current.merges.is_empty()
+                && current.folders.is_empty() =>
         {
             let untokened = Launch {
                 token: None,

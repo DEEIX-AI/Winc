@@ -126,8 +126,10 @@ pub enum Setting {
     Minimap,
     /// 在行号栏标出未保存的修改（`editor.markUnsavedChanges`）。
     UnsavedChanges,
-    /// 文件视图底部的大纲。
+    /// 大纲：当前文件的符号列表。
     Outline,
+    /// 大纲的位置：侧栏文件视图的底部，或编辑区右侧（`editor.outlinePosition`）。
+    OutlinePosition,
     /// 显示行号。
     LineNumbers,
     /// 差异单栏显示。
@@ -182,6 +184,8 @@ pub enum Setting {
     MarkdownSize,
     /// Markdown 预览显示行号（`markdown.lineNumbers`）。
     MarkdownLineNumbers,
+    /// Markdown 预览左侧显示标题目录（`markdown.outline`）。
+    MarkdownOutline,
     /// Markdown 预览显示块把手：拖动排序、在上下插入新块（`markdown.drag`）。
     MarkdownDrag,
     /// Markdown 文件的源代码也使用写作快捷键（`markdown.shortcuts`）。
@@ -192,8 +196,14 @@ pub enum Setting {
     MarkdownTypewriter,
     /// 选中文字后显示格式工具栏（`markdown.selectionToolbar`）。
     MarkdownSelectionToolbar,
+    /// 粘贴的图片保存到的目录，相对于 Markdown 文件（`markdown.imageFolder`）。
+    MarkdownImageFolder,
+    /// 粘贴的图片的文件名（`markdown.imageName`）。
+    MarkdownImageName,
     /// 编译 LaTeX 的程序（`latex.path`）。
     LatexPath,
+    /// 编辑 LaTeX 时淡化光标所在段落以外的文字（`latex.focusMode`）。
+    LatexFocus,
     /// 定时检查更新。
     CheckUpdates,
     /// 联网命令的代理方式和地址（`network.systemProxy`、`network.proxy`）。
@@ -443,6 +453,7 @@ impl Setting {
             S::UnsavedChanges => "editor.markUnsavedChanges",
             S::RenderLineEndings => "editor.renderLineEndings",
             S::Outline => "editor.outline",
+            S::OutlinePosition => "editor.outlinePosition",
             S::LineNumbers => "editor.lineNumbers",
             S::DiffInline => "editor.diffInline",
             S::DiffCollapse => "editor.diffCollapseUnchanged",
@@ -481,12 +492,16 @@ impl Setting {
             S::MarkdownFont => "markdown.font",
             S::MarkdownSize => "markdown.size",
             S::MarkdownLineNumbers => "markdown.lineNumbers",
+            S::MarkdownOutline => "markdown.outline",
             S::MarkdownDrag => "markdown.drag",
             S::MarkdownShortcuts => "markdown.shortcuts",
             S::MarkdownFocus => "markdown.focusMode",
             S::MarkdownTypewriter => "markdown.typewriterMode",
             S::MarkdownSelectionToolbar => "markdown.selectionToolbar",
+            S::MarkdownImageFolder => "markdown.imageFolder",
+            S::MarkdownImageName => "markdown.imageName",
             S::LatexPath => "latex.path",
+            S::LatexFocus => "latex.focusMode",
             S::CheckUpdates => "update.autoCheck",
             S::Proxy => "network.proxy",
             S::FormatOnSave => "format.onSave",
@@ -623,6 +638,7 @@ impl Setting {
             Setting::BackgroundFit => t!("settings-background-fit"),
             Setting::BackgroundOpacity => t!("settings-background-opacity"),
             Setting::Outline => t!("settings-outline"),
+            Setting::OutlinePosition => t!("settings-outline-position"),
             Setting::CompactFolders => t!("settings-compact-folders"),
             Setting::TreeSortOrder => t!("settings-tree-sort-order"),
             Setting::FilesExclude => t!("settings-files-exclude"),
@@ -634,11 +650,14 @@ impl Setting {
             Setting::MarkdownFont => t!("settings-markdown-font"),
             Setting::MarkdownSize => t!("settings-markdown-size"),
             Setting::MarkdownLineNumbers => t!("settings-markdown-line-numbers"),
+            Setting::MarkdownOutline => t!("settings-markdown-outline"),
             Setting::MarkdownDrag => t!("settings-markdown-drag"),
             Setting::MarkdownShortcuts => t!("settings-markdown-shortcuts"),
-            Setting::MarkdownFocus => t!("settings-markdown-focus"),
+            Setting::MarkdownFocus | Setting::LatexFocus => t!("settings-markdown-focus"),
             Setting::MarkdownTypewriter => t!("settings-markdown-typewriter"),
             Setting::MarkdownSelectionToolbar => t!("settings-markdown-selection-toolbar"),
+            Setting::MarkdownImageFolder => t!("settings-markdown-image-folder"),
+            Setting::MarkdownImageName => t!("settings-markdown-image-name"),
             Setting::CheckUpdates => t!("settings-check-updates"),
             Setting::Version => t!("settings-version"),
             Setting::Website => t!("settings-website"),
@@ -766,6 +785,7 @@ impl Setting {
             Setting::AlignColumns => Some(t!("settings-align-columns-desc")),
             Setting::WholeLines => Some(t!("settings-whole-lines-desc")),
             Setting::Outline => Some(t!("settings-outline-desc")),
+            Setting::OutlinePosition => Some(t!("settings-outline-position-desc")),
             Setting::CompactFolders => Some(t!("settings-compact-folders-desc")),
             Setting::TreeSortOrder => Some(t!("settings-tree-sort-order-desc")),
             Setting::FilesExclude => Some(t!("settings-files-exclude-desc")),
@@ -802,6 +822,7 @@ impl Setting {
             Setting::TextWidth => Some(t!("settings-text-width-desc")),
             Setting::SplitPreviewPosition => Some(t!("settings-split-preview-position-desc")),
             Setting::MarkdownLineNumbers => Some(t!("settings-markdown-line-numbers-desc")),
+            Setting::MarkdownOutline => Some(t!("settings-markdown-outline-desc")),
             Setting::MarkdownDrag => Some(t!("settings-markdown-drag-desc")),
             Setting::MarkdownShortcuts => Some(t!("settings-markdown-shortcuts-desc")),
             Setting::MarkdownFocus => Some(t!("settings-markdown-focus-desc")),
@@ -809,6 +830,8 @@ impl Setting {
             Setting::MarkdownSelectionToolbar => {
                 Some(t!("settings-markdown-selection-toolbar-desc"))
             }
+            Setting::MarkdownImageFolder => Some(t!("settings-markdown-image-folder-desc")),
+            Setting::MarkdownImageName => Some(t!("settings-markdown-image-name-desc")),
             Setting::CheckUpdates => Some(t!("settings-check-updates-desc")),
             // 绘制时换成当前的更新状态（`UpdateState`）。
             Setting::Updates => Some(t!("settings-updates-off")),
@@ -852,6 +875,7 @@ impl Setting {
             Setting::AiTimeout => Some(t!("settings-ai-timeout-desc")),
             Setting::AiVerifyCertificate => Some(t!("settings-ai-verify-certificate-desc")),
             Setting::LatexPath => Some(t!("settings-latex-path-desc")),
+            Setting::LatexFocus => Some(t!("settings-latex-focus-desc")),
             Setting::TerminalShell => Some(t!("settings-terminal-shell-desc")),
             Setting::TerminalCursorStyle => Some(t!("settings-terminal-cursor-style-desc")),
             Setting::TerminalCursorBlinking => Some(t!("settings-terminal-cursor-blinking-desc")),

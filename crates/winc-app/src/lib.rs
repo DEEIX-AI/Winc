@@ -413,6 +413,21 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
     let mut project = None;
     let local = args.targets.iter();
     for target in local.filter(|t| !winc_backend::is_remote(&t.path)) {
+        if args.add {
+            let result = match &mut editor.workspace {
+                Some(workspace) => workspace.add_folder(&target.path).map(|_| ()),
+                None => editor.open_folder(&target.path),
+            };
+            if let Err(e) = result {
+                let (path, error) = (target.path.display().to_string(), e.to_string());
+                problems.push(winc_i18n::t!(
+                    "cmd-cli-open-failed",
+                    path = path,
+                    error = error
+                ));
+            }
+            continue;
+        }
         let is_project = app::workspace::project::is_project(&target.path);
         if is_project && !args.one_off() {
             project.get_or_insert_with(|| target.path.clone());
@@ -489,11 +504,20 @@ fn hand_over(args: &cli::Args, tokens: &instance::LaunchTokens) -> bool {
         base: instance::absolute(&m.base),
         result: instance::absolute(&m.result),
     });
+    let token = tokens.forwarded().map(str::to_owned);
+    if args.add {
+        return instance::forward_to_app(&instance::Launch {
+            folders: targets.map(|target| target.path).collect(),
+            token,
+            ..Default::default()
+        });
+    }
     instance::forward_to_app(&instance::Launch {
         targets: targets.collect(),
+        folders: Vec::new(),
         diffs: diffs.collect(),
         merges: merges.collect(),
-        token: tokens.forwarded().map(str::to_owned),
+        token,
     })
 }
 

@@ -15,6 +15,10 @@ use crate::app::animation::{Clock, LATEX_STATUS_MOTION};
 use crate::app::input::context_menu::{MenuLabel, MenuTarget};
 use crate::app::{App, UserEvent};
 
+mod focus;
+
+pub(crate) use focus::paragraph_lines;
+
 /// 找主文件时向上看的目录层数。
 const ROOT_SEARCH_DEPTH: usize = 3;
 /// 找主文件时读的 `.tex` 文件最大字节数。

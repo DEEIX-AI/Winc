@@ -17,6 +17,7 @@ format-tool-fix-unset = 项目未配置修复工具，请选择要使用的工�
 format-tool-no-auto = 不自动选择工具，请选择要使用的工具
 format-tool-no-preset = 无预设的工具，请选择「自定义命令…」
 format-tool-searching = 正在查找可用的工具…
+format-tool-status-unknown = 安装状态未知
 format-tool-not-installed = 未安装
 format-tool-not-installed-names = 未安装 { $names }
 format-tool-list-separator = { " 或 " }

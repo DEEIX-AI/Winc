@@ -136,10 +136,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     // 同样由正文让出；让出后正文窄于 `TOC_PINNED_BODY` 时只保留指示条的位置。
     let numbers = number_room(app, frame);
     let narrowed = |to: f32| (area.right() - pad - to).floor();
-    let outline = has_outline(&parsed);
+    let outline = shows_outline(app) && has_outline(&parsed);
     let bars = area.x + TOC_ROOM + numbers;
     let pushed = area.x + TOC_PINNED_EDGE + TOC_PINNED_COLUMN + numbers;
-    let pinned = app.state.markdown_toc_pinned && narrowed(pushed) >= TOC_PINNED_BODY;
+    let pinned = outline && app.state.markdown_toc_pinned && narrowed(pushed) >= TOC_PINNED_BODY;
     let (mut left, mut width) = match (outline, pinned) {
         (true, true) if left < pushed => (pushed, width.min(narrowed(pushed))),
         (true, _) if left < bars => (bars, width.min(narrowed(bars)).max(1.0)),
@@ -274,6 +274,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     } else {
         (f32::NAN, f32::NAN)
     };
+    // 代码块的运行按钮把命令送到终端：终端模块关着时不出。
+    let runnable = app.terminal_enabled();
     // 分栏时编辑区光标在预览上的位置。
     let mirrored = (area != app.layout.editor)
         .then(|| app.markdown_caret_source())
@@ -624,6 +626,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         rect,
                         text,
                         diagram,
+                        command,
                     } => {
                         let r = at(rect);
                         app.hits.markdown_codes.push(r);
@@ -645,6 +648,15 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                     .markdown_links
                                     .push((expand, EXPAND.to_owned(), None));
                                 app.hits.markdown_expand = Some(text.clone());
+                            }
+                            // shell 等命令的复制按钮左侧另有「在终端中运行」按钮。
+                            if *command && runnable {
+                                let run = Rect {
+                                    x: button.x - button.w - 4.0,
+                                    ..button
+                                };
+                                code_button(frame, p, run, area, icons::play);
+                                app.hits.markdown_links.push((run, RUN.to_owned(), None));
                             }
                         }
                     }
@@ -846,8 +858,8 @@ const TOC_BAR: f32 = 1.5;
 ///
 /// 取自调参：指示条在正文旁不抢眼，仍看得出各节的位置；鼠标移入后过渡到 1。
 const TOC_REST: f32 = 0.5;
-/// 标题列表一行的高度（逻辑像素）：比文件树的行（`TREE_ROW`）紧凑，标题多时一屏列得下更多。
-const TOC_ROW: f32 = 20.0;
+/// 标题列表一行的高度（逻辑像素）：与菜单和文件树的行（`TREE_ROW`）同高，标题之间不显得拥挤。
+const TOC_ROW: f32 = crate::theme::TREE_ROW;
 /// 点过的标题在正文里铺的底色的圆角半径（逻辑像素）：底色与正文同宽，圆角取小，比列表行的
 /// 圆角（`RADIUS_ROW`）小，整行看起来不像一个按钮。
 const TOC_FLASH_RADIUS: f32 = 3.0;
@@ -889,6 +901,11 @@ fn has_tables(parsed: &winc_preview::markdown::Markdown) -> bool {
     any_table(&parsed.blocks)
 }
 
+/// 设置中是否打开了标题目录（`markdown.outline`）。
+fn shows_outline(app: &App) -> bool {
+    app.config.markdown_outline != Some(false)
+}
+
 /// 文档是否有标题列表：至少两个文字不为空的标题，与 [`draw_toc`] 的条件相同。
 fn has_outline(parsed: &winc_preview::markdown::Markdown) -> bool {
     let titled = |block: &winc_preview::markdown::Block| match block {
@@ -923,6 +940,9 @@ fn toc_dash(p: &Palette, i: usize, current: Option<usize>) -> (Color, f32) {
 /// 可点击的区域写入 `app.hits.markdown_toc`。
 fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
     app.preview.markdown.toc_current = None;
+    if !shows_outline(app) {
+        return;
+    }
     let (Some(parsed), Some(laid)) = (
         app.preview.markdown.parsed.clone(),
         app.preview.markdown.layout.as_ref(),

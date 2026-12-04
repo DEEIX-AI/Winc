@@ -4,8 +4,8 @@
 use winc_preview::markdown::paragraph::Kind;
 
 use super::suggest::Hit;
-use super::writing::line_text;
 use super::*;
+use crate::app::preview::line_text;
 use crate::keymap::Action;
 
 /// 命令为空时排在最前的最近使用的命令个数。

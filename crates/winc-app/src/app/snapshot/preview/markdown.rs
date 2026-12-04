@@ -330,6 +330,33 @@ fn mermaid_blocks_draw_diagrams_and_fall_back_to_code() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// shell 代码块悬停时复制按钮左侧有运行按钮，点击后把代码送到终端；其他语言的代码块没有。
+#[test]
+fn shell_code_blocks_run_in_the_terminal() {
+    let text = "```sh\necho 你好\n```\n\n```rust\nfn main() {}\n```\n";
+    let (mut app, dir) = live_doc("md-run-code", text);
+    app.config.terminal_enabled = Some(true);
+    let blocks = app.hits.markdown_codes.clone();
+    assert_eq!(blocks.len(), 2);
+    let run_button = |app: &mut App, block: cpui_render::Rect| {
+        app.on_mouse_move(block.x + block.w / 2.0, block.y + block.h / 2.0);
+        paint(app);
+        let run = crate::app::preview::markdown::laid::RUN;
+        let mut links = app.hits.markdown_links.iter();
+        links.find(|(_, url, _)| url == run).map(|(rect, ..)| *rect)
+    };
+    assert!(run_button(&mut app, blocks[1]).is_none());
+    let button = run_button(&mut app, blocks[0]).unwrap();
+    click(
+        &mut app,
+        (button.x + button.w / 2.0, button.y + button.h / 2.0),
+    );
+    assert!(app.terminal.primary.open);
+    let sent = app.terminal.pending_input.as_deref();
+    assert_eq!(sent, Some("echo 你好\r".as_bytes()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 #[ignore = "截图，手动运行"]
 fn shoot_mermaid_diagrams() {

@@ -97,15 +97,9 @@ impl App {
         self.request_redraw();
     }
 
-    /// ⌃⇧↩：把编辑区选中的代码（没有选区时是光标所在的一行）发到正在看的终端执行。
-    ///
-    /// 多行的在 shell 开着括号粘贴时整段粘进去再回车，不会一行一行地执行到一半。还没有终端时
-    /// 新建一个。焦点留在编辑区。
+    /// ⌃⇧↩：把编辑区选中的代码（没有选区时是光标所在的一行）发到正在看的终端执行，见
+    /// [`Self::run_in_terminal`]。
     pub(in crate::app) fn send_to_terminal(&mut self) {
-        if !self.terminal_enabled() {
-            self.flash(winc_i18n::t!("terminal-module-disabled"));
-            return;
-        }
         let Some(doc) = self.editor.active() else {
             return;
         };
@@ -115,9 +109,20 @@ impl App {
         } else {
             selection.range()
         };
-        let Some(text) = doc.text_range(range.start, range.end) else {
+        if let Some(text) = doc.text_range(range.start, range.end) {
+            self.run_in_terminal(&text);
+        }
+    }
+
+    /// 把代码 `text` 发到正在看的终端执行：⌃⇧↩，以及 Markdown 预览中代码块的运行按钮。
+    ///
+    /// 多行的在 shell 开着括号粘贴时整段粘进去再回车，不会一行一行地执行到一半。还没有终端时
+    /// 新建一个。焦点留在原处。
+    pub(in crate::app) fn run_in_terminal(&mut self, text: &str) {
+        if !self.terminal_enabled() {
+            self.flash(winc_i18n::t!("terminal-module-disabled"));
             return;
-        };
+        }
         let text = text.trim_end_matches(['\n', '\r']);
         if text.trim().is_empty() {
             return;

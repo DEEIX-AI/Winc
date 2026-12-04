@@ -2,6 +2,15 @@
 
 use super::*;
 
+/// 语言为 `lang`（代码块信息字符串的第一个词）的代码块是否为在终端里运行的命令：shell（`sh`、
+/// `bash`、`zsh` 等）、fish 和 PowerShell 的代码块。
+///
+/// `console` 等写着提示符和输出的会话记录不算：整段送进终端会把提示符和输出当成命令。
+pub fn runs_in_terminal(lang: &str) -> bool {
+    !lang.eq_ignore_ascii_case("console")
+        && winc_syntax::fence(lang).is_some_and(|l| matches!(l.id, "shell" | "fish" | "powershell"))
+}
+
 impl Cx<'_, '_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn code(
@@ -78,6 +87,7 @@ impl Cx<'_, '_> {
             rect,
             text: text.into(),
             diagram: false,
+            command: runs_in_terminal(lang),
         });
         Flow {
             height,

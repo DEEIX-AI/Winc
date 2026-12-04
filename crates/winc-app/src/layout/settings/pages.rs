@@ -269,6 +269,7 @@ impl SettingsPage {
                         S::CompactFolders,
                         S::AutoReveal,
                         S::Outline,
+                        S::OutlinePosition,
                         S::FindInFiles,
                     ],
                 ),
@@ -284,6 +285,7 @@ impl SettingsPage {
                         S::TextWidth,
                         S::SplitPreviewPosition,
                         S::MarkdownLineNumbers,
+                        S::MarkdownOutline,
                         S::MarkdownDrag,
                         S::RemoteImages,
                     ],
@@ -297,7 +299,14 @@ impl SettingsPage {
                         S::MarkdownSelectionToolbar,
                     ],
                 ),
-                group(t!("settings-group-latex"), vec![S::LatexPath]),
+                group(
+                    t!("settings-group-images"),
+                    vec![S::MarkdownImageFolder, S::MarkdownImageName],
+                ),
+                group(
+                    t!("settings-group-latex"),
+                    vec![S::LatexPath, S::LatexFocus],
+                ),
             ],
             SettingsPage::Terminal => {
                 let mut behavior = vec![
@@ -525,19 +534,23 @@ impl Setting {
             | S::FilesExclude
             | S::CompactFolders
             | S::Outline
+            | S::OutlinePosition
             | S::FindInFiles => SettingsPage::Files,
             S::AutoReveal => SettingsPage::Files,
             S::MarkdownFont
             | S::MarkdownSize
             | S::TextWidth
             | S::MarkdownLineNumbers
+            | S::MarkdownOutline
             | S::MarkdownDrag => SettingsPage::Markdown,
             S::RemoteImages | S::MarkdownShortcuts | S::MarkdownFocus | S::MarkdownTypewriter => {
                 SettingsPage::Markdown
             }
-            S::MarkdownSelectionToolbar | S::LatexPath | S::SplitPreviewPosition => {
-                SettingsPage::Markdown
-            }
+            S::MarkdownSelectionToolbar
+            | S::LatexPath
+            | S::LatexFocus
+            | S::SplitPreviewPosition => SettingsPage::Markdown,
+            S::MarkdownImageFolder | S::MarkdownImageName => SettingsPage::Markdown,
             S::FormatOnSave | S::FixOnSave | S::SkipOnSave | S::FormatCommand(_) => {
                 SettingsPage::Format
             }

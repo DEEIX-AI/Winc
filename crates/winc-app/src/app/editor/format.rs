@@ -1016,10 +1016,10 @@ fn fit(mut plan: Plan, launch: &Launch, formatter: &Formatter) -> Result<Plan, F
         plan.restrict(range)?;
     }
     // 命令中的相对路径指向不存在的程序时直接报错，无需询问能否运行。
-    // 远端的程序不在此检查，运行时找不到程序同样报错。
+    // 远端程序在运行前查找，此处无需额外向远端发送请求。
     if matches!(plan.program, Program::Project { .. })
         && !launch.remote
-        && formatter.installed(&plan.program) == Some(false)
+        && formatter.path_installed(&plan) == Some(false)
     {
         return Err(FormatError::Missing {
             message: t!("format-tool-not-found", tool = plan.tool().into_owned()),

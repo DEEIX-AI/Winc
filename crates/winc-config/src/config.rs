@@ -133,8 +133,11 @@ pub struct Config {
     pub cursor_style: Option<CursorStyle>,
     /// 编辑区和输入框的光标是否闪烁，默认为是；终端光标由 `terminal_cursor_blinking` 决定。
     pub cursor_blinking: Option<bool>,
-    /// 在侧栏文件视图的底部显示大纲（当前文件的函数、类型、标题），默认为是。
+    /// 显示大纲（当前文件的函数、类型、标题），默认为是。
     pub outline: Option<bool>,
+    /// 大纲放在编辑区右侧单独的一栏，而不是侧栏文件视图的底部，默认为否。配置中写作
+    /// `editor.outlinePosition`，取值为 `sidebar` 或 `right`。
+    pub outline_right: Option<bool>,
     /// 何时显示空格和制表符，默认为选中时。
     pub render_whitespace: Option<RenderWhitespace>,
     /// 在行尾标出该行的换行符（LF、CRLF 或 CR），默认为否。
@@ -191,6 +194,9 @@ pub struct Config {
     /// Markdown 预览是否显示行号，默认为是：可编辑的预览在左侧写原文行号，其余预览在代码块中
     /// 写从 1 起的行号。
     pub markdown_line_numbers: Option<bool>,
+    /// Markdown 预览左侧是否显示标题目录（每个标题一条横线，鼠标停留时展开为标题列表），默认
+    /// 为是。
+    pub markdown_outline: Option<bool>,
     /// Markdown 预览是否允许拖动块和列表项调整顺序，默认为否。
     pub markdown_drag: Option<bool>,
     /// Markdown 文件的源代码是否也使用写作快捷键（标题、列表、链接等），默认为是；可编辑的
@@ -204,6 +210,8 @@ pub struct Config {
     pub markdown_selection_toolbar: Option<bool>,
     /// 编译 LaTeX 的程序：完整路径或 `PATH` 里的程序名；未设置时自动查找。
     pub latex_path: Option<String>,
+    /// 编辑 LaTeX 时是否淡化光标所在段落以外的文字（专注模式），默认为否。
+    pub latex_focus: Option<bool>,
     /// 粘贴、拖入 Markdown 的图片的目录，相对文档所在的目录，`${filename}` 表示文档主名；未设置
     /// 时为文档所在的目录。
     pub markdown_image_folder: Option<String>,

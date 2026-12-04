@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use winc_editor::{PreviewKind, PreviewMode};
 use winc_i18n::t;
 
 use crate::app::{App, NoticeKind, UserEvent};
@@ -17,8 +18,26 @@ pub(crate) mod tables;
 
 /// 能在浏览器中打开的网页文件的扩展名（小写）。
 const PAGE_EXTENSIONS: &[&str] = &["html", "htm", "xhtml"];
+/// 找段落的边界时往前、往后各看多少行：很长的一段不再找下去。
+const PARAGRAPH_LOOK: usize = 500;
+
+/// 第 `line` 行的文字，不含换行符。
+fn line_text(rope: &ropey::Rope, line: usize) -> String {
+    let text = rope.line(line).to_string();
+    text.trim_end_matches(['\n', '\r']).to_owned()
+}
 
 impl App {
+    /// 当前标签是否在编辑 `kind` 类文件的源代码：可以修改，显示着源代码（纯源码或分栏）。
+    pub(crate) fn writes_source(&self, kind: PreviewKind) -> bool {
+        self.editor.active().is_some_and(|d| {
+            d.preview_kind() == Some(kind)
+                && d.edits_text()
+                && d.readonly_reason().is_none()
+                && d.preview_mode() != PreviewMode::Preview
+        })
+    }
+
     /// 当前标签是本机磁盘上的网页文件时返回它的路径（标签栏右端显示「在浏览器中打开」）。
     ///
     /// 远端主机上的文件没有本机浏览器可以打开的地址。

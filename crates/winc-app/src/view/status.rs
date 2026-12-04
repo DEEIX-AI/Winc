@@ -594,11 +594,19 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         let language = doc.highlighter.language();
         let extra = doc.extra_selections();
         let position = if extra.is_empty() {
-            match selected {
-                0 => format!("{}:{}", line + 1, col + 1),
-                n => t!(
+            let position = format!("{}:{}", line + 1, col + 1);
+            // 选区跨过多行时同时显示行数。
+            match (selected, doc.text().lines_spanned(doc.selection.range())) {
+                (0, _) => position,
+                (n, 1) => t!(
                     "workspace-status-position-selected",
-                    position = format!("{}:{}", line + 1, col + 1),
+                    position = position,
+                    count = n
+                ),
+                (n, lines) => t!(
+                    "workspace-status-position-lines",
+                    position = position,
+                    lines = lines,
                     count = n
                 ),
             }

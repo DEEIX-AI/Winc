@@ -301,6 +301,8 @@ impl App {
         let setting = self.config.markdown_image_name.as_deref();
         let name = paste::image_name(path, setting, local_stamp);
         let at = work_place(&folder, [&dir].into_iter().chain(&root));
+        // 远端的目录写成「主机:路径」，出错时看得出写到了哪里。
+        let shown = winc_editor::display_path(&folder, None);
         self.file_work(
             &at,
             move || {
@@ -318,7 +320,11 @@ impl App {
                 }
                 Err(e) => app.notify(
                     NoticeKind::Error,
-                    t!("editor-paste-image-save-failed", error = e.to_string()),
+                    t!(
+                        "editor-paste-image-save-failed",
+                        folder = shown,
+                        error = e.to_string()
+                    ),
                 ),
             },
         );

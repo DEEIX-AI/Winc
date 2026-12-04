@@ -47,6 +47,7 @@ menu-copy-reference-unsaved = 文件尚未保存，无路径可复制
 menu-tool-auto-format-desc = 优先使用项目配置的工具，其次使用已安装的工具
 menu-tool-auto-fix-desc = 仅使用项目配置的修复工具
 menu-tool-not-installed = { $name }（未安装）
+menu-tool-status-unknown = { $name }（安装状态未知）
 
 ## 日志中的提交菜单
 

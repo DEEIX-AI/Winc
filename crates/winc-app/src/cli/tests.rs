@@ -75,6 +75,35 @@ fn files_lines_and_options() {
 }
 
 #[test]
+fn add_requires_existing_local_directories() {
+    for flag in ["-a", "--add"] {
+        let parsed = args(&[flag, ".", ".."]).unwrap();
+        assert!(parsed.add);
+        assert_eq!(parsed.targets, [at(".", None, None), at("..", None, None)]);
+        assert!(check_inputs(&parsed).is_ok());
+    }
+    for argv in [
+        &["-a"][..],
+        &["-a", "-w", "."],
+        &["-a", "-"],
+        &["-a", "-d", "a", "b"],
+        &["-a", "-m", "a", "b", "c", "d"],
+    ] {
+        assert!(args(argv).is_err(), "{argv:?}");
+    }
+    for path in [
+        "Cargo.toml",
+        "missing-folder-for-add",
+        "ssh://box/work",
+        ".:12",
+    ] {
+        let parsed = args(&["-a", path]).unwrap();
+        assert!(check_inputs(&parsed).is_err(), "{path:?}");
+    }
+    assert!(!args(&["--", "--add"]).unwrap().add);
+}
+
+#[test]
 fn existing_files_with_colons_open_as_they_are() {
     let dir = std::env::temp_dir().join(format!("winc-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

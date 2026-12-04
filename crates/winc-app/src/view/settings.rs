@@ -866,6 +866,14 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         Setting::AddAiHeader => (None, t!("settings-ai-header-placeholder")),
         Setting::GitPath => (app.config.git_path.clone(), t!("settings-git-path-auto")),
         Setting::LatexPath => (app.config.latex_path.clone(), latex_auto.as_str()),
+        Setting::MarkdownImageFolder => (
+            app.config.markdown_image_folder.clone(),
+            t!("settings-markdown-image-folder-default"),
+        ),
+        Setting::MarkdownImageName => (
+            app.config.markdown_image_name.clone(),
+            t!("settings-markdown-image-name-default"),
+        ),
         Setting::EditorRulers => (
             crate::app::rulers_text(&app.config.editor_rulers),
             t!("settings-editor-rulers-none"),

@@ -91,6 +91,12 @@ impl App {
                 self.config.split_preview_left == Some(true),
             );
             (text.to_owned(), false)
+        } else if setting == Setting::OutlinePosition {
+            let right = self.config.outline_right == Some(true);
+            (
+                crate::layout::outline_position_label(right).to_owned(),
+                false,
+            )
         } else if setting == Setting::TextWidth {
             let choice = self.config.markdown_text_width.unwrap_or_default();
             (crate::layout::text_width_label(choice).to_owned(), false)

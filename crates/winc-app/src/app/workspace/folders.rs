@@ -67,7 +67,7 @@ impl App {
     /// 把目录 `path` 加为附加的目录；不能添加时说明原因。
     ///
     /// 单独打开着一组中的打开的目录时，先恢复这一组，再加入新的目录。
-    pub(in crate::app) fn add_folder(&mut self, path: &Path) {
+    pub(crate) fn add_folder(&mut self, path: &Path) {
         if self.disk.solo {
             self.attach_group();
         }

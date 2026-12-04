@@ -247,6 +247,7 @@ impl App {
             MenuCommand::SplitPreviewPosition(left) => {
                 (self.config.split_preview_left == Some(true)) == left
             }
+            MenuCommand::OutlinePosition(right) => self.outline_right_configured() == right,
             MenuCommand::TerminalPosition(right) => self.terminal_right() == right,
             MenuCommand::TerminalTabPosition(right) => {
                 (self.config.terminal_vertical_tabs == Some(true)) == right

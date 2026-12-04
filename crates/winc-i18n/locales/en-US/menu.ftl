@@ -51,6 +51,7 @@ menu-copy-reference-unsaved = The file hasn’t been saved and has no path
 menu-tool-auto-format-desc = Uses the project’s configured tool first, then an installed one
 menu-tool-auto-fix-desc = Uses only the project’s configured fix tool
 menu-tool-not-installed = { $name } (Not Installed)
+menu-tool-status-unknown = { $name } (Installation Status Unknown)
 
 ## Commit menu in the log
 

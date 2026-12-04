@@ -7,10 +7,12 @@
 pub(super) mod command;
 mod fragment;
 mod install;
+mod place;
 mod tools;
 
 pub use crate::tools::shell::Cancel;
 pub use install::{guide as install_guide, knows as knows_how_to_install};
+pub use place::ToolPlace;
 pub use tools::{Auto, PRESETS, Preset, Survey, presets, presets_for};
 
 use std::borrow::Cow;
@@ -244,19 +246,12 @@ impl Plan {
         let Some(name) = args.first() else {
             return Err(FormatError::Failed(t!("format-command-empty").to_owned()));
         };
-        let program = if name.contains('/') {
-            let path = PathBuf::from(name);
-            if path.is_absolute() {
-                Program::Path(path)
-            } else {
-                let base = root.unwrap_or(dir);
-                Program::Project {
-                    path: base.join(path),
-                    folder: base.to_path_buf(),
-                    searchable: false,
-                }
-            }
+        let program = if name.contains(['/', '\\']) {
+            ToolPlace::of(file).command_path(name, root.unwrap_or(dir))
         } else {
+            None
+        };
+        let program = program.unwrap_or_else(|| {
             match survey.and_then(|survey| tools::find_in_project(survey, name, dir)) {
                 Some((path, folder)) => Program::Project {
                     path,
@@ -265,7 +260,7 @@ impl Plan {
                 },
                 None => Program::Search(name.clone()),
             }
-        };
+        });
 
         Ok(Plan {
             args,
@@ -284,6 +279,11 @@ impl Plan {
     /// （见 [`Formatter::resolve`]）。
     pub fn is_guess(&self) -> bool {
         !self.guesses.is_empty()
+    }
+
+    /// 返回自动选择需要按 `PATH` 查找的候选程序。
+    pub fn guess_programs(&self) -> impl Iterator<Item = &str> {
+        self.guesses.iter().map(|preset| preset.program())
     }
 
     /// 按顺序选出第一个已安装的预设，返回确定后的计划。
@@ -562,10 +562,8 @@ struct Shared {
     shell: Shell,
     /// 已通过 xcrun 查询过的程序及其结果，每个程序只查询一次。
     xcrun: Mutex<Vec<(String, Option<PathBuf>)>>,
-    /// 在 WSL 发行版中查找程序的最近一次结果：（发行版，程序名，路径）。
-    ///
-    /// 设置页不等待查询（[`Formatter::peek`]），由这里回答；格式化时每次重新查找并更新。
-    wsl: Mutex<Vec<(String, String, Option<PathBuf>)>>,
+    /// 本轮在 WSL 发行版和远端主机上查找程序的结果，见 [`place`]。
+    places: Mutex<place::Probes>,
 }
 
 impl Default for Formatter {
@@ -584,7 +582,7 @@ impl Formatter {
         Formatter(Arc::new(Shared {
             shell,
             xcrun: Mutex::new(Vec::new()),
-            wsl: Mutex::new(Vec::new()),
+            places: Mutex::default(),
         }))
     }
 
@@ -622,15 +620,8 @@ impl Formatter {
         });
     }
 
-    /// 返回 `program` 是否已安装；不知道时返回 `None`。
-    ///
-    /// [`Program::Search`] 按 `PATH` 的清单判断（见 [`Shell::peek`]），不逐个目录探测，不运行
-    /// 别的程序，也不等待，可以在界面线程上调用；尚未取到用户 shell 的 `PATH`，或需要先通过
-    /// xcrun 查询才能确定的，都算不知道。其余程序要检查文件，应在后台线程调用。
-    pub fn installed(&self, program: &Program) -> Option<bool> {
-        let Program::Search(name) = program else {
-            return Some(self.locate(program).is_some());
-        };
+    /// 按本机的 `PATH` 清单和已记录的 xcrun 结果判断，不知道时返回 `None`。
+    pub fn has(&self, name: &str) -> Option<bool> {
         if self.0.shell.peek(name)?.is_some() {
             return Some(true);
         }
@@ -640,102 +631,54 @@ impl Formatter {
         self.xcrun_asked(name).map(|found| found.is_some())
     }
 
-    /// 返回程序 `name` 是否已安装（在 `PATH` 里找）；不知道时返回 `None`，见
-    /// [`Formatter::installed`]。
-    pub fn has(&self, name: &str) -> Option<bool> {
-        self.installed(&Program::Search(name.to_owned()))
-    }
-
     /// 为看不出用哪个工具的项目确定第一个已安装的工具，其他计划原样返回，需在后台线程调用。
     ///
     /// # Errors
-    /// 候选工具一个都没有安装时返回 [`FormatError::NoTool`]。
     ///
-    /// # Panics
-    /// `Plan::settle` 在回调始终返回 `Some` 时必定返回 `Some`，因此这里的 `expect` 不会触发。
+    /// 无法确认候选工具是否安装或候选工具均未安装时返回错误。
     pub fn resolve(&self, plan: &Plan) -> Result<Plan, FormatError> {
-        let found = |name: &str| {
-            let program = Program::Search(name.to_owned());
-            Some(self.locate_for(&plan.file, &program).is_some())
+        if !plan.is_guess() {
+            return Ok(plan.clone());
+        }
+        let place = ToolPlace::of(&plan.file);
+        let settled = if place == ToolPlace::Local {
+            plan.settle(|name| self.find_for(&place, name).map(|path| path.is_some()))
+        } else {
+            // 一次查完全部候选：发行版和远端主机上每次查找都要启动进程或等应答。
+            let names: Vec<String> = plan.guess_programs().map(str::to_owned).collect();
+            let found = self.find_all(&place, &names);
+            plan.settle(|name| {
+                let i = names.iter().position(|known| known == name)?;
+                Some(found.as_ref()?[i].is_some())
+            })
         };
-        plan.settle(found).expect("每个程序都问到了")
+        settled.ok_or_else(unknown_tool_status)?
     }
 
-    /// 与 [`Formatter::resolve`] 相同，但不等待：还不知道装了哪个时返回 `None`（设置页使用）。
+    /// 按计划所在位置已有的查询结果确定工具，无法确定时返回 `None`。
     pub fn peek(&self, plan: &Plan) -> Option<Result<Plan, FormatError>> {
-        // 查询发行版要启动进程，这里不等待：回答此前查到的结果，没有查过时为 `None`，由调用方
-        // 在后台线程上调用 [`Formatter::resolve`] 之后再问。
-        if let Some(place) = crate::wsl::locate_here(&plan.file) {
-            return plan.settle(|name| self.wsl_asked(&place.distro, name).map(|p| p.is_some()));
-        }
-        plan.settle(|name| self.has(name))
+        let place = ToolPlace::of(&plan.file);
+        plan.settle(|name| self.has_at(&place, name))
     }
 
-    /// 返回此前在发行版 `distro` 中查找程序 `name` 的结果；没有查过时返回 `None`。
-    fn wsl_asked(&self, distro: &str, name: &str) -> Option<Option<PathBuf>> {
-        let asked = self.0.wsl.lock().unwrap_or_else(PoisonError::into_inner);
-        let found = asked.iter().find(|(d, n, _)| d == distro && n == name);
-        found.map(|(_, _, path)| path.clone())
-    }
-
-    /// 记下在发行版 `distro` 中查找程序 `name` 的结果。
-    fn wsl_found(&self, distro: &str, name: &str, path: Option<&Path>) {
-        let mut asked = self.0.wsl.lock().unwrap_or_else(PoisonError::into_inner);
-        asked.retain(|(d, n, _)| !(d == distro && n == name));
-        asked.push((
-            distro.to_owned(),
-            name.to_owned(),
-            path.map(Path::to_path_buf),
-        ));
-    }
-
-    /// 丢弃在发行版中查到的结果：之后的 [`Formatter::peek`] 重新等待查询，新安装的工具得以
-    /// 发现。
-    pub fn forget_wsl(&self) {
-        let mut asked = self.0.wsl.lock().unwrap_or_else(PoisonError::into_inner);
-        asked.clear();
-    }
-
-    /// 返回要运行的程序所在的路径；找不到时返回 `None`。
-    ///
-    /// 在 `PATH` 里找时需要先取到环境，第一次调用会等待。
-    pub fn locate(&self, program: &Program) -> Option<PathBuf> {
-        match program {
-            Program::Project { path, .. } | Program::Path(path) => {
-                is_executable(path).then(|| path.clone())
-            }
-            Program::Search(name) => self.in_path(name).or_else(|| self.xcrun(name)),
-        }
-    }
-
-    /// 返回格式化 `file` 时要运行的程序：`file` 位于 WSL 发行版中时在发行版内查找，返回发行版内的
-    /// 路径；位于远端主机上时在那台主机上查找，返回那里的路径；其余情况同 [`Formatter::locate`]。
-    fn locate_for(&self, file: &Path, program: &Program) -> Option<PathBuf> {
-        if let Some(at) = winc_backend::locate(file) {
-            return match program {
-                // 命令里写的绝对路径是那台主机上的路径。
-                Program::Project { path, .. } | Program::Path(path) => {
-                    let native = winc_backend::native_lossy(path).into_owned();
-                    let on_host = winc_backend::virtual_path(&at.target, native.as_bytes());
-                    is_executable(&on_host).then(|| PathBuf::from(native))
-                }
-                Program::Search(name) => crate::remote_env::find_program(file, name),
-            };
-        }
-        let Some(place) = crate::wsl::locate_here(file) else {
-            return self.locate(program);
+    /// 检查计划中以路径指定的程序是否可用，需在后台线程调用。
+    pub fn path_installed(&self, plan: &Plan) -> Option<bool> {
+        let (Program::Project { path, .. } | Program::Path(path)) = &plan.program else {
+            return None;
         };
-        match program {
-            Program::Project { path, .. } | Program::Path(path) => is_executable(path)
-                .then(|| crate::wsl::locate_here(path))
-                .flatten()
-                .map(|program| PathBuf::from(program.path)),
-            Program::Search(name) => {
-                let path = crate::wsl::login_path(&place.distro);
-                let found = crate::wsl::find_program(&place.distro, path.as_deref(), name);
-                self.wsl_found(&place.distro, name, found.as_deref());
-                found
+        ToolPlace::of(&plan.file)
+            .locate_path(&plan.file, path)
+            .map(|path| path.is_some())
+    }
+
+    /// 在格式化文件的系统中查找程序，返回该系统上的路径。无法查询时返回 `None`。
+    fn locate_for(&self, plan: &Plan) -> Option<Option<PathBuf>> {
+        let place = ToolPlace::of(&plan.file);
+        match &plan.program {
+            Program::Project { path, .. } | Program::Path(path) => {
+                place.locate_path(&plan.file, path)
             }
+            Program::Search(name) => self.find_for(&place, name),
         }
     }
 
@@ -779,24 +722,27 @@ impl Formatter {
             }
             _ => Vec::new(),
         };
-        let program = self.locate_for(&plan.file, &plan.program).ok_or_else(|| {
-            let message = match &plan.auto {
-                Some((preset, Some(reason))) => {
-                    let (preset, reason, tool) = (*preset, reason.as_str(), tool.as_str());
-                    t!(
-                        "format-preset-tool-not-found",
-                        preset = preset,
-                        reason = reason,
-                        tool = tool
-                    )
+        let program = self
+            .locate_for(plan)
+            .ok_or_else(unknown_tool_status)?
+            .ok_or_else(|| {
+                let message = match &plan.auto {
+                    Some((preset, Some(reason))) => {
+                        let (preset, reason, tool) = (*preset, reason.as_str(), tool.as_str());
+                        t!(
+                            "format-preset-tool-not-found",
+                            preset = preset,
+                            reason = reason,
+                            tool = tool
+                        )
+                    }
+                    _ => t!("format-tool-not-found", tool = tool.as_str()),
+                };
+                match &plan.program {
+                    Program::Search(name) => FormatError::missing(message, name),
+                    _ => FormatError::missing(message, ""),
                 }
-                _ => t!("format-tool-not-found", tool = tool.as_str()),
-            };
-            match &plan.program {
-                Program::Search(name) => FormatError::missing(message, name),
-                _ => FormatError::missing(message, ""),
-            }
-        })?;
+            })?;
 
         // 发行版内的工具只接受发行版内的路径，远端主机上的工具只接受那台主机上的路径。
         let remote = winc_backend::is_remote(&plan.file);
@@ -979,6 +925,11 @@ impl Formatter {
             tool,
         })
     }
+}
+
+/// 无法确认工具是否安装时的错误：查询失败不等于没有安装。
+fn unknown_tool_status() -> FormatError {
+    FormatError::Failed(t!("format-tool-status-unknown").to_owned())
 }
 
 /// 解析 `ESLint` 的 `--fix-dry-run --format json` 输出：修复过的内容在 `output` 字段里，

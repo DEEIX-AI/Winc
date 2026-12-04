@@ -442,6 +442,11 @@ impl App {
                     self.set_split_preview_position(left);
                 }
             }
+            MenuTarget::OutlinePosition => {
+                if let MenuCommand::OutlinePosition(right) = command {
+                    self.set_outline_position(right);
+                }
+            }
             MenuTarget::TextWidth => {
                 if let MenuCommand::TextWidth(i) = command
                     && let Some(&width) = winc_config::TextWidth::ALL.get(i)

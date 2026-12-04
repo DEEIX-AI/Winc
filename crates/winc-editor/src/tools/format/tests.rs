@@ -792,7 +792,15 @@ fn tools_found_in_a_wsl_distro_are_remembered_until_forgotten() {
         Some(Path::new("/home/me/.local/bin/black")),
     );
     assert!(formatter.wsl_asked("Ubuntu", "black").unwrap().is_some());
+    // 设置页按位置取结果，发行版名称不区分大小写；查过的程序本轮不再查询。
+    let ubuntu = ToolPlace::Wsl("ubuntu".to_owned());
+    assert_eq!(formatter.has_at(&ubuntu, "ruff"), Some(true));
+    assert_eq!(
+        formatter.has_at(&ToolPlace::Wsl("Debian".to_owned()), "ruff"),
+        None
+    );
+    assert!(!formatter.probe_tools(&ubuntu, ["ruff", "black"].into_iter(), || {}));
     // 重新打开设置时丢弃，新安装的工具得以发现。
-    formatter.forget_wsl();
+    formatter.forget_tools();
     assert_eq!(formatter.wsl_asked("Ubuntu", "ruff"), None);
 }

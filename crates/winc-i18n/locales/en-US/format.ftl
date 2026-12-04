@@ -17,6 +17,7 @@ format-tool-fix-unset = The project has no fixer configured; choose a tool to us
 format-tool-no-auto = No tool is chosen automatically; choose a tool to use
 format-tool-no-preset = No preset tools; choose “Custom Command…”
 format-tool-searching = Looking for available tools…
+format-tool-status-unknown = Installation status unknown
 format-tool-not-installed = Not installed
 format-tool-not-installed-names = { $names } not installed
 format-tool-list-separator = { " or " }

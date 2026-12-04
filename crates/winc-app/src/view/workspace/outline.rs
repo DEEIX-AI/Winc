@@ -1,5 +1,5 @@
-//! 文件视图底部的大纲：标题行（上沿一条分隔线、箭头、「大纲」、「全部展开」「全部折叠」）和展开时
-//! 当前文档的符号树。
+//! 大纲：标题行（在文件视图底部时上沿有一条分隔线，箭头、「大纲」、「全部展开」「全部折叠」）和
+//! 展开时当前文档的符号树。也可以放在编辑区右侧单独的一栏。
 //!
 //! 标题行与提交视图的储藏一组相同：小一号的次要色字，箭头随展开的比例旋转。行的样式与文件树
 //! 相同：每深一层缩进 `TREE_INDENT` 并画一条参考线，有下级的符号行首是箭头，后面是表示种类的
@@ -29,33 +29,47 @@ const INDENT: f32 = 14.0;
 /// 第一级符号名离列表左边的距离（逻辑像素），与文件树的名字同一列。
 const LABEL: f32 = 48.0;
 
-/// 绘制文件视图底部的大纲；不在文件视图时不绘制。
+/// 绘制大纲：文件视图的底部，或编辑区右侧单独的一栏；都不显示时不绘制。
 pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
     let section = app.layout.outline;
-    if section.h <= 0.0 {
+    if section.h <= 0.0 || section.w <= 0.0 {
         return;
     }
     app.sync_outline(std::time::Instant::now());
     app.reveal_outline_current();
     let p = &*app.palette;
-    let clip = app.layout.sidebar.intersect(section);
+    let right = app.outline_on_right();
+    // 在编辑区右侧时是一张与侧栏同色的卡片，四角由 `draw_island_corners` 修整。
+    let clip = if right {
+        section
+    } else {
+        app.layout.sidebar.intersect(section)
+    };
     // 文件树滚到底时最后几行延伸到大纲下方：先铺侧栏底色遮住它们，再画分隔线。
     frame.surface_clipped(section, 0.0, p.sidebar_bg, clip);
-    frame.rect_clipped(
-        Rect::new(section.x, section.y, section.w, 1.0),
-        0.0,
-        p.separator,
-        clip,
-    );
+    if !right {
+        frame.rect_clipped(
+            Rect::new(section.x, section.y, section.w, 1.0),
+            0.0,
+            p.separator,
+            clip,
+        );
+    }
     let mut hits = Vec::new();
 
     let header = app.outline_header();
-    let band = Rect::new(
+    let mut band = Rect::new(
         header.x + 8.0,
         header.y + OUTLINE_TOP,
         (header.w - 16.0).max(0.0),
         (header.h - OUTLINE_TOP - OUTLINE_GAP).max(0.0),
     );
+    // 在编辑区右侧时标题行与窗口按钮同高：纵向重叠时右端让给窗口按钮。
+    let controls = app.layout.controls;
+    if right && controls.w > 0.0 && controls.y < band.bottom() && controls.bottom() > band.y {
+        let end = controls.x - crate::theme::TAB_GAP;
+        band.w = band.w.min(end - band.x).max(0.0);
+    }
     let fold = (app.panels.outline.open && !app.panels.outline.items.is_empty()).then(|| {
         let y = band.y + (band.h - BUTTON_SMALL) / 2.0;
         Rect::new(band.right() - BUTTON_SMALL, y, BUTTON_SMALL, BUTTON_SMALL)

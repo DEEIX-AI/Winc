@@ -54,3 +54,13 @@ fn file_links_stay_local() {
         assert_eq!(local_target(doc, url), None, "{url}");
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_drive_uris_stay_local() {
+    let doc = Path::new(r"C:\repo\README.md");
+    assert_eq!(
+        local_target(doc, "file:///D:/docs/a%20b.md"),
+        Some(PathBuf::from("D:/docs/a b.md"))
+    );
+}

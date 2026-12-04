@@ -7,17 +7,12 @@ use std::ops::Range;
 use winc_preview::markdown::paragraph::{self, Kind};
 
 use super::*;
+use crate::app::preview::{PARAGRAPH_LOOK, line_text};
 
 impl App {
     /// 当前标签是否在编辑 Markdown：可以修改的 Markdown 文件，显示着源代码，或者是可编辑的预览。
     pub(crate) fn markdown_writing(&self) -> bool {
-        self.markdown_live()
-            || self.editor.active().is_some_and(|d| {
-                d.preview_kind() == Some(PreviewKind::Markdown)
-                    && d.edits_text()
-                    && d.readonly_reason().is_none()
-                    && d.preview_mode() != PreviewMode::Preview
-            })
+        self.markdown_live() || self.writes_source(PreviewKind::Markdown)
     }
 
     /// 是否淡化光标所在段落以外的文字（专注模式，`markdown.focusMode`）。
@@ -346,15 +341,6 @@ impl App {
             doc.amend(transaction);
         }
     }
-}
-
-/// 找段落的边界时往前、往后各看多少行：很长的一段不再找下去。
-const PARAGRAPH_LOOK: usize = 500;
-
-/// 第 `line` 行的文字，不含换行符。
-pub(super) fn line_text(rope: &ropey::Rope, line: usize) -> String {
-    let text = rope.line(line).to_string();
-    text.trim_end_matches(['\n', '\r']).to_owned()
 }
 
 /// 第 `line` 行换行符之前的位置（字符）。

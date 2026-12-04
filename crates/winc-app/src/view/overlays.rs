@@ -156,6 +156,7 @@ fn draw_search_bar(
     // 按改动对齐），预览上也用不了（没有「行」），置灰。
     let on = app.bars.find.filter_lines;
     let filter_usable = app.editor.active().is_none_or(|d| d.diff.is_none())
+        && !app.combined_active()
         && !app.markdown_focused()
         && !app.markdown_live();
     draw_toggle(

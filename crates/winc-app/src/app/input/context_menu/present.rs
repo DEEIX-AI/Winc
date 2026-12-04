@@ -500,6 +500,10 @@ impl App {
                 .into_iter()
                 .map(|left| MenuEntry::Item(MenuCommand::SplitPreviewPosition(left), true))
                 .collect(),
+            MenuTarget::OutlinePosition => [false, true]
+                .into_iter()
+                .map(|right| MenuEntry::Item(MenuCommand::OutlinePosition(right), true))
+                .collect(),
             MenuTarget::DefaultLanguage => document_language_menu(false, &[]),
             MenuTarget::TerminalPosition => terminal_position_menu(),
             MenuTarget::TerminalTabPosition => terminal_tab_position_menu(),
@@ -1171,6 +1175,7 @@ impl App {
                 | MenuTarget::BackgroundFit
                 | MenuTarget::TextWidth
                 | MenuTarget::SplitPreviewPosition
+                | MenuTarget::OutlinePosition
                 | MenuTarget::DefaultLanguage
                 | MenuTarget::TerminalPosition
                 | MenuTarget::TerminalTabPosition
@@ -1203,6 +1208,7 @@ impl App {
             MenuTarget::BackgroundFit => Some(Setting::BackgroundFit),
             MenuTarget::TextWidth => Some(Setting::TextWidth),
             MenuTarget::SplitPreviewPosition => Some(Setting::SplitPreviewPosition),
+            MenuTarget::OutlinePosition => Some(Setting::OutlinePosition),
             MenuTarget::DefaultLanguage => Some(Setting::DefaultLanguage),
             MenuTarget::TerminalPosition => Some(Setting::TerminalPosition),
             MenuTarget::TerminalTabPosition => Some(Setting::TerminalTabPosition),

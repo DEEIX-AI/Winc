@@ -273,10 +273,18 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             Rect::new(layout.editor.x, top, layout.editor.w, h.max(0.0))
         });
         // 专注模式：光标所在段落以外的行画得淡一些。
-        let focus = (app.markdown_focus() && app.focus == Focus::Editor)
+        let at = doc.selection.head;
+        let focus = (app.focus == Focus::Editor)
             .then(|| text.rope())
             .flatten()
-            .map(|rope| crate::app::preview::markdown::paragraph_lines(rope, doc.selection.head));
+            .and_then(|rope| {
+                if app.markdown_focus() {
+                    Some(crate::app::preview::markdown::paragraph_lines(rope, at))
+                } else {
+                    app.latex_focus()
+                        .then(|| crate::app::preview::latex::paragraph_lines(rope, at))
+                }
+            });
         // 每一段都从行首的高亮状态开始绘制：精确状态，或尚未推算到时的近似状态。
         for (range, start) in segments.iter().zip(&states) {
             let mut state = start.unwrap_or(LineState::Normal);
