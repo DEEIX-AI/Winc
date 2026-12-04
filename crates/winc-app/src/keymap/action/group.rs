@@ -209,6 +209,7 @@ impl Action {
             | DiffCopyToRight
             | NextDiffFile
             | PreviousDiffFile
+            | DiffOpenFile
             | ToggleDiffLayout
             | GitShowChanges
             | GitShowAllChanges

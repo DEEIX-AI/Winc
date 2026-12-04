@@ -258,6 +258,7 @@ cmd-diff-copy-to-left = Copy to Left
 cmd-diff-copy-to-right = Copy to Right
 cmd-next-diff-file = Next File
 cmd-previous-diff-file = Previous File
+cmd-diff-open-file = Open File in Editor
 cmd-toggle-diff-layout = Toggle Inline Diff
 cmd-git-show-changes = Git: Show Changes
 cmd-git-show-all-changes = Git: Show Uncommitted Changes

@@ -258,6 +258,7 @@ cmd-diff-copy-to-left = 复制到左侧
 cmd-diff-copy-to-right = 复制到右侧
 cmd-next-diff-file = 下一个文件
 cmd-previous-diff-file = 上一个文件
+cmd-diff-open-file = 在编辑区打开文件
 cmd-toggle-diff-layout = 切换差异单栏视图
 cmd-git-show-changes = Git：显示差异
 cmd-git-show-all-changes = Git：显示未提交的更改

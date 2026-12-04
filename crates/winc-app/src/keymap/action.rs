@@ -345,6 +345,8 @@ pub enum Action {
     NextDiffFile,
     /// 差异里的上一个文件。
     PreviousDiffFile,
+    /// 在编辑区打开差异对应的文件，停在差异里正在看的那一行。
+    DiffOpenFile,
     /// 切换差异的单栏显示和并排显示。
     ToggleDiffLayout,
     GitShowChanges,
@@ -554,7 +556,9 @@ impl Action {
     pub(crate) fn unbound_scope(self) -> super::When {
         match self {
             Self::CopyAsPrompt => super::When::Tree,
-            Self::DiffCopyToLeft | Self::DiffCopyToRight => super::When::Editor,
+            Self::DiffCopyToLeft | Self::DiffCopyToRight | Self::DiffOpenFile => {
+                super::When::Editor
+            }
             _ => super::When::Global,
         }
     }

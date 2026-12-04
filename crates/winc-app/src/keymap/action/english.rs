@@ -256,6 +256,7 @@ impl Action {
             DiffCopyToRight => "Copy to Right",
             NextDiffFile => "Go to Next File in Diff",
             PreviousDiffFile => "Go to Previous File in Diff",
+            DiffOpenFile => "Open File in Editor",
             ToggleDiffLayout => "Toggle Inline Diff",
             GitShowChanges => "Git: Open Changes",
             GitShowAllChanges => "Git: Show Uncommitted Changes",

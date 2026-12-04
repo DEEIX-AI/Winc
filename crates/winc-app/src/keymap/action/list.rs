@@ -349,6 +349,7 @@ pub const ACTIONS: &[Action] = {
         DiffCopyToRight,
         NextDiffFile,
         PreviousDiffFile,
+        DiffOpenFile,
         ToggleDiffLayout,
     ]
 };
