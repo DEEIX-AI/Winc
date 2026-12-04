@@ -262,7 +262,7 @@ impl App {
     /// 设置光标移动的动画方式，并写回配置。
     pub(in crate::app) fn set_smooth_caret(&mut self, style: winc_config::SmoothCaret) {
         self.config.smooth_caret_movement = Some(style);
-        self.motion.caret_motion = None;
+        self.caret_hidden();
         self.save_config();
         self.request_redraw();
     }

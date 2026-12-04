@@ -645,6 +645,9 @@ impl App {
     pub(crate) fn advance_markdown(&mut self) {
         let shown = shown_area(self).is_some();
         let Some(doc) = self.editor.active().filter(|_| shown) else {
+            if !self.panes.drawing_background {
+                self.preview_input_hidden();
+            }
             if self.preview.markdown.doc.is_some() {
                 self.preview.markdown.reset(None);
                 self.keep_markdown_drag_current();
@@ -653,6 +656,9 @@ impl App {
         };
         let (id, revision) = (doc.id, doc.revision);
         if self.preview.markdown.doc != Some(id) {
+            if !self.panes.drawing_background {
+                self.preview_input_hidden();
+            }
             self.preview.markdown.reset(Some(id));
             self.keep_markdown_drag_current();
         }

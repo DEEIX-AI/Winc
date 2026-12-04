@@ -453,8 +453,10 @@ impl App {
                 } else {
                     Hover::None
                 };
-                app.advance_previews();
+                // 后台窗格推进预览时也不能读写前台的光标状态；drawing_background 必须
+                // 在 advance_previews 之前置位。
                 app.panes.drawing_background = true;
+                app.advance_previews();
                 draw(app, false);
                 app.panes.drawing_background = false;
             });

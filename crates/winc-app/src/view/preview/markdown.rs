@@ -9,7 +9,7 @@ use cpui_render::{Color, Font, Frame, Rect, Stroke};
 use winc_i18n::t;
 
 use crate::app::Hover;
-use crate::app::animation::CaretTarget;
+use crate::app::animation::{CaretTarget, InputCaretGlide};
 use crate::app::preview::markdown::drag;
 use crate::app::preview::markdown::resize::ImageAt;
 use crate::app::preview::markdown::{ImageSlot, TableBar, TocTarget};
@@ -769,20 +769,42 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if let Some((source, (x, y, h), shape)) = live_point.filter(|_| app.focus == Focus::Editor) {
         let target = Rect::new(left + x, area.y - scroll + y, 2.0, h);
         let preedit = app.preedit_at(Focus::Editor);
+        let preedit_empty = preedit.is_empty();
+        let preedit_cursor_visible = preedit_empty || app.preedit_cursor(preedit).is_some();
         // Vim 模式的普通、可视模式（不在组字时）按模式绘制块状或横线光标。
-        let modal = app.vim_caret().filter(|_| preedit.is_empty());
+        let modal = app.vim_caret().filter(|_| preedit_empty);
         let origin = (left, area.y - scroll);
         let drawn =
             modal.and_then(|(pos, modal)| vim_caret::draw(app, frame, origin, pos, modal, area));
+        let foreground = !app.panes.drawing_background;
+        // 只有光标可见的前台预览记录版本号：隐藏或阻塞光标的帧会由 caret_hidden 清空缓存，
+        // 恢复后的第一帧不会被误判成一次输入。
+        let revision = app.editor.active().map(|doc| (doc.id, doc.revision));
+        let last_is_current_doc = revision.is_some_and(|rev| {
+            app.motion
+                .preview_input_revision
+                .is_some_and(|prev| prev.0 == rev.0)
+        });
+        let input_started = foreground
+            && revision.is_some_and(|rev| {
+                !preedit_empty
+                    || app
+                        .motion
+                        .preview_input_revision
+                        .is_some_and(|prev| prev.0 == rev.0 && prev.1 != rev.1)
+            });
+        if foreground {
+            app.motion.preview_input_revision = revision;
+        }
         // 播放移动动画的条件同编辑区的光标；块过渡、按住或拖动块期间也直接画在目标处。前台以外
         // 的窗格没有光标，动画状态属于前台的文档。
         let sliding = (app.editor.active())
             .filter(|doc| {
                 modal.is_none()
-                    && !app.panes.drawing_background
+                    && foreground
                     && app.smooth_caret() != winc_config::SmoothCaret::Off
                     && app.animations_on()
-                    && preedit.is_empty()
+                    && preedit_empty
                     && selection.is_none()
                     && doc.selection.is_empty()
                     && doc.extra_selections().is_empty()
@@ -791,23 +813,88 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                     && app.preview.markdown.drag.press.is_none()
             })
             .map(|doc| CaretTarget::new(doc.id, source, target, app.markdown_caret_scrolls()));
-        let bar = match sliding {
-            Some(caret) => app.advance_caret(caret),
-            None => {
-                if !app.panes.drawing_background {
-                    app.caret_hidden();
+        // 输入滑行不把块过渡作为关闭条件：它跟随当前目标，块自身的过渡仍由排版动画负责。
+        let input_doc = (app.editor.active()).filter(|doc| {
+            modal.is_none()
+                && foreground
+                && app.smooth_caret() != winc_config::SmoothCaret::Off
+                && app.animations_on()
+                && selection.is_none()
+                && doc.selection.is_empty()
+                && doc.extra_selections().is_empty()
+                && preedit_cursor_visible
+                && app.preview.markdown.drag.session.is_none()
+                && app.preview.markdown.drag.press.is_none()
+        });
+        // 代码块等覆盖绘制的组字，以及表格中的组字，暂不拆分组字文字，保持直接绘制。
+        let over_composing = !preedit_empty
+            && (live.as_ref().is_some_and(|leaf| leaf.table)
+                || matches!(&shape, Composing::Over(_)));
+        let input_ok = input_doc.is_some() && !over_composing;
+        let input_continues = foreground
+            && revision.is_some_and(|rev| {
+                app.motion
+                    .preview_input_caret
+                    .is_some_and(|glide| glide.moving() && glide.same_caret(rev.0, source))
+            });
+        // 没有可接上的上一帧位置时，先直接画到目标（不再从目标滑到目标），下一帧起再跟随。
+        let input_available = foreground
+            && (app.motion.preview_input_caret.is_some()
+                || (last_is_current_doc
+                    && app
+                        .motion
+                        .preview_caret_last
+                        .is_some_and(|last| InputCaretGlide::moves(last, target))));
+        let input_starts = input_started && input_available;
+        // 输入开始但接不上上一帧位置，或目标远到直接跳过去：本帧直接画在目标处。不能落到
+        // 旧的 120 ms 移动动画上，否则第一次输入和远距离输入会从错误的位置开始。
+        let input_direct = input_started && input_ok && !input_available;
+        let mut painted = false;
+        let bar = if foreground && input_ok && (input_starts || input_continues) {
+            if let Some(doc) = input_doc {
+                if input_started {
+                    app.motion.caret_motion = None;
                 }
+                painted = true;
+                app.advance_preview_input_caret(CaretTarget::new(doc.id, source, target, false))
+            } else {
                 target
             }
+        } else if input_direct {
+            if foreground {
+                app.motion.caret_motion = None;
+                app.motion.preview_input_caret = None;
+            }
+            painted = true;
+            target
+        } else if let Some(caret) = sliding {
+            // 方向键、点击等目标改变但没有输入时，结束输入滑行，交回原来的移动动画。
+            app.motion.preview_input_caret = None;
+            painted = true;
+            app.advance_caret(caret)
+        } else {
+            if foreground {
+                app.caret_hidden();
+            }
+            target
         };
         let caret = match drawn {
             Some(rect) => rect,
             None => draw_live_caret(app, frame, (bar.x, bar.y, bar.h), shape, area),
         };
-        // 输入法候选窗对齐目标，不随滑动中的位置移动。
-        app.ime.cursor = Some(if sliding.is_some() { target } else { caret });
+        // 输入法候选框始终对齐目标，不随滑行中的竖线移动。
+        app.ime.cursor = Some(if painted { target } else { caret });
+        // 直接绘制时也记下画面位置，下一次输入从这里接上。
+        if painted {
+            app.motion.preview_caret_last = Some(caret);
+        }
     } else if !app.panes.drawing_background {
-        app.caret_hidden();
+        // 分栏/阅读视图中的预览不可编辑；它不能清掉同一帧编辑区的输入滑行和导航动画。
+        if app.markdown_live() {
+            app.caret_hidden();
+        } else {
+            app.preview_input_hidden();
+        }
     }
     let missing: Vec<_> = wanted.iter().map(|(path, _)| path.clone()).collect();
     for (path, size) in wanted {

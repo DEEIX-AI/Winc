@@ -18,6 +18,7 @@ mod text_drag;
 #[cfg(unix)]
 pub(super) mod format;
 mod http;
+mod input_caret;
 pub(super) mod navigation;
 pub(super) mod paste;
 pub(super) mod scrollbar;

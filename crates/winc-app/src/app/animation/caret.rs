@@ -5,8 +5,11 @@
 //!
 //! 位置由绘制时算出的光标矩形给出（见 `view::editor`），本模块只负责状态和插值。视口滚动、换行或布
 //! 局变化时目标随之改变：光标停在原处时随文字直接移动；移动途中的目标跟着视口走。
+//!
+//! 普通编辑区和 Markdown 预览的输入另有 [`InputCaretGlide`]：目标随打字、输入法组字和提交不断
+//! 改变，光标以指数阻尼追过去，不与这里的固定时长移动混用。
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cpui_render::Rect;
 use winc_config::SmoothCaret;
@@ -192,6 +195,165 @@ fn same_spot(a: Rect, b: Rect) -> bool {
     (a.x - b.x).abs() <= SAME_SPOT && (a.y - b.y).abs() <= SAME_SPOT
 }
 
+/// 输入滑行的时间常数（秒）：Gliding 为 36 ms，约 108 ms 到达 95%。
+const INPUT_GLIDE_TAU: f32 = 0.036;
+
+/// Snappy 的输入滑行时间常数（秒）：比 Gliding 快，与两种样式的差别一致。
+const INPUT_GLIDE_TAU_SNAPPY: f32 = 0.024;
+
+/// 每一帧最多按这么久推进输入滑行（秒）：界面停顿后重新绘制时不会一次走完。
+const INPUT_GLIDE_MAX_DT: f32 = 0.25;
+
+/// 与目标相差小于这个距离（逻辑像素）时直接吸附，结束滑行。
+const INPUT_GLIDE_SNAP: f32 = 0.2;
+
+/// 目标跳得比这个距离（逻辑像素）更远时直接到位，不滑过整段距离。
+const INPUT_GLIDE_JUMP: f32 = 640.0;
+
+/// 输入光标的滑行：竖线从画面上的位置追向最新的输入目标。
+///
+/// 普通编辑区和 Markdown 预览共用核心，各自保存状态；目标每帧重新计算，指数趋近，连续打字、
+/// 输入法组字和提交都在同一份状态上继续，不重新计时。只跟随竖线，文字、组字和块仍在排版
+/// 位置绘制。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct InputCaretGlide {
+    /// 光标所在的文档和字符/字节位置；换文档或换光标位置时不再继续输入。
+    doc: DocumentId,
+    pos: usize,
+    /// 画面上的位置和这一帧的目标（逻辑像素）。
+    current: Rect,
+    target: Rect,
+    /// 上一次推进的时刻。
+    at: Instant,
+    /// 是否还需要继续追目标；吸附后为假。
+    moving: bool,
+}
+
+impl InputCaretGlide {
+    /// 从画面位置 `from` 开始，追向 `target`。
+    ///
+    /// 第一次推进（`dt` 为 0）保持 `from` 不动，下一帧才开始移动；两者本来就在一处或相距超过
+    /// [`INPUT_GLIDE_JUMP`] 时直接停在目标处。
+    fn at(doc: DocumentId, pos: usize, target: Rect, from: Rect, now: Instant) -> Self {
+        let moving = Self::moves(from, target);
+        Self {
+            doc,
+            pos,
+            current: if moving { from } else { target },
+            target,
+            at: now,
+            moving,
+        }
+    }
+
+    /// 按 `now` 和目标 `target` 推进一帧，返回本帧要画的位置。
+    ///
+    /// 换了文档、样式为 `Off` 或目标相距超过 [`INPUT_GLIDE_JUMP`] 时直接停在目标处；否则按
+    /// 指数阻尼趋近，高度同样趋近，宽度直接取目标宽度。与目标相差小于 [`INPUT_GLIDE_SNAP`]
+    /// 时吸附并结束。
+    fn advance_at(
+        &mut self,
+        doc: DocumentId,
+        pos: usize,
+        target: Rect,
+        style: SmoothCaret,
+        now: Instant,
+    ) -> Rect {
+        let jumped = doc != self.doc
+            || style == SmoothCaret::Off
+            || distance(self.current, target) > INPUT_GLIDE_JUMP;
+        if jumped {
+            *self = Self::at(doc, pos, target, target, now);
+            return target;
+        }
+        self.pos = pos;
+        // 只有在滑行中的状态才累计时间。已吸附的状态会保留到下一帧被普通动画清掉；如果
+        // 两次输入之间隔着一段空闲，这段空闲不能算进下一次输入，否则第一帧就会跳过去。
+        let dt = if self.moving {
+            now.saturating_duration_since(self.at)
+                .as_secs_f32()
+                .min(INPUT_GLIDE_MAX_DT)
+        } else {
+            0.0
+        };
+        self.at = now;
+        self.target = target;
+        if dt > 0.0 {
+            let tau = match style {
+                SmoothCaret::Snappy => INPUT_GLIDE_TAU_SNAPPY,
+                SmoothCaret::Gliding | SmoothCaret::Off => INPUT_GLIDE_TAU,
+            };
+            let alpha = 1.0 - (-dt / tau).exp();
+            self.current.x += (target.x - self.current.x) * alpha;
+            self.current.y += (target.y - self.current.y) * alpha;
+            self.current.h += (target.h - self.current.h) * alpha;
+            // 竖线宽度固定，直接取目标，避免动画中途变宽、变窄。
+            self.current.w = target.w;
+        }
+        if settled(self.current, target) {
+            self.current = target;
+            self.moving = false;
+        } else {
+            self.moving = true;
+        }
+        self.current
+    }
+
+    /// 返回从 `from` 到 `target` 是否值得滑行：不在吸附范围内，也没有远到直接跳过去。
+    pub(crate) fn moves(from: Rect, target: Rect) -> bool {
+        !settled(from, target) && distance(from, target) <= INPUT_GLIDE_JUMP
+    }
+
+    /// 返回滑行状态所属的文档。
+    pub(crate) fn document(&self) -> DocumentId {
+        self.doc
+    }
+
+    /// 是否还在追目标。
+    pub(crate) fn moving(&self) -> bool {
+        self.moving
+    }
+
+    /// 返回这一帧的目标矩形。
+    #[cfg(test)]
+    pub(crate) fn target(&self) -> Rect {
+        self.target
+    }
+
+    /// 返回画面上的矩形。
+    pub(crate) fn current(&self) -> Rect {
+        self.current
+    }
+
+    /// 返回滑行状态是否仍属于文档 `doc` 中的光标 `pos`。
+    ///
+    /// 输入期间视口滚动或块过渡会让目标矩形移动，但光标位置不变；这种目标漂移应继续
+    /// 跟随。方向键和点击会改变 `pos`，此时交回普通移动动画。
+    pub(crate) fn same_caret(&self, doc: DocumentId, pos: usize) -> bool {
+        self.doc == doc && self.pos == pos
+    }
+
+    /// 把计时拨到距当前 `elapsed` 之前，测试中不等待实际时间。
+    #[cfg(test)]
+    pub(in crate::app) fn seek(&mut self, elapsed: Duration) {
+        self.at = Instant::now()
+            .checked_sub(elapsed)
+            .unwrap_or_else(Instant::now);
+    }
+}
+
+/// 返回两个矩形左上角的距离（逻辑像素）。
+fn distance(a: Rect, b: Rect) -> f32 {
+    (b.x - a.x).hypot(b.y - a.y)
+}
+
+/// 返回两个矩形是否已经近到可以直接吸附（逻辑像素）。
+fn settled(a: Rect, b: Rect) -> bool {
+    (a.x - b.x).abs() < INPUT_GLIDE_SNAP
+        && (a.y - b.y).abs() < INPUT_GLIDE_SNAP
+        && (a.h - b.h).abs() < INPUT_GLIDE_SNAP
+}
+
 impl App {
     /// 返回光标移动的动画方式；`editor.smoothCaretMovement` 没写时不播放动画。
     pub(crate) fn smooth_caret(&self) -> SmoothCaret {
@@ -216,8 +378,295 @@ impl App {
         motion.advance(target, style)
     }
 
-    /// 本帧没有画出主光标：清除移动动画，下一次移动直接出现在新位置。
+    /// 按本帧的预览输入目标推进输入滑行，返回本帧要绘制的光标矩形。
+    ///
+    /// 输入开始时从上一帧画出的光标位置接上（见 `Motions` 的 `preview_caret_last`），之后每帧
+    /// 计算目标，连续输入在同一个状态上继续。样式为 Off 或关闭了动态效果时清除状态，直接画在
+    /// 目标处；已在目标处时不保留状态。
+    pub(crate) fn advance_preview_input_caret(&mut self, target: CaretTarget) -> Rect {
+        let style = self.smooth_caret();
+        if style == SmoothCaret::Off || !self.animations_on() {
+            self.motion.preview_input_caret = None;
+            return target.rect;
+        }
+        let now = Instant::now();
+        if let Some(glide) = self.motion.preview_input_caret.as_mut() {
+            return glide.advance_at(target.key.doc, target.key.pos, target.rect, style, now);
+        }
+        let from = self.motion.preview_caret_last.unwrap_or(target.rect);
+        let glide = InputCaretGlide::at(target.key.doc, target.key.pos, target.rect, from, now);
+        let rect = glide.current();
+        // 已在目标处或跳得太远时不必保留状态，下一帧直接按目标绘制。
+        self.motion.preview_input_caret = glide.moving().then_some(glide);
+        rect
+    }
+
+    /// 按本帧的编辑区输入目标推进输入滑行，返回本帧要绘制的光标矩形。
+    ///
+    /// 与预览版本相同，但上一帧位置带文档：换文档时不接着旧文档的位置滑。状态与预览分开，
+    /// 分栏时编辑区与预览可能同时绘制。
+    pub(crate) fn advance_editor_input_caret(&mut self, target: CaretTarget) -> Rect {
+        let style = self.smooth_caret();
+        if style == SmoothCaret::Off || !self.animations_on() {
+            self.motion.editor_input_caret = None;
+            return target.rect;
+        }
+        let now = Instant::now();
+        if let Some(glide) = self.motion.editor_input_caret.as_mut() {
+            return glide.advance_at(target.key.doc, target.key.pos, target.rect, style, now);
+        }
+        let from = self
+            .motion
+            .editor_caret_last
+            .filter(|(doc, _)| *doc == target.key.doc)
+            .map_or(target.rect, |(_, rect)| rect);
+        let glide = InputCaretGlide::at(target.key.doc, target.key.pos, target.rect, from, now);
+        let rect = glide.current();
+        // 已在目标处或跳得太远时不必保留状态，下一帧直接按目标绘制。
+        self.motion.editor_input_caret = glide.moving().then_some(glide);
+        rect
+    }
+
+    /// 本帧没有继续绘制预览的输入滑行：清除预览的输入状态、版本缓存和上一帧位置。
+    pub(crate) fn preview_input_hidden(&mut self) {
+        self.motion.preview_input_caret = None;
+        self.motion.preview_input_revision = None;
+        self.motion.preview_caret_last = None;
+    }
+
+    /// 本帧没有画出主光标：清除移动动画、输入滑行和上一帧的位置，下一次出现在新位置。
     pub(crate) fn caret_hidden(&mut self) {
         self.motion.caret_motion = None;
+        self.motion.editor_input_caret = None;
+        self.motion.editor_caret_last = None;
+        self.preview_input_hidden();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn document(n: u64) -> DocumentId {
+        DocumentId(n)
+    }
+
+    fn caret(x: f32, y: f32) -> Rect {
+        Rect::new(x, y, 2.0, 16.0)
+    }
+
+    /// 从 `now` 开始，先按 dt=0 推进一步：这一帧保持原位，之后才开始移动。
+    fn started(target: Rect, from: Rect, style: SmoothCaret, now: Instant) -> InputCaretGlide {
+        let mut glide = InputCaretGlide::at(document(1), 0, target, from, now);
+        glide.advance_at(document(1), 0, target, style, now);
+        glide
+    }
+
+    #[test]
+    fn the_input_glide_continues_only_for_the_same_caret() {
+        let now = Instant::now();
+        let glide = InputCaretGlide::at(document(1), 7, caret(10.0, 20.0), caret(0.0, 20.0), now);
+        assert!(glide.same_caret(document(1), 7));
+        assert!(!glide.same_caret(document(2), 7));
+        assert!(!glide.same_caret(document(1), 8));
+
+        // 视口滚动或块过渡只移动目标，不改变光标位置：继续滑行。
+        let mut glide = glide;
+        glide.advance_at(
+            document(1),
+            7,
+            caret(30.0, 40.0),
+            SmoothCaret::Gliding,
+            now + Duration::from_millis(16),
+        );
+        assert!(glide.same_caret(document(1), 7));
+    }
+
+    #[test]
+    fn the_input_glide_follows_the_exponential_curve() {
+        let now = Instant::now();
+        let from = caret(0.0, 20.0);
+        let target = caret(600.0, 20.0);
+        let mut glide = InputCaretGlide::at(document(1), 0, target, from, now);
+        // 第一次推进 dt=0：仍是画面上的旧位置。
+        assert_eq!(
+            glide.advance_at(document(1), 0, target, SmoothCaret::Gliding, now),
+            from
+        );
+        let at16 = glide.advance_at(
+            document(1),
+            0,
+            target,
+            SmoothCaret::Gliding,
+            now + Duration::from_millis(16),
+        );
+        let share16 = at16.x / target.x;
+        assert!((0.30..0.42).contains(&share16), "{share16}");
+        let at36 = glide.advance_at(
+            document(1),
+            0,
+            target,
+            SmoothCaret::Gliding,
+            now + Duration::from_millis(36),
+        );
+        let share36 = at36.x / target.x;
+        assert!((0.57..0.69).contains(&share36), "{share36}");
+        let at108 = glide.advance_at(
+            document(1),
+            0,
+            target,
+            SmoothCaret::Gliding,
+            now + Duration::from_millis(108),
+        );
+        let share108 = at108.x / target.x;
+        assert!((0.90..0.98).contains(&share108), "{share108}");
+        assert!(at108.x < target.x);
+    }
+
+    #[test]
+    fn snappy_input_glide_is_faster_than_gliding() {
+        let now = Instant::now();
+        let from = caret(0.0, 20.0);
+        let target = caret(600.0, 20.0);
+        let mut snappy = started(target, from, SmoothCaret::Snappy, now);
+        let mut gliding = started(target, from, SmoothCaret::Gliding, now);
+        let at = now + Duration::from_millis(16);
+        let snappy = snappy.advance_at(document(1), 0, target, SmoothCaret::Snappy, at);
+        let gliding = gliding.advance_at(document(1), 0, target, SmoothCaret::Gliding, at);
+        assert!(snappy.x > gliding.x, "{snappy:?} {gliding:?}");
+    }
+
+    #[test]
+    fn a_new_document_or_a_far_target_lands_immediately() {
+        let now = Instant::now();
+        let mut glide = started(
+            caret(100.0, 20.0),
+            caret(0.0, 20.0),
+            SmoothCaret::Snappy,
+            now,
+        );
+        let moved = glide.advance_at(
+            document(2),
+            0,
+            caret(300.0, 20.0),
+            SmoothCaret::Snappy,
+            now + Duration::from_millis(16),
+        );
+        assert_eq!(moved, caret(300.0, 20.0));
+        assert!(!glide.moving());
+
+        // 目标跳得比 640 逻辑像素更远：不滑过整段距离。
+        let far = InputCaretGlide::at(document(1), 0, caret(700.0, 20.0), caret(0.0, 20.0), now);
+        assert!(!far.moving());
+        assert_eq!(far.current(), caret(700.0, 20.0));
+        // 正好 640 仍然滑行。
+        let near = InputCaretGlide::at(document(1), 0, caret(640.0, 20.0), caret(0.0, 20.0), now);
+        assert!(near.moving());
+    }
+
+    #[test]
+    fn a_changed_target_continues_from_the_painted_position() {
+        let now = Instant::now();
+        let first = caret(100.0, 20.0);
+        let second = caret(300.0, 20.0);
+        let mut glide = started(first, caret(0.0, 20.0), SmoothCaret::Gliding, now);
+        let mid = glide.advance_at(
+            document(1),
+            0,
+            first,
+            SmoothCaret::Gliding,
+            now + Duration::from_millis(16),
+        );
+        assert!(mid.x > 0.0 && mid.x < first.x);
+        let next = glide.advance_at(
+            document(1),
+            0,
+            second,
+            SmoothCaret::Gliding,
+            now + Duration::from_millis(20),
+        );
+        assert!(next.x > mid.x && next.x < second.x, "{next:?} {mid:?}");
+        assert_eq!(glide.target(), second);
+    }
+
+    #[test]
+    fn the_input_glide_snaps_to_the_target() {
+        let now = Instant::now();
+        let target = caret(40.0, 20.0);
+        let mut glide = started(target, caret(0.0, 20.0), SmoothCaret::Snappy, now);
+        for step in 1..=60 {
+            glide.advance_at(
+                document(1),
+                0,
+                target,
+                SmoothCaret::Snappy,
+                now + Duration::from_millis(step * 16),
+            );
+        }
+        assert!(!glide.moving());
+        assert_eq!(glide.current(), target);
+
+        // 相差不到 0.2 逻辑像素：直接停在目标处。
+        let tiny = InputCaretGlide::at(
+            document(1),
+            0,
+            Rect::new(0.15, 0.0, 2.0, 16.0),
+            Rect::new(0.0, 0.0, 2.0, 16.0),
+            now,
+        );
+        assert!(!tiny.moving());
+        assert_eq!(tiny.current(), Rect::new(0.15, 0.0, 2.0, 16.0));
+    }
+
+    #[test]
+    fn a_pause_after_settling_does_not_jump_on_the_next_input() {
+        let now = Instant::now();
+        let first = caret(40.0, 20.0);
+        let mut glide = started(first, caret(0.0, 20.0), SmoothCaret::Gliding, now);
+        for step in 1..=60 {
+            glide.advance_at(
+                document(1),
+                0,
+                first,
+                SmoothCaret::Gliding,
+                now + Duration::from_millis(step * 16),
+            );
+        }
+        assert!(!glide.moving());
+        assert_eq!(glide.current(), first);
+
+        // 停顿一段时间后再次输入：下一帧保持上一帧位置，不能把空闲时间算进第一帧。
+        let second = caret(80.0, 20.0);
+        let at = now + Duration::from_millis(500);
+        assert_eq!(
+            glide.advance_at(document(1), 0, second, SmoothCaret::Gliding, at),
+            first
+        );
+        assert!(glide.moving());
+        let next = glide.advance_at(
+            document(1),
+            0,
+            second,
+            SmoothCaret::Gliding,
+            at + Duration::from_millis(16),
+        );
+        assert!(next.x > first.x && next.x < second.x, "{next:?}");
+    }
+
+    #[test]
+    fn a_long_pause_is_capped_at_a_quarter_second() {
+        let now = Instant::now();
+        let target = caret(600.0, 20.0);
+        let mut glide = started(target, caret(0.0, 20.0), SmoothCaret::Gliding, now);
+        // 10 秒只按 0.25 秒推进：还差约 0.6 逻辑像素，尚未吸附。
+        let painted = glide.advance_at(
+            document(1),
+            0,
+            target,
+            SmoothCaret::Gliding,
+            now + Duration::from_secs(10),
+        );
+        assert!(painted.x > 590.0 && painted.x < target.x, "{painted:?}");
+        assert!(glide.moving());
     }
 }

@@ -173,6 +173,13 @@ impl App {
     ///
     /// 拆分后画其他窗格之前也调用：每个窗格有自己的预览状态。
     pub(crate) fn advance_previews(&mut self) {
+        // 图片、PDF、差异等标签不画文本区；切走时清掉编辑区的光标状态，避免输入滑行在
+        // 不可见的标签里继续请求重绘。后台窗格不碰前台状态。
+        if !self.panes.drawing_background
+            && !self.editor.active().is_some_and(|doc| doc.edits_text())
+        {
+            self.caret_hidden();
+        }
         self.poll_markdown();
         self.poll_pdf();
         self.poll_latex();

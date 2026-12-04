@@ -10,6 +10,7 @@ mod drag;
 mod drag_drop;
 mod epub;
 mod images;
+mod input_caret;
 mod insert;
 mod latex;
 mod links;

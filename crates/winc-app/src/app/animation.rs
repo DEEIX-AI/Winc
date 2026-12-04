@@ -565,6 +565,8 @@ impl App {
             || self.motion.diff_fold.is_some()
             || self.git.combined.as_ref().is_some_and(|t| t.folding())
             || self.motion.caret_motion.is_some_and(|m| m.moving())
+            || self.motion.preview_input_caret.is_some_and(|g| g.moving())
+            || self.motion.editor_input_caret.is_some_and(|g| g.moving())
             || self.scroll.glide.is_some()
             || self.scroll.wheel.glide.is_some()
             || !self.scroll.pane_glides.is_empty()
@@ -633,7 +635,7 @@ impl App {
 }
 
 mod caret;
-pub(crate) use caret::CaretTarget;
+pub(crate) use caret::{CaretTarget, InputCaretGlide};
 
 mod presence;
 pub use presence::*;
@@ -769,6 +771,23 @@ pub(crate) struct Motions {
     pub(crate) diff_fold: Option<diff::DiffFoldMotion>,
     /// 主光标从上一位置滑到新位置的动画。
     pub(crate) caret_motion: Option<caret::CaretMotion>,
+    /// Markdown 预览中随输入滑行的光标。
+    ///
+    /// 与 `caret_motion` 的 120 ms 导航动画分开：输入滑行由打字、输入法组字和提交触发，
+    /// 方向键和点击仍走 `caret_motion`。与编辑区的输入滑行状态也分开。
+    pub(crate) preview_input_caret: Option<caret::InputCaretGlide>,
+    /// 上一次前台预览绘制时的文档和版本号：版本号改变表示这一帧发生过文字编辑。
+    pub(crate) preview_input_revision: Option<(DocumentId, u64)>,
+    /// 上一帧实际画出的预览光标矩形，输入滑行开始时从这里接上。
+    pub(crate) preview_caret_last: Option<Rect>,
+    /// 普通编辑区中随输入滑行的光标。
+    ///
+    /// 与 `caret_motion` 的导航动画、预览的输入滑行分开；分栏时编辑区与预览可能同时绘制。
+    pub(crate) editor_input_caret: Option<caret::InputCaretGlide>,
+    /// 上一次前台编辑区画完后的文档和版本号：版本号改变表示这一帧发生过文字编辑。
+    pub(crate) editor_input_revision: Option<(DocumentId, u64)>,
+    /// 上一帧实际画出的主光标矩形及其文档，输入滑行开始时从同一文档的位置接上。
+    pub(crate) editor_caret_last: Option<(DocumentId, Rect)>,
 }
 
 #[cfg(test)]

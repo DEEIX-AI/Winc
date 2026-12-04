@@ -320,20 +320,41 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
         app.hits.lsp_actions = scratch.lsp_actions;
     }
 
-    // 主光标的移动动画在行都画完之后绘制：滑动途中经过其他行时不会被后面绘制的行遮住。
+    // 主光标的动画在行都画完之后绘制：滑动途中经过其他行时不会被后面绘制的行遮住。
     // 前台以外的窗格没有光标，动画状态属于前台的文档。
     if !app.panes.drawing_background {
         match scratch.caret {
+            CaretDraw::InputSliding(target) => {
+                // 输入接管：清掉导航动画，按输入目标推进滑行。
+                app.motion.caret_motion = None;
+                let rect = app.advance_editor_input_caret(target);
+                caret_bar(app, frame, rect.x, rect.y, layout.text);
+                app.motion.editor_caret_last = Some((id, rect));
+            }
             CaretDraw::Sliding(target) => {
                 let rect = app.advance_caret(target);
                 caret_bar(app, frame, rect.x, rect.y, layout.text);
+                // 导航动画接管：清掉可能残留的输入状态。
+                app.motion.editor_input_caret = None;
+                app.motion.editor_caret_last = Some((id, rect));
             }
-            CaretDraw::Static => app.caret_hidden(),
-            // 光标这一帧不在屏幕上，视口正随跳转滚向它：保留动画状态，滚到目标时从原来的位置
-            // 滑过去。用滚轮滚出视野的光标不保留，回来时直接出现。
-            CaretDraw::Offscreen if app.focus == Focus::Editor && app.caret_scrolls() => {}
+            CaretDraw::Static => {
+                app.caret_hidden();
+                // 静态画出的位置留给下一次输入接上。
+                if let Some(target) = scratch.ime_cursor {
+                    app.motion.editor_caret_last = Some((id, target));
+                }
+            }
+            // 光标这一帧不在屏幕上，视口正随跳转滚向它：保留导航动画，清掉输入状态。用滚轮
+            // 滚出视野的光标不保留，回来时直接出现。
+            CaretDraw::Offscreen if app.focus == Focus::Editor && app.caret_scrolls() => {
+                app.motion.editor_input_caret = None;
+                app.motion.editor_caret_last = None;
+            }
             CaretDraw::Offscreen => app.caret_hidden(),
         }
+        // 输入判定按上一帧前台编辑区画完后的版本；本帧的输入从下一帧起触发。
+        app.motion.editor_input_revision = app.editor.active().map(|doc| (doc.id, doc.revision));
     }
 
     app.hits.folded = scratch.folded_hits;
@@ -507,6 +528,8 @@ enum CaretDraw {
     Offscreen,
     /// 光标画在目标处，不播放动画。
     Static,
+    /// 光标播放输入滑行，按记录的目标位置推进。
+    InputSliding(CaretTarget),
     /// 光标播放移动动画，按记录的目标位置推进。
     Sliding(CaretTarget),
 }

@@ -369,8 +369,10 @@ pub(super) fn draw_selection(
     }
 }
 
-/// 绘制光标，或输入法正在组字的文本及其中的光标；返回输入法候选框应对齐的矩形。
-pub(in crate::view) fn draw_caret(
+/// 绘制输入法正在组字的文字、底纹和下划线，返回输入法光标应对齐的矩形；不画光标竖线。
+///
+/// `x`、`y` 是组字文字的左边和所在行的上边缘，`baseline` 是所在行的基线。
+pub(in crate::view) fn draw_preedit(
     app: &App,
     frame: &mut Frame<'_>,
     x: f32,
@@ -381,12 +383,6 @@ pub(in crate::view) fn draw_caret(
     let p = &*app.palette;
     let (cell, tab_width) = (app.metrics.cell, app.editor.active_tab_width());
     let preedit = app.preedit_at(Focus::Editor);
-
-    if preedit.is_empty() {
-        caret_bar(app, frame, x, y, clip);
-        return caret_rect(x, y, app.fonts.line_height);
-    }
-
     let chars: Vec<char> = preedit.chars().collect();
     let cells = loose_cells(&chars, tab_width);
     let width = cells.iter().sum::<usize>() as f32 * cell;
@@ -415,11 +411,55 @@ pub(in crate::view) fn draw_caret(
         p.accent,
         clip,
     );
-    let at = preedit_cursor_x(app, preedit, &cells, x, cell);
-    if let Some(at) = at {
-        caret_bar(app, frame, at, y, clip);
+    preedit_caret_rect(app, preedit, &cells, x, y, cell)
+}
+
+/// 返回输入法组字中光标所在的矩形（窗口坐标）；输入法要求隐藏光标时在组字文字末尾。
+///
+/// 与 [`draw_preedit`] 使用同一套度量，供绘制前判断输入滑行的目标。
+pub(in crate::view) fn preedit_rect(app: &App, x: f32, y: f32) -> Rect {
+    let preedit = app.preedit_at(Focus::Editor);
+    let chars: Vec<char> = preedit.chars().collect();
+    let cells = loose_cells(&chars, app.editor.active_tab_width());
+    preedit_caret_rect(app, preedit, &cells, x, y, app.metrics.cell)
+}
+
+/// 返回组字文字中光标所在的矩形；没有组字光标时在文字末尾。
+fn preedit_caret_rect(
+    app: &App,
+    preedit: &str,
+    cells: &[usize],
+    x: f32,
+    y: f32,
+    cell: f32,
+) -> Rect {
+    let at = preedit_cursor_x(app, preedit, cells, x, cell)
+        .unwrap_or_else(|| x + cells.iter().sum::<usize>() as f32 * cell);
+    caret_rect(at, y, app.fonts.line_height)
+}
+
+/// 绘制光标，或输入法正在组字的文本及其中的光标；返回输入法候选框应对齐的矩形。
+pub(in crate::view) fn draw_caret(
+    app: &App,
+    frame: &mut Frame<'_>,
+    x: f32,
+    y: f32,
+    baseline: f32,
+    clip: Rect,
+) -> Rect {
+    let preedit = app.preedit_at(Focus::Editor);
+
+    if preedit.is_empty() {
+        caret_bar(app, frame, x, y, clip);
+        return caret_rect(x, y, app.fonts.line_height);
     }
-    caret_rect(at.unwrap_or(px), y, app.fonts.line_height)
+
+    let rect = draw_preedit(app, frame, x, y, baseline, clip);
+    // 输入法要求隐藏光标时不画竖线，只留下组字文字。
+    if app.preedit_cursor(preedit).is_some() {
+        caret_bar(app, frame, rect.x, y, clip);
+    }
+    rect
 }
 
 /// 返回按格排列的组字文字 `text` 中输入法光标的横坐标（[`App::preedit_cursor`]）：`cells` 是

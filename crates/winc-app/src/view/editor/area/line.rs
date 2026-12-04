@@ -5,7 +5,7 @@ use winc_config::{BracketGuides, RenderWhitespace, SmoothCaret};
 use winc_i18n::t;
 
 use super::*;
-use crate::app::animation::CaretTarget;
+use crate::app::animation::{CaretTarget, InputCaretGlide};
 use crate::app::hits::DiagnosticHit;
 use crate::app::vim::CaretShape;
 use winc_lsp::Severity;
@@ -917,8 +917,8 @@ impl Screen<'_> {
 
     /// 编辑区有焦点时绘制本行的光标；主光标的位置记录到 `ImeState::cursor`。
     ///
-    /// 播放移动动画时主光标不在这里画，而是把目标位置记入 `caret_motion`，由绘制文本区的
-    /// 代码在所有行画完之后按动画位置绘制。
+    /// 播放移动或输入动画时主光标不在这里画，而是把绘制方式记入 `CaretDraw`，由绘制文本区的
+    /// 代码在所有行画完之后按动画位置绘制；组字文字仍在这里画。
     fn draw_carets(
         &self,
         frame: &mut Frame<'_>,
@@ -945,14 +945,75 @@ impl Screen<'_> {
             return;
         }
         // 方块与下划线光标不播放移动动画；组字时改画竖线光标，标出输入法的光标位置。
-        let styled = (self.styled_caret).filter(|_| self.app.preedit_at(Focus::Editor).is_empty());
+        let preedit = app.preedit_at(Focus::Editor);
+        let preedit_empty = preedit.is_empty();
+        let styled = (self.styled_caret).filter(|_| preedit_empty);
         if let Some(pos) =
             caret_pos(self.caret_col).filter(|_| row.line == self.caret_line && self.focused)
         {
             let (part, x) = self.place(row, pos);
             let shift = part as f32 * lh;
-            let target = caret_rect(x, row.y + shift, lh);
-            if let Some(shape) = styled {
+            let y = row.y + shift;
+            let baseline = row.baseline + shift;
+            let target = match preedit_empty {
+                true => caret_rect(x, y, lh),
+                false => preedit_rect(app, x, y),
+            };
+            // 输入滑行只在光标可见的前台编辑区使用；后台窗格不读写前台的输入状态。
+            let foreground = !app.panes.drawing_background;
+            let revision = (self.doc.id, self.doc.revision);
+            let input_started = foreground
+                && (!preedit_empty
+                    || app
+                        .motion
+                        .editor_input_revision
+                        .is_some_and(|prev| prev.0 == revision.0 && prev.1 != revision.1));
+            let input_continues = foreground
+                && app
+                    .motion
+                    .editor_input_caret
+                    .is_some_and(|glide| glide.moving() && glide.same_caret(self.doc.id, pos));
+            // 组字光标由输入法要求隐藏时不画竖线；组字文字照常绘制。
+            let input_ok = foreground
+                && self.focused
+                && self.doc.selection.is_empty()
+                && self.doc.extra_selections().is_empty()
+                && self.motion.is_none()
+                && app.smooth_caret() != SmoothCaret::Off
+                && app.animations_on()
+                && self.vim_caret.is_none()
+                && !(preedit_empty && self.styled_caret.is_some())
+                && (preedit_empty || app.preedit_cursor(preedit).is_some());
+            let input_available = foreground
+                && (app
+                    .motion
+                    .editor_input_caret
+                    .is_some_and(|glide| glide.document() == revision.0)
+                    || app
+                        .motion
+                        .editor_caret_last
+                        .filter(|(doc, _)| *doc == revision.0)
+                        .is_some_and(|(_, last)| InputCaretGlide::moves(last, target)));
+            let input_starts = input_started && input_available;
+            let input_direct = input_started && input_ok && !input_available;
+            if input_ok && (input_starts || input_continues) {
+                // 组字文字先画在目标处；竖线留到所有行画完之后，按滑行位置绘制。
+                if !preedit_empty {
+                    draw_preedit(app, frame, x, y, baseline, text_rect);
+                }
+                *caret = CaretDraw::InputSliding(CaretTarget::new(
+                    self.doc.id,
+                    pos,
+                    target,
+                    app.caret_scrolls(),
+                ));
+                *ime_cursor = Some(target);
+            } else if input_direct {
+                // 首次输入没有上一帧位置，或目标远到直接跳过去：本帧直接画在目标处，
+                // 不落到旧的 120 ms 动画上。
+                *caret = CaretDraw::Static;
+                *ime_cursor = Some(draw_caret(app, frame, x, y, baseline, text_rect));
+            } else if let Some(shape) = styled {
                 *caret = CaretDraw::Static;
                 *ime_cursor = Some(target);
                 self.draw_shaped_caret(frame, row, pos, shape);
@@ -962,19 +1023,12 @@ impl Screen<'_> {
                     self.doc.id,
                     pos,
                     target,
-                    self.app.caret_scrolls(),
+                    app.caret_scrolls(),
                 ));
                 *ime_cursor = Some(target);
             } else {
                 *caret = CaretDraw::Static;
-                *ime_cursor = Some(draw_caret(
-                    app,
-                    frame,
-                    x,
-                    row.y + shift,
-                    row.baseline + shift,
-                    text_rect,
-                ));
+                *ime_cursor = Some(draw_caret(app, frame, x, y, baseline, text_rect));
             }
         }
         // 拖动文字时将放下的位置：一直显示，不随光标闪烁。
