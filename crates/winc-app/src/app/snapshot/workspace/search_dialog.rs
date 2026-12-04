@@ -481,7 +481,8 @@ fn press_to_maximize(app: &mut App) {
 }
 
 const PANEL_POSITIONS: [(bool, &str); 2] = [(false, "bottom"), (true, "right")];
-const PANEL_MAXIMIZERS: [(&str, fn(&mut App), Focus); 3] = [
+type PanelMaximizer = (&'static str, fn(&mut App), Focus);
+const PANEL_MAXIMIZERS: [PanelMaximizer; 3] = [
     ("drag", drag_to_maximize, Focus::SearchDock),
     (
         "button",
