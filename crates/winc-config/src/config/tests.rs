@@ -502,6 +502,7 @@ fn round_trips_through_json() {
         theme: Some(ThemeChoice::Dark),
         light_theme: Some("paper".to_string()),
         dark_theme: Some("ember".to_string()),
+        icon_theme: Some("material-icon-theme".to_string()),
         language: Some(LocaleChoice::Fixed(winc_i18n::Locale::EnUs)),
         markdown_remote_images: Some(false),
         markdown_text_width: Some(TextWidth::Wide),

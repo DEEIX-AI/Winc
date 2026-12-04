@@ -311,7 +311,7 @@ fn draw_dir_row(
     r.checkbox(app, frame, dir_check, cy, state);
     // 目录和文件的图标在同一列（宽 `FOLDER_WIDTH`）里居中，名字从同一处开始，
     // 两种行排得整齐。
-    icons::folder(frame, (icon_x, (cy - 6.0).round()), open, p.folder, list);
+    draw_folder_icon(frame, p, (icon_x, (cy - 6.0).round()), name, open, list);
     // 写全名、收回途中名字画到过渡中的宽度为止，侧栏外的部分由 `draw_commit_overflow`
     // 继续画。
     let name_end = if wanted || retracting {
@@ -451,7 +451,7 @@ fn draw_file_row(
     r.checkbox(app, frame, file_check, cy, app.git.commit.file_state(entry));
     // 未跟踪的整个目录在 Git 的输出里只有一项，画目录图标。文件图标在图标那一列里居中。
     if entry.is_dir {
-        icons::folder(frame, (icon_x, (cy - 6.0).round()), false, p.folder, list);
+        draw_folder_icon(frame, p, (icon_x, (cy - 6.0).round()), &name, false, list);
     } else {
         let inset = (icons::FOLDER_WIDTH - icons::FILE_WIDTH) / 2.0;
         draw_file_icon(frame, p, (icon_x + inset, cy), &name, list);

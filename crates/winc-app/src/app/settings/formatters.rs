@@ -466,6 +466,8 @@ impl App {
             Setting::SaveTheme => return self.save_theme_import(false),
             Setting::ReplaceTheme => return self.save_theme_import(true),
             Setting::CancelTheme => return self.cancel_theme_import(),
+            Setting::IconTheme => return self.open_icon_theme_menu(),
+            Setting::ImportIconTheme => return self.discover_icon_imports(),
             Setting::AddLanguage => (
                 MenuTarget::AddLanguage(Task::Format),
                 row.row.inset(4.0, 4.0),

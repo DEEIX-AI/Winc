@@ -3,7 +3,7 @@
 mod sources;
 #[cfg(test)]
 mod tests;
-pub(crate) use sources::{Source, installed};
+pub(crate) use sources::{Source, extensions, installed};
 
 use std::collections::BTreeMap;
 use std::io::Read;

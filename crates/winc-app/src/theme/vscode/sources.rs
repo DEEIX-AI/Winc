@@ -10,11 +10,19 @@ pub(crate) struct Source {
     pub(crate) dark: bool,
 }
 
-/// 返回可导入的主题以及个别扩展的读取错误。一个清单损坏时其余扩展仍可选择。
+/// VS Code 扩展登记表（`extensions.json`）中的一个扩展：id、所在目录和清单（`package.json`）。
+pub(crate) struct Extension {
+    pub(crate) id: String,
+    pub(crate) folder: PathBuf,
+    pub(crate) manifest: Json,
+}
+
+/// 返回 `root`（VS Code 的扩展目录）中登记的扩展以及个别扩展的读取错误。一个清单损坏时其余
+/// 扩展照常列出。
 #[allow(clippy::disallowed_methods, reason = "只检查本机 VS Code 的扩展登记表")]
-pub(crate) fn installed(root: &Path) -> (Vec<Source>, Vec<String>) {
+pub(crate) fn extensions(root: &Path) -> (Vec<Extension>, Vec<String>) {
     let index = root.join("extensions.json");
-    let mut themes = Vec::new();
+    let mut found = Vec::new();
     let mut errors = Vec::new();
     let mut scan = || -> Result<(), String> {
         match index.try_exists() {
@@ -50,52 +58,66 @@ pub(crate) fn installed(root: &Path) -> (Vec<Source>, Vec<String>) {
                 }
                 None => continue,
             };
-            let manifest = folder.join("package.json");
-            let pkg = match json(&manifest, &mut { BYTE_LIMIT }) {
-                Ok(pkg) => pkg,
+            let manifest = match json(&folder.join("package.json"), &mut { BYTE_LIMIT }) {
+                Ok(manifest) => manifest,
                 Err(error) => {
                     errors.push(error);
                     continue;
                 }
-            };
-            let Some(variants) = pkg
-                .get("contributes")
-                .and_then(|c| c.get("themes"))
-                .and_then(Json::as_array)
-            else {
-                continue;
             };
             let id = entry
                 .get("identifier")
                 .and_then(|i| i.get("id"))
                 .and_then(Json::as_str)
                 .unwrap_or("VS Code");
-            for variant in variants {
-                let get = |key| variant.get(key).and_then(Json::as_str);
-                let (Some(name), Some(file)) = (get("label").or_else(|| get("id")), get("path"))
-                else {
-                    errors.push(format!("{}: contributes.themes", manifest.display()));
-                    continue;
-                };
-                let path = match relative(&manifest, file) {
-                    Ok(p) => p,
-                    Err(error) => {
-                        errors.push(error);
-                        continue;
-                    }
-                };
-                themes.push(Source {
-                    name: name.to_owned(),
-                    extension: id.to_owned(),
-                    path,
-                    dark: !matches!(get("uiTheme"), Some("vs" | "hc-light")),
-                });
-            }
+            found.push(Extension {
+                id: id.to_owned(),
+                folder,
+                manifest,
+            });
         }
         Ok(())
     };
     if let Err(error) = scan() {
         errors.push(error);
+    }
+    (found, errors)
+}
+
+/// 返回可导入的主题以及个别扩展的读取错误。一个清单损坏时其余扩展仍可选择。
+pub(crate) fn installed(root: &Path) -> (Vec<Source>, Vec<String>) {
+    let (extensions, mut errors) = extensions(root);
+    let mut themes = Vec::new();
+    for extension in extensions {
+        let manifest = extension.folder.join("package.json");
+        let Some(variants) = extension
+            .manifest
+            .get("contributes")
+            .and_then(|c| c.get("themes"))
+            .and_then(Json::as_array)
+        else {
+            continue;
+        };
+        for variant in variants {
+            let get = |key| variant.get(key).and_then(Json::as_str);
+            let (Some(name), Some(file)) = (get("label").or_else(|| get("id")), get("path")) else {
+                errors.push(format!("{}: contributes.themes", manifest.display()));
+                continue;
+            };
+            let path = match relative(&manifest, file) {
+                Ok(p) => p,
+                Err(error) => {
+                    errors.push(error);
+                    continue;
+                }
+            };
+            themes.push(Source {
+                name: name.to_owned(),
+                extension: extension.id.clone(),
+                path,
+                dark: !matches!(get("uiTheme"), Some("vs" | "hc-light")),
+            });
+        }
     }
     themes.sort_by(|a, b| (&a.extension, &a.name).cmp(&(&b.extension, &b.name)));
     (themes, errors)

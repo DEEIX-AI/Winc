@@ -412,7 +412,8 @@ fn draw_tree_drag(app: &App, frame: &mut Frame<'_>) {
     let (card, icon_x, cy) = draw_drag_card(app, frame, name);
     let p = &*app.palette;
     if drag.kind == EntryKind::Dir {
-        icons::folder(frame, (icon_x, (cy - 6.0).round()), false, p.folder, card);
+        let top = (cy - 6.0).round();
+        draw_folder_icon(frame, p, (icon_x, top), &drag.name, false, card);
     } else {
         draw_file_icon(frame, p, (icon_x + 1.5, cy), &drag.name, card);
     }
@@ -751,11 +752,35 @@ fn draw_file_icon(
     file_name: &str,
     clip: Rect,
 ) -> f32 {
-    let (glyph, color) = p.file_icon(file_name);
-    // 不取整：文件图标均由线条构成，`cy` 本身落在半像素上（[`icon_center_y`]）；取整上沿会使图标
-    // 比同一行的侧栏开关、修改圆点、加号低约半个像素。
-    icons::file(frame, (x, cy - 7.5), glyph, color, clip);
+    // 选了图标主题时先用主题的图标，主题没有给出时画自带的。
+    let center = (x + icons::FILE_WIDTH / 2.0, cy);
+    if !crate::icon_theme::draw_file(frame, file_name, center, p.dark, clip) {
+        let (glyph, color) = p.file_icon(file_name);
+        // 不取整：文件图标均由线条构成，`cy` 本身落在半像素上（[`icon_center_y`]）；取整上沿会使
+        // 图标比同一行的侧栏开关、修改圆点、加号低约半个像素。
+        icons::file(frame, (x, cy - 7.5), glyph, color, clip);
+    }
     x + icons::FILE_WIDTH
+}
+
+/// 绘制目录图标，占 15×12 的位置，左上角在 `(x, top)`，同 [`icons::folder`]；`open` 为展开的
+/// 样子。选了图标主题时用主题给目录 `name` 的图标（合在一行的几级目录取最后一级）。
+fn draw_folder_icon(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    (x, top): (f32, f32),
+    name: &str,
+    open: bool,
+    clip: Rect,
+) {
+    let last = name
+        .rsplit(['/', '\\'])
+        .find(|s| !s.is_empty())
+        .unwrap_or(name);
+    let center = (x + icons::FOLDER_WIDTH / 2.0, top + 6.0);
+    if !crate::icon_theme::draw_folder(frame, last, open, center, p.dark, clip) {
+        icons::folder(frame, (x, top), open, p.folder, clip);
+    }
 }
 
 fn center(rect: Rect) -> (f32, f32) {

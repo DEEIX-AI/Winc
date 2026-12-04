@@ -819,3 +819,110 @@ fn vscode_theme_preview_cancel_save_copy_and_replace() {
     assert_eq!(*saved.palette, *app.palette);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// 把 `files`（包中路径、内容）写成不压缩的 zip，当作 `.vsix` 包。读取时不核对 CRC，写 0。
+fn stored_zip(files: &[(&str, &str)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, content) in files {
+        let offset = out.len() as u32;
+        let (size, len) = (content.len() as u32, name.len() as u16);
+        out.extend(0x0403_4b50u32.to_le_bytes());
+        out.extend([20, 0, 0, 0, 0, 0]);
+        out.extend([0; 8]);
+        out.extend(size.to_le_bytes());
+        out.extend(size.to_le_bytes());
+        out.extend(len.to_le_bytes());
+        out.extend([0, 0]);
+        out.extend(name.as_bytes());
+        out.extend(content.as_bytes());
+        central.extend(0x0201_4b50u32.to_le_bytes());
+        central.extend([20, 0, 20, 0, 0, 0, 0, 0]);
+        central.extend([0; 8]);
+        central.extend(size.to_le_bytes());
+        central.extend(size.to_le_bytes());
+        central.extend(len.to_le_bytes());
+        central.extend([0; 12]);
+        central.extend(offset.to_le_bytes());
+        central.extend(name.as_bytes());
+    }
+    let start = out.len() as u32;
+    out.extend(&central);
+    out.extend(0x0605_4b50u32.to_le_bytes());
+    out.extend([0; 4]);
+    out.extend((files.len() as u16).to_le_bytes());
+    out.extend((files.len() as u16).to_le_bytes());
+    out.extend((central.len() as u32).to_le_bytes());
+    out.extend(start.to_le_bytes());
+    out.extend([0, 0]);
+    out
+}
+
+#[test]
+fn icon_theme_install_choose_reset_and_remove() {
+    let (mut app, root) = theme_app("icon-theme");
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>"#;
+    let vsix = stored_zip(&[
+        (
+            "extension/package.json",
+            r#"{ "publisher": "Demo", "name": "demo-icons", "contributes": { "iconThemes": [
+                 { "id": "demo-icons", "label": "Demo Icons", "path": "./theme.json" } ] } }"#,
+        ),
+        (
+            "extension/theme.json",
+            r#"{ "iconDefinitions": { "f": { "iconPath": "./f.svg" } }, "file": "f", "folder": "f" }"#,
+        ),
+        ("extension/f.svg", svg),
+    ]);
+    let path = root.join("demo.vsix");
+    std::fs::write(&path, &vsix).unwrap();
+    app.open_settings();
+    app.settings.motion = None;
+    app.settings_show_page(SettingsPage::Appearance);
+    assert_eq!(app.choice_text(Setting::IconTheme).0, "Winc");
+
+    // 选了 `.vsix` 文件：装进配置目录旁的 `icon-themes`，立即换用。
+    app.on_picked(Pick::IconThemeVsix, Some(path.clone()));
+    assert_eq!(app.config.icon_theme.as_deref(), Some("demo-icons"));
+    assert!(root.join("icon-themes/Demo.demo-icons/f.svg").is_file());
+    let theme = crate::icon_theme::current().expect("换上了刚装的主题");
+    assert!(theme.file_icon("anything.xyz", true).is_some());
+    assert_eq!(app.choice_text(Setting::IconTheme).0, "Demo Icons");
+    shoot_if_asked(&mut app, "icon-theme-installed");
+
+    // 菜单：第一项是自带的图标，当前的主题打勾。
+    app.open_context_menu(MenuTarget::IconTheme, (0.0, 0.0));
+    assert_eq!(app.menu_label(MenuCommand::IconTheme(0)).title, "Winc");
+    assert_eq!(
+        app.menu_label(MenuCommand::IconTheme(1)).title,
+        "Demo Icons"
+    );
+    assert!(app.menu_checked(MenuCommand::IconTheme(1)));
+    app.run_menu_command(MenuCommand::IconTheme(0));
+    assert_eq!(app.config.icon_theme, None);
+    assert!(crate::icon_theme::current().is_none());
+    app.open_context_menu(MenuTarget::IconTheme, (0.0, 0.0));
+    app.run_menu_command(MenuCommand::IconTheme(1));
+    assert!(crate::icon_theme::current().is_some());
+
+    // 恢复默认：改回自带的图标。
+    app.settings_reset(Setting::IconTheme);
+    assert_eq!(app.config.icon_theme, None);
+    assert!(crate::icon_theme::current().is_none());
+
+    // 删除：扩展的目录不在了，改回自带的图标。
+    app.open_context_menu(MenuTarget::IconTheme, (0.0, 0.0));
+    app.run_menu_command(MenuCommand::IconTheme(1));
+    app.open_context_menu(MenuTarget::IconTheme, (0.0, 0.0));
+    app.run_menu_command(MenuCommand::RemoveIconTheme);
+    assert_eq!(app.config.icon_theme, None);
+    assert!(crate::icon_theme::current().is_none());
+    assert!(!root.join("icon-themes/Demo.demo-icons").exists());
+    assert!(app.settings.icons.themes.is_empty());
+
+    // 不是扩展的文件：提示失败，配置不变。
+    std::fs::write(&path, b"not a zip").unwrap();
+    app.on_picked(Pick::IconThemeVsix, Some(path));
+    assert_eq!(app.config.icon_theme, None);
+    std::fs::remove_dir_all(root).unwrap();
+}

@@ -30,6 +30,9 @@ arboard.workspace = true
 notify.workspace = true
 unicode-segmentation.workspace = true
 roxmltree.workspace = true
+# 图标主题：字体图标的字形（swash）和 WOFF 字体的解压（miniz_oxide），都已在依赖树里。
+swash.workspace = true
+miniz_oxide.workspace = true
 tempfile = "3"
 
 # 全局分配器（large_alloc.rs，仅 macOS）的 mmap、munmap，测量（bench.rs）的 getrusage。

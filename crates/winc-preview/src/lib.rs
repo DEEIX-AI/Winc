@@ -9,6 +9,7 @@
 // 测试直接在本机的临时目录中准备和检查文件。
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+pub mod archive;
 mod convert;
 pub mod docx;
 pub mod epub;

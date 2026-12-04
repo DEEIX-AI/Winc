@@ -172,6 +172,9 @@ pub struct Config {
     pub light_theme: Option<String>,
     /// 深色外观时用的主题（主题的名字，如 `ember`）；没写时用默认的。
     pub dark_theme: Option<String>,
+    /// 文件图标主题：VS Code 格式图标主题的 id（如 `material-icon-theme`），取自
+    /// [`icon_themes_dir`] 中安装的扩展；没写时用 Winc 自带的图标。
+    pub icon_theme: Option<String>,
     /// 界面语言：`auto` 跟随系统的首选语言，或语言标签（如 `en-US`）指定一种语言。
     pub language: Option<LocaleChoice>,
     /// Markdown 预览是否联网加载网址的图片（README 里的徽章、截图），默认为是。
@@ -1209,6 +1212,14 @@ pub fn config_path() -> Option<PathBuf> {
 /// 主题存放在 [`config_path`] 对应目录下的 `themes` 子目录中，便携版使用便携数据目录。
 pub fn themes_dir() -> Option<PathBuf> {
     config_dir().map(|dir| dir.join("themes"))
+}
+
+/// 返回文件图标主题的目录，无法确定用户配置目录时返回 `None`。
+///
+/// 每个子目录是一个安装好的 VS Code 扩展（只含清单、图标主题文件和它用到的图标），在
+/// [`config_path`] 对应目录下的 `icon-themes` 中，便携版使用便携数据目录。
+pub fn icon_themes_dir() -> Option<PathBuf> {
+    config_dir().map(|dir| dir.join("icon-themes"))
 }
 
 /// 返回项目配置文件的路径：`root`（打开的目录）下的 `.winc/config.json`。

@@ -19,6 +19,7 @@ mod credentials;
 mod elevated;
 mod field;
 mod frame_log;
+mod icon_theme;
 mod icons;
 mod instance;
 mod keymap;
@@ -128,6 +129,11 @@ pub fn run() {
     let (config, mut problems) = Config::load();
     set_locale(config.language.unwrap_or_default().resolve());
     problems.extend(keymap::install_from(&config));
+    // 图标主题在第一帧之前读入，文件树一出现就是所选主题的图标。
+    let icon_themes = winc_config::icon_themes_dir();
+    if let Err(problem) = icon_theme::apply(icon_themes.as_deref(), config.icon_theme.as_deref()) {
+        problems.push(problem);
+    }
     app::install_extension_languages(&config);
     for problem in &problems {
         eprintln!("winc: {problem}");

@@ -181,3 +181,60 @@ fn snapshot_tab_drag() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 截图：选了 VS Code 图标主题时的文件树和设置中「文件图标」一组。主题从下载好的 `.vsix`
+/// 装进临时目录：
+/// `WINC_ICON_THEME_VSIX=/path/x.vsix cargo test -p winc-app snapshot_icon_theme -- --ignored`。
+#[test]
+#[ignore = "截图，手动运行"]
+fn snapshot_icon_theme() {
+    use crate::icon_theme::{self, store};
+    let Some(vsix) = std::env::var_os("WINC_ICON_THEME_VSIX") else {
+        return;
+    };
+    let bytes = std::fs::read(vsix).unwrap();
+    let themes_dir = tempfile::tempdir().unwrap();
+    let installed = store::install(&store::Vsix::open(&bytes).unwrap(), themes_dir.path()).unwrap();
+    let theme = installed[0].clone();
+    icon_theme::reload(Some(themes_dir.path()), &theme.id).unwrap();
+
+    let dir = sample_folder("icon-theme-shot");
+    for name in ["src", "tests", "node_modules", ".github"] {
+        std::fs::create_dir_all(dir.join(name)).unwrap();
+    }
+    for name in [
+        "README.md",
+        "package.json",
+        "tsconfig.json",
+        ".gitignore",
+        "index.tsx",
+        "main.py",
+        "LICENSE",
+        "build.sh",
+        "logo.svg",
+    ] {
+        std::fs::write(dir.join(name), "").unwrap();
+    }
+    std::fs::write(dir.join("src/lib.rs"), "").unwrap();
+
+    for dark in [false, true] {
+        let mode = if dark { "dark" } else { "light" };
+        let mut app = app_with(&dir.join("short.rs"), dark);
+        app.config.icon_theme = Some(theme.id.clone());
+        let src = row_of(&app, "src");
+        app.set_dir_expanded(src, Some(true));
+        app.on_mouse_move(900.0, 500.0);
+        shoot(&mut app, &format!("icon-theme-tree-{mode}"));
+
+        app.open_settings();
+        app.settings.icons.themes = installed.clone();
+        app.settings_show_page(SettingsPage::Appearance);
+        app.settings.selected = Setting::ImportIconTheme;
+        app.settings_scroll_into_view();
+        shoot(&mut app, &format!("icon-theme-settings-{mode}"));
+        app.open_context_menu(MenuTarget::IconTheme, (700.0, 300.0));
+        shoot(&mut app, &format!("icon-theme-menu-{mode}"));
+    }
+    icon_theme::set_current(None);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

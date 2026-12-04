@@ -249,6 +249,16 @@ impl App {
                 }
                 _ => {}
             },
+            MenuTarget::IconTheme => match command {
+                MenuCommand::IconTheme(i) => self.set_icon_theme(i),
+                MenuCommand::RemoveIconTheme => self.remove_icon_theme(),
+                _ => {}
+            },
+            MenuTarget::ImportIconTheme => match command {
+                MenuCommand::IconThemeVsix => self.pick(Pick::IconThemeVsix),
+                MenuCommand::ImportIconTheme(i) => self.import_vscode_icon_theme(i),
+                _ => {}
+            },
             MenuTarget::SkipOnSave => {
                 if let MenuCommand::SkipOnSave(i) = command
                     && let Some(&language) = winc_syntax::languages().get(i)

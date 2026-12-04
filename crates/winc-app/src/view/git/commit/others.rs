@@ -81,13 +81,8 @@ pub(super) fn draw_other_rows(
                         list,
                     );
                     let icon_x = arrow + check_gap(app) + ICON;
-                    icons::folder(
-                        frame,
-                        (icon_x, (cy - 6.0).round()),
-                        open,
-                        app.palette.folder,
-                        list,
-                    );
+                    let top = (cy - 6.0).round();
+                    draw_folder_icon(frame, &app.palette, (icon_x, top), label, open, list);
                     let text_x = icon_x + icons::FOLDER_WIDTH + LABEL_GAP;
                     let strip = hovered.then(|| actions_home(band, actions.len(), 0.0));
                     let end = strip.map_or(band.right() - 6.0, |s| s.first.x - 4.0);
@@ -627,7 +622,7 @@ fn draw_other_file(
     let icon_x = check + ICON;
     let text_x = icon_x + icons::FOLDER_WIDTH + LABEL_GAP;
     if is_dir {
-        icons::folder(frame, (icon_x, (cy - 6.0).round()), false, p.folder, list);
+        draw_folder_icon(frame, p, (icon_x, (cy - 6.0).round()), &name, false, list);
     } else {
         let inset = (icons::FOLDER_WIDTH - icons::FILE_WIDTH) / 2.0;
         draw_file_icon(frame, p, (icon_x + inset, cy), &name, list);

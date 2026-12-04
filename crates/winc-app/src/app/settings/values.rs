@@ -17,6 +17,8 @@ impl App {
         if setting == Setting::Language {
             let choice = self.config.language.unwrap_or_default();
             (crate::layout::locale_label(choice).to_owned(), false)
+        } else if setting == Setting::IconTheme {
+            (self.icon_theme_label(), false)
         } else if setting == Setting::RenderWhitespace {
             let choice = self.config.render_whitespace.unwrap_or_default();
             (crate::layout::whitespace_label(choice).to_owned(), false)

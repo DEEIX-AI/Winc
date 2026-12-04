@@ -35,6 +35,8 @@ pub enum Pick {
     ImportSettings,
     /// 导入 VS Code 的 JSON 或 JSONC 主题文件。
     ImportTheme,
+    /// 安装 VS Code 扩展的 `.vsix` 包中的图标主题。
+    IconThemeVsix,
 }
 
 impl Pick {

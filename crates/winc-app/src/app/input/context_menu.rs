@@ -184,6 +184,15 @@ pub enum MenuCommand {
     ImportThemeFile,
     /// 扩展清单列出的第几个配色主题。
     ImportTheme(usize),
+    /// 换用第几个图标主题：0 是 Winc 自带的图标，其余是 `SettingsState::icon_themes` 中的
+    /// 第 n - 1 个。
+    IconTheme(usize),
+    /// 删除当前的图标主题。
+    RemoveIconTheme,
+    /// 选择本地的 `.vsix` 文件安装图标主题。
+    IconThemeVsix,
+    /// 导入 VS Code 已安装的扩展中的第几个图标主题。
+    ImportIconTheme(usize),
     /// 在文件树中显示并选中该文件。
     RevealInTree,
     /// 标签列表：切换到指定标签，参数为 `documents` 的下标。
@@ -734,6 +743,10 @@ impl MenuCommand {
             MenuCommand::ResetAllShortcuts => t!("menu-shortcuts-reset-all"),
             MenuCommand::ImportThemeFile => t!("theme-import-file"),
             MenuCommand::ImportTheme(_) => "",
+            MenuCommand::IconTheme(_)
+            | MenuCommand::ImportIconTheme(_)
+            | MenuCommand::RemoveIconTheme => "",
+            MenuCommand::IconThemeVsix => t!("menu-icon-theme-vsix"),
             MenuCommand::EditTheme => t!("menu-edit-theme"),
             MenuCommand::DeleteTheme => t!("menu-delete-theme"),
             MenuCommand::CloseAll => t!("cmd-close-all-tabs"),
@@ -1290,6 +1303,10 @@ pub enum MenuTarget {
     ThemeFile(bool, usize),
     /// 外观设置中的 VS Code 配色来源菜单。
     ImportTheme,
+    /// 外观设置中「图标主题」一行的值。
+    IconTheme,
+    /// 外观设置中图标主题的导入来源：`.vsix` 文件、VS Code 已安装的扩展。
+    ImportIconTheme,
     /// 「快捷键」页「键位方案」一行的值。
     Keymap,
     /// 状态栏中一个文档的语言。

@@ -60,13 +60,8 @@ pub(super) fn draw_dir_row(
     icons::chevron_turned(frame, chevron, 6.0, turned * FRAC_PI_2, p.text_dim, clip);
     // 文件夹图标比文件图标宽：左边往外让 1.5，名字与图标的间距和文件行相近，同文件视图。
     let top = (cy - 6.0).round();
-    icons::folder(
-        frame,
-        (row.x + PANEL_LEFT - 1.5, top),
-        turned > 0.5,
-        p.folder,
-        clip,
-    );
+    let at = (row.x + PANEL_LEFT - 1.5, top);
+    draw_folder_icon(frame, p, at, &dir.label, turned > 0.5, clip);
 
     let right = draw_count(app, frame, dir.matches, end, clip) - end.pad;
     let x = row.x + PANEL_TEXT;

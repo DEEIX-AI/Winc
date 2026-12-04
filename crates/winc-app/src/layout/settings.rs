@@ -251,6 +251,10 @@ pub enum Setting {
     ReplaceTheme,
     /// 放弃预览。
     CancelTheme,
+    /// 文件图标主题（`iconTheme`）：Winc 自带的图标或安装好的 VS Code 图标主题。
+    IconTheme,
+    /// 从 VS Code 已安装的扩展或本地 `.vsix` 文件导入图标主题。
+    ImportIconTheme,
     /// 新建终端时运行的 shell（`terminal.shell`）。
     TerminalShell,
     /// 终端面板的位置：编辑区下方或右侧。
@@ -400,6 +404,7 @@ impl Setting {
         use Setting as S;
         Some(match self {
             S::Theme => "theme",
+            S::IconTheme => "iconTheme",
             S::LightTheme => "lightTheme",
             S::DarkTheme => "darkTheme",
             S::Language => "language",
@@ -540,6 +545,7 @@ impl Setting {
             | S::SaveTheme
             | S::ReplaceTheme
             | S::CancelTheme => return None,
+            S::ImportIconTheme => return None,
             S::ExplorerMenu | S::FileAssociations => return None,
             S::ExportSettings | S::ImportSettings => return None,
         })
@@ -648,6 +654,8 @@ impl Setting {
             Setting::SaveTheme => t!("theme-import-save"),
             Setting::ReplaceTheme => t!("theme-import-replace"),
             Setting::CancelTheme => t!("common-cancel"),
+            Setting::IconTheme => t!("settings-icon-theme"),
+            Setting::ImportIconTheme => t!("settings-icon-theme-import"),
             Setting::NewTheme(_) => t!("settings-theme-new"),
             Setting::TerminalShell => t!("settings-terminal-shell"),
             Setting::TerminalPosition => t!("settings-terminal-position"),
@@ -981,6 +989,7 @@ impl Setting {
             | Setting::GitLogPlacement
             | Setting::GitPullMode
             | Setting::AiProtocol
+            | Setting::IconTheme
             | Setting::Keymap => SettingControl::Choice,
             Setting::AddLanguage
             | Setting::AddFixLanguage
@@ -989,7 +998,8 @@ impl Setting {
             | Setting::ImportTheme
             | Setting::SaveTheme
             | Setting::ReplaceTheme
-            | Setting::CancelTheme => SettingControl::Action,
+            | Setting::CancelTheme
+            | Setting::ImportIconTheme => SettingControl::Action,
             Setting::KeySearch => SettingControl::Search,
             Setting::Version => SettingControl::Product,
             Setting::ThemePreview => SettingControl::Preview,

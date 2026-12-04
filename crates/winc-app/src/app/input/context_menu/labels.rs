@@ -23,6 +23,25 @@ impl App {
                     .get(i)
                     .map_or("", |source| &source.name),
             ),
+            MenuCommand::IconTheme(0) => MenuLabel::plain(t!("settings-icon-theme-winc")),
+            MenuCommand::IconTheme(i) => MenuLabel::plain(
+                self.settings
+                    .icons
+                    .themes
+                    .get(i - 1)
+                    .map_or("", |theme| &theme.label),
+            ),
+            MenuCommand::RemoveIconTheme => {
+                let name = self.icon_theme_label();
+                MenuLabel::plain(&t!("menu-icon-theme-remove", name = name.as_str()))
+            }
+            MenuCommand::ImportIconTheme(i) => MenuLabel::plain(
+                self.settings
+                    .icons
+                    .imports
+                    .get(i)
+                    .map_or("", |theme| &theme.label),
+            ),
             MenuCommand::NamedTheme(dark, i) => {
                 MenuLabel::plain(self.themes.list(dark).get(i).map_or("", ThemeEntry::name))
             }

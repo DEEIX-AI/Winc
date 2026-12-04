@@ -173,6 +173,18 @@ impl App {
                     == Some(&self.config.language.unwrap_or_default())
             }
             MenuCommand::NamedTheme(dark, i) => self.theme_slot(dark) == i,
+            MenuCommand::IconTheme(i) => {
+                let chosen = self.config.icon_theme.as_deref();
+                match i {
+                    0 => chosen.is_none(),
+                    i => self
+                        .settings
+                        .icons
+                        .themes
+                        .get(i - 1)
+                        .is_some_and(|theme| Some(theme.id.as_str()) == chosen),
+                }
+            }
             MenuCommand::KeymapPreset(preset) => crate::keymap::current_preset() == preset,
             MenuCommand::Whitespace(i) => {
                 winc_config::RenderWhitespace::ALL.get(i)

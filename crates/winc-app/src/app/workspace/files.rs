@@ -10,6 +10,9 @@ use winc_i18n::t;
 
 use super::*;
 use crate::app::settings::{EXPORTED_SETTINGS, SETTINGS_EXTENSIONS};
+
+/// 安装图标主题时可选的文件：VS Code 扩展的包。
+const VSIX_EXTENSIONS: &[&str] = &["vsix"];
 use crate::system;
 
 mod pick;
@@ -1141,6 +1144,7 @@ impl App {
             | Pick::OpenProject
             | Pick::ImportSettings
             | Pick::ImportTheme
+            | Pick::IconThemeVsix
             | Pick::Download(_) => (String::new(), None),
         };
 
@@ -1166,6 +1170,11 @@ impl App {
                     files: true,
                     dir: None,
                     types: SETTINGS_EXTENSIONS,
+                },
+                Pick::IconThemeVsix => Panel::Open {
+                    files: true,
+                    dir: None,
+                    types: VSIX_EXTENSIONS,
                 },
                 Pick::OpenFolder
                 | Pick::FolderOf(_)
@@ -1229,6 +1238,14 @@ impl App {
                         types: Some((filter, SETTINGS_EXTENSIONS)),
                     };
                     (choose, title)
+                }
+                Pick::IconThemeVsix => {
+                    let choose = Choose::Open {
+                        directory: false,
+                        dir: None,
+                        types: Some((t!("icon-theme-vsix-files"), VSIX_EXTENSIONS)),
+                    };
+                    (choose, t!("menu-icon-theme-vsix"))
                 }
                 Pick::KeyFile => {
                     let choose = Choose::Open {
@@ -1307,6 +1324,7 @@ impl App {
                 Pick::SaveProject => t!("cmd-save-project-as"),
                 Pick::ExportSettings => t!("cmd-export-settings"),
                 Pick::ImportTheme => t!("theme-import-file"),
+                Pick::IconThemeVsix => t!("menu-icon-theme-vsix"),
                 Pick::ImportSettings => t!("cmd-import-settings"),
                 Pick::Download(_) => t!("menu-download"),
             };
@@ -1328,6 +1346,9 @@ impl App {
                 };
                 dialog = dialog.add_filter(filter, SETTINGS_EXTENSIONS);
             }
+            if matches!(kind, Pick::IconThemeVsix) {
+                dialog = dialog.add_filter(t!("icon-theme-vsix-files"), VSIX_EXTENSIONS);
+            }
             // 对话框有自己的消息循环，在后台线程上等待关闭，事件循环正常运行。
             std::thread::spawn(move || {
                 // 从发行版内用户的主目录开始，查不到时从根目录开始。查询可能要等发行版启动，
@@ -1347,6 +1368,7 @@ impl App {
                     | Pick::KeyFile
                     | Pick::OpenProject
                     | Pick::ImportTheme
+                    | Pick::IconThemeVsix
                     | Pick::ImportSettings => dialog.pick_file(),
                     Pick::OpenFolder
                     | Pick::FolderOf(_)
@@ -1408,6 +1430,7 @@ impl App {
             | Pick::OpenProject
             | Pick::ExportSettings
             | Pick::ImportTheme
+            | Pick::IconThemeVsix
             | Pick::ImportSettings => None,
         };
 
@@ -1425,6 +1448,7 @@ impl App {
             Pick::OpenProject => self.open_from_outside(&path),
             Pick::ExportSettings => self.export_settings(&path),
             Pick::ImportTheme => self.preview_theme_import(&path, None),
+            Pick::IconThemeVsix => self.install_icon_vsix(&path),
             Pick::ImportSettings => self.import_settings(&path),
             Pick::SaveAs(id) => {
                 if self.save_picked(id, path)

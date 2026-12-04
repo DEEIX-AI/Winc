@@ -213,6 +213,8 @@ pub enum UserEvent {
     ThemesLoaded(Instant, Box<(Themes, Vec<String>)>),
     /// 已读取导入主题的扩展清单或配色文件。
     ThemeImportReady,
+    /// 图标主题的搜索、安装或导入来源的读取完成了一项。
+    IconThemeReady,
     /// 右键菜单中选中一项，参数是 `AppKit` 菜单项的编号（`tag`）。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     MenuCommand(isize),
@@ -1044,6 +1046,7 @@ impl App {
             UserEvent::FormatPlanned => self.poll_formatting(),
             UserEvent::ToolsPlanned => self.poll_tool_plans(),
             UserEvent::ThemeImportReady => self.finish_theme_import(),
+            UserEvent::IconThemeReady => self.finish_icon_work(),
             UserEvent::FileWorked => self.poll_file_work(),
             UserEvent::GitMergeSides => self.poll_merge_sides(),
             UserEvent::GitLog => self.poll_log(),

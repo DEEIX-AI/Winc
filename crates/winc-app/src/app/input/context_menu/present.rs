@@ -401,6 +401,33 @@ impl App {
                 }
                 entries
             }
+            MenuTarget::IconTheme => {
+                let mut entries: Vec<_> = (0..=self.settings.icons.themes.len())
+                    .map(|i| MenuEntry::Item(MenuCommand::IconTheme(i), true))
+                    .collect();
+                if self.config.icon_theme.is_some() {
+                    entries.push(MenuEntry::Separator);
+                    entries.push(MenuEntry::Item(MenuCommand::RemoveIconTheme, true));
+                }
+                entries
+            }
+            MenuTarget::ImportIconTheme => {
+                let mut entries = vec![MenuEntry::Item(MenuCommand::IconThemeVsix, true)];
+                let mut offset = 0;
+                for group in self
+                    .settings
+                    .icons
+                    .imports
+                    .chunk_by(|a, b| a.extension == b.extension)
+                {
+                    let items = (offset..offset + group.len())
+                        .map(|i| MenuEntry::Item(MenuCommand::ImportIconTheme(i), true))
+                        .collect();
+                    entries.push(MenuEntry::Submenu(group[0].extension.clone(), items));
+                    offset += group.len();
+                }
+                entries
+            }
             MenuTarget::SkipOnSave => skip_menu(&self.settings.listed.format),
             MenuTarget::Locale => locale_menu(),
             MenuTarget::NamedTheme(dark) => (0..self.themes.list(*dark).len())
@@ -1073,6 +1100,7 @@ impl App {
                 | MenuTarget::LatexProblems
                 | MenuTarget::Locale
                 | MenuTarget::NamedTheme(_)
+                | MenuTarget::IconTheme
                 | MenuTarget::Whitespace
                 | MenuTarget::BracketGuides(_)
                 | MenuTarget::VimClipboard
@@ -1104,6 +1132,7 @@ impl App {
         // 设置中语言、字体等选项的菜单不窄于弹出它的控件。
         let control = match target {
             MenuTarget::Locale => Some(Setting::Language),
+            MenuTarget::IconTheme => Some(Setting::IconTheme),
             MenuTarget::Whitespace => Some(Setting::RenderWhitespace),
             MenuTarget::BracketGuides(setting) => Some(setting),
             MenuTarget::VimClipboard => Some(Setting::VimClipboard),

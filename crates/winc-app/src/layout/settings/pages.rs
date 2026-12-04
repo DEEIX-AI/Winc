@@ -169,6 +169,10 @@ impl SettingsPage {
                         vec![S::DarkTheme, S::NewTheme(true)],
                     ),
                     group(
+                        t!("settings-group-icon-theme"),
+                        vec![S::IconTheme, S::ImportIconTheme],
+                    ),
+                    group(
                         t!("settings-group-font"),
                         vec![S::UiFont, S::UiSize, S::FontWeight],
                     ),
@@ -481,7 +485,9 @@ impl Setting {
             | S::ThemePreview
             | S::SaveTheme
             | S::ReplaceTheme
-            | S::CancelTheme => SettingsPage::Appearance,
+            | S::CancelTheme
+            | S::IconTheme
+            | S::ImportIconTheme => SettingsPage::Appearance,
             S::EditorFont
             | S::EditorSize
             | S::EditorLineHeight
