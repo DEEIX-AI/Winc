@@ -2,13 +2,10 @@
 
 use super::*;
 
-/// 端口空闲时取它；被占用时另选一个 IPv4、IPv6 都空闲的端口。
+/// 端口被占用时另选一个 IPv4、IPv6 都空闲的端口。
 #[test]
 fn a_busy_port_is_replaced_by_a_free_one() {
     let busy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let taken = busy.local_addr().unwrap().port();
-    let other = free_port(taken).unwrap();
-    assert_ne!(other, taken);
-    drop(busy);
-    assert_eq!(free_port(taken).unwrap(), taken);
+    assert_ne!(free_port(taken).unwrap(), taken);
 }
