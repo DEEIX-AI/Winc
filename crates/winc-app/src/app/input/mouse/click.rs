@@ -44,11 +44,6 @@ impl App {
         self.dismiss_lsp_tooltip();
         self.dismiss_lsp_hover();
         self.scroll.keyed = false;
-        // 选择面板的动画期间高度还在变，而点击按最终的布局：先取消动画，使显示直接到位。
-        if self.overlays.picker.fold.take().is_some() {
-            self.relayout();
-        }
-        let (x, y) = self.pointer.mouse;
         if button == MouseButton::Left
             && !self.picker_chooses_form_base()
             && self
@@ -78,6 +73,27 @@ impl App {
         let control_click = cfg!(target_os = "macos")
             && button == MouseButton::Left
             && self.pointer.modifiers.control_key();
+        // 列表的滚动条位于浮层内。按下时抓住当前绘制的滑块，再开始拖动，避免把按下交给后面的窗格。
+        if button == MouseButton::Left
+            && !control_click
+            && !self.settings.open
+            && (self.overlays.form_dialog.is_none() || self.picker_chooses_form_base())
+            && (self.overlays.picker.open || self.search_dialog.open || self.docked_search_shown())
+            && let Target::Scrollbar(bar @ Scrollbar::Results(list), mut grab) =
+                self.target_at(x, y)
+        {
+            if list == ResultList::Picker && self.overlays.picker.fold.is_some() {
+                let Some(settled_grab) = self.grab_after_picker_fold(x, y) else {
+                    return;
+                };
+                grab = settled_grab;
+            }
+            self.scroll.wheel.glide = None;
+            self.grab_scrollbar(bar, grab);
+            return;
+        }
+        // 选择面板的折叠动画期间仍按最终布局判断行的点击。
+        self.finish_picker_fold();
         if self.picker_chooses_form_base() {
             if button == MouseButton::Left && !control_click {
                 self.click_picker(x, y);
@@ -290,6 +306,9 @@ impl App {
             }
             Target::SearchDialog(part) => self.press_search_dialog(part, x, y),
             Target::SearchDock(part) => self.press_docked_search(part, x, y),
+            Target::Scrollbar(bar @ Scrollbar::Results(_), grab) => {
+                self.grab_scrollbar(bar, grab);
+            }
             _ if self.overlays.picker.open => self.close_picker(),
             Target::Scrollbar(
                 bar @ (Scrollbar::Panel
@@ -623,6 +642,23 @@ impl App {
                 self.terminal_dragging(true);
             }
         }
+    }
+
+    /// 抓住动画中的滑块时保留当前列表位置，并按稳定后的滑块重算指针偏移。
+    fn grab_after_picker_fold(&mut self, x: f32, y: f32) -> Option<f32> {
+        let geometry = self.picker_results_geometry()?;
+        let thumb = geometry.thumb()?;
+        let held_thumb = (thumb.y..thumb.bottom()).contains(&y);
+        self.finish_picker_fold();
+        if held_thumb {
+            self.set_picker_scroll_from_scrollbar(geometry.scroll);
+            let thumb = self.picker_results_geometry()?.thumb()?;
+            return Some(y - thumb.y);
+        }
+        let Target::Scrollbar(_, grab) = self.result_scrollbar_at(ResultList::Picker, x, y)? else {
+            return None;
+        };
+        Some(grab)
     }
 
     /// 按下滚动条 `bar`，抓住滑块 `grab` 处开始拖；点在轨道上时滑块立即跳到鼠标处，

@@ -49,6 +49,20 @@ impl App {
         if self.alert_mouse_move(x, y) || self.popup_mouse_move(x, y) {
             return;
         }
+        if let Drag::Scrollbar {
+            bar: bar @ Scrollbar::Results(list),
+            grab,
+        } = self.pointer.drag
+        {
+            if !self.settings.open
+                && (self.overlays.form_dialog.is_none() || self.picker_chooses_form_base())
+            {
+                self.drag_result_scrollbar(list, y, grab);
+                self.set_hover(Hover::Scrollbar(bar));
+                self.update_cursor_icon();
+            }
+            return;
+        }
         // 「未提交的更改」中在某一段的差异上：交给那一段（按着鼠标时交给按下的那一段）。
         if self.combined_takes_pointer(x, y) && self.combined_mouse_move(x, y) {
             return;
@@ -501,9 +515,9 @@ impl App {
                 }
                 self.request_redraw();
             }
-            // 设置浮层打开时已在前面的分支处理，不会执行到此处。
+            // 设置和结果列表的滚动条已在前面的分支处理。
             Drag::Scrollbar {
-                bar: Scrollbar::Settings | Scrollbar::SettingsNav,
+                bar: Scrollbar::Settings | Scrollbar::SettingsNav | Scrollbar::Results(_),
                 ..
             } => {}
             Drag::Minimap { from, scroll } => self.drag_minimap(y, from, scroll),
@@ -523,6 +537,22 @@ impl App {
             }
             // 设置卡片在上面设置浮层打开时的分支中拖动；浮层已关闭时不再处理。
             Drag::None | Drag::SettingsCard { .. } => {}
+        }
+    }
+
+    /// 将指针的位置换算成对应结果列表的滚动量。
+    fn drag_result_scrollbar(&mut self, list: ResultList, y: f32, grab: f32) {
+        let Some(geometry) = self.result_list_geometry(list) else {
+            return;
+        };
+        let Some(scroll) = geometry.scroll_for_drag(y, grab) else {
+            return;
+        };
+        match list {
+            ResultList::Picker => self.set_picker_scroll_from_scrollbar(scroll),
+            ResultList::SearchDialog | ResultList::SearchDock => {
+                self.set_search_results_scroll(geometry, scroll)
+            }
         }
     }
 

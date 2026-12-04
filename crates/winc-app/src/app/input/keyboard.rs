@@ -19,6 +19,7 @@ use winc_editor::{Command, EntryKind, segment_name};
 use crate::app::{App, Drag, Focus, ResultRow};
 use crate::field::{TextField, Unit};
 use crate::keymap::{self, Action, Context, Lookup, Os, Stroke};
+use crate::layout::ResultList;
 use crate::theme::KEYS_ROW;
 
 /// 文件树键入跳转的重置间隔（毫秒，取自调参）。
@@ -658,18 +659,25 @@ impl App {
     /// `Esc` 关闭，其余交给输入框，内容变化后重新搜索。
     fn on_key_search_dialog(&mut self, event: &KeyEvent, base: &str, cmd: bool) {
         let selected = self.search_dialog.selected;
+        let list = if self.search_dialog.open {
+            ResultList::SearchDialog
+        } else {
+            ResultList::SearchDock
+        };
         match &event.logical_key {
             Key::Named(NamedKey::Escape) => self.close_search_dialog(),
             Key::Named(NamedKey::Enter) if cmd => self.dock_search_results(),
             Key::Named(NamedKey::Enter) => self.search_dialog_accept(),
-            Key::Named(NamedKey::ArrowDown) => self.search_dialog_select(selected + 1),
-            Key::Named(NamedKey::ArrowUp) => self.search_dialog_select(selected.saturating_sub(1)),
+            Key::Named(NamedKey::ArrowDown) => self.search_dialog_select(list, selected + 1),
+            Key::Named(NamedKey::ArrowUp) => {
+                self.search_dialog_select(list, selected.saturating_sub(1));
+            }
             Key::Named(NamedKey::PageDown) => {
-                self.search_dialog_select(selected + self.search_dialog_page());
+                self.search_dialog_select(list, selected + self.search_dialog_page(list));
             }
             Key::Named(NamedKey::PageUp) => {
-                let page = self.search_dialog_page();
-                self.search_dialog_select(selected.saturating_sub(page));
+                let page = self.search_dialog_page(list);
+                self.search_dialog_select(list, selected.saturating_sub(page));
             }
             // `Tab` 在查询和文件掩码之间切换；掩码隐藏时先显示出来。
             Key::Named(NamedKey::Tab) => {
@@ -694,15 +702,18 @@ impl App {
     /// `Esc` 回到编辑区。
     fn on_key_search_dock(&mut self, key: &Key) {
         let selected = self.search_dialog.selected;
-        let page = self.search_dialog_page();
+        let list = ResultList::SearchDock;
+        let page = self.search_dialog_page(list);
         match key {
             Key::Named(NamedKey::Escape) => self.focus = Focus::Editor,
             Key::Named(NamedKey::Enter) => self.search_dialog_accept(),
-            Key::Named(NamedKey::ArrowDown) => self.search_dialog_select(selected + 1),
-            Key::Named(NamedKey::ArrowUp) => self.search_dialog_select(selected.saturating_sub(1)),
-            Key::Named(NamedKey::PageDown) => self.search_dialog_select(selected + page),
+            Key::Named(NamedKey::ArrowDown) => self.search_dialog_select(list, selected + 1),
+            Key::Named(NamedKey::ArrowUp) => {
+                self.search_dialog_select(list, selected.saturating_sub(1));
+            }
+            Key::Named(NamedKey::PageDown) => self.search_dialog_select(list, selected + page),
             Key::Named(NamedKey::PageUp) => {
-                self.search_dialog_select(selected.saturating_sub(page))
+                self.search_dialog_select(list, selected.saturating_sub(page));
             }
             _ => {}
         }

@@ -18,7 +18,10 @@ use super::global::SEARCH_DELAY;
 use super::picker::PICKER_ROW;
 use super::*;
 use crate::app::editor::definition::{Place, Places};
-use crate::layout::{PanelButton, PickerParts};
+use crate::layout::{
+    PanelButton, PickerParts, ResultList, ResultListGeometry, Scrollbar, drawn_scroll,
+    scroll_to_show,
+};
 
 /// 对话框中输入框和预览标题行的高度（逻辑像素）。
 const FIELD_H: f32 = 28.0;
@@ -178,6 +181,11 @@ pub(crate) struct DockParts {
 }
 
 impl SearchDialog {
+    /// 对话框和底部搜索共用滚动位置；显示时按各自的列表高度限制。
+    pub(crate) fn results_geometry(&self, list: Rect) -> ResultListGeometry {
+        ResultListGeometry::new(list, self.scroll, self.hits.len() as f32 * PICKER_ROW)
+    }
+
     fn query_of(&self) -> Query {
         Query {
             text: self.query.text().to_owned(),
@@ -266,7 +274,7 @@ impl App {
         }
         // 重新滚动，让选中的一行在对话框的列表中可见。
         let selected = self.search_dialog.selected;
-        self.search_dialog_select(selected);
+        self.search_dialog_select(ResultList::SearchDialog, selected);
         self.reset_blink();
         self.request_redraw();
     }
@@ -274,6 +282,15 @@ impl App {
     /// 关闭对话框，焦点回到编辑区。
     pub(in crate::app) fn close_search_dialog(&mut self) {
         self.search_dialog.open = false;
+        if matches!(
+            self.pointer.drag,
+            Drag::Scrollbar {
+                bar: Scrollbar::Results(ResultList::SearchDialog),
+                ..
+            }
+        ) {
+            self.pointer.drag = Drag::None;
+        }
         self.search_dialog.query.remember();
         if matches!(self.focus, Focus::SearchDialog | Focus::SearchMask) {
             self.focus = Focus::Editor;
@@ -336,16 +353,13 @@ impl App {
         let running = d.engine.is_running();
         d.engine.poll();
         self.sync_search_dialog(false);
-        // 列表显示在对话框里或底部面板中时，推算看得到的各行的高亮状态。
-        let list = match self.docked_parts() {
-            Some(dock) if self.search_dialog.docked => Some(dock.list.list),
-            _ => self
-                .search_dialog
-                .open
-                .then(|| self.search_dialog_parts().list.list),
-        };
-        if let Some(list) = list {
-            self.advance_row_states(list.h);
+        // 两处同时显示时，较高的列表包含另一处可见的行。
+        let list = [ResultList::SearchDialog, ResultList::SearchDock]
+            .into_iter()
+            .filter_map(|list| self.search_results_geometry(list))
+            .max_by(|a, b| a.list.h.total_cmp(&b.list.h));
+        if let Some(geometry) = list {
+            self.advance_row_states(drawn_scroll(geometry.scroll), geometry.list.h);
         }
         running.then_some(now + crate::app::GLOBAL_POLL)
     }
@@ -415,14 +429,6 @@ impl App {
         self.open_path_then(&path, move |app| app.jump_to(line, col, len));
     }
 
-    /// 正在显示的结果列表：对话框打开时是对话框中的，否则是底部面板中的。
-    fn shown_list(&self) -> PickerParts {
-        match self.docked_parts() {
-            Some(dock) if !self.search_dialog.open => dock.list,
-            _ => self.search_dialog_parts().list,
-        }
-    }
-
     /// 把结果放进底部面板的「搜索」标签并关闭对话框（`⌘↩`，Windows、Linux 上为 `Ctrl+↩`）。
     pub(in crate::app) fn dock_search_results(&mut self) {
         self.close_search_dialog();
@@ -448,7 +454,7 @@ impl App {
         self.focus = Focus::SearchDock;
         self.relayout();
         let selected = self.search_dialog.selected;
-        self.search_dialog_select(selected);
+        self.search_dialog_select(ResultList::SearchDock, selected);
         self.request_redraw();
     }
 
@@ -473,6 +479,15 @@ impl App {
         let d = &mut self.search_dialog;
         d.docked = false;
         d.in_panel = false;
+        if matches!(
+            self.pointer.drag,
+            Drag::Scrollbar {
+                bar: Scrollbar::Results(ResultList::SearchDock),
+                ..
+            }
+        ) {
+            self.pointer.drag = Drag::None;
+        }
         if self.focus_in_docked_search() {
             self.focus = Focus::Editor;
         }
@@ -522,10 +537,11 @@ impl App {
         let top = summary.bottom();
         let room = (body.bottom() - top - 2.0 * PICKER_PAD).max(0.0);
         let rows = (room / PICKER_ROW).floor().max(1.0);
+        let list_h = (rows * PICKER_ROW).min(room);
         let list = PickerParts {
             bar: summary,
             actions: Rect::new(body.x, top, 0.0, 0.0),
-            list: Rect::new(body.x, top + PICKER_PAD, split - body.x, rows * PICKER_ROW),
+            list: Rect::new(body.x, top + PICKER_PAD, split - body.x, list_h),
             footer: Rect::new(body.x, body.bottom(), 0.0, 0.0),
         };
         let preview = Rect::new(
@@ -555,8 +571,9 @@ impl App {
         if dock.summary.contains(x, y) {
             return Some(DialogPart::Query);
         }
+        let geometry = self.search_dialog.results_geometry(dock.list.list);
         let row = (dock.list.list.contains(x, y))
-            .then(|| dock.list.row_at(y, self.search_dialog.scroll))
+            .then(|| dock.list.row_at(y, drawn_scroll(geometry.scroll)))
             .flatten()
             .filter(|&i| i < self.search_dialog.hits.len());
         Some(row.map_or(DialogPart::Body, DialogPart::Row))
@@ -583,7 +600,7 @@ impl App {
             DialogPart::Row(i) => {
                 self.focus = Focus::SearchDock;
                 let double = self.click_count(x, y) == 2;
-                self.search_dialog_select(i);
+                self.search_dialog_select(ResultList::SearchDock, i);
                 if double {
                     self.search_dialog_accept();
                 }
@@ -607,39 +624,67 @@ impl App {
         self.focus == Focus::SearchDialog && !self.search_dialog.open && self.docked_search_shown()
     }
 
-    /// 选中第 `index` 条并滚动到可见；超出范围时停在两端。
-    pub(in crate::app) fn search_dialog_select(&mut self, index: usize) {
+    /// 选中第 `index` 条，使它在操作的列表中可见；超出范围时停在两端。
+    pub(in crate::app) fn search_dialog_select(&mut self, list: ResultList, index: usize) {
         let count = self.search_dialog.hits.len();
         if count == 0 {
             return;
         }
         let index = index.min(count - 1);
-        let list = self.shown_list();
-        let d = &mut self.search_dialog;
-        d.selected = index;
-        let top = index as f32 * PICKER_ROW;
-        if top < d.scroll {
-            d.scroll = top;
-        } else if top + PICKER_ROW > d.scroll + list.list.h {
-            d.scroll = top + PICKER_ROW - list.list.h;
+        self.search_dialog.selected = index;
+        if let Some(geometry) = self.search_results_geometry(list) {
+            let top = index as f32 * PICKER_ROW;
+            let scroll = scroll_to_show(geometry.scroll, top, top + PICKER_ROW, geometry.list.h);
+            self.set_search_results_scroll(geometry, scroll);
         }
         self.request_redraw();
     }
 
     /// 结果列表一页的行数。
-    pub(in crate::app) fn search_dialog_page(&self) -> usize {
-        let list = self.shown_list().list;
-        ((list.h / PICKER_ROW).floor() as usize)
+    pub(in crate::app) fn search_dialog_page(&self, list: ResultList) -> usize {
+        let height = self.search_results_geometry(list).map_or(0.0, |g| g.list.h);
+        ((height / PICKER_ROW).floor() as usize)
             .saturating_sub(1)
             .max(1)
     }
 
     /// 滚动结果列表 `dy`（逻辑像素，向下为正）。
     pub(in crate::app) fn scroll_search_dialog(&mut self, dy: f32) {
-        let list = self.shown_list().list;
-        let d = &mut self.search_dialog;
-        let max = (d.hits.len() as f32 * PICKER_ROW - list.h).max(0.0);
-        d.scroll = (d.scroll + dy).clamp(0.0, max);
+        let (x, y) = self.pointer.mouse;
+        let list = if self.search_dialog_part_at(x, y).is_some() {
+            ResultList::SearchDialog
+        } else {
+            ResultList::SearchDock
+        };
+        if let Some(geometry) = self.search_results_geometry(list) {
+            self.set_search_results_scroll(geometry, geometry.scroll + dy);
+        }
+    }
+
+    /// 返回显示中的搜索结果列表的滚动区域、当前位置和内容高度。
+    pub(crate) fn search_results_geometry(&self, list: ResultList) -> Option<ResultListGeometry> {
+        let rect = match list {
+            ResultList::SearchDialog if self.search_dialog.open => {
+                self.search_dialog_parts().list.list
+            }
+            ResultList::SearchDock => self.docked_parts()?.list.list,
+            _ => return None,
+        };
+        Some(self.search_dialog.results_geometry(rect))
+    }
+
+    /// 按鼠标所在的结果列表限制滚动位置，并更新鼠标下方的行。
+    pub(in crate::app) fn set_search_results_scroll(
+        &mut self,
+        geometry: ResultListGeometry,
+        scroll: f32,
+    ) {
+        let scroll = scroll.clamp(0.0, geometry.max_scroll());
+        if geometry.scroll == scroll {
+            return;
+        }
+        self.search_dialog.scroll = scroll;
+        self.refresh_pointer_hover();
         self.request_redraw();
     }
 
@@ -849,7 +894,8 @@ impl App {
         if parts.header.contains(x, y) {
             return Some(DialogPart::Title);
         }
-        let row = parts.list.row_at(y, self.search_dialog.scroll);
+        let geometry = self.search_dialog.results_geometry(parts.list.list);
+        let row = parts.list.row_at(y, drawn_scroll(geometry.scroll));
         if let Some(i) = row.filter(|&i| i < self.search_dialog.hits.len()) {
             return Some(DialogPart::Row(i));
         }
@@ -897,7 +943,7 @@ impl App {
             }
             DialogPart::Row(i) => {
                 let double = self.click_count(x, y) == 2;
-                self.search_dialog_select(i);
+                self.search_dialog_select(ResultList::SearchDialog, i);
                 if double {
                     self.focus = Focus::SearchDialog;
                     return self.search_dialog_accept();

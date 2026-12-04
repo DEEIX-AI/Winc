@@ -251,6 +251,50 @@ fn additional_fingers_end_a_scrollbar_drag_without_starting_a_new_action() {
 }
 
 #[test]
+fn touch_drags_exposed_search_scrollbars_while_the_picker_is_open() {
+    use crate::layout::{ResultList, Scrollbar};
+
+    let dir = sample_folder("touch-search-scrollbars");
+    std::fs::write(dir.join("matches.txt"), "search_scroll_marker\n".repeat(40)).unwrap();
+    let mut app = app_with(&dir, false);
+    app.search_dialog.frame = Some(Rect::new(20.0, 335.0, 500.0, 420.0));
+    app.open_search_dialog_with(Some("search_scroll_marker".to_owned()));
+    app.search_dialog.engine.wait();
+    app.poll_search_dialog(Instant::now());
+
+    for list in [ResultList::SearchDialog, ResultList::SearchDock] {
+        if list == ResultList::SearchDock {
+            app.dock_search_results();
+            app.terminal.height = 180.0;
+        }
+        app.open_palette();
+        paint(&mut app);
+        let geometry = app.search_results_geometry(list).unwrap();
+        let thumb = geometry.thumb().unwrap();
+        let x = thumb.x + thumb.w / 2.0;
+        let y = thumb.y + thumb.h / 2.0;
+        assert!(!app.layout.picker.contains(x, y));
+
+        touch(&mut app, 1, TouchPhase::Started, x, y);
+        assert!(matches!(
+            app.pointer.drag,
+            Drag::Scrollbar {
+                bar: Scrollbar::Results(dragged),
+                ..
+            } if dragged == list
+        ));
+        let end = geometry.list.bottom() - 1.0;
+        touch(&mut app, 1, TouchPhase::Moved, x, end);
+        touch(&mut app, 1, TouchPhase::Ended, x, end);
+        assert_eq!(app.search_dialog.scroll, geometry.max_scroll());
+        assert_eq!(app.pointer.drag, Drag::None);
+        assert!(app.overlays.picker.open);
+        app.close_picker();
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn touch_title_bar_starts_on_contact_without_scrolling_or_long_press() {
     let mut app = document();
     app.window.controls = true;

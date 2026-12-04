@@ -419,6 +419,7 @@ impl App {
         self.place_places();
         self.place_git_picker();
         self.animate_picker((w, h));
+        self.clamp_picker_scroll();
         if let Some(bottom) = self.overlays.picker.places_bottom {
             self.layout.picker.y = bottom - self.layout.picker.h;
         }

@@ -360,9 +360,13 @@ pub fn editor_content_height(lines: usize, view_height: f32, line_height: f32) -
 ///
 /// 滑块的活动范围比 `track` 两端各短 [`SCROLLBAR_END`]。
 pub fn scrollbar_thumb(track: Rect, scroll: f32, content: f32) -> Option<Rect> {
-    let (y, h) = thumb_span(track.y, track.h, scroll, content)?;
+    let (y, h) = thumb_span(track.y, track.h, scroll, content, ThumbStyle::Standard)?;
+    Some(vertical_thumb(track, y, h))
+}
+
+fn vertical_thumb(track: Rect, y: f32, h: f32) -> Rect {
     let x = track.right() - SCROLLBAR_INSET - SCROLLBAR_THUMB;
-    Some(Rect::new(x, y, SCROLLBAR_THUMB, h))
+    Rect::new(x, y, SCROLLBAR_THUMB, h)
 }
 
 /// 概览标尺中 Git 改动一列标记的参数（离轨道右边的距离，宽度），逻辑像素。
@@ -509,6 +513,8 @@ pub enum Scrollbar {
     TreeHorizontal,
     /// 全局搜索结果列表的竖直滚动条。
     Panel,
+    /// 选择器和查找面板的结果列表。
+    Results(ResultList),
     /// 提交视图改动列表的竖直滚动条。
     Commit,
     /// 文件视图底部大纲符号列表的竖直滚动条。
@@ -541,6 +547,72 @@ pub enum Scrollbar {
     SettingsNav,
 }
 
+/// 选择器和查找面板各自可滚动的结果列表。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResultList {
+    /// 快速打开面板和位置浮窗。
+    Picker,
+    /// 「在文件中查找」对话框。
+    SearchDialog,
+    /// 底部「搜索」标签。
+    SearchDock,
+}
+
+/// 结果列表绘制和交互所用的可视区域、滚动位置和内容高度。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ResultListGeometry {
+    pub list: Rect,
+    pub scroll: f32,
+    pub content: f32,
+}
+
+impl ResultListGeometry {
+    pub(crate) fn new(list: Rect, scroll: f32, content: f32) -> Self {
+        let mut geometry = Self {
+            list,
+            scroll,
+            content,
+        };
+        geometry.scroll = scroll.clamp(0.0, geometry.max_scroll());
+        geometry
+    }
+
+    pub(crate) fn max_scroll(self) -> f32 {
+        (self.content - self.list.h).max(0.0)
+    }
+
+    /// 矮列表按可用高度缩短滑块，保证仍有拖动行程。
+    pub(crate) fn thumb(self) -> Option<Rect> {
+        if self.list.w < SCROLLBAR_HIT {
+            return None;
+        }
+        let (y, h) = thumb_span(
+            self.list.y,
+            self.list.h,
+            self.scroll,
+            self.content,
+            ThumbStyle::ResultList,
+        )?;
+        Some(vertical_thumb(self.list, y, h))
+    }
+
+    pub(crate) fn scroll_for_drag(self, pointer: f32, grab: f32) -> Option<f32> {
+        let thumb = self.thumb()?;
+        // 按下滑块时 `grab` 正是指针与滑块上端的差，原位按住无需换算，避免舍入改变滚动量。
+        if pointer - thumb.y == grab {
+            return Some(self.scroll);
+        }
+        Some(scroll_for_thumb(
+            self.list.y,
+            self.list.h,
+            thumb.h,
+            pointer,
+            grab,
+            self.max_scroll(),
+        ))
+    }
+}
+
 /// 返回缩略图最上方显示的行：`total` 行超出 `shown` 行时，随滚动位置 `scroll`（最大为 `max`）
 /// 按比例移动。
 pub fn minimap_first_row(total: usize, shown: usize, scroll: f64, max: f64) -> usize {
@@ -554,24 +626,40 @@ pub fn minimap_first_row(total: usize, shown: usize, scroll: f64, max: f64) -> u
 ///
 /// 滑块的活动范围比 `track` 两端各短 [`SCROLLBAR_END`]。
 pub fn hscrollbar_thumb(track: Rect, scroll: f32, content: f32) -> Option<Rect> {
-    let (x, w) = thumb_span(track.x, track.w, scroll, content)?;
+    let (x, w) = thumb_span(track.x, track.w, scroll, content, ThumbStyle::Standard)?;
     let y = track.bottom() - SCROLLBAR_INSET - SCROLLBAR_THUMB;
     Some(Rect::new(x, y, w, SCROLLBAR_THUMB))
+}
+
+enum ThumbStyle {
+    Standard,
+    ResultList,
 }
 
 /// 返回滑块沿轨道方向的起点和长度（逻辑像素）。
 ///
 /// `start`、`len` 是可视区域沿轨道方向的起点和长度。
 ///
-/// 长度按「可见 / 内容」的比例计算，至少 24 逻辑像素，使长文档的滑块仍便于点中；活动范围
-/// 不足 24 逻辑像素时取活动范围的长度。
-fn thumb_span(start: f32, len: f32, scroll: f32, content: f32) -> Option<(f32, f32)> {
+/// 长度按「可见 / 内容」的比例计算。标准滑块最短 24 逻辑像素，活动范围更短时取活动范围。
+fn thumb_span(
+    start: f32,
+    len: f32,
+    scroll: f32,
+    content: f32,
+    style: ThumbStyle,
+) -> Option<(f32, f32)> {
     if content <= len || len <= 0.0 {
         return None;
     }
 
     let (start, room) = thumb_room(start, len);
-    let size = (room * len / content).clamp(24.0_f32.min(room), room);
+    let min_thumb = 24.0_f32;
+    let (min, max) = match style {
+        ThumbStyle::Standard => (min_thumb.min(room), room),
+        ThumbStyle::ResultList if room >= 2.0 => (min_thumb.min(room / 2.0), room - 1.0),
+        ThumbStyle::ResultList => return None,
+    };
+    let size = (room * len / content).clamp(min, max);
     let offset = (scroll / (content - len)).clamp(0.0, 1.0) * (room - size);
     Some((start + offset, size))
 }

@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::keymap::Context;
+use crate::layout::ResultList;
 
 #[test]
 fn committing_composition_searches_the_dialog_sidebar_and_find_bar() {
@@ -110,7 +111,7 @@ fn the_search_dialog_finds_moves_and_stays_open() {
     // 再打开：沿用位置；回车打开选中的一处并选中匹配，对话框关闭。
     app.open_search_dialog();
     assert_eq!(app.search_dialog_rect(), small);
-    app.search_dialog_select(1);
+    app.search_dialog_select(ResultList::SearchDialog, 1);
     app.search_dialog_accept();
     paint(&mut app);
     paint(&mut app);
@@ -159,7 +160,7 @@ fn search_results_move_to_the_bottom_panel() {
     );
 
     // 选中第二条并打开：文件打开、匹配选中，结果仍在面板里。
-    app.search_dialog_select(1);
+    app.search_dialog_select(ResultList::SearchDock, 1);
     app.search_dialog_accept();
     paint(&mut app);
     paint(&mut app);
@@ -177,7 +178,11 @@ fn search_results_move_to_the_bottom_panel() {
     assert!(app.search_dialog.open);
     assert_eq!(app.search_dialog.query.text(), "load_config");
     let list = app.search_dialog_parts().list;
-    let row = list.row(app.search_dialog.selected, app.search_dialog.scroll);
+    let scroll = app
+        .search_results_geometry(ResultList::SearchDialog)
+        .unwrap()
+        .scroll;
+    let row = list.row(app.search_dialog.selected, scroll);
     assert!(row.y >= list.list.y && row.bottom() <= list.list.bottom());
     app.close_search_dialog();
 
@@ -210,6 +215,145 @@ fn search_results_move_to_the_bottom_panel() {
     assert_eq!(app.focus, Focus::Editor);
     assert!(!app.search_dialog.docked);
     assert!(!app.terminal.primary.open);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 对话框和底部标签同时显示时，两边的滑块各按自己的列表高度拖动，共用结果和选中项。
+#[test]
+fn the_search_results_scrollbars_drag_in_both_views() {
+    use crate::layout::Scrollbar;
+
+    let dir = search_folder("search-results-scrollbars");
+    std::fs::write(
+        dir.join("src/matches.rs"),
+        "let unique_scroll_marker = 1;\n".repeat(29),
+    )
+    .unwrap();
+    let mut app = app_with(&dir.join("src/main.rs"), false);
+    paint(&mut app);
+    app.open_search_dialog();
+    app.search_dialog.query.set_text("unique_scroll_marker");
+    app.search_dialog_changed(true);
+    app.search_dialog.engine.wait();
+    app.poll_search_dialog(Instant::now());
+    app.dock_search_results();
+    app.terminal.height = 144.0;
+    app.relayout();
+    app.search_dialog.frame = Some(Rect::new(20.0, 24.0, 500.0, 560.0));
+    app.open_search_dialog_with(None);
+    paint(&mut app);
+
+    let selected = app.search_dialog.selected;
+    let dialog = app
+        .search_results_geometry(ResultList::SearchDialog)
+        .unwrap();
+    let dock = app.search_results_geometry(ResultList::SearchDock).unwrap();
+    assert_eq!(app.search_dialog.hits.len(), 29);
+    assert_eq!(
+        (dialog.list.y, dialog.list.h, dock.list.h),
+        (120.0, 216.0, 48.0)
+    );
+    assert!(
+        app.search_dialog_page(ResultList::SearchDialog)
+            > app.search_dialog_page(ResultList::SearchDock)
+    );
+
+    for (list, other) in [
+        (ResultList::SearchDialog, ResultList::SearchDock),
+        (ResultList::SearchDock, ResultList::SearchDialog),
+    ] {
+        let geometry = app.search_results_geometry(list).unwrap();
+        app.set_search_results_scroll(geometry, 0.0);
+        paint(&mut app);
+        let geometry = app.search_results_geometry(list).unwrap();
+        let thumb = geometry.thumb().unwrap();
+        let x = thumb.x + thumb.w / 2.0;
+        let y = thumb.y + thumb.h / 2.0;
+        app.on_mouse_move(x, y);
+        app.on_mouse_down(MouseButton::Left);
+        assert!(
+            matches!(app.pointer.drag, Drag::Scrollbar { bar: Scrollbar::Results(held), .. } if held == list)
+        );
+        app.on_mouse_move(x, geometry.list.bottom() - 1.0);
+        app.on_mouse_up(MouseButton::Left);
+        assert_eq!(app.search_dialog.scroll, geometry.max_scroll());
+        assert_eq!(app.search_dialog.selected, selected);
+
+        let other = app.search_results_geometry(other).unwrap();
+        assert_eq!(
+            other.scroll,
+            app.search_dialog.scroll.min(other.max_scroll())
+        );
+    }
+
+    // 底部列表在自己的末尾。选中最后一行时保持该行可见，使用底部的高度而不是对话框的高度。
+    let last = app.search_dialog.hits.len() - 1;
+    click(&mut app, (dock.list.x + 32.0, dock.list.bottom() - 8.0));
+    assert_eq!(app.focus, Focus::SearchDock);
+    assert_eq!(app.search_dialog.selected, last);
+    assert_eq!(app.search_dialog.scroll, dock.max_scroll());
+
+    // 对话框的滑块高度带小数。原位按住不能因反算误差把底部列表拉回对话框的末尾。
+    let dialog = app
+        .search_results_geometry(ResultList::SearchDialog)
+        .unwrap();
+    let thumb = dialog.thumb().unwrap();
+    assert_eq!(dialog.scroll, dialog.max_scroll());
+    assert_ne!(thumb.h.fract(), 0.0);
+    let x = thumb.x + thumb.w / 2.0;
+    let y = (thumb.y + thumb.h / 2.0).round();
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    assert!(matches!(
+        app.pointer.drag,
+        Drag::Scrollbar {
+            bar: Scrollbar::Results(ResultList::SearchDialog),
+            ..
+        }
+    ));
+    assert_eq!(app.search_dialog.scroll, dock.max_scroll());
+    app.on_mouse_move(x, y);
+    assert_eq!(app.search_dialog.scroll, dock.max_scroll());
+    app.on_mouse_move(x, y - 20.0);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(app.search_dialog.scroll < dialog.max_scroll());
+
+    // 底部面板压到最矮时没有可拖的滑块；再留出一整行就能用短滑块拖到两端。
+    app.close_search_dialog();
+    app.terminal.height = crate::app::terminal::MIN_HEIGHT;
+    app.relayout();
+    paint(&mut app);
+    let compact = app.search_results_geometry(ResultList::SearchDock).unwrap();
+    assert!(compact.max_scroll() > 0.0);
+    assert!(compact.thumb().is_none());
+    let x = compact.list.right() - 4.0;
+    let y = compact.list.y + compact.list.h / 2.0;
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    assert!(!matches!(app.pointer.drag, Drag::Scrollbar { .. }));
+    app.on_mouse_up(MouseButton::Left);
+
+    app.terminal.height += crate::app::PICKER_ROW / 2.0;
+    app.relayout();
+    paint(&mut app);
+    let compact = app.search_results_geometry(ResultList::SearchDock).unwrap();
+    let thumb = compact.thumb().unwrap();
+    let x = thumb.x + thumb.w / 2.0;
+    app.on_mouse_move(x, thumb.y + thumb.h / 2.0);
+    app.on_mouse_down(MouseButton::Left);
+    assert!(matches!(
+        app.pointer.drag,
+        Drag::Scrollbar {
+            bar: Scrollbar::Results(ResultList::SearchDock),
+            ..
+        }
+    ));
+    app.on_mouse_move(x, compact.list.y);
+    assert_eq!(app.search_dialog.scroll, 0.0);
+    app.on_mouse_move(x, compact.list.bottom() - 1.0);
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(app.search_dialog.scroll, compact.max_scroll());
+
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -319,7 +463,7 @@ fn the_preview_scrolls_sideways_to_long_lines() {
     assert_eq!(preview(&app).scroll, far.max);
     assert_eq!(app.search_dialog.scroll, 0.0, "横向滚动滚到了列表");
 
-    app.search_dialog_select(1);
+    app.search_dialog_select(ResultList::SearchDialog, 1);
     paint(&mut app);
     assert_eq!(app.search_dialog.preview_x, None);
     let _ = std::fs::remove_dir_all(&dir);
@@ -338,7 +482,7 @@ fn old_results_stay_until_new_ones_arrive() {
     app.poll_search_dialog(Instant::now());
     let before = app.search_dialog.hits.len();
     assert!(before > 1);
-    app.search_dialog_select(1);
+    app.search_dialog_select(ResultList::SearchDialog, 1);
 
     app.search_dialog.query.set_text("load_config");
     app.search_dialog_changed(true);

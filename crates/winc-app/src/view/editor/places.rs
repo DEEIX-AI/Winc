@@ -23,8 +23,6 @@ const CODE_GAP: f32 = 16.0;
 const LABEL_SHARE: f32 = 0.38;
 /// 代码的不透明度：代码只是上下文，比编辑区里淡，名字和选中行更突出。
 const CODE_ALPHA: f32 = 0.72;
-/// 出现时浮窗滑动的距离（逻辑像素）：从名字那一侧滑出，只滑过很短的距离，表明浮窗来自哪里。
-const SLIDE: f32 = 4.0;
 
 /// 绘制浮窗所需的内容：打开时取自快速打开面板的状态，淡出时取自关掉那一刻保存下来的状态。
 pub(in crate::view) struct PlacesView<'a> {
@@ -96,16 +94,13 @@ impl<'a> PlacesView<'a> {
 ///
 /// 刚打开的一百多毫秒里从名字那一侧滑出并淡入：不透明度按二次缓出（很快就看得清），位置按
 /// 三次缓出（最后一段慢慢停稳）。
-pub(in crate::view) fn draw_live(app: &App, frame: &mut Frame<'_>, rect: Rect) -> Option<Rect> {
-    let view = PlacesView::live(app)?;
-    let t = app
-        .overlays
-        .picker
-        .places_in
-        .map_or(1.0, |clock| clock.linear());
-    let opacity = 1.0 - (1.0 - t).powi(2);
-    let rect = slid(rect, app.places_above(), (1.0 - t).powi(3));
-    frame.with_opacity(opacity, |frame| draw_places(app, frame, rect, &view))
+pub(in crate::view) fn draw_live(app: &mut App, frame: &mut Frame<'_>) -> Option<Rect> {
+    let (rect, opacity) = app.places_entrance();
+    frame.with_opacity(opacity, |frame| {
+        let caret = draw_places(app, frame, rect, &PlacesView::live(app)?);
+        crate::view::overlays::draw_picker_scrollbar(app, frame, rect);
+        caret
+    })
 }
 
 /// 绘制关掉之后正在淡出的浮窗：原地淡出，不透明度按二次缓入（先慢后快，开头不会立即变淡）。
@@ -115,13 +110,6 @@ pub(in crate::view) fn draw_ghost(app: &App, frame: &mut Frame<'_>, ghost: &Plac
     frame.with_opacity(1.0 - t * t, |frame| {
         draw_places(app, frame, ghost.rect, &view)
     });
-}
-
-/// 返回向名字那一侧移动了 `away`（0–1，乘以 [`SLIDE`]）的浮窗：浮窗在名字下方时向上移，
-/// 在上方（`above`）时向下移。
-fn slid(rect: Rect, above: bool, away: f32) -> Rect {
-    let toward_name = if above { 1.0 } else { -1.0 };
-    Rect::new(rect.x, rect.y + toward_name * SLIDE * away, rect.w, rect.h)
 }
 
 /// 绘制位置浮窗的内容（标题行、分隔线、结果列表和底栏），返回筛选文字的光标矩形。

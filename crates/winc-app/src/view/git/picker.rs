@@ -31,7 +31,7 @@ const CONTENT: f32 = 14.0;
 const ICON_CENTER: f32 = 20.0;
 /// 文字一列离卡片左边的距离（逻辑像素）：12 宽的图标右边再隔 6。
 const TEXT_LEFT: f32 = 32.0;
-/// 行尾按钮右边和选中行底色右边的距离（逻辑像素）：按钮的中线和图标一列左右对称。
+/// 名字与行尾按钮的最小间距（逻辑像素）。
 const ROW_BUTTON_GAP: f32 = 2.0;
 /// 名字右边到右端文字的最小间距（逻辑像素）。
 const NAME_GAP: f32 = 8.0;
@@ -307,9 +307,9 @@ impl Line {
         )
     }
 
-    /// 行右端那一列的右边：选中行「⋯」按钮的右边缘，数量徽标也对齐到这里。
+    /// 行尾按钮和数量徽标对齐的右边缘，固定让出滚动条的点击范围。
     fn end(&self) -> f32 {
-        self.row.right() - GUTTER - ROW_BUTTON_GAP
+        self.row.right() - SCROLLBAR_HIT
     }
 
     /// 行右端文字（时间、上游）的右边：比按钮的右边缘让进 [`META_PAD`]，和按钮里的图标差不多齐。

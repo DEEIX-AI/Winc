@@ -1,7 +1,159 @@
 //! 快速打开面板（⌘P）的测试：匹配与排序、最近打开、选区预填、`文件:行:列` 跳转、选中项的移动、
 //! 滚动与卡片高度动画。
 
+use std::time::{Duration, Instant};
+
 use super::*;
+use crate::layout::ResultList;
+
+#[test]
+fn quick_open_scrollbar_moves_the_view_without_accepting_a_row() {
+    let dir = sample_folder("picker-scrollbar");
+    for i in 0..30 {
+        std::fs::write(dir.join(format!("scroll-file-{i:02}.txt")), "").unwrap();
+    }
+    let mut app = app_with(&dir, false);
+    app.open_picker();
+    app.overlays.picker.input.set_text("scroll-file-");
+    app.picker_refresh();
+    app.picker_move(true);
+    paint(&mut app);
+
+    let geometry = app.picker_results_geometry().unwrap();
+    let track = geometry.list;
+    let picker = &app.overlays.picker;
+    let selected = picker.selected;
+    let path = picker.index.absolute(picker.hits[selected]).unwrap();
+    let thumb = geometry.thumb().unwrap();
+    let x = thumb.x + thumb.w / 2.0;
+
+    // 点在轨道底部直接跳到末尾，仍在面板内，也没有点中那一行。
+    click(&mut app, (x, track.bottom() - 1.0));
+    let max = geometry.max_scroll();
+    assert!((app.overlays.picker.scroll - max).abs() < 0.01);
+    assert_eq!(app.overlays.picker.selected, selected);
+    assert_eq!(app.focus, Focus::Picker);
+
+    // 抓住滑块后移出面板，仍可拖到列表起点和终点。
+    let thumb = app.picker_results_geometry().unwrap().thumb().unwrap();
+    let y = thumb.y + thumb.h / 2.0;
+    assert!(app.touch_drag_at(x, y));
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    assert!(matches!(
+        app.pointer.drag,
+        Drag::Scrollbar {
+            bar: Scrollbar::Results(ResultList::Picker),
+            ..
+        }
+    ));
+    app.on_mouse_move(track.x - 8.0, track.y - 8.0);
+    assert_eq!(app.overlays.picker.scroll, 0.0);
+    app.on_mouse_move(track.x - 8.0, track.bottom() + 8.0);
+    app.on_mouse_up(MouseButton::Left);
+    assert!((app.overlays.picker.scroll - max).abs() < 0.01);
+    assert!(app.overlays.picker.open);
+    assert_eq!(app.overlays.picker.selected, selected);
+
+    app.picker_accept();
+    assert!(!app.overlays.picker.open);
+    assert_eq!(
+        app.editor.active().unwrap().path.as_deref(),
+        Some(path.as_path())
+    );
+
+    app.open_picker();
+    let name = path.file_name().unwrap().to_str().unwrap();
+    app.overlays.picker.input.set_text(name);
+    app.picker_refresh();
+    paint(&mut app);
+    assert_eq!(app.overlays.picker.hits.len(), 1);
+    assert!(app.picker_results_geometry().unwrap().thumb().is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn switching_to_the_command_palette_reveals_its_scrollbar() {
+    let dir = sample_folder("picker-scrollbar-hint");
+    for i in 0..20 {
+        std::fs::write(dir.join(format!("hint-{i:02}.txt")), "").unwrap();
+    }
+    let mut app = app_with(&dir, false);
+    app.open_picker();
+    paint(&mut app);
+    assert_eq!(app.overlays.picker.scroll, 0.0);
+    assert!(app.picker_results_geometry().unwrap().thumb().is_some());
+    assert!(app.scrollbar_tick(Instant::now()).is_some());
+
+    assert!(
+        app.scrollbar_tick(Instant::now() + Duration::from_secs(2))
+            .is_none()
+    );
+    paint(&mut app);
+    assert!(app.scrollbar_tick(Instant::now()).is_none());
+
+    // 两个列表都超出一屏，切换时没有关闭面板，也没有改变滚动位置。
+    assert!(app.run_action(crate::keymap::Action::ShowCommands));
+    paint(&mut app);
+    assert!(app.picker_lists_commands());
+    assert_eq!(app.overlays.picker.scroll, 0.0);
+    assert!(app.picker_results_geometry().unwrap().thumb().is_some());
+    assert!(app.scrollbar_tick(Instant::now()).is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grabbing_a_branch_picker_scrollbar_stabilizes_the_fold_geometry() {
+    use crate::app::animation::Clock;
+    use crate::app::git::branch::picker::{BranchRow, PickerFold};
+
+    let mut app = blank_app(false);
+    app.overlays.picker.open = true;
+    app.focus = Focus::Picker;
+    let rows = |count| {
+        (0..count)
+            .map(|i| BranchRow::CurrentHead(format!("branch-{i}")))
+            .collect::<Vec<_>>()
+    };
+    app.overlays.picker.anchor = GitAnchor::Compare;
+    app.overlays.picker.branch_rows = Some(rows(20));
+    app.overlays.picker.hits = (0..20).collect();
+    app.overlays.picker.scroll = 2.0 * PICKER_ROW;
+    app.relayout();
+
+    let before = app.picker_fold_before();
+    app.overlays.picker.branch_rows = Some(rows(40));
+    app.overlays.picker.hits = (0..40).collect();
+    app.overlays.picker.scroll = 8.0 * PICKER_ROW;
+    app.overlays.picker.fold = Some(PickerFold {
+        before,
+        count: 20,
+        expanding: true,
+        clock: Clock::stopped(Duration::from_millis(180), Duration::ZERO),
+    });
+    app.relayout();
+
+    let geometry = app.picker_results_geometry().unwrap();
+    let thumb = geometry.thumb().unwrap();
+    let x = thumb.x + thumb.w / 2.0;
+    let y = thumb.y + thumb.h * 0.7;
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    assert!(matches!(
+        app.pointer.drag,
+        Drag::Scrollbar {
+            bar: Scrollbar::Results(ResultList::Picker),
+            ..
+        }
+    ));
+    assert_eq!(app.overlays.picker.scroll, geometry.scroll);
+    app.on_mouse_move(x, y);
+    assert_eq!(app.overlays.picker.scroll, geometry.scroll);
+    app.on_mouse_move(x, y + 12.0);
+    assert!(app.overlays.picker.scroll > geometry.scroll);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(app.overlays.picker.open);
+}
 
 #[test]
 fn quick_open_finds_visited_ignored_files_without_listing_unvisited_ones() {

@@ -49,6 +49,80 @@ fn active_name(app: &App) -> String {
 }
 
 #[test]
+fn growing_the_window_clamps_the_command_palette_scroll() {
+    let mut app = blank_app(false);
+    app.frame.renderer = Some(offscreen(&app, (SIZE.0, 220.0), SCALE));
+    app.open_palette();
+    paint(&mut app);
+
+    let small = app.picker_results_geometry().unwrap();
+    let thumb = small.thumb().unwrap();
+    let x = thumb.x + thumb.w / 2.0;
+    click(&mut app, (x, small.list.bottom() - 1.0));
+    assert_eq!(app.overlays.picker.scroll, small.max_scroll());
+
+    // 窗口变高后露出更多行，列表和滑块都应停在新的底端。
+    app.frame.renderer = Some(offscreen(&app, SIZE, SCALE));
+    app.relayout();
+    let large = app.picker_results_geometry().unwrap();
+    assert!(large.list.h > small.list.h);
+    assert!(large.max_scroll() < small.max_scroll());
+    assert_eq!(app.overlays.picker.scroll, large.max_scroll());
+
+    // 按住已在底端的滑块，不移动鼠标，列表不应跳动。
+    paint(&mut app);
+    let thumb = large.thumb().unwrap();
+    click(&mut app, (thumb.x + thumb.w / 2.0, thumb.y + thumb.h / 2.0));
+    assert_eq!(app.overlays.picker.scroll, large.max_scroll());
+}
+
+#[test]
+fn usages_scrollbar_drags_by_whole_rows() {
+    let dir = sample_folder("usages-scrollbar");
+    let file = dir.join("uses.py");
+    let text = format!(
+        "def run():\n    value = 1\n{}",
+        "    print(value)\n".repeat(30)
+    );
+    std::fs::write(&file, text).unwrap();
+    let mut app = app_with(&file, false);
+    caret_on(&mut app, "value", 0);
+    app.go_to_definition();
+    paint(&mut app);
+
+    let picker = &app.overlays.picker;
+    assert_eq!(picker.places.as_ref().unwrap().kind, PlacesKind::Usages);
+    assert_eq!(picker.hits.len(), 30);
+    let parts = PickerParts::places(app.layout.picker);
+    let geometry = app.picker_results_geometry().unwrap();
+    let track = geometry.list;
+    let max = geometry.max_scroll();
+    let thumb = geometry.thumb().unwrap();
+    let x = thumb.x + thumb.w / 2.0;
+    let y = thumb.y + thumb.h / 2.0;
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(x, y + (track.bottom() - thumb.bottom()) * 0.37);
+    let scroll = app.overlays.picker.scroll;
+    assert!(scroll > 0.0 && scroll < max);
+    assert_eq!(scroll % PICKER_ROW, 0.0);
+
+    app.on_mouse_move(x, track.bottom() + 8.0);
+    app.on_mouse_up(MouseButton::Left);
+    let scroll = app.overlays.picker.scroll;
+    assert!((scroll - max).abs() < 0.01);
+    assert_eq!(app.overlays.picker.selected, 0);
+
+    let last = parts.row(29, scroll);
+    click(&mut app, (last.x + PICKER_TEXT_X, last.y + last.h / 2.0));
+    assert!(!app.overlays.picker.open);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().line_of(doc.selection.from()), 31);
+    assert_eq!(selected_text(&app), "value");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn go_to_definition_tries_this_file_then_the_project() {
     let dir = navigation_folder("definition");
     let mut app = app_with(&dir, false);

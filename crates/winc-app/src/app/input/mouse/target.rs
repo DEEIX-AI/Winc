@@ -203,8 +203,24 @@ impl App {
     ///
     /// 列表、按钮和文字需要先区分点按与滑动，不在落指时开始拖动。
     pub(in crate::app) fn touch_drag_at(&self, x: f32, y: f32) -> bool {
+        let over_diagram = self
+            .preview
+            .markdown
+            .diagram
+            .as_ref()
+            .is_some_and(|v| v.area.contains(x, y));
         if self.touch_intercepted() {
-            return false;
+            return !self.settings.open
+                && self.tab_switch.list.is_none()
+                && (self.overlays.form_dialog.is_none() || self.picker_chooses_form_base())
+                && match self.target_at(x, y) {
+                    Target::Scrollbar(Scrollbar::Results(ResultList::Picker), _) => true,
+                    // 快速打开只挡住卡片覆盖的区域，露在外面的搜索滑块仍可直接拖动。
+                    Target::Scrollbar(Scrollbar::Results(_), _) => {
+                        self.panels.name_input.is_none() && !over_diagram
+                    }
+                    _ => false,
+                };
         }
         if self.settings.open {
             let layout = self.settings_layout();
@@ -212,13 +228,7 @@ impl App {
                 && (self.settings_scrollbar_at(x, y).is_some()
                     || layout.title_strip().contains(x, y));
         }
-        if self
-            .preview
-            .markdown
-            .diagram
-            .as_ref()
-            .is_some_and(|v| v.area.contains(x, y))
-        {
+        if over_diagram {
             return false;
         }
         matches!(
@@ -396,7 +406,14 @@ impl App {
     }
 
     pub(super) fn target_at(&self, x: f32, y: f32) -> Target {
+        // 提示框和菜单自身的悬停与点击由调用方先行处理。
+        if self.modal_open() {
+            return Target::Blocked;
+        }
         if self.picker_chooses_form_base() {
+            if let Some(thumb) = self.result_scrollbar_at(ResultList::Picker, x, y) {
+                return thumb;
+            }
             return if self.layout.picker.contains(x, y) {
                 Target::Picker
             } else {
@@ -404,10 +421,6 @@ impl App {
             };
         }
         let l = &self.layout;
-        // 提示框和菜单自身的悬停与点击由调用方先行处理。
-        if self.modal_open() {
-            return Target::Blocked;
-        }
         // 窗口最外圈的细边用于改变窗口大小，位于所有部件之上；窗口按钮位于顶栏右端。
         if let Some(direction) = self.resize_edge_at(x, y) {
             return Target::ResizeEdge(direction);
@@ -490,11 +503,21 @@ impl App {
                 .map_or(Target::Blocked, |&(_, action)| Target::Conflict(action));
         }
         // 快速打开面板位于编辑区和侧栏之上。
-        if self.overlays.picker.open && l.picker.contains(x, y) {
-            return Target::Picker;
+        if self.overlays.picker.open {
+            if let Some(thumb) = self.result_scrollbar_at(ResultList::Picker, x, y) {
+                return thumb;
+            }
+            if l.picker.contains(x, y) {
+                return Target::Picker;
+            }
         }
         // 在文件中查找的对话框浮在编辑区和侧栏之上。
         if let Some(part) = self.search_dialog_part_at(x, y) {
+            if !matches!(part, DialogPart::Edge(..))
+                && let Some(thumb) = self.result_scrollbar_at(ResultList::SearchDialog, x, y)
+            {
+                return thumb;
+            }
             return Target::SearchDialog(part);
         }
         // Git 面板最大化时盖在侧栏、编辑区和终端上面：先于它们判断。
@@ -659,7 +682,9 @@ impl App {
             return Target::TitleBar;
         }
         if let Some(part) = self.docked_part_at(x, y) {
-            return Target::SearchDock(part);
+            return self
+                .result_scrollbar_at(ResultList::SearchDock, x, y)
+                .unwrap_or(Target::SearchDock(part));
         }
         if self.terminal_contains(x, y) {
             if self
@@ -805,6 +830,40 @@ impl App {
         Target::None
     }
 
+    /// 判断结果列表的滚动条。调用时已经确定了列表所在的浮层或面板。
+    pub(super) fn result_scrollbar_at(&self, list: ResultList, x: f32, y: f32) -> Option<Target> {
+        let geometry = self.result_list_geometry(list)?;
+        let track = geometry.list;
+        if !track.contains(x, y) || x < track.right() - SCROLLBAR_HIT {
+            return None;
+        }
+        let thumb = geometry.thumb()?;
+        Some(Target::Scrollbar(
+            Scrollbar::Results(list),
+            thumb_grab(y, thumb.y, thumb.h),
+        ))
+    }
+
+    /// 返回挡住下方滚动条的结果浮层所在的区域。
+    pub(in crate::app) fn result_scrollbar_layer_at(&self, x: f32, y: f32) -> Option<ScrollArea> {
+        if self.settings.open
+            || !(self.overlays.picker.open || self.search_dialog.open || self.docked_search_shown())
+        {
+            return None;
+        }
+        let list = match self.target_at(x, y) {
+            Target::SearchDialog(DialogPart::Body) | Target::SearchDock(DialogPart::Body) => {
+                return Some(ScrollArea::SearchPreview);
+            }
+            Target::Picker => ResultList::Picker,
+            Target::SearchDialog(_) => ResultList::SearchDialog,
+            Target::SearchDock(_) => ResultList::SearchDock,
+            Target::Scrollbar(Scrollbar::Results(list), _) => list,
+            _ => return None,
+        };
+        Some(ScrollArea::for_results(list))
+    }
+
     /// 返回鼠标所在的可点击滚动条，以及此时按下后抓住滑块的位置。
     ///
     /// 抓取位置为到滑块起点的距离（逻辑像素）；点在滑块之外时抓住滑块中点，滑块跳到鼠标处。
@@ -812,13 +871,7 @@ impl App {
     /// 滚动条紧贴区域的右边和下边，可点击范围为从该边向内 `SCROLLBAR_HIT`，宽于绘制的滑块。
     /// 只在区域内判断，区域外的标签和状态栏不受影响。内容无需滚动、没有滑块时返回 `None`。
     fn scrollbar_at(&self, x: f32, y: f32) -> Option<(Scrollbar, f32)> {
-        let grab = |pos: f32, start: f32, len: f32| {
-            if (start..start + len).contains(&pos) {
-                pos - start
-            } else {
-                len / 2.0
-            }
-        };
+        let grab = thumb_grab;
 
         // 搜索视图的结果列表与文件树占用侧栏中的同一区域，先判断结果列表。
         if self.panel_shown() {
@@ -1072,6 +1125,7 @@ impl App {
                 | Target::MarkdownToc(_)
                 | Target::SearchDialog(_)
                 | Target::SearchDock(_)
+                | Target::Scrollbar(Scrollbar::Results(_), _)
                 | Target::Prompt
                 | Target::Search
         )
@@ -1085,7 +1139,15 @@ impl App {
     fn place_cursor_icon(&mut self) {
         let (x, y) = self.pointer.mouse;
         // 提示框和菜单可叠加于设置与对话框之上，故先行判断，打开期间一律显示箭头。
-        if self.modal_open() {
+        if self.modal_open()
+            || matches!(
+                self.pointer.drag,
+                Drag::Scrollbar {
+                    bar: Scrollbar::Results(_),
+                    ..
+                }
+            )
+        {
             self.set_cursor_icon(CursorIcon::Default);
             return;
         }
@@ -1323,6 +1385,14 @@ impl App {
                 window.set_cursor(icon);
             }
         }
+    }
+}
+
+fn thumb_grab(pos: f32, start: f32, len: f32) -> f32 {
+    if (start..start + len).contains(&pos) {
+        pos - start
+    } else {
+        len / 2.0
     }
 }
 

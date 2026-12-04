@@ -13,7 +13,7 @@ use crate::app::{
     PICKER_TEXT_X, PickerPart, Recent,
 };
 use crate::icons::Direction;
-use crate::layout::{PickerParts, SearchButton};
+use crate::layout::{PickerParts, ResultList, SearchButton};
 
 /// 绘制查找条（⌘F、⌥⌘F）：浮在编辑区右上角，内含查找输入框，展开后含替换输入框。
 pub(super) fn draw_search(app: &mut App, frame: &mut Frame<'_>) {
@@ -310,22 +310,34 @@ fn draw_pick_row(app: &App, frame: &mut Frame<'_>, row: Rect, i: usize, clip: Re
 ///
 /// 文件索引尚未建好时，列表区显示「正在索引文件…」。
 pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
-    if app.picker_is_git() {
-        super::git::picker::draw(app, frame);
-        return;
-    }
     let rect = app.layout.picker;
     if rect.w <= 0.0 || rect.h <= 0.0 {
         return;
     }
 
     if app.overlays.picker.places.is_some() {
-        if let Some(caret) = super::editor::places::draw_live(app, frame, rect) {
+        if let Some(caret) = super::editor::places::draw_live(app, frame) {
             app.ime.cursor = Some(caret);
         }
         return;
     }
 
+    if app.picker_is_git() {
+        super::git::picker::draw(app, frame);
+    } else {
+        draw_picker_card(app, frame, rect);
+    }
+    draw_picker_scrollbar(app, frame, rect);
+}
+
+/// 在列表内容之上绘制滚动条，轨道不伸进标题或底栏。
+pub(super) fn draw_picker_scrollbar(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
+    let geometry = app.picker_results_geometry_in(card);
+    let owner = app.picker_scrollbar_owner();
+    draw_result_scrollbar(app, frame, ResultList::Picker, owner, geometry);
+}
+
+fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     let parts = PickerParts::new(rect);
     let (bar, list) = (parts.bar, parts.list);
 
@@ -595,6 +607,16 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
     }
 }
 
+/// 行尾移除按钮固定避开滚动条的点击范围，筛选时位置保持稳定。
+fn picker_remove_button(row: Rect) -> Rect {
+    Rect::new(
+        row.right() - SCROLLBAR_HIT - BUTTON_SMALL,
+        row.y + 2.0,
+        BUTTON_SMALL,
+        row.h - 4.0,
+    )
+}
+
 /// 绘制连接远端主机的选择面板：图标、名字，其后是淡色的说明；各行之后（没有行时在第一行的
 /// 位置）是正在读取、读取失败或没有匹配项的说明。
 ///
@@ -653,12 +675,7 @@ fn draw_remote_rows(
         // 可以移除的行在行尾有「✕」，只在选中或悬停时显示，位置同最近目录面板中的一样。
         let mut right = row.right() - 14.0;
         if item.removable {
-            let close = Rect::new(
-                row.right() - 8.0 - BUTTON_SMALL,
-                row.y + 2.0,
-                BUTTON_SMALL,
-                row.h - 4.0,
-            );
+            let close = picker_remove_button(row);
             let hovered = matches!(app.pointer.hover,
                 Hover::PickerRow(r) | Hover::PickerPart(PickerPart::ForgetRemote(r)) if r == i);
             if selected || hovered {
@@ -1147,12 +1164,7 @@ fn draw_folder_rows(
         };
 
         // 「✕」只在选中或悬停时显示，但位置始终预留，名称和上级目录不会因它出现而移动。
-        let close = Rect::new(
-            row.right() - 8.0 - BUTTON_SMALL,
-            row.y + 2.0,
-            BUTTON_SMALL,
-            row.h - 4.0,
-        );
+        let close = picker_remove_button(row);
         if selected || hovered {
             let over = app.pointer.hover == Hover::PickerPart(forget);
             draw_button(frame, p, close, clip, over, false);

@@ -10,6 +10,7 @@ use crate::app::workspace::search_dialog::{
     CLOSE_MARK, DialogPart, DialogParts, PREVIEW_PAD, SIDE,
 };
 use crate::app::{Focus, Hover, PICKER_ICON_X, PICKER_TEXT_X};
+use crate::layout::ResultList;
 use crate::view::editor::places::{PlacesView, draw_code_from, draw_rows};
 
 /// 新的搜索还没有结果时，上一次的结果的不透明度。
@@ -33,6 +34,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
 fn draw_dialog(app: &mut App, frame: &mut Frame<'_>) {
     let context = app.search_dialog_context();
     let parts = app.search_dialog_parts();
+    let list = parts.list.list;
+    let geometry = app.search_dialog.results_geometry(list);
     let p = &*app.palette;
     let card = parts.card;
     draw_card(frame, p, card, RADIUS_CARD, p.editor_bg);
@@ -145,8 +148,7 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>) {
                 Hover::SearchDialog(DialogPart::Row(i)) => Some(i),
                 _ => None,
             };
-            let view = PlacesView::of(places, &d.hits, d.selected, hover, d.scroll);
-            let list = parts.list.list;
+            let view = PlacesView::of(places, &d.hits, d.selected, hover, geometry.scroll);
             frame.within(list, |frame| draw_rows(app, frame, &parts.list, &view));
 
             // 预览：标题行与列表的行对齐，是文件图标、文件名和所在目录；下面是选中处周围的代码。
@@ -182,6 +184,7 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>) {
             })
         })
     };
+    draw_result_scrollbar(app, frame, ResultList::SearchDialog, 0, geometry);
     if let Some(preview) = preview {
         frame.within(parts.preview, |frame| draw_preview_bar(app, frame, preview));
     }
@@ -277,6 +280,8 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
         return;
     };
     let context = app.search_dialog_context();
+    let list = dock.list.list;
+    let geometry = app.search_dialog.results_geometry(list);
     let p = &*app.palette;
     let card = app.layout.terminal;
 
@@ -323,8 +328,7 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
                 Hover::SearchDock(DialogPart::Row(i)) => Some(i),
                 _ => None,
             };
-            let view = PlacesView::of(places, &d.hits, d.selected, hover, d.scroll);
-            let list = dock.list.list;
+            let view = PlacesView::of(places, &d.hits, d.selected, hover, geometry.scroll);
             frame.within(list, |frame| draw_rows(app, frame, &dock.list, &view));
             let divider = Rect::new(dock.preview.x, dock.preview.y, 1.0, dock.preview.h);
             frame.rect_clipped(divider, 0.0, p.separator, card);
@@ -353,6 +357,7 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
             })
         })
     };
+    draw_result_scrollbar(app, frame, ResultList::SearchDock, 0, geometry);
     if let Some(preview) = preview {
         frame.within(dock.preview, |frame| draw_preview_bar(app, frame, preview));
     }

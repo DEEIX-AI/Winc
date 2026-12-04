@@ -22,7 +22,9 @@ use crate::app::{
 use crate::field::{FieldView, TextField};
 use crate::icons;
 use crate::keymap::{self, Action};
-use crate::layout::{SearchParts, drawn_scroll, drawn_scroll_line, scrollbar_thumb};
+use crate::layout::{
+    ResultList, ResultListGeometry, SearchParts, drawn_scroll, drawn_scroll_line, scrollbar_thumb,
+};
 use crate::theme::*;
 
 mod alert;
@@ -1062,6 +1064,26 @@ fn draw_scrollbar(
         draw_thumb(frame, &app.palette, thumb, look);
     }
     look
+}
+
+/// 结果列表使用同一份几何绘制滑块并接受拖动。
+fn draw_result_scrollbar(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    list: ResultList,
+    owner: u64,
+    geometry: ResultListGeometry,
+) {
+    let thumb = geometry.thumb();
+    let look = app.scrollbar_look(
+        ScrollArea::for_results(list),
+        owner,
+        geometry.scroll,
+        thumb.map(|_| geometry.list),
+    );
+    if let Some(thumb) = thumb {
+        draw_thumb(frame, &app.palette, thumb, look);
+    }
 }
 
 /// 绘制滚动条的滑块：宽 6 逻辑像素（`SCROLLBAR_THUMB`）的细条，颜色和不透明度按 `look`。

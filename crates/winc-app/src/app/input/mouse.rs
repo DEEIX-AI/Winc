@@ -19,12 +19,13 @@ use winit::window::CursorIcon;
 use winc_core::{Lines, Selection, movement};
 
 use crate::app::{
-    App, Click, DOUBLE_CLICK, Drag, Focus, Hover, MenuCommand, TreeDrag, WindowControl,
+    App, Click, DOUBLE_CLICK, Drag, Focus, Hover, MenuCommand, ScrollArea, TreeDrag, WindowControl,
     resize_cursor, tree_max_scroll,
 };
 use crate::layout::{
-    RowAction, Scrollbar, SearchParts, SettingControl, SettingsPart, SidebarView, hit,
-    hscrollbar_thumb, scroll_for_thumb, scrollbar_thumb, settings_thumb, settings_track,
+    ResultList, ResultListGeometry, RowAction, Scrollbar, SearchParts, SettingControl,
+    SettingsPart, SidebarView, hit, hscrollbar_thumb, scroll_for_thumb, scrollbar_thumb,
+    settings_thumb, settings_track,
 };
 use crate::theme::*;
 
@@ -34,6 +35,13 @@ use crate::theme::*;
 pub(in crate::app) const ZOOM_WHEEL_PIXELS: f32 = 48.0;
 
 impl App {
+    fn result_list_geometry(&self, list: ResultList) -> Option<ResultListGeometry> {
+        match list {
+            ResultList::Picker => self.picker_results_geometry(),
+            ResultList::SearchDialog | ResultList::SearchDock => self.search_results_geometry(list),
+        }
+    }
+
     /// 处理鼠标按键 `button` 松开：结束拖动，并在需要时关闭标签或执行窗口按钮。
     ///
     /// 左键按在关闭按钮上、或中键按在标签上之后，松开时鼠标仍在同一个标签上才关闭该标签；

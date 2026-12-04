@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use cpui_render::Color;
 
 use super::*;
+use crate::layout::ResultList;
 
 /// 滚动停止（或鼠标离开滚动条）后，滚动条保持完全显示的时长（取自调参）。
 const SCROLLBAR_HOLD: Duration = Duration::from_millis(800);
@@ -37,6 +38,12 @@ pub(crate) enum ScrollArea {
     TreeHorizontal,
     /// 全局搜索的结果列表。
     Panel,
+    /// 快速打开面板和位置浮窗的结果列表。
+    Picker,
+    /// 「在文件中查找」对话框的结果列表。
+    SearchResults,
+    /// 底部「搜索」标签的结果列表。
+    SearchDockResults,
     /// 提交视图的改动列表。
     Commit,
     /// 提交视图中提交历史一组的各行。
@@ -81,7 +88,7 @@ pub(crate) enum ScrollArea {
 
 impl ScrollArea {
     /// 全部区域，遍历时用。
-    const ALL: [ScrollArea; 27] = [
+    const ALL: [ScrollArea; 30] = [
         ScrollArea::Editor,
         ScrollArea::EditorHorizontal,
         ScrollArea::DiffLeftHorizontal,
@@ -89,6 +96,9 @@ impl ScrollArea {
         ScrollArea::Tree,
         ScrollArea::TreeHorizontal,
         ScrollArea::Panel,
+        ScrollArea::Picker,
+        ScrollArea::SearchResults,
+        ScrollArea::SearchDockResults,
         ScrollArea::Commit,
         ScrollArea::CommitHistory,
         ScrollArea::GitPanel,
@@ -121,6 +131,9 @@ impl ScrollArea {
             ScrollArea::Tree => Some(Scrollbar::Tree),
             ScrollArea::TreeHorizontal => Some(Scrollbar::TreeHorizontal),
             ScrollArea::Panel => Some(Scrollbar::Panel),
+            ScrollArea::Picker => Some(Scrollbar::Results(ResultList::Picker)),
+            ScrollArea::SearchResults => Some(Scrollbar::Results(ResultList::SearchDialog)),
+            ScrollArea::SearchDockResults => Some(Scrollbar::Results(ResultList::SearchDock)),
             ScrollArea::Commit => Some(Scrollbar::Commit),
             ScrollArea::CommitHistory => Some(Scrollbar::CommitHistory),
             ScrollArea::GitPanel => Some(Scrollbar::GitPanel),
@@ -155,6 +168,18 @@ impl ScrollArea {
                 | ScrollArea::TableHorizontal
                 | ScrollArea::SearchPreview
         )
+    }
+
+    pub(crate) fn for_results(list: ResultList) -> ScrollArea {
+        match list {
+            ResultList::Picker => ScrollArea::Picker,
+            ResultList::SearchDialog => ScrollArea::SearchResults,
+            ResultList::SearchDock => ScrollArea::SearchDockResults,
+        }
+    }
+
+    fn is_result_list(self) -> bool {
+        matches!(self.bar(), Some(Scrollbar::Results(_)))
     }
 }
 
@@ -192,6 +217,8 @@ struct Reveal {
     held: bool,
     /// 本帧绘制的可滚动区域；内容放得下、没有滑块，或本帧没有绘制时为 `None`。
     area: Option<Rect>,
+    /// 上一帧是否有滑块，用于在长结果列表刚出现时短暂显示。
+    had_area: bool,
     opacity: Tween,
     /// 颜色加深程度的过渡。
     heat: Tween,
@@ -258,6 +285,7 @@ impl App {
         self.text_content_w = 0.0;
         self.preview.markdown.catch_up.pending = false;
         for reveal in &mut self.scroll.bars.reveals {
+            reveal.had_area = reveal.area.is_some();
             reveal.area = None;
         }
     }
@@ -265,8 +293,8 @@ impl App {
     /// 返回区域 `area` 的滚动条滑块此刻的样子，并记下本帧的滚动位置。
     ///
     /// `owner` 标识区域中显示的对象（编辑区的文档、设置的分类页）：对象变了不当作滚动，滚动条
-    /// 立即隐藏。`rect` 是可滚动的区域，鼠标位于其靠边的 [`SCROLLBAR_HIT`] 范围内时滚动条一直显示；
-    /// 内容放得下、没有滑块时传入 `None`。
+    /// 立即隐藏。结果列表新出现滑块时短暂显示。`rect` 是可滚动的区域，鼠标位于其靠边的
+    /// [`SCROLLBAR_HIT`] 范围内时滚动条一直显示；内容放得下、没有滑块时传入 `None`。
     pub(crate) fn scrollbar_look(
         &mut self,
         area: ScrollArea,
@@ -281,12 +309,13 @@ impl App {
 
         let changed = reveal.seen.is_some_and(|(o, _)| o != owner);
         let scrolled = matches!(reveal.seen, Some((o, s)) if o == owner && s != scroll);
+        let appeared = area.is_result_list() && rect.is_some() && (changed || !reveal.had_area);
         // 换了显示的对象（例如切换文档）时，上一个对象的滚动条立即隐藏，不做过渡。鼠标离开或
         // 拖动结束后，滚动条先保持显示 [`SCROLLBAR_HOLD`] 再淡出，与滚动停止后相同。
         if changed {
             *reveal = Reveal::default();
         }
-        if scrolled || (reveal.held && !held) {
+        if appeared || scrolled || (reveal.held && !held) {
             reveal.since = Some(now);
         }
         reveal.seen = Some((owner, scroll));
@@ -336,9 +365,15 @@ impl App {
     pub(in crate::app) fn update_scrollbar_hover(&mut self, x: f32, y: f32) {
         let settings = self.settings.open;
         let covered = self.overlays.form_dialog.is_some() || self.modal_open();
+        let top = self.result_scrollbar_layer_at(x, y);
         let hovered = ScrollArea::ALL.into_iter().find(|&area| {
             let in_settings = matches!(area, ScrollArea::Settings | ScrollArea::SettingsNav);
-            if covered || settings != in_settings {
+            // 结果列表由鼠标命中测试更新悬停状态，随所在浮层的层次，只响应最上面的列表。
+            if covered
+                || settings != in_settings
+                || area.is_result_list()
+                || top.is_some_and(|top| top != area)
+            {
                 return false;
             }
             // 鼠标在展开了完整名称的一行上：不唤出文件树的滚动条。

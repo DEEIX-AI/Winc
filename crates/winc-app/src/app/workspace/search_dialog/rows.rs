@@ -58,7 +58,7 @@ impl RowStates {
 impl App {
     /// 每帧调用：收下后台推算好的状态；列表中看得到的行属于没有打开、也还没推算过的文件时，交给
     /// 后台推算该文件中列出的各行。属于已打开的文件、文档尚未推算到时，由文档接着推算。
-    pub(super) fn advance_row_states(&mut self, list_h: f32) {
+    pub(super) fn advance_row_states(&mut self, scroll: f32, list_h: f32) {
         let rows = &mut self.search_dialog.rows;
         let mut received = false;
         while let Ok((generation, path, lines)) = rows.receiver.try_recv() {
@@ -76,7 +76,7 @@ impl App {
         let Some(places) = &d.places else {
             return;
         };
-        let first = (d.scroll / PICKER_ROW).max(0.0) as usize;
+        let first = (scroll / PICKER_ROW).max(0.0) as usize;
         let shown = (list_h / PICKER_ROW).ceil() as usize + 1;
         let (mut wanted, mut opened): (Vec<PathBuf>, Vec<(PathBuf, usize)>) = Default::default();
         for &index in d.hits.iter().skip(first).take(shown) {

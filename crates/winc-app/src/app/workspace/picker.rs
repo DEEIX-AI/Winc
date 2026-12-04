@@ -7,7 +7,8 @@
 use winc_editor::goto::{self, TargetPos};
 
 use super::*;
-use crate::layout::PickerParts;
+use crate::app::ScrollTarget;
+use crate::layout::{PickerParts, ResultList, ResultListGeometry, Scrollbar, drawn_scroll};
 
 /// 结果列表中一行的高度（逻辑像素）。
 ///
@@ -30,6 +31,8 @@ pub const PICKER_TEXT_X: f32 = 40.0;
 pub const PICKER_MAX_ROWS: usize = 10;
 /// 位置浮窗（定义、用法、书签）底栏的高度（逻辑像素）：显示选中项的完整路径。
 pub const PLACES_FOOTER: f32 = 28.0;
+/// 位置浮窗出现时沿名字方向移动的距离（逻辑像素）。
+const PLACES_SLIDE: f32 = 4.0;
 /// 位置浮窗的宽度（逻辑像素）：放得下文件名、行号和一行代码；窄窗口下随编辑区收窄。
 const PLACES_WIDTH: f32 = 720.0;
 /// 位置浮窗与名字所在行之间的间距（逻辑像素）。
@@ -188,6 +191,15 @@ impl App {
         self.overlays.picker.goto = None;
         self.overlays.picker.index.forget_query();
         self.overlays.picker.open = false;
+        if matches!(
+            self.pointer.drag,
+            Drag::Scrollbar {
+                bar: Scrollbar::Results(ResultList::Picker),
+                ..
+            }
+        ) {
+            self.pointer.drag = Drag::None;
+        }
         self.overlays.picker.branch_rows = None;
         self.overlays.picker.location_rows = None;
         self.overlays.picker.folders = false;
@@ -324,9 +336,21 @@ impl App {
         self.picker_lists_branches() || self.picker_lists_locations()
     }
 
-    /// 位置浮窗是否在名字上方。
-    pub(crate) fn places_above(&self) -> bool {
-        self.overlays.picker.places_bottom.is_some()
+    /// 位置浮窗出现时从名字旁滑出。绘制和滚动条命中使用同样的位置。
+    pub(crate) fn places_entrance(&self) -> (Rect, f32) {
+        let mut rect = self.layout.picker;
+        let remaining = self
+            .overlays
+            .picker
+            .places_in
+            .map_or(0.0, |clock| 1.0 - clock.linear());
+        let offset = PLACES_SLIDE * remaining.powi(3);
+        rect.y += if self.overlays.picker.places_bottom.is_some() {
+            offset
+        } else {
+            -offset
+        };
+        (rect, 1.0 - remaining.powi(2))
     }
 
     /// 返回当前文档中位置 `pos` 在窗口中的横坐标，以及它所在显示行的顶边纵坐标（逻辑像素）。
@@ -354,6 +378,101 @@ impl App {
             rect.h = height;
         }
         rect
+    }
+
+    /// 重新布局后把列表限制在新的滚动范围。Git 分组动画结束前保留其起点和目标。
+    pub(in crate::app) fn clamp_picker_scroll(&mut self) {
+        if !self.overlays.picker.open || self.overlays.picker.fold.is_some() {
+            return;
+        }
+        let max = self.pane_max(ScrollTarget::Picker);
+        let picker = &mut self.overlays.picker;
+        picker.scroll = picker.scroll.clamp(0.0, max);
+        if let Some(glide) = self
+            .scroll
+            .pane_glides
+            .iter_mut()
+            .find(|glide| glide.target == ScrollTarget::Picker)
+        {
+            glide.from = glide.from.clamp(0.0, max);
+        }
+    }
+
+    /// 返回打开的选择列表当前显示的范围。
+    pub(crate) fn picker_results_geometry(&self) -> Option<ResultListGeometry> {
+        if !self.overlays.picker.open {
+            return None;
+        }
+        let card = if self.overlays.picker.places.is_some() {
+            self.places_entrance().0
+        } else {
+            self.layout.picker
+        };
+        Some(self.picker_results_geometry_in(card))
+    }
+
+    /// 按这帧绘制卡片的实际矩形计算轨道与内容范围。
+    pub(crate) fn picker_results_geometry_in(&self, card: Rect) -> ResultListGeometry {
+        let picker = &self.overlays.picker;
+        let list = picker_parts(self, card).list;
+        let mut content = picker.hits.len() as f32 * PICKER_ROW;
+        if let Some(fold) = &picker.fold {
+            if !fold.expanding {
+                content = fold.before.branches.len() as f32 * PICKER_ROW;
+            }
+            content -= fold.hidden();
+        }
+        ResultListGeometry::new(list, drawn_scroll(self.picker_drawn_scroll()), content)
+    }
+
+    /// 文件、命令和符号共用输入框，可直接切换；各自首次显示时提示可以滚动。
+    pub(crate) fn picker_scrollbar_owner(&self) -> u64 {
+        enum Mode {
+            Files,
+            Commands,
+            Symbols,
+            Other,
+        }
+
+        let mode = if self.picker_lists_commands() {
+            Mode::Commands
+        } else if self.picker_lists_symbols() {
+            Mode::Symbols
+        } else if self.picker_in_text_mode() {
+            Mode::Files
+        } else {
+            Mode::Other
+        };
+        mode as u64
+    }
+
+    /// 点击分组动画中的列表时先完成动画，按最终位置确定点击的部件。
+    pub(in crate::app) fn finish_picker_fold(&mut self) -> bool {
+        if self.overlays.picker.fold.take().is_none() {
+            return false;
+        }
+        self.relayout();
+        self.request_redraw();
+        true
+    }
+
+    /// 拖动滚动条时停止选择列表的滚动过渡；位置浮窗仍按整行滚动。
+    pub(in crate::app) fn set_picker_scroll_from_scrollbar(&mut self, mut scroll: f32) {
+        if !self.overlays.picker.open {
+            return;
+        }
+        self.scroll
+            .pane_glides
+            .retain(|glide| glide.target != ScrollTarget::Picker);
+        if self.overlays.picker.places.is_some() {
+            self.overlays.picker.places_wheel = 0.0;
+            scroll = (scroll / PICKER_ROW).round() * PICKER_ROW;
+        }
+        let before = self.overlays.picker.scroll;
+        self.set_pane_scroll(ScrollTarget::Picker, scroll);
+        if self.overlays.picker.scroll != before {
+            self.request_redraw();
+        }
     }
 
     /// 面板是否按输入框的前缀切换内容（文件、`>` 命令、`@` 符号、`:` 位置）：位置浮窗和分支、
