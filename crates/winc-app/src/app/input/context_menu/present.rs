@@ -1003,6 +1003,7 @@ impl App {
                 search_result_menu((m.is_none(), dir, named, inside), g.replace_open)
             }
             MenuTarget::CommitMore => self.commit_more_menu(),
+            MenuTarget::CommitSync => self.commit_sync_menu(),
             MenuTarget::StashRow(i) => {
                 crate::app::git::branch::stash_ops(*i, self.git.branch.running.is_some())
             }

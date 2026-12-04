@@ -149,6 +149,35 @@ fn shoot_commit_view() {
     }
 }
 
+/// 标题行的同步按钮直接给出拉取、推送和获取，不必再展开「⋯」。
+#[test]
+fn sync_tool_opens_the_quick_sync_menu() {
+    use crate::app::MenuCommand;
+    let Some((mut app, _root)) = git_app("git-sync-tool", false) else {
+        return;
+    };
+    app.run_action(Action::ShowCommit);
+    paint(&mut app);
+    app.press_commit(CommitTarget::SyncMenu);
+
+    assert_eq!(
+        app.overlays.menu_button,
+        Some(crate::app::MenuButton::CommitSync)
+    );
+    let commands: Vec<MenuCommand> = menu_commands(&app)
+        .into_iter()
+        .map(|(command, _)| command)
+        .collect();
+    for command in [
+        MenuCommand::GitPull,
+        MenuCommand::GitPush,
+        MenuCommand::GitFetch,
+    ] {
+        assert!(commands.contains(&command), "{command:?} {commands:?}");
+    }
+    assert!(!commands.contains(&MenuCommand::GitStash));
+}
+
 #[test]
 fn clicks_on_rows_drawn_before_a_refresh_are_ignored() {
     let Some((mut app, root)) = git_app("git-stale-click", false) else {

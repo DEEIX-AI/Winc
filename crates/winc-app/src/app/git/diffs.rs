@@ -282,12 +282,46 @@ impl App {
         tab.map_or(DiffKind::Whole, |tab| tab.kind)
     }
 
+    /// 开着「合并差异视图」且 `path` 是当前仓库中有改动的文件时，滚到它那一段。
+    ///
+    /// 合并视图按仓库显示所有改动，因此不能同时为同一个文件再开一个同名差异标签；焦点保持原样，
+    /// 从提交列表预览时不把焦点抢到编辑器。其他仓库、没有改动的文件仍走原来的单独差异流程。
+    fn reveal_combined_changes(&mut self, path: &Path) -> bool {
+        if self.config.git_combined_diff != Some(true) {
+            return false;
+        }
+        if !self
+            .git
+            .root
+            .as_ref()
+            .is_some_and(|root| path.starts_with(root))
+        {
+            return false;
+        }
+        if !self
+            .git
+            .status
+            .as_ref()
+            .is_some_and(|status| status.entries.iter().any(|e| e.path == path))
+        {
+            return false;
+        }
+        let kind = self.commit_diff_kind(path);
+        let focus = self.focus;
+        self.open_combined(Some((path.to_path_buf(), kind)));
+        self.focus = focus;
+        true
+    }
+
     /// 打开当前文件的改动（命令「Git：显示当前文件的改动」）。
     pub(in crate::app) fn git_show_changes(&mut self) {
         let Some(path) = self.editor.active().and_then(|d| d.path.clone()) else {
             self.flash(t!("git-no-file-in-tab"));
             return;
         };
+        if self.reveal_combined_changes(&path) {
+            return;
+        }
         self.fetch_changes(&path, Target::Open);
     }
 
@@ -296,14 +330,10 @@ impl App {
     ///
     /// 暂存区视图中按选中的一行所在的组，分别显示暂存的更改和未暂存的更改（见 [`DiffKind`]）。
     pub(in crate::app) fn git_preview_changes(&mut self, path: &Path) {
-        let kind = self.commit_diff_kind(path);
-        // 合并差异视图（`git.combinedDiff`）：滚到这个文件那一段，焦点留在列表里。
-        if self.config.git_combined_diff == Some(true) {
-            let focus = self.focus;
-            self.open_combined(Some((path.to_path_buf(), kind)));
-            self.focus = focus;
+        if self.reveal_combined_changes(path) {
             return;
         }
+        let kind = self.commit_diff_kind(path);
         self.git.preview_seq += 1;
         self.fetch_diff(path, Target::Preview(self.git.preview_seq), kind);
     }

@@ -120,6 +120,16 @@ impl App {
                     menu_below(rect),
                 );
             }
+            CommitTarget::SyncMenu => {
+                let tools = self.commit_parts().tools;
+                let sync = tools.iter().find(|(_, t)| *t == CommitTarget::SyncMenu);
+                let rect = sync.map_or(Rect::default(), |(rect, _)| *rect);
+                self.open_button_menu(
+                    MenuButton::CommitSync,
+                    MenuTarget::CommitSync,
+                    menu_below(rect),
+                );
+            }
             CommitTarget::Location => self.open_places(true),
             CommitTarget::Branch | CommitTarget::CurrentBranch => {
                 self.open_branch_picker(GitAnchor::Branch);

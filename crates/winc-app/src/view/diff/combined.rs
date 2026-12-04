@@ -273,14 +273,38 @@ fn draw_section_header(
     // 文件名，后面是仓库内的目录（淡色、小一号，过长时从中间截短）。
     let name_clip = Rect::new(x, rect.y, (right - 8.0 - x).max(0.0), rect.h).intersect(clip);
     let end = ui_text(frame, app, x, rect, &name, p.text, name_clip);
+    let mut after_name = end + 6.0;
     let dir = (app.git.root.as_deref())
         .and_then(|root| section.path.parent()?.strip_prefix(root).ok())
         .filter(|d| !d.as_os_str().is_empty())
         .map(|d| d.display().to_string());
     if let Some(dir) = dir {
-        let x = end + 6.0;
-        let dir = ellipsize(frame, &dir, small, (name_clip.right() - x).max(0.0));
-        ui_text_small(frame, app, x, rect, &dir, p.text_dim, name_clip);
+        let dir = ellipsize(
+            frame,
+            &dir,
+            small,
+            (name_clip.right() - after_name).max(0.0),
+        );
+        after_name = ui_text_small(frame, app, after_name, rect, &dir, p.text_dim, name_clip) + 6.0;
+    }
+    // 暂存区视图中同一个文件分成「暂存的更改」和「更改」两段，段头写出组名，避免看起来像重复。
+    if let Some(label) = section.kind_label() {
+        let label = format!("· {label}");
+        let label = ellipsize(
+            frame,
+            &label,
+            small,
+            (name_clip.right() - after_name).max(0.0),
+        );
+        ui_text_small(
+            frame,
+            app,
+            after_name,
+            rect,
+            &label,
+            p.text_muted,
+            name_clip,
+        );
     }
 }
 
@@ -313,7 +337,22 @@ pub(in crate::view) fn tooltip(app: &App, hit: CombinedHit) -> Option<(Rect, Str
             t!("settings-git-combined-diff"),
             Some(Action::GitToggleCombinedDiff),
         ),
-        CombinedHit::Header(_) => return None,
+        CombinedHit::Header(i) => {
+            let section = app.combined_tab().and_then(|t| t.sections.get(i))?;
+            let group = section
+                .kind_label()
+                .unwrap_or_else(|| t!("git-combined-title").to_string());
+            let sides = match &section.body {
+                Body::Ready(view) => format!("{} → {}", view.old.title, view.new.title),
+                _ => String::new(),
+            };
+            let path = section.path.display();
+            if sides.is_empty() {
+                format!("{path} · {group}")
+            } else {
+                format!("{path} · {group}\n{sides}")
+            }
+        }
     };
     Some((rect, tip))
 }

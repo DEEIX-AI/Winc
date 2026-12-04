@@ -880,6 +880,51 @@ pub(in crate::view) fn over(bg: Color, fg: Color) -> Color {
     }
 }
 
+/// 当前差异的比较内容和左侧版本：合并视图取鼠标下的那一段，单独差异取当前标签。
+fn git_diff_context(app: &App) -> (crate::app::git::DiffKind, Option<String>) {
+    if app.combined_active()
+        && let Some(tab) = app.combined_tab()
+        && let Some(i) = tab.hovered
+        && let Some(section) = tab.sections.get(i)
+    {
+        use crate::app::git::combined::Body;
+        let target = match &section.body {
+            Body::Ready(view) => Some(view.old.title.clone()),
+            _ => None,
+        };
+        return (section.kind, target);
+    }
+    let target = app
+        .editor
+        .active()
+        .and_then(|doc| doc.diff.as_deref())
+        .map(|view| view.old.title.clone());
+    (app.active_diff_kind(), target)
+}
+
+/// 行级「暂存 / 取消暂存 / 包含」按钮的提示：按当前比较的内容写明操作结果。
+fn include_change_tip(app: &App, line: bool) -> String {
+    use crate::app::git::DiffKind;
+    let (kind, _) = git_diff_context(app);
+    match (kind, line) {
+        (DiffKind::Unstaged, false) => t!("workspace-tip-stage-change").to_string(),
+        (DiffKind::Unstaged, true) => t!("workspace-tip-stage-line").to_string(),
+        (DiffKind::Staged, false) => t!("workspace-tip-unstage-change").to_string(),
+        (DiffKind::Staged, true) => t!("workspace-tip-unstage-line").to_string(),
+        (DiffKind::Whole, false) => t!("workspace-tip-include-change").to_string(),
+        (DiffKind::Whole, true) => t!("workspace-tip-include-line").to_string(),
+    }
+}
+
+/// 行级「»」按钮的提示：写明恢复的是哪个版本，而不是含糊地说「左侧」。
+fn discard_change_tip(app: &App) -> String {
+    let (_, target) = git_diff_context(app);
+    match target {
+        Some(target) => t!("workspace-tip-revert-change-to", target = target).to_string(),
+        None => t!("workspace-tip-revert-to-left").to_string(),
+    }
+}
+
 /// 返回面板内按钮的悬停提示（按钮矩形和提示文本）；没有提示时返回 `None`。
 pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
     use crate::app::{CommitTarget, DiffTarget};
@@ -1258,6 +1303,9 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             if target == CommitTarget::Refresh {
                 return Some((rect, t!("workspace-tip-git-refresh").to_owned()));
             }
+            if target == CommitTarget::SyncMenu {
+                return Some((rect, with_key(t!("cmd-git-sync"), Some(Action::GitSync))));
+            }
             if target == CommitTarget::CollapseAll {
                 return Some((rect, t!("menu-commit-collapse-all").to_owned()));
             }
@@ -1365,12 +1413,11 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 DiffTarget::CopyHunk(..) => {
                     with_key(t!("cmd-diff-copy-to-right"), Some(Action::DiffCopyToRight))
                 }
-                DiffTarget::Revert(_) => with_key(
-                    t!("workspace-tip-revert-to-left"),
-                    Some(Action::GitRevertChange),
-                ),
-                DiffTarget::Include(_) => t!("workspace-tip-include-change").to_owned(),
-                DiffTarget::IncludeLine(..) => t!("workspace-tip-include-line").to_owned(),
+                DiffTarget::Revert(_) => {
+                    with_key(&discard_change_tip(app), Some(Action::GitRevertChange))
+                }
+                DiffTarget::Include(_) => include_change_tip(app, false),
+                DiffTarget::IncludeLine(..) => include_change_tip(app, true),
                 DiffTarget::Combined => with_key(
                     t!("settings-git-combined-diff"),
                     Some(Action::GitToggleCombinedDiff),

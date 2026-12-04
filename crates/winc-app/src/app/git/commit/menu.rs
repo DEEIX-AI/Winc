@@ -5,6 +5,33 @@ use crate::app::PickerPart;
 use crate::keymap::Action;
 
 impl App {
+    /// 提交视图标题行「同步」按钮的菜单：拉取、推送、获取，与「⋯」菜单中的快捷项相同。
+    pub(in crate::app) fn commit_sync_menu(
+        &self,
+    ) -> Vec<crate::app::input::context_menu::MenuEntry> {
+        use crate::app::input::context_menu::MenuEntry;
+        let enabled = |command| match command {
+            MenuCommand::GitPull => self.picker_action_enabled(PickerPart::Pull),
+            MenuCommand::GitPush => self.picker_action_enabled(PickerPart::Push),
+            _ => self.picker_action_enabled(PickerPart::Fetch),
+        };
+        let mut entries: Vec<MenuEntry> = [
+            MenuCommand::GitPull,
+            MenuCommand::GitPush,
+            MenuCommand::GitFetch,
+        ]
+        .into_iter()
+        .map(|command| MenuEntry::Item(command, enabled(command)))
+        .collect();
+        // 按住 ⌥ 时拉取换成另一种方式，与分支选择器相同。
+        let other = self.picker_action_command_with_alt(PickerPart::Pull);
+        entries.insert(
+            1,
+            MenuEntry::Alternate(other, enabled(MenuCommand::GitPull)),
+        );
+        entries
+    }
+
     /// 提交视图标题行「⋯」的菜单，自上而下：进行中的操作的继续、跳过和中止；拉取、推送、获取；储藏
     /// 更改、远程仓库（见 [`branch_menu`]），提交、更改、分支、标签、工作树、仓库几个子菜单（更改一
     /// 项的内容随视图不同）；以树形显示（排成树时打勾）、显示暂存区、显示全部仓库（有多个仓库时
@@ -48,28 +75,10 @@ impl App {
             transfer,
         );
         // 与远程交换提交的三项排在最前（进行中的操作之后）：不用先展开分支选择面板。
-        let sync = [
-            MenuCommand::GitPull,
-            MenuCommand::GitPush,
-            MenuCommand::GitFetch,
-        ];
         let at = (entries.iter())
             .position(|entry| *entry == MenuEntry::Item(MenuCommand::GitStash, !busy))
             .unwrap_or(0);
-        let enabled = |command| match command {
-            MenuCommand::GitPull => self.picker_action_enabled(PickerPart::Pull),
-            MenuCommand::GitPush => self.picker_action_enabled(PickerPart::Push),
-            _ => self.picker_action_enabled(PickerPart::Fetch),
-        };
-        let mut quick: Vec<MenuEntry> = (sync.into_iter())
-            .map(|command| MenuEntry::Item(command, enabled(command)))
-            .collect();
-        // 按住 ⌥ 时拉取换成另一种方式，与分支选择器相同。
-        let other = self.picker_action_command_with_alt(PickerPart::Pull);
-        quick.insert(
-            1,
-            MenuEntry::Alternate(other, enabled(MenuCommand::GitPull)),
-        );
+        let quick = self.commit_sync_menu();
         entries.splice(at..at, quick.into_iter().chain([MenuEntry::Separator]));
         // 分支、工作树、仓库各一个子菜单，里面是命令面板中已有的命令。
         let item = |action: Action| MenuEntry::Item(MenuCommand::GitAction(action), true);

@@ -114,6 +114,15 @@ impl Section {
             _ => None,
         }
     }
+
+    /// 段头上的比较内容：同一个文件在暂存区视图中会有两段，用组名区分。
+    pub(crate) fn kind_label(&self) -> Option<String> {
+        match self.kind {
+            DiffKind::Unstaged => Some(t!("git-commit-group-changes").to_string()),
+            DiffKind::Staged => Some(t!("git-commit-group-staged").to_string()),
+            DiffKind::Whole => None,
+        }
+    }
 }
 
 /// 后台比较完的一段。

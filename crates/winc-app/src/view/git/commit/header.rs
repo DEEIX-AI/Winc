@@ -2,11 +2,11 @@
 
 use super::*;
 
-/// 绘制第二行右端的三个按钮（左边是共用的项目和分支）：「日志」「刷新」「⋯」。
+/// 绘制第二行右端的五个按钮（左边是共用的项目和分支）：「日志」「刷新」「同步」「全部折叠」「⋯」。
 ///
-/// 三个按钮都只有图标，做什么写在悬停提示里。
-/// 读取期间「刷新」的图标旋转，至少转满一圈（见 `App::commit_refreshing`）。「⋯」的下拉菜单
-/// 里有同步、储藏、远程仓库和显示方式。
+/// 按钮都只有图标，做什么写在悬停提示里。读取期间「刷新」的图标旋转，至少转满一圈（见
+/// `App::commit_refreshing`）。「同步」的下拉菜单里是拉取、推送和获取；「⋯」里还有储藏、远程
+/// 仓库和显示方式。
 pub(super) fn draw_header(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -16,8 +16,15 @@ pub(super) fn draw_header(
     let header = parts.header;
     let p = &*app.palette;
     for (rect, target) in parts.tools {
-        let open = target == CommitTarget::More
-            && app.overlays.menu_button == Some(crate::app::MenuButton::CommitMore);
+        let open = match target {
+            CommitTarget::More => {
+                app.overlays.menu_button == Some(crate::app::MenuButton::CommitMore)
+            }
+            CommitTarget::SyncMenu => {
+                app.overlays.menu_button == Some(crate::app::MenuButton::CommitSync)
+            }
+            _ => false,
+        };
         let hovered = app.pointer.hover == Hover::Commit(target);
         draw_button(frame, p, rect, header, hovered, open);
         let color = if hovered || open {
@@ -32,6 +39,7 @@ pub(super) fn draw_header(
                 icons::refresh_turned(frame, c, icons::spin_turn(), color, header);
             }
             CommitTarget::Refresh => icons::refresh(frame, c, color, header),
+            CommitTarget::SyncMenu => icons::sync(frame, c, color, header),
             CommitTarget::CollapseAll => icons::collapse_all(frame, c, color, header),
             _ => icons::more(frame, c, color, header),
         }

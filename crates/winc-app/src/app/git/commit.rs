@@ -76,8 +76,8 @@ use crate::theme::{BUTTON_GAP, SIDEBAR_GAP, SIDEBAR_HEADER, SIDEBAR_LIST_GAP, TO
 
 /// 列表一行的高度（逻辑像素），取侧栏列表统一的行高。
 pub(crate) const COMMIT_ROW: f32 = 24.0;
-/// 标题行上工具按钮的边长（逻辑像素），与 `BUTTON_SMALL` 同高。
-const TOOL: f32 = 24.0;
+/// 标题行上工具按钮的边长（逻辑像素）：侧栏标题有 32 高，上下各留 2。
+const TOOL: f32 = 28.0;
 /// 提交卡片底行的高度（逻辑像素）：提交按钮一行，与 `BUTTON_SMALL` 同高。
 const FOOTER_H: f32 = 24.0;
 /// 提交卡片里「修改上次提交」一行的高度（逻辑像素）：边长 12 的勾选框上下各留 3。
@@ -480,6 +480,8 @@ pub enum CommitTarget {
     Refresh,
     /// 标题行的「全部折叠」：折叠所有展开的仓库、分组和目录。
     CollapseAll,
+    /// 标题行的同步按钮：弹出拉取、推送、获取的菜单。
+    SyncMenu,
     /// 标题行的「⋯」：弹出同步、储藏、远程仓库和显示方式的菜单。
     More,
     /// 与提交按钮并排的「提交并推送…」：确认后提交并推送。
@@ -659,8 +661,8 @@ impl CommitSort {
 pub(crate) struct CommitParts {
     /// 标题行（左边是项目和分支的上下文栏，右端是工具按钮）。
     pub header: Rect,
-    /// 标题行右端的「Git 日志」「刷新」「全部折叠」「⋯」四个按钮。
-    pub tools: [(Rect, CommitTarget); 4],
+    /// 标题行右端的「Git 日志」「刷新」「同步」「全部折叠」「⋯」五个按钮。
+    pub tools: [(Rect, CommitTarget); 5],
     /// 合并、变基等操作暂停时改动列表上方的说明条及其右端的「中止」按钮。
     ///
     /// 没有进行中的操作时为 `None`。

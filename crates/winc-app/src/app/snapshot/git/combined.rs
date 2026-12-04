@@ -653,6 +653,27 @@ fn turning_the_view_on_from_a_separate_diff_reuses_the_tab() {
     let _ = root;
 }
 
+/// 回归：开着合并差异视图时，「显示当前文件的改动」滚到那一段，不再开第二个同名差异标签。
+#[test]
+fn showing_changes_reveals_the_file_instead_of_opening_a_second_tab() {
+    let Some((mut app, root)) = git_app("git-combined-show-changes", true) else {
+        return;
+    };
+    assert!(app.run_action(Action::GitShowAllChanges));
+    let combined = app.combined_tab().unwrap().doc;
+    app.open_path(&root.join("src/main.rs"));
+    let tabs = app.editor.documents.len();
+
+    assert!(app.run_action(Action::GitShowChanges));
+    assert!(app.combined_active());
+    assert_eq!(app.combined_tab().unwrap().doc, combined);
+    assert_eq!(app.editor.documents.len(), tabs);
+    assert_eq!(
+        app.editor.active().unwrap().title.as_deref(),
+        Some("main.rs · 差异")
+    );
+}
+
 /// 一个提交的更改：文件比一批多时分批比较，每段与单独比较的结果相同（改动、改名、删除、二进制）；
 /// 工具栏的增删行数取自 Git 的统计，读到文件列表时即为最终的数字。
 #[test]

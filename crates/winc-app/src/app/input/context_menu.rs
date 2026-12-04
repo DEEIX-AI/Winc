@@ -80,6 +80,8 @@ pub enum MenuButton {
     Project,
     /// 提交视图标题行的「⋯」。
     CommitMore,
+    /// 提交视图标题行的同步按钮。
+    CommitSync,
     /// 提交视图「提交 ⌄」拆分按钮的箭头。
     CommitButton,
     /// 提交视图底部「上一次提交」那一栏的「⋯」。
@@ -1347,6 +1349,8 @@ pub enum MenuTarget {
     Location(PathBuf, Option<usize>),
     /// 提交视图标题行的「⋯」。
     CommitMore,
+    /// 提交视图标题行的同步按钮。
+    CommitSync,
     /// 提交视图「提交 ⌄」拆分按钮的箭头。
     CommitButton,
     /// 提交视图底部「上一次提交」那一栏的「⋯」。
