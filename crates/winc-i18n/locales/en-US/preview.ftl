@@ -117,6 +117,7 @@ preview-epub-chapter-damaged = Can’t read “{ $name }”: the file is damaged
 ## PDF preview
 
 preview-pdf-unsupported = PDF preview isn’t supported on this system
+preview-pdf-linux-missing-library = PDF preview requires the Poppler GLib and Cairo system libraries. Install them with your package manager, then retry.
 preview-pdf-invalid = Not a valid PDF file
 preview-pdf-zoom = PDF zoom { $zoom }%
 preview-pdf-page = Page { $page } of { $total }

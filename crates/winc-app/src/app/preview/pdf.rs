@@ -398,7 +398,7 @@ impl PdfPreview {
     }
 
     /// 是否还在等渲染线程的结果（测试中等待用）。
-    #[cfg(all(test, any(target_os = "macos", windows)))]
+    #[cfg(all(test, any(target_os = "macos", windows, target_os = "linux")))]
     pub(crate) fn is_busy(&self) -> bool {
         self.requests.is_some() && (self.pages.is_none() || !self.requested.is_empty())
     }
@@ -823,7 +823,7 @@ impl App {
     }
 
     /// 测试中返回渲染线程此刻要渲染的（页号，位图宽度），按渲染的先后排列。
-    #[cfg(all(test, any(target_os = "macos", windows)))]
+    #[cfg(all(test, any(target_os = "macos", windows, target_os = "linux")))]
     pub(crate) fn pdf_render_order(&self) -> Vec<(usize, u32)> {
         let wanted = self.preview.pdf.wanted.lock();
         let wanted = wanted.unwrap_or_else(PoisonError::into_inner);
@@ -833,7 +833,7 @@ impl App {
     }
 
     /// 测试中模拟渲染线程送回第 `page` 页（请求宽度 `width`）渲染失败的结果。
-    #[cfg(all(test, any(target_os = "macos", windows)))]
+    #[cfg(all(test, any(target_os = "macos", windows, target_os = "linux")))]
     pub(crate) fn fail_pdf_page(&mut self, page: usize, width: u32, reason: &str) {
         let failed = Err(reason.to_owned());
         let done = Done::Rendered(self.preview.pdf.generation, page, width, false, failed);
@@ -842,7 +842,7 @@ impl App {
     }
 
     /// 测试中等渲染线程完成打开和已发出的渲染请求，并收下结果；目录也一并等到。
-    #[cfg(all(test, any(target_os = "macos", windows)))]
+    #[cfg(all(test, any(target_os = "macos", windows, target_os = "linux")))]
     pub(crate) fn wait_for_pdf(&mut self) {
         self.advance_pdf();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);

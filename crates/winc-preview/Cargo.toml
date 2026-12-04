@@ -24,6 +24,10 @@ chardetng.workspace = true
 winc-backend.workspace = true
 winc-i18n.workspace = true
 
+# Linux: use the system Poppler/Cairo runtime without requiring development packages.
+[target.'cfg(target_os = "linux")'.dependencies]
+libloading = "0.8.9"
+
 # macOS：要缩小的 JPEG 交给 ImageIO 按目标大小解码（见 src/image/imageio.rs），PDF 由 CoreGraphics
 # 渲染（见 src/pdf/mac.rs）。和渲染层 cpui-render 用的是同一版本的绑定，不多出新的 crate。
 [target.'cfg(target_os = "macos")'.dependencies]

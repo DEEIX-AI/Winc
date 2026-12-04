@@ -22,6 +22,9 @@ Requires:       libxkbcommon.so.0()(64bit)
 Requires:       libxkbcommon-x11.so.0()(64bit)
 Requires:       libwayland-client.so.0()(64bit)
 Recommends:     (dejavu-sans-fonts or dejavu-fonts)
+# PDF preview loads these libraries on demand; keep ordinary editing usable without them.
+Recommends:     libpoppler-glib.so.8()(64bit)
+Recommends:     libcairo.so.2()(64bit)
 
 # Ship the release binaries as built: no stripping and no debug package. The remote servers are
 # static programs for two architectures, uploaded to other hosts and never run here.

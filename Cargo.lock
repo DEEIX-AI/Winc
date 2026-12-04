@@ -3463,6 +3463,7 @@ dependencies = [
  "encoding_rs",
  "gif",
  "image-webp",
+ "libloading",
  "memchr",
  "miniz_oxide 0.8.9",
  "objc2-core-foundation",
