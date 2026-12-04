@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 use ropey::Rope;
+use winc_core::Lines;
 use winc_syntax::Language;
 
 use super::usages::token_kinds;
@@ -461,16 +462,25 @@ impl Finder {
     /// 在同一份文本上定位并复核折行声明，传回名字在原行中的字节范围。
     pub(super) fn visit_wrapped(
         &self,
-        text: &impl winc_core::Lines,
+        text: &impl Lines,
         language: &'static Language,
-        hit: impl FnMut(usize, &str, Range<usize>) -> ControlFlow<()>,
+        mut hit: impl FnMut(usize, &str, Range<usize>) -> ControlFlow<()>,
     ) {
         if c_signature::enabled(language)
             && let Some(head) = self
                 .wrapped_head
                 .get_or_init(|| Regex::new(&c_signature::pattern(&self.name)).ok())
         {
-            c_signature::visit(text, language, &self.name, head, hit);
+            c_signature::visit(text, language, &self.name, head, |row, line, bytes| {
+                // 名字行自身匹配带代码块的宏调用时，折行复核也遵循相同的上下文判定。
+                if let Some((definition, Check::UntypedFunction)) = self.matched(line)
+                    && definition.col == line[..bytes.start].chars().count()
+                    && is_block_macro(text, row, language, definition)
+                {
+                    return ControlFlow::Continue(());
+                }
+                hit(row, line, bytes)
+            });
         }
     }
 
@@ -505,8 +515,8 @@ impl Finder {
         let (mut definition, check) = self.matched(line)?;
         match (check, definition.kind) {
             (Check::Enumerator, _) => in_enum(text, index).then_some(definition),
-            (Check::UntypedFunction, _) if matches!(language.id, "c" | "objective-c") => {
-                (!definition.indented && return_type_above(text, index)).then_some(definition)
+            (Check::UntypedFunction, _) if is_block_macro(text, index, language, definition) => {
+                None
             }
             (_, Kind::Assignment) if definition.indented && in_enum(text, index) => {
                 definition.kind = Kind::Declaration;
@@ -614,17 +624,29 @@ fn returns_nothing(before: &str) -> bool {
 /// `text` 中第 `index` 行的上一行是否为单独成行的返回类型（`static int`、`struct node *`）：
 /// 顶格书写，不是预处理指令，不含 `;`、`=`、花括号，以名字或 `*` 结尾且最后一个单词不是
 /// 语句关键字。
-fn return_type_above(text: &Rope, index: usize) -> bool {
+fn return_type_above(text: &impl Lines, index: usize) -> bool {
     let Some(above) = index.checked_sub(1) else {
         return false;
     };
-    let content: String = text.line(above).chars().collect();
+    let content = text.line_content(above);
+    let content = std::borrow::Cow::from(content.slice());
     let code = content.split("//").next().unwrap_or_default().trim_end();
     let first = code.chars().next();
     first.is_some_and(|c| !c.is_whitespace() && c != '#')
         && !code.contains([';', '=', '{', '}'])
         && code.ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '*')
         && !returns_nothing(code)
+}
+
+/// 名字行形如 `name(…) {` 时，按该文件的语言和上一行区分函数定义与宏调用。
+fn is_block_macro(
+    text: &impl Lines,
+    index: usize,
+    language: &Language,
+    definition: Definition,
+) -> bool {
+    matches!(language.id, "c" | "objective-c")
+        && (definition.indented || !return_type_above(text, index))
 }
 
 /// 名字之前的部分 `before` 是否表明不是声明：最后一个单词是语句关键字（[`NOT_TYPES`]），或只有
