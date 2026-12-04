@@ -235,6 +235,7 @@ impl App {
                 winc_config::SmoothCaret::ALL.get(i)
                     == Some(&self.config.smooth_caret_movement.unwrap_or_default())
             }
+            MenuCommand::ProxyMode(mode) => self.proxy_mode() == mode,
             MenuCommand::DefaultShell(i) => {
                 let configured = self.configured_shell().map(|shell| shell.command);
                 let listed = i.and_then(|i| self.terminal.shells.get(i));

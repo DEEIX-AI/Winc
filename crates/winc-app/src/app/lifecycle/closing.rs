@@ -511,6 +511,9 @@ impl App {
             self.drop_empty_pane();
             self.forget_closed_panes();
             self.lsp_documents_changed();
+            if closing && self.editor.workspace.is_none() && self.editor.documents.is_empty() {
+                self.remember_session();
+            }
             self.relayout();
             self.request_redraw();
         }
@@ -543,8 +546,12 @@ impl App {
     fn remove_tab(&mut self, index: usize, closing: bool) -> Option<Document> {
         if let Some(doc) = self.editor.documents.get(index) {
             let id = doc.id;
+            let edited_preview = self.preview_tab == Some(id) && doc.history.has_changes();
             if closing {
                 self.remember_closed(doc.path.clone(), doc.selection.head);
+            }
+            if edited_preview {
+                self.queue_recent_file(index);
             }
             self.cancel_format(id);
             if self.vim.is_some() {

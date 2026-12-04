@@ -1,8 +1,4 @@
-//! 联网的命令（`git`、`curl`、`wget`）跟随系统的代理设置。
-//!
-//! 这些命令只认代理的环境变量（`git` 还认 `http.proxy` 配置），不读系统设置里的代理；从图形界面
-//! 启动的应用也常常没有这些环境变量。运行前读出系统的代理，命令的环境和本进程的环境里都没有代理
-//! 变量时替它设上。
+//! 为联网命令设置代理环境。自定义地址优先，未指定地址时可用系统设置补充继承的环境。
 
 #![allow(
     clippy::disallowed_methods,
@@ -11,19 +7,29 @@
 
 use std::ffi::{OsStr, OsString};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
+
+use winc_config::Config;
 
 use crate::git::STATUS_TIMEOUT;
 use crate::tools::shell::process;
 
-/// 是否跟随系统代理，见 [`follow_system_proxy`]。
-static FOLLOW: AtomicBool = AtomicBool::new(true);
+/// 联网命令采用的代理设置。
+#[derive(Clone)]
+struct Settings {
+    follow: bool,
+    custom: Option<String>,
+}
 
-/// 设定联网的命令是否跟随系统的代理设置（默认跟随）。
-pub fn follow_system_proxy(follow: bool) {
-    FOLLOW.store(follow, Ordering::Relaxed);
+static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
+    follow: true,
+    custom: None,
+});
+
+/// 采用新的代理设置。系统代理只在后台准备联网命令时读取。
+pub fn configure(config: &Config) {
+    *SETTINGS.lock().unwrap_or_else(PoisonError::into_inner) = Settings::from_config(config);
 }
 
 /// 系统的代理设置中联网的命令用得上的部分。
@@ -220,36 +226,87 @@ const PROXY_VARS: [&str; 6] = [
     "ALL_PROXY",
 ];
 
-/// 给 `command` 设上系统的代理：开着跟随、命令要用的环境里还没有代理变量时才设。
-///
-/// 命令上设过的变量优先于本进程的；用户自己设的代理（可能带着认证）不被系统的覆盖。
+/// 为 `command` 设置代理。自定义地址优先，系统设置只在没有代理变量时使用。
 pub fn apply(command: &mut Command) {
-    apply_with(command, |var| std::env::var_os(var));
+    let settings = SETTINGS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    settings.apply(command, |var| std::env::var_os(var));
 }
 
-/// `command` 运行时是否带着代理变量：命令上设过的优先于本进程的。
+impl Settings {
+    fn from_config(config: &Config) -> Self {
+        let custom = config
+            .network_proxy
+            .as_deref()
+            .and_then(Config::proxy_address);
+        Self {
+            follow: config.system_proxy != Some(false),
+            custom: custom.map(std::borrow::Cow::into_owned),
+        }
+    }
+
+    fn apply(&self, command: &mut Command, inherited: impl Fn(&str) -> Option<OsString>) {
+        if let Some(address) = &self.custom {
+            apply_custom(command, address, inherited);
+        } else if self.follow {
+            apply_system(command, inherited);
+        }
+    }
+}
+
+/// `command` 运行时是否带着代理变量，命令上设过的优先于本进程的。
 pub fn configured(command: &Command) -> bool {
     configured_with(command, |var| std::env::var_os(var))
 }
 
-/// 同 [`configured`]，本进程的环境变量由 `inherited` 给出。
-fn configured_with(command: &Command, inherited: impl Fn(&str) -> Option<OsString>) -> bool {
-    let set = |value: Option<&OsStr>| value.is_some_and(|value| !value.is_empty());
-    PROXY_VARS.iter().any(
-        |var| match command.get_envs().find(|(name, _)| name == var) {
-            Some((_, value)) => set(value),
-            None => set(inherited(var).as_deref()),
-        },
-    )
+/// 返回命令所用的变量，保留显式移除的设置。
+fn variable(
+    command: &Command,
+    name: &str,
+    inherited: &impl Fn(&str) -> Option<OsString>,
+) -> Option<OsString> {
+    let matches = |key: &OsStr| {
+        key == name || cfg!(windows) && key.as_encoded_bytes().eq_ignore_ascii_case(name.as_bytes())
+    };
+    match command.get_envs().find(|(key, _)| matches(key)) {
+        Some((_, value)) => value.map(OsStr::to_owned),
+        None => inherited(name),
+    }
 }
 
-/// 同 [`apply`]，本进程的环境变量由 `inherited` 给出。
-fn apply_with(command: &mut Command, inherited: impl Fn(&str) -> Option<OsString>) {
-    if !FOLLOW.load(Ordering::Relaxed) || configured_with(command, inherited) {
-        return;
+/// 同 [`configured`]，本进程的环境变量由 `inherited` 给出。
+fn configured_with(command: &Command, inherited: impl Fn(&str) -> Option<OsString>) -> bool {
+    PROXY_VARS
+        .iter()
+        .any(|name| variable(command, name, &inherited).is_some_and(|value| !value.is_empty()))
+}
+
+/// 系统代理只补充没有代理变量的命令。
+fn apply_system(command: &mut Command, inherited: impl Fn(&str) -> Option<OsString>) {
+    if !configured_with(command, inherited) {
+        for (name, value) in cached_proxy().vars() {
+            command.env(name, value);
+        }
     }
-    for (name, value) in cached_proxy().vars() {
-        command.env(name, value);
+}
+
+/// 覆盖大小写两种写法。Windows 中两种写法指向同一个变量。
+fn apply_custom(
+    command: &mut Command,
+    address: &str,
+    inherited: impl Fn(&str) -> Option<OsString>,
+) {
+    for &name in &PROXY_VARS {
+        if !cfg!(windows) || name.as_bytes()[0].is_ascii_lowercase() {
+            command.env(name, address);
+        }
+    }
+    if variable(command, "no_proxy", &inherited).is_none() {
+        let bypass = variable(command, "NO_PROXY", &inherited)
+            .unwrap_or_else(|| "localhost,127.0.0.1,::1".into());
+        command.env("no_proxy", bypass);
     }
 }
 

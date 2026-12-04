@@ -61,6 +61,8 @@ pub struct State {
     pub recent: Vec<PathBuf>,
     /// 最近打开的文件，最新的在前，不重复；所有窗口共用。
     pub recent_files: Vec<PathBuf>,
+    /// 最近列表的附加状态。
+    recent_details: recent::RecentDetails,
     /// 各文件上次的位置，最近用到的在前，每个文件一条，最多 [`MAX_PLACES`] 条；所有窗口共用，
     /// 与文件是否在打开的目录里无关。
     pub places: Vec<(PathBuf, FilePlace)>,
@@ -140,7 +142,7 @@ pub struct State {
     /// 更早的目录按名字取色。
     ///
     /// 目录进入这一段时选一个其他目录未使用的颜色，之后保持不变，使项目名旁和最近项目菜单中
-    /// 始终显示同一种颜色。
+    /// 始终显示同一种颜色。从列表中移除而仍有现场的目录保留原来的颜色，开着时颜色不变。
     badges: Vec<(PathBuf, usize)>,
     /// 用户对项目自带格式化工具（位于 `node_modules/.bin` 等目录）的确认结果，最近的在前。
     ///
@@ -618,8 +620,6 @@ impl State {
             vim_searches,
             ..State::default()
         };
-        // 旧文件和手工修改过的文件里，颜色可能缺失、重复或越界；读入后统一理顺。
-        state.assign_badges();
         state.lsp_approved = root
             .get("lspApproved")
             .and_then(Json::as_array)
@@ -745,6 +745,9 @@ impl State {
                 state.places.push((path, FilePlace { text: None, view }));
             }
         }
+        state.read_recent_details(root);
+        // 旧文件和手工修改过的文件里，颜色可能缺失、重复或越界；读入后统一理顺。
+        state.assign_badges();
         Some(state)
     }
 
@@ -818,6 +821,7 @@ impl State {
             let files = self.recent_files.iter().map(path).collect();
             fields.push(("recentFiles", Json::Array(files)));
         }
+        self.write_recent_details(&mut fields);
         if !self.places.is_empty() {
             fields.push(("places", write_file_places(&self.places)));
         }
@@ -1018,22 +1022,17 @@ impl State {
         self.recent.retain(|p| p != folder);
         self.recent.insert(0, folder.to_path_buf());
         self.recent.truncate(MAX_RECENT);
+        self.prune_recent_details();
         self.assign_badges();
     }
 
-    /// 记录打开了一个文件：移到最前面，超出 [`MAX_RECENT_FILES`] 的从末尾移除。
-    pub fn remember_file(&mut self, file: &Path) {
-        self.recent_files.retain(|p| p != file);
-        self.recent_files.insert(0, file.to_path_buf());
-        self.recent_files.truncate(MAX_RECENT_FILES);
-    }
-
-    /// 从最近列表中移除文件 `file`（文件已不存在）。
+    /// 从最近列表中移除文件 `file`（文件已不存在，或用户选择移除）。
     pub fn forget_file(&mut self, file: &Path) {
         self.recent_files.retain(|p| p != file);
+        self.prune_recent_details();
     }
 
-    /// 从最近列表中移除目录 `folder`（目录已不存在，或用户选择移除）。
+    /// 从最近列表中移除已经不存在的目录 `folder`。
     ///
     /// 同时丢弃该目录的现场；该目录是上次退出时的目录时，清空 `last`。其徽章颜色被释放，
     /// 供之后的目录使用。
@@ -1043,6 +1042,7 @@ impl State {
         if self.last.as_deref() == Some(folder) {
             self.last = None;
         }
+        self.prune_recent_details();
         self.assign_badges();
     }
 
@@ -1167,12 +1167,17 @@ impl State {
             }
         }
 
-        self.badges = self
-            .recent
-            .iter()
-            .cloned()
-            .zip(colors.into_iter().flatten())
-            .collect();
+        self.badges.retain(|(path, color)| {
+            *color < BADGE_COLORS
+                && !self.recent.contains(path)
+                && self.sessions.iter().any(|session| session.folder == *path)
+        });
+        self.badges.extend(
+            self.recent
+                .iter()
+                .cloned()
+                .zip(colors.into_iter().flatten()),
+        );
     }
 }
 
@@ -1460,6 +1465,7 @@ fn window_frame(json: &std::collections::BTreeMap<String, Json>) -> Option<Windo
 
 mod chosen;
 mod places;
+mod recent;
 mod rename;
 mod repositories;
 mod session;

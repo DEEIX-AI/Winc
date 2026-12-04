@@ -434,6 +434,9 @@ fn open_arguments(bundle: &std::path::Path, args: &Args) -> Vec<std::ffi::OsStri
         return out;
     }
     out.push("--args".into());
+    if args.add {
+        out.push("--add".into());
+    }
     let results: Vec<&std::path::Path> = args.merges.iter().map(|m| m.result.as_path()).collect();
     let targets = (args.targets.iter()).filter(|t| !results.contains(&t.path.as_path()));
     out.extend(targets.map(crate::cli::argument));

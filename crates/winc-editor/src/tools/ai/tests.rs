@@ -9,6 +9,8 @@ fn endpoint(protocol: AiProtocol) -> Endpoint {
         model: "m".into(),
         api_key: Some("k".into()),
         timeout: 30,
+        verify_certificate: true,
+        headers: BTreeMap::new(),
     }
 }
 
@@ -30,6 +32,29 @@ fn the_endpoint_falls_back_to_the_official_address_and_needs_a_model() {
     assert_eq!(endpoint.timeout, Config::AI_TIMEOUT);
     config.ai_timeout = Some(90);
     assert_eq!(Endpoint::from_config(&config).unwrap().timeout, 90);
+}
+
+/// 关闭证书验证只影响模型服务本身，不跳过代理的证书，也不跟随重定向；配置的请求头代替同名
+/// 的内置请求头。
+#[test]
+fn certificate_checks_and_configured_headers_only_change_their_options() {
+    let (config, problems) = Config::parse(
+        r#"{"ai":{"model":"m","apiKey":"k","verifyCertificate":false,
+            "headers":{"authorization":"Token t","X-Session":"s1"}}}"#,
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    let mut endpoint = Endpoint::from_config(&config).unwrap();
+    let options = curl_config(&endpoint, "S", "U");
+    assert!(options.lines().any(|line| line == "insecure"));
+    assert!(!options.contains("proxy-insecure"));
+    assert!(!options.contains("location"));
+    assert!(options.contains("header = \"authorization: Token t\""));
+    assert!(!options.contains("Bearer"));
+    assert!(options.contains("header = \"X-Session: s1\""));
+    assert!(options.contains("header = \"Content-Type: application/json\""));
+
+    endpoint.verify_certificate = true;
+    assert!(!curl_config(&endpoint, "S", "U").contains("insecure"));
 }
 
 #[test]
@@ -182,6 +207,8 @@ fn a_request_is_sent_with_curl() {
         model: "m".into(),
         api_key: Some("sk-secret".into()),
         timeout: 30,
+        verify_certificate: true,
+        headers: BTreeMap::new(),
     };
     let mut curl = Command::new("curl");
     curl.args(["--noproxy", "*"]);

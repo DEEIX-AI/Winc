@@ -2,6 +2,7 @@
 //! 文件对话框的拥有者，按屏幕刷新绘制动画的显示链接，启动时的窗口遮蔽，以及文件拖进拖出时的
 //! 鼠标位置、鼠标下的窗口和系统拖放。
 
+mod browser;
 mod cloak;
 mod corners;
 mod display_link;
@@ -14,6 +15,7 @@ mod pointer;
 mod reveal;
 mod touch;
 
+pub(crate) use browser::open_in_browser;
 pub use cloak::{set_cloaked, show_cloaked};
 pub use corners::{corner_radius, keep_shadow, request_round_corners};
 pub use display_link::DisplayLink;

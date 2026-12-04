@@ -4,7 +4,8 @@
 //! 命令行上的 `文件:行[:列]` 跳到指定位置，行号和列号从 1 起。`ssh://主机/路径` 打开远端主机上
 //! 的目录和文件（见 [`remote_open`]）。`-w`、`--wait` 在给出的文件的标签
 //! 全部关闭后退出，供 `git` 等程序作为编辑器调用；`-d`、`--diff` 并排比较两个文件；`-` 读取标准
-//! 输入；`-n`、`--new-instance` 不转交正在运行的 winc，由当前进程新建实例。
+//! 输入；`-n`、`--new-instance` 不转交正在运行的 winc，由当前进程新建实例；`-a`、`--add` 把
+//! 本机目录加到当前窗口的项目中。
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -55,6 +56,8 @@ pub struct Merge {
 pub struct Args {
     /// 要打开的目录和文件，顺序与命令行一致。
     pub targets: Vec<Target>,
+    /// `-a`、`--add`：把 `targets` 中的本机目录加到当前窗口的项目中。
+    pub add: bool,
     /// 要比较的文件，每对各开一个差异标签，顺序与命令行一致。
     pub diffs: Vec<Diff>,
     /// 要三路合并的文件，结果文件各开一个标签，在其中解决冲突。
@@ -102,6 +105,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
             match arg.to_str() {
                 Some("--") => {
                     options = false;
+                    continue;
+                }
+                Some("-a" | "--add") => {
+                    parsed.add = true;
                     continue;
                 }
                 Some("-w" | "--wait") => {
@@ -206,6 +213,14 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
             *path = winc_editor::wsl::from_distro(distro, std::mem::take(path));
         }
     }
+    if parsed.add {
+        if parsed.one_off() || !parsed.diffs.is_empty() || !parsed.merges.is_empty() {
+            return Err(t!("cmd-cli-add-conflicting-option").to_owned());
+        }
+        if parsed.targets.is_empty() {
+            return Err(format!("{}\n\n{}", t!("cmd-cli-add-needs-folder"), usage()));
+        }
+    }
     check_remote(&parsed)?;
     let waits_for = !parsed.targets.is_empty() || !parsed.diffs.is_empty();
     if parsed.wait && !waits_for && !parsed.stdin {
@@ -238,8 +253,18 @@ pub fn without_launcher_flag(args: impl IntoIterator<Item = OsString>) -> Vec<Os
 ///
 /// # Errors
 ///
-/// 有路径不存在或不是文件时，返回面向用户的说明。
+/// 比较或合并的路径不是文件，或 `--add` 的路径不是本机目录时，返回面向用户的说明。
 pub fn check_inputs(args: &Args) -> Result<(), String> {
+    if args.add
+        && let Some(target) = args.targets.iter().find(|target| {
+            target.pos.is_some()
+                || winc_backend::is_remote(&target.path)
+                || !winc_backend::fs::is_dir(&target.path)
+        })
+    {
+        let path = target.path.display().to_string();
+        return Err(t!("cmd-cli-add-not-folder", path = path).to_owned());
+    }
     let missing = |path: &&PathBuf| !winc_backend::fs::metadata(path).is_ok_and(|m| m.is_file());
     let diffs = args.diffs.iter().flat_map(|d| [&d.left, &d.right]);
     if let Some(path) = diffs.into_iter().find(missing) {

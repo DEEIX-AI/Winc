@@ -730,8 +730,8 @@ enum Outcome {
     /// 读到了文件在暂存区中的内容：仓库、文件、发出读取时暂存区的版本、内容（不是文本时为
     /// `None`）。
     IndexText(PathBuf, PathBuf, u64, Option<String>),
-    /// 生成提交信息的结果：生成的编号，以及生成的信息或失败的原因。
-    Generated(u64, Result<String, String>),
+    /// 生成的编号和结果。失败时带有原因，以及是否提示证书设置。
+    Generated(u64, Result<String, (String, bool)>),
     /// 提交历史读取完成。
     History(history::HistoryOutcome),
     /// 准备好了储藏或提交里一个文件的差异：请求序号、标签的标题，或者失败的原因。

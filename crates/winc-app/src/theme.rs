@@ -192,6 +192,8 @@ pub struct Palette {
     pub syntax_decorator: Color,
     /// 配置文件中的键、样式表中的属性名。
     pub syntax_property: Color,
+    /// 变量展开的起止符。
+    pub syntax_interpolation: Color,
 
     /// 终端的 16 色（黑、红、绿、黄、蓝、品红、青、白，再是各自的亮色）。
     pub ansi: [Color; 16],
@@ -342,11 +344,11 @@ struct Tokens {
     git: [Color; 4],
     /// 当前标签是否带强调色；为 `false` 时是凸起的一块灰。
     tinted_tab: bool,
-    /// 语法色：正文、关键字、类型和内建名、字符串、数字、注释、函数、装饰器、属性名。
+    /// 语法色：正文、关键字、类型和内建名、字符串、数字、注释、函数、装饰器、属性名、变量展开的起止符。
     ///
     /// 浅色主题的语法色按色相压暗：在卡片底色上对比度至少 6:1，注释至少 4.5:1，否则细笔画
     /// 的彩色字在白底上显得发虚。
-    syntax: [Color; 9],
+    syntax: [Color; 10],
     /// 终端的 16 色（黑、红、绿、黄、蓝、品红、青、白，再是各自的亮色），与所在主题的语法色
     /// 同一色系。
     ///
@@ -491,6 +493,7 @@ impl Palette {
             syntax_function: t.syntax[6],
             syntax_decorator: t.syntax[7],
             syntax_property: t.syntax[8],
+            syntax_interpolation: t.syntax[9],
             ansi: t.ansi,
         }
     }
@@ -555,6 +558,7 @@ impl Palette {
             TokenKind::Function => self.syntax_function,
             TokenKind::Decorator => self.syntax_decorator,
             TokenKind::Property => self.syntax_property,
+            TokenKind::Interpolation => self.syntax_interpolation,
             // 以下类别还没有单独的主题色，借用词法上最接近的一类。
             TokenKind::Variable => self.syntax_property,
             TokenKind::Type => self.syntax_builtin,
@@ -849,8 +853,8 @@ pub const SETTINGS_DESC_LINES: usize = 3;
 
 /// 组上方标题行的高度（含与组之间的间距）。
 pub const SETTINGS_TITLE: f32 = 26.0;
-/// 组下方文字按钮（如「添加语言…」）的宽度。
-pub const SETTINGS_LINK_W: f32 = 120.0;
+/// 组下方文字按钮的最小宽度，组更窄时以组宽为准。
+pub const SETTINGS_LINK_MIN_W: f32 = 120.0;
 /// 组下方文字按钮（如「添加语言…」）的高度。
 pub const SETTINGS_LINK_H: f32 = 30.0;
 /// 控件的高度。

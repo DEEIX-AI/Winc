@@ -589,8 +589,8 @@ pub(super) static LUA: Language = Language {
 pub(super) static MAKEFILE: Language = Language {
     id: "makefile",
     name: "Makefile",
-    extensions: &["mk"],
-    file_names: &["Makefile", "makefile", "GNUmakefile"],
+    extensions: &["mk", "mak"],
+    file_names: &["Makefile", "makefile", "GNUmakefile", "OCamlMakefile"],
     name_prefixes: &["Makefile."],
     interpreters: &["make"],
     compiled: Some(39),

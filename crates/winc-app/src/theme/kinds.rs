@@ -257,7 +257,9 @@ fn by_extension(ext: &str) -> Option<(FileGlyph, [u32; 2])> {
 
         // 脚本。
         "sh" | "bash" | "zsh" | "fish" | "ksh" | "csh" | "bashrc" | "zshrc" | "profile"
-        | "bash_profile" | "zprofile" | "envrc" | "mk" | "cmake" | "just" | "nu" => (Shell, SHELL),
+        | "bash_profile" | "zprofile" | "envrc" | "mk" | "mak" | "cmake" | "just" | "nu" => {
+            (Shell, SHELL)
+        }
         "ps1" | "psm1" | "psd1" | "bat" | "cmd" | "vbs" | "vbe" | "wsf" => (Shell, BLUE),
         "applescript" | "scpt" | "ahk" => (Shell, GREY),
 

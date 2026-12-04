@@ -716,6 +716,26 @@ fn empty_list_items_hold_an_empty_paragraph() {
     assert_eq!(items[1].blocks[0], Block::Rule(Some("1. 甲\n2. ".len())));
 }
 
+/// 空列表项的记号之后输入的空格属于这一项的内容：叶子块从空格开始，静态预览仍是空白行，
+/// 可编辑的预览中光标随空格前进。
+#[test]
+fn spaces_after_an_empty_item_marker_are_leaf_text() {
+    // 有序、无序、任务列表：记号后的第一个空白算记号，其余空白是内容。
+    for (source, marker, width) in [
+        ("1. aa\n2. bb\n3.  \n4. cc\n", "3.  ", "3. ".len()),
+        ("- aa\n-  \n- bb\n", "-  ", "- ".len()),
+        ("- [ ]  \n", "- [ ]  ", "- [ ] ".len()),
+    ] {
+        let doc = parse(source);
+        let at = source.find(marker).unwrap() + width;
+        let leaf = (doc.leaves.iter())
+            .find(|leaf| leaf.range.start == at)
+            .unwrap_or_else(|| panic!("{source:?} 中没有空项里的叶子块：{:?}", doc.leaves));
+        assert_eq!(&source[leaf.range.clone()], " ", "{source:?}");
+        assert!(leaf.prose, "{source:?}");
+    }
+}
+
 #[test]
 fn block_markers_need_a_space_to_take_effect() {
     // 只有记号、后面没有空格：按文字显示，不成为列表项、标题、引用。

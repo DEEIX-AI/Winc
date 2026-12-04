@@ -75,8 +75,9 @@ fn dockerfile_directives_are_keywords_only_for_dockerfile() {
     // Dockerfile 指令不属于 Shell 和 Makefile。
     for file in ["build.sh", "Makefile"] {
         assert!(!has(file, "FROM") && !has(file, "RUN"), "{file}");
-        assert!(has(file, "then"), "{file}");
     }
+    assert!(has("build.sh", "then"));
+    assert!(!has("Makefile", "then"));
 }
 
 #[test]
@@ -164,7 +165,7 @@ fn keyword_tables_cover_common_words() {
     for word in ["until", "select", "declare", "break"] {
         assert!(has("a.sh", word), "Shell: {word}");
     }
-    for word in ["ifeq", "endif", "include", "define", "then"] {
+    for word in ["ifeq", "endif", "include", "define", "export"] {
         assert!(has("Makefile", word), "Makefile: {word}");
     }
     assert!(!has("a.sh", "ifeq"));

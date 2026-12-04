@@ -1,5 +1,6 @@
 //! 读 TeX 写出的 `.synctex.gz`：源码的行与 PDF 上位置（bp，从页面左上角算起）的对照。
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 /// 1 个 PostScript 点（bp）是多少 TeX 的 sp。
@@ -28,15 +29,30 @@ pub struct Synctex {
 }
 
 impl Synctex {
-    /// 读 `bytes`（gzip 或文本），相对路径按工作目录 `dir` 解析。
-    pub fn read(bytes: &[u8], dir: &Path) -> Option<Synctex> {
-        let text = if bytes.starts_with(&[0x1f, 0x8b]) {
+    /// 读取 gzip 或纯文本格式的 `bytes`，并按工作目录 `dir` 解析相对路径。
+    /// 推断非 UTF-8 路径的编码时，参考可选的地区代码 `region`（如 `cn`、`tw`、`jp`）。
+    pub fn read(bytes: &[u8], dir: &Path, region: Option<&str>) -> Option<Synctex> {
+        let raw = if bytes.starts_with(&[0x1f, 0x8b]) {
             let body = gzip_body(bytes)?;
             miniz_oxide::inflate::decompress_to_vec_with_limit(body, MAX_TEXT).ok()?
         } else {
             bytes.to_vec()
         };
-        Some(Synctex::parse(&String::from_utf8_lossy(&text), dir))
+        if let Ok(text) = std::str::from_utf8(&raw) {
+            if !raw.is_ascii() {
+                let inputs = non_ascii_inputs(&raw);
+                // 极少数本地编码短路径（如 `GBK` 的「小」`D0 A1`）恰好是合法 UTF-8，按工作目录核对一次。
+                if !utf8_inputs_match_dir(&inputs, dir)
+                    && let Some(encoding) = encoding_from_dir(&inputs, dir)
+                {
+                    let (decoded, _) = encoding.decode_without_bom_handling(&raw);
+                    return Some(Synctex::parse(&decoded, dir));
+                }
+            }
+            return Some(Synctex::parse(text, dir));
+        }
+        let text = decode_legacy(&raw, dir, region);
+        Some(Synctex::parse(&text, dir))
     }
 
     /// 解析文本形式的对照。
@@ -53,7 +69,7 @@ impl Synctex {
                     && !path.is_empty()
                 {
                     let path = Path::new(path.strip_prefix("./").unwrap_or(path));
-                    out.inputs.push((tag, dir.join(path)));
+                    out.inputs.push((tag, normalize(&dir.join(path))));
                 }
                 continue;
             }
@@ -98,8 +114,9 @@ impl Synctex {
 
     /// 返回文件 `file` 第 `line` 行（从 1 起）的位置：（页，从 0 起；横，纵）。
     pub fn forward(&self, file: &Path, line: usize) -> Option<(usize, f32, f32)> {
+        let file = normalize(file);
         let tags: Vec<u32> = (self.inputs.iter())
-            .filter(|(_, path)| same_file(path, file))
+            .filter(|(_, path)| *path == file)
             .map(|(tag, _)| *tag)
             .collect();
         let line = line as u32;
@@ -157,11 +174,7 @@ fn record(body: &str) -> Option<(u32, u32, f64, f64)> {
     ))
 }
 
-/// 两个路径是否指同一个文件：去掉 `.`、`..` 后相同。
-fn same_file(a: &Path, b: &Path) -> bool {
-    normalize(a) == normalize(b)
-}
-
+/// 去掉路径里的 `.` 和 `..`，使 `Input:` 中的 `/./` 等写法与编辑器路径一致。
 fn normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for part in path.components() {
@@ -174,6 +187,107 @@ fn normalize(path: &Path) -> PathBuf {
         }
     }
     out
+}
+
+/// 常见 Windows ANSI 代码页对应的编码。
+///
+/// TeX Live 在非 UTF-8 的 Windows 系统上按当前代码页（如简体中文 `CP936`/`GBK`、繁体中文 `Big5`、
+/// 日文 `Shift_JIS`、西欧 `Windows-1252`）把路径写入 `.synctex.gz` 的 `Input:` 行。
+const LEGACY_ENCODINGS: &[&encoding_rs::Encoding] = &[
+    encoding_rs::GB18030,
+    encoding_rs::BIG5,
+    encoding_rs::SHIFT_JIS,
+    encoding_rs::EUC_KR,
+    encoding_rs::WINDOWS_1252,
+    encoding_rs::WINDOWS_1250,
+    encoding_rs::WINDOWS_1251,
+    encoding_rs::WINDOWS_1253,
+    encoding_rs::WINDOWS_1254,
+];
+
+/// 解码含非 UTF-8 字节的 `.synctex` 内容：优先与工作目录 `dir` 比对，否则对 `Input:` 行猜测编码。
+fn decode_legacy<'a>(bytes: &'a [u8], dir: &Path, region: Option<&str>) -> Cow<'a, str> {
+    let inputs = non_ascii_inputs(bytes);
+    if inputs.is_empty() {
+        return String::from_utf8_lossy(bytes);
+    }
+    let encoding =
+        encoding_from_dir(&inputs, dir).unwrap_or_else(|| guess_encoding(&inputs, region));
+    encoding.decode_without_bom_handling(bytes).0
+}
+
+/// 取出所有含非 ASCII 字节的 `Input:` 路径片段（不含行首的 `Input:<编号>:`）。
+///
+/// `.synctex` 绝大部分内容是纯 ASCII 坐标数字；只收集 `Input:` 路径可避免样本被坐标行冲淡。
+fn non_ascii_inputs(bytes: &[u8]) -> Vec<&[u8]> {
+    bytes
+        .split(|&b| b == b'\n')
+        .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
+        .filter_map(|line| line.strip_prefix(b"Input:"))
+        .filter_map(|rest| {
+            let colon = rest.iter().position(|&b| b == b':')?;
+            let path = &rest[colon + 1..];
+            (!path.is_empty() && !path.is_ascii()).then_some(path)
+        })
+        .collect()
+}
+
+/// 返回工作目录 `dir` 中含非 ASCII 字符的各段目录名。
+fn dir_non_ascii_parts(dir: &Path) -> Vec<&str> {
+    dir.to_str()
+        .map(|s| {
+            s.split(['/', '\\'])
+                .filter(|part| !part.is_empty() && !part.is_ascii())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 非 ASCII 的 `Input:` 路径按 UTF-8 解读时是否已包含工作目录 `dir` 的非 ASCII 目录段。
+fn utf8_inputs_match_dir(inputs: &[&[u8]], dir: &Path) -> bool {
+    let parts = dir_non_ascii_parts(dir);
+    if parts.is_empty() || inputs.is_empty() {
+        return true;
+    }
+    inputs.iter().any(|raw| {
+        std::str::from_utf8(raw).is_ok_and(|s| parts.iter().all(|part| s.contains(part)))
+    })
+}
+
+/// 按工作目录 `dir` 的非 ASCII 目录段确定编码：能无损解码全部 `inputs` 且还原出工作目录名的编码。
+fn encoding_from_dir(inputs: &[&[u8]], dir: &Path) -> Option<&'static encoding_rs::Encoding> {
+    let parts = dir_non_ascii_parts(dir);
+    if parts.is_empty() || inputs.is_empty() {
+        return None;
+    }
+    LEGACY_ENCODINGS.iter().copied().find(|encoding| {
+        let mut matched = false;
+        for raw in inputs {
+            let Some(decoded) = encoding.decode_without_bom_handling_and_without_replacement(raw)
+            else {
+                return false;
+            };
+            if parts.iter().all(|part| decoded.contains(part)) {
+                matched = true;
+            }
+        }
+        matched
+    })
+}
+
+/// 用 `chardetng` 对非 ASCII 的 `Input:` 路径猜测本地编码。
+fn guess_encoding(inputs: &[&[u8]], region: Option<&str>) -> &'static encoding_rs::Encoding {
+    let mut detector = chardetng::EncodingDetector::new();
+    for (i, path) in inputs.iter().enumerate() {
+        detector.feed(path, false);
+        detector.feed(b"\n", i + 1 == inputs.len());
+    }
+    let guess = detector.guess(region.map(str::as_bytes), false);
+    if guess == encoding_rs::GBK {
+        encoding_rs::GB18030
+    } else {
+        guess
+    }
 }
 
 /// 返回 gzip 文件中压缩数据的部分。

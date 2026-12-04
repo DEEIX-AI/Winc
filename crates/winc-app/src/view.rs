@@ -1092,6 +1092,13 @@ pub(crate) fn ellipsize<'a>(
     fit(frame, text, size, max, true)
 }
 
+/// 为需要区分的路径预留最多一半行宽。
+fn recent_parent_space(frame: &mut Frame<'_>, parent: &Parent, size: f32, width: f32) -> f32 {
+    parent.keep.map_or(0.0, |keep| {
+        (frame.measure(Font::ui(size), &parent.text[keep..]) + 16.0).min(width.max(0.0) / 2.0)
+    })
+}
+
 /// 把最近目录的上级目录 `parent` 截短到 `max`（逻辑像素）宽以内，字号为 `size`。
 ///
 /// 另有同名目录时从开头逐级截去，至少保留区分各同名目录的末尾一段（见 [`Parent::keep`]），

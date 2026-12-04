@@ -263,6 +263,41 @@ impl App {
         }
     }
 
+    /// 当前窗口是否支持置顶。winit 在 Wayland 上不实现窗口层级的调整。
+    pub(in crate::app) fn can_toggle_always_on_top(&self) -> bool {
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        self.window
+            .handle
+            .as_ref()
+            .and_then(|window| window.window_handle().ok())
+            .is_some_and(|handle| !matches!(handle.as_raw(), RawWindowHandle::Wayland(_)))
+    }
+
+    /// 切换当前窗口置顶（命令「切换窗口置顶」），其他窗口的层级不变；只在本次运行中有效。
+    ///
+    /// 置顶不改变界面上的任何内容，因此切换后给出提示。
+    pub(in crate::app) fn toggle_always_on_top(&mut self) {
+        use winit::window::WindowLevel;
+
+        let Some(window) = &self.window.handle else {
+            return;
+        };
+        let on = !self.window.always_on_top;
+        self.window.always_on_top = on;
+        window.set_window_level(if on {
+            WindowLevel::AlwaysOnTop
+        } else {
+            WindowLevel::Normal
+        });
+        let message = if on {
+            winc_i18n::t!("window-always-on-top-on")
+        } else {
+            winc_i18n::t!("window-always-on-top-off")
+        };
+        self.notify(NoticeKind::Info, message);
+    }
+
     /// 进入或退出全屏（命令「切换全屏」）。
     ///
     /// macOS 上「窗口」菜单的「进入全屏幕」（`⌃⌘F`）先于键位表收到按键，由 `AppKit` 切换，
@@ -397,17 +432,31 @@ impl App {
         // 缩略图的行高取整到物理像素，行与行之间不出现半个像素的接缝；至少两个物理像素，微缩
         // 字形才有笔画可见。
         self.layout.minimap_row_height = (MINIMAP_ROW * scale).floor().max(2.0) / scale;
-        // 差异标签：查找条放在差异的标题栏下面，不遮住标题栏右端的按钮。
-        let diff = self.editor.active().and_then(|d| d.diff.as_deref());
-        if let Some(view) = diff.filter(|_| self.layout.search.h > 0.0) {
-            self.layout.search.y += crate::app::diff::diff_top(view);
-        }
 
         self.place_git_panel();
         self.place_terminal();
         self.place_window_controls();
         self.place_panes();
+        // 查找条放在差异标题栏下面，「未提交的更改」（含换进某一段期间）放在工具栏和段头下面，
+        // 不遮住按钮。拆分时窗格会重新放置查找条，因此在窗格之后下移。
+        let doc = self.editor.active().map(|d| d.id);
+        let top = if self.combined_tab().is_some_and(|t| Some(t.doc) == doc) {
+            Some(crate::app::diff::DIFF_HEADER + crate::app::git::combined::SECTION_ROW)
+        } else {
+            let diff = self.editor.active().and_then(|d| d.diff.as_deref());
+            diff.map(crate::app::diff::diff_top)
+        };
+        if let Some(top) = top.filter(|_| self.layout.search.h > 0.0) {
+            self.layout.search.y += top;
+        }
         self.place_editor_parts();
+        // 快速打开以整个窗口为基准，侧栏和终端的宽度不影响其位置。
+        if self.overlays.picker.open && self.picker_in_text_mode() {
+            let window = self.layout.window;
+            let width = PICKER_WIDTH.min(window.w - 48.0).max(0.0);
+            self.layout.picker.w = width;
+            self.layout.picker.x = (window.x + (window.w - width) / 2.0).round();
+        }
         // 依附于触发位置的浮层在终端、窗格都排好以后再放。
         self.place_places();
         self.place_git_picker();
@@ -1118,6 +1167,8 @@ pub struct WindowState {
     /// 窗口是否全屏，窗口大小改变时更新（见 `App::sync_fullscreen`）。全屏时应用绘制的标题栏
     /// 不显示窗口按钮，也不能拖动窗口或改变窗口大小。
     pub(in crate::app) fullscreen: bool,
+    /// 窗口是否置顶（见 `App::toggle_always_on_top`）。
+    always_on_top: bool,
     /// 系统窗口四角的圆角半径（系统逻辑像素，不含界面缩放；顺序为左上、右上、右下、左下）。
     ///
     /// 由 `App::sync_window_corners` 更新；没有圆角或无法读取时为 0。
@@ -1147,6 +1198,7 @@ impl Default for WindowState {
             #[cfg(windows)]
             cloaked: false,
             fullscreen: false,
+            always_on_top: false,
             corner_radii: [0.0; 4],
             #[cfg(windows)]
             corners_supported: false,

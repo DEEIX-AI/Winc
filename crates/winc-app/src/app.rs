@@ -97,7 +97,8 @@ pub use workspace::picker::{
     PICKER_ICON_X, PICKER_MAX_ROWS, PICKER_PAD, PICKER_ROW, PICKER_TEXT_X, PLACES_FOOTER,
     PlacesGhost,
 };
-pub(crate) use workspace::recent::{Parent, Recent, parents};
+pub use workspace::recent::RecentChange;
+pub(crate) use workspace::recent::{Parent, Recent, parents, recent_host};
 pub use workspace::session::StartAction;
 pub use workspace::tab_drag::{TabDrag, TabSlide};
 pub use workspace::tool_fold::ToolFold;
@@ -155,6 +156,8 @@ pub enum UserEvent {
 
     /// 打开或另存为面板已关闭；取消时路径为 `None`。
     Picked(Pick, Option<PathBuf>),
+    /// 后台启动浏览器的结果以及打开网页时是否有未保存的修改。
+    BrowserOpened(std::io::Result<()>, bool),
     /// 全局搜索产生了新结果，或已搜索完成。
     Searched,
     /// 快速打开的文件索引已建好。
@@ -244,6 +247,8 @@ pub enum UserEvent {
     GitTrust(PathBuf, u64, bool),
     /// 已取得用户 shell 的环境，格式化工具在其 `PATH` 中查找。
     FormatterReady,
+    /// 后台已查完一批 WSL 或远端格式化工具。
+    ToolsProbed,
     /// 后台查找定义有新进展。
     Definitions,
     /// 已打开目录中有文件被外部修改。
@@ -253,7 +258,7 @@ pub enum UserEvent {
     /// 新启动的 `winc` 进程交来要打开的目录、文件及其激活令牌（见 [`crate::instance`]）。
     ///
     /// 由应用层决定切换到哪个窗口或新建窗口，并经通道答复是否接收；该事件不会分发到窗口。
-    Launched(crate::instance::Launch, std::sync::mpsc::Sender<bool>),
+    Launched(Box<crate::instance::Launch>, std::sync::mpsc::Sender<bool>),
     /// 系统交来要打开的文件和目录（拖到程序坞图标上、文件管理器中的「打开方式」、
     /// `winc://` 链接）。
     ///
@@ -396,6 +401,8 @@ pub enum UserEvent {
     /// 对拖入目录的询问的答复：目录、文件树上的目标目录、是否加为附加目录（否则按落点处理）、
     /// 是否记住这个选择。
     FolderDropped(PathBuf, Option<PathBuf>, bool, bool),
+    /// 确认清空最近列表。
+    ClearRecent,
     /// 后台已计算完一个文档的逐行追溯。
     GitBlame,
     /// 后台已编译完一个 LaTeX 文档。
@@ -485,8 +492,10 @@ pub enum Focus {
     CommitList,
     /// 文件视图底部大纲的符号列表。
     Outline,
-    /// 日志标签标题栏的筛选输入框。
+    /// 日志标签列表标题栏的筛选输入框。
     LogFilter,
+    /// 日志标签左侧标题栏的分支、标签搜索输入框。
+    LogBranchSearch,
     /// Git 面板中的日志（面板模式下日志获得焦点时）。
     GitPanel,
     /// 功能对话框（新建工作树）里的输入框。
@@ -1129,7 +1138,9 @@ impl App {
         }
         let dismissed =
             self.overlays.tooltip.lsp_dismissed && matches!(hover, Hover::LspDiagnostic(_));
-        self.overlays.tooltip.since = (hover.has_tooltip() && !dismissed).then(Instant::now);
+        let recent_row = matches!(hover, Hover::PickerRow(_)) && self.overlays.picker.folders;
+        self.overlays.tooltip.since =
+            ((hover.has_tooltip() || recent_row) && !dismissed).then(Instant::now);
         self.overlays.tooltip.pointer_x = self.mouse().0;
         self.overlays.tooltip.shown = false;
         self.request_redraw();

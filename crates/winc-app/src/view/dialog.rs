@@ -122,7 +122,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         | FormKind::Connect
         | FormKind::GoToRevision
         | FormKind::CompareRevision { .. }
-        | FormKind::RenameGroup
+        | FormKind::RenameGroup(_)
         | FormKind::LogPath
         | FormKind::AddRepository => {
             return draw_question(app, frame, layout);

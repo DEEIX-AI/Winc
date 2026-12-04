@@ -26,7 +26,7 @@ fn try_move(text: &str, block: usize, target: usize) -> (String, TextMove) {
 fn move_block(text: &str, block: usize, target: usize) -> String {
     let (out, moved) = try_move(text, block, target);
     assert!(
-        keeps_blocks(text, &parse(text), &out, &moved),
+        keeps_blocks(text, &parse(text).with_blank_lines(text), &out, &moved),
         "块的结构变了：{out:?}"
     );
     assert_eq!(ranges(&out).len(), ranges(text).len(), "块数变了：{out:?}");
@@ -36,7 +36,7 @@ fn move_block(text: &str, block: usize, target: usize) -> String {
 /// 把第 `block` 块移到第 `target` 块之前，返回改写后的原文是否保持原来的各块。
 fn keeps_structure(text: &str, block: usize, target: usize) -> bool {
     let (out, moved) = try_move(text, block, target);
-    keeps_blocks(text, &parse(text), &out, &moved)
+    keeps_blocks(text, &parse(text).with_blank_lines(text), &out, &moved)
 }
 
 /// 把列表的第 `item` 项移到第 `slot` 项之前，返回改动。
@@ -212,6 +212,8 @@ fn moves_that_change_the_block_structure_are_detected() {
     assert!(!keeps_structure("- a\n\nP\n\n    code\n", 2, 1));
     // 未闭合的围栏移到前面：吞掉其后的各块。
     assert!(!keeps_structure("A\n\n```\nx\n", 1, 0));
+    // 两个空行同样不能掩盖结构变化：空行在解析结果中是空段落，围栏仍是下一块。
+    assert!(!keeps_structure("A\n\n\n```\nx\n", 2, 0));
     // 块移到文末：落进未闭合的围栏。
     assert!(!keeps_structure("A\n\n```\nx", 0, 2));
     // 普通的移动保持原来的各块。
@@ -243,7 +245,12 @@ fn list_moves_keep_the_block_structure() {
     let moved = moved_list_text(source, range.start, &list, 0, 2).unwrap();
     let out = apply(text, &moved);
     assert_eq!(out, "P\n\n1. 乙\n2. 甲\n\nQ\n");
-    assert!(keeps_blocks(text, &parse(text), &out, &moved));
+    assert!(keeps_blocks(
+        text,
+        &parse(text).with_blank_lines(text),
+        &out,
+        &moved
+    ));
 }
 
 #[test]
@@ -276,6 +283,26 @@ fn moving_a_list_item_keeps_tight_and_loose_spacing() {
     // 放到原位或紧邻原位不用改。
     assert!(move_item(text, 0, 0).is_none());
     assert!(move_item(text, 0, 1).is_none());
+}
+
+#[test]
+fn moving_an_item_across_blank_lines_keeps_the_structure() {
+    // 两个空行在展示用的解析结果中是空段落。核对结构时两边都要带空行解析，否则普通解析会把
+    // 后面的任务列表并进前一个列表，误判为改变了块结构。
+    let text = "1. a\n2. b\n3. c\n4. d\n\n\n- a\n- c\n- d\n\n\n- [ ] dd \n- [ ] dd \n\n尾段\n";
+    let range = ranges(text)[0].clone();
+    let source = &text[range.clone()];
+    let list = split_list_items(source).unwrap();
+    let moved = moved_list_text(source, range.start, &list, 0, 4).unwrap();
+    let out = apply(text, &moved);
+    assert_eq!(
+        out,
+        "1. b\n2. c\n3. d\n4. a\n\n\n- a\n- c\n- d\n\n\n- [ ] dd \n- [ ] dd \n\n尾段\n"
+    );
+    assert!(
+        keeps_blocks(text, &parse(text).with_blank_lines(text), &out, &moved),
+        "带空行的列表移动不应改变块结构：{out:?}"
+    );
 }
 
 #[test]

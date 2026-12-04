@@ -153,7 +153,7 @@ pub(super) fn load_downloaded(path: &Path) -> Result<Picture, String> {
     image::load(path)
 }
 
-/// 返回文档 `doc` 中地址 `url` 指向的本地文件；网址、`mailto:` 等返回 `None`。
+/// 返回 `url` 指向的文件；绝对路径以文档 `doc` 所在的主机为准。网址、`mailto:` 等返回 `None`。
 ///
 /// 去掉 `#…`、`?…`，相对路径按文档所在目录解析，并还原 `%20` 等转义。`file://主机/路径`
 /// 取其中的路径：本地文件都在编辑区中打开，不交给系统，因为系统打开 `.app`、`.command`
@@ -177,6 +177,9 @@ pub(crate) fn local_target(doc: &Path, url: &str) -> Option<PathBuf> {
     let path = percent_decode(path);
     if winc_backend::names_host(&path) {
         return None;
+    }
+    if winc_backend::is_remote(doc) {
+        return winc_backend::resolve(doc.parent()?, &path);
     }
     let path = Path::new(&path);
     Some(if path.is_absolute() {

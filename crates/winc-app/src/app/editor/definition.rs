@@ -778,8 +778,12 @@ impl App {
                 let Some(rope) = app.editor.active().and_then(|doc| doc.text().rope()) else {
                     return;
                 };
+                // 目标在请求发出或生成预览后可能已改变，按读入后的文本检查起始行。
+                let line = range.start.line;
+                if line >= rope.len_lines() {
+                    return;
+                }
                 if let Some(chars) = encoding.char_range(rope, range) {
-                    let line = range.start.line;
                     let col = chars.start - rope.line_to_char(line);
                     // 跨行的范围是整个文件或整段声明，不是名字：只把光标放到开头。
                     let len = if range.end.line == line {

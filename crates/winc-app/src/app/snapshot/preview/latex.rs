@@ -462,3 +462,26 @@ fn settings_show_which_tex_was_found() {
     assert_eq!(app.config.latex_path, None);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn latex_focus_mode_applies_only_while_editing_the_source() {
+    use crate::keymap::Action;
+    let dir = sample_folder("latex-focus");
+    let tex = dir.join("paper.tex");
+    std::fs::write(&tex, "\\section{引言}\n正文。\n").unwrap();
+    let rs = dir.join("main.rs");
+    std::fs::write(&rs, "fn main() {}\n").unwrap();
+
+    // 其他文件中命令不可用，同一个键留给其他命令（`F8` 转到下一处问题）。
+    assert!(!app_with(&rs, false).action_available(Action::LatexFocusMode));
+
+    let mut app = app_with(&tex, false);
+    assert!(app.run_action(Action::LatexFocusMode));
+    assert_eq!(app.config.latex_focus, Some(true));
+    assert!(app.latex_focus());
+    // 只看预览时没有源代码可淡化。
+    app.set_preview_mode(PreviewMode::Preview);
+    assert!(!app.latex_focus());
+    assert!(!app.action_available(Action::LatexFocusMode));
+    let _ = std::fs::remove_dir_all(&dir);
+}

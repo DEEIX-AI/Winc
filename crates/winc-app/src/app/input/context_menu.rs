@@ -16,6 +16,7 @@ use winc_i18n::t;
 
 use super::*;
 use crate::app::git::location_picker::Place;
+use crate::app::settings::ProxyMode;
 use crate::icons;
 use crate::keymap::{self, Action, Context, Stroke};
 use crate::layout::hit;
@@ -110,6 +111,12 @@ pub enum MenuCommand {
     RemoveFolder,
     /// 给窗口中的这组目录起名。
     RenameGroup,
+    /// 为最近目录设置别名。
+    RenameRecent,
+    /// 打开右键点击的最近条目。
+    OpenRecentEntry(bool),
+    /// 移除右键点击的最近条目。
+    RemoveRecentEntry,
     /// 把窗口中的目录另存为项目文件。
     SaveProjectAs,
     /// 选择项目文件并打开。
@@ -228,6 +235,10 @@ pub enum MenuCommand {
     RunEdit,
     /// 项目名菜单：最近列表中的目录，参数为列表下标（从 0 起）。
     OpenRecent(usize),
+    /// 移除菜单弹出时该位置显示的目录。
+    RemoveRecentFolder(usize),
+    /// 询问是否清空最近列表。
+    ClearRecent,
     /// 项目名菜单（按住 `⌥`）：在新窗口中打开最近列表中的目录。
     OpenRecentInNewWindow(usize),
     /// 项目菜单：新建窗口。
@@ -344,6 +355,8 @@ pub enum MenuCommand {
     DefaultShell(Option<usize>),
     /// 设置中「默认 Shell」菜单的「自定义命令…」，进入输入框。
     DefaultShellCustom,
+    /// 代理菜单的一项。
+    ProxyMode(ProxyMode),
     /// 设置中「界面缩放」菜单的一项，参数为 [`ZOOM_STEPS`](crate::app::settings::ZOOM_STEPS)
     /// 中的序号（从 0 起）。
     Zoom(usize),
@@ -689,6 +702,10 @@ impl MenuCommand {
             MenuCommand::AddFolder => t!("cmd-add-folder"),
             MenuCommand::RemoveFolder => t!("menu-remove-folder"),
             MenuCommand::RenameGroup => t!("menu-rename-group"),
+            MenuCommand::RenameRecent => t!("menu-recent-rename"),
+            MenuCommand::OpenRecentEntry(false) => t!("common-open"),
+            MenuCommand::OpenRecentEntry(true) => t!("menu-open-in-new-window"),
+            MenuCommand::RemoveRecentEntry => t!("menu-remove-from-recent"),
             MenuCommand::SaveProjectAs => t!("cmd-save-project-as"),
             MenuCommand::OpenProject => t!("cmd-open-project"),
             MenuCommand::SaveProject => t!("menu-save-project"),
@@ -754,7 +771,9 @@ impl MenuCommand {
             MenuCommand::LspCodeActions => t!("cmd-lsp-code-actions"),
             MenuCommand::LspRename => t!("cmd-lsp-rename"),
             MenuCommand::LatexRunRc => t!("latex-rc-run"),
-            MenuCommand::OpenRecent(_)
+            MenuCommand::ClearRecent => t!("menu-clear-recent"),
+            MenuCommand::RemoveRecentFolder(_)
+            | MenuCommand::OpenRecent(_)
             | MenuCommand::ImportKeymap(_)
             | MenuCommand::ShowTab(_)
             | MenuCommand::LatexProblem(_)
@@ -768,6 +787,9 @@ impl MenuCommand {
             | MenuCommand::NamedTheme(..) => "",
             MenuCommand::DefaultShell(None) => t!("settings-terminal-shell-default"),
             MenuCommand::DefaultShellCustom => t!("settings-terminal-shell-custom"),
+            MenuCommand::ProxyMode(ProxyMode::System) => t!("settings-proxy-system"),
+            MenuCommand::ProxyMode(ProxyMode::Environment) => t!("settings-proxy-environment"),
+            MenuCommand::ProxyMode(ProxyMode::Custom) => t!("settings-proxy-custom"),
             MenuCommand::SplitPreviewPosition(left) => {
                 crate::layout::split_preview_position_label(left)
             }
@@ -1210,6 +1232,8 @@ pub enum MenuTarget {
     DiffGutter(DocumentId),
     /// 侧栏顶部的项目名。
     Project,
+    /// 最近目录或文件的一行。
+    Recent(PathBuf, bool),
     /// 设置的格式化页中格式化工具（修复工具）一组下面的「添加语言…」。
     AddLanguage(Task),
     /// 设置的格式化页中的「排除的语言」。
@@ -1260,6 +1284,8 @@ pub enum MenuTarget {
     DefaultLanguage,
     /// 设置的终端页中的「默认 Shell」。
     DefaultShell,
+    /// 设置中的「代理」菜单。
+    Proxy,
     /// 设置的终端页中的「位置」。
     TerminalPosition,
     /// 设置的终端页中的「标签位置」。
@@ -1427,6 +1453,8 @@ pub struct ContextMenu {
     pub target: MenuTarget,
     /// 菜单项。
     pub entries: Vec<MenuEntry>,
+    /// 项目菜单弹出时的最近目录。
+    pub recent: Vec<PathBuf>,
     /// 弹出菜单时的分支列表：菜单项中的分支下标按此列表解释。
     ///
     /// 菜单打开期间 Git 状态可能刷新，最新的列表与菜单项不再对应。只有分支、日志的分支筛选和

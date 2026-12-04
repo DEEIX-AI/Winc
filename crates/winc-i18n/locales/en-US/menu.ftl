@@ -51,6 +51,7 @@ menu-copy-reference-unsaved = The file hasn’t been saved and has no path
 menu-tool-auto-format-desc = Uses the project’s configured tool first, then an installed one
 menu-tool-auto-fix-desc = Uses only the project’s configured fix tool
 menu-tool-not-installed = { $name } (Not Installed)
+menu-tool-status-unknown = { $name } (Installation Status Unknown)
 
 ## Commit menu in the log
 
@@ -260,3 +261,7 @@ menu-shortcut-reset = Reset to Default
 
 menu-hex-copy-text = Copy as Text
 menu-hex-go-to = Go to Offset…
+
+menu-clear-recent = Clear Recent…
+menu-remove-from-recent = Remove from Recent
+menu-recent-rename = Rename…

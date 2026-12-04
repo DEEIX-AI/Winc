@@ -436,7 +436,7 @@ impl App {
                 MenuEntry::Submenu(title, items) => {
                     let children = self.popup_rows(items, context, numbered);
                     rows.push(PopupRow::Submenu {
-                        label: MenuLabel::plain(title),
+                        label: self.submenu_label(title, items),
                         icon: super::present::submenu_lead(items)
                             .and_then(|c| self.menu_icon_kind(c)),
                         checked: false,

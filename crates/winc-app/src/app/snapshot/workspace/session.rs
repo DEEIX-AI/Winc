@@ -390,6 +390,7 @@ fn switching_folders_keeps_each_folders_tabs() {
             MenuCommand::OpenProject,
             MenuCommand::AddFolder,
             MenuCommand::SaveProject,
+            MenuCommand::RenameGroup,
             MenuCommand::CloseFolder
         ]
     );
@@ -425,7 +426,7 @@ fn switching_folders_keeps_each_folders_tabs() {
     let folder_icon = crate::app::input::context_menu::MenuIcon::Folder;
     assert_eq!(
         icons,
-        [Some(folder_icon), None, None, None, None, None, None]
+        [Some(folder_icon), None, None, None, None, None, None, None]
     );
     let row = popup.row_rects[0];
     let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();

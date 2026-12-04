@@ -14,8 +14,8 @@ const CARD_PAD_X: f32 = 8.0;
 const CARD_RADIUS: f32 = 10.0;
 /// 浮动卡片底色的不透明度（取自调参）：卡片下的正文隐约可见，显出卡片浮在正文之上。
 const CARD_ALPHA: f32 = 0.94;
-/// 刚按下时浮层和把手的不透明度（取自调参）：抬起过程中升到 1，原位置的内容不被突然盖住。
-const PRESSED_OPACITY: f32 = 0.55;
+/// 开始拖动时浮层和把手的不透明度（取自调参）：抬起过程中升到 1，原位置的内容不被突然盖住。
+const DRAGGING_OPACITY: f32 = 0.55;
 /// 把手圆点的直径和圆点之间的间距（逻辑像素，取自调参）：两列三行的圆点放进 [`drag::HANDLE`]
 /// 宽、[`drag::HANDLE_HEIGHT`] 高的方块后四周仍有留白。
 const DOT: f32 = 1.8;
@@ -249,7 +249,7 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, area: Rect) {
         drag::HANDLE_HEIGHT,
     );
     frame.with_opacity(
-        PRESSED_OPACITY + (1.0 - PRESSED_OPACITY) * lifted,
+        DRAGGING_OPACITY + (1.0 - DRAGGING_OPACITY) * lifted,
         |frame| {
             draw_drag_card(frame, p, area, md, laid, view);
             draw_grip(frame, p, grip, false, area);

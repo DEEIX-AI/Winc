@@ -153,6 +153,7 @@ fn draw_search_bar(
     // 按改动对齐），预览上也用不了（没有「行」），置灰。
     let on = app.bars.find.filter_lines;
     let filter_usable = app.editor.active().is_none_or(|d| d.diff.is_none())
+        && !app.combined_active()
         && !app.markdown_focused()
         && !app.markdown_live();
     draw_toggle(
@@ -1082,7 +1083,7 @@ fn draw_folder_rows(
     let p = &*app.palette;
     let list = parts.list;
     if app.overlays.picker.hits.is_empty() {
-        let root = app.editor.root();
+        let root = app.session_path();
         let other = app.state.recent.iter().any(|f| Some(f.as_path()) != root);
         let message = if other || !app.state.recent_files.is_empty() {
             t!("workspace-picker-no-matching-folders")
@@ -1097,7 +1098,7 @@ fn draw_folder_rows(
 
     let mut hits = Vec::new();
     let scroll = drawn_scroll(app.overlays.picker.scroll);
-    let parents = crate::app::parents(&app.state.recent);
+    let parents = app.recent_folder_parents();
     let file_parents = crate::app::parents(&app.state.recent_files);
     for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
         let index = app.overlays.picker.hits[i];
@@ -1125,7 +1126,14 @@ fn draw_folder_rows(
         let x = row.x + PICKER_ICON_X + (icons::FILE_WIDTH - icons::FOLDER_WIDTH) / 2.0;
         let name = match entry {
             Recent::Folder(folder) => {
-                if app.recent_group(folder).is_some() {
+                if crate::app::recent_host(folder).is_some() {
+                    icons::server(
+                        frame,
+                        (x + icons::FOLDER_WIDTH / 2.0, cy),
+                        p.text_muted,
+                        clip,
+                    );
+                } else if app.recent_group(folder).is_some() {
                     icons::folders(frame, (x, cy - 6.0), p.folder, clip);
                 } else {
                     icons::folder(frame, (x, cy - 6.0), false, p.folder, clip);
@@ -1161,7 +1169,9 @@ fn draw_folder_rows(
             Recent::File(_) => None,
         };
         let tag_w = tag.map_or(0.0, |tag| 6.0 + frame.measure(Font::ui(app.fonts.ui), tag));
-        let room = (close.x - 8.0 - tag_w - (row.x + PICKER_TEXT_X)).max(0.0);
+        let width = close.x - 8.0 - (row.x + PICKER_TEXT_X);
+        let parent_w = recent_parent_space(frame, parent, app.fonts.ui_small, width);
+        let room = (width - tag_w - parent_w).max(0.0);
         let shown = ellipsize(frame, &name, app.fonts.ui, room);
         let marks = if shown.len() == name.len() {
             in_name

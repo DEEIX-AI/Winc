@@ -161,6 +161,7 @@ LangString OpenFolderVerb ${LANG_SIMPCHINESE} "在 Winc 中打开"
   !insertmacro ${Action} LUA code
   !insertmacro ${Action} LUAU code
   !insertmacro ${Action} M code
+  !insertmacro ${Action} MAK script
   !insertmacro ${Action} MARKDOWN markdown
   !insertmacro ${Action} MD markdown
   !insertmacro ${Action} MDOWN markdown

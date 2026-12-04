@@ -45,14 +45,14 @@ fn a_project_file_opens_its_folders_and_records_changes() {
             .all(|doc| doc.path.as_deref() != Some(&file))
     );
 
-    // 项目的名字取自项目文件：没有起名的一项，可以另存为。
+    // 项目的默认名称取自项目文件，也可以起名或另存为。
     let menu = project_menu(&mut app);
     assert!(menu.contains(&MenuCommand::SaveProjectAs));
     // 窗口内打开（文件树、快速打开）时作为文本编辑。
     app.open_path(&file);
     let active = app.editor.active().and_then(|doc| doc.path.clone());
     assert_eq!(active.as_deref(), Some(file.as_path()));
-    assert!(!menu.contains(&MenuCommand::RenameGroup));
+    assert!(menu.contains(&MenuCommand::RenameGroup));
 
     app.add_folder(&extra);
     let saved = std::fs::read_to_string(&file).unwrap();

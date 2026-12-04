@@ -480,8 +480,8 @@ impl Parser {
         match name.as_str() {
             "{" | "lbrace" => "{".into(),
             "}" | "rbrace" => "}".into(),
-            "|" | "Vert" => "‖".into(),
-            "vert" => "|".into(),
+            "|" | "Vert" | "lVert" | "rVert" => "‖".into(),
+            "vert" | "lvert" | "rvert" => "|".into(),
             "langle" => "⟨".into(),
             "rangle" => "⟩".into(),
             "lfloor" => "⌊".into(),

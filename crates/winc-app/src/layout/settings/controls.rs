@@ -8,8 +8,17 @@ impl Setting {
     pub fn is_text_field(self) -> bool {
         matches!(
             self,
-            Setting::GitPath | Setting::LatexPath | Setting::EditorRulers | Setting::FilesExclude
+            Setting::GitPath
+                | Setting::LatexPath
+                | Setting::EditorRulers
+                | Setting::FilesExclude
+                | Setting::AiHeader(_)
         ) || self.is_ai_text()
+    }
+
+    /// 是否为「请求头」一组中填写的一行：某个请求头，或「添加请求头…」。
+    pub fn is_ai_header(self) -> bool {
+        matches!(self, Setting::AiHeader(_) | Setting::AddAiHeader)
     }
 
     /// 是否为调用模型的一项文本设置：接口地址、模型名或密钥。
@@ -18,6 +27,167 @@ impl Setting {
             self,
             Setting::AiBaseUrl | Setting::AiModel | Setting::AiApiKey
         )
+    }
+}
+
+impl Setting {
+    /// 返回设置项右侧的控件种类。
+    pub fn control(self) -> SettingControl {
+        match self {
+            Setting::EditorFont
+            | Setting::UiFont
+            | Setting::TerminalFont
+            | Setting::MarkdownFont => SettingControl::Font,
+            Setting::EditorSize
+            | Setting::EditorLineHeight
+            | Setting::EditorFontWeight
+            | Setting::UiSize
+            | Setting::FontWeight
+            | Setting::BackgroundOpacity
+            | Setting::TerminalSize
+            | Setting::TerminalFontWeight
+            | Setting::MarkdownSize
+            | Setting::TabWidth
+            | Setting::GitScanDepth
+            | Setting::AiTimeout => SettingControl::Stepper,
+            Setting::Theme => SettingControl::Themes,
+            Setting::LightTheme | Setting::DarkTheme => SettingControl::ThemeList,
+            Setting::SystemTitleBar
+            | Setting::HotExit
+            | Setting::ConfirmClose
+            | Setting::QuitOnLastWindowClose
+            | Setting::RestoreFolder
+            | Setting::NewFileOnStartup
+            | Setting::DetectLanguageOnPaste
+            | Setting::DragAndDrop
+            | Setting::AutoPair(_)
+            | Setting::CompactFolders
+            | Setting::AutoReveal
+            | Setting::PreviewOnClick
+            | Setting::StickyScroll
+            | Setting::VimMode
+            | Setting::VimRelativeNumber
+            | Setting::VimYankHighlight
+            | Setting::WordWrap
+            | Setting::AlignColumns
+            | Setting::WholeLines
+            | Setting::Minimap
+            | Setting::UnsavedChanges
+            | Setting::RenderLineEndings
+            | Setting::HighlightActiveBracketPair
+            | Setting::CursorBlinking
+            | Setting::EditorLigatures
+            | Setting::ItalicComments
+            | Setting::Outline
+            | Setting::LineNumbers
+            | Setting::DiffInline
+            | Setting::DiffCollapse
+            | Setting::StatusBar
+            | Setting::FullTabNames
+            | Setting::CloseTabOnDoubleClick
+            | Setting::RestoreWindow
+            | Setting::Animations
+            | Setting::SmoothScrolling
+            | Setting::RemoteImages
+            | Setting::MarkdownLineNumbers
+            | Setting::MarkdownDrag
+            | Setting::MarkdownShortcuts
+            | Setting::MarkdownFocus
+            | Setting::LatexFocus
+            | Setting::MarkdownTypewriter
+            | Setting::MarkdownSelectionToolbar
+            | Setting::CheckUpdates
+            | Setting::AiVerifyCertificate
+            | Setting::FormatOnSave
+            | Setting::FixOnSave
+            | Setting::LspAutoStart
+            | Setting::GitModule
+            | Setting::GitConfirmPush
+            | Setting::GitRememberCredentials
+            | Setting::GitTrustAllRepositories
+            | Setting::GitInlineBlame
+            | Setting::GitCommitHistory
+            | Setting::GitLineCounts
+            | Setting::GitAutoFetch
+            | Setting::GitTree
+            | Setting::GitStagingArea
+            | Setting::GitCombinedDiff
+            | Setting::GitGenerateCommitMessage
+            | Setting::ExplorerMenu
+            | Setting::FileAssociations
+            | Setting::TerminalModule
+            | Setting::RemoteModule
+            | Setting::LspModule
+            | Setting::RemoteRememberPasswords
+            | Setting::TerminalCursorBlinking
+            | Setting::TerminalCopyOnSelect
+            | Setting::TerminalConfirmClose
+            | Setting::TerminalPrompt
+            | Setting::TerminalShellIntegration
+            | Setting::TerminalApplicationPriority => SettingControl::Switch,
+            Setting::FormatCommand(_)
+            | Setting::FixCommand(_)
+            | Setting::LspCommand(_)
+            | Setting::TerminalShell
+            | Setting::Proxy
+            | Setting::GitPath
+            | Setting::LatexPath
+            | Setting::EditorRulers
+            | Setting::FilesExclude
+            | Setting::AiBaseUrl
+            | Setting::AiModel
+            | Setting::AiApiKey
+            | Setting::AiHeader(_) => SettingControl::Command,
+            Setting::SkipOnSave
+            | Setting::Language
+            | Setting::BackgroundImage
+            | Setting::BackgroundFit
+            | Setting::TextWidth
+            | Setting::SplitPreviewPosition
+            | Setting::DefaultLanguage
+            | Setting::Zoom
+            | Setting::RenderWhitespace
+            | Setting::BracketGuides
+            | Setting::BracketGuidesHorizontal
+            | Setting::VimClipboard
+            | Setting::VimKey(_)
+            | Setting::TerminalPosition
+            | Setting::TerminalTabPosition
+            | Setting::TerminalOptionAsMeta
+            | Setting::DropFolder
+            | Setting::TreeSortOrder
+            | Setting::FindInFiles
+            | Setting::AutoSave
+            | Setting::CursorStyle
+            | Setting::TerminalCursorStyle
+            | Setting::SmoothCaret
+            | Setting::TerminalRightClick
+            | Setting::GitOpenWorktree
+            | Setting::GitLogPlacement
+            | Setting::GitPullMode
+            | Setting::AiProtocol
+            | Setting::Keymap => SettingControl::Choice,
+            Setting::AddLanguage
+            | Setting::AddFixLanguage
+            | Setting::AddLspLanguage
+            | Setting::AddAiHeader
+            | Setting::NewTheme(_)
+            | Setting::ImportTheme
+            | Setting::SaveTheme
+            | Setting::ReplaceTheme
+            | Setting::CancelTheme => SettingControl::Action,
+            Setting::KeySearch => SettingControl::Search,
+            Setting::Version => SettingControl::Product,
+            Setting::ThemePreview => SettingControl::Preview,
+            Setting::ReleaseNotes
+            | Setting::Website
+            | Setting::Repository
+            | Setting::Community
+            | Setting::Sponsor
+            | Setting::License => SettingControl::Link,
+            Setting::Updates | Setting::KeyMatches => SettingControl::Button,
+            Setting::ExportSettings | Setting::ImportSettings => SettingControl::Button,
+        }
     }
 }
 
@@ -34,8 +204,7 @@ pub enum SettingControl {
     ThemeList,
     /// 开关。
     Switch,
-    /// 格式化工具、默认 shell：点击后弹出菜单的值；选择「自定义命令…」时换成比字体名输入框
-    /// 更宽的输入框。
+    /// 默认 shell、代理及工具命令的菜单，选择自定义项后显示输入框。
     Command,
     /// 组下方的文字按钮（「添加语言…」）。
     Action,
@@ -54,6 +223,58 @@ pub enum SettingControl {
     Button,
 }
 
+/// 布局中要量宽度的文字，决定测量所用的字号。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsText {
+    /// 设置项名称下方的说明，用界面小字号。
+    Description,
+    /// 组下方文字按钮的标签，用界面正文字号。
+    Label,
+}
+
+/// 组下方的文字按钮（如「添加语言…」）：标签和标签前是否有加号。
+pub(crate) struct ActionButton {
+    /// 按钮上的文字。
+    pub(crate) label: &'static str,
+    /// 标签前是否画加号：主题的保存、替换、取消三个按钮没有。
+    pub(crate) plus: bool,
+}
+
+impl ActionButton {
+    /// 加号的边长（逻辑像素），中心距按钮左边 [`SETTINGS_INSET`]。
+    pub(crate) const PLUS: f32 = 9.0;
+
+    /// 返回设置项 `setting` 的按钮；导入主题时「保存」写作「保存副本」。
+    pub(crate) fn new(setting: Setting, listed: &Listed) -> Self {
+        let label = if setting == Setting::SaveTheme && listed.theme_import == Some(true) {
+            t!("theme-import-copy")
+        } else {
+            setting.label()
+        };
+        let plus = !matches!(
+            setting,
+            Setting::SaveTheme | Setting::ReplaceTheme | Setting::CancelTheme
+        );
+        Self { label, plus }
+    }
+
+    /// 标签左端到按钮左边的距离（逻辑像素）：有加号时让出加号和 7.5 的间距。
+    pub(crate) fn text_inset(&self) -> f32 {
+        if self.plus {
+            SETTINGS_INSET + Self::PLUS / 2.0 + 7.5
+        } else {
+            SETTINGS_INSET
+        }
+    }
+
+    /// 宽度为 `text_w` 的标签所需的按钮宽度，不小于 [`SETTINGS_LINK_MIN_W`]，不超过组宽 `group_w`。
+    pub(super) fn width(&self, text_w: f32, group_w: f32) -> f32 {
+        (self.text_inset() + text_w.ceil() + SETTINGS_INSET)
+            .max(SETTINGS_LINK_MIN_W)
+            .min(group_w)
+    }
+}
+
 /// 返回字体输入框 `control` 右端下拉按钮的位置。
 pub(crate) fn font_menu_button(control: Rect) -> Rect {
     const WIDTH: f32 = 26.0;
@@ -70,6 +291,10 @@ pub(super) fn segmented_width() -> f32 {
 /// 返回一行中控件的位置：靠右、垂直居中；主题缩略图占满控件区的高度。
 pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
     let (w, h) = match setting.control() {
+        // 「添加请求头…」输入时排在组内，换成与命令同宽的输入框。
+        SettingControl::Action if editing && setting == Setting::AddAiHeader => {
+            (SETTINGS_COMMAND_W, SETTINGS_CONTROL_H)
+        }
         // 整行都可点击。
         SettingControl::Action | SettingControl::Search => return row,
         // 与「外观」页同一组的模式分段控件同宽。
@@ -77,12 +302,15 @@ pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
         SettingControl::Choice if setting == Setting::Language => {
             (segmented_width(), SETTINGS_CONTROL_H)
         }
-        // 格式化命令带参数，编辑时换成更宽的输入框；其余命令编辑时宽度不变。
+        // 需要填写参数或地址的命令项在编辑时换成较宽的输入框。
         SettingControl::Command
             if editing
                 && matches!(
                     setting,
-                    Setting::FormatCommand(_) | Setting::FixCommand(_) | Setting::LspCommand(_)
+                    Setting::FormatCommand(_)
+                        | Setting::FixCommand(_)
+                        | Setting::LspCommand(_)
+                        | Setting::Proxy
                 ) =>
         {
             (SETTINGS_COMMAND_W, SETTINGS_CONTROL_H)

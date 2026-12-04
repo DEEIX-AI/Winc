@@ -47,6 +47,7 @@ menu-copy-reference-unsaved = 文件尚未保存，无路径可复制
 menu-tool-auto-format-desc = 优先使用项目配置的工具，其次使用已安装的工具
 menu-tool-auto-fix-desc = 仅使用项目配置的修复工具
 menu-tool-not-installed = { $name }（未安装）
+menu-tool-status-unknown = { $name }（安装状态未知）
 
 ## 日志中的提交菜单
 
@@ -250,3 +251,7 @@ menu-shortcut-reset = 恢复默认
 
 menu-hex-copy-text = 按文字复制
 menu-hex-go-to = 转到偏移…
+
+menu-clear-recent = 清空最近列表…
+menu-remove-from-recent = 从最近列表中移除
+menu-recent-rename = 重命名…

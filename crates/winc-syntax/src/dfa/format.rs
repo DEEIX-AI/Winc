@@ -36,6 +36,7 @@ pub const KINDS: &[(&str, Option<TokenKind>)] = &[
     ("deleted", Some(TokenKind::Deleted)),
     ("warning", Some(TokenKind::Warning)),
     ("separator", Some(TokenKind::Separator)),
+    ("interpolation", Some(TokenKind::Interpolation)),
 ];
 /// 普通文本。
 pub const TEXT: u8 = 0;

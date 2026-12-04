@@ -189,7 +189,7 @@ fn over(color: Color, background: Color) -> Color {
     Color::hex(u32::from_be_bytes([0, byte(c.r), byte(c.g), byte(c.b)]))
 }
 
-const SCOPES: [&[&str]; 8] = [
+const SCOPES: [&[&str]; 9] = [
     &["keyword", "keyword.control", "storage.type"],
     &[
         "entity.name.type",
@@ -212,11 +212,18 @@ const SCOPES: [&[&str]; 8] = [
         "meta.object-literal.key",
         "entity.other.attribute-name",
     ],
+    &[
+        "punctuation.definition.variable.makefile",
+        "punctuation.definition.variable",
+        "string.interpolated.makefile",
+        "string.interpolated",
+        "string",
+    ],
 ];
 
-fn syntax(layers: &mut Layers) -> [Option<Color>; 9] {
-    let mut colors = [None; 9];
-    let mut priority = [usize::MAX; 8];
+fn syntax(layers: &mut Layers) -> [Option<Color>; 10] {
+    let mut colors = [None; 10];
+    let mut priority = [usize::MAX; SCOPES.len()];
     for rule in &layers.rules {
         let settings = rule.get("settings");
         let Some(fg) = settings

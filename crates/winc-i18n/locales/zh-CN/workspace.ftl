@@ -433,7 +433,7 @@ workspace-project-invalid = 「{ $name }」不是有效的项目文件
 workspace-project-write-failed = 无法更新项目文件「{ $name }」：{ $error }
 workspace-group-rename-title = 重命名项目
 workspace-group-rename-label = 名称
-workspace-group-rename-placeholder = 留空时使用第一个目录的名字
+workspace-group-rename-placeholder = 留空以使用原名称
 workspace-group-rename-button = 重命名
 workspace-group-count = { $name } +{ $count }
 workspace-drop-folder-ask = 添加目录「{ $name }」，还是打开它？
@@ -504,3 +504,8 @@ workspace-stdin-read-failed = 无法读取标准输入：{ $error }
 workspace-stdin-truncated = 仅读取了标准输入的前 { $size } MB
 workspace-backup-locked = 此目录已在另一个 Winc 窗口中打开，此窗口未保存的修改不会自动备份
 workspace-backup-failed = 无法备份未保存的修改：{ $error }
+
+workspace-recent-clear = 清空
+workspace-recent-clear-title = 清空最近列表？
+workspace-recent-clear-detail = 仅移除最近打开的记录，磁盘上的文件和目录不会更改。
+workspace-recent-remote = { $name }（{ $host }）

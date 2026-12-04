@@ -3459,6 +3459,8 @@ dependencies = [
 name = "winc-preview"
 version = "0.0.0"
 dependencies = [
+ "chardetng",
+ "encoding_rs",
  "gif",
  "image-webp",
  "memchr",

@@ -779,6 +779,7 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "lua",
     "luau",
     "m",
+    "mak",
     "markdown",
     "md",
     "mdown",

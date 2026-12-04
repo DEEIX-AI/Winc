@@ -67,7 +67,7 @@ impl App {
     /// 把目录 `path` 加为附加的目录；不能添加时说明原因。
     ///
     /// 单独打开着一组中的打开的目录时，先恢复这一组，再加入新的目录。
-    pub(in crate::app) fn add_folder(&mut self, path: &Path) {
+    pub(crate) fn add_folder(&mut self, path: &Path) {
         if self.disk.solo {
             self.attach_group();
         }
@@ -117,38 +117,43 @@ impl App {
         Some(folder.to_path_buf())
     }
 
-    /// 打开对话框给这组目录起名，输入框中是现在的名字。
+    /// 打开当前项目的重命名对话框。
     pub(in crate::app) fn ask_rename_group(&mut self) {
-        let Some(workspace) = self.editor.workspace.as_ref() else {
-            return;
-        };
-        if workspace.extra_folders().is_empty() {
-            return;
+        if let Some(folder) = self.session_key() {
+            self.ask_rename_recent(folder);
         }
+    }
+
+    /// 打开指定目录的重命名对话框。
+    pub(in crate::app) fn ask_rename_recent(&mut self, folder: PathBuf) {
         let mut name = crate::app::TextField::default();
-        name.set_text(workspace.alias().unwrap_or_default());
-        let kind = crate::app::git::form::FormKind::RenameGroup;
+        name.set_text(self.state.recent_alias(&folder).unwrap_or_default());
+        let kind = crate::app::git::form::FormKind::RenameGroup(folder);
         self.show_form_dialog(kind, name, crate::layout::DialogPart::Branch);
     }
 
-    /// 把这组目录的名字改为 `name`；空白时恢复为打开的目录的名字。
-    pub(in crate::app) fn rename_group(&mut self, name: &str) {
-        if let Some(workspace) = &mut self.editor.workspace {
-            workspace.set_alias(Some(name));
-            self.folders_changed();
+    /// 更新指定目录的显示名称。
+    pub(in crate::app) fn rename_recent(&mut self, folder: PathBuf, name: String) {
+        self.change_recent(super::recent::RecentChange::Alias(folder, name));
+    }
+
+    /// 使已打开目录组的显示名称与状态中的名称一致。
+    pub(super) fn sync_recent_group_name(&mut self) {
+        let Some(workspace) = &mut self.editor.workspace else {
+            return;
+        };
+        if workspace.project().is_none() && !workspace.extra_folders().is_empty() {
+            workspace.set_alias(self.state.recent_alias(&workspace.root));
         }
     }
 
-    /// 返回最近列表项 `folder` 的附加目录数和名称；不是项目（既非项目文件，也没有附加目录）时
-    /// 返回 `None`。
-    pub(crate) fn recent_group(&self, folder: &Path) -> Option<(usize, Option<&str>)> {
-        let session = self.state.session_for(folder);
-        if super::project::is_project(folder) {
-            let count = session.map_or(0, |session| session.folders.len());
-            return Some((count, session.and_then(|session| session.name.as_deref())));
-        }
-        let session = session?;
-        (!session.folders.is_empty()).then_some((session.folders.len(), session.name.as_deref()))
+    /// 返回项目的附加目录数。普通目录返回 `None`。
+    pub(crate) fn recent_group(&self, folder: &Path) -> Option<usize> {
+        let count = self
+            .state
+            .session_for(folder)
+            .map_or(0, |session| session.folders.len());
+        (count != 0 || super::project::is_project(folder)).then_some(count)
     }
 
     /// 最近列表项 `path` 为项目文件时，名称后的淡色标注；否则为 `None`。仅按扩展名判断，不访问
@@ -160,6 +165,9 @@ impl App {
     /// 返回最近列表项 `folder` 的显示名：项目文件取文件名（不含扩展名），已命名的取名称，有附加
     /// 目录的在目录名后注明个数。
     pub(crate) fn recent_title(&self, folder: &Path) -> String {
+        if let Some(alias) = self.state.recent_alias(folder) {
+            return alias.to_owned();
+        }
         if super::project::is_project(folder)
             && let Some(stem) = folder.file_stem()
         {
@@ -167,8 +175,7 @@ impl App {
         }
         let name = winc_editor::display_name(folder);
         match self.recent_group(folder) {
-            Some((_, Some(alias))) => alias.to_owned(),
-            Some((count, None)) => t!("workspace-group-count", name = name, count = count),
+            Some(count) => t!("workspace-group-count", name = name, count = count),
             None => name.into_owned(),
         }
     }
@@ -285,10 +292,35 @@ impl App {
 
     /// 整理项目菜单 `menu` 中与项目有关的项。
     ///
-    /// 最近列表中没有项目文件的一组目录展开为子菜单。「打开目录…」后加入「打开项目…」；「关闭」
-    /// 前另起一组：添加目录、保存项目，以及重命名项目（仅无项目文件且有附加目录时）。窗口中是
-    /// 项目时，「关闭目录」改为「关闭项目」。
+    /// 没有项目文件的目录组展开为子菜单，最近目录后提供移除和清空。当前项目可重命名，
+    /// 并按类型提供添加目录、保存和关闭操作。
     pub(in crate::app) fn add_folder_entries(&self, menu: &mut Vec<MenuEntry>) {
+        let mut remove: Vec<_> = menu
+            .iter()
+            .filter_map(|item| match item {
+                MenuEntry::Item(MenuCommand::OpenRecent(i), _) => {
+                    Some(MenuEntry::Item(MenuCommand::RemoveRecentFolder(*i), true))
+                }
+                _ => None,
+            })
+            .collect();
+        if !self.state.recent.is_empty() || !self.state.recent_files.is_empty() {
+            let end = menu
+                .iter()
+                .position(|item| *item == MenuEntry::Separator)
+                .unwrap_or(0);
+            if !remove.is_empty() {
+                remove.push(MenuEntry::Separator);
+            }
+            remove.push(MenuEntry::Item(MenuCommand::ClearRecent, true));
+            menu.insert(
+                end,
+                MenuEntry::Submenu(t!("menu-remove-from-recent").to_owned(), remove),
+            );
+            if end == 0 {
+                menu.insert(1, MenuEntry::Separator);
+            }
+        }
         let mut at = 0;
         while at < menu.len() {
             let MenuEntry::Item(MenuCommand::OpenRecent(i), _) = menu[at] else {
@@ -306,7 +338,7 @@ impl App {
                     (0..folders.len())
                         .map(|j| MenuEntry::Item(MenuCommand::GroupFolder(i, j), true)),
                 );
-                let title = self.recent_title(&folders[0]);
+                let title = self.recent_label(i).title;
                 // 子菜单取代这一项和紧随其后的「在新窗口打开」。
                 let alternate = matches!(menu.get(at + 1), Some(MenuEntry::Alternate(..)));
                 menu.splice(
@@ -349,7 +381,7 @@ impl App {
             if let Some(i) = current.filter(|_| self.disk.solo) {
                 group.push(MenuEntry::Item(MenuCommand::OpenGroup(i), true));
             }
-            // 有项目文件时名称取自文件，不提供重命名；没有时为「保存项目…」。
+            // 已有项目文件时提供「另存为」。
             let project = (self.editor.workspace.as_ref()).is_some_and(|ws| ws.project().is_some());
             let save = if project {
                 MenuCommand::SaveProjectAs
@@ -357,9 +389,9 @@ impl App {
                 MenuCommand::SaveProject
             };
             group.push(MenuEntry::Item(save, true));
-            if !self.extra_folders().is_empty() && !project {
-                group.push(MenuEntry::Item(MenuCommand::RenameGroup, true));
-            }
+        }
+        if workspace.is_some() {
+            group.push(MenuEntry::Item(MenuCommand::RenameGroup, true));
             group.push(MenuEntry::Separator);
         }
         group.insert(0, MenuEntry::Separator);
@@ -397,20 +429,51 @@ impl App {
         let Some(folder) = self.state.recent.get(i) else {
             return MenuLabel::plain("");
         };
-        let name = winc_editor::display_name(folder);
-        let same_name = |other: &PathBuf| winc_editor::display_name(other) == name;
-        let ambiguous = self.state.recent.iter().filter(|p| same_name(p)).count() > 1;
-        // 菜单文字不能分色，标注写在括号中。
-        let title = match self.recent_tag(folder) {
-            Some(_) => t!("workspace-recent-project", name = self.recent_title(folder)),
-            None => self.recent_title(folder),
+        let name = self.recent_title(folder);
+        let host = super::recent::recent_host(folder);
+        let project = super::project::is_project(folder);
+        let path = winc_editor::display_path(folder, None);
+        let mut duplicates = self
+            .state
+            .recent
+            .iter()
+            .filter(|other| {
+                *other != folder
+                    && self.recent_title(other) == name
+                    && super::recent::recent_host(other) == host
+                    && super::project::is_project(other) == project
+            })
+            .peekable();
+        let subtitle = duplicates.peek().is_some().then(|| {
+            let parent = super::recent::folder_label(folder).1;
+            if parent.is_empty()
+                || duplicates.any(|other| super::recent::folder_label(other).1 == parent)
+            {
+                path.clone()
+            } else {
+                parent
+            }
+        });
+        let subtitle = subtitle.map(|text| {
+            match host
+                .as_deref()
+                .and_then(|host| text.strip_prefix(host))
+                .and_then(|rest| rest.strip_prefix(':'))
+            {
+                Some(path) => path.to_owned(),
+                None => text,
+            }
+        });
+        let title = if let Some(host) = host {
+            t!("workspace-recent-remote", name = name, host = host)
+        } else if project {
+            t!("workspace-recent-project", name = name)
+        } else {
+            name
         };
         MenuLabel {
-            subtitle: folder
-                .parent()
-                .filter(|_| ambiguous)
-                .map(|parent| winc_editor::display_path(parent, None)),
-            tooltip: Some(winc_editor::display_path(folder, None)),
+            subtitle,
+            tooltip: Some(path),
             title,
         }
     }

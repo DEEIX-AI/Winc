@@ -14,6 +14,7 @@ mod filter;
 mod frame;
 mod keys;
 pub(crate) mod menus;
+mod parts;
 mod repository;
 mod time;
 mod tree;
@@ -29,6 +30,9 @@ pub(crate) use branches::{BRANCH_ROW, BranchRow, PanelFold};
 pub(crate) use columns::{AUTHOR_PAD, LogColumn, author_fit, log_author_width};
 pub(crate) use details::{FileFolds, LogFileRow, RowName, dirs_open, path_tree_rows};
 pub(crate) use filter::{LogPill, since_label};
+pub(crate) use parts::{
+    DETAILS_FOOTER, LOG_FILE_ROW, LOG_FILTER_GAP, LOG_LIST_PAD, LogParts, details_top, log_parts,
+};
 pub(crate) use time::*;
 pub(crate) use tree::LogDiffTree;
 
@@ -59,53 +63,10 @@ use crate::field::TextField;
 pub(crate) fn log_title() -> &'static str {
     t!("git-log-title")
 }
-/// 标题栏的高度（逻辑像素）。
-///
-/// 等于差异视图的标题栏高度，使两类标签的标题栏对齐。
-pub(crate) const LOG_HEADER: f32 = 36.0;
-/// 筛选输入框与分支按钮之间的间距（逻辑像素）。
-pub(crate) const LOG_FILTER_GAP: f32 = 8.0;
-/// 详情一栏最下面一行快捷键或比较提示的高度（逻辑像素）。
-pub(crate) const DETAILS_FOOTER: f32 = 30.0;
-/// 详情一栏的最小宽度与最大宽度（逻辑像素）。
-///
-/// 取自调参：300 可容纳提交说明和文件名；宽于 520 时提交列表过窄。拖动分隔线后不受上限
-/// 限制，只为列表保留 [`LIST_MIN`]。
-const DETAILS_MIN: f32 = 300.0;
-const DETAILS_MAX: f32 = 520.0;
-/// 标题栏筛选输入框的最宽和最窄宽度（逻辑像素）。
-const SEARCH_MAX: f32 = 220.0;
-const SEARCH_MIN: f32 = 120.0;
-/// 标题栏不窄于该宽度时筛选输入框最宽（逻辑像素，取自调参），再窄 `SEARCH_SPAN` 时最窄。
-const SEARCH_ROOMY: f32 = 760.0;
-const SEARCH_SPAN: f32 = 240.0;
-/// 列表和详情上下排列时详情占的比例。
-const STACKED_DETAILS: f32 = 0.45;
-/// 提交列表的最小宽度（逻辑像素）。
-///
-/// 取自调参：可容纳提交图、作者名和时间三栏。
-const LIST_MIN: f32 = 360.0;
 /// 继续读取下一批提交时，可见区域底部与已读取的最后一个提交之间的剩余行数（行）。
 ///
 /// 取自调参：约为两屏的滚动距离，滚动到底之前下一批已读取完成。
 const PREFETCH: usize = 100;
-/// 详情中文件行的高度（逻辑像素）。
-///
-/// 由图标按钮的高度决定：容纳 24 像素高的图标按钮，上下各留 1 像素。
-pub(crate) const LOG_FILE_ROW: f32 = 26.0;
-/// 提交列表第一行上方的留白（逻辑像素）。
-///
-/// 留白属于滚动内容，使第一行与标题栏的分隔线之间保持间距，滚动时各行仍可移到标题栏下方，
-/// 选中行的底色不与分隔线相接。取值等于侧栏各块之间的间距（`SIDEBAR_GAP`）；详情一栏的
-/// 第一行与之对齐（[`details_top`]）。
-pub(crate) const LOG_LIST_PAD: f32 = crate::theme::SIDEBAR_GAP;
-
-/// 返回详情一栏第一行（高 24 逻辑像素的说明）的上沿到该栏顶部的距离（逻辑像素）。
-///
-/// 该偏移使左侧列表第一行与右侧说明垂直居中对齐，两栏的第一行文字位于同一基线。
-pub(crate) fn details_top(line_height: f32) -> f32 {
-    LOG_LIST_PAD + (line_height - 24.0) / 2.0
-}
 /// 日志后退历史中最多保留的提交数（个）。
 ///
 /// 取自调参：更早的跳转极少再被回退到。
@@ -115,147 +76,8 @@ const LOG_HISTORY: usize = 100;
 /// 取自调参：详情通常在数十毫秒内返回，等待该时长可避免提示出现后立即被结果替换而闪烁。
 const LOADING_DELAY: Duration = Duration::from_millis(300);
 
-/// 左侧分支面板的默认宽度（逻辑像素）：小号字约 24 个字符，常见的分支名（含远程名）写得下，
-/// 更长的截短，可拖动右边缘加宽。
-pub(crate) const BRANCHES_W: f32 = 200.0;
-/// 拖动后分支面板的最小、最大宽度（逻辑像素）。
-const BRANCHES_RANGE: (f32, f32) = (140.0, 480.0);
-
 /// 作者一列宽度的依据：日志标签、重取次数、是否还是重取之前的提交、提交数和字号。
 pub(crate) type AuthorFitKey = (DocumentId, u64, bool, usize, u32);
-
-/// 日志标签的几何。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct LogParts {
-    /// 顶部的标题栏。
-    pub header: Rect,
-    /// 左侧的分支面板；不显示时宽度为 0。
-    pub branches: Rect,
-    /// 分支面板完全打开时的宽度；放不下时为 0。
-    pub branches_w: f32,
-    /// 左侧的提交列表。
-    pub list: Rect,
-    /// 右侧的详情一栏；`stacked` 时在列表下方。
-    pub details: Rect,
-    /// 放不下并排的列表和详情：详情在列表下方，分隔线不能拖动。
-    pub stacked: bool,
-}
-
-impl LogParts {
-    /// 标题栏最左边显示、隐藏分支面板的按钮。
-    pub(crate) fn branches_button(&self) -> Rect {
-        let header = self.header;
-        Rect::new(
-            header.x + 8.0,
-            header.y + (header.h - 24.0) / 2.0,
-            24.0,
-            24.0,
-        )
-    }
-
-    /// 标题栏右端的第 `i` 个按钮（从右往左数，从 0 起）：依次是详情栏开关、刷新和「⋯」。
-    ///
-    /// 按钮边长 24、彼此相隔 4，最右一个离右边缘 10（逻辑像素）。
-    pub(crate) fn header_tool(&self, i: usize) -> Rect {
-        let (size, gap) = (24.0, 4.0);
-        let x = self.header.right() - 10.0 - size - i as f32 * (size + gap);
-        Rect::new(x, self.header.y + (self.header.h - size) / 2.0, size, size)
-    }
-
-    /// 标题栏左侧各项最远画到的位置：「⋯」按钮左边留 8（逻辑像素）。
-    pub(crate) fn header_limit(&self) -> f32 {
-        self.header_tool(2).x - 8.0
-    }
-
-    /// 标题栏左侧的提交筛选输入框，在分支面板按钮右边。
-    pub(crate) fn search(&self) -> Rect {
-        let header = self.header;
-        let x = self.branches_button().right() + 6.0;
-        // 标题栏从 `SEARCH_ROOMY` 窄到 `SEARCH_ROOMY - SEARCH_SPAN` 时，输入框按比例变窄，
-        // 窄窗格里不超过右端工具按钮的左边界。
-        let t = ((header.w - (SEARCH_ROOMY - SEARCH_SPAN)) / SEARCH_SPAN).clamp(0.0, 1.0);
-        let room = (self.header_limit() - x).max(0.0);
-        let w = (SEARCH_MIN + (SEARCH_MAX - SEARCH_MIN) * t).min(room);
-        Rect::new(x, header.y + 6.0, w.round(), header.h - 12.0)
-    }
-}
-
-/// 返回日志标签中各部分的位置。
-///
-/// 标题栏下方左侧为列表，右侧为详情；详情默认约占 38% 的宽度，拖动分隔线后为 `details_w`。
-/// 最左边是分支面板，宽 `branches_w`（拖动右边缘后的宽度，`None` 是默认宽度），露出
-/// `branches`（0 到 1，打开、关闭途中在两者之间）；列表和详情不够最小宽度时面板变窄，窄到
-/// 最小宽度仍放不下时不显示。
-pub(crate) fn log_parts(
-    editor: Rect,
-    (details_w, details_shown): (Option<f32>, f32),
-    (branches_w, branches): (Option<f32>, f32),
-) -> LogParts {
-    let header = Rect::new(editor.x, editor.y, editor.w, LOG_HEADER);
-    let body_h = (editor.h - LOG_HEADER).max(0.0);
-    let (min, max) = BRANCHES_RANGE;
-    let details_need = if details_shown > 0.0 {
-        DETAILS_MIN
-    } else {
-        0.0
-    };
-    let width =
-        (branches_w.unwrap_or(BRANCHES_W).clamp(min, max)).min(editor.w - LIST_MIN - details_need);
-    let branches_w = if width >= min { width.round() } else { 0.0 };
-    let side = branches_w * branches;
-    let branches = Rect::new(editor.x, header.bottom(), side, body_h);
-    let editor = Rect::new(editor.x + side, editor.y, editor.w - side, editor.h);
-    // 详情栏收起时列表占满剩余空间。
-    if details_shown <= 0.0 {
-        let stacked = editor.w < LIST_MIN + DETAILS_MIN;
-        let list = Rect::new(editor.x, header.bottom(), editor.w, body_h);
-        let details = if stacked {
-            Rect::new(editor.x, list.bottom(), editor.w, 0.0)
-        } else {
-            Rect::new(list.right(), header.bottom(), 0.0, body_h)
-        };
-        return LogParts {
-            header,
-            branches,
-            branches_w,
-            list,
-            details,
-            stacked,
-        };
-    }
-    // 并排放不下最小宽度的列表和详情：详情放到列表下方。
-    if editor.w < LIST_MIN + DETAILS_MIN {
-        let details_h = ((body_h * STACKED_DETAILS).round() * details_shown).round();
-        let list = Rect::new(editor.x, header.bottom(), editor.w, body_h - details_h);
-        let details = Rect::new(editor.x, list.bottom(), editor.w, details_h);
-        return LogParts {
-            header,
-            branches,
-            branches_w,
-            list,
-            details,
-            stacked: true,
-        };
-    }
-    // 窗口较窄时详情最多占一半宽度；较宽时至少为列表保留 `LIST_MIN`。
-    let max = (editor.w - LIST_MIN).max(editor.w * 0.5);
-    let details_w = match details_w {
-        Some(w) => w.max(DETAILS_MIN),
-        None => (editor.w * 0.38).clamp(DETAILS_MIN, DETAILS_MAX),
-    }
-    .min(max);
-    let details_w = (details_w * details_shown).round();
-    let list = Rect::new(editor.x, header.bottom(), editor.w - details_w, body_h);
-    let details = Rect::new(list.right(), header.bottom(), details_w, body_h);
-    LogParts {
-        header,
-        branches,
-        branches_w,
-        list,
-        details,
-        stacked: false,
-    }
-}
 
 /// 日志标签中可点击的区域。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -277,10 +99,12 @@ pub enum LogTarget {
     Child(usize),
     /// 详情中的提交号，点击时复制完整的提交号。
     CopyOid,
-    /// 标题栏的「刷新」。
+    /// 列表标题栏右端的「刷新」。
     Refresh,
-    /// 标题栏的筛选输入框。
+    /// 列表标题栏的提交筛选输入框。
     Search,
+    /// 左侧标题栏的分支、标签搜索输入框。
+    BranchSearch,
     /// 标题栏的「分支」下拉，点击时弹出分支菜单。
     Branch,
     /// 标题栏的「作者」下拉，点击时弹出作者菜单。
@@ -296,9 +120,9 @@ pub enum LogTarget {
     FilesFoldAll,
     /// 详情里文件树的一个目录（[`App::log_file_layout`] 的下标）：点击收起或展开。
     FilesDir(usize),
-    /// 标题栏最左边的按钮：显示、隐藏分支面板。
+    /// 显示、隐藏分支面板的按钮：面板开着时在左侧标题栏，关着时在列表标题栏最左边。
     BranchesToggle,
-    /// 标题栏最右边的按钮：显示、隐藏提交详情栏。
+    /// 显示、隐藏提交详情栏的按钮：详情并排显示时在右侧标题栏，否则在列表标题栏最右边。
     DetailsToggle,
     /// 标题栏右边的「⋯」：选择显示哪几列。
     Columns,
@@ -306,7 +130,7 @@ pub enum LogTarget {
     AuthorEdge,
     /// 分支面板的第几行（[`App::log_branch_rows`] 的下标）。
     BranchRow(usize),
-    /// 标题栏的「清除筛选」。
+    /// 列表标题栏的「清除筛选」：只清除提交列表的筛选条件，不影响分支、标签搜索。
     ClearFilters,
     /// 列表与详情之间的分隔线：左右拖动改变详情一栏的宽度，双击恢复默认宽度。
     Divider,
@@ -511,10 +335,14 @@ impl LogDiffSource {
 /// 日志标签的状态：与后台之间的通道和点击区域；标签的数据存放在 `Document::log` 中。
 pub(crate) struct LogState {
     results: (Sender<Loaded>, Receiver<Loaded>),
-    /// 标题栏的筛选输入框（按说明查找）。
+    /// 列表标题栏的筛选输入框（按说明或提交号查找）。
     ///
     /// 所有日志标签共用一个输入框，切换标签时换为该标签的筛选文字。
     pub filter: TextField,
+    /// 左侧标题栏的分支、标签搜索输入框。
+    ///
+    /// 只过滤分支面板里的树，不改提交列表的筛选条件；所有日志标签共用。
+    pub branch_filter: TextField,
     /// 作者菜单中列出的作者，弹出菜单时从已读取的提交中收集；菜单项按下标对应。
     pub authors: Vec<String>,
     /// `authors` 是哪个日志标签的：按作者筛选时只沿用同一个标签上次的名单。
@@ -562,7 +390,7 @@ pub(crate) struct LogState {
     pub(crate) branch_names: crate::app::TreeLabels<RowName>,
     /// 拖动分隔线后详情一栏的宽度（逻辑像素）；`None` 表示默认宽度，随窗口宽度变化。
     pub details_w: Option<f32>,
-    /// 拖动右边缘后分支面板的宽度（逻辑像素）；`None` 是默认宽度 [`BRANCHES_W`]。
+    /// 拖动右边缘后分支面板的宽度（逻辑像素）；`None` 是默认宽度 [`parts::BRANCHES_W`]。
     pub branches_w: Option<f32>,
     /// 拖动左边缘后作者一列的宽度（逻辑像素）；`None` 是按作者名字算出的宽度（`author_fit`）。
     pub author_w: Option<f32>,
@@ -587,7 +415,7 @@ pub(crate) struct LogState {
     /// 淡入，与状态栏右侧各项相同。
     pub(crate) pills: crate::app::StatusMotion<LogPill>,
     /// 分支面板各行的缓存（见 [`App::log_branch_rows`]）：排它们用的分支、最近的分支、收起的
-    /// 组和目录、标签，以及排好的各行。
+    /// 组和目录、标签、搜索（`needle` 处理过），以及排好的各行。
     #[allow(clippy::type_complexity, reason = "缓存键就是这几项，单独起名反而难懂")]
     pub(super) branch_rows: std::cell::RefCell<
         Option<(
@@ -596,6 +424,7 @@ pub(crate) struct LogState {
                 Vec<String>,
                 HashSet<(bool, String)>,
                 Vec<String>,
+                Vec<char>,
             ),
             Vec<BranchRow>,
         )>,
@@ -700,6 +529,7 @@ impl Default for LogState {
         LogState {
             results: channel(),
             filter: TextField::default(),
+            branch_filter: TextField::default(),
             authors: Vec::new(),
             authors_of: None,
             paths: Vec::new(),
@@ -1203,6 +1033,11 @@ impl App {
             }
             LogTarget::Search => {
                 self.focus = Focus::LogFilter;
+                let (x, y) = self.pointer.mouse;
+                self.click_field(x, y);
+            }
+            LogTarget::BranchSearch => {
+                self.focus = Focus::LogBranchSearch;
                 let (x, y) = self.pointer.mouse;
                 self.click_field(x, y);
             }

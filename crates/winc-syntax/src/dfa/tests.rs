@@ -99,3 +99,27 @@ fn unterminated_structures_carry_to_the_next_line() {
     assert_eq!(state, crate::LineState::Normal);
     assert_eq!(tokens[0].end, 12, "{tokens:?}");
 }
+
+#[test]
+fn latex_cjk_punctuation_before_math() {
+    let latex = lang::by_id("latex").unwrap();
+    let collect_strings = |line: &str| -> (crate::LineState, Vec<String>) {
+        let chars: Vec<char> = line.chars().collect();
+        let mut tokens = Vec::new();
+        let state = highlight_line(latex, &chars, latex.start_state(), &mut tokens);
+        let strs = tokens
+            .into_iter()
+            .filter(|t| t.kind == crate::TokenKind::String)
+            .map(|t| chars[t.start..t.end].iter().collect::<String>())
+            .collect();
+        (state, strs)
+    };
+
+    let (st1, m1) =
+        collect_strings(r"可充电 $\mathrm{Ni\text{-}Fe}$、$\mathrm{Ni\text{-}Zn}$、仿生");
+    assert_eq!(st1, crate::LineState::Normal);
+    assert_eq!(
+        m1,
+        vec![r"$\mathrm{Ni\text{-}Fe}$", r"$\mathrm{Ni\text{-}Zn}$"]
+    );
+}

@@ -65,6 +65,7 @@ impl State {
         if self.last.as_deref() == Some(from) {
             self.last = Some(to.to_path_buf());
         }
+        self.rename_recent_details(from, to);
         // 两种写法都在列表中时去掉了 `from`：它的徽章颜色随之释放。
         self.assign_badges();
     }

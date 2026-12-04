@@ -1,8 +1,8 @@
 # Makefile
 language makefile
 name Makefile
-extensions mk
-files Makefile makefile GNUmakefile
+extensions mk mak
+files Makefile makefile GNUmakefile OCamlMakefile
 prefixes Makefile.
 interpreters make
 comment line "#"
@@ -11,41 +11,117 @@ indent-after "{"
 indent-unit "	"
 editor single-quotes backticks
 
-keywords keyword
-  if then else elif fi for while until do done case esac in select function return break continue
-  local export declare readonly typeset time coproc ifeq ifneq ifdef ifndef else endif include
-  sinclude define endef export unexport override undefine private vpath
-keywords builtin
-  echo printf read cd pwd set unset source eval exec exit shift trap test alias unalias wait
-  getopts umask ulimit type hash let true false
-role word before ( -> function
-
+# 行首决定上下文。赋值右侧与配方中的 shell 文本只有 Make 展开式具有特殊含义。
 mode code
-  /"(?:[^"\\]|\\.)*"|'[^']*'/   property lead /^[ \t]*(?:-[ \t]+)*/ ahead /[ \t]*(?::)/
-  /[A-Za-z0-9_$.\-@\/%\x80-\xff][^\s:"'()\[\]{},;#]*/   property lead /^[ \t]*(?:-[ \t]+)*/ ahead /[ \t]*(?::(?:[ \t]|$))/
-  /(?:^|[ \t]+)#.*/   comment lead-space
+  /^[ ]*[^\s:#=]*[^\s:#=?!+]/ variable lead-space ahead /[ \t]*[?:+!]?=/ push assignment
+  /^[ ]*[^ \t:#=]+/ variable lead-space ahead /[ \t]+[?:+!]?=/ push assignment
+  /[+@-]+/ keyword lead /^\t/ push recipe
+  /^\t/ skip push recipe
+  /^[ ]*(?:override|private|export)/ keyword lead-space ahead /(?:[ \t]|$)/ push modified
+  /^[ ]*define/ keyword lead-space ahead /(?:[ \t]|$)/ push definition-name
+  /^[ ]*(?:unexport|undefine)/ keyword lead-space ahead /(?:[ \t]|$)/ push names
+  /^[ ]*(?:-?include|sinclude|vpath)/ keyword lead-space ahead /(?:[ \t]|$)/ push paths
+  /^[ ]*(?:else[ \t]+)?(?:ifeq|ifneq|ifdef|ifndef)|^[ ]*(?:else|endif)/ keyword lead-space ahead /(?:[ \t]|$)/ push condition
+  /^[ ]*%/ builtin lead-space ahead /[^:=#]*:(?:[^=]|$)/ push targets
+  /^[ ]*[^ \t:$%#=]+/ function lead-space ahead /[^:=#]*:(?:[^=]|$)/ push targets
+  @make-text
+
+mode modified eol-pop
   @spaces
-  /"/   string push double
-  /'/   string push single
-  /`/   string push backtick
-  /\\./   text
-  @variables-make
-  @code-numbers
-  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
-  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff]*/   word
+  /(?:override|private|export)/ keyword ahead /[ \t]/
+  /define/ keyword ahead /[ \t]/ switch definition-name
+  /[^\s:#=]*[^\s:#=?!+]/ variable ahead /[ \t]*[?:+!]?=/ switch assignment
+  @make-text
+  /[^\s#$]+/ variable
 
-mode double kind string eol-pop
-  @string-variables-make
-  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
-  /"/   string pop
-  /[^"$\\]+/   string
+mode definition-name eol-pop
+  @spaces
+  /[?:+!]?=/ separator
+  /[^\s#=]+/ variable push definition-body next-line
+  @make-text
 
-mode single kind string eol-pop
-  /'/   string pop
-  /[^']+/   string
+mode definition-body
+  /^[ ]*endef\b/ keyword lead-space pop
+  /^[ ]*define\b/ keyword lead-space push definition-name
+  @make-text
 
-mode backtick kind string
-  /\\(?:x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F_ ]+\}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.|$)/   escape
-  @string-variables-make
-  /`/   string pop
-  /[^`$\\]+/   string
+mode names eol-pop
+  @make-text
+  /[^\s#$]+/ variable
+
+mode paths eol-pop
+  /%/ builtin
+  @make-text
+
+mode condition eol-pop
+  /,/ separator
+  @make-text
+
+mode assignment eol-pop
+  @spaces
+  /[?:+!]?=/ separator switch value
+
+mode value eol-pop
+  /\\$/ escape push value next-line
+  @make-text
+
+mode recipe eol-pop
+  /\\$/ escape push recipe next-line
+  @make-expansions
+
+mode targets eol-pop
+  /:/ separator switch prerequisites
+  @make-text
+  /%/ builtin
+  /[^ \t:$#%]+/ function
+
+mode prerequisites eol-pop
+  /\\$/ escape push prerequisites next-line
+  /[%*]/ builtin
+  @make-text
+
+fragment make-text
+  /\\[\\#]/ text
+  /#.*/ comment
+  @make-expansions
+
+fragment make-expansions
+  /\$\(/ interpolation push paren
+  /\$\{/ interpolation push brace
+  /\$[^(){}]/ variable
+
+# 开始展开时按后面的名字选择函数或变量，结束符与起始括号配对。
+mode paren kind variable eol-pop
+  /\)/ interpolation pop
+  @make-expansions
+  /(?:subst|patsubst|strip|findstring|filter(?:-out)?|sort|word(?:list)?|firstword|lastword|dir|notdir|suffix|basename|addsuffix|addprefix|join|wildcard|realpath|abspath|info|error|warning|shell|foreach|if|or|and|call|eval|value|file|guile|origin|flavor)/ function ahead /[ \t]/ switch paren-args
+  /[^)$]+/ variable
+
+mode brace kind variable eol-pop
+  /\}/ interpolation pop
+  @make-expansions
+  /(?:subst|patsubst|strip|findstring|filter(?:-out)?|sort|word(?:list)?|firstword|lastword|dir|notdir|suffix|basename|addsuffix|addprefix|join|wildcard|realpath|abspath|info|error|warning|shell|foreach|if|or|and|call|eval|value|file|guile|origin|flavor)/ function ahead /[ \t]/ switch brace-args
+  /[^}$]+/ variable
+
+fragment arguments
+  @make-expansions
+  /[%*]/ builtin
+  /,/ separator
+  /\(/ text push grouped-parens
+  /\{/ text push grouped-braces
+
+mode paren-args eol-pop
+  /\)/ interpolation pop
+  @arguments
+
+mode brace-args eol-pop
+  /\}/ interpolation pop
+  @arguments
+
+mode grouped-parens eol-pop
+  /\)/ text pop
+  @arguments
+
+mode grouped-braces eol-pop
+  /\}/ text pop
+  @arguments

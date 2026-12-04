@@ -637,15 +637,19 @@ fn edge(s: &str) -> Option<(Edge, &str)> {
     rest = &rest[body_len..];
     let mut head = arrow_head(&mut rest);
     let mut text = String::new();
-    // `-- 文字 -->`、`== 文字 ==>`、`-. 文字 .->`：开头没有箭头，后面是空白和文字。
+    // `-- 文字 -->`、`== 文字 ==>`、`-. 文字 .->`（文字两侧空白可省）：开头没有箭头，
+    // 后面跟文字与收尾线身。
+    let inline_open = matches!(body.as_str(), "--" | "==")
+        || body
+            .strip_prefix("-.")
+            .is_some_and(|s| s.bytes().all(|b| b == b'.'));
     if head == Head::None
-        && matches!(body.as_str(), "--" | "==" | "-.")
-        && rest.starts_with(char::is_whitespace)
-        && let Some((label_end, close_start, close_len)) = closing(rest)
+        && inline_open
+        && let Some((at, close_len)) = closing(rest, &body)
     {
-        text = label(&rest[..label_end]);
-        body.push_str(&rest[close_start..close_start + close_len]);
-        rest = &rest[close_start + close_len..];
+        text = label(&rest[..at]);
+        body.push_str(&rest[at..at + close_len]);
+        rest = &rest[at + close_len..];
         head = arrow_head(&mut rest);
     }
     // `-->|文字|`。
@@ -697,17 +701,45 @@ fn arrow_head(rest: &mut &str) -> Head {
     Head::None
 }
 
-/// `-- 文字 -->` 里文字后面的收尾：返回（文字的长度，收尾的开头、长度）。
-fn closing(s: &str) -> Option<(usize, usize, usize)> {
+/// 查找内联文字连线（`-- 文字 -->`、`== 文字 ==>`、`-. 文字 .->`）的收尾线身，返回
+/// （文字结束字节偏移，收尾线身的字节长度）。
+///
+/// 收尾线身须与开头 `open` 同类（`--` 配 `--`，`==` 配 `==`，`-.` 配 `.` 后接 `-`，点前可以再有
+/// 一个 `-`），使文字中的单个 `-`、`=` 或小数点不会被误判为收尾；成对双引号内的字符整段跳过。
+fn closing(s: &str, open: &str) -> Option<(usize, usize)> {
     let bytes = s.as_bytes();
     let mut i = 0;
     while i + 1 < bytes.len() {
-        let c = bytes[i];
-        if matches!(c, b'-' | b'=' | b'.') && matches!(bytes[i + 1], b'-' | b'=' | b'.' | b'>') {
-            let len = s[i..]
-                .find(|c: char| !matches!(c, '-' | '=' | '.'))
-                .unwrap_or(s.len() - i);
-            return Some((i, i, len));
+        if bytes[i] == b'"'
+            && let Some(end) = s[i + 1..].find('"')
+        {
+            i += end + 2;
+            continue;
+        }
+        let len = match open {
+            "--" if bytes[i] == b'-' && bytes[i + 1] == b'-' => {
+                s[i..].find(|c: char| c != '-').unwrap_or(s.len() - i)
+            }
+            "==" if bytes[i] == b'=' && bytes[i + 1] == b'=' => {
+                s[i..].find(|c: char| c != '=').unwrap_or(s.len() - i)
+            }
+            _ if open.starts_with("-.") && bytes[i] == b'.' => {
+                let dots = s[i..].find(|c: char| c != '.').unwrap_or(s.len() - i);
+                if bytes.get(i + dots) == Some(&b'-') {
+                    let dashes = s[i + dots..]
+                        .find(|c: char| c != '-')
+                        .unwrap_or(s.len() - i - dots);
+                    let leading = usize::from(i > 0 && bytes[i - 1] == b'-');
+                    i -= leading;
+                    leading + dots + dashes
+                } else {
+                    0
+                }
+            }
+            _ => 0,
+        };
+        if len > 0 {
+            return (!s[..i].trim().is_empty()).then_some((i, len));
         }
         i += 1;
     }

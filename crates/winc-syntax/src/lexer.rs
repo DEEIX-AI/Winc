@@ -72,6 +72,8 @@ pub enum TokenKind {
     Property,
     /// 变量引用（`$name`、`%VAR%`），以及符号（Ruby、Elixir 的 `:name`）。
     Variable,
+    /// 变量展开的起止符，如 Make 中的 `$(` 与 `)`。
+    Interpolation,
     /// 标记语言的标签名、样式表选择器中的元素名。
     Tag,
     /// 标记语言的属性名、样式表选择器中的类名和 id。

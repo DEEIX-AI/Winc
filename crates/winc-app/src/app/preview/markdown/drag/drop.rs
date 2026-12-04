@@ -46,8 +46,7 @@ impl App {
     /// 不改变顺序时返回 `None`。
     pub(super) fn plan_drop(&self, drag: &BlockDrag) -> Option<Landing> {
         let md = &self.preview.markdown;
-        let doc = self.editor.active()?;
-        if doc.id.0 != drag.doc || doc.revision != drag.revision {
+        if !drag.stamp.is_current(self) {
             return None;
         }
         let (laid, parsed) = (md.layout.as_ref()?, md.parsed.as_ref()?);

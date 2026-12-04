@@ -7,8 +7,11 @@
 # pull_request_target runs this workflow from the default branch with write access and secrets, and
 # without the approval that pull requests from forks need for CI. So no job here checks out or runs
 # code from a pull request: they read it only through the API. The scripts come from .github/scripts
-# at the commit this workflow file was read from. The Actions policy of the repository allows its
-# events for this file and pull-request-checks.yml alone.
+# at the commit this workflow file was read from, which the default checkout fetches for every event
+# here. No ref is given: checkout refuses a ref equal to the merge commit of a fork pull request,
+# and after such a pull request is merged into `dev` that commit is also the one this file is read
+# from. The Actions policy of the repository allows its events for this file and
+# pull-request-checks.yml alone.
 #
 # The checks the branch rules require are in pull-request-checks.yml: scheduled and comment runs of
 # this workflow report on the head of `dev`, where a skipped job of the same name would count as
@@ -63,7 +66,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.workflow_sha }}
           sparse-checkout: .github/scripts
           persist-credentials: false
       - uses: actions/github-script@v9
@@ -104,7 +106,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.workflow_sha }}
           sparse-checkout: .github/scripts
           persist-credentials: false
       - uses: actions/github-script@v9

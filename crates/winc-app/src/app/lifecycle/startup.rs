@@ -213,6 +213,7 @@ impl App {
                 ordered: None,
             },
             history: crate::app::workspace::History {
+                pending_recent: Vec::new(),
                 files: recent_files,
                 commands: Vec::new(),
                 closed: Vec::new(),

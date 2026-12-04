@@ -752,6 +752,9 @@ impl App {
     pub(in crate::app) fn forget_recent(&mut self, gone: &[PathBuf]) {
         if !gone.is_empty() {
             (self.history.files).retain(|path| !gone.iter().any(|gone| path.starts_with(gone)));
+            self.history
+                .pending_recent
+                .retain(|(path, _)| !gone.iter().any(|gone| path.starts_with(gone)));
         }
     }
 

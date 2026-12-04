@@ -176,22 +176,15 @@ fn the_run_script_converts_the_path_and_keeps_the_arguments() {
 
 #[test]
 fn windows_programs_on_the_windows_path_do_not_count() {
-    let found = |text: &[u8]| linux_program(text);
+    // 启动脚本的输出排在结果之前；别名等不是路径的结果、`/mnt/` 下的 Windows 程序按未找到处理。
+    let output = b"hello\nwinc-found:/usr/bin/git\nwinc-found:/mnt/c/npm/prettier\n\
+        winc-found:\nwinc-found:alias ls='ls -G'\n";
     assert_eq!(
-        found(b"/usr/bin/prettier\n"),
-        Some(PathBuf::from("/usr/bin/prettier"))
+        linux_programs(output, 4),
+        Some(vec![Some(PathBuf::from("/usr/bin/git")), None, None, None])
     );
-    // 启动脚本的输出排在结果之前。
-    assert_eq!(
-        found(b"hello\n/usr/bin/git\n"),
-        Some(PathBuf::from("/usr/bin/git"))
-    );
-    assert_eq!(
-        found(b"/mnt/c/Users/me/AppData/Roaming/npm/prettier\n"),
-        None
-    );
-    assert_eq!(found(b"prettier\n"), None);
-    assert_eq!(found(b""), None);
+    // 行数不符时无法对应，按无法查询处理。
+    assert_eq!(linux_programs(output, 3), None);
 }
 
 #[test]

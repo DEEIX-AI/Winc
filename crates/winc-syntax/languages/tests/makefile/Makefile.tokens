@@ -1,20 +1,73 @@
   1 | # comment
     | ^^^^^^^^^ comment
   2 | CC := gcc
+    | ^^ variable
+    |    ^^ separator
   3 | SRC = $(wildcard *.c)
-    |       ^^^^^^^^^^ function
+    | ^^^ variable
+    |     ^ separator
+    |       ^^ interpolation
+    |         ^^^^^^^^ function
+    |                  ^ builtin
+    |                     ^ interpolation
   4 | OBJ = $(SRC:.c=.o)
-    |       ^^^^^^^^^^^^ variable
+    | ^^^ variable
+    |     ^ separator
+    |       ^^ interpolation
+    |         ^^^^^^^^^ variable
+    |                  ^ interpolation
   5 | all: $(OBJ)
-    | ^^^ property
-    |      ^^^^^^ variable
+    | ^^^ function
+    |    ^ separator
+    |      ^^ interpolation
+    |        ^^^ variable
+    |           ^ interpolation
   6 | 	$(CC) -o $@ $^ "$(CFLAGS)"
-    |  ^^^^^ variable
+    |  ^^ interpolation
+    |    ^^ variable
+    |      ^ interpolation
     |           ^^ variable
     |              ^^ variable
-    |                 ^ string
-    |                  ^^^^^^^^^ variable
-    |                           ^ string
+    |                  ^^ interpolation
+    |                    ^^^^^^ variable
+    |                          ^ interpolation
   7 | 	@echo $$HOME
-    |   ^^^^ builtin
-    |        ^^^^^^ variable
+    |  ^ keyword
+    |        ^^ variable
+  8 | MAKEFILE_SYNTAX_TEST_VAR := true
+    | ^^^^^^^^^^^^^^^^^^^^^^^^ variable
+    |                          ^^ separator
+  9 | export FLAGS += false 42 "include"
+    | ^^^^^^ keyword
+    |        ^^^^^ variable
+    |              ^^ separator
+ 10 | ARGS := first \
+    | ^^^^ variable
+    |      ^^ separator
+    |               ^ escape
+ 11 |   if echo $(CC)
+    |           ^^ interpolation
+    |             ^^ variable
+    |               ^ interpolation
+ 12 | build check: all
+    | ^^^^^ function
+    |       ^^^^^ function
+    |            ^ separator
+ 13 | 	-@if true; then echo "$(CC)"; fi # shell text
+    |  ^^ keyword
+    |                        ^^ interpolation
+    |                          ^^ variable
+    |                            ^ interpolation
+ 14 | ifeq ($(OS),Linux)
+    | ^^^^ keyword
+    |       ^^ interpolation
+    |         ^^ variable
+    |           ^ interpolation
+    |            ^ separator
+ 15 | include $(LOCAL_PATH)/config.mk
+    | ^^^^^^^ keyword
+    |         ^^ interpolation
+    |           ^^^^^^^^^^ variable
+    |                     ^ interpolation
+ 16 | endif
+    | ^^^^^ keyword

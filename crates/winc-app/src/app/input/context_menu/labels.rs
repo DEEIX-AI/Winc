@@ -8,7 +8,7 @@ impl App {
     /// 返回命令 `command` 的菜单项文字。
     pub(crate) fn menu_label(&self, command: MenuCommand) -> MenuLabel {
         match command {
-            MenuCommand::OpenRecent(i) => self.recent_label(i),
+            MenuCommand::OpenRecent(i) | MenuCommand::RemoveRecentFolder(i) => self.recent_label(i),
             MenuCommand::GroupFolder(i, j) => self.group_folder_label(i, j),
             MenuCommand::ShowTab(i) => self.tab_list_label(i),
             MenuCommand::LspProblem(i) => self.lsp_problem_label(i),
@@ -335,8 +335,9 @@ impl App {
                 tooltip: None,
             };
         };
-        let title = match self.format.formatter.has(preset.program()) {
+        let title = match self.program_installed(preset.program()) {
             Some(false) => t!("menu-tool-not-installed", name = preset.name),
+            None if self.tool_lookup_ended() => t!("menu-tool-status-unknown", name = preset.name),
             _ => preset.name.to_owned(),
         };
         MenuLabel {

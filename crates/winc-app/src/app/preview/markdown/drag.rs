@@ -60,6 +60,9 @@ const SHIFT_SETTLED: f32 = 0.25;
 /// 让位偏移一次更新最多推进的时长（秒）：等于 30 Hz 下一帧的间隔。界面停顿之后的第一帧走完
 /// 剩余距离的约 58%，不一次跳到目标；刷新率不低于 30 Hz 时不受影响。
 const SHIFT_STEP: f32 = 1.0 / 30.0;
+/// 判定为拖动的鼠标移动距离（逻辑像素）：按下后横、纵移动都不足此距离时松开，不开始拖动，
+/// 也不改写原文。
+const DRAG_THRESHOLD: f32 = 4.0;
 
 /// 预览中可以拖动的一个单元：一个顶层块，或顶层列表中的一项。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +101,41 @@ pub(crate) enum GutterHover {
     Insert(InsertSide),
 }
 
+/// 按下或开始拖动时的文档标识与版本号；两者任一改变时，旧状态不再对应当前文字。
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DocStamp {
+    /// 文档标识。
+    doc: u64,
+    /// 文档版本号。
+    revision: u64,
+}
+
+impl DocStamp {
+    /// 返回当前活动文档的标识与版本号。
+    fn of(app: &App) -> Option<DocStamp> {
+        app.editor.active().map(|doc| DocStamp {
+            doc: doc.id.0,
+            revision: doc.revision,
+        })
+    }
+
+    /// 当前活动文档是否仍是这个文档、这个版本。
+    fn is_current(self, app: &App) -> bool {
+        Self::of(app) == Some(self)
+    }
+}
+
+/// 按在把手上、尚未形成拖动的状态。
+#[derive(Clone, Copy)]
+pub(crate) struct HandlePress {
+    /// 按下的单元。
+    element: Element,
+    /// 按下点的窗口坐标（逻辑像素）。
+    origin: (f32, f32),
+    /// 按下时文档的标识与版本号；按下期间文档改变时不再开始拖动。
+    stamp: DocStamp,
+}
+
 /// 预览中的拖动状态：指针下的单元、进行中的拖动、左侧留白的宽度和放下后的过渡。
 #[derive(Default)]
 pub(crate) struct DragState {
@@ -109,6 +147,8 @@ pub(crate) struct DragState {
     /// 点击插入块后记下的指针坐标：指针尚未明显移动前不重新显示把手，避免正文下移后把手
     /// 立即跳到上方块残留。
     pub(crate) dismissed_at: Option<(f32, f32)>,
+    /// 按在把手上、移动尚未超过阈值的状态；此时不建立拖动会话。
+    pub(crate) press: Option<HandlePress>,
     /// 正在拖动的单元。
     pub(crate) session: Option<BlockDrag>,
     /// 顶层块放下后等待按新解析结果滑到新位置时，放下所得的文档版本；文档此后再修改时
@@ -331,8 +371,7 @@ pub(crate) struct BlockDrag {
     /// 兄弟块/列表项的让位偏移。
     pub(crate) shift: DragShift,
     /// 按下时文档的标识与版本号：两者任一改变时取消拖动，不改写原文。
-    doc: u64,
-    revision: u64,
+    stamp: DocStamp,
 }
 
 impl BlockDrag {
@@ -924,7 +963,12 @@ pub(crate) fn fold_center(left: f32, has_numbers: bool, pad: f32) -> f32 {
 impl App {
     /// 更新指针下的可拖动单元；单元或左侧操作列悬停状态改变时重绘，以显示或隐藏把手、
     /// 目标块高亮与插入按钮。
+    ///
+    /// 按着把手或正在拖动块时保持按下时的状态：按住期间不重新显示插入按钮和目标块高亮。
     pub(in crate::app) fn track_markdown_drag_hover(&mut self, x: f32, y: f32) {
+        if self.pointer.drag == Drag::MarkdownBlock {
+            return;
+        }
         self.preview.markdown.drag.clear_dismissed_if_moved(x, y);
         let element = self.preview.markdown.element_at(self, x, y);
         let gutter = element.and_then(|el| {
@@ -1075,39 +1119,57 @@ impl App {
             }
             return;
         };
-        let current = self
-            .editor
-            .active()
-            .is_some_and(|doc| doc.id.0 == drag.doc && doc.revision == drag.revision);
-        if !current || self.pointer.drag != Drag::MarkdownBlock {
+        if !drag.stamp.is_current(self) || self.pointer.drag != Drag::MarkdownBlock {
             self.cancel_markdown_block_drag();
         }
     }
 
-    /// 在把手处按下：开始拖动，不改动原文。
+    /// 在把手处按下：记下按住的单元和位置，移动超过阈值后才开始拖动，不改动原文。
     ///
-    /// 文档在按下之后、松开之前被修改过时，松开时不再改写原文，避免把旧的位置用到新文字上。
-    pub(in crate::app) fn start_markdown_drag(&mut self, element: Element, y: f32) {
+    /// 按住期间不建立拖动会话，预览照常绘制原来的块；按下到松开之间没有形成拖动时，松开
+    /// 不改动原文。文档在按下之后被修改过时也不再开始拖动。
+    pub(in crate::app) fn press_markdown_handle(&mut self, element: Element, x: f32, y: f32) {
         if !element_movable(self, element) {
             return;
         }
+        let Some(stamp) = DocStamp::of(self) else {
+            return;
+        };
         // 新的拖动从当前画面开始：清除上一次放下后的滑动、等待解析的浮动卡片和滑入标记。
         self.preview.markdown.motion = None;
         self.preview.markdown.drag.item_motion = None;
         self.preview.markdown.drag.release = None;
         self.preview.markdown.drag.drop_card = None;
         self.preview.markdown.drag.slide = None;
+        self.preview.markdown.drag.press = Some(HandlePress {
+            element,
+            origin: (x, y),
+            stamp,
+        });
+        self.preview.markdown.drag.hover = Some(element);
+        self.preview.markdown.drag.gutter = None;
+        self.preview.markdown.drag.dismissed_at = None;
+        self.preview.markdown.selection = None;
+        self.focus = Focus::Editor;
+        self.pointer.drag = Drag::MarkdownBlock;
+        self.request_redraw();
+    }
+
+    /// 从按下时的纵坐标 `y` 开始拖动：计算单元几何并建立拖动会话，返回是否建立了会话。
+    ///
+    /// 文档在按下之后、松开之前被修改过时，松开时不再改写原文，避免把旧的位置用到新文字上。
+    fn start_markdown_drag(&mut self, element: Element, y: f32, stamp: DocStamp) -> bool {
+        // 按下后到越过阈值之间可能用键盘折叠了标题等；此时单元不再可拖动，放弃本次拖动。
+        if !element_movable(self, element) {
+            return false;
+        }
         let block = element.block();
         let Some(geometry) = self.preview.markdown.geometry(self, element) else {
-            return;
+            return false;
         };
         let Some(laid) = self.preview.markdown.layout.as_ref() else {
-            return;
+            return false;
         };
-        let Some(doc) = self.editor.active() else {
-            return;
-        };
-        let (doc, revision) = (doc.id.0, doc.revision);
         let top = geometry.top;
         let height = geometry.height;
         let width = geometry.width;
@@ -1122,6 +1184,7 @@ impl App {
             Element::Item { item, .. } => Boundary::Item(item),
         };
         let lift = self.drag_clock(crate::app::animation::BLOCK_LIFT);
+        self.preview.markdown.drag.press = None;
         self.preview.markdown.drag.session = Some(BlockDrag {
             element,
             block,
@@ -1138,20 +1201,31 @@ impl App {
             effective: false,
             at_end: false,
             shift: DragShift::new(),
-            doc,
-            revision,
+            stamp,
         });
-        self.preview.markdown.drag.hover = Some(element);
-        self.preview.markdown.drag.gutter = None;
-        self.preview.markdown.drag.dismissed_at = None;
-        self.preview.markdown.selection = None;
-        self.focus = Focus::Editor;
-        self.pointer.drag = Drag::MarkdownBlock;
         self.request_redraw();
+        true
     }
 
-    /// 拖动中的指针移动：按指针的纵坐标更新放置位置，靠近上下边缘时自动滚动。
-    pub(in crate::app) fn drag_markdown_block(&mut self, y: f32) {
+    /// 拖动中的指针移动到 `(x, y)`：越过阈值才开始拖动，之后按纵坐标更新放置位置，靠近
+    /// 上下边缘时自动滚动。
+    pub(in crate::app) fn drag_markdown_block(&mut self, x: f32, y: f32) {
+        if let Some(press) = self.preview.markdown.drag.press.take() {
+            // 移动还没有超过阈值：仍是按住，不建立会话，也不改写原文。
+            if (x - press.origin.0).abs() < DRAG_THRESHOLD
+                && (y - press.origin.1).abs() < DRAG_THRESHOLD
+            {
+                self.preview.markdown.drag.press = Some(press);
+                return;
+            }
+            // 按下期间换了文档或文档被修改：不把旧块序号用到新的文字上。
+            if !press.stamp.is_current(self)
+                || !self.start_markdown_drag(press.element, press.origin.1, press.stamp)
+            {
+                self.cancel_markdown_block_drag();
+                return;
+            }
+        }
         self.keep_markdown_drag_current();
         if self.preview.markdown.drag.session.is_none() {
             return;
@@ -1233,9 +1307,10 @@ impl App {
                 || (y > area.bottom() - EDGE && md.scroll() < md.max_scroll()))
     }
 
-    /// 放弃正在进行的块拖动：不改动原文，恢复指针状态。
+    /// 放弃正在进行的块拖动或按住状态：不改动原文，恢复指针状态。
     pub(in crate::app) fn cancel_markdown_block_drag(&mut self) {
-        if self.preview.markdown.drag.session.take().is_some() {
+        let pressed = self.preview.markdown.drag.press.take().is_some();
+        if self.preview.markdown.drag.session.take().is_some() || pressed {
             self.preview.markdown.drag.clear_hover();
             self.pointer.drag_scrolled_at = None;
             self.request_redraw();
@@ -1291,6 +1366,8 @@ impl App {
 
     /// 松开鼠标：把块移到当前的放置位置，改写一次原文。返回是否改动了原文。
     pub(in crate::app) fn finish_markdown_block_drag(&mut self) -> bool {
+        // 没有形成拖动时只结束按住状态，不改动原文。
+        self.preview.markdown.drag.press = None;
         let Some(drag) = self.preview.markdown.drag.session.take() else {
             return false;
         };

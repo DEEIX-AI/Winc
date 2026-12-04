@@ -16,8 +16,7 @@ mode code
   /\$/   string push block-string3 delim "" "\\$"
   /\\[A-Za-z]+/   keyword
   /\\./   text
-  /\$[^A-Za-z0-9_$\x80-\xff]/   text ahead 1
-  /[A-Za-z_$\xc0-\xff][A-Za-z0-9_$\x80-\xff]*/   word
+  /[A-Za-z_\xc0-\xff][A-Za-z0-9_\x80-\xff]*/   word
 
 mode block-string0 kind string until-delim
 

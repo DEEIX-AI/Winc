@@ -238,7 +238,9 @@ fn a_folder_can_be_added_to_the_window_and_removed() {
     elsewhere.add_folder(&extra);
     assert_eq!(elsewhere.extra_folders(), [other.clone(), extra.clone()]);
     let _ = std::fs::remove_dir_all(&extra);
-    again.rename_group("");
+    again.ask_rename_group();
+    again.focused_field().unwrap().set_text("");
+    again.submit_form_dialog();
     again.remember_session();
     assert_eq!(again.recent_title(&main), "folders-main +1");
     assert_eq!(
@@ -266,9 +268,9 @@ fn a_folder_can_be_added_to_the_window_and_removed() {
     app.run_tree_command(MenuCommand::RemoveFolder, Some(other.clone()));
     paint(&mut app);
     assert!(app.extra_folders().is_empty() && other.join("src/main.rs").is_file());
-    // 名字属于这一组：只剩打开的目录时取消，菜单里不再有重命名。
+    // 组名随组解散而取消，仍可为当前目录起名。
     assert_eq!(app.editor.workspace.as_ref().unwrap().name, "folders-main");
-    assert!(!project(&mut app).contains(&MenuCommand::RenameGroup));
+    assert!(project(&mut app).contains(&MenuCommand::RenameGroup));
     assert!(app.recent_group(&main).is_none());
     assert_eq!(rows(&app), single);
     let _ = std::fs::remove_dir_all(&main);

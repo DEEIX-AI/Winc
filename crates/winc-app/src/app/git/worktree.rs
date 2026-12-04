@@ -146,6 +146,12 @@ impl App {
     /// 不变。打开的目录里有多个仓库时项目就是这个目录。没有打开目录时为 `None`。
     pub(crate) fn project_name(&self) -> Option<String> {
         let folder = self.editor.workspace.as_ref()?;
+        if let Some(alias) = self
+            .session_path()
+            .and_then(|path| self.state.recent_alias(path))
+        {
+            return Some(alias.to_owned());
+        }
         let main = (self.editor.root() == self.git.root.as_deref())
             .then(|| self.git.main_worktree())
             .flatten();
@@ -236,6 +242,10 @@ impl App {
         let Some(name) = self.editor.workspace.as_ref().map(|ws| ws.name.as_str()) else {
             return;
         };
+        let name = self
+            .session_path()
+            .and_then(|path| self.state.recent_alias(path))
+            .unwrap_or(name);
         let name = if self.project_unsaved() {
             winc_i18n::t!("workspace-title-unsaved", name = name)
         } else {

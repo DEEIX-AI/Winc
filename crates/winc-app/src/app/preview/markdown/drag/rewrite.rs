@@ -506,15 +506,16 @@ fn after_content<S: Source + ?Sized>(source: &S, at: usize, with_eol: bool) -> u
 
 /// 改写后的原文 `after` 是否仍解析出 `source` 中原来的各顶层块，只是先后不同。
 ///
-/// `parsed` 是 `source` 的解析结果。`moved.items` 为真时各块的先后也不变，列表只核对种类、
-/// 起始编号和项数。块间的空段落不参与比较。解析 `after` 一次，耗时与原文长度成正比。
+/// `parsed` 是 `source` 的带空行解析结果（与预览一致）；`after` 也按带空行的方式解析。
+/// `moved.items` 为真时各块的先后也不变，列表只核对种类、起始编号和项数。块间的空段落不参与
+/// 比较。解析 `after` 一次，耗时与原文长度成正比。
 pub(super) fn keeps_blocks<S: Source + ?Sized>(
     source: &S,
     parsed: &Markdown,
     after: &str,
     moved: &TextMove,
 ) -> bool {
-    let reparsed = winc_preview::markdown::parse(after);
+    let reparsed = winc_preview::markdown::parse(after).with_blank_lines(after);
     let (Some(mut old), Some(mut new)) = (
         fingerprints(source, parsed, moved.items),
         fingerprints(after, &reparsed, moved.items),

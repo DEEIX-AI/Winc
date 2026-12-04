@@ -103,6 +103,7 @@ pub(super) const FILE_TYPES: &[&str] = &[
     "LUA",
     "LUAU",
     "M",
+    "MAK",
     "MARKDOWN",
     "MD",
     "MDOWN",

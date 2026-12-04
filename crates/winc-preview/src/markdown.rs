@@ -834,32 +834,6 @@ impl Builder<'_> {
         }
     }
 
-    /// 只有记号的列表项（`- `、`1. `、`- [ ] `）中放一个空段落，位于记号所在行的末尾；返回该项
-    /// 是否为记号之后没有空格的空项（见 [`Item::bare`]）。
-    ///
-    /// 可编辑的预览中光标需要落在某个叶子块里：回车续出的新项在输入文字之前是空项，没有这个
-    /// 空段落时光标只能归到下一项，该项改为显示原文，新项和下一项的原文混在一起。
-    fn empty_item(&mut self) -> bool {
-        let Some(Container::Item(task, blocks)) = self.stack.last() else {
-            return false;
-        };
-        if !blocks.is_empty() || self.in_html {
-            return false;
-        }
-        let task = task.is_some();
-        let item = &self.source[self.start..self.end.max(self.start)];
-        let line = item.find('\n').unwrap_or(item.len());
-        let text = item[..line].trim_end_matches('\r');
-        let at = self.start + text.len();
-        let marker = text.trim_start();
-        if !task && !marker.is_empty() && !marker.ends_with([' ', '\t']) {
-            self.literal(at - marker.len()..at);
-            return true;
-        }
-        self.anchor(at);
-        false
-    }
-
     /// 在当前容器中放一个空段落，原文位置为 `at`：没有内容的列表项、引用中光标据此定位。
     fn anchor(&mut self, at: usize) {
         let mut inline = Inline::default();
@@ -1471,6 +1445,7 @@ pub mod from_html;
 mod front;
 mod html;
 mod incremental;
+mod item;
 mod list;
 mod mark;
 mod shrink;

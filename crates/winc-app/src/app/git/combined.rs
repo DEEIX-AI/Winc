@@ -1029,6 +1029,12 @@ impl App {
         views.next().is_none_or(|view| view.collapses())
     }
 
+    /// 是否有比较完的段因文件过大而不自动换行（见 [`DiffView::set_wrap`]）。
+    pub(in crate::app) fn combined_wrap_refused(&self) -> bool {
+        let mut sections = self.combined_tab().into_iter().flat_map(|t| &t.sections);
+        sections.any(|s| matches!(&s.body, Body::Ready(view) if !view.is_wrapping()))
+    }
+
     /// 「折叠未更改的内容」变了（工具栏、差异标题栏上的开关和设置是同一项）：各段一起折叠或
     /// 展开，视口顶边所在的段停在原处。
     pub(in crate::app) fn apply_combined_collapse(&mut self, on: bool) {

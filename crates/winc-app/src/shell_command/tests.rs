@@ -192,6 +192,11 @@ fn launching_a_bundle_passes_absolute_targets() {
     assert_eq!(&out[3..7], ["--args", "/p", "/a b.rs:12:5", "/c.rs:1"]);
     assert_eq!(out[7], cwd.as_os_str());
 
+    let args = crate::cli::parse(["--add", "relative"].map(Into::into)).unwrap();
+    let out = open_arguments(bundle, &args);
+    assert_eq!(&out[3..5], ["--args", "--add"]);
+    assert_eq!(out[5], cwd.as_os_str());
+
     // 要比较的文件写成 `--diff` 和两个绝对路径。
     let args = Args {
         diffs: vec![crate::cli::Diff {

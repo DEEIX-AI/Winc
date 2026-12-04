@@ -74,6 +74,7 @@ fn sample() -> State {
         lsp_approved: vec!["[\"file:///a/%E9%A1%B9%E7%9B%AE\",\"file:///bin/ls\"]".to_owned()],
         lsp_ignored: vec![PathBuf::from("/a/项目")],
         recent: vec![PathBuf::from("/a/项目"), PathBuf::from("/b")],
+        recent_details: Default::default(),
         recent_files: vec![
             PathBuf::from("/a/项目/main.rs"),
             PathBuf::from("/c/笔记.md"),
@@ -624,11 +625,19 @@ fn recent_list_moves_to_front_and_is_capped() {
 fn recent_files_move_to_front_and_are_capped() {
     let mut state = State::default();
     for i in 0..MAX_RECENT_FILES + 5 {
-        state.remember_file(Path::new(&format!("/f{i}.rs")));
+        state.remember_file(Path::new(&format!("/f{i}.rs")), i as u64 + 1);
     }
-    state.remember_file(Path::new("/f10.rs"));
+    let newest = MAX_RECENT_FILES as u64 + 5;
+    state.remember_file(Path::new("/f10.rs"), newest + 2);
     assert_eq!(state.recent_files.len(), MAX_RECENT_FILES);
     assert_eq!(state.recent_files[0], Path::new("/f10.rs"));
+    // 另一个窗口稍后送到的较早记录按时间排入，不排到最前面，也不改动更晚的记录。
+    state.remember_file(Path::new("/late.rs"), newest + 1);
+    state.remember_file(Path::new("/f10.rs"), 1);
+    assert_eq!(
+        state.recent_files[..2],
+        [Path::new("/f10.rs"), Path::new("/late.rs")]
+    );
     assert_eq!(
         state
             .recent_files
@@ -639,6 +648,44 @@ fn recent_files_move_to_front_and_are_capped() {
     );
     state.forget_file(Path::new("/f10.rs"));
     assert!(!state.recent_files.iter().any(|p| p.ends_with("f10.rs")));
+}
+
+#[test]
+fn recent_times_and_names_round_trip_and_outlive_clearing() {
+    let (plain, group, file) = (Path::new("/p"), Path::new("/g"), Path::new("/p/a.rs"));
+    let moved = Path::new("/q");
+    // 旧版本写入的记录没有打开时间，排在有时间的记录之后。
+    let mut state = State::parse(r#"{"recentFiles": ["/old.rs"]}"#);
+    state.set_session(Session {
+        folder: group.to_path_buf(),
+        folders: vec![PathBuf::from("/x")],
+        ..Session::default()
+    });
+    state.remember_recent_folder(group, 10);
+    state.remember_recent_folder(plain, 11);
+    state.remember_file(file, 12);
+    state.set_recent_alias(plain, "  笔记  ");
+    state.set_recent_alias(group, "组");
+    state.rename_folder(plain, moved);
+    let text = state.to_json();
+    let mut state = State::parse(&text);
+    assert_eq!(state.to_json(), text);
+    assert_eq!(state.recent_files, [file, Path::new("/old.rs")]);
+    assert_eq!(state.recent_opened(moved, true), Some(11));
+    assert_eq!(state.recent_opened(Path::new("/old.rs"), false), None);
+    assert_eq!(state.recent_alias(moved), Some("笔记"));
+    // 目录组的名字记在现场中，旧版本也能读到。
+    assert_eq!(
+        state.session_for(group).unwrap().name.as_deref(),
+        Some("组")
+    );
+
+    // 清空只移除记录：有现场的目录保留名字，其余的随记录丢弃。
+    state.clear_recent();
+    assert!(state.recent.is_empty() && state.recent_files.is_empty());
+    assert_eq!(state.recent_alias(group), Some("组"));
+    assert_eq!(state.recent_alias(moved), None);
+    assert!(!state.to_json().contains("recentFolderOpened"));
 }
 
 #[test]

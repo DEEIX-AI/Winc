@@ -21,6 +21,12 @@ pub enum StartAction {
     Remote,
     /// 打开最近列表中的目录，参数为列表下标（从 0 起）。
     Recent(usize),
+    /// 打开最近列表中的文件，参数为文件列表下标。
+    RecentFile(usize),
+    /// 从最近列表中移除文件，参数为文件列表下标。
+    ForgetFile(usize),
+    /// 询问是否清空最近列表。
+    ClearRecent,
     /// 从最近列表中移除一项（悬停时右端的 ✕），参数为列表下标（从 0 起）。
     Forget(usize),
     /// 「首次设置」：弹出「语言」菜单。
@@ -367,7 +373,9 @@ impl App {
     pub(in crate::app) fn close_folder_now(&mut self) {
         // `last` 是别的 winc 进程写的（指向别的目录）时不动，该进程异常中止后仍需用它恢复。
         if let Some(root) = self.session_key() {
+            let files = self.take_recent_files();
             self.update_state(move |state| {
+                state.remember_files(&files);
                 if state.last.as_deref() == Some(root.as_path()) {
                     state.last = None;
                 }
@@ -430,8 +438,9 @@ impl App {
 
         // 退出时会再记录一次；此处先设置 `last`，使进程异常中止后下次启动仍能回到该目录，
         // 并找回未保存的内容。还没有现场的目录先记一个空现场：`last` 只认有现场的目录。
+        let time = super::recent::recent_time();
         self.update_state(move |state| {
-            state.remember(&root);
+            state.remember_recent_folder(&root, time);
             if state.session_for(&root).is_none() {
                 state.set_session(Session {
                     folder: root.clone(),
@@ -482,9 +491,19 @@ impl App {
             return;
         }
         let places = self.places_now();
+        if let Some(index) = self.preview_tab.and_then(|id| self.editor.index_of(id))
+            && self.editor.documents[index].history.has_changes()
+        {
+            self.queue_recent_file(index);
+            self.preview_tab = None;
+        }
+        let files = self.take_recent_files();
         let Some(folder) = self.session_key() else {
-            if !places.is_empty() {
-                self.update_state(move |state| places::record(state, &places));
+            if !places.is_empty() || !files.is_empty() {
+                self.update_state(move |state| {
+                    places::record(state, &places);
+                    state.remember_files(&files);
+                });
             }
             return;
         };
@@ -518,7 +537,6 @@ impl App {
         let run = self.run.selected.clone();
         let mut folders = self.extra_folders();
         let workspace = self.editor.workspace.as_ref();
-        let mut name = workspace.and_then(|workspace| workspace.alias().map(str::to_owned));
         let mut project = workspace.and_then(|ws| ws.project().map(Path::to_path_buf));
         // 单独打开着一组中的打开的目录：这一组保持原样。
         if self.disk.solo
@@ -526,7 +544,6 @@ impl App {
             && let Some(session) = self.state.session_for(&folder)
         {
             folders = session.folders.clone();
-            name = session.name.clone();
             project = session.project.clone();
         }
         let sidebar_hidden = !self.panels.sidebar.visible;
@@ -545,12 +562,18 @@ impl App {
         let window = self.window_frame_now().or(earlier);
         self.update_state(move |state| {
             places::record(state, &places);
+            state.remember_files(&files);
             // 仓库列表的调整在做出时已写入（`App::change_repository_edits`），可能来自其他窗口：
             // 沿用状态文件中的记录。
             let repositories = (state.session_for(&folder)).map(|s| s.repositories.clone());
             let repositories = repositories.unwrap_or_default();
             // 选择的 Python 解释器在选择时已写入（`App::choose_python`），同样沿用。
-            let python = state.session_for(&folder).and_then(|s| s.python.clone());
+            let previous = state.session_for(&folder);
+            let python = previous.and_then(|s| s.python.clone());
+            // 组名在起名时已写入（`State::set_recent_alias`），同样沿用；只剩一个目录或有项目
+            // 文件时不再是组名。
+            let grouped = project.is_none() && !folders.is_empty();
+            let name = previous.and_then(|s| s.name.clone()).filter(|_| grouped);
             state.set_session(Session {
                 folder,
                 tabs,
@@ -604,14 +627,19 @@ impl App {
         };
         let Some(proxy) = self.link.proxy.clone() else {
             let (state, result) = State::update(&path, &self.state, change);
+            let changed = system_recents_changed(&self.state, &state);
             self.state = state;
             report_state_error(&result);
-            self.sync_system_recents();
+            if changed {
+                self.sync_system_recents();
+            }
             return;
         };
         let current = self.state.clone();
         change.clone()(&mut self.state);
-        self.sync_system_recents();
+        if system_recents_changed(&current, &self.state) {
+            self.sync_system_recents();
+        }
         self.store.state_requests += 1;
         let request = self.store.state_requests;
         winc_config::state_writer::update(path, current, change, move |state, result| {
@@ -646,17 +674,17 @@ impl App {
         if request != self.store.state_requests {
             return;
         }
-        let recents = |state: &State| (state.recent.clone(), state.recent_files.clone());
-        let changed = recents(&state) != recents(&self.state);
+        let alias_changed = self
+            .session_path()
+            .is_some_and(|path| state.recent_alias(path) != self.state.recent_alias(path));
+        let recent_changed = alias_changed || state.recent_display_changed(&self.state);
+        let system_changed = system_recents_changed(&self.state, &state);
         self.state = state;
-        if changed {
+        if system_changed {
             self.sync_system_recents();
-            // 开始页、菜单和选择面板按序号记着最近列表里的项：列表变了，画面上的还是旧的。
-            // 清掉可点击的区域，重绘之前的点击不会落到另一项上。
-            self.hits.clear();
-            if self.overlays.picker.open && self.overlays.picker.folders {
-                self.picker_refresh();
-            }
+        }
+        if recent_changed {
+            self.refresh_recent_view();
         }
         self.request_redraw();
     }
@@ -713,13 +741,24 @@ impl App {
         let Some(folder) = self.state.recent.get(index).cloned() else {
             return;
         };
-        if self.reopen_remote(&folder) {
+        self.open_recent_folder(&folder, true);
+    }
+
+    /// 打开指定的最近目录或项目，缺失时更新最近列表。
+    pub(in crate::app) fn open_recent_folder(&mut self, folder: &Path, new_window: bool) {
+        if self.reopen_remote(folder) {
             return;
         }
-        if winc_backend::fs::is_dir(&folder) || super::project::is_project(&folder) {
-            self.new_window(Some(folder));
+        let project = super::project::is_project(folder);
+        let directory = winc_backend::fs::is_dir(folder);
+        if new_window && (directory || project) {
+            self.new_window(Some(folder.to_path_buf()));
+        } else if directory {
+            self.open_path(folder);
+        } else if project {
+            self.open_folder(folder);
         } else {
-            self.forget_missing_recent(&folder);
+            self.forget_missing_recent(folder);
         }
     }
 
@@ -766,20 +805,22 @@ impl App {
                 let Some(folder) = self.state.recent.get(index).cloned() else {
                     return;
                 };
-                if self.reopen_remote(&folder) {
-                    return;
-                }
-                if winc_backend::fs::is_dir(&folder) {
-                    self.open_path(&folder);
-                } else if super::project::is_project(&folder) {
-                    self.open_folder(&folder);
-                } else {
-                    self.forget_missing_recent(&folder);
+                self.open_recent_folder(&folder, false);
+            }
+            StartAction::RecentFile(index) => {
+                if let Some(file) = self.state.recent_files.get(index).cloned() {
+                    self.open_recent_file(&file, self.pointer.modifiers.alt_key());
                 }
             }
+            StartAction::ForgetFile(index) => {
+                if let Some(file) = self.state.recent_files.get(index).cloned() {
+                    self.remove_recent(file, false);
+                }
+            }
+            StartAction::ClearRecent => self.ask_clear_recent(),
             StartAction::Forget(index) => {
                 if let Some(folder) = self.state.recent.get(index).cloned() {
-                    self.update_state(move |state| state.forget(&folder));
+                    self.remove_recent(folder, true);
                 }
             }
         }
@@ -787,6 +828,11 @@ impl App {
         self.set_hover(Hover::None);
         self.request_redraw();
     }
+}
+
+/// 交给系统的最近目录或最近文件（见 [`App::sync_system_recents`]）是否变化。
+fn system_recents_changed(previous: &State, next: &State) -> bool {
+    previous.recent != next.recent || previous.recent_files != next.recent_files
 }
 
 /// 状态文件没能写入时在标准错误输出原因。

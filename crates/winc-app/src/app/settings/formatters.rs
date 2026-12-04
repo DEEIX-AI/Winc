@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use winc_editor::format::Survey;
+use winc_editor::format::{Survey, ToolPlace};
 use winc_i18n::t;
 
 use super::*;
@@ -21,6 +21,8 @@ type Computed = (u64, Vec<(PlanKey, Chosen)>);
 pub struct ToolPlans {
     /// 选择所依据的目录（见 [`App::format_dir`]）。
     dir: PathBuf,
+    /// `dir` 所在的位置：格式化工具在那里运行，也在那里查找。
+    place: ToolPlace,
     /// 当前的轮次：每次清空时加 1，此前发出的计算送回的结果作废。
     round: u64,
     /// 已算出的选择。
@@ -35,6 +37,7 @@ impl Default for ToolPlans {
     fn default() -> Self {
         ToolPlans {
             dir: PathBuf::new(),
+            place: ToolPlace::Local,
             round: 0,
             plans: HashMap::new(),
             running: false,
@@ -46,6 +49,7 @@ impl Default for ToolPlans {
 impl ToolPlans {
     /// 丢弃已算出的选择，此后按目录 `dir` 重新计算。
     pub(super) fn restart(&mut self, dir: PathBuf) {
+        self.place = ToolPlace::of(&dir);
         self.dir = dir;
         self.round += 1;
         self.plans.clear();
@@ -70,8 +74,7 @@ impl ToolPlans {
 struct Chosen {
     /// 选择的结果。
     plan: Result<Plan, FormatError>,
-    /// 项目自带的程序或以路径指定的程序是否存在；在 `PATH` 中查找的程序为 `None`，由
-    /// [`winc_editor::format::Formatter::installed`] 回答。
+    /// 以路径指定的程序是否可用，无法确定或在 `PATH` 中查找时为 `None`。
     present: Option<bool>,
 }
 
@@ -108,7 +111,16 @@ impl App {
             .collect();
         self.settings.tool_rows.extend(rows);
         self.plan_tools(&project);
-        self.probe_wsl_tools(&dir);
+        self.probe_tools(&project);
+    }
+
+    /// 界面语言改变后重新生成各行。选不出工具的结果带有按旧语言写出的原因，丢弃后在后台重算；
+    /// 选出的工具不含界面文字，保留。
+    pub(super) fn relocalize_format_rows(&mut self) {
+        let plans = &mut self.settings.tool_plans;
+        plans.round += 1;
+        plans.plans.retain(|_, chosen| chosen.plan.is_ok());
+        self.refresh_format_rows(false);
     }
 
     /// 在后台计算格式化页缺少的工具选择：每种语言的自动选择，以及已列出的语言设置中写的命令。
@@ -148,20 +160,22 @@ impl App {
         let formatter = self.format.formatter.clone();
         self.settings.tool_plans.running = true;
         self.spawn_blocking_then(UserEvent::ToolsPlanned, move || {
-            // 各语言共用一次查询：同一级目录中的同一个文件只检查一次。
+            // 各语言共用一次查询：同一级目录中的同一个文件只检查一次，以路径指定的同一个程序
+            // 也只检查一次（远端主机上每次检查都要等应答）。
             let mut survey = Survey::default();
+            let mut checked = HashMap::new();
             let chosen = (wanted.into_iter())
                 .filter_map(|key| {
                     let (task, id, command) = &key;
                     let language = winc_syntax::find(id)?;
                     let plan =
                         survey.plan(*task, language, &file, root.as_deref(), command.as_deref());
-                    let present = match &plan {
-                        Ok(plan) if !matches!(plan.program, Program::Search(_)) => {
-                            Some(formatter.locate(&plan.program).is_some())
-                        }
-                        _ => None,
-                    };
+                    let present = plan.as_ref().ok().and_then(|plan| match &plan.program {
+                        Program::Search(_) => None,
+                        Program::Project { path, .. } | Program::Path(path) => *checked
+                            .entry(path.clone())
+                            .or_insert_with(|| formatter.path_installed(plan)),
+                    });
                     Some((key, Chosen { plan, present }))
                 })
                 .collect();
@@ -194,36 +208,60 @@ impl App {
         }
     }
 
-    /// 打开的目录位于 WSL 发行版中时，在后台查询还不知道是否安装的工具，查完后重新计算各行。
-    ///
-    /// 查询发行版要启动进程，不能在界面线程上等待；同时只进行一轮。
-    /// `dir` 是选择工具所依据的目录。
-    fn probe_wsl_tools(&mut self, dir: &Path) {
-        if self.settings.probing || winc_editor::wsl::locate_here(dir).is_none() {
+    /// 在后台查询已配置的命令、菜单预设和自动选择的候选程序，查完后重新计算各行。
+    fn probe_tools(&mut self, project: &Config) {
+        let plans = &self.settings.tool_plans;
+        if self.settings.probing || plans.place == ToolPlace::Local {
             return;
         }
-        let formatter = &self.format.formatter;
-        let listed = &self.settings.listed;
-        let rows = (listed.format.iter().map(|&id| (Task::Format, id)))
-            .chain(listed.fix.iter().map(|&id| (Task::Fix, id)));
-        let unknown: Vec<Plan> = rows
-            .filter_map(|(task, id)| {
-                let chosen = self.settings.tool_plans.get(task, id, None)?;
-                let plan = chosen.plan.as_ref().ok()?;
-                (plan.is_guess() && formatter.peek(plan).is_none()).then(|| plan.clone())
-            })
-            .collect();
-        let Some(proxy) = self.link.proxy.clone().filter(|_| !unknown.is_empty()) else {
+        let Some(proxy) = self.link.proxy.clone() else {
             return;
         };
-        self.settings.probing = true;
-        let formatter = formatter.clone();
-        std::thread::spawn(move || {
-            for plan in &unknown {
-                let _ = formatter.resolve(plan);
+        let listed = &self.settings.listed;
+        let rows = || {
+            (listed.format.iter().map(|&id| (Task::Format, id)))
+                .chain(listed.fix.iter().map(|&id| (Task::Fix, id)))
+        };
+        let configured = rows().filter_map(|(task, id)| {
+            let command = task_commands(project, task)
+                .get(id)
+                .or_else(|| task_commands(&self.config, task).get(id))?;
+            let plan = plans.get(task, id, Some(command))?.plan.as_ref().ok()?;
+            match &plan.program {
+                Program::Search(name) => Some(name.as_str()),
+                _ => None,
             }
-            let _ = proxy.send_event(crate::app::UserEvent::FormatterReady);
         });
+        let presets =
+            rows().flat_map(|(task, id)| presets(task, id).map(|preset| preset.program()));
+        let guesses = plans
+            .plans
+            .iter()
+            .filter(|((_, _, command), _)| command.is_none())
+            .filter_map(|(_, chosen)| chosen.plan.as_ref().ok())
+            .flat_map(Plan::guess_programs);
+        self.settings.probing = self.format.formatter.probe_tools(
+            &plans.place,
+            configured.chain(presets).chain(guesses),
+            move || {
+                let _ = proxy.send_event(UserEvent::ToolsProbed);
+            },
+        );
+    }
+
+    /// 返回在 `PATH` 中查找的程序 `name` 在格式化页所依据的位置上是否已安装；不知道时返回
+    /// `None`。
+    pub(in crate::app) fn program_installed(&self, name: &str) -> Option<bool> {
+        self.format
+            .formatter
+            .has_at(&self.settings.tool_plans.place, name)
+    }
+
+    /// 工具在 WSL 发行版或远端主机上运行，且那里的查找已经结束：此后仍不知道是否安装的工具
+    /// 是查询失败，显示「安装状态未知」；查找期间与本机一样显示为正在查找。
+    pub(in crate::app) fn tool_lookup_ended(&self) -> bool {
+        let plans = &self.settings.tool_plans;
+        plans.place != ToolPlace::Local && !plans.running && !self.settings.probing
     }
 
     /// 把应列出的新语言补到格式化页的列表中。
@@ -268,7 +306,7 @@ impl App {
     /// 不访问磁盘：在 `PATH` 中查找的程序按清单判断，其余取后台检查的结果 `chosen`。
     fn tool_installed(&self, plan: &Plan, chosen: Option<&Chosen>) -> Option<bool> {
         match plan.program {
-            Program::Search(_) => self.format.formatter.installed(&plan.program),
+            Program::Search(ref name) => self.program_installed(name),
             _ => chosen?.present,
         }
     }
@@ -321,6 +359,7 @@ impl App {
         let unset = configured.is_none()
             && auto_tool.is_none()
             && matches!(auto, Some(Err(FormatError::Unset(_))));
+        let ended = self.tool_lookup_ended();
         let (tool, detail) = match (configured, auto_tool) {
             (Some(_), _) if project.is_some() => (
                 preset
@@ -364,7 +403,12 @@ impl App {
                 ),
                 None => (
                     t!("format-tool-auto").to_owned(),
-                    t!("format-tool-searching").to_owned(),
+                    if ended {
+                        t!("format-tool-status-unknown")
+                    } else {
+                        t!("format-tool-searching")
+                    }
+                    .to_owned(),
                 ),
                 Some(Err(FormatError::NoTool { .. })) if missing.len() == 1 => {
                     (missing[0].to_owned(), t!("format-tool-auto").to_owned())
@@ -408,22 +452,33 @@ impl App {
             Some(Ok(_)) if configured.is_some_and(|c| Plan::reads_file_from_disk(c)) => {
                 (Some(t!("format-tool-reads-disk").to_owned()), Vec::new())
             }
-            Some(Ok(plan)) if self.tool_installed(&plan, chosen) == Some(false) => {
-                let tool = plan.tool().into_owned();
-                let known =
-                    matches!(plan.program, Program::Search(_)) && knows_how_to_install(&tool);
-                let install = if known {
-                    vec![tool.clone()]
-                } else {
-                    Vec::new()
-                };
-                let warning = if known {
-                    t!("format-tool-not-installed").to_owned()
-                } else {
-                    t!("format-tool-not-found", tool = tool.as_str())
-                };
-                (Some(warning), install)
-            }
+            Some(Ok(plan)) => match self.tool_installed(&plan, chosen) {
+                Some(false) => {
+                    let tool = plan.tool().into_owned();
+                    let known =
+                        matches!(plan.program, Program::Search(_)) && knows_how_to_install(&tool);
+                    let install = if known {
+                        vec![tool.clone()]
+                    } else {
+                        Vec::new()
+                    };
+                    let warning = if known {
+                        t!("format-tool-not-installed").to_owned()
+                    } else {
+                        t!("format-tool-not-found", tool = tool.as_str())
+                    };
+                    (Some(warning), install)
+                }
+                None if ended => (
+                    Some(t!("format-tool-status-unknown").to_owned()),
+                    Vec::new(),
+                ),
+                _ => (None, Vec::new()),
+            },
+            None if ended && configured.is_some() => (
+                Some(t!("format-tool-status-unknown").to_owned()),
+                Vec::new(),
+            ),
             _ => (None, Vec::new()),
         };
 
@@ -442,11 +497,16 @@ impl App {
     /// 用户 shell 的环境取到之后调用：此时才能确定能否找到工具，因此补上提醒，
     /// 并列出装了可用工具的语言（追加在后面，已经列出的不改变位置）。
     pub(in crate::app) fn formatter_ready(&mut self) {
-        self.settings.probing = false;
         if self.settings.open {
             self.refresh_format_rows(true);
             self.request_redraw();
         }
+    }
+
+    /// 完成一批后台查询后，更新各行并补查此间新增的程序。
+    pub(in crate::app) fn tools_probed(&mut self) {
+        self.settings.probing = false;
+        self.formatter_ready();
     }
 
     /// 在 `setting` 所在行的下方弹出该设置项的菜单。
@@ -466,6 +526,7 @@ impl App {
             Setting::SaveTheme => return self.save_theme_import(false),
             Setting::ReplaceTheme => return self.save_theme_import(true),
             Setting::CancelTheme => return self.cancel_theme_import(),
+            Setting::AddAiHeader => return self.settings_start_editing(setting),
             Setting::AddLanguage => (
                 MenuTarget::AddLanguage(Task::Format),
                 row.row.inset(4.0, 4.0),
@@ -556,6 +617,11 @@ impl App {
                 return self.open_context_menu(target, (row.control.right(), y));
             }
             Setting::TerminalShell => (MenuTarget::DefaultShell, row.control),
+            Setting::Proxy => {
+                self.settings.selected = setting;
+                let (_, y) = menu_below(row.control);
+                return self.open_context_menu(MenuTarget::Proxy, (row.control.right(), y));
+            }
             _ if setting.is_text_field() => return self.settings_start_editing(setting),
             Setting::Updates => return self.settings_check_updates(),
             Setting::ExportSettings => return self.pick(Pick::ExportSettings),

@@ -49,8 +49,8 @@ pub(crate) enum FormKind {
     LogPath,
     /// 手动添加仓库：输入仓库中一个目录的路径，绝对路径或相对于打开的目录。
     AddRepository,
-    /// 给窗口中的这组目录起名。
-    RenameGroup,
+    /// 为指定的最近目录或项目设置别名。
+    RenameGroup(PathBuf),
     /// 交互式变基。
     Rebase(Box<RebaseForm>),
     /// 连接远端主机：主机、端口，见 [`crate::app::remote`]。
@@ -113,7 +113,7 @@ impl FormKind {
             FormKind::CompareRevision { commit } => Some(QuestionView::compare_revision(commit)),
             FormKind::LogPath => Some(QuestionView::log_path()),
             FormKind::AddRepository => Some(QuestionView::add_repository()),
-            FormKind::RenameGroup => Some(QuestionView::rename_group()),
+            FormKind::RenameGroup(_) => Some(QuestionView::rename_group()),
             FormKind::Worktree
             | FormKind::Branch { .. }
             | FormKind::Clone(_)
@@ -486,7 +486,7 @@ impl App {
                     dir: None,
                 }
             }
-            FormKind::RenameGroup => FormPlan {
+            FormKind::RenameGroup(_) => FormPlan {
                 problem: None,
                 problem_in: None,
                 confirm: t!("workspace-group-rename-button"),
@@ -706,10 +706,10 @@ impl App {
             self.compare_log_with_revision(commit, revision);
             return;
         }
-        if matches!(dialog.kind, FormKind::RenameGroup) {
-            let name = dialog.name.text().to_owned();
+        if let FormKind::RenameGroup(folder) = &dialog.kind {
+            let (folder, name) = (folder.clone(), dialog.name.text().to_owned());
             self.close_form_dialog();
-            self.rename_group(&name);
+            self.rename_recent(folder, name);
             return;
         }
         if matches!(dialog.kind, FormKind::AddRepository) {
@@ -752,7 +752,7 @@ impl App {
             | FormKind::Connect
             | FormKind::GoToRevision
             | FormKind::CompareRevision { .. }
-            | FormKind::RenameGroup
+            | FormKind::RenameGroup(_)
             | FormKind::LogPath
             | FormKind::AddRepository => {}
             FormKind::Clone(_) => self.submit_clone(),

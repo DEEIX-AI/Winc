@@ -98,6 +98,8 @@ pub enum Request {
     RestoreWindow(PathBuf),
     /// 把这个窗口切到前台（它开着要打开的目录）。
     Focus(WindowKey),
+    /// 窗口 `.0` 修改了最近列表（见 `App::change_recent`）：其他窗口做同样的修改。
+    Recent(Option<WindowKey>, crate::app::RecentChange),
     /// 文件或目录从 `.0` 移到了 `.1`（在一个窗口剪切、到另一个窗口粘贴）：各窗口里打开的
     /// 文件、最近的文件、文件树跟着更新。
     Moved(PathBuf, PathBuf),
@@ -208,6 +210,8 @@ pub struct Shared {
     pub(crate) lsp: Rc<RefCell<crate::app::lsp::Hub>>,
     /// 各窗口打开的目录；每处理完一个事件刷新一次。
     roots: RefCell<Vec<(WindowKey, PathBuf)>>,
+    /// 各窗口打开的项目文件；每处理完一个事件刷新一次。
+    projects: RefCell<Vec<PathBuf>>,
     /// 各窗口已打开文档的路径（各窗口文档记录的写法，见 `Editor::document_path`）；每处理完
     /// 一个事件刷新一次。
     documents: RefCell<Vec<(WindowKey, PathBuf)>>,
@@ -291,14 +295,16 @@ impl Shared {
         found.map(|(key, _)| *key)
     }
 
-    /// 各窗口开着的目录，连同它们规范化后的路径：[`Self::window_with`] 认作同一个目录的写法。
+    /// 各窗口开着的目录，连同它们规范化后的路径（[`Self::window_with`] 认作同一个目录的写法），
+    /// 以及打开的项目文件：现场以项目文件为键（见 `App::session_key`）。
     pub fn open_roots(&self) -> Vec<PathBuf> {
         let roots = self.roots.borrow();
         let real = |root: &PathBuf| winc_config::files::canonicalize(root).ok();
         let roots = roots
             .iter()
             .flat_map(|(_, root)| [Some(root.clone()), real(root)]);
-        roots.flatten().collect()
+        let projects = self.projects.borrow().clone();
+        roots.flatten().chain(projects).collect()
     }
 
     /// 开着包含 `path` 的目录的窗口；有几个时（嵌套的目录）取最里面的一个。
@@ -470,7 +476,7 @@ impl Winc {
             return;
         };
         let listener = Listener::bind_app(move |launch, answer| {
-            let event = UserEvent::Launched(launch, answer);
+            let event = UserEvent::Launched(Box::new(launch), answer);
             let _ = proxy.send_event(Envelope {
                 to: Recipient::Active,
                 event,
@@ -602,6 +608,14 @@ impl Winc {
         // 变化。放下之后切到放下的窗口：移动前的确认、之后的操作都在那里进行。
         let mut dropped = None;
         requests.retain(|request| match request {
+            Request::Recent(from, change) => {
+                for slot in &mut self.windows {
+                    if Some(slot.key) != *from {
+                        slot.app.receive_recent_change(change);
+                    }
+                }
+                false
+            }
             Request::Moved(from, to) => {
                 for slot in &mut self.windows {
                     slot.app.moved_elsewhere(from, to);
@@ -837,6 +851,13 @@ impl Winc {
             let fresh = roots().map(|(key, root)| (key, root.to_path_buf()));
             *self.shared.roots.borrow_mut() = fresh.collect();
         }
+        let projects = || {
+            (self.windows.iter()).filter_map(|slot| slot.app.editor.workspace.as_ref()?.project())
+        };
+        if !(self.shared.projects.borrow().iter()).eq(projects()) {
+            let fresh = projects().map(Path::to_path_buf);
+            *self.shared.projects.borrow_mut() = fresh.collect();
+        }
         // 逐项比较，没有变化时不分配内存；耗时与各窗口打开的文档数成正比。
         let documents = || {
             self.windows.iter().flat_map(|slot| {
@@ -898,7 +919,10 @@ impl Winc {
                         self.activate(key);
                     }
                     // 已在 `settle` 里处理。
-                    Request::Moved(..) | Request::DragOver(..) | Request::DropOn(..) => {}
+                    Request::Recent(..)
+                    | Request::Moved(..)
+                    | Request::DragOver(..)
+                    | Request::DropOn(..) => {}
                 }
             }
         }
@@ -918,6 +942,10 @@ impl Winc {
             let _ = answer.send(false);
             return;
         }
+        if !launch.folders.is_empty() {
+            self.add_folders(event_loop, &launch.folders, launch.token);
+            return;
+        }
         // 不带目标再次启动：macOS 上切到当前窗口，与点击程序坞图标相同；其他系统上新建窗口。
         let empty = launch.targets.is_empty() && launch.diffs.is_empty();
         if empty && !cfg!(target_os = "macos") {
@@ -932,8 +960,60 @@ impl Winc {
             diffs,
             merges,
             token,
+            ..
         } = launch;
         self.open_targets(event_loop, &targets, (&diffs, &merges), token);
+    }
+
+    /// 把 `--add` 的目录 `folders` 加到当前窗口（最近使用的本机窗口，见 [`Self::local_window`]）。
+    ///
+    /// 当前窗口开着目录时都加为附加目录；没有开目录时用第一个目录打开项目、其余加入其中，当前
+    /// 窗口不是空白窗口时为此新建窗口。远端窗口不接收本机目录。
+    fn add_folders(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        folders: &[PathBuf],
+        mut token: Option<String>,
+    ) {
+        // 新进程已检查过，这里只防住不合规的消息。
+        let mut folders = folders.iter().filter(|path| {
+            path.is_absolute() && !winc_backend::is_remote(path) && winc_backend::fs::is_dir(path)
+        });
+        let current = self.local_window();
+        let app = |key| {
+            self.windows
+                .iter()
+                .find(|slot| slot.key == key)
+                .map(|slot| &slot.app)
+        };
+        let key = match current {
+            Some(key) if app(key).is_some_and(|app| app.editor.root().is_some()) => Some(key),
+            _ => {
+                let Some(root) = folders.next() else {
+                    return;
+                };
+                match current.filter(|&key| app(key).is_some_and(App::is_blank)) {
+                    Some(key) => {
+                        if let Some(app) = self.by_key(key) {
+                            app.open_folder_now(root);
+                        }
+                        Some(key)
+                    }
+                    None => self.new_window(event_loop, Some(root.clone()), token.take(), true),
+                }
+            }
+        };
+        let Some(key) = key else {
+            return;
+        };
+        self.activate(key);
+        if let Some(app) = self.by_key(key) {
+            app.set_activation(token);
+            for folder in folders {
+                app.add_folder(folder);
+            }
+            app.raise();
+        }
     }
 
     /// 系统交来了要打开的 `targets`（拖到程序坞的图标上、文件管理器里的「打开方式」、`winc://`
@@ -1234,7 +1314,7 @@ impl ApplicationHandler<Envelope> for Winc {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, envelope: Envelope) {
         match envelope.event {
-            UserEvent::Launched(launch, answer) => self.launched(event_loop, launch, answer),
+            UserEvent::Launched(launch, answer) => self.launched(event_loop, *launch, answer),
             UserEvent::Opened(targets) => self.opened(event_loop, &targets),
             UserEvent::UpdateFound(version) => {
                 *self.shared.update.borrow_mut() = version;

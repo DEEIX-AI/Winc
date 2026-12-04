@@ -123,7 +123,7 @@ impl App {
         };
         let boxes: Vec<(usize, bool)> = (first..=last)
             .filter_map(|l| {
-                let line = super::writing::line_text(rope, l);
+                let line = crate::app::preview::line_text(rope, l);
                 let (at, checked) = winc_preview::markdown::enter::task_box(&line)?;
                 Some((rope.line_to_byte(l) + at, checked))
             })
@@ -349,7 +349,7 @@ impl App {
         let head = doc.selection.head;
         let line = rope.char_to_line(head);
         let start = rope.line_to_char(line);
-        let end = start + super::writing::line_text(rope, line).chars().count();
+        let end = start + crate::app::preview::line_text(rope, line).chars().count();
         let blank = rope.slice(start..end).to_string();
         let ending = doc.line_ending.as_str().chars().count();
         // 这一行原有的空白留在输入的文字之前：空行整行换成「补行、空白、补行」，光标回到空白
@@ -871,10 +871,10 @@ impl App {
                 // 去掉分隔空行，列表恢复紧凑。
                 if line_is_blank(rope, line) {
                     let rejoin = line == above + 2 && line + 1 < rope.len_lines() && {
-                        let below = super::writing::line_text(rope, line + 1);
+                        let below = crate::app::preview::line_text(rope, line + 1);
                         let upper: Vec<String> = (above.saturating_sub(LIST_LOOKBACK)..=above)
                             .rev()
-                            .map(|l| super::writing::line_text(rope, l))
+                            .map(|l| crate::app::preview::line_text(rope, l))
                             .collect();
                         let upper = upper.iter().map(String::as_str);
                         winc_preview::markdown::enter::same_list(&below, upper)
@@ -1449,7 +1449,9 @@ fn soft_break(doc: &winc_editor::Document, rope: &ropey::Rope, head: usize) -> b
         && last.after == winc_core::Selection::point(head)
         && change.start + change.inserted.chars().count() == head
         && change.start + breaks == rope.line_to_char(line)
-        && !super::writing::line_text(rope, line - 1).trim().is_empty()
+        && !crate::app::preview::line_text(rope, line - 1)
+            .trim()
+            .is_empty()
 }
 
 /// 退格时判断上下两项是否同一列表，向上读取的最多行数（200 行）：同列表回车续写时的回看上限，

@@ -193,14 +193,25 @@ impl App {
         }
     }
 
-    /// 键盘焦点是否在 Git 面板中（面板中的日志或它的筛选输入框）。
+    /// 键盘焦点是否在 Git 面板中（面板中的日志或它的筛选、分支搜索输入框）。
     pub(in crate::app) fn git_panel_focused(&self) -> bool {
-        self.git_panel_shown() && matches!(self.focus, Focus::GitPanel | Focus::LogFilter)
+        self.git_panel_shown()
+            && matches!(
+                self.focus,
+                Focus::GitPanel | Focus::LogFilter | Focus::LogBranchSearch
+            )
     }
 
     /// 键盘焦点是否在日志上（不含筛选输入框）。
     pub(in crate::app) fn log_focused(&self) -> bool {
         self.focus == self.log_focus() && self.log_active()
+    }
+
+    /// 日志里的 `⌘F` 是否应进入提交筛选输入框：焦点在日志、提交筛选或分支搜索上。
+    pub(in crate::app) fn log_find_target(&self) -> bool {
+        self.log_active()
+            && (self.log_focused()
+                || matches!(self.focus, Focus::LogFilter | Focus::LogBranchSearch))
     }
 
     /// 打开标题为 `title` 的日志文档：面板模式下在面板中（并显示面板），编辑区模式下是编辑区的
@@ -273,7 +284,10 @@ impl App {
         if std::mem::take(&mut self.git.panel.full) {
             self.git.panel.motion = None;
         }
-        if matches!(self.focus, Focus::GitPanel | Focus::LogFilter) {
+        if matches!(
+            self.focus,
+            Focus::GitPanel | Focus::LogFilter | Focus::LogBranchSearch
+        ) {
             self.focus = Focus::Editor;
         }
         self.relayout();
@@ -297,7 +311,7 @@ impl App {
         }
         // 关掉的是显示着的日志：筛选输入框换成之后显示的日志的筛选文字。
         if shown {
-            if self.focus == Focus::LogFilter {
+            if matches!(self.focus, Focus::LogFilter | Focus::LogBranchSearch) {
                 self.focus = Focus::GitPanel;
             }
             self.git.log.file = None;

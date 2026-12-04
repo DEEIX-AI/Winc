@@ -174,7 +174,7 @@ fn recent_files_follow_the_folders_in_the_panel() {
     app.close_picker();
 
     let gone = std::env::temp_dir().join("winc-recent-file-missing-zzz.rs");
-    app.state.remember_file(&gone);
+    app.state.remember_file(&gone, 1);
     app.run_action(Action::OpenRecent);
     app.overlays.picker.selected = 1;
     app.picker_accept();
