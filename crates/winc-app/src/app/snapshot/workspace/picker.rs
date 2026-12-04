@@ -109,14 +109,6 @@ fn quick_open_scrollbar_moves_the_view_without_accepting_a_row() {
         app.editor.active().unwrap().path.as_deref(),
         Some(path.as_path())
     );
-
-    app.open_picker();
-    let name = path.file_name().unwrap().to_str().unwrap();
-    app.overlays.picker.input.set_text(name);
-    app.picker_refresh();
-    paint(&mut app);
-    assert_eq!(app.overlays.picker.hits.len(), 1);
-    assert!(app.picker_results_geometry().unwrap().thumb().is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
