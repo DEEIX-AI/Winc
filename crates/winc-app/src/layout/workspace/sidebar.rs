@@ -169,10 +169,11 @@ pub fn set_traffic_lights_end(end: f32) -> bool {
 /// 总是有的两个侧栏视图。
 pub const BASE_VIEWS: [SidebarView; 2] = [SidebarView::Files, SidebarView::Search];
 
-/// 返回红绿灯右侧第一个按钮的左边缘：侧栏收起时是侧栏开关，展开时是侧栏顶部的「文件」切换。
+/// 返回红绿灯右侧第一个按钮的左边缘：侧栏在左边时是侧栏开关，收起、展开都是这个位置。
 ///
 /// 两个按钮里的图标宽度不同（16 和 14），因此按图标可见的左边缘对齐，而不是按按钮对齐：侧栏
 /// 收起和展开时，红绿灯到第一个图标的距离都是 [`LIGHTS_GAP`]。没有红绿灯时按钮距卡片左边缘 8。
+/// 侧栏在右边时开关贴在卡片右端，与视图切换分在顶部那一行的两头，不由这里定位。
 pub(in crate::layout) fn first_button_x(icon_width: f32) -> f32 {
     let end = traffic_lights_end();
     if end > 0.0 {
@@ -193,14 +194,17 @@ pub const SEGMENT_SPACING: f32 = 2.0;
 pub const SEGMENT_GAP: f32 = 6.0;
 
 /// 返回顶栏里视图切换（「文件」「搜索」以及模块提供的视图）每一段的位置，顺序同 `views`：
-/// 分段控件靠侧栏 `sidebar` 的右端（离右边 8 像素，与第二行右端的按钮对齐），侧栏窄到挨着
-/// 侧栏开关 `toggle` 时停在开关右边 [`SEGMENT_GAP`] 处，与开关垂直居中对齐。
+/// 分段控件靠侧栏 `sidebar` 朝编辑区的一边（离边缘 8 像素，与第二行右端的按钮对齐），侧栏窄到
+/// 挨着侧栏开关 `toggle` 时停在开关旁边 [`SEGMENT_GAP`] 处，与开关垂直居中对齐。
 ///
+/// 侧栏开关靠窗口的一边：左侧侧栏时控件在卡片的右端、开关在左端，右侧侧栏时反过来，两者总是
+/// 分在卡片顶部那一行的两头，收起后开关仍停在窗口的同一个角上。
 /// 每一段带一个显示比例（0–1），平时是 1：模块的视图出现、消失途中，对应的一段和前面的缝
-/// 按比例变窄，底槽跟着伸缩，整个控件仍靠右；超出侧栏的部分由调用方裁掉。
+/// 按比例变窄，底槽跟着伸缩，整个控件仍靠边；超出侧栏的部分由调用方裁掉。
 pub fn view_tabs(
     toggle: Rect,
     sidebar: Rect,
+    side: Side,
     views: &[(SidebarView, f32)],
 ) -> Vec<(Rect, SidebarView)> {
     // 每段前面的缝；第一段前面没有。
@@ -210,7 +214,10 @@ pub fn view_tabs(
         .enumerate()
         .map(|(i, v)| (SEGMENT_W + gap(i)) * v.1);
     let track_w = widths.sum::<f32>() + 4.0;
-    let left = (sidebar.right() - 8.0 - track_w).max(toggle.right() + SEGMENT_GAP) + 2.0;
+    let left = match side {
+        Side::Left => (sidebar.right() - 8.0 - track_w).max(toggle.right() + SEGMENT_GAP) + 2.0,
+        Side::Right => (sidebar.x + 6.0).min(toggle.x - SEGMENT_GAP - track_w) + 2.0,
+    };
     let y = toggle.y + (toggle.h - SEGMENT_H) / 2.0;
     let mut x = left;
     views

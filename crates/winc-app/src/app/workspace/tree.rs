@@ -133,6 +133,13 @@ impl App {
         motion.clock.between(motion.from, target)
     }
 
+    /// 返回侧栏在窗口的哪一侧（`sidebar.position`），默认为左侧。
+    ///
+    /// 侧栏卡片内部的排布不随位置变化，只有卡片所在的一列、分隔条和编辑区镜像到另一侧。
+    pub(in crate::app) fn sidebar_side(&self) -> winc_config::Side {
+        self.config.sidebar_side.unwrap_or_default()
+    }
+
     /// 用状态文件里记下的侧栏宽度（启动、新开窗口时）。
     pub(crate) fn restore_panel_width(&mut self) {
         if let Some(width) = self.state.panel_width {

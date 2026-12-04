@@ -389,6 +389,7 @@ impl App {
             h,
             panel,
             shown,
+            self.sidebar_side(),
             rows,
             picker_rows,
             self.gutter_width(),

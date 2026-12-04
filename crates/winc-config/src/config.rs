@@ -226,6 +226,11 @@ pub struct Config {
     pub tree_auto_reveal: Option<bool>,
     /// 文件树的排序方式，默认为按名称排序。
     pub tree_sort_order: Option<TreeSortOrder>,
+    /// 侧栏在窗口的哪一侧，默认为左侧。
+    ///
+    /// 配置中写作 `sidebar.position`，取值为 `left` 或 `right`。侧栏卡片里的排布（视图切换、
+    /// 项目和分支、文件树）不随位置变化，只有卡片所在的一列、分隔条和编辑区跟着镜像。
+    pub sidebar_side: Option<Side>,
     /// 「在外部终端中打开」使用的终端程序；未设置时使用系统默认的终端程序。
     pub external_terminal: Option<String>,
     /// 是否开启 Vim 模式，默认为否。
@@ -536,6 +541,26 @@ pub enum TreeSortOrder {
 impl TreeSortOrder {
     /// 全部取值，按设置菜单中的顺序排列。
     pub const ALL: [Self; 2] = [Self::Name, Self::Modified];
+}
+
+/// 侧栏在窗口的哪一侧。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Side {
+    /// 左侧，默认为此。
+    #[default]
+    Left,
+    /// 右侧。
+    Right,
+}
+
+impl Side {
+    /// 全部取值，按设置菜单中的顺序排列。
+    pub const ALL: [Self; 2] = [Self::Left, Self::Right];
+
+    /// 是否在左侧。
+    pub fn is_left(self) -> bool {
+        self == Self::Left
+    }
 }
 
 /// 拉取当前分支时怎样并入上游的提交。

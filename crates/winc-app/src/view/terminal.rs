@@ -682,6 +682,12 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     } else {
         header.right()
     };
+    // 侧栏在右边时开关停在窗口右上角（窗口按钮左边），与按钮一样让出右端。
+    let end = if !app.layout.side.is_left() && overlaps_header(toggle) && toggle.x < end {
+        toggle.x - TAB_GAP
+    } else {
+        end
+    };
     // 按钮的尺寸和间距与编辑区标签栏相同；标签放不下时「+」紧贴右边的按钮。
     let button_y = card.y + (header.h - BUTTON) / 2.0;
     // 分栏时面板的按钮（运行配置、最大化、换位置、收起）只放在挨着面板右上角的那一栏，

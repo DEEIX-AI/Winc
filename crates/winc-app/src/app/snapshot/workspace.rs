@@ -13,6 +13,7 @@ pub(super) mod outline;
 mod panes;
 pub(super) mod picker;
 mod places;
+mod position;
 mod project;
 pub(super) mod recent;
 pub(super) mod search;

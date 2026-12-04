@@ -9,6 +9,7 @@ use winc_i18n::t;
 
 mod about;
 mod choices;
+mod config_keys;
 mod controls;
 mod keys;
 mod nav;
@@ -162,6 +163,8 @@ pub enum Setting {
     CompactFolders,
     /// 文件树的排序方式（`tree.sortOrder`）。
     TreeSortOrder,
+    /// 侧栏在窗口的哪一侧（`sidebar.position`）。
+    SidebarPosition,
     /// 文件树、快速打开和全局搜索排除的条目（`files.exclude`）。
     FilesExclude,
     /// 切换、打开文件时在文件树中定位该文件。
@@ -397,158 +400,6 @@ impl Setting {
             .collect()
     }
 
-    /// 返回该设置项在配置文件中的名字（节名加键名，如 `editor.size`）；不是配置文件中单独
-    /// 一项的（各语言的工具命令、记在状态文件里的、按钮和链接）为 `None`。
-    pub fn key(self) -> Option<&'static str> {
-        use Setting as S;
-        Some(match self {
-            S::Theme => "theme",
-            S::LightTheme => "lightTheme",
-            S::DarkTheme => "darkTheme",
-            S::Language => "language",
-            S::EditorFont => "editor.font",
-            S::EditorSize => "editor.size",
-            S::EditorLineHeight => "editor.lineHeight",
-            S::EditorFontWeight => "editor.fontWeight",
-            S::EditorLigatures => "editor.fontLigatures",
-            S::ItalicComments => "editor.italicComments",
-            S::TabWidth => "editor.tabWidth",
-            S::AutoSave => "editor.autoSave",
-            S::HotExit => "editor.hotExit",
-            S::ConfirmClose => "editor.confirmClose",
-            S::QuitOnLastWindowClose => "editor.quitOnLastWindowClose",
-            S::RestoreFolder => "editor.restoreFolder",
-            S::NewFileOnStartup => "editor.newFileOnStartup",
-            S::DefaultLanguage => "editor.defaultLanguage",
-            S::DetectLanguageOnPaste => "editor.detectLanguageOnPaste",
-            S::DragAndDrop => "editor.dragAndDrop",
-            S::AutoPair(pair) => pair.key(),
-            S::StickyScroll => "editor.stickyScroll",
-            S::CursorStyle => "editor.cursorStyle",
-            S::CursorBlinking => "editor.cursorBlinking",
-            S::SmoothCaret => "editor.smoothCaretMovement",
-            S::WordWrap => "editor.wordWrap",
-            S::EditorRulers => "editor.rulers",
-            S::AlignColumns => "editor.alignColumns",
-            S::WholeLines => "editor.wholeLines",
-            S::Minimap => "editor.minimap",
-            S::UnsavedChanges => "editor.markUnsavedChanges",
-            S::RenderLineEndings => "editor.renderLineEndings",
-            S::Outline => "editor.outline",
-            S::LineNumbers => "editor.lineNumbers",
-            S::DiffInline => "editor.diffInline",
-            S::DiffCollapse => "editor.diffCollapseUnchanged",
-            S::RenderWhitespace => "editor.renderWhitespace",
-            S::BracketGuides => "editor.bracketPairGuides",
-            S::BracketGuidesHorizontal => "editor.bracketPairGuidesHorizontal",
-            S::HighlightActiveBracketPair => "editor.highlightActiveBracketPair",
-            S::StatusBar => "editor.statusBar",
-            S::FullTabNames => "editor.fullTabNames",
-            S::CloseTabOnDoubleClick => "editor.closeTabOnDoubleClick",
-            S::RestoreWindow => "editor.restoreWindow",
-            S::SmoothScrolling => "editor.smoothScrolling",
-            S::DropFolder => "editor.dropFolder",
-            S::FindInFiles => "editor.findInFiles",
-            S::VimMode => "vim.enabled",
-            S::VimClipboard => "vim.clipboard",
-            S::VimRelativeNumber => "vim.relativeNumber",
-            S::VimYankHighlight => "vim.yankHighlight",
-            S::UiFont => "ui.font",
-            S::UiSize => "ui.size",
-            S::FontWeight => "ui.fontWeight",
-            S::Zoom => "ui.zoom",
-            S::Animations => "ui.animations",
-            S::SystemTitleBar => "ui.titleBarStyle",
-            S::BackgroundImage => "ui.backgroundImage",
-            S::BackgroundFit => "ui.backgroundFit",
-            S::BackgroundOpacity => "ui.backgroundOpacity",
-            S::CompactFolders => "tree.compactFolders",
-            S::TreeSortOrder => "tree.sortOrder",
-            S::FilesExclude => "files.exclude",
-            S::AutoReveal => "tree.autoReveal",
-            S::PreviewOnClick => "tree.previewOnClick",
-            S::RemoteImages => "markdown.remoteImages",
-            S::TextWidth => "markdown.textWidth",
-            S::SplitPreviewPosition => "markdown.splitPreviewPosition",
-            S::MarkdownFont => "markdown.font",
-            S::MarkdownSize => "markdown.size",
-            S::MarkdownLineNumbers => "markdown.lineNumbers",
-            S::MarkdownDrag => "markdown.drag",
-            S::MarkdownShortcuts => "markdown.shortcuts",
-            S::MarkdownFocus => "markdown.focusMode",
-            S::MarkdownTypewriter => "markdown.typewriterMode",
-            S::MarkdownSelectionToolbar => "markdown.selectionToolbar",
-            S::LatexPath => "latex.path",
-            S::CheckUpdates => "update.autoCheck",
-            S::SystemProxy => "network.systemProxy",
-            S::FormatOnSave => "format.onSave",
-            S::LspAutoStart => "lsp.autoStart",
-            S::FixOnSave => "format.fixOnSave",
-            S::SkipOnSave => "format.onSaveExclude",
-            S::TerminalShell => "terminal.shell",
-            S::TerminalPosition => "terminal.position",
-            S::TerminalTabPosition => "terminal.verticalTabs",
-            S::TerminalFont => "terminal.font",
-            S::TerminalSize => "terminal.size",
-            S::TerminalFontWeight => "terminal.fontWeight",
-            S::TerminalCursorStyle => "terminal.cursorStyle",
-            S::TerminalCursorBlinking => "terminal.cursorBlinking",
-            S::TerminalCopyOnSelect => "terminal.copyOnSelect",
-            S::TerminalRightClick => "terminal.rightClick",
-            S::TerminalConfirmClose => "terminal.confirmClose",
-            S::TerminalPrompt => "terminal.prompt",
-            S::TerminalShellIntegration => "terminal.shellIntegration",
-            S::TerminalApplicationPriority => "terminal.applicationPriority",
-            S::TerminalOptionAsMeta => "terminal.optionAsMeta",
-            S::GitModule => "git.enabled",
-            S::GitConfirmPush => "git.confirmPush",
-            S::GitRememberCredentials => "git.rememberCredentials",
-            S::GitTrustAllRepositories => "git.trustAllRepositories",
-            S::GitInlineBlame => "git.inlineBlame",
-            S::GitCommitHistory => "git.commitHistory",
-            S::GitLineCounts => "git.lineCounts",
-            S::GitAutoFetch => "git.autoFetch",
-            S::GitStagingArea => "git.stagingArea",
-            S::GitCombinedDiff => "git.combinedDiff",
-            S::GitOpenWorktree => "git.openWorktree",
-            S::GitLogPlacement => "git.logPlacement",
-            S::GitScanDepth => "git.repositoryScanDepth",
-            S::GitPullMode => "git.pull",
-            S::GitPath => "git.path",
-            S::GitGenerateCommitMessage => "git.generateCommitMessage",
-            S::AiBaseUrl => "ai.baseUrl",
-            S::AiApiKey => "ai.apiKey",
-            S::AiProtocol => "ai.protocol",
-            S::AiModel => "ai.model",
-            S::AiTimeout => "ai.timeout",
-            S::TerminalModule => "terminal.enabled",
-            S::RemoteModule => "remote.enabled",
-            S::LspModule => "lsp.enabled",
-            S::RemoteRememberPasswords => "remote.rememberPasswords",
-            S::GitTree
-            | S::FormatCommand(_)
-            | S::FixCommand(_)
-            | S::AddLanguage
-            | S::AddLspLanguage
-            | S::LspCommand(_) => return None,
-            // 各键的归属合在 `vim.handleKeys` 一项中，逐键改写和恢复默认。
-            S::VimKey(_) => return None,
-            S::AddFixLanguage | S::Version | S::Updates | S::ReleaseNotes => return None,
-            S::Website | S::Repository | S::Community | S::Sponsor | S::License => return None,
-            S::KeySearch => return None,
-            S::Keymap
-            | S::KeyMatches
-            | S::NewTheme(_)
-            | S::ImportTheme
-            | S::ThemePreview
-            | S::SaveTheme
-            | S::ReplaceTheme
-            | S::CancelTheme => return None,
-            S::ExplorerMenu | S::FileAssociations => return None,
-            S::ExportSettings | S::ImportSettings => return None,
-        })
-    }
-
     /// 返回设置项左侧显示的名称。
     pub fn label(self) -> &'static str {
         match self {
@@ -614,6 +465,7 @@ impl Setting {
             Setting::Outline => t!("settings-outline"),
             Setting::CompactFolders => t!("settings-compact-folders"),
             Setting::TreeSortOrder => t!("settings-tree-sort-order"),
+            Setting::SidebarPosition => t!("settings-sidebar-position"),
             Setting::FilesExclude => t!("settings-files-exclude"),
             Setting::AutoReveal => t!("settings-auto-reveal"),
             Setting::PreviewOnClick => t!("settings-preview-on-click"),
@@ -754,6 +606,7 @@ impl Setting {
             Setting::Outline => Some(t!("settings-outline-desc")),
             Setting::CompactFolders => Some(t!("settings-compact-folders-desc")),
             Setting::TreeSortOrder => Some(t!("settings-tree-sort-order-desc")),
+            Setting::SidebarPosition => Some(t!("settings-sidebar-position-desc")),
             Setting::FilesExclude => Some(t!("settings-files-exclude-desc")),
             Setting::AutoReveal => Some(t!("settings-auto-reveal-desc")),
             Setting::PreviewOnClick => Some(t!("settings-preview-on-click-desc")),
@@ -978,6 +831,7 @@ impl Setting {
             | Setting::TerminalOptionAsMeta
             | Setting::DropFolder
             | Setting::TreeSortOrder
+            | Setting::SidebarPosition
             | Setting::FindInFiles
             | Setting::AutoSave
             | Setting::CursorStyle

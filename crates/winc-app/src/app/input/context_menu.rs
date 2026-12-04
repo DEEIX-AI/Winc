@@ -358,6 +358,8 @@ pub enum MenuCommand {
     TextWidth(usize),
     /// 分栏时预览是否位于左侧。
     SplitPreviewPosition(bool),
+    /// 设置中侧栏「位置」菜单的一项：侧栏在窗口的哪一侧。
+    SidebarPosition(winc_config::Side),
     /// 设置中终端「位置」菜单的一项：`true` 为右侧，`false` 为底部。
     TerminalPosition(bool),
     /// 设置中终端「标签位置」菜单的一项：`true` 为右侧，`false` 为顶部。
@@ -771,6 +773,7 @@ impl MenuCommand {
             MenuCommand::SplitPreviewPosition(left) => {
                 crate::layout::split_preview_position_label(left)
             }
+            MenuCommand::SidebarPosition(side) => crate::layout::sidebar_position_label(side),
             MenuCommand::TerminalPosition(false) => t!("settings-terminal-position-bottom"),
             MenuCommand::TerminalPosition(true) => t!("settings-terminal-position-right"),
             MenuCommand::TerminalTabPosition(false) => t!("settings-terminal-tab-position-top"),
@@ -1256,6 +1259,8 @@ pub enum MenuTarget {
     TextWidth,
     /// 选择分栏时预览所在的一侧。
     SplitPreviewPosition,
+    /// 设置中「侧栏位置」的选项菜单。
+    SidebarPosition,
     /// 设置中「新建文件的默认语言」的选项菜单：纯文本和全部语言。
     DefaultLanguage,
     /// 设置的终端页中的「默认 Shell」。

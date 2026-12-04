@@ -66,6 +66,9 @@ impl App {
 
     /// 在顶栏右端放置窗口按钮，标签栏让出这一块；终端面板在右边时它的标签栏也让出。
     ///
+    /// 侧栏在右边时侧栏卡片顶部那一行也在窗口右上角，侧栏开关让出这一块；侧栏展开、
+    /// 收起和动画期间开关都停在按钮左边。
+    ///
     /// 不由应用绘制标题栏或窗口全屏时为空矩形。
     pub(in crate::app) fn place_window_controls(&mut self) {
         let l = &mut self.layout;
@@ -79,6 +82,14 @@ impl App {
         let end = l.controls.x - TAB_GAP;
         if l.tabs.right() > end {
             l.tabs.w = (end - l.tabs.x).max(0.0);
+        }
+        if l.side == winc_config::Side::Right && l.sidebar_button.right() > end {
+            l.sidebar_button.x = end - l.sidebar_button.w;
+            // 开关留在按钮左边之后，标签栏又让出了一块。
+            let tabs_end = l.sidebar_button.x - TAB_GAP;
+            if l.tabs.right() > tabs_end {
+                l.tabs.w = (tabs_end - l.tabs.x).max(0.0);
+            }
         }
     }
 

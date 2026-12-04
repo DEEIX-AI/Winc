@@ -113,6 +113,7 @@ pub(super) const SECTIONS: &[(&str, &[Field])] = &[
     ("editor", EDITOR),
     ("ui", UI),
     ("tree", TREE),
+    ("sidebar", SIDEBAR),
     ("markdown", MARKDOWN),
     ("latex", LATEX),
     ("update", UPDATE),
@@ -504,6 +505,20 @@ const TREE: &[Field] = &[
         },
     },
 ];
+
+/// `sidebar` 一节。
+const SIDEBAR: &[Field] = &[Field {
+    key: "position",
+    read: |config, value, name, problems| match value.as_str() {
+        Some("left") => config.sidebar_side = Some(Side::Left),
+        Some("right") => config.sidebar_side = Some(Side::Right),
+        _ => problems.push(t!("config-sidebar-position-invalid", name = name)),
+    },
+    write: |config| {
+        let left = config.sidebar_side?.is_left();
+        Some(Json::String(if left { "left" } else { "right" }.into()))
+    },
+}];
 
 /// `markdown` 一节。
 const MARKDOWN: &[Field] = &[

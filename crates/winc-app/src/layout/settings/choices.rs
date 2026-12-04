@@ -23,6 +23,15 @@ pub fn text_width_label(choice: winc_config::TextWidth) -> &'static str {
     }
 }
 
+/// 返回「侧栏位置」中选项 `side` 对应的名称。
+pub fn sidebar_position_label(side: winc_config::Side) -> &'static str {
+    if side.is_left() {
+        t!("settings-sidebar-position-left")
+    } else {
+        t!("settings-sidebar-position-right")
+    }
+}
+
 /// 返回「分栏预览位置」中选项 `left` 对应的名称。
 pub fn split_preview_position_label(left: bool) -> &'static str {
     if left {

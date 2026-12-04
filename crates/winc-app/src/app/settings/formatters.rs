@@ -487,6 +487,7 @@ impl App {
             | Setting::AiProtocol
             | Setting::DropFolder
             | Setting::TreeSortOrder
+            | Setting::SidebarPosition
             | Setting::FindInFiles
             | Setting::AutoSave
             | Setting::CursorStyle
@@ -520,6 +521,7 @@ impl App {
                     Setting::GitLogPlacement => MenuTarget::LogPlacement,
                     Setting::DropFolder => MenuTarget::DropFolder,
                     Setting::TreeSortOrder => MenuTarget::TreeSortOrder,
+                    Setting::SidebarPosition => MenuTarget::SidebarPosition,
                     Setting::FindInFiles => MenuTarget::SearchStyle,
                     Setting::AutoSave => MenuTarget::AutoSave,
                     Setting::CursorStyle | Setting::TerminalCursorStyle => {

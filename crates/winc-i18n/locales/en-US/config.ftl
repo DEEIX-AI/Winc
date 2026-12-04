@@ -58,6 +58,7 @@ config-language-invalid = { $name } must be auto, zh-CN, or en-US; ignored
 config-not-integer = { $name } should be an integer (currently { $value }); ignored
 config-not-string = { $name } should be a string; ignored
 config-terminal-position-invalid = { $name } should be "bottom" or "right"; ignored
+config-sidebar-position-invalid = { $name } should be "left" or "right"; ignored
 config-title-bar-style-invalid = { $name } should be "custom" or "native"; ignored
 config-option-as-meta-invalid = { $name } should be "left", "right", "both", or "none"; ignored
 config-not-array = { $name } should be an array; ignored

@@ -401,6 +401,11 @@ impl App {
                     self.set_split_preview_position(left);
                 }
             }
+            MenuTarget::SidebarPosition => {
+                if let MenuCommand::SidebarPosition(side) = command {
+                    self.set_sidebar_position(side);
+                }
+            }
             MenuTarget::TextWidth => {
                 if let MenuCommand::TextWidth(i) = command
                     && let Some(&width) = winc_config::TextWidth::ALL.get(i)

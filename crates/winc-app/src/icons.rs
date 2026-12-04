@@ -11,6 +11,8 @@ mod files;
 mod search;
 mod settings;
 mod symbols;
+#[cfg(test)]
+mod tests;
 mod writing;
 
 pub use files::*;
@@ -263,10 +265,25 @@ fn grid(extent: f32) -> f32 {
 
 /// 返回图标 `icon` 的笔画：网格中心在 `(cx, cy)`，网格边长为 `size` 逻辑像素，绕中心顺时针转过
 /// `angle` 弧度。
-fn shape(icon: Icon, (cx, cy): (f32, f32), size: f32, angle: f32) -> Strokes<40> {
+fn shape(icon: Icon, center: (f32, f32), size: f32, angle: f32) -> Strokes<40> {
+    shape_of(icon, center, size, angle, false)
+}
+
+/// 返回图标 `icon` 左右翻转后的笔画，其余参数同 [`shape`]。
+fn shape_flipped(icon: Icon, center: (f32, f32), size: f32, angle: f32) -> Strokes<40> {
+    shape_of(icon, center, size, angle, true)
+}
+
+/// 返回图标 `icon` 的笔画；`flip` 为 `true` 时在网格上左右翻转。
+///
+/// 翻转先把网格坐标的 `x` 换成 `GRID - x`：线段两端互换左右，圆心换成镜像位置，圆弧的起止角
+/// 换成 `180°` 减。圆弧的起止角这样换之后仍是起点角小于终点角，走向不变。
+fn shape_of(icon: Icon, (cx, cy): (f32, f32), size: f32, angle: f32, flip: bool) -> Strokes<40> {
     let unit = size / cpui_icons::GRID;
     let half = cpui_icons::GRID / 2.0;
     let (sin, cos) = angle.sin_cos();
+    // 左右翻转作用在网格坐标上：`x` 关于网格中线对称。
+    let grid_x = |x: f32| if flip { cpui_icons::GRID - x } else { x };
     // 屏幕坐标的 `y` 轴向下，该旋转在屏幕上表现为顺时针。
     let at = |(x, y): (f32, f32)| {
         let (dx, dy) = ((x - half) * unit, (y - half) * unit);
@@ -276,11 +293,12 @@ fn shape(icon: Icon, (cx, cy): (f32, f32), size: f32, angle: f32) -> Strokes<40>
     for part in &icon.shapes() {
         out.push(match *part {
             cpui_icons::Shape::Line { from, to } => {
+                let (from, to) = ((grid_x(from.0), from.1), (grid_x(to.0), to.1));
                 let ((x0, y0), (x1, y1)) = (at(from), at(to));
                 Stroke::Line(x0, y0, x1, y1)
             }
             cpui_icons::Shape::Circle { center, radius } => {
-                let (x, y) = at(center);
+                let (x, y) = at((grid_x(center.0), center.1));
                 Stroke::Circle(x, y, radius * unit)
             }
             cpui_icons::Shape::Arc {
@@ -289,7 +307,12 @@ fn shape(icon: Icon, (cx, cy): (f32, f32), size: f32, angle: f32) -> Strokes<40>
                 start,
                 end,
             } => {
-                let (x, y) = at(center);
+                let (x, y) = at((grid_x(center.0), center.1));
+                let (start, end) = if flip {
+                    (180.0 - end, 180.0 - start)
+                } else {
+                    (start, end)
+                };
                 let (start, end) = (start.to_radians() + angle, end.to_radians() + angle);
                 Stroke::Arc(x, y, radius * unit, start, end)
             }
@@ -309,6 +332,20 @@ fn draw(
     clip: Rect,
 ) {
     draw_turned(frame, icon, center, extent, 0.0, width, color, clip);
+}
+
+/// 绘制左右翻转的图标 `icon`，其余参数同 [`draw`]。
+fn draw_flipped(
+    frame: &mut Frame<'_>,
+    icon: Icon,
+    center: (f32, f32),
+    extent: f32,
+    width: f32,
+    color: Color,
+    clip: Rect,
+) {
+    let strokes = shape_flipped(icon, center, grid(extent), 0.0);
+    frame.stroke(strokes.as_slice(), width, color, clip);
 }
 
 /// 绘制绕中心顺时针转过 `angle` 弧度的图标 `icon`，其余参数同 [`draw`]。
@@ -684,18 +721,50 @@ fn frame_center((cx, cy): (f32, f32)) -> (f32, f32) {
 /// 绘制侧栏开关图标，16×14：线条风格，一个圆角窗框，左侧一道短竖线表示侧栏。
 ///
 /// `open` 为 `true`（侧栏显示）时竖线自上而下贯通，把窗框分成左右两栏；为 `false` 时竖线只剩中
-/// 间一段。
+/// 间一段。侧栏在窗口右边时用 [`sidebar_flipped`]，竖线换到窗框右侧。
 ///
 /// 高度取 14 逻辑像素，与窗口按钮、`files`、`search` 图标的高度一致；该值为偶数，坐标取整后
 /// 正好以 `cy` 为中心。
 pub fn sidebar(frame: &mut Frame<'_>, center: (f32, f32), open: bool, color: Color, clip: Rect) {
-    let icon = if open {
+    let center = frame_center(center);
+    draw(
+        frame,
+        sidebar_icon(open),
+        center,
+        FRAME,
+        STROKE,
+        color,
+        clip,
+    );
+}
+
+/// 绘制左右翻转的侧栏开关图标：竖线在窗框右侧，侧栏在窗口右侧时用它。
+pub fn sidebar_flipped(
+    frame: &mut Frame<'_>,
+    center: (f32, f32),
+    open: bool,
+    color: Color,
+    clip: Rect,
+) {
+    let center = frame_center(center);
+    draw_flipped(
+        frame,
+        sidebar_icon(open),
+        center,
+        FRAME,
+        STROKE,
+        color,
+        clip,
+    );
+}
+
+/// 返回侧栏开关图标：`open` 时竖线贯通，否则只剩中间一段。
+fn sidebar_icon(open: bool) -> Icon {
+    if open {
         Icon::Sidebar
     } else {
         Icon::SidebarCollapsed
-    };
-    let center = frame_center(center);
-    draw(frame, icon, center, FRAME, STROKE, color, clip);
+    }
 }
 
 /// 绘制「在对话框中打开」图标，约 13×11，与侧栏标题行上的「刷新」「全部折叠」等同高、同笔宽、

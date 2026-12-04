@@ -1341,6 +1341,17 @@ impl App {
         self.request_redraw();
     }
 
+    /// 设置侧栏在窗口的哪一侧（`sidebar.position`），并更新布局及配置文件。
+    pub(in crate::app) fn set_sidebar_position(&mut self, side: winc_config::Side) {
+        if side == self.sidebar_side() {
+            return;
+        }
+        self.config.sidebar_side = Some(side);
+        self.relayout();
+        self.save_config();
+        self.request_redraw();
+    }
+
     /// 设置终端面板的位置：`right` 为编辑区右侧，否则为下方。
     pub(in crate::app) fn set_terminal_position(&mut self, right: bool) {
         if right != self.terminal_right() {

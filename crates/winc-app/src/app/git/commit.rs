@@ -1118,7 +1118,12 @@ impl App {
             .into_iter()
             .map(|v| (v, self.view_tab_share(v)))
             .collect();
-        crate::layout::view_tabs(self.layout.sidebar_button, self.layout.sidebar, &views)
+        crate::layout::view_tabs(
+            self.layout.sidebar_button,
+            self.layout.sidebar,
+            self.layout.side,
+            &views,
+        )
     }
 
     /// 视图 `view` 那一段的显示比例：「提交」一段出现、消失途中小于 1。
@@ -1158,7 +1163,7 @@ impl App {
     /// 提交视图是否正在显示。
     pub(crate) fn commit_shown(&self) -> bool {
         self.panels.sidebar.view == crate::layout::SidebarView::Commit
-            && self.layout.sidebar.right() > 0.0
+            && self.layout.sidebar_onscreen()
     }
 
     /// 是否显示提交卡片：有改动、有进行中的合并或变基、开着「修改上一次提交」或正在提交时显示。

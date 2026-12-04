@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use cpui_render::{Color, Frame, Rect};
 
-use winc_config::ThemeChoice;
+use winc_config::{Side, ThemeChoice};
 
 use crate::app::{PICKER_PAD, PICKER_ROW, PLACES_FOOTER};
 use crate::icons;
@@ -34,10 +34,12 @@ pub use wrap::wrap_text;
 pub struct Layout {
     /// 整个窗口。
     pub window: Rect,
+    /// 侧栏在窗口的哪一侧（`sidebar.position`）。绘制和点击都按它判断方向：右侧时侧栏卡片、
+    /// 分隔条和编辑区镜像到窗口右边缘，卡片内部各区域的排布不变。
+    pub side: Side,
     /// 侧栏卡片，从窗口顶部的留白之下到状态栏。
     ///
-    /// 宽度不随展开比例变化：未完全展开时左侧伸到窗口外，
-    /// 隐藏时整个位于窗口外（`right()` 不大于 0）。
+    /// 宽度不随展开比例变化：收起时整张卡片在窗口之外（左侧时在左边，右侧时在右边）。
     pub sidebar: Rect,
     /// 侧栏第二行：左边项目和分支，右端当前视图的工具。
     pub sidebar_header: Rect,
@@ -47,12 +49,15 @@ pub struct Layout {
     pub outline: Rect,
     /// 侧栏和编辑区之间可拖动的分隔条。
     pub splitter: Rect,
-    /// 侧栏开关按钮：固定在红绿灯右侧，侧栏展开、收起时都不动。
+    /// 侧栏开关按钮：靠窗口的一边。左侧时固定在红绿灯右侧，右侧时贴在卡片右端；收起后停在
+    /// 窗口的同一个角上，连着点两次不用重新定位。
     pub sidebar_button: Rect,
     /// 编辑区卡片顶部的顶栏。
     pub top_bar: Rect,
     /// 顶栏右端的窗口按钮（最小化、最大化、关闭），由应用绘制标题栏时才有，否则为空矩形；由
     /// `App::relayout` 放置。
+    ///
+    /// 右侧侧栏时它们与卡片顶部那一行在同一个角上，侧栏开关让出这一段的右端。
     pub controls: Rect,
     /// 顶栏中放置标签和新建按钮的区域。
     pub tabs: Rect,
@@ -113,6 +118,7 @@ impl Layout {
     /// - `width`、`height`：窗口的逻辑大小。
     /// - `panel_width`：侧栏完全展开时的宽度。
     /// - `shown`：侧栏露出的比例，0 为隐藏，1 为完全展开，动画中介于两者之间。
+    /// - `side`：侧栏在窗口的哪一侧；右侧时与侧栏相邻的区域镜像到窗口右边缘。
     /// - `search_rows`：查找条的行数，0 为关闭，1 为只有查找，2 为查找加替换。
     /// - `picker_rows`：快速打开面板的结果行数，0 为关闭。
     /// - `gutter_width`：行号栏的宽度。
@@ -123,6 +129,7 @@ impl Layout {
         height: f32,
         panel_width: f32,
         shown: f32,
+        side: Side,
         search_rows: usize,
         picker_rows: usize,
         gutter_width: f32,
@@ -138,12 +145,15 @@ impl Layout {
             .min((width - 320.0).max(MIN_PANEL_WIDTH))
             .round();
         let visible_w = (full_w * shown.clamp(0.0, 1.0)).round();
-        let side_x = visible_w - full_w;
-        // 侧栏占据的一列宽 `full_w`：左侧和上方留出 `ISLAND_MARGIN`，右侧留出卡片间距的一半，
-        // 其余是侧栏卡片。
+        // 侧栏占据的一列宽 `full_w`：靠窗口的一侧和上方留出 `ISLAND_MARGIN`，朝编辑区的一侧留出
+        // 卡片间距的一半，其余是侧栏卡片。收起时整张卡片滑到窗口之外，`visible_w` 是这一列还
+        // 露在窗口里的宽度。
         let m = ISLAND_MARGIN;
         let sidebar = Rect::new(
-            side_x + m,
+            match side {
+                Side::Left => (visible_w - full_w) + m,
+                Side::Right => width - visible_w + ISLAND_GAP / 2.0,
+            },
             m,
             full_w - m - ISLAND_GAP / 2.0,
             (body_h - m).max(0.0),
@@ -158,31 +168,56 @@ impl Layout {
         // 侧栏动画进行中（`shown` 小于 1）不显示分隔条，因此不能拖动；显示时宽 6 像素
         // （`ISLAND_GAP`）。
         let splitter_w = if shown >= 1.0 { 6.0 } else { 0.0 };
-        let splitter = Rect::new(visible_w - 3.0, 0.0, splitter_w, body_h);
+        let splitter = Rect::new(
+            match side {
+                Side::Left => visible_w - 3.0,
+                Side::Right => width - visible_w - 3.0,
+            },
+            0.0,
+            splitter_w,
+            body_h,
+        );
 
-        // 编辑区卡片从侧栏卡片右侧的间距之后开始；侧栏隐藏时与窗口左边缘相隔 `ISLAND_MARGIN`。
-        let main_x = (visible_w + ISLAND_GAP / 2.0).max(m);
-        let main_w = (width - m - main_x).max(0.0);
+        // 编辑区卡片从侧栏卡片朝窗口中间的一侧开始；侧栏隐藏时与窗口边缘相隔 `ISLAND_MARGIN`。
+        let main_x = match side {
+            Side::Left => (visible_w + ISLAND_GAP / 2.0).max(m),
+            Side::Right => m,
+        };
+        let main_right = match side {
+            Side::Left => width - m,
+            Side::Right => (width - visible_w - ISLAND_GAP / 2.0).min(width - m),
+        };
+        let main_w = (main_right - main_x).max(0.0);
         let top_bar = Rect::new(main_x, m, main_w, TOP_BAR);
 
-        // 侧栏开关固定在红绿灯右侧，侧栏展开、收起和动画期间位置不变，连续点击时无需重新定位。
-        // 侧栏收起时标签从开关右侧开始，与开关相隔 `TAB_GAP`，和标签之间的间距相同；
-        // 侧栏展开时开关右边是视图切换图标（`view_tabs`）。
+        // 侧栏开关靠窗口的一边：左侧时固定在红绿灯右侧，右侧时贴在卡片右端。两种位置收起后都
+        // 停在窗口的同一个角上，连着点两次不用重新定位；右侧有窗口按钮时停在它们左边（见
+        // `App::place_window_controls`）。
         let button_y = m + (TOP_BAR - BUTTON) / 2.0;
         let sidebar_button = Rect::new(
-            first_button_x(icons::SIDEBAR_WIDTH),
+            match side {
+                Side::Left => first_button_x(icons::SIDEBAR_WIDTH),
+                Side::Right => (sidebar.right() - 8.0 - BUTTON).min(width - m - 8.0 - BUTTON),
+            },
             button_y,
             BUTTON,
             BUTTON,
         );
-        let tabs_x = (main_x + TAB_INSET).max(sidebar_button.right() + TAB_GAP);
+        // 红绿灯固定在窗口左上角：右侧侧栏时标签从它们右边开始，与左侧时开关让出这一段对称。
+        let lights = traffic_lights_end();
+        let tabs_x = match side {
+            Side::Left => (main_x + TAB_INSET).max(sidebar_button.right() + TAB_GAP),
+            Side::Right if lights > 0.0 => (lights + LIGHTS_GAP).max(main_x + TAB_INSET),
+            Side::Right => main_x + TAB_INSET,
+        };
         // 标签栏延伸到顶栏右端：查找由快捷键打开，设置的入口位于菜单栏和命令面板中。
-        let tabs = Rect::new(
-            tabs_x,
-            m,
-            (top_bar.right() - 8.0 - tabs_x).max(0.0),
-            TOP_BAR,
-        );
+        // 右侧侧栏收起后开关停在这一行的右端，标签栏让出这一块（开关还在侧栏卡片里时
+        // 它在编辑区右边缘之外，这一行不变）。
+        let tabs_right = match side {
+            Side::Left => top_bar.right() - 8.0,
+            Side::Right => (top_bar.right() - 8.0).min(sidebar_button.x - TAB_GAP),
+        };
+        let tabs = Rect::new(tabs_x, m, (tabs_right - tabs_x).max(0.0), TOP_BAR);
 
         let editor = Rect::new(main_x, TOP_BAR_END, main_w, (body_h - TOP_BAR_END).max(0.0));
         let gutter = Rect::new(editor.x, editor.y, gutter_width, editor.h);
@@ -217,6 +252,7 @@ impl Layout {
 
         Layout {
             window,
+            side,
             sidebar,
             sidebar_header,
             tree,
@@ -253,6 +289,17 @@ impl Layout {
     /// 返回缩略图容纳的显示行数，包含底部部分可见的一行。
     pub fn minimap_visible_rows(&self) -> usize {
         (self.minimap.h / self.minimap_row_height).ceil() as usize
+    }
+
+    /// 侧栏卡片是否露在窗口里。
+    ///
+    /// 收起时整张卡片滑到窗口之外（左侧时在左边，右侧时在右边），因此不能只看 `right()`：
+    /// 右侧收起后 `right()` 仍然大于 0。绘制和命中共用这一判断。
+    pub fn sidebar_onscreen(&self) -> bool {
+        match self.side {
+            Side::Left => self.sidebar.right() > 0.0,
+            Side::Right => self.sidebar.x < self.window.right(),
+        }
     }
 }
 

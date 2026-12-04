@@ -1373,5 +1373,11 @@ pub(in crate::view) fn draw_sidebar_button(app: &App, frame: &mut Frame<'_>) {
 
     let hovered = app.pointer.hover == Hover::SidebarButton;
     draw_button(frame, p, button, app.layout.window, hovered, false);
-    icons::sidebar(frame, center(button), open, p.text_muted, button);
+    // 竖线表示侧栏所在的一侧：侧栏在窗口右边时图标翻过来。
+    let icon = if app.layout.side.is_left() {
+        icons::sidebar
+    } else {
+        icons::sidebar_flipped
+    };
+    icon(frame, center(button), open, p.text_muted, button);
 }

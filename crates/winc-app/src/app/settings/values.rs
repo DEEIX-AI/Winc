@@ -43,6 +43,12 @@ impl App {
         } else if setting == Setting::DropFolder {
             let choice = self.config.drop_folder.unwrap_or_default();
             (crate::layout::drop_folder_label(choice).to_owned(), false)
+        } else if setting == Setting::SidebarPosition {
+            let side = self.config.sidebar_side.unwrap_or_default();
+            (
+                crate::layout::sidebar_position_label(side).to_owned(),
+                false,
+            )
         } else if setting == Setting::TreeSortOrder {
             let choice = self.config.tree_sort_order.unwrap_or_default();
             (

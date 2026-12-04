@@ -514,6 +514,7 @@ fn round_trips_through_json() {
         preview_on_click: Some(true),
         tree_auto_reveal: Some(false),
         tree_sort_order: Some(TreeSortOrder::Modified),
+        sidebar_side: Some(Side::Right),
         external_terminal: Some("test-terminal".to_string()),
         vim_enabled: Some(true),
         vim_clipboard: Some(VimClipboard::Always),
@@ -1129,4 +1130,29 @@ fn bracket_guides_read_their_values() {
     let (config, problems) = Config::parse(r#"{"editor":{"bracketPairGuides":"all"}}"#);
     assert_eq!(config.bracket_pair_guides, None);
     assert!(!problems.is_empty());
+}
+
+/// `sidebar.position` 默认在左侧，两个取值都能读入并写出，其余取值报告问题。
+#[test]
+fn sidebar_position_defaults_to_left_and_round_trips() {
+    let (unset, problems) = Config::parse("{}");
+    assert!(problems.is_empty());
+    assert_eq!(unset.sidebar_side, None);
+    assert_eq!(unset.sidebar_side.unwrap_or_default(), Side::Left);
+    assert!(!unset.to_json().contains("sidebar"));
+
+    for (value, side) in [("left", Side::Left), ("right", Side::Right)] {
+        let json = format!(r#"{{"sidebar":{{"position":"{value}"}}}}"#);
+        let (config, problems) = Config::parse(&json);
+        assert!(problems.is_empty(), "{value}: {problems:?}");
+        assert_eq!(config.sidebar_side, Some(side));
+        let saved = config.to_json();
+        assert!(saved.contains(&format!(r#""position": "{value}""#)));
+        assert_eq!(Config::parse(&saved), (config, Vec::new()));
+    }
+
+    let (invalid, problems) = Config::parse(r#"{"sidebar":{"position":"top"}}"#);
+    assert_eq!(invalid.sidebar_side, None);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("sidebar.position"));
 }
