@@ -784,6 +784,8 @@ pub const SCROLLBAR_END: f32 = 6.0;
 pub const SCROLLBAR_THUMB: f32 = 6.0;
 /// 滑块离卡片边缘的距离（逻辑像素）：紧贴着卡片的右边（水平滚动条是下边），只留一线。
 pub const SCROLLBAR_INSET: f32 = 1.0;
+/// 文件树和结果列表的圆角行底色在右侧的缩进：与滑块之间留 1 逻辑像素。
+pub const SCROLLBAR_ROW_INSET: f32 = SCROLLBAR_INSET + SCROLLBAR_THUMB + 1.0;
 /// 加载图标每秒旋转的圈数（圈）。
 ///
 /// 1.25 圈每秒即 0.8 秒一圈：同步、提交、刷新的图标都按它转，转速一致。

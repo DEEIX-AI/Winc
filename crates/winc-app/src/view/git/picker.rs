@@ -3,9 +3,8 @@
 //! 卡片、行高和选中行的强调色实底都与窗口内绘制的菜单相同；顶部多一个内嵌的搜索框，底部多一栏新建的
 //! 入口。选中项跟着鼠标走，行尾的「⋯」只在选中的一行。
 //!
-//! 卡片里的竖线从上到下是同几条：搜索框、选中行的底色、分隔线和底栏的按钮两边对着 `GUTTER`，它们里
-//! 面的内容对着 `CONTENT`；放大镜、勾、箭头和底栏的加号是一列，搜索框的字、分组标题、各行的名字和底
-//! 栏第一个入口的字是一列。
+//! 搜索框、分隔线和底栏的按钮对着 `GUTTER`。选中行的底色沿用左侧边距，右侧给滚动条留出空间。
+//! 放大镜、勾、箭头和底栏的加号是一列，搜索框的字、分组标题、各行的名字和底栏第一个入口的字是一列。
 
 use std::f32::consts::FRAC_PI_2;
 use std::ops::Range;
@@ -23,7 +22,7 @@ use crate::app::{Focus, PICKER_ROW, PickerPart};
 use crate::layout::PickerParts;
 use crate::view::*;
 
-/// 搜索框、选中行的底色、分隔线和底栏的按钮离卡片边的距离（逻辑像素）。
+/// 搜索框、分隔线和底栏的按钮离卡片边的距离（逻辑像素）。
 const GUTTER: f32 = 6.0;
 /// 内容离卡片左右边的距离（逻辑像素）：`GUTTER` 里面再留 8。
 const CONTENT: f32 = 14.0;
@@ -273,7 +272,7 @@ impl Line {
         let hovered = app.overlays.picker.fold.is_none()
             && matches!(app.pointer.hover,
                 Hover::PickerRow(r) | Hover::PickerPart(PickerPart::More(r)) if r == i);
-        let band = row.inset(GUTTER, 1.0);
+        let band = result_row_background(row);
         let (text, dim) = if selected {
             frame.rect_clipped(band, RADIUS_ROW, p.accent_fill, clip);
             band_ink(p)

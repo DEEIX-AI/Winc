@@ -1086,6 +1086,17 @@ fn draw_result_scrollbar(
     }
 }
 
+/// 选中和悬停底色沿用文件树的右侧缩进，筛选前后宽度一致。
+fn result_row_background(row: Rect) -> Rect {
+    let band = row.inset(6.0, 1.0);
+    Rect::new(
+        band.x,
+        band.y,
+        (row.right() - SCROLLBAR_ROW_INSET - band.x).max(0.0),
+        band.h,
+    )
+}
+
 /// 绘制滚动条的滑块：宽 6 逻辑像素（`SCROLLBAR_THUMB`）的细条，颜色和不透明度按 `look`。
 ///
 /// 鼠标位于滑块的可点击区域内或滑块正在被拖动时颜色加深；宽度不随颜色变化，鼠标进出时

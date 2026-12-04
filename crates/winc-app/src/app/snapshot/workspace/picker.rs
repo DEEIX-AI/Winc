@@ -7,6 +7,54 @@ use super::*;
 use crate::layout::ResultList;
 
 #[test]
+fn picker_row_backgrounds_leave_a_small_gap_before_the_thumb() {
+    let dir = sample_folder("picker-scrollbar-gutter");
+    for i in 0..20 {
+        std::fs::write(dir.join(format!("gutter-other-{i:02}.txt")), "").unwrap();
+    }
+    for i in 0..3 {
+        std::fs::write(dir.join(format!("gutter-visible-{i}.txt")), "").unwrap();
+    }
+    let mut app = app_with(&dir, false);
+    app.open_picker();
+
+    for (query, overflows) in [("gutter-", true), ("gutter-visible-", false)] {
+        app.overlays.picker.input.set_text(query);
+        app.picker_refresh();
+        app.relayout();
+        let parts = PickerParts::new(app.layout.picker);
+        let rows = [0, 1].map(|i| parts.row(i, 0.0));
+        app.on_mouse_move(rows[1].x + 24.0, rows[1].y + rows[1].h / 2.0);
+        if overflows {
+            shoot_if_asked(&mut app, "picker-scrollbar-gutter");
+        } else {
+            paint(&mut app);
+        }
+        assert_eq!(app.pointer.hover, Hover::PickerRow(1));
+        assert_eq!(
+            app.picker_results_geometry().unwrap().thumb().is_some(),
+            overflows
+        );
+
+        let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+        let pixel = |x: f32, y: f32| {
+            let x = (x * SCALE) as usize;
+            let y = (y * SCALE) as usize;
+            image.pixels[y * image.width as usize + x]
+        };
+        for row in rows {
+            let y = row.y + row.h / 2.0;
+            // 在底色右边缘的两侧取样，空隙的位置离滑块左边还有半个逻辑像素。
+            let band = pixel(row.right() - 8.5, y);
+            let gap = pixel(row.right() - 7.5, y);
+            assert!(!near(band, app.palette.popup_bg), "{query}: {row:?}");
+            assert!(near(gap, app.palette.popup_bg), "{query}: {row:?}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn quick_open_scrollbar_moves_the_view_without_accepting_a_row() {
     let dir = sample_folder("picker-scrollbar");
     for i in 0..30 {
@@ -99,6 +147,7 @@ fn switching_to_the_command_palette_reveals_its_scrollbar() {
     assert_eq!(app.overlays.picker.scroll, 0.0);
     assert!(app.picker_results_geometry().unwrap().thumb().is_some());
     assert!(app.scrollbar_tick(Instant::now()).is_some());
+    shoot_if_asked(&mut app, "command-palette-scrollbar");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

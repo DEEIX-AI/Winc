@@ -28,8 +28,8 @@ const FIELD_H: f32 = 28.0;
 const PREVIEW_HEAD: f32 = 30.0;
 /// 卡片顶边到标题行里按钮的距离（逻辑像素）；标题行下面、输入框下面也留这么多。
 const INSET: f32 = 12.0;
-/// 卡片左右两边到内容的距离（逻辑像素），同其他对话框：输入框的边框、列表和预览中选中一行的
-/// 底色、标题的左边、关闭按钮里叉的右边都在这条线上。
+/// 卡片左右两边到内容的距离（逻辑像素）。输入框的边框和预览行的底色两侧对齐在这里，结果行的
+/// 底色左侧对齐，右侧留给滚动条。
 pub(crate) const SIDE: f32 = crate::theme::SETTINGS_PAD;
 /// 快速打开面板的一行里，底色比行缩进的距离（逻辑像素，见 `draw_rows`）。
 const ROW_INSET: f32 = 6.0;
@@ -728,15 +728,16 @@ impl App {
 
     /// 返回对话框各部件的位置。
     ///
-    /// 左右两边对齐在 [`SIDE`]：输入框的边框、列表和预览中选中一行的底色、标题的左边和关闭按钮
-    /// 里叉的右边；输入的文字、列表和预览的图标在它往里的同一列（[`TEXT_X`]）。顶边到标题行、
-    /// 标题行到输入框、输入框到列表都隔 [`INSET`]。
+    /// 输入框的边框、预览行的底色、标题的左边和关闭按钮里叉的右边对齐在 [`SIDE`]。输入的文字、
+    /// 列表和预览的图标在它往里的同一列（[`TEXT_X`]）。顶边到标题行、标题行到输入框、输入框到
+    /// 列表都隔 [`INSET`]。
     pub(crate) fn search_dialog_parts(&self) -> DialogParts {
         use crate::app::PICKER_PAD;
         use crate::theme::{BUTTON, BUTTON_GAP, DIALOG_GAP};
         let card = self.search_dialog_rect();
         let row = |y: f32, h: f32| Rect::new(card.x, y, card.w, h);
-        // 列表、预览按快速打开面板的行排：行的底色从行内缩进 6，这里让行本身缩进 `SIDE - 6`。
+        // 列表和预览的行底色左边从行内缩进 `ROW_INSET`。行本身再缩进 `SIDE - ROW_INSET`，
+        // 使底色左边与输入框对齐。
         let lane = |y: f32, h: f32| {
             let inset = SIDE - ROW_INSET;
             Rect::new(card.x + inset, y, (card.w - 2.0 * inset).max(0.0), h)

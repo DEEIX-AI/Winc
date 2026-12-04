@@ -19,7 +19,7 @@ use crate::layout::{
     SidebarView, TREE_NAME_MIN, TreeTool, folding_tools, hscrollbar_thumb, tree_row_slot,
     tree_tools,
 };
-use crate::theme::SCROLLBAR_HIT;
+use crate::theme::{SCROLLBAR_HIT, SCROLLBAR_ROW_INSET};
 
 /// 绘制侧栏：
 ///
@@ -894,7 +894,10 @@ fn tree_row_pill(row: Rect, overflows: bool) -> (Rect, [f32; 4]) {
         let r = RADIUS_ROW;
         (Rect::new(row.x + 8.0, y, row.w - 8.0, h), [r, 0.0, 0.0, r])
     } else {
-        (Rect::new(row.x + 8.0, y, row.w - 16.0, h), [RADIUS_ROW; 4])
+        (
+            Rect::new(row.x + 8.0, y, row.w - 8.0 - SCROLLBAR_ROW_INSET, h),
+            [RADIUS_ROW; 4],
+        )
     }
 }
 

@@ -268,10 +268,11 @@ pub(in crate::view) fn draw_rows(
         let row = parts.row(i, scroll);
         let clip = row.intersect(list);
         let selected = i == view.selected;
+        let background = result_row_background(row);
         if selected {
-            frame.rect_clipped(row.inset(6.0, 1.0), RADIUS_ROW, p.selected, clip);
+            frame.rect_clipped(background, RADIUS_ROW, p.selected, clip);
         } else if view.hovered == Some(i) {
-            frame.rect_clipped(row.inset(6.0, 1.0), RADIUS_ROW, p.hover, clip);
+            frame.rect_clipped(background, RADIUS_ROW, p.hover, clip);
         }
 
         let cy = icon_center_y(app, row, app.fonts.ui);

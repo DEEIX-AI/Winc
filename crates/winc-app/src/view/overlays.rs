@@ -15,6 +15,9 @@ use crate::app::{
 use crate::icons::Direction;
 use crate::layout::{PickerParts, ResultList, SearchButton};
 
+/// 面板右上角的计数与命令列表的快捷键右对齐，在行底色内侧留出 6 逻辑像素。
+const PICKER_META_INSET: f32 = SCROLLBAR_ROW_INSET + 6.0;
+
 /// 绘制查找条（⌘F、⌥⌘F）：浮在编辑区右上角，内含查找输入框，展开后含替换输入框。
 pub(super) fn draw_search(app: &mut App, frame: &mut Frame<'_>) {
     // 绘制时需要更新输入框中记录的几何信息：先将输入框从 `app` 中取出，绘制后放回。
@@ -298,7 +301,7 @@ fn draw_pick_row(app: &App, frame: &mut Frame<'_>, row: Rect, i: usize, clip: Re
     } else {
         return;
     };
-    frame.rect_clipped(row.inset(6.0, 1.0), RADIUS_ROW, color, clip);
+    frame.rect_clipped(result_row_background(row), RADIUS_ROW, color, clip);
 }
 
 /// 绘制快速打开卡片（⌘P）：上方是输入框，下方是结果列表。
@@ -396,7 +399,7 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
             }
         };
         let hint_w = frame.measure(Font::ui(app_mut.fonts.ui_small), &total);
-        let hint_x = bar.right() - 14.0 - hint_w;
+        let hint_x = bar.right() - PICKER_META_INSET - hint_w;
         ui_text_small(frame, app_mut, hint_x, bar, &total, p.text_dim, bar);
         hint_x
     };
@@ -646,7 +649,7 @@ fn draw_remote_rows(
         let selected = i == app.overlays.picker.selected;
         draw_pick_row(app, frame, row, i, clip);
         if !selected && app.pointer.hover == Hover::PickerPart(forget) {
-            frame.rect_clipped(row.inset(6.0, 1.0), RADIUS_ROW, p.hover, clip);
+            frame.rect_clipped(result_row_background(row), RADIUS_ROW, p.hover, clip);
         }
         let cy = icon_center_y(app, row, app.fonts.ui);
         // 各种图标的中心与文件图标的中心对齐。
@@ -796,7 +799,7 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         let clip = row.intersect(list);
         draw_pick_row(app, frame, row, i, clip);
 
-        let mut right = row.right() - 14.0;
+        let mut right = row.right() - PICKER_META_INSET;
         if let Some(shortcut) = keymap::shortcut(action) {
             right -= frame.measure(Font::ui(app.fonts.ui_small), &shortcut);
             ui_text_small(frame, app, right, row, &shortcut, p.text_dim, clip);
@@ -1134,7 +1137,7 @@ fn draw_folder_rows(
             Hover::PickerRow(r) | Hover::PickerPart(PickerPart::ForgetFolder(r)) if r == i);
         draw_pick_row(app, frame, row, i, clip);
         if !selected && app.pointer.hover == Hover::PickerPart(forget) {
-            frame.rect_clipped(row.inset(6.0, 1.0), RADIUS_ROW, p.hover, clip);
+            frame.rect_clipped(result_row_background(row), RADIUS_ROW, p.hover, clip);
         }
 
         // 目录图标与文件列表的文件图标、输入框的放大镜在同一条竖直轴线上。
