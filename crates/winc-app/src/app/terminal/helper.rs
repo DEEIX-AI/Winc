@@ -12,14 +12,11 @@ impl App {
 
     /// 一栏在 `card` 时竖向终端列表的区域。
     fn terminal_tab_list_in(&self, card: Rect) -> Option<Rect> {
-        if self.terminal_in_editor() {
-            return None;
-        }
         let shown = self
             .terminal
             .strip
             .position
-            .share(self.config.terminal_vertical_tabs == Some(true));
+            .share(self.terminal_tabs_on_right());
         if shown <= 0.0 {
             return None;
         }
@@ -36,9 +33,12 @@ impl App {
         })
     }
 
-    /// 竖向列表中的终端条目区域，顶部留给新建入口。
+    /// 竖向列表中的终端条目区域。面板列表的顶部留给新建入口。
     pub(crate) fn terminal_tab_rows(&self) -> Option<Rect> {
         let list = self.terminal_tab_list()?;
+        if self.terminal_in_editor() {
+            return Some(list);
+        }
         let top =
             (list.y + crate::theme::TREE_ROW + strip::TAB_GAP + strip::LIST_GAP).min(list.bottom());
         Some(Rect::new(list.x, top, list.w, list.bottom() - top))

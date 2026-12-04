@@ -175,9 +175,15 @@ impl Strip {
 }
 
 impl App {
+    /// 有拆分时在右侧列出各个窗格，便于直接切换或关闭。
+    pub(crate) fn terminal_tabs_on_right(&self) -> bool {
+        (self.config.terminal_vertical_tabs == Some(true) && !self.terminal_in_editor())
+            || self.terminal.tabs.iter().any(|tab| tab.pane_count() > 1)
+    }
+
     /// 排版前记录标签位置变化：先按显示比例让出宽度，内容使用与侧栏相同的淡入、淡出曲线。
     pub(crate) fn note_terminal_tab_position(&mut self) {
-        let vertical = self.config.terminal_vertical_tabs == Some(true);
+        let vertical = self.terminal_tabs_on_right();
         let animate = self.animations_on();
         let position = &self.terminal.strip.position;
         let clock = if animate

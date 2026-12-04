@@ -4,7 +4,7 @@ use super::*;
 use crate::app::terminal::{HeaderHit, TermTab};
 use crate::app::workspace::panes::TabDrop;
 use winc_editor::panes::Axis;
-use winc_pty::protocol::{Event, FromHelper, Line};
+use winc_pty::protocol::{Event, FromHelper, Line, Modes};
 
 fn terminal_app(name: &str) -> (App, PathBuf, DocumentId) {
     let dir = sample_folder(name);
@@ -71,6 +71,79 @@ fn terminal_copy_and_paste_follow_the_find_focus() {
     app.set_clipboard("other".into(), false);
     assert!(press(&mut app, &["term"], Char('c')));
     assert_eq!(app.clipboard.copied.as_deref(), Some("absent"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn splitting_shows_pane_close_buttons_outside_the_terminal_grid() {
+    let (mut app, dir, _) = terminal_app("terminal-split-list");
+    let size = app.terminal_size();
+    assert!(app.terminal_tab_list().is_none());
+    app.terminal.tabs[0].modes.set(Modes::MOUSE_PRESS, true);
+    crate::app::terminal::insert_pane(&mut app.terminal.tabs, 0, TermTab::new(2, size));
+    paint(&mut app);
+
+    let hit = |app: &App, target| {
+        app.hits
+            .terminal
+            .iter()
+            .find(|(_, kind)| *kind == target)
+            .unwrap()
+            .0
+    };
+    let row = hit(&app, HeaderHit::Pane(0, 0));
+    click(&mut app, (row.x + row.w / 2.0, row.y + row.h / 2.0));
+    let tab = app.terminal.tab().unwrap();
+    assert_eq!(tab.id, 1);
+    assert!(winc_pty::input::wants_mouse(tab.modes));
+
+    paint(&mut app);
+    let close = hit(&app, HeaderHit::ClosePane(0, 0));
+    let at = (close.x + close.w / 2.0, close.y + close.h / 2.0);
+    assert!(!app.terminal_view().contains(at.0, at.1));
+    click(&mut app, at);
+    paint(&mut app);
+
+    let tab = app.terminal.tab().unwrap();
+    assert_eq!((tab.id, tab.pane_count()), (2, 1));
+    assert!(app.terminal_tab_list().is_none());
+    assert_eq!(app.config.terminal_vertical_tabs, None);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn split_terminal_panes_can_be_closed_after_moving_to_the_editor() {
+    let (mut app, dir, _) = terminal_app("terminal-editor-split-list");
+    let size = app.terminal_size();
+    crate::app::terminal::insert_pane(&mut app.terminal.tabs, 0, TermTab::new(2, size));
+    app.terminal.tabs[0].modes.set(Modes::MOUSE_PRESS, true);
+    app.move_terminal_to_editor();
+    paint(&mut app);
+
+    let list = app.terminal_tab_list().expect("编辑区应显示拆分窗格列表");
+    assert_eq!(list.y, app.layout.editor.y);
+    assert_eq!(list.right(), app.layout.editor.right());
+    let hit = |app: &App, target| {
+        app.hits.terminal_groups[app.terminal.group_at]
+            .iter()
+            .find(|(_, kind)| *kind == target)
+            .unwrap()
+            .0
+    };
+    let row = hit(&app, HeaderHit::Pane(0, 1));
+    app.on_mouse_move(row.x + row.w / 2.0, row.y + row.h / 2.0);
+    paint(&mut app);
+    let close = hit(&app, HeaderHit::ClosePane(0, 1));
+    let at = (close.x + close.w / 2.0, close.y + close.h / 2.0);
+    assert!(list.contains(at.0, at.1));
+    assert!(!app.terminal_view().contains(at.0, at.1));
+    click(&mut app, at);
+    paint(&mut app);
+
+    let tab = app.terminal.tab().unwrap();
+    assert_eq!((tab.id, tab.pane_count()), (1, 1));
+    assert!(app.editor.active().unwrap().terminal);
+    assert!(app.terminal_tab_list().is_none());
     std::fs::remove_dir_all(dir).unwrap();
 }
 

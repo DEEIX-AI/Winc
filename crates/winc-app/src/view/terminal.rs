@@ -170,7 +170,7 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
     }
 }
 
-/// 在当前编辑器窗格绘制其终端，共用网格、拆分和查找；终端面板的标签栏不绘制。
+/// 在当前编辑器窗格绘制终端、拆分窗格列表和查找条。
 pub(in crate::view) fn draw_editor_terminal(app: &mut App, frame: &mut Frame<'_>) {
     let Some(id) = app
         .editor
@@ -193,7 +193,9 @@ pub(in crate::view) fn draw_editor_terminal(app: &mut App, frame: &mut Frame<'_>
     app.hits.terminal = Vec::new();
     app.with_terminal_group(at, |app| {
         frame.surface(app.layout.editor, app.palette.editor_bg);
+        app.note_terminal_tabs();
         draw_editor_rename(app, frame);
+        draw_tab_list(app, frame);
         draw_panes(app, frame);
         draw_find(app, frame);
         app.hits.terminal_groups[at].clone_from(&app.hits.terminal);
@@ -242,16 +244,20 @@ fn draw_editor_rename(app: &mut App, frame: &mut Frame<'_>) {
 fn draw_group(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     app.note_terminal_tabs();
     draw_header(app, frame, card);
+    draw_tab_list(app, frame);
+    draw_panes(app, frame);
+    draw_find(app, frame);
+}
+
+fn draw_tab_list(app: &mut App, frame: &mut Frame<'_>) {
     let opacity = app
         .terminal
         .strip
         .position
-        .opacity(app.config.terminal_vertical_tabs == Some(true));
+        .opacity(app.terminal_tabs_on_right());
     if opacity > 0.0 {
         frame.with_opacity(opacity, |frame| list::draw_list(app, frame));
     }
-    draw_panes(app, frame);
-    draw_find(app, frame);
 }
 
 /// 绘制当前终端标签的各个拆分：先画不在前台的，再画分隔线，最后画前台的。
@@ -897,7 +903,7 @@ fn run_buttons(app: &App, frame: &mut Frame<'_>, left: f32, end: f32, y: f32) ->
         .terminal
         .strip
         .position
-        .share(app.config.terminal_vertical_tabs == Some(true));
+        .share(app.terminal_tabs_on_right());
     let last = Rect::new(end - BUTTON, y, BUTTON, BUTTON);
     let Some(config) = app.run.current() else {
         let (title, button) = if vertical {

@@ -12,14 +12,21 @@ pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
     };
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
-    let clip = list.intersect(app.active_terminal_dock_card());
+    let editor = app.terminal_in_editor();
+    let clip = if editor {
+        list
+    } else {
+        list.intersect(app.active_terminal_dock_card())
+    };
     frame.rect_clipped(
         Rect::new(list.x, list.y, 1.0, list.h),
         0.0,
         p.separator,
         clip,
     );
-    draw_new(app, frame, list, clip);
+    if !editor {
+        draw_new(app, frame, list, clip);
+    }
     let Some(rows) = app.terminal_tab_rows() else {
         return;
     };
@@ -29,9 +36,13 @@ pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
     let count = app.terminal.tabs.len();
-    // 各条目的高度：拆分的标签多出它的各个终端那几行。
+    // 拆分标签的高度随窗格数增长，面板中还要留一行组名。
     let sizes: Vec<f32> = (app.terminal.tabs.iter())
-        .map(|tab| group_rows(tab) as f32 * TREE_ROW)
+        .map(|tab| {
+            let panes = tab.pane_count();
+            let heading = !editor && panes > 1;
+            (panes + usize::from(heading)) as f32 * TREE_ROW
+        })
         .collect();
     let offsets: Vec<f32> = std::iter::once(0.0)
         .chain(sizes.iter().scan(0.0, |y, h| {
@@ -43,9 +54,9 @@ pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
     // 前台终端换了（切换标签、在组里换终端）时把它那一行滚进视野。
     let current = app.terminal.tab().map(|tab| (tab.id, count, area.h));
     let active = app.terminal.active;
-    let focused_row = (app.terminal.tab())
-        .filter(|tab| tab.pane_count() > 1)
-        .map_or(0, |tab| 1 + tab.pane_at());
+    let focused_row = app.terminal.tab().map_or(0, |tab| {
+        tab.pane_at() + usize::from(!editor && tab.pane_count() > 1)
+    });
     let strip = &mut app.terminal.strip;
     strip.max_scroll = (total - area.h).max(0.0);
     let mut scroll = strip.scroll;
@@ -59,6 +70,7 @@ pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
     strip.start = area.y - drawn_scroll(strip.scroll);
 
     let mut rename = app.terminal.rename.take();
+    let mut row_rename = rename.as_mut().filter(|_| !editor);
     let dragged = app.dragged_terminal_tab();
     let mut lifted = None;
     for (i, offset) in offsets.iter().take(count).enumerate() {
@@ -68,12 +80,12 @@ pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
             continue;
         }
         let y = app.terminal.strip.start + offset;
-        draw_entry(app, frame, i, (area, y), clip, rename.as_mut());
+        draw_entry(app, frame, i, (area, y), clip, row_rename.as_deref_mut());
     }
     if let Some((i, y)) = lifted {
         let group = Rect::new(area.x, y, area.w, sizes[i]);
         frame.surface_clipped(group, RADIUS_ROW, p.editor_bg, clip);
-        draw_entry(app, frame, i, (area, y), clip, rename.as_mut());
+        draw_entry(app, frame, i, (area, y), clip, row_rename);
     }
     app.terminal.rename = rename;
 }
@@ -155,16 +167,7 @@ fn draw_new(app: &mut App, frame: &mut Frame<'_>, list: Rect, clip: Rect) {
     }
 }
 
-/// 标签 `tab` 在列表里占几行：拆分的标签是一行组名加上每个终端一行。
-fn group_rows(tab: &TermTab) -> usize {
-    match tab.pane_count() {
-        1 => 1,
-        n => n + 1,
-    }
-}
-
-/// 绘制第 `i` 个标签的条目：顶边在 `y`，宽同 `area`。没有拆分时是一行；拆分时是组名
-/// 一行和各个终端的行。
+/// 绘制第 `i` 个标签的条目。面板中拆分的标签有组名，编辑区只显示窗格。
 fn draw_entry(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -175,16 +178,20 @@ fn draw_entry(
 ) {
     let head = Rect::new(area.x, y, area.w, TREE_ROW);
     let panes = app.terminal.tabs[i].pane_count();
-    if panes == 1 {
+    let editor = app.terminal_in_editor();
+    if panes == 1 && !editor {
         draw_row(app, frame, i, head, clip, rename);
         return;
     }
-    draw_group_head(app, frame, i, head, clip);
+    if !editor {
+        draw_group_head(app, frame, i, head, clip);
+    }
     let ids: Vec<u16> = (app.terminal.tabs[i].split_order().iter())
         .map(|pane| pane.id)
         .collect();
     for (at, id) in ids.into_iter().enumerate() {
-        let row = Rect::new(area.x, y + (1 + at) as f32 * TREE_ROW, area.w, TREE_ROW);
+        let row_y = y + (at + usize::from(!editor)) as f32 * TREE_ROW;
+        let row = Rect::new(area.x, row_y, area.w, TREE_ROW);
         let last = at + 1 == panes;
         draw_pane_row(
             app,
@@ -269,19 +276,23 @@ fn draw_pane_row(
         return;
     };
     let hovered = matches!(app.pointer.hover, Hover::TerminalHeader(HeaderHit::Pane(j, k) | HeaderHit::ClosePane(j, k)) if (j, k) == (i, at));
-    // 连线：竖线从组名下面接到这一行（不是最后一个时穿过这一行），横线接到序号前。
-    let trunk = (row.x + 14.0).round();
     let cy = (row.y + row.h / 2.0).round();
-    let bottom = if last { cy } else { row.bottom() };
-    let guide = p.indent_guide;
-    frame.rect_clipped(
-        Rect::new(trunk, row.y, 1.0, bottom - row.y),
-        0.0,
-        guide,
-        clip,
-    );
-    frame.rect_clipped(Rect::new(trunk, cy, 6.0, 1.0), 0.0, guide, clip);
-    let body = Rect::new(row.x + 22.0, row.y, (row.w - 22.0).max(0.0), row.h);
+    let body = if app.terminal_in_editor() {
+        row
+    } else {
+        // 竖线从组名接到最后一个窗格，横线接到序号前。
+        let trunk = (row.x + 14.0).round();
+        let bottom = if last { cy } else { row.bottom() };
+        let guide = p.indent_guide;
+        frame.rect_clipped(
+            Rect::new(trunk, row.y, 1.0, bottom - row.y),
+            0.0,
+            guide,
+            clip,
+        );
+        frame.rect_clipped(Rect::new(trunk, cy, 6.0, 1.0), 0.0, guide, clip);
+        Rect::new(row.x + 22.0, row.y, (row.w - 22.0).max(0.0), row.h)
+    };
     if focused || hovered {
         let color = if focused { p.selected } else { p.hover };
         frame.rect_clipped(body, RADIUS_ROW, color, clip);
