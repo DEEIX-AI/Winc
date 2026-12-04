@@ -63,6 +63,7 @@ pub const ACTIONS: &[Action] = {
         OpenRecentFile,
         Save,
         SaveAs,
+        SaveAll,
         CloseTab,
         CloseOtherTabs,
         CloseAllTabs,

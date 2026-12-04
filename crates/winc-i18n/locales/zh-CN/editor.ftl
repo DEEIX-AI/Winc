@@ -75,6 +75,8 @@ editor-places-search-count = { $count } 个结果
 editor-places-no-match = 无匹配的位置
 editor-places-usages-suffix = { " " }的用法
 editor-places-definitions-suffix = { " " }的定义
+editor-places-definitions = 定义
+editor-places-usages = 用法
 editor-places-bookmarks = 书签
 
 ## 差异视图。

@@ -296,6 +296,7 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
         error: None,
         rename: None,
         contents: None,
+        save: None,
     };
     app.panels.name_input = Some(new_input(&root.join("src"), "made.rs"));
     app.submit_name_input();

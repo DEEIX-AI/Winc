@@ -1086,6 +1086,11 @@ impl App {
                 }
                 return;
             }
+            // 位置浮窗中 `⌘↩` 把列出的条目放进底部面板，与在文件中查找的对话框相同。
+            Key::Named(NamedKey::Enter) if cmd && self.overlays.picker.places.is_some() => {
+                self.pin_places();
+                return;
+            }
             Key::Named(NamedKey::Enter) => {
                 self.picker_accept();
                 return;

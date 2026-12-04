@@ -28,6 +28,9 @@ pub struct NameInput {
     pub rename: Option<(PathBuf, bool)>,
     /// 把文本或图片粘贴为新文件时要写入的内容；新建空文件、目录或改名时为 `None`。
     pub contents: Option<Vec<u8>>,
+    /// 把标签拖到文件树上另存的未命名文档：新建成功后文档保存到新文件，不另开标签；其余情况为
+    /// `None`。
+    pub save: Option<DocumentId>,
 }
 
 /// 返回文件树的最大滚动位置（逻辑像素）。
@@ -786,7 +789,7 @@ impl App {
         } else {
             EntryKind::File
         };
-        self.open_new_entry(kind, TextField::default(), None);
+        self.open_new_entry(kind, TextField::default(), None, None);
     }
 
     /// 与新建文件相同，插入一行用于输入名字，新文件的内容为 `contents`（粘贴的文本或图片）。
@@ -794,23 +797,36 @@ impl App {
     /// 输入框中填好建议的名字 `name`，并选中扩展名之前的部分，直接键入即替换主名；
     /// 按 `↩` 用该名字新建。
     pub(in crate::app) fn start_pasted_entry(&mut self, name: String, contents: Vec<u8>) {
-        let mut field = TextField::default();
-        field.set_text(&name);
-        let stem = name.rfind('.').filter(|&dot| dot > 0).unwrap_or(name.len());
-        field.set_caret(0, false);
-        field.set_caret(stem, true);
-        self.open_new_entry(EntryKind::File, field, Some(contents));
+        self.open_new_entry(EntryKind::File, name_field(&name), Some(contents), None);
     }
 
-    /// 插入输入名字的那一行：新建 `kind`，输入框为 `field`，新文件的内容为 `contents`。
-    fn open_new_entry(&mut self, kind: EntryKind, field: TextField, contents: Option<Vec<u8>>) {
+    /// 把未命名的文档 `id` 的标签拖到文件树中的目录 `dir` 上：与新建文件相同，在 `dir` 中插入一行
+    /// 用于输入名字，填好另存时默认的名字（见 [`App::save_name`]）并选中主名；按 `↩` 在该目录中
+    /// 新建文件，文档保存到其中。
+    pub(in crate::app) fn start_save_entry(&mut self, id: DocumentId, dir: PathBuf) {
+        let name = self.save_name(id);
+        self.open_new_entry(EntryKind::File, name_field(&name), None, Some((id, dir)));
+    }
+
+    /// 插入输入名字的那一行：新建 `kind`，输入框为 `field`，新文件的内容为 `contents`；`save` 为
+    /// （另存的文档，所在的目录），没有时在选中的那一行所在的目录中新建。
+    fn open_new_entry(
+        &mut self,
+        kind: EntryKind,
+        field: TextField,
+        contents: Option<Vec<u8>>,
+        save: Option<(DocumentId, PathBuf)>,
+    ) {
         self.bars.goto_input = None;
         let Some(ws) = self.editor.workspace.as_mut() else {
             self.flash(winc_i18n::t!("workspace-open-folder-first"));
             return;
         };
 
-        let dir = ws.target_dir();
+        let (save, dir) = match save {
+            Some((id, dir)) => (Some(id), dir),
+            None => (None, ws.target_dir()),
+        };
         let at = (dir != ws.root).then(|| ws.row_of(&dir)).flatten();
         let (index, depth) = match at {
             Some(at) => (at + 1, ws.rows()[at].depth + 1),
@@ -834,6 +850,7 @@ impl App {
             error: None,
             rename: None,
             contents,
+            save,
         });
         self.focus = Focus::Prompt;
         self.ime.field_preedit.clear();
@@ -938,7 +955,14 @@ impl App {
                     Focus::Editor
                 };
 
-                if entry.kind == EntryKind::File {
+                if let Some(id) = entry.save {
+                    // 新建的空文件由文档的内容写入：新建时已确认名字没有被占用。
+                    if self.save_document(id, Some(path.clone()))
+                        && let Some(index) = self.editor.index_of(id)
+                    {
+                        self.activate_tab(index);
+                    }
+                } else if entry.kind == EntryKind::File {
                     self.open_path(&path);
                 }
 
@@ -1080,4 +1104,14 @@ impl Default for TreeState {
             dragged_out: Vec::new(),
         }
     }
+}
+
+/// 返回填好名字 `name` 的输入框，选中扩展名之前的部分：直接键入即替换主名。
+fn name_field(name: &str) -> TextField {
+    let mut field = TextField::default();
+    field.set_text(name);
+    let stem = name.rfind('.').filter(|&dot| dot > 0).unwrap_or(name.len());
+    field.set_caret(0, false);
+    field.set_caret(stem, true);
+    field
 }

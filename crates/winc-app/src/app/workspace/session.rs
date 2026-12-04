@@ -27,6 +27,8 @@ pub enum StartAction {
     ForgetFile(usize),
     /// 询问是否清空最近列表。
     ClearRecent,
+    /// 最近列表末尾的「更多…」：在「打开最近的项目」面板中查找未列出的各项。
+    MoreRecent,
     /// 从最近列表中移除一项（悬停时右端的 ✕），参数为列表下标（从 0 起）。
     Forget(usize),
     /// 「首次设置」：弹出「语言」菜单。
@@ -818,6 +820,7 @@ impl App {
                 }
             }
             StartAction::ClearRecent => self.ask_clear_recent(),
+            StartAction::MoreRecent => self.open_recent_folders(),
             StartAction::Forget(index) => {
                 if let Some(folder) = self.state.recent.get(index).cloned() {
                     self.remove_recent(folder, true);

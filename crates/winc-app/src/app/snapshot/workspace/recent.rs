@@ -1,5 +1,6 @@
 //! 最近打开的目录（`⌃R`）的测试：列出与筛选、再按一次往下选、打开、移除、已不存在的目录，
-//! 按住 `⌥` 在新窗口打开；本窗口最近打开的文件（「打开最近的文件」）。
+//! 按住 `⌥` 在新窗口打开，开始页和项目名菜单中的入口；本窗口最近打开的文件（「打开最近的
+//! 文件」）。
 
 use super::*;
 use crate::keymap::Action;
@@ -72,6 +73,35 @@ fn recent_folders_are_listed_filtered_and_opened_from_the_keyboard() {
     let _ = std::fs::remove_dir_all(&alpha);
     let _ = std::fs::remove_dir_all(&bravo);
     let _ = std::fs::remove_dir_all(charlie.parent().unwrap());
+}
+
+/// 最近记录列不全时，开始页列表末尾和项目名菜单中的「更多…」打开这个面板。
+#[test]
+fn more_in_the_start_page_and_the_project_menu_opens_the_panel() {
+    use crate::app::StartAction;
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget};
+
+    let mut app = blank_app(false);
+    let dir = std::env::temp_dir();
+    app.state.recent = (0..=winc_config::RECENT_IN_MENU)
+        .map(|i| dir.join(format!("winc-recent-more-{i}")))
+        .collect();
+    paint(&mut app);
+    let (rect, _) = *(app.hits.start.iter())
+        .find(|(_, action)| *action == StartAction::MoreRecent)
+        .unwrap();
+    app.on_mouse_move(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(app.overlays.picker.open && app.overlays.picker.folders);
+
+    app.close_picker();
+    app.open_context_menu(MenuTarget::Project, (10.0, 10.0));
+    let menu = app.overlays.context_menu.as_ref().unwrap();
+    let more = MenuEntry::Item(MenuCommand::MoreRecent, true);
+    assert!(menu.entries.contains(&more));
+    app.run_menu_command(MenuCommand::MoreRecent);
+    assert!(app.overlays.picker.open && app.overlays.picker.folders);
 }
 
 #[test]

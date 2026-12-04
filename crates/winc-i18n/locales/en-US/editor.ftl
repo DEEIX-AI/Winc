@@ -93,6 +93,8 @@ editor-places-search-count = { $count ->
 editor-places-no-match = No matching locations
 editor-places-usages-suffix = { " " }usages
 editor-places-definitions-suffix = { " " }definitions
+editor-places-definitions = Definitions
+editor-places-usages = Usages
 editor-places-bookmarks = Bookmarks
 
 ## Diff view.

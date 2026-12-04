@@ -426,12 +426,12 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         }
     };
 
-    // 拖动时（也包括从系统文件管理器拖着文件经过），作为放置目标的目录连同其已展开的子行铺一层
-    // 底色；目标是根目录时覆盖整棵树。拖动期间的展开只会是停在目录上触发的自动展开，不存在正在
-    // 收起的子行，因此 `removed` 总是空的。
+    // 拖动时（也包括从系统文件管理器拖着文件经过、拖着未命名文档的标签另存），作为放置目标的
+    // 目录连同其已展开的子行铺一层底色；目标是根目录时覆盖整棵树。拖动期间的展开只会是停在目录上
+    // 触发的自动展开，不存在正在收起的子行，因此 `removed` 总是空的。
     let target = match app.file_hover() {
         Some(DropZone::Tree(dir)) => Some(dir),
-        _ => app.tree_dragging().and_then(|d| d.target.as_ref()),
+        _ => (app.tree_dragging().and_then(|d| d.target.as_ref())).or(app.tabs.save_into.as_ref()),
     };
     if let Some(dir) = target.filter(|_| removed.is_empty()) {
         let area = if *dir == ws.root {

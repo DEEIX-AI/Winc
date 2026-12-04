@@ -149,6 +149,7 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     (OpenRecentFile, &["RecentFiles"], &[]),
     (Save, &["SaveAll"], &["workbench.action.files.save"]),
     (SaveAs, &[], &["workbench.action.files.saveAs"]),
+    (SaveAll, &[], &["workbench.action.files.saveAll"]),
     (
         CloseTab,
         &["CloseContent", "CloseEditor"],

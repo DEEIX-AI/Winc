@@ -142,6 +142,7 @@ impl App {
             ClearRecent => self.ask_clear_recent(),
             OpenRecentFile => self.open_recent_files(),
             Save => self.save_active(),
+            SaveAll => self.save_all(),
             SaveAs => {
                 if let Some(id) = self
                     .editor

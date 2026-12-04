@@ -4,6 +4,7 @@
 //!
 //! 「在底部显示」把结果放进底部面板的「搜索」标签：顶部一行是查询和结果统计，左边是各处匹配，右边是
 //! 选中处的上下文，与对话框共用查询、结果和选中项；面板标题栏上的「在对话框中打开」回到对话框。
+//! 位置浮窗（书签、用法、定义）的「在底部显示」同样放进该标签，再次查找时换回查找结果。
 
 mod rows;
 
@@ -17,7 +18,7 @@ use winc_syntax::LineState;
 use super::global::SEARCH_DELAY;
 use super::picker::PICKER_ROW;
 use super::*;
-use crate::app::editor::definition::{Place, Places};
+use crate::app::editor::definition::{Place, Places, PlacesKind};
 use crate::layout::{
     PanelButton, PickerParts, ResultList, ResultListGeometry, Scrollbar, drawn_scroll,
     scroll_to_show,
@@ -144,6 +145,12 @@ pub struct SearchDialog {
     reset_pending: bool,
     /// 结果放在底部面板的「搜索」标签中。
     pub(crate) docked: bool,
+    /// 列出的不是查找结果，而是从位置浮窗放进底部面板的书签、用法或定义（见
+    /// [`App::pin_places`]）；再次查找时换回查找结果。
+    pub(crate) pinned: Option<PlacesKind>,
+    /// 列出的是书签时，书签所在的文档、列出时文档的版本号和书签所在的行：文档修改或书签增删后
+    /// 重新列出（见 [`App::refresh_pinned_bookmarks`]）。
+    pinned_bookmarks: Option<(DocumentId, u64, Vec<usize>)>,
     /// 底部面板正在显示「搜索」标签（而不是终端）。
     pub(crate) in_panel: bool,
 }
@@ -269,6 +276,8 @@ impl App {
             });
         d.query.select_all();
         self.focus = Focus::SearchDialog;
+        self.unpin_places();
+        let d = &self.search_dialog;
         if changed || d.engine.query().is_none() {
             self.search_dialog_changed(true);
         }
@@ -311,6 +320,8 @@ impl App {
     /// 按对话框中的查询从头搜索整个目录；查询为空时清空结果。
     fn run_search_dialog(&mut self) {
         self.search_dialog.rows.reset();
+        self.search_dialog.pinned = None;
+        self.search_dialog.pinned_bookmarks = None;
         let Some(mut root) = self.editor.root().map(std::path::Path::to_path_buf) else {
             return;
         };
@@ -342,6 +353,7 @@ impl App {
 
     /// 处理延迟的搜索和后台搜索的进展；返回下一次需要唤醒的时刻。
     pub(in crate::app) fn poll_search_dialog(&mut self, now: Instant) -> Option<Instant> {
+        self.refresh_pinned_bookmarks();
         let d = &mut self.search_dialog;
         if let Some(due) = d.due {
             if now < due {
@@ -367,6 +379,9 @@ impl App {
     /// 结果变化后重新生成列表；`reset` 为 `true` 时回到第一条。
     fn sync_search_dialog(&mut self, reset: bool) {
         let d = &mut self.search_dialog;
+        if d.pinned.is_some() {
+            return;
+        }
         let version = d.engine.version();
         if d.version == Some(version) && !reset {
             return;
@@ -423,6 +438,13 @@ impl App {
         };
         let (path, line, col) = (place.path.clone(), place.line, place.col.unwrap_or(0));
         let len = d.lens.get(d.selected).copied().unwrap_or(0);
+        // 书签按文档切换：未命名的文档没有路径。
+        if let Some((id, ..)) = d.pinned_bookmarks
+            && let Some(index) = self.editor.index_of(id)
+        {
+            self.activate_tab(index);
+            return self.jump_to(line, col, len);
+        }
         if self.search_dialog.open {
             self.close_search_dialog();
         }
@@ -456,6 +478,75 @@ impl App {
         let selected = self.search_dialog.selected;
         self.search_dialog_select(ResultList::SearchDock, selected);
         self.request_redraw();
+    }
+
+    /// 把位置浮窗列出的书签、用法或定义放进底部面板的「搜索」标签，关闭浮窗（浮窗中 `⌘↩`，
+    /// Windows、Linux 上为 `Ctrl+↩`，或标题行的「在底部显示」）。
+    ///
+    /// 列出的是浮窗中的全部条目，不受筛选文字影响；之后的修改不再反映到列表中，与查找结果相同。
+    pub(in crate::app) fn pin_places(&mut self) {
+        let Some(places) = self.overlays.picker.places.clone() else {
+            return;
+        };
+        let bookmarks = (places.kind == PlacesKind::Bookmarks)
+            .then_some(self.overlays.picker.doc)
+            .flatten()
+            .and_then(|id| self.editor.document(id))
+            .map(|doc| (doc.id, doc.revision, doc.bookmark_lines().to_vec()));
+        self.close_picker();
+        let d = &mut self.search_dialog;
+        d.pinned_bookmarks = bookmarks;
+        d.rows.reset();
+        // 用法和定义标出名字；书签没有标记，预览中只铺选中行的底色。
+        d.lens = (places.items.iter())
+            .map(|place| place.marks.first().map_or(0, |mark| mark.len()))
+            .collect();
+        d.hits = (0..places.items.len()).collect();
+        d.pinned = Some(places.kind);
+        d.places = Some(places);
+        d.selected = 0;
+        d.scroll = 0.0;
+        d.stale = false;
+        d.preview_x = None;
+        self.dock_search_results();
+    }
+
+    /// 底部面板列出的是书签时，书签所在的文档修改或书签增删后重新列出：行号随修改移动，选中项
+    /// 超出范围时停在最后一条。没有变化时不做任何事，每次唤醒时调用。
+    fn refresh_pinned_bookmarks(&mut self) {
+        let Some((id, revision, lines)) = &self.search_dialog.pinned_bookmarks else {
+            return;
+        };
+        let Some(doc) = self.editor.document(*id) else {
+            return;
+        };
+        if doc.revision == *revision && doc.bookmark_lines() == lines.as_slice() {
+            return;
+        }
+        let items = crate::app::editor::bookmarks::bookmark_places(doc);
+        let now = (doc.id, doc.revision, doc.bookmark_lines().to_vec());
+        let d = &mut self.search_dialog;
+        d.lens = vec![0; items.len()];
+        d.hits = (0..items.len()).collect();
+        d.selected = d.selected.min(items.len().saturating_sub(1));
+        // 预览按（路径，行号）缓存：书签的行号不变而文字改了时同样要重新取。
+        d.context = None;
+        if let Some(places) = &mut d.places {
+            places.set_items(items);
+        }
+        d.pinned_bookmarks = Some(now);
+        self.request_redraw();
+    }
+
+    /// 底部面板的「搜索」标签换回查找结果（见 [`SearchDialog::pinned`]）。
+    fn unpin_places(&mut self) {
+        self.search_dialog.pinned_bookmarks = None;
+        if self.search_dialog.pinned.take().is_none() {
+            return;
+        }
+        self.search_dialog.rows.reset();
+        self.search_dialog.version = None;
+        self.sync_search_dialog(true);
     }
 
     /// 在底部面板中显示「搜索」标签，焦点放进结果列表。
@@ -559,17 +650,24 @@ impl App {
         })
     }
 
-    /// 返回底部面板「搜索」标签中 (`x`, `y`) 处的部位；没有显示或不在其中时返回 `None`。
+    /// 返回底部面板「搜索」标签中 (`x`, `y`) 处的部位；没有显示或不在其中时返回 `None`。列出的是
+    /// 位置浮窗放进来的条目时，顶部一行只是标题，没有查询框和搜索选项。
     pub(crate) fn docked_part_at(&self, x: f32, y: f32) -> Option<DialogPart> {
         let dock = self.docked_parts()?;
         if !self.layout.terminal.contains(x, y) || y < dock.summary.y {
             return None;
         }
-        if let Some(i) = dock.options.iter().position(|r| r.contains(x, y)) {
+        let searching = self.search_dialog.pinned.is_none();
+        if let Some(i) = (dock.options.iter().position(|r| r.contains(x, y))).filter(|_| searching)
+        {
             return Some(DialogPart::Option(i));
         }
         if dock.summary.contains(x, y) {
-            return Some(DialogPart::Query);
+            return Some(if searching {
+                DialogPart::Query
+            } else {
+                DialogPart::Body
+            });
         }
         let geometry = self.search_dialog.results_geometry(dock.list.list);
         let row = (dock.list.list.contains(x, y))
@@ -1019,6 +1117,7 @@ impl App {
         let d = &self.search_dialog;
         let place = d.places.as_ref()?.items.get(d.selected)?;
         let key = (place.path.clone(), place.line);
+        let bookmarks = d.pinned_bookmarks.as_ref().map(|(id, ..)| *id);
         let count = self.search_dialog_preview_lines();
         // 按要取的行数（而不是取到的行数）判断缓存是否够用。
         let cached = (d.context.as_ref()).filter(|c| c.at == key && c.taken >= count);
@@ -1030,7 +1129,13 @@ impl App {
             self.search_dialog.preview_x = None;
         }
         let first = key.1.saturating_sub(count / 2);
-        let open = (self.editor.documents.iter_mut()).find(|doc| doc.path.as_ref() == Some(&key.0));
+        // 列出的是书签时按书签所在的文档取：未命名的文档没有路径。
+        let open = match bookmarks {
+            Some(id) => self.editor.document_mut(id),
+            None => {
+                (self.editor.documents.iter_mut()).find(|doc| doc.path.as_ref() == Some(&key.0))
+            }
+        };
         let (lines, state): (Vec<String>, LineState) = match open {
             Some(doc) => {
                 let state = (doc.highlight_state(first, CONTEXT_STATE_BUDGET))

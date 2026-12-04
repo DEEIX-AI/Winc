@@ -31,14 +31,17 @@ const URGENCY_DECAY: f32 = 0.8;
 /// 小于一个像素的差别看不出来；目标每帧重新计算，不能因此把动画当成被滚动打断。
 const SAME_SPOT: f32 = 0.1;
 
-/// 主光标所在的文档和字符偏移；它改变时开始一次新的移动。
+/// 主光标所在的文档和位置；它改变时开始一次新的移动。
+///
+/// 位置在编辑区是字符偏移，在 Markdown 预览中是原文的字节偏移。两者不会同时绘制，切换显示
+/// 方式时清除动画状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct CaretKey {
     doc: DocumentId,
     pos: usize,
 }
 
-/// 光标在屏幕上的位置，以及它所在的文档和字符偏移。
+/// 光标在屏幕上的位置，以及它所在的文档和位置（见 [`CaretKey`]）。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CaretTarget {
     key: CaretKey,
@@ -49,7 +52,7 @@ pub(crate) struct CaretTarget {
 }
 
 impl CaretTarget {
-    /// 返回文档 `doc` 中字符偏移 `pos` 处的光标矩形 `rect`。
+    /// 返回文档 `doc` 中位置 `pos`（见 [`CaretKey`]）处的光标矩形 `rect`。
     pub(crate) fn new(doc: DocumentId, pos: usize, rect: Rect, follow_scroll: bool) -> Self {
         Self {
             key: CaretKey { doc, pos },
@@ -62,7 +65,7 @@ impl CaretTarget {
 /// 主光标的移动动画。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CaretMotion {
-    /// 光标所在的文档和字符偏移。
+    /// 光标所在的文档和位置。
     key: CaretKey,
     /// 动画起点和当前目标（逻辑像素）。
     from: Rect,

@@ -52,6 +52,8 @@ pub enum Action {
     OpenRecentFile,
     Save,
     SaveAs,
+    /// 依次保存所有有未保存修改的文档，未命名的逐个选择保存位置。
+    SaveAll,
     CloseTab,
     CloseOtherTabs,
     CloseAllTabs,

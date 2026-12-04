@@ -128,9 +128,16 @@ fn draw_start(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
     let actions = actions(app);
     let actions_h = SECTION_TITLE + actions.len() as f32 * ROW;
     let available = (editor.h - 16.0 - title_h - GAP - actions_h - GAP - SECTION_TITLE) / ROW;
-    let limit = (available as usize).min(MAX_SHOWN);
+    let fits = available as usize;
+    let mut limit = fits.min(MAX_SHOWN);
+    // 列不全时末尾加一行「更多…」，打开「打开最近的项目」面板查找其余各项；它占用一行时少列
+    // 一项最近记录。
+    let more = limit > 0 && app.state.recent.len() + app.state.recent_files.len() > limit;
+    if more && limit == fits {
+        limit -= 1;
+    }
     let rows = recent_rows(&app.state, limit);
-    let recent = rows.len();
+    let recent = rows.len() + usize::from(more);
     let recent_h = if recent > 0 {
         GAP + SECTION_TITLE + recent as f32 * ROW
     } else {
@@ -273,6 +280,21 @@ fn draw_start(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
         app.hits.start.push((close, forget));
         app.hits.start.push((row, open));
         y += ROW;
+    }
+
+    if more {
+        let row = Rect::new(x, y, w, ROW);
+        let action = StartAction::MoreRecent;
+        draw_row_bg(app, frame, row, action);
+        // 放大镜同其他查找入口：面板中可按名称查找全部最近记录。
+        let cy = icon_center_y(app, row, app.fonts.ui);
+        icons::search(frame, (row.x + 18.0, cy), 1.0, p.text_muted, editor);
+        let label = t!("workspace-recent-more");
+        ui_text(frame, app, row.x + 36.0, row, label, p.text_muted, editor);
+        if let Some(key) = keymap::shortcut(Action::OpenRecent) {
+            draw_keycap(app, frame, row.inset(6.0, 0.0), &key, editor);
+        }
+        app.hits.start.push((row, action));
     }
 }
 
@@ -780,6 +802,7 @@ fn action_icon(app: &App, frame: &mut Frame<'_>, action: StartAction, row: Rect)
         | StartAction::RecentFile(_)
         | StartAction::ForgetFile(_)
         | StartAction::ClearRecent
+        | StartAction::MoreRecent
         | StartAction::Language
         | StartAction::Appearance(_)
         | StartAction::Theme

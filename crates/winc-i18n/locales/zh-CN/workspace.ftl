@@ -509,4 +509,5 @@ workspace-backup-failed = 无法备份未保存的修改：{ $error }
 workspace-recent-clear = 清空
 workspace-recent-clear-title = 清空最近列表？
 workspace-recent-clear-detail = 仅移除最近打开的记录，磁盘上的文件和目录不会更改。
+workspace-recent-more = 更多…
 workspace-recent-remote = { $name }（{ $host }）

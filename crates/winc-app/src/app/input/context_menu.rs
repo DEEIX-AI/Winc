@@ -239,6 +239,8 @@ pub enum MenuCommand {
     RemoveRecentFolder(usize),
     /// 询问是否清空最近列表。
     ClearRecent,
+    /// 项目名菜单：最近列表未列全时的「更多…」，在「打开最近的项目」面板中查找其余各项。
+    MoreRecent,
     /// 项目名菜单（按住 `⌥`）：在新窗口中打开最近列表中的目录。
     OpenRecentInNewWindow(usize),
     /// 项目菜单：新建窗口。
@@ -996,6 +998,7 @@ impl MenuCommand {
                 .get(i)
                 .map_or("", |family| family.name.as_str()),
             MenuCommand::NewWindow => t!("cmd-new-window"),
+            MenuCommand::MoreRecent => t!("workspace-recent-more"),
             MenuCommand::BackgroundChoose => t!("settings-background-choose"),
             MenuCommand::BackgroundNone => t!("settings-background-none"),
             MenuCommand::PastePlain => t!("menu-paste-plain"),
@@ -1105,6 +1108,7 @@ impl MenuCommand {
             MenuCommand::ReadOnlyAll(_) => Action::ToggleReadOnlyAll,
             MenuCommand::CloseAll => Action::CloseAllTabs,
             MenuCommand::NewWindow => Action::NewWindow,
+            MenuCommand::MoreRecent => Action::OpenRecent,
             MenuCommand::OpenFolder => Action::OpenFolder,
             MenuCommand::CloseFolder | MenuCommand::CloseProject => Action::CloseFolder,
             MenuCommand::Cut => Action::Cut,

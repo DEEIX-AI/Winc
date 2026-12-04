@@ -184,6 +184,17 @@ impl App {
             .is_some_and(|glide| self.editor.active().is_some_and(|doc| doc.id == glide.doc))
     }
 
+    /// Markdown 预览是否正在平滑滚动（打字机模式或跳转过渡）。
+    ///
+    /// 这种滚动随光标移动开始，移动中的预览光标应跟着目标走；普通滚轮滚动不在此列，光标随文字
+    /// 直接移动，不额外滞后。
+    pub(crate) fn markdown_caret_scrolls(&self) -> bool {
+        self.scroll
+            .pane_glides
+            .iter()
+            .any(|glide| glide.target == ScrollTarget::Markdown)
+    }
+
     /// 结束编辑区的平滑滚动，滚动位置停在此刻屏幕上显示的位置。
     ///
     /// 用于用户直接控制滚动（按下鼠标、滚轮、触摸、拖动滚动条或缩略图）时：此后的命中测试和

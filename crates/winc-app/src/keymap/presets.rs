@@ -737,6 +737,7 @@ pub(super) const VSCODE: &[PresetRow] = &[
     // 「打开最近的文件」没有对应的命令，不绑定：`Ctrl+E` 在本方案中是快速打开。
     row(Save, Global, &["cmd+s"], &["ctrl+s"]),
     row(SaveAs, Global, &["shift+cmd+s"], &["ctrl+shift+s"]),
+    row(SaveAll, Global, &["alt+cmd+s"], &["ctrl+k s"]),
     row(CloseTab, Global, &["cmd+w"], &["ctrl+f4", "ctrl+w"]),
     row(CloseWindow, Global, &["shift+cmd+w"], &["ctrl+shift+w"]),
     row(CloseOtherTabs, Global, &["alt+cmd+t"], &[]),

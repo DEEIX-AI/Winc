@@ -241,6 +241,7 @@ impl App {
                     }
                 }
                 MenuCommand::NewWindow => self.new_window(None),
+                MenuCommand::MoreRecent => self.open_recent_folders(),
                 MenuCommand::OpenFolder => self.choose_folder_to_open(),
                 MenuCommand::AddFolder => self.ask_add_folder(),
                 MenuCommand::RenameGroup => self.ask_rename_group(),
@@ -1185,6 +1186,7 @@ impl App {
             error: None,
             rename: Some((path.to_path_buf(), expanded)),
             contents: None,
+            save: None,
         });
         self.focus = Focus::Prompt;
         self.ime.field_preedit.clear();

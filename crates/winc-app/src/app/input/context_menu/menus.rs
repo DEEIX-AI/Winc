@@ -719,8 +719,9 @@ pub fn diff_menu(right: bool, on_hunk: bool, blame: bool) -> Vec<MenuEntry> {
     menu
 }
 
-/// 返回项目名菜单的菜单项：最近的目录（不含当前目录；按住 `⌥` 时是「在新窗口中打开」），之后是「新
-/// 建窗口」「打开目录…」「关闭目录」；有 WSL 发行版时另有「打开 WSL 目录」子菜单。
+/// 返回项目名菜单的菜单项：最近的目录（不含当前目录；按住 `⌥` 时是「在新窗口中打开」），未列全
+/// 时末尾是「更多…」，之后是「新建窗口」「打开目录…」「关闭目录」；有 WSL 发行版时另有「打开
+/// WSL 目录」子菜单。
 ///
 /// `recent`、`current` 为最近列表的长度和当前目录的位置，`opened` 表示是否已打开目录。`hosts` 为
 /// `ssh` 配置中的主机数，远程模块关闭时为 `None`；有主机时「连接到 SSH 主机」是按主机列出的子
@@ -735,7 +736,8 @@ pub fn project_menu(
 ) -> Vec<MenuEntry> {
     use MenuEntry::{Alternate, Item, Separator, Submenu};
 
-    let mut menu: Vec<MenuEntry> = (0..recent)
+    let listed = recent.min(winc_config::RECENT_IN_MENU);
+    let mut menu: Vec<MenuEntry> = (0..listed)
         .filter(|&i| Some(i) != current)
         .flat_map(|i| {
             [
@@ -744,6 +746,9 @@ pub fn project_menu(
             ]
         })
         .collect();
+    if recent > listed {
+        menu.push(Item(MenuCommand::MoreRecent, true));
+    }
     if !menu.is_empty() {
         menu.push(Separator);
     }

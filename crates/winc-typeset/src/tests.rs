@@ -310,6 +310,29 @@ fn emoji_sequences_are_laid_out_as_one_piece() {
     }
 }
 
+/// 预览很窄时图的字号停在下限，不再随宽度缩小：虚线的线段长度随字号缩小，线段数随之暴增。
+#[test]
+fn narrow_previews_keep_diagram_strokes_bounded() {
+    let source = "```mermaid\nsequenceDiagram\n\
+        autonumber\n\
+        participant 前端\n\
+        participant Frontend\n\
+        participant API\n\
+        前端->>Frontend: json入参\n\
+        Frontend->>API: 原始入参\n\
+        API-->>Frontend: 返回，结果（新版）\n\
+        Frontend-->>前端: json数据\n\
+        ```\n";
+    let laid = lay(source, 1.0);
+    let strokes: usize = (laid[0].0.items.iter())
+        .map(|item| match item {
+            Item::Path { strokes, .. } => strokes.len(),
+            _ => 0,
+        })
+        .sum();
+    assert!((1..1_000).contains(&strokes), "{strokes} strokes");
+}
+
 /// 状态图中往返和并排的连线上的文字不重叠。
 #[test]
 fn edge_labels_do_not_overlap() {
