@@ -44,6 +44,8 @@ impl App {
         } else {
             t!("editor-bookmark-removed")
         });
+        // 面板里钉着书签时立刻跟上增删。
+        self.sync_bookmark_dock();
         self.request_redraw();
     }
 
@@ -107,6 +109,7 @@ impl App {
         }
         doc.clear_bookmarks();
         self.flash(t!("editor-bookmark-cleared", count = count));
+        self.sync_bookmark_dock();
         self.request_redraw();
     }
 }

@@ -103,6 +103,22 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
 /// 鼠标不在这些按钮上时为 `None`。
 fn button_tip(app: &App) -> Option<(Rect, String)> {
     Some(match app.pointer.hover {
+        Hover::PlacesDock => {
+            use crate::keymap::{KeyCode, Mods, Os, Stroke};
+            use crate::layout::TIP_KEY;
+            let mods = if cfg!(target_os = "macos") {
+                Mods::META
+            } else {
+                Mods::CTRL
+            };
+            let key = Stroke {
+                key: KeyCode::Enter,
+                mods,
+            }
+            .label(Os::CURRENT);
+            let name = t!("workspace-bookmarks-dock-button");
+            (app.places_dock_button()?, format!("{name}{TIP_KEY}{key}"))
+        }
         Hover::Search(button) => (
             SearchParts::new(app.layout.search).rect(button),
             button.label(),

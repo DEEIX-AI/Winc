@@ -3,6 +3,7 @@
 
 use super::*;
 
+mod bookmark_dock;
 mod chosen;
 pub(super) mod folders;
 #[cfg(unix)]

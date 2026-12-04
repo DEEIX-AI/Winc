@@ -44,6 +44,7 @@ impl App {
             | Focus::Tree
             | Focus::Results
             | Focus::SearchDock
+            | Focus::BookmarkDock
             | Focus::Settings
             | Focus::CommitList
             | Focus::Outline

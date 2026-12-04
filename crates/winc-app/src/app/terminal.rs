@@ -143,6 +143,12 @@ pub(crate) enum HeaderHit {
     SearchClose,
     /// 显示「搜索」标签时的「在对话框中打开」。
     SearchDialog,
+    /// 「书签」标签（当前文档的书签）。
+    BookmarkTab,
+    /// 「书签」标签的关闭按钮。
+    BookmarkClose,
+    /// 显示「书签」标签时的「在浮窗中打开」。
+    BookmarkPopup,
     /// 把面板挪到编辑区右边，或者挪回下面。
     Position,
     /// 最大化面板，或者还原（⌘⇧↩）。
@@ -545,9 +551,15 @@ impl App {
         self.request_redraw();
     }
 
+    /// 面板改为显示终端：收起面板里钉住的「搜索」「书签」标签（标签本身留着）。
+    pub(in crate::app) fn show_terminal_content(&mut self) {
+        self.search_dialog.in_panel = false;
+        self.bookmark_dock.in_panel = false;
+    }
+
     /// 打开面板、焦点放进去；还没有标签时开一个。
     fn open_terminal_panel(&mut self) {
-        self.search_dialog.in_panel = false;
+        self.show_terminal_content();
         let group = self.ensure_terminal_panel_group();
         self.blur_terminal_tab();
         self.rotate_terminal_group(group);
@@ -758,7 +770,7 @@ impl App {
             let dock = self.terminal.group_dock(self.terminal.group_at);
             self.reveal_terminal_dock(dock);
             self.set_dock_open(dock, true);
-            self.search_dialog.in_panel = false;
+            self.show_terminal_content();
             if self.terminal.height <= 0.0 {
                 self.terminal.height = DEFAULT_HEIGHT;
             }

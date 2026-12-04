@@ -2,6 +2,7 @@
 
 use super::*;
 
+pub(super) mod bookmark_dock;
 mod no_folder;
 pub(super) mod outline;
 pub(super) mod panel;

@@ -478,6 +478,8 @@ pub enum Focus {
     SearchMask,
     /// 底部面板「搜索」标签中的结果列表。
     SearchDock,
+    /// 底部面板「书签」标签中的书签列表。
+    BookmarkDock,
     /// 设置浮层中正在编辑的字体名输入框。
     Setting,
     /// 设置浮层已打开且没有输入框在编辑：方向键在设置项之间移动并修改值。
@@ -880,6 +882,8 @@ pub struct App {
     pub(crate) word_highlights: Vec<(usize, WordHighlight)>,
     /// 在文件中查找的对话框。
     pub(crate) search_dialog: workspace::search_dialog::SearchDialog,
+    /// 底部面板的「书签」标签：当前文档的书签钉在终端面板里。
+    pub(crate) bookmark_dock: workspace::bookmark_dock::BookmarkDock,
 
     // 快速打开
     /// 与磁盘的同步：目录的监视，以及文件在后台的读取、保存和改动。

@@ -305,7 +305,7 @@ impl App {
     /// 将焦点放进指定面板。上一次使用的栏属于该面板时优先使用该栏，否则使用第一栏。
     pub(in crate::app) fn focus_terminal_dock(&mut self, dock: Dock) {
         if dock == Dock::Primary {
-            self.search_dialog.in_panel = false;
+            self.show_terminal_content();
         }
         if let Some(at) = self.terminal.last_dock_group(dock) {
             self.focus_terminal_group(at);

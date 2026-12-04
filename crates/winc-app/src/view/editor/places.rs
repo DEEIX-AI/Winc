@@ -149,16 +149,29 @@ fn draw_places(app: &App, frame: &mut Frame<'_>, rect: Rect, view: &PlacesView) 
 
     if parts.footer.h > 0.0 {
         frame.rect_clipped(line(parts.footer.y), 0.0, p.separator, rect);
+        // 书签浮窗的底栏右端是「在底部显示」：文字让出它的宽度。
+        let dock = (view.places.kind == PlacesKind::Bookmarks)
+            .then(|| crate::app::workspace::bookmark_dock::dock_button(parts.footer))
+            .flatten();
         let selected = view
             .hits
             .get(view.selected)
             .and_then(|&i| view.places.items.get(i));
         if let Some(place) = selected {
             let path = format!("{}:{}", place.relative, place.line + 1);
-            let room = parts.footer.w - 2.0 * PICKER_ICON_X;
+            let reserved = dock.map_or(0.0, |button| button.w + 8.0);
+            let room = parts.footer.w - 2.0 * PICKER_ICON_X - reserved;
             let path = ellipsize(frame, &path, app.fonts.ui_small, room);
             let x = parts.footer.x + PICKER_ICON_X;
             ui_text_small(frame, app, x, parts.footer, &path, p.text_dim, rect);
+        }
+        if let Some(button) = dock {
+            let hovered = app.pointer.hover == Hover::PlacesDock;
+            if hovered {
+                frame.rect_clipped(button, RADIUS_ROW, p.hover, rect);
+            }
+            let color = if hovered { p.text } else { p.text_dim };
+            icons::panel(frame, center(button), false, color, rect);
         }
     }
 

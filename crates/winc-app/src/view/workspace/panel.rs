@@ -956,6 +956,11 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             let name = t!("workspace-search-tool-open-dialog");
             Some((rect, with_key(name, Some(Action::OpenSearchDialog))))
         }
+        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::BookmarkPopup) => {
+            let rect = app.terminal_hovered_hit(hit)?;
+            let name = t!("workspace-bookmarks-popup-button");
+            Some((rect, name.to_owned()))
+        }
         Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Hide) => {
             let rect = app.terminal_hovered_hit(hit)?;
             Some((

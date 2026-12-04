@@ -158,6 +158,19 @@ impl App {
             return;
         }
         self.dismiss_lsp_tooltip();
+        // 底部面板的「书签」标签在鼠标下时滚动列表（上面同样不能盖着别的东西）。
+        if self.bookmark_dock_part_at(x, y).is_some() && !self.covered_by_overlay(x, y) {
+            let dy = match delta {
+                MouseScrollDelta::LineDelta(_, lines) => -lines * 3.0 * crate::app::PICKER_ROW,
+                MouseScrollDelta::PixelDelta(p) => {
+                    let scale =
+                        (self.frame.renderer.as_ref()).map_or(1.0, |renderer| renderer.scale());
+                    -(p.y as f32) / scale
+                }
+            };
+            self.scroll_bookmark_dock(dy);
+            return;
+        }
         // 在文件中查找的对话框（或底部面板的「搜索」）在鼠标下、上面没有盖着别的东西时才交给它：
         // 设置、对话框、提示框、菜单和命令面板都在它上面。
         let search =

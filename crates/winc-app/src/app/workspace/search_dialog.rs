@@ -128,8 +128,8 @@ pub struct SearchDialog {
     version: Option<u64>,
     pub(crate) selected: usize,
     pub(crate) scroll: f32,
-    /// 预览区的内容，见 [`Context`]。
-    context: Option<Context>,
+    /// 预览区的内容，见 [`super::context::Context`]。
+    pub(super) context: Option<super::context::Context>,
     /// 预览区代码的横向滚动量（逻辑像素）；`None` 时自动滚到露出匹配，换了选中处时恢复为
     /// `None`。
     pub(crate) preview_x: Option<f32>,
@@ -143,19 +143,6 @@ pub struct SearchDialog {
     pub(crate) docked: bool,
     /// 底部面板正在显示「搜索」标签（而不是终端）。
     pub(crate) in_panel: bool,
-}
-
-/// 缓存的预览内容。
-struct Context {
-    /// 选中处的路径和行号。
-    at: (PathBuf, usize),
-    /// 要取的行数；文件较短时多于 `lines` 的行数。
-    taken: usize,
-    /// 首行的行号。
-    first: usize,
-    lines: Vec<String>,
-    /// 首行行首的高亮状态：跨行的结构（块注释、Vue 的 `<script>`）中的行据此着色。
-    state: LineState,
 }
 
 /// 预览没有打开的文件时，从文件开头推算高亮状态的行数上限（行）：与编辑区每帧推算的上限相同，
@@ -464,11 +451,12 @@ impl App {
             self.focus_terminal_group(group);
         }
         self.search_dialog.in_panel = true;
+        self.bookmark_dock.in_panel = false;
         self.focus = Focus::SearchDock;
         self.request_redraw();
     }
 
-    /// 关闭底部面板的「搜索」标签；面板里没有终端时一起收起。
+    /// 关闭底部面板的「搜索」标签；面板里既没有终端、也没有「书签」标签时一起收起。
     pub(in crate::app) fn close_docked_search(&mut self) {
         let d = &mut self.search_dialog;
         d.docked = false;
@@ -476,9 +464,10 @@ impl App {
         if self.focus_in_docked_search() {
             self.focus = Focus::Editor;
         }
-        if !self
-            .terminal
-            .dock_has_tabs(crate::app::terminal::Dock::Primary)
+        if !self.bookmark_dock.docked
+            && !self
+                .terminal
+                .dock_has_tabs(crate::app::terminal::Dock::Primary)
         {
             self.set_terminal_open(false);
         }
@@ -969,60 +958,29 @@ impl App {
     pub(crate) fn search_dialog_context(
         &mut self,
     ) -> Option<(usize, usize, Vec<String>, LineState)> {
-        let d = &self.search_dialog;
-        let place = d.places.as_ref()?.items.get(d.selected)?;
-        let key = (place.path.clone(), place.line);
+        let (path, line) = {
+            let d = &self.search_dialog;
+            let place = d.places.as_ref()?.items.get(d.selected)?;
+            (place.path.clone(), place.line)
+        };
         let count = self.search_dialog_preview_lines();
-        // 按要取的行数（而不是取到的行数）判断缓存是否够用。
-        let cached = (d.context.as_ref()).filter(|c| c.at == key && c.taken >= count);
-        if let Some(c) = cached {
-            // 上次没有读到内容的也记着（各行为空）：不在每一帧重新读取。
-            return (!c.lines.is_empty()).then(|| (c.at.1, c.first, c.lines.clone(), c.state));
+        // 按要取的行数（而不是取到的行数）判断缓存是否够用；上次没有读到内容的也记着（各行为
+        // 空），不在每一帧重新读取。
+        if let Some(cached) = self
+            .search_dialog
+            .context
+            .as_ref()
+            .and_then(|c| c.cached(&path, line, count))
+        {
+            return Some(cached);
         }
-        if (d.context.as_ref()).is_none_or(|c| c.at != key) {
+        if (self.search_dialog.context.as_ref()).is_none_or(|c| c.at != (path.clone(), line)) {
             self.search_dialog.preview_x = None;
         }
-        let first = key.1.saturating_sub(count / 2);
-        let open = (self.editor.documents.iter_mut()).find(|doc| doc.path.as_ref() == Some(&key.0));
-        let (lines, state): (Vec<String>, LineState) = match open {
-            Some(doc) => {
-                let state = (doc.highlight_state(first, CONTEXT_STATE_BUDGET))
-                    .unwrap_or_else(|| doc.approx_highlight_state(first));
-                let text = doc.text();
-                let lines = (first..(first + count).min(text.line_count()))
-                    .map(|l| text.line_content(l).slice().to_string())
-                    .collect();
-                (lines, state)
-            }
-            // 过大的文件不为几行预览读进内存；读不到的与之相同，记为没有内容。
-            None => {
-                let small = |m: winc_backend::fs::Metadata| m.len <= winc_editor::LARGE_FILE;
-                let bytes = (winc_backend::fs::metadata(&key.0).is_ok_and(small))
-                    .then(|| winc_backend::fs::read(&key.0).ok())
-                    .flatten()
-                    .unwrap_or_default();
-                let text = String::from_utf8_lossy(&bytes);
-                let lines = text.lines().skip(first).take(count);
-                let lines = lines.map(str::to_owned).collect();
-                let language = winc_syntax::detect(&winc_editor::display_name(&key.0));
-                // 推算只用到首行之前的内容。
-                let end = match first {
-                    0 => 0,
-                    n => (text.match_indices('\n').nth(n - 1)).map_or(text.len(), |(i, _)| i + 1),
-                };
-                let rope = ropey::Rope::from_str(&text[..end]);
-                let state = winc_editor::line_highlight_states(
-                    &rope,
-                    language,
-                    &[first],
-                    CONTEXT_STATE_BUDGET,
-                );
-                (lines, state[0])
-            }
-        };
-        let line = key.1;
-        self.search_dialog.context = Some(Context {
-            at: key,
+        let (first, lines, state) =
+            super::context::read(&mut self.editor.documents, &path, line, count);
+        self.search_dialog.context = Some(super::context::Context {
+            at: (path, line),
             taken: count,
             first,
             lines: lines.clone(),

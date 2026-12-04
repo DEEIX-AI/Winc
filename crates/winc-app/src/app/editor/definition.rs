@@ -98,6 +98,20 @@ impl Places {
         }
     }
 
+    /// 返回一个文件的书签，`origin` 是它相对已打开目录的路径（显示在标题行）。
+    ///
+    /// 书签没有名字，也没有要高亮的范围；`anchor` 只给浮窗用，固定在列表里用不到。
+    pub fn bookmarks(origin: String, items: Vec<Place>) -> Places {
+        Places {
+            kind: PlacesKind::Bookmarks,
+            name: String::new(),
+            items,
+            origin,
+            anchor: 0,
+            widest_label: Default::default(),
+        }
+    }
+
     /// 返回全部条目中最宽的「文件名 + 行号」的宽度（逻辑像素），由 `measure` 量出。
     ///
     /// 这一栏的宽度只取决于条目和字号（`sizes`：界面字号、小字号），条目在浮窗打开期间不变，
@@ -413,7 +427,7 @@ impl App {
     }
 
     /// 返回当前文档与项目搜索结果同样写法的相对路径；没有路径或没有打开目录时返回文档名。
-    fn relative_name(&self) -> String {
+    pub(in crate::app) fn relative_name(&self) -> String {
         let Some(doc) = self.editor.active() else {
             return String::new();
         };

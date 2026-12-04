@@ -10,7 +10,9 @@
 use super::*;
 
 pub(super) mod background_save;
+pub(crate) mod bookmark_dock;
 pub(super) mod compare;
+pub(super) mod context;
 mod copy_prompt;
 pub(crate) use copy_prompt::PromptCopyError;
 pub(super) mod copying;

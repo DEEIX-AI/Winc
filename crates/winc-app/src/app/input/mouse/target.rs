@@ -281,6 +281,14 @@ impl App {
             Target::Conflict(action) => Hover::ConflictButton(action),
             Target::SearchDialog(part) => Hover::SearchDialog(part),
             Target::SearchDock(part) => Hover::SearchDock(part),
+            Target::BookmarkDock(part) => Hover::BookmarkDock(part),
+            Target::Picker
+                if self
+                    .places_dock_button()
+                    .is_some_and(|rect| rect.contains(x, y)) =>
+            {
+                Hover::PlacesDock
+            }
             Target::Picker
                 if let Some(&(_, part)) =
                     (self.hits.picker_parts.iter()).find(|(rect, _)| rect.contains(x, y)) =>
@@ -664,6 +672,9 @@ impl App {
         }
         if let Some(part) = self.docked_part_at(x, y) {
             return Target::SearchDock(part);
+        }
+        if let Some(part) = self.bookmark_dock_part_at(x, y) {
+            return Target::BookmarkDock(part);
         }
         if self.terminal_contains(x, y) {
             if self
@@ -1076,6 +1087,7 @@ impl App {
                 | Target::MarkdownToc(_)
                 | Target::SearchDialog(_)
                 | Target::SearchDock(_)
+                | Target::BookmarkDock(_)
                 | Target::Prompt
                 | Target::Search
         )
@@ -1172,14 +1184,9 @@ impl App {
         };
         let part = edge.unwrap_or_else(|| self.search_dialog_part_at(x, y));
         if part.is_none()
-            && let Some(docked) = self.docked_part_at(x, y)
+            && (self.docked_part_at(x, y).is_some() || self.bookmark_dock_part_at(x, y).is_some())
         {
-            let icon = if docked == DialogPart::Query {
-                CursorIcon::Text
-            } else {
-                CursorIcon::Default
-            };
-            self.set_cursor_icon(icon);
+            self.set_cursor_icon(CursorIcon::Default);
             return;
         }
         if let Some(part) = part {
@@ -1341,6 +1348,8 @@ pub(super) enum Target {
     SearchDialog(crate::app::workspace::search_dialog::DialogPart),
     /// 底部面板「搜索」标签中的部位。
     SearchDock(crate::app::workspace::search_dialog::DialogPart),
+    /// 底部面板「书签」标签中的部位。
+    BookmarkDock(crate::app::workspace::bookmark_dock::BookmarkDockPart),
     /// 遮挡下方但此处没有按钮的区域：提示条、卡片的空白处，以及前台以外窗格的标签栏控件。
     ///
     /// 点击时不做任何操作，也不传给下方的部件。

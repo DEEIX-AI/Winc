@@ -18,10 +18,14 @@ pub enum Hover {
     Merge(git::merge::MergeTarget),
     /// 快速打开面板或位置浮窗中的一行，参数为结果的序号（从 0 起）。
     PickerRow(usize),
+    /// 书签浮窗底栏右端的「在底部显示」。
+    PlacesDock,
     /// 在文件中查找的对话框中的部位。
     SearchDialog(workspace::search_dialog::DialogPart),
     /// 底部面板「搜索」标签中的部位。
     SearchDock(workspace::search_dialog::DialogPart),
+    /// 底部面板「书签」标签中的部位。
+    BookmarkDock(workspace::bookmark_dock::BookmarkDockPart),
     /// 选择面板里的一个按钮。
     PickerPart(PickerPart),
     ProjectName,
@@ -153,6 +157,7 @@ impl Hover {
                 | Hover::TerminalHeader(
                     terminal::HeaderHit::Position
                         | terminal::HeaderHit::SearchDialog
+                        | terminal::HeaderHit::BookmarkPopup
                         | terminal::HeaderHit::Maximize
                         | terminal::HeaderHit::Editor
                         | terminal::HeaderHit::Panel
@@ -288,6 +293,7 @@ impl Hover {
                         | DiffTarget::IncludeLine(..)
                 )
                 | Hover::Merge(git::merge::MergeTarget::Previous | git::merge::MergeTarget::Next)
+                | Hover::PlacesDock
                 | Hover::LatexStatus
                 | Hover::LatexProblem(_)
                 | Hover::LspDiagnostic(_)

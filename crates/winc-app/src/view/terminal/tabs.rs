@@ -10,6 +10,8 @@ pub(super) fn draw_header_tabs(
     y: f32,
 ) -> (f32, Vec<(Rect, HeaderHit)>) {
     let (area, mut hits) = draw_search_tab(app, frame, area, y);
+    let (area, bookmark_hits) = draw_bookmark_tab(app, frame, area, y);
+    hits.extend(bookmark_hits);
     if app.terminal_tab_list().is_some() {
         return (area.x, hits);
     }
@@ -25,33 +27,87 @@ fn draw_search_tab(
     area: Rect,
     y: f32,
 ) -> (Rect, Vec<(Rect, HeaderHit)>) {
-    // 「搜索」标签属于面板，放在第一栏。
+    draw_panel_tab(app, frame, area, y, PanelTab::Search)
+}
+
+/// 书签放在面板里时，在「搜索」标签后面绘制「书签」标签。
+fn draw_bookmark_tab(
+    app: &App,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    y: f32,
+) -> (Rect, Vec<(Rect, HeaderHit)>) {
+    draw_panel_tab(app, frame, area, y, PanelTab::Bookmarks)
+}
+
+/// 底部面板里的标签种类。
+#[derive(Debug, Clone, Copy)]
+enum PanelTab {
+    /// 在文件中查找的结果。
+    Search,
+    /// 当前文档的书签。
+    Bookmarks,
+}
+
+impl PanelTab {
+    fn label(self) -> &'static str {
+        match self {
+            PanelTab::Search => winc_i18n::t!("workspace-search-dock-tab"),
+            PanelTab::Bookmarks => winc_i18n::t!("workspace-bookmarks-dock-tab"),
+        }
+    }
+
+    /// 返回 (标签是否留着, 是否正在显示, 标签的命中, 关闭按钮的命中)。
+    fn state(self, app: &App) -> (bool, bool, HeaderHit, HeaderHit) {
+        match self {
+            PanelTab::Search => (
+                app.search_dialog.docked,
+                app.docked_search_shown(),
+                HeaderHit::SearchTab,
+                HeaderHit::SearchClose,
+            ),
+            PanelTab::Bookmarks => (
+                app.bookmark_dock.docked,
+                app.docked_bookmark_shown(),
+                HeaderHit::BookmarkTab,
+                HeaderHit::BookmarkClose,
+            ),
+        }
+    }
+}
+
+/// 绘制一个面板标签：`docked` 决定标签留不留着，`shown` 决定是不是它正在显示（正在显示的
+/// 用正文色、带关闭按钮）。标签属于面板，只画在第一栏。
+fn draw_panel_tab(
+    app: &App,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    y: f32,
+    kind: PanelTab,
+) -> (Rect, Vec<(Rect, HeaderHit)>) {
+    let (docked, shown, tab, close_tab) = kind.state(app);
+    let label = kind.label();
     let first = app.terminal.dock_groups(Dock::Primary).next() == Some(app.terminal.group_at);
-    if !app.search_dialog.docked || !first {
+    if !docked || !first {
         return (area, Vec::new());
     }
     let p = &*app.palette;
-    let label = winc_i18n::t!("workspace-search-dock-tab");
     let w = (frame.measure(Font::ui(app.fonts.ui), label) + 36.0)
         .clamp(TAB_SQUEEZED, (area.w * 0.4).max(TAB_SQUEEZED));
     let rect = Rect::new(area.x, y, w, TAB_H);
     let clip = rect.intersect(area);
-    let active = app.docked_search_shown();
     let hovered = matches!(
         app.pointer.hover,
-        Hover::TerminalHeader(HeaderHit::SearchTab | HeaderHit::SearchClose)
+        Hover::TerminalHeader(hit) if hit == tab || hit == close_tab
     );
-    let color = if active { p.text } else { p.text_muted };
-    draw_tab(app, frame, rect, clip, label, (active, hovered), color);
+    let color = if shown { p.text } else { p.text_muted };
+    draw_tab(app, frame, rect, clip, label, (shown, hovered), color);
     let close = workspace::top_bar::tab_close(rect);
-    if active || hovered {
-        let on = app.pointer.hover == Hover::TerminalHeader(HeaderHit::SearchClose);
+    if shown || hovered {
+        let on = app.pointer.hover == Hover::TerminalHeader(close_tab);
         workspace::top_bar::draw_tab_close(frame, p, close, on, clip);
     }
-    let hits = vec![
-        (close.intersect(clip), HeaderHit::SearchClose),
-        (clip, HeaderHit::SearchTab),
-    ];
+    let hits = vec![(close.intersect(clip), close_tab), (clip, tab)];
     let x = rect.right() + TAB_GAP;
     (
         Rect::new(x, area.y, (area.right() - x).max(0.0), area.h),

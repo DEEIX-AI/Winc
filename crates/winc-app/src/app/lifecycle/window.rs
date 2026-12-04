@@ -374,6 +374,8 @@ impl App {
             self.close_picker();
             return;
         }
+        // 「书签」标签跟着当前文档：换标签、增删书签、编辑让书签行移动都在这里跟上。
+        self.sync_bookmark_dock();
         if self.bars.goto_input.is_some() && self.focus != Focus::Prompt {
             self.bars.goto_input = None;
             // 焦点移到了别处（例如点了编辑区）：停在预览的位置，不再滚回去。

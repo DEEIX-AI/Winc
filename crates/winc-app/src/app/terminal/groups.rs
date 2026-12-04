@@ -443,7 +443,7 @@ impl App {
         if self.overlay_covers(x, y) {
             return None;
         }
-        if self.docked_search_shown() && self.layout.terminal.contains(x, y) {
+        if self.docked_panel().is_some() && self.layout.terminal.contains(x, y) {
             if y < self.layout.terminal.y + header_height(self.layout.terminal) {
                 return self.terminal.dock_groups(Dock::Primary).next();
             }
@@ -720,7 +720,7 @@ impl App {
         from: Option<usize>,
     ) -> Option<(GroupDrop, Rect)> {
         let dock = self.terminal_dock_at(x, y)?;
-        if self.overlay_covers(x, y) || (dock == Dock::Primary && self.docked_search_shown()) {
+        if self.overlay_covers(x, y) || (dock == Dock::Primary && self.docked_panel().is_some()) {
             return None;
         }
         let cards = self.terminal_group_cards();
@@ -844,7 +844,7 @@ impl App {
             let card = self.terminal_dock_card(dock);
             if card.w <= 0.0
                 || card.h <= 0.0
-                || (dock == Dock::Primary && self.docked_search_shown())
+                || (dock == Dock::Primary && self.docked_panel().is_some())
             {
                 continue;
             }

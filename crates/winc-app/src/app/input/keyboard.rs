@@ -202,6 +202,7 @@ impl App {
             Focus::Picker => self.on_key_picker(event, &base, cmd),
             Focus::SearchDialog | Focus::SearchMask => self.on_key_search_dialog(event, &base, cmd),
             Focus::SearchDock => self.on_key_search_dock(&event.logical_key),
+            Focus::BookmarkDock => self.on_key_bookmark_dock(&event.logical_key),
             // 设置浮层打开时已在上方处理，不会执行到这里。
             Focus::Setting
             | Focus::Settings
@@ -708,6 +709,24 @@ impl App {
         }
     }
 
+    /// 处理底部面板「书签」标签中的按键：`↑` `↓` `PageUp` `PageDown` 移动选中项，回车跳到该行
+    /// （面板留着），`Esc` 回到编辑区。
+    fn on_key_bookmark_dock(&mut self, key: &Key) {
+        let selected = self.bookmark_dock.selected;
+        let page = self.bookmark_dock_page();
+        match key {
+            Key::Named(NamedKey::Escape) => self.focus = Focus::Editor,
+            Key::Named(NamedKey::Enter) => self.bookmark_dock_accept(),
+            Key::Named(NamedKey::ArrowDown) => self.bookmark_dock_select(selected + 1),
+            Key::Named(NamedKey::ArrowUp) => self.bookmark_dock_select(selected.saturating_sub(1)),
+            Key::Named(NamedKey::PageDown) => self.bookmark_dock_select(selected + page),
+            Key::Named(NamedKey::PageUp) => {
+                self.bookmark_dock_select(selected.saturating_sub(page))
+            }
+            _ => {}
+        }
+    }
+
     /// 处理搜索结果列表中的按键。
     ///
     /// `↑` `↓` 移动选中项并显示选中的匹配，`⌘↑` 回到输入框，`Home` `End` 选中第一行、
@@ -1073,6 +1092,10 @@ impl App {
                 if !self.remote_picker_back() {
                     self.close_picker();
                 }
+                return;
+            }
+            Key::Named(NamedKey::Enter) if cmd && self.bookmarks_listed() => {
+                self.dock_bookmarks();
                 return;
             }
             Key::Named(NamedKey::Enter) => {

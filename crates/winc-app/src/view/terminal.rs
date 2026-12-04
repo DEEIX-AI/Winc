@@ -102,8 +102,9 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
             frame.surface(card, p.editor_bg);
         }
     }
-    let search = app.docked_search_shown();
-    let search_group = search
+    let panel = app.docked_panel();
+    let panel_group = panel
+        .is_some()
         .then(|| app.terminal.dock_groups(Dock::Primary).next())
         .flatten();
     let cards = app.terminal_group_cards();
@@ -119,9 +120,9 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
             let card = cards[at];
             card.h > 0.0
                 && card.w > 0.0
-                && (!search
+                && (panel.is_none()
                     || app.terminal.group_dock(at) == Dock::Other
-                    || search_group == Some(at))
+                    || panel_group == Some(at))
         })
         .collect();
     let previous = std::mem::take(&mut app.hits.terminal);
@@ -138,7 +139,7 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
             app.pointer.hover = Hover::None;
         }
         app.with_terminal_group(at, |app| {
-            if search_group == Some(at) {
+            if panel_group == Some(at) {
                 app.note_terminal_tabs();
                 draw_header(app, frame, app.layout.terminal);
             } else {
@@ -155,8 +156,15 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
             Vec::new()
         };
     }
-    if search {
-        workspace::search_dialog::draw_dock(app, frame);
+    match panel {
+        Some(crate::app::workspace::bookmark_dock::PanelDock::Search) => {
+            workspace::search_dialog::draw_dock(app, frame);
+        }
+        Some(crate::app::workspace::bookmark_dock::PanelDock::Bookmarks) => {
+            app.sync_bookmark_dock();
+            workspace::bookmark_dock::draw_dock(app, frame);
+        }
+        None => {}
     }
     // 分栏之间的分隔线，悬停或拖动时加深。
     let active = app.active_terminal_group_split();
@@ -686,9 +694,11 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     let button_y = card.y + (header.h - BUTTON) / 2.0;
     // 分栏时面板的按钮（运行配置、最大化、换位置、收起）只放在挨着面板右上角的那一栏，
     // 其他栏的右端只有拆分。
-    let actions = (app.terminal.group_dock(app.terminal.group_at) == Dock::Primary
-        && app.docked_search_shown())
-        || app.terminal_panel_actions_here();
+    // 面板标签（「搜索」「书签」）显示时，这一栏同样要放下「在浮窗/对话框中打开」。
+    let panel = (app.terminal.group_dock(app.terminal.group_at) == Dock::Primary)
+        .then(|| app.docked_panel())
+        .flatten();
+    let actions = panel.is_some() || app.terminal_panel_actions_here();
     let vertical = app.terminal_tab_list().is_some();
     let slot = BUTTON + TAB_GAP;
     let hide = Rect::new(end - BUTTONS_END - BUTTON, button_y, BUTTON, BUTTON);
@@ -698,7 +708,7 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     let buttons_x = position.map_or(hide.x, |position| position.x);
     // 面板窄时依次省去拆分、移到编辑器标签、最大化，给标签留出 `TABS_KEPT`。
     let dock = app.terminal.group_dock(app.terminal.group_at);
-    let docked = dock == Dock::Primary && app.docked_search_shown();
+    let docked = dock == Dock::Primary && panel.is_some();
     // 能选的 shell 不止一个时，「+」右边是选 shell 的按钮。
     let shell_menu = app.terminal_shell_list().len() > 1;
     let tabs = match vertical {
@@ -771,10 +781,21 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     }
 
     if let Some(reopen) = reopen {
-        let on = app.pointer.hover == Hover::TerminalHeader(HeaderHit::SearchDialog);
+        // 「搜索」回到对话框，「书签」回到浮窗：图标说明点下去以后的样子。
+        let hit = match panel {
+            Some(crate::app::workspace::bookmark_dock::PanelDock::Bookmarks) => {
+                HeaderHit::BookmarkPopup
+            }
+            _ => HeaderHit::SearchDialog,
+        };
+        let on = app.pointer.hover == Hover::TerminalHeader(hit);
         draw_button(frame, p, reopen, header, on, false);
-        icons::external(frame, center(reopen), p.text_muted, header);
-        hits.push((reopen, HeaderHit::SearchDialog));
+        if hit == HeaderHit::BookmarkPopup {
+            icons::float_window(frame, center(reopen), p.text_muted, header);
+        } else {
+            icons::external(frame, center(reopen), p.text_muted, header);
+        }
+        hits.push((reopen, hit));
     }
 
     // 拆分当前的终端：面板在下方时左右排，在右侧时上下排，图标画的是拆开以后的排法。
@@ -1028,7 +1049,7 @@ fn draw_terminal_tab(
     }
     let active = i == app.terminal.active
         && (app.terminal.group_dock(app.terminal.group_at) == Dock::Other
-            || !app.docked_search_shown());
+            || app.docked_panel().is_none());
     let hovered = matches!(app.pointer.hover, Hover::TerminalHeader(HeaderHit::Tab(j) | HeaderHit::Close(j)) if j == i);
     // 字色和编辑区的标签一样：正在看的用正文色，不管焦点在不在面板上。
     let color = match (active, tab.ended.is_some()) {

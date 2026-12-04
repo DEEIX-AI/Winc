@@ -466,7 +466,7 @@ impl App {
         self.ensure_terminal_panel_group();
         self.reveal_terminal_dock(super::Dock::Primary);
         self.set_terminal_open(true);
-        self.search_dialog.in_panel = false;
+        self.show_terminal_content();
         if self.terminal.height <= 0.0 {
             self.terminal.height = super::DEFAULT_HEIGHT;
         }

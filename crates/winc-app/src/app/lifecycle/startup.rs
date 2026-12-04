@@ -193,6 +193,7 @@ impl App {
             },
             word_highlights: Vec::new(),
             search_dialog: Default::default(),
+            bookmark_dock: Default::default(),
             hits: Default::default(),
             disk: crate::app::workspace::DiskState {
                 watcher: None,

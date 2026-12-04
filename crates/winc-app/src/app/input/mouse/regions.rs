@@ -271,6 +271,15 @@ impl App {
             return true;
         }
 
+        // 书签浮窗底栏右端的「在底部显示」：把列表放到面板里，浮窗随之关掉。
+        if self
+            .places_dock_button()
+            .is_some_and(|rect| rect.contains(x, y))
+        {
+            self.dock_bookmarks();
+            return true;
+        }
+
         if let Some(&(_, part)) = self
             .hits
             .picker_parts

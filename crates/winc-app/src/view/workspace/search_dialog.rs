@@ -178,6 +178,7 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>) {
                     (*at, *first),
                     lines,
                     (place, len),
+                    app.search_dialog.preview_x,
                 ))
             })
         })
@@ -349,6 +350,7 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
                     (*at, *first),
                     lines,
                     (place, len),
+                    app.search_dialog.preview_x,
                 ))
             })
         })
@@ -497,13 +499,14 @@ fn summary(app: &App) -> (String, Color) {
 /// `at` 是（选中的行号，首行的行号），均从 0 起；`state` 是首行行首的高亮状态，各行依次传下去
 /// 着色。`len` 是匹配的长度（字符数），与 `place.col` 一起给出匹配在整行里的位置。各行一起按
 /// [`SearchDialog::preview_x`](crate::app::SearchDialog) 横向滚动；没有滚过时露出匹配。
-fn draw_context(
+pub(in crate::view) fn draw_context(
     app: &App,
     frame: &mut Frame<'_>,
     area: Rect,
     (at, first): (usize, usize),
     (lines, state): (&[String], LineState),
     (place, len): (&Place, Option<usize>),
+    scroll_x: Option<f32>,
 ) -> SearchPreview {
     let p = &*app.palette;
     let line_h = app.fonts.line_height;
@@ -555,7 +558,7 @@ fn draw_context(
         }
         _ => 0.0,
     };
-    let scroll = app.search_dialog.preview_x.unwrap_or(auto).clamp(0.0, max);
+    let scroll = scroll_x.unwrap_or(auto).clamp(0.0, max);
     let (ascent, descent) = (app.metrics.mono.ascent, app.metrics.mono.descent);
     for (k, text) in lines.iter().enumerate() {
         let n = first + k;
