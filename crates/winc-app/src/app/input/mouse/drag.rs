@@ -192,7 +192,7 @@ impl App {
                     self.set_sidebar(true);
                 }
             }
-            Drag::OutlineDivider { start, size } => self.drag_outline_divider(start, size, y),
+            Drag::OutlineDivider { start, size } => self.drag_outline_divider(start, size, x, y),
             Drag::GitPanelDivider { start, size } => self.drag_git_panel(size - (y - start)),
             Drag::TerminalDivider { dock, start, size } => {
                 // 向上（面板在右侧时向左）拖动使面板变大；按排版允许的范围限制后再记录，

@@ -49,6 +49,7 @@ mod slice;
 mod table;
 mod words;
 
+pub use code::runs_in_terminal;
 pub use memo::Memo;
 pub use memo::{key as memo_key, shift};
 pub use slice::TextSlice;
@@ -467,7 +468,8 @@ pub enum Item {
     },
     /// 代码块的范围和内容：鼠标悬停时右上角显示复制按钮。
     ///
-    /// `diagram` 为真时表示 mermaid 图的范围和源码，复制按钮左侧另显示全屏按钮。
+    /// `diagram` 为真时表示 mermaid 图的范围和源码，复制按钮左侧另显示全屏按钮；`command` 为真时
+    /// 复制按钮左侧另显示「在终端中运行」按钮。
     Code {
         /// 范围。
         rect: Rect,
@@ -475,6 +477,8 @@ pub enum Item {
         text: Arc<str>,
         /// 是否为 mermaid 图。
         diagram: bool,
+        /// 是否为在终端里运行的命令（见 [`runs_in_terminal`]）。
+        command: bool,
     },
     /// 表格的范围和单元格。
     ///

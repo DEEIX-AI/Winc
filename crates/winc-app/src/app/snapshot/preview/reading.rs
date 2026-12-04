@@ -2,8 +2,9 @@
 
 use super::*;
 
-/// docx 打开后显示阅读视图：只读、铺满编辑区，标题出现在标题指示条中，包中的图片从内存读取；
-/// 右键菜单没有「在源代码中显示」。文件损坏时显示原因和重试、用默认应用打开的按钮。
+/// docx 打开后显示阅读视图：只读、铺满编辑区，标题出现在标题指示条中（设置中可关掉），包中的
+/// 图片从内存读取；右键菜单没有「在源代码中显示」。文件损坏时显示原因和重试、用默认应用打开的
+/// 按钮。
 #[test]
 fn docx_files_open_as_a_reading_view() {
     let dir = sample_folder("md-docx");
@@ -27,6 +28,10 @@ fn docx_files_open_as_a_reading_view() {
     ));
     let laid = app.preview.markdown.layout.as_ref().unwrap();
     assert!(laid.chars() > 0);
+    // 设置中关掉标题目录后不再显示。
+    app.config.markdown_outline = Some(false);
+    paint(&mut app);
+    assert!(app.hits.markdown_toc.is_empty());
 
     let area = app.preview.markdown.area;
     right_click(&mut app, (area.x + area.w / 2.0, area.y + 60.0));

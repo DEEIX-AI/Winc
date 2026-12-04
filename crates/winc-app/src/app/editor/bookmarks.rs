@@ -73,19 +73,7 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return;
         };
-        let items: Vec<Place> = doc
-            .bookmark_lines()
-            .iter()
-            .map(|&line| Place {
-                path: doc.path.clone().unwrap_or_default(),
-                relative: doc.name().into_owned(),
-                line,
-                col: None,
-                protocol_range: None,
-                preview: doc.bookmark_preview(line),
-                marks: Vec::new(),
-            })
-            .collect();
+        let items = bookmark_places(doc);
         if items.is_empty() {
             self.flash(t!("editor-bookmark-none"));
             return;
@@ -109,4 +97,19 @@ impl App {
         self.flash(t!("editor-bookmark-cleared", count = count));
         self.request_redraw();
     }
+}
+
+/// 返回文档 `doc` 的各个书签，按行号排列，供位置浮窗和底部面板列出。
+pub(in crate::app) fn bookmark_places(doc: &winc_editor::Document) -> Vec<Place> {
+    (doc.bookmark_lines().iter())
+        .map(|&line| Place {
+            path: doc.path.clone().unwrap_or_default(),
+            relative: doc.name().into_owned(),
+            line,
+            col: None,
+            protocol_range: None,
+            preview: doc.bookmark_preview(line),
+            marks: Vec::new(),
+        })
+        .collect()
 }

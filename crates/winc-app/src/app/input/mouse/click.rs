@@ -620,8 +620,8 @@ impl App {
                 };
             }
             Target::OutlineDivider => {
-                let size = self.outline_list().h;
-                self.pointer.drag = Drag::OutlineDivider { start: y, size };
+                let (start, size) = self.outline_drag_start(x, y);
+                self.pointer.drag = Drag::OutlineDivider { start, size };
             }
             Target::GitPanel(PanelHit::Divider) if self.click_count(x, y) == 2 => {
                 self.reset_git_panel_height();

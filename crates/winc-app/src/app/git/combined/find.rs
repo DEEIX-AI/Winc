@@ -1,6 +1,7 @@
 //! 「未提交的更改」中的查找：各段接成一份快照交给查找，选中的匹配交回它所在的那一段。
 
 use super::*;
+use winc_core::Lines;
 
 /// 查找用的快照：各段可查的一侧（右侧；右侧已删除时为左侧）依次接成的文字，段与段之间隔一个
 /// 换行，以及每段在其中的起点。
@@ -92,12 +93,10 @@ impl App {
         };
         let range = (start - base, end - base);
         view.read_selection = Some(winc_editor::diff_view::ReadSelection { side, range });
-        let line = view
-            .side(side)
-            .text
-            .char_to_line(range.0.min(view.side(side).text.len_chars()));
+        let text = &view.side(side).text;
+        let (line, col) = text.pos_to_line_col(range.0);
         view.reveal_line(side, line);
-        let row = view.row_of(side, line) as f64;
+        let row = view.row_of_col(side, line, col) as f64;
         let map = view.unified_map();
         let local = if view.is_unified() {
             map.pos_of(side, row)
@@ -106,9 +105,16 @@ impl App {
         };
         let pos = self.combined_starts()[i] + self.combined_header_rows(i) + local;
         let scroll = self.combined_scroll();
-        let visible = f64::from(self.combined_parts().body.h / self.fonts.line_height);
-        if pos < scroll || pos + 1.0 > scroll + visible {
-            self.set_combined_scroll((pos - visible / 3.0).max(0.0));
+        let (body, lh) = (self.combined_parts().body, self.fonts.line_height);
+        let visible = f64::from(body.h / lh);
+        let search = self.layout.search;
+        let covered = if search.h > 0.0 {
+            f64::from((search.bottom() - body.y).max(0.0) / lh)
+        } else {
+            0.0
+        };
+        if pos < scroll + covered || pos + 1.0 > scroll + visible {
+            self.set_combined_scroll((pos - (visible / 3.0).max(covered)).max(0.0));
         }
         self.request_redraw();
     }

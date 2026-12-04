@@ -46,6 +46,7 @@ impl App {
             Setting::PreviewOnClick => self.config.preview_on_click == Some(true),
             Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers != Some(false),
+            Setting::MarkdownOutline => self.config.markdown_outline != Some(false),
             Setting::MarkdownDrag => self.config.markdown_drag == Some(true),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts != Some(false),
             Setting::MarkdownFocus => self.config.markdown_focus == Some(true),
@@ -162,6 +163,7 @@ impl App {
             Setting::PreviewOnClick => self.config.preview_on_click = Some(on),
             Setting::RemoteImages => self.config.markdown_remote_images = Some(on),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers = Some(on),
+            Setting::MarkdownOutline => self.config.markdown_outline = Some(on),
             Setting::MarkdownDrag => {
                 self.config.markdown_drag = Some(on);
                 if !on {
@@ -241,9 +243,13 @@ impl App {
         ) {
             self.relayout();
         }
-        // 关掉大纲时焦点在大纲上的，交给文件树。
+        // 关掉大纲时焦点在大纲上的，交给文件树（大纲在编辑区右侧时交给编辑区）。
         if setting == Setting::Outline && !on && self.focus == Focus::Outline {
-            self.focus = Focus::Tree;
+            self.focus = if self.outline_right_configured() {
+                Focus::Editor
+            } else {
+                Focus::Tree
+            };
         }
         if setting == Setting::DiffInline {
             self.apply_diff_layout();

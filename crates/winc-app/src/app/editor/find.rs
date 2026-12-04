@@ -184,7 +184,11 @@ impl App {
     fn toggle_line_filter(&mut self) {
         // 差异两侧按改动对齐，只显示匹配的行没有意义；查找 Markdown 预览或在可编辑的预览中
         // 查找原文时，同样没有可筛选的行。
-        if self.diff_active() || self.markdown_focused() || self.markdown_live() {
+        if self.diff_active()
+            || self.combined_active()
+            || self.markdown_focused()
+            || self.markdown_live()
+        {
             return;
         }
         if self.bars.find.filter_lines {
@@ -222,7 +226,8 @@ impl App {
         }
         self.bars.find.filter_key = None;
         self.caches.sticky_cache = None;
-        if let Some(line) = top {
+        // 「未提交的更改」自身的文档不可见。
+        if let Some(line) = top.filter(|_| !self.combined_active()) {
             self.scroll_to_line(line, 1.0 / 3.0, true);
         }
         self.request_redraw();
@@ -325,7 +330,7 @@ impl App {
     /// 选区不是匹配时，只选中下一个匹配，再次执行才替换。
     pub(in crate::app) fn replace_current(&mut self) {
         // 只读的差异快照不能替换。
-        if self.diff_active() {
+        if self.diff_active() || self.combined_active() {
             if self.editable_diff_active() {
                 self.in_diff_search(App::replace_current);
             }
@@ -357,7 +362,7 @@ impl App {
 
     /// 替换全部匹配，并在状态栏提示替换的处数。
     pub(in crate::app) fn replace_all(&mut self) {
-        if self.diff_active() {
+        if self.diff_active() || self.combined_active() {
             if self.editable_diff_active() {
                 self.in_diff_search(App::replace_all);
             }

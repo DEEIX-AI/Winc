@@ -302,6 +302,13 @@ pub(crate) fn fence_language(info: &str) -> Option<u8> {
     u8::try_from(index).ok()
 }
 
+/// 返回 Markdown 代码块信息字符串 `info` 指明的语言；认不出时返回 `None`。
+///
+/// 取信息字符串的第一个单词，依次按语言 id 或名字、常用写法（如 `golang`、`pwsh`）、扩展名查找。
+pub fn fence(info: &str) -> Option<&'static Language> {
+    language_at(fence_language(info)?)
+}
+
 /// 返回 [`languages`] 中下标为 `index` 的语言；超出范围时返回 `None`。
 pub(crate) fn language_at(index: u8) -> Option<&'static Language> {
     languages().get(usize::from(index)).copied()

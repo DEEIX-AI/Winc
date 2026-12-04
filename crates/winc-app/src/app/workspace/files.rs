@@ -89,6 +89,8 @@ pub struct TabBar {
     pub revealed: Option<DocumentId>,
     /// 按住的标签的拖动状态。
     pub drag: Option<TabDrag>,
+    /// 拖到文件树上的未命名文档此刻松开时另存进的目录（见 `App::tab_save_dir_at`）。
+    pub save_into: Option<std::path::PathBuf>,
     /// 正在滑动的标签。
     pub slides: Vec<TabSlide>,
     /// 刚关掉、正在原地淡出的标签（右边的标签同时滑过来补上它的位置）。

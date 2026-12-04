@@ -1,5 +1,5 @@
-//! 文件视图底部大纲的测试：展开、收起与调整高度，符号树与层级、光标所在符号的高亮、收起与
-//! 展开符号、收起状态的记忆、点击与键盘跳转、编辑后的延迟刷新，以及没有符号时的说明。
+//! 大纲的测试：符号树与层级、光标所在符号的高亮、收起与展开符号、收起状态的记忆、点击与键盘
+//! 跳转、编辑后的延迟刷新、没有符号时的说明，以及放在编辑区右侧时的位置和宽度。
 
 use std::time::Instant;
 
@@ -209,5 +209,60 @@ fn edits_refresh_the_outline_after_a_pause() {
     assert_eq!(app.sync_outline(now + OUTLINE_DELAY), None);
     assert_eq!(app.panels.outline.items.len(), 6);
     assert_eq!(app.panels.outline.items[0].name, "first");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 大纲放到编辑区右侧：编辑区让出一栏，向左拖动两者之间的间距使它变宽，标题行右端让开窗口
+/// 按钮；点击标题行收起整栏，编辑区收回宽度，`⌘7` 重新展开，不打开侧栏；右侧的终端面板排在
+/// 大纲外侧，窗口较窄时大纲给它让位。
+#[test]
+fn the_outline_can_sit_right_of_the_editor() {
+    let (mut app, dir) = outline_app("outline-right", false);
+    let editor = app.layout.editor;
+    app.set_outline_position(true);
+    paint(&mut app);
+    let column = app.layout.outline;
+    assert!(column.w > 0.0 && column.x > app.layout.editor.right());
+    assert_eq!(row_names(&app).len(), 5);
+
+    let divider = app.outline_divider();
+    let (x, y) = (divider.x + divider.w / 2.0, divider.y + divider.h / 2.0);
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(x - 40.0, y);
+    app.on_mouse_up(MouseButton::Left);
+    paint(&mut app);
+    assert_eq!(app.layout.outline.w, column.w + 40.0);
+    // 应用绘制标题栏时，标题行右端的按钮让给窗口按钮。
+    app.window.controls = true;
+    app.relayout();
+    paint(&mut app);
+    let hits = &app.hits.outline;
+    let fold = hits.iter().find(|(_, t)| *t == OutlineTarget::FoldAll);
+    assert!(fold.unwrap().0.right() < app.layout.controls.x);
+
+    let header = app.outline_header();
+    click(&mut app, (header.x + 40.0, header.y + header.h / 2.0));
+    paint(&mut app);
+    assert_eq!(app.layout.outline.w, 0.0);
+    assert_eq!(app.layout.editor.w, editor.w);
+    app.set_sidebar(false);
+    app.run_action(Action::ShowOutline);
+    paint(&mut app);
+    assert!(app.outline_shown() && !app.panels.sidebar.visible);
+
+    // 右侧的终端面板排在大纲外侧，先缩窄自己，大纲仍紧贴编辑区；窗口较窄时大纲让出位置。
+    app.set_sidebar(true);
+    app.config.terminal_enabled = Some(true);
+    app.terminal.primary.open = true;
+    app.set_terminal_position(true);
+    paint(&mut app);
+    let (outline, terminal) = (app.layout.outline, app.layout.terminal);
+    assert!(outline.w > 0.0 && outline.x > app.layout.editor.right());
+    assert!(terminal.w > 0.0 && terminal.x > outline.right());
+    app.frame.renderer = Some(offscreen(&app, (1024.0, 700.0), SCALE));
+    paint(&mut app);
+    assert!(app.layout.terminal.w > 0.0);
+    assert_eq!(app.layout.outline.w, 0.0);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -31,6 +31,7 @@ cmd-open-recent-file = Open Recent File…
 cmd-open-wsl-folder = Open WSL Folder
 cmd-save = Save
 cmd-save-as = Save As…
+cmd-save-all = Save All
 cmd-close-tab = Close Tab
 cmd-close-other-tabs = Close Other Tabs
 cmd-close-all-tabs = Close All Tabs

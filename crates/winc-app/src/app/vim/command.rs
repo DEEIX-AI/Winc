@@ -476,7 +476,7 @@ impl App {
         self.wait_for_saves();
         let request = CloseRequest::Tabs(vec![id]);
         self.save_then_close(SavePrompt {
-            request,
+            request: Some(request),
             dirty: vec![id],
         });
     }

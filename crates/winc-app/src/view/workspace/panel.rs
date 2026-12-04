@@ -104,19 +104,27 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
     }
 }
 
-/// 分段控件里凸起那一段的底色和细边：浅色配色是白底、淡黑边；深色配色是比底槽 `track` 亮一档的
-/// 灰、淡白边。
+/// 分段控件里凸起那一段的底色和细边：浅色配色是叠了 [`SEGMENT_LIGHT`] 白色的卡片底色、淡黑边；
+/// 深色配色是比底槽 `track` 亮一档的灰、淡白边。
 ///
-/// 都是不透明色，叠在底槽上不会透出下面。
+/// 都是不透明色，叠在底槽上不会透出下面。浅色配色的卡片近白时凸起的一段接近纯白；卡片带颜色
+/// （例如米色）时同样偏向该颜色，不显得突兀。
 pub(in crate::view) fn segment_colors(p: &Palette, track: Color) -> (Color, Color) {
     let white = Color::hex(0xFFFFFF);
     if p.dark {
         let raised = over(track, white.alpha(0.09));
         (raised, over(track, white.alpha(0.14)))
     } else {
-        (white, over(track, Color::hex(0x000000).alpha(0.08)))
+        let raised = over(p.editor_bg, white.alpha(SEGMENT_LIGHT));
+        (raised, over(track, Color::hex(0x000000).alpha(0.08)))
     }
 }
+
+/// 浅色配色中分段控件凸起的一段在卡片底色上叠加的白色不透明度（0 到 1）。
+///
+/// 取自调参：内置浅色配色的卡片叠加后每个通道与纯白相差不超过 6（最暖的 `#F7F4EE` 为
+/// `#FDFCFA`）；米色卡片 `#F2E5BC` 叠加后为 `#FBF7EB`，仍明显亮于底槽。
+const SEGMENT_LIGHT: f32 = 0.7;
 
 /// 在图标按钮 `button` 的右上角、图标外面绘制一个强调色的小圆点，表示有未提交的改动；外面
 /// 一圈按钮底色 `ring`，与按钮底色隔开。

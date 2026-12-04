@@ -32,6 +32,15 @@ pub fn split_preview_position_label(left: bool) -> &'static str {
     }
 }
 
+/// 返回「大纲位置」设置中选项的名字：`right` 为编辑区右侧，否则为侧栏。
+pub fn outline_position_label(right: bool) -> &'static str {
+    if right {
+        t!("settings-outline-position-right")
+    } else {
+        t!("settings-outline-position-sidebar")
+    }
+}
+
 /// 返回「光标样式」设置中选项 `choice` 的名字。
 pub fn cursor_style_label(choice: winc_config::CursorStyle) -> &'static str {
     use winc_config::CursorStyle::{Block, Line, Underline};

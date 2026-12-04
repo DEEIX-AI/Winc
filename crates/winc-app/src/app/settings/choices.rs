@@ -194,6 +194,22 @@ impl App {
         self.request_redraw();
     }
 
+    /// 设置大纲的位置：`right` 为编辑区右侧单独的一栏，否则为侧栏文件视图的底部。放到右侧时
+    /// 展开大纲，选完就能看到它的新位置。
+    pub(in crate::app) fn set_outline_position(&mut self, right: bool) {
+        self.config.outline_right = Some(right);
+        if right {
+            self.panels.outline.open = true;
+            self.panels.outline.motion = None;
+        }
+        if self.focus == Focus::Outline {
+            self.focus = Focus::Editor;
+        }
+        self.relayout();
+        self.save_config();
+        self.request_redraw();
+    }
+
     /// 设置终端面板的位置：`right` 为编辑区右侧，否则为下方。
     pub(in crate::app) fn set_terminal_position(&mut self, right: bool) {
         if right != self.terminal_right() {

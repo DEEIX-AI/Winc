@@ -366,6 +366,7 @@ workspace-status-update-pacman = 运行 sudo pacman -Syu 更新 Winc
 workspace-status-update-scoop = 运行 scoop update winc 更新 Winc
 workspace-status-not-shown = 未显示：{ $features }
 workspace-status-position-selected = { $position }（{ $count } 个字符）
+workspace-status-position-lines = { $position }（{ $lines } 行，{ $count } 个字符）
 workspace-status-words = { $count } 字
 workspace-status-words-selected = { $selected } / { $count } 字
 workspace-status-selections = { $count } 个选区

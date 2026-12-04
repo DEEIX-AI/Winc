@@ -147,13 +147,25 @@ fn images_resize_by_dragging_the_handle_or_from_the_menu() {
 /// 粘贴的图片按设置的目录和名字保存，链接写成相对文档的路径。
 #[test]
 fn pasted_images_follow_the_folder_and_name_settings() {
+    use crate::layout::Setting;
+
     let (mut app, dir) = source_doc("md-paste-image", "");
     app.paste_image(b"one".to_vec());
     assert_eq!(marked(&app), "![[image]](image.png)");
     assert!(dir.join("image.png").is_file());
 
-    app.config.markdown_image_folder = Some("${filename}.assets".into());
-    app.config.markdown_image_name = Some("${filename}-shot".into());
+    // 在设置的「粘贴图片」一组中填写目录和名字。
+    for (setting, text) in [
+        (Setting::MarkdownImageFolder, "${filename}.assets"),
+        (Setting::MarkdownImageName, "${filename}-shot"),
+    ] {
+        app.settings_start_editing(setting);
+        app.edit_field(|f| {
+            f.set_text(text);
+            true
+        });
+        app.settings_commit_field();
+    }
     put_caret(&mut app, "png)", true);
     app.run(winc_editor::Command::Insert("\n".into()));
     app.paste_image(b"two".to_vec());

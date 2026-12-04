@@ -432,16 +432,24 @@ impl App {
         // 缩略图的行高取整到物理像素，行与行之间不出现半个像素的接缝；至少两个物理像素，微缩
         // 字形才有笔画可见。
         self.layout.minimap_row_height = (MINIMAP_ROW * scale).floor().max(2.0) / scale;
-        // 差异标签：查找条放在差异的标题栏下面，不遮住标题栏右端的按钮。
-        let diff = self.editor.active().and_then(|d| d.diff.as_deref());
-        if let Some(view) = diff.filter(|_| self.layout.search.h > 0.0) {
-            self.layout.search.y += crate::app::diff::diff_top(view);
-        }
 
         self.place_git_panel();
         self.place_terminal();
+        self.place_outline_column();
         self.place_window_controls();
         self.place_panes();
+        // 查找条放在差异标题栏下面，「未提交的更改」（含换进某一段期间）放在工具栏和段头下面，
+        // 不遮住按钮。拆分时窗格会重新放置查找条，因此在窗格之后下移。
+        let doc = self.editor.active().map(|d| d.id);
+        let top = if self.combined_tab().is_some_and(|t| Some(t.doc) == doc) {
+            Some(crate::app::diff::DIFF_HEADER + crate::app::git::combined::SECTION_ROW)
+        } else {
+            let diff = self.editor.active().and_then(|d| d.diff.as_deref());
+            diff.map(crate::app::diff::diff_top)
+        };
+        if let Some(top) = top.filter(|_| self.layout.search.h > 0.0) {
+            self.layout.search.y += top;
+        }
         self.place_editor_parts();
         // 快速打开以整个窗口为基准，侧栏和终端的宽度不影响其位置。
         if self.overlays.picker.open && self.picker_in_text_mode() {
@@ -704,6 +712,7 @@ impl App {
                 Rect::default(),
             );
         }
+        let outline = self.outline_column_room();
         let l = &mut self.layout;
         let gap = if shown < 1.0 { 0.0 } else { ISLAND_GAP };
         let (card, divider) = if right {
@@ -715,7 +724,9 @@ impl App {
                 w if w > 0.0 => w,
                 _ => terminal::DEFAULT_WIDTH,
             };
-            let w = w.clamp(terminal::MIN_WIDTH, room);
+            // 编辑区右侧的大纲紧贴编辑区、排在面板里侧：面板先让出它的宽度，至少保留最小宽度。
+            let most = (room - outline).max(terminal::MIN_WIDTH);
+            let w = w.clamp(terminal::MIN_WIDTH, most);
             let shrink = ((w + ISLAND_GAP) * shown).round();
             for rect in [&mut l.top_bar, &mut l.tabs, &mut l.editor, &mut l.text] {
                 rect.w = (rect.w - shrink).max(0.0);

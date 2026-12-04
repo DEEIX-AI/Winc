@@ -4,9 +4,13 @@ use super::*;
 use crate::layout::PanelButton;
 
 impl App {
-    /// 返回侧栏顶部切换按钮和搜索面板中的悬停目标；不在这些位置时返回 `None`。
+    /// 返回侧栏顶部切换按钮、搜索面板和大纲（含编辑区右侧的大纲）中的悬停目标；不在这些位置
+    /// 时返回 `None`。
     pub(super) fn panel_hover_at(&self, x: f32, y: f32) -> Option<Hover> {
         let sidebar = self.layout.sidebar;
+        if self.outline_on_right() && self.layout.outline.contains(x, y) {
+            return Some(hit(&self.hits.outline, x, y).map_or(Hover::None, Hover::Outline));
+        }
 
         let spilled = self.in_commit_overflow(x, y) || self.in_result_overflow(x, y);
         if sidebar.right() <= 0.0 || !(sidebar.contains(x, y) || spilled) {
@@ -317,9 +321,24 @@ impl App {
             && !self.over_result_overflow_row(y)
     }
 
-    /// 是否已处理对侧栏顶部切换按钮或搜索面板的点击。
+    /// 按下大纲中的一处：标题行、箭头、符号行按绘制时记下的位置处理，列表的空白处把焦点交给
+    /// 大纲。
+    fn click_outline(&mut self, x: f32, y: f32) {
+        if let Some(target) = hit(&self.hits.outline, x, y) {
+            self.press_outline(target);
+        } else if self.outline_list().contains(x, y) {
+            self.focus = Focus::Outline;
+        }
+        self.request_redraw();
+    }
+
+    /// 是否已处理对侧栏顶部切换按钮、搜索面板或大纲（含编辑区右侧的大纲）的点击。
     pub(super) fn click_panel(&mut self, x: f32, y: f32) -> bool {
         let sidebar = self.layout.sidebar;
+        if self.outline_on_right() && self.layout.outline.contains(x, y) {
+            self.click_outline(x, y);
+            return true;
+        }
 
         let spilled = self.in_commit_overflow(x, y) || self.in_result_overflow(x, y);
         if sidebar.right() <= 0.0 || !(sidebar.contains(x, y) || spilled) {
@@ -345,12 +364,7 @@ impl App {
             if self.panels.sidebar.visible && self.layout.splitter.contains(x, y) {
                 return false;
             }
-            if let Some(target) = hit(&self.hits.outline, x, y) {
-                self.press_outline(target);
-            } else if self.outline_list().contains(x, y) {
-                self.focus = Focus::Outline;
-            }
-            self.request_redraw();
+            self.click_outline(x, y);
             return true;
         }
 

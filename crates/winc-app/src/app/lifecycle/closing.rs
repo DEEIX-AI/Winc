@@ -1,4 +1,5 @@
-//! 关闭标签、切换目录和退出，以及有未保存修改时的「保存」「不保存」「取消」选择。
+//! 关闭标签、切换目录和退出，以及有未保存修改时的「保存」「不保存」「取消」选择；「全部保存」
+//! 使用同一条依次保存的流程。
 
 use winc_editor::Document;
 use winc_i18n::t;
@@ -49,11 +50,11 @@ impl SaveChoice {
     }
 }
 
-/// 正在询问的一次关闭请求：要关闭什么，其中哪些文档有未保存的修改。
+/// 一次依次保存：哪些文档有未保存的修改需要保存，全部保存后要关闭什么。
 #[derive(Debug, Clone)]
 pub struct SavePrompt {
-    /// 要执行的关闭请求。
-    pub request: CloseRequest,
+    /// 全部保存后要执行的关闭请求；「全部保存」只保存、不关闭任何内容时为 `None`。
+    pub request: Option<CloseRequest>,
     /// 有未保存修改、需要询问的文档，按保存顺序排列。
     pub dirty: Vec<DocumentId>,
 }
@@ -195,8 +196,10 @@ impl App {
 
     /// 是否正在为退出询问（要不要保存、要不要结束终端里的程序），而不是为别的关闭。
     pub(crate) fn quit_pending(&self) -> bool {
-        let quits =
-            |p: &Option<SavePrompt>| p.as_ref().is_some_and(|p| p.request == CloseRequest::Quit);
+        let quits = |p: &Option<SavePrompt>| {
+            p.as_ref()
+                .is_some_and(|p| p.request == Some(CloseRequest::Quit))
+        };
         quits(&self.closing.prompt)
             || quits(&self.closing.continuation)
             || quits(&self.format.then_close)
@@ -286,7 +289,10 @@ impl App {
             return;
         }
 
-        self.closing.prompt = Some(SavePrompt { request, dirty });
+        self.closing.prompt = Some(SavePrompt {
+            request: Some(request),
+            dirty,
+        });
         self.show_save_prompt();
     }
 
@@ -360,14 +366,42 @@ impl App {
 
         match choice {
             SaveChoice::Cancel => {}
-            SaveChoice::Discard => self.finish_close(prompt.request),
+            SaveChoice::Discard => {
+                if let Some(request) = prompt.request {
+                    self.finish_close(request);
+                }
+            }
             SaveChoice::Save => self.save_then_close(prompt),
         }
 
         self.request_redraw();
     }
 
-    /// 按顺序保存 `prompt.dirty` 中的文档，全部保存后再执行关闭。
+    /// 「全部保存」：依次保存所有有未保存修改的文档，先保存有路径的，再为未命名的逐个弹出
+    /// 「另存为」面板。
+    ///
+    /// 与直接保存相同，开启了保存时格式化的文档先格式化；磁盘上已被其他程序修改的文档由冲突卡片
+    /// 决定。某个文档保存失败或取消选择路径时停止，之后的文档保持未保存。
+    pub(in crate::app) fn save_all(&mut self) {
+        // 关闭流程正在依次保存时不再开始一轮，两轮会争用同一个另存为面板。
+        if self.closing_pending() {
+            return;
+        }
+        let (named, untitled): (Vec<&Document>, Vec<&Document>) = (self.editor.documents.iter())
+            .filter(|doc| doc.is_dirty() && doc.title.is_none())
+            .partition(|doc| doc.path.is_some());
+        let dirty: Vec<DocumentId> = named
+            .into_iter()
+            .chain(untitled)
+            .map(|doc| doc.id)
+            .collect();
+        self.save_then_close(SavePrompt {
+            request: None,
+            dirty,
+        });
+    }
+
+    /// 按顺序保存 `prompt.dirty` 中的文档，全部保存后再执行关闭（有关闭请求时）。
     ///
     /// 遇到未命名的文档时弹出「另存为」面板，选好路径后由 `on_picked` 回到这里；开启了保存时
     /// 格式化的文档先格式化，格式化并保存完成后由 `save_with_note` 回到这里。保存失败时中止，
@@ -395,7 +429,10 @@ impl App {
             prompt.dirty.remove(0);
         }
 
-        self.finish_close(prompt.request);
+        match prompt.request {
+            Some(request) => self.finish_close(request),
+            None => self.request_redraw(),
+        }
     }
 
     /// 在所有未保存的修改都已保存或放弃之后，执行 `request` 对应的关闭。

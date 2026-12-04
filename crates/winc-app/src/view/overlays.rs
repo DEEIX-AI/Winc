@@ -153,6 +153,7 @@ fn draw_search_bar(
     // 按改动对齐），预览上也用不了（没有「行」），置灰。
     let on = app.bars.find.filter_lines;
     let filter_usable = app.editor.active().is_none_or(|d| d.diff.is_none())
+        && !app.combined_active()
         && !app.markdown_focused()
         && !app.markdown_live();
     draw_toggle(
@@ -323,6 +324,9 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         if let Some(caret) = super::editor::places::draw_live(app, frame, rect) {
             app.ime.cursor = Some(caret);
         }
+        let bar = crate::app::workspace::picker::picker_parts(app, rect).bar;
+        let dock = crate::app::workspace::picker::places_dock_button(bar);
+        app.hits.picker_parts = vec![(dock, crate::app::PickerPart::DockPlaces)];
         return;
     }
 

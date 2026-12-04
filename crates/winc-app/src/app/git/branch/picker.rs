@@ -61,6 +61,8 @@ pub enum PickerPart {
     ForgetFolder(usize),
     /// 连接远端主机的面板中第几行行尾的「✕」：从最近的记录中移除这个目录或主机。
     ForgetRemote(usize),
+    /// 位置浮窗标题行的「在底部显示」：列出的条目放进底部面板（见 `App::pin_places`）。
+    DockPlaces,
 }
 
 /// 选择面板最小、最大的宽度（逻辑像素）：平时和 Git 上下文的行一样宽，两边对齐。最小宽度放得下
@@ -728,6 +730,7 @@ impl App {
             }
             PickerPart::ForgetFolder(row) => self.forget_picker_folder(row),
             PickerPart::ForgetRemote(row) => self.forget_remote_row(row),
+            PickerPart::DockPlaces => self.pin_places(),
         }
         self.request_redraw();
     }

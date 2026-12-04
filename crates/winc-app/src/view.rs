@@ -175,6 +175,9 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     // 拆分后最后画前台窗格：浮层和各区域记下的位置都是它的。
     app.draw_panes(|app, front| draw_pane(app, frame, front));
     draw_pane_dividers(app, frame);
+    if app.outline_on_right() {
+        workspace::outline::draw_outline(app, frame);
+    }
     // 窗格增减后，变化之前的画面在新布局上淡出。
     app.draw_pane_motion(frame);
     draw_tab_drop(app, frame);
@@ -338,6 +341,9 @@ fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool, sidebar: 
         if card.h > 0.0 && card.w > 0.0 {
             round_island(app, frame, card);
         }
+    }
+    if app.outline_on_right() && l.outline.h > 0.0 && l.outline.w > 0.0 {
+        round_island(app, frame, l.outline);
     }
     if l.git_panel.h > 0.0 {
         round_island(app, frame, l.git_panel);

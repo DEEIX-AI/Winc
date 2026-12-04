@@ -534,6 +534,26 @@ fn bookmarks_jump_list_and_survive_closing_and_restarting() {
     assert!(!app.overlays.picker.open);
     assert_eq!(line_of(&app), 1);
 
+    // 卡片标题行的「在底部显示」：书签放进底部面板，之后增删的书签随之列出，回车跳到选中的
+    // 书签。
+    app.run_action(Action::ListBookmarks);
+    paint(&mut app);
+    let (dock, _) = app.hits.picker_parts[0];
+    click(&mut app, (dock.x + dock.w / 2.0, dock.y + dock.h / 2.0));
+    assert!(!app.overlays.picker.open && app.docked_search_shown());
+    let kind = crate::app::editor::definition::PlacesKind::Bookmarks;
+    assert_eq!(app.search_dialog.pinned, Some(kind));
+    assert_eq!(app.search_dialog.hits.len(), 2);
+    go(&mut app, 0);
+    app.run_action(Action::ToggleBookmark);
+    app.poll_search_dialog(std::time::Instant::now());
+    assert_eq!(app.search_dialog.hits.len(), 3);
+    app.search_dialog_select(2);
+    app.search_dialog_accept();
+    assert_eq!(line_of(&app), 3);
+    go(&mut app, 0);
+    app.run_action(Action::ToggleBookmark);
+
     // 关闭标签后重新打开：书签仍在。
     app.close_tab(0);
     app.open_path(&main);

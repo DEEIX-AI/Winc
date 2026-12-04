@@ -155,6 +155,68 @@ fn all_changes_line_up_file_by_file() {
     assert!(folded(&app).iter().all(|f| *f));
 }
 
+/// 差异的命令在「未提交的更改」上与差异标签相同：切换单栏视图作用于各段，焦点在提交列表时 F7
+/// 照样跳到更改，回滚的是光标或选区所在的那一处改动，与视口露出的是哪一处无关。
+#[test]
+fn diff_commands_act_on_the_combined_tab() {
+    use crate::keymap::{KeyCode, Mods, Stroke};
+    let Some((mut app, root)) = git_app("git-combined-commands", true) else {
+        return;
+    };
+    assert!(app.run_action(Action::GitShowAllChanges));
+    paint(&mut app);
+    let main = section_of(&app, "src/main.rs");
+    let unified = view(&app, main).is_unified();
+    assert!(app.run_action(Action::ToggleDiffLayout));
+    assert_eq!(view(&app, main).is_unified(), !unified);
+    assert!(app.run_action(Action::ToggleDiffLayout));
+
+    app.focus = Focus::CommitList;
+    let f7 = Stroke {
+        key: KeyCode::F(7),
+        mods: Mods::NONE,
+    };
+    assert!(app.on_shortcut(f7));
+    assert!(app.combined_focus().is_some());
+    assert_eq!(app.focus, Focus::CommitList);
+
+    // 再跳到第二处（删去的一行），只读光标停在那里；视口回到顶部，露出的是第一处。
+    assert!(app.on_shortcut(f7));
+    app.set_active_scroll(0.0);
+    paint(&mut app);
+    assert!(app.run_action(Action::GitRevertChange));
+    let text = std::fs::read_to_string(root.join("src/main.rs")).unwrap();
+    assert!(text.contains("let value_50 = 50;\n"));
+    assert!(text.contains("let value_5 = 500;\n"));
+
+    // 点进右侧放下光标，在右侧的文档里选中第一处那一整行：终点在下一行行首，不算那一行。
+    app.set_active_scroll(0.0);
+    paint(&mut app);
+    let (area, _) = app.combined_section_area(main).unwrap();
+    let parts = crate::app::diff_parts(
+        area,
+        view(&app, main),
+        app.metrics.cell,
+        app.diff.split_share,
+    );
+    let pane = parts.panes[RIGHT].text;
+    let at = (pane.x + 8.0, pane.y + app.fonts.line_height / 2.0);
+    click(&mut app, at);
+    assert!(view(&app, main).editing);
+    let path = winc_editor::canonical_path(&root.join("src/main.rs"));
+    let source = (app.editor.documents.iter_mut())
+        .find(|d| d.path.as_deref() == Some(path.as_path()))
+        .unwrap();
+    let (from, to) = (source.text().line_start(5), source.text().line_start(6));
+    source.selection = winc_core::Selection::new(from, to);
+    assert!(app.run_action(Action::GitRevertChange));
+    let source = (app.editor.documents.iter())
+        .find(|d| d.path.as_deref() == Some(path.as_path()))
+        .unwrap();
+    let line = source.text_range(source.text().line_start(5), source.text().line_start(6));
+    assert_eq!(line.as_deref(), Some("let value_5 = 5;\n"));
+}
+
 /// 第 `i` 段的差异（借用 `app` 的另一份写法，方便在可变借用之后再取）。
 fn view_of(app: &App, i: usize) -> &winc_editor::diff_view::DiffView {
     view(app, i)

@@ -219,6 +219,10 @@ impl App {
         self.scroll.glide = None;
         self.relayout();
         let message = match (self.config.word_wrap == Some(true), self.editor.active()) {
+            (true, _) if self.combined_active() && self.combined_wrap_refused() => {
+                t!("editor-word-wrap-on-large")
+            }
+            (true, _) if self.combined_active() => t!("editor-word-wrap-on"),
             (true, Some(doc)) if doc.diff.as_deref().is_some_and(|v| !v.is_wrapping()) => {
                 t!("editor-word-wrap-on-large")
             }

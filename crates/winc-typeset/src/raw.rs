@@ -372,6 +372,7 @@ impl Cx<'_, '_> {
                 rect,
                 text: fenced_code(text).into(),
                 diagram: false,
+                command: runs_in_terminal(lang),
             });
         }
         let mut blank_out = Out::default();

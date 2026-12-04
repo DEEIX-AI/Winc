@@ -1,8 +1,8 @@
 //! 位置浮窗：在名字上转到定义（多处定义）、在定义上转到定义（用法）、列出书签时，挂在光标所在
 //! 名字旁边的卡片。
 //!
-//! 卡片分标题行（名字、发起查找的文件、数量）、列表（文件图标、文件名、行号和该行代码，名字铺
-//! 查找结果的琥珀色底）和底栏（选中项的完整路径和行号）。
+//! 卡片分标题行（名字、发起查找的文件、数量、「在底部显示」）、列表（文件图标、文件名、行号和
+//! 该行代码，名字铺查找结果的琥珀色底）和底栏（选中项的完整路径和行号）。
 //!
 //! 出现时从名字那一侧滑出并淡入，关掉时原地淡出（`Picker::places_in`、`Picker::places_out`）；
 //! 选择、筛选、滚动和键盘操作与快速打开面板共用（`picker_*`），这里只负责绘制。
@@ -14,7 +14,7 @@ use winc_syntax::{LineState, TokenKind, highlight_text};
 
 use super::*;
 use crate::app::editor::definition::{Place, Places, PlacesKind};
-use crate::app::{Focus, PICKER_ICON_X, PICKER_ROW, PICKER_TEXT_X, PlacesGhost};
+use crate::app::{Focus, PICKER_ICON_X, PICKER_ROW, PICKER_TEXT_X, PickerPart, PlacesGhost};
 use crate::layout::PickerParts;
 
 /// 文件名与行号之后、代码之前的间距（逻辑像素）。
@@ -165,8 +165,8 @@ fn draw_places(app: &App, frame: &mut Frame<'_>, rect: Rect, view: &PlacesView) 
     caret
 }
 
-/// 绘制标题行：左侧是名字和查找的种类、发起查找的文件，右侧是数量；有筛选文字时数量左边是
-/// 筛选胶囊。
+/// 绘制标题行：左侧是名字和查找的种类、发起查找的文件，右侧是数量和「在底部显示」；有筛选文字
+/// 时数量左边是筛选胶囊。
 ///
 /// 返回筛选文字的光标矩形。
 fn draw_header(
@@ -177,11 +177,9 @@ fn draw_header(
 ) -> Option<Rect> {
     let (p, bar, places) = (&*app.palette, parts.bar, view.places);
 
-    // 数量按用法计（同一行的几处合并成一项，但都算上）；筛选时显示「剩下的 / 全部」。
-    let weight = |place: &Place| place.marks.len().max(1);
-    let total: usize = places.items.iter().map(weight).sum();
+    // 筛选时显示「剩下的 / 全部」。
     let count = if view.filter.is_empty() {
-        places.kind.count(total)
+        places_count(places)
     } else {
         let shown: usize = view
             .hits
@@ -189,10 +187,14 @@ fn draw_header(
             .filter_map(|&i| places.items.get(i))
             .map(weight)
             .sum();
-        format!("{shown} / {}", places.kind.count(total))
+        format!("{shown} / {}", places_count(places))
     };
+    let dock = crate::app::workspace::picker::places_dock_button(bar);
+    let hovered = app.pointer.hover == Hover::PickerPart(PickerPart::DockPlaces);
+    draw_button(frame, p, dock, bar, hovered, false);
+    icons::panel(frame, center(dock), false, p.text_muted, dock);
     let count_w = frame.measure(Font::ui(app.fonts.ui_small), &count);
-    let count_x = bar.right() - PICKER_ICON_X - count_w;
+    let count_x = dock.x - 8.0 - count_w;
     ui_text_small(frame, app, count_x, bar, &count, p.text_dim, bar);
 
     // 筛选：有输入时是一枚胶囊（放大镜 + 文字 + 光标）。没有输入时什么也不绘制，直接打字即可。
@@ -219,8 +221,31 @@ fn draw_header(
         pill.x
     };
 
-    // 标题：名字（正文色）加种类（淡色），后面是发起查找的文件（更淡的小字）。
     let clip = Rect::new(bar.x, bar.y, (right - 16.0 - bar.x).max(0.0), bar.h);
+    draw_title(app, frame, bar, places, clip);
+    caret
+}
+
+/// 一处位置的权重：同一行的几处合并成一项，数量按用法计，几处都算上。
+fn weight(place: &Place) -> usize {
+    place.marks.len().max(1)
+}
+
+/// 返回 `places` 全部条目的数量文字，如「3 个书签」。
+pub(in crate::view) fn places_count(places: &Places) -> String {
+    places.kind.count(places.items.iter().map(weight).sum())
+}
+
+/// 在标题行 `bar` 中绘制标题：名字（正文色）加种类（淡色），后面是发起查找的文件（更淡的小字），
+/// 都限制在 `clip` 中。
+pub(in crate::view) fn draw_title(
+    app: &App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    places: &Places,
+    clip: Rect,
+) {
+    let p = &*app.palette;
     let mut x = bar.x + PICKER_ICON_X;
     let (title, kind) = match places.kind {
         PlacesKind::Usages => (places.name.as_str(), t!("editor-places-usages-suffix")),
@@ -236,8 +261,6 @@ fn draw_header(
         let origin = ellipsize(frame, &places.origin, app.fonts.ui_small, left);
         ui_text_small(frame, app, x + 10.0, bar, &origin, p.text_dim, clip);
     }
-
-    caret
 }
 
 /// 绘制列表中可见的几行：文件图标、文件名与行号、那一行的代码。

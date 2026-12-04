@@ -1,5 +1,5 @@
-//! 标签栏的测试：按序号与最近使用切换、拖动调整顺序、多选与关闭、双击关闭，以及图片和 SVG 的
-//! 预览标签。
+//! 标签栏的测试：按序号与最近使用切换、拖动调整顺序、把未命名文档拖到文件树上另存、多选与关闭、
+//! 双击关闭，以及图片和 SVG 的预览标签。
 
 use super::*;
 
@@ -202,6 +202,36 @@ fn switching_apps_mid_drag_drops_the_tab() {
     app.on_mouse_move(x + 200.0, y);
     assert!(app.dragged_tab().is_none());
 
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 未命名文档的标签拖到文件树中的目录上松开：在该目录中插入填好名字的输入行，确认后文档保存为
+/// 该目录中的新文件，仍是原来的标签。
+#[test]
+fn dropping_an_untitled_tab_on_a_folder_saves_it_there() {
+    let dir = search_folder("tabs-save-drop");
+    let mut app = app_with(&dir, false);
+    app.new_file();
+    app.run(winc_editor::Command::Insert("draft".into()));
+    let id = app.editor.active().unwrap().id;
+    paint(&mut app);
+    let (x, y) = tab_point(&app, 0);
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    let (x, y) = tree_row_center(&app, 0);
+    app.on_mouse_move(x, y);
+    app.on_mouse_up(MouseButton::Left);
+    let src = dir.join("src");
+    let input = app.panels.name_input.as_ref().unwrap();
+    assert_eq!((&input.dir, input.field.text()), (&src, "untitled.txt"));
+
+    app.submit_name_input();
+    let path = src.join("untitled.txt");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "draft");
+    let doc = app.editor.document(id).unwrap();
+    assert_eq!(doc.path.as_deref(), Some(path.as_path()));
+    assert!(!doc.is_dirty());
+    assert_eq!(app.editor.tab_count(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

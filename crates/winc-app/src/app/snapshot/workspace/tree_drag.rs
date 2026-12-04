@@ -203,6 +203,14 @@ fn dragging_out_of_the_window_hands_local_files_to_the_system() {
     app.on_mouse_up(MouseButton::Left);
     assert!(from.is_file());
 
+    // 拖着切到其他程序（Alt+Tab）：窗口失去焦点时同样交给系统的拖放，在那个程序里仍能放下。
+    app.panels.tree.dragged_out.clear();
+    drag_row(&mut app, notes, lib);
+    app.focus_changed(false);
+    assert_eq!(app.panels.tree.dragged_out, std::slice::from_ref(&from));
+    assert!(app.tree_dragging().is_none());
+    app.on_mouse_up(MouseButton::Left);
+
     // 远程的项不交给系统，仍在窗口内拖动。
     app.panels.tree.dragged_out.clear();
     drag_row(&mut app, notes, lib);

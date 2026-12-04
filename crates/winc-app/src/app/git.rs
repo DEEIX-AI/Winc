@@ -1363,10 +1363,12 @@ impl App {
 
     /// 在标签 `id`（文件 `path`）关闭后释放其逐行追溯、改动标记、差异标签记录和日志的 `git log`。
     ///
-    /// 没有其他标签打开同一文件时，同时释放该文件在 `HEAD` 中的内容（基准）。
+    /// 没有其他标签打开同一文件时，同时释放该文件在 `HEAD` 中的内容（基准）；日志都已关闭时，日志
+    /// 的位置回到设置（见 [`App::settle_log_placement`]）。
     pub(super) fn forget_git_document(&mut self, id: DocumentId, path: Option<&Path>) {
         self.git.blame.forget(id);
         self.git.log.forget(id);
+        self.settle_log_placement();
         self.git.changes.forget_document(id);
         self.git.diff_tabs.remove(&id);
         if self.git.combined.as_ref().is_some_and(|t| t.doc == id) {

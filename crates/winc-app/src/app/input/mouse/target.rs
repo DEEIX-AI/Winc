@@ -109,6 +109,10 @@ impl App {
             self.hits.project,
             self.outline_divider(),
         ];
+        // 大纲在编辑区右侧时，那一栏的顶部与顶栏同高。
+        if self.outline_on_right() {
+            client.push(l.outline);
+        }
         // 不由应用绘制标题栏时没有窗口按钮，`window_control_rects` 返回的矩形不对应任何控件。
         if self.window.controls {
             client.extend(self.window_control_rects().map(|(r, _)| r));
@@ -1248,7 +1252,11 @@ impl App {
         } else if matches!(self.pointer.drag, Drag::OutlineDivider { .. })
             || self.pointer.hover == Hover::OutlineDivider
         {
-            CursorIcon::RowResize
+            if self.outline_on_right() {
+                CursorIcon::ColResize
+            } else {
+                CursorIcon::RowResize
+            }
         } else if let Some(axis) = self.pane_divider_axis() {
             match axis {
                 winc_editor::panes::Axis::Row => CursorIcon::ColResize,

@@ -23,7 +23,9 @@ impl App {
             None if setting == Setting::LatexPath => self.config.latex_path.clone(),
             None if setting == Setting::EditorRulers => rulers_text(&self.config.editor_rulers),
             None if setting == Setting::FilesExclude => exclude_text(&self.config.files_exclude),
-            None if setting.is_ai_text() => ai_text(&mut self.config, setting).clone(),
+            None if setting.is_ai_text() || setting.is_markdown_image() => {
+                plain_text(&mut self.config, setting).clone()
+            }
             None if setting.is_ai_header() => self.ai_header_value(setting),
             None => self.font_setting(setting).clone(),
         };
@@ -146,12 +148,12 @@ impl App {
             None if setting == Setting::EditorRulers => self.settings_commit_rulers(value),
             None if setting == Setting::FilesExclude => self.settings_commit_exclude(value),
             None if setting.is_ai_header() => self.settings_commit_ai_header(setting, value),
-            None if setting.is_ai_text() => {
+            None if setting.is_ai_text() || setting.is_markdown_image() => {
                 self.settings.editing = None;
                 self.settings.editing_original = None;
                 self.settings.error = None;
                 self.focus = Focus::Settings;
-                let field = ai_text(&mut self.config, setting);
+                let field = plain_text(&mut self.config, setting);
                 if *field != value {
                     *field = value;
                     self.save_config();
@@ -187,12 +189,14 @@ impl App {
     }
 }
 
-/// 返回调用模型的一项文本设置（接口地址、模型名或密钥）在配置中的值；`setting` 须满足
-/// [`Setting::is_ai_text`]。
-fn ai_text(config: &mut Config, setting: Setting) -> &mut Option<String> {
+/// 返回照原样保存的一项文本设置在配置中的值：调用模型的接口地址、模型名或密钥（见
+/// [`Setting::is_ai_text`]），或粘贴图片的目录、文件名（见 [`Setting::is_markdown_image`]）。
+fn plain_text(config: &mut Config, setting: Setting) -> &mut Option<String> {
     match setting {
         Setting::AiBaseUrl => &mut config.ai_base_url,
         Setting::AiModel => &mut config.ai_model,
+        Setting::MarkdownImageFolder => &mut config.markdown_image_folder,
+        Setting::MarkdownImageName => &mut config.markdown_image_name,
         _ => &mut config.ai_api_key,
     }
 }

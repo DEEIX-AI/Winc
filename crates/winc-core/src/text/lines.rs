@@ -233,6 +233,15 @@ pub trait Lines {
         (line, col)
     }
 
+    /// 返回位置范围 `range` 跨过的行数，用于状态栏显示选中了几行。
+    ///
+    /// 止于行首的范围不计入那一行：选中几个整行时，选区停在下一行的行首。空范围算一行。
+    fn lines_spanned(&self, range: Range<usize>) -> usize {
+        let first = self.line_of(range.start.min(self.end_pos()));
+        let (last, col) = self.pos_to_line_col(range.end);
+        last.saturating_sub(first) + usize::from(col > 0 || last <= first)
+    }
+
     /// 把（行号，列号）转换为位置；行号超过末行时取末行，列号超过行长时取行末。
     fn line_col_to_pos(&self, line: usize, col: usize) -> usize {
         let line = line.min(self.line_count() - 1);

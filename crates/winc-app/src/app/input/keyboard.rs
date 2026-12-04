@@ -408,7 +408,7 @@ impl App {
         // 在提交列表里点文件后焦点留在列表上，差异显示在编辑区：在差异里导航的快捷键也要生效，焦点
         // 不移动，上下键仍然在列表里选文件。
         if self.focus == Focus::CommitList
-            && self.diff_active()
+            && (self.diff_active() || self.combined_active())
             && let Lookup::Run(actions) = keymap::lookup(&table, stroke, None, Context::Editor)
             && let Some(&action) = actions.iter().find(|a| a.navigates_diff())
         {
@@ -1073,6 +1073,11 @@ impl App {
                 if !self.remote_picker_back() {
                     self.close_picker();
                 }
+                return;
+            }
+            // 位置浮窗中 `⌘↩` 把列出的条目放进底部面板，与在文件中查找的对话框相同。
+            Key::Named(NamedKey::Enter) if cmd && self.overlays.picker.places.is_some() => {
+                self.pin_places();
                 return;
             }
             Key::Named(NamedKey::Enter) => {

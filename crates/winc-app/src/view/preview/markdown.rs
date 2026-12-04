@@ -9,6 +9,7 @@ use cpui_render::{Color, Font, Frame, Rect, Stroke};
 use winc_i18n::t;
 
 use crate::app::Hover;
+use crate::app::animation::CaretTarget;
 use crate::app::preview::markdown::drag;
 use crate::app::preview::markdown::resize::ImageAt;
 use crate::app::preview::markdown::{ImageSlot, TableBar, TocTarget};
@@ -136,10 +137,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     // 同样由正文让出；让出后正文窄于 `TOC_PINNED_BODY` 时只保留指示条的位置。
     let numbers = number_room(app, frame);
     let narrowed = |to: f32| (area.right() - pad - to).floor();
-    let outline = has_outline(&parsed);
+    let outline = shows_outline(app) && has_outline(&parsed);
     let bars = area.x + TOC_ROOM + numbers;
     let pushed = area.x + TOC_PINNED_EDGE + TOC_PINNED_COLUMN + numbers;
-    let pinned = app.state.markdown_toc_pinned && narrowed(pushed) >= TOC_PINNED_BODY;
+    let pinned = outline && app.state.markdown_toc_pinned && narrowed(pushed) >= TOC_PINNED_BODY;
     let (mut left, mut width) = match (outline, pinned) {
         (true, true) if left < pushed => (pushed, width.min(narrowed(pushed))),
         (true, _) if left < bars => (bars, width.min(narrowed(bars)).max(1.0)),
@@ -274,6 +275,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     } else {
         (f32::NAN, f32::NAN)
     };
+    // 代码块的运行按钮把命令送到终端：终端模块关着时不出。
+    let runnable = app.terminal_enabled();
     // 分栏时编辑区光标在预览上的位置。
     let mirrored = (area != app.layout.editor)
         .then(|| app.markdown_caret_source())
@@ -624,6 +627,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         rect,
                         text,
                         diagram,
+                        command,
                     } => {
                         let r = at(rect);
                         app.hits.markdown_codes.push(r);
@@ -645,6 +649,15 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                     .markdown_links
                                     .push((expand, EXPAND.to_owned(), None));
                                 app.hits.markdown_expand = Some(text.clone());
+                            }
+                            // shell 等命令的复制按钮左侧另有「在终端中运行」按钮。
+                            if *command && runnable {
+                                let run = Rect {
+                                    x: button.x - button.w - 4.0,
+                                    ..button
+                                };
+                                code_button(frame, p, run, area, icons::play);
+                                app.hits.markdown_links.push((run, RUN.to_owned(), None));
                             }
                         }
                     }
@@ -747,23 +760,54 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             true => Composing::Inline(in_preedit.is_some()),
             false => Composing::Over(font),
         };
-        (point, shape)
+        (source, point, shape)
     });
     md.layout = Some(laid);
     md.motion = motion;
     // 与源代码的光标相同，只在编辑区持有焦点时绘制；焦点在终端、查找条等处时不显示，
     // 也不占用输入法候选窗的位置。
-    if let Some(((x, y, h), shape)) = live_point.filter(|_| app.focus == Focus::Editor) {
-        let (x, y) = (left + x, area.y - scroll + y);
+    if let Some((source, (x, y, h), shape)) = live_point.filter(|_| app.focus == Focus::Editor) {
+        let target = Rect::new(left + x, area.y - scroll + y, 2.0, h);
+        let preedit = app.preedit_at(Focus::Editor);
         // Vim 模式的普通、可视模式（不在组字时）按模式绘制块状或横线光标。
-        let modal = (app.vim_caret()).filter(|_| app.preedit_at(Focus::Editor).is_empty());
+        let modal = app.vim_caret().filter(|_| preedit.is_empty());
         let origin = (left, area.y - scroll);
         let drawn =
             modal.and_then(|(pos, modal)| vim_caret::draw(app, frame, origin, pos, modal, area));
-        app.ime.cursor = Some(match drawn {
+        // 播放移动动画的条件同编辑区的光标；块过渡、按住或拖动块期间也直接画在目标处。前台以外
+        // 的窗格没有光标，动画状态属于前台的文档。
+        let sliding = (app.editor.active())
+            .filter(|doc| {
+                modal.is_none()
+                    && !app.panes.drawing_background
+                    && app.smooth_caret() != winc_config::SmoothCaret::Off
+                    && app.animations_on()
+                    && preedit.is_empty()
+                    && selection.is_none()
+                    && doc.selection.is_empty()
+                    && doc.extra_selections().is_empty()
+                    && app.preview.markdown.motion.is_none()
+                    && app.preview.markdown.drag.session.is_none()
+                    && app.preview.markdown.drag.press.is_none()
+            })
+            .map(|doc| CaretTarget::new(doc.id, source, target, app.markdown_caret_scrolls()));
+        let bar = match sliding {
+            Some(caret) => app.advance_caret(caret),
+            None => {
+                if !app.panes.drawing_background {
+                    app.caret_hidden();
+                }
+                target
+            }
+        };
+        let caret = match drawn {
             Some(rect) => rect,
-            None => draw_live_caret(app, frame, (x, y, h), shape, area),
-        });
+            None => draw_live_caret(app, frame, (bar.x, bar.y, bar.h), shape, area),
+        };
+        // 输入法候选窗对齐目标，不随滑动中的位置移动。
+        app.ime.cursor = Some(if sliding.is_some() { target } else { caret });
+    } else if !app.panes.drawing_background {
+        app.caret_hidden();
     }
     let missing: Vec<_> = wanted.iter().map(|(path, _)| path.clone()).collect();
     for (path, size) in wanted {
@@ -846,8 +890,8 @@ const TOC_BAR: f32 = 1.5;
 ///
 /// 取自调参：指示条在正文旁不抢眼，仍看得出各节的位置；鼠标移入后过渡到 1。
 const TOC_REST: f32 = 0.5;
-/// 标题列表一行的高度（逻辑像素）：比文件树的行（`TREE_ROW`）紧凑，标题多时一屏列得下更多。
-const TOC_ROW: f32 = 20.0;
+/// 标题列表一行的高度（逻辑像素）：与菜单和文件树的行（`TREE_ROW`）同高，标题之间不显得拥挤。
+const TOC_ROW: f32 = crate::theme::TREE_ROW;
 /// 点过的标题在正文里铺的底色的圆角半径（逻辑像素）：底色与正文同宽，圆角取小，比列表行的
 /// 圆角（`RADIUS_ROW`）小，整行看起来不像一个按钮。
 const TOC_FLASH_RADIUS: f32 = 3.0;
@@ -889,6 +933,11 @@ fn has_tables(parsed: &winc_preview::markdown::Markdown) -> bool {
     any_table(&parsed.blocks)
 }
 
+/// 设置中是否打开了标题目录（`markdown.outline`）。
+fn shows_outline(app: &App) -> bool {
+    app.config.markdown_outline != Some(false)
+}
+
 /// 文档是否有标题列表：至少两个文字不为空的标题，与 [`draw_toc`] 的条件相同。
 fn has_outline(parsed: &winc_preview::markdown::Markdown) -> bool {
     let titled = |block: &winc_preview::markdown::Block| match block {
@@ -923,6 +972,9 @@ fn toc_dash(p: &Palette, i: usize, current: Option<usize>) -> (Color, f32) {
 /// 可点击的区域写入 `app.hits.markdown_toc`。
 fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
     app.preview.markdown.toc_current = None;
+    if !shows_outline(app) {
+        return;
+    }
     let (Some(parsed), Some(laid)) = (
         app.preview.markdown.parsed.clone(),
         app.preview.markdown.layout.as_ref(),

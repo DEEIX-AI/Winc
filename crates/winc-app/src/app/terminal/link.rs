@@ -51,6 +51,29 @@ fn file_url(url: &str) -> Option<PathBuf> {
     Some(PathBuf::from(percent_decode(path)))
 }
 
+/// `file://` 地址中的路径 `path` 指向的文件。
+///
+/// 地址中的 Windows 盘符路径写作 `/C:/…`。打开的目录在远端主机上时，这正是那台主机上路径的
+/// 写法，交给 [`in_project`] 换算；否则在 Windows 上是本机路径，去掉开头的斜杠，不再当作
+/// WSL 发行版中的路径。
+fn file_url_target(root: Option<&Path>, path: PathBuf) -> Option<Target> {
+    let remote = root.is_some_and(|root| winc_backend::locate(root).is_some());
+    let path = match path.to_str() {
+        Some(text) if cfg!(windows) && !remote && drive_path(text) => PathBuf::from(&text[1..]),
+        _ => in_project(root, path)?,
+    };
+    Some(Target::File {
+        path,
+        line: None,
+        col: None,
+    })
+}
+
+/// `text` 是否为 `/C:/…` 形式的盘符路径。
+fn drive_path(text: &str) -> bool {
+    matches!(text.as_bytes(), [b'/', drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
+}
+
 fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -123,11 +146,7 @@ fn link_at(
             && let Some(uri) = tab.link(run.style.link)
         {
             let target = match file_url(uri) {
-                Some(path) => Target::File {
-                    path: in_project(root, path)?,
-                    line: None,
-                    col: None,
-                },
+                Some(path) => file_url_target(root, path)?,
                 None if system::openable_url(uri) => Target::Url(uri.clone()),
                 // 其他协议不作为链接：显示的文字可以与实际地址不同。看起来像网址的文字由后面的
                 // 代码按显示的内容识别。
@@ -140,11 +159,7 @@ fn link_at(
     let (rows, at) = logical_rows(tab, line);
     if let Some((start, end, url)) = url_across(&rows, at, col) {
         let target = match file_url(&url) {
-            Some(path) => Target::File {
-                path: in_project(root, path)?,
-                line: None,
-                col: None,
-            },
+            Some(path) => file_url_target(root, path)?,
             None => Target::Url(url),
         };
         return Some((start, end, target));
