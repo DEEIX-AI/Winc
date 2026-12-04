@@ -290,6 +290,8 @@ pub enum Action {
     ResetZoom,
     /// 进入或退出窗口全屏。
     ToggleFullScreen,
+    /// 切换当前窗口是否置顶。
+    ToggleAlwaysOnTop,
     ThemeAuto,
     ThemeLight,
     ThemeDark,
@@ -764,6 +766,7 @@ impl Action {
             ZoomOut => t!("cmd-zoom-out"),
             ResetZoom => t!("cmd-reset-zoom"),
             ToggleFullScreen => t!("cmd-toggle-full-screen"),
+            ToggleAlwaysOnTop => t!("cmd-toggle-always-on-top"),
             ThemeAuto => t!("cmd-theme-auto"),
             ThemeLight => t!("cmd-theme-light"),
             ThemeDark => t!("cmd-theme-dark"),
@@ -1082,6 +1085,7 @@ impl Action {
             | ZoomOut
             | ResetZoom
             | ToggleFullScreen
+            | ToggleAlwaysOnTop
             | ThemeAuto
             | ThemeLight
             | ThemeDark

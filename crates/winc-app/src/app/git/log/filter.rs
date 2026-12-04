@@ -322,16 +322,17 @@ impl App {
         }
     }
 
-    /// 日志筛选输入框里的按键：`Esc` 有文字时清空、没有时回到列表，回车、`↓` 回到列表，
-    /// 其余交给输入框。
-    pub(in crate::app) fn on_key_log_filter(
+    /// 日志标题栏输入框（提交筛选、分支搜索）里的按键：`Esc` 有文字时清空、没有时回到列表，
+    /// 回车、`↓` 回到列表，其余交给输入框。
+    pub(in crate::app) fn on_key_log_field(
         &mut self,
         event: &winit::event::KeyEvent,
         base: &str,
         cmd: bool,
     ) {
+        let typed = self.focused_field().is_some_and(|f| !f.text().is_empty());
         match &event.logical_key {
-            Key::Named(NamedKey::Escape) if !self.git.log.filter.text().is_empty() => {
+            Key::Named(NamedKey::Escape) if typed => {
                 self.edit_field(|f| {
                     f.set_text("");
                     true

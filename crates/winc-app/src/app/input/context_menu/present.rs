@@ -488,6 +488,10 @@ impl App {
                 .map(|i| MenuEntry::Item(MenuCommand::SmoothCaret(i), true))
                 .collect(),
             MenuTarget::DefaultShell => default_shell_menu(self.terminal.shells.len()),
+            MenuTarget::Proxy => ProxyMode::LISTED
+                .iter()
+                .map(|&mode| MenuEntry::Item(MenuCommand::ProxyMode(mode), true))
+                .collect(),
             MenuTarget::Zoom => zoom_menu(),
             MenuTarget::BackgroundImage => background_menu(),
             MenuTarget::BackgroundFit => background_fit_menu(),
@@ -1154,6 +1158,7 @@ impl App {
                 | MenuTarget::OpenWorktree
                 | MenuTarget::PullMode
                 | MenuTarget::AiProtocol
+                | MenuTarget::Proxy
                 | MenuTarget::LogPlacement
                 | MenuTarget::DropFolder
                 | MenuTarget::TreeSortOrder
@@ -1185,6 +1190,7 @@ impl App {
             MenuTarget::OpenWorktree => Some(Setting::GitOpenWorktree),
             MenuTarget::PullMode => Some(Setting::GitPullMode),
             MenuTarget::AiProtocol => Some(Setting::AiProtocol),
+            MenuTarget::Proxy => Some(Setting::Proxy),
             MenuTarget::LogPlacement => Some(Setting::GitLogPlacement),
             MenuTarget::DropFolder => Some(Setting::DropFolder),
             MenuTarget::TreeSortOrder => Some(Setting::TreeSortOrder),

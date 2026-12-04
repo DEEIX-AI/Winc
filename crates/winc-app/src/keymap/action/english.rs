@@ -229,6 +229,7 @@ impl Action {
             ZoomOut => "Zoom Out",
             ResetZoom => "Reset Zoom",
             ToggleFullScreen => "Toggle Full Screen",
+            ToggleAlwaysOnTop => "Toggle Always on Top",
             ThemeAuto => "Theme: Auto",
             ThemeLight => "Theme: Light",
             ThemeDark => "Theme: Dark",

@@ -419,8 +419,8 @@ impl App {
             CompareWithClipboard => self.compare_with_clipboard(),
             CompareWithSaved => self.compare_with_saved(),
 
-            // 日志里 `⌘F` 是筛选输入框。
-            Find if self.log_focused() => {
+            // 日志里 `⌘F` 是提交筛选输入框，不进入分支、标签搜索。
+            Find if self.log_find_target() => {
                 self.focus = Focus::LogFilter;
                 self.git.log.filter.select_all();
                 self.request_redraw();
@@ -507,6 +507,7 @@ impl App {
             ZoomOut => self.step_zoom(Some(false)),
             ResetZoom => self.step_zoom(None),
             ToggleFullScreen => self.toggle_fullscreen(),
+            ToggleAlwaysOnTop => self.toggle_always_on_top(),
             ThemeAuto => self.set_theme_choice(ThemeChoice::Auto),
             ThemeLight => self.set_theme_choice(ThemeChoice::Light),
             ThemeDark => self.set_theme_choice(ThemeChoice::Dark),
@@ -789,6 +790,7 @@ impl App {
                 return false;
             }
             Action::RunConfiguration if self.editor.root().is_none() => return false,
+            Action::ToggleAlwaysOnTop => return self.can_toggle_always_on_top(),
             // 焦点不在文件树或没有选中项时不可用：快捷键不被占用，交给其他控件处理。
             Action::CopyAsPrompt => {
                 return self.focus == Focus::Tree

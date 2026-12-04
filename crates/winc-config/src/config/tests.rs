@@ -248,6 +248,14 @@ fn bad_values_are_reported_and_ignored() {
     assert!(why[0].contains("超出界面缩放范围（70–200）"), "{why:?}");
     let (zoom, why) = Config::parse(r#"{"ui": {"zoom": 117.5}}"#);
     assert_eq!((zoom.ui_zoom, why.len()), (Some(118), 0));
+    // 请求头：名称不是记号、值为空或带换行的逐项忽略，其余照用。
+    let (headers, why) = Config::parse(
+        r#"{"ai": {"headers": {
+            "X-Session": " s1 ", "a b": "v", "X-Empty": " ", "X-Split": "a\nb"
+        }}}"#,
+    );
+    let kept = BTreeMap::from([("X-Session".to_owned(), "s1".to_owned())]);
+    assert_eq!((headers.ai_headers, why.len()), (kept, 3), "{why:?}");
     assert!(
         problems
             .iter()
@@ -556,6 +564,7 @@ fn round_trips_through_json() {
         git_remember_credentials: Some(false),
         git_trust_all_repositories: Some(true),
         system_proxy: Some(false),
+        network_proxy: Some("socks5h://proxy.example:1080".to_owned()),
         git_inline_blame: Some(false),
         git_commit_history: Some(true),
         git_line_counts: Some(false),
@@ -587,6 +596,8 @@ fn round_trips_through_json() {
         ai_model: Some("qwen3".to_string()),
         ai_api_key: Some("sk-test".to_string()),
         ai_timeout: Some(120),
+        ai_verify_certificate: Some(false),
+        ai_headers: BTreeMap::from([("x-opencode-session".into(), "winc".into())]),
         files_exclude: Some(vec![".git".to_string(), "!.github".to_string()]),
         format_on_save: Some(false),
         format_on_save_exclude: vec!["markdown".to_string(), "yaml".to_string()],
@@ -1043,10 +1054,10 @@ fn a_setting_can_be_checked_and_unset_by_name() {
     assert_eq!(same, config);
 }
 
-/// 写有接口密钥的配置文件只有本人可以读写；没有密钥时保持原有的权限。
+/// 写有接口密钥或代理地址的配置文件只有本人可以读写；都没有时保持原有的权限。
 #[cfg(unix)]
 #[test]
-fn a_config_with_an_api_key_is_private() {
+fn a_config_with_credentials_is_private() {
     use std::os::unix::fs::PermissionsExt;
 
     let dir = std::env::temp_dir().join(format!("winc-config-key-{}", std::process::id()));
@@ -1069,7 +1080,55 @@ fn a_config_with_an_api_key_is_private() {
     };
     keyed.save_to(&path, &plain).unwrap();
     assert_eq!(mode(&path), 0o600);
+    // 代理地址可能带着用户名和密码。
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let proxied = Config {
+        network_proxy: Some("http://u:p@proxy.example:8080".into()),
+        ..plain.clone()
+    };
+    proxied.save_to(&path, &plain).unwrap();
+    assert_eq!(mode(&path), 0o600);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 代理地址：协议省略时补上 HTTP 并且必须写端口，末尾可以带 `/`；无效的地址留在配置中供修改，
+/// 报告的问题不带地址本身。
+#[test]
+fn proxy_addresses_are_checked_and_bare_ones_use_http() {
+    for (address, used) in [
+        ("127.0.0.1:7890", "http://127.0.0.1:7890"),
+        ("http://127.0.0.1:7890/", "http://127.0.0.1:7890/"),
+        ("https://proxy.example", "https://proxy.example"),
+        (
+            "socks5h://u:p%40ss@[::1]:1080",
+            "socks5h://u:p%40ss@[::1]:1080",
+        ),
+    ] {
+        assert_eq!(Config::proxy_address(address).as_deref(), Some(used));
+    }
+    for address in [
+        "",
+        "proxy.example",
+        "http://:8080",
+        "gopher://proxy.example:70",
+        "http://proxy.example:0",
+        "http://proxy.example:65536",
+        "http://proxy.example:80/path",
+        "http://proxy.example:80?query",
+        "https://user:secret@",
+        "http://[bad]:80",
+        "http://proxy.example:80 ",
+    ] {
+        assert_eq!(Config::proxy_address(address), None, "{address}");
+    }
+
+    let (config, problems) = Config::parse(r#"{"network":{"proxy":"https://user:secret@"}}"#);
+    assert_eq!(
+        config.network_proxy.as_deref(),
+        Some("https://user:secret@")
+    );
+    assert_eq!(problems.len(), 1);
+    assert!(!problems[0].contains("secret"));
 }
 
 /// 长行参考线的列：整数且在范围内的项按出现的顺序保留，重复的只留一个，其余的项忽略并逐项报告。

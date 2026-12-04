@@ -218,7 +218,7 @@ impl App {
             Focus::CommitMessage => self.on_key_commit_message(event, &base, cmd),
             Focus::CommitList => self.on_key_commit_list(event),
             Focus::Outline => self.outline_key(&event.logical_key),
-            Focus::LogFilter => self.on_key_log_filter(event, &base, cmd),
+            Focus::LogFilter | Focus::LogBranchSearch => self.on_key_log_field(event, &base, cmd),
             Focus::GitPanel if self.log_active() => self.log_key(&event.logical_key),
             Focus::GitPanel => {}
             Focus::Terminal => self.on_key_terminal(event),

@@ -21,10 +21,15 @@ pub(super) fn draw_branches_button(
     let hovered = app.pointer.hover == Hover::Log(LogTarget::BranchesToggle);
     // 按要切换到的状态画：关闭途中按钮已经弹起，打开途中已经按下。
     let on = app.state.log_branches.unwrap_or(true) && parts.branches.w > 0.0;
-    draw_button(frame, p, button, parts.header, hovered, on);
+    let clip = if parts.branches_header.w > 0.0 {
+        parts.branches_header
+    } else {
+        parts.list_header
+    };
+    draw_button(frame, p, button, clip, hovered, on);
     let ink = if hovered || on { p.text } else { p.text_muted };
-    icons::sidebar(frame, center(button), on, ink, parts.header);
-    hits.push((button, LogTarget::BranchesToggle));
+    icons::sidebar(frame, center(button), on, ink, clip);
+    hits.push((button.intersect(clip), LogTarget::BranchesToggle));
 }
 
 /// 绘制分支面板，返回最大滚动距离（逻辑像素）；名字展开后仍写不下的行记进 `long`。
@@ -45,14 +50,20 @@ pub(super) fn draw_branches(
         return 0.0;
     }
     let p = &*app.palette;
-    // 右边缘可以左右拖动，悬停或拖动时改为较粗的强调色线条（与列表、详情之间的分隔线相同）。
+    // 右边缘从标题栏顶画到面板底，可左右拖动；悬停或拖动时改为较粗的强调色线条（与列表、
+    // 详情之间的分隔线相同）。
     let resizing = app.log_branches_resizing();
     let edge_hovered = app.pointer.hover == Hover::Log(LogTarget::BranchesEdge);
+    let edge_top = parts.header.y;
+    let edge_h = area.bottom() - edge_top;
     if resizing || edge_hovered {
-        frame.rect(Rect::new(area.right() - 1.5, area.y, 2.0, area.h), p.accent);
+        frame.rect(
+            Rect::new(area.right() - 1.5, edge_top, 2.0, edge_h),
+            p.accent,
+        );
     } else {
         frame.rect(
-            Rect::new(area.right() - 1.0, area.y, 1.0, area.h),
+            Rect::new(area.right() - 1.0, edge_top, 1.0, edge_h),
             p.separator,
         );
     }
@@ -122,7 +133,12 @@ pub(super) fn draw_branches(
     // 右边缘的命中范围向两侧各扩展 3 逻辑像素，放在命中表最前面，先于各行判定；打开、关闭
     // 途中不能拖动。
     if parts.branches.w >= parts.branches_w {
-        let edge = Rect::new(area.right() - 3.0, area.y, 6.0, area.h);
+        let edge = Rect::new(
+            area.right() - 3.0,
+            parts.header.y,
+            6.0,
+            area.bottom() - parts.header.y,
+        );
         hits.insert(0, (edge, LogTarget::BranchesEdge));
     }
     // 伸到提交列表上面的名字遮住了右边缘和下面的提交，先判定。

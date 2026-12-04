@@ -308,7 +308,7 @@ pub fn run() {
     // 第一个窗口出示启动本进程时给出的激活令牌，合成器随之结束启动通知。
     app.set_activation(tokens.for_window(is_wayland(&event_loop)));
     app.watch_git_output();
-    winc_editor::proxy::follow_system_proxy(app.config.system_proxy != Some(false));
+    winc_editor::proxy::configure(&app.config);
     app.store.config_path = config_path;
     app.git.commit.set_flat(!state.commit_tree);
     let sort = crate::app::CommitSort::from_key(&state.commit_sort);

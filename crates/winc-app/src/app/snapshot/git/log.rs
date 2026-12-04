@@ -918,3 +918,64 @@ fn log_compares_with_a_revision_missing_from_the_list() {
     assert_eq!(compare.files.as_ref().unwrap().len(), 1);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn the_branch_tree_search_does_not_change_the_log_query() {
+    use crate::app::git::branch::picker::BranchRow;
+    use crate::app::git::log::LogTarget;
+
+    let Some((mut app, root)) = history_app("git-log-branch-search", 10, false) else {
+        return;
+    };
+    show_all_log(&mut app);
+    paint(&mut app);
+
+    let names = |app: &App| -> Vec<String> {
+        app.log_branch_rows()
+            .into_iter()
+            .filter_map(|row| match row {
+                BranchRow::Branch { index, .. } => {
+                    app.git.branches.get(index).map(|b| b.name.clone())
+                }
+                BranchRow::Tag(index) => app.git.tags.get(index).cloned(),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(names(&app).iter().any(|n| n == "main"));
+    let view = app.log_view().unwrap();
+    let (query, commits) = (view.query.clone(), view.commits.len());
+
+    // 分支搜索只过滤左侧的树，不改提交列表。
+    app.press_log(LogTarget::BranchSearch);
+    assert_eq!(app.focus, Focus::LogBranchSearch);
+    app.edit_field(|f| f.insert("no-such-ref"));
+    assert!(names(&app).is_empty());
+    let view = app.log_view().unwrap();
+    assert_eq!(view.query, query);
+    assert_eq!(view.commits.len(), commits);
+
+    // 「清除筛选」只清提交筛选，不清分支搜索。
+    app.change_log_query(|q| q.text = "登录".into());
+    app.git.log.filter.set_text("登录");
+    paint(&mut app);
+    app.press_log(LogTarget::ClearFilters);
+    assert!(app.log_view().unwrap().query.text.is_empty());
+    assert_eq!(app.git.log.branch_filter.text(), "no-such-ref");
+    assert!(names(&app).is_empty());
+
+    // ⌘F 进入提交筛选，不抢走分支搜索的输入框。
+    assert!(app.run_action(Action::Find));
+    assert_eq!(app.focus, Focus::LogFilter);
+    assert_eq!(app.git.log.branch_filter.text(), "no-such-ref");
+
+    // 输入能命中的名字后只留下匹配的分支或标签。
+    app.press_log(LogTarget::BranchSearch);
+    app.edit_field(|f| {
+        f.set_text("main");
+        true
+    });
+    assert_eq!(names(&app), ["main", "origin/main"]);
+
+    let _ = std::fs::remove_dir_all(&root);
+}

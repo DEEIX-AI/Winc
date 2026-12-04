@@ -405,6 +405,17 @@ impl App {
                     self.set_vim_clipboard(choice);
                 }
             }
+            MenuTarget::Proxy => match command {
+                MenuCommand::ProxyMode(ProxyMode::Custom) => {
+                    self.settings_start_editing(Setting::Proxy);
+                }
+                // 默认的方式不写入配置。
+                MenuCommand::ProxyMode(mode) => {
+                    let system = (mode != ProxyMode::DEFAULT).then_some(mode == ProxyMode::System);
+                    self.set_proxy(None, system);
+                }
+                _ => {}
+            },
             MenuTarget::DefaultShell => match command {
                 MenuCommand::DefaultShell(None) => self.set_terminal_shell(None),
                 MenuCommand::DefaultShell(Some(i)) => {

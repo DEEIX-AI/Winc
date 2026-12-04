@@ -386,7 +386,7 @@ git-commit-hint-subject = Subject { $count }/{ $limit }
 git-commit-hint-blank-line = Blank line after subject
 git-generate = Generate Commit Message
 git-generate-stop = Stop Generating
-git-generate-off = Turn on “AI Commit Messages” in Settings first
+git-generate-off = Turn on “Generate Commit Messages” on the AI page of Settings first
 git-generate-unset = Enter a model on the AI page of Settings first
 git-generate-nothing = Select the changes to commit first
 git-generate-failed = Couldn’t generate the commit message: { $error }
@@ -636,6 +636,7 @@ git-commit-button-finish-revert = Finish Revert
 
 git-log-filter-placeholder = Filter by message or hash
 git-log-filter-placeholder-key = Filter by message or hash ({ $key })
+git-log-branch-search-placeholder = Branch or tag
 git-log-all-branches = All Branches
 git-log-local-branches = Local Branches
 git-log-remote-branches = Remote Branches

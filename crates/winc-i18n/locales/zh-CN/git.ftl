@@ -319,7 +319,7 @@ git-commit-hint-subject = 首行 { $count }/{ $limit }
 git-commit-hint-blank-line = 首行后应空一行
 git-generate = 生成提交信息
 git-generate-stop = 停止生成
-git-generate-off = 请先在设置中开启「AI 生成提交信息」
+git-generate-off = 请先在设置的「AI」页开启「生成提交信息」
 git-generate-unset = 请先在设置的「AI」页填写调用模型
 git-generate-nothing = 请先选择要提交的更改
 git-generate-failed = 无法生成提交信息：{ $error }
@@ -512,6 +512,7 @@ git-commit-button-finish-revert = 完成还原
 
 git-log-filter-placeholder = 按说明或提交号筛选
 git-log-filter-placeholder-key = 按说明或提交号筛选（{ $key }）
+git-log-branch-search-placeholder = 分支或标签
 git-log-all-branches = 全部分支
 git-log-local-branches = 本地分支
 git-log-remote-branches = 远程分支
