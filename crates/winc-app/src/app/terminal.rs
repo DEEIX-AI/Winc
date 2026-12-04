@@ -758,7 +758,9 @@ impl App {
             let dock = self.terminal.group_dock(self.terminal.group_at);
             self.reveal_terminal_dock(dock);
             self.set_dock_open(dock, true);
-            self.search_dialog.in_panel = false;
+            if dock == Dock::Primary {
+                self.search_dialog.in_panel = false;
+            }
             if self.terminal.height <= 0.0 {
                 self.terminal.height = DEFAULT_HEIGHT;
             }

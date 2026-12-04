@@ -2,6 +2,8 @@
 //! 按设置打开、放进底部面板、文件掩码和范围、预览的缓存。
 
 use super::*;
+use crate::app::snapshot::editor::navigation::press;
+use crate::app::terminal::{Dock, HeaderHit, TermTab};
 use crate::keymap::Context;
 
 #[test]
@@ -408,6 +410,341 @@ fn search_dialog_with_results(name: &str) -> (App, std::path::PathBuf) {
     app.poll_search_dialog(Instant::now());
     paint(&mut app);
     (app, dir)
+}
+
+fn open_test_terminal(app: &mut App, right: bool) {
+    app.config.terminal_enabled = Some(true);
+    app.config.terminal_right = Some(right);
+    app.terminal.primary.open = true;
+    app.terminal.height = crate::app::terminal::DEFAULT_HEIGHT;
+    app.relayout();
+    add_test_terminal_tab(app, 1);
+    app.focus = Focus::Terminal;
+}
+
+fn add_test_terminal_tab(app: &mut App, id: u16) {
+    let tab = TermTab::new(id, app.terminal_size());
+    app.terminal.tabs.push(tab);
+    app.terminal.active = app.terminal.tabs.len() - 1;
+}
+
+fn center(rect: Rect) -> (f32, f32) {
+    (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
+}
+
+fn click_terminal_header(app: &mut App, dock: Dock, hit: HeaderHit) {
+    let button = app
+        .terminal
+        .dock_groups(dock)
+        .flat_map(|group| &app.hits.terminal_groups[group])
+        .find(|(_, cell)| *cell == hit)
+        .unwrap()
+        .0;
+    click(app, center(button));
+}
+
+fn drag_to_maximize(app: &mut App) {
+    let (x, y) = center(app.layout.terminal_divider);
+    let column = app.layout.column;
+    let (end_x, end_y) = if app.dock_right(Dock::Primary) {
+        (column.x + 1.0, y)
+    } else {
+        (x, column.y + 1.0)
+    };
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(end_x, end_y);
+    app.on_mouse_up(MouseButton::Left);
+}
+
+fn click_to_maximize(app: &mut App) {
+    click_terminal_header(app, Dock::Primary, HeaderHit::Maximize);
+}
+
+fn press_to_maximize(app: &mut App) {
+    use crate::keymap::{KeyCode, Preset};
+    crate::keymap::install(Preset::Idea, &Default::default());
+    assert!(press(app, &["cmd", "shift"], KeyCode::Char('\'')));
+}
+
+const PANEL_MAXIMIZERS: [(&str, fn(&mut App)); 3] = [
+    ("drag", drag_to_maximize),
+    ("button", click_to_maximize),
+    ("shortcut", press_to_maximize),
+];
+
+#[test]
+fn maximizing_the_bottom_or_right_panel_preserves_docked_search_and_focus() {
+    for (right, position) in [(false, "bottom"), (true, "right")] {
+        let (mut app, dir) =
+            search_dialog_with_results(&format!("search-dock-maximize-{position}"));
+        open_test_terminal(&mut app, right);
+        app.dock_search_results();
+        let count = app.search_dialog.hits.len();
+        assert!(count > 1);
+        app.search_dialog_select(1);
+
+        for (path, maximize) in PANEL_MAXIMIZERS {
+            for focus in [Focus::SearchDock, Focus::SearchDialog] {
+                app.show_docked_search();
+                paint(&mut app);
+                if focus == Focus::SearchDialog {
+                    let field = app.docked_parts().unwrap().query;
+                    click(&mut app, center(field));
+                }
+                assert_eq!(app.focus, focus);
+                maximize(&mut app);
+                paint(&mut app);
+                assert!(app.terminal.primary.maximized, "{position} {path}");
+                assert_eq!(app.layout.terminal, app.layout.column, "{position} {path}");
+                assert!(app.docked_search_shown(), "{position} {path}");
+                assert_eq!(app.focus, focus, "{position} {path}");
+                assert_eq!(app.search_dialog.hits.len(), count);
+                assert_eq!(app.search_dialog.selected, 1);
+
+                app.set_terminal_maximized(Dock::Primary, false);
+                app.relayout();
+            }
+        }
+
+        app.set_terminal_open(false);
+        app.relayout();
+        press_to_maximize(&mut app);
+        assert!(app.terminal.primary.maximized, "{position}");
+        assert!(app.docked_search_shown(), "{position}");
+        assert_eq!(app.focus, Focus::SearchDock, "{position}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn maximizing_the_bottom_or_right_panel_preserves_terminal_tab_and_find_focus() {
+    for (right, position) in [(false, "bottom"), (true, "right")] {
+        let mut app = blank_app(false);
+        open_test_terminal(&mut app, right);
+        add_test_terminal_tab(&mut app, 2);
+        app.open_terminal_find();
+        assert_eq!(app.focus, Focus::TerminalFind);
+
+        for (path, maximize) in PANEL_MAXIMIZERS {
+            paint(&mut app);
+            maximize(&mut app);
+            paint(&mut app);
+            assert!(app.terminal.primary.maximized, "{position} {path}");
+            assert_eq!(app.terminal.tab().unwrap().id, 2, "{position} {path}");
+            assert!(app.terminal_find_bar().is_some(), "{position} {path}");
+            assert_eq!(app.focus, Focus::TerminalFind, "{position} {path}");
+
+            app.set_terminal_maximized(Dock::Primary, false);
+            app.relayout();
+        }
+    }
+}
+
+#[test]
+fn clicking_maximize_in_another_group_keeps_the_active_terminal_field() {
+    for right in [false, true] {
+        let mut app = blank_app(false);
+        open_test_terminal(&mut app, right);
+        add_test_terminal_tab(&mut app, 2);
+        app.move_terminal_to_new_group();
+        if !right {
+            let first = app.terminal.dock_groups(Dock::Primary).next().unwrap();
+            app.focus_terminal_group(first);
+        }
+        let group = app.terminal.group_at;
+        let tab = app.terminal.tab().unwrap().id;
+
+        for focus in [Focus::TerminalFind, Focus::TerminalRename] {
+            if focus == Focus::TerminalFind {
+                app.open_terminal_find();
+            } else {
+                app.open_terminal_rename(0);
+            }
+            assert_eq!(app.focus, focus);
+            paint(&mut app);
+            assert!(
+                app.hits.terminal_groups[group]
+                    .iter()
+                    .all(|(_, hit)| *hit != HeaderHit::Maximize)
+            );
+
+            click_to_maximize(&mut app);
+            assert!(app.terminal.primary.maximized);
+            assert_eq!(app.terminal.group_at, group);
+            assert_eq!(app.terminal.tab().unwrap().id, tab);
+            assert_eq!(app.focus, focus);
+
+            app.set_terminal_maximized(Dock::Primary, false);
+            app.relayout();
+        }
+    }
+}
+
+#[test]
+fn clicking_a_terminal_tab_only_switches_away_from_search_in_the_same_panel() {
+    for (right, position) in [(false, "bottom"), (true, "right")] {
+        let (mut app, dir) = search_dialog_with_results(&format!("search-dock-other-{position}"));
+        open_test_terminal(&mut app, right);
+        add_test_terminal_tab(&mut app, 2);
+        app.move_terminal_to_other_dock();
+        app.dock_search_results();
+        paint(&mut app);
+        assert!(app.docked_search_shown());
+
+        click_terminal_header(&mut app, Dock::Other, HeaderHit::Tab(0));
+        assert_eq!(app.focus, Focus::Terminal, "{position}");
+        assert_eq!(app.terminal.tab().unwrap().id, 2, "{position}");
+        assert!(app.docked_search_shown(), "{position}");
+
+        paint(&mut app);
+        click_terminal_header(&mut app, Dock::Other, HeaderHit::New);
+        assert_eq!(app.terminal.group_dock(app.terminal.group_at), Dock::Other);
+        assert!(app.docked_search_shown(), "{position}");
+
+        // 回到搜索输入框时，前台终端栏仍在另一侧。按钮应最大化搜索所在的主面板。
+        let query = app.docked_parts().unwrap().query;
+        click(&mut app, center(query));
+        assert!(app.docked_query_focused(), "{position}");
+        assert_eq!(app.terminal.group_dock(app.terminal.group_at), Dock::Other);
+        paint(&mut app);
+        click_to_maximize(&mut app);
+        assert!(app.terminal.primary.maximized, "{position}");
+        assert!(!app.terminal.other.maximized, "{position}");
+        assert!(app.docked_query_focused(), "{position}");
+
+        app.set_terminal_maximized(Dock::Primary, false);
+        app.relayout();
+        paint(&mut app);
+        click_terminal_header(&mut app, Dock::Primary, HeaderHit::Tab(0));
+        assert_eq!(app.terminal.tab().unwrap().id, 1, "{position}");
+        assert!(!app.docked_search_shown(), "{position}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn clicking_maximize_during_restore_keeps_the_search_query_focused() {
+    let (mut app, dir) = search_dialog_with_results("search-dock-restore-click");
+    open_test_terminal(&mut app, false);
+    assert!(app.run_action(crate::keymap::Action::SplitRight));
+    let left = app.panes.rects[0].id;
+    let right = app.panes.rects[1].id;
+    app.focus_pane(left);
+    app.dock_search_results();
+    paint(&mut app);
+    let query = app.docked_parts().unwrap().query;
+    click(&mut app, center(query));
+    assert!(app.docked_query_focused());
+    app.set_terminal_maximized(Dock::Primary, true);
+
+    app.terminal.frozen = Some(Duration::from_millis(60));
+    app.set_terminal_maximized(Dock::Primary, false);
+    app.relayout();
+    paint(&mut app);
+    let button = app
+        .hits
+        .terminal
+        .iter()
+        .find(|(_, hit)| *hit == HeaderHit::Maximize)
+        .unwrap()
+        .0;
+    let (x, y) = center(button);
+    assert_eq!(app.background_pane_at(x, y), Some(right));
+    assert!(app.docked_query_focused());
+
+    click(&mut app, (x, y));
+    assert!(app.terminal.primary.maximized);
+    assert_eq!(app.editor.panes.focused, left);
+    assert!(app.docked_query_focused());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn search_dock_while_the_other_panel_closes(name: &str, right: bool) -> (App, PathBuf) {
+    let (mut app, dir) = search_dialog_with_results(name);
+    open_test_terminal(&mut app, right);
+    add_test_terminal_tab(&mut app, 2);
+    app.move_terminal_to_other_dock();
+    app.dock_search_results();
+    paint(&mut app);
+    click_terminal_header(&mut app, Dock::Other, HeaderHit::Tab(0));
+    assert!(app.docked_search_shown());
+    app.set_terminal_maximized(Dock::Other, true);
+    app.relayout();
+    paint(&mut app);
+
+    app.terminal.frozen = Some(Duration::ZERO);
+    click_terminal_header(&mut app, Dock::Other, HeaderHit::Hide);
+    assert!(!app.terminal.other.open && app.terminal.other.motion.is_some());
+    assert!(app.search_dialog.in_panel);
+    paint(&mut app);
+    (app, dir)
+}
+
+#[test]
+fn maximize_shortcut_preserves_search_during_the_other_panels_close_animation() {
+    for (right, position) in [(false, "bottom"), (true, "right")] {
+        let (mut app, dir) = search_dock_while_the_other_panel_closes(
+            &format!("search-dock-close-other-shortcut-{position}"),
+            right,
+        );
+
+        press_to_maximize(&mut app);
+        assert!(app.terminal.primary.maximized, "{position}");
+        assert!(!app.terminal.other.open, "{position}");
+        assert!(app.docked_search_shown(), "{position}");
+        assert_eq!(app.focus, Focus::SearchDock, "{position}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn clicking_maximize_reopens_the_closing_panel_and_preserves_search() {
+    for (right, position) in [(false, "bottom"), (true, "right")] {
+        let (mut app, dir) = search_dock_while_the_other_panel_closes(
+            &format!("search-dock-close-other-button-{position}"),
+            right,
+        );
+
+        click_terminal_header(&mut app, Dock::Other, HeaderHit::Maximize);
+        assert!(
+            app.terminal.other.open && app.terminal.other.maximized,
+            "{position}"
+        );
+        assert!(!app.terminal.primary.maximized, "{position}");
+        assert!(app.search_dialog.in_panel, "{position}");
+        assert_eq!(app.terminal.tab().unwrap().id, 2, "{position}");
+
+        app.terminal.frozen = None;
+        paint(&mut app);
+        click_terminal_header(&mut app, Dock::Other, HeaderHit::Maximize);
+        assert!(!app.terminal.other.maximized, "{position}");
+        assert!(app.docked_search_shown(), "{position}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn search_dock_shortcut_maximizes_and_restores_with_the_terminal_module_disabled() {
+    for (right, position) in [(false, "bottom"), (true, "right")] {
+        let (mut app, dir) =
+            search_dialog_with_results(&format!("search-dock-without-terminal-{position}"));
+        app.config.terminal_right = Some(right);
+        assert!(!app.terminal_enabled());
+        app.dock_search_results();
+        paint(&mut app);
+        let query = app.docked_parts().unwrap().query;
+        click(&mut app, center(query));
+        assert!(app.docked_query_focused());
+
+        for maximized in [true, false] {
+            press_to_maximize(&mut app);
+            assert_eq!(app.terminal.primary.maximized, maximized, "{position}");
+            assert!(app.docked_query_focused(), "{position}");
+            assert!(app.terminal.tabs.is_empty());
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 /// 回归：在文件中查找的对话框盖在编辑区上，在它上面右键不弹出编辑区的菜单，光标不动。

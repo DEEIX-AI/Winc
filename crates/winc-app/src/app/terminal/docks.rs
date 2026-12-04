@@ -334,30 +334,51 @@ impl App {
         }
     }
 
-    /// 返回面板命令的目标：焦点所在的停靠面板、占满编辑区一栏的面板或默认面板。
-    pub(crate) fn terminal_action_dock(&self) -> Dock {
-        if self.focus.in_terminal() && !self.terminal_in_editor() {
-            self.terminal.group_dock(self.terminal.group_at)
+    /// 返回键盘焦点所在的停靠面板，包括主面板中的搜索标签。
+    fn focused_terminal_dock(&self) -> Option<Dock> {
+        if self.focus_in_docked_search() && self.docked_search_shown() {
+            Some(Dock::Primary)
+        } else if self.focus.in_terminal() && !self.terminal_in_editor() {
+            let dock = self.terminal.group_dock(self.terminal.group_at);
+            self.terminal.dock(dock).open.then_some(dock)
         } else {
-            self.terminal.fullscreen_dock().unwrap_or(Dock::Primary)
+            None
         }
     }
 
-    /// 最大化或还原焦点所在的面板（⌘⇧↩）。
-    ///
-    /// 大小逐渐变化，shell 随尺寸更新重排，与拖动分隔条时相同。默认面板收起时打开并直接最大化。
-    /// 最大化后编辑区和另一侧面板不可见，焦点放进目标面板。
+    /// 返回面板命令的目标：焦点所在的停靠面板、仍开着且占满编辑区一栏的面板或默认面板。
+    pub(crate) fn terminal_action_dock(&self) -> Dock {
+        self.focused_terminal_dock()
+            .or_else(|| {
+                self.terminal
+                    .fullscreen_dock()
+                    .filter(|&dock| self.terminal.dock(dock).open)
+            })
+            .unwrap_or(Dock::Primary)
+    }
+
+    /// 用快捷键或命令最大化、还原停靠面板。
     pub(in crate::app) fn toggle_terminal_maximized(&mut self) {
-        let dock = self.terminal_action_dock();
-        if !self.terminal.dock(dock).open {
+        self.toggle_terminal_dock_maximized(self.terminal_action_dock());
+    }
+
+    /// 最大化或还原指定面板。面板收起时，重新打开当前标签并最大化。
+    pub(in crate::app) fn toggle_terminal_dock_maximized(&mut self, dock: Dock) {
+        let state = self.terminal.dock(dock);
+        if state.open {
+            self.set_terminal_maximized(dock, !state.maximized);
+        } else if dock == Dock::Other {
+            self.reveal_terminal_dock(dock);
+            self.set_dock_open(dock, true);
+            self.focus_terminal_dock(dock);
+            self.set_terminal_maximized(dock, true);
+        } else if self.search_dialog.in_panel {
+            self.set_terminal_open(true);
+            self.show_docked_search();
+            self.set_terminal_maximized(dock, true);
+        } else {
             self.terminal.primary.maximized = true;
             self.open_terminal_panel();
-        } else {
-            let maximized = !self.terminal.dock(dock).maximized;
-            self.set_terminal_maximized(dock, maximized);
-            if maximized && (!self.focus.in_terminal() || self.terminal_in_editor()) {
-                self.focus_terminal_dock(dock);
-            }
         }
         self.reset_blink();
         self.relayout();
@@ -367,6 +388,7 @@ impl App {
     /// 设置最大化状态并开始过渡：面板在平常大小和整栏之间伸缩，方向由 `maximized` 决定。
     ///
     /// 上一段过渡还没走完时（例如拖动时吸附又松开）从当前的位置往回走。
+    /// 最大化时保留面板内的焦点，面板外的焦点移到当前标签。
     pub(in crate::app) fn set_terminal_maximized(&mut self, dock: Dock, maximized: bool) {
         if maximized {
             self.reveal_terminal_dock(dock);
@@ -379,6 +401,13 @@ impl App {
             let state = self.terminal.dock_mut(dock);
             state.maximized = maximized;
             state.grow = grow;
+            if maximized && self.focused_terminal_dock() != Some(dock) {
+                if dock == Dock::Primary && self.docked_search_shown() {
+                    self.show_docked_search();
+                } else {
+                    self.focus_terminal_dock(dock);
+                }
+            }
         }
     }
 

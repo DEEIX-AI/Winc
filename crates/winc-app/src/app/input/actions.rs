@@ -779,7 +779,7 @@ impl App {
         }
     }
 
-    /// 命令当前是否可用：属于某个模块的命令只在模块开着时可用。
+    /// 命令当前是否可用：属于某个模块的命令默认只在模块开着时可用。
     pub(in crate::app) fn action_available(&self, action: Action) -> bool {
         match action {
             Action::Save | Action::SaveAs
@@ -805,6 +805,8 @@ impl App {
             Action::ShowPreviewSource | Action::ShowPreviewSplit | Action::ShowPreviewOnly => {
                 return self.editor.active().is_some_and(|doc| doc.can_preview());
             }
+            // 「搜索」标签所在的面板可以在终端模块关闭时最大化或还原。
+            Action::MaximizeTerminal if self.docked_search_shown() => return true,
             Action::ToggleOtherTerminalPanel
                 if !self
                     .terminal

@@ -3,6 +3,7 @@
 use super::super::touch;
 use super::*;
 use crate::app::git::panel::PanelHit;
+use crate::app::terminal::{Dock, HeaderHit};
 
 impl App {
     /// 处理鼠标按键 `button` 在当前鼠标位置按下。
@@ -92,17 +93,26 @@ impl App {
             return;
         }
 
-        // 点在前台以外的窗格里：先把它换到前台，这次按下按它的位置处理。
-        if let Some(pane) = self.background_pane_at(x, y)
-            && self.pane_divider_at(x, y).is_none()
-        {
-            self.press_pane(pane, button);
-        }
-        // 点在终端不在用的一栏上：先改用那一栏；按在分栏的分隔线上是调整大小，不换。
-        self.focus_terminal_group_at(x, y);
-        // 点在终端标签里不在前台的终端上：同样先换到前台。按在分隔线上是调整大小，不换。
-        if self.terminal_split_at(x, y).is_none() {
-            self.focus_terminal_pane_at(x, y);
+        // 面板伸缩时会盖住编辑器窗格。先识别调整面板大小的操作，保留当前焦点和终端栏。
+        let resizing_terminal = button == MouseButton::Left
+            && !control_click
+            && matches!(
+                self.target_at(x, y),
+                Target::TerminalDivider(_) | Target::TerminalHeader(HeaderHit::Maximize)
+            );
+        if !resizing_terminal {
+            // 点在前台以外的窗格里：先把它换到前台，这次按下按它的位置处理。
+            if let Some(pane) = self.background_pane_at(x, y)
+                && self.pane_divider_at(x, y).is_none()
+            {
+                self.press_pane(pane, button);
+            }
+            // 点在终端不在用的一栏上：先改用那一栏；按在分栏的分隔线上是调整大小，不换。
+            self.focus_terminal_group_at(x, y);
+            // 点在终端标签里不在前台的终端上：同样先换到前台。按在分隔线上是调整大小，不换。
+            if self.terminal_split_at(x, y).is_none() {
+                self.focus_terminal_pane_at(x, y);
+            }
         }
         let l = self.layout;
 
@@ -115,7 +125,10 @@ impl App {
         }
 
         // 点在标签上改名字的输入框以外：名字照输入的算。
-        if self.terminal.rename.is_some() && self.field_at(x, y) != Some(Focus::TerminalRename) {
+        if !resizing_terminal
+            && self.terminal.rename.is_some()
+            && self.field_at(x, y) != Some(Focus::TerminalRename)
+        {
             self.finish_terminal_rename(true);
         }
 
@@ -518,16 +531,22 @@ impl App {
                 self.click_field(x, y);
                 self.request_redraw();
             }
-            Target::TerminalHeader(crate::app::terminal::HeaderHit::Find(part)) => {
+            Target::TerminalHeader(HeaderHit::Find(part)) => {
                 self.press_terminal_find(part);
             }
             // 运行配置的按钮不移动焦点，不打断正在进行的编辑。
-            Target::TerminalHeader(crate::app::terminal::HeaderHit::Run(button)) => {
+            Target::TerminalHeader(HeaderHit::Run(button)) => {
                 self.press_run_button(button);
             }
+            Target::TerminalHeader(HeaderHit::Maximize) => {
+                if let Some(dock) = self.terminal_dock_at(x, y) {
+                    self.toggle_terminal_dock_maximized(dock);
+                }
+            }
             Target::TerminalHeader(hit) => {
-                use crate::app::terminal::HeaderHit;
-                if matches!(hit, HeaderHit::Tab(_) | HeaderHit::New) {
+                if matches!(hit, HeaderHit::Tab(_))
+                    && self.terminal_dock_at(x, y) == Some(Dock::Primary)
+                {
                     self.search_dialog.in_panel = false;
                 }
                 self.focus = Focus::Terminal;
@@ -556,12 +575,11 @@ impl App {
                     HeaderHit::ShellMenu => self.open_terminal_shell_menu(),
                     HeaderHit::Restart => self.request_terminal_restart(),
                     HeaderHit::Position => self.toggle_terminal_position(),
-                    HeaderHit::Maximize => self.toggle_terminal_maximized(),
                     HeaderHit::Split => self.split_terminal(),
                     HeaderHit::Hide => self.collapse_terminal_dock(),
                     HeaderHit::Editor => self.move_terminal_to_editor(),
                     HeaderHit::Panel => self.move_terminal_to_panel(),
-                    HeaderHit::Run(_) | HeaderHit::Find(_) => {}
+                    HeaderHit::Maximize | HeaderHit::Run(_) | HeaderHit::Find(_) => {}
                 }
             }
             Target::TerminalGroupSplit(index) if self.click_count(x, y) >= 2 => {

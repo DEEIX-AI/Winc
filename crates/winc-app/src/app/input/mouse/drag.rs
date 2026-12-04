@@ -235,9 +235,6 @@ impl App {
                 let state = self.terminal.dock_mut(dock);
                 state.maximized = was;
                 state.grow = grow;
-                if snap && !was {
-                    self.focus_terminal_dock(dock);
-                }
                 self.set_terminal_maximized(dock, snap);
                 self.relayout();
                 self.request_redraw();
