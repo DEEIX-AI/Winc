@@ -221,6 +221,7 @@ impl App {
             MenuCommand::CommitSignOff => self.toggle_sign_off(),
             MenuCommand::CommitCheckTodo => self.toggle_check_todo(),
             MenuCommand::CommitReformat => self.toggle_reformat(),
+            MenuCommand::CommitFix => self.toggle_commit_fix(),
             MenuCommand::CommitMessage(i) => self.use_commit_message(i),
             MenuCommand::CommitCoAuthor(i) => self.add_co_author(i),
             MenuCommand::CommitNoVerify => self.git.commit.no_verify = !self.git.commit.no_verify,
@@ -241,6 +242,9 @@ impl App {
 
     /// 提交，成功以后推送（`sync` 时同步）。
     pub(super) fn git_commit_then(&mut self, sync: bool) {
+        if self.git.commit.pending() {
+            return;
+        }
         // 并入历史提交时提交以后要变基，不推送。
         let push = self.git.commit.into.is_none();
         self.git.commit.push_after = push;

@@ -242,6 +242,7 @@ menu-commit-and-sync = Commit and Sync
 menu-commit-amend = Amend Last Commit
 menu-commit-sign-off = Sign Off (Signed-off-by)
 menu-commit-checks = Commit Checks
+menu-commit-fix = Fix Problems
 menu-commit-reformat = Reformat Code
 menu-commit-check-todo = Check TODOs
 menu-commit-recent-messages = Recent Commit Messages

@@ -9,6 +9,7 @@
 
 mod actions;
 mod compose;
+mod fix;
 mod generate;
 mod ignore;
 mod reformat;
@@ -62,6 +63,7 @@ use std::time::{Duration, Instant};
 
 use cpui_render::Rect;
 use winc_editor::DocumentId;
+use winc_editor::format::Task;
 use winc_editor::git::{Entry, Git, Head, LastCommit, Operation, Status};
 use winc_i18n::t;
 use winit::event::KeyEvent;
@@ -723,8 +725,8 @@ enum Outcome {
     Staged(Result<(), String>, PathBuf),
     /// 提交前检查完了新增的内容：其中 TODO、FIXME 的处数，在哪个仓库里检查的。
     TodoChecked(usize, PathBuf),
-    /// 提交前的格式化做完了：改动了几个文件、几个没能格式化，在哪个仓库里进行的。
-    Reformatted(usize, usize, PathBuf),
+    /// 提交前修复或格式化的结果：任务、改动的文件数、失败的路径、发起提交的仓库。
+    PreparedFiles(Task, usize, Vec<PathBuf>, PathBuf),
     /// 写入其他仓库暂存区的一步操作完成，或者失败的原因。
     OtherStaged(Result<(), String>),
     /// 读到了文件在暂存区中的内容：仓库、文件、发出读取时暂存区的版本、内容（不是文本时为
@@ -848,8 +850,10 @@ pub(crate) struct CommitState {
     history_seeded: bool,
     /// 提交前的 TODO 检查已经通过或确认过，放行下一次提交。
     todo_passed: bool,
-    /// 提交前的格式化已经做过，放行下一次提交。
-    reformat_passed: bool,
+    /// 这次提交已完成的最后一项文件检查：先修复，再格式化。
+    prepared_files: Option<Task>,
+    /// 开始修复时的提交范围，用于检测等待过程中发生的变化。
+    fix_scope: Option<fix::Scope>,
     /// 等待写入其他仓库暂存区的操作：仓库的根目录、暂存还是取消暂存、各个文件。
     other_stage_queue: VecDeque<(PathBuf, bool, Vec<PathBuf>)>,
     /// 是否有写入其他仓库暂存区的操作正在后台执行。
@@ -938,8 +942,8 @@ pub(crate) struct CommitState {
     pub(crate) peek_preview: Option<DocumentId>,
     /// 最近一次查看储藏、提交或其中文件的请求序号；结果到达时不是最近的请求即丢弃。
     pub(crate) peek_request: u64,
-    /// 正在询问新增的 TODO 要不要仍然提交：这次提交在等回答。
-    todo_asked: bool,
+    /// 提交检查发现问题，这次提交在等用户确认是否继续。
+    check_asked: bool,
     /// 用模型生成提交信息的进度。
     pub(crate) generating: generate::Generating,
     /// 提交成功以后继续推送（「提交并推送」）。
@@ -967,7 +971,7 @@ impl CommitState {
 
     /// 是否有一次提交在进行或在等待：后台正在提交或检查、在等暂存写完，或在等用户回答。
     pub(super) fn pending(&self) -> bool {
-        self.busy || self.commit_queued || self.todo_asked
+        self.busy || self.commit_queued || self.check_asked
     }
 
     /// 是否这次提交成功以后继续推送；只有在真实仓库里提交的测试用到，这些测试只在 Unix 上编译。
@@ -1043,7 +1047,8 @@ impl Default for CommitState {
             staging_running: false,
             history_seeded: false,
             todo_passed: false,
-            reformat_passed: false,
+            prepared_files: None,
+            fix_scope: None,
             other_stage_queue: VecDeque::new(),
             other_stage_running: false,
             commit_queued: false,
@@ -1083,7 +1088,7 @@ impl Default for CommitState {
             peek_folded: false,
             peek_preview: None,
             peek_request: 0,
-            todo_asked: false,
+            check_asked: false,
             generating: Default::default(),
             push_after: false,
             sync_after: false,

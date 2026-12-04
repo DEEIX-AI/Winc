@@ -467,13 +467,17 @@ impl App {
     pub(super) fn git_commit_resumed(&mut self) {
         self.commit_attempt();
         if !self.git.commit.pending() {
+            self.git.commit.clear_file_checks();
             self.git.commit.drop_push_intent();
         }
     }
 
     /// [`App::git_commit`] 的一次尝试：返回时提交已在后台进行、在等暂存写完，或没有开始。
     fn commit_attempt(&mut self) {
-        if self.git.commit.busy {
+        if self.git.commit.busy || self.git.commit.check_asked {
+            return;
+        }
+        if !self.commit_fix_scope_valid() {
             return;
         }
         // 暂存的操作尚未写完：写完后再提交，提交的才是界面上显示的内容。
@@ -481,11 +485,11 @@ impl App {
             self.git.commit.commit_queued = true;
             return;
         }
-        // 提交前先格式化、再检查新增的 TODO：都在后台进行，做完再随后提交（见
-        // `App::reformatted`、`App::todo_checked`）。
-        if self.reformat_first() || self.check_todo_first() {
+        // 修复可能改变排版，先修复，再格式化，最后检查即将提交的内容里新增的 TODO。
+        if self.prepare_files_first() || self.check_todo_first() {
             return;
         }
+        self.git.commit.clear_file_checks();
         if !self.git.commit.staging() {
             return self.git_commit_picked();
         }
@@ -938,7 +942,9 @@ impl App {
                 Outcome::OtherStaged(result) => self.other_staging_finished(result),
                 Outcome::TodoChecked(count, root) => self.todo_checked(count, &root),
                 Outcome::Generated(id, result) => self.generated(id, result),
-                Outcome::Reformatted(count, failed, root) => self.reformatted(count, failed, &root),
+                Outcome::PreparedFiles(task, count, failed, root) => {
+                    self.commit_files_prepared(task, count, failed, &root);
+                }
                 Outcome::IndexText(root, path, version, text) => {
                     self.index_text_arrived(&root, path, version, text);
                 }

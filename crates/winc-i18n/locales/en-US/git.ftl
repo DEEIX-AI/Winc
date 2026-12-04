@@ -397,6 +397,12 @@ git-commit-todo-confirm = { $count ->
 }
 git-commit-todo-confirm-detail = Commit anyway?
 git-commit-todo-confirm-button = Commit Anyway
+git-commit-fix-failed = { $count ->
+    [one] Could not fix this file. Commit anyway?
+   *[other] Could not fix these { $count } files. Commit anyway?
+}
+git-commit-fix-more-files = More Files
+git-commit-fix-scope-changed = The commit selection or file contents changed. Review your changes and commit again.
 git-commit-reformatted = { $count ->
     [one] Reformatted 1 file before committing
    *[other] Reformatted { $count } files before committing

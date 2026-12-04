@@ -119,8 +119,9 @@ impl FormatState {
     }
 }
 
-/// 提交前格式化一个文件所用工具的设置（见 [`App::commit_tool`]）。
+/// 提交前修复或格式化一个文件所用工具的设置（见 [`App::commit_tool`]）。
 pub(in crate::app) struct CommitTool {
+    task: Task,
     /// 文件的语言。
     language: &'static winc_syntax::Language,
     /// 设置中写的命令：项目设置优先于用户设置。
@@ -130,7 +131,7 @@ pub(in crate::app) struct CommitTool {
 }
 
 impl CommitTool {
-    /// 选择提交前格式化文件 `path` 的工具；需要先征得用户同意时返回 `None`，该文件按原样提交。
+    /// 选择提交前修复或格式化文件 `path` 的工具；需要先征得用户同意时返回 `Ok(None)`。
     ///
     /// 尚未允许运行的项目工具或项目命令跳过，提交途中不弹出询问；用户此前的选择取自 `state`。
     /// `root` 是打开的目录。逐级检查项目中的文件，应在后台线程调用。
@@ -140,19 +141,17 @@ impl CommitTool {
         path: &Path,
         root: Option<&Path>,
         state: &winc_config::State,
-    ) -> Option<(Plan, Duration)> {
+    ) -> Result<Option<(Plan, Duration)>, FormatError> {
         let configured = self.configured.as_deref();
-        let mut plan = survey
-            .plan(Task::Format, self.language, path, root, configured)
-            .ok()?;
+        let mut plan = survey.plan(self.task, self.language, path, root, configured)?;
         if let Some(approval) = approval(&plan, root, self.project.as_deref()) {
             match approval.choice(state) {
                 Some(true) => {}
                 Some(false) if approval.searchable => plan.use_system(),
-                _ => return None,
+                _ => return Ok(None),
             }
         }
-        Some((plan, TIMEOUT))
+        Ok(Some((plan, TIMEOUT)))
     }
 }
 
@@ -276,12 +275,13 @@ impl App {
         }
     }
 
-    /// 返回提交前格式化磁盘上的文件 `path` 所用工具的设置；该文件不格式化时返回 `None`。
+    /// 返回提交前处理磁盘上的文件 `path` 所用工具的设置；跳过该文件时返回 `None`。
     ///
-    /// 工具的选法与手动格式化相同（项目设置 `project` 优先于用户设置）。保存时不格式化的语言、
-    /// 远端的文件都跳过。不访问磁盘，工具由 [`CommitTool::plan`] 在后台选择。
+    /// 工具的选法与手动执行相同（项目设置 `project` 优先于用户设置）。格式化会跳过排除的语言，
+    /// 两项检查都跳过远端文件。不访问磁盘，工具由 [`CommitTool::plan`] 在后台选择。
     pub(in crate::app) fn commit_tool(
         &self,
+        task: Task,
         path: &Path,
         project: Option<&Config>,
     ) -> Option<CommitTool> {
@@ -292,17 +292,14 @@ impl App {
         let language = winc_syntax::detect(&name);
         let excluded =
             |config: &Config| (config.format_on_save_exclude.iter()).any(|l| l == language.id);
-        if excluded(&self.config) || project.is_some_and(excluded) {
+        if task == Task::Format && (excluded(&self.config) || project.is_some_and(excluded)) {
             return None;
         }
-        let command = |config: &Config| {
-            task_commands(config, Task::Format)
-                .get(language.id)
-                .cloned()
-        };
+        let command = |config: &Config| task_commands(config, task).get(language.id).cloned();
         let project = project.and_then(command);
         let configured = project.clone().or_else(|| command(&self.config));
         Some(CommitTool {
+            task,
             language,
             configured,
             project,

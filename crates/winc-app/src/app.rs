@@ -317,6 +317,10 @@ pub enum UserEvent {
     GitForcePush,
     /// 新增 TODO 的确认框：仍然提交（`true`）或取消。
     GitCommitTodo(bool),
+    /// 修复失败的确认框：仓库根目录与是否仍然提交。
+    GitCommitFix(PathBuf, bool),
+    /// 显示下一页修复失败的文件：仓库根目录、失败路径及分页位置。
+    GitCommitFixMore(PathBuf, std::sync::Arc<[PathBuf]>, usize),
     /// 提示框中确认发布、推送或同步当前分支；为 `true` 时勾选了「不再询问」。
     GitPushConfirmed(crate::app::git::commit::PushIntent, bool),
     /// 推送的确认框里选了「查看提交」：打开 Git 日志。

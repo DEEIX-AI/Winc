@@ -89,6 +89,9 @@ impl App {
         if command == MenuCommand::CommitReformat {
             return Some(self.state.commit_reformat);
         }
+        if command == MenuCommand::CommitFix {
+            return Some(self.state.commit_fix);
+        }
         if command == MenuCommand::TerminalMaximize {
             return Some(self.terminal.dock(self.terminal_action_dock()).maximized);
         }

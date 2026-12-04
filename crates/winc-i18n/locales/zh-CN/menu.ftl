@@ -232,6 +232,7 @@ menu-commit-and-sync = 提交并同步
 menu-commit-amend = 修改上次提交
 menu-commit-sign-off = 签署（Signed-off-by）
 menu-commit-checks = 提交检查
+menu-commit-fix = 修复问题
 menu-commit-reformat = 格式化代码
 menu-commit-check-todo = 检查 TODO
 menu-commit-recent-messages = 最近的提交信息

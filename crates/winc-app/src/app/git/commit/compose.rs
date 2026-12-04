@@ -136,7 +136,7 @@ impl App {
         let shown = self.show_confirm(&message, detail, button, |ok| {
             Some(UserEvent::GitCommitTodo(ok))
         });
-        self.git.commit.todo_asked = shown;
+        self.git.commit.check_asked = shown;
         if !shown {
             self.git.commit.drop_push_intent();
         }
@@ -144,11 +144,12 @@ impl App {
 
     /// 新增 TODO 的确认框选了 `ok`（仍然提交）或取消。
     pub(in crate::app) fn todo_confirmed(&mut self, ok: bool) {
-        self.git.commit.todo_asked = false;
+        self.git.commit.check_asked = false;
         if ok {
             self.git.commit.todo_passed = true;
             self.git_commit_resumed();
         } else {
+            self.git.commit.clear_file_checks();
             self.git.commit.drop_push_intent();
         }
     }
@@ -158,11 +159,12 @@ impl App {
         self.update_state(move |state| state.commit_check_todo = !state.commit_check_todo);
     }
 
-    /// 提交按钮菜单的最后几项：「提交检查」子菜单（格式化代码、检查 TODO 两个开关），以及最近的
+    /// 提交按钮菜单的最后几项：「提交检查」子菜单（修复问题、格式化代码、检查 TODO），以及最近的
     /// 提交信息、共同作者两个子菜单（有内容时）。
     pub(super) fn compose_menu_entries(&self) -> Vec<MenuEntry> {
         // 提交前的检查放在一个子菜单里逐项勾选，与签署、跳过钩子分开。
         let checks = vec![
+            MenuEntry::Item(MenuCommand::CommitFix, true),
             MenuEntry::Item(MenuCommand::CommitReformat, true),
             MenuEntry::Item(MenuCommand::CommitCheckTodo, true),
         ];

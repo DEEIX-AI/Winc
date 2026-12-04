@@ -110,6 +110,8 @@ pub struct State {
     pub commit_check_todo: bool,
     /// 提交前用格式化工具整理要提交的文件。所有窗口和仓库共用。
     pub commit_reformat: bool,
+    /// 提交前用修复工具处理要提交的文件。所有窗口和仓库共用。
+    pub commit_fix: bool,
     /// 提交时附加签署行（`Signed-off-by`）的仓库，元素是仓库的根目录。
     ///
     /// 在提交按钮的菜单中逐个仓库打开；所有窗口共用，下次启动沿用。
@@ -684,6 +686,7 @@ impl State {
             .collect();
         state.commit_check_todo = root.get("commitCheckTodo").and_then(Json::as_bool) == Some(true);
         state.commit_reformat = root.get("commitReformat").and_then(Json::as_bool) == Some(true);
+        state.commit_fix = root.get("commitFix").and_then(Json::as_bool) == Some(true);
         state.pdf_thumbnails_hidden = root
             .get("pdfThumbnailsHidden")
             .and_then(Json::as_bool)
@@ -878,6 +881,9 @@ impl State {
         }
         if self.commit_reformat {
             fields.push(("commitReformat", Json::Bool(true)));
+        }
+        if self.commit_fix {
+            fields.push(("commitFix", Json::Bool(true)));
         }
         if self.pdf_thumbnails_hidden {
             fields.push(("pdfThumbnailsHidden", Json::Bool(true)));

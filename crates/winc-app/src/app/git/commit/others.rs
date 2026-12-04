@@ -965,10 +965,9 @@ impl App {
         counted.collect()
     }
 
-    /// 提交前格式化时其他仓库里要格式化的文件和所在仓库：会整个写进这次提交的文件（勾选式下
-    /// 勾上、没有按处取消勾选的；暂存区视图中暂存了、工作区里没有另外改动的）。修改上一次提交、
-    /// 有合并或变基进行中的仓库不一并提交，也不格式化。
-    pub(super) fn other_reformat_paths(&self) -> Vec<(PathBuf, PathBuf)> {
+    /// 其他仓库中要参与提交前修复和格式化的文件及所在仓库。只处理会整个提交的文件，修改上次提交、
+    /// 或其他仓库有合并或变基时跳过。
+    pub(super) fn other_prepare_paths(&self) -> Vec<(PathBuf, PathBuf)> {
         if !self.commit_shows_others() || self.git.commit.amend {
             return Vec::new();
         }

@@ -322,3 +322,169 @@ fn commit_and_sync_pulls_then_pushes() {
     assert_eq!(pushed(), want);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 读取指定文件在最近一次提交中的内容。
+#[cfg(unix)]
+fn committed_text(root: &Path, path: &str) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["show", &format!("HEAD:{path}")])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{path}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// 提交检查只修复勾选的文件，并把修复后的内容写进提交。
+#[cfg(unix)]
+#[test]
+fn commit_fix_only_changes_checked_files() {
+    let Some((mut app, root)) = git_app("git-commit-fix-picked", false) else {
+        return;
+    };
+    let new = root.join("src/new.rs");
+    std::fs::write(&new, "fn unchecked() {}\n").unwrap();
+    app.git_refresh();
+    app.config
+        .fix_commands
+        .insert("rust".into(), "tr a-z A-Z".into());
+    app.run_action(Action::ShowCommit);
+    app.open_context_menu(MenuTarget::CommitButton, (0.0, 0.0));
+    app.run_menu_command(MenuCommand::CommitFix);
+    assert!(app.menu_checked(MenuCommand::CommitFix));
+    assert!(!app.menu_checked(MenuCommand::CommitReformat));
+    assert!(!app.menu_checked(MenuCommand::CommitCheckTodo));
+
+    // 提交信息为空时不会改写文件。
+    app.git_commit();
+    app.poll_commit();
+    assert_eq!(last_message(&root), "first");
+    assert_eq!(
+        std::fs::read_to_string(root.join("src/main.rs")).unwrap(),
+        "fn main() {}\n"
+    );
+
+    ready_to_commit(&mut app, "修复勾选的文件");
+    app.set_commit_checked(std::slice::from_ref(&new), false);
+    app.git_commit();
+    app.poll_commit();
+
+    assert_eq!(last_message(&root), "修复勾选的文件");
+    assert_eq!(committed_text(&root, "src/main.rs"), "FN MAIN() {}\n");
+    assert_eq!(
+        std::fs::read_to_string(&new).unwrap(),
+        "fn unchecked() {}\n"
+    );
+
+    app.run_commit_button_command(MenuCommand::CommitFix);
+    assert!(!app.menu_checked(MenuCommand::CommitFix));
+    app.git_refresh();
+    ready_to_commit(&mut app, "关闭修复");
+    app.git_commit();
+    app.poll_commit();
+    assert_eq!(last_message(&root), "关闭修复");
+    assert_eq!(committed_text(&root, "src/new.rs"), "fn unchecked() {}\n");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 暂存视图里，修复的结果写回暂存区，部分暂存的文件保留原来的暂存内容。
+#[cfg(unix)]
+#[test]
+fn commit_fix_updates_the_index_without_adding_unstaged_edits() {
+    let Some((mut app, root)) = git_app("git-commit-fix-staged", false) else {
+        return;
+    };
+    app.config
+        .fix_commands
+        .insert("rust".into(), "tr a-z A-Z".into());
+    app.run_action(Action::ShowCommit);
+    app.run_commit_button_command(MenuCommand::CommitFix);
+    app.git.commit.set_staging(true);
+
+    let main = root.join("src/main.rs");
+    std::fs::write(&main, "fn staged() {}\n").unwrap();
+    std::fs::write(root.join("src/new.rs"), "fn added() {}\n").unwrap();
+    git_in(&root, &["config", "core.filemode", "false"]);
+    git_in(&root, &["add", "src/main.rs", "src/new.rs"]);
+    git_in(&root, &["update-index", "--chmod=+x", "src/new.rs"]);
+    app.git_refresh();
+    // 状态尚未刷新，磁盘上已多出一行未暂存的改动。
+    std::fs::write(&main, "fn staged() {}\nfn unstaged() {}\n").unwrap();
+    app.git.commit.message.set_text("修复暂存文件");
+    app.git_commit();
+    app.poll_commit();
+
+    assert_eq!(last_message(&root), "修复暂存文件");
+    assert_eq!(committed_text(&root, "src/main.rs"), "fn staged() {}\n");
+    assert_eq!(committed_text(&root, "src/new.rs"), "FN ADDED() {}\n");
+    let tree_entry = Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["ls-tree", "HEAD", "src/new.rs"])
+        .output()
+        .unwrap();
+    assert!(tree_entry.status.success());
+    assert!(tree_entry.stdout.starts_with(b"100755 blob "));
+    assert_eq!(
+        std::fs::read_to_string(&main).unwrap(),
+        "fn staged() {}\nfn unstaged() {}\n"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 修复失败后列出文件，取消不提交，确认后继续检查新增的 TODO。
+#[cfg(unix)]
+#[test]
+fn commit_fix_failure_lists_files_and_waits_for_confirmation() {
+    let Some((mut app, root)) = git_app("git-commit-fix-failure", false) else {
+        return;
+    };
+    app.config
+        .fix_commands
+        .insert("rust".into(), "false".into());
+    app.run_action(Action::ShowCommit);
+    app.run_commit_button_command(MenuCommand::CommitFix);
+    app.run_commit_button_command(MenuCommand::CommitCheckTodo);
+    let main = root.join("src/main.rs");
+    std::fs::write(&main, "fn main() {} // TODO\n").unwrap();
+    let extra = ["fail-a.rs", "fail-b.rs", "fail-c.rs", "fail-d.rs"];
+    for name in extra {
+        std::fs::write(root.join("src").join(name), "fn extra() {}\n").unwrap();
+    }
+    app.git_refresh();
+    ready_to_commit(&mut app, "仍然提交");
+    app.set_commit_checked(&[root.join("src/new.rs")], false);
+
+    app.git_commit();
+    app.poll_commit();
+    let alert = app.overlays.alert.as_ref().expect("修复失败时先确认");
+    assert_eq!(alert.detail.lines().count(), 4);
+    let first = alert.detail.clone();
+    press_alert(&mut app, 2);
+    let alert = app.overlays.alert.as_ref().expect("还有一页失败的文件");
+    assert_eq!(alert.detail.lines().count(), 1);
+    let listed = format!("{first}\n{}", alert.detail);
+    assert!(listed.contains("main.rs"));
+    assert!(extra.iter().all(|name| listed.contains(*name)));
+    assert!(!listed.contains("new.rs"));
+    assert_eq!(last_message(&root), "first");
+    press_alert(&mut app, 1);
+    assert_eq!(last_message(&root), "first");
+
+    app.git_commit();
+    app.poll_commit();
+    press_alert(&mut app, 0);
+    app.poll_commit();
+    let alert = app.overlays.alert.as_ref().expect("继续检查 TODO");
+    assert!(alert.message.contains("TODO"));
+    press_alert(&mut app, 0);
+    app.poll_commit();
+    assert!(app.overlays.alert.is_none());
+    assert_eq!(last_message(&root), "仍然提交");
+    assert_eq!(
+        std::fs::read_to_string(&main).unwrap(),
+        "fn main() {} // TODO\n"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
