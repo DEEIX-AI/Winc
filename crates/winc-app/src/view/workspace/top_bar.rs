@@ -263,8 +263,11 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
 
     let tabs = &mut app.tabs;
     tabs.view = view;
-    tabs.new_tab = new_tab;
-    tabs.list = list;
+    // 按绘制范围记录命中区域，编辑区被面板占满后标签栏的宽度为零。
+    tabs.new_tab = new_tab.intersect(area);
+    tabs.list = list
+        .map(|button| button.intersect(area))
+        .filter(|button| button.w > 0.0 && button.h > 0.0);
     tabs.content = content;
 
     // 当前标签改变后，将该标签滚动到可见范围内，并在两侧留出渐隐区域的宽度。刚打开的标签在
@@ -396,18 +399,21 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         hits.push(draw_tab(app, frame, index, tab, &labels[index], view));
     }
 
-    let fade_h = Rect::new(view.x, top, TAB_FADE, TAB_HEIGHT);
+    // 渐隐的强度随离两端的距离在 `TAB_FADE` 内线性变化，只覆盖标签可见的范围。
+    if view.w > 0.0 && view.h > 0.0 {
+        frame.within(view, |frame| {
+            let left = (scroll / TAB_FADE).min(1.0);
+            if left > 0.0 {
+                let edge = Rect::new(view.x, top, TAB_FADE, TAB_HEIGHT);
+                frame.with_opacity(left, |frame| fade(frame, edge, p.editor_bg, true));
+            }
 
-    // 渐隐的强度随离两端的距离在 `TAB_FADE` 内线性变化，滚到两端附近时不突然出现或消失。
-    let left = (scroll / TAB_FADE).min(1.0);
-    if left > 0.0 {
-        frame.with_opacity(left, |frame| fade(frame, fade_h, p.editor_bg, true));
-    }
-
-    let rest = ((app.tabs.max_scroll() - scroll) / TAB_FADE).min(1.0);
-    if rest > 0.0 {
-        let right = Rect::new(view.right() - TAB_FADE, top, TAB_FADE, TAB_HEIGHT);
-        frame.with_opacity(rest, |frame| fade(frame, right, p.editor_bg, false));
+            let rest = ((app.tabs.max_scroll() - scroll) / TAB_FADE).min(1.0);
+            if rest > 0.0 {
+                let edge = Rect::new(view.right() - TAB_FADE, top, TAB_FADE, TAB_HEIGHT);
+                frame.with_opacity(rest, |frame| fade(frame, edge, p.editor_bg, false));
+            }
+        });
     }
 
     draw_button(

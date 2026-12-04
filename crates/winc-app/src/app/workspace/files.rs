@@ -141,7 +141,7 @@ impl App {
     ///
     /// 不在任何标签上时返回 `None`。关闭按钮的判定范围向四周各扩大 2 逻辑像素。
     pub(in crate::app) fn tab_at(&self, x: f32, y: f32) -> Option<(usize, bool)> {
-        if !self.tabs.view.contains(x, y) {
+        if !self.tabs.view.contains(x, y) || self.terminal_dock_at(x, y).is_some() {
             return None;
         }
 

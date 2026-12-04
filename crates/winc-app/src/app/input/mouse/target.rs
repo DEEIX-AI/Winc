@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::diff::DIFF_HSCROLL;
 use crate::app::lsp::tip::TipCard;
+use crate::app::terminal::{Dock, HeaderHit};
 use crate::app::workspace::search_dialog::DialogPart;
 use crate::layout::PanelButton;
 
@@ -363,6 +364,7 @@ impl App {
             Target::TerminalBlock(hit) => Hover::TerminalBlock(hit),
             // 遮挡下方但没有按钮的区域，以及没有悬停效果的部件：输入条、顶栏空白、编辑区文字。
             Target::Blocked
+            | Target::DisabledTerminalButton
             | Target::Prompt
             | Target::TitleBar
             | Target::LogText
@@ -556,11 +558,29 @@ impl App {
         if l.sidebar_button.contains(x, y) {
             return Target::SidebarButton;
         }
-        if self.tabs.new_tab.contains(x, y) {
-            return Target::NewTab;
+        if let Some(item) = hit(&self.hits.status, x, y) {
+            return Target::Status(item);
         }
-        if self.tabs.list.is_some_and(|r| r.contains(x, y)) {
-            return Target::TabList;
+        if self.hits.status_message.is_some_and(|r| r.contains(x, y)) {
+            return Target::StatusMessage;
+        }
+        // 停靠面板最大化或伸缩时盖在编辑器窗格上，先判断画在上面的面板标签栏。
+        let terminal_dock = self.terminal_dock_at(x, y);
+        if let Some(dock) = terminal_dock
+            && let Some(hit) = hit(self.terminal_hits_at(x, y), x, y)
+        {
+            if hit == HeaderHit::Split && dock == Dock::Primary && self.docked_search_shown() {
+                return Target::DisabledTerminalButton;
+            }
+            return Target::TerminalHeader(hit);
+        }
+        if terminal_dock.is_none() && l.tabs.contains(x, y) {
+            if self.tabs.new_tab.contains(x, y) {
+                return Target::NewTab;
+            }
+            if self.tabs.list.is_some_and(|r| r.contains(x, y)) {
+                return Target::TabList;
+            }
         }
         // 切换到不可预览的文件后，三段切换收起的动画过程中不响应点击。
         if l.preview.contains(x, y) && self.editor.active().is_some_and(|d| d.can_preview()) {
@@ -623,13 +643,7 @@ impl App {
         if let Some(index) = hit(&self.hits.crumbs, x, y) {
             return Target::Crumb(index);
         }
-        if let Some(item) = hit(&self.hits.status, x, y) {
-            return Target::Status(item);
-        }
-        if self.hits.status_message.is_some_and(|r| r.contains(x, y)) {
-            return Target::StatusMessage;
-        }
-        // 终端面板位于右侧时，其标签栏和分隔间距位于顶栏所在的行，需要先于「按下拖动窗口」判断。
+        // 右侧面板的分隔间距和编辑器终端的控件需要先于「按下拖动窗口」判断。
         if l.terminal_divider.contains(x, y) {
             return Target::TerminalDivider(crate::app::terminal::Dock::Primary);
         }
@@ -648,7 +662,9 @@ impl App {
         if let Some(index) = self.terminal_split_at(x, y) {
             return Target::TerminalSplit(index);
         }
-        if let Some(hit) = hit(self.terminal_hits_at(x, y), x, y) {
+        if terminal_dock.is_none()
+            && let Some(hit) = hit(self.terminal_hits_at(x, y), x, y)
+        {
             return Target::TerminalHeader(hit);
         }
         if y < TOP_BAR_END {
@@ -1061,6 +1077,7 @@ impl App {
         matches!(
             self.target_at(x, y),
             Target::Blocked
+                | Target::DisabledTerminalButton
                 | Target::Notice(_)
                 | Target::NoticeButton(_)
                 | Target::NoticeClose(_)
@@ -1466,6 +1483,8 @@ pub(super) enum Target {
     Minimap,
     /// 终端面板标签栏上的按钮。
     TerminalHeader(crate::app::terminal::HeaderHit),
+    /// 禁用的终端面板按钮，仍占用标题栏内的客户区。
+    DisabledTerminalButton,
     /// 「未提交的更改」标签上的段头、按钮。
     Combined(crate::app::git::combined::CombinedHit),
     /// 「未提交的更改」标签里没有可点的东西的地方。

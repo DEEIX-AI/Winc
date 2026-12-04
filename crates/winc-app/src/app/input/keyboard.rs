@@ -659,7 +659,7 @@ impl App {
     fn on_key_search_dialog(&mut self, event: &KeyEvent, base: &str, cmd: bool) {
         let selected = self.search_dialog.selected;
         match &event.logical_key {
-            Key::Named(NamedKey::Escape) => self.close_search_dialog(),
+            Key::Named(NamedKey::Escape) => self.escape_file_search(),
             Key::Named(NamedKey::Enter) if cmd => self.dock_search_results(),
             Key::Named(NamedKey::Enter) => self.search_dialog_accept(),
             Key::Named(NamedKey::ArrowDown) => self.search_dialog_select(selected + 1),
@@ -696,7 +696,7 @@ impl App {
         let selected = self.search_dialog.selected;
         let page = self.search_dialog_page();
         match key {
-            Key::Named(NamedKey::Escape) => self.focus = Focus::Editor,
+            Key::Named(NamedKey::Escape) => self.escape_file_search(),
             Key::Named(NamedKey::Enter) => self.search_dialog_accept(),
             Key::Named(NamedKey::ArrowDown) => self.search_dialog_select(selected + 1),
             Key::Named(NamedKey::ArrowUp) => self.search_dialog_select(selected.saturating_sub(1)),

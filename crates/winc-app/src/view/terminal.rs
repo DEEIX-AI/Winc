@@ -779,14 +779,15 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
 
     // 拆分当前的终端：面板在下方时左右排，在右侧时上下排，图标画的是拆开以后的排法。
     if let Some(split) = split {
-        if app.pointer.hover == Hover::TerminalHeader(HeaderHit::Split) {
-            frame.rect_clipped(split, RADIUS_ROW, p.hover, header);
-        }
+        let hovered = !docked && app.pointer.hover == Hover::TerminalHeader(HeaderHit::Split);
+        draw_button(frame, p, split, header, hovered, false);
+        let color = if docked { p.text_dim } else { p.text_muted };
         if app.terminal_group_right() {
-            icons::single_column(frame, center(split), p.text_muted, header);
+            icons::single_column(frame, center(split), color, header);
         } else {
-            icons::split(frame, center(split), p.text_muted, header);
+            icons::split(frame, center(split), color, header);
         }
+        // 禁用时也保留按钮区域，避免最大化后落到窗口标题栏上。
         hits.push((split, HeaderHit::Split));
     }
     if !actions {

@@ -28,6 +28,8 @@ impl App {
         // 语言提示卡片上的按下先于收起卡片处理：点「快速修复」打开代码操作菜单，在卡片其余部分
         // 选择文字，不移动光标。
         match self.target_at(x, y) {
+            // 禁用的按钮也不切换终端栏或焦点。
+            Target::DisabledTerminalButton => return,
             Target::LspFix if button == MouseButton::Left => {
                 self.clear_lsp_tip_selection();
                 if let Some(card) = self.hits.lsp_diagnostic_card {
@@ -289,6 +291,7 @@ impl App {
         // 先提交名字。
         match target {
             Target::Blocked
+            | Target::DisabledTerminalButton
             | Target::Notice(_)
             | Target::LspFix
             | Target::LspTip(_)

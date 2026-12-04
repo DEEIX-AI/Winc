@@ -363,7 +363,6 @@ fn draw(app: &mut App) {
 }
 
 /// 返回画面上逻辑坐标 `(x, y)` 处的像素。
-#[cfg(unix)]
 fn pixel(app: &App, (x, y): (f32, f32)) -> u32 {
     let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
     let (x, y) = ((x * SCALE) as usize, (y * SCALE) as usize);

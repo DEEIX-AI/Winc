@@ -281,6 +281,23 @@ impl App {
         self.request_redraw();
     }
 
+    /// 按 Esc 从搜索回到编辑区。面板盖住编辑区时立即还原。
+    pub(in crate::app) fn escape_file_search(&mut self) {
+        if self.focus == Focus::SearchDock {
+            self.focus = Focus::Editor;
+        } else {
+            self.close_search_dialog();
+        }
+        if let Some(dock) = self.terminal.fullscreen_dock() {
+            // 下一次按键到来之前就让出编辑区，避免在面板还原动画中编辑被遮住的文档。
+            let state = self.terminal.dock_mut(dock);
+            state.maximized = false;
+            state.grow = None;
+            self.relayout();
+        }
+        self.request_redraw();
+    }
+
     /// 查询或选项变化：`now` 为 `true` 时立即搜索，否则等待 [`SEARCH_DELAY`]。
     pub(in crate::app) fn search_dialog_changed(&mut self, now: bool) {
         if now || self.search_dialog.query.text().is_empty() {
