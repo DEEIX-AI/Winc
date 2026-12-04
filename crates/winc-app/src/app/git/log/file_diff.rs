@@ -5,6 +5,73 @@
 use winc_editor::git::VersionContent;
 
 use super::*;
+use crate::app::git::merge::MergeReview;
+
+/// 日志里一个文件打开成的视图。
+pub(in crate::app) enum Prepared {
+    /// 两个版本之间的并排差异。
+    Diff(Box<DiffView>),
+    /// 合并提交里两个父提交都改过的文件：三栏审阅。
+    Review(Box<MergeReview>),
+}
+
+/// 在后台准备日志里 `source` 打开的那个文件。
+///
+/// 合并提交里合并结果既不同于第一个父提交、也不同于第二个父提交的文件给出三栏审阅；其余文件
+/// （以及读不到、二进制、超大的文件）仍是两栏差异。
+pub(in crate::app) fn prepare_log_file(
+    git: &Git,
+    source: &LogDiffSource,
+    file: &CommitFile,
+) -> Result<Prepared, String> {
+    if let Some(review) = merge_review(git, source, file) {
+        return Ok(Prepared::Review(Box::new(review)));
+    }
+    commit_diff(git, &source.root, source.old.as_deref(), &source.new, file)
+        .map(|view| Prepared::Diff(Box::new(view)))
+}
+
+/// 合并提交里 `file` 的审阅内容：结果是合并提交中的版本，两侧是两个父提交的版本。
+///
+/// 不是恰有两个父提交的合并，或者结果与某一侧相同时返回 `None`：那样的文件只被一侧改过，两栏
+/// 差异已经说明问题（与 IDEA 的「merged with conflicts」判定一致）。读不到、二进制、超过
+/// [`LARGE_FILE`] 时同样返回 `None`，由两栏差异给出原因。
+fn merge_review(git: &Git, source: &LogDiffSource, file: &CommitFile) -> Option<MergeReview> {
+    if !source.merge {
+        return None;
+    }
+    let cancel = Cancel::default();
+    let first = source.old.clone()?;
+    let second = git
+        .resolve_revision(&source.root, &format!("{}^2", source.new), &cancel)
+        .ok()?;
+    let from = file.from.clone().unwrap_or_else(|| file.path.clone());
+    let wanted = [
+        (first.as_str(), from.as_path()),
+        (source.new.as_str(), file.path.as_path()),
+        (second.as_str(), from.as_path()),
+    ];
+    let contents = git
+        .contents_at(&source.root, &wanted, LARGE_FILE, &cancel)
+        .ok()?;
+    let name = winc_editor::display_name(&file.path);
+    let texts: Vec<String> = contents
+        .into_iter()
+        .map(|content| stored_text(content, &name).ok().flatten())
+        .collect::<Option<Vec<String>>>()?;
+    let [first_side, result, second_side] = <[String; 3]>::try_from(texts).ok()?;
+    if first_side == result || second_side == result {
+        return None;
+    }
+    Some(MergeReview {
+        root: source.root.clone(),
+        oid: source.new.clone(),
+        path: file.path.clone(),
+        from,
+        parents: [first, second],
+        texts: [result, first_side, second_side],
+    })
+}
 
 /// 读取文件 `path` 在版本 `rev` 中的文字；该版本中没有这个文件时为 `None`。
 ///

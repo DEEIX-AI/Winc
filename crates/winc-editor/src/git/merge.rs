@@ -343,6 +343,11 @@ pub struct AlignSegment {
     pub side: Range<usize>,
     /// 第几段冲突；`git` 已自动合并的改动为 `None`。
     pub conflict: Option<usize>,
+    /// 是否落在两侧都改过的区间里，即手工解决的冲突。
+    ///
+    /// 只在 [`SideAlign::between`] 算出的对应关系里有意义：由 [`SideAlign::mark_resolved`] 在
+    /// 两侧的改动重叠或紧接时置上；审阅历史合并时据此标出「冲突是怎么解决的」。
+    pub resolved: bool,
 }
 
 /// 一段冲突在 [`SideAlign`] 中的位置。
@@ -416,6 +421,45 @@ impl SideAlign {
         align
     }
 
+    /// 计算合并结果 `result` 与它的一个父提交版本 `side` 之间的对应关系。
+    ///
+    /// 与 [`SideAlign::new`] 的区别是没有冲突标记可依据：两侧按逐行差异对齐，段就是各段改动。
+    /// 审阅历史合并时用：中间是提交里的结果，这一侧是两个父提交之一。冲突（或自动合并）归哪一侧
+    /// 不再是已知条件，交错的两侧改动由 [`SideAlign::mark_resolved`] 在两侧的对应关系上标出。
+    pub fn between(result: &Rope, side: &str) -> SideAlign {
+        let hunks = line_hunks(&result.to_string(), side);
+        let segments = (hunks.iter())
+            .map(|hunk| AlignSegment {
+                file: hunk.old.clone(),
+                side: hunk.new.clone(),
+                conflict: None,
+                resolved: false,
+            })
+            .collect();
+        SideAlign {
+            conflicts: Vec::new(),
+            hunks,
+            blocks: Vec::new(),
+            segments,
+        }
+    }
+
+    /// 把与 `other` 在结果里落在同一处（重叠或紧接）的段标为 [`AlignSegment::resolved`]。
+    ///
+    /// 两侧都与结果不同、又落在结果中同一段的行，只可能出现在两侧都改过这一段的时候：手工解决
+    /// 的冲突。重叠或紧接都要算：「保留两者」这类解决让结果里一行来自这一侧、下一行来自另一
+    /// 侧，两侧的段正好首尾相接。纯插入（结果中没有行）按插入点比较，使两侧在同一位置各插一段
+    /// 也能认出重叠。
+    pub fn mark_resolved(&mut self, other: &SideAlign) {
+        for segment in &mut self.segments {
+            if segment.resolved {
+                continue;
+            }
+            segment.resolved =
+                (other.segments.iter()).any(|other| spans_join(&segment.file, &other.file));
+        }
+    }
+
     /// 返回这一侧中对应文件第 `line` 行的行号；冲突内的行对应冲突在这一侧的开头。
     pub fn side_line(&self, line: usize) -> usize {
         let mut resolved = line;
@@ -458,6 +502,7 @@ impl SideAlign {
                 file: conflict.lines.clone(),
                 side: block.clone(),
                 conflict: Some(i),
+                resolved: false,
             })
             .collect();
         for hunk in &self.hunks {
@@ -471,6 +516,7 @@ impl SideAlign {
                 file: self.resolved_to_file(hunk.old.start)..self.resolved_to_file(hunk.old.end),
                 side: hunk.new.clone(),
                 conflict: None,
+                resolved: false,
             });
         }
         segments.sort_by_key(|segment| segment.file.start);
@@ -488,6 +534,22 @@ impl SideAlign {
         }
         line + shift
     }
+}
+
+/// 两段行区间是否在结果中落在同一处：重叠，或首尾紧接。
+///
+/// 空区间（只在结果中插入、或只在这一侧插入）按它所在的那一行比较：一个 1 行宽的区间，
+/// 这样两侧在同一位置各插一段也能认出重叠。
+fn spans_join(a: &Range<usize>, b: &Range<usize>) -> bool {
+    let span = |range: &Range<usize>| {
+        if range.is_empty() {
+            range.start..range.start + 1
+        } else {
+            range.clone()
+        }
+    };
+    let (a, b) = (span(a), span(b));
+    a.start <= b.end && b.start <= a.end
 }
 
 #[cfg(test)]

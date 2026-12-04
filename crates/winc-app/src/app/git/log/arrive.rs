@@ -244,7 +244,7 @@ impl App {
                     view,
                     ..
                 } => match view {
-                    Ok(mut view) => {
+                    Ok(Prepared::Diff(mut view)) => {
                         // 标题栏上方写明是哪个提交；侧栏仍是工作区的改动，不换成这个提交的文件。
                         view.banner = Some(winc_editor::diff_view::DiffBanner {
                             version: source.version.clone(),
@@ -261,6 +261,15 @@ impl App {
                         self.relayout();
                         self.clamp_scroll();
                         self.land_diff_file();
+                    }
+                    // 合并提交里两个父提交都改过的文件：三栏审阅，中间是只读的合并结果。
+                    Ok(Prepared::Review(review)) => {
+                        let slot = self.git.log.review;
+                        let (_, id) = self.open_merge_review(*review, slot, &title);
+                        self.git.log.review = Some(id);
+                        self.select_log_diff(source, file);
+                        self.reveal_log_files_selected();
+                        self.diff.land = None;
                     }
                     Err(e) => {
                         self.diff.land = None;

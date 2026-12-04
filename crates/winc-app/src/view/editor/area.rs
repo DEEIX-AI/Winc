@@ -656,14 +656,18 @@ impl Screen<'_> {
         let p = &*self.app.palette;
         let editor = self.app.layout.editor;
         let clip = Rect::new(editor.x, self.text_rect.y, editor.w, self.text_rect.h);
-        // 冲突在两侧各有一段，底色半透明，只按第一侧绘制，避免叠加后颜色加深。
+        // 冲突和审阅出来的冲突解决在两侧各有一段，底色半透明，只按第一侧绘制，避免叠加后
+        // 颜色加深。
         let segments = (aligned.iter().enumerate()).flat_map(|(side, align)| {
-            (align.segments().iter()).filter(move |segment| side == 0 || segment.conflict.is_none())
+            (align.segments().iter()).filter(move |segment| {
+                side == 0 || (segment.conflict.is_none() && !segment.resolved)
+            })
         });
         for segment in segments {
             let shade = match segment.conflict {
                 Some(_) if !self.doc.folds().is_collapsed(segment.file.start) => continue,
                 Some(_) => git::merge::conflict_shade(p),
+                None if segment.resolved => git::merge::conflict_shade(p),
                 None => git::merge::merged_shade(p, segment),
             };
             let (color, edge) = (shade.line, shade.edge);

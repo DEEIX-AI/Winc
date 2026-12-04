@@ -539,6 +539,8 @@ pub enum MenuCommand {
     LogShowInLog,
     /// 编辑区：开关逐行追溯（开着时打勾）。
     ToggleBlame,
+    /// 开关三栏审阅中第 `part` 栏（左 0、结果 1、右 2）的逐行追溯。
+    MergeBlame(usize),
     /// 提交视图「⋯」：储藏改动（输入说明）。
     GitStash,
     /// 提交视图「⋯」：对第几条储藏做的事。
@@ -839,6 +841,7 @@ impl MenuCommand {
             MenuCommand::LogCopyPatch => t!("menu-log-copy-patch"),
             MenuCommand::LogCompareWithLocal => t!("menu-log-compare-with-local"),
             MenuCommand::ToggleBlame => t!("menu-git-blame"),
+            MenuCommand::MergeBlame(_) => t!("menu-git-blame"),
             MenuCommand::GitStash => t!("menu-git-stash"),
             MenuCommand::CommitRun => t!("git-commit-button"),
             MenuCommand::CommitDiscardAll => t!("menu-commit-discard-all"),

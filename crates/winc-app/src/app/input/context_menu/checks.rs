@@ -43,6 +43,11 @@ impl App {
             let current = self.run.current();
             return Some(current.is_some_and(|c| self.run.list.get(i) == Some(c)));
         }
+        if let MenuCommand::MergeBlame(part) = command {
+            let id = self.editor.active()?.id;
+            let panes = self.review_panes(id)?;
+            return Some(*panes.blamed.get(part)?);
+        }
         if command == MenuCommand::ToggleBlame {
             let doc = self.editor.active();
             return Some(match doc.and_then(|d| d.diff.as_deref()) {

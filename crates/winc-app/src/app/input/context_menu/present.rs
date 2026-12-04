@@ -65,6 +65,8 @@ impl App {
     /// 文件树中点中的那一行先被选中，点在空白处表示根目录。其他位置没有菜单。设置浮层或
     /// 快速打开面板打开时不处理，点在卡片、补全列表等遮挡下方的部件上时也不处理。
     pub(in crate::app) fn context_click(&mut self, x: f32, y: f32) {
+        // 审阅三栏：右键在哪一栏，菜单里就只给那一栏的「逐行追溯」；其他位置一律清掉。
+        self.git.merge.menu_part = self.merge_review_part_at(x, y);
         if self.settings.open
             && let Some(SettingsPart::KeyRow(action)) = self.settings_part_at(x, y)
         {
@@ -185,6 +187,12 @@ impl App {
         } else if self.combined_active() && self.layout.editor.contains(x, y) {
             // 「未提交的更改」中段头、工具栏上没有菜单；差异上的菜单由那一段弹出。
             return;
+        } else if self.in_merge_pane(x, y) {
+            // 三栏合并的两侧不在 `layout.editor` 里（那里只是结果一栏），右键同样弹编辑区的菜单。
+            let Some(id) = self.editor.active().map(|d| d.id) else {
+                return;
+            };
+            MenuTarget::Editor(id)
         } else if let Some(id) = self.editor_context_target(x, y) {
             MenuTarget::Editor(id)
         } else {
@@ -579,6 +587,18 @@ impl App {
                     menu.push(MenuEntry::Separator);
                     menu.extend(lsp);
                     menu.extend(self.lsp_editor_commands(*id));
+                }
+                // 三栏审阅：右键在哪一栏就只给那一栏的「逐行追溯」，与并排差异同一个入口。
+                if let Some(part) = self
+                    .git
+                    .merge
+                    .menu_part
+                    .filter(|_| self.review_panes(*id).is_some())
+                {
+                    menu.extend([
+                        MenuEntry::Separator,
+                        MenuEntry::Item(MenuCommand::MergeBlame(part), true),
+                    ]);
                 }
                 // Git 模块开着、文件在仓库里：最后是所选代码的历史和「逐行追溯」开关。
                 if in_repo {

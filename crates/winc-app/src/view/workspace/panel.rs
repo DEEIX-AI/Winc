@@ -1252,6 +1252,10 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                     t!("workspace-tip-previous-conflict"),
                     Some(Action::PreviousDifference),
                 ),
+                // 追溯一栏的一格提示那一行的提交。
+                MergeTarget::BlameCell(part, line) => {
+                    return app.merge_blame_tip(part, line);
+                }
                 _ => with_key(
                     t!("workspace-tip-next-conflict"),
                     Some(Action::NextDifference),

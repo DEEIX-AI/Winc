@@ -492,6 +492,47 @@ impl Editor {
         self.show_diff_in(None, title, view, None)
     }
 
+    /// 在只读标签中显示文本快照 `text`，标签标题为 `title`，并切换到该标签；返回标签序号（从 0
+    /// 起）与文档标识。
+    ///
+    /// `slot` 是应当复用的标签（例如同一个审阅标签），仍在时替换它的内容、保留文档标识；不在时
+    /// 按「没有对应文件、标题为 `title`」查找，仍没有时新建。`file_name` 只用来识别语言，决定
+    /// 着色、折叠和粘滞滚动。
+    pub fn show_text_in(
+        &mut self,
+        slot: Option<DocumentId>,
+        title: &str,
+        text: ropey::Rope,
+        file_name: &str,
+    ) -> (usize, DocumentId) {
+        let make = |id: DocumentId| {
+            let mut document = Document::snapshot(id, text.clone());
+            document.title = Some(title.to_owned());
+            document.set_language(file_name);
+            document
+        };
+        let existing = (slot.and_then(|id| self.documents.iter().position(|d| d.id == id)))
+            .or_else(|| {
+                self.documents.iter().position(|d| {
+                    !d.terminal && d.path.is_none() && d.title.as_deref() == Some(title)
+                })
+            });
+        let index = match existing {
+            Some(index) => {
+                let doc = &mut self.documents[index];
+                let fresh = make(doc.id);
+                replace_document(doc, fresh);
+                index
+            }
+            None => {
+                let id = self.allocate_id();
+                self.insert_tab(make(id))
+            }
+        };
+        self.active = Some(index);
+        (index, self.documents[index].id)
+    }
+
     /// 在没有对应文件、标题为 `title` 的标签中显示 `make` 创建的文档并切换到该标签。
     ///
     /// 已有这样的标签时替换内容、保留文档标识，没有时新建。返回标签序号（从 0 起）。

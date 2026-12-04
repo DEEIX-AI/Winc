@@ -284,7 +284,11 @@ impl Hover {
                         | DiffTarget::Include(_)
                         | DiffTarget::IncludeLine(..)
                 )
-                | Hover::Merge(git::merge::MergeTarget::Previous | git::merge::MergeTarget::Next)
+                | Hover::Merge(
+                    git::merge::MergeTarget::Previous
+                        | git::merge::MergeTarget::Next
+                        | git::merge::MergeTarget::BlameCell(..)
+                )
                 | Hover::LatexStatus
                 | Hover::LatexProblem(_)
                 | Hover::LspDiagnostic(_)

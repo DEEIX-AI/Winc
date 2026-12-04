@@ -146,6 +146,37 @@ fn reading_tabs_hold_markdown_without_editable_text() {
 }
 
 #[test]
+fn text_tabs_reuse_the_slot_and_keep_their_language() {
+    let mut editor = Editor::default();
+    let text = |s: &str| ropey::Rope::from_str(s);
+    let (first, id) =
+        editor.show_text_in(None, "main.rs · abc1234", text("fn a() {}\n"), "main.rs");
+    let doc = &editor.documents[first];
+    assert_eq!(doc.id, id);
+    assert_eq!(doc.name(), "main.rs · abc1234");
+    // 只读、没有对应文件，能按文件名识别语言。
+    assert!(doc.readonly && doc.path.is_none());
+    assert_eq!(doc.highlighter.language().name, "Rust");
+
+    // 同一个槽位再打开另一个文件：复用文档标识，内容与标题都换掉。
+    let (again, same) = editor.show_text_in(Some(id), "lib.rs · abc1234", text("// b\n"), "lib.rs");
+    assert_eq!((again, same), (first, id));
+    assert_eq!(editor.documents[first].name(), "lib.rs · abc1234");
+    assert_eq!(
+        editor.documents[first].text_range(0, usize::MAX).unwrap(),
+        "// b\n"
+    );
+
+    // 槽位已被关掉时按标题查找，仍没有时新建。
+    editor.close(first);
+    let (found, _) = editor.show_text_in(Some(id), "lib.rs · abc1234", text("// c\n"), "lib.rs");
+    assert_eq!(found, 0);
+    let (other, _) = editor.show_text_in(Some(id), "mod.rs · abc1234", text("// d\n"), "mod.rs");
+    assert_eq!(editor.documents.len(), 2);
+    assert_ne!(other, found);
+}
+
+#[test]
 fn terminal_tabs_are_not_replaced_by_same_named_tool_output() {
     let mut editor = Editor::default();
     let first = editor.new_terminal("build");
