@@ -265,6 +265,7 @@ impl Action {
             DiffCopyToRight => t!("cmd-diff-copy-to-right"),
             NextDiffFile => t!("cmd-next-diff-file"),
             PreviousDiffFile => t!("cmd-previous-diff-file"),
+            DiffOpenFile => t!("cmd-diff-open-file"),
             ToggleDiffLayout => t!("cmd-toggle-diff-layout"),
             GitShowChanges => t!("cmd-git-show-changes"),
             GitShowAllChanges => t!("cmd-git-show-all-changes"),

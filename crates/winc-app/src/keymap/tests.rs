@@ -857,6 +857,37 @@ fn diff_navigation_keys_reach_their_commands_from_key_events() {
     }
 }
 
+/// IDEA 方案里 F4 在编辑区打开差异对应的文件；不在差异里时命令不接手。
+#[test]
+fn f4_opens_the_file_of_a_diff_in_the_idea_preset() {
+    let f4 = Stroke {
+        key: KeyCode::F(4),
+        mods: Mods::NONE,
+    };
+    for os in ALL_OS {
+        let table = Preset::Idea.bindings(os);
+        let Lookup::Run(actions) = lookup(&table, f4, None, Context::Editor) else {
+            panic!("{os:?} 的编辑区应有 F4");
+        };
+        assert_eq!(actions.first(), Some(&Action::DiffOpenFile), "{os:?}");
+        // 更改列表、文件树里的 F4 仍是它们自己的命令。
+        let Lookup::Run(changes) = lookup(&table, f4, None, Context::Changes) else {
+            panic!("{os:?} 的更改列表里应有 F4");
+        };
+        assert_eq!(changes.first(), Some(&Action::ChangesOpenSource));
+        let Lookup::Run(tree) = lookup(&table, f4, None, Context::Tree) else {
+            panic!("{os:?} 的文件树里应有 F4");
+        };
+        assert_eq!(tree.first(), Some(&Action::OpenSelected));
+    }
+    // VS Code 方案不绑 F4：编辑区里它仍是「下一处结果」。
+    let Lookup::Run(actions) = lookup(&Preset::VsCode.bindings(Os::Mac), f4, None, Context::Editor)
+    else {
+        panic!("VS Code 的编辑区应有 F4");
+    };
+    assert_eq!(actions.first(), Some(&Action::NextResult));
+}
+
 /// IDEA 方案取 IDEA 在各系统上的默认键；Linux 与 Windows 只在少数几个键上不同。
 #[test]
 fn idea_key_labels_per_system() {

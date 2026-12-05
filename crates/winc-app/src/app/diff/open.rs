@@ -8,7 +8,7 @@ impl App {
     /// 光标在右侧时停在光标处，否则停在右侧屏幕上第一行显示出来的内容（折叠的未改动内容不算）；
     /// 这一行在屏幕上的高度不变。历史版本的差异按右侧的行号定位。文件已不在工作区中时在状态栏
     /// 说明。
-    pub(super) fn open_diff_file(&mut self) {
+    pub(in crate::app) fn open_diff_file(&mut self) {
         let Some(index) = self.editor.active else {
             return;
         };

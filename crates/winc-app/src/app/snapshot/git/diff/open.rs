@@ -85,3 +85,31 @@ fn the_diff_header_opens_the_file_where_the_diff_is_looking() {
     assert!(!has_open_button(&mut app));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// F4（`DiffOpenFile`）与标题栏上的「打开文件」做同一件事：打开文件、停在差异正在看的地方。
+/// 打开以后不是差异了，同一个命令不再接手（同一个键留给其他命令）。
+#[test]
+fn the_open_file_key_does_the_same_as_the_header_button() {
+    use crate::keymap::{Action, Context};
+
+    let Some((mut app, root)) = git_app("git-diff-open-key", false) else {
+        return;
+    };
+    let file = long_change(&root);
+    app.git_refresh();
+    app.git_preview_changes(&file);
+    paint(&mut app);
+    app.focus = crate::app::Focus::Editor;
+    let key = crate::keymap::single_stroke(Action::DiffOpenFile, Context::Editor).unwrap();
+
+    assert!(app.on_shortcut(key));
+    let (path, (line, col), shown) = opened(&app, 60);
+    assert_eq!(path.as_deref(), Some(file.as_path()));
+    assert!(line <= 60 && col == 0, "{line}:{col}");
+    assert!(shown);
+    assert!(app.editor.active().unwrap().diff.is_none());
+
+    // 打开的是文件本身，不是差异：同一个命令在普通文件里不接手。
+    assert!(!app.run_action(Action::DiffOpenFile));
+    let _ = std::fs::remove_dir_all(&root);
+}

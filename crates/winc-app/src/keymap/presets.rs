@@ -466,6 +466,8 @@ pub(super) const IDEA: &[PresetRow] = &[
         &["ctrl+shift+left"],
         &["shift+alt+left"],
     ),
+    // 文件树里 F4 打开选中的文件，差异标签里同样是打开文件。
+    row(DiffOpenFile, Editor, &["f4"], &["f4"]),
     row(GitRevertChange, Editor, &["alt+cmd+z"], &["ctrl+alt+z"]),
     row(FindNext, EditorOrFind, &["cmd+g"], &["f3"]),
     row(FindPrevious, EditorOrFind, &["shift+cmd+g"], &["shift+f3"]),

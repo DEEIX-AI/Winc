@@ -1323,7 +1323,9 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 DiffTarget::NextFile => {
                     with_key(t!("workspace-tip-next-file"), Some(Action::NextDiffFile))
                 }
-                DiffTarget::OpenFile => t!("workspace-tip-open-file").to_owned(),
+                DiffTarget::OpenFile => {
+                    with_key(t!("workspace-tip-open-file"), Some(Action::DiffOpenFile))
+                }
                 DiffTarget::Blame(side, line) => match app.combined_tab().and_then(|t| t.hovered) {
                     Some(i) if app.combined_active() => app.combined_blame_tip(i, side, line)?,
                     _ => app.diff_blame_tip(side, line)?,

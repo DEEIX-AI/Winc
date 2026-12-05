@@ -588,6 +588,18 @@ impl App {
                 }
                 self.settings_toggle(crate::layout::Setting::DiffInline);
             }
+            // 不在差异里（或差异没有对应的文件）时不接手按键，同一个键交给后面的命令。
+            DiffOpenFile => {
+                let open = self
+                    .editor
+                    .active()
+                    .and_then(|doc| doc.diff.as_deref())
+                    .is_some_and(|view| view.file_path().is_some());
+                if !open {
+                    return false;
+                }
+                self.open_diff_file();
+            }
             GitShowChanges => self.git_show_changes(),
             GitShowAllChanges => self.open_combined(None),
             GitToggleCombinedDiff => self.toggle_combined_diff(),
