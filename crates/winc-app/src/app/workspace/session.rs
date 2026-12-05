@@ -353,7 +353,7 @@ impl App {
         self.switch_run_configs(run, folder);
 
         self.relayout();
-        self.ensure_caret_visible();
+        self.clamp_scroll();
         self.reset_blink();
         self.request_redraw();
     }

@@ -43,6 +43,75 @@ fn numbered(lines: usize) -> String {
 }
 
 #[test]
+fn loaded_tabs_keep_saved_viewports_with_the_caret_offscreen() {
+    let dir = sample_folder("loading-saved-viewport");
+    let path = dir.join("long.txt");
+    std::fs::write(&path, numbered(300)).unwrap();
+    let path = winc_config::files::canonicalize(&path).unwrap();
+    let mut app = app_with(&dir, false);
+    app.state
+        .set_place(&path, |place| place.text = Some((2, 1, 120)));
+    let load = open_unloaded(&mut app, &path);
+    deliver(&mut app, load);
+    paint(&mut app);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (2, 1));
+    assert_eq!(doc.scroll_line, 120.0);
+    assert!(app.scroll.glide.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn explicit_jumps_after_loading_override_the_saved_viewport() {
+    let dir = sample_folder("loading-saved-viewport-jump");
+    let path = dir.join("long.txt");
+    std::fs::write(&path, numbered(300)).unwrap();
+    let path = winc_config::files::canonicalize(&path).unwrap();
+    let mut app = app_with(&dir, false);
+    app.state
+        .set_place(&path, |place| place.text = Some((2, 1, 120)));
+    let load = open_unloaded(&mut app, &path);
+    app.jump_to(220, 2, 0);
+    deliver(&mut app, load);
+    paint(&mut app);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (220, 2));
+    assert!(doc.scroll_line <= 220.0);
+    assert!(doc.scroll_line + app.visible_lines() as f64 > 220.0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn command_line_positions_reveal_the_target_after_layout() {
+    let dir = sample_folder("loading-launch-viewport-jump");
+    let path = dir.join("long.txt");
+    std::fs::write(&path, numbered(300)).unwrap();
+    let path = winc_config::files::canonicalize(&path).unwrap();
+    for line in [1, 221] {
+        let target = format!("{}:{line}:1", path.display());
+        let args = crate::cli::parse([target.into()]).unwrap();
+        let mut editor = Editor::default();
+        let opened = crate::open_targets(&mut editor, &args);
+        let mut app = blank_app(false);
+        app.editor = editor;
+        app.state
+            .set_place(&path, |place| place.text = Some((2, 1, 120)));
+        app.restore_text_places();
+        app.load_at_launch(opened.jumps);
+        app.prepare_frame();
+        paint(&mut app);
+        let doc = app.editor.active().unwrap();
+        assert_eq!(
+            doc.text().pos_to_line_col(doc.selection.head),
+            (line - 1, 0)
+        );
+        assert!(doc.scroll_line <= (line - 1) as f64);
+        assert!(doc.scroll_line + app.visible_lines() as f64 > (line - 1) as f64);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn jumps_wait_until_the_file_is_read() {
     let dir = sample_folder("loading-jump");
     let path = dir.join("long.txt");

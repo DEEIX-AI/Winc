@@ -24,6 +24,43 @@ fn reopened(app: &App, path: &Path) -> App {
 }
 
 #[test]
+fn reopening_a_project_preserves_each_tabs_viewport_apart_from_its_caret() {
+    let dir = sample_folder("places-offscreen-caret");
+    let paths = [dir.join("first.txt"), dir.join("second.txt")];
+    let mut app = app_with(&dir, false);
+    for (path, top) in paths.iter().zip([120.0, 180.0]) {
+        std::fs::write(path, numbered(300)).unwrap();
+        app.open_path(path);
+        let doc = app.editor.active_mut().unwrap();
+        doc.selection = winc_core::Selection::point(doc.text().line_start(2));
+        crate::app::scroll::set_scroll_line(doc, top);
+    }
+    app.remember_session();
+    let mut next = blank_app(false);
+    next.state = app.state.clone();
+    next.open_folder(&dir);
+    paint(&mut next);
+    assert_eq!(at(&next), ((2, 0), 180.0));
+    for (path, top) in paths.iter().zip([120.0, 180.0]) {
+        let path = winc_config::files::canonicalize(path).unwrap();
+        let index = next
+            .editor
+            .documents
+            .iter()
+            .position(|doc| doc.path.as_deref() == Some(&path))
+            .unwrap();
+        next.activate_tab(index);
+        paint(&mut next);
+        assert_eq!(at(&next), ((2, 0), top));
+    }
+    // 关闭后普通打开同样保留视口，显式跳转仍在它之后执行。
+    let path = &paths[1];
+    let reopened = reopened(&next, path);
+    assert_eq!(at(&reopened), ((2, 0), 180.0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_text_file_reopens_where_it_was_left() {
     let dir = sample_folder("places-text");
     let path = dir.join("long.txt");

@@ -422,7 +422,7 @@ pub fn run() {
 pub(crate) struct Opened {
     /// 需要提示用户的问题。
     pub problems: Vec<String>,
-    /// 还没有读取的文档读好以后要跳到的位置。
+    /// 显示文档时要跳到的位置；等文件读取和窗口布局完成后执行。
     pub jumps: Vec<(winc_editor::DocumentId, winc_editor::goto::TargetPos)>,
     /// 要打开的项目文件，在窗口建好后打开（见 [`App::open_folder_now`]）。
     pub project: Option<PathBuf>,
@@ -501,6 +501,8 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
             let doc = &mut editor.documents[index];
             let (start, end) = pos.resolve(doc.text());
             doc.selection = winc_core::Selection::new(end, start);
+            // 窗口布局完成后再显示目标；普通打开和恢复现场不强制滚动到光标。
+            jumps.push((doc.id, pos));
         }
         first_file.get_or_insert(index);
     }

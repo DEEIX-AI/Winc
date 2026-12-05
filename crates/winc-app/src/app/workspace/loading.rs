@@ -184,12 +184,12 @@ impl App {
             .retain(|(id, _)| editor.index_of(*id).is_some());
     }
 
-    /// 当前标签刚读取完成：重新布局、提示只读的原因、保证光标可见并请求重绘。
+    /// 当前标签刚读取完成：重新布局、提示只读的原因并请求重绘，保留刚恢复的视口。
     fn loaded_active(&mut self) {
         self.caches.sticky_cache = None;
         self.relayout();
         self.announce_readonly();
-        self.ensure_caret_visible();
+        self.clamp_scroll();
         self.request_redraw();
     }
 

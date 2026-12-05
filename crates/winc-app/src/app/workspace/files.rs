@@ -337,7 +337,8 @@ impl App {
         self.relayout();
         self.auto_reveal_active();
         self.announce_readonly();
-        self.ensure_caret_visible();
+        // 打开文件保留原视口；指定位置的跳转在读取后单独执行。
+        self.clamp_scroll();
         self.reset_blink();
         self.request_redraw();
     }
