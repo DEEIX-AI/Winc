@@ -72,7 +72,8 @@ impl App {
             old.remote_enabled != new.remote_enabled && new.remote_enabled != Some(true);
         let lsp_module = old.lsp_enabled != new.lsp_enabled;
         let plugins = old.plugins_enabled != new.plugins_enabled
-            || old.plugins_active != new.plugins_active;
+            || old.plugins_active != new.plugins_active
+            || old.plugins_settings != new.plugins_settings;
         let inlays = old.lsp_inlay_hints != new.lsp_inlay_hints;
         let lsp_servers = old.lsp_servers != new.lsp_servers;
         let extension_languages = old.extension_languages != new.extension_languages;

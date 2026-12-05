@@ -1,5 +1,7 @@
 //! 使用运行配置启动插件命令。
 
+use winc_config::plugin::{ContextVariable, Reference, relative_path, substitute};
+use winc_core::Lines;
 
 use super::super::helper::{bytes_path, terminal_ssh_args};
 use crate::app::plugins::{PluginCommand, windows_programs};
@@ -31,25 +33,24 @@ impl App {
         {
             return false;
         }
-        let mut config = command.command.run.clone();
-        if kind == ShellKind::Cmd
-            && config.args.iter().any(|arg| !variables::safe_cmd_argument(arg))
-        {
+        let Some(mut config) = variables::resolve(
+            &command.command.run,
+            &folder,
+            kind,
+            |reference| match reference {
+                Reference::Setting(key) => command.values.get(key).cloned(),
+                Reference::Context(variable) => at.value(variable),
+                Reference::Unknown(_) => None,
+            },
+            at.file.and_then(Path::parent),
+            at.root,
+        ) else {
+            self.notify(
+                NoticeKind::Error,
+                t!("settings-plugin-command-values").to_owned(),
+            );
             return false;
-        }
-        if let Some(cwd) = &config.cwd {
-            let dir = if cwd == "." {
-                folder.clone()
-            } else if let Some(path) = winc_config::plugin::relative_path(cwd) {
-                folder.join(path)
-            } else {
-                return false;
-            };
-            let Some(dir) = dir.to_str() else {
-                return false;
-            };
-            config.cwd = Some(dir.to_owned());
-        }
+        };
         if !command.broad
             && kind == ShellKind::PowerShell
             && config.command.trim_start().starts_with(['\'', '"'])
@@ -140,13 +141,41 @@ impl App {
 }
 
 pub(in crate::app) struct PluginCommandContext<'a> {
+    root: Option<&'a Path>,
     folder: Option<&'a Path>,
+    file: Option<&'a Path>,
+    document: Option<&'a winc_editor::Document>,
     windows: bool,
 }
 
 impl PluginCommandContext<'_> {
     pub(in crate::app) fn available(&self, command: &PluginCommand) -> bool {
-        command.approved_hosts[usize::from(self.windows)]
+        (!command.needs_file || self.file.is_some())
+            && (!command.needs_root || self.root.is_some())
+            && command.approved_hosts[usize::from(self.windows)]
+    }
+
+    fn value(&self, variable: ContextVariable) -> Option<String> {
+        let path = || native_path(self.file?);
+        match variable {
+            ContextVariable::ProjectRoot => native_path(self.root?),
+            ContextVariable::FilePath => path(),
+            ContextVariable::FileDir => native_path(self.file?.parent()?),
+            ContextVariable::FileName => Some(winc_editor::file_name(self.file?)?.into_owned()),
+            ContextVariable::FileStem => {
+                let name = winc_editor::file_name(self.file?)?;
+                let stem = name
+                    .rsplit_once('.')
+                    .filter(|(stem, _)| !stem.is_empty())
+                    .map_or(name.as_ref(), |(stem, _)| stem);
+                Some(stem.to_owned())
+            }
+            ContextVariable::FileLine => {
+                self.file?;
+                let doc = self.document?;
+                Some((1 + doc.text().line_of(doc.selection.head)).to_string())
+            }
+        }
     }
 }
 
@@ -156,11 +185,42 @@ impl App {
         let active = self.editor.active();
         let path = active.and_then(|doc| doc.path.as_deref());
         let folder = root.or_else(|| path.and_then(Path::parent));
+        let file = active
+            .filter(|doc| !doc.is_new_file() && !doc.is_pending())
+            .and(path)
+            .filter(|path| {
+                (path.is_absolute() || winc_backend::is_remote(path))
+                    && folder.is_some_and(|folder| same_host(path, folder))
+            });
         PluginCommandContext {
+            root,
             folder,
+            file,
+            document: active,
             windows: windows_programs(folder),
         }
     }
+}
+
+fn same_host(path: &Path, folder: &Path) -> bool {
+    match (winc_backend::locate(path), winc_backend::locate(folder)) {
+        (Some(file), Some(folder)) => file.target == folder.target,
+        (None, None) => winc_editor::wsl::same_system(path, folder),
+        _ => false,
+    }
+}
+
+fn native_path(path: &Path) -> Option<String> {
+    if let Some(at) = winc_backend::locate(path) {
+        if winc_backend::remote::host(&at.target).is_some_and(|host| host.is_windows()) {
+            return winc_backend::host_path::windows_text(&at.path);
+        }
+        return String::from_utf8(at.path).ok();
+    }
+    if let Some(at) = winc_editor::wsl::locate_here(path) {
+        return Some(at.path);
+    }
+    path.to_str().map(str::to_owned)
 }
 
 pub(super) fn plugin_local_shell(folder: &Path, configured: Option<&str>) -> Option<String> {

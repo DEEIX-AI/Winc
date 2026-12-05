@@ -23,7 +23,10 @@ fn plugins_page_shows_on_off_and_broken() {
         "active",
         r#"{
             "id":"active","name":"Example theme","version":"1.0.0","winc":">=0.2.0",
-            "description":"A light theme"
+            "description":"A light theme",
+            "contributes":{"settings":[
+                {"key":"show-guides","title":"Show guides","type":"boolean","default":true}
+            ]}
         }"#,
     );
     manifest(
@@ -42,6 +45,12 @@ fn plugins_page_shows_on_off_and_broken() {
     app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, || true))));
     app.open_settings();
     app.settings_show_page(SettingsPage::Plugins);
+    app.expand_plugin_settings(1);
+    assert!(
+        Setting::found("show guides", &app.settings.listed, app.settings_modules()).contains(
+            &Setting::PluginValue(1, 0, winc_config::plugin::SettingType::Boolean)
+        )
+    );
     shoot_if_asked(&mut app, "settings-plugins");
     let layout = app.settings_layout();
     for (index, name, label) in [

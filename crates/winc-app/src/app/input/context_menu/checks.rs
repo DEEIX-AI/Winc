@@ -181,6 +181,16 @@ impl App {
                     == Some(&self.config.language.unwrap_or_default())
             }
             MenuCommand::NamedTheme(dark, i) => self.theme_slot(dark) == i,
+            MenuCommand::PluginChoice(index) => {
+                let Some(MenuTarget::PluginChoice(row)) = target else {
+                    return None;
+                };
+                self.plugin_setting(*row)
+                    .and_then(|(_, setting)| setting.options.get(index))
+                    .is_some_and(|option| {
+                        self.plugin_value(*row).and_then(winc_config::Json::as_str) == Some(option)
+                    })
+            }
             MenuCommand::KeymapPreset(preset) => crate::keymap::current_preset() == preset,
             MenuCommand::Whitespace(i) => {
                 winc_config::RenderWhitespace::ALL.get(i)

@@ -148,6 +148,7 @@ pub(crate) struct Plugins {
     active: Contributions,
     notes: Vec<Vec<String>>,
     base_themes: Option<Arc<Themes>>,
+    expanded: Option<PathBuf>,
 }
 
 impl Plugins {
@@ -241,11 +242,20 @@ impl App {
     /// 更新安装清单，再应用本窗口的项目设置和已批准的权限。
     pub(crate) fn receive_plugins(&mut self, catalog: Option<Arc<PluginCatalog>>) {
         if self.plugins_enabled() {
+            if self
+                .settings
+                .editing
+                .as_ref()
+                .is_some_and(|(setting, _)| matches!(setting, Setting::PluginValue(..)))
+            {
+                self.settings_cancel_field();
+            }
             let new = self.plugins.is_none();
             if self.overlays.context_menu.as_ref().is_some_and(|menu| {
                 matches!(
                     menu.target,
                     MenuTarget::Plugin(_)
+                        | MenuTarget::PluginChoice(_)
                         | MenuTarget::Language(_)
                         | MenuTarget::AddLanguage(_)
                         | MenuTarget::AddLspLanguage
@@ -353,10 +363,13 @@ impl App {
         } else {
             self.settings.listed.plugins = 0;
             self.settings.listed.plugin_details.clear();
+            self.settings.listed.plugin_values.clear();
+            self.settings.listed.expanded_plugin = None;
         }
         let selected = self.settings.selected;
         let missing = match selected {
             Setting::Plugin(index) => index >= self.settings.listed.plugins,
+            Setting::PluginValue(..) => self.settings.listed.plugin_value(selected).is_none(),
             _ => false,
         };
         if missing {
@@ -435,6 +448,7 @@ impl App {
         self.settings.listed.plugin_details = (0..self.settings.listed.plugins)
             .filter_map(|index| self.plugin_detail(index))
             .collect();
+        self.refresh_plugin_values();
     }
 
     /// 返回插件行的名称及其状态是否需要留意。

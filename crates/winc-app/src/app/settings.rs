@@ -343,7 +343,9 @@ impl App {
                     if self.plugin_has_switch(index) && row.control.contains(x, y) {
                         return Some(SettingsPart::Switch(row.setting));
                     }
-                    return None;
+                    return self
+                        .plugin_has_settings(index)
+                        .then_some(SettingsPart::Action(row.setting));
                 }
             }
         }
@@ -787,6 +789,11 @@ impl App {
     pub(super) fn settings_activate(&mut self) {
         self.settings.keyboard = true;
         let setting = self.settings.selected;
+        if let Setting::Plugin(index) = setting
+            && self.plugin_has_settings(index)
+        {
+            return self.expand_plugin_settings(index);
+        }
 
         match setting.control() {
             SettingControl::Font => self.settings_start_editing(setting),

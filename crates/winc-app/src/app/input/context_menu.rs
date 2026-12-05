@@ -108,6 +108,8 @@ pub enum MenuCommand {
     RemovePlugin,
     /// 更改一项插件权限。
     PluginGrant(usize, bool),
+    /// 选择一项插件设置值。
+    PluginChoice(usize),
     NewFile,
     NewFolder,
     /// 把一个目录加为窗口的附加目录。
@@ -800,7 +802,7 @@ impl MenuCommand {
             MenuCommand::ShortcutReset => t!("menu-shortcut-reset"),
             MenuCommand::KeymapPreset(preset) => preset.title(),
             MenuCommand::ResetAllShortcuts => t!("menu-shortcuts-reset-all"),
-            MenuCommand::PluginGrant(..) => "",
+            MenuCommand::PluginGrant(..) | MenuCommand::PluginChoice(_) => "",
             MenuCommand::PickPluginFolder => t!("settings-plugin-pick-folder"),
             MenuCommand::PickPluginArchive => t!("settings-plugin-pick-archive"),
             MenuCommand::OpenPluginFolder => t!("settings-plugin-open-folder"),

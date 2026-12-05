@@ -700,6 +700,10 @@ fn round_trips_through_json() {
         lsp_enabled: Some(false),
         plugins_enabled: Some(true),
         plugins_active: BTreeMap::from([("acme.zig".into(), true)]),
+        plugins_settings: BTreeMap::from([(
+            "acme.zig".into(),
+            BTreeMap::from([("enabled".into(), Json::Bool(true))]),
+        )]),
         lsp_auto_start: Some(true),
         lsp_inlay_hints: Some(false),
         lsp_commands: BTreeMap::from([

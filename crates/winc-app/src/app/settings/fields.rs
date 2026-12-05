@@ -20,6 +20,7 @@ impl App {
                 .get(id)
                 .and_then(|list| list.get(slot))
                 .cloned(),
+            None if matches!(setting, Setting::PluginValue(..)) => self.plugin_value_text(setting),
             None if setting == Setting::TerminalShell => self.config.terminal_shell.clone(),
             None if setting == Setting::Proxy => self.config.network_proxy.clone(),
             None if setting == Setting::GitPath => self.config.git_path.clone(),
@@ -113,6 +114,9 @@ impl App {
 
         match tool_setting(setting) {
             Some((task, id)) => self.settings_commit_command(task, id, value),
+            None if matches!(setting, Setting::PluginValue(..)) => {
+                self.commit_plugin_field(setting)
+            }
             None if let Setting::LspCommand(id, slot) = setting => {
                 self.settings_commit_lsp(id, slot, value)
             }

@@ -14,6 +14,7 @@ mod keys;
 mod nav;
 mod pages;
 mod plugins;
+pub(crate) use plugins::{PLUGIN_SETTING_INDENT, PluginValueRow};
 
 pub use about::*;
 pub use choices::*;
@@ -37,6 +38,8 @@ pub struct Listed {
     pub plugins: usize,
     /// 各插件行的说明。
     pub plugin_details: Vec<String>,
+    pub(crate) plugin_values: Vec<Vec<PluginValueRow>>,
+    pub(crate) expanded_plugin: Option<usize>,
     /// 「快捷键冲突」一组列出的键：与 `Ctrl` 组合、Vim 有命令、编辑区也有快捷键的字符；Vim 模式
     /// 关闭时为空，不列出这一组。
     pub vim_keys: Vec<char>,
@@ -403,6 +406,8 @@ pub enum Setting {
     OpenPluginsFolder,
     /// 第几项已安装的插件。
     Plugin(usize),
+    /// 插件设置所在的插件、设置序号与类型。
+    PluginValue(usize, usize, winc_config::plugin::SettingType),
     /// 没有安装插件时的说明。
     PluginsEmpty,
     /// 允许记住远程连接的 SSH 登录密码（`remote.rememberPasswords`）。
@@ -638,6 +643,7 @@ impl Setting {
             S::ExportSettings
             | S::ImportSettings
             | S::InstallPlugin
+            | S::PluginValue(..)
             | S::OpenPluginsFolder
             | S::Plugin(_)
             | S::PluginsEmpty => return None,
@@ -818,7 +824,7 @@ impl Setting {
             Setting::PluginsModule => t!("settings-plugins-module"),
             Setting::InstallPlugin => t!("settings-plugin-install"),
             Setting::OpenPluginsFolder => t!("settings-plugins-open-folder"),
-            Setting::Plugin(_) => t!("settings-page-plugins"),
+            Setting::Plugin(_) | Setting::PluginValue(..) => t!("settings-page-plugins"),
             Setting::PluginsEmpty => t!("settings-plugins-empty"),
             Setting::RemoteRememberPasswords => t!("settings-remote-remember-passwords"),
             Setting::ExplorerMenu => t!("settings-explorer-menu"),
@@ -1148,6 +1154,8 @@ pub fn search_sections(query: &str, listed: &Listed, modules: Modules) -> Vec<Se
             let keymap = (whole || Setting::Keymap.matches(query)).then_some(Setting::Keymap);
             let commands = (crate::keymap::count_matches(query) > 0).then_some(Setting::KeyMatches);
             keymap.into_iter().chain(commands).collect()
+        } else if page == SettingsPage::Plugins {
+            listed.search_plugins(whole, named)
         } else {
             let items = page.sections(listed).into_iter().flat_map(|section| {
                 let whole = whole || section.title.is_some_and(named);

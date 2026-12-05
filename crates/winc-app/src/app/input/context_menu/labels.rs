@@ -12,6 +12,15 @@ impl App {
                 let label = self.plugin_grant_label(index, grant);
                 MenuLabel::plain(&label)
             }
+            MenuCommand::PluginChoice(index) => {
+                let label = self.overlays.context_menu.as_ref().and_then(|menu| {
+                    let MenuTarget::PluginChoice(row) = menu.target else {
+                        return None;
+                    };
+                    self.plugin_setting(row)?.1.options.get(index)
+                });
+                MenuLabel::plain(label.map_or("", String::as_str))
+            }
             MenuCommand::OpenRecent(i) | MenuCommand::RemoveRecentFolder(i) => self.recent_label(i),
             MenuCommand::GroupFolder(i, j) => self.group_folder_label(i, j),
             MenuCommand::ShowTab(i) | MenuCommand::CompareWithTab(i) => self.tab_list_label(i),

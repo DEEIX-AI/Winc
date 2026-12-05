@@ -120,8 +120,14 @@ impl SettingsPage {
                 }
                 for plugin in 0..listed.plugins {
                     rows.push(S::Plugin(plugin));
+                    if listed.expanded_plugin == Some(plugin) {
+                        rows.extend(listed.plugin_value_rows(plugin));
+                    }
                 }
-                rows.extend([S::InstallPlugin, S::OpenPluginsFolder]);
+                rows.extend([
+                    S::InstallPlugin,
+                    S::OpenPluginsFolder,
+                ]);
                 vec![plain(rows)]
             }
             SettingsPage::General => {
@@ -654,6 +660,7 @@ impl Setting {
             S::InstallPlugin
             | S::OpenPluginsFolder
             | S::Plugin(_)
+            | S::PluginValue(..)
             | S::PluginsEmpty => SettingsPage::Plugins,
             S::GitModule
             | S::TerminalModule

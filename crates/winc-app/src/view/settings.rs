@@ -14,9 +14,9 @@ use crate::app::DialogCache;
 use crate::app::Focus;
 use crate::icons::Direction;
 use crate::layout::{
-    ActionButton, ProductParts, Setting, SettingControl, SettingRow, SettingsLayout, SettingsPage,
-    SettingsPart, StepperParts, THEME_CHOICES, settings_thumb, theme_segment, theme_thumb,
-    theme_tile,
+    ActionButton, PLUGIN_SETTING_INDENT, ProductParts, Setting, SettingControl, SettingRow,
+    SettingsLayout, SettingsPage, SettingsPart, StepperParts, THEME_CHOICES, settings_thumb,
+    theme_segment, theme_thumb, theme_tile,
 };
 use winc_config::ThemeChoice;
 use winc_i18n::t;
@@ -381,8 +381,15 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         );
         return None;
     }
-    let x = row.row.x + SETTINGS_INSET;
-    let room = crate::layout::description_room(row.row, row.control);
+    let plugin_value = app.settings.listed.plugin_value(row.setting);
+    let label = plugin_value.map_or_else(|| row.setting.label(), |value| value.title.as_str());
+    let indent = if plugin_value.is_some() {
+        PLUGIN_SETTING_INDENT
+    } else {
+        0.0
+    };
+    let x = row.row.x + SETTINGS_INSET + indent;
+    let room = (crate::layout::description_room(row.row, row.control) - indent).max(0.0);
     // 字体名无法识别时，用红色小字写在输入框左侧。
     let error = match &app.settings.error {
         Some((setting, error)) if *setting == row.setting => Some(error.clone()),
@@ -394,7 +401,7 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         SettingControl::ThemeList | SettingControl::Product | SettingControl::Preview => {}
         _ if tall => {
             let (top, bottom) = two_lines(row.row);
-            let end = ui_text(frame, app, x, top, row.setting.label(), p.text, clip);
+            let end = ui_text(frame, app, x, top, label, p.text, clip);
             draw_reset(app, frame, row.setting, (end, top), clip);
             let bottom = Rect::new(x, bottom.y, room, bottom.h);
             match row.setting {
@@ -433,7 +440,10 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                 }
                 // 说明按布局时的宽度折行，最后一行仍放不下时在末尾截短。
                 setting => {
-                    let text = setting.description().unwrap_or_default();
+                    let text = app.settings.listed.plugin_value(setting).map_or_else(
+                        || setting.description().unwrap_or_default(),
+                        |value| Cow::Borrowed(&value.description),
+                    );
                     let size = app.fonts.ui_small;
                     let mut measure = |s: &str| frame.measure(Font::ui(size), s);
                     let lines =
@@ -453,7 +463,7 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
             }
         }
         _ => {
-            let end = ui_text(frame, app, x, row.row, row.setting.label(), p.text, clip);
+            let end = ui_text(frame, app, x, row.row, label, p.text, clip);
             draw_reset(app, frame, row.setting, (end, row.row), clip);
             if let Some(error) = error {
                 let room = (row.control.x - 12.0 - end - 16.0).max(0.0);
@@ -870,6 +880,7 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
     let hovered = hovered || on_menu;
     let latex_auto = app.latex_tool_label();
     let (configured, placeholder) = match row.setting {
+        Setting::PluginValue(..) => (app.plugin_value_text(row.setting), ""),
         Setting::UiFont => (app.config.ui_font.clone(), t!("settings-font-default")),
         Setting::TerminalFont => (
             app.config.terminal_font.clone(),
@@ -1041,8 +1052,26 @@ fn draw_plugin(app: &App, frame: &mut Frame<'_>, row: &SettingRow, index: usize,
     });
     let menu = crate::layout::plugin_menu_rect(row.control);
     let room = crate::layout::description_room(row.row, menu);
-    let name = ellipsize(frame, name, app.fonts.ui, room);
-    ui_text(frame, app, x, top, &name, p.text, clip);
+    let name_x = if app.plugin_has_settings(index) {
+        let expanded = app.settings.listed.expanded_plugin == Some(index);
+        icons::chevron(
+            frame,
+            (x + 3.0, top.y + top.h / 2.0),
+            6.5,
+            if expanded {
+                Direction::Down
+            } else {
+                Direction::Right
+            },
+            p.text_dim,
+            clip,
+        );
+        x + PLUGIN_SETTING_INDENT
+    } else {
+        x
+    };
+    let name = ellipsize(frame, name, app.fonts.ui, room - (name_x - x));
+    ui_text(frame, app, name_x, top, &name, p.text, clip);
     let color = if warning { p.warning } else { p.text_muted };
     let lines = crate::layout::wrap_text(detail, room, |s| {
         frame.measure(Font::ui(app.fonts.ui_small), s)

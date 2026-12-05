@@ -251,6 +251,14 @@ impl App {
                 MenuEntry::Item(MenuCommand::PickPluginArchive, true),
             ],
             MenuTarget::Plugin(path) => self.plugin_menu_entries(path),
+            MenuTarget::PluginChoice(row) => {
+                self.plugin_setting(*row)
+                    .map_or_else(Vec::new, |(_, setting)| {
+                        (0..setting.options.len())
+                            .map(|index| MenuEntry::Item(MenuCommand::PluginChoice(index), true))
+                            .collect()
+                    })
+            }
             MenuTarget::ImportTheme => {
                 let mut entries = vec![MenuEntry::Item(MenuCommand::ImportThemeFile, true)];
                 let mut offset = 0;

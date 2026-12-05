@@ -92,3 +92,52 @@ pub(super) fn variable_name(variable: ContextVariable) -> &'static str {
         ContextVariable::ProjectRoot => "project:root",
     }
 }
+
+/// 为工具命令替换设置值，保持参数边界及原有引号。
+pub fn tool_command(text: &str, mut value: impl FnMut(&str) -> Option<String>) -> Option<String> {
+    let mut output = String::with_capacity(text.len());
+    let mut quote = None;
+    for (before, reference) in references(text) {
+        output.push_str(before);
+        let mut chars = before.chars().peekable();
+        while let Some(c) = chars.next() {
+            match quote {
+                Some('"') if c == '\\' && matches!(chars.peek(), Some('"' | '\\')) => {
+                    chars.next();
+                }
+                Some(end) if c == end => quote = None,
+                None if matches!(c, '"' | '\'') => quote = Some(c),
+                _ => {}
+            }
+        }
+        if let Some(Reference::Setting(key)) = reference {
+            let value = value(key)?;
+            if let Some(end) = quote {
+                output.push(end);
+                // 双引号末尾的反斜线不能吞掉这里的结束引号。
+                if end == '"' && before.ends_with('\\') {
+                    let slashes = before.chars().rev().take_while(|&c| c == '\\').count();
+                    if slashes % 2 != 0 {
+                        output.pop();
+                        output.push('\\');
+                        output.push(end);
+                    }
+                }
+            }
+            output.push('"');
+            for c in value.chars() {
+                if matches!(c, '"' | '\\') {
+                    output.push('\\');
+                }
+                output.push(c);
+            }
+            output.push('"');
+            if let Some(start) = quote {
+                output.push(start);
+            }
+        } else if reference.is_some() {
+            return None;
+        }
+    }
+    Some(output)
+}

@@ -14,7 +14,9 @@ impl App {
 
     /// 返回点击后弹出菜单的设置项 `setting` 显示的文字，以及是否写成淡色（没有选择时）。
     pub(crate) fn choice_text(&self, setting: Setting) -> (String, bool) {
-        if setting == Setting::Language {
+        if matches!(setting, Setting::PluginValue(..)) {
+            (self.plugin_value_text(setting).unwrap_or_default(), false)
+        } else if setting == Setting::Language {
             let choice = self.config.language.unwrap_or_default();
             (crate::layout::locale_label(choice).to_owned(), false)
         } else if setting == Setting::RenderWhitespace {

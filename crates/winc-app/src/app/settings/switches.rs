@@ -91,6 +91,11 @@ impl App {
             Setting::LspModule => self.lsp_enabled(),
             Setting::PluginsModule => self.plugins_enabled(),
             Setting::Plugin(index) => self.plugin_on(index),
+            Setting::PluginValue(..) => {
+                self.plugin_value(setting)
+                    .and_then(winc_config::Json::as_bool)
+                    == Some(true)
+            }
             Setting::RemoteRememberPasswords => self.config.remote_remember_passwords == Some(true),
             Setting::ExplorerMenu => self.settings.integration.menu,
             Setting::FileAssociations => self.settings.integration.types,
@@ -236,6 +241,9 @@ impl App {
             Setting::LspModule => self.config.lsp_enabled = Some(on),
             Setting::PluginsModule => self.config.plugins_enabled = Some(on),
             Setting::Plugin(index) => return self.set_plugin(index, on),
+            Setting::PluginValue(..) => {
+                return self.set_plugin_value(setting, winc_config::Json::Bool(on));
+            }
             Setting::RemoteRememberPasswords => {
                 self.config.remote_remember_passwords = Some(on);
                 if !on {

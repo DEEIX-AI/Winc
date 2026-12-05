@@ -458,6 +458,8 @@ pub struct Config {
     pub plugins_enabled: Option<bool>,
     /// 插件是否启用，按插件标识保存。项目中的值只在当前项目生效。
     pub plugins_active: BTreeMap<String, bool>,
+    /// 插件设置的用户值，按插件和设置标识保存。
+    pub plugins_settings: BTreeMap<String, BTreeMap<String, Json>>,
     /// 是否为所有项目直接启动找到的语言服务器，不再询问，默认为否；为否时只直接启动用户为该
     /// 项目启用过的服务器。
     pub lsp_auto_start: Option<bool>,

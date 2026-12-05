@@ -13,7 +13,7 @@ mod variables;
 
 pub use permissions::{Permission, permits, permits_tool, plain_program};
 pub use settings::{Setting, SettingType, setting_text};
-pub use variables::{ContextVariable, Reference, references, substitute};
+pub use variables::{ContextVariable, Reference, references, substitute, tool_command};
 
 /// 插件清单及其中可以使用的贡献。
 #[derive(Debug)]

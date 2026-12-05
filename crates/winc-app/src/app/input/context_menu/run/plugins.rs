@@ -21,4 +21,10 @@ impl App {
             _ => {}
         }
     }
+
+    pub(super) fn run_plugin_choice_command(&mut self, command: MenuCommand, row: Setting) {
+        if let MenuCommand::PluginChoice(index) = command {
+            self.choose_plugin_value(row, index);
+        }
+    }
 }

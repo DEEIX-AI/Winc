@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use winc_config::plugin::{self, Permission, Reference};
+use winc_config::plugin::{self, ContextVariable, Permission, Reference};
 use winc_editor::format::Task;
 use winc_syntax::FileAssociations;
 
@@ -32,8 +32,11 @@ pub(crate) struct PluginCommand {
     pub(crate) source: Arc<str>,
     /// 命令声明。
     pub(crate) command: plugin::Command,
+    pub(in crate::app) values: BTreeMap<String, String>,
     pub(in crate::app) approved_hosts: [bool; 2],
     pub(in crate::app) broad: bool,
+    pub(in crate::app) needs_file: bool,
+    pub(in crate::app) needs_root: bool,
 }
 
 fn conflict(field: &str, target: &str) -> String {
@@ -129,10 +132,18 @@ impl Contributions {
         for (index, installed, plugin, grants) in source_plugins.clone() {
             let problems = &mut notes[index];
             let source = Arc::<str>::from(plugin.name.as_str());
+            let saved = config.plugins_settings.get(&plugin.id);
+            let values: BTreeMap<_, _> = plugin
+                .settings
+                .iter()
+                .map(|setting| {
+                    (
+                        setting.key.clone(),
+                        plugin::setting_text(setting.value(saved)),
+                    )
+                })
+                .collect();
             for command in &plugin.commands {
-                if command_references(&command.run).next().is_some() {
-                    continue;
-                }
                 let approved_hosts = [false, true]
                     .map(|windows| plugin::permits(grants, &command.run.command, windows));
                 if !approved_hosts[usize::from(windows)]
@@ -152,6 +163,17 @@ impl Contributions {
                         command: command.clone(),
                         approved_hosts,
                         broad: grants.contains(&Permission::Process),
+                        values: values.clone(),
+                        needs_file: command_references(&command.run).any(|reference| {
+                            if let Reference::Context(variable) = reference {
+                                variable != ContextVariable::ProjectRoot
+                            } else {
+                                false
+                            }
+                        }),
+                        needs_root: command_references(&command.run).any(|reference| {
+                            reference == Reference::Context(ContextVariable::ProjectRoot)
+                        }),
                     });
                 }
             }
@@ -210,10 +232,11 @@ impl Contributions {
                         problems.push(uncovered(field, &tool.command));
                         continue;
                     }
-                    if plugin::references(&tool.command).any(|(_, reference)| reference.is_some()) {
+                    let Some(command) =
+                        plugin::tool_command(&tool.command, |key| values.get(key).cloned())
+                    else {
                         continue;
-                    }
-                    let command = tool.command.clone();
+                    };
                     let source = Arc::clone(&source);
                     let inserted = match field {
                         "languageServers" => {

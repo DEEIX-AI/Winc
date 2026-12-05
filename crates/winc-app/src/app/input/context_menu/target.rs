@@ -9,6 +9,8 @@ pub enum MenuTarget {
     InstallPlugin,
     /// 已安装的插件目录。
     Plugin(PathBuf),
+    /// 插件设置的选项菜单。
+    PluginChoice(Setting),
     /// 辅助栏标签栏上的一个辅助标签。
     AuxTab(crate::app::AuxTab),
     /// 文件树下方大纲的标题行。

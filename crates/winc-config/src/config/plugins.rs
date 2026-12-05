@@ -27,6 +27,33 @@ const PLUGIN_ACTIVE: Field = Field {
     },
 };
 
+const PLUGIN_SETTINGS: Field = Field {
+    key: "settings",
+    read: |config, value, name, problems| {
+        let Some(plugins) = value.as_object() else {
+            problems.push(t!("config-plugin-invalid", field = name));
+            return;
+        };
+        for (id, values) in plugins {
+            if let Some(values) = values.as_object().filter(|_| crate::plugin::valid_id(id)) {
+                config.plugins_settings.insert(id.clone(), values.clone());
+            } else {
+                problems.push(t!("config-plugin-invalid", field = id.as_str()));
+            }
+        }
+    },
+    write: |config| {
+        let settings = &config.plugins_settings;
+        (!settings.is_empty()).then(|| {
+            Json::object(
+                settings
+                    .iter()
+                    .map(|(id, values)| (id.as_str(), Json::Object(values.clone()))),
+            )
+        })
+    },
+};
+
 pub(super) const PLUGINS: &[Field] = &[
     Field {
         key: "enabled",
@@ -36,6 +63,7 @@ pub(super) const PLUGINS: &[Field] = &[
         write: |config| config.plugins_enabled.map(Json::Bool),
     },
     PLUGIN_ACTIVE,
+    PLUGIN_SETTINGS,
 ];
 pub(super) const PROJECT_PLUGINS: &[Field] = &[PLUGIN_ACTIVE];
 
@@ -49,6 +77,7 @@ pub(super) fn merge(
     let base = (field.write)(base);
     match field.key {
         "active" => merge_object(new.as_ref(), base.as_ref(), old, false),
+        "settings" => merge_object(new.as_ref(), base.as_ref(), old, true),
         _ => new,
     }
 }

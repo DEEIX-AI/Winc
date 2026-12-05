@@ -13,6 +13,13 @@ impl Setting {
                 | Setting::EditorRulers
                 | Setting::FilesExclude
                 | Setting::AiHeader(_)
+        ) || matches!(
+            self,
+            Setting::PluginValue(
+                _,
+                _,
+                winc_config::plugin::SettingType::String | winc_config::plugin::SettingType::Number
+            )
         ) || self.is_ai_text()
             || self.is_markdown_image()
     }
@@ -43,6 +50,11 @@ impl Setting {
     /// 返回设置项右侧的控件种类。
     pub fn control(self) -> SettingControl {
         match self {
+            Setting::PluginValue(_, _, kind) => match kind {
+                winc_config::plugin::SettingType::Boolean => SettingControl::Switch,
+                winc_config::plugin::SettingType::Choice => SettingControl::Choice,
+                _ => SettingControl::Command,
+            },
             Setting::EditorFont
             | Setting::UiFont
             | Setting::TerminalFont
