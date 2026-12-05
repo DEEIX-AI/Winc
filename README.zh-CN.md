@@ -50,7 +50,7 @@ Winc 读作 /wɪŋk/，同 wink（眨眼）。
 | 编辑 | 多光标、查找替换、拆分窗格、系统输入法、GB 级文件中流畅滚动，以及可用于预览、文件树和 Git 日志的 Vim 模式 |
 | 语法 | 常见编程语言、标记语言、数据和配置格式的高亮，以及不依赖语言服务器的跳转定义和查找用法 |
 | 格式化 | 调用 rustfmt、Prettier、Black、Ruff、gofmt 等外部工具格式化整个文件 |
-| 预览 | Markdown（含公式和 Mermaid 图）、图片、SVG、PDF 和 LaTeX（macOS 和 Windows）、Word 文档、表格，随时切回源代码 |
+| 预览 | Markdown（含公式和 Mermaid 图）、图片、SVG、PDF 和 LaTeX、Word 文档、表格，随时切回源代码 |
 | Git | 并排差异（词级高亮）、在一个标签页中查看全部未提交的更改、按块暂存、按行勾选提交、推送、提交图、逐行追溯 |
 | 项目 | 文件树、快速打开、遵循 `.gitignore` 的项目搜索，可在侧栏或对话框中使用，结果以列表或树形显示 |
 | 终端 | 内置终端，支持拆分窗格和标签页组，自动加载项目内的 Python 虚拟环境；在 `.winc/run.json` 中保存运行配置，或在终端中直接运行当前的 Python、shell 脚本 |
@@ -72,6 +72,18 @@ Winc 读作 /wɪŋk/，同 wink（眨眼）。
 | Windows | Windows 10 1809 及以上，x86_64 或 ARM64 | NSIS、MSI、便携 ZIP、winget、Scoop |
 
 可从 [winc.si](https://winc.si/zh-cn/downloads) 下载，所有版本见 [GitHub Releases](https://github.com/DEEIX-AI/Winc/releases)。winc 主要在 macOS 上开发和测试。
+
+Linux 上的 PDF 和 LaTeX 编译预览使用系统的 Poppler GLib 与 Cairo 库，打开 PDF 时才加载；
+AppImage 不捆绑这些库。如果预览提示缺少依赖，请安装对应的软件包：
+
+| 发行版 | 软件包 |
+| --- | --- |
+| Debian / Ubuntu | `libpoppler-glib8t64`（旧版本为 `libpoppler-glib8`）、`libcairo2` |
+| Fedora / RHEL | `poppler-glib`、`cairo` |
+| Arch Linux | `poppler-glib`、`cairo` |
+
+deb 和 rpm 包将这些库列为推荐依赖，Arch 包列为可选依赖。Linux PDF 预览支持不超过 256 MiB、
+无需密码即可打开的文件。编译 LaTeX 还需要安装 TeX 环境。
 
 Windows 上也可以通过 winget 或 Scoop 安装。winget 安装的版本在应用内更新，Scoop 安装的版本用 `scoop update winc` 更新。
 

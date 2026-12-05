@@ -19,7 +19,7 @@ mod navigation;
 mod new_paragraphs;
 mod options;
 mod pdf;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 mod pdf_places;
 mod reading;
 mod split_position;
@@ -666,14 +666,14 @@ fn sample_docx() -> Vec<u8> {
 
 /// 写一份 `count` 页的 PDF（每页 US Letter 大小，612 × 792 点）：每页顶部用 Helvetica 写页号，
 /// 下方绘制一条长度随页号变化的红色横条。交叉引用表按各对象的实际偏移写出。
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 fn sample_pdf(count: usize) -> Vec<u8> {
     outlined_pdf(count, &[])
 }
 
 /// 与 [`sample_pdf`] 相同，另带目录：`outline` 的各项为标题、层级（顶层为 0）、指向的页
 /// （从 0 起）和页内的高度（页面坐标，792 为上沿）。
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 pub(super) fn outlined_pdf(count: usize, outline: &[(&str, usize, usize, u32)]) -> Vec<u8> {
     let mut objects: Vec<String> = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
@@ -751,7 +751,7 @@ pub(super) fn outlined_pdf(count: usize, outline: &[(&str, usize, usize, u32)]) 
 }
 
 /// 打开 `path`，等待渲染线程完成打开和视口附近各页的渲染。
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 fn open_pdf(path: &Path, dark: bool) -> App {
     let mut app = app_with(path, dark);
     for _ in 0..3 {

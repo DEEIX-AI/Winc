@@ -1,11 +1,11 @@
 //! PDF 预览的测试：翻页、缩放、查找和位置的记录。
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 use super::*;
 
 /// PDF 打开后逐页显示：只渲染视口附近的页，缓存中只保留这几页；滚动到结尾后，前面的页从缓存中
 /// 移除。文件损坏时显示原因，以及「重试」「用默认应用打开」两个按钮。
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 #[test]
 fn pdf_files_render_only_the_pages_in_view() {
     use winit::keyboard::{Key, NamedKey};
@@ -80,7 +80,7 @@ fn pdf_files_render_only_the_pages_in_view() {
 
 /// 停下滚动时先渲染跨过视口中线的页，视口外预取的页排在它之后。正文的页还没渲染好时，缩略图栏
 /// 已有的缩略图先放大显示；没有缩略图时显示白色底。
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 #[test]
 fn pdf_pages_in_view_render_first_and_thumbnails_stand_in() {
     let dir = sample_folder("pdf-order");
@@ -134,7 +134,7 @@ fn pdf_pages_in_view_render_first_and_thumbnails_stand_in() {
 
 /// 预览中的 PDF 可以被其他程序改写，例如 LaTeX、Typst 重新编译：预览不占用文件，改写后按新的
 /// 内容重新打开。回归：Windows 上按路径打开时系统映射着整个文件，改写失败（#609）。
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 #[test]
 fn a_previewed_pdf_can_be_rewritten_by_other_programs() {
     let dir = sample_folder("pdf-rewrite");
@@ -160,7 +160,7 @@ fn a_previewed_pdf_can_be_rewritten_by_other_programs() {
 
 /// PDF 预览左侧有缩略图栏：只渲染栏内附近的页，点击缩略图跳到该页，栏随当前页滚动，有自己的
 /// 滚动条；右下角工具栏上的开关显示或隐藏它，并记入状态。
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 #[test]
 fn the_pdf_preview_lists_page_thumbnails() {
     use crate::app::preview::pdf::PdfTool;
@@ -276,7 +276,7 @@ fn the_pdf_preview_lists_page_thumbnails() {
 }
 
 /// 回归（#105）：某一页渲染失败时在页面中央显示原因，不再空白；失败的页不在每一帧重新请求。
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 #[test]
 fn a_page_that_fails_to_render_shows_why_instead_of_staying_blank() {
     let dir = sample_folder("pdf-failure");
@@ -310,7 +310,7 @@ fn a_page_that_fails_to_render_shows_why_instead_of_staying_blank() {
 }
 
 /// 第 1 页上有三条书签（一章和它的两节，各在页内不同高度），第 9 页一条（页从 0 起）。
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 const BOOKMARKS: [(&str, usize, usize, u32); 4] = [
     ("Introduction", 0, 1, 792),
     ("Background", 1, 1, 500),
@@ -320,7 +320,7 @@ const BOOKMARKS: [(&str, usize, usize, u32); 4] = [
 
 /// 大纲列出 PDF 的书签：层级与目录相同；点击一条滚到它指向的位置（同一页上的几条各到各处），
 /// 读到的书签高亮；行尾写出页码。没有书签的 PDF 给出说明。
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 #[test]
 fn the_outline_lists_pdf_bookmarks_and_turns_to_their_pages() {
     use crate::app::{OutlineEmpty, OutlineTarget};
@@ -384,7 +384,7 @@ fn the_outline_lists_pdf_bookmarks_and_turns_to_their_pages() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 #[test]
 #[ignore = "截图，手动运行"]
 fn shoot_pdf() {
