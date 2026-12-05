@@ -317,6 +317,7 @@ workspace-remote-lost = The connection to { $host } was lost
 workspace-remote-error-lost = the connection to the remote host was lost
 workspace-remote-error-not-connected = not connected to the remote host
 workspace-remote-reconnecting = The connection to { $host } was lost. Reconnecting…
+workspace-remote-shell-mode = Connected to { $host } using SSH commands
 workspace-notice-reconnect = Reconnect
 workspace-notice-cancel = Cancel
 workspace-notice-release-notes = View Release Notes

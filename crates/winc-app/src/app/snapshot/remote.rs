@@ -140,11 +140,13 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
     app.edit_field(|field| field.insert("bad host"));
     assert_eq!(dialog(&app), (false, Some("主机名无效".to_owned()), None));
     // 连接失败：对话框留着，原因写在里面，改了可以再连。（测试环境中没有可上传的服务程序。）
+    app.config.remote_server_mode = Some(winc_config::RemoteServerMode::Server);
     app.open_connect_dialog("winc-test.invalid", "22022", true);
     let (enabled, problem, error) = dialog(&app);
     assert!(enabled && problem.is_none());
     assert!(error.is_some_and(|text| text.contains("缺少远端服务程序")));
     assert!(app.notices.is_empty(), "{:?}", app.notices.text());
+    app.config.remote_server_mode = None;
     // 取消是上一步：回到主机面板。
     app.close_form_dialog();
     assert!(app.overlays.form_dialog.is_none() && app.overlays.picker.open);
@@ -524,7 +526,8 @@ fn disabling_the_remote_module_disconnects_hosts_and_keeps_recent_folders() {
     let notice = app.notices.take_text().unwrap();
     assert!(notice.contains("远程模块未启用"), "{notice}");
 
-    // 重新启用后需要重新连接。测试环境中没有可上传的服务程序，在启动 `ssh` 之前失败。
+    // 重新启用后需要重新连接。测试环境中没有可上传的服务程序，仅服务程序模式在启动 `ssh` 之前失败。
+    app.config.remote_server_mode = Some(winc_config::RemoteServerMode::Server);
     app.config.remote_enabled = Some(true);
     assert!(app.reopen_remote(&root));
     let notice = app.notices.take_text().unwrap();
