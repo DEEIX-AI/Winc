@@ -89,6 +89,10 @@ impl App {
             self.settings.tool_plans.restart(dir.clone());
         }
         let project = self.project_format().unwrap_or_default();
+        let available = self.editor.languages();
+        let valid = |id: &&str| available.iter().any(|language| language.id == *id);
+        self.settings.listed.format.retain(valid);
+        self.settings.listed.fix.retain(valid);
         if list_new {
             self.list_new_languages(&project);
         }
@@ -102,7 +106,7 @@ impl App {
             .filter_map(|(task, id)| {
                 let (_, command, plugin) = self.format_command(task, id, Some(&project));
                 let command = command.cloned();
-                let language = winc_syntax::find(id)?;
+                let language = self.editor.find_language(id)?;
                 let auto = self.auto_plan(task, language);
                 let removable =
                     command.is_none() && plugin.is_none() && !matches!(auto, Some(Ok(_)));
@@ -137,7 +141,7 @@ impl App {
         let listed = &self.settings.listed;
         let mut wanted: Vec<PlanKey> = Vec::new();
         for task in [Task::Format, Task::Fix] {
-            let languages = winc_syntax::languages().iter();
+            let languages = self.editor.languages().iter();
             wanted.extend(languages.map(|language| (task, language.id, None)));
             let ids = match task {
                 Task::Format => &listed.format,
@@ -152,7 +156,7 @@ impl App {
         let wanted: Vec<_> = wanted
             .into_iter()
             .filter(|key| !plans.plans.contains_key(key))
-            .filter_map(|key| Some((winc_syntax::find(key.1)?, key)))
+            .filter_map(|key| Some((self.editor.find_language(key.1)?, key)))
             .collect();
         if wanted.is_empty() {
             return;
@@ -204,7 +208,7 @@ impl App {
         if self.settings.open {
             self.refresh_format_rows(true);
             if first {
-                let order = |id: &&str| winc_syntax::languages().iter().position(|l| l.id == *id);
+                let order = |id: &&str| self.editor.languages().iter().position(|l| l.id == *id);
                 self.settings.listed.format.sort_by_key(order);
                 self.settings.listed.fix.sort_by_key(order);
             }
@@ -274,7 +278,9 @@ impl App {
     /// 通过「添加语言…」加入。新语言追加在后面，已列出的不动。
     fn list_new_languages(&mut self, project: &Config) {
         for task in [Task::Format, Task::Fix] {
-            let found: Vec<&'static str> = winc_syntax::languages()
+            let found: Vec<&'static str> = self
+                .editor
+                .languages()
                 .iter()
                 .filter(|l| {
                     task_commands(&self.config, task).contains_key(l.id)
@@ -676,7 +682,9 @@ impl App {
     ///
     /// 没有被排除的语言时返回 `None`。
     pub(crate) fn skipped_on_save(&self) -> Option<String> {
-        let names: Vec<&str> = winc_syntax::languages()
+        let names: Vec<&str> = self
+            .editor
+            .languages()
             .iter()
             .filter(|l| {
                 self.config

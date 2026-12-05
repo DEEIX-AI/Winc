@@ -8,6 +8,14 @@ impl App {
     /// 返回命令 `command` 的菜单项文字。
     pub(crate) fn menu_label(&self, command: MenuCommand) -> MenuLabel {
         match command {
+            MenuCommand::Language(index)
+            | MenuCommand::UseLanguage(index)
+            | MenuCommand::SkipOnSave(index) => MenuLabel::plain(
+                self.editor
+                    .languages()
+                    .get(index)
+                    .map_or("", |language| language.name),
+            ),
             MenuCommand::PluginGrant(index, grant) => {
                 let label = self.plugin_grant_label(index, grant);
                 MenuLabel::plain(&label)

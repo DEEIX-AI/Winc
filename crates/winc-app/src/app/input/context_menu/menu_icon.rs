@@ -56,7 +56,7 @@ impl App {
             }
             MenuCommand::UseLanguage(_) | MenuCommand::UsePlainText => {
                 let language = match command {
-                    MenuCommand::UseLanguage(i) => winc_syntax::languages().get(i).copied()?,
+                    MenuCommand::UseLanguage(i) => self.editor.languages().get(i).copied()?,
                     _ => winc_syntax::detect(""),
                 };
                 let (glyph, colors) = crate::theme::language_kind(language);

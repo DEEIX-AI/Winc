@@ -282,7 +282,7 @@ impl App {
             },
             MenuTarget::AddLanguage(task) => {
                 if let MenuCommand::Language(i) = command
-                    && let Some(&language) = winc_syntax::languages().get(i)
+                    && let Some(&language) = self.editor.languages().get(i)
                 {
                     self.settings_add_language(task, language);
                 }
@@ -298,7 +298,7 @@ impl App {
             },
             MenuTarget::SkipOnSave => {
                 if let MenuCommand::SkipOnSave(i) = command
-                    && let Some(&language) = winc_syntax::languages().get(i)
+                    && let Some(&language) = self.editor.languages().get(i)
                 {
                     self.settings_toggle_skip(language.id);
                 }
@@ -548,7 +548,7 @@ impl App {
             MenuTarget::LspServer(id, slot) => self.settings_choose_lsp(id, slot, command),
             MenuTarget::AddLspLanguage => {
                 if let MenuCommand::Language(i) = command
-                    && let Some(&language) = winc_syntax::languages().get(i)
+                    && let Some(&language) = self.editor.languages().get(i)
                 {
                     self.settings_add_lsp_language(language);
                 }

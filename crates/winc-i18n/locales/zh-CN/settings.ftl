@@ -653,6 +653,7 @@ settings-plugin-invalid-binding = 命令 { $command } 的快捷键 { $key } 无�
 settings-tool-from-plugin = 来自 { $name }
 settings-plugin-command-failed = { $title } 运行失败 · { $detail }
 settings-plugin-unknown-language = 未知语言 { $id }
+settings-plugin-language-limit = 已达到语言定义容量上限，无法注册 { $id }
 settings-plugin-command-values = 命令中的值无法用于当前 shell 或工作目录。
 settings-plugin-grant = 恢复权限：{ $permission }
 settings-plugin-revoke = 撤销权限：{ $permission }

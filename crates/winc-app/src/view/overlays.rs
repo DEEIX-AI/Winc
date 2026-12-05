@@ -366,7 +366,7 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         } else if app_mut.overlays.picker.vim_list.is_some() {
             String::new()
         } else if app_mut.overlays.picker.languages {
-            let count = winc_syntax::languages().len();
+            let count = app_mut.editor.languages().len();
             t!("workspace-picker-languages", count = count)
         } else if let Some(list) = &app_mut.overlays.picker.python {
             let count = list.found.len();
@@ -850,14 +850,15 @@ fn draw_language_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     }
     let current = app.editor.active().map(|d| d.highlighter.language().id);
     let scroll = drawn_scroll(app.overlays.picker.scroll);
+    let languages = app.editor.languages();
     for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
-        let Some(language) = LanguageRow::of(app.overlays.picker.hits[i]) else {
+        let Some(language) = LanguageRow::of(app.overlays.picker.hits[i], languages.len()) else {
             continue;
         };
         let row = parts.row(i, scroll);
         let clip = row.intersect(list);
         draw_pick_row(app, frame, row, i, clip);
-        let listed = language.language();
+        let listed = language.language(languages);
         let cy = icon_center_y(app, row, app.fonts.ui);
         if let Some(listed) = listed {
             let (glyph, color) = p.language_icon(listed);
@@ -869,13 +870,13 @@ fn draw_language_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
             icons::check(frame, (right + 4.5, cy), 9.0, p.accent, clip);
             right -= 12.0;
         }
-        let extensions = language.extensions();
+        let extensions = language.extensions(languages);
         if !extensions.is_empty() {
             right -= frame.measure(Font::ui(app.fonts.ui_small), &extensions);
             ui_text_small(frame, app, right, row, &extensions, p.text_dim, clip);
             right -= 16.0;
         }
-        let title = language.title();
+        let title = language.title(languages);
         let marked = app.language_matched(i);
         let at = (row.x + PICKER_TEXT_X, row);
         let clip = Rect::new(clip.x, clip.y, (right - clip.x).max(0.0), clip.h);

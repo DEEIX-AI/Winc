@@ -244,7 +244,7 @@ impl App {
                     Task::Format => &self.settings.listed.format,
                     Task::Fix => &self.settings.listed.fix,
                 };
-                language_menu(task, listed)
+                language_menu(self.editor.languages(), task, listed)
             }
             MenuTarget::InstallPlugin => vec![
                 MenuEntry::Item(MenuCommand::PickPluginFolder, true),
@@ -275,7 +275,9 @@ impl App {
                 }
                 entries
             }
-            MenuTarget::SkipOnSave => skip_menu(&self.settings.listed.format),
+            MenuTarget::SkipOnSave => {
+                skip_menu(self.editor.languages(), &self.settings.listed.format)
+            }
             MenuTarget::Locale => locale_menu(),
             MenuTarget::NamedTheme(dark) => (0..self.themes.list(*dark).len())
                 .map(|i| MenuEntry::Item(MenuCommand::NamedTheme(*dark, i), true))
@@ -337,7 +339,9 @@ impl App {
             MenuTarget::OutlinePosition => (winc_config::OutlinePosition::ALL.into_iter())
                 .map(|position| MenuEntry::Item(MenuCommand::OutlinePosition(position), true))
                 .collect(),
-            MenuTarget::DefaultLanguage => document_language_menu(false, &[]),
+            MenuTarget::DefaultLanguage => {
+                document_language_menu(winc_syntax::languages(), false, &[])
+            }
             MenuTarget::TerminalPosition => terminal_position_menu(),
             MenuTarget::TerminalTabPosition => terminal_tab_position_menu(),
             MenuTarget::OptionAsMeta => option_as_meta_menu(),
@@ -823,7 +827,11 @@ impl App {
                 let Some(doc) = self.editor.document(*id) else {
                     return;
                 };
-                document_language_menu(doc.path.is_some(), &self.state.recent_languages)
+                document_language_menu(
+                    self.editor.languages(),
+                    doc.path.is_some(),
+                    &self.state.recent_languages,
+                )
             }
             MenuTarget::ReadOnly(id) => {
                 let own = self.editor.document(*id).is_some_and(|doc| doc.is_locked());

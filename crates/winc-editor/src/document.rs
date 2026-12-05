@@ -620,6 +620,8 @@ pub struct Document {
     /// 语言是否经 [`Document::choose_language`] 指定，而不是按文件名识别：为真时现场和备份记下
     /// 该语言，下次启动时恢复。
     language_chosen: bool,
+    /// 备份中待按窗口关联查找的语言标识。
+    pub(crate) restored_language: Option<Box<str>>,
     /// 按 Unicode 转义读入时各行原来的写法：保存时未修改的行按它写回。
     escape_origin: Option<std::sync::Arc<charset::EscapeOrigin>>,
 }
@@ -719,6 +721,7 @@ impl Document {
             pending_new: false,
             chosen: None,
             language_chosen: false,
+            restored_language: None,
             escape_origin: None,
         }
     }
@@ -1279,6 +1282,7 @@ impl Document {
     /// 换用预览方式不同的语言时回到源代码。
     pub fn choose_language(&mut self, language: &'static winc_syntax::Language) {
         self.language_chosen = true;
+        self.restored_language = None;
         self.apply_language(language);
     }
 

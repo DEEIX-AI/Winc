@@ -3,11 +3,38 @@
 use super::*;
 
 impl Document {
-    /// 按文件名更新未手动指定的语言。返回语言是否改变。
+    /// 恢复备份中的语言或按文件名更新未手动指定的语言。返回语言是否改变。
     pub fn update_language(
         &mut self,
         associations: Option<&winc_syntax::FileAssociations>,
     ) -> bool {
+        if let Some(language) = self
+            .restored_language
+            .as_deref()
+            .and_then(|id| associations?.by_id(id))
+        {
+            self.choose_language(language);
+            return true;
+        }
+        let previous = self.highlighter.language();
+        if self.language_chosen && !previous.has_highlighting() && previous.id != "text" {
+            match associations.and_then(|types| types.by_id(previous.id)) {
+                Some(language) => {
+                    if !std::ptr::eq(language, previous) {
+                        self.choose_language(language);
+                        return true;
+                    }
+                }
+                None => {
+                    self.language_chosen = false;
+                    if self.path.is_none() {
+                        self.choose_language(winc_syntax::detect(""));
+                        self.language_chosen = false;
+                        return true;
+                    }
+                }
+            }
+        }
         if self.language_chosen || self.is_pending() {
             return false;
         }
@@ -20,6 +47,15 @@ impl Document {
             return false;
         };
         self.detect_language(&name, associations, false)
+    }
+
+    pub(crate) fn reset_detected_language(
+        &mut self,
+        name: &str,
+        associations: Option<&winc_syntax::FileAssociations>,
+    ) -> bool {
+        self.restored_language = None;
+        self.detect_language(name, associations, true)
     }
 
     pub(super) fn detect_language(

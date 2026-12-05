@@ -613,9 +613,10 @@ fn the_language_picker_filters_by_name_and_extension() {
     let first = |app: &mut App, query: &str| {
         app.overlays.picker.input.set_text(query);
         app.picker_refresh();
+        let languages = app.editor.languages();
         (app.overlays.picker.hits.first())
-            .and_then(|&h| LanguageRow::of(h))
-            .map(LanguageRow::title)
+            .and_then(|&h| LanguageRow::of(h, languages.len()))
+            .map(|row| row.title(languages))
     };
     assert_eq!(first(&mut app, "ts"), Some("TypeScript"));
     assert_eq!(first(&mut app, "md"), Some("Markdown"));

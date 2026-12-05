@@ -656,6 +656,7 @@ settings-plugin-invalid-binding = Invalid shortcut { $key } for { $command }.
 settings-tool-from-plugin = From { $name }
 settings-plugin-command-failed = { $title } failed · { $detail }
 settings-plugin-unknown-language = Unknown language { $id }
+settings-plugin-language-limit = Language definition limit reached for { $id }
 settings-plugin-command-values = A command value cannot be used in this shell or working directory.
 settings-plugin-grant = Restore permission: { $permission }
 settings-plugin-revoke = Revoke permission: { $permission }

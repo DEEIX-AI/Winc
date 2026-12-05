@@ -128,7 +128,25 @@ impl Contributions {
                     state.plugin_grants(&plugin.id, &plugin.version, &plugin.permissions)?;
                 Some((index, installed, plugin, grants))
             });
-        let lookup = winc_syntax::by_id;
+        let mut languages = BTreeMap::new();
+        let mut definitions = vec![Vec::new(); catalog.plugins.len()];
+        for (index, _, plugin, _) in source_plugins.clone() {
+            for definition in &plugin.definitions {
+                if languages.contains_key(definition.id.as_str()) {
+                    notes[index].push(conflict("languages", &definition.id));
+                } else if let Some(language) = definition.intern() {
+                    languages.insert(language.id, language);
+                    out.files.register(language);
+                    definitions[index].push(language);
+                } else {
+                    notes[index].push(t!(
+                        "settings-plugin-language-limit",
+                        id = definition.id.as_str()
+                    ));
+                }
+            }
+        }
+        let lookup = |id: &str| winc_syntax::by_id(id).or_else(|| languages.get(id).copied());
         for (index, installed, plugin, grants) in source_plugins.clone() {
             let problems = &mut notes[index];
             let source = Arc::<str>::from(plugin.name.as_str());
@@ -184,6 +202,18 @@ impl Contributions {
                     out.themes.push(theme.clone());
                 }
             }
+            let own_types = definitions[index].iter().flat_map(|language| {
+                language
+                    .extensions
+                    .iter()
+                    .map(|name| (*language, *name, false))
+                    .chain(
+                        language
+                            .file_names
+                            .iter()
+                            .map(|name| (*language, *name, true)),
+                    )
+            });
             let added_types = plugin
                 .languages
                 .iter()
@@ -210,7 +240,7 @@ impl Contributions {
                             .map(move |name| (language, name.as_str(), true)),
                     )
             });
-            for (language, name, exact) in added_types {
+            for (language, name, exact) in own_types.chain(added_types) {
                 if !out.files.insert(name, exact, language) {
                     problems.push(conflict("languages", name));
                 }
@@ -452,7 +482,9 @@ impl App {
             self.lsp_module_changed();
         }
         self.cancel_chord();
-        if self.overlays.picker.open && self.picker_lists_commands() {
+        if self.overlays.picker.open
+            && (self.picker_lists_commands() || self.overlays.picker.languages)
+        {
             self.picker_refresh();
         }
         self.discard_inactive_plugin_runs();

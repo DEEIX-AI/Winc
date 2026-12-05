@@ -331,12 +331,50 @@ pub fn set_extension_languages<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a
 pub struct FileAssociations {
     extensions: BTreeMap<String, &'static Language>,
     names: BTreeMap<String, &'static Language>,
+    languages: Vec<&'static Language>,
 }
 
 impl FileAssociations {
-    /// 是否没有额外的文件类型。
+    /// 窗口可使用的语言。没有注册语言时直接使用内置列表。
+    pub fn languages(&self) -> &[&'static Language] {
+        if self.languages.is_empty() {
+            languages()
+        } else {
+            &self.languages
+        }
+    }
+
+    /// 在内置语言和当前窗口的插件语言中按标识查找。
+    pub fn by_id(&self, id: &str) -> Option<&'static Language> {
+        if id == PLAIN.id {
+            Some(&PLAIN)
+        } else {
+            self.languages()
+                .iter()
+                .find(|language| language.id == id)
+                .copied()
+        }
+    }
+
+    /// 在内置语言和当前窗口的插件语言中按标识或名称查找。
+    pub fn find(&self, name: &str) -> Option<&'static Language> {
+        self.languages()
+            .iter()
+            .find(|l| l.id.eq_ignore_ascii_case(name) || l.name.eq_ignore_ascii_case(name))
+            .copied()
+    }
+
+    /// 注册一种插件语言。
+    pub fn register(&mut self, language: &'static Language) {
+        if self.languages.is_empty() {
+            self.languages.extend_from_slice(languages());
+        }
+        self.languages.push(language);
+    }
+
+    /// 是否没有额外的语言或文件类型。
     pub fn is_empty(&self) -> bool {
-        self.extensions.is_empty() && self.names.is_empty()
+        self.extensions.is_empty() && self.names.is_empty() && self.languages.is_empty()
     }
 
     /// 登记一种文件类型。已有对应语言时保留原值并返回否。

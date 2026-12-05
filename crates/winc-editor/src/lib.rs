@@ -599,11 +599,37 @@ impl Editor {
         changed
     }
 
+    /// 当前窗口可以查找的语言。
+    pub fn languages(&self) -> &[&'static winc_syntax::Language] {
+        match self.file_associations.as_deref() {
+            Some(associations) => associations.languages(),
+            None => winc_syntax::languages(),
+        }
+    }
+
+    /// 在当前窗口中按标识或名称查找语言。
+    pub fn find_language(&self, name: &str) -> Option<&'static winc_syntax::Language> {
+        self.file_associations
+            .as_deref()
+            .map_or_else(|| winc_syntax::find(name), |types| types.find(name))
+    }
+
     /// 在当前窗口中按文件名识别语言。
     pub fn detect_language(&self, name: &str) -> &'static winc_syntax::Language {
         self.file_associations
             .as_deref()
             .map_or_else(|| winc_syntax::detect(name), |types| types.detect(name, ""))
+    }
+
+    /// 取消当前文档手选的语言，再按文件名和首行识别。
+    pub fn redetect_active_language(&mut self) -> bool {
+        let Some(doc) = self.active.and_then(|index| self.documents.get_mut(index)) else {
+            return false;
+        };
+        let Some(name) = doc.path.as_deref().and_then(file_name).map(Cow::into_owned) else {
+            return false;
+        };
+        doc.reset_detected_language(&name, self.file_associations.as_deref())
     }
 
     /// 重查文件类型。没有窗口级设置时沿用文档当前语言。
@@ -979,6 +1005,7 @@ fn replace_document(slot: &mut Document, mut fresh: Document) {
     if let Some(language) = slot.chosen_language() {
         fresh.choose_language(language);
     }
+    fresh.restored_language = slot.restored_language.take();
     if let (Some(old), Some(new)) = (slot.diff.as_deref(), fresh.diff.as_deref_mut()) {
         new.keep_blame(old);
     }

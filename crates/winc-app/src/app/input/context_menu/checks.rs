@@ -31,7 +31,7 @@ impl App {
             return Some(match command {
                 MenuCommand::UsePlainText => chosen.is_none(),
                 MenuCommand::UseLanguage(i) => {
-                    chosen.is_some() && winc_syntax::languages().get(i).map(|l| l.id) == chosen
+                    chosen.is_some() && self.editor.languages().get(i).map(|l| l.id) == chosen
                 }
                 _ => false,
             });
@@ -144,7 +144,7 @@ impl App {
                             .is_some_and(|(e, _)| *e == doc.encoding.choice())
                 }
                 MenuCommand::ReopenHex => doc.hex.is_some(),
-                MenuCommand::UseLanguage(i) => (winc_syntax::languages().get(i))
+                MenuCommand::UseLanguage(i) => (self.editor.languages().get(i))
                     .is_some_and(|l| std::ptr::eq(*l, doc.highlighter.language())),
                 MenuCommand::UsePlainText => doc.highlighter.language().id == "text",
                 _ => false,
@@ -170,7 +170,7 @@ impl App {
             crate::app::editor::format::task_commands(&self.config, task).get(id)
         });
         Some(match command {
-            MenuCommand::SkipOnSave(i) => winc_syntax::languages().get(i).is_some_and(|l| {
+            MenuCommand::SkipOnSave(i) => self.editor.languages().get(i).is_some_and(|l| {
                 self.config
                     .format_on_save_exclude
                     .iter()

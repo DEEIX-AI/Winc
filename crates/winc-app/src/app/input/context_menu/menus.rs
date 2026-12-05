@@ -121,10 +121,14 @@ pub fn keymap_menu(sources: usize, customized: bool) -> Vec<MenuEntry> {
 
 /// 返回状态栏语言菜单的菜单项：有文件名（`named`）时第一项是按文件名识别，然后是纯文本和
 /// 最近选择的语言 `recent`（语言的标识，最近的在前），其余语言按名字排序，不重复列出。
-pub fn document_language_menu(named: bool, recent: &[String]) -> Vec<MenuEntry> {
+pub fn document_language_menu(
+    all: &[&winc_syntax::Language],
+    named: bool,
+    recent: &[String],
+) -> Vec<MenuEntry> {
     use MenuEntry::{Item, Separator};
 
-    let mut languages: Vec<_> = winc_syntax::languages().iter().enumerate().collect();
+    let mut languages: Vec<_> = all.iter().enumerate().collect();
     languages.sort_by_key(|(_, l)| l.name.to_lowercase());
     let mut menu = Vec::new();
     if named {
@@ -802,18 +806,26 @@ pub fn project_menu(
 /// 预设工具的排在前面，与其余语言之间用分隔线隔开。
 ///
 /// `listed` 为这一组已列出的语言 ID。
-pub fn language_menu(task: Task, listed: &[&str]) -> Vec<MenuEntry> {
-    add_language_menu(listed, |id| {
+pub fn language_menu(
+    all: &[&winc_syntax::Language],
+    task: Task,
+    listed: &[&str],
+) -> Vec<MenuEntry> {
+    add_language_menu(all, listed, |id| {
         winc_editor::format::presets(task, id).next().is_some()
     })
 }
 
 /// 返回「添加语言…」菜单的菜单项：`listed` 以外的语言，`preferred` 为真的（有预设工具或内置
 /// 服务器的）排在前面，与其余语言之间用分隔线隔开。
-pub fn add_language_menu(listed: &[&str], preferred: impl Fn(&str) -> bool) -> Vec<MenuEntry> {
+pub fn add_language_menu(
+    all: &[&winc_syntax::Language],
+    listed: &[&str],
+    preferred: impl Fn(&str) -> bool,
+) -> Vec<MenuEntry> {
     use MenuEntry::{Item, Separator};
 
-    let (first, others): (Vec<_>, Vec<_>) = winc_syntax::languages()
+    let (first, others): (Vec<_>, Vec<_>) = all
         .iter()
         .enumerate()
         .filter(|(_, l)| !listed.contains(&l.id))
@@ -1066,9 +1078,8 @@ pub fn fallback_font_menu(current: Option<&str>) -> Vec<MenuEntry> {
 /// 返回「排除的语言」菜单的菜单项：格式化页列出的语言，被排除的打勾。
 ///
 /// 点击一项即切换该语言是否被排除，菜单随即关闭。
-pub fn skip_menu(listed: &[&str]) -> Vec<MenuEntry> {
-    winc_syntax::languages()
-        .iter()
+pub fn skip_menu(all: &[&winc_syntax::Language], listed: &[&str]) -> Vec<MenuEntry> {
+    all.iter()
         .enumerate()
         .filter(|(_, l)| listed.contains(&l.id))
         .map(|(i, _)| MenuEntry::Item(MenuCommand::SkipOnSave(i), true))

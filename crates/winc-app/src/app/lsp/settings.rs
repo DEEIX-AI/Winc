@@ -101,7 +101,7 @@ impl App {
     pub(in crate::app) fn refresh_lsp_rows(&mut self) {
         let checks = &self.lsp.checks;
         let old = std::mem::take(&mut self.settings.listed.lsp);
-        let mut languages: Vec<&'static str> = (winc_syntax::languages().iter())
+        let mut languages: Vec<&'static str> = (self.editor.languages().iter())
             .filter(|l| {
                 self.lsp_commands_for(l.id).is_some()
                     || checks.get(l.id, None).is_some_and(|c| c.program.is_ok())
@@ -137,7 +137,7 @@ impl App {
     /// 检查要在 `PATH` 中查找并运行程序，不在界面线程上进行。结果逐条送回
     /// （[`App::lsp_checked`]），某个服务器查询版本较慢时不推迟其他行。
     fn check_lsp_servers(&mut self) {
-        let builtin = (winc_syntax::languages().iter())
+        let builtin = (self.editor.languages().iter())
             .filter(|l| winc_lsp::auto_servers(l.id).next().is_some())
             .map(|l| (l.id, None));
         let listed: Vec<_> = self
@@ -302,7 +302,9 @@ impl App {
     /// 返回语言服务器页「添加语言…」的菜单：尚未列出的语言，有内置服务器的排在前面。
     pub(in crate::app) fn lsp_language_menu(&self) -> Vec<MenuEntry> {
         let listed: Vec<&'static str> = self.settings.listed.lsp.iter().map(|r| r.0).collect();
-        add_language_menu(&listed, |id| winc_lsp::servers_for(id).next().is_some())
+        add_language_menu(self.editor.languages(), &listed, |id| {
+            winc_lsp::servers_for(id).next().is_some()
+        })
     }
 
     /// 是否给语言 `id` 第 `slot` 个服务器的菜单中的 `command` 打勾：所用的内置服务器，或自定义

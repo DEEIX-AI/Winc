@@ -138,3 +138,46 @@ fn plugins_fall_between_explicit_commands_and_automatic_tools() {
     assert!(app.plugins.is_none());
     delete_for_test(&dir).unwrap();
 }
+
+#[test]
+fn plugin_language_detects_and_comments_in_its_window() {
+    let dir = search_folder("settings-plugin-language");
+    let root = dir.join("plugins");
+    manifest(
+        &root,
+        "mylang",
+        r#"{"id":"mylang","name":"MyLang","version":"1.0.0","winc":">=0.2.0",
+          "contributes":{"languages":[{"id":"example-lang","name":"Example",
+            "extensions":["example"],"lineComments":["//"]}]}}"#,
+    );
+    let file = dir.join("sample.example");
+    winc_backend::fs::write(&file, b"word\n").unwrap();
+    let mut app = app_with(&file, false);
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("mylang".into(), true);
+    app.state.approve_plugin("mylang", "1.0.0", &[]);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, || true))));
+    let language = app.editor.active().unwrap().highlighter.language();
+    assert_eq!(language.id, "example-lang");
+    assert_eq!(app.editor.find_language("Example"), Some(language));
+    assert!(!language.has_highlighting());
+    app.close_settings();
+    app.run_action(crate::keymap::Action::ToggleComment);
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        "// word\n"
+    );
+    app.use_language(language);
+    app.settings_toggle(Setting::PluginsModule);
+    assert_eq!(
+        app.editor.active().unwrap().highlighter.language().id,
+        "text"
+    );
+    delete_for_test(&dir).unwrap();
+}
