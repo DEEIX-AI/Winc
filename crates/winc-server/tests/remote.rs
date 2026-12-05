@@ -768,7 +768,7 @@ fn a_connection_that_cannot_start_the_server_reports_why() {
     let error =
         Connection::deploy(bootstrap(&blocked), &blocked, &remote::Abort::default()).unwrap_err();
     assert!(
-        matches!(&error, remote::ConnectError::Failed(why) if why.contains("mkdir")),
+        matches!(&error, remote::ConnectError::DeployFailed(why) if why.contains("mkdir")),
         "{error}"
     );
 
@@ -781,7 +781,7 @@ fn a_connection_that_cannot_start_the_server_reports_why() {
     let error = Connection::deploy(bootstrap(&broken), &broken, &remote::Abort::default());
     let error = error.unwrap_err();
     assert!(
-        matches!(&error, remote::ConnectError::Failed(why) if why.contains("winc-server")),
+        matches!(&error, remote::ConnectError::DeployFailed(why) if why.contains("winc-server")),
         "{error}"
     );
 

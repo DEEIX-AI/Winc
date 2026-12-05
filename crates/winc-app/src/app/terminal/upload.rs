@@ -30,6 +30,19 @@ pub(super) const PREPARE: &str = concat!(
     r#"printf %s "$d""#,
 );
 
+/// SSH 命令模式下 Windows 远端准备粘贴缓存目录并清理 7 天前文件的 PowerShell 脚本，输出目录的
+/// 协议路径（`/C:/…`）。
+const PS_PREPARE: &str = concat!(
+    r#"$ErrorActionPreference='Stop';$MO=[Console]::OpenStandardOutput();$ME=[Console]::OpenStandardError();$U8=New-Object Text.UTF8Encoding $false;"#,
+    r#"try{$b=if($env:XDG_CACHE_HOME){$env:XDG_CACHE_HOME}elseif($env:LOCALAPPDATA){$env:LOCALAPPDATA}else{[Environment]::GetFolderPath('LocalApplicationData')};"#,
+    r#"if(-not $b){throw 'LOCALAPPDATA is empty'};"#,
+    r#"$d=[IO.Path]::GetFullPath((Join-Path $b 'winc\paste'));[IO.Directory]::CreateDirectory($d)|Out-Null;"#,
+    r#"$cut=[DateTime]::UtcNow.AddDays(-7);foreach($f in Get-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue){"#,
+    r#"if($f.LastWriteTimeUtc -lt $cut){Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue}};"#,
+    r#"$p=$d.Replace('\','/');if($p.StartsWith('//')){$p='/UNC/'+$p.Substring(2)}elseif(-not $p.StartsWith('/')){$p='/'+$p};"#,
+    r#"$x=$U8.GetBytes($p);$MO.Write($x,0,$x.Length)}catch{$x=$U8.GetBytes($_.Exception.Message+[char]10);$ME.Write($x,0,$x.Length);exit 1}"#,
+);
+
 /// 准备存放目录最长等待的时间（10 秒）：连接没有响应时不一直等下去。
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -136,14 +149,20 @@ pub(super) fn write_new(dir: &Path, stamp: u128, name: &str, bytes: &[u8]) -> io
     }
 }
 
-/// 在 `target` 上准备存放目录（[`PREPARE`]），返回它的虚拟路径。Windows 主机上没有 `sh`，由服务
-/// 进程准备同样的目录（在 `%LOCALAPPDATA%` 之下）。
+/// 在 `target` 上准备存放目录（[`PREPARE`]），返回它的虚拟路径。Windows 主机上没有 `sh`：有
+/// 服务进程时由它准备（在 `%LOCALAPPDATA%` 之下），否则直接运行 PowerShell。
 fn prepare(target: &Target) -> io::Result<PathBuf> {
     let windows =
         winc_backend::remote::host(target).is_some_and(winc_backend::remote::Host::is_windows);
     #[allow(unused_mut, reason = "测试中另设缓存目录")]
     let mut exec = match windows {
-        true => Exec::this_server().arg("paste-dir"),
+        true if remote::has_server(target) => Exec::this_server().arg("paste-dir"),
+        true => Exec::new("powershell.exe")
+            .arg("-NoLogo")
+            .arg("-NoProfile")
+            .arg("-NonInteractive")
+            .arg("-Command")
+            .arg(PS_PREPARE),
         false => Exec::new("sh").arg("-c").arg(PREPARE),
     };
     #[cfg(test)]

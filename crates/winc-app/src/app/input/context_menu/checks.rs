@@ -206,6 +206,10 @@ impl App {
             MenuCommand::PullMode(i) => {
                 winc_config::PullMode::ALL.get(i) == Some(&self.config.git_pull.unwrap_or_default())
             }
+            MenuCommand::RemoteServerMode(i) => {
+                winc_config::RemoteServerMode::ALL.get(i)
+                    == Some(&self.config.remote_server_mode.unwrap_or_default())
+            }
             MenuCommand::AiProtocol(i) => {
                 let current = self.config.ai_protocol.unwrap_or_default();
                 winc_config::AiProtocol::ALL.get(i) == Some(&current)

@@ -340,11 +340,13 @@ pub enum ConnectError {
     /// 远端是登录 shell 为 cmd 或 PowerShell 的 Windows 主机：改用
     /// [`Deploy::windows_ssh_command`] 的命令，经 [`Connection::deploy_windows`] 再连接一次。
     Windows(Shell),
-    /// 子进程没有启动服务进程就结束了，例如登录失败或无法写入上传目录；内容是它的错误输出，
-    /// 可能为空。
+    /// 子进程没有启动服务进程就结束了，例如登录失败；内容是它的错误输出，可能为空。
     Failed(String),
     /// 没能取出要上传的服务进程（例如下载失败）；内容是给用户看的原因，取出的内容不对时为空。
     Fetch(String),
+    /// SSH 登录已经成功，但远端安装、上传、启动服务进程或协议握手失败；内容是错误输出，
+    /// 可能为空。
+    DeployFailed(String),
     /// 远端要求上传之后，连接 60 秒没有进展：上传卡住，连接已结束。
     TimedOut,
     /// 无法启动子进程，或启动服务进程后交换协议版本失败。
@@ -359,8 +361,10 @@ impl std::fmt::Display for ConnectError {
             Self::Unsupported(system) => write!(f, "unsupported remote system: {system}"),
             Self::Windows(_) => f.write_str("the remote host runs Windows"),
             Self::Fetch(reason) => write!(f, "cannot get the server program: {reason}"),
-            Self::Failed(message) if message.is_empty() => f.write_str("connection failed"),
-            Self::Failed(message) => f.write_str(message),
+            Self::Failed(message) | Self::DeployFailed(message) if message.is_empty() => {
+                f.write_str("connection failed")
+            }
+            Self::Failed(message) | Self::DeployFailed(message) => f.write_str(message),
             Self::TimedOut => f.write_str("installing the server program timed out"),
             Self::Io(error) => error.fmt(f),
             Self::Aborted => f.write_str("connection aborted"),
@@ -376,6 +380,7 @@ impl std::error::Error for ConnectError {
             | Self::Windows(_)
             | Self::Failed(_)
             | Self::Fetch(_)
+            | Self::DeployFailed(_)
             | Self::TimedOut
             | Self::Aborted => None,
         }
@@ -548,10 +553,18 @@ impl Connection {
             inner: &mut output,
             watch: &watch,
         };
+        let mut logged_in = false;
         let step = match windows {
-            None => bootstrap(&mut input, &mut sending, deploy, &report),
+            None => bootstrap(&mut input, &mut sending, deploy, &report, &mut logged_in),
             Some(shell) => read_line(&mut input).and_then(|line| {
-                let step = follow(line, &mut input, &mut sending, deploy, &report)?;
+                let step = follow(
+                    line,
+                    &mut input,
+                    &mut sending,
+                    deploy,
+                    &report,
+                    &mut logged_in,
+                )?;
                 // 脚本报告的是 Windows 的系统名；登录 shell 由调用方给出。
                 Ok(match step {
                     Step::Ready(_) => Step::Ready(Host::Windows(shell)),
@@ -584,7 +597,12 @@ impl Connection {
                 if watch.fired() {
                     return Err(ConnectError::TimedOut);
                 }
-                return Err(ConnectError::Failed(errors.wait()));
+                let reason = errors.wait();
+                return Err(if logged_in {
+                    ConnectError::DeployFailed(reason)
+                } else {
+                    ConnectError::Failed(reason)
+                });
             }
         };
         // 引导阶段已读入缓冲区的内容属于服务进程的应答，连同缓冲区一起交出。
@@ -605,7 +623,7 @@ impl Connection {
             // 服务进程没能启动（例如目录不允许执行）：原因在错误输出中，握手的错误只是结果。
             Err(error) => Err(match errors.wait() {
                 reason if reason.is_empty() => ConnectError::Io(error),
-                reason => ConnectError::Failed(reason),
+                reason => ConnectError::DeployFailed(reason),
             }),
         }
     }
@@ -644,6 +662,7 @@ fn bootstrap(
     output: &mut impl Write,
     deploy: &Deploy,
     report: &dyn Fn(Stage),
+    logged_in: &mut bool,
 ) -> io::Result<Step> {
     // 远端没有读取（例如登录失败）时写入失败，原因由错误输出说明。
     let _ = output
@@ -660,17 +679,18 @@ fn bootstrap(
     if line.as_deref() == Some("ps") {
         return Ok(Step::Windows(Shell::PowerShell));
     }
-    follow(line, input, output, deploy, report)
+    follow(line, input, output, deploy, report, logged_in)
 }
 
 /// 从脚本输出的 `line` 起读到结束：记下主机的系统，在脚本要求时上传服务进程，直到它报告即将
-/// 启动、系统不受支持或失败。
+/// 启动、系统不受支持或失败；收到过登录后的 `winc:` 标记时把 `logged_in` 置为 `true`。
 fn follow(
     mut line: Option<String>,
     input: &mut impl BufRead,
     output: &mut impl Write,
     deploy: &Deploy,
     report: &dyn Fn(Stage),
+    logged_in: &mut bool,
 ) -> io::Result<Step> {
     let mut host = Host::Unix;
     loop {
@@ -678,10 +698,12 @@ fn follow(
             return Ok(Step::Ended);
         };
         if let Some(system) = text.strip_prefix("host ") {
+            *logged_in = true;
             if system.starts_with("Windows-") {
                 host = Host::Windows(Shell::Posix);
             }
         } else if let Some(system) = text.strip_prefix("need ") {
+            *logged_in = true;
             // 脚本只会要求它在参数中找到的系统。
             let Some(program) = deploy.programs.iter().find(|p| p.system == system) else {
                 return Ok(Step::Ended);
@@ -696,9 +718,11 @@ fn follow(
             // 脚本中途失败时不再读取，写入随之失败；原因由接下来的一行或错误输出说明。
             let _ = output.write_all(&content).and_then(|()| output.flush());
         } else if text == "ready" {
+            *logged_in = true;
             report(Stage::Starting);
             return Ok(Step::Ready(host));
         } else if let Some(system) = text.strip_prefix("unsupported ") {
+            *logged_in = true;
             return Ok(Step::Unsupported(system.to_owned()));
         } else {
             return Ok(Step::Ended);
@@ -918,7 +942,9 @@ mod tests {
         let deploy = deploy("", "0af3");
         let run = |output: &[u8]| {
             let mut sent = Vec::new();
-            let step = bootstrap(&mut &*output, &mut sent, &deploy, &|_| {}).unwrap();
+            let mut logged_in = false;
+            let step =
+                bootstrap(&mut &*output, &mut sent, &deploy, &|_| {}, &mut logged_in).unwrap();
             (step, sent)
         };
         // cmd：`%OS%` 被展开，整行（连同后面的 `sh …`）都是 `echo` 的输出。
@@ -1012,7 +1038,9 @@ mod tests {
         // 送出的内容中去掉开头的引导脚本，只看上传的程序。
         let run = |script: &[u8]| {
             let mut sent = Vec::new();
-            let step = bootstrap(&mut &*script, &mut sent, &deploy, &|_| {}).unwrap();
+            let mut logged_in = false;
+            let step =
+                bootstrap(&mut &*script, &mut sent, &deploy, &|_| {}, &mut logged_in).unwrap();
             (step, sent.split_off(SCRIPT.len() + 1))
         };
         assert!(matches!(run(b"winc:ready\n"), (Step::Ready(_), sent) if sent.is_empty()));
@@ -1038,7 +1066,15 @@ mod tests {
         let stages = |script: &[u8]| {
             let seen = std::cell::RefCell::new(Vec::new());
             let report = |stage| seen.borrow_mut().push(stage);
-            bootstrap(&mut &*script, &mut Vec::new(), &deploy, &report).unwrap();
+            let mut logged_in = false;
+            bootstrap(
+                &mut &*script,
+                &mut Vec::new(),
+                &deploy,
+                &report,
+                &mut logged_in,
+            )
+            .unwrap();
             seen.into_inner()
         };
         assert_eq!(stages(b"winc:ready\n"), [Stage::Starting]);
@@ -1059,7 +1095,40 @@ mod tests {
         let mut deploy = deploy("", "0af3");
         deploy.programs[0].fetch = Arc::new(|| Err("offline".to_owned()));
         let script: &[u8] = b"winc:need Linux-x86_64\n";
-        let step = bootstrap(&mut &*script, &mut Vec::new(), &deploy, &|_| {}).unwrap();
+        let mut logged_in = false;
+        let step = bootstrap(
+            &mut &*script,
+            &mut Vec::new(),
+            &deploy,
+            &|_| {},
+            &mut logged_in,
+        )
+        .unwrap();
         assert!(matches!(step, Step::FetchFailed(reason) if reason == "offline"));
+    }
+
+    #[test]
+    fn pre_login_and_post_login_failures_are_distinguished() {
+        let deploy = deploy("", "0af3");
+        // 未看到 winc:host 等标记即结束：按登录失败返回 `ConnectError::Failed`。
+        let mut pre_login = Command::new("sh");
+        pre_login.args(["-c", "echo Permission denied >&2; exit 255"]);
+        let err = Connection::deploy(pre_login, &deploy, &Abort::default()).unwrap_err();
+        assert!(
+            matches!(&err, ConnectError::Failed(msg) if msg.contains("Permission denied")),
+            "{err:?}"
+        );
+
+        // 已经输出 `winc:host` 之后失败：按部署失败返回 `ConnectError::DeployFailed`。
+        let mut post_login = Command::new("sh");
+        post_login.args([
+            "-c",
+            "echo winc:host Linux-x86_64; echo mkdir failed >&2; exit 1",
+        ]);
+        let err = Connection::deploy(post_login, &deploy, &Abort::default()).unwrap_err();
+        assert!(
+            matches!(&err, ConnectError::DeployFailed(msg) if msg.contains("mkdir failed")),
+            "{err:?}"
+        );
     }
 }

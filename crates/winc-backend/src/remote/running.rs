@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
+use super::shell::{ShellFeed, ShellRunning, ShellStopper};
 use super::wire::{self, Frame, Reader, Writer, kind};
 use super::{Connection, Exec, Unavailable, connection, finish, unavailable};
 
@@ -15,7 +16,14 @@ use super::{Connection, Exec, Unavailable, connection, finish, unavailable};
 ///
 /// 标准输出按需发送：对端发出 2 MiB（`wire::WINDOW`）之后等这里读走再发，尚未读取的部分不会
 /// 在本机的内存中越积越多。全部输出合计不超过 [`Exec::limit`] 设置的上限。
-pub struct Running {
+pub struct Running(RunningKind);
+
+enum RunningKind {
+    Server(ServerRunning),
+    Shell(ShellRunning),
+}
+
+struct ServerRunning {
     connection: Arc<Connection>,
     id: u32,
     replies: mpsc::Receiver<Frame>,
@@ -37,41 +45,61 @@ pub struct Running {
 impl Running {
     /// 设置此后读取的最后期限：到时仍没有输出时读取返回 [`io::ErrorKind::TimedOut`]。
     pub fn read_until(&mut self, deadline: Option<Instant>) {
-        self.deadline = deadline;
+        match &mut self.0 {
+            RunningKind::Server(inner) => inner.deadline = deadline,
+            RunningKind::Shell(inner) => inner.read_until(deadline),
+        }
     }
 
     /// 命令已结束时返回其退出码（被信号结束时是 `None`）；仍在运行时返回外层的 `None`。
     pub fn code(&self) -> Option<Option<i32>> {
-        self.code
+        match &self.0 {
+            RunningKind::Server(inner) => inner.code,
+            RunningKind::Shell(inner) => inner.code(),
+        }
     }
 
     /// 返回到目前为止收到的标准错误。
     pub fn stderr(&self) -> &[u8] {
-        &self.stderr
+        match &self.0 {
+            RunningKind::Server(inner) => &inner.stderr,
+            RunningKind::Shell(inner) => inner.stderr(),
+        }
     }
 
     /// 此后收到的标准错误不再累积，随到随交给 `sink`（在读取标准输出的线程上调用）。
     pub fn forward_stderr(&mut self, sink: impl FnMut(&[u8]) + Send + 'static) {
-        self.errors = Some(Box::new(sink));
+        match &mut self.0 {
+            RunningKind::Server(inner) => inner.errors = Some(Box::new(sink)),
+            RunningKind::Shell(inner) => inner.forward_stderr(sink),
+        }
     }
 
     /// 返回写入命令标准输入的句柄；命令须以 [`Exec::keep_stdin`] 启动。句柄丢弃时关闭输入。
     pub fn input(&self) -> Feed {
-        Feed {
-            connection: Arc::clone(&self.connection),
-            id: self.id,
-            closed: false,
-        }
+        Feed(match &self.0 {
+            RunningKind::Server(inner) => FeedKind::Server(ServerFeed {
+                connection: Arc::clone(&inner.connection),
+                id: inner.id,
+                closed: false,
+            }),
+            RunningKind::Shell(inner) => FeedKind::Shell(inner.input()),
+        })
     }
 
     /// 返回可以在其他线程上结束这条命令的句柄：读取的线程正等待输出时，由它来结束。
     pub fn stopper(&self) -> Stopper {
-        Stopper {
-            connection: Arc::clone(&self.connection),
-            id: self.id,
-        }
+        Stopper(match &self.0 {
+            RunningKind::Server(inner) => StopperKind::Server {
+                connection: Arc::clone(&inner.connection),
+                id: inner.id,
+            },
+            RunningKind::Shell(inner) => StopperKind::Shell(inner.stopper()),
+        })
     }
+}
 
+impl ServerRunning {
     /// 读走了 `count` 字节的标准输出：累计到半个 [`wire::WINDOW`] 时告诉对端可以再发同样多的字节。
     ///
     /// 攒到一半再发：如果每读一次就发一帧，帧数与读取的次数一样多。
@@ -132,7 +160,14 @@ impl Running {
 type ErrorSink = Box<dyn FnMut(&[u8]) + Send>;
 
 /// 写入由 [`spawn`] 启动、保持输入打开的命令的标准输入，见 [`Running::input`]。
-pub struct Feed {
+pub struct Feed(FeedKind);
+
+enum FeedKind {
+    Server(ServerFeed),
+    Shell(ShellFeed),
+}
+
+struct ServerFeed {
     connection: Arc<Connection>,
     id: u32,
     /// 是否已关闭输入。
@@ -142,6 +177,15 @@ pub struct Feed {
 impl Feed {
     /// 关闭命令的标准输入；已经关闭或连接已断开时没有效果。
     pub fn close(&mut self) {
+        match &mut self.0 {
+            FeedKind::Server(inner) => inner.close(),
+            FeedKind::Shell(inner) => inner.close(),
+        }
+    }
+}
+
+impl ServerFeed {
+    fn close(&mut self) {
         if !std::mem::replace(&mut self.closed, true) {
             let _ = self.connection.link.write(kind::INPUT_END, self.id, &[]);
         }
@@ -150,6 +194,22 @@ impl Feed {
 
 impl io::Write for Feed {
     /// 按不超过一次读取的长度分帧发出：服务进程按到达的顺序写入。
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match &mut self.0 {
+            FeedKind::Server(inner) => inner.write(buf),
+            FeedKind::Shell(inner) => inner.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match &mut self.0 {
+            FeedKind::Server(inner) => inner.flush(),
+            FeedKind::Shell(inner) => inner.flush(),
+        }
+    }
+}
+
+impl io::Write for ServerFeed {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         if self.closed {
             return Err(io::ErrorKind::BrokenPipe.into());
@@ -166,16 +226,21 @@ impl io::Write for Feed {
     }
 }
 
-impl Drop for Feed {
+impl Drop for ServerFeed {
     fn drop(&mut self) {
         self.close();
     }
 }
 
 /// 结束一条由 [`spawn`] 启动的命令，见 [`Running::stopper`]。
-pub struct Stopper {
-    connection: Arc<Connection>,
-    id: u32,
+pub struct Stopper(StopperKind);
+
+enum StopperKind {
+    Server {
+        connection: Arc<Connection>,
+        id: u32,
+    },
+    Shell(ShellStopper),
 }
 
 impl Stopper {
@@ -184,11 +249,23 @@ impl Stopper {
     ///
     /// 不等待写出：连接的写入一端可能正被停滞的网络占着。
     pub fn stop(&self) {
-        self.connection.link.cancel(self.id);
+        match &self.0 {
+            StopperKind::Server { connection, id } => connection.link.cancel(*id),
+            StopperKind::Shell(inner) => inner.stop(),
+        }
     }
 }
 
 impl io::Read for Running {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match &mut self.0 {
+            RunningKind::Server(inner) => inner.read(buf),
+            RunningKind::Shell(inner) => inner.read(buf),
+        }
+    }
+}
+
+impl io::Read for ServerRunning {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         loop {
             let (data, taken) = &mut self.stdout;
@@ -229,7 +306,7 @@ impl io::Read for Running {
     }
 }
 
-impl Drop for Running {
+impl Drop for ServerRunning {
     fn drop(&mut self) {
         if self.code.is_none() {
             self.connection.link.forget(self.id);
@@ -253,8 +330,11 @@ pub fn spawn(dir: &Path, exec: &Exec) -> io::Result<Running> {
     exec.ask = false;
     exec.paced = true;
     let connection = connection(&at.target)?;
+    if let Some(shell) = &connection.shell {
+        return Ok(Running(RunningKind::Shell(shell.spawn_command(&exec)?)));
+    }
     let (id, replies) = connection.link.send(kind::EXEC, &exec.encode())?;
-    Ok(Running {
+    Ok(Running(RunningKind::Server(ServerRunning {
         connection,
         id,
         replies,
@@ -266,5 +346,5 @@ pub fn spawn(dir: &Path, exec: &Exec) -> io::Result<Running> {
         taken: 0,
         code: None,
         deadline: None,
-    })
+    })))
 }

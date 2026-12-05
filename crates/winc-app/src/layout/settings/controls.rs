@@ -183,6 +183,7 @@ impl Setting {
             | Setting::GitOpenWorktree
             | Setting::GitLogPlacement
             | Setting::GitPullMode
+            | Setting::RemoteServerMode
             | Setting::AiProtocol
             | Setting::Keymap => SettingControl::Choice,
             Setting::AddLanguage

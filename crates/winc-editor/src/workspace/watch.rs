@@ -98,6 +98,8 @@ enum Inner {
     System(RecommendedWatcher),
     /// WSL 发行版内的监视程序。
     Distro(distro::Helper),
+    /// SSH 命令模式下远端主机无可用实时监视工具时的降级空监视器（`reliable()` 为假）。
+    RemoteFallback,
 }
 
 /// 目录监视器：后台线程累积变化，界面线程一次取走。
@@ -132,13 +134,60 @@ impl Watcher {
         // 远端主机上的目录由服务进程在那台主机上监视，经连接报告。须在后台线程上调用：
         // 界面线程不发出远端的请求。
         if let Some(at) = winc_backend::locate(root) {
+            let pending = Arc::new(Mutex::new(Pending::default()));
+            if !winc_backend::remote::has_server(&at.target) {
+                let has_inotify = winc_backend::remote::capabilities(&at.target)
+                    .is_some_and(|c| c.has_inotifywait);
+                if !has_inotify {
+                    return Ok(Watcher {
+                        root: root.to_path_buf(),
+                        pending,
+                        inner: Inner::RemoteFallback,
+                    });
+                }
+                const WATCH_SCRIPT: &str = concat!(
+                    "printf 'S\\0'\n",
+                    "inotifywait -m -r -q -e modify,create,delete,move,moved_to,moved_from ",
+                    "--exclude '(^|/)\\.git/' --format '%w%f' \"$1\" | ",
+                    "while IFS= read -r p; do printf 'P%s\\0' \"$p\"; done\n",
+                );
+                let exec = winc_backend::remote::Exec::new("sh")
+                    .arg("-c")
+                    .arg(WATCH_SCRIPT)
+                    .arg("winc")
+                    .arg(&at.path);
+                let Ok(running) = winc_backend::remote::spawn(root, &exec) else {
+                    return Ok(Watcher {
+                        root: root.to_path_buf(),
+                        pending,
+                        inner: Inner::RemoteFallback,
+                    });
+                };
+                let target = at.target;
+                let to_local =
+                    move |path: &str| winc_backend::virtual_path(&target, path.as_bytes());
+                let (shared, base) = (Arc::clone(&pending), root.to_path_buf());
+                let record = move |report| {
+                    if distro::apply(&shared, &base, report) {
+                        wake();
+                    }
+                };
+                let helper = distro::Helper::remote(running, to_local, record);
+                return Ok(Watcher {
+                    root: root.to_path_buf(),
+                    pending,
+                    inner: match helper {
+                        Ok(helper) => Inner::Distro(helper),
+                        Err(_) => Inner::RemoteFallback,
+                    },
+                });
+            }
             let exec = winc_backend::remote::Exec::this_server()
                 .arg("watch")
                 .arg(&at.path);
             let running = winc_backend::remote::spawn(root, &exec).map_err(notify::Error::io)?;
             let target = at.target;
             let to_local = move |path: &str| winc_backend::virtual_path(&target, path.as_bytes());
-            let pending = Arc::new(Mutex::new(Pending::default()));
             let (shared, base) = (Arc::clone(&pending), root.to_path_buf());
             let record = move |report| {
                 if distro::apply(&shared, &base, report) {
@@ -246,6 +295,7 @@ impl Watcher {
         match &self.inner {
             Inner::System(_) => crate::wsl::locate_here(&self.root).is_none(),
             Inner::Distro(helper) => helper.live(),
+            Inner::RemoteFallback => false,
         }
     }
 
@@ -294,6 +344,7 @@ impl Watcher {
                     helper.watch(&dir);
                 }
             }
+            Inner::RemoteFallback => {}
         }
     }
 
@@ -359,3 +410,25 @@ fn hidden(root: &Path, path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, unix))]
+mod shell_tests {
+    use super::*;
+    use winc_backend::remote::{Connection, disconnect, register};
+    use winc_backend::{Target, virtual_path};
+
+    #[test]
+    fn shell_watcher_falls_back_when_inotifywait_unavailable() {
+        let target = Target::new("watch-shell-test").unwrap();
+        register(target.clone(), Connection::local_shell());
+        let root = virtual_path(&target, b"/tmp");
+
+        if !winc_backend::remote::capabilities(&target).is_some_and(|c| c.has_inotifywait) {
+            let watcher = Watcher::start(&root, || {}).unwrap();
+            assert!(!watcher.reliable());
+            assert!(!watcher.exited());
+        }
+
+        disconnect(&target);
+    }
+}

@@ -1061,6 +1061,36 @@ pub(super) fn is_moved(name: &str, key: &str) -> bool {
 /// `remote` 一节。
 const REMOTE: &[Field] = &[
     bool_field!("enabled", remote_enabled),
+    Field {
+        key: "serverMode",
+        read: |config, value, name, problems| {
+            config.remote_server_mode = match value.as_str() {
+                Some("auto") => Some(RemoteServerMode::Auto),
+                Some("server") => Some(RemoteServerMode::Server),
+                Some("shell") => Some(RemoteServerMode::Shell),
+                Some(_) => {
+                    problems.push(t!("config-remote-server-mode-invalid", name = name));
+                    None
+                }
+                None => {
+                    problems.push(t!("config-not-string", name = name));
+                    None
+                }
+            };
+        },
+        write: |config| {
+            config.remote_server_mode.map(|mode| {
+                Json::String(
+                    match mode {
+                        RemoteServerMode::Auto => "auto",
+                        RemoteServerMode::Server => "server",
+                        RemoteServerMode::Shell => "shell",
+                    }
+                    .to_owned(),
+                )
+            })
+        },
+    },
     bool_field!("rememberPasswords", remote_remember_passwords),
     Field {
         key: "localFolders",

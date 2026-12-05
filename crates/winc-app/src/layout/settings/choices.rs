@@ -151,6 +151,16 @@ pub fn pull_mode_label(choice: winc_config::PullMode) -> &'static str {
     }
 }
 
+/// 返回远端连接方式 `choice` 在设置中显示的名称。
+pub fn remote_server_mode_label(choice: winc_config::RemoteServerMode) -> &'static str {
+    use winc_config::RemoteServerMode::{Auto, Server, Shell};
+    match choice {
+        Auto => t!("settings-remote-server-mode-auto"),
+        Server => t!("settings-remote-server-mode-server"),
+        Shell => t!("settings-remote-server-mode-shell"),
+    }
+}
+
 /// 返回「Vim 剪贴板」设置中选项 `choice` 的名字。
 pub fn vim_clipboard_label(choice: winc_config::VimClipboard) -> &'static str {
     use winc_config::VimClipboard::{Always, Register, Yank};

@@ -274,6 +274,7 @@ workspace-remote-lost = 与 { $host } 的连接已断开
 workspace-remote-error-lost = 与远端主机的连接已断开
 workspace-remote-error-not-connected = 尚未连接到远端主机
 workspace-remote-reconnecting = 与 { $host } 的连接已断开，正在重新连接…
+workspace-remote-shell-mode = 已通过 SSH 命令连接到 { $host }
 workspace-notice-reconnect = 重新连接
 workspace-notice-cancel = 取消
 workspace-notice-release-notes = 查看更新日志

@@ -109,6 +109,9 @@ fn descend(path: &Path, dirs: usize, entries: usize) -> (Vec<PathBuf>, bool) {
     let Some(at) = winc_backend::locate(path) else {
         return winc_search::descend(path, dirs, entries);
     };
+    if !winc_backend::remote::has_server(&at.target) {
+        return descend_shell(path, &at, dirs);
+    }
     let descent = Descent {
         path: at.path,
         dirs,
@@ -125,6 +128,84 @@ fn descend(path: &Path, dirs: usize, entries: usize) -> (Vec<PathBuf>, bool) {
         }
         Err(_) => (Vec::new(), false),
     }
+}
+
+/// SSH 命令模式下用单次远端命令递归收集要展开的目录。
+fn descend_shell(path: &Path, at: &winc_backend::Location, dirs: usize) -> (Vec<PathBuf>, bool) {
+    if dirs == 0 {
+        return (Vec::new(), false);
+    }
+    let windows =
+        winc_backend::remote::host(&at.target).is_some_and(winc_backend::remote::Host::is_windows);
+    let cap = dirs.saturating_add(1);
+    let exec = if windows {
+        let win_root = winc_backend::host_path::windows_text(&at.path)
+            .unwrap_or_else(|| String::from_utf8_lossy(&at.path).into_owned());
+        const PS_DIRS: &str = concat!(
+            "$r=$args[0];$max=[int]$args[1];",
+            "$st=New-Object Collections.Queue;$st.Enqueue($r);$n=0;",
+            "$o=[Console]::OpenStandardOutput();$u=[Text.Encoding]::UTF8;",
+            "while($st.Count -gt 0 -and $n -lt $max){$d=$st.Dequeue();",
+            "$p=$d.Replace('\\','/');if(-not $p.StartsWith('/')){$p='/'+$p};",
+            "$o.Write($u.GetBytes($p+[char]0));$n++;",
+            "try{$es=[IO.Directory]::GetDirectories($d)}catch{continue};",
+            "foreach($c in $es){$bn=[IO.Path]::GetFileName($c);if($bn -eq '.git' -or $bn -eq '.jj'){continue};",
+            "$at=[IO.File]::GetAttributes($c);if(-not ($at -band [IO.FileAttributes]::ReparsePoint)){$st.Enqueue($c)}}}"
+        );
+        Exec::new("powershell")
+            .arg("-NoLogo")
+            .arg("-NoProfile")
+            .arg("-NonInteractive")
+            .arg("-Command")
+            .arg(PS_DIRS)
+            .arg(win_root)
+            .arg(cap.to_string())
+    } else {
+        const SH_DIRS: &str = concat!(
+            "find . \\( -name .git -o -name .jj \\) -prune -o -type d -print | ",
+            "head -n \"$1\""
+        );
+        Exec::new("sh")
+            .arg("-c")
+            .arg(SH_DIRS)
+            .arg("winc")
+            .arg(cap.to_string())
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let Ok(out) =
+        winc_backend::remote::exec(path, &exec, &|| std::time::Instant::now() >= deadline)
+    else {
+        return (Vec::new(), false);
+    };
+    let mut found = Vec::new();
+    let (_, rules) = winc_search::rules_for(path);
+    let delim = if windows { b'\0' } else { b'\n' };
+    for raw in out.stdout.split(|&b| b == delim) {
+        if raw.is_empty() {
+            continue;
+        }
+        let item = if windows {
+            winc_backend::virtual_path(&at.target, raw)
+        } else {
+            let s = String::from_utf8_lossy(raw);
+            let rel = s.trim_start_matches("./");
+            if rel.is_empty() || rel == "." {
+                path.to_path_buf()
+            } else {
+                winc_backend::join(path, rel)
+            }
+        };
+        if item != path && rules.excludes(&item, true) {
+            continue;
+        }
+        found.push(item);
+        if found.len() >= cap {
+            break;
+        }
+    }
+    let limited = found.len() > dirs;
+    found.truncate(dirs);
+    (found, limited)
 }
 
 impl Workspace {
@@ -219,5 +300,36 @@ impl Workspace {
             false => self.expanded.extend(dirs),
         }
         self.rebuild();
+    }
+}
+
+#[cfg(all(test, unix))]
+mod shell_tests {
+    use super::*;
+    use winc_backend::remote::{Connection, disconnect, register};
+    use winc_backend::{Target, virtual_path};
+
+    #[test]
+    #[allow(clippy::disallowed_methods, reason = "测试只在临时目录准备本地目录")]
+    fn shell_descend_collects_nested_dirs_and_respects_limit() {
+        let dir = std::env::temp_dir().join(format!("winc-descend-shell-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a/b")).unwrap();
+        std::fs::create_dir_all(dir.join("c")).unwrap();
+
+        let target = Target::new("descend-shell-test").unwrap();
+        register(target.clone(), Connection::local_shell());
+        let root = virtual_path(&target, dir.as_os_str().as_encoded_bytes());
+
+        let (found, limited) = descend(&root, 10, 100);
+        assert!(!limited);
+        assert_eq!(found.len(), 4);
+
+        let (found_lim, limited2) = descend(&root, 2, 100);
+        assert!(limited2);
+        assert_eq!(found_lim.len(), 2);
+
+        disconnect(&target);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

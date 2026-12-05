@@ -63,6 +63,27 @@ const MISSING: i32 = 3;
 /// [`RESOLVE`] 在给出的路径是文件时的退出码。
 const FILE: i32 = 4;
 
+/// SSH 命令模式下 Windows 远端解析目录的 PowerShell 脚本，输出与退出码约定同 [`RESOLVE`]，
+/// 路径以协议写法（`/C:/…`、`/UNC/…`）写成 UTF-8。
+const PS_RESOLVE: &str = concat!(
+    r#"$ErrorActionPreference='Stop';$MO=[Console]::OpenStandardOutput();$ME=[Console]::OpenStandardError();$U8=New-Object Text.UTF8Encoding $false;"#,
+    r#"function W([string]$s){$b=$U8.GetBytes($s);$MO.Write($b,0,$b.Length)};"#,
+    r#"function P([string]$p){$p=$p.Replace('\','/');if($p.StartsWith('//')){'/UNC/'+$p.Substring(2)}elseif(-not $p.StartsWith('/')){'/'+$p}else{$p}};"#,
+    r#"try{$h=[Environment]::GetFolderPath('UserProfile');if(-not $h){$h=$env:USERPROFILE};$h=[IO.Path]::GetFullPath($h);"#,
+    r#"$t=$env:WINC_RESOLVE_TARGET;if(-not $t -or $t -eq '~'){$p=$h}elseif($t.StartsWith('~/') -or $t.StartsWith('~\')){$p=Join-Path $h $t.Substring(2)}"#,
+    r#"elseif($t -match '^/UNC/([^/]+)/([^/]+)(/.*)?$'){$p='\\'+$Matches[1]+'\'+$Matches[2]+($Matches[3] -replace '/','\')}"#,
+    r#"elseif($t -match '^/[A-Za-z]:(/|$)'){$p=$t.Substring(1);if($p -match '^[A-Za-z]:$'){$p+='\'}}"#,
+    r#"elseif($t -match '^[A-Za-z]:$'){$p=$t+'\'}"#,
+    r#"elseif([IO.Path]::IsPathRooted($t)){$p=$t}else{$p=Join-Path $h $t};"#,
+    r#"$f=[IO.Path]::GetFullPath($p);"#,
+    r#"if([IO.File]::Exists($f)){$i=Get-Item -LiteralPath $f -Force;W((P $i.FullName)+[char]10);exit 4};"#,
+    r#"if([IO.Directory]::Exists($f)){$i=Get-Item -LiteralPath $f -Force;W((P $i.FullName)+[char]10);exit 0};"#,
+    r#"$c=$f;while(-not [string]::IsNullOrEmpty($c) -and -not [IO.Directory]::Exists($c)){$c=[IO.Path]::GetDirectoryName($c)};"#,
+    r#"if([string]::IsNullOrEmpty($c)){$c=$h};"#,
+    r#"W((P $h)+[char]10+(P $f)+[char]10+(P $c)+[char]10);exit 3"#,
+    r#"}catch{$b=$U8.GetBytes($_.Exception.Message+[char]10);$ME.Write($b,0,$b.Length);exit 1}"#,
+);
+
 /// 在远端找到的目录（虚拟路径）。
 #[derive(Debug)]
 enum Reached {
@@ -479,25 +500,19 @@ type Notify = Arc<dyn Fn(Signal) + Send + Sync>;
 /// 状况变化时调用 `notify`。
 fn connect(
     target: &Target,
+    mode: winc_config::RemoteServerMode,
     listener: Option<&Listener>,
     notify: Option<&Notify>,
     abort: &remote::Abort,
     report: &dyn Fn(Stage),
 ) -> Result<(), String> {
-    let deploy = Deploy {
-        dir: String::new(),
-        programs: programs::programs(),
-    };
-    if deploy.programs.is_empty() {
-        return Err(t!("workspace-remote-no-server").to_owned());
-    }
     let askpass = listener.and_then(Listener::askpass);
     // 探测间隔和连接时限只在用户没有为该主机设置时添加，不覆盖用户的设置。
     let options = remote::Ssh {
         batch: askpass.is_none(),
         ..remote::Ssh::filling(target)
     };
-    let prepare = |mut command: Command| {
+    let configure = |command: &mut Command| {
         if let Some(askpass) = &askpass {
             // `SSH_ASKPASS_REQUIRE` 使 `ssh` 不依赖 `DISPLAY` 和控制终端。
             command
@@ -505,6 +520,9 @@ fn connect(
                 .env("SSH_ASKPASS_REQUIRE", "force")
                 .env(ASKPASS_ENDPOINT, &askpass.endpoint);
         }
+    };
+    let prepare = |mut command: Command| {
+        configure(&mut command);
         command
     };
     let describe = |error: ConnectError| match error {
@@ -520,30 +538,68 @@ fn connect(
         ConnectError::Fetch(reason) => t!("workspace-remote-download-failed", error = reason),
         other => other.to_string(),
     };
-    // 已知是登录 shell 为 cmd 或 PowerShell 的 Windows 主机时直接用那里的命令，不再先探测一次。
-    let known = windows_shell(target);
-    let deployed = match known {
-        Some(shell) => Err(ConnectError::Windows(shell)),
-        None => {
-            let command = deploy
-                .ssh_command(target, options)
-                .map_err(|e| e.to_string())?;
-            Connection::deploy_reporting(prepare(command), &deploy, abort, report)
+    let connection = match mode {
+        winc_config::RemoteServerMode::Shell => {
+            Connection::connect_shell(target, options, &configure, abort).map_err(describe)?
         }
-    };
-    let connection = match deployed {
-        Err(ConnectError::Windows(shell)) => {
-            let command = deploy
-                .windows_ssh_command(target, options)
-                .map_err(|e| e.to_string())?;
-            let connection =
-                Connection::deploy_windows(prepare(command), &deploy, shell, abort, report);
-            if connection.is_ok() {
-                remember_windows(target, shell);
+        winc_config::RemoteServerMode::Auto | winc_config::RemoteServerMode::Server => {
+            let deploy = Deploy {
+                dir: String::new(),
+                programs: programs::programs(),
+            };
+            let deployed = if deploy.programs.is_empty() {
+                None
+            } else {
+                // 已知是登录 shell 为 cmd 或 PowerShell 的 Windows 主机时直接用那里的命令，不再先探测一次。
+                let known = windows_shell(target);
+                let result = match known {
+                    Some(shell) => Err(ConnectError::Windows(shell)),
+                    None => {
+                        let command = deploy
+                            .ssh_command(target, options)
+                            .map_err(|e| e.to_string())?;
+                        Connection::deploy_reporting(prepare(command), &deploy, abort, report)
+                    }
+                };
+                Some(match result {
+                    Err(ConnectError::Windows(shell)) => {
+                        let command = deploy
+                            .windows_ssh_command(target, options)
+                            .map_err(|e| e.to_string())?;
+                        let connection = Connection::deploy_windows(
+                            prepare(command),
+                            &deploy,
+                            shell,
+                            abort,
+                            report,
+                        );
+                        if connection.is_ok() {
+                            remember_windows(target, shell);
+                        }
+                        connection
+                    }
+                    other => other,
+                })
+            };
+            match deployed {
+                None if mode == winc_config::RemoteServerMode::Auto => {
+                    Connection::connect_shell(target, options, &configure, abort)
+                        .map_err(describe)?
+                }
+                None => return Err(t!("workspace-remote-no-server").to_owned()),
+                Some(Ok(connection)) => connection,
+                Some(Err(
+                    ConnectError::Unsupported(_)
+                    | ConnectError::Fetch(_)
+                    | ConnectError::DeployFailed(_)
+                    | ConnectError::TimedOut,
+                )) if mode == winc_config::RemoteServerMode::Auto => {
+                    Connection::connect_shell(target, options, &configure, abort)
+                        .map_err(describe)?
+                }
+                Some(Err(error)) => return Err(describe(error)),
             }
-            connection.map_err(describe)?
         }
-        other => other.map_err(describe)?,
     };
     if let Some(notify) = notify.cloned() {
         let stalled = Arc::clone(&notify);
@@ -565,9 +621,17 @@ fn connect(
 /// 不是目录或无法进入时返回原因。
 fn resolve(target: &Target, folder: &str, abort: &remote::Abort) -> std::io::Result<Outcome> {
     let home = winc_backend::virtual_path(target, b"/");
-    // Windows 主机上没有 `sh`（或 `pwd` 给出的是 MSYS 的写法）：由服务进程按同样的约定取得。
+    // Windows 主机上没有 `sh`（或 `pwd` 给出的是 MSYS 的写法）：有服务进程时由它取得，否则用
+    // PowerShell。
     let exec = match remote::host(target).is_some_and(remote::Host::is_windows) {
-        true => Exec::this_server().arg("resolve").arg(folder),
+        true if remote::has_server(target) => Exec::this_server().arg("resolve").arg(folder),
+        true => Exec::new("powershell.exe")
+            .arg("-NoLogo")
+            .arg("-NoProfile")
+            .arg("-NonInteractive")
+            .arg("-Command")
+            .arg(PS_RESOLVE)
+            .env("WINC_RESOLVE_TARGET", folder),
         false => Exec::new("sh")
             .arg("-c")
             .arg(RESOLVE)
@@ -647,6 +711,7 @@ fn turn(target: &Target) -> Arc<Mutex<()>> {
 fn open(
     target: &Target,
     folder: &str,
+    mode: winc_config::RemoteServerMode,
     listener: Option<&Listener>,
     notify: Option<&Notify>,
     abort: &remote::Abort,
@@ -665,13 +730,13 @@ fn open(
     };
     let existing = remote::is_connected(target);
     if !existing {
-        connect(target, listener, notify, abort, report)?;
+        connect(target, mode, listener, notify, abort, report)?;
     }
     match resolve(target, folder, abort) {
         Ok(outcome) => outcome,
         // 沿用的连接已经中断：重新连接一次。用户取消之后不再连接。
         Err(_) if existing && !abort.is_aborted() => {
-            connect(target, listener, notify, abort, report)?;
+            connect(target, mode, listener, notify, abort, report)?;
             resolve(target, folder, abort).map_err(|e| e.to_string())?
         }
         Err(error) => Err(error.to_string()),
@@ -688,7 +753,9 @@ impl App {
     /// [`programs::maintain`]）。`startup` 为真时在本进程中只做一次：每个窗口启动时都会调用。
     pub(in crate::app) fn prepare_remote_servers(&self, startup: bool) {
         static STARTED: std::sync::Once = std::sync::Once::new();
-        let prefetch = self.remote_enabled();
+        let prefetch = self.remote_enabled()
+            && self.config.remote_server_mode.unwrap_or_default()
+                != winc_config::RemoteServerMode::Shell;
         match startup {
             true => STARTED.call_once(|| programs::maintain(prefetch)),
             false => programs::maintain(prefetch),
@@ -947,6 +1014,7 @@ impl App {
         self.remote.declined = false;
         self.remote.password = None;
         let allowed = self.config.remote_remember_passwords == Some(true);
+        let mode = self.config.remote_server_mode.unwrap_or_default();
         let slot = Arc::clone(&self.remote.outcome);
         let wake = self.link.proxy.clone();
         let staged = wake.clone();
@@ -985,7 +1053,7 @@ impl App {
                 }
             };
             let (listener, notify) = (listener.as_ref(), notify.as_ref());
-            let outcome = open(&target, &folder, listener, notify, &abort, &report);
+            let outcome = open(&target, &folder, mode, listener, notify, &abort, &report);
             *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(outcome);
         });
     }
@@ -1035,6 +1103,17 @@ impl App {
         self.settle_remote_password(target.as_str(), outcome.is_ok());
         // 连接的提示到此为止；它的按钮已经没有可取消的对象。
         self.dismiss_notice(NoticeKey::Connect);
+        if outcome.is_ok()
+            && self.remote_enabled()
+            && !remote::has_server(&target)
+            && self.config.remote_server_mode.unwrap_or_default()
+                == winc_config::RemoteServerMode::Auto
+        {
+            self.notify(
+                NoticeKind::Info,
+                t!("workspace-remote-shell-mode", host = target.as_str()),
+            );
+        }
         // 经对话框连接：失败的原因写在对话框里（用户取消了询问时不写），改了可以再连。
         if let (Err(error), Some((host, port))) = (&outcome, self.remote.form.clone()) {
             let declined = std::mem::take(&mut self.remote.declined);
@@ -1392,13 +1471,23 @@ Host -oProxyCommand=x a;b
     #[ignore = "需要一台可以免输入登录的主机"]
     fn over_ssh() {
         let target = Target::new(&std::env::var("WINC_TEST_SSH_TARGET").unwrap()).unwrap();
-        let home = open(&target, "~", None, None, &remote::Abort::default(), &|_| {})
-            .unwrap()
-            .into_folder();
+        let mode = winc_config::RemoteServerMode::Auto;
+        let home = open(
+            &target,
+            "~",
+            mode,
+            None,
+            None,
+            &remote::Abort::default(),
+            &|_| {},
+        )
+        .unwrap()
+        .into_folder();
         assert!(winc_backend::fs::is_dir(&home), "{}", home.display());
         let sub = open(
             &target,
             ".ssh",
+            mode,
             None,
             None,
             &remote::Abort::default(),
@@ -1411,6 +1500,7 @@ Host -oProxyCommand=x a;b
         let missing = open(
             &target,
             "/winc/no/such/folder",
+            mode,
             None,
             None,
             &remote::Abort::default(),
@@ -1436,6 +1526,7 @@ Host -oProxyCommand=x a;b
         let missing = open(
             &target,
             &gone,
+            mode,
             None,
             None,
             &remote::Abort::default(),
