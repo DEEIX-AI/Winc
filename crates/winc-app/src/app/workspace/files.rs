@@ -765,10 +765,16 @@ impl App {
     /// 未命名的文档和仍在读取的标准输入标签弹出「另存为」面板；开启了「保存时格式化」时先格式化
     /// 再保存。
     pub(in crate::app) fn save_active(&mut self) {
-        let Some(doc) = self.editor.active() else {
+        if let Some(doc) = self.editor.active() {
+            self.save_tab(doc.id);
+        }
+    }
+
+    /// 保存文档 `id`，包括覆盖确认、保存时格式化和未命名文档的「另存为」，不切换活动标签。
+    pub(in crate::app) fn save_tab(&mut self, id: DocumentId) {
+        let Some(doc) = self.editor.document(id).filter(|doc| !doc.terminal) else {
             return;
         };
-        let id = doc.id;
 
         if self.reading_stdin(id) {
             self.pick(Pick::SaveAs(id));

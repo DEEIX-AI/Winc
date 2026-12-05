@@ -337,6 +337,9 @@ fn background_diff_tab_menu_uses_its_own_file() {
     for cmd in [MenuCommand::OpenWithDefaultApp, MenuCommand::RevealInTree] {
         assert!(commands.contains(&(cmd, false)), "{cmd:?}");
     }
+    for cmd in [MenuCommand::Save, MenuCommand::SaveAs] {
+        assert!(commands.contains(&(cmd, false)), "{cmd:?}");
+    }
     app.run_menu_command(MenuCommand::CopyPath);
     assert_eq!(
         app.clipboard.copied.as_deref().map(Path::new),
@@ -359,6 +362,116 @@ fn background_diff_tab_menu_uses_its_own_file() {
     assert_eq!(app.clipboard.copied.as_deref(), Some("main.rs"));
     assert_eq!(app.editor.active().unwrap().id, active);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn tab_context_save_writes_the_clicked_file_without_switching_tabs() {
+    let dir = search_folder("ctx-tab-save");
+    let path = dir.join("src/main.rs");
+    let other = dir.join("Cargo.toml");
+    let mut app = app_with(&path, false);
+    app.run(Command::Insert("// saved from the tab menu\n".into()));
+    let target = app.editor.active().unwrap().id;
+    app.open_path(&other);
+    app.run(Command::Insert("// still unsaved\n".into()));
+    let active = app.editor.active().unwrap().id;
+    app.tabs.marked = vec![target, active];
+    assert!(app.tabs_multi_selected());
+
+    app.open_context_menu(MenuTarget::Tab(target), (20.0, 20.0));
+    shoot_if_asked(&mut app, "tab-context-save");
+    assert!(menu_commands(&app).contains(&(MenuCommand::Save, true)));
+    assert!(menu_commands(&app).contains(&(MenuCommand::SaveAs, true)));
+    app.run_menu_command(MenuCommand::Save);
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .starts_with("// saved from the tab menu")
+    );
+    assert!(
+        !std::fs::read_to_string(&other)
+            .unwrap()
+            .starts_with("// still unsaved")
+    );
+    assert!(!app.editor.document(target).unwrap().is_dirty());
+    assert!(app.editor.document(active).unwrap().is_dirty());
+    assert_eq!(app.editor.active().unwrap().id, active);
+    assert_eq!(app.tab_selection(), [target, active]);
+
+    // 文件被其他程序修改后，保存必须先确认；取消不覆盖，明确选择覆盖只保存这个标签。
+    app.activate_tab(app.editor.index_of(target).unwrap());
+    app.run(Command::Insert("// another edit\n".into()));
+    let expected = app
+        .editor
+        .document(target)
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    app.activate_tab(app.editor.index_of(active).unwrap());
+    std::fs::write(&path, "// external replacement\n").unwrap();
+    app.open_context_menu(MenuTarget::Tab(target), (20.0, 20.0));
+    app.run_menu_command(MenuCommand::Save);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "// external replacement\n"
+    );
+    assert!(app.editor.document(target).unwrap().in_conflict());
+    app.answer_overwrite(target, OverwriteChoice::Cancel);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "// external replacement\n"
+    );
+    app.answer_overwrite(target, OverwriteChoice::Overwrite);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+    assert_eq!(app.editor.active().unwrap().id, active);
+    assert!(app.editor.document(active).unwrap().is_dirty());
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn tab_context_save_as_keeps_cancelled_edits_and_saves_the_clicked_document() {
+    let dir = search_folder("ctx-tab-save-as");
+    let mut app = app_with(&dir, false);
+    app.new_file();
+    app.run(Command::Insert("draft from an inactive tab".into()));
+    let target = app.editor.active().unwrap().id;
+    app.open_path(&dir.join("Cargo.toml"));
+    let active = app.editor.active().unwrap().id;
+
+    app.open_context_menu(MenuTarget::Tab(target), (20.0, 20.0));
+    assert!(menu_commands(&app).contains(&(MenuCommand::Save, true)));
+    app.run_menu_command(MenuCommand::Save);
+    app.on_picked(Pick::SaveAs(target), None);
+    let doc = app.editor.document(target).unwrap();
+    assert!(doc.path.is_none() && doc.is_dirty());
+    assert_eq!(app.editor.active().unwrap().id, active);
+
+    app.open_context_menu(MenuTarget::Tab(target), (20.0, 20.0));
+    assert!(menu_commands(&app).contains(&(MenuCommand::SaveAs, true)));
+    app.run_menu_command(MenuCommand::SaveAs);
+    let path = dir.join("draft.txt");
+    app.on_picked(Pick::SaveAs(target), Some(path.clone()));
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "draft from an inactive tab"
+    );
+    let doc = app.editor.document(target).unwrap();
+    assert_eq!(doc.path.as_deref(), Some(path.as_path()));
+    assert!(!doc.is_dirty());
+    assert_eq!(app.editor.active().unwrap().id, active);
+
+    app.open_context_menu(MenuTarget::Tab(target), (20.0, 20.0));
+    app.run_menu_command(MenuCommand::SaveAs);
+    app.on_picked(Pick::SaveAs(target), None);
+    assert_eq!(
+        app.editor.document(target).unwrap().path.as_deref(),
+        Some(path.as_path())
+    );
+    assert_eq!(app.editor.active().unwrap().id, active);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

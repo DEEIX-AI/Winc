@@ -857,6 +857,7 @@ impl App {
     fn run_tab_command(&mut self, command: MenuCommand, id: DocumentId) {
         if self.editor.document(id).is_some_and(|doc| doc.terminal) {
             match command {
+                MenuCommand::Save | MenuCommand::SaveAs => return,
                 MenuCommand::MoveTerminalToPanel => {
                     self.move_editor_terminal_to_panel(id);
                     return;
@@ -902,6 +903,8 @@ impl App {
         }
 
         match command {
+            MenuCommand::Save => self.save_tab(id),
+            MenuCommand::SaveAs => self.pick(Pick::SaveAs(id)),
             MenuCommand::CompareWithActive => self.compare_with_active(id),
             MenuCommand::CompareWithTab(i) => self.compare_with_tab(i, id),
             MenuCommand::FileHistory => {

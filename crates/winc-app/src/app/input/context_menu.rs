@@ -143,6 +143,10 @@ pub enum MenuCommand {
     OpenFiles,
     /// 文件树里正好选中两个文件时：并排比较它们。
     CompareFiles,
+    /// 保存右键点击的标签。
+    Save,
+    /// 为右键点击的标签选择新的保存路径。
+    SaveAs,
     Close,
     CloseOthers,
     CloseRight,
@@ -739,6 +743,8 @@ impl MenuCommand {
             MenuCommand::Rename => t!("cmd-rename-file"),
             MenuCommand::Delete => t!("cmd-delete-file"),
             MenuCommand::Download => t!("menu-download"),
+            MenuCommand::Save => t!("cmd-save"),
+            MenuCommand::SaveAs => t!("cmd-save-as"),
             MenuCommand::Close => t!("common-close"),
             MenuCommand::CloseOthers => t!("cmd-close-other-tabs"),
             MenuCommand::SplitRight => t!("cmd-split-right"),
@@ -1116,6 +1122,8 @@ impl MenuCommand {
             MenuCommand::CopyReference => Action::CopyReference,
             MenuCommand::Rename => Action::RenameFile,
             MenuCommand::Delete => Action::DeleteFile,
+            MenuCommand::Save => Action::Save,
+            MenuCommand::SaveAs => Action::SaveAs,
             MenuCommand::Close => Action::CloseTab,
             MenuCommand::CloseOthers => Action::CloseOtherTabs,
             MenuCommand::SplitRight => Action::SplitRight,

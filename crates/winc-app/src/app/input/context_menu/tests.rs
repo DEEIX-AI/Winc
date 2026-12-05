@@ -3,6 +3,7 @@
 use super::*;
 
 const SAVED_FILE: TabFileActions = TabFileActions {
+    save: true,
     opened: true,
     copy: true,
     relative: true,
@@ -12,6 +13,16 @@ const SAVED_FILE: TabFileActions = TabFileActions {
 #[test]
 fn menus_show_the_key_for_where_they_open() {
     crate::keymap::install(crate::keymap::Preset::VsCode, &Default::default());
+    for (command, action) in [
+        (MenuCommand::Save, Action::Save),
+        (MenuCommand::SaveAs, Action::SaveAs),
+    ] {
+        assert_eq!(command.action(), Some(action));
+        assert_eq!(
+            command.shortcut(Context::Editor),
+            keymap::single_stroke(action, Context::Editor)
+        );
+    }
     let text = |c: MenuCommand, context| {
         c.shortcut(context)
             .map(|s| s.label(crate::keymap::Os::CURRENT))
