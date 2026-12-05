@@ -566,6 +566,7 @@ fn round_trips_through_json() {
         status_bar: Some(false),
         full_tab_names: Some(false),
         close_tab_on_double_click: Some(true),
+        new_file_on_double_click: Some(true),
         restore_window: Some(false),
         theme: Some(ThemeChoice::Dark),
         light_theme: Some("paper".to_string()),

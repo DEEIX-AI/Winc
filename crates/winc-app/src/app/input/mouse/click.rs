@@ -670,8 +670,8 @@ impl App {
         }
     }
 
-    /// 处理顶栏空白处的点击：拖动窗口；双击时按系统设置缩放或最小化窗口，全屏时都不做。双击
-    /// 标签区的空白处新建未命名文件（见 [`Self::title_bar_new_file`]）。
+    /// 处理顶栏空白处的点击：拖动窗口；双击时按系统设置缩放或最小化窗口，全屏时都不做。开启
+    /// 设置时双击标签区的空白处新建未命名文件（见 [`Self::title_bar_new_file`]）。
     fn click_title_bar(&mut self, x: f32, y: f32) {
         let double = self.title_bar_pressed(x, y);
         if double && self.title_bar_new_file(x, y) {
@@ -703,11 +703,13 @@ impl App {
         }
     }
 
-    /// 双击顶栏空白处 (`x`, `y`) 时，落在当前窗格标签区的空白处则新建未命名文件，返回是否新建。
+    /// 双击顶栏空白处 (`x`, `y`) 时，开启了 `editor.newFileOnDoubleClick` 且落在当前窗格标签区的
+    /// 空白处则新建未命名文件，返回是否新建。
     ///
-    /// 标签区以外的顶栏（侧栏上方、窗口按钮旁）仍执行标题栏的双击动作。
+    /// 设置关闭时（默认），以及标签区以外的顶栏（侧栏上方、窗口按钮旁），仍执行标题栏的双击动作。
     pub(in crate::app) fn title_bar_new_file(&mut self, x: f32, y: f32) -> bool {
-        let inside = self.layout.tabs.contains(x, y);
+        let inside =
+            self.config.new_file_on_double_click == Some(true) && self.layout.tabs.contains(x, y);
         if inside {
             self.new_file();
         }
