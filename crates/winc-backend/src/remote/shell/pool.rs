@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
 use std::thread;
 
-use super::frame::{self, Framer, StreamEvent};
+use super::StreamEvent;
+use super::frame::{self, Framer};
 
 /// 单个连接维护的常驻 worker 数量上限。
 pub(super) const POOL_SIZE: usize = 4;
@@ -301,6 +302,7 @@ impl Pool {
         }
     }
 
+    #[cfg_attr(windows, allow(dead_code))]
     pub(super) fn is_closed(&self) -> bool {
         self.inner
             .lock()
@@ -330,13 +332,12 @@ impl PoolCancel {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::process::{Command, Stdio};
     use std::sync::atomic::AtomicUsize;
 
-    #[cfg(unix)]
     #[test]
     fn pool_runs_concurrent_jobs_and_cancels_cleanly() {
         let spawned = Arc::new(AtomicUsize::new(0));

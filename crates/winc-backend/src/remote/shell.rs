@@ -14,12 +14,17 @@ mod windows;
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+#[cfg(any(unix, test, feature = "test-support"))]
+use std::process::Child;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak, mpsc};
 use std::thread;
-use std::time::{Duration, Instant};
+#[cfg(any(unix, test, feature = "test-support"))]
+use std::time::Duration;
+use std::time::Instant;
 
 use super::{Abort, ConnectError, Exec, Host, Output, PROBE, Shell, Ssh, check};
 use crate::Target;
@@ -36,6 +41,10 @@ pub struct Capabilities {
     /// 远端用户主目录在远端主机上的路径。
     pub home: Vec<u8>,
 }
+
+/// `start_windows_pool` 的返回值：新工作池，以及稍后回填传输层弱引用的槽位。
+#[cfg(windows)]
+type WindowsPoolStart = (Arc<pool::Pool>, Arc<Mutex<Option<Weak<ShellTransport>>>>);
 
 /// 探测阶段记录的远端环境详情。
 #[derive(Debug, Clone)]
@@ -82,6 +91,7 @@ pub(super) fn shared_socket(target: &Target) -> Option<String> {
     sockets.as_ref()?.get(target).cloned()
 }
 
+#[cfg(unix)]
 fn register_socket(target: &Target, socket: &str) {
     let mut sockets = SHELL_SOCKETS.lock().unwrap_or_else(PoisonError::into_inner);
     sockets
@@ -89,6 +99,7 @@ fn register_socket(target: &Target, socket: &str) {
         .insert(target.clone(), socket.to_owned());
 }
 
+#[cfg(unix)]
 fn unregister_socket(target: &Target, expected: Option<&str>) {
     let mut sockets = SHELL_SOCKETS.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(map) = sockets.as_mut() else {
@@ -130,6 +141,8 @@ enum Backend {
 
 /// SSH 命令传输连接。
 pub(super) struct ShellTransport {
+    // 只在 unix 上读取（清理 ControlMaster 套接字）；Windows 端按主机参数重新拼接 ssh 命令。
+    #[cfg_attr(windows, allow(dead_code))]
     target: Target,
     info: Mutex<ShellInfo>,
     backend: Backend,
@@ -323,9 +336,7 @@ impl ShellTransport {
                             .info
                             .lock()
                             .unwrap_or_else(PoisonError::into_inner) = info;
-                        if let Backend::Pool { pool } = &transport.backend {
-                            pool.expand();
-                        }
+                        transport.expand_pool();
                         let weak = Arc::downgrade(&transport);
                         thread::spawn(move || Self::watch_stall(weak));
                         return Ok(transport);
@@ -371,14 +382,25 @@ impl ShellTransport {
         *holder.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::downgrade(&transport));
         if let Err(err) = transport.probe_windows_only(abort) {
             transport.shutdown();
-            return Err(err);
+            if abort.is_aborted() {
+                return Err(ConnectError::Aborted);
+            }
+            return Err(ConnectError::Failed(err));
         }
-        if let Backend::Pool { pool } = &transport.backend {
-            pool.expand();
-        }
+        transport.expand_pool();
         let weak = Arc::downgrade(&transport);
         thread::spawn(move || Self::watch_stall(weak));
         Ok(transport)
+    }
+
+    /// 让工作池补齐到并发上限（Windows 客户端的 SSH 帧池）。
+    #[cfg(windows)]
+    fn expand_pool(&self) {
+        match &self.backend {
+            Backend::Pool { pool } => pool.expand(),
+            #[cfg(any(test, feature = "test-support"))]
+            Backend::LocalSh => {}
+        }
     }
 
     #[cfg(windows)]
@@ -387,7 +409,7 @@ impl ShellTransport {
         options: Ssh,
         prepare: &dyn Fn(&mut Command),
         windows_remote: bool,
-    ) -> io::Result<(Arc<pool::Pool>, Arc<Mutex<Option<Weak<Self>>>>)> {
+    ) -> io::Result<WindowsPoolStart> {
         let holder: Arc<Mutex<Option<Weak<Self>>>> = Arc::new(Mutex::new(None));
         let holder_lost = Arc::clone(&holder);
         let target_owned = target.clone();

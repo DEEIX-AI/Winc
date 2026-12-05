@@ -328,7 +328,10 @@ pub(super) fn win_cmdline(args: &[Vec<u8>]) -> String {
         let mut slashes = 0usize;
         for b in s.chars() {
             match b {
-                '\\' => slashes += 1,
+                '\\' => {
+                    slashes += 1;
+                    out.push('\\');
+                }
                 '"' => {
                     for _ in 0..slashes {
                         out.push('\\');
@@ -336,9 +339,11 @@ pub(super) fn win_cmdline(args: &[Vec<u8>]) -> String {
                     slashes = 0;
                     out.push_str("\\\"");
                 }
-                _ => slashes = 0,
+                _ => {
+                    slashes = 0;
+                    out.push(b);
+                }
             }
-            out.push(b);
         }
         for _ in 0..slashes {
             out.push('\\');
@@ -382,4 +387,113 @@ pub(super) fn strip_clixml(stderr: &str) -> String {
         out.push('\n');
     }
     out.trim_end_matches(['\r', '\n']).to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 按 C 运行时的规则把命令行拆回参数（CommandLineToArgvW 的逆运算）。
+    fn split_cmdline(line: &str) -> Vec<String> {
+        let chars: Vec<char> = line.chars().collect();
+        let mut args = Vec::new();
+        let mut i = 0usize;
+        loop {
+            while i < chars.len() && (chars[i] == ' ' || chars[i] == '\t') {
+                i += 1;
+            }
+            if i >= chars.len() {
+                return args;
+            }
+            let mut cur = String::new();
+            let mut quoted = false;
+            let mut slashes = 0usize;
+            while i < chars.len() {
+                let c = chars[i];
+                i += 1;
+                if c == '\\' {
+                    slashes += 1;
+                    continue;
+                }
+                if c == '"' {
+                    for _ in 0..slashes / 2 {
+                        cur.push('\\');
+                    }
+                    if slashes % 2 == 1 {
+                        cur.push('"');
+                    } else {
+                        quoted = !quoted;
+                    }
+                    slashes = 0;
+                    continue;
+                }
+                for _ in 0..slashes {
+                    cur.push('\\');
+                }
+                slashes = 0;
+                if !quoted && (c == ' ' || c == '\t') {
+                    break;
+                }
+                cur.push(c);
+            }
+            for _ in 0..slashes {
+                cur.push('\\');
+            }
+            args.push(cur);
+        }
+    }
+
+    fn round_trip(args: &[&str]) -> Vec<String> {
+        let raw: Vec<Vec<u8>> = args.iter().map(|a| a.as_bytes().to_vec()).collect();
+        split_cmdline(&win_cmdline(&raw))
+    }
+
+    #[test]
+    fn win_cmdline_round_trips_quotes_whitespace_and_backslashes() {
+        // 带空格的参数里的引号只能转义一次，否则 Windows 远端会把它拆成两个参数。
+        let cases: &[&[&str]] = &[
+            &["commit", "-m", "fix: handle \"two words\" correctly"],
+            &["echo", "hello world"],
+            &["echo", ""],
+            &["q", "say \"hi\""],
+            &["Git 提交", "-m", "--author=\"张三 <a@b.c>\" 修复"],
+            &["trail", "ends with backslash\\", "x"],
+            &["C:\\Program Files\\Winc\\", "spaced"],
+            &["a\\\\b", "c d"],
+            &["tab\there"],
+        ];
+        for case in cases {
+            let expected: Vec<String> = case.iter().map(|s| (*s).to_owned()).collect();
+            assert_eq!(round_trip(case), expected);
+        }
+    }
+
+    #[test]
+    fn win_cmdline_leaves_plain_arguments_unquoted() {
+        let raw = vec![b"status".to_vec(), b"--short".to_vec()];
+        assert_eq!(win_cmdline(&raw), "status --short");
+    }
+
+    #[test]
+    fn base64_and_ps_encoding_match_reference() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
+        assert_eq!(encode_ps("A"), "QQA=");
+    }
+
+    #[test]
+    fn ps_script_embeds_arguments_as_base64() {
+        let script = ps_script("$A[0]", &[b"two words", b"quote\"d"]);
+        assert!(script.ends_with("$A[0]"));
+        assert!(script.contains("dHdvIHdvcmRz"));
+    }
+
+    #[test]
+    fn strip_clixml_keeps_error_text() {
+        let raw = "#< CLIXML\n<Objs Version=\"1.1.0.1\"><S S=\"Error\">cat: No such file_x000D__x000A_</S></Objs>\n";
+        assert_eq!(strip_clixml(raw), "cat: No such file");
+    }
 }

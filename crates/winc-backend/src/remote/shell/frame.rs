@@ -8,6 +8,8 @@ use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
 
+use super::StreamEvent;
+
 /// 每段标准输入/输出的建议分片大小（32 KiB）。
 pub(super) const FRAME_CHUNK: usize = 32 << 10;
 /// 单帧允许的最大长度（8 MiB）。
@@ -158,22 +160,15 @@ impl Framer {
         write_frame(&mut *writer, kind, payload)
     }
 
+    #[cfg_attr(windows, allow(dead_code))]
     pub(super) fn read(&mut self) -> io::Result<Option<(u8, Vec<u8>)>> {
         read_frame(&mut self.reader)
     }
 }
 
-/// 在一个独立 `Framer` 上执行一次带静态 `stdin` 的命令，通过 `event_tx` 流式输出。
-pub(super) enum StreamEvent {
-    Stdout(Vec<u8>),
-    #[cfg_attr(not(windows), allow(dead_code))]
-    Stderr(Vec<u8>),
-    Exit(i32),
-    Error(io::Error),
-}
-
 /// 在 `framer` 上发送命令 `script` 及初始 `stdin`（如果不保持打开则同时发 `E`）。
 /// 返回读取输出直到 `X` 结束的线程和输入通道（仅 `keep_stdin` 时有值）。
+#[cfg_attr(windows, allow(dead_code))]
 pub(super) fn run_round_trip(
     framer: &mut Framer,
     script: &[u8],
@@ -311,12 +306,11 @@ pub(super) fn pump_streaming(
     Err(result.unwrap_err())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::process::{Command, Stdio};
 
-    #[cfg(unix)]
     #[test]
     fn frame_shell_runs_multiple_commands_with_nul_bytes() {
         let mut child = Command::new("sh")
