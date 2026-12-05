@@ -107,8 +107,43 @@ pub fn home_dir(dir: &Path) -> Option<PathBuf> {
 /// 的路径，找不到的为 `None`；无法查询时返回 `None`。要等远端应答，在后台线程上调用。
 pub fn find_programs(target: &Target, names: &[String]) -> Option<Vec<Option<PathBuf>>> {
     let root = winc_backend::virtual_path(target, b"/");
-    // Windows 主机上没有 `sh`：由服务进程按 `PATH` 和 `PATHEXT` 逐个查找，没找到时以 1 退出。
+    // Windows 主机上没有 `sh`：有服务进程时由它按 `PATH` 和 `PATHEXT` 查找，SSH 命令模式用 PowerShell `Get-Command`。
     if on_windows(target) {
+        if !remote::has_server(target) {
+            const PS_WHICH: &str = concat!(
+                "foreach($n in $args){",
+                "$c=Get-Command $n -CommandType Application -ErrorAction SilentlyContinue|Select-Object -First 1;",
+                "if($c){Write-Output $c.Path}else{Write-Output ''}}"
+            );
+            let exec = names.iter().fold(
+                Exec::new("powershell")
+                    .arg("-NoLogo")
+                    .arg("-NoProfile")
+                    .arg("-NonInteractive")
+                    .arg("-Command")
+                    .arg(PS_WHICH),
+                |exec, name| exec.arg(name),
+            );
+            let out = ask(&root, &exec)?;
+            let lines: Vec<&str> = out.lines().map(str::trim).collect();
+            if lines.len() != names.len() {
+                return None;
+            }
+            return Some(
+                lines
+                    .into_iter()
+                    .map(|line| {
+                        (!line.is_empty())
+                            .then(|| {
+                                winc_backend::host_path::from_windows_text(line)
+                                    .and_then(|wire| winc_backend::host_path::windows_text(&wire))
+                                    .map(PathBuf::from)
+                            })
+                            .flatten()
+                    })
+                    .collect(),
+            );
+        }
         let which = |name: &String| match run(&root, &Exec::this_server().arg("which").arg(name))? {
             (Some(0), found) => {
                 let wire = found.lines().next()?.trim();
