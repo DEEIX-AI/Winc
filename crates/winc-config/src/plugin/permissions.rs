@@ -1,0 +1,171 @@
+//! 声明式插件的进程权限。
+
+use winc_i18n::t;
+
+use crate::{Json, split_tool_command};
+
+use super::references;
+
+/// 可以启动的程序范围。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Permission {
+    /// 可以启动任意程序。
+    Process,
+    /// 只允许启动指定名称的程序。
+    Program(String),
+}
+
+impl Permission {
+    /// 读取清单或状态文件中的权限条目。
+    pub fn from_json(value: &Json) -> Option<Self> {
+        if value.as_str() == Some("process") {
+            return Some(Self::Process);
+        }
+        let object = value.as_object()?;
+        if object.len() != 2 || value.get("kind")?.as_str()? != "process" {
+            return None;
+        }
+        let name = value.get("command")?.as_str()?;
+        (!name.is_empty()
+            && !matches!(name, "." | "..")
+            && name
+                .chars()
+                .all(|c| c.is_alphanumeric() || "._-+".contains(c)))
+        .then(|| Self::Program(name.to_owned()))
+    }
+
+    /// 返回可写回状态文件的权限条目。
+    pub fn to_json(&self) -> Json {
+        match self {
+            Self::Process => Json::String("process".into()),
+            Self::Program(command) => Json::object([
+                ("kind", Json::String("process".into())),
+                ("command", Json::String(command.clone())),
+            ]),
+        }
+    }
+
+    /// 返回确认框中权限的名称。
+    pub fn label(&self) -> String {
+        match self {
+            Self::Process => t!("settings-plugin-permission-process").to_owned(),
+            Self::Program(name) => t!("settings-plugin-permission-program", name = name.as_str()),
+        }
+    }
+}
+
+/// 命令行是否只包含一个程序和普通参数。
+///
+/// 引号可包住空白。引用的设置值在执行时作为文字处理，不能构成程序名。
+pub fn plain_program(line: &str) -> Option<String> {
+    let (mut program, mut quote) = (String::new(), None);
+    let (mut first, mut started) = (true, false);
+    let safe = super::substitute(line, |reference| match reference {
+        super::Reference::Unknown(_) => None,
+        _ => Some("\u{1}".to_owned()),
+    })?;
+    let mut rest = safe.as_str();
+    let mut word_start = true;
+    while let Some(c) = rest.chars().next() {
+        if c == '\u{1}' {
+            if first {
+                return None;
+            }
+            rest = &rest[1..];
+            word_start = false;
+            continue;
+        }
+        rest = &rest[c.len_utf8()..];
+        if quote.is_none() && word_start && c == '@' {
+            return None;
+        }
+        word_start = quote.is_none() && matches!(c, ' ' | '\t');
+        match c {
+            '\r'
+            | '\n'
+            | '\0'
+            | '$'
+            | '`'
+            | '%'
+            | '!'
+            | '\u{2018}'..='\u{201f}'
+            | '&'
+            | '|'
+            | ';'
+            | '<'
+            | '>'
+            | '^' => return None,
+            '\\' if quote != Some('\'') && rest.starts_with(['\'', '"']) => return None,
+            '\'' | '"' if quote == Some(c) => quote = None,
+            '\'' | '"' if quote.is_none() => {
+                started = true;
+                quote = Some(c);
+            }
+            ' ' | '\t' if quote.is_none() => {
+                if started {
+                    first = false;
+                }
+            }
+            c if quote.is_none() && !c.is_alphanumeric() && !"._-+/\\:=,@".contains(c) => {
+                return None;
+            }
+            c => {
+                started = true;
+                if first {
+                    program.push(c);
+                }
+            }
+        }
+    }
+    (quote.is_none() && !program.is_empty()).then_some(program)
+}
+
+fn program_name(program: &str, windows: bool) -> &str {
+    if windows {
+        let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+        return name
+            .get(..name.len().saturating_sub(4))
+            .filter(|prefix| name[prefix.len()..].eq_ignore_ascii_case(".exe"))
+            .unwrap_or(name);
+    }
+    program.rsplit('/').next().unwrap_or(program)
+}
+
+/// 是否有权限通过 shell 执行该命令行。
+pub fn permits(permissions: &[Permission], line: &str, windows: bool) -> bool {
+    covered(permissions, windows, || plain_program(line))
+}
+
+/// 是否有权限直接启动工具命令。占位符在拆分后仍是普通参数。
+pub fn permits_tool(permissions: &[Permission], line: &str, windows: bool) -> bool {
+    covered(permissions, windows, || {
+        let program = split_tool_command(line, None).ok()?.into_iter().next()?;
+        (!program.is_empty() && references(&program).all(|(_, reference)| reference.is_none()))
+            .then_some(program)
+    })
+}
+
+fn covered(
+    permissions: &[Permission],
+    windows: bool,
+    program: impl FnOnce() -> Option<String>,
+) -> bool {
+    if permissions.contains(&Permission::Process) {
+        return true;
+    }
+    let Some(program) = program() else {
+        return false;
+    };
+    let program = program_name(&program, windows);
+    permissions.iter().any(|permission| {
+        let Permission::Program(name) = permission else {
+            return false;
+        };
+        let name = program_name(name, windows);
+        if windows {
+            program.eq_ignore_ascii_case(name)
+        } else {
+            program == name
+        }
+    })
+}

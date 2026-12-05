@@ -30,8 +30,8 @@ use winc_core::text::Lines;
 pub use winc_core::text::MAX_LINE_CHARS;
 
 pub use lang::{
-    Language, by_id, detect, detect_with_first_line, fence, find, languages,
-    set_extension_languages, unrecognized_extension,
+    Language, LanguageDefinition, by_id, detect, detect_with_first_line, fence,
+    find, languages, set_extension_languages, unrecognized_extension,
 };
 pub use lexer::{Token, TokenKind};
 

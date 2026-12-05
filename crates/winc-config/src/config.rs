@@ -1375,6 +1375,11 @@ pub fn themes_dir() -> Option<PathBuf> {
     config_dir().map(|dir| dir.join("themes"))
 }
 
+/// 返回配置文件旁的插件目录。无法确定配置目录时返回 `None`。
+pub fn plugins_dir() -> Option<PathBuf> {
+    config_dir().map(|dir| dir.join("plugins"))
+}
+
 /// 返回项目配置文件的路径：`root`（打开的目录）下的 `.winc/config.json`。
 pub fn project_config_path(root: &Path) -> PathBuf {
     root.join(".winc").join("config.json")

@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 use std::sync::{PoisonError, RwLock};
 
 mod generated;
+mod plugins;
+pub use plugins::LanguageDefinition;
 
 /// 一种语言的元数据，全部是静态数据。
 #[derive(Debug)]

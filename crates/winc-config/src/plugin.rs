@@ -1,0 +1,459 @@
+//! 读取和校验声明式插件清单。
+
+use std::path::{Path, PathBuf};
+
+use winc_i18n::t;
+
+use crate::{Json, RunConfig, compare_versions, run};
+
+mod languages;
+mod permissions;
+mod settings;
+mod variables;
+
+pub use permissions::{Permission, permits, permits_tool, plain_program};
+pub use settings::{Setting, SettingType, setting_text};
+pub use variables::{ContextVariable, Reference, references, substitute};
+
+/// 插件清单及其中可以使用的贡献。
+#[derive(Debug)]
+pub struct Plugin {
+    /// 插件标识。
+    pub id: String,
+    /// 显示名称。
+    pub name: String,
+    /// 插件版本。
+    pub version: String,
+    /// 支持的 Winc 版本范围。
+    pub winc: String,
+    /// 插件说明。
+    pub description: String,
+    /// 声明的权限。
+    pub permissions: Vec<Permission>,
+    /// 当前 Winc 版本是否满足要求。
+    pub compatible: bool,
+    /// 相对于插件目录的主题文件。
+    pub themes: Vec<PathBuf>,
+    /// 语言新增的文件类型。
+    pub languages: Vec<FileTypes>,
+    /// 新增语言的声明。
+    pub definitions: Vec<winc_syntax::LanguageDefinition>,
+    /// 插件声明的设置。
+    pub settings: Vec<Setting>,
+    /// 语言服务器命令。
+    pub language_servers: Vec<Tool>,
+    /// 格式化命令。
+    pub formatters: Vec<Tool>,
+    /// 修复命令。
+    pub fixers: Vec<Tool>,
+    /// 按键与命令标识。
+    pub keybindings: Vec<(String, String)>,
+    /// 可运行的命令。
+    pub commands: Vec<Command>,
+    /// 被忽略的清单项及其原因。
+    pub problems: Vec<String>,
+}
+
+/// 一种语言可识别的扩展名和文件名。
+#[derive(Debug)]
+pub struct FileTypes {
+    /// 语言标识。
+    pub language: String,
+    /// 无点号的扩展名。
+    pub extensions: Vec<String>,
+    /// 完整文件名。
+    pub file_names: Vec<String>,
+}
+
+/// 一种语言使用的工具命令。
+#[derive(Debug)]
+pub struct Tool {
+    /// 语言标识。
+    pub language: String,
+    /// 工具命令行。
+    pub command: String,
+}
+
+/// 插件提供的程序命令。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Command {
+    /// 插件内的命令标识。
+    pub id: String,
+    /// 运行配置，名称用于显示。
+    pub run: RunConfig,
+    /// 是否优先在终端里运行。
+    pub terminal: bool,
+}
+
+impl Plugin {
+    /// 解析 JSONC 清单，按 `winc_version` 判断兼容性。逐项报告无效贡献。
+    ///
+    /// # Errors
+    ///
+    /// 清单不是对象，或标识、名称、版本范围、权限等公共字段不合法时返回错误。
+    pub fn parse(text: &str, winc_version: &str) -> Result<Self, String> {
+        let invalid = |field| t!("config-plugin-invalid", field = field);
+        let (root, _) = Json::parse_jsonc(text).ok_or_else(|| invalid("plugin.json"))?;
+        let field = |name| text_field(&root, name).ok_or_else(|| invalid(name));
+        let id =
+            field("id").and_then(|id| valid_id(&id).then_some(id).ok_or_else(|| invalid("id")))?;
+        let name = field("name")?;
+        let version = field("version")?;
+        if !valid_version(&version) {
+            return Err(invalid("version"));
+        }
+        let winc = field("winc")?;
+        let compatible = in_range(winc_version, &winc).ok_or_else(|| invalid("winc"))?;
+        let description = match root.get("description") {
+            Some(value) => run::text(value).ok_or_else(|| invalid("description"))?,
+            None => String::new(),
+        };
+        let mut permissions = Vec::new();
+        if let Some(value) = root.get("permissions") {
+            for item in value.as_array().ok_or_else(|| invalid("permissions"))? {
+                let permission = Permission::from_json(item).ok_or_else(|| {
+                    t!(
+                        "config-plugin-unknown-permission",
+                        permission = item.compact()
+                    )
+                })?;
+                permissions.push(permission);
+            }
+        }
+        permissions.sort_unstable();
+        permissions.dedup();
+        let mut plugin = Self {
+            id,
+            name,
+            version,
+            winc,
+            description,
+            permissions,
+            compatible,
+            themes: Vec::new(),
+            languages: Vec::new(),
+            definitions: Vec::new(),
+            settings: Vec::new(),
+            language_servers: Vec::new(),
+            formatters: Vec::new(),
+            fixers: Vec::new(),
+            keybindings: Vec::new(),
+            commands: Vec::new(),
+            problems: Vec::new(),
+        };
+        if let Some(contributes) = root.get("contributes") {
+            if let Some(fields) = contributes.as_object() {
+                for field in fields.keys() {
+                    if ![
+                        "themes",
+                        "languages",
+                        "settings",
+                        "languageServers",
+                        "formatters",
+                        "fixers",
+                        "keybindings",
+                        "commands",
+                    ]
+                    .contains(&field.as_str())
+                    {
+                        plugin.problems.push(invalid(field));
+                    }
+                }
+                plugin.themes = items(contributes, "themes", &mut plugin.problems, |item| {
+                    Some(relative_path(item.as_str()?)?.to_path_buf())
+                });
+                for entry in items(
+                    contributes,
+                    "languages",
+                    &mut plugin.problems,
+                    languages::parse,
+                ) {
+                    match entry {
+                        languages::Entry::Files(files) => plugin.languages.push(files),
+                        languages::Entry::Definition(definition) => {
+                            plugin.definitions.push(definition)
+                        }
+                    }
+                }
+                let mut keys = std::collections::BTreeSet::new();
+                plugin.settings = items(contributes, "settings", &mut plugin.problems, |item| {
+                    let setting = Setting::parse(item)?;
+                    keys.insert(setting.key.clone()).then_some(setting)
+                });
+                plugin.language_servers =
+                    items(contributes, "languageServers", &mut plugin.problems, tool);
+                plugin.formatters = items(contributes, "formatters", &mut plugin.problems, tool);
+                plugin.fixers = items(contributes, "fixers", &mut plugin.problems, tool);
+                plugin.keybindings =
+                    items(contributes, "keybindings", &mut plugin.problems, |item| {
+                        Some((text_field(item, "key")?, text_field(item, "command")?))
+                    });
+                plugin.commands = items(contributes, "commands", &mut plugin.problems, command);
+                plugin.validate_programs();
+            } else {
+                plugin.problems.push(invalid("contributes"));
+            }
+        }
+        Ok(plugin)
+    }
+}
+
+impl Plugin {
+    fn validate_programs(&mut self) {
+        let keep =
+            |field: &str, line: &str, extra: &[&str], shell: bool, problems: &mut Vec<String>| {
+                for reference in std::iter::once(line)
+                    .chain(extra.iter().copied())
+                    .flat_map(references)
+                    .filter_map(|(_, reference)| reference)
+                {
+                    let invalid = match reference {
+                        Reference::Setting(key) => {
+                            if !self.settings.iter().any(|setting| setting.key == key) {
+                                problems.push(t!(
+                                    "config-plugin-unknown-setting",
+                                    field = field,
+                                    key = key
+                                ));
+                                return false;
+                            }
+                            continue;
+                        }
+                        Reference::Context(_) if shell => continue,
+                        Reference::Context(variable) => variables::variable_name(variable),
+                        Reference::Unknown(name) => name,
+                    };
+                    problems.push(t!(
+                        "config-plugin-unknown-variable",
+                        field = field,
+                        name = invalid
+                    ));
+                    return false;
+                }
+                let permit = if shell { permits } else { permits_tool };
+                if ![false, true]
+                    .into_iter()
+                    .any(|windows| permit(&self.permissions, line, windows))
+                {
+                    problems.push(t!(
+                        "config-plugin-uncovered-command",
+                        field = field,
+                        command = line
+                    ));
+                    return false;
+                }
+                true
+            };
+        for (field, tools) in [
+            ("languageServers", &mut self.language_servers),
+            ("formatters", &mut self.formatters),
+            ("fixers", &mut self.fixers),
+        ] {
+            tools.retain(|tool| keep(field, &tool.command, &[], false, &mut self.problems));
+        }
+        self.commands.retain(|item| {
+            let run = &item.run;
+            let extra: Vec<_> = run
+                .args
+                .iter()
+                .map(String::as_str)
+                .chain(run.cwd.as_deref())
+                .chain(run.env.iter().map(|(_, value)| value.as_str()))
+                .collect();
+            keep("commands", &run.command, &extra, true, &mut self.problems)
+        });
+    }
+}
+
+/// 校验插件和命令使用的标识。
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id != "."
+        && id != ".."
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b".-_".contains(&b))
+        && relative_path(id).is_some()
+}
+
+/// 校验可在各平台使用的相对路径。
+pub fn relative_path(text: &str) -> Option<&Path> {
+    let valid = text.split('/').all(|part| {
+        let stem = part
+            .split('.')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_uppercase();
+        !part.is_empty()
+            && !part.ends_with(['.', ' '])
+            && !part
+                .chars()
+                .any(|c| c.is_control() || r#"\:<>"|?*"#.contains(c))
+            && !matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+            && !["COM", "LPT"].iter().any(|prefix| {
+                stem.strip_prefix(prefix).is_some_and(|suffix| {
+                    matches!(
+                        suffix,
+                        "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                    )
+                })
+            })
+    });
+    valid.then(|| Path::new(text))
+}
+
+fn valid_version(version: &str) -> bool {
+    let identifier = |part: &str| {
+        !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
+    let number = |part: &str| {
+        !part.is_empty()
+            && (part.len() == 1 || !part.starts_with('0'))
+            && part.bytes().all(|b| b.is_ascii_digit())
+            && part.parse::<u64>().is_ok()
+    };
+    let (value, build) = version
+        .split_once('+')
+        .map_or((version, None), |(a, b)| (a, Some(b)));
+    let (core, pre) = value
+        .split_once('-')
+        .map_or((value, None), |(a, b)| (a, Some(b)));
+    core.split('.').count() == 3
+        && core.split('.').all(number)
+        && build.is_none_or(|build| build.split('.').all(identifier))
+        && pre.is_none_or(|pre| {
+            pre.split('.').all(|part| {
+                identifier(part)
+                    && (!part.bytes().all(|b| b.is_ascii_digit())
+                        || part.len() == 1
+                        || !part.starts_with('0'))
+            })
+        })
+}
+
+fn in_range(version: &str, range: &str) -> Option<bool> {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    let mut compatible = true;
+    for part in range.split(',') {
+        let part = part.trim();
+        let (op, bound) = [">=", "<=", ">", "<", "="]
+            .into_iter()
+            .find_map(|op| part.strip_prefix(op).map(|bound| (op, bound.trim())))
+            .unwrap_or(("=", part));
+        if !valid_version(bound) {
+            return None;
+        }
+        let order = compare_versions(version, bound);
+        compatible &= match op {
+            ">=" => order != Less,
+            "<=" => order != Greater,
+            ">" => order == Greater,
+            "<" => order == Less,
+            _ => order == Equal,
+        };
+    }
+    Some(compatible)
+}
+
+fn items<T>(
+    root: &Json,
+    field: &str,
+    problems: &mut Vec<String>,
+    mut parse: impl FnMut(&Json) -> Option<T>,
+) -> Vec<T> {
+    let Some(value) = root.get(field) else {
+        return Vec::new();
+    };
+    let Some(items) = value.as_array() else {
+        problems.push(t!("config-plugin-invalid", field = field));
+        return Vec::new();
+    };
+    items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            parse(item).or_else(|| {
+                problems.push(t!(
+                    "config-plugin-invalid-entry",
+                    field = field,
+                    index = index + 1
+                ));
+                None
+            })
+        })
+        .collect()
+}
+
+fn strings(item: &Json, field: &str) -> Option<Vec<String>> {
+    match item.get(field) {
+        Some(value) => value.as_array()?.iter().map(run::text).collect(),
+        None => Some(Vec::new()),
+    }
+}
+
+fn text_field(item: &Json, field: &str) -> Option<String> {
+    run::text(item.get(field)?).filter(|text| !text.trim().is_empty())
+}
+
+fn language(item: &Json) -> Option<String> {
+    text_field(item, "language").filter(|id| valid_id(id))
+}
+
+fn file_types(item: &Json, language: String) -> Option<FileTypes> {
+    let extensions = strings(item, "extensions")?;
+    let file_names = strings(item, "fileNames")?;
+    let name = |name: &String| !name.contains('/') && relative_path(name).is_some();
+    if !extensions.iter().all(|ext| !ext.contains('.') && name(ext)) || !file_names.iter().all(name)
+    {
+        return None;
+    }
+    Some(FileTypes {
+        language,
+        extensions,
+        file_names,
+    })
+}
+
+fn tool(item: &Json) -> Option<Tool> {
+    Some(Tool {
+        language: language(item)?,
+        command: text_field(item, "command")?,
+    })
+}
+
+fn command(item: &Json) -> Option<Command> {
+    let id = text_field(item, "id").filter(|id| valid_id(id))?;
+    let title = text_field(item, "title")?;
+    let terminal = match item.get("in")?.as_str()? {
+        "terminal" => true,
+        "background" => false,
+        _ => return None,
+    };
+    let run = run::parse_fields(item, title, true, &mut Vec::new())?;
+    if run.cwd.as_deref().is_some_and(|cwd| !valid_cwd(cwd)) {
+        return None;
+    }
+    Some(Command { id, run, terminal })
+}
+
+fn valid_cwd(cwd: &str) -> bool {
+    let candidate = if let Some(tail) = cwd
+        .strip_prefix("${file:dir}")
+        .or_else(|| cwd.strip_prefix("${project:root}"))
+    {
+        if tail.is_empty() {
+            return true;
+        }
+        let Some(tail) = tail.strip_prefix('/') else {
+            return false;
+        };
+        tail
+    } else {
+        cwd
+    };
+    let replaced = substitute(candidate, |_| Some("value".to_owned()));
+    replaced.is_some_and(|path| path == "." || relative_path(&path).is_some())
+}
+
+#[cfg(test)]
+mod tests;

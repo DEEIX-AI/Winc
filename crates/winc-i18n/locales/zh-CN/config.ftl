@@ -94,3 +94,11 @@ config-label-repository-scan-depth = 仓库扫描深度
 config-label-ai-timeout = 等待模型响应的秒数
 config-label-lines = 行数
 config-label-contrast = 对比度
+
+config-plugin-invalid = 插件字段无效：{ $field }
+config-plugin-unknown-permission = 未知的插件权限：{ $permission }
+config-plugin-invalid-entry = { $field } 的第 { $index } 项无效
+
+config-plugin-unknown-setting = { $field }：未知设置 { $key }
+config-plugin-unknown-variable = { $field }：未知变量 { $name }
+config-plugin-uncovered-command = { $field }：权限未覆盖 { $command }

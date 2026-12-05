@@ -94,3 +94,11 @@ config-label-repository-scan-depth = repository scan depth
 config-label-ai-timeout = model response timeout in seconds
 config-label-lines = line count
 config-label-contrast = contrast
+
+config-plugin-invalid = Invalid plugin field: { $field }
+config-plugin-unknown-permission = Unknown plugin permission: { $permission }
+config-plugin-invalid-entry = Invalid entry { $index } in { $field }
+
+config-plugin-unknown-setting = { $field }: Unknown setting { $key }
+config-plugin-unknown-variable = { $field }: Unknown variable { $name }
+config-plugin-uncovered-command = { $field }: Permission does not cover { $command }

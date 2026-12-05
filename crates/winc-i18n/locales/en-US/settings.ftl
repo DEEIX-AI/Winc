@@ -617,3 +617,6 @@ settings-imported-ignored = { $count ->
 }
 settings-import-invalid = “{ $name }” isn’t a valid settings file
 settings-import-failed = Couldn’t import settings: { $error }
+
+settings-plugin-permission-process = Start programs
+settings-plugin-permission-program = Start { $name }

@@ -1,0 +1,94 @@
+//! 插件命令和工具命令中的变量。
+
+/// 插件命令可使用的当前文件与项目变量。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextVariable {
+    /// 文件的绝对路径。
+    FilePath,
+    /// 文件所在目录。
+    FileDir,
+    /// 文件名。
+    FileName,
+    /// 去掉最后一个扩展名的文件名。
+    FileStem,
+    /// 主光标的行号，从一开始。
+    FileLine,
+    /// 当前项目的根目录。
+    ProjectRoot,
+}
+
+/// 插件贡献中的引用。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reference<'a> {
+    /// 插件设置的标识。
+    Setting(&'a str),
+    /// 当前文件或项目的值。
+    Context(ContextVariable),
+    /// 插件变量的名称无法识别。
+    Unknown(&'a str),
+}
+
+/// 按出现顺序返回插件变量，并保留变量之前的原文。
+pub fn references(mut text: &str) -> impl Iterator<Item = (&str, Option<Reference<'_>>)> {
+    std::iter::from_fn(move || {
+        if text.is_empty() {
+            return None;
+        }
+        for (start, _) in text.match_indices("${") {
+            let Some((name, tail)) = text[start + 2..].split_once('}') else {
+                break;
+            };
+            let variable = match name {
+                "file:path" => ContextVariable::FilePath,
+                "file:dir" => ContextVariable::FileDir,
+                "file:name" => ContextVariable::FileName,
+                "file:stem" => ContextVariable::FileStem,
+                "file:line" => ContextVariable::FileLine,
+                "project:root" => ContextVariable::ProjectRoot,
+                _ => {
+                    let reference = if let Some(key) = name.strip_prefix("setting:") {
+                        Reference::Setting(key)
+                    } else if name.starts_with("file:") || name.starts_with("project:") {
+                        Reference::Unknown(name)
+                    } else {
+                        continue;
+                    };
+                    let before = &text[..start];
+                    text = tail;
+                    return Some((before, Some(reference)));
+                }
+            };
+            let before = &text[..start];
+            text = tail;
+            return Some((before, Some(Reference::Context(variable))));
+        }
+        Some((std::mem::take(&mut text), None))
+    })
+}
+
+/// 替换引用，其他文字保持原样。任一变量没有值时返回 `None`。
+pub fn substitute(
+    text: &str,
+    mut value: impl FnMut(Reference<'_>) -> Option<String>,
+) -> Option<String> {
+    let mut output = String::with_capacity(text.len());
+    for (before, reference) in references(text) {
+        output.push_str(before);
+        if let Some(reference) = reference {
+            output.push_str(&value(reference)?);
+        }
+    }
+    Some(output)
+}
+
+/// 返回引用的原始名称。
+pub(super) fn variable_name(variable: ContextVariable) -> &'static str {
+    match variable {
+        ContextVariable::FilePath => "file:path",
+        ContextVariable::FileDir => "file:dir",
+        ContextVariable::FileName => "file:name",
+        ContextVariable::FileStem => "file:stem",
+        ContextVariable::FileLine => "file:line",
+        ContextVariable::ProjectRoot => "project:root",
+    }
+}
