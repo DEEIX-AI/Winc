@@ -13,6 +13,7 @@ mod forward;
 mod host;
 mod running;
 mod server;
+mod shell;
 #[cfg(test)]
 mod tests;
 mod wire;
@@ -35,6 +36,7 @@ pub use running::{Feed, Running, Stopper, spawn};
 #[cfg(feature = "test-support")]
 pub use server::{Builtin, register_builtin};
 pub use server::{answer_from_server, serve};
+pub use shell::Capabilities;
 pub(crate) use wire::MAX_READ;
 use wire::{Frame, Reader, Writer, kind};
 
@@ -48,6 +50,8 @@ use crate::fs::{Kind, Metadata, SaveError};
 pub struct Connection {
     link: Arc<Link>,
     reader: Option<thread::JoinHandle<()>>,
+    /// SSH 命令传输连接；为 `None` 时走 `winc-server` 帧协议（`link`）。
+    shell: Option<Arc<shell::ShellTransport>>,
     /// 对端主机的系统和登录 shell；建立在其他字节流上的连接（见 [`Connection::over`]）为 Unix。
     host: Host,
 }
@@ -91,6 +95,25 @@ struct Waiting {
 }
 
 impl Link {
+    /// 用于 SSH 命令模式的占位连接：不启动任何线程，不产生请求。
+    fn inert() -> Arc<Self> {
+        Arc::new(Self {
+            output: Mutex::new(None),
+            waiting: Mutex::new(Waiting {
+                next: 0,
+                replies: HashMap::new(),
+                closed: true,
+            }),
+            child: Mutex::new(None),
+            shutting: AtomicBool::new(true),
+            sent: AtomicU64::new(0),
+            on_close: Mutex::new(None),
+            heard: Mutex::new(Instant::now()),
+            stalled: AtomicBool::new(false),
+            on_stall: Mutex::new(None),
+        })
+    }
+
     /// 登记一个新请求并写出，返回请求号和接收其应答的一端。
     fn send(&self, kind: u8, payload: &[u8]) -> io::Result<(u32, mpsc::Receiver<Frame>)> {
         let (sender, receiver) = mpsc::channel();
@@ -377,8 +400,48 @@ impl Connection {
         Self {
             link,
             reader: Some(reader),
+            shell: None,
             host: Host::Unix,
         }
+    }
+
+    /// 通过 SSH 命令模式连接到 `target`（无需在远端部署 `winc-server`）。
+    ///
+    /// # Errors
+    ///
+    /// 登录失败、用户中止或远端既不支持 `sh` 也不支持 PowerShell 时返回 [`ConnectError`]。
+    pub fn connect_shell(
+        target: &Target,
+        options: Ssh,
+        prepare: &dyn Fn(&mut Command),
+        abort: &Abort,
+    ) -> Result<Self, ConnectError> {
+        let transport = shell::ShellTransport::connect(target, options, prepare, abort)?;
+        let host = transport.host();
+        Ok(Self {
+            link: Link::inert(),
+            reader: None,
+            shell: Some(transport),
+            host,
+        })
+    }
+
+    /// 供测试使用的本机 `sh` 模拟 SSH 命令连接，不启动真实 `ssh`。
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn local_shell() -> Self {
+        let transport = shell::ShellTransport::local_sh();
+        let host = transport.host();
+        Self {
+            link: Link::inert(),
+            reader: None,
+            shell: Some(transport),
+            host,
+        }
+    }
+
+    /// 连接是否运行着 `winc-server` 服务进程（SSH 命令模式时返回 `false`）。
+    pub fn has_server(&self) -> bool {
+        self.shell.is_none()
     }
 
     /// 对端主机的系统和登录 shell。
@@ -403,12 +466,20 @@ impl Connection {
     /// 设置连接意外中断（对端退出、`ssh` 因网络中断结束）时调用的函数，在读取应答的线程上
     /// 调用一次；本程序主动断开时不调用。已有的函数被替换。
     pub fn on_close(&self, hook: impl FnOnce() + Send + 'static) {
+        if let Some(shell) = &self.shell {
+            shell.on_close(hook);
+            return;
+        }
         *(self.link.on_close.lock()).unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
     }
 
     /// 设置「对端是否迟迟没有动静」（见 [`is_stalled`]）变化时调用的函数，在连接自己的线程上
     /// 调用；已有的函数被替换。
     pub fn on_stall(&self, hook: impl Fn() + Send + 'static) {
+        if let Some(shell) = &self.shell {
+            shell.on_stall(hook);
+            return;
+        }
         *(self.link.on_stall.lock()).unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
     }
 
@@ -468,6 +539,10 @@ impl Connection {
         cancel: &dyn Fn() -> bool,
         answer: &dyn Fn(&Ask) -> Option<Vec<u8>>,
     ) -> io::Result<Output> {
+        if let Some(shell) = &self.shell {
+            let _ = answer;
+            return shell.exec_command(exec, cancel);
+        }
         let (id, replies) = self.link.send(kind::EXEC, &exec.encode())?;
         let mut output = Output::default();
         let mut asked = false;
@@ -598,7 +673,13 @@ impl Link {
 impl Connection {
     /// 在后台线程上断开，调用方不等待。
     fn shutdown_in_background(self: Arc<Self>) {
-        thread::spawn(move || self.link.shutdown());
+        thread::spawn(move || {
+            if let Some(shell) = &self.shell {
+                shell.shutdown();
+            } else {
+                self.link.shutdown();
+            }
+        });
     }
 }
 
@@ -606,6 +687,13 @@ impl Drop for Connection {
     /// 立即让等待中的请求失败并关闭输入；等对端退出、回收子进程在后台线程上进行：最后一个
     /// 引用可能在界面线程上被丢弃（例如停止监视时）。
     fn drop(&mut self) {
+        if let Some(shell) = self.shell.take() {
+            let close = move || shell.shutdown();
+            if let Err(close) = spawn_or_return(close) {
+                close();
+            }
+            return;
+        }
         self.link.shutting.store(true, Ordering::Relaxed);
         self.link.close();
         let (link, reader) = (Arc::clone(&self.link), self.reader.take());
@@ -622,6 +710,10 @@ impl Connection {
     ///
     /// 直接丢弃连接时同样的事在后台进行，调用方不等待。
     pub fn close(mut self) {
+        if let Some(shell) = self.shell.take() {
+            shell.shutdown();
+            return;
+        }
         self.link.reap(self.reader.take());
     }
 }
@@ -993,7 +1085,27 @@ pub fn is_connected(target: &Target) -> bool {
     let connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
     (connections.as_ref())
         .and_then(|all| all.get(target))
-        .is_some_and(|connection| !connection.link.closed())
+        .is_some_and(|connection| match &connection.shell {
+            Some(shell) => !shell.is_closed(),
+            None => !connection.link.closed(),
+        })
+}
+
+/// 到 `target` 的连接是否运行着 `winc-server` 服务进程；未连接或使用 SSH 命令模式时返回 `false`。
+pub fn has_server(target: &Target) -> bool {
+    let connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    (connections.as_ref())
+        .and_then(|all| all.get(target))
+        .is_some_and(|connection| connection.has_server())
+}
+
+/// 返回 SSH 命令模式连接 `target` 探测到的远端主机能力；未连接或使用 `winc-server` 时返回 `None`。
+pub fn capabilities(target: &Target) -> Option<Capabilities> {
+    let connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    (connections.as_ref())
+        .and_then(|all| all.get(target))
+        .and_then(|connection| connection.shell.as_ref())
+        .map(|shell| shell.capabilities())
 }
 
 /// 是否到 `target` 的连接上有请求在等待，而对端已有 20 秒没有任何动静：网络多半已经
@@ -1002,8 +1114,9 @@ pub fn is_stalled(target: &Target) -> bool {
     let connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
     (connections.as_ref())
         .and_then(|all| all.get(target))
-        .is_some_and(|connection| {
-            !connection.link.closed() && connection.link.stalled.load(Ordering::Relaxed)
+        .is_some_and(|connection| match &connection.shell {
+            Some(shell) => shell.is_stalled(),
+            None => !connection.link.closed() && connection.link.stalled.load(Ordering::Relaxed),
         })
 }
 
@@ -1014,14 +1127,20 @@ pub fn requests(target: &Target) -> u64 {
     let connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
     (connections.as_ref())
         .and_then(|all| all.get(target))
-        .map_or(0, |connection| connection.link.sent.load(Ordering::Relaxed))
+        .map_or(0, |connection| match &connection.shell {
+            Some(shell) => shell.sent(),
+            None => connection.link.sent.load(Ordering::Relaxed),
+        })
 }
 
 /// 返回有可用连接的各个目标，按名字排序。
 pub fn connected() -> Vec<Target> {
     let connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
     let mut targets: Vec<Target> = (connections.iter().flatten())
-        .filter(|(_, connection)| !connection.link.closed())
+        .filter(|(_, connection)| match &connection.shell {
+            Some(shell) => !shell.is_closed(),
+            None => !connection.link.closed(),
+        })
         .map(|(target, _)| target.clone())
         .collect();
     targets.sort_by(|a, b| a.as_str().cmp(b.as_str()));
@@ -1131,6 +1250,14 @@ fn control_path() -> Option<String> {
 /// `ControlMaster=no` 使它只使用已有的连接，自己不成为被复用的一方；已有的连接不在了，或
 /// 服务器不允许再开会话时，`ssh` 自行改为单独登录。
 pub fn shared(target: &Target) -> Option<[String; 4]> {
+    if let Some(path) = shell::shared_socket(target) {
+        return Some([
+            "-o".to_owned(),
+            "ControlMaster=no".to_owned(),
+            "-o".to_owned(),
+            format!("ControlPath={path}"),
+        ]);
+    }
     let known = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
     let path = control_path().filter(|_| known.contains(target))?;
     Some([

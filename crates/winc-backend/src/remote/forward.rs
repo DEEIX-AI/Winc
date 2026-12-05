@@ -158,10 +158,50 @@ fn listening(target: &Target, host: &str, port: u16) -> io::Result<String> {
         "::" => &["::1", "127.0.0.1"],
         host => &[host][..],
     };
-    let exec = candidates.iter().fold(
-        Exec::this_server().arg("listening").arg(port.to_string()),
-        |exec, address| exec.arg(address),
-    );
+    let exec = if super::has_server(target) {
+        candidates.iter().fold(
+            Exec::this_server().arg("listening").arg(port.to_string()),
+            |exec, address| exec.arg(address),
+        )
+    } else if super::host(target).is_some_and(super::Host::is_windows) {
+        const PS_LISTEN: &str = concat!(
+            "$p=[int]$args[0];for($i=1;$i -lt $args.Count;$i++){",
+            "$a=$args[$i];try{$c=New-Object Net.Sockets.TcpClient;",
+            "$ar=$c.BeginConnect($a,$p,$null,$null);if($ar.AsyncWaitHandle.WaitOne(1000)){",
+            "$c.EndConnect($ar);$c.Close();Write-Output $a;exit 0};$c.Close()}catch{}};exit 3"
+        );
+        candidates.iter().fold(
+            Exec::new("powershell")
+                .arg("-NoLogo")
+                .arg("-NoProfile")
+                .arg("-NonInteractive")
+                .arg("-Command")
+                .arg(PS_LISTEN)
+                .arg(port.to_string()),
+            |exec, address| exec.arg(address),
+        )
+    } else {
+        const SH_LISTEN: &str = concat!(
+            "port=$1; shift\n",
+            "if command -v nc >/dev/null 2>&1; then\n",
+            "  for a in \"$@\"; do nc -z -w 1 \"$a\" \"$port\" 2>/dev/null && { printf '%s\\n' \"$a\"; exit 0; }; done\n",
+            "  exit 3\n",
+            "fi\n",
+            "if command -v python3 >/dev/null 2>&1; then\n",
+            "  python3 -c 'import socket,sys\np=int(sys.argv[1])\nfor a in sys.argv[2:]:\n  try:\n    with socket.create_connection((a,p),timeout=1): print(a); sys.exit(0)\n  except OSError: pass\nsys.exit(3)' \"$port\" \"$@\"\n",
+            "  exit $?\n",
+            "fi\n",
+            "printf '%s\\n' \"$1\"\n",
+        );
+        candidates.iter().fold(
+            Exec::new("sh")
+                .arg("-c")
+                .arg(SH_LISTEN)
+                .arg("winc")
+                .arg(port.to_string()),
+            |exec, address| exec.arg(address),
+        )
+    };
     let deadline = Instant::now() + LISTENING;
     let home = crate::virtual_path(target, b"/");
     let output = super::exec(&home, &exec, &|| Instant::now() >= deadline)?;

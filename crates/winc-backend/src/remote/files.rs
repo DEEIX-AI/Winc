@@ -13,6 +13,9 @@ impl Connection {
     ///
     /// 每 [`METADATA_BATCH`] 个路径一次往返：各应答合计不能超过一帧。
     pub(crate) fn metadata_many(&self, paths: &[&[u8]]) -> io::Result<Vec<io::Result<Metadata>>> {
+        if let Some(shell) = &self.shell {
+            return shell.metadata_many(paths);
+        }
         let decode = |reply: Vec<u8>| {
             let mut reply = Reader::new(&reply);
             let metadata = wire::read_metadata(&mut reply)?;
@@ -33,6 +36,9 @@ impl Connection {
     /// 取远端文件 `path` 的文件信息，并读出其开头至多 `len` 字节，一次往返；返回文件信息、
     /// 数据和是否已到文件末尾。`path` 是目录等不能读取的对象时数据是相应的错误。
     pub(crate) fn open(&self, path: &[u8], len: u32) -> io::Result<(Metadata, io::Result<Chunk>)> {
+        if let Some(shell) = &self.shell {
+            return shell.open(path, len);
+        }
         let read = Writer::default().bytes(path).u64(0).u32(len).finish();
         let requests = [
             (kind::METADATA, Writer::default().bytes(path).finish()),
@@ -65,6 +71,9 @@ impl Connection {
 
     /// 取远端路径 `path` 的文件信息；`follow` 为真时跟随符号链接。
     pub(crate) fn metadata(&self, path: &[u8], follow: bool) -> io::Result<Metadata> {
+        if let Some(shell) = &self.shell {
+            return shell.metadata(path, follow);
+        }
         let request = if follow {
             kind::METADATA
         } else {
@@ -79,6 +88,9 @@ impl Connection {
 
     /// 列出远端目录 `path`，返回各项的名字（远端的原始字节）和种类。
     pub(crate) fn read_dir(&self, path: &[u8]) -> io::Result<Vec<(Vec<u8>, Kind)>> {
+        if let Some(shell) = &self.shell {
+            return shell.read_dir(path);
+        }
         let request = Writer::default().bytes(path).finish();
         let (_, replies) = self.link.send(kind::READ_DIR, &request)?;
         let mut entries = Vec::new();
@@ -113,6 +125,9 @@ impl Connection {
         offset: u64,
         len: u32,
     ) -> io::Result<(Vec<u8>, bool)> {
+        if let Some(shell) = &self.shell {
+            return shell.read_range(path, offset, len);
+        }
         let request = Writer::default()
             .bytes(path)
             .u64(offset)
@@ -145,6 +160,9 @@ impl Connection {
 
     /// 读取远端文件 `path` 的全部内容，按 [`wire::MAX_READ`] 分块请求。
     pub(crate) fn read(&self, path: &[u8]) -> io::Result<Vec<u8>> {
+        if let Some(shell) = &self.shell {
+            return shell.read(path);
+        }
         let mut content = Vec::new();
         loop {
             let (data, end) = self.read_range(path, content.len() as u64, wire::MAX_READ)?;
@@ -161,6 +179,9 @@ impl Connection {
 
     /// 读取远端符号链接 `path` 的目标，返回其原始字节。
     pub(crate) fn read_link(&self, path: &[u8]) -> io::Result<Vec<u8>> {
+        if let Some(shell) = &self.shell {
+            return shell.read_link(path);
+        }
         let reply = self.request(kind::READ_LINK, &Writer::default().bytes(path).finish())?;
         let mut reply = Reader::new(&reply);
         let target = reply.bytes()?.to_vec();
@@ -170,24 +191,36 @@ impl Connection {
 
     /// 创建远端目录 `path`；`all` 为真时连同各级上级目录。
     pub(crate) fn create_dir(&self, path: &[u8], all: bool) -> io::Result<()> {
+        if let Some(shell) = &self.shell {
+            return shell.create_dir(path, all);
+        }
         let payload = Writer::default().bytes(path).flag(all).finish();
         self.command(kind::CREATE_DIR, payload)
     }
 
     /// 新建远端文件 `path` 并写入 `contents`，已有条目时不覆盖。
     pub(crate) fn create_new(&self, path: &[u8], contents: &[u8]) -> io::Result<()> {
+        if let Some(shell) = &self.shell {
+            return shell.create_new(path, contents);
+        }
         let payload = Writer::default().bytes(path).bytes(contents).finish();
         self.command(kind::CREATE_NEW, payload)
     }
 
     /// 把 `contents` 覆盖写入远端文件 `path`。
     pub(crate) fn write(&self, path: &[u8], contents: &[u8]) -> io::Result<()> {
+        if let Some(shell) = &self.shell {
+            return shell.write(path, contents);
+        }
         let payload = Writer::default().bytes(path).bytes(contents).finish();
         self.command(kind::WRITE, payload)
     }
 
     /// 把远端的 `from` 改名为 `to`。
     pub(crate) fn rename(&self, from: &[u8], to: &[u8]) -> io::Result<()> {
+        if let Some(shell) = &self.shell {
+            return shell.rename(from, to);
+        }
         self.command(
             kind::RENAME,
             Writer::default().bytes(from).bytes(to).finish(),
@@ -196,6 +229,9 @@ impl Connection {
 
     /// 把远端文件 `from` 复制到 `to`，返回复制的字节数。
     pub(crate) fn copy(&self, from: &[u8], to: &[u8]) -> io::Result<u64> {
+        if let Some(shell) = &self.shell {
+            return shell.copy(from, to);
+        }
         let payload = Writer::default().bytes(from).bytes(to).finish();
         let reply = self.request(kind::COPY, &payload)?;
         let mut reply = Reader::new(&reply);
@@ -206,29 +242,44 @@ impl Connection {
 
     /// 把远端的符号链接 `from` 复制为指向同一目标的链接 `to`。
     pub(crate) fn copy_symlink(&self, from: &[u8], to: &[u8]) -> io::Result<()> {
+        if let Some(shell) = &self.shell {
+            return shell.copy_symlink(from, to);
+        }
         let payload = Writer::default().bytes(from).bytes(to).finish();
         self.command(kind::COPY_SYMLINK, payload)
     }
 
     /// 把远端文件 `path` 的权限位设为 `mode`。
     pub(crate) fn set_mode(&self, path: &[u8], mode: u32) -> io::Result<()> {
+        if let Some(shell) = &self.shell {
+            return shell.set_mode(path, mode);
+        }
         let payload = Writer::default().bytes(path).u32(mode).finish();
         self.command(kind::SET_MODE, payload)
     }
 
     /// 在远端创建指向 `target` 的符号链接 `link`。
     pub(crate) fn symlink(&self, target: &[u8], link: &[u8]) -> io::Result<()> {
+        if let Some(shell) = &self.shell {
+            return shell.symlink(target, link);
+        }
         let payload = Writer::default().bytes(target).bytes(link).finish();
         self.command(kind::SYMLINK, payload)
     }
 
     /// 删除远端文件 `path`。
     pub(crate) fn remove_file(&self, path: &[u8]) -> io::Result<()> {
+        if let Some(shell) = &self.shell {
+            return shell.remove_file(path);
+        }
         self.command(kind::REMOVE_FILE, Writer::default().bytes(path).finish())
     }
 
     /// 删除远端的 `path`：目录连同其中的全部内容。
     pub(crate) fn remove_all(&self, path: &[u8]) -> io::Result<()> {
+        if let Some(shell) = &self.shell {
+            return shell.remove_all(path);
+        }
         self.command(kind::REMOVE_ALL, Writer::default().bytes(path).finish())
     }
 
@@ -243,6 +294,9 @@ impl Connection {
         in_memory: bool,
         write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
     ) -> Result<Metadata, SaveError> {
+        if let Some(shell) = &self.shell {
+            return shell.save(path, bom, in_memory, write);
+        }
         let begin = Writer::default()
             .bytes(path)
             .flag(bom)
