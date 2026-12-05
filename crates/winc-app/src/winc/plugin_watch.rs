@@ -15,49 +15,62 @@ pub(super) struct PluginWatch {
     stop: Arc<AtomicBool>,
     wake: SyncSender<()>,
     started: Instant,
+    dev: Vec<PathBuf>,
 }
 
 impl PluginWatch {
-    fn start(dir: PathBuf, proxy: EventLoopProxy<Envelope>) -> Self {
+    fn start(dir: PathBuf, dev: Vec<PathBuf>, proxy: EventLoopProxy<Envelope>) -> Self {
         let (wake, changes) = mpsc::sync_channel(1);
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
         let notify = wake.clone();
         let started = Instant::now();
+        let dev_dirs = dev.clone();
         thread::spawn(move || {
             if stopping.load(Ordering::Acquire) {
                 return;
             }
             let dir = watch_path(&dir);
-            let event_dir = dir.clone();
-            let mut watcher = RecommendedWatcher::new(
-                move |event: notify::Result<notify::Event>| {
-                    if event
-                        .as_ref()
-                        .is_ok_and(|event| !theme_watch::theme_event(&event_dir, event))
-                    {
-                        return;
-                    }
-                    let _ = notify.try_send(());
-                },
-                notify::Config::default().with_follow_symlinks(false),
-            );
-            let mut watched = Vec::new();
+            let dev = dev_dirs;
+            // 每个目标单独登记，避免共用上级目录时互相解除监视。
+            let mut watches: Vec<_> = std::iter::once(&dir)
+                .chain(&dev)
+                .map(|path| {
+                    let path = watch_path(path);
+                    let event_dir = path.clone();
+                    let notify = notify.clone();
+                    let watcher = RecommendedWatcher::new(
+                        move |event: notify::Result<notify::Event>| {
+                            if event
+                                .as_ref()
+                                .is_ok_and(|event| !theme_watch::theme_event(&event_dir, event))
+                            {
+                                return;
+                            }
+                            let _ = notify.try_send(());
+                        },
+                        notify::Config::default().with_follow_symlinks(false),
+                    );
+                    (path, watcher, Vec::new())
+                })
+                .collect();
             loop {
                 if stopping.load(Ordering::Acquire) {
                     return;
                 }
-                if let Ok(watcher) = &mut watcher
-                    && let Err(error) = theme_watch::update_watches(
-                        watcher,
-                        &dir,
-                        &mut watched,
-                        RecursiveMode::Recursive,
-                    )
-                {
-                    eprintln!("winc: {error}");
+                for (path, watcher, watched) in &mut watches {
+                    if let Ok(watcher) = watcher
+                        && let Err(error) = theme_watch::update_watches(
+                            watcher,
+                            path,
+                            watched,
+                            RecursiveMode::Recursive,
+                        )
+                    {
+                        eprintln!("winc: {error}");
+                    }
                 }
-                let catalog = Arc::new(PluginCatalog::load(dir.clone(), || {
+                let catalog = Arc::new(PluginCatalog::load(dir.clone(), &dev, || {
                     !stopping.load(Ordering::Acquire)
                 }));
                 if stopping.load(Ordering::Acquire)
@@ -89,6 +102,7 @@ impl PluginWatch {
             stop,
             wake,
             started,
+            dev,
         }
     }
 }
@@ -119,7 +133,13 @@ impl Winc {
     pub(super) fn sync_plugin_watch(&mut self) {
         let app = self.windows.first().map(|slot| &slot.app);
         let enabled = app.is_some_and(|app| app.plugins_enabled());
-        if !enabled {
+        let dev = app.map_or(&[][..], |app| app.development_plugins());
+        if !enabled
+            || self
+                .plugin_watcher
+                .as_ref()
+                .is_some_and(|watcher| watcher.dev != dev)
+        {
             self.plugin_watcher = None;
             self.plugin_catalog = None;
         }
@@ -127,6 +147,7 @@ impl Winc {
             self.plugin_watcher = start_if_enabled(enabled, || {
                 Some(PluginWatch::start(
                     winc_config::plugins_dir()?,
+                    dev.to_vec(),
                     self.proxy.clone()?,
                 ))
             });

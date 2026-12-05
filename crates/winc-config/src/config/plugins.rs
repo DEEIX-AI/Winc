@@ -54,6 +54,39 @@ const PLUGIN_SETTINGS: Field = Field {
     },
 };
 
+const PLUGIN_DEV: Field = Field {
+    key: "dev",
+    read: |config, value, name, problems| {
+        let Some(paths) = value.as_array() else {
+            problems.push(t!("config-plugin-invalid", field = name));
+            return;
+        };
+        for path in paths {
+            if let Some(path) = crate::run::text(path)
+                .map(std::path::PathBuf::from)
+                .filter(|path| path.is_absolute() && !winc_backend::is_remote(path))
+            {
+                if !config.plugins_dev.contains(&path) {
+                    config.plugins_dev.push(path);
+                }
+            } else {
+                problems.push(t!("config-plugin-invalid", field = name));
+            }
+        }
+    },
+    write: |config| {
+        (!config.plugins_dev.is_empty()).then(|| {
+            Json::Array(
+                config
+                    .plugins_dev
+                    .iter()
+                    .map(|path| Json::String(path.to_string_lossy().into_owned()))
+                    .collect(),
+            )
+        })
+    },
+};
+
 pub(super) const PLUGINS: &[Field] = &[
     Field {
         key: "enabled",
@@ -64,6 +97,7 @@ pub(super) const PLUGINS: &[Field] = &[
     },
     PLUGIN_ACTIVE,
     PLUGIN_SETTINGS,
+    PLUGIN_DEV,
 ];
 pub(super) const PROJECT_PLUGINS: &[Field] = &[PLUGIN_ACTIVE];
 
@@ -78,6 +112,18 @@ pub(super) fn merge(
     match field.key {
         "active" => merge_object(new.as_ref(), base.as_ref(), old, false),
         "settings" => merge_object(new.as_ref(), base.as_ref(), old, true),
+        "dev" => {
+            let new = new.as_ref().and_then(Json::as_array).unwrap_or_default();
+            let base = base.as_ref().and_then(Json::as_array).unwrap_or_default();
+            let mut old = old.and_then(Json::as_array).unwrap_or_default().to_vec();
+            old.retain(|path| !base.contains(path) || new.contains(path));
+            for path in new {
+                if !base.contains(path) && !old.contains(path) {
+                    old.push(path.clone());
+                }
+            }
+            (!old.is_empty()).then_some(Json::Array(old))
+        }
         _ => new,
     }
 }

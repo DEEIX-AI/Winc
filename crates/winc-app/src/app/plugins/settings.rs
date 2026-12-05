@@ -19,7 +19,7 @@ impl App {
                     .manifest
                     .as_ref()
                     .ok()
-                    .filter(|_| installed.duplicate.is_none())
+                    .filter(|_| !installed.overridden && installed.duplicate.is_none())
                     .map_or_else(Vec::new, |plugin| {
                         plugin
                             .settings
@@ -93,7 +93,7 @@ impl App {
             return None;
         };
         let installed = self.plugin_at(plugin)?;
-        if installed.duplicate.is_some() {
+        if installed.overridden || installed.duplicate.is_some() {
             return None;
         }
         let manifest = installed.manifest.as_ref().ok()?;

@@ -257,6 +257,23 @@ fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
 }
 
 impl App {
+    /// 返回已登记的开发插件目录。
+    pub(crate) fn development_plugins(&self) -> &[PathBuf] {
+        &self.config.plugins_dev
+    }
+
+    pub(in crate::app) fn register_plugin_folder(&mut self, path: PathBuf) {
+        if !self.plugins_enabled()
+            || !path.is_absolute()
+            || winc_backend::is_remote(&path)
+            || self.config.plugins_dev.contains(&path)
+        {
+            return;
+        }
+        self.config.plugins_dev.push(path);
+        self.save_config();
+    }
+
     pub(in crate::app) fn prepare_plugin(&mut self, source: PathBuf, archive: bool) {
         if self.plugins_enabled()
             && let Some(root) = winc_config::plugins_dir()
@@ -310,7 +327,14 @@ impl App {
         };
         let message = t!("settings-plugin-remove-confirm", name = plugin.name());
         let path_label = path.display().to_string();
-        let detail = t!("settings-plugin-remove-detail", path = path_label);
+        let detail = if plugin.development {
+            t!(
+                "settings-plugin-remove-development-detail",
+                path = path_label
+            )
+        } else {
+            t!("settings-plugin-remove-detail", path = path_label)
+        };
         let path = path.to_path_buf();
         self.show_confirm(&message, &detail, t!("settings-plugin-remove"), move |ok| {
             ok.then(|| UserEvent::PluginRemove(path.clone()))
@@ -333,6 +357,12 @@ impl App {
             .as_ref()
             .ok()
             .map(|plugin| plugin.id.clone());
+        if plugin.development {
+            self.config.plugins_dev.retain(|folder| *folder != path);
+            self.plugin_operation(Ok(PluginOperation::Removed(id)));
+            self.save_config();
+            return;
+        }
         let root = catalog.folder.clone();
         self.run_plugin_operation(move || {
             let _lock = lock_plugins(&root)?;

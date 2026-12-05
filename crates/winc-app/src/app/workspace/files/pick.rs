@@ -38,6 +38,8 @@ pub enum Pick {
     ImportTheme,
     /// 安装插件目录。
     PluginFolder,
+    /// 登记开发插件的目录。
+    DevelopmentPluginFolder,
     /// 安装插件压缩包。
     PluginArchive,
 }
@@ -50,6 +52,7 @@ impl Pick {
             self,
             Pick::OpenFolder
                 | Pick::PluginFolder
+                | Pick::DevelopmentPluginFolder
                 | Pick::FolderOf(_)
                 | Pick::WslFolder(_)
                 | Pick::WorktreeFolder
@@ -92,6 +95,7 @@ impl App {
             | Pick::ImportSettings
             | Pick::ImportTheme
             | Pick::PluginFolder
+            | Pick::DevelopmentPluginFolder
             | Pick::PluginArchive
             | Pick::Download(_) => (String::new(), None),
         };
@@ -126,6 +130,7 @@ impl App {
                 },
                 Pick::OpenFolder
                 | Pick::PluginFolder
+                | Pick::DevelopmentPluginFolder
                 | Pick::FolderOf(_)
                 | Pick::WslFolder(_)
                 | Pick::WorktreeFolder
@@ -164,9 +169,10 @@ impl App {
                     };
                     (choose, t!("cmd-open-file"))
                 }
-                Pick::PluginFolder | Pick::PluginArchive => {
+                Pick::PluginFolder | Pick::DevelopmentPluginFolder | Pick::PluginArchive => {
                     let directory = !matches!(kind, Pick::PluginArchive);
                     let title = match kind {
+                        Pick::DevelopmentPluginFolder => t!("settings-plugin-install-development"),
                         Pick::PluginFolder => t!("settings-plugin-pick-folder"),
                         _ => t!("settings-plugin-pick-archive"),
                     };
@@ -283,6 +289,7 @@ impl App {
                 Pick::ExportSettings => t!("cmd-export-settings"),
                 Pick::ImportTheme => t!("theme-import-file"),
                 Pick::PluginFolder => t!("settings-plugin-pick-folder"),
+                Pick::DevelopmentPluginFolder => t!("settings-plugin-install-development"),
                 Pick::PluginArchive => t!("settings-plugin-pick-archive"),
                 Pick::ImportSettings => t!("cmd-import-settings"),
                 Pick::Download(_) => t!("menu-download"),
@@ -331,6 +338,7 @@ impl App {
                     | Pick::ImportSettings => dialog.pick_file(),
                     Pick::OpenFolder
                     | Pick::PluginFolder
+                    | Pick::DevelopmentPluginFolder
                     | Pick::FolderOf(_)
                     | Pick::WslFolder(_)
                     | Pick::WorktreeFolder
@@ -390,6 +398,7 @@ impl App {
             | Pick::ExportSettings
             | Pick::ImportTheme
             | Pick::PluginFolder
+            | Pick::DevelopmentPluginFolder
             | Pick::PluginArchive
             | Pick::ImportSettings => None,
         };
@@ -409,6 +418,7 @@ impl App {
             Pick::ExportSettings => self.export_settings(&path),
             Pick::ImportTheme => self.preview_theme_import(&path, None),
             Pick::PluginFolder => self.prepare_plugin(path, false),
+            Pick::DevelopmentPluginFolder => self.register_plugin_folder(path),
             Pick::PluginArchive => self.prepare_plugin(path, true),
             Pick::ImportSettings => self.import_settings(&path),
             Pick::SaveAs(id) => {

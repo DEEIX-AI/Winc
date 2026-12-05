@@ -402,6 +402,8 @@ pub enum Setting {
     PluginsModule,
     /// 选择安装来源。
     InstallPlugin,
+    /// 登记开发插件。
+    InstallDevelopmentPlugin,
     /// 用文件管理器打开插件目录。
     OpenPluginsFolder,
     /// 第几项已安装的插件。
@@ -643,6 +645,7 @@ impl Setting {
             S::ExportSettings
             | S::ImportSettings
             | S::InstallPlugin
+            | S::InstallDevelopmentPlugin
             | S::PluginValue(..)
             | S::OpenPluginsFolder
             | S::Plugin(_)
@@ -823,6 +826,7 @@ impl Setting {
             Setting::LspModule => t!("settings-lsp-module"),
             Setting::PluginsModule => t!("settings-plugins-module"),
             Setting::InstallPlugin => t!("settings-plugin-install"),
+            Setting::InstallDevelopmentPlugin => t!("settings-plugin-install-development"),
             Setting::OpenPluginsFolder => t!("settings-plugins-open-folder"),
             Setting::Plugin(_) | Setting::PluginValue(..) => t!("settings-page-plugins"),
             Setting::PluginsEmpty => t!("settings-plugins-empty"),

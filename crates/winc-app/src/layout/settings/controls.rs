@@ -220,6 +220,7 @@ impl Setting {
             | Setting::ReplaceTheme
             | Setting::CancelTheme
             | Setting::InstallPlugin
+            | Setting::InstallDevelopmentPlugin
             | Setting::OpenPluginsFolder => SettingControl::Action,
             Setting::PluginsEmpty => SettingControl::Search,
             Setting::KeySearch => SettingControl::Search,

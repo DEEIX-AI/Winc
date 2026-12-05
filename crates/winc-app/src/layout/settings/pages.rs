@@ -126,6 +126,7 @@ impl SettingsPage {
                 }
                 rows.extend([
                     S::InstallPlugin,
+                    S::InstallDevelopmentPlugin,
                     S::OpenPluginsFolder,
                 ]);
                 vec![plain(rows)]
@@ -658,6 +659,7 @@ impl Setting {
             S::ExplorerMenu | S::FileAssociations => SettingsPage::General,
             S::ExportSettings | S::ImportSettings => SettingsPage::General,
             S::InstallPlugin
+            | S::InstallDevelopmentPlugin
             | S::OpenPluginsFolder
             | S::Plugin(_)
             | S::PluginValue(..)

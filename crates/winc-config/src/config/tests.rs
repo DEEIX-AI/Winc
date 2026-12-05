@@ -704,6 +704,7 @@ fn round_trips_through_json() {
             "acme.zig".into(),
             BTreeMap::from([("enabled".into(), Json::Bool(true))]),
         )]),
+        plugins_dev: Vec::new(),
         lsp_auto_start: Some(true),
         lsp_inlay_hints: Some(false),
         lsp_commands: BTreeMap::from([

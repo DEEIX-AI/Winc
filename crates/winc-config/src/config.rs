@@ -460,6 +460,8 @@ pub struct Config {
     pub plugins_active: BTreeMap<String, bool>,
     /// 插件设置的用户值，按插件和设置标识保存。
     pub plugins_settings: BTreeMap<String, BTreeMap<String, Json>>,
+    /// 开发插件的本机目录。
+    pub plugins_dev: Vec<PathBuf>,
     /// 是否为所有项目直接启动找到的语言服务器，不再询问，默认为否；为否时只直接启动用户为该
     /// 项目启用过的服务器。
     pub lsp_auto_start: Option<bool>,

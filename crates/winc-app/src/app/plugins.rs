@@ -27,16 +27,20 @@ pub struct InstalledPlugin {
     folder: PathBuf,
     manifest: Result<Plugin, String>,
     themes: Vec<crate::theme::ThemeEntry>,
+    development: bool,
+    overridden: bool,
     duplicate: Option<String>,
 }
 
 impl InstalledPlugin {
-    fn read(folder: PathBuf) -> Self {
+    fn read(folder: PathBuf, development: bool) -> Self {
         let manifest = read_manifest(&folder);
         let mut installed = Self {
             folder,
             manifest,
             themes: Vec::new(),
+            development,
+            overridden: false,
             duplicate: None,
         };
         installed.read_contributions();
@@ -56,11 +60,10 @@ impl InstalledPlugin {
     }
 
     fn approval(&self) -> Option<PluginApproval> {
-        let plugin = self
-            .manifest
-            .as_ref()
-            .ok()
-            .filter(|plugin| plugin.compatible && self.duplicate.is_none())?;
+        let plugin =
+            self.manifest.as_ref().ok().filter(|plugin| {
+                plugin.compatible && !self.overridden && self.duplicate.is_none()
+            })?;
         Some(PluginApproval {
             folder: self.folder.clone(),
             id: plugin.id.clone(),
@@ -90,7 +93,7 @@ pub struct PluginCatalog {
 
 impl PluginCatalog {
     /// 读取已安装的插件。来自相同标识的重复目录只让第一项生效。
-    pub(crate) fn load(folder: PathBuf, active: impl Fn() -> bool) -> Self {
+    pub(crate) fn load(folder: PathBuf, dev: &[PathBuf], active: impl Fn() -> bool) -> Self {
         let (mut plugins, problem) = match fs::read_dir(&folder) {
             Ok(entries) => (
                 entries
@@ -103,22 +106,33 @@ impl PluginCatalog {
                                 .to_string_lossy()
                                 .starts_with(install::TEMP_PREFIX)
                     })
-                    .map(|entry| InstalledPlugin::read(entry.path()))
+                    .map(|entry| InstalledPlugin::read(entry.path(), false))
                     .collect::<Vec<_>>(),
                 None,
             ),
             Err(error) if fs::is_absent(&error) => (Vec::new(), None),
             Err(error) => (Vec::new(), Some(error.to_string())),
         };
+        plugins.extend(
+            dev.iter()
+                .take_while(|_| active())
+                .map(|path| InstalledPlugin::read(path.clone(), true)),
+        );
         let id = |plugin: &InstalledPlugin| plugin.manifest.as_ref().ok().map(|m| m.id.clone());
-        plugins.sort_by_cached_key(|plugin| (id(plugin), plugin.folder.clone()));
+        plugins
+            .sort_by_cached_key(|plugin| (id(plugin), !plugin.development, plugin.folder.clone()));
         let mut previous = None;
         for plugin in &mut plugins {
             let Some(id) = id(plugin) else { continue };
-            if previous.as_ref() == Some(&id) {
-                plugin.duplicate = Some(t!("settings-plugin-duplicate", id = id.as_str()));
-            } else {
-                previous = Some(id);
+            match &previous {
+                Some((old, development)) if old == &id => {
+                    if *development && !plugin.development {
+                        plugin.overridden = true;
+                    } else {
+                        plugin.duplicate = Some(t!("settings-plugin-duplicate", id = id.as_str()));
+                    }
+                }
+                _ => previous = Some((id, plugin.development)),
             }
         }
         Self {
@@ -172,6 +186,7 @@ enum PluginStatus {
     Off,
     ProjectOff,
     Incompatible,
+    Overridden,
     Error,
 }
 
@@ -181,6 +196,7 @@ impl PluginStatus {
             Self::On => t!("settings-plugin-on"),
             Self::Off => t!("settings-plugin-off"),
             Self::ProjectOff => t!("settings-plugin-project-off"),
+            Self::Overridden => t!("settings-plugin-overridden"),
             Self::Incompatible => t!("settings-plugin-incompatible"),
             Self::Error => t!("settings-plugin-error"),
         }
@@ -193,6 +209,9 @@ fn status(
     global: &BTreeMap<String, bool>,
     project: Option<&ProjectPlugins>,
 ) -> PluginStatus {
+    if plugin.overridden {
+        return PluginStatus::Overridden;
+    }
     let Ok(manifest) = &plugin.manifest else {
         return PluginStatus::Error;
     };
@@ -437,6 +456,10 @@ impl App {
             }
             Err(error) => details.push(error.clone()),
         }
+        if plugin.development {
+            details.push(t!("settings-plugin-development").to_owned());
+            details.push(plugin.folder.display().to_string());
+        }
         if let Some(notes) = self.plugins.as_ref()?.notes.get(index) {
             details.extend(notes.iter().cloned());
         }
@@ -462,6 +485,7 @@ impl App {
                 PluginStatus::Error
                     | PluginStatus::Incompatible
                     | PluginStatus::ProjectOff
+                    | PluginStatus::Overridden
             ),
         ))
     }

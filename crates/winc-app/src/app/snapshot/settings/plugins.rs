@@ -42,7 +42,7 @@ fn plugins_page_shows_on_off_and_broken() {
     app.config.plugins_enabled = Some(true);
     app.config.plugins_active.insert("active".into(), true);
     app.state.approve_plugin("active", "1.0.0", &[]);
-    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, || true))));
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
     app.open_settings();
     app.settings_show_page(SettingsPage::Plugins);
     app.expand_plugin_settings(1);
@@ -108,7 +108,7 @@ fn plugins_fall_between_explicit_commands_and_automatic_tools() {
         app.state
             .approve_plugin(id, "1.0.0", &[winc_config::plugin::Permission::Process]);
     }
-    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, || true))));
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
     let effective = |app: &App| app.format_command(Task::Format, "rust", None).0.cloned();
     assert_eq!(effective(&app).as_deref(), Some("plugin-fmt"));
     assert!(app.settings.listed.plugin_details[1].contains("formatters"));
@@ -156,7 +156,7 @@ fn plugin_language_detects_and_comments_in_its_window() {
     app.config.plugins_enabled = Some(true);
     app.config.plugins_active.insert("mylang".into(), true);
     app.state.approve_plugin("mylang", "1.0.0", &[]);
-    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, || true))));
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
     let language = app.editor.active().unwrap().highlighter.language();
     assert_eq!(language.id, "example-lang");
     assert_eq!(app.editor.find_language("Example"), Some(language));
@@ -179,5 +179,49 @@ fn plugin_language_detects_and_comments_in_its_window() {
         app.editor.active().unwrap().highlighter.language().id,
         "text"
     );
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
+fn development_plugin_overrides_the_installed_copy() {
+    let dir = search_folder("settings-plugin-development");
+    let root = dir.join("plugins");
+    let dev = dir.join("source");
+    for (folder, name, command) in [
+        (&root, "Installed", "ruff installed"),
+        (&dev, "Working tree", "ruff development"),
+    ] {
+        manifest(
+            folder,
+            "sample",
+            &format!(
+                r#"{{"id":"sample","name":"{name}","version":"1.0.0","winc":">=0.2.0",
+              "permissions":[{{"kind":"process","command":"ruff"}}],
+              "contributes":{{"formatters":[{{"language":"python","command":"{command}"}}]}}}}"#
+            ),
+        );
+    }
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("sample".into(), true);
+    app.state.approve_plugin(
+        "sample",
+        "1.0.0",
+        &[winc_config::plugin::Permission::Program("ruff".into())],
+    );
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        root,
+        &[dev.join("sample")],
+        || true,
+    ))));
+    assert_eq!(
+        app.format_command(Task::Format, "python", None)
+            .0
+            .map(String::as_str),
+        Some("ruff development")
+    );
+    assert_eq!(app.plugin_row(1).unwrap().0, "Installed");
+    assert!(app.settings.listed.plugin_details[1].starts_with(t!("settings-plugin-overridden")));
+    assert!(!app.plugin_has_switch(1));
     delete_for_test(&dir).unwrap();
 }
