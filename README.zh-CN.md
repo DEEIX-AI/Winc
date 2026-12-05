@@ -27,6 +27,9 @@
 
 ## 概述
 
+安装设置、日常操作和常见问题请参阅[Winc 产品使用手册](manual/user-manual.zh-CN.md)
+（[English](manual/user-manual.md)）。
+
 winc 是以 Rust 和自研界面库 [CPUI](https://github.com/DEEIX-AI/cpui) 构建的桌面编辑器：约 0.1 秒启动，打开大文件也保持轻量，每一次输入和滚动都即时响应。
 
 Winc 读作 /wɪŋk/，同 wink（眨眼）。

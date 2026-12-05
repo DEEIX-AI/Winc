@@ -27,6 +27,9 @@
 
 ## Overview
 
+For step-by-step setup, everyday workflows, and troubleshooting, read the
+[Winc User Manual](manual/user-manual.md) ([简体中文](manual/user-manual.zh-CN.md)).
+
 winc is a desktop editor built with Rust and [CPUI](https://github.com/DEEIX-AI/cpui), our own UI toolkit. It starts in about a tenth of a second, stays light with large files open, and responds to every keystroke and scroll at once.
 
 Winc is pronounced /wɪŋk/, like *wink*. 
