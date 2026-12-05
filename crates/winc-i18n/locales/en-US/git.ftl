@@ -86,6 +86,7 @@ git-stash-drop-confirm-button = Drop
 git-op-fetch = fetching
 git-op-pull = pulling
 git-op-push = pushing
+git-op-update = updating “{ $name }”
 git-op-sync = syncing
 git-op-stash = stashing changes
 git-op-ignore = adding “{ $pattern }” to .gitignore

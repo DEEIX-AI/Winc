@@ -165,6 +165,8 @@ pub struct PushPreview {
     pub total: usize,
     /// 实际推到的（远程，目标），见 `Git::push_destination`；推到上游或同名的分支时为 `None`。
     pub destination: Option<(String, String)>,
+    /// 指定要推送的本地分支（名字，上游远程/分支）；`None` 时按当前分支 / `HEAD` 打开对话框。
+    pub source: Option<(String, Option<(String, String)>)>,
 }
 
 impl PushPreview {
@@ -192,6 +194,7 @@ impl PushPreview {
             subjects,
             total,
             destination,
+            source: None,
         })
     }
 }

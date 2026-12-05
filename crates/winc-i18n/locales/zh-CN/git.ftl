@@ -73,6 +73,7 @@ git-stash-drop-confirm-button = 删除
 git-op-fetch = 获取
 git-op-pull = 拉取
 git-op-push = 推送
+git-op-update = 正在更新「{ $name }」
 git-op-sync = 同步
 git-op-stash = 储藏更改
 git-op-ignore = 将「{ $pattern }」加入 .gitignore

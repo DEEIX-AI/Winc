@@ -1122,8 +1122,14 @@ impl App {
                     })
                     .map(|i| {
                         let running = self.git.branch.running.is_some();
-                        let ops =
-                            crate::app::git::branch::branch_ops(i, all, &held, &stale, running);
+                        let ops = crate::app::git::branch::branch_ops(
+                            i,
+                            all,
+                            &held,
+                            &stale,
+                            running,
+                            !self.git.remotes.is_empty(),
+                        );
                         (all[i].name.clone(), ops)
                     })
                     .collect();
@@ -1143,6 +1149,7 @@ impl App {
                 &self.git.held_branches(),
                 &self.git.stale_branches(),
                 self.git.branch.running.is_some(),
+                !self.git.remotes.is_empty(),
             ),
             MenuTarget::TagOps(index) => {
                 crate::app::git::branch::tag_ops(*index, self.git.branch.running.is_some())

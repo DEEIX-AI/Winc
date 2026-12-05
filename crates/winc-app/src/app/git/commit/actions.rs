@@ -9,8 +9,9 @@ use winc_i18n::t;
 use super::picks::discarded_content;
 use super::*;
 use crate::app::NoticeKind;
-use crate::app::git::branch::{Then, keep_changes};
+use crate::app::git::branch::{Then, keep_changes, split_upstream};
 use crate::app::lifecycle::notice::NoticeAction;
+use winc_editor::git::{Branch, Outgoing};
 
 /// 回滚的目标。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,6 +147,104 @@ impl App {
         self.preview_push(intent);
     }
 
+    /// 推送本地分支 `branch`：有上游时推到上游，没有时发布；打开现有推送确认框，源是该分支。
+    ///
+    /// 当前分支复用 [`App::ask_push`]，不改顶部同步与现有推送路径。
+    pub(in crate::app) fn ask_push_branch(&mut self, branch: Branch) {
+        if branch.current {
+            if let Some(intent) = self.push_intent() {
+                self.ask_push(intent);
+            }
+            return;
+        }
+        let intent = match branch.upstream.as_ref() {
+            Some(_) => PushIntent::Push,
+            None => {
+                let fallback = (self.git.remotes.iter())
+                    .find(|r| *r == "origin")
+                    .or(self.git.remotes.first());
+                let remote = self.git.publish_remote.clone().or(fallback.cloned());
+                let Some(remote) = remote else {
+                    self.notify(NoticeKind::Warning, t!("git-push-no-remote"));
+                    return;
+                };
+                PushIntent::Publish(remote)
+            }
+        };
+        if self.config.git_confirm_push == Some(false) {
+            self.run_push_branch(&branch, intent);
+            return;
+        }
+        self.preview_push_branch(branch, intent);
+    }
+
+    /// 不确认，直接把本地分支 `branch` 按 `intent` 推送出去。
+    fn run_push_branch(&mut self, branch: &Branch, intent: PushIntent) {
+        let name = branch.name.clone();
+        match intent {
+            PushIntent::Publish(remote) => {
+                self.git_operate(t!("git-op-push").into(), move |git, root| {
+                    git.push_to(root, (&name, &remote, &name), false, true)
+                });
+            }
+            PushIntent::Push => {
+                let Some(upstream) = branch.upstream.clone() else {
+                    return;
+                };
+                let remotes = self.git.remotes.clone();
+                self.git_operate(t!("git-op-push").into(), move |git, root| {
+                    let (remote, target) = split_upstream(&upstream, &remotes)
+                        .ok_or_else(|| t!("git-push-no-remote").to_owned())?;
+                    git.push_to(root, (&name, remote, target), false, false)
+                });
+            }
+            PushIntent::Sync => {}
+        }
+    }
+
+    /// 在后台读出把本地分支 `branch` 按 `intent` 推送会送出的提交，读到以后确认
+    /// （[`App::take_push_preview`]）。源分支写进预览，事件循环稍后打开对话框时仍用该分支。
+    fn preview_push_branch(&mut self, branch: Branch, intent: PushIntent) {
+        let name = branch.name.clone();
+        let upstream = branch.upstream.clone();
+        let tracked = upstream
+            .as_deref()
+            .and_then(|u| split_upstream(u, &self.git.remotes))
+            .map(|(r, b)| (r.to_owned(), b.to_owned()));
+        let remotes = self.git.remotes.clone();
+        let slot = Arc::clone(&self.git.push_preview);
+        let Some(root) = self.git.root.clone() else {
+            return;
+        };
+        let intent_for_slot = intent.clone();
+        let preview_name = name.clone();
+        let source = Some((name, tracked));
+        self.spawn_git(UserEvent::GitStatus, move |tool| {
+            let preview = (tool.ok()).and_then(|git| {
+                read_branch_push_preview(
+                    &git,
+                    &root,
+                    &intent,
+                    &preview_name,
+                    upstream.as_deref(),
+                    &remotes,
+                )
+                .ok()
+            });
+            let mut preview = preview.unwrap_or(PushPreview {
+                intent: intent_for_slot,
+                subjects: Vec::new(),
+                total: 0,
+                destination: None,
+                source: None,
+            });
+            preview.source = source;
+            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(preview);
+        });
+        // 没有事件循环（测试中）时后台的工作已经就地做完：直接取用。
+        self.take_push_preview();
+    }
+
     /// 「推送到…」：不论 `git.confirmPush`，都打开推送对话框选远程和目标分支。
     pub(in crate::app) fn push_to(&mut self) {
         if let Some(intent) = self.push_intent() {
@@ -170,6 +269,7 @@ impl App {
                 subjects: Vec::new(),
                 total: 0,
                 destination: None,
+                source: None,
             });
             *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(preview);
         });
@@ -189,9 +289,14 @@ impl App {
             return;
         };
         // 推送和发布用推送对话框：可以改远程和目标分支、一并推送标签。同步先拉取再推送，目标
-        // 不能改，仍用提示框确认。
+        // 不能改，仍用提示框确认。指定了本地源分支时带上它，否则按当前分支 / `HEAD`。
         if preview.intent != PushIntent::Sync {
-            self.open_push_dialog(preview);
+            match preview.source.clone() {
+                Some((name, tracked)) => {
+                    self.open_push_dialog_for(preview, name.clone(), tracked, Some(name));
+                }
+                None => self.open_push_dialog(preview),
+            }
             return;
         }
         let PushPreview {
@@ -299,11 +404,7 @@ impl App {
         let branch = current.map_or("HEAD", |b| b.name.as_str());
         let upstream = current.and_then(|b| b.upstream.as_deref()).unwrap_or("");
         let (ahead, behind) = (self.git.status.as_ref()).map_or((0, 0), |s| (s.ahead, s.behind));
-        // 上游写作「远程名/分支名」，远程名本身可以含 `/`，按已知的远程名匹配最长的一个。
-        let upstream_remote = (self.git.remotes.iter())
-            .filter(|r| upstream.starts_with(&format!("{r}/")))
-            .max_by_key(|r| r.len())
-            .map(String::as_str);
+        let upstream_remote = split_upstream(upstream, &self.git.remotes).map(|(r, _)| r);
         // 推送的目标写远程的地址；取不到地址时写远程名。
         let target = |remote: &str| {
             (self.git.remote_list.iter())
@@ -1207,3 +1308,34 @@ impl CommittedIn {
 
 #[cfg(test)]
 mod tests;
+
+/// 读出把本地分支 `name` 按 `intent` 推送会送出的提交和目标。
+fn read_branch_push_preview(
+    git: &winc_editor::git::Git,
+    root: &std::path::Path,
+    intent: &PushIntent,
+    name: &str,
+    upstream: Option<&str>,
+    remotes: &[String],
+) -> Result<PushPreview, String> {
+    let (target, destination) = match intent {
+        PushIntent::Publish(_) => (Outgoing::Publish, None),
+        PushIntent::Push | PushIntent::Sync => {
+            let (remote, branch) = upstream
+                .and_then(|u| split_upstream(u, remotes))
+                .ok_or_else(|| t!("git-push-no-remote").to_owned())?;
+            (
+                Outgoing::To { remote, branch },
+                Some((remote.to_owned(), branch.to_owned())),
+            )
+        }
+    };
+    let (subjects, total) = git.outgoing(root, target, name, PUSH_PREVIEW)?;
+    Ok(PushPreview {
+        intent: intent.clone(),
+        subjects,
+        total,
+        destination,
+        source: None,
+    })
+}

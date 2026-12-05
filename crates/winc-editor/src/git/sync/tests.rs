@@ -526,3 +526,58 @@ fn review_refs_are_pushed_without_touching_branches() {
         .unwrap();
     assert!(!upstream.status.success(), "发布到代码评审不设上游");
 }
+
+/// 非当前分支的「拉取」：快进本地引用；不能快进时失败；名称以 `-` 开头时拒绝。
+#[test]
+fn fetch_into_fast_forwards_a_local_branch() {
+    let Some(git) = real_git() else {
+        return;
+    };
+    let (work, _remote) = cloned("fetch-into-ff");
+    sh(&work, &["branch", "side"]);
+    sh(&work, &["push", "-q", "-u", "origin", "side"]);
+    // 推进 origin/side，本地 side 落后。
+    sh(&work, &["commit", "-q", "--allow-empty", "-m", "two"]);
+    sh(&work, &["push", "-q", "origin", "HEAD:side"]);
+    let before = sh(&work, &["rev-parse", "side"]);
+    let remote_tip = sh(&work, &["rev-parse", "origin/side"]);
+    assert_ne!(before, remote_tip);
+    git.fetch_into(&work, "origin", "side", "side").unwrap();
+    assert_eq!(sh(&work, &["rev-parse", "side"]), remote_tip);
+}
+
+#[test]
+fn fetch_into_rejects_non_fast_forward_and_leading_dashes() {
+    let Some(git) = real_git() else {
+        return;
+    };
+    assert!(
+        git.fetch_into(Path::new("."), "-origin", "main", "main")
+            .is_err()
+    );
+    assert!(
+        git.fetch_into(Path::new("."), "origin", "-main", "main")
+            .is_err()
+    );
+    assert!(
+        git.fetch_into(Path::new("."), "origin", "main", "-main")
+            .is_err()
+    );
+
+    let (work, _remote) = cloned("fetch-into-diverged");
+    sh(&work, &["branch", "side"]);
+    sh(&work, &["push", "-q", "-u", "origin", "side"]);
+    // 本地 side 与 origin/side 分叉。
+    sh(
+        &work,
+        &["commit", "-q", "--allow-empty", "-m", "local-only"],
+    );
+    sh(&work, &["branch", "-f", "side", "HEAD"]);
+    sh(&work, &["reset", "-q", "--hard", "HEAD~1"]);
+    sh(
+        &work,
+        &["commit", "-q", "--allow-empty", "-m", "remote-only"],
+    );
+    sh(&work, &["push", "-q", "origin", "HEAD:side"]);
+    assert!(git.fetch_into(&work, "origin", "side", "side").is_err());
+}

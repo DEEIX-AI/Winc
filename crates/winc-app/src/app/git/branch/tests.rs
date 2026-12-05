@@ -45,7 +45,7 @@ fn branches_held_by_another_worktree_cannot_go_into_a_new_one() {
         branch("gone", false, false, None),
     ];
     let items: Vec<MenuEntry> = (0..branches.len())
-        .flat_map(|i| branch_ops(i, &branches, &["feat"], &["gone"], false))
+        .flat_map(|i| branch_ops(i, &branches, &["feat"], &["gone"], false, true))
         .collect();
     // 当前分支、被占用的（远程分支看同名的本地分支，`origin/main` 在 `main` 上）没有「在新
     // 工作树中签出」。
@@ -61,4 +61,59 @@ fn branches_held_by_another_worktree_cannot_go_into_a_new_one() {
         })
         .collect();
     assert_eq!(offered, [1]);
+}
+
+#[test]
+fn update_and_push_menu_rules() {
+    use MenuCommand::GitBranch;
+    let flags = |b: Branch, held: &[&str], busy: bool, remotes: bool| {
+        let entries = branch_ops(0, &[b], held, &[], busy, remotes);
+        let find = |op| {
+            entries.iter().find_map(|e| match e {
+                MenuEntry::Item(GitBranch(o, _), on) if *o == op => Some(*on),
+                _ => None,
+            })
+        };
+        (find(BranchOp::Update), find(BranchOp::Push))
+    };
+    let tracked = branch("dev", false, false, Some("origin/dev"));
+    let mut gone = branch("old", false, false, Some("origin/old"));
+    gone.gone = true;
+    // 有跟踪（含上游已删）可拉可推；无上游/被占用只可推；忙都灰；远程不显示；无远程不显示拉。
+    assert_eq!(
+        flags(tracked.clone(), &[], false, true),
+        (Some(true), Some(true))
+    );
+    assert_eq!(flags(gone, &[], false, true), (Some(true), Some(true)));
+    assert_eq!(
+        flags(branch("topic", false, false, None), &[], false, true),
+        (Some(false), Some(true))
+    );
+    assert_eq!(
+        flags(tracked.clone(), &["dev"], false, true),
+        (Some(false), Some(true))
+    );
+    assert_eq!(flags(tracked, &[], true, true), (Some(false), Some(false)));
+    assert_eq!(
+        flags(branch("origin/dev", true, false, None), &[], false, true),
+        (None, None)
+    );
+    assert_eq!(
+        flags(branch("topic", false, false, None), &[], false, false),
+        (None, Some(true))
+    );
+}
+
+#[test]
+fn split_upstream_picks_the_longest_remote_prefix() {
+    let remotes = ["origin".into(), "my/fork".into()];
+    assert_eq!(
+        split_upstream("my/fork/feat", &remotes),
+        Some(("my/fork", "feat"))
+    );
+    assert_eq!(
+        split_upstream("origin/dev", &remotes),
+        Some(("origin", "dev"))
+    );
+    assert_eq!(split_upstream("other/dev", &remotes), None);
 }

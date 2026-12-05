@@ -170,6 +170,29 @@ impl Git {
         self.operate(root, &args)
     }
 
+    /// 快进更新本地分支 `local`：从远程 `remote` 取分支 `upstream`，只允许快进地写进本地引用
+    /// （`git fetch <远程> <上游>:<本地>`）。不能快进时由 `git` 拒绝。
+    ///
+    /// 用于拉取当前未签出的本地分支（见分支右键菜单的「拉取」）；当前分支的拉取仍走
+    /// [`Git::pull`]。
+    ///
+    /// # Errors
+    ///
+    /// `remote`、`upstream`、`local` 以 `-` 开头，或不能快进、远程没有该分支时返回原因。
+    pub fn fetch_into(
+        &self,
+        root: &Path,
+        remote: &str,
+        upstream: &str,
+        local: &str,
+    ) -> Result<String, String> {
+        if remote.starts_with('-') || upstream.starts_with('-') || local.starts_with('-') {
+            return Err(winc_i18n::t!("git-push-no-remote").to_owned());
+        }
+        let spec = format!("{upstream}:{local}");
+        self.operate(root, &["fetch", "--end-of-options", remote, &spec])
+    }
+
     /// 返回最新一条储藏的提交号；没有储藏时为 `None`。
     ///
     /// 拉取前记下，拉取后交给 [`Git::carried`]，判断未提交的更改是否留在了新的储藏里。

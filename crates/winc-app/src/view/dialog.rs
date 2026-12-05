@@ -82,7 +82,11 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         _ => None,
     };
     let upto = match &dialog.kind {
-        FormKind::Transfer(form) => form.upto.as_deref().map(crate::app::git::log::short),
+        // 指定本地分支推送时 `upto` 与源分支同名：标题仍是「推送 {branch}」，不是「截至提交」。
+        FormKind::Transfer(form) => match form.upto.as_deref() {
+            Some(u) if u == form.branch => None,
+            other => other.map(crate::app::git::log::short),
+        },
         _ => None,
     };
     let pull = matches!(&dialog.kind, FormKind::Transfer(f) if f.direction == Direction::Pull);
