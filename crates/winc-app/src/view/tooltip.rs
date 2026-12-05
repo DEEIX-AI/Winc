@@ -530,11 +530,11 @@ fn resolve_code_language(
             return Some(found);
         }
         let by_ext = winc_syntax::detect(&format!("x.{name}"));
-        if by_ext.compiled.is_some() {
+        if by_ext.has_highlighting() {
             return Some(by_ext);
         }
     }
-    fallback.filter(|lang| lang.compiled.is_some())
+    fallback.filter(|lang| lang.has_highlighting())
 }
 
 /// 按词法标记使用等宽字体绘制一段代码，返回绘制结束时的横坐标。
@@ -879,7 +879,7 @@ fn layout_language_tip(
     let (rows, tokens, map) = (&mut layout.rows, &mut layout.tokens, &mut layout.map);
     let tops = &mut layout.tops;
     let (mut width, mut height) = (0.0_f32, 0.0_f32);
-    let mut code_state = winc_syntax::LineState::Normal;
+
     let mut chars = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         let para = map.push_para((!line.is_rule()).then_some(line.text.as_str()), &line.links);
@@ -892,16 +892,27 @@ fn layout_language_tip(
             }
             HoverKind::Text => (Font::ui(size), false),
             HoverKind::Code { lang, first } => {
-                let language = resolve_code_language(lang.as_deref(), fallback);
-                if *first {
-                    code_state =
-                        language.map_or(winc_syntax::LineState::Normal, |l| l.start_state());
-                }
-                if let Some(language) = language
-                    && !(above && rows.is_empty() && emphasis)
+                if (*first || index == 0)
+                    && let Some(language) = resolve_code_language(lang.as_deref(), fallback)
                 {
-                    let out = &mut tokens[index];
-                    code_state = winc_syntax::highlight_text(language, &line.text, code_state, out);
+                    let block = lines[index..]
+                        .iter()
+                        .take(1)
+                        .chain(lines[index + 1..].iter().take_while(|line| {
+                            matches!(line.kind, HoverKind::Code { first: false, .. })
+                        }))
+                        .map(|line| line.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    for (row, spans) in tokens[index..]
+                        .iter_mut()
+                        .zip(winc_syntax::highlight_block(language, &block))
+                    {
+                        *row = spans;
+                    }
+                }
+                if above && rows.is_empty() && emphasis {
+                    tokens[index].clear();
                 }
                 (Font::mono(size), true)
             }

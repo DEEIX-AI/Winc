@@ -531,7 +531,15 @@ fn draw_side_pane(
     let visible = (body.h / lh).ceil() as usize + 1;
     let (mut chars, mut tokens) = (Vec::with_capacity(128), Vec::with_capacity(16));
     let tab_width = app.editor.tab_width;
-    for line in first..(first + visible).min(total) {
+    let end = (first + visible).min(total);
+    if first < end {
+        app.caches.highlight_pending |= !source.highlighter.prepare(
+            &source.text,
+            end - 1,
+            crate::view::editor::HIGHLIGHT_BUDGET,
+        );
+    }
+    for line in first..end {
         let band = Rect::new(rect.x, row_y(line), rect.w, lh);
         let baseline = baseline_in(band, ascent, descent);
         let number = (line + 1).to_string();
@@ -544,18 +552,9 @@ fn draw_side_pane(
             gutter,
         );
         crate::view::diff::line_chars(source, line, &mut chars);
-        let state =
-            source
-                .highlighter
-                .state_at(&source.text, line, crate::view::editor::HIGHLIGHT_BUDGET);
-        app.caches.highlight_pending |= state.is_none();
-        tokens.clear();
-        let _ = winc_syntax::highlight_line(
-            source.highlighter.language(),
-            &chars,
-            state.unwrap_or_default(),
-            &mut tokens,
-        );
+        source
+            .highlighter
+            .tokens(&source.text, line, 0, &mut tokens);
         crate::view::editor::draw_glyphs(
             app,
             frame,

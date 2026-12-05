@@ -1,7 +1,7 @@
 //! 绘制在文件中查找的对话框（标题行、查询、各处匹配和选中处的上下文）和底部面板的「搜索」标签。
 
 use winc_i18n::t;
-use winc_syntax::LineState;
+use winc_syntax::Token;
 
 use super::*;
 use crate::app::editor::definition::{Place, Places};
@@ -177,10 +177,10 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>) {
             let room = (head.right() - PICKER_ICON_X - end - 8.0).max(0.0);
             let dir = ellipsize(frame, dir, app.fonts.ui_small, room);
             ui_text_small(frame, app, end + 8.0, head, &dir, p.text_dim, card);
-            let (at, first, lines, state) = context.as_ref()?;
+            let (at, first, lines, tokens) = context.as_ref()?;
             frame.within(parts.preview, |frame| {
                 let len = d.lens.get(d.selected).copied();
-                let lines = (lines.as_slice(), *state);
+                let lines = (lines.as_slice(), tokens.as_slice());
                 Some(draw_context(
                     app,
                     frame,
@@ -346,7 +346,7 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
             let divider = Rect::new(dock.preview.x, dock.preview.y, 1.0, dock.preview.h);
             frame.rect_clipped(divider, 0.0, p.separator, card);
             let place = places.items.get(d.selected)?;
-            let (at, first, lines, state) = context.as_ref()?;
+            let (at, first, lines, tokens) = context.as_ref()?;
             // 第一行与列表的第一行在同一高度上居中。
             let lead =
                 crate::app::PICKER_PAD + (crate::app::PICKER_ROW - app.fonts.line_height) / 2.0;
@@ -358,7 +358,7 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
             );
             frame.within(dock.preview, |frame| {
                 let len = d.lens.get(d.selected).copied();
-                let lines = (lines.as_slice(), *state);
+                let lines = (lines.as_slice(), tokens.as_slice());
                 Some(draw_context(
                     app,
                     frame,
@@ -559,15 +559,14 @@ fn summary(app: &App) -> (String, Color) {
 /// 在预览区 `area` 中绘制选中处周围的几行：左侧是行号，选中的一行铺底色、匹配铺琥珀色底；
 /// 返回代码区域的几何，横向滚动和滑块用（见 [`SearchPreview`]）。
 ///
-/// `at` 是（选中的行号，首行的行号），均从 0 起；`state` 是首行行首的高亮状态，各行依次传下去
-/// 着色。`len` 是匹配的长度（字符数），与 `place.col` 一起给出匹配在整行里的位置。各行一起按
-/// [`SearchDialog::preview_x`](crate::app::SearchDialog) 横向滚动；没有滚过时露出匹配。
+/// `at` 是选中行与首行的行号，均从 0 起。`len` 是匹配的字符数。
+/// 各行共用横向滚动位置，首次绘制时使选中行的匹配可见。
 fn draw_context(
     app: &App,
     frame: &mut Frame<'_>,
     area: Rect,
     (at, first): (usize, usize),
-    (lines, state): (&[String], LineState),
+    (lines, tokens): (&[String], &[Vec<Token>]),
     (place, len): (&Place, Option<usize>),
 ) -> SearchPreview {
     let p = &*app.palette;
@@ -584,16 +583,6 @@ fn draw_context(
         .saturating_sub(whole / 2)
         .min(lines.len().saturating_sub(whole));
     let lines = &lines[..lines.len().min(skip + fit)];
-    // 跳过的几行也要着色一遍，得到第一行显示的行首状态。
-    let (language, _) = app.place_highlight(&place.path, place.line);
-    let mut state = (lines[..skip].iter()).fold(state, |state, text| {
-        winc_syntax::highlight_text(
-            language,
-            &text.replace('\t', "    "),
-            state,
-            &mut Vec::new(),
-        )
-    });
     let (first, lines) = (first + skip, &lines[skip..]);
     let (size, cell) = (app.fonts.code, app.metrics.cell);
     let digits = (first + lines.len()).max(1).to_string().len();
@@ -607,7 +596,9 @@ fn draw_context(
         area.h,
     );
     // 最长的一行刚好露出时的滚动量；行尾多留一格。各行的 Tab 按 4 格计，同绘制。
-    let cells = |text: &str| winc_core::text::text_cells(text.chars(), 0, 4) as f32 * cell;
+    let cells = |text: &str| {
+        winc_core::text::text_cells(text.replace('\t', "    ").chars(), 0, 4) as f32 * cell
+    };
     let widest = lines.iter().map(|text| cells(text)).fold(0.0, f32::max);
     let max = (widest + cell - code.w).max(0.0);
     // 没有滚过时露出选中行的匹配：匹配的末尾超出时，让它停在右边缘之内四格处。
@@ -615,7 +606,7 @@ fn draw_context(
     let mark = shown.and_then(|text| line_marks(text, place, len).into_iter().next());
     let auto = match (shown, mark) {
         (Some(text), Some(mark)) => {
-            let end: String = text.chars().take(mark.end).collect();
+            let end: String = text.replace('\t', "    ").chars().take(mark.end).collect();
             (cells(&end) + 4.0 * cell - code.w).max(0.0)
         }
         _ => 0.0,
@@ -649,9 +640,28 @@ fn draw_context(
             marks,
         };
         let row_code = Rect::new(code.x, row.y, code.w, row.h);
+        let mut tabs = text
+            .chars()
+            .enumerate()
+            .filter_map(|(col, ch)| (ch == '\t').then_some(col))
+            .peekable();
+        let mut extra = 0;
+        let mut shown = |col| {
+            while tabs.next_if(|&tab| tab < col).is_some() {
+                extra += 3;
+            }
+            col + extra
+        };
+        let spans: Vec<_> = tokens[skip + k]
+            .iter()
+            .map(|token| Token {
+                start: shown(token.start),
+                end: shown(token.end),
+                kind: token.kind,
+            })
+            .collect();
         frame.within(area, |frame| {
-            let code = (row_code, Some(scroll));
-            state = draw_code_from(app, frame, &line, code, 1.0, (language, state));
+            draw_code_from(app, frame, &line, (row_code, Some(scroll)), 1.0, &spans)
         });
     }
     SearchPreview {

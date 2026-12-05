@@ -35,7 +35,7 @@ impl Cx<'_, '_> {
         };
         let room = (width - pad * 2.0 - gutter).max(size);
         let language = winc_syntax::find(lang);
-        let mut state = language.map_or(winc_syntax::LineState::Normal, |l| l.start_state());
+        let tokens = language.map_or_else(Vec::new, |l| winc_syntax::highlight_block(l, text));
         let bg_at = out.len();
         let mut top = y + pad;
         let mut first_baseline = None;
@@ -51,7 +51,7 @@ impl Cx<'_, '_> {
             let source = map.source(line_start).and_then(|s| u32::try_from(s).ok());
             line_start += line.len() + 1;
             let source = source.unwrap_or(0);
-            let piece = self.code_piece(line, source, lang, language, &mut state, row);
+            let piece = self.code_piece(line, source, line_tokens(&tokens, n), row);
             let baseline = top + piece.first_baseline.unwrap_or(0.0);
             first_baseline.get_or_insert(baseline);
             if self.line_numbers {
@@ -95,7 +95,7 @@ impl Cx<'_, '_> {
         }
     }
 
-    /// 排代码的一行（见 [`Cx::code_line`]），按内容、行首的词法状态和排法缓存。
+    /// 排代码的一行（见 [`Cx::code_line`]），按内容、着色范围和排法缓存。
     ///
     /// 长代码块改一行、在显示原文的大块里打字时，只重排改了的那一行。`source` 是这一行在原文
     /// 中的位置，取出后粘贴时按它挪；`state` 换成行末的词法状态。
@@ -103,40 +103,34 @@ impl Cx<'_, '_> {
         &mut self,
         line: &str,
         source: u32,
-        lang: &str,
-        language: Option<&'static winc_syntax::Language>,
-        state: &mut winc_syntax::LineState,
+        tokens: &[winc_syntax::Token],
         row: Row,
     ) -> Arc<memo::Piece> {
         let key = memo::key(|h| {
             line.hash(h);
-            state.hash(h);
-            lang.hash(h);
+            tokens.hash(h);
             row.room.to_bits().hash(h);
             row.size.to_bits().hash(h);
             row.line_h.to_bits().hash(h);
         });
         self.memo.touch(key);
-        if let Some((piece, next)) = self.memo.lines.get(&key) {
-            *state = *next;
+        if let Some(piece) = self.memo.lines.get(&key) {
             return Arc::clone(piece);
         }
-        let mut piece =
-            self.isolated(|cx, out| cx.code_line(line, Some(source), language, state, row, out));
+        let mut piece = self.isolated(|cx, out| cx.code_line(line, Some(source), tokens, row, out));
         piece.source = source;
         let piece = Arc::new(piece);
-        self.memo.lines.insert(key, (Arc::clone(&piece), *state));
+        self.memo.lines.insert(key, Arc::clone(&piece));
         piece
     }
 
     /// 排代码块的一行（坐标从 0 起），太长时在字之间折到下一行；`source` 是这一行在原文中的
-    /// 位置（相对顶层块），`state` 是行首的词法状态，排完换成行末的。
+    /// 位置（相对顶层块）。
     pub(super) fn code_line(
         &mut self,
         line: &str,
         source: Option<u32>,
-        language: Option<&'static winc_syntax::Language>,
-        state: &mut winc_syntax::LineState,
+        tokens: &[winc_syntax::Token],
         row: Row,
         out: &mut Vec<Item>,
     ) -> Flow {
@@ -147,17 +141,10 @@ impl Cx<'_, '_> {
         let text_color = self.colors.text;
         // 每个字的颜色：按语法高亮。
         let mut colors = vec![text_color; chars.len()];
-        // 过长的行不着色，行末的状态沿用行首的，与编辑区对长行的处理相同：词法分析的耗时不随
-        // 一行的长度无限增长。
-        if let Some(language) = language.filter(|_| chars.len() <= winc_syntax::MAX_LINE_CHARS) {
-            let mut tokens = Vec::new();
-            // 制表符与替换制表符的空格各占一个字符，token 的字符偏移与 `chars` 一致。
-            *state = winc_syntax::highlight_text(language, line, *state, &mut tokens);
-            for token in &tokens {
-                let color = (self.token)(token.kind);
-                for c in &mut colors[token.start.min(chars.len())..token.end.min(chars.len())] {
-                    *c = color;
-                }
+        for token in tokens {
+            let color = (self.token)(token.kind);
+            for c in &mut colors[token.start.min(chars.len())..token.end.min(chars.len())] {
+                *c = color;
             }
         }
         // 同一行同一颜色的字合成一段，`run` 是攒着的一段：文字、每个字的宽度、在块文字里的
@@ -238,4 +225,9 @@ impl Cx<'_, '_> {
             first_baseline: Some(baseline(0.0)),
         }
     }
+}
+
+/// 返回一行的着色范围。
+pub(super) fn line_tokens(lines: &[Vec<winc_syntax::Token>], row: usize) -> &[winc_syntax::Token] {
+    lines.get(row).map_or(&[], Vec::as_slice)
 }

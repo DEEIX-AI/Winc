@@ -146,7 +146,6 @@ fn draw_side(
 ) {
     let pane = parts.panes[side];
     let source = view.side(side);
-    let language = source.highlighter.language();
     let tab_width = app.editor.tab_width;
     let origin_x = pane.text.x + DIFF_TEXT_PAD - scroll_x;
     let (mut chars, mut tokens, mut number) = (Vec::new(), Vec::new(), String::new());
@@ -166,13 +165,9 @@ fn draw_side(
             }
             draw_line_number(app, frame, &pane, line, baseline, &mut number);
             line_chars(source, line, &mut chars);
-            // 尚未推算到该行的高亮状态时按普通文本绘制，推算完成后的下一帧显示语法着色。
-            match source.highlighter.known_state(line) {
-                Some(state) => {
-                    winc_syntax::highlight_line(language, &chars, state, &mut tokens);
-                }
-                None => tokens.clear(),
-            }
+            source
+                .highlighter
+                .known_tokens(&source.text, line, &mut tokens);
             draw_glyphs(
                 app, frame, &chars, &tokens, origin_x, baseline, tab_width, pane.text,
             );

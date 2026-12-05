@@ -789,6 +789,18 @@ fn draw_body(
         (unified || aligned).then(|| body.y + (view.hunk_pos(h) - pos) as f32 * lh - lift)
     };
     let drawn = drawn_rows(view, body, (scroll, shift), pos, lh);
+    let mut last = [None, None];
+    for row in &drawn {
+        if let SideRow::Line { line, .. } = view.rows[row.side][row.row] {
+            last[row.side] = last[row.side].max(Some(line));
+        }
+    }
+    for (side, line) in [&mut view.old, &mut view.new].into_iter().zip(last) {
+        if let Some(line) = line {
+            app.caches.highlight_pending |=
+                !side.highlighter.prepare(&side.text, line, HIGHLIGHT_BUDGET);
+        }
+    }
     let foldable = code_fold::foldable_lines(app, view, parts, &drawn);
     // 各段改动的暂存状态；文件不在提交视图里、只能按文件暂存时为空，不绘制任何勾选框。
     let kind = app.active_diff_kind();
@@ -957,18 +969,9 @@ fn draw_body(
                 None => Breaks::default(),
             };
             prefix = std::cell::OnceCell::new();
-            let state = text_side
+            text_side
                 .highlighter
-                .state_at(&text_side.text, line, HIGHLIGHT_BUDGET);
-            app.caches.highlight_pending |= state.is_none();
-            let language = text_side.highlighter.language();
-            tokens.clear();
-            let _ = winc_syntax::highlight_line(
-                language,
-                &chars,
-                state.unwrap_or_default(),
-                &mut tokens,
-            );
+                .tokens(&text_side.text, line, 0, &mut tokens);
         }
         // 本行各字符之前的格数在首次使用时计算一次，改动的字符、查找结果、选区、光标均按列查表。
         // 本段之外的列限制到本段的两端，绘制宽度为 0。

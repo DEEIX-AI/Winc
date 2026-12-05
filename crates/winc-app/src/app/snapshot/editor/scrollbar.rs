@@ -102,6 +102,31 @@ fn minimap_reuses_rows_after_editing_one_line() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn minimap_prepares_tokens_for_clipped_rows_outside_the_editor() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("large.js");
+    let line = format!("const value = 1; // {}\n", "x".repeat(2048));
+    let text = line.repeat(winc_editor::LARGE_FILE as usize / line.len() + 1);
+    winc_backend::fs::write(&path, text).unwrap();
+    let mut app = app_with(&path, false);
+    app.config.word_wrap = Some(false);
+    app.settings_toggle(Setting::Minimap);
+    paint(&mut app);
+
+    let doc = app.editor.active().unwrap();
+    assert!(doc.is_large());
+    let (first, _, _) = app.minimap_view();
+    let row = first + app.layout.minimap_visible_rows() - 1;
+    let mut tokens = Vec::new();
+    assert!(doc.known_highlight_tokens(row, &mut tokens), "{row}");
+    assert!(
+        tokens
+            .iter()
+            .any(|token| token.kind == winc_syntax::TokenKind::Keyword)
+    );
+}
+
 /// 点在滑块外时，把点击之前缩略图上指针下的那一行居中；指针不动时不再跳动，之后从新的滚动
 /// 位置接着拖动。按在滑块上只开始拖动，按在文档末尾之后的空白处不滚动。
 #[test]

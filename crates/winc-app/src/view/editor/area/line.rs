@@ -30,8 +30,9 @@ const INLINE_BLAME_GAP: f32 = 8.0;
 const INLINE_BLAME_MIN: f32 = 48.0;
 
 impl Screen<'_> {
-    /// 绘制行 `line`：`line_start` 是行首的字符偏移，`content` 是本行的文字，`state` 是行首的
-    /// 高亮状态，绘制后更新为下一行行首的状态。
+    /// 绘制第 `line` 行。
+    ///
+    /// `line_start` 是行首的字符偏移，`content` 是本行的文字，`lexical` 是着色范围。
     pub(super) fn draw_line(
         &self,
         frame: &mut Frame<'_>,
@@ -39,7 +40,7 @@ impl Screen<'_> {
         line: usize,
         line_start: usize,
         content: &str,
-        state: &mut LineState,
+        lexical: &[Token],
     ) {
         let Scratch {
             chars,
@@ -177,7 +178,7 @@ impl Screen<'_> {
         self.color_line(
             &row,
             (head, long, first_col),
-            state,
+            lexical,
             (tokens, merged_tokens),
         );
         self.draw_whitespace(frame, &row);
@@ -229,12 +230,12 @@ impl Screen<'_> {
     /// 为行 `row` 着色，结果写入 `tokens`，语言服务器的语义标记经 `merged_tokens` 合并进来。
     ///
     /// `head` 是行首最多 `MAX_LINE_CHARS` 个字符，`long` 表示超长行，`first_col` 是 `row.chars` 在
-    /// 行中的起始列；`state` 是行首的高亮状态，着色后更新为下一行行首的状态。
+    /// 行中的起始列。
     fn color_line(
         &self,
         row: &Row<'_>,
         (head, long, first_col): (&[char], bool, usize),
-        state: &mut LineState,
+        lexical: &[Token],
         (tokens, merged_tokens): (&mut Vec<Token>, &mut Vec<Token>),
     ) {
         // 只为前 `MAX_LINE_CHARS` 个字符着色，其后按普通文本绘制。超长行不改变下一行的高亮状态，
@@ -247,17 +248,11 @@ impl Screen<'_> {
             colored = colored.min(shown as usize + 1);
         }
         if first_col < colored {
-            let (doc, language) = (self.doc, self.language);
-            let next = (self.app).highlight_cached(
-                doc,
-                row.line,
-                language,
-                &head[..colored],
-                *state,
-                tokens,
-            );
-            if !long {
-                *state = next;
+            tokens.clear();
+            if let Some(separator) = self.doc.delimiter() {
+                winc_syntax::columns::column_tokens(&head[..colored], separator, tokens);
+            } else {
+                tokens.extend_from_slice(lexical);
             }
             // 词法单元的位置相对行首，换算为相对 `chars` 的开头。
             if first_col > 0 {

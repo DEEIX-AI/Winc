@@ -1,55 +1,63 @@
 # 语言定义
 
-每种语言一个 `<id>.syntax` 文件，`shared/` 中是各语言共用的片段，`order.txt` 是语言的先后。
-`cargo xtask syntax` 把它们编译成 `src/dfa/rules.bin`（每个模式一个 DFA）与
-`src/lang/generated.rs`（各语言的文件类型、注释符与编辑元数据）；运行时只查表，不编译任何正则。
+每种内置语言的元数据保存在 `languages/<id>.syntax`，`order.txt` 指定语言的先后。
+`cargo xtask syntax` 将文件类型、注释符和编辑元数据写入 `src/lang/generated.rs`。
+内置定义用 `limn` 指令指定语法函数，首次分析时才初始化该语法。
+`cargo xtask syntax --check` 检查生成的元数据是否最新。
+Ignore 文件使用内嵌的运行时规则 `src/runtime/ignore.syntax`，文件类型仍由内置定义识别。
 
-## 增加一种语言
+## 增加一种内置语言
 
-1. 写 `languages/<id>.syntax`；需要排在特定位置时在 `order.txt` 中列出，否则按 id 排在最后。
-2. 在 `languages/tests/<id>/` 放一个或几个示例文件。
-3. 运行 `cargo xtask syntax --bless`，检查生成的 `.tokens` 快照。
+1. 写 `languages/<id>.syntax`，用 `limn 函数名` 选用语法。
+2. 需要排在特定位置时在 `order.txt` 中列出，否则按 id 排在最后。
+3. 运行 `cargo xtask syntax` 更新元数据。
 
-定义有错时，编译器给出 `文件:行号` 与原因，例如：
+## 规则定义格式
 
-```text
-common-lisp.syntax:168: regex /…(?=[\s()]|$)/ cannot be compiled to a DFA:
-error: look-around, including look-ahead and look-behind, is not supported
-```
-
-## 格式
-
-顶格的行是指令，缩进的行属于上一条 `mode`、`fragment` 或 `keywords`；`#` 开始注释。正则写在
-`/…/` 中，只有 `/` 需要写成 `\/`。
+顶格的行是指令，缩进的行属于上一条 `mode`、`fragment` 或 `keywords`。`#` 开始注释。
+正则写在 `/…/` 中，正则中的斜线写成 `\/`。
 
 ```text
-language rust                 # id
-name Rust
-extends javascript            # 继承另一种语言（可选）
-extensions rs
+language example              # id
+name Example
+extensions example
 files Makefile                # 完整文件名
 prefixes Dockerfile.          # 文件名开头
 interpreters node deno        # `#!` 中的解释器
-table dense                   # 稠密表（默认稀疏表，见「表的类型」）
 comment line //
 comment block /* */ nested
-first-line frontmatter        # 只用于文件第一行的模式
 
-keywords keyword              # 类别；`keywords builtin replace` 替换继承来的同类组
+keywords keyword              # 用 replace 替换继承来的同类组
   as async await …
 role word capitalized -> type          # 角色推断：首字母大写且含小写字母
 role word before ( -> function         # 后一个 token 以 `(` 开头
 role word after let set -> variable    # 前一个 token 是 `let` 或 `set`
-role string before : -> property       # 整个字符串（同一行内进入又退出的模式）作为一个单位
+role string before : -> property       # 后一个 token 以 `:` 开头
 
 mode code                     # 第一个模式是起始模式
   @spaces                     # 展开片段
   /b?r#*"/   string push raw delim "br\"" "\"$"
   /[A-Za-z_][A-Za-z0-9_]*/   word        # 按关键字表分类
 mode raw kind string until-delim         # 延续到动态定界符
+
+fragment spaces
+  /[ \t]+/                    skip
 ```
 
-继承时，同名模式中本语言的规则排在父语言的之前，带 `replace` 的模式整体替换；片段可以覆盖；
+内置定义用 `limn 函数名` 选用语法。可用 `role word capitalized -> type`
+将普通标识符中首字母大写且含小写字母的名字着色为类型。例如：
+
+```text
+language rust
+name Rust
+extensions rs
+comment line //
+comment block /* */ nested
+limn rs
+role word capitalized -> type
+```
+
+用 `extends <id>` 继承另一份规则定义。同名模式中本语言的规则排在父语言的之前，片段可以覆盖。
 文件类型不继承，注释符与编辑元数据写出的替换父语言的，没有写出的沿用。
 
 **编辑元数据**：`name-chars`、`name-sigils`、`name-suffixes`（名字中间、开头、末尾可以有的字符），
@@ -78,14 +86,13 @@ property variable tag attribute heading emphasis strong link inserted deleted wa
 | `delim "去除" "模板"` | 动态定界符：匹配文字去掉两端的指定字符后代入模板的 `$` |
 | `delim-run` | 定界符取开头同一字符的连续部分（围栏） |
 | `delim-line` | 定界符只在独占一行时结束 |
-| `delim-code` | 独占一行的定界符只在嵌入的代码不在字符串或注释中时结束 |
-| `next-line` | 进入的模式从下一行开始（here 文档；一行有多个时第一个生效） |
+| `next-line` | 进入的模式从下一行开始（here 文档。一行有多个时第一个生效） |
 | `ahead N` / `ahead /正则/` | 之后的部分只用于判断，不属于本 token |
 | `lead N` / `lead /正则/` | 开头的部分按普通文本着色 |
 | `lead-space` | 开头的空白不着色 |
 | `else 类别` | `word` 规则中不是关键字的名字的类别（选择器中的元素名） |
-| `if-value` / `if-not-value` | 只在前一个 token 是值或不是值时使用（区分正则与除号） |
-| `value` / `not-value` | 本 token 是否算作值；与 `close` 合用时只在退出模式时生效 |
+| `if-not-value` | 前一个 token 不是值时启用（区分正则与除号） |
+| `value` / `not-value` | 本 token 是否算作值。与 `close` 合用时只在退出模式时生效 |
 
 **模式的选项**：
 
@@ -95,34 +102,22 @@ property variable tag attribute heading emphasis strong link inserted deleted wa
 | `eol-pop` | 行尾退出 |
 | `fallthrough` | 没有规则匹配时不消耗字符，退回上一层 |
 | `base 模式` | 本模式的规则之后再试另一个模式的规则 |
-| `until-delim` | 延续到动态定界符；`line` 独占一行，`indent` 可缩进，`prefix` 之后可有文字 |
-| `until-dedent` | 延续到缩进不深于开始处的非空行（YAML 块标量） |
+| `until-delim` | 延续到动态定界符。`line` 独占一行，`indent` 可缩进，`prefix` 之后可有文字 |
 | `close 类别` | 定界符的类别 |
-| `replace` | 继承时整体替换父语言的同名模式 |
 
-## 表的类型
+## 用户自定义的语言
 
-每个模式的 DFA 可以是稠密表或稀疏表，由定义的 `table` 指令选择，不继承：
+模式、关键字和片段用于运行时定义。调用方用 `LanguageRegistry` 注册定义及共用片段。
+首次需要着色时在后台编译，完成前按纯文本显示。错误包含文件名、行号和原因。
+`extends` 只继承运行时语言，片段也只从运行时定义及注册的共用片段中展开。
+`embed` 与 `embed-info` 通过 limn 注册表查找语法，可嵌入内置语言或运行时语言。
+旧定义中的 `table` 取值仍可读取，不影响匹配。
 
-- **稀疏表**（默认）：体积约为稠密表的 1/4，匹配速度约为一半。
-- **稠密表**（`table dense`）：只用于最常打开的语言，现为 Rust、C、C++、C#、Go、Java、Kotlin、
-  JavaScript、TypeScript、TSX、Python、JSON、YAML、TOML、Markdown、HTML、CSS、SCSS、Shell、SQL、
-  PHP。其他语言改用稠密表需要有实测的理由。
+同一模式的规则从当前位置锚定匹配，取匹配范围最长的规则，等长时按定义顺序。
+匹配按行进行，使用当前位置之前的字节判断单词边界，行尾按本次输入的末尾处理。
+正则不支持环视与反向引用。混合 DFA 按需构造转移，行首续扫状态由 limn 缓存。
 
-DFA 在数据中按 deflate 压缩，语言首次使用时解压，内存只用于已打开的语言。`rules.bin` 的上限是
-800 KB，超出时 `cargo xtask syntax` 报错；`--report` 列出各语言的体积，应改用稀疏表或简化体积
-最大的规则，不提高上限。
-
-## 设计约束
-
-- 正则只能是能编译成 DFA 的写法：没有环视与反向引用。正则表达不了的结构用上面少数几个原语。
-- 每个模式的全部规则合成一个按优先级匹配的 DFA，逐个 token 查表；每行的行首状态驻留成编号，
-  每行 4 字节。
-- DFA 在数据中压缩存放，语言首次使用时解压；没有打开的语言不占内存。
-
-## 用户自定义的语言（设计，尚未实现）
-
-用户可以把同样格式的文件放在配置目录的 `languages/` 中。首次打开该语言时，在后台线程用
-`regex-automata` 的 hybrid（延迟构造的）DFA 编译，缓存上限固定；编译完成前按纯文本显示。
-运行时引擎只依赖 `Matcher` 的锚定匹配接口，内置的稠密表、稀疏表与运行时的 hybrid DFA 都实现
-同一接口，引擎的其余部分不变。
+- 每份定义或片段文件最多 64 KiB，每个注册表最多 64 种语言和 64 个共用片段。
+- 展开后每种语言最多 128 个模式、512 条规则和 64 个匹配器。每个匹配器的 NFA 与转移缓存各限 64 KiB。
+- 模式最多嵌套 16 层，嵌入最多 8 层，动态定界符最多 128 字节。
+- 每种语言最多驻留 4096 个自身续扫状态和 4096 个嵌入续扫状态，并对单行匹配工作量设上限。

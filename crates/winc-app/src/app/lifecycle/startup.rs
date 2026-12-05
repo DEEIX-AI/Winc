@@ -109,7 +109,6 @@ impl App {
                 sticky_cache: None,
                 wraps: Arc::default(),
                 compares: Default::default(),
-                line_tokens: Default::default(),
                 minimap: Default::default(),
                 max_scroll_x: None,
                 line_widths: ((winc_editor::DocumentId(0), 0, 0, 0), Default::default()),

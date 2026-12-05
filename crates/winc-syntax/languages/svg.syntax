@@ -1,5 +1,10 @@
-# SVG：与 HTML 相同，其中同样可以内嵌 `<script>` 与 `<style>`。
 language svg
 name SVG
-extends html
 extensions svg
+comment block "<!--" "-->"
+name-chars "-"
+indent-after "{"
+tag-indent
+indent-unit "  "
+editor names-in-strings
+limn svg

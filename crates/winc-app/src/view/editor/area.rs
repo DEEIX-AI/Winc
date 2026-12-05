@@ -15,7 +15,7 @@ use winc_core::wrap::Breaks;
 use winc_editor::Document;
 use winc_editor::git::Blame;
 use winc_editor::git::merge::Conflict;
-use winc_syntax::{Language, Token};
+use winc_syntax::Token;
 
 use super::*;
 use crate::app::FoldMotion;
@@ -73,21 +73,16 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
     } else {
         app.caches.highlight_pending |= doc.update_brackets(tab_width, HIGHLIGHT_BUDGET);
     }
-    let mut pending = false;
-    let states: Vec<Option<LineState>> = segments
-        .iter()
-        .map(|range| {
-            let start = doc.highlight_state(range.start, HIGHLIGHT_BUDGET);
-            // 行未读全时，下一行的高亮状态无法由该行顺推：先推算到本段最后一行，绘制时逐行取用。
-            if read_cap < MAX_LINE_BYTES {
-                doc.highlight_state(range.end.saturating_sub(1), HIGHLIGHT_BUDGET);
-            }
-            // 精确的状态尚未推算到时（远距离跳转之后），先按附近的内容推算的近似状态着色。
-            pending |= start.is_none();
-            start.or_else(|| Some(doc.approx_highlight_state(range.start)))
-        })
-        .collect();
-    app.caches.highlight_pending |= pending;
+    let mut visible_tokens = Vec::new();
+    for range in &segments {
+        let last = range.end.saturating_sub(1);
+        app.caches.highlight_pending |= !doc.prepare_highlight(last, HIGHLIGHT_BUDGET);
+        for line in range.clone() {
+            let mut tokens = Vec::new();
+            doc.highlight_tokens(line, 0, &mut tokens);
+            visible_tokens.push(tokens);
+        }
+    }
     // 鼠标在行号栏上时，所有可折叠的行都绘制箭头（已折叠的行始终绘制）；隐藏行号时不画箭头。
     let foldable: Vec<usize> = if line_numbers && app.pointer.hover == Hover::Gutter {
         let tab_width = doc.tab_width(app.editor.tab_width);
@@ -214,7 +209,6 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
                 .then(|| line::active_guide(text, caret_line, &visible, tab_width, indent_unit))
                 .flatten(),
             columns: columns.as_deref(),
-            language: doc.highlighter.language(),
             focused: app.focus == Focus::Editor,
             show_matches,
             // 光标所在的词在屏幕上其他位置的出现。查找条打开时只标注查找结果，重命名时只标注
@@ -285,18 +279,15 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
                         .then(|| crate::app::preview::latex::paragraph_lines(rope, at))
                 }
             });
-        // 每一段都从行首的高亮状态开始绘制：精确状态，或尚未推算到时的近似状态。
-        for (range, start) in segments.iter().zip(&states) {
-            let mut state = start.unwrap_or(LineState::Normal);
+        let mut visible_tokens = visible_tokens.iter();
+        for range in &segments {
             text.visit_lines(range.start, read_cap, |line, line_start, content| {
                 if line >= range.end {
                     return ControlFlow::Break(());
                 }
-                if read_cap < MAX_LINE_BYTES {
-                    state = doc.known_highlight_state(line).unwrap_or(state);
-                }
+                let tokens = visible_tokens.next().map_or(&[][..], Vec::as_slice);
                 let mut draw = |frame: &mut Frame<'_>| {
-                    screen.draw_line(frame, &mut scratch, line, line_start, content, &mut state)
+                    screen.draw_line(frame, &mut scratch, line, line_start, content, tokens)
                 };
                 let opacity = match focus {
                     Some((first, last)) if line < first || line > last => FOCUS_DIM,
@@ -390,7 +381,6 @@ struct Screen<'a> {
     active_guide: Option<(usize, Range<usize>)>,
     /// CSV 按列对齐时各列的位置。
     columns: Option<&'a Columns>,
-    language: &'static Language,
     /// 是否绘制光标；仅编辑区有焦点时为真。
     focused: bool,
     /// 是否标注查找结果。

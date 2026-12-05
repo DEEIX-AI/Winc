@@ -1491,6 +1491,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "limn-hl"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3ca9a662780eb0a3be69dfd1f02d5c87ab8edaefcdac2b536f1846d12224b86"
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3516,8 +3522,8 @@ dependencies = [
 name = "winc-syntax"
 version = "0.0.0"
 dependencies = [
+ "limn-hl",
  "memchr",
- "miniz_oxide 0.9.1",
  "regex-automata",
  "ropey",
  "winc-core",
@@ -3986,9 +3992,7 @@ checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
 name = "xtask"
 version = "0.0.0"
 dependencies = [
- "miniz_oxide 0.9.1",
  "png",
- "regex-automata",
  "winc-config",
  "winc-preview",
  "winc-syntax",

@@ -52,10 +52,8 @@ regex = { version = "1", default-features = false, features = ["std", "perf", "u
 # 查找里 `regex` 不支持的环视（`(?=…)`、`(?<=…)`）和反向引用（`\1`）由它匹配。
 # 它建立在 `regex` 的底层实现之上，Unicode 表与上面一样不带全。
 fancy-regex = { version = "0.19.2", default-features = false, features = ["std", "perf", "variable-lookbehinds"] }
-# 语法高亮的规则在构建期编译成 DFA，运行时只做查表匹配。
-regex-automata = { version = "0.4.18", default-features = false, features = ["std", "dfa-search"] }
-# 规则数据中的 DFA 按 deflate 压缩，语言首次使用时解压；本来就在依赖树里（`png` 使用它）。
-miniz_oxide = "0.9.1"
+# 运行时语言使用混合 DFA 匹配词法规则，正则查找也使用这一底层库。
+regex-automata = { version = "0.4.18", default-features = false, features = ["std"] }
 arboard = { version = "3", default-features = false }
 # 全局搜索遍历目录：遵守 .gitignore、.ignore 和全局忽略规则（`ripgrep` 使用的规则集）。
 ignore = "0.4"

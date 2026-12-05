@@ -212,13 +212,13 @@ impl Cx<'_, '_> {
             descent: m.descent,
         };
         let language = winc_syntax::find("markdown");
-        let mut state = winc_syntax::LineState::default();
+        let tokens = language.map_or_else(Vec::new, |l| winc_syntax::highlight_block(l, text));
         let (mut top, mut first_baseline) = (y, None);
         let mut start = leaf.start;
-        for line in text.split('\n') {
+        for (i, line) in text.split('\n').enumerate() {
             let source = u32::try_from(start).unwrap_or(0);
             start += line.len() + 1;
-            let piece = self.code_piece(line, source, "markdown", language, &mut state, row);
+            let piece = self.code_piece(line, source, super::code::line_tokens(&tokens, i), row);
             first_baseline.get_or_insert(top + piece.first_baseline.unwrap_or(0.0));
             self.paste(&piece, x, top, source, out);
             top += piece.height;
@@ -256,9 +256,9 @@ impl Cx<'_, '_> {
             descent: m.descent,
         };
         let language = winc_syntax::find("markdown");
-        let mut state = winc_syntax::LineState::default();
+        let tokens = language.map_or_else(Vec::new, |l| winc_syntax::highlight_block(l, line));
         let source = u32::try_from(leaf.start).unwrap_or(0);
-        let piece = self.code_piece(line, source, "markdown", language, &mut state, row);
+        let piece = self.code_piece(line, source, super::code::line_tokens(&tokens, 0), row);
         let first = out.items.len();
         self.paste(
             &piece,
@@ -321,7 +321,8 @@ impl Cx<'_, '_> {
         };
         let language = winc_syntax::find(lang);
         let markdown = winc_syntax::find("markdown");
-        let mut state = language.map_or(winc_syntax::LineState::Normal, |l| l.start_state());
+        let body = if fenced { fenced_code(text) } else { text };
+        let tokens = language.map_or_else(Vec::new, |l| winc_syntax::highlight_block(l, body));
         let bg_at = out.len();
         let (mut top, mut first_baseline) = (y + pad, None);
         let mut start = leaf.start;
@@ -337,10 +338,16 @@ impl Cx<'_, '_> {
                 continue;
             }
             let piece = if fence {
-                let mut fence_state = winc_syntax::LineState::default();
-                self.code_piece(line, source, "markdown", markdown, &mut fence_state, row)
+                let tokens =
+                    markdown.map_or_else(Vec::new, |l| winc_syntax::highlight_block(l, line));
+                self.code_piece(line, source, super::code::line_tokens(&tokens, 0), row)
             } else {
-                self.code_piece(line, source, lang, language, &mut state, row)
+                self.code_piece(
+                    line,
+                    source,
+                    super::code::line_tokens(&tokens, i.saturating_sub(usize::from(fenced))),
+                    row,
+                )
             };
             first_baseline.get_or_insert(top + piece.first_baseline.unwrap_or(0.0));
             let at = out.len();
