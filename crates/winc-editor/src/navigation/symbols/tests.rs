@@ -469,3 +469,157 @@ fn lua_long_brackets_hide_their_lines() {
     );
     assert_eq!(names("lua", text), ["quoted", "commented"]);
 }
+
+#[test]
+fn dart_and_flutter_symbols() {
+    let text = "\
+import 'package:flutter/material.dart';
+
+// class CommentedOut {}
+/* void inBlockComment() {} */
+
+const String kAppTitle = 'Winc';
+final globalCounter = 0;
+
+enum Status { loading, success, error }
+
+mixin LoggerMixin {
+  void log(String msg) {
+    print(msg);
+  }
+}
+
+extension StringExt on String {
+  bool get isBlank => trim().isEmpty;
+}
+
+extension on int {
+  int doubled() => this * 2;
+}
+
+typedef IntList = List<int>;
+
+class CounterPage extends StatefulWidget {
+  final String title;
+  late final AnimationController controller;
+  static const double padding = 16;
+
+  const CounterPage({super.key, required this.title});
+  CounterPage.named(this.title);
+
+  String get label => title;
+  set label(String value) => print(value);
+
+  @override
+  Widget build(
+    BuildContext context,
+  ) {
+    final next = 1;
+    if (next > 0) {
+      return Scaffold(
+        body: Text(title),
+      );
+    }
+    return const SizedBox.shrink();
+  }
+}
+
+Future<String> loadData() async {
+  return 'data';
+}
+";
+
+    assert_eq!(
+        outline("dart", text),
+        [
+            ("kAppTitle".into(), "变量", None),
+            ("globalCounter".into(), "变量", None),
+            ("Status".into(), "类型", None),
+            ("LoggerMixin".into(), "类型", None),
+            ("log".into(), "方法", Some("LoggerMixin".into())),
+            ("StringExt".into(), "模块", None),
+            ("isBlank".into(), "方法", Some("StringExt".into())),
+            ("int".into(), "模块", None),
+            ("doubled".into(), "方法", Some("int".into())),
+            ("IntList".into(), "类型", None),
+            ("CounterPage".into(), "类型", None),
+            ("title".into(), "变量", Some("CounterPage".into())),
+            ("controller".into(), "变量", Some("CounterPage".into())),
+            ("padding".into(), "变量", Some("CounterPage".into())),
+            ("CounterPage".into(), "方法", Some("CounterPage".into())),
+            (
+                "CounterPage.named".into(),
+                "方法",
+                Some("CounterPage".into())
+            ),
+            ("label".into(), "方法", Some("CounterPage".into())),
+            ("label".into(), "方法", Some("CounterPage".into())),
+            ("build".into(), "方法", Some("CounterPage".into())),
+            ("loadData".into(), "函数", None),
+        ]
+    );
+}
+
+#[test]
+fn dart_directives_initializers_enums_and_contextual_names() {
+    let text = "\
+library my_lib;
+part 'part.dart';
+import 'package:flutter/material.dart';
+export 'src/widgets.dart';
+
+final router = GoRouter(
+  routes: [
+    GoRoute(
+      path: '/',
+      builder: (context, state) {
+        return HomePage();
+      },
+    ),
+  ],
+);
+
+final List<Widget> pages = [
+  HomePage(),
+  SettingsPage(),
+];
+
+enum Planet {
+  mercury(mass: 3.3),
+  venus(mass: 4.8);
+
+  final double mass;
+  const Planet({required this.mass});
+
+  double get weight => mass * 9.8;
+}
+
+extension<T> on List<T> {
+  T? firstOrNull() => isEmpty ? null : first;
+}
+
+class EventBus {
+  void on(String event) {}
+  void late() {}
+  void factory() {}
+}
+";
+
+    assert_eq!(
+        outline("dart", text),
+        [
+            ("router".into(), "变量", None),
+            ("pages".into(), "变量", None),
+            ("Planet".into(), "类型", None),
+            ("mass".into(), "变量", Some("Planet".into())),
+            ("Planet".into(), "方法", Some("Planet".into())),
+            ("weight".into(), "方法", Some("Planet".into())),
+            ("List".into(), "模块", None),
+            ("firstOrNull".into(), "方法", Some("List".into())),
+            ("EventBus".into(), "类型", None),
+            ("on".into(), "方法", Some("EventBus".into())),
+            ("late".into(), "方法", Some("EventBus".into())),
+            ("factory".into(), "方法", Some("EventBus".into())),
+        ]
+    );
+}
