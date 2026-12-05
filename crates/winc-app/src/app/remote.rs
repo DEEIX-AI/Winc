@@ -63,6 +63,27 @@ const MISSING: i32 = 3;
 /// [`RESOLVE`] 在给出的路径是文件时的退出码。
 const FILE: i32 = 4;
 
+/// SSH 命令模式下 Windows 远端解析目录的 PowerShell 脚本，输出与退出码约定同 [`RESOLVE`]，
+/// 路径以协议写法（`/C:/…`、`/UNC/…`）写成 UTF-8。
+const PS_RESOLVE: &str = concat!(
+    r#"$ErrorActionPreference='Stop';$MO=[Console]::OpenStandardOutput();$ME=[Console]::OpenStandardError();$U8=New-Object Text.UTF8Encoding $false;"#,
+    r#"function W([string]$s){$b=$U8.GetBytes($s);$MO.Write($b,0,$b.Length)};"#,
+    r#"function P([string]$p){$p=$p.Replace('\','/');if($p.StartsWith('//')){'/UNC/'+$p.Substring(2)}elseif(-not $p.StartsWith('/')){'/'+$p}else{$p}};"#,
+    r#"try{$h=[Environment]::GetFolderPath('UserProfile');if(-not $h){$h=$env:USERPROFILE};$h=[IO.Path]::GetFullPath($h);"#,
+    r#"$t=$env:WINC_RESOLVE_TARGET;if(-not $t -or $t -eq '~'){$p=$h}elseif($t.StartsWith('~/') -or $t.StartsWith('~\')){$p=Join-Path $h $t.Substring(2)}"#,
+    r#"elseif($t -match '^/UNC/([^/]+)/([^/]+)(/.*)?$'){$p='\\'+$Matches[1]+'\'+$Matches[2]+($Matches[3] -replace '/','\')}"#,
+    r#"elseif($t -match '^/[A-Za-z]:(/|$)'){$p=$t.Substring(1);if($p -match '^[A-Za-z]:$'){$p+='\'}}"#,
+    r#"elseif($t -match '^[A-Za-z]:$'){$p=$t+'\'}"#,
+    r#"elseif([IO.Path]::IsPathRooted($t)){$p=$t}else{$p=Join-Path $h $t};"#,
+    r#"$f=[IO.Path]::GetFullPath($p);"#,
+    r#"if([IO.File]::Exists($f)){$i=Get-Item -LiteralPath $f -Force;W((P $i.FullName)+[char]10);exit 4};"#,
+    r#"if([IO.Directory]::Exists($f)){$i=Get-Item -LiteralPath $f -Force;W((P $i.FullName)+[char]10);exit 0};"#,
+    r#"$c=$f;while(-not [string]::IsNullOrEmpty($c) -and -not [IO.Directory]::Exists($c)){$c=[IO.Path]::GetDirectoryName($c)};"#,
+    r#"if([string]::IsNullOrEmpty($c)){$c=$h};"#,
+    r#"W((P $h)+[char]10+(P $f)+[char]10+(P $c)+[char]10);exit 3"#,
+    r#"}catch{$b=$U8.GetBytes($_.Exception.Message+[char]10);$ME.Write($b,0,$b.Length);exit 1}"#,
+);
+
 /// 在远端找到的目录（虚拟路径）。
 #[derive(Debug)]
 enum Reached {
@@ -565,9 +586,17 @@ fn connect(
 /// 不是目录或无法进入时返回原因。
 fn resolve(target: &Target, folder: &str, abort: &remote::Abort) -> std::io::Result<Outcome> {
     let home = winc_backend::virtual_path(target, b"/");
-    // Windows 主机上没有 `sh`（或 `pwd` 给出的是 MSYS 的写法）：由服务进程按同样的约定取得。
+    // Windows 主机上没有 `sh`（或 `pwd` 给出的是 MSYS 的写法）：有服务进程时由它取得，否则用
+    // PowerShell。
     let exec = match remote::host(target).is_some_and(remote::Host::is_windows) {
-        true => Exec::this_server().arg("resolve").arg(folder),
+        true if remote::has_server(target) => Exec::this_server().arg("resolve").arg(folder),
+        true => Exec::new("powershell.exe")
+            .arg("-NoLogo")
+            .arg("-NoProfile")
+            .arg("-NonInteractive")
+            .arg("-Command")
+            .arg(PS_RESOLVE)
+            .env("WINC_RESOLVE_TARGET", folder),
         false => Exec::new("sh")
             .arg("-c")
             .arg(RESOLVE)
@@ -688,7 +717,9 @@ impl App {
     /// [`programs::maintain`]）。`startup` 为真时在本进程中只做一次：每个窗口启动时都会调用。
     pub(in crate::app) fn prepare_remote_servers(&self, startup: bool) {
         static STARTED: std::sync::Once = std::sync::Once::new();
-        let prefetch = self.remote_enabled();
+        let prefetch = self.remote_enabled()
+            && self.config.remote_server_mode.unwrap_or_default()
+                != winc_config::RemoteServerMode::Shell;
         match startup {
             true => STARTED.call_once(|| programs::maintain(prefetch)),
             false => programs::maintain(prefetch),

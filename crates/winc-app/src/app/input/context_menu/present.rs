@@ -475,6 +475,9 @@ impl App {
             MenuTarget::PullMode => (0..winc_config::PullMode::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::PullMode(i), true))
                 .collect(),
+            MenuTarget::RemoteServerMode => (0..winc_config::RemoteServerMode::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::RemoteServerMode(i), true))
+                .collect(),
             MenuTarget::AiProtocol => (0..winc_config::AiProtocol::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::AiProtocol(i), true))
                 .collect(),
@@ -1202,6 +1205,7 @@ impl App {
                 | MenuTarget::VimKey(_)
                 | MenuTarget::OpenWorktree
                 | MenuTarget::PullMode
+                | MenuTarget::RemoteServerMode
                 | MenuTarget::AiProtocol
                 | MenuTarget::Proxy
                 | MenuTarget::LogPlacement
@@ -1235,6 +1239,7 @@ impl App {
             MenuTarget::VimKey(c) => Some(Setting::VimKey(c)),
             MenuTarget::OpenWorktree => Some(Setting::GitOpenWorktree),
             MenuTarget::PullMode => Some(Setting::GitPullMode),
+            MenuTarget::RemoteServerMode => Some(Setting::RemoteServerMode),
             MenuTarget::AiProtocol => Some(Setting::AiProtocol),
             MenuTarget::Proxy => Some(Setting::Proxy),
             MenuTarget::LogPlacement => Some(Setting::GitLogPlacement),

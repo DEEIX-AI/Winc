@@ -651,6 +651,7 @@ fn round_trips_through_json() {
         git_log_placement: Some(LogPlacement::Editor),
         git_path: Some("C:\\Tools\\wslgit.exe".to_string()),
         remote_enabled: Some(true),
+        remote_server_mode: Some(RemoteServerMode::Shell),
         remote_remember_passwords: Some(false),
         remote_local_folders: BTreeMap::from([
             ("devbox:2222:/home/me".to_string(), r"Z:\".to_string()),
@@ -1108,6 +1109,23 @@ fn pull_reads_its_three_values_and_rejects_others() {
     }
     let (config, problems) = Config::parse(r#"{ "git": { "pull": "ff" } }"#);
     assert_eq!(config.git_pull, None);
+    assert_eq!(problems.len(), 1);
+}
+
+#[test]
+fn server_mode_reads_its_three_values_and_rejects_others() {
+    for (text, expected) in [
+        ("auto", RemoteServerMode::Auto),
+        ("server", RemoteServerMode::Server),
+        ("shell", RemoteServerMode::Shell),
+    ] {
+        let json = format!(r#"{{ "remote": {{ "serverMode": "{text}" }} }}"#);
+        let (config, problems) = Config::parse(&json);
+        assert_eq!(config.remote_server_mode, Some(expected));
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+    let (config, problems) = Config::parse(r#"{ "remote": { "serverMode": "other" } }"#);
+    assert_eq!(config.remote_server_mode, None);
     assert_eq!(problems.len(), 1);
 }
 

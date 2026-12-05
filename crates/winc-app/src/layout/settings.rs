@@ -368,6 +368,8 @@ pub enum Setting {
     LspModule,
     /// 允许记住远程连接的 SSH 登录密码（`remote.rememberPasswords`）。
     RemoteRememberPasswords,
+    /// 远端连接方式（`remote.serverMode`）：自动、仅服务程序或仅 SSH 命令。
+    RemoteServerMode,
     /// 资源管理器的右键菜单（Windows），记在注册表里。
     ExplorerMenu,
     /// 把 Winc 列为各文件类型的候选程序（Windows 上由安装程序装在当前用户之下时）。
@@ -562,6 +564,7 @@ impl Setting {
             S::RemoteModule => "remote.enabled",
             S::LspModule => "lsp.enabled",
             S::RemoteRememberPasswords => "remote.rememberPasswords",
+            S::RemoteServerMode => "remote.serverMode",
             S::GitTree
             | S::FormatCommand(_)
             | S::FixCommand(_)
@@ -746,6 +749,7 @@ impl Setting {
             Setting::RemoteModule => t!("settings-remote-module"),
             Setting::LspModule => t!("settings-lsp-module"),
             Setting::RemoteRememberPasswords => t!("settings-remote-remember-passwords"),
+            Setting::RemoteServerMode => t!("settings-remote-server-mode"),
             Setting::ExplorerMenu => t!("settings-explorer-menu"),
             Setting::FileAssociations => t!("settings-file-associations"),
             Setting::ExportSettings => t!("settings-export"),
@@ -865,6 +869,7 @@ impl Setting {
             Setting::RemoteModule => Some(t!("settings-remote-module-desc")),
             Setting::LspModule => Some(t!("settings-lsp-module-desc")),
             Setting::RemoteRememberPasswords => Some(t!("settings-remote-remember-passwords-desc")),
+            Setting::RemoteServerMode => Some(t!("settings-remote-server-mode-desc")),
             Setting::ExplorerMenu => Some(t!("settings-explorer-menu-desc")),
             Setting::FileAssociations => Some(t!("settings-file-associations-desc")),
             Setting::ExportSettings => Some(t!("settings-export-desc")),

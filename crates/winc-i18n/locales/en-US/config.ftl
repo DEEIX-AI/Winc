@@ -36,6 +36,7 @@ config-cursor-style-invalid = { $name } must be line, block, or underline; ignor
 config-right-click-invalid = { $name } must be menu or copyOrPaste; ignored
 config-smooth-caret-invalid = { $name } must be off, snappy, or gliding; ignored
 config-open-worktree-invalid = { $name } must be ask, newWindow, or currentWindow; ignored
+config-remote-server-mode-invalid = { $name } must be auto, server, or shell; ignored
 config-pull-invalid = { $name } must be config, merge, or rebase; ignored
 config-proxy-invalid = { $name } is not a valid proxy address; not used
 config-ai-protocol-invalid = { $name } must be chatCompletions, responses, messages, or interactions; ignored

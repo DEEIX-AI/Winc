@@ -61,6 +61,12 @@ impl App {
         } else if setting == Setting::GitPullMode {
             let choice = self.config.git_pull.unwrap_or_default();
             (crate::layout::pull_mode_label(choice).to_owned(), false)
+        } else if setting == Setting::RemoteServerMode {
+            let choice = self.config.remote_server_mode.unwrap_or_default();
+            (
+                crate::layout::remote_server_mode_label(choice).to_owned(),
+                false,
+            )
         } else if setting == Setting::AiProtocol {
             (
                 self.config

@@ -545,6 +545,7 @@ impl App {
             | Setting::GitOpenWorktree
             | Setting::GitLogPlacement
             | Setting::GitPullMode
+            | Setting::RemoteServerMode
             | Setting::AiProtocol
             | Setting::DropFolder
             | Setting::TreeSortOrder
@@ -578,6 +579,7 @@ impl App {
                     Setting::VimKey(c) => MenuTarget::VimKey(c),
                     Setting::GitOpenWorktree => MenuTarget::OpenWorktree,
                     Setting::GitPullMode => MenuTarget::PullMode,
+                    Setting::RemoteServerMode => MenuTarget::RemoteServerMode,
                     Setting::AiProtocol => MenuTarget::AiProtocol,
                     Setting::GitLogPlacement => MenuTarget::LogPlacement,
                     Setting::DropFolder => MenuTarget::DropFolder,

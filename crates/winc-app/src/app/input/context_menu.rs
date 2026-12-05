@@ -328,6 +328,9 @@ pub enum MenuCommand {
     /// 设置中「拉取方式」菜单的一项，参数为 [`PullMode::ALL`](winc_config::PullMode::ALL) 中的
     /// 序号（从 0 起）。
     PullMode(usize),
+    /// 设置中「远端连接方式」菜单的一项，参数为
+    /// [`RemoteServerMode::ALL`](winc_config::RemoteServerMode::ALL) 中的序号（从 0 起）。
+    RemoteServerMode(usize),
     /// 设置中「接口协议」菜单的一项，参数为 [`AiProtocol::ALL`](winc_config::AiProtocol::ALL)
     /// 中的序号（从 0 起）。
     AiProtocol(usize),
@@ -982,6 +985,11 @@ impl MenuCommand {
             MenuCommand::PullMode(i) => winc_config::PullMode::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::pull_mode_label(choice)),
+            MenuCommand::RemoteServerMode(i) => winc_config::RemoteServerMode::ALL
+                .get(i)
+                .map_or("", |&choice| {
+                    crate::layout::remote_server_mode_label(choice)
+                }),
             MenuCommand::AiProtocol(i) => {
                 (winc_config::AiProtocol::ALL.get(i)).map_or("", |&choice| choice.name())
             }
@@ -1280,6 +1288,8 @@ pub enum MenuTarget {
     OpenWorktree,
     /// 设置的 Git 页中的「拉取方式」。
     PullMode,
+    /// 设置的 SSH 远程页中的「远端连接方式」。
+    RemoteServerMode,
     /// 设置的 AI 页中的「接口协议」。
     AiProtocol,
     /// 设置页的「日志位置」。

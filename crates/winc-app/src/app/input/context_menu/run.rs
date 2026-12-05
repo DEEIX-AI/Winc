@@ -392,6 +392,13 @@ impl App {
                     self.set_pull_mode(choice);
                 }
             }
+            MenuTarget::RemoteServerMode => {
+                if let MenuCommand::RemoteServerMode(i) = command
+                    && let Some(&choice) = winc_config::RemoteServerMode::ALL.get(i)
+                {
+                    self.set_remote_server_mode(choice);
+                }
+            }
             MenuTarget::AiProtocol => {
                 if let MenuCommand::AiProtocol(i) = command
                     && let Some(&choice) = winc_config::AiProtocol::ALL.get(i)

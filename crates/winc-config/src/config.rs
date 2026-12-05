@@ -325,6 +325,8 @@ pub struct Config {
     pub terminal_application_priority: Option<bool>,
     /// 是否启用远程模块（经 `ssh` 打开其他主机上的目录），默认为否。
     pub remote_enabled: Option<bool>,
+    /// 远端服务进程的使用方式，默认为自动（优先部署 `winc-server`，不可用时回退为 SSH 命令模式）。
+    pub remote_server_mode: Option<RemoteServerMode>,
     /// 是否允许把远程连接的 SSH 登录密码保存在系统的凭据存储中，默认为否；关闭时清除已保存的。
     pub remote_remember_passwords: Option<bool>,
     /// 远端目录挂载在本机的位置（SSHFS、Samba 映射的盘符等）：键是远端目录的显示写法
@@ -602,6 +604,23 @@ impl PullMode {
             Self::Rebase => Some(true),
         }
     }
+}
+
+/// 连接 SSH 远端主机时是否部署 `winc-server` 服务进程。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RemoteServerMode {
+    /// 优先部署 `winc-server`；未携带服务程序、架构不支持或部署失败时自动回退为 SSH 命令模式。
+    #[default]
+    Auto,
+    /// 仅使用 `winc-server` 服务进程（不回退）。
+    Server,
+    /// 始终使用 SSH 命令模式（不在远端上传或运行服务进程）。
+    Shell,
+}
+
+impl RemoteServerMode {
+    /// 全部取值，按设置菜单中的顺序排列。
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Server, Self::Shell];
 }
 
 /// 调用模型的接口协议：请求的路径、认证的请求头、请求和响应的写法都随协议而定。

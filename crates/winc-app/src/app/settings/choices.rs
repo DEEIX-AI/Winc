@@ -147,6 +147,16 @@ impl App {
         self.request_redraw();
     }
 
+    /// 设置远端连接方式。
+    pub(in crate::app) fn set_remote_server_mode(&mut self, choice: winc_config::RemoteServerMode) {
+        self.config.remote_server_mode = Some(choice);
+        self.save_config();
+        if choice != winc_config::RemoteServerMode::Shell && self.remote_enabled() {
+            self.prepare_remote_servers(false);
+        }
+        self.request_redraw();
+    }
+
     /// 设置调用模型的接口协议。
     pub(in crate::app) fn set_ai_protocol(&mut self, choice: winc_config::AiProtocol) {
         self.config.ai_protocol = Some(choice);
