@@ -321,7 +321,7 @@ impl Editor {
         }
         adopt_bookmarks(&mut self.bookmarks, &mut fresh);
         adopt_folds(&mut self.folds, &mut fresh, self.tab_width);
-        replace_document(doc, fresh);
+        replace_document(doc, fresh, self.file_associations.as_deref());
         Some(index)
     }
 
@@ -347,7 +347,7 @@ impl Editor {
         } else {
             Document::pending(doc.id, path)
         };
-        replace_document(doc, fresh);
+        replace_document(doc, fresh, self.file_associations.as_deref());
         true
     }
 
@@ -364,7 +364,11 @@ impl Editor {
         else {
             return false;
         };
-        replace_document(doc, Document::pending_hex(doc.id, path));
+        replace_document(
+            doc,
+            Document::pending_hex(doc.id, path),
+            self.file_associations.as_deref(),
+        );
         true
     }
 
@@ -379,7 +383,7 @@ impl Editor {
         };
         let mut fresh = Document::pending_as_text(doc.id, path);
         fresh.keep_chosen(Some(encoding));
-        replace_document(doc, fresh);
+        replace_document(doc, fresh, self.file_associations.as_deref());
         true
     }
 
@@ -404,7 +408,7 @@ impl Editor {
             Some(more) => slot.append_output(more),
             None => {
                 let fresh = Document::output(slot.id, title, text);
-                replace_document(slot, fresh);
+                replace_document(slot, fresh, self.file_associations.as_deref());
             }
         }
         true
@@ -435,7 +439,7 @@ impl Editor {
         };
         let title = slot.title.clone().unwrap_or_default();
         let fresh = Document::reading(id, &title, reading);
-        replace_document(slot, fresh);
+        replace_document(slot, fresh, self.file_associations.as_deref());
         true
     }
 
@@ -461,7 +465,7 @@ impl Editor {
         };
         let doc = &mut self.documents[index];
         let fresh = Document::diff(doc.id, title, view);
-        replace_document(doc, fresh);
+        replace_document(doc, fresh, self.file_associations.as_deref());
         self.active = Some(index);
         index
     }
@@ -487,7 +491,7 @@ impl Editor {
             view.inherit(old);
         }
         let fresh = Document::diff(id, title, view);
-        replace_document(doc, fresh);
+        replace_document(doc, fresh, self.file_associations.as_deref());
         doc.scroll_line = scroll;
         doc.scroll_x = scroll_x;
         Some(index)
@@ -519,7 +523,7 @@ impl Editor {
             Some(index) => {
                 let slot = &mut self.documents[index];
                 let fresh = make(slot.id);
-                replace_document(slot, fresh);
+                replace_document(slot, fresh, self.file_associations.as_deref());
                 self.bring(index)
             }
             None => {
@@ -619,6 +623,13 @@ impl Editor {
         self.file_associations
             .as_deref()
             .map_or_else(|| winc_syntax::detect(name), |types| types.detect(name, ""))
+    }
+
+    /// 将当前文档改用指定的语言，并采用该窗口注册的词法规则。
+    pub fn choose_active_language(&mut self, language: &'static winc_syntax::Language) {
+        if let Some(doc) = self.active.and_then(|index| self.documents.get_mut(index)) {
+            doc.choose_window_language(language, self.file_associations.as_deref());
+        }
     }
 
     /// 取消当前文档手选的语言，再按文件名和首行识别。
@@ -997,13 +1008,17 @@ impl LoadedFile {
 /// `fresh` 与 `slot` 使用相同的 `DocumentId`。界面层按（`DocumentId`，`revision`）缓存查找
 /// 结果、粘滞滚动、括号配对和后台解码的图片，因此新文档的 `revision` 必须大于旧文档的，
 /// 否则新内容会命中旧内容的缓存。用户设置的只读、选择的语言、窗口的列对齐设置随标签保留。
-fn replace_document(slot: &mut Document, mut fresh: Document) {
+fn replace_document(
+    slot: &mut Document,
+    mut fresh: Document,
+    associations: Option<&winc_syntax::FileAssociations>,
+) {
     fresh.revision += slot.revision + 1;
     if fresh.path == slot.path {
         fresh.opened_path = slot.opened_path.take();
     }
     if let Some(language) = slot.chosen_language() {
-        fresh.choose_language(language);
+        fresh.choose_window_language(language, associations);
     }
     fresh.restored_language = slot.restored_language.take();
     if let (Some(old), Some(new)) = (slot.diff.as_deref(), fresh.diff.as_deref_mut()) {

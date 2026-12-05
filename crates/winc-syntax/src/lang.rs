@@ -3,8 +3,10 @@
 //! 各语言的元数据由 `languages/` 中的定义生成到 `generated.rs`。
 //! 本模块提供查找与识别。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{PoisonError, RwLock};
+
+use crate::LanguageRegistry;
 
 mod generated;
 mod plugins;
@@ -332,9 +334,36 @@ pub struct FileAssociations {
     extensions: BTreeMap<String, &'static Language>,
     names: BTreeMap<String, &'static Language>,
     languages: Vec<&'static Language>,
+    runtime: Option<RuntimeLanguages>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RuntimeLanguages {
+    registry: LanguageRegistry,
+    ids: BTreeSet<&'static str>,
 }
 
 impl FileAssociations {
+    /// 记录该窗口提供词法规则的插件语言。
+    pub fn set_runtime(
+        &mut self,
+        registry: LanguageRegistry,
+        ids: impl Iterator<Item = &'static str>,
+    ) {
+        self.runtime = Some(RuntimeLanguages {
+            registry,
+            ids: ids.collect(),
+        });
+    }
+
+    /// 返回为该语言提供词法规则的窗口注册表。
+    pub fn registry(&self, language: &Language) -> Option<&LanguageRegistry> {
+        self.runtime
+            .as_ref()
+            .filter(|runtime| runtime.ids.contains(language.id))
+            .map(|runtime| &runtime.registry)
+    }
+
     /// 窗口可使用的语言。没有注册语言时直接使用内置列表。
     pub fn languages(&self) -> &[&'static Language] {
         if self.languages.is_empty() {

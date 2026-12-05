@@ -6,6 +6,7 @@ use winc_config::plugin::{self, ContextVariable, Permission, Reference};
 use winc_editor::format::Task;
 use winc_syntax::FileAssociations;
 
+use super::syntax::{CatalogSyntax, SyntaxPlan, WindowLanguages, collect_languages};
 use super::*;
 use crate::keymap::{self, Action, Context, Mods, Stroke};
 use crate::theme::ThemeEntry;
@@ -14,7 +15,7 @@ use crate::theme::ThemeEntry;
 #[derive(Debug, Default, PartialEq)]
 pub(in crate::app) struct Contributions {
     themes: Vec<ThemeEntry>,
-    files: FileAssociations,
+    pub(super) files: FileAssociations,
     format: BTreeMap<&'static str, (String, Arc<str>)>,
     fix: BTreeMap<&'static str, (String, Arc<str>)>,
     pub(in crate::app) lsp: BTreeMap<&'static str, (Vec<String>, Arc<str>)>,
@@ -99,6 +100,7 @@ impl InstalledPlugin {
                 Err(error) => plugin.problems.push(error),
             }
         }
+        self.syntax = CatalogSyntax::load(&self.folder, plugin);
     }
 }
 
@@ -108,10 +110,10 @@ impl Contributions {
         config: &Config,
         state: &State,
         root: Option<&Path>,
-    ) -> (Self, Vec<Vec<String>>) {
+    ) -> (Self, Vec<Vec<String>>, SyntaxPlan) {
         let mut out = Self::default();
         let Some(catalog) = &plugins.catalog else {
-            return (out, Vec::new());
+            return (out, Vec::new(), SyntaxPlan::default());
         };
         let mut notes = vec![Vec::new(); catalog.plugins.len()];
         let windows = windows_programs(root);
@@ -128,24 +130,17 @@ impl Contributions {
                     state.plugin_grants(&plugin.id, &plugin.version, &plugin.permissions)?;
                 Some((index, installed, plugin, grants))
             });
-        let mut languages = BTreeMap::new();
-        let mut definitions = vec![Vec::new(); catalog.plugins.len()];
-        for (index, _, plugin, _) in source_plugins.clone() {
-            for definition in &plugin.definitions {
-                if languages.contains_key(definition.id.as_str()) {
-                    notes[index].push(conflict("languages", &definition.id));
-                } else if let Some(language) = definition.intern() {
-                    languages.insert(language.id, language);
-                    out.files.register(language);
-                    definitions[index].push(language);
-                } else {
-                    notes[index].push(t!(
-                        "settings-plugin-language-limit",
-                        id = definition.id.as_str()
-                    ));
-                }
-            }
-        }
+        let WindowLanguages {
+            lookup: languages,
+            definitions,
+            syntax,
+        } = collect_languages(
+            source_plugins
+                .clone()
+                .map(|(index, installed, plugin, _)| (index, installed, plugin)),
+            &mut out.files,
+            &mut notes,
+        );
         let lookup = |id: &str| winc_syntax::by_id(id).or_else(|| languages.get(id).copied());
         for (index, installed, plugin, grants) in source_plugins.clone() {
             let problems = &mut notes[index];
@@ -320,7 +315,7 @@ impl Contributions {
                 }
             }
         }
-        (out, notes)
+        (out, notes, syntax)
     }
 
     pub(in crate::app) fn tool(&self, task: Task, language: &str) -> Option<(&String, &str)> {

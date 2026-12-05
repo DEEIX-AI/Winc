@@ -11,6 +11,7 @@ mod permissions;
 mod settings;
 mod variables;
 
+pub use languages::PluginLanguage;
 pub use permissions::{Permission, permits, permits_tool, plain_program};
 pub use settings::{Setting, SettingType, setting_text};
 pub use variables::{ContextVariable, Reference, references, substitute, tool_command};
@@ -37,7 +38,9 @@ pub struct Plugin {
     /// 语言新增的文件类型。
     pub languages: Vec<FileTypes>,
     /// 新增语言的声明。
-    pub definitions: Vec<winc_syntax::LanguageDefinition>,
+    pub definitions: Vec<PluginLanguage>,
+    /// 相对于插件目录的共用语法片段文件。
+    pub grammar_fragments: Vec<PathBuf>,
     /// 插件声明的设置。
     pub settings: Vec<Setting>,
     /// 语言服务器命令。
@@ -133,6 +136,7 @@ impl Plugin {
             themes: Vec::new(),
             languages: Vec::new(),
             definitions: Vec::new(),
+            grammar_fragments: Vec::new(),
             settings: Vec::new(),
             language_servers: Vec::new(),
             formatters: Vec::new(),
@@ -147,6 +151,7 @@ impl Plugin {
                     if ![
                         "themes",
                         "languages",
+                        "grammarFragments",
                         "settings",
                         "languageServers",
                         "formatters",
@@ -162,6 +167,12 @@ impl Plugin {
                 plugin.themes = items(contributes, "themes", &mut plugin.problems, |item| {
                     Some(relative_path(item.as_str()?)?.to_path_buf())
                 });
+                plugin.grammar_fragments = items(
+                    contributes,
+                    "grammarFragments",
+                    &mut plugin.problems,
+                    |item| Some(relative_path(item.as_str()?)?.to_path_buf()),
+                );
                 for entry in items(
                     contributes,
                     "languages",
@@ -171,7 +182,7 @@ impl Plugin {
                     match entry {
                         languages::Entry::Files(files) => plugin.languages.push(files),
                         languages::Entry::Definition(definition) => {
-                            plugin.definitions.push(definition)
+                            plugin.definitions.push(*definition)
                         }
                     }
                 }

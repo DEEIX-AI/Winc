@@ -74,7 +74,7 @@ impl Highlighter {
         }
     }
 
-    /// 选用由调用方持有的运行时语言。内置元数据继续用于编辑功能。
+    /// 选用由调用方持有的运行时语言。传入的语言元数据继续用于编辑功能。
     pub fn with_runtime(language: &'static Language, registry: LanguageRegistry, id: &str) -> Self {
         Self {
             language,
@@ -123,6 +123,11 @@ impl Highlighter {
     /// 返回创建时传入的语言规则。
     pub fn language(&self) -> &'static Language {
         self.language
+    }
+
+    /// 检查词法缓存是否已使用指定的运行时注册表。
+    pub fn uses_runtime(&self, registry: Option<&LanguageRegistry>) -> bool {
+        self.runtime.as_ref().map(|runtime| &runtime.registry) == registry
     }
 
     /// 返回影响词法范围的运行时定义版本。

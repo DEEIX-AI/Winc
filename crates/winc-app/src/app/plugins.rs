@@ -14,6 +14,7 @@ mod contributions;
 mod grants;
 mod install;
 mod settings;
+mod syntax;
 
 use contributions::Contributions;
 pub(crate) use contributions::PluginCommand;
@@ -27,6 +28,7 @@ pub struct InstalledPlugin {
     folder: PathBuf,
     manifest: Result<Plugin, String>,
     themes: Vec<crate::theme::ThemeEntry>,
+    syntax: syntax::CatalogSyntax,
     development: bool,
     overridden: bool,
     duplicate: Option<String>,
@@ -39,6 +41,7 @@ impl InstalledPlugin {
             folder,
             manifest,
             themes: Vec::new(),
+            syntax: syntax::CatalogSyntax::default(),
             development,
             overridden: false,
             duplicate: None,
@@ -160,6 +163,7 @@ pub(crate) struct Plugins {
     project: Option<ProjectPlugins>,
     on: Vec<PluginStatus>,
     active: Contributions,
+    syntax: Option<syntax::WindowSyntax>,
     notes: Vec<Vec<String>>,
     base_themes: Option<Arc<Themes>>,
     expanded: Option<PathBuf>,
@@ -289,6 +293,9 @@ impl App {
             }
         } else {
             if let Some(mut plugins) = self.plugins.take() {
+                if let Some(syntax) = plugins.syntax.take() {
+                    syntax.clear();
+                }
                 if let Some(base) = plugins.base_themes.take() {
                     self.replace_themes(base);
                 }
@@ -371,8 +378,14 @@ impl App {
                     )
                 }));
             }
-            let (active, notes) =
+            let (mut active, notes, syntax) =
                 Contributions::collect(plugins, &self.config, &self.state, self.editor.root());
+            syntax::WindowSyntax::apply(
+                &mut plugins.syntax,
+                syntax,
+                &mut active.files,
+                self.link.proxy.as_ref(),
+            );
             plugins.notes = notes;
             if plugins.active != active {
                 let old = std::mem::replace(&mut plugins.active, active);
@@ -462,6 +475,9 @@ impl App {
         }
         if let Some(notes) = self.plugins.as_ref()?.notes.get(index) {
             details.extend(notes.iter().cloned());
+        }
+        if let Some(syntax) = &self.plugins.as_ref()?.syntax {
+            details.extend(syntax.problems(index));
         }
         Some(details.join(" · "))
     }

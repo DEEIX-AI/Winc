@@ -224,6 +224,8 @@ pub enum UserEvent {
     PluginCommandFailed(String),
     /// 后台已读取当前项目中的插件设置。
     ProjectPlugins(Box<plugins::ProjectPlugins>),
+    /// 窗口中的插件词法状态已改变。
+    PluginSyntaxChanged,
     /// 用户已确认插件的权限。
     PluginApproved(Box<plugins::PluginApproval>),
     /// 后台已检查选中的安装来源。

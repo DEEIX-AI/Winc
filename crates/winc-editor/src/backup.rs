@@ -514,7 +514,7 @@ fn restore_format(
     if let Some(id) = backup.language.as_deref() {
         let language = associations.map_or_else(|| winc_syntax::by_id(id), |types| types.by_id(id));
         if let Some(language) = language {
-            doc.choose_language(language);
+            doc.choose_window_language(language, associations);
         } else {
             doc.restored_language = backup.language.clone();
         }

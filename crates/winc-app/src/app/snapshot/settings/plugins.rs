@@ -1,5 +1,7 @@
 //! 插件页及工具选择。
 
+mod highlighting;
+
 use std::sync::Arc;
 
 use winc_editor::format::Task;

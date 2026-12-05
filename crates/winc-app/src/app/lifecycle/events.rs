@@ -688,6 +688,7 @@ impl App {
             | UserEvent::RefreshPlugins => {}
             UserEvent::PluginCommandFailed(message) => self.notify(NoticeKind::Error, message),
             UserEvent::ProjectPlugins(project) => self.project_plugins_loaded(*project),
+            UserEvent::PluginSyntaxChanged => self.plugin_syntax_changed(),
             UserEvent::PluginApproved(approval) => self.approve_plugin(*approval),
             UserEvent::PluginPrepared(prepared) => self.plugin_prepared(*prepared),
             UserEvent::PluginReplace(prepared) => self.install_plugin(*prepared),

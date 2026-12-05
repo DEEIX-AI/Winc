@@ -353,9 +353,7 @@ impl App {
         if leaves {
             self.set_preview_mode(PreviewMode::Source);
         }
-        if let Some(doc) = self.editor.active_mut() {
-            doc.choose_language(language);
-        }
+        self.editor.choose_active_language(language);
         self.relayout();
         self.request_redraw();
     }

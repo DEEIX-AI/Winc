@@ -1270,48 +1270,6 @@ impl Document {
         self.text.text_range(from, to, COPY_LIMIT)
     }
 
-    /// 按文件名确定语言并重建高亮状态；无法按文件名识别时按首行的 `#!` 识别。
-    ///
-    /// 语言变化会影响列对齐和折叠，因此同时递增 `revision`，使按内容缓存的结果失效。
-    pub fn set_language(&mut self, file_name: &str) {
-        self.detect_language(file_name, None, true);
-    }
-
-    /// 改用状态栏中选择的语言 `language`：重建高亮状态，并使按内容缓存的结果失效，见
-    /// [`Document::set_language`]。
-    /// 换用预览方式不同的语言时回到源代码。
-    pub fn choose_language(&mut self, language: &'static winc_syntax::Language) {
-        self.language_chosen = true;
-        self.restored_language = None;
-        self.apply_language(language);
-    }
-
-    fn apply_language(&mut self, language: &'static winc_syntax::Language) {
-        if self.preview_mode() != PreviewMode::Source
-            && PreviewKind::of(language) != self.preview_kind()
-        {
-            self.set_preview_mode(PreviewMode::Source);
-        }
-        self.highlighter = Highlighter::new(language);
-        // 列对齐、折叠、粘滞滚动的结果取决于语言，而缓存的键只有（版本、Tab 宽度）。重命名改变
-        // 扩展名（`a.txt` → `a.csv`）时文本不变，因此递增 `revision` 使缓存失效。
-        self.revision += 1;
-        self.columns = None;
-        self.follow_unicode_escapes();
-    }
-
-    /// 为文档选择窗口注册的词法定义。
-    pub fn choose_runtime_language(&mut self, registry: &winc_syntax::LanguageRegistry, id: &str) {
-        let highlighter = registry.highlighter(id);
-        self.choose_language(highlighter.language());
-        self.highlighter = highlighter;
-    }
-
-    /// 返回经 [`Document::choose_language`] 指定的语言；语言按文件名识别时返回 `None`。
-    pub fn chosen_language(&self) -> Option<&'static winc_syntax::Language> {
-        self.language_chosen.then(|| self.highlighter.language())
-    }
-
     /// 标签上显示的名字：输出标签用 `title`，否则用文件名；未命名文档用 `untitled_name`，没有
     /// 时是 `untitled`。
     pub fn name(&self) -> Cow<'_, str> {
