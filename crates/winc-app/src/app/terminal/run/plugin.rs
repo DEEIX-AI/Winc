@@ -1,0 +1,259 @@
+//! 使用运行配置启动插件命令。
+
+
+use super::super::helper::{bytes_path, terminal_ssh_args};
+use crate::app::plugins::{PluginCommand, windows_programs};
+
+mod variables;
+use super::*;
+
+impl App {
+    pub(in crate::app) fn run_plugin_command(&mut self, index: usize) -> bool {
+        let Some(command) = self.plugin_command(index) else {
+            return false;
+        };
+        let at = self.plugin_command_context();
+        if !at.available(command) {
+            return false;
+        }
+        let folder = at
+            .folder
+            .map(Path::to_path_buf)
+            .or_else(std::env::home_dir)
+            .unwrap_or_default();
+        let terminal = command.command.terminal && self.terminal_enabled();
+        let shell = self.config.terminal_shell.as_deref();
+        let kind = plugin_shell(&folder, shell);
+        if !command.broad
+            && matches!(kind, ShellKind::Posix | ShellKind::Wsl)
+            && winc_config::plugin::plain_program(&command.command.run.command)
+                .is_some_and(|program| program.contains('\\'))
+        {
+            return false;
+        }
+        let mut config = command.command.run.clone();
+        if kind == ShellKind::Cmd
+            && config.args.iter().any(|arg| !variables::safe_cmd_argument(arg))
+        {
+            return false;
+        }
+        if let Some(cwd) = &config.cwd {
+            let dir = if cwd == "." {
+                folder.clone()
+            } else if let Some(path) = winc_config::plugin::relative_path(cwd) {
+                folder.join(path)
+            } else {
+                return false;
+            };
+            let Some(dir) = dir.to_str() else {
+                return false;
+            };
+            config.cwd = Some(dir.to_owned());
+        }
+        if !command.broad
+            && kind == ShellKind::PowerShell
+            && config.command.trim_start().starts_with(['\'', '"'])
+        {
+            config.command.insert_str(0, "& ");
+        }
+        let entry = RunEntry {
+            folder,
+            config,
+            detected: false,
+            plugin: Some(Box::new(command.clone())),
+        };
+        if terminal {
+            self.start_run(entry);
+        } else {
+            self.run_plugin_in_background(entry);
+        }
+        true
+    }
+
+    pub(in crate::app) fn discard_inactive_plugin_runs(&mut self) {
+        if self
+            .terminal
+            .run_queue
+            .iter()
+            .all(|start| start.entry.plugin.is_none())
+        {
+            return;
+        }
+        let mut queue = std::mem::take(&mut self.terminal.run_queue);
+        queue.retain(|start| {
+            start
+                .entry
+                .plugin
+                .as_deref()
+                .is_none_or(|command| self.plugin_run_available(command))
+        });
+        self.terminal.run_queue = queue;
+    }
+
+    fn run_plugin_in_background(&mut self, entry: RunEntry) {
+        let Some(proxy) = self.link.proxy.clone() else {
+            return;
+        };
+        let shell = self.config.terminal_shell.clone();
+        winc_editor::background::spawn_blocking(move || {
+            let (launch, env) = run_launch_mode(
+                &entry.config,
+                &entry.folder,
+                plugin_local_shell(&entry.folder, shell.as_deref()).as_deref(),
+                cfg!(windows),
+                Vec::new(),
+                false,
+            );
+            let program = launch
+                .program
+                .as_deref()
+                .map(bytes_path)
+                .or_else(|| {
+                    if cfg!(windows) {
+                        Some(PathBuf::from("powershell.exe"))
+                    } else {
+                        std::env::var_os("SHELL")
+                            .filter(|shell| !shell.is_empty())
+                            .map(PathBuf::from)
+                    }
+                })
+                .unwrap_or_else(|| PathBuf::from("/bin/sh"));
+            let mut process = std::process::Command::new(program);
+            process.args(launch.args.iter().map(|arg| bytes_path(arg)));
+            process.envs(
+                env.iter()
+                    .map(|(key, value)| (bytes_path(key), bytes_path(value))),
+            );
+            if !launch.cwd.is_empty() {
+                process.current_dir(bytes_path(&launch.cwd));
+            }
+            if let Some(failure) = winc_editor::shell::background_failure(&mut process) {
+                let message = t!(
+                    "settings-plugin-command-failed",
+                    title = entry.config.name.as_str(),
+                    detail = failure
+                );
+                let _ = proxy.send_event(UserEvent::PluginCommandFailed(message));
+            }
+        });
+    }
+}
+
+pub(in crate::app) struct PluginCommandContext<'a> {
+    folder: Option<&'a Path>,
+    windows: bool,
+}
+
+impl PluginCommandContext<'_> {
+    pub(in crate::app) fn available(&self, command: &PluginCommand) -> bool {
+        command.approved_hosts[usize::from(self.windows)]
+    }
+}
+
+impl App {
+    pub(in crate::app) fn plugin_command_context(&self) -> PluginCommandContext<'_> {
+        let root = self.editor.root();
+        let active = self.editor.active();
+        let path = active.and_then(|doc| doc.path.as_deref());
+        let folder = root.or_else(|| path.and_then(Path::parent));
+        PluginCommandContext {
+            folder,
+            windows: windows_programs(folder),
+        }
+    }
+}
+
+pub(super) fn plugin_local_shell(folder: &Path, configured: Option<&str>) -> Option<String> {
+    if configured.is_some() || cfg!(windows) || winc_backend::is_remote(folder) {
+        return configured.map(str::to_owned);
+    }
+    std::env::var("SHELL")
+        .ok()
+        .filter(|name| !name.is_empty())
+        .or_else(|| Some("/bin/sh".to_owned()))
+}
+
+fn plugin_shell(folder: &Path, shell: Option<&str>) -> ShellKind {
+    if let Some(at) = winc_backend::locate(folder) {
+        return remote_shell(&at);
+    }
+    let dir = os_bytes(folder.as_os_str());
+    let shell = plugin_local_shell(folder, shell);
+    let shell = shell
+        .as_deref()
+        .filter(|_| default_shell_applies(&dir, cfg!(windows)));
+    launch_kind(
+        &launch(shell, dir, cfg!(windows), Integration::Off),
+        cfg!(windows),
+    )
+}
+
+fn remote_shell(at: &winc_backend::Location) -> ShellKind {
+    if winc_backend::remote::host(&at.target).is_some_and(|host| host.is_windows()) {
+        ShellKind::PowerShell
+    } else {
+        ShellKind::Posix
+    }
+}
+
+fn quoted(text: &str, kind: ShellKind) -> String {
+    match kind {
+        ShellKind::PowerShell => format!("'{}'", variables::powershell_single(text)),
+        _ => format!("'{}'", text.replace('\'', r"'\''")),
+    }
+}
+
+pub(super) fn remote_run_launch(
+    at: &winc_backend::Location,
+    config: &RunConfig,
+    terminal: bool,
+) -> Launch {
+    let host = winc_backend::remote::host(&at.target);
+    let settings_shell = remote_shell(at) == ShellKind::PowerShell;
+    let dir = host
+        .filter(|host| host.is_windows())
+        .and_then(|_| winc_backend::host_path::windows_text(&at.path))
+        .unwrap_or_else(|| String::from_utf8_lossy(&at.path).into_owned());
+    let mut args = terminal_ssh_args(at);
+    if !terminal {
+        args[0] = "-T".to_owned();
+    }
+    let line = if settings_shell {
+        let kind = ShellKind::PowerShell;
+        let mut script = format!(
+            "Set-Location -ErrorAction Stop -LiteralPath {}\n",
+            quoted(&dir, kind)
+        );
+        for (key, value) in &config.env {
+            script.push_str(&format!(
+                "[Environment]::SetEnvironmentVariable({}, {})\n",
+                quoted(key, kind),
+                quoted(value, kind)
+            ));
+        }
+        script.push_str(&command_line(config, kind));
+        script.push_str(
+            "\nif ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }\nif (-not $?) { exit 1 }",
+        );
+        let script = winc_backend::remote::encode_powershell(&script);
+        format!("powershell.exe -NoLogo -EncodedCommand {script}")
+    } else {
+        let kind = ShellKind::Posix;
+        let mut run = format!("cd {} && exec env --", quoted(&dir, kind));
+        for (key, value) in &config.env {
+            run.push(' ');
+            run.push_str(&quoted(&format!("{key}={value}"), kind));
+        }
+        let command = quoted(&command_line(config, kind), kind);
+        let flags = if terminal { "-lic" } else { "-lc" };
+        run.push_str(&format!(" \"${{SHELL:-/bin/sh}}\" {flags} {command}"));
+        run
+    };
+    args.push(line);
+    Launch {
+        program: Some(b"ssh".to_vec()),
+        args: args.into_iter().map(String::into_bytes).collect(),
+        login: false,
+        cwd: Vec::new(),
+    }
+}

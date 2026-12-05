@@ -190,18 +190,51 @@ impl App {
             self.overlays.picker.recent = recent.len();
             hits.splice(0..0, recent);
         }
+        let commands = self.plugin_commands();
+        if !commands.is_empty() {
+            let query = needle(&query);
+            let context = self.plugin_command_context();
+            let mut added: Vec<_> = commands
+                .iter()
+                .enumerate()
+                .filter(|(_, command)| context.available(command))
+                .filter_map(|(index, command)| {
+                    let matches = if query.is_empty() {
+                        Some(0)
+                    } else {
+                        [
+                            command.command.run.name.as_str(),
+                            &command.source,
+                            &command.id,
+                        ]
+                        .iter()
+                        .filter_map(|text| rate(&query, text))
+                        .min()
+                    };
+                    matches.map(|score| (score, palette().len() + index))
+                })
+                .collect();
+            added.sort_unstable();
+            hits.extend(added.into_iter().map(|(_, index)| index));
+        }
         self.overlays.picker.hits = hits;
     }
 
     /// 执行选中的命令：关闭面板，并将该命令记为最近执行（最多保留 5 条）。
     pub(in crate::app) fn palette_accept(&mut self) {
-        let Some(&action) = self
-            .overlays
-            .picker
-            .hits
-            .get(self.overlays.picker.selected)
-            .and_then(|&i| palette().get(i))
-        else {
+        let Some(&index) = self.overlays.picker.hits.get(self.overlays.picker.selected) else {
+            return;
+        };
+        let Some(&action) = palette().get(index) else {
+            if let Some(index) = index.checked_sub(palette().len())
+                && self
+                    .plugin_command(index)
+                    .is_some_and(|command| self.plugin_command_context().available(command))
+            {
+                self.close_picker();
+                self.run_plugin_command(index);
+                self.request_redraw();
+            }
             return;
         };
         self.close_picker();

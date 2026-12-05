@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub use deploy::{Abort, ConnectError, Deploy, Program, Stage};
+pub use deploy::{Abort, ConnectError, Deploy, Program, Stage, encode_powershell};
 pub use forward::{forward_port, stop_port_forwards};
 pub use host::{Host, Shell, host};
 pub use running::{Feed, Running, Stopper, spawn};

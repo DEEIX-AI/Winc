@@ -226,7 +226,6 @@ impl Deploy {
         // 与引导脚本相同的检查。
         self.command()?;
         let script = self.windows_script();
-        let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
         let mut command = ssh(target, options);
         command
             .args(["powershell", "-NoLogo", "-NoProfile", "-NonInteractive"])
@@ -237,7 +236,7 @@ impl Deploy {
                 "Bypass",
                 "-EncodedCommand",
             ])
-            .arg(base64(&utf16));
+            .arg(encode_powershell(&script));
         Ok(command)
     }
 
@@ -311,6 +310,12 @@ $r=[Diagnostics.Process]::Start($s)
 $r.WaitForExit()
 exit $r.ExitCode
 "#;
+
+/// 返回 PowerShell 接受的 UTF-16LE 命令编码。
+pub fn encode_powershell(script: &str) -> String {
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    base64(&bytes)
+}
 
 /// 返回 `bytes` 的 Base64 编码（标准字母表，补齐 `=`），PowerShell 的 `-EncodedCommand` 用。
 fn base64(bytes: &[u8]) -> String {

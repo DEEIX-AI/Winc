@@ -229,6 +229,7 @@ impl App {
         Some(RunEntry {
             folder: folder.to_path_buf(),
             config,
+            plugin: None,
             detected: false,
         })
     }

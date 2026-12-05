@@ -115,7 +115,7 @@ fn windows_uses_powershell_and_ignores_variable_case() {
     assert_eq!(env, [(b"RUST_LOG".to_vec(), b"debug info".to_vec())]);
 }
 
-/// `wsl.exe` 里由用户的 shell 执行命令行，环境变量写在命令行中，不改 Windows 一侧的环境。
+/// WSL 在发行版内设置环境变量，Windows 一侧的环境保持原样。
 #[test]
 fn wsl_sets_variables_inside_the_distribution() {
     let plain = RunConfig {
@@ -131,9 +131,10 @@ fn wsl_sets_variables_inside_the_distribution() {
             "--exec",
             "sh",
             "-c",
-            r#"exec "${SHELL:-/bin/sh}" -lic "$1""#,
+            r#"command=$1; shift; exec env -- "$@" "${SHELL:-/bin/sh}" -lic "$command""#,
             "sh",
-            "export RUST_LOG='debug info'; cargo run",
+            "cargo run",
+            "RUST_LOG=debug info",
         ]
     );
 }

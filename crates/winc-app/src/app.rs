@@ -220,6 +220,8 @@ pub enum UserEvent {
     PluginsLoaded(Instant, Arc<plugins::PluginCatalog>),
     /// 本机插件目录需要重新读取。
     RefreshPlugins,
+    /// 后台插件命令执行失败。
+    PluginCommandFailed(String),
     /// 后台已读取当前项目中的插件设置。
     ProjectPlugins(Box<plugins::ProjectPlugins>),
     /// 用户已确认插件的权限。

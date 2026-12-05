@@ -16,7 +16,8 @@ mod install;
 mod settings;
 
 use contributions::Contributions;
-pub(in crate::app) use contributions::{PluginKey, lsp_commands_for};
+pub(crate) use contributions::PluginCommand;
+pub(in crate::app) use contributions::{PluginKey, lsp_commands_for, windows_programs};
 
 pub use install::{InstallPlugin, PluginOperation};
 

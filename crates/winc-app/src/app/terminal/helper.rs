@@ -1322,7 +1322,7 @@ fn windows_launch(
 ///
 /// 编辑器的连接可以复用时经它开会话；为该主机指定了密钥文件时用同一个；`RemoteCommand=none` 使
 /// 配置中的登录命令不与这里的命令冲突。
-fn terminal_ssh_args(at: &winc_backend::Location) -> Vec<String> {
+pub(super) fn terminal_ssh_args(at: &winc_backend::Location) -> Vec<String> {
     let mut args: Vec<String> = ["-t", "-o", "RemoteCommand=none"].map(str::to_owned).into();
     // 编辑器的连接可以复用时经它开会话，不再握手和认证；用不上时 `ssh` 自行单独登录。
     if let Some(options) = winc_backend::remote::shared(&at.target) {

@@ -26,6 +26,8 @@ use crate::app::input::context_menu::{MenuButton, MenuTarget};
 use crate::app::lifecycle::alert::AlertButton;
 use crate::app::{App, UserEvent};
 
+mod plugin;
+
 /// 传给辅助进程的环境变量，每项是（键，值）。
 type Env = Vec<(Vec<u8>, Vec<u8>)>;
 
@@ -49,12 +51,14 @@ pub(crate) struct RunEntry {
     pub config: RunConfig,
     /// 配置是从项目文件识别出来的，不是写在配置文件里的。
     pub detected: bool,
+    /// 插件命令的完整标识，项目配置没有该标识。
+    pub plugin: Option<Box<crate::app::plugins::PluginCommand>>,
 }
 
 impl RunEntry {
     /// 是否是同一个配置：所属目录和名字相同（内容可能已经改了）。
     fn same(&self, folder: &Path, name: &str) -> bool {
-        self.folder == folder && self.config.name == name
+        self.plugin.is_none() && self.folder == folder && self.config.name == name
     }
 }
 
@@ -136,6 +140,7 @@ fn load_folders(folders: &[PathBuf]) -> (Vec<RunEntry>, Vec<String>) {
             folder: folder.clone(),
             config,
             detected,
+            plugin: None,
         }));
         messages.extend(problems.iter().map(|problem| {
             let problem = problem.as_str();
@@ -247,29 +252,54 @@ fn run_launch(
     root: &Path,
     shell: Option<&str>,
     windows: bool,
+    env: Env,
+) -> (Launch, Env) {
+    run_launch_mode(config, root, shell, windows, env, true)
+}
+
+fn run_launch_mode(
+    config: &RunConfig,
+    root: &Path,
+    shell: Option<&str>,
+    windows: bool,
     mut env: Env,
+    terminal: bool,
 ) -> (Launch, Env) {
     let dir = config
         .cwd
         .as_ref()
         .map_or(root.to_path_buf(), |cwd| root.join(cwd));
+    if let Some(at) = winc_backend::locate(&dir) {
+        return (plugin::remote_run_launch(&at, config, terminal), env);
+    }
     let dir = os_bytes(dir.as_os_str());
     // 默认 shell 是本机的命令：目录在 WSL 发行版中时命令在发行版内运行。
     let shell = shell.filter(|_| default_shell_applies(&dir, windows));
     let mut launch = launch(shell, dir, windows, Integration::Off);
     let kind = launch_kind(&launch, windows);
-    let mut line = command_line(config, kind);
+    let line = command_line(config, kind);
     let args: Vec<String> = match kind {
-        ShellKind::Posix => vec!["-i".into(), "-c".into(), line],
+        ShellKind::Posix if terminal => vec!["-i".into(), "-c".into(), line],
+        ShellKind::Posix => vec!["-lc".into(), line],
         ShellKind::PowerShell => vec!["-NoLogo".into(), "-Command".into(), line],
         ShellKind::Cmd => vec!["/C".into(), line],
         ShellKind::Wsl => {
-            for (key, value) in config.env.iter().rev() {
-                line.insert_str(0, &format!("export {key}={}; ", quote(value, kind)));
-            }
-            let script = r#"exec "${SHELL:-/bin/sh}" -lic "$1""#;
-            let args = ["--exec", "sh", "-c", script, "sh"];
-            args.into_iter().map(str::to_owned).chain([line]).collect()
+            let script = if terminal {
+                r#"command=$1; shift; exec env -- "$@" "${SHELL:-/bin/sh}" -lic "$command""#
+            } else {
+                r#"command=$1; shift; exec env -- "$@" "${SHELL:-/bin/sh}" -lc "$command""#
+            };
+            ["--exec", "sh", "-c", script, "sh"]
+                .into_iter()
+                .map(str::to_owned)
+                .chain([line])
+                .chain(
+                    config
+                        .env
+                        .iter()
+                        .map(|(key, value)| format!("{key}={value}")),
+                )
+                .collect()
         }
     };
     launch.args.extend(args.into_iter().map(String::into_bytes));
@@ -504,13 +534,27 @@ impl App {
 
     /// 启动 `entry`：还在运行时先停止，退出后再启动；已退出的标签被新标签替换。
     pub(in crate::app) fn start_run(&mut self, entry: RunEntry) {
+        if let Some(command) = &entry.plugin
+            && !self.plugin_run_available(command)
+        {
+            return;
+        }
         // 辅助进程退出了：先恢复其他标签，运行配置的旧标签随之消失。
         if self.terminal.crashed {
             self.restart_terminal_tab();
         }
         // 这个配置的标签在别的栏里：改用那一栏，在原来的标签里重新运行。
         let (folder, name) = (&entry.folder, &entry.config.name);
-        let has = |tab: &TermTab| tab.run.as_ref().is_some_and(|run| run.same(folder, name));
+        let has = |tab: &TermTab| {
+            tab.run.as_ref().is_some_and(|run| {
+                if let Some(plugin) = &entry.plugin {
+                    run.plugin.as_ref().is_some_and(|old| old.id == plugin.id)
+                        && run.folder == *folder
+                } else {
+                    run.same(folder, name)
+                }
+            })
+        };
         let column = (0..self.terminal.group_count())
             .find(|&at| self.terminal.group_tabs(at).iter().any(has));
         if let Some(at) = column {
@@ -537,6 +581,11 @@ impl App {
         let env = environment(prompt, &super::python::TermPython::Found, false);
         let shell = self.config.terminal_shell.as_deref();
         let config = &entry.config;
+        let plugin_shell = entry
+            .plugin
+            .as_ref()
+            .and_then(|_| plugin::plugin_local_shell(&entry.folder, shell));
+        let shell = plugin_shell.as_deref().or(shell);
         let (launch, env) = run_launch(config, &entry.folder, shell, cfg!(windows), env);
         let banner = banner(config, launch_kind(&launch, cfg!(windows)));
         let label = self.run.label(&entry);

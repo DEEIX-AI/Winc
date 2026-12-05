@@ -17,7 +17,7 @@ pub use lsp::{
     LspCheck, LspPlace, VersionCheck, lsp_local_path, lsp_native_path, lsp_path, lsp_uri,
     validate_lsp_command,
 };
-pub use process::Cancel;
+pub use process::{Cancel, background_failure};
 
 use std::ffi::{OsStr, OsString};
 use std::hash::{DefaultHasher, Hash, Hasher};

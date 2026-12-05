@@ -489,3 +489,41 @@ pub(crate) use stream::{Stream, StreamError};
 
 #[cfg(all(test, unix))]
 mod tests;
+
+/// 运行后台命令。失败时返回原因及输出的末尾。
+pub fn background_failure(command: &mut Command) -> Option<String> {
+    use std::collections::VecDeque;
+    use std::sync::{Mutex, PoisonError};
+
+    const TAIL: usize = 4096;
+    let last = Arc::new(Mutex::new(VecDeque::with_capacity(TAIL)));
+    let observed = Arc::clone(&last);
+    let watch = Arc::new(move |data: &[u8]| {
+        let mut last = observed.lock().unwrap_or_else(PoisonError::into_inner);
+        let data = &data[data.len().saturating_sub(TAIL)..];
+        let excess = (last.len() + data.len()).saturating_sub(TAIL);
+        last.drain(..excess);
+        last.extend(data);
+    });
+    command.stderr(Stdio::piped());
+    let status = run_watched(
+        command,
+        Vec::new(),
+        Duration::from_secs(3600),
+        &Cancel::default(),
+        Some(watch),
+    );
+    let failure = match status {
+        Ok(output) if output.status.success() => return None,
+        Ok(output) => output.status.to_string(),
+        Err(error) => error.to_string(),
+    };
+    let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+    let text = String::from_utf8_lossy(last.make_contiguous());
+    let text = text.trim();
+    Some(if text.is_empty() {
+        failure
+    } else {
+        format!("{failure}\n{text}")
+    })
+}

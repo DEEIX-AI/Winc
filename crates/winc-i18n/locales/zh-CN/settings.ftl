@@ -651,6 +651,7 @@ settings-plugin-remove-detail = 将删除 { $path } 下的插件文件夹。
 settings-plugin-conflict = 另一插件已在 { $field } 中提供 { $target }。
 settings-plugin-invalid-binding = 命令 { $command } 的快捷键 { $key } 无效。
 settings-tool-from-plugin = 来自 { $name }
+settings-plugin-command-failed = { $title } 运行失败 · { $detail }
 settings-plugin-unknown-language = 未知语言 { $id }
 settings-plugin-grant = 恢复权限：{ $permission }
 settings-plugin-revoke = 撤销权限：{ $permission }

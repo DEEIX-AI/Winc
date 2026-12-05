@@ -654,6 +654,7 @@ settings-plugin-remove-detail = This deletes the plugin folder at { $path }.
 settings-plugin-conflict = Another plugin already provides { $target } in { $field }.
 settings-plugin-invalid-binding = Invalid shortcut { $key } for { $command }.
 settings-tool-from-plugin = From { $name }
+settings-plugin-command-failed = { $title } failed · { $detail }
 settings-plugin-unknown-language = Unknown language { $id }
 settings-plugin-grant = Restore permission: { $permission }
 settings-plugin-revoke = Revoke permission: { $permission }

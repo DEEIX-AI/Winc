@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use winc_config::plugin;
+use winc_config::plugin::{self, Permission, Reference};
 use winc_editor::format::Task;
 use winc_syntax::FileAssociations;
 
@@ -19,6 +19,21 @@ pub(in crate::app) struct Contributions {
     fix: BTreeMap<&'static str, (String, Arc<str>)>,
     pub(in crate::app) lsp: BTreeMap<&'static str, (Vec<String>, Arc<str>)>,
     shortcuts: HashMap<Stroke, Vec<(Option<Stroke>, PluginKey)>>,
+    pub(super) commands: Vec<PluginCommand>,
+    command_ids: BTreeMap<String, usize>,
+}
+
+/// 带有插件显示名称和完整标识的命令。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PluginCommand {
+    /// 命令的完整标识。
+    pub(crate) id: String,
+    /// 插件的显示名称。
+    pub(crate) source: Arc<str>,
+    /// 命令声明。
+    pub(crate) command: plugin::Command,
+    pub(in crate::app) approved_hosts: [bool; 2],
+    pub(in crate::app) broad: bool,
 }
 
 fn conflict(field: &str, target: &str) -> String {
@@ -53,6 +68,15 @@ pub(in crate::app) fn windows_programs(folder: Option<&Path>) -> bool {
         }
     }
     cfg!(windows)
+}
+
+fn command_references(run: &winc_config::RunConfig) -> impl Iterator<Item = Reference<'_>> {
+    std::iter::once(run.command.as_str())
+        .chain(run.args.iter().map(String::as_str))
+        .chain(run.cwd.as_deref())
+        .chain(run.env.iter().map(|(_, value)| value.as_str()))
+        .flat_map(plugin::references)
+        .filter_map(|(_, reference)| reference)
 }
 
 impl InstalledPlugin {
@@ -105,6 +129,32 @@ impl Contributions {
         for (index, installed, plugin, grants) in source_plugins.clone() {
             let problems = &mut notes[index];
             let source = Arc::<str>::from(plugin.name.as_str());
+            for command in &plugin.commands {
+                if command_references(&command.run).next().is_some() {
+                    continue;
+                }
+                let approved_hosts = [false, true]
+                    .map(|windows| plugin::permits(grants, &command.run.command, windows));
+                if !approved_hosts[usize::from(windows)]
+                    && (root.is_some() || !approved_hosts[usize::from(!windows)])
+                {
+                    problems.push(uncovered("commands", &command.run.command));
+                    continue;
+                }
+                let id = format!("{}.{}", plugin.id, command.id);
+                if out.command_ids.contains_key(&id) {
+                    problems.push(conflict("commands", &id));
+                } else {
+                    out.command_ids.insert(id.clone(), out.commands.len());
+                    out.commands.push(PluginCommand {
+                        id,
+                        source: Arc::clone(&source),
+                        command: command.clone(),
+                        approved_hosts,
+                        broad: grants.contains(&Permission::Process),
+                    });
+                }
+            }
             for theme in &installed.themes {
                 if out.themes.iter().any(|entry| entry.id == theme.id) {
                     problems.push(conflict("themes", &theme.id));
@@ -189,7 +239,12 @@ impl Contributions {
         for (index, _, plugin, _) in source_plugins {
             let problems = &mut notes[index];
             for (spec, command) in &plugin.keybindings {
-                let target = Action::from_id(command).map(PluginKey::Action);
+                let target = out
+                    .command_ids
+                    .get(command)
+                    .copied()
+                    .map(PluginKey::Command)
+                    .or_else(|| Action::from_id(command).map(PluginKey::Action));
                 let (Some(keys), Some(target)) = (keymap::parse_spec(spec), target) else {
                     problems.push(t!(
                         "settings-plugin-invalid-binding",
@@ -229,6 +284,7 @@ impl Contributions {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum PluginKey {
     Action(Action),
+    Command(usize),
     Chord,
 }
 
@@ -247,6 +303,27 @@ impl App {
 
     pub(in crate::app) fn lsp_commands_for(&self, id: &str) -> Option<&Vec<String>> {
         lsp_commands_for(&self.config, self.contributions(), id)
+    }
+
+    pub(in crate::app) fn plugin_commands(&self) -> &[PluginCommand] {
+        self.contributions().map_or(&[], |active| &active.commands)
+    }
+
+    pub(in crate::app) fn plugin_run_available(&self, queued: &PluginCommand) -> bool {
+        let Some(active) = self.contributions() else {
+            return false;
+        };
+        active
+            .command_ids
+            .get(&queued.id)
+            .and_then(|&index| active.commands.get(index))
+            .is_some_and(|command| command.command.terminal && command == queued)
+            && self.terminal_enabled()
+    }
+
+    /// 返回命令面板使用的插件命令。
+    pub(crate) fn plugin_command(&self, index: usize) -> Option<&PluginCommand> {
+        self.plugin_commands().get(index)
     }
 
     pub(in crate::app) fn plugin_key(
@@ -271,6 +348,13 @@ impl App {
             return None;
         }
         for &(second, target) in keys {
+            if let PluginKey::Command(index) = target
+                && self
+                    .plugin_command(index)
+                    .is_none_or(|command| !self.plugin_command_context().available(command))
+            {
+                continue;
+            }
             if let PluginKey::Action(action) = target
                 && (!action.unbound_scope().covers(context) || !self.action_available(action))
             {
@@ -345,6 +429,10 @@ impl App {
             self.lsp_module_changed();
         }
         self.cancel_chord();
+        if self.overlays.picker.open && self.picker_lists_commands() {
+            self.picker_refresh();
+        }
+        self.discard_inactive_plugin_runs();
         if self.settings.open {
             self.refresh_format_rows(true);
             self.refresh_lsp_rows();

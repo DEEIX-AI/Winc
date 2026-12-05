@@ -686,6 +686,7 @@ impl App {
             | UserEvent::ThemesLoaded(..)
             | UserEvent::PluginsLoaded(..)
             | UserEvent::RefreshPlugins => {}
+            UserEvent::PluginCommandFailed(message) => self.notify(NoticeKind::Error, message),
             UserEvent::ProjectPlugins(project) => self.project_plugins_loaded(*project),
             UserEvent::PluginApproved(approval) => self.approve_plugin(*approval),
             UserEvent::PluginPrepared(prepared) => self.plugin_prepared(*prepared),
