@@ -446,11 +446,14 @@ impl App {
         if self.overlay_covers(x, y) {
             return None;
         }
-        if self.docked_search_shown() && self.layout.terminal.contains(x, y) {
-            if y < self.layout.terminal.y + header_height(self.layout.terminal) {
-                return self.terminal.dock_groups(Dock::Primary).next();
+        for dock in Dock::ALL {
+            let card = self.terminal_dock_card(dock);
+            if self.shown_aux_tab_in(dock).is_some() && card.contains(x, y) {
+                if y < card.y + header_height(card) {
+                    return self.terminal.dock_groups(dock).next();
+                }
+                return None;
             }
-            return None;
         }
         if self.terminal_dock_at(x, y).is_some() {
             let cards = self.terminal_group_cards();
@@ -723,7 +726,7 @@ impl App {
         from: Option<usize>,
     ) -> Option<(GroupDrop, Rect)> {
         let dock = self.terminal_dock_at(x, y)?;
-        if self.overlay_covers(x, y) || (dock == Dock::Primary && self.docked_search_shown()) {
+        if self.overlay_covers(x, y) || self.shown_aux_tab_in(dock).is_some() {
             return None;
         }
         let cards = self.terminal_group_cards();
@@ -807,17 +810,7 @@ impl App {
                 self.detach_terminal_editor_document(document);
             }
         }
-        for dock in Dock::ALL {
-            if !self.terminal.dock_has_tabs(dock)
-                && !(dock == Dock::Primary
-                    && (self.search_dialog.docked || self.terminal.drag_opened))
-            {
-                self.set_dock_open(dock, false);
-                let state = self.terminal.dock_mut(dock);
-                state.maximized = false;
-                state.grow = None;
-            }
-        }
+        self.collapse_empty_docks(true);
         let area = [crate::app::ScrollArea::Terminal];
         if let Some(tab) = self.terminal.tab_mut() {
             self.scroll.bars.exchange(&mut tab.scrollbars, &area);
@@ -826,8 +819,10 @@ impl App {
         if let Some(tab) = self.terminal.tab_mut() {
             self.scroll.bars.exchange(&mut tab.scrollbars, &area);
         }
-        if self.search_dialog.docked && self.terminal.primary.open {
-            self.ensure_terminal_panel_group();
+        for dock in Dock::ALL {
+            if self.has_aux_tabs_in(dock) && self.terminal.dock(dock).open {
+                self.ensure_terminal_dock_group(dock);
+            }
         }
         if dropped {
             if self.focus.in_terminal() && !self.terminal.group_shown(self.terminal.group_at) {
@@ -845,10 +840,7 @@ impl App {
         let mut splits = Vec::new();
         for dock in Dock::ALL {
             let card = self.terminal_dock_card(dock);
-            if card.w <= 0.0
-                || card.h <= 0.0
-                || (dock == Dock::Primary && self.docked_search_shown())
-            {
+            if card.w <= 0.0 || card.h <= 0.0 || self.shown_aux_tab_in(dock).is_some() {
                 continue;
             }
             let column = self.dock_shown(dock).1;

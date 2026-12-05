@@ -192,7 +192,19 @@ fn draw_header(
     let dock = crate::app::workspace::picker::places_dock_button(bar);
     let hovered = app.pointer.hover == Hover::PickerPart(PickerPart::DockPlaces);
     draw_button(frame, p, dock, bar, hovered, false);
-    icons::panel(frame, center(dock), false, p.text_muted, dock);
+    let kind = app
+        .overlays
+        .picker
+        .places
+        .as_ref()
+        .map(|places| places.kind);
+    icons::panel(
+        frame,
+        center(dock),
+        app.result_tab_right(kind),
+        p.text_muted,
+        dock,
+    );
     let count_w = frame.measure(Font::ui(app.fonts.ui_small), &count);
     let count_x = dock.x - 8.0 - count_w;
     ui_text_small(frame, app, count_x, bar, &count, p.text_dim, bar);

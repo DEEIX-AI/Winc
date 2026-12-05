@@ -34,12 +34,23 @@ pub fn split_preview_position_label(position: winc_config::SplitPosition) -> &'s
     }
 }
 
-/// 返回「大纲位置」设置中选项的名字：`right` 为编辑区右侧，否则为侧栏。
-pub fn outline_position_label(right: bool) -> &'static str {
-    if right {
-        t!("settings-outline-position-right")
-    } else {
-        t!("settings-outline-position-sidebar")
+/// 返回「大纲位置」设置中选项 `position` 的名字。
+pub fn outline_position_label(position: winc_config::OutlinePosition) -> &'static str {
+    use winc_config::OutlinePosition::{Bottom, Right, Sidebar};
+    match position {
+        Sidebar => t!("settings-outline-position-sidebar"),
+        Bottom => t!("settings-outline-position-bottom"),
+        Right => t!("settings-outline-position-right"),
+    }
+}
+
+/// 返回把大纲移到 `position` 的菜单项的名字。
+pub fn outline_move_label(position: winc_config::OutlinePosition) -> &'static str {
+    use winc_config::OutlinePosition::{Bottom, Right, Sidebar};
+    match position {
+        Sidebar => t!("workspace-outline-move-sidebar"),
+        Bottom => t!("workspace-aux-move-bottom"),
+        Right => t!("workspace-aux-move-right"),
     }
 }
 

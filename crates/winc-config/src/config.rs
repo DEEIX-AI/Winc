@@ -138,9 +138,9 @@ pub struct Config {
     pub cursor_blinking: Option<bool>,
     /// 显示大纲（当前文件的函数、类型、标题），默认为是。
     pub outline: Option<bool>,
-    /// 大纲放在编辑区右侧单独的一栏，而不是侧栏文件视图的底部，默认为否。配置中写作
-    /// `editor.outlinePosition`，取值为 `sidebar` 或 `right`。
-    pub outline_right: Option<bool>,
+    /// 大纲的位置：侧栏文件树的下方（默认），或编辑区下方、右侧的辅助栏中的一个标签。配置中
+    /// 写作 `editor.outlinePosition`，取值为 `sidebar`、`bottom` 或 `right`。
+    pub outline_position: Option<OutlinePosition>,
     /// 何时显示空格和制表符，默认为选中时。
     pub render_whitespace: Option<RenderWhitespace>,
     /// 在行尾标出该行的换行符（LF、CRLF 或 CR），默认为否。
@@ -171,6 +171,9 @@ pub struct Config {
     pub full_tab_names: Option<bool>,
     /// 双击编辑器的标签时关闭该标签，不再用于保留预览标签，默认为否。
     pub close_tab_on_double_click: Option<bool>,
+    /// 双击标签栏的空白处时新建未命名文件，默认为否；为否时与标题栏的其余空白处一样，按系统
+    /// 设置缩放或最小化窗口。
+    pub new_file_on_double_click: Option<bool>,
     /// 新窗口沿用上次关闭时的大小和位置，默认为是。
     pub restore_window: Option<bool>,
     /// 配色：`auto` 跟随系统，`dark` 或 `light` 强制指定。
@@ -563,6 +566,33 @@ pub enum FolderDrop {
 impl FolderDrop {
     /// 全部取值，按设置菜单中的顺序排列。
     pub const ALL: [Self; 3] = [Self::Ask, Self::Add, Self::Open];
+}
+
+/// 大纲的位置（`editor.outlinePosition`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutlinePosition {
+    /// 侧栏文件树的下方。
+    #[default]
+    Sidebar,
+    /// 编辑区下方的辅助栏中的一个标签。
+    Bottom,
+    /// 编辑区右侧的辅助栏中的一个标签。早先的版本中这个取值是编辑区右侧单独的一栏，现在由
+    /// 右侧的辅助栏代替。
+    Right,
+}
+
+impl OutlinePosition {
+    /// 全部取值，按设置菜单中的顺序排列。
+    pub const ALL: [Self; 3] = [Self::Sidebar, Self::Bottom, Self::Right];
+
+    /// 配置中的写法。
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Sidebar => "sidebar",
+            Self::Bottom => "bottom",
+            Self::Right => "right",
+        }
+    }
 }
 
 /// 文件树的排序方式。

@@ -20,7 +20,7 @@ pub enum Hover {
     PickerRow(usize),
     /// 在文件中查找的对话框中的部位。
     SearchDialog(workspace::search_dialog::DialogPart),
-    /// 底部面板「搜索」标签中的部位。
+    /// 辅助栏的「搜索」标签中的部位。
     SearchDock(workspace::search_dialog::DialogPart),
     /// 选择面板里的一个按钮。
     PickerPart(PickerPart),

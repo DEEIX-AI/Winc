@@ -212,57 +212,85 @@ fn edits_refresh_the_outline_after_a_pause() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 大纲放到编辑区右侧：编辑区让出一栏，向左拖动两者之间的间距使它变宽，标题行右端让开窗口
-/// 按钮；点击标题行收起整栏，编辑区收回宽度，`⌘7` 重新展开，不打开侧栏；右侧的终端面板排在
-/// 大纲外侧，窗口较窄时大纲给它让位。
+/// 大纲移到右侧辅助栏成为标签，下方的终端留在原处；再移到下方辅助栏；关闭标签后回到文件树
+/// 下方，`⌘7` 在侧栏中显示它。
 #[test]
-fn the_outline_can_sit_right_of_the_editor() {
-    let (mut app, dir) = outline_app("outline-right", false);
-    let editor = app.layout.editor;
-    app.set_outline_position(true);
-    paint(&mut app);
-    let column = app.layout.outline;
-    assert!(column.w > 0.0 && column.x > app.layout.editor.right());
-    assert_eq!(row_names(&app).len(), 5);
-
-    let divider = app.outline_divider();
-    let (x, y) = (divider.x + divider.w / 2.0, divider.y + divider.h / 2.0);
-    app.on_mouse_move(x, y);
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_move(x - 40.0, y);
-    app.on_mouse_up(MouseButton::Left);
-    paint(&mut app);
-    assert_eq!(app.layout.outline.w, column.w + 40.0);
-    // 应用绘制标题栏时，标题行右端的按钮让给窗口按钮。
-    app.window.controls = true;
-    app.relayout();
-    paint(&mut app);
-    let hits = &app.hits.outline;
-    let fold = hits.iter().find(|(_, t)| *t == OutlineTarget::FoldAll);
-    assert!(fold.unwrap().0.right() < app.layout.controls.x);
-
-    let header = app.outline_header();
-    click(&mut app, (header.x + 40.0, header.y + header.h / 2.0));
-    paint(&mut app);
-    assert_eq!(app.layout.outline.w, 0.0);
-    assert_eq!(app.layout.editor.w, editor.w);
-    app.set_sidebar(false);
-    app.run_action(Action::ShowOutline);
-    paint(&mut app);
-    assert!(app.outline_shown() && !app.panels.sidebar.visible);
-
-    // 右侧的终端面板排在大纲外侧，先缩窄自己，大纲仍紧贴编辑区；窗口较窄时大纲让出位置。
-    app.set_sidebar(true);
+fn the_outline_moves_into_an_aux_panel_and_back() {
+    use crate::app::AuxTab;
+    use winc_config::OutlinePosition;
+    let (mut app, dir) = outline_app("outline-aux", false);
+    // 下方面板里有一个终端（不启动辅助进程）。
     app.config.terminal_enabled = Some(true);
     app.terminal.primary.open = true;
-    app.set_terminal_position(true);
+    let size = app.terminal_size();
+    app.terminal
+        .tabs
+        .push(crate::app::terminal::TermTab::new(1, size));
+    app.set_outline_position(OutlinePosition::Right);
     paint(&mut app);
-    let (outline, terminal) = (app.layout.outline, app.layout.terminal);
-    assert!(outline.w > 0.0 && outline.x > app.layout.editor.right());
-    assert!(terminal.w > 0.0 && terminal.x > outline.right());
-    app.frame.renderer = Some(offscreen(&app, (1024.0, 700.0), SCALE));
+    assert!(app.outline_tab_shown() && app.layout.outline.x > app.layout.editor.right());
+    let primary = crate::app::terminal::Dock::Primary;
+    assert!(app.terminal.dock_has_tabs(primary) && app.terminal.dock_visible(primary));
+
+    app.move_aux_tab(AuxTab::Outline, false);
     paint(&mut app);
-    assert!(app.layout.terminal.w > 0.0);
-    assert_eq!(app.layout.outline.w, 0.0);
+    assert_eq!(app.config.outline_position, Some(OutlinePosition::Bottom));
+    assert!(app.outline_tab_shown() && app.layout.outline.y > app.layout.editor.bottom());
+
+    app.close_aux_tab(AuxTab::Outline);
+    paint(&mut app);
+    assert_eq!(app.config.outline_position, Some(OutlinePosition::Sidebar));
+    assert!(!app.outline_docked());
+    app.run_action(Action::ShowOutline);
+    paint(&mut app);
+    let outline = app.layout.outline;
+    assert!(app.outline_shown() && app.layout.sidebar.contains(outline.x, outline.y));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 按住文件树下方大纲的标题行拖到编辑区右边，大纲成为右侧辅助栏的标签；再把标签拖回侧栏，
+/// 回到文件树下方。只是点一下标题行时照旧展开或收起。
+#[test]
+fn the_outline_drags_between_the_sidebar_and_an_aux_panel() {
+    use crate::app::AuxTab;
+    use crate::app::terminal::HeaderHit;
+    use winc_config::OutlinePosition;
+    let (mut app, dir) = outline_app("outline-drag", false);
+    let drag = |app: &mut App, from: (f32, f32), to: (f32, f32)| {
+        app.on_mouse_move(from.0, from.1);
+        app.on_mouse_down(MouseButton::Left);
+        app.on_mouse_move(to.0, to.1);
+        paint(app);
+        app.on_mouse_up(MouseButton::Left);
+        paint(app);
+    };
+    let header = app.outline_header();
+    let at = (header.x + 40.0, header.y + header.h / 2.0);
+    let open = app.panels.outline.open;
+    click(&mut app, at);
+    assert_eq!(app.panels.outline.open, !open);
+    paint(&mut app);
+    let header = app.outline_header();
+    let at = (header.x + 40.0, header.y + header.h / 2.0);
+
+    let editor = app.layout.editor;
+    drag(&mut app, at, (editor.right() - 20.0, editor.y + 100.0));
+    assert_eq!(app.config.outline_position, Some(OutlinePosition::Right));
+    assert!(app.outline_tab_shown());
+
+    let tab = app
+        .hits
+        .terminal
+        .iter()
+        .find(|(_, h)| *h == HeaderHit::AuxTab(AuxTab::Outline));
+    let rect = tab.unwrap().0;
+    let tree = app.layout.tree;
+    drag(
+        &mut app,
+        (rect.x + 10.0, rect.y + rect.h / 2.0),
+        (tree.x + 40.0, tree.y + 40.0),
+    );
+    assert_eq!(app.config.outline_position, Some(OutlinePosition::Sidebar));
+    assert!(!app.outline_docked());
     let _ = std::fs::remove_dir_all(&dir);
 }

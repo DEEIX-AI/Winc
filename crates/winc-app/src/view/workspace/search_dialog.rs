@@ -52,7 +52,13 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>) {
     draw_scopes(app, frame, &parts);
     let dock = parts.dock;
     draw_button(frame, p, dock, card, hovered(app, DialogPart::Dock), false);
-    icons::panel(frame, center(dock), false, p.text_muted, dock);
+    icons::panel(
+        frame,
+        center(dock),
+        app.result_tab_right(None),
+        p.text_muted,
+        dock,
+    );
     let close = parts.close;
     draw_button(
         frame,
@@ -223,8 +229,17 @@ fn draw_scopes(app: &App, frame: &mut Frame<'_>, parts: &DialogParts) {
     }
 }
 
-/// 「在底部显示」按钮的提示：名称和快捷键 `⌘↩`（Windows、Linux 上为 `Ctrl+↩`）。
-fn dock_tip() -> String {
+/// 「在辅助栏中显示」按钮的名称：结果标签放进下方还是右侧的辅助栏。
+pub(in crate::view) fn dock_name(app: &App) -> &'static str {
+    if app.result_tab_right(None) {
+        t!("workspace-search-dock-right")
+    } else {
+        t!("workspace-search-dock-bottom")
+    }
+}
+
+/// 「在辅助栏中显示」按钮的提示：名称和快捷键 `⌘↩`（Windows、Linux 上为 `Ctrl+↩`）。
+fn dock_tip(app: &App) -> String {
     use crate::keymap::{KeyCode, Mods, Os, Stroke};
     let mods = if cfg!(target_os = "macos") {
         Mods::META
@@ -236,7 +251,7 @@ fn dock_tip() -> String {
         mods,
     }
     .label(Os::CURRENT);
-    let name = t!("workspace-search-dock-button");
+    let name = dock_name(app);
     format!("{name}{}{key}", crate::layout::TIP_KEY)
 }
 
@@ -249,7 +264,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::PickerPart(crate::app::PickerPart::DockPlaces) => {
             let rect = (app.hits.picker_parts.iter())
                 .find(|(_, part)| *part == crate::app::PickerPart::DockPlaces)?;
-            return Some((rect.0, dock_tip()));
+            return Some((rect.0, dock_tip(app)));
         }
         Hover::SearchDock(DialogPart::Option(i)) => {
             let button = [SearchButton::Case, SearchButton::Word, SearchButton::Regex][i];
@@ -274,7 +289,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((parts.mask_toggle, label.to_owned()))
         }
-        DialogPart::Dock => Some((parts.dock, dock_tip())),
+        DialogPart::Dock => Some((parts.dock, dock_tip(app))),
         DialogPart::Close => {
             let key = stroke(KeyCode::Escape, Mods::NONE);
             Some((parts.close, format!("{}{TIP_KEY}{key}", t!("common-close"))))
@@ -468,10 +483,7 @@ fn draw_empty(app: &App, frame: &mut Frame<'_>, area: Rect, dialog: bool) {
         ),
     ];
     if dialog {
-        items.push((
-            key(KeyCode::Enter, primary),
-            t!("workspace-search-dock-button"),
-        ));
+        items.push((key(KeyCode::Enter, primary), dock_name(app)));
     }
     let size = app.fonts.ui_small;
     let widths: Vec<(f32, f32)> = (items.iter())

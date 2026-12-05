@@ -321,7 +321,7 @@ impl App {
     }
 
     fn start_touch_window(&mut self, (x, y): Point, operation: WindowTouch) {
-        // 双击标签区的空白处新建未命名文件，全屏时同样可用。
+        // 开启设置时双击标签区的空白处新建未命名文件，全屏时同样可用。
         let double = operation == WindowTouch::Move && self.title_bar_pressed(x, y);
         if double && self.title_bar_new_file(x, y) {
             return;

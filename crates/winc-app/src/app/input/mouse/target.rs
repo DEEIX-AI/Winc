@@ -108,10 +108,6 @@ impl App {
             self.hits.project,
             self.outline_divider(),
         ];
-        // 大纲在编辑区右侧时，那一栏的顶部与顶栏同高。
-        if self.outline_on_right() {
-            client.push(l.outline);
-        }
         // 不由应用绘制标题栏时没有窗口按钮，`window_control_rects` 返回的矩形不对应任何控件。
         if self.window.controls {
             client.extend(self.window_control_rects().map(|(r, _)| r));
@@ -1069,7 +1065,7 @@ impl App {
     }
 
     /// `(x, y)` 处最上层的部件是否遮挡下方且自身没有右键菜单：卡片、补全列表、工具栏、标题
-    /// 列表、在文件中查找的对话框和底部面板的「搜索」标签，以及输入条。右键点在这些部件上时
+    /// 列表、在文件中查找的对话框和辅助栏的「搜索」标签，以及输入条。右键点在这些部件上时
     /// 不弹出下方部件的菜单。
     pub(in crate::app) fn blocks_context_menu(&self, x: f32, y: f32) -> bool {
         matches!(
@@ -1245,11 +1241,7 @@ impl App {
         } else if matches!(self.pointer.drag, Drag::OutlineDivider { .. })
             || self.pointer.hover == Hover::OutlineDivider
         {
-            if self.outline_on_right() {
-                CursorIcon::ColResize
-            } else {
-                CursorIcon::RowResize
-            }
+            CursorIcon::RowResize
         } else if let Some(axis) = self.pane_divider_axis() {
             match axis {
                 winc_editor::panes::Axis::Row => CursorIcon::ColResize,
@@ -1353,7 +1345,7 @@ impl App {
 pub(super) enum Target {
     /// 在文件中查找的对话框中的部位。
     SearchDialog(crate::app::workspace::search_dialog::DialogPart),
-    /// 底部面板「搜索」标签中的部位。
+    /// 辅助栏的「搜索」标签中的部位。
     SearchDock(crate::app::workspace::search_dialog::DialogPart),
     /// 遮挡下方但此处没有按钮的区域：提示条、卡片的空白处，以及前台以外窗格的标签栏控件。
     ///

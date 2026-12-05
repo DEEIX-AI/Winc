@@ -192,6 +192,10 @@ impl App {
             MenuTarget::DiffGutter(id)
         } else if let Some((id, right)) = self.diff_context_target(x, y) {
             MenuTarget::Diff(id, right)
+        } else if let Some(tab) = self.aux_tab_context_target(x, y) {
+            MenuTarget::AuxTab(tab)
+        } else if self.outline_header_context_target(x, y) {
+            MenuTarget::OutlineHeader
         } else if let Some(id) = self.terminal_tab_context_target(x, y) {
             MenuTarget::TerminalTab(id)
         } else if let Some((id, block)) = self.terminal_context_target(x, y) {
@@ -393,6 +397,21 @@ impl App {
     }
 
     /// 右键点在终端的标签上：它成为正在看的标签，返回它的编号。
+    fn aux_tab_context_target(&self, x: f32, y: f32) -> Option<crate::app::AuxTab> {
+        use crate::app::terminal::HeaderHit;
+        match crate::layout::hit(self.terminal_hits_at(x, y), x, y)? {
+            HeaderHit::AuxTab(tab) | HeaderHit::AuxClose(tab) => Some(tab),
+            _ => None,
+        }
+    }
+
+    /// 右键点在文件树下方大纲的标题行上。
+    fn outline_header_context_target(&self, x: f32, y: f32) -> bool {
+        !self.outline_docked()
+            && crate::layout::hit(&self.hits.outline, x, y)
+                == Some(crate::app::OutlineTarget::Header)
+    }
+
     fn terminal_tab_context_target(&mut self, x: f32, y: f32) -> Option<u16> {
         use crate::app::terminal::HeaderHit;
         let index = match crate::layout::hit(self.terminal_hits_at(x, y), x, y)? {
@@ -514,9 +533,8 @@ impl App {
             MenuTarget::SplitPreviewPosition => (winc_config::SplitPosition::ALL.into_iter())
                 .map(|position| MenuEntry::Item(MenuCommand::SplitPreviewPosition(position), true))
                 .collect(),
-            MenuTarget::OutlinePosition => [false, true]
-                .into_iter()
-                .map(|right| MenuEntry::Item(MenuCommand::OutlinePosition(right), true))
+            MenuTarget::OutlinePosition => (winc_config::OutlinePosition::ALL.into_iter())
+                .map(|position| MenuEntry::Item(MenuCommand::OutlinePosition(position), true))
                 .collect(),
             MenuTarget::DefaultLanguage => document_language_menu(false, &[]),
             MenuTarget::TerminalPosition => terminal_position_menu(),
@@ -779,6 +797,24 @@ impl App {
                 }
                 menu
             }
+            MenuTarget::AuxTab(tab) => {
+                let mut menu = vec![MenuEntry::Item(
+                    MenuCommand::MoveAuxTabs(!self.aux_tab_right(*tab)),
+                    true,
+                )];
+                if *tab == crate::app::AuxTab::Outline {
+                    let sidebar = winc_config::OutlinePosition::Sidebar;
+                    menu.push(MenuEntry::Item(MenuCommand::MoveOutline(sidebar), true));
+                }
+                menu
+            }
+            MenuTarget::OutlineHeader => [
+                winc_config::OutlinePosition::Bottom,
+                winc_config::OutlinePosition::Right,
+            ]
+            .into_iter()
+            .map(|position| MenuEntry::Item(MenuCommand::MoveOutline(position), true))
+            .collect(),
             MenuTarget::TerminalTab(id) => vec![
                 MenuEntry::Item(MenuCommand::RenameTerminal, true),
                 MenuEntry::Item(MenuCommand::SplitTerminal, self.terminal_splittable(*id)),

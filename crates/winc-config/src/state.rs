@@ -249,6 +249,8 @@ pub struct Session {
     pub panes: Option<SessionPanes>,
     /// 用户对仓库列表的改动：手动添加、从列表中移除的仓库。
     pub repositories: SessionRepositories,
+    /// 辅助栏；没有辅助标签时为 `None`。
+    pub aux: Option<AuxSession>,
 }
 
 /// 现场里的终端面板：各标签的工作目录（按标签栏中的顺序）、正在看的标签、面板开着没有、大小。
@@ -1323,6 +1325,7 @@ fn window_frame(json: &std::collections::BTreeMap<String, Json>) -> Option<Windo
     })
 }
 
+mod aux_layout;
 mod chosen;
 mod places;
 mod recent;
@@ -1331,6 +1334,7 @@ mod repositories;
 mod session;
 mod terminal;
 pub mod writer;
+pub use aux_layout::{AuxKind, AuxPanel, AuxSearch, AuxSession};
 pub use places::{FilePlace, MAX_PLACES};
 use places::{read_file_places, write_file_places};
 pub use repositories::SessionRepositories;

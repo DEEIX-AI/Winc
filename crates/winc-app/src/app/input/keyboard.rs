@@ -701,7 +701,7 @@ impl App {
         }
     }
 
-    /// 处理底部面板「搜索」标签中的按键：`Esc` 回到编辑区，其余见 [`App::search_list_key`]。
+    /// 处理辅助栏的「搜索」标签中的按键：`Esc` 回到编辑区，其余见 [`App::search_list_key`]。
     fn on_key_search_dock(&mut self, key: &Key) {
         match key {
             Key::Named(NamedKey::Escape) => self.focus = Focus::Editor,
@@ -709,7 +709,7 @@ impl App {
         }
     }
 
-    /// 处理查找结果列表（底部面板，或 Vim 普通模式中的对话框）中的按键：`↑` `↓` `PageUp`
+    /// 处理查找结果列表（辅助栏，或 Vim 普通模式中的对话框）中的按键：`↑` `↓` `PageUp`
     /// `PageDown` 移动选中项，`Home` `End` 选中第一条、最后一条，回车打开。
     pub(in crate::app) fn search_list_key(&mut self, key: &Key) {
         let selected = self.search_dialog.selected;
@@ -1095,7 +1095,7 @@ impl App {
                 }
                 return;
             }
-            // 位置浮窗中 `⌘↩` 把列出的条目放进底部面板，与在文件中查找的对话框相同。
+            // 位置浮窗中 `⌘↩` 把列出的条目放进辅助栏，与在文件中查找的对话框相同。
             Key::Named(NamedKey::Enter) if cmd && self.overlays.picker.places.is_some() => {
                 self.pin_places();
                 return;

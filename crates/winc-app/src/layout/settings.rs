@@ -153,6 +153,8 @@ pub enum Setting {
     FullTabNames,
     /// 双击编辑器的标签时关闭该标签（`editor.closeTabOnDoubleClick`）。
     CloseTabOnDoubleClick,
+    /// 双击标签栏的空白处新建未命名文件（`editor.newFileOnDoubleClick`）。
+    NewFileOnDoubleClick,
     /// 记住窗口大小和位置。
     RestoreWindow,
     /// 播放界面的过渡动画。
@@ -476,6 +478,7 @@ impl Setting {
             S::StatusBar => "editor.statusBar",
             S::FullTabNames => "editor.fullTabNames",
             S::CloseTabOnDoubleClick => "editor.closeTabOnDoubleClick",
+            S::NewFileOnDoubleClick => "editor.newFileOnDoubleClick",
             S::RestoreWindow => "editor.restoreWindow",
             S::SmoothScrolling => "editor.smoothScrolling",
             S::DropFolder => "editor.dropFolder",
@@ -648,6 +651,7 @@ impl Setting {
             Setting::StatusBar => t!("settings-status-bar"),
             Setting::FullTabNames => t!("settings-full-tab-names"),
             Setting::CloseTabOnDoubleClick => t!("settings-close-tab-on-double-click"),
+            Setting::NewFileOnDoubleClick => t!("settings-new-file-on-double-click"),
             Setting::RestoreWindow => t!("settings-restore-window"),
             Setting::Animations => t!("settings-animations"),
             Setting::SmoothScrolling => t!("settings-smooth-scrolling"),
@@ -832,6 +836,7 @@ impl Setting {
             Setting::StatusBar => Some(t!("settings-status-bar-desc")),
             Setting::FullTabNames => Some(t!("settings-full-tab-names-desc")),
             Setting::CloseTabOnDoubleClick => Some(t!("settings-close-tab-on-double-click-desc")),
+            Setting::NewFileOnDoubleClick => Some(t!("settings-new-file-on-double-click-desc")),
             Setting::RestoreWindow => Some(t!("settings-restore-window-desc")),
             Setting::Animations => Some(t!("settings-animations-desc")),
             Setting::SmoothScrolling => Some(t!("settings-smooth-scrolling-desc")),

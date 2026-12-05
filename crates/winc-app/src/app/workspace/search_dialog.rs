@@ -2,11 +2,13 @@
 //! 部显示」和关闭按钮；下面依次是查询框（右端是搜索选项和「过滤」）、文件掩码、各处匹配和选中处的上
 //! 下文。拖动标题行的空白处移动、拖动边缘改变大小，按 Esc、关闭按钮或打开一处结果时关闭。
 //!
-//! 「在底部显示」把结果放进底部面板的「搜索」标签：顶部一行是查询和结果统计，左边是各处匹配，右边是
+//! 「在面板中显示」把结果放进面板的「搜索」标签：顶部一行是查询和结果统计，左边是各处匹配，右边是
 //! 选中处的上下文，与对话框共用查询、结果和选中项；面板标题栏上的「在对话框中打开」回到对话框。
-//! 位置浮窗（书签、用法、定义）的「在底部显示」同样放进该标签，再次查找时换回查找结果。
+//! 位置浮窗（书签、用法、定义）的「在面板中显示」把条目放进面板，每种条目一个标签，与「搜索」标签
+//! 并列。
 
 mod rows;
+mod session;
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -140,19 +142,58 @@ pub struct SearchDialog {
     pub(crate) stale: bool,
     /// 上一次的结果换成新的结果时回到第一条。
     reset_pending: bool,
-    /// 结果放在底部面板的「搜索」标签中。
+    /// 面板里有「搜索」标签，列出查找结果。
     pub(crate) docked: bool,
-    /// 列出的不是查找结果，而是从位置浮窗放进底部面板的书签、用法或定义（见
+    /// 列出的不是查找结果，而是从位置浮窗放进面板的书签、用法或定义（见
     /// [`App::pin_places`]）；再次查找时换回查找结果。
     pub(crate) pinned: Option<PlacesKind>,
     /// 列出的是书签时，书签所在的文档、列出时文档的版本号和书签所在的行：文档修改或书签增删后
     /// 重新列出（见 [`App::refresh_pinned_bookmarks`]）。
     pinned_bookmarks: Option<(DocumentId, u64, Vec<usize>)>,
-    /// 底部面板正在显示「搜索」标签（而不是终端）。
+    /// 放进面板的各种条目，每种一个标签，按放进来的先后排列。正在列出的一种的条目在上面各字段中，
+    /// 它在这里的一项存着换下来的查找结果的列表；切换时互换（见 [`Listed`]）。
+    pins: Vec<(PlacesKind, Listed)>,
+    /// 面板正在显示结果标签（而不是终端）。
     pub(crate) in_panel: bool,
+    /// 本次运行中移动过的结果标签各在哪一侧（右侧为真），最近移动的在后（见
+    /// [`App::result_tab_right`]）。
+    pub(crate) sides: Vec<(ResultTab, bool)>,
+    /// 「搜索」标签是从现场恢复的，还没有重新搜索：显示时搜索（见 [`App::poll_search_dialog`]）。
+    rerun: bool,
     /// Vim 模式中对话框处于普通模式：输入框按 `Esc` 进入，字母键在结果中移动而不输入查询（见
     /// [`App::vim_list_key`]）；回到输入、重新打开或点击输入框时结束。
     pub(crate) vim_normal: bool,
+}
+
+/// 面板里的一个结果标签：`None` 是「搜索」标签，其余是放进来的某一种条目。
+pub(crate) type ResultTab = Option<PlacesKind>;
+
+/// 一份列表：条目、选中项、滚动量，以及列出书签时书签所在的文档（见
+/// [`SearchDialog::pinned_bookmarks`]）。
+#[derive(Default)]
+struct Listed {
+    places: Option<Places>,
+    hits: Vec<usize>,
+    lens: Vec<usize>,
+    selected: usize,
+    scroll: f32,
+    bookmarks: Option<(DocumentId, u64, Vec<usize>)>,
+}
+
+impl SearchDialog {
+    /// 列出的条目与 `list` 互换，预览和各行的高亮状态重新生成。
+    fn swap_list(&mut self, list: &mut Listed) {
+        std::mem::swap(&mut self.places, &mut list.places);
+        std::mem::swap(&mut self.hits, &mut list.hits);
+        std::mem::swap(&mut self.lens, &mut list.lens);
+        std::mem::swap(&mut self.selected, &mut list.selected);
+        std::mem::swap(&mut self.scroll, &mut list.scroll);
+        std::mem::swap(&mut self.pinned_bookmarks, &mut list.bookmarks);
+        self.rows.reset();
+        self.context = None;
+        self.preview_x = None;
+        self.stale = false;
+    }
 }
 
 /// 缓存的预览内容。
@@ -173,7 +214,7 @@ struct Context {
 /// （见 [`winc_editor::line_highlight_states`]）。
 pub(super) const CONTEXT_STATE_BUDGET: usize = 4_000;
 
-/// 底部面板「搜索」标签中各部件的位置。
+/// 辅助栏的「搜索」标签中各部件的位置。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DockParts {
     /// 顶部一行，与快速打开的输入行相同：放大镜、查询，右端是结果统计和三个搜索选项开关；
@@ -273,7 +314,7 @@ impl App {
         d.query.select_all();
         d.vim_normal = false;
         self.focus = Focus::SearchDialog;
-        self.unpin_places();
+        self.list_results();
         let d = &self.search_dialog;
         if changed || d.engine.query().is_none() {
             self.search_dialog_changed(true);
@@ -323,9 +364,8 @@ impl App {
 
     /// 按对话框中的查询从头搜索整个目录；查询为空时清空结果。
     fn run_search_dialog(&mut self) {
+        self.list_results();
         self.search_dialog.rows.reset();
-        self.search_dialog.pinned = None;
-        self.search_dialog.pinned_bookmarks = None;
         let Some(mut root) = self.editor.root().map(std::path::Path::to_path_buf) else {
             return;
         };
@@ -340,6 +380,7 @@ impl App {
         let proxy = self.link.proxy.clone();
         let d = &mut self.search_dialog;
         d.due = None;
+        d.rerun = false;
         if d.query.text().is_empty() {
             d.engine.clear();
         } else {
@@ -358,6 +399,10 @@ impl App {
     /// 处理延迟的搜索和后台搜索的进展；返回下一次需要唤醒的时刻。
     pub(in crate::app) fn poll_search_dialog(&mut self, now: Instant) -> Option<Instant> {
         self.refresh_pinned_bookmarks();
+        let d = &self.search_dialog;
+        if d.rerun && d.pinned.is_none() && self.docked_search_shown() {
+            self.run_search_dialog();
+        }
         let d = &mut self.search_dialog;
         if let Some(due) = d.due {
             if now < due {
@@ -369,7 +414,7 @@ impl App {
         let running = d.engine.is_running();
         d.engine.poll();
         self.sync_search_dialog(false);
-        // 列表显示在对话框里或底部面板中时，推算看得到的各行的高亮状态。
+        // 列表显示在对话框里或辅助栏中时，推算看得到的各行的高亮状态。
         let list = match self.docked_parts() {
             Some(dock) if self.search_dialog.docked => Some(dock.list.list),
             _ => self
@@ -432,7 +477,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 打开选中的一处并选中匹配的文字；在对话框中时关闭对话框，在底部面板中时结果留着。新的搜索
+    /// 打开选中的一处并选中匹配的文字；在对话框中时关闭对话框，在辅助栏中时结果留着。新的搜索
     /// 还没有结果时不打开。
     pub(in crate::app) fn search_dialog_accept(&mut self) {
         let d = &self.search_dialog;
@@ -458,7 +503,7 @@ impl App {
         self.open_path_then(&path, move |app| app.jump_to(line, col, len));
     }
 
-    /// 返回正在显示的结果列表的区域、滚动量和全部行的高度，供滚动条使用；对话框和底部面板的
+    /// 返回正在显示的结果列表的区域、滚动量和全部行的高度，供滚动条使用；对话框和辅助栏的
     /// 「搜索」标签都没有显示时返回 `None`。
     pub(crate) fn search_results_extent(&self) -> Option<(Rect, f32, f32)> {
         if !self.search_dialog.open && !self.docked_search_shown() {
@@ -469,7 +514,7 @@ impl App {
         Some((list, d.scroll, d.hits.len() as f32 * PICKER_ROW))
     }
 
-    /// 正在显示的结果列表：对话框打开时是对话框中的，否则是底部面板中的。
+    /// 正在显示的结果列表：对话框打开时是对话框中的，否则是辅助栏中的。
     fn shown_list(&self) -> PickerParts {
         match self.docked_parts() {
             Some(dock) if !self.search_dialog.open => dock.list,
@@ -477,28 +522,21 @@ impl App {
         }
     }
 
-    /// 把结果放进底部面板的「搜索」标签并关闭对话框（`⌘↩`，Windows、Linux 上为 `Ctrl+↩`）。
+    /// 把结果放进面板的「搜索」标签并关闭对话框（`⌘↩`，Windows、Linux 上为 `Ctrl+↩`）。
     pub(in crate::app) fn dock_search_results(&mut self) {
         self.close_search_dialog();
-        // 「搜索」标签在第一栏的标签栏上。
-        self.reveal_terminal_dock(crate::app::terminal::Dock::Primary);
-        self.ensure_terminal_panel_group();
-        let group = self
-            .terminal
-            .dock_groups(crate::app::terminal::Dock::Primary)
-            .next();
-        if let Some(group) = group {
-            self.focus_terminal_group(group);
+        self.search_dialog.docked = true;
+        self.reveal_result_tab();
+    }
+
+    /// 打开辅助标签所在的面板，显示列出的结果标签，焦点放进结果列表。
+    fn reveal_result_tab(&mut self) {
+        let dock = self.aux_tab_dock(crate::app::AuxTab::Result(self.search_dialog.pinned));
+        if self.aux_tab_dock(crate::app::AuxTab::Outline) == dock {
+            self.panels.outline.in_panel = false;
         }
-        let d = &mut self.search_dialog;
-        d.docked = true;
-        d.in_panel = true;
-        if !self.terminal.primary.open {
-            self.set_terminal_open(true);
-            if self.terminal.height <= 0.0 {
-                self.terminal.height = crate::app::terminal::DEFAULT_HEIGHT;
-            }
-        }
+        self.reveal_aux_panel(dock);
+        self.search_dialog.in_panel = true;
         self.focus = Focus::SearchDock;
         self.relayout();
         let selected = self.search_dialog.selected;
@@ -506,38 +544,43 @@ impl App {
         self.request_redraw();
     }
 
-    /// 把位置浮窗列出的书签、用法或定义放进底部面板的「搜索」标签，关闭浮窗（浮窗中 `⌘↩`，
-    /// Windows、Linux 上为 `Ctrl+↩`，或标题行的「在底部显示」）。
+    /// 把位置浮窗列出的书签、用法或定义放进面板，关闭浮窗（浮窗中 `⌘↩`，Windows、Linux 上为
+    /// `Ctrl+↩`，或标题行的「在面板中显示」）。每种条目一个标签，已有同种的标签时换掉其中的条目。
     ///
-    /// 列出的是浮窗中的全部条目，不受筛选文字影响；之后的修改不再反映到列表中，与查找结果相同。
+    /// 列出的是浮窗中的全部条目，不受筛选文字影响；之后的修改不再反映到列表中（书签除外），与
+    /// 查找结果相同。
     pub(in crate::app) fn pin_places(&mut self) {
         let Some(places) = self.overlays.picker.places.clone() else {
             return;
         };
-        let bookmarks = (places.kind == PlacesKind::Bookmarks)
+        let kind = places.kind;
+        let bookmarks = (kind == PlacesKind::Bookmarks)
             .then_some(self.overlays.picker.doc)
             .flatten()
             .and_then(|id| self.editor.document(id))
             .map(|doc| (doc.id, doc.revision, doc.bookmark_lines().to_vec()));
         self.close_picker();
-        let d = &mut self.search_dialog;
-        d.pinned_bookmarks = bookmarks;
-        d.rows.reset();
-        // 用法和定义标出名字；书签没有标记，预览中只铺选中行的底色。
-        d.lens = (places.items.iter())
-            .map(|place| place.marks.first().map_or(0, |mark| mark.len()))
-            .collect();
-        d.hits = (0..places.items.len()).collect();
-        d.pinned = Some(places.kind);
-        d.places = Some(places);
-        d.selected = 0;
-        d.scroll = 0.0;
-        d.stale = false;
-        d.preview_x = None;
-        self.dock_search_results();
+        let list = Listed {
+            // 用法和定义标出名字；书签没有标记，预览中只铺选中行的底色。
+            lens: (places.items.iter())
+                .map(|place| place.marks.first().map_or(0, |mark| mark.len()))
+                .collect(),
+            hits: (0..places.items.len()).collect(),
+            places: Some(places),
+            bookmarks,
+            ..Listed::default()
+        };
+        self.list_results();
+        let pins = &mut self.search_dialog.pins;
+        match pins.iter_mut().find(|(k, _)| *k == kind) {
+            Some(pin) => pin.1 = list,
+            None => pins.push((kind, list)),
+        }
+        self.list_pinned(kind);
+        self.reveal_result_tab();
     }
 
-    /// 底部面板列出的是书签时，书签所在的文档修改或书签增删后重新列出：行号随修改移动，选中项
+    /// 辅助栏列出的是书签时，书签所在的文档修改或书签增删后重新列出：行号随修改移动，选中项
     /// 超出范围时停在最后一条。没有变化时不做任何事，每次唤醒时调用。
     fn refresh_pinned_bookmarks(&mut self) {
         let Some((id, revision, lines)) = &self.search_dialog.pinned_bookmarks else {
@@ -564,75 +607,115 @@ impl App {
         self.request_redraw();
     }
 
-    /// 底部面板的「搜索」标签换回查找结果（见 [`SearchDialog::pinned`]）。
-    fn unpin_places(&mut self) {
-        self.search_dialog.pinned_bookmarks = None;
-        if self.search_dialog.pinned.take().is_none() {
+    /// 列出查找结果：列出的是放进面板的条目时换下来存回它的标签。面板显示着该标签而没有「搜索」
+    /// 标签时改为显示终端。
+    fn list_results(&mut self) {
+        let d = &mut self.search_dialog;
+        let Some(kind) = d.pinned.take() else {
+            return;
+        };
+        if let Some(at) = d.pins.iter().position(|(k, _)| *k == kind) {
+            let mut list = std::mem::take(&mut d.pins[at].1);
+            d.swap_list(&mut list);
+            d.pins[at].1 = list;
+        }
+        if !d.docked {
+            d.in_panel = false;
+        }
+        d.version = None;
+        self.sync_search_dialog(false);
+    }
+
+    /// 列出放进面板的 `kind` 条目，查找结果换下来存着。
+    fn list_pinned(&mut self, kind: PlacesKind) {
+        if self.search_dialog.pinned == Some(kind) {
             return;
         }
-        self.search_dialog.rows.reset();
-        self.search_dialog.version = None;
-        self.sync_search_dialog(true);
-    }
-
-    /// 在底部面板中显示「搜索」标签，焦点放进结果列表。
-    pub(in crate::app) fn show_docked_search(&mut self) {
-        self.reveal_terminal_dock(crate::app::terminal::Dock::Primary);
-        self.ensure_terminal_panel_group();
-        let group = self
-            .terminal
-            .dock_groups(crate::app::terminal::Dock::Primary)
-            .next();
-        if let Some(group) = group {
-            self.focus_terminal_group(group);
-        }
-        self.search_dialog.in_panel = true;
-        self.focus = Focus::SearchDock;
-        self.request_redraw();
-    }
-
-    /// 关闭底部面板的「搜索」标签；面板里没有终端时一起收起。
-    pub(in crate::app) fn close_docked_search(&mut self) {
+        self.list_results();
         let d = &mut self.search_dialog;
-        d.docked = false;
-        d.in_panel = false;
-        if self.focus_in_docked_search() {
-            self.focus = Focus::Editor;
+        let Some(at) = d.pins.iter().position(|(k, _)| *k == kind) else {
+            return;
+        };
+        let mut list = std::mem::take(&mut d.pins[at].1);
+        d.swap_list(&mut list);
+        d.pins[at].1 = list;
+        d.pinned = Some(kind);
+        self.refresh_pinned_bookmarks();
+    }
+
+    /// 面板里的结果标签，按标签栏上的顺序：「搜索」标签在前，其余按放进来的先后。
+    pub(crate) fn result_tabs(&self) -> Vec<ResultTab> {
+        let d = &self.search_dialog;
+        let pins = d.pins.iter().map(|(kind, _)| Some(*kind));
+        d.docked.then_some(None).into_iter().chain(pins).collect()
+    }
+
+    /// 在面板中显示结果标签 `tab`，焦点放进结果列表。显示放进来的条目时关闭对话框：对话框只列出
+    /// 查找结果。
+    pub(in crate::app) fn show_result_tab(&mut self, tab: ResultTab) {
+        match tab {
+            None => self.list_results(),
+            Some(kind) => {
+                if self.search_dialog.open {
+                    self.close_search_dialog();
+                }
+                self.list_pinned(kind);
+            }
         }
-        if !self
-            .terminal
-            .dock_has_tabs(crate::app::terminal::Dock::Primary)
-        {
-            self.set_terminal_open(false);
+        self.reveal_result_tab();
+    }
+
+    /// 关闭结果标签 `tab`。关闭的是正在显示的标签时改为显示余下的最后一个辅助标签；没有了时
+    /// 显示终端，面板里也没有终端时一起收起（见 [`App::after_aux_tab_closed`]）。
+    pub(in crate::app) fn close_result_tab(&mut self, tab: ResultTab) {
+        let shown = self.docked_search_shown() && self.search_dialog.pinned == tab;
+        match tab {
+            None => self.search_dialog.docked = false,
+            Some(kind) => {
+                if self.search_dialog.pinned == Some(kind) {
+                    self.list_results();
+                }
+                self.search_dialog.pins.retain(|(k, _)| *k != kind);
+            }
+        }
+        let dock = self.aux_tab_dock(crate::app::AuxTab::Result(tab));
+        if shown {
+            self.search_dialog.in_panel = false;
+        }
+        if shown && !self.search_dialog.open {
+            return self.after_aux_tab_closed(dock);
+        }
+        if shown || !self.has_aux_tabs_in(dock) {
+            if self.focus_in_docked_search() {
+                self.focus = Focus::Editor;
+            }
+            if !self.terminal.dock_has_tabs(dock) && !self.has_aux_tabs_in(dock) {
+                self.set_dock_open(dock, false);
+            }
         }
         self.relayout();
         self.request_redraw();
     }
 
-    /// 第 `group` 栏是否放着「搜索」标签：默认面板的第一栏。其他栏中切换、新建终端不影响该标签。
-    pub(in crate::app) fn search_tab_group(&self, group: usize) -> bool {
-        self.terminal
-            .dock_groups(crate::app::terminal::Dock::Primary)
-            .next()
-            == Some(group)
-    }
-
-    /// 底部面板正在显示「搜索」标签。
+    /// 辅助标签所在的面板正在显示结果标签。
     pub(crate) fn docked_search_shown(&self) -> bool {
         let d = &self.search_dialog;
-        d.docked
-            && d.in_panel
-            && self
-                .terminal
-                .dock_visible(crate::app::terminal::Dock::Primary)
+        let dock = self.aux_tab_dock(crate::app::AuxTab::Result(d.pinned));
+        (d.docked || d.pinned.is_some()) && d.in_panel && self.terminal.dock_visible(dock)
     }
 
-    /// 返回底部面板「搜索」标签中各部件的位置；没有显示时返回 `None`。
+    /// 显示结果标签的面板的卡片。
+    fn results_card(&self) -> Rect {
+        let tab = crate::app::AuxTab::Result(self.search_dialog.pinned);
+        self.terminal_dock_card(self.aux_tab_dock(tab))
+    }
+
+    /// 返回面板中结果标签各部件的位置；没有显示时返回 `None`。
     pub(crate) fn docked_parts(&self) -> Option<DockParts> {
         if !self.docked_search_shown() {
             return None;
         }
-        let card = self.layout.terminal;
+        let card = self.results_card();
         let top = card.y + crate::app::terminal::header_height(card);
         let body = Rect::new(card.x, top, card.w, (card.bottom() - top).max(0.0));
         use crate::app::{PICKER_PAD, PICKER_TEXT_X};
@@ -674,11 +757,12 @@ impl App {
         })
     }
 
-    /// 返回底部面板「搜索」标签中 (`x`, `y`) 处的部位；没有显示或不在其中时返回 `None`。列出的是
+    /// 返回辅助栏的「搜索」标签中 (`x`, `y`) 处的部位；没有显示或不在其中时返回 `None`。列出的是
     /// 位置浮窗放进来的条目时，顶部一行只是标题，没有查询框和搜索选项。
     pub(crate) fn docked_part_at(&self, x: f32, y: f32) -> Option<DialogPart> {
         let dock = self.docked_parts()?;
-        if !self.layout.terminal.contains(x, y) || y < dock.summary.y {
+        let card = self.results_card();
+        if !card.contains(x, y) || y < dock.summary.y {
             return None;
         }
         let searching = self.search_dialog.pinned.is_none();
@@ -700,7 +784,7 @@ impl App {
         Some(row.map_or(DialogPart::Body, DialogPart::Row))
     }
 
-    /// 处理在底部面板「搜索」标签中部位 `part` 上按下鼠标左键：查询框放进焦点，开关切换，单击
+    /// 处理在辅助栏的「搜索」标签中部位 `part` 上按下鼠标左键：查询框放进焦点，开关切换，单击
     /// 一行选中，双击打开。
     pub(in crate::app) fn press_docked_search(&mut self, part: DialogPart, x: f32, y: f32) {
         match part {
@@ -731,7 +815,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 焦点在底部面板的「搜索」标签里：结果列表，或对话框关着时的查询。
+    /// 焦点在辅助栏的「搜索」标签里：结果列表，或对话框关着时的查询。
     pub(in crate::app) fn focus_in_docked_search(&self) -> bool {
         match self.focus {
             Focus::SearchDock => true,
@@ -740,7 +824,7 @@ impl App {
         }
     }
 
-    /// 底部面板中的查询框有焦点（对话框关着，焦点在查询中）。
+    /// 辅助栏中的查询框有焦点（对话框关着，焦点在查询中）。
     pub(crate) fn docked_query_focused(&self) -> bool {
         self.focus == Focus::SearchDialog && !self.search_dialog.open && self.docked_search_shown()
     }
@@ -918,7 +1002,7 @@ impl App {
         }
     }
 
-    /// 对话框和底部面板中较大的预览区放得下的行数。
+    /// 对话框和辅助栏中较大的预览区放得下的行数。
     pub(crate) fn search_dialog_preview_lines(&self) -> usize {
         let dialog = self
             .search_dialog

@@ -138,13 +138,15 @@ pub(crate) enum HeaderHit {
     Hide,
     /// 「+」右边选 shell 的按钮。
     ShellMenu,
-    /// 「搜索」标签（在文件中查找的结果）。
-    SearchTab,
-    /// 「搜索」标签的关闭按钮。
-    SearchClose,
+    /// 辅助标签：大纲或结果标签（见 [`crate::app::AuxTab`]）。
+    AuxTab(crate::app::AuxTab),
+    /// 辅助标签的关闭按钮：大纲放回文件树下方，结果标签关掉。
+    AuxClose(crate::app::AuxTab),
     /// 显示「搜索」标签时的「在对话框中打开」。
     SearchDialog,
-    /// 把面板挪到编辑区右边，或者挪回下面。
+    /// 显示大纲标签时的「全部展开」「全部折叠」。
+    OutlineFold,
+    /// 把面板挪到编辑区右边，或者挪回下面；显示辅助标签时把辅助标签整体移到另一个面板。
     Position,
     /// 最大化面板，或者还原（⌘⇧↩）。
     Maximize,
@@ -551,7 +553,7 @@ impl App {
 
     /// 打开面板、焦点放进去；还没有标签时开一个。
     fn open_terminal_panel(&mut self) {
-        self.search_dialog.in_panel = false;
+        self.hide_aux_tab(Dock::Primary);
         let group = self.ensure_terminal_panel_group();
         self.blur_terminal_tab();
         self.rotate_terminal_group(group);
@@ -768,8 +770,8 @@ impl App {
             let dock = self.terminal.group_dock(self.terminal.group_at);
             self.reveal_terminal_dock(dock);
             self.set_dock_open(dock, true);
-            if self.search_tab_group(self.terminal.group_at) {
-                self.search_dialog.in_panel = false;
+            if self.aux_tab_group(self.terminal.group_at) {
+                self.hide_aux_tab(dock);
             }
             if self.terminal.height <= 0.0 {
                 self.terminal.height = DEFAULT_HEIGHT;

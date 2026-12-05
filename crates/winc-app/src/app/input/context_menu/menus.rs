@@ -1108,3 +1108,58 @@ pub fn move_group_command(right: bool) -> MenuCommand {
         false => MenuCommand::MoveTerminalRight,
     }
 }
+
+/// 菜单中的一行：一条命令（带是否可用），分隔线，或悬停时展开的子菜单。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuEntry {
+    /// 一条命令，布尔值表示是否可用。
+    Item(MenuCommand, bool),
+    /// 按住 `⌥` 时代替前一项显示的命令（系统菜单的备选项），布尔值表示是否可用。
+    Alternate(MenuCommand, bool),
+    /// 分隔线。
+    Separator,
+    /// 子菜单，参数为标题和子项。
+    Submenu(String, Vec<MenuEntry>),
+}
+
+impl MenuEntry {
+    /// 菜单 `entries` 里第 `tag` 个命令：按显示顺序从 1 起数，子菜单里的也数进去，分隔线和子
+    /// 菜单的标题不算；0 和超出的编号是「没有」。
+    ///
+    /// 系统菜单上每一项的编号（`NSMenuItem` 的 tag）就是该序号（`App::prepare_menu` 按同样
+    /// 的顺序编）。选中以后按弹出时记下的这份菜单（[`ContextMenu`]）找回命令，编号只在这一个
+    /// 菜单里有意义。
+    pub fn command_at(entries: &[MenuEntry], tag: isize) -> Option<MenuCommand> {
+        fn walk(entries: &[MenuEntry], seen: &mut isize, tag: isize) -> Option<MenuCommand> {
+            for entry in entries {
+                match entry {
+                    MenuEntry::Item(command, _) | MenuEntry::Alternate(command, _) => {
+                        *seen += 1;
+                        if *seen == tag {
+                            return Some(*command);
+                        }
+                    }
+                    MenuEntry::Submenu(_, items) => {
+                        if let Some(command) = walk(items, seen, tag) {
+                            return Some(command);
+                        }
+                    }
+                    MenuEntry::Separator => {}
+                }
+            }
+            None
+        }
+        walk(entries, &mut 0, tag)
+    }
+
+    /// `entries`（含子菜单）中是否包含可用的 `command`。
+    pub(super) fn offers(entries: &[MenuEntry], command: MenuCommand) -> bool {
+        entries.iter().any(|entry| match entry {
+            MenuEntry::Item(c, enabled) | MenuEntry::Alternate(c, enabled) => {
+                *c == command && *enabled
+            }
+            MenuEntry::Submenu(_, items) => MenuEntry::offers(items, command),
+            MenuEntry::Separator => false,
+        })
+    }
+}

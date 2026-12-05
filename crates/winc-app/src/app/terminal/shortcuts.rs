@@ -16,8 +16,9 @@ impl App {
             self.focus = Focus::Terminal;
             self.terminal.strip.revealed = None;
             let dock = self.terminal.group_dock(self.terminal.group_at);
-            // 主面板正停靠着搜索结果时换回终端，「搜索」标签仍留在面板中。
-            let search = dock == Dock::Primary && std::mem::take(&mut self.search_dialog.in_panel);
+            // 面板正显示辅助标签时换回终端，辅助标签仍留在面板中。
+            let search = self.shown_aux_tab_in(dock).is_some();
+            self.hide_aux_tab(dock);
             let hidden = !self.terminal.dock_visible(dock);
             if hidden {
                 self.reveal_terminal_dock(dock);

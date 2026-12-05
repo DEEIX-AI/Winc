@@ -99,7 +99,7 @@ impl App {
     }
 }
 
-/// 返回文档 `doc` 的各个书签，按行号排列，供位置浮窗和底部面板列出。
+/// 返回文档 `doc` 的各个书签，按行号排列，供位置浮窗和辅助栏列出。
 pub(in crate::app) fn bookmark_places(doc: &winc_editor::Document) -> Vec<Place> {
     (doc.bookmark_lines().iter())
         .map(|&line| Place {

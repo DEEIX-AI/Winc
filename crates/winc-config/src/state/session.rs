@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use super::aux_layout::{aux_json, read_aux};
 use super::chosen::{chosen_json, read_chosen};
 use super::places::read_views;
 use super::repositories::read_repositories;
@@ -131,6 +132,9 @@ pub(super) fn session_json(session: &Session) -> Json {
     }
     if let Some(repositories) = repositories_json(&session.repositories) {
         items.push(("repositories", repositories));
+    }
+    if let Some(aux) = &session.aux {
+        items.push(("aux", aux_json(aux)));
     }
     Json::object(items)
 }
@@ -316,6 +320,7 @@ pub(super) fn read_session(
         window: (s.get("window").and_then(Json::as_object)).and_then(window_frame),
         panes: s.get("panes").and_then(read_panes),
         repositories: read_repositories(s),
+        aux: read_aux(s),
     })
 }
 

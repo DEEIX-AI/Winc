@@ -129,6 +129,143 @@ fn the_search_dialog_finds_moves_and_stays_open() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 放进面板的书签与查找结果各占一个标签：切换时各自的列表和选中项留着，书签标签不在前面时增删
+/// 的书签在切回来时列出；再放进书签时换掉原来的书签标签；关闭正在看的标签时显示余下的一个。
+/// 结果标签上没有终端的按钮。
+#[test]
+fn pinned_lists_take_their_own_tabs() {
+    use crate::app::editor::definition::PlacesKind::Bookmarks;
+    use crate::app::terminal::HeaderHit;
+    use crate::keymap::Action;
+
+    let dir = search_folder("search-pins");
+    let mut app = app_with(&dir.join("src/main.rs"), false);
+    paint(&mut app);
+    app.open_search_dialog();
+    app.search_dialog.query.set_text("load_config");
+    app.search_dialog_changed(true);
+    app.search_dialog.engine.wait();
+    app.poll_search_dialog(Instant::now());
+    app.dock_search_results();
+    let count = app.search_dialog.hits.len();
+    app.search_dialog_select(1);
+
+    app.run_action(Action::ToggleBookmark);
+    app.run_action(Action::ListBookmarks);
+    app.pin_places();
+    paint(&mut app);
+    assert_eq!(app.result_tabs(), [None, Some(Bookmarks)]);
+    assert!(app.docked_search_shown());
+    assert_eq!(app.search_dialog.hits.len(), 1);
+
+    let tab = |app: &App, tab| {
+        let hit = app
+            .hits
+            .terminal
+            .iter()
+            .find(|(_, h)| *h == HeaderHit::AuxTab(crate::app::AuxTab::Result(tab)));
+        let rect = hit.unwrap().0;
+        (rect.x + 8.0, rect.y + rect.h / 2.0)
+    };
+    let at = tab(&app, None);
+    click(&mut app, at);
+    assert_eq!(app.search_dialog.pinned, None);
+    assert_eq!(
+        (app.search_dialog.hits.len(), app.search_dialog.selected),
+        (count, 1)
+    );
+
+    app.focus = Focus::Editor;
+    app.run(winc_editor::Command::DocEnd { extend: false });
+    app.run_action(Action::ToggleBookmark);
+    paint(&mut app);
+    let at = tab(&app, Some(Bookmarks));
+    click(&mut app, at);
+    assert_eq!(app.search_dialog.pinned, Some(Bookmarks));
+    assert_eq!(app.search_dialog.hits.len(), 2);
+
+    app.run_action(Action::ListBookmarks);
+    app.pin_places();
+    assert_eq!(app.result_tabs(), [None, Some(Bookmarks)]);
+
+    app.close_result_tab(Some(Bookmarks));
+    assert!(app.docked_search_shown());
+    assert_eq!(app.search_dialog.pinned, None);
+    assert_eq!(app.search_dialog.hits.len(), count);
+
+    paint(&mut app);
+    let hits: Vec<HeaderHit> = app.hits.terminal.iter().map(|&(_, hit)| hit).collect();
+    assert!(hits.contains(&HeaderHit::SearchDialog));
+    assert!(!hits.contains(&HeaderHit::New) && !hits.contains(&HeaderHit::Split));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 辅助栏的布局随目录的现场保存：换目录再回来，各辅助标签回到原来的一侧，各面板显示的标签、
+/// 展开状态和大小都恢复；「搜索」标签显示时按记下的查询重新搜索，书签按文档的书签列出。
+#[test]
+fn the_aux_panel_layout_returns_with_the_folder() {
+    use crate::app::AuxTab::{Outline, Result};
+    use crate::app::editor::definition::PlacesKind::Bookmarks;
+    use crate::keymap::Action;
+
+    let dir = search_folder("aux-session");
+    let other = sample_folder("aux-session-other");
+    let mut app = app_with(&dir.join("src/main.rs"), false);
+    let root = app.editor.workspace.as_ref().unwrap().root.clone();
+    paint(&mut app);
+    app.set_outline_position(winc_config::OutlinePosition::Right);
+    app.open_search_dialog();
+    app.search_dialog.query.set_text("load_config");
+    app.search_dialog.case_sensitive = true;
+    app.search_dialog_changed(true);
+    app.search_dialog.engine.wait();
+    app.poll_search_dialog(Instant::now());
+    app.dock_search_results();
+    let count = app.search_dialog.hits.len();
+    app.run_action(Action::ToggleBookmark);
+    app.run_action(Action::ListBookmarks);
+    app.pin_places();
+    app.move_aux_tab(Result(Some(Bookmarks)), true);
+    app.move_aux_tab(Result(None), false);
+    app.show_aux_tab(Outline);
+    app.show_aux_tab(Result(None));
+    (app.terminal.height, app.terminal.width) = (222.0, 333.0);
+    let layout = |app: &App| {
+        let (bottom, right) = (app.side_dock(false), app.side_dock(true));
+        let open = |dock| app.terminal.dock(dock).open;
+        (
+            [app.aux_tabs_in(bottom), app.aux_tabs_in(right)],
+            [app.shown_aux_tab_in(bottom), app.shown_aux_tab_in(right)],
+            [open(bottom), open(right)],
+            (app.terminal.height, app.terminal.width),
+        )
+    };
+    let before = layout(&app);
+    assert_eq!(
+        before.0,
+        [vec![Result(None)], vec![Outline, Result(Some(Bookmarks))]]
+    );
+    assert_eq!(before.1, [Some(Result(None)), Some(Outline)]);
+
+    app.open_path(&other);
+    assert!(app.result_tabs().is_empty());
+    (app.terminal.height, app.terminal.width) = (0.0, 0.0);
+    app.open_path(&root);
+    assert_eq!(layout(&app), before);
+    let d = &app.search_dialog;
+    assert_eq!((d.query.text(), d.case_sensitive), ("load_config", true));
+
+    // 显示着的「搜索」标签在下一次唤醒时重新搜索；书签标签显示时列出文档中的书签。
+    app.poll_search_dialog(Instant::now());
+    app.search_dialog.engine.wait();
+    app.poll_search_dialog(Instant::now());
+    assert_eq!(app.search_dialog.hits.len(), count);
+    app.show_aux_tab(Result(Some(Bookmarks)));
+    assert_eq!(app.search_dialog.hits.len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&other).unwrap();
+}
+
 /// 「在底部显示」把结果放进底部面板的「搜索」标签：对话框关闭，结果和选中项留着；方向键选择、
 /// 回车打开，结果仍在；关闭标签后面板里没有终端时一起收起。
 #[test]
@@ -206,7 +343,7 @@ fn search_results_move_to_the_bottom_panel() {
     let field = app.docked_parts().unwrap().query;
     app.press_docked_search(DialogPart::Query, field.x + 4.0, field.y + 4.0);
     assert!(app.docked_query_focused());
-    app.close_docked_search();
+    app.close_result_tab(None);
     assert_eq!(app.focus, Focus::Editor);
     assert!(!app.search_dialog.docked);
     assert!(!app.terminal.primary.open);

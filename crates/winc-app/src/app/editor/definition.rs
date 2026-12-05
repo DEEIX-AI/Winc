@@ -56,7 +56,7 @@ pub enum PlacesKind {
 }
 
 impl PlacesKind {
-    /// 返回放进底部面板时标签页的名字。
+    /// 返回放进辅助栏时标签页的名字。
     pub fn title(self) -> &'static str {
         match self {
             PlacesKind::Definitions => t!("editor-places-definitions"),
@@ -105,6 +105,14 @@ impl Places {
             origin: String::new(),
             anchor: 0,
             widest_label: Default::default(),
+        }
+    }
+
+    /// 返回还没有条目的书签列表，由调用方按文档的书签填入。
+    pub fn bookmarks() -> Places {
+        Places {
+            kind: PlacesKind::Bookmarks,
+            ..Places::search(String::new(), Vec::new())
         }
     }
 

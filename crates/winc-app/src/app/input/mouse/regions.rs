@@ -8,7 +8,7 @@ impl App {
     /// 时返回 `None`。
     pub(super) fn panel_hover_at(&self, x: f32, y: f32) -> Option<Hover> {
         let sidebar = self.layout.sidebar;
-        if self.outline_on_right() && self.layout.outline.contains(x, y) {
+        if self.outline_tab_shown() && self.layout.outline.contains(x, y) {
             return Some(hit(&self.hits.outline, x, y).map_or(Hover::None, Hover::Outline));
         }
 
@@ -325,6 +325,15 @@ impl App {
     /// 大纲。
     fn click_outline(&mut self, x: f32, y: f32) {
         if let Some(target) = hit(&self.hits.outline, x, y) {
+            // 标题行：松开时（没有拖到辅助栏）才展开或收起，按住拖动可以移到辅助栏。
+            if target == crate::app::OutlineTarget::Header {
+                self.pointer.drag = Drag::AuxTab {
+                    tab: crate::app::AuxTab::Outline,
+                    from: (x, y),
+                    moving: false,
+                };
+                return;
+            }
             self.press_outline(target);
         } else if self.outline_list().contains(x, y) {
             self.focus = Focus::Outline;
@@ -335,7 +344,7 @@ impl App {
     /// 是否已处理对侧栏顶部切换按钮、搜索面板或大纲（含编辑区右侧的大纲）的点击。
     pub(super) fn click_panel(&mut self, x: f32, y: f32) -> bool {
         let sidebar = self.layout.sidebar;
-        if self.outline_on_right() && self.layout.outline.contains(x, y) {
+        if self.outline_tab_shown() && self.layout.outline.contains(x, y) {
             self.click_outline(x, y);
             return true;
         }

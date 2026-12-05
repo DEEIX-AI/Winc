@@ -103,10 +103,11 @@ impl TerminalPanel {
 }
 
 impl App {
-    /// 状态栏是否有另一侧终端面板的开关：终端模块开着、该面板中有终端。面板收起后从这里展开，
-    /// 不必先打开默认面板。
+    /// 状态栏是否有另一侧面板的开关：该面板中有终端（终端模块开着时），或者放着辅助标签。面板
+    /// 收起后从这里展开，不必先打开默认面板。
     pub(crate) fn other_terminal_button(&self) -> bool {
-        self.terminal_enabled() && self.terminal.dock_has_tabs(Dock::Other)
+        (self.terminal_enabled() && self.terminal.dock_has_tabs(Dock::Other))
+            || self.has_aux_tabs_in(Dock::Other)
     }
 
     /// 是否把默认面板放在编辑区右边（`terminal.position` 为 `"right"`）。
@@ -221,7 +222,9 @@ impl App {
         let from = self.dock_shown(dock).0;
         let selected =
             !self.terminal_in_editor() && self.terminal.group_dock(self.terminal.group_at) == dock;
-        if !open && dock == Dock::Primary && self.focus_in_docked_search() {
+        let aux_focus = self.focus_in_docked_search()
+            || (self.focus == Focus::Outline && self.outline_docked());
+        if !open && self.shown_aux_tab_in(dock).is_some() && aux_focus {
             self.focus = Focus::Editor;
         }
         self.terminal.dock_mut(dock).open = open;
@@ -284,10 +287,41 @@ impl App {
             self.set_dock_open(Dock::Other, true);
             self.focus_terminal_dock(Dock::Other);
             self.start_terminal();
+        } else if self.has_aux_tabs_in(Dock::Other) {
+            // 只放着辅助标签：显示最后一个辅助标签。
+            if let Some(&tab) = self.aux_tabs_in(Dock::Other).last() {
+                self.show_aux_tab(tab);
+            }
         }
         self.reset_blink();
         self.relayout();
         self.request_redraw();
+    }
+
+    /// 面板 `dock` 里有东西可显示：终端（含等着建的和排队的运行）、辅助标签，或者是拖动时临时
+    /// 展开的默认面板。空的面板不应开着，见 [`Self::collapse_empty_docks`]。
+    pub(in crate::app) fn dock_in_use(&self, dock: Dock) -> bool {
+        let t = &self.terminal;
+        t.dock_has_tabs(dock)
+            || self.has_aux_tabs_in(dock)
+            || (dock == Dock::Primary && t.drag_opened)
+    }
+
+    /// 收起空了的面板（见 [`Self::dock_in_use`]），清掉开着和最大化的记录，存下来也是收着；
+    /// `animate` 为假时直接收好，不播动画。最后一个标签离开面板时和恢复现场之后调用。
+    pub(in crate::app) fn collapse_empty_docks(&mut self, animate: bool) {
+        for dock in Dock::ALL {
+            if self.dock_in_use(dock) {
+                continue;
+            }
+            self.set_dock_open(dock, false);
+            let state = self.terminal.dock_mut(dock);
+            state.maximized = false;
+            state.grow = None;
+            if !animate {
+                state.motion = None;
+            }
+        }
     }
 
     /// 收起当前停靠栏所在的面板。
@@ -310,9 +344,7 @@ impl App {
 
     /// 将焦点放进指定面板。上一次使用的栏属于该面板时优先使用该栏，否则使用第一栏。
     pub(in crate::app) fn focus_terminal_dock(&mut self, dock: Dock) {
-        if dock == Dock::Primary {
-            self.search_dialog.in_panel = false;
-        }
+        self.hide_aux_tab(dock);
         if let Some(at) = self.terminal.last_dock_group(dock) {
             self.focus_terminal_group(at);
         }
@@ -370,13 +402,13 @@ impl App {
         self.request_redraw();
     }
 
-    /// 最大化面板 `dock` 后焦点放进其中：默认面板正显示「搜索」标签时放进结果列表，标签不换成
+    /// 最大化面板 `dock` 后焦点放进其中：正显示辅助标签时放进它（结果列表或大纲），标签不换成
     /// 终端。
     pub(in crate::app) fn focus_maximized_dock(&mut self, dock: Dock) {
-        if dock == Dock::Primary && self.docked_search_shown() {
-            self.focus = Focus::SearchDock;
-        } else {
-            self.focus_terminal_dock(dock);
+        match self.shown_aux_tab_in(dock) {
+            Some(crate::app::AuxTab::Result(_)) => self.focus = Focus::SearchDock,
+            Some(crate::app::AuxTab::Outline) => self.focus = Focus::Outline,
+            None => self.focus_terminal_dock(dock),
         }
     }
 

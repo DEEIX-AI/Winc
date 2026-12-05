@@ -84,6 +84,7 @@ pub(crate) use status::install_extension_languages;
 pub(crate) use status::language_picker::LanguageRow;
 pub use status::motion::{StatusEntry, StatusKey, StatusMotion, StatusRow};
 pub use status::status_bar::{StatusItem, indent_label};
+pub(crate) use workspace::aux_tabs::AuxTab;
 pub use workspace::file_drop::DropZone;
 pub use workspace::files::{Pick, PlaceholderAction, TabBar, TabHit};
 pub(crate) use workspace::global::ResultOverflow;
@@ -484,7 +485,7 @@ pub enum Focus {
     SearchDialog,
     /// 在文件中查找的对话框的文件掩码输入框。
     SearchMask,
-    /// 底部面板「搜索」标签中的结果列表。
+    /// 辅助栏的「搜索」标签中的结果列表。
     SearchDock,
     /// 设置浮层中正在编辑的字体名输入框。
     Setting,
@@ -631,6 +632,13 @@ enum Drag {
     GitPanelDivider {
         start: f32,
         size: f32,
+    },
+    /// 按住辅助标签（或文件树下方大纲的标题行）准备拖到另一个辅助栏：按下时的位置；拖出一段
+    /// 距离后 `moving` 为真，松开时放进鼠标下的辅助栏（见 [`App::aux_drop_at`]）。
+    AuxTab {
+        tab: AuxTab,
+        from: (f32, f32),
+        moving: bool,
     },
     /// 拖动大纲标题行的上沿：按下时的纵坐标、符号列表当时的高度（逻辑像素）。
     OutlineDivider {

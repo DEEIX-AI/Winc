@@ -78,6 +78,19 @@ impl App {
 
         self.terminal_mouse_up();
         self.release_terminal_tab();
+        if let Drag::AuxTab { tab, moving, .. } = self.pointer.drag {
+            self.pointer.drag = Drag::None;
+            let (x, y) = self.pointer.mouse;
+            match self.aux_drop_at(tab, x, y).filter(|_| moving) {
+                Some((drop, _)) => self.drop_aux_tab(tab, drop),
+                // 没有拖动：按在文件树下方大纲的标题行上是展开或收起。
+                None if !moving && tab == crate::app::AuxTab::Outline && !self.outline_docked() => {
+                    self.toggle_outline_section();
+                }
+                None => {}
+            }
+            self.request_redraw();
+        }
         // 拖动块时松开左键放下；松开其他按键时取消拖动，不改写原文。
         let was_block = matches!(self.pointer.drag, Drag::MarkdownBlock);
         if was_block && button == MouseButton::Left {
@@ -159,7 +172,7 @@ impl App {
             return;
         }
         self.dismiss_lsp_tooltip();
-        // 在文件中查找的对话框（或底部面板的「搜索」）在鼠标下、上面没有盖着别的东西时才交给它：
+        // 在文件中查找的对话框（或辅助栏的「搜索」）在鼠标下、上面没有盖着别的东西时才交给它：
         // 设置、对话框、提示框、菜单和命令面板都在它上面。
         let search =
             self.search_dialog_part_at(x, y).is_some() || self.docked_part_at(x, y).is_some();

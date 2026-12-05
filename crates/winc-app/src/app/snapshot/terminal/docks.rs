@@ -302,6 +302,44 @@ fn a_single_terminal_on_the_other_side_keeps_its_dock_after_restore() {
     remove_sample(&dir);
 }
 
+/// 唯一的终端在右侧面板，下方面板却记成开着：恢复后下方面板不排、不画，存回去也是收着。
+#[test]
+fn restoring_never_opens_an_empty_panel() {
+    let dir = sample_folder("terminal-docks-empty-restore");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.config.terminal_enabled = Some(true);
+    let session = winc_config::TerminalSession {
+        tabs: vec![PathBuf::new()],
+        open: true,
+        other_open: true,
+        right: Some(false),
+        groups: vec![winc_config::TerminalGroup {
+            tabs: 1,
+            share: 1.0,
+            editor: None,
+            other_dock: true,
+        }],
+        ..Default::default()
+    };
+    let folder = app.session_key().unwrap();
+    app.state.set_session(Session {
+        folder,
+        terminal: Some(session),
+        ..Session::default()
+    });
+    app.restore_terminal_for_window();
+    app.restore_aux_for_window();
+    app.terminal.error = None;
+    app.attach_recording_helper(&dir);
+    paint(&mut app);
+    assert_eq!(app.terminal_dock_card(Dock::Primary), Rect::default());
+    assert!(!app.terminal.primary.open && app.terminal.other.open);
+    assert!(app.terminal_dock_card(Dock::Other).w > 0.0);
+    assert_eq!(active_dock(&app), Dock::Other);
+    assert!(!app.terminal_session_with_tabs(&[]).unwrap().open);
+    remove_sample(&dir);
+}
+
 /// 最大化一侧面板后，仅向可见面板的前台终端发送帧额度。
 #[test]
 fn hidden_terminal_docks_do_not_receive_frame_credit() {
@@ -353,7 +391,7 @@ fn the_search_tab_survives_the_other_dock_and_maximizing() {
     assert_eq!(active_dock(&app), Dock::Other);
     assert!(app.search_dialog.in_panel);
 
-    app.show_docked_search();
+    app.show_result_tab(None);
     app.run_action(Action::MaximizeTerminal);
     app.terminal.primary.grow = None;
     paint(&mut app);
@@ -363,7 +401,12 @@ fn the_search_tab_survives_the_other_dock_and_maximizing() {
     click_at(&mut app, tab.x + tab.w / 2.0, tab.y + tab.h / 2.0);
     paint(&mut app);
     assert!(!app.docked_search_shown());
-    let search = hit(&app, Dock::Primary, HeaderHit::SearchTab).unwrap();
+    let search = hit(
+        &app,
+        Dock::Primary,
+        HeaderHit::AuxTab(crate::app::AuxTab::Result(None)),
+    )
+    .unwrap();
     click_at(&mut app, search.x + 10.0, search.y + search.h / 2.0);
     assert!(app.docked_search_shown());
     assert_eq!(app.editor.tab_count(), 0);

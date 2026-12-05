@@ -370,15 +370,15 @@ const EDITOR: &[Field] = &[
     bool_field!("outline", outline),
     Field {
         key: "outlinePosition",
-        read: |config, value, name, problems| match value.as_str() {
-            Some("right") => config.outline_right = Some(true),
-            Some("sidebar") => config.outline_right = Some(false),
-            _ => problems.push(t!("config-outline-position-invalid", name = name)),
+        read: |config, value, name, problems| {
+            let found = (OutlinePosition::ALL.into_iter())
+                .find(|position| value.as_str() == Some(position.key()));
+            match found {
+                Some(position) => config.outline_position = Some(position),
+                None => problems.push(t!("config-outline-position-invalid", name = name)),
+            }
         },
-        write: |config| {
-            let right = config.outline_right?;
-            Some(Json::String(if right { "right" } else { "sidebar" }.into()))
-        },
+        write: |config| Some(Json::String(config.outline_position?.key().into())),
     },
     Field {
         key: "renderWhitespace",
@@ -414,6 +414,7 @@ const EDITOR: &[Field] = &[
     bool_field!("statusBar", status_bar),
     bool_field!("fullTabNames", full_tab_names),
     bool_field!("closeTabOnDoubleClick", close_tab_on_double_click),
+    bool_field!("newFileOnDoubleClick", new_file_on_double_click),
     bool_field!("restoreWindow", restore_window),
 ];
 

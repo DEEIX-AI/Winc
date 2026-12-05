@@ -172,6 +172,31 @@ fn sample() -> State {
                     expanded: true,
                 }),
                 repositories: SessionRepositories::default(),
+                aux: Some(AuxSession {
+                    tabs: vec![(AuxKind::Search, false), (AuxKind::Bookmarks, true)],
+                    search: Some(AuxSearch {
+                        query: "fn main".to_owned(),
+                        mask: "*.rs".to_owned(),
+                        mask_on: true,
+                        in_dir: true,
+                        dir: Some(PathBuf::from("/a/项目/src")),
+                        regex: true,
+                        ..AuxSearch::default()
+                    }),
+                    bookmarks: Some(PathBuf::from("/a/项目/main.rs")),
+                    bottom: AuxPanel {
+                        open: true,
+                        maximized: true,
+                        shown: Some(AuxKind::Search),
+                    },
+                    right: AuxPanel {
+                        open: false,
+                        maximized: false,
+                        shown: Some(AuxKind::Outline),
+                    },
+                    height: 240.0,
+                    width: 380.0,
+                }),
             },
             Session {
                 folder: PathBuf::from("/b"),
@@ -198,6 +223,7 @@ fn sample() -> State {
                     added: vec![PathBuf::from("/a/项目/vendor/lib")],
                     removed: vec![PathBuf::from("/a/项目/old")],
                 },
+                aux: None,
             },
         ],
         last: Some(PathBuf::from("/a/项目")),
@@ -790,6 +816,7 @@ fn sessions_are_kept_per_folder() {
         window: None,
         panes: None,
         repositories: SessionRepositories::default(),
+        aux: None,
     });
     assert_eq!(state.sessions.len(), 2);
     assert_eq!(state.sessions[0].folder, PathBuf::from("/b"));

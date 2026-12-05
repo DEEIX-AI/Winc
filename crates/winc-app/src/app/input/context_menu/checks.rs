@@ -257,7 +257,9 @@ impl App {
                 (self.terminal.shells.iter()).all(|shell| shell.command != configured.command)
             }),
             MenuCommand::SplitPreviewPosition(position) => self.split_position() == position,
-            MenuCommand::OutlinePosition(right) => self.outline_right_configured() == right,
+            MenuCommand::OutlinePosition(position) => {
+                self.config.outline_position.unwrap_or_default() == position
+            }
             MenuCommand::TerminalPosition(right) => self.terminal_right() == right,
             MenuCommand::TerminalTabPosition(right) => {
                 (self.config.terminal_vertical_tabs == Some(true)) == right
