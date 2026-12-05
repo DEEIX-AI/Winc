@@ -111,6 +111,7 @@ impl Action {
             MarkdownQuote => t!("cmd-markdown-quote"),
             MarkdownOrderedList => t!("cmd-markdown-ordered-list"),
             MarkdownBulletList => t!("cmd-markdown-bullet-list"),
+            MarkdownToggleTask => t!("cmd-markdown-toggle-task"),
             MarkdownCodeBlock => t!("cmd-markdown-code-block"),
             MarkdownMathBlock => t!("cmd-markdown-math-block"),
             MarkdownTable => t!("cmd-markdown-table"),

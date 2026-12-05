@@ -103,6 +103,7 @@ cmd-markdown-paragraph = Markdown：正文
 cmd-markdown-quote = Markdown：切换引用
 cmd-markdown-ordered-list = Markdown：切换有序列表
 cmd-markdown-bullet-list = Markdown：切换无序列表
+cmd-markdown-toggle-task = Markdown：切换任务勾选框
 cmd-markdown-code-block = Markdown：代码块
 cmd-markdown-math-block = Markdown：公式块
 cmd-markdown-table = Markdown：插入表格

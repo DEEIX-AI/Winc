@@ -4,6 +4,52 @@
 use super::*;
 
 #[test]
+fn markdown_task_keys_are_scoped_discoverable_and_customizable() {
+    let action = Action::MarkdownToggleTask;
+    assert!(action.in_palette());
+    assert_eq!(Action::from_id("markdownToggleTask"), Some(action));
+    for os in ALL_OS {
+        let spec = if os == Os::Mac { "alt+cmd+x" } else { "alt+x" };
+        let (stroke, _) = parse_spec(spec).unwrap();
+        for preset in Preset::ALL {
+            let table = preset.bindings(os);
+            assert_eq!(
+                lookup(&table, stroke, None, Context::Markdown),
+                Lookup::Run(vec![action])
+            );
+            for context in [Context::Editor, Context::Terminal, Context::Find] {
+                assert_ne!(
+                    lookup(&table, stroke, None, context),
+                    Lookup::Run(vec![action])
+                );
+            }
+            assert!(
+                rows(&table, os)
+                    .iter()
+                    .flat_map(|(_, rows)| rows)
+                    .any(|row| { row.action == action && row.keys == [stroke.label(os)] })
+            );
+            let config = std::collections::BTreeMap::from([(
+                "markdownToggleTask".into(),
+                vec!["ctrl+alt+t".into()],
+            )]);
+            let (custom, problems) = Custom::from_config(&config);
+            assert!(problems.is_empty());
+            let table = custom.apply(preset, os);
+            let (custom_key, _) = parse_spec("ctrl+alt+t").unwrap();
+            assert_eq!(
+                lookup(&table, custom_key, None, Context::Markdown),
+                Lookup::Run(vec![action])
+            );
+            assert_ne!(
+                lookup(&table, stroke, None, Context::Markdown),
+                Lookup::Run(vec![action])
+            );
+        }
+    }
+}
+
+#[test]
 fn preview_mode_keys_are_listed_in_both_presets() {
     for os in ALL_OS {
         let mods = Mods::ALT

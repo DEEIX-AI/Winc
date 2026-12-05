@@ -64,6 +64,7 @@ impl Action {
             | MarkdownQuote
             | MarkdownOrderedList
             | MarkdownBulletList
+            | MarkdownToggleTask
             | MarkdownCodeBlock
             | MarkdownMathBlock
             | MarkdownTable

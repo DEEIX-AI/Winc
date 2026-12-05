@@ -103,6 +103,7 @@ cmd-markdown-paragraph = Markdown: Paragraph
 cmd-markdown-quote = Markdown: Toggle Quote
 cmd-markdown-ordered-list = Markdown: Toggle Ordered List
 cmd-markdown-bullet-list = Markdown: Toggle Bulleted List
+cmd-markdown-toggle-task = Markdown: Toggle Task Checkbox
 cmd-markdown-code-block = Markdown: Code Block
 cmd-markdown-math-block = Markdown: Math Block
 cmd-markdown-table = Markdown: Insert Table

@@ -275,6 +275,7 @@ pub(super) const COMMON: &[PresetRow] = &[
         &["ctrl+shift+]"],
     ),
     row(MarkdownImage, Markdown, &["ctrl+cmd+i"], &["ctrl+shift+i"]),
+    row(MarkdownToggleTask, Markdown, &["alt+cmd+x"], &["alt+x"]),
     row(MarkdownFocusMode, Markdown, &["f8"], &["f8"]),
     row(MarkdownTypewriterMode, Markdown, &["f9"], &["f9"]),
     row(

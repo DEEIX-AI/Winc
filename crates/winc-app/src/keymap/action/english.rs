@@ -103,6 +103,7 @@ impl Action {
             MarkdownQuote => "Markdown: Toggle Quote",
             MarkdownOrderedList => "Markdown: Toggle Ordered List",
             MarkdownBulletList => "Markdown: Toggle Bulleted List",
+            MarkdownToggleTask => "Markdown: Toggle Task Checkbox",
             MarkdownCodeBlock => "Markdown: Code Block",
             MarkdownMathBlock => "Markdown: Math Block",
             MarkdownTable => "Markdown: Insert Table",

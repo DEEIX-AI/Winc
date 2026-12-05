@@ -63,6 +63,8 @@ On touchscreens, tap to press buttons and place the caret, double-tap to select 
 
 Image, SVG, and PDF previews zoom with Ctrl (⌘ on macOS) and the wheel, a pinch, or Ctrl/⌘ with `+`, `-`, and `0`, keeping the point under the pointer in place. Scroll or drag to pan, and double-click to fit the window again.
 
+In Markdown source or editable preview, **Markdown: Toggle Task Checkbox** (`Alt+X`, or `⌥⌘X` on macOS) acts on the current line or selected lines. Plain lines become unchecked tasks; existing tasks switch between checked and unchecked. It preserves list markers and quotes, skips blank lines and code blocks, and takes one Undo to revert. Customize `markdownToggleTask` in Keyboard Shortcuts; the source shortcut follows `markdown.shortcuts`.
+
 ## Platforms
 
 | Platform | Requirements | Package |
