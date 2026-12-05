@@ -57,6 +57,9 @@ impl App {
         let lang = doc.highlighter.language().id;
         if self.config.format_commands.contains_key(lang)
             || self
+                .plugin_tool(winc_editor::format::Task::Format, lang)
+                .is_some()
+            || self
                 .project_format()
                 .is_some_and(|config| config.format_commands.contains_key(lang))
         {

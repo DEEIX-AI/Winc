@@ -100,11 +100,10 @@ impl App {
     /// 服务器另占末尾一行。不访问磁盘。
     pub(in crate::app) fn refresh_lsp_rows(&mut self) {
         let checks = &self.lsp.checks;
-        let commands = &self.config.lsp_commands;
         let old = std::mem::take(&mut self.settings.listed.lsp);
         let mut languages: Vec<&'static str> = (winc_syntax::languages().iter())
             .filter(|l| {
-                commands.contains_key(l.id)
+                self.lsp_commands_for(l.id).is_some()
                     || checks.get(l.id, None).is_some_and(|c| c.program.is_ok())
                     || old.iter().any(|&(id, _)| id == l.id)
             })
@@ -113,7 +112,7 @@ impl App {
         languages.dedup();
         let mut rows = Vec::new();
         for id in languages {
-            let count = commands.get(id).map_or(1, Vec::len);
+            let count = self.lsp_commands_for(id).map_or(1, Vec::len);
             rows.extend((0..count).map(|slot| (id, slot)));
             // 添加的服务器在选定之前保留为末尾的一行。
             if old.contains(&(id, count)) && count > 0 && self.lsp_primary_known(id) {
@@ -141,9 +140,13 @@ impl App {
         let builtin = (winc_syntax::languages().iter())
             .filter(|l| winc_lsp::auto_servers(l.id).next().is_some())
             .map(|l| (l.id, None));
-        let commands = &self.config.lsp_commands;
-        let listed = (self.settings.listed.lsp.iter())
-            .map(|&(id, slot)| (id, configured(commands, id, slot).cloned()));
+        let listed: Vec<_> = self
+            .settings
+            .listed
+            .lsp
+            .iter()
+            .map(|&(id, slot)| (id, self.lsp_configured(id, slot).cloned()))
+            .collect();
         let checks = &mut self.lsp.checks;
         let wanted: Vec<CheckKey> = builtin
             .chain(listed)
@@ -207,14 +210,20 @@ impl App {
     /// 语言 `id` 的主服务器是否已确定：配置了命令，或内置服务器已找到。只有此时可以添加同时
     /// 运行的服务器。
     fn lsp_primary_known(&self, id: &'static str) -> bool {
-        self.config.lsp_commands.contains_key(id)
+        self.lsp_commands_for(id).is_some()
             || (self.lsp.checks.get(id, None)).is_some_and(|check| check.program.is_ok())
     }
 
     /// 返回语言 `id` 第 `slot` 个服务器使用的内置服务器：配置的命令为某个内置服务器时为该
     /// 服务器，其他命令为 `None`；主服务器未配置时见 [`App::lsp_default_server`]。
+    fn lsp_configured(&self, id: &str, slot: usize) -> Option<&String> {
+        self.lsp_commands_for(id)?
+            .get(slot)
+            .filter(|command| !command.is_empty())
+    }
+
     fn lsp_server_of(&self, id: &'static str, slot: usize) -> Option<&'static Server> {
-        match configured(&self.config.lsp_commands, id, slot) {
+        match self.lsp_configured(id, slot) {
             Some(command) => winc_lsp::server_with_command(id, command),
             None if slot == 0 => self.lsp_default_server(id),
             None => None,
@@ -224,7 +233,7 @@ impl App {
     /// 计算语言 `id` 第 `slot` 个服务器一行上显示的内容：按钮上是所用的服务器，名称下方是程序
     /// 与版本，或配置的命令。
     fn lsp_row(&self, id: &'static str, slot: usize) -> FormatRow {
-        let configured = configured(&self.config.lsp_commands, id, slot);
+        let configured = self.lsp_configured(id, slot);
         let server = self.lsp_server_of(id, slot);
         let tool = match (configured, server) {
             (_, Some(server)) => server.name,
@@ -240,6 +249,13 @@ impl App {
             Some(check) => check_detail(custom, check),
         };
         let found = (self.lsp.checks.get(id, None)).is_some_and(|check| check.program.is_ok());
+        let detail = self
+            .contributions()
+            .and_then(|contributions| contributions.lsp.get(id))
+            .filter(|_| slot == 0 && !self.config.lsp_commands.contains_key(id))
+            .map_or(detail, |(_, name)| {
+                t!("settings-tool-from-plugin", name = name.as_ref())
+            });
         FormatRow {
             tool: tool.to_owned(),
             unset,

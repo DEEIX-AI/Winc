@@ -107,6 +107,7 @@ pub struct Editor {
     /// [`PreviewKind::ALL`] 的顺序；默认为源代码。
     pub preview_defaults: [PreviewMode; PreviewKind::ALL.len()],
     next_id: u64,
+    file_associations: Option<Box<winc_syntax::FileAssociations>>,
 }
 
 impl Default for Editor {
@@ -125,6 +126,7 @@ impl Default for Editor {
             folds: FoldMap::new(),
             preview_defaults: [PreviewMode::Source; PreviewKind::ALL.len()],
             next_id: 0,
+            file_associations: None,
         }
     }
 }
@@ -308,6 +310,9 @@ impl Editor {
             false => Document::from_opened(loaded.id, loaded.path, loaded.opened),
         };
         fresh.keep_chosen(loaded.encoding);
+        if let Some(types) = &self.file_associations {
+            fresh.update_language(Some(types));
+        }
         // 可预览的文件按该类文件最近一次选择的方式显示。
         let kind = fresh.preview_kind();
         let mode = kind.map_or(PreviewMode::Source, |k| self.preview_defaults[k as usize]);
@@ -566,6 +571,9 @@ impl Editor {
 
     /// 把新文档作为前台窗格的最后一个标签，沿用窗口的只读状态，返回它的标签序号（从 0 起）。
     fn insert_tab(&mut self, mut document: Document) -> usize {
+        if let Some(types) = &self.file_associations {
+            document.update_language(Some(types));
+        }
         document.set_all_locked(self.all_locked);
         document.set_align_columns(self.align_columns);
         document.claim_view(self.panes.focused);
@@ -576,6 +584,35 @@ impl Editor {
             *active += 1;
         }
         index
+    }
+
+    /// 换用当前窗口的额外文件类型。返回是否有打开的文档改用其他语言。
+    pub fn set_file_associations(&mut self, types: Option<winc_syntax::FileAssociations>) -> bool {
+        if self.file_associations.as_deref() == types.as_ref() {
+            return false;
+        }
+        self.file_associations = types.map(Box::new);
+        let mut changed = false;
+        for doc in &mut self.documents {
+            changed |= doc.update_language(self.file_associations.as_deref());
+        }
+        changed
+    }
+
+    /// 在当前窗口中按文件名识别语言。
+    pub fn detect_language(&self, name: &str) -> &'static winc_syntax::Language {
+        self.file_associations
+            .as_deref()
+            .map_or_else(|| winc_syntax::detect(name), |types| types.detect(name, ""))
+    }
+
+    /// 重查文件类型。没有窗口级设置时沿用文档当前语言。
+    pub fn refresh_file_association(&mut self, id: DocumentId) {
+        if let Some(types) = &self.file_associations
+            && let Some(doc) = self.documents.iter_mut().find(|doc| doc.id == id)
+        {
+            doc.update_language(Some(types));
+        }
     }
 
     /// 窗口是否把全部文档设为只读。

@@ -1,0 +1,366 @@
+//! 合并已启用插件提供的主题、文件类型、工具和快捷键。
+
+use std::collections::HashMap;
+
+use winc_config::plugin;
+use winc_editor::format::Task;
+use winc_syntax::FileAssociations;
+
+use super::*;
+use crate::keymap::{self, Action, Context, Mods, Stroke};
+use crate::theme::ThemeEntry;
+
+/// 当前项目中可使用的插件贡献，按原有查询方式索引。
+#[derive(Debug, Default, PartialEq)]
+pub(in crate::app) struct Contributions {
+    themes: Vec<ThemeEntry>,
+    files: FileAssociations,
+    format: BTreeMap<&'static str, (String, Arc<str>)>,
+    fix: BTreeMap<&'static str, (String, Arc<str>)>,
+    pub(in crate::app) lsp: BTreeMap<&'static str, (Vec<String>, Arc<str>)>,
+    shortcuts: HashMap<Stroke, Vec<(Option<Stroke>, PluginKey)>>,
+}
+
+fn conflict(field: &str, target: &str) -> String {
+    t!("settings-plugin-conflict", field = field, target = target)
+}
+
+fn insert_tool<T>(map: &mut BTreeMap<&'static str, T>, id: &'static str, value: T) -> bool {
+    if let std::collections::btree_map::Entry::Vacant(entry) = map.entry(id) {
+        entry.insert(value);
+        true
+    } else {
+        false
+    }
+}
+
+fn uncovered(field: &str, command: &str) -> String {
+    t!(
+        "config-plugin-uncovered-command",
+        field = field,
+        command = command
+    )
+}
+
+/// 当前执行主机是否以 Windows 规则查找程序。
+pub(in crate::app) fn windows_programs(folder: Option<&Path>) -> bool {
+    if let Some(path) = folder {
+        if let Some(at) = winc_backend::locate(path) {
+            return winc_backend::remote::host(&at.target).is_some_and(|host| host.is_windows());
+        }
+        if winc_editor::wsl::locate_here(path).is_some() {
+            return false;
+        }
+    }
+    cfg!(windows)
+}
+
+impl InstalledPlugin {
+    pub(super) fn read_contributions(&mut self) {
+        let Ok(plugin) = &mut self.manifest else {
+            return;
+        };
+        if !plugin.compatible {
+            return;
+        }
+        for relative in &plugin.themes {
+            match ThemeEntry::load_plugin(&self.folder, relative, &plugin.id) {
+                Ok((theme, warnings)) => {
+                    plugin.problems.extend(warnings);
+                    self.themes.push(theme);
+                }
+                Err(error) => plugin.problems.push(error),
+            }
+        }
+    }
+}
+
+impl Contributions {
+    pub(super) fn collect(
+        plugins: &Plugins,
+        config: &Config,
+        state: &State,
+        root: Option<&Path>,
+    ) -> (Self, Vec<Vec<String>>) {
+        let mut out = Self::default();
+        let Some(catalog) = &plugins.catalog else {
+            return (out, Vec::new());
+        };
+        let mut notes = vec![Vec::new(); catalog.plugins.len()];
+        let windows = windows_programs(root);
+        let source_plugins = catalog
+            .plugins
+            .iter()
+            .enumerate()
+            .filter_map(|(index, installed)| {
+                if plugins.on.get(index) != Some(&PluginStatus::On) {
+                    return None;
+                }
+                let plugin = installed.manifest.as_ref().ok()?;
+                let grants =
+                    state.plugin_grants(&plugin.id, &plugin.version, &plugin.permissions)?;
+                Some((index, installed, plugin, grants))
+            });
+        let lookup = winc_syntax::by_id;
+        for (index, installed, plugin, grants) in source_plugins.clone() {
+            let problems = &mut notes[index];
+            let source = Arc::<str>::from(plugin.name.as_str());
+            for theme in &installed.themes {
+                if out.themes.iter().any(|entry| entry.id == theme.id) {
+                    problems.push(conflict("themes", &theme.id));
+                } else {
+                    out.themes.push(theme.clone());
+                }
+            }
+            let added_types = plugin
+                .languages
+                .iter()
+                .filter_map(|files| {
+                    let language = lookup(&files.language);
+                    if language.is_none() {
+                        problems.push(t!(
+                            "settings-plugin-unknown-language",
+                            id = files.language.as_str()
+                        ));
+                    }
+                    Some((language?, files))
+                })
+                .collect::<Vec<_>>();
+            let added_types = added_types.into_iter().flat_map(|(language, types)| {
+                types
+                    .extensions
+                    .iter()
+                    .map(move |name| (language, name.as_str(), false))
+                    .chain(
+                        types
+                            .file_names
+                            .iter()
+                            .map(move |name| (language, name.as_str(), true)),
+                    )
+            });
+            for (language, name, exact) in added_types {
+                if !out.files.insert(name, exact, language) {
+                    problems.push(conflict("languages", name));
+                }
+            }
+            for (field, tools) in [
+                ("languageServers", &plugin.language_servers),
+                ("formatters", &plugin.formatters),
+                ("fixers", &plugin.fixers),
+            ] {
+                for tool in tools {
+                    let Some(language) = lookup(&tool.language) else {
+                        problems.push(t!(
+                            "settings-plugin-unknown-language",
+                            id = tool.language.as_str()
+                        ));
+                        continue;
+                    };
+                    if !plugin::permits_tool(grants, &tool.command, windows) {
+                        problems.push(uncovered(field, &tool.command));
+                        continue;
+                    }
+                    if plugin::references(&tool.command).any(|(_, reference)| reference.is_some()) {
+                        continue;
+                    }
+                    let command = tool.command.clone();
+                    let source = Arc::clone(&source);
+                    let inserted = match field {
+                        "languageServers" => {
+                            insert_tool(&mut out.lsp, language.id, (vec![command], source))
+                        }
+                        "formatters" => {
+                            insert_tool(&mut out.format, language.id, (command, source))
+                        }
+                        _ => insert_tool(&mut out.fix, language.id, (command, source)),
+                    };
+                    if !inserted {
+                        problems.push(conflict(field, language.id));
+                    }
+                }
+            }
+        }
+        let custom = config
+            .shortcuts
+            .values()
+            .flatten()
+            .filter_map(|spec| keymap::parse_spec(spec))
+            .collect::<Vec<_>>();
+        for (index, _, plugin, _) in source_plugins {
+            let problems = &mut notes[index];
+            for (spec, command) in &plugin.keybindings {
+                let target = Action::from_id(command).map(PluginKey::Action);
+                let (Some(keys), Some(target)) = (keymap::parse_spec(spec), target) else {
+                    problems.push(t!(
+                        "settings-plugin-invalid-binding",
+                        key = spec.as_str(),
+                        command = command.as_str()
+                    ));
+                    continue;
+                };
+                if custom.iter().any(|&binding| keymap::clashes(keys, binding)) {
+                    continue;
+                }
+                let entry = out.shortcuts.entry(keys.0).or_default();
+                if entry
+                    .iter()
+                    .any(|&(second, _)| keymap::clashes(keys, (keys.0, second)))
+                {
+                    problems.push(conflict("keybindings", spec));
+                } else {
+                    entry.push((keys.1, target));
+                }
+            }
+        }
+        (out, notes)
+    }
+
+    pub(in crate::app) fn tool(&self, task: Task, language: &str) -> Option<(&String, &str)> {
+        let table = match task {
+            Task::Format => &self.format,
+            Task::Fix => &self.fix,
+        };
+        table
+            .get(language)
+            .map(|(command, source)| (command, source.as_ref()))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum PluginKey {
+    Action(Action),
+    Chord,
+}
+
+impl App {
+    pub(in crate::app) fn contributions(&self) -> Option<&Contributions> {
+        self.plugins.as_ref().map(|plugins| &plugins.active)
+    }
+
+    pub(in crate::app) fn plugin_tool(
+        &self,
+        task: Task,
+        language: &str,
+    ) -> Option<(&String, &str)> {
+        self.contributions()?.tool(task, language)
+    }
+
+    pub(in crate::app) fn lsp_commands_for(&self, id: &str) -> Option<&Vec<String>> {
+        lsp_commands_for(&self.config, self.contributions(), id)
+    }
+
+    pub(in crate::app) fn plugin_key(
+        &self,
+        stroke: Stroke,
+        pending: Option<Stroke>,
+    ) -> Option<PluginKey> {
+        let keys = self
+            .contributions()?
+            .shortcuts
+            .get(&pending.unwrap_or(stroke))?;
+        let context = self.key_context();
+        let terminal = context == Context::Terminal;
+        let first = pending.unwrap_or(stroke);
+        if terminal
+            && !first.mods.has(Mods::META)
+            && (cfg!(target_os = "macos")
+                || !first.mods.has(Mods::CTRL | Mods::SHIFT)
+                || self.config.terminal_application_priority == Some(true)
+                || !self.terminal_at_prompt())
+        {
+            return None;
+        }
+        for &(second, target) in keys {
+            if let PluginKey::Action(action) = target
+                && (!action.unbound_scope().covers(context) || !self.action_available(action))
+            {
+                continue;
+            }
+            match (pending, second) {
+                (None, None) => return Some(target),
+                (None, Some(_)) => return Some(PluginKey::Chord),
+                (Some(_), Some(next)) if next == stroke => return Some(target),
+                _ => {}
+            }
+        }
+        None
+    }
+
+    pub(in crate::app) fn apply_plugin_themes(&mut self, base: Arc<Themes>) {
+        let Some(plugins) = &mut self.plugins else {
+            return self.replace_themes(base);
+        };
+        let additions = &plugins.active.themes;
+        if additions.is_empty() {
+            plugins.base_themes = None;
+            return self.replace_themes(base);
+        }
+        plugins.base_themes = Some(Arc::clone(&base));
+        let themes = Arc::new(base.with_plugins(additions));
+        self.replace_themes(themes);
+    }
+
+    pub(super) fn plugin_contributions_changed(&mut self, old: Contributions) {
+        let active = self.contributions();
+        let file_types = active
+            .map(|active| &active.files)
+            .filter(|files| !files.is_empty())
+            .cloned();
+        let themes_changed = active
+            .map(|current| current.themes.as_slice())
+            .unwrap_or_default()
+            != old.themes;
+        let files_changed = self.editor.set_file_associations(file_types);
+        if files_changed {
+            self.relayout();
+        }
+        if themes_changed && self.plugins.is_some() {
+            let base = self
+                .plugins
+                .as_mut()
+                .and_then(|plugins| plugins.base_themes.take())
+                .unwrap_or_else(|| Arc::clone(&self.themes));
+            self.apply_plugin_themes(base);
+        }
+        let current = self.contributions().map(|current| &current.lsp);
+        let affected: Vec<_> = old
+            .lsp
+            .keys()
+            .chain(current.into_iter().flat_map(|map| map.keys()))
+            .copied()
+            .filter(|id| {
+                !self.config.lsp_commands.contains_key(*id)
+                    && old.lsp.get(id).map(|(command, _)| command)
+                        != current
+                            .and_then(|map| map.get(id))
+                            .map(|(command, _)| command)
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if files_changed || !affected.is_empty() {
+            self.plugin_lsp_changed(&affected);
+        }
+        if files_changed && self.lsp_enabled() {
+            self.lsp_module_changed();
+        }
+        self.cancel_chord();
+        if self.settings.open {
+            self.refresh_format_rows(true);
+            self.refresh_lsp_rows();
+            self.settings.cache = None;
+            self.settings.scroll_base = None;
+        }
+    }
+}
+
+pub(in crate::app) fn lsp_commands_for<'a>(
+    config: &'a Config,
+    contributions: Option<&'a Contributions>,
+    id: &str,
+) -> Option<&'a Vec<String>> {
+    config
+        .lsp_commands
+        .get(id)
+        .or_else(|| contributions?.lsp.get(id).map(|(commands, _)| commands))
+}

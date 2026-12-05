@@ -160,7 +160,7 @@ pub struct FormatRow {
     pub auto: Option<String>,
     /// 项目设置（`.winc/config.json`）中写的命令。
     ///
-    /// 存在时，该项目内使用此命令，不看用户设置。
+    /// 当前使用项目命令时为该命令，其余情况为 `None`。
     pub project: Option<String>,
     /// 「未安装」等提醒，接在 `detail` 之后。
     pub warning: Option<String>,

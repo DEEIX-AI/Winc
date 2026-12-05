@@ -21,6 +21,9 @@ pub(crate) struct KeyEdit {
 impl App {
     /// 键位表换过之后：重算与 Vim 冲突的键，重排「快捷键」页并重绘，菜单中的快捷键随之更新。
     pub(crate) fn keymap_changed(&mut self) {
+        if self.plugins_enabled() {
+            self.refresh_plugins();
+        }
         self.refresh_vim_key_rows();
         self.relayout();
         self.request_redraw();

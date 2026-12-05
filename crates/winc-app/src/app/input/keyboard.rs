@@ -324,6 +324,9 @@ impl App {
 
     /// 应用是否在当前的上下文中绑定了按键 `stroke`，含两步组合键的第一步。
     pub(in crate::app) fn binds(&self, stroke: Stroke) -> bool {
+        if self.plugin_key(stroke, None).is_some() {
+            return true;
+        }
         let lookup = self.lookup_shortcut(stroke, None);
         !matches!(lookup, Lookup::None)
     }
@@ -393,6 +396,13 @@ impl App {
             if stroke.key == keymap::KeyCode::Escape {
                 return true;
             }
+            use super::super::plugins::PluginKey;
+            match self.plugin_key(stroke, Some(first)) {
+                Some(PluginKey::Action(action)) => {
+                    return self.run_action(self.keyboard_action(action));
+                }
+                _ => {}
+            }
             match self.lookup_shortcut(stroke, Some(first)) {
                 Lookup::Run(actions)
                     if actions
@@ -417,7 +427,15 @@ impl App {
             return self.run_action(action);
         }
 
-        match self.lookup_shortcut(stroke, None) {
+        use super::super::plugins::PluginKey;
+        let lookup = match self.plugin_key(stroke, None) {
+            Some(PluginKey::Action(action)) => {
+                return self.run_action(self.keyboard_action(action));
+            }
+            Some(PluginKey::Chord) => Lookup::Chord,
+            None => self.lookup_shortcut(stroke, None),
+        };
+        match lookup {
             Lookup::Run(actions)
                 if self.focus == Focus::Terminal
                     && self.run_terminal_shortcut(stroke, &actions) =>

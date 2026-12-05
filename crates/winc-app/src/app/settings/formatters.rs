@@ -83,7 +83,7 @@ impl App {
     ///
     /// `list_new` 为 `true` 时先把应列出的新语言补到列表中（见 [`App::list_new_languages`]）。
     /// 项目设置只读一次，两步共用。工具选择取自后台计算的结果，缺少的交给后台补算。
-    pub(super) fn refresh_format_rows(&mut self, list_new: bool) {
+    pub(in crate::app) fn refresh_format_rows(&mut self, list_new: bool) {
         let dir = self.format_dir();
         if self.settings.tool_plans.dir != dir {
             self.settings.tool_plans.restart(dir.clone());
@@ -100,10 +100,12 @@ impl App {
         self.settings.tool_rows.retain(lsp);
         let rows: Vec<_> = rows
             .filter_map(|(task, id)| {
-                let command = task_commands(&project, task).get(id).cloned();
+                let (_, command, plugin) = self.format_command(task, id, Some(&project));
+                let command = command.cloned();
                 let language = winc_syntax::find(id)?;
                 let auto = self.auto_plan(task, language);
-                let removable = command.is_none() && !matches!(auto, Some(Ok(_)));
+                let removable =
+                    command.is_none() && plugin.is_none() && !matches!(auto, Some(Ok(_)));
                 let mut row = self.tool_row(task, language, command, auto);
                 row.removable = removable;
                 Some((tool_setting_of(task, id), row))
@@ -142,13 +144,16 @@ impl App {
                 Task::Fix => &listed.fix,
             };
             let configured = ids.iter().filter_map(|&id| {
-                let command = (task_commands(project, task).get(id))
-                    .or_else(|| task_commands(&self.config, task).get(id))?;
+                let command = self.format_command(task, id, Some(project)).0?;
                 Some((task, id, Some(command.clone())))
             });
             wanted.extend(configured);
         }
-        wanted.retain(|key| !plans.plans.contains_key(key));
+        let wanted: Vec<_> = wanted
+            .into_iter()
+            .filter(|key| !plans.plans.contains_key(key))
+            .filter_map(|key| Some((winc_syntax::find(key.1)?, key)))
+            .collect();
         if wanted.is_empty() {
             return;
         }
@@ -165,9 +170,8 @@ impl App {
             let mut survey = Survey::default();
             let mut checked = HashMap::new();
             let chosen = (wanted.into_iter())
-                .filter_map(|key| {
-                    let (task, id, command) = &key;
-                    let language = winc_syntax::find(id)?;
+                .map(|(language, key)| {
+                    let (task, _, command) = &key;
                     let plan =
                         survey.plan(*task, language, &file, root.as_deref(), command.as_deref());
                     let present = plan.as_ref().ok().and_then(|plan| match &plan.program {
@@ -176,7 +180,7 @@ impl App {
                             .entry(path.clone())
                             .or_insert_with(|| formatter.path_installed(plan)),
                     });
-                    Some((key, Chosen { plan, present }))
+                    (key, Chosen { plan, present })
                 })
                 .collect();
             let _ = sender.send((round, chosen));
@@ -223,9 +227,7 @@ impl App {
                 .chain(listed.fix.iter().map(|&id| (Task::Fix, id)))
         };
         let configured = rows().filter_map(|(task, id)| {
-            let command = task_commands(project, task)
-                .get(id)
-                .or_else(|| task_commands(&self.config, task).get(id))?;
+            let command = self.format_command(task, id, Some(project)).0?;
             let plan = plans.get(task, id, Some(command))?.plan.as_ref().ok()?;
             match &plan.program {
                 Program::Search(name) => Some(name.as_str()),
@@ -277,6 +279,7 @@ impl App {
                 .filter(|l| {
                     task_commands(&self.config, task).contains_key(l.id)
                         || task_commands(project, task).contains_key(l.id)
+                        || self.plugin_tool(task, l.id).is_some()
                         || matches!(self.auto_plan(task, l), Some(Ok(_)))
                 })
                 .map(|l| l.id)
@@ -342,7 +345,10 @@ impl App {
         };
 
         let user = task_commands(&self.config, task);
-        let configured = project.as_ref().or_else(|| user.get(language.id));
+        let plugin = self.plugin_tool(task, language.id);
+        let explicit = project.as_ref().or_else(|| user.get(language.id));
+        let plugin = plugin.filter(|_| explicit.is_none());
+        let configured = explicit.or_else(|| plugin.map(|(command, _)| command));
         let preset = configured.and_then(|c| presets_for(language.id).find(|p| p.command == c));
         let always = |name: &str| {
             presets_for(language.id).any(|p| p.name == name && matches!(p.auto, Auto::Always))
@@ -366,6 +372,12 @@ impl App {
                     .map_or(t!("format-tool-custom"), |p| p.name)
                     .to_owned(),
                 t!("format-tool-from-project").to_owned(),
+            ),
+            (Some(_), _) if let Some((_, name)) = plugin => (
+                preset
+                    .map_or(t!("format-tool-custom"), |p| p.name)
+                    .to_owned(),
+                t!("settings-tool-from-plugin", name = name),
             ),
             (Some(c), _) => (
                 preset

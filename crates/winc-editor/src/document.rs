@@ -48,6 +48,7 @@ pub mod editorconfig;
 mod edits;
 pub mod encoding;
 mod indentation;
+mod language;
 pub(crate) mod lsp;
 mod parked;
 pub(crate) use parked::Parked;
@@ -1270,16 +1271,7 @@ impl Document {
     ///
     /// 语言变化会影响列对齐和折叠，因此同时递增 `revision`，使按内容缓存的结果失效。
     pub fn set_language(&mut self, file_name: &str) {
-        // `#!` 行通常很短，只取开头 `SHEBANG_CHARS` 个字符，超长的首行无需整行复制。
-        let first_line: String = self
-            .text
-            .line_prefix(0, SHEBANG_CHARS * 4)
-            .slice()
-            .chars()
-            .take(SHEBANG_CHARS)
-            .collect();
-        self.choose_language(winc_syntax::detect_with_first_line(file_name, &first_line));
-        self.language_chosen = false;
+        self.detect_language(file_name, None, true);
     }
 
     /// 改用状态栏中选择的语言 `language`：重建高亮状态，并使按内容缓存的结果失效，见
@@ -1287,6 +1279,10 @@ impl Document {
     /// 换用预览方式不同的语言时回到源代码。
     pub fn choose_language(&mut self, language: &'static winc_syntax::Language) {
         self.language_chosen = true;
+        self.apply_language(language);
+    }
+
+    fn apply_language(&mut self, language: &'static winc_syntax::Language) {
         if self.preview_mode() != PreviewMode::Source
             && PreviewKind::of(language) != self.preview_kind()
         {

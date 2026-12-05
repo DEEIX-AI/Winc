@@ -109,6 +109,52 @@ impl App {
         self.request_redraw();
     }
 
+    pub(in crate::app) fn plugin_lsp_changed(&mut self, languages: &[&str]) {
+        if !self.lsp_enabled() {
+            return;
+        }
+        let ids: Vec<_> = self
+            .editor
+            .documents
+            .iter()
+            .filter_map(|doc| {
+                let language = doc.highlighter.language().id;
+                let stale = self.lsp.probes.get(&doc.id).is_some_and(|probe| {
+                    probe.language != language || languages.contains(&probe.language)
+                });
+                (stale || languages.contains(&language)).then_some(doc.id)
+            })
+            .collect();
+        let mut unused = std::collections::HashSet::new();
+        for &id in &ids {
+            if let Some(probe) = self.lsp.probes.remove(&id) {
+                unused.extend(probe.keys().cloned());
+            }
+            self.lsp.pending.remove(&id);
+        }
+        for key in self.lsp.probes.values().flat_map(Probe::keys) {
+            unused.remove(key);
+        }
+        self.close_lsp_offers(|key| unused.contains(key));
+        if self
+            .lsp
+            .requested
+            .as_ref()
+            .is_some_and(|key| unused.contains(key))
+        {
+            self.lsp.requested = None;
+        }
+        self.sync_lsp_documents();
+        let owner = self.lsp_owner();
+        let hub = self.lsp_hub();
+        for key in &unused {
+            hub.borrow_mut().leave_server(key, owner);
+        }
+        for id in ids {
+            self.probe_lsp(id, false);
+        }
+    }
+
     /// 收起服务器满足 `offered` 的启用提示。
     fn close_lsp_offers(&mut self, offered: impl Fn(&ServerKey) -> bool) {
         let ids: Vec<_> = self

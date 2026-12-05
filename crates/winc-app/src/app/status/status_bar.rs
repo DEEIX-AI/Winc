@@ -413,6 +413,12 @@ impl App {
                 doc.set_language(&name);
             }
         }
+        if self.plugins_enabled() {
+            let ids: Vec<_> = self.editor.documents.iter().map(|doc| doc.id).collect();
+            for id in ids {
+                self.editor.refresh_file_association(id);
+            }
+        }
         self.relayout();
         self.request_redraw();
     }

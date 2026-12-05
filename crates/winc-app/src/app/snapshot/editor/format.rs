@@ -423,7 +423,7 @@ fn project_tools_run_only_after_asking() {
 }
 
 #[test]
-fn project_settings_win_but_run_only_after_asking() {
+fn project_commands_run_only_after_asking() {
     let dir = format_folder("format-project-config");
     let tool = fake_tool(&dir.join("bin"), "team-fmt", "tr a-z A-Z");
     warm_up(&tool);
@@ -438,10 +438,6 @@ fn project_settings_win_but_run_only_after_asking() {
     .unwrap();
     let mut app = app_with(&dir, false);
     app.open_path(&dir.join("app.js"));
-    // 用户在个人设置中为 JavaScript 自定义的命令，在该项目中被项目设置覆盖。
-    app.config
-        .format_commands
-        .insert("javascript".to_owned(), "/nowhere/fmt".to_owned());
 
     // 项目设置中的命令来自代码仓库：未经用户确认不运行。
     app.format_active();

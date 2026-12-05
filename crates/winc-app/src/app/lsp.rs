@@ -218,7 +218,7 @@ impl App {
             return;
         };
         let language = doc.highlighter.language().id;
-        let configured = self.config.lsp_commands.get(language);
+        let configured = self.lsp_commands_for(language);
         if configured.is_none() && winc_lsp::auto_servers(language).next().is_none() {
             return;
         }
@@ -346,7 +346,7 @@ impl App {
         if !matches
             || !self.lsp_enabled()
             || probe.folder.as_deref() != self.editor.root()
-            || probe.configured.as_ref() != self.config.lsp_commands.get(probe.language)
+            || probe.configured.as_ref() != self.lsp_commands_for(probe.language)
             || !probe
                 .keys()
                 .all(|key| key.launches_with(&self.config.lsp_servers))
@@ -571,6 +571,12 @@ impl App {
 
     /// 处理文件更名、关闭等结构变化。只在有进程时遍历已打开的文档。
     pub(in crate::app) fn lsp_documents_changed(&mut self) {
+        if self.plugins_enabled() {
+            let ids: Vec<_> = self.editor.documents.iter().map(|doc| doc.id).collect();
+            for id in ids {
+                self.editor.refresh_file_association(id);
+            }
+        }
         self.lsp
             .probes
             .retain(|id, _| self.editor.index_of(*id).is_some());
@@ -674,7 +680,9 @@ impl App {
         let mut elsewhere = std::collections::HashSet::new();
         let mut detached = Vec::new();
         let probes = &self.lsp.probes;
-        let config = &self.config.lsp_commands;
+        let config = &self.config;
+        let contributions = self.plugins.as_ref().map(|plugins| plugins.contributions());
+        let command = |id| super::plugins::lsp_commands_for(config, contributions, id);
         let folder = self.editor.root().map(PathBuf::from);
         let keys: Vec<_> = (hub.servers())
             .filter(|(_, server)| server.live() && server.caps.is_some())
@@ -689,7 +697,7 @@ impl App {
                 probe.keys().any(|k| *k == key)
                     && doc.path.as_ref() == Some(&probe.path)
                     && doc.highlighter.language().id == probe.language
-                    && probe.configured.as_ref() == config.get(probe.language)
+                    && probe.configured.as_ref() == command(probe.language)
                     && probe.folder == folder
                     && doc.supports_lsp()
             };

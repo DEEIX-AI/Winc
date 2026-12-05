@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use winc_editor::format::Task;
 use winc_i18n::t;
 
 use super::*;
@@ -66,5 +67,65 @@ fn plugins_page_shows_on_off_and_broken() {
     );
     assert!(app.switch_on(Setting::Plugin(1)));
     assert!(!app.switch_on(Setting::Plugin(2)));
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
+fn plugins_fall_between_explicit_commands_and_automatic_tools() {
+    let dir = search_folder("settings-plugin-precedence");
+    let root = dir.join("plugins");
+    manifest(
+        &root,
+        "alpha",
+        r#"{
+            "id":"alpha","name":"Alpha","version":"1.0.0","winc":">=0.2.0",
+            "permissions":["process"],
+            "contributes":{"formatters":[{"language":"rust","command":"plugin-fmt"}]}
+        }"#,
+    );
+    manifest(
+        &root,
+        "beta",
+        r#"{
+            "id":"beta","name":"Beta","version":"1.0.0","winc":">=0.2.0",
+            "permissions":["process"],
+            "contributes":{"formatters":[{"language":"rust","command":"other-fmt"}]}
+        }"#,
+    );
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    for id in ["alpha", "beta"] {
+        app.config.plugins_active.insert(id.into(), true);
+        app.state
+            .approve_plugin(id, "1.0.0", &[winc_config::plugin::Permission::Process]);
+    }
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, || true))));
+    let effective = |app: &App| app.format_command(Task::Format, "rust", None).0.cloned();
+    assert_eq!(effective(&app).as_deref(), Some("plugin-fmt"));
+    assert!(app.settings.listed.plugin_details[1].contains("formatters"));
+    let mut project = Config::default();
+    project
+        .format_commands
+        .insert("rust".into(), "project-fmt".into());
+    assert_eq!(
+        app.format_command(Task::Format, "rust", Some(&project))
+            .0
+            .map(String::as_str),
+        Some("project-fmt")
+    );
+    app.config
+        .format_commands
+        .insert("rust".into(), "user-fmt".into());
+    assert_eq!(
+        app.format_command(Task::Format, "rust", Some(&project))
+            .0
+            .map(String::as_str),
+        Some("project-fmt")
+    );
+    assert_eq!(effective(&app).as_deref(), Some("user-fmt"));
+    app.config.format_commands.clear();
+    app.settings_toggle(Setting::PluginsModule);
+    assert!(effective(&app).is_none());
+    assert!(app.plugins.is_none());
     delete_for_test(&dir).unwrap();
 }

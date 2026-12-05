@@ -595,6 +595,7 @@ impl App {
                 Ok(DiskChange::Reloaded) => {
                     report.reloaded.push(doc.name().into_owned());
                     reloaded.push(id);
+                    self.editor.refresh_file_association(id);
                 }
                 Ok(DiskChange::Appended) => {
                     report.changed = true;

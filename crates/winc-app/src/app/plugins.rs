@@ -10,10 +10,13 @@ use winc_i18n::t;
 use super::input::context_menu::{MenuTarget, menu_below};
 use super::*;
 
+mod contributions;
 mod grants;
 mod install;
 mod settings;
 
+use contributions::Contributions;
+pub(in crate::app) use contributions::{PluginKey, lsp_commands_for};
 
 pub use install::{InstallPlugin, PluginOperation};
 
@@ -22,17 +25,21 @@ pub use install::{InstallPlugin, PluginOperation};
 pub struct InstalledPlugin {
     folder: PathBuf,
     manifest: Result<Plugin, String>,
+    themes: Vec<crate::theme::ThemeEntry>,
     duplicate: Option<String>,
 }
 
 impl InstalledPlugin {
     fn read(folder: PathBuf) -> Self {
         let manifest = read_manifest(&folder);
-        Self {
+        let mut installed = Self {
             folder,
             manifest,
+            themes: Vec::new(),
             duplicate: None,
-        }
+        };
+        installed.read_contributions();
+        installed
     }
 
     fn name(&self) -> &str {
@@ -137,6 +144,15 @@ pub(crate) struct Plugins {
     catalog: Option<Arc<PluginCatalog>>,
     project: Option<ProjectPlugins>,
     on: Vec<PluginStatus>,
+    active: Contributions,
+    notes: Vec<Vec<String>>,
+    base_themes: Option<Arc<Themes>>,
+}
+
+impl Plugins {
+    pub(super) fn contributions(&self) -> &Contributions {
+        &self.active
+    }
 }
 
 /// 后台读取项目的插件设置所得的结果。
@@ -242,7 +258,12 @@ impl App {
                 self.load_project_plugins();
             }
         } else {
-            self.plugins = None;
+            if let Some(mut plugins) = self.plugins.take() {
+                if let Some(base) = plugins.base_themes.take() {
+                    self.replace_themes(base);
+                }
+                self.plugin_contributions_changed(plugins.active);
+            }
         }
         self.refresh_plugins();
     }
@@ -320,6 +341,13 @@ impl App {
                     )
                 }));
             }
+            let (active, notes) =
+                Contributions::collect(plugins, &self.config, &self.state, self.editor.root());
+            plugins.notes = notes;
+            if plugins.active != active {
+                let old = std::mem::replace(&mut plugins.active, active);
+                self.plugin_contributions_changed(old);
+            }
             self.refresh_plugin_details();
         } else {
             self.settings.listed.plugins = 0;
@@ -394,6 +422,9 @@ impl App {
                 details.extend(manifest.problems.iter().cloned());
             }
             Err(error) => details.push(error.clone()),
+        }
+        if let Some(notes) = self.plugins.as_ref()?.notes.get(index) {
+            details.extend(notes.iter().cloned());
         }
         Some(details.join(" · "))
     }
