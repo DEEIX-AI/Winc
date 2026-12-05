@@ -522,6 +522,8 @@ impl App {
             return;
         };
         let (target, anchor) = match setting {
+            Setting::InstallPlugin => (MenuTarget::InstallPlugin, row.row.inset(4.0, 4.0)),
+            Setting::OpenPluginsFolder => return self.open_plugins_folder(),
             Setting::ImportTheme => return self.discover_theme_sources(),
             Setting::SaveTheme => return self.save_theme_import(false),
             Setting::ReplaceTheme => return self.save_theme_import(true),

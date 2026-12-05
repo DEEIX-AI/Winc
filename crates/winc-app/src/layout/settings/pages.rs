@@ -20,6 +20,8 @@ pub enum SettingsPage {
     Format,
     /// 语言服务器：自动启动，以及各语言使用的服务器和检查结果。
     LanguageServices,
+    /// 插件：已安装的插件及其权限。
+    Plugins,
     /// Git：Git 模块的选项；模块关闭时不列出。
     Git,
     /// 终端：默认 shell、面板位置、字体、字号、字重和终端行为。
@@ -43,11 +45,13 @@ pub struct Modules {
     pub terminal: bool,
     pub remote: bool,
     pub lsp: bool,
+    /// 插件模块是否开启。
+    pub plugins: bool,
 }
 
 impl SettingsPage {
     /// 全部分类，顺序与分类栏从上到下的顺序一致。
-    pub const ALL: [SettingsPage; 14] = [
+    pub const ALL: [SettingsPage; 15] = [
         SettingsPage::General,
         SettingsPage::Appearance,
         SettingsPage::Editor,
@@ -58,6 +62,7 @@ impl SettingsPage {
         SettingsPage::Git,
         SettingsPage::Terminal,
         SettingsPage::Remote,
+        SettingsPage::Plugins,
         SettingsPage::Ai,
         SettingsPage::Modules,
         SettingsPage::Keys,
@@ -71,6 +76,7 @@ impl SettingsPage {
             SettingsPage::Terminal => modules.terminal,
             SettingsPage::Remote => modules.remote,
             SettingsPage::LanguageServices => modules.lsp,
+            SettingsPage::Plugins => modules.plugins,
             _ => true,
         })
     }
@@ -85,6 +91,7 @@ impl SettingsPage {
             SettingsPage::Markdown => t!("settings-page-markdown"),
             SettingsPage::Format => t!("settings-page-format"),
             SettingsPage::LanguageServices => t!("settings-page-language-services"),
+            SettingsPage::Plugins => t!("settings-page-plugins"),
             SettingsPage::Git => t!("settings-page-git"),
             SettingsPage::Terminal => t!("settings-page-terminal"),
             SettingsPage::Remote => t!("settings-page-remote"),
@@ -106,6 +113,17 @@ impl SettingsPage {
             items,
         };
         match self {
+            SettingsPage::Plugins => {
+                let mut rows = Vec::new();
+                if listed.plugins == 0 {
+                    rows.push(S::PluginsEmpty);
+                }
+                for plugin in 0..listed.plugins {
+                    rows.push(S::Plugin(plugin));
+                }
+                rows.extend([S::InstallPlugin, S::OpenPluginsFolder]);
+                vec![plain(rows)]
+            }
             SettingsPage::General => {
                 // 「随最后一个窗口退出」只在 macOS 上列出：其他平台上关闭最后一个窗口总是退出。
                 let mut saving = vec![S::AutoSave, S::HotExit, S::ConfirmClose, S::CloseWhenEmpty];
@@ -433,6 +451,7 @@ impl SettingsPage {
                     S::TerminalModule,
                     S::RemoteModule,
                     S::LspModule,
+                    S::PluginsModule,
                 ],
             )],
             SettingsPage::Format => {
@@ -632,9 +651,15 @@ impl Setting {
             | S::AddAiHeader => SettingsPage::Ai,
             S::ExplorerMenu | S::FileAssociations => SettingsPage::General,
             S::ExportSettings | S::ImportSettings => SettingsPage::General,
-            S::GitModule | S::TerminalModule | S::RemoteModule | S::LspModule => {
-                SettingsPage::Modules
-            }
+            S::InstallPlugin
+            | S::OpenPluginsFolder
+            | S::Plugin(_)
+            | S::PluginsEmpty => SettingsPage::Plugins,
+            S::GitModule
+            | S::TerminalModule
+            | S::RemoteModule
+            | S::LspModule
+            | S::PluginsModule => SettingsPage::Modules,
             S::RemoteRememberPasswords => SettingsPage::Remote,
             S::Version | S::Updates | S::ReleaseNotes | S::Website | S::Repository => {
                 SettingsPage::About

@@ -71,6 +71,8 @@ impl App {
         let stop_remote =
             old.remote_enabled != new.remote_enabled && new.remote_enabled != Some(true);
         let lsp_module = old.lsp_enabled != new.lsp_enabled;
+        let plugins = old.plugins_enabled != new.plugins_enabled
+            || old.plugins_active != new.plugins_active;
         let inlays = old.lsp_inlay_hints != new.lsp_inlay_hints;
         let lsp_servers = old.lsp_servers != new.lsp_servers;
         let extension_languages = old.extension_languages != new.extension_languages;
@@ -175,6 +177,12 @@ impl App {
         if stop_remote {
             self.stop_remote();
         }
+        if plugins {
+            self.plugins_config_changed();
+            if self.plugins_enabled() {
+                self.reload_state();
+            }
+        }
         if lsp_module {
             self.lsp_module_changed();
         }
@@ -210,6 +218,9 @@ impl App {
     /// 界面语言改变后更新设置浮层中预先写好的文字：格式化页和语言服务器页的各行、出错提示，
     /// 以及含有旧文字的快照。
     pub(in crate::app) fn settings_locale_changed(&mut self) {
+        if self.plugins_enabled() {
+            self.refresh_plugin_details();
+        }
         if !self.settings.open {
             return;
         }

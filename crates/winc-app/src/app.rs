@@ -14,6 +14,7 @@ mod hover;
 mod input;
 mod lifecycle;
 pub(crate) mod lsp;
+pub(crate) mod plugins;
 pub(crate) mod preview;
 mod release_notes;
 pub(crate) mod remote;
@@ -215,6 +216,22 @@ pub enum UserEvent {
     SystemThemeChanged(Theme),
     /// 后台读取主题目录的开始时刻、主题列表和读取中遇到的问题。
     ThemesLoaded(Instant, Box<(Themes, Vec<String>)>),
+    /// 后台已读取本机插件目录。
+    PluginsLoaded(Instant, Arc<plugins::PluginCatalog>),
+    /// 本机插件目录需要重新读取。
+    RefreshPlugins,
+    /// 后台已读取当前项目中的插件设置。
+    ProjectPlugins(Box<plugins::ProjectPlugins>),
+    /// 用户已确认插件的权限。
+    PluginApproved(Box<plugins::PluginApproval>),
+    /// 后台已检查选中的安装来源。
+    PluginPrepared(Box<Result<plugins::InstallPlugin, String>>),
+    /// 用户已确认替换已安装的插件。
+    PluginReplace(Box<plugins::InstallPlugin>),
+    /// 用户已确认移除插件。
+    PluginRemove(PathBuf),
+    /// 后台已完成插件目录中的操作。
+    PluginOperation(Box<Result<plugins::PluginOperation, String>>),
     /// 已读取导入主题的扩展清单或配色文件。
     ThemeImportReady,
     /// 右键菜单中选中一项，参数是 `AppKit` 菜单项的编号（`tag`）。
@@ -808,6 +825,8 @@ pub struct App {
     pub(crate) remote_exclude: workspace::exclude::RemoteExclude,
     /// 当前生效的配置。
     pub config: Config,
+    /// 本窗口的插件状态，模块关闭时为空。
+    pub(crate) plugins: Option<Box<plugins::Plugins>>,
     /// 配置与状态文件的写回：文件的路径、配置文件当前的内容和配置的版本号。
     pub(crate) store: settings::Store,
     /// 配置中的主题选择；`Auto` 时跟随系统外观。

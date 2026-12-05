@@ -26,6 +26,13 @@ pub const BADGE_COLORS: usize = 10;
 /// 记住的提交信息的条数上限，与输入框的输入历史相同。
 pub const MAX_COMMIT_MESSAGES: usize = 50;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PluginApproval {
+    version: String,
+    declared: Vec<crate::plugin::Permission>,
+    granted: Vec<crate::plugin::Permission>,
+}
+
 impl State {
     /// 把提交过的信息 `message` 记为最新的一条：相同的旧条目移到最前，超过上限时丢掉最旧的。
     pub fn remember_commit_message(&mut self, message: &str) {
@@ -158,6 +165,8 @@ pub struct State {
     /// 每项为（所在的目录，原文）：项目设置（`.winc/config.json`）中的命令记在项目的 `.winc`
     /// 目录下，`latexmkrc` 记在它所在的目录下。同意只对这份原文有效，改写后重新询问。
     approved_commands: Vec<(PathBuf, String)>,
+    /// 用户批准的插件版本和权限，按插件标识保存。
+    approved_plugins: BTreeMap<String, PluginApproval>,
     /// 用户信任了配置的 Git 仓库（根目录）和当时配置的指纹，最近的在前，最多
     /// [`MAX_TOOL_CHOICES`] 项。
     ///
@@ -411,6 +420,40 @@ impl State {
             .take(MAX_TOOL_CHOICES)
             .collect();
 
+        let approved_plugins = root
+            .get("approvedPlugins")
+            .and_then(Json::as_object)
+            .into_iter()
+            .flatten()
+            .filter_map(|(id, item)| {
+                if !crate::plugin::valid_id(id) {
+                    return None;
+                }
+                let version = item.get("version")?.as_str()?.to_owned();
+                let read = |value: &Json| {
+                    value
+                        .as_array()?
+                        .iter()
+                        .map(crate::plugin::Permission::from_json)
+                        .collect::<Option<Vec<_>>>()
+                };
+                let declared = read(item.get("permissions")?)?;
+                let mut granted = match item.get("granted") {
+                    Some(value) => read(value)?,
+                    None => declared.clone(),
+                };
+                granted.retain(|permission| declared.contains(permission));
+                Some((
+                    id.clone(),
+                    PluginApproval {
+                        version,
+                        declared,
+                        granted,
+                    },
+                ))
+            })
+            .collect();
+
         // 指纹是 64 位，存成十六进制字符串：JSON 的数字按 f64 读，精度不够，装不下。
         let trusted_repos = root
             .get("trustedRepos")
@@ -448,6 +491,7 @@ impl State {
             badges,
             tool_choices,
             approved_commands,
+            approved_plugins,
             trusted_repos,
             remote_keys,
             vim_marks,
@@ -799,6 +843,24 @@ impl State {
             });
             fields.push(("approvedCommands", Json::Array(commands.collect())));
         }
+        if !self.approved_plugins.is_empty() {
+            let plugins = self.approved_plugins.iter().map(|(id, approval)| {
+                let permissions = |list: &[crate::plugin::Permission]| {
+                    Json::Array(
+                        list.iter()
+                            .map(crate::plugin::Permission::to_json)
+                            .collect(),
+                    )
+                };
+                let item = Json::object([
+                    ("version", Json::String(approval.version.clone())),
+                    ("permissions", permissions(&approval.declared)),
+                    ("granted", permissions(&approval.granted)),
+                ]);
+                (id.as_str(), item)
+            });
+            fields.push(("approvedPlugins", Json::object(plugins)));
+        }
         if !self.trusted_repos.is_empty() {
             let repos = self.trusted_repos.iter().map(|(folder, fingerprint)| {
                 Json::object(vec![
@@ -960,8 +1022,70 @@ impl State {
     /// 记录用户同意运行 `folder` 名下内容为 `command` 的那一项，取代它此前同意过的内容：
     /// 用于一个键只对应一项的情形（运行配置按名字各记一项）。
     pub fn approve_command_only(&mut self, folder: &Path, command: &str) {
-        self.approved_commands.retain(|(p, _)| p != folder);
+        self.approved_commands.retain(|(path, _)| path != folder);
         self.approve_command(folder, command);
+    }
+
+    /// 返回此版本和权限声明已获批准的权限子集。
+    pub fn plugin_grants(
+        &self,
+        id: &str,
+        version: &str,
+        permissions: &[crate::plugin::Permission],
+    ) -> Option<&[crate::plugin::Permission]> {
+        let approval = self.approved_plugins.get(id)?;
+        (approval.version == version && approval.declared == permissions)
+            .then_some(approval.granted.as_slice())
+    }
+
+    /// 保存插件的权限声明，初次批准时授予所有声明的权限。
+    pub fn approve_plugin(
+        &mut self,
+        id: &str,
+        version: &str,
+        permissions: &[crate::plugin::Permission],
+    ) {
+        self.approved_plugins.insert(
+            id.to_owned(),
+            PluginApproval {
+                version: version.to_owned(),
+                declared: permissions.to_vec(),
+                granted: permissions.to_vec(),
+            },
+        );
+    }
+
+    /// 调整已批准的插件的一项权限。
+    pub fn set_plugin_grant(
+        &mut self,
+        id: &str,
+        version: &str,
+        permissions: &[crate::plugin::Permission],
+        permission: &crate::plugin::Permission,
+        grant: bool,
+    ) {
+        if self.plugin_grants(id, version, permissions).is_none()
+            || !permissions.contains(permission)
+        {
+            return;
+        }
+        let Some(approval) = self.approved_plugins.get_mut(id) else {
+            return;
+        };
+        approval.granted.retain(|entry| entry != permission);
+        if grant {
+            approval.granted.push(permission.clone());
+        }
+    }
+
+    /// 删除已移除插件的批准记录。
+    pub fn forget_plugin_approval(&mut self, id: &str) {
+        self.approved_plugins.remove(id);
+    }
+
+    /// 与另一个状态中的插件批准记录比较。
+    pub fn plugin_approvals_changed(&self, other: &Self) -> bool {
+        self.approved_plugins != other.approved_plugins
     }
 
     /// 返回用户信任 Git 仓库 `root` 的配置时记下的指纹；没有信任过时返回 `None`。

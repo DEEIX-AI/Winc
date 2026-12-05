@@ -246,6 +246,11 @@ impl App {
                 };
                 language_menu(task, listed)
             }
+            MenuTarget::InstallPlugin => vec![
+                MenuEntry::Item(MenuCommand::PickPluginFolder, true),
+                MenuEntry::Item(MenuCommand::PickPluginArchive, true),
+            ],
+            MenuTarget::Plugin(path) => self.plugin_menu_entries(path),
             MenuTarget::ImportTheme => {
                 let mut entries = vec![MenuEntry::Item(MenuCommand::ImportThemeFile, true)];
                 let mut offset = 0;

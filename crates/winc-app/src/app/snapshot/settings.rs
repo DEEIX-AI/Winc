@@ -7,6 +7,7 @@ mod editor;
 #[cfg(unix)]
 mod format;
 mod network;
+mod plugins;
 mod search;
 mod shortcuts;
 mod terminal;
@@ -89,12 +90,12 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
     assert_eq!(app.settings.selected, Setting::KeySearch);
     assert_eq!(app.settings_layout().page, SettingsPage::Keys);
     assert_eq!(app.focus, Focus::KeySearch);
-    // 向回走一步，回到模块页最后的语言服务器开关，焦点回到浮层。再往回是远程、终端和 Git 开关，
-    // 再走一步是 AI 页最后的「添加请求头…」，走过该页的十项后是终端页的最后一项（macOS 上是
-    // 「Meta 键」，其他平台是「终端应用优先」）。
+    // 从快捷键页返回模块页，焦点重新回到设置。
+    app.settings_move(false);
+    assert_eq!(app.settings.selected, Setting::PluginsModule);
+    assert_eq!(app.focus, Focus::Settings);
     app.settings_move(false);
     assert_eq!(app.settings.selected, Setting::LspModule);
-    assert_eq!(app.focus, Focus::Settings);
     app.settings_move(false);
     assert_eq!(app.settings.selected, Setting::RemoteModule);
     app.settings_move(false);
@@ -332,8 +333,8 @@ fn the_start_page_shows_only_first_time_setup_until_it_is_finished() {
         click(app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
         paint(app);
     };
-    // 语言、外观三段、主题、四个模块的开关和「继续」，没有开始操作。
-    assert_eq!(app.hits.start.len(), 1 + 3 + 1 + 4 + 1);
+    // 语言、外观三段、主题、五个模块的开关和「继续」，没有开始操作。
+    assert_eq!(app.hits.start.len(), 1 + 3 + 1 + 5 + 1);
     assert!(!has(&app, StartAction::Settings));
     // 各控件的右端对齐在同一条线上。
     let right = |app: &App, wanted: StartAction| {
@@ -387,6 +388,10 @@ fn the_start_page_shows_only_first_time_setup_until_it_is_finished() {
     assert!(!app.git_enabled());
     // 语言服务器模块与其他模块一样默认关闭。
     assert_eq!(right(&app, StartAction::Module(Module::Lsp)) - 6.0, edge);
+    assert_eq!(
+        right(&app, StartAction::Module(Module::Plugins)) - 6.0,
+        edge
+    );
     assert!(!app.lsp_enabled());
     pick(&mut app, StartAction::Module(Module::Lsp));
     assert_eq!(app.config.lsp_enabled, Some(true));

@@ -219,6 +219,7 @@ fn draw_nav_row(
         SettingsPage::Markdown => icons::markdown(frame, icon, p.text, layout.nav),
         SettingsPage::Format => icons::format(frame, icon, p.text, layout.nav),
         SettingsPage::LanguageServices => icons::language_server(frame, icon, p.text, layout.nav),
+        SettingsPage::Plugins => icons::package(frame, icon, p.text, layout.nav),
         SettingsPage::Git => icons::git(frame, icon, 1.0, p.text, layout.nav),
         SettingsPage::Terminal => icons::console(frame, icon, p.text, layout.nav),
         SettingsPage::Remote => icons::remote(frame, icon, p.text, layout.nav),
@@ -361,6 +362,25 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         return None;
     }
 
+    if let Setting::Plugin(index) = row.setting {
+        draw_plugin(app, frame, row, index, clip);
+        return None;
+    }
+    if row.setting == Setting::PluginsEmpty {
+        let label = app
+            .plugin_catalog_problem()
+            .unwrap_or_else(|| row.setting.label());
+        ui_text_small(
+            frame,
+            app,
+            row.row.x + SETTINGS_INSET,
+            row.row,
+            label,
+            p.text_muted,
+            clip,
+        );
+        return None;
+    }
     let x = row.row.x + SETTINGS_INSET;
     let room = crate::layout::description_room(row.row, row.control);
     // 字体名无法识别时，用红色小字写在输入框左侧。
@@ -1001,6 +1021,57 @@ fn draw_switch(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
         _ => on,
     };
     super::controls::switch(frame, p, track, t, clip);
+}
+
+fn draw_plugin(app: &App, frame: &mut Frame<'_>, row: &SettingRow, index: usize, clip: Rect) {
+    let Some((name, warning)) = app.plugin_row(index) else {
+        return;
+    };
+    let detail = app
+        .settings
+        .listed
+        .plugin_details
+        .get(index)
+        .map_or("", String::as_str);
+    let p = &app.palette;
+    let x = row.row.x + SETTINGS_INSET;
+    let (top, bottom) = two_lines(Rect {
+        h: SETTINGS_ROW_TALL,
+        ..row.row
+    });
+    let menu = crate::layout::plugin_menu_rect(row.control);
+    let room = crate::layout::description_room(row.row, menu);
+    let name = ellipsize(frame, name, app.fonts.ui, room);
+    ui_text(frame, app, x, top, &name, p.text, clip);
+    let color = if warning { p.warning } else { p.text_muted };
+    let lines = crate::layout::wrap_text(detail, room, |s| {
+        frame.measure(Font::ui(app.fonts.ui_small), s)
+    });
+    for (i, line) in lines.into_iter().enumerate() {
+        let at = Rect::new(x, bottom.y + i as f32 * SETTINGS_DESC_LINE, room, bottom.h);
+        // 单独绘制分隔点，使它不受相邻文字的字形影响。
+        let mut left = x;
+        for piece in line.split_inclusive('·') {
+            if let Some(text) = piece.strip_suffix('·') {
+                left = ui_text_small(frame, app, left, at, text, color, clip);
+                left = ui_text_small(frame, app, left, at, "·", color, clip);
+            } else {
+                ui_text_small(frame, app, left, at, piece, color, clip);
+            }
+        }
+    }
+    if app.settings.hover == Some(SettingsPart::PluginMenu(index)) {
+        frame.rect_clipped(menu, RADIUS_ROW, p.hover, clip);
+    }
+    icons::more(
+        frame,
+        (menu.x + menu.w / 2.0, menu.y + menu.h / 2.0),
+        p.text_muted,
+        clip,
+    );
+    if app.plugin_has_switch(index) {
+        draw_switch(app, frame, row, clip);
+    }
 }
 
 /// 绘制数值步进控件：「− 13 ＋」。

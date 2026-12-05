@@ -237,6 +237,9 @@ impl App {
         self.settings.keyboard = false;
         self.settings.hover = None;
         self.settings.listed = Listed::default();
+        if self.plugins_enabled() {
+            self.refresh_plugin_details();
+        }
         self.refresh_vim_key_rows();
         self.refresh_ai_header_rows();
         // 每次打开设置重新检查项目中的文件和工具的安装情况，新增的配置、新安装的工具随之列出。
@@ -329,6 +332,21 @@ impl App {
         {
             return Some(part);
         }
+        if self.plugins_enabled() && layout.body.contains(x, y) {
+            for row in &layout.rows {
+                if let Setting::Plugin(index) = row.setting
+                    && row.row.contains(x, y)
+                {
+                    if crate::layout::plugin_menu_rect(row.control).contains(x, y) {
+                        return Some(SettingsPart::PluginMenu(index));
+                    }
+                    if self.plugin_has_switch(index) && row.control.contains(x, y) {
+                        return Some(SettingsPart::Switch(row.setting));
+                    }
+                    return None;
+                }
+            }
+        }
         let link = self
             .hits
             .install_links
@@ -414,6 +432,7 @@ impl App {
             git: self.motion.module_fx.git.share(self.git_enabled()),
             remote: self.motion.module_fx.remote.share(self.remote_enabled()),
             lsp: self.motion.module_fx.lsp.share(self.lsp_enabled()),
+            plugins: self.plugins_enabled(),
             editing: self.settings.editing.as_ref().map(|(s, _)| *s),
             nav_scroll: self.settings.nav_scroll,
             scroll: self.settings.scroll,
@@ -434,6 +453,7 @@ impl App {
             terminal: self.terminal_enabled(),
             remote: self.remote_enabled(),
             lsp: self.lsp_enabled(),
+            plugins: self.plugins_enabled(),
         }
     }
 

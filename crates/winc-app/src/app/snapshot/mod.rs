@@ -511,6 +511,9 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::Field(s) | SettingsPart::Switch(s) | SettingsPart::Action(s) => {
             layout.row(s).unwrap().control
         }
+        SettingsPart::PluginMenu(index) => {
+            crate::layout::plugin_menu_rect(layout.row(Setting::Plugin(index)).unwrap().control)
+        }
         SettingsPart::Copy(s) | SettingsPart::Link(s) => {
             app.settings_value_area(&layout, s).unwrap()
         }

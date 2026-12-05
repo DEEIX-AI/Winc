@@ -273,6 +273,14 @@ fn sample() -> State {
         badges: Vec::new(),
         tool_choices: vec![(PathBuf::from("/a/项目"), true)],
         approved_commands: vec![(PathBuf::from("/a/项目/.winc"), "rustfmt \"$FILE\"".into())],
+        approved_plugins: BTreeMap::from([(
+            "acme.zig".into(),
+            PluginApproval {
+                version: "1.0.0".into(),
+                declared: vec![crate::plugin::Permission::Process],
+                granted: vec![],
+            },
+        )]),
         trusted_repos: vec![(PathBuf::from("/a/项目"), u64::MAX - 1)],
         remote_keys: Vec::new(),
     };

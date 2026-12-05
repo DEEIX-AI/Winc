@@ -1,0 +1,530 @@
+//! 管理本机安装的插件及其在各窗口的启用状态。
+
+use std::collections::BTreeMap;
+use std::io;
+
+use winc_backend::fs;
+use winc_config::plugin::{Permission, Plugin};
+use winc_i18n::t;
+
+use super::input::context_menu::{MenuTarget, menu_below};
+use super::*;
+
+mod grants;
+mod install;
+mod settings;
+
+
+pub use install::{InstallPlugin, PluginOperation};
+
+/// 一个安装目录及其清单读取结果。
+#[derive(Debug)]
+pub struct InstalledPlugin {
+    folder: PathBuf,
+    manifest: Result<Plugin, String>,
+    duplicate: Option<String>,
+}
+
+impl InstalledPlugin {
+    fn read(folder: PathBuf) -> Self {
+        let manifest = read_manifest(&folder);
+        Self {
+            folder,
+            manifest,
+            duplicate: None,
+        }
+    }
+
+    fn name(&self) -> &str {
+        self.manifest.as_ref().map_or_else(
+            |_| {
+                self.folder
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or_default()
+            },
+            |manifest| manifest.name.as_str(),
+        )
+    }
+
+    fn approval(&self) -> Option<PluginApproval> {
+        let plugin = self
+            .manifest
+            .as_ref()
+            .ok()
+            .filter(|plugin| plugin.compatible && self.duplicate.is_none())?;
+        Some(PluginApproval {
+            folder: self.folder.clone(),
+            id: plugin.id.clone(),
+            version: plugin.version.clone(),
+            permissions: plugin.permissions.clone(),
+            change: None,
+        })
+    }
+}
+
+fn read_manifest(folder: &Path) -> Result<Plugin, String> {
+    let path = folder.join("plugin.json");
+    if !fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file()) {
+        return Err(t!("settings-plugin-no-manifest").to_owned());
+    }
+    let text = fs::read_to_string(&path).map_err(|error| error.to_string())?;
+    Plugin::parse(&text, winc_version::VERSION)
+}
+
+/// 插件目录及其已读出的清单。
+#[derive(Debug)]
+pub struct PluginCatalog {
+    folder: PathBuf,
+    plugins: Vec<InstalledPlugin>,
+    problem: Option<String>,
+}
+
+impl PluginCatalog {
+    /// 读取已安装的插件。来自相同标识的重复目录只让第一项生效。
+    pub(crate) fn load(folder: PathBuf, active: impl Fn() -> bool) -> Self {
+        let (mut plugins, problem) = match fs::read_dir(&folder) {
+            Ok(entries) => (
+                entries
+                    .take_while(|_| active())
+                    .filter_map(Result::ok)
+                    .filter(|entry| {
+                        entry.kind.is_dir()
+                            && !entry
+                                .name
+                                .to_string_lossy()
+                                .starts_with(install::TEMP_PREFIX)
+                    })
+                    .map(|entry| InstalledPlugin::read(entry.path()))
+                    .collect::<Vec<_>>(),
+                None,
+            ),
+            Err(error) if fs::is_absent(&error) => (Vec::new(), None),
+            Err(error) => (Vec::new(), Some(error.to_string())),
+        };
+        let id = |plugin: &InstalledPlugin| plugin.manifest.as_ref().ok().map(|m| m.id.clone());
+        plugins.sort_by_cached_key(|plugin| (id(plugin), plugin.folder.clone()));
+        let mut previous = None;
+        for plugin in &mut plugins {
+            let Some(id) = id(plugin) else { continue };
+            if previous.as_ref() == Some(&id) {
+                plugin.duplicate = Some(t!("settings-plugin-duplicate", id = id.as_str()));
+            } else {
+                previous = Some(id);
+            }
+        }
+        Self {
+            folder,
+            plugins,
+            problem,
+        }
+    }
+}
+
+/// 用户确认时所见的插件身份和权限。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginApproval {
+    folder: PathBuf,
+    id: String,
+    version: String,
+    permissions: Vec<Permission>,
+    change: Option<(Permission, bool)>,
+}
+
+/// 项目配置中允许使用的插件。
+#[derive(Debug, Default)]
+pub(crate) struct Plugins {
+    catalog: Option<Arc<PluginCatalog>>,
+    project: Option<ProjectPlugins>,
+    on: Vec<PluginStatus>,
+}
+
+/// 后台读取项目的插件设置所得的结果。
+#[derive(Debug)]
+pub struct ProjectPlugins {
+    root: PathBuf,
+    requested: Instant,
+    active: BTreeMap<String, bool>,
+    loaded: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PluginStatus {
+    On,
+    Off,
+    ProjectOff,
+    Incompatible,
+    Error,
+}
+
+impl PluginStatus {
+    fn label(self) -> &'static str {
+        match self {
+            Self::On => t!("settings-plugin-on"),
+            Self::Off => t!("settings-plugin-off"),
+            Self::ProjectOff => t!("settings-plugin-project-off"),
+            Self::Incompatible => t!("settings-plugin-incompatible"),
+            Self::Error => t!("settings-plugin-error"),
+        }
+    }
+}
+
+fn status(
+    plugin: &InstalledPlugin,
+    state: &State,
+    global: &BTreeMap<String, bool>,
+    project: Option<&ProjectPlugins>,
+) -> PluginStatus {
+    let Ok(manifest) = &plugin.manifest else {
+        return PluginStatus::Error;
+    };
+    if plugin.duplicate.is_some() {
+        return PluginStatus::Error;
+    }
+    if !manifest.compatible {
+        return PluginStatus::Incompatible;
+    }
+    if state
+        .plugin_grants(&manifest.id, &manifest.version, &manifest.permissions)
+        .is_none()
+    {
+        return PluginStatus::Off;
+    }
+    if project.is_some_and(|project| !project.loaded) {
+        return PluginStatus::Off;
+    }
+    let global = global.get(&manifest.id).copied().unwrap_or(false);
+    match project.and_then(|project| project.active.get(&manifest.id)) {
+        Some(true) => PluginStatus::On,
+        Some(false) if global => PluginStatus::ProjectOff,
+        Some(false) => PluginStatus::Off,
+        None if global => PluginStatus::On,
+        None => PluginStatus::Off,
+    }
+}
+
+impl App {
+    /// 插件模块是否开启。
+    pub(crate) fn plugins_enabled(&self) -> bool {
+        self.config.plugins_enabled == Some(true)
+    }
+
+    pub(super) fn plugins_config_changed(&mut self) {
+        if self.plugins_enabled() {
+            if self.plugins.is_none() {
+                self.plugins = Some(Box::default());
+                self.load_project_plugins();
+            }
+            self.refresh_plugins();
+        } else {
+            self.receive_plugins(None);
+        }
+    }
+
+    /// 更新安装清单，再应用本窗口的项目设置和已批准的权限。
+    pub(crate) fn receive_plugins(&mut self, catalog: Option<Arc<PluginCatalog>>) {
+        if self.plugins_enabled() {
+            let new = self.plugins.is_none();
+            if self.overlays.context_menu.as_ref().is_some_and(|menu| {
+                matches!(
+                    menu.target,
+                    MenuTarget::Plugin(_)
+                        | MenuTarget::Language(_)
+                        | MenuTarget::AddLanguage(_)
+                        | MenuTarget::AddLspLanguage
+                        | MenuTarget::SkipOnSave
+                )
+            }) {
+                self.overlays.context_menu = None;
+            }
+            self.plugins.get_or_insert_with(Box::default).catalog = catalog;
+            if new {
+                self.load_project_plugins();
+            }
+        } else {
+            self.plugins = None;
+        }
+        self.refresh_plugins();
+    }
+
+    pub(super) fn load_project_plugins(&mut self) {
+        let Some(plugins) = &mut self.plugins else {
+            return;
+        };
+        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
+            plugins.project = None;
+            self.refresh_plugins();
+            return;
+        };
+        let requested = Instant::now();
+        if plugins
+            .project
+            .as_ref()
+            .is_none_or(|project| project.root != root)
+        {
+            plugins.project = Some(ProjectPlugins {
+                root: root.clone(),
+                requested,
+                active: BTreeMap::new(),
+                loaded: false,
+            });
+            self.refresh_plugins();
+        } else if let Some(plugins) = &mut self.plugins
+            && let Some(project) = &mut plugins.project
+        {
+            project.requested = requested;
+        }
+        let load = move || {
+            let (active, problems) = Config::load_project_plugins(&root);
+            for problem in problems {
+                eprintln!("winc: .winc/config.json：{problem}");
+            }
+            ProjectPlugins {
+                root,
+                requested,
+                active,
+                loaded: true,
+            }
+        };
+        if let Some(proxy) = self.link.proxy.clone() {
+            winc_editor::background::spawn_blocking(move || {
+                let _ = proxy.send_event(UserEvent::ProjectPlugins(Box::new(load())));
+            });
+        } else {
+            self.project_plugins_loaded(load());
+        }
+    }
+
+    pub(super) fn project_plugins_loaded(&mut self, project: ProjectPlugins) {
+        if let Some(plugins) = &mut self.plugins
+            && plugins
+                .project
+                .as_ref()
+                .is_some_and(|old| old.root == project.root && old.requested == project.requested)
+        {
+            plugins.project = Some(project);
+            self.refresh_plugins();
+        }
+    }
+
+    pub(super) fn refresh_plugins(&mut self) {
+        if let Some(plugins) = &mut self.plugins {
+            plugins.on.clear();
+            if let Some(catalog) = &plugins.catalog {
+                plugins.on.extend(catalog.plugins.iter().map(|plugin| {
+                    status(
+                        plugin,
+                        &self.state,
+                        &self.config.plugins_active,
+                        plugins.project.as_ref(),
+                    )
+                }));
+            }
+            self.refresh_plugin_details();
+        } else {
+            self.settings.listed.plugins = 0;
+            self.settings.listed.plugin_details.clear();
+        }
+        let selected = self.settings.selected;
+        let missing = match selected {
+            Setting::Plugin(index) => index >= self.settings.listed.plugins,
+            _ => false,
+        };
+        if missing {
+            self.settings.selected = if self.plugins_enabled() {
+                Setting::InstallPlugin
+            } else {
+                Setting::PluginsModule
+            };
+        }
+        if self.settings.open {
+            self.settings.cache = None;
+            self.settings.scroll_base = None;
+            self.settings.hover = self.settings.hover.filter(|part| {
+                !matches!(
+                    part,
+                    SettingsPart::PluginMenu(_) | SettingsPart::Switch(Setting::Plugin(_))
+                )
+            });
+            self.request_redraw();
+        }
+    }
+
+    fn plugin_at(&self, index: usize) -> Option<&InstalledPlugin> {
+        self.plugins.as_ref()?.catalog.as_ref()?.plugins.get(index)
+    }
+
+    pub(super) fn plugin_on(&self, index: usize) -> bool {
+        self.plugins
+            .as_ref()
+            .and_then(|plugins| plugins.on.get(index))
+            == Some(&PluginStatus::On)
+    }
+
+    fn plugin_detail(&self, index: usize) -> Option<String> {
+        let plugin = self.plugin_at(index)?;
+        let current = *self.plugins.as_ref()?.on.get(index)?;
+        let mut details = vec![current.label().to_owned()];
+        match &plugin.manifest {
+            Ok(manifest) => {
+                details.extend([manifest.version.clone(), manifest.id.clone()]);
+                if !manifest.description.is_empty() {
+                    details.push(manifest.description.clone());
+                }
+                if !manifest.permissions.is_empty() {
+                    let labels = manifest
+                        .permissions
+                        .iter()
+                        .map(Permission::label)
+                        .collect::<Vec<_>>();
+                    details.push(t!(
+                        "settings-plugin-permissions",
+                        permissions = labels.join(", ")
+                    ));
+                }
+                if let Some(duplicate) = &plugin.duplicate {
+                    details.push(duplicate.clone());
+                }
+                if current == PluginStatus::Incompatible {
+                    details.push(t!(
+                        "settings-plugin-requires-winc",
+                        version = manifest.winc.as_str()
+                    ));
+                }
+                details.extend(manifest.problems.iter().cloned());
+            }
+            Err(error) => details.push(error.clone()),
+        }
+        Some(details.join(" · "))
+    }
+
+    pub(super) fn refresh_plugin_details(&mut self) {
+        self.settings.listed.plugins = self.plugins.as_ref().map_or(0, |plugins| plugins.on.len());
+        self.settings.listed.plugin_details = (0..self.settings.listed.plugins)
+            .filter_map(|index| self.plugin_detail(index))
+            .collect();
+    }
+
+    /// 返回插件行的名称及其状态是否需要留意。
+    pub(crate) fn plugin_row(&self, index: usize) -> Option<(&str, bool)> {
+        let plugin = self.plugin_at(index)?;
+        let current = *self.plugins.as_ref()?.on.get(index)?;
+        Some((
+            plugin.name(),
+            matches!(
+                current,
+                PluginStatus::Error
+                    | PluginStatus::Incompatible
+                    | PluginStatus::ProjectOff
+            ),
+        ))
+    }
+
+    /// 返回无法读取插件目录时的错误。
+    pub(crate) fn plugin_catalog_problem(&self) -> Option<&str> {
+        self.plugins.as_ref()?.catalog.as_ref()?.problem.as_deref()
+    }
+
+    pub(super) fn set_plugin(&mut self, index: usize, on: bool) {
+        let Some(plugin) = self.plugin_at(index) else {
+            return;
+        };
+        let Some(approval) = plugin.approval() else {
+            return;
+        };
+        if self
+            .plugins
+            .as_ref()
+            .and_then(|plugins| plugins.project.as_ref())
+            .is_some_and(|project| !on && project.active.get(&approval.id) == Some(&true))
+        {
+            self.flash(t!("settings-plugin-project-controlled"));
+            return;
+        }
+        if !on {
+            self.config.plugins_active.insert(approval.id, false);
+            self.refresh_plugins();
+            self.save_config();
+            return;
+        }
+        if approval.permissions.is_empty()
+            || self
+                .state
+                .plugin_grants(&approval.id, &approval.version, &approval.permissions)
+                .is_some()
+        {
+            self.approve_plugin(approval);
+            return;
+        }
+        let message = t!("settings-plugin-enable", name = plugin.name());
+        let labels = approval
+            .permissions
+            .iter()
+            .map(Permission::label)
+            .collect::<Vec<_>>();
+        let detail = format!(
+            "{}\n\n{}",
+            t!("settings-plugin-permission-detail"),
+            labels.join("\n")
+        );
+        self.show_confirm(
+            &message,
+            &detail,
+            t!("settings-plugin-enable-button"),
+            move |ok| ok.then(|| UserEvent::PluginApproved(Box::new(approval.clone()))),
+        );
+    }
+
+    pub(super) fn approve_plugin(&mut self, mut approval: PluginApproval) {
+        let Some(catalog) = self
+            .plugins
+            .as_ref()
+            .and_then(|plugins| plugins.catalog.as_ref())
+        else {
+            return;
+        };
+        let change = approval.change.take();
+        if !catalog
+            .plugins
+            .iter()
+            .any(|plugin| plugin.approval().as_ref() == Some(&approval))
+        {
+            return;
+        }
+        let id = approval.id.clone();
+        let enabling = change.is_none();
+        self.update_state(move |state| {
+            if let Some((permission, grant)) = &change {
+                state.set_plugin_grant(
+                    &approval.id,
+                    &approval.version,
+                    &approval.permissions,
+                    permission,
+                    *grant,
+                );
+            } else if state
+                .plugin_grants(&approval.id, &approval.version, &approval.permissions)
+                .is_none()
+            {
+                state.approve_plugin(&approval.id, &approval.version, &approval.permissions);
+            }
+        });
+        if enabling {
+            self.config.plugins_active.insert(id, true);
+            self.save_config();
+        }
+        self.refresh_plugins();
+        self.request_redraw();
+    }
+
+    pub(super) fn open_plugin_menu(&mut self, index: usize) {
+        let Some(plugin) = self.plugin_at(index) else {
+            return;
+        };
+        let target = MenuTarget::Plugin(plugin.folder.clone());
+        if let Some(row) = self.settings_layout().row(Setting::Plugin(index)) {
+            let anchor = crate::layout::plugin_menu_rect(row.control);
+            self.open_context_menu(target, menu_below(anchor));
+        }
+    }
+}

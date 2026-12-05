@@ -1,0 +1,24 @@
+//! 执行插件设置页菜单中的命令。
+
+use super::*;
+
+impl App {
+    pub(super) fn run_install_plugin_command(&mut self, command: MenuCommand) {
+        match command {
+            MenuCommand::PickPluginFolder => self.pick(Pick::PluginFolder),
+            MenuCommand::PickPluginArchive => self.pick(Pick::PluginArchive),
+            _ => {}
+        }
+    }
+
+    pub(super) fn run_plugin_menu_command(&mut self, command: MenuCommand, path: PathBuf) {
+        match command {
+            MenuCommand::OpenPluginFolder => self.open_plugin_folder(path),
+            MenuCommand::RemovePlugin => self.ask_remove_plugin(&path),
+            MenuCommand::PluginGrant(index, grant) => {
+                self.change_plugin_permission(&path, index, grant)
+            }
+            _ => {}
+        }
+    }
+}

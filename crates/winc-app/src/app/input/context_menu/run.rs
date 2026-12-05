@@ -4,6 +4,8 @@ use winc_editor::panes::Axis;
 
 use super::*;
 
+mod plugins;
+
 impl App {
     /// 处理菜单中选中的命令 `command`：作用于弹出菜单时记录的目标。
     pub(in crate::app) fn run_menu_command(&mut self, command: MenuCommand) {
@@ -653,6 +655,8 @@ impl App {
                 MenuCommand::LatexRunRc => self.ask_skipped_latex_rc(),
                 _ => {}
             },
+            MenuTarget::InstallPlugin => self.run_install_plugin_command(command),
+            MenuTarget::Plugin(path) => self.run_plugin_menu_command(command, path),
             MenuTarget::RunConfigs => match command {
                 MenuCommand::RunSelect(i) => self.select_run_config(i),
                 MenuCommand::RunEdit => self.edit_run_configs(),

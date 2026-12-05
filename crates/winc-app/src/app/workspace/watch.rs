@@ -128,6 +128,13 @@ impl App {
     ///
     /// 没有事件循环（测试中）时不监视，测试直接把变化传给 [`App::apply_changes`]。
     pub(in crate::app) fn watch_folder(&mut self) {
+        if self.plugins_enabled() {
+            if self.plugins.is_none() {
+                self.plugins_config_changed();
+            } else {
+                self.load_project_plugins();
+            }
+        }
         let root = self.editor.root().map(Path::to_path_buf);
         if self.disk.watcher.as_ref().map(Watcher::root) == root.as_deref() {
             return;
@@ -317,6 +324,16 @@ impl App {
         }
 
         self.run_configs_changed(changes.rescan, &changes.paths);
+        if self.plugins_enabled()
+            && self.editor.root().is_some_and(|root| {
+                changes.rescan
+                    || changes
+                        .paths
+                        .contains(&winc_config::project_config_path(root))
+            })
+        {
+            self.load_project_plugins();
+        }
         self.sync_documents(|path| changes.rescan || changes.paths.iter().any(|p| p == path));
         // 全局搜索只重搜变化涉及的文件：打开的目录较大（例如整个主目录）时，其他程序持续写入，
         // 每次都全部重搜的开销过大。只有系统报告丢失通知（`rescan`）时才全部重搜。

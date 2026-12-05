@@ -21,4 +21,4 @@ pub mod svg;
 pub mod synctex;
 pub mod table;
 pub mod xml;
-mod zip;
+pub mod zip;

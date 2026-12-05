@@ -13,6 +13,7 @@ mod controls;
 mod keys;
 mod nav;
 mod pages;
+mod plugins;
 
 pub use about::*;
 pub use choices::*;
@@ -32,6 +33,10 @@ pub struct Listed {
     /// 「服务器」一组列出的各行：（语言 id，该语言的第几个服务器）。语言包括配置了命令的、内置
     /// 服务器已安装的，以及在设置中加入的。
     pub lsp: Vec<(&'static str, usize)>,
+    /// 已安装的插件行数。
+    pub plugins: usize,
+    /// 各插件行的说明。
+    pub plugin_details: Vec<String>,
     /// 「快捷键冲突」一组列出的键：与 `Ctrl` 组合、Vim 有命令、编辑区也有快捷键的字符；Vim 模式
     /// 关闭时为空，不列出这一组。
     pub vim_keys: Vec<char>,
@@ -390,6 +395,16 @@ pub enum Setting {
     RemoteModule,
     /// 语言服务器模块的开关（`lsp.enabled`）。
     LspModule,
+    /// 插件模块的开关。
+    PluginsModule,
+    /// 选择安装来源。
+    InstallPlugin,
+    /// 用文件管理器打开插件目录。
+    OpenPluginsFolder,
+    /// 第几项已安装的插件。
+    Plugin(usize),
+    /// 没有安装插件时的说明。
+    PluginsEmpty,
     /// 允许记住远程连接的 SSH 登录密码（`remote.rememberPasswords`）。
     RemoteRememberPasswords,
     /// 资源管理器的右键菜单（Windows），记在注册表里。
@@ -596,6 +611,7 @@ impl Setting {
             S::TerminalModule => "terminal.enabled",
             S::RemoteModule => "remote.enabled",
             S::LspModule => "lsp.enabled",
+            S::PluginsModule => "plugins.enabled",
             S::RemoteRememberPasswords => "remote.rememberPasswords",
             S::GitTree
             | S::FormatCommand(_)
@@ -619,7 +635,12 @@ impl Setting {
             | S::ReplaceTheme
             | S::CancelTheme => return None,
             S::ExplorerMenu | S::FileAssociations => return None,
-            S::ExportSettings | S::ImportSettings => return None,
+            S::ExportSettings
+            | S::ImportSettings
+            | S::InstallPlugin
+            | S::OpenPluginsFolder
+            | S::Plugin(_)
+            | S::PluginsEmpty => return None,
             // 提示词保存在单独的文件中。
             S::AiCommitPrompt => return None,
         })
@@ -794,6 +815,11 @@ impl Setting {
             Setting::TerminalModule => t!("settings-terminal-module"),
             Setting::RemoteModule => t!("settings-remote-module"),
             Setting::LspModule => t!("settings-lsp-module"),
+            Setting::PluginsModule => t!("settings-plugins-module"),
+            Setting::InstallPlugin => t!("settings-plugin-install"),
+            Setting::OpenPluginsFolder => t!("settings-plugins-open-folder"),
+            Setting::Plugin(_) => t!("settings-page-plugins"),
+            Setting::PluginsEmpty => t!("settings-plugins-empty"),
             Setting::RemoteRememberPasswords => t!("settings-remote-remember-passwords"),
             Setting::ExplorerMenu => t!("settings-explorer-menu"),
             Setting::FileAssociations => t!("settings-file-associations"),
@@ -920,6 +946,8 @@ impl Setting {
             Setting::GitModule => Some(t!("settings-git-module-desc")),
             Setting::RemoteModule => Some(t!("settings-remote-module-desc")),
             Setting::LspModule => Some(t!("settings-lsp-module-desc")),
+            Setting::PluginsModule => Some(t!("settings-plugins-module-desc")),
+            Setting::Plugin(_) => Some(""),
             Setting::RemoteRememberPasswords => Some(t!("settings-remote-remember-passwords-desc")),
             Setting::ExplorerMenu => Some(t!("settings-explorer-menu-desc")),
             Setting::FileAssociations => Some(t!("settings-file-associations-desc")),
@@ -1013,6 +1041,8 @@ pub enum SettingsPart {
     FontMenu(Setting),
     /// 开关。
     Switch(Setting),
+    /// 插件行的菜单。
+    PluginMenu(usize),
     /// 整行是按钮的一行，或点击后弹出菜单的值。
     Action(Setting),
     /// 某种语言名称下方的「安装方法…」，参数是所在的设置行。
@@ -1069,6 +1099,8 @@ pub struct SettingsView<'a> {
     pub remote: f32,
     /// 分类栏中「语言服务器」一项的显示比例，同 [`Self::terminal`]。
     pub lsp: f32,
+    /// 是否显示插件页。
+    pub plugins: bool,
     /// 正在输入的设置项：输入格式化命令时换成更宽的输入框。
     pub editing: Option<Setting>,
     /// 分类列表的滚动量（像素）。
@@ -1213,6 +1245,7 @@ impl SettingsLayout {
             git,
             remote,
             lsp,
+            plugins,
             editing,
             nav_scroll,
             scroll,
@@ -1234,6 +1267,7 @@ impl SettingsLayout {
             SettingsPage::Git => git,
             SettingsPage::Remote => remote,
             SettingsPage::LanguageServices => lsp,
+            SettingsPage::Plugins => f32::from(u8::from(plugins)),
             _ => 1.0,
         });
 
@@ -1268,6 +1302,7 @@ impl SettingsLayout {
                 terminal: terminal > 0.0,
                 remote: remote > 0.0,
                 lsp: lsp > 0.0,
+                plugins,
             };
             search_sections(query, listed, modules)
         } else {
@@ -1299,9 +1334,13 @@ impl SettingsLayout {
                 }
                 let editing = editing == Some(setting);
                 let place = (Rect::new(x, y, group_w, 0.0), editing, described);
-                let h = row_height(setting, place, themes, &mut |text| {
-                    measure(text, SettingsText::Description)
-                });
+                let h = listed
+                    .plugin_row_height(setting, place.0, editing, measure)
+                    .unwrap_or_else(|| {
+                        row_height(setting, place, themes, &mut |text| {
+                            measure(text, SettingsText::Description)
+                        })
+                    });
                 let row = Rect::new(x, y, group_w, h);
                 let control = control_rect(setting, row, editing);
                 rows.push(SettingRow {

@@ -48,7 +48,7 @@ struct Entry {
 }
 
 /// 打开的 zip 压缩包。
-pub(crate) struct Archive<'a> {
+pub struct Archive<'a> {
     bytes: &'a [u8],
     entries: Vec<Entry>,
     /// 各次读取累计可以解压出的字节数，见 [`budget`]。
@@ -61,12 +61,12 @@ pub(crate) struct Archive<'a> {
 
 /// 读 zip 时的错误。
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Error {
+pub enum Error {
     /// 不是 zip 压缩包，或者结构损坏。
     Invalid,
     /// zip64、加密的包，或者不支持的压缩方法。
     Unsupported,
-    /// 累计解压量超过了这个包的上限（见 [`budget`]）：压缩比异常，不再解压。
+    /// 累计解压量超过了该压缩包的上限。
     TooLarge,
 }
 
@@ -77,7 +77,7 @@ impl<'a> Archive<'a> {
     ///
     /// 找不到中央目录或结构损坏时返回 [`Error::Invalid`]；zip64 或加密的包返回
     /// [`Error::Unsupported`]。
-    pub(crate) fn open(bytes: &'a [u8]) -> Result<Self, Error> {
+    pub fn open(bytes: &'a [u8]) -> Result<Self, Error> {
         let end = find_end(bytes).ok_or(Error::Invalid)?;
         let count = usize::from(u16_at(bytes, end + 10).ok_or(Error::Invalid)?);
         let start = u32_at(bytes, end + 16).ok_or(Error::Invalid)?;
@@ -141,6 +141,30 @@ impl<'a> Archive<'a> {
             .iter()
             .find(|e| e.name.eq_ignore_ascii_case(name))?;
         Some(self.extract(entry))
+    }
+
+    /// 返回包中的路径，顺序与中央目录相同。
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.entries.iter().map(|entry| entry.name.as_str())
+    }
+
+    /// 按原样匹配路径并解压文件。包中没有该文件时返回 `None`。
+    ///
+    /// # Errors
+    ///
+    /// 压缩方法不支持、数据损坏或超过解压上限时返回对应错误。
+    pub fn read_exact(&self, name: &str) -> Option<Result<Vec<u8>, Error>> {
+        let entry = self.entries.iter().find(|entry| entry.name == name)?;
+        Some(self.extract(entry))
+    }
+
+    /// 解压中央目录中第 `index` 个文件。超出范围时返回 `None`。
+    ///
+    /// # Errors
+    ///
+    /// 压缩方法不支持、数据损坏或超过解压上限时返回对应错误。
+    pub fn read_at(&self, index: usize) -> Option<Result<Vec<u8>, Error>> {
+        Some(self.extract(self.entries.get(index)?))
     }
 
     /// 测试用：把累计解压量的上限改为 `budget` 字节。

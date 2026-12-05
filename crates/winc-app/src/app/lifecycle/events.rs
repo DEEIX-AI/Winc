@@ -683,7 +683,15 @@ impl App {
             | UserEvent::UpdateTick
             | UserEvent::UpdateState(_)
             | UserEvent::SystemThemeChanged(_)
-            | UserEvent::ThemesLoaded(..) => {}
+            | UserEvent::ThemesLoaded(..)
+            | UserEvent::PluginsLoaded(..)
+            | UserEvent::RefreshPlugins => {}
+            UserEvent::ProjectPlugins(project) => self.project_plugins_loaded(*project),
+            UserEvent::PluginApproved(approval) => self.approve_plugin(*approval),
+            UserEvent::PluginPrepared(prepared) => self.plugin_prepared(*prepared),
+            UserEvent::PluginReplace(prepared) => self.install_plugin(*prepared),
+            UserEvent::PluginRemove(folder) => self.remove_plugin(folder),
+            UserEvent::PluginOperation(result) => self.plugin_operation(*result),
             UserEvent::Move(paths, dir, never_ask) => self.confirm_move(&paths, &dir, never_ask),
             UserEvent::OpenFolderIn(path, new_window, never_ask) => {
                 self.open_folder_in(&path, new_window, never_ask);

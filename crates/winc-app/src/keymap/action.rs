@@ -501,6 +501,8 @@ pub enum Module {
     Remote,
     /// 语言服务器模块。
     Lsp,
+    /// 插件模块。
+    Plugins,
 }
 
 impl Action {

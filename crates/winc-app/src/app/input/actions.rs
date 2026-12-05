@@ -960,6 +960,7 @@ impl App {
             Some(crate::keymap::Module::Terminal) => self.terminal_enabled(),
             Some(crate::keymap::Module::Remote) => self.remote_enabled(),
             Some(crate::keymap::Module::Lsp) => self.lsp_enabled(),
+            Some(crate::keymap::Module::Plugins) => self.plugins_enabled(),
             None => true,
         }
     }

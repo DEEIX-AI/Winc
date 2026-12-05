@@ -138,6 +138,8 @@ impl Setting {
             | Setting::TerminalModule
             | Setting::RemoteModule
             | Setting::LspModule
+            | Setting::PluginsModule
+            | Setting::Plugin(_)
             | Setting::RemoteRememberPasswords
             | Setting::TerminalCursorBlinking
             | Setting::TerminalCopyOnSelect
@@ -204,7 +206,10 @@ impl Setting {
             | Setting::ImportTheme
             | Setting::SaveTheme
             | Setting::ReplaceTheme
-            | Setting::CancelTheme => SettingControl::Action,
+            | Setting::CancelTheme
+            | Setting::InstallPlugin
+            | Setting::OpenPluginsFolder => SettingControl::Action,
+            Setting::PluginsEmpty => SettingControl::Search,
             Setting::KeySearch => SettingControl::Search,
             Setting::Version => SettingControl::Product,
             Setting::ThemePreview => SettingControl::Preview,
@@ -267,6 +272,7 @@ pub(crate) struct ActionButton {
     pub(crate) label: &'static str,
     /// 标签前是否画加号：主题的保存、替换、取消三个按钮没有。
     pub(crate) plus: bool,
+    aligned: bool,
 }
 
 impl ActionButton {
@@ -282,14 +288,21 @@ impl ActionButton {
         };
         let plus = !matches!(
             setting,
-            Setting::SaveTheme | Setting::ReplaceTheme | Setting::CancelTheme
+            Setting::SaveTheme
+                | Setting::ReplaceTheme
+                | Setting::CancelTheme
+                | Setting::OpenPluginsFolder
         );
-        Self { label, plus }
+        Self {
+            label,
+            plus,
+            aligned: plus || setting == Setting::OpenPluginsFolder,
+        }
     }
 
     /// 标签左端到按钮左边的距离（逻辑像素）：有加号时让出加号和 7.5 的间距。
     pub(crate) fn text_inset(&self) -> f32 {
-        if self.plus {
+        if self.aligned {
             SETTINGS_INSET + Self::PLUS / 2.0 + 7.5
         } else {
             SETTINGS_INSET
@@ -302,6 +315,16 @@ impl ActionButton {
             .max(SETTINGS_LINK_MIN_W)
             .min(group_w)
     }
+}
+
+/// 返回插件开关旁的菜单按钮位置。
+pub(crate) fn plugin_menu_rect(control: Rect) -> Rect {
+    Rect::new(
+        control.x - SETTINGS_CONTROL_H - SETTINGS_INSET,
+        control.y + (control.h - SETTINGS_CONTROL_H) / 2.0,
+        SETTINGS_CONTROL_H,
+        SETTINGS_CONTROL_H,
+    )
 }
 
 /// 返回字体输入框 `control` 右端下拉按钮的位置。

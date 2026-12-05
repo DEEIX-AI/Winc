@@ -698,6 +698,8 @@ fn round_trips_through_json() {
         fix_on_save: Some(true),
         fix_commands: BTreeMap::from([("python".to_string(), "ruff check --fix -".to_string())]),
         lsp_enabled: Some(false),
+        plugins_enabled: Some(true),
+        plugins_active: BTreeMap::from([("acme.zig".into(), true)]),
         lsp_auto_start: Some(true),
         lsp_inlay_hints: Some(false),
         lsp_commands: BTreeMap::from([

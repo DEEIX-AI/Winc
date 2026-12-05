@@ -89,6 +89,8 @@ impl App {
             Setting::TerminalModule => self.terminal_enabled(),
             Setting::RemoteModule => self.remote_enabled(),
             Setting::LspModule => self.lsp_enabled(),
+            Setting::PluginsModule => self.plugins_enabled(),
+            Setting::Plugin(index) => self.plugin_on(index),
             Setting::RemoteRememberPasswords => self.config.remote_remember_passwords == Some(true),
             Setting::ExplorerMenu => self.settings.integration.menu,
             Setting::FileAssociations => self.settings.integration.types,
@@ -232,6 +234,8 @@ impl App {
             Setting::TerminalModule => self.config.terminal_enabled = Some(on),
             Setting::RemoteModule => self.config.remote_enabled = Some(on),
             Setting::LspModule => self.config.lsp_enabled = Some(on),
+            Setting::PluginsModule => self.config.plugins_enabled = Some(on),
+            Setting::Plugin(index) => return self.set_plugin(index, on),
             Setting::RemoteRememberPasswords => {
                 self.config.remote_remember_passwords = Some(on);
                 if !on {
@@ -336,6 +340,9 @@ impl App {
                 true => self.prepare_remote_servers(false),
                 false => self.stop_remote(),
             }
+        }
+        if setting == Setting::PluginsModule {
+            self.plugins_config_changed();
         }
         if setting == Setting::LspModule {
             self.lsp_module_changed();

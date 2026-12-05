@@ -66,6 +66,7 @@ impl App {
                 config_rev: 0,
             },
             config,
+            plugins: None,
             theme_choice,
             state: State::default(),
             lsp: Default::default(),
