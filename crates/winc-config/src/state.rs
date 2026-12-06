@@ -26,6 +26,7 @@ pub const BADGE_COLORS: usize = 10;
 /// 记住的提交信息的条数上限，与输入框的输入历史相同。
 pub const MAX_COMMIT_MESSAGES: usize = 50;
 
+use plugin_inputs::{PluginProjectInputs, plugin_inputs_json, read_plugin_inputs};
 use plugins::{
     PluginApproval, approved_plugins_json, plugin_sources_json, read_approved_plugins,
     read_plugin_sources,
@@ -167,6 +168,8 @@ pub struct State {
     approved_plugins: BTreeMap<String, PluginApproval>,
     /// 从 Git 安装的插件来源，按插件标识保存。
     plugin_sources: BTreeMap<String, PluginSource>,
+    /// 插件运行时输入的按项目记住值，最近使用的项目在前，最多 [`MAX_PLUGIN_INPUT_PROJECTS`] 项。
+    plugin_inputs: Vec<PluginProjectInputs>,
     /// 用户信任了配置的 Git 仓库（根目录）和当时配置的指纹，最近的在前，最多
     /// [`MAX_TOOL_CHOICES`] 项。
     ///
@@ -422,6 +425,7 @@ impl State {
 
         let approved_plugins = read_approved_plugins(root);
         let plugin_sources = read_plugin_sources(root);
+        let plugin_inputs = read_plugin_inputs(root);
 
         // 指纹是 64 位，存成十六进制字符串：JSON 的数字按 f64 读，精度不够，装不下。
         let trusted_repos = root
@@ -462,6 +466,7 @@ impl State {
             approved_commands,
             approved_plugins,
             plugin_sources,
+            plugin_inputs,
             trusted_repos,
             remote_keys,
             vim_marks,
@@ -818,6 +823,9 @@ impl State {
         }
         if let Some(sources) = plugin_sources_json(&self.plugin_sources) {
             fields.push(("pluginSources", sources));
+        }
+        if let Some(inputs) = plugin_inputs_json(&self.plugin_inputs) {
+            fields.push(("pluginInputs", inputs));
         }
         if !self.trusted_repos.is_empty() {
             let repos = self.trusted_repos.iter().map(|(folder, fingerprint)| {
@@ -1348,6 +1356,7 @@ fn window_frame(json: &std::collections::BTreeMap<String, Json>) -> Option<Windo
 mod aux_layout;
 mod chosen;
 mod places;
+mod plugin_inputs;
 mod plugins;
 mod recent;
 mod rename;
@@ -1358,6 +1367,7 @@ pub mod writer;
 pub use aux_layout::{AuxKind, AuxPanel, AuxSearch, AuxSession};
 pub use places::{FilePlace, MAX_PLACES};
 use places::{read_file_places, write_file_places};
+pub use plugin_inputs::MAX_PLUGIN_INPUT_PROJECTS;
 pub use plugins::PluginSource;
 pub use repositories::SessionRepositories;
 use repositories::repositories_json;

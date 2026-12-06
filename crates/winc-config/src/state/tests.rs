@@ -288,6 +288,7 @@ fn sample() -> State {
                 commit: "0123456789abcdef0123456789abcdef01234567".into(),
             },
         )]),
+        plugin_inputs: Vec::new(),
         trusted_repos: vec![(PathBuf::from("/a/项目"), u64::MAX - 1)],
         remote_keys: Vec::new(),
     };
@@ -1030,4 +1031,128 @@ fn approved_plugins_round_trip_empty_permissions() {
         Some(&[][..])
     );
     assert_eq!(parsed.plugin_grants("acme.theme", "1.1.0", &[]), None);
+}
+
+#[test]
+fn plugin_inputs_round_trip_and_limit_to_fifty_projects() {
+    let mut state = State::default();
+    let project_a = PathBuf::from("/work/alpha");
+    let project_b = PathBuf::from("/work/beta");
+    state.remember_plugin_inputs(
+        Some(&project_a),
+        "acme.cpp",
+        BTreeMap::from([
+            ("output".into(), Json::String("build/main".into())),
+            ("jobs".into(), Json::Number(8.0)),
+            ("debug".into(), Json::Bool(true)),
+        ]),
+        false,
+    );
+    state.remember_plugin_inputs(
+        None,
+        "acme.cpp",
+        BTreeMap::from([("target".into(), Json::String("standalone".into()))]),
+        false,
+    );
+    state.remember_plugin_inputs(
+        Some(&project_a),
+        "acme.cpp",
+        BTreeMap::from([("std".into(), Json::String("c++20".into()))]),
+        false,
+    );
+
+    let parsed = State::parse(&state.to_json());
+    let saved_a = parsed.plugin_inputs(Some(&project_a), "acme.cpp").unwrap();
+    assert_eq!(
+        saved_a.get("output"),
+        Some(&Json::String("build/main".into()))
+    );
+    assert_eq!(saved_a.get("jobs"), Some(&Json::Number(8.0)));
+    assert_eq!(saved_a.get("debug"), Some(&Json::Bool(true)));
+    assert_eq!(saved_a.get("std"), Some(&Json::String("c++20".into())));
+    assert_eq!(
+        parsed
+            .plugin_inputs(None, "acme.cpp")
+            .and_then(|map| map.get("target")),
+        Some(&Json::String("standalone".into()))
+    );
+
+    // 超过 50 个项目时按最近使用顺序淘汰最旧的项目。
+    let mut lru = State::default();
+    for i in 0..=MAX_PLUGIN_INPUT_PROJECTS {
+        let dir = PathBuf::from(format!("/work/p{i}"));
+        lru.remember_plugin_inputs(
+            Some(&dir),
+            "acme.cpp",
+            BTreeMap::from([("target".into(), Json::String(format!("t{i}")))]),
+            true,
+        );
+    }
+    let parsed_lru = State::parse(&lru.to_json());
+    assert!(
+        parsed_lru
+            .plugin_inputs(Some(Path::new("/work/p0")), "acme.cpp")
+            .is_none()
+    );
+    assert!(
+        parsed_lru
+            .plugin_inputs(Some(Path::new("/work/p1")), "acme.cpp")
+            .is_some()
+    );
+    assert!(
+        parsed_lru
+            .plugin_inputs(
+                Some(Path::new(&format!("/work/p{MAX_PLUGIN_INPUT_PROJECTS}"))),
+                "acme.cpp"
+            )
+            .is_some()
+    );
+
+    // 重新访问旧项目后再新增项目，被访问的旧项目不会被淘汰。
+    lru.touch_plugin_inputs(Some(Path::new("/work/p1")));
+    lru.remember_plugin_inputs(
+        Some(&project_b),
+        "acme.cpp",
+        BTreeMap::from([("target".into(), Json::String("beta".into()))]),
+        true,
+    );
+    assert!(
+        lru.plugin_inputs(Some(Path::new("/work/p1")), "acme.cpp")
+            .is_some()
+    );
+    assert!(
+        lru.plugin_inputs(Some(Path::new("/work/p2")), "acme.cpp")
+            .is_none()
+    );
+
+    lru.forget_plugin_inputs(Some(&project_b), "acme.cpp");
+    assert!(lru.plugin_inputs(Some(&project_b), "acme.cpp").is_none());
+
+    // 容错读取忽略非法插件标识、非法键和非法值类型。
+    let dirty = r#"{
+        "pluginInputs": [
+            {
+                "project": "/work/clean",
+                "plugins": {
+                    "BadID": { "ok": "x" },
+                    "acme.cpp": {
+                        "ok": "hello",
+                        "1bad": "no",
+                        "nested": { "a": 1 },
+                        "flag": false,
+                        "count": 4
+                    }
+                }
+            },
+            "ignored"
+        ]
+    }"#;
+    let tolerant = State::parse(dirty);
+    let values = tolerant
+        .plugin_inputs(Some(Path::new("/work/clean")), "acme.cpp")
+        .unwrap();
+    assert_eq!(values.len(), 3);
+    assert_eq!(values.get("ok"), Some(&Json::String("hello".into())));
+    assert_eq!(values.get("flag"), Some(&Json::Bool(false)));
+    assert_eq!(values.get("count"), Some(&Json::Number(4.0)));
 }
