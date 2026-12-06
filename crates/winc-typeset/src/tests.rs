@@ -97,6 +97,42 @@ fn lines(out: &Out) -> usize {
 }
 
 #[test]
+fn labeled_arrow_between_matrices() {
+    let laid = lay(
+        r"$$\rho(t) = \begin{pmatrix} \rho_{00}(0) & \rho_{01}(0)\,e^{-2\sigma^2 t} \\ \rho_{10}(0)\,e^{-2\sigma^2 t} & \rho_{11}(0) \end{pmatrix} \xrightarrow{t\to\infty} \begin{pmatrix} \rho_{00}(0) & 0 \\ 0 & \rho_{11}(0) \end{pmatrix}.$$",
+        1200.0,
+    );
+    let labels = texts(&laid[0].0);
+    assert!(labels.iter().any(|t| t.3 == "∞"));
+    assert!(labels.iter().all(|t| !t.3.contains('\\')));
+}
+
+#[test]
+fn arrow_stretches_for_either_label() {
+    let shaft = |src| {
+        let laid = lay(src, 800.0);
+        laid[0]
+            .0
+            .items
+            .iter()
+            .find_map(|item| {
+                if let Item::Path { strokes, .. } = item
+                    && let [Stroke::Line(x1, _, x2, _), _, _] = strokes.as_ref()
+                {
+                    Some(x2 - x1)
+                } else {
+                    None
+                }
+            })
+            .unwrap()
+    };
+    let short = shaft(r"$$\xrightarrow{a}$$");
+    assert!(short > 0.0);
+    assert!(shaft(r"$$\xrightarrow{abcdefghij}$$") > short);
+    assert!(shaft(r"$$\xleftarrow[abcdefghij]{a}$$") < -short);
+}
+
+#[test]
 fn paragraphs_wrap_to_the_width() {
     let text = "word ".repeat(60);
     let wide = lay(&text, 4000.0);

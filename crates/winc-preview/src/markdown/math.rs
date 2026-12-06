@@ -128,6 +128,15 @@ pub enum Node {
     Accent(Accent, Box<Node>),
     /// `\overset{上}{下}`、`\underset{下}{上}`：底、上面的、下面的。
     Stack(Box<Node>, Option<Box<Node>>, Option<Box<Node>>),
+    /// amsmath 的伸缩箭头：方向、上标、可选下标。
+    XArrow {
+        /// 为真时箭头朝左，否则朝右。
+        left: bool,
+        /// 箭头上方的公式。
+        above: Box<Node>,
+        /// 方括号里指定的下方公式。
+        below: Option<Box<Node>>,
+    },
     /// 空白，单位为字号的倍数。
     Space(u16),
     /// 矩阵、`cases`、`aligned` 这类。
@@ -506,6 +515,14 @@ impl Parser {
                     _ => None,
                 };
                 Node::Frac(boxed(num), boxed(den), !name.ends_with("binom"), size)
+            }
+            "xrightarrow" | "xleftarrow" => {
+                let below = self.optional().map(Box::new);
+                Node::XArrow {
+                    left: name == "xleftarrow",
+                    above: boxed(self.argument()),
+                    below,
+                }
             }
             "sqrt" => {
                 let index = self.optional().map(Box::new);

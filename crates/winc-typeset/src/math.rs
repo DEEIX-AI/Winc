@@ -181,6 +181,42 @@ impl Math<'_, '_, '_> {
                     Class::Ord,
                 )
             }
+            Node::XArrow { left, above, below } => {
+                let script = Env {
+                    level: env.level.script(),
+                    ..env
+                };
+                let above = self.node(above, script).b;
+                let below = below.as_deref().map(|n| self.node(n, script).b);
+                let s = self.size(env.level);
+                let w = (above.w.max(below.as_ref().map_or(0.0, |b| b.w)) + 0.6 * s).max(1.4 * s);
+                let y = -self.axis(env.level);
+                let (tip, tail, shoulder) = if *left {
+                    (0.0, w, 0.28 * s)
+                } else {
+                    (w, 0.0, w - 0.28 * s)
+                };
+                let wing = 0.18 * s;
+                let rule = self.rule(env.level);
+                let base = MathBox {
+                    w,
+                    asc: -y + wing + rule / 2.0,
+                    desc: (y + wing + rule / 2.0).max(0.0),
+                    items: vec![Item::path(
+                        vec![
+                            Stroke::Line(tail, y, tip, y),
+                            Stroke::Line(shoulder, y - wing, tip, y),
+                            Stroke::Line(shoulder, y + wing, tip, y),
+                        ],
+                        rule,
+                        env.color,
+                    )],
+                };
+                Laid::new(
+                    Self::stack_boxes(base, Some(above), below, 0.1 * s, s),
+                    Class::Rel,
+                )
+            }
             Node::Space(n) => {
                 // `\!` 记成 0：往回退一点。
                 let mu = if *n == 0 { -3.0 } else { f32::from(*n) };
@@ -532,6 +568,16 @@ impl Math<'_, '_, '_> {
         let s = self.size(env.level);
         let over = over.map(|n| self.node(n, script).b);
         let under = under.map(|n| self.node(n, script).b);
+        Self::stack_boxes(base, over, under, gap, s)
+    }
+
+    fn stack_boxes(
+        base: MathBox,
+        over: Option<MathBox>,
+        under: Option<MathBox>,
+        gap: f32,
+        s: f32,
+    ) -> MathBox {
         let w = base
             .w
             .max(over.as_ref().map_or(0.0, |b| b.w))
