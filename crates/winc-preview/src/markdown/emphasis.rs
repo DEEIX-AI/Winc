@@ -15,6 +15,7 @@ pub(super) struct Input<'a> {
     latex: Cow<'a, str>,
     /// 补足强调定界符方向后的文本，无需替换时为空。
     emphasis: Option<String>,
+    formulas: Vec<Range<usize>>,
     /// 单独成行的公式中换掉了行首字符的位置，升序（见 [`delims::protect`]）。
     protected: Vec<usize>,
 }
@@ -29,10 +30,12 @@ impl<'a> Input<'a> {
                 (Cow::Owned(latex.into_owned()), protected)
             }
         };
-        let emphasis = mask(&latex);
+        let (pipes, formulas) = super::table_math::mask(&latex);
+        let emphasis = mask(pipes.as_deref().unwrap_or(&latex)).or(pipes);
         Self {
             latex,
             emphasis,
+            formulas,
             protected,
         }
     }
@@ -48,6 +51,17 @@ impl<'a> Input<'a> {
                     && std::ptr::eq(*value, &text[range.clone()])
                 {
                     *value = &self.latex[range.clone()];
+                }
+                if let Event::InlineMath(value) = &mut event
+                    && self
+                        .formulas
+                        .binary_search_by_key(&range.start, |r| r.start)
+                        .is_ok_and(|i| self.formulas[i] == range)
+                {
+                    // The table parser consumes one backslash before an escaped pipe.
+                    *value = self.latex[range.start + 1..range.end - 1]
+                        .replace("\\\\|", "|")
+                        .into();
                 }
                 let k = self.protected.partition_point(|&at| at < range.start);
                 let swapped = self.protected.get(k).is_some_and(|&at| at < range.end);

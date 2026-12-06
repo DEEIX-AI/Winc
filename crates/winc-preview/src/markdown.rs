@@ -1450,6 +1450,7 @@ mod list;
 mod mark;
 mod shrink;
 pub mod syntax;
+mod table_math;
 mod toc;
 pub(crate) use html::named_entity;
 use syntax::{link_url, options};

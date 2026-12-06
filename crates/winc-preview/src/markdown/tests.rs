@@ -308,6 +308,32 @@ fn empty_table_cells_know_where_they_are() {
     assert_eq!(text[start + rows[1][1].source..].chars().next(), Some('b'));
 }
 
+#[test]
+fn inline_math_pipes_stay_in_the_table_cell() {
+    let text = "| $|x|$ | Note |\n|---|---|\n| $2^{|W|}$ | end |\n";
+    let doc = parse(text);
+    let Block::Table(_, rows, _) = &doc.blocks[0] else {
+        panic!("expected a table");
+    };
+    for (row, (formula, neighbor)) in rows.iter().zip([("|x|", "Note"), ("2^{|W|}", "end")]) {
+        assert_eq!(row.len(), 2);
+        assert_eq!(row[0].text, formula);
+        assert_ne!(row[0].runs[0].style.flags & Style::MATH, 0);
+        assert_eq!(row[1].text, neighbor);
+    }
+    assert_eq!(rows.len(), 2);
+    let target = cells::step(text, text.find('W').unwrap(), cells::Step::Next).unwrap();
+    assert_eq!(&text[target.select], "end");
+}
+
+#[test]
+fn table_pipe_mask_leaves_non_table_text_and_code_untouched() {
+    let text = "```\n| $|x|$ |\n```\n\n$|y|$\n\n| h | note |\n|---|---|\n| $|z|$ | end |\n";
+    let (masked, _) = table_math::mask(text);
+    assert_eq!(masked.unwrap(), text.replace("|z|", ":z:"));
+    assert!(table_math::formulas(r"| `$|x|$` | \$ | unmatched $ |").is_empty());
+}
+
 /// 没有地址的 `<a id>`、`<a name>` 是锚点：写在段落、标题中时记在其上，单独成块或所在段落
 /// 没有文字时记到下一个段落或标题上；`<a id="…"/>` 不影响后面文字的样式。
 #[test]
