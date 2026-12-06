@@ -221,7 +221,7 @@ impl App {
     /// 以及含有旧文字的快照。
     pub(in crate::app) fn settings_locale_changed(&mut self) {
         if self.plugins_enabled() {
-            self.refresh_plugin_details();
+            self.relocalize_plugins();
         }
         if !self.settings.open {
             return;

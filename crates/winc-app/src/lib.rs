@@ -582,12 +582,30 @@ fn is_wayland<T>(_event_loop: &EventLoop<T>) -> bool {
     false
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_LOCALE: std::cell::Cell<Option<winc_i18n::Locale>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// 返回当前的界面语言。
+pub(crate) fn current_locale() -> winc_i18n::Locale {
+    #[cfg(test)]
+    if let Some(locale) = TEST_LOCALE.get() {
+        return locale;
+    }
+    winc_i18n::locale()
+}
+
 /// 设置界面语言，返回汉字字形所用的语言（[`cjk_language`]）是否随之变化。
 ///
 /// 返回值为 `true` 时已有的渲染器需要重新加载字体。
 pub(crate) fn set_locale(locale: winc_i18n::Locale) -> bool {
     let before = cjk_language();
+    #[cfg(not(test))]
     winc_i18n::set_locale(locale);
+    #[cfg(test)]
+    TEST_LOCALE.set(Some(locale));
     cjk_language() != before
 }
 
@@ -596,7 +614,7 @@ pub(crate) fn set_locale(locale: winc_i18n::Locale) -> bool {
 /// 界面为中文时使用简体中文字形，界面文字与字形一致；界面为英文时界面上没有汉字，文件中的
 /// 汉字按系统语言选择字形（繁体中文、日文、韩文的地区各用本地字形），返回 `None`。
 pub(crate) fn cjk_language() -> Option<&'static str> {
-    match winc_i18n::locale() {
+    match current_locale() {
         winc_i18n::Locale::ZhCn => Some("zh-cn"),
         winc_i18n::Locale::EnUs => None,
     }

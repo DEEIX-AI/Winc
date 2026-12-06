@@ -268,7 +268,7 @@ pub(in crate::app) fn format_remembered_value(spec: &Input, value: &Json) -> Str
             t!("settings-plugin-remembered-false").to_owned()
         }
         (InputType::Number, Json::Number(number)) => number.to_string(),
-        (_, Json::String(text)) => text.clone(),
+        (_, Json::String(text)) => spec.label_for(text).to_owned(),
         _ => plugin::setting_text(value),
     }
 }

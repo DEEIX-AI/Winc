@@ -16,7 +16,7 @@ impl PartialEq for SnippetBody {
 }
 
 /// 插件提供的代码片段及其显示信息。
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SnippetEntry {
     /// 片段名称。
     pub(crate) name: String,
@@ -228,13 +228,21 @@ impl SnippetIndex {
         &mut self,
         catalog: &CatalogSnippets,
         plugin: &str,
+        source: &Arc<str>,
         lookup: impl Fn(&str) -> Option<&'static Language>,
         problems: &mut Vec<String>,
     ) {
         let mut seen = std::collections::BTreeSet::new();
         let mut unknown = std::collections::BTreeSet::new();
         for entry in &catalog.entries {
-            let snippet = &entry.snippet;
+            let key_ptr = Arc::as_ptr(&entry.snippet);
+            let snippet = if entry.snippet.plugin == *source {
+                Arc::clone(&entry.snippet)
+            } else {
+                let mut localized = (*entry.snippet).clone();
+                localized.plugin = Arc::clone(source);
+                Arc::new(localized)
+            };
             let language = if entry.language.as_ref() == "*" {
                 "*"
             } else if let Some(language) = lookup(&entry.language) {
@@ -251,12 +259,12 @@ impl SnippetIndex {
             let mut added = false;
             let mut add = |language| {
                 added = true;
-                if seen.insert((language, Arc::as_ptr(snippet))) {
+                if seen.insert((language, key_ptr)) {
                     self.languages
                         .entry(language)
                         .or_default()
                         .entries
-                        .push(Arc::clone(snippet));
+                        .push(Arc::clone(&snippet));
                 }
             };
             if entry.scope.is_empty() {

@@ -107,3 +107,6 @@ config-plugin-dialog-field-limit = { $field }：第 { $index } 项超过 { $limi
 config-plugin-dialog-button-limit = { $field }：第 { $index } 项超过 { $limit } 个底部按钮的上限
 config-plugin-unknown-variable = { $field }：未知变量 { $name }
 config-plugin-uncovered-command = { $field }：权限未覆盖 { $command }
+config-plugin-locale-invalid = 无效的语言文件：{ $file }
+config-plugin-locale-size = 语言文件 { $file } 超过 { $limit } 字节
+config-plugin-locale-missing-key = 缺少语言键：{ $key }

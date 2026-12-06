@@ -11,6 +11,7 @@ mod git;
 mod inputs;
 mod interface;
 mod languages;
+mod locales;
 mod permissions;
 mod platforms;
 mod settings;
@@ -25,6 +26,10 @@ pub use git::{PluginGitUrlError, valid_git_url, validate_git_url};
 pub use inputs::{Input, InputType, MAX_INPUTS};
 pub use interface::{Button, ButtonLocation, Menu, MenuLocation, When};
 pub use languages::PluginLanguage;
+pub use locales::{
+    LocaleTable, LocaleTables, MAX_LOCALE_BYTES, MAX_LOCALE_FILES, locale_reference,
+    locale_tag_from_file_name, parse_locale_table, parse_locale_tag,
+};
 pub use permissions::{Permission, permits, permits_tool, plain_program, windows_program};
 pub use platforms::{Platform, Platforms};
 pub(crate) use settings::valid_key;
@@ -33,7 +38,7 @@ pub use snippets::{Keybinding, KeybindingTarget, SnippetFile, SnippetSpec, parse
 pub use variables::{ContextVariable, Reference, references, substitute, tool_command};
 
 /// 插件清单及其中可以使用的贡献。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Plugin {
     /// 插件标识。
     pub id: String,
@@ -86,7 +91,7 @@ pub struct Plugin {
 }
 
 /// 一种语言可识别的扩展名和文件名。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct FileTypes {
     /// 语言标识。
     pub language: String,
@@ -97,7 +102,7 @@ pub struct FileTypes {
 }
 
 /// 一种语言使用的工具命令。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Tool {
     /// 语言标识。
     pub language: String,
@@ -300,6 +305,13 @@ impl Plugin {
             }
         }
         Ok(plugin)
+    }
+
+    /// 按界面语言 `locale` 和翻译表集合解析清单中的全部可本地化字段。
+    ///
+    /// 找不到的引用键保留原文字，并按每个缺失键向问题列表报告一次。
+    pub fn apply_locales(&mut self, locales: &LocaleTables, locale: winc_i18n::Locale) {
+        locales::apply(self, locales, locale);
     }
 }
 

@@ -119,16 +119,13 @@ fn command_references(run: &winc_config::RunConfig) -> impl Iterator<Item = Refe
         .filter_map(|(_, reference)| reference)
 }
 
-impl InstalledPlugin {
-    pub(super) fn read_contributions(&mut self) {
-        let Ok(plugin) = &mut self.manifest else {
-            return;
-        };
+impl CatalogAssets {
+    pub(super) fn load(&mut self, folder: &Path, plugin: &mut Plugin) {
         if !plugin.compatible {
             return;
         }
         for relative in &plugin.themes {
-            match ThemeEntry::load_plugin(&self.folder, relative, &plugin.id) {
+            match ThemeEntry::load_plugin(folder, relative, &plugin.id) {
                 Ok((theme, warnings)) => {
                     plugin.problems.extend(warnings);
                     self.themes.push(theme);
@@ -136,9 +133,9 @@ impl InstalledPlugin {
                 Err(error) => plugin.problems.push(error),
             }
         }
-        self.syntax = CatalogSyntax::load(&self.folder, plugin);
-        self.snippets = CatalogSnippets::load(&self.folder, plugin);
-        self.icons = interface::load_icons(&self.folder, plugin);
+        self.syntax = CatalogSyntax::load(folder, plugin);
+        self.snippets = CatalogSnippets::load(folder, plugin);
+        self.icons = interface::load_icons(folder, plugin);
     }
 }
 
@@ -181,9 +178,14 @@ impl Contributions {
         let lookup = |id: &str| winc_syntax::by_id(id).or_else(|| languages.get(id).copied());
         for (index, installed, plugin, grants) in source_plugins.clone() {
             let problems = &mut notes[index];
-            out.snippets
-                .add(&installed.snippets, &plugin.id, lookup, problems);
             let source = Arc::<str>::from(plugin.name.as_str());
+            out.snippets.add(
+                &installed.assets.snippets,
+                &plugin.id,
+                &source,
+                lookup,
+                problems,
+            );
             let saved = config.plugins_settings.get(&plugin.id);
             let values: BTreeMap<_, _> = plugin
                 .settings
@@ -276,7 +278,7 @@ impl Contributions {
                     });
                 }
             }
-            for theme in &installed.themes {
+            for theme in &installed.assets.themes {
                 if out.themes.iter().any(|entry| entry.id == theme.id) {
                     problems.push(conflict("themes", &theme.id));
                 } else {

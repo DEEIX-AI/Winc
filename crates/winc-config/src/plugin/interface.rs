@@ -43,7 +43,7 @@ pub enum ButtonLocation {
 }
 
 /// 插件菜单项及其显示条件。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Menu {
     /// 执行目标。
     pub target: KeybindingTarget,
@@ -56,7 +56,7 @@ pub struct Menu {
 }
 
 /// 插件按钮及其显示条件。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Button {
     /// 执行目标。
     pub target: KeybindingTarget,
@@ -71,7 +71,7 @@ pub struct Button {
 }
 
 /// 插件菜单项和按钮的显示条件。
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct When {
     /// 目标语言标识。
     pub languages: Option<Vec<String>>,

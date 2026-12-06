@@ -2,7 +2,7 @@
 
 use crate::Json;
 
-use super::settings::{Setting, SettingType, valid_key};
+use super::settings::{Setting, SettingType, parse_option_labels, valid_key};
 use super::variables::{ContextVariable, Reference, references};
 use super::{relative_path, text_field};
 
@@ -53,6 +53,8 @@ pub struct Input {
     pub max: Option<f64>,
     /// 选项字段的可选值列表。
     pub options: Vec<String>,
+    /// 与 `options` 对应的可选显示标签，未提供时为空。
+    pub option_labels: Vec<String>,
     /// 文件字段允许的扩展名，均为不含点号的小写字符串。
     pub extensions: Vec<String>,
 }
@@ -112,7 +114,7 @@ impl Input {
         {
             return None;
         }
-        let options = if kind == InputType::Choice {
+        let (options, option_labels) = if kind == InputType::Choice {
             let values = item.get("options")?.as_array()?;
             if values.is_empty() {
                 return None;
@@ -125,9 +127,10 @@ impl Input {
                 }
                 options.push(value);
             }
-            options
+            let option_labels = parse_option_labels(item, options.len())?;
+            (options, option_labels)
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         let extensions = match item.get("extensions") {
             Some(value) => {
@@ -157,6 +160,7 @@ impl Input {
             min,
             max,
             options,
+            option_labels,
             extensions,
         };
         if let Some(default) = &input.default
@@ -295,6 +299,23 @@ impl Input {
         let lower = ext.to_lowercase();
         self.extensions.iter().any(|allowed| allowed == &lower)
     }
+
+    /// 返回第 `index` 个选项显示的标签，未提供 `optionLabels` 时返回选项值。
+    pub fn option_label(&self, index: usize) -> Option<&str> {
+        self.option_labels
+            .get(index)
+            .or_else(|| self.options.get(index))
+            .map(String::as_str)
+    }
+
+    /// 返回选项值 `value` 对应的显示标签，未提供 `optionLabels` 或未匹配时返回 `value`。
+    pub fn label_for<'a>(&'a self, value: &'a str) -> &'a str {
+        self.options
+            .iter()
+            .position(|option| option == value)
+            .and_then(|index| self.option_labels.get(index))
+            .map_or(value, String::as_str)
+    }
 }
 
 fn allowed_field(kind: InputType, field: &str) -> bool {
@@ -305,7 +326,7 @@ fn allowed_field(kind: InputType, field: &str) -> bool {
         InputType::Text => field == "placeholder",
         InputType::Number => matches!(field, "min" | "max"),
         InputType::Boolean | InputType::Folder => false,
-        InputType::Choice => field == "options",
+        InputType::Choice => matches!(field, "options" | "optionLabels"),
         InputType::File | InputType::SaveFile => field == "extensions",
     }
 }

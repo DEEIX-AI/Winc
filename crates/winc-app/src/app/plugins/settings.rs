@@ -225,9 +225,20 @@ impl App {
         }
     }
 
-    /// 返回插件文本框或选项菜单的当前值。
+    /// 返回插件文本框或选项菜单显示的当前文字。
     pub(crate) fn plugin_value_text(&self, setting: Setting) -> Option<String> {
-        self.plugin_value(setting).map(plugin::setting_text)
+        let (installed, id, spec) = self.plugin_setting_definition(setting)?;
+        let saved = installed
+            .owns_values()
+            .then(|| self.config.plugins_settings.get(id))
+            .flatten();
+        let value = spec.value(saved);
+        if spec.kind == plugin::SettingType::Choice
+            && let Some(text) = value.as_str()
+        {
+            return Some(spec.label_for(text).to_owned());
+        }
+        Some(plugin::setting_text(value))
     }
 
     pub(in crate::app) fn set_plugin_value(&mut self, row: Setting, value: Json) {

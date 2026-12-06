@@ -18,6 +18,7 @@ mod grants;
 pub(crate) mod inputs;
 mod install;
 mod interface;
+mod locales;
 mod platforms;
 mod settings;
 mod shortcuts;
@@ -46,15 +47,23 @@ pub use install::{InstallPlugin, PluginOperation};
 pub(in crate::app) use interface::PluginTarget;
 pub(crate) use interface::{ICON_EDGE, IconResult, LargeSelection, RootEntries, VisibleButton};
 
-/// 一个安装目录及其清单读取结果。
-#[derive(Debug)]
-pub struct InstalledPlugin {
-    folder: PathBuf,
-    manifest: Result<Plugin, String>,
+/// 不随界面语言变化的插件资源。
+#[derive(Debug, Default)]
+struct CatalogAssets {
     themes: Vec<crate::theme::ThemeEntry>,
     syntax: syntax::CatalogSyntax,
     snippets: snippets::CatalogSnippets,
     icons: Vec<Option<interface::Icon>>,
+}
+
+/// 一个安装目录及其清单读取结果。
+#[derive(Debug)]
+pub struct InstalledPlugin {
+    folder: PathBuf,
+    raw_manifest: Option<Arc<Plugin>>,
+    locales: Arc<locales::LoadedLocales>,
+    manifest: Result<Plugin, String>,
+    assets: Arc<CatalogAssets>,
     development: bool,
     overridden: bool,
     duplicate: Option<String>,
@@ -65,21 +74,59 @@ impl InstalledPlugin {
         !self.overridden && self.duplicate.is_none()
     }
 
-    fn read(folder: PathBuf, development: bool) -> Self {
-        let manifest = read_manifest(&folder);
-        let mut installed = Self {
+    fn read(folder: PathBuf, development: bool, locale: winc_i18n::Locale) -> Self {
+        let mut raw = read_manifest(&folder);
+        let loaded_locales = if raw.is_ok() {
+            locales::load_locales(&folder)
+        } else {
+            locales::LoadedLocales::default()
+        };
+        let mut assets = CatalogAssets::default();
+        if let Ok(plugin) = &mut raw {
+            assets.load(&folder, plugin);
+        }
+        let locales = Arc::new(loaded_locales);
+        let (raw_manifest, manifest) = match raw {
+            Ok(plugin) => {
+                let resolved = locales::resolve(&plugin, &locales, locale);
+                (Some(Arc::new(plugin)), Ok(resolved))
+            }
+            Err(error) => (None, Err(error)),
+        };
+        Self {
             folder,
+            raw_manifest,
+            locales,
             manifest,
-            themes: Vec::new(),
-            syntax: syntax::CatalogSyntax::default(),
-            snippets: snippets::CatalogSnippets::default(),
-            icons: Vec::new(),
+            assets: Arc::new(assets),
             development,
             overridden: false,
             duplicate: None,
+        }
+    }
+
+    fn relocalize(&self, locale: winc_i18n::Locale) -> Self {
+        let manifest = match (&self.raw_manifest, &self.manifest) {
+            (Some(raw), _) => Ok(locales::resolve(raw, &self.locales, locale)),
+            (None, Err(error)) => Err(error.clone()),
+            (None, Ok(plugin)) => Ok(plugin.clone()),
         };
-        installed.read_contributions();
-        installed
+        let duplicate = self.duplicate.as_ref().map(|existing| {
+            manifest.as_ref().ok().map_or_else(
+                || existing.clone(),
+                |plugin| t!("settings-plugin-duplicate", id = plugin.id.as_str()),
+            )
+        });
+        Self {
+            folder: self.folder.clone(),
+            raw_manifest: self.raw_manifest.clone(),
+            locales: Arc::clone(&self.locales),
+            manifest,
+            assets: Arc::clone(&self.assets),
+            development: self.development,
+            overridden: self.overridden,
+            duplicate,
+        }
     }
 
     fn name(&self) -> &str {
@@ -118,6 +165,12 @@ fn read_manifest(folder: &Path) -> Result<Plugin, String> {
     Plugin::parse(&text, winc_version::VERSION)
 }
 
+fn read_localized_manifest(folder: &Path) -> Result<Plugin, String> {
+    let raw = read_manifest(folder)?;
+    let loaded = locales::load_locales(folder);
+    Ok(locales::resolve(&raw, &loaded, crate::current_locale()))
+}
+
 fn read_plugin_source(
     root: &Path,
     file: &Path,
@@ -141,6 +194,7 @@ fn read_plugin_source(
 #[derive(Debug)]
 pub struct PluginCatalog {
     folder: PathBuf,
+    locale: winc_i18n::Locale,
     plugins: Vec<InstalledPlugin>,
     problem: Option<String>,
 }
@@ -148,6 +202,7 @@ pub struct PluginCatalog {
 impl PluginCatalog {
     /// 读取已安装的插件。来自相同标识的重复目录只让第一项生效。
     pub(crate) fn load(folder: PathBuf, dev: &[PathBuf], active: impl Fn() -> bool) -> Self {
+        let locale = crate::current_locale();
         let (mut plugins, problem) = match fs::read_dir(&folder) {
             Ok(entries) => (
                 entries
@@ -160,7 +215,7 @@ impl PluginCatalog {
                                 .to_string_lossy()
                                 .starts_with(install::TEMP_PREFIX)
                     })
-                    .map(|entry| InstalledPlugin::read(entry.path(), false))
+                    .map(|entry| InstalledPlugin::read(entry.path(), false, locale))
                     .collect::<Vec<_>>(),
                 None,
             ),
@@ -170,7 +225,7 @@ impl PluginCatalog {
         plugins.extend(
             dev.iter()
                 .take_while(|_| active())
-                .map(|path| InstalledPlugin::read(path.clone(), true)),
+                .map(|path| InstalledPlugin::read(path.clone(), true, locale)),
         );
         let id = |plugin: &InstalledPlugin| plugin.manifest.as_ref().ok().map(|m| m.id.clone());
         plugins
@@ -191,8 +246,23 @@ impl PluginCatalog {
         }
         Self {
             folder,
+            locale,
             plugins,
             problem,
+        }
+    }
+
+    /// 按新的界面语言在内存中重新解析清单文本，不重新读取磁盘。
+    pub(crate) fn relocalize(&self, locale: winc_i18n::Locale) -> Self {
+        Self {
+            folder: self.folder.clone(),
+            locale,
+            plugins: self
+                .plugins
+                .iter()
+                .map(|plugin| plugin.relocalize(locale))
+                .collect(),
+            problem: self.problem.clone(),
         }
     }
 }
@@ -318,6 +388,14 @@ impl App {
 
     /// 更新安装清单，再应用本窗口的项目设置和已批准的权限。
     pub(crate) fn receive_plugins(&mut self, catalog: Option<Arc<PluginCatalog>>) {
+        let locale = crate::current_locale();
+        let catalog = catalog.map(|catalog| {
+            if catalog.locale == locale {
+                catalog
+            } else {
+                Arc::new(catalog.relocalize(locale))
+            }
+        });
         self.hits
             .reset_links
             .retain(|(setting, _)| !matches!(setting, Setting::PluginValue(..)));
@@ -384,6 +462,20 @@ impl App {
         if self.overlays.picker.open && self.picker_lists_commands() {
             self.picker_refresh();
         }
+    }
+
+    /// 界面语言切换后按已加载的翻译表立即刷新全部插件文案。
+    pub(in crate::app) fn relocalize_plugins(&mut self) {
+        let Some(catalog) = self
+            .plugins
+            .as_ref()
+            .and_then(|plugins| plugins.catalog.as_ref())
+            .map(|catalog| Arc::new(catalog.relocalize(crate::current_locale())))
+        else {
+            self.refresh_plugin_details();
+            return;
+        };
+        self.receive_plugins(Some(catalog));
     }
 
     pub(super) fn load_project_plugins(&mut self) {

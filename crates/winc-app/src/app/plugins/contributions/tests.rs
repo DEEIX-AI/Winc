@@ -10,12 +10,11 @@ fn platform_disjoint_entries_coexist_and_only_overlapping_entries_conflict() {
             .replace("ID", id)
             .replace("ENTRIES", entries);
         InstalledPlugin {
-            icons: Vec::new(),
             folder: PathBuf::new(),
+            raw_manifest: None,
+            locales: Arc::default(),
             manifest: Plugin::parse(&text, winc_version::VERSION),
-            themes: Vec::new(),
-            syntax: CatalogSyntax::default(),
-            snippets: CatalogSnippets::default(),
+            assets: Arc::default(),
             development: false,
             overridden: false,
             duplicate: None,
@@ -53,6 +52,7 @@ fn platform_disjoint_entries_coexist_and_only_overlapping_entries_conflict() {
     let plugins = Plugins {
         catalog: Some(Arc::new(PluginCatalog {
             folder: PathBuf::new(),
+            locale: crate::current_locale(),
             plugins: vec![alpha, beta],
             problem: None,
         })),

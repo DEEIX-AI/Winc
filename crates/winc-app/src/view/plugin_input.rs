@@ -332,7 +332,7 @@ fn draw_field_row(
         _ => None,
     };
     let checked = field.checked;
-    let choice = field.choice.clone();
+    let choice = field.spec.label_for(&field.choice).to_owned();
     let error = field.visible_error().map(str::to_owned);
     let has_error = error.is_some();
     let focused =

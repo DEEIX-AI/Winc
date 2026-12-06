@@ -6,7 +6,7 @@ use super::variables::has_input_reference;
 use super::{Json, relative_path, text_field, valid_id};
 
 /// 插件中的一份片段文件及其适用语言。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct SnippetFile {
     /// 语言标识或表示所有语言的星号。
     pub language: String,
@@ -24,7 +24,7 @@ impl SnippetFile {
 }
 
 /// 插件声明的快捷键。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Keybinding {
     /// 按键或组合键。
     pub key: String,
@@ -37,7 +37,7 @@ pub struct Keybinding {
 }
 
 /// 插件快捷键执行的操作。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum KeybindingTarget {
     /// 编辑器命令或插件命令标识。
     Command(String),

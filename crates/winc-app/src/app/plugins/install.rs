@@ -191,16 +191,21 @@ fn cleanup_stale_temps_locked(root: &Path) {
 
 fn inspect(source: &Path, archive: bool) -> Result<Plugin, String> {
     if !archive {
-        return read_manifest(source);
+        return read_localized_manifest(source);
     }
     let bytes = fs::read(source).map_err(io_problem)?;
     let zip = Archive::open(&bytes).map_err(|_| invalid())?;
+    let name = manifest_name(&zip).ok_or_else(invalid)?;
+    let prefix = name.strip_suffix("plugin.json").ok_or_else(invalid)?;
     let manifest = zip
-        .read_exact(manifest_name(&zip).ok_or_else(invalid)?)
+        .read_exact(name)
         .ok_or_else(invalid)?
         .map_err(|_| invalid())?;
     let manifest = std::str::from_utf8(&manifest).map_err(|_| invalid())?;
-    Plugin::parse(manifest, winc_version::VERSION)
+    let mut plugin = Plugin::parse(manifest, winc_version::VERSION)?;
+    let locales = locales::load_locales_from_zip(&zip, prefix);
+    plugin.apply_locales(&locales, crate::current_locale());
+    Ok(plugin)
 }
 
 fn installed(root: &Path, id: &str) -> Result<Option<(PathBuf, Option<String>)>, String> {

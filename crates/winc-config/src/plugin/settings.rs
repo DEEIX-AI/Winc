@@ -43,6 +43,8 @@ pub struct Setting {
     pub default: Json,
     /// 可选的字符串，按清单中的顺序排列。
     pub options: Vec<String>,
+    /// 与 `options` 对应的可选显示标签，未提供时为空。
+    pub option_labels: Vec<String>,
 }
 
 impl Setting {
@@ -60,9 +62,12 @@ impl Setting {
             "choice" => SettingType::Choice,
             _ => return None,
         };
-        let options = if kind == SettingType::Choice {
+        let (options, option_labels) = if kind == SettingType::Choice {
             let values = item.get("options")?.as_array()?;
-            let mut options = Vec::new();
+            if values.is_empty() {
+                return None;
+            }
+            let mut options = Vec::with_capacity(values.len());
             for value in values {
                 let value = crate::run::text(value)?;
                 if options.contains(&value) {
@@ -70,11 +75,12 @@ impl Setting {
                 }
                 options.push(value);
             }
-            options
-        } else if item.get("options").is_some() {
+            let option_labels = parse_option_labels(item, options.len())?;
+            (options, option_labels)
+        } else if item.get("options").is_some() || item.get("optionLabels").is_some() {
             return None;
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         let setting = Self {
             key,
@@ -83,6 +89,7 @@ impl Setting {
             kind,
             default: item.get("default")?.clone(),
             options,
+            option_labels,
         };
         setting.accepts(&setting.default).then_some(setting)
     }
@@ -116,6 +123,34 @@ impl Setting {
         };
         self.accepts(&value).then_some(value)
     }
+
+    /// 返回第 `index` 个选项显示的标签，未提供 `optionLabels` 时返回选项值。
+    pub fn option_label(&self, index: usize) -> Option<&str> {
+        self.option_labels
+            .get(index)
+            .or_else(|| self.options.get(index))
+            .map(String::as_str)
+    }
+
+    /// 返回选项值 `value` 对应的显示标签，未提供 `optionLabels` 或未匹配时返回 `value`。
+    pub fn label_for<'a>(&'a self, value: &'a str) -> &'a str {
+        self.options
+            .iter()
+            .position(|option| option == value)
+            .and_then(|index| self.option_labels.get(index))
+            .map_or(value, String::as_str)
+    }
+}
+
+pub(super) fn parse_option_labels(item: &Json, len: usize) -> Option<Vec<String>> {
+    let Some(value) = item.get("optionLabels") else {
+        return Some(Vec::new());
+    };
+    let values = value.as_array()?;
+    if values.len() != len {
+        return None;
+    }
+    values.iter().map(crate::run::text).collect()
 }
 
 /// 返回传给程序的设置文字。

@@ -251,6 +251,7 @@ fn setting_to_input(setting: &plugin::Setting) -> Input {
         min: None,
         max: None,
         options: setting.options.clone(),
+        option_labels: setting.option_labels.clone(),
         extensions: Vec::new(),
     }
 }
@@ -283,6 +284,7 @@ fn build_button_field(row: &DialogButtonRow, target: DialogCommandTarget) -> Plu
         min: None,
         max: None,
         options: Vec::new(),
+        option_labels: Vec::new(),
         extensions: Vec::new(),
     };
     let kind = PluginFieldKind::Button {

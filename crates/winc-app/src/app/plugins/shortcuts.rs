@@ -121,7 +121,7 @@ impl Shortcuts {
                         (target, name.as_str())
                     }
                     KeybindingTarget::InlineSnippet(_) => {
-                        let Some(body) = installed.snippets.inline.get(&row) else {
+                        let Some(body) = installed.assets.snippets.inline.get(&row) else {
                             continue;
                         };
                         (Some(out.add_body(body)), t!("completion-kind-snippet"))

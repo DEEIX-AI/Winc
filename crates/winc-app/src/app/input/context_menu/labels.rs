@@ -30,7 +30,7 @@ impl App {
                         .as_ref()
                         .and_then(|menu| match menu.target {
                             MenuTarget::PluginChoice(row) => {
-                                self.plugin_setting(row)?.1.options.get(index)
+                                self.plugin_setting(row)?.1.option_label(index)
                             }
                             MenuTarget::PluginInputChoice(field) => self
                                 .overlays
@@ -39,11 +39,10 @@ impl App {
                                 .fields
                                 .get(field)?
                                 .spec
-                                .options
-                                .get(index),
+                                .option_label(index),
                             _ => None,
                         });
-                MenuLabel::plain(label.map_or("", String::as_str))
+                MenuLabel::plain(label.unwrap_or(""))
             }
             MenuCommand::OpenRecent(i) | MenuCommand::RemoveRecentFolder(i) => self.recent_label(i),
             MenuCommand::GroupFolder(i, j) => self.group_folder_label(i, j),

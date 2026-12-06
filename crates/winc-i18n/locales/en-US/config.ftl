@@ -107,3 +107,6 @@ config-plugin-dialog-field-limit = { $field }: Entry { $index } exceeds the limi
 config-plugin-dialog-button-limit = { $field }: Entry { $index } exceeds the limit of { $limit } footer buttons
 config-plugin-unknown-variable = { $field }: Unknown variable { $name }
 config-plugin-uncovered-command = { $field }: Permission does not cover { $command }
+config-plugin-locale-invalid = Invalid locale file: { $file }
+config-plugin-locale-size = Locale file { $file } exceeds { $limit } bytes
+config-plugin-locale-missing-key = Missing locale key: { $key }

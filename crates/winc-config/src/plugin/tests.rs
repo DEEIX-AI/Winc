@@ -724,3 +724,344 @@ fn plugin_dialogs_limits() {
     assert!(plugin.dialogs.is_empty());
     assert_eq!(plugin.problems.len(), 2);
 }
+
+#[test]
+fn localization_resolution_and_fallback_order() {
+    let raw = r#"{
+        "id": "acme.l10n",
+        "name": "%plugin.name%",
+        "version": "1.0.0",
+        "winc": ">=0.2.0",
+        "description": "%plugin.desc%",
+        "permissions": [{"kind": "process", "command": "clang++"}],
+        "contributes": {
+            "settings": [
+                {
+                    "key": "opt",
+                    "title": "%setting.title%",
+                    "description": "%setting.desc%",
+                    "type": "choice",
+                    "options": ["%opt.raw%", "release"],
+                    "optionLabels": ["%opt.debug%", "Keep %opt.release%"],
+                    "default": "%opt.raw%"
+                }
+            ],
+            "inputs": [
+                {
+                    "key": "target",
+                    "title": "%input.title%",
+                    "description": "%missing.key%",
+                    "type": "text",
+                    "placeholder": "%input.placeholder%",
+                    "default": "%input.default%"
+                },
+                {
+                    "key": "std",
+                    "title": "Std %100%",
+                    "type": "choice",
+                    "options": ["c17", "c20"],
+                    "optionLabels": ["%std.c17%", "%std.c20%"],
+                    "default": "c20"
+                }
+            ],
+            "commands": [
+                {
+                    "id": "build",
+                    "title": "%cmd.title%",
+                    "command": "clang++",
+                    "args": ["%cmd.arg%"],
+                    "env": {"FLAG": "%cmd.env%"},
+                    "in": "terminal"
+                }
+            ],
+            "menus": [
+                {
+                    "command": "acme.l10n.build",
+                    "where": ["file"],
+                    "title": "%menu.title%",
+                    "when": {"fileNames": ["%when.file%"]}
+                }
+            ],
+            "buttons": [
+                {
+                    "command": "acme.l10n.build",
+                    "where": "statusBar",
+                    "title": "%btn.title%"
+                }
+            ],
+            "dialogs": [
+                {
+                    "id": "main",
+                    "title": "%dlg.title%",
+                    "description": "%missing.key%",
+                    "fields": [
+                        "opt",
+                        "target",
+                        "std",
+                        {
+                            "title": "%row.title%",
+                            "description": "%row.desc%",
+                            "label": "%row.label%",
+                            "command": "acme.l10n.build"
+                        }
+                    ],
+                    "footer": {
+                        "left": {"title": "%footer.left%", "command": "acme.l10n.build"},
+                        "right": [
+                            {"action": "apply", "title": "%footer.apply%"},
+                            {"title": "%footer.run%", "command": "acme.l10n.build"}
+                        ]
+                    }
+                }
+            ]
+        }
+    }"#;
+
+    let mut tables = LocaleTables::default();
+    assert!(
+        tables.insert(
+            "zh-CN",
+            parse_locale_table(
+                r#"{
+                // 精确标签覆盖
+                "plugin.name": "精确中文名",
+                "opt.debug": "调试模式",
+                "cmd.arg": "不应替换",
+                "opt.raw": "不应替换",
+                "when.file": "不应替换",
+            }"#
+            )
+            .unwrap()
+        )
+    );
+    assert!(tables.insert(
+        "zh",
+        parse_locale_table(r#"{"plugin.name":"通用中文","plugin.desc":"语言级说明"}"#).unwrap()
+    ));
+    assert!(tables.insert(
+        "zh-TW",
+        parse_locale_table(r#"{"setting.title":"同语言回退标题"}"#).unwrap()
+    ));
+    assert!(
+        tables.insert(
+            "en-US",
+            parse_locale_table(
+                r#"{
+                "setting.desc": "US fallback desc",
+                "input.title": "Target",
+                "input.placeholder": "Enter target",
+                "std.c17": "C++17",
+                "std.c20": "C++20",
+                "cmd.title": "Build",
+                "menu.title": "Menu Build",
+                "btn.title": "Btn Build",
+                "dlg.title": "Dialog Title",
+                "row.title": "Row Title",
+                "row.desc": "Row Desc",
+                "row.label": "Row Label",
+                "footer.left": "Left Cmd",
+                "footer.apply": "Apply Now",
+                "footer.run": "Run Now"
+            }"#
+            )
+            .unwrap()
+        )
+    );
+    assert!(
+        tables.insert(
+            "en",
+            parse_locale_table(
+                r#"{"setting.desc":"en base","input.placeholder":"en placeholder"}"#
+            )
+            .unwrap()
+        )
+    );
+    assert!(!tables.insert(
+        "en",
+        parse_locale_table(r#"{"en.only":"只来自 en"}"#).unwrap()
+    ));
+
+    let mut en_only = LocaleTables::default();
+    assert!(en_only.insert(
+        "en",
+        parse_locale_table(r#"{"plugin.name":"Base EN"}"#).unwrap()
+    ));
+    assert_eq!(
+        en_only.lookup(winc_i18n::Locale::ZhCn, "plugin.name"),
+        Some("Base EN")
+    );
+
+    let mut plugin = Plugin::parse(raw, "0.2.500").unwrap();
+    assert!(plugin.problems.is_empty());
+    plugin.apply_locales(&tables, winc_i18n::Locale::ZhCn);
+
+    assert_eq!(plugin.name, "精确中文名");
+    assert_eq!(plugin.description, "语言级说明");
+    assert_eq!(plugin.settings[0].title, "同语言回退标题");
+    assert_eq!(plugin.settings[0].description, "US fallback desc");
+    assert_eq!(plugin.settings[0].options, ["%opt.raw%", "release"]);
+    assert_eq!(
+        plugin.settings[0].option_labels,
+        ["调试模式", "Keep %opt.release%"]
+    );
+    assert_eq!(plugin.settings[0].default, Json::String("%opt.raw%".into()));
+
+    assert_eq!(plugin.inputs[0].title, "Target");
+    assert_eq!(plugin.inputs[0].description, "%missing.key%");
+    assert_eq!(plugin.inputs[0].placeholder, "Enter target");
+    assert_eq!(
+        plugin.inputs[0].default,
+        Some(Json::String("%input.default%".into()))
+    );
+    assert_eq!(plugin.inputs[1].title, "Std %100%");
+    assert_eq!(plugin.inputs[1].option_labels, ["C++17", "C++20"]);
+
+    assert_eq!(plugin.commands[0].run.name, "Build");
+    assert_eq!(plugin.commands[0].run.args, ["%cmd.arg%"]);
+    assert_eq!(
+        plugin.commands[0].run.env,
+        [("FLAG".to_owned(), "%cmd.env%".to_owned())]
+    );
+    assert_eq!(plugin.menus[0].title.as_deref(), Some("Menu Build"));
+    assert_eq!(
+        plugin.menus[0].when.file_names.as_deref(),
+        Some(&["%when.file%".to_owned()][..])
+    );
+    assert_eq!(plugin.buttons[0].title, "Btn Build");
+
+    let dialog = &plugin.dialogs[0];
+    assert_eq!(dialog.title, "Dialog Title");
+    assert_eq!(dialog.description, "%missing.key%");
+    match &dialog.fields[3] {
+        DialogField::Button(row) => {
+            assert_eq!(row.title, "Row Title");
+            assert_eq!(row.description, "Row Desc");
+            assert_eq!(row.label, "Row Label");
+        }
+        other => panic!("预期按钮行：{other:?}"),
+    }
+    assert_eq!(
+        dialog.footer.left,
+        Some(DialogFooterButton::Command {
+            title: "Left Cmd".into(),
+            command: "acme.l10n.build".into(),
+        })
+    );
+    assert_eq!(
+        dialog.footer.right,
+        [
+            DialogFooterButton::Apply {
+                title: Some("Apply Now".into()),
+            },
+            DialogFooterButton::Command {
+                title: "Run Now".into(),
+                command: "acme.l10n.build".into(),
+            },
+        ]
+    );
+    // 同一缺失键在两处出现时只报告一次。
+    assert_eq!(plugin.problems.len(), 1);
+    assert!(plugin.problems[0].contains("missing.key"));
+
+    // 校验语言文件解析与标签识别。
+    assert!(parse_locale_table("{").is_none());
+    assert!(parse_locale_table("[]").is_none());
+    assert!(parse_locale_table(r#"{"ok":123}"#).is_none());
+    assert!(parse_locale_table(r#"{"0bad":"x"}"#).is_none());
+    assert_eq!(
+        locale_tag_from_file_name("zh-cn.json").as_deref(),
+        Some("zh-CN")
+    );
+    assert_eq!(
+        locale_tag_from_file_name("zh-hans-cn.json").as_deref(),
+        Some("zh-Hans-CN")
+    );
+    assert!(locale_tag_from_file_name("README.md").is_none());
+    assert!(locale_tag_from_file_name("messages.json").is_none());
+    assert!(locale_tag_from_file_name("en_US.json").is_none());
+    assert!(locale_tag_from_file_name("123.json").is_none());
+}
+
+#[test]
+fn choice_option_labels_validation() {
+    let raw = r#"{
+        "id": "acme.choices",
+        "name": "Choices",
+        "version": "1.0.0",
+        "winc": ">=0.2.0",
+        "contributes": {
+            "settings": [
+                {
+                    "key": "good",
+                    "title": "Good",
+                    "type": "choice",
+                    "options": ["a", "b"],
+                    "optionLabels": ["Alpha", "Beta"],
+                    "default": "a"
+                },
+                {
+                    "key": "plain",
+                    "title": "Plain",
+                    "type": "choice",
+                    "options": ["x", "y"],
+                    "default": "x"
+                },
+                {
+                    "key": "short",
+                    "title": "Short",
+                    "type": "choice",
+                    "options": ["a", "b"],
+                    "optionLabels": ["Alpha"],
+                    "default": "a"
+                },
+                {
+                    "key": "nonString",
+                    "title": "Non string",
+                    "type": "choice",
+                    "options": ["a", "b"],
+                    "optionLabels": ["Alpha", 2],
+                    "default": "a"
+                },
+                {
+                    "key": "wrongKind",
+                    "title": "Wrong kind",
+                    "type": "string",
+                    "optionLabels": ["Alpha"],
+                    "default": "a"
+                }
+            ],
+            "inputs": [
+                {
+                    "key": "inGood",
+                    "title": "Input Good",
+                    "type": "choice",
+                    "options": ["fast", "small"],
+                    "optionLabels": ["Fast", "Small"]
+                },
+                {
+                    "key": "inLong",
+                    "title": "Input Long",
+                    "type": "choice",
+                    "options": ["fast"],
+                    "optionLabels": ["Fast", "Extra"]
+                },
+                {
+                    "key": "inText",
+                    "title": "Input Text",
+                    "type": "text",
+                    "optionLabels": ["Nope"]
+                }
+            ]
+        }
+    }"#;
+    let plugin = Plugin::parse(raw, "0.2.500").unwrap();
+    assert_eq!(plugin.settings.len(), 2);
+    assert_eq!(plugin.settings[0].option_label(1), Some("Beta"));
+    assert_eq!(plugin.settings[0].label_for("b"), "Beta");
+    assert_eq!(plugin.settings[1].option_label(1), Some("y"));
+    assert_eq!(plugin.settings[1].label_for("y"), "y");
+    assert_eq!(plugin.inputs.len(), 1);
+    assert_eq!(plugin.inputs[0].option_label(0), Some("Fast"));
+    assert_eq!(plugin.inputs[0].label_for("small"), "Small");
+    assert_eq!(plugin.problems.len(), 5);
+}

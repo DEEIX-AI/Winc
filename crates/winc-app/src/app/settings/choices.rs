@@ -89,9 +89,11 @@ impl App {
     ///
     /// 界面语言对整个进程生效，各窗口在下一帧使用新语言的文案；菜单栏在下次启动时更新。
     pub(in crate::app) fn set_locale_choice(&mut self, choice: winc_i18n::LocaleChoice) {
-        let changed = self.config.language != Some(choice);
+        let old_locale = crate::current_locale();
+        let next_locale = choice.resolve();
+        let changed = self.config.language != Some(choice) || old_locale != next_locale;
         self.config.language = Some(choice);
-        if crate::set_locale(choice.resolve()) {
+        if crate::set_locale(next_locale) {
             // 汉字改按新的语言选字形，字体要重新加载；新字体总能加载，失败时留着原来的字体。
             let _ = self.apply_fonts();
         }

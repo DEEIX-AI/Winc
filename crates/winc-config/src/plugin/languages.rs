@@ -7,7 +7,7 @@ use winc_syntax::{LanguageDefinition, definition::Def};
 use super::{FileTypes, Json, file_types, language, relative_path, strings, text_field, valid_id};
 
 /// 插件定义的一种语言及其词法规则文件。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct PluginLanguage {
     /// 清单给出的编辑元数据。
     pub definition: LanguageDefinition,

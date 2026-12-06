@@ -6,6 +6,7 @@ mod git;
 mod highlighting;
 mod inputs;
 mod interface;
+mod locales;
 mod page;
 mod snippets;
 

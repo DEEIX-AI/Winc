@@ -96,7 +96,7 @@ pub(super) fn collect_languages<'a>(
     let mut seen = std::collections::BTreeSet::new();
     let mut chosen = Vec::new();
     for (index, installed, plugin) in plugins {
-        for fragments in &installed.syntax.fragments {
+        for fragments in &installed.assets.syntax.fragments {
             if let Err(error) = sources.insert_fragments(fragments) {
                 notes[index].push(problem(&error));
             }
@@ -111,7 +111,7 @@ pub(super) fn collect_languages<'a>(
                 ));
                 continue;
             }
-            let grammar = installed.syntax.languages.get(&offset);
+            let grammar = installed.assets.syntax.languages.get(&offset);
             if let Some(grammar) = grammar
                 && let Err(error) = sources.insert_language(grammar)
             {

@@ -224,7 +224,7 @@ impl Interface {
                         title: Some(button.title.clone()),
                         when: Conditions::from(&button.when),
                     },
-                    icon: installed.icons.get(row).cloned().flatten(),
+                    icon: installed.assets.icons.get(row).cloned().flatten(),
                 });
             }
         }
