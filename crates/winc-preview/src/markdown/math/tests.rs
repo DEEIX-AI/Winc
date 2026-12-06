@@ -41,6 +41,14 @@ fn symbols_from_the_common_packages() {
 }
 
 #[test]
+fn rightleftarrows_is_a_relation() {
+    let Node::Row(nodes) = parse(r"10 \rightleftarrows 01") else {
+        panic!();
+    };
+    assert_eq!(nodes[2], sym("⇄", Class::Rel, Font::Roman));
+}
+
+#[test]
 fn fractions_roots_fences_and_ops() {
     let Node::Row(nodes) =
         parse("\\frac{a}{b} \\sqrt[3]{x} \\left( y \\right] \\sum_{i=1}^n \\int \\lim \\foo")

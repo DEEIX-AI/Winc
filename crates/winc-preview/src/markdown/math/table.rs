@@ -237,6 +237,7 @@ pub(super) fn lookup(name: &str) -> Option<(&'static str, Kind)> {
         "to" | "rightarrow" => ("→", sym(Rel)),
         "gets" | "leftarrow" => ("←", sym(Rel)),
         "leftrightarrow" => ("↔", sym(Rel)),
+        "rightleftarrows" => ("⇄", sym(Rel)),
         "Rightarrow" | "implies" => ("⇒", sym(Rel)),
         "Leftarrow" | "impliedby" => ("⇐", sym(Rel)),
         "Leftrightarrow" | "iff" => ("⇔", sym(Rel)),
