@@ -1128,6 +1128,14 @@ fn plugin_inputs_round_trip_and_limit_to_fifty_projects() {
     lru.forget_plugin_inputs(Some(&project_b), "acme.cpp");
     assert!(lru.plugin_inputs(Some(&project_b), "acme.cpp").is_none());
 
+    // 空的记住值表示该项目已确认过输入，写回后仍然保留。
+    lru.remember_plugin_inputs(Some(&project_b), "acme.cpp", BTreeMap::new(), true);
+    let confirmed = State::parse(&lru.to_json());
+    assert_eq!(
+        confirmed.plugin_inputs(Some(&project_b), "acme.cpp"),
+        Some(&BTreeMap::new())
+    );
+
     // 容错读取忽略非法插件标识、非法键和非法值类型。
     let dirty = r#"{
         "pluginInputs": [

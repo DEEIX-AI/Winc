@@ -48,6 +48,7 @@ impl App {
                     &command,
                     project.as_deref(),
                     base_dir.as_deref(),
+                    |variable| at.value(variable),
                 )
             {
                 let touch_project = project.clone();

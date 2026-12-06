@@ -72,6 +72,7 @@ impl App {
                             has_inputs: !plugin.inputs.is_empty(),
                             has_rememberable: plugin.inputs.iter().any(|input| input.remember),
                             remembered,
+                            confirmed: saved.is_some(),
                         }
                     },
                 )

@@ -55,8 +55,10 @@ pub(crate) struct PluginInputsListed {
     pub(crate) has_inputs: bool,
     /// 该插件是否声明了至少一个可记住的运行时输入。
     pub(crate) has_rememberable: bool,
-    /// 当前项目中记住的各输入项（标题与格式化后的值）。
+    /// 当前项目中与默认值不同而记住的各输入项（标题与格式化后的值）。
     pub(crate) remembered: Vec<(String, String)>,
+    /// 当前项目是否已确认过该插件的输入。
+    pub(crate) confirmed: bool,
 }
 
 /// 插件设置页用于绘制标题和问题的展示数据。
@@ -184,7 +186,7 @@ impl Listed {
         if info.has_rememberable {
             rows.push(Setting::PluginEditInputs(plugin));
         }
-        if !info.remembered.is_empty() {
+        if info.confirmed {
             rows.push(Setting::PluginForgetInputs(plugin));
         }
         rows

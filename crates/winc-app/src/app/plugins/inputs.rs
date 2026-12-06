@@ -95,6 +95,8 @@ pub(crate) struct PluginInputField {
     pub(crate) show_error: bool,
     /// 是否显示路径浏览按钮。
     pub(crate) browse: bool,
+    /// 未记住值时字段的初始值，与之相同的值提交时不记住。
+    pub(crate) default: Option<Json>,
 }
 
 impl PluginInputField {
@@ -350,6 +352,49 @@ pub(in crate::app) fn validate_json_input(
     }
 }
 
+/// 返回字段当前生效的默认值，文本模板中的设置与上下文变量已展开。
+fn input_default(
+    spec: &Input,
+    settings: &BTreeMap<String, String>,
+    context: &impl Fn(ContextVariable) -> Option<String>,
+) -> Option<Json> {
+    spec.resolve_default(
+        |key| settings.get(key).cloned(),
+        |template| {
+            plugin::substitute(template, |reference| match reference {
+                Reference::Setting(key) => settings.get(key).cloned(),
+                Reference::Context(ContextVariable::SelectionText) => None,
+                Reference::Context(variable) => context(variable),
+                Reference::Input(_) | Reference::Unknown(_) => None,
+            })
+            .unwrap_or_default()
+        },
+    )
+}
+
+/// 返回未记住值时字段的初始值。没有默认值时布尔为假，选项为第一项，文本与路径为空。
+fn initial_value(spec: &Input, default: Option<Json>) -> Option<Json> {
+    default.or_else(|| match spec.kind {
+        InputType::Boolean => Some(Json::Bool(false)),
+        InputType::Choice => spec.options.first().cloned().map(Json::String),
+        InputType::Number => None,
+        InputType::Text | InputType::File | InputType::Folder | InputType::SaveFile => {
+            Some(Json::String(String::new()))
+        }
+    })
+}
+
+/// 返回提交的值是否与字段的初始值相同。路径字段比较去掉首尾空白后的文字。
+fn same_as_initial(spec: &Input, value: &Json, initial: Option<&Json>) -> bool {
+    let Some(initial) = initial else {
+        return false;
+    };
+    if spec.is_path() {
+        return value.as_str() == initial.as_str().map(str::trim);
+    }
+    value == initial
+}
+
 fn validate_field(field: &mut PluginInputField, base_dir: Option<&Path>) {
     match validate_raw(
         &field.spec,
@@ -370,12 +415,16 @@ fn validate_field(field: &mut PluginInputField, base_dir: Option<&Path>) {
 }
 
 impl App {
-    /// 尝试直接从记住值中解析命令所需的全部输入。任一输入缺失、禁止记住或已失效时返回 `None`。
+    /// 尝试不打开对话框直接解析命令所需的全部输入。
+    ///
+    /// 仅当该项目已确认过此插件的输入时可用。记住了值的字段采用记住值，其余字段采用初始值。
+    /// 项目未确认、任一输入禁止记住、缺少初始值或取值已失效时返回 `None`。
     pub(in crate::app) fn try_remembered_command_inputs(
         &self,
         command: &PluginCommand,
         project: Option<&Path>,
         base_dir: Option<&Path>,
+        context: impl Fn(ContextVariable) -> Option<String>,
     ) -> Option<BTreeMap<String, ResolvedInput>> {
         let saved = self.state.plugin_inputs(project, &command.plugin_id)?;
         let mut resolved = BTreeMap::new();
@@ -383,8 +432,11 @@ impl App {
             if !spec.remember {
                 return None;
             }
-            let value = saved.get(&spec.key)?;
-            let item = validate_json_input(spec, value, base_dir).ok()?;
+            let value = match saved.get(&spec.key) {
+                Some(value) => value.clone(),
+                None => initial_value(spec, input_default(spec, &command.values, &context))?,
+            };
+            let item = validate_json_input(spec, &value, base_dir).ok()?;
             resolved.insert(spec.key.clone(), item);
         }
         Some(resolved)
@@ -403,21 +455,12 @@ impl App {
             .root()
             .or_else(|| context.file_dir())
             .map(Path::to_path_buf);
-        let expand = |template: &str| {
-            plugin::substitute(template, |reference| match reference {
-                Reference::Setting(key) => command.values.get(key).cloned(),
-                Reference::Context(ContextVariable::SelectionText) => None,
-                Reference::Context(variable) => context.value(variable),
-                Reference::Input(_) | Reference::Unknown(_) => None,
-            })
-            .unwrap_or_default()
-        };
-        let (fields, any_remembered) = self.build_input_fields(
+        let (fields, confirmed) = self.build_input_fields(
             &command.plugin_id,
             &command.inputs,
             project.as_deref(),
             base_dir.as_deref(),
-            expand,
+            |spec| input_default(spec, &command.values, &|variable| context.value(variable)),
         );
         let can_remember = fields.iter().any(|field| field.spec.remember);
         let title = command.command.run.name.clone();
@@ -436,7 +479,7 @@ impl App {
             base_dir,
             fields,
             can_remember,
-            can_remember && any_remembered,
+            can_remember && confirmed,
         );
     }
 
@@ -465,21 +508,12 @@ impl App {
         let base_dir = project
             .clone()
             .or_else(|| context.file_dir().map(Path::to_path_buf));
-        let expand = |template: &str| {
-            plugin::substitute(template, |reference| match reference {
-                Reference::Setting(key) => settings.get(key).cloned(),
-                Reference::Context(ContextVariable::SelectionText) => None,
-                Reference::Context(variable) => context.value(variable),
-                Reference::Input(_) | Reference::Unknown(_) => None,
-            })
-            .unwrap_or_default()
-        };
         let (fields, _) = self.build_input_fields(
             plugin_id,
             &inputs,
             project.as_deref(),
             base_dir.as_deref(),
-            expand,
+            |spec| input_default(spec, &settings, &|variable| context.value(variable)),
         );
         self.show_plugin_input_dialog(
             plugin_id.to_owned(),
@@ -534,16 +568,16 @@ impl App {
         installed.manifest.as_ref().ok()
     }
 
+    /// 构建对话框字段，并返回该项目是否已确认过此插件的输入。
     fn build_input_fields(
         &self,
         plugin_id: &str,
         specs: &[Input],
         project: Option<&Path>,
         base_dir: Option<&Path>,
-        mut expand: impl FnMut(&str) -> String,
+        default: impl Fn(&Input) -> Option<Json>,
     ) -> (Vec<PluginInputField>, bool) {
         let saved = self.state.plugin_inputs(project, plugin_id);
-        let mut any_remembered = false;
         let mut fields = Vec::with_capacity(specs.len());
         for spec in specs {
             let remembered = spec
@@ -552,49 +586,30 @@ impl App {
                 .flatten()
                 .filter(|value| spec.accepts_type(value));
             let from_remembered = remembered.is_some();
-            any_remembered |= from_remembered;
+            let initial = initial_value(spec, default(spec));
+            let value = remembered.or(initial.as_ref());
             let mut text = TextField::default();
             let mut checked = false;
             let mut choice = String::new();
             match spec.kind {
                 InputType::Boolean => {
-                    checked = remembered
-                        .and_then(Json::as_bool)
-                        .or_else(|| spec.default.as_ref().and_then(Json::as_bool))
-                        .unwrap_or(false);
+                    checked = value.and_then(Json::as_bool).unwrap_or(false);
                 }
                 InputType::Choice => {
-                    choice = remembered
-                        .and_then(Json::as_str)
-                        .map(str::to_owned)
-                        .or_else(|| {
-                            spec.default
-                                .as_ref()
-                                .and_then(Json::as_str)
-                                .map(str::to_owned)
-                        })
-                        .or_else(|| spec.options.first().cloned())
-                        .unwrap_or_default();
+                    choice = value.and_then(Json::as_str).unwrap_or_default().to_owned();
                 }
                 InputType::Number => {
-                    let initial = remembered
+                    let shown = value
                         .and_then(Json::as_number)
-                        .or_else(|| spec.default.as_ref().and_then(Json::as_number))
                         .map(|n| n.to_string())
                         .unwrap_or_default();
-                    text.set_text(&initial);
-                    text.set_caret(initial.len(), false);
+                    text.set_text(&shown);
+                    text.set_caret(shown.len(), false);
                 }
                 InputType::Text | InputType::File | InputType::Folder | InputType::SaveFile => {
-                    let initial = if let Some(value) = remembered.and_then(Json::as_str) {
-                        value.to_owned()
-                    } else if let Some(template) = spec.default.as_ref().and_then(Json::as_str) {
-                        expand(template)
-                    } else {
-                        String::new()
-                    };
-                    text.set_text(&initial);
-                    text.set_caret(initial.len(), false);
+                    let shown = value.and_then(Json::as_str).unwrap_or_default();
+                    text.set_text(shown);
+                    text.set_caret(shown.len(), false);
                 }
             }
             let browse = paths::browse_supported(spec.kind, base_dir);
@@ -607,6 +622,7 @@ impl App {
                 error: None,
                 show_error: false,
                 browse,
+                default: initial,
             };
             validate_field(&mut field, base_dir);
             if !field.valid && (from_remembered || !field.text.text().is_empty()) {
@@ -614,7 +630,7 @@ impl App {
             }
             fields.push(field);
         }
-        (fields, any_remembered)
+        (fields, saved.is_some())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -739,6 +755,7 @@ impl App {
         let base_dir = dialog.base_dir.clone();
         let mut resolved = BTreeMap::new();
         let mut to_remember = BTreeMap::new();
+        let mut asked = Vec::new();
         let mut all_ok = true;
         for field in &mut dialog.fields {
             match validate_raw(
@@ -752,7 +769,10 @@ impl App {
                     field.valid = true;
                     field.error = None;
                     if field.spec.remember {
-                        to_remember.insert(field.spec.key.clone(), item.json.clone());
+                        asked.push(field.spec.key.clone());
+                        if !same_as_initial(&field.spec, &item.json, field.default.as_ref()) {
+                            to_remember.insert(field.spec.key.clone(), item.json.clone());
+                        }
                     }
                     resolved.insert(field.spec.key.clone(), item);
                 }
@@ -807,15 +827,21 @@ impl App {
                 }
             }
             PluginInputMode::Run { command, target } => {
-                if dialog.remember && !to_remember.is_empty() {
+                if dialog.remember {
                     let save_project = project.clone();
                     let save_plugin = plugin_id.clone();
                     self.update_state(move |state| {
+                        let mut values = state
+                            .plugin_inputs(save_project.as_deref(), &save_plugin)
+                            .cloned()
+                            .unwrap_or_default();
+                        values.retain(|key, _| !asked.contains(key));
+                        values.extend(to_remember);
                         state.remember_plugin_inputs(
                             save_project.as_deref(),
                             &save_plugin,
-                            to_remember,
-                            false,
+                            values,
+                            true,
                         );
                     });
                     self.refresh_plugin_values();

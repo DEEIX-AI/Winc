@@ -484,6 +484,45 @@ fn plugin_inputs_parse_all_types_and_drop_invalid_entries() {
 }
 
 #[test]
+fn plugin_input_defaults_follow_settings_of_the_same_type() {
+    let raw = r#"{
+        "id":"acme.cpp","name":"C++ Tools","version":"1.0.0","winc":">=0.2.0",
+        "contributes":{
+            "settings":[
+                {"key":"buildDir","title":"Build dir","type":"string","default":"build"},
+                {"key":"jobs","title":"Jobs","type":"number","default":4},
+                {"key":"debug","title":"Debug","type":"boolean","default":false},
+                {"key":"std","title":"Standard","type":"choice","options":["c++17","c++20"],"default":"c++17"}
+            ],
+            "inputs":[
+                {"key":"output","title":"Output","type":"text","default":"${setting:buildDir}/app"},
+                {"key":"njobs","title":"Jobs","type":"number","default":"${setting:jobs}","max":16},
+                {"key":"symbols","title":"Debug","type":"boolean","default":"${setting:debug}"},
+                {"key":"standard","title":"Standard","type":"choice",
+                 "options":["c++17","c++20"],"default":"${setting:std}"},
+                {"key":"named","title":"Named","type":"choice",
+                 "options":["build","dist"],"default":"${setting:buildDir}"},
+                {"key":"wrongType","title":"Wrong type","type":"number","default":"${setting:debug}"},
+                {"key":"partial","title":"Partial","type":"number","default":"1${setting:jobs}"},
+                {"key":"missing","title":"Missing","type":"boolean","default":"${setting:nope}"}
+            ]
+        }
+    }"#;
+    let plugin = Plugin::parse(raw, "0.2.500").unwrap();
+    assert_eq!(plugin.inputs.len(), 5);
+    assert_eq!(plugin.problems.len(), 3);
+    let resolve = |index: usize, value: &str| {
+        plugin.inputs[index].resolve_default(|_| Some(value.to_owned()), |_| "out/app".into())
+    };
+    assert_eq!(resolve(0, ""), Some(Json::String("out/app".into())));
+    assert_eq!(resolve(1, "8"), Some(Json::Number(8.0)));
+    assert_eq!(resolve(1, "32"), None);
+    assert_eq!(resolve(2, "true"), Some(Json::Bool(true)));
+    assert_eq!(resolve(3, "c++20"), Some(Json::String("c++20".into())));
+    assert_eq!(resolve(4, "release"), None);
+}
+
+#[test]
 fn plugin_inputs_limit_and_reference_positions() {
     let mut entries = Vec::new();
     for i in 0..18 {

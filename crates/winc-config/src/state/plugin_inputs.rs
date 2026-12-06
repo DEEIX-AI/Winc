@@ -47,7 +47,7 @@ fn read_plugins_map(value: &Json) -> BTreeMap<String, BTreeMap<String, Json>> {
                     Some((key.clone(), val.clone()))
                 })
                 .collect();
-            (!values.is_empty()).then(|| (plugin_id.clone(), values))
+            Some((plugin_id.clone(), values))
         })
         .collect()
 }
@@ -143,6 +143,7 @@ impl State {
     /// 保存指定项目与插件的记住输入值，并将该项目移至最近使用列表首位。
     ///
     /// `replace` 为真时以 `values` 替换该插件在该项目下的全部记住值，否则合并更新。
+    /// 记住值为空的条目表示该项目已确认过输入，所有字段采用默认值。
     pub fn remember_plugin_inputs(
         &mut self,
         project: Option<&Path>,
@@ -157,12 +158,6 @@ impl State {
             .into_iter()
             .filter(|(key, value)| crate::plugin::valid_key(key) && valid_stored_value(value))
             .collect();
-        if filtered.is_empty() {
-            if replace {
-                self.forget_plugin_inputs(project, plugin_id);
-            }
-            return;
-        }
         let mut entry = if let Some(pos) = self
             .plugin_inputs
             .iter()

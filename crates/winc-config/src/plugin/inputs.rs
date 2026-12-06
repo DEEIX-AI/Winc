@@ -2,7 +2,7 @@
 
 use crate::Json;
 
-use super::settings::{Setting, valid_key};
+use super::settings::{Setting, SettingType, valid_key};
 use super::variables::{ContextVariable, Reference, references};
 use super::{relative_path, text_field};
 
@@ -168,13 +168,16 @@ impl Input {
     }
 
     fn valid_default(&self, value: &Json, settings: &[Setting]) -> bool {
+        if let Some(key) = setting_reference(self.kind, value) {
+            return settings
+                .iter()
+                .any(|setting| setting.key == key && self.takes_setting(setting.kind));
+        }
         if !self.accepts_value(value) {
             return false;
         }
-        if matches!(
-            self.kind,
-            InputType::Text | InputType::File | InputType::Folder | InputType::SaveFile
-        ) && let Some(text) = value.as_str()
+        if self.is_text_like()
+            && let Some(text) = value.as_str()
         {
             for (_, reference) in references(text) {
                 let Some(reference) = reference else {
@@ -194,6 +197,48 @@ impl Input {
             }
         }
         true
+    }
+
+    fn takes_setting(&self, kind: SettingType) -> bool {
+        match self.kind {
+            InputType::Number => kind == SettingType::Number,
+            InputType::Boolean => kind == SettingType::Boolean,
+            InputType::Choice => matches!(kind, SettingType::Choice | SettingType::String),
+            InputType::Text | InputType::File | InputType::Folder | InputType::SaveFile => false,
+        }
+    }
+
+    fn is_text_like(&self) -> bool {
+        matches!(
+            self.kind,
+            InputType::Text | InputType::File | InputType::Folder | InputType::SaveFile
+        )
+    }
+
+    /// 返回当前生效的默认值。
+    ///
+    /// 文本与路径字段的默认值是模板，由 `expand` 展开。数值、布尔与选项字段的默认值为
+    /// `${setting:<key>}` 时，由 `setting` 给出该设置的文字后按字段类型读取。
+    /// 没有默认值或结果不满足字段约束时返回 `None`。
+    pub fn resolve_default(
+        &self,
+        setting: impl FnOnce(&str) -> Option<String>,
+        expand: impl FnOnce(&str) -> String,
+    ) -> Option<Json> {
+        let default = self.default.as_ref()?;
+        let value = if let Some(key) = setting_reference(self.kind, default) {
+            let text = setting(key)?;
+            match self.kind {
+                InputType::Number => Json::Number(text.trim().parse().ok()?),
+                InputType::Boolean => Json::Bool(text.parse().ok()?),
+                _ => Json::String(text),
+            }
+        } else if self.is_text_like() {
+            Json::String(expand(default.as_str()?))
+        } else {
+            default.clone()
+        };
+        self.accepts_value(&value).then_some(value)
     }
 
     /// 返回该字段是否为文件或文件夹路径类型。
@@ -263,6 +308,21 @@ fn allowed_field(kind: InputType, field: &str) -> bool {
         InputType::Choice => field == "options",
         InputType::File | InputType::SaveFile => field == "extensions",
     }
+}
+
+/// 数值、布尔与选项字段的默认值恰为 `${setting:<key>}` 时返回其中的设置标识。
+fn setting_reference(kind: InputType, value: &Json) -> Option<&str> {
+    if !matches!(
+        kind,
+        InputType::Number | InputType::Boolean | InputType::Choice
+    ) {
+        return None;
+    }
+    let key = value
+        .as_str()?
+        .strip_prefix("${setting:")?
+        .strip_suffix('}')?;
+    valid_key(key).then_some(key)
 }
 
 fn valid_extension(ext: &str) -> bool {

@@ -1,5 +1,6 @@
 //! 插件运行时输入对话框、记住值、入口与快照测试。
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use winc_config::plugin::{ButtonLocation, Permission};
@@ -8,7 +9,7 @@ use winit::keyboard::ModifiersState;
 
 use super::*;
 use crate::app::input::context_menu::{MenuCommand, MenuTarget};
-use crate::app::plugins::PluginCatalog;
+use crate::app::plugins::{PluginCatalog, PluginTarget};
 use crate::layout::{PluginInputPart, Setting, SettingsPage};
 
 fn cpp_manifest() -> &'static str {
@@ -245,6 +246,137 @@ fn plugin_inputs_dialog_remember_validation_alt_and_substitution() {
     delete_for_test(&dir).unwrap();
 }
 
+fn linked_manifest() -> &'static str {
+    r#"{
+        "id": "acme.linked",
+        "name": "Linked Tools",
+        "version": "1.0.0",
+        "winc": ">=0.2.0",
+        "permissions": [{"kind": "process", "command": "clang++"}],
+        "contributes": {
+            "settings": [
+                {"key": "flags", "title": "Flags", "type": "string", "default": "-O2"},
+                {"key": "jobs", "title": "Jobs", "type": "number", "default": 4},
+                {"key": "debug", "title": "Debug", "type": "boolean", "default": false},
+                {"key": "std", "title": "Standard", "type": "choice", "options": ["c++17", "c++20"], "default": "c++17"}
+            ],
+            "inputs": [
+                {"key": "cflags", "title": "Flags", "type": "text", "default": "${setting:flags}"},
+                {"key": "njobs", "title": "Jobs", "type": "number", "default": "${setting:jobs}"},
+                {"key": "symbols", "title": "Debug", "type": "boolean", "default": "${setting:debug}"},
+                {"key": "standard", "title": "Standard", "type": "choice", "options": ["c++17", "c++20"], "default": "${setting:std}"}
+            ],
+            "commands": [
+                {
+                    "id": "build",
+                    "title": "Linked: Build",
+                    "command": "clang++",
+                    "args": ["${input:cflags}", "-j${input:njobs}", "-DDEBUG=${input:symbols}", "-std=${input:standard}"],
+                    "in": "terminal"
+                }
+            ]
+        }
+    }"#
+}
+
+#[test]
+fn plugin_inputs_follow_global_settings_until_overridden() {
+    let dir = search_folder("plugin-inputs-linked");
+    let plugins = dir.join("plugins");
+    manifest(&plugins, "linked", linked_manifest());
+    let main_cpp = dir.join("main.cpp");
+    winc_backend::fs::write(&main_cpp, b"int main() {}\n").unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_path(&main_cpp);
+    app.config.plugins_enabled = Some(true);
+    app.config.terminal_enabled = Some(true);
+    app.config.plugins_active.insert("acme.linked".into(), true);
+    app.state.approve_plugin(
+        "acme.linked",
+        "1.0.0",
+        &[Permission::Program("clang++".into())],
+    );
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(plugins, &[], || true))));
+    let root = app.editor.root().unwrap().to_path_buf();
+    let last_args = |app: &App| {
+        app.terminal
+            .queued_run_configs()
+            .last()
+            .unwrap()
+            .args
+            .clone()
+    };
+
+    // 首次运行时对话框按全局设置填好各类型字段，确认后只记下已确认，不复制默认值。
+    assert!(app.run_plugin_command(0));
+    {
+        let dialog = app.overlays.plugin_input.as_ref().unwrap();
+        assert!(!dialog.remember);
+        assert_eq!(dialog.fields[0].text.text(), "-O2");
+        assert_eq!(dialog.fields[1].text.text(), "4");
+        assert!(!dialog.fields[2].checked);
+        assert_eq!(dialog.fields[3].choice, "c++17");
+    }
+    app.overlays.plugin_input.as_mut().unwrap().remember = true;
+    app.submit_plugin_input();
+    assert_eq!(
+        last_args(&app),
+        ["-O2", "-j4", "-DDEBUG=false", "-std=c++17"]
+    );
+    assert_eq!(
+        app.state.plugin_inputs(Some(&root), "acme.linked"),
+        Some(&BTreeMap::new())
+    );
+
+    // 修改全局设置后，已确认的项目直接运行并采用新的设置值。
+    app.config.plugins_settings.insert(
+        "acme.linked".into(),
+        BTreeMap::from([
+            ("jobs".into(), Json::Number(8.0)),
+            ("debug".into(), Json::Bool(true)),
+            ("std".into(), Json::String("c++20".into())),
+        ]),
+    );
+    app.refresh_plugins();
+    assert!(app.run_plugin_command(0));
+    assert!(app.overlays.plugin_input.is_none());
+    assert_eq!(
+        last_args(&app),
+        ["-O2", "-j8", "-DDEBUG=true", "-std=c++20"]
+    );
+
+    // 只有与默认值不同的字段被记住，其余字段继续跟随全局设置。
+    assert!(app.run_plugin_command_with(0, PluginTarget::Active, true));
+    assert!(app.overlays.plugin_input.as_ref().unwrap().remember);
+    set_dialog_field(&mut app, "njobs", "2");
+    app.submit_plugin_input();
+    assert_eq!(
+        app.state.plugin_inputs(Some(&root), "acme.linked"),
+        Some(&BTreeMap::from([("njobs".into(), Json::Number(2.0))]))
+    );
+    app.config
+        .plugins_settings
+        .get_mut("acme.linked")
+        .unwrap()
+        .insert("flags".into(), Json::String("-O3".into()));
+    app.refresh_plugins();
+    assert!(app.run_plugin_command(0));
+    assert_eq!(
+        last_args(&app),
+        ["-O3", "-j2", "-DDEBUG=true", "-std=c++20"]
+    );
+
+    // 改回默认值后不再记住该字段，再次跟随全局设置。
+    assert!(app.run_plugin_command_with(0, PluginTarget::Active, true));
+    set_dialog_field(&mut app, "njobs", "8");
+    app.submit_plugin_input();
+    assert_eq!(
+        app.state.plugin_inputs(Some(&root), "acme.linked"),
+        Some(&BTreeMap::new())
+    );
+    delete_for_test(&dir).unwrap();
+}
+
 #[test]
 fn plugin_inputs_settings_palette_menu_folder_and_disable() {
     let dir = search_folder("plugin-inputs-entries");
@@ -458,6 +590,7 @@ fn plugin_inputs_dialog_cpp_snapshot() {
                         error: None,
                         show_error: false,
                         browse: false,
+                        default: None,
                     });
             }
         }
