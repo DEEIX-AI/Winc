@@ -122,6 +122,7 @@ fn vscode_keybindings_add_and_remove_keys() {
   { "key": "cmd+j", "command": "workbench.action.navigateBack" },
   { "key": "cmd+j", "command": "-workbench.action.navigateBack" },
   { "key": "shift+cmd+backspace", "command": "deleteFile" },
+  { "key": "shift+cmd+b", "command": "workbench.action.toggleAuxiliaryBar" },
 ]"#,
     );
     let imported = vscode::read(&dir, Os::Mac).unwrap();
@@ -141,6 +142,10 @@ fn vscode_keybindings_add_and_remove_keys() {
     assert_eq!(
         keys(custom, Action::DeleteFilePermanently).unwrap(),
         ["alt+cmd+backspace", "shift+cmd+backspace"]
+    );
+    assert_eq!(
+        keys(custom, Action::ToggleOtherTerminalPanel).unwrap(),
+        ["alt+cmd+b", "shift+cmd+b"]
     );
 
     // 没有 `keybindings.json`：只换用 VS Code 方案；格式不对时说明原因。

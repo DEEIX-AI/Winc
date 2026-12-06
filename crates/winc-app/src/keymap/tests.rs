@@ -508,10 +508,18 @@ fn vscode_key_labels_per_system() {
             runs(Os::Mac, Mods::META, KeyCode::Char('j'), context),
             Some(Action::ToggleTerminalPanel)
         );
+        assert_eq!(
+            runs(Os::Mac, Mods::ALT | Mods::META, KeyCode::Char('b'), context),
+            Some(Action::ToggleOtherTerminalPanel)
+        );
         for os in [Os::Windows, Os::Linux] {
             assert_eq!(
                 runs(os, Mods::CTRL, KeyCode::Char('j'), context),
                 Some(Action::ToggleTerminalPanel)
+            );
+            assert_eq!(
+                runs(os, Mods::CTRL | Mods::ALT, KeyCode::Char('b'), context),
+                Some(Action::ToggleOtherTerminalPanel)
             );
         }
     }

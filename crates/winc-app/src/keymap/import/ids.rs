@@ -563,6 +563,11 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         &["workbench.action.togglePanel"],
     ),
     (
+        ToggleOtherTerminalPanel,
+        &[],
+        &["workbench.action.toggleAuxiliaryBar"],
+    ),
+    (
         RunConfiguration,
         &["Run", "RunClass"],
         &["workbench.action.debug.run"],
