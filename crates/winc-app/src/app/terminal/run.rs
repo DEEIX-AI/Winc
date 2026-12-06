@@ -56,6 +56,11 @@ pub(crate) struct RunEntry {
 }
 
 impl RunEntry {
+    /// 展开配置后使用的工作目录。
+    pub(in crate::app) fn working_directory(&self) -> PathBuf {
+        run_working_directory(&self.config, &self.folder)
+    }
+
     /// 是否是同一个配置：所属目录和名字相同（内容可能已经改了）。
     fn same(&self, folder: &Path, name: &str) -> bool {
         self.plugin.is_none() && self.folder == folder && self.config.name == name
@@ -267,10 +272,7 @@ fn run_launch_mode(
     terminal: bool,
     plugin: bool,
 ) -> (Launch, Env) {
-    let dir = config
-        .cwd
-        .as_ref()
-        .map_or(root.to_path_buf(), |cwd| root.join(cwd));
+    let dir = run_working_directory(config, root);
     if let Some(at) = winc_backend::locate(&dir) {
         return (plugin::remote_run_launch(&at, config, terminal), env);
     }
@@ -336,6 +338,13 @@ fn run_launch_mode(
         }
     }
     (launch, env)
+}
+
+fn run_working_directory(config: &RunConfig, root: &Path) -> PathBuf {
+    config
+        .cwd
+        .as_ref()
+        .map_or_else(|| root.to_path_buf(), |cwd| root.join(cwd))
 }
 
 /// 记录用户同意运行 `config` 时使用的键：同一个文件中的各配置分别记录。

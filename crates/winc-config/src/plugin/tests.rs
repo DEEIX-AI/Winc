@@ -71,6 +71,149 @@ fn manifest_validation() {
 }
 
 #[test]
+fn command_options_validate_fields_and_combinations() {
+    let manifest = |mode: &str, options: &str| {
+        Plugin::parse(
+            &format!(
+                r#"{{
+                    "id":"acme.commands","name":"Commands","version":"1.0.0","winc":">=0.2.0",
+                    "permissions":["process"],"contributes":{{
+                        "inputs":[{{"key":"text","title":"Text","type":"text"}}],
+                        "commands":[{{
+                            "id":"run","title":"Run","command":"echo ${{files:paths}}",
+                            "in":"{mode}"{options}
+                        }}]
+                    }}
+                }}"#
+            ),
+            "0.2.500",
+        )
+        .unwrap()
+    };
+    let pattern = r#"{"regexp":"^([^:]+):([0-9]+):(.+)$","file":1,"line":2,"message":3}"#;
+    let plugin = manifest(
+        "background",
+        &format!(
+            r#", "stdin":"document","output":{{"to":"newDocument","language":"rust"}},
+                "save":"all","args":["${{files:names}}"],"problemPattern":[{pattern}]"#
+        ),
+    );
+    assert!(plugin.problems.is_empty(), "{:?}", plugin.problems);
+    let command = &plugin.commands[0];
+    assert_eq!(command.stdin, CommandStdin::Document);
+    assert_eq!(
+        command.output,
+        CommandOutput::NewDocument {
+            language: Some("rust".to_owned()),
+        }
+    );
+    assert_eq!(command.save, CommandSave::All);
+    assert_eq!(command.run.args, ["${files:names}"]);
+    let matched = command.problem_patterns[0]
+        .captures("src/lib.rs:2:message")
+        .unwrap();
+    assert_eq!(
+        (matched.file, matched.line, matched.message),
+        ("src/lib.rs", 2, "message")
+    );
+
+    let plugin = manifest(
+        "background",
+        r#", "runOnSave":{"languages":["rust"]},"output":"notify","save":"file""#,
+    );
+    assert!(plugin.problems.is_empty(), "{:?}", plugin.problems);
+    assert_eq!(
+        plugin.commands[0]
+            .run_on_save
+            .as_ref()
+            .unwrap()
+            .languages
+            .as_deref(),
+        Some(&["rust".to_owned()][..])
+    );
+    let plugin = manifest(
+        "background",
+        r#", "output":{"to":"open","path":"out/${file:stem}.pdf"}"#,
+    );
+    assert!(plugin.problems.is_empty(), "{:?}", plugin.problems);
+    assert_eq!(
+        plugin.commands[0].output,
+        CommandOutput::Open {
+            path: "out/${file:stem}.pdf".to_owned(),
+        }
+    );
+    let plugin = manifest(
+        "terminal",
+        &format!(r#", "problemPattern":{pattern},"save":"file""#),
+    );
+    assert!(plugin.problems.is_empty(), "{:?}", plugin.problems);
+    assert_eq!(plugin.commands[0].stdin, CommandStdin::None);
+    assert_eq!(plugin.commands[0].output, CommandOutput::Notify);
+    assert_eq!(plugin.commands[0].problem_patterns.len(), 1);
+
+    for (mode, options) in [
+        ("terminal", r#", "stdin":"none""#),
+        ("terminal", r#", "output":"notify""#),
+        ("terminal", r#", "runOnSave":true"#),
+        ("background", r#", "stdin":true"#),
+        ("background", r#", "save":"allFiles""#),
+        ("background", r#", "output":"open""#),
+        (
+            "background",
+            r#", "output":{"to":"open","path":"../escape"}"#,
+        ),
+        (
+            "background",
+            r#", "output":{"to":"open","path":"${files:paths}"}"#,
+        ),
+        (
+            "background",
+            r#", "output":{"to":"newDocument","language":"Rust"}"#,
+        ),
+        (
+            "background",
+            r#", "output":{"to":"notify","language":"rust"}"#,
+        ),
+        ("background", r#", "cwd":"${files:paths}""#),
+        ("background", r#", "env":{"TARGETS":"${files:names}"}"#),
+        ("background", r#", "args":["--files=${files:paths}"]"#),
+        ("background", r#", "runOnSave":false"#),
+        ("background", r#", "runOnSave":{"language":"rust"}"#),
+        (
+            "background",
+            r#", "runOnSave":true,"output":"replaceDocument""#,
+        ),
+        (
+            "background",
+            r#", "runOnSave":true,"args":["${input:text}"]"#,
+        ),
+        (
+            "background",
+            r#", "runOnSave":true,"env":{"TEXT":"${selection:text}"}"#,
+        ),
+        ("background", r#", "runOnSave":true,"stdin":"selection""#),
+    ] {
+        let plugin = manifest(mode, options);
+        assert!(plugin.commands.is_empty(), "{mode} {options}");
+        assert_eq!(plugin.problems.len(), 1, "{mode} {options}");
+    }
+
+    for invalid in [
+        pattern.replace("^([^:]+)", "["),
+        pattern.replace("^([^:]+)", &"a".repeat(1024)),
+        pattern.replace(r#""file":1"#, r#""file":0"#),
+        pattern.replace(r#""line":2"#, r#""line":2.5"#),
+        pattern.replace(r#""message":3"#, r#""message":9"#),
+        pattern.replace(r#","message":3"#, ""),
+        format!("[{pattern},{pattern},{pattern},{pattern},{pattern}]"),
+    ] {
+        let plugin = manifest("background", &format!(r#", "problemPattern":{invalid}"#));
+        assert!(plugin.commands.is_empty(), "{invalid}");
+        assert_eq!(plugin.problems.len(), 1, "{invalid}");
+    }
+}
+
+#[test]
 fn narrow_process_permissions_follow_the_execution_mode() {
     let grants = [Permission::Program("ruff".to_owned())];
     for (line, windows, shell, tool) in [

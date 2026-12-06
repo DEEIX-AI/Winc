@@ -168,6 +168,23 @@ pub(crate) fn run_watched(
     {
         return run_remote(command, dir, input, timeout, cancel);
     }
+    let (status, [stdout, stderr]) = run_local(command, input, timeout, cancel, watch, MAX_OUTPUT);
+    Ok(Output {
+        status: status?,
+        stdout,
+        stderr,
+    })
+}
+
+fn run_local(
+    command: &mut Command,
+    input: Vec<u8>,
+    timeout: Duration,
+    cancel: &Cancel,
+    watch: Option<Watch>,
+    stdout_limit: usize,
+) -> (Result<ExitStatus, RunError>, [Vec<u8>; 2]) {
+    let failed = |error| (Err(error), Default::default());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(command, 0);
     // Windows 上图形程序启动命令行工具时，默认会弹出控制台窗口；`CREATE_NO_WINDOW`（0x0800_0000）
@@ -182,14 +199,17 @@ pub(crate) fn run_watched(
         Stdio::piped()
     };
     command.stdin(stdin).stdout(Stdio::piped());
-    let mut child = spawn(command).map_err(RunError::Spawn)?;
+    let mut child = match spawn(command) {
+        Ok(child) => child,
+        Err(error) => return failed(RunError::Spawn(error)),
+    };
     let pid = child.id();
     let deadline = Instant::now() + timeout;
     let too_large = Arc::new(AtomicBool::new(false));
 
     if !cancel.started(pid) {
         let _ = child.wait();
-        return Err(RunError::Cancelled);
+        return failed(RunError::Cancelled);
     }
     // 无论从哪条路径返回（包括等待输出超时而提前返回），都要清除登记的进程号：进程已被回收，
     // 其号码可能被其他程序复用，之后再取消时不能去杀该进程组。
@@ -220,13 +240,14 @@ pub(crate) fn run_watched(
             .map(|p| Box::new(p) as Box<dyn Read + Send>),
     ]
     .into_iter()
-    .map(|pipe| {
+    .zip([stdout_limit, MAX_OUTPUT])
+    .map(|(pipe, limit)| {
         let (sender, receiver) = mpsc::channel();
         let too_large = too_large.clone();
         let watch = watch.clone();
         if let Some(pipe) = pipe {
             thread::spawn(move || {
-                let _ = sender.send(read_capped(pipe, pid, &too_large, watch.as_ref()));
+                let _ = sender.send(read_capped(pipe, pid, &too_large, watch.as_ref(), limit));
             });
         } else {
             let _ = sender.send(Vec::new());
@@ -240,51 +261,47 @@ pub(crate) fn run_watched(
         let _ = sender.send(child.wait());
     });
 
-    let mut timed_out = false;
     let status = match exited.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
         Ok(status) => status,
         Err(_) => {
-            timed_out = true;
             kill_group(pid);
-            exited.recv().map_err(|_| RunError::Timeout)?
+            let _ = exited.recv();
+            return collect_after_exit(readers, pid, deadline, Err(RunError::Timeout));
         }
     };
 
-    // 程序退出后，输出管道可能仍被它遗留在后台的子进程占用：先等待 `GRACE`，仍未释放就终止
-    // 进程组，再最多等到 `deadline`（至少再等 `GRACE`）。
-    let mut outputs = Vec::new();
-    for receiver in &readers {
-        let output = match receiver.recv_timeout(GRACE) {
-            Ok(output) => output,
+    let (mut status, outputs) =
+        collect_after_exit(readers, pid, deadline, status.map_err(RunError::Spawn));
+    drop(finished);
+    if cancel.is_cancelled() {
+        status = Err(RunError::Cancelled);
+    } else if too_large.load(Ordering::Relaxed) {
+        status = Err(RunError::TooLarge);
+    }
+    (status, outputs)
+}
+
+fn collect_after_exit(
+    readers: Vec<mpsc::Receiver<Vec<u8>>>,
+    pid: u32,
+    deadline: Instant,
+    mut status: Result<ExitStatus, RunError>,
+) -> (Result<ExitStatus, RunError>, [Vec<u8>; 2]) {
+    let mut outputs = [Vec::new(), Vec::new()];
+    for (output, receiver) in outputs.iter_mut().zip(readers) {
+        match receiver.recv_timeout(GRACE) {
+            Ok(bytes) => *output = bytes,
             Err(_) => {
                 kill_group(pid);
                 let left = deadline.saturating_duration_since(Instant::now());
-                receiver
-                    .recv_timeout(left.max(GRACE))
-                    .map_err(|_| RunError::Timeout)?
+                match receiver.recv_timeout(left.max(GRACE)) {
+                    Ok(bytes) => *output = bytes,
+                    Err(_) => status = Err(RunError::Timeout),
+                }
             }
-        };
-        outputs.push(output);
+        }
     }
-    drop(finished);
-
-    if cancel.is_cancelled() {
-        return Err(RunError::Cancelled);
-    }
-    if timed_out {
-        return Err(RunError::Timeout);
-    }
-    if too_large.load(Ordering::Relaxed) {
-        return Err(RunError::TooLarge);
-    }
-    let status = status.map_err(RunError::Spawn)?;
-    let stderr = outputs.pop().unwrap_or_default();
-    let stdout = outputs.pop().unwrap_or_default();
-    Ok(Output {
-        status,
-        stdout,
-        stderr,
-    })
+    (status, outputs)
 }
 
 /// 把 `command` 的程序、参数和显式设置的环境变量换成在远端运行的命令，标准输入为 `input`。
@@ -420,7 +437,7 @@ fn exit_status(code: Option<i32>) -> ExitStatus {
     }
 }
 
-/// 读取管道直到关闭，最多读 [`MAX_OUTPUT`] 字节，返回已读到的内容；每读到一段先交给 `watch`。
+/// 读取管道直到关闭，最多读 `limit` 字节，返回已读到的内容。每读到一段先交给 `watch`。
 ///
 /// 超过上限时设置 `too_large` 并终止进程组 `pid`。
 fn read_capped(
@@ -428,6 +445,7 @@ fn read_capped(
     pid: u32,
     too_large: &AtomicBool,
     watch: Option<&Watch>,
+    limit: usize,
 ) -> Vec<u8> {
     let mut out = Vec::new();
     // 每次读 64 KiB，与常见的管道缓冲区大小相当，读满一次的等待即可返回。
@@ -435,7 +453,8 @@ fn read_capped(
     loop {
         match pipe.read(&mut buffer) {
             Ok(0) => break,
-            Ok(n) if out.len() + n > MAX_OUTPUT => {
+            Ok(n) if out.len() + n > limit => {
+                out.extend_from_slice(&buffer[..limit - out.len()]);
                 too_large.store(true, Ordering::Relaxed);
                 kill_group(pid);
                 break;
@@ -490,8 +509,21 @@ pub(crate) use stream::{Stream, StreamError};
 #[cfg(all(test, unix))]
 mod tests;
 
-/// 运行后台命令。失败时返回原因及输出的末尾。
-pub fn background_failure(command: &mut Command) -> Option<String> {
+/// 插件命令允许接收的 UTF-8 输入和标准输出的字节上限。
+pub const PLUGIN_TEXT_LIMIT: usize = 16 << 20;
+
+/// 后台插件命令捕获的输出与失败原因。
+pub struct BackgroundOutput {
+    /// 标准输出，无法解码的字节替换为 Unicode 替换字符。
+    pub stdout: String,
+    /// 标准错误。
+    pub stderr: String,
+    /// 失败时的原因及输出末尾。
+    pub failure: Option<String>,
+}
+
+/// 运行已配置的后台插件命令，写入输入并分别收集两路输出。
+pub fn capture_background(command: &mut Command, input: Vec<u8>) -> BackgroundOutput {
     use std::collections::VecDeque;
     use std::sync::{Mutex, PoisonError};
 
@@ -506,24 +538,41 @@ pub fn background_failure(command: &mut Command) -> Option<String> {
         last.extend(data);
     });
     command.stderr(Stdio::piped());
-    let status = run_watched(
+    let (status, [stdout, stderr]) = run_local(
         command,
-        Vec::new(),
+        input,
         Duration::from_secs(3600),
         &Cancel::default(),
         Some(watch),
+        PLUGIN_TEXT_LIMIT,
     );
     let failure = match status {
-        Ok(output) if output.status.success() => return None,
-        Ok(output) => output.status.to_string(),
-        Err(error) => error.to_string(),
+        Ok(status) if status.success() => None,
+        failure => {
+            let reason = match failure {
+                Ok(status) => status.to_string(),
+                Err(RunError::TooLarge) if stdout.len() == PLUGIN_TEXT_LIMIT => {
+                    t!("settings-plugin-command-output-too-large").to_owned()
+                }
+                Err(error) => error.to_string(),
+            };
+            let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+            let text = String::from_utf8_lossy(last.make_contiguous());
+            let text = text.trim();
+            Some(if text.is_empty() {
+                reason
+            } else {
+                format!("{reason}\n{text}")
+            })
+        }
     };
-    let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
-    let text = String::from_utf8_lossy(last.make_contiguous());
-    let text = text.trim();
-    Some(if text.is_empty() {
-        failure
-    } else {
-        format!("{failure}\n{text}")
-    })
+    let decode = |bytes| {
+        String::from_utf8(bytes)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+    };
+    BackgroundOutput {
+        stdout: decode(stdout),
+        stderr: decode(stderr),
+        failure,
+    }
 }

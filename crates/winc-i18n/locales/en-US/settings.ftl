@@ -690,6 +690,22 @@ settings-plugin-conflict = Another plugin already provides { $target } in { $fie
 settings-plugin-invalid-binding = Invalid shortcut { $key } for { $command }.
 settings-tool-from-plugin = From { $name }
 settings-plugin-command-failed = { $title } failed · { $detail }
+settings-plugin-command-document-required = The command needs an open document.
+settings-plugin-command-selection-required = The command needs a non-empty selection.
+settings-plugin-command-input-too-large = The command input exceeds 16 MiB.
+settings-plugin-command-output-too-large = The command output exceeds 16 MiB.
+settings-plugin-command-document-changed = The document changed while the command was running. The output was discarded.
+settings-plugin-command-output-edit-failed = Could not apply the command output to the document.
+settings-plugin-command-output-path = The output path must resolve to a file within the command's base directory.
+settings-plugin-command-output-language = The output language { $language } is unavailable.
+settings-plugin-command-output-clipboard = Command output copied to the clipboard.
+settings-plugin-command-output-missing = The command's output file was not found at { $path }.
+settings-plugin-command-output-open-failed = Could not open the command's output file at { $path } · { $error }
+plugin-command-problems-found =
+    { $count ->
+        [one] One problem found
+       *[other] { $count } problems found
+    }
 settings-plugin-overridden = Overridden by development plugin
 settings-plugin-development = Development
 settings-plugin-unknown-language = Unknown language { $id }

@@ -193,7 +193,9 @@ pub(crate) fn parse_fields(
     for (key, value) in object {
         match key.as_str() {
             "name" | "command" => {}
-            "id" | "title" | "in" if plugin => {}
+            "id" | "title" | "in" | "platforms" | "stdin" | "output" | "save"
+            | "problemPattern" | "runOnSave"
+                if plugin => {}
             "cwd" if plugin && *value == Json::Null => {}
             "args" => {
                 let args = value.as_array()?.iter().map(text);

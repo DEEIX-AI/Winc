@@ -1,0 +1,109 @@
+//! 插件命令的诊断发布及其与服务器诊断的并存测试。
+
+use winc_config::plugin::Permission;
+use winc_lsp::{Diagnostic, Position, PositionEncoding, Range, Severity, SyncKind};
+
+use super::*;
+use crate::app::terminal::run::RunEntry;
+
+#[test]
+fn plugin_command_problems_replace_only_their_previous_diagnostics() {
+    let dir = search_folder("plugin-command-problems");
+    let root = dir.join("plugins");
+    manifest(
+        &root,
+        "example",
+        r#"{
+            "id":"example","name":"Example checker","version":"1.0.0","winc":">=0.2.0",
+            "permissions":["process"],
+            "contributes":{"commands":[{
+                "id":"check","title":"Check","command":"checker","in":"background","cwd":"src",
+                "problemPattern":{
+                    "regexp":"^([^|]+)\\|(\\d+)\\|(\\d+)\\|(\\d+)\\|([^|]+)\\|([^|]+)\\|(.*)$",
+                    "file":1,"line":2,"column":3,"endColumn":4,"severity":5,"code":6,"message":7
+                }
+            }]}
+        }"#,
+    );
+    let src = dir.join("src");
+    winc_backend::fs::create_dir_all(&src).unwrap();
+    let file = src.join("a.txt");
+    winc_backend::fs::write(&file, b"first\nsecond line\n").unwrap();
+    let mut app = app_with(&dir, false);
+    app.editor.open(&file);
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("example".into(), true);
+    app.state
+        .approve_plugin("example", "1.0.0", &[Permission::Process]);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
+    let command = app.plugin_command(0).unwrap();
+    let entry = RunEntry {
+        config: command.command.run.clone(),
+        folder: dir.clone(),
+        detected: false,
+        plugin: Some(Box::new(command.clone())),
+    };
+
+    let first = app.begin_plugin_problems(&entry).unwrap();
+    let first = first.collect("", "\x1b[31ma.txt|2|2|5|WARN|W12|Check this\x1b[0m");
+    assert_eq!(first.count(), 1);
+    app.finish_plugin_problems(first);
+    let doc = app.editor.active_mut().unwrap();
+    assert!(!doc.lsp_attached());
+    let (range, item) = doc.diagnostics(0..2).next().unwrap();
+    assert_eq!(range, 7..10);
+    assert_eq!(item.severity, Some(Severity::Warning));
+    assert_eq!(item.code.as_deref(), Some("W12"));
+    assert_eq!(item.source.as_deref(), Some("Example checker"));
+    assert_eq!(item.message, "Check this");
+
+    let point = Position {
+        line: 0,
+        character: 0,
+    };
+    let server_item = Diagnostic {
+        range: Range {
+            start: point,
+            end: point,
+        },
+        severity: Some(Severity::Error),
+        message: "Server error".into(),
+        source: Some("Server".into()),
+        code: None,
+        tags: Default::default(),
+    };
+    doc.attach_lsp(1, PositionEncoding::Utf32, SyncKind::None)
+        .unwrap();
+    assert!(doc.set_lsp_diagnostics(1, doc.revision, vec![server_item]));
+    assert_eq!(doc.diagnostics(0..2).count(), 2);
+
+    let older = app.begin_plugin_problems(&entry).unwrap();
+    let newer = app.begin_plugin_problems(&entry).unwrap();
+    app.finish_plugin_problems(newer.collect("a.txt|1|2|3|note|N20|A note", ""));
+    app.finish_plugin_problems(older.collect("", "a.txt|2|1|2|error|E12|Old result"));
+    let doc = app.editor.active().unwrap();
+    let diagnostic = doc.plugin_diagnostics(0..2).next().unwrap();
+    assert_eq!(diagnostic.0, 1..2);
+    assert_eq!(diagnostic.1.severity, Some(Severity::Information));
+    assert_eq!(doc.diagnostics(0..2).count(), 2);
+
+    let clear = app.begin_plugin_problems(&entry).unwrap();
+    app.finish_plugin_problems(clear.collect("No problems", ""));
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.diagnostics(0..2).count(), 1);
+    assert_eq!(
+        doc.lsp_diagnostics(0..2).next().unwrap().1.message,
+        "Server error"
+    );
+
+    let last = app.begin_plugin_problems(&entry).unwrap();
+    app.finish_plugin_problems(last.collect("a.txt|1|2|3|hint|H12|Current", ""));
+    assert_eq!(app.editor.active().unwrap().diagnostics(0..2).count(), 2);
+    let late = app.begin_plugin_problems(&entry).unwrap();
+    app.config.plugins_active.insert("example".into(), false);
+    app.refresh_plugins();
+    assert_eq!(app.editor.active().unwrap().diagnostics(0..2).count(), 1);
+    app.finish_plugin_problems(late.collect("a.txt|1|2|3|hint|H12|Disabled", ""));
+    assert_eq!(app.editor.active().unwrap().diagnostics(0..2).count(), 1);
+    delete_for_test(&dir).unwrap();
+}

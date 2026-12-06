@@ -152,19 +152,23 @@ impl App {
         Some((hit.index, hit.close.inset(-2.0, -2.0).contains(x, y)))
     }
 
+    pub(in crate::app) fn open_preloaded_path(&mut self, path: &Path, opened: winc_editor::Opened) {
+        self.open_file(path, false, false, Some(opened));
+    }
+
     /// 打开文件或目录 `path`（拖入窗口的，或在「打开」面板中选择的）。
     ///
     /// 文件总会打开一个标签，无法打开的在编辑区中说明原因；只打开该文件，还没有打开目录时
     /// 不把它所在的目录当作项目打开（那可能是「下载」或主目录）。目录见 [`Self::open_folder`]。
     /// 文件在预览标签中时，该标签成为普通标签。
     pub(crate) fn open_path(&mut self, path: &Path) {
-        self.open_file(path, false, false);
+        self.open_file(path, false, false, None);
     }
 
     /// 打开命令行给出的文件或目录 `path`，同 [`Self::open_path`]；文件不存在时打开对应该路径的
     /// 新文件，保存时才写入磁盘（见 [`winc_editor::Editor::open_tab_or_new`]）。
     pub(in crate::app) fn open_path_or_new(&mut self, path: &Path) {
-        self.open_file(path, false, true);
+        self.open_file(path, false, true, None);
     }
 
     /// 从窗口外（命令行、文件管理器、程序坞、拖入、「打开」面板）或最近列表打开了文件
@@ -183,7 +187,7 @@ impl App {
     ///
     /// 文件已打开时切换到其标签；否则替换现有的预览标签，没有预览标签时新建一个。
     pub(in crate::app) fn preview_path(&mut self, path: &Path) {
-        self.open_file(path, true, false);
+        self.open_file(path, true, false, None);
     }
 
     /// 设置中是否启用了预览标签（`tree.previewOnClick`）。
@@ -289,7 +293,13 @@ impl App {
 
     /// 打开文件或目录 `path`；`preview` 为真时在预览标签中打开文件（见 [`Self::preview_path`]），
     /// `new` 为真时文件不存在则打开新文件（见 [`Self::open_path_or_new`]）。
-    fn open_file(&mut self, path: &Path, preview: bool, new: bool) {
+    fn open_file(
+        &mut self,
+        path: &Path,
+        preview: bool,
+        new: bool,
+        opened: Option<winc_editor::Opened>,
+    ) {
         if self.is_folder(path) {
             self.open_folder(path);
             return;
@@ -326,7 +336,11 @@ impl App {
             }
             self.preview_tab = Some(id);
         }
-        self.load_active_in_background();
+        if let Some((opened, job)) = opened.zip(self.editor.begin_load(index)) {
+            self.accept_loaded_file(id, job.with_opened(opened));
+        } else {
+            self.load_active_in_background();
+        }
 
         self.make_room_for_editor();
         self.focus = Focus::Editor;
@@ -708,6 +722,26 @@ impl App {
         self.request_redraw();
     }
 
+    pub(in crate::app) fn new_file_with_text(
+        &mut self,
+        text: String,
+        language: Option<&'static winc_syntax::Language>,
+    ) {
+        let id = self.editor.allocate_id();
+        let mut doc = winc_editor::Document::empty(id);
+        doc.replace_text_range(0..0, text, Selection::point(0));
+        if let Some(rope) = doc.text().rope() {
+            doc.line_ending = winc_core::text::LineEnding::detect(rope);
+        }
+        self.editor.insert_document(doc);
+        if let Some(language) = language.or_else(|| self.default_language()) {
+            self.editor.choose_active_language(language);
+        }
+        self.focus = Focus::Editor;
+        self.relayout();
+        self.request_redraw();
+    }
+
     /// 返回设置的新建文件的默认语言；未设置或没有这种语言时为 `None`。
     pub(crate) fn default_language(&self) -> Option<&'static winc_syntax::Language> {
         let id = self.config.default_language.as_deref()?;
@@ -1040,6 +1074,7 @@ impl App {
                 {
                     self.rescan_tree_paths(std::slice::from_ref(&path));
                 }
+                self.run_plugins_after_save(id);
                 true
             }
             // 另存为的新位置不以管理员身份重试：那是用户刚选的地方，可以换一个。

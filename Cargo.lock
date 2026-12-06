@@ -3422,6 +3422,7 @@ dependencies = [
 name = "winc-config"
 version = "0.0.0"
 dependencies = [
+ "regex",
  "winc-backend",
  "winc-i18n",
  "winc-syntax",

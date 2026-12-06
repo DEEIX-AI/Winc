@@ -5,6 +5,7 @@
 //! 送回的按发出它的窗口（[`WindowKey`]），属于整个应用的事件交给当前窗口。每处理完一个事件，
 //! 本层统一办理跨窗口的事情：新建窗口、切到前台（[`Request`]）、同步设置、去掉关掉的窗口。
 
+mod plugin_runs;
 mod plugin_watch;
 mod quit;
 mod theme_watch;
@@ -211,6 +212,8 @@ pub struct Shared {
     pub(crate) lsp_asked: RefCell<std::collections::HashSet<String>>,
     /// 各窗口共用的语言服务器进程：每个根目录和命令只启动一个进程。
     pub(crate) lsp: Rc<RefCell<crate::app::lsp::Hub>>,
+    /// 各窗口共用的保存后命令运行记录。
+    pub(crate) plugin_save_runs: RefCell<crate::app::plugins::save_commands::SaveRuns>,
     /// 各窗口打开的目录；每处理完一个事件刷新一次。
     roots: RefCell<Vec<(WindowKey, PathBuf)>>,
     /// 各窗口加入工作区的附加目录；与 `roots` 一同刷新。
@@ -1243,6 +1246,9 @@ impl ApplicationHandler<Envelope> for Winc {
             }
             // 语言服务器由各窗口共用：取出事件后在收尾时交给各窗口。
             UserEvent::Lsp(wake) => self.shared.lsp.borrow_mut().drain(Some(wake)),
+            UserEvent::PluginCommandFinished(done) => {
+                self.plugin_command_finished(event_loop, envelope.to, done);
+            }
             UserEvent::PluginsLoaded(started, catalog) => self.apply_plugins(started, catalog),
             UserEvent::RefreshPlugins => self.refresh_plugin_watch(),
             UserEvent::ThemesLoaded(started, loaded) => {

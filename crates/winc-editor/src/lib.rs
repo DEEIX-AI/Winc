@@ -963,16 +963,23 @@ impl LoadJob {
 
     /// 读取文件；耗时与文件大小成正比，在后台线程上调用。
     pub fn run(self) -> LoadedFile {
+        let opened = if self.hex {
+            Document::read_hex(&self.path)
+        } else {
+            Document::read(
+                &self.path,
+                self.as_text,
+                self.encoding,
+                Some(&self.progress),
+            )
+        };
+        self.with_opened(opened)
+    }
+
+    /// 将已读取的文件交给读取任务对应的标签。
+    pub fn with_opened(self, opened: Opened) -> LoadedFile {
         LoadedFile {
-            opened: match self.hex {
-                true => Document::read_hex(&self.path),
-                false => Document::read(
-                    &self.path,
-                    self.as_text,
-                    self.encoding,
-                    Some(&self.progress),
-                ),
-            },
+            opened,
             id: self.id,
             path: self.path,
             encoding: self.encoding,

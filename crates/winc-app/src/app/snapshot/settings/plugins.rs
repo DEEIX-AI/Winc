@@ -1,5 +1,6 @@
 //! 插件页及工具选择。
 
+mod commands;
 mod community;
 mod dialogs;
 mod git;
@@ -8,6 +9,7 @@ mod inputs;
 mod interface;
 mod locales;
 mod page;
+mod problems;
 mod snippets;
 
 use std::sync::Arc;

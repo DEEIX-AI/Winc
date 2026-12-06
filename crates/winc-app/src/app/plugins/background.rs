@@ -1,0 +1,325 @@
+//! 处理后台插件命令的输出与完成事件。
+
+use std::ops::Range;
+
+use winc_config::plugin::{CommandOutput, CommandStdin};
+use winc_editor::shell::PLUGIN_TEXT_LIMIT;
+
+use super::problems::{PluginProblemRun, PluginProblemsResult};
+use super::save_commands::SaveRunKey;
+use super::*;
+
+mod open;
+
+pub(in crate::app) enum Destination {
+    Notify,
+    Edit(Edit),
+    NewDocument(Option<String>),
+    Clipboard,
+    Open { base: PathBuf, relative: String },
+}
+
+pub(in crate::app) struct Edit {
+    id: DocumentId,
+    revision: u64,
+    range: Range<usize>,
+    caret: Option<(usize, usize)>,
+    trim_break: bool,
+}
+
+pub(in crate::app) struct BackgroundCommand {
+    pub(in crate::app) input: Vec<u8>,
+    pub(in crate::app) destination: Destination,
+    pub(in crate::app) save_run: Option<SaveRunKey>,
+}
+
+enum Effect {
+    None,
+    Edit {
+        edit: Box<Edit>,
+        text: String,
+    },
+    NewDocument {
+        language: Option<String>,
+        text: String,
+    },
+    Clipboard(String),
+    Open(open::OutputFile),
+}
+
+/// 一次后台插件命令的输出、诊断和后续操作。
+pub(crate) struct PluginCommandFinished {
+    title: String,
+    failure: Option<String>,
+    problems: Option<PluginProblemsResult>,
+    effect: Effect,
+    save_run: Option<SaveRunKey>,
+}
+
+impl PluginCommandFinished {
+    pub(crate) fn take_save_run(&mut self) -> Option<SaveRunKey> {
+        self.save_run.take()
+    }
+}
+
+impl std::fmt::Debug for PluginCommandFinished {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PluginCommandFinished")
+            .field("title", &self.title)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Destination {
+    pub(in crate::app) fn from_command(
+        output: &CommandOutput,
+        doc: Option<&winc_editor::Document>,
+        base: &Path,
+        expand: impl FnOnce(&str) -> Option<String>,
+    ) -> Result<Self, &'static str> {
+        let edit = |doc: Option<&winc_editor::Document>| {
+            let doc = doc.ok_or(t!("settings-plugin-command-document-required"))?;
+            if let Some(reason) = doc.readonly_reason() {
+                return Err(reason);
+            }
+            let (range, caret, trim_break) = match output {
+                CommandOutput::ReplaceSelection => {
+                    let range = doc.selection.range();
+                    if range.is_empty() {
+                        return Err(t!("settings-plugin-command-selection-required"));
+                    }
+                    let last = doc.text().substring(range.end - 1, range.end);
+                    (range, None, trailing_break(&last).is_none())
+                }
+                CommandOutput::Insert => {
+                    let at = doc.selection.head;
+                    (at..at, None, true)
+                }
+                _ => {
+                    let head = doc.selection.head;
+                    let line = doc.text().line_of(head);
+                    let column = head - doc.text().line_start(line);
+                    (0..doc.text().end_pos(), Some((line, column)), false)
+                }
+            };
+            Ok(Self::Edit(Edit {
+                id: doc.id,
+                revision: doc.revision,
+                range,
+                caret,
+                trim_break,
+            }))
+        };
+        Ok(match output {
+            CommandOutput::Notify => Self::Notify,
+            CommandOutput::NewDocument { language } => Self::NewDocument(language.clone()),
+            CommandOutput::Clipboard => Self::Clipboard,
+            CommandOutput::Open { path } => {
+                let relative = expand(path)
+                    .filter(|path| winc_config::plugin::relative_path(path).is_some())
+                    .ok_or(t!("settings-plugin-command-output-path"))?;
+                Self::Open {
+                    base: base.to_path_buf(),
+                    relative,
+                }
+            }
+            CommandOutput::ReplaceSelection
+            | CommandOutput::Insert
+            | CommandOutput::ReplaceDocument => {
+                return edit(doc);
+            }
+        })
+    }
+
+    fn finish(self, text: String) -> Effect {
+        match self {
+            Self::Notify => Effect::None,
+            Self::Edit(edit) => Effect::Edit {
+                edit: Box::new(edit),
+                text,
+            },
+            Self::NewDocument(language) => Effect::NewDocument { language, text },
+            Self::Clipboard => Effect::Clipboard(text),
+            Self::Open { base, relative } => Effect::Open(open::OutputFile::read(&base, &relative)),
+        }
+    }
+}
+
+pub(in crate::app) fn command_input(
+    stdin: CommandStdin,
+    doc: Option<&winc_editor::Document>,
+) -> Result<Vec<u8>, &'static str> {
+    if stdin == CommandStdin::None {
+        return Ok(Vec::new());
+    }
+    let doc = doc.ok_or(t!("settings-plugin-command-document-required"))?;
+    let range = if stdin == CommandStdin::Selection {
+        let range = doc.selection.range();
+        if range.is_empty() {
+            return Err(t!("settings-plugin-command-selection-required"));
+        }
+        range
+    } else {
+        0..doc.text().end_pos()
+    };
+    doc.text()
+        .text_range(range.start, range.end, PLUGIN_TEXT_LIMIT as u64)
+        .map(String::into_bytes)
+        .ok_or(t!("settings-plugin-command-input-too-large"))
+}
+
+impl BackgroundCommand {
+    pub(in crate::app) fn finish(
+        self,
+        title: String,
+        problems: Option<PluginProblemRun>,
+        output: winc_editor::shell::BackgroundOutput,
+    ) -> PluginCommandFinished {
+        let problems = problems.map(|run| run.collect(&output.stdout, &output.stderr));
+        let effect = if output.failure.is_none() {
+            self.destination.finish(output.stdout)
+        } else {
+            Effect::None
+        };
+        PluginCommandFinished {
+            title,
+            failure: output.failure,
+            problems,
+            effect,
+            save_run: self.save_run,
+        }
+    }
+}
+
+fn trailing_break(text: &str) -> Option<&str> {
+    text.strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix(['\r', '\n']))
+}
+
+fn trim_single_break(text: &mut String) {
+    if let Some(trimmed) = trailing_break(text)
+        && trailing_break(trimmed).is_none()
+    {
+        text.truncate(trimmed.len());
+    }
+}
+
+fn replace_text(
+    doc: &mut winc_editor::Document,
+    range: Range<usize>,
+    text: String,
+    caret: Option<(usize, usize)>,
+) -> bool {
+    let after = if let Some((line, column)) = caret {
+        let next = ropey::Rope::from_str(&text);
+        Selection::point(next.line_col_to_pos(line.min(next.line_count() - 1), column))
+    } else {
+        Selection::point(range.start + text.chars().count())
+    };
+    doc.replace_text_range(range, text, after)
+}
+
+impl App {
+    pub(in crate::app) fn finish_background_plugin_command(&mut self, done: PluginCommandFinished) {
+        let count = done.problems.as_ref().map(PluginProblemsResult::count);
+        if let Some(problems) = done.problems {
+            self.finish_plugin_problems(problems);
+        }
+        if let Some(mut detail) = done.failure {
+            if let Some(count) = count {
+                detail.push('\n');
+                detail.push_str(&t!("plugin-command-problems-found", count = count));
+            }
+            self.notify(
+                NoticeKind::Error,
+                t!(
+                    "settings-plugin-command-failed",
+                    title = done.title,
+                    detail = detail
+                ),
+            );
+        } else {
+            self.apply_plugin_command_effect(done.effect);
+        }
+        #[cfg(test)]
+        if let Some(key) = done.save_run {
+            self.finish_plugin_save_run(key);
+        }
+    }
+
+    fn apply_plugin_command_effect(&mut self, effect: Effect) {
+        match effect {
+            Effect::None => {}
+            Effect::Edit { edit, mut text } => {
+                let Some(doc) = self
+                    .editor
+                    .document_mut(edit.id)
+                    .filter(|doc| doc.revision == edit.revision && !doc.in_provisional())
+                else {
+                    self.notify(
+                        NoticeKind::Warning,
+                        t!("settings-plugin-command-document-changed"),
+                    );
+                    return;
+                };
+                if let Some(reason) = doc.readonly_reason() {
+                    self.notify(NoticeKind::Warning, reason);
+                    return;
+                }
+                if edit.trim_break {
+                    trim_single_break(&mut text);
+                }
+                if !replace_text(doc, edit.range, text, edit.caret) {
+                    self.notify(
+                        NoticeKind::Error,
+                        t!("settings-plugin-command-output-edit-failed"),
+                    );
+                    return;
+                }
+                if self.editor.active().is_some_and(|doc| doc.id == edit.id) {
+                    self.relayout();
+                    self.ensure_caret_visible();
+                    self.reset_blink();
+                }
+                self.request_redraw();
+            }
+            Effect::NewDocument { language, text } => {
+                let language = match language {
+                    Some(id) => {
+                        let Some(language) =
+                            self.editor.languages().iter().copied().find(|l| l.id == id)
+                        else {
+                            self.notify(
+                                NoticeKind::Error,
+                                t!("settings-plugin-command-output-language", language = id),
+                            );
+                            return;
+                        };
+                        Some(language)
+                    }
+                    None => None,
+                };
+                self.new_file_with_text(text, language);
+            }
+            Effect::Clipboard(text) => {
+                if self.clipboard.set_text(text, false) {
+                    self.flash(t!("settings-plugin-command-output-clipboard"));
+                } else {
+                    self.notify(NoticeKind::Error, t!("editor-paste-clipboard-unavailable"));
+                }
+            }
+            Effect::Open(result) => match result {
+                open::OutputFile::Editor(path, opened) => self.open_preloaded_path(&path, *opened),
+                open::OutputFile::External(path) => self.open_with_default_app(&path),
+                open::OutputFile::Error(message) => self.notify(NoticeKind::Error, message),
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+pub(in crate::app) struct TestBackgroundCommand {
+    pub(in crate::app) entry: crate::app::terminal::run::RunEntry,
+    pub(in crate::app) command: BackgroundCommand,
+    pub(in crate::app) problems: Option<PluginProblemRun>,
+}

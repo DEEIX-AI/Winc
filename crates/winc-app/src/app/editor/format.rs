@@ -907,9 +907,11 @@ impl App {
             .partition::<Vec<_>, _>(|(d, _)| *d == id);
         self.format.notes = others;
         let Some(name) = self.editor.document(id).map(|d| d.name().into_owned()) else {
+            self.plugin_command_save_done(id, false);
             return;
         };
         if !self.save_document(id, None) {
+            self.plugin_command_save_done(id, false);
             return;
         }
         if !notes.is_empty() {
@@ -917,6 +919,7 @@ impl App {
             let notes = notes.join(t!("format-note-separator"));
             self.flash(t!("format-saved-with-notes", name = name, notes = notes));
         }
+        self.plugin_command_save_done(id, true);
         if let Some(prompt) = closing {
             self.save_then_close(prompt);
         }
@@ -967,6 +970,7 @@ impl App {
 
     /// 标签关闭时停止该标签的格式化并丢弃结果；正在后台选择工具的，选好后也不运行。
     pub(in crate::app) fn cancel_format(&mut self, id: DocumentId) {
+        self.plugin_command_save_done(id, false);
         if let Some(index) = self.format.running.iter().position(|r| r.id == id) {
             self.format.running.remove(index).cancel.cancel();
         }

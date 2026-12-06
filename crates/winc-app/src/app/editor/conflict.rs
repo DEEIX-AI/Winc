@@ -179,11 +179,25 @@ impl App {
     /// 是否需要先确认才能保存文档 `id`：保存会覆盖其他程序对磁盘文件所做的修改时，弹出提示框
     /// 询问，返回 `true`，由回答决定是否继续保存。
     pub(in crate::app) fn confirm_overwrite(&mut self, id: DocumentId, as_is: bool) -> bool {
-        let Some(doc) = self.editor.document_mut(id) else {
-            return false;
-        };
+        self.confirm_overwrite_for(id, as_is, false).is_some()
+    }
+
+    pub(in crate::app) fn confirm_plugin_command_overwrite(
+        &mut self,
+        id: DocumentId,
+    ) -> Option<bool> {
+        self.confirm_overwrite_for(id, false, true)
+    }
+
+    fn confirm_overwrite_for(
+        &mut self,
+        id: DocumentId,
+        as_is: bool,
+        plugin_command: bool,
+    ) -> Option<bool> {
+        let doc = self.editor.document_mut(id)?;
         if !doc.check_overwrite() {
-            return false;
+            return None;
         }
         let name = doc.name().into_owned();
         self.request_redraw();
@@ -202,15 +216,20 @@ impl App {
             let message = t!("git-disk-conflict-modified", name = name.as_str());
             let detail = t!("git-disk-conflict-modified-detail");
             // 没有弹出时不保存，并说明原因。
-            self.show_alert(&message, detail, buttons, None, move |index, _| {
-                let choice = match index {
-                    0 => OverwriteChoice::Compare,
-                    2 => OverwriteChoice::Overwrite(as_is),
-                    _ => OverwriteChoice::Cancel,
-                };
-                Some(UserEvent::Overwrite(id, choice))
-            });
-            return true;
+            return Some(
+                self.show_alert(&message, detail, buttons, None, move |index, _| {
+                    let choice = match index {
+                        0 => OverwriteChoice::Compare,
+                        2 => OverwriteChoice::Overwrite(as_is),
+                        _ => OverwriteChoice::Cancel,
+                    };
+                    Some(if plugin_command {
+                        UserEvent::PluginCommandOverwrite(id, choice)
+                    } else {
+                        UserEvent::Overwrite(id, choice)
+                    })
+                }),
+            );
         }
 
         // 没有窗口（测试中）时不保存：冲突卡片上可以选择保留哪一边，之后再保存。
@@ -218,7 +237,24 @@ impl App {
             NoticeKind::Warning,
             t!("git-disk-conflict-choose-first", name = name),
         );
-        true
+        Some(false)
+    }
+
+    pub(in crate::app) fn answer_plugin_command_overwrite(
+        &mut self,
+        id: DocumentId,
+        choice: OverwriteChoice,
+    ) {
+        if matches!(choice, OverwriteChoice::Overwrite(_)) {
+            if let Some(doc) = self.editor.document_mut(id) {
+                doc.keep_mine();
+            }
+            self.plugin_command_overwrite_confirmed(id);
+        } else {
+            self.plugin_command_save_done(id, false);
+            self.answer_overwrite(id, choice);
+        }
+        self.request_redraw();
     }
 
     /// 处理保存冲突文档时提示框上的选择。

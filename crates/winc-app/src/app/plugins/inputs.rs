@@ -11,7 +11,7 @@ use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
 
 use super::contributions::PluginCommand;
-use super::interface::PluginTarget;
+use super::interface::{OwnedPluginTarget, PluginTarget};
 use super::*;
 use crate::app::input::context_menu::{MenuTarget, menu_below};
 use crate::app::workspace::files::Pick;
@@ -28,39 +28,6 @@ pub(in crate::app) struct ResolvedInput {
     pub(in crate::app) substituted: String,
     /// 文件夹字段解析出的后端访问路径，供 `cwd` 作为起点使用。
     pub(in crate::app) folder: Option<PathBuf>,
-}
-
-/// 独立保存的命令触发目标，在对话框打开期间保留右键点击的对象。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum OwnedPluginTarget {
-    /// 当前活动文档。
-    Active,
-    /// 文件树中的文件。
-    File(PathBuf),
-    /// 文件树中的目录。
-    Folder(PathBuf),
-    /// 标签栏中的文档标签。
-    Tab(DocumentId),
-}
-
-impl OwnedPluginTarget {
-    pub(in crate::app) fn from_target(target: PluginTarget<'_>) -> Self {
-        match target {
-            PluginTarget::Active => Self::Active,
-            PluginTarget::File(path) => Self::File(path.to_path_buf()),
-            PluginTarget::Folder(path) => Self::Folder(path.to_path_buf()),
-            PluginTarget::Tab(id) => Self::Tab(id),
-        }
-    }
-
-    pub(in crate::app) fn as_target(&self) -> PluginTarget<'_> {
-        match self {
-            Self::Active => PluginTarget::Active,
-            Self::File(path) => PluginTarget::File(path),
-            Self::Folder(path) => PluginTarget::Folder(path),
-            Self::Tab(id) => PluginTarget::Tab(*id),
-        }
-    }
 }
 
 /// 插件输入对话框的工作模式。

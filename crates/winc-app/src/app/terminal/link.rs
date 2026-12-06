@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use super::App;
 use super::blocks::path_from_bytes;
 use super::locate::{locations, position, url_across};
-use super::tab::{TermTab, cells_text};
+use super::tab::{TermTab, cells_text, col_at, logical_text};
 use crate::app::NoticeKind;
 use crate::system;
 use cpui_render::Rect;
@@ -220,6 +220,9 @@ fn link_at(
     exists: &dyn Fn(&Path, bool) -> bool,
 ) -> Option<(usize, usize, Target)> {
     let text = tab.line(line)?;
+    if let Some(link) = plugin_problem_at(tab, logical_text(text), col) {
+        return Some(link);
+    }
     if let Some(link) = osc8_at(tab, text, col, root) {
         return link;
     }
@@ -261,6 +264,29 @@ fn link_at(
             path,
             line: found.line,
             col: found.col,
+        },
+    ))
+}
+
+fn plugin_problem_at(tab: &TermTab, text: &str, col: usize) -> Option<(usize, usize, Target)> {
+    use crate::app::plugins::{problems::resolve_path, program_platform};
+
+    let run = tab.run.as_ref()?;
+    let patterns = &run.plugin.as_ref()?.command.problem_patterns;
+    let problem = patterns.iter().find_map(|pattern| pattern.captures(text))?;
+    let end = col_at(text, text.len());
+    if col >= end {
+        return None;
+    }
+    let cwd = run.working_directory();
+    let path = resolve_path(&cwd, program_platform(Some(&cwd)), problem.file)?;
+    Some((
+        0,
+        end,
+        Target::File {
+            path,
+            line: Some(problem.line),
+            col: problem.column,
         },
     ))
 }

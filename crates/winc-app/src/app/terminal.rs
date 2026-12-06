@@ -14,6 +14,7 @@ mod editor;
 mod find;
 pub(crate) mod groups;
 mod helper;
+pub(in crate::app) use helper::reported_path;
 mod keys;
 pub(crate) mod link;
 pub(crate) mod local_paste;

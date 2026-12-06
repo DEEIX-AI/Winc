@@ -215,3 +215,68 @@ fn plugin_menus_follow_locations_selection_and_platform() {
     assert!(!details.contains("menus.foreign"));
     delete_for_test(&dir).unwrap();
 }
+
+#[test]
+fn plugin_tree_menus_check_each_selected_target() {
+    let dir = search_folder("plugin-tree-selection");
+    let plugins = dir.join("plugins");
+    manifest(
+        &plugins,
+        "targets",
+        r#"{
+            "id":"targets","name":"Targets","version":"1.0.0","winc":">=0.2.0",
+            "permissions":["process"],
+            "contributes":{
+                "commands":[
+                    {"id":"many","title":"Many","command":"echo ${files:paths}",
+                     "in":"background"},
+                    {"id":"mixed","title":"Mixed","command":"echo ${files:names} ${file:dir}",
+                     "in":"background"},
+                    {"id":"simple","title":"Simple","command":"echo simple",
+                     "in":"background"}
+                ],
+                "menus":[
+                    {"command":"targets.many","where":["file","folder"]},
+                    {"command":"targets.many","where":["file"]},
+                    {"command":"targets.many","where":["file","folder"],
+                     "when":{"extensions":["rs"]}},
+                    {"command":"targets.mixed","where":["file","folder"]},
+                    {"command":"targets.simple","where":["file","folder"]},
+                    {"command":"selectAll","where":["file","folder"]}
+                ]
+            }
+        }"#,
+    );
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("targets".into(), true);
+    app.state.approve_plugin(
+        "targets",
+        "1.0.0",
+        &[winc_config::plugin::Permission::Process],
+    );
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(plugins, &[], || true))));
+
+    let file = dir.join("short.rs");
+    let menu = MenuTarget::Tree(Some(file.clone()));
+    for (other, expected) in [
+        (dir.join("a.txt"), &[0, 1][..]),
+        (dir.join("src"), &[0][..]),
+    ] {
+        app.editor
+            .workspace
+            .as_mut()
+            .unwrap()
+            .select_paths(&[file.clone(), other]);
+        let mut entries = Vec::new();
+        app.add_plugin_menu(&menu, &mut entries);
+        assert_eq!(
+            entries,
+            expected
+                .iter()
+                .map(|&index| MenuEntry::Item(MenuCommand::PluginContribution(index), true))
+                .collect::<Vec<_>>()
+        );
+    }
+    delete_for_test(&dir).unwrap();
+}

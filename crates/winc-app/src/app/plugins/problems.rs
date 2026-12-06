@@ -1,0 +1,299 @@
+//! 收集插件命令中的诊断并按命令更新文档。
+
+use std::collections::{BTreeMap, HashMap, hash_map::Entry};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use winc_config::plugin::{Platform, ProblemMatch, ProblemPattern};
+use winc_editor::{DocumentId, FolderLinks};
+use winc_lsp::{Diagnostic, Position, Range, Severity};
+
+use super::App;
+use crate::app::terminal::{reported_path, run::RunEntry};
+
+const MAX_PROBLEMS: usize = 1000;
+
+type Files = BTreeMap<PathBuf, Vec<Diagnostic>>;
+
+#[derive(Debug, Default)]
+pub(super) struct PluginProblems {
+    project: Option<PathBuf>,
+    commands: BTreeMap<String, Published>,
+    next_source: u64,
+}
+
+#[derive(Debug)]
+struct Published {
+    source: u64,
+    instance: Arc<()>,
+    started: u64,
+    finished: u64,
+    files: Files,
+}
+
+/// 某个后台命令开始时记录的匹配规则和诊断来源。
+pub(in crate::app) struct PluginProblemRun {
+    command: String,
+    source: Arc<str>,
+    instance: Arc<()>,
+    started: u64,
+    cwd: PathBuf,
+    platform: Option<Platform>,
+    links: FolderLinks,
+    patterns: Vec<ProblemPattern>,
+}
+
+/// 后台命令的诊断匹配结果，返回窗口后替换同一命令此前发布的结果。
+#[derive(Debug)]
+pub struct PluginProblemsResult {
+    command: String,
+    instance: Arc<()>,
+    started: u64,
+    files: Files,
+    count: usize,
+}
+
+impl PluginProblemsResult {
+    pub(in crate::app) fn count(&self) -> usize {
+        self.count
+    }
+}
+
+impl PluginProblemRun {
+    pub(in crate::app) fn collect(self, stdout: &str, stderr: &str) -> PluginProblemsResult {
+        let stdout = winc_pty::strip_ansi(stdout);
+        let stderr = winc_pty::strip_ansi(stderr);
+        let mut paths = HashMap::new();
+        let items = stdout.lines().chain(stderr.lines()).flat_map(|line| {
+            self.patterns
+                .iter()
+                .filter_map(move |pattern| pattern.captures(line))
+        });
+        let mut files = Files::new();
+        let mut count = 0;
+        for item in items {
+            let path = match paths.entry(item.file) {
+                Entry::Occupied(found) => found.into_mut(),
+                Entry::Vacant(missing) => {
+                    let Some(path) = resolve_path(&self.cwd, self.platform, item.file) else {
+                        continue;
+                    };
+                    missing.insert(self.links.document_path(&path))
+                }
+            };
+            files
+                .entry(path.clone())
+                .or_default()
+                .push(diagnostic(item, &self.source));
+            count += 1;
+            if count == MAX_PROBLEMS {
+                break;
+            }
+        }
+        PluginProblemsResult {
+            command: self.command,
+            instance: self.instance,
+            started: self.started,
+            files,
+            count,
+        }
+    }
+}
+
+impl App {
+    pub(in crate::app) fn begin_plugin_problems(
+        &mut self,
+        entry: &RunEntry,
+    ) -> Option<PluginProblemRun> {
+        let command = entry.plugin.as_ref()?;
+        if command.command.terminal || command.command.problem_patterns.is_empty() {
+            return None;
+        }
+        self.clear_plugin_problems_if_project_changed();
+        let state = &mut self.plugins.as_mut()?.problems;
+        let published = state.commands.entry(command.id.clone()).or_insert_with(|| {
+            state.next_source += 1;
+            Published {
+                source: state.next_source,
+                instance: Arc::new(()),
+                started: 0,
+                finished: 0,
+                files: Files::new(),
+            }
+        });
+        published.started += 1;
+        let cwd = entry.working_directory();
+        Some(PluginProblemRun {
+            command: command.id.clone(),
+            source: Arc::clone(&command.source),
+            instance: Arc::clone(&published.instance),
+            started: published.started,
+            platform: super::program_platform(Some(&cwd)),
+            cwd,
+            links: self.editor.folder_links(),
+            patterns: command.command.problem_patterns.clone(),
+        })
+    }
+
+    pub(in crate::app) fn finish_plugin_problems(&mut self, result: PluginProblemsResult) {
+        self.clear_plugin_problems_if_project_changed();
+        let Some(state) = self.plugins.as_mut().map(|plugins| &mut plugins.problems) else {
+            return;
+        };
+        let Some(published) = state.commands.get_mut(&result.command).filter(|published| {
+            Arc::ptr_eq(&published.instance, &result.instance)
+                && result.started > published.finished
+        }) else {
+            return;
+        };
+        published.finished = result.started;
+        let changed = !(published.files.is_empty() && result.files.is_empty());
+        published.files = result.files;
+        if changed {
+            for doc in &mut self.editor.documents {
+                let items = doc.path.as_ref().and_then(|path| published.files.get(path));
+                doc.set_plugin_diagnostics(published.source, items.map_or(&[], Vec::as_slice));
+            }
+            self.plugin_diagnostics_changed();
+        }
+    }
+
+    pub(in crate::app) fn apply_plugin_problems_to_document(&mut self, id: DocumentId) {
+        let Some(state) = self.plugins.as_ref().map(|plugins| &plugins.problems) else {
+            return;
+        };
+        let Some(doc) = self.editor.document_mut(id) else {
+            return;
+        };
+        for published in state.commands.values() {
+            if let Some(items) = doc.path.as_ref().and_then(|path| published.files.get(path)) {
+                doc.set_plugin_diagnostics(published.source, items);
+            }
+        }
+    }
+
+    pub(in crate::app) fn plugin_problem_items(
+        &self,
+    ) -> impl Iterator<Item = (&Path, &Diagnostic)> {
+        self.plugins
+            .iter()
+            .flat_map(|plugins| plugins.problems.commands.values())
+            .flat_map(|published| {
+                published
+                    .files
+                    .iter()
+                    .flat_map(|(path, items)| items.iter().map(|item| (path.as_path(), item)))
+            })
+    }
+
+    pub(super) fn clear_plugin_problems_if_project_changed(&mut self) {
+        let Some(state) = self.plugins.as_mut().map(|plugins| &mut plugins.problems) else {
+            return;
+        };
+        if state.project.as_deref() != self.editor.root() {
+            let removed = std::mem::take(state);
+            state.project = self.editor.root().map(Path::to_path_buf);
+            self.remove_plugin_problems(removed);
+        }
+    }
+
+    pub(super) fn prune_plugin_problems(&mut self) {
+        let Some(plugins) = &mut self.plugins else {
+            return;
+        };
+        let mut sources = Vec::new();
+        plugins.problems.commands.retain(|id, published| {
+            let keep = plugins.active.command_ids.get(id).is_some_and(|indices| {
+                indices.iter().any(|&index| {
+                    !plugins.active.commands[index]
+                        .command
+                        .problem_patterns
+                        .is_empty()
+                })
+            });
+            if !keep && !published.files.is_empty() {
+                sources.push(published.source);
+            }
+            keep
+        });
+        self.clear_plugin_problem_sources(&sources);
+    }
+
+    pub(super) fn remove_plugin_problems(&mut self, state: PluginProblems) {
+        let sources: Vec<_> = state
+            .commands
+            .into_values()
+            .filter_map(|published| (!published.files.is_empty()).then_some(published.source))
+            .collect();
+        self.clear_plugin_problem_sources(&sources);
+    }
+
+    fn clear_plugin_problem_sources(&mut self, sources: &[u64]) {
+        if sources.is_empty() {
+            return;
+        }
+        for doc in &mut self.editor.documents {
+            for &source in sources {
+                doc.set_plugin_diagnostics(source, &[]);
+            }
+        }
+        self.plugin_diagnostics_changed();
+    }
+}
+
+/// 解析程序报告的路径。远端路径始终在运行命令的连接上解释。
+pub(in crate::app) fn resolve_path(
+    cwd: &Path,
+    platform: Option<Platform>,
+    file: &str,
+) -> Option<PathBuf> {
+    let path = Path::new(file);
+    if file.contains('\0') || winc_backend::is_remote(path) {
+        return None;
+    }
+    if winc_backend::is_remote(cwd) {
+        if platform == Some(Platform::Windows) {
+            let wire = winc_backend::host_path::from_windows_text(file);
+            let file = match wire {
+                Some(wire) => String::from_utf8(wire).ok()?,
+                None => file.replace('\\', "/"),
+            };
+            return winc_backend::resolve(cwd, &file);
+        }
+        return winc_backend::resolve(cwd, file);
+    }
+    if cfg!(windows) && winc_backend::names_host(file) {
+        return None;
+    }
+    let path = reported_path(Some(cwd), path.to_path_buf())?;
+    Some(cwd.join(path))
+}
+
+fn diagnostic(item: ProblemMatch<'_>, source: &str) -> Diagnostic {
+    let start = Position {
+        line: item.line - 1,
+        character: item.column.unwrap_or(1) - 1,
+    };
+    let end = Position {
+        line: item.end_line.map_or(start.line, |line| line - 1),
+        character: item.end_column.map_or(start.character, |column| column - 1),
+    };
+    let severity = item.severity.map(str::to_ascii_lowercase);
+    let severity = match severity.as_deref() {
+        Some("warning" | "warn") => Severity::Warning,
+        Some("info" | "information" | "note") => Severity::Information,
+        Some("hint") => Severity::Hint,
+        _ => Severity::Error,
+    };
+    Diagnostic {
+        range: Range {
+            start,
+            end: end.max(start),
+        },
+        severity: Some(severity),
+        message: item.message.to_owned(),
+        source: Some(source.to_owned()),
+        code: item.code.map(str::to_owned),
+        tags: Default::default(),
+    }
+}

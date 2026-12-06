@@ -1,0 +1,131 @@
+//! 验证后台插件命令对文档和保存流程的影响。
+
+use winc_config::plugin::Permission;
+use winc_editor::shell::BackgroundOutput;
+
+use super::*;
+
+fn enable(app: &mut App, dir: &Path, commands: &str) {
+    let root = dir.join("plugins");
+    manifest(
+        &root,
+        "commands",
+        &format!(
+            r#"{{
+                "id":"commands","name":"Commands","version":"1.0.0","winc":">=0.2.0",
+                "permissions":["process"],"contributes":{{"commands":{commands}}}
+            }}"#
+        ),
+    );
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("commands".into(), true);
+    app.state
+        .approve_plugin("commands", "1.0.0", &[Permission::Process]);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
+}
+
+fn finish(app: &mut App, stdout: &str) {
+    let run = app.plugin_command_runs.background.pop_front().unwrap();
+    let done = run.command.finish(
+        run.entry.config.name,
+        run.problems,
+        BackgroundOutput {
+            stdout: stdout.into(),
+            stderr: String::new(),
+            failure: None,
+        },
+    );
+    app.finish_background_plugin_command(done);
+}
+
+#[test]
+fn replace_selection_is_one_undo_step_and_drops_output_when_the_document_changes() {
+    let dir = search_folder("plugin-replace-selection");
+    let path = dir.join("transform.txt");
+    winc_backend::fs::write(&path, "a cafe z").unwrap();
+    let mut app = app_with(&path, false);
+    enable(
+        &mut app,
+        &dir,
+        r#"[
+        {"id":"transform","title":"Transform","command":"tool","in":"background",
+         "stdin":"selection","output":"replaceSelection","save":"file"}
+    ]"#,
+    );
+
+    let selection = winc_core::Selection::new(2, 6);
+    app.editor.active_mut().unwrap().selection = selection;
+    app.run(winc_editor::Command::Insert("café".to_owned()));
+    app.editor.active_mut().unwrap().selection = selection;
+    assert!(app.run_plugin_command(0));
+    assert_eq!(winc_backend::fs::read_to_string(&path).unwrap(), "a café z");
+    assert_eq!(
+        app.plugin_command_runs.background[0].command.input,
+        "café".as_bytes()
+    );
+    finish(&mut app, "tea\r\n");
+    let text = |app: &App| {
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(text(&app), "a tea z");
+    app.run(winc_editor::Command::Undo);
+    assert_eq!(text(&app), "a café z");
+
+    app.editor.active_mut().unwrap().selection = selection;
+    assert!(app.run_plugin_command(0));
+    app.run(winc_editor::Command::Insert("cake".to_owned()));
+    finish(&mut app, "discard this\n");
+    assert_eq!(text(&app), "a cake z");
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
+fn save_commands_coalesce_per_file_and_use_the_saved_document() {
+    let dir = search_folder("plugin-run-on-save");
+    let first = dir.join("short.rs");
+    let second = dir.join("other.rs");
+    winc_backend::fs::write(&second, "another file").unwrap();
+    let mut app = app_with(&first, false);
+    let first_id = app.editor.active().unwrap().id;
+    app.open_path(&second);
+    let second_id = app.editor.active().unwrap().id;
+    enable(
+        &mut app,
+        &dir,
+        r#"[
+        {"id":"check","title":"Check","command":"tool","args":["${file:name}","${file:line}"],
+         "in":"background","runOnSave":{"extensions":["rs"]}}
+    ]"#,
+    );
+
+    for _ in 0..3 {
+        assert!(app.save_document(first_id, None));
+    }
+    assert!(app.save_document(second_id, None));
+    assert_eq!(app.plugin_command_runs.background.len(), 2);
+    assert_eq!(
+        app.plugin_command_runs.background[0].entry.config.args,
+        ["short.rs", "1"]
+    );
+    assert_eq!(
+        app.plugin_command_runs.background[1].entry.config.args,
+        ["other.rs", "1"]
+    );
+
+    finish(&mut app, "");
+    assert_eq!(app.plugin_command_runs.background.len(), 2);
+    assert_eq!(
+        app.plugin_command_runs.background[1].entry.config.args,
+        ["short.rs", "1"]
+    );
+    finish(&mut app, "");
+    finish(&mut app, "");
+    assert!(app.plugin_command_runs.background.is_empty());
+    delete_for_test(&dir).unwrap();
+}

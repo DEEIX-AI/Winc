@@ -137,6 +137,7 @@ impl App {
                 {
                     self.rescan_tree_paths(std::slice::from_ref(path));
                 }
+                self.run_plugins_after_save(id);
                 self.request_redraw();
             }
             Err(e) => self.save_failed(id, &name, &e),

@@ -13,6 +13,8 @@ mod bars;
 mod icons;
 mod root;
 mod selection;
+mod targets;
+mod tree_menu;
 
 pub(crate) use bars::VisibleButton;
 pub(super) use bars::WindowInterface;
@@ -22,13 +24,9 @@ pub(super) use icons::{Icon, load_icons};
 pub(crate) use root::RootEntries;
 pub(crate) use selection::LargeSelection;
 
-#[derive(Clone, Copy)]
-pub(in crate::app) enum PluginTarget<'a> {
-    Active,
-    File(&'a Path),
-    Folder(&'a Path),
-    Tab(DocumentId),
-}
+pub(crate) use targets::OwnedPluginTarget;
+pub(in crate::app) use targets::PluginTarget;
+use tree_menu::TreeTargets;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Target {
@@ -67,7 +65,7 @@ impl Target {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Conditions {
+pub(super) struct Conditions {
     languages: Option<HashSet<String>>,
     extensions: Option<HashSet<String>>,
     file_names: Option<HashSet<String>>,
@@ -267,6 +265,7 @@ impl App {
                 (name, language, false)
             }
             PluginTarget::Folder(path) => (winc_editor::file_name(path), None, true),
+            PluginTarget::Multiple(_) => (None, None, false),
         };
         let extension = (!directory)
             .then(|| {
@@ -291,6 +290,12 @@ impl App {
                 .as_ref()
                 .and_then(|p| p.interface.root_names(self.editor.root())),
         }
+    }
+
+    pub(super) fn plugin_save_condition(&self, id: DocumentId, when: &Conditions) -> bool {
+        let target = PluginTarget::Tab(id);
+        let platform = self.plugin_command_context_at(target).platform();
+        when.matches(&self.interface_input(target, platform))
     }
 
     fn interface_command(&self, index: usize, at: PluginTarget<'_>) -> Option<usize> {
@@ -363,9 +368,6 @@ impl App {
         match menu {
             MenuTarget::Tree(path) => {
                 let workspace = self.editor.workspace.as_ref()?;
-                if path.is_some() && workspace.multi_selected() {
-                    return None;
-                }
                 let path = path.as_deref().unwrap_or(&workspace.root);
                 let folder = path == workspace.root
                     || workspace.is_folder_row(path)
@@ -393,6 +395,36 @@ impl App {
         else {
             return;
         };
+        let mut entries = Vec::new();
+        if let Some(workspace) = self.multiple_plugin_menu_workspace(menu) {
+            if let Some(targets) = TreeTargets::read(workspace) {
+                self.add_multiple_plugin_menu(all, &targets, &mut entries);
+            }
+        } else {
+            self.add_single_plugin_menu(all, menu, &mut entries);
+        }
+        if entries.is_empty() {
+            return;
+        }
+        if !items.is_empty() && items.last() != Some(&MenuEntry::Separator) {
+            items.push(MenuEntry::Separator);
+        }
+        if entries.len() > 3 {
+            items.push(MenuEntry::Submenu(
+                t!("settings-plugins-module").to_owned(),
+                entries,
+            ));
+        } else {
+            items.extend(entries);
+        }
+    }
+
+    fn add_single_plugin_menu(
+        &self,
+        all: &Contributions,
+        menu: &MenuTarget,
+        entries: &mut Vec<MenuEntry>,
+    ) {
         let Some((at, location)) = self.plugin_menu_target(menu) else {
             return;
         };
@@ -409,7 +441,6 @@ impl App {
             .filter(|_| selection)
             .peekable();
         let input = self.interface_input(at, self.plugin_command_context_at(at).platform());
-        let mut entries = Vec::new();
         while candidates.peek().is_some() || selected.peek().is_some() {
             let index = match (candidates.peek(), selected.peek()) {
                 (Some(a), Some(b)) if a == b => {
@@ -428,20 +459,6 @@ impl App {
                     true,
                 ));
             }
-        }
-        if entries.is_empty() {
-            return;
-        }
-        if !items.is_empty() && items.last() != Some(&MenuEntry::Separator) {
-            items.push(MenuEntry::Separator);
-        }
-        if entries.len() > 3 {
-            items.push(MenuEntry::Submenu(
-                t!("settings-plugins-module").to_owned(),
-                entries,
-            ));
-        } else {
-            items.extend(entries);
         }
     }
 
@@ -473,6 +490,12 @@ impl App {
     }
 
     pub(in crate::app) fn run_plugin_menu(&mut self, menu: MenuTarget, index: usize) {
+        if let Some(workspace) = self.multiple_plugin_menu_workspace(&menu) {
+            if let Some(targets) = TreeTargets::read(workspace) {
+                self.run_multiple_plugin_menu(index, &targets);
+            }
+            return;
+        }
         let Some(entry) = self
             .contributions()
             .and_then(|all| all.interface.menus.get(index))

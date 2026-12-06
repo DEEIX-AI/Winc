@@ -31,6 +31,7 @@ pub(in crate::app) struct Contributions {
     pub(super) input_plugins: Vec<PluginInputGroup>,
     pub(super) snippets: SnippetIndex,
     pub(super) reads_selection: bool,
+    pub(super) on_save: Vec<super::save_commands::OnSaveCommand>,
 }
 
 /// 声明了可记住输入的已启用插件。
@@ -63,6 +64,7 @@ pub(crate) struct PluginCommand {
     pub(in crate::app) platforms: Platforms,
     pub(in crate::app) broad: bool,
     pub(in crate::app) needs_file: bool,
+    pub(in crate::app) needs_targets: bool,
     pub(in crate::app) needs_name: bool,
     pub(in crate::app) needs_root: bool,
     pub(in crate::app) needs_line: bool,
@@ -110,11 +112,9 @@ fn uncovered(field: &str, command: &str) -> String {
     )
 }
 
-fn command_references(run: &winc_config::RunConfig) -> impl Iterator<Item = Reference<'_>> {
-    std::iter::once(run.command.as_str())
-        .chain(run.args.iter().map(String::as_str))
-        .chain(run.cwd.as_deref())
-        .chain(run.env.iter().map(|(_, value)| value.as_str()))
+fn command_references(command: &plugin::Command) -> impl Iterator<Item = Reference<'_>> {
+    command
+        .fields()
         .flat_map(plugin::references)
         .filter_map(|(_, reference)| reference)
 }
@@ -228,7 +228,7 @@ impl Contributions {
                     problems.push(conflict("commands", &id));
                 }
                 if !platforms.is_empty() {
-                    let used: std::collections::BTreeSet<&str> = command_references(&command.run)
+                    let used: std::collections::BTreeSet<&str> = command_references(command)
                         .filter_map(|reference| match reference {
                             Reference::Input(key) => Some(key),
                             _ => None,
@@ -250,7 +250,7 @@ impl Contributions {
                         platforms,
                         broad: grants.contains(&Permission::Process),
                         values: values.clone(),
-                        needs_file: command_references(&command.run).any(|reference| {
+                        needs_file: command_references(command).any(|reference| {
                             matches!(
                                 reference,
                                 Reference::Context(
@@ -258,7 +258,7 @@ impl Contributions {
                                 )
                             )
                         }),
-                        needs_name: command_references(&command.run).any(|reference| {
+                        needs_name: command_references(command).any(|reference| {
                             matches!(
                                 reference,
                                 Reference::Context(
@@ -266,13 +266,21 @@ impl Contributions {
                                 )
                             )
                         }),
-                        needs_root: command_references(&command.run).any(|reference| {
+                        needs_targets: command_references(command).any(|reference| {
+                            matches!(
+                                reference,
+                                Reference::Context(
+                                    ContextVariable::FilesPaths | ContextVariable::FilesNames
+                                )
+                            )
+                        }),
+                        needs_root: command_references(command).any(|reference| {
                             reference == Reference::Context(ContextVariable::ProjectRoot)
                         }),
-                        needs_line: command_references(&command.run).any(|reference| {
+                        needs_line: command_references(command).any(|reference| {
                             reference == Reference::Context(ContextVariable::FileLine)
                         }),
-                        needs_selection: command_references(&command.run).any(|reference| {
+                        needs_selection: command_references(command).any(|reference| {
                             reference == Reference::Context(ContextVariable::SelectionText)
                         }),
                     });
@@ -399,6 +407,19 @@ impl Contributions {
             &mut notes,
             platform,
         );
+        out.on_save = out
+            .commands
+            .iter()
+            .enumerate()
+            .filter_map(|(index, command)| {
+                let when = command.command.run_on_save.as_ref()?;
+                out.interface.project_files |= when.project_files.is_some();
+                Some(super::save_commands::OnSaveCommand {
+                    index,
+                    when: interface::Conditions::from(when),
+                })
+            })
+            .collect();
         out.shortcuts = Shortcuts::collect(
             source_plugins.map(|(index, installed, plugin, _)| (index, installed, plugin)),
             config,
@@ -538,6 +559,7 @@ impl App {
     }
 
     pub(super) fn plugin_contributions_changed(&mut self, old: Contributions) {
+        self.prune_plugin_problems();
         let track_root = self.plugin_tracks_root();
         if old.interface.project_files != track_root
             && let Some(watcher) = &self.disk.watcher

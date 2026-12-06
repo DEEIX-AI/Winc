@@ -70,8 +70,8 @@ pub struct Button {
     pub when: When,
 }
 
-/// 插件菜单项和按钮的显示条件。
-#[derive(Debug, Default, Clone)]
+/// 插件界面条目的显示条件及保存时运行命令的条件。
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct When {
     /// 目标语言标识。
     pub languages: Option<Vec<String>>,
@@ -85,9 +85,11 @@ pub struct When {
 
 impl When {
     fn parse(item: &Json) -> Option<Self> {
-        let Some(when) = item.get("when") else {
-            return Some(Self::default());
-        };
+        item.get("when")
+            .map_or_else(|| Some(Self::default()), Self::parse_object)
+    }
+
+    pub(super) fn parse_object(when: &Json) -> Option<Self> {
         let name = |name: &str| !name.contains('/') && relative_path(name).is_some();
         let list = |field, valid: &dyn Fn(&str) -> bool| {
             let values = strings(when, field)?;

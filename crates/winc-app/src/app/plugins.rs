@@ -10,6 +10,7 @@ use winc_i18n::t;
 use super::input::context_menu::{MenuTarget, menu_below};
 use super::*;
 
+pub(crate) mod background;
 mod community;
 mod contributions;
 pub(crate) mod dialogs;
@@ -20,6 +21,8 @@ mod install;
 mod interface;
 mod locales;
 mod platforms;
+pub(in crate::app) mod problems;
+pub(crate) mod save_commands;
 mod settings;
 mod shortcuts;
 mod snippet_picker;
@@ -44,6 +47,7 @@ pub(in crate::app) use platforms::{matches_platform, program_platform};
 pub(in crate::app) use snippets::SnippetEntry;
 
 pub use install::{InstallPlugin, PluginOperation};
+pub(in crate::app) use interface::OwnedPluginTarget;
 pub(in crate::app) use interface::PluginTarget;
 pub(crate) use interface::{ICON_EDGE, IconResult, LargeSelection, RootEntries, VisibleButton};
 
@@ -287,6 +291,7 @@ pub(crate) struct Plugins {
     interface: interface::WindowInterface,
     syntax: Option<syntax::WindowSyntax>,
     notes: Vec<Vec<String>>,
+    problems: problems::PluginProblems,
     base_themes: Option<Arc<Themes>>,
     expanded: Option<PathBuf>,
     git: git::PluginGitState,
@@ -449,6 +454,7 @@ impl App {
             self.overlays.parked_plugin_input = None;
             self.close_plugin_input();
             if let Some(mut plugins) = self.plugins.take() {
+                self.remove_plugin_problems(plugins.problems);
                 if let Some(syntax) = plugins.syntax.take() {
                     syntax.clear();
                 }
@@ -479,6 +485,7 @@ impl App {
     }
 
     pub(super) fn load_project_plugins(&mut self) {
+        self.clear_plugin_problems_if_project_changed();
         let Some(plugins) = &mut self.plugins else {
             return;
         };

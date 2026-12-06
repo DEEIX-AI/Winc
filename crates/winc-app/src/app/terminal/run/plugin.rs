@@ -6,6 +6,8 @@ use winc_config::plugin::{ContextVariable, Platform, Reference, relative_path, s
 use winc_core::Lines;
 
 use super::super::helper::{bytes_path, terminal_ssh_args};
+use crate::app::plugins::background::{BackgroundCommand, Destination, command_input};
+use crate::app::plugins::save_commands::SaveRunKey;
 use crate::app::plugins::{
     PluginCommand, PluginTarget, ResolvedInput, matches_platform, program_platform,
 };
@@ -86,7 +88,22 @@ impl App {
         target: PluginTarget<'_>,
         inputs: &BTreeMap<String, ResolvedInput>,
     ) -> bool {
-        let at = self.plugin_command_context_at(target);
+        self.execute_plugin_command_saving(command, target, inputs)
+    }
+
+    pub(in crate::app) fn execute_plugin_command_now(
+        &mut self,
+        command: &PluginCommand,
+        target: PluginTarget<'_>,
+        inputs: &BTreeMap<String, ResolvedInput>,
+        pinned_document: bool,
+    ) -> bool {
+        let mut at = self.plugin_command_context_at(target);
+        if pinned_document {
+            at.document = at.io_document;
+            at.active = at.io_document;
+            at.large_selection = None;
+        }
         if !at.available(command) {
             return false;
         }
@@ -105,18 +122,19 @@ impl App {
         {
             return false;
         }
+        let get = |reference: Reference<'_>| match reference {
+            Reference::Setting(key) => command.values.get(key).cloned(),
+            Reference::Input(key) => inputs.get(key).map(|item| item.substituted.clone()),
+            Reference::Context(variable) => at.value(variable),
+            Reference::Unknown(_) => None,
+        };
         let Some(mut config) = variables::resolve(
             &command.command.run,
             &folder,
             kind,
-            |reference| match reference {
-                Reference::Setting(key) => command.values.get(key).cloned(),
-                Reference::Input(key) => inputs.get(key).map(|item| item.substituted.clone()),
-                Reference::Context(variable) => at.value(variable),
-                Reference::Unknown(_) => None,
-            },
-            at.file_dir(),
-            at.root,
+            get,
+            (at.file_dir(), at.root),
+            at.targets.iter().map(PathBuf::as_path).chain(at.file),
             |key| inputs.get(key).and_then(|item| item.folder.as_deref()),
         ) else {
             self.notify(
@@ -138,18 +156,53 @@ impl App {
             };
             config.command = line;
         }
+        let background = (!terminal).then(|| -> Result<_, &'static str> {
+            Ok(BackgroundCommand {
+                input: command_input(command.command.stdin, at.io_document)?,
+                destination: Destination::from_command(
+                    &command.command.output,
+                    at.io_document,
+                    &folder,
+                    |path| substitute(path, get),
+                )?,
+                save_run: command
+                    .command
+                    .run_on_save
+                    .as_ref()
+                    .and(at.file)
+                    .map(|path| {
+                        SaveRunKey::new(
+                            command,
+                            at.io_document
+                                .and_then(|doc| doc.path.as_deref())
+                                .unwrap_or(path),
+                        )
+                    }),
+            })
+        });
+        let background = match background.transpose() {
+            Ok(background) => background,
+            Err(message) => {
+                self.notify(NoticeKind::Error, message);
+                return false;
+            }
+        };
         let entry = RunEntry {
             folder,
             config,
             detected: false,
             plugin: Some(Box::new(command.clone())),
         };
-        if terminal {
-            self.start_run(entry);
+        if let Some(background) = background {
+            if background.save_run.is_some() {
+                self.schedule_plugin_save_run(entry, background)
+            } else {
+                self.run_plugin_in_background(entry, background)
+            }
         } else {
-            self.run_plugin_in_background(entry);
+            self.start_run(entry);
+            true
         }
-        true
     }
 
     pub(in crate::app) fn discard_inactive_plugin_runs(&mut self) {
@@ -172,10 +225,28 @@ impl App {
         self.terminal.run_queue = queue;
     }
 
-    fn run_plugin_in_background(&mut self, entry: RunEntry) {
+    pub(in crate::app) fn run_plugin_in_background(
+        &mut self,
+        entry: RunEntry,
+        mut command: BackgroundCommand,
+    ) -> bool {
         let Some(proxy) = self.link.proxy.clone() else {
-            return;
+            #[cfg(test)]
+            {
+                let problems = self.begin_plugin_problems(&entry);
+                self.plugin_command_runs.background.push_back(
+                    crate::app::plugins::background::TestBackgroundCommand {
+                        entry,
+                        command,
+                        problems,
+                    },
+                );
+                return true;
+            }
+            #[cfg(not(test))]
+            return false;
         };
+        let problems = self.begin_plugin_problems(&entry);
         let shell = self.config.terminal_shell.clone();
         winc_editor::background::spawn_blocking(move || {
             let (launch, env) = run_launch_mode(
@@ -222,15 +293,12 @@ impl App {
             if !launch.cwd.is_empty() {
                 process.current_dir(bytes_path(&launch.cwd));
             }
-            if let Some(failure) = winc_editor::shell::background_failure(&mut process) {
-                let message = t!(
-                    "settings-plugin-command-failed",
-                    title = entry.config.name.as_str(),
-                    detail = failure
-                );
-                let _ = proxy.send_event(UserEvent::PluginCommandFailed(message));
-            }
+            let input = std::mem::take(&mut command.input);
+            let output = winc_editor::shell::capture_background(&mut process, input);
+            let done = command.finish(entry.config.name, problems, output);
+            let _ = proxy.send_event(UserEvent::PluginCommandFinished(Box::new(done)));
         });
+        true
     }
 }
 
@@ -240,6 +308,8 @@ pub(in crate::app) struct PluginCommandContext<'a> {
     file: Option<&'a Path>,
     directory: bool,
     document: Option<&'a winc_editor::Document>,
+    io_document: Option<&'a winc_editor::Document>,
+    targets: &'a [PathBuf],
     active: Option<&'a winc_editor::Document>,
     large_selection: Option<&'a str>,
     platform: Option<Platform>,
@@ -251,6 +321,27 @@ impl PluginCommandContext<'_> {
     }
     pub(in crate::app) fn available(&self, command: &PluginCommand) -> bool {
         (!command.needs_file || self.file.is_some())
+            && (!command.needs_targets
+                || self.file.is_some()
+                || (!self.targets.is_empty()
+                    && self.folder.is_some_and(|folder| {
+                        self.targets.iter().all(|path| same_host(path, folder))
+                    })))
+            && match command.command.stdin {
+                winc_config::plugin::CommandStdin::None => true,
+                winc_config::plugin::CommandStdin::Selection => self
+                    .io_document
+                    .is_some_and(|doc| !doc.selection.is_empty()),
+                winc_config::plugin::CommandStdin::Document => self.io_document.is_some(),
+            }
+            && match command.command.output {
+                winc_config::plugin::CommandOutput::ReplaceSelection => self
+                    .io_document
+                    .is_some_and(|doc| !doc.selection.is_empty()),
+                winc_config::plugin::CommandOutput::Insert
+                | winc_config::plugin::CommandOutput::ReplaceDocument => self.io_document.is_some(),
+                _ => true,
+            }
             && (!command.needs_name || self.file.and_then(winc_editor::file_name).is_some())
             && (!command.needs_line || (self.file.is_some() && self.document.is_some()))
             && (!command.needs_selection
@@ -285,6 +376,7 @@ impl PluginCommandContext<'_> {
     pub(in crate::app) fn value(&self, variable: ContextVariable) -> Option<String> {
         let path = || native_path(self.file?);
         match variable {
+            ContextVariable::FilesPaths | ContextVariable::FilesNames => None,
             ContextVariable::ProjectRoot => native_path(self.root?),
             ContextVariable::FilePath => path(),
             ContextVariable::FileDir => native_path(self.file_dir()?),
@@ -319,6 +411,21 @@ impl App {
         self.plugin_command_context_at(PluginTarget::Active)
     }
 
+    pub(in crate::app) fn plugin_io_document(
+        &self,
+        target: PluginTarget<'_>,
+    ) -> Option<&winc_editor::Document> {
+        let doc = match target {
+            PluginTarget::Active => self.editor.active(),
+            PluginTarget::Tab(id) => self.editor.document(id),
+            PluginTarget::File(path) => self.editor.documents.iter().find(|doc| {
+                doc.path.as_deref() == Some(path) || doc.opened_path.as_deref() == Some(path)
+            }),
+            PluginTarget::Folder(_) | PluginTarget::Multiple(_) => None,
+        }?;
+        (!doc.is_pending()).then_some(doc)
+    }
+
     pub(in crate::app) fn plugin_command_context_at<'a>(
         &'a self,
         target: PluginTarget<'a>,
@@ -332,6 +439,7 @@ impl App {
             PluginTarget::Active => (active_path, false),
             PluginTarget::File(path) => (Some(path), false),
             PluginTarget::Folder(path) => (Some(path), true),
+            PluginTarget::Multiple(_) => (None, false),
             PluginTarget::Tab(id) => (
                 self.editor
                     .document(id)
@@ -362,6 +470,11 @@ impl App {
             file,
             directory,
             document: active.filter(|_| !directory && file.is_some() && file == active_path),
+            io_document: self.plugin_io_document(target),
+            targets: match target {
+                PluginTarget::Multiple(paths) => paths,
+                _ => &[],
+            },
             active,
             large_selection: self.large_plugin_selection(),
             platform: program_platform(folder),

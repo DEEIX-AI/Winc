@@ -405,6 +405,40 @@ impl App {
             }
         }
         drop(hub);
+        let mut open_paths = std::collections::HashSet::new();
+        for doc in self.editor.documents.iter().filter(|doc| !doc.is_pending()) {
+            let Some(path) = &doc.path else { continue };
+            open_paths.insert(path.as_path());
+            for (range, item) in doc.plugin_diagnostics(0..usize::MAX) {
+                let encoding = PositionEncoding::Utf32;
+                problems.push(Problem {
+                    path: path.clone(),
+                    position: doc
+                        .text()
+                        .rope()
+                        .and_then(|text| encoding.position(text, range.start))
+                        .unwrap_or(item.range.start),
+                    offset: Some(range.start),
+                    revision: Some(doc.revision),
+                    encoding,
+                    message: item.message.clone(),
+                    severity: item.severity,
+                });
+            }
+        }
+        for (path, item) in self.plugin_problem_items() {
+            if !open_paths.contains(path) {
+                problems.push(Problem {
+                    path: path.to_path_buf(),
+                    position: item.range.start,
+                    offset: None,
+                    revision: None,
+                    encoding: PositionEncoding::Utf32,
+                    message: item.message.clone(),
+                    severity: item.severity,
+                });
+            }
+        }
         if problems.len() > MENU_PROBLEMS {
             problems.sort_by_key(|problem| rank(problem.severity));
         }

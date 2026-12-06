@@ -220,8 +220,8 @@ pub enum UserEvent {
     PluginsLoaded(Instant, Arc<plugins::PluginCatalog>),
     /// 本机插件目录需要重新读取。
     RefreshPlugins,
-    /// 后台插件命令执行失败。
-    PluginCommandFailed(String),
+    /// 后台插件命令已结束。
+    PluginCommandFinished(Box<plugins::background::PluginCommandFinished>),
     /// 项目根目录的名称表已读出。
     PluginRootEntries(plugins::RootEntries),
     /// 大文件的主选区已读出。
@@ -307,6 +307,8 @@ pub enum UserEvent {
     FocusFolder(PathBuf),
     /// 保存磁盘上已被修改的文档时，提示框上选择了是否覆盖。
     Overwrite(DocumentId, OverwriteChoice),
+    /// 插件命令准备保存时，用户已回应覆盖提示。
+    PluginCommandOverwrite(DocumentId, OverwriteChoice),
     /// 用户确认放弃未保存的修改，按指定编码重新打开文档。
     ReopenEncoding(DocumentId, winc_editor::Encoding),
     /// 用户确认放弃未保存的修改，改按十六进制查看文档。
@@ -844,6 +846,7 @@ pub struct App {
     pub config: Config,
     /// 本窗口的插件状态，模块关闭时为空。
     pub(crate) plugins: Option<Box<plugins::Plugins>>,
+    pub(crate) plugin_command_runs: plugins::save_commands::SaveCommands,
     /// 配置与状态文件的写回：文件的路径、配置文件当前的内容和配置的版本号。
     pub(crate) store: settings::Store,
     /// 配置中的主题选择；`Auto` 时跟随系统外观。

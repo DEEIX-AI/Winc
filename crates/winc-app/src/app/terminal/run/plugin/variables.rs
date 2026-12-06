@@ -2,22 +2,39 @@
 
 use super::*;
 
-pub(super) fn resolve<'a>(
+pub(super) fn resolve<'a, 'b>(
     run: &RunConfig,
     base: &Path,
     kind: ShellKind,
     mut get: impl FnMut(Reference<'_>) -> Option<String>,
-    file_dir: Option<&Path>,
-    root: Option<&Path>,
+    (file_dir, root): (Option<&Path>, Option<&Path>),
+    targets: impl Iterator<Item = &'b Path> + Clone,
     mut input_folder: impl FnMut(&str) -> Option<&'a Path>,
 ) -> Option<RunConfig> {
     let mut config = run.clone();
-    config.command = shell_command(&run.command, kind, &mut get)?;
-    for argument in &mut config.args {
-        *argument = substitute(argument, &mut get)?;
-        if kind == ShellKind::Cmd && !safe_cmd_argument(argument) {
-            return None;
+    config.command = shell_command(&run.command, kind, &mut get, targets.clone())?;
+    config.args.clear();
+    for argument in &run.args {
+        let variable = match argument.as_str() {
+            "${files:paths}" => Some(ContextVariable::FilesPaths),
+            "${files:names}" => Some(ContextVariable::FilesNames),
+            _ => None,
+        };
+        if let Some(variable) = variable {
+            config
+                .args
+                .extend(target_values(variable, targets.clone())?);
+        } else {
+            config.args.push(substitute(argument, &mut get)?);
         }
+    }
+    if kind == ShellKind::Cmd
+        && !config
+            .args
+            .iter()
+            .all(|argument| safe_cmd_argument(argument))
+    {
+        return None;
     }
     for (_, value) in &mut config.env {
         *value = substitute(value, &mut get)?;
@@ -65,10 +82,25 @@ fn safe_cmd_argument(text: &str) -> bool {
     !text.contains(['%', '!', '"', '\r', '\n'])
 }
 
-fn shell_command(
+fn target_values<'a>(
+    variable: ContextVariable,
+    targets: impl Iterator<Item = &'a Path>,
+) -> Option<Vec<String>> {
+    let values: Vec<_> = match variable {
+        ContextVariable::FilesPaths => targets.map(native_path).collect::<Option<_>>()?,
+        ContextVariable::FilesNames => targets
+            .map(|path| winc_editor::file_name(path).map(std::borrow::Cow::into_owned))
+            .collect::<Option<_>>()?,
+        _ => return None,
+    };
+    (!values.is_empty()).then_some(values)
+}
+
+fn shell_command<'a>(
     text: &str,
     kind: ShellKind,
     mut get: impl FnMut(Reference<'_>) -> Option<String>,
+    targets: impl Iterator<Item = &'a Path> + Clone,
 ) -> Option<String> {
     let mut result = String::with_capacity(text.len());
     let mut delimiter = None;
@@ -101,51 +133,65 @@ fn shell_command(
             if escaped {
                 return None;
             }
-            let value = get(reference)?;
-            if kind == ShellKind::Cmd {
-                if !safe_cmd_argument(&value) {
-                    return None;
-                }
-                if delimiter.is_some() {
-                    result.push_str(&value);
-                } else {
-                    result.push('"');
-                    result.push_str(&value);
-                    result.push('"');
+            if first && !word && kind == ShellKind::PowerShell {
+                result.push_str("& ");
+            }
+            if let Reference::Context(
+                variable @ (ContextVariable::FilesPaths | ContextVariable::FilesNames),
+            ) = reference
+            {
+                for (index, value) in target_values(variable, targets.clone())?.iter().enumerate() {
+                    if index != 0 {
+                        result.extend(delimiter);
+                        result.push(' ');
+                        result.extend(delimiter);
+                    }
+                    push_shell_value(&mut result, value, kind, delimiter)?;
                 }
             } else {
-                if first && !word && kind == ShellKind::PowerShell {
-                    result.push_str("& ");
-                }
-                match delimiter {
-                    Some('"') => {
-                        let escape = if kind == ShellKind::PowerShell {
-                            '`'
-                        } else {
-                            '\\'
-                        };
-                        for c in value.chars() {
-                            if c == escape
-                                || matches!(c, '"' | '$' | '`')
-                                || kind == ShellKind::PowerShell
-                                    && matches!(c, '\u{201c}'..='\u{201f}')
-                            {
-                                result.push(escape);
-                            }
-                            result.push(c);
-                        }
-                    }
-                    Some('\'') if kind != ShellKind::PowerShell => {
-                        result.push_str(&value.replace('\'', r"'\''"))
-                    }
-                    Some('\'') => result.push_str(&powershell_single(&value)),
-                    _ => result.push_str(&quoted(&value, kind)),
-                }
+                push_shell_value(&mut result, &get(reference)?, kind, delimiter)?;
             }
             word = true;
         }
     }
     Some(result)
+}
+
+fn push_shell_value(
+    result: &mut String,
+    value: &str,
+    kind: ShellKind,
+    delimiter: Option<char>,
+) -> Option<()> {
+    match (kind, delimiter) {
+        (ShellKind::Cmd, _) if !safe_cmd_argument(value) => return None,
+        (ShellKind::Cmd, Some(_)) => result.push_str(value),
+        (ShellKind::Cmd, None) => {
+            result.push('"');
+            result.push_str(value);
+            result.push('"');
+        }
+        (_, Some('"')) => {
+            let escape = if kind == ShellKind::PowerShell {
+                '`'
+            } else {
+                '\\'
+            };
+            for c in value.chars() {
+                if c == escape
+                    || matches!(c, '"' | '$' | '`')
+                    || kind == ShellKind::PowerShell && matches!(c, '\u{201c}'..='\u{201f}')
+                {
+                    result.push(escape);
+                }
+                result.push(c);
+            }
+        }
+        (ShellKind::PowerShell, Some('\'')) => result.push_str(&powershell_single(value)),
+        (_, Some('\'')) => result.push_str(&value.replace('\'', r"'\''")),
+        _ => result.push_str(&quoted(value, kind)),
+    }
+    Some(())
 }
 
 pub(super) fn powershell_single(text: &str) -> String {
@@ -173,7 +219,7 @@ mod tests {
             _ => None,
         };
         let source = r#"tool --label=${setting:label} ${file:path} ${HOME}"#;
-        let shell = shell_command(source, ShellKind::Posix, get).unwrap();
+        let shell = shell_command(source, ShellKind::Posix, get, std::iter::empty()).unwrap();
         let expected = format!(
             "tool --label={} {} ${{HOME}}",
             quoted(setting, ShellKind::Posix),
@@ -181,13 +227,18 @@ mod tests {
         );
         assert_eq!(shell, expected);
         assert!(
-            shell_command(source, ShellKind::Posix, |reference| {
-                if matches!(reference, Reference::Context(_)) {
-                    None
-                } else {
-                    get(reference)
-                }
-            })
+            shell_command(
+                source,
+                ShellKind::Posix,
+                |reference| {
+                    if matches!(reference, Reference::Context(_)) {
+                        None
+                    } else {
+                        get(reference)
+                    }
+                },
+                std::iter::empty()
+            )
             .is_none()
         );
         let original = r#"tool --label="${setting:label}""#;
@@ -212,8 +263,8 @@ mod tests {
             base,
             ShellKind::Posix,
             get,
-            Some(dir),
-            Some(base),
+            (Some(dir), Some(base)),
+            std::iter::empty(),
             |_| None,
         )
         .unwrap();
@@ -230,11 +281,44 @@ mod tests {
                 base,
                 ShellKind::Posix,
                 get,
-                Some(dir),
-                Some(base),
+                (Some(dir), Some(base)),
+                std::iter::empty(),
                 |_| None
             )
             .is_none()
+        );
+    }
+
+    #[test]
+    fn file_targets_expand_as_separate_shell_words_and_arguments() {
+        let run = RunConfig {
+            name: "Export".into(),
+            command: "tool ${files:paths} \"${files:names}\"".into(),
+            args: vec!["before".into(), "${files:paths}".into(), "after".into()],
+            cwd: None,
+            env: Vec::new(),
+        };
+        let paths = [
+            Path::new("/work/a file.txt"),
+            Path::new("/work/o'brien.txt"),
+        ];
+        let resolved = resolve(
+            &run,
+            Path::new("/work"),
+            ShellKind::Posix,
+            |_| None,
+            (None, None),
+            paths.into_iter(),
+            |_| None,
+        )
+        .unwrap();
+        assert_eq!(
+            resolved.command,
+            "tool '/work/a file.txt' '/work/o'\\''brien.txt' \"a file.txt\" \"o'brien.txt\""
+        );
+        assert_eq!(
+            resolved.args,
+            ["before", "/work/a file.txt", "/work/o'brien.txt", "after"]
         );
     }
 }

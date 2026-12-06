@@ -670,6 +670,9 @@ impl App {
             UserEvent::QuitRequested => self.ask_quit(),
             UserEvent::SaveChoice(choice) => self.answer_save_prompt(choice),
             UserEvent::Overwrite(id, choice) => self.answer_overwrite(id, choice),
+            UserEvent::PluginCommandOverwrite(id, choice) => {
+                self.answer_plugin_command_overwrite(id, choice);
+            }
             UserEvent::FolderItem(path) => self.open_path(&path),
             // 提示框对应的窗口可能已经关闭：找不到目标窗口时不打开。
             UserEvent::FocusFolder(path) => _ = self.focus_window_with(&path),
@@ -691,7 +694,7 @@ impl App {
                 self.receive_large_plugin_selection(selection)
             }
             UserEvent::PluginIcons(icons) => self.receive_plugin_icons(icons),
-            UserEvent::PluginCommandFailed(message) => self.notify(NoticeKind::Error, message),
+            UserEvent::PluginCommandFinished(done) => self.finish_background_plugin_command(*done),
             UserEvent::ProjectPlugins(project) => self.project_plugins_loaded(*project),
             UserEvent::PluginSyntaxChanged => self.plugin_syntax_changed(),
             UserEvent::PluginApproved(approval) => self.approve_plugin(*approval),

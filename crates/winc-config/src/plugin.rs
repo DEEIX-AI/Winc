@@ -4,8 +4,9 @@ use std::path::{Path, PathBuf};
 
 use winc_i18n::t;
 
-use crate::{Json, RunConfig, compare_versions, run};
+use crate::{Json, compare_versions, run};
 
+mod command;
 mod dialogs;
 mod git;
 mod inputs;
@@ -14,10 +15,12 @@ mod languages;
 mod locales;
 mod permissions;
 mod platforms;
+mod problem_pattern;
 mod settings;
 mod snippets;
 mod variables;
 
+pub use command::{Command, CommandOutput, CommandSave, CommandStdin};
 pub use dialogs::{
     Dialog, DialogButtonRow, DialogField, DialogFooter, DialogFooterButton, MAX_DIALOG_FIELDS,
     MAX_DIALOG_FOOTER_RIGHT, MAX_DIALOGS,
@@ -32,6 +35,7 @@ pub use locales::{
 };
 pub use permissions::{Permission, permits, permits_tool, plain_program, windows_program};
 pub use platforms::{Platform, Platforms};
+pub use problem_pattern::{ProblemMatch, ProblemPattern};
 pub(crate) use settings::valid_key;
 pub use settings::{Setting, SettingType, setting_text};
 pub use snippets::{Keybinding, KeybindingTarget, SnippetFile, SnippetSpec, parse_snippets};
@@ -109,19 +113,6 @@ pub struct Tool {
     /// 工具命令行。
     pub command: String,
     /// 工具可运行的系统。
-    pub platforms: Platforms,
-}
-
-/// 插件提供的程序命令。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Command {
-    /// 插件内的命令标识。
-    pub id: String,
-    /// 运行配置，名称用于显示。
-    pub run: RunConfig,
-    /// 是否优先在终端里运行。
-    pub terminal: bool,
-    /// 命令可运行的系统。
     pub platforms: Platforms,
 }
 
@@ -287,9 +278,7 @@ impl Plugin {
                     items(contributes, "keybindings", &mut plugin.problems, |item| {
                         Keybinding::parse(item, platforms)
                     });
-                plugin.commands = items(contributes, "commands", &mut plugin.problems, |item| {
-                    command(item, platforms)
-                });
+                plugin.commands = command::parse_all(contributes, platforms, &mut plugin.problems);
                 plugin.menus = items(contributes, "menus", &mut plugin.problems, Menu::parse);
                 plugin.buttons = items(contributes, "buttons", &mut plugin.problems, Button::parse);
                 plugin.dialogs = dialogs::parse_all(
@@ -402,17 +391,10 @@ impl Plugin {
             });
         }
         self.commands.retain(|item| {
-            let run = &item.run;
-            let extra: Vec<_> = run
-                .args
-                .iter()
-                .map(String::as_str)
-                .chain(run.cwd.as_deref())
-                .chain(run.env.iter().map(|(_, value)| value.as_str()))
-                .collect();
+            let extra: Vec<_> = item.fields().skip(1).collect();
             keep(
                 "commands",
-                &run.command,
+                &item.run.command,
                 &extra,
                 true,
                 item.platforms,
@@ -577,45 +559,6 @@ fn tool(item: &Json, default: Platforms) -> Option<Tool> {
         command: text_field(item, "command")?,
         platforms: Platforms::read(item, default)?,
     })
-}
-
-fn command(item: &Json, default: Platforms) -> Option<Command> {
-    let id = text_field(item, "id").filter(|id| valid_id(id))?;
-    let title = text_field(item, "title")?;
-    let terminal = match item.get("in")?.as_str()? {
-        "terminal" => true,
-        "background" => false,
-        _ => return None,
-    };
-    let run = run::parse_fields(item, title, true, &mut Vec::new())?;
-    if run.cwd.as_deref().is_some_and(|cwd| !valid_cwd(cwd)) {
-        return None;
-    }
-    Some(Command {
-        id,
-        run,
-        terminal,
-        platforms: Platforms::read(item, default)?,
-    })
-}
-
-fn valid_cwd(cwd: &str) -> bool {
-    let candidate = if let Some(tail) = cwd
-        .strip_prefix("${file:dir}")
-        .or_else(|| cwd.strip_prefix("${project:root}"))
-    {
-        if tail.is_empty() {
-            return true;
-        }
-        let Some(tail) = tail.strip_prefix('/') else {
-            return false;
-        };
-        tail
-    } else {
-        cwd
-    };
-    let replaced = substitute(candidate, |_| Some("value".to_owned()));
-    replaced.is_some_and(|path| path == "." || relative_path(&path).is_some())
 }
 
 #[cfg(test)]

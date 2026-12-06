@@ -193,7 +193,11 @@ impl Input {
                             return false;
                         }
                     }
-                    Reference::Context(ContextVariable::SelectionText)
+                    Reference::Context(
+                        ContextVariable::SelectionText
+                        | ContextVariable::FilesPaths
+                        | ContextVariable::FilesNames,
+                    )
                     | Reference::Input(_)
                     | Reference::Unknown(_) => return false,
                     Reference::Context(_) => {}

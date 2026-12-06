@@ -13,6 +13,10 @@ pub enum ContextVariable {
     FileStem,
     /// 主光标的行号，从一开始。
     FileLine,
+    /// 各目标的绝对路径。
+    FilesPaths,
+    /// 各目标的名称。
+    FilesNames,
     /// 当前项目的根目录。
     ProjectRoot,
     /// 当前编辑器的主选区文本。
@@ -48,6 +52,8 @@ pub fn references(mut text: &str) -> impl Iterator<Item = (&str, Option<Referenc
                 "file:name" => ContextVariable::FileName,
                 "file:stem" => ContextVariable::FileStem,
                 "file:line" => ContextVariable::FileLine,
+                "files:paths" => ContextVariable::FilesPaths,
+                "files:names" => ContextVariable::FilesNames,
                 "project:root" => ContextVariable::ProjectRoot,
                 "selection:text" => ContextVariable::SelectionText,
                 _ => {
@@ -56,6 +62,7 @@ pub fn references(mut text: &str) -> impl Iterator<Item = (&str, Option<Referenc
                     } else if let Some(key) = name.strip_prefix("input:") {
                         Reference::Input(key)
                     } else if name.starts_with("file:")
+                        || name.starts_with("files:")
                         || name.starts_with("project:")
                         || name.starts_with("selection:")
                     {
@@ -104,6 +111,8 @@ pub(super) fn variable_name(variable: ContextVariable) -> &'static str {
         ContextVariable::FileName => "file:name",
         ContextVariable::FileStem => "file:stem",
         ContextVariable::FileLine => "file:line",
+        ContextVariable::FilesPaths => "files:paths",
+        ContextVariable::FilesNames => "files:names",
         ContextVariable::ProjectRoot => "project:root",
         ContextVariable::SelectionText => "selection:text",
     }

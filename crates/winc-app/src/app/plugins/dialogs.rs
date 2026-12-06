@@ -13,11 +13,10 @@ use winc_i18n::t;
 
 use super::contributions::Contributions;
 use super::inputs::{
-    OwnedPluginTarget, PluginFieldKind, PluginInputDialog, PluginInputField, PluginInputMode,
-    ResolvedInput, initial_value, input_default, input_field, same_as_initial, validate_field,
-    validate_raw,
+    PluginFieldKind, PluginInputDialog, PluginInputField, PluginInputMode, ResolvedInput,
+    initial_value, input_default, input_field, same_as_initial, validate_field, validate_raw,
 };
-use super::interface::PluginTarget;
+use super::interface::{OwnedPluginTarget, PluginTarget};
 use super::platforms::matches_platform;
 use super::*;
 use crate::keymap::Action;
