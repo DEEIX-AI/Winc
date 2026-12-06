@@ -1,0 +1,168 @@
+use super::super::{DialogField, Plugin};
+use super::*;
+
+fn text(value: &str) -> Json {
+    Json::String(value.to_owned())
+}
+
+fn manifest(menus: &str, commands: &str, dialogs: &str) -> String {
+    format!(
+        r#"{{
+        "id":"acme.when","name":"When","version":"1.0.0","winc":">=0.2.0",
+        "permissions":["process"],
+        "contributes":{{
+            "settings":[
+                {{"key":"mode","title":"Mode","type":"choice","options":["debug","release"],"default":"debug"}},
+                {{"key":"jobs","title":"Jobs","type":"number","default":4}},
+                {{"key":"token","title":"Token","type":"secret"}}
+            ],
+            "inputs":[
+                {{"key":"target","title":"Target","type":"text","default":"app"}},
+                {{"key":"verbose","title":"Verbose","type":"boolean","default":false}}
+            ],
+            "commands":[{commands}],
+            "menus":[{menus}],
+            "dialogs":[{dialogs}]
+        }}
+    }}"#
+    )
+}
+
+#[test]
+fn menu_when_parses_settings_remote_and_nested_project_files() {
+    let menus = r#"
+        {"command":"copy","where":["editor"],"when":{
+            "settings":{"mode":["debug","release"],"jobs":4},
+            "remote":true,
+            "projectFiles":[".github/workflows","src/*.csproj","a/b/c/d/e/f/g/h"]
+        }},
+        {"command":"copy","where":["editor"],"when":{"settings":{"missing":"x"}}},
+        {"command":"copy","where":["editor"],"when":{"settings":{"jobs":"4"}}},
+        {"command":"copy","where":["editor"],"when":{"settings":{"token":""}}},
+        {"command":"copy","where":["editor"],"when":{"settings":{"mode":[]}}},
+        {"command":"copy","where":["editor"],"when":{"remote":"yes"}},
+        {"command":"copy","where":["editor"],"when":{"values":{"mode":"debug"}}},
+        {"command":"copy","where":["editor"],"when":{"projectFiles":["/abs"]}},
+        {"command":"copy","where":["editor"],"when":{"projectFiles":["a/../b"]}},
+        {"command":"copy","where":["editor"],"when":{"projectFiles":["a/./b"]}},
+        {"command":"copy","where":["editor"],"when":{"projectFiles":["a\\b"]}},
+        {"command":"copy","where":["editor"],"when":{"projectFiles":["a//b"]}},
+        {"command":"copy","where":["editor"],"when":{"projectFiles":["a/"]}},
+        {"command":"copy","where":["editor"],"when":{"projectFiles":["a/b/c/d/e/f/g/h/i"]}}
+    "#;
+    let plugin = Plugin::parse(&manifest(menus, "", ""), "0.2.500").unwrap();
+    assert_eq!(plugin.menus.len(), 1);
+    let when = &plugin.menus[0].when;
+    assert_eq!(when.remote, Some(true));
+    assert_eq!(
+        when.project_files.as_deref().unwrap(),
+        [".github/workflows", "src/*.csproj", "a/b/c/d/e/f/g/h"]
+    );
+    let settings = when.settings.as_ref().unwrap();
+    assert_eq!(settings["mode"], [text("debug"), text("release")]);
+    assert_eq!(settings["jobs"], [Json::Number(4.0)]);
+    assert_eq!(plugin.problems.len(), 13);
+}
+
+#[test]
+fn command_when_rejects_values_and_unknown_settings() {
+    let commands = r#"
+        {"id":"ok","title":"Ok","command":"make","in":"terminal","when":{"remote":false,"settings":{"mode":"release"}}},
+        {"id":"values","title":"Values","command":"make","in":"terminal","when":{"values":{"mode":"debug"}}},
+        {"id":"unknown","title":"Unknown","command":"make","in":"terminal","when":{"settings":{"nope":1}}},
+        {"id":"save","title":"Save","command":"make","in":"background","runOnSave":{"settings":{"jobs":true}}}
+    "#;
+    let plugin = Plugin::parse(&manifest("", commands, ""), "0.2.500").unwrap();
+    let ids: Vec<&str> = plugin.commands.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, ["ok"]);
+    assert_eq!(plugin.commands[0].when.remote, Some(false));
+    assert_eq!(plugin.problems.len(), 3);
+}
+
+#[test]
+fn dialog_rows_accept_key_objects_with_values_and_reject_bad_references() {
+    let dialog = |fields: &str| {
+        format!(
+            r#"{{"id":"main","title":"Main","fields":[{fields}],
+                "footer":{{"right":[{{"action":"apply"}}]}}}}"#
+        )
+    };
+    let good = dialog(
+        r#""mode",
+        {"key":"target","when":{"values":{"mode":"release","verbose":[true]},"remote":false}},
+        "verbose",
+        {"title":"Clean","label":"Run","command":"copy","when":{"settings":{"jobs":[1,2]}}}"#,
+    );
+    let plugin = Plugin::parse(&manifest("", "", &good), "0.2.500").unwrap();
+    assert!(plugin.problems.is_empty(), "{:?}", plugin.problems);
+    let fields = &plugin.dialogs[0].fields;
+    let DialogField::Input(key, when) = &fields[1] else {
+        panic!("{fields:?}");
+    };
+    assert_eq!(key, "target");
+    assert_eq!(when.values.as_ref().unwrap()["verbose"], [Json::Bool(true)]);
+    assert_eq!(fields[3].when().settings.as_ref().unwrap().len(), 1);
+    assert_eq!(fields[0].when(), &When::default());
+
+    for bad in [
+        r#""mode",{"key":"target","when":{"values":{"jobs":4}}}"#,
+        r#""mode",{"key":"target","when":{"values":{"mode":true}}}"#,
+        r#""mode",{"key":"target","when":{"values":{"missing":"x"}}}"#,
+        r#""mode",{"key":"target","when":{"settings":{"mode":1}}}"#,
+        r#""mode",{"key":"target","extra":1}"#,
+        r#""mode",{"key":"target","when":{"projectFiles":["../x"]}}"#,
+        r#""mode",{"title":"T","label":"L","command":"copy","when":{"values":{"jobs":1}}}"#,
+    ] {
+        let plugin = Plugin::parse(&manifest("", "", &dialog(bad)), "0.2.500").unwrap();
+        assert!(plugin.dialogs.is_empty(), "{bad}");
+        assert_eq!(plugin.problems.len(), 1, "{bad}");
+    }
+}
+
+#[test]
+fn settings_and_values_hold_against_current_values() {
+    let when = When {
+        settings: Some(BTreeMap::from([(
+            "mode".to_owned(),
+            vec![text("debug"), text("test")],
+        )])),
+        values: Some(BTreeMap::from([(
+            "jobs".to_owned(),
+            vec![Json::Number(2.0)],
+        )])),
+        ..When::default()
+    };
+    let debug = text("debug");
+    let release = text("release");
+    assert!(when.settings_hold(|key| (key == "mode").then_some(&debug)));
+    assert!(!when.settings_hold(|key| (key == "mode").then_some(&release)));
+    assert!(!when.settings_hold(|_| None));
+    assert!(when.values_hold(|key| (key == "jobs").then_some(Json::Number(2.0))));
+    assert!(!when.values_hold(|_| Some(Json::Number(3.0))));
+    assert!(!when.values_hold(|_| None));
+    assert!(When::default().settings_hold(|_| None));
+    assert!(When::default().values_hold(|_| None));
+}
+
+#[test]
+fn segment_wildcards_match_within_one_segment() {
+    for (pattern, name) in [
+        ("*.csproj", "App.csproj"),
+        ("Cargo.toml", "Cargo.toml"),
+        ("*", ".github"),
+        ("a*b*c", "abc"),
+        ("a*b*c", "a-b-b-c"),
+        ("*rc*", ".eslintrc.json"),
+    ] {
+        assert!(segment_matches(pattern, name), "{pattern} {name}");
+    }
+    for (pattern, name) in [
+        ("*.csproj", "App.csproj.bak"),
+        ("Cargo.toml", "cargo.toml"),
+        ("a*a", "a"),
+        ("a*b", "ba"),
+        ("x*", "yx"),
+    ] {
+        assert!(!segment_matches(pattern, name), "{pattern} {name}");
+    }
+}

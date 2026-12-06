@@ -689,7 +689,7 @@ impl App {
             | UserEvent::ThemesLoaded(..)
             | UserEvent::PluginsLoaded(..)
             | UserEvent::RefreshPlugins => {}
-            UserEvent::PluginRootEntries(entries) => self.receive_plugin_root(entries),
+            UserEvent::PluginRootEntries(entries) => self.receive_plugin_root(*entries),
             UserEvent::PluginLargeSelection(selection) => {
                 self.receive_large_plugin_selection(selection)
             }

@@ -794,11 +794,11 @@ fn plugin_dialogs_parse_fields_buttons_footers_and_reject_invalid() {
     assert_eq!(plugin.dialogs[0].id, "main");
     assert_eq!(plugin.dialogs[0].description, "Configure and run builds");
     assert_eq!(plugin.dialogs[0].fields.len(), 3);
-    assert!(matches!(plugin.dialogs[0].fields[0], DialogField::Setting(ref k) if k == "mode"));
+    assert!(matches!(plugin.dialogs[0].fields[0], DialogField::Setting(ref k, _) if k == "mode"));
     assert!(
         matches!(plugin.dialogs[0].fields[1], DialogField::Button(ref b) if b.label == "Clean")
     );
-    assert!(matches!(plugin.dialogs[0].fields[2], DialogField::Input(ref k) if k == "target"));
+    assert!(matches!(plugin.dialogs[0].fields[2], DialogField::Input(ref k, _) if k == "target"));
     assert!(plugin.dialogs[0].footer.left.is_none());
     assert_eq!(
         plugin.dialogs[0].footer.right,

@@ -20,6 +20,7 @@ mod problem_pattern;
 mod settings;
 mod snippets;
 mod variables;
+mod when;
 
 pub use command::{Command, CommandOutput, CommandSave, CommandStdin};
 pub use constraints::{Constraints, TextPattern, Violation, check_global_path};
@@ -29,7 +30,7 @@ pub use dialogs::{
 };
 pub use git::{PluginGitUrlError, valid_git_url, validate_git_url};
 pub use inputs::{Input, InputType, MAX_INPUTS};
-pub use interface::{Button, ButtonLocation, Menu, MenuLocation, When};
+pub use interface::{Button, ButtonLocation, Menu, MenuLocation};
 pub use languages::PluginLanguage;
 pub use locales::{
     LocaleTable, LocaleTables, MAX_LOCALE_BYTES, MAX_LOCALE_FILES, locale_reference,
@@ -42,6 +43,7 @@ pub(crate) use settings::valid_key;
 pub use settings::{Setting, SettingType, expand_home, setting_text};
 pub use snippets::{Keybinding, KeybindingTarget, SnippetFile, SnippetSpec, parse_snippets};
 pub use variables::{ContextVariable, Reference, references, substitute, tool_command};
+pub use when::{MAX_PROJECT_FILE_SEGMENTS, When, segment_matches};
 
 /// 插件清单及其中可以使用的贡献。
 #[derive(Debug, Clone)]
@@ -291,6 +293,7 @@ impl Plugin {
                     &mut plugin.problems,
                 );
                 plugin.validate_secret_references();
+                plugin.validate_when_settings();
                 plugin.validate_programs();
             } else {
                 plugin.problems.push(invalid("contributes"));
@@ -363,6 +366,33 @@ impl Plugin {
                 command = command.id.as_str()
             ));
             false
+        });
+    }
+
+    fn validate_when_settings(&mut self) {
+        let settings = &self.settings;
+        let problems = &mut self.problems;
+        let mut check = |field: &str, entry: &str, when: &When| {
+            let valid = when.settings_valid(settings);
+            if !valid {
+                problems.push(t!(
+                    "config-plugin-when-setting",
+                    field = field,
+                    entry = entry
+                ));
+            }
+            valid
+        };
+        self.menus
+            .retain(|menu| check("menus", menu.target.id(), &menu.when));
+        self.buttons
+            .retain(|button| check("buttons", button.target.id(), &button.when));
+        self.commands.retain(|command| {
+            check("commands", &command.id, &command.when)
+                && command
+                    .run_on_save
+                    .as_ref()
+                    .is_none_or(|when| check("commands", &command.id, when))
         });
     }
 

@@ -325,6 +325,8 @@ pub(in crate::app) struct PluginCommandContext<'a> {
     active: Option<&'a winc_editor::Document>,
     large_selection: Option<&'a str>,
     platform: Option<Platform>,
+    app: &'a App,
+    target: PluginTarget<'a>,
 }
 
 impl PluginCommandContext<'_> {
@@ -361,6 +363,9 @@ impl PluginCommandContext<'_> {
                 || self.selection().is_some())
             && (!command.needs_root || self.root.is_some())
             && matches_platform(command.platforms, self.platform)
+            && command.when.as_ref().is_none_or(|when| {
+                when.matches(&self.app.interface_input(self.target, self.platform))
+            })
     }
 
     pub(in crate::app) fn root(&self) -> Option<&Path> {
@@ -490,6 +495,8 @@ impl App {
             active,
             large_selection: self.large_plugin_selection(),
             platform: program_platform(folder),
+            app: self,
+            target,
         }
     }
 }

@@ -1,8 +1,9 @@
 //! 合并和执行插件提供的菜单项和按钮。
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use winc_config::plugin::{ButtonLocation, KeybindingTarget, MenuLocation, Platform, When};
+use winc_config::{Config, Json};
 
 use super::contributions::Contributions;
 use super::*;
@@ -65,16 +66,45 @@ impl Target {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct Conditions {
+pub(in crate::app) struct Conditions {
     languages: Option<HashSet<String>>,
     extensions: Option<HashSet<String>>,
     file_names: Option<HashSet<String>>,
     windows_names: Option<HashSet<String>>,
     project_files: Option<HashSet<String>>,
+    /// 条件中的设置取值不成立。设置改变时贡献随之重建，因此在收集时求值。
+    settings_fail: bool,
+    remote: Option<bool>,
 }
 
-impl From<&When> for Conditions {
-    fn from(when: &When) -> Self {
+/// 返回按设置键查询插件设置当前值的函数。
+pub(super) fn setting_lookup<'a>(
+    plugin: &'a Plugin,
+    config: &'a Config,
+) -> impl Fn(&str) -> Option<&'a Json> + 'a {
+    let saved = config.plugins_settings.get(&plugin.id);
+    move |key| {
+        plugin
+            .settings
+            .iter()
+            .find(|setting| setting.key == key)
+            .map(|setting| setting.value(saved))
+    }
+}
+
+/// 把条件中 `projectFiles` 的路径加入需要检查的集合。
+pub(super) fn add_patterns(patterns: &mut BTreeSet<String>, when: &When) {
+    patterns.extend(when.project_files.iter().flatten().cloned());
+}
+
+impl Conditions {
+    /// 按插件设置的当前值构造条件。
+    pub(super) fn of(when: &When, plugin: &Plugin, config: &Config) -> Self {
+        Self::new(when, when.settings_hold(setting_lookup(plugin, config)))
+    }
+
+    /// 构造条件，`settings_hold` 为 `settings` 字段是否成立。
+    pub(super) fn new(when: &When, settings_hold: bool) -> Self {
         let exact = |values: &Option<Vec<String>>| {
             values.as_ref().map(|names| names.iter().cloned().collect())
         };
@@ -89,12 +119,12 @@ impl From<&When> for Conditions {
             file_names: exact(&when.file_names),
             windows_names: lower(&when.file_names),
             project_files: exact(&when.project_files),
+            settings_fail: !settings_hold,
+            remote: when.remote,
         }
     }
-}
 
-impl Conditions {
-    fn matches(&self, input: &MatchInput<'_>) -> bool {
+    pub(in crate::app) fn matches(&self, input: &MatchInput<'_>) -> bool {
         let field = |set: &Option<HashSet<String>>, value: Option<&str>| {
             set.as_ref()
                 .is_none_or(|set| value.is_some_and(|value| set.contains(value)))
@@ -104,7 +134,9 @@ impl Conditions {
         } else {
             (&self.file_names, input.name.as_deref())
         };
-        field(&self.languages, input.language)
+        !self.settings_fail
+            && self.remote.is_none_or(|remote| remote == input.remote)
+            && field(&self.languages, input.language)
             && field(&self.extensions, input.extension.as_deref())
             && field(names, name)
             && self
@@ -114,13 +146,16 @@ impl Conditions {
     }
 }
 
-struct MatchInput<'a> {
+/// 判断显示条件时目标与项目的情况。
+pub(in crate::app) struct MatchInput<'a> {
     language: Option<&'a str>,
     extension: Option<String>,
     name: Option<std::borrow::Cow<'a, str>>,
     windows: bool,
     windows_name: Option<String>,
+    /// 项目中存在的 `projectFiles` 路径。
     root: Option<&'a HashSet<String>>,
+    remote: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -141,7 +176,8 @@ pub(super) struct Interface {
     menus: Vec<Entry>,
     menu_locations: [Vec<usize>; 5],
     buttons: [Vec<BarButton>; 2],
-    pub(super) project_files: bool,
+    /// 各条件 `projectFiles` 中的全部路径。
+    pub(super) project_files: BTreeSet<String>,
     buttons_need_selection: bool,
 }
 
@@ -149,6 +185,7 @@ impl Interface {
     pub(super) fn collect<'a>(
         plugins: impl Iterator<Item = (usize, &'a InstalledPlugin, &'a Plugin)> + Clone,
         all: &Contributions,
+        config: &Config,
         notes: &mut [Vec<String>],
         platform: Option<Platform>,
     ) -> Self {
@@ -176,11 +213,11 @@ impl Interface {
                 for &location in &menu.locations {
                     out.menu_locations[location as usize].push(out.menus.len());
                 }
-                out.project_files |= menu.when.project_files.is_some();
+                add_patterns(&mut out.project_files, &menu.when);
                 out.menus.push(Entry {
                     target,
                     title: menu.title.clone(),
-                    when: Conditions::from(&menu.when),
+                    when: Conditions::of(&menu.when, plugin, config),
                 });
             }
         }
@@ -215,12 +252,12 @@ impl Interface {
                         .iter()
                         .any(|&index| all.commands[index].needs_selection);
                 }
-                out.project_files |= button.when.project_files.is_some();
+                add_patterns(&mut out.project_files, &button.when);
                 bar.push(BarButton {
                     entry: Entry {
                         target,
                         title: Some(button.title.clone()),
-                        when: Conditions::from(&button.when),
+                        when: Conditions::of(&button.when, plugin, config),
                     },
                     icon: installed.assets.icons.get(row).cloned().flatten(),
                 });
@@ -231,7 +268,7 @@ impl Interface {
 }
 
 impl App {
-    fn interface_input<'a>(
+    pub(in crate::app) fn interface_input<'a>(
         &'a self,
         target: PluginTarget<'a>,
         platform: Option<Platform>,
@@ -289,6 +326,9 @@ impl App {
                 .plugins
                 .as_ref()
                 .and_then(|p| p.interface.root_names(self.editor.root())),
+            remote: self.editor.root().is_some_and(|root| {
+                winc_backend::is_remote(root) || winc_editor::wsl::locate_here(root).is_some()
+            }),
         }
     }
 

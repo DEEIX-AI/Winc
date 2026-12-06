@@ -39,6 +39,8 @@ pub(in crate::app) struct WindowInterface {
     pub(super) large_selection: Option<LargeSelection>,
     pub(super) selection_requested: Option<SelectionKey>,
     pub(super) root_requested: Option<(PathBuf, Instant)>,
+    /// 最近一次检查根目录时使用的路径模式。
+    pub(super) root_patterns: BTreeSet<String>,
     context: Option<ButtonContext>,
     buttons: [Vec<VisibleButton>; 2],
     tab_rects: Vec<(Rect, usize)>,
@@ -80,9 +82,12 @@ impl App {
             ui.tab_rects.clear();
             ui.masks.iter_mut().for_each(Vec::clear);
             ui.pressed = None;
-            let needed = plugins.active.interface.project_files;
+            let patterns = &plugins.active.interface.project_files;
             let root = self.editor.root();
-            if !needed || ui.root_requested.as_ref().map(|(path, _)| path.as_path()) != root {
+            if patterns.is_empty()
+                || ui.root_patterns != *patterns
+                || ui.root_requested.as_ref().map(|(path, _)| path.as_path()) != root
+            {
                 self.load_plugin_root();
             }
         }

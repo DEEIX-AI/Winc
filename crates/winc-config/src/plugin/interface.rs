@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use super::variables::has_input_reference;
-use super::{Json, KeybindingTarget, relative_path, strings, text_field, valid_id};
+use super::{Json, KeybindingTarget, When, relative_path, text_field};
 
 /// 插件菜单项的位置。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,48 +68,6 @@ pub struct Button {
     pub icon: Option<PathBuf>,
     /// 显示条件。
     pub when: When,
-}
-
-/// 插件界面条目的显示条件及保存时运行命令的条件。
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct When {
-    /// 目标语言标识。
-    pub languages: Option<Vec<String>>,
-    /// 目标文件扩展名。
-    pub extensions: Option<Vec<String>>,
-    /// 目标文件名。
-    pub file_names: Option<Vec<String>>,
-    /// 项目根目录下的文件或目录名。
-    pub project_files: Option<Vec<String>>,
-}
-
-impl When {
-    fn parse(item: &Json) -> Option<Self> {
-        item.get("when")
-            .map_or_else(|| Some(Self::default()), Self::parse_object)
-    }
-
-    pub(super) fn parse_object(when: &Json) -> Option<Self> {
-        let name = |name: &str| !name.contains('/') && relative_path(name).is_some();
-        let list = |field, valid: &dyn Fn(&str) -> bool| {
-            let values = strings(when, field)?;
-            values
-                .iter()
-                .all(|value| valid(value))
-                .then(|| when.get(field).map(|_| values))
-        };
-        if when.as_object()?.keys().any(|field| {
-            !["languages", "extensions", "fileNames", "projectFiles"].contains(&field.as_str())
-        }) {
-            return None;
-        }
-        Some(Self {
-            languages: list("languages", &valid_id)?,
-            extensions: list("extensions", &|ext| !ext.contains('.') && name(ext))?,
-            file_names: list("fileNames", &name)?,
-            project_files: list("projectFiles", &name)?,
-        })
-    }
 }
 
 impl Menu {

@@ -50,6 +50,16 @@ pub enum KeybindingTarget {
 }
 
 impl KeybindingTarget {
+    /// 返回目标的标识文字。
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Command(id)
+            | Self::NamedSnippet(id)
+            | Self::InlineSnippet(id)
+            | Self::Dialog(id) => id,
+        }
+    }
+
     pub(super) fn parse_command(item: &Json) -> Option<Self> {
         let command = text_field(item, "command")?;
         if has_input_reference(&command) {

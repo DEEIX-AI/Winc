@@ -223,7 +223,7 @@ pub enum UserEvent {
     /// 后台插件命令已结束。
     PluginCommandFinished(Box<plugins::background::PluginCommandFinished>),
     /// 项目根目录的名称表已读出。
-    PluginRootEntries(plugins::RootEntries),
+    PluginRootEntries(Box<plugins::RootEntries>),
     /// 大文件的主选区已读出。
     PluginLargeSelection(plugins::LargeSelection),
     /// 插件按钮的图标已栅格化。

@@ -1,6 +1,6 @@
 //! 插件声明式模态对话框的收集、构建、应用、命令触发与生命周期维护。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -17,7 +17,7 @@ use super::inputs::{
     initial_value, input_default, input_field, same_as_initial, validate_field,
     validate_field_value,
 };
-use super::interface::{OwnedPluginTarget, PluginTarget};
+use super::interface::{Conditions, OwnedPluginTarget, PluginTarget, add_patterns};
 use super::platforms::matches_platform;
 use super::*;
 use crate::keymap::Action;
@@ -77,6 +77,24 @@ pub(crate) struct PluginDialog {
     pub(crate) footer_right_targets: BTreeMap<usize, DialogCommandTarget>,
 }
 
+impl PluginDialog {
+    /// 把各行条件中 `projectFiles` 的路径加入需要检查的集合。
+    pub(super) fn add_patterns(&self, patterns: &mut BTreeSet<String>) {
+        for field in &self.dialog.fields {
+            add_patterns(patterns, field.when());
+        }
+    }
+}
+
+/// 对话框字段对应的内容区行及其条件。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DialogRow {
+    /// 该行在 `dialog.fields` 中的下标。
+    raw: usize,
+    /// 除 `values` 以外的条件是否成立。
+    holds: bool,
+}
+
 /// 对话框底部按钮执行的操作。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DialogFooterAction {
@@ -127,6 +145,8 @@ pub(crate) struct PluginDialogState {
     pub(crate) footer: Vec<DialogFooterItem>,
     /// 主按钮在 `footer` 中的下标，右侧按钮为空时为 `None`。
     pub(crate) primary: Option<usize>,
+    /// 与对话框字段一一对应的行条件。
+    pub(crate) rows: Vec<DialogRow>,
     /// 构建对话框时所依据的清单定义，用于变更校验。
     pub(crate) definition: Box<PluginDialog>,
 }
@@ -200,12 +220,12 @@ pub(super) fn collect<'a>(
             let mut inputs = BTreeMap::new();
             for field in &dialog.fields {
                 match field {
-                    DialogField::Setting(key) => {
+                    DialogField::Setting(key, _) => {
                         if let Some(setting) = plugin.settings.iter().find(|s| &s.key == key) {
                             settings.insert(key.clone(), setting.clone());
                         }
                     }
-                    DialogField::Input(key) => {
+                    DialogField::Input(key, _) => {
                         if let Some(input) = plugin.inputs.iter().find(|i| &i.key == key) {
                             inputs.insert(key.clone(), input.clone());
                         }
@@ -408,7 +428,64 @@ impl App {
             false,
             false,
         );
+        if let Some(dialog) = self.overlays.plugin_input.as_mut() {
+            dialog.refresh_rows();
+        }
         true
+    }
+
+    /// 返回对话框第 `raw` 行除 `values` 以外的条件是否成立。
+    fn dialog_row_holds(
+        &self,
+        plugin_dialog: &PluginDialog,
+        raw: usize,
+        target: PluginTarget<'_>,
+    ) -> bool {
+        let Some(when) = plugin_dialog.dialog.fields.get(raw).map(DialogField::when) else {
+            return false;
+        };
+        if when.languages.is_none()
+            && when.extensions.is_none()
+            && when.file_names.is_none()
+            && when.project_files.is_none()
+            && when.settings.is_none()
+            && when.remote.is_none()
+        {
+            return true;
+        }
+        let Some(plugin) = self.input_plugin_manifest(&plugin_dialog.plugin_id) else {
+            return false;
+        };
+        let platform = self.plugin_command_context_at(target).platform();
+        Conditions::of(when, plugin, &self.config).matches(&self.interface_input(target, platform))
+    }
+
+    /// 重新求值打开的声明式对话框各行除 `values` 以外的条件，再更新隐藏状态。
+    fn update_plugin_dialog_rows(&mut self) {
+        let holds: Option<Vec<bool>> = self.overlays.plugin_input.as_ref().and_then(|dialog| {
+            let PluginInputMode::Dialog(state) = &dialog.mode else {
+                return None;
+            };
+            let target = state.target.as_target();
+            Some(
+                state
+                    .rows
+                    .iter()
+                    .map(|row| self.dialog_row_holds(&state.definition, row.raw, target))
+                    .collect(),
+            )
+        });
+        let Some(holds) = holds else {
+            return;
+        };
+        if let Some(dialog) = self.overlays.plugin_input.as_mut() {
+            if let PluginInputMode::Dialog(state) = &mut dialog.mode {
+                for (row, holds) in state.rows.iter_mut().zip(holds) {
+                    row.holds = holds;
+                }
+            }
+            dialog.refresh_rows();
+        }
     }
 
     fn build_plugin_dialog_parts(
@@ -439,30 +516,30 @@ impl App {
         let mut project_rows = Vec::new();
         let mut last_scope = None;
         for (raw_index, entry) in plugin_dialog.dialog.fields.iter().enumerate() {
+            let row = DialogRow {
+                raw: raw_index,
+                holds: self.dialog_row_holds(plugin_dialog, raw_index, owned_target.as_target()),
+            };
             match entry {
-                DialogField::Setting(key) => {
+                DialogField::Setting(key, _) => {
                     if let Some(setting) = plugin_dialog.settings.get(key) {
-                        global_rows.push(build_setting_field(setting, saved_settings));
+                        global_rows.push((build_setting_field(setting, saved_settings), row));
                         last_scope = Some(FieldScope::Global);
                     }
                 }
-                DialogField::Input(key) => {
+                DialogField::Input(key, _) => {
                     if let Some(input) = plugin_dialog.inputs.get(key) {
                         let default = input_default(input, &settings_text, &|variable| {
                             context.value(variable)
                         });
-                        project_rows.push(input_field(
-                            input,
-                            saved_inputs,
-                            base_dir.as_deref(),
-                            default,
-                        ));
+                        let field = input_field(input, saved_inputs, base_dir.as_deref(), default);
+                        project_rows.push((field, row));
                         last_scope = Some(FieldScope::Project);
                     }
                 }
-                DialogField::Button(row) => {
+                DialogField::Button(button) => {
                     if let Some(target) = plugin_dialog.row_targets.get(&raw_index).cloned() {
-                        let field = build_button_field(row, target);
+                        let field = (build_button_field(button, target), row);
                         match last_scope {
                             None => leading.push(field),
                             Some(FieldScope::Global) => global_rows.push(field),
@@ -495,6 +572,7 @@ impl App {
                 end: fields.len(),
             });
         }
+        let (fields, rows): (Vec<_>, Vec<_>) = fields.into_iter().unzip();
 
         let (footer_has_left, footer, primary) = build_footer(plugin_dialog);
         let state = PluginDialogState {
@@ -505,6 +583,7 @@ impl App {
             footer_has_left,
             footer,
             primary,
+            rows,
             definition: Box::new(plugin_dialog.clone()),
         };
         (fields, state, project, base_dir)
@@ -724,6 +803,7 @@ impl App {
 
         if !setting_updates.is_empty() {
             self.apply_plugin_setting_values(&plugin_id, &setting_updates);
+            self.update_plugin_dialog_rows();
         }
 
         let settings_text = self.plugin_settings_text(&plugin_id);
@@ -869,7 +949,7 @@ impl App {
                 })
                 .unwrap_or(PluginInputPart::Cancel)
         };
-        ReconcileDialog::Rebuild(Box::new(PluginInputDialog {
+        let mut rebuilt = Box::new(PluginInputDialog {
             plugin_id: plugin_dialog.plugin_id.clone(),
             plugin_name: plugin_dialog.source.to_string(),
             title: plugin_dialog.dialog.title.clone(),
@@ -883,7 +963,72 @@ impl App {
             focus,
             hover: None,
             back: dialog.back,
-        }))
+        });
+        rebuilt.refresh_rows();
+        ReconcileDialog::Rebuild(rebuilt)
+    }
+}
+
+/// 对话框中字段当前显示的值，数值无法解析时为 `None`。
+fn shown_value(field: &PluginInputField) -> Option<Json> {
+    let text = field.text.text();
+    match field.spec.kind {
+        InputType::Boolean => Some(Json::Bool(field.checked)),
+        InputType::Choice => Some(Json::String(field.choice.clone())),
+        InputType::Number => (text.trim().parse::<f64>().ok())
+            .filter(|number| number.is_finite())
+            .map(Json::Number),
+        InputType::File | InputType::SaveFile | InputType::Folder => {
+            Some(Json::String(text.trim().to_owned()))
+        }
+        InputType::Text | InputType::Secret => Some(Json::String(text.to_owned())),
+    }
+}
+
+impl PluginInputDialog {
+    /// 按各行条件与当前显示的值更新隐藏状态，焦点所在的行被隐藏时移到其后第一个可聚焦处。
+    pub(super) fn refresh_rows(&mut self) {
+        let PluginInputMode::Dialog(state) = &self.mode else {
+            return;
+        };
+        let current: BTreeMap<&str, Json> = (self.fields.iter())
+            .filter(|field| {
+                matches!(
+                    field.kind,
+                    PluginFieldKind::Setting | PluginFieldKind::Input
+                )
+            })
+            .filter_map(|field| Some((field.spec.key.as_str(), shown_value(field)?)))
+            .collect();
+        let hidden: Vec<bool> = (state.rows.iter())
+            .map(|row| {
+                !row.holds
+                    || !state
+                        .definition
+                        .dialog
+                        .fields
+                        .get(row.raw)
+                        .is_some_and(|field| {
+                            field.when().values_hold(|key| current.get(key).cloned())
+                        })
+            })
+            .collect();
+        for (field, hidden) in self.fields.iter_mut().zip(hidden) {
+            field.hidden = hidden;
+        }
+        let (PluginInputPart::Field(index) | PluginInputPart::Browse(index)) = self.focus else {
+            return;
+        };
+        if !self.fields.get(index).is_some_and(|field| field.hidden) {
+            return;
+        }
+        let next = (self.focus_order().into_iter())
+            .find(|part| match part {
+                PluginInputPart::Field(other) | PluginInputPart::Browse(other) => *other > index,
+                _ => true,
+            })
+            .unwrap_or(PluginInputPart::Cancel);
+        self.set_focus(next);
     }
 }
 

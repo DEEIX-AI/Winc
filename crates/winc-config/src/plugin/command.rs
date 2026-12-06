@@ -30,6 +30,8 @@ pub struct Command {
     pub problem_patterns: Vec<ProblemPattern>,
     /// 文档保存后运行命令的条件，未声明时不自动运行。
     pub run_on_save: Option<When>,
+    /// 命令可用的条件，不成立时命令不出现在命令面板中，快捷键也不起作用。
+    pub when: When,
 }
 
 /// 插件命令标准输入的来源。
@@ -203,6 +205,7 @@ impl Command {
             save,
             problem_patterns,
             run_on_save: None,
+            when: When::parse(item).ok_or(Field("when"))?,
         };
         if let Some(value) = item.get("runOnSave") {
             if terminal

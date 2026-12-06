@@ -225,7 +225,7 @@ impl PluginInputDialog {
         }
     }
 
-    fn focus_order(&self) -> Vec<PluginInputPart> {
+    pub(super) fn focus_order(&self) -> Vec<PluginInputPart> {
         let extra = match &self.mode {
             PluginInputMode::Dialog(state) => state.footer.len() + 1,
             _ => 3,
@@ -668,6 +668,7 @@ impl App {
             field.show_error = true;
             validate_field(field, dialog.base_dir.as_deref());
         }
+        dialog.refresh_rows();
     }
 
     /// 提交插件输入对话框，校验通过后保存记住值并执行命令（运行模式）。
@@ -938,6 +939,7 @@ impl App {
             validate_field(field, base_dir.as_deref());
             dialog.set_focus(PluginInputPart::Field(field_index));
         }
+        dialog.refresh_rows();
         self.focus = Focus::PluginInput;
         self.reset_blink();
         self.request_redraw();
@@ -960,6 +962,7 @@ impl App {
             field.show_error = true;
             validate_field(field, base_dir.as_deref());
         }
+        dialog.refresh_rows();
         self.request_redraw();
     }
 
@@ -1112,6 +1115,7 @@ impl App {
             field.show_error = true;
             validate_field(field, base_dir.as_deref());
         }
+        dialog.refresh_rows();
         self.request_redraw();
     }
 

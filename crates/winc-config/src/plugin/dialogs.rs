@@ -10,7 +10,7 @@ use super::inputs::Input;
 use super::platforms::Platforms;
 use super::settings::Setting;
 use super::variables::has_input_reference;
-use super::{text_field, valid_id};
+use super::{When, text_field, valid_id};
 
 /// 单个插件最多声明的对话框数。
 pub const MAX_DIALOGS: usize = 16;
@@ -32,17 +32,30 @@ pub struct DialogButtonRow {
     pub label: String,
     /// 点击后执行的命令标识。
     pub command: String,
+    /// 显示这一行的条件。
+    pub when: When,
 }
 
 /// 对话框内容区的一行声明。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DialogField {
-    /// 引用本插件声明的全局设置项。
-    Setting(String),
-    /// 引用本插件声明的运行时输入项。
-    Input(String),
+    /// 引用本插件声明的全局设置项及显示条件。
+    Setting(String, When),
+    /// 引用本插件声明的运行时输入项及显示条件。
+    Input(String, When),
     /// 执行命令的按钮行。
     Button(DialogButtonRow),
+}
+
+impl DialogField {
+    /// 返回这一行的显示条件。
+    #[must_use]
+    pub fn when(&self) -> &When {
+        match self {
+            Self::Setting(_, when) | Self::Input(_, when) => when,
+            Self::Button(row) => &row.when,
+        }
+    }
 }
 
 /// 对话框底部的自定义按钮。
@@ -221,11 +234,27 @@ fn parse_fields(
     let mut seen_keys = BTreeSet::new();
     let mut fields = Vec::with_capacity(entries.len());
     for entry in entries {
-        if let Some(key) = entry.as_str() {
+        let keyed = match entry {
+            Json::String(key) => Some((key.as_str(), When::default())),
+            _ if entry.get("key").is_some() => {
+                let object = entry.as_object().ok_or(DialogParseError::Invalid)?;
+                if object
+                    .keys()
+                    .any(|field| !matches!(field.as_str(), "key" | "when"))
+                {
+                    return Err(DialogParseError::Invalid);
+                }
+                let key = entry.get("key").and_then(Json::as_str);
+                let when = When::parse_row(entry);
+                Some(key.zip(when).ok_or(DialogParseError::Invalid)?)
+            }
+            _ => None,
+        };
+        if let Some((key, when)) = keyed {
             let field = if settings.iter().any(|setting| setting.key == key) {
-                DialogField::Setting(key.to_owned())
+                DialogField::Setting(key.to_owned(), when)
             } else if inputs.iter().any(|input| input.key == key) {
-                DialogField::Input(key.to_owned())
+                DialogField::Input(key.to_owned(), when)
             } else {
                 return Err(DialogParseError::Invalid);
             };
@@ -238,6 +267,21 @@ fn parse_fields(
             fields.push(DialogField::Button(row));
         }
     }
+    let shown_settings: Vec<&Setting> = settings
+        .iter()
+        .filter(|setting| seen_keys.contains(&setting.key))
+        .collect();
+    let shown_inputs: Vec<&Input> = inputs
+        .iter()
+        .filter(|input| seen_keys.contains(&input.key))
+        .collect();
+    let valid = fields.iter().all(|field| {
+        let when = field.when();
+        when.settings_valid(settings) && when.values_valid(&shown_settings, &shown_inputs)
+    });
+    if !valid {
+        return Err(DialogParseError::Invalid);
+    }
     Ok(fields)
 }
 
@@ -246,7 +290,7 @@ fn parse_button_row(item: &Json) -> Option<DialogButtonRow> {
     for field in object.keys() {
         if !matches!(
             field.as_str(),
-            "title" | "description" | "label" | "command"
+            "title" | "description" | "label" | "command" | "when"
         ) {
             return None;
         }
@@ -263,6 +307,7 @@ fn parse_button_row(item: &Json) -> Option<DialogButtonRow> {
         description,
         label,
         command,
+        when: When::parse_row(item)?,
     })
 }
 

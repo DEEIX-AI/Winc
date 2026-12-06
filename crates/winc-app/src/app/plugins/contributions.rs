@@ -71,6 +71,10 @@ pub(crate) struct PluginCommand {
     pub(in crate::app) needs_root: bool,
     pub(in crate::app) needs_line: bool,
     pub(in crate::app) needs_selection: bool,
+    /// 命令的显示条件，清单中没有写 `when` 时为 `None`。
+    pub(in crate::app) when: Option<interface::Conditions>,
+    /// `runOnSave` 的条件，没有声明时为 `None`。
+    pub(in crate::app) save_when: Option<interface::Conditions>,
 }
 
 fn conflict(field: &str, target: &str) -> String {
@@ -251,7 +255,15 @@ impl Contributions {
                         .cloned()
                         .collect();
                     indices.push(out.commands.len());
+                    interface::add_patterns(&mut out.interface.project_files, &command.when);
+                    let save_when = command.run_on_save.as_ref().map(|when| {
+                        interface::add_patterns(&mut out.interface.project_files, when);
+                        interface::Conditions::of(when, plugin, config)
+                    });
                     out.commands.push(PluginCommand {
+                        when: (command.when != plugin::When::default())
+                            .then(|| interface::Conditions::of(&command.when, plugin, config)),
+                        save_when,
                         plugin_id: plugin.id.clone(),
                         id,
                         source: Arc::clone(&source),
@@ -415,24 +427,28 @@ impl Contributions {
         );
         out.dialogs = dialogs;
         out.dialog_ids = dialog_ids;
+        let mut patterns = std::mem::take(&mut out.interface.project_files);
+        for dialog in &out.dialogs {
+            dialog.add_patterns(&mut patterns);
+        }
         out.interface = interface::Interface::collect(
             source_plugins
                 .clone()
                 .map(|(index, installed, plugin, _)| (index, installed, plugin)),
             &out,
+            config,
             &mut notes,
             platform,
         );
+        out.interface.project_files.extend(patterns);
         out.on_save = out
             .commands
             .iter()
             .enumerate()
             .filter_map(|(index, command)| {
-                let when = command.command.run_on_save.as_ref()?;
-                out.interface.project_files |= when.project_files.is_some();
                 Some(super::save_commands::OnSaveCommand {
                     index,
-                    when: interface::Conditions::from(when),
+                    when: command.save_when.clone()?,
                 })
             })
             .collect();
@@ -577,7 +593,7 @@ impl App {
     pub(super) fn plugin_contributions_changed(&mut self, old: Contributions) {
         self.prune_plugin_problems();
         let track_root = self.plugin_tracks_root();
-        if old.interface.project_files != track_root
+        if !old.interface.project_files.is_empty() != track_root
             && let Some(watcher) = &self.disk.watcher
         {
             watcher.track_root_entries(track_root);

@@ -11,6 +11,7 @@ mod locales;
 mod page;
 mod problems;
 mod snippets;
+mod when;
 
 use std::sync::Arc;
 
