@@ -221,8 +221,9 @@ impl Setting {
             | Setting::CancelTheme
             | Setting::InstallPlugin
             | Setting::InstallDevelopmentPlugin
-            | Setting::OpenPluginsFolder => SettingControl::Action,
-            Setting::PluginsEmpty => SettingControl::Search,
+            | Setting::OpenPluginsFolder
+            | Setting::CommunityBack => SettingControl::Action,
+            Setting::PluginsEmpty | Setting::CommunityStatus => SettingControl::Search,
             Setting::KeySearch => SettingControl::Search,
             Setting::Version => SettingControl::Product,
             Setting::ThemePreview => SettingControl::Preview,
@@ -232,7 +233,11 @@ impl Setting {
             | Setting::Community
             | Setting::Sponsor
             | Setting::License => SettingControl::Link,
-            Setting::Updates | Setting::KeyMatches => SettingControl::Button,
+            Setting::Updates
+            | Setting::KeyMatches
+            | Setting::CommunityRefresh
+            | Setting::CommunityRetry
+            | Setting::CommunityPlugin(_) => SettingControl::Button,
             Setting::ExportSettings | Setting::ImportSettings => SettingControl::Button,
         }
     }
@@ -305,11 +310,12 @@ impl ActionButton {
                 | Setting::ReplaceTheme
                 | Setting::CancelTheme
                 | Setting::OpenPluginsFolder
+                | Setting::CommunityBack
         );
         Self {
             label,
             plus,
-            aligned: plus || setting == Setting::OpenPluginsFolder,
+            aligned: plus || matches!(setting, Setting::OpenPluginsFolder | Setting::CommunityBack),
         }
     }
 

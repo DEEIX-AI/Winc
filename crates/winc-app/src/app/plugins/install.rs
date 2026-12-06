@@ -607,6 +607,8 @@ impl App {
                     Some(source) => state.set_plugin_source(&id, &source.url, &source.commit),
                     None => state.forget_plugin_source(&id),
                 });
+                self.refresh_community_view();
+                self.request_redraw();
             }
             Ok(PluginOperation::Removed {
                 id: Some(id),

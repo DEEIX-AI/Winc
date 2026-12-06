@@ -150,6 +150,7 @@ impl App {
             MenuEntry::Item(MenuCommand::PickPluginFolder, true),
             MenuEntry::Item(MenuCommand::PickPluginArchive, true),
             MenuEntry::Item(MenuCommand::InstallPluginGit, true),
+            MenuEntry::Item(MenuCommand::BrowseCommunityPlugins, true),
         ]
     }
 
@@ -160,6 +161,21 @@ impl App {
         }
         let kind = FormKind::PluginGit(PluginGitForm::default());
         self.show_form_dialog(kind, TextField::default(), DialogPart::Branch);
+    }
+
+    /// 预填 Git 地址并立即运行已有的 Git 安装流程。
+    pub(in crate::app) fn install_plugin_from_git_url(&mut self, url: &str) {
+        if !self.plugins_enabled() || self.overlays.form_dialog.is_some() {
+            return;
+        }
+        if validate_git_url(url).is_err() {
+            return;
+        }
+        let mut field = TextField::default();
+        field.insert(url);
+        let kind = FormKind::PluginGit(PluginGitForm::default());
+        self.show_form_dialog(kind, field, DialogPart::Branch);
+        self.submit_form_dialog();
     }
 
     /// 使用已记录的 Git 地址更新 `path` 处的插件。

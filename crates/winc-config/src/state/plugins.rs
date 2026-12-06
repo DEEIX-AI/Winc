@@ -26,6 +26,26 @@ fn valid_commit(commit: &str) -> bool {
     (4..=64).contains(&commit.len()) && commit.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+fn normalize_git_url(url: &str) -> String {
+    let trimmed = url.trim().trim_end_matches('/');
+    let trimmed = trimmed
+        .len()
+        .checked_sub(4)
+        .filter(|&start| {
+            trimmed
+                .get(start..)
+                .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".git"))
+        })
+        .and_then(|start| trimmed.get(..start))
+        .map_or(trimmed, |prefix| prefix.trim_end_matches('/'));
+    let Some(rest) = trimmed.strip_prefix("https://") else {
+        return trimmed.to_owned();
+    };
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(authority_end);
+    format!("https://{}{tail}", authority.to_ascii_lowercase())
+}
+
 /// 从状态文件的根对象读出 `approvedPlugins`。
 pub(super) fn read_approved_plugins(
     root: &BTreeMap<String, Json>,
@@ -192,6 +212,14 @@ impl State {
     /// 返回从 Git 安装的插件来源信息。
     pub fn plugin_source(&self, id: &str) -> Option<&PluginSource> {
         self.plugin_sources.get(id)
+    }
+
+    /// 判断已记录的 Git 来源中是否包含仓库地址 `url`。
+    pub fn has_plugin_source_url(&self, url: &str) -> bool {
+        let target = normalize_git_url(url);
+        self.plugin_sources
+            .values()
+            .any(|source| normalize_git_url(&source.url) == target)
     }
 
     /// 记录插件的 Git 安装来源和提交号。

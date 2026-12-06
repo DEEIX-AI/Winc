@@ -695,6 +695,9 @@ impl App {
             UserEvent::PluginRemove(folder) => self.remove_plugin(folder),
             UserEvent::PluginOperation(result) => self.plugin_operation(*result),
             UserEvent::PluginGitFinished(id, outcome) => self.plugin_git_finished(id, *outcome),
+            UserEvent::CommunityPluginsLoaded(id, outcome) => {
+                self.community_plugins_loaded(id, *outcome);
+            }
             UserEvent::Move(paths, dir, never_ask) => self.confirm_move(&paths, &dir, never_ask),
             UserEvent::OpenFolderIn(path, new_window, never_ask) => {
                 self.open_folder_in(&path, new_window, never_ask);

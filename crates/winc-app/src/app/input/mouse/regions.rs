@@ -215,6 +215,8 @@ impl App {
             }
             Some(SettingsPart::Action(setting)) => self.settings_open_menu(setting),
             Some(SettingsPart::PluginMenu(index)) => self.open_plugin_menu(index),
+            Some(SettingsPart::CommunityMenu(index)) => self.open_community_plugin_menu(index),
+            Some(SettingsPart::CommunityUrl(index)) => self.open_community_plugin_url(index),
             Some(SettingsPart::Record) => self.toggle_recording(),
             Some(SettingsPart::Keymap) => self.open_keymap_menu(),
             Some(

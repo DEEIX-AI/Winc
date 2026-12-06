@@ -514,6 +514,17 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::PluginMenu(index) => {
             crate::layout::plugin_menu_rect(layout.row(Setting::Plugin(index)).unwrap().control)
         }
+        SettingsPart::CommunityMenu(index) => crate::layout::plugin_menu_rect(
+            layout.row(Setting::CommunityPlugin(index)).unwrap().control,
+        ),
+        SettingsPart::CommunityUrl(index) => {
+            app.hits
+                .community_urls
+                .iter()
+                .find(|(i, _)| *i == index)
+                .unwrap()
+                .1
+        }
         SettingsPart::Copy(s) | SettingsPart::Link(s) => {
             app.settings_value_area(&layout, s).unwrap()
         }

@@ -238,7 +238,9 @@ impl App {
         self.settings.hover = None;
         self.settings.listed = Listed::default();
         if self.plugins_enabled() {
+            self.close_community_plugins();
             self.refresh_plugin_details();
+            self.refresh_community_view();
         }
         self.refresh_vim_key_rows();
         self.refresh_ai_header_rows();
@@ -333,6 +335,14 @@ impl App {
             return Some(part);
         }
         if self.plugins_enabled() && layout.body.contains(x, y) {
+            if let Some(&(index, _)) = self
+                .hits
+                .community_urls
+                .iter()
+                .find(|(_, rect)| rect.contains(x, y))
+            {
+                return Some(SettingsPart::CommunityUrl(index));
+            }
             for row in &layout.rows {
                 if let Setting::Plugin(index) = row.setting
                     && row.row.contains(x, y)
@@ -346,6 +356,17 @@ impl App {
                     return self
                         .plugin_has_settings(index)
                         .then_some(SettingsPart::Action(row.setting));
+                }
+                if let Setting::CommunityPlugin(index) = row.setting
+                    && row.row.contains(x, y)
+                {
+                    if crate::layout::plugin_menu_rect(row.control).contains(x, y) {
+                        return Some(SettingsPart::CommunityMenu(index));
+                    }
+                    if !self.community_plugin_installed(index) && row.control.contains(x, y) {
+                        return Some(SettingsPart::Action(row.setting));
+                    }
+                    return None;
                 }
             }
         }
@@ -368,8 +389,9 @@ impl App {
                 let area = self.settings_value_area(&layout, setting)?;
                 area.contains(x, y).then_some(part)
             }
-            // 不支持应用内更新时不显示「检查更新」按钮。
+            // 不支持应用内更新时不显示「检查更新」按钮，社区列表加载中禁用刷新按钮。
             SettingsPart::Action(Setting::Updates) if !self.updates_supported() => None,
+            SettingsPart::Action(Setting::CommunityRefresh) if self.community_loading() => None,
             part => Some(part),
         }
     }
@@ -531,6 +553,9 @@ impl App {
         if self.settings_searching() {
             self.settings.search.set_text("");
             self.settings.scroll = 0.0;
+        }
+        if self.community_open() {
+            self.close_community_plugins();
         }
         if self.settings.selected.page() != page {
             self.settings.selected = page.first();

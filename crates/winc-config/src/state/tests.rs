@@ -978,6 +978,10 @@ fn plugin_sources_ignore_invalid_urls_and_commits() {
                 "url": "https://example.com/plugin.git",
                 "commit": "0123456789abcdef0123456789abcdef01234567"
             },
+            "acme.cjk": {
+                "url": "https://example.com/插件",
+                "commit": "0123456789abcdef0123456789abcdef01234567"
+            },
             "acme.http": {
                 "url": "http://example.com/plugin.git",
                 "commit": "0123456789abcdef0123456789abcdef01234567"
@@ -1007,4 +1011,23 @@ fn plugin_sources_ignore_invalid_urls_and_commits() {
     for id in ["acme.http", "acme.secret", "acme.file", "acme.badcommit"] {
         assert_eq!(state.plugin_source(id), None, "{id}");
     }
+    assert!(state.has_plugin_source_url("https://example.com/plugin.git"));
+    assert!(state.has_plugin_source_url("https://EXAMPLE.COM/plugin"));
+    assert!(state.has_plugin_source_url("https://example.com/plugin.git/"));
+    assert!(state.has_plugin_source_url("https://example.com/插件"));
+    assert!(state.has_plugin_source_url("https://EXAMPLE.COM/插件.GIT/"));
+    assert!(!state.has_plugin_source_url("https://example.com/other.git"));
+    assert!(!state.has_plugin_source_url("https://example.com/其他插件"));
+}
+
+#[test]
+fn approved_plugins_round_trip_empty_permissions() {
+    let mut state = State::default();
+    state.approve_plugin("acme.theme", "1.0.0", &[]);
+    let parsed = State::parse(&state.to_json());
+    assert_eq!(
+        parsed.plugin_grants("acme.theme", "1.0.0", &[]),
+        Some(&[][..])
+    );
+    assert_eq!(parsed.plugin_grants("acme.theme", "1.1.0", &[]), None);
 }

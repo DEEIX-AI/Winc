@@ -113,6 +113,21 @@ impl SettingsPage {
             items,
         };
         match self {
+            SettingsPage::Plugins if listed.community.open => {
+                let list = match &listed.community.view {
+                    CommunityView::Loading => vec![S::CommunityStatus],
+                    CommunityView::Error(_) => vec![S::CommunityRetry],
+                    CommunityView::Loaded(items) if items.is_empty() => vec![S::CommunityStatus],
+                    CommunityView::Loaded(items) => {
+                        (0..items.len()).map(S::CommunityPlugin).collect()
+                    }
+                };
+                vec![
+                    plain(vec![S::CommunityBack]),
+                    plain(vec![S::CommunityRefresh]),
+                    plain(list),
+                ]
+            }
             SettingsPage::Plugins => {
                 let mut rows = Vec::new();
                 if listed.plugins == 0 {
@@ -663,7 +678,12 @@ impl Setting {
             | S::OpenPluginsFolder
             | S::Plugin(_)
             | S::PluginValue(..)
-            | S::PluginsEmpty => SettingsPage::Plugins,
+            | S::PluginsEmpty
+            | S::CommunityBack
+            | S::CommunityRefresh
+            | S::CommunityStatus
+            | S::CommunityRetry
+            | S::CommunityPlugin(_) => SettingsPage::Plugins,
             S::GitModule
             | S::TerminalModule
             | S::RemoteModule

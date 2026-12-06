@@ -947,6 +947,9 @@ impl App {
         }
 
         match &event.logical_key {
+            Key::Named(NamedKey::Escape) if self.community_open() && !self.settings_searching() => {
+                self.close_community_plugins();
+            }
             Key::Named(NamedKey::Escape) => self.close_settings(),
             Key::Named(NamedKey::ArrowDown) => self.settings_move(true),
             Key::Named(NamedKey::ArrowUp) => self.settings_move(false),

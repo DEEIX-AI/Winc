@@ -94,4 +94,5 @@ net-certificate = Couldn’t verify the server’s certificate
 net-timeout = The connection timed out
 net-network = Couldn’t reach the server
 net-server = The server returned an error
+net-rate-limited = Too many requests. Try again later
 net-invalid = The response wasn’t valid

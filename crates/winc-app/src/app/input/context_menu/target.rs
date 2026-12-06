@@ -9,6 +9,8 @@ pub enum MenuTarget {
     InstallPlugin,
     /// 已安装的插件目录。
     Plugin(PathBuf),
+    /// 社区插件列表中的一项。
+    CommunityPlugin(usize),
     /// 插件设置的选项菜单。
     PluginChoice(Setting),
     /// 辅助栏标签栏上的一个辅助标签。

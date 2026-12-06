@@ -248,6 +248,7 @@ impl App {
             }
             MenuTarget::InstallPlugin => self.install_plugin_menu_entries(),
             MenuTarget::Plugin(path) => self.plugin_menu_entries(path),
+            MenuTarget::CommunityPlugin(index) => self.community_plugin_menu_entries(*index),
             MenuTarget::PluginChoice(row) => {
                 self.plugin_setting(*row)
                     .map_or_else(Vec::new, |(_, setting)| {

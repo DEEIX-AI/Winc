@@ -657,6 +657,7 @@ impl App {
             },
             MenuTarget::InstallPlugin => self.run_install_plugin_command(command),
             MenuTarget::Plugin(path) => self.run_plugin_menu_command(command, path),
+            MenuTarget::CommunityPlugin(index) => self.run_community_plugin_command(command, index),
             MenuTarget::PluginChoice(row) => self.run_plugin_choice_command(command, row),
             MenuTarget::RunConfigs => match command {
                 MenuCommand::RunSelect(i) => self.select_run_config(i),

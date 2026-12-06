@@ -77,6 +77,8 @@ pub enum Failure {
     Network,
     /// 服务器返回了错误。
     Server,
+    /// 请求频率受限（HTTP 403 或 429）。
+    RateLimited,
     /// 取回的内容不对。
     Invalid,
     /// 其他原因：命令的错误输出，去掉了其中的用户名和密码。
@@ -93,6 +95,7 @@ impl Failure {
             Some(7) if proxied => Failure::Proxy,
             Some(56) if proxied && proxy => Failure::Proxy,
             Some(6 | 7 | 52 | 55 | 56) => Failure::Network,
+            Some(22) if stderr.contains("403") || stderr.contains("429") => Failure::RateLimited,
             Some(22) => Failure::Server,
             Some(28) => Failure::Timeout,
             Some(35 | 51 | 58 | 60 | 77 | 83 | 90 | 91) => Failure::Certificate,
@@ -106,6 +109,7 @@ impl Failure {
             _ if stderr.contains("407") => Failure::ProxyAuth,
             Some(4) => Failure::Network,
             Some(5) => Failure::Certificate,
+            Some(8) if stderr.contains("403") || stderr.contains("429") => Failure::RateLimited,
             Some(8) => Failure::Server,
             _ => Failure::other(stderr, code),
         }
@@ -127,6 +131,7 @@ impl Failure {
             Failure::Timeout => t!("net-timeout").to_owned(),
             Failure::Network => t!("net-network").to_owned(),
             Failure::Server => t!("net-server").to_owned(),
+            Failure::RateLimited => t!("net-rate-limited").to_owned(),
             Failure::Invalid => t!("net-invalid").to_owned(),
             Failure::Other(message) => message.clone(),
         }

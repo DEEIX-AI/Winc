@@ -238,6 +238,8 @@ pub enum UserEvent {
     PluginOperation(Box<Result<plugins::PluginOperation, String>>),
     /// 后台已完成插件 Git 仓库克隆和校验。
     PluginGitFinished(u64, Box<plugins::PluginGitOutcome>),
+    /// 后台已完成社区插件列表的获取和解析。
+    CommunityPluginsLoaded(u64, Box<plugins::CommunityOutcome>),
     /// 已读取导入主题的扩展清单或配色文件。
     ThemeImportReady,
     /// 右键菜单中选中一项，参数是 `AppKit` 菜单项的编号（`tag`）。

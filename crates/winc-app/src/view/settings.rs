@@ -4,6 +4,7 @@
 //! 几何绘制，并记录当前页中各控件的可点击区域。
 
 mod keys;
+mod plugins;
 
 use std::borrow::Cow;
 
@@ -256,7 +257,13 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     } else {
         layout.page.title()
     };
-    ui_text(frame, app, x + 20.0, header, page, p.text, header);
+    let end = ui_text(frame, app, x + 20.0, header, page, p.text, header);
+    if layout.page == SettingsPage::Plugins && !layout.searching && app.community_open() {
+        let arrow = (end + 10.0, header.y + header.h / 2.0);
+        icons::chevron(frame, arrow, 6.5, Direction::Right, p.text_dim, header);
+        let sub = t!("settings-plugin-community-title");
+        ui_text(frame, app, end + 20.0, header, sub, p.text, header);
+    }
 
     let close = layout.close;
     let hovered = app.settings.hover == Some(SettingsPart::Close);
@@ -364,6 +371,9 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
 
     if let Setting::Plugin(index) = row.setting {
         draw_plugin(app, frame, row, index, clip);
+        return None;
+    }
+    if plugins::draw_community_row(app, frame, row, clip) {
         return None;
     }
     if row.setting == Setting::PluginsEmpty {
@@ -592,6 +602,9 @@ fn draw_action(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     if button.plus {
         let center = (rect.x + SETTINGS_INSET, icon_center_y(app, rect, size));
         icons::plus(frame, center, ActionButton::PLUS, color, clip);
+    } else if row.setting == Setting::CommunityBack {
+        let center = (rect.x + SETTINGS_INSET, icon_center_y(app, rect, size));
+        icons::chevron(frame, center, 6.5, Direction::Left, color, clip);
     }
 
     let x = rect.x + button.text_inset();

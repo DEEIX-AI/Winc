@@ -542,6 +542,21 @@ impl App {
         let (target, anchor) = match setting {
             Setting::InstallPlugin => (MenuTarget::InstallPlugin, row.row.inset(4.0, 4.0)),
             Setting::InstallDevelopmentPlugin => return self.pick(Pick::DevelopmentPluginFolder),
+            Setting::CommunityBack => return self.close_community_plugins(),
+            Setting::CommunityRefresh | Setting::CommunityRetry => {
+                if !self.community_loading() {
+                    self.refresh_community_plugins();
+                }
+                return;
+            }
+            Setting::CommunityPlugin(index) => {
+                if self.community_plugin_installed(index) {
+                    self.open_community_plugin_menu(index);
+                } else {
+                    self.install_community_plugin(index);
+                }
+                return;
+            }
             Setting::Plugin(index) => return self.expand_plugin_settings(index),
             Setting::PluginValue(..) if setting.is_text_field() => {
                 return self.settings_start_editing(setting);

@@ -374,6 +374,7 @@ fn plugin_git_install_menu_and_cloning_dialog_snapshots() {
             (MenuCommand::PickPluginFolder, true),
             (MenuCommand::PickPluginArchive, true),
             (MenuCommand::InstallPluginGit, true),
+            (MenuCommand::BrowseCommunityPlugins, true),
         ]
     );
     shoot_if_asked(&mut app, "settings-plugins-install-menu");

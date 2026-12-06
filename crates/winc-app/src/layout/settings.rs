@@ -14,7 +14,9 @@ mod keys;
 mod nav;
 mod pages;
 mod plugins;
-pub(crate) use plugins::{PLUGIN_SETTING_INDENT, PluginValueRow};
+pub(crate) use plugins::{
+    CommunityListed, CommunityPluginRow, CommunityView, PLUGIN_SETTING_INDENT, PluginValueRow,
+};
 
 pub use about::*;
 pub use choices::*;
@@ -40,6 +42,7 @@ pub struct Listed {
     pub plugin_details: Vec<String>,
     pub(crate) plugin_values: Vec<Vec<PluginValueRow>>,
     pub(crate) expanded_plugin: Option<usize>,
+    pub(crate) community: CommunityListed,
     /// 「快捷键冲突」一组列出的键：与 `Ctrl` 组合、Vim 有命令、编辑区也有快捷键的字符；Vim 模式
     /// 关闭时为空，不列出这一组。
     pub vim_keys: Vec<char>,
@@ -412,6 +415,16 @@ pub enum Setting {
     PluginValue(usize, usize, winc_config::plugin::SettingType),
     /// 没有安装插件时的说明。
     PluginsEmpty,
+    /// 从社区插件列表返回已安装插件页。
+    CommunityBack,
+    /// 社区插件列表的说明与刷新按钮。
+    CommunityRefresh,
+    /// 社区插件列表加载中或空列表提示。
+    CommunityStatus,
+    /// 社区插件列表加载失败与重试按钮。
+    CommunityRetry,
+    /// 社区插件列表中的第几项仓库。
+    CommunityPlugin(usize),
     /// 允许记住远程连接的 SSH 登录密码（`remote.rememberPasswords`）。
     RemoteRememberPasswords,
     /// 资源管理器的右键菜单（Windows），记在注册表里。
@@ -649,7 +662,12 @@ impl Setting {
             | S::PluginValue(..)
             | S::OpenPluginsFolder
             | S::Plugin(_)
-            | S::PluginsEmpty => return None,
+            | S::PluginsEmpty
+            | S::CommunityBack
+            | S::CommunityRefresh
+            | S::CommunityStatus
+            | S::CommunityRetry
+            | S::CommunityPlugin(_) => return None,
             // 提示词保存在单独的文件中。
             S::AiCommitPrompt => return None,
         })
@@ -830,6 +848,11 @@ impl Setting {
             Setting::OpenPluginsFolder => t!("settings-plugins-open-folder"),
             Setting::Plugin(_) | Setting::PluginValue(..) => t!("settings-page-plugins"),
             Setting::PluginsEmpty => t!("settings-plugins-empty"),
+            Setting::CommunityBack => t!("settings-plugin-community-back"),
+            Setting::CommunityRefresh | Setting::CommunityStatus | Setting::CommunityRetry => {
+                t!("settings-plugin-community-title")
+            }
+            Setting::CommunityPlugin(_) => t!("settings-plugin-community-title"),
             Setting::RemoteRememberPasswords => t!("settings-remote-remember-passwords"),
             Setting::ExplorerMenu => t!("settings-explorer-menu"),
             Setting::FileAssociations => t!("settings-file-associations"),
@@ -1053,6 +1076,10 @@ pub enum SettingsPart {
     Switch(Setting),
     /// 插件行的菜单。
     PluginMenu(usize),
+    /// 社区插件行的菜单。
+    CommunityMenu(usize),
+    /// 社区插件行中的仓库网址。
+    CommunityUrl(usize),
     /// 整行是按钮的一行，或点击后弹出菜单的值。
     Action(Setting),
     /// 某种语言名称下方的「安装方法…」，参数是所在的设置行。

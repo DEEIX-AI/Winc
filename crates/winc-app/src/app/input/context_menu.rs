@@ -104,6 +104,12 @@ pub enum MenuCommand {
     PickPluginArchive,
     /// 从 Git 地址安装插件。
     InstallPluginGit,
+    /// 浏览社区插件列表。
+    BrowseCommunityPlugins,
+    /// 从社区插件列表安装插件。
+    InstallCommunityPlugin,
+    /// 在浏览器中打开社区插件仓库页面。
+    OpenCommunityPluginUrl,
     /// 从已记录的 Git 地址更新插件。
     UpdatePluginFromGit,
     /// 用文件管理器打开插件目录。
@@ -810,6 +816,9 @@ impl MenuCommand {
             MenuCommand::PickPluginFolder => t!("settings-plugin-pick-folder"),
             MenuCommand::PickPluginArchive => t!("settings-plugin-pick-archive"),
             MenuCommand::InstallPluginGit => t!("settings-plugin-install-git"),
+            MenuCommand::BrowseCommunityPlugins => t!("settings-plugin-browse-community"),
+            MenuCommand::InstallCommunityPlugin => t!("settings-plugin-community-install"),
+            MenuCommand::OpenCommunityPluginUrl => t!("settings-plugin-community-open-url"),
             MenuCommand::UpdatePluginFromGit => t!("settings-plugin-update-git"),
             MenuCommand::OpenPluginFolder => t!("settings-plugin-open-folder"),
             MenuCommand::RemovePlugin => t!("settings-plugin-remove"),

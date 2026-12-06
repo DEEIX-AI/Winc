@@ -77,7 +77,7 @@ impl App {
                     CursorIcon::Text
                 }
                 Some(SettingsPart::KeySearch | SettingsPart::SearchField) => CursorIcon::Text,
-                Some(SettingsPart::Link(_)) => CursorIcon::Pointer,
+                Some(SettingsPart::Link(_) | SettingsPart::CommunityUrl(_)) => CursorIcon::Pointer,
                 _ => CursorIcon::Default,
             };
             self.set_cursor_icon(icon);

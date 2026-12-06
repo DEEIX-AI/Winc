@@ -8,6 +8,7 @@ impl App {
             MenuCommand::PickPluginFolder => self.pick(Pick::PluginFolder),
             MenuCommand::PickPluginArchive => self.pick(Pick::PluginArchive),
             MenuCommand::InstallPluginGit => self.open_plugin_git_dialog(),
+            MenuCommand::BrowseCommunityPlugins => self.open_community_plugins(),
             _ => {}
         }
     }
@@ -20,6 +21,14 @@ impl App {
             MenuCommand::PluginGrant(index, grant) => {
                 self.change_plugin_permission(&path, index, grant)
             }
+            _ => {}
+        }
+    }
+
+    pub(super) fn run_community_plugin_command(&mut self, command: MenuCommand, index: usize) {
+        match command {
+            MenuCommand::InstallCommunityPlugin => self.install_community_plugin(index),
+            MenuCommand::OpenCommunityPluginUrl => self.open_community_plugin_url(index),
             _ => {}
         }
     }

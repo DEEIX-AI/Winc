@@ -10,6 +10,7 @@ use winc_i18n::t;
 use super::input::context_menu::{MenuTarget, menu_below};
 use super::*;
 
+mod community;
 mod contributions;
 mod git;
 mod grants;
@@ -20,6 +21,12 @@ mod snippet_picker;
 mod snippets;
 mod syntax;
 
+pub use community::CommunityOutcome;
+#[cfg(test)]
+pub(crate) use community::{
+    CommunityError, CommunityPlugin, MAX_DESCRIPTION_CHARS, MAX_RESPONSE_BYTES,
+    parse_search_response,
+};
 use contributions::Contributions;
 pub(crate) use contributions::PluginCommand;
 pub(in crate::app) use contributions::{lsp_commands_for, windows_programs};
@@ -199,6 +206,7 @@ pub(crate) struct Plugins {
     base_themes: Option<Arc<Themes>>,
     expanded: Option<PathBuf>,
     git: git::PluginGitState,
+    community: community::CommunityState,
 }
 
 impl Plugins {
@@ -310,6 +318,7 @@ impl App {
                 matches!(
                     menu.target,
                     MenuTarget::Plugin(_)
+                        | MenuTarget::CommunityPlugin(_)
                         | MenuTarget::PluginChoice(_)
                         | MenuTarget::Language(_)
                         | MenuTarget::AddLanguage(_)
@@ -433,16 +442,23 @@ impl App {
                 self.plugin_contributions_changed(old);
             }
             self.refresh_plugin_details();
+            self.refresh_community_view();
         } else {
             self.settings.listed.plugins = 0;
             self.settings.listed.plugin_details.clear();
             self.settings.listed.plugin_values.clear();
             self.settings.listed.expanded_plugin = None;
+            self.settings.listed.community = Default::default();
         }
         let selected = self.settings.selected;
         let missing = match selected {
             Setting::Plugin(index) => index >= self.settings.listed.plugins,
             Setting::PluginValue(..) => self.settings.listed.plugin_value(selected).is_none(),
+            Setting::CommunityBack
+            | Setting::CommunityRefresh
+            | Setting::CommunityStatus
+            | Setting::CommunityRetry
+            | Setting::CommunityPlugin(_) => !self.settings.listed.community.open,
             _ => false,
         };
         if missing {
@@ -574,31 +590,70 @@ impl App {
             self.save_config();
             return;
         }
-        if approval.permissions.is_empty()
-            || self
-                .state
-                .plugin_grants(&approval.id, &approval.version, &approval.permissions)
-                .is_some()
-        {
+        let approved = self
+            .state
+            .plugin_grants(&approval.id, &approval.version, &approval.permissions)
+            .is_some();
+        if approved {
             self.approve_plugin(approval);
             return;
         }
-        let message = t!("settings-plugin-enable", name = plugin.name());
-        let labels = approval
-            .permissions
-            .iter()
-            .map(Permission::label)
-            .collect::<Vec<_>>();
-        let detail = format!(
-            "{}\n\n{}",
-            t!("settings-plugin-permission-detail"),
-            labels.join("\n")
-        );
-        self.show_confirm(
+        if plugin.development {
+            if approval.permissions.is_empty() {
+                self.approve_plugin(approval);
+                return;
+            }
+            let message = t!("settings-plugin-enable", name = plugin.name());
+            let labels = approval
+                .permissions
+                .iter()
+                .map(Permission::label)
+                .collect::<Vec<_>>();
+            let detail = format!(
+                "{}\n\n{}",
+                t!("settings-plugin-permission-detail"),
+                labels.join("\n")
+            );
+            self.show_confirm(
+                &message,
+                &detail,
+                t!("settings-plugin-enable-button"),
+                move |ok| ok.then(|| UserEvent::PluginApproved(Box::new(approval.clone()))),
+            );
+            return;
+        }
+        let message = t!("settings-plugin-consent-title", name = plugin.name());
+        let mut detail = t!("settings-plugin-consent-body").to_owned();
+        if let Some(source) = self.state.plugin_source(&approval.id) {
+            detail.push_str("\n\n");
+            detail.push_str(&t!(
+                "settings-plugin-consent-source",
+                url = source.url.as_str()
+            ));
+        }
+        if !approval.permissions.is_empty() {
+            let labels = approval
+                .permissions
+                .iter()
+                .map(Permission::label)
+                .collect::<Vec<_>>();
+            detail.push_str("\n\n");
+            detail.push_str(&labels.join("\n"));
+        }
+        let buttons = vec![
+            AlertButton::new(t!("settings-plugin-consent-button")),
+            AlertButton::cancel(t!("common-cancel")),
+        ];
+        self.show_in_app_alert(
             &message,
             &detail,
-            t!("settings-plugin-enable-button"),
-            move |ok| ok.then(|| UserEvent::PluginApproved(Box::new(approval.clone()))),
+            buttons,
+            Some((t!("settings-plugin-consent-checkbox"), false)),
+            true,
+            move |index, checked| {
+                (index == 0 && checked)
+                    .then(|| UserEvent::PluginApproved(Box::new(approval.clone())))
+            },
         );
     }
 
