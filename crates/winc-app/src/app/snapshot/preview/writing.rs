@@ -280,6 +280,7 @@ fn link_paths_are_suggested_while_typing() {
                 Hit::Heading(_, _, slug) => format!("#{slug}"),
                 Hit::Command(command) => format!("/{}", command.label()),
                 Hit::LanguageServer(row) => row.label.clone(),
+                Hit::SnippetChoice(label) => label.clone(),
             })
             .collect()
     };

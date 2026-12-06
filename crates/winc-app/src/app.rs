@@ -819,6 +819,7 @@ pub struct App {
     // 编辑器、配置和历史
     /// 打开的文档、工作区、光标和选区。
     pub editor: Editor,
+    pub(crate) snippet: Option<Box<editor::snippet::Session>>,
     /// 本窗口的语言服务器和文档同步状态。
     pub(crate) lsp: lsp::Manager,
     /// 终端面板（终端模块）。

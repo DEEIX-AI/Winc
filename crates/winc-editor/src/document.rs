@@ -480,6 +480,8 @@ pub struct Document {
     ///
     /// 有多个光标时是其中的主选区，其余的见 `Document::extra`。
     pub selection: Selection,
+    /// 修改代码片段时记录的字符范围。
+    pub(crate) snippet_edits: Option<Vec<crate::snippet::Edit>>,
     /// 连续上下移动光标时保持的显示列（从 0 起）；其他命令会将其重置。
     pub goal_cell: Option<usize>,
     /// 撤销与重做栈，同时记录内容是否已保存。
@@ -659,6 +661,7 @@ impl Document {
             path: None,
             opened_path: None,
             selection: Selection::default(),
+            snippet_edits: None,
             goal_cell: None,
             history: History::default(),
             replaced: Vec::new(),
@@ -1366,6 +1369,7 @@ impl Document {
             parked: &mut self.parked,
             lsp: &mut self.lsp,
             run: &mut self.run,
+            snippet: &mut self.snippet_edits,
         });
         self.selection = transaction.after.clamped(self.text.end_pos());
         let extra = transaction.extra_after.clone();

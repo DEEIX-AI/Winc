@@ -98,6 +98,17 @@ fn plain(action: Action) -> Command {
 }
 
 impl Vim {
+    /// 由宿主发起插入时，进入普通的插入模式。
+    pub fn insert_external(&mut self, host: &mut impl Host) {
+        if self.mode != Mode::Insert {
+            self.begin_insert(host, plain(Action::Insert), host.selection().head, None);
+        } else if let Some(session) = &mut self.insert
+            && session.replaced.take().is_some()
+        {
+            self.insert_moved(host);
+        }
+    }
+
     /// 执行进入插入模式的命令 `action`。
     pub(super) fn start_insert(&mut self, host: &mut impl Host, command: Command, action: Action) {
         if self.blocked(host) {

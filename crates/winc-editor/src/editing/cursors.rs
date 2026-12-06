@@ -710,6 +710,7 @@ impl Document {
                 parked: &mut self.parked,
                 lsp: &mut self.lsp,
                 run: &mut self.run,
+                snippet: &mut self.snippet_edits,
             });
             typing &= transaction.kind == EditKind::Typing;
             first = first.min(transaction.first_offset());

@@ -186,6 +186,7 @@ impl App {
             preview_tab: None,
             startup_file: None,
             clipboard: Default::default(),
+            snippet: None,
             vim: None,
             bars: crate::app::editor::InputBars {
                 search: Search::default(),

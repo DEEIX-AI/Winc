@@ -3,6 +3,7 @@
 use winc_i18n::t;
 
 use super::*;
+pub(super) use crate::system::days_from_civil;
 
 /// 本机时区的「2026-10-26 14:32」换成从 1970 年起的秒数（当作 UTC 算，只用来比较、相减）。
 pub(super) fn naive_seconds(local: &str) -> Option<i64> {
@@ -15,17 +16,6 @@ pub(super) fn naive_seconds(local: &str) -> Option<i64> {
             + h.parse::<i64>().ok()? * 3600
             + min.parse::<i64>().ok()? * 60,
     )
-}
-
-/// 公历日期是 1970-01-01 之后第几天（Howard Hinnant 的算法）。
-pub(super) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }
 
 /// 日志里显示的时间：一小时内「N 分钟前」，今天「今天 14:32」，昨天「昨天 14:32」，今年

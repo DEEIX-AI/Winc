@@ -12,3 +12,4 @@ pub(crate) mod modal;
 pub mod paste;
 pub mod scopes;
 pub(crate) mod search;
+pub mod snippet;
