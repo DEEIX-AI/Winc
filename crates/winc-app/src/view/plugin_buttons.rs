@@ -1,0 +1,79 @@
+//! 使用栏上的按钮底色绘制插件图标和文字。
+
+use winc_config::plugin::ButtonLocation;
+
+use super::*;
+use crate::app::plugins::{ICON_EDGE, VisibleButton};
+
+pub(super) fn draw_tab_buttons(app: &App, frame: &mut Frame<'_>) {
+    let bar = ButtonLocation::TabBar;
+    let buttons = app.visible_plugin_buttons(bar);
+    for &(button, index) in app.plugin_tab_rects() {
+        if let Some(content) = buttons.iter().find(|entry| entry.index == index) {
+            draw(app, frame, bar, content, button, app.layout.top_bar);
+        }
+    }
+}
+
+pub(super) fn draw_status_buttons(
+    app: &App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    right: &mut f32,
+) -> Vec<(Rect, usize)> {
+    let location = ButtonLocation::StatusBar;
+    let mut hits = Vec::new();
+    for button in app.visible_plugin_buttons(location) {
+        if *right - button.width < bar.x {
+            break;
+        }
+        let rect = Rect::new(
+            *right - button.width,
+            bar.y + 4.0,
+            button.width,
+            bar.h - 8.0,
+        );
+        draw(app, frame, location, button, rect, bar);
+        *right -= button.width + TAB_GAP;
+        hits.push((rect, button.index));
+    }
+    hits
+}
+
+fn draw(
+    app: &App,
+    frame: &mut Frame<'_>,
+    bar: ButtonLocation,
+    content: &VisibleButton,
+    rect: Rect,
+    clip: Rect,
+) {
+    let p = &app.palette;
+    let hovered = app.pointer.hover == Hover::PluginButton(bar, content.index);
+    let pressed = hovered && app.plugin_button_pressed(bar, content.index);
+    draw_button(frame, p, rect, clip, hovered, pressed);
+    let clip = rect.intersect(clip);
+    if let Some(pixels) = &content.pixels {
+        let pixels = &pixels[usize::from(hovered)];
+        let scale = ICON_EDGE / pixels.width.max(pixels.height) as f32;
+        let (w, h) = (pixels.width as f32 * scale, pixels.height as f32 * scale);
+        let (x, y) = center(rect);
+        let icon = Rect::new(x - w / 2.0, y - h / 2.0, w, h);
+        frame.pixels_scaled(icon, pixels.width, pixels.height, &pixels.rgba, clip);
+    } else if !content.icon {
+        let size = if bar == ButtonLocation::TabBar {
+            app.fonts.ui
+        } else {
+            app.fonts.ui_small
+        };
+        let text = ellipsize(
+            frame,
+            &content.title,
+            size,
+            (rect.w - TAB_GAP * 2.0).max(0.0),
+        );
+        let x = rect.x + (rect.w - frame.measure(Font::ui(size), &text)) / 2.0;
+        let color = if hovered { p.text } else { p.text_muted };
+        label(frame, app, size, (x, rect), &text, color, clip);
+    }
+}

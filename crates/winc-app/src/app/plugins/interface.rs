@@ -1,0 +1,476 @@
+//! 合并和执行插件提供的菜单项和按钮。
+
+use std::collections::HashSet;
+
+use winc_config::plugin::{ButtonLocation, KeybindingTarget, MenuLocation, Platform, When};
+
+use super::contributions::Contributions;
+use super::*;
+use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+use crate::keymap::Action;
+
+mod bars;
+mod icons;
+mod root;
+mod selection;
+
+pub(crate) use bars::VisibleButton;
+pub(super) use bars::WindowInterface;
+pub(crate) use icons::ICON_EDGE;
+pub(crate) use icons::IconResult;
+pub(super) use icons::{Icon, load_icons};
+pub(crate) use root::RootEntries;
+pub(crate) use selection::LargeSelection;
+
+#[derive(Clone, Copy)]
+pub(in crate::app) enum PluginTarget<'a> {
+    Active,
+    File(&'a Path),
+    Folder(&'a Path),
+    Tab(DocumentId),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Target {
+    Action(Action),
+    ShellAction(Action, bool),
+    Command(usize),
+    Snippet(String),
+}
+
+impl Target {
+    fn resolve(value: &KeybindingTarget, all: &Contributions) -> Option<Self> {
+        match value {
+            KeybindingTarget::Command(id) => all
+                .command_ids
+                .get(id)
+                .and_then(|indices| indices.first())
+                .map(|&index| Self::Command(index))
+                .or_else(|| {
+                    Action::from_id(id).map(|action| match action {
+                        Action::InstallShellCommand | Action::UninstallShellCommand => {
+                            Self::ShellAction(action, crate::shell_command::placement().is_some())
+                        }
+                        _ => Self::Action(action),
+                    })
+                }),
+            KeybindingTarget::NamedSnippet(id) => all
+                .snippets
+                .names
+                .contains_key(id)
+                .then(|| Self::Snippet(id.clone())),
+            KeybindingTarget::InlineSnippet(_) => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Conditions {
+    languages: Option<HashSet<String>>,
+    extensions: Option<HashSet<String>>,
+    file_names: Option<HashSet<String>>,
+    windows_names: Option<HashSet<String>>,
+    project_files: Option<HashSet<String>>,
+}
+
+impl From<&When> for Conditions {
+    fn from(when: &When) -> Self {
+        let exact = |values: &Option<Vec<String>>| {
+            values.as_ref().map(|names| names.iter().cloned().collect())
+        };
+        let lower = |values: &Option<Vec<String>>| {
+            values
+                .as_ref()
+                .map(|names| names.iter().map(|name| name.to_lowercase()).collect())
+        };
+        Self {
+            languages: exact(&when.languages),
+            extensions: lower(&when.extensions),
+            file_names: exact(&when.file_names),
+            windows_names: lower(&when.file_names),
+            project_files: exact(&when.project_files),
+        }
+    }
+}
+
+impl Conditions {
+    fn matches(&self, input: &MatchInput<'_>) -> bool {
+        let field = |set: &Option<HashSet<String>>, value: Option<&str>| {
+            set.as_ref()
+                .is_none_or(|set| value.is_some_and(|value| set.contains(value)))
+        };
+        let (names, name) = if input.windows {
+            (&self.windows_names, input.windows_name.as_deref())
+        } else {
+            (&self.file_names, input.name.as_deref())
+        };
+        field(&self.languages, input.language)
+            && field(&self.extensions, input.extension.as_deref())
+            && field(names, name)
+            && self
+                .project_files
+                .as_ref()
+                .is_none_or(|files| input.root.is_some_and(|root| !root.is_disjoint(files)))
+    }
+}
+
+struct MatchInput<'a> {
+    language: Option<&'a str>,
+    extension: Option<String>,
+    name: Option<std::borrow::Cow<'a, str>>,
+    windows: bool,
+    windows_name: Option<String>,
+    root: Option<&'a HashSet<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Entry {
+    target: Target,
+    title: Option<String>,
+    when: Conditions,
+}
+
+#[derive(Debug, PartialEq)]
+struct BarButton {
+    entry: Entry,
+    icon: Option<Icon>,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Interface {
+    menus: Vec<Entry>,
+    menu_locations: [Vec<usize>; 5],
+    buttons: [Vec<BarButton>; 2],
+    pub(super) project_files: bool,
+    buttons_need_selection: bool,
+}
+
+impl Interface {
+    pub(super) fn collect<'a>(
+        plugins: impl Iterator<Item = (usize, &'a InstalledPlugin, &'a Plugin)> + Clone,
+        all: &Contributions,
+        notes: &mut [Vec<String>],
+        platform: Option<Platform>,
+    ) -> Self {
+        let mut out = Self::default();
+        let invalid = |field: &str, target: &KeybindingTarget| {
+            let (KeybindingTarget::Command(id)
+            | KeybindingTarget::NamedSnippet(id)
+            | KeybindingTarget::InlineSnippet(id)) = target;
+            t!(
+                "settings-plugin-interface-target",
+                field = field,
+                command = id.as_str()
+            )
+        };
+
+        let mut ordered: Vec<_> = plugins.clone().collect();
+        ordered.sort_by(|(_, _, a), (_, _, b)| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        for (index, _, plugin) in ordered {
+            for menu in &plugin.menus {
+                let Some(target) = Target::resolve(&menu.target, all) else {
+                    notes[index].push(invalid("menus", &menu.target));
+                    continue;
+                };
+                for &location in &menu.locations {
+                    out.menu_locations[location as usize].push(out.menus.len());
+                }
+                out.project_files |= menu.when.project_files.is_some();
+                out.menus.push(Entry {
+                    target,
+                    title: menu.title.clone(),
+                    when: Conditions::from(&menu.when),
+                });
+            }
+        }
+        for (index, installed, plugin) in plugins {
+            for (row, button) in plugin.buttons.iter().enumerate() {
+                let Some(target) = Target::resolve(&button.target, all) else {
+                    notes[index].push(invalid("buttons", &button.target));
+                    continue;
+                };
+                if let Target::Command(index) = target
+                    && !all.command_ids[&all.commands[index].id]
+                        .iter()
+                        .any(|&index| matches_platform(all.commands[index].platforms, platform))
+                {
+                    continue;
+                }
+                let bar = &mut out.buttons[button.location as usize];
+                if bar.len() == 4 {
+                    notes[index].push(t!(
+                        "settings-plugin-button-limit",
+                        title = button.title.as_str()
+                    ));
+                    continue;
+                }
+                if let Target::Command(index) = target {
+                    out.buttons_need_selection |= all.command_ids[&all.commands[index].id]
+                        .iter()
+                        .any(|&index| all.commands[index].needs_selection);
+                }
+                out.project_files |= button.when.project_files.is_some();
+                bar.push(BarButton {
+                    entry: Entry {
+                        target,
+                        title: Some(button.title.clone()),
+                        when: Conditions::from(&button.when),
+                    },
+                    icon: installed.icons.get(row).cloned().flatten(),
+                });
+            }
+        }
+        out
+    }
+}
+
+impl App {
+    fn interface_input<'a>(
+        &'a self,
+        target: PluginTarget<'a>,
+        platform: Option<Platform>,
+    ) -> MatchInput<'a> {
+        let (name, language, directory) = match target {
+            PluginTarget::Active => self.editor.active().map_or((None, None, false), |doc| {
+                (
+                    doc.path.as_deref().and_then(winc_editor::file_name),
+                    Some(doc.highlighter.language().id),
+                    false,
+                )
+            }),
+            PluginTarget::Tab(id) => (
+                self.document_file_target(id)
+                    .and_then(winc_editor::file_name),
+                self.editor
+                    .document(id)
+                    .map(|doc| doc.highlighter.language().id),
+                false,
+            ),
+            PluginTarget::File(path) => {
+                let name = winc_editor::file_name(path);
+                let open = self
+                    .editor
+                    .documents
+                    .iter()
+                    .find(|doc| doc.path.as_deref() == Some(path) && !doc.is_pending());
+                let language = open
+                    .map(|doc| doc.highlighter.language().id)
+                    .or_else(|| Some(self.editor.detect_language(name.as_deref()?).id));
+                (name, language, false)
+            }
+            PluginTarget::Folder(path) => (winc_editor::file_name(path), None, true),
+        };
+        let extension = (!directory)
+            .then(|| {
+                name.as_deref()
+                    .and_then(|name| name.rsplit_once('.').filter(|(stem, _)| !stem.is_empty()))
+                    .map(|(_, extension)| extension)
+                    .map(str::to_lowercase)
+            })
+            .flatten();
+        let windows = platform == Some(Platform::Windows);
+        let windows_name = windows
+            .then(|| name.as_deref().map(str::to_lowercase))
+            .flatten();
+        MatchInput {
+            language,
+            extension,
+            name,
+            windows,
+            windows_name,
+            root: self
+                .plugins
+                .as_ref()
+                .and_then(|p| p.interface.root_names(self.editor.root())),
+        }
+    }
+
+    fn interface_command(&self, index: usize, at: PluginTarget<'_>) -> Option<usize> {
+        let all = self.contributions()?;
+        let context = self.plugin_command_context_at(at);
+        all.command_ids
+            .get(&all.commands[index].id)?
+            .iter()
+            .copied()
+            .find(|&index| context.available(&all.commands[index]))
+    }
+
+    fn interface_available(&self, target: &Target, at: PluginTarget<'_>) -> bool {
+        match *target {
+            Target::Action(action) => self.action_available(action),
+            Target::ShellAction(_, available) => available,
+            Target::Command(index) => self.interface_command(index, at).is_some(),
+            Target::Snippet(_) => self.can_insert_plugin_snippet(),
+        }
+    }
+
+    fn run_interface_target(&mut self, target: Target, at: PluginTarget<'_>) {
+        match target {
+            Target::Action(action) | Target::ShellAction(action, true)
+                if self.action_available(action) =>
+            {
+                self.run_palette_action(action)
+            }
+            Target::Command(index) => {
+                if let Some(index) = self.interface_command(index, at) {
+                    self.run_plugin_command_at(index, at);
+                }
+            }
+            Target::Snippet(id) if self.can_insert_plugin_snippet() => {
+                let body = self
+                    .contributions()
+                    .and_then(|all| all.snippets.names.get(&id))
+                    .map(|(_, body)| body.clone());
+                if let Some(body) = body {
+                    self.dismiss_lsp_completion();
+                    self.focus = Focus::Editor;
+                    self.insert_parsed_snippet(&body.0, None, Vec::new());
+                    self.request_redraw();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn plugin_menu_target<'a>(
+        &'a self,
+        menu: &'a MenuTarget,
+    ) -> Option<(PluginTarget<'a>, MenuLocation)> {
+        match menu {
+            MenuTarget::Tree(path) => {
+                let workspace = self.editor.workspace.as_ref()?;
+                if path.is_some() && workspace.multi_selected() {
+                    return None;
+                }
+                let path = path.as_deref().unwrap_or(&workspace.root);
+                let folder = path == workspace.root
+                    || workspace.is_folder_row(path)
+                    || workspace
+                        .row_of(path)
+                        .is_some_and(|i| workspace.rows()[i].kind == winc_editor::EntryKind::Dir);
+                Some(if folder {
+                    (PluginTarget::Folder(path), MenuLocation::Folder)
+                } else {
+                    (PluginTarget::File(path), MenuLocation::File)
+                })
+            }
+            MenuTarget::Tab(id) => Some((PluginTarget::Tab(*id), MenuLocation::Tab)),
+            MenuTarget::Editor(id) if self.editor.active().is_some_and(|doc| doc.id == *id) => {
+                Some((PluginTarget::Active, MenuLocation::Editor))
+            }
+            _ => None,
+        }
+    }
+
+    pub(in crate::app) fn add_plugin_menu(&self, menu: &MenuTarget, items: &mut Vec<MenuEntry>) {
+        let Some(all) = self
+            .contributions()
+            .filter(|all| !all.interface.menus.is_empty())
+        else {
+            return;
+        };
+        let Some((at, location)) = self.plugin_menu_target(menu) else {
+            return;
+        };
+        let selection = location == MenuLocation::Editor
+            && self
+                .editor
+                .active()
+                .is_some_and(|doc| !doc.selection.is_empty());
+        let locations = &all.interface.menu_locations;
+        let mut candidates = locations[location as usize].iter().copied().peekable();
+        let mut selected = locations[MenuLocation::Selection as usize]
+            .iter()
+            .copied()
+            .filter(|_| selection)
+            .peekable();
+        let input = self.interface_input(at, self.plugin_command_context_at(at).platform());
+        let mut entries = Vec::new();
+        while candidates.peek().is_some() || selected.peek().is_some() {
+            let index = match (candidates.peek(), selected.peek()) {
+                (Some(a), Some(b)) if a == b => {
+                    selected.next();
+                    candidates.next()
+                }
+                (Some(a), Some(b)) if a > b => selected.next(),
+                (None, _) => selected.next(),
+                _ => candidates.next(),
+            };
+            let Some(index) = index else { break };
+            let entry = &all.interface.menus[index];
+            if entry.when.matches(&input) && self.interface_available(&entry.target, at) {
+                entries.push(MenuEntry::Item(
+                    MenuCommand::PluginContribution(index),
+                    true,
+                ));
+            }
+        }
+        if entries.is_empty() {
+            return;
+        }
+        if !items.is_empty() && items.last() != Some(&MenuEntry::Separator) {
+            items.push(MenuEntry::Separator);
+        }
+        if entries.len() > 3 {
+            items.push(MenuEntry::Submenu(
+                t!("settings-plugins-module").to_owned(),
+                entries,
+            ));
+        } else {
+            items.extend(entries);
+        }
+    }
+
+    pub(in crate::app) fn plugin_menu_title(&self, index: usize) -> &str {
+        let Some(all) = self.contributions() else {
+            return "";
+        };
+        let Some(entry) = all.interface.menus.get(index) else {
+            return "";
+        };
+        entry
+            .title
+            .as_deref()
+            .unwrap_or_else(|| match &entry.target {
+                Target::Action(action) | Target::ShellAction(action, _) => action.title(),
+                Target::Command(index) => self
+                    .overlays
+                    .context_menu
+                    .as_ref()
+                    .and_then(|menu| self.plugin_menu_target(&menu.target))
+                    .and_then(|(at, _)| self.interface_command(*index, at))
+                    .map_or("", |index| all.commands[index].command.run.name.as_str()),
+                Target::Snippet(id) => all.snippets.names[id].0.as_str(),
+            })
+    }
+
+    pub(in crate::app) fn run_plugin_menu(&mut self, menu: MenuTarget, index: usize) {
+        let Some(entry) = self
+            .contributions()
+            .and_then(|all| all.interface.menus.get(index))
+        else {
+            return;
+        };
+        let target = entry.target.clone();
+        // 树路径保存在菜单中。根目录另取副本，以便启动命令时更新窗口。
+        let location = self.plugin_menu_target(&menu).map(|(_, location)| location);
+        match menu {
+            MenuTarget::Tree(path) => {
+                let Some(location) = location else { return };
+                if let Some(path) = path.or_else(|| self.editor.root().map(Path::to_path_buf)) {
+                    let at = if location == MenuLocation::Folder {
+                        PluginTarget::Folder(&path)
+                    } else {
+                        PluginTarget::File(&path)
+                    };
+                    self.run_interface_target(target, at);
+                }
+            }
+            MenuTarget::Tab(id) => self.run_interface_target(target, PluginTarget::Tab(id)),
+            MenuTarget::Editor(_) if location.is_some() => {
+                self.run_interface_target(target, PluginTarget::Active)
+            }
+            _ => {}
+        }
+    }
+}

@@ -10,6 +10,7 @@ fn platform_disjoint_entries_coexist_and_only_overlapping_entries_conflict() {
             .replace("ID", id)
             .replace("ENTRIES", entries);
         InstalledPlugin {
+            icons: Vec::new(),
             folder: PathBuf::new(),
             manifest: Plugin::parse(&text, winc_version::VERSION),
             themes: Vec::new(),

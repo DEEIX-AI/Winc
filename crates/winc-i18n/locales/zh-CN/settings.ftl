@@ -705,3 +705,6 @@ settings-plugin-snippet-size = 片段文件超过 { $limit } 字节
 settings-plugin-snippet-fields = { $file }：片段「{ $name }」需要有效的前缀、正文和可选字段
 settings-plugin-snippet-body = { $file }：片段「{ $name }」的正文无效
 settings-plugin-invalid-inline-snippet = 快捷键 { $key } 的片段正文无效
+settings-plugin-interface-target = { $field } 中的命令 { $command } 不存在。
+settings-plugin-button-limit = 栏上的按钮已满，无法显示 { $title }。
+settings-plugin-button-icon = 无法加载插件图标 { $path }。

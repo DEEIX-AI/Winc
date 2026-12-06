@@ -439,6 +439,13 @@ fn images_inline_and_beside_the_file() {
     let drawing = Drawing::parse(svg, Some(&dir), None).unwrap();
     assert_eq!(drawing.render(10, 10).rgba[..4], [255, 0, 0, 255]);
     assert_eq!(drawing.missing, ["无法找到的图片"]);
+    let absolute = format!(
+        r#"<svg width="10" height="10"><image href="{}" width="10" height="10"/></svg>"#,
+        dir.join("dot.png").display()
+    );
+    assert_eq!(pixel(&absolute, 10, 10, 5, 5), [255, 0, 0, 255]);
+    let icon = Drawing::parse_icon(&absolute).unwrap().render(10, 10);
+    assert!(icon.rgba.iter().all(|pixel| *pixel == 0));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

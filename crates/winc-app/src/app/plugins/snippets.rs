@@ -172,7 +172,7 @@ fn load_file(
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct SnippetIndex {
     languages: BTreeMap<&'static str, Bucket>,
-    pub(super) names: BTreeMap<String, SnippetBody>,
+    pub(super) names: BTreeMap<String, (String, SnippetBody)>,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -276,10 +276,10 @@ impl SnippetIndex {
             let id = format!("snippet:{plugin}.{}", snippet.name);
             match self.names.entry(id) {
                 std::collections::btree_map::Entry::Vacant(name) => {
-                    name.insert(snippet.body.clone());
+                    name.insert((snippet.name.to_string(), snippet.body.clone()));
                 }
                 std::collections::btree_map::Entry::Occupied(name)
-                    if name.get() != &snippet.body =>
+                    if name.get().1 != snippet.body =>
                 {
                     problems.push(t!(
                         "settings-plugin-conflict",

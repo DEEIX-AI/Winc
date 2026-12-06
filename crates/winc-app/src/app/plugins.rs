@@ -15,6 +15,7 @@ mod contributions;
 mod git;
 mod grants;
 mod install;
+mod interface;
 mod platforms;
 mod settings;
 mod shortcuts;
@@ -40,6 +41,8 @@ pub(in crate::app) use shortcuts::PluginKey;
 pub(in crate::app) use snippets::SnippetEntry;
 
 pub use install::{InstallPlugin, PluginOperation};
+pub(in crate::app) use interface::PluginTarget;
+pub(crate) use interface::{ICON_EDGE, IconResult, LargeSelection, RootEntries, VisibleButton};
 
 /// 一个安装目录及其清单读取结果。
 #[derive(Debug)]
@@ -49,6 +52,7 @@ pub struct InstalledPlugin {
     themes: Vec<crate::theme::ThemeEntry>,
     syntax: syntax::CatalogSyntax,
     snippets: snippets::CatalogSnippets,
+    icons: Vec<Option<interface::Icon>>,
     development: bool,
     overridden: bool,
     duplicate: Option<String>,
@@ -63,6 +67,7 @@ impl InstalledPlugin {
             themes: Vec::new(),
             syntax: syntax::CatalogSyntax::default(),
             snippets: snippets::CatalogSnippets::default(),
+            icons: Vec::new(),
             development,
             overridden: false,
             duplicate: None,
@@ -203,6 +208,7 @@ pub(crate) struct Plugins {
     project: Option<ProjectPlugins>,
     on: Vec<PluginStatus>,
     active: Contributions,
+    interface: interface::WindowInterface,
     syntax: Option<syntax::WindowSyntax>,
     notes: Vec<Vec<String>>,
     base_themes: Option<Arc<Themes>>,

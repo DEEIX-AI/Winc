@@ -46,23 +46,27 @@ pub enum KeybindingTarget {
     InlineSnippet(String),
 }
 
+impl KeybindingTarget {
+    pub(super) fn parse_command(item: &Json) -> Option<Self> {
+        let command = text_field(item, "command")?;
+        if let Some(id) = command.strip_prefix("snippet:") {
+            if !id
+                .match_indices('.')
+                .any(|(at, _)| valid_id(&id[..at]) && at + 1 < id.len())
+            {
+                return None;
+            }
+            Some(Self::NamedSnippet(command))
+        } else {
+            Some(Self::Command(command))
+        }
+    }
+}
+
 impl Keybinding {
     pub(super) fn parse(item: &Json, default: super::Platforms) -> Option<Self> {
         let target = match (item.get("command"), item.get("snippet")) {
-            (Some(_), None) => {
-                let command = text_field(item, "command")?;
-                if let Some(id) = command.strip_prefix("snippet:") {
-                    if !id
-                        .match_indices('.')
-                        .any(|(at, _)| valid_id(&id[..at]) && at + 1 < id.len())
-                    {
-                        return None;
-                    }
-                    KeybindingTarget::NamedSnippet(command)
-                } else {
-                    KeybindingTarget::Command(command)
-                }
-            }
+            (Some(_), None) => KeybindingTarget::parse_command(item)?,
             (None, Some(body)) => {
                 let text = string_list(body)?.join("\n");
                 if text.is_empty() {

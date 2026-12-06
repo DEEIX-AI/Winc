@@ -116,7 +116,7 @@ impl Shortcuts {
                             .snippets
                             .names
                             .get(name)
-                            .map(|body| out.add_body(body));
+                            .map(|(_, body)| out.add_body(body));
                         (target, name.as_str())
                     }
                     KeybindingTarget::InlineSnippet(_) => {

@@ -7,6 +7,7 @@ use winc_i18n::t;
 use crate::{Json, RunConfig, compare_versions, run};
 
 mod git;
+mod interface;
 mod languages;
 mod permissions;
 mod platforms;
@@ -15,6 +16,7 @@ mod snippets;
 mod variables;
 
 pub use git::{PluginGitUrlError, valid_git_url, validate_git_url};
+pub use interface::{Button, ButtonLocation, Menu, MenuLocation, When};
 pub use languages::PluginLanguage;
 pub use permissions::{Permission, permits, permits_tool, plain_program, windows_program};
 pub use platforms::{Platform, Platforms};
@@ -61,6 +63,10 @@ pub struct Plugin {
     pub snippets: Vec<SnippetFile>,
     /// 快捷键声明。
     pub keybindings: Vec<Keybinding>,
+    /// 右键菜单项。
+    pub menus: Vec<Menu>,
+    /// 栏上的按钮。
+    pub buttons: Vec<Button>,
     /// 可运行的命令。
     pub commands: Vec<Command>,
     /// 被忽略的清单项及其原因。
@@ -161,6 +167,8 @@ impl Plugin {
             snippets: Vec::new(),
             keybindings: Vec::new(),
             commands: Vec::new(),
+            menus: Vec::new(),
+            buttons: Vec::new(),
             problems: Vec::new(),
         };
         if let Some(contributes) = root.get("contributes") {
@@ -177,6 +185,8 @@ impl Plugin {
                         "snippets",
                         "keybindings",
                         "commands",
+                        "menus",
+                        "buttons",
                     ]
                     .contains(&field.as_str())
                     {
@@ -228,6 +238,8 @@ impl Plugin {
                 plugin.commands = items(contributes, "commands", &mut plugin.problems, |item| {
                     command(item, platforms)
                 });
+                plugin.menus = items(contributes, "menus", &mut plugin.problems, Menu::parse);
+                plugin.buttons = items(contributes, "buttons", &mut plugin.problems, Button::parse);
                 plugin.validate_programs();
             } else {
                 plugin.problems.push(invalid("contributes"));

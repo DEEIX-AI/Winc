@@ -98,6 +98,8 @@ pub enum MenuButton {
 /// 菜单中的一条命令。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuCommand {
+    /// 插件提供的菜单命令。
+    PluginContribution(usize),
     /// 选择要安装的插件目录。
     PickPluginFolder,
     /// 选择要安装的插件压缩包。
@@ -753,6 +755,7 @@ impl MenuCommand {
     /// 返回菜单项的标题；带数据的项（最近的目录、工作树）由调用方给出标题，这里返回空串。
     pub fn label(self) -> &'static str {
         match self {
+            MenuCommand::PluginContribution(_) => "",
             MenuCommand::GitAction(action) => {
                 let title = action.title();
                 let rest = title.split_once(['：', ':']).map(|(_, rest)| rest);

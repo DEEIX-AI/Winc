@@ -52,6 +52,8 @@ impl Changes {
 
 #[derive(Default)]
 struct Pending {
+    track_root_entries: bool,
+    root_entries_changed: bool,
     paths: HashSet<PathBuf>,
     rescan: bool,
     git: bool,
@@ -69,6 +71,9 @@ impl Pending {
     fn add_paths(&mut self, base: &Path, paths: impl IntoIterator<Item = PathBuf>) {
         // 已经要重新扫描时不再记录路径（反正用不上），只看 `.git` 是否变化。
         for path in paths {
+            if self.track_root_entries && (path == base || path.parent() == Some(base)) {
+                self.root_entries_changed = true;
+            }
             if git_state(&path) {
                 self.git = true;
                 self.repository |= path.file_name() == Some(std::ffi::OsStr::new(".git"));
@@ -86,7 +91,12 @@ impl Pending {
 
     /// 是否该唤醒界面线程：有内容且这一批还没有唤醒过；返回 `true` 时记为已唤醒。
     fn wake_due(&mut self) -> bool {
-        let due = !self.woken && (self.rescan || self.git || self.limit || !self.paths.is_empty());
+        let due = !self.woken
+            && (self.rescan
+                || self.git
+                || self.limit
+                || self.root_entries_changed
+                || !self.paths.is_empty());
         self.woken |= due;
         due
     }
@@ -302,21 +312,39 @@ impl Watcher {
         &self.root
     }
 
+    /// 记录根目录直接子项的变化，也包括排除规则隐藏的项。
+    pub fn track_root_entries(&self, enabled: bool) {
+        let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        pending.track_root_entries = enabled;
+        if !enabled {
+            pending.root_entries_changed = false;
+        }
+    }
+
     /// 取走并清空累积的变化，其中的 `paths` 已排序。
     pub fn take(&self) -> Changes {
+        self.take_with_root_entries().0
+    }
+
+    /// 同时返回完整的根目录列表是否需要更新。
+    pub fn take_with_root_entries(&self) -> (Changes, bool) {
         let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
         let mut paths: Vec<PathBuf> = pending.paths.drain().collect();
         paths.sort();
         let rescan = std::mem::take(&mut pending.rescan);
         let git = std::mem::take(&mut pending.git);
         let repository = std::mem::take(&mut pending.repository);
+        let root_entries_changed = std::mem::take(&mut pending.root_entries_changed);
         pending.woken = false;
-        Changes {
-            paths,
-            rescan,
-            git,
-            repository,
-        }
+        (
+            Changes {
+                paths,
+                rescan,
+                git,
+                repository,
+            },
+            root_entries_changed,
+        )
     }
 }
 

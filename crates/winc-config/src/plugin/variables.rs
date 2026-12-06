@@ -15,6 +15,8 @@ pub enum ContextVariable {
     FileLine,
     /// 当前项目的根目录。
     ProjectRoot,
+    /// 当前编辑器的主选区文本。
+    SelectionText,
 }
 
 /// 插件贡献中的引用。
@@ -45,10 +47,14 @@ pub fn references(mut text: &str) -> impl Iterator<Item = (&str, Option<Referenc
                 "file:stem" => ContextVariable::FileStem,
                 "file:line" => ContextVariable::FileLine,
                 "project:root" => ContextVariable::ProjectRoot,
+                "selection:text" => ContextVariable::SelectionText,
                 _ => {
                     let reference = if let Some(key) = name.strip_prefix("setting:") {
                         Reference::Setting(key)
-                    } else if name.starts_with("file:") || name.starts_with("project:") {
+                    } else if name.starts_with("file:")
+                        || name.starts_with("project:")
+                        || name.starts_with("selection:")
+                    {
                         Reference::Unknown(name)
                     } else {
                         continue;
@@ -90,6 +96,7 @@ pub(super) fn variable_name(variable: ContextVariable) -> &'static str {
         ContextVariable::FileStem => "file:stem",
         ContextVariable::FileLine => "file:line",
         ContextVariable::ProjectRoot => "project:root",
+        ContextVariable::SelectionText => "selection:text",
     }
 }
 

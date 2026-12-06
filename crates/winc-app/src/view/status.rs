@@ -519,6 +519,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     draw_missed_notices(app, frame, bar, &mut right, &mut status_hits);
+    let plugin_hits = crate::view::plugin_buttons::draw_status_buttons(app, frame, bar, &mut right);
 
     // 只读开关位于远程按钮左侧；文档因自身的状态而只读时不显示。
     if let Some(doc) = shown.filter(|doc| doc.can_lock()) {
@@ -892,6 +893,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     app.status.motion = motion;
     app.hits.crumbs = hits;
     app.hits.status = status_hits;
+    app.hits.plugin_status = plugin_hits;
 }
 
 /// 在状态栏所在的一行绘制 Vim 模式的命令行或查找：开头是 `:`、`/` 或 `?`，其后是输入框。

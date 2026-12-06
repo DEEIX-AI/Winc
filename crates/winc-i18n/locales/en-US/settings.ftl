@@ -708,3 +708,6 @@ settings-plugin-snippet-size = Snippet file exceeds { $limit } bytes
 settings-plugin-snippet-fields = { $file }: Snippet “{ $name }” needs a valid prefix and body and valid optional fields
 settings-plugin-snippet-body = { $file }: Invalid body in snippet “{ $name }”
 settings-plugin-invalid-inline-snippet = Invalid snippet body for shortcut { $key }
+settings-plugin-interface-target = Unknown command { $command } in { $field }.
+settings-plugin-button-limit = No room on this bar for { $title }.
+settings-plugin-button-icon = Could not load plugin icon { $path }.

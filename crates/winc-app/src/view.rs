@@ -33,6 +33,7 @@ mod editor;
 mod fields;
 mod git;
 mod overlays;
+mod plugin_buttons;
 mod popover;
 mod popup_menu;
 pub(crate) mod preview;

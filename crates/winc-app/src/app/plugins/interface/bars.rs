@@ -1,0 +1,377 @@
+//! 缓存当前文档可用的插件按钮和绘制所需的数据。
+
+use cpui_render::{Color, Font, Rect};
+use winc_preview::image::Pixels;
+
+use super::icons::{ICON_EDGE, tinted};
+use super::selection::SelectionKey;
+use super::*;
+use crate::theme::{BUTTON, TAB_GAP};
+
+type ButtonId = (ButtonLocation, usize);
+
+#[derive(Debug, PartialEq, Eq)]
+struct ButtonContext {
+    doc: DocumentId,
+    language: &'static str,
+    path: Option<PathBuf>,
+    pending: bool,
+    selection: Option<(u64, winc_core::Selection)>,
+    platform: Option<Platform>,
+    focus: Focus,
+    modules: [bool; 4],
+    readonly: bool,
+    renaming: bool,
+}
+
+#[derive(Debug)]
+pub(crate) struct VisibleButton {
+    pub(crate) index: usize,
+    pub(crate) title: String,
+    pub(crate) width: f32,
+    pub(crate) icon: bool,
+    pub(crate) pixels: Option<[Pixels; 2]>,
+}
+
+#[derive(Debug, Default)]
+pub(in crate::app) struct WindowInterface {
+    pub(super) root: Option<RootEntries>,
+    pub(super) large_selection: Option<LargeSelection>,
+    pub(super) selection_requested: Option<SelectionKey>,
+    pub(super) root_requested: Option<(PathBuf, Instant)>,
+    context: Option<ButtonContext>,
+    buttons: [Vec<VisibleButton>; 2],
+    tab_rects: Vec<(Rect, usize)>,
+    pressed: Option<ButtonId>,
+    scale: u32,
+    icon_request: Option<Instant>,
+    masks: [Vec<Option<Arc<Pixels>>>; 2],
+    appearance: Option<(Color, Color, f32, f32, u64)>,
+}
+
+impl WindowInterface {
+    pub(super) fn invalidate_buttons(&mut self) {
+        self.appearance = None;
+    }
+}
+
+impl App {
+    pub(in crate::app) fn invalidate_plugin_interface(&mut self) {
+        let had_menu = self.overlays.context_menu.as_ref().is_some_and(|menu| {
+            fn has_plugin(entries: &[MenuEntry]) -> bool {
+                entries.iter().any(|entry| match entry {
+                    MenuEntry::Item(MenuCommand::PluginContribution(_), _) => true,
+                    MenuEntry::Submenu(_, entries) => has_plugin(entries),
+                    _ => false,
+                })
+            }
+            has_plugin(&menu.entries)
+        });
+        if had_menu {
+            self.overlays.context_menu = None;
+        }
+        self.hits.plugin_status.clear();
+        if let Some(plugins) = &mut self.plugins {
+            let ui = &mut plugins.interface;
+            ui.invalidate_buttons();
+            ui.scale = 0;
+            ui.icon_request = None;
+            ui.buttons.iter_mut().for_each(Vec::clear);
+            ui.tab_rects.clear();
+            ui.masks.iter_mut().for_each(Vec::clear);
+            ui.pressed = None;
+            let needed = plugins.active.interface.project_files;
+            let root = self.editor.root();
+            if !needed || ui.root_requested.as_ref().map(|(path, _)| path.as_path()) != root {
+                self.load_plugin_root();
+            }
+        }
+    }
+
+    pub(in crate::app) fn sync_plugin_buttons(&mut self) {
+        let Some(plugins) = &self.plugins else { return };
+        let all = &plugins.active.interface;
+        if all.buttons.iter().all(Vec::is_empty) || self.showing_background_pane() {
+            return;
+        }
+
+        let scale = self.frame.renderer.as_ref().map_or_else(
+            || {
+                self.window
+                    .handle
+                    .as_ref()
+                    .map_or(1.0, |win| win.scale_factor() as f32)
+                    * self.zoom()
+            },
+            |renderer| renderer.scale(),
+        );
+        let edge = (ICON_EDGE * scale).round().clamp(1.0, 256.0) as u32;
+        self.request_plugin_icons(edge);
+        let Some(plugins) = &self.plugins else { return };
+        let all = &plugins.active.interface;
+        let appearance = (
+            self.palette.text_muted,
+            self.palette.text,
+            self.fonts.ui,
+            self.fonts.ui_small,
+            self.frame.fonts.revision(),
+        );
+        let modules = [
+            self.terminal_enabled(),
+            self.git_enabled(),
+            self.remote_enabled(),
+            self.lsp_enabled(),
+        ];
+        let at = PluginTarget::Active;
+        let platform = self.plugin_command_context_at(at).platform();
+        let selection = all.buttons_need_selection;
+        let active = self
+            .editor
+            .active()
+            .filter(|doc| !doc.terminal && doc.log.is_none());
+        let ui = &plugins.interface;
+        let unchanged = match (active, &ui.context) {
+            (None, None) => true,
+            (Some(doc), Some(old)) => {
+                old.doc == doc.id
+                    && old.language == doc.highlighter.language().id
+                    && old.path == doc.path
+                    && old.pending == doc.is_pending()
+                    && old.selection == selection.then_some((doc.revision, doc.selection))
+                    && old.platform == platform
+                    && old.focus == self.focus
+                    && old.modules == modules
+                    && old.readonly == doc.readonly_reason().is_some()
+                    && old.renaming == self.lsp_renaming()
+            }
+            _ => false,
+        };
+        let colors_changed = ui.appearance != Some(appearance);
+        if !unchanged || colors_changed {
+            let input = self.interface_input(at, platform);
+            let context = active.map(|doc| ButtonContext {
+                doc: doc.id,
+                language: doc.highlighter.language().id,
+                path: doc.path.clone(),
+                pending: doc.is_pending(),
+                selection: selection.then_some((doc.revision, doc.selection)),
+                platform,
+                focus: self.focus,
+                modules,
+                readonly: doc.readonly_reason().is_some(),
+                renaming: self.lsp_renaming(),
+            });
+            let make = |bar: usize| {
+                all.buttons[bar]
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, button)| {
+                        let entry = &button.entry;
+                        if context.is_none()
+                            || !entry.when.matches(&input)
+                            || !self.interface_available(&entry.target, at)
+                        {
+                            return None;
+                        }
+                        let title = entry.title.clone()?;
+                        let icon = button.icon.is_some();
+                        let width = if icon {
+                            BUTTON
+                        } else {
+                            let size = if bar == ButtonLocation::TabBar as usize {
+                                self.fonts.ui
+                            } else {
+                                self.fonts.ui_small
+                            };
+                            (self.fonts().measure(Font::ui(size), &title) + TAB_GAP * 2.0)
+                                .clamp(BUTTON, BUTTON * 5.0)
+                        };
+                        let pixels = ui.masks[bar]
+                            .get(index)
+                            .and_then(Option::as_ref)
+                            .map(|mask| [tinted(mask, appearance.0), tinted(mask, appearance.1)]);
+                        Some(VisibleButton {
+                            index,
+                            title,
+                            width,
+                            icon,
+                            pixels,
+                        })
+                    })
+                    .collect()
+            };
+            let buttons = [make(0), make(1)];
+            if let Some(plugins) = &mut self.plugins {
+                let ui = &mut plugins.interface;
+                if ui.context.as_ref().map(|old| old.doc) != context.as_ref().map(|new| new.doc) {
+                    ui.pressed = None;
+                }
+                ui.context = context;
+                ui.appearance = Some(appearance);
+                ui.buttons = buttons;
+            }
+        }
+    }
+
+    fn request_plugin_icons(&mut self, edge: u32) {
+        let Some(plugins) = &mut self.plugins else {
+            return;
+        };
+        let ui = &mut plugins.interface;
+        if ui.scale == edge
+            || plugins
+                .active
+                .interface
+                .buttons
+                .iter()
+                .flatten()
+                .all(|b| b.icon.is_none())
+        {
+            return;
+        }
+        ui.scale = edge;
+        let requested = Instant::now();
+        ui.icon_request = Some(requested);
+        let icons = plugins
+            .active
+            .interface
+            .buttons
+            .each_ref()
+            .map(|bar| bar.iter().map(|b| b.icon.clone()).collect::<Vec<_>>());
+        let render = move || IconResult {
+            requested,
+            masks: icons.map(|bar| bar.into_iter().map(|icon| Some(icon?.mask(edge))).collect()),
+        };
+        if let Some(proxy) = self.link.proxy.clone() {
+            winc_editor::background::spawn_blocking(move || {
+                let _ = proxy.send_event(UserEvent::PluginIcons(render()));
+            });
+        } else {
+            self.receive_plugin_icons(render());
+        }
+    }
+
+    pub(in crate::app) fn receive_plugin_icons(&mut self, icons: IconResult) {
+        let Some(plugins) = &mut self.plugins else {
+            return;
+        };
+        let ui = &mut plugins.interface;
+        if ui.icon_request == Some(icons.requested) {
+            ui.masks = icons.masks;
+            ui.appearance = None;
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn visible_plugin_buttons(&self, bar: ButtonLocation) -> &[VisibleButton] {
+        self.plugins
+            .as_ref()
+            .map_or(&[], |p| p.interface.buttons[bar as usize].as_slice())
+    }
+
+    pub(crate) fn plugin_tab_rects(&self) -> &[(Rect, usize)] {
+        if self.showing_background_pane() {
+            &[]
+        } else {
+            self.plugins
+                .as_ref()
+                .map_or(&[], |plugins| plugins.interface.tab_rects.as_slice())
+        }
+    }
+
+    pub(in crate::app) fn place_plugin_tab_buttons(&mut self) {
+        if self.showing_background_pane() {
+            return;
+        }
+        let Some(plugins) = &mut self.plugins else {
+            return;
+        };
+        let ui = &mut plugins.interface;
+        ui.tab_rects.clear();
+        let tabs = &mut self.layout.tabs;
+        for button in &ui.buttons[ButtonLocation::TabBar as usize] {
+            if tabs.w < button.width + BUTTON * 3.0 {
+                break;
+            }
+            let rect = Rect::new(
+                tabs.right() - button.width,
+                tabs.y + (tabs.h - BUTTON) / 2.0,
+                button.width,
+                BUTTON,
+            );
+            tabs.w -= button.width + TAB_GAP;
+            ui.tab_rects.push((rect, button.index));
+        }
+    }
+
+    pub(in crate::app) fn plugin_button_at(&self, x: f32, y: f32) -> Option<ButtonId> {
+        let hit =
+            |hits: &[(Rect, usize)]| hits.iter().find(|(r, _)| r.contains(x, y)).map(|(_, i)| *i);
+        hit(self.plugin_tab_rects())
+            .map(|index| (ButtonLocation::TabBar, index))
+            .or_else(|| {
+                (self.status_bar_shown() && !self.vim_prompt_open())
+                    .then(|| {
+                        hit(&self.hits.plugin_status)
+                            .map(|index| (ButtonLocation::StatusBar, index))
+                    })
+                    .flatten()
+            })
+    }
+
+    pub(crate) fn plugin_button_pressed(&self, bar: ButtonLocation, index: usize) -> bool {
+        self.plugins
+            .as_ref()
+            .is_some_and(|p| p.interface.pressed == Some((bar, index)))
+    }
+
+    pub(in crate::app) fn press_plugin_button(&mut self, bar: ButtonLocation, index: usize) {
+        if let Some(plugins) = &mut self.plugins {
+            plugins.interface.pressed = Some((bar, index));
+            self.request_redraw();
+        }
+    }
+
+    pub(in crate::app) fn release_plugin_button(&mut self) -> bool {
+        let Some(pressed) = self
+            .plugins
+            .as_mut()
+            .and_then(|p| p.interface.pressed.take())
+        else {
+            return false;
+        };
+        let (x, y) = self.pointer.mouse;
+        if self.plugin_button_at(x, y) == Some(pressed) {
+            let (bar, index) = pressed;
+            let at = PluginTarget::Active;
+            if let Some(button) = self
+                .contributions()
+                .and_then(|all| all.interface.buttons[bar as usize].get(index))
+                && button.entry.when.matches(
+                    &self.interface_input(at, self.plugin_command_context_at(at).platform()),
+                )
+            {
+                self.run_interface_target(button.entry.target.clone(), at);
+            }
+        }
+        self.request_redraw();
+        true
+    }
+
+    pub(crate) fn plugin_button_tooltip(
+        &self,
+        bar: ButtonLocation,
+        index: usize,
+    ) -> Option<(Rect, String)> {
+        let hits = match bar {
+            ButtonLocation::TabBar => self.plugin_tab_rects(),
+            ButtonLocation::StatusBar => &self.hits.plugin_status,
+        };
+        let rect = hits.iter().find(|(_, i)| *i == index)?.0;
+        let button = self
+            .visible_plugin_buttons(bar)
+            .iter()
+            .find(|b| b.index == index)?;
+        Some((rect, button.title.clone()))
+    }
+}

@@ -242,6 +242,10 @@ impl App {
             return;
         };
         self.close_picker();
+        self.run_palette_action(action);
+    }
+
+    pub(in crate::app) fn run_palette_action(&mut self, action: Action) {
         self.history.commands.retain(|&a| a != action);
         self.history.commands.insert(0, action);
         self.history.commands.truncate(5);

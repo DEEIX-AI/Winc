@@ -686,6 +686,11 @@ impl App {
             | UserEvent::ThemesLoaded(..)
             | UserEvent::PluginsLoaded(..)
             | UserEvent::RefreshPlugins => {}
+            UserEvent::PluginRootEntries(entries) => self.receive_plugin_root(entries),
+            UserEvent::PluginLargeSelection(selection) => {
+                self.receive_large_plugin_selection(selection)
+            }
+            UserEvent::PluginIcons(icons) => self.receive_plugin_icons(icons),
             UserEvent::PluginCommandFailed(message) => self.notify(NoticeKind::Error, message),
             UserEvent::ProjectPlugins(project) => self.project_plugins_loaded(*project),
             UserEvent::PluginSyntaxChanged => self.plugin_syntax_changed(),

@@ -3,6 +3,7 @@
 mod community;
 mod git;
 mod highlighting;
+mod interface;
 mod snippets;
 
 use std::sync::Arc;

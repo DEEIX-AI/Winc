@@ -214,6 +214,9 @@ impl App {
             };
             let watched = |w: &Watcher| w.root() == folder;
             if Some(folder.as_path()) == self.editor.root() {
+                if self.plugin_tracks_root() {
+                    watcher.track_root_entries(true);
+                }
                 self.disk.watcher = Some(watcher);
                 watching = true;
             } else if extra.contains(&folder) && !self.disk.extra_watchers.iter().any(watched) {
@@ -222,6 +225,7 @@ impl App {
             }
         }
         if watching {
+            self.plugin_root_changed(true, &[]);
             self.rescan_tree(|_| {});
             self.sync_documents(|_| true);
         }
@@ -252,8 +256,13 @@ impl App {
                 winc_i18n::t!("workspace-watch-limit", name = name),
             );
         }
-        if let Some(changes) = self.disk.watcher.as_ref().map(Watcher::take) {
-            self.apply_changes(changes);
+        if let Some((changes, root_changed)) = self
+            .disk
+            .watcher
+            .as_ref()
+            .map(Watcher::take_with_root_entries)
+        {
+            self.apply_workspace_changes(changes, root_changed);
         }
         let limited: Vec<PathBuf> = (self.disk.extra_watchers.iter())
             .filter(|watcher| watcher.take_limit())
@@ -312,6 +321,14 @@ impl App {
     /// - 已打开的文档：从磁盘重新读取；有未保存修改的文档提示冲突。
     /// - 全局搜索结果：重新搜索变化涉及的文件。
     pub(in crate::app) fn apply_changes(&mut self, changes: Changes) {
+        self.apply_workspace_changes(changes, false);
+    }
+
+    fn apply_workspace_changes(&mut self, changes: Changes, root_changed: bool) {
+        self.plugin_root_changed(
+            root_changed || changes.rescan || changes.repository,
+            &changes.paths,
+        );
         if changes.is_empty() {
             return;
         }

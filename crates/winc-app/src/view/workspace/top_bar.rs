@@ -449,6 +449,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     draw_preview_button(app, frame);
     draw_browser_button(app, frame);
     draw_run_button(app, frame);
+    crate::view::plugin_buttons::draw_tab_buttons(app, frame);
     draw_terminal_return(app, frame);
 }
 

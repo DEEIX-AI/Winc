@@ -222,6 +222,12 @@ pub enum UserEvent {
     RefreshPlugins,
     /// 后台插件命令执行失败。
     PluginCommandFailed(String),
+    /// 项目根目录的名称表已读出。
+    PluginRootEntries(plugins::RootEntries),
+    /// 大文件的主选区已读出。
+    PluginLargeSelection(plugins::LargeSelection),
+    /// 插件按钮的图标已栅格化。
+    PluginIcons(plugins::IconResult),
     /// 后台已读取当前项目中的插件设置。
     ProjectPlugins(Box<plugins::ProjectPlugins>),
     /// 窗口中的插件词法状态已改变。

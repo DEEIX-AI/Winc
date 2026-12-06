@@ -455,6 +455,8 @@ impl App {
         if let Some(top) = top.filter(|_| self.layout.search.h > 0.0) {
             self.layout.search.y += top;
         }
+        self.sync_plugin_selection();
+        self.sync_plugin_buttons();
         self.place_editor_parts();
         // 依附于触发位置的浮层在终端、窗格都排好以后再放。
         self.place_places();
@@ -484,6 +486,7 @@ impl App {
         self.place_preview_button();
         self.place_browser_button();
         self.place_run_button();
+        self.place_plugin_tab_buttons();
         self.place_split();
         self.place_merge_panes();
         self.place_minimap();

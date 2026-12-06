@@ -4,7 +4,7 @@ use winc_config::plugin::{ContextVariable, Platform, Reference, relative_path, s
 use winc_core::Lines;
 
 use super::super::helper::{bytes_path, terminal_ssh_args};
-use crate::app::plugins::{PluginCommand, matches_platform, program_platform};
+use crate::app::plugins::{PluginCommand, PluginTarget, matches_platform, program_platform};
 
 mod variables;
 mod windows;
@@ -12,10 +12,18 @@ use super::*;
 
 impl App {
     pub(in crate::app) fn run_plugin_command(&mut self, index: usize) -> bool {
+        self.run_plugin_command_at(index, PluginTarget::Active)
+    }
+
+    pub(in crate::app) fn run_plugin_command_at(
+        &mut self,
+        index: usize,
+        target: PluginTarget<'_>,
+    ) -> bool {
         let Some(command) = self.plugin_command(index) else {
             return false;
         };
-        let at = self.plugin_command_context();
+        let at = self.plugin_command_context_at(target);
         if !at.available(command) {
             return false;
         }
@@ -43,7 +51,7 @@ impl App {
                 Reference::Context(variable) => at.value(variable),
                 Reference::Unknown(_) => None,
             },
-            at.file.and_then(Path::parent),
+            at.file_dir(),
             at.root,
         ) else {
             self.notify(
@@ -165,15 +173,44 @@ pub(in crate::app) struct PluginCommandContext<'a> {
     root: Option<&'a Path>,
     folder: Option<&'a Path>,
     file: Option<&'a Path>,
+    directory: bool,
     document: Option<&'a winc_editor::Document>,
+    active: Option<&'a winc_editor::Document>,
+    large_selection: Option<&'a str>,
     platform: Option<Platform>,
 }
 
 impl PluginCommandContext<'_> {
+    pub(in crate::app) fn platform(&self) -> Option<Platform> {
+        self.platform
+    }
     pub(in crate::app) fn available(&self, command: &PluginCommand) -> bool {
         (!command.needs_file || self.file.is_some())
+            && (!command.needs_name || self.file.and_then(winc_editor::file_name).is_some())
+            && (!command.needs_line || (self.file.is_some() && self.document.is_some()))
+            && (!command.needs_selection
+                || self.large_selection.is_some()
+                || self.selection().is_some())
             && (!command.needs_root || self.root.is_some())
             && matches_platform(command.platforms, self.platform)
+    }
+
+    fn file_dir(&self) -> Option<&Path> {
+        if self.directory {
+            self.file
+        } else {
+            self.file?.parent()
+        }
+    }
+
+    fn selection(&self) -> Option<ropey::RopeSlice<'_>> {
+        let doc = self.active?;
+        let range = doc.selection.range();
+        if range.is_empty() || range.len() > 64 * 1024 {
+            return None;
+        }
+        let slice = doc.text().rope()?.get_slice(range)?;
+        (slice.len_bytes() <= 64 * 1024).then_some(slice)
     }
 
     fn value(&self, variable: ContextVariable) -> Option<String> {
@@ -181,10 +218,18 @@ impl PluginCommandContext<'_> {
         match variable {
             ContextVariable::ProjectRoot => native_path(self.root?),
             ContextVariable::FilePath => path(),
-            ContextVariable::FileDir => native_path(self.file?.parent()?),
+            ContextVariable::FileDir => native_path(self.file_dir()?),
+            ContextVariable::SelectionText => self
+                .large_selection
+                .map(str::to_owned)
+                .or_else(|| Some(self.selection()?.to_string())),
+
             ContextVariable::FileName => Some(winc_editor::file_name(self.file?)?.into_owned()),
             ContextVariable::FileStem => {
                 let name = winc_editor::file_name(self.file?)?;
+                if self.directory {
+                    return Some(name.into_owned());
+                }
                 let stem = name
                     .rsplit_once('.')
                     .filter(|(stem, _)| !stem.is_empty())
@@ -202,22 +247,54 @@ impl PluginCommandContext<'_> {
 
 impl App {
     pub(in crate::app) fn plugin_command_context(&self) -> PluginCommandContext<'_> {
+        self.plugin_command_context_at(PluginTarget::Active)
+    }
+
+    pub(in crate::app) fn plugin_command_context_at<'a>(
+        &'a self,
+        target: PluginTarget<'a>,
+    ) -> PluginCommandContext<'a> {
         let root = self.editor.root();
         let active = self.editor.active();
-        let path = active.and_then(|doc| doc.path.as_deref());
-        let folder = root.or_else(|| path.and_then(Path::parent));
-        let file = active
+        let active_path = active
             .filter(|doc| !doc.is_new_file() && !doc.is_pending())
-            .and(path)
-            .filter(|path| {
-                (path.is_absolute() || winc_backend::is_remote(path))
-                    && folder.is_some_and(|folder| same_host(path, folder))
-            });
+            .and_then(|doc| doc.path.as_deref());
+        let (path, directory) = match target {
+            PluginTarget::Active => (active_path, false),
+            PluginTarget::File(path) => (Some(path), false),
+            PluginTarget::Folder(path) => (Some(path), true),
+            PluginTarget::Tab(id) => (
+                self.editor
+                    .document(id)
+                    .filter(|doc| !doc.is_new_file())
+                    .and_then(|_| self.document_file_target(id)),
+                false,
+            ),
+        };
+        let place = if matches!(target, PluginTarget::Active) {
+            active.and_then(|doc| doc.path.as_deref())
+        } else {
+            path
+        };
+        let parent = place.and_then(|path| if directory { Some(path) } else { path.parent() });
+        let folder = if matches!(target, PluginTarget::Active) {
+            root.or(parent)
+        } else {
+            root.filter(|root| place.is_none_or(|path| same_host(path, root)))
+                .or(parent)
+        };
+        let file = path.filter(|path| {
+            (path.is_absolute() || winc_backend::is_remote(path))
+                && folder.is_some_and(|folder| same_host(path, folder))
+        });
         PluginCommandContext {
-            root,
+            root: root.filter(|root| folder.is_some_and(|folder| same_host(root, folder))),
             folder,
             file,
-            document: active,
+            directory,
+            document: active.filter(|_| !directory && file.is_some() && file == active_path),
+            active,
+            large_selection: self.large_plugin_selection(),
             platform: program_platform(folder),
         }
     }
@@ -338,3 +415,6 @@ pub(super) fn remote_run_launch(
         cwd: Vec::new(),
     }
 }
+
+#[cfg(test)]
+mod tests;

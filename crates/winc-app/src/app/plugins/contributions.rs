@@ -22,9 +22,11 @@ pub(in crate::app) struct Contributions {
     fix: ToolTable<String>,
     lsp: ToolTable<Vec<String>>,
     pub(super) shortcuts: Shortcuts,
+    pub(super) interface: interface::Interface,
     pub(super) commands: Vec<PluginCommand>,
     pub(super) command_ids: BTreeMap<String, Vec<usize>>,
     pub(super) snippets: SnippetIndex,
+    pub(super) reads_selection: bool,
 }
 
 /// 带有插件显示名称和完整标识的命令。
@@ -40,7 +42,10 @@ pub(crate) struct PluginCommand {
     pub(in crate::app) platforms: Platforms,
     pub(in crate::app) broad: bool,
     pub(in crate::app) needs_file: bool,
+    pub(in crate::app) needs_name: bool,
     pub(in crate::app) needs_root: bool,
+    pub(in crate::app) needs_line: bool,
+    pub(in crate::app) needs_selection: bool,
 }
 
 fn conflict(field: &str, target: &str) -> String {
@@ -112,6 +117,7 @@ impl InstalledPlugin {
         }
         self.syntax = CatalogSyntax::load(&self.folder, plugin);
         self.snippets = CatalogSnippets::load(&self.folder, plugin);
+        self.icons = interface::load_icons(&self.folder, plugin);
     }
 }
 
@@ -194,14 +200,29 @@ impl Contributions {
                         broad: grants.contains(&Permission::Process),
                         values: values.clone(),
                         needs_file: command_references(&command.run).any(|reference| {
-                            if let Reference::Context(variable) = reference {
-                                variable != ContextVariable::ProjectRoot
-                            } else {
-                                false
-                            }
+                            matches!(
+                                reference,
+                                Reference::Context(
+                                    ContextVariable::FilePath | ContextVariable::FileDir
+                                )
+                            )
+                        }),
+                        needs_name: command_references(&command.run).any(|reference| {
+                            matches!(
+                                reference,
+                                Reference::Context(
+                                    ContextVariable::FileName | ContextVariable::FileStem
+                                )
+                            )
                         }),
                         needs_root: command_references(&command.run).any(|reference| {
                             reference == Reference::Context(ContextVariable::ProjectRoot)
+                        }),
+                        needs_line: command_references(&command.run).any(|reference| {
+                            reference == Reference::Context(ContextVariable::FileLine)
+                        }),
+                        needs_selection: command_references(&command.run).any(|reference| {
+                            reference == Reference::Context(ContextVariable::SelectionText)
                         }),
                     });
                 }
@@ -308,7 +329,16 @@ impl Contributions {
                 }
             }
         }
+        out.reads_selection = out.commands.iter().any(|command| command.needs_selection);
         out.snippets.finish();
+        out.interface = interface::Interface::collect(
+            source_plugins
+                .clone()
+                .map(|(index, installed, plugin, _)| (index, installed, plugin)),
+            &out,
+            &mut notes,
+            platform,
+        );
         out.shortcuts = Shortcuts::collect(
             source_plugins.map(|(index, installed, plugin, _)| (index, installed, plugin)),
             config,
@@ -436,6 +466,13 @@ impl App {
     }
 
     pub(super) fn plugin_contributions_changed(&mut self, old: Contributions) {
+        let track_root = self.plugin_tracks_root();
+        if old.interface.project_files != track_root
+            && let Some(watcher) = &self.disk.watcher
+        {
+            watcher.track_root_entries(track_root);
+        }
+        self.invalidate_plugin_interface();
         let active = self.contributions();
         let file_types = active
             .map(|active| &active.files)

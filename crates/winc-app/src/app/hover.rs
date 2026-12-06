@@ -35,6 +35,8 @@ pub enum Hover {
     Browser,
     /// 标签栏右端「运行当前文件」。
     RunFile,
+    /// 插件提供的栏按钮。
+    PluginButton(winc_config::plugin::ButtonLocation, usize),
     /// Markdown 预览里的链接（`MarkdownPreview::links` 的序号）。
     MarkdownLink(usize),
     /// 链接地址补全列表的第几行。
@@ -198,6 +200,7 @@ impl Hover {
                 | Hover::Preview(_)
                 | Hover::Browser
                 | Hover::RunFile
+                | Hover::PluginButton(..)
                 | Hover::ViewTab(_)
                 | Hover::Outline(OutlineTarget::FoldAll)
                 | Hover::MarkdownToc(preview::markdown::TocTarget::Pin)

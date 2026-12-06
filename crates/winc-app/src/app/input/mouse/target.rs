@@ -143,6 +143,7 @@ impl App {
         let l = &self.layout;
         let mut controls = vec![self.tabs.new_tab];
         controls.extend(self.tabs.list);
+        controls.extend(self.plugin_tab_rects().iter().map(|&(rect, _)| rect));
         controls.extend(
             self.hits
                 .tabs
@@ -301,6 +302,7 @@ impl App {
             Target::Preview(mode) => Hover::Preview(mode),
             Target::Browser => Hover::Browser,
             Target::RunFile => Hover::RunFile,
+            Target::PluginButton(bar, index) => Hover::PluginButton(bar, index),
             Target::MarkdownLink(link) => Hover::MarkdownLink(link),
             Target::Suggest(row) => Hover::Suggest(row),
             Target::SelectionTool(tool) => Hover::SelectionTool(tool),
@@ -582,6 +584,9 @@ impl App {
         }
         if l.sidebar_button.contains(x, y) {
             return Target::SidebarButton;
+        }
+        if let Some((bar, index)) = self.plugin_button_at(x, y) {
+            return Target::PluginButton(bar, index);
         }
         if self.tabs.new_tab.contains(x, y) {
             return Target::NewTab;
@@ -1166,6 +1171,7 @@ pub(super) enum Target {
     Browser,
     /// 标签栏右端「运行当前文件」。
     RunFile,
+    PluginButton(winc_config::plugin::ButtonLocation, usize),
     /// Markdown 预览中的链接，参数为其在本帧 `links` 中的下标。
     MarkdownLink(usize),
     /// 链接地址补全列表的一行，参数为行号。

@@ -1,0 +1,136 @@
+//! 插件命令的文件和选区变量。
+
+use super::*;
+use winc_config::Config;
+use winc_editor::DocumentId;
+
+#[test]
+fn plugin_context_uses_clicked_file_folder_and_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = winc_config::files::canonicalize(dir.path()).unwrap();
+    let folder = root.join("some.dir");
+    let active = root.join("active.rs");
+    let other = folder.join("other.txt");
+    winc_backend::fs::create_dir_all(&folder).unwrap();
+    winc_backend::fs::write(&active, b"one\ntwo\n").unwrap();
+    winc_backend::fs::write(&other, b"other").unwrap();
+
+    let mut editor = winc_editor::Editor::default();
+    editor.workspace = Some(winc_editor::Workspace::open(&root).unwrap());
+    let tab = editor.open(&other);
+    let tab = editor.documents[tab].id;
+    editor.open(&active);
+    editor.active_mut().unwrap().selection = winc_core::Selection::new(4, 7);
+    let mut app = App::for_test(editor, Config::default());
+
+    for (target, path, parent, name, stem, line) in [
+        (
+            PluginTarget::File(&active),
+            &active,
+            root.as_path(),
+            "active.rs",
+            "active",
+            Some("2"),
+        ),
+        (
+            PluginTarget::File(&other),
+            &other,
+            folder.as_path(),
+            "other.txt",
+            "other",
+            None,
+        ),
+        (
+            PluginTarget::Tab(tab),
+            &other,
+            folder.as_path(),
+            "other.txt",
+            "other",
+            None,
+        ),
+        (
+            PluginTarget::Folder(&folder),
+            &folder,
+            folder.as_path(),
+            "some.dir",
+            "some.dir",
+            None,
+        ),
+    ] {
+        let context = app.plugin_command_context_at(target);
+        assert_eq!(context.value(ContextVariable::FilePath), native_path(path));
+        assert_eq!(context.value(ContextVariable::FileDir), native_path(parent));
+        assert_eq!(
+            context.value(ContextVariable::FileName).as_deref(),
+            Some(name)
+        );
+        assert_eq!(
+            context.value(ContextVariable::FileStem).as_deref(),
+            Some(stem)
+        );
+        assert_eq!(context.value(ContextVariable::FileLine).as_deref(), line);
+        assert_eq!(
+            context.value(ContextVariable::ProjectRoot),
+            native_path(&root)
+        );
+        assert_eq!(
+            context.value(ContextVariable::SelectionText).as_deref(),
+            Some("two")
+        );
+    }
+
+    let context = app.plugin_command_context_at(PluginTarget::Folder(&root));
+    assert_eq!(context.value(ContextVariable::FilePath), native_path(&root));
+    assert_eq!(context.value(ContextVariable::FileDir), native_path(&root));
+
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::point(0);
+    assert!(
+        app.plugin_command_context()
+            .value(ContextVariable::SelectionText)
+            .is_none()
+    );
+    let mut doc = winc_editor::Document::from_text(DocumentId(99), &"界".repeat(30_000));
+    doc.selection = winc_core::Selection::new(0, 30_000);
+    app.editor.documents.push(doc);
+    app.editor.active = Some(app.editor.documents.len() - 1);
+    assert!(
+        app.plugin_command_context()
+            .value(ContextVariable::SelectionText)
+            .is_none()
+    );
+}
+
+#[test]
+fn plugin_selection_text_uses_shell_argument_rules() {
+    let run = RunConfig {
+        command: "echo ${selection:text}".to_owned(),
+        name: "Selection".to_owned(),
+        args: Vec::new(),
+        cwd: None,
+        env: Vec::new(),
+    };
+    let resolve = |kind, value: &str| {
+        variables::resolve(
+            &run,
+            Path::new("."),
+            kind,
+            |reference| {
+                (reference == Reference::Context(ContextVariable::SelectionText))
+                    .then(|| value.to_owned())
+            },
+            None,
+            None,
+        )
+    };
+    for value in ["%", "!", "\"", "\n", "\r"] {
+        assert!(resolve(ShellKind::Cmd, value).is_none());
+    }
+    assert_eq!(
+        resolve(ShellKind::Cmd, "a & b").unwrap().command,
+        "echo \"a & b\""
+    );
+    assert_eq!(
+        resolve(ShellKind::Posix, "a'b").unwrap().command,
+        "echo 'a'\\''b'"
+    );
+}
