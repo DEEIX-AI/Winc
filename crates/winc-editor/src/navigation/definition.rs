@@ -4,14 +4,15 @@
 //! 每处定义带有类别（[`Kind`]）。带缩进的绑定、赋值和形参是局部变量，用法只在当前文件中查找；
 //! 赋值之前已有定义时是重新赋值，不算定义。C 系语言类型在前的声明另有写法。
 
+use std::borrow::Cow;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use regex::Regex;
 use ropey::Rope;
-use winc_syntax::Language;
+use winc_syntax::{Highlighter, Language, LineState, TokenKind};
 
 use super::symbols::is_c_family;
-use super::usages::token_kinds;
 use crate::workspace::project_search::Query;
 
 /// 定义的类别。
@@ -96,8 +97,28 @@ const NOT_TYPES: &[&str] = &[
     "return", "goto", "break", "continue", "throw", "delete", "new", "else", "case", "default",
     "import", "export", "package", "use", "using", "await", "yield", "typeof", "sizeof", "echo",
     "print", "puts", "from", "into", "table", "join", "as", "in", "of", "and", "or", "not", "do",
-    "then", "set", "where", "on", "when", "update", "select", "by",
+    "then", "set", "where", "on", "when", "update", "select", "by", "friend", "drop", "alter",
 ];
+
+/// 出现在同一语句顶层（嵌套括号外）声明关键字之前时，表明不是声明的词（不区分大小写）。
+///
+/// 不包含合法的声明修饰词或约束词（如 `export`、`default`、`pub`、`const`、`static`、
+/// `async`、`requires`）。
+const NON_DECL_BEFORE_KEYWORD: &[&str] = &[
+    "import", "use", "using", "from", "friend", "drop", "alter", "select", "sizeof", "typeof",
+    "delete",
+];
+
+/// 可能出现在导入/重导出列表中、且由关键字声明规则负责的小写修饰/声明关键字。
+const IMPORT_SPEC_KEYWORDS: &[&str] = &[
+    "type", "data", "class", "module", "function", "const", "newtype",
+];
+
+/// 检查多行导入或重导出列表时往上最多回扫的行数（行）。
+const LIST_SCAN_LINES: usize = 256;
+
+/// 无缓存单行调用（[`Finder::definition_at`]）从文件开头精确推算词法状态的最大行号。
+const EXACT_SCAN_LIMIT: usize = 4096;
 
 /// 一种定义写法：类别和匹配后的检查。
 struct Form {
@@ -110,6 +131,8 @@ struct Form {
 enum Check {
     /// 不检查。
     None,
+    /// 关键字引导的声明：校验关键字左侧上下文、语言归属，以及是否处于导入或重导出列表中。
+    KeywordDecl,
     /// 名字之前的单词不是语句关键字（[`NOT_RETURN_TYPES`]）。
     Statement,
     /// 名字之前是类型：不是语句关键字（[`NOT_TYPES`]），也不是乘法 `a * b` 或按位与 `a & b`。
@@ -149,6 +172,15 @@ fn forms(name: &str, local: bool) -> Vec<(String, Form)> {
     // Perl 的 `my $x`、`sub &x` 中名字之前的符号。赋值的写法不带这一项：PHP 的名字本身带 `$`，
     // 函数名 `total` 不能匹配变量 `$total = 0`。
     let sigil = r"[$@%&]?";
+    let keyword_decl = |pattern: String| {
+        (
+            pattern,
+            Form {
+                kind: Kind::Declaration,
+                check: Check::KeywordDecl,
+            },
+        )
+    };
     let declaration = |pattern: String| {
         (
             pattern,
@@ -170,13 +202,13 @@ fn forms(name: &str, local: bool) -> Vec<(String, Form)> {
 
     let mut all = vec![
         // 关键字后跟名字：函数、类型、模块和常量的声明。
-        declaration(format!(
+        keyword_decl(format!(
             r"\b(?:fn|trait|type|mod|def|defp|defmacro|defmacrop|defguard|defprotocol|defimpl|defdelegate|defmodule|defn-|defn|defmulti|defonce|defrecord|deftype|defstruct|class|interface|func|function|fun|sub|object|protocol|extension|module|namespace|record|macro_rules!|macro|data|newtype)\s+(?:(?:mut|rec|mutable|inline|private|abstract|static|async)\s+|\*\s*)*{qualifier}{sigil}(?P<NAME>{escaped}){after}"
         )),
         // C 系语言中这些关键字之后常是类型名（`static uart_ctx_t s;`）：名字之后紧跟名字、`*` 或
         // `&` 时是类型的使用。
-        declaration(format!(
-            r"\b(?:struct|enum|union|const|static|typedef)\s+(?:(?:mut|inline|static|const)\s+)*{qualifier}{sigil}(?P<NAME>{escaped})\s*(?:[^\w\s$*&'?!-]|$)"
+        keyword_decl(format!(
+            r"\b(?:struct|enum|union|const|static|typedef)\s+(?:(?:mut|mutable|inline|static|const)\s+)*{qualifier}{sigil}(?P<NAME>{escaped})\s*(?:[^\w\s$*&'?!-]|$)"
         )),
         // Go 的方法：`func (r *T) name(`。
         declaration(format!(r"\bfunc\s*\([^)]*\)\s*(?P<NAME>{escaped}){after}")),
@@ -424,11 +456,23 @@ fn combine(forms: &[(String, Form)], ignore_case: bool) -> String {
 
 /// 某个名字的定义查找器。
 pub struct Finder {
+    /// 合并所有写法的正则：用于单次快速匹配，以及还原项目搜索命中的范围。
     regex: Regex,
     name: String,
     ignore_case: bool,
-    /// 各写法的捕获组名（`k<下标>`）和写法，与正则中的顺序一致。
-    forms: Vec<(String, Form)>,
+    /// 各写法的捕获组名（`k<下标>`）、单条正则文本和写法，与合并正则中的顺序一致。
+    forms: Vec<(String, String, Form)>,
+    /// 各写法独立编译的正则；仅在首个候选被拒或需同行多候选时按需初始化。
+    rules: OnceLock<Vec<Regex>>,
+}
+
+/// 校验单行候选时的临时上下文，避免把参数和词法缓存层层透传。
+struct MatchCtx<'a> {
+    line: &'a str,
+    lang: Option<&'a Language>,
+    text: Option<(&'a Rope, usize)>,
+    masked: Option<Cow<'a, str>>,
+    hl: &'a mut Option<Highlighter>,
 }
 
 impl Finder {
@@ -445,13 +489,26 @@ impl Finder {
         let forms = forms
             .into_iter()
             .enumerate()
-            .map(|(i, (_, form))| (format!("k{i}"), form))
+            .map(|(i, (p, form))| {
+                let single = if ignore_case { format!("(?i){p}") } else { p };
+                (format!("k{i}"), single, form)
+            })
             .collect();
         Some(Finder {
             regex,
             name: name.to_owned(),
             ignore_case,
             forms,
+            rules: OnceLock::new(),
+        })
+    }
+
+    fn compiled_rules(&self) -> &[Regex] {
+        self.rules.get_or_init(|| {
+            self.forms
+                .iter()
+                .map(|(_, p, _)| Regex::new(p).expect("already compiled in combined"))
+                .collect()
         })
     }
 
@@ -470,16 +527,14 @@ impl Finder {
     /// 只看这一行，不检查多行枚举成员的上下文；返回类型写在上一行的 C 函数需要上一行，不算。
     /// 见 [`Self::definition_at`]。
     pub fn definition(&self, line: &str) -> Option<Definition> {
-        self.matched(line)
-            .filter(|&(_, check)| check != Check::ReturnTypeAbove)
-            .map(|(definition, _)| definition)
+        self.find_first(line, None, None, &mut None)
     }
 
     /// 返回语言为 `language` 的 `text` 中第 `index` 行（内容为 `line`）的定义。
     ///
     /// 多行枚举的成员必须位于 `enum` 块内；块内的 `NAME = 值,` 算声明而非赋值。不写返回类型的
     /// 函数写法（`name(…) {`）在 C 和 Objective-C 中、顶格的 `name(…)` 在 C 系语言中，只在上一行
-    /// 是返回类型时算定义。
+    /// 是返回类型时算定义。关键字声明还会核对语言归属及多行导入/重导出列表上下文。
     pub fn definition_at(
         &self,
         text: &Rope,
@@ -487,36 +542,213 @@ impl Finder {
         line: &str,
         language: &Language,
     ) -> Option<Definition> {
-        let (mut definition, check) = self.matched(line)?;
-        match (check, definition.kind) {
-            (Check::Enumerator, _) => in_enum(text, index).then_some(definition),
-            (Check::UntypedFunction, _) if matches!(language.id, "c" | "objective-c") => {
-                (!definition.indented && return_type_above(text, index)).then_some(definition)
-            }
-            (Check::ReturnTypeAbove, _) => {
-                (is_c_family(language) && return_type_above(text, index)).then_some(definition)
-            }
-            (_, Kind::Assignment) if definition.indented && in_enum(text, index) => {
-                definition.kind = Kind::Declaration;
-                Some(definition)
-            }
-            _ => Some(definition),
-        }
+        self.find_first(line, Some(language), Some((text, index)), &mut None)
     }
 
-    /// 返回 `line` 中的定义和该写法的检查。
-    fn matched(&self, line: &str) -> Option<(Definition, Check)> {
+    /// 核对 `text` 第 `index` 行中起点为 `match_col`（字符偏移）的项目搜索命中是否包含有效定义。
+    pub(crate) fn confirms_match(
+        &self,
+        text: &Rope,
+        index: usize,
+        line: &str,
+        language: &'static Language,
+        match_col: usize,
+        hl: &mut Option<Highlighter>,
+    ) -> bool {
         let line = line.trim_end_matches(['\n', '\r']);
-        let captures = self.regex.captures(line)?;
-        // 合并后的正则中只有匹配上的那种写法的捕获组参与了匹配。
+        let Some(at) = col_to_byte(line, match_col) else {
+            return false;
+        };
+        let Some(span) = self.regex.find_at(line, at).filter(|m| m.start() == at) else {
+            return false;
+        };
+        let mut ctx = MatchCtx {
+            line,
+            lang: Some(language),
+            text: Some((text, index)),
+            masked: None,
+            hl,
+        };
+        self.has_match_in(&mut ctx, at, span.end(), |s, e| {
+            s >= span.start() && e <= span.end()
+        })
+    }
+
+    /// 返回 `text` 第 `index` 行中名字位于字符列 `name_col` 处是否为有效定义（供用法过滤）。
+    pub(crate) fn has_definition_at_col(
+        &self,
+        text: &Rope,
+        index: usize,
+        line: &str,
+        language: &'static Language,
+        name_col: usize,
+        hl: &mut Option<Highlighter>,
+    ) -> bool {
+        let line = line.trim_end_matches(['\n', '\r']);
+        let Some(at) = self
+            .regex
+            .is_match(line)
+            .then(|| col_to_byte(line, name_col))
+            .flatten()
+        else {
+            return false;
+        };
+        let mut ctx = MatchCtx {
+            line,
+            lang: Some(language),
+            text: Some((text, index)),
+            masked: None,
+            hl,
+        };
+        self.has_match_in(&mut ctx, 0, at, |s, _| s == at)
+    }
+
+    /// 检查是否存在名字范围满足 `hit` 的有效定义（先试合并正则快路径，失败再按规则枚举）。
+    fn has_match_in(
+        &self,
+        ctx: &mut MatchCtx<'_>,
+        try_from: usize,
+        max_start: usize,
+        hit: impl Fn(usize, usize) -> bool,
+    ) -> bool {
+        if let Some((ns, ne, _)) = self.combined_at(ctx, try_from)
+            && hit(ns, ne)
+        {
+            return true;
+        }
+        self.compiled_rules()
+            .iter()
+            .zip(&self.forms)
+            .any(|(rule, (_, _, form))| {
+                rule.captures_iter(ctx.line)
+                    .take_while(|c| c.name("NAME").is_some_and(|n| n.start() <= max_start))
+                    .any(|c| {
+                        let (Some(w), Some(n)) = (c.get(0), c.name("NAME")) else {
+                            return false;
+                        };
+                        hit(n.start(), n.end()) && self.accept(ctx, w.start(), n, form).is_some()
+                    })
+            })
+    }
+
+    /// 尝试合并正则在 `start` 处的首个匹配；通过校验时返回 `(name_start, name_end, Definition)`。
+    fn combined_at(
+        &self,
+        ctx: &mut MatchCtx<'_>,
+        start: usize,
+    ) -> Option<(usize, usize, Definition)> {
+        let cap = self.regex.captures_at(ctx.line, start)?;
+        let whole = cap.get(0)?;
         let (name, form) = self
             .forms
             .iter()
-            .find_map(|(group, form)| Some((captures.name(group)?, form)))?;
-        let before = &line[..name.start()];
+            .find_map(|(g, _, f)| Some((cap.name(g)?, f)))?;
+        Some((
+            name.start(),
+            name.end(),
+            self.accept(ctx, whole.start(), name, form)?,
+        ))
+    }
+
+    /// 返回 `line` 中最左（同起点时最先列出）的有效定义。
+    fn find_first(
+        &self,
+        line: &str,
+        lang: Option<&Language>,
+        text: Option<(&Rope, usize)>,
+        hl: &mut Option<Highlighter>,
+    ) -> Option<Definition> {
+        let line = line.trim_end_matches(['\n', '\r']);
+        if !self.regex.is_match(line) {
+            return None;
+        }
+        let mut ctx = MatchCtx {
+            line,
+            lang,
+            text,
+            masked: None,
+            hl,
+        };
+        if let Some((_, _, def)) = self.combined_at(&mut ctx, 0) {
+            return Some(def);
+        }
+        let mut best: Option<(usize, usize, Definition)> = None;
+        for (idx, (rule, (_, _, form))) in self.compiled_rules().iter().zip(&self.forms).enumerate()
+        {
+            for cap in rule.captures_iter(ctx.line) {
+                let (Some(w), Some(n)) = (cap.get(0), cap.name("NAME")) else {
+                    continue;
+                };
+                if best.is_some_and(|(pos, ri, _)| (w.start(), idx) >= (pos, ri)) {
+                    break;
+                }
+                if let Some(def) = self.accept(&mut ctx, w.start(), n, form) {
+                    best = Some((w.start(), idx, def));
+                    break;
+                }
+            }
+        }
+        best.map(|(_, _, def)| def)
+    }
+
+    /// 校验单个候选：跳过注释/字符串，执行规则检查及多行上下文确认。
+    fn accept(
+        &self,
+        ctx: &mut MatchCtx<'_>,
+        whole_start: usize,
+        name: regex::Match<'_>,
+        form: &Form,
+    ) -> Option<Definition> {
+        if let Some(lang) = ctx.lang {
+            let exact = ctx.hl.is_some() || ctx.text.is_none_or(|(_, i)| i <= EXACT_SCAN_LIMIT);
+            let code = ctx.masked.get_or_insert_with(|| {
+                let state = ctx.text.map_or_else(
+                    || lang.start_state(),
+                    |(text, i)| {
+                        ctx.hl.as_mut().map_or_else(
+                            || scan_window(text, i, lang).1.pop().unwrap_or_default(),
+                            |h| h.state_at(text, i, usize::MAX).unwrap_or_default(),
+                        )
+                    },
+                );
+                mask_line(ctx.line, lang, state)
+            });
+            let in_text = |at: usize| {
+                ctx.line
+                    .as_bytes()
+                    .get(at)
+                    .is_some_and(|b| !b.is_ascii_whitespace())
+                    && code.as_bytes().get(at) == Some(&b' ')
+            };
+            if exact && (in_text(name.start()) || in_text(whole_start)) {
+                return None;
+            }
+        }
+        let before = &ctx.line[..name.start()];
         let rejected = match form.check {
             Check::Statement => returns_nothing(before),
-            Check::CDeclaration => not_a_type(before),
+            Check::CDeclaration => {
+                not_a_type(&ctx.masked.as_deref().unwrap_or(ctx.line)[whole_start..name.start()])
+            }
+            Check::KeywordDecl => {
+                let code = ctx.masked.as_deref().unwrap_or(ctx.line);
+                let code_before = code[..whole_start].to_owned();
+                let code_after = code[name.end()..].to_owned();
+                let tail = &ctx.line[whole_start..];
+                let end = tail
+                    .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '!' | '-')))
+                    .unwrap_or(tail.len());
+                keyword_decl_rejected(
+                    &tail[..end],
+                    &ctx.line[..whole_start],
+                    &code_before,
+                    &code_after,
+                    ctx.lang,
+                    ctx.text,
+                    ctx.hl,
+                )
+            }
+            Check::ReturnTypeAbove if ctx.text.is_none() => true,
             Check::None | Check::UntypedFunction | Check::ReturnTypeAbove | Check::Enumerator => {
                 false
             }
@@ -524,12 +756,29 @@ impl Finder {
         if rejected {
             return None;
         }
-        let definition = Definition {
+        let mut def = Definition {
             col: before.chars().count(),
             kind: form.kind,
-            indented: line.starts_with(char::is_whitespace),
+            indented: ctx.line.starts_with(char::is_whitespace),
         };
-        Some((definition, form.check))
+        if let (Some(lang), Some((text, index))) = (ctx.lang, ctx.text) {
+            let ok = match (form.check, def.kind) {
+                (Check::Enumerator, _) => in_enum(text, index),
+                (Check::UntypedFunction, _) if matches!(lang.id, "c" | "objective-c") => {
+                    !def.indented && return_type_above(text, index)
+                }
+                (Check::ReturnTypeAbove, _) => is_c_family(lang) && return_type_above(text, index),
+                (_, Kind::Assignment) if def.indented && in_enum(text, index) => {
+                    def.kind = Kind::Declaration;
+                    true
+                }
+                _ => true,
+            };
+            if !ok {
+                return None;
+            }
+        }
+        Some(def)
     }
 
     /// 返回 `text` 中所有定义的位置（行号，从 0 起）和定义，按行号从小到大排列。
@@ -538,6 +787,7 @@ impl Finder {
     pub fn in_text(&self, text: &Rope, language: &'static Language) -> Vec<(usize, Definition)> {
         let mut line = String::new();
         let mut found = Vec::new();
+        let mut hl = Some(Highlighter::new(language));
         let lowered = self.name.to_lowercase();
         for (i, slice) in text.lines().enumerate() {
             // 先做字符串包含检查：不含该名字的行无需运行正则。
@@ -548,18 +798,25 @@ impl Finder {
             } else {
                 line.contains(&self.name)
             };
-            if contains && let Some(definition) = self.definition_at(text, i, &line, language) {
-                found.push((i, definition));
+            if contains
+                && let Some(def) = self.find_first(&line, Some(language), Some((text, i)), &mut hl)
+            {
+                found.push((i, def));
             }
         }
-        let positions: Vec<(usize, usize)> = found.iter().map(|(l, d)| (*l, d.col)).collect();
-        let kinds = token_kinds(text, language, &positions);
+        // `accept` 已用精确行首状态剔除注释和字符串中的候选，无需再跑第二遍词法扫描。
         found
-            .into_iter()
-            .zip(kinds)
-            .filter(|(_, kind)| !kind.is_some_and(is_text))
-            .map(|(found, _)| found)
-            .collect()
+    }
+}
+
+fn col_to_byte(line: &str, col: usize) -> Option<usize> {
+    if col == 0 {
+        Some(0)
+    } else {
+        line.char_indices()
+            .nth(col)
+            .map(|(b, _)| b)
+            .or_else(|| (line.chars().count() == col).then_some(line.len()))
     }
 }
 
@@ -602,18 +859,29 @@ fn return_type_above(text: &Rope, index: usize) -> bool {
         && !returns_nothing(code)
 }
 
-/// 名字之前的部分 `before` 是否表明不是声明：最后一个单词是语句关键字（[`NOT_TYPES`]），或只有
-/// 一个单词且后接两侧带空格的 `*`、`&`（乘法、按位与）。
-fn not_a_type(before: &str) -> bool {
-    let words = before.trim_end_matches(|c: char| c.is_whitespace() || c == '*' || c == '&');
-    let last = words
-        .rsplit(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .next()
-        .unwrap_or("");
-    if NOT_TYPES.iter().any(|w| w.eq_ignore_ascii_case(last)) {
+/// `type_part`（本条 C 声明的类型片段）是否表明不是声明：最后一个词在 [`NOT_TYPES`] 中或为
+/// 小写声明关键字（`type`/`data`/`class`/`module`/`function`/`const`/`newtype`，由关键字声明
+/// 规则处理，大写 `Type` 等保留为合法类型名），较早的词含非声明语句词
+/// （[`NON_DECL_BEFORE_KEYWORD`]），或只有一个单词且后接两侧带空格的 `*`、`&`（乘法、按位与）。
+fn not_a_type(type_part: &str) -> bool {
+    let words = type_part.trim_end_matches(|c: char| c.is_whitespace() || c == '*' || c == '&');
+    let mut parts = words
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty());
+    let Some(last) = parts.next_back() else {
+        return false;
+    };
+    if IMPORT_SPEC_KEYWORDS.contains(&last)
+        || NOT_TYPES.iter().any(|bad| last.eq_ignore_ascii_case(bad))
+        || parts.any(|w| {
+            NON_DECL_BEFORE_KEYWORD
+                .iter()
+                .any(|bad| w.eq_ignore_ascii_case(bad))
+        })
+    {
         return true;
     }
-    let operator = &before[words.len()..];
+    let operator = &type_part[words.len()..];
     let single = words
         .trim_start_matches(|c: char| !(c.is_alphanumeric() || c == '_'))
         .split_whitespace()
@@ -623,6 +891,331 @@ fn not_a_type(before: &str) -> bool {
         && [" * ", " & "]
             .iter()
             .any(|op| operator.starts_with(op) && operator.trim() == op.trim())
+}
+
+/// 不持缓存时推算 `line` 之前最多 [`LIST_SCAN_LINES`] + 1 行的行首词法状态。
+///
+/// `line <= EXACT_SCAN_LIMIT` 时从第 0 行精确推算，避免长块注释导致状态失真；更深的行从窗口
+/// 起点有界推算，避免单行调用退化为 O(N) 全文扫描。
+fn scan_window(text: &Rope, line: usize, language: &Language) -> (usize, Vec<LineState>) {
+    let keep_from = line.saturating_sub(LIST_SCAN_LINES + 1);
+    let scan_from = if line <= EXACT_SCAN_LIMIT {
+        0
+    } else {
+        keep_from
+    };
+    let mut s = if scan_from == 0 {
+        language.start_state()
+    } else {
+        LineState::Normal
+    };
+    let mut out = Vec::with_capacity(line - keep_from + 1);
+    let mut buf = String::new();
+    for i in scan_from..=line {
+        if i >= keep_from {
+            out.push(s);
+        }
+        if i < line {
+            buf.clear();
+            buf.extend(text.line(i).chunks());
+            s = winc_syntax::scan(language, buf.trim_end_matches(['\n', '\r']), s);
+        }
+    }
+    (keep_from, out)
+}
+
+/// 按 `language` 和 `state` 将 `line` 中的注释、字符串和转义替换为等字节空格，保持字节偏移不变。
+fn mask_line<'a>(line: &'a str, language: &Language, state: LineState) -> Cow<'a, str> {
+    let may_have_text = state != LineState::Normal
+        || line
+            .bytes()
+            .any(|b| matches!(b, b'"' | b'\'' | b'`' | b'/'))
+        || (language.long_brackets.is_some() && line.contains('['))
+        || language.line_comments.iter().any(|c| line.contains(c))
+        || language
+            .block_comments
+            .iter()
+            .any(|(o, _)| line.contains(o));
+    if !may_have_text {
+        return Cow::Borrowed(line);
+    }
+    let chars: Vec<char> = line.chars().collect();
+    let mut tokens = Vec::new();
+    winc_syntax::highlight_line(language, &chars, state, &mut tokens);
+    let masked = |k: TokenKind| {
+        matches!(
+            k,
+            TokenKind::Comment | TokenKind::String | TokenKind::Escape
+        )
+    };
+    if !tokens.iter().any(|t| masked(t.kind)) {
+        return Cow::Borrowed(line);
+    }
+    let (mut out, mut ti) = (String::with_capacity(line.len()), 0);
+    for (ci, &ch) in chars.iter().enumerate() {
+        while ti < tokens.len() && tokens[ti].end <= ci {
+            ti += 1;
+        }
+        if tokens
+            .get(ti)
+            .is_some_and(|t| t.start <= ci && ci < t.end && masked(t.kind))
+        {
+            out.extend(std::iter::repeat_n(' ', ch.len_utf8()));
+        } else {
+            out.push(ch);
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// 关键字声明（[`Check::KeywordDecl`]）是否应被拒绝。
+fn keyword_decl_rejected(
+    kw: &str,
+    before_raw: &str,
+    before_kw: &str,
+    after_name: &str,
+    language: Option<&Language>,
+    context: Option<(&Rope, usize)>,
+    hl: &mut Option<Highlighter>,
+) -> bool {
+    // 仅排除实际存在词义冲突的语言（Go 字段 `data X`、C# 内建类型 `object X`、Elixir `fn x ->`、
+    // Shell 内建命令 `type`/`module`）。
+    let foreign_kw = matches!(
+        (language.map(|l| l.id), kw),
+        (Some("go"), kw) if !matches!(kw, "func" | "type" | "const" | "struct" | "interface")
+    ) || matches!(
+        (language.map(|l| l.id), kw),
+        (Some("csharp"), "object") | (Some("elixir"), "fn") | (Some("shell"), "type" | "module")
+    );
+    if foreign_kw
+        || (before_raw.ends_with('\'') && kw == "static")
+        || (before_raw.ends_with('*') && kw == "const" && language.is_none_or(|l| l.id == "rust"))
+    {
+        return true;
+    }
+    let stmt = before_kw
+        .rsplit([';', '{', '}'])
+        .next()
+        .unwrap_or(before_kw);
+    if has_non_decl_prefix(stmt, kw) {
+        return true;
+    }
+    if let Some((head, inside)) = unclosed_opener(stmt, b'(', b')') {
+        let lisp_def = kw.starts_with("def") && inside.trim().is_empty();
+        let after = after_name.trim_start();
+        let after_word = after
+            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .next()
+            .unwrap_or("");
+        let class_expr = kw == "class"
+            && (after.is_empty()
+                || after.starts_with(['{', '<'])
+                || matches!(after_word, "extends" | "implements"));
+        if is_import_export_head(head, b'(') || (!lisp_def && kw != "function" && !class_expr) {
+            return true;
+        }
+    }
+    if IMPORT_SPEC_KEYWORDS.contains(&kw) {
+        if unclosed_opener(before_kw, b'{', b'}')
+            .is_some_and(|(h, _)| is_import_export_head(h, b'{'))
+        {
+            return true;
+        }
+        // 不变量：导入/重导出列表条目右侧绝不紧跟 `=`、`{`、`:`、`<`（`function`/`class` 亦不
+        // 紧跟 `(`），借此跳过所有常规定义的向上回扫。
+        let next = after_name.trim_start().as_bytes().first().copied();
+        let clearly_decl = matches!(next, Some(b'=' | b'{' | b':' | b'<'))
+            || (matches!(kw, "function" | "class") && next == Some(b'('));
+        if !clearly_decl
+            && let (Some(lang), Some((text, index))) = (language, context)
+            && in_import_or_export_list(text, index, lang, kw, before_kw, hl)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// 语句前缀 `stmt` 是否含针对类型关键字的未闭合泛型 `<...>`（跳过 `<?` 与比较表达式），或在嵌套
+/// 括号外出现 [`NON_DECL_BEFORE_KEYWORD`]。
+fn has_non_decl_prefix(stmt: &str, kw: &str) -> bool {
+    let is_bad = |w: &str| {
+        NON_DECL_BEFORE_KEYWORD
+            .iter()
+            .any(|bad| w.eq_ignore_ascii_case(bad))
+    };
+    let bytes = stmt.as_bytes();
+    let (mut parens, mut brackets, mut angles) = (0usize, 0usize, 0usize);
+    let mut word_start: Option<usize> = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_alphanumeric() || b == b'_' {
+            if parens == 0 && brackets == 0 && angles == 0 && word_start.is_none() {
+                word_start = Some(i);
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(start) = word_start.take()
+            && is_bad(&stmt[start..i])
+        {
+            return true;
+        }
+        if b == b'<' && bytes.get(i + 1) == Some(&b'?') {
+            i += 2;
+            continue;
+        }
+        match b {
+            b'(' => parens += 1,
+            b')' => parens = parens.saturating_sub(1),
+            b'[' => brackets += 1,
+            b']' => brackets = brackets.saturating_sub(1),
+            b'<' if parens == 0 && brackets == 0 => angles += 1,
+            b'>' if parens == 0 && brackets == 0 => angles = angles.saturating_sub(1),
+            // 比较/条件/赋值运算符终止先前的 `<`（如 `flag < 4 ? class Foo {} : null`）。
+            b'?' | b'=' | b'&' | b'|' if parens == 0 && brackets == 0 => angles = 0,
+            _ => {}
+        }
+        i += 1;
+    }
+    let unclosed_generic = angles > 0 && matches!(kw, "class" | "struct" | "enum" | "union");
+    unclosed_generic || word_start.is_some_and(|start| is_bad(&stmt[start..]))
+}
+
+/// 返回 `before` 中最内层未闭合 `open` 的 `(左侧, 右侧)` 文本；不含未闭合 `open` 时为 `None`。
+fn unclosed_opener(before: &str, open: u8, close: u8) -> Option<(&str, &str)> {
+    let mut depth = 0usize;
+    for (at, b) in before.bytes().enumerate().rev() {
+        if b == close {
+            depth += 1;
+        } else if b == open {
+            if depth == 0 {
+                return Some((&before[..at], &before[at + 1..]));
+            }
+            depth -= 1;
+        }
+    }
+    None
+}
+
+/// 列表左括号 `open`（`{` 或 `(`）左侧的头部 `head` 是否为导入或重导出列表头。
+fn is_import_export_head(head: &str, open: u8) -> bool {
+    let stmt = head.rsplit([';', '{', '}']).next().unwrap_or(head).trim();
+    let mut words = stmt.split_whitespace();
+    match (words.next(), words.next(), words.next()) {
+        (Some("import" | "use"), ..) => true,
+        (Some("export"), None, None) | (Some("export"), Some("type"), None) => true,
+        (Some("module"), Some(_), None) if open == b'(' => true,
+        _ => false,
+    }
+}
+
+/// `text` 第 `line` 行是否位于多行导入或重导出列表内（含裸换行 `import\n type Foo`）。
+fn in_import_or_export_list(
+    text: &Rope,
+    line: usize,
+    language: &Language,
+    kw: &str,
+    before_kw: &str,
+    hl: &mut Option<Highlighter>,
+) -> bool {
+    let closers = |open: u8, close: u8| {
+        before_kw
+            .bytes()
+            .fold((0usize, 0usize), |(op, cl), b| match b {
+                b if b == open => (op + 1, cl),
+                b if b == close => (op.saturating_sub(1), cl + usize::from(op == 0)),
+                _ => (op, cl),
+            })
+            .1
+    };
+    let (mut braces, mut parens) = (closers(b'{', b'}'), closers(b'(', b')'));
+    let start = line.saturating_sub(LIST_SCAN_LINES);
+    let fallback = match hl.as_mut() {
+        Some(h) => {
+            h.state_at(text, line, usize::MAX);
+            None
+        }
+        None => Some(scan_window(text, line, language)),
+    };
+    let state_of = |idx: usize| -> LineState {
+        hl.as_ref()
+            .and_then(|h| h.known_state(idx))
+            .or_else(|| {
+                fallback
+                    .as_ref()
+                    .and_then(|(from, v)| v.get(idx.checked_sub(*from)?).copied())
+            })
+            .unwrap_or(LineState::Normal)
+    };
+    let mut line_buf = String::new();
+    let mut check_bare_import =
+        kw == "type" && before_kw.trim().is_empty() && braces == 0 && parens == 0;
+
+    for index in (start..line).rev() {
+        let state = state_of(index);
+        let slice = text.line(index);
+        if state == LineState::Normal
+            && !check_bare_import
+            && !slice.chunks().any(|c| {
+                c.bytes()
+                    .any(|b| matches!(b, b'{' | b'}' | b'(' | b')' | b';'))
+            })
+        {
+            continue;
+        }
+        line_buf.clear();
+        line_buf.extend(slice.chunks());
+        let code = mask_line(line_buf.trim_end_matches(['\n', '\r']), language, state);
+        if check_bare_import && !code.trim().is_empty() {
+            if code.trim() == "import" {
+                return true;
+            }
+            check_bare_import = false;
+        }
+        for (at, b) in code.bytes().enumerate().rev() {
+            let open = match b {
+                b';' if braces == 0 && parens == 0 => return false,
+                b'}' => {
+                    braces += 1;
+                    continue;
+                }
+                b'{' if braces > 0 => {
+                    braces -= 1;
+                    continue;
+                }
+                b'{' => b'{',
+                b')' => {
+                    parens += 1;
+                    continue;
+                }
+                b'(' if parens > 0 => {
+                    parens -= 1;
+                    continue;
+                }
+                b'(' => b'(',
+                _ => continue,
+            };
+            let head = code[..at].trim();
+            if !head.is_empty() {
+                return is_import_export_head(head, open);
+            }
+            for prev in (start..index).rev() {
+                let prev_raw: String = text
+                    .line(prev)
+                    .chars()
+                    .filter(|&c| c != '\n' && c != '\r')
+                    .collect();
+                let prev_code = mask_line(&prev_raw, language, state_of(prev));
+                if !prev_code.trim().is_empty() {
+                    return is_import_export_head(&prev_code, open);
+                }
+            }
+            return false;
+        }
+    }
+    false
 }
 
 /// 判断是否位于 `enum` 块内时往上查看的最多行数（行）：使单次检查的开销有上限，同时容纳芯片

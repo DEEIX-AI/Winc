@@ -19,17 +19,17 @@ use crate::editing::scopes::FoldRange;
 /// 返回 `text` 中各位置（行号，列号，均从 0 起，列是字符偏移）所在 token 的类别；位置不在任何
 /// token 中时为 `None`。
 ///
-/// 按 `language` 从文本开头推算各行的行首状态，跨行的块注释和字符串同样识别；`positions` 不必
-/// 有序。
-pub(crate) fn token_kinds(
+/// 复用调用方持有的 `highlighter` 从文本开头推算各行的精确行首状态，供后续逐行校验复用缓存；
+/// `positions` 不必有序。
+fn token_kinds(
     text: &Rope,
     language: &'static Language,
     positions: &[(usize, usize)],
+    highlighter: &mut Highlighter,
 ) -> Vec<Option<TokenKind>> {
     let mut order: Vec<usize> = (0..positions.len()).collect();
     order.sort_by_key(|&i| positions[i]);
     let mut kinds = vec![None; positions.len()];
-    let mut highlighter = Highlighter::new(language);
     let mut tokens: Vec<Token> = Vec::new();
     let mut chars: Vec<char> = Vec::new();
     let mut lexed = None;
@@ -173,8 +173,10 @@ impl Filter {
         }
         // 样式表的类名、id 写在 HTML 的属性值里，这类语言中字符串里的名字同样是用法。
         let strings_count = self.origin.names_in_strings;
-        let kinds = token_kinds(text, language, matches);
+        let mut hl = Highlighter::new(language);
+        let kinds = token_kinds(text, language, matches, &mut hl);
         let mut line_text = String::new();
+        let mut hl = Some(hl);
         matches
             .iter()
             .zip(kinds)
@@ -190,8 +192,9 @@ impl Filter {
                     Some(TokenKind::String) => !strings_count,
                     _ => false,
                 };
-                let defined = self.finder.definition_at(text, line, &line_text, language);
-                let elsewhere_defined = defined.is_some_and(|d| d.col == col);
+                let elsewhere_defined = self
+                    .finder
+                    .has_definition_at_col(text, line, &line_text, language, col, &mut hl);
                 self.is_name_at(&chars, col) && !in_text && !elsewhere_defined
             })
             .collect()
@@ -206,11 +209,14 @@ impl Filter {
         text: &Rope,
         matches: &[(usize, usize)],
     ) -> Vec<bool> {
+        let mut hl = Highlighter::new(language);
+        let kinds = token_kinds(text, language, matches, &mut hl);
         let mut line_text = String::new();
-        token_kinds(text, language, matches)
+        let mut hl = Some(hl);
+        kinds
             .into_iter()
             .zip(matches)
-            .map(|(kind, &(line, _))| {
+            .map(|(kind, &(line, col))| {
                 if kind.is_some_and(is_text) {
                     return false;
                 }
@@ -220,8 +226,7 @@ impl Filter {
                 line_text.clear();
                 line_text.extend(text.line(line).chunks());
                 self.finder
-                    .definition_at(text, line, &line_text, language)
-                    .is_some()
+                    .confirms_match(text, line, &line_text, language, col, &mut hl)
             })
             .collect()
     }

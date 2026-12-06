@@ -161,3 +161,74 @@ fn c_enumerators_and_type_names() {
         [true, false]
     );
 }
+
+/// 按项目搜索同款定义正则（[`super::super::definition::query`]）扫描每行，还原真实命中列。
+fn search_def_matches(name: &str, text: &str) -> Vec<(usize, usize)> {
+    let query = super::super::definition::query(name, false);
+    let re = regex::Regex::new(&query.text).unwrap();
+    let mut out = Vec::new();
+    for (line_idx, raw) in text.lines().enumerate() {
+        for m in re.find_iter(raw) {
+            let col = raw[..m.start()].chars().count();
+            out.push((line_idx, col));
+        }
+    }
+    out
+}
+
+/// TypeScript 的 `import`/`export` 类型限定符计为用法而非定义，同行与跨行真实定义均按真实搜索
+/// 命中列被正确确认（含 `export type X = …`、同行双定义及注释后的定义）。
+#[test]
+fn typescript_type_imports_stay_usages_not_definitions() {
+    let ts = winc_syntax::detect("types.ts");
+    let text = concat!(
+        "import { brandString, type Branded } from '@pkg/brand'\n",
+        "export { type Branded }; type Branded = string\n",
+        "export type Branded = string\n",
+        "export declare type Branded = number\n",
+        "namespace A { type Branded = string; } namespace B { type Branded = number; }\n",
+        "/* type Branded = ignored; */ type Branded = string\n",
+    );
+    let rope = Rope::from_str(text);
+    let filter = Filter::new("Branded", ts).unwrap();
+
+    // 第 0 行导入与第 1 行前处重导出为用法；其余各处别名均为定义（注释中不是用法）。
+    assert_eq!(
+        judge("types.ts", "types.ts", "Branded", text),
+        [
+            (0, 27, true),
+            (1, 14, true),
+            (1, 30, false),
+            (2, 12, false),
+            (3, 20, false),
+            (4, 19, false),
+            (4, 58, false),
+            (5, 8, false),
+            (5, 35, false),
+        ]
+    );
+    // 用真实项目搜索正则产出的命中核对 `Filter::definitions`，只断言最终确认的定义行集合。
+    let matches = search_def_matches("Branded", text);
+    let confirmed_lines: Vec<usize> = matches
+        .iter()
+        .zip(filter.definitions(ts, &rope, &matches))
+        .filter_map(|(&(line, _), ok)| ok.then_some(line))
+        .collect();
+    assert_eq!(confirmed_lines, [1, 2, 3, 4, 4, 5]);
+}
+
+/// 顶格 C# `object X;` / `object X = …;` 仍被识别为定义，不泄露到用法列表中。
+#[test]
+fn csharp_top_level_object_declarations_excluded_from_usages() {
+    let cs = winc_syntax::detect("A.cs");
+    let text = "object X;\nobject X = new object();\nvar y = X;\n";
+    let rope = Rope::from_str(text);
+    let filter = Filter::new("X", cs).unwrap();
+
+    assert_eq!(
+        judge("A.cs", "A.cs", "X", text),
+        [(0, 7, false), (1, 7, false), (2, 8, true)]
+    );
+    let matches = search_def_matches("X", text);
+    assert_eq!(filter.definitions(cs, &rope, &matches), [true, true]);
+}
