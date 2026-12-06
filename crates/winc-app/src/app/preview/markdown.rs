@@ -41,6 +41,7 @@ mod live;
 mod live_caret;
 mod paste;
 pub(crate) mod resize;
+mod rule;
 mod scroll;
 pub(crate) mod slash;
 pub(crate) mod suggest;

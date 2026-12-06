@@ -229,10 +229,11 @@ impl Cx<'_, '_> {
         }
     }
 
-    /// 排版光标所在的分隔线：原文（`---`）以次要色写在左侧，分隔线从原文之后画到右边缘。
+    /// 排版光标所在的分隔线：只显示原文（`---`），以次要色写出，不画分隔线；光标离开这一行后
+    /// 按排版画成整条分隔线。
     ///
     /// 高度与排版后的分隔线相同，原文的一行在分隔线上下的外边距中垂直居中：光标移入、移出
-    /// 分隔线时其下方的内容不移动，修改原文时仍可看出这是一条分隔线。
+    /// 分隔线时其下方的内容不移动。
     pub(super) fn raw_rule(&mut self, x: f32, y: f32, width: f32, out: &mut Out) -> Flow {
         let h = rule_height(self.base);
         let flow = Flow {
@@ -267,20 +268,10 @@ impl Cx<'_, '_> {
             source,
             &mut out.items,
         );
-        let mut right = x;
         for item in &mut out.items[first..] {
-            right = right.max(item.span_x().1);
             if let Item::Text { color, .. } = item {
                 *color = self.colors.muted;
             }
-        }
-        let gap = (self.base * 0.6).round();
-        if right + gap < x + width {
-            out.items.push(Item::Fill {
-                rect: Rect::new(right + gap, y, x + width - right - gap, h),
-                color: self.colors.border,
-                radius: 0.0,
-            });
         }
         flow
     }

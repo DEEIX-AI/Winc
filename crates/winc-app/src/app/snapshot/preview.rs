@@ -22,6 +22,7 @@ mod pdf;
 #[cfg(any(target_os = "macos", windows))]
 mod pdf_places;
 mod reading;
+mod rule;
 mod split_position;
 mod tables;
 mod vim;
@@ -180,6 +181,14 @@ fn put_caret(app: &mut App, needle: &str, after: bool) {
     let doc = app.editor.active_mut().unwrap();
     let pos = doc.text().rope().unwrap().byte_to_char(byte);
     doc.selection = winc_core::Selection::point(pos);
+    settle(app);
+}
+
+/// 将光标放到第 `line` 行行首（从 0 起），等待排版完成。
+fn put_caret_at_line(app: &mut App, line: usize) {
+    let rope = app.editor.active().unwrap().text().rope().unwrap();
+    let pos = rope.line_to_char(line);
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::point(pos);
     settle(app);
 }
 

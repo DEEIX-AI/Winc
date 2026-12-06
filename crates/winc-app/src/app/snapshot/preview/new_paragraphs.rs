@@ -3,14 +3,6 @@
 
 use super::*;
 
-/// 将光标放到第 `line` 行行首（从 0 起），等待排版完成。
-fn put_caret_at_line(app: &mut App, line: usize) {
-    let rope = app.editor.active().unwrap().text().rope().unwrap();
-    let pos = rope.line_to_char(line);
-    app.editor.active_mut().unwrap().selection = winc_core::Selection::point(pos);
-    settle(app);
-}
-
 /// 回归：段落末尾回车，下一行是标题时，新的一段在标题之前另起，光标停在空段落上，标题
 /// 仍按排版显示；输入的文字成为独立的段落，标题不被破坏。
 #[test]
