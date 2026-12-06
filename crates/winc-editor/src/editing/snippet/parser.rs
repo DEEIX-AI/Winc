@@ -1,6 +1,6 @@
 use super::Transform;
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(super) enum Part {
     Text(String),
     Group(Vec<Part>),
@@ -16,13 +16,18 @@ fn push(parts: &mut Vec<Part>, ch: char) {
     }
 }
 
-pub(super) fn parse(source: &str) -> Vec<Part> {
-    let mut parser = Parser { rest: source };
-    parser.parts(false, 0)
+pub(super) fn parse(source: &str) -> (Vec<Part>, bool) {
+    let mut parser = Parser {
+        rest: source,
+        invalid: false,
+    };
+    let parts = parser.parts(false, 0);
+    (parts, parser.invalid)
 }
 
 struct Parser<'a> {
     rest: &'a str,
+    invalid: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -64,6 +69,8 @@ impl<'a> Parser<'a> {
                     if let Some(part) = self.marker(depth) {
                         parts.push(part);
                     } else {
+                        self.invalid |= after.starts_with('{')
+                            || after.starts_with(|ch: char| ch.is_ascii_digit());
                         self.rest = after;
                         push(&mut parts, '$');
                     }
@@ -99,6 +106,7 @@ impl<'a> Parser<'a> {
                 let prefix = &marker[..marker.len() - self.rest.len()];
                 let mut nested = self.parts(true, depth + 1);
                 if !self.eat('}') {
+                    self.invalid = true;
                     nested.insert(0, Part::Text(format!("${prefix}")));
                     return Some(Part::Group(nested));
                 }

@@ -666,3 +666,10 @@ settings-plugin-grant = 恢复权限：{ $permission }
 settings-plugin-revoke = 撤销权限：{ $permission }
 settings-plugin-grant-button = 恢复权限
 settings-plugin-invalid-value = 请输入有效的值。
+
+settings-plugin-snippet-problem = 代码片段：{ $problem }
+settings-plugin-snippet-json = 无效的 JSON 对象
+settings-plugin-snippet-size = 片段文件超过 { $limit } 字节
+settings-plugin-snippet-fields = { $file }：片段「{ $name }」需要有效的前缀、正文和可选字段
+settings-plugin-snippet-body = { $file }：片段「{ $name }」的正文无效
+settings-plugin-invalid-inline-snippet = 快捷键 { $key } 的片段正文无效

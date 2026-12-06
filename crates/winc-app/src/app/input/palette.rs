@@ -116,10 +116,13 @@ pub(in crate::app) fn matched(needle: &[char], text: &str) -> Vec<usize> {
 impl App {
     /// 命令面板里查询（去掉开头的 `>`）在命令名 `text` 里命中的字符下标：画的时候标出来。
     pub(crate) fn palette_matched(&self, text: &str) -> Vec<usize> {
-        matched(
-            &needle(self.overlays.picker.input.text().trim_start_matches('>')),
-            text,
-        )
+        let input = self.overlays.picker.input.text();
+        let input = if self.overlays.picker.snippets {
+            input
+        } else {
+            input.trim_start_matches('>')
+        };
+        matched(&needle(input), text)
     }
 
     /// 打开命令面板（`⇧⌘P`）。
@@ -133,6 +136,7 @@ impl App {
         self.overlays.picker.folders = false;
         self.overlays.picker.recent_files = false;
         self.overlays.picker.languages = false;
+        self.overlays.picker.snippets = false;
         self.overlays.picker.python = None;
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;

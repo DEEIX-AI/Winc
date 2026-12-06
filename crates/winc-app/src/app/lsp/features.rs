@@ -275,10 +275,14 @@ impl App {
             symbols |= caps.interactive.symbols;
             None::<()>
         });
+        let completion_active =
+            completion || self.snippet_completion_available() || self.lsp.completion.active();
         let a = hover.then(|| self.lsp_hover_tick(now)).flatten();
         let b = signature.then(|| self.lsp_signature_tick(now)).flatten();
-        let c = completion.then(|| self.lsp_completion_tick(now)).flatten();
-        let g = completion
+        let c = completion_active
+            .then(|| self.lsp_completion_tick(now))
+            .flatten();
+        let g = completion_active
             .then(|| self.lsp_completion_doc_tick(now))
             .flatten();
         let d = actions.then(|| self.lsp_action_tick(now)).flatten();

@@ -198,6 +198,7 @@ pub const ACTIONS: &[Action] = {
         DetectIndentation,
         ChangeEndOfLine,
         ChangeLanguageMode,
+        InsertSnippet,
         Fold,
         Unfold,
         ToggleFold,

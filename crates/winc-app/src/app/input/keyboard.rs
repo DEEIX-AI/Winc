@@ -405,6 +405,7 @@ impl App {
                     return self.run_action(self.keyboard_action(action));
                 }
                 Some(PluginKey::Command(index)) => return self.run_plugin_command(index),
+                Some(PluginKey::Snippet(index)) => return self.run_plugin_snippet(index),
                 _ => {}
             }
             match self.lookup_shortcut(stroke, Some(first)) {
@@ -437,6 +438,7 @@ impl App {
                 return self.run_action(self.keyboard_action(action));
             }
             Some(PluginKey::Command(index)) => return self.run_plugin_command(index),
+            Some(PluginKey::Snippet(index)) => return self.run_plugin_snippet(index),
             Some(PluginKey::Chord) => Lookup::Chord,
             None => self.lookup_shortcut(stroke, None),
         };

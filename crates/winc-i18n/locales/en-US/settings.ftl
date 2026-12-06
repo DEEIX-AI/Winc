@@ -669,3 +669,10 @@ settings-plugin-grant = Restore permission: { $permission }
 settings-plugin-revoke = Revoke permission: { $permission }
 settings-plugin-grant-button = Restore permission
 settings-plugin-invalid-value = Enter a valid value.
+
+settings-plugin-snippet-problem = Snippets: { $problem }
+settings-plugin-snippet-json = Invalid JSON object
+settings-plugin-snippet-size = Snippet file exceeds { $limit } bytes
+settings-plugin-snippet-fields = { $file }: Snippet “{ $name }” needs a valid prefix and body and valid optional fields
+settings-plugin-snippet-body = { $file }: Invalid body in snippet “{ $name }”
+settings-plugin-invalid-inline-snippet = Invalid snippet body for shortcut { $key }

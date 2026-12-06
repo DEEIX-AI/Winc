@@ -164,6 +164,7 @@ impl App {
         self.overlays.picker.folders = false;
         self.overlays.picker.recent_files = recent;
         self.overlays.picker.languages = false;
+        self.overlays.picker.snippets = false;
         self.overlays.picker.python = None;
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
@@ -205,6 +206,7 @@ impl App {
         self.overlays.picker.folders = false;
         self.overlays.picker.recent_files = false;
         self.overlays.picker.languages = false;
+        self.overlays.picker.snippets = false;
         self.overlays.picker.python = None;
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
@@ -388,6 +390,7 @@ impl App {
             && !picker.folders
             && !picker.recent_files
             && !picker.languages
+            && !picker.snippets
             && picker.python.is_none()
             && !picker.notices
             && picker.vim_list.is_none()
@@ -418,6 +421,11 @@ impl App {
         if self.overlays.picker.folders {
             self.drop_symbols();
             self.folder_picker_refresh();
+            return;
+        }
+        if self.overlays.picker.snippets {
+            self.drop_symbols();
+            self.snippet_picker_refresh();
             return;
         }
         if self.overlays.picker.languages {
@@ -624,6 +632,7 @@ impl App {
             && !self.picker_lists_locations()
             && !self.overlays.picker.folders
             && !self.overlays.picker.languages
+            && !self.overlays.picker.snippets
             && self.overlays.picker.python.is_none()
             && !self.overlays.picker.notices
             && self.overlays.picker.remote.is_none()
@@ -719,6 +728,10 @@ impl App {
         }
         if self.overlays.picker.folders {
             self.folder_picker_accept();
+            return;
+        }
+        if self.overlays.picker.snippets {
+            self.snippet_picker_accept();
             return;
         }
         if self.overlays.picker.languages {
@@ -929,6 +942,8 @@ pub struct Picker {
     /// 面板是否列出语言（更改文件的语言）；为真时 `Picker::hits` 的含义见
     /// `status::language_picker::LanguageRow::of`。
     pub(crate) languages: bool,
+    /// 面板是否列出当前文档可用的代码片段。
+    pub(crate) snippets: bool,
     /// 列出 Python 解释器（「选择 Python 解释器」）；为 `None` 时不是这一列表。
     pub(crate) python: Option<crate::app::terminal::python::picker::PythonList>,
     /// 面板是否列出最近的提示；为真时 `Picker::hits` 是 `Notices::history` 中的下标。
@@ -984,6 +999,7 @@ impl Default for Picker {
             folders: false,
             recent_files: false,
             languages: false,
+            snippets: false,
             python: None,
             notices: false,
             remote: None,

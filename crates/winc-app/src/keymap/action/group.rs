@@ -166,6 +166,7 @@ impl Action {
             | DetectIndentation
             | ChangeEndOfLine
             | ChangeLanguageMode
+            | InsertSnippet
             | Fold
             | Unfold
             | ToggleFold
@@ -428,6 +429,7 @@ impl Action {
             | Action::PreviousError
             | Action::SendToTerminal => Some(Module::Terminal),
             Action::RemoteConnect | Action::RemoteDisconnect => Some(Module::Remote),
+            Action::InsertSnippet => Some(Module::Plugins),
             Action::LspStart
             | Action::LspStop
             | Action::LspRestart

@@ -232,6 +232,8 @@ pub enum Action {
     DetectIndentation,
     ChangeEndOfLine,
     ChangeLanguageMode,
+    /// 插入代码片段。
+    InsertSnippet,
     Fold,
     Unfold,
     ToggleFold,
@@ -613,7 +615,7 @@ impl Action {
     ///
     /// 「编辑」分组的命令默认交给右侧，另加保存和「选中全部匹配」。不交的有：等同于方向键、删除键
     /// 的命令（照真的按键处理），只作用于视图的滚到中间、折叠与书签，改整份文件设置的缩进、换行符
-    /// 和语言模式命令，以及另开差异的比较命令。
+    /// 和语言模式命令，打开代码片段选择器的命令，以及另开差异的比较命令。
     pub fn edits_in_diff(self) -> bool {
         use Action::*;
         match self {
@@ -644,6 +646,7 @@ impl Action {
             | DetectIndentation
             | ChangeEndOfLine
             | ChangeLanguageMode
+            | InsertSnippet
             | CompareWithClipboard
             | CompareWithSaved
             | CursorLeft

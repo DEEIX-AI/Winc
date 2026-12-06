@@ -633,3 +633,7 @@ workspace-recent-clear-title = Clear Recent?
 workspace-recent-clear-detail = Only recent records will be removed. Files and folders on disk will stay as they are.
 workspace-recent-more = More…
 workspace-recent-remote = { $name } ({ $host })
+
+workspace-picker-snippets = { $count } snippets
+workspace-picker-snippets-placeholder = Search snippets
+workspace-picker-no-matching-snippets = No matching snippets

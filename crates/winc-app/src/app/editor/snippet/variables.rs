@@ -23,6 +23,27 @@ impl Shared {
         clipboard: &mut Clipboard,
         name: &str,
     ) -> Variable {
+        self.resolve_inner(doc, selection, root, Some(clipboard), name)
+    }
+
+    pub(super) fn resolve_preview(
+        &mut self,
+        doc: &Document,
+        selection: Selection,
+        root: Option<&Path>,
+        name: &str,
+    ) -> Variable {
+        self.resolve_inner(doc, selection, root, None, name)
+    }
+
+    fn resolve_inner(
+        &mut self,
+        doc: &Document,
+        selection: Selection,
+        root: Option<&Path>,
+        clipboard: Option<&mut Clipboard>,
+        name: &str,
+    ) -> Variable {
         let path = doc.path.as_deref();
         let text = doc.text();
         let at = selection.head;
@@ -51,10 +72,11 @@ impl Shared {
             }),
             "WORKSPACE_NAME" => root.and_then(Path::file_name).map(lossy),
             "WORKSPACE_FOLDER" => root.map(display_path),
-            "CLIPBOARD" => self
-                .clipboard
-                .get_or_insert_with(|| clipboard.text())
-                .clone(),
+            "CLIPBOARD" => clipboard.and_then(|clipboard| {
+                self.clipboard
+                    .get_or_insert_with(|| clipboard.text())
+                    .clone()
+            }),
             "LINE_COMMENT" => language.line_comments.first().map(|s| (*s).into()),
             "BLOCK_COMMENT_START" => language.block_comments.first().map(|&(s, _)| s.into()),
             "BLOCK_COMMENT_END" => language.block_comments.first().map(|&(_, s)| s.into()),

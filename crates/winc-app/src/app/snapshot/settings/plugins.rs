@@ -1,6 +1,7 @@
 //! 插件页及工具选择。
 
 mod highlighting;
+mod snippets;
 
 use std::sync::Arc;
 

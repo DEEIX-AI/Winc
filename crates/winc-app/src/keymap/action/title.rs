@@ -180,6 +180,7 @@ impl Action {
             ConvertIndentationToTabs => t!("cmd-convert-indentation-to-tabs"),
             DetectIndentation => t!("cmd-detect-indentation"),
             ChangeEndOfLine => t!("cmd-change-end-of-line"),
+            InsertSnippet => t!("cmd-insert-snippet"),
             ChangeLanguageMode => t!("cmd-change-language-mode"),
             Fold => t!("cmd-fold"),
             Unfold => t!("cmd-unfold"),

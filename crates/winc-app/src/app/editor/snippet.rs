@@ -30,13 +30,22 @@ impl App {
         span: Option<Range<usize>>,
         additional: Vec<Change>,
     ) -> Option<()> {
+        self.insert_parsed_snippet(&Snippet::parse(source), span, additional)
+    }
+
+    /// 在选区或指定范围插入已解析的代码片段。
+    pub(in crate::app) fn insert_parsed_snippet(
+        &mut self,
+        snippet: &Snippet,
+        span: Option<Range<usize>>,
+        additional: Vec<Change>,
+    ) -> Option<()> {
         self.sync_snippet();
         let doc = self
             .editor
             .active()
             .filter(|d| d.readonly_reason().is_none())?;
         let rope = doc.text().rope()?;
-        let snippet = Snippet::parse(source);
         let (selections, primary) = doc.selections();
         let mut shared = variables::Shared::default();
         let root = self.editor.root();
@@ -168,6 +177,27 @@ impl App {
         }
         self.snippet_reveal();
         Some(())
+    }
+
+    /// 展开片段以供补全说明卡片预览，不读取剪贴板。
+    pub(in crate::app) fn preview_snippet(&self, snippet: &Snippet) -> String {
+        let Some(doc) = self
+            .editor
+            .active()
+            .filter(|doc| doc.text().rope().is_some())
+        else {
+            return snippet
+                .expand("", "    ", |_| winc_editor::snippet::Variable::Unavailable)
+                .text;
+        };
+        let mut shared = variables::Shared::default();
+        let root = self.editor.root();
+        let selection = doc.selection;
+        snippet
+            .expand("", doc.indent().unit(), |name| {
+                shared.resolve_preview(doc, selection, root, name)
+            })
+            .text
     }
 
     /// 跟随文档编辑并检查当前选区是否仍处于片段中。

@@ -365,6 +365,9 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
             app_mut.remote_picker_host().unwrap_or_default().to_owned()
         } else if app_mut.overlays.picker.vim_list.is_some() {
             String::new()
+        } else if app_mut.overlays.picker.snippets {
+            let count = app_mut.overlays.picker.hits.len();
+            t!("workspace-picker-snippets", count = count)
         } else if app_mut.overlays.picker.languages {
             let count = app_mut.editor.languages().len();
             t!("workspace-picker-languages", count = count)
@@ -413,6 +416,8 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         t!("workspace-picker-folders-placeholder")
     } else if app.overlays.picker.recent_files {
         t!("workspace-picker-recent-files-placeholder")
+    } else if app.overlays.picker.snippets {
+        t!("workspace-picker-snippets-placeholder")
     } else if app.overlays.picker.languages {
         t!("workspace-picker-languages-placeholder")
     } else if app.overlays.picker.python.is_some() {
@@ -482,7 +487,7 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         draw_notice_rows(app, frame, &parts);
         return;
     }
-    if app.picker_lists_commands() {
+    if app.picker_lists_commands() || app.overlays.picker.snippets {
         draw_palette_rows(app, frame, &parts);
         return;
     }
@@ -766,6 +771,7 @@ fn draw_vim_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
 /// 分组的第一行标注「最近使用」。
 fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     let p = &*app.palette;
+    let snippets = app.overlays.picker.snippets;
     let list = parts.list;
     if app.overlays.picker.hits.is_empty() {
         let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
@@ -774,7 +780,11 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
             app,
             list.x + PICKER_TEXT_X,
             row,
-            t!("workspace-picker-no-matching-commands"),
+            if snippets {
+                t!("workspace-picker-no-matching-snippets")
+            } else {
+                t!("workspace-picker-no-matching-commands")
+            },
             p.text_dim,
             list,
         );
@@ -784,26 +794,49 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     let scroll = drawn_scroll(app.overlays.picker.scroll);
     for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
         let index = app.overlays.picker.hits[i];
-        let action = crate::app::palette().get(index).copied();
-        let plugin = index
-            .checked_sub(crate::app::palette().len())
-            .and_then(|index| app.plugin_command(index));
-        let (title, subtitle) = match (action, plugin) {
-            (Some(action), _) => (action.title(), action.english()),
-            (_, Some(plugin)) => (plugin.command.run.name.as_str(), plugin.source.as_ref()),
-            _ => continue,
+        let (action, title, subtitle, source) = if snippets {
+            let Some(snippet) = app.snippet_picker_entry(index) else {
+                continue;
+            };
+            (
+                None,
+                snippet.name.as_str(),
+                snippet.picker_detail.as_str(),
+                Some(snippet.plugin.as_ref()),
+            )
+        } else {
+            let action = crate::app::palette().get(index).copied();
+            let plugin = index
+                .checked_sub(crate::app::palette().len())
+                .and_then(|i| app.plugin_command(i));
+            match (action, plugin) {
+                (Some(action), _) => (Some(action), action.title(), action.english(), None),
+                (_, Some(plugin)) => (
+                    None,
+                    plugin.command.run.name.as_str(),
+                    plugin.source.as_ref(),
+                    None,
+                ),
+                _ => continue,
+            }
         };
         let row = parts.row(i, scroll);
         let clip = row.intersect(list);
         draw_pick_row(app, frame, row, i, clip);
 
         let mut right = row.right() - 14.0;
+        if let Some(label) = source {
+            let label = ellipsize(frame, label, app.fonts.ui_small, row.w * 0.25);
+            right -= frame.measure(Font::ui(app.fonts.ui_small), &label);
+            ui_text_small(frame, app, right, row, &label, p.text_dim, clip);
+            right -= 16.0;
+        }
         if let Some(shortcut) = action.and_then(keymap::shortcut) {
             right -= frame.measure(Font::ui(app.fonts.ui_small), &shortcut);
             ui_text_small(frame, app, right, row, &shortcut, p.text_dim, clip);
             right -= 16.0;
         }
-        if i == 0 && app.overlays.picker.recent > 0 {
+        if !snippets && i == 0 && app.overlays.picker.recent > 0 {
             let label = t!("workspace-picker-recently-used");
             right -= frame.measure(Font::ui(app.fonts.ui_small), label);
             ui_text_small(frame, app, right, row, label, p.text_dim, clip);

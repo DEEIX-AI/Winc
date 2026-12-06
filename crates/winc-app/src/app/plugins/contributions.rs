@@ -1,14 +1,13 @@
 //! 合并已启用插件提供的主题、文件类型、工具和快捷键。
 
-use std::collections::HashMap;
-
 use winc_config::plugin::{self, ContextVariable, Permission, Reference};
 use winc_editor::format::Task;
 use winc_syntax::FileAssociations;
 
+use super::shortcuts::Shortcuts;
+use super::snippets::{CatalogSnippets, SnippetIndex};
 use super::syntax::{CatalogSyntax, SyntaxPlan, WindowLanguages, collect_languages};
 use super::*;
-use crate::keymap::{self, Action, Context, Mods, Stroke};
 use crate::theme::ThemeEntry;
 
 /// 当前项目中可使用的插件贡献，按原有查询方式索引。
@@ -19,9 +18,10 @@ pub(in crate::app) struct Contributions {
     format: BTreeMap<&'static str, (String, Arc<str>)>,
     fix: BTreeMap<&'static str, (String, Arc<str>)>,
     pub(in crate::app) lsp: BTreeMap<&'static str, (Vec<String>, Arc<str>)>,
-    shortcuts: HashMap<Stroke, Vec<(Option<Stroke>, PluginKey)>>,
+    pub(super) shortcuts: Shortcuts,
     pub(super) commands: Vec<PluginCommand>,
-    command_ids: BTreeMap<String, usize>,
+    pub(super) command_ids: BTreeMap<String, usize>,
+    pub(super) snippets: SnippetIndex,
 }
 
 /// 带有插件显示名称和完整标识的命令。
@@ -101,6 +101,7 @@ impl InstalledPlugin {
             }
         }
         self.syntax = CatalogSyntax::load(&self.folder, plugin);
+        self.snippets = CatalogSnippets::load(&self.folder, plugin);
     }
 }
 
@@ -144,6 +145,8 @@ impl Contributions {
         let lookup = |id: &str| winc_syntax::by_id(id).or_else(|| languages.get(id).copied());
         for (index, installed, plugin, grants) in source_plugins.clone() {
             let problems = &mut notes[index];
+            out.snippets
+                .add(&installed.snippets, &plugin.id, lookup, problems);
             let source = Arc::<str>::from(plugin.name.as_str());
             let saved = config.plugins_settings.get(&plugin.id);
             let values: BTreeMap<_, _> = plugin
@@ -278,43 +281,14 @@ impl Contributions {
                 }
             }
         }
-        let custom = config
-            .shortcuts
-            .values()
-            .flatten()
-            .filter_map(|spec| keymap::parse_spec(spec))
-            .collect::<Vec<_>>();
-        for (index, _, plugin, _) in source_plugins {
-            let problems = &mut notes[index];
-            for (spec, command) in &plugin.keybindings {
-                let target = out
-                    .command_ids
-                    .get(command)
-                    .copied()
-                    .map(PluginKey::Command)
-                    .or_else(|| Action::from_id(command).map(PluginKey::Action));
-                let (Some(keys), Some(target)) = (keymap::parse_spec(spec), target) else {
-                    problems.push(t!(
-                        "settings-plugin-invalid-binding",
-                        key = spec.as_str(),
-                        command = command.as_str()
-                    ));
-                    continue;
-                };
-                if custom.iter().any(|&binding| keymap::clashes(keys, binding)) {
-                    continue;
-                }
-                let entry = out.shortcuts.entry(keys.0).or_default();
-                if entry
-                    .iter()
-                    .any(|&(second, _)| keymap::clashes(keys, (keys.0, second)))
-                {
-                    problems.push(conflict("keybindings", spec));
-                } else {
-                    entry.push((keys.1, target));
-                }
-            }
-        }
+        out.snippets.finish();
+        out.shortcuts = Shortcuts::collect(
+            source_plugins.map(|(index, installed, plugin, _)| (index, installed, plugin)),
+            config,
+            &out,
+            lookup,
+            &mut notes,
+        );
         (out, notes, syntax)
     }
 
@@ -327,13 +301,6 @@ impl Contributions {
             .get(language)
             .map(|(command, source)| (command, source.as_ref()))
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::app) enum PluginKey {
-    Action(Action),
-    Command(usize),
-    Chord,
 }
 
 impl App {
@@ -372,50 +339,6 @@ impl App {
     /// 返回命令面板使用的插件命令。
     pub(crate) fn plugin_command(&self, index: usize) -> Option<&PluginCommand> {
         self.plugin_commands().get(index)
-    }
-
-    pub(in crate::app) fn plugin_key(
-        &self,
-        stroke: Stroke,
-        pending: Option<Stroke>,
-    ) -> Option<PluginKey> {
-        let keys = self
-            .contributions()?
-            .shortcuts
-            .get(&pending.unwrap_or(stroke))?;
-        let context = self.key_context();
-        let terminal = context == Context::Terminal;
-        let first = pending.unwrap_or(stroke);
-        if terminal
-            && !first.mods.has(Mods::META)
-            && (cfg!(target_os = "macos")
-                || !first.mods.has(Mods::CTRL | Mods::SHIFT)
-                || self.config.terminal_application_priority == Some(true)
-                || !self.terminal_at_prompt())
-        {
-            return None;
-        }
-        for &(second, target) in keys {
-            if let PluginKey::Command(index) = target
-                && self
-                    .plugin_command(index)
-                    .is_none_or(|command| !self.plugin_command_context().available(command))
-            {
-                continue;
-            }
-            if let PluginKey::Action(action) = target
-                && (!action.unbound_scope().covers(context) || !self.action_available(action))
-            {
-                continue;
-            }
-            match (pending, second) {
-                (None, None) => return Some(target),
-                (None, Some(_)) => return Some(PluginKey::Chord),
-                (Some(_), Some(next)) if next == stroke => return Some(target),
-                _ => {}
-            }
-        }
-        None
     }
 
     pub(in crate::app) fn apply_plugin_themes(&mut self, base: Arc<Themes>) {
@@ -476,9 +399,21 @@ impl App {
         if files_changed && self.lsp_enabled() {
             self.lsp_module_changed();
         }
+        let snippets_changed = self
+            .contributions()
+            .map_or(!old.snippets.is_empty(), |current| {
+                current.snippets != old.snippets
+            });
+        if snippets_changed {
+            self.dismiss_lsp_completion();
+        }
         self.cancel_chord();
-        if self.overlays.picker.open
-            && (self.picker_lists_commands() || self.overlays.picker.languages)
+        if self.overlays.picker.open && self.overlays.picker.snippets && !self.plugins_enabled() {
+            self.close_picker();
+        } else if self.overlays.picker.open
+            && (self.picker_lists_commands()
+                || self.overlays.picker.languages
+                || self.overlays.picker.snippets)
         {
             self.picker_refresh();
         }

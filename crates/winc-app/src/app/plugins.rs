@@ -14,11 +14,16 @@ mod contributions;
 mod grants;
 mod install;
 mod settings;
+mod shortcuts;
+mod snippet_picker;
+mod snippets;
 mod syntax;
 
 use contributions::Contributions;
 pub(crate) use contributions::PluginCommand;
-pub(in crate::app) use contributions::{PluginKey, lsp_commands_for, windows_programs};
+pub(in crate::app) use contributions::{lsp_commands_for, windows_programs};
+pub(in crate::app) use shortcuts::PluginKey;
+pub(in crate::app) use snippets::SnippetEntry;
 
 pub use install::{InstallPlugin, PluginOperation};
 
@@ -29,6 +34,7 @@ pub struct InstalledPlugin {
     manifest: Result<Plugin, String>,
     themes: Vec<crate::theme::ThemeEntry>,
     syntax: syntax::CatalogSyntax,
+    snippets: snippets::CatalogSnippets,
     development: bool,
     overridden: bool,
     duplicate: Option<String>,
@@ -42,6 +48,7 @@ impl InstalledPlugin {
             manifest,
             themes: Vec::new(),
             syntax: syntax::CatalogSyntax::default(),
+            snippets: snippets::CatalogSnippets::default(),
             development,
             overridden: false,
             duplicate: None,
@@ -84,6 +91,25 @@ fn read_manifest(folder: &Path) -> Result<Plugin, String> {
     }
     let text = fs::read_to_string(&path).map_err(|error| error.to_string())?;
     Plugin::parse(&text, winc_version::VERSION)
+}
+
+fn read_plugin_source(
+    root: &Path,
+    file: &Path,
+    too_large: impl FnOnce(usize) -> String,
+) -> Result<String, String> {
+    let path =
+        winc_config::files::canonicalize(root.join(file)).map_err(|error| error.to_string())?;
+    if !path.starts_with(root) || !fs::is_file(&path) {
+        return Err(t!("settings-plugin-invalid-package").to_owned());
+    }
+    let limit = winc_syntax::runtime::MAX_DEFINITION_BYTES;
+    let (data, _) =
+        fs::read_range(&path, 0, (limit + 1) as u32).map_err(|error| error.to_string())?;
+    if data.len() > limit {
+        return Err(too_large(limit));
+    }
+    String::from_utf8(data).map_err(|error| error.to_string())
 }
 
 /// 插件目录及其已读出的清单。

@@ -9,11 +9,13 @@ use crate::{Json, RunConfig, compare_versions, run};
 mod languages;
 mod permissions;
 mod settings;
+mod snippets;
 mod variables;
 
 pub use languages::PluginLanguage;
 pub use permissions::{Permission, permits, permits_tool, plain_program};
 pub use settings::{Setting, SettingType, setting_text};
+pub use snippets::{Keybinding, KeybindingTarget, SnippetFile, SnippetSpec, parse_snippets};
 pub use variables::{ContextVariable, Reference, references, substitute, tool_command};
 
 /// 插件清单及其中可以使用的贡献。
@@ -49,8 +51,10 @@ pub struct Plugin {
     pub formatters: Vec<Tool>,
     /// 修复命令。
     pub fixers: Vec<Tool>,
-    /// 按键与命令标识。
-    pub keybindings: Vec<(String, String)>,
+    /// 代码片段文件。
+    pub snippets: Vec<SnippetFile>,
+    /// 快捷键声明。
+    pub keybindings: Vec<Keybinding>,
     /// 可运行的命令。
     pub commands: Vec<Command>,
     /// 被忽略的清单项及其原因。
@@ -141,6 +145,7 @@ impl Plugin {
             language_servers: Vec::new(),
             formatters: Vec::new(),
             fixers: Vec::new(),
+            snippets: Vec::new(),
             keybindings: Vec::new(),
             commands: Vec::new(),
             problems: Vec::new(),
@@ -156,6 +161,7 @@ impl Plugin {
                         "languageServers",
                         "formatters",
                         "fixers",
+                        "snippets",
                         "keybindings",
                         "commands",
                     ]
@@ -195,10 +201,18 @@ impl Plugin {
                     items(contributes, "languageServers", &mut plugin.problems, tool);
                 plugin.formatters = items(contributes, "formatters", &mut plugin.problems, tool);
                 plugin.fixers = items(contributes, "fixers", &mut plugin.problems, tool);
-                plugin.keybindings =
-                    items(contributes, "keybindings", &mut plugin.problems, |item| {
-                        Some((text_field(item, "key")?, text_field(item, "command")?))
-                    });
+                plugin.snippets = items(
+                    contributes,
+                    "snippets",
+                    &mut plugin.problems,
+                    SnippetFile::parse,
+                );
+                plugin.keybindings = items(
+                    contributes,
+                    "keybindings",
+                    &mut plugin.problems,
+                    Keybinding::parse,
+                );
                 plugin.commands = items(contributes, "commands", &mut plugin.problems, command);
                 plugin.validate_programs();
             } else {

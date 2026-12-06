@@ -1,6 +1,6 @@
 //! 随插件目录读取词法定义，并按窗口应用启用的语言和片段。
 
-use winc_syntax::runtime::{GrammarSources, MAX_DEFINITION_BYTES, ParsedFragments, ParsedLanguage};
+use winc_syntax::runtime::{GrammarSources, ParsedFragments, ParsedLanguage};
 use winc_syntax::{FileAssociations, Language, LanguageRegistry, LanguageStatus};
 
 use super::*;
@@ -61,20 +61,10 @@ impl CatalogSyntax {
 }
 
 fn read_source(root: &Path, file: &Path) -> Result<String, String> {
-    let path = winc_config::files::canonicalize(root.join(file))
-        .map_err(|error| file_error(file, error))?;
-    if !path.starts_with(root) || !fs::is_file(&path) {
-        return Err(file_error(file, t!("settings-plugin-invalid-package")));
-    }
-    let (data, _) = fs::read_range(&path, 0, (MAX_DEFINITION_BYTES + 1) as u32)
-        .map_err(|error| file_error(file, error))?;
-    if data.len() > MAX_DEFINITION_BYTES {
-        return Err(file_error(
-            file,
-            t!("settings-plugin-grammar-size", limit = MAX_DEFINITION_BYTES),
-        ));
-    }
-    String::from_utf8(data).map_err(|error| file_error(file, error))
+    read_plugin_source(root, file, |limit| {
+        t!("settings-plugin-grammar-size", limit = limit)
+    })
+    .map_err(|error| file_error(file, error))
 }
 
 fn file_error(file: &Path, error: impl std::fmt::Display) -> String {

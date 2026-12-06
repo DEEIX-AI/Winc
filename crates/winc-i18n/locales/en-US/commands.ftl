@@ -430,3 +430,6 @@ cmd-group-tree = File Tree
 cmd-group-view = View
 
 cmd-clear-recent = Clear Recent
+
+cmd-insert-snippet = Insert Snippet…
+completion-kind-snippet = Snippet

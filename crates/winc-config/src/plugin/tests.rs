@@ -93,3 +93,110 @@ fn narrow_process_permissions_follow_the_execution_mode() {
         assert!(permits(&[Permission::Process], line, windows));
     }
 }
+
+#[test]
+fn snippet_file_and_manifest_parsing() {
+    let file = r#"{
+        // 行注释与末尾逗号
+        "Single": {
+            "prefix": "fnx",
+            "body": "fn ${1:name}() {}",
+            "description": "Single line",
+            "isFileTemplate": true,
+            "extra": 123,
+        },
+        /* 块注释与数组写法 */
+        "Multi": {
+            "prefix": ["log", "pr"],
+            "body": ["line1($1)", "line2($0)"],
+            "description": ["First", "Second"],
+            "scope": "rust, markdown , ",
+        },
+        "MissingPrefix": { "body": "x" },
+        "EmptyPrefix": { "prefix": ["  "], "body": "x" },
+        "MissingBody": { "prefix": "mb" },
+        "EmptyBody": { "prefix": "eb", "body": [] },
+        "NotObject": 42,
+    }"#;
+    let parsed = parse_snippets(file).unwrap();
+    let ok: Vec<_> = parsed
+        .iter()
+        .filter_map(|item| item.as_ref().ok())
+        .collect();
+    let bad: Vec<_> = parsed
+        .iter()
+        .filter_map(|item| item.as_ref().err().map(String::as_str))
+        .collect();
+    assert_eq!(ok.len(), 2);
+    assert_eq!(ok[0].name, "Multi");
+    assert_eq!(ok[0].prefixes, ["log", "pr"]);
+    assert_eq!(ok[0].body, "line1($1)\nline2($0)");
+    assert_eq!(ok[0].description, "First\nSecond");
+    assert_eq!(ok[0].scope, ["rust", "markdown"]);
+    assert_eq!(ok[1].name, "Single");
+    assert_eq!(ok[1].prefixes, ["fnx"]);
+    assert_eq!(ok[1].body, "fn ${1:name}() {}");
+    assert_eq!(ok[1].description, "Single line");
+    assert!(ok[1].scope.is_empty());
+    assert_eq!(
+        bad,
+        [
+            "EmptyBody",
+            "EmptyPrefix",
+            "MissingBody",
+            "MissingPrefix",
+            "NotObject"
+        ]
+    );
+
+    assert_eq!(
+        parse_snippets("{\n  \"a\": {\n    \"prefix\": \"x\"\n    \"body\": \"y\"\n  }\n}"),
+        Err(4)
+    );
+    assert_eq!(parse_snippets("[]"), Err(1));
+
+    let manifest = r#"{
+        "id": "acme.md",
+        "name": "Markdown",
+        "version": "1.0.0",
+        "winc": ">=0.2.0",
+        "contributes": {
+            "snippets": [
+                {"language": "markdown", "path": "snippets/md.json"},
+                {"language": "*", "path": "snippets/all.json"},
+                {"language": "markdown", "path": "../escape.json"},
+                {"language": "markdown", "path": "/etc/passwd"}
+            ],
+            "keybindings": [
+                {"key": "cmd+alt+k", "language": "markdown", "snippet": "[${1:text}](${2:link})$0"},
+                {"key": "cmd+alt+j", "language": ["markdown", "rust"], "command": "snippet:acme.md.link"},
+                {"key": "cmd+alt+b", "command": "snippet:bad"},
+                {"key": "cmd+alt+e", "command": "snippet:acme."},
+                {"key": "cmd+alt+x", "language": [], "snippet": "x"},
+                {"key": "cmd+alt+y", "language": "INVALID", "snippet": "x"}
+            ]
+        }
+    }"#;
+    let plugin = Plugin::parse(manifest, "0.2.441").unwrap();
+    assert_eq!(plugin.snippets.len(), 2);
+    assert_eq!(plugin.snippets[0].language, "markdown");
+    assert_eq!(plugin.snippets[1].language, "*");
+    assert_eq!(plugin.keybindings.len(), 2);
+    assert_eq!(
+        plugin.keybindings[0].languages.as_deref(),
+        Some(&["markdown".to_owned()][..])
+    );
+    assert!(matches!(
+        plugin.keybindings[0].target,
+        KeybindingTarget::InlineSnippet(_)
+    ));
+    assert_eq!(
+        plugin.keybindings[1].languages.as_deref(),
+        Some(&["markdown".to_owned(), "rust".to_owned()][..])
+    );
+    assert!(matches!(
+        plugin.keybindings[1].target,
+        KeybindingTarget::NamedSnippet(ref id) if id == "snippet:acme.md.link"
+    ));
+    assert_eq!(plugin.problems.len(), 6);
+}

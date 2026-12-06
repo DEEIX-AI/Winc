@@ -1,7 +1,6 @@
 //! 最小的 JSON 读写：用于配置和状态文件，以及格式化时读取项目里的 `package.json`。
 //!
-//! 只实现解析、序列化和读取，不做校验。解析失败一律返回 `None`，不报告位置：
-//! 调用方都按「无法理解就视为没写」处理。字符串转义支持 `\"`、`\\`、`\/`、`\b`、`\f`、`\n`、`\r`、
+//! 提供解析、序列化和读取。字符串转义支持 `\"`、`\\`、`\/`、`\b`、`\f`、`\n`、`\r`、
 //! `\t` 和 `\uXXXX`（含代理对）。用户写的配置按 JSONC 读（[`Json::parse_jsonc`]）。
 
 use std::collections::BTreeMap;
@@ -34,10 +33,29 @@ impl Json {
     /// JSONC 在 JSON 之外允许开头的 BOM、`//` 行注释和块注释，以及对象和数组最后一项后面的逗号。
     /// 用户手写的配置按 JSONC 解析。序列化不保留注释，调用方据第二个返回值决定写回前是否另存。
     pub fn parse_jsonc(text: &str) -> Option<(Json, bool)> {
+        Self::parse_jsonc_with_line(text).ok()
+    }
+
+    /// 解析 JSONC 文本，并在失败时报告行号。
+    ///
+    /// # Errors
+    ///
+    /// 文本格式错误时返回从 1 开始的行号。
+    pub(crate) fn parse_jsonc_with_line(text: &str) -> Result<(Json, bool), usize> {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let mut parser = Parser::new(text, true);
-        let value = parser.document()?;
-        Some((value, parser.comments))
+        let value = parser.document().ok_or_else(|| {
+            text.as_bytes()[..parser.pos]
+                .iter()
+                .enumerate()
+                .filter(|&(index, byte)| {
+                    *byte == b'\n'
+                        || (*byte == b'\r' && text.as_bytes().get(index + 1) != Some(&b'\n'))
+                })
+                .count()
+                + 1
+        })?;
+        Ok((value, parser.comments))
     }
 
     /// 是字符串时返回其中的文本，否则返回 `None`。

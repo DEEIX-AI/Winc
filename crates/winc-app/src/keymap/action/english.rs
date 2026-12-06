@@ -172,6 +172,7 @@ impl Action {
             ConvertIndentationToTabs => "Convert Indentation to Tabs",
             DetectIndentation => "Detect Indentation from Content",
             ChangeEndOfLine => "Change End of Line Sequence",
+            InsertSnippet => "Insert Snippet…",
             ChangeLanguageMode => "Change Language Mode",
             Fold => "Fold",
             Unfold => "Unfold",

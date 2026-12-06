@@ -387,6 +387,7 @@ impl App {
             DetectIndentation => self.detect_indentation(),
             ChangeEndOfLine => self.open_line_ending_menu(),
             ChangeLanguageMode => self.open_language_menu(),
+            InsertSnippet => self.open_snippet_picker(),
             Fold => self.run_fold(FoldCommand::Fold),
             Unfold => self.run_fold(FoldCommand::Unfold),
             ToggleFold => self.run_fold(FoldCommand::Toggle),
@@ -807,6 +808,12 @@ impl App {
                         .workspace
                         .as_ref()
                         .is_some_and(|ws| ws.current_path().is_some());
+            }
+            Action::InsertSnippet if !self.can_insert_plugin_snippet() => return false,
+            Action::LspComplete
+                if self.focus != Focus::GitPanel && self.snippet_completion_available() =>
+            {
+                return true;
             }
             Action::RunCurrentFile if !self.may_run_active_file() => return false,
             Action::ShowPreviewSource | Action::ShowPreviewSplit | Action::ShowPreviewOnly => {
