@@ -616,9 +616,28 @@ impl Document {
     ///
     /// 不是该行最后一段时，结果最多取到该段最后一个字符之前，否则光标会绘制在下一段的开头。
     pub fn pos_in_row(&self, row: usize, cell: usize, tab_width: usize) -> usize {
+        self.row_pos_at(row, cell, tab_width, true).unwrap_or(0)
+    }
+
+    /// 返回第 `row` 个显示行中实际覆盖显示列 `cell` 的字符位置；落在虚拟缩进、内联提示或段末
+    /// 空白上时返回 `None`。
+    pub fn hover_pos_in_row(&self, row: usize, cell: usize, tab_width: usize) -> Option<usize> {
+        self.row_pos_at(row, cell, tab_width, false)
+    }
+
+    fn row_pos_at(
+        &self,
+        row: usize,
+        cell: usize,
+        tab_width: usize,
+        snap_caret: bool,
+    ) -> Option<usize> {
         let (line, part) = self.line_and_part(row);
         let window = self.window_at(line, part);
         let (range, indent) = window.row(part);
+        if !snap_caret && cell < indent {
+            return None;
+        }
         let chars = &window.chars;
         let last = window.is_last(part);
         let mut at = indent;
@@ -629,7 +648,13 @@ impl Document {
             let gap = gaps.at(window.col + col);
             let w = gap + behind.cells(chars[col], at + gap, tab_width);
             if at + w > cell {
-                if cell - at.min(cell) > (at + w - cell) && (last || col + 1 < range.end) {
+                if !snap_caret && cell < at + gap {
+                    return None;
+                }
+                if snap_caret
+                    && cell - at.min(cell) > (at + w - cell)
+                    && (last || col + 1 < range.end)
+                {
                     col += 1;
                 }
                 break;
@@ -637,11 +662,14 @@ impl Document {
             at += w;
             col += 1;
         }
+        if !snap_caret && col == range.end {
+            return None;
+        }
         if !last {
             col = col.min(range.end.saturating_sub(1)).max(range.start);
         }
         let pos = self.text.line_col_to_pos(line, window.col + col);
-        winc_core::movement::snap_to_grapheme(&self.text, pos)
+        Some(winc_core::movement::snap_to_grapheme(&self.text, pos))
     }
 
     /// 自动换行时上下移动 `delta` 个显示行，返回（新位置（字符偏移），目标显示列 `goal`），

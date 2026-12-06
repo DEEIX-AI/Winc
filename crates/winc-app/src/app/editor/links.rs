@@ -38,27 +38,21 @@ impl App {
     }
 
     /// 返回窗口坐标 (`x`, `y`) 实际落到的字符位置；鼠标在行尾空白或末行之下时返回 `None`。
-    fn hover_pos_at(&self, x: f32, y: f32) -> Option<usize> {
+    pub(in crate::app) fn hover_pos_at(&self, x: f32, y: f32) -> Option<usize> {
         let doc = self.editor.active()?;
         let (row, cell) = self.row_and_cell(x, y)?;
         if row < 0.0 || cell < 0.0 || row as usize >= doc.row_count() {
             return None;
         }
         let (row, cell) = (row as usize, cell.floor() as usize);
-        let tab_width = self.editor.active_tab_width();
-        if doc.is_wrapping() {
-            let (line, _) = doc.line_and_part(row);
-            if doc.text().line_len(line) > LINE_MAX {
-                return None;
-            }
-            let pos = doc.pos_in_row(row, cell, tab_width);
-            let (line, col) = doc.text().pos_to_line_col(pos);
-            return (col < doc.text().line_len(line)).then_some(pos);
-        }
         let line = doc.line_of_row(row);
         let line_len = doc.text().line_len(line);
-        if line_len > LINE_MAX || cell >= doc.col_to_cell(line, line_len, tab_width) {
+        if line_len > LINE_MAX {
             return None;
+        }
+        let tab_width = self.editor.active_tab_width();
+        if doc.is_wrapping() {
+            return doc.hover_pos_in_row(row, cell, tab_width);
         }
         let mut col = doc.cell_to_col(line, cell, tab_width);
         if col > 0 && cell < doc.col_to_cell(line, col, tab_width) {
@@ -178,20 +172,18 @@ impl App {
     /// 修饰键时每绘制完一帧也调用（见 [`App::refresh_hover`]）。返回链接是否变化。
     pub(in crate::app) fn update_text_link(&mut self) -> bool {
         let (x, y) = self.pointer.mouse;
-        let link = self
-            .link_modifier()
-            .then(|| {
-                self.in_hovered_pane(|app| {
-                    app.over_editor_text()
-                        .then(|| app.hover_pos_at(x, y))
-                        .flatten()
-                        .and_then(|pos| {
-                            app.text_link_at(pos)
-                                .or_else(|| app.definition_name_at(pos))
-                        })
-                })
+        let link = if self.link_modifier() {
+            self.in_hovered_pane(|app| {
+                if !app.over_editor_text() {
+                    return None;
+                }
+                let pos = app.hover_pos_at(x, y)?;
+                app.text_link_at(pos)
+                    .or_else(|| app.definition_name_at(pos))
             })
-            .flatten();
+        } else {
+            None
+        };
         let changed = self.pointer.link != link;
         if changed {
             self.pointer.link = link;

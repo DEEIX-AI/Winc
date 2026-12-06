@@ -595,7 +595,8 @@ impl App {
             return;
         }
         if jump && count == 1 && !l.gutter.contains(x, y) {
-            self.select(pos, pos);
+            let target = self.hover_pos_at(x, y).unwrap_or(pos);
+            self.select(target, target);
             // 链接先于名字：不在链接上时转到定义。
             if !self.open_link_at_caret() {
                 self.go_to_definition();

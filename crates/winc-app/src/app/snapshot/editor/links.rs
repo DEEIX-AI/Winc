@@ -77,6 +77,19 @@ fn code_links_follow_modifier_changes_without_mouse_motion() {
     }
     hover_pos(&mut app, 18);
     assert_link(&app, Some((4, 19)));
+
+    // 软换行下制表符右半格与续行虚拟缩进空白不触发下划线，字形上正常触发。
+    let wrap_path = dir.join("wrap.py");
+    std::fs::write(&wrap_path, "\tvalue\n").unwrap();
+    app.open_path(&wrap_path);
+    app.config.word_wrap = Some(true);
+    paint(&mut app);
+    let (x, y) = text_point(&app, 0, 3);
+    app.on_mouse_move(x, y);
+    assert_link(&app, None);
+    let (x, y) = text_point(&app, 0, 4);
+    app.on_mouse_move(x, y);
+    assert_link(&app, Some((1, 6)));
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -432,5 +445,24 @@ fn clicking_with_the_modifier_opens_the_link_under_the_mouse() {
     app.on_mouse_up(MouseButton::Left);
     let opened = app.editor.active().unwrap().path.clone();
     assert_eq!(opened, Some(dir.join("near/data.csv")));
+
+    // 相邻 Markdown 链接边界：第一个 `)` 右半格悬停高亮 `a.py`，原地单击也打开 `a.py`。
+    std::fs::write(dir.join("near/a.py"), "a = 1\n").unwrap();
+    std::fs::write(dir.join("near/b.py"), "b = 2\n").unwrap();
+    let adj = dir.join("near/adj.md");
+    std::fs::write(&adj, "[A](a.py)[B](b.py)\n").unwrap();
+    app.open_path(&adj);
+    paint(&mut app);
+    let doc = app.editor.active().unwrap();
+    let x = app.layout.text.x + app.text_pad() - doc.scroll_x + 8.8 * app.metrics.cell;
+    let y = app.layout.text.y + 0.5 * app.fonts.line_height;
+    app.on_mouse_move(x, y);
+    assert_eq!(
+        app.pointer.link.as_ref().unwrap().url.as_deref(),
+        Some("a.py")
+    );
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(active_name(&app), "a.py");
     let _ = std::fs::remove_dir_all(dir);
 }
