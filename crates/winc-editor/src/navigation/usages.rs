@@ -176,26 +176,25 @@ impl Filter {
         let mut hl = Highlighter::new(language);
         let kinds = token_kinds(text, language, matches, &mut hl);
         let mut line_text = String::new();
-        let mut hl = Some(hl);
         matches
             .iter()
             .zip(kinds)
             .map(|(&(line, col), kind)| {
-                if line >= text.len_lines() {
-                    return false;
-                }
-                line_text.clear();
-                line_text.extend(text.line(line).chunks());
-                let chars: Vec<char> = line_text.trim_end_matches(['\n', '\r']).chars().collect();
                 let in_text = match kind {
                     Some(TokenKind::Comment) => true,
                     Some(TokenKind::String) => !strings_count,
                     _ => false,
                 };
-                let elsewhere_defined = self
-                    .finder
-                    .has_definition_at_col(text, line, &line_text, language, col, &mut hl);
-                self.is_name_at(&chars, col) && !in_text && !elsewhere_defined
+                if in_text || line >= text.len_lines() {
+                    return false;
+                }
+                line_text.clear();
+                line_text.extend(text.line(line).chunks());
+                let chars: Vec<char> = line_text.trim_end_matches(['\n', '\r']).chars().collect();
+                self.is_name_at(&chars, col)
+                    && !self
+                        .finder
+                        .has_definition_at_col(text, line, &line_text, language, col, &mut hl)
             })
             .collect()
     }
@@ -212,7 +211,6 @@ impl Filter {
         let mut hl = Highlighter::new(language);
         let kinds = token_kinds(text, language, matches, &mut hl);
         let mut line_text = String::new();
-        let mut hl = Some(hl);
         kinds
             .into_iter()
             .zip(matches)

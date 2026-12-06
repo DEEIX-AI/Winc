@@ -896,3 +896,108 @@ fn go_to_line_previews_selects_ranges_and_restores_on_cancel() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// TypeScript 导入与重导出不抢占真定义：当前文件与跨项目 F12 均直达声明位置。
+#[test]
+fn typescript_go_to_definition_skips_imports() {
+    let dir = sample_folder("definition-ts-imports");
+    for (file, text) in [
+        (
+            "local.ts",
+            concat!(
+                "import { a, type Local } from './brand';\r\n",
+                "export\r\n{\r\n  type Local,\r\n} from './brand';\r\n",
+                "export type Local = string;\r\n",
+                "const v: Local = '';",
+            ),
+        ),
+        (
+            "main.ts",
+            "import type { Branded } from './brand';\nconst v: Branded = '';",
+        ),
+        ("barrel.ts", "export {\n  type Branded,\n} from './brand';"),
+        ("brand.ts", "export type Branded = string;"),
+    ] {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+    let mut app = app_with(&dir, false);
+    for (open, name, nth, dest, pos) in [
+        ("local.ts", "Local", 3, "local.ts", (5, 12)),
+        ("main.ts", "Branded", 1, "brand.ts", (0, 12)),
+    ] {
+        app.open_path(&dir.join(open));
+        caret_on(&mut app, name, nth);
+        app.go_to_definition();
+        assert!(!app.overlays.picker.open);
+        assert_eq!(active_name(&app), dest);
+        let doc = app.editor.active().unwrap();
+        assert_eq!(doc.text().pos_to_line_col(doc.selection.from()), pos);
+        assert_eq!(selected_text(&app), name);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 局部 `type` 别名上的 F12 仅列本函数用法；命名空间 `export type` 列出跨文件用法。
+#[test]
+fn typescript_type_alias_usages_follow_scope() {
+    let dir = sample_folder("definition-ts-alias-scope");
+    for (file, text) in [
+        (
+            "local.ts",
+            concat!(
+                "function first() {\n",
+                "  type Local = string;\n",
+                "  const x: Local = '';\n",
+                "  // Local\n",
+                "  const s = 'Local';\n",
+                "  const y: Local = x;\n",
+                "}\n",
+                "function second() {\n  type Local = number;\n  const z: Local = 0;\n}\n",
+            ),
+        ),
+        (
+            "brand.ts",
+            "namespace N {\n  export type Branded = string;\n}",
+        ),
+        (
+            "main.ts",
+            "import { type Branded } from './brand';\nconst x: Branded = '';",
+        ),
+        ("other.ts", "const y: Branded = '';\ntype Local = boolean;"),
+    ] {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+    let mut app = app_with(&dir, false);
+    let places = |app: &App| -> Vec<(String, usize, Option<usize>)> {
+        let p = app.overlays.picker.places.as_ref().unwrap();
+        assert_eq!(p.kind, PlacesKind::Usages);
+        p.items
+            .iter()
+            .map(|i| (i.relative.clone(), i.line, i.col))
+            .collect()
+    };
+
+    app.open_path(&dir.join("local.ts"));
+    caret_on(&mut app, "Local", 0);
+    app.go_to_definition();
+    assert_eq!(
+        places(&app),
+        [
+            ("local.ts".into(), 2, Some(11)),
+            ("local.ts".into(), 5, Some(11))
+        ]
+    );
+
+    app.open_path(&dir.join("brand.ts"));
+    caret_on(&mut app, "Branded", 0);
+    app.go_to_definition();
+    assert_eq!(
+        places(&app),
+        [
+            ("main.ts".into(), 0, Some(14)),
+            ("main.ts".into(), 1, Some(9)),
+            ("other.ts".into(), 0, Some(9)),
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

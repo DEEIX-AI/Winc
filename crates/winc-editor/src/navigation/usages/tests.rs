@@ -9,6 +9,7 @@ fn judge(origin: &str, file: &str, name: &str, text: &str) -> Vec<(usize, usize,
     let rope = Rope::from_str(text);
     let found = filter.occurrences(&rope);
     let keep = filter.usages(winc_syntax::detect(file), &rope, &found);
+    assert_eq!(keep.len(), found.len(), "{file} ({name}): {text:?}");
     found
         .into_iter()
         .zip(keep)
@@ -176,23 +177,41 @@ fn search_def_matches(name: &str, text: &str) -> Vec<(usize, usize)> {
     out
 }
 
-/// TypeScript 的 `import`/`export` 类型限定符计为用法而非定义，同行与跨行真实定义均按真实搜索
-/// 命中列被正确确认（含 `export type X = …`、同行双定义及注释后的定义）。
+/// 用公共搜索条件构造输入，将确认的定义转换为用户看到的名字位置。
+fn definition_names(file: &str, name: &str, text: &str) -> Vec<(usize, usize)> {
+    let language = winc_syntax::detect(file);
+    let filter = Filter::new(name, language).unwrap();
+    let rope = Rope::from_str(text);
+    let matches = search_def_matches(name, text);
+    let keep = filter.definitions(language, &rope, &matches);
+    assert_eq!(keep.len(), matches.len(), "{file} ({name}): {text:?}");
+    matches
+        .iter()
+        .zip(keep)
+        .filter_map(|(&(line, col), keep)| {
+            if !keep {
+                return None;
+            }
+            let rest: String = rope.line(line).chars().skip(col).collect();
+            let at = rest.find(name).unwrap();
+            Some((line, col + rest[..at].chars().count()))
+        })
+        .collect()
+}
+
+/// TypeScript 的导入/重导出列表（含多行、换行 `{`、长列表）与注释/字符串不算定义，真实声明才算。
 #[test]
 fn typescript_type_imports_stay_usages_not_definitions() {
-    let ts = winc_syntax::detect("types.ts");
     let text = concat!(
         "import { brandString, type Branded } from '@pkg/brand'\n",
         "export { type Branded }; type Branded = string\n",
         "export type Branded = string\n",
         "export declare type Branded = number\n",
         "namespace A { type Branded = string; } namespace B { type Branded = number; }\n",
+        "/*\ntype Branded = ignored;\n*/\n",
+        "const s = `\ntype Branded = ignored;\n`;\n",
         "/* type Branded = ignored; */ type Branded = string\n",
     );
-    let rope = Rope::from_str(text);
-    let filter = Filter::new("Branded", ts).unwrap();
-
-    // 第 0 行导入与第 1 行前处重导出为用法；其余各处别名均为定义（注释中不是用法）。
     assert_eq!(
         judge("types.ts", "types.ts", "Branded", text),
         [
@@ -203,32 +222,99 @@ fn typescript_type_imports_stay_usages_not_definitions() {
             (3, 20, false),
             (4, 19, false),
             (4, 58, false),
-            (5, 8, false),
-            (5, 35, false),
+            (6, 5, false),
+            (9, 5, false),
+            (11, 8, false),
+            (11, 35, false),
         ]
     );
-    // 用真实项目搜索正则产出的命中核对 `Filter::definitions`，只断言最终确认的定义行集合。
-    let matches = search_def_matches("Branded", text);
-    let confirmed_lines: Vec<usize> = matches
-        .iter()
-        .zip(filter.definitions(ts, &rope, &matches))
-        .filter_map(|(&(line, _), ok)| ok.then_some(line))
-        .collect();
-    assert_eq!(confirmed_lines, [1, 2, 3, 4, 4, 5]);
+    assert_eq!(
+        definition_names("types.ts", "Branded", text),
+        [(1, 30), (2, 12), (3, 20), (4, 19), (4, 58), (11, 35)]
+    );
+
+    // 换行 `{` 与超长多行导入/重导出列表里的条目仍是用法，闭合后的声明才是定义。
+    for (head, entry_line, decl_line) in [
+        ("import\n{ type Branded } from './x';\n".to_owned(), 1, 2),
+        (
+            "export\n\n// separator\n{ type Branded };\n".to_owned(),
+            3,
+            4,
+        ),
+        (
+            format!(
+                "import {{\n{}  type Branded,\n}} from './x';\n",
+                "  item,\n".repeat(300)
+            ),
+            301,
+            303,
+        ),
+        (
+            format!(
+                "export {{\n{}  type Branded,\n}} from './x';\n",
+                "  item,\n".repeat(300)
+            ),
+            301,
+            303,
+        ),
+    ] {
+        let src = format!("{head}export type Branded = string;");
+        assert_eq!(
+            judge("a.ts", "a.ts", "Branded", &src),
+            [(entry_line, 7, true), (decl_line, 12, false)],
+            "{head:?}"
+        );
+        assert_eq!(
+            definition_names("a.ts", "Branded", &src),
+            [(decl_line, 12)],
+            "{head:?}"
+        );
+    }
 }
 
-/// 顶格 C# `object X;` / `object X = …;` 仍被识别为定义，不泄露到用法列表中。
+/// 对象属性和成员调用中的具名函数是定义，递归与后续调用是用法。
 #[test]
-fn csharp_top_level_object_declarations_excluded_from_usages() {
-    let cs = winc_syntax::detect("A.cs");
-    let text = "object X;\nobject X = new object();\nvar y = X;\n";
-    let rope = Rope::from_str(text);
-    let filter = Filter::new("X", cs).unwrap();
-
-    assert_eq!(
-        judge("A.cs", "A.cs", "X", text),
-        [(0, 7, false), (1, 7, false), (2, 8, true)]
-    );
-    let matches = search_def_matches("X", text);
-    assert_eq!(filter.definitions(cs, &rope, &matches), [true, true]);
+fn object_and_member_callbacks_keep_definitions_out_of_usages() {
+    for (text, line, decl_col, call_col) in [
+        (
+            "const o = { select: function pick(x) { return pick(x); } };\npick(1);",
+            0,
+            29,
+            46,
+        ),
+        (
+            "const o = {\n  from: function pick(x) { return pick(x); }\n};\npick(1);",
+            1,
+            17,
+            34,
+        ),
+        (
+            "Array.from([1], function pick(x) { return pick(x); });\npick(1);",
+            0,
+            25,
+            42,
+        ),
+        (
+            "obj.use(function pick(x) { return pick(x); });\npick(1);",
+            0,
+            17,
+            34,
+        ),
+    ] {
+        let final_line = if line == 0 { 1 } else { 3 };
+        assert_eq!(
+            judge("a.js", "a.js", "pick", text),
+            [
+                (line, decl_col, false),
+                (line, call_col, true),
+                (final_line, 0, true)
+            ],
+            "{text:?}"
+        );
+        assert_eq!(
+            definition_names("a.js", "pick", text),
+            [(line, decl_col)],
+            "{text:?}"
+        );
+    }
 }

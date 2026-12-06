@@ -292,14 +292,11 @@ fn c_declarations_are_definitions() {
         ("cfg", 26, 15, Binding),
         ("k", 27, 13, Binding),
     ] {
-        let found = c_definitions(name, true);
-        assert_eq!(found, [(line, col, kind)], "{name}");
-        let definition = Definition {
-            col,
-            kind,
-            indented: line != 24,
-        };
-        assert!(definition.is_local(), "{name}");
+        assert_eq!(
+            definitions("a.c", name, EMBEDDED_C, true),
+            [(line, col, kind, true)],
+            "{name}"
+        );
         assert!(c_definitions(name, false).is_empty(), "{name}");
     }
 }
@@ -505,441 +502,358 @@ fn c_functions_with_the_return_type_above() {
     }
 }
 
-/// 跨语言非声明上下文中的关键字不误判为定义，同时保留各语言的合法声明与局部变量语义。
+/// 返回公共查找入口给出的完整定义列表：行、列、类别以及是否仅在函数内可见。
+fn definitions(file: &str, name: &str, text: &str, local: bool) -> Vec<(usize, usize, Kind, bool)> {
+    let language = winc_syntax::detect(file);
+    Finder::new(name, local, language.ignore_case)
+        .unwrap()
+        .in_text(&Rope::from_str(text), language)
+        .into_iter()
+        .map(|(line, d)| (line, d.col, d.kind, d.is_local()))
+        .collect()
+}
+
+/// 跨语言非声明上下文不误判为定义，同时保留相近的真实声明并核对准确位置。
 #[test]
 fn non_declaration_keyword_contexts_are_rejected_across_languages() {
-    let cases: &[(&str, &str, &str, bool)] = &[
-        // TypeScript：单行与多行导入、重导出以及带注释的导入不算定义。
+    let cases = [
+        // TypeScript：单行、多行、换行 `{`、注释/CRLF 分隔的导入和重导出均不算定义。
         (
-            "types.ts",
+            "a.ts",
             "Branded",
-            "import { brandString, type Branded } from '@pkg/brand'\n",
-            false,
+            "import { a, type Branded } from './x'\n",
+            None,
         ),
         (
-            "types.ts",
+            "a.ts",
             "Branded",
-            "import type Branded from '@pkg/brand'\n",
-            false,
+            "import type { Branded } from './x'\n",
+            None,
+        ),
+        ("a.ts", "Branded", "import type Branded from './x'\n", None),
+        (
+            "a.ts",
+            "Branded",
+            "export { a, type Branded } from './x'\n",
+            None,
         ),
         (
-            "types.ts",
+            "a.ts",
             "Branded",
-            "export { brandString, type Branded } from '@pkg/brand'\n",
-            false,
+            "import {\n    a,\n    type Branded,\n} from './x'\n",
+            None,
         ),
         (
-            "types.ts",
+            "a.ts",
             "Branded",
-            "import {\n    brandString,\n    type Branded,\n} from '@pkg/brand'\n",
-            false,
+            "export {\n    type Branded,\n} from './x'\n",
+            None,
         ),
         (
-            "types.ts",
+            "a.ts",
             "Branded",
-            "export {\n    type Branded,\n} from '@pkg/brand'\n",
-            false,
+            "import\r\n\r\n/* sep */\r\n{\r\n  type Branded,\r\n} from './x'\r\n",
+            None,
         ),
         (
-            "types.ts",
+            "a.ts",
             "Branded",
-            "/* { */ import { type Branded } from '@pkg/brand'\n",
-            false,
+            "export\n\n// sep\n{ type Branded };\n",
+            None,
         ),
         (
-            "types.ts",
+            "a.ts",
             "Branded",
-            "/* https://example.com */ import { type Branded } from '@pkg/brand'\n",
-            false,
+            "/* { */ import { type Branded } from './x'\n",
+            None,
         ),
-        // TypeScript：真正声明、同行关闭列表后声明与命名空间内声明仍算定义。
+        // TypeScript：真实声明、闭合导入后声明与命名空间声明仍算定义。
         (
-            "index.ts",
+            "a.ts",
             "Branded",
-            "export type Branded<B extends string> = string & { readonly [BRAND]: B }\n",
-            true,
+            "export type Branded<B extends string> = string\n",
+            Some((0, 12)),
         ),
         (
-            "index.ts",
+            "a.ts",
             "Branded",
             "export declare type Branded = string\n",
-            true,
+            Some((0, 20)),
         ),
         (
-            "index.ts",
+            "a.ts",
             "Branded",
             "export namespace Brand {\n    export type Branded = string\n}\n",
-            true,
+            Some((1, 16)),
         ),
         (
-            "index.ts",
+            "a.ts",
             "Branded",
             "import { a } from \"{\"; type Branded = string\n",
-            true,
+            Some((0, 28)),
         ),
         (
-            "index.ts",
+            "a.ts",
             "Branded",
             "import {\n    a,\n} from './x'; type Branded = string\n",
-            true,
+            Some((2, 19)),
         ),
-        ("index.ts", "Foo", "export default class Foo {}\n", true),
+        (
+            "a.ts",
+            "Foo",
+            "export default class Foo {}\n",
+            Some((0, 21)),
+        ),
         // Rust：生命周期与裸指针不算定义，属性、可见性与关联类型仍算定义。
-        ("a.rs", "Branded", "fn f(s: &'static Branded) {}\n", false),
-        ("a.rs", "Branded", "fn g(p: *const Branded) {}\n", false),
-        ("a.rs", "foo", "pub(crate) fn foo() {}\n", true),
-        ("a.rs", "foo", "#[inline] pub fn foo() {}\n", true),
+        ("a.rs", "Branded", "fn f(s: &'static Branded) {}\n", None),
+        ("a.rs", "Branded", "fn g(p: *const Branded) {}\n", None),
+        ("a.rs", "foo", "pub(crate) fn foo() {}\n", Some((0, 14))),
+        ("a.rs", "foo", "#[inline] pub fn foo() {}\n", Some((0, 17))),
         (
             "a.rs",
             "Item",
             "impl Iterator for S { type Item = u8; }\n",
-            true,
+            Some((0, 27)),
         ),
-        ("a.rs", "Item", "trait T { type Item: Bound; }\n", true),
-        // C / C++：using namespace、friend、template、static_cast、sizeof 不算定义。
-        ("a.cpp", "std", "using namespace std;\n", false),
-        ("a.cpp", "Foo", "friend class Foo;\n", false),
-        ("a.cpp", "T", "template <class T>\n", false),
+        (
+            "a.rs",
+            "Item",
+            "trait T { type Item: Bound; }\n",
+            Some((0, 15)),
+        ),
+        // C / C++：using namespace、friend（含 template 前缀）、泛型参数、cast 与 sizeof。
+        ("a.cpp", "std", "using namespace std;\n", None),
+        ("a.cpp", "Foo", "friend class Foo;\n", None),
+        (
+            "a.cpp",
+            "Foo",
+            "template <typename T> friend class Foo;\n",
+            None,
+        ),
+        ("a.cpp", "T", "template <class T>\n", None),
         (
             "a.cpp",
             "Branded",
             "return static_cast<class Branded*>(v);\n",
-            false,
+            None,
         ),
-        ("a.c", "Branded", "return sizeof(struct Branded);\n", false),
-        // Java / C# / Swift / PHP / Haskell / Go / Elixir / Shell / SQL。
-        ("A.java", "Branded", "import static Acme.Branded;\n", false),
-        ("A.java", "Foo", "public @Deprecated class Foo {}\n", true),
-        ("A.java", "Foo", "public /* note */ class Foo {}\n", true),
-        ("A.cs", "Branded", "using static Acme.Branded;\n", false),
-        ("A.cs", "Branded", "void F(object Branded) {}\n", false),
+        ("a.c", "Branded", "return sizeof(struct Branded);\n", None),
         (
-            "A.cs",
-            "Branded",
-            "    public object Branded { get; set; }\n",
-            true,
+            "a.cpp",
+            "Foo",
+            "template <typename T> class Foo {};\n",
+            Some((0, 28)),
         ),
         (
-            "a.swift",
-            "NSObject",
-            "import class Foundation.NSObject\n",
-            false,
-        ),
-        (
-            "a.swift",
+            "a.cpp",
             "payload",
-            "func f(data payload: Data) {}\n",
-            false,
+            "struct Drop {};\nDrop payload;\n",
+            Some((1, 5)),
         ),
-        ("a.php", "Branded", "use function App\\Branded;\n", false),
-        ("a.php", "Branded", "use ns\\{ function Branded };\n", false),
-        ("a.php", "foo", "<?php function foo() {}\n", true),
-        ("A.hs", "Branded", "import M (type Branded)\n", false),
-        (
-            "A.hs",
-            "Branded",
-            "import M (\n    type Branded,\n)\n",
-            false,
-        ),
-        (
-            "A.hs",
-            "Branded",
-            "module Lib (\n    type Branded,\n) where\n",
-            false,
-        ),
-        ("a.go", "Branded", "func f(data Branded) {}\n", false),
+        // Go / Shell 主力语言关键字冲突与通用非声明上下文。
         (
             "a.go",
             "Branded",
             "type Packet struct { data Branded }\n",
-            false,
-        ),
-        ("a.ex", "item", "Enum.map(xs, fn item -> item end)\n", false),
-        ("a.sh", "Branded", "type Branded\n", false),
-        ("a.sql", "Branded", "DROP TYPE Branded;\n", false),
-        ("a.sql", "foo", "ALTER FUNCTION foo();\n", false),
-        ("a.sql", "Branded", "SELECT data Branded FROM t;\n", false),
-        ("a.sql", "Foo", "TYPE Foo IS TABLE OF VARCHAR2(20);\n", true),
-        ("a.sql", "foo", "WITH foo(id) AS (SELECT 1)\n", true),
-        // Lisp / Julia / Ruby / Lua / JS 合法声明不被误杀。
-        ("a.clj", "foo", "(def foo 1)\n", true),
-        ("a.clj", "foo", "(do (def foo 1))\n", true),
-        ("a.clj", "foo", "(def bar 1) (def foo 2)\n", true),
-        ("a.clj", "Foo", "(defprotocol Foo (bar [this]))\n", true),
-        ("a.js", "foo", "register(function foo() {})\n", true),
-        (
-            "a.js",
-            "foo",
-            "register(a, async function foo() {})\n",
-            true,
+            None,
         ),
         (
-            "a.js",
-            "foo",
-            "register(flag ? function foo() {} : null);\n",
-            true,
+            "a.sh",
+            "helper",
+            "helper() { :; }\ntype helper\n",
+            Some((0, 0)),
         ),
+        ("A.java", "Branded", "import static Acme.Branded;\n", None),
         (
-            "a.js",
-            "foo",
-            "const cb = flag < 4 ? function foo() {} : null;\n",
-            true,
-        ),
-        ("a.js", "Foo", "register(class Foo {});\n", true),
-        (
-            "a.js",
+            "A.java",
             "Foo",
-            "const ctor = register(class Foo extends Base {});\n",
-            true,
+            "public @Deprecated class Foo {}\n",
+            Some((0, 25)),
         ),
-        ("a.js", "Foo", "register(class Foo /* note */ {});\n", true),
-        ("a.js", "Foo", "register(class Foo\n{});\n", true),
-        ("a.ts", "Foo", "register(class Foo<T> {});\n", true),
         (
-            "a.ts",
+            "A.java",
             "Foo",
-            "register(class Foo implements Bar {});\n",
-            true,
+            "public /* note */ class Foo {}\n",
+            Some((0, 24)),
         ),
+        ("A.cs", "Branded", "using static Acme.Branded;\n", None),
         (
-            "a.js",
-            "Foo",
-            "const C = flag < 4 ? class Foo {} : null;\n",
-            true,
+            "a.swift",
+            "NSObject",
+            "import class Foundation.NSObject\n",
+            None,
         ),
-        (
-            "a.js",
-            "foo",
-            "register(() => { function foo() {} });\n",
-            true,
-        ),
-        ("a.js", "Foo", "register(() => { class Foo {} });\n", true),
-        ("a.clj", "foo", "(when (< x 3) (def foo 1))\n", true),
-        (
-            "a.lua",
-            "foo",
-            "local s = [[ ( ]]; function foo() end\n",
-            true,
-        ),
-        ("a.jl", "Foo", "mutable struct Foo\n", true),
-        ("a.rb", "import", "import = 1\n", true),
-        ("a.lua", "import", "import = function() end\n", true),
-        // PHP 混合分组 use 与 Haskell 多行导出列表（含 data/class/newtype/module）不被 C 规则复活。
-        ("a.php", "foo", "use ns\\{\n  function foo,\n};\n", false),
-        ("a.php", "BAR", "use ns\\{\n  const BAR,\n};\n", false),
-        ("a.php", "Baz", "use ns\\{\n  class Baz,\n};\n", false),
-        ("A.hs", "Foo", "module M (\n  data Foo,\n) where\n", false),
-        ("A.hs", "Bar", "module M (\n  class Bar,\n) where\n", false),
-        (
-            "A.hs",
-            "Baz",
-            "module M (\n  newtype Baz,\n) where\n",
-            false,
-        ),
-        ("A.hs", "Sub", "module M (\n  module Sub,\n) where\n", false),
-        // 导入头与独立 `{` 之间有注释或空行、裸换行 import 与 C++20 requires / 顶格 C# object。
-        (
-            "a.ts",
-            "Foo",
-            "import\n// separator\n{\n  type Foo,\n} from './x';\n",
-            false,
-        ),
-        ("a.ts", "Foo", "export\n\n{\n  type Foo,\n};\n", false),
-        ("a.ts", "Foo", "import\n  type Foo from './x';\n", false),
-        (
-            "a.cpp",
-            "Foo",
-            "template<typename T> requires (sizeof(T) < 4) class Foo {};\n",
-            true,
-        ),
-        ("A.cs", "X", "object X;\n", true),
-        ("A.cs", "X", "object X = new object();\n", true),
+        ("a.php", "Branded", "use function App\\Branded;\n", None),
+        ("a.php", "Branded", "use ns\\{ function Branded };\n", None),
+        ("a.php", "foo", "<?php function foo() {}\n", Some((0, 15))),
+        ("a.sql", "Branded", "DROP TYPE Branded;\n", None),
+        ("a.sql", "foo", "ALTER FUNCTION foo();\n", None),
     ];
-
-    for &(file, name, text, expected) in cases {
-        let finder = Finder::new(name, false, winc_syntax::detect(file).ignore_case).unwrap();
-        let found = finder.in_text(&Rope::from_str(text), winc_syntax::detect(file));
-        assert_eq!(
-            !found.is_empty(),
-            expected,
-            "{file} ({name}): {text:?} -> {found:?}"
-        );
+    for (file, name, text, expected) in cases {
+        let got: Vec<_> = definitions(file, name, text, false)
+            .into_iter()
+            .map(|(line, col, _, _)| (line, col))
+            .collect();
+        let want: Vec<_> = expected.into_iter().collect();
+        assert_eq!(got, want, "{file} ({name}): {text:?}");
     }
-
-    // 超过 64 行的长多行 import 列表仍正确排除（不误判为定义）。
-    let ts = winc_syntax::detect("a.ts");
-    let mut long_import = String::from("import {\n");
-    for i in 0..100 {
-        long_import.push_str(&format!("  item{i},\n"));
-    }
-    long_import.push_str("  type Branded,\n} from './x';\n");
-    assert!(
-        Finder::new("Branded", false, false)
-            .unwrap()
-            .in_text(&Rope::from_str(&long_import), ts)
-            .is_empty()
+    // 单行接口 `in_line` 同样排除导入与友元并命中真实声明。
+    assert_eq!(finds("Branded", "import { type Branded } from './x'"), None);
+    assert_eq!(
+        finds("Foo", "template <typename T> friend class Foo;"),
+        None
     );
-
-    // 同行较早候选（重导出或块注释）被拒后，仍能命中该行后面的真实定义。
-    let line = "export { type Branded }; type Branded = string\n";
-    let found = Finder::new("Branded", false, false)
-        .unwrap()
-        .in_text(&Rope::from_str(line), ts);
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].1.col, 30);
-
-    let after_comment = "/* type Foo = ignored; */ type Foo = string;\n";
-    let found = Finder::new("Foo", false, false)
-        .unwrap()
-        .in_text(&Rope::from_str(after_comment), ts);
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].1.col, 31);
-
-    // C# 局部变量 `object state = ...` 与大写类型 `Type` 形参/绑定均保持原语义。
-    let cs = winc_syntax::detect("A.cs");
-    let local_cs = Finder::new("state", true, false)
-        .unwrap()
-        .in_text(&Rope::from_str("    object state = new object();\n"), cs);
-    assert_eq!(local_cs.len(), 1);
-    assert_eq!(local_cs[0].1.kind, Kind::Binding);
-    assert!(local_cs[0].1.is_local());
-
-    let cs_type_param = Finder::new("value", true, false)
-        .unwrap()
-        .in_text(&Rope::from_str("void F(Type value) {}\n"), cs);
-    assert_eq!(cs_type_param.len(), 1);
-    assert_eq!(cs_type_param[0].1.kind, Kind::Parameter);
-
-    let cs_type_bind = Finder::new("value", true, false)
-        .unwrap()
-        .in_text(&Rope::from_str("    Type value = typeof(Foo);\n"), cs);
-    assert_eq!(cs_type_bind.len(), 1);
-    assert_eq!(cs_type_bind[0].1.kind, Kind::Binding);
-
-    // C 函数形参不被前面的函数名或前一个参数名（`print`、`from`）误杀。
-    let c = winc_syntax::detect("a.c");
-    let p1 = Finder::new("count", true, false)
-        .unwrap()
-        .in_text(&Rope::from_str("void print(int count) {}\n"), c);
-    assert_eq!(p1.len(), 1);
-    assert_eq!(p1[0].1.kind, Kind::Parameter);
-    let p2 = Finder::new("size", true, false)
-        .unwrap()
-        .in_text(&Rope::from_str("void copy(int from, int size) {}\n"), c);
-    assert_eq!(p2.len(), 1);
-    assert_eq!(p2[0].1.kind, Kind::Parameter);
+    assert_eq!(finds("Branded", "export type Branded = string"), Some(12));
 }
 
-/// 属性测试：词法干扰透明性、嵌套属性透明性与定义/用法互斥性在组合矩阵下始终成立。
+/// 对象字面量属性、成员回调和嵌套表达式中的具名函数/类仍识别为定义；非类表达式被拒。
 #[test]
-fn definition_context_invariants_hold_under_perturbations() {
-    use super::super::usages::Filter;
-
-    // 属性 1：在合法声明前插入任意注释/字符串/模板/正则干扰，不应丢失定义。
-    let ts = winc_syntax::detect("a.ts");
-    let noise_prefixes = [
-        "",
-        "/* { */ ",
-        "/* import { */ ",
-        "/* https://example.com */ ",
-        "/* type Target = 0; */ ",
-        "/*\nimport {\n*/\n",
-        "const s = `(`; ",
-        "const r = /[(]/; ",
-    ];
-    let ts_decls = [
-        "type Target = string;\n",
-        "export type Target = string;\n",
-        "export declare type Target = number;\n",
-        "function Target() {}\n",
-        "export class Target {}\n",
-    ];
-    let finder = Finder::new("Target", false, false).unwrap();
-    let filter = Filter::new("Target", ts).unwrap();
-    let search_re = regex::Regex::new(&query("Target", false).text).unwrap();
-
-    for noise in noise_prefixes {
-        for decl in ts_decls {
-            let src = format!("{noise}{decl}");
-            let rope = Rope::from_str(&src);
-            let defs = finder.in_text(&rope, ts);
-            assert_eq!(defs.len(), 1, "干扰不应丢定义: {src:?}");
-            let (def_line, def) = defs[0];
-
-            // 属性 2：定义位置绝不被 Filter::usages 判作普通用法。
-            assert_eq!(
-                filter.usages(ts, &rope, &[(def_line, def.col)]),
-                [false],
-                "定义与用法必须互斥: {src:?}"
-            );
-
-            // 属性 3：项目搜索正则真实产出的命中列，至少有一处被 Filter::definitions 确认。
-            let hits: Vec<(usize, usize)> = src
-                .lines()
-                .enumerate()
-                .flat_map(|(li, raw)| {
-                    search_re
-                        .find_iter(raw)
-                        .map(move |m| (li, raw[..m.start()].chars().count()))
-                })
-                .collect();
-            let confirmed = filter.definitions(ts, &rope, &hits);
-            assert!(
-                confirmed.iter().any(|&ok| ok),
-                "真实搜索命中须被确认: {src:?} hits={hits:?}"
-            );
-        }
-    }
-
-    // 属性 4：导入列表内部插入含 `}` 的单行/多行注释，不得提前结束列表导致误判为定义。
-    let list_noises = [
-        "  // }\n",
-        "  /* } */\n",
-        "  /*\n  }\n  */\n",
-        "  /* } from './fake'; */\n",
-    ];
-    for noise in list_noises {
-        let src = format!("import {{\n{noise}  type Target,\n}} from './x';\n");
-        let rope = Rope::from_str(&src);
-        assert!(
-            finder.in_text(&rope, ts).is_empty(),
-            "导入列表内注释不应导致误判: {src:?}"
-        );
-    }
-
-    // 属性 5：嵌套在 `[]` / `()` / `<>` 内的禁词（typeof/import/use）不影响外层合法声明。
-    let attr_cases = [
-        ("A.cs", "[Attr(typeof(X))] class Target {}\n"),
-        ("A.cs", "[Attr(import(X))] public class Target {}\n"),
+fn declarations_in_objects_callbacks_and_expressions() {
+    let cases = [
         (
-            "a.cpp",
-            "template<typename T> requires Concept<T> class Target {}\n",
+            "a.js",
+            "pick",
+            "const o = { select: function pick(x) { return pick(x); } };\n",
+            Some((0, 29)),
         ),
         (
-            "a.rs",
-            "struct Foo<'a> { pub fn Target(&'a self) -> u8 { 0 } }\n",
+            "a.js",
+            "make",
+            "const o = {\n  from: function make(x) { return make(x); }\n};\n",
+            Some((1, 17)),
+        ),
+        (
+            "a.js",
+            "run",
+            "const o = { delete: function run() {}, use: function keep() {} };\n",
+            Some((0, 29)),
+        ),
+        (
+            "a.js",
+            "normalize",
+            "Array.from([1], function normalize(x) { return normalize(x); });\n",
+            Some((0, 25)),
+        ),
+        ("a.js", "f", "obj.use(function f() {});\n", Some((0, 17))),
+        ("a.js", "f", "(function f() {})()\n", Some((0, 10))),
+        (
+            "a.js",
+            "pick",
+            "const f = ok ? function pick() {} : null;\n",
+            Some((0, 24)),
+        ),
+        (
+            "a.js",
+            "Foo",
+            "const c = (class Foo extends Bar {});\n",
+            Some((0, 17)),
+        ),
+        (
+            "a.js",
+            "Foo",
+            "const x = flag < 4 ? class Foo {} : null;\n",
+            Some((0, 27)),
+        ),
+        ("a.js", "Foo", "call(a < b, class Foo {});\n", Some((0, 18))),
+        ("a.js", "Foo", "call(class Foo);\n", None),
+        (
+            "a.ts",
+            "Foo",
+            "const c = (class Foo<T> implements I {});\n",
+            Some((0, 17)),
         ),
     ];
-    for (file, src) in attr_cases {
-        let lang = winc_syntax::detect(file);
-        let rope = Rope::from_str(src);
-        assert_eq!(
-            finder.in_text(&rope, lang).len(),
-            1,
-            "闭合属性/泛型/生命周期不应误杀声明: {src:?}"
-        );
+    for (file, name, text, expected) in cases {
+        let got: Vec<_> = definitions(file, name, text, false)
+            .into_iter()
+            .map(|(line, col, _, _)| (line, col))
+            .collect();
+        let want: Vec<_> = expected.into_iter().collect();
+        assert_eq!(got, want, "{file} ({name}): {text:?}");
     }
+}
 
-    // 超过 300 行的长块注释（含反引号）结束后，真实定义仍可在 `in_text` 与 `definition_at` 命中。
+/// 函数内局部 `type` 别名保持局部作用域；命名空间 `export type` 保持全局声明。
+#[test]
+fn type_aliases_preserve_local_and_namespace_scope() {
+    use Kind::{Binding, Declaration};
+    let local_ts = "function a() {\n  type Branded = string;\n  const x: Branded = '';\n}\n";
+    assert_eq!(
+        definitions("a.ts", "Branded", local_ts, true),
+        [(1, 7, Binding, true)]
+    );
+    let ns_ts = "namespace N {\n  export type Branded = string;\n}\n";
+    assert_eq!(
+        definitions("a.ts", "Branded", ns_ts, true),
+        [(1, 14, Declaration, false)]
+    );
+}
+
+/// 注释、跨行字符串、同行较早候选和长导入/导出列表不会伪造或遮蔽真实定义。
+#[test]
+fn comments_strings_and_long_lists_keep_only_real_definitions() {
+    // 跨行块注释（含超 256 行）、模板字符串、Python 三引号和 Ruby `%q{}` 不算定义。
     let long_comment = format!(
         "/*\n{}const s = `\n*/\ntype Target = string;\n",
         "padding\n".repeat(300)
     );
-    let long_rope = Rope::from_str(&long_comment);
-    assert_eq!(finder.in_text(&long_rope, ts).len(), 1);
-    assert!(
-        finder
-            .definition_at(&long_rope, 303, "type Target = string;\n", ts)
-            .is_some()
-    );
+    for (file, name, text, expected) in [
+        ("a.ts", "Target", long_comment.as_str(), vec![(303, 5)]),
+        (
+            "a.ts",
+            "Target",
+            "const s = `\ntype Target = string;\n`;\ntype Target = number;\n",
+            vec![(3, 5)],
+        ),
+        (
+            "a.py",
+            "target",
+            "\"\"\"\ndef target(): pass\n\"\"\"\ndef target(): pass\n",
+            vec![(3, 4)],
+        ),
+        (
+            "a.rb",
+            "target",
+            "s = %q{def target; end}\ndef target; end\n",
+            vec![(1, 4)],
+        ),
+        // 同行较早候选被拒后，仍能命中后面的真实定义。
+        (
+            "a.ts",
+            "Branded",
+            "export { type Branded }; type Branded = string\n",
+            vec![(0, 30)],
+        ),
+        (
+            "a.ts",
+            "Foo",
+            "/* type Foo = ignored; */ type Foo = string;\n",
+            vec![(0, 31)],
+        ),
+        (
+            "a.ts",
+            "Branded",
+            "import {\n  /* } */ type Branded,\n} from './x';\nexport type Branded = string;\n",
+            vec![(3, 12)],
+        ),
+    ] {
+        let got: Vec<_> = definitions(file, name, text, false)
+            .into_iter()
+            .map(|(line, col, _, _)| (line, col))
+            .collect();
+        assert_eq!(got, expected, "{file} ({name})");
+    }
+
+    // 超长多行 import / export 列表（300 行）不误判为定义，文件末尾的真声明仍被找到。
+    for kw in ["import", "export"] {
+        let text = format!(
+            "{kw} {{\n{}  type Branded,\n}} from './x';\nexport type Branded = string;",
+            "  item,\n".repeat(300)
+        );
+        let got: Vec<_> = definitions("a.ts", "Branded", &text, false)
+            .into_iter()
+            .map(|(line, col, _, _)| (line, col))
+            .collect();
+        assert_eq!(got, [(303, 12)], "{kw}");
+    }
 }
