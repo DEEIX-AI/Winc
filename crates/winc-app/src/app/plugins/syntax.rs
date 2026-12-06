@@ -84,6 +84,8 @@ pub(super) struct SyntaxPlan {
 pub(super) struct WindowLanguages {
     pub(super) lookup: BTreeMap<&'static str, &'static Language>,
     pub(super) definitions: Vec<Vec<&'static Language>>,
+    /// 清单或语法定义指定了缩进单位的插件语言。
+    pub(super) indented: std::collections::BTreeSet<&'static str>,
     pub(super) syntax: SyntaxPlan,
 }
 
@@ -121,6 +123,7 @@ pub(super) fn collect_languages<'a>(
         }
     }
     let mut lookup = BTreeMap::new();
+    let mut indented = std::collections::BTreeSet::new();
     let mut definitions = vec![Vec::new(); notes.len()];
     let mut owners = BTreeMap::new();
     let mut rejected = Vec::new();
@@ -138,12 +141,12 @@ pub(super) fn collect_languages<'a>(
         let metadata = resolved
             .as_deref()
             .or_else(|| grammar.map(ParsedLanguage::definition));
-        let language = if let Some(metadata) = metadata {
-            spec.with_metadata(metadata).intern()
-        } else {
-            spec.definition.intern()
-        };
-        if let Some(language) = language {
+        let merged = metadata.map(|metadata| spec.with_metadata(metadata));
+        let definition = merged.as_ref().unwrap_or(&spec.definition);
+        if let Some(language) = definition.intern() {
+            if definition.indent_unit.is_some() {
+                indented.insert(language.id);
+            }
             files.register(language);
             lookup.insert(language.id, language);
             definitions[index].push(language);
@@ -173,6 +176,7 @@ pub(super) fn collect_languages<'a>(
     WindowLanguages {
         lookup,
         definitions,
+        indented,
         syntax: SyntaxPlan { sources, owners },
     }
 }

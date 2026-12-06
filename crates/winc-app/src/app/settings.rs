@@ -946,6 +946,7 @@ impl App {
         self.vim_swap_options();
         self.write_config();
         self.vim_swap_options();
+        self.refresh_language_defaults();
         if self.settings.open {
             self.refresh_changed_settings();
         }

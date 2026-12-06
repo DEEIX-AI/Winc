@@ -523,7 +523,7 @@ impl App {
             ShowPreviewOnly => self.choose_preview_mode(winc_editor::PreviewMode::Preview),
             ToggleReadOnly => self.toggle_read_only(),
             ToggleReadOnlyAll => self.set_read_only_all(!self.editor.all_locked()),
-            ToggleWordWrap => self.settings_toggle(crate::layout::Setting::WordWrap),
+            ToggleWordWrap => self.toggle_word_wrap(),
             ToggleLineNumbers => self.settings_toggle(crate::layout::Setting::LineNumbers),
             ToggleStatusBar => self.settings_toggle(crate::layout::Setting::StatusBar),
             // 其他选项都按「全部显示」切换；再次切换时不显示。

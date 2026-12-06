@@ -1,0 +1,104 @@
+//! 插件为语言给出的编辑器默认值：作用于文档、让位于用户设置、插件之间的冲突。
+
+use winc_core::Indent;
+
+use super::*;
+
+#[test]
+fn plugin_editor_defaults_apply_until_the_user_sets_a_value() {
+    let dir = search_folder("plugin-editor-defaults");
+    let root = dir.join("plugins");
+    manifest(
+        &root,
+        "acme",
+        r#"{
+            "id":"acme","name":"Acme","version":"1.0.0","winc":">=0.2.0",
+            "contributes":{"languages":[
+                {"id":"mylang","name":"MyLang","extensions":["my"],"editor":{
+                    "tabWidth":2,"insertSpaces":false,"wordWrap":true,"rulers":[72,100],
+                    "formatOnSave":true
+                }},
+                {"language":"yaml","editor":{"insertSpaces":false}}
+            ]}
+        }"#,
+    );
+    manifest(
+        &root,
+        "beta",
+        r#"{
+            "id":"beta","name":"Beta","version":"1.0.0","winc":">=0.2.0",
+            "contributes":{"languages":[
+                {"language":"mylang","editor":{"tabWidth":6,"wordWrap":false}},
+                {"language":"python","editor":{"rulers":[79]}}
+            ]}
+        }"#,
+    );
+    let file = dir.join("a.my");
+    winc_backend::fs::write(&file, b"word\n").unwrap();
+    let mut app = app_with(&file, false);
+    app.config.plugins_enabled = Some(true);
+    for id in ["acme", "beta"] {
+        app.config.plugins_active.insert(id.into(), true);
+        app.state.approve_plugin(id, "1.0.0", &[]);
+    }
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
+
+    let doc = app.editor.active().unwrap();
+    let id = doc.id;
+    assert_eq!(doc.highlighter.language().id, "mylang");
+    assert_eq!(app.editor.active_tab_width(), 2);
+    assert_eq!(doc.indent(), Indent::Tabs);
+    assert_eq!(crate::app::rulers(&app.config, doc), [72, 100]);
+    assert!(app.word_wrap_on() && doc.is_wrapping());
+    assert!(app.prepares_on_save(id));
+    app.config.format_on_save_exclude = vec!["mylang".into()];
+    assert!(!app.prepares_on_save(id));
+    app.config.format_on_save_exclude.clear();
+
+    let details = &app.settings.listed.plugin_expanded_details;
+    assert!(details[0].contains(&t!(
+        "settings-plugin-editor-defaults",
+        languages = "MyLang, YAML"
+    )));
+    assert!(details[1].contains(&t!(
+        "settings-plugin-editor-defaults",
+        languages = "MyLang, Python"
+    )));
+    for key in ["tabWidth", "wordWrap"] {
+        let field = format!("editor.{key}");
+        let conflict = t!(
+            "settings-plugin-conflict",
+            field = field.as_str(),
+            target = "mylang"
+        );
+        assert!(
+            !details[0].contains(&conflict) && details[1].contains(&conflict),
+            "{key}"
+        );
+    }
+
+    app.use_language(app.editor.find_language("python").unwrap());
+    let doc = app.editor.active().unwrap();
+    assert_eq!(crate::app::rulers(&app.config, doc), [79]);
+    assert_eq!(app.editor.active_tab_width(), 4);
+    assert!(!app.word_wrap_on() && !doc.is_wrapping());
+    assert!(!app.prepares_on_save(id));
+    app.use_language(app.editor.find_language("yaml").unwrap());
+    assert_eq!(app.editor.active().unwrap().indent(), Indent::Spaces(2));
+    app.use_language(app.editor.find_language("mylang").unwrap());
+    assert_eq!(app.editor.active_tab_width(), 2);
+
+    let mut config = app.config.clone();
+    config.tab_width = Some(5);
+    config.word_wrap = Some(false);
+    config.editor_rulers = vec![90];
+    config.format_on_save = Some(false);
+    app.adopt_config(config);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(app.editor.active_tab_width(), 5);
+    assert_eq!(doc.indent(), Indent::Tabs);
+    assert_eq!(crate::app::rulers(&app.config, doc), [90]);
+    assert!(!app.word_wrap_on() && !doc.is_wrapping());
+    assert!(!app.prepares_on_save(id));
+    delete_for_test(&dir).unwrap();
+}

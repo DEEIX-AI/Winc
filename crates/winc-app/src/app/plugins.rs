@@ -14,6 +14,7 @@ pub(crate) mod background;
 mod community;
 mod contributions;
 pub(crate) mod dialogs;
+mod editor_defaults;
 mod git;
 mod grants;
 pub(crate) mod inputs;
@@ -38,6 +39,7 @@ pub(crate) use community::{
 use contributions::Contributions;
 pub(crate) use contributions::PluginCommand;
 pub(in crate::app) use contributions::lsp_commands_for;
+pub(crate) use editor_defaults::rulers;
 pub(crate) use git::{PluginGitForm, PluginGitOutcome};
 #[cfg(test)]
 pub(crate) use git::{PluginGitUpdate, locate_cloned_plugin};
@@ -677,6 +679,13 @@ impl App {
                     details.push(t!(
                         "settings-plugin-permissions",
                         permissions = labels.join(", ")
+                    ));
+                }
+                let languages = self.editor_default_languages(manifest);
+                if !languages.is_empty() {
+                    details.push(t!(
+                        "settings-plugin-editor-defaults",
+                        languages = languages.join(", ")
                     ));
                 }
                 if let Some(duplicate) = &plugin.duplicate {

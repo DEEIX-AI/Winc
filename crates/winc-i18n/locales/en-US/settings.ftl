@@ -672,6 +672,7 @@ settings-plugin-error = Error
 settings-plugin-permission-process = Start programs
 settings-plugin-permission-program = Start { $name }
 settings-plugin-permissions = Permissions: { $permissions }
+settings-plugin-editor-defaults = Editor defaults: { $languages }
 settings-plugin-enable = Enable { $name }?
 settings-plugin-enable-button = Enable
 settings-plugin-permission-detail = This plugin can start programs with your account and run commands on connected hosts.

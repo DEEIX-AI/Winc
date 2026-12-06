@@ -1308,3 +1308,85 @@ fn setting_types_constraints_and_secret_references() {
     assert_eq!(expand_home("~/out", "/home/me/"), "/home/me/out");
     assert_eq!(expand_home("/srv/out", "/home/me"), "/srv/out");
 }
+
+#[test]
+fn language_editor_defaults_parse_and_yield_to_user_settings() {
+    let manifest = |editor: &str| {
+        let text = format!(
+            r#"{{"id":"acme.my","name":"My","version":"1.0.0","winc":">=0.2.0",
+            "contributes":{{"languages":[
+                {{"id":"mylang","name":"MyLang","editor":{editor}}},
+                {{"language":"zig","editor":{{"tabWidth":8}}}}
+            ]}}}}"#
+        );
+        Plugin::parse(&text, "0.2.441").unwrap()
+    };
+    let plugin = manifest(
+        r#"{"tabWidth":2,"insertSpaces":false,"wordWrap":true,"rulers":[80,100,120,400],
+        "formatOnSave":true}"#,
+    );
+    assert!(plugin.problems.is_empty(), "{:?}", plugin.problems);
+    let given = &plugin.definitions[0].editor;
+    assert_eq!(
+        given,
+        &EditorDefaults {
+            tab_width: Some(2),
+            insert_spaces: Some(false),
+            word_wrap: Some(true),
+            rulers: Some(vec![80, 100, 120, 400]),
+            format_on_save: Some(true),
+        }
+    );
+    assert_eq!(
+        (
+            plugin.languages[0].language.as_str(),
+            plugin.languages[0].editor.tab_width
+        ),
+        ("zig", Some(8))
+    );
+
+    for editor in [
+        "[]",
+        r#"{"tabSize":2}"#,
+        r#"{"tabWidth":0}"#,
+        r#"{"tabWidth":17}"#,
+        r#"{"tabWidth":2.5}"#,
+        r#"{"tabWidth":"2"}"#,
+        r#"{"insertSpaces":"yes"}"#,
+        r#"{"wordWrap":1}"#,
+        r#"{"rulers":80}"#,
+        r#"{"rulers":[0]}"#,
+        r#"{"rulers":[401]}"#,
+        r#"{"rulers":[100,80]}"#,
+        r#"{"rulers":[80,80]}"#,
+        r#"{"rulers":[10,20,30,40,50]}"#,
+        r#"{"formatOnSave":null}"#,
+    ] {
+        let plugin = manifest(editor);
+        assert!(plugin.definitions.is_empty(), "{editor}");
+        assert_eq!(plugin.languages.len(), 1, "{editor}");
+        assert_eq!(
+            plugin.problems,
+            [t!(
+                "config-plugin-invalid-entry",
+                field = "languages",
+                index = 1
+            )],
+            "{editor}"
+        );
+    }
+
+    let (unset, _) = crate::Config::parse("{}");
+    assert_eq!(&given.unset_in(&unset), given);
+    let (set, problems) = crate::Config::parse(
+        r#"{"editor":{"tabWidth":4,"wordWrap":false,"rulers":[72]},"format":{"onSave":false}}"#,
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(
+        given.unset_in(&set),
+        EditorDefaults {
+            insert_spaces: Some(false),
+            ..EditorDefaults::default()
+        }
+    );
+}

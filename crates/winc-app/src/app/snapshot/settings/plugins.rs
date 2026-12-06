@@ -3,6 +3,7 @@
 mod commands;
 mod community;
 mod dialogs;
+mod editor_defaults;
 mod git;
 mod highlighting;
 mod inputs;

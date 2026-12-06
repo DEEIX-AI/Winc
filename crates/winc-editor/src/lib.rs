@@ -35,9 +35,9 @@ pub use document::large::LargeText;
 pub use document::lsp::Inlay;
 pub use document::progress::ReadProgress;
 pub use document::{
-    ByteEdit, COPY_LIMIT, DiskChange, Document, DocumentId, EDIT_LIMIT, LARGE_FILE, OpenError,
-    PictureState, PreviewKind, PreviewMode, Reading, TableState, TableView, Unsupported,
-    line_highlight_tokens, looks_binary, opens_as_large, size_text,
+    ByteEdit, COPY_LIMIT, DiskChange, Document, DocumentId, EDIT_LIMIT, LARGE_FILE,
+    LanguageDefaults, OpenError, PictureState, PreviewKind, PreviewMode, Reading, TableState,
+    TableView, Unsupported, line_highlight_tokens, looks_binary, opens_as_large, size_text,
 };
 pub use document::{editorconfig, encoding};
 pub use editing::command::Command;
@@ -89,8 +89,8 @@ pub struct Editor {
     align_columns: bool,
     /// 默认的制表符显示宽度（列）。
     ///
-    /// 只作用于未设置制表符宽度的文档；文档可经状态栏或 `.editorconfig` 覆盖，见
-    /// [`Self::active_tab_width`]。
+    /// 只作用于未设置制表符宽度的文档。文档可经状态栏、`.editorconfig` 或语言的编辑器默认值
+    /// 覆盖，见 [`Self::active_tab_width`]。
     pub tab_width: usize,
     /// 新打开的差异是否单栏显示。
     pub diff_unified: bool,
@@ -108,6 +108,8 @@ pub struct Editor {
     pub preview_defaults: [PreviewMode; PreviewKind::ALL.len()],
     next_id: u64,
     file_associations: Option<Box<winc_syntax::FileAssociations>>,
+    /// 各语言的编辑器默认值（见 [`Self::set_language_defaults`]）。
+    language_defaults: Option<LanguageDefaults>,
 }
 
 impl Default for Editor {
@@ -127,6 +129,7 @@ impl Default for Editor {
             preview_defaults: [PreviewMode::Source; PreviewKind::ALL.len()],
             next_id: 0,
             file_associations: None,
+            language_defaults: None,
         }
     }
 }
@@ -580,6 +583,7 @@ impl Editor {
         }
         document.set_all_locked(self.all_locked);
         document.set_align_columns(self.align_columns);
+        document.set_language_defaults(self.language_defaults.clone());
         document.claim_view(self.panes.focused);
         let index = self.panes.shown;
         self.documents.insert(index, document);
@@ -599,6 +603,21 @@ impl Editor {
         let mut changed = false;
         for doc in &mut self.documents {
             changed |= doc.update_language(self.file_associations.as_deref());
+        }
+        changed
+    }
+
+    /// 换用各语言的编辑器默认值表，之后打开的文档也一样。返回是否有打开的文档的默认值改变。
+    ///
+    /// 文档在语言改变时按同一张表重新查找，见 [`Document::editor_defaults`]。
+    pub fn set_language_defaults(&mut self, table: Option<LanguageDefaults>) -> bool {
+        if self.language_defaults.as_deref() == table.as_deref() {
+            return false;
+        }
+        self.language_defaults = table;
+        let mut changed = false;
+        for doc in &mut self.documents {
+            changed |= doc.set_language_defaults(self.language_defaults.clone());
         }
         changed
     }
@@ -1034,6 +1053,7 @@ fn replace_document(
     fresh.set_locked(slot.is_locked());
     fresh.set_all_locked(slot.all_locked());
     fresh.set_align_columns(slot.aligns_columns());
+    fresh.set_language_defaults(slot.language_defaults().cloned());
     fresh.adopt_parked(slot);
     *slot = fresh;
 }

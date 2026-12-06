@@ -6,6 +6,10 @@ use winc_syntax::{LanguageDefinition, definition::Def};
 
 use super::{FileTypes, Json, file_types, language, relative_path, strings, text_field, valid_id};
 
+mod editor;
+
+pub use editor::EditorDefaults;
+
 /// 插件定义的一种语言及其词法规则文件。
 #[derive(Debug, Clone)]
 pub struct PluginLanguage {
@@ -13,6 +17,8 @@ pub struct PluginLanguage {
     pub definition: LanguageDefinition,
     /// 词法规则文件路径。路径无效时保留语言并给出错误。
     pub grammar: Option<Result<PathBuf, String>>,
+    /// 清单为该语言给出的编辑器默认值。
+    pub editor: EditorDefaults,
     provided: Vec<String>,
 }
 
@@ -85,6 +91,7 @@ pub(super) fn parse(item: &Json) -> Option<Entry> {
         language: id,
         extensions,
         file_names,
+        editor,
     } = file_types(item, id)?;
     let grammar = item.get("grammar").map(|value| {
         value
@@ -163,6 +170,7 @@ pub(super) fn parse(item: &Json) -> Option<Entry> {
     Some(Entry::Definition(Box::new(PluginLanguage {
         definition,
         grammar,
+        editor,
         provided,
     })))
 }

@@ -333,14 +333,19 @@ impl App {
     /// 是否需要在保存（`⌘S`）前对文档 `id` 先执行 `task`；`project` 是项目设置。
     ///
     /// 条件是：开启了对应的开关，且该语言没有被排除（被排除的语言修复和格式化都不做）。
-    /// 项目设置（`.winc/config.json`）优先于用户设置，项目中排除的语言同样不做。
+    /// 项目设置（`.winc/config.json`）优先于用户设置，项目中排除的语言同样不做。两者都没有
+    /// 设置「保存时格式化」时，取文档语言的编辑器默认值。
     fn on_save_with(&self, project: Option<&Config>, task: Task, id: DocumentId) -> bool {
         let Some(doc) = self.editor.document(id) else {
             return false;
         };
         let language = doc.highlighter.language().id;
         let switch = |config: &Config| save_switch(config, task);
-        let on = project.and_then(switch).or(switch(&self.config));
+        let fallback = match task {
+            Task::Format => doc.editor_defaults().format_on_save,
+            Task::Fix => None,
+        };
+        let on = (project.and_then(switch).or(switch(&self.config))).or(fallback);
         let excluded =
             |config: &Config| config.format_on_save_exclude.iter().any(|l| l == language);
         on == Some(true) && !excluded(&self.config) && !project.is_some_and(excluded)

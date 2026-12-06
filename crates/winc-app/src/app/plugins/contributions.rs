@@ -32,6 +32,7 @@ pub(in crate::app) struct Contributions {
     pub(super) snippets: SnippetIndex,
     pub(super) reads_selection: bool,
     pub(super) on_save: Vec<super::save_commands::OnSaveCommand>,
+    pub(super) editor: super::editor_defaults::EditorTable,
 }
 
 /// 声明了可记住输入的已启用插件。
@@ -173,6 +174,7 @@ impl Contributions {
         let WindowLanguages {
             lookup: languages,
             definitions,
+            indented,
             syntax,
         } = collect_languages(
             source_plugins
@@ -364,6 +366,14 @@ impl Contributions {
                     problems.push(conflict("languages", name));
                 }
             }
+            super::editor_defaults::add(
+                &mut out.editor,
+                plugin,
+                &definitions[index],
+                lookup,
+                &indented,
+                problems,
+            );
             for (field, tools) in [
                 ("languageServers", &plugin.language_servers),
                 ("formatters", &plugin.formatters),
@@ -657,6 +667,7 @@ impl App {
         {
             self.picker_refresh();
         }
+        self.refresh_language_defaults();
         self.discard_inactive_plugin_runs();
         self.reconcile_plugin_input();
         if self.settings.open {

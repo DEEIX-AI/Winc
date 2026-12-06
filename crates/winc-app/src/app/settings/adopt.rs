@@ -37,6 +37,10 @@ impl App {
             old.sticky_scroll != new.sticky_scroll,
         );
         let align = (old.align_columns != new.align_columns).then_some(new.align_columns);
+        let defaults = old.tab_width != new.tab_width
+            || old.word_wrap != new.word_wrap
+            || old.editor_rulers != new.editor_rulers
+            || old.format_on_save != new.format_on_save;
         let images = old.markdown_remote_images != new.markdown_remote_images;
         let minimap = old.minimap != new.minimap
             || old.line_numbers != new.line_numbers
@@ -104,6 +108,9 @@ impl App {
         }
         if extension_languages {
             self.extension_languages_changed();
+        }
+        if defaults {
+            self.refresh_language_defaults();
         }
         if wrap {
             self.word_wrap_changed();

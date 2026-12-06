@@ -42,6 +42,8 @@ use winc_preview::table::Table;
 
 mod brackets;
 pub(crate) mod content;
+mod defaults;
+pub use defaults::LanguageDefaults;
 pub(crate) mod diagnostics;
 pub(crate) mod disk;
 pub mod editorconfig;
@@ -577,6 +579,8 @@ pub struct Document {
     pub(crate) parked: Parked,
     /// CSV、TSV 是否按列对齐显示（见 [`Editor::set_align_columns`](crate::Editor)）。
     align_columns: bool,
+    /// 窗口给出的各语言编辑器默认值，以及按当前语言查得的一项。
+    defaults: defaults::Defaults,
     /// 表格的分隔符（[`Document::delimiter`]），按（版本、语言）缓存。
     delimiter_memo: Cell<Option<(u64, &'static str, Option<char>)>>,
     /// CSV、TSV 按列对齐时每一列的起始位置，按（版本、Tab 宽度）缓存。
@@ -704,6 +708,7 @@ impl Document {
             marks: Marks::default(),
             parked: Parked::default(),
             align_columns: true,
+            defaults: defaults::Defaults::default(),
             delimiter_memo: Cell::new(None),
             columns: None,
             column_widths: None,

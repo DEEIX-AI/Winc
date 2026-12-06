@@ -325,6 +325,7 @@ impl Document {
                 self.language_chosen,
                 self.editorconfig,
             ) = before;
+            self.lookup_defaults();
             self.revision += 1;
             self.columns = None;
         } else {

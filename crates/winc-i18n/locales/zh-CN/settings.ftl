@@ -669,6 +669,7 @@ settings-plugin-error = 错误
 settings-plugin-permission-process = 启动程序
 settings-plugin-permission-program = 启动 { $name }
 settings-plugin-permissions = 权限：{ $permissions }
+settings-plugin-editor-defaults = 编辑器默认值：{ $languages }
 settings-plugin-enable = 要开启 { $name } 吗？
 settings-plugin-enable-button = 开启
 settings-plugin-permission-detail = 此插件可以使用您的账户启动程序，并在已连接的主机上运行命令。

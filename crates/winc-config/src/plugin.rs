@@ -31,7 +31,7 @@ pub use dialogs::{
 pub use git::{PluginGitUrlError, valid_git_url, validate_git_url};
 pub use inputs::{Input, InputType, MAX_INPUTS};
 pub use interface::{Button, ButtonLocation, Menu, MenuLocation};
-pub use languages::PluginLanguage;
+pub use languages::{EditorDefaults, PluginLanguage};
 pub use locales::{
     LocaleTable, LocaleTables, MAX_LOCALE_BYTES, MAX_LOCALE_FILES, locale_reference,
     locale_tag_from_file_name, parse_locale_table, parse_locale_tag,
@@ -107,6 +107,8 @@ pub struct FileTypes {
     pub extensions: Vec<String>,
     /// 完整文件名。
     pub file_names: Vec<String>,
+    /// 条目为该语言给出的编辑器默认值。
+    pub editor: EditorDefaults,
 }
 
 /// 一种语言使用的工具命令。
@@ -637,10 +639,15 @@ fn file_types(item: &Json, language: String) -> Option<FileTypes> {
     {
         return None;
     }
+    let editor = match item.get("editor") {
+        Some(value) => EditorDefaults::parse(value)?,
+        None => EditorDefaults::default(),
+    };
     Some(FileTypes {
         language,
         extensions,
         file_names,
+        editor,
     })
 }
 

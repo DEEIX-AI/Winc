@@ -1,0 +1,128 @@
+//! 插件为各语言给出的编辑器默认值：合并、按用户设置筛选，以及交给文档。
+
+use std::collections::BTreeSet;
+
+use winc_config::plugin::EditorDefaults;
+use winc_editor::Document;
+use winc_syntax::Language;
+
+use super::*;
+use crate::layout::Setting;
+
+/// 已启用插件给出的各语言编辑器默认值，键为语言标识。
+pub(super) type EditorTable = BTreeMap<&'static str, EditorDefaults>;
+
+/// 把插件 `plugin` 为各语言给出的编辑器默认值并入 `table`。
+///
+/// `own` 是该插件在本窗口生效的语言定义，`lookup` 按标识查找本窗口的语言，`indented` 是指定了
+/// 缩进单位的插件语言。同一语言的同一项已由先处理的条目给出时，后一条目的该项不生效并记入
+/// `problems`。插件按标识的字典序处理，因此字典序在前的插件生效。指定了缩进单位的语言不采用
+/// `insertSpaces`。
+pub(super) fn add(
+    table: &mut EditorTable,
+    plugin: &Plugin,
+    own: &[&'static Language],
+    lookup: impl Fn(&str) -> Option<&'static Language>,
+    indented: &BTreeSet<&'static str>,
+    problems: &mut Vec<String>,
+) {
+    let defined = plugin.definitions.iter().filter_map(|spec| {
+        let id = spec.definition.id.as_str();
+        let language = own.iter().copied().find(|language| language.id == id)?;
+        Some((language, &spec.editor))
+    });
+    let added = (plugin.languages.iter())
+        .filter_map(|files| Some((lookup(&files.language)?, &files.editor)));
+    for (language, given) in defined.chain(added) {
+        let mut defaults = given.clone();
+        if has_indent_unit(language, indented) {
+            defaults.insert_spaces = None;
+        }
+        if defaults.is_empty() {
+            continue;
+        }
+        let entry = table.entry(language.id).or_default();
+        for key in entry.merge(&defaults) {
+            let field = format!("editor.{key}");
+            problems.push(t!(
+                "settings-plugin-conflict",
+                field = field.as_str(),
+                target = language.id
+            ));
+        }
+    }
+}
+
+/// 语言是否指定了缩进单位。插件语言按清单和语法定义判断，内置语言的缩进单位与纯文本不同时
+/// 视为已指定。
+fn has_indent_unit(language: &Language, indented: &BTreeSet<&'static str>) -> bool {
+    indented.contains(language.id)
+        || winc_syntax::by_id("text").is_some_and(|plain| language.indent_unit != plain.indent_unit)
+}
+
+/// 返回文档 `doc` 显示的长行参考线。用户设置了参考线时用用户的，否则取文档语言的编辑器默认值。
+pub(crate) fn rulers<'a>(config: &'a Config, doc: &'a Document) -> &'a [usize] {
+    if config.editor_rulers.is_empty() {
+        doc.editor_defaults().rulers.as_deref().unwrap_or_default()
+    } else {
+        &config.editor_rulers
+    }
+}
+
+impl App {
+    /// 按插件贡献和用户设置重建各语言的编辑器默认值表，并交给编辑器中的文档。
+    ///
+    /// 在插件贡献或设置改变后调用。用户在配置中设置了的项不进入表中。文档查得的默认值改变时
+    /// 重新排版，使自动换行和制表符宽度随之生效。
+    pub(in crate::app) fn refresh_language_defaults(&mut self) {
+        let config = &self.config;
+        let table: BTreeMap<String, EditorDefaults> = (self.contributions().into_iter())
+            .flat_map(|active| &active.editor)
+            .filter_map(|(id, defaults)| {
+                let defaults = defaults.unset_in(config);
+                (!defaults.is_empty()).then(|| ((*id).to_owned(), defaults))
+            })
+            .collect();
+        let table = (!table.is_empty()).then(|| Arc::new(table));
+        if self.editor.set_language_defaults(table) {
+            self.scroll.glide = None;
+            self.relayout();
+            self.request_redraw();
+        }
+    }
+
+    /// 返回插件 `plugin` 给出了编辑器默认值的语言的显示名称，按清单中的顺序排列，不重复。
+    ///
+    /// 插件定义的语言用清单中的名称，其他语言按本窗口的语言查找名称，找不到时显示标识。
+    pub(super) fn editor_default_languages(&self, plugin: &Plugin) -> Vec<String> {
+        let defined = (plugin.definitions.iter())
+            .filter(|spec| !spec.editor.is_empty())
+            .map(|spec| spec.definition.name.clone());
+        let added = (plugin.languages.iter())
+            .filter(|files| !files.editor.is_empty())
+            .map(|files| match self.editor.find_language(&files.language) {
+                Some(language) => language.name.to_owned(),
+                None => files.language.clone(),
+            });
+        let mut names: Vec<String> = Vec::new();
+        for name in defined.chain(added) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    }
+
+    /// 当前文档是否自动换行。用户设置优先，没有设置时取文档语言的编辑器默认值。
+    pub(in crate::app) fn word_wrap_on(&self) -> bool {
+        let defaults = || self.editor.active()?.editor_defaults().word_wrap;
+        self.config.word_wrap.or_else(defaults) == Some(true)
+    }
+
+    /// 切换自动换行。以当前文档生效的值为准：用户没有设置时，先写入生效的值再切换。
+    pub(in crate::app) fn toggle_word_wrap(&mut self) {
+        let on = self.word_wrap_on();
+        self.config.word_wrap.get_or_insert(on);
+        self.settings_toggle(Setting::WordWrap);
+    }
+}
