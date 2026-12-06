@@ -12,48 +12,46 @@ use std::path::Path;
 use ropey::Rope;
 use winc_syntax::{Highlighter, Language, Token, TokenKind};
 
-use super::definition::{Finder, is_text};
+use super::definition::{Finder, is_text, mask_tokens};
 use super::symbols::{self, SymbolKind};
 use crate::editing::scopes::FoldRange;
 
-/// 返回 `text` 中各位置（行号，列号，均从 0 起，列是字符偏移）所在 token 的类别；位置不在任何
-/// token 中时为 `None`。
-///
-/// 复用调用方持有的 `highlighter` 从文本开头推算各行的精确行首状态，供后续逐行校验复用缓存；
-/// `positions` 不必有序。
-fn token_kinds(
+/// 按物理行单遍扫描 `matches`：每行只读取、着色与遮罩一次，按原顺序返回每个命中的判定结果。
+fn filter_matches(
     text: &Rope,
     language: &'static Language,
-    positions: &[(usize, usize)],
-    highlighter: &mut Highlighter,
-) -> Vec<Option<TokenKind>> {
-    let mut order: Vec<usize> = (0..positions.len()).collect();
-    order.sort_by_key(|&i| positions[i]);
-    let mut kinds = vec![None; positions.len()];
+    matches: &[(usize, usize)],
+    out_of_bounds: bool,
+    mut judge: impl FnMut(usize, usize, Option<TokenKind>, &str, &str, &mut Highlighter) -> bool,
+) -> Vec<bool> {
+    let mut order: Vec<usize> = (0..matches.len()).collect();
+    order.sort_by_key(|&i| matches[i]);
+    let mut keep = vec![out_of_bounds; matches.len()];
+    let mut hl = Highlighter::new(language);
     let mut tokens: Vec<Token> = Vec::new();
-    let mut chars: Vec<char> = Vec::new();
-    let mut lexed = None;
+    let mut line_buf = String::new();
 
-    for i in order {
-        let (line, col) = positions[i];
+    for group in order.chunk_by(|&a, &b| matches[a].0 == matches[b].0) {
+        let line = matches[group[0]].0;
         if line >= text.len_lines() {
             continue;
         }
-        if lexed != Some(line) {
-            let Some(state) = highlighter.state_at(text, line, usize::MAX) else {
-                continue;
-            };
-            chars.clear();
-            chars.extend(text.line(line).chars().filter(|&c| c != '\n' && c != '\r'));
-            winc_syntax::highlight_line(language, &chars, state, &mut tokens);
-            lexed = Some(line);
+        let state = hl.state_at(text, line, usize::MAX).unwrap_or_default();
+        line_buf.clear();
+        line_buf.extend(text.line(line).chunks());
+        line_buf.truncate(line_buf.trim_end_matches(['\n', '\r']).len());
+        winc_syntax::highlight_text(language, &line_buf, state, &mut tokens);
+        let masked = mask_tokens(&line_buf, &tokens);
+        for &i in group {
+            let col = matches[i].1;
+            let kind = tokens
+                .iter()
+                .find(|t| (t.start..t.end).contains(&col))
+                .map(|t| t.kind);
+            keep[i] = judge(line, col, kind, &line_buf, &masked, &mut hl);
         }
-        kinds[i] = tokens
-            .iter()
-            .find(|t| (t.start..t.end).contains(&col))
-            .map(|t| t.kind);
     }
-    kinds
+    keep
 }
 
 /// 判断搜索命中是否是某个名字的用法。
@@ -173,30 +171,33 @@ impl Filter {
         }
         // 样式表的类名、id 写在 HTML 的属性值里，这类语言中字符串里的名字同样是用法。
         let strings_count = self.origin.names_in_strings;
-        let mut hl = Highlighter::new(language);
-        let kinds = token_kinds(text, language, matches, &mut hl);
-        let mut line_text = String::new();
-        matches
-            .iter()
-            .zip(kinds)
-            .map(|(&(line, col), kind)| {
+        let mut chars: Vec<char> = Vec::new();
+        let mut chars_line = None;
+        filter_matches(
+            text,
+            language,
+            matches,
+            false,
+            |line, col, kind, line_text, masked, hl| {
                 let in_text = match kind {
                     Some(TokenKind::Comment) => true,
                     Some(TokenKind::String) => !strings_count,
                     _ => false,
                 };
-                if in_text || line >= text.len_lines() {
+                if in_text {
                     return false;
                 }
-                line_text.clear();
-                line_text.extend(text.line(line).chunks());
-                let chars: Vec<char> = line_text.trim_end_matches(['\n', '\r']).chars().collect();
+                if chars_line != Some(line) {
+                    chars.clear();
+                    chars.extend(line_text.chars());
+                    chars_line = Some(line);
+                }
                 self.is_name_at(&chars, col)
                     && !self
                         .finder
-                        .has_definition_at_col(text, line, &line_text, language, col, &mut hl)
-            })
-            .collect()
+                        .has_definition_at_col(text, line, line_text, col, hl, masked)
+            },
+        )
     }
 
     /// 判断各处定义的命中（行号，整个匹配起始的列号）是否算数，返回与 `matches` 一一对应的结果。
@@ -208,25 +209,18 @@ impl Filter {
         text: &Rope,
         matches: &[(usize, usize)],
     ) -> Vec<bool> {
-        let mut hl = Highlighter::new(language);
-        let kinds = token_kinds(text, language, matches, &mut hl);
-        let mut line_text = String::new();
-        kinds
-            .into_iter()
-            .zip(matches)
-            .map(|(kind, &(line, col))| {
-                if kind.is_some_and(is_text) {
-                    return false;
-                }
-                if line >= text.len_lines() {
-                    return true;
-                }
-                line_text.clear();
-                line_text.extend(text.line(line).chunks());
-                self.finder
-                    .confirms_match(text, line, &line_text, language, col, &mut hl)
-            })
-            .collect()
+        filter_matches(
+            text,
+            language,
+            matches,
+            true,
+            |line, col, kind, line_text, masked, hl| {
+                !kind.is_some_and(is_text)
+                    && self
+                        .finder
+                        .confirms_match(text, line, line_text, col, hl, masked)
+            },
+        )
     }
 
     /// `path` 文件的语言是否与发起查找的文件相关（见 [`Language::is_related`]）。

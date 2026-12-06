@@ -650,6 +650,13 @@ fn non_declaration_keyword_contexts_are_rejected_across_languages() {
             "struct Drop {};\nDrop payload;\n",
             Some((1, 5)),
         ),
+        ("a.c", "value", "int const *value;\n", Some((0, 11))),
+        (
+            "a.rs",
+            "INNER",
+            "thread_local!(static INNER: usize = 0);\n",
+            Some((0, 21)),
+        ),
         // Go / Shell 主力语言关键字冲突与通用非声明上下文。
         (
             "a.go",
@@ -688,6 +695,12 @@ fn non_declaration_keyword_contexts_are_rejected_across_languages() {
         ("a.php", "foo", "<?php function foo() {}\n", Some((0, 15))),
         ("a.sql", "Branded", "DROP TYPE Branded;\n", None),
         ("a.sql", "foo", "ALTER FUNCTION foo();\n", None),
+        (
+            "a.sql",
+            "add_one",
+            "CREATE OR ALTER FUNCTION dbo.add_one() RETURNS INT\n",
+            Some((0, 29)),
+        ),
     ];
     for (file, name, text, expected) in cases {
         let got: Vec<_> = definitions(file, name, text, false)
@@ -735,6 +748,12 @@ fn declarations_in_objects_callbacks_and_expressions() {
             Some((0, 25)),
         ),
         ("a.js", "f", "obj.use(function f() {});\n", Some((0, 17))),
+        (
+            "a.js",
+            "recur",
+            "use(function recur(n) { return recur(n); });\n",
+            Some((0, 13)),
+        ),
         ("a.js", "f", "(function f() {})()\n", Some((0, 10))),
         (
             "a.js",
@@ -786,6 +805,11 @@ fn type_aliases_preserve_local_and_namespace_scope() {
     assert_eq!(
         definitions("a.ts", "Branded", ns_ts, true),
         [(1, 14, Declaration, false)]
+    );
+    let c_local_const = "void f(void) {\n  int const value = 1;\n}\n";
+    assert_eq!(
+        definitions("a.c", "value", c_local_const, true),
+        [(1, 12, Binding, true)]
     );
 }
 

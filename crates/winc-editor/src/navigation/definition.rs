@@ -272,9 +272,9 @@ fn forms(name: &str, local: bool) -> Vec<(String, Form)> {
         )),
         // Makefile 的目标 `name: deps`、`name::`；`:=` 是赋值，不算。
         declaration(format!(r"^(?P<NAME>{escaped})\s*::?(?:\s|$)")),
-        // SQL 的 `CREATE TABLE name`、`CREATE OR REPLACE FUNCTION schema.name`，不区分大小写。
+        // SQL 的 `CREATE TABLE`、`CREATE OR REPLACE/ALTER FUNCTION schema.name`，不区分大小写。
         declaration(format!(
-            r#"\b(?i:create)\s+(?:(?i:or\s+replace)\s+)?(?:(?i:temp|temporary|unique|materialized)\s+)?(?i:table|view|function|procedure|index|trigger|type|schema|database|sequence)\s+(?:(?i:if\s+not\s+exists)\s+)?(?:[\w"`]+\.)*["`]?(?P<NAME>{escaped}){after}"#
+            r#"\b(?i:create)\s+(?:(?i:or\s+(?:replace|alter))\s+)?(?:(?i:temp|temporary|unique|materialized)\s+)?(?i:table|view|function|procedure|index|trigger|type|schema|database|sequence)\s+(?:(?i:if\s+not\s+exists)\s+)?(?:[\w"`]+\.)*["`]?(?P<NAME>{escaped}){after}"#
         )),
         // 用关键字引入的变量：`let mut x`、`var x`、Lua 的 `local x`、Perl 的 `my $x`。
         (
@@ -454,11 +454,11 @@ pub struct Finder {
     forms: Vec<(String, Form)>,
 }
 
-/// 校验单行候选时的临时上下文：要么无文件上下文（单行查询），要么同时具备语言、文本、
-/// 行号与词法缓存。
+/// 校验单行候选时的临时上下文：要么无文件上下文（单行查询），要么同时具备文本、
+/// 行号与词法缓存（语言由词法缓存持有）。
 struct MatchCtx<'a> {
     line: &'a str,
-    file: Option<(&'a Language, &'a Rope, usize, &'a mut Highlighter)>,
+    file: Option<(&'a Rope, usize, &'a mut Highlighter)>,
     masked: Option<Cow<'a, str>>,
 }
 
@@ -517,18 +517,20 @@ impl Finder {
         language: &'static Language,
     ) -> Option<Definition> {
         let mut hl = Highlighter::new(language);
-        self.find_first(line, Some((language, text, index, &mut hl)))
+        self.find_first(line, Some((text, index, &mut hl)))
     }
 
     /// 核对 `text` 第 `index` 行中起点为 `match_col`（字符偏移）的项目搜索命中是否包含有效定义。
+    ///
+    /// 复用调用方传入的本行词法遮罩 `masked`，避免同一物理行多命中重复着色。
     pub(crate) fn confirms_match(
         &self,
         text: &Rope,
         index: usize,
         line: &str,
-        language: &'static Language,
         match_col: usize,
         hl: &mut Highlighter,
+        masked: &str,
     ) -> bool {
         let line = line.trim_end_matches(['\n', '\r']);
         let Some(at) = col_to_byte(line, match_col) else {
@@ -539,8 +541,8 @@ impl Finder {
         };
         let mut ctx = MatchCtx {
             line,
-            file: Some((language, text, index, hl)),
-            masked: None,
+            file: Some((text, index, hl)),
+            masked: Some(Cow::Borrowed(masked)),
         };
         self.find_matching(&mut ctx, at, span.end(), |ns, ne| {
             ns >= span.start() && ne <= span.end()
@@ -554,9 +556,9 @@ impl Finder {
         text: &Rope,
         index: usize,
         line: &str,
-        language: &'static Language,
         name_col: usize,
         hl: &mut Highlighter,
+        masked: &str,
     ) -> bool {
         let line = line.trim_end_matches(['\n', '\r']);
         let Some(at) = self
@@ -569,8 +571,8 @@ impl Finder {
         };
         let mut ctx = MatchCtx {
             line,
-            file: Some((language, text, index, hl)),
-            masked: None,
+            file: Some((text, index, hl)),
+            masked: Some(Cow::Borrowed(masked)),
         };
         self.find_matching(&mut ctx, 0, at, |ns, _| ns == at)
             .is_some()
@@ -580,7 +582,7 @@ impl Finder {
     fn find_first(
         &self,
         line: &str,
-        file: Option<(&Language, &Rope, usize, &mut Highlighter)>,
+        file: Option<(&Rope, usize, &mut Highlighter)>,
     ) -> Option<Definition> {
         let line = line.trim_end_matches(['\n', '\r']);
         if !self.regex.is_match(line) {
@@ -653,7 +655,8 @@ impl Finder {
             kind: form.kind,
             indented: ctx.line.starts_with(char::is_whitespace),
         };
-        if let Some((lang, text, index, _)) = &ctx.file {
+        if let Some((text, index, hl)) = &ctx.file {
+            let lang = hl.language();
             let ok = match (form.check, def.kind) {
                 (Check::Enumerator, _) => in_enum(text, *index),
                 (Check::UntypedFunction, _) if matches!(lang.id, "c" | "objective-c") => {
@@ -690,9 +693,7 @@ impl Finder {
             } else {
                 line.contains(&self.name)
             };
-            if contains
-                && let Some(def) = self.find_first(&line, Some((language, text, i, &mut hl)))
-            {
+            if contains && let Some(def) = self.find_first(&line, Some((text, i, &mut hl))) {
                 found.push((i, def));
             }
         }
@@ -704,11 +705,11 @@ impl Finder {
 impl<'a> MatchCtx<'a> {
     /// 懒计算已将注释、字符串与转义替换为等字节空格的行文本，同时推进 `hl` 到当前行。
     fn code(&mut self) -> &str {
-        if let Some((lang, rope, i, hl)) = &mut self.file {
+        if let Some((rope, i, hl)) = &mut self.file {
             let line = self.line;
             self.masked.get_or_insert_with(|| {
                 let state = hl.state_at(*rope, *i, usize::MAX).unwrap_or_default();
-                mask_line(line, lang, state)
+                mask_line(line, hl.language(), state)
             })
         } else {
             self.line
@@ -755,7 +756,7 @@ impl<'a> MatchCtx<'a> {
                 .unwrap_or(tail.len());
         let kw = &self.line[whole_start..kw_end];
         let before_raw = &self.line[..whole_start];
-        let lang_id = self.file.as_ref().map(|(l, ..)| l.id);
+        let lang_id = self.file.as_ref().map(|(_, _, hl)| hl.language().id);
         let foreign_kw = matches!(
             (lang_id, kw),
             (Some("go"), kw) if !matches!(kw, "func" | "type" | "const" | "struct" | "interface")
@@ -796,13 +797,15 @@ impl<'a> MatchCtx<'a> {
         if bad_prefix || in_generic {
             return true;
         }
-        if let Some((head, inside)) = unclosed_opener(stmt, b'(', b')')
-            && (is_import_export_head(head)
-                || (!(kw.starts_with("def") && inside.trim().is_empty())
-                    && kw != "function"
-                    && !class_expr))
-        {
-            return true;
+        if let Some((head, inside)) = unclosed_opener(stmt, b'(', b')') {
+            let rust_macro =
+                head.trim_end().ends_with('!') && lang_id.is_none_or(|id| id == "rust");
+            let lisp_def = kw.starts_with("def") && inside.trim().is_empty();
+            if is_import_export_head(head, b'(')
+                || (!rust_macro && !lisp_def && kw != "function" && !class_expr)
+            {
+                return true;
+            }
         }
         self.import_list_entry(whole_start, kw_end, name_end)
     }
@@ -824,11 +827,11 @@ impl<'a> MatchCtx<'a> {
         {
             return false;
         }
-        let Some((lang, text, line, hl)) = &self.file else {
+        let Some((text, line, hl)) = &self.file else {
             return unclosed_opener(before_kw, b'{', b'}')
-                .is_some_and(|(h, _)| is_import_export_head(h));
+                .is_some_and(|(h, _)| is_import_export_head(h, b'{'));
         };
-        in_import_or_export_list(text, *line, lang, kw, before_kw, hl)
+        in_import_or_export_list(text, *line, kw, before_kw, hl)
     }
 }
 
@@ -884,19 +887,19 @@ fn return_type_above(text: &Rope, index: usize) -> bool {
 /// （乘法、按位与）。
 fn not_a_type(type_part: &str) -> bool {
     let words = type_part.trim_end_matches(|c: char| c.is_whitespace() || c == '*' || c == '&');
-    let parts: Vec<&str> = words
-        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .filter(|w| !w.is_empty())
-        .collect();
-    let Some((last, earlier)) = parts.split_last() else {
+    let mut parts = words
+        .rsplit(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty());
+    let Some(last) = parts.next() else {
         return false;
     };
-    if (IMPORT_SPEC_KEYWORDS.contains(last) && !earlier.is_empty())
-        || NOT_TYPES.iter().any(|bad| last.eq_ignore_ascii_case(bad))
-        || earlier.iter().any(|w| {
-            NON_DECL_BEFORE_KEYWORD
-                .iter()
-                .any(|bad| w.eq_ignore_ascii_case(bad))
+    let keyword = IMPORT_SPEC_KEYWORDS.contains(&last);
+    if NOT_TYPES.iter().any(|bad| last.eq_ignore_ascii_case(bad))
+        || parts.any(|w| {
+            (keyword && matches!(w, "export" | "declare"))
+                || NON_DECL_BEFORE_KEYWORD
+                    .iter()
+                    .any(|bad| w.eq_ignore_ascii_case(bad))
         })
     {
         return true;
@@ -917,12 +920,12 @@ fn not_a_type(type_part: &str) -> bool {
 fn mask_line<'a>(line: &'a str, language: &Language, state: LineState) -> Cow<'a, str> {
     let mut tokens = Vec::new();
     winc_syntax::highlight_text(language, line, state, &mut tokens);
-    let masked = |k: TokenKind| {
-        matches!(
-            k,
-            TokenKind::Comment | TokenKind::String | TokenKind::Escape
-        )
-    };
+    mask_tokens(line, &tokens)
+}
+
+/// 根据已生成的词法 `tokens`，将 `line` 中的注释、字符串和转义替换为等字节空格。
+pub(crate) fn mask_tokens<'a>(line: &'a str, tokens: &[winc_syntax::Token]) -> Cow<'a, str> {
+    let masked = |kind| is_text(kind) || kind == TokenKind::Escape;
     if !tokens.iter().any(|t| masked(t.kind)) {
         return Cow::Borrowed(line);
     }
@@ -959,16 +962,18 @@ fn unclosed_opener(before: &str, open: u8, close: u8) -> Option<(&str, &str)> {
     None
 }
 
-/// 列表左括号左侧的头部 `head` 是否为导入或重导出列表头。
-fn is_import_export_head(head: &str) -> bool {
+/// 列表左括号 `open`（`{` 或 `(`）左侧的头部 `head` 是否为导入或重导出列表头。
+///
+/// `use` 和 `export` 列表只匹配 `{`（避免把普通函数调用 `use(function ...)` 当作导入）。
+fn is_import_export_head(head: &str, open: u8) -> bool {
     let stmt = head.rsplit([';', '{', '}']).next().unwrap_or(head).trim();
     let mut words = stmt.split_whitespace();
-    matches!(
-        (words.next(), words.next(), words.next()),
-        (Some("import" | "use"), ..)
-            | (Some("export"), None, None)
-            | (Some("export"), Some("type"), None)
-    )
+    match (words.next(), words.next(), words.next()) {
+        (Some("import"), ..) => true,
+        (Some("use"), ..) if open == b'{' => true,
+        (Some("export"), None, None) | (Some("export"), Some("type"), None) if open == b'{' => true,
+        _ => false,
+    }
 }
 
 /// `text` 第 `line` 行是否位于导入或重导出列表内（含单行、多行、换行 `{` 与裸换行
@@ -976,11 +981,11 @@ fn is_import_export_head(head: &str) -> bool {
 fn in_import_or_export_list(
     text: &Rope,
     line: usize,
-    language: &Language,
     kw: &str,
     before_kw: &str,
     hl: &Highlighter,
 ) -> bool {
+    let language = hl.language();
     let start = line.saturating_sub(ENUM_SCAN_LINES);
     let (mut braces, mut parens) = (0usize, 0usize);
     let mut line_buf = String::new();
@@ -1021,7 +1026,7 @@ fn in_import_or_export_list(
                 b'{' | b'(' => {
                     let head = code[..at].trim();
                     if !head.is_empty() {
-                        return is_import_export_head(head);
+                        return is_import_export_head(head, b);
                     }
                     // 左括号独占一行（`import\n{ type Foo }`）：列表头是往上第一处非空代码行。
                     let mut prev_buf = String::new();
@@ -1032,7 +1037,7 @@ fn in_import_or_export_list(
                         let prev_code =
                             mask_line(prev_buf.trim_end_matches(['\n', '\r']), language, state);
                         if !prev_code.trim().is_empty() {
-                            return is_import_export_head(&prev_code);
+                            return is_import_export_head(&prev_code, b);
                         }
                     }
                     return false;

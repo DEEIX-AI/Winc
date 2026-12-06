@@ -300,6 +300,12 @@ fn object_and_member_callbacks_keep_definitions_out_of_usages() {
             17,
             34,
         ),
+        (
+            "use(function pick(x) { return pick(x); });\npick(1);",
+            0,
+            13,
+            30,
+        ),
     ] {
         let final_line = if line == 0 { 1 } else { 3 };
         assert_eq!(
@@ -317,4 +323,19 @@ fn object_and_member_callbacks_keep_definitions_out_of_usages() {
             "{text:?}"
         );
     }
+    // 同一物理行包含多个同名具名回调与注释时，逐个命中均正确确认。
+    let multi = "a(function pick() {}); /* function pick() {} */ b(function pick() {}); c(function pick() {});";
+    assert_eq!(
+        definition_names("a.js", "pick", multi),
+        [(0, 11), (0, 59), (0, 82)]
+    );
+    assert_eq!(
+        judge("a.js", "a.js", "pick", multi),
+        [
+            (0, 11, false),
+            (0, 35, false),
+            (0, 59, false),
+            (0, 82, false)
+        ]
+    );
 }
