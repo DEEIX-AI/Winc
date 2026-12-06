@@ -6,12 +6,14 @@ use winc_i18n::t;
 
 use crate::{Json, RunConfig, compare_versions, run};
 
+mod git;
 mod languages;
 mod permissions;
 mod settings;
 mod snippets;
 mod variables;
 
+pub use git::{PluginGitUrlError, valid_git_url, validate_git_url};
 pub use languages::PluginLanguage;
 pub use permissions::{Permission, permits, permits_tool, plain_program};
 pub use settings::{Setting, SettingType, setting_text};

@@ -102,6 +102,10 @@ pub enum MenuCommand {
     PickPluginFolder,
     /// 选择要安装的插件压缩包。
     PickPluginArchive,
+    /// 从 Git 地址安装插件。
+    InstallPluginGit,
+    /// 从已记录的 Git 地址更新插件。
+    UpdatePluginFromGit,
     /// 用文件管理器打开插件目录。
     OpenPluginFolder,
     /// 移除插件。
@@ -805,6 +809,8 @@ impl MenuCommand {
             MenuCommand::PluginGrant(..) | MenuCommand::PluginChoice(_) => "",
             MenuCommand::PickPluginFolder => t!("settings-plugin-pick-folder"),
             MenuCommand::PickPluginArchive => t!("settings-plugin-pick-archive"),
+            MenuCommand::InstallPluginGit => t!("settings-plugin-install-git"),
+            MenuCommand::UpdatePluginFromGit => t!("settings-plugin-update-git"),
             MenuCommand::OpenPluginFolder => t!("settings-plugin-open-folder"),
             MenuCommand::RemovePlugin => t!("settings-plugin-remove"),
             MenuCommand::ImportThemeFile => t!("theme-import-file"),

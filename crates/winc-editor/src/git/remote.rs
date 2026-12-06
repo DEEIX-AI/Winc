@@ -135,6 +135,39 @@ fn parse_remotes(text: &str) -> Vec<Remote> {
         .collect()
 }
 
+/// 返回克隆插件仓库使用的命令行参数。
+///
+/// 只允许 `https` 协议，浅克隆默认分支，不拉取标签与子模块。
+fn plugin_clone_args<'a>(url: &'a str, dir: &'a str) -> Vec<&'a str> {
+    plugin_clone_args_with(url, dir, false)
+}
+
+fn plugin_clone_args_with<'a>(url: &'a str, dir: &'a str, allow_file: bool) -> Vec<&'a str> {
+    let mut args = vec![
+        "-c",
+        "protocol.allow=never",
+        "-c",
+        "protocol.https.allow=always",
+        "-c",
+        "submodule.recurse=false",
+    ];
+    if allow_file {
+        args.extend(["-c", "protocol.file.allow=always"]);
+    }
+    args.extend([
+        "clone",
+        "--progress",
+        "--depth=1",
+        "--single-branch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--",
+        url,
+        dir,
+    ]);
+    args
+}
+
 impl Git {
     /// 在目录 `dir` 中初始化仓库，返回 `git` 的结论。
     ///
@@ -184,6 +217,115 @@ impl Git {
         cancel: &Cancel,
         progress: impl Fn(u8) + Send + Sync + 'static,
     ) -> Result<String, String> {
+        let args = [
+            "-c",
+            "protocol.ext.allow=never",
+            "clone",
+            "--progress",
+            "--",
+            url,
+            dir,
+        ];
+        self.run_clone(parent, dir, &args, cancel, |_| {}, progress)
+    }
+
+    /// 浅克隆本机插件仓库到 `parent` 下的 `dir`，返回克隆得到的 `HEAD` 完整提交号。
+    ///
+    /// 只在本机执行，只允许 `https` 协议，禁用终端交互提示与 LFS 过滤，不拉取标签与子模块。
+    /// 由 `cancel` 取消时终止 `git` 并清理目标目录。
+    ///
+    /// # Errors
+    ///
+    /// 本机没有可用 `git`、协议不被允许、克隆失败、已取消或无法读取 `HEAD` 时返回原因。
+    pub fn clone_plugin(
+        &self,
+        parent: &Path,
+        url: &str,
+        dir: &str,
+        cancel: &Cancel,
+        progress: impl Fn(u8) + Send + Sync + 'static,
+    ) -> Result<String, String> {
+        self.clone_plugin_inner(parent, url, dir, false, cancel, progress)
+    }
+
+    /// 与 [`Git::clone_plugin`] 相同，但在测试中额外允许 `file` 协议。
+    ///
+    /// # Errors
+    ///
+    /// 与 [`Git::clone_plugin`] 相同。
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn clone_plugin_allowing_file(
+        &self,
+        parent: &Path,
+        url: &str,
+        dir: &str,
+        cancel: &Cancel,
+        progress: impl Fn(u8) + Send + Sync + 'static,
+    ) -> Result<String, String> {
+        self.clone_plugin_inner(parent, url, dir, true, cancel, progress)
+    }
+
+    fn clone_plugin_inner(
+        &self,
+        parent: &Path,
+        url: &str,
+        dir: &str,
+        allow_file: bool,
+        cancel: &Cancel,
+        progress: impl Fn(u8) + Send + Sync + 'static,
+    ) -> Result<String, String> {
+        if !self.local || !locate::runs_here(parent) {
+            return Err(Unavailable::NotInstalled.to_string());
+        }
+        let args = if allow_file {
+            plugin_clone_args_with(url, dir, true)
+        } else {
+            plugin_clone_args(url, dir)
+        };
+        let git = self.clone().with_askpass(None);
+        git.run_clone(
+            parent,
+            dir,
+            &args,
+            cancel,
+            |command| {
+                command
+                    .env("GIT_TERMINAL_PROMPT", "0")
+                    .env("GIT_LFS_SKIP_SMUDGE", "1");
+            },
+            progress,
+        )?;
+        let target = parent.join(dir);
+        match git.head_commit(&target, cancel) {
+            Ok(commit) => Ok(commit),
+            Err(error) => {
+                let _ = winc_backend::fs::remove_all(&target);
+                Err(error)
+            }
+        }
+    }
+
+    fn head_commit(&self, root: &Path, cancel: &Cancel) -> Result<String, String> {
+        let mut command = self.command(root);
+        command.args(["rev-parse", "--verify", "--quiet", "HEAD"]);
+        let stdout = self.run(&mut command, STATUS_TIMEOUT, cancel)?;
+        let commit = String::from_utf8_lossy(&stdout).trim().to_owned();
+        if is_commit_hash(&commit) {
+            Ok(commit)
+        } else {
+            Err(winc_i18n::t!("git-status-unreadable").to_owned())
+        }
+    }
+
+    fn run_clone(
+        &self,
+        parent: &Path,
+        dir: &str,
+        args: &[&str],
+        cancel: &Cancel,
+        prepare: impl FnOnce(&mut Command),
+        progress: impl Fn(u8) + Send + Sync + 'static,
+    ) -> Result<String, String> {
         let target = parent.join(dir);
         let before =
             winc_backend::fs::read_dir(&target).map(|mut entries| entries.next().is_none());
@@ -201,16 +343,7 @@ impl Git {
             cancel: cancel.clone(),
             watch: Some(watch),
         };
-        let args = [
-            "-c",
-            "protocol.ext.allow=never",
-            "clone",
-            "--progress",
-            "--",
-            url,
-            dir,
-        ];
-        let result = self.run_controlled(parent, &args, Vec::new(), CLONE_TIMEOUT, |_| {}, control);
+        let result = self.run_controlled(parent, args, Vec::new(), CLONE_TIMEOUT, prepare, control);
         if result.is_err() && cancel.is_cancelled() && (absent || before.is_ok_and(|empty| empty)) {
             let _ = winc_backend::fs::remove_all(&target);
             if !absent {

@@ -200,3 +200,54 @@ fn snippet_file_and_manifest_parsing() {
     ));
     assert_eq!(plugin.problems.len(), 6);
 }
+
+#[test]
+fn git_url_validation_accepts_https_with_host_and_rejects_other_forms() {
+    for url in [
+        "https://example.com/plugin.git",
+        "https://github.com/org/plugin",
+        "https://git.internal:8443/org/plugin.git",
+        "https://127.0.0.1:8080/plugin.git",
+        "https://[::1]:8443/plugin.git",
+        "https://example.com",
+    ] {
+        assert_eq!(validate_git_url(url), Ok(()), "{url}");
+        assert!(valid_git_url(url), "{url}");
+    }
+
+    for url in [
+        "",
+        "http://example.com/plugin.git",
+        "ssh://git@example.com/plugin.git",
+        "git@example.com:org/plugin.git",
+        "file:///tmp/plugin",
+        "ext::sh -c touch% /tmp/x",
+        "/tmp/plugin",
+        "./plugin",
+        r"C:\plugin",
+        "https://",
+        "https:///plugin.git",
+        "https://:443/plugin.git",
+        "https://-bad/plugin.git",
+        "https://../plugin.git",
+        "https://example.com/a b",
+    ] {
+        assert_eq!(
+            validate_git_url(url),
+            Err(PluginGitUrlError::HttpsRequired),
+            "{url}"
+        );
+    }
+
+    for url in [
+        "https://user:token@example.com/plugin.git",
+        "https://token@example.com/plugin.git",
+        "https://@example.com/plugin.git",
+    ] {
+        assert_eq!(
+            validate_git_url(url),
+            Err(PluginGitUrlError::UserInfoForbidden),
+            "{url}"
+        );
+    }
+}

@@ -281,6 +281,13 @@ fn sample() -> State {
                 granted: vec![],
             },
         )]),
+        plugin_sources: BTreeMap::from([(
+            "acme.zig".into(),
+            PluginSource {
+                url: "https://example.com/plugin.git".into(),
+                commit: "0123456789abcdef0123456789abcdef01234567".into(),
+            },
+        )]),
         trusted_repos: vec![(PathBuf::from("/a/项目"), u64::MAX - 1)],
         remote_keys: Vec::new(),
     };
@@ -961,4 +968,43 @@ fn commit_messages_keep_the_newest_without_repeats() {
         state.commit_messages.iter().filter(|m| *m == "m10").count(),
         1
     );
+}
+
+#[test]
+fn plugin_sources_ignore_invalid_urls_and_commits() {
+    let text = r#"{
+        "pluginSources": {
+            "acme.ok": {
+                "url": "https://example.com/plugin.git",
+                "commit": "0123456789abcdef0123456789abcdef01234567"
+            },
+            "acme.http": {
+                "url": "http://example.com/plugin.git",
+                "commit": "0123456789abcdef0123456789abcdef01234567"
+            },
+            "acme.secret": {
+                "url": "https://user:token@example.com/plugin.git",
+                "commit": "0123456789abcdef0123456789abcdef01234567"
+            },
+            "acme.file": {
+                "url": "file:///tmp/plugin",
+                "commit": "0123456789abcdef0123456789abcdef01234567"
+            },
+            "acme.badcommit": {
+                "url": "https://example.com/plugin.git",
+                "commit": "not-a-hash"
+            }
+        }
+    }"#;
+    let state = State::parse(text);
+    assert_eq!(
+        state.plugin_source("acme.ok"),
+        Some(&PluginSource {
+            url: "https://example.com/plugin.git".into(),
+            commit: "0123456789abcdef0123456789abcdef01234567".into(),
+        })
+    );
+    for id in ["acme.http", "acme.secret", "acme.file", "acme.badcommit"] {
+        assert_eq!(state.plugin_source(id), None, "{id}");
+    }
 }

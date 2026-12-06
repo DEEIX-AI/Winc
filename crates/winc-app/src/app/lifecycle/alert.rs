@@ -275,7 +275,9 @@ impl App {
         self.refresh_pointer_hover();
         self.update_cursor_icon();
         self.request_redraw();
-        if let Some(event) = (alert.done)(index, alert.checked) {
+        let event = (alert.done)(index, alert.checked);
+        drop(alert);
+        if let Some(event) = event {
             self.handle_event(event);
         }
     }

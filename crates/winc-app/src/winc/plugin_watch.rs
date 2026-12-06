@@ -31,6 +31,7 @@ impl PluginWatch {
                 return;
             }
             let dir = watch_path(&dir);
+            crate::app::plugins::cleanup_stale_temps(&dir);
             let dev = dev_dirs;
             // 每个目标单独登记，避免共用上级目录时互相解除监视。
             let mut watches: Vec<_> = std::iter::once(&dir)

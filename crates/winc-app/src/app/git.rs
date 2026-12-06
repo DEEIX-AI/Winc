@@ -79,7 +79,11 @@ impl SharedGit {
     /// 返回共用的 `git`，尚未找到时就地查找并写入；两个任务同时找到时保留先写入的结果。
     ///
     /// 第一次查找需要等待读取用户 shell 的环境，因此只在后台线程上调用。
-    fn resolve(&self, shell: &Shell, program: Option<&str>) -> Result<Git, Unavailable> {
+    pub(in crate::app) fn resolve(
+        &self,
+        shell: &Shell,
+        program: Option<&str>,
+    ) -> Result<Git, Unavailable> {
         if let Some(git) = self.get() {
             return Ok(git);
         }

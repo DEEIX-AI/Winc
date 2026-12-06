@@ -16,10 +16,11 @@ impl App {
     }
 
     pub(in crate::app) fn plugin_menu_entries(&self, path: &Path) -> Vec<MenuEntry> {
-        let mut entries = vec![
-            MenuEntry::Item(MenuCommand::OpenPluginFolder, true),
-            MenuEntry::Item(MenuCommand::RemovePlugin, true),
-        ];
+        let mut entries = vec![MenuEntry::Item(MenuCommand::OpenPluginFolder, true)];
+        if self.plugin_git_source_at(path).is_some() {
+            entries.push(MenuEntry::Item(MenuCommand::UpdatePluginFromGit, true));
+        }
+        entries.push(MenuEntry::Item(MenuCommand::RemovePlugin, true));
         if let Some(approval) = self.approval_at(path)
             && let Some(grants) =
                 self.state

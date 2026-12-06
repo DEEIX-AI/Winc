@@ -1,0 +1,221 @@
+//! 插件权限批准记录与 Git 安装来源在状态文件中的读写。
+
+use std::collections::BTreeMap;
+
+use super::State;
+use crate::json::Json;
+
+/// 用户批准的插件版本与权限记录。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PluginApproval {
+    pub version: String,
+    pub declared: Vec<crate::plugin::Permission>,
+    pub granted: Vec<crate::plugin::Permission>,
+}
+
+/// 从 Git 仓库安装的插件来源信息。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginSource {
+    /// 克隆插件所使用的 `https://` 地址。
+    pub url: String,
+    /// 克隆时的 `HEAD` 提交号。
+    pub commit: String,
+}
+
+fn valid_commit(commit: &str) -> bool {
+    (4..=64).contains(&commit.len()) && commit.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// 从状态文件的根对象读出 `approvedPlugins`。
+pub(super) fn read_approved_plugins(
+    root: &BTreeMap<String, Json>,
+) -> BTreeMap<String, PluginApproval> {
+    root.get("approvedPlugins")
+        .and_then(Json::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(id, item)| {
+            if !crate::plugin::valid_id(id) {
+                return None;
+            }
+            let version = item.get("version")?.as_str()?.to_owned();
+            let read = |value: &Json| {
+                value
+                    .as_array()?
+                    .iter()
+                    .map(crate::plugin::Permission::from_json)
+                    .collect::<Option<Vec<_>>>()
+            };
+            let declared = read(item.get("permissions")?)?;
+            let mut granted = match item.get("granted") {
+                Some(value) => read(value)?,
+                None => declared.clone(),
+            };
+            granted.retain(|permission| declared.contains(permission));
+            Some((
+                id.clone(),
+                PluginApproval {
+                    version,
+                    declared,
+                    granted,
+                },
+            ))
+        })
+        .collect()
+}
+
+/// 从状态文件的根对象读出 `pluginSources`。
+pub(super) fn read_plugin_sources(root: &BTreeMap<String, Json>) -> BTreeMap<String, PluginSource> {
+    root.get("pluginSources")
+        .and_then(Json::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(id, item)| {
+            if !crate::plugin::valid_id(id) {
+                return None;
+            }
+            let url = item
+                .get("url")?
+                .as_str()
+                .filter(|url| crate::plugin::valid_git_url(url))?;
+            let commit = item
+                .get("commit")?
+                .as_str()
+                .filter(|commit| valid_commit(commit))?;
+            Some((
+                id.clone(),
+                PluginSource {
+                    url: url.to_owned(),
+                    commit: commit.to_owned(),
+                },
+            ))
+        })
+        .collect()
+}
+
+/// 返回 `approvedPlugins` 在状态文件中的 JSON 表示。
+pub(super) fn approved_plugins_json(approved: &BTreeMap<String, PluginApproval>) -> Option<Json> {
+    if approved.is_empty() {
+        return None;
+    }
+    let plugins = approved.iter().map(|(id, approval)| {
+        let permissions = |list: &[crate::plugin::Permission]| {
+            Json::Array(
+                list.iter()
+                    .map(crate::plugin::Permission::to_json)
+                    .collect(),
+            )
+        };
+        let item = Json::object([
+            ("version", Json::String(approval.version.clone())),
+            ("permissions", permissions(&approval.declared)),
+            ("granted", permissions(&approval.granted)),
+        ]);
+        (id.as_str(), item)
+    });
+    Some(Json::object(plugins))
+}
+
+/// 返回 `pluginSources` 在状态文件中的 JSON 表示。
+pub(super) fn plugin_sources_json(sources: &BTreeMap<String, PluginSource>) -> Option<Json> {
+    if sources.is_empty() {
+        return None;
+    }
+    let items = sources.iter().map(|(id, source)| {
+        let item = Json::object([
+            ("url", Json::String(source.url.clone())),
+            ("commit", Json::String(source.commit.clone())),
+        ]);
+        (id.as_str(), item)
+    });
+    Some(Json::object(items))
+}
+
+impl State {
+    /// 返回此版本和权限声明已获批准的权限子集。
+    pub fn plugin_grants(
+        &self,
+        id: &str,
+        version: &str,
+        permissions: &[crate::plugin::Permission],
+    ) -> Option<&[crate::plugin::Permission]> {
+        let approval = self.approved_plugins.get(id)?;
+        (approval.version == version && approval.declared == permissions)
+            .then_some(approval.granted.as_slice())
+    }
+
+    /// 保存插件的权限声明，初次批准时授予所有声明的权限。
+    pub fn approve_plugin(
+        &mut self,
+        id: &str,
+        version: &str,
+        permissions: &[crate::plugin::Permission],
+    ) {
+        self.approved_plugins.insert(
+            id.to_owned(),
+            PluginApproval {
+                version: version.to_owned(),
+                declared: permissions.to_vec(),
+                granted: permissions.to_vec(),
+            },
+        );
+    }
+
+    /// 调整已批准的插件的一项权限。
+    pub fn set_plugin_grant(
+        &mut self,
+        id: &str,
+        version: &str,
+        permissions: &[crate::plugin::Permission],
+        permission: &crate::plugin::Permission,
+        grant: bool,
+    ) {
+        if self.plugin_grants(id, version, permissions).is_none()
+            || !permissions.contains(permission)
+        {
+            return;
+        }
+        let Some(approval) = self.approved_plugins.get_mut(id) else {
+            return;
+        };
+        approval.granted.retain(|entry| entry != permission);
+        if grant {
+            approval.granted.push(permission.clone());
+        }
+    }
+
+    /// 删除已移除插件的批准记录。
+    pub fn forget_plugin_approval(&mut self, id: &str) {
+        self.approved_plugins.remove(id);
+    }
+
+    /// 返回从 Git 安装的插件来源信息。
+    pub fn plugin_source(&self, id: &str) -> Option<&PluginSource> {
+        self.plugin_sources.get(id)
+    }
+
+    /// 记录插件的 Git 安装来源和提交号。
+    pub fn set_plugin_source(&mut self, id: &str, url: &str, commit: &str) {
+        if !crate::plugin::valid_id(id) || url.is_empty() || !valid_commit(commit) {
+            return;
+        }
+        self.plugin_sources.insert(
+            id.to_owned(),
+            PluginSource {
+                url: url.to_owned(),
+                commit: commit.to_owned(),
+            },
+        );
+    }
+
+    /// 删除插件的 Git 安装来源记录。
+    pub fn forget_plugin_source(&mut self, id: &str) {
+        self.plugin_sources.remove(id);
+    }
+
+    /// 与另一个状态中的插件批准和来源记录比较。
+    pub fn plugin_approvals_changed(&self, other: &Self) -> bool {
+        self.approved_plugins != other.approved_plugins
+            || self.plugin_sources != other.plugin_sources
+    }
+}

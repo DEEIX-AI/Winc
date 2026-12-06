@@ -2,12 +2,34 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use winc_config::{files::canonicalize, plugin::relative_path};
+use winc_config::{PluginSource, files::canonicalize, plugin::relative_path};
 use winc_preview::zip::Archive;
 
 use super::*;
 
 pub(super) const TEMP_PREFIX: &str = "~winc-plugin-";
+const TEMP_LOCK: &str = ".winc-lock";
+const KEEP_MARKER: &str = ".winc-keep";
+
+/// 临时目录守卫，离开作用域时自动删除对应的临时克隆目录。
+#[derive(Debug)]
+pub(super) struct TempDirGuard {
+    path: PathBuf,
+    lock: Option<std::fs::File>,
+}
+
+impl TempDirGuard {
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        self.lock.take();
+        remove_temp_dir(&self.path);
+    }
+}
 
 /// 已校验的安装来源和需要替换的版本。
 #[derive(Debug, Clone)]
@@ -19,25 +41,152 @@ pub struct InstallPlugin {
     name: String,
     version: String,
     old: Option<(PathBuf, Option<String>)>,
+    git_source: Option<PluginSource>,
+    temp: Option<Arc<TempDirGuard>>,
 }
 
 /// 插件目录操作的结果。
 #[derive(Debug)]
 pub enum PluginOperation {
-    /// 安装成功。
-    Installed,
-    /// 已移除插件，参数是清单中的标识。
-    Removed(Option<String>),
+    /// 安装成功，附带插件标识与可选的 Git 来源。
+    Installed {
+        id: String,
+        source: Option<PluginSource>,
+    },
+    /// 已移除插件，参数是清单中的标识与是否为开发插件。
+    Removed {
+        id: Option<String>,
+        development: bool,
+    },
     /// 插件目录已打开。
     Opened,
 }
 
-fn invalid() -> String {
+pub(super) fn invalid() -> String {
     t!("settings-plugin-invalid-package").to_owned()
 }
 
-fn io_problem(error: io::Error) -> String {
+pub(super) fn io_problem(error: io::Error) -> String {
     error.to_string()
+}
+
+#[cfg(windows)]
+#[allow(clippy::disallowed_methods, reason = "只清理本机插件临时目录")]
+fn clear_readonly(root: &Path) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            clear_readonly(&path);
+        } else if kind.is_file()
+            && let Ok(metadata) = entry.metadata()
+        {
+            let mut permissions = metadata.permissions();
+            if permissions.readonly() {
+                #[allow(clippy::permissions_set_readonly_false)]
+                permissions.set_readonly(false);
+                let _ = std::fs::set_permissions(&path, permissions);
+            }
+        }
+    }
+}
+
+pub(super) fn remove_temp_dir(path: &Path) {
+    #[cfg(windows)]
+    clear_readonly(path);
+    if let Err(error) = fs::remove_all(path)
+        && !fs::is_absent(&error)
+    {
+        eprintln!("winc: {error}");
+    }
+}
+
+fn next_temp_dir(root: &Path) -> Result<PathBuf, String> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = root.join(format!("{TEMP_PREFIX}{}-{n}", std::process::id()));
+        match fs::create_dir(&path) {
+            Ok(()) => return Ok(path),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(io_problem(error)),
+        }
+    }
+}
+
+#[allow(clippy::disallowed_methods, reason = "只锁定本机插件临时目录")]
+pub(super) fn create_temp_dir(root: &Path) -> Result<Arc<TempDirGuard>, String> {
+    let _lock = lock_plugins(root)?;
+    let path = next_temp_dir(root)?;
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path.join(TEMP_LOCK))
+        .map_err(|error| {
+            remove_temp_dir(&path);
+            io_problem(error)
+        })?;
+    if let Err(error) = file.lock() {
+        drop(file);
+        remove_temp_dir(&path);
+        return Err(io_problem(error));
+    }
+    Ok(Arc::new(TempDirGuard {
+        path,
+        lock: Some(file),
+    }))
+}
+
+#[allow(clippy::disallowed_methods, reason = "只检查本机插件临时目录的锁")]
+fn temp_is_busy(path: &Path) -> bool {
+    let file = match std::fs::OpenOptions::new()
+        .write(true)
+        .open(path.join(TEMP_LOCK))
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return false,
+        Err(_) => return true,
+    };
+    file.try_lock().is_err()
+}
+
+/// 清理上次异常退出遗留在本机插件目录中的临时目录。
+pub(crate) fn cleanup_stale_temps(root: &Path) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    let has_temp = entries
+        .filter_map(Result::ok)
+        .any(|entry| entry.kind.is_dir() && entry.name.to_string_lossy().starts_with(TEMP_PREFIX));
+    if !has_temp {
+        return;
+    }
+    let Ok(_lock) = lock_plugins(root) else {
+        return;
+    };
+    cleanup_stale_temps_locked(root);
+}
+
+fn cleanup_stale_temps_locked(root: &Path) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        if !entry.kind.is_dir() || !entry.name.to_string_lossy().starts_with(TEMP_PREFIX) {
+            continue;
+        }
+        let path = entry.path();
+        if fs::exists(path.join(KEEP_MARKER)) || temp_is_busy(&path) {
+            continue;
+        }
+        remove_temp_dir(&path);
+    }
 }
 
 fn inspect(source: &Path, archive: bool) -> Result<Plugin, String> {
@@ -95,14 +244,32 @@ fn prepare(source: PathBuf, root: PathBuf, archive: bool) -> Result<InstallPlugi
         id: plugin.id,
         name: plugin.name,
         version: plugin.version,
+        git_source: None,
+        temp: None,
     })
 }
 
+pub(super) fn prepare_from_git(
+    source: PathBuf,
+    root: PathBuf,
+    url: String,
+    commit: String,
+    temp: Arc<TempDirGuard>,
+) -> Result<InstallPlugin, String> {
+    let mut prepared = prepare(source, root, false)?;
+    prepared.git_source = Some(PluginSource { url, commit });
+    prepared.temp = Some(temp);
+    Ok(prepared)
+}
+
 fn copy_folder(from: &Path, into: &Path) -> Result<(), String> {
-    let mut dirs = vec![(from.to_path_buf(), into.to_path_buf())];
-    while let Some((from, into)) = dirs.pop() {
+    let mut dirs = vec![(from.to_path_buf(), into.to_path_buf(), true)];
+    while let Some((from, into, top)) = dirs.pop() {
         for entry in fs::read_dir(&from).map_err(io_problem)? {
             let entry = entry.map_err(io_problem)?;
+            if top && entry.name == ".git" {
+                continue;
+            }
             let Some(name) = entry
                 .name
                 .to_str()
@@ -114,7 +281,7 @@ fn copy_folder(from: &Path, into: &Path) -> Result<(), String> {
             let dest = into.join(name);
             if entry.kind.is_dir() {
                 fs::create_dir(&dest).map_err(io_problem)?;
-                dirs.push((source, dest));
+                dirs.push((source, dest, false));
             } else if entry.kind.is_file() {
                 fs::copy(source, dest).map_err(io_problem)?;
             } else {
@@ -195,9 +362,12 @@ fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
         id,
         version,
         old,
+        git_source,
+        temp,
         ..
     } = prepared;
     let _lock = lock_plugins(&root)?;
+    cleanup_stale_temps_locked(&root);
     if installed(&root, &id)? != old {
         return Err(t!("settings-plugin-install-changed").to_owned());
     }
@@ -208,16 +378,7 @@ fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
         return Err(invalid());
     }
 
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let stage = loop {
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = root.join(format!("{TEMP_PREFIX}{}-{n}", std::process::id()));
-        match fs::create_dir(&path) {
-            Ok(()) => break path,
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(io_problem(error)),
-        }
-    };
+    let stage = next_temp_dir(&root)?;
     let data = stage.join("data");
     let backup = stage.join("previous");
     let mut retain_backup = false;
@@ -240,6 +401,7 @@ fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
                 && let Err(restore) = fs::rename(&backup, &dest)
             {
                 retain_backup = true;
+                let _ = fs::write(stage.join(KEEP_MARKER), b"");
                 return Err(t!(
                     "settings-plugin-restore-failed",
                     path = backup.display().to_string(),
@@ -248,15 +410,27 @@ fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
             }
             return Err(io_problem(error));
         }
-        Ok(PluginOperation::Installed)
+        Ok(PluginOperation::Installed {
+            id,
+            source: git_source,
+        })
     })();
-    if !retain_backup && let Err(error) = fs::remove_all(&stage) {
-        eprintln!("winc: {error}");
+    if !retain_backup {
+        remove_temp_dir(&stage);
     }
+    drop(temp);
     result
 }
 
 impl App {
+    pub(super) fn plugins_root(&self) -> Option<PathBuf> {
+        self.plugins
+            .as_ref()
+            .and_then(|plugins| plugins.catalog.as_ref())
+            .map(|catalog| catalog.folder.clone())
+            .or_else(winc_config::plugins_dir)
+    }
+
     /// 返回已登记的开发插件目录。
     pub(crate) fn development_plugins(&self) -> &[PathBuf] {
         &self.config.plugins_dev
@@ -275,14 +449,20 @@ impl App {
     }
 
     pub(in crate::app) fn prepare_plugin(&mut self, source: PathBuf, archive: bool) {
-        if self.plugins_enabled()
-            && let Some(root) = winc_config::plugins_dir()
-            && let Some(proxy) = self.link.proxy.clone()
-        {
+        if !self.plugins_enabled() {
+            return;
+        }
+        let Some(root) = self.plugins_root() else {
+            return;
+        };
+        if let Some(proxy) = self.link.proxy.clone() {
             winc_editor::background::spawn_blocking(move || {
                 let result = prepare(source, root, archive);
                 let _ = proxy.send_event(UserEvent::PluginPrepared(Box::new(result)));
             });
+        } else {
+            let result = prepare(source, root, archive);
+            self.plugin_prepared(result);
         }
     }
 
@@ -359,7 +539,10 @@ impl App {
             .map(|plugin| plugin.id.clone());
         if plugin.development {
             self.config.plugins_dev.retain(|folder| *folder != path);
-            self.plugin_operation(Ok(PluginOperation::Removed(id)));
+            self.plugin_operation(Ok(PluginOperation::Removed {
+                id,
+                development: true,
+            }));
             self.save_config();
             return;
         }
@@ -376,7 +559,10 @@ impl App {
                 return Err(t!("settings-plugin-install-changed").to_owned());
             }
             fs::remove_all(path).map_err(io_problem)?;
-            Ok(PluginOperation::Removed(id))
+            Ok(PluginOperation::Removed {
+                id,
+                development: false,
+            })
         });
     }
 
@@ -401,20 +587,38 @@ impl App {
         &mut self,
         work: impl FnOnce() -> Result<PluginOperation, String> + Send + 'static,
     ) {
-        if self.plugins_enabled()
-            && let Some(proxy) = self.link.proxy.clone()
-        {
+        if !self.plugins_enabled() {
+            return;
+        }
+        if let Some(proxy) = self.link.proxy.clone() {
             winc_editor::background::spawn_blocking(move || {
                 let _ = proxy.send_event(UserEvent::PluginOperation(Box::new(work())));
             });
+        } else {
+            let result = work();
+            self.plugin_operation(result);
         }
     }
 
     pub(in crate::app) fn plugin_operation(&mut self, result: Result<PluginOperation, String>) {
         match result {
-            Ok(PluginOperation::Removed(Some(id))) => {
+            Ok(PluginOperation::Installed { id, source }) => {
+                self.update_state(move |state| match source {
+                    Some(source) => state.set_plugin_source(&id, &source.url, &source.commit),
+                    None => state.forget_plugin_source(&id),
+                });
+            }
+            Ok(PluginOperation::Removed {
+                id: Some(id),
+                development,
+            }) => {
                 let approved = id.clone();
-                self.update_state(move |state| state.forget_plugin_approval(&approved));
+                self.update_state(move |state| {
+                    state.forget_plugin_approval(&approved);
+                    if !development {
+                        state.forget_plugin_source(&approved);
+                    }
+                });
                 self.config.plugins_active.remove(&id);
                 self.refresh_plugins();
                 self.save_config();

@@ -4,6 +4,7 @@
 use winc_editor::Document;
 use winc_i18n::t;
 
+use crate::app::git::form::FormKind;
 use crate::app::{AlertButton, AlertKey};
 
 use super::*;
@@ -493,6 +494,14 @@ impl App {
         self.remove_all_tabs();
         if self.editor.workspace.is_some() {
             self.close_folder_now();
+        }
+        if self
+            .overlays
+            .form_dialog
+            .as_ref()
+            .is_some_and(|dialog| matches!(dialog.kind, FormKind::PluginGit(_)))
+        {
+            self.close_form_dialog();
         }
         self.close_settings();
         self.leave_lsp();

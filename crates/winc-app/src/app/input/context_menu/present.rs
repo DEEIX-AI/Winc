@@ -246,10 +246,7 @@ impl App {
                 };
                 language_menu(self.editor.languages(), task, listed)
             }
-            MenuTarget::InstallPlugin => vec![
-                MenuEntry::Item(MenuCommand::PickPluginFolder, true),
-                MenuEntry::Item(MenuCommand::PickPluginArchive, true),
-            ],
+            MenuTarget::InstallPlugin => self.install_plugin_menu_entries(),
             MenuTarget::Plugin(path) => self.plugin_menu_entries(path),
             MenuTarget::PluginChoice(row) => {
                 self.plugin_setting(*row)

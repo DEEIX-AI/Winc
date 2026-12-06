@@ -20,10 +20,11 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     // 的字定宽，百分比变化时按钮不跟着伸缩。
     let confirm = (app.overlays.form_dialog.as_ref()).and_then(|dialog| match dialog.kind {
         FormKind::Connect => Some(app.form_plan(dialog).confirm.to_owned()),
-        FormKind::Clone(_) if dialog.running.is_some() => {
+        FormKind::Clone(_) | FormKind::PluginGit(_) if dialog.running.is_some() => {
             Some(t!("git-clone-progress", percent = 100))
         }
         FormKind::Clone(_) => Some(t!("git-clone-button").to_owned()),
+        FormKind::PluginGit(_) => Some(t!("settings-plugin-git-install-button").to_owned()),
         _ => None,
     });
     if let Some(text) = confirm {
@@ -130,7 +131,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         | FormKind::AddRepository => {
             return draw_question(app, frame, layout);
         }
-        FormKind::Clone(_) => return draw_clone(app, frame, layout),
+        FormKind::Clone(_) | FormKind::PluginGit(_) => return draw_clone(app, frame, layout),
         FormKind::Rebase(ref form) if form.message_only() => {
             return draw_reword(app, frame, layout);
         }
@@ -792,10 +793,25 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     };
     let (hover, focus, plan) = (dialog.hover, dialog.focus, app.form_plan(dialog));
     let (running, error) = (dialog.running.is_some(), dialog.error.clone());
+    let (title, placeholder, plugin_git) = match &dialog.kind {
+        FormKind::PluginGit(form) => (
+            if form.update.is_some() {
+                t!("settings-plugin-git-update-title")
+            } else {
+                t!("settings-plugin-git-title")
+            },
+            t!("settings-plugin-git-url-placeholder"),
+            true,
+        ),
+        _ => (
+            t!("git-clone-title"),
+            t!("git-clone-url-placeholder"),
+            false,
+        ),
+    };
     let card = layout.card;
     frame.rounded(card, RADIUS_CARD, p.editor_bg);
     let header = layout.header;
-    let title = t!("git-clone-title");
     ui_text(
         frame,
         app,
@@ -826,7 +842,6 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
             card,
         );
     }
-    let placeholder = t!("git-clone-url-placeholder");
     draw_field(
         app,
         frame,
@@ -835,8 +850,10 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         &plan,
         placeholder,
     );
-    let hint = app.clone_name_hint();
-    draw_field(app, frame, layout.second, DialogPart::Second, &plan, &hint);
+    if layout.second.w > 0.0 {
+        let hint = app.clone_name_hint();
+        draw_field(app, frame, layout.second, DialogPart::Second, &plan, &hint);
+    }
     if let Some((rect, change)) = layout.location {
         draw_location(app, frame, layout, rect, change, &plan, false);
     }
@@ -850,7 +867,12 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         hover,
     );
     // 克隆中主按钮显示总进度：按比例铺强调色；进度还没开始（远端计数、压缩）时写「正在克隆…」。
-    match app.clone_progress().filter(|_| running) {
+    let progress = if plugin_git {
+        app.plugin_git_progress()
+    } else {
+        app.clone_progress()
+    };
+    match progress.filter(|_| running) {
         Some(percent) => {
             let text = t!("git-clone-progress", percent = percent);
             let fraction = f32::from(percent) / 100.0;

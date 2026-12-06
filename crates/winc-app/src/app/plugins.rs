@@ -11,6 +11,7 @@ use super::input::context_menu::{MenuTarget, menu_below};
 use super::*;
 
 mod contributions;
+mod git;
 mod grants;
 mod install;
 mod settings;
@@ -22,6 +23,10 @@ mod syntax;
 use contributions::Contributions;
 pub(crate) use contributions::PluginCommand;
 pub(in crate::app) use contributions::{lsp_commands_for, windows_programs};
+pub(crate) use git::{PluginGitForm, PluginGitOutcome};
+#[cfg(test)]
+pub(crate) use git::{PluginGitUpdate, locate_cloned_plugin};
+pub(crate) use install::cleanup_stale_temps;
 pub(in crate::app) use shortcuts::PluginKey;
 pub(in crate::app) use snippets::SnippetEntry;
 
@@ -193,6 +198,7 @@ pub(crate) struct Plugins {
     notes: Vec<Vec<String>>,
     base_themes: Option<Arc<Themes>>,
     expanded: Option<PathBuf>,
+    git: git::PluginGitState,
 }
 
 impl Plugins {
@@ -318,6 +324,15 @@ impl App {
                 self.load_project_plugins();
             }
         } else {
+            if matches!(
+                self.overlays
+                    .form_dialog
+                    .as_ref()
+                    .map(|dialog| &dialog.kind),
+                Some(crate::app::git::form::FormKind::PluginGit(_))
+            ) {
+                self.close_form_dialog();
+            }
             if let Some(mut plugins) = self.plugins.take() {
                 if let Some(syntax) = plugins.syntax.take() {
                     syntax.clear();

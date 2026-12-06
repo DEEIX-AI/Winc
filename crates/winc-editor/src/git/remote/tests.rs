@@ -153,6 +153,84 @@ fn cloning_refuses_the_ext_protocol() {
     let _ = remove_repo(&dir);
 }
 
+/// 插件克隆参数必须只允许 `https` 协议，测试中放开 `file` 时应执行浅克隆、不含标签且只取默认分支。
+#[test]
+fn plugin_clone_allows_only_https_and_shallow_clones_when_file_is_enabled() {
+    let args = plugin_clone_args("https://example.com/plugin.git", "repo");
+    assert!(args.windows(2).any(|w| w == ["-c", "protocol.allow=never"]));
+    assert!(
+        args.windows(2)
+            .any(|w| w == ["-c", "protocol.https.allow=always"])
+    );
+    assert!(
+        args.windows(2)
+            .any(|w| w == ["-c", "submodule.recurse=false"])
+    );
+    assert!(!args.iter().any(|arg| arg.contains("protocol.file.allow")));
+    for flag in [
+        "--progress",
+        "--depth=1",
+        "--single-branch",
+        "--no-tags",
+        "--no-recurse-submodules",
+    ] {
+        assert!(args.contains(&flag), "missing {flag}");
+    }
+
+    let Some(git) = git_with_shell(Shell::with_vars(std::env::vars_os().collect())) else {
+        return;
+    };
+    let dir = crate::test_util::scratch("remote-plugin-clone");
+    let root = winc_config::files::canonicalize(&dir).unwrap();
+    let source = root.join("source");
+    std::fs::create_dir(&source).unwrap();
+    git.init(&source).unwrap();
+    commit_first(&git, &source);
+    git.operate(&source, &["tag", "v1.0.0"]).unwrap();
+    git.operate(&source, &["branch", "extra"]).unwrap();
+    commit_first(&git, &source);
+    let expected_head = git.head_commit(&source, &Cancel::default()).unwrap();
+
+    let file_url = if cfg!(windows) {
+        format!("file:///{}", source.to_string_lossy().replace('\\', "/"))
+    } else {
+        format!("file://{}", source.display())
+    };
+    let cancel = Cancel::default();
+    assert!(
+        git.clone_plugin(&root, &file_url, "blocked", &cancel, |_| {})
+            .is_err()
+    );
+    assert!(!root.join("blocked/.git").exists());
+
+    let marker = root.join("ran");
+    let ext_url = format!("ext::sh -c touch% {}", marker.display());
+    assert!(
+        git.clone_plugin(&root, &ext_url, "ext", &cancel, |_| {})
+            .is_err()
+    );
+    assert!(!marker.exists());
+
+    let head = git
+        .clone_plugin_allowing_file(&root, &file_url, "shallow", &cancel, |_| {})
+        .unwrap();
+    assert_eq!(head, expected_head);
+    let cloned = root.join("shallow");
+    assert!(cloned.join(".git/shallow").is_file());
+    assert!(git.tags(&cloned, &cancel).unwrap().is_empty());
+    let branches = git.branches(&cloned, &cancel).unwrap();
+    assert!(!branches.iter().any(|b| b.name.ends_with("extra")));
+
+    let cancelled = Cancel::default();
+    cancelled.cancel();
+    assert!(
+        git.clone_plugin_allowing_file(&root, &file_url, "cancelled", &cancelled, |_| {})
+            .is_err()
+    );
+    assert!(!root.join("cancelled").exists());
+    let _ = remove_repo(&dir);
+}
+
 /// 回归：远程名来自仓库配置，以 `-` 开头时不能被当成 `git push` 的选项，否则能运行任意命令。
 #[cfg(unix)]
 #[test]

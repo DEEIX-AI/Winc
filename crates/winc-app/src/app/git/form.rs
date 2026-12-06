@@ -41,6 +41,8 @@ pub(crate) enum FormKind {
     Question(Prompt, Option<String>),
     /// 克隆仓库：地址、名称、位置。
     Clone(super::clone::CloneForm),
+    /// 从 Git 地址安装或更新插件。
+    PluginGit(crate::app::plugins::PluginGitForm),
     /// 添加远程仓库，或修改 `editing` 的地址。
     Remote { editing: Option<String> },
     /// 在 Git 日志中转到一个提交：输入提交号、分支名或标签名。
@@ -119,6 +121,7 @@ impl FormKind {
             FormKind::Worktree
             | FormKind::Branch { .. }
             | FormKind::Clone(_)
+            | FormKind::PluginGit(_)
             | FormKind::Transfer(_)
             | FormKind::Rebase(_) => None,
         }
@@ -382,6 +385,9 @@ impl App {
         if dialog.running.is_some() && matches!(dialog.kind, FormKind::Clone(_)) {
             self.cancel_clone();
         }
+        if dialog.running.is_some() && matches!(dialog.kind, FormKind::PluginGit(_)) {
+            self.cancel_plugin_git();
+        }
         if matches!(dialog.kind, FormKind::Question(..)) {
             self.decline_git_question();
         }
@@ -422,6 +428,9 @@ impl App {
         match dialog.map(|d| &d.kind) {
             Some(FormKind::Clone(_)) => {
                 DialogLayout::clone_form(window, dialog.map_or(0.0, confirm_shown))
+            }
+            Some(FormKind::PluginGit(_)) => {
+                DialogLayout::plugin_git_form(window, dialog.map_or(0.0, confirm_shown))
             }
             Some(FormKind::Connect) => {
                 DialogLayout::connect_form(window, dialog.map_or(0.0, confirm_shown))
@@ -475,6 +484,7 @@ impl App {
             FormKind::Branch { at } => self.branch_plan(dialog, at.as_deref()),
             FormKind::Rebase(form) => self.rebase_plan(form, dialog.name.text()),
             FormKind::Clone(form) => self.clone_plan(form),
+            FormKind::PluginGit(_) => self.plugin_git_plan(dialog),
             FormKind::Remote { editing } => {
                 self.remote_plan(editing.as_deref(), dialog.name.text(), dialog.second.text())
             }
@@ -705,6 +715,10 @@ impl App {
             self.submit_connect();
             return;
         }
+        if matches!(dialog.kind, FormKind::PluginGit(_)) {
+            self.submit_plugin_git();
+            return;
+        }
         if matches!(dialog.kind, FormKind::GoToRevision) {
             let revision = dialog.name.text().trim().to_owned();
             self.close_form_dialog();
@@ -762,6 +776,7 @@ impl App {
             }
             FormKind::Question(..)
             | FormKind::Connect
+            | FormKind::PluginGit(_)
             | FormKind::GoToRevision
             | FormKind::CompareRevision { .. }
             | FormKind::RenameGroup(_)
