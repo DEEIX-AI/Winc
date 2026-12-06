@@ -83,6 +83,8 @@ pub struct Probe {
     folder: Option<PathBuf>,
     /// 查找时配置的命令；未配置时为 `None`，按内置顺序选取一个服务器。
     configured: Option<Vec<String>>,
+    plugin: bool,
+    platform: Option<winc_config::plugin::Platform>,
     /// 用户是否明确要求查找后启动。
     start: bool,
     /// 各条命令的查找结果，与配置的命令按相同顺序排列，第一项为主服务器；未配置命令时只有一项。
@@ -218,13 +220,17 @@ impl App {
             return;
         };
         let language = doc.highlighter.language().id;
-        let configured = self.lsp_commands_for(language);
-        if configured.is_none() && winc_lsp::auto_servers(language).next().is_none() {
-            return;
-        }
         let Some(path) = doc.path.as_ref() else {
             return;
         };
+        let configured = self.lsp_commands_at(language, Some(path));
+        let plugin = self.plugin_lsp_at(language, Some(path));
+        let platform = plugin
+            .then(|| super::plugins::program_platform(Some(path)))
+            .flatten();
+        if configured.is_none() && winc_lsp::auto_servers(language).next().is_none() {
+            return;
+        }
         let folder = self.editor.root();
         if !start
             && self.lsp.probes.get(&id).is_some_and(|p| {
@@ -232,6 +238,8 @@ impl App {
                     && p.language == language
                     && p.folder.as_deref() == folder
                     && p.configured.as_ref() == configured
+                    && p.plugin == plugin
+                    && p.platform == platform
             })
         {
             return;
@@ -267,8 +275,13 @@ impl App {
                 .map(|command| {
                     let root = root.clone().ok_or_else(|| t!("lsp-unavailable").to_owned());
                     let server = root.and_then(|root| {
-                        let (program, args) = (shell.lsp_program(language, &root, command))
-                            .map_err(|error| error.to_string())?;
+                        let resolved = match command {
+                            Some(command) if plugin => {
+                                shell.lsp_plugin_program(language, &root, command)
+                            }
+                            _ => shell.lsp_program(language, &root, command),
+                        };
+                        let (program, args) = resolved.map_err(|error| error.to_string())?;
                         let key = ServerKey {
                             root,
                             program,
@@ -314,6 +327,8 @@ impl App {
                 language,
                 folder,
                 configured,
+                plugin,
+                platform,
                 start,
                 servers,
             }
@@ -346,7 +361,9 @@ impl App {
         if !matches
             || !self.lsp_enabled()
             || probe.folder.as_deref() != self.editor.root()
-            || probe.configured.as_ref() != self.lsp_commands_for(probe.language)
+            || probe.configured.as_ref() != self.lsp_commands_at(probe.language, Some(&probe.path))
+            || probe.plugin != self.plugin_lsp_at(probe.language, Some(&probe.path))
+            || probe.plugin && probe.platform != super::plugins::program_platform(Some(&probe.path))
             || !probe
                 .keys()
                 .all(|key| key.launches_with(&self.config.lsp_servers))
@@ -682,7 +699,14 @@ impl App {
         let probes = &self.lsp.probes;
         let config = &self.config;
         let contributions = self.plugins.as_ref().map(|plugins| plugins.contributions());
-        let command = |id| super::plugins::lsp_commands_for(config, contributions, id);
+        let command = |probe: &Probe| {
+            super::plugins::lsp_commands_for(
+                config,
+                contributions,
+                probe.language,
+                Some(&probe.path),
+            )
+        };
         let folder = self.editor.root().map(PathBuf::from);
         let keys: Vec<_> = (hub.servers())
             .filter(|(_, server)| server.live() && server.caps.is_some())
@@ -697,7 +721,16 @@ impl App {
                 probe.keys().any(|k| *k == key)
                     && doc.path.as_ref() == Some(&probe.path)
                     && doc.highlighter.language().id == probe.language
-                    && probe.configured.as_ref() == command(probe.language)
+                    && probe.configured.as_ref() == command(probe)
+                    && probe.plugin
+                        == (!config.lsp_commands.contains_key(probe.language)
+                            && contributions
+                                .and_then(|active| {
+                                    active.lsp_tool(probe.language, Some(&probe.path))
+                                })
+                                .is_some())
+                    && (!probe.plugin
+                        || probe.platform == super::plugins::program_platform(Some(&probe.path)))
                     && probe.folder == folder
                     && doc.supports_lsp()
             };

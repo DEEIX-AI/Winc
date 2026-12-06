@@ -13,7 +13,7 @@ fn detected(task: Task, language: &str, dir: &Path) -> Detected {
 /// 查找项目自带的程序 `name`：从 `dir` 向上，每次使用新的 [`Survey`]。
 #[cfg(unix)] // 只有 Unix 上的测试用到
 fn found(name: &str, dir: &Path) -> Option<(PathBuf, PathBuf)> {
-    find_in_project(&mut Survey::default(), name, dir)
+    find_in_project_mode(&mut Survey::default(), name, dir, false)
 }
 
 /// 没有迹象时按顺序尝试的几个工具的名称。

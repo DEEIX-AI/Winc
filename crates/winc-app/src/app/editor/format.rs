@@ -127,6 +127,7 @@ pub(in crate::app) struct CommitTool {
     language: &'static winc_syntax::Language,
     /// 设置中写的命令：项目设置优先于用户设置。
     configured: Option<String>,
+    plugin: bool,
     /// 项目设置中写的命令。
     project: Option<String>,
 }
@@ -145,9 +146,13 @@ impl CommitTool {
         state: &winc_config::State,
     ) -> Option<(Plan, Duration)> {
         let configured = self.configured.as_deref();
-        let mut plan = survey
-            .plan(self.task, self.language, path, root, configured)
-            .ok()?;
+        let mut plan = match configured {
+            Some(command) if self.plugin => {
+                survey.plan_plugin(self.task, self.language, path, root, command)
+            }
+            _ => survey.plan(self.task, self.language, path, root, configured),
+        }
+        .ok()?;
         if let Some(approval) = approval(&plan, root, self.project.as_deref()) {
             match approval.choice(state) {
                 Some(true) => {}
@@ -301,13 +306,15 @@ impl App {
         if excluded(&self.config) || project.is_some_and(excluded) {
             return None;
         }
-        let (configured, project, _) = self.format_command(task, language.id, project);
+        let (configured, project, plugin) =
+            self.format_command_at(task, language.id, project, Some(path));
         let (configured, project) = (configured.cloned(), project.cloned());
         Some(CommitTool {
             task,
             language,
             configured,
             project,
+            plugin: plugin.is_some(),
         })
     }
 
@@ -366,10 +373,21 @@ impl App {
         language: &str,
         project: Option<&'a Config>,
     ) -> (Option<&'a String>, Option<&'a String>, Option<&'a String>) {
+        self.format_command_at(task, language, project, self.plugin_folder())
+    }
+
+    fn format_command_at<'a>(
+        &'a self,
+        task: Task,
+        language: &str,
+        project: Option<&'a Config>,
+        path: Option<&Path>,
+    ) -> (Option<&'a String>, Option<&'a String>, Option<&'a String>) {
         let project = project.and_then(|config| task_commands(config, task).get(language));
         let explicit = project.or_else(|| task_commands(&self.config, task).get(language));
         let plugin = if explicit.is_none() {
-            self.plugin_tool(task, language).map(|(command, _)| command)
+            self.plugin_tool_at(task, language, path)
+                .map(|(command, _)| command)
         } else {
             None
         };
@@ -474,8 +492,12 @@ impl App {
         let language = doc.highlighter.language();
         let line_ending = doc.line_ending;
         let root = self.editor.root().map(Path::to_path_buf);
-        let (configured, project, plugin) =
-            self.format_command(task, language.id, project.as_ref());
+        let (configured, project, plugin) = self.format_command_at(
+            task,
+            language.id,
+            project.as_ref(),
+            doc.path.as_deref().or(root.as_deref()),
+        );
         let plugin = plugin.map(|command| (language.id, command.clone()));
         let configured = configured.cloned();
         let project = project.cloned();
@@ -519,8 +541,11 @@ impl App {
         let formatter = self.format.formatter.clone();
         self.spawn_blocking_then(UserEvent::FormatPlanned, move || {
             let root = launch.root.as_deref();
-            let plan = Plan::for_task(task, language, &path, root, configured.as_deref())
-                .and_then(|plan| fit(plan, &launch, &formatter));
+            let plan = match &launch.plugin {
+                Some((_, command)) => Plan::for_plugin(task, language, &path, root, command),
+                None => Plan::for_task(task, language, &path, root, configured.as_deref()),
+            }
+            .and_then(|plan| fit(plan, &launch, &formatter));
             let _ = sender.send((launch, plan));
         });
         Ok(())
@@ -535,7 +560,14 @@ impl App {
         if let Some((language, command)) = &launch.plugin
             && (launch.root.as_deref() != self.editor.root()
                 || self
-                    .plugin_tool(launch.task, language)
+                    .plugin_tool_at(
+                        launch.task,
+                        language,
+                        self.editor
+                            .document(launch.id)
+                            .and_then(|doc| doc.path.as_deref())
+                            .or(launch.root.as_deref()),
+                    )
                     .is_none_or(|(active, _)| active != command))
         {
             return Err(FormatError::Cancelled);

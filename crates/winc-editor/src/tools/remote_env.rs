@@ -106,10 +106,19 @@ pub fn home_dir(dir: &Path) -> Option<PathBuf> {
 /// 在远端主机 `target` 上按登录 shell 的 `PATH` 依次查找程序 `names`，返回各自在那台主机上
 /// 的路径，找不到的为 `None`；无法查询时返回 `None`。要等远端应答，在后台线程上调用。
 pub fn find_programs(target: &Target, names: &[String]) -> Option<Vec<Option<PathBuf>>> {
+    find_programs_mode(target, names, false)
+}
+
+pub(crate) fn find_programs_mode(
+    target: &Target,
+    names: &[String],
+    exact: bool,
+) -> Option<Vec<Option<PathBuf>>> {
     let root = winc_backend::virtual_path(target, b"/");
     // Windows 主机上没有 `sh`：由服务进程按 `PATH` 和 `PATHEXT` 逐个查找，没找到时以 1 退出。
     if on_windows(target) {
-        let which = |name: &String| match run(&root, &Exec::this_server().arg("which").arg(name))? {
+        let helper = if exact { "which-exact" } else { "which" };
+        let which = |name: &String| match run(&root, &Exec::this_server().arg(helper).arg(name))? {
             (Some(0), found) => {
                 let wire = found.lines().next()?.trim();
                 Some(winc_backend::host_path::windows_text(wire.as_bytes()).map(PathBuf::from))

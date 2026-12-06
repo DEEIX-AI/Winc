@@ -7,8 +7,12 @@ use crate::Target;
 /// 远端主机的系统和登录 shell 的种类：在主机上运行命令、启动终端时按它选择写法。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Host {
-    /// Unix 主机（Linux、macOS 等）。
+    /// 未识别操作系统的 Unix 主机。
     Unix,
+    /// macOS 主机。
+    Macos,
+    /// Linux 主机。
+    Linux,
     /// Windows 主机；路径的写法见 [`host_path`](crate::host_path)。
     Windows(Shell),
 }
@@ -32,7 +36,10 @@ impl Host {
 
     /// 登录 shell 是否为 POSIX shell：Unix 主机，或在 Windows 主机上用 Git Bash 等登录。
     pub fn posix_shell(self) -> bool {
-        matches!(self, Self::Unix | Self::Windows(Shell::Posix))
+        matches!(
+            self,
+            Self::Unix | Self::Macos | Self::Linux | Self::Windows(Shell::Posix)
+        )
     }
 }
 

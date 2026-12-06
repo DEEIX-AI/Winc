@@ -1241,9 +1241,12 @@ fn remote_launch(
     // `winc_pty::scripts`），否则直接启动登录 shell。`shell` 是那台主机上的路径，由调用方
     // 确认过在那台主机上存在。
     let start = match (integration, shell) {
-        (Integration::On { prompt, python }, _) if ready => {
-            winc_pty::scripts::remote_command(prompt, python, shell, host == Some(Host::Unix))
-        }
+        (Integration::On { prompt, python }, _) if ready => winc_pty::scripts::remote_command(
+            prompt,
+            python,
+            shell,
+            host.is_some_and(|host| !host.is_windows()),
+        ),
         (_, Some(shell)) => format!("exec {} -l", winc_pty::scripts::single_quoted(shell)),
         (_, None) => "exec $SHELL -l".to_owned(),
     };

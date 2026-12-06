@@ -9,7 +9,7 @@ use winc_i18n::t;
 use super::*;
 
 /// 格式化页一行的工具选择所对应的键：（任务，语言 ID，设置中写的命令）。没有写命令时为自动选择。
-type PlanKey = (Task, &'static str, Option<String>);
+type PlanKey = (Task, &'static str, Option<String>, bool);
 
 /// 后台送回的一批工具选择：发出计算时的轮次（见 [`ToolPlans::round`]），以及各项结果。
 type Computed = (u64, Vec<(PlanKey, Chosen)>);
@@ -23,6 +23,7 @@ pub struct ToolPlans {
     dir: PathBuf,
     /// `dir` 所在的位置：格式化工具在那里运行，也在那里查找。
     place: ToolPlace,
+    platform: Option<winc_config::plugin::Platform>,
     /// 当前的轮次：每次清空时加 1，此前发出的计算送回的结果作废。
     round: u64,
     /// 已算出的选择。
@@ -38,6 +39,7 @@ impl Default for ToolPlans {
         ToolPlans {
             dir: PathBuf::new(),
             place: ToolPlace::Local,
+            platform: None,
             round: 0,
             plans: HashMap::new(),
             running: false,
@@ -50,6 +52,7 @@ impl ToolPlans {
     /// 丢弃已算出的选择，此后按目录 `dir` 重新计算。
     pub(super) fn restart(&mut self, dir: PathBuf) {
         self.place = ToolPlace::of(&dir);
+        self.platform = crate::app::plugins::program_platform(Some(&dir));
         self.dir = dir;
         self.round += 1;
         self.plans.clear();
@@ -57,14 +60,22 @@ impl ToolPlans {
 
     /// 是否已经算出各语言的自动选择：第一次计算总是包含全部语言的自动选择。
     fn has_auto(&self) -> bool {
-        self.plans.keys().any(|(_, _, command)| command.is_none())
+        self.plans
+            .keys()
+            .any(|(_, _, command, _)| command.is_none())
     }
 
     /// 返回 `language_id` 的 `task` 使用命令 `command` 时的选择；尚未算出时返回 `None`。
     ///
     /// `command` 为 `None` 表示自动选择。
-    fn get(&self, task: Task, language_id: &'static str, command: Option<&str>) -> Option<&Chosen> {
-        let key = (task, language_id, command.map(str::to_owned));
+    fn get(
+        &self,
+        task: Task,
+        language_id: &'static str,
+        command: Option<&str>,
+        plugin: bool,
+    ) -> Option<&Chosen> {
+        let key = (task, language_id, command.map(str::to_owned), plugin);
         self.plans.get(&key)
     }
 }
@@ -85,8 +96,9 @@ impl App {
     /// 项目设置只读一次，两步共用。工具选择取自后台计算的结果，缺少的交给后台补算。
     pub(in crate::app) fn refresh_format_rows(&mut self, list_new: bool) {
         let dir = self.format_dir();
-        if self.settings.tool_plans.dir != dir {
-            self.settings.tool_plans.restart(dir.clone());
+        let plans = &mut self.settings.tool_plans;
+        if plans.dir != dir || plans.platform != crate::app::plugins::program_platform(Some(&dir)) {
+            plans.restart(dir);
         }
         let project = self.project_format().unwrap_or_default();
         let available = self.editor.languages();
@@ -142,14 +154,14 @@ impl App {
         let mut wanted: Vec<PlanKey> = Vec::new();
         for task in [Task::Format, Task::Fix] {
             let languages = self.editor.languages().iter();
-            wanted.extend(languages.map(|language| (task, language.id, None)));
+            wanted.extend(languages.map(|language| (task, language.id, None, false)));
             let ids = match task {
                 Task::Format => &listed.format,
                 Task::Fix => &listed.fix,
             };
             let configured = ids.iter().filter_map(|&id| {
-                let command = self.format_command(task, id, Some(project)).0?;
-                Some((task, id, Some(command.clone())))
+                let (command, _, plugin) = self.format_command(task, id, Some(project));
+                Some((task, id, Some(command?.clone()), plugin.is_some()))
             });
             wanted.extend(configured);
         }
@@ -175,10 +187,19 @@ impl App {
             let mut checked = HashMap::new();
             let chosen = (wanted.into_iter())
                 .map(|(language, key)| {
-                    let (task, _, command) = &key;
-                    let plan =
-                        survey.plan(*task, language, &file, root.as_deref(), command.as_deref());
+                    let (task, _, command, plugin) = &key;
+                    let plan = match command {
+                        Some(command) if *plugin => {
+                            survey.plan_plugin(*task, language, &file, root.as_deref(), command)
+                        }
+                        _ => {
+                            survey.plan(*task, language, &file, root.as_deref(), command.as_deref())
+                        }
+                    };
                     let present = plan.as_ref().ok().and_then(|plan| match &plan.program {
+                        Program::Search(_) if plan.exact_program() => {
+                            formatter.exact_installed(plan)
+                        }
                         Program::Search(_) => None,
                         Program::Project { path, .. } | Program::Path(path) => *checked
                             .entry(path.clone())
@@ -231,10 +252,14 @@ impl App {
                 .chain(listed.fix.iter().map(|&id| (Task::Fix, id)))
         };
         let configured = rows().filter_map(|(task, id)| {
-            let command = self.format_command(task, id, Some(project)).0?;
-            let plan = plans.get(task, id, Some(command))?.plan.as_ref().ok()?;
+            let (command, _, plugin) = self.format_command(task, id, Some(project));
+            let plan = plans
+                .get(task, id, Some(command?), plugin.is_some())?
+                .plan
+                .as_ref()
+                .ok()?;
             match &plan.program {
-                Program::Search(name) => Some(name.as_str()),
+                Program::Search(name) if !plan.exact_program() => Some(name.as_str()),
                 _ => None,
             }
         });
@@ -243,7 +268,7 @@ impl App {
         let guesses = plans
             .plans
             .iter()
-            .filter(|((_, _, command), _)| command.is_none())
+            .filter(|((_, _, command, _), _)| command.is_none())
             .filter_map(|(_, chosen)| chosen.plan.as_ref().ok())
             .flat_map(Plan::guess_programs);
         self.settings.probing = self.format.formatter.probe_tools(
@@ -304,7 +329,12 @@ impl App {
     /// 项目中没有迹象时按已安装的工具选择。后台尚未算出选择或尚未取得用户 shell 的环境时
     /// 无法确定，返回 `None`，结果送回后重新计算。不访问磁盘。
     fn auto_plan(&self, task: Task, language: &Language) -> Option<Result<Plan, FormatError>> {
-        match &self.settings.tool_plans.get(task, language.id, None)?.plan {
+        match &self
+            .settings
+            .tool_plans
+            .get(task, language.id, None, false)?
+            .plan
+        {
             Ok(plan) if plan.is_guess() => self.format.formatter.peek(plan),
             plan => Some(plan.clone()),
         }
@@ -315,7 +345,7 @@ impl App {
     /// 不访问磁盘：在 `PATH` 中查找的程序按清单判断，其余取后台检查的结果 `chosen`。
     fn tool_installed(&self, plan: &Plan, chosen: Option<&Chosen>) -> Option<bool> {
         match plan.program {
-            Program::Search(ref name) => self.program_installed(name),
+            Program::Search(ref name) if !plan.exact_program() => self.program_installed(name),
             _ => chosen?.present,
         }
     }
@@ -446,7 +476,12 @@ impl App {
             None => (*name).to_owned(),
         });
         let plans = &self.settings.tool_plans;
-        let chosen = plans.get(task, language.id, configured.map(String::as_str));
+        let chosen = plans.get(
+            task,
+            language.id,
+            configured.map(String::as_str),
+            plugin.is_some(),
+        );
         let plan = match configured {
             Some(_) => chosen.map(|chosen| chosen.plan.clone()),
             None => auto,

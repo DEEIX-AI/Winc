@@ -37,7 +37,9 @@ impl App {
     fn lsp_language(&self, doc: &Document) -> bool {
         let language = doc.highlighter.language().id;
         self.lsp_enabled()
-            && (self.lsp_commands_for(language).is_some()
+            && (self
+                .lsp_commands_at(language, doc.path.as_deref())
+                .is_some()
                 || winc_lsp::servers_for(language).next().is_some())
     }
 

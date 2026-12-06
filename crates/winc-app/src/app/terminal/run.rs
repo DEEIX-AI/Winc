@@ -247,6 +247,7 @@ fn banner(config: &RunConfig, kind: ShellKind) -> Vec<u8> {
 ///
 /// 命令由用户的 shell 执行，和在终端里输入一样可以使用别名、管道和配置文件设置的 `PATH`。环境变量
 /// 不经 `wsl.exe` 传递，在发行版内的命令行中设置。
+#[cfg(test)]
 fn run_launch(
     config: &RunConfig,
     root: &Path,
@@ -254,7 +255,7 @@ fn run_launch(
     windows: bool,
     env: Env,
 ) -> (Launch, Env) {
-    run_launch_mode(config, root, shell, windows, env, true)
+    run_launch_mode(config, root, shell, windows, env, true, false)
 }
 
 fn run_launch_mode(
@@ -264,6 +265,7 @@ fn run_launch_mode(
     windows: bool,
     mut env: Env,
     terminal: bool,
+    plugin: bool,
 ) -> (Launch, Env) {
     let dir = config
         .cwd
@@ -281,7 +283,19 @@ fn run_launch_mode(
     let args: Vec<String> = match kind {
         ShellKind::Posix if terminal => vec!["-i".into(), "-c".into(), line],
         ShellKind::Posix => vec!["-lc".into(), line],
+        ShellKind::PowerShell if plugin && windows => vec![
+            "-NoLogo".into(),
+            "-EncodedCommand".into(),
+            winc_backend::remote::encode_powershell(&line),
+        ],
         ShellKind::PowerShell => vec!["-NoLogo".into(), "-Command".into(), line],
+        ShellKind::Cmd if plugin && windows => vec![
+            "/D".into(),
+            "/V:OFF".into(),
+            "/S".into(),
+            "/C".into(),
+            format!("\"{line}\""),
+        ],
         ShellKind::Cmd => vec!["/C".into(), line],
         ShellKind::Wsl => {
             let script = if terminal {
@@ -303,6 +317,12 @@ fn run_launch_mode(
         }
     };
     launch.args.extend(args.into_iter().map(String::into_bytes));
+    if plugin && windows && kind == ShellKind::Cmd {
+        let index = launch.args.len() - 1;
+        launch
+            .args
+            .insert(index, winc_pty::protocol::RAW_CMD_TAIL.to_vec());
+    }
     if kind != ShellKind::Wsl {
         for (key, value) in &config.env {
             env.retain(|(old, _)| {
@@ -535,7 +555,7 @@ impl App {
     /// 启动 `entry`：还在运行时先停止，退出后再启动；已退出的标签被新标签替换。
     pub(in crate::app) fn start_run(&mut self, entry: RunEntry) {
         if let Some(command) = &entry.plugin
-            && !self.plugin_run_available(command)
+            && !self.plugin_run_available(command, &entry.folder)
         {
             return;
         }
@@ -586,8 +606,28 @@ impl App {
             .as_ref()
             .and_then(|_| plugin::plugin_local_shell(&entry.folder, shell));
         let shell = plugin_shell.as_deref().or(shell);
-        let (launch, env) = run_launch(config, &entry.folder, shell, cfg!(windows), env);
-        let banner = banner(config, launch_kind(&launch, cfg!(windows)));
+        let (launch, env) = run_launch_mode(
+            config,
+            &entry.folder,
+            shell,
+            cfg!(windows),
+            env,
+            true,
+            entry.plugin.is_some(),
+        );
+        let mut display;
+        let shown = match &entry.plugin {
+            Some(plugin)
+                if crate::app::plugins::program_platform(Some(&entry.folder))
+                    == Some(winc_config::plugin::Platform::Windows) =>
+            {
+                display = config.clone();
+                display.command.clone_from(&plugin.command.run.command);
+                &display
+            }
+            _ => config,
+        };
+        let banner = banner(shown, launch_kind(&launch, cfg!(windows)));
         let label = self.run.label(&entry);
         self.terminal.run_queue.push(RunStart {
             entry,

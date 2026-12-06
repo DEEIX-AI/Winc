@@ -388,8 +388,8 @@ pub struct Survey {
     listings: HashMap<PathBuf, Option<Names>>,
     /// 单个路径的查询结果和读过的配置文件。
     files: Files,
-    /// 查找过的项目自带程序，键为（程序名，起始目录），值同 `find_in_project`。
-    programs: HashMap<(String, PathBuf), Option<(PathBuf, PathBuf)>>,
+    /// 项目自带程序的查找结果，按程序名、起始目录和匹配模式缓存。
+    programs: HashMap<(String, PathBuf, bool), Option<(PathBuf, PathBuf)>>,
 }
 
 impl Survey {
@@ -642,24 +642,34 @@ fn project_bins(windows: bool) -> &'static [&'static str] {
 /// 一直找到文件系统根，因此 monorepo 中安装在上层的程序也能找到。
 ///
 /// 返回程序的路径，以及它所在的那一级项目目录。结果记在 `survey` 中，同一程序只查找一次。
-pub(super) fn find_in_project(
+pub(super) fn find_in_project_mode(
     survey: &mut Survey,
     name: &str,
     dir: &Path,
+    exact: bool,
 ) -> Option<(PathBuf, PathBuf)> {
-    let key = (name.to_owned(), dir.to_path_buf());
+    let key = (name.to_owned(), dir.to_path_buf(), exact);
     if let Some(found) = survey.programs.get(&key) {
         return found.clone();
     }
-    let found = search_project(&mut survey.files, name, dir);
+    let found = search_project(&mut survey.files, name, dir, exact);
     survey.programs.insert(key, found.clone());
     found
 }
 
-/// 执行 [`find_in_project`] 的查找，单个路径的查询结果记在 `files` 中。
-fn search_project(files: &mut Files, name: &str, dir: &Path) -> Option<(PathBuf, PathBuf)> {
-    let names = program_names(name, dir);
-    let bins = project_bins(windows_programs(dir));
+/// 执行 [`find_in_project_mode`] 的查找，单个路径的查询结果记在 `files` 中。
+fn search_project(
+    files: &mut Files,
+    name: &str,
+    dir: &Path,
+    exact: bool,
+) -> Option<(PathBuf, PathBuf)> {
+    let names = if exact {
+        vec![name.to_owned()]
+    } else {
+        program_names(name, dir)
+    };
+    let bins = project_bins(exact || windows_programs(dir));
     // 远端的目录：各级的候选位置一次问完（一次往返），只看那台主机上的各级。
     if winc_backend::is_remote(dir) {
         let mut candidates: Vec<(PathBuf, &Path)> = Vec::new();
@@ -673,8 +683,8 @@ fn search_project(files: &mut Files, name: &str, dir: &Path) -> Option<(PathBuf,
         let found = winc_backend::fs::metadata_many(&paths);
         return (candidates.iter().zip(found)).find_map(|((path, level), metadata)| {
             let metadata = metadata.ok()?;
-            let runs =
-                metadata.kind.is_file() && metadata.unix.is_some_and(|unix| unix.mode & 0o111 != 0);
+            let runs = metadata.kind.is_file()
+                && (exact || metadata.unix.is_some_and(|unix| unix.mode & 0o111 != 0));
             runs.then(|| (path.clone(), level.to_path_buf()))
         });
     }

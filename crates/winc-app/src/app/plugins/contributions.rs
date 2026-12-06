@@ -1,26 +1,29 @@
 //! 合并已启用插件提供的主题、文件类型、工具和快捷键。
 
-use winc_config::plugin::{self, ContextVariable, Permission, Reference};
+use winc_config::plugin::{self, ContextVariable, Permission, Platform, Platforms, Reference};
 use winc_editor::format::Task;
 use winc_syntax::FileAssociations;
 
+use super::platforms::matches_platform;
 use super::shortcuts::Shortcuts;
 use super::snippets::{CatalogSnippets, SnippetIndex};
 use super::syntax::{CatalogSyntax, SyntaxPlan, WindowLanguages, collect_languages};
 use super::*;
 use crate::theme::ThemeEntry;
 
-/// 当前项目中可使用的插件贡献，按原有查询方式索引。
+type ToolTable<T> = BTreeMap<&'static str, Vec<(Platforms, T, Arc<str>)>>;
+
+/// 当前窗口允许使用的插件贡献。
 #[derive(Debug, Default, PartialEq)]
 pub(in crate::app) struct Contributions {
     themes: Vec<ThemeEntry>,
     pub(super) files: FileAssociations,
-    format: BTreeMap<&'static str, (String, Arc<str>)>,
-    fix: BTreeMap<&'static str, (String, Arc<str>)>,
-    pub(in crate::app) lsp: BTreeMap<&'static str, (Vec<String>, Arc<str>)>,
+    format: ToolTable<String>,
+    fix: ToolTable<String>,
+    lsp: ToolTable<Vec<String>>,
     pub(super) shortcuts: Shortcuts,
     pub(super) commands: Vec<PluginCommand>,
-    pub(super) command_ids: BTreeMap<String, usize>,
+    pub(super) command_ids: BTreeMap<String, Vec<usize>>,
     pub(super) snippets: SnippetIndex,
 }
 
@@ -34,7 +37,7 @@ pub(crate) struct PluginCommand {
     /// 命令声明。
     pub(crate) command: plugin::Command,
     pub(in crate::app) values: BTreeMap<String, String>,
-    pub(in crate::app) approved_hosts: [bool; 2],
+    pub(in crate::app) platforms: Platforms,
     pub(in crate::app) broad: bool,
     pub(in crate::app) needs_file: bool,
     pub(in crate::app) needs_root: bool,
@@ -44,13 +47,33 @@ fn conflict(field: &str, target: &str) -> String {
     t!("settings-plugin-conflict", field = field, target = target)
 }
 
-fn insert_tool<T>(map: &mut BTreeMap<&'static str, T>, id: &'static str, value: T) -> bool {
-    if let std::collections::btree_map::Entry::Vacant(entry) = map.entry(id) {
-        entry.insert(value);
-        true
-    } else {
-        false
+fn insert_tool<T>(
+    map: &mut ToolTable<T>,
+    id: &'static str,
+    platforms: Platforms,
+    value: T,
+    source: Arc<str>,
+) -> bool {
+    let entries = map.entry(id).or_default();
+    let mut available = platforms;
+    for &(used, _, _) in entries.iter() {
+        available = available.without(used);
     }
+    if !available.is_empty() {
+        entries.push((available, value, source));
+    }
+    available == platforms
+}
+
+fn tool_on<'a, T>(
+    map: &'a ToolTable<T>,
+    id: &str,
+    platform: Option<Platform>,
+) -> Option<(&'a T, &'a str)> {
+    map.get(id)?
+        .iter()
+        .find(|(platforms, _, _)| matches_platform(*platforms, platform))
+        .map(|(_, command, source)| (command, source.as_ref()))
 }
 
 fn uncovered(field: &str, command: &str) -> String {
@@ -59,19 +82,6 @@ fn uncovered(field: &str, command: &str) -> String {
         field = field,
         command = command
     )
-}
-
-/// 当前执行主机是否以 Windows 规则查找程序。
-pub(in crate::app) fn windows_programs(folder: Option<&Path>) -> bool {
-    if let Some(path) = folder {
-        if let Some(at) = winc_backend::locate(path) {
-            return winc_backend::remote::host(&at.target).is_some_and(|host| host.is_windows());
-        }
-        if winc_editor::wsl::locate_here(path).is_some() {
-            return false;
-        }
-    }
-    cfg!(windows)
 }
 
 fn command_references(run: &winc_config::RunConfig) -> impl Iterator<Item = Reference<'_>> {
@@ -110,14 +120,13 @@ impl Contributions {
         plugins: &Plugins,
         config: &Config,
         state: &State,
-        root: Option<&Path>,
+        platform: Option<Platform>,
     ) -> (Self, Vec<Vec<String>>, SyntaxPlan) {
         let mut out = Self::default();
         let Some(catalog) = &plugins.catalog else {
             return (out, Vec::new(), SyntaxPlan::default());
         };
         let mut notes = vec![Vec::new(); catalog.plugins.len()];
-        let windows = windows_programs(root);
         let source_plugins = catalog
             .plugins
             .iter()
@@ -160,24 +169,28 @@ impl Contributions {
                 })
                 .collect();
             for command in &plugin.commands {
-                let approved_hosts = [false, true]
-                    .map(|windows| plugin::permits(grants, &command.run.command, windows));
-                if !approved_hosts[usize::from(windows)]
-                    && (root.is_some() || !approved_hosts[usize::from(!windows)])
-                {
+                if !command.platforms.iter().all(|platform| {
+                    plugin::permits(grants, &command.run.command, platform == Platform::Windows)
+                }) {
                     problems.push(uncovered("commands", &command.run.command));
                     continue;
                 }
                 let id = format!("{}.{}", plugin.id, command.id);
-                if out.command_ids.contains_key(&id) {
+                let indices = out.command_ids.entry(id.clone()).or_default();
+                let mut platforms = command.platforms;
+                for &index in indices.iter() {
+                    platforms = platforms.without(out.commands[index].platforms);
+                }
+                if platforms != command.platforms {
                     problems.push(conflict("commands", &id));
-                } else {
-                    out.command_ids.insert(id.clone(), out.commands.len());
+                }
+                if !platforms.is_empty() {
+                    indices.push(out.commands.len());
                     out.commands.push(PluginCommand {
                         id,
                         source: Arc::clone(&source),
                         command: command.clone(),
-                        approved_hosts,
+                        platforms,
                         broad: grants.contains(&Permission::Process),
                         values: values.clone(),
                         needs_file: command_references(&command.run).any(|reference| {
@@ -249,17 +262,21 @@ impl Contributions {
                 ("fixers", &plugin.fixers),
             ] {
                 for tool in tools {
-                    let Some(language) = lookup(&tool.language) else {
-                        problems.push(t!(
-                            "settings-plugin-unknown-language",
-                            id = tool.language.as_str()
-                        ));
-                        continue;
-                    };
-                    if !plugin::permits_tool(grants, &tool.command, windows) {
+                    if !tool.platforms.iter().all(|platform| {
+                        plugin::permits_tool(grants, &tool.command, platform == Platform::Windows)
+                    }) {
                         problems.push(uncovered(field, &tool.command));
                         continue;
                     }
+                    let Some(language) = lookup(&tool.language) else {
+                        if matches_platform(tool.platforms, platform) {
+                            problems.push(t!(
+                                "settings-plugin-unknown-language",
+                                id = tool.language.as_str()
+                            ));
+                        }
+                        continue;
+                    };
                     let Some(command) =
                         plugin::tool_command(&tool.command, |key| values.get(key).cloned())
                     else {
@@ -267,13 +284,23 @@ impl Contributions {
                     };
                     let source = Arc::clone(&source);
                     let inserted = match field {
-                        "languageServers" => {
-                            insert_tool(&mut out.lsp, language.id, (vec![command], source))
+                        "languageServers" => insert_tool(
+                            &mut out.lsp,
+                            language.id,
+                            tool.platforms,
+                            vec![command],
+                            source,
+                        ),
+                        "formatters" => insert_tool(
+                            &mut out.format,
+                            language.id,
+                            tool.platforms,
+                            command,
+                            source,
+                        ),
+                        _ => {
+                            insert_tool(&mut out.fix, language.id, tool.platforms, command, source)
                         }
-                        "formatters" => {
-                            insert_tool(&mut out.format, language.id, (command, source))
-                        }
-                        _ => insert_tool(&mut out.fix, language.id, (command, source)),
                     };
                     if !inserted {
                         problems.push(conflict(field, language.id));
@@ -292,14 +319,25 @@ impl Contributions {
         (out, notes, syntax)
     }
 
-    pub(in crate::app) fn tool(&self, task: Task, language: &str) -> Option<(&String, &str)> {
+    fn tool(
+        &self,
+        task: Task,
+        language: &str,
+        platform: Option<Platform>,
+    ) -> Option<(&String, &str)> {
         let table = match task {
             Task::Format => &self.format,
             Task::Fix => &self.fix,
         };
-        table
-            .get(language)
-            .map(|(command, source)| (command, source.as_ref()))
+        tool_on(table, language, platform)
+    }
+
+    pub(in crate::app) fn lsp_tool(
+        &self,
+        id: &str,
+        path: Option<&Path>,
+    ) -> Option<(&Vec<String>, &str)> {
+        tool_on(&self.lsp, id, program_platform(path))
     }
 }
 
@@ -313,26 +351,68 @@ impl App {
         task: Task,
         language: &str,
     ) -> Option<(&String, &str)> {
-        self.contributions()?.tool(task, language)
+        self.plugin_tool_at(task, language, self.plugin_folder())
+    }
+
+    pub(in crate::app) fn plugin_tool_at(
+        &self,
+        task: Task,
+        language: &str,
+        path: Option<&Path>,
+    ) -> Option<(&String, &str)> {
+        self.contributions()?
+            .tool(task, language, program_platform(path))
+    }
+
+    pub(in crate::app) fn plugin_folder(&self) -> Option<&Path> {
+        self.editor
+            .root()
+            .or_else(|| self.editor.active()?.path.as_deref()?.parent())
     }
 
     pub(in crate::app) fn lsp_commands_for(&self, id: &str) -> Option<&Vec<String>> {
-        lsp_commands_for(&self.config, self.contributions(), id)
+        self.lsp_commands_at(id, self.plugin_folder())
+    }
+
+    pub(in crate::app) fn lsp_commands_at(
+        &self,
+        id: &str,
+        path: Option<&Path>,
+    ) -> Option<&Vec<String>> {
+        lsp_commands_for(&self.config, self.contributions(), id, path)
+    }
+
+    pub(in crate::app) fn plugin_lsp_at(&self, id: &str, path: Option<&Path>) -> bool {
+        !self.config.lsp_commands.contains_key(id)
+            && self
+                .contributions()
+                .and_then(|active| active.lsp_tool(id, path))
+                .is_some()
     }
 
     pub(in crate::app) fn plugin_commands(&self) -> &[PluginCommand] {
         self.contributions().map_or(&[], |active| &active.commands)
     }
 
-    pub(in crate::app) fn plugin_run_available(&self, queued: &PluginCommand) -> bool {
+    pub(in crate::app) fn plugin_run_available(
+        &self,
+        queued: &PluginCommand,
+        folder: &Path,
+    ) -> bool {
         let Some(active) = self.contributions() else {
             return false;
         };
         active
             .command_ids
             .get(&queued.id)
-            .and_then(|&index| active.commands.get(index))
-            .is_some_and(|command| command.command.terminal && command == queued)
+            .into_iter()
+            .flatten()
+            .any(|&index| {
+                let command = &active.commands[index];
+                command.command.terminal
+                    && command == queued
+                    && matches_platform(command.platforms, program_platform(Some(folder)))
+            })
             && self.terminal_enabled()
     }
 
@@ -385,10 +465,7 @@ impl App {
             .copied()
             .filter(|id| {
                 !self.config.lsp_commands.contains_key(*id)
-                    && old.lsp.get(id).map(|(command, _)| command)
-                        != current
-                            .and_then(|map| map.get(id))
-                            .map(|(command, _)| command)
+                    && old.lsp.get(id) != current.and_then(|map| map.get(id))
             })
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
@@ -431,9 +508,14 @@ pub(in crate::app) fn lsp_commands_for<'a>(
     config: &'a Config,
     contributions: Option<&'a Contributions>,
     id: &str,
+    path: Option<&Path>,
 ) -> Option<&'a Vec<String>> {
-    config
-        .lsp_commands
-        .get(id)
-        .or_else(|| contributions?.lsp.get(id).map(|(commands, _)| commands))
+    config.lsp_commands.get(id).or_else(|| {
+        contributions?
+            .lsp_tool(id, path)
+            .map(|(commands, _)| commands)
+    })
 }
+
+#[cfg(test)]
+mod tests;

@@ -6,6 +6,7 @@
 //! 页面显示的服务器即为启动时使用的服务器。
 
 use std::collections::HashSet;
+use std::path::Path;
 
 use winc_core::Lines;
 use winc_editor::shell::{LspCheck, VersionCheck};
@@ -19,19 +20,22 @@ use crate::layout::{Setting, SettingsPage};
 
 use super::*;
 
-/// 一条服务器命令：（语言 ID，配置的命令）；未配置命令时为 `None`。
-type CheckKey = (&'static str, Option<String>);
+/// 插件服务器运行所在的目录及当时识别出的系统。
+type PluginHost = (PathBuf, Option<winc_config::plugin::Platform>);
+
+/// 服务器检查按语言、配置的命令和插件运行的位置区分。
+type CheckKey = (&'static str, Option<String>, Option<PluginHost>);
 
 /// 检查结果必然相同的命令归为一类：未配置命令时按语言的内置候选（名称依次排列），配置了命令时
 /// 按候选与命令本身；候选不同时配置的同一命令也可能对应不同的内置服务器。
-type Same = (Vec<&'static str>, Option<String>);
+type Same = (Vec<&'static str>, Option<String>, Option<PluginHost>);
 
 /// 返回 `key` 所属的一类，见 [`Same`]。
 fn same_check(key: &CheckKey) -> Same {
     let servers = winc_lsp::servers_for(key.0)
         .map(|server| server.name)
         .collect();
-    (servers, key.1.clone())
+    (servers, key.1.clone(), key.2.clone())
 }
 
 /// 后台送回的一条检查结果：发出检查时的轮次（见 [`ServerChecks::round`]）、命令和结果。
@@ -55,8 +59,13 @@ pub(crate) struct ServerChecks {
 
 impl ServerChecks {
     /// 返回语言 `id` 使用命令 `configured` 时的检查结果；尚未得出时返回 `None`。
-    fn get(&self, id: &'static str, configured: Option<&String>) -> Option<&LspCheck> {
-        self.done.get(&(id, configured.cloned()))
+    fn get(
+        &self,
+        id: &'static str,
+        configured: Option<&String>,
+        plugin: Option<PluginHost>,
+    ) -> Option<&LspCheck> {
+        self.done.get(&(id, configured.cloned(), plugin))
     }
 }
 
@@ -104,7 +113,9 @@ impl App {
         let mut languages: Vec<&'static str> = (self.editor.languages().iter())
             .filter(|l| {
                 self.lsp_commands_for(l.id).is_some()
-                    || checks.get(l.id, None).is_some_and(|c| c.program.is_ok())
+                    || checks
+                        .get(l.id, None, None)
+                        .is_some_and(|c| c.program.is_ok())
                     || old.iter().any(|&(id, _)| id == l.id)
             })
             .map(|l| l.id)
@@ -132,6 +143,16 @@ impl App {
         }
     }
 
+    fn lsp_check_host(&self, id: &str, slot: usize) -> Option<PluginHost> {
+        let folder = self.plugin_folder();
+        (slot == 0 && self.plugin_lsp_at(id, folder)).then(|| {
+            (
+                folder.unwrap_or(Path::new(".")).to_path_buf(),
+                crate::app::plugins::program_platform(folder),
+            )
+        })
+    }
+
     /// 把缺少的检查交给后台：有内置服务器的各语言不配置命令时的选择，以及列出的各行配置的命令。
     ///
     /// 检查要在 `PATH` 中查找并运行程序，不在界面线程上进行。结果逐条送回
@@ -139,13 +160,19 @@ impl App {
     fn check_lsp_servers(&mut self) {
         let builtin = (self.editor.languages().iter())
             .filter(|l| winc_lsp::auto_servers(l.id).next().is_some())
-            .map(|l| (l.id, None));
+            .map(|l| (l.id, None, None));
         let listed: Vec<_> = self
             .settings
             .listed
             .lsp
             .iter()
-            .map(|&(id, slot)| (id, self.lsp_configured(id, slot).cloned()))
+            .map(|&(id, slot)| {
+                (
+                    id,
+                    self.lsp_configured(id, slot).cloned(),
+                    self.lsp_check_host(id, slot),
+                )
+            })
             .collect();
         let checks = &mut self.lsp.checks;
         let wanted: Vec<CheckKey> = builtin
@@ -163,7 +190,17 @@ impl App {
             let same = same_check(&key);
             let result = known
                 .entry(same)
-                .or_insert_with(|| shell.check_lsp(key.0, key.1.as_deref()))
+                .or_insert_with(|| match (&key.1, &key.2) {
+                    (Some(command), Some((folder, _))) => LspCheck {
+                        program: shell
+                            .lsp_plugin_program(key.0, folder, command)
+                            .map(|(program, _)| program)
+                            .map_err(|error| error.to_string()),
+                        server: winc_lsp::server_with_command(key.0, command),
+                        version: VersionCheck::Skipped,
+                    },
+                    _ => shell.check_lsp(key.0, key.1.as_deref()),
+                })
                 .clone();
             Background::Checked(Checked(round, key, result))
         };
@@ -203,7 +240,11 @@ impl App {
     /// 返回语言 `id` 不配置命令时使用的内置服务器：按顺序找到的第一个；尚未检查或都未安装时为
     /// 第一个候选，没有内置服务器时为 `None`。
     fn lsp_default_server(&self, id: &'static str) -> Option<&'static Server> {
-        let found = self.lsp.checks.get(id, None).and_then(|check| check.server);
+        let found = self
+            .lsp
+            .checks
+            .get(id, None, None)
+            .and_then(|check| check.server);
         found.or_else(|| winc_lsp::auto_servers(id).next())
     }
 
@@ -211,7 +252,7 @@ impl App {
     /// 运行的服务器。
     fn lsp_primary_known(&self, id: &'static str) -> bool {
         self.lsp_commands_for(id).is_some()
-            || (self.lsp.checks.get(id, None)).is_some_and(|check| check.program.is_ok())
+            || (self.lsp.checks.get(id, None, None)).is_some_and(|check| check.program.is_ok())
     }
 
     /// 返回语言 `id` 第 `slot` 个服务器使用的内置服务器：配置的命令为某个内置服务器时为该
@@ -242,19 +283,25 @@ impl App {
         };
         let unset = configured.is_none() && server.is_none();
         let custom = configured.filter(|_| server.is_none());
-        let (detail, warning) = match self.lsp.checks.get(id, configured) {
-            _ if unset && slot > 0 => (t!("settings-lsp-extra-unset").to_owned(), None),
-            _ if unset => (t!("settings-lsp-no-server").to_owned(), None),
-            None => (t!("lsp-searching").to_owned(), None),
-            Some(check) => check_detail(custom, check),
-        };
-        let found = (self.lsp.checks.get(id, None)).is_some_and(|check| check.program.is_ok());
+        let (detail, warning) =
+            match self
+                .lsp
+                .checks
+                .get(id, configured, self.lsp_check_host(id, slot))
+            {
+                _ if unset && slot > 0 => (t!("settings-lsp-extra-unset").to_owned(), None),
+                _ if unset => (t!("settings-lsp-no-server").to_owned(), None),
+                None => (t!("lsp-searching").to_owned(), None),
+                Some(check) => check_detail(custom, check),
+            };
+        let found =
+            (self.lsp.checks.get(id, None, None)).is_some_and(|check| check.program.is_ok());
         let detail = self
             .contributions()
-            .and_then(|contributions| contributions.lsp.get(id))
+            .and_then(|contributions| contributions.lsp_tool(id, self.plugin_folder()))
             .filter(|_| slot == 0 && !self.config.lsp_commands.contains_key(id))
             .map_or(detail, |(_, name)| {
-                t!("settings-tool-from-plugin", name = name.as_ref())
+                t!("settings-tool-from-plugin", name = name)
             });
         FormatRow {
             tool: tool.to_owned(),
@@ -379,7 +426,10 @@ impl App {
     /// 所用内置服务器的名字；都没有时返回 `None`。
     fn lsp_server_name(&self, id: &'static str, slot: usize) -> Option<String> {
         let configured = configured(&self.config.lsp_commands, id, slot);
-        let check = self.lsp.checks.get(id, configured);
+        let check = self
+            .lsp
+            .checks
+            .get(id, configured, self.lsp_check_host(id, slot));
         let program = check.and_then(|check| check.program.as_ref().ok());
         (program.map(|program| super::configured::server_name(program))).or_else(|| {
             self.lsp_server_of(id, slot)

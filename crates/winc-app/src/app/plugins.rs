@@ -15,6 +15,7 @@ mod contributions;
 mod git;
 mod grants;
 mod install;
+mod platforms;
 mod settings;
 mod shortcuts;
 mod snippet_picker;
@@ -29,11 +30,12 @@ pub(crate) use community::{
 };
 use contributions::Contributions;
 pub(crate) use contributions::PluginCommand;
-pub(in crate::app) use contributions::{lsp_commands_for, windows_programs};
+pub(in crate::app) use contributions::lsp_commands_for;
 pub(crate) use git::{PluginGitForm, PluginGitOutcome};
 #[cfg(test)]
 pub(crate) use git::{PluginGitUpdate, locate_cloned_plugin};
 pub(crate) use install::cleanup_stale_temps;
+pub(in crate::app) use platforms::{matches_platform, program_platform};
 pub(in crate::app) use shortcuts::PluginKey;
 pub(in crate::app) use snippets::SnippetEntry;
 
@@ -416,6 +418,10 @@ impl App {
     }
 
     pub(super) fn refresh_plugins(&mut self) {
+        let platform = self
+            .plugins
+            .as_ref()
+            .and_then(|_| program_platform(self.plugin_folder()));
         if let Some(plugins) = &mut self.plugins {
             plugins.on.clear();
             if let Some(catalog) = &plugins.catalog {
@@ -429,7 +435,7 @@ impl App {
                 }));
             }
             let (mut active, notes, syntax) =
-                Contributions::collect(plugins, &self.config, &self.state, self.editor.root());
+                Contributions::collect(plugins, &self.config, &self.state, platform);
             syntax::WindowSyntax::apply(
                 &mut plugins.syntax,
                 syntax,
@@ -498,6 +504,7 @@ impl App {
         let mut details = vec![current.label().to_owned()];
         match &plugin.manifest {
             Ok(manifest) => {
+                details.extend(platforms::platform_status(manifest.platforms));
                 details.extend([manifest.version.clone(), manifest.id.clone()]);
                 if !manifest.description.is_empty() {
                     details.push(manifest.description.clone());
@@ -559,7 +566,11 @@ impl App {
                     | PluginStatus::Incompatible
                     | PluginStatus::ProjectOff
                     | PluginStatus::Overridden
-            ),
+            ) || plugin.manifest.as_ref().is_ok_and(|manifest| {
+                !manifest
+                    .platforms
+                    .contains(winc_config::plugin::Platform::LOCAL)
+            }),
         ))
     }
 

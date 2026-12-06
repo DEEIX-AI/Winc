@@ -13,7 +13,7 @@ use winc_backend::remote::{self, Exec, Running, Stopper};
 use winc_i18n::t;
 use winc_lsp::{Control, Exit, Launch, Spawned};
 
-use super::{Error, ErrorKind, Shell, split_command};
+use super::{Error, ErrorKind, Shell, split_command, split_for_host};
 use crate::tools::{remote_env, wsl};
 
 /// 语言服务器所在的主机。
@@ -112,15 +112,52 @@ impl Shell {
         root: &Path,
         configured: Option<&str>,
     ) -> io::Result<(PathBuf, Vec<String>)> {
+        self.lsp_program_mode(language, root, configured, false)
+    }
+
+    /// 在项目所在主机上解析插件的语言服务器命令。
+    ///
+    /// # Errors
+    ///
+    /// 命令无法解析或找不到程序时返回错误。
+    pub fn lsp_plugin_program(
+        &self,
+        language: &str,
+        root: &Path,
+        configured: &str,
+    ) -> io::Result<(PathBuf, Vec<String>)> {
+        self.lsp_program_mode(language, root, Some(configured), true)
+    }
+
+    fn lsp_program_mode(
+        &self,
+        language: &str,
+        root: &Path,
+        configured: Option<&str>,
+        plugin: bool,
+    ) -> io::Result<(PathBuf, Vec<String>)> {
         let place = LspPlace::of(root);
         if place == LspPlace::Local {
+            if plugin {
+                let resolved = self.resolve_lsp(language, configured, true)?;
+                return Ok((resolved.program, resolved.args));
+            }
             let command = self.lsp_command(language, root, configured)?;
             let args = command
                 .get_args()
                 .map(|arg| arg.to_string_lossy().into_owned());
             return Ok((PathBuf::from(command.get_program()), args.collect()));
         }
+        let windows = matches!(&place, LspPlace::Remote(at) if remote_env::on_windows(&at.target));
+        let exact = plugin && windows;
         let candidates: Vec<(String, Vec<String>)> = match configured {
+            Some(configured) if plugin => {
+                let (mut name, args) = split_for_host(configured, Some(windows))?;
+                if exact {
+                    name = winc_config::plugin::windows_program(&name).into_owned();
+                }
+                vec![(name, args)]
+            }
             Some(configured) => vec![split_command(configured)?],
             None => (winc_lsp::auto_servers(language))
                 .map(|server| {
@@ -143,6 +180,22 @@ impl Shell {
         // 以 `/` 开头的程序是那台主机上的绝对路径，不必查找。
         let names: Vec<String> = candidates.iter().map(|(name, _)| name.clone()).collect();
         let found = match &place {
+            LspPlace::Remote(at) if exact => {
+                let absolute = |name: &str| {
+                    winc_backend::host_path::from_windows_text(name)
+                        .or_else(|| name.starts_with('/').then(|| name.as_bytes().to_vec()))
+                };
+                if let Some(wire) = names.first().and_then(|name| absolute(name)) {
+                    let path = winc_backend::virtual_path(&at.target, &wire);
+                    let native = winc_backend::host_path::windows_text(&wire);
+                    let file = winc_backend::fs::is_file(&path)
+                        .then(|| native.map(PathBuf::from))
+                        .flatten();
+                    Some(vec![file])
+                } else {
+                    remote_env::find_programs_mode(&at.target, &names, true)
+                }
+            }
             _ if names.iter().all(|name| name.starts_with('/')) => {
                 Some(names.iter().map(|name| Some(PathBuf::from(name))).collect())
             }

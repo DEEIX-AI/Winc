@@ -70,6 +70,13 @@ pub fn validate_lsp_command(configured: &str) -> Result<(), String> {
 
 /// 将配置的命令拆分为程序名和参数，并拒绝相对路径：相对路径会解析到各个项目自带的程序。
 fn split_command(configured: &str) -> std::io::Result<(String, Vec<String>)> {
+    split_for_host(configured, None)
+}
+
+fn split_for_host(
+    configured: &str,
+    remote_windows: Option<bool>,
+) -> std::io::Result<(String, Vec<String>)> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let args =
         crate::tools::format::command::split(configured, home.as_deref()).map_err(|error| {
@@ -82,7 +89,15 @@ fn split_command(configured: &str) -> std::io::Result<(String, Vec<String>)> {
     let name = (args.next())
         .filter(|name| !name.is_empty())
         .ok_or_else(|| Error::new(ErrorKind::InvalidInput, t!("lsp-command-empty")))?;
-    if names_a_path(&name, cfg!(windows)) && !Path::new(&name).is_absolute() {
+    let windows = remote_windows.unwrap_or(cfg!(windows));
+    let absolute = match remote_windows {
+        Some(true) => {
+            winc_backend::host_path::from_windows_text(&name).is_some() || name.starts_with('/')
+        }
+        Some(false) => name.starts_with('/'),
+        None => Path::new(&name).is_absolute(),
+    };
+    if names_a_path(&name, windows) && !absolute {
         return Err(Error::new(
             ErrorKind::InvalidInput,
             t!("lsp-command-relative"),
@@ -109,7 +124,7 @@ impl Shell {
         if !root.is_absolute() || winc_backend::is_remote(root) {
             return Err(Error::new(ErrorKind::InvalidInput, t!("lsp-unavailable")));
         }
-        let resolved = self.resolve_lsp(language, configured)?;
+        let resolved = self.resolve_lsp(language, configured, false)?;
         let mut command = self.command(&resolved.program);
         command.args(resolved.args);
         Ok(command)
@@ -121,7 +136,7 @@ impl Shell {
     /// 版本查询在临时目录中运行，不读取项目中的工具链设置，最多等待 10 秒（`VERSION_TIMEOUT`），
     /// 超时后终止整个进程组。会访问磁盘并等待进程结束，应在后台线程调用。
     pub fn check_lsp(&self, language: &str, configured: Option<&str>) -> LspCheck {
-        let resolved = match self.resolve_lsp(language, configured) {
+        let resolved = match self.resolve_lsp(language, configured, false) {
             Ok(resolved) => resolved,
             Err(error) => {
                 let server =
@@ -153,7 +168,12 @@ impl Shell {
     /// 选择的服务器。
     ///
     /// 会在 `PATH` 中查找程序，应在后台线程调用。
-    fn resolve_lsp(&self, language: &str, configured: Option<&str>) -> std::io::Result<Resolved> {
+    fn resolve_lsp(
+        &self,
+        language: &str,
+        configured: Option<&str>,
+        plugin: bool,
+    ) -> std::io::Result<Resolved> {
         let Some(configured) = configured else {
             return (winc_lsp::auto_servers(language))
                 .find_map(|server| {
@@ -167,10 +187,15 @@ impl Shell {
                 })
                 .ok_or_else(|| Error::new(ErrorKind::NotFound, t!("lsp-missing")));
         };
-        let (name, args) = split_command(configured)?;
+        let (mut name, args) = split_command(configured)?;
+        if plugin && cfg!(windows) {
+            name = winc_config::plugin::windows_program(&name).into_owned();
+        }
         let path = Path::new(&name);
         let program = if names_a_path(&name, cfg!(windows)) {
             (!winc_backend::is_remote(path) && is_executable(path)).then(|| path.to_owned())
+        } else if plugin && cfg!(windows) {
+            self.find_exact(&name)
         } else {
             self.find(&name)
         };

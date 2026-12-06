@@ -251,3 +251,112 @@ fn git_url_validation_accepts_https_with_host_and_rejects_other_forms() {
         );
     }
 }
+
+#[test]
+fn platforms_are_inherited_and_validated_for_every_entry() {
+    let template = r#"{
+        "id":"platforms","name":"Test","version":"1.0.0","winc":">=1.0.0",
+        "permissions":["process"], TOP
+        "contributes":{
+            "languageServers":[{"language":"rust","command":"server" ENTRY}],
+            "formatters":[{"language":"rust","command":"format" ENTRY}],
+            "fixers":[{"language":"rust","command":"fix" ENTRY}],
+            "commands":[{"id":"open","title":"Open","in":"background","command":"open" ENTRY}],
+            "keybindings":[{"key":"ctrl+alt+j","command":"platforms.open" ENTRY}]
+        }
+    }"#;
+    let parse = |top: &str, entry: &str| {
+        Plugin::parse(
+            &template.replace("TOP", top).replace("ENTRY", entry),
+            "1.0.0",
+        )
+    };
+    let defaults = parse("", "").unwrap();
+    assert_eq!(defaults.platforms, Platforms::ALL);
+    assert_eq!(defaults.commands[0].platforms, Platforms::ALL);
+    let unix = r#""platforms":["linux","macos"],"#;
+    let inherited = parse(unix, "").unwrap();
+    assert_eq!(inherited.platforms, Platforms::UNIX);
+    assert_eq!(inherited.keybindings[0].platforms, Platforms::UNIX);
+    let restricted = parse(unix, r#","platforms":["macos"]"#).unwrap();
+    for platforms in [
+        restricted.language_servers[0].platforms,
+        restricted.formatters[0].platforms,
+        restricted.fixers[0].platforms,
+        restricted.commands[0].platforms,
+        restricted.keybindings[0].platforms,
+    ] {
+        assert_eq!(platforms.iter().collect::<Vec<_>>(), [Platform::Macos]);
+    }
+    for value in ["[]", "null", "{}", r#"["haiku"]"#, r#"["linux","linux"]"#] {
+        let top = format!(r#""platforms":{value},"#);
+        assert!(parse(&top, "").is_err(), "{value}");
+    }
+    for value in [
+        "[]",
+        "null",
+        "{}",
+        r#"["haiku"]"#,
+        r#"["linux","linux"]"#,
+        r#"["windows"]"#,
+    ] {
+        let entry = format!(r#","platforms":{value}"#);
+        let plugin = parse(unix, &entry).unwrap();
+        assert_eq!(plugin.problems.len(), 5, "{value}");
+        assert!(plugin.language_servers.is_empty());
+        assert!(plugin.formatters.is_empty());
+        assert!(plugin.fixers.is_empty());
+        assert!(plugin.commands.is_empty());
+        assert!(plugin.keybindings.is_empty());
+    }
+}
+
+#[test]
+fn windows_permissions_cover_the_exact_file_and_every_declared_platform() {
+    let zls = Permission::Program("zls".to_owned());
+    let prettier = Permission::Program("prettier.cmd".to_owned());
+    for (program, zls_allowed, prettier_allowed) in [
+        ("zls", true, false),
+        ("zls.exe", true, false),
+        ("ZLS.EXE", true, false),
+        ("zls.cmd", false, false),
+        ("prettier.cmd", false, true),
+        ("prettier", false, false),
+        (r#""C:\Program Files\ZLS.EXE""#, true, false),
+        ("zls.cmd.exe", false, false),
+    ] {
+        for (grant, allowed) in [(&zls, zls_allowed), (&prettier, prettier_allowed)] {
+            let grants = std::slice::from_ref(grant);
+            assert_eq!(permits(grants, program, true), allowed, "{program}");
+            assert_eq!(permits_tool(grants, program, true), allowed, "{program}");
+        }
+    }
+    for (grant, program, allowed) in [
+        ("python3.12", "python3.12.exe", true),
+        ("python3.12", "python3.12.cmd", false),
+        ("node-22.1", "NODE-22.1.EXE", true),
+        ("node-22.1", "node-22.exe", false),
+        ("node-22.1.exe", "node-22.1", true),
+    ] {
+        let grants = [Permission::Program(grant.to_owned())];
+        assert_eq!(permits(&grants, program, true), allowed, "{program}");
+        assert_eq!(permits_tool(&grants, program, true), allowed, "{program}");
+    }
+    let text = r#"{
+        "id":"test","name":"Test","version":"1.0.0","winc":">=1.0.0",
+        "permissions":[{"kind":"process","command":"zls"}], "contributes":{"languageServers":[
+            {"language":"zig","command":"ZLS.EXE","platforms":["windows"]},
+            {"language":"zig","command":"ZLS.EXE","platforms":["windows","linux"]},
+            {"language":"zig","command":"zls.cmd","platforms":["windows"]}
+        ]}
+    }"#;
+    let plugin = Plugin::parse(text, "1.0.0").unwrap();
+    assert_eq!(plugin.language_servers.len(), 1);
+    assert_eq!(plugin.problems.len(), 2);
+    assert_eq!(plugin.permissions, [zls]);
+    let invalid = text.replace(
+        r#"{"kind":"process","command":"zls"}"#,
+        r#"{"program":"zls"}"#,
+    );
+    assert!(Plugin::parse(&invalid, "1.0.0").is_err());
+}

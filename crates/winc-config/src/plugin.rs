@@ -9,13 +9,15 @@ use crate::{Json, RunConfig, compare_versions, run};
 mod git;
 mod languages;
 mod permissions;
+mod platforms;
 mod settings;
 mod snippets;
 mod variables;
 
 pub use git::{PluginGitUrlError, valid_git_url, validate_git_url};
 pub use languages::PluginLanguage;
-pub use permissions::{Permission, permits, permits_tool, plain_program};
+pub use permissions::{Permission, permits, permits_tool, plain_program, windows_program};
+pub use platforms::{Platform, Platforms};
 pub use settings::{Setting, SettingType, setting_text};
 pub use snippets::{Keybinding, KeybindingTarget, SnippetFile, SnippetSpec, parse_snippets};
 pub use variables::{ContextVariable, Reference, references, substitute, tool_command};
@@ -37,6 +39,8 @@ pub struct Plugin {
     pub permissions: Vec<Permission>,
     /// 当前 Winc 版本是否满足要求。
     pub compatible: bool,
+    /// 需要匹配的默认运行平台。
+    pub platforms: Platforms,
     /// 相对于插件目录的主题文件。
     pub themes: Vec<PathBuf>,
     /// 语言新增的文件类型。
@@ -81,6 +85,8 @@ pub struct Tool {
     pub language: String,
     /// 工具命令行。
     pub command: String,
+    /// 工具可运行的系统。
+    pub platforms: Platforms,
 }
 
 /// 插件提供的程序命令。
@@ -92,6 +98,8 @@ pub struct Command {
     pub run: RunConfig,
     /// 是否优先在终端里运行。
     pub terminal: bool,
+    /// 命令可运行的系统。
+    pub platforms: Platforms,
 }
 
 impl Plugin {
@@ -113,6 +121,8 @@ impl Plugin {
         }
         let winc = field("winc")?;
         let compatible = in_range(winc_version, &winc).ok_or_else(|| invalid("winc"))?;
+        let platforms =
+            Platforms::read(&root, Platforms::ALL).ok_or_else(|| invalid("platforms"))?;
         let description = match root.get("description") {
             Some(value) => run::text(value).ok_or_else(|| invalid("description"))?,
             None => String::new(),
@@ -139,6 +149,7 @@ impl Plugin {
             description,
             permissions,
             compatible,
+            platforms,
             themes: Vec::new(),
             languages: Vec::new(),
             definitions: Vec::new(),
@@ -199,6 +210,7 @@ impl Plugin {
                     let setting = Setting::parse(item)?;
                     keys.insert(setting.key.clone()).then_some(setting)
                 });
+                let tool = |item: &Json| tool(item, platforms);
                 plugin.language_servers =
                     items(contributes, "languageServers", &mut plugin.problems, tool);
                 plugin.formatters = items(contributes, "formatters", &mut plugin.problems, tool);
@@ -209,13 +221,13 @@ impl Plugin {
                     &mut plugin.problems,
                     SnippetFile::parse,
                 );
-                plugin.keybindings = items(
-                    contributes,
-                    "keybindings",
-                    &mut plugin.problems,
-                    Keybinding::parse,
-                );
-                plugin.commands = items(contributes, "commands", &mut plugin.problems, command);
+                plugin.keybindings =
+                    items(contributes, "keybindings", &mut plugin.problems, |item| {
+                        Keybinding::parse(item, platforms)
+                    });
+                plugin.commands = items(contributes, "commands", &mut plugin.problems, |item| {
+                    command(item, platforms)
+                });
                 plugin.validate_programs();
             } else {
                 plugin.problems.push(invalid("contributes"));
@@ -227,56 +239,69 @@ impl Plugin {
 
 impl Plugin {
     fn validate_programs(&mut self) {
-        let keep =
-            |field: &str, line: &str, extra: &[&str], shell: bool, problems: &mut Vec<String>| {
-                for reference in std::iter::once(line)
-                    .chain(extra.iter().copied())
-                    .flat_map(references)
-                    .filter_map(|(_, reference)| reference)
-                {
-                    let invalid = match reference {
-                        Reference::Setting(key) => {
-                            if !self.settings.iter().any(|setting| setting.key == key) {
-                                problems.push(t!(
-                                    "config-plugin-unknown-setting",
-                                    field = field,
-                                    key = key
-                                ));
-                                return false;
-                            }
-                            continue;
+        let keep = |field: &str,
+                    line: &str,
+                    extra: &[&str],
+                    shell: bool,
+                    platforms: Platforms,
+                    problems: &mut Vec<String>| {
+            for reference in std::iter::once(line)
+                .chain(extra.iter().copied())
+                .flat_map(references)
+                .filter_map(|(_, reference)| reference)
+            {
+                let invalid = match reference {
+                    Reference::Setting(key) => {
+                        if !self.settings.iter().any(|setting| setting.key == key) {
+                            problems.push(t!(
+                                "config-plugin-unknown-setting",
+                                field = field,
+                                key = key
+                            ));
+                            return false;
                         }
-                        Reference::Context(_) if shell => continue,
-                        Reference::Context(variable) => variables::variable_name(variable),
-                        Reference::Unknown(name) => name,
-                    };
-                    problems.push(t!(
-                        "config-plugin-unknown-variable",
-                        field = field,
-                        name = invalid
-                    ));
-                    return false;
-                }
-                let permit = if shell { permits } else { permits_tool };
-                if ![false, true]
-                    .into_iter()
-                    .any(|windows| permit(&self.permissions, line, windows))
-                {
-                    problems.push(t!(
-                        "config-plugin-uncovered-command",
-                        field = field,
-                        command = line
-                    ));
-                    return false;
-                }
-                true
-            };
+                        continue;
+                    }
+                    Reference::Context(_) if shell => continue,
+                    Reference::Context(variable) => variables::variable_name(variable),
+                    Reference::Unknown(name) => name,
+                };
+                problems.push(t!(
+                    "config-plugin-unknown-variable",
+                    field = field,
+                    name = invalid
+                ));
+                return false;
+            }
+            let permit = if shell { permits } else { permits_tool };
+            if !platforms
+                .iter()
+                .all(|platform| permit(&self.permissions, line, platform == Platform::Windows))
+            {
+                problems.push(t!(
+                    "config-plugin-uncovered-command",
+                    field = field,
+                    command = line
+                ));
+                return false;
+            }
+            true
+        };
         for (field, tools) in [
             ("languageServers", &mut self.language_servers),
             ("formatters", &mut self.formatters),
             ("fixers", &mut self.fixers),
         ] {
-            tools.retain(|tool| keep(field, &tool.command, &[], false, &mut self.problems));
+            tools.retain(|tool| {
+                keep(
+                    field,
+                    &tool.command,
+                    &[],
+                    false,
+                    tool.platforms,
+                    &mut self.problems,
+                )
+            });
         }
         self.commands.retain(|item| {
             let run = &item.run;
@@ -287,7 +312,14 @@ impl Plugin {
                 .chain(run.cwd.as_deref())
                 .chain(run.env.iter().map(|(_, value)| value.as_str()))
                 .collect();
-            keep("commands", &run.command, &extra, true, &mut self.problems)
+            keep(
+                "commands",
+                &run.command,
+                &extra,
+                true,
+                item.platforms,
+                &mut self.problems,
+            )
         });
     }
 }
@@ -441,14 +473,15 @@ fn file_types(item: &Json, language: String) -> Option<FileTypes> {
     })
 }
 
-fn tool(item: &Json) -> Option<Tool> {
+fn tool(item: &Json, default: Platforms) -> Option<Tool> {
     Some(Tool {
         language: language(item)?,
         command: text_field(item, "command")?,
+        platforms: Platforms::read(item, default)?,
     })
 }
 
-fn command(item: &Json) -> Option<Command> {
+fn command(item: &Json, default: Platforms) -> Option<Command> {
     let id = text_field(item, "id").filter(|id| valid_id(id))?;
     let title = text_field(item, "title")?;
     let terminal = match item.get("in")?.as_str()? {
@@ -460,7 +493,12 @@ fn command(item: &Json) -> Option<Command> {
     if run.cwd.as_deref().is_some_and(|cwd| !valid_cwd(cwd)) {
         return None;
     }
-    Some(Command { id, run, terminal })
+    Some(Command {
+        id,
+        run,
+        terminal,
+        platforms: Platforms::read(item, default)?,
+    })
 }
 
 fn valid_cwd(cwd: &str) -> bool {

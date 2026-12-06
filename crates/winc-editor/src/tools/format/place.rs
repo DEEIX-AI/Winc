@@ -49,12 +49,16 @@ impl ToolPlace {
         matches!(self, Self::Remote(target) if crate::remote_env::on_windows(target))
     }
 
+    pub(super) fn plugin_windows(&self) -> bool {
+        self.windows() || matches!(self, Self::Local) && cfg!(windows)
+    }
+
     /// 把命令中写成路径的程序 `name` 解释为要运行的程序：该位置上的绝对路径原样使用，相对路径
     /// 相对于 `base`；`name` 不是路径时返回 `None`，在 `PATH` 中查找。
-    pub(super) fn command_path(&self, name: &str, base: &Path) -> Option<Program> {
-        let windows = self.windows();
+    pub(super) fn command_path(&self, name: &str, base: &Path, exact: bool) -> Option<Program> {
+        let windows = exact || self.windows();
         let absolute = match self {
-            Self::Local => name.contains('/') && Path::new(name).is_absolute(),
+            Self::Local => (windows || name.contains('/')) && Path::new(name).is_absolute(),
             Self::Wsl(_) => {
                 name.starts_with('/') || crate::wsl::locate_here(Path::new(name)).is_some()
             }

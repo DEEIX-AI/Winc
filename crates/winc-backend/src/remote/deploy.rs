@@ -683,9 +683,12 @@ fn follow(
             return Ok(Step::Ended);
         };
         if let Some(system) = text.strip_prefix("host ") {
-            if system.starts_with("Windows-") {
-                host = Host::Windows(Shell::Posix);
-            }
+            host = match system.split_once('-').map(|(system, _)| system) {
+                Some("Darwin") => Host::Macos,
+                Some("Linux") => Host::Linux,
+                Some("Windows") => Host::Windows(Shell::Posix),
+                _ => Host::Unix,
+            };
         } else if let Some(system) = text.strip_prefix("need ") {
             // 脚本只会要求它在参数中找到的系统。
             let Some(program) = deploy.programs.iter().find(|p| p.system == system) else {
@@ -934,8 +937,10 @@ mod tests {
         assert!(matches!(step, Step::Windows(Shell::PowerShell)));
         // POSIX shell：原样输出一行，接着是脚本的输出；脚本先经标准输入送出。
         let (step, sent) = run(b"winc:os=%OS% winc:ps\nwinc:host Linux-x86_64\nwinc:ready\n");
-        assert!(matches!(step, Step::Ready(Host::Unix)));
+        assert!(matches!(step, Step::Ready(Host::Linux)));
         assert_eq!(sent, [SCRIPT.as_bytes(), b"\n"].concat());
+        let (step, _) = run(b"winc:os=%OS% winc:ps\nwinc:host Darwin-arm64\nwinc:ready\n");
+        assert!(matches!(step, Step::Ready(Host::Macos)));
         // Git Bash 等：脚本把系统名归为 Windows，登录 shell 是 POSIX shell。
         let (step, _) = run(b"winc:os=%OS% winc:ps\nwinc:host Windows-x86_64\nwinc:ready\n");
         assert!(matches!(step, Step::Ready(Host::Windows(Shell::Posix))));

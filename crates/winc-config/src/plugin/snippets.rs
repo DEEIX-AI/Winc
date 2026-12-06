@@ -31,6 +31,8 @@ pub struct Keybinding {
     pub languages: Option<Vec<String>>,
     /// 按键执行的操作。
     pub target: KeybindingTarget,
+    /// 快捷键适用的本机系统。
+    pub platforms: super::Platforms,
 }
 
 /// 插件快捷键执行的操作。
@@ -45,7 +47,7 @@ pub enum KeybindingTarget {
 }
 
 impl Keybinding {
-    pub(super) fn parse(item: &Json) -> Option<Self> {
+    pub(super) fn parse(item: &Json, default: super::Platforms) -> Option<Self> {
         let target = match (item.get("command"), item.get("snippet")) {
             (Some(_), None) => {
                 let command = text_field(item, "command")?;
@@ -83,6 +85,7 @@ impl Keybinding {
             key: text_field(item, "key")?,
             languages,
             target,
+            platforms: super::Platforms::read(item, default)?,
         })
     }
 }

@@ -230,3 +230,39 @@ fn development_plugin_overrides_the_installed_copy() {
     assert!(!app.plugin_has_switch(1));
     delete_for_test(&dir).unwrap();
 }
+
+#[test]
+fn platform_status_warns_locally_and_keeps_the_plugin_switch() {
+    use winc_config::plugin::Platform;
+
+    let dir = search_folder("settings-plugin-platform");
+    let root = dir.join("plugins");
+    let (systems, first, second) = match Platform::LOCAL {
+        Platform::Macos => (r#"["linux","windows"]"#, "Linux", "Windows"),
+        Platform::Linux => (r#"["macos","windows"]"#, "macOS", "Windows"),
+        Platform::Windows => (r#"["macos","linux"]"#, "macOS", "Linux"),
+    };
+    let text = r#"{
+        "id":"foreign","name":"Foreign tools","version":"1.0.0","winc":">=0.2.0",
+        "platforms":SYSTEMS
+    }"#
+    .replace("SYSTEMS", systems);
+    manifest(&root, "foreign", &text);
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("foreign".into(), true);
+    app.state.approve_plugin("foreign", "1.0.0", &[]);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Plugins);
+    let detail = &app.settings.listed.plugin_details[0];
+    assert!(detail.contains(&t!(
+        "settings-plugin-platforms-two",
+        first = first,
+        second = second
+    )));
+    assert!(app.plugin_row(0).unwrap().1);
+    assert!(app.plugin_has_switch(0));
+    assert!(app.switch_on(Setting::Plugin(0)));
+    delete_for_test(&dir).unwrap();
+}

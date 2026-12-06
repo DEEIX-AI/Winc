@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use winc_config::plugin::KeybindingTarget;
+use winc_config::plugin::{KeybindingTarget, Platform};
 use winc_syntax::Language;
 
 use super::snippets::SnippetBody;
@@ -88,9 +88,11 @@ impl Shortcuts {
             .filter_map(|spec| keymap::parse_spec(spec))
             .collect::<Vec<_>>();
         let mut out = Self::default();
+        let mut other_hosts: HashMap<(u8, Stroke), Bindings> = HashMap::new();
         for (index, installed, plugin) in plugins {
             let problems = &mut notes[index];
             for (row, binding) in plugin.keybindings.iter().enumerate() {
+                let local = binding.platforms.contains(Platform::LOCAL);
                 let spec = binding.key.as_str();
                 let invalid = |command: &str| {
                     t!(
@@ -104,7 +106,7 @@ impl Shortcuts {
                         let target = active
                             .command_ids
                             .get(command)
-                            .copied()
+                            .and_then(|indices| indices.first().copied())
                             .map(PluginKey::Command)
                             .or_else(|| Action::from_id(command).map(PluginKey::Action));
                         (target, command.as_str())
@@ -125,7 +127,9 @@ impl Shortcuts {
                     }
                 };
                 let (Some(keys), Some(target)) = (keymap::parse_spec(spec), target) else {
-                    problems.push(invalid(label));
+                    if local {
+                        problems.push(invalid(label));
+                    }
                     continue;
                 };
                 if custom.iter().any(|&binding| keymap::clashes(keys, binding)) {
@@ -137,8 +141,12 @@ impl Shortcuts {
                             if let Some(language) = lookup(id) {
                                 Some(language.id)
                             } else {
-                                problems
-                                    .push(t!("settings-plugin-unknown-language", id = id.as_str()));
+                                if local {
+                                    problems.push(t!(
+                                        "settings-plugin-unknown-language",
+                                        id = id.as_str()
+                                    ));
+                                }
                                 None
                             }
                         })
@@ -147,12 +155,16 @@ impl Shortcuts {
                 if languages.as_ref().is_some_and(BTreeSet::is_empty) {
                     continue;
                 }
-                if !out
-                    .keys
-                    .entry(keys.0)
-                    .or_default()
-                    .insert(keys, target, languages)
-                {
+                let mut conflict = false;
+                for platform in binding.platforms.iter() {
+                    let bindings = if platform == Platform::LOCAL {
+                        out.keys.entry(keys.0).or_default()
+                    } else {
+                        other_hosts.entry((platform as u8, keys.0)).or_default()
+                    };
+                    conflict |= !bindings.insert(keys, target, languages.clone());
+                }
+                if conflict {
                     problems.push(t!(
                         "settings-plugin-conflict",
                         field = "keybindings",
@@ -162,6 +174,13 @@ impl Shortcuts {
             }
         }
         out
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_key(&self, stroke: Stroke, second: Option<Stroke>) -> bool {
+        self.keys
+            .get(&stroke)
+            .is_some_and(|bindings| bindings.global.iter().any(|&(key, _)| key == second))
     }
 
     fn add_body(&mut self, body: &SnippetBody) -> PluginKey {
@@ -197,13 +216,20 @@ impl App {
                 .map(|doc| doc.highlighter.language().id)
         };
         for &(second, target) in keys.for_language(language) {
-            if let PluginKey::Command(index) = target
-                && self
-                    .plugin_command(index)
-                    .is_none_or(|command| !self.plugin_command_context().available(command))
-            {
-                continue;
-            }
+            let target = if let PluginKey::Command(index) = target {
+                let context = self.plugin_command_context();
+                let active = self.contributions()?;
+                let id = &active.commands[index].id;
+                let Some(&index) = active.command_ids[id]
+                    .iter()
+                    .find(|&&index| context.available(&active.commands[index]))
+                else {
+                    continue;
+                };
+                PluginKey::Command(index)
+            } else {
+                target
+            };
             if let PluginKey::Action(action) = target
                 && (!action.unbound_scope().covers(context) || !self.action_available(action))
             {

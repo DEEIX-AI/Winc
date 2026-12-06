@@ -1,12 +1,13 @@
 //! 使用运行配置启动插件命令。
 
-use winc_config::plugin::{ContextVariable, Reference, relative_path, substitute};
+use winc_config::plugin::{ContextVariable, Platform, Reference, relative_path, substitute};
 use winc_core::Lines;
 
 use super::super::helper::{bytes_path, terminal_ssh_args};
-use crate::app::plugins::{PluginCommand, windows_programs};
+use crate::app::plugins::{PluginCommand, matches_platform, program_platform};
 
 mod variables;
+mod windows;
 use super::*;
 
 impl App {
@@ -51,11 +52,18 @@ impl App {
             );
             return false;
         };
-        if !command.broad
-            && kind == ShellKind::PowerShell
-            && config.command.trim_start().starts_with(['\'', '"'])
-        {
-            config.command.insert_str(0, "& ");
+        if at.platform == Some(Platform::Windows) {
+            let approved = (!command.broad)
+                .then(|| winc_config::plugin::plain_program(&command.command.run.command))
+                .flatten();
+            let Some(line) = windows::command(&config.command, kind, approved.as_deref()) else {
+                self.notify(
+                    NoticeKind::Error,
+                    t!("settings-plugin-command-values").to_owned(),
+                );
+                return false;
+            };
+            config.command = line;
         }
         let entry = RunEntry {
             folder,
@@ -86,7 +94,7 @@ impl App {
                 .entry
                 .plugin
                 .as_deref()
-                .is_none_or(|command| self.plugin_run_available(command))
+                .is_none_or(|command| self.plugin_run_available(command, &start.entry.folder))
         });
         self.terminal.run_queue = queue;
     }
@@ -104,6 +112,7 @@ impl App {
                 cfg!(windows),
                 Vec::new(),
                 false,
+                true,
             );
             let program = launch
                 .program
@@ -120,6 +129,18 @@ impl App {
                 })
                 .unwrap_or_else(|| PathBuf::from("/bin/sh"));
             let mut process = std::process::Command::new(program);
+            #[cfg(windows)]
+            if let [args @ .., marker, line] = &launch.args[..]
+                && marker == winc_pty::protocol::RAW_CMD_TAIL
+            {
+                use std::os::windows::process::CommandExt;
+                process
+                    .args(args.iter().map(|arg| bytes_path(arg)))
+                    .raw_arg(bytes_path(line));
+            } else {
+                process.args(launch.args.iter().map(|arg| bytes_path(arg)));
+            }
+            #[cfg(not(windows))]
             process.args(launch.args.iter().map(|arg| bytes_path(arg)));
             process.envs(
                 env.iter()
@@ -145,14 +166,14 @@ pub(in crate::app) struct PluginCommandContext<'a> {
     folder: Option<&'a Path>,
     file: Option<&'a Path>,
     document: Option<&'a winc_editor::Document>,
-    windows: bool,
+    platform: Option<Platform>,
 }
 
 impl PluginCommandContext<'_> {
     pub(in crate::app) fn available(&self, command: &PluginCommand) -> bool {
         (!command.needs_file || self.file.is_some())
             && (!command.needs_root || self.root.is_some())
-            && command.approved_hosts[usize::from(self.windows)]
+            && matches_platform(command.platforms, self.platform)
     }
 
     fn value(&self, variable: ContextVariable) -> Option<String> {
@@ -197,7 +218,7 @@ impl App {
             folder,
             file,
             document: active,
-            windows: windows_programs(folder),
+            platform: program_platform(folder),
         }
     }
 }

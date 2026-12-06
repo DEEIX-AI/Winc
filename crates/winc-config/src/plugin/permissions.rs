@@ -1,5 +1,8 @@
 //! 声明式插件的进程权限。
 
+use std::borrow::Cow;
+use std::path::Path;
+
 use winc_i18n::t;
 
 use crate::{Json, split_tool_command};
@@ -123,12 +126,28 @@ pub fn plain_program(line: &str) -> Option<String> {
 fn program_name(program: &str, windows: bool) -> &str {
     if windows {
         let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
-        return name
-            .get(..name.len().saturating_sub(4))
-            .filter(|prefix| name[prefix.len()..].eq_ignore_ascii_case(".exe"))
-            .unwrap_or(name);
+        match name.as_bytes() {
+            [drive, b':', ..] if name == program && drive.is_ascii_alphabetic() => &name[2..],
+            _ => name,
+        }
+    } else {
+        program.rsplit('/').next().unwrap_or(program)
     }
-    program.rsplit('/').next().unwrap_or(program)
+}
+
+/// 按 Windows 插件规则补全程序名，纯数字后缀视为版本号的一部分。
+pub fn windows_program(program: &str) -> Cow<'_, str> {
+    let name = program_name(program, true);
+    if Path::new(name).extension().is_some_and(|suffix| {
+        suffix
+            .as_encoded_bytes()
+            .iter()
+            .any(|byte| !byte.is_ascii_digit())
+    }) {
+        Cow::Borrowed(program)
+    } else {
+        Cow::Owned(format!("{}.exe", program.trim_end_matches(['.', ' '])))
+    }
 }
 
 /// 是否有权限通过 shell 执行该命令行。
@@ -157,13 +176,16 @@ fn covered(
         return false;
     };
     let program = program_name(&program, windows);
+    if windows && (program.is_empty() || program.contains(':')) {
+        return false;
+    }
     permissions.iter().any(|permission| {
         let Permission::Program(name) = permission else {
             return false;
         };
         let name = program_name(name, windows);
         if windows {
-            program.eq_ignore_ascii_case(name)
+            windows_program(program).eq_ignore_ascii_case(&windows_program(name))
         } else {
             program == name
         }
