@@ -14,6 +14,7 @@ pub(in crate::app) enum PluginKey {
     Action(Action),
     Command(usize),
     Snippet(usize),
+    Dialog(usize),
     Chord,
 }
 
@@ -124,6 +125,10 @@ impl Shortcuts {
                             continue;
                         };
                         (Some(out.add_body(body)), t!("completion-kind-snippet"))
+                    }
+                    KeybindingTarget::Dialog(id) => {
+                        let target = active.dialog_ids.get(id).copied().map(PluginKey::Dialog);
+                        (target, id.as_str())
                     }
                 };
                 let (Some(keys), Some(target)) = (keymap::parse_spec(spec), target) else {
@@ -240,6 +245,16 @@ impl App {
             {
                 continue;
             }
+            if let PluginKey::Dialog(index) = target {
+                let platform = self.plugin_command_context().platform();
+                let available = self
+                    .contributions()
+                    .and_then(|active| active.dialogs.get(index))
+                    .is_some_and(|dialog| matches_platform(dialog.platforms, platform));
+                if !available {
+                    continue;
+                }
+            }
             match (pending, second) {
                 (None, None) => return Some(target),
                 (None, Some(_)) => return Some(PluginKey::Chord),
@@ -256,6 +271,16 @@ impl App {
                 .editor
                 .active()
                 .is_some_and(|doc| doc.readonly_reason().is_none() && doc.text().rope().is_some())
+    }
+
+    pub(in crate::app) fn run_plugin_key(&mut self, key: PluginKey) -> Option<bool> {
+        match key {
+            PluginKey::Action(action) => Some(self.run_action(self.keyboard_action(action))),
+            PluginKey::Command(index) => Some(self.run_plugin_command(index)),
+            PluginKey::Snippet(index) => Some(self.run_plugin_snippet(index)),
+            PluginKey::Dialog(index) => Some(self.open_plugin_dialog(index, PluginTarget::Active)),
+            PluginKey::Chord => None,
+        }
     }
 
     pub(in crate::app) fn run_plugin_snippet(&mut self, index: usize) -> bool {

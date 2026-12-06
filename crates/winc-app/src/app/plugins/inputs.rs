@@ -75,10 +75,30 @@ pub(crate) enum PluginInputMode {
     },
     /// 仅编辑并保存当前项目的记住值。
     Save,
+    /// 插件声明的模态对话框。
+    Dialog(Box<super::dialogs::PluginDialogState>),
+}
+
+/// 对话框中一行的来源与用途。
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum PluginFieldKind {
+    /// 运行时输入字段。
+    Input,
+    /// 全局插件设置项。
+    Setting,
+    /// 执行命令的按钮行。
+    Button {
+        /// 按钮上的文字。
+        label: String,
+        /// 解析后的命令目标。
+        target: super::dialogs::DialogCommandTarget,
+    },
 }
 
 /// 对话框中单个输入字段的编辑状态。
 pub(crate) struct PluginInputField {
+    /// 该行的来源与控件类型。
+    pub(crate) kind: PluginFieldKind,
     /// 清单中的字段声明。
     pub(crate) spec: Input,
     /// 文本、数值与路径类型的单行输入框。
@@ -100,9 +120,52 @@ pub(crate) struct PluginInputField {
 }
 
 impl PluginInputField {
+    /// 用来源、声明与取值构建字段，取值为空时文本、开关与选项保持空白。
+    pub(crate) fn new(
+        kind: PluginFieldKind,
+        spec: Input,
+        value: Option<&Json>,
+        default: Option<Json>,
+        browse: bool,
+    ) -> Self {
+        let mut field = Self {
+            kind,
+            spec,
+            text: TextField::default(),
+            checked: false,
+            choice: String::new(),
+            valid: true,
+            error: None,
+            show_error: false,
+            browse,
+            default,
+        };
+        field.set_value(value.unwrap_or(&Json::Null));
+        field
+    }
+
+    /// 把 JSON 值写入与字段类型对应的控件，类型不符时写入空白值。
+    pub(super) fn set_value(&mut self, value: &Json) {
+        match self.spec.kind {
+            InputType::Boolean => self.checked = value.as_bool().unwrap_or(false),
+            InputType::Choice => self.choice = value.as_str().unwrap_or_default().to_owned(),
+            InputType::Number => {
+                let shown = value.as_number().map(|n| n.to_string()).unwrap_or_default();
+                self.text.set_text(&shown);
+                self.text.set_caret(shown.len(), false);
+            }
+            InputType::Text | InputType::File | InputType::Folder | InputType::SaveFile => {
+                let shown = value.as_str().unwrap_or_default();
+                self.text.set_text(shown);
+                self.text.set_caret(shown.len(), false);
+            }
+        }
+    }
+
     /// 返回是否由单行文本输入框编辑。
     pub(crate) fn is_text_input(&self) -> bool {
-        !matches!(self.spec.kind, InputType::Boolean | InputType::Choice)
+        !matches!(self.kind, PluginFieldKind::Button { .. })
+            && !matches!(self.spec.kind, InputType::Boolean | InputType::Choice)
     }
 
     /// 返回当前应当在界面上展示的错误提示。
@@ -152,6 +215,7 @@ impl PluginInputDialog {
         match self.mode {
             PluginInputMode::Run { .. } => t!("settings-plugin-input-run"),
             PluginInputMode::Save => t!("settings-plugin-input-save"),
+            PluginInputMode::Dialog(_) => t!("settings-plugin-dialog-apply"),
         }
     }
 
@@ -169,12 +233,23 @@ impl PluginInputDialog {
     }
 
     fn focus_order(&self) -> Vec<PluginInputPart> {
-        let mut order = Vec::with_capacity(self.fields.len() * 2 + 3);
+        let extra = match &self.mode {
+            PluginInputMode::Dialog(state) => state.footer.len() + 1,
+            _ => 3,
+        };
+        let mut order = Vec::with_capacity(self.fields.len() * 2 + extra);
         for (i, field) in self.fields.iter().enumerate() {
             order.push(PluginInputPart::Field(i));
             if field.browse {
                 order.push(PluginInputPart::Browse(i));
             }
+        }
+        if let PluginInputMode::Dialog(state) = &self.mode {
+            order.push(PluginInputPart::Cancel);
+            for i in 0..state.footer.len() {
+                order.push(PluginInputPart::FooterButton(i));
+            }
+            return order;
         }
         if self.can_remember {
             order.push(PluginInputPart::Remember);
@@ -352,8 +427,38 @@ pub(in crate::app) fn validate_json_input(
     }
 }
 
+/// 构建运行时输入字段，优先使用已记住且类型相符的值，无效的已填值直接显示错误。
+pub(super) fn input_field(
+    spec: &Input,
+    saved: Option<&BTreeMap<String, Json>>,
+    base_dir: Option<&Path>,
+    default: Option<Json>,
+) -> PluginInputField {
+    let remembered = spec
+        .remember
+        .then(|| saved.and_then(|map| map.get(&spec.key)))
+        .flatten()
+        .filter(|value| spec.accepts_type(value));
+    let from_remembered = remembered.is_some();
+    let initial = initial_value(spec, default);
+    let value = remembered.cloned().or_else(|| initial.clone());
+    let browse = paths::browse_supported(spec.kind, base_dir);
+    let mut field = PluginInputField::new(
+        PluginFieldKind::Input,
+        spec.clone(),
+        value.as_ref(),
+        initial,
+        browse,
+    );
+    validate_field(&mut field, base_dir);
+    if !field.valid && (from_remembered || !field.text.text().is_empty()) {
+        field.show_error = true;
+    }
+    field
+}
+
 /// 返回字段当前生效的默认值，文本模板中的设置与上下文变量已展开。
-fn input_default(
+pub(super) fn input_default(
     spec: &Input,
     settings: &BTreeMap<String, String>,
     context: &impl Fn(ContextVariable) -> Option<String>,
@@ -373,7 +478,7 @@ fn input_default(
 }
 
 /// 返回未记住值时字段的初始值。没有默认值时布尔为假，选项为第一项，文本与路径为空。
-fn initial_value(spec: &Input, default: Option<Json>) -> Option<Json> {
+pub(super) fn initial_value(spec: &Input, default: Option<Json>) -> Option<Json> {
     default.or_else(|| match spec.kind {
         InputType::Boolean => Some(Json::Bool(false)),
         InputType::Choice => spec.options.first().cloned().map(Json::String),
@@ -385,7 +490,7 @@ fn initial_value(spec: &Input, default: Option<Json>) -> Option<Json> {
 }
 
 /// 返回提交的值是否与字段的初始值相同。路径字段比较去掉首尾空白后的文字。
-fn same_as_initial(spec: &Input, value: &Json, initial: Option<&Json>) -> bool {
+pub(super) fn same_as_initial(spec: &Input, value: &Json, initial: Option<&Json>) -> bool {
     let Some(initial) = initial else {
         return false;
     };
@@ -395,7 +500,12 @@ fn same_as_initial(spec: &Input, value: &Json, initial: Option<&Json>) -> bool {
     value == initial
 }
 
-fn validate_field(field: &mut PluginInputField, base_dir: Option<&Path>) {
+pub(super) fn validate_field(field: &mut PluginInputField, base_dir: Option<&Path>) {
+    if matches!(field.kind, PluginFieldKind::Button { .. }) {
+        field.valid = true;
+        field.error = None;
+        return;
+    }
     match validate_raw(
         &field.spec,
         field.text.text(),
@@ -417,18 +527,24 @@ fn validate_field(field: &mut PluginInputField, base_dir: Option<&Path>) {
 impl App {
     /// 尝试不打开对话框直接解析命令所需的全部输入。
     ///
-    /// 仅当该项目已确认过此插件的输入时可用。记住了值的字段采用记住值，其余字段采用初始值。
-    /// 项目未确认、任一输入禁止记住、缺少初始值或取值已失效时返回 `None`。
+    /// 优先采用 `overrides` 中由插件对话框传入的值。其余字段仅当该项目已确认过此插件的输入、
+    /// 允许记住且取值有效时直接解析，否则返回 `None`。
     pub(in crate::app) fn try_remembered_command_inputs(
         &self,
         command: &PluginCommand,
         project: Option<&Path>,
         base_dir: Option<&Path>,
+        overrides: &BTreeMap<String, ResolvedInput>,
         context: impl Fn(ContextVariable) -> Option<String>,
     ) -> Option<BTreeMap<String, ResolvedInput>> {
-        let saved = self.state.plugin_inputs(project, &command.plugin_id)?;
+        let saved = self.state.plugin_inputs(project, &command.plugin_id);
         let mut resolved = BTreeMap::new();
         for spec in &command.inputs {
+            if let Some(item) = overrides.get(&spec.key) {
+                resolved.insert(spec.key.clone(), item.clone());
+                continue;
+            }
+            let saved = saved?;
             if !spec.remember {
                 return None;
             }
@@ -442,11 +558,12 @@ impl App {
         Some(resolved)
     }
 
-    /// 打开用于运行插件命令的输入对话框。
-    pub(in crate::app) fn open_plugin_input_run(
+    /// 打开用于运行插件命令的输入对话框，可预填来自声明式对话框的输入值。
+    pub(in crate::app) fn open_plugin_input_run_with_overrides(
         &mut self,
         command: PluginCommand,
         target: PluginTarget<'_>,
+        overrides: &BTreeMap<String, ResolvedInput>,
     ) {
         let owned_target = OwnedPluginTarget::from_target(target);
         let context = self.plugin_command_context_at(target);
@@ -455,13 +572,19 @@ impl App {
             .root()
             .or_else(|| context.file_dir())
             .map(Path::to_path_buf);
-        let (fields, confirmed) = self.build_input_fields(
+        let (mut fields, confirmed) = self.build_input_fields(
             &command.plugin_id,
             &command.inputs,
             project.as_deref(),
             base_dir.as_deref(),
             |spec| input_default(spec, &command.values, &|variable| context.value(variable)),
         );
+        for field in &mut fields {
+            if let Some(item) = overrides.get(&field.spec.key) {
+                field.set_value(&item.json);
+                validate_field(field, base_dir.as_deref());
+            }
+        }
         let can_remember = fields.iter().any(|field| field.spec.remember);
         let title = command.command.run.name.clone();
         let plugin_id = command.plugin_id.clone();
@@ -556,7 +679,7 @@ impl App {
         Some((manifest.name.clone(), inputs, settings))
     }
 
-    fn input_plugin_manifest(&self, plugin_id: &str) -> Option<&plugin::Plugin> {
+    pub(super) fn input_plugin_manifest(&self, plugin_id: &str) -> Option<&plugin::Plugin> {
         let catalog = self.plugins.as_ref()?.catalog.as_ref()?;
         let installed = catalog.plugins.iter().find(|installed| {
             installed.owns_values()
@@ -578,63 +701,15 @@ impl App {
         default: impl Fn(&Input) -> Option<Json>,
     ) -> (Vec<PluginInputField>, bool) {
         let saved = self.state.plugin_inputs(project, plugin_id);
-        let mut fields = Vec::with_capacity(specs.len());
-        for spec in specs {
-            let remembered = spec
-                .remember
-                .then(|| saved.and_then(|map| map.get(&spec.key)))
-                .flatten()
-                .filter(|value| spec.accepts_type(value));
-            let from_remembered = remembered.is_some();
-            let initial = initial_value(spec, default(spec));
-            let value = remembered.or(initial.as_ref());
-            let mut text = TextField::default();
-            let mut checked = false;
-            let mut choice = String::new();
-            match spec.kind {
-                InputType::Boolean => {
-                    checked = value.and_then(Json::as_bool).unwrap_or(false);
-                }
-                InputType::Choice => {
-                    choice = value.and_then(Json::as_str).unwrap_or_default().to_owned();
-                }
-                InputType::Number => {
-                    let shown = value
-                        .and_then(Json::as_number)
-                        .map(|n| n.to_string())
-                        .unwrap_or_default();
-                    text.set_text(&shown);
-                    text.set_caret(shown.len(), false);
-                }
-                InputType::Text | InputType::File | InputType::Folder | InputType::SaveFile => {
-                    let shown = value.and_then(Json::as_str).unwrap_or_default();
-                    text.set_text(shown);
-                    text.set_caret(shown.len(), false);
-                }
-            }
-            let browse = paths::browse_supported(spec.kind, base_dir);
-            let mut field = PluginInputField {
-                spec: spec.clone(),
-                text,
-                checked,
-                choice,
-                valid: true,
-                error: None,
-                show_error: false,
-                browse,
-                default: initial,
-            };
-            validate_field(&mut field, base_dir);
-            if !field.valid && (from_remembered || !field.text.text().is_empty()) {
-                field.show_error = true;
-            }
-            fields.push(field);
-        }
+        let fields = specs
+            .iter()
+            .map(|spec| input_field(spec, saved, base_dir, default(spec)))
+            .collect();
         (fields, saved.is_some())
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn show_plugin_input_dialog(
+    pub(super) fn show_plugin_input_dialog(
         &mut self,
         plugin_id: String,
         plugin_name: String,
@@ -665,10 +740,16 @@ impl App {
             _ if self.settings.open => Focus::Settings,
             _ => Focus::Editor,
         };
-        let focus = if fields.is_empty() {
-            PluginInputPart::Confirm
-        } else {
+        let focus = if !fields.is_empty() {
             PluginInputPart::Field(0)
+        } else if let PluginInputMode::Dialog(state) = &mode {
+            state
+                .primary
+                .map(PluginInputPart::FooterButton)
+                .or_else(|| (!state.footer.is_empty()).then_some(PluginInputPart::FooterButton(0)))
+                .unwrap_or(PluginInputPart::Cancel)
+        } else {
+            PluginInputPart::Confirm
         };
         self.overlays.plugin_input = Some(PluginInputDialog {
             plugin_id,
@@ -714,9 +795,23 @@ impl App {
 
     /// 计算插件输入对话框的布局。
     pub(crate) fn plugin_input_layout(&self) -> PluginInputLayout {
+        let size = self.fonts.ui;
+        self.plugin_input_layout_with(|text| {
+            self.fonts().measure(cpui_render::Font::ui(size), text)
+        })
+    }
+
+    /// 使用指定的文字测量函数计算插件输入对话框的布局，供绘制阶段复用帧内字体缓存。
+    pub(crate) fn plugin_input_layout_with(
+        &self,
+        measure: impl FnMut(&str) -> f32,
+    ) -> PluginInputLayout {
         let Some(dialog) = self.overlays.plugin_input.as_ref() else {
             return PluginInputLayout::default();
         };
+        if let PluginInputMode::Dialog(state) = &dialog.mode {
+            return self.compute_plugin_dialog_layout(dialog, state, measure);
+        }
         let specs: Vec<PluginInputRowSpec> = dialog
             .fields
             .iter()
@@ -724,6 +819,7 @@ impl App {
                 browse: field.browse,
                 has_description: !field.spec.description.is_empty(),
                 has_error: field.visible_error().is_some(),
+                button_width: None,
             })
             .collect();
         PluginInputLayout::compute(
@@ -749,6 +845,15 @@ impl App {
 
     /// 提交插件输入对话框，校验通过后保存记住值并执行命令（运行模式）。
     pub(in crate::app) fn submit_plugin_input(&mut self) {
+        if self
+            .overlays
+            .plugin_input
+            .as_ref()
+            .is_some_and(|dialog| matches!(dialog.mode, PluginInputMode::Dialog(_)))
+        {
+            self.trigger_plugin_dialog_primary();
+            return;
+        }
         let Some(dialog) = self.overlays.plugin_input.as_mut() else {
             return;
         };
@@ -848,6 +953,7 @@ impl App {
                 }
                 self.execute_plugin_command(&command, target.as_target(), &resolved);
             }
+            PluginInputMode::Dialog(_) => {}
         }
         self.update_cursor_icon();
         self.request_redraw();
@@ -874,7 +980,7 @@ impl App {
         self.request_redraw();
     }
 
-    fn plugin_input_still_valid(&self, dialog: &PluginInputDialog) -> bool {
+    pub(super) fn plugin_input_still_valid(&self, dialog: &PluginInputDialog) -> bool {
         if !self.plugins_enabled() {
             return false;
         }
@@ -892,26 +998,31 @@ impl App {
                             .eq(dialog.fields.iter().map(|field| &field.spec))
                     })
             }
+            PluginInputMode::Dialog(_) => true,
         }
     }
 
-    /// 当插件停用、移除或贡献变更时，关闭不再有效的输入对话框。
+    /// 当插件停用、移除或贡献变更时，关闭不再有效的输入对话框或重建变更的声明式对话框。
     pub(in crate::app) fn reconcile_plugin_input(&mut self) {
-        if self
-            .overlays
-            .parked_plugin_input
-            .as_ref()
-            .is_some_and(|dialog| !self.plugin_input_still_valid(dialog))
-        {
-            self.overlays.parked_plugin_input = None;
+        use super::dialogs::ReconcileDialog;
+        if let Some(dialog) = self.overlays.parked_plugin_input.as_ref() {
+            match self.reconcile_dialog_instance(dialog) {
+                ReconcileDialog::Keep => {}
+                ReconcileDialog::Close => self.overlays.parked_plugin_input = None,
+                ReconcileDialog::Rebuild(rebuilt) => {
+                    self.overlays.parked_plugin_input = Some(*rebuilt);
+                }
+            }
         }
-        if self
-            .overlays
-            .plugin_input
-            .as_ref()
-            .is_some_and(|dialog| !self.plugin_input_still_valid(dialog))
-        {
-            self.close_plugin_input();
+        if let Some(dialog) = self.overlays.plugin_input.as_ref() {
+            match self.reconcile_dialog_instance(dialog) {
+                ReconcileDialog::Keep => {}
+                ReconcileDialog::Close => self.close_plugin_input(),
+                ReconcileDialog::Rebuild(rebuilt) => {
+                    self.overlays.plugin_input = Some(*rebuilt);
+                    self.request_redraw();
+                }
+            }
         }
     }
 
@@ -1021,24 +1132,59 @@ impl App {
 
     /// 处理插件输入对话框打开时的键盘按键。
     pub(in crate::app) fn on_key_plugin_input(&mut self, event: &KeyEvent, base: &str, cmd: bool) {
+        if self.plugin_input_key(&event.logical_key) {
+            return;
+        }
+        let focus = self.overlays.plugin_input.as_ref().map(|d| d.focus);
+        let in_text = match focus {
+            Some(PluginInputPart::Field(index)) => self
+                .overlays
+                .plugin_input
+                .as_ref()
+                .and_then(|d| d.fields.get(index))
+                .is_some_and(PluginInputField::is_text_input),
+            _ => false,
+        };
+        if in_text {
+            self.on_key_field(event, base, cmd);
+        }
+    }
+
+    /// 处理插件输入对话框中的导航与确认按键，已处理时返回 `true`。
+    pub(in crate::app) fn plugin_input_key(&mut self, key: &Key) -> bool {
         let shift = self.pointer.modifiers.shift_key();
-        match &event.logical_key {
+        match key {
             Key::Named(NamedKey::Escape) => {
                 self.close_plugin_input();
-                return;
+                return true;
             }
             Key::Named(NamedKey::Tab) => {
                 self.cycle_plugin_input_focus(shift);
-                return;
+                return true;
             }
             Key::Named(NamedKey::Enter) => {
                 let focus = self.overlays.plugin_input.as_ref().map(|d| d.focus);
+                let is_row_button = match focus {
+                    Some(PluginInputPart::Field(index)) => self
+                        .overlays
+                        .plugin_input
+                        .as_ref()
+                        .and_then(|d| d.fields.get(index))
+                        .is_some_and(|f| matches!(f.kind, PluginFieldKind::Button { .. })),
+                    _ => false,
+                };
                 match focus {
                     Some(PluginInputPart::Cancel) => self.close_plugin_input(),
                     Some(PluginInputPart::Browse(index)) => self.browse_plugin_input(index),
+                    Some(PluginInputPart::Field(index)) if is_row_button => {
+                        self.trigger_plugin_dialog_row_button(index);
+                    }
+                    Some(PluginInputPart::FooterButton(index)) => {
+                        self.trigger_plugin_dialog_footer(index);
+                    }
                     _ => self.submit_plugin_input(),
                 }
-                return;
+                return true;
             }
             _ => {}
         }
@@ -1054,22 +1200,29 @@ impl App {
             _ => false,
         };
         if in_text {
-            self.on_key_field(event, base, cmd);
-            return;
+            return false;
         }
 
-        if matches!(&event.logical_key, Key::Named(NamedKey::Space)) {
+        if matches!(key, Key::Named(NamedKey::Space)) {
             match focus {
                 Some(PluginInputPart::Field(index)) => {
-                    let kind = self
+                    let action = self
                         .overlays
                         .plugin_input
                         .as_ref()
                         .and_then(|d| d.fields.get(index))
-                        .map(|f| f.spec.kind);
-                    match kind {
-                        Some(InputType::Boolean) => self.toggle_plugin_input_bool(index),
-                        Some(InputType::Choice) => self.open_plugin_input_choice_menu(index),
+                        .map(|f| {
+                            (
+                                matches!(f.kind, PluginFieldKind::Button { .. }),
+                                f.spec.kind,
+                            )
+                        });
+                    match action {
+                        Some((true, _)) => self.trigger_plugin_dialog_row_button(index),
+                        Some((false, InputType::Boolean)) => self.toggle_plugin_input_bool(index),
+                        Some((false, InputType::Choice)) => {
+                            self.open_plugin_input_choice_menu(index)
+                        }
                         _ => {}
                     }
                 }
@@ -1082,9 +1235,14 @@ impl App {
                 }
                 Some(PluginInputPart::Cancel) => self.close_plugin_input(),
                 Some(PluginInputPart::Confirm) => self.submit_plugin_input(),
+                Some(PluginInputPart::FooterButton(index)) => {
+                    self.trigger_plugin_dialog_footer(index);
+                }
                 _ => {}
             }
+            return true;
         }
+        false
     }
 
     fn toggle_plugin_input_bool(&mut self, index: usize) {
@@ -1156,6 +1314,12 @@ impl App {
         match part {
             PluginInputPart::Close | PluginInputPart::Cancel => self.close_plugin_input(),
             PluginInputPart::Confirm => self.submit_plugin_input(),
+            PluginInputPart::FooterButton(index) => {
+                if let Some(dialog) = self.overlays.plugin_input.as_mut() {
+                    dialog.set_focus(PluginInputPart::FooterButton(index));
+                }
+                self.trigger_plugin_dialog_footer(index);
+            }
             PluginInputPart::Remember => {
                 if let Some(dialog) = self.overlays.plugin_input.as_mut() {
                     dialog.set_focus(PluginInputPart::Remember);
@@ -1170,20 +1334,26 @@ impl App {
                 self.browse_plugin_input(index);
             }
             PluginInputPart::Field(index) => {
-                let kind = self
+                let target = self
                     .overlays
                     .plugin_input
                     .as_ref()
                     .and_then(|d| d.fields.get(index))
-                    .map(|f| f.spec.kind);
+                    .map(|f| {
+                        (
+                            matches!(f.kind, PluginFieldKind::Button { .. }),
+                            f.spec.kind,
+                        )
+                    });
                 if let Some(dialog) = self.overlays.plugin_input.as_mut() {
                     dialog.set_focus(PluginInputPart::Field(index));
                 }
                 self.focus = Focus::PluginInput;
-                match kind {
-                    Some(InputType::Boolean) => self.toggle_plugin_input_bool(index),
-                    Some(InputType::Choice) => self.open_plugin_input_choice_menu(index),
-                    Some(_) => {
+                match target {
+                    Some((true, _)) => self.trigger_plugin_dialog_row_button(index),
+                    Some((false, InputType::Boolean)) => self.toggle_plugin_input_bool(index),
+                    Some((false, InputType::Choice)) => self.open_plugin_input_choice_menu(index),
+                    Some((false, _)) => {
                         self.click_field(x, y);
                         self.request_redraw();
                     }

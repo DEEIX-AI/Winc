@@ -568,3 +568,159 @@ fn plugin_inputs_limit_and_reference_positions() {
     let plugin = Plugin::parse(&broad, "0.2.500").unwrap();
     assert_eq!(plugin.commands.len(), 1);
 }
+
+#[test]
+fn plugin_dialogs_parse_fields_buttons_footers_and_reject_invalid() {
+    let raw = r#"{
+        "id":"acme.dlg","name":"Dialog Tools","version":"1.0.0","winc":">=0.2.0",
+        "permissions":["process"],
+        "contributes":{
+            "settings":[
+                {"key":"mode","title":"Mode","type":"choice","options":["debug","release"],"default":"debug"},
+                {"key":"jobs","title":"Jobs","type":"number","default":4}
+            ],
+            "inputs":[
+                {"key":"target","title":"Target","type":"text","default":"app"}
+            ],
+            "commands":[
+                {"id":"build","title":"Build","command":"make","in":"terminal"},
+                {"id":"clean","title":"Clean","command":"make clean","in":"terminal"}
+            ],
+            "dialogs":[
+                {
+                    "id":"main",
+                    "title":"Build Setup",
+                    "description":"Configure and run builds",
+                    "fields":[
+                        "mode",
+                        {"title":"Clean output","description":"Remove build artifacts","label":"Clean","command":"acme.dlg.clean"},
+                        "target"
+                    ]
+                },
+                {
+                    "id":"custom-footer",
+                    "title":"Custom Footer",
+                    "fields":["jobs"],
+                    "footer":{
+                        "left":{"title":"Reset View","command":"selectAll"},
+                        "right":[
+                            {"action":"apply","title":"Save"},
+                            {"title":"Build Now","command":"acme.dlg.build"}
+                        ]
+                    }
+                },
+                {
+                    "id":"actions-only",
+                    "title":"Quick Actions",
+                    "footer":{
+                        "left":{"title":"Clean","command":"acme.dlg.clean"},
+                        "right":[]
+                    }
+                },
+                {"id":"main","title":"Duplicate id","fields":["mode"]},
+                {"id":"unknown-key","title":"Bad key","fields":["nope"]},
+                {"id":"dup-key","title":"Dup key","fields":["mode","mode"]},
+                {"id":"no-label","title":"No label","fields":[{"title":"Run","command":"acme.dlg.build"}]},
+                {"id":"no-cmd","title":"No cmd","fields":[{"title":"Run","label":"Go"}]},
+                {"id":"snippet-cmd","title":"Bad cmd","fields":[{"title":"Run","label":"Go","command":"snippet:acme.dlg.s"}]},
+                {"id":"dialog-cmd","title":"Bad ref","fields":["mode"],"footer":{"right":[{"title":"Open","command":"dialog:acme.dlg.main"}]}},
+                {"id":"dup-apply","title":"Dup apply","fields":["mode"],"footer":{"left":{"action":"apply"},"right":[{"action":"apply"}]}},
+                {"id":"close-action","title":"Close action","fields":["mode"],"footer":{"right":[{"action":"close"}]}},
+                {"id":"bad-action","title":"Bad action","fields":["mode"],"footer":{"right":[{"action":"reset"}]}},
+                {"id":"both-act-cmd","title":"Both","fields":["mode"],"footer":{"right":[{"action":"apply","title":"Go","command":"acme.dlg.build"}]}},
+                {"id":"neither-act-cmd","title":"Neither","fields":["mode"],"footer":{"right":[{"title":"Nothing"}]}},
+                {"id":"null-left","title":"Null left","fields":["mode"],"footer":{"left":null}},
+                {"id":"array-left","title":"Array left","fields":["mode"],"footer":{"left":[{"action":"apply"}]}},
+                {"id":"empty-no-cmd","title":"Empty","fields":[]},
+                {"id":"unknown-field","title":"Extra","fields":["mode"],"extra":true}
+            ],
+            "menus":[
+                {"command":"dialog:acme.dlg.main","where":["editor"]},
+                {"command":"dialog:badref","where":["editor"]}
+            ],
+            "buttons":[
+                {"command":"dialog:acme.dlg.main","where":"statusBar","title":"Setup"}
+            ],
+            "keybindings":[
+                {"key":"ctrl+alt+b","command":"dialog:acme.dlg.main"}
+            ]
+        }
+    }"#;
+    let plugin = Plugin::parse(raw, "0.2.500").unwrap();
+    assert_eq!(plugin.dialogs.len(), 3);
+    assert_eq!(plugin.dialogs[0].id, "main");
+    assert_eq!(plugin.dialogs[0].description, "Configure and run builds");
+    assert_eq!(plugin.dialogs[0].fields.len(), 3);
+    assert!(matches!(plugin.dialogs[0].fields[0], DialogField::Setting(ref k) if k == "mode"));
+    assert!(
+        matches!(plugin.dialogs[0].fields[1], DialogField::Button(ref b) if b.label == "Clean")
+    );
+    assert!(matches!(plugin.dialogs[0].fields[2], DialogField::Input(ref k) if k == "target"));
+    assert!(plugin.dialogs[0].footer.left.is_none());
+    assert_eq!(
+        plugin.dialogs[0].footer.right,
+        vec![DialogFooterButton::Apply { title: None }]
+    );
+    assert!(matches!(
+        plugin.dialogs[1].footer.left,
+        Some(DialogFooterButton::Command { ref command, .. }) if command == "selectAll"
+    ));
+    assert_eq!(plugin.dialogs[1].footer.right.len(), 2);
+    assert!(plugin.dialogs[2].fields.is_empty());
+    assert!(plugin.dialogs[2].footer.right.is_empty());
+    assert_eq!(plugin.menus.len(), 1);
+    assert!(matches!(
+        plugin.menus[0].target,
+        KeybindingTarget::Dialog(ref id) if id == "dialog:acme.dlg.main"
+    ));
+    assert_eq!(plugin.buttons.len(), 1);
+    assert_eq!(plugin.keybindings.len(), 1);
+    assert_eq!(plugin.problems.len(), 17);
+}
+
+#[test]
+fn plugin_dialogs_limits() {
+    let mut dialogs = Vec::new();
+    for i in 0..=MAX_DIALOGS {
+        dialogs.push(format!(
+            r#"{{"id":"d{i}","title":"Dialog {i}","fields":["flag"]}}"#
+        ));
+    }
+    let raw = format!(
+        r#"{{
+            "id":"acme.dlglim","name":"Limits","version":"1.0.0","winc":">=0.2.0",
+            "contributes":{{
+                "settings":[{{"key":"flag","title":"Flag","type":"boolean","default":false}}],
+                "dialogs":[{}]
+            }}
+        }}"#,
+        dialogs.join(",")
+    );
+    let plugin = Plugin::parse(&raw, "0.2.500").unwrap();
+    assert_eq!(plugin.dialogs.len(), MAX_DIALOGS);
+    assert_eq!(plugin.problems.len(), 1);
+
+    let many_fields: Vec<String> = (0..=MAX_DIALOG_FIELDS)
+        .map(|i| format!(r#"{{"title":"R{i}","label":"Go","command":"selectAll"}}"#))
+        .collect();
+    let many_buttons: Vec<String> = (0..=MAX_DIALOG_FOOTER_RIGHT)
+        .map(|i| format!(r#"{{"title":"B{i}","command":"selectAll"}}"#))
+        .collect();
+    let raw_nested = format!(
+        r#"{{
+            "id":"acme.dlglim2","name":"Limits 2","version":"1.0.0","winc":">=0.2.0",
+            "contributes":{{
+                "settings":[{{"key":"flag","title":"Flag","type":"boolean","default":false}}],
+                "dialogs":[
+                    {{"id":"too-many-fields","title":"Too many fields","fields":[{}]}},
+                    {{"id":"too-many-buttons","title":"Too many buttons","fields":["flag"],"footer":{{"right":[{}]}}}}
+                ]
+            }}
+        }}"#,
+        many_fields.join(","),
+        many_buttons.join(",")
+    );
+    let plugin = Plugin::parse(&raw_nested, "0.2.500").unwrap();
+    assert!(plugin.dialogs.is_empty());
+    assert_eq!(plugin.problems.len(), 2);
+}

@@ -6,6 +6,7 @@ use winc_i18n::t;
 
 use crate::{Json, RunConfig, compare_versions, run};
 
+mod dialogs;
 mod git;
 mod inputs;
 mod interface;
@@ -16,6 +17,10 @@ mod settings;
 mod snippets;
 mod variables;
 
+pub use dialogs::{
+    Dialog, DialogButtonRow, DialogField, DialogFooter, DialogFooterButton, MAX_DIALOG_FIELDS,
+    MAX_DIALOG_FOOTER_RIGHT, MAX_DIALOGS,
+};
 pub use git::{PluginGitUrlError, valid_git_url, validate_git_url};
 pub use inputs::{Input, InputType, MAX_INPUTS};
 pub use interface::{Button, ButtonLocation, Menu, MenuLocation, When};
@@ -74,6 +79,8 @@ pub struct Plugin {
     pub buttons: Vec<Button>,
     /// 可运行的命令。
     pub commands: Vec<Command>,
+    /// 插件声明的模态对话框。
+    pub dialogs: Vec<Dialog>,
     /// 被忽略的清单项及其原因。
     pub problems: Vec<String>,
 }
@@ -175,6 +182,7 @@ impl Plugin {
             commands: Vec::new(),
             menus: Vec::new(),
             buttons: Vec::new(),
+            dialogs: Vec::new(),
             problems: Vec::new(),
         };
         if let Some(contributes) = root.get("contributes") {
@@ -194,6 +202,7 @@ impl Plugin {
                         "commands",
                         "menus",
                         "buttons",
+                        "dialogs",
                     ]
                     .contains(&field.as_str())
                     {
@@ -278,6 +287,13 @@ impl Plugin {
                 });
                 plugin.menus = items(contributes, "menus", &mut plugin.problems, Menu::parse);
                 plugin.buttons = items(contributes, "buttons", &mut plugin.problems, Button::parse);
+                plugin.dialogs = dialogs::parse_all(
+                    contributes,
+                    &plugin.settings,
+                    &plugin.inputs,
+                    platforms,
+                    &mut plugin.problems,
+                );
                 plugin.validate_programs();
             } else {
                 plugin.problems.push(invalid("contributes"));

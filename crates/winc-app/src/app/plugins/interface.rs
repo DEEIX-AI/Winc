@@ -36,6 +36,7 @@ enum Target {
     ShellAction(Action, bool),
     Command(usize),
     Snippet(String),
+    Dialog(usize),
 }
 
 impl Target {
@@ -59,6 +60,7 @@ impl Target {
                 .names
                 .contains_key(id)
                 .then(|| Self::Snippet(id.clone())),
+            KeybindingTarget::Dialog(id) => all.dialog_ids.get(id).copied().map(Self::Dialog),
             KeybindingTarget::InlineSnippet(_) => None,
         }
     }
@@ -156,7 +158,8 @@ impl Interface {
         let invalid = |field: &str, target: &KeybindingTarget| {
             let (KeybindingTarget::Command(id)
             | KeybindingTarget::NamedSnippet(id)
-            | KeybindingTarget::InlineSnippet(id)) = target;
+            | KeybindingTarget::InlineSnippet(id)
+            | KeybindingTarget::Dialog(id)) = target;
             t!(
                 "settings-plugin-interface-target",
                 field = field,
@@ -193,6 +196,11 @@ impl Interface {
                     && !all.command_ids[&all.commands[index].id]
                         .iter()
                         .any(|&index| matches_platform(all.commands[index].platforms, platform))
+                {
+                    continue;
+                }
+                if let Target::Dialog(index) = target
+                    && !matches_platform(all.dialogs[index].platforms, platform)
                 {
                     continue;
                 }
@@ -301,7 +309,20 @@ impl App {
             Target::ShellAction(_, available) => available,
             Target::Command(index) => self.interface_command(index, at).is_some(),
             Target::Snippet(_) => self.can_insert_plugin_snippet(),
+            Target::Dialog(index) => self
+                .contributions()
+                .and_then(|all| all.dialogs.get(index))
+                .is_some_and(|dialog| {
+                    matches_platform(
+                        dialog.platforms,
+                        self.plugin_command_context_at(at).platform(),
+                    )
+                }),
         }
+    }
+
+    pub(super) fn run_dialog_builtin_action(&mut self, action: Action) {
+        self.run_interface_target(Target::Action(action), PluginTarget::Active, false);
     }
 
     fn run_interface_target(&mut self, target: Target, at: PluginTarget<'_>, force_dialog: bool) {
@@ -327,6 +348,9 @@ impl App {
                     self.insert_parsed_snippet(&body.0, None, Vec::new());
                     self.request_redraw();
                 }
+            }
+            Target::Dialog(index) => {
+                self.open_plugin_dialog(index, at);
             }
             _ => {}
         }
@@ -441,6 +465,10 @@ impl App {
                     .and_then(|(at, _)| self.interface_command(*index, at))
                     .map_or("", |index| all.commands[index].command.run.name.as_str()),
                 Target::Snippet(id) => all.snippets.names[id].0.as_str(),
+                Target::Dialog(index) => all
+                    .dialogs
+                    .get(*index)
+                    .map_or("", |dialog| dialog.dialog.title.as_str()),
             })
     }
 

@@ -1,6 +1,7 @@
 //! 插件页及工具选择。
 
 mod community;
+mod dialogs;
 mod git;
 mod highlighting;
 mod inputs;

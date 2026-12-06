@@ -205,9 +205,10 @@ impl App {
             hits.splice(0..0, recent);
         }
         let commands = self.plugin_commands();
+        let dialogs = self.plugin_dialogs();
         let groups = self.plugin_input_groups();
         let installed = self.settings.listed.plugins;
-        if !commands.is_empty() || !groups.is_empty() || installed != 0 {
+        if !commands.is_empty() || !dialogs.is_empty() || !groups.is_empty() || installed != 0 {
             let query = needle(&query);
             let context = self.plugin_command_context();
             let mut added: Vec<_> = commands
@@ -226,7 +227,31 @@ impl App {
                     .map(|score| (score, palette().len() + index))
                 })
                 .collect();
-            let base = palette().len() + commands.len();
+            let dialogs_base = palette().len() + commands.len();
+            for (index, dialog) in dialogs.iter().enumerate() {
+                if !crate::app::plugins::matches_platform(dialog.platforms, context.platform()) {
+                    continue;
+                }
+                let title = t!(
+                    "settings-plugin-dialog-palette",
+                    name = dialog.source.as_ref(),
+                    title = dialog.dialog.title.as_str()
+                );
+                let english = format!("{}: {}", dialog.source, dialog.dialog.title);
+                if let Some(score) = palette_score(
+                    &query,
+                    &[
+                        title.as_str(),
+                        english.as_str(),
+                        dialog.dialog.title.as_str(),
+                        dialog.source.as_ref(),
+                        dialog.id.as_str(),
+                    ],
+                ) {
+                    added.push((score, dialogs_base + index));
+                }
+            }
+            let base = dialogs_base + dialogs.len();
             for (index, group) in groups.iter().enumerate() {
                 let title = t!(
                     "settings-plugin-remembered-palette",
@@ -272,6 +297,16 @@ impl App {
             ));
         }
         let offset = offset.checked_sub(self.plugin_commands().len())?;
+        let dialogs = self.plugin_dialogs();
+        if let Some(dialog) = dialogs.get(offset) {
+            let title = t!(
+                "settings-plugin-dialog-palette",
+                name = dialog.source.as_ref(),
+                title = dialog.dialog.title.as_str()
+            );
+            return Some((std::borrow::Cow::Owned(title), ""));
+        }
+        let offset = offset.checked_sub(dialogs.len())?;
         let groups = self.plugin_input_groups();
         let title = if let Some(group) = groups.get(offset) {
             t!(
@@ -308,6 +343,14 @@ impl App {
                 return;
             }
             let offset = offset - self.plugin_commands().len();
+            let dialogs_len = self.plugin_dialogs().len();
+            if offset < dialogs_len {
+                self.close_picker();
+                self.open_plugin_dialog(offset, crate::app::plugins::PluginTarget::Active);
+                self.request_redraw();
+                return;
+            }
+            let offset = offset - dialogs_len;
             let groups = self.plugin_input_groups();
             if let Some(plugin_id) = groups.get(offset).map(|group| group.plugin_id.clone()) {
                 self.close_picker();

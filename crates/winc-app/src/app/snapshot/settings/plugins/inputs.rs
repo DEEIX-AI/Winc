@@ -581,17 +581,13 @@ fn plugin_inputs_dialog_cpp_snapshot() {
                 spec.title = format!("Extra {i}");
                 dialog
                     .fields
-                    .push(crate::app::plugins::inputs::PluginInputField {
+                    .push(crate::app::plugins::inputs::PluginInputField::new(
+                        crate::app::plugins::inputs::PluginFieldKind::Input,
                         spec,
-                        text: crate::app::TextField::default(),
-                        checked: false,
-                        choice: String::new(),
-                        valid: true,
-                        error: None,
-                        show_error: false,
-                        browse: false,
-                        default: None,
-                    });
+                        None,
+                        None,
+                        false,
+                    ));
             }
         }
         let scrolled = app.plugin_input_layout();

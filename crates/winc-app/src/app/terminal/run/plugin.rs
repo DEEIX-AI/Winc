@@ -33,6 +33,16 @@ impl App {
         target: PluginTarget<'_>,
         force_dialog: bool,
     ) -> bool {
+        self.run_plugin_command_with_overrides(index, target, force_dialog, &BTreeMap::new())
+    }
+
+    pub(in crate::app) fn run_plugin_command_with_overrides(
+        &mut self,
+        index: usize,
+        target: PluginTarget<'_>,
+        force_dialog: bool,
+        overrides: &BTreeMap<String, ResolvedInput>,
+    ) -> bool {
         let Some(command) = self.plugin_command(index).cloned() else {
             return false;
         };
@@ -48,16 +58,23 @@ impl App {
                     &command,
                     project.as_deref(),
                     base_dir.as_deref(),
+                    overrides,
                     |variable| at.value(variable),
                 )
             {
-                let touch_project = project.clone();
-                self.update_state(move |state| {
-                    state.touch_plugin_inputs(touch_project.as_deref());
-                });
+                if self
+                    .state
+                    .plugin_inputs(project.as_deref(), &command.plugin_id)
+                    .is_some()
+                {
+                    let touch_project = project.clone();
+                    self.update_state(move |state| {
+                        state.touch_plugin_inputs(touch_project.as_deref());
+                    });
+                }
                 return self.execute_plugin_command(&command, target, &resolved);
             }
-            self.open_plugin_input_run(command, target);
+            self.open_plugin_input_run_with_overrides(command, target, overrides);
             return true;
         }
         self.execute_plugin_command(&command, target, &BTreeMap::new())

@@ -406,14 +406,10 @@ impl App {
             if stroke.key == keymap::KeyCode::Escape {
                 return true;
             }
-            use super::super::plugins::PluginKey;
-            match self.plugin_key(stroke, Some(first)) {
-                Some(PluginKey::Action(action)) => {
-                    return self.run_action(self.keyboard_action(action));
-                }
-                Some(PluginKey::Command(index)) => return self.run_plugin_command(index),
-                Some(PluginKey::Snippet(index)) => return self.run_plugin_snippet(index),
-                _ => {}
+            if let Some(key) = self.plugin_key(stroke, Some(first))
+                && let Some(handled) = self.run_plugin_key(key)
+            {
+                return handled;
             }
             match self.lookup_shortcut(stroke, Some(first)) {
                 Lookup::Run(actions)
@@ -439,14 +435,11 @@ impl App {
             return self.run_action(action);
         }
 
-        use super::super::plugins::PluginKey;
         let lookup = match self.plugin_key(stroke, None) {
-            Some(PluginKey::Action(action)) => {
-                return self.run_action(self.keyboard_action(action));
-            }
-            Some(PluginKey::Command(index)) => return self.run_plugin_command(index),
-            Some(PluginKey::Snippet(index)) => return self.run_plugin_snippet(index),
-            Some(PluginKey::Chord) => Lookup::Chord,
+            Some(key) => match self.run_plugin_key(key) {
+                Some(handled) => return handled,
+                None => Lookup::Chord,
+            },
             None => self.lookup_shortcut(stroke, None),
         };
         match lookup {

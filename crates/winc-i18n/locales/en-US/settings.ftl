@@ -750,3 +750,6 @@ settings-plugin-remembered-forget = Forget
 settings-plugin-remembered-palette = { $name }: Edit Remembered Values
 settings-plugin-remembered-true = Yes
 settings-plugin-remembered-false = No
+settings-plugin-dialog-project = This Project
+settings-plugin-dialog-apply = Apply
+settings-plugin-dialog-palette = { $name }: { $title }

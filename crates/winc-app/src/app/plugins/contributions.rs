@@ -4,6 +4,7 @@ use winc_config::plugin::{self, ContextVariable, Permission, Platform, Platforms
 use winc_editor::format::Task;
 use winc_syntax::FileAssociations;
 
+use super::dialogs::PluginDialog;
 use super::platforms::matches_platform;
 use super::shortcuts::Shortcuts;
 use super::snippets::{CatalogSnippets, SnippetIndex};
@@ -25,6 +26,8 @@ pub(in crate::app) struct Contributions {
     pub(super) interface: interface::Interface,
     pub(super) commands: Vec<PluginCommand>,
     pub(super) command_ids: BTreeMap<String, Vec<usize>>,
+    pub(super) dialogs: Vec<PluginDialog>,
+    pub(super) dialog_ids: BTreeMap<String, usize>,
     pub(super) input_plugins: Vec<PluginInputGroup>,
     pub(super) snippets: SnippetIndex,
     pub(super) reads_selection: bool,
@@ -377,6 +380,15 @@ impl Contributions {
         }
         out.reads_selection = out.commands.iter().any(|command| command.needs_selection);
         out.snippets.finish();
+        let (dialogs, dialog_ids) = super::dialogs::collect(
+            source_plugins
+                .clone()
+                .map(|(index, installed, plugin, _)| (index, installed, plugin)),
+            &out,
+            &mut notes,
+        );
+        out.dialogs = dialogs;
+        out.dialog_ids = dialog_ids;
         out.interface = interface::Interface::collect(
             source_plugins
                 .clone()
@@ -495,6 +507,12 @@ impl App {
     /// 返回命令面板使用的插件命令。
     pub(crate) fn plugin_command(&self, index: usize) -> Option<&PluginCommand> {
         self.plugin_commands().get(index)
+    }
+
+    /// 返回当前窗口可用的插件声明式对话框。
+    pub(crate) fn plugin_dialogs(&self) -> &[PluginDialog] {
+        self.contributions()
+            .map_or(&[], |active| active.dialogs.as_slice())
     }
 
     /// 返回所有声明了可记住输入的已启用插件。

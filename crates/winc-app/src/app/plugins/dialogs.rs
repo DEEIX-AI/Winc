@@ -1,0 +1,886 @@
+//! 插件声明式模态对话框的收集、构建、应用、命令触发与生命周期维护。
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use winc_config::Json;
+use winc_config::plugin::{
+    self, DialogButtonRow, DialogField, DialogFooterButton, Input, InputType, Platforms,
+    SettingType,
+};
+use winc_i18n::t;
+
+use super::contributions::Contributions;
+use super::inputs::{
+    OwnedPluginTarget, PluginFieldKind, PluginInputDialog, PluginInputField, PluginInputMode,
+    ResolvedInput, initial_value, input_default, input_field, same_as_initial, validate_field,
+    validate_raw,
+};
+use super::interface::PluginTarget;
+use super::platforms::matches_platform;
+use super::*;
+use crate::keymap::Action;
+use crate::layout::{
+    PluginInputFooterSpec, PluginInputGroupSpec, PluginInputLayout, PluginInputPart,
+    PluginInputRowSpec,
+};
+use crate::theme::{DIALOG_BUTTON_PAD, DIALOG_BUTTON_W};
+
+/// 对话框命令按钮解析后的执行目标。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DialogCommandTarget {
+    /// 内置动作。
+    Action(Action),
+    /// 安装或卸载命令行工具动作，附带当前系统是否支持。
+    ShellAction(Action, bool),
+    /// 插件命令的完整标识。
+    Command(String),
+}
+
+impl DialogCommandTarget {
+    fn resolve(command: &str, all: &Contributions) -> Option<Self> {
+        if all.command_ids.contains_key(command) {
+            return Some(Self::Command(command.to_owned()));
+        }
+        Action::from_id(command).map(|action| match action {
+            Action::InstallShellCommand | Action::UninstallShellCommand => {
+                Self::ShellAction(action, crate::shell_command::placement().is_some())
+            }
+            _ => Self::Action(action),
+        })
+    }
+}
+
+/// 合并到当前窗口贡献中的插件声明式对话框。
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PluginDialog {
+    /// 所属插件标识。
+    pub(crate) plugin_id: String,
+    /// 带 `dialog:` 前缀的完整对话框标识。
+    pub(crate) id: String,
+    /// 插件显示名称。
+    pub(crate) source: Arc<str>,
+    /// 清单中的对话框声明。
+    pub(crate) dialog: plugin::Dialog,
+    /// 对话框引用的设置项声明，按键索引。
+    pub(crate) settings: BTreeMap<String, plugin::Setting>,
+    /// 对话框引用的运行时输入声明，按键索引。
+    pub(crate) inputs: BTreeMap<String, plugin::Input>,
+    /// 对话框适用的系统。
+    pub(in crate::app) platforms: Platforms,
+    /// 内容区按钮行解析后的目标，键为 `dialog.fields` 中的下标。
+    pub(crate) row_targets: BTreeMap<usize, DialogCommandTarget>,
+    /// 底部左侧可选按钮解析后的目标。
+    pub(crate) footer_left_target: Option<DialogCommandTarget>,
+    /// 底部右侧各命令按钮解析后的目标，键为 `dialog.footer.right` 中的下标。
+    pub(crate) footer_right_targets: BTreeMap<usize, DialogCommandTarget>,
+}
+
+/// 对话框底部按钮执行的操作。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DialogFooterAction {
+    /// 校验并应用当前值，保持对话框打开。
+    Apply,
+    /// 校验并应用当前值，关闭对话框后执行命令。
+    Command(DialogCommandTarget),
+}
+
+/// 对话框底部的一个自定义按钮。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DialogFooterItem {
+    /// 按钮显示的标题。
+    pub(crate) title: String,
+    /// 点击或按键时执行的操作。
+    pub(crate) action: DialogFooterAction,
+    /// 是否为主按钮（右侧最后一个按钮）。
+    pub(crate) primary: bool,
+}
+
+/// 对话框内容区的一个分组。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DialogGroup {
+    /// 分组标题。
+    pub(crate) title: String,
+    /// 分组副标题。
+    pub(crate) subtitle: String,
+    /// 起始行下标（含）。
+    pub(crate) start: usize,
+    /// 结束行下标（不含）。
+    pub(crate) end: usize,
+}
+
+/// 声明式对话框模式的附加状态。
+#[derive(Debug, Clone)]
+pub(crate) struct PluginDialogState {
+    /// 带 `dialog:` 前缀的完整对话框标识。
+    pub(crate) dialog_id: String,
+    /// 标题下方的说明文字。
+    pub(crate) description: String,
+    /// 打开对话框时的命令触发目标。
+    pub(crate) target: OwnedPluginTarget,
+    /// 内容区分组列表。
+    pub(crate) groups: Vec<DialogGroup>,
+    /// 底部是否存在紧跟关闭按钮的左侧自定义按钮。
+    pub(crate) footer_has_left: bool,
+    /// 底部所有自定义按钮，按从左到右排列。
+    pub(crate) footer: Vec<DialogFooterItem>,
+    /// 主按钮在 `footer` 中的下标，右侧按钮为空时为 `None`。
+    pub(crate) primary: Option<usize>,
+    /// 构建对话框时所依据的清单定义，用于变更校验。
+    pub(crate) definition: Box<PluginDialog>,
+}
+
+struct AppliedDialog {
+    plugin_id: String,
+    target: OwnedPluginTarget,
+    resolved_inputs: BTreeMap<String, ResolvedInput>,
+}
+
+#[derive(Clone, Copy)]
+enum FieldScope {
+    Global,
+    Project,
+}
+
+/// 收集全部已启用插件的声明式对话框，并校验其按钮引用的命令是否存在。
+pub(super) fn collect<'a>(
+    plugins: impl Iterator<Item = (usize, &'a InstalledPlugin, &'a Plugin)>,
+    all: &Contributions,
+    notes: &mut [Vec<String>],
+) -> (Vec<PluginDialog>, BTreeMap<String, usize>) {
+    let mut dialogs = Vec::new();
+    let mut dialog_ids = BTreeMap::new();
+    let missing = |command: &str| {
+        t!(
+            "settings-plugin-interface-target",
+            field = "dialogs",
+            command = command
+        )
+    };
+    for (index, _, plugin) in plugins {
+        let source = Arc::<str>::from(plugin.name.as_str());
+        for dialog in &plugin.dialogs {
+            let mut valid = true;
+            let mut row_targets = BTreeMap::new();
+            for (row_index, field) in dialog.fields.iter().enumerate() {
+                if let DialogField::Button(row) = field {
+                    if let Some(target) = DialogCommandTarget::resolve(&row.command, all) {
+                        row_targets.insert(row_index, target);
+                    } else {
+                        notes[index].push(missing(&row.command));
+                        valid = false;
+                    }
+                }
+            }
+            let mut footer_left_target = None;
+            if let Some(DialogFooterButton::Command { command, .. }) = &dialog.footer.left {
+                if let Some(target) = DialogCommandTarget::resolve(command, all) {
+                    footer_left_target = Some(target);
+                } else {
+                    notes[index].push(missing(command));
+                    valid = false;
+                }
+            }
+            let mut footer_right_targets = BTreeMap::new();
+            for (btn_index, button) in dialog.footer.right.iter().enumerate() {
+                if let DialogFooterButton::Command { command, .. } = button {
+                    if let Some(target) = DialogCommandTarget::resolve(command, all) {
+                        footer_right_targets.insert(btn_index, target);
+                    } else {
+                        notes[index].push(missing(command));
+                        valid = false;
+                    }
+                }
+            }
+            if !valid {
+                continue;
+            }
+            let mut settings = BTreeMap::new();
+            let mut inputs = BTreeMap::new();
+            for field in &dialog.fields {
+                match field {
+                    DialogField::Setting(key) => {
+                        if let Some(setting) = plugin.settings.iter().find(|s| &s.key == key) {
+                            settings.insert(key.clone(), setting.clone());
+                        }
+                    }
+                    DialogField::Input(key) => {
+                        if let Some(input) = plugin.inputs.iter().find(|i| &i.key == key) {
+                            inputs.insert(key.clone(), input.clone());
+                        }
+                    }
+                    DialogField::Button(_) => {}
+                }
+            }
+            let id = format!("dialog:{}.{}", plugin.id, dialog.id);
+            dialog_ids.insert(id.clone(), dialogs.len());
+            dialogs.push(PluginDialog {
+                plugin_id: plugin.id.clone(),
+                id,
+                source: Arc::clone(&source),
+                dialog: dialog.clone(),
+                settings,
+                inputs,
+                platforms: dialog.platforms,
+                row_targets,
+                footer_left_target,
+                footer_right_targets,
+            });
+        }
+    }
+    (dialogs, dialog_ids)
+}
+
+fn setting_to_input(setting: &plugin::Setting) -> Input {
+    let kind = match setting.kind {
+        SettingType::String => InputType::Text,
+        SettingType::Boolean => InputType::Boolean,
+        SettingType::Number => InputType::Number,
+        SettingType::Choice => InputType::Choice,
+    };
+    Input {
+        key: setting.key.clone(),
+        title: setting.title.clone(),
+        description: setting.description.clone(),
+        kind,
+        default: Some(setting.default.clone()),
+        required: false,
+        remember: false,
+        placeholder: String::new(),
+        min: None,
+        max: None,
+        options: setting.options.clone(),
+        extensions: Vec::new(),
+    }
+}
+
+fn build_setting_field(
+    setting: &plugin::Setting,
+    saved: Option<&BTreeMap<String, Json>>,
+) -> PluginInputField {
+    let mut field = PluginInputField::new(
+        PluginFieldKind::Setting,
+        setting_to_input(setting),
+        Some(setting.value(saved)),
+        Some(setting.default.clone()),
+        false,
+    );
+    validate_field(&mut field, None);
+    field
+}
+
+fn build_button_field(row: &DialogButtonRow, target: DialogCommandTarget) -> PluginInputField {
+    let spec = Input {
+        key: String::new(),
+        title: row.title.clone(),
+        description: row.description.clone(),
+        kind: InputType::Text,
+        default: None,
+        required: false,
+        remember: false,
+        placeholder: String::new(),
+        min: None,
+        max: None,
+        options: Vec::new(),
+        extensions: Vec::new(),
+    };
+    let kind = PluginFieldKind::Button {
+        label: row.label.clone(),
+        target,
+    };
+    PluginInputField::new(kind, spec, None, None, false)
+}
+
+fn project_subtitle(project: Option<&Path>) -> String {
+    match project {
+        Some(path) => {
+            let name = path
+                .file_name()
+                .unwrap_or(path.as_os_str())
+                .to_string_lossy();
+            t!("settings-plugin-project-name", name = name.as_ref())
+        }
+        None => t!("settings-plugin-project-none").to_owned(),
+    }
+}
+
+fn build_footer(plugin_dialog: &PluginDialog) -> (bool, Vec<DialogFooterItem>, Option<usize>) {
+    let mut items = Vec::new();
+    let mut has_left = false;
+    if let Some(left) = &plugin_dialog.dialog.footer.left {
+        match left {
+            DialogFooterButton::Apply { title } => {
+                items.push(DialogFooterItem {
+                    title: title
+                        .clone()
+                        .unwrap_or_else(|| t!("settings-plugin-dialog-apply").to_owned()),
+                    action: DialogFooterAction::Apply,
+                    primary: false,
+                });
+                has_left = true;
+            }
+            DialogFooterButton::Command { title, .. } => {
+                if let Some(target) = plugin_dialog.footer_left_target.clone() {
+                    items.push(DialogFooterItem {
+                        title: title.clone(),
+                        action: DialogFooterAction::Command(target),
+                        primary: false,
+                    });
+                    has_left = true;
+                }
+            }
+        }
+    }
+    let right_start = items.len();
+    for (index, button) in plugin_dialog.dialog.footer.right.iter().enumerate() {
+        match button {
+            DialogFooterButton::Apply { title } => {
+                items.push(DialogFooterItem {
+                    title: title
+                        .clone()
+                        .unwrap_or_else(|| t!("settings-plugin-dialog-apply").to_owned()),
+                    action: DialogFooterAction::Apply,
+                    primary: false,
+                });
+            }
+            DialogFooterButton::Command { title, .. } => {
+                if let Some(target) = plugin_dialog.footer_right_targets.get(&index).cloned() {
+                    items.push(DialogFooterItem {
+                        title: title.clone(),
+                        action: DialogFooterAction::Command(target),
+                        primary: false,
+                    });
+                }
+            }
+        }
+    }
+    let primary = if items.len() > right_start {
+        let last = items.len() - 1;
+        items[last].primary = true;
+        Some(last)
+    } else {
+        None
+    };
+    (has_left, items, primary)
+}
+
+impl App {
+    /// 打开当前窗口贡献中下标为 `index` 的声明式对话框。
+    pub(in crate::app) fn open_plugin_dialog(
+        &mut self,
+        index: usize,
+        target: PluginTarget<'_>,
+    ) -> bool {
+        let Some(plugin_dialog) = self.plugin_dialogs().get(index).cloned() else {
+            return false;
+        };
+        let owned_target = OwnedPluginTarget::from_target(target);
+        let context = self.plugin_command_context_at(target);
+        if !matches_platform(plugin_dialog.platforms, context.platform()) {
+            return false;
+        }
+        let (fields, state, project, base_dir) =
+            self.build_plugin_dialog_parts(&plugin_dialog, owned_target);
+        self.show_plugin_input_dialog(
+            plugin_dialog.plugin_id.clone(),
+            plugin_dialog.source.to_string(),
+            plugin_dialog.dialog.title.clone(),
+            PluginInputMode::Dialog(Box::new(state)),
+            project,
+            base_dir,
+            fields,
+            false,
+            false,
+        );
+        true
+    }
+
+    fn build_plugin_dialog_parts(
+        &self,
+        plugin_dialog: &PluginDialog,
+        owned_target: OwnedPluginTarget,
+    ) -> (
+        Vec<PluginInputField>,
+        PluginDialogState,
+        Option<PathBuf>,
+        Option<PathBuf>,
+    ) {
+        let context = self.plugin_command_context_at(owned_target.as_target());
+        let project = context.root().map(Path::to_path_buf);
+        let base_dir = context
+            .root()
+            .or_else(|| context.file_dir())
+            .map(Path::to_path_buf);
+        let saved_settings = self.config.plugins_settings.get(&plugin_dialog.plugin_id);
+        let settings_text = self.plugin_settings_text(&plugin_dialog.plugin_id);
+        let saved_inputs = project.as_deref().and_then(|root| {
+            self.state
+                .plugin_inputs(Some(root), &plugin_dialog.plugin_id)
+        });
+
+        let mut leading = Vec::new();
+        let mut global_rows = Vec::new();
+        let mut project_rows = Vec::new();
+        let mut last_scope = None;
+        for (raw_index, entry) in plugin_dialog.dialog.fields.iter().enumerate() {
+            match entry {
+                DialogField::Setting(key) => {
+                    if let Some(setting) = plugin_dialog.settings.get(key) {
+                        global_rows.push(build_setting_field(setting, saved_settings));
+                        last_scope = Some(FieldScope::Global);
+                    }
+                }
+                DialogField::Input(key) => {
+                    if let Some(input) = plugin_dialog.inputs.get(key) {
+                        let default = input_default(input, &settings_text, &|variable| {
+                            context.value(variable)
+                        });
+                        project_rows.push(input_field(
+                            input,
+                            saved_inputs,
+                            base_dir.as_deref(),
+                            default,
+                        ));
+                        last_scope = Some(FieldScope::Project);
+                    }
+                }
+                DialogField::Button(row) => {
+                    if let Some(target) = plugin_dialog.row_targets.get(&raw_index).cloned() {
+                        let field = build_button_field(row, target);
+                        match last_scope {
+                            None => leading.push(field),
+                            Some(FieldScope::Global) => global_rows.push(field),
+                            Some(FieldScope::Project) => project_rows.push(field),
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut fields = leading;
+        let mut groups = Vec::new();
+        if !global_rows.is_empty() {
+            let start = fields.len();
+            fields.extend(global_rows);
+            groups.push(DialogGroup {
+                title: t!("settings-plugin-global").to_owned(),
+                subtitle: t!("settings-plugin-global-scope").to_owned(),
+                start,
+                end: fields.len(),
+            });
+        }
+        if !project_rows.is_empty() {
+            let start = fields.len();
+            fields.extend(project_rows);
+            groups.push(DialogGroup {
+                title: t!("settings-plugin-dialog-project").to_owned(),
+                subtitle: project_subtitle(project.as_deref()),
+                start,
+                end: fields.len(),
+            });
+        }
+
+        let (footer_has_left, footer, primary) = build_footer(plugin_dialog);
+        let state = PluginDialogState {
+            dialog_id: plugin_dialog.id.clone(),
+            description: plugin_dialog.dialog.description.clone(),
+            target: owned_target,
+            groups,
+            footer_has_left,
+            footer,
+            primary,
+            definition: Box::new(plugin_dialog.clone()),
+        };
+        (fields, state, project, base_dir)
+    }
+
+    fn plugin_settings_text(&self, plugin_id: &str) -> BTreeMap<String, String> {
+        let Some(manifest) = self.input_plugin_manifest(plugin_id) else {
+            return BTreeMap::new();
+        };
+        let saved = self.config.plugins_settings.get(plugin_id);
+        manifest
+            .settings
+            .iter()
+            .map(|setting| {
+                (
+                    setting.key.clone(),
+                    plugin::setting_text(setting.value(saved)),
+                )
+            })
+            .collect()
+    }
+
+    /// 计算声明式对话框模式的布局，使用调用方提供的文字测量函数避免重复借用字体缓存。
+    pub(super) fn compute_plugin_dialog_layout(
+        &self,
+        dialog: &PluginInputDialog,
+        state: &PluginDialogState,
+        mut measure: impl FnMut(&str) -> f32,
+    ) -> PluginInputLayout {
+        let mut button_width = |text: &str| {
+            (measure(text) + 2.0 * DIALOG_BUTTON_PAD)
+                .max(DIALOG_BUTTON_W)
+                .ceil()
+        };
+        let specs: Vec<PluginInputRowSpec> = dialog
+            .fields
+            .iter()
+            .map(|field| PluginInputRowSpec {
+                browse: field.browse,
+                has_description: !field.spec.description.is_empty(),
+                has_error: field.visible_error().is_some(),
+                button_width: match &field.kind {
+                    PluginFieldKind::Button { label, .. } => Some(button_width(label)),
+                    _ => None,
+                },
+            })
+            .collect();
+        let groups: Vec<PluginInputGroupSpec> = state
+            .groups
+            .iter()
+            .map(|group| PluginInputGroupSpec {
+                start: group.start,
+                end: group.end,
+            })
+            .collect();
+        let left_width = state
+            .footer_has_left
+            .then(|| state.footer.first().map(|item| button_width(&item.title)))
+            .flatten();
+        let right_start = usize::from(state.footer_has_left);
+        let right_widths: Vec<f32> = state
+            .footer
+            .iter()
+            .skip(right_start)
+            .map(|item| button_width(&item.title))
+            .collect();
+        let footer = PluginInputFooterSpec {
+            close_width: button_width(t!("common-close")),
+            left_width,
+            right_widths,
+        };
+        PluginInputLayout::compute_dialog(
+            self.layout.window,
+            &specs,
+            &groups,
+            !state.description.is_empty(),
+            &footer,
+            dialog.scroll,
+        )
+    }
+
+    /// 返回对话框中某个命令目标当前是否可用。
+    pub(crate) fn dialog_target_available(
+        &self,
+        target: &DialogCommandTarget,
+        at: &OwnedPluginTarget,
+    ) -> bool {
+        self.dialog_command_available(target, at.as_target())
+    }
+
+    pub(super) fn dialog_command_available(
+        &self,
+        target: &DialogCommandTarget,
+        at: PluginTarget<'_>,
+    ) -> bool {
+        match target {
+            DialogCommandTarget::Action(action) => self.action_available(*action),
+            DialogCommandTarget::ShellAction(_, available) => *available,
+            DialogCommandTarget::Command(id) => self.dialog_command_index(id, at).is_some(),
+        }
+    }
+
+    fn dialog_command_index(&self, id: &str, at: PluginTarget<'_>) -> Option<usize> {
+        let all = self.contributions()?;
+        let context = self.plugin_command_context_at(at);
+        all.command_ids
+            .get(id)?
+            .iter()
+            .copied()
+            .find(|&index| context.available(&all.commands[index]))
+    }
+
+    /// 触发对话框底部自定义按钮。
+    pub(in crate::app) fn trigger_plugin_dialog_footer(&mut self, index: usize) {
+        let action = self.overlays.plugin_input.as_ref().and_then(|dialog| {
+            let PluginInputMode::Dialog(state) = &dialog.mode else {
+                return None;
+            };
+            state.footer.get(index).map(|item| item.action.clone())
+        });
+        match action {
+            Some(DialogFooterAction::Apply) => {
+                let _ = self.apply_plugin_dialog();
+            }
+            Some(DialogFooterAction::Command(target)) => {
+                self.execute_dialog_command(target);
+            }
+            None => {}
+        }
+    }
+
+    /// 触发对话框内容区中的按钮行。
+    pub(in crate::app) fn trigger_plugin_dialog_row_button(&mut self, field_index: usize) {
+        let target = self.overlays.plugin_input.as_ref().and_then(|dialog| {
+            let field = dialog.fields.get(field_index)?;
+            match &field.kind {
+                PluginFieldKind::Button { target, .. } => Some(target.clone()),
+                _ => None,
+            }
+        });
+        if let Some(target) = target {
+            self.execute_dialog_command(target);
+        }
+    }
+
+    /// 触发对话框的主按钮（右侧最后一个按钮），无主按钮时不执行操作。
+    pub(in crate::app) fn trigger_plugin_dialog_primary(&mut self) {
+        let primary = self.overlays.plugin_input.as_ref().and_then(|dialog| {
+            let PluginInputMode::Dialog(state) = &dialog.mode else {
+                return None;
+            };
+            state.primary
+        });
+        if let Some(index) = primary {
+            self.trigger_plugin_dialog_footer(index);
+        }
+    }
+
+    /// 校验并应用对话框中的设置与输入值，保持对话框打开。
+    fn apply_plugin_dialog(&mut self) -> Option<AppliedDialog> {
+        let validated = {
+            let dialog = self.overlays.plugin_input.as_mut()?;
+            let PluginInputMode::Dialog(state) = &dialog.mode else {
+                return None;
+            };
+            let base_dir = dialog.base_dir.clone();
+            let mut setting_updates = Vec::new();
+            let mut input_items = Vec::new();
+            let mut all_ok = true;
+            for (index, field) in dialog.fields.iter_mut().enumerate() {
+                if matches!(field.kind, PluginFieldKind::Button { .. }) {
+                    continue;
+                }
+                match validate_raw(
+                    &field.spec,
+                    field.text.text(),
+                    field.checked,
+                    &field.choice,
+                    base_dir.as_deref(),
+                ) {
+                    Ok(item) => {
+                        field.valid = true;
+                        field.error = None;
+                        match field.kind {
+                            PluginFieldKind::Setting => {
+                                setting_updates.push((
+                                    field.spec.key.clone(),
+                                    item.json,
+                                    field.default.clone(),
+                                ));
+                            }
+                            PluginFieldKind::Input => {
+                                input_items.push((index, field.spec.clone(), item));
+                            }
+                            PluginFieldKind::Button { .. } => {}
+                        }
+                    }
+                    Err(error) => {
+                        field.valid = false;
+                        field.error = Some(error);
+                        field.show_error = true;
+                        all_ok = false;
+                    }
+                }
+            }
+            all_ok.then(|| {
+                (
+                    dialog.plugin_id.clone(),
+                    dialog.project.clone(),
+                    state.target.clone(),
+                    setting_updates,
+                    input_items,
+                )
+            })
+        };
+        let Some((plugin_id, project, target, setting_updates, input_items)) = validated else {
+            self.request_redraw();
+            return None;
+        };
+
+        if !setting_updates.is_empty() {
+            self.apply_plugin_setting_values(&plugin_id, &setting_updates);
+        }
+
+        let settings_text = self.plugin_settings_text(&plugin_id);
+        let mut resolved_inputs = BTreeMap::new();
+        let mut to_remember = BTreeMap::new();
+        let mut asked = Vec::new();
+        let mut new_defaults = Vec::new();
+        {
+            let context = self.plugin_command_context_at(target.as_target());
+            for (index, spec, item) in input_items {
+                let initial = initial_value(
+                    &spec,
+                    input_default(&spec, &settings_text, &|variable| context.value(variable)),
+                );
+                new_defaults.push((index, initial.clone()));
+                if spec.remember {
+                    asked.push(spec.key.clone());
+                    if !same_as_initial(&spec, &item.json, initial.as_ref()) {
+                        to_remember.insert(spec.key.clone(), item.json.clone());
+                    }
+                }
+                resolved_inputs.insert(spec.key, item);
+            }
+        }
+        if let Some(dialog) = self.overlays.plugin_input.as_mut() {
+            for (index, default) in new_defaults {
+                if let Some(field) = dialog.fields.get_mut(index) {
+                    field.default = default;
+                }
+            }
+        }
+
+        if project.is_some() && !asked.is_empty() {
+            let save_project = project.clone();
+            let save_plugin = plugin_id.clone();
+            self.update_state(move |state| {
+                let mut values = state
+                    .plugin_inputs(save_project.as_deref(), &save_plugin)
+                    .cloned()
+                    .unwrap_or_default();
+                values.retain(|key, _| !asked.contains(key));
+                values.extend(to_remember);
+                state.remember_plugin_inputs(save_project.as_deref(), &save_plugin, values, true);
+            });
+            self.refresh_plugin_values();
+            if self.settings.open {
+                self.settings.cache = None;
+                self.settings.scroll_base = None;
+            }
+        }
+        self.request_redraw();
+        Some(AppliedDialog {
+            plugin_id,
+            target,
+            resolved_inputs,
+        })
+    }
+
+    fn execute_dialog_command(&mut self, command_target: DialogCommandTarget) {
+        let dialog_target = self.overlays.plugin_input.as_ref().and_then(|dialog| {
+            let PluginInputMode::Dialog(state) = &dialog.mode else {
+                return None;
+            };
+            Some(state.target.clone())
+        });
+        let Some(dialog_target) = dialog_target else {
+            return;
+        };
+        if !self.dialog_command_available(&command_target, dialog_target.as_target()) {
+            return;
+        }
+        let Some(applied) = self.apply_plugin_dialog() else {
+            return;
+        };
+        self.close_plugin_input();
+        match command_target {
+            DialogCommandTarget::Action(action)
+            | DialogCommandTarget::ShellAction(action, true) => {
+                self.run_dialog_builtin_action(action);
+            }
+            DialogCommandTarget::ShellAction(_, false) => {}
+            DialogCommandTarget::Command(id) => {
+                if let Some(index) = self.dialog_command_index(&id, applied.target.as_target()) {
+                    let same_plugin = self
+                        .plugin_command(index)
+                        .is_some_and(|cmd| cmd.plugin_id == applied.plugin_id);
+                    let empty = BTreeMap::new();
+                    let overrides = if same_plugin {
+                        &applied.resolved_inputs
+                    } else {
+                        &empty
+                    };
+                    self.run_plugin_command_with_overrides(
+                        index,
+                        applied.target.as_target(),
+                        false,
+                        overrides,
+                    );
+                }
+            }
+        }
+        self.request_redraw();
+    }
+
+    /// 校验或重建对话框：插件停用或对话框消失时关闭，声明式对话框的清单变化时重建。
+    pub(super) fn reconcile_dialog_instance(&self, dialog: &PluginInputDialog) -> ReconcileDialog {
+        let PluginInputMode::Dialog(state) = &dialog.mode else {
+            return if self.plugin_input_still_valid(dialog) {
+                ReconcileDialog::Keep
+            } else {
+                ReconcileDialog::Close
+            };
+        };
+        if !self.plugins_enabled() {
+            return ReconcileDialog::Close;
+        }
+        let Some(active) = self.contributions() else {
+            return ReconcileDialog::Close;
+        };
+        let Some(&index) = active.dialog_ids.get(&state.dialog_id) else {
+            return ReconcileDialog::Close;
+        };
+        let plugin_dialog = &active.dialogs[index];
+        let platform = self
+            .plugin_command_context_at(state.target.as_target())
+            .platform();
+        if !matches_platform(plugin_dialog.platforms, platform) {
+            return ReconcileDialog::Close;
+        }
+        if plugin_dialog == state.definition.as_ref() {
+            return ReconcileDialog::Keep;
+        }
+        let (fields, new_state, project, base_dir) =
+            self.build_plugin_dialog_parts(plugin_dialog, state.target.clone());
+        let focus = if !fields.is_empty() {
+            PluginInputPart::Field(0)
+        } else {
+            new_state
+                .primary
+                .map(PluginInputPart::FooterButton)
+                .or_else(|| {
+                    (!new_state.footer.is_empty()).then_some(PluginInputPart::FooterButton(0))
+                })
+                .unwrap_or(PluginInputPart::Cancel)
+        };
+        ReconcileDialog::Rebuild(Box::new(PluginInputDialog {
+            plugin_id: plugin_dialog.plugin_id.clone(),
+            plugin_name: plugin_dialog.source.to_string(),
+            title: plugin_dialog.dialog.title.clone(),
+            mode: PluginInputMode::Dialog(Box::new(new_state)),
+            project,
+            base_dir,
+            fields,
+            can_remember: false,
+            remember: false,
+            scroll: 0.0,
+            focus,
+            hover: None,
+            back: dialog.back,
+        }))
+    }
+}
+
+/// 对话框在贡献更新时的处理结果。
+pub(super) enum ReconcileDialog {
+    /// 保持当前对话框不变。
+    Keep,
+    /// 关闭对话框。
+    Close,
+    /// 清单发生变化，替换为重建后的对话框。
+    Rebuild(Box<PluginInputDialog>),
+}

@@ -12,6 +12,7 @@ use super::*;
 
 mod community;
 mod contributions;
+pub(crate) mod dialogs;
 mod git;
 mod grants;
 pub(crate) mod inputs;
@@ -39,7 +40,6 @@ pub(crate) use git::{PluginGitUpdate, locate_cloned_plugin};
 pub(in crate::app) use inputs::ResolvedInput;
 pub(crate) use install::cleanup_stale_temps;
 pub(in crate::app) use platforms::{matches_platform, program_platform};
-pub(in crate::app) use shortcuts::PluginKey;
 pub(in crate::app) use snippets::SnippetEntry;
 
 pub use install::{InstallPlugin, PluginOperation};

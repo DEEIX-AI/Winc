@@ -1,18 +1,31 @@
-//! 插件运行时输入模态对话框的绘制。
+//! 插件运行时输入与声明式模态对话框的绘制。
 
 use cpui_render::{Frame, Rect};
 use winc_config::plugin::InputType;
 use winc_i18n::t;
 
 use super::*;
+use crate::app::plugins::dialogs::DialogFooterAction;
+use crate::app::plugins::inputs::{PluginFieldKind, PluginInputMode};
 use crate::layout::{PluginInputLayout, PluginInputPart};
+use crate::theme::{SETTINGS_SWITCH_H, SETTINGS_SWITCH_W};
 
 /// 控件外环与键盘焦点细线向字段视口外侧扩出的裁剪余量（逻辑像素）。
 const FIELD_RING_OUTSET: f32 = 4.0;
 
-/// 绘制插件运行时输入对话框：淡遮罩与居中卡片。
+fn switch_rect(control: Rect) -> Rect {
+    Rect::new(
+        control.x,
+        control.y + (control.h - SETTINGS_SWITCH_H) / 2.0,
+        SETTINGS_SWITCH_W,
+        SETTINGS_SWITCH_H,
+    )
+}
+
+/// 绘制插件运行时输入或声明式对话框：淡遮罩与居中卡片。
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
-    let layout = app.plugin_input_layout();
+    let ui_size = app.fonts.ui;
+    let layout = app.plugin_input_layout_with(|text| frame.measure(Font::ui(ui_size), text));
     let p = &*app.palette;
     let covered = frame.covered(layout.card, RADIUS_CARD);
     frame.rect_except(app.layout.window, 0.0, p.scrim, covered);
@@ -34,11 +47,20 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
     let confirm_label = dialog.confirm_label();
     let confirm_enabled = dialog.all_valid();
     let scroll = dialog.scroll;
+    let dialog_view = match &dialog.mode {
+        PluginInputMode::Dialog(state) => Some((
+            state.description.clone(),
+            state.target.clone(),
+            state.groups.clone(),
+            state.footer.clone(),
+        )),
+        _ => None,
+    };
 
     let card = layout.card;
     frame.rounded(card, RADIUS_CARD, p.editor_bg);
 
-    // 标题行与副标题行。
+    // 标题行、副标题行与可选说明行。
     let title_text = ellipsize(frame, &title, app.fonts.ui, layout.title.w);
     ui_text(
         frame,
@@ -59,6 +81,10 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
         p.text_muted,
         card,
     );
+    if let (Some(rect), Some((description, _, _, _))) = (layout.description, &dialog_view) {
+        let desc_text = ellipsize(frame, description, app.fonts.ui_small, rect.w);
+        ui_text_small(frame, app, rect.x, rect, &desc_text, p.text_muted, card);
+    }
     draw_button(
         frame,
         p,
@@ -69,11 +95,51 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
     );
     icons::close(frame, center(layout.close), 7.0, p.text_muted, layout.close);
 
-    // 字段区，超过 8 项时在视口内裁剪并绘制滚动滑块，裁剪范围留出外环余量。
+    // 字段区，超出可视上限时在视口内裁剪并绘制滚动滑块，裁剪范围留出外环余量。
     let viewport = layout.viewport;
     let field_clip = viewport
         .inset(-FIELD_RING_OUTSET, -FIELD_RING_OUTSET)
         .intersect(card);
+    if let Some((_, _, groups, _)) = &dialog_view {
+        for (group, group_layout) in groups.iter().zip(&layout.groups) {
+            if group_layout.card.bottom() < viewport.y || group_layout.heading.y > viewport.bottom()
+            {
+                continue;
+            }
+            let heading = ellipsize(
+                frame,
+                &group.title,
+                app.fonts.ui_small,
+                group_layout.heading.w,
+            );
+            ui_text_small(
+                frame,
+                app,
+                group_layout.heading.x,
+                group_layout.heading,
+                &heading,
+                p.text,
+                viewport,
+            );
+            let sub = ellipsize(
+                frame,
+                &group.subtitle,
+                app.fonts.ui_small,
+                group_layout.subtitle.w,
+            );
+            ui_text_small(
+                frame,
+                app,
+                group_layout.subtitle.x,
+                group_layout.subtitle,
+                &sub,
+                p.text_muted,
+                viewport,
+            );
+            frame.rect_clipped(group_layout.card, RADIUS_CARD, p.group_bg, viewport);
+        }
+    }
+
     let field_count = layout.rows.len();
     for index in 0..field_count {
         let row = &layout.rows[index];
@@ -82,7 +148,16 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
         {
             continue;
         }
-        draw_field_row(app, frame, index, row, field_clip, hover, focus);
+        draw_field_row(
+            app,
+            frame,
+            index,
+            row,
+            field_clip,
+            hover,
+            focus,
+            confirm_enabled,
+        );
     }
     if layout.max_scroll > 0.0 && viewport.h > 0.0 {
         let h = (viewport.h * viewport.h / layout.content_height).max(16.0);
@@ -91,47 +166,102 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
         frame.rect_clipped(thumb, 1.5, p.text_dim.alpha(0.5), card);
     }
 
-    // 底部：左下角记住勾选框，右下角取消与主按钮。
-    if let Some(rect) = layout.remember {
-        let room = (rect.w - 22.0).max(0.0);
-        let label = ellipsize(
+    // 底部区域：声明式对话框绘制左侧关闭与自定义按钮，输入模式绘制记住勾选框、取消与主按钮。
+    if let Some((_, target, _, footer)) = &dialog_view {
+        let close_label = ellipsize(
             frame,
-            t!("settings-plugin-input-remember"),
+            t!("common-close"),
             app.fonts.ui,
-            room,
+            (layout.cancel.w - 8.0).max(0.0),
         );
-        draw_check_option(app, frame, rect, &label, remember);
+        draw_action_button(
+            app,
+            frame,
+            layout.cancel,
+            &close_label,
+            ButtonRole::Normal,
+            true,
+            hover == Some(PluginInputPart::Cancel),
+        );
+        for (index, (item, &rect)) in footer.iter().zip(&layout.footer_buttons).enumerate() {
+            let role = if item.primary {
+                ButtonRole::Primary
+            } else {
+                ButtonRole::Normal
+            };
+            let enabled = match &item.action {
+                DialogFooterAction::Apply => confirm_enabled,
+                DialogFooterAction::Command(command_target) => {
+                    confirm_enabled && app.dialog_target_available(command_target, target)
+                }
+            };
+            let text = ellipsize(frame, &item.title, app.fonts.ui, (rect.w - 8.0).max(0.0));
+            draw_action_button(
+                app,
+                frame,
+                rect,
+                &text,
+                role,
+                enabled,
+                hover == Some(PluginInputPart::FooterButton(index)),
+            );
+        }
+    } else {
+        if let Some(rect) = layout.remember {
+            let room = (rect.w - 22.0).max(0.0);
+            let label = ellipsize(
+                frame,
+                t!("settings-plugin-input-remember"),
+                app.fonts.ui,
+                room,
+            );
+            draw_check_option(app, frame, rect, &label, remember);
+        }
+        draw_action_button(
+            app,
+            frame,
+            layout.cancel,
+            t!("settings-plugin-input-cancel"),
+            ButtonRole::Normal,
+            true,
+            hover == Some(PluginInputPart::Cancel),
+        );
+        draw_action_button(
+            app,
+            frame,
+            layout.confirm,
+            confirm_label,
+            ButtonRole::Primary,
+            confirm_enabled,
+            hover == Some(PluginInputPart::Confirm),
+        );
     }
-    draw_action_button(
-        app,
-        frame,
-        layout.cancel,
-        t!("settings-plugin-input-cancel"),
-        ButtonRole::Normal,
-        true,
-        hover == Some(PluginInputPart::Cancel),
-    );
-    draw_action_button(
-        app,
-        frame,
-        layout.confirm,
-        confirm_label,
-        ButtonRole::Primary,
-        confirm_enabled,
-        hover == Some(PluginInputPart::Confirm),
-    );
 
     // 非文本控件上的键盘焦点细线，与已有功能对话框保持一致。
-    let (ring, clip) = match focus {
+    let (ring, clip, radius) = match focus {
         PluginInputPart::Field(index) => {
-            let kind = app
+            let info = app
                 .overlays
                 .plugin_input
                 .as_ref()
                 .and_then(|d| d.fields.get(index))
-                .map(|f| f.spec.kind);
-            match (kind, layout.rows.get(index)) {
-                (Some(InputType::Boolean), Some(row)) => (
+                .map(|f| {
+                    (
+                        matches!(f.kind, PluginFieldKind::Button { .. }),
+                        matches!(f.kind, PluginFieldKind::Setting),
+                        f.spec.kind,
+                    )
+                });
+            match (info, layout.rows.get(index)) {
+                (Some((true, _, _)), Some(row)) => {
+                    (Some(row.control), field_clip, RADIUS_ROW + 2.0)
+                }
+                (Some((false, true, InputType::Boolean)), Some(row)) => (
+                    Some(switch_rect(row.control)),
+                    field_clip,
+                    SETTINGS_SWITCH_H / 2.0 + 2.0,
+                ),
+                (Some((false, false, InputType::Boolean)), Some(row)) => (
                     Some(Rect::new(
                         row.control.x - 1.0,
                         row.control.y + row.control.h / 2.0 - 7.0,
@@ -139,36 +269,41 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
                         14.0,
                     )),
                     field_clip,
+                    RADIUS_ROW + 2.0,
                 ),
-                (Some(InputType::Choice), Some(row)) => (Some(row.control), field_clip),
-                _ => (None, card),
+                (Some((false, _, InputType::Choice)), Some(row)) => {
+                    (Some(row.control), field_clip, RADIUS_ROW + 2.0)
+                }
+                _ => (None, card, RADIUS_ROW + 2.0),
             }
         }
         PluginInputPart::Browse(index) => (
             layout.rows.get(index).and_then(|row| row.browse),
             field_clip,
+            RADIUS_ROW + 2.0,
         ),
         PluginInputPart::Remember => (
             layout
                 .remember
                 .map(|row| Rect::new(row.x - 1.0, row.y + row.h / 2.0 - 7.0, 14.0, 14.0)),
             card,
+            RADIUS_ROW + 2.0,
         ),
-        PluginInputPart::Cancel => (Some(layout.cancel), card),
-        PluginInputPart::Confirm => (Some(layout.confirm), card),
-        PluginInputPart::Close => (None, card),
+        PluginInputPart::Cancel => (Some(layout.cancel), card, RADIUS_ROW + 2.0),
+        PluginInputPart::Confirm => (Some(layout.confirm), card, RADIUS_ROW + 2.0),
+        PluginInputPart::FooterButton(index) => (
+            layout.footer_buttons.get(index).copied(),
+            card,
+            RADIUS_ROW + 2.0,
+        ),
+        PluginInputPart::Close => (None, card, RADIUS_ROW + 2.0),
     };
     if let Some(rect) = ring {
-        super::dialog::focus_outline(
-            frame,
-            rect.inset(-2.0, -2.0),
-            RADIUS_ROW + 2.0,
-            p.accent,
-            clip,
-        );
+        super::dialog::focus_outline(frame, rect.inset(-2.0, -2.0), radius, p.accent, clip);
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_field_row(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -177,6 +312,7 @@ fn draw_field_row(
     clip: Rect,
     hover: Option<PluginInputPart>,
     focus: PluginInputPart,
+    all_valid: bool,
 ) {
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
@@ -190,6 +326,11 @@ fn draw_field_row(
     let description = field.spec.description.clone();
     let placeholder = field.spec.placeholder.clone();
     let kind = field.spec.kind;
+    let field_kind = field.kind.clone();
+    let dialog_target = match &dialog.mode {
+        PluginInputMode::Dialog(state) => Some(state.target.clone()),
+        _ => None,
+    };
     let checked = field.checked;
     let choice = field.choice.clone();
     let error = field.visible_error().map(str::to_owned);
@@ -203,50 +344,78 @@ fn draw_field_row(
 
     // 右侧控件，裁剪到包含外环余量的字段视口内部。
     frame.within(clip, |frame| {
-        match kind {
-            InputType::Boolean => {
-                draw_check_option(app, frame, row.control, "", checked);
-            }
-            InputType::Choice => {
-                field_box(app, frame, row.control, p.editor_bg, false, has_error);
-                if hover == Some(PluginInputPart::Field(index)) {
-                    frame.rounded(row.control, RADIUS_ROW, p.hover);
-                }
-                let area = row.control.inset(DIALOG_FIELD_INSET, 0.0);
-                let arrows = (area.right() - 3.0, row.control.y + row.control.h / 2.0);
-                icons::up_down(frame, arrows, p.text_dim, clip);
-                let text = truncate_end(frame, &choice, app.fonts.ui, (area.w - 20.0).max(0.0));
-                let color = if has_error { p.error } else { p.text };
-                ui_text(frame, app, area.x, row.control, &text, color, clip);
-            }
-            InputType::Text
-            | InputType::Number
-            | InputType::File
-            | InputType::Folder
-            | InputType::SaveFile => {
-                field_box(app, frame, row.control, p.editor_bg, focused, has_error);
-                let area = row.control.inset(DIALOG_FIELD_INSET, 0.0);
-                if let Some(mut dialog) = app.overlays.plugin_input.take() {
-                    let caret = if let Some(field) = dialog.fields.get_mut(index) {
-                        draw_form_field(app, frame, area, &mut field.text, &placeholder, focused)
+        if let PluginFieldKind::Button { label, target } = &field_kind {
+            let available = dialog_target
+                .as_ref()
+                .is_some_and(|at| app.dialog_target_available(target, at));
+            let text = ellipsize(frame, label, app.fonts.ui, (row.control.w - 8.0).max(0.0));
+            draw_action_button(
+                app,
+                frame,
+                row.control,
+                &text,
+                ButtonRole::Normal,
+                all_valid && available,
+                hover == Some(PluginInputPart::Field(index)),
+            );
+        } else {
+            match kind {
+                InputType::Boolean => {
+                    if matches!(field_kind, PluginFieldKind::Setting) {
+                        let t = if checked { 1.0 } else { 0.0 };
+                        super::controls::switch(frame, p, switch_rect(row.control), t, clip);
                     } else {
-                        None
-                    };
-                    app.overlays.plugin_input = Some(dialog);
-                    if caret.is_some() {
-                        app.ime.cursor = caret;
+                        draw_check_option(app, frame, row.control, "", checked);
                     }
                 }
-                if let Some(browse) = row.browse {
-                    draw_action_button(
-                        app,
-                        frame,
-                        browse,
-                        t!("settings-plugin-input-browse"),
-                        ButtonRole::Normal,
-                        true,
-                        hover == Some(PluginInputPart::Browse(index)),
-                    );
+                InputType::Choice => {
+                    field_box(app, frame, row.control, p.editor_bg, false, has_error);
+                    if hover == Some(PluginInputPart::Field(index)) {
+                        frame.rounded(row.control, RADIUS_ROW, p.hover);
+                    }
+                    let area = row.control.inset(DIALOG_FIELD_INSET, 0.0);
+                    let arrows = (area.right() - 3.0, row.control.y + row.control.h / 2.0);
+                    icons::up_down(frame, arrows, p.text_dim, clip);
+                    let text = truncate_end(frame, &choice, app.fonts.ui, (area.w - 20.0).max(0.0));
+                    let color = if has_error { p.error } else { p.text };
+                    ui_text(frame, app, area.x, row.control, &text, color, clip);
+                }
+                InputType::Text
+                | InputType::Number
+                | InputType::File
+                | InputType::Folder
+                | InputType::SaveFile => {
+                    field_box(app, frame, row.control, p.editor_bg, focused, has_error);
+                    let area = row.control.inset(DIALOG_FIELD_INSET, 0.0);
+                    if let Some(mut dialog) = app.overlays.plugin_input.take() {
+                        let caret = if let Some(field) = dialog.fields.get_mut(index) {
+                            draw_form_field(
+                                app,
+                                frame,
+                                area,
+                                &mut field.text,
+                                &placeholder,
+                                focused,
+                            )
+                        } else {
+                            None
+                        };
+                        app.overlays.plugin_input = Some(dialog);
+                        if caret.is_some() {
+                            app.ime.cursor = caret;
+                        }
+                    }
+                    if let Some(browse) = row.browse {
+                        draw_action_button(
+                            app,
+                            frame,
+                            browse,
+                            t!("settings-plugin-input-browse"),
+                            ButtonRole::Normal,
+                            true,
+                            hover == Some(PluginInputPart::Browse(index)),
+                        );
+                    }
                 }
             }
         }

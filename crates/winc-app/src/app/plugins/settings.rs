@@ -247,7 +247,45 @@ impl App {
         self.save_plugin_values();
     }
 
-    fn save_plugin_values(&mut self) {
+    pub(super) fn apply_plugin_setting_values(
+        &mut self,
+        plugin_id: &str,
+        updates: &[(String, Json, Option<Json>)],
+    ) {
+        let mut changed = false;
+        for (key, value, default) in updates {
+            let is_default = default.as_ref() == Some(value);
+            if is_default {
+                if let Some(saved) = self.config.plugins_settings.get_mut(plugin_id)
+                    && saved.remove(key).is_some()
+                {
+                    if saved.is_empty() {
+                        self.config.plugins_settings.remove(plugin_id);
+                    }
+                    changed = true;
+                }
+            } else {
+                let current = self
+                    .config
+                    .plugins_settings
+                    .get(plugin_id)
+                    .and_then(|saved| saved.get(key));
+                if current != Some(value) {
+                    self.config
+                        .plugins_settings
+                        .entry(plugin_id.to_owned())
+                        .or_default()
+                        .insert(key.clone(), value.clone());
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.save_plugin_values();
+        }
+    }
+
+    pub(super) fn save_plugin_values(&mut self) {
         self.refresh_plugins();
         self.save_config();
         self.request_redraw();

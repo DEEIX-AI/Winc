@@ -45,6 +45,8 @@ pub enum KeybindingTarget {
     NamedSnippet(String),
     /// 直接声明的片段正文。
     InlineSnippet(String),
+    /// 带 `dialog:` 前缀的完整对话框标识。
+    Dialog(String),
 }
 
 impl KeybindingTarget {
@@ -61,6 +63,14 @@ impl KeybindingTarget {
                 return None;
             }
             Some(Self::NamedSnippet(command))
+        } else if let Some(id) = command.strip_prefix("dialog:") {
+            if !id
+                .match_indices('.')
+                .any(|(at, _)| valid_id(&id[..at]) && valid_id(&id[at + 1..]))
+            {
+                return None;
+            }
+            Some(Self::Dialog(command))
         } else {
             Some(Self::Command(command))
         }
