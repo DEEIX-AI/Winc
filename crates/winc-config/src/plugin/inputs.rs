@@ -1,0 +1,274 @@
+//! 插件声明的运行时输入及其默认值与校验。
+
+use crate::Json;
+
+use super::settings::{Setting, valid_key};
+use super::variables::{ContextVariable, Reference, references};
+use super::{relative_path, text_field};
+
+/// 单个插件最多声明的输入字段数。
+pub const MAX_INPUTS: usize = 16;
+
+/// 运行时输入字段的类型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputType {
+    /// 单行文本。
+    Text,
+    /// 有限数值。
+    Number,
+    /// 布尔值。
+    Boolean,
+    /// 从固定选项中选择字符串。
+    Choice,
+    /// 已有文件的路径。
+    File,
+    /// 已有文件夹的路径。
+    Folder,
+    /// 将要创建或覆盖的文件路径。
+    SaveFile,
+}
+
+/// 插件声明的一个运行时输入字段。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Input {
+    /// 插件内的输入标识。
+    pub key: String,
+    /// 显示在对话框中的标题。
+    pub title: String,
+    /// 可选的说明文字。
+    pub description: String,
+    /// 输入类型。
+    pub kind: InputType,
+    /// 可选的默认值。
+    pub default: Option<Json>,
+    /// 文本与路径字段是否必填。
+    pub required: bool,
+    /// 是否允许按项目记住该字段的值。
+    pub remember: bool,
+    /// 文本字段的占位提示。
+    pub placeholder: String,
+    /// 数值字段的下限。
+    pub min: Option<f64>,
+    /// 数值字段的上限。
+    pub max: Option<f64>,
+    /// 选项字段的可选值列表。
+    pub options: Vec<String>,
+    /// 文件字段允许的扩展名，均为不含点号的小写字符串。
+    pub extensions: Vec<String>,
+}
+
+impl Input {
+    pub(super) fn parse(item: &Json, settings: &[Setting]) -> Option<Self> {
+        let object = item.as_object()?;
+        let key = text_field(item, "key").filter(|key| valid_key(key))?;
+        let title = text_field(item, "title")?;
+        let description = match item.get("description") {
+            Some(value) => crate::run::text(value)?,
+            None => String::new(),
+        };
+        let kind = match item.get("type")?.as_str()? {
+            "text" => InputType::Text,
+            "number" => InputType::Number,
+            "boolean" => InputType::Boolean,
+            "choice" => InputType::Choice,
+            "file" => InputType::File,
+            "folder" => InputType::Folder,
+            "saveFile" => InputType::SaveFile,
+            _ => return None,
+        };
+        for field in object.keys() {
+            if !allowed_field(kind, field) {
+                return None;
+            }
+        }
+        let required_flag = match item.get("required") {
+            Some(value) => Some(value.as_bool()?),
+            None => None,
+        };
+        let required = match kind {
+            InputType::Text | InputType::File | InputType::Folder | InputType::SaveFile => {
+                required_flag.unwrap_or(true)
+            }
+            InputType::Boolean | InputType::Choice | InputType::Number => false,
+        };
+        let remember = match item.get("remember") {
+            Some(value) => value.as_bool()?,
+            None => true,
+        };
+        let placeholder = match item.get("placeholder") {
+            Some(value) => crate::run::text(value)?,
+            None => String::new(),
+        };
+        let min = match item.get("min") {
+            Some(value) => Some(value.as_number().filter(|n| n.is_finite())?),
+            None => None,
+        };
+        let max = match item.get("max") {
+            Some(value) => Some(value.as_number().filter(|n| n.is_finite())?),
+            None => None,
+        };
+        if let (Some(min), Some(max)) = (min, max)
+            && min > max
+        {
+            return None;
+        }
+        let options = if kind == InputType::Choice {
+            let values = item.get("options")?.as_array()?;
+            if values.is_empty() {
+                return None;
+            }
+            let mut options = Vec::with_capacity(values.len());
+            for value in values {
+                let value = crate::run::text(value)?;
+                if options.contains(&value) {
+                    return None;
+                }
+                options.push(value);
+            }
+            options
+        } else {
+            Vec::new()
+        };
+        let extensions = match item.get("extensions") {
+            Some(value) => {
+                let values = value.as_array()?;
+                let mut extensions = Vec::with_capacity(values.len());
+                for item in values {
+                    let ext = crate::run::text(item)?;
+                    if !valid_extension(&ext) || extensions.contains(&ext) {
+                        return None;
+                    }
+                    extensions.push(ext);
+                }
+                extensions
+            }
+            None => Vec::new(),
+        };
+        let default = item.get("default").cloned();
+        let input = Self {
+            key,
+            title,
+            description,
+            kind,
+            default,
+            required,
+            remember,
+            placeholder,
+            min,
+            max,
+            options,
+            extensions,
+        };
+        if let Some(default) = &input.default
+            && !input.valid_default(default, settings)
+        {
+            return None;
+        }
+        Some(input)
+    }
+
+    fn valid_default(&self, value: &Json, settings: &[Setting]) -> bool {
+        if !self.accepts_value(value) {
+            return false;
+        }
+        if matches!(
+            self.kind,
+            InputType::Text | InputType::File | InputType::Folder | InputType::SaveFile
+        ) && let Some(text) = value.as_str()
+        {
+            for (_, reference) in references(text) {
+                let Some(reference) = reference else {
+                    continue;
+                };
+                match reference {
+                    Reference::Setting(key) => {
+                        if !settings.iter().any(|setting| setting.key == key) {
+                            return false;
+                        }
+                    }
+                    Reference::Context(ContextVariable::SelectionText)
+                    | Reference::Input(_)
+                    | Reference::Unknown(_) => return false,
+                    Reference::Context(_) => {}
+                }
+            }
+        }
+        true
+    }
+
+    /// 返回该字段是否为文件或文件夹路径类型。
+    pub fn is_path(&self) -> bool {
+        matches!(
+            self.kind,
+            InputType::File | InputType::Folder | InputType::SaveFile
+        )
+    }
+
+    /// 检查 JSON 值的类型是否与字段声明一致。
+    pub fn accepts_type(&self, value: &Json) -> bool {
+        match self.kind {
+            InputType::Text
+            | InputType::Choice
+            | InputType::File
+            | InputType::Folder
+            | InputType::SaveFile => value.as_str().is_some_and(|s| !s.contains('\0')),
+            InputType::Number => value.as_number().is_some_and(f64::is_finite),
+            InputType::Boolean => value.as_bool().is_some(),
+        }
+    }
+
+    /// 检查 JSON 值是否满足类型、数值范围与选项列表约束。
+    pub fn accepts_value(&self, value: &Json) -> bool {
+        match self.kind {
+            InputType::Text | InputType::File | InputType::Folder | InputType::SaveFile => {
+                value.as_str().is_some_and(|s| !s.contains('\0'))
+            }
+            InputType::Boolean => value.as_bool().is_some(),
+            InputType::Number => value.as_number().is_some_and(|n| {
+                n.is_finite()
+                    && self.min.is_none_or(|min| n >= min)
+                    && self.max.is_none_or(|max| n <= max)
+            }),
+            InputType::Choice => value
+                .as_str()
+                .is_some_and(|text| self.options.iter().any(|option| option == text)),
+        }
+    }
+
+    /// 检查文件路径是否满足扩展名限制，未声明扩展名时始终通过。
+    pub fn matches_extension(&self, path: &str) -> bool {
+        if self.extensions.is_empty() {
+            return true;
+        }
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+        let Some((stem, ext)) = name.rsplit_once('.') else {
+            return false;
+        };
+        if stem.is_empty() || ext.is_empty() {
+            return false;
+        }
+        let lower = ext.to_lowercase();
+        self.extensions.iter().any(|allowed| allowed == &lower)
+    }
+}
+
+fn allowed_field(kind: InputType, field: &str) -> bool {
+    matches!(
+        field,
+        "key" | "title" | "description" | "type" | "default" | "required" | "remember"
+    ) || match kind {
+        InputType::Text => field == "placeholder",
+        InputType::Number => matches!(field, "min" | "max"),
+        InputType::Boolean | InputType::Folder => false,
+        InputType::Choice => field == "options",
+        InputType::File | InputType::SaveFile => field == "extensions",
+    }
+}
+
+fn valid_extension(ext: &str) -> bool {
+    !ext.is_empty()
+        && !ext.contains(['.', '/', '\\'])
+        && !ext.chars().any(|c| c.is_control() || c.is_whitespace())
+        && ext == ext.to_lowercase()
+        && relative_path(ext).is_some()
+}

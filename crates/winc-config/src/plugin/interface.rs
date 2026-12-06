@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use super::variables::has_input_reference;
 use super::{Json, KeybindingTarget, relative_path, strings, text_field, valid_id};
 
 /// 插件菜单项的位置。
@@ -126,13 +127,20 @@ impl Menu {
         if locations.is_empty() {
             return None;
         }
+        let title = match item.get("title") {
+            Some(_) => {
+                let title = text_field(item, "title")?;
+                if has_input_reference(&title) {
+                    return None;
+                }
+                Some(title)
+            }
+            None => None,
+        };
         Some(Self {
             target,
             locations,
-            title: match item.get("title") {
-                Some(_) => Some(text_field(item, "title")?),
-                None => None,
-            },
+            title,
             when: When::parse(item)?,
         })
     }
@@ -140,6 +148,10 @@ impl Menu {
 
 impl Button {
     pub(super) fn parse(item: &Json) -> Option<Self> {
+        let title = text_field(item, "title")?;
+        if has_input_reference(&title) {
+            return None;
+        }
         Some(Self {
             target: KeybindingTarget::parse_command(item)?,
             location: match item.get("where")?.as_str()? {
@@ -147,7 +159,7 @@ impl Button {
                 "statusBar" => ButtonLocation::StatusBar,
                 _ => return None,
             },
-            title: text_field(item, "title")?,
+            title,
             icon: match item.get("icon") {
                 Some(value) => {
                     let path = relative_path(value.as_str()?)?;

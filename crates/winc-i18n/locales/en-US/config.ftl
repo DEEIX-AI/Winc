@@ -100,5 +100,7 @@ config-plugin-unknown-permission = Unknown plugin permission: { $permission }
 config-plugin-invalid-entry = Invalid entry { $index } in { $field }
 
 config-plugin-unknown-setting = { $field }: Unknown setting { $key }
+config-plugin-unknown-input = { $field }: Unknown input { $key }
+config-plugin-input-limit = { $field }: Entry { $index } exceeds the limit of { $limit } inputs
 config-plugin-unknown-variable = { $field }: Unknown variable { $name }
 config-plugin-uncovered-command = { $field }: Permission does not cover { $command }

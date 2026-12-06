@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use super::variables::has_input_reference;
 use super::{Json, relative_path, text_field, valid_id};
 
 /// 插件中的一份片段文件及其适用语言。
@@ -49,6 +50,9 @@ pub enum KeybindingTarget {
 impl KeybindingTarget {
     pub(super) fn parse_command(item: &Json) -> Option<Self> {
         let command = text_field(item, "command")?;
+        if has_input_reference(&command) {
+            return None;
+        }
         if let Some(id) = command.strip_prefix("snippet:") {
             if !id
                 .match_indices('.')
@@ -69,7 +73,7 @@ impl Keybinding {
             (Some(_), None) => KeybindingTarget::parse_command(item)?,
             (None, Some(body)) => {
                 let text = string_list(body)?.join("\n");
-                if text.is_empty() {
+                if text.is_empty() || has_input_reference(&text) {
                     return None;
                 }
                 KeybindingTarget::InlineSnippet(text)
@@ -85,8 +89,12 @@ impl Keybinding {
         } else {
             None
         };
+        let key = text_field(item, "key")?;
+        if has_input_reference(&key) {
+            return None;
+        }
         Some(Self {
-            key: text_field(item, "key")?,
+            key,
             languages,
             target,
             platforms: super::Platforms::read(item, default)?,

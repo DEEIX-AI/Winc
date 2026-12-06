@@ -24,6 +24,8 @@ pub enum ContextVariable {
 pub enum Reference<'a> {
     /// 插件设置的标识。
     Setting(&'a str),
+    /// 插件运行时输入的标识。
+    Input(&'a str),
     /// 当前文件或项目的值。
     Context(ContextVariable),
     /// 插件变量的名称无法识别。
@@ -51,6 +53,8 @@ pub fn references(mut text: &str) -> impl Iterator<Item = (&str, Option<Referenc
                 _ => {
                     let reference = if let Some(key) = name.strip_prefix("setting:") {
                         Reference::Setting(key)
+                    } else if let Some(key) = name.strip_prefix("input:") {
+                        Reference::Input(key)
                     } else if name.starts_with("file:")
                         || name.starts_with("project:")
                         || name.starts_with("selection:")
@@ -85,6 +89,11 @@ pub fn substitute(
         }
     }
     Some(output)
+}
+
+/// 返回文本中是否包含运行时输入引用。
+pub(super) fn has_input_reference(text: &str) -> bool {
+    references(text).any(|(_, reference)| matches!(reference, Some(Reference::Input(_))))
 }
 
 /// 返回引用的原始名称。

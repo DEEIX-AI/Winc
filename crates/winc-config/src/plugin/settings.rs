@@ -6,7 +6,7 @@ use crate::Json;
 
 use super::text_field;
 
-fn valid_key(key: &str) -> bool {
+pub(crate) fn valid_key(key: &str) -> bool {
     key.as_bytes().split_first().is_some_and(|(first, rest)| {
         first.is_ascii_alphabetic()
             && rest

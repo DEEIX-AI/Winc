@@ -7,6 +7,7 @@ use winc_i18n::t;
 use crate::{Json, RunConfig, compare_versions, run};
 
 mod git;
+mod inputs;
 mod interface;
 mod languages;
 mod permissions;
@@ -16,10 +17,12 @@ mod snippets;
 mod variables;
 
 pub use git::{PluginGitUrlError, valid_git_url, validate_git_url};
+pub use inputs::{Input, InputType, MAX_INPUTS};
 pub use interface::{Button, ButtonLocation, Menu, MenuLocation, When};
 pub use languages::PluginLanguage;
 pub use permissions::{Permission, permits, permits_tool, plain_program, windows_program};
 pub use platforms::{Platform, Platforms};
+pub(crate) use settings::valid_key;
 pub use settings::{Setting, SettingType, setting_text};
 pub use snippets::{Keybinding, KeybindingTarget, SnippetFile, SnippetSpec, parse_snippets};
 pub use variables::{ContextVariable, Reference, references, substitute, tool_command};
@@ -53,6 +56,8 @@ pub struct Plugin {
     pub grammar_fragments: Vec<PathBuf>,
     /// 插件声明的设置。
     pub settings: Vec<Setting>,
+    /// 插件声明的运行时输入。
+    pub inputs: Vec<Input>,
     /// 语言服务器命令。
     pub language_servers: Vec<Tool>,
     /// 格式化命令。
@@ -161,6 +166,7 @@ impl Plugin {
             definitions: Vec::new(),
             grammar_fragments: Vec::new(),
             settings: Vec::new(),
+            inputs: Vec::new(),
             language_servers: Vec::new(),
             formatters: Vec::new(),
             fixers: Vec::new(),
@@ -179,6 +185,7 @@ impl Plugin {
                         "languages",
                         "grammarFragments",
                         "settings",
+                        "inputs",
                         "languageServers",
                         "formatters",
                         "fixers",
@@ -215,11 +222,42 @@ impl Plugin {
                         }
                     }
                 }
-                let mut keys = std::collections::BTreeSet::new();
+                let mut setting_keys = std::collections::BTreeSet::new();
                 plugin.settings = items(contributes, "settings", &mut plugin.problems, |item| {
                     let setting = Setting::parse(item)?;
-                    keys.insert(setting.key.clone()).then_some(setting)
+                    setting_keys.insert(setting.key.clone()).then_some(setting)
                 });
+                if let Some(value) = contributes.get("inputs") {
+                    if let Some(entries) = value.as_array() {
+                        let mut input_keys = std::collections::BTreeSet::new();
+                        for (index, item) in entries.iter().enumerate() {
+                            if plugin.inputs.len() >= MAX_INPUTS {
+                                plugin.problems.push(t!(
+                                    "config-plugin-input-limit",
+                                    field = "inputs",
+                                    index = index + 1,
+                                    limit = MAX_INPUTS
+                                ));
+                                continue;
+                            }
+                            let parsed = Input::parse(item, &plugin.settings).filter(|input| {
+                                !setting_keys.contains(&input.key)
+                                    && input_keys.insert(input.key.clone())
+                            });
+                            if let Some(input) = parsed {
+                                plugin.inputs.push(input);
+                            } else {
+                                plugin.problems.push(t!(
+                                    "config-plugin-invalid-entry",
+                                    field = "inputs",
+                                    index = index + 1
+                                ));
+                            }
+                        }
+                    } else {
+                        plugin.problems.push(invalid("inputs"));
+                    }
+                }
                 let tool = |item: &Json| tool(item, platforms);
                 plugin.language_servers =
                     items(contributes, "languageServers", &mut plugin.problems, tool);
@@ -273,6 +311,26 @@ impl Plugin {
                             return false;
                         }
                         continue;
+                    }
+                    Reference::Input(key) if shell => {
+                        if !self.inputs.iter().any(|input| input.key == key) {
+                            problems.push(t!(
+                                "config-plugin-unknown-input",
+                                field = field,
+                                key = key
+                            ));
+                            return false;
+                        }
+                        continue;
+                    }
+                    Reference::Input(key) => {
+                        let name = format!("input:{key}");
+                        problems.push(t!(
+                            "config-plugin-unknown-variable",
+                            field = field,
+                            name = name.as_str()
+                        ));
+                        return false;
                     }
                     Reference::Context(_) if shell => continue,
                     Reference::Context(variable) => variables::variable_name(variable),

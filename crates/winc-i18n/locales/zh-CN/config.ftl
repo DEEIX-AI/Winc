@@ -100,5 +100,7 @@ config-plugin-unknown-permission = 未知的插件权限：{ $permission }
 config-plugin-invalid-entry = { $field } 的第 { $index } 项无效
 
 config-plugin-unknown-setting = { $field }：未知设置 { $key }
+config-plugin-unknown-input = { $field }：未知输入 { $key }
+config-plugin-input-limit = { $field }：第 { $index } 项超过 { $limit } 个输入的上限
 config-plugin-unknown-variable = { $field }：未知变量 { $name }
 config-plugin-uncovered-command = { $field }：权限未覆盖 { $command }

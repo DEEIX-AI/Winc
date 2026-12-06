@@ -406,3 +406,126 @@ fn plugin_menu_and_button_manifest_validation() {
     assert_eq!(plugin.buttons[1].location, ButtonLocation::StatusBar);
     assert_eq!(plugin.problems.len(), 12);
 }
+
+#[test]
+fn plugin_inputs_parse_all_types_and_drop_invalid_entries() {
+    let raw = r#"{
+        "id":"acme.cpp","name":"C++ Tools","version":"1.0.0","winc":">=0.2.0",
+        "permissions":[{"kind":"process","command":"clang++"}],
+        "contributes":{
+            "settings":[
+                {"key":"buildDir","title":"Build dir","type":"string","default":"build"}
+            ],
+            "inputs":[
+                {"key":"output","title":"Output file","type":"saveFile",
+                 "default":"${setting:buildDir}/${file:stem}","extensions":["out","bin"]},
+                {"key":"std","title":"C++ standard","type":"choice",
+                 "options":["c++17","c++20","c++23"],"default":"c++20"},
+                {"key":"include","title":"Include folder","type":"folder","required":false,
+                 "default":"${project:root}/include"},
+                {"key":"source","title":"Main file","type":"file","extensions":["c","cpp","cc"]},
+                {"key":"jobs","title":"Parallel jobs","type":"number","default":4,"min":1,"max":64},
+                {"key":"debug","title":"Debug symbols","type":"boolean","default":true,"required":false},
+                {"key":"target","title":"Target name","type":"text","placeholder":"app"},
+                {"key":"message","title":"Message","type":"text","remember":false},
+                {"key":"1bad","title":"Bad key","type":"text"},
+                {"key":"target","title":"Duplicate key","type":"text"},
+                {"key":"buildDir","title":"Collides with setting","type":"text"},
+                {"key":"noTitle","type":"text"},
+                {"key":"badType","title":"Bad type","type":"password"},
+                {"key":"badDefault","title":"Bad default","type":"number","default":"4"},
+                {"key":"outOfRange","title":"Range","type":"number","default":0,"min":1,"max":10},
+                {"key":"badMinMax","title":"MinMax","type":"number","min":10,"max":5},
+                {"key":"badOpts","title":"No opts","type":"choice","options":[]},
+                {"key":"dupOpts","title":"Dup opts","type":"choice","options":["a","a"]},
+                {"key":"badChoiceDef","title":"Choice def","type":"choice","options":["a"],"default":"b"},
+                {"key":"unknownField","title":"Extra","type":"folder","placeholder":"nope"},
+                {"key":"upperExt","title":"Upper ext","type":"file","extensions":["CPP"]},
+                {"key":"dotExt","title":"Dot ext","type":"saveFile","extensions":[".out"]},
+                {"key":"selDefault","title":"Selection","type":"text","default":"${selection:text}"},
+                {"key":"inputDefault","title":"Self ref","type":"text","default":"${input:target}"},
+                {"key":"missingSetting","title":"Missing","type":"text","default":"${setting:nope}"}
+            ],
+            "commands":[
+                {
+                    "id":"compile","title":"C++: Compile","command":"clang++",
+                    "args":["${file:path}","-std=${input:std}","-o","${input:output}","-j${input:jobs}"],
+                    "cwd":"${input:include}",
+                    "env":{"DEBUG":"${input:debug}"},
+                    "in":"terminal"
+                },
+                {
+                    "id":"undeclared","title":"Broken","command":"clang++",
+                    "args":["${input:missing}"],"in":"terminal"
+                }
+            ]
+        }
+    }"#;
+    let plugin = Plugin::parse(raw, "0.2.500").unwrap();
+    assert_eq!(plugin.inputs.len(), 8);
+    assert_eq!(plugin.inputs[0].kind, InputType::SaveFile);
+    assert_eq!(plugin.inputs[0].extensions, ["out", "bin"]);
+    assert!(plugin.inputs[0].required);
+    assert!(plugin.inputs[0].remember);
+    assert_eq!(plugin.inputs[1].kind, InputType::Choice);
+    assert_eq!(plugin.inputs[2].kind, InputType::Folder);
+    assert!(!plugin.inputs[2].required);
+    assert_eq!(plugin.inputs[3].kind, InputType::File);
+    assert_eq!(plugin.inputs[4].kind, InputType::Number);
+    assert_eq!(plugin.inputs[4].min, Some(1.0));
+    assert_eq!(plugin.inputs[4].max, Some(64.0));
+    assert_eq!(plugin.inputs[5].kind, InputType::Boolean);
+    assert_eq!(plugin.inputs[6].kind, InputType::Text);
+    assert_eq!(plugin.inputs[6].placeholder, "app");
+    assert!(!plugin.inputs[7].remember);
+    assert_eq!(plugin.commands.len(), 1);
+    assert_eq!(plugin.commands[0].id, "compile");
+    assert_eq!(plugin.problems.len(), 18);
+}
+
+#[test]
+fn plugin_inputs_limit_and_reference_positions() {
+    let mut entries = Vec::new();
+    for i in 0..18 {
+        entries.push(format!(
+            r#"{{"key":"k{i}","title":"Field {i}","type":"text"}}"#
+        ));
+    }
+    let raw = format!(
+        r#"{{
+            "id":"acme.lim","name":"Limit","version":"1.0.0","winc":">=0.2.0",
+            "permissions":[{{"kind":"process","command":"clang++"}}],
+            "contributes":{{
+                "inputs":[{}],
+                "languageServers":[{{"language":"cpp","command":"clang++ ${{input:k0}}"}}],
+                "formatters":[{{"language":"cpp","command":"clang++ ${{input:k0}}"}}],
+                "fixers":[{{"language":"cpp","command":"clang++ ${{input:k0}}"}}],
+                "menus":[{{"command":"copy","where":["editor"],"title":"Run ${{input:k0}}"}}],
+                "buttons":[{{"command":"copy","where":"tabBar","title":"Run ${{input:k0}}"}}],
+                "keybindings":[
+                    {{"key":"ctrl+k","command":"acme.lim.${{input:k0}}"}},
+                    {{"key":"ctrl+j","snippet":"hello ${{input:k0}}"}}
+                ],
+                "commands":[
+                    {{"id":"narrow","title":"Narrow","command":"${{input:k0}}","in":"terminal"}}
+                ]
+            }}
+        }}"#,
+        entries.join(",")
+    );
+    let plugin = Plugin::parse(&raw, "0.2.500").unwrap();
+    assert_eq!(plugin.inputs.len(), MAX_INPUTS);
+    assert!(plugin.language_servers.is_empty());
+    assert!(plugin.formatters.is_empty());
+    assert!(plugin.fixers.is_empty());
+    assert!(plugin.menus.is_empty());
+    assert!(plugin.buttons.is_empty());
+    assert!(plugin.keybindings.is_empty());
+    // 程序名含输入引用时需要宽泛的 process 权限。
+    assert!(plugin.commands.is_empty());
+    assert_eq!(plugin.problems.len(), 10);
+
+    let broad = raw.replace(r#"{"kind":"process","command":"clang++"}"#, r#""process""#);
+    let plugin = Plugin::parse(&broad, "0.2.500").unwrap();
+    assert_eq!(plugin.commands.len(), 1);
+}
