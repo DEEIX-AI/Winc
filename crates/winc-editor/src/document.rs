@@ -1222,6 +1222,11 @@ impl Document {
         self.highlighter.known_state(line)
     }
 
+    /// 返回从文件开头精确推算出的第 `line` 行（从 0 起）开头的高亮状态；尚未推算到时为 `None`。
+    pub fn exact_highlight_state(&self, line: usize) -> Option<LineState> {
+        self.highlighter.exact_state(line)
+    }
+
     /// 返回编辑区显示 `rows` 各行时固定在顶部的块（粘滞滚动，从外层到内层，最多 `max` 个），
     /// 以及高亮是否已推算到位。
     ///

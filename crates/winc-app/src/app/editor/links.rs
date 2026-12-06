@@ -13,9 +13,6 @@ use winc_syntax::TokenKind;
 /// 取自调参：远长于常见的网址和 Markdown 行，限制鼠标每次移动时读取的文字。
 const LINE_MAX: usize = 4096;
 
-/// 悬停查找名字时最多从缓存向后精确推算的行数；超出时改用近似高亮状态。
-const HIGHLIGHT_BUDGET: usize = 256;
-
 /// 源代码中的一处链接。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TextLink {
@@ -38,6 +35,36 @@ impl App {
         } else {
             self.pointer.modifiers.control_key()
         }
+    }
+
+    /// 返回窗口坐标 (`x`, `y`) 实际落到的字符位置；鼠标在行尾空白或末行之下时返回 `None`。
+    fn hover_pos_at(&self, x: f32, y: f32) -> Option<usize> {
+        let doc = self.editor.active()?;
+        let (row, cell) = self.row_and_cell(x, y)?;
+        if row < 0.0 || cell < 0.0 || row as usize >= doc.row_count() {
+            return None;
+        }
+        let (row, cell) = (row as usize, cell.floor() as usize);
+        let tab_width = self.editor.active_tab_width();
+        if doc.is_wrapping() {
+            let (line, _) = doc.line_and_part(row);
+            if doc.text().line_len(line) > LINE_MAX {
+                return None;
+            }
+            let pos = doc.pos_in_row(row, cell, tab_width);
+            let (line, col) = doc.text().pos_to_line_col(pos);
+            return (col < doc.text().line_len(line)).then_some(pos);
+        }
+        let line = doc.line_of_row(row);
+        let line_len = doc.text().line_len(line);
+        if line_len > LINE_MAX || cell >= doc.col_to_cell(line, line_len, tab_width) {
+            return None;
+        }
+        let mut col = doc.cell_to_col(line, cell, tab_width);
+        if col > 0 && cell < doc.col_to_cell(line, col, tab_width) {
+            col -= 1;
+        }
+        (col < line_len).then(|| doc.text().line_col_to_pos(line, col))
     }
 
     /// 返回当前文档中位置 `pos` 处的链接；Markdown 链接和维基链接只在 Markdown 文件中查找。
@@ -66,29 +93,41 @@ impl App {
         })
     }
 
-    /// 返回位置 `pos` 处可转到定义的名字；关键字、注释、字符串和数字中的不算。
-    fn definition_name_at(&mut self, pos: usize) -> Option<TextLink> {
-        let doc = self.editor.active_mut().filter(|doc| doc.shows_text())?;
+    /// 返回位置 `pos` 处可转到定义的名字；关键字、注释、字符串、数字和标记中的不算。
+    ///
+    /// 未接入语言服务器时，标记语言只在嵌入的代码中查找；这一行的高亮状态尚未推算到时
+    /// 返回 `None`，推算到之后由 [`App::refresh_hover`] 重算。
+    fn definition_name_at(&self, pos: usize) -> Option<TextLink> {
+        let doc = self.editor.active().filter(|doc| doc.shows_text())?;
         let language = doc.highlighter.language();
-        if !doc.lsp_attached() && !language.has_definitions() {
+        let lsp = doc.lsp_attached();
+        if !lsp && !language.has_definitions() {
             return None;
         }
-        let (line, col, len) = {
-            let text = doc.text();
-            let (line, col) = text.pos_to_line_col(pos);
-            (line, col, text.line_len(line))
-        };
+        let text = doc.text();
+        let (line, col) = text.pos_to_line_col(pos);
+        let len = text.line_len(line);
         if len > LINE_MAX {
             return None;
         }
         let start = pos - col;
-        let chars: Vec<char> = doc.text_range(start, start + len)?.chars().collect();
-        let range = language.name_range(&chars, col)?;
-        let state = doc
-            .highlight_state(line, HIGHLIGHT_BUDGET)
-            .unwrap_or_else(|| doc.approx_highlight_state(line));
+        let line_text = doc.text_range(start, start + len)?;
+        let state = if doc.is_large() {
+            doc.known_highlight_state(line)?
+        } else {
+            doc.exact_highlight_state(line)?
+        };
+        let embedded = super::definition::embedded_language_at(doc, line, col, &line_text);
+        if !lsp && language.is_markup() && embedded.is_none() {
+            return None;
+        }
+        let chars: Vec<char> = line_text.chars().collect();
+        let range = embedded
+            .unwrap_or(language)
+            .name_range(&chars, col)
+            .filter(|r| r.contains(&col))?;
         let mut tokens = Vec::new();
-        winc_syntax::highlight_line(language, &chars, state, &mut tokens);
+        winc_syntax::highlight_text(language, &line_text, state, &mut tokens);
         let kind = tokens
             .iter()
             .find(|t| (t.start..t.end).contains(&range.start));
@@ -135,17 +174,30 @@ impl App {
         }
     }
 
-    /// 记下按住修饰键时鼠标下的链接或名字，供绘制下划线；鼠标移动、修饰键变化时调用。
-    pub(in crate::app) fn update_text_link(&mut self) {
+    /// 记下按住修饰键时鼠标下的链接或名字，供绘制下划线；鼠标移动、修饰键变化时调用，按住
+    /// 修饰键时每绘制完一帧也调用（见 [`App::refresh_hover`]）。返回链接是否变化。
+    pub(in crate::app) fn update_text_link(&mut self) -> bool {
         let (x, y) = self.pointer.mouse;
-        let link = (self.link_modifier() && self.over_editor_text())
-            .then(|| self.pos_at(x, y))
-            .flatten()
-            .and_then(|pos| (self.text_link_at(pos)).or_else(|| self.definition_name_at(pos)));
-        if self.pointer.link != link {
+        let link = self
+            .link_modifier()
+            .then(|| {
+                self.in_hovered_pane(|app| {
+                    app.over_editor_text()
+                        .then(|| app.hover_pos_at(x, y))
+                        .flatten()
+                        .and_then(|pos| {
+                            app.text_link_at(pos)
+                                .or_else(|| app.definition_name_at(pos))
+                        })
+                })
+            })
+            .flatten();
+        let changed = self.pointer.link != link;
+        if changed {
             self.pointer.link = link;
             self.request_redraw();
         }
+        changed
     }
 
     /// 在源代码中跳到锚点 `anchor` 对应的标题行，返回是否找到；锚点的算法同预览。

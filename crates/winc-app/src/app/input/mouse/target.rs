@@ -1061,6 +1061,10 @@ impl App {
             self.set_hover(hover);
             self.update_cursor_icon();
         }
+        // 按住修饰键时，滚动、编辑或高亮推算之后鼠标下的名字可能已变化。
+        if self.link_modifier() && self.update_text_link() {
+            self.update_cursor_icon();
+        }
         self.track_tree_segment();
     }
 

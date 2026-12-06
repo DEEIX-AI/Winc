@@ -471,8 +471,6 @@ impl App {
         }
         self.tab_switch_modifiers();
         self.update_text_link();
-        // 链接的修饰键或拖动文字的复制键变化时，立即更新静止鼠标下的指针。
-        self.update_cursor_icon();
         // 按住 `⌥` 时分支选择器中的「拉取」变为「拉取并变基」，提交按钮变为「提交并推送」。
         if (self.overlays.picker.open && self.picker_has_actions()) || self.commit_shown() {
             self.request_redraw();
@@ -482,6 +480,8 @@ impl App {
             let (x, y) = self.pointer.mouse;
             self.drag_tree_item(x, y);
         }
+        // 链接、拖放目标或复制键变化后统一刷新静止鼠标下的指针。
+        self.update_cursor_icon();
     }
 
     /// 窗口获得或失去焦点时的处理：光标闪烁、检查磁盘上的改动、自动保存等。

@@ -372,22 +372,26 @@ impl App {
         }
     }
 
+    /// 返回窗口坐标 (`x`, `y`)（逻辑像素）对应的未截断 `(显示行, 显示列)`。
+    pub(in crate::app) fn row_and_cell(&self, x: f32, y: f32) -> Option<(f64, f32)> {
+        let doc = self.editor.active()?;
+        let t = self.layout.text;
+        let row = (f64::from((y - t.y) / self.fonts.line_height) + doc.scroll_line).floor();
+        let cell = (x - (t.x + self.text_pad() - doc.scroll_x)) / self.metrics.cell;
+        Some((row, cell))
+    }
+
     /// 返回窗口坐标 (`x`, `y`)（逻辑像素）对应的文档位置（字符偏移）。
     ///
     /// 位置在最后一个显示行之下时返回文档末尾；没有打开文档时返回 `None`。
     pub(in crate::app) fn pos_at(&self, x: f32, y: f32) -> Option<usize> {
         let doc = self.editor.active()?;
-        let t = self.layout.text;
-        let row = (f64::from((y - t.y) / self.fonts.line_height) + doc.scroll_line)
-            .floor()
-            .max(0.0) as usize;
-
+        let (row, cell) = self.row_and_cell(x, y)?;
+        let row = row.max(0.0) as usize;
         if row >= doc.row_count() {
             return Some(doc.text().end_pos());
         }
-        let cell = ((x - (t.x + self.text_pad() - doc.scroll_x)) / self.metrics.cell)
-            .round()
-            .max(0.0) as usize;
+        let cell = cell.round().max(0.0) as usize;
         if doc.is_wrapping() {
             return Some(doc.pos_in_row(row, cell, self.editor.active_tab_width()));
         }

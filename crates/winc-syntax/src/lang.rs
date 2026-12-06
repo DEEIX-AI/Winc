@@ -154,6 +154,13 @@ impl Language {
             )
     }
 
+    /// 语言是否为可嵌入脚本或样式的标记与模板语言（沿用 HTML 语法规则）。
+    ///
+    /// 标签名、属性名和正文都不是可以转到定义的名字，只有嵌入的脚本和样式中有。
+    pub fn is_markup(&self) -> bool {
+        self.tag_indent
+    }
+
     /// `c` 是否可以作为名字中的字符（字母、数字、`_` 和 [`Language::name_chars`]）。
     pub fn is_name_char(&self, c: char) -> bool {
         c.is_alphanumeric() || c == '_' || self.name_chars.contains(&c)

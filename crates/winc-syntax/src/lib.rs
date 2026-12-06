@@ -71,6 +71,11 @@ impl Highlighter {
         self.states.get(line).or_else(near).copied()
     }
 
+    /// 返回从文件开头精确推算出的第 `line` 行行首状态；尚未精确推算到时返回 `None`。
+    pub fn exact_state(&self, line: usize) -> Option<LineState> {
+        self.states.get(line).copied()
+    }
+
     /// 判断位置 `pos` 处的引号是否结束它所在的字符串（光标在字符串内、正停在结束引号之前）。
     ///
     /// 所在行的行首状态按 [`Self::peek_state`] 推算，要推算的行数超过 `budget` 时、所在行超过

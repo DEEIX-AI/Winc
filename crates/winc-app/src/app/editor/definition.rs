@@ -210,39 +210,47 @@ impl App {
         }
     }
 
-    /// 返回光标所在名字的字符范围（有选区时为选区）；光标处没有名字时返回 `None`。
-    ///
-    /// 名字由当前文件的语言决定（见 [`Language::name_range`]）：CSS 的 `my-class`、PHP 的
-    /// `$total`、Ruby 的 `valid?` 都是一个名字。
-    pub(in crate::app) fn name_span(&self) -> Option<(usize, usize)> {
+    /// 返回光标所在名字的字符范围（有选区时为选区）及该位置生效的语言。
+    fn name_span_and_language(&self) -> Option<((usize, usize), &'static Language)> {
         let doc = self.editor.active()?;
         let selection = doc.selection;
-        if !selection.is_empty() {
-            return Some((selection.from(), selection.to()));
-        }
         let text = doc.text();
         let (line, col) = text.pos_to_line_col(selection.head);
-        let chars: Vec<char> = text.line_content(line).slice().chars().collect();
-        let range = doc.highlighter.language().name_range(&chars, col)?;
+        let content = text.line_content(line);
+        let slice = content.slice();
+        let line_text = std::borrow::Cow::from(slice);
+        let language = doc.highlighter.language();
+        let effective = embedded_language_at(doc, line, col, &line_text).unwrap_or(language);
+        if !selection.is_empty() {
+            return Some(((selection.from(), selection.to()), effective));
+        }
+        let chars: Vec<char> = slice.chars().collect();
+        let range = effective.name_range(&chars, col)?;
         let start = text.line_start(line);
-        Some((start + range.start, start + range.end))
+        Some(((start + range.start, start + range.end), effective))
     }
 
-    /// 返回光标所在的名字（有选区时为选中的文字）。
+    /// 返回光标所在名字的字符范围（有选区时为选区）；光标处没有名字时返回 `None`。
     ///
-    /// 不是当前语言中的名字时在名字上方提示并返回 `None`。
-    fn name_at_caret(&mut self) -> Option<String> {
+    /// 名字由当前位置的语言决定（标记语言在嵌入块内按嵌入语言切词，见 [`Language::name_range`]）：
+    /// CSS 的 `my-class`、PHP 的 `$total`、Ruby 的 `valid?` 都是一个名字。
+    pub(in crate::app) fn name_span(&self) -> Option<(usize, usize)> {
+        self.name_span_and_language().map(|(span, _)| span)
+    }
+
+    /// 返回光标所在的名字（有选区时为选中的文字）及其生效语言；不是有效名字时在名字上方提示
+    /// 并返回 `None`。
+    fn name_at_caret(&mut self) -> Option<(String, &'static Language)> {
         let doc = self.editor.active()?;
         if !doc.shows_text() {
             return None;
         }
-        let language = doc.highlighter.language();
-        let word = self
-            .name_span()
-            .and_then(|(from, to)| doc.text_range(from, to))
-            .unwrap_or_default();
+        let (word, language) = self
+            .name_span_and_language()
+            .and_then(|((from, to), lang)| Some((doc.text_range(from, to)?, lang)))
+            .unwrap_or_else(|| (String::new(), doc.highlighter.language()));
         if language.is_name(&word) {
-            Some(word)
+            Some((word, language))
         } else {
             self.hint_at_name(t!("editor-definition-no-name"));
             None
@@ -268,17 +276,17 @@ impl App {
 
     /// 按语言的声明写法查找定义。
     pub(in crate::app) fn text_definition(&mut self) {
-        let Some(name) = self.name_at_caret() else {
+        let Some((name, effective)) = self.name_at_caret() else {
             return;
         };
         let Some(doc) = self.editor.active() else {
             return;
         };
         let language = doc.highlighter.language();
-        let ignore_case = Filter::ignores_case(&name, language);
+        let ignore_case = Filter::ignores_case(&name, effective);
         let (Some(local), Some(filter)) = (
             Finder::new(&name, true, ignore_case),
-            Filter::new(&name, language),
+            Filter::new(&name, effective),
         ) else {
             return;
         };
@@ -875,7 +883,7 @@ impl App {
             self.flash(t!("editor-open-folder-first"));
             return;
         }
-        if let Some(name) = self.name_at_caret() {
+        if let Some((name, _)) = self.name_at_caret() {
             self.references_of(&name);
         }
     }
@@ -1023,4 +1031,24 @@ fn name_in_preview(
     let start = highlight.start + hit.rfind(name)?;
     let from = preview[..start].chars().count();
     Some(from..from + name.chars().count())
+}
+
+/// 返回标记语言文档 `doc` 第 `line` 行第 `col` 列（内容为 `line_text`）处的嵌入语言；
+/// 非标记语言、高亮状态尚未推算到或不在嵌入块内时返回 `None`。
+pub(in crate::app) fn embedded_language_at(
+    doc: &winc_editor::Document,
+    line: usize,
+    col: usize,
+    line_text: &str,
+) -> Option<&'static Language> {
+    let language = doc.highlighter.language();
+    if !language.is_markup() {
+        return None;
+    }
+    let state = doc.known_highlight_state(line)?;
+    let col_byte = line_text
+        .char_indices()
+        .nth(col)
+        .map_or(line_text.len(), |(b, _)| b);
+    winc_syntax::scan(language, &line_text[..col_byte], state).embedded_language()
 }

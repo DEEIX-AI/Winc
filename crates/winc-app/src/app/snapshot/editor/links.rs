@@ -1,6 +1,7 @@
 //! 源代码中链接的测试：识别、打开本地文件和维基链接、跳到标题、悬停和右键菜单。
 
 use super::*;
+use crate::keymap::Action;
 use winc_preview::markdown::syntax::WIKI;
 use winit::keyboard::ModifiersState;
 
@@ -17,152 +18,255 @@ fn active_name(app: &App) -> String {
     app.editor.active().unwrap().name().into_owned()
 }
 
-fn link_modifiers() -> ModifiersState {
-    if cfg!(target_os = "macos") {
-        ModifiersState::SUPER
-    } else {
-        ModifiersState::CONTROL
-    }
-}
-
-/// 把鼠标移到当前视口中 `text` 首次出现处之后 1 个字符的位置，不改变光标和滚动。
-fn hover_in(app: &mut App, text: &str) -> usize {
+/// 按显示行、显示列定位；空白处也用同一份字体与视口几何换算。
+fn text_point(app: &App, row: usize, cell: usize) -> (f32, f32) {
     let doc = app.editor.active().unwrap();
-    let all = doc.text_range(0, usize::MAX).unwrap();
-    let at = all.find(text).unwrap();
-    let pos = all[..at].chars().count() + 1;
-    let line = doc.text().line_of(pos);
-    let y =
-        app.layout.text.y + ((line as f64 - doc.scroll_line) as f32 + 0.5) * app.fonts.line_height;
-    let x = (0..600)
-        .map(|i| app.layout.text.x + i as f32)
-        .find(|&x| app.pos_at(x, y) == Some(pos))
-        .expect("这一行上有这个位置");
-    app.on_mouse_move(x + 1.0, y);
-    pos
-}
-
-#[test]
-fn code_links_without_lsp_follow_modifier_changes_without_mouse_motion() {
-    let dir = sample_folder("code-links-without-lsp");
-    let path = dir.join("code.py");
-    std::fs::write(
-        &path,
-        "def calculate_total(price):\n    return price + 42\n",
+    (
+        app.layout.text.x + app.text_pad() - doc.scroll_x + (cell as f32 + 0.5) * app.metrics.cell,
+        app.layout.text.y + ((row as f64 - doc.scroll_line) as f32 + 0.5) * app.fonts.line_height,
     )
-    .unwrap();
-    let mut app = app_with(&path, false);
-    paint(&mut app);
-    let pos = hover_in(&mut app, "calculate_total");
-    assert_eq!(app.pointer.link, None);
-    assert_eq!(app.pointer.cursor_icon, CursorIcon::Text);
+}
 
-    // 静止鼠标原地按下、松开修饰键时立即切换下划线和手形指针。
-    app.modifiers_changed(link_modifiers().into());
-    let link = app.pointer.link.as_ref().expect("代码名字有下划线");
+fn hover_pos(app: &mut App, pos: usize) {
+    let doc = app.editor.active().unwrap();
+    let (line, col) = doc.text().pos_to_line_col(pos);
+    let cell = doc.col_to_cell(line, col, app.editor.active_tab_width());
+    let (x, y) = text_point(app, doc.row_of(line), cell);
+    app.on_mouse_move(x, y);
+}
+
+#[track_caller]
+fn assert_link(app: &App, range: Option<(usize, usize)>) {
+    assert_eq!(app.pointer.link.as_ref().map(|l| (l.from, l.to)), range);
     assert_eq!(
-        (link.from, link.to),
-        (pos - 1, pos - 1 + "calculate_total".len())
+        app.pointer.cursor_icon,
+        if range.is_some() {
+            CursorIcon::Pointer
+        } else {
+            CursorIcon::Text
+        }
     );
-    assert_eq!(link.url, None);
-    assert_eq!(app.pointer.cursor_icon, CursorIcon::Pointer);
-
-    app.modifiers_changed(ModifiersState::empty().into());
-    assert_eq!(app.pointer.link, None);
-    assert_eq!(app.pointer.cursor_icon, CursorIcon::Text);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
-fn code_links_skip_non_names_and_work_after_deep_scroll() {
-    let dir = sample_folder("code-links-deep-scroll");
-    let path = dir.join("long.py");
-    let mut source = String::new();
-    for i in 0..320 {
-        source.push_str(&format!("pad_{i} = {i}\n"));
-    }
-    source.push_str(concat!(
-        "# comment_name\n",
-        "message = \"string_name\\n\"\n",
-        "doc = \"\"\"\nmultiline_name\n\"\"\"\n",
-        "def calculate_total(price):\n    return price + 9999\n",
-    ));
+fn code_links_follow_modifier_changes_without_mouse_motion() {
+    let dir = sample_folder("code-links-modifiers");
+    let path = dir.join("code.py");
+    let source = "def calculate_total(price):\n    # comment_name\n    return \"string_name\\n\", price, 42\n";
     std::fs::write(&path, source).unwrap();
     let mut app = app_with(&path, false);
-    app.editor.active_mut().unwrap().scroll_line = 318.0;
     paint(&mut app);
-    app.modifiers_changed(link_modifiers().into());
-
-    for word in [
-        "comment_name",
-        "string_name",
-        "\\n",
-        "multiline_name",
-        "return",
-        "9999",
-    ] {
-        hover_in(&mut app, word);
-        assert_eq!(app.pointer.link, None, "{word}");
-        assert_eq!(app.pointer.cursor_icon, CursorIcon::Text, "{word}");
+    hover_pos(&mut app, 5);
+    let mouse = app.pointer.mouse;
+    assert_link(&app, None);
+    app.modifiers_changed(command_modifiers().into());
+    assert_eq!(app.pointer.mouse, mouse);
+    assert_link(&app, Some((4, 19)));
+    app.modifiers_changed(ModifiersState::empty().into());
+    assert_eq!(app.pointer.mouse, mouse);
+    assert_link(&app, None);
+    app.modifiers_changed(command_modifiers().into());
+    for word in ["def", "comment_name", "return", "string_name", "\\n", "42"] {
+        hover_pos(&mut app, source.find(word).unwrap() + 1);
+        assert_link(&app, None);
     }
-    hover_in(&mut app, "calculate_total");
-    assert_eq!(app.pointer.link.as_ref().unwrap().url, None);
-    assert_eq!(app.pointer.cursor_icon, CursorIcon::Pointer);
+    for (row, cell) in [(0, 27), (0, 29), (4, 1)] {
+        let (x, y) = text_point(&app, row, cell);
+        app.on_mouse_move(x, y);
+        assert_link(&app, None);
+    }
+    hover_pos(&mut app, 18);
+    assert_link(&app, Some((4, 19)));
     let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
-fn definition_links_respect_code_vs_non_code_languages() {
-    let dir = sample_folder("code-vs-non-code-links");
+fn definition_links_respect_languages_and_embedded_names() {
+    let dir = sample_folder("code-links-languages");
     let mut app = app_with(&dir, false);
-    // 纯文本、文档、数据、日志、表格中的普通词不加下划线；Markdown 显式链接仍可用。
-    for (name, source) in [
-        ("plain.txt", "ordinary_word\n"),
-        ("notes.md", "ordinary_word [label](note.md) [[note]]\n"),
-        ("document.tex", "ordinary_word\n"),
-        ("data.json", "{\"ordinary_word\": true}\n"),
-        ("data.log", "INFO ordinary_word\n"),
-        ("data.csv", "ordinary_word,value\n"),
+    for (name, source, range) in [
+        ("code.py", "ordinary_word\n", Some((0, 13))),
+        ("plain.txt", "ordinary_word\n", None),
+        (
+            "notes.md",
+            "ordinary_word [label](note.md) [[note]]\n",
+            None,
+        ),
+        ("document.tex", "ordinary_word\n", None),
+        ("data.json", "{\"ordinary_word\": true}\n", None),
+        ("data.log", "INFO ordinary_word\n", None),
+        ("data.csv", "ordinary_word,value\n", None),
+        (
+            "style.css",
+            ".ordinary_word { color: red; }\n",
+            Some((1, 14)),
+        ),
+        (
+            "query.sql",
+            "SELECT ordinary_word FROM records;\n",
+            Some((7, 20)),
+        ),
+        (
+            "config.hcl",
+            "locals { ordinary_word = 1 }\n",
+            Some((9, 22)),
+        ),
     ] {
         let path = dir.join(name);
         std::fs::write(&path, source).unwrap();
         app.open_path(&path);
         paint(&mut app);
-        hover_in(&mut app, "ordinary_word");
-        app.modifiers_changed(link_modifiers().into());
-        assert_eq!(app.pointer.link, None, "{name}");
-        assert_eq!(app.pointer.cursor_icon, CursorIcon::Text, "{name}");
+        hover_pos(&mut app, source.find("ordinary_word").unwrap() + 1);
+        app.modifiers_changed(command_modifiers().into());
+        assert_link(&app, range);
     }
-
     app.open_path(&dir.join("notes.md"));
     paint(&mut app);
-    app.modifiers_changed(link_modifiers().into());
-    for (word, url) in [
-        ("label", "note.md".to_owned()),
-        ("[[note", format!("{WIKI}note")),
-    ] {
-        hover_in(&mut app, word);
+    for (pos, url) in [(16, "note.md".to_owned()), (33, format!("{WIKI}note"))] {
+        hover_pos(&mut app, pos);
         assert_eq!(app.pointer.link.as_ref().unwrap().url, Some(url));
         assert_eq!(app.pointer.cursor_icon, CursorIcon::Pointer);
     }
 
-    // 声明式代码与可嵌脚本的模板语言仍支持按名字跳转。
-    for (name, source) in [
-        ("style.css", ".custom_name { color: red; }\n"),
-        ("query.sql", "SELECT custom_name FROM records;\n"),
-        ("config.hcl", "locals { custom_name = 1 }\n"),
-        ("page.html", "<script>const custom_name = 1;</script>\n"),
-    ] {
+    // 标记本身没有定义链接；脚本按 JavaScript 切词（含 `$total`），样式保留 CSS 连字符。
+    let source = concat!(
+        "<div class=\"box\">ordinary_word</div>\n<script>\n",
+        "const tax = 1;\nconst $total = price-tax;\nconst out = $total;\n</script>\n",
+        "<style>.custom-name { color: red; }</style>\n",
+    );
+    let tax_decl = source.find("tax = 1").unwrap();
+    let tax_use = source.find("price-tax").unwrap() + 6;
+    let total_decl = source.find("$total =").unwrap();
+    let total_use = source.rfind("$total").unwrap();
+    let css_name = source.find("custom-name").unwrap();
+    for name in ["page.html", "component.vue"] {
         let path = dir.join(name);
         std::fs::write(&path, source).unwrap();
-        app.modifiers_changed(ModifiersState::empty().into());
-        app.open_path(&path);
+        let mut app = app_with(&path, false);
         paint(&mut app);
-        hover_in(&mut app, "custom_name");
-        app.modifiers_changed(link_modifiers().into());
-        assert_eq!(app.pointer.link.as_ref().expect(name).url, None, "{name}");
-        assert_eq!(app.pointer.cursor_icon, CursorIcon::Pointer, "{name}");
+        app.modifiers_changed(command_modifiers().into());
+        for word in ["<div", "class", "ordinary_word"] {
+            hover_pos(&mut app, source.find(word).unwrap() + 1);
+            assert_link(&app, None);
+        }
+        hover_pos(&mut app, css_name + 1);
+        assert_link(&app, Some((css_name, css_name + 11)));
+        for (at, want_link, want_decl) in [
+            (tax_use + 1, (tax_use, tax_use + 3), tax_decl..tax_decl + 3),
+            (
+                total_use + 2,
+                (total_use, total_use + 6),
+                total_decl..total_decl + 6,
+            ),
+        ] {
+            hover_pos(&mut app, at);
+            assert_link(&app, Some(want_link));
+            app.on_mouse_down(MouseButton::Left);
+            app.on_mouse_up(MouseButton::Left);
+            let doc = app.editor.active().unwrap();
+            assert_eq!(doc.path.as_ref(), Some(&path));
+            assert_eq!(doc.selection.range(), want_decl);
+        }
     }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn code_links_refresh_after_highlighting_scrolling_and_editing() {
+    let dir = sample_folder("code-links-refresh");
+    let path = dir.join("long.py");
+    let mut source = format!(
+        "doc = \"\"\"\n{}ghost_name\n\"\"\"\n",
+        "inside_string\n".repeat(20_000)
+    );
+    let from = source.len();
+    source.push_str(&format!(
+        "first_name = 1\nsecond_name = 2\n{}",
+        "\n".repeat(80)
+    ));
+    std::fs::write(&path, &source).unwrap();
+    let mut app = app_with(&path, false);
+    // 离屏窗口的环境前提：指针已进入窗口，真实窗口由 CursorMoved 事件设置。
+    app.pointer.cursor_inside = true;
+    // 将三引号字符串中的 `ghost_name` 滚到视口首行：精确高亮未就绪时不因近似态闪手形。
+    app.editor.active_mut().unwrap().scroll_line = 20_001.0;
+    paint_once(&mut app);
+    hover_pos(&mut app, from - 14);
+    app.modifiers_changed(command_modifiers().into());
+    assert_link(&app, None);
+    hover_pos(&mut app, from + 1);
+    assert_link(&app, None);
+    let mouse = app.pointer.mouse;
+    // 每帧的绘制与悬停入口自然推进状态，不手动复位高亮标志。
+    for _ in 0..6 {
+        paint_once(&mut app);
+        app.refresh_hover();
+    }
+    assert_eq!(app.pointer.mouse, mouse);
+    assert_link(&app, Some((from, from + 10)));
+    app.select(from, from);
+    app.run(Command::Insert("my_".into()));
+    paint_once(&mut app);
+    app.refresh_hover();
+    assert_eq!(app.pointer.mouse, mouse);
+    assert_link(&app, Some((from, from + 13)));
+    // 直接驱动文档滚动（不依赖滚轮缩放手势的 150 ms 计时窗口），核对静止鼠标下的链接更新。
+    for (delta, range) in [
+        (1.0, Some((from + 18, from + 29))),
+        (1.0, None),
+        (-1.0, Some((from + 18, from + 29))),
+    ] {
+        app.editor.active_mut().unwrap().scroll_line += delta;
+        paint_once(&mut app);
+        app.refresh_hover();
+        assert_eq!(app.pointer.mouse, mouse);
+        assert_link(&app, range);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn code_links_work_in_an_unfocused_split_pane() {
+    let dir = sample_folder("code-links-split");
+    let path = dir.join("left.py");
+    std::fs::write(&path, "left_value = 1\n").unwrap();
+    std::fs::write(dir.join("right.py"), "def helper():\n    return 1\n").unwrap();
+    let mut app = app_with(&path, false);
+    let left = app.editor.panes.focused;
+    app.run_action(Action::SplitRight);
+    app.open_path(&dir.join("right.py"));
+    let right = app.editor.panes.focused;
+    let doc = app.editor.active().unwrap().id;
+    app.focus_pane(left);
+    paint(&mut app);
+    let (x, y) = app.with_pane(right, |app| text_point(app, 0, 5));
+    app.on_mouse_move(x, y);
+    app.modifiers_changed(command_modifiers().into());
+    assert_link(&app, Some((4, 10)));
+    assert_eq!(app.pointer.link.as_ref().unwrap().doc, doc);
+    assert_eq!(app.editor.panes.focused, left);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn tree_drag_option_release_restores_the_forbidden_cursor() {
+    let dir = sample_folder("code-links-tree-drag");
+    let mut app = app_with(&dir, false);
+    paint(&mut app);
+    let (x, y) = tree_row_center(&app, row_of(&app, "a.txt"));
+    let (_, target_y) = tree_row_center(&app, row_of(&app, "short.rs"));
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(x, target_y);
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::NotAllowed);
+    let mouse = app.pointer.mouse;
+    app.modifiers_changed(ModifiersState::ALT.into());
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::Default);
+    app.modifiers_changed(ModifiersState::empty().into());
+    assert_eq!(app.pointer.mouse, mouse);
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::NotAllowed);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(dir.join("a.txt").is_file());
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -300,36 +404,33 @@ fn following_a_link_to_an_existing_tab_keeps_its_close_behavior() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// 按住修饰键时鼠标下的链接记下来（绘制下划线），单击打开；不按修饰键时单击只放置光标。
+/// 按住修饰键时单击打开链接，不按修饰键时只放置光标。
 #[test]
 fn clicking_with_the_modifier_opens_the_link_under_the_mouse() {
     let (mut app, dir) = notes("source-link-click");
     paint(&mut app);
     caret_in(&mut app, "[[note");
     let pos = app.editor.active().unwrap().selection.head;
-    // 文字区域中落在 `pos` 上的一点。
-    let y = app.layout.text.y + 4.5 * app.fonts.line_height;
-    let x = (0..600)
-        .map(|i| app.layout.text.x + i as f32)
-        .find(|&x| app.pos_at(x, y) == Some(pos))
-        .expect("这一行上有这个位置");
     app.select(0, 0);
-
-    app.on_mouse_move(x + 1.0, y);
-    assert_eq!(app.pointer.link, None);
+    hover_pos(&mut app, pos);
+    assert_link(&app, None);
     app.on_mouse_down(MouseButton::Left);
     app.on_mouse_up(MouseButton::Left);
     assert_eq!(active_name(&app), "index.md");
 
-    app.modifiers_changed(link_modifiers().into());
-    let link = app.pointer.link.clone().expect("鼠标在链接上");
-    assert_eq!(link.url, Some(format!("{WIKI}note")));
-    paint(&mut app);
-    // 与上一次单击隔开，避免记为双击。
-    app.pointer.last_click = None;
+    // 换到另一行的链接再单击，自然避开双击，不改写连击状态。
+    caret_in(&mut app, "[数据]");
+    let pos = app.editor.active().unwrap().selection.head;
+    hover_pos(&mut app, pos);
+    app.modifiers_changed(command_modifiers().into());
+    assert_eq!(
+        app.pointer.link.as_ref().unwrap().url.as_deref(),
+        Some("data.csv")
+    );
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::Pointer);
     app.on_mouse_down(MouseButton::Left);
     app.on_mouse_up(MouseButton::Left);
     let opened = app.editor.active().unwrap().path.clone();
-    assert_eq!(opened, Some(dir.join("near/note.md")));
-    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(opened, Some(dir.join("near/data.csv")));
+    let _ = std::fs::remove_dir_all(dir);
 }
