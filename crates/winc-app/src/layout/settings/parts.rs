@@ -21,6 +21,12 @@ pub enum SettingsPart {
     Switch(Setting),
     /// 插件行的菜单。
     PluginMenu(usize),
+    /// 打开指定插件设置页的齿轮按钮。
+    PluginGear(usize),
+    /// 插件设置页中返回插件列表的路径段。
+    PluginBack,
+    /// 打开插件设置页并定位到指定设置的搜索结果。
+    PluginSearchHit(Setting),
     /// 社区插件行的菜单。
     CommunityMenu(usize),
     /// 社区插件行中的仓库网址。
@@ -68,6 +74,9 @@ impl SettingsLayout {
     pub fn part_at(&self, x: f32, y: f32, themes: &Themes) -> Option<SettingsPart> {
         if self.close.contains(x, y) {
             return Some(SettingsPart::Close);
+        }
+        if self.plugin_back.is_some_and(|rect| rect.contains(x, y)) {
+            return Some(SettingsPart::PluginBack);
         }
         if self.search.contains(x, y) {
             return Some(SettingsPart::SearchField);

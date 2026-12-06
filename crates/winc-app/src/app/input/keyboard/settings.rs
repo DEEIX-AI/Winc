@@ -3,15 +3,8 @@
 use super::*;
 
 impl App {
-    /// 处理设置浮层打开时的全部按键。
-    ///
-    /// - 在字体输入框里：`↩` 提交（名字不对时停留在输入框），`Esc` 放弃这次改动（不关闭浮层），
-    ///   `Tab` 离开输入框并跳到下一项（名字不对时退回原值），其余交给输入框。
-    /// - 不在输入框里：`↑` `↓`（`Tab` / `⇧Tab`）在设置项之间移动，`←` `→` 改值，`↩` 或空格激活，
-    ///   `Esc`、`⌘,` 或 `⌘W` 关闭浮层。
+    /// 处理设置浮层的按键，包括搜索、文本编辑和控件导航。
     pub(super) fn on_key_settings(&mut self, event: &KeyEvent, base: &str, cmd: bool) {
-        let shift = self.pointer.modifiers.shift_key();
-
         // 修改快捷键时，按键都记作新键。
         if self.settings.key_edit.is_some() {
             let location = event.location;
@@ -41,7 +34,9 @@ impl App {
             match &event.logical_key {
                 Key::Named(NamedKey::Enter) => self.settings_commit_field(),
                 Key::Named(NamedKey::Escape) => self.settings_cancel_field(),
-                Key::Named(NamedKey::Tab) => self.settings_move(!shift),
+                Key::Named(NamedKey::Tab) => {
+                    self.settings_move(!self.pointer.modifiers.shift_key())
+                }
                 // 粘贴通过 `paste` 处理，其他文本操作交给输入框。
                 _ if cmd && base == "v" => self.paste(),
                 _ => self.on_key_field(event, base, cmd),
@@ -59,16 +54,7 @@ impl App {
         }
 
         match &event.logical_key {
-            Key::Named(NamedKey::Escape) if self.community_open() && !self.settings_searching() => {
-                self.close_community_plugins();
-            }
-            Key::Named(NamedKey::Escape) => self.close_settings(),
-            Key::Named(NamedKey::ArrowDown) => self.settings_move(true),
-            Key::Named(NamedKey::ArrowUp) => self.settings_move(false),
-            Key::Named(NamedKey::Tab) => self.settings_move(!shift),
-            Key::Named(NamedKey::ArrowLeft) => self.settings_step(false),
-            Key::Named(NamedKey::ArrowRight) => self.settings_step(true),
-            Key::Named(NamedKey::Enter | NamedKey::Space) => self.settings_activate(),
+            Key::Named(key) if self.settings_named_key(*key) => {}
             _ if cmd && base == "f" => self.focus_settings_search(),
             // 直接打字即开始搜索：焦点移到搜索框，这个字写进去。
             Key::Character(_) if !cmd && !self.pointer.modifiers.control_key() => {
@@ -79,15 +65,14 @@ impl App {
         }
     }
 
-    /// 处理设置分类栏顶部搜索框中的按键：`↓`、`↩`、`Tab` 进入搜索结果，`Esc` 先清空搜索框，
-    /// 搜索框为空时关闭设置，其余交给输入框。
+    /// 处理设置搜索框中的按键。
     fn on_key_settings_search(&mut self, event: &KeyEvent, base: &str, cmd: bool) {
         match &event.logical_key {
             Key::Named(NamedKey::ArrowDown | NamedKey::Enter | NamedKey::Tab) => {
                 self.settings_enter_results();
             }
             Key::Named(NamedKey::Escape) if self.settings.search.text().is_empty() => {
-                self.close_settings();
+                self.escape_settings();
             }
             Key::Named(NamedKey::Escape) => self.edit_field(|f| {
                 f.set_text("");
@@ -97,5 +82,33 @@ impl App {
             _ if cmd && base == "v" => self.paste(),
             _ => self.on_key_field(event, base, cmd),
         }
+    }
+
+    /// 在设置控件之间移动焦点或激活当前控件。
+    pub(in crate::app) fn settings_named_key(&mut self, key: NamedKey) -> bool {
+        match key {
+            NamedKey::Escape => self.escape_settings(),
+            NamedKey::ArrowDown => self.settings_move(true),
+            NamedKey::ArrowUp => self.settings_move(false),
+            NamedKey::Tab => self.settings_move(!self.pointer.modifiers.shift_key()),
+            NamedKey::ArrowLeft => self.settings_step(false),
+            NamedKey::ArrowRight => self.settings_step(true),
+            NamedKey::Enter | NamedKey::Space => self.settings_activate(),
+            _ => return false,
+        }
+        true
+    }
+
+    fn escape_settings(&mut self) {
+        if !self.settings_searching() {
+            if self.close_plugin_settings() {
+                return;
+            }
+            if self.community_open() {
+                self.close_community_plugins();
+                return;
+            }
+        }
+        self.close_settings();
     }
 }

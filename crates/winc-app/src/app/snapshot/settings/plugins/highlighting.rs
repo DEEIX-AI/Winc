@@ -289,7 +289,7 @@ fn plugin_highlighting_problems_keep_languages_available_as_plain_text() {
     );
     app.open_settings();
     app.settings_show_page(SettingsPage::Plugins);
-    let details = &app.settings.listed.plugin_details[0];
+    let details = &app.settings.listed.plugin_expanded_details[0];
     for evidence in [
         "syntax/parse.syntax:3:",
         "missing.syntax:1:",
@@ -320,10 +320,10 @@ fn plugin_highlighting_problems_keep_languages_available_as_plain_text() {
 
     let wake = notifications(&registry);
     app.use_language(app.editor.find_language("compile").unwrap());
-    assert!(!app.settings.listed.plugin_details[0].contains("compile.syntax:3:"));
+    assert!(!app.settings.listed.plugin_expanded_details[0].contains("compile.syntax:3:"));
     assert!(tokens(&mut app, 0).is_empty());
     wait_for_worker(&mut app, &wake);
-    assert!(app.settings.listed.plugin_details[0].contains("compile.syntax:3:"));
+    assert!(app.settings.listed.plugin_expanded_details[0].contains("compile.syntax:3:"));
     assert!(tokens(&mut app, 0).is_empty());
     delete_for_test(&dir).unwrap();
 }
@@ -352,6 +352,6 @@ fn plugin_highlighting_rejects_a_link_outside_the_plugin_folder() {
     );
     assert!(app.editor.find_language("linked").is_some());
     assert!(app.plugin_registry().is_none());
-    assert!(app.settings.listed.plugin_details[0].contains("link.syntax:1:"));
+    assert!(app.settings.listed.plugin_expanded_details[0].contains("link.syntax:1:"));
     delete_for_test(&dir).unwrap();
 }

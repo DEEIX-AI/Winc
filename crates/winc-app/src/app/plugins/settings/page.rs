@@ -1,0 +1,226 @@
+//! 单个插件设置页的导航、焦点与命中区域。
+
+use super::*;
+use crate::layout::{plugin_gear_rect, plugin_menu_rect};
+
+impl App {
+    pub(in crate::app) fn open_plugin_settings(&mut self, index: usize) {
+        let Some(folder) = self.plugin_at(index).map(|entry| entry.folder.clone()) else {
+            return;
+        };
+        self.open_settings();
+        self.settings_leave_field();
+        if self.settings.plugin_page.is_none()
+            && self.settings.selected.page() == SettingsPage::Plugins
+            && !self.settings_searching()
+            && !self.community_open()
+        {
+            self.settings.plugin_list_scroll = Some(self.settings.scroll);
+        }
+        self.close_community_plugins();
+        self.settings.plugin_page = Some(folder);
+        self.settings.listed.plugin_page = Some(index);
+        self.settings.selected = Setting::PluginHeader(index);
+        self.settings.scroll = 0.0;
+        self.finish_plugin_page_navigation();
+        self.settings_nav_into_view();
+        self.refresh_plugin_reset_links();
+    }
+
+    pub(in crate::app) fn open_plugin_settings_at(&mut self, folder: &Path) {
+        if let Some(index) = self.plugin_index_at(folder) {
+            self.open_plugin_settings(index);
+        }
+    }
+
+    pub(in crate::app) fn close_plugin_settings(&mut self) -> bool {
+        if self.settings.plugin_page.take().is_none() {
+            return false;
+        }
+        let index = self.settings.listed.plugin_page.take();
+        self.settings_cancel_field();
+        self.settings.selected = if !self.plugins_enabled() {
+            Setting::PluginsModule
+        } else if let Some(index) = index {
+            Setting::PluginGear(index)
+        } else {
+            Setting::InstallPlugin
+        };
+        self.settings.scroll = self.settings.plugin_list_scroll.take().unwrap_or(0.0);
+        self.refresh_plugin_reset_links();
+        self.finish_plugin_page_navigation();
+        self.settings.scroll = self
+            .settings
+            .scroll
+            .min(self.settings_layout().max_scroll());
+        true
+    }
+
+    fn finish_plugin_page_navigation(&mut self) {
+        self.settings.search.set_text("");
+        self.settings.before_search = None;
+        self.settings.error = None;
+        self.settings.cache = None;
+        self.settings.scroll_base = None;
+        self.settings.scrolled_at = None;
+        self.settings.hover = None;
+        self.pointer.settings_plugin_pressed = None;
+        self.set_hover(Hover::None);
+        if matches!(
+            self.focus,
+            Focus::Settings | Focus::SettingsSearch | Focus::Setting
+        ) {
+            self.focus = Focus::Settings;
+        }
+        self.request_redraw();
+    }
+
+    fn plugin_index_at(&self, folder: &Path) -> Option<usize> {
+        self.plugins
+            .as_ref()?
+            .catalog
+            .as_ref()?
+            .plugins
+            .iter()
+            .position(|plugin| plugin.folder == folder)
+    }
+
+    pub(in crate::app::plugins) fn sync_plugin_page(&mut self) {
+        let Some(folder) = &self.settings.plugin_page else {
+            return;
+        };
+        let old = self.settings.listed.plugin_page;
+        self.settings.listed.plugin_page = self.plugin_index_at(folder);
+        match self.settings.listed.plugin_page {
+            None => {
+                self.close_plugin_settings();
+            }
+            Some(index)
+                if !self.settings_searching()
+                    && (old != Some(index)
+                        || !self
+                            .plugin_page_items(index)
+                            .contains(&self.settings.selected)
+                            && self.settings.selected != Setting::PluginHeader(index)) =>
+            {
+                self.settings.selected = Setting::PluginHeader(index);
+            }
+            Some(_) => {}
+        }
+        self.refresh_plugin_reset_links();
+        if self.settings.listed.plugin_page.is_some()
+            && self.settings.scroll > 0.0
+            && !self.settings_searching()
+        {
+            self.settings.scroll = self
+                .settings
+                .scroll
+                .min(self.settings_layout().max_scroll());
+        }
+    }
+
+    fn refresh_plugin_reset_links(&mut self) {
+        self.settings
+            .changed
+            .retain(|setting| !matches!(setting, Setting::PluginValue(..)));
+        let Some(index) = self.settings.listed.plugin_page else {
+            return;
+        };
+        let changed: Vec<_> = self
+            .settings
+            .listed
+            .plugin_value_rows(index)
+            .filter(|&setting| self.plugin_value_changed(setting))
+            .collect();
+        self.settings.changed.extend(changed);
+    }
+
+    pub(in crate::app) fn plugin_page_items(&self, plugin: usize) -> Vec<Setting> {
+        let mut items = vec![Setting::PluginBreadcrumb];
+        for setting in SettingsPage::Plugins
+            .sections(&self.settings.listed)
+            .into_iter()
+            .flat_map(|section| section.items)
+        {
+            match setting {
+                Setting::PluginHeader(_) if self.plugin_has_switch(plugin) => items.push(setting),
+                Setting::PluginValue(plugin, index, kind)
+                    if self.plugin_value_editable(setting) =>
+                {
+                    items.push(setting);
+                    if self.plugin_value_changed(setting) {
+                        items.push(Setting::PluginReset(plugin, index, kind));
+                    }
+                }
+                Setting::PluginResetAll(_)
+                | Setting::PluginEditInputs(_)
+                | Setting::PluginForgetInputs(_) => items.push(setting),
+                Setting::PluginRememberedEmpty(_)
+                | Setting::PluginRememberedValue(..)
+                | Setting::PluginValue(..)
+                    if setting == self.settings.selected =>
+                {
+                    items.push(setting);
+                }
+                _ => {}
+            }
+        }
+        items
+    }
+
+    pub(in crate::app) fn plugin_settings_part_at(
+        &self,
+        layout: &SettingsLayout,
+        x: f32,
+        y: f32,
+    ) -> Option<SettingsPart> {
+        let row = layout.rows.iter().find(|row| row.row.contains(x, y))?;
+        if let Setting::Plugin(index) = row.setting {
+            if plugin_gear_rect(row.control).contains(x, y) {
+                return Some(SettingsPart::PluginGear(index));
+            }
+            if plugin_menu_rect(row.control).contains(x, y) {
+                return Some(SettingsPart::PluginMenu(index));
+            }
+        }
+        if layout.searching && plugin_search_index(row.setting).is_some() {
+            return Some(SettingsPart::PluginSearchHit(row.setting));
+        }
+        if let Setting::Plugin(index) = row.setting
+            && self.plugin_has_details(index)
+            && !(self.plugin_has_switch(index) && row.control.contains(x, y))
+        {
+            return Some(SettingsPart::Action(row.setting));
+        }
+        None
+    }
+
+    pub(in crate::app) fn open_plugin_search_hit(&mut self, setting: Setting) -> bool {
+        let Some(index) = plugin_search_index(setting) else {
+            return false;
+        };
+        self.open_plugin_settings(index);
+        if self.settings.listed.plugin_page == Some(index) {
+            self.settings.selected = if matches!(setting, Setting::Plugin(_)) {
+                Setting::PluginHeader(index)
+            } else {
+                setting
+            };
+            self.settings.keyboard = true;
+            self.settings_scroll_into_view();
+        }
+        true
+    }
+}
+
+fn plugin_search_index(setting: Setting) -> Option<usize> {
+    match setting {
+        Setting::Plugin(index)
+        | Setting::PluginValue(index, ..)
+        | Setting::PluginRememberedEmpty(index)
+        | Setting::PluginRememberedValue(index, _)
+        | Setting::PluginEditInputs(index)
+        | Setting::PluginForgetInputs(index) => Some(index),
+        _ => None,
+    }
+}

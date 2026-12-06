@@ -128,24 +128,7 @@ impl SettingsPage {
                     plain(list),
                 ]
             }
-            SettingsPage::Plugins => {
-                let mut rows = Vec::new();
-                if listed.plugins == 0 {
-                    rows.push(S::PluginsEmpty);
-                }
-                for plugin in 0..listed.plugins {
-                    rows.push(S::Plugin(plugin));
-                    if listed.expanded_plugin == Some(plugin) {
-                        rows.extend(listed.plugin_value_rows(plugin));
-                    }
-                }
-                rows.extend([
-                    S::InstallPlugin,
-                    S::InstallDevelopmentPlugin,
-                    S::OpenPluginsFolder,
-                ]);
-                vec![plain(rows)]
-            }
+            SettingsPage::Plugins => listed.plugin_sections(),
             SettingsPage::General => {
                 // 「随最后一个窗口退出」只在 macOS 上列出：其他平台上关闭最后一个窗口总是退出。
                 let mut saving = vec![S::AutoSave, S::HotExit, S::ConfirmClose, S::CloseWhenEmpty];
@@ -677,7 +660,21 @@ impl Setting {
             | S::InstallDevelopmentPlugin
             | S::OpenPluginsFolder
             | S::Plugin(_)
+            | S::PluginHeader(_)
+            | S::PluginGear(_)
+            | S::PluginBreadcrumb
+            | S::PluginReset(..)
+            | S::PluginResetAll(_)
+            | S::PluginGlobalScope
+            | S::PluginProject
+            | S::PluginNoSettings
+            | S::PluginProblem(..)
+            | S::PluginExpandedDetails(_)
             | S::PluginValue(..)
+            | S::PluginRememberedEmpty(_)
+            | S::PluginRememberedValue(..)
+            | S::PluginEditInputs(_)
+            | S::PluginForgetInputs(_)
             | S::PluginsEmpty
             | S::CommunityBack
             | S::CommunityRefresh
@@ -697,4 +694,36 @@ impl Setting {
             S::Keymap | S::KeyMatches | S::KeySearch => SettingsPage::Keys,
         }
     }
+}
+
+/// 返回搜索 `query` 时正文列出的各组：每页中名称或说明含有 `query` 的设置项
+/// （[`Setting::matches`]）合为一组，以页名为标题，页名或组标题含有 `query` 时是该页或该组的
+/// 全部设置项。
+pub fn search_sections(query: &str, listed: &Listed, modules: Modules) -> Vec<Section> {
+    let query = query.trim().to_lowercase();
+    let query = query.as_str();
+    let named = move |title: &str| title.to_lowercase().contains(query);
+    let found = SettingsPage::listed(modules).map(|page| {
+        let whole = named(page.title());
+        let items: Vec<Setting> = if page == SettingsPage::Keys {
+            let keymap = (whole || Setting::Keymap.matches(query)).then_some(Setting::Keymap);
+            let commands = (crate::keymap::count_matches(query) > 0).then_some(Setting::KeyMatches);
+            keymap.into_iter().chain(commands).collect()
+        } else if page == SettingsPage::Plugins {
+            listed.search_plugins(whole, named)
+        } else {
+            let items = page.sections(listed).into_iter().flat_map(|section| {
+                let whole = whole || section.title.is_some_and(named);
+                (section.items.into_iter())
+                    .filter(|s| s.control() != SettingControl::Action)
+                    .filter(move |s| whole || s.matches(query))
+            });
+            items.collect()
+        };
+        Section {
+            title: Some(page.title()),
+            items,
+        }
+    });
+    found.filter(|s| !s.items.is_empty()).collect()
 }

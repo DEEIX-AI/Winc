@@ -183,6 +183,19 @@ impl PluginInputDialog {
     }
 }
 
+/// 格式化展示在设置页「记住的值」分组中的值文字。
+pub(in crate::app) fn format_remembered_value(spec: &Input, value: &Json) -> String {
+    match (spec.kind, value) {
+        (InputType::Boolean, Json::Bool(true)) => t!("settings-plugin-remembered-true").to_owned(),
+        (InputType::Boolean, Json::Bool(false)) => {
+            t!("settings-plugin-remembered-false").to_owned()
+        }
+        (InputType::Number, Json::Number(number)) => number.to_string(),
+        (_, Json::String(text)) => text.clone(),
+        _ => plugin::setting_text(value),
+    }
+}
+
 /// 校验单个文本或布尔值，返回保存值与替换值，失败时返回本地化错误信息。
 pub(in crate::app) fn validate_raw(
     spec: &Input,
@@ -439,7 +452,8 @@ impl App {
                     group.inputs.clone(),
                     group.settings.clone(),
                 )
-            });
+            })
+            .or_else(|| self.catalog_plugin_inputs(plugin_id));
         let Some((plugin_name, inputs, settings)) = found else {
             return;
         };
@@ -478,6 +492,34 @@ impl App {
             true,
             true,
         );
+    }
+
+    fn catalog_plugin_inputs(
+        &self,
+        plugin_id: &str,
+    ) -> Option<(String, Vec<Input>, BTreeMap<String, String>)> {
+        let manifest = self.input_plugin_manifest(plugin_id)?;
+        let inputs: Vec<Input> = manifest
+            .inputs
+            .iter()
+            .filter(|input| input.remember)
+            .cloned()
+            .collect();
+        if inputs.is_empty() {
+            return None;
+        }
+        let saved = self.config.plugins_settings.get(&manifest.id);
+        let settings = manifest
+            .settings
+            .iter()
+            .map(|setting| {
+                (
+                    setting.key.clone(),
+                    plugin::setting_text(setting.value(saved)),
+                )
+            })
+            .collect();
+        Some((manifest.name.clone(), inputs, settings))
     }
 
     fn input_plugin_manifest(&self, plugin_id: &str) -> Option<&plugin::Plugin> {
@@ -758,6 +800,11 @@ impl App {
                         state.forget_plugin_inputs(project.as_deref(), &plugin_id);
                     }
                 });
+                self.refresh_plugin_values();
+                if self.settings.open {
+                    self.settings.cache = None;
+                    self.settings.scroll_base = None;
+                }
             }
             PluginInputMode::Run { command, target } => {
                 if dialog.remember && !to_remember.is_empty() {
@@ -771,11 +818,33 @@ impl App {
                             false,
                         );
                     });
+                    self.refresh_plugin_values();
                 }
                 self.execute_plugin_command(&command, target.as_target(), &resolved);
             }
         }
         self.update_cursor_icon();
+        self.request_redraw();
+    }
+
+    /// 清除当前项目下某插件的全部记住值，并刷新设置页。
+    pub(in crate::app) fn forget_plugin_remembered_inputs(&mut self, index: usize) {
+        let Some(plugin_id) = self
+            .plugin_at(index)
+            .and_then(|installed| installed.manifest.as_ref().ok())
+            .map(|manifest| manifest.id.clone())
+        else {
+            return;
+        };
+        let project = self.editor.root().map(Path::to_path_buf);
+        self.update_state(move |state| {
+            state.forget_plugin_inputs(project.as_deref(), &plugin_id);
+        });
+        self.refresh_plugin_values();
+        if self.settings.open {
+            self.settings.cache = None;
+            self.settings.scroll_base = None;
+        }
         self.request_redraw();
     }
 

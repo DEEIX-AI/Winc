@@ -90,7 +90,7 @@ impl App {
             Setting::RemoteModule => self.remote_enabled(),
             Setting::LspModule => self.lsp_enabled(),
             Setting::PluginsModule => self.plugins_enabled(),
-            Setting::Plugin(index) => self.plugin_on(index),
+            Setting::Plugin(index) | Setting::PluginHeader(index) => self.plugin_on(index),
             Setting::PluginValue(..) => {
                 self.plugin_value(setting)
                     .and_then(winc_config::Json::as_bool)
@@ -240,7 +240,9 @@ impl App {
             Setting::RemoteModule => self.config.remote_enabled = Some(on),
             Setting::LspModule => self.config.lsp_enabled = Some(on),
             Setting::PluginsModule => self.config.plugins_enabled = Some(on),
-            Setting::Plugin(index) => return self.set_plugin(index, on),
+            Setting::Plugin(index) | Setting::PluginHeader(index) => {
+                return self.set_plugin(index, on);
+            }
             Setting::PluginValue(..) => {
                 return self.set_plugin_value(setting, winc_config::Json::Bool(on));
             }

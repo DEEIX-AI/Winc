@@ -81,6 +81,8 @@ pub enum MenuButton {
     LastCommit,
     /// 文件树工具栏收起按钮以后的「⋯」。
     TreeMore,
+    /// 插件行的「⋯」，参数为安装列表中的序号。
+    PluginMenu(usize),
     /// 标签栏无法容纳全部标签时显示在最右端的「⌄」。
     TabList,
     /// 编辑区有终端时标签栏的「+」：新建文件或终端。
@@ -114,6 +116,8 @@ pub enum MenuCommand {
     OpenCommunityPluginUrl,
     /// 从已记录的 Git 地址更新插件。
     UpdatePluginFromGit,
+    /// 打开此插件的设置页。
+    OpenPluginSettings,
     /// 用文件管理器打开插件目录。
     OpenPluginFolder,
     /// 移除插件。
@@ -823,6 +827,7 @@ impl MenuCommand {
             MenuCommand::InstallCommunityPlugin => t!("settings-plugin-community-install"),
             MenuCommand::OpenCommunityPluginUrl => t!("settings-plugin-community-open-url"),
             MenuCommand::UpdatePluginFromGit => t!("settings-plugin-update-git"),
+            MenuCommand::OpenPluginSettings => t!("settings-plugin-settings-menu"),
             MenuCommand::OpenPluginFolder => t!("settings-plugin-open-folder"),
             MenuCommand::RemovePlugin => t!("settings-plugin-remove"),
             MenuCommand::ImportThemeFile => t!("theme-import-file"),

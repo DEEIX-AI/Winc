@@ -43,6 +43,8 @@ pub(crate) struct Pointer {
     /// 在按下时就关闭或最小化窗口，松开事件会落到下层窗口：下层窗口的标题栏按钮如果正好在
     /// 这个位置（这类按钮通常在松开时触发），就会被误触发。
     pub(in crate::app) control_pressed: Option<WindowControl>,
+    /// 按下左键时指针所在的插件行按钮。
+    pub(crate) settings_plugin_pressed: Option<SettingsPart>,
     /// 当前的鼠标指针形状。
     pub(in crate::app) cursor_icon: CursorIcon,
     /// 拖选时最近一次因鼠标超出编辑区上下边缘而滚动的时刻，用于按经过的时间计算滚动量

@@ -15,6 +15,7 @@ impl App {
 
     pub(super) fn run_plugin_menu_command(&mut self, command: MenuCommand, path: PathBuf) {
         match command {
+            MenuCommand::OpenPluginSettings => self.open_plugin_settings_at(&path),
             MenuCommand::OpenPluginFolder => self.open_plugin_folder(path),
             MenuCommand::UpdatePluginFromGit => self.update_plugin_from_git(&path),
             MenuCommand::RemovePlugin => self.ask_remove_plugin(&path),

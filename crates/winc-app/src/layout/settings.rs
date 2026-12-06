@@ -16,7 +16,8 @@ mod pages;
 mod parts;
 mod plugins;
 pub(crate) use plugins::{
-    CommunityListed, CommunityPluginRow, CommunityView, PLUGIN_SETTING_INDENT, PluginValueRow,
+    CommunityListed, CommunityPluginRow, CommunityView, PLUGIN_SETTING_INDENT, PluginInputsListed,
+    PluginPageRow, PluginValueRow, plugin_detail_lines,
 };
 
 pub use about::*;
@@ -43,6 +44,12 @@ pub struct Listed {
     /// 各插件行的说明。
     pub plugin_details: Vec<String>,
     pub(crate) plugin_values: Vec<Vec<PluginValueRow>>,
+    pub(crate) plugin_inputs: Vec<PluginInputsListed>,
+    pub(crate) plugin_page: Option<usize>,
+    pub(crate) plugin_details_page: Vec<PluginPageRow>,
+    pub(crate) plugin_project: Option<String>,
+    pub(crate) plugin_expandable: Vec<bool>,
+    pub(crate) plugin_expanded_details: Vec<String>,
     pub(crate) expanded_plugin: Option<usize>,
     pub(crate) community: CommunityListed,
     /// 「快捷键冲突」一组列出的键：与 `Ctrl` 组合、Vim 有命令、编辑区也有快捷键的字符；Vim 模式
@@ -413,8 +420,36 @@ pub enum Setting {
     OpenPluginsFolder,
     /// 第几项已安装的插件。
     Plugin(usize),
+    /// 插件设置页的名称、状态与开关。
+    PluginHeader(usize),
+    /// 插件设置页的齿轮按钮，供键盘导航定位。
+    PluginGear(usize),
+    /// 插件设置页返回列表的路径段，供键盘导航定位。
+    PluginBreadcrumb,
+    /// 指定插件设置的恢复默认按钮，供键盘导航定位。
+    PluginReset(usize, usize, winc_config::plugin::SettingType),
+    /// 恢复指定插件的全部全局设置。
+    PluginResetAll(usize),
+    /// 插件全局设置的生效范围。
+    PluginGlobalScope,
+    /// 插件记住值所属的项目。
+    PluginProject,
+    /// 没有声明全局设置的说明。
+    PluginNoSettings,
+    /// 插件设置页中的一条问题说明。
+    PluginProblem(usize, usize),
+    /// 插件列表中展开后的详情。
+    PluginExpandedDetails(usize),
     /// 插件设置所在的插件、设置序号与类型。
     PluginValue(usize, usize, winc_config::plugin::SettingType),
+    /// 插件记住的运行时输入为空时的提示行。
+    PluginRememberedEmpty(usize),
+    /// 插件记住的一条运行时输入（插件序号与列表序号）。
+    PluginRememberedValue(usize, usize),
+    /// 打开插件记住值编辑对话框的按钮。
+    PluginEditInputs(usize),
+    /// 清除当前项目插件记住值的按钮。
+    PluginForgetInputs(usize),
     /// 没有安装插件时的说明。
     PluginsEmpty,
     /// 从社区插件列表返回已安装插件页。
@@ -661,7 +696,21 @@ impl Setting {
             | S::ImportSettings
             | S::InstallPlugin
             | S::InstallDevelopmentPlugin
+            | S::PluginHeader(_)
+            | S::PluginGear(_)
+            | S::PluginBreadcrumb
+            | S::PluginReset(..)
+            | S::PluginResetAll(_)
+            | S::PluginGlobalScope
+            | S::PluginProject
+            | S::PluginNoSettings
+            | S::PluginProblem(..)
+            | S::PluginExpandedDetails(_)
             | S::PluginValue(..)
+            | S::PluginRememberedEmpty(_)
+            | S::PluginRememberedValue(..)
+            | S::PluginEditInputs(_)
+            | S::PluginForgetInputs(_)
             | S::OpenPluginsFolder
             | S::Plugin(_)
             | S::PluginsEmpty
@@ -848,7 +897,22 @@ impl Setting {
             Setting::InstallPlugin => t!("settings-plugin-install"),
             Setting::InstallDevelopmentPlugin => t!("settings-plugin-install-development"),
             Setting::OpenPluginsFolder => t!("settings-plugins-open-folder"),
-            Setting::Plugin(_) | Setting::PluginValue(..) => t!("settings-page-plugins"),
+            Setting::Plugin(_)
+            | Setting::PluginHeader(_)
+            | Setting::PluginBreadcrumb
+            | Setting::PluginExpandedDetails(_)
+            | Setting::PluginValue(..) => t!("settings-page-plugins"),
+            Setting::PluginGear(_) => t!("settings-plugin-settings"),
+            Setting::PluginReset(..) => t!("settings-reset"),
+            Setting::PluginResetAll(_) => t!("settings-plugin-reset-all"),
+            Setting::PluginGlobalScope => t!("settings-plugin-global-scope"),
+            Setting::PluginProject => t!("settings-plugin-project-none"),
+            Setting::PluginNoSettings => t!("settings-plugin-no-settings"),
+            Setting::PluginProblem(..) => t!("settings-plugin-problems"),
+            Setting::PluginRememberedEmpty(_) => t!("settings-plugin-remembered-empty"),
+            Setting::PluginRememberedValue(..) => t!("settings-plugin-remembered-title"),
+            Setting::PluginEditInputs(_) => t!("settings-plugin-remembered-edit"),
+            Setting::PluginForgetInputs(_) => t!("settings-plugin-remembered-forget"),
             Setting::PluginsEmpty => t!("settings-plugins-empty"),
             Setting::CommunityBack => t!("settings-plugin-community-back"),
             Setting::CommunityRefresh | Setting::CommunityStatus | Setting::CommunityRetry => {
@@ -1109,43 +1173,6 @@ pub fn settings_card(window: Rect, (dx, dy): (f32, f32)) -> Rect {
     )
 }
 
-/// 返回搜索 `query` 时正文列出的各组：每页中名称或说明含有 `query` 的设置项
-/// （[`Setting::matches`]）合为一组，以页名为标题；页名或组标题含有 `query` 时是该页或该组的
-/// 全部设置项。
-///
-/// 各组按页的顺序排列，组内按页内的顺序；组下方的文字按钮不参与搜索。「快捷键」页列出键位方案
-/// （[`Setting::Keymap`]），以及有命令的名称或按键与 `query` 相符时的 [`Setting::KeyMatches`]。
-/// `modules` 为各模块是否开启（见 [`SettingsPage::listed`]）。
-pub fn search_sections(query: &str, listed: &Listed, modules: Modules) -> Vec<Section> {
-    let query = query.trim().to_lowercase();
-    let query = query.as_str();
-    let named = move |title: &str| title.to_lowercase().contains(query);
-    let found = SettingsPage::listed(modules).map(|page| {
-        let whole = named(page.title());
-        let items: Vec<Setting> = if page == SettingsPage::Keys {
-            let keymap = (whole || Setting::Keymap.matches(query)).then_some(Setting::Keymap);
-            let commands = (crate::keymap::count_matches(query) > 0).then_some(Setting::KeyMatches);
-            keymap.into_iter().chain(commands).collect()
-        } else if page == SettingsPage::Plugins {
-            listed.search_plugins(whole, named)
-        } else {
-            let items = page.sections(listed).into_iter().flat_map(|section| {
-                let whole = whole || section.title.is_some_and(named);
-                (section.items.into_iter())
-                    .filter(|s| s.control() != SettingControl::Action)
-                    .filter(move |s| whole || s.matches(query))
-            });
-            items.collect()
-        };
-        Section {
-            title: Some(page.title()),
-            items,
-        }
-    });
-    let found: Vec<Section> = found.filter(|s| !s.items.is_empty()).collect();
-    found
-}
-
 /// 设置浮层的整套几何。
 ///
 /// 绘制、悬停和点击都从这里取位置，保证三者一致。
@@ -1175,6 +1202,8 @@ pub struct SettingsLayout {
     pub searching: bool,
     /// 右侧顶部：「设置 › 外观」和关闭按钮。
     pub header: Rect,
+    /// 插件设置页中用于返回列表的路径段。
+    pub plugin_back: Option<Rect>,
     /// 关闭按钮。
     pub close: Rect,
     /// 标题下方可以滚动的区域。
@@ -1259,6 +1288,10 @@ impl SettingsLayout {
             BUTTON,
             BUTTON,
         );
+        let plugin_back = listed
+            .plugin_page
+            .filter(|_| page == SettingsPage::Plugins && !searching)
+            .map(|_| plugins::plugin_back_rect(header, close, measure));
         let body = Rect::new(
             right.x,
             header.bottom(),
@@ -1292,17 +1325,43 @@ impl SettingsLayout {
             if i > 0 {
                 y += SETTINGS_GROUP_GAP;
             }
+            let mut items = section.items.into_iter().peekable();
             if let Some(title) = section.title {
                 // 与组的底色左对齐。
-                let line = Rect::new(x, y, group_w, SETTINGS_TITLE);
+                let mut line = Rect::new(x, y, group_w, SETTINGS_TITLE);
+                if items
+                    .peek()
+                    .is_some_and(|&setting| matches!(setting, Setting::PluginResetAll(_)))
+                    && let Some(setting) = items.next()
+                {
+                    let action = ActionButton::new(setting, listed);
+                    let w = action.width(measure(action.label, SettingsText::Label), group_w / 2.0);
+                    let row = Rect::new(line.right() - w, y, w, SETTINGS_TITLE);
+                    rows.push(SettingRow {
+                        setting,
+                        row,
+                        control: row,
+                    });
+                    line.w -= w;
+                }
                 headings.push((line, title));
                 y += SETTINGS_TITLE;
             }
+            if let Some(setting @ (Setting::PluginGlobalScope | Setting::PluginProject)) =
+                items.peek().copied()
+            {
+                let _ = items.next();
+                let row = Rect::new(x, y - 2.0, group_w, SETTINGS_DESC_LINE);
+                rows.push(SettingRow {
+                    setting,
+                    row,
+                    control: row,
+                });
+                y += SETTINGS_DESC_LINE + 4.0;
+            }
             // 正在输入的「添加请求头…」作为组的最后一行，右侧是输入框。
-            let (in_group, below): (Vec<Setting>, Vec<Setting>) = section
-                .items
-                .into_iter()
-                .partition(|&s| s.control() != SettingControl::Action || editing == Some(s));
+            let (in_group, below): (Vec<Setting>, Vec<Setting>) =
+                items.partition(|&s| s.control() != SettingControl::Action || editing == Some(s));
 
             // 一组里各项都有说明时才写说明：各行等高。
             let described = in_group.iter().all(|s| s.description().is_some());
@@ -1315,7 +1374,7 @@ impl SettingsLayout {
                 let editing = editing == Some(setting);
                 let place = (Rect::new(x, y, group_w, 0.0), editing, described);
                 let h = listed
-                    .plugin_row_height(setting, place.0, editing, measure)
+                    .plugin_row_height(setting, place.0, editing, searching, measure)
                     .unwrap_or_else(|| {
                         row_height(setting, place, themes, &mut |text| {
                             measure(text, SettingsText::Description)
@@ -1368,6 +1427,7 @@ impl SettingsLayout {
             page,
             searching,
             header,
+            plugin_back,
             close,
             body,
             groups,

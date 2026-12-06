@@ -257,11 +257,22 @@ impl App {
             keys.filter(|&&c| self.vim_key_changed(c))
                 .map(|&c| Setting::VimKey(c)),
         );
+        if let Some(plugin) = self.settings.listed.plugin_page {
+            changed.extend(
+                self.settings
+                    .listed
+                    .plugin_value_rows(plugin)
+                    .filter(|&setting| self.plugin_value_changed(setting)),
+            );
+        }
         self.settings.changed = changed;
     }
 
     /// 把 `setting` 恢复为默认：去掉配置文件中的这一项，效果与在设置页中改回默认相同。
     pub(in crate::app) fn settings_reset(&mut self, setting: Setting) {
+        if matches!(setting, Setting::PluginValue(..)) {
+            return self.reset_plugin_value(setting);
+        }
         if setting == Setting::Proxy {
             self.settings_cancel_field();
             self.set_proxy(None, None);

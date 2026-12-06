@@ -53,20 +53,7 @@ impl App {
             return;
         }
         if self.settings.open {
-            // 设置浮层打开时只判断浮层自身：字体名输入框、搜索框和正在编辑的输入框上显示文本光标，
-            // 链接上显示手形，其余位置显示箭头。
-            let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
-            let icon = match self.settings_part_at(x, y) {
-                Some(SettingsPart::Field(s))
-                    if s.control() == SettingControl::Font || editing == Some(s) =>
-                {
-                    CursorIcon::Text
-                }
-                Some(SettingsPart::KeySearch | SettingsPart::SearchField) => CursorIcon::Text,
-                Some(SettingsPart::Link(_) | SettingsPart::CommunityUrl(_)) => CursorIcon::Pointer,
-                _ => CursorIcon::Default,
-            };
-            self.set_cursor_icon(icon);
+            self.update_settings_cursor(x, y);
             return;
         }
 
@@ -235,7 +222,7 @@ impl App {
         self.set_cursor_icon(icon);
     }
 
-    fn set_cursor_icon(&mut self, icon: CursorIcon) {
+    pub(super) fn set_cursor_icon(&mut self, icon: CursorIcon) {
         if icon != self.pointer.cursor_icon {
             self.pointer.cursor_icon = icon;
 

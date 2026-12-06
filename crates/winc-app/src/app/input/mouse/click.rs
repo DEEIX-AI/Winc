@@ -16,6 +16,7 @@ impl App {
         // 同一个键上一次按下没有收到松开：它保持的布局和待切换的展开在命中测试之前结束。
         if button == MouseButton::Left {
             self.pointer.expand_tab = None;
+            self.pointer.settings_plugin_pressed = None;
         }
         self.end_pane_hold_of(button);
         let pressed_tab = self.pointer.pressed_tab.take();

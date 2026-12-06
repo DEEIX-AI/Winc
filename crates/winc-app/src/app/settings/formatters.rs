@@ -592,7 +592,12 @@ impl App {
                 }
                 return;
             }
-            Setting::Plugin(index) => return self.expand_plugin_settings(index),
+            Setting::Plugin(index) => return self.expand_plugin_details(index),
+            Setting::PluginResetAll(index) => return self.reset_plugin_settings(index),
+            Setting::PluginEditInputs(index) => return self.open_plugin_inputs_edit(index),
+            Setting::PluginForgetInputs(index) => {
+                return self.forget_plugin_remembered_inputs(index);
+            }
             Setting::PluginValue(..) if setting.is_text_field() => {
                 return self.settings_start_editing(setting);
             }

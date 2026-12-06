@@ -134,6 +134,32 @@ impl App {
         self.request_redraw();
     }
 
+    /// 按指针所在的设置控件更新光标形状。
+    pub(super) fn update_settings_cursor(&mut self, x: f32, y: f32) {
+        let part = self.settings_part_at(x, y);
+        self.set_settings_cursor(part);
+    }
+
+    pub(super) fn set_settings_cursor(&mut self, part: Option<SettingsPart>) {
+        let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
+        let icon = match part {
+            Some(SettingsPart::Field(s))
+                if s.control() == SettingControl::Font || editing == Some(s) =>
+            {
+                CursorIcon::Text
+            }
+            Some(SettingsPart::KeySearch | SettingsPart::SearchField) => CursorIcon::Text,
+            Some(
+                SettingsPart::Link(_)
+                | SettingsPart::CommunityUrl(_)
+                | SettingsPart::PluginBack
+                | SettingsPart::PluginSearchHit(_),
+            ) => CursorIcon::Pointer,
+            _ => CursorIcon::Default,
+        };
+        self.set_cursor_icon(icon);
+    }
+
     /// 处理设置浮层打开时的点击。
     ///
     /// 点在卡片外面（遮罩上）时关闭设置，不会同时点到下方的内容。正在编辑时，点到输入框
@@ -214,7 +240,15 @@ impl App {
                 self.settings_toggle(setting);
             }
             Some(SettingsPart::Action(setting)) => self.settings_open_menu(setting),
-            Some(SettingsPart::PluginMenu(index)) => self.open_plugin_menu(index),
+            Some(part @ (SettingsPart::PluginGear(_) | SettingsPart::PluginMenu(_))) => {
+                self.pointer.settings_plugin_pressed = Some(part);
+            }
+            Some(SettingsPart::PluginBack) => {
+                self.close_plugin_settings();
+            }
+            Some(SettingsPart::PluginSearchHit(setting)) => {
+                self.open_plugin_search_hit(setting);
+            }
             Some(SettingsPart::CommunityMenu(index)) => self.open_community_plugin_menu(index),
             Some(SettingsPart::CommunityUrl(index)) => self.open_community_plugin_url(index),
             Some(SettingsPart::Record) => self.toggle_recording(),
@@ -256,6 +290,27 @@ impl App {
         }
 
         self.request_redraw();
+    }
+
+    /// 指针仍在同一个插件行按钮上时执行该按钮。
+    pub(super) fn release_settings_plugin_button(&mut self) -> bool {
+        let Some(part) = self.pointer.settings_plugin_pressed.take() else {
+            return false;
+        };
+        let (x, y) = self.pointer.mouse;
+        if self.settings.open
+            && !self.overlays.has_dialog()
+            && !self.modal_open()
+            && self.settings_part_at(x, y) == Some(part)
+        {
+            match part {
+                SettingsPart::PluginGear(index) => self.open_plugin_settings(index),
+                SettingsPart::PluginMenu(index) => self.open_plugin_menu(index),
+                _ => {}
+            }
+        }
+        self.request_redraw();
+        true
     }
 
     /// 是否已处理对快速打开面板的点击。

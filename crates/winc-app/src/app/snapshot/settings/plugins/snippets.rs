@@ -509,7 +509,7 @@ fn plugin_snippets_reload_disable_escape_path_and_module_off() {
     assert!(app.snippet_completions("rust", "old").next().is_some());
     assert!(app.snippet_completions("rust", "secret").next().is_none());
     assert!(app.snippet_completions("rust", "bad").next().is_none());
-    let detail = &app.settings.listed.plugin_details[0];
+    let detail = &app.settings.listed.plugin_expanded_details[0];
     assert!(detail.contains("snippets/missing.json"));
     assert!(detail.contains("Broken"));
     #[cfg(unix)]

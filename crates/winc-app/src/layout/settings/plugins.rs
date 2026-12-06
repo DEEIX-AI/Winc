@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 插件名称在展开箭头后留出的宽度，也是子项文字的缩进。
+/// 插件名称在展开箭头后留出的宽度，也是搜索结果中插件设置项的缩进。
 pub(crate) const PLUGIN_SETTING_INDENT: f32 = 12.0;
 
 /// 社区插件列表中单行的展示数据。
@@ -48,7 +48,106 @@ pub(crate) struct PluginValueRow {
     pub(crate) description: String,
 }
 
+/// 单个插件在当前项目中记住的运行时输入展示数据。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct PluginInputsListed {
+    /// 该插件是否声明了至少一个运行时输入。
+    pub(crate) has_inputs: bool,
+    /// 该插件是否声明了至少一个可记住的运行时输入。
+    pub(crate) has_rememberable: bool,
+    /// 当前项目中记住的各输入项（标题与格式化后的值）。
+    pub(crate) remembered: Vec<(String, String)>,
+}
+
+/// 插件设置页用于绘制标题和问题的展示数据。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct PluginPageRow {
+    pub(crate) status: String,
+    pub(crate) version: Option<String>,
+    pub(crate) id: Option<String>,
+    pub(crate) problems: Vec<String>,
+    pub(crate) changed: bool,
+}
+
+pub(super) fn plugin_back_rect(
+    header: Rect,
+    close: Rect,
+    measure: &mut dyn FnMut(&str, SettingsText) -> f32,
+) -> Rect {
+    let x = header.x + SETTINGS_PAD + measure(t!("settings-title"), SettingsText::Label) + 16.0;
+    let w = 8.0 + measure(SettingsPage::Plugins.title(), SettingsText::Label);
+    let h = SETTINGS_CONTROL_H.min(header.h);
+    Rect::new(x, header.y + (header.h - h) / 2.0, w, h).intersect(Rect::new(
+        header.x,
+        header.y,
+        close.x - header.x,
+        header.h,
+    ))
+}
+
 impl Listed {
+    pub(super) fn plugin_sections(&self) -> Vec<Section> {
+        let Some(plugin) = self.plugin_page else {
+            let mut items = Vec::new();
+            if self.plugins == 0 {
+                items.push(Setting::PluginsEmpty);
+            }
+            for plugin in 0..self.plugins {
+                items.push(Setting::Plugin(plugin));
+                if self.expanded_plugin == Some(plugin)
+                    && self.plugin_expandable.get(plugin) == Some(&true)
+                {
+                    items.push(Setting::PluginExpandedDetails(plugin));
+                }
+            }
+            items.extend([
+                Setting::InstallPlugin,
+                Setting::InstallDevelopmentPlugin,
+                Setting::OpenPluginsFolder,
+            ]);
+            return vec![Section { title: None, items }];
+        };
+
+        let header = Section {
+            title: None,
+            items: vec![Setting::PluginHeader(plugin)],
+        };
+        let details = self.plugin_details_page.get(plugin);
+        let mut globals = Vec::new();
+        if details.is_some_and(|row| row.changed) {
+            globals.push(Setting::PluginResetAll(plugin));
+        }
+        globals.push(Setting::PluginGlobalScope);
+        globals.extend(self.plugin_value_rows(plugin));
+        if self.plugin_values.get(plugin).is_none_or(Vec::is_empty) {
+            globals.push(Setting::PluginNoSettings);
+        }
+        let mut sections = vec![
+            header,
+            Section {
+                title: Some(t!("settings-plugin-global")),
+                items: globals,
+            },
+        ];
+        if self.plugin_has_inputs(plugin) {
+            let mut items = vec![Setting::PluginProject];
+            items.extend(self.plugin_remembered_rows(plugin));
+            sections.push(Section {
+                title: Some(t!("settings-plugin-remembered-project")),
+                items,
+            });
+        }
+        if let Some(row) = details.filter(|row| !row.problems.is_empty()) {
+            sections.push(Section {
+                title: Some(t!("settings-plugin-problems")),
+                items: (0..row.problems.len())
+                    .map(|index| Setting::PluginProblem(plugin, index))
+                    .collect(),
+            });
+        }
+        sections
+    }
+
     pub(crate) fn plugin_value(&self, setting: Setting) -> Option<&PluginValueRow> {
         let Setting::PluginValue(plugin, index, _) = setting else {
             return None;
@@ -56,7 +155,42 @@ impl Listed {
         self.plugin_values.get(plugin)?.get(index)
     }
 
-    pub(super) fn plugin_value_rows(&self, plugin: usize) -> impl Iterator<Item = Setting> {
+    pub(crate) fn plugin_has_inputs(&self, plugin: usize) -> bool {
+        self.plugin_inputs
+            .get(plugin)
+            .is_some_and(|info| info.has_inputs)
+    }
+
+    pub(crate) fn plugin_remembered(&self, plugin: usize) -> Option<&PluginInputsListed> {
+        self.plugin_inputs.get(plugin)
+    }
+
+    pub(crate) fn plugin_remembered_rows(&self, plugin: usize) -> Vec<Setting> {
+        let Some(info) = self
+            .plugin_inputs
+            .get(plugin)
+            .filter(|info| info.has_inputs)
+        else {
+            return Vec::new();
+        };
+        let mut rows = Vec::new();
+        if info.remembered.is_empty() {
+            rows.push(Setting::PluginRememberedEmpty(plugin));
+        } else {
+            for index in 0..info.remembered.len() {
+                rows.push(Setting::PluginRememberedValue(plugin, index));
+            }
+        }
+        if info.has_rememberable {
+            rows.push(Setting::PluginEditInputs(plugin));
+        }
+        if !info.remembered.is_empty() {
+            rows.push(Setting::PluginForgetInputs(plugin));
+        }
+        rows
+    }
+
+    pub(crate) fn plugin_value_rows(&self, plugin: usize) -> impl Iterator<Item = Setting> {
         self.plugin_values
             .get(plugin)
             .into_iter()
@@ -67,17 +201,28 @@ impl Listed {
 
     pub(super) fn search_plugins(&self, whole: bool, named: impl Fn(&str) -> bool) -> Vec<Setting> {
         let mut rows = Vec::new();
+        let group_matches = named(t!("settings-plugin-remembered-title"))
+            || named(t!("settings-plugin-remembered-project"));
         for plugin in 0..self.plugins {
             let values: Vec<_> = self
                 .plugin_value_rows(plugin)
                 .filter(|&setting| {
                     self.plugin_value(setting)
-                        .is_some_and(|row| whole || named(&row.title))
+                        .is_some_and(|row| whole || named(&row.title) || named(&row.description))
                 })
                 .collect();
-            if whole || !values.is_empty() {
+            let inputs_match = self.plugin_has_inputs(plugin)
+                && (whole
+                    || group_matches
+                    || self
+                        .plugin_remembered(plugin)
+                        .is_some_and(|info| info.remembered.iter().any(|(title, _)| named(title))));
+            if whole || !values.is_empty() || inputs_match {
                 rows.push(Setting::Plugin(plugin));
                 rows.extend(values);
+                if inputs_match {
+                    rows.extend(self.plugin_remembered_rows(plugin));
+                }
             }
         }
         rows
@@ -88,6 +233,7 @@ impl Listed {
         setting: Setting,
         row: Rect,
         editing: bool,
+        searching: bool,
         measure: &mut dyn FnMut(&str, SettingsText) -> f32,
     ) -> Option<f32> {
         let base = Rect {
@@ -98,7 +244,7 @@ impl Listed {
         match setting {
             Setting::Plugin(index) => {
                 let text = self.plugin_details.get(index).map_or("", String::as_str);
-                let room = description_room(row, plugin_menu_rect(control));
+                let room = description_room(row, plugin_gear_rect(control));
                 let lines = crate::layout::wrap_text(text, room, |line| {
                     measure(line, SettingsText::Description)
                 });
@@ -141,18 +287,55 @@ impl Listed {
                 let sub_lines = desc_lines + 2;
                 Some(SETTINGS_ROW_TALL + sub_lines.saturating_sub(1) as f32 * SETTINGS_DESC_LINE)
             }
+            Setting::PluginHeader(_) => Some(SETTINGS_ROW_TALL + 8.0),
+            Setting::PluginExpandedDetails(plugin) => {
+                let text = self.plugin_expanded_details.get(plugin)?;
+                Some(
+                    plugin_detail_lines(row, text, |line| measure(line, SettingsText::Description))
+                        .len() as f32
+                        * SETTINGS_DESC_LINE
+                        + 16.0,
+                )
+            }
+            Setting::PluginProblem(plugin, index) => {
+                let text = self.plugin_details_page.get(plugin)?.problems.get(index)?;
+                Some(
+                    plugin_detail_lines(row, text, |line| measure(line, SettingsText::Description))
+                        .len() as f32
+                        * SETTINGS_DESC_LINE
+                        + 16.0,
+                )
+            }
             Setting::PluginValue(..) => {
                 let text = &self.plugin_value(setting)?.description;
                 if text.is_empty() {
                     return Some(SETTINGS_ROW);
                 }
-                let room = (description_room(row, control) - PLUGIN_SETTING_INDENT).max(0.0);
+                let indent = if searching {
+                    PLUGIN_SETTING_INDENT
+                } else {
+                    0.0
+                };
+                let room = (description_room(row, control) - indent).max(0.0);
                 let lines = crate::layout::wrap_text(text, room, |line| {
                     measure(line, SettingsText::Description)
                 });
                 Some(SETTINGS_ROW_TALL + lines.len().saturating_sub(1) as f32 * SETTINGS_DESC_LINE)
             }
+            Setting::PluginRememberedEmpty(_) | Setting::PluginRememberedValue(..) => {
+                Some(SETTINGS_ROW)
+            }
             _ => None,
         }
     }
+}
+
+/// 按插件详情和问题行可用的宽度折行。
+pub(crate) fn plugin_detail_lines(
+    row: Rect,
+    text: &str,
+    measure: impl FnMut(&str) -> f32,
+) -> Vec<&str> {
+    let room = (row.w - SETTINGS_INSET * 2.0).max(0.0);
+    crate::layout::wrap_text(text, room, measure)
 }

@@ -208,7 +208,7 @@ fn plugin_menus_follow_locations_selection_and_platform() {
             .starts_with("[fn]")
     );
 
-    let details = &app.settings.listed.plugin_details[0];
+    let details = &app.settings.listed.plugin_expanded_details[0];
     assert!(details.contains("doesNotExist"));
     assert!(details.contains("unknownButton"));
     assert!(details.contains("Fifth"));

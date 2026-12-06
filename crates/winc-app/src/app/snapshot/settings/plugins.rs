@@ -5,10 +5,12 @@ mod git;
 mod highlighting;
 mod inputs;
 mod interface;
+mod page;
 mod snippets;
 
 use std::sync::Arc;
 
+use winc_config::{Json, plugin::SettingType};
 use winc_editor::format::Task;
 use winc_i18n::t;
 
@@ -19,6 +21,13 @@ fn manifest(root: &Path, id: &str, text: &str) {
     let folder = root.join(id);
     winc_backend::fs::create_dir_all(&folder).unwrap();
     winc_backend::fs::write(folder.join("plugin.json"), text.as_bytes()).unwrap();
+}
+
+fn show_row(app: &mut App, setting: Setting) {
+    let layout = app.settings_layout();
+    let row = layout.row(setting).unwrap().row;
+    let midpoint = row.y + row.h / 2.0;
+    app.settings_scroll_by(layout.body.y + layout.body.h / 2.0 - midpoint);
 }
 
 #[test]
@@ -52,11 +61,9 @@ fn plugins_page_shows_on_off_and_broken() {
     app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
     app.open_settings();
     app.settings_show_page(SettingsPage::Plugins);
-    app.expand_plugin_settings(1);
     assert!(
-        Setting::found("show guides", &app.settings.listed, app.settings_modules()).contains(
-            &Setting::PluginValue(1, 0, winc_config::plugin::SettingType::Boolean)
-        )
+        Setting::found("show guides", &app.settings.listed, app.settings_modules())
+            .contains(&Setting::PluginValue(1, 0, SettingType::Boolean))
     );
     shoot_if_asked(&mut app, "settings-plugins");
     let layout = app.settings_layout();
@@ -72,10 +79,12 @@ fn plugins_page_shows_on_off_and_broken() {
     assert!(!app.plugin_has_switch(0));
     assert!(app.plugin_has_switch(1));
     assert!(
-        !app.settings.listed.plugin_details[1].contains(t!("settings-plugin-permission-process"))
+        !app.settings.listed.plugin_expanded_details[1]
+            .contains(t!("settings-plugin-permission-process"))
     );
     assert!(
-        app.settings.listed.plugin_details[2].contains(t!("settings-plugin-permission-process"))
+        app.settings.listed.plugin_expanded_details[2]
+            .contains(t!("settings-plugin-permission-process"))
     );
     assert_eq!(
         layout.row(Setting::InstallPlugin).unwrap().row.x,
@@ -83,6 +92,21 @@ fn plugins_page_shows_on_off_and_broken() {
     );
     assert!(app.switch_on(Setting::Plugin(1)));
     assert!(!app.switch_on(Setting::Plugin(2)));
+    app.expand_plugin_details(1);
+    let layout = app.settings_layout();
+    assert!(layout.row(Setting::PluginExpandedDetails(1)).is_some());
+    assert!(
+        layout
+            .row(Setting::PluginValue(1, 0, SettingType::Boolean))
+            .is_none()
+    );
+    click_part(&mut app, SettingsPart::PluginGear(0));
+    assert_eq!(app.settings.listed.plugin_page, Some(0));
+    assert!(
+        app.settings_layout()
+            .row(Setting::PluginProblem(0, 0))
+            .is_some()
+    );
     delete_for_test(&dir).unwrap();
 }
 
@@ -118,7 +142,7 @@ fn plugins_fall_between_explicit_commands_and_automatic_tools() {
     app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
     let effective = |app: &App| app.format_command(Task::Format, "rust", None).0.cloned();
     assert_eq!(effective(&app).as_deref(), Some("plugin-fmt"));
-    assert!(app.settings.listed.plugin_details[1].contains("formatters"));
+    assert!(app.settings.listed.plugin_expanded_details[1].contains("formatters"));
     let mut project = Config::default();
     project
         .format_commands
@@ -194,9 +218,9 @@ fn development_plugin_overrides_the_installed_copy() {
     let dir = search_folder("settings-plugin-development");
     let root = dir.join("plugins");
     let dev = dir.join("source");
-    for (folder, name, command) in [
-        (&root, "Installed", "ruff installed"),
-        (&dev, "Working tree", "ruff development"),
+    for (folder, name, command, default) in [
+        (&root, "Installed", "ruff installed", true),
+        (&dev, "Working tree", "ruff development", false),
     ] {
         manifest(
             folder,
@@ -204,13 +228,22 @@ fn development_plugin_overrides_the_installed_copy() {
             &format!(
                 r#"{{"id":"sample","name":"{name}","version":"1.0.0","winc":">=0.2.0",
               "permissions":[{{"kind":"process","command":"ruff"}}],
-              "contributes":{{"formatters":[{{"language":"python","command":"{command}"}}]}}}}"#
+              "contributes":{{
+                "formatters":[{{"language":"python","command":"{command}"}}],
+                "settings":[{{"key":"show-guides","title":"Show guides","type":"boolean",
+                             "default":{default}}}]
+              }}}}"#
             ),
         );
     }
     let mut app = app_with(&dir, false);
     app.config.plugins_enabled = Some(true);
     app.config.plugins_active.insert("sample".into(), true);
+    app.config
+        .plugins_settings
+        .entry("sample".into())
+        .or_default()
+        .insert("show-guides".into(), Json::Bool(false));
     app.state.approve_plugin(
         "sample",
         "1.0.0",
@@ -230,6 +263,15 @@ fn development_plugin_overrides_the_installed_copy() {
     assert_eq!(app.plugin_row(1).unwrap().0, "Installed");
     assert!(app.settings.listed.plugin_details[1].starts_with(t!("settings-plugin-overridden")));
     assert!(!app.plugin_has_switch(1));
+    app.open_plugin_settings(1);
+    let setting = Setting::PluginValue(1, 0, SettingType::Boolean);
+    assert!(app.switch_on(setting));
+    click_part(&mut app, SettingsPart::Switch(setting));
+    assert_eq!(
+        app.config.plugins_settings["sample"]["show-guides"],
+        Json::Bool(false)
+    );
+    assert!(app.switch_on(setting));
     delete_for_test(&dir).unwrap();
 }
 

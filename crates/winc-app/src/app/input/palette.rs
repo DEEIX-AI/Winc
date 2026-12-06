@@ -206,7 +206,8 @@ impl App {
         }
         let commands = self.plugin_commands();
         let groups = self.plugin_input_groups();
-        if !commands.is_empty() || !groups.is_empty() {
+        let installed = self.settings.listed.plugins;
+        if !commands.is_empty() || !groups.is_empty() || installed != 0 {
             let query = needle(&query);
             let context = self.plugin_command_context();
             let mut added: Vec<_> = commands
@@ -244,6 +245,14 @@ impl App {
                     added.push((score, base + index));
                 }
             }
+            for index in 0..installed {
+                if let Some((name, _)) = self.plugin_row(index) {
+                    let title = t!("settings-plugin-settings-palette", name = name);
+                    if let Some(score) = palette_score(&query, &[&title, name]) {
+                        added.push((score, base + groups.len() + index));
+                    }
+                }
+            }
             added.sort_unstable();
             hits.extend(added.into_iter().map(|(_, index)| index));
         }
@@ -263,11 +272,16 @@ impl App {
             ));
         }
         let offset = offset.checked_sub(self.plugin_commands().len())?;
-        let group = self.plugin_input_groups().get(offset)?;
-        let title = t!(
-            "settings-plugin-remembered-palette",
-            name = group.name.as_ref()
-        );
+        let groups = self.plugin_input_groups();
+        let title = if let Some(group) = groups.get(offset) {
+            t!(
+                "settings-plugin-remembered-palette",
+                name = group.name.as_ref()
+            )
+        } else {
+            let (name, _) = self.plugin_row(offset - groups.len())?;
+            t!("settings-plugin-settings-palette", name = name)
+        };
         Some((std::borrow::Cow::Owned(title), ""))
     }
 
@@ -299,6 +313,12 @@ impl App {
                 self.close_picker();
                 self.open_plugin_input_save(&plugin_id);
                 self.request_redraw();
+            } else {
+                let plugin = offset - groups.len();
+                if self.plugin_row(plugin).is_some() {
+                    self.close_picker();
+                    self.open_plugin_settings(plugin);
+                }
             }
             return;
         };

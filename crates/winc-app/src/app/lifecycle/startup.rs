@@ -92,6 +92,7 @@ impl App {
                 expand_tab: None,
                 close_pressed: None,
                 control_pressed: None,
+                settings_plugin_pressed: None,
                 cursor_icon: CursorIcon::Default,
                 drag_scrolled_at: None,
                 text_drag_doc: None,

@@ -152,6 +152,7 @@ impl Setting {
             | Setting::LspModule
             | Setting::PluginsModule
             | Setting::Plugin(_)
+            | Setting::PluginHeader(_)
             | Setting::RemoteRememberPasswords
             | Setting::TerminalCursorBlinking
             | Setting::TerminalCopyOnSelect
@@ -222,8 +223,22 @@ impl Setting {
             | Setting::InstallPlugin
             | Setting::InstallDevelopmentPlugin
             | Setting::OpenPluginsFolder
+            | Setting::PluginEditInputs(_)
+            | Setting::PluginForgetInputs(_)
+            | Setting::PluginResetAll(_)
             | Setting::CommunityBack => SettingControl::Action,
-            Setting::PluginsEmpty | Setting::CommunityStatus => SettingControl::Search,
+            Setting::PluginsEmpty
+            | Setting::CommunityStatus
+            | Setting::PluginRememberedEmpty(_)
+            | Setting::PluginRememberedValue(..)
+            | Setting::PluginGear(_)
+            | Setting::PluginBreadcrumb
+            | Setting::PluginReset(..)
+            | Setting::PluginExpandedDetails(_)
+            | Setting::PluginGlobalScope
+            | Setting::PluginProject
+            | Setting::PluginNoSettings
+            | Setting::PluginProblem(..) => SettingControl::Search,
             Setting::KeySearch => SettingControl::Search,
             Setting::Version => SettingControl::Product,
             Setting::ThemePreview => SettingControl::Preview,
@@ -310,12 +325,22 @@ impl ActionButton {
                 | Setting::ReplaceTheme
                 | Setting::CancelTheme
                 | Setting::OpenPluginsFolder
+                | Setting::PluginEditInputs(_)
+                | Setting::PluginForgetInputs(_)
+                | Setting::PluginResetAll(_)
                 | Setting::CommunityBack
         );
         Self {
             label,
             plus,
-            aligned: plus || matches!(setting, Setting::OpenPluginsFolder | Setting::CommunityBack),
+            aligned: plus
+                || matches!(
+                    setting,
+                    Setting::OpenPluginsFolder
+                        | Setting::CommunityBack
+                        | Setting::PluginEditInputs(_)
+                        | Setting::PluginForgetInputs(_)
+                ),
         }
     }
 
@@ -344,6 +369,12 @@ pub(crate) fn plugin_menu_rect(control: Rect) -> Rect {
         SETTINGS_CONTROL_H,
         SETTINGS_CONTROL_H,
     )
+}
+
+/// 返回插件菜单旁的齿轮按钮位置。
+pub(crate) fn plugin_gear_rect(control: Rect) -> Rect {
+    let menu = plugin_menu_rect(control);
+    Rect::new(menu.x - menu.w - 4.0, menu.y, menu.w, menu.h)
 }
 
 /// 返回字体输入框 `control` 右端下拉按钮的位置。

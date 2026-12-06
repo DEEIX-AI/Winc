@@ -9,7 +9,7 @@ use winit::keyboard::ModifiersState;
 use super::*;
 use crate::app::input::context_menu::{MenuCommand, MenuTarget};
 use crate::app::plugins::PluginCatalog;
-use crate::layout::PluginInputPart;
+use crate::layout::{PluginInputPart, Setting, SettingsPage};
 
 fn cpp_manifest() -> &'static str {
     r#"{
@@ -251,6 +251,85 @@ fn plugin_inputs_settings_palette_menu_folder_and_disable() {
     let mut app = setup_cpp_app(&dir, false);
     let root = app.editor.root().unwrap().to_path_buf();
 
+    // 记住的值只在独立设置页中显示，搜索仍可命中原分组标题。
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Plugins);
+    assert!(
+        app.settings_layout()
+            .row(Setting::PluginRememberedEmpty(0))
+            .is_none()
+    );
+    app.focus_settings_search();
+    app.edit_field(|field| {
+        field.set_text(t!("settings-plugin-remembered-title"));
+        true
+    });
+    let empty = Setting::PluginRememberedEmpty(0);
+    assert!(app.settings_layout().row(empty).is_some());
+    click_part(&mut app, SettingsPart::PluginSearchHit(empty));
+    assert_eq!(app.settings.listed.plugin_page, Some(0));
+    let layout = app.settings_layout();
+    assert!(layout.row(empty).is_some());
+    assert!(layout.row(Setting::PluginEditInputs(0)).is_some());
+    assert!(layout.row(Setting::PluginForgetInputs(0)).is_none());
+
+    // 从设置页点「编辑…」打开保存模式对话框，保存不运行任何命令。
+    click_part(&mut app, SettingsPart::Action(Setting::PluginEditInputs(0)));
+    let dialog = app.overlays.plugin_input.as_ref().unwrap();
+    assert_eq!(dialog.confirm_label(), t!("settings-plugin-input-save"));
+    assert!(dialog.remember);
+    // remember: false 的 message 不在保存对话框中。
+    assert!(dialog.fields.iter().all(|field| field.spec.remember));
+    set_dialog_field(&mut app, "include", "include");
+    set_dialog_field(&mut app, "source", "src/main.cpp");
+    set_dialog_field(&mut app, "target", "saved-app");
+    app.submit_plugin_input();
+    assert!(app.overlays.plugin_input.is_none());
+    assert!(app.terminal.queued_run_configs().is_empty());
+    assert!(app.settings.open);
+    assert_eq!(app.settings.listed.plugin_page, Some(0));
+    assert!(
+        app.settings_layout()
+            .row(Setting::PluginRememberedValue(0, 0))
+            .is_some()
+    );
+    assert!(
+        app.settings_layout()
+            .row(Setting::PluginForgetInputs(0))
+            .is_some()
+    );
+
+    // 清除当前项目的记住值时，保留另一项目和全局设置的值。
+    let other = dir.join("src");
+    let other_values = std::collections::BTreeMap::from([(
+        "target".to_owned(),
+        winc_config::Json::String("other-app".into()),
+    )]);
+    app.state
+        .remember_plugin_inputs(Some(&other), "acme.cpp", other_values.clone(), true);
+    app.config
+        .plugins_settings
+        .insert("acme.cpp".into(), other_values.clone());
+    show_row(&mut app, Setting::PluginForgetInputs(0));
+    click_part(
+        &mut app,
+        SettingsPart::Action(Setting::PluginForgetInputs(0)),
+    );
+    assert!(
+        app.settings_layout()
+            .row(Setting::PluginRememberedEmpty(0))
+            .is_some()
+    );
+    assert_eq!(
+        app.state.plugin_inputs(Some(&other), "acme.cpp"),
+        Some(&other_values)
+    );
+    assert_eq!(
+        app.config.plugins_settings.get("acme.cpp"),
+        Some(&other_values)
+    );
+    app.close_settings();
+
     // 命令面板列出「<插件名>: Edit Remembered Values」，选中后打开保存对话框。
     app.open_palette();
     app.overlays
@@ -271,24 +350,17 @@ fn plugin_inputs_settings_palette_menu_folder_and_disable() {
         .unwrap();
     app.overlays.picker.selected = pos;
     app.palette_accept();
-    let dialog = app.overlays.plugin_input.as_ref().unwrap();
-    assert_eq!(dialog.confirm_label(), t!("settings-plugin-input-save"));
-    assert!(dialog.remember);
-    // remember: false 的 message 不在保存对话框中。
-    assert!(dialog.fields.iter().all(|field| field.spec.remember));
-    set_dialog_field(&mut app, "include", "include");
-    set_dialog_field(&mut app, "source", "src/main.cpp");
-    set_dialog_field(&mut app, "target", "saved-app");
-    app.submit_plugin_input();
-    assert!(app.overlays.plugin_input.is_none());
-    assert!(app.terminal.queued_run_configs().is_empty());
+    assert!(app.overlays.plugin_input.is_some());
+    assert_eq!(
+        app.overlays.plugin_input.as_ref().unwrap().confirm_label(),
+        t!("settings-plugin-input-save")
+    );
+    app.close_plugin_input();
 
     // 从目录右键菜单运行带输入的命令，保留点击的目录上下文。
     let folder = root.join("include");
     app.open_context_menu(MenuTarget::Tree(Some(folder.clone())), (20.0, 20.0));
-    app.pointer.modifiers = ModifiersState::ALT;
     app.run_menu_command(MenuCommand::PluginContribution(0));
-    app.pointer.modifiers = ModifiersState::empty();
     assert!(app.overlays.plugin_input.is_some());
     set_dialog_field(&mut app, "target", "inc-target");
     app.submit_plugin_input();

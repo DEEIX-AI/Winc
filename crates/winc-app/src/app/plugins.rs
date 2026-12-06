@@ -318,6 +318,10 @@ impl App {
 
     /// 更新安装清单，再应用本窗口的项目设置和已批准的权限。
     pub(crate) fn receive_plugins(&mut self, catalog: Option<Arc<PluginCatalog>>) {
+        self.hits
+            .reset_links
+            .retain(|(setting, _)| !matches!(setting, Setting::PluginValue(..)));
+        self.pointer.settings_plugin_pressed = None;
         if self.plugins_enabled() {
             if self
                 .settings
@@ -341,8 +345,15 @@ impl App {
                 )
             }) {
                 self.overlays.context_menu = None;
+                self.overlays.menu_button = None;
             }
             self.plugins.get_or_insert_with(Box::default).catalog = catalog;
+            if let Some(index) = self.settings.listed.plugin_page
+                && !self.settings_searching()
+            {
+                self.settings.selected = Setting::PluginHeader(index);
+                self.settings.error = None;
+            }
             self.reconcile_plugin_input();
             if new {
                 self.load_project_plugins();
@@ -470,14 +481,25 @@ impl App {
         } else {
             self.settings.listed.plugins = 0;
             self.settings.listed.plugin_details.clear();
+            self.settings.listed.plugin_expanded_details.clear();
+            self.settings.listed.plugin_expandable.clear();
+            self.settings.listed.plugin_details_page.clear();
             self.settings.listed.plugin_values.clear();
+            self.settings.listed.plugin_inputs.clear();
             self.settings.listed.expanded_plugin = None;
             self.settings.listed.community = Default::default();
+            self.sync_plugin_page();
         }
         let selected = self.settings.selected;
         let missing = match selected {
-            Setting::Plugin(index) => index >= self.settings.listed.plugins,
+            Setting::Plugin(index) | Setting::PluginGear(index) => {
+                index >= self.settings.listed.plugins
+            }
             Setting::PluginValue(..) => self.settings.listed.plugin_value(selected).is_none(),
+            Setting::PluginRememberedEmpty(index)
+            | Setting::PluginRememberedValue(index, _)
+            | Setting::PluginEditInputs(index)
+            | Setting::PluginForgetInputs(index) => !self.settings.listed.plugin_has_inputs(index),
             Setting::CommunityBack
             | Setting::CommunityRefresh
             | Setting::CommunityStatus
@@ -498,7 +520,10 @@ impl App {
             self.settings.hover = self.settings.hover.filter(|part| {
                 !matches!(
                     part,
-                    SettingsPart::PluginMenu(_) | SettingsPart::Switch(Setting::Plugin(_))
+                    SettingsPart::PluginMenu(_)
+                        | SettingsPart::PluginGear(_)
+                        | SettingsPart::PluginSearchHit(_)
+                        | SettingsPart::Switch(Setting::Plugin(_) | Setting::PluginHeader(_))
                 )
             });
             self.request_redraw();
@@ -516,14 +541,31 @@ impl App {
             == Some(&PluginStatus::On)
     }
 
-    fn plugin_detail(&self, index: usize) -> Option<String> {
+    fn plugin_details(
+        &self,
+        index: usize,
+    ) -> Option<(String, String, crate::layout::PluginPageRow)> {
         let plugin = self.plugin_at(index)?;
         let current = *self.plugins.as_ref()?.on.get(index)?;
-        let mut details = vec![current.label().to_owned()];
+        let mut summary = vec![current.label().to_owned()];
+        let mut details = Vec::new();
+        let mut page = crate::layout::PluginPageRow {
+            status: current.label().to_owned(),
+            ..Default::default()
+        };
         match &plugin.manifest {
             Ok(manifest) => {
-                details.extend(platforms::platform_status(manifest.platforms));
-                details.extend([manifest.version.clone(), manifest.id.clone()]);
+                summary.extend(platforms::platform_status(manifest.platforms));
+                summary.extend([manifest.version.clone(), manifest.id.clone()]);
+                page.version = Some(manifest.version.clone());
+                page.id = Some(manifest.id.clone());
+                if plugin.owns_values() {
+                    let saved = self.config.plugins_settings.get(&manifest.id);
+                    page.changed = manifest
+                        .settings
+                        .iter()
+                        .any(|setting| setting.value(saved) != &setting.default);
+                }
                 if !manifest.description.is_empty() {
                     details.push(manifest.description.clone());
                 }
@@ -539,36 +581,51 @@ impl App {
                     ));
                 }
                 if let Some(duplicate) = &plugin.duplicate {
-                    details.push(duplicate.clone());
+                    page.problems.push(duplicate.clone());
                 }
                 if current == PluginStatus::Incompatible {
-                    details.push(t!(
+                    page.problems.push(t!(
                         "settings-plugin-requires-winc",
                         version = manifest.winc.as_str()
                     ));
                 }
-                details.extend(manifest.problems.iter().cloned());
+                page.problems.extend(manifest.problems.iter().cloned());
             }
-            Err(error) => details.push(error.clone()),
+            Err(error) => page.problems.push(error.clone()),
         }
         if plugin.development {
             details.push(t!("settings-plugin-development").to_owned());
             details.push(plugin.folder.display().to_string());
         }
         if let Some(notes) = self.plugins.as_ref()?.notes.get(index) {
-            details.extend(notes.iter().cloned());
+            page.problems.extend(notes.iter().cloned());
         }
         if let Some(syntax) = &self.plugins.as_ref()?.syntax {
-            details.extend(syntax.problems(index));
+            page.problems.extend(syntax.problems(index));
         }
-        Some(details.join(" · "))
+        details.extend(page.problems.iter().cloned());
+        Some((summary.join(" · "), details.join(" · "), page))
     }
 
     pub(super) fn refresh_plugin_details(&mut self) {
-        self.settings.listed.plugins = self.plugins.as_ref().map_or(0, |plugins| plugins.on.len());
-        self.settings.listed.plugin_details = (0..self.settings.listed.plugins)
-            .filter_map(|index| self.plugin_detail(index))
-            .collect();
+        let count = self.plugins.as_ref().map_or(0, |plugins| plugins.on.len());
+        let mut summaries = Vec::with_capacity(count);
+        let mut details = Vec::with_capacity(count);
+        let mut expandable = Vec::with_capacity(count);
+        let mut pages = Vec::with_capacity(count);
+        for index in 0..count {
+            if let Some((summary, detail, page)) = self.plugin_details(index) {
+                summaries.push(summary);
+                expandable.push(!detail.is_empty());
+                details.push(detail);
+                pages.push(page);
+            }
+        }
+        self.settings.listed.plugins = count;
+        self.settings.listed.plugin_details = summaries;
+        self.settings.listed.plugin_expanded_details = details;
+        self.settings.listed.plugin_expandable = expandable;
+        self.settings.listed.plugin_details_page = pages;
         self.refresh_plugin_values();
     }
 
@@ -735,7 +792,7 @@ impl App {
         let target = MenuTarget::Plugin(plugin.folder.clone());
         if let Some(row) = self.settings_layout().row(Setting::Plugin(index)) {
             let anchor = crate::layout::plugin_menu_rect(row.control);
-            self.open_context_menu(target, menu_below(anchor));
+            self.open_button_menu(MenuButton::PluginMenu(index), target, menu_below(anchor));
         }
     }
 }

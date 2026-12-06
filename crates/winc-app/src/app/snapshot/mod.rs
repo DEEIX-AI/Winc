@@ -514,6 +514,11 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::PluginMenu(index) => {
             crate::layout::plugin_menu_rect(layout.row(Setting::Plugin(index)).unwrap().control)
         }
+        SettingsPart::PluginGear(index) => {
+            crate::layout::plugin_gear_rect(layout.row(Setting::Plugin(index)).unwrap().control)
+        }
+        SettingsPart::PluginBack => layout.plugin_back.unwrap(),
+        SettingsPart::PluginSearchHit(setting) => layout.row(setting).unwrap().row,
         SettingsPart::CommunityMenu(index) => crate::layout::plugin_menu_rect(
             layout.row(Setting::CommunityPlugin(index)).unwrap().control,
         ),
