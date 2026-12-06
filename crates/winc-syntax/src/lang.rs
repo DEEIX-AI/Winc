@@ -124,6 +124,36 @@ impl Language {
                 .any(|group| group.contains(&self.id) && group.contains(&other.id))
     }
 
+    /// 语言是否包含可按名字转到定义的声明：排除纯文本、以正文或图表为主的文档语言，以及
+    /// 字面数据、键值配置、请求、XML/SVG、日志、差异和表格格式。
+    ///
+    /// HCL、Nix 等可声明并引用名字的配置语言，以及可嵌入脚本或样式的 HTML、WXML 和模板语言
+    /// 返回 `true`。
+    pub fn has_definitions(&self) -> bool {
+        self.compiled.is_some()
+            && !matches!(
+                self.id,
+                "markdown"
+                    | "latex"
+                    | "typst"
+                    | "mermaid"
+                    | "json"
+                    | "yaml"
+                    | "toml"
+                    | "ini"
+                    | "properties"
+                    | "dotenv"
+                    | "ignore"
+                    | "http"
+                    | "xml"
+                    | "svg"
+                    | "log"
+                    | "diff"
+                    | "csv"
+                    | "tsv"
+            )
+    }
+
     /// `c` 是否可以作为名字中的字符（字母、数字、`_` 和 [`Language::name_chars`]）。
     pub fn is_name_char(&self, c: char) -> bool {
         c.is_alphanumeric() || c == '_' || self.name_chars.contains(&c)

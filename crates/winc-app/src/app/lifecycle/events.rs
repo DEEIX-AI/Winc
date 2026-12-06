@@ -393,39 +393,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.update_foreground(!occluded && self.window.focused);
                 self.set_occluded(occluded);
             }
-            WindowEvent::ModifiersChanged(modifiers) => {
-                let state = modifiers.state();
-                if !state.difference(self.pointer.modifiers).is_empty() {
-                    self.dismiss_lsp_tooltip();
-                }
-                self.pointer.modifiers = state;
-                let pressed = winit::keyboard::ModifiersKeyState::Pressed;
-                self.pointer.option_side = (
-                    modifiers.lalt_state() == pressed,
-                    modifiers.ralt_state() == pressed,
-                );
-                if self.terminal.primary.open
-                    || self.terminal.other.open
-                    || self.terminal_in_editor()
-                {
-                    self.update_terminal_link();
-                }
-                self.update_text_link();
-                self.tab_switch_modifiers();
-                // 拖动文字时按下、松开复制键，指针在移动与复制之间切换。
-                if self.text_drop().is_some() {
-                    self.update_cursor_icon();
-                }
-                // 按住 `⌥` 时分支选择器中的「拉取」变为「拉取并变基」，提交按钮变为「提交并推送」。
-                if (self.overlays.picker.open && self.picker_has_actions()) || self.commit_shown() {
-                    self.request_redraw();
-                }
-                // 拖动文件树项时按下、松开 `⌥` 在移动与复制之间切换，放置目标和拖动卡片随之更新。
-                if self.tree_dragging().is_some() {
-                    let (x, y) = self.pointer.mouse;
-                    self.drag_tree_item(x, y);
-                }
-            }
+            WindowEvent::ModifiersChanged(modifiers) => self.modifiers_changed(modifiers),
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic: false,
@@ -486,6 +454,36 @@ impl ApplicationHandler<UserEvent> for App {
 }
 
 impl App {
+    /// 处理窗口修饰键变化，同步链接、拖动状态和鼠标指针。
+    pub(in crate::app) fn modifiers_changed(&mut self, modifiers: winit::event::Modifiers) {
+        let state = modifiers.state();
+        if !state.difference(self.pointer.modifiers).is_empty() {
+            self.dismiss_lsp_tooltip();
+        }
+        self.pointer.modifiers = state;
+        let pressed = winit::keyboard::ModifiersKeyState::Pressed;
+        self.pointer.option_side = (
+            modifiers.lalt_state() == pressed,
+            modifiers.ralt_state() == pressed,
+        );
+        if self.terminal.primary.open || self.terminal.other.open || self.terminal_in_editor() {
+            self.update_terminal_link();
+        }
+        self.tab_switch_modifiers();
+        self.update_text_link();
+        // 链接的修饰键或拖动文字的复制键变化时，立即更新静止鼠标下的指针。
+        self.update_cursor_icon();
+        // 按住 `⌥` 时分支选择器中的「拉取」变为「拉取并变基」，提交按钮变为「提交并推送」。
+        if (self.overlays.picker.open && self.picker_has_actions()) || self.commit_shown() {
+            self.request_redraw();
+        }
+        // 拖动文件树项时按下、松开 `⌥` 在移动与复制之间切换，放置目标和拖动卡片随之更新。
+        if self.tree_dragging().is_some() {
+            let (x, y) = self.pointer.mouse;
+            self.drag_tree_item(x, y);
+        }
+    }
+
     /// 窗口获得或失去焦点时的处理：光标闪烁、检查磁盘上的改动、自动保存等。
     pub(in crate::app) fn focus_changed(&mut self, focused: bool) {
         self.window.focused = focused;
