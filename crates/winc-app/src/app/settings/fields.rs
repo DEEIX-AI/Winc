@@ -36,6 +36,7 @@ impl App {
         // 输入密钥时同样以圆点代替明文。
         let mut field = match setting {
             Setting::AiApiKey => TextField::masked(),
+            _ if self.plugin_value_multiline(setting) => TextField::multiline(),
             _ => TextField::default(),
         };
         field.set_text(current.as_deref().unwrap_or(""));

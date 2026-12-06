@@ -153,7 +153,8 @@ impl App {
                 SettingsPart::Link(_)
                 | SettingsPart::CommunityUrl(_)
                 | SettingsPart::PluginBack
-                | SettingsPart::PluginSearchHit(_),
+                | SettingsPart::PluginSearchHit(_)
+                | SettingsPart::Browse(_),
             ) => CursorIcon::Pointer,
             _ => CursorIcon::Default,
         };
@@ -215,6 +216,10 @@ impl App {
                 }
             }
             Some(SettingsPart::FontMenu(setting)) => self.settings_open_menu(setting),
+            Some(SettingsPart::Browse(setting)) => {
+                self.settings.selected = setting;
+                self.browse_plugin_setting(setting);
+            }
             Some(SettingsPart::Decrease(setting)) => {
                 self.settings.selected = setting;
                 self.settings_adjust(setting, false);

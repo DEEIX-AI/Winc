@@ -4,8 +4,9 @@ mod page;
 
 use winc_config::{Json, plugin};
 
-use super::inputs::format_remembered_value;
+use super::inputs::{format_remembered_value, violation_message};
 use super::*;
+use crate::app::workspace::files::{Pick, PickField};
 use crate::layout::{PluginInputsListed, PluginValueRow};
 
 impl App {
@@ -319,12 +320,95 @@ impl App {
         let Some((_, field)) = self.settings.editing.as_ref() else {
             return;
         };
-        let Some(value) = setting.from_input(field.text()) else {
-            self.settings.error = Some((row, t!("settings-plugin-invalid-value").to_owned()));
-            self.request_redraw();
-            return;
+        let value = match setting.parse_input(field.text()) {
+            Ok(value) => value,
+            Err(violation) => {
+                let message = match violation {
+                    Some(violation) => {
+                        violation_message(violation, &setting.constraints.pattern_message)
+                    }
+                    None if setting.kind == plugin::SettingType::Number => {
+                        t!("settings-plugin-input-error-number").to_owned()
+                    }
+                    None if setting.kind == plugin::SettingType::File => t!(
+                        "settings-plugin-input-error-extension",
+                        extensions = setting.extensions.join(", ")
+                    ),
+                    None => t!("settings-plugin-invalid-value").to_owned(),
+                };
+                self.settings.error = Some((row, message));
+                self.request_redraw();
+                return;
+            }
         };
         self.settings_cancel_field();
         self.set_plugin_value(row, value);
+    }
+
+    /// 是否为多行文本设置：输入时 `↩` 换行，`⌘↩` 提交。
+    pub(crate) fn plugin_value_multiline(&self, row: Setting) -> bool {
+        self.plugin_setting_definition(row)
+            .is_some_and(|(_, _, spec)| spec.multiline)
+    }
+
+    /// 返回设置输入框为空时显示的提示文字。
+    pub(crate) fn plugin_value_placeholder(&self, row: Setting) -> Option<&str> {
+        let (_, _, spec) = self.plugin_setting_definition(row)?;
+        Some(spec.placeholder.as_str())
+    }
+
+    /// 为文件或文件夹设置弹出本机的选择面板，从当前值所在的目录或主目录开始。
+    pub(in crate::app) fn browse_plugin_setting(&mut self, row: Setting) {
+        let Some((_, setting)) = self.plugin_setting(row) else {
+            return;
+        };
+        if !setting.is_path() {
+            return;
+        }
+        let home = std::env::home_dir();
+        let current = self.plugin_value_text(row).unwrap_or_default();
+        let typed = match home.as_deref().and_then(std::path::Path::to_str) {
+            Some(home) => plugin::expand_home(current.trim(), home),
+            None => current.trim().to_owned(),
+        };
+        let kind = match setting.kind {
+            plugin::SettingType::Folder => plugin::InputType::Folder,
+            _ => plugin::InputType::File,
+        };
+        let (dir, _) = super::inputs::paths::browse_start(kind, &typed, None, None);
+        let dir = dir.or(home);
+        let field = PickField::Setting(row);
+        let pick = match kind {
+            plugin::InputType::Folder => Pick::PluginInputFolder { field, dir },
+            _ => Pick::PluginInputFile {
+                field,
+                dir,
+                extensions: setting.extensions.clone().into(),
+            },
+        };
+        self.settings_cancel_field();
+        self.pick(pick);
+    }
+
+    /// 把选择面板返回的绝对路径写入文件或文件夹设置。
+    pub(in crate::app) fn plugin_setting_picked(&mut self, row: Setting, path: PathBuf) {
+        let text = path.to_string_lossy().into_owned();
+        let Some((_, setting)) = self.plugin_setting(row) else {
+            return;
+        };
+        match setting.parse_input(&text) {
+            Ok(value) => {
+                self.settings.error = None;
+                self.set_plugin_value(row, value);
+            }
+            Err(_) => {
+                let message = t!(
+                    "settings-plugin-input-error-extension",
+                    extensions = setting.extensions.join(", ")
+                );
+                self.settings.error = Some((row, message));
+            }
+        }
+        self.request_redraw();
     }
 }

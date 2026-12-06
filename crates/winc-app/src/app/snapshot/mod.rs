@@ -533,7 +533,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::Copy(s) | SettingsPart::Link(s) => {
             app.settings_value_area(&layout, s).unwrap()
         }
-        SettingsPart::FontMenu(s) => {
+        SettingsPart::FontMenu(s) | SettingsPart::Browse(s) => {
             crate::layout::font_menu_button(layout.row(s).unwrap().control)
         }
         SettingsPart::Decrease(s) => StepperParts::new(layout.row(s).unwrap().control).minus,

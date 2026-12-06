@@ -32,6 +32,12 @@ impl App {
 
         if self.focus == Focus::Setting {
             match &event.logical_key {
+                Key::Named(NamedKey::Enter)
+                    if !cmd
+                        && matches!(&self.settings.editing, Some((_, field)) if field.is_multiline()) =>
+                {
+                    self.edit_field(|field| field.insert("\n"));
+                }
                 Key::Named(NamedKey::Enter) => self.settings_commit_field(),
                 Key::Named(NamedKey::Escape) => self.settings_cancel_field(),
                 Key::Named(NamedKey::Tab) => {

@@ -14,7 +14,8 @@ use winc_i18n::t;
 use super::contributions::Contributions;
 use super::inputs::{
     PluginFieldKind, PluginInputDialog, PluginInputField, PluginInputMode, ResolvedInput,
-    initial_value, input_default, input_field, same_as_initial, validate_field, validate_raw,
+    initial_value, input_default, input_field, same_as_initial, validate_field,
+    validate_field_value,
 };
 use super::interface::{OwnedPluginTarget, PluginTarget};
 use super::platforms::matches_platform;
@@ -237,6 +238,9 @@ fn setting_to_input(setting: &plugin::Setting) -> Input {
         SettingType::Boolean => InputType::Boolean,
         SettingType::Number => InputType::Number,
         SettingType::Choice => InputType::Choice,
+        SettingType::File => InputType::File,
+        SettingType::Folder => InputType::Folder,
+        SettingType::Secret => InputType::Secret,
     };
     Input {
         key: setting.key.clone(),
@@ -246,12 +250,11 @@ fn setting_to_input(setting: &plugin::Setting) -> Input {
         default: Some(setting.default.clone()),
         required: false,
         remember: false,
-        placeholder: String::new(),
-        min: None,
-        max: None,
+        placeholder: setting.placeholder.clone(),
+        constraints: setting.constraints.clone(),
         options: setting.options.clone(),
         option_labels: setting.option_labels.clone(),
-        extensions: Vec::new(),
+        extensions: setting.extensions.clone(),
     }
 }
 
@@ -264,8 +267,11 @@ fn build_setting_field(
         setting_to_input(setting),
         Some(setting.value(saved)),
         Some(setting.default.clone()),
-        false,
+        setting.is_path(),
     );
+    if setting.multiline {
+        field = field.into_multiline();
+    }
     validate_field(&mut field, None);
     field
 }
@@ -280,8 +286,7 @@ fn build_button_field(row: &DialogButtonRow, target: DialogCommandTarget) -> Plu
         required: false,
         remember: false,
         placeholder: String::new(),
-        min: None,
-        max: None,
+        constraints: plugin::Constraints::default(),
         options: Vec::new(),
         option_labels: Vec::new(),
         extensions: Vec::new(),
@@ -291,6 +296,15 @@ fn build_button_field(row: &DialogButtonRow, target: DialogCommandTarget) -> Plu
         target,
     };
     PluginInputField::new(kind, spec, None, None, false)
+}
+
+/// 多行输入框显示的行数：按文字中的行数增长，最少两行，最多六行。
+pub(super) fn field_lines(field: &PluginInputField) -> usize {
+    if field.text.is_multiline() {
+        field.text.text().split('\n').count().clamp(2, 6)
+    } else {
+        1
+    }
 }
 
 fn project_subtitle(project: Option<&Path>) -> String {
@@ -530,6 +544,8 @@ impl App {
             .iter()
             .map(|field| PluginInputRowSpec {
                 browse: field.browse,
+                lines: field_lines(field),
+                hidden: field.hidden,
                 has_description: !field.spec.description.is_empty(),
                 has_error: field.visible_error().is_some(),
                 button_width: match &field.kind {
@@ -664,13 +680,7 @@ impl App {
                 if matches!(field.kind, PluginFieldKind::Button { .. }) {
                     continue;
                 }
-                match validate_raw(
-                    &field.spec,
-                    field.text.text(),
-                    field.checked,
-                    &field.choice,
-                    base_dir.as_deref(),
-                ) {
+                match validate_field_value(field, base_dir.as_deref()) {
                     Ok(item) => {
                         field.valid = true;
                         field.error = None;
@@ -688,6 +698,7 @@ impl App {
                             PluginFieldKind::Button { .. } => {}
                         }
                     }
+                    Err(_) if field.hidden => {}
                     Err(error) => {
                         field.valid = false;
                         field.error = Some(error);

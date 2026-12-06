@@ -403,6 +403,7 @@ impl App {
             SettingsPart::Field(setting @ Setting::PluginValue(..))
             | SettingsPart::Action(setting @ Setting::PluginValue(..))
             | SettingsPart::Switch(setting @ Setting::PluginValue(..))
+            | SettingsPart::Browse(setting @ Setting::PluginValue(..))
                 if !self.plugin_value_editable(setting) =>
             {
                 None

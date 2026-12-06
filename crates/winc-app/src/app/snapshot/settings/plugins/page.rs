@@ -296,6 +296,81 @@ fn plugin_settings_palette_tracks_manifest_changes_and_uninstall() {
 }
 
 #[test]
+fn plugin_settings_validate_paths_text_and_stored_values() {
+    let dir = search_folder("plugin-settings-validation");
+    manifest(
+        &dir.join("plugins"),
+        "paths",
+        r#"{
+            "id":"acme.paths","name":"Paths","version":"1.0.0","winc":">=0.2.0",
+            "contributes":{"settings":[
+                {"key":"outDir","title":"Output folder","type":"folder","default":"~/out"},
+                {"key":"region","title":"Region","type":"string","default":"eu-1",
+                 "pattern":"[a-z]+-[0-9]","patternMessage":"Use a region such as eu-1."},
+                {"key":"notes","title":"Notes","type":"string","default":"","multiline":true},
+                {"key":"retries","title":"Retries","type":"number","default":3,"max":10}
+            ]}
+        }"#,
+    );
+    let folder = Setting::PluginValue(0, 0, SettingType::Folder);
+    let region = Setting::PluginValue(0, 1, SettingType::String);
+    let notes = Setting::PluginValue(0, 2, SettingType::String);
+    let mut app = app_with(&dir, false);
+    let config_path = dir.join("config.json");
+    app.store.config_path = Some(config_path.clone());
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("acme.paths".into(), true);
+    app.config.plugins_settings.insert(
+        "acme.paths".into(),
+        BTreeMap::from([("retries".into(), Json::Number(99.0))]),
+    );
+    app.state.approve_plugin("acme.paths", "1.0.0", &[]);
+    reload(&mut app, &dir);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Plugins);
+    let rejected = t!("settings-plugin-setting-rejected", key = "retries");
+    assert!(
+        app.settings.listed.plugin_details_page[0]
+            .problems
+            .contains(&rejected)
+    );
+
+    click_part(&mut app, SettingsPart::PluginGear(0));
+    click_part(&mut app, SettingsPart::Field(region));
+    app.edit_field(|field| field.insert("EU"));
+    app.settings_commit_field();
+    let error = |app: &App| app.settings.error.clone().map(|(_, message)| message);
+    assert_eq!(error(&app).as_deref(), Some("Use a region such as eu-1."));
+    assert_eq!(app.plugin_value_text(region).as_deref(), Some("eu-1"));
+    app.settings_cancel_field();
+
+    click_part(&mut app, SettingsPart::Field(folder));
+    app.edit_field(|field| field.insert("relative/out"));
+    app.settings_commit_field();
+    assert_eq!(
+        error(&app).as_deref(),
+        Some(t!("settings-plugin-input-error-global-path"))
+    );
+    app.settings_cancel_field();
+    app.plugin_setting_picked(folder, PathBuf::from("/srv/out"));
+
+    click_part(&mut app, SettingsPart::Field(notes));
+    assert!(matches!(&app.settings.editing, Some((_, field)) if field.is_multiline()));
+    app.edit_field(|field| field.insert("first\nsecond"));
+    app.settings_commit_field();
+    let (saved, _) = Config::load_from(&config_path);
+    assert_eq!(
+        saved.plugins_settings["acme.paths"]["outDir"],
+        Json::String("/srv/out".into())
+    );
+    assert_eq!(
+        saved.plugins_settings["acme.paths"]["notes"],
+        Json::String("first\nsecond".into())
+    );
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
 fn plugin_settings_page_snapshots() {
     let dir = search_folder("plugin-settings-snapshots");
     for (dark, theme) in [(false, "light"), (true, "dark")] {

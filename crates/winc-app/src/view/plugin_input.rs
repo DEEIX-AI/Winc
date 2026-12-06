@@ -102,7 +102,9 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
         .intersect(card);
     if let Some((_, _, groups, _)) = &dialog_view {
         for (group, group_layout) in groups.iter().zip(&layout.groups) {
-            if group_layout.card.bottom() < viewport.y || group_layout.heading.y > viewport.bottom()
+            if group_layout.card.h <= 0.0
+                || group_layout.card.bottom() < viewport.y
+                || group_layout.heading.y > viewport.bottom()
             {
                 continue;
             }
@@ -322,6 +324,10 @@ fn draw_field_row(
     let Some(field) = dialog.fields.get(index) else {
         return;
     };
+    if field.hidden {
+        return;
+    }
+    let multiline = field.text.is_multiline();
     let title = field.spec.title.clone();
     let description = field.spec.description.clone();
     let placeholder = field.spec.placeholder.clone();
@@ -384,19 +390,43 @@ fn draw_field_row(
                 | InputType::Number
                 | InputType::File
                 | InputType::Folder
-                | InputType::SaveFile => {
+                | InputType::SaveFile
+                | InputType::Secret => {
                     field_box(app, frame, row.control, p.editor_bg, focused, has_error);
-                    let area = row.control.inset(DIALOG_FIELD_INSET, 0.0);
+                    let area = if multiline {
+                        row.control.inset(DIALOG_FIELD_INSET, 2.0)
+                    } else {
+                        row.control.inset(DIALOG_FIELD_INSET, 0.0)
+                    };
                     if let Some(mut dialog) = app.overlays.plugin_input.take() {
                         let caret = if let Some(field) = dialog.fields.get_mut(index) {
-                            draw_form_field(
-                                app,
-                                frame,
-                                area,
-                                &mut field.text,
-                                &placeholder,
-                                focused,
-                            )
+                            if multiline {
+                                let wrap = super::fields::wrap_area_field(
+                                    app,
+                                    frame,
+                                    area.w,
+                                    &mut field.text,
+                                    focused,
+                                );
+                                super::fields::draw_area_field(
+                                    app,
+                                    frame,
+                                    area,
+                                    &mut field.text,
+                                    wrap,
+                                    &placeholder,
+                                    focused,
+                                )
+                            } else {
+                                draw_form_field(
+                                    app,
+                                    frame,
+                                    area,
+                                    &mut field.text,
+                                    &placeholder,
+                                    focused,
+                                )
+                            }
                         } else {
                             None
                         };

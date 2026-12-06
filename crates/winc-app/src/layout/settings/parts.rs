@@ -17,6 +17,8 @@ pub enum SettingsPart {
     Field(Setting),
     /// 字体输入框右端的下拉按钮。
     FontMenu(Setting),
+    /// 插件文件或文件夹设置输入框右端的「浏览」按钮。
+    Browse(Setting),
     /// 开关。
     Switch(Setting),
     /// 插件行的菜单。
@@ -97,6 +99,11 @@ impl SettingsLayout {
         match row.setting.control() {
             SettingControl::Font if font_menu_button(row.control).contains(x, y) => {
                 Some(SettingsPart::FontMenu(row.setting))
+            }
+            SettingControl::Command
+                if row.setting.is_plugin_path() && font_menu_button(row.control).contains(x, y) =>
+            {
+                Some(SettingsPart::Browse(row.setting))
             }
             SettingControl::Font | SettingControl::Command => {
                 Some(SettingsPart::Field(row.setting))

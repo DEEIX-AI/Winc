@@ -20,8 +20,21 @@ impl Setting {
                 _,
                 winc_config::plugin::SettingType::String | winc_config::plugin::SettingType::Number
             )
-        ) || self.is_ai_text()
+        ) || self.is_plugin_path()
+            || self.is_ai_text()
             || self.is_markdown_image()
+    }
+
+    /// 是否为插件的文件或文件夹设置：输入框右端带「浏览」按钮。
+    pub fn is_plugin_path(self) -> bool {
+        matches!(
+            self,
+            Setting::PluginValue(
+                _,
+                _,
+                winc_config::plugin::SettingType::File | winc_config::plugin::SettingType::Folder
+            )
+        )
     }
 
     /// 是否为粘贴的图片在 Markdown 文件旁保存的位置：目录或文件名。

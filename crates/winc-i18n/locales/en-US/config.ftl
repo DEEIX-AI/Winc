@@ -99,6 +99,7 @@ config-plugin-invalid = Invalid plugin field: { $field }
 config-plugin-unknown-permission = Unknown plugin permission: { $permission }
 config-plugin-invalid-entry = Invalid entry { $index } in { $field }
 config-plugin-invalid-command-field = Invalid { $field } in command entry { $index }
+config-plugin-secret-reference = A secret can only be referenced in env, not in { $field }: { $command }
 
 config-plugin-unknown-setting = { $field }: Unknown setting { $key }
 config-plugin-unknown-input = { $field }: Unknown input { $key }

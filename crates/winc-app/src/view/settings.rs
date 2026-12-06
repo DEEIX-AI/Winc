@@ -969,11 +969,22 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
     let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
     let hovered = app.settings.hover == Some(SettingsPart::Field(row.setting));
     let font = row.setting.control() == SettingControl::Font;
-    let on_menu = font && app.settings.hover == Some(SettingsPart::FontMenu(row.setting));
+    let browse = row.setting.is_plugin_path();
+    let on_menu = (font && app.settings.hover == Some(SettingsPart::FontMenu(row.setting)))
+        || (browse && app.settings.hover == Some(SettingsPart::Browse(row.setting)));
     let hovered = hovered || on_menu;
+    let plugin_placeholder = app
+        .plugin_value_placeholder(row.setting)
+        .unwrap_or_default()
+        .to_owned();
     let latex_auto = app.latex_tool_label();
     let (configured, placeholder) = match row.setting {
-        Setting::PluginValue(..) => (app.plugin_value_text(row.setting), ""),
+        Setting::PluginValue(..) => (
+            app.plugin_value_text(row.setting)
+                .filter(|text| !text.is_empty())
+                .map(|text| text.replace('\n', " ⏎ ")),
+            plugin_placeholder.as_str(),
+        ),
         Setting::UiFont => (app.config.ui_font.clone(), t!("settings-font-default")),
         Setting::TerminalFont => (
             app.config.terminal_font.clone(),
@@ -1025,8 +1036,8 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         ),
         _ => (app.config.editor_font.clone(), t!("settings-font-default")),
     };
-    // 字体输入框的文字不进入右端的下拉按钮。
-    let area = if font {
+    // 字体和路径输入框的文字不进入右端的按钮。
+    let area = if font || browse {
         let button = crate::layout::font_menu_button(rect);
         Rect::new(
             rect.x + 10.0,
@@ -1045,6 +1056,11 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
             );
             icons::up_down(frame, arrows, app.palette.text_dim, clip);
         }
+        if browse {
+            let button = crate::layout::font_menu_button(rect);
+            let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+            icons::more(frame, center, app.palette.text_dim, clip);
+        }
     };
 
     if editing {
@@ -1058,7 +1074,12 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
 
         let focused = app.focus == Focus::Setting;
         let (setting, mut field) = app.settings.editing.take().expect("刚刚判断过在编辑");
-        let caret = draw_bar_field(app, frame, area, &mut field, placeholder, focused);
+        let caret = if field.is_multiline() {
+            let wrap = super::fields::wrap_area_field(app, frame, area.w, &mut field, focused);
+            super::fields::draw_area_field(app, frame, area, &mut field, wrap, placeholder, focused)
+        } else {
+            draw_bar_field(app, frame, area, &mut field, placeholder, focused)
+        };
         app.settings.editing = Some((setting, field));
         if on_menu {
             let button = crate::layout::font_menu_button(rect);

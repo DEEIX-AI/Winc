@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use winc_backend::fs;
 use winc_config::Json;
 use winc_config::plugin::{self, ContextVariable, Input, InputType, Reference};
 use winc_i18n::t;
@@ -14,10 +13,16 @@ use super::contributions::PluginCommand;
 use super::interface::{OwnedPluginTarget, PluginTarget};
 use super::*;
 use crate::app::input::context_menu::{MenuTarget, menu_below};
-use crate::app::workspace::files::Pick;
+use crate::app::workspace::files::{Pick, PickField};
 use crate::layout::{PluginInputLayout, PluginInputPart, PluginInputRowSpec};
 
 pub(crate) mod paths;
+mod validate;
+
+pub(in crate::app) use validate::{
+    format_remembered_value, validate_field_value, validate_json_input, validate_raw,
+    violation_message,
+};
 
 /// 已校验的单个输入结果，包含保存值和命令替换值。
 #[derive(Debug, Clone)]
@@ -84,6 +89,8 @@ pub(crate) struct PluginInputField {
     pub(crate) browse: bool,
     /// 未记住值时字段的初始值，与之相同的值提交时不记住。
     pub(crate) default: Option<Json>,
+    /// 是否因显示条件不成立而隐藏。隐藏的行保留取值，不参与校验与焦点切换。
+    pub(crate) hidden: bool,
 }
 
 impl PluginInputField {
@@ -95,10 +102,15 @@ impl PluginInputField {
         default: Option<Json>,
         browse: bool,
     ) -> Self {
+        let text = if spec.kind == InputType::Secret {
+            TextField::masked()
+        } else {
+            TextField::default()
+        };
         let mut field = Self {
             kind,
             spec,
-            text: TextField::default(),
+            text,
             checked: false,
             choice: String::new(),
             valid: true,
@@ -106,6 +118,7 @@ impl PluginInputField {
             show_error: false,
             browse,
             default,
+            hidden: false,
         };
         field.set_value(value.unwrap_or(&Json::Null));
         field
@@ -121,7 +134,11 @@ impl PluginInputField {
                 self.text.set_text(&shown);
                 self.text.set_caret(shown.len(), false);
             }
-            InputType::Text | InputType::File | InputType::Folder | InputType::SaveFile => {
+            InputType::Text
+            | InputType::File
+            | InputType::Folder
+            | InputType::SaveFile
+            | InputType::Secret => {
                 let shown = value.as_str().unwrap_or_default();
                 self.text.set_text(shown);
                 self.text.set_caret(shown.len(), false);
@@ -129,7 +146,16 @@ impl PluginInputField {
         }
     }
 
-    /// 返回是否由单行文本输入框编辑。
+    /// 改用多行输入框编辑文本，保留当前文字。
+    pub(crate) fn into_multiline(mut self) -> Self {
+        let text = self.text.text().to_owned();
+        self.text = TextField::multiline();
+        self.text.set_text(&text);
+        self.text.set_caret(text.len(), false);
+        self
+    }
+
+    /// 返回是否由文本输入框编辑。
     pub(crate) fn is_text_input(&self) -> bool {
         !matches!(self.kind, PluginFieldKind::Button { .. })
             && !matches!(self.spec.kind, InputType::Boolean | InputType::Choice)
@@ -174,7 +200,7 @@ pub(crate) struct PluginInputDialog {
 impl PluginInputDialog {
     /// 返回所有字段是否全部有效。
     pub(crate) fn all_valid(&self) -> bool {
-        self.fields.iter().all(|field| field.valid)
+        self.fields.iter().all(|field| field.valid || field.hidden)
     }
 
     /// 返回主按钮文字。
@@ -206,6 +232,9 @@ impl PluginInputDialog {
         };
         let mut order = Vec::with_capacity(self.fields.len() * 2 + extra);
         for (i, field) in self.fields.iter().enumerate() {
+            if field.hidden {
+                continue;
+            }
             order.push(PluginInputPart::Field(i));
             if field.browse {
                 order.push(PluginInputPart::Browse(i));
@@ -224,173 +253,6 @@ impl PluginInputDialog {
         order.push(PluginInputPart::Cancel);
         order.push(PluginInputPart::Confirm);
         order
-    }
-}
-
-/// 格式化展示在设置页「记住的值」分组中的值文字。
-pub(in crate::app) fn format_remembered_value(spec: &Input, value: &Json) -> String {
-    match (spec.kind, value) {
-        (InputType::Boolean, Json::Bool(true)) => t!("settings-plugin-remembered-true").to_owned(),
-        (InputType::Boolean, Json::Bool(false)) => {
-            t!("settings-plugin-remembered-false").to_owned()
-        }
-        (InputType::Number, Json::Number(number)) => number.to_string(),
-        (_, Json::String(text)) => spec.label_for(text).to_owned(),
-        _ => plugin::setting_text(value),
-    }
-}
-
-/// 校验单个文本或布尔值，返回保存值与替换值，失败时返回本地化错误信息。
-pub(in crate::app) fn validate_raw(
-    spec: &Input,
-    text: &str,
-    checked: bool,
-    choice: &str,
-    base_dir: Option<&Path>,
-) -> Result<ResolvedInput, String> {
-    match spec.kind {
-        InputType::Text => {
-            if spec.required && text.trim().is_empty() {
-                return Err(t!("settings-plugin-input-error-required").to_owned());
-            }
-            Ok(ResolvedInput {
-                json: Json::String(text.to_owned()),
-                substituted: text.to_owned(),
-                folder: None,
-            })
-        }
-        InputType::Number => {
-            let number = text
-                .trim()
-                .parse::<f64>()
-                .ok()
-                .filter(|n| n.is_finite())
-                .ok_or_else(|| t!("settings-plugin-input-error-number").to_owned())?;
-            let below = spec.min.is_some_and(|min| number < min);
-            let above = spec.max.is_some_and(|max| number > max);
-            if below || above {
-                let message = match (spec.min, spec.max) {
-                    (Some(min), Some(max)) => t!(
-                        "settings-plugin-input-error-range",
-                        min = min.to_string(),
-                        max = max.to_string()
-                    ),
-                    (Some(min), None) => {
-                        t!("settings-plugin-input-error-min", min = min.to_string())
-                    }
-                    (None, Some(max)) => {
-                        t!("settings-plugin-input-error-max", max = max.to_string())
-                    }
-                    (None, None) => unreachable!(),
-                };
-                return Err(message);
-            }
-            Ok(ResolvedInput {
-                json: Json::Number(number),
-                substituted: number.to_string(),
-                folder: None,
-            })
-        }
-        InputType::Boolean => Ok(ResolvedInput {
-            json: Json::Bool(checked),
-            substituted: if checked { "true" } else { "false" }.to_owned(),
-            folder: None,
-        }),
-        InputType::Choice => {
-            if !spec.options.iter().any(|option| option == choice) {
-                return Err(t!("settings-plugin-input-error-choice").to_owned());
-            }
-            Ok(ResolvedInput {
-                json: Json::String(choice.to_owned()),
-                substituted: choice.to_owned(),
-                folder: None,
-            })
-        }
-        InputType::File | InputType::Folder | InputType::SaveFile => {
-            let trimmed = text.trim();
-            if trimmed.is_empty() {
-                if spec.required {
-                    return Err(t!("settings-plugin-input-error-required").to_owned());
-                }
-                return Ok(ResolvedInput {
-                    json: Json::String(String::new()),
-                    substituted: String::new(),
-                    folder: None,
-                });
-            }
-            let Some((fs_path, native)) = paths::resolve_input_path(trimmed, base_dir) else {
-                return Err(t!("settings-plugin-input-error-path").to_owned());
-            };
-            match spec.kind {
-                InputType::File => {
-                    if !spec.matches_extension(trimmed) {
-                        return Err(t!(
-                            "settings-plugin-input-error-extension",
-                            extensions = spec.extensions.join(", ")
-                        ));
-                    }
-                    if !fs::is_file(&fs_path) {
-                        return Err(t!("settings-plugin-input-error-file-missing").to_owned());
-                    }
-                    Ok(ResolvedInput {
-                        json: Json::String(trimmed.to_owned()),
-                        substituted: native,
-                        folder: None,
-                    })
-                }
-                InputType::Folder => {
-                    if !fs::is_dir(&fs_path) {
-                        return Err(t!("settings-plugin-input-error-folder-missing").to_owned());
-                    }
-                    Ok(ResolvedInput {
-                        json: Json::String(trimmed.to_owned()),
-                        substituted: native,
-                        folder: Some(fs_path),
-                    })
-                }
-                InputType::SaveFile => {
-                    if trimmed.ends_with(['/', '\\']) || fs::is_dir(&fs_path) {
-                        return Err(t!("settings-plugin-input-error-save-folder").to_owned());
-                    }
-                    if !spec.matches_extension(trimmed) {
-                        return Err(t!(
-                            "settings-plugin-input-error-extension",
-                            extensions = spec.extensions.join(", ")
-                        ));
-                    }
-                    Ok(ResolvedInput {
-                        json: Json::String(trimmed.to_owned()),
-                        substituted: native,
-                        folder: None,
-                    })
-                }
-                _ => unreachable!(),
-            }
-        }
-    }
-}
-
-/// 校验来自状态文件的单个 JSON 值。
-pub(in crate::app) fn validate_json_input(
-    spec: &Input,
-    value: &Json,
-    base_dir: Option<&Path>,
-) -> Result<ResolvedInput, String> {
-    if !spec.accepts_type(value) {
-        return Err(t!("settings-plugin-invalid-value").to_owned());
-    }
-    match spec.kind {
-        InputType::Boolean => {
-            validate_raw(spec, "", value.as_bool().unwrap_or(false), "", base_dir)
-        }
-        InputType::Choice => validate_raw(spec, "", false, value.as_str().unwrap_or(""), base_dir),
-        InputType::Number => {
-            let text = value
-                .as_number()
-                .map_or_else(String::new, |n| n.to_string());
-            validate_raw(spec, &text, false, "", base_dir)
-        }
-        _ => validate_raw(spec, value.as_str().unwrap_or(""), false, "", base_dir),
     }
 }
 
@@ -450,9 +312,11 @@ pub(super) fn initial_value(spec: &Input, default: Option<Json>) -> Option<Json>
         InputType::Boolean => Some(Json::Bool(false)),
         InputType::Choice => spec.options.first().cloned().map(Json::String),
         InputType::Number => None,
-        InputType::Text | InputType::File | InputType::Folder | InputType::SaveFile => {
-            Some(Json::String(String::new()))
-        }
+        InputType::Text
+        | InputType::File
+        | InputType::Folder
+        | InputType::SaveFile
+        | InputType::Secret => Some(Json::String(String::new())),
     })
 }
 
@@ -473,13 +337,7 @@ pub(super) fn validate_field(field: &mut PluginInputField, base_dir: Option<&Pat
         field.error = None;
         return;
     }
-    match validate_raw(
-        &field.spec,
-        field.text.text(),
-        field.checked,
-        &field.choice,
-        base_dir,
-    ) {
+    match validate_field_value(field, base_dir) {
         Ok(_) => {
             field.valid = true;
             field.error = None;
@@ -784,6 +642,8 @@ impl App {
             .iter()
             .map(|field| PluginInputRowSpec {
                 browse: field.browse,
+                lines: 1,
+                hidden: false,
                 has_description: !field.spec.description.is_empty(),
                 has_error: field.visible_error().is_some(),
                 button_width: None,
@@ -1004,18 +864,30 @@ impl App {
         if !field.browse {
             return;
         }
-        let (dir, name) = paths::browse_start(
-            field.spec.kind,
-            field.text.text(),
-            dialog.base_dir.as_deref(),
-            dialog.project.as_deref(),
-        );
+        let global = field.kind == PluginFieldKind::Setting;
+        let (dir, name) = if global {
+            let home = std::env::home_dir();
+            let typed = match home.as_deref().and_then(Path::to_str) {
+                Some(home) => plugin::expand_home(field.text.text().trim(), home),
+                None => field.text.text().trim().to_owned(),
+            };
+            let (dir, name) = paths::browse_start(field.spec.kind, &typed, None, None);
+            (dir.or(home), name)
+        } else {
+            paths::browse_start(
+                field.spec.kind,
+                field.text.text(),
+                dialog.base_dir.as_deref(),
+                dialog.project.as_deref(),
+            )
+        };
         let extensions: Box<[String]> = field.spec.extensions.clone().into();
         let kind = field.spec.kind;
-        if let Some(target) = dir
-            .as_deref()
-            .or(dialog.base_dir.as_deref())
-            .and_then(winc_backend::locate)
+        if !global
+            && let Some(target) = dir
+                .as_deref()
+                .or(dialog.base_dir.as_deref())
+                .and_then(winc_backend::locate)
         {
             if kind == InputType::Folder {
                 let start = String::from_utf8_lossy(&target.path).into_owned();
@@ -1028,16 +900,16 @@ impl App {
         }
         let pick = match kind {
             InputType::File => Pick::PluginInputFile {
-                field: field_index,
+                field: PickField::Input(field_index),
                 dir,
                 extensions,
             },
             InputType::Folder => Pick::PluginInputFolder {
-                field: field_index,
+                field: PickField::Input(field_index),
                 dir,
             },
             InputType::SaveFile => Pick::PluginInputSaveFile {
-                field: field_index,
+                field: PickField::Input(field_index),
                 dir,
                 name: name.into(),
                 extensions,
@@ -1052,9 +924,14 @@ impl App {
         let Some(dialog) = self.overlays.plugin_input.as_mut() else {
             return;
         };
-        let text = paths::display_picked_path(&path, dialog.project.as_deref());
         let base_dir = dialog.base_dir.clone();
+        let project = dialog.project.clone();
         if let Some(field) = dialog.fields.get_mut(field_index) {
+            let text = if field.kind == PluginFieldKind::Setting {
+                path.to_string_lossy().into_owned()
+            } else {
+                paths::display_picked_path(&path, project.as_deref())
+            };
             field.text.set_text(&text);
             field.text.set_caret(text.len(), false);
             field.show_error = true;
@@ -1099,6 +976,19 @@ impl App {
 
     /// 处理插件输入对话框打开时的键盘按键。
     pub(in crate::app) fn on_key_plugin_input(&mut self, event: &KeyEvent, base: &str, cmd: bool) {
+        let multiline = self.overlays.plugin_input.as_ref().is_some_and(|dialog| {
+            let PluginInputPart::Field(index) = dialog.focus else {
+                return false;
+            };
+            dialog
+                .fields
+                .get(index)
+                .is_some_and(|field| field.is_text_input() && field.text.is_multiline())
+        });
+        if multiline && !cmd && event.logical_key == Key::Named(NamedKey::Enter) {
+            self.edit_field(|field| field.insert("\n"));
+            return;
+        }
         if self.plugin_input_key(&event.logical_key) {
             return;
         }

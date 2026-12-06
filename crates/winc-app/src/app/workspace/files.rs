@@ -14,7 +14,7 @@ use crate::system;
 mod pick;
 mod reveal;
 mod save;
-pub use pick::Pick;
+pub use pick::{Pick, PickField};
 
 /// 「停止输入后」自动保存时，最后一次修改之后等待的时间。
 const AUTO_SAVE_DELAY: Duration = Duration::from_secs(1);

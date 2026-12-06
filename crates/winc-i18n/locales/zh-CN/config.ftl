@@ -99,6 +99,7 @@ config-plugin-invalid = 插件字段无效：{ $field }
 config-plugin-unknown-permission = 未知的插件权限：{ $permission }
 config-plugin-invalid-entry = { $field } 的第 { $index } 项无效
 config-plugin-invalid-command-field = 第 { $index } 个命令条目的 { $field } 字段无效
+config-plugin-secret-reference = 机密值只能在命令的 env 中引用，{ $field } 中的引用无效：{ $command }
 
 config-plugin-unknown-setting = { $field }：未知设置 { $key }
 config-plugin-unknown-input = { $field }：未知输入 { $key }

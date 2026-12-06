@@ -615,8 +615,8 @@ fn plugin_inputs_parse_all_types_and_drop_invalid_entries() {
     assert!(!plugin.inputs[2].required);
     assert_eq!(plugin.inputs[3].kind, InputType::File);
     assert_eq!(plugin.inputs[4].kind, InputType::Number);
-    assert_eq!(plugin.inputs[4].min, Some(1.0));
-    assert_eq!(plugin.inputs[4].max, Some(64.0));
+    assert_eq!(plugin.inputs[4].constraints.min, Some(1.0));
+    assert_eq!(plugin.inputs[4].constraints.max, Some(64.0));
     assert_eq!(plugin.inputs[5].kind, InputType::Boolean);
     assert_eq!(plugin.inputs[6].kind, InputType::Text);
     assert_eq!(plugin.inputs[6].placeholder, "app");
@@ -1207,4 +1207,104 @@ fn choice_option_labels_validation() {
     assert_eq!(plugin.inputs[0].option_label(0), Some("Fast"));
     assert_eq!(plugin.inputs[0].label_for("small"), "Small");
     assert_eq!(plugin.problems.len(), 5);
+}
+
+#[test]
+fn setting_types_constraints_and_secret_references() {
+    let raw = r#"{
+        "id":"acme.deploy","name":"Deploy","version":"1.0.0","winc":">=0.2.0",
+        "permissions":[{"kind":"process","command":"deploy"}],
+        "contributes":{
+            "settings":[
+                {"key":"config","title":"Config","type":"file","default":"",
+                 "extensions":["toml"],"placeholder":"deploy.toml"},
+                {"key":"outDir","title":"Output","type":"folder","default":"~/out"},
+                {"key":"token","title":"Token","type":"secret","pattern":"[A-Za-z0-9]+"},
+                {"key":"notes","title":"Notes","type":"string","default":"a\nb","multiline":true},
+                {"key":"region","title":"Region","type":"string","default":"eu-1",
+                 "pattern":"[a-z]+-[0-9]","patternMessage":"Use a region such as eu-1."},
+                {"key":"retries","title":"Retries","type":"number","default":3,
+                 "min":0,"max":10,"integer":true},
+                {"key":"secretDefault","title":"Bad","type":"secret","default":"x"},
+                {"key":"multiNumber","title":"Bad","type":"number","default":1,"multiline":true},
+                {"key":"folderExt","title":"Bad","type":"folder","default":"","extensions":["x"]},
+                {"key":"badPattern","title":"Bad","type":"string","default":"","pattern":"("},
+                {"key":"patternDefault","title":"Bad","type":"string","default":"EU",
+                 "pattern":"[a-z]+"},
+                {"key":"relative","title":"Bad","type":"folder","default":"out"},
+                {"key":"fraction","title":"Bad","type":"number","default":1.5,"integer":true},
+                {"key":"lonelyMessage","title":"Bad","type":"string","default":"",
+                 "patternMessage":"x"},
+                {"key":"patternNumber","title":"Bad","type":"number","default":1,"pattern":"1"}
+            ],
+            "inputs":[
+                {"key":"otp","title":"One-time code","type":"secret","pattern":"[0-9]{6}"},
+                {"key":"remembered","title":"Bad","type":"secret","remember":true},
+                {"key":"leak","title":"Bad","type":"text","default":"${setting:token}"}
+            ],
+            "commands":[
+                {"id":"push","title":"Push","command":"deploy",
+                 "args":["--out","${setting:outDir}"],
+                 "env":{"TOKEN":"${setting:token}","OTP":"${input:otp}"},"in":"terminal"},
+                {"id":"argLeak","title":"Bad","command":"deploy","args":["${setting:token}"],
+                 "in":"terminal"},
+                {"id":"cwdLeak","title":"Bad","command":"deploy","cwd":"${input:otp}",
+                 "in":"terminal"}
+            ]
+        }
+    }"#;
+    let plugin = Plugin::parse(raw, "0.2.500").unwrap();
+    let keys: Vec<_> = plugin.settings.iter().map(|s| s.key.as_str()).collect();
+    assert_eq!(
+        keys,
+        ["config", "outDir", "token", "notes", "region", "retries"]
+    );
+    let inputs: Vec<_> = plugin.inputs.iter().map(|i| i.key.as_str()).collect();
+    assert_eq!(inputs, ["otp"]);
+    assert!(!plugin.inputs[0].remember);
+    let commands: Vec<_> = plugin.commands.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(commands, ["push"]);
+    assert_eq!(plugin.problems.len(), 13);
+
+    let [config, out_dir, token, notes, region, retries] = &plugin.settings[..] else {
+        unreachable!()
+    };
+    assert_eq!(config.placeholder, "deploy.toml");
+    assert!(notes.multiline);
+    assert!(token.is_secret() && out_dir.is_path());
+    assert_eq!(
+        config.parse_input("/etc/deploy.toml"),
+        Ok(Json::String("/etc/deploy.toml".into()))
+    );
+    assert_eq!(config.parse_input("/etc/deploy.yaml"), Err(None));
+    assert_eq!(
+        config.parse_input("deploy.toml"),
+        Err(Some(Violation::Path))
+    );
+    assert_eq!(region.parse_input("EU"), Err(Some(Violation::Pattern)));
+    assert_eq!(
+        region.constraints.pattern_message,
+        "Use a region such as eu-1."
+    );
+    assert_eq!(
+        retries.parse_input("11"),
+        Err(Some(Violation::Range(Some(0.0), Some(10.0))))
+    );
+    assert_eq!(retries.parse_input("2.5"), Err(Some(Violation::Integer)));
+
+    // 保存的值不符合声明时回退到默认值，机密设置从不读取保存的值。
+    let saved: std::collections::BTreeMap<String, Json> = [
+        ("retries".to_owned(), Json::Number(99.0)),
+        ("region".to_owned(), Json::String("eu-2".into())),
+        ("token".to_owned(), Json::String("leaked".into())),
+    ]
+    .into();
+    assert_eq!(retries.rejected(Some(&saved)), Some(&Json::Number(99.0)));
+    assert_eq!(retries.value(Some(&saved)), &Json::Number(3.0));
+    assert_eq!(region.rejected(Some(&saved)), None);
+    assert_eq!(region.value(Some(&saved)), &Json::String("eu-2".into()));
+    assert_eq!(token.rejected(Some(&saved)), None);
+    assert_eq!(token.value(Some(&saved)), &Json::String(String::new()));
+    assert_eq!(expand_home("~/out", "/home/me/"), "/home/me/out");
+    assert_eq!(expand_home("/srv/out", "/home/me"), "/srv/out");
 }

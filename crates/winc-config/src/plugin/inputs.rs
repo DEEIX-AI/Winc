@@ -2,6 +2,7 @@
 
 use crate::Json;
 
+use super::constraints::Constraints;
 use super::settings::{Setting, SettingType, parse_option_labels, valid_key};
 use super::variables::{ContextVariable, Reference, references};
 use super::{relative_path, text_field};
@@ -26,6 +27,8 @@ pub enum InputType {
     Folder,
     /// 将要创建或覆盖的文件路径。
     SaveFile,
+    /// 机密文本，不记住也不预填。
+    Secret,
 }
 
 /// 插件声明的一个运行时输入字段。
@@ -47,10 +50,8 @@ pub struct Input {
     pub remember: bool,
     /// 文本字段的占位提示。
     pub placeholder: String,
-    /// 数值字段的下限。
-    pub min: Option<f64>,
-    /// 数值字段的上限。
-    pub max: Option<f64>,
+    /// 数值与文本的取值约束。
+    pub constraints: Constraints,
     /// 选项字段的可选值列表。
     pub options: Vec<String>,
     /// 与 `options` 对应的可选显示标签，未提供时为空。
@@ -76,6 +77,7 @@ impl Input {
             "file" => InputType::File,
             "folder" => InputType::Folder,
             "saveFile" => InputType::SaveFile,
+            "secret" => InputType::Secret,
             _ => return None,
         };
         for field in object.keys() {
@@ -88,32 +90,29 @@ impl Input {
             None => None,
         };
         let required = match kind {
-            InputType::Text | InputType::File | InputType::Folder | InputType::SaveFile => {
-                required_flag.unwrap_or(true)
-            }
+            InputType::Text
+            | InputType::File
+            | InputType::Folder
+            | InputType::SaveFile
+            | InputType::Secret => required_flag.unwrap_or(true),
             InputType::Boolean | InputType::Choice | InputType::Number => false,
         };
         let remember = match item.get("remember") {
             Some(value) => value.as_bool()?,
-            None => true,
+            None => kind != InputType::Secret,
         };
+        if kind == InputType::Secret && (remember || item.get("default").is_some()) {
+            return None;
+        }
         let placeholder = match item.get("placeholder") {
             Some(value) => crate::run::text(value)?,
             None => String::new(),
         };
-        let min = match item.get("min") {
-            Some(value) => Some(value.as_number().filter(|n| n.is_finite())?),
-            None => None,
-        };
-        let max = match item.get("max") {
-            Some(value) => Some(value.as_number().filter(|n| n.is_finite())?),
-            None => None,
-        };
-        if let (Some(min), Some(max)) = (min, max)
-            && min > max
-        {
-            return None;
-        }
+        let constraints = Constraints::parse(
+            item,
+            kind == InputType::Number,
+            matches!(kind, InputType::Text | InputType::Secret),
+        )?;
         let (options, option_labels) = if kind == InputType::Choice {
             let values = item.get("options")?.as_array()?;
             if values.is_empty() {
@@ -133,18 +132,7 @@ impl Input {
             (Vec::new(), Vec::new())
         };
         let extensions = match item.get("extensions") {
-            Some(value) => {
-                let values = value.as_array()?;
-                let mut extensions = Vec::with_capacity(values.len());
-                for item in values {
-                    let ext = crate::run::text(item)?;
-                    if !valid_extension(&ext) || extensions.contains(&ext) {
-                        return None;
-                    }
-                    extensions.push(ext);
-                }
-                extensions
-            }
+            Some(value) => parse_extensions(value)?,
             None => Vec::new(),
         };
         let default = item.get("default").cloned();
@@ -157,8 +145,7 @@ impl Input {
             required,
             remember,
             placeholder,
-            min,
-            max,
+            constraints,
             options,
             option_labels,
             extensions,
@@ -177,7 +164,11 @@ impl Input {
                 .iter()
                 .any(|setting| setting.key == key && self.takes_setting(setting.kind));
         }
-        if !self.accepts_value(value) {
+        let template = self.is_text_like()
+            && value
+                .as_str()
+                .is_some_and(|text| references(text).any(|(_, reference)| reference.is_some()));
+        if !self.accepts_type(value) || (!template && !self.accepts_value(value)) {
             return false;
         }
         if self.is_text_like()
@@ -189,7 +180,10 @@ impl Input {
                 };
                 match reference {
                     Reference::Setting(key) => {
-                        if !settings.iter().any(|setting| setting.key == key) {
+                        if !settings
+                            .iter()
+                            .any(|setting| setting.key == key && !setting.is_secret())
+                        {
                             return false;
                         }
                     }
@@ -212,7 +206,11 @@ impl Input {
             InputType::Number => kind == SettingType::Number,
             InputType::Boolean => kind == SettingType::Boolean,
             InputType::Choice => matches!(kind, SettingType::Choice | SettingType::String),
-            InputType::Text | InputType::File | InputType::Folder | InputType::SaveFile => false,
+            InputType::Text
+            | InputType::File
+            | InputType::Folder
+            | InputType::SaveFile
+            | InputType::Secret => false,
         }
     }
 
@@ -264,7 +262,8 @@ impl Input {
             | InputType::Choice
             | InputType::File
             | InputType::Folder
-            | InputType::SaveFile => value.as_str().is_some_and(|s| !s.contains('\0')),
+            | InputType::SaveFile
+            | InputType::Secret => value.as_str().is_some_and(|s| !s.contains('\0')),
             InputType::Number => value.as_number().is_some_and(f64::is_finite),
             InputType::Boolean => value.as_bool().is_some(),
         }
@@ -273,15 +272,16 @@ impl Input {
     /// 检查 JSON 值是否满足类型、数值范围与选项列表约束。
     pub fn accepts_value(&self, value: &Json) -> bool {
         match self.kind {
-            InputType::Text | InputType::File | InputType::Folder | InputType::SaveFile => {
+            InputType::Text | InputType::Secret => value
+                .as_str()
+                .is_some_and(|s| !s.contains('\0') && self.constraints.check_text(s).is_none()),
+            InputType::File | InputType::Folder | InputType::SaveFile => {
                 value.as_str().is_some_and(|s| !s.contains('\0'))
             }
             InputType::Boolean => value.as_bool().is_some(),
-            InputType::Number => value.as_number().is_some_and(|n| {
-                n.is_finite()
-                    && self.min.is_none_or(|min| n >= min)
-                    && self.max.is_none_or(|max| n <= max)
-            }),
+            InputType::Number => value
+                .as_number()
+                .is_some_and(|n| n.is_finite() && self.constraints.check_number(n).is_none()),
             InputType::Choice => value
                 .as_str()
                 .is_some_and(|text| self.options.iter().any(|option| option == text)),
@@ -290,18 +290,12 @@ impl Input {
 
     /// 检查文件路径是否满足扩展名限制，未声明扩展名时始终通过。
     pub fn matches_extension(&self, path: &str) -> bool {
-        if self.extensions.is_empty() {
-            return true;
-        }
-        let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-        let Some((stem, ext)) = name.rsplit_once('.') else {
-            return false;
-        };
-        if stem.is_empty() || ext.is_empty() {
-            return false;
-        }
-        let lower = ext.to_lowercase();
-        self.extensions.iter().any(|allowed| allowed == &lower)
+        matches_extension(&self.extensions, path)
+    }
+
+    /// 返回是否为机密输入。
+    pub fn is_secret(&self) -> bool {
+        self.kind == InputType::Secret
     }
 
     /// 返回第 `index` 个选项显示的标签，未提供 `optionLabels` 时返回选项值。
@@ -327,8 +321,12 @@ fn allowed_field(kind: InputType, field: &str) -> bool {
         field,
         "key" | "title" | "description" | "type" | "default" | "required" | "remember"
     ) || match kind {
-        InputType::Text => field == "placeholder",
-        InputType::Number => matches!(field, "min" | "max"),
+        InputType::Text => matches!(field, "placeholder" | "pattern" | "patternMessage"),
+        InputType::Secret => matches!(
+            field,
+            "placeholder" | "pattern" | "patternMessage" | "required" | "remember"
+        ),
+        InputType::Number => matches!(field, "min" | "max" | "integer"),
         InputType::Boolean | InputType::Folder => false,
         InputType::Choice => matches!(field, "options" | "optionLabels"),
         InputType::File | InputType::SaveFile => field == "extensions",
@@ -348,6 +346,36 @@ fn setting_reference(kind: InputType, value: &Json) -> Option<&str> {
         .strip_prefix("${setting:")?
         .strip_suffix('}')?;
     valid_key(key).then_some(key)
+}
+
+/// 读取不含点号的小写扩展名列表，重复或无效时返回 `None`。
+pub(super) fn parse_extensions(value: &Json) -> Option<Vec<String>> {
+    let values = value.as_array()?;
+    let mut extensions = Vec::with_capacity(values.len());
+    for item in values {
+        let ext = crate::run::text(item)?;
+        if !valid_extension(&ext) || extensions.contains(&ext) {
+            return None;
+        }
+        extensions.push(ext);
+    }
+    Some(extensions)
+}
+
+/// 检查路径的扩展名是否在 `extensions` 中，列表为空时始终通过。
+pub(super) fn matches_extension(extensions: &[String], path: &str) -> bool {
+    if extensions.is_empty() {
+        return true;
+    }
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let Some((stem, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    if stem.is_empty() || ext.is_empty() {
+        return false;
+    }
+    let lower = ext.to_lowercase();
+    extensions.iter().any(|allowed| allowed == &lower)
 }
 
 fn valid_extension(ext: &str) -> bool {

@@ -1,0 +1,217 @@
+//! 插件输入与设置字段的取值校验及其提示文字。
+
+use std::path::Path;
+
+use winc_backend::fs;
+use winc_config::Json;
+use winc_config::plugin::{self, Input, InputType, Violation};
+use winc_i18n::t;
+
+use super::{PluginFieldKind, PluginInputField, ResolvedInput, paths};
+
+/// 格式化展示在设置页「记住的值」分组中的值文字。
+pub(in crate::app) fn format_remembered_value(spec: &Input, value: &Json) -> String {
+    match (spec.kind, value) {
+        (InputType::Boolean, Json::Bool(true)) => t!("settings-plugin-remembered-true").to_owned(),
+        (InputType::Boolean, Json::Bool(false)) => {
+            t!("settings-plugin-remembered-false").to_owned()
+        }
+        (InputType::Number, Json::Number(number)) => number.to_string(),
+        (_, Json::String(text)) => spec.label_for(text).to_owned(),
+        _ => plugin::setting_text(value),
+    }
+}
+
+/// 返回约束不满足时显示的文字，文本模式优先使用清单中的说明。
+pub(in crate::app) fn violation_message(violation: Violation, pattern_message: &str) -> String {
+    match violation {
+        Violation::Range(Some(min), Some(max)) => t!(
+            "settings-plugin-input-error-range",
+            min = min.to_string(),
+            max = max.to_string()
+        ),
+        Violation::Range(Some(min), None) => {
+            t!("settings-plugin-input-error-min", min = min.to_string())
+        }
+        Violation::Range(None, Some(max)) => {
+            t!("settings-plugin-input-error-max", max = max.to_string())
+        }
+        Violation::Range(None, None) => t!("settings-plugin-invalid-value").to_owned(),
+        Violation::Integer => t!("settings-plugin-input-error-integer").to_owned(),
+        Violation::Pattern if !pattern_message.is_empty() => pattern_message.to_owned(),
+        Violation::Pattern => t!("settings-plugin-input-error-pattern").to_owned(),
+        Violation::Path => t!("settings-plugin-input-error-global-path").to_owned(),
+    }
+}
+
+fn text_value(spec: &Input, text: &str) -> Result<ResolvedInput, String> {
+    if spec.required && text.trim().is_empty() {
+        return Err(t!("settings-plugin-input-error-required").to_owned());
+    }
+    if let Some(violation) = spec.constraints.check_text(text) {
+        return Err(violation_message(
+            violation,
+            &spec.constraints.pattern_message,
+        ));
+    }
+    Ok(ResolvedInput {
+        json: Json::String(text.to_owned()),
+        substituted: text.to_owned(),
+        folder: None,
+    })
+}
+
+/// 校验字段当前的取值。全局设置的路径只检查形式，不检查是否存在。
+pub(in crate::app) fn validate_field_value(
+    field: &PluginInputField,
+    base_dir: Option<&Path>,
+) -> Result<ResolvedInput, String> {
+    if field.kind == PluginFieldKind::Setting && field.spec.is_path() {
+        let trimmed = field.text.text().trim();
+        if let Some(violation) = plugin::check_global_path(trimmed) {
+            return Err(violation_message(violation, ""));
+        }
+        if !trimmed.is_empty() && !field.spec.matches_extension(trimmed) {
+            return Err(t!(
+                "settings-plugin-input-error-extension",
+                extensions = field.spec.extensions.join(", ")
+            ));
+        }
+        return Ok(ResolvedInput {
+            json: Json::String(trimmed.to_owned()),
+            substituted: trimmed.to_owned(),
+            folder: None,
+        });
+    }
+    validate_raw(
+        &field.spec,
+        field.text.text(),
+        field.checked,
+        &field.choice,
+        base_dir,
+    )
+}
+
+/// 校验单个文本或布尔值，返回保存值与替换值，失败时返回本地化错误信息。
+pub(in crate::app) fn validate_raw(
+    spec: &Input,
+    text: &str,
+    checked: bool,
+    choice: &str,
+    base_dir: Option<&Path>,
+) -> Result<ResolvedInput, String> {
+    match spec.kind {
+        InputType::Text | InputType::Secret => text_value(spec, text),
+        InputType::Number => {
+            let number = text
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|n| n.is_finite())
+                .ok_or_else(|| t!("settings-plugin-input-error-number").to_owned())?;
+            if let Some(violation) = spec.constraints.check_number(number) {
+                return Err(violation_message(violation, ""));
+            }
+            Ok(ResolvedInput {
+                json: Json::Number(number),
+                substituted: number.to_string(),
+                folder: None,
+            })
+        }
+        InputType::Boolean => Ok(ResolvedInput {
+            json: Json::Bool(checked),
+            substituted: if checked { "true" } else { "false" }.to_owned(),
+            folder: None,
+        }),
+        InputType::Choice => {
+            if !spec.options.iter().any(|option| option == choice) {
+                return Err(t!("settings-plugin-input-error-choice").to_owned());
+            }
+            Ok(ResolvedInput {
+                json: Json::String(choice.to_owned()),
+                substituted: choice.to_owned(),
+                folder: None,
+            })
+        }
+        InputType::File | InputType::Folder | InputType::SaveFile => {
+            path_value(spec, text, base_dir)
+        }
+    }
+}
+
+fn path_value(spec: &Input, text: &str, base_dir: Option<&Path>) -> Result<ResolvedInput, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        if spec.required {
+            return Err(t!("settings-plugin-input-error-required").to_owned());
+        }
+        return Ok(ResolvedInput {
+            json: Json::String(String::new()),
+            substituted: String::new(),
+            folder: None,
+        });
+    }
+    let Some((fs_path, native)) = paths::resolve_input_path(trimmed, base_dir) else {
+        return Err(t!("settings-plugin-input-error-path").to_owned());
+    };
+    let extension_error = || {
+        t!(
+            "settings-plugin-input-error-extension",
+            extensions = spec.extensions.join(", ")
+        )
+    };
+    let mut folder = None;
+    match spec.kind {
+        InputType::File => {
+            if !spec.matches_extension(trimmed) {
+                return Err(extension_error());
+            }
+            if !fs::is_file(&fs_path) {
+                return Err(t!("settings-plugin-input-error-file-missing").to_owned());
+            }
+        }
+        InputType::Folder => {
+            if !fs::is_dir(&fs_path) {
+                return Err(t!("settings-plugin-input-error-folder-missing").to_owned());
+            }
+            folder = Some(fs_path);
+        }
+        _ => {
+            if trimmed.ends_with(['/', '\\']) || fs::is_dir(&fs_path) {
+                return Err(t!("settings-plugin-input-error-save-folder").to_owned());
+            }
+            if !spec.matches_extension(trimmed) {
+                return Err(extension_error());
+            }
+        }
+    }
+    Ok(ResolvedInput {
+        json: Json::String(trimmed.to_owned()),
+        substituted: native,
+        folder,
+    })
+}
+
+/// 校验来自状态文件的单个 JSON 值。
+pub(in crate::app) fn validate_json_input(
+    spec: &Input,
+    value: &Json,
+    base_dir: Option<&Path>,
+) -> Result<ResolvedInput, String> {
+    if !spec.accepts_type(value) {
+        return Err(t!("settings-plugin-invalid-value").to_owned());
+    }
+    match spec.kind {
+        InputType::Boolean => {
+            validate_raw(spec, "", value.as_bool().unwrap_or(false), "", base_dir)
+        }
+        InputType::Choice => validate_raw(spec, "", false, value.as_str().unwrap_or(""), base_dir),
+        InputType::Number => {
+            let text = value
+                .as_number()
+                .map_or_else(String::new, |n| n.to_string());
+            validate_raw(spec, &text, false, "", base_dir)
+        }
+        _ => validate_raw(spec, value.as_str().unwrap_or(""), false, "", base_dir),
+    }
+}

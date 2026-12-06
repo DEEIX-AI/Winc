@@ -61,6 +61,8 @@ pub(crate) struct PluginCommand {
     /// 命令引用的输入字段，按插件清单中的声明顺序排列。
     pub(crate) inputs: Vec<plugin::Input>,
     pub(in crate::app) values: BTreeMap<String, String>,
+    /// 取值为路径的设置键，本机运行时展开其中开头的 `~/`。
+    pub(in crate::app) path_settings: std::collections::BTreeSet<String>,
     pub(in crate::app) platforms: Platforms,
     pub(in crate::app) broad: bool,
     pub(in crate::app) needs_file: bool,
@@ -187,6 +189,14 @@ impl Contributions {
                 problems,
             );
             let saved = config.plugins_settings.get(&plugin.id);
+            for setting in &plugin.settings {
+                if setting.rejected(saved).is_some() {
+                    problems.push(t!(
+                        "settings-plugin-setting-rejected",
+                        key = setting.key.as_str()
+                    ));
+                }
+            }
             let values: BTreeMap<_, _> = plugin
                 .settings
                 .iter()
@@ -250,6 +260,12 @@ impl Contributions {
                         platforms,
                         broad: grants.contains(&Permission::Process),
                         values: values.clone(),
+                        path_settings: plugin
+                            .settings
+                            .iter()
+                            .filter(|setting| setting.is_path())
+                            .map(|setting| setting.key.clone())
+                            .collect(),
                         needs_file: command_references(command).any(|reference| {
                             matches!(
                                 reference,

@@ -10,6 +10,8 @@ const PLUGIN_INPUT_LABEL_W: f32 = 148.0;
 const PLUGIN_INPUT_BROWSE_W: f32 = 72.0;
 /// 路径输入框与浏览按钮的间距（逻辑像素）。
 const PLUGIN_INPUT_BROWSE_GAP: f32 = 8.0;
+/// 多行输入框每增加一行增加的高度（逻辑像素）。
+const PLUGIN_INPUT_LINE_H: f32 = 20.0;
 /// 副标题行和字段下方说明或错误行的高度（逻辑像素）。
 const PLUGIN_INPUT_SUB_H: f32 = 18.0;
 /// 分组卡片的水平内边距（逻辑像素）。
@@ -62,6 +64,10 @@ pub struct PluginInputRowLayout {
 pub struct PluginInputRowSpec {
     /// 是否显示右侧浏览按钮。
     pub browse: bool,
+    /// 输入框显示的文字行数，单行控件为 1。
+    pub lines: usize,
+    /// 是否因条件不成立而隐藏，隐藏的行不占高度。
+    pub hidden: bool,
     /// 是否有说明文字。
     pub has_description: bool,
     /// 是否有校验错误文字。
@@ -137,9 +143,14 @@ pub struct PluginInputLayout {
 type RawRow = (Rect, Rect, Rect, Option<Rect>, Option<Rect>, Option<Rect>);
 
 fn layout_row(spec: PluginInputRowSpec, row_x: f32, row_w: f32, row_top: f32) -> (RawRow, f32) {
+    if spec.hidden {
+        let empty = Rect::new(row_x, row_top, 0.0, 0.0);
+        return ((empty, empty, empty, None, None, None), row_top);
+    }
     let label_w = PLUGIN_INPUT_LABEL_W.min((row_w * 0.36).max(80.0));
     let cx = row_x + label_w + DIALOG_LABEL_GAP;
     let cw = (row_w - label_w - DIALOG_LABEL_GAP).max(0.0);
+    let field_h = DIALOG_FIELD_H + spec.lines.saturating_sub(1) as f32 * PLUGIN_INPUT_LINE_H;
     let label = Rect::new(row_x, row_top, label_w, DIALOG_FIELD_H);
     let (control, browse) = if let Some(button_w) = spec.button_width {
         (
@@ -157,9 +168,9 @@ fn layout_row(spec: PluginInputRowSpec, row_x: f32, row_w: f32, row_top: f32) ->
         );
         (field, Some(button))
     } else {
-        (Rect::new(cx, row_top, cw, DIALOG_FIELD_H), None)
+        (Rect::new(cx, row_top, cw, field_h), None)
     };
-    let mut sub_y = row_top + DIALOG_FIELD_H;
+    let mut sub_y = control.bottom();
     let error = spec.has_error.then(|| {
         let rect = Rect::new(cx, sub_y + 2.0, cw, PLUGIN_INPUT_SUB_H);
         sub_y = rect.bottom();
@@ -293,7 +304,7 @@ impl PluginInputLayout {
         let mut visible_cap_h = 0.0f32;
         if group_specs.is_empty() {
             for (i, &spec) in specs.iter().enumerate() {
-                if i > 0 {
+                if i > 0 && !spec.hidden {
                     content_y += DIALOG_GAP;
                 }
                 let (row, end_y) = layout_row(spec, 0.0, inner, content_y);
@@ -306,7 +317,7 @@ impl PluginInputLayout {
         } else {
             let leading_end = group_specs[0].start.min(specs.len());
             for (i, &spec) in specs.iter().enumerate().take(leading_end) {
-                if i > 0 {
+                if i > 0 && !spec.hidden {
                     content_y += DIALOG_GAP;
                 }
                 let (row, end_y) = layout_row(spec, 0.0, inner, content_y);
@@ -323,6 +334,14 @@ impl PluginInputLayout {
                 if start >= end {
                     continue;
                 }
+                if specs[start..end].iter().all(|spec| spec.hidden) {
+                    for &spec in &specs[start..end] {
+                        raw_rows.push(layout_row(spec, PLUGIN_GROUP_PAD_X, 0.0, content_y).0);
+                    }
+                    let empty = Rect::new(0.0, content_y, 0.0, 0.0);
+                    raw_groups.push((empty, empty, empty));
+                    continue;
+                }
                 if content_y > 0.0 {
                     content_y += PLUGIN_GROUP_GAP;
                 }
@@ -331,10 +350,12 @@ impl PluginInputLayout {
                 content_y = sub.bottom() + 6.0;
                 let card_top = content_y;
                 content_y += PLUGIN_GROUP_PAD_Y;
+                let mut first = true;
                 for (i, &spec) in specs.iter().enumerate().take(end).skip(start) {
-                    if i > start {
+                    if !first && !spec.hidden {
                         content_y += DIALOG_GAP;
                     }
+                    first &= spec.hidden;
                     let (row, end_y) = layout_row(spec, PLUGIN_GROUP_PAD_X, group_row_w, content_y);
                     content_y = end_y;
                     if i < PLUGIN_INPUT_MAX_VISIBLE {

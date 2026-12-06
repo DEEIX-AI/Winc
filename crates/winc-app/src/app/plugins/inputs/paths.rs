@@ -33,7 +33,12 @@ pub(crate) fn resolve_input_path(typed: &str, base: Option<&Path>) -> Option<(Pa
             return resolve_wsl_path(trimmed, base, &at);
         }
     }
-    let path = Path::new(trimmed);
+    let home = std::env::home_dir();
+    let expanded = match home.as_deref().and_then(Path::to_str) {
+        Some(home) => winc_config::plugin::expand_home(trimmed, home),
+        None => trimmed.to_owned(),
+    };
+    let path = Path::new(&expanded);
     let resolved = if path.is_absolute() {
         normalize_local(path)
     } else {

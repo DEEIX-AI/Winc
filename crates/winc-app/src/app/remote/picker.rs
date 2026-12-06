@@ -26,7 +26,7 @@ use winit::keyboard::{Key, NamedKey};
 
 use super::{After, parse_destination};
 use crate::app::animation::Card;
-use crate::app::workspace::files::Pick;
+use crate::app::workspace::files::{Pick, PickField};
 use crate::app::workspace::project::opens_on_host;
 use crate::app::{App, Focus, UserEvent};
 use crate::field::TextField;
@@ -359,7 +359,10 @@ impl App {
         field: usize,
     ) {
         let dir = if dir.is_empty() { "/".to_owned() } else { dir };
-        let pick = Pick::PluginInputFolder { field, dir: None };
+        let pick = Pick::PluginInputFolder {
+            field: PickField::Input(field),
+            dir: None,
+        };
         self.show_remote_picker(
             Stage::Browse {
                 target: Some(target),

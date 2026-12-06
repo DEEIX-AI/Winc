@@ -122,8 +122,20 @@ impl App {
         {
             return false;
         }
+        let home = (winc_backend::locate(&folder).is_none() && kind != ShellKind::Wsl)
+            .then(std::env::home_dir)
+            .flatten()
+            .and_then(|home| home.to_str().map(str::to_owned));
         let get = |reference: Reference<'_>| match reference {
-            Reference::Setting(key) => command.values.get(key).cloned(),
+            Reference::Setting(key) => {
+                let value = command.values.get(key)?;
+                Some(match &home {
+                    Some(home) if command.path_settings.contains(key) => {
+                        winc_config::plugin::expand_home(value, home)
+                    }
+                    _ => value.clone(),
+                })
+            }
             Reference::Input(key) => inputs.get(key).map(|item| item.substituted.clone()),
             Reference::Context(variable) => at.value(variable),
             Reference::Unknown(_) => None,

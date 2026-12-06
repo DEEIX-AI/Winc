@@ -7,6 +7,7 @@ use winc_i18n::t;
 use crate::{Json, compare_versions, run};
 
 mod command;
+mod constraints;
 mod dialogs;
 mod git;
 mod inputs;
@@ -21,6 +22,7 @@ mod snippets;
 mod variables;
 
 pub use command::{Command, CommandOutput, CommandSave, CommandStdin};
+pub use constraints::{Constraints, TextPattern, Violation, check_global_path};
 pub use dialogs::{
     Dialog, DialogButtonRow, DialogField, DialogFooter, DialogFooterButton, MAX_DIALOG_FIELDS,
     MAX_DIALOG_FOOTER_RIGHT, MAX_DIALOGS,
@@ -37,7 +39,7 @@ pub use permissions::{Permission, permits, permits_tool, plain_program, windows_
 pub use platforms::{Platform, Platforms};
 pub use problem_pattern::{ProblemMatch, ProblemPattern};
 pub(crate) use settings::valid_key;
-pub use settings::{Setting, SettingType, setting_text};
+pub use settings::{Setting, SettingType, expand_home, setting_text};
 pub use snippets::{Keybinding, KeybindingTarget, SnippetFile, SnippetSpec, parse_snippets};
 pub use variables::{ContextVariable, Reference, references, substitute, tool_command};
 
@@ -288,6 +290,7 @@ impl Plugin {
                     platforms,
                     &mut plugin.problems,
                 );
+                plugin.validate_secret_references();
                 plugin.validate_programs();
             } else {
                 plugin.problems.push(invalid("contributes"));
@@ -305,6 +308,64 @@ impl Plugin {
 }
 
 impl Plugin {
+    /// 机密设置与机密输入只能出现在命令的 `env` 值中，其他位置的引用使条目无效。
+    fn validate_secret_references(&mut self) {
+        let settings = &self.settings;
+        let inputs = &self.inputs;
+        let secret = |text: &str| {
+            references(text).any(|(_, reference)| match reference {
+                Some(Reference::Setting(key)) => settings
+                    .iter()
+                    .any(|setting| setting.key == key && setting.is_secret()),
+                Some(Reference::Input(key)) => inputs
+                    .iter()
+                    .any(|input| input.key == key && input.is_secret()),
+                _ => false,
+            })
+        };
+        let problems = &mut self.problems;
+        for (field, tools) in [
+            ("languageServers", &mut self.language_servers),
+            ("formatters", &mut self.formatters),
+            ("fixers", &mut self.fixers),
+        ] {
+            tools.retain(|tool| {
+                let keep = !secret(&tool.command);
+                if !keep {
+                    problems.push(t!(
+                        "config-plugin-secret-reference",
+                        field = field,
+                        command = tool.command.as_str()
+                    ));
+                }
+                keep
+            });
+        }
+        self.commands.retain(|command| {
+            let output_path = match &command.output {
+                CommandOutput::Open { path } => Some(path.as_str()),
+                _ => None,
+            };
+            let field = if secret(&command.run.command) {
+                "command"
+            } else if command.run.args.iter().any(|arg| secret(arg)) {
+                "args"
+            } else if command.run.cwd.as_deref().is_some_and(secret) {
+                "cwd"
+            } else if output_path.is_some_and(secret) {
+                "output"
+            } else {
+                return true;
+            };
+            problems.push(t!(
+                "config-plugin-secret-reference",
+                field = field,
+                command = command.id.as_str()
+            ));
+            false
+        });
+    }
+
     fn validate_programs(&mut self) {
         let keep = |field: &str,
                     line: &str,

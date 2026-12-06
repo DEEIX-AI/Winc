@@ -193,6 +193,8 @@ pub(super) fn apply(plugin: &mut Plugin, locales: &LocaleTables, locale: Locale)
     for setting in &mut plugin.settings {
         resolve(&mut setting.title, problems);
         resolve(&mut setting.description, problems);
+        resolve(&mut setting.placeholder, problems);
+        resolve(&mut setting.constraints.pattern_message, problems);
         for label in &mut setting.option_labels {
             resolve(label, problems);
         }
@@ -201,6 +203,7 @@ pub(super) fn apply(plugin: &mut Plugin, locales: &LocaleTables, locale: Locale)
         resolve(&mut input.title, problems);
         resolve(&mut input.description, problems);
         resolve(&mut input.placeholder, problems);
+        resolve(&mut input.constraints.pattern_message, problems);
         for label in &mut input.option_labels {
             resolve(label, problems);
         }
