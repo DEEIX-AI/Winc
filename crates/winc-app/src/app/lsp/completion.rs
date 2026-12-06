@@ -124,6 +124,14 @@ pub(super) struct Resolving {
     applied: Option<u64>,
 }
 
+/// 等待服务器补齐插入文本和附加修改的片段候选。
+#[derive(Clone)]
+pub(super) struct ResolvingSnippet {
+    origin: Origin,
+    cursor: Cursor,
+    item: CompletionItem,
+}
+
 /// 语言服务器的补全列表状态。
 #[derive(Default)]
 pub(super) struct CompletionState {
@@ -249,9 +257,12 @@ impl App {
         }
         let active = self.lsp.completion.list.is_some()
             || self.lsp.completion.due.is_some()
-            || (self.lsp.sessions.values())
-                .any(|session| session.requests.contains_key(&Lane::Completion));
+            || (self.lsp.sessions.values()).any(|session| {
+                session.requests.contains_key(&Lane::Completion)
+                    || session.requests.contains_key(&Lane::ResolveSnippet)
+            });
         if active {
+            self.cancel_lsp(Lane::ResolveSnippet);
             self.dismiss_lsp_completion();
         }
         active
@@ -274,7 +285,10 @@ impl App {
 
     /// 当前有一个可补全的普通光标时返回有界前缀。
     fn completion_cursor(&self) -> Option<Cursor> {
-        if self.focus != crate::app::Focus::Editor
+        if matches!(
+            self.preview.markdown.suggest.at,
+            Some((_, _, Kind::SnippetChoice))
+        ) || self.focus != crate::app::Focus::Editor
             || !self.vim_typing()
             || self.modal_open()
             || self.overlays.picker.open
@@ -358,8 +372,9 @@ impl App {
         for (key, from, completion) in lists {
             incomplete |= completion.incomplete;
             let source = (key, from);
-            let usable = (completion.items.into_iter())
-                .filter(|item| item.insert_text_format != Some(2))
+            let usable = completion
+                .items
+                .into_iter()
                 .filter_map(|item| converted(item, &text, from, encoding))
                 .map(|item| (item, source.clone()));
             items.extend(usable);
@@ -446,11 +461,32 @@ impl App {
             encoding: list.encoding,
             extra,
         };
-        let resolve = self.lsp_server_resolves(&source.0) && item.additional_text_edits.is_empty();
+        self.cancel_lsp(Lane::ResolveSnippet);
+        let snippet = item.insert_text_format == Some(2);
+        let needs_insert = snippet && item.text_edit.is_none() && item.insert_text.is_none();
+        let resolve = self.lsp_server_resolves(&source.0)
+            && (item.additional_text_edits.is_empty() || needs_insert);
         // 候选已换算为列表的编码，补充时按服务器自己的编码发回。
         let request = resolve
             .then(|| converted(item.clone(), &origin.text, origin.encoding, source.1))
             .flatten();
+        if snippet {
+            if let Some(request) = request {
+                let pending = ResolvingSnippet {
+                    origin: origin.clone(),
+                    cursor,
+                    item: item.clone(),
+                };
+                let feature = Feature::ResolveSnippet(Box::new(pending));
+                if self.request_lsp_to(cursor.doc, source.0, feature, move |_, _| {
+                    Some(Request::Resolve(Box::new(request.clone())))
+                }) {
+                    return;
+                }
+            }
+            self.apply_lsp_completion(&origin, cursor, item);
+            return;
+        }
         let Some((accepted, span, applied)) = self.apply_lsp_completion(&origin, cursor, item)
         else {
             return;
@@ -514,12 +550,23 @@ impl App {
                 item.insert_text.unwrap_or(item.label),
             )
         };
+        let snippet = item.insert_text_format == Some(2);
         let mut combined = Vec::with_capacity(item.additional_text_edits.len() + 1);
         for edit in item.additional_text_edits {
             let at = origin.additional(edit.range)?;
             combined.push(protocol_edit(&rope, encoding, at, edit.new_text)?);
         }
         let other = edits::changes(&rope, encoding, combined.clone())?;
+        if snippet {
+            self.insert_code_snippet(&inserted, Some(span.clone()), other)?;
+            let doc = self.editor.active()?;
+            self.lsp.completion.seen = Some((doc.id, doc.revision, doc.selection.head));
+            return Some((
+                rope,
+                span,
+                (doc.revision != cursor.revision).then_some(doc.revision),
+            ));
+        }
         let shift: isize = other
             .iter()
             .filter(|change| change.start < span.start)
@@ -543,6 +590,33 @@ impl App {
         self.relayout();
         self.request_redraw();
         Some((rope, span, applied))
+    }
+
+    /// 合并延迟补齐的字段，并在接受候选时的位置仍有效时插入片段。
+    pub(super) fn lsp_snippet_resolved(
+        &mut self,
+        pending: ResolvingSnippet,
+        from: PositionEncoding,
+        resolved: Option<CompletionItem>,
+    ) {
+        let ResolvingSnippet {
+            origin,
+            cursor,
+            mut item,
+        } = pending;
+        if self.completion_cursor() != Some(cursor) {
+            return;
+        }
+        if let Some(resolved) =
+            resolved.and_then(|resolved| converted(resolved, &origin.text, from, origin.encoding))
+        {
+            item.text_edit = item.text_edit.or(resolved.text_edit);
+            item.insert_text = item.insert_text.or(resolved.insert_text);
+            if item.additional_text_edits.is_empty() {
+                item.additional_text_edits = resolved.additional_text_edits;
+            }
+        }
+        self.apply_lsp_completion(&origin, cursor, item);
     }
 
     /// 应用服务器延迟补充的附加修改，范围逐次映射过接受候选之后的每一次修改。

@@ -191,6 +191,20 @@ fn reader_validates_the_whole_frame_and_keeps_first_rpc_fields() {
     );
 }
 
+#[test]
+fn initialize_advertises_snippet_support() {
+    let message = writer::initialize("file:///work", FOLDER, None, true);
+    assert!(
+        params(&message)
+            .field("capabilities")
+            .and_then(|v| v.field("textDocument"))
+            .and_then(|v| v.field("completion"))
+            .and_then(|v| v.field("completionItem"))
+            .and_then(|v| v.field("snippetSupport"))
+            .is_some_and(Value::is_true)
+    );
+}
+
 /// 初始化请求声明补全说明的两种格式、可延迟获取的字段和文档高亮，并原样带上初始化选项。
 #[test]
 fn initialize_declares_completion_documentation_and_highlights() {

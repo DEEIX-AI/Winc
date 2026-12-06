@@ -16,6 +16,7 @@ mod interactive;
 mod remote;
 mod rename;
 mod settings;
+mod snippet;
 mod windows;
 
 /// 等待协议事件的测试时限（5 秒）。

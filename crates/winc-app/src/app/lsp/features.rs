@@ -52,6 +52,8 @@ pub(super) enum Lane {
     Symbols,
     /// 可见范围的语义标记。
     SemanticRange,
+    /// 等待补齐的片段候选。
+    ResolveSnippet,
     /// 可见范围的内联提示。
     InlayHints,
     /// 鼠标所停的内联提示的详情。
@@ -73,6 +75,8 @@ pub(super) enum Feature {
     Completion,
     /// 获取已插入候选的附加修改。每次接受候选各自等待应答，继续输入和再次接受都不取消。
     ResolveCompletion(Box<completion::Resolving>),
+    /// 获取片段候选缺少的插入内容和附加修改。
+    ResolveSnippet(Box<completion::ResolvingSnippet>),
     /// 获取补全列表中选中候选的说明。
     CompletionDoc {
         /// 候选所属列表的序号。
@@ -128,6 +132,7 @@ impl Feature {
             Self::Signature => Lane::Signature,
             Self::Completion => Lane::Completion,
             Self::ResolveCompletion(_) | Self::PullDiagnostics => return None,
+            Self::ResolveSnippet(_) => Lane::ResolveSnippet,
             Self::CompletionDoc { .. } => Lane::CompletionDoc,
             Self::Actions => Lane::Actions,
             Self::CardActions(_) => Lane::CardActions,
@@ -601,6 +606,14 @@ impl App {
                 }
                 return;
             }
+            Feature::ResolveSnippet(pending) => {
+                let item = match result {
+                    Ok(Response::Resolved(item)) => Some(*item),
+                    _ => None,
+                };
+                self.lsp_snippet_resolved(*pending, encoding, item);
+                return;
+            }
             // 说明属于候选列表，由列表序号核对；列表随输入本地筛选时版本已变，说明仍然有效。
             Feature::CompletionDoc { serial, index } => {
                 let item = match result {
@@ -684,6 +697,7 @@ impl App {
             | Feature::Symbols
             | Feature::CardActions(_)
             | Feature::ResolveCompletion(_)
+            | Feature::ResolveSnippet(_)
             | Feature::CompletionDoc { .. }
             | Feature::Highlights { .. }
             | Feature::InlayHints(_)
