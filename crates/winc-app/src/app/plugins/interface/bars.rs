@@ -351,7 +351,8 @@ impl App {
                     &self.interface_input(at, self.plugin_command_context_at(at).platform()),
                 )
             {
-                self.run_interface_target(button.entry.target.clone(), at);
+                let force = self.alt_held();
+                self.run_interface_target(button.entry.target.clone(), at, force);
             }
         }
         self.request_redraw();

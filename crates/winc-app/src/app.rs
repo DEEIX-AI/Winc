@@ -545,6 +545,8 @@ pub enum Focus {
     GitPanel,
     /// 功能对话框（新建工作树）里的输入框。
     Dialog,
+    /// 插件运行时输入对话框。
+    PluginInput,
 }
 
 impl Focus {

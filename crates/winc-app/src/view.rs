@@ -34,6 +34,7 @@ mod fields;
 mod git;
 mod overlays;
 mod plugin_buttons;
+mod plugin_input;
 mod popover;
 mod popup_menu;
 pub(crate) mod preview;
@@ -264,6 +265,14 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     // 关闭后淡出期间仍继续绘制（`SettingsState::motion`）。
     if app.settings.open {
         settings::draw(app, frame);
+        if app.overlays.plugin_input.is_some() {
+            plugin_input::draw(app, frame);
+        }
+        draw_modal(app, frame);
+        return;
+    }
+    if app.overlays.plugin_input.is_some() {
+        plugin_input::draw(app, frame);
         draw_modal(app, frame);
         return;
     }

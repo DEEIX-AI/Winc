@@ -145,7 +145,7 @@ impl App {
         // 辅助栏的「搜索」标签、在文件中查找的对话框等部件遮挡时不上报。
         if matches!(button, MouseButton::Middle | MouseButton::Right)
             && !self.settings.open
-            && self.overlays.form_dialog.is_none()
+            && !self.overlays.has_dialog()
             && self.terminal_view().contains(x, y)
             && !self
                 .terminal_find_bar()
@@ -164,7 +164,7 @@ impl App {
         // 中键在编辑区的文字上拖动时进行列选择，效果等同于 `⇧⌥` 拖动。
         if button == MouseButton::Middle
             && !self.settings.open
-            && self.overlays.form_dialog.is_none()
+            && !self.overlays.has_dialog()
             && !self.overlays.picker.open
             && l.text.contains(x, y)
             && self.active_shows_text()
@@ -176,7 +176,7 @@ impl App {
         // 差异里可编辑一侧的文字上同样框出一列。
         if button == MouseButton::Middle
             && !self.settings.open
-            && self.overlays.form_dialog.is_none()
+            && !self.overlays.has_dialog()
             && !self.overlays.picker.open
             && self.over_diff_editable(x, y)
         {
@@ -250,6 +250,10 @@ impl App {
             self.git.changes.popup = None;
         }
 
+        if self.overlays.plugin_input.is_some() {
+            self.click_plugin_input(x, y);
+            return;
+        }
         // 设置浮层位于最上层，打开时所有点击都先交给它。
         if self.settings.open {
             self.click_settings(x, y);

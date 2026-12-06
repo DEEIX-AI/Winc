@@ -43,7 +43,7 @@ pub(crate) enum RunButton {
 }
 
 /// 一个运行配置和它所属的目录。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RunEntry {
     /// 配置所属的目录（打开的目录或附加的目录）：相对的工作目录相对于它，用户同意运行的记录
     /// 也按它区分。
@@ -801,6 +801,17 @@ impl App {
             t.active = to;
             self.forget_terminal_tab(old);
         }
+    }
+}
+
+#[cfg(test)]
+impl super::TerminalPanel {
+    /// 测试用：返回等待启动的运行配置列表。
+    pub(crate) fn queued_run_configs(&self) -> Vec<&winc_config::RunConfig> {
+        self.run_queue
+            .iter()
+            .map(|start| &start.entry.config)
+            .collect()
     }
 }
 

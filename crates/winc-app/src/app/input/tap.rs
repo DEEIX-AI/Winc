@@ -51,7 +51,7 @@ impl App {
     /// 单按了一次修饰键 `bit`：与上一次同键且间隔不超过 [`DOUBLE_TAP`] 时执行对应的命令。
     fn tap(&mut self, bit: Mods) {
         // 设置浮层和对话框是模态的，快捷键不传到下层。
-        if self.settings.open || self.overlays.form_dialog.is_some() {
+        if self.settings.open || self.overlays.has_dialog() {
             return;
         }
         let now = Instant::now();

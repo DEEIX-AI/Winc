@@ -42,6 +42,33 @@ pub enum Pick {
     DevelopmentPluginFolder,
     /// 安装插件压缩包。
     PluginArchive,
+    /// 插件运行时输入选择已有文件。
+    PluginInputFile {
+        /// 字段在对话框中的序号。
+        field: usize,
+        /// 起始目录。
+        dir: Option<PathBuf>,
+        /// 允许的扩展名列表。
+        extensions: Box<[String]>,
+    },
+    /// 插件运行时输入选择已有文件夹。
+    PluginInputFolder {
+        /// 字段在对话框中的序号。
+        field: usize,
+        /// 起始目录。
+        dir: Option<PathBuf>,
+    },
+    /// 插件运行时输入选择保存文件路径。
+    PluginInputSaveFile {
+        /// 字段在对话框中的序号。
+        field: usize,
+        /// 起始目录。
+        dir: Option<PathBuf>,
+        /// 默认文件名。
+        name: Box<str>,
+        /// 允许的扩展名列表。
+        extensions: Box<[String]>,
+    },
 }
 
 impl Pick {
@@ -58,6 +85,7 @@ impl Pick {
                 | Pick::WorktreeFolder
                 | Pick::AddFolder
                 | Pick::Download(_)
+                | Pick::PluginInputFolder { .. }
         )
     }
 }
@@ -85,6 +113,10 @@ impl App {
             Pick::KeyFile => (String::new(), crate::app::remote::key_dir()),
             Pick::SaveProject => self.project_save_place(),
             Pick::ExportSettings => (EXPORTED_SETTINGS.to_owned(), None),
+            Pick::PluginInputFile { dir, .. } | Pick::PluginInputFolder { dir, .. } => {
+                (String::new(), dir.clone())
+            }
+            Pick::PluginInputSaveFile { dir, name, .. } => (name.to_string(), dir.clone()),
             Pick::Open
             | Pick::OpenFolder
             | Pick::WslFolder(_)
@@ -107,11 +139,22 @@ impl App {
             let Some(window) = self.window.handle.clone() else {
                 return;
             };
+            let ext_owned: Vec<String> = match &kind {
+                Pick::PluginInputFile { extensions, .. }
+                | Pick::PluginInputSaveFile { extensions, .. } => extensions.to_vec(),
+                _ => Vec::new(),
+            };
+            let ext_refs: Vec<&str> = ext_owned.iter().map(String::as_str).collect();
             let panel = match &kind {
                 Pick::Open | Pick::BackgroundImage | Pick::KeyFile => Panel::Open {
                     files: true,
                     dir: dir.as_deref(),
                     types: &[],
+                },
+                Pick::PluginInputFile { .. } => Panel::Open {
+                    files: true,
+                    dir: dir.as_deref(),
+                    types: &ext_refs,
                 },
                 Pick::PluginArchive => Panel::Open {
                     files: true,
@@ -135,7 +178,8 @@ impl App {
                 | Pick::WslFolder(_)
                 | Pick::WorktreeFolder
                 | Pick::AddFolder
-                | Pick::Download(_) => Panel::Open {
+                | Pick::Download(_)
+                | Pick::PluginInputFolder { .. } => Panel::Open {
                     files: false,
                     dir: dir.as_deref(),
                     types: &[],
@@ -143,6 +187,12 @@ impl App {
                 Pick::SaveAs(_) | Pick::SaveProject | Pick::ExportSettings => Panel::Save {
                     name: &name,
                     dir: dir.as_deref(),
+                    types: &[],
+                },
+                Pick::PluginInputSaveFile { .. } => Panel::Save {
+                    name: &name,
+                    dir: dir.as_deref(),
+                    types: &ext_refs,
                 },
             };
 
@@ -159,6 +209,14 @@ impl App {
         #[cfg(all(unix, not(target_os = "macos")))]
         {
             use crate::portal::Choose;
+            let ext_owned: Vec<String> = match &kind {
+                Pick::PluginInputFile { extensions, .. }
+                | Pick::PluginInputSaveFile { extensions, .. } => extensions.to_vec(),
+                _ => Vec::new(),
+            };
+            let ext_refs: Vec<&str> = ext_owned.iter().map(String::as_str).collect();
+            let ext_filter = (!ext_refs.is_empty())
+                .then_some((t!("settings-plugin-input-filter"), ext_refs.as_slice()));
             // 门户的面板只能选文件或者只能选目录：「打开…」选文件，目录从「打开目录…」选。
             let (choose, title) = match &kind {
                 Pick::Open | Pick::BackgroundImage => {
@@ -169,6 +227,30 @@ impl App {
                     };
                     (choose, t!("cmd-open-file"))
                 }
+                Pick::PluginInputFile { .. } => (
+                    Choose::Open {
+                        directory: false,
+                        dir: dir.as_deref(),
+                        types: ext_filter,
+                    },
+                    t!("settings-plugin-input-choose-file"),
+                ),
+                Pick::PluginInputFolder { .. } => (
+                    Choose::Open {
+                        directory: true,
+                        dir: dir.as_deref(),
+                        types: None,
+                    },
+                    t!("settings-plugin-input-choose-folder"),
+                ),
+                Pick::PluginInputSaveFile { .. } => (
+                    Choose::Save {
+                        name: &name,
+                        dir: dir.as_deref(),
+                        types: ext_filter,
+                    },
+                    t!("settings-plugin-input-save-file"),
+                ),
                 Pick::PluginFolder | Pick::DevelopmentPluginFolder | Pick::PluginArchive => {
                     let directory = !matches!(kind, Pick::PluginArchive);
                     let title = match kind {
@@ -243,6 +325,7 @@ impl App {
                     Choose::Save {
                         name: &name,
                         dir: dir.as_deref(),
+                        types: None,
                     },
                     t!("cmd-save-as"),
                 ),
@@ -250,6 +333,7 @@ impl App {
                     Choose::Save {
                         name: &name,
                         dir: dir.as_deref(),
+                        types: None,
                     },
                     t!("cmd-save-project-as"),
                 ),
@@ -257,6 +341,7 @@ impl App {
                     Choose::Save {
                         name: &name,
                         dir: dir.as_deref(),
+                        types: None,
                     },
                     t!("cmd-export-settings"),
                 ),
@@ -293,6 +378,9 @@ impl App {
                 Pick::PluginArchive => t!("settings-plugin-pick-archive"),
                 Pick::ImportSettings => t!("cmd-import-settings"),
                 Pick::Download(_) => t!("menu-download"),
+                Pick::PluginInputFile { .. } => t!("settings-plugin-input-choose-file"),
+                Pick::PluginInputFolder { .. } => t!("settings-plugin-input-choose-folder"),
+                Pick::PluginInputSaveFile { .. } => t!("settings-plugin-input-save-file"),
             };
             // 对话框标题不带省略号，打开期间窗口由 `DialogOwner` 禁用。
             let mut dialog = rfd::FileDialog::new().set_title(title.trim_end_matches('…'));
@@ -315,6 +403,13 @@ impl App {
                 };
                 dialog = dialog.add_filter(filter, SETTINGS_EXTENSIONS);
             }
+            if let Pick::PluginInputFile { extensions, .. }
+            | Pick::PluginInputSaveFile { extensions, .. } = &kind
+                && !extensions.is_empty()
+            {
+                let refs: Vec<&str> = extensions.iter().map(String::as_str).collect();
+                dialog = dialog.add_filter(t!("settings-plugin-input-filter"), &refs);
+            }
             // 对话框有自己的消息循环，在后台线程上等待关闭，事件循环正常运行。
             std::thread::spawn(move || {
                 // 从发行版内用户的主目录开始，查不到时从根目录开始。查询可能要等发行版启动，
@@ -335,7 +430,8 @@ impl App {
                     | Pick::OpenProject
                     | Pick::ImportTheme
                     | Pick::PluginArchive
-                    | Pick::ImportSettings => dialog.pick_file(),
+                    | Pick::ImportSettings
+                    | Pick::PluginInputFile { .. } => dialog.pick_file(),
                     Pick::OpenFolder
                     | Pick::PluginFolder
                     | Pick::DevelopmentPluginFolder
@@ -343,10 +439,12 @@ impl App {
                     | Pick::WslFolder(_)
                     | Pick::WorktreeFolder
                     | Pick::AddFolder
-                    | Pick::Download(_) => dialog.pick_folder(),
-                    Pick::SaveAs(_) | Pick::SaveProject | Pick::ExportSettings => {
-                        dialog.set_file_name(&name).save_file()
-                    }
+                    | Pick::Download(_)
+                    | Pick::PluginInputFolder { .. } => dialog.pick_folder(),
+                    Pick::SaveAs(_)
+                    | Pick::SaveProject
+                    | Pick::ExportSettings
+                    | Pick::PluginInputSaveFile { .. } => dialog.set_file_name(&name).save_file(),
                 };
                 drop(owner);
                 let _ = proxy.send_event(UserEvent::Picked(kind, path));
@@ -400,7 +498,10 @@ impl App {
             | Pick::PluginFolder
             | Pick::DevelopmentPluginFolder
             | Pick::PluginArchive
-            | Pick::ImportSettings => None,
+            | Pick::ImportSettings
+            | Pick::PluginInputFile { .. }
+            | Pick::PluginInputFolder { .. }
+            | Pick::PluginInputSaveFile { .. } => None,
         };
 
         let Some(path) = path else { return };
@@ -421,6 +522,9 @@ impl App {
             Pick::DevelopmentPluginFolder => self.register_plugin_folder(path),
             Pick::PluginArchive => self.prepare_plugin(path, true),
             Pick::ImportSettings => self.import_settings(&path),
+            Pick::PluginInputFile { field, .. }
+            | Pick::PluginInputFolder { field, .. }
+            | Pick::PluginInputSaveFile { field, .. } => self.plugin_input_picked(field, path),
             Pick::SaveAs(id) => {
                 if self.save_picked(id, path)
                     && let Some(prompt) = continuation

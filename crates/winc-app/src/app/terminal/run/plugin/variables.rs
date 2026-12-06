@@ -2,13 +2,14 @@
 
 use super::*;
 
-pub(super) fn resolve(
+pub(super) fn resolve<'a>(
     run: &RunConfig,
     base: &Path,
     kind: ShellKind,
     mut get: impl FnMut(Reference<'_>) -> Option<String>,
     file_dir: Option<&Path>,
     root: Option<&Path>,
+    mut input_folder: impl FnMut(&str) -> Option<&'a Path>,
 ) -> Option<RunConfig> {
     let mut config = run.clone();
     config.command = shell_command(&run.command, kind, &mut get)?;
@@ -26,6 +27,8 @@ pub(super) fn resolve(
             (file_dir?, anchored_tail(tail)?)
         } else if let Some(tail) = cwd.strip_prefix("${project:root}") {
             (root?, anchored_tail(tail)?)
+        } else if let Some((folder, tail)) = input_cwd_anchor(cwd, &mut input_folder) {
+            (folder, anchored_tail(tail)?)
         } else {
             (base, cwd.as_str())
         };
@@ -38,6 +41,16 @@ pub(super) fn resolve(
         config.cwd = Some(dir.to_str()?.to_owned());
     }
     Some(config)
+}
+
+fn input_cwd_anchor<'a, 'b>(
+    cwd: &'b str,
+    input_folder: &mut impl FnMut(&str) -> Option<&'a Path>,
+) -> Option<(&'a Path, &'b str)> {
+    let rest = cwd.strip_prefix("${input:")?;
+    let (key, tail) = rest.split_once('}')?;
+    let folder = input_folder(key)?;
+    Some((folder, tail))
 }
 
 fn anchored_tail(tail: &str) -> Option<&str> {
@@ -194,7 +207,16 @@ mod tests {
             env: vec![("LABEL".into(), "${setting:label}".into())],
         };
         let dir = Path::new("/work/with space");
-        let resolved = resolve(&run, base, ShellKind::Posix, get, Some(dir), Some(base)).unwrap();
+        let resolved = resolve(
+            &run,
+            base,
+            ShellKind::Posix,
+            get,
+            Some(dir),
+            Some(base),
+            |_| None,
+        )
+        .unwrap();
         assert_eq!(resolved.args, [file]);
         assert_eq!(resolved.env, [("LABEL".to_owned(), setting.to_owned())]);
         assert_eq!(resolved.cwd.as_deref(), dir.join("out").to_str());
@@ -202,6 +224,17 @@ mod tests {
             cwd: Some("${file:dir}/../out".into()),
             ..run
         };
-        assert!(resolve(&run, base, ShellKind::Posix, get, Some(dir), Some(base)).is_none());
+        assert!(
+            resolve(
+                &run,
+                base,
+                ShellKind::Posix,
+                get,
+                Some(dir),
+                Some(base),
+                |_| None
+            )
+            .is_none()
+        );
     }
 }

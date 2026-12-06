@@ -21,7 +21,7 @@ impl App {
             }
             return false;
         }
-        if self.overlays.form_dialog.is_some() {
+        if self.overlays.has_dialog() {
             return false;
         }
         let text = self.layout.text.contains(x, y) && self.active_shows_text();

@@ -176,6 +176,8 @@ impl App {
             overlays: crate::app::input::Overlays {
                 form_dialog: None,
                 parked_dialog: None,
+                plugin_input: None,
+                parked_plugin_input: None,
                 alert: None,
                 picker: Default::default(),
                 context_menu: None,

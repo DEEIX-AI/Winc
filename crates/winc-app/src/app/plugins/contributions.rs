@@ -25,19 +25,37 @@ pub(in crate::app) struct Contributions {
     pub(super) interface: interface::Interface,
     pub(super) commands: Vec<PluginCommand>,
     pub(super) command_ids: BTreeMap<String, Vec<usize>>,
+    pub(super) input_plugins: Vec<PluginInputGroup>,
     pub(super) snippets: SnippetIndex,
     pub(super) reads_selection: bool,
 }
 
+/// 声明了可记住输入的已启用插件。
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PluginInputGroup {
+    /// 插件标识。
+    pub(crate) plugin_id: String,
+    /// 插件显示名称。
+    pub(crate) name: Arc<str>,
+    /// 插件声明的全部可记住输入，按清单顺序排列。
+    pub(crate) inputs: Vec<plugin::Input>,
+    /// 插件当前设置值的文字形式。
+    pub(in crate::app) settings: BTreeMap<String, String>,
+}
+
 /// 带有插件显示名称和完整标识的命令。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PluginCommand {
+    /// 所属插件标识。
+    pub(crate) plugin_id: String,
     /// 命令的完整标识。
     pub(crate) id: String,
     /// 插件的显示名称。
     pub(crate) source: Arc<str>,
     /// 命令声明。
     pub(crate) command: plugin::Command,
+    /// 命令引用的输入字段，按插件清单中的声明顺序排列。
+    pub(crate) inputs: Vec<plugin::Input>,
     pub(in crate::app) values: BTreeMap<String, String>,
     pub(in crate::app) platforms: Platforms,
     pub(in crate::app) broad: bool,
@@ -174,6 +192,20 @@ impl Contributions {
                     )
                 })
                 .collect();
+            let rememberable: Vec<_> = plugin
+                .inputs
+                .iter()
+                .filter(|input| input.remember)
+                .cloned()
+                .collect();
+            if !rememberable.is_empty() {
+                out.input_plugins.push(PluginInputGroup {
+                    plugin_id: plugin.id.clone(),
+                    name: Arc::clone(&source),
+                    inputs: rememberable,
+                    settings: values.clone(),
+                });
+            }
             for command in &plugin.commands {
                 if !command.platforms.iter().all(|platform| {
                     plugin::permits(grants, &command.run.command, platform == Platform::Windows)
@@ -191,11 +223,25 @@ impl Contributions {
                     problems.push(conflict("commands", &id));
                 }
                 if !platforms.is_empty() {
+                    let used: std::collections::BTreeSet<&str> = command_references(&command.run)
+                        .filter_map(|reference| match reference {
+                            Reference::Input(key) => Some(key),
+                            _ => None,
+                        })
+                        .collect();
+                    let inputs = plugin
+                        .inputs
+                        .iter()
+                        .filter(|input| used.contains(input.key.as_str()))
+                        .cloned()
+                        .collect();
                     indices.push(out.commands.len());
                     out.commands.push(PluginCommand {
+                        plugin_id: plugin.id.clone(),
                         id,
                         source: Arc::clone(&source),
                         command: command.clone(),
+                        inputs,
                         platforms,
                         broad: grants.contains(&Permission::Process),
                         values: values.clone(),
@@ -451,6 +497,12 @@ impl App {
         self.plugin_commands().get(index)
     }
 
+    /// 返回所有声明了可记住输入的已启用插件。
+    pub(crate) fn plugin_input_groups(&self) -> &[PluginInputGroup] {
+        self.contributions()
+            .map_or(&[], |active| active.input_plugins.as_slice())
+    }
+
     pub(in crate::app) fn apply_plugin_themes(&mut self, base: Arc<Themes>) {
         let Some(plugins) = &mut self.plugins else {
             return self.replace_themes(base);
@@ -532,6 +584,7 @@ impl App {
             self.picker_refresh();
         }
         self.discard_inactive_plugin_runs();
+        self.reconcile_plugin_input();
         if self.settings.open {
             self.refresh_format_rows(true);
             self.refresh_lsp_rows();

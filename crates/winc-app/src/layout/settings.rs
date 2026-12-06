@@ -13,6 +13,7 @@ mod controls;
 mod keys;
 mod nav;
 mod pages;
+mod parts;
 mod plugins;
 pub(crate) use plugins::{
     CommunityListed, CommunityPluginRow, CommunityView, PLUGIN_SETTING_INDENT, PluginValueRow,
@@ -23,6 +24,7 @@ pub use choices::*;
 pub use controls::*;
 pub use keys::*;
 pub use pages::*;
+pub use parts::*;
 
 /// 设置页中随状态列出的行：格式化页的各语言，Vim 分组下与快捷键冲突的键。
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -1057,67 +1059,6 @@ pub fn settings_thumb(area: Rect, scroll: f32, max: f32) -> Option<Rect> {
     Some(Rect::new(track.x, thumb.y, track.w, thumb.h))
 }
 
-/// 设置浮层中可以单独悬停和点击的部件。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettingsPart {
-    /// 右上角的关闭按钮。
-    Close,
-    /// 分类栏顶部的搜索框。
-    SearchField,
-    /// 分类栏中的一项。
-    Page(SettingsPage),
-    /// 名称后面的「恢复默认」，改过的项才有：点击后恢复默认。
-    Reset(Setting),
-    /// 字体名、格式化命令的输入框。
-    Field(Setting),
-    /// 字体输入框右端的下拉按钮。
-    FontMenu(Setting),
-    /// 开关。
-    Switch(Setting),
-    /// 插件行的菜单。
-    PluginMenu(usize),
-    /// 社区插件行的菜单。
-    CommunityMenu(usize),
-    /// 社区插件行中的仓库网址。
-    CommunityUrl(usize),
-    /// 整行是按钮的一行，或点击后弹出菜单的值。
-    Action(Setting),
-    /// 某种语言名称下方的「安装方法…」，参数是所在的设置行。
-    Install(Setting),
-    /// 点击后复制到剪贴板的值（版本号）。
-    Copy(Setting),
-    /// 点击后在浏览器中打开的链接。
-    Link(Setting),
-    /// 「快捷键」页的搜索框。
-    KeySearch,
-    /// 搜索框右端的「录制按键」。
-    Record,
-    /// 「快捷键」页「键位方案」一行的值：点击后弹出方案和导入的菜单。
-    Keymap,
-    /// 「快捷键」页列表中的一行，参数是该行的命令：点击后修改该命令的快捷键。
-    KeyRow(keymap::Action),
-    /// 悬停在一行上时出现的「编辑」。
-    KeyEdit(keymap::Action),
-    /// 悬停在改过的一行上时出现的「恢复默认」。
-    KeyReset(keymap::Action),
-    /// 悬停在被 Vim 占用的一行上时出现的「查看冲突」：打开设置中这个 `Ctrl` 键的归属。
-    KeyVim(keymap::Action, char),
-    /// 修改快捷键时第几个已有的键上的 ×。
-    KeyRemove(usize),
-    /// 修改快捷键时的「保存」。
-    KeySave,
-    /// 修改快捷键时的「取消」。
-    KeyCancel,
-    /// 数值的减号。
-    Decrease(Setting),
-    /// 数值的加号。
-    Increase(Setting),
-    /// 一张主题缩略图（连同下方的名称）。
-    Theme(ThemeChoice),
-    /// 深色（`true`）或浅色主题列表里的一张缩略图（连同下方的名称）。
-    NamedTheme(bool, usize),
-}
-
 /// 计算设置浮层布局所需的界面状态。
 #[derive(Debug, Clone, Copy)]
 pub struct SettingsView<'a> {
@@ -1451,63 +1392,6 @@ impl SettingsLayout {
     /// 卡片顶部与标题行同高的一条，横跨两栏：其中没有部件的地方可以拖动卡片。
     pub fn title_strip(&self) -> Rect {
         Rect::new(self.card.x, self.card.y, self.card.w, self.header.h)
-    }
-
-    /// 返回 `(x, y)` 处可点击的部件；落在控件之外时返回 `None`。
-    pub fn part_at(&self, x: f32, y: f32, themes: &Themes) -> Option<SettingsPart> {
-        if self.close.contains(x, y) {
-            return Some(SettingsPart::Close);
-        }
-        if self.search.contains(x, y) {
-            return Some(SettingsPart::SearchField);
-        }
-
-        if self.nav_body.contains(x, y)
-            && let Some(&(page, _)) = self.pages.iter().find(|(_, r)| r.contains(x, y))
-        {
-            return Some(SettingsPart::Page(page));
-        }
-
-        if !self.body.contains(x, y) {
-            return None;
-        }
-
-        let row = self.rows.iter().find(|r| r.control.contains(x, y))?;
-
-        match row.setting.control() {
-            SettingControl::Font if font_menu_button(row.control).contains(x, y) => {
-                Some(SettingsPart::FontMenu(row.setting))
-            }
-            SettingControl::Font | SettingControl::Command => {
-                Some(SettingsPart::Field(row.setting))
-            }
-            // 「添加请求头…」输入时控件缩成输入框，按输入框处理。
-            SettingControl::Action if row.control != row.row => {
-                Some(SettingsPart::Field(row.setting))
-            }
-            SettingControl::Switch => Some(SettingsPart::Switch(row.setting)),
-            SettingControl::Action | SettingControl::Choice | SettingControl::Button => {
-                Some(SettingsPart::Action(row.setting))
-            }
-            SettingControl::Stepper => {
-                let parts = StepperParts::new(row.control);
-                if parts.minus.contains(x, y) {
-                    Some(SettingsPart::Decrease(row.setting))
-                } else if parts.plus.contains(x, y) {
-                    Some(SettingsPart::Increase(row.setting))
-                } else {
-                    None
-                }
-            }
-            SettingControl::Themes => (0..THEME_CHOICES.len())
-                .find(|&i| theme_segment(row.control, i).contains(x, y))
-                .map(|i| SettingsPart::Theme(THEME_CHOICES[i].0)),
-            SettingControl::ThemeList => theme_part(row, themes, x, y),
-            SettingControl::Product => (ProductParts::new(row.row).version.contains(x, y))
-                .then_some(SettingsPart::Copy(row.setting)),
-            SettingControl::Link => Some(SettingsPart::Link(row.setting)),
-            SettingControl::Search | SettingControl::Preview => None,
-        }
     }
 }
 

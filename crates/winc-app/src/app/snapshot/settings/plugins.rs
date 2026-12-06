@@ -3,6 +3,7 @@
 mod community;
 mod git;
 mod highlighting;
+mod inputs;
 mod interface;
 mod snippets;
 

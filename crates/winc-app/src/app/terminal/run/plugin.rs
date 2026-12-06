@@ -1,10 +1,14 @@
 //! 使用运行配置启动插件命令。
 
+use std::collections::BTreeMap;
+
 use winc_config::plugin::{ContextVariable, Platform, Reference, relative_path, substitute};
 use winc_core::Lines;
 
 use super::super::helper::{bytes_path, terminal_ssh_args};
-use crate::app::plugins::{PluginCommand, PluginTarget, matches_platform, program_platform};
+use crate::app::plugins::{
+    PluginCommand, PluginTarget, ResolvedInput, matches_platform, program_platform,
+};
 
 mod variables;
 mod windows;
@@ -20,9 +24,50 @@ impl App {
         index: usize,
         target: PluginTarget<'_>,
     ) -> bool {
-        let Some(command) = self.plugin_command(index) else {
+        self.run_plugin_command_with(index, target, false)
+    }
+
+    pub(in crate::app) fn run_plugin_command_with(
+        &mut self,
+        index: usize,
+        target: PluginTarget<'_>,
+        force_dialog: bool,
+    ) -> bool {
+        let Some(command) = self.plugin_command(index).cloned() else {
             return false;
         };
+        let at = self.plugin_command_context_at(target);
+        if !at.available(&command) {
+            return false;
+        }
+        if !command.inputs.is_empty() {
+            let project = at.root.map(Path::to_path_buf);
+            let base_dir = at.root.or_else(|| at.file_dir()).map(Path::to_path_buf);
+            if !force_dialog
+                && let Some(resolved) = self.try_remembered_command_inputs(
+                    &command,
+                    project.as_deref(),
+                    base_dir.as_deref(),
+                )
+            {
+                let touch_project = project.clone();
+                self.update_state(move |state| {
+                    state.touch_plugin_inputs(touch_project.as_deref());
+                });
+                return self.execute_plugin_command(&command, target, &resolved);
+            }
+            self.open_plugin_input_run(command, target);
+            return true;
+        }
+        self.execute_plugin_command(&command, target, &BTreeMap::new())
+    }
+
+    pub(in crate::app) fn execute_plugin_command(
+        &mut self,
+        command: &PluginCommand,
+        target: PluginTarget<'_>,
+        inputs: &BTreeMap<String, ResolvedInput>,
+    ) -> bool {
         let at = self.plugin_command_context_at(target);
         if !at.available(command) {
             return false;
@@ -48,11 +93,13 @@ impl App {
             kind,
             |reference| match reference {
                 Reference::Setting(key) => command.values.get(key).cloned(),
+                Reference::Input(key) => inputs.get(key).map(|item| item.substituted.clone()),
                 Reference::Context(variable) => at.value(variable),
                 Reference::Unknown(_) => None,
             },
             at.file_dir(),
             at.root,
+            |key| inputs.get(key).and_then(|item| item.folder.as_deref()),
         ) else {
             self.notify(
                 NoticeKind::Error,
@@ -195,7 +242,11 @@ impl PluginCommandContext<'_> {
             && matches_platform(command.platforms, self.platform)
     }
 
-    fn file_dir(&self) -> Option<&Path> {
+    pub(in crate::app) fn root(&self) -> Option<&Path> {
+        self.root
+    }
+
+    pub(in crate::app) fn file_dir(&self) -> Option<&Path> {
         if self.directory {
             self.file
         } else {
@@ -213,7 +264,7 @@ impl PluginCommandContext<'_> {
         (slice.len_bytes() <= 64 * 1024).then_some(slice)
     }
 
-    fn value(&self, variable: ContextVariable) -> Option<String> {
+    pub(in crate::app) fn value(&self, variable: ContextVariable) -> Option<String> {
         let path = || native_path(self.file?);
         match variable {
             ContextVariable::ProjectRoot => native_path(self.root?),

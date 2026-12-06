@@ -658,10 +658,11 @@ impl App {
                 MenuCommand::LatexRunRc => self.ask_skipped_latex_rc(),
                 _ => {}
             },
-            MenuTarget::InstallPlugin => self.run_install_plugin_command(command),
-            MenuTarget::Plugin(path) => self.run_plugin_menu_command(command, path),
-            MenuTarget::CommunityPlugin(index) => self.run_community_plugin_command(command, index),
-            MenuTarget::PluginChoice(row) => self.run_plugin_choice_command(command, row),
+            MenuTarget::InstallPlugin
+            | MenuTarget::Plugin(_)
+            | MenuTarget::CommunityPlugin(_)
+            | MenuTarget::PluginChoice(_)
+            | MenuTarget::PluginInputChoice(_) => self.run_plugin_target(menu.target, command),
             MenuTarget::RunConfigs => match command {
                 MenuCommand::RunSelect(i) => self.select_run_config(i),
                 MenuCommand::RunEdit => self.edit_run_configs(),
@@ -1087,16 +1088,4 @@ impl App {
         }
         self.focus = Focus::Tree;
     }
-}
-
-/// 文件树工具栏「⋯」菜单里的命令对应的工具。
-fn tree_tool_of(command: MenuCommand) -> Option<TreeTool> {
-    Some(match command {
-        MenuCommand::NewFile => TreeTool::NewFile,
-        MenuCommand::NewFolder => TreeTool::NewFolder,
-        MenuCommand::TreeRefresh => TreeTool::Refresh,
-        MenuCommand::TreeCollapseAll => TreeTool::CollapseAll,
-        MenuCommand::TreeLocate => TreeTool::Locate,
-        _ => return None,
-    })
 }

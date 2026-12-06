@@ -77,6 +77,17 @@ impl App {
             return;
         }
         // 对话框和设置浮层覆盖整个窗口：下方的按钮和文件树不响应悬停，只判断浮层内的各部分。
+        if self.overlays.plugin_input.is_some() {
+            self.hover_plugin_input(x, y);
+            if self.pointer.drag == Drag::Field
+                && let Some(field) = self.focused_field()
+            {
+                let pos = field.view.position_at_point(x, y);
+                field.set_caret(pos, true);
+                self.request_redraw();
+            }
+            return;
+        }
         if self.overlays.form_dialog.is_some() {
             if self.picker_chooses_form_base() {
                 if let Drag::Scrollbar { bar, grab } = self.pointer.drag {

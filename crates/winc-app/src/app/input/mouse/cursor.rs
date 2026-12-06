@@ -32,21 +32,7 @@ impl App {
             });
             return;
         }
-        // 新建工作树对话框打开时只判断对话框自身：
-        // 名称输入框上显示文本光标（I 形），其余位置显示箭头。
-        if self.overlays.form_dialog.is_some() {
-            let in_field = if self.picker_chooses_form_base() {
-                crate::app::workspace::picker::picker_parts(self, self.layout.picker)
-                    .bar
-                    .contains(x, y)
-            } else {
-                self.dialog_part_at(x, y) == Some(crate::layout::DialogPart::Branch)
-            };
-            let icon = if in_field {
-                CursorIcon::Text
-            } else {
-                CursorIcon::Default
-            };
+        if let Some(icon) = self.dialog_cursor_icon(x, y) {
             self.set_cursor_icon(icon);
             return;
         }
@@ -54,7 +40,7 @@ impl App {
         if let Some(view) = &self.preview.markdown.diagram
             && (view.area.contains(x, y) || view.grab.is_some())
             && !self.settings.open
-            && self.overlays.form_dialog.is_none()
+            && !self.overlays.has_dialog()
         {
             let icon = if view.grab.is_some() {
                 CursorIcon::Grabbing

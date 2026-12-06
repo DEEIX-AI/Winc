@@ -14,6 +14,7 @@ mod community;
 mod contributions;
 mod git;
 mod grants;
+pub(crate) mod inputs;
 mod install;
 mod interface;
 mod platforms;
@@ -35,6 +36,7 @@ pub(in crate::app) use contributions::lsp_commands_for;
 pub(crate) use git::{PluginGitForm, PluginGitOutcome};
 #[cfg(test)]
 pub(crate) use git::{PluginGitUpdate, locate_cloned_plugin};
+pub(in crate::app) use inputs::ResolvedInput;
 pub(crate) use install::cleanup_stale_temps;
 pub(in crate::app) use platforms::{matches_platform, program_platform};
 pub(in crate::app) use shortcuts::PluginKey;
@@ -59,6 +61,10 @@ pub struct InstalledPlugin {
 }
 
 impl InstalledPlugin {
+    fn owns_values(&self) -> bool {
+        !self.overridden && self.duplicate.is_none()
+    }
+
     fn read(folder: PathBuf, development: bool) -> Self {
         let manifest = read_manifest(&folder);
         let mut installed = Self {
@@ -337,6 +343,7 @@ impl App {
                 self.overlays.context_menu = None;
             }
             self.plugins.get_or_insert_with(Box::default).catalog = catalog;
+            self.reconcile_plugin_input();
             if new {
                 self.load_project_plugins();
             }
@@ -350,6 +357,8 @@ impl App {
             ) {
                 self.close_form_dialog();
             }
+            self.overlays.parked_plugin_input = None;
+            self.close_plugin_input();
             if let Some(mut plugins) = self.plugins.take() {
                 if let Some(syntax) = plugins.syntax.take() {
                     syntax.clear();
@@ -361,6 +370,9 @@ impl App {
             }
         }
         self.refresh_plugins();
+        if self.overlays.picker.open && self.picker_lists_commands() {
+            self.picker_refresh();
+        }
     }
 
     pub(super) fn load_project_plugins(&mut self) {

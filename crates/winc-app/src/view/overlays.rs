@@ -800,25 +800,21 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
             };
             (
                 None,
-                snippet.name.as_str(),
+                std::borrow::Cow::Borrowed(snippet.name.as_str()),
                 snippet.picker_detail.as_str(),
                 Some(snippet.plugin.as_ref()),
             )
+        } else if let Some(&action) = crate::app::palette().get(index) {
+            (
+                Some(action),
+                std::borrow::Cow::Borrowed(action.title()),
+                action.english(),
+                None,
+            )
+        } else if let Some((title, subtitle)) = app.palette_plugin_row(index) {
+            (None, title, subtitle, None)
         } else {
-            let action = crate::app::palette().get(index).copied();
-            let plugin = index
-                .checked_sub(crate::app::palette().len())
-                .and_then(|i| app.plugin_command(i));
-            match (action, plugin) {
-                (Some(action), _) => (Some(action), action.title(), action.english(), None),
-                (_, Some(plugin)) => (
-                    None,
-                    plugin.command.run.name.as_str(),
-                    plugin.source.as_ref(),
-                    None,
-                ),
-                _ => continue,
-            }
+            continue;
         };
         let row = parts.row(i, scroll);
         let clip = row.intersect(list);
@@ -844,9 +840,9 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         }
 
         // 查询命中的字用强调色标出来：中文名、英文名谁命中标谁。
-        let marked = app.palette_matched(title);
+        let marked = app.palette_matched(&title);
         let at = (row.x + PICKER_TEXT_X, row);
-        let x = marked_label(frame, app, app.fonts.ui, at, title, &marked, p.text, clip);
+        let x = marked_label(frame, app, app.fonts.ui, at, &title, &marked, p.text, clip);
         let room = (right - x - 8.0).max(0.0);
         if room > 20.0 {
             let english = ellipsize(frame, subtitle, app.fonts.ui_small, room);

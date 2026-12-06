@@ -13,6 +13,8 @@ pub enum MenuTarget {
     CommunityPlugin(usize),
     /// 插件设置的选项菜单。
     PluginChoice(Setting),
+    /// 插件运行时输入对话框的选项菜单。
+    PluginInputChoice(usize),
     /// 辅助栏标签栏上的一个辅助标签。
     AuxTab(crate::app::AuxTab),
     /// 文件树下方大纲的标题行。

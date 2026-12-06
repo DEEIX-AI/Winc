@@ -16,6 +16,7 @@ use crate::theme::*;
 
 mod dialog;
 mod overlays;
+mod plugin_input;
 mod settings;
 #[cfg(test)]
 mod tests;
@@ -24,6 +25,7 @@ mod wrap;
 
 pub use dialog::*;
 pub use overlays::*;
+pub use plugin_input::*;
 pub use settings::*;
 pub use workspace::panel::*;
 pub use workspace::sidebar::*;

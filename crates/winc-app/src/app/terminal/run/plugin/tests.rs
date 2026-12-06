@@ -120,6 +120,7 @@ fn plugin_selection_text_uses_shell_argument_rules() {
             },
             None,
             None,
+            |_| None,
         )
     };
     for value in ["%", "!", "\"", "\n", "\r"] {

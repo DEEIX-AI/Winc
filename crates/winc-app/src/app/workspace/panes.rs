@@ -526,7 +526,7 @@ impl App {
     pub(in crate::app) fn overlay_covers(&self, x: f32, y: f32) -> bool {
         self.overlays.alert.is_some()
             || self.popup().is_some()
-            || self.overlays.form_dialog.is_some()
+            || self.overlays.has_dialog()
             || self.settings.open
             || (self.overlays.picker.open && self.layout.picker.contains(x, y))
     }

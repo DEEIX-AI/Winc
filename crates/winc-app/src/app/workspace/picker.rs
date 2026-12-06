@@ -235,9 +235,23 @@ impl App {
         {
             self.overlays.form_dialog = Some(dialog);
         }
+        let restored_plugin_input = if let Some(dialog) = self.overlays.parked_plugin_input.take()
+            && self.overlays.plugin_input.is_none()
+        {
+            self.overlays.plugin_input = Some(dialog);
+            true
+        } else {
+            false
+        };
 
         if self.focus == Focus::Picker {
-            self.focus = if form { Focus::Dialog } else { Focus::Editor };
+            self.focus = if restored_plugin_input {
+                Focus::PluginInput
+            } else if form {
+                Focus::Dialog
+            } else {
+                Focus::Editor
+            };
         }
         if form {
             self.pointer.drag = crate::app::Drag::None;

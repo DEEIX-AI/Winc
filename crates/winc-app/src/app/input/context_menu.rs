@@ -1337,3 +1337,15 @@ pub struct ContextMenu {
     /// 没有系统菜单时在窗口里画出来的菜单；用系统菜单时为 `None`。
     pub popup: Option<PopupMenu>,
 }
+
+/// 文件树工具栏「⋯」菜单里的命令对应的工具。
+fn tree_tool_of(command: MenuCommand) -> Option<TreeTool> {
+    Some(match command {
+        MenuCommand::NewFile => TreeTool::NewFile,
+        MenuCommand::NewFolder => TreeTool::NewFolder,
+        MenuCommand::TreeRefresh => TreeTool::Refresh,
+        MenuCommand::TreeCollapseAll => TreeTool::CollapseAll,
+        MenuCommand::TreeLocate => TreeTool::Locate,
+        _ => return None,
+    })
+}

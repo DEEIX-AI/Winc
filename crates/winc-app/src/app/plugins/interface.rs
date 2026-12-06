@@ -304,7 +304,7 @@ impl App {
         }
     }
 
-    fn run_interface_target(&mut self, target: Target, at: PluginTarget<'_>) {
+    fn run_interface_target(&mut self, target: Target, at: PluginTarget<'_>, force_dialog: bool) {
         match target {
             Target::Action(action) | Target::ShellAction(action, true)
                 if self.action_available(action) =>
@@ -313,7 +313,7 @@ impl App {
             }
             Target::Command(index) => {
                 if let Some(index) = self.interface_command(index, at) {
-                    self.run_plugin_command_at(index, at);
+                    self.run_plugin_command_with(index, at, force_dialog);
                 }
             }
             Target::Snippet(id) if self.can_insert_plugin_snippet() => {
@@ -452,6 +452,7 @@ impl App {
             return;
         };
         let target = entry.target.clone();
+        let force = self.alt_held();
         // 树路径保存在菜单中。根目录另取副本，以便启动命令时更新窗口。
         let location = self.plugin_menu_target(&menu).map(|(_, location)| location);
         match menu {
@@ -463,12 +464,12 @@ impl App {
                     } else {
                         PluginTarget::File(&path)
                     };
-                    self.run_interface_target(target, at);
+                    self.run_interface_target(target, at, force);
                 }
             }
-            MenuTarget::Tab(id) => self.run_interface_target(target, PluginTarget::Tab(id)),
+            MenuTarget::Tab(id) => self.run_interface_target(target, PluginTarget::Tab(id), force),
             MenuTarget::Editor(_) if location.is_some() => {
-                self.run_interface_target(target, PluginTarget::Active)
+                self.run_interface_target(target, PluginTarget::Active, force)
             }
             _ => {}
         }

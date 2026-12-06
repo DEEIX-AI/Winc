@@ -617,6 +617,7 @@ impl App {
                 let approved = id.clone();
                 self.update_state(move |state| {
                     state.forget_plugin_approval(&approved);
+                    state.forget_all_plugin_inputs(&approved);
                     if !development {
                         state.forget_plugin_source(&approved);
                     }

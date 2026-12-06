@@ -33,7 +33,43 @@ impl App {
         }
     }
 
-    pub(super) fn run_plugin_choice_command(&mut self, command: MenuCommand, row: Setting) {
+    pub(super) fn run_plugin_target(&mut self, target: MenuTarget, command: MenuCommand) {
+        match target {
+            MenuTarget::InstallPlugin => self.run_install_plugin_command(command),
+            MenuTarget::Plugin(path) => self.run_plugin_menu_command(command, path),
+            MenuTarget::CommunityPlugin(index) => self.run_community_plugin_command(command, index),
+            MenuTarget::PluginChoice(row) => self.run_plugin_choice_command(command, row),
+            MenuTarget::PluginInputChoice(field) => {
+                if let MenuCommand::PluginChoice(index) = command {
+                    self.choose_plugin_input_option(field, index);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(in super::super) fn plugin_choice_menu_entries(
+        &self,
+        target: &MenuTarget,
+    ) -> Vec<MenuEntry> {
+        let count = match target {
+            MenuTarget::PluginChoice(row) => self
+                .plugin_setting(*row)
+                .map_or(0, |(_, setting)| setting.options.len()),
+            MenuTarget::PluginInputChoice(field) => self
+                .overlays
+                .plugin_input
+                .as_ref()
+                .and_then(|dialog| dialog.fields.get(*field))
+                .map_or(0, |field| field.spec.options.len()),
+            _ => 0,
+        };
+        (0..count)
+            .map(|index| MenuEntry::Item(MenuCommand::PluginChoice(index), true))
+            .collect()
+    }
+
+    fn run_plugin_choice_command(&mut self, command: MenuCommand, row: Setting) {
         if let MenuCommand::PluginChoice(index) = command {
             self.choose_plugin_value(row, index);
         }

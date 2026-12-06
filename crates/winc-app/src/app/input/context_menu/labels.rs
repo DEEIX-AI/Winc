@@ -24,12 +24,25 @@ impl App {
                 MenuLabel::plain(&label)
             }
             MenuCommand::PluginChoice(index) => {
-                let label = self.overlays.context_menu.as_ref().and_then(|menu| {
-                    let MenuTarget::PluginChoice(row) = menu.target else {
-                        return None;
-                    };
-                    self.plugin_setting(row)?.1.options.get(index)
-                });
+                let label =
+                    self.overlays
+                        .context_menu
+                        .as_ref()
+                        .and_then(|menu| match menu.target {
+                            MenuTarget::PluginChoice(row) => {
+                                self.plugin_setting(row)?.1.options.get(index)
+                            }
+                            MenuTarget::PluginInputChoice(field) => self
+                                .overlays
+                                .plugin_input
+                                .as_ref()?
+                                .fields
+                                .get(field)?
+                                .spec
+                                .options
+                                .get(index),
+                            _ => None,
+                        });
                 MenuLabel::plain(label.map_or("", String::as_str))
             }
             MenuCommand::OpenRecent(i) | MenuCommand::RemoveRecentFolder(i) => self.recent_label(i),
