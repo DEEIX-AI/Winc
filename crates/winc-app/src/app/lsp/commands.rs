@@ -433,7 +433,7 @@ impl App {
                     position: item.range.start,
                     offset: None,
                     revision: None,
-                    encoding: PositionEncoding::Utf32,
+                    encoding: PositionEncoding::Utf8,
                     message: item.message.clone(),
                     severity: item.severity,
                 });

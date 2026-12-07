@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use winc_config::plugin::{Platform, ProblemMatch, ProblemPattern};
+use winc_core::Lines;
 use winc_editor::{DocumentId, FolderLinks};
 use winc_lsp::{Diagnostic, Position, Range, Severity};
 
@@ -166,7 +167,8 @@ impl App {
         if changed {
             for doc in &mut self.editor.documents {
                 let items = doc.path.as_ref().and_then(|path| published.files.get(path));
-                doc.set_plugin_diagnostics(published.source, items.map_or(&[], Vec::as_slice));
+                let items = char_columns(doc.text(), items.map_or(&[], Vec::as_slice));
+                doc.set_plugin_diagnostics(published.source, &items);
             }
             self.plugin_diagnostics_changed();
         }
@@ -181,7 +183,8 @@ impl App {
         };
         for published in state.commands.values() {
             if let Some(items) = doc.path.as_ref().and_then(|path| published.files.get(path)) {
-                doc.set_plugin_diagnostics(published.source, items);
+                let items = char_columns(doc.text(), items);
+                doc.set_plugin_diagnostics(published.source, &items);
             }
         }
     }
@@ -281,6 +284,31 @@ pub(in crate::app) fn resolve_path(
     }
     let path = reported_path(Some(cwd), path.to_path_buf())?;
     Some(cwd.join(path))
+}
+
+/// 返回 `items` 的副本，列换成 `text` 中的字符偏移。问题匹配器报告的列按行内的 UTF-8 字节计，
+/// 落在字符中间时取该字符，超出行尾时取行尾。
+fn char_columns(text: &impl Lines, items: &[Diagnostic]) -> Vec<Diagnostic> {
+    let column = |position: Position| {
+        if position.line >= text.line_count() {
+            return position;
+        }
+        let prefix = text.line_prefix(position.line, position.character);
+        let line = prefix.slice();
+        Position {
+            character: line.byte_to_char(position.character.min(line.len_bytes())),
+            ..position
+        }
+    };
+    (items.iter())
+        .map(|item| Diagnostic {
+            range: Range {
+                start: column(item.range.start),
+                end: column(item.range.end),
+            },
+            ..item.clone()
+        })
+        .collect()
 }
 
 fn diagnostic(item: ProblemMatch<'_>, source: &str) -> Diagnostic {
