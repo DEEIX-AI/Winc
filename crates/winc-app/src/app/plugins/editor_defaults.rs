@@ -33,6 +33,8 @@ pub(super) fn add(
     });
     let added = (plugin.languages.iter())
         .filter_map(|files| Some((lookup(&files.language)?, &files.editor)));
+    // 本插件已给出的项，用来区分插件内的重复与插件之间的冲突。
+    let mut given_here = EditorTable::new();
     for (language, given) in defined.chain(added) {
         let mut defaults = given.clone();
         if has_indent_unit(language, indented) {
@@ -41,14 +43,16 @@ pub(super) fn add(
         if defaults.is_empty() {
             continue;
         }
+        let repeated = given_here.entry(language.id).or_default().merge(&defaults);
         let entry = table.entry(language.id).or_default();
         for key in entry.merge(&defaults) {
             let field = format!("editor.{key}");
-            problems.push(t!(
-                "settings-plugin-conflict",
-                field = field.as_str(),
-                target = language.id
-            ));
+            let (field, target) = (field.as_str(), language.id);
+            problems.push(if repeated.contains(&key) {
+                t!("settings-plugin-repeated", field = field, target = target)
+            } else {
+                t!("settings-plugin-conflict", field = field, target = target)
+            });
         }
     }
 }
