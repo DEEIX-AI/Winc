@@ -456,6 +456,7 @@ impl App {
     }
 
     pub(super) fn plugins_config_changed(&mut self) {
+        self.stop_plugin_update_check();
         if self.plugins_enabled() {
             if self.plugins.is_none() {
                 self.plugins = Some(Box::default());

@@ -381,6 +381,15 @@ impl App {
         Some(now + RECHECK)
     }
 
+    /// 检查已关闭时丢弃正在进行的检查，其中的 `git` 随之终止，结果不再记录。
+    pub(super) fn stop_plugin_update_check(&mut self) {
+        let on = self.plugin_updates_on();
+        if let Some(plugins) = self.plugins.as_mut().filter(|_| !on) {
+            plugins.updates.running = None;
+            plugins.updates.due = None;
+        }
+    }
+
     /// 打开插件页时距上次检查已超过 1 小时则检查。
     pub(in crate::app) fn plugin_updates_page_opened(&mut self) {
         self.plugin_updates_page_opened_at(SystemTime::now());
