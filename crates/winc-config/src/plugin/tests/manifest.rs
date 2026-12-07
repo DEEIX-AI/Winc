@@ -195,6 +195,37 @@ fn targets_must_name_existing_commands_and_dialogs() {
 }
 
 #[test]
+fn bare_targets_name_commands_of_the_same_plugin() {
+    let text = manifest(
+        r#"{
+  "commands": [
+    {"id":"build","title":"B","command":"make","in":"terminal"},
+    {"id":"copy","title":"C","command":"make","in":"terminal"}
+  ],
+  "keybindings": [{"key":"ctrl+alt+b","command":"build"}],
+  "menus": [{"command":"copy","where":["editor"]}],
+  "buttons": [{"command":"paste","where":"toolbar","title":"Paste"}],
+  "dialogs": [{"id":"setup","title":"Setup","footer":{
+    "left":{"title":"Copy","command":"copy"},"right":[{"title":"Build","command":"build"}]
+  }}]
+}"#,
+    );
+    let builtin = |id: &str| ["copy", "paste"].contains(&id);
+    assert!(check_with(&text, "0.2.500", &builtin).is_empty());
+    let plugin = Plugin::parse(&text, "0.2.500").unwrap();
+    assert_eq!(plugin.keybindings[0].target.id(), "acme.lua.build");
+    assert_eq!(plugin.menus[0].target.id(), "acme.lua.copy");
+    assert_eq!(plugin.buttons[0].target.id(), "paste");
+    let footer = &plugin.dialogs[0].footer;
+    let command = |button: &DialogFooterButton| match button {
+        DialogFooterButton::Command { command, .. } => command.clone(),
+        DialogFooterButton::Apply { .. } => String::new(),
+    };
+    assert_eq!(command(footer.left.as_ref().unwrap()), "acme.lua.copy");
+    assert_eq!(command(&footer.right[0]), "acme.lua.build");
+}
+
+#[test]
 fn translations_keep_the_reference_when_blank_and_prefer_the_same_script() {
     let mut plugin =
         parse(r#"{"commands":[{"id":"a","title":"%t%","command":"make","in":"terminal"}]}"#);
