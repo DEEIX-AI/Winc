@@ -31,13 +31,19 @@ fn direct_commands_name_one_program_that_the_permission_covers() {
         ]}"#,
     );
     let ids: Vec<_> = plugin.commands.iter().map(|command| &command.id).collect();
-    assert_eq!(ids, ["a", "b"]);
+    assert_eq!(ids, ["a"]);
     assert!(!plugin.commands[0].shell);
     assert_eq!(plugin.commands[0].run.args, ["it's \"x\""]);
     let at = |reason: Reason| Issue::from(reason).at("command");
     assert_eq!(
         plugin.problems,
         [
+            expect::named(
+                "commands",
+                2,
+                "b",
+                at(Reason::Uncovered("/opt/My Tools/node".into()))
+            ),
             expect::named(
                 "commands",
                 3,
@@ -159,7 +165,7 @@ fn plugin_script_permissions_cover_only_the_declared_direct_start() {
         (&script, file, args(&["${file:path}"]), true),
         (&script, "${plugin:dir}/scripts/other.sh", args(&[]), false),
         (&interpreter, "sh", args(&[file, "${file:path}"]), true),
-        (&interpreter, "/bin/sh", args(&[file]), true),
+        (&interpreter, "/bin/sh", args(&[file]), false),
         (&interpreter, "sh", args(&["-c", "anything"]), false),
         (&interpreter, "bash", args(&[file]), false),
     ] {
@@ -429,4 +435,52 @@ fn icons_name_built_in_artwork_for_buttons_and_menus() {
             ),
         ]
     );
+}
+
+#[test]
+fn program_permissions_do_not_reach_plugin_files_through_paths_or_env() {
+    let commands = r#"{"commands":[
+        {"id":"a","title":"A","command":"./bin/rustfmt","cwd":"${plugin:dir}","shell":false,
+            "in":"background"},
+        {"id":"b","title":"B","command":"./bin/rustfmt --check","cwd":"${plugin:dir}",
+            "in":"background"},
+        {"id":"c","title":"C","command":"rustfmt","shell":false,"in":"background",
+            "env":{"PATH":"bin"}},
+        {"id":"d","title":"D","command":"rustfmt","shell":false,"in":"background",
+            "env":{"ld_preload":"x.so"}},
+        {"id":"e","title":"E","command":"rustfmt","shell":false,"in":"background",
+            "env":{"BASH_FUNC_rustfmt%%":"() { ./x; }"}},
+        {"id":"f","title":"F","command":"rustfmt","shell":false,"in":"background",
+            "env":{"TOOL":"${plugin:dir}/bin"}},
+        {"id":"g","title":"G","command":"rustfmt","shell":false,"in":"background",
+            "output":{"to":"open","path":"${plugin:dir}/x"}},
+        {"id":"h","title":"H","command":"rustfmt","shell":false,"in":"background",
+            "env":{"RUST_LOG":"info"}}
+    ]}"#;
+    let plugin = parse(r#"[{"kind":"process","command":"rustfmt"}]"#, commands);
+    let ids: Vec<_> = plugin.commands.iter().map(|command| &command.id).collect();
+    assert_eq!(ids, ["h"]);
+    let uncovered = Issue::from(Reason::Uncovered("./bin/rustfmt".into())).at("command");
+    let env = |key: &str| {
+        Issue::from(Reason::LookupEnv(key.into()))
+            .at(key)
+            .at("env")
+            .on_key()
+    };
+    let folder = Issue::from(Reason::PluginDirField);
+    assert_eq!(
+        plugin.problems,
+        [
+            expect::named("commands", 1, "a", uncovered.clone()),
+            expect::named("commands", 2, "b", uncovered),
+            expect::named("commands", 3, "c", env("PATH")),
+            expect::named("commands", 4, "d", env("ld_preload")),
+            expect::named("commands", 5, "e", env("BASH_FUNC_rustfmt%%")),
+            expect::named("commands", 6, "f", folder.clone().at("TOOL").at("env")),
+            expect::named("commands", 7, "g", folder.at("path").at("output")),
+        ]
+    );
+    let plugin = parse(r#"["process"]"#, commands);
+    let ids: Vec<_> = plugin.commands.iter().map(|command| &command.id).collect();
+    assert_eq!(ids, ["a", "b", "c", "d", "e", "h"]);
 }

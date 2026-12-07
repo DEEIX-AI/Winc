@@ -285,8 +285,8 @@ fn narrow_process_permissions_follow_the_execution_mode() {
     for (line, windows, shell, tool) in [
         ("ruff format --stdin-filename {file} -", false, false, true),
         ("ruff --range {start-line}:{end-line}", false, false, true),
-        ("/opt/bin/ruff 'two words'", false, true, true),
-        (r"C:\tools\ruff.EXE check", true, true, true),
+        ("/opt/bin/ruff 'two words'", false, false, false),
+        (r"C:\tools\ruff.EXE check", true, false, false),
         ("ruff.exe check", false, false, false),
         ("ruff check | other", false, false, true),
         ("ruff check > out", false, false, true),
@@ -531,7 +531,7 @@ fn windows_permissions_cover_the_exact_file_and_every_declared_platform() {
         ("zls.cmd", false, false),
         ("prettier.cmd", false, true),
         ("prettier", false, false),
-        (r#""C:\Program Files\ZLS.EXE""#, true, false),
+        (r#""C:\Program Files\ZLS.EXE""#, false, false),
         ("zls.cmd.exe", false, false),
     ] {
         for (grant, allowed) in [(&zls, zls_allowed), (&prettier, prettier_allowed)] {
