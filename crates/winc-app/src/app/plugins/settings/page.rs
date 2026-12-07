@@ -179,6 +179,11 @@ impl App {
         y: f32,
     ) -> Option<SettingsPart> {
         let row = layout.rows.iter().find(|row| row.row.contains(x, y))?;
+        if let Setting::PluginHeader(index) = row.setting
+            && let Some(kind) = self.plugin_doc_at(row, index, x, y)
+        {
+            return Some(SettingsPart::PluginDoc(index, kind));
+        }
         if let Setting::Plugin(index) = row.setting {
             if plugin_gear_rect(row.control).contains(x, y) {
                 return Some(SettingsPart::PluginGear(index));

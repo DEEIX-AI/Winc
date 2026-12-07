@@ -71,6 +71,8 @@ pub(crate) struct PluginPageRow {
     pub(crate) changed: bool,
     /// 从 Git 安装的插件是否有可用更新。
     pub(crate) update: bool,
+    /// 插件目录中可以查看的说明文件和更新日志。
+    pub(crate) docs: Vec<PluginDoc>,
 }
 
 pub(super) fn plugin_back_rect(

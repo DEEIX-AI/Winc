@@ -180,6 +180,16 @@ impl App {
             }
             return;
         }
+        // 插件的说明标签：相对地址只在插件目录之内解析，不经过符号链接。
+        if let Some(root) = self.plugin_doc_root()
+            && !system::openable_url(url)
+        {
+            match crate::app::plugins::confined_file(&root, url) {
+                Some(path) => self.open_markdown_file(&path, url),
+                None => self.flash(t!("preview-markdown-link-file-not-found")),
+            }
+            return;
+        }
         let local = self
             .editor
             .active()

@@ -4,6 +4,7 @@ mod authoring;
 mod commands;
 mod community;
 mod dialogs;
+mod docs;
 mod editor_defaults;
 mod git;
 mod highlighting;

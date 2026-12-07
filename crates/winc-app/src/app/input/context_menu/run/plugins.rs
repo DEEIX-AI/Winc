@@ -1,6 +1,7 @@
 //! 执行插件设置页菜单中的命令。
 
 use super::*;
+use crate::layout::PluginDoc;
 
 impl App {
     pub(super) fn run_install_plugin_command(&mut self, command: MenuCommand) {
@@ -18,6 +19,8 @@ impl App {
             MenuCommand::OpenPluginSettings => self.open_plugin_settings_at(&path),
             MenuCommand::OpenPluginFolder => self.open_plugin_folder(path),
             MenuCommand::UpdatePluginFromGit => self.update_plugin_from_git(&path),
+            MenuCommand::ViewPluginReadme => self.open_plugin_doc(&path, PluginDoc::Readme),
+            MenuCommand::ViewPluginChangelog => self.open_plugin_doc(&path, PluginDoc::Changelog),
             MenuCommand::RemovePlugin => self.ask_remove_plugin(&path),
             MenuCommand::PluginGrant(index, grant) => {
                 self.change_plugin_permission(&path, index, grant)
@@ -30,6 +33,7 @@ impl App {
         match command {
             MenuCommand::InstallCommunityPlugin => self.install_community_plugin(index),
             MenuCommand::OpenCommunityPluginUrl => self.open_community_plugin_url(index),
+            MenuCommand::ViewCommunityReadme => self.open_community_readme(index),
             _ => {}
         }
     }

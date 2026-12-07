@@ -114,8 +114,14 @@ pub enum MenuCommand {
     InstallCommunityPlugin,
     /// 在浏览器中打开社区插件仓库页面。
     OpenCommunityPluginUrl,
+    /// 在阅读标签中打开社区插件仓库的说明。
+    ViewCommunityReadme,
     /// 从已记录的 Git 地址更新插件。
     UpdatePluginFromGit,
+    /// 在阅读标签中打开插件目录中的说明文件。
+    ViewPluginReadme,
+    /// 在阅读标签中打开插件目录中的更新日志。
+    ViewPluginChangelog,
     /// 打开此插件的设置页。
     OpenPluginSettings,
     /// 用文件管理器打开插件目录。
@@ -826,7 +832,10 @@ impl MenuCommand {
             MenuCommand::BrowseCommunityPlugins => t!("settings-plugin-browse-community"),
             MenuCommand::InstallCommunityPlugin => t!("settings-plugin-community-install"),
             MenuCommand::OpenCommunityPluginUrl => t!("settings-plugin-community-open-url"),
+            MenuCommand::ViewCommunityReadme => t!("settings-plugin-community-readme"),
             MenuCommand::UpdatePluginFromGit => t!("settings-plugin-update-git"),
+            MenuCommand::ViewPluginReadme => crate::layout::PluginDoc::Readme.label(),
+            MenuCommand::ViewPluginChangelog => crate::layout::PluginDoc::Changelog.label(),
             MenuCommand::OpenPluginSettings => t!("settings-plugin-settings-menu"),
             MenuCommand::OpenPluginFolder => t!("settings-plugin-open-folder"),
             MenuCommand::RemovePlugin => t!("settings-plugin-remove"),

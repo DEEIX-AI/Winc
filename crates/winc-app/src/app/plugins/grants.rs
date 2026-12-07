@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+use crate::layout::PluginDoc;
 
 impl App {
     fn approval_at(&self, path: &Path) -> Option<PluginApproval> {
@@ -20,6 +21,13 @@ impl App {
             MenuEntry::Item(MenuCommand::OpenPluginSettings, true),
             MenuEntry::Item(MenuCommand::OpenPluginFolder, true),
         ];
+        entries.extend(self.plugin_doc_kinds(path).into_iter().map(|kind| {
+            let command = match kind {
+                PluginDoc::Readme => MenuCommand::ViewPluginReadme,
+                PluginDoc::Changelog => MenuCommand::ViewPluginChangelog,
+            };
+            MenuEntry::Item(command, true)
+        }));
         if self.plugin_git_source_at(path).is_some() {
             entries.push(MenuEntry::Item(MenuCommand::UpdatePluginFromGit, true));
         }

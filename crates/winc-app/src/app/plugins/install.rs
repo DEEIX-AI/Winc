@@ -6,6 +6,7 @@ use winc_config::{PluginSource, files::canonicalize, plugin::relative_path};
 use winc_preview::zip::Archive;
 
 use super::*;
+use crate::layout::PluginDoc;
 
 pub(super) const TEMP_PREFIX: &str = "~winc-plugin-";
 const TEMP_LOCK: &str = ".winc-lock";
@@ -43,6 +44,8 @@ pub struct InstallPlugin {
     old: Option<(PathBuf, Option<String>)>,
     git_source: Option<PluginSource>,
     temp: Option<Arc<TempDirGuard>>,
+    /// 所选版本顶层 `CHANGELOG.md` 的文字，检查来源时读入内存：临时目录可能先于确认被删除。
+    changelog: Option<Arc<str>>,
 }
 
 /// 插件目录操作的结果。
@@ -243,6 +246,10 @@ fn prepare(source: PathBuf, root: PathBuf, archive: bool) -> Result<InstallPlugi
     {
         return Err(invalid());
     }
+    let changelog = (old.is_some() && !archive)
+        .then(|| docs::PluginDocs::find(&source))
+        .and_then(|docs| docs::read_doc(docs.get(PluginDoc::Changelog)?).ok())
+        .map(Arc::from);
     Ok(InstallPlugin {
         source,
         archive,
@@ -253,6 +260,7 @@ fn prepare(source: PathBuf, root: PathBuf, archive: bool) -> Result<InstallPlugi
         version: plugin.version,
         git_source: None,
         temp: None,
+        changelog,
     })
 }
 
@@ -491,11 +499,33 @@ impl App {
                     new = plugin.version.as_str()
                 );
                 let sequenced = self.plugin_update_confirming(&plugin.id);
-                let shown = self.show_confirm(&message, &detail, t!("cmd-replace"), move |ok| {
-                    if ok {
+                let changelog = plugin.changelog.clone().map(|text| {
+                    let title = t!(
+                        "settings-plugin-changelog-title",
+                        name = plugin.name.as_str()
+                    );
+                    (title, text)
+                });
+                let mut buttons = vec![AlertButton::destructive(t!("cmd-replace"))];
+                if changelog.is_some() {
+                    buttons.push(AlertButton::new(PluginDoc::Changelog.label()));
+                }
+                buttons.push(AlertButton::cancel(t!("common-cancel")));
+                let cancel = buttons.len() - 1;
+                // 「查看更新日志」关掉确认框，在阅读标签中显示读入内存的更新日志，不替换。
+                let shown = self.show_alert(&message, &detail, buttons, None, move |index, _| {
+                    if index == 0 {
                         Some(UserEvent::PluginReplace(Box::new(plugin.clone())))
-                    } else {
+                    } else if index == cancel {
                         sequenced.then_some(UserEvent::PluginUpdateNext)
+                    } else {
+                        let (title, text) = changelog.clone()?;
+                        let event = docs::PluginDocEvent::Changelog {
+                            title,
+                            text,
+                            sequenced,
+                        };
+                        Some(UserEvent::PluginDoc(Box::new(event)))
                     }
                 });
                 if sequenced && !shown {

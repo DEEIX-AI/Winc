@@ -9,6 +9,8 @@ use crate::app::input::context_menu::{MenuCommand, MenuEntry};
 use crate::layout::{CommunityListed, CommunityPluginRow, CommunityView};
 use crate::web::Failure;
 
+pub(super) mod readme;
+
 /// 搜索带有 `winc-plugin` 标签的 GitHub 仓库接口地址。
 pub(crate) const SEARCH_URL: &str = "https://api.github.com/search/repositories?q=topic:winc-plugin+fork:false+archived:false&sort=stars&order=desc&per_page=100";
 
@@ -419,20 +421,11 @@ impl App {
 
     /// 在浏览器中打开第 `index` 个社区插件的仓库主页。
     pub(in crate::app) fn open_community_plugin_url(&mut self, index: usize) {
-        let Some(url) = self
+        if let Some(url) = self
             .community_plugin_at(index)
             .map(|item| item.html_url.clone())
-        else {
-            return;
-        };
-        if !valid_git_url(&url) {
-            return;
-        }
-        if let Err(error) = crate::system::open_url(&url) {
-            self.notify(
-                NoticeKind::Error,
-                t!("settings-link-open-failed", error = error.to_string()),
-            );
+        {
+            self.open_community_page(&url);
         }
     }
 
@@ -459,6 +452,7 @@ impl App {
         vec![
             MenuEntry::Item(MenuCommand::InstallCommunityPlugin, !installed),
             MenuEntry::Item(MenuCommand::OpenCommunityPluginUrl, true),
+            MenuEntry::Item(MenuCommand::ViewCommunityReadme, true),
         ]
     }
 

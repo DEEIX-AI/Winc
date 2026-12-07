@@ -27,6 +27,8 @@ pub enum SettingsPart {
     PluginGear(usize),
     /// 插件设置页中返回插件列表的路径段。
     PluginBack,
+    /// 插件设置页标题行中查看说明文件或更新日志的按钮，参数为安装列表中的序号。
+    PluginDoc(usize, PluginDoc),
     /// 打开插件设置页并定位到指定设置的搜索结果。
     PluginSearchHit(Setting),
     /// 社区插件行的菜单。
@@ -154,4 +156,53 @@ pub fn settings_thumb(area: Rect, scroll: f32, max: f32) -> Option<Rect> {
     let track = settings_track(area);
     let thumb = scrollbar_thumb(track, scroll, max + track.h)?;
     Some(Rect::new(track.x, thumb.y, track.w, thumb.h))
+}
+
+/// 插件目录中可以在只读的阅读标签中查看的文件。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginDoc {
+    /// 说明文件（`README.md` 或 `README`）。
+    Readme,
+    /// 更新日志（`CHANGELOG.md`）。
+    Changelog,
+}
+
+impl PluginDoc {
+    /// 菜单项和按钮上的文字。
+    pub fn label(self) -> &'static str {
+        match self {
+            PluginDoc::Readme => t!("settings-plugin-view-readme"),
+            PluginDoc::Changelog => t!("settings-plugin-view-changelog"),
+        }
+    }
+}
+
+/// 说明按钮文字两侧的内边距。
+const DOC_BUTTON_PAD: f32 = 12.0;
+
+/// 相邻两个说明按钮之间的距离。
+const DOC_BUTTON_GAP: f32 = 8.0;
+
+/// 插件设置页标题行 `row` 中各说明按钮的矩形，按 `docs` 的顺序从左到右排列，右缘对齐 `right`。
+///
+/// 按钮宽度为 `measure` 量出的文字宽度加两侧内边距，在行中垂直居中。绘制和点击共用这份几何。
+pub fn plugin_doc_buttons(
+    row: Rect,
+    right: f32,
+    docs: &[PluginDoc],
+    mut measure: impl FnMut(&str) -> f32,
+) -> Vec<(PluginDoc, Rect)> {
+    let y = (row.y + (row.h - SETTINGS_CONTROL_H) / 2.0).round();
+    let mut x = right;
+    let mut buttons: Vec<_> = (docs.iter().rev())
+        .map(|&doc| {
+            let w = (measure(doc.label()) + DOC_BUTTON_PAD * 2.0).ceil();
+            x -= w;
+            let rect = Rect::new(x, y, w, SETTINGS_CONTROL_H);
+            x -= DOC_BUTTON_GAP;
+            (doc, rect)
+        })
+        .collect();
+    buttons.reverse();
+    buttons
 }

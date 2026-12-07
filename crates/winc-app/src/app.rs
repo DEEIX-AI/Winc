@@ -253,6 +253,8 @@ pub enum UserEvent {
     PluginUpdatesChecked(Box<plugins::PluginUpdateReport>),
     /// 「全部更新」中的一个插件已结束，开始下一个。
     PluginUpdateNext,
+    /// 社区插件仓库的说明已取回，或要在阅读标签中显示插件的更新日志。
+    PluginDoc(Box<plugins::PluginDocEvent>),
     /// 已读取导入主题的扩展清单或配色文件。
     ThemeImportReady,
     /// 右键菜单中选中一项，参数是 `AppKit` 菜单项的编号（`tag`）。

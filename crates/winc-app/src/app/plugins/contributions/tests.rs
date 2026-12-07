@@ -18,6 +18,7 @@ fn platform_disjoint_entries_coexist_and_only_overlapping_entries_conflict() {
             development: false,
             overridden: false,
             duplicate: None,
+            docs: Default::default(),
         }
     };
     let alpha = manifest(

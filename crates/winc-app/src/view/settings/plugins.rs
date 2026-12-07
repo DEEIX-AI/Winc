@@ -8,7 +8,7 @@ use crate::app::{App, Focus, MenuButton};
 use crate::icons;
 use crate::layout::{
     CommunityView, PLUGIN_SETTING_INDENT, Setting, SettingRow, SettingsLayout, SettingsPart,
-    description_room, plugin_detail_lines, plugin_gear_rect, plugin_menu_rect,
+    description_room, plugin_detail_lines, plugin_doc_buttons, plugin_gear_rect, plugin_menu_rect,
 };
 use crate::theme::*;
 use crate::view::{ButtonRole, draw_action_button, ellipsize, ui_text, ui_text_small};
@@ -290,7 +290,16 @@ fn draw_plugin_header(
     };
     let p = &*app.palette;
     let x = row.row.x + SETTINGS_INSET;
-    let room = description_room(row.row, row.control);
+    let font = Font::ui(app.fonts.ui);
+    let right = app.plugin_doc_right(row, index);
+    let buttons = plugin_doc_buttons(row.row, right, &info.docs, |text| frame.measure(font, text));
+    for &(kind, rect) in &buttons {
+        let hovered = app.settings.hover == Some(SettingsPart::PluginDoc(index, kind));
+        let label = kind.label();
+        draw_action_button(app, frame, rect, label, ButtonRole::Normal, true, hovered);
+    }
+    let edge = buttons.first().map_or(row.control, |&(_, rect)| rect);
+    let room = description_room(row.row, edge);
     let (top, bottom) = two_lines(Rect {
         y: row.row.y + 4.0,
         ..row.row

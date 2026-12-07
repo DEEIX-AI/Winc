@@ -492,6 +492,9 @@ impl App {
             }
             return;
         }
+        if self.run_doc_tab_action(index, action) {
+            return;
+        }
         let Some(path) = self.editor.documents[index].path.clone() else {
             return;
         };

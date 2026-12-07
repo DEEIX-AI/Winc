@@ -15,6 +15,7 @@ pub(crate) mod background;
 mod community;
 mod contributions;
 pub(crate) mod dialogs;
+mod docs;
 mod editor_defaults;
 mod git;
 mod grants;
@@ -37,6 +38,8 @@ mod updates;
 pub(crate) use authoring::run_command;
 pub use community::CommunityOutcome;
 #[cfg(test)]
+pub(crate) use community::readme::{MAX_README_BYTES, parse_readme, readme_url};
+#[cfg(test)]
 pub(crate) use community::{
     CommunityError, CommunityPlugin, MAX_DESCRIPTION_CHARS, MAX_RESPONSE_BYTES,
     parse_search_response,
@@ -44,6 +47,10 @@ pub(crate) use community::{
 use contributions::Contributions;
 pub(crate) use contributions::PluginCommand;
 pub(in crate::app) use contributions::lsp_commands_for;
+#[cfg(test)]
+pub(crate) use docs::MAX_DOC_BYTES;
+pub use docs::PluginDocEvent;
+pub(crate) use docs::{confined_file, confined_path, read_doc_image};
 pub(crate) use editor_defaults::rulers;
 pub(crate) use git::{PluginGitForm, PluginGitOutcome};
 #[cfg(test)]
@@ -79,6 +86,7 @@ pub struct InstalledPlugin {
     development: bool,
     overridden: bool,
     duplicate: Option<String>,
+    docs: docs::PluginDocs,
 }
 
 impl InstalledPlugin {
@@ -98,6 +106,7 @@ impl InstalledPlugin {
             assets.load(&folder, plugin);
         }
         let locales = Arc::new(loaded_locales);
+        let docs = docs::PluginDocs::find(&folder);
         let (raw_manifest, manifest) = match raw {
             Ok(plugin) => {
                 let resolved = locales::resolve(&plugin, &locales, locale);
@@ -114,6 +123,7 @@ impl InstalledPlugin {
             development,
             overridden: false,
             duplicate: None,
+            docs,
         }
     }
 
@@ -138,6 +148,7 @@ impl InstalledPlugin {
             development: self.development,
             overridden: self.overridden,
             duplicate,
+            docs: self.docs.clone(),
         }
     }
 
@@ -305,6 +316,7 @@ pub(crate) struct Plugins {
     git: git::PluginGitState,
     community: community::CommunityState,
     updates: updates::PluginUpdateState,
+    docs: docs::DocTabs,
 }
 
 impl Plugins {
@@ -660,6 +672,7 @@ impl App {
         let mut details = Vec::new();
         let mut page = crate::layout::PluginPageRow {
             status: current.label().to_owned(),
+            docs: plugin.docs.kinds(),
             ..Default::default()
         };
         match &plugin.manifest {

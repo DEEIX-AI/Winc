@@ -251,6 +251,7 @@ impl App {
             Some(SettingsPart::PluginBack) => {
                 self.close_plugin_settings();
             }
+            Some(SettingsPart::PluginDoc(index, kind)) => self.open_plugin_doc_at(index, kind),
             Some(SettingsPart::PluginSearchHit(setting)) => {
                 self.open_plugin_search_hit(setting);
             }
