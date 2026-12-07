@@ -304,3 +304,40 @@ fn queued_terminal_runs_survive_setting_changes_and_report_removal() {
     assert!(app.notices.take_text().unwrap().contains("Show"));
     delete_for_test(&dir).unwrap();
 }
+
+#[test]
+fn nearest_lookups_in_flight_together_all_run() {
+    let dir = search_folder("plugin-nearest-queue");
+    winc_backend::fs::write(dir.join("Cargo.toml"), "").unwrap();
+    let file = dir.join("main.rs");
+    winc_backend::fs::write(&file, "x").unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_path(&file);
+    enable(
+        &mut app,
+        &dir,
+        r#"[{"id":"check","title":"Check","command":"cargo check","in":"background",
+            "cwd":"${file:nearest:Cargo.toml}"},
+            {"id":"clippy","title":"Clippy","command":"cargo clippy","in":"background",
+            "cwd":"${file:nearest:Cargo.toml}"}]"#,
+    );
+    let commands: Vec<_> = (0..2)
+        .map(|index| app.plugin_command(index).unwrap().clone())
+        .collect();
+    let loads: Vec<_> = (commands.iter())
+        .map(|command| {
+            let target = crate::app::plugins::PluginTarget::Active;
+            let inputs = std::collections::BTreeMap::new();
+            app.queue_plugin_nearest(command, target, &inputs, false, dir.clone(), None)
+        })
+        .collect();
+    let found: Vec<_> = loads.into_iter().map(|load| load()).collect();
+    for done in found.into_iter().rev() {
+        assert!(app.receive_plugin_nearest(done));
+    }
+    let lines: Vec<_> = (app.plugin_command_runs.background.iter())
+        .map(|run| run.entry.config.command.clone())
+        .collect();
+    assert_eq!(lines, ["cargo clippy", "cargo check"]);
+    delete_for_test(&dir).unwrap();
+}
