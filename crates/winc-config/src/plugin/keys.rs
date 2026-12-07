@@ -76,8 +76,13 @@ pub const EDITOR_FIELDS: &[&str] = &[
 pub const TOOL_FIELDS: &[&str] = &["language", "command", "platforms", "localBin"];
 
 /// 格式化命令条目的键。
-pub const FORMATTER_FIELDS: &[&str] =
-    &["language", "command", "platforms", "localBin", "formatOnSave"];
+pub const FORMATTER_FIELDS: &[&str] = &[
+    "language",
+    "command",
+    "platforms",
+    "localBin",
+    "formatOnSave",
+];
 
 /// 片段文件条目的键。
 pub const SNIPPET_FILE_FIELDS: &[&str] = &["language", "path"];
