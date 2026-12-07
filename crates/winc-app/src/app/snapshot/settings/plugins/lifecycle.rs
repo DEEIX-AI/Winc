@@ -154,3 +154,29 @@ fn a_folder_named_after_a_new_plugin_but_holding_another_is_kept() {
     assert!(manifest_in("acme.new-2").contains(r#""id":"acme.new""#));
     delete_for_test(&dir).unwrap();
 }
+
+/// 替换插件时异常退出、旧版本已移入临时目录而新版本尚未移入的，清理临时目录时放回旧版本。
+/// 插件文件夹已存在时不放回，标记为空时保留临时目录。
+#[test]
+fn cleanup_restores_a_plugin_left_in_an_interrupted_replace() {
+    use crate::app::plugins::cleanup_stale_temps;
+
+    let dir = search_folder("plugin-interrupted-replace");
+    let root = dir.join("plugins");
+    let stage = |name: &str, marker: &str| {
+        let stage = root.join(format!("~winc-plugin-999999-{name}"));
+        write_manifest(&stage.join("previous"), "acme.kept", "Kept", "1.0.0");
+        winc_backend::fs::write(stage.join(".winc-keep"), marker.as_bytes()).unwrap();
+        stage
+    };
+    let (lost, present, kept) = (
+        stage("1", "acme.kept"),
+        stage("2", "acme.kept"),
+        stage("3", ""),
+    );
+    cleanup_stale_temps(&root);
+    assert!(root.join("acme.kept/plugin.json").is_file());
+    assert!(!lost.exists() && !present.exists());
+    assert!(kept.join("previous/plugin.json").is_file());
+    delete_for_test(&dir).unwrap();
+}
