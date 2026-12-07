@@ -4,7 +4,7 @@ use super::issue::{Issue, Reason};
 use super::variables::written;
 use super::{
     Input, Permission, Platform, Platforms, ProblemPattern, Reference, Setting, permits,
-    permits_direct, permits_tool, plain_program, references,
+    permits_direct, permits_tool, plain_program, references, relative_path,
 };
 
 /// 解析条目时可用的清单信息。设置与输入在其他贡献之前解析。
@@ -31,12 +31,10 @@ pub(super) enum ToolKind {
     Formatter,
 }
 
-/// 是否是 `${file:nearest:<name>}` 可查找的名称：单个文件或目录名。
+/// 是否是 `${file:nearest:<name>}` 可查找的名称：单个文件或目录名，符合插件路径各段的规则。
+/// Windows 上 `C:` 这样的名称会换掉整个路径，设备名和 `:` 后的数据流名称也不是普通文件。
 fn valid_marker(name: &str) -> bool {
-    !name.is_empty()
-        && !matches!(name, "." | "..")
-        && !name.contains(['/', '\\'])
-        && !name.chars().any(char::is_control)
+    !name.contains('/') && relative_path(name).is_some()
 }
 
 impl Scope<'_> {
