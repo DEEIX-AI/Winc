@@ -115,18 +115,9 @@ impl App {
             Err(waiting) => return waiting,
         };
         let at = self.plugin_run_context(target, pinned_document);
-        let folder = at
-            .folder
-            .map(Path::to_path_buf)
-            .or_else(std::env::home_dir)
-            .unwrap_or_default();
+        let folder = command_folder(at.folder);
         let terminal = command.command.terminal && self.terminal_enabled();
-        let shell = if terminal {
-            self.config.terminal_shell.as_deref()
-        } else {
-            BACKGROUND_SHELL
-        };
-        let kind = plugin_shell(&folder, shell);
+        let kind = self.plugin_command_shell(command, &folder);
         if !command.broad
             && command.command.shell
             && matches!(kind, ShellKind::Posix | ShellKind::Fish | ShellKind::Wsl)
@@ -158,9 +149,11 @@ impl App {
                 })
             }
             Reference::Input(key) => inputs.get(key).map(|item| item.substituted.clone()),
-            Reference::Context(ContextVariable::PluginDir) => {
-                command.plugin_dir.as_deref().and_then(native_path)
-            }
+            Reference::Context(ContextVariable::PluginDir) => command
+                .plugin_dir
+                .as_deref()
+                .and_then(Path::to_str)
+                .map(str::to_owned),
             Reference::Context(variable) => at.value(variable),
             Reference::Nearest(name) => nearest
                 .iter()
@@ -441,7 +434,15 @@ impl<'a> PluginCommandContext<'a> {
             && (!command.needs_root || self.root.is_some())
             && (!command.needs_host_os || self.platform.is_some())
             && (!command.needs_host_arch || program_arch(self.folder).is_some())
-            && (command.plugin_dir.is_none() || self.folder.is_none_or(on_this_machine))
+            // 插件目录是本机的路径：插件目录与命令都在本机，命令也不经 `wsl.exe` 在发行版内运行。
+            && command.plugin_dir.as_deref().is_none_or(|dir| {
+                on_this_machine(dir)
+                    && self.folder.is_none_or(on_this_machine)
+                    && self
+                        .app
+                        .plugin_command_shell(command, &command_folder(self.folder))
+                        != ShellKind::Wsl
+            })
             && matches_platform(command.platforms, self.platform)
             && command.when.as_ref().is_none_or(|when| {
                 when.matches(&self.app.interface_input(self.target, self.platform))
@@ -605,6 +606,26 @@ impl App {
             target,
         }
     }
+}
+
+impl App {
+    /// 返回在目录 `folder` 中运行 `command` 所用的 shell 的类别。
+    fn plugin_command_shell(&self, command: &PluginCommand, folder: &Path) -> ShellKind {
+        let shell = if command.command.terminal && self.terminal_enabled() {
+            self.config.terminal_shell.as_deref()
+        } else {
+            BACKGROUND_SHELL
+        };
+        plugin_shell(folder, shell)
+    }
+}
+
+/// 返回命令的基准目录：没有项目和文件目录时为主目录。
+fn command_folder(folder: Option<&Path>) -> PathBuf {
+    folder
+        .map(Path::to_path_buf)
+        .or_else(std::env::home_dir)
+        .unwrap_or_default()
 }
 
 /// 目录 `folder` 中的命令是否在本机运行，而不是在远程主机或 WSL 发行版中运行。
