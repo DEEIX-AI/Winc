@@ -150,3 +150,50 @@ fn background_commands_use_posix_quoting_whatever_the_terminal_shell() {
     );
     delete_for_test(&dir).unwrap();
 }
+
+#[test]
+fn queued_terminal_runs_survive_setting_changes_and_report_removal() {
+    let dir = search_folder("plugin-queued-run");
+    let path = dir.join("main.txt");
+    winc_backend::fs::write(&path, "x").unwrap();
+    let mut app = app_with(&path, false);
+    app.config.terminal_enabled = Some(true);
+    let root = dir.join("plugins");
+    manifest(
+        &root,
+        "commands",
+        r#"{
+            "id":"commands","name":"Commands","version":"1.0.0","winc":">=0.2.0",
+            "permissions":["process"],"contributes":{
+                "settings":[{"key":"flag","title":"Flag","type":"string","default":"a"}],
+                "commands":[{"id":"show","title":"Show","command":"tool ${setting:flag}",
+                    "in":"terminal"}]
+            }
+        }"#,
+    );
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("commands".into(), true);
+    app.state
+        .approve_plugin("commands", "1.0.0", &[Permission::Process]);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
+
+    assert!(app.run_plugin_command(0));
+    assert_eq!(app.terminal.queued_run_configs().len(), 1);
+    let settings = app.config.plugins_settings.entry("commands".into());
+    settings
+        .or_default()
+        .insert("flag".into(), Json::String("b".into()));
+    app.refresh_plugins();
+    assert!(
+        app.terminal.queued_run_configs()[0]
+            .command
+            .ends_with("'a'")
+    );
+    assert!(app.notices.take_text().is_none());
+
+    app.config.plugins_active.insert("commands".into(), false);
+    app.refresh_plugins();
+    assert!(app.terminal.queued_run_configs().is_empty());
+    assert!(app.notices.take_text().unwrap().contains("Show"));
+    delete_for_test(&dir).unwrap();
+}
