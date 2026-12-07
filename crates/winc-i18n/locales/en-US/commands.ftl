@@ -488,6 +488,7 @@ cmd-group-edit = Edit
 cmd-group-find = Find
 cmd-group-tree = File Tree
 cmd-group-view = View
+cmd-group-plugins = Plugins
 
 cmd-clear-recent = Clear Recent
 

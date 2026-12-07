@@ -1,4 +1,7 @@
 //! 合并插件快捷键，并按编辑文档的语言与条目的 `when` 选择对应的绑定。
+//!
+//! 用户在 `keyboard.shortcuts` 中为插件目标指定的键先于插件快捷键加入，取代插件为该目标指定的
+//! 全部键，不受插件条目的 `language` 和 `when` 限制。
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -6,6 +9,7 @@ use winc_config::plugin::{KeybindingTarget, Platform, When};
 use winc_syntax::Language;
 
 use super::interface::{Conditions, MatchInput, PluginTarget, add_patterns};
+use super::key_rows::{Assigned, KeyRows, Resolved, UserKeys};
 use super::snippets::SnippetBody;
 use super::*;
 use crate::keymap::{self, Action, Context, Mods, Stroke};
@@ -29,6 +33,8 @@ struct Binding {
     plugin: usize,
     /// 条目的 `when` 在 [`Shortcuts::conditions`] 中的位置，没有写 `when` 时为 `None`。
     when: Option<usize>,
+    /// 是否来自用户的 `keyboard.shortcuts`。
+    user: bool,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -85,26 +91,30 @@ impl Bindings {
 pub(super) struct Shortcuts {
     keys: HashMap<Stroke, Bindings>,
     bodies: Vec<SnippetBody>,
+    /// 与 `bodies` 一一对应：用户为命名片段指定的键只在这些语言的文档中插入，`None` 表示不限。
+    body_languages: Vec<Option<BTreeSet<&'static str>>>,
     /// 写了 `when` 的条目预先整理好的条件，按键时只比较，不读取文件。
     conditions: Vec<Conditions>,
+    /// 设置中列出的插件快捷键行。
+    pub(super) rows: KeyRows,
 }
 
 impl Shortcuts {
     pub(super) fn collect<'a>(
-        plugins: impl Iterator<Item = (usize, &'a InstalledPlugin, &'a Plugin)>,
+        plugins: impl Iterator<Item = (usize, &'a InstalledPlugin, &'a Plugin)> + Clone,
         config: &Config,
         active: &Contributions,
         lookup: impl Fn(&str) -> Option<&'static Language>,
         notes: &mut [Vec<String>],
         patterns: &mut BTreeSet<String>,
     ) -> Self {
-        let custom = config
-            .shortcuts
-            .values()
-            .flatten()
-            .filter_map(|spec| keymap::parse_spec(spec))
-            .collect::<Vec<_>>();
+        let enabled = plugins.clone().map(|(index, _, plugin)| (index, plugin));
+        let user = UserKeys::read(config, enabled.clone(), active, notes);
+        let custom = &user.all;
         let mut out = Self::default();
+        out.add_user_keys(&user, active);
+        // 本机生效的插件快捷键及其归属的行，按清单顺序排列。
+        let mut assigned: Vec<(Assigned, keymap::Keys)> = Vec::new();
         let mut other_hosts: HashMap<(u8, Stroke), Bindings> = HashMap::new();
         // 与 `out.conditions` 一一对应的清单条件，用于判断同一插件的两个条目是否条件不同。
         let mut sources: Vec<&When> = Vec::new();
@@ -135,14 +145,17 @@ impl Shortcuts {
                             .snippets
                             .names
                             .get(name)
-                            .map(|(_, body)| out.add_body(body));
+                            .map(|(_, body)| out.add_body(body, None));
                         (target, name.as_str())
                     }
                     KeybindingTarget::InlineSnippet(_) => {
                         let Some(body) = installed.assets.snippets.inline.get(&row) else {
                             continue;
                         };
-                        (Some(out.add_body(body)), t!("completion-kind-snippet"))
+                        (
+                            Some(out.add_body(body, None)),
+                            t!("completion-kind-snippet"),
+                        )
                     }
                     KeybindingTarget::Dialog(id) => {
                         let target = active.dialog_ids.get(id).copied().map(PluginKey::Dialog);
@@ -155,6 +168,17 @@ impl Shortcuts {
                     }
                     continue;
                 };
+                let at = match (&binding.target, target) {
+                    (_, PluginKey::Action(action)) => Assigned::Action(index, action),
+                    (KeybindingTarget::InlineSnippet(_), _) => Assigned::Inline(index, row),
+                    (target, _) => Assigned::Target(target.id().to_owned()),
+                };
+                // 用户为该目标写了条目时，插件指定的键都不生效。
+                if let Assigned::Target(id) = &at
+                    && user.keys(id).is_some()
+                {
+                    continue;
+                }
                 if custom.iter().any(|&binding| keymap::clashes(keys, binding)) {
                     continue;
                 }
@@ -200,6 +224,7 @@ impl Shortcuts {
                     target,
                     plugin: index,
                     when,
+                    user: false,
                 };
                 let mut conflict = false;
                 for platform in binding.platforms.iter() {
@@ -208,7 +233,11 @@ impl Shortcuts {
                     } else {
                         other_hosts.entry((platform as u8, keys.0)).or_default()
                     };
-                    conflict |= !bindings.insert(keys, entry, languages.clone(), &separate);
+                    let inserted = bindings.insert(keys, entry, languages.clone(), &separate);
+                    if inserted && platform == Platform::LOCAL {
+                        assigned.push((at.clone(), keys));
+                    }
+                    conflict |= !inserted;
                 }
                 if conflict {
                     problems.push(t!(
@@ -219,7 +248,39 @@ impl Shortcuts {
                 }
             }
         }
+        out.rows = super::key_rows::collect(enabled, active, &user, &assigned);
         out
+    }
+
+    /// 加入用户为存在的插件目标指定的键。两个用户条目抢同一个键时，按命令名排在前面的生效。
+    fn add_user_keys(&mut self, user: &UserKeys<'_>, active: &Contributions) {
+        for (id, resolved, keys) in &user.targets {
+            let target = match *resolved {
+                Resolved::Command(index) => PluginKey::Command(index),
+                Resolved::Dialog(index) => PluginKey::Dialog(index),
+                Resolved::Snippet => {
+                    let Some((_, body)) = active.snippets.names.get(*id) else {
+                        continue;
+                    };
+                    let languages = (active.snippets.scopes.get(*id))
+                        .map(|(_, languages)| languages)
+                        .filter(|languages| !languages.contains("*"))
+                        .cloned();
+                    self.add_body(body, languages)
+                }
+            };
+            for &keys in keys {
+                let entry = Binding {
+                    second: keys.1,
+                    target,
+                    plugin: usize::MAX,
+                    when: None,
+                    user: true,
+                };
+                let bindings = self.keys.entry(keys.0).or_default();
+                bindings.insert(keys, entry, None, &|_| false);
+            }
+        }
     }
 
     #[cfg(test)]
@@ -229,9 +290,15 @@ impl Shortcuts {
             .is_some_and(|bindings| bindings.global.iter().any(|b| b.second == second))
     }
 
-    fn add_body(&mut self, body: &SnippetBody) -> PluginKey {
+    /// 记下片段正文，`languages` 是用户指定的键可以插入该片段的语言。
+    fn add_body(
+        &mut self,
+        body: &SnippetBody,
+        languages: Option<BTreeSet<&'static str>>,
+    ) -> PluginKey {
         let index = self.bodies.len();
         self.bodies.push(body.clone());
+        self.body_languages.push(languages);
         PluginKey::Snippet(index)
     }
 }
@@ -267,6 +334,7 @@ impl App {
             second,
             target,
             when,
+            user,
             ..
         } in keys.for_language(language)
         {
@@ -300,6 +368,12 @@ impl App {
             {
                 continue;
             }
+            if user
+                && let PluginKey::Snippet(index) = target
+                && !self.snippet_language_allows(shortcuts.body_languages[index].as_ref())
+            {
+                continue;
+            }
             if let PluginKey::Dialog(index) = target {
                 let platform = self.plugin_command_context().platform();
                 let available = self
@@ -329,6 +403,14 @@ impl App {
         } else {
             input.without_file()
         }
+    }
+
+    /// 当前文档的语言是否在 `languages` 之中，`None` 表示不限语言。
+    fn snippet_language_allows(&self, languages: Option<&BTreeSet<&'static str>>) -> bool {
+        languages.is_none_or(|languages| {
+            (self.editor.active())
+                .is_some_and(|doc| languages.contains(doc.highlighter.language().id))
+        })
     }
 
     pub(in crate::app) fn can_insert_plugin_snippet(&self) -> bool {

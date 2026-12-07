@@ -1,5 +1,7 @@
 //! 随清单读取代码片段，并为当前窗口索引可用的名称和前缀。
 
+use std::collections::BTreeSet;
+
 use winc_config::plugin::{KeybindingTarget, parse_snippets};
 use winc_editor::snippet::Snippet;
 use winc_syntax::Language;
@@ -173,6 +175,8 @@ fn load_file(
 pub(super) struct SnippetIndex {
     languages: BTreeMap<&'static str, Bucket>,
     pub(super) names: BTreeMap<String, (String, SnippetBody)>,
+    /// 命名片段所属的插件标识和适用的语言，键与 `names` 相同，语言含 `*` 时适用于所有语言。
+    pub(super) scopes: BTreeMap<String, (String, BTreeSet<&'static str>)>,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -232,8 +236,8 @@ impl SnippetIndex {
         lookup: impl Fn(&str) -> Option<&'static Language>,
         problems: &mut Vec<String>,
     ) {
-        let mut seen = std::collections::BTreeSet::new();
-        let mut unknown = std::collections::BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        let mut unknown = BTreeSet::new();
         for entry in &catalog.entries {
             let key_ptr = Arc::as_ptr(&entry.snippet);
             let snippet = if entry.snippet.plugin == *source {
@@ -256,9 +260,9 @@ impl SnippetIndex {
                 }
                 continue;
             };
-            let mut added = false;
+            let mut added = Vec::new();
             let mut add = |language| {
-                added = true;
+                added.push(language);
                 if seen.insert((language, key_ptr)) {
                     self.languages
                         .entry(language)
@@ -278,12 +282,17 @@ impl SnippetIndex {
             } else if entry.scope.iter().any(|id| id == language) {
                 add(language);
             }
-            if !added {
+            if added.is_empty() {
                 continue;
             }
             let id = format!("snippet:{plugin}.{}", snippet.name);
+            let scope = self
+                .scopes
+                .entry(id.clone())
+                .or_insert_with(|| (plugin.to_owned(), BTreeSet::new()));
             match self.names.entry(id) {
                 std::collections::btree_map::Entry::Vacant(name) => {
+                    scope.1.extend(added);
                     name.insert((snippet.name.to_string(), snippet.body.clone()));
                 }
                 std::collections::btree_map::Entry::Occupied(name)
@@ -295,7 +304,7 @@ impl SnippetIndex {
                         target = name.key().as_str()
                     ));
                 }
-                _ => {}
+                _ => scope.1.extend(added),
             }
         }
     }

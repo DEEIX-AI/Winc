@@ -25,6 +25,7 @@ mod grants;
 pub(crate) mod inputs;
 mod install;
 mod interface;
+mod key_rows;
 mod locales;
 mod platforms;
 pub(in crate::app) mod problems;
@@ -622,6 +623,7 @@ impl App {
             self.settings.listed.plugin_details_page.clear();
             self.settings.listed.plugin_values.clear();
             self.settings.listed.plugin_inputs.clear();
+            self.settings.listed.plugin_keys.clear();
             self.settings.listed.expanded_plugin = None;
             self.settings.listed.community = Default::default();
             self.sync_plugin_page();

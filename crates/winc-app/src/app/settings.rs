@@ -13,6 +13,7 @@ mod formatters;
 mod headers;
 mod import_theme;
 mod lists;
+mod plugin_keys;
 pub(super) mod shortcuts;
 mod stepper;
 mod switches;
@@ -115,7 +116,9 @@ pub struct SettingsState {
     /// 「快捷键」页中正在修改的一行。
     pub(crate) key_edit: Option<shortcuts::KeyEdit>,
     /// 「快捷键」页中一行展开、收起的过渡：同时收起的另一行和时钟；展开的是 `key_edit` 的一行。
-    pub key_slide: Option<(Option<keymap::Action>, super::animation::Clock)>,
+    pub key_slide: Option<(Option<keymap::RowId>, super::animation::Clock)>,
+    /// 从插件设置页跳到「快捷键」页时标出的一行，修改搜索、点击或修改快捷键后取消。
+    pub key_spot: Option<keymap::RowId>,
     /// 「导入…」菜单列出的来源，打开菜单时查找。
     pub(crate) import_sources: Vec<crate::keymap::import::Source>,
     /// 浮层正在出现（`true`）或消失（`false`）的动画：出现时遮罩淡入，卡片整张淡入、从 95%
@@ -607,6 +610,7 @@ impl App {
         self.close_plugin_settings();
         self.settings.plugin_list_scroll = None;
         self.settings.before_search = None;
+        self.settings.key_spot = None;
         // 换页即离开搜索结果；选中的结果在该页时仍选中它。
         if self.settings_searching() {
             self.settings.search.set_text("");
@@ -637,7 +641,7 @@ impl App {
 
     /// 返回快捷键页当前帧的几何布局，内容按搜索框中的文字筛选。
     pub(crate) fn keys_layout(&self) -> KeysLayout {
-        let open = self.settings.key_edit.as_ref().map(|edit| edit.action);
+        let open = self.settings.key_edit.as_ref().map(|edit| edit.row);
         let (closing, t) = match self.settings.key_slide {
             Some((closing, clock)) => (closing, clock.progress()),
             None => (None, 1.0),
@@ -652,13 +656,14 @@ impl App {
         let keep = |row: &keymap::Row| keymap::row_matches(row, query, Os::CURRENT, recorded);
         let body = self.settings_layout().body;
         let scroll = self.settings.scroll;
-        let layout = KeysLayout::compute(body, keymap::current_rows(), keep, rows, scroll);
+        let source = (keymap::current_rows(), self.plugin_key_rows().page);
+        let layout = KeysLayout::compute(body, source.clone(), keep, rows, scroll);
         // 收起一行后列表变短，滚动量超出范围时内容贴住底部。
         let max = layout.max_scroll();
         if scroll <= max {
             return layout;
         }
-        KeysLayout::compute(body, keymap::current_rows(), keep, rows, max)
+        KeysLayout::compute(body, source, keep, rows, max)
     }
 
     /// 录制按键时处理一次按键 `stroke`：写入搜索框。
@@ -908,6 +913,7 @@ impl App {
             Setting::PluginReset(plugin, index, kind) => {
                 return self.settings_reset(Setting::PluginValue(plugin, index, kind));
             }
+            Setting::PluginKey(..) => return self.open_plugin_key(setting),
             Setting::Plugin(index)
                 if !self.plugin_has_switch(index) && !self.plugin_has_details(index) =>
             {

@@ -17,6 +17,7 @@ mod page;
 mod presets;
 mod spec;
 mod table;
+mod target;
 #[cfg(test)]
 mod tests;
 
@@ -26,6 +27,7 @@ pub use page::*;
 pub use presets::Preset;
 pub use spec::*;
 pub use table::*;
+pub use target::*;
 
 /// 操作系统，决定快捷键的默认键位和显示写法。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -562,10 +564,12 @@ pub enum Group {
     Tree,
     /// 视图。
     View,
+    /// 已启用插件提供的命令、片段和对话框，排在内置命令的各组之后。
+    Plugins,
 }
 
 impl Group {
-    /// 全部分组，顺序与页面中从上到下一致。
+    /// 内置命令的全部分组，顺序与页面中从上到下一致。
     pub const ALL: [Group; 6] = [
         Group::General,
         Group::File,
@@ -591,6 +595,7 @@ impl Group {
             Group::Find => t!("cmd-group-find"),
             Group::Tree => t!("cmd-group-tree"),
             Group::View => t!("cmd-group-view"),
+            Group::Plugins => t!("cmd-group-plugins"),
         }
     }
 }

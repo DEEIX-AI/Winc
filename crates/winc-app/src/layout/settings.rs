@@ -11,53 +11,23 @@ mod about;
 mod choices;
 mod controls;
 mod keys;
+mod listed;
 mod nav;
 mod pages;
 mod parts;
 mod plugins;
 pub(crate) use plugins::{
     CommunityListed, CommunityPluginRow, CommunityView, PLUGIN_SETTING_INDENT, PluginInputsListed,
-    PluginPageRow, PluginValueRow, plugin_detail_lines,
+    PluginKeyLine, PluginKeysListed, PluginPageRow, PluginValueRow, plugin_detail_lines,
 };
 
 pub use about::*;
 pub use choices::*;
 pub use controls::*;
 pub use keys::*;
+pub use listed::*;
 pub use pages::*;
 pub use parts::*;
-
-/// 设置页中随状态列出的行：格式化页的各语言，Vim 分组下与快捷键冲突的键。
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Listed {
-    /// 「格式化工具」一组列出的语言 id。
-    pub format: Vec<&'static str>,
-    /// Some 表示有待导入的主题，值表示已有同名用户主题。
-    pub theme_import: Option<bool>,
-    /// 「修复工具」一组列出的语言 id。
-    pub fix: Vec<&'static str>,
-    /// 「服务器」一组列出的各行：（语言 id，该语言的第几个服务器）。语言包括配置了命令的、内置
-    /// 服务器已安装的，以及在设置中加入的。
-    pub lsp: Vec<(&'static str, usize)>,
-    /// 已安装的插件行数。
-    pub plugins: usize,
-    /// 各插件行的说明。
-    pub plugin_details: Vec<String>,
-    pub(crate) plugin_values: Vec<Vec<PluginValueRow>>,
-    pub(crate) plugin_inputs: Vec<PluginInputsListed>,
-    pub(crate) plugin_page: Option<usize>,
-    pub(crate) plugin_details_page: Vec<PluginPageRow>,
-    pub(crate) plugin_project: Option<String>,
-    pub(crate) plugin_expandable: Vec<bool>,
-    pub(crate) plugin_expanded_details: Vec<String>,
-    pub(crate) expanded_plugin: Option<usize>,
-    pub(crate) community: CommunityListed,
-    /// 「快捷键冲突」一组列出的键：与 `Ctrl` 组合、Vim 有命令、编辑区也有快捷键的字符；Vim 模式
-    /// 关闭时为空，不列出这一组。
-    pub vim_keys: Vec<char>,
-    /// 「请求头」一组列出的请求头名称，即 `ai.headers` 中的各项，按名称排列。
-    pub ai_headers: Vec<&'static str>,
-}
 
 /// 一页中的一组设置项，共用一块底色，可以带标题。
 #[derive(Debug, Clone, PartialEq)]
@@ -456,6 +426,10 @@ pub enum Setting {
     PluginEditInputs(usize),
     /// 清除当前项目插件记住值的按钮。
     PluginForgetInputs(usize),
+    /// 插件设置页「快捷键」一组标题下方的说明，参数为插件是否未开启。
+    PluginKeysNote(bool),
+    /// 插件设置页「快捷键」一组中的一行（插件序号与组内的行序号）。
+    PluginKey(usize, usize),
     /// 没有安装插件时的说明。
     PluginsEmpty,
     /// 从社区插件列表返回已安装插件页。
@@ -709,6 +683,7 @@ impl Setting {
             S::PluginExpandedDetails(_) | S::PluginRememberedEmpty(_) => return None,
             S::PluginRememberedValue(..) | S::PluginEditInputs(_) => return None,
             S::PluginForgetInputs(_) | S::OpenPluginsFolder | S::PluginUpdateAll => return None,
+            S::PluginKeysNote(_) | S::PluginKey(..) => return None,
             S::Plugin(_) | S::PluginsEmpty | S::CommunityBack | S::CommunityRefresh => return None,
             S::CommunityStatus | S::CommunityRetry | S::CommunityPlugin(_) => return None,
             // 令牌保存在系统凭据存储中，不写入配置文件。
@@ -911,6 +886,9 @@ impl Setting {
             Setting::PluginRememberedValue(..) => t!("settings-plugin-remembered-title"),
             Setting::PluginEditInputs(_) => t!("settings-plugin-remembered-edit"),
             Setting::PluginForgetInputs(_) => t!("settings-plugin-remembered-forget"),
+            Setting::PluginKeysNote(false) => t!("settings-plugin-keys-note"),
+            Setting::PluginKeysNote(true) => t!("settings-plugin-keys-off"),
+            Setting::PluginKey(..) => t!("settings-plugin-keys"),
             Setting::PluginsEmpty => t!("settings-plugins-empty"),
             Setting::CommunityBack => t!("settings-plugin-community-back"),
             Setting::CommunityRefresh | Setting::CommunityStatus | Setting::CommunityRetry => {

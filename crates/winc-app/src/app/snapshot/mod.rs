@@ -568,9 +568,9 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::Record => app.keys_layout().header.record,
         SettingsPart::Keymap => app.keys_layout().header.value,
         // 取一行左端名称前的空白，右侧的键帽和悬停时的链接不会挡住。
-        SettingsPart::KeyRow(action) => {
+        SettingsPart::KeyRow(id) => {
             let keys = app.keys_layout();
-            let row = keys.rows().find(|(_, row)| row.action == action).unwrap().0;
+            let row = keys.rows().find(|(_, row)| row.id == id).unwrap().0;
             Rect::new(
                 row.x,
                 row.y,

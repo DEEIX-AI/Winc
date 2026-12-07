@@ -572,11 +572,11 @@ impl App {
                 }
                 _ => {}
             },
-            MenuTarget::Shortcut(action) => match command {
-                MenuCommand::ShortcutChange => self.start_key_edit(action, false),
-                MenuCommand::ShortcutAdd => self.start_key_edit(action, true),
-                MenuCommand::ShortcutRemove => self.remove_shortcuts(action),
-                MenuCommand::ShortcutReset => self.reset_shortcuts(action),
+            MenuTarget::Shortcut(row) => match command {
+                MenuCommand::ShortcutChange => self.start_key_edit(row, false),
+                MenuCommand::ShortcutAdd => self.start_key_edit(row, true),
+                MenuCommand::ShortcutRemove => self.remove_shortcuts(row),
+                MenuCommand::ShortcutReset => self.reset_shortcuts(row),
                 _ => {}
             },
             MenuTarget::Indent(id)

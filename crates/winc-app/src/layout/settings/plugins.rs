@@ -61,6 +61,28 @@ pub(crate) struct PluginInputsListed {
     pub(crate) confirmed: bool,
 }
 
+/// 插件设置页「快捷键」一组中的一行。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PluginKeyLine {
+    /// 「<插件名称>: <标题>」。
+    pub(crate) title: std::sync::Arc<str>,
+    /// 生效的键的显示文字。
+    pub(crate) keys: Vec<String>,
+    /// 是否为插件为内置命令或内联片段指定、不能修改的键。
+    pub(crate) fixed: bool,
+    /// 该行在「快捷键」页插件行列表中的序号，插件未开启时为 `None`。
+    pub(crate) row: Option<usize>,
+}
+
+/// 插件设置页「快捷键」一组的展示数据。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct PluginKeysListed {
+    /// 插件是否未开启：未开启时各行按清单列出，不能点击。
+    pub(crate) off: bool,
+    /// 该插件的各行。
+    pub(crate) lines: Vec<PluginKeyLine>,
+}
+
 /// 插件设置页用于绘制标题和问题的展示数据。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct PluginPageRow {
@@ -148,6 +170,18 @@ impl Listed {
                 items: globals,
             },
         ];
+        if let Some(keys) = self
+            .plugin_keys
+            .get(plugin)
+            .filter(|keys| !keys.lines.is_empty())
+        {
+            let mut items = vec![Setting::PluginKeysNote(keys.off)];
+            items.extend((0..keys.lines.len()).map(|index| Setting::PluginKey(plugin, index)));
+            sections.push(Section {
+                title: Some(t!("settings-plugin-keys")),
+                items,
+            });
+        }
         if self.plugin_has_inputs(plugin) {
             let mut items = vec![Setting::PluginProject];
             items.extend(self.plugin_remembered_rows(plugin));
@@ -173,6 +207,20 @@ impl Listed {
             .iter()
             .filter(|row| row.update)
             .count()
+    }
+
+    /// 返回插件设置页「快捷键」一组中的一行。
+    pub(crate) fn plugin_key(&self, setting: Setting) -> Option<&PluginKeyLine> {
+        let Setting::PluginKey(plugin, index) = setting else {
+            return None;
+        };
+        self.plugin_keys.get(plugin)?.lines.get(index)
+    }
+
+    /// 插件设置页「快捷键」一组中的一行能否点击：插件已开启时点击后在「快捷键」页中查看该行。
+    pub(crate) fn plugin_key_opens(&self, setting: Setting) -> bool {
+        self.plugin_key(setting)
+            .is_some_and(|line| line.row.is_some())
     }
 
     pub(crate) fn plugin_value(&self, setting: Setting) -> Option<&PluginValueRow> {
@@ -380,8 +428,12 @@ pub(super) fn take_scope_row(
     w: f32,
     y: &mut f32,
 ) -> Option<SettingRow> {
-    let setting =
-        items.next_if(|s| matches!(s, Setting::PluginGlobalScope | Setting::PluginProject))?;
+    let setting = items.next_if(|s| {
+        matches!(
+            s,
+            Setting::PluginGlobalScope | Setting::PluginProject | Setting::PluginKeysNote(_)
+        )
+    })?;
     let row = Rect::new(x, *y - 2.0, w, SETTINGS_DESC_LINE);
     *y += SETTINGS_DESC_LINE + 4.0;
     Some(SettingRow {

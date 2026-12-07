@@ -679,6 +679,8 @@ impl Setting {
             | S::PluginRememberedValue(..)
             | S::PluginEditInputs(_)
             | S::PluginForgetInputs(_)
+            | S::PluginKeysNote(_)
+            | S::PluginKey(..)
             | S::PluginsEmpty
             | S::CommunityBack
             | S::CommunityRefresh

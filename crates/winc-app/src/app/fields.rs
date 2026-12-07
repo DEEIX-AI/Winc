@@ -131,6 +131,7 @@ impl App {
                 Focus::KeySearch => {
                     self.settings.scroll = 0.0;
                     self.settings.keys_recorded = false;
+                    self.settings.key_spot = None;
                 }
                 _ => {}
             }

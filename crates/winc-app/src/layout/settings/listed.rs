@@ -1,0 +1,37 @@
+//! 设置页中随状态列出的行。
+
+use super::*;
+
+/// 设置页中随状态列出的行：格式化页的各语言，Vim 分组下与快捷键冲突的键。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Listed {
+    /// 「格式化工具」一组列出的语言 id。
+    pub format: Vec<&'static str>,
+    /// Some 表示有待导入的主题，值表示已有同名用户主题。
+    pub theme_import: Option<bool>,
+    /// 「修复工具」一组列出的语言 id。
+    pub fix: Vec<&'static str>,
+    /// 「服务器」一组列出的各行：（语言 id，该语言的第几个服务器）。语言包括配置了命令的、内置
+    /// 服务器已安装的，以及在设置中加入的。
+    pub lsp: Vec<(&'static str, usize)>,
+    /// 已安装的插件行数。
+    pub plugins: usize,
+    /// 各插件行的说明。
+    pub plugin_details: Vec<String>,
+    pub(crate) plugin_values: Vec<Vec<PluginValueRow>>,
+    pub(crate) plugin_inputs: Vec<PluginInputsListed>,
+    pub(crate) plugin_page: Option<usize>,
+    pub(crate) plugin_details_page: Vec<PluginPageRow>,
+    pub(crate) plugin_project: Option<String>,
+    pub(crate) plugin_expandable: Vec<bool>,
+    pub(crate) plugin_expanded_details: Vec<String>,
+    pub(crate) expanded_plugin: Option<usize>,
+    pub(crate) community: CommunityListed,
+    /// 各插件设置页中「快捷键」一组列出的行。
+    pub(crate) plugin_keys: Vec<PluginKeysListed>,
+    /// 「快捷键冲突」一组列出的键：与 `Ctrl` 组合、Vim 有命令、编辑区也有快捷键的字符。Vim
+    /// 模式关闭时为空，不列出这一组。
+    pub vim_keys: Vec<char>,
+    /// 「请求头」一组列出的请求头名称，即 `ai.headers` 中的各项，按名称排列。
+    pub ai_headers: Vec<&'static str>,
+}

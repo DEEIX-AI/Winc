@@ -51,6 +51,7 @@ config-keymap-invalid = { $name } 的值只能是 idea、vscode 或 eclipse，�
 config-shortcuts-invalid = { $name } 应为对象，各项的值为按键写法的数组，已忽略
 config-shortcut-unknown-command = keyboard.shortcuts 中的命令「{ $name }」不存在，已忽略
 config-shortcut-invalid-key = keyboard.shortcuts.{ $name } 中的「{ $key }」不是有效的按键写法，已忽略
+config-shortcut-invalid-target = keyboard.shortcuts 中的命令名「{ $name }」写法不对，已忽略
 config-vim-clipboard-invalid = { $name } 的值只能是 register、yank 或 always，已忽略
 config-vim-handle-keys-invalid = { $name } 应为对象，各项的值只能是 vim 或 app，已忽略
 config-vim-leader-invalid = { $name } 应为一个按键的记法，已忽略

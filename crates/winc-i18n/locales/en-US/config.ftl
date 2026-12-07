@@ -51,6 +51,7 @@ config-keymap-invalid = { $name } must be idea, vscode or eclipse; ignored
 config-shortcuts-invalid = { $name } should be an object whose values are arrays of keys; ignored
 config-shortcut-unknown-command = Unknown command “{ $name }” in keyboard.shortcuts; ignored
 config-shortcut-invalid-key = “{ $key }” in keyboard.shortcuts.{ $name } is not a valid key; ignored
+config-shortcut-invalid-target = Invalid command name “{ $name }” in keyboard.shortcuts, ignored
 config-vim-clipboard-invalid = { $name } must be register, yank, or always; ignored
 config-vim-handle-keys-invalid = { $name } should be an object whose values are vim or app; ignored
 config-vim-leader-invalid = { $name } should be the notation of one key; ignored

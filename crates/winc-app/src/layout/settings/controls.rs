@@ -255,6 +255,8 @@ impl Setting {
             | Setting::PluginReset(..)
             | Setting::PluginExpandedDetails(_)
             | Setting::PluginGlobalScope
+            | Setting::PluginKeysNote(_)
+            | Setting::PluginKey(..)
             | Setting::PluginProject
             | Setting::PluginNoSettings
             | Setting::PluginProblem(..) => SettingControl::Search,

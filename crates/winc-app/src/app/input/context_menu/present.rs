@@ -76,10 +76,10 @@ impl App {
         // 审阅三栏：右键在哪一栏，菜单里就只给那一栏的「逐行追溯」；其他位置一律清掉。
         self.git.merge.menu_part = self.merge_review_part_at(x, y);
         if self.settings.open
-            && let Some(SettingsPart::KeyRow(action)) = self.settings_part_at(x, y)
+            && let Some(SettingsPart::KeyRow(row)) = self.key_menu_part_at(x, y)
         {
             self.cancel_key_edit();
-            self.open_context_menu(MenuTarget::Shortcut(action), (x, y));
+            self.open_context_menu(MenuTarget::Shortcut(row), (x, y));
             return;
         }
         // 仅用户主题提供文件管理菜单。
@@ -816,7 +816,7 @@ impl App {
                 read_only_menu(own, self.editor.all_locked())
             }
             MenuTarget::Keymap => {
-                let customized = !self.config.shortcuts.is_empty();
+                let customized = self.customized_shortcut_count() > 0;
                 keymap_menu(self.settings.import_sources.len(), customized)
             }
             MenuTarget::ThemeFile(..) => vec![
@@ -824,9 +824,9 @@ impl App {
                 MenuEntry::Item(MenuCommand::Reveal, true),
                 MenuEntry::Item(MenuCommand::DeleteTheme, true),
             ],
-            &MenuTarget::Shortcut(action) => {
-                let has_keys = !self.current_keys(action).is_empty();
-                shortcut_menu(has_keys, self.shortcut_customized(action))
+            &MenuTarget::Shortcut(row) => {
+                let has_keys = !self.row_keys(row).is_empty();
+                shortcut_menu(has_keys, self.row_customized(row))
             }
             MenuTarget::CommitFile(_) if self.commit_multi_selected() => {
                 let any_exists = (self.commit_selection().iter()).any(|path| self.may_exist(path));

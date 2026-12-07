@@ -594,6 +594,7 @@ impl App {
                 return;
             }
             Setting::Plugin(index) => return self.expand_plugin_details(index),
+            Setting::PluginKey(..) => return self.open_plugin_key(setting),
             Setting::PluginResetAll(index) => return self.reset_plugin_settings(index),
             Setting::PluginEditInputs(index) => return self.open_plugin_inputs_edit(index),
             Setting::PluginForgetInputs(index) => {

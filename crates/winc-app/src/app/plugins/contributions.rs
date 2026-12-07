@@ -679,6 +679,16 @@ impl App {
             self.dismiss_lsp_completion();
         }
         self.cancel_chord();
+        // 插件行的序号随贡献变化，正在修改或标出的插件行不再对应原来的目标。
+        let plugin_row = |row: Option<crate::keymap::RowId>| {
+            matches!(row, Some(crate::keymap::RowId::Plugin(_)))
+        };
+        if plugin_row(self.settings.key_edit.as_ref().map(|edit| edit.row)) {
+            self.cancel_key_edit();
+        }
+        if plugin_row(self.settings.key_spot) {
+            self.settings.key_spot = None;
+        }
         if self.overlays.picker.open && self.overlays.picker.snippets && !self.plugins_enabled() {
             self.close_picker();
         } else if self.overlays.picker.open

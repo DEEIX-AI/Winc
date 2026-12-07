@@ -23,7 +23,10 @@ pub(super) fn draw_plugin_row(
     match row.setting {
         Setting::Plugin(index) => draw_plugin(app, frame, row, index, clip),
         Setting::PluginHeader(index) => draw_plugin_header(app, frame, row, index, clip),
-        Setting::PluginGlobalScope => draw_muted(app, frame, row.row, row.setting.label(), clip),
+        Setting::PluginGlobalScope | Setting::PluginKeysNote(_) => {
+            draw_muted(app, frame, row.row, row.setting.label(), clip);
+        }
+        Setting::PluginKey(..) => draw_plugin_key(app, frame, row, clip),
         Setting::PluginProject => {
             let text = app
                 .settings
@@ -562,6 +565,35 @@ fn draw_remembered_empty(app: &App, frame: &mut Frame<'_>, row: &SettingRow, cli
         p.text_muted,
         clip,
     );
+}
+
+/// 绘制插件设置页「快捷键」一组中的一行：左侧是标题，插件指定而不能修改的键在标题后注明，
+/// 右侧是生效的键。能点击的行在悬停时铺浅色，插件未开启时文字为淡色。
+fn draw_plugin_key(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
+    let Some(line) = app.settings.listed.plugin_key(row.setting) else {
+        return;
+    };
+    let p = &*app.palette;
+    if line.row.is_some() && app.settings.hover == Some(SettingsPart::Action(row.setting)) {
+        frame.rect_clipped(row.row.inset(4.0, 4.0), RADIUS_ROW, p.hover, clip);
+    }
+    let hovered = app.settings.hover == Some(SettingsPart::Action(row.setting));
+    let right = super::keys::draw_keys(app, frame, row.row, &line.keys, hovered, clip);
+    let color = if line.row.is_some() {
+        p.text
+    } else {
+        p.text_muted
+    };
+    let left = row.row.x + SETTINGS_INSET;
+    let room = (right - 10.0 - left).max(0.0);
+    let title = ellipsize(frame, &line.title, app.fonts.ui, room);
+    let end = ui_text(frame, app, left, row.row, &title, color, clip);
+    let note_room = (right - 10.0 - end - 8.0).max(0.0);
+    if line.fixed && note_room > 24.0 {
+        let note = t!("settings-keys-plugin-assigned");
+        let note = ellipsize(frame, note, app.fonts.ui_small, note_room);
+        ui_text_small(frame, app, end + 8.0, row.row, &note, p.text_dim, clip);
+    }
 }
 
 fn draw_remembered_value(

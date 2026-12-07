@@ -8,7 +8,7 @@ use super::inputs::{format_remembered_value, violation_message};
 use super::secrets::{DOTS, SecretState};
 use super::*;
 use crate::app::workspace::files::{Pick, PickField};
-use crate::layout::{PluginInputsListed, PluginValueRow};
+use crate::layout::{PluginInputsListed, PluginKeyLine, PluginKeysListed, PluginValueRow};
 
 impl App {
     pub(super) fn refresh_plugin_values(&mut self) {
@@ -90,7 +90,34 @@ impl App {
                 .iter()
                 .position(|plugin| Some(plugin.folder.as_path()) == expanded)
         });
+        self.refresh_plugin_keys();
         self.sync_plugin_page();
+    }
+
+    /// 重新列出各插件设置页中「快捷键」一组的行。
+    fn refresh_plugin_keys(&mut self) {
+        let count = (self.plugins.as_ref())
+            .and_then(|plugins| plugins.catalog.as_ref())
+            .map_or(0, |catalog| catalog.plugins.len());
+        let keys = (0..count)
+            .map(|index| {
+                let (off, rows) = self.plugin_page_key_rows(index);
+                let lines = (rows.into_iter())
+                    .map(|(row, line)| PluginKeyLine {
+                        keys: (line.keys.iter())
+                            .map(|&keys| {
+                                crate::keymap::keys_label(keys, crate::keymap::Os::CURRENT)
+                            })
+                            .collect(),
+                        fixed: line.target.is_none(),
+                        title: line.title,
+                        row,
+                    })
+                    .collect();
+                PluginKeysListed { off, lines }
+            })
+            .collect();
+        self.settings.listed.plugin_keys = keys;
     }
 
     /// 该插件是否显示开关。

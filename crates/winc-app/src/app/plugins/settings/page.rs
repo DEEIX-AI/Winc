@@ -159,6 +159,9 @@ impl App {
                 Setting::PluginResetAll(_)
                 | Setting::PluginEditInputs(_)
                 | Setting::PluginForgetInputs(_) => items.push(setting),
+                Setting::PluginKey(..) if self.settings.listed.plugin_key_opens(setting) => {
+                    items.push(setting);
+                }
                 Setting::PluginRememberedEmpty(_)
                 | Setting::PluginRememberedValue(..)
                 | Setting::PluginValue(..)
@@ -192,6 +195,9 @@ impl App {
                 return Some(SettingsPart::PluginMenu(index));
             }
         }
+        if self.settings.listed.plugin_key_opens(row.setting) {
+            return Some(SettingsPart::Action(row.setting));
+        }
         if layout.searching && plugin_search_index(row.setting).is_some() {
             return Some(SettingsPart::PluginSearchHit(row.setting));
         }
@@ -202,6 +208,18 @@ impl App {
             return Some(SettingsPart::Action(row.setting));
         }
         None
+    }
+
+    /// 在「快捷键」页中查看插件设置页「快捷键」一组中的一行，插件未开启时不处理。
+    pub(in crate::app) fn open_plugin_key(&mut self, setting: Setting) {
+        if let Some(row) = self
+            .settings
+            .listed
+            .plugin_key(setting)
+            .and_then(|line| line.row)
+        {
+            self.show_plugin_key_row(row);
+        }
     }
 
     pub(in crate::app) fn open_plugin_search_hit(&mut self, setting: Setting) -> bool {

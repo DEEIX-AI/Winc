@@ -21,21 +21,21 @@ pub struct KeysHeader {
 /// 进度（0 到 1）。
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct KeyRows {
-    /// 正在修改快捷键的命令。
-    pub open: Option<keymap::Action>,
-    /// 正在收起的一行的命令。
-    pub closing: Option<keymap::Action>,
+    /// 正在修改快捷键的一行。
+    pub open: Option<keymap::RowId>,
+    /// 正在收起的一行。
+    pub closing: Option<keymap::RowId>,
     /// 过渡的进度，1 表示已结束。
     pub t: f32,
 }
 
 impl KeyRows {
-    /// 返回命令 `action` 一行的高度：展开的行由 [`KEYS_ROW`] 过渡到 [`KEYS_EDIT_H`]，收起的行相反。
-    pub fn height(self, action: keymap::Action) -> f32 {
+    /// 返回 `row` 一行的高度：展开的行由 [`KEYS_ROW`] 过渡到 [`KEYS_EDIT_H`]，收起的行相反。
+    pub fn height(self, row: keymap::RowId) -> f32 {
         let extra = KEYS_EDIT_H - KEYS_ROW;
-        if self.open == Some(action) {
+        if self.open == Some(row) {
             KEYS_ROW + extra * self.t
-        } else if self.closing == Some(action) {
+        } else if self.closing == Some(row) {
             KEYS_ROW + extra * (1.0 - self.t)
         } else {
             KEYS_ROW
@@ -44,7 +44,7 @@ impl KeyRows {
 }
 
 /// 「快捷键」页的几何：标题行中的搜索框（右端是「录制按键」）、页面顶部固定的「键位方案」，
-/// 下方按分组列出命令和键位，可以滚动。
+/// 下方按分组列出命令和键位，可以滚动。内置命令的各组之后是「插件」一组。
 ///
 /// 页面布局相同：组上方是小标题，组内每行一个命令，行与行之间有一条细线。
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -59,22 +59,28 @@ pub struct KeysLayout {
     pub groups: Vec<Rect>,
     /// 组内行与行之间的细线。
     pub separators: Vec<Rect>,
-    /// 各命令行的位置，以及对应的键位行在 `source` 中的序号（组，组内的行）。
+    /// 各命令行的位置，以及对应的键位行在 `source` 中的序号（组，组内的行）。组的序号等于
+    /// `source` 的长度时，行在 `plugins` 中。
     pub rows: Vec<(Rect, (usize, usize))>,
-    /// 筛选前的全部键位行。
-    pub source: Arc<[(keymap::Group, Vec<keymap::Row>)]>,
+    /// 筛选前内置命令的全部键位行。
+    pub source: GroupRows,
+    /// 筛选前「插件」一组的全部行。
+    pub plugins: Arc<[keymap::Row]>,
     /// 内容的总高度（像素），用于计算最大滚动量。
     pub content_h: f32,
 }
 
+/// 按组排列的内置命令键位行。
+pub type GroupRows = Arc<[(keymap::Group, Vec<keymap::Row>)]>;
+
 impl KeysLayout {
     /// 计算「快捷键」页的几何。
     ///
-    /// `body` 是设置标题下方的区域，`source` 是全部键位行，其中 `keep` 为真的行列出；各行的高度
-    /// 见 `edit`；`scroll` 是列表的滚动量（像素）。
+    /// `body` 是设置标题下方的区域，`source` 是内置命令的全部键位行，`plugins` 是「插件」一组的
+    /// 行，其中 `keep` 为真的行列出。各行的高度见 `edit`。`scroll` 是列表的滚动量（像素）。
     pub fn compute(
         body: Rect,
-        source: Arc<[(keymap::Group, Vec<keymap::Row>)]>,
+        (source, plugins): (GroupRows, Arc<[keymap::Row]>),
         keep: impl Fn(&keymap::Row) -> bool,
         edit: KeyRows,
         scroll: f32,
@@ -89,11 +95,14 @@ impl KeysLayout {
             header,
             list,
             source: Arc::clone(&source),
+            plugins: Arc::clone(&plugins),
             ..KeysLayout::default()
         };
         let mut y = list.y - scroll;
         let mut shown = 0;
-        for (g, (group, rows)) in source.iter().enumerate() {
+        let extra = (!plugins.is_empty()).then_some((keymap::Group::Plugins, &plugins[..]));
+        let groups = (source.iter()).map(|(group, rows)| (*group, rows.as_slice()));
+        for (g, (group, rows)) in groups.chain(extra).enumerate() {
             let kept: Vec<usize> = (0..rows.len()).filter(|&r| keep(&rows[r])).collect();
             if kept.is_empty() {
                 continue;
@@ -113,7 +122,7 @@ impl KeysLayout {
                         .separators
                         .push(Rect::new(x + SETTINGS_INSET, y, inner, 1.0));
                 }
-                let h = edit.height(rows[r].action);
+                let h = edit.height(rows[r].id);
                 layout.rows.push((Rect::new(x, y, w, h), (g, r)));
                 y += h;
             }
@@ -161,7 +170,10 @@ impl KeysLayout {
 
     /// 返回各命令行的位置和对应的键位行。
     pub fn rows(&self) -> impl Iterator<Item = (Rect, &keymap::Row)> {
-        (self.rows.iter()).map(|&(rect, (g, r))| (rect, &self.source[g].1[r]))
+        (self.rows.iter()).map(|&(rect, (g, r))| match self.source.get(g) {
+            Some((_, rows)) => (rect, &rows[r]),
+            None => (rect, &self.plugins[r]),
+        })
     }
 
     /// 返回列表的最大滚动量（像素）。

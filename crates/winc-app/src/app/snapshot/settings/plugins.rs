@@ -24,6 +24,7 @@ mod secrets;
 mod snippets;
 mod sources;
 mod updates;
+mod user_keys;
 mod when;
 
 use std::sync::Arc;
