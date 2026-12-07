@@ -176,6 +176,30 @@ pub(crate) fn run_watched(
     })
 }
 
+/// 和 [`run`] 相同，只在本机运行，标准输出最多收集 `stdout_limit` 字节，超过时返回
+/// [`RunError::TooLarge`]。
+///
+/// # Errors
+///
+/// 同 [`run`]。
+pub(crate) fn run_limited(
+    command: &mut Command,
+    input: Vec<u8>,
+    timeout: Duration,
+    cancel: &Cancel,
+    stdout_limit: usize,
+) -> Result<Output, RunError> {
+    if cancel.is_cancelled() {
+        return Err(RunError::Cancelled);
+    }
+    let (status, [stdout, stderr]) = run_local(command, input, timeout, cancel, None, stdout_limit);
+    Ok(Output {
+        status: status?,
+        stdout,
+        stderr,
+    })
+}
+
 fn run_local(
     command: &mut Command,
     input: Vec<u8>,

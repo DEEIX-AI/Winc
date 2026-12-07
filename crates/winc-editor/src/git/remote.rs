@@ -216,20 +216,6 @@ fn plugin_head_args(url: &str) -> [&str; 8] {
     ]
 }
 
-/// 返回从只含目录树的插件仓库中读取对象 `object` 使用的命令行参数，按需下载内容时的协议限制与
-/// [`plugin_clone_args`] 相同。
-fn plugin_file_args(object: &str) -> [&str; 7] {
-    [
-        "-c",
-        "protocol.allow=never",
-        "-c",
-        "protocol.https.allow=always",
-        "cat-file",
-        "blob",
-        object,
-    ]
-}
-
 /// 从 `git ls-remote <url> HEAD` 的输出中取出 `HEAD` 的完整提交号。
 fn parse_remote_head(text: &str) -> Option<String> {
     text.lines().find_map(|line| {
@@ -417,32 +403,6 @@ impl Git {
         command.args(["ls-tree", "-z", "HEAD"]);
         let stdout = self.run(&mut command, STATUS_TIMEOUT, cancel)?;
         Ok(parse_trees(&stdout))
-    }
-
-    /// 读取 [`Git::plugin_remote_trees`] 克隆的裸仓库 `repo` 中 `HEAD` 的文件 `path`（相对仓库
-    /// 根目录）。
-    ///
-    /// 克隆时没有下载文件内容，读取时只从远端下载这一个文件，协议限制、凭据和终端提示的处理与
-    /// [`Git::clone_plugin`] 相同，最长运行 20 秒。由 `cancel` 取消时终止 `git`。
-    ///
-    /// # Errors
-    ///
-    /// 本机没有可用 `git`、文件不存在、无法下载、超时或已取消时返回原因。
-    pub fn plugin_remote_file(
-        &self,
-        repo: &Path,
-        path: &str,
-        cancel: &Cancel,
-    ) -> Result<Vec<u8>, String> {
-        if !self.local || !locate::runs_here(repo) {
-            return Err(Unavailable::NotInstalled.to_string());
-        }
-        let git = self.clone().with_askpass(None);
-        let mut command = git.command(repo);
-        crate::proxy::apply(&mut command);
-        let object = format!("HEAD:{path}");
-        command.args(plugin_file_args(&object));
-        git.run(&mut command, PLUGIN_HEAD_TIMEOUT, cancel)
     }
 
     /// 读取插件仓库 `url` 远端默认分支的提交号与根目录下各子目录的树对象号。
@@ -659,6 +619,7 @@ impl Git {
     }
 }
 
+mod blobs;
 #[cfg(test)]
 mod tests;
 

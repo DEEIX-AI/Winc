@@ -1,8 +1,9 @@
 //! 从 Git 安装的插件的更新检查与更新提示。
 //!
 //! 检查用 `git ls-remote` 读取远端默认分支的提交号，与记录的提交号不同即有更新。有新提交的仓库
-//! 再不下载文件内容地浅克隆一次，读取远端的目录树，并只下载有更新的插件的清单以读出新版本。插件
-//! 位于仓库子目录且记下了树对象号时，插件目录没有变化的不算更新，记录的提交号改为远端的提交号。
+//! 再不下载文件内容地浅克隆一次，读取远端的目录树和有更新的插件的清单对象号。对象号与上次读到的
+//! 相同时沿用上次的版本，其余清单一次下载并读出新版本。插件位于仓库子目录且记下了树对象号时，
+//! 插件目录没有变化的不算更新，记录的提交号改为远端的提交号。
 //! 检查时刻与结果保存在状态文件中，多个窗口和重新启动之间共用。
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -43,9 +44,15 @@ type RemoteTrees = Arc<dyn Fn(&str) -> Result<PluginTrees, String> + Send + Sync
 /// 读取仓库地址中给出路径的插件清单的版本，可在线程之间共享。
 type RemoteVersion = Arc<dyn Fn(&str, &str) -> Option<String> + Send + Sync>;
 
+/// 远端插件清单在检查时读取的最大字节数（1 MiB），更大的清单不读出版本。
+const MAX_MANIFEST_BYTES: usize = 1 << 20;
+
+/// 一个插件清单的查看结果：清单文件的对象号（远端提交中没有清单时为 `None`）与读到的版本。
+type Read = (Option<String>, Option<String>);
+
 /// 浅克隆远端仓库后读到的提交号与各子目录的树对象号（读不到时为 `None`），以及按给出的顺序
-/// 读到的各插件清单中的版本。
-type Inspected = (Option<PluginTrees>, Vec<Option<String>>);
+/// 各插件清单的查看结果。没有查看的项为 `None`。
+type Inspected = (Option<PluginTrees>, Vec<Option<Read>>);
 
 /// 浅克隆远端仓库后要查看的一个插件。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,14 +61,24 @@ struct Manifest {
     path: String,
     /// 插件位于子目录且记下了树对象号时的目录名与树对象号。
     folder: Option<(String, String)>,
+    /// 上次读到的清单对象号与版本。
+    cached: Option<(String, Option<String>)>,
 }
 
 /// 在检查线程内浅克隆仓库地址对应的远端，读取目录树和给出的各插件清单的版本。
 type Inspect = Box<dyn Fn(&str, &[Manifest]) -> Inspected>;
 
-/// 一个需要检查的插件：标识、来源、插件目录在已记录提交中的树对象号，以及已记下清单版本的
-/// 远端提交号。
-type Target = (String, PluginSource, Option<String>, Option<String>);
+/// 一个需要检查的插件。
+struct Target {
+    id: String,
+    source: PluginSource,
+    /// 插件目录在已记录提交中的树对象号。
+    tree: Option<String>,
+    /// 最近一次查看过插件清单的远端提交号。
+    inspected: Option<String>,
+    /// 上次读到的清单对象号与版本。
+    cached: Option<(String, Option<String>)>,
+}
 
 /// 各插件标识及其远端提交号或失败原因。
 type Results = Vec<(String, Result<String, String>)>;
@@ -73,8 +90,8 @@ struct Remotes {
     results: Results,
     /// 远端提交变化而插件目录没有变化的插件标识，以及检查时记录的提交号。
     unchanged: Vec<(String, String)>,
-    /// 插件标识、远端提交号与该提交中插件清单的版本。
-    versions: Vec<(String, String, String)>,
+    /// 插件标识、远端提交号与该提交中插件清单的查看结果。
+    versions: Vec<(String, String, Read)>,
 }
 
 /// 正在后台进行的一次检查，丢弃时终止仍在运行的 `git`。
@@ -152,6 +169,14 @@ fn epoch_seconds(time: SystemTime) -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
+/// 测试中代替清单对象号：按路径与版本得出的 40 位十六进制数。
+fn fake_blob(path: &str, version: &Option<String>) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (path, version).hash(&mut hasher);
+    format!("{:040x}", hasher.finish())
+}
+
 fn check_due(checked: Option<u64>, now: u64, interval: u64) -> bool {
     checked.is_none_or(|checked| checked > now || now - checked >= interval)
 }
@@ -174,8 +199,9 @@ fn version_wanted(manifest: &Manifest, trees: Option<&PluginTrees>) -> bool {
     !manifest.folder.as_ref().is_some_and(unchanged)
 }
 
-/// 把仓库 `url` 不下载文件内容地浅克隆到插件目录 `dir` 下的临时目录，读取目录树，再逐个下载
-/// `manifests` 中插件目录有变化的清单并读出版本。没有读取或读不到的项为 `None`。
+/// 把仓库 `url` 不下载文件内容地浅克隆到插件目录 `dir` 下的临时目录，读取目录树和 `manifests`
+/// 中插件目录有变化的清单对象号。对象号与上次读到的相同时沿用上次的版本，其余清单一次下载并读出
+/// 版本，过大或下载失败的清单记为读不出版本。没有查看的项为 `None`。
 fn inspect_remote(
     git: &winc_editor::git::Git,
     dir: &Path,
@@ -192,13 +218,49 @@ fn inspect_remote(
         return (None, unknown());
     };
     let repo = temp.path().join(clone);
+    let wanted = |manifest: &Manifest| version_wanted(manifest, Some(&trees));
+    let paths: Vec<String> = (manifests.iter().filter(|m| wanted(m)))
+        .map(|manifest| manifest.path.clone())
+        .collect();
+    let Ok(blobs) = git.plugin_blobs(&repo, &paths, cancel) else {
+        return (Some(trees), unknown());
+    };
+    let blob = |manifest: &Manifest| {
+        let found = blobs.iter().find(|(path, _)| *path == manifest.path);
+        found.map(|(_, oid)| oid.clone())
+    };
+    fn cached<'a>(manifest: &'a Manifest, oid: &str) -> Option<&'a (String, Option<String>)> {
+        (manifest.cached.as_ref()).filter(|(old, _)| old == oid)
+    }
+    let mut fresh: Vec<String> = Vec::new();
+    for manifest in manifests.iter().filter(|m| wanted(m)) {
+        if let Some(oid) = blob(manifest).filter(|oid| cached(manifest, oid).is_none())
+            && !fresh.contains(&oid)
+        {
+            fresh.push(oid);
+        }
+    }
+    let texts = git.plugin_remote_blobs(&repo, &fresh, MAX_MANIFEST_BYTES, cancel);
+    if texts.is_err() && cancel.is_cancelled() {
+        return (Some(trees), unknown());
+    }
+    let texts = texts.unwrap_or_default();
     let versions = (manifests.iter())
         .map(|manifest| {
-            if !version_wanted(manifest, Some(&trees)) {
+            if !wanted(manifest) {
                 return None;
             }
-            let text = git.plugin_remote_file(&repo, &manifest.path, cancel).ok()?;
-            winc_config::plugin::manifest_version(std::str::from_utf8(&text).ok()?)
+            let Some(oid) = blob(manifest) else {
+                return Some((None, None));
+            };
+            if let Some((_, version)) = cached(manifest, &oid) {
+                return Some((Some(oid), version.clone()));
+            }
+            let text = texts.iter().find(|(read, _)| *read == oid);
+            let version = text.and_then(|(_, text)| {
+                winc_config::plugin::manifest_version(std::str::from_utf8(text).ok()?)
+            });
+            Some((Some(oid), version))
         })
         .collect();
     (Some(trees), versions)
@@ -206,8 +268,8 @@ fn inspect_remote(
 
 /// 读取各插件仓库的远端提交号，同一仓库只读取一次，结果用于从它安装的每个插件。
 ///
-/// 有插件的远端提交号与记录不同时，用 `inspect` 把该仓库浅克隆一次，读取目录树和这些插件尚未
-/// 记下的清单版本。插件位于仓库子目录且记下了树对象号时，插件目录的树对象号没有变化的插件另外
+/// 有插件的远端提交号与记录不同时，用 `inspect` 把该仓库浅克隆一次，读取目录树和这些插件在该
+/// 提交中尚未查看的清单。插件位于仓库子目录且记下了树对象号时，插件目录的树对象号没有变化的插件另外
 /// 列出，附带检查时记录的提交号。读不到目录树时按提交号判断。
 fn read_remotes(
     targets: Vec<Target>,
@@ -217,7 +279,14 @@ fn read_remotes(
 ) -> Remotes {
     let mut heads: Vec<(String, Result<String, String>)> = Vec::new();
     let mut read_targets = Vec::with_capacity(targets.len());
-    for (id, source, tree, known) in targets {
+    for target in targets {
+        let Target {
+            id,
+            source,
+            tree,
+            inspected,
+            cached,
+        } = target;
         if cancel.is_cancelled() {
             break;
         }
@@ -231,11 +300,12 @@ fn read_remotes(
             }
         };
         let changed = result.as_ref().is_ok_and(|remote| *remote != source.commit);
-        // 已记下这个远端提交中的版本时，上次检查已经判断过插件目录有变化。
-        let wanted = changed && result.as_ref().ok() != known.as_ref();
+        // 已查看过这个远端提交中的清单时，上次检查已经判断过插件目录有变化。
+        let wanted = changed && result.as_ref().ok() != inspected.as_ref();
         let manifest = Manifest {
             path: manifest_path(source.path.as_deref()),
             folder: source.path.clone().zip(tree),
+            cached,
         };
         read_targets.push((id, source, manifest, repository, result, (changed, wanted)));
     }
@@ -267,10 +337,10 @@ fn read_remotes(
                 }
                 result = Ok(commit.clone());
             }
-            let version = (manifests.iter().position(|item| item.path == manifest.path))
+            let read = (manifests.iter().position(|item| item.path == manifest.path))
                 .and_then(|index| versions.get(index)?.clone());
-            if let (Ok(remote), Some(version)) = (&result, version) {
-                out.versions.push((id.clone(), remote.clone(), version));
+            if let (Ok(remote), Some(read)) = (&result, read) {
+                out.versions.push((id.clone(), remote.clone(), read));
             }
         }
         out.results.push((id, result));
@@ -334,10 +404,17 @@ impl App {
                 let id = &plugin.manifest.as_ref().ok()?.id;
                 let source = self.state.plugin_source(id)?;
                 let tree = self.state.plugin_source_tree(id).map(str::to_owned);
-                let known = (self.state.plugin_update(id))
-                    .filter(|update| update.version.is_some())
-                    .and_then(|update| update.remote.clone());
-                Some((id.clone(), source.clone(), tree, known))
+                let update = self.state.plugin_update(id);
+                let inspected = update.and_then(|update| update.inspected.clone());
+                let cached = update
+                    .and_then(|update| Some((update.manifest.clone()?, update.version.clone())));
+                Some(Target {
+                    id: id.clone(),
+                    source: source.clone(),
+                    tree,
+                    inspected,
+                    cached,
+                })
             })
             .collect()
     }
@@ -409,8 +486,11 @@ impl App {
                             let versions = (manifests.iter())
                                 .map(|manifest| {
                                     let read = fake_version.as_ref()?;
-                                    version_wanted(manifest, trees.as_ref())
-                                        .then(|| read(url, &manifest.path))?
+                                    if !version_wanted(manifest, trees.as_ref()) {
+                                        return None;
+                                    }
+                                    let version = read(url, &manifest.path);
+                                    Some((Some(fake_blob(&manifest.path, &version)), version))
                                 })
                                 .collect();
                             (trees, versions)
@@ -509,8 +589,9 @@ impl App {
                     state.advance_plugin_source(id, from, to);
                 }
             }
-            for (id, remote, version) in &versions {
-                state.set_plugin_update_version(id, remote, version);
+            for (id, remote, (manifest, version)) in &versions {
+                let (manifest, version) = (manifest.as_deref(), version.as_deref());
+                state.set_plugin_update_manifest(id, remote, manifest, version);
             }
         });
         self.refresh_plugins();
@@ -544,13 +625,17 @@ impl App {
         (available, update.error.clone())
     }
 
-    /// 返回插件可用更新的新版本：已读到远端清单的版本且与已安装的版本不同时才有。
+    /// 返回插件可用更新的新版本：已读到远端最新提交中清单的版本且与已安装的版本不同时才有。
     pub(super) fn plugin_update_version<'a>(&'a self, plugin: &InstalledPlugin) -> Option<&'a str> {
         if !self.plugin_update_hint(plugin).0 {
             return None;
         }
         let manifest = plugin.manifest.as_ref().ok()?;
-        let version = self.state.plugin_update(&manifest.id)?.version.as_deref()?;
+        let update = self.state.plugin_update(&manifest.id)?;
+        if update.inspected != update.remote {
+            return None;
+        }
+        let version = update.version.as_deref()?;
         (version != manifest.version).then_some(version)
     }
 
