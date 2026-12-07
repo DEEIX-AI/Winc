@@ -1,6 +1,7 @@
 use super::*;
 
 pub(crate) mod expect;
+mod manifest;
 
 #[test]
 fn manifest_validation() {
