@@ -662,6 +662,7 @@ impl Setting {
             | S::OpenPluginsFolder
             | S::PluginUpdateAll
             | S::PluginCheckUpdates
+            | S::GithubToken
             | S::Plugin(_)
             | S::PluginHeader(_)
             | S::PluginGear(_)

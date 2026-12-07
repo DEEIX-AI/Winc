@@ -2,10 +2,11 @@
 //! 文件。
 //!
 //! macOS 为钥匙串，Windows 为凭据管理器，其他 Unix 平台为 Secret Service（D-Bus）。条目分属
-//! 四个服务名（[`GIT`]、[`KEY`]、[`SSH`]、[`PLUGIN`]）。Git 条目的名称是 `协议://主机` 或
-//! `协议://用户名@主机`，SSH 条目的名称是连接目标，两者的内容都是用户名、换行符和密码。私钥
-//! 口令条目的名称是密钥文件的路径，内容是文件摘要、换行符和口令。插件机密设置的条目名称是
-//! `插件标识/设置标识`，内容是设置值本身。测试中使用进程内的表，不访问系统的凭据存储。
+//! 五个服务名（[`GIT`]、[`KEY`]、[`SSH`]、[`PLUGIN`]、[`GITHUB`]）。Git 条目的名称是
+//! `协议://主机` 或 `协议://用户名@主机`，SSH 条目的名称是连接目标，两者的内容都是用户名、换行符
+//! 和密码。私钥口令条目的名称是密钥文件的路径，内容是文件摘要、换行符和口令。插件机密设置的条目
+//! 名称是 `插件标识/设置标识`，内容是设置值本身。GitHub 令牌只有一个条目，内容是令牌本身。测试中
+//! 使用进程内的表，不访问系统的凭据存储。
 
 use std::borrow::Cow;
 
@@ -88,6 +89,10 @@ const KEY: &str = "Winc SSH Key";
 const SSH: &str = "Winc SSH";
 /// 插件机密设置所属的服务名，与其他服务名分开。
 const PLUGIN: &str = "Winc Plugin";
+/// 社区插件列表访问 GitHub 接口所用令牌的服务名，与插件机密设置分开，插件读不到。
+const GITHUB: &str = "Winc GitHub";
+/// GitHub 令牌的条目名。
+const GITHUB_ENTRY: &str = "token";
 
 /// 一份已保存的凭据。
 #[derive(Clone, PartialEq, Eq)]
@@ -304,6 +309,23 @@ pub(crate) fn forget_plugin_secrets(plugin: &str) -> usize {
         forget_plugin_secret(plugin, key);
     }
     keys.len()
+}
+
+/// 返回已保存的 GitHub 令牌，没有保存或无法读取时返回 `None`。
+///
+/// 访问系统的凭据存储，可能等待用户解锁钥匙串：应在后台线程调用。
+pub(crate) fn find_github_token() -> Option<String> {
+    imp::get(GITHUB, GITHUB_ENTRY)
+}
+
+/// 保存 GitHub 令牌，返回是否成功。应在后台线程调用。
+pub(crate) fn save_github_token(token: &str) -> bool {
+    imp::set(GITHUB, GITHUB_ENTRY, token)
+}
+
+/// 删除已保存的 GitHub 令牌。应在后台线程调用。
+pub(crate) fn forget_github_token() {
+    imp::delete(GITHUB, GITHUB_ENTRY);
 }
 
 /// 返回条目 `names` 涉及的地址数：同一地址的两个条目只计一次。

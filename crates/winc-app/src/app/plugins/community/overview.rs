@@ -3,7 +3,7 @@
 //! 一次接口请求读取默认分支的完整目录树（`git/trees/HEAD?recursive=1`），按安装时的规则找出
 //! 插件目录及其中的介绍：根目录有 `plugin.json` 时整个仓库是一个插件，否则是第一层子目录中各个
 //! 含有 `plugin.json` 的目录。介绍经 `raw.githubusercontent.com` 取回，这类请求不计入接口的
-//! 限额。介绍中的相对链接和图片不解析、不读取。
+//! 限额，也从不带令牌。介绍中的相对链接和图片不解析、不读取。
 
 use winc_editor::Reading;
 
@@ -215,15 +215,13 @@ fn fetch_overview(full_name: &str) -> Result<String, CommunityError> {
     let invalid = || CommunityError::Other(Failure::Invalid.message());
     let url = tree_url(full_name).ok_or_else(invalid)?;
     let accept = "Accept: application/vnd.github+json";
-    let body = crate::web::fetch_with(&url, &[accept], FETCH_TIMEOUT, Some(MAX_TREE_BYTES))
-        .map_err(CommunityError::from_fetch)?;
+    let body = super::github::api_get(&url, &[accept], FETCH_TIMEOUT, MAX_TREE_BYTES)?;
     let mut items = Vec::new();
     for slot in parse_tree(&body)? {
         let text = match slot.overview {
             Some(path) => {
                 let url = raw_url(full_name, &path).ok_or_else(invalid)?;
-                let body = crate::web::fetch(&url, FETCH_TIMEOUT, Some(MAX_OVERVIEW_BYTES))
-                    .map_err(CommunityError::from_fetch)?;
+                let body = super::github::raw_get(&url, FETCH_TIMEOUT, MAX_OVERVIEW_BYTES)?;
                 parse_overview(body)
             }
             None => None,

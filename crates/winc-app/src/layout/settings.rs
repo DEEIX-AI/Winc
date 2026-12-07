@@ -468,6 +468,8 @@ pub enum Setting {
     CommunityRetry,
     /// 社区插件列表中的第几项仓库。
     CommunityPlugin(usize),
+    /// 社区插件列表访问 GitHub 接口所用的令牌，保存在系统凭据存储中。
+    GithubToken,
     /// 允许记住远程连接的 SSH 登录密码（`remote.rememberPasswords`）。
     RemoteRememberPasswords,
     /// 资源管理器的右键菜单（Windows），记在注册表里。
@@ -699,35 +701,18 @@ impl Setting {
             | S::ReplaceTheme
             | S::CancelTheme => return None,
             S::ExplorerMenu | S::FileAssociations => return None,
-            S::ExportSettings
-            | S::ImportSettings
-            | S::InstallPlugin
-            | S::InstallDevelopmentPlugin
-            | S::NewPlugin
-            | S::PluginHeader(_)
-            | S::PluginGear(_)
-            | S::PluginBreadcrumb
-            | S::PluginReset(..)
-            | S::PluginResetAll(_)
-            | S::PluginGlobalScope
-            | S::PluginProject
-            | S::PluginNoSettings
-            | S::PluginProblem(..)
-            | S::PluginExpandedDetails(_)
-            | S::PluginValue(..)
-            | S::PluginRememberedEmpty(_)
-            | S::PluginRememberedValue(..)
-            | S::PluginEditInputs(_)
-            | S::PluginForgetInputs(_)
-            | S::OpenPluginsFolder
-            | S::PluginUpdateAll
-            | S::Plugin(_)
-            | S::PluginsEmpty
-            | S::CommunityBack
-            | S::CommunityRefresh
-            | S::CommunityStatus
-            | S::CommunityRetry
-            | S::CommunityPlugin(_) => return None,
+            S::ExportSettings | S::ImportSettings | S::InstallPlugin => return None,
+            S::InstallDevelopmentPlugin | S::NewPlugin | S::PluginHeader(_) => return None,
+            S::PluginGear(_) | S::PluginBreadcrumb | S::PluginReset(..) => return None,
+            S::PluginResetAll(_) | S::PluginGlobalScope | S::PluginProject => return None,
+            S::PluginNoSettings | S::PluginProblem(..) | S::PluginValue(..) => return None,
+            S::PluginExpandedDetails(_) | S::PluginRememberedEmpty(_) => return None,
+            S::PluginRememberedValue(..) | S::PluginEditInputs(_) => return None,
+            S::PluginForgetInputs(_) | S::OpenPluginsFolder | S::PluginUpdateAll => return None,
+            S::Plugin(_) | S::PluginsEmpty | S::CommunityBack | S::CommunityRefresh => return None,
+            S::CommunityStatus | S::CommunityRetry | S::CommunityPlugin(_) => return None,
+            // 令牌保存在系统凭据存储中，不写入配置文件。
+            S::GithubToken => return None,
             // 提示词保存在单独的文件中。
             S::AiCommitPrompt => return None,
         })
@@ -909,6 +894,7 @@ impl Setting {
             Setting::OpenPluginsFolder => t!("settings-plugins-open-folder"),
             Setting::PluginUpdateAll => t!("settings-plugin-update-all-title"),
             Setting::PluginCheckUpdates => t!("settings-plugin-check-updates"),
+            Setting::GithubToken => t!("settings-plugin-github-token"),
             Setting::Plugin(_)
             | Setting::PluginHeader(_)
             | Setting::PluginBreadcrumb
@@ -1059,6 +1045,7 @@ impl Setting {
             Setting::LspModule => Some(t!("settings-lsp-module-desc")),
             Setting::PluginsModule => Some(t!("settings-plugins-module-desc")),
             Setting::PluginCheckUpdates => Some(t!("settings-plugin-check-updates-desc")),
+            Setting::GithubToken => Some(t!("settings-plugin-github-token-desc")),
             Setting::Plugin(_) => Some(""),
             Setting::RemoteRememberPasswords => Some(t!("settings-remote-remember-passwords-desc")),
             Setting::ExplorerMenu => Some(t!("settings-explorer-menu-desc")),

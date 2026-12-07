@@ -636,6 +636,7 @@ settings-plugin-community-retry = Retry
 settings-plugin-community-loading = Loading community plugins…
 settings-plugin-community-empty = No community plugins found.
 settings-plugin-community-rate-limited = GitHub rate limit reached. Try again later.
+settings-plugin-community-rate-limited-hint = GitHub rate limit reached. Try again later. Sign in with the GitHub CLI or add a GitHub token in Settings > Plugins to raise the limit.
 settings-plugin-community-offline = Could not reach GitHub. Check your network or proxy settings.
 settings-plugin-community-load-failed = Could not load community plugins: { $reason }
 settings-plugin-community-stars = { $stars } stars
@@ -673,6 +674,9 @@ settings-plugin-choose-detail = { $id } · { $version }
 settings-plugin-choose-detail-installed = { $id } · { $version } · Installed { $installed }
 settings-plugin-check-updates = Check for plugin updates
 settings-plugin-check-updates-desc = Check plugins installed from Git for new commits once a day.
+settings-plugin-github-token = GitHub Token
+settings-plugin-github-token-desc = Raises the GitHub request limit of the community plugin list. Needs no permissions.
+settings-plugin-github-token-invalid = A token can only contain letters, digits and - _ . ~ + / =
 settings-plugin-update-available = Update available
 settings-plugin-update-failed = Could not check for updates: { $reason }
 settings-plugin-update-all-title = Plugin Updates

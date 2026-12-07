@@ -1,6 +1,7 @@
 //! 设置项的取值：菜单类设置显示的文字，以及哪些设置项改过、怎样恢复默认。
 
 use super::*;
+use crate::app::plugins::secrets::SecretState;
 
 impl App {
     /// 返回「光标样式」设置项 `setting` 当前的选择：终端页的取终端设置，其余取编辑器设置。
@@ -257,6 +258,9 @@ impl App {
             keys.filter(|&&c| self.vim_key_changed(c))
                 .map(|&c| Setting::VimKey(c)),
         );
+        if self.github_token_state() == SecretState::Set {
+            changed.push(Setting::GithubToken);
+        }
         if let Some(plugin) = self.settings.listed.plugin_page {
             changed.extend(
                 self.settings
@@ -272,6 +276,9 @@ impl App {
     pub(in crate::app) fn settings_reset(&mut self, setting: Setting) {
         if matches!(setting, Setting::PluginValue(..)) {
             return self.reset_plugin_value(setting);
+        }
+        if setting == Setting::GithubToken {
+            return self.clear_github_token();
         }
         if setting == Setting::Proxy {
             self.settings_cancel_field();

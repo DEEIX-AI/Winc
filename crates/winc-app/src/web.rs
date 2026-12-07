@@ -2,7 +2,7 @@
 //!
 //! 应用内更新、更新日志和 Markdown 网络图片都经过这里，跟随系统的代理设置。
 
-use std::io;
+use std::io::{self, Write};
 use std::process::{Command, Output, Stdio};
 
 use winc_i18n::t;
@@ -214,6 +214,78 @@ pub(crate) fn fetch_with(
     let fits = limit.is_none_or(|limit| output.stdout.len() as u64 <= limit);
     fits.then_some(output.stdout).ok_or(Failure::Invalid)
 }
+
+/// 带机密请求头的请求没有取回内容的原因。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SecretFailure {
+    /// 本机没有 `curl`：`wget` 只能在命令行上传递请求头，机密请求头会出现在进程列表中，不使用。
+    NoCurl,
+    /// 服务器要求重定向。机密请求头不随重定向发往任何地址，由调用方决定是否不带它重新请求。
+    Redirected,
+    /// 其他失败的原因。
+    Failed(Failure),
+}
+
+/// 同 [`fetch_with`]，另外附带机密请求头 `secret`（`名称: 值`），只使用 `curl`。
+///
+/// `secret` 经标准输入以 `curl` 配置（`--config -`）传入，不出现在命令行和进程列表中。它不能含
+/// 双引号、反斜杠和控制字符，由调用方保证。请求不跟随重定向：较早版本的 `curl` 跟随重定向时会把
+/// 自定义的请求头发往其他主机，这里遇到重定向即停止并返回 [`SecretFailure::Redirected`]。
+///
+/// # Errors
+///
+/// 本机没有 `curl`、服务器要求重定向、请求失败或超过上限时返回原因。
+pub(crate) fn fetch_secret(
+    url: &str,
+    headers: &[&str],
+    secret: &str,
+    timeout: u64,
+    limit: Option<u64>,
+) -> Result<Vec<u8>, SecretFailure> {
+    let timeout = timeout.to_string();
+    let within = limit.map(|limit| limit.to_string());
+    let bound = within
+        .iter()
+        .flat_map(|limit| ["--max-filesize", limit.as_str()]);
+    let mut curl = curl();
+    let proxied = winc_editor::proxy::configured(&curl);
+    let spawned = curl
+        .args(["--fail", "--silent", "--show-error"])
+        .args(["--location", "--max-redirs", "0"])
+        .args(["--max-time", &timeout])
+        .args(bound)
+        .args(headers.iter().flat_map(|header| ["--header", header]))
+        .args(["--config", "-"])
+        .arg(url)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(SecretFailure::NoCurl),
+        Err(e) => return Err(SecretFailure::Failed(Failure::Other(e.to_string()))),
+    };
+    // 配置只有一行，远小于管道的容量，写完即关闭标准输入，`curl` 读到结尾后才开始请求。
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = writeln!(stdin, "header = \"{secret}\"");
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|e| SecretFailure::Failed(Failure::Other(e.to_string())))?;
+    if output.status.code() == Some(TOO_MANY_REDIRECTS) {
+        return Err(SecretFailure::Redirected);
+    }
+    if !output.status.success() {
+        return Err(SecretFailure::Failed(failure(&output, false, proxied)));
+    }
+    let fits = limit.is_none_or(|limit| output.stdout.len() as u64 <= limit);
+    let invalid = SecretFailure::Failed(Failure::Invalid);
+    fits.then_some(output.stdout).ok_or(invalid)
+}
+
+/// `curl` 遇到重定向而 `--max-redirs` 不允许跟随时的退出码。
+const TOO_MANY_REDIRECTS: i32 = 47;
 
 /// 下载命令（`wget` 为真时是 `wget`，否则是 `curl`）失败的原因；`proxied` 见
 /// [`Failure::from_curl`]。

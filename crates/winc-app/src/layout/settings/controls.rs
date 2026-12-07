@@ -13,6 +13,7 @@ impl Setting {
                 | Setting::EditorRulers
                 | Setting::FilesExclude
                 | Setting::AiHeader(_)
+                | Setting::GithubToken
         ) || matches!(
             self,
             Setting::PluginValue(
@@ -194,6 +195,7 @@ impl Setting {
             | Setting::AiModel
             | Setting::AiReasoningEffort
             | Setting::AiApiKey
+            | Setting::GithubToken
             | Setting::AiHeader(_) => SettingControl::Command,
             Setting::SkipOnSave
             | Setting::Language

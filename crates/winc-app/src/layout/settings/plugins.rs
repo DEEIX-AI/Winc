@@ -122,7 +122,7 @@ impl Listed {
             sections.push(Section { title: None, items });
             sections.push(Section {
                 title: None,
-                items: vec![Setting::PluginCheckUpdates],
+                items: vec![Setting::PluginCheckUpdates, Setting::GithubToken],
             });
             return sections;
         };
@@ -252,9 +252,11 @@ impl Listed {
                 }
             }
         }
-        let check = Setting::PluginCheckUpdates;
-        if whole || named(check.label()) || check.description().is_some_and(|text| named(&text)) {
-            rows.push(check);
+        for setting in [Setting::PluginCheckUpdates, Setting::GithubToken] {
+            let described = setting.description().is_some_and(|text| named(&text));
+            if whole || named(setting.label()) || described {
+                rows.push(setting);
+            }
         }
         rows
     }

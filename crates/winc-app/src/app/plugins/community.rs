@@ -9,8 +9,10 @@ use crate::app::input::context_menu::{MenuCommand, MenuEntry};
 use crate::layout::{CommunityListed, CommunityPluginRow, CommunityView};
 use crate::web::Failure;
 
+pub(super) mod github;
 pub(super) mod overview;
 pub(super) mod readme;
+pub(super) mod token;
 
 /// 搜索带有 `winc-plugin` 标签的 GitHub 仓库接口地址。
 pub(crate) const SEARCH_URL: &str = "https://api.github.com/search/repositories?q=topic:winc-plugin+fork:false+archived:false&sort=stars&order=desc&per_page=100";
@@ -47,8 +49,9 @@ pub struct CommunityPlugin {
 /// 加载社区插件列表失败的原因。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommunityError {
-    /// GitHub 接口触发速率限制。
-    RateLimited,
+    /// GitHub 接口触发速率限制。`without_token` 为真时这次接口请求没有带令牌，带上令牌可以
+    /// 提高限额。
+    RateLimited { without_token: bool },
     /// 无法连接网络或代理，或请求超时。
     Offline,
     /// 其他错误原因。
@@ -56,10 +59,10 @@ pub enum CommunityError {
 }
 
 impl CommunityError {
-    /// 将底层网络请求错误归类为社区插件列表错误。
-    pub(crate) fn from_fetch(failure: Failure) -> Self {
+    /// 将底层网络请求错误归类为社区插件列表错误，`without_token` 见 [`Self::RateLimited`]。
+    pub(crate) fn from_fetch(failure: Failure, without_token: bool) -> Self {
         match failure {
-            Failure::RateLimited => Self::RateLimited,
+            Failure::RateLimited => Self::RateLimited { without_token },
             Failure::Network | Failure::Proxy | Failure::ProxyAuth | Failure::Timeout => {
                 Self::Offline
             }
@@ -70,7 +73,12 @@ impl CommunityError {
     /// 返回面向用户的错误说明。
     pub(crate) fn message(&self) -> String {
         match self {
-            Self::RateLimited => t!("settings-plugin-community-rate-limited").to_owned(),
+            Self::RateLimited {
+                without_token: true,
+            } => t!("settings-plugin-community-rate-limited-hint").to_owned(),
+            Self::RateLimited {
+                without_token: false,
+            } => t!("settings-plugin-community-rate-limited").to_owned(),
             Self::Offline => t!("settings-plugin-community-offline").to_owned(),
             Self::Other(reason) => t!(
                 "settings-plugin-community-load-failed",
@@ -237,12 +245,12 @@ pub(crate) fn parse_search_response(body: &[u8]) -> Result<Vec<CommunityPlugin>,
 }
 
 fn fetch_community_plugins() -> CommunityOutcome {
-    match crate::web::fetch(SEARCH_URL, FETCH_TIMEOUT, Some(MAX_RESPONSE_BYTES as u64)) {
-        Ok(body) => match parse_search_response(&body) {
-            Ok(plugins) => CommunityOutcome::Loaded(plugins),
-            Err(error) => CommunityOutcome::Failed(error),
-        },
-        Err(error) => CommunityOutcome::Failed(CommunityError::from_fetch(error)),
+    let limit = MAX_RESPONSE_BYTES as u64;
+    match github::api_get(SEARCH_URL, &[], FETCH_TIMEOUT, limit)
+        .and_then(|body| parse_search_response(&body))
+    {
+        Ok(plugins) => CommunityOutcome::Loaded(plugins),
+        Err(error) => CommunityOutcome::Failed(error),
     }
 }
 

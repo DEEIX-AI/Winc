@@ -241,7 +241,10 @@ fn community_readme_opens_in_a_reading_tab() {
 
     assert!(parse_readme(vec![b'#'; MAX_README_BYTES as usize + 1]).is_err());
     assert!(parse_readme(vec![0xff, 0xfe]).is_err());
-    app.community_readme_loaded(tab, Err(CommunityError::RateLimited));
+    let limited = CommunityError::RateLimited {
+        without_token: false,
+    };
+    app.community_readme_loaded(tab, Err(limited));
     assert_eq!(app.editor.active().unwrap().reading, Some(Reading::Failed));
     assert_eq!(
         app.notices.take_text().as_deref(),

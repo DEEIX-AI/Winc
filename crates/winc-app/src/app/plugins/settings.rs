@@ -183,9 +183,9 @@ impl App {
             .then(|| self.plugin_secret_state(id, &setting.key))
     }
 
-    /// 返回设置行 `row` 的恢复链接文字：机密设置为「清除」。
+    /// 返回设置行 `row` 的恢复链接文字：机密设置和 GitHub 令牌为「清除」。
     pub(crate) fn reset_label(&self, row: Setting) -> &'static str {
-        if self.plugin_value_secret(row).is_some() {
+        if row == Setting::GithubToken || self.plugin_value_secret(row).is_some() {
             t!("settings-plugin-secret-clear")
         } else {
             t!("settings-reset")
@@ -265,8 +265,11 @@ impl App {
         }
     }
 
-    /// 返回插件文本框或选项菜单显示的当前文字。
+    /// 返回插件文本框或选项菜单显示的当前文字，以及 GitHub 令牌显示的文字。
     pub(crate) fn plugin_value_text(&self, setting: Setting) -> Option<String> {
+        if setting == Setting::GithubToken {
+            return Some(self.github_token_text());
+        }
         let (installed, id, spec) = self.plugin_setting_definition(setting)?;
         if spec.is_secret() {
             let set = self.plugin_secret_state(id, &spec.key) == SecretState::Set;
@@ -409,8 +412,11 @@ impl App {
             .is_some_and(|(_, _, spec)| spec.multiline)
     }
 
-    /// 返回设置输入框为空时显示的提示文字。
+    /// 返回插件设置和 GitHub 令牌的输入框为空时显示的提示文字。
     pub(crate) fn plugin_value_placeholder(&self, row: Setting) -> Option<&str> {
+        if row == Setting::GithubToken {
+            return Some(self.github_token_placeholder());
+        }
         let (_, id, spec) = self.plugin_setting_definition(row)?;
         if !spec.is_secret() {
             return Some(spec.placeholder.as_str());

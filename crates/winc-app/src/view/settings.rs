@@ -322,10 +322,7 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
         if row.row.bottom() < body.y || row.row.y > body.bottom() {
             continue;
         }
-        let row_caret = if !layout.searching
-            && matches!(row.setting, Setting::PluginValue(..))
-            && !app.plugin_value_editable(row.setting)
-        {
+        let row_caret = if !layout.searching && !app.setting_editable(row.setting) {
             frame.with_opacity(0.65, |frame| draw_row(app, frame, row, body, false))
         } else {
             draw_row(app, frame, row, body, layout.searching)
@@ -979,7 +976,7 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         .to_owned();
     let latex_auto = app.latex_tool_label();
     let (configured, placeholder) = match row.setting {
-        Setting::PluginValue(..) => (
+        Setting::PluginValue(..) | Setting::GithubToken => (
             app.plugin_value_text(row.setting)
                 .filter(|text| !text.is_empty())
                 .map(|text| text.replace('\n', " ⏎ ")),

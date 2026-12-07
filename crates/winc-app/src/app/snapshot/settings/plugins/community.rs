@@ -219,7 +219,9 @@ fn community_list_module_off_menu_installed_and_snapshots() {
     assert_eq!(app.community_fetch_count_for_test(), 2);
 
     // 速率受限错误状态与截图。
-    app.fail_community_for_test(CommunityError::RateLimited);
+    app.fail_community_for_test(CommunityError::RateLimited {
+        without_token: false,
+    });
     let CommunityView::Error(message) = &app.settings.listed.community.view else {
         panic!("expected error view");
     };

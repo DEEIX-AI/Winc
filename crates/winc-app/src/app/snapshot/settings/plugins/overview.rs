@@ -150,11 +150,14 @@ fn community_overview_tab_shows_one_or_several_plugins() {
     assert_eq!(app.editor.documents.len(), tabs + 1);
     assert_eq!(app.editor.active().unwrap().id, tab);
 
-    app.community_overview_loaded(tab, Err(CommunityError::RateLimited));
+    let limited = CommunityError::RateLimited {
+        without_token: true,
+    };
+    app.community_overview_loaded(tab, Err(limited));
     assert_eq!(app.editor.active().unwrap().reading, Some(Reading::Failed));
     assert_eq!(
         app.notices.take_text().as_deref(),
-        Some(t!("settings-plugin-community-rate-limited"))
+        Some(t!("settings-plugin-community-rate-limited-hint"))
     );
     app.run_placeholder_action(crate::app::PlaceholderAction::Retry);
     assert_eq!(app.editor.active().unwrap().reading, Some(Reading::Loading));

@@ -41,9 +41,13 @@ mod updates;
 pub(crate) use authoring::run_command;
 pub use community::CommunityOutcome;
 #[cfg(test)]
+pub(crate) use community::github::{authorization, scrub};
+#[cfg(test)]
 pub(crate) use community::overview::{OverviewSlot, overview_text, parse_tree, raw_url, tree_url};
 #[cfg(test)]
 pub(crate) use community::readme::{MAX_README_BYTES, parse_readme, readme_url};
+#[cfg(test)]
+pub(crate) use community::token::{Token, resolve};
 #[cfg(test)]
 pub(crate) use community::{
     CommunityError, CommunityPlugin, MAX_DESCRIPTION_CHARS, MAX_RESPONSE_BYTES,

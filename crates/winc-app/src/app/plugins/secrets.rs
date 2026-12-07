@@ -39,6 +39,10 @@ pub(crate) struct SecretCache {
     stored: BTreeMap<String, BTreeSet<String>>,
     /// 正在查找的插件。
     pending: BTreeSet<String>,
+    /// 是否已保存 GitHub 令牌，尚未查到时为 `None`。
+    github: Option<bool>,
+    /// 是否正在查找 GitHub 令牌。
+    github_pending: bool,
 }
 
 impl SecretCache {
@@ -52,6 +56,32 @@ impl SecretCache {
             Some(keys) if keys.contains(key) => SecretState::Set,
             Some(_) => SecretState::Unset,
         }
+    }
+
+    /// 返回 GitHub 令牌在界面上的状态。
+    pub(crate) fn github_state(&self) -> SecretState {
+        match (self.available, self.github) {
+            (Some(false), _) => SecretState::Unavailable,
+            (_, None) => SecretState::Unknown,
+            (_, Some(true)) => SecretState::Set,
+            (_, Some(false)) => SecretState::Unset,
+        }
+    }
+
+    /// 开始查找 GitHub 令牌是否已保存，返回是否需要查找：已经查到或正在查找时不需要。凭据存储
+    /// 不可用时每次都重新检查。
+    pub(super) fn start_github_lookup(&mut self) -> bool {
+        let known = self.github.is_some() && self.available != Some(false);
+        if known || self.github_pending {
+            return false;
+        }
+        self.github_pending = true;
+        true
+    }
+
+    /// 记下 GitHub 令牌是否已保存。
+    pub(super) fn mark_github(&mut self, stored: bool) {
+        self.github = Some(stored);
     }
 
     /// 系统凭据存储是否已知不可用。
@@ -89,6 +119,23 @@ enum Done {
     },
     /// 已读取命令所需的机密设置并填入环境变量。
     Run(Box<SecretRun>),
+    /// 查找、写入或删除了 GitHub 令牌：凭据存储是否可用、此后是否已保存、写入是否失败。
+    Github {
+        available: bool,
+        stored: bool,
+        failed: bool,
+    },
+}
+
+impl SecretsDone {
+    /// GitHub 令牌的读写结果，见 [`Done::Github`]。
+    pub(super) fn github(available: bool, stored: bool, failed: bool) -> Self {
+        Self(Done::Github {
+            available,
+            stored,
+            failed,
+        })
+    }
 }
 
 impl std::fmt::Debug for SecretsDone {
@@ -97,6 +144,7 @@ impl std::fmt::Debug for SecretsDone {
             Done::Listed { .. } => "Listed",
             Done::Changed { .. } => "Changed",
             Done::Run(_) => "Run",
+            Done::Github { .. } => "Github",
         };
         f.debug_tuple("SecretsDone").field(&kind).finish()
     }
@@ -255,7 +303,7 @@ fn enqueue(task: Task) {
 
 impl App {
     /// 在凭据线程中执行 `work`，结果送回本窗口。没有事件循环（测试）时就地执行。
-    fn credential_task(&mut self, work: impl FnOnce() -> SecretsDone + Send + 'static) {
+    pub(super) fn credential_task(&mut self, work: impl FnOnce() -> SecretsDone + Send + 'static) {
         match self.link.proxy.clone() {
             Some(proxy) => enqueue(Box::new(move || {
                 let _ = proxy.send_event(UserEvent::PluginSecrets(Box::new(work())));
@@ -446,6 +494,17 @@ impl App {
                     entry, background, ..
                 } = *run;
                 self.dispatch_plugin_run(entry, background);
+            }
+            Done::Github {
+                available,
+                stored,
+                failed,
+            } => {
+                let cache = &mut self.plugin_secrets;
+                cache.github_pending = false;
+                cache.available = Some(available);
+                cache.github = available.then_some(stored);
+                self.github_token_done(failed);
             }
         }
     }

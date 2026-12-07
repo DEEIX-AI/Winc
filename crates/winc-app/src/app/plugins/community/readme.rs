@@ -47,9 +47,7 @@ pub(crate) fn parse_readme(body: Vec<u8>) -> Result<String, CommunityError> {
 }
 
 fn fetch_readme(url: &str) -> Result<String, CommunityError> {
-    let limit = Some(MAX_README_BYTES);
-    crate::web::fetch_with(url, &[RAW_MEDIA_TYPE], FETCH_TIMEOUT, limit)
-        .map_err(CommunityError::from_fetch)
+    super::github::api_get(url, &[RAW_MEDIA_TYPE], FETCH_TIMEOUT, MAX_README_BYTES)
         .and_then(parse_readme)
 }
 
@@ -65,7 +63,7 @@ pub(crate) fn readme_error(error: &CommunityError) -> String {
 pub(crate) fn tab_error(error: &CommunityError, other: impl FnOnce(&str) -> String) -> String {
     match error {
         CommunityError::Other(reason) => other(reason),
-        CommunityError::RateLimited | CommunityError::Offline => error.message(),
+        CommunityError::RateLimited { .. } | CommunityError::Offline => error.message(),
     }
 }
 

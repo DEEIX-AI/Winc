@@ -400,11 +400,11 @@ impl App {
             {
                 None
             }
-            SettingsPart::Field(setting @ Setting::PluginValue(..))
+            SettingsPart::Field(setting @ (Setting::PluginValue(..) | Setting::GithubToken))
             | SettingsPart::Action(setting @ Setting::PluginValue(..))
             | SettingsPart::Switch(setting @ Setting::PluginValue(..))
             | SettingsPart::Browse(setting @ Setting::PluginValue(..))
-                if !self.plugin_value_editable(setting) =>
+                if !self.setting_editable(setting) =>
             {
                 None
             }
@@ -631,6 +631,7 @@ impl App {
         self.request_redraw();
         if page == SettingsPage::Plugins {
             self.plugin_updates_page_opened();
+            self.look_up_github_token();
         }
     }
 
@@ -895,7 +896,7 @@ impl App {
         if self.settings_searching() && self.open_plugin_search_hit(setting) {
             return;
         }
-        if matches!(setting, Setting::PluginValue(..)) && !self.plugin_value_editable(setting) {
+        if !self.setting_editable(setting) {
             return;
         }
         match setting {

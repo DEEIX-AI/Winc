@@ -633,6 +633,7 @@ settings-plugin-community-retry = 重试
 settings-plugin-community-loading = 正在加载社区插件…
 settings-plugin-community-empty = 未找到社区插件。
 settings-plugin-community-rate-limited = GitHub 请求频率受限，请稍后重试。
+settings-plugin-community-rate-limited-hint = GitHub 请求频率受限，请稍后重试。登录 GitHub CLI 或在「设置 › 插件」中添加 GitHub 令牌可以提高限额。
 settings-plugin-community-offline = 无法连接到 GitHub，请检查网络或代理设置。
 settings-plugin-community-load-failed = 无法加载社区插件列表：{ $reason }
 settings-plugin-community-stars = { $stars } 星标
@@ -670,6 +671,9 @@ settings-plugin-choose-detail = { $id } · { $version }
 settings-plugin-choose-detail-installed = { $id } · { $version } · 已安装 { $installed }
 settings-plugin-check-updates = 检查插件更新
 settings-plugin-check-updates-desc = 每天检查一次从 Git 安装的插件是否有新的提交。
+settings-plugin-github-token = GitHub 令牌
+settings-plugin-github-token-desc = 提高社区插件列表访问 GitHub 的请求限额。令牌无需任何权限。
+settings-plugin-github-token-invalid = 令牌只能包含字母、数字和 - _ . ~ + / =
 settings-plugin-update-available = 有可用更新
 settings-plugin-update-failed = 无法检查更新：{ $reason }
 settings-plugin-update-all-title = 插件更新
