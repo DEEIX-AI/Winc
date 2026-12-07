@@ -736,6 +736,7 @@ settings-plugin-replace-detail = 已安装版本 { $old } · 所选版本 { $new
 settings-plugin-remove-confirm = 要移除 { $name } 吗？
 settings-plugin-remove-detail = 将删除 { $path } 下的插件文件夹。
 settings-plugin-conflict = 另一插件已在 { $field } 中提供 { $target }。
+settings-plugin-repeated = 本插件在 { $field } 中多次提供 { $target }，重叠之处只使用第一个条目。
 settings-plugin-setting-rejected = 设置“{ $key }”保存的值无效，已改用默认值。
 settings-plugin-invalid-binding = 命令 { $command } 的快捷键 { $key } 无效。
 settings-tool-from-plugin = 来自 { $name }

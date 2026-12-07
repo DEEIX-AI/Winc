@@ -742,6 +742,7 @@ settings-plugin-replace-detail = Installed version { $old } · Selected version 
 settings-plugin-remove-confirm = Remove { $name }?
 settings-plugin-remove-detail = This deletes the plugin folder at { $path }.
 settings-plugin-conflict = Another plugin already provides { $target } in { $field }.
+settings-plugin-repeated = This plugin provides { $target } in { $field } more than once. Where the entries overlap, only the first one is used.
 settings-plugin-setting-rejected = The saved value of setting “{ $key }” is invalid. The default value is used instead.
 settings-plugin-invalid-binding = Invalid shortcut { $key } for { $command }.
 settings-tool-from-plugin = From { $name }

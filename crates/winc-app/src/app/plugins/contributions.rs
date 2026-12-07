@@ -88,22 +88,34 @@ fn conflict(field: &str, target: &str) -> String {
     t!("settings-plugin-conflict", field = field, target = target)
 }
 
+/// 同一插件多次提供 `target` 时的说明。
+fn repeated(field: &str, target: &str) -> String {
+    t!("settings-plugin-repeated", field = field, target = target)
+}
+
+/// 加入一种语言的工具。与已有条目的系统重叠时只在其余系统上加入并返回错误，错误值为重叠的
+/// 条目是否都来自同一来源。
 fn insert_tool<T>(
     map: &mut ToolTable<T>,
     id: &'static str,
     platforms: Platforms,
     value: T,
     source: Arc<str>,
-) -> bool {
+) -> Result<(), bool> {
     let entries = map.entry(id).or_default();
     let mut available = platforms;
-    for &(used, _, _) in entries.iter() {
-        available = available.without(used);
+    let mut same = true;
+    for (used, _, earlier) in entries.iter() {
+        if platforms.without(*used) != platforms {
+            same &= Arc::ptr_eq(earlier, &source);
+        }
+        available = available.without(*used);
     }
+    let overlap = available != platforms;
     if !available.is_empty() {
         entries.push((available, value, source));
     }
-    available == platforms
+    if overlap { Err(same) } else { Ok(()) }
 }
 
 fn tool_on<'a, T>(
@@ -249,8 +261,9 @@ impl Contributions {
                         platforms = platforms.without(earlier.platforms);
                     }
                 }
+                // 完整标识以插件标识开头，同一标识的前一个条目只能来自本插件。
                 if platforms != command.platforms {
-                    problems.push(conflict("commands", &id));
+                    problems.push(repeated("commands", &id));
                 }
                 if !platforms.is_empty() {
                     let used: std::collections::BTreeSet<&str> = command_references(command)
@@ -382,9 +395,12 @@ impl Contributions {
                             .map(move |name| (language, name.as_str(), true)),
                     )
             });
+            let mut listed = std::collections::HashSet::new();
             for (language, name, exact) in own_types.chain(added_types) {
+                let again = !listed.insert((name, exact));
                 if !out.files.insert(name, exact, language) {
-                    problems.push(conflict("languages", name));
+                    let report = if again { repeated } else { conflict };
+                    problems.push(report("languages", name));
                 }
             }
             super::editor_defaults::add(
@@ -441,8 +457,9 @@ impl Contributions {
                             insert_tool(&mut out.fix, language.id, tool.platforms, command, source)
                         }
                     };
-                    if !inserted {
-                        problems.push(conflict(field, language.id));
+                    if let Err(same) = inserted {
+                        let report = if same { repeated } else { conflict };
+                        problems.push(report(field, language.id));
                     }
                 }
             }
