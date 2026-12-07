@@ -6,15 +6,17 @@ use crate::plugin::issue::{Found, Reason, Report, Step};
 
 /// 返回清单中指向不存在的命令或对话框的目标。`builtin` 判断名称是否为内置命令。
 ///
-/// 以本插件标识和点号开头的目标须是本插件中有效的命令或对话框。其他带点号的命令可能来自别的
-/// 插件，不报告。片段目标所在的片段文件不在清单中，不检查。
+/// 以本插件标识和点号开头的目标须是本插件中有效的命令或对话框。不含点号的命令目标须是本插件的
+/// 命令或内置命令。其他带点号的命令可能来自别的插件，不报告。片段目标所在的片段文件不在清单中，
+/// 不检查。
 pub(super) fn unknown(root: &Json, plugin: &Plugin, builtin: &dyn Fn(&str) -> bool) -> Vec<Found> {
     let prefix = format!("{}.", plugin.id);
+    let local = |id: &str| plugin.commands.iter().any(|command| command.id == id);
     let command = |id: &str| {
         builtin(id)
-            || id.strip_prefix(&prefix).map_or(id.contains('.'), |local| {
-                plugin.commands.iter().any(|command| command.id == local)
-            })
+            || id
+                .strip_prefix(&prefix)
+                .map_or(id.contains('.') || local(id), local)
     };
     let dialog = |id: &str| {
         id.strip_prefix(&prefix)

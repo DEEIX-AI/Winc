@@ -343,6 +343,43 @@ impl Plugin {
         self.menus = menus;
         self.buttons = buttons;
         self.dialogs = dialogs;
+        self.qualify_local_commands();
+    }
+
+    /// 把快捷键、菜单、按钮和对话框按钮中与本插件命令同名的目标改为完整的命令标识。
+    ///
+    /// 命令标识不含点号，因此同名的目标也不含点号。本插件的命令优先于同名的内置命令。
+    fn qualify_local_commands(&mut self) {
+        let (plugin, commands) = (&self.id, &self.commands);
+        let qualify = |target: &mut String| {
+            if commands.iter().any(|command| command.id == *target) {
+                *target = format!("{plugin}.{target}");
+            }
+        };
+        let keys = self
+            .keybindings
+            .iter_mut()
+            .map(|binding| &mut binding.target);
+        let menus = self.menus.iter_mut().map(|menu| &mut menu.target);
+        let buttons = self.buttons.iter_mut().map(|button| &mut button.target);
+        for target in keys.chain(menus).chain(buttons) {
+            if let KeybindingTarget::Command(id) = target {
+                qualify(id);
+            }
+        }
+        for dialog in &mut self.dialogs {
+            let rows = dialog.fields.iter_mut().filter_map(|field| match field {
+                DialogField::Button(row) => Some(&mut row.command),
+                _ => None,
+            });
+            let footer = (dialog.footer.left.iter_mut())
+                .chain(&mut dialog.footer.right)
+                .filter_map(|button| match button {
+                    DialogFooterButton::Command { command, .. } => Some(command),
+                    DialogFooterButton::Apply { .. } => None,
+                });
+            rows.chain(footer).for_each(qualify);
+        }
     }
 
     /// 返回快捷键、菜单、按钮、命令、保存时运行与对话框行的全部显示条件。
