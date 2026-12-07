@@ -47,7 +47,8 @@ pub use locales::{
     locale_tag_from_file_name, parse_locale_table, parse_locale_tag,
 };
 pub use permissions::{
-    Permission, permits, permits_direct, permits_tool, plain_program, windows_program,
+    Permission, changes_program_lookup, permits, permits_direct, permits_tool, plain_program,
+    windows_program,
 };
 pub use platforms::{Platform, Platforms};
 pub use problem_pattern::{ProblemMatch, ProblemPattern};

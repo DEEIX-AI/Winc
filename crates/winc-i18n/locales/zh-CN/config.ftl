@@ -185,6 +185,7 @@ config-plugin-unknown-pattern = { $key }引用的问题模式 { $value } 未定�
 config-plugin-bad-nearest = { $key }查找的 { $value } 不是单个文件或目录名
 config-plugin-permission-variable = { $key }引用了 { $value }，权限中只能引用 { "${plugin:dir}" }
 config-plugin-plugin-dir-field = { $key }引用了 { "${plugin:dir}" }，只有「command」「args」和「cwd」可以引用它
+config-plugin-lookup-env = { $key }设置的 { $value } 会改变程序的查找或加载方式，需要 "process" 权限
 config-plugin-direct-arguments = { $key }的值 { $value } 带有参数，"shell": false 时只写程序，参数请写在「args」中
 config-plugin-uncovered-command = { $field }：权限未覆盖 { $command }
 config-plugin-save-conflict = 「{ $other }」为 { $value } 时不能使用{ $key }

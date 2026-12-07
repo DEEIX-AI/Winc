@@ -14,6 +14,54 @@ use super::{ContextVariable, Reference, references, relative_path};
 /// 权限中表示插件目录的变量，后接 `/` 与插件内的相对路径。
 const PLUGIN_DIR: &str = "${plugin:dir}";
 
+/// 改变程序查找、动态库加载、shell 启动脚本或解释器启动时加载的代码的环境变量，按名称比较，
+/// 不区分大小写。命令设置它们须有 `process` 权限，否则程序名权限覆盖的程序可能运行插件或项目中
+/// 的文件。
+const LOOKUP_ENV: &[&str] = &[
+    "PATH",
+    "PATHEXT",
+    "ComSpec",
+    "PSModulePath",
+    "HOME",
+    "ZDOTDIR",
+    "ENV",
+    "BASH_ENV",
+    "SHELLOPTS",
+    "BASHOPTS",
+    "PS4",
+    "XDG_CONFIG_HOME",
+    "XDG_CONFIG_DIRS",
+    "XDG_DATA_DIRS",
+    "GCONV_PATH",
+    "NODE_OPTIONS",
+    "NODE_PATH",
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "PYTHONSTARTUP",
+    "PERL5OPT",
+    "PERL5LIB",
+    "PERLLIB",
+    "RUBYOPT",
+    "RUBYLIB",
+    "LUA_INIT",
+    "JAVA_TOOL_OPTIONS",
+    "JDK_JAVA_OPTIONS",
+    "_JAVA_OPTIONS",
+];
+
+/// 以这些前缀开头的环境变量同样只能在有 `process` 权限时设置：动态链接器的变量，以及 bash 从
+/// 环境中导入的函数。
+const LOOKUP_ENV_PREFIXES: &[&str] = &["LD_", "DYLD_", "BASH_FUNC_"];
+
+/// 环境变量 `name` 是否会改变启动的程序或程序加载的代码，设置它须有 `process` 权限。
+pub fn changes_program_lookup(name: &str) -> bool {
+    LOOKUP_ENV.iter().any(|key| key.eq_ignore_ascii_case(name))
+        || LOOKUP_ENV_PREFIXES.iter().any(|prefix| {
+            name.get(..prefix.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+        })
+}
+
 /// 可以启动的程序范围。
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Permission {
@@ -319,8 +367,7 @@ fn covered(
         return false;
     };
     // 程序名权限只覆盖按 `PATH` 查找的程序名。写成路径的程序可能是插件或项目自带的文件。
-    if program.is_empty() || program.contains(['/', '\\']) || (windows && program.contains(':'))
-    {
+    if program.is_empty() || program.contains(['/', '\\']) || (windows && program.contains(':')) {
         return false;
     }
     permissions.iter().any(|permission| {

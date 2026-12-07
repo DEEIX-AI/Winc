@@ -14,8 +14,8 @@ use variants::variants;
 
 mod variants;
 use super::{
-    ContextVariable, Input, Platforms, ProblemPattern, Reference, Setting, When, references,
-    relative_path, substitute,
+    ContextVariable, Input, Permission, Platforms, ProblemPattern, Reference, Setting, When,
+    changes_program_lookup, references, relative_path, substitute,
 };
 
 /// 命令 `confirm` 文字的字符数上限，按翻译前后的文字分别检查。
@@ -284,7 +284,12 @@ impl Command {
                 .command_references(cwd, false)
                 .map_err(|issue| at(issue, "cwd"))?;
         }
+        let process = scope.permissions.contains(&Permission::Process);
         for (name, value) in &self.run.env {
+            if !process && changes_program_lookup(name) {
+                let issue = Issue::from(Reason::LookupEnv(name.clone()));
+                return Err(issue.at(name).at("env").on_key());
+            }
             scope
                 .command_references(value, true)
                 .and_then(|()| no_plugin_dir(value))

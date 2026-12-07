@@ -280,6 +280,12 @@ impl Contributions {
                 });
             }
             for command in &plugin.commands {
+                let lookup_env = |(key, _): &(String, String)| plugin::changes_program_lookup(key);
+                if !grants.contains(&Permission::Process) && command.run.env.iter().any(lookup_env)
+                {
+                    problems.push(uncovered("commands", &command.run.command));
+                    continue;
+                }
                 if !command.platforms.iter().all(|platform| {
                     let windows = platform == Platform::Windows;
                     if command.shell {

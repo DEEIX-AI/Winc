@@ -303,6 +303,8 @@ pub(crate) enum Reason {
     BadNearest(String),
     /// `${plugin:dir}` 写在 `command`、`args` 与 `cwd` 之外的字段中。
     PluginDirField,
+    /// 没有 `process` 权限的命令设置了改变程序查找或加载的环境变量。
+    LookupEnv(String),
     /// 引用的问题模式名称未定义，另附可用的名称。
     UnknownPattern(String, String),
     /// `winc:` 之后不是内置图标的名称。
@@ -752,6 +754,9 @@ impl Reason {
                 value = quoted(value)
             ),
             Self::PluginDirField => t!("config-plugin-plugin-dir-field", key = key),
+            Self::LookupEnv(name) => {
+                t!("config-plugin-lookup-env", key = key, value = quoted(name))
+            }
             Self::PermissionVariable(value) => t!(
                 "config-plugin-permission-variable",
                 key = key,
