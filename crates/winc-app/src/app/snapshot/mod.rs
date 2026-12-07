@@ -536,6 +536,13 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
                 crate::layout::plugin_doc_buttons(row.row, right, docs, |t| fonts.measure(font, t));
             buttons.into_iter().find(|(doc, _)| *doc == kind).unwrap().1
         }
+        SettingsPart::PluginUpdate(index) => {
+            let row = layout.row(Setting::Plugin(index)).unwrap();
+            let font = cpui_render::Font::ui(app.fonts.ui);
+            let fonts = app.frame.renderer.as_ref().unwrap().font_system();
+            app.plugin_update_rect(row, index, |t| fonts.measure(font, t))
+                .unwrap()
+        }
         SettingsPart::PluginSearchHit(setting) => layout.row(setting).unwrap().row,
         SettingsPart::CommunityMenu(index) => crate::layout::plugin_menu_rect(
             layout.row(Setting::CommunityPlugin(index)).unwrap().control,

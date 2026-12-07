@@ -709,8 +709,16 @@ impl App {
         match &plugin.manifest {
             Ok(manifest) => {
                 summary.extend(platforms::platform_status(manifest.platforms));
-                summary.extend([manifest.version.clone(), manifest.id.clone()]);
-                page.version = Some(manifest.version.clone());
+                let version = match self.plugin_update_version(plugin) {
+                    Some(new) => t!(
+                        "settings-plugin-version-update",
+                        old = manifest.version.as_str(),
+                        new = new
+                    ),
+                    None => manifest.version.clone(),
+                };
+                summary.extend([version.clone(), manifest.id.clone()]);
+                page.version = Some(version);
                 page.id = Some(manifest.id.clone());
                 if plugin.owns_values() {
                     let saved = self.config.plugins_settings.get(&manifest.id);

@@ -14,6 +14,7 @@ use winc_editor::git::PluginTrees;
 use super::*;
 use crate::app::git::unusable;
 use crate::app::input::context_menu::MenuLabel;
+use crate::layout::{SettingRow, plugin_update_button};
 
 mod all;
 
@@ -541,6 +542,58 @@ impl App {
             .as_ref()
             .is_some_and(|remote| *remote != source.commit);
         (available, update.error.clone())
+    }
+
+    /// 返回插件可用更新的新版本：已读到远端清单的版本且与已安装的版本不同时才有。
+    pub(super) fn plugin_update_version<'a>(&'a self, plugin: &InstalledPlugin) -> Option<&'a str> {
+        if !self.plugin_update_hint(plugin).0 {
+            return None;
+        }
+        let manifest = plugin.manifest.as_ref().ok()?;
+        let version = self.state.plugin_update(&manifest.id)?.version.as_deref()?;
+        (version != manifest.version).then_some(version)
+    }
+
+    /// 返回插件列表行 `row` 中「更新」按钮的矩形，第 `index` 个插件没有可用更新时为 `None`。
+    ///
+    /// 按钮位于开关左侧，宽度按 `measure` 量出的文字宽度计算，绘制和点击共用这份几何。
+    pub(crate) fn plugin_update_rect(
+        &self,
+        row: &SettingRow,
+        index: usize,
+        measure: impl FnOnce(&str) -> f32,
+    ) -> Option<Rect> {
+        let info = self.settings.listed.plugin_details_page.get(index)?;
+        if !info.update {
+            return None;
+        }
+        let text_w = measure(t!("settings-plugin-update"));
+        Some(plugin_update_button(
+            row.control,
+            row.control.x - 8.0,
+            text_w,
+        ))
+    }
+
+    /// 返回插件列表行 `row` 中 `(x, y)` 处是否为第 `index` 个插件的「更新」按钮。
+    pub(in crate::app) fn plugin_update_at(
+        &self,
+        row: &SettingRow,
+        index: usize,
+        x: f32,
+        y: f32,
+    ) -> bool {
+        let renderer = self.frame.renderer.as_ref();
+        let font = cpui_render::Font::ui(self.fonts.ui);
+        let measure = |text: &str| renderer.map_or(0.0, |r| r.font_system().measure(font, text));
+        (self.plugin_update_rect(row, index, measure)).is_some_and(|rect| rect.contains(x, y))
+    }
+
+    /// 从记录的 Git 地址更新安装列表中第 `index` 个插件。
+    pub(in crate::app) fn update_plugin_at(&mut self, index: usize) {
+        if let Some(folder) = self.plugin_at(index).map(|plugin| plugin.folder.clone()) {
+            self.update_plugin_from_git(&folder);
+        }
     }
 
     /// 返回插件菜单「从 Git 更新」的文字，有可用更新时在下方注明。

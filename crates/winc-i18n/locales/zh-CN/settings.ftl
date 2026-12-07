@@ -680,11 +680,13 @@ settings-plugin-choose-detail = { $id } · { $version }
 settings-plugin-choose-detail-installed = { $id } · { $version } · 已安装 { $installed }
 settings-plugin-sources-title = 来源与更新
 settings-plugin-check-updates = 检查插件更新
-settings-plugin-check-updates-desc = 每天检查一次从 Git 安装的插件是否有新的提交。
+settings-plugin-check-updates-desc = 每天检查一次从 Git 安装的插件是否有新版本。
 settings-plugin-github-token = GitHub 令牌
 settings-plugin-github-token-desc = 提高社区插件列表访问 GitHub 的请求限额。令牌无需任何权限。
 settings-plugin-github-token-invalid = 令牌只能包含字母、数字和 - _ . ~ + / =
 settings-plugin-update-available = 有可用更新
+settings-plugin-update = 更新
+settings-plugin-version-update = { $old } → { $new }
 settings-plugin-update-failed = 无法检查更新：{ $reason }
 settings-plugin-update-all-title = 插件更新
 settings-plugin-update-all = 全部更新

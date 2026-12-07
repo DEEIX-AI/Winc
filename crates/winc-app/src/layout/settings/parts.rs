@@ -29,6 +29,8 @@ pub enum SettingsPart {
     PluginBack,
     /// 插件设置页标题行中查看说明文件或更新日志的按钮，参数为安装列表中的序号。
     PluginDoc(usize, PluginDoc),
+    /// 有可用更新的插件行中的「更新」按钮，参数为安装列表中的序号。
+    PluginUpdate(usize),
     /// 打开插件设置页并定位到指定设置的搜索结果。
     PluginSearchHit(Setting),
     /// 社区插件行的菜单。
@@ -208,4 +210,12 @@ pub fn plugin_doc_buttons(
         .collect();
     buttons.reverse();
     buttons
+}
+
+/// 插件列表行中「更新」按钮的矩形：右缘对齐 `right`，宽度为文字宽度 `text_w` 加两侧内边距，
+/// 与开关所在的 `control` 垂直居中对齐。绘制和点击共用这份几何。
+pub fn plugin_update_button(control: Rect, right: f32, text_w: f32) -> Rect {
+    let w = (text_w + DOC_BUTTON_PAD * 2.0).ceil();
+    let y = (control.y + (control.h - SETTINGS_CONTROL_H) / 2.0).round();
+    Rect::new(right - w, y, w, SETTINGS_CONTROL_H)
 }

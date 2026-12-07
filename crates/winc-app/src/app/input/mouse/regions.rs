@@ -263,6 +263,7 @@ impl App {
                 self.close_plugin_settings();
             }
             Some(SettingsPart::PluginDoc(index, kind)) => self.open_plugin_doc_at(index, kind),
+            Some(SettingsPart::PluginUpdate(index)) => self.update_plugin_at(index),
             Some(SettingsPart::PluginSearchHit(setting)) => {
                 self.open_plugin_search_hit(setting);
             }

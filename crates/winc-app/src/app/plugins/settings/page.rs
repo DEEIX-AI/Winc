@@ -216,10 +216,13 @@ impl App {
                 return Some(SettingsPart::PluginDoc(index, kind));
             }
         }
-        if let Setting::Plugin(index) = row.setting
-            && plugin_row_menu_rect(row).contains(x, y)
-        {
-            return Some(SettingsPart::PluginMenu(index));
+        if let Setting::Plugin(index) = row.setting {
+            if plugin_row_menu_rect(row).contains(x, y) {
+                return Some(SettingsPart::PluginMenu(index));
+            }
+            if self.plugin_update_at(row, index, x, y) {
+                return Some(SettingsPart::PluginUpdate(index));
+            }
         }
         if self.settings.listed.plugin_key_opens(row.setting) {
             return Some(SettingsPart::Action(row.setting));
