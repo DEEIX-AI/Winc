@@ -2,9 +2,11 @@
 
 use std::path::PathBuf;
 
-use super::keys::SNIPPET_ANY_LANGUAGE;
+use super::issue::{Expected, Issue, Reason, required, text_field, unknown_keys};
+use super::keys::{KEYBINDING_FIELDS, SNIPPET_ANY_LANGUAGE, SNIPPET_FILE_FIELDS};
+use super::scope::Scope;
 use super::variables::has_input_reference;
-use super::{Json, When, relative_path, text_field, valid_id, valid_language_id, valid_local_id};
+use super::{Json, When, plugin_path, valid_id, valid_language_id, valid_local_id};
 use crate::json::{quote_into, write_object};
 
 /// 插件中的一份片段文件及其适用语言。
@@ -17,13 +19,17 @@ pub struct SnippetFile {
 }
 
 impl SnippetFile {
-    pub(super) fn parse(item: &Json) -> Option<Self> {
-        Some(Self {
-            language: text_field(item, "language").filter(|id| {
-                SNIPPET_ANY_LANGUAGE.contains(&id.as_str()) || valid_language_id(id)
-            })?,
-            path: relative_path(item.get("path")?.as_str()?)?.to_path_buf(),
-        })
+    pub(super) fn parse(item: &Json, notes: &mut Vec<Issue>) -> Result<Self, Issue> {
+        if item.as_object().is_none() {
+            return Err(Reason::Type(Expected::Object).into());
+        }
+        notes.extend(unknown_keys(item, SNIPPET_FILE_FIELDS));
+        let language = text_field(item, "language")?;
+        if !SNIPPET_ANY_LANGUAGE.contains(&language.as_str()) && !valid_language_id(&language) {
+            return Err(Issue::from(Reason::BadLanguage(language)).at("language"));
+        }
+        let path = plugin_path(required(item, "path")?).map_err(|issue| issue.at("path"))?;
+        Ok(Self { language, path })
     }
 }
 
@@ -66,50 +72,63 @@ impl KeybindingTarget {
         }
     }
 
-    pub(super) fn parse_command(item: &Json) -> Option<Self> {
+    /// 读取条目的 `command` 字段。
+    pub(super) fn parse_command(item: &Json) -> Result<Self, Issue> {
         let command = text_field(item, "command")?;
         if has_input_reference(&command) {
-            return None;
+            return Err(Issue::from(Reason::InputReference).at("command"));
         }
-        if let Some(id) = command.strip_prefix("snippet:") {
-            if !id
-                .match_indices('.')
+        let valid = if let Some(id) = command.strip_prefix("snippet:") {
+            id.match_indices('.')
                 .any(|(at, _)| valid_id(&id[..at]) && at + 1 < id.len())
-            {
-                return None;
-            }
-            Some(Self::NamedSnippet(command))
+                .then(|| Self::NamedSnippet(command.clone()))
         } else if let Some(id) = command.strip_prefix("dialog:") {
-            if !id
-                .match_indices('.')
-                .any(|(at, _)| valid_id(&id[..at]) && valid_local_id(&id[at + 1..]))
-            {
-                return None;
-            }
-            Some(Self::Dialog(command))
+            id.rsplit_once('.')
+                .is_some_and(|(plugin, dialog)| valid_id(plugin) && valid_local_id(dialog))
+                .then(|| Self::Dialog(command.clone()))
         } else {
-            Some(Self::Command(command))
-        }
+            Some(Self::Command(command.clone()))
+        };
+        valid.ok_or_else(|| Issue::from(Reason::BadTarget(command)).at("command"))
     }
 }
 
 impl Keybinding {
-    pub(super) fn parse(item: &Json, default: super::Platforms) -> Option<Self> {
+    pub(super) fn parse(
+        item: &Json,
+        scope: &Scope<'_>,
+        notes: &mut Vec<Issue>,
+    ) -> Result<Self, Issue> {
+        if item.as_object().is_none() {
+            return Err(Reason::Type(Expected::Object).into());
+        }
+        notes.extend(unknown_keys(item, KEYBINDING_FIELDS));
         let target = match (item.get("command"), item.get("snippet")) {
             (Some(_), None) => KeybindingTarget::parse_command(item)?,
             (None, Some(body)) => {
-                let text = string_list(body)?.join("\n");
-                if text.is_empty() || has_input_reference(&text) {
-                    return None;
+                let at = |reason: Reason| Issue::from(reason).at("snippet");
+                let text = string_list(body)
+                    .ok_or_else(|| at(Reason::Type(Expected::StringOrStrings)))?
+                    .join("\n");
+                if text.is_empty() {
+                    return Err(at(Reason::Empty));
+                }
+                if has_input_reference(&text) {
+                    return Err(at(Reason::InputReference));
                 }
                 KeybindingTarget::InlineSnippet(text)
             }
-            _ => return None,
+            _ => return Err(Reason::NeedsOne(&["command", "snippet"]).into()),
         };
         let languages = if let Some(value) = item.get("language") {
-            let languages = string_list(value)?;
-            if languages.is_empty() || !languages.iter().all(|id| valid_language_id(id)) {
-                return None;
+            let at = |reason: Reason| Issue::from(reason).at("language");
+            let languages =
+                string_list(value).ok_or_else(|| at(Reason::Type(Expected::StringOrStrings)))?;
+            if languages.is_empty() {
+                return Err(at(Reason::Empty));
+            }
+            if let Some(id) = languages.iter().find(|id| !valid_language_id(id)) {
+                return Err(at(Reason::BadLanguage(id.clone())));
             }
             Some(languages)
         } else {
@@ -117,14 +136,18 @@ impl Keybinding {
         };
         let key = text_field(item, "key")?;
         if has_input_reference(&key) {
-            return None;
+            return Err(Issue::from(Reason::InputReference).at("key"));
         }
-        Some(Self {
+        let platforms = super::Platforms::read(item, scope.platforms)?;
+        let when = When::parse(item, notes)?;
+        when.check_settings(scope.settings)
+            .map_err(|issue| issue.at("when"))?;
+        Ok(Self {
             key,
             languages,
             target,
-            platforms: super::Platforms::read(item, default)?,
-            when: When::parse(item)?,
+            platforms,
+            when,
         })
     }
 }

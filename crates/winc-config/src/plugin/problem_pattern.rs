@@ -4,7 +4,12 @@ use regex::Regex;
 
 use crate::Json;
 
+use super::constraints::regex_error;
+use super::issue::{Expected, Issue, Reason, required, unknown_keys};
 use super::keys::PROBLEM_PATTERN_FIELDS;
+
+/// 一个命令最多声明的问题模式数。
+const MAX_PATTERNS: usize = 4;
 
 /// 用于识别进程输出中问题位置的表达式及其捕获组。
 #[derive(Debug, Clone)]
@@ -55,38 +60,49 @@ impl PartialEq for ProblemPattern {
 impl Eq for ProblemPattern {}
 
 impl ProblemPattern {
-    pub(super) fn parse_list(value: &Json) -> Option<Vec<Self>> {
+    /// 读取一个模式或至多 4 个模式的数组，问题的位置相对于该字段。
+    pub(super) fn parse_list(value: &Json, notes: &mut Vec<Issue>) -> Result<Vec<Self>, Issue> {
         match value.as_array() {
-            Some(items) if items.len() <= 4 => items.iter().map(Self::parse).collect(),
-            Some(_) => None,
-            None => Some(vec![Self::parse(value)?]),
+            Some(items) if items.len() <= MAX_PATTERNS => items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| {
+                    let mut found = Vec::new();
+                    let pattern = Self::parse(item, &mut found);
+                    notes.extend(found.into_iter().map(|issue| issue.index(index)));
+                    pattern.map_err(|issue| issue.index(index))
+                })
+                .collect(),
+            Some(_) => Err(Reason::TooMany(MAX_PATTERNS).into()),
+            None => Ok(vec![Self::parse(value, notes)?]),
         }
     }
 
-    fn parse(value: &Json) -> Option<Self> {
-        let fields = value.as_object()?;
-        if fields
-            .keys()
-            .any(|field| !PROBLEM_PATTERN_FIELDS.contains(&field.as_str()))
-        {
-            return None;
-        }
-        let pattern = fields.get("regexp")?.as_str()?;
+    fn parse(value: &Json, notes: &mut Vec<Issue>) -> Result<Self, Issue> {
+        let fields = value
+            .as_object()
+            .ok_or_else(|| Issue::from(Reason::Type(Expected::Object)))?;
+        notes.extend(unknown_keys(value, PROBLEM_PATTERN_FIELDS));
+        let pattern = required(value, "regexp")?
+            .as_str()
+            .ok_or_else(|| Issue::from(Reason::Type(Expected::String)).at("regexp"))?;
         if pattern.len() > 1024 {
-            return None;
+            return Err(Issue::from(Reason::TooLong(1024)).at("regexp"));
         }
-        let regexp = Regex::new(pattern).ok()?;
-        let group = |field: &str| {
-            let value = fields.get(field)?.as_number()?;
-            (1_u8..=9)
-                .find(|&index| f64::from(index) == value)
+        let regexp = Regex::new(pattern)
+            .map_err(|error| Issue::from(Reason::BadRegex(regex_error(&error))).at("regexp"))?;
+        let group = |field: &'static str| {
+            let value = fields.get(field).ok_or(Reason::Missing(field))?;
+            value
+                .as_number()
+                .and_then(|value| (1_u8..=9).find(|&index| f64::from(index) == value))
                 .map(usize::from)
                 .filter(|&index| index < regexp.captures_len())
+                .ok_or_else(|| Issue::from(Reason::Group).at(field))
         };
-        let optional = |field| {
-            fields
-                .get(field)
-                .map_or_else(|| Some(None), |_| group(field).map(Some))
+        let optional = |field: &'static str| match fields.get(field) {
+            Some(_) => group(field).map(Some),
+            None => Ok(None),
         };
         let groups = ProblemGroups {
             file: group("file")?,
@@ -98,7 +114,7 @@ impl ProblemPattern {
             message: group("message")?,
             code: optional("code")?,
         };
-        Some(Self { regexp, groups })
+        Ok(Self { regexp, groups })
     }
 
     /// 在单行纯文本中提取第一个有效问题。

@@ -1,13 +1,18 @@
 //! 解析插件进程命令及其执行选项。
 
-use winc_i18n::t;
+use crate::{Json, RunConfig};
 
-use crate::{Json, RunConfig, run};
-
-use super::keys::{COMMAND_LOCATIONS, COMMAND_SAVE, COMMAND_STDIN, OUTPUT_FIELDS, OUTPUT_TARGETS};
+use super::issue::{
+    Expected, Issue, Reason, choice, optional_choice, optional_text, quoted, required_choice,
+    string, strings, text_field, unknown_keys,
+};
+use super::keys::{
+    COMMAND_FIELDS, COMMAND_LOCATIONS, COMMAND_SAVE, COMMAND_STDIN, OUTPUT_FIELDS, OUTPUT_TARGETS,
+};
+use super::scope::Scope;
 use super::{
-    ContextVariable, Platforms, ProblemPattern, Reference, When, references, relative_path,
-    substitute, text_field, valid_language_id, valid_local_id,
+    ContextVariable, Input, Platforms, ProblemPattern, Reference, Setting, When, references,
+    relative_path, substitute,
 };
 
 /// 命令 `confirm` 文字的字符数上限，按翻译前后的文字分别检查。
@@ -90,64 +95,6 @@ pub enum CommandSave {
     All,
 }
 
-enum ParseError {
-    Entry,
-    Field(&'static str),
-    ConfirmLimit(String),
-}
-
-pub(super) fn parse_all(
-    contributes: &Json,
-    platforms: Platforms,
-    problems: &mut Vec<String>,
-) -> Vec<Command> {
-    let Some(value) = contributes.get("commands") else {
-        return Vec::new();
-    };
-    let Some(entries) = value.as_array() else {
-        problems.push(t!("config-plugin-invalid", field = "commands"));
-        return Vec::new();
-    };
-    entries
-        .iter()
-        .enumerate()
-        .filter_map(|(index, item)| match Command::parse(item, platforms) {
-            Ok(command) => {
-                if command.confirm.is_some() && run_on_save(item).is_some() {
-                    problems.push(t!(
-                        "config-plugin-confirm-run-on-save",
-                        field = "commands",
-                        command = command.id.as_str()
-                    ));
-                }
-                Some(command)
-            }
-            Err(error) => {
-                let index = index + 1;
-                problems.push(match error {
-                    ParseError::Entry => t!(
-                        "config-plugin-invalid-entry",
-                        field = "commands",
-                        index = index
-                    ),
-                    ParseError::Field(field) => t!(
-                        "config-plugin-invalid-command-field",
-                        field = field,
-                        index = index
-                    ),
-                    ParseError::ConfirmLimit(id) => t!(
-                        "config-plugin-confirm-limit",
-                        field = "commands",
-                        command = id.as_str(),
-                        limit = MAX_CONFIRM_CHARS
-                    ),
-                });
-                None
-            }
-        })
-        .collect()
-}
-
 impl Command {
     /// 返回命令中可以引用变量的执行字段。
     pub fn fields(&self) -> impl Iterator<Item = &str> {
@@ -162,166 +109,304 @@ impl Command {
             .chain(output_path)
     }
 
-    fn parse(item: &Json, default: Platforms) -> Result<Self, ParseError> {
-        use ParseError::{Entry, Field};
-
-        let id = text_field(item, "id")
-            .filter(|id| valid_local_id(id))
-            .ok_or(Entry)?;
-        let title = text_field(item, "title").ok_or(Entry)?;
-        let location = item
-            .get("in")
-            .and_then(Json::as_str)
-            .filter(|value| COMMAND_LOCATIONS.contains(value));
-        let terminal = match location {
-            Some("terminal") => true,
-            Some("background") => false,
-            _ => return Err(Entry),
-        };
-        let run = run::parse_fields(item, title, true, &mut Vec::new()).ok_or(Entry)?;
-        if run.cwd.as_deref().is_some_and(|cwd| !valid_cwd(cwd)) {
-            return Err(Entry);
+    pub(super) fn parse(
+        item: &Json,
+        scope: &Scope<'_>,
+        notes: &mut Vec<Issue>,
+    ) -> Result<Self, Issue> {
+        if item.as_object().is_none() {
+            return Err(Reason::Type(Expected::Object).into());
         }
-        if run.cwd.as_deref().is_some_and(has_files_reference) {
-            return Err(Field("cwd"));
+        notes.extend(unknown_keys(item, COMMAND_FIELDS));
+        let id = super::local_id(item)?;
+        let title = text_field(item, "title")?;
+        let terminal = required_choice(item, "in", COMMAND_LOCATIONS)? == "terminal";
+        let run = run_fields(item, title)?;
+        if let Some(cwd) = run.cwd.as_deref() {
+            if has_files_reference(cwd) {
+                return Err(Issue::from(Reason::FilesReference(files_name(cwd))).at("cwd"));
+            }
+            if !valid_cwd(cwd) {
+                return Err(Issue::from(Reason::BadCwd(cwd.to_owned())).at("cwd"));
+            }
         }
-        if run.env.iter().any(|(_, text)| has_files_reference(text)) {
-            return Err(Field("env"));
+        for (name, text) in &run.env {
+            if has_files_reference(text) {
+                let reason = Reason::FilesReference(files_name(text));
+                return Err(Issue::from(reason).at(name).at("env"));
+            }
         }
-        if run.args.iter().any(|arg| {
-            !matches!(arg.as_str(), "${files:paths}" | "${files:names}") && has_files_reference(arg)
-        }) {
-            return Err(Field("args"));
+        for (index, arg) in run.args.iter().enumerate() {
+            if !matches!(arg.as_str(), "${files:paths}" | "${files:names}")
+                && has_files_reference(arg)
+            {
+                let reason = Reason::FilesReference(files_name(arg));
+                return Err(Issue::from(reason).index(index).at("args"));
+            }
         }
-        // 终端中运行的命令只接受默认的 `stdin` 与 `output`。
-        let stdin = match item.get("stdin") {
-            None => CommandStdin::None,
-            Some(value) => match value.as_str().filter(|v| COMMAND_STDIN.contains(v)) {
-                Some("none") => CommandStdin::None,
-                Some("selection") if !terminal => CommandStdin::Selection,
-                Some("document") if !terminal => CommandStdin::Document,
-                _ => return Err(Field("stdin")),
-            },
+        let stdin = match optional_choice(item, "stdin", COMMAND_STDIN)? {
+            None | Some("none") => CommandStdin::None,
+            Some(_) if terminal => return Err(Issue::from(Reason::OnlyBackground).at("stdin")),
+            Some("selection") => CommandStdin::Selection,
+            Some(_) => CommandStdin::Document,
         };
         let output = match item.get("output") {
             None => CommandOutput::Notify,
-            Some(value) => match CommandOutput::parse(value).ok_or(Field("output"))? {
-                CommandOutput::Notify => CommandOutput::Notify,
-                _ if terminal => return Err(Field("output")),
-                output => output,
-            },
+            Some(value) => {
+                let output =
+                    CommandOutput::parse(value, notes).map_err(|issue| issue.at("output"))?;
+                if terminal && output != CommandOutput::Notify {
+                    return Err(Issue::from(Reason::OnlyBackground).at("output"));
+                }
+                output
+            }
         };
-        let save = match item.get("save") {
-            None => CommandSave::None,
-            Some(value) => match value.as_str().filter(|v| COMMAND_SAVE.contains(v)) {
-                Some("none") => CommandSave::None,
-                Some("file") => CommandSave::File,
-                Some("all") => CommandSave::All,
-                _ => return Err(Field("save")),
-            },
+        let save = match optional_choice(item, "save", COMMAND_SAVE)? {
+            None | Some("none") => CommandSave::None,
+            Some("file") => CommandSave::File,
+            Some(_) => CommandSave::All,
         };
-        let problem_patterns = item
-            .get("problemPattern")
-            .map_or_else(|| Some(Vec::new()), ProblemPattern::parse_list)
-            .ok_or(Field("problemPattern"))?;
-        let confirm = match item.get("confirm") {
-            None => None,
-            Some(_) => Some(text_field(item, "confirm").ok_or(Field("confirm"))?),
+        let problem_patterns = match item.get("problemPattern") {
+            Some(value) => {
+                let mut found = Vec::new();
+                let patterns = ProblemPattern::parse_list(value, &mut found);
+                notes.extend(found.into_iter().map(|issue| issue.at("problemPattern")));
+                patterns.map_err(|issue| issue.at("problemPattern"))?
+            }
+            None => Vec::new(),
         };
+        let confirm = optional_text(item, "confirm")?;
         if confirm
             .as_deref()
             .is_some_and(|text| text.chars().count() > MAX_CONFIRM_CHARS)
         {
-            return Err(ParseError::ConfirmLimit(id));
+            return Err(Issue::from(Reason::TooManyChars(MAX_CONFIRM_CHARS)).at("confirm"));
         }
+        let platforms = Platforms::read(item, scope.platforms)?;
+        let when = When::parse(item, notes)?;
+        when.check_settings(scope.settings)
+            .map_err(|issue| issue.at("when"))?;
         let mut command = Self {
             id,
             run,
             terminal,
-            platforms: Platforms::read(item, default).ok_or(Entry)?,
+            platforms,
             stdin,
             output,
             save,
             problem_patterns,
             run_on_save: None,
-            when: When::parse(item).ok_or(Field("when"))?,
+            when,
             confirm,
         };
-        // 需要确认的命令不在保存后自动运行，`runOnSave` 由调用方报告后忽略。
-        if command.confirm.is_none()
-            && let Some(value) = run_on_save(item)
-        {
-            if terminal
-                || command.output != CommandOutput::Notify
-                || command.stdin == CommandStdin::Selection
-                || command.fields().any(|text| {
-                    references(text).any(|(_, reference)| {
-                        matches!(
-                            reference,
-                            Some(
-                                Reference::Input(_)
-                                    | Reference::Context(ContextVariable::SelectionText)
-                            )
-                        )
-                    })
-                })
-            {
-                return Err(Field("runOnSave"));
+        command.check_fields(scope)?;
+        scope
+            .permitted(&command.run.command, true, platforms)
+            .map_err(|issue| issue.at("command"))?;
+        match item.get("runOnSave") {
+            None | Some(Json::Bool(false)) => {}
+            Some(_) if command.confirm.is_some() => {
+                notes.push(
+                    Issue::from(Reason::ConfirmIgnoresSave)
+                        .at("runOnSave")
+                        .on_key(),
+                );
             }
-            let condition = if value.as_bool() == Some(true) {
-                When::default()
-            } else {
-                When::parse_object(value).ok_or(Field("runOnSave"))?
-            };
-            command.run_on_save = Some(condition);
+            Some(value) => {
+                let condition = command.run_on_save(value, notes)?;
+                condition
+                    .check_settings(scope.settings)
+                    .map_err(|issue| issue.at("runOnSave"))?;
+                command.run_on_save = Some(condition);
+            }
         }
         Ok(command)
     }
+
+    /// 检查执行字段中的引用，以及 `output.path` 中绝对路径变量的位置。
+    fn check_fields(&self, scope: &Scope<'_>) -> Result<(), Issue> {
+        let at = |issue: Issue, key: &str| issue.at(key);
+        scope
+            .command_references(&self.run.command, false)
+            .map_err(|issue| at(issue, "command"))?;
+        for (index, arg) in self.run.args.iter().enumerate() {
+            scope
+                .command_references(arg, false)
+                .map_err(|issue| issue.index(index).at("args"))?;
+        }
+        if let Some(cwd) = &self.run.cwd {
+            scope
+                .command_references(cwd, false)
+                .map_err(|issue| at(issue, "cwd"))?;
+        }
+        for (name, value) in &self.run.env {
+            scope
+                .command_references(value, true)
+                .map_err(|issue| issue.at(name).at("env"))?;
+        }
+        if let CommandOutput::Open { path } = &self.output {
+            let at = |issue: Issue| issue.at("path").at("output");
+            scope.command_references(path, false).map_err(at)?;
+            absolute_first(path, scope).map_err(at)?;
+        }
+        Ok(())
+    }
+
+    /// 读取 `runOnSave` 的条件，命令不能在保存后自动运行时返回原因。
+    fn run_on_save(&self, value: &Json, notes: &mut Vec<Issue>) -> Result<When, Issue> {
+        let at = |reason: Reason| Issue::from(reason).at("runOnSave");
+        if self.terminal {
+            return Err(at(Reason::OnlyBackground));
+        }
+        if self.output != CommandOutput::Notify {
+            return Err(at(Reason::SaveConflict("output", self.output_name())));
+        }
+        if self.stdin == CommandStdin::Selection {
+            return Err(at(Reason::SaveConflict(
+                "stdin",
+                "\"selection\"".to_owned(),
+            )));
+        }
+        if self.fields().any(|text| {
+            references(text).any(|(_, reference)| {
+                matches!(
+                    reference,
+                    Some(Reference::Input(_) | Reference::Context(ContextVariable::SelectionText))
+                )
+            })
+        }) {
+            return Err(at(Reason::SaveInteractive));
+        }
+        match value {
+            Json::Bool(true) => Ok(When::default()),
+            Json::Object(_) => When::parse_object(value, "runOnSave", notes),
+            _ => Err(at(Reason::Type(Expected::BoolOrObject))),
+        }
+    }
+
+    /// 返回输出去向在清单中的写法。
+    fn output_name(&self) -> String {
+        let name = match self.output {
+            CommandOutput::Notify => "notify",
+            CommandOutput::ReplaceSelection => "replaceSelection",
+            CommandOutput::Insert => "insert",
+            CommandOutput::ReplaceDocument => "replaceDocument",
+            CommandOutput::NewDocument { .. } => "newDocument",
+            CommandOutput::Clipboard => "clipboard",
+            CommandOutput::Open { .. } => "open",
+        };
+        quoted(name)
+    }
 }
 
-/// 返回 `runOnSave` 的值，没有写或写作 `false` 时返回 `None`。
-fn run_on_save(item: &Json) -> Option<&Json> {
-    item.get("runOnSave")
-        .filter(|value| **value != Json::Bool(false))
+/// 读取 `command`、`args`、`cwd` 与 `env`。
+fn run_fields(item: &Json, name: String) -> Result<RunConfig, Issue> {
+    let command = text_field(item, "command")?;
+    let args = strings(item, "args")?;
+    let cwd = match item.get("cwd") {
+        None | Some(Json::Null) => None,
+        Some(value) => Some(string(value).map_err(|issue| issue.at("cwd"))?),
+    };
+    let mut env = Vec::new();
+    if let Some(value) = item.get("env") {
+        let object = value
+            .as_object()
+            .ok_or_else(|| Issue::from(Reason::Type(Expected::Object)).at("env"))?;
+        for (key, value) in object {
+            if key.is_empty() || key.contains(['=', '\0']) {
+                let issue = Issue::from(Reason::BadEnvName(key.clone()));
+                return Err(issue.at(key).at("env").on_key());
+            }
+            let value = string(value).map_err(|issue| issue.at(key).at("env"))?;
+            env.push((key.clone(), value));
+        }
+    }
+    Ok(RunConfig {
+        name,
+        command,
+        args,
+        cwd,
+        env,
+    })
 }
 
 impl CommandOutput {
-    fn parse(value: &Json) -> Option<Self> {
-        let target = value.as_str().or_else(|| value.get("to")?.as_str())?;
-        if !OUTPUT_TARGETS.contains(&target) {
-            return None;
-        }
-        if value.as_object().is_some_and(|object| {
-            object.keys().any(|field| match field.as_str() {
-                "path" => target != "open",
-                "language" => target != "newDocument",
-                field => !OUTPUT_FIELDS.contains(&field),
-            })
-        }) {
-            return None;
-        }
-        Some(match target {
+    /// 读取 `output`，问题的位置相对于该字段。
+    fn parse(value: &Json, notes: &mut Vec<Issue>) -> Result<Self, Issue> {
+        let target = match value {
+            Json::String(_) => choice(value, OUTPUT_TARGETS)?,
+            Json::Object(object) => {
+                notes.extend(
+                    unknown_keys(value, OUTPUT_FIELDS)
+                        .into_iter()
+                        .map(|issue| issue.at("output")),
+                );
+                let target = required_choice(value, "to", OUTPUT_TARGETS)?;
+                for (field, owner) in [("path", "open"), ("language", "newDocument")] {
+                    if object.contains_key(field) && target != owner {
+                        let reason = Reason::NotForType(target.to_owned());
+                        return Err(Issue::from(reason).at(field));
+                    }
+                }
+                target
+            }
+            _ => return Err(Reason::Type(Expected::StringOrObject).into()),
+        };
+        Ok(match target {
             "notify" => Self::Notify,
             "replaceSelection" => Self::ReplaceSelection,
             "insert" => Self::Insert,
             "replaceDocument" => Self::ReplaceDocument,
             "newDocument" => Self::NewDocument {
                 language: match value.get("language") {
-                    Some(_) => {
-                        Some(text_field(value, "language").filter(|id| valid_language_id(id))?)
-                    }
+                    Some(_) => Some(super::language_field(value, "language")?),
                     None => None,
                 },
             },
             "clipboard" => Self::Clipboard,
-            "open" => {
-                let path = text_field(value, "path").filter(|path| !has_files_reference(path))?;
-                relative_path(&substitute(&path, |_| Some("value".to_owned()))?)?;
+            _ => {
+                let path = text_field(value, "path")?;
+                if has_files_reference(&path) {
+                    let reason = Reason::FilesReference(files_name(&path));
+                    return Err(Issue::from(reason).at("path"));
+                }
+                let sample = substitute(&path, |_| Some("value".to_owned()));
+                if sample.as_deref().and_then(relative_path).is_none() {
+                    return Err(Issue::from(Reason::BadPath(path)).at("path"));
+                }
                 Self::Open { path }
             }
-            _ => return None,
         })
     }
+}
+
+/// 展开为绝对路径的变量只能写在 `output.path` 的开头。
+fn absolute_first(path: &str, scope: &Scope<'_>) -> Result<(), Issue> {
+    let mut first = true;
+    for (before, reference) in references(path) {
+        first &= before.is_empty();
+        let Some(reference) = reference else {
+            continue;
+        };
+        let absolute = match reference {
+            Reference::Context(variable) => matches!(
+                variable,
+                ContextVariable::FilePath | ContextVariable::FileDir | ContextVariable::ProjectRoot
+            ),
+            Reference::Setting(key) => scope.setting(key).is_some_and(Setting::is_path),
+            Reference::Input(key) => scope.input(key).is_some_and(Input::is_path),
+            Reference::Unknown(_) => false,
+        };
+        if absolute && !first {
+            let written = path[before.len()..]
+                .split_inclusive('}')
+                .next()
+                .unwrap_or_default();
+            return Err(Issue::from(Reason::AbsoluteInside(written.to_owned())).marking(written));
+        }
+        first = false;
+    }
+    Ok(())
 }
 
 fn has_files_reference(text: &str) -> bool {
@@ -333,6 +418,15 @@ fn has_files_reference(text: &str) -> bool {
             ))
         )
     })
+}
+
+/// 返回文字中第一个多目标变量的写法。
+fn files_name(text: &str) -> &'static str {
+    if text.contains("${files:names}") && !text.contains("${files:paths}") {
+        "${files:names}"
+    } else {
+        "${files:paths}"
+    }
 }
 
 fn valid_cwd(cwd: &str) -> bool {

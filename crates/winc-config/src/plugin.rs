@@ -2,9 +2,12 @@
 
 use std::path::{Path, PathBuf};
 
-use winc_i18n::t;
+use crate::{Json, compare_versions};
 
-use crate::{Json, compare_versions, run};
+use issue::{
+    Expected, Found, Issue, Reason, Report, optional_string, strings, text_field, unknown_keys,
+};
+use scope::{Scope, ToolKind};
 
 pub mod authoring;
 mod command;
@@ -13,12 +16,14 @@ mod dialogs;
 mod git;
 mod inputs;
 mod interface;
+pub(crate) mod issue;
 pub mod keys;
 mod languages;
 mod locales;
 mod permissions;
 mod platforms;
 mod problem_pattern;
+mod scope;
 mod settings;
 mod snippets;
 mod variables;
@@ -132,47 +137,74 @@ impl Plugin {
     ///
     /// # Errors
     ///
-    /// 清单不是对象，或标识、名称、版本范围、权限等公共字段不合法时返回错误。
+    /// 清单不是有效的 JSONC 对象，或标识、名称、版本范围、权限等公共字段不合法时返回原因。
     pub fn parse(text: &str, winc_version: &str) -> Result<Self, String> {
-        let (root, _) = Json::parse_jsonc_detailed(text).map_err(|error| {
-            t!(
-                "config-plugin-syntax",
-                reason = error.kind.text(),
-                line = error.line,
-                column = error.column
-            )
-        })?;
-        Self::from_json(&root, winc_version)
+        Self::parse_located(text, winc_version)
+            .map(|(plugin, _)| plugin)
+            .map_err(|found| found.message)
     }
 
-    /// 按 `winc_version` 解析已读成 JSON 的清单，错误与 [`Plugin::parse`] 相同。
-    fn from_json(root: &Json, winc_version: &str) -> Result<Self, String> {
-        let invalid = |field| t!("config-plugin-invalid", field = field);
-        let field = |name| text_field(root, name).ok_or_else(|| invalid(name));
-        let id =
-            field("id").and_then(|id| valid_id(&id).then_some(id).ok_or_else(|| invalid("id")))?;
-        let name = field("name")?;
-        let version = field("version")?;
-        if !valid_version(&version) {
-            return Err(invalid("version"));
-        }
-        let winc = field("winc")?;
-        let compatible = in_range(winc_version, &winc).ok_or_else(|| invalid("winc"))?;
-        let platforms =
-            Platforms::read(root, Platforms::ALL).ok_or_else(|| invalid("platforms"))?;
-        let description = match root.get("description") {
-            Some(value) => run::text(value).ok_or_else(|| invalid("description"))?,
-            None => String::new(),
+    /// 解析清单，同时返回每个问题在清单中的位置。
+    ///
+    /// # Errors
+    ///
+    /// 清单整体无效时返回该问题。
+    pub(crate) fn parse_located(
+        text: &str,
+        winc_version: &str,
+    ) -> Result<(Self, Vec<Found>), Found> {
+        let root = match Json::parse_jsonc_detailed(text) {
+            Ok((root, _)) => root,
+            Err(error) => {
+                let reason = Reason::Syntax(error.kind.text().to_owned(), error.line, error.column);
+                return Err(Found::at_offset(reason, error.offset));
+            }
         };
+        let mut report = Report::default();
+        let mut plugin = Self::from_json(&root, winc_version, &mut report)?;
+        plugin.problems = report
+            .found
+            .iter()
+            .map(|found| found.message.clone())
+            .collect();
+        Ok((plugin, report.found))
+    }
+
+    /// 按 `winc_version` 解析已读成 JSON 的清单，把问题记入 `report`。错误与
+    /// [`Plugin::parse`] 相同。
+    fn from_json(root: &Json, winc_version: &str, report: &mut Report) -> Result<Self, Found> {
+        let fatal = Found::top;
+        if root.as_object().is_none() {
+            return Err(fatal(Reason::RootNotObject.into()));
+        }
+        for issue in unknown_keys(root, keys::ROOT_FIELDS) {
+            report.top(issue, false);
+        }
+        let id = text_field(root, "id").map_err(fatal)?;
+        if !valid_id(&id) {
+            return Err(fatal(Issue::from(Reason::BadPluginId(id)).at("id")));
+        }
+        let name = text_field(root, "name").map_err(fatal)?;
+        let version = text_field(root, "version").map_err(fatal)?;
+        if !valid_version(&version) {
+            return Err(fatal(
+                Issue::from(Reason::BadVersion(version)).at("version"),
+            ));
+        }
+        let winc = text_field(root, "winc").map_err(fatal)?;
+        let Some(compatible) = in_range(winc_version, &winc) else {
+            return Err(fatal(Issue::from(Reason::BadRange(winc)).at("winc")));
+        };
+        let platforms = Platforms::read(root, Platforms::ALL).map_err(fatal)?;
+        let description = optional_string(root, "description").map_err(fatal)?;
         let mut permissions = Vec::new();
         if let Some(value) = root.get("permissions") {
-            for item in value.as_array().ok_or_else(|| invalid("permissions"))? {
-                let permission = Permission::from_json(item).ok_or_else(|| {
-                    t!(
-                        "config-plugin-unknown-permission",
-                        permission = item.compact()
-                    )
-                })?;
+            let items = value.as_array().ok_or_else(|| {
+                fatal(Issue::from(Reason::Type(Expected::Array)).at("permissions"))
+            })?;
+            for (index, item) in items.iter().enumerate() {
+                let permission = Permission::parse(item)
+                    .map_err(|issue| fatal(issue.index(index).at("permissions")))?;
                 permissions.push(permission);
             }
         }
@@ -205,106 +237,92 @@ impl Plugin {
             problems: Vec::new(),
         };
         if let Some(contributes) = root.get("contributes") {
-            if let Some(fields) = contributes.as_object() {
-                for field in fields.keys() {
-                    if !keys::CONTRIBUTION_FIELDS.contains(&field.as_str()) {
-                        plugin.problems.push(invalid(field));
-                    }
-                }
-                plugin.themes = items(contributes, "themes", &mut plugin.problems, |item| {
-                    Some(relative_path(item.as_str()?)?.to_path_buf())
-                });
-                plugin.grammar_fragments = items(
-                    contributes,
-                    "grammarFragments",
-                    &mut plugin.problems,
-                    |item| Some(relative_path(item.as_str()?)?.to_path_buf()),
-                );
-                for entry in items(
-                    contributes,
-                    "languages",
-                    &mut plugin.problems,
-                    languages::parse,
-                ) {
-                    match entry {
-                        languages::Entry::Files(files) => plugin.languages.push(files),
-                        languages::Entry::Definition(definition) => {
-                            plugin.definitions.push(*definition)
-                        }
-                    }
-                }
-                let mut setting_keys = std::collections::BTreeSet::new();
-                plugin.settings = items(contributes, "settings", &mut plugin.problems, |item| {
-                    let setting = Setting::parse(item)?;
-                    setting_keys.insert(setting.key.clone()).then_some(setting)
-                });
-                if let Some(value) = contributes.get("inputs") {
-                    if let Some(entries) = value.as_array() {
-                        let mut input_keys = std::collections::BTreeSet::new();
-                        for (index, item) in entries.iter().enumerate() {
-                            if plugin.inputs.len() >= MAX_INPUTS {
-                                plugin.problems.push(t!(
-                                    "config-plugin-input-limit",
-                                    field = "inputs",
-                                    index = index + 1,
-                                    limit = MAX_INPUTS
-                                ));
-                                continue;
-                            }
-                            let parsed = Input::parse(item, &plugin.settings).filter(|input| {
-                                !setting_keys.contains(&input.key)
-                                    && input_keys.insert(input.key.clone())
-                            });
-                            if let Some(input) = parsed {
-                                plugin.inputs.push(input);
-                            } else {
-                                let problem = inputs::candidate_problem(item, "inputs", index + 1);
-                                plugin.problems.push(problem.unwrap_or_else(|| {
-                                    t!(
-                                        "config-plugin-invalid-entry",
-                                        field = "inputs",
-                                        index = index + 1
-                                    )
-                                }));
-                            }
-                        }
-                    } else {
-                        plugin.problems.push(invalid("inputs"));
-                    }
-                }
-                let tool = |item: &Json| tool(item, platforms);
-                plugin.language_servers =
-                    items(contributes, "languageServers", &mut plugin.problems, tool);
-                plugin.formatters = items(contributes, "formatters", &mut plugin.problems, tool);
-                plugin.fixers = items(contributes, "fixers", &mut plugin.problems, tool);
-                plugin.snippets = items(
-                    contributes,
-                    "snippets",
-                    &mut plugin.problems,
-                    SnippetFile::parse,
-                );
-                plugin.keybindings =
-                    items(contributes, "keybindings", &mut plugin.problems, |item| {
-                        Keybinding::parse(item, platforms)
-                    });
-                plugin.commands = command::parse_all(contributes, platforms, &mut plugin.problems);
-                plugin.menus = items(contributes, "menus", &mut plugin.problems, Menu::parse);
-                plugin.buttons = items(contributes, "buttons", &mut plugin.problems, Button::parse);
-                plugin.dialogs = dialogs::parse_all(
-                    contributes,
-                    &plugin.settings,
-                    &plugin.inputs,
-                    platforms,
-                    &mut plugin.problems,
-                );
-                plugin.validate_secret_references();
-                plugin.validate_when_settings();
-                plugin.validate_programs();
+            if contributes.as_object().is_some() {
+                plugin.contributions(contributes, report);
             } else {
-                plugin.problems.push(invalid("contributes"));
+                let issue = Issue::from(Reason::Type(Expected::Object)).at("contributes");
+                report.top(issue, true);
             }
         }
         Ok(plugin)
+    }
+
+    /// 解析 `contributes` 中的各项。
+    fn contributions(&mut self, contributes: &Json, report: &mut Report) {
+        for issue in unknown_keys(contributes, keys::CONTRIBUTION_FIELDS) {
+            report.top(issue.at("contributes"), false);
+        }
+        let path = |item: &Json, _: &mut Vec<Issue>| plugin_path(item);
+        self.themes = items(contributes, "themes", report, path);
+        self.grammar_fragments = items(contributes, "grammarFragments", report, path);
+        for entry in items(contributes, "languages", report, languages::parse) {
+            match entry {
+                languages::Entry::Files(files) => self.languages.push(files),
+                languages::Entry::Definition(definition) => self.definitions.push(*definition),
+            }
+        }
+        let mut setting_keys = std::collections::BTreeSet::new();
+        self.settings = items(contributes, "settings", report, |item, notes| {
+            let setting = Setting::parse(item, notes)?;
+            if !setting_keys.insert(setting.key.clone()) {
+                return Err(Issue::from(Reason::KeyTaken(setting.key)).at("key"));
+            }
+            Ok(setting)
+        });
+        let settings = std::mem::take(&mut self.settings);
+        let mut input_keys = std::collections::BTreeSet::new();
+        let mut count = 0;
+        self.inputs = items(contributes, "inputs", report, |item, notes| {
+            count += 1;
+            if count > MAX_INPUTS {
+                return Err(Reason::Limit(MAX_INPUTS).into());
+            }
+            let input = Input::parse(item, &settings, notes)?;
+            if setting_keys.contains(&input.key) || !input_keys.insert(input.key.clone()) {
+                return Err(Issue::from(Reason::KeyTaken(input.key)).at("key"));
+            }
+            Ok(input)
+        });
+        self.settings = settings;
+        let scope = Scope {
+            platforms: self.platforms,
+            permissions: &self.permissions,
+            settings: &self.settings,
+            inputs: &self.inputs,
+        };
+        let tool =
+            |kind| move |item: &Json, notes: &mut Vec<Issue>| tool(item, &scope, kind, notes);
+        let language_servers = items(
+            contributes,
+            "languageServers",
+            report,
+            tool(ToolKind::Server),
+        );
+        let formatters = items(contributes, "formatters", report, tool(ToolKind::Formatter));
+        let fixers = items(contributes, "fixers", report, tool(ToolKind::Formatter));
+        let snippets = items(contributes, "snippets", report, SnippetFile::parse);
+        let keybindings = items(contributes, "keybindings", report, |item, notes| {
+            Keybinding::parse(item, &scope, notes)
+        });
+        let commands = items(contributes, "commands", report, |item, notes| {
+            Command::parse(item, &scope, notes)
+        });
+        let menus = items(contributes, "menus", report, |item, notes| {
+            Menu::parse(item, &scope, notes)
+        });
+        let buttons = items(contributes, "buttons", report, |item, notes| {
+            Button::parse(item, &scope, notes)
+        });
+        let dialogs = dialogs::parse_all(contributes, &scope, report);
+        self.language_servers = language_servers;
+        self.formatters = formatters;
+        self.fixers = fixers;
+        self.snippets = snippets;
+        self.keybindings = keybindings;
+        self.commands = commands;
+        self.menus = menus;
+        self.buttons = buttons;
+        self.dialogs = dialogs;
     }
 
     /// 返回快捷键、菜单、按钮、命令、保存时运行与对话框行的全部显示条件。
@@ -326,193 +344,6 @@ impl Plugin {
     /// 找不到的引用键保留原文字，并按每个缺失键向问题列表报告一次。
     pub fn apply_locales(&mut self, locales: &LocaleTables, locale: winc_i18n::Locale) {
         locales::apply(self, locales, locale);
-    }
-}
-
-impl Plugin {
-    /// 机密设置与机密输入只能出现在命令的 `env` 值中，其他位置的引用使条目无效。
-    fn validate_secret_references(&mut self) {
-        let settings = &self.settings;
-        let inputs = &self.inputs;
-        let secret = |text: &str| {
-            references(text).any(|(_, reference)| match reference {
-                Some(Reference::Setting(key)) => settings
-                    .iter()
-                    .any(|setting| setting.key == key && setting.is_secret()),
-                Some(Reference::Input(key)) => inputs
-                    .iter()
-                    .any(|input| input.key == key && input.is_secret()),
-                _ => false,
-            })
-        };
-        let problems = &mut self.problems;
-        for (field, tools) in [
-            ("languageServers", &mut self.language_servers),
-            ("formatters", &mut self.formatters),
-            ("fixers", &mut self.fixers),
-        ] {
-            tools.retain(|tool| {
-                let keep = !secret(&tool.command);
-                if !keep {
-                    problems.push(t!(
-                        "config-plugin-secret-reference",
-                        field = field,
-                        command = tool.command.as_str()
-                    ));
-                }
-                keep
-            });
-        }
-        self.commands.retain(|command| {
-            let output_path = match &command.output {
-                CommandOutput::Open { path } => Some(path.as_str()),
-                _ => None,
-            };
-            let field = if secret(&command.run.command) {
-                "command"
-            } else if command.run.args.iter().any(|arg| secret(arg)) {
-                "args"
-            } else if command.run.cwd.as_deref().is_some_and(secret) {
-                "cwd"
-            } else if output_path.is_some_and(secret) {
-                "output"
-            } else {
-                return true;
-            };
-            problems.push(t!(
-                "config-plugin-secret-reference",
-                field = field,
-                command = command.id.as_str()
-            ));
-            false
-        });
-    }
-
-    fn validate_when_settings(&mut self) {
-        let settings = &self.settings;
-        let problems = &mut self.problems;
-        let mut check = |field: &str, entry: &str, when: &When| {
-            let valid = when.settings_valid(settings);
-            if !valid {
-                problems.push(t!(
-                    "config-plugin-when-setting",
-                    field = field,
-                    entry = entry
-                ));
-            }
-            valid
-        };
-        self.menus
-            .retain(|menu| check("menus", menu.target.id(), &menu.when));
-        self.buttons
-            .retain(|button| check("buttons", button.target.id(), &button.when));
-        self.keybindings
-            .retain(|binding| check("keybindings", &binding.key, &binding.when));
-        self.commands.retain(|command| {
-            check("commands", &command.id, &command.when)
-                && command
-                    .run_on_save
-                    .as_ref()
-                    .is_none_or(|when| check("commands", &command.id, when))
-        });
-    }
-
-    fn validate_programs(&mut self) {
-        let keep = |field: &str,
-                    line: &str,
-                    extra: &[&str],
-                    shell: bool,
-                    platforms: Platforms,
-                    problems: &mut Vec<String>| {
-            for reference in std::iter::once(line)
-                .chain(extra.iter().copied())
-                .flat_map(references)
-                .filter_map(|(_, reference)| reference)
-            {
-                let invalid = match reference {
-                    Reference::Setting(key) => {
-                        if !self.settings.iter().any(|setting| setting.key == key) {
-                            problems.push(t!(
-                                "config-plugin-unknown-setting",
-                                field = field,
-                                key = key
-                            ));
-                            return false;
-                        }
-                        continue;
-                    }
-                    Reference::Input(key) if shell => {
-                        if !self.inputs.iter().any(|input| input.key == key) {
-                            problems.push(t!(
-                                "config-plugin-unknown-input",
-                                field = field,
-                                key = key
-                            ));
-                            return false;
-                        }
-                        continue;
-                    }
-                    Reference::Input(key) => {
-                        let name = format!("input:{key}");
-                        problems.push(t!(
-                            "config-plugin-unknown-variable",
-                            field = field,
-                            name = name.as_str()
-                        ));
-                        return false;
-                    }
-                    Reference::Context(_) if shell => continue,
-                    Reference::Context(variable) => variables::variable_name(variable),
-                    Reference::Unknown(name) => name,
-                };
-                problems.push(t!(
-                    "config-plugin-unknown-variable",
-                    field = field,
-                    name = invalid
-                ));
-                return false;
-            }
-            let permit = if shell { permits } else { permits_tool };
-            if !platforms
-                .iter()
-                .all(|platform| permit(&self.permissions, line, platform == Platform::Windows))
-            {
-                problems.push(t!(
-                    "config-plugin-uncovered-command",
-                    field = field,
-                    command = line
-                ));
-                return false;
-            }
-            true
-        };
-        for (field, tools) in [
-            ("languageServers", &mut self.language_servers),
-            ("formatters", &mut self.formatters),
-            ("fixers", &mut self.fixers),
-        ] {
-            tools.retain(|tool| {
-                keep(
-                    field,
-                    &tool.command,
-                    &[],
-                    false,
-                    tool.platforms,
-                    &mut self.problems,
-                )
-            });
-        }
-        self.commands.retain(|item| {
-            let extra: Vec<_> = item.fields().skip(1).collect();
-            keep(
-                "commands",
-                &item.run.command,
-                &extra,
-                true,
-                item.platforms,
-                &mut self.problems,
-            )
-        });
     }
 }
 
@@ -540,6 +371,36 @@ pub(crate) fn valid_language_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b".-_".contains(&b))
+}
+
+/// 读取命令或对话框的标识，含有点号时给出专门的原因。
+fn local_id(item: &Json) -> Result<String, Issue> {
+    let id = text_field(item, "id")?;
+    if valid_local_id(&id) {
+        Ok(id)
+    } else if valid_language_id(&id) {
+        Err(Issue::from(Reason::DottedId(id)).at("id"))
+    } else {
+        Err(Issue::from(Reason::BadId(id)).at("id"))
+    }
+}
+
+/// 读取语言标识字段。
+fn language_field(item: &Json, key: &'static str) -> Result<String, Issue> {
+    let id = text_field(item, key)?;
+    if valid_language_id(&id) {
+        Ok(id)
+    } else {
+        Err(Issue::from(Reason::BadLanguage(id)).at(key))
+    }
+}
+
+/// 读取插件目录中的相对路径。
+fn plugin_path(value: &Json) -> Result<PathBuf, Issue> {
+    let text = issue::string(value)?;
+    relative_path(&text)
+        .map(Path::to_path_buf)
+        .ok_or_else(|| Reason::BadPath(text).into())
 }
 
 /// 校验可在各平台使用的相对路径。
@@ -621,62 +482,52 @@ fn in_range(version: &str, range: &str) -> Option<bool> {
     Some(compatible)
 }
 
+/// 逐项解析 `contributes.<field>`，把无效条目与警告记入 `report`。
 fn items<T>(
-    root: &Json,
-    field: &str,
-    problems: &mut Vec<String>,
-    mut parse: impl FnMut(&Json) -> Option<T>,
+    contributes: &Json,
+    field: &'static str,
+    report: &mut Report,
+    mut parse: impl FnMut(&Json, &mut Vec<Issue>) -> Result<T, Issue>,
 ) -> Vec<T> {
-    let Some(value) = root.get(field) else {
+    let Some(value) = contributes.get(field) else {
         return Vec::new();
     };
-    let Some(items) = value.as_array() else {
-        problems.push(t!("config-plugin-invalid", field = field));
+    let Some(entries) = value.as_array() else {
+        let issue = Issue::from(Reason::Type(Expected::Array)).at(field);
+        report.top(issue.at("contributes"), true);
         return Vec::new();
     };
-    items
-        .iter()
-        .enumerate()
-        .filter_map(|(index, item)| {
-            parse(item).or_else(|| {
-                problems.push(t!(
-                    "config-plugin-invalid-entry",
-                    field = field,
-                    index = index + 1
-                ));
-                None
-            })
-        })
-        .collect()
-}
-
-fn strings(item: &Json, field: &str) -> Option<Vec<String>> {
-    match item.get(field) {
-        Some(value) => value.as_array()?.iter().map(run::text).collect(),
-        None => Some(Vec::new()),
+    let mut out = Vec::with_capacity(entries.len());
+    for (index, item) in entries.iter().enumerate() {
+        let mut notes = Vec::new();
+        let parsed = parse(item, &mut notes);
+        for note in notes {
+            report.entry(field, index, item, note, false);
+        }
+        match parsed {
+            Ok(value) => out.push(value),
+            Err(issue) => report.entry(field, index, item, issue, true),
+        }
     }
+    out
 }
 
-fn text_field(item: &Json, field: &str) -> Option<String> {
-    run::text(item.get(field)?).filter(|text| !text.trim().is_empty())
-}
-
-fn language(item: &Json) -> Option<String> {
-    text_field(item, "language").filter(|id| valid_language_id(id))
-}
-
-fn file_types(item: &Json, language: String) -> Option<FileTypes> {
+/// 读取扩展名与文件名列表和编辑器默认值。
+fn file_types(item: &Json, language: String, notes: &mut Vec<Issue>) -> Result<FileTypes, Issue> {
     let extensions = strings(item, "extensions")?;
+    check_extensions(&extensions).map_err(|issue| issue.at("extensions"))?;
     let file_names = strings(item, "fileNames")?;
-    let name = |name: &String| !name.contains('/') && relative_path(name).is_some();
-    if !extensions.iter().all(|ext| valid_extension(ext)) || !file_names.iter().all(name) {
-        return None;
-    }
+    check_file_names(&file_names).map_err(|issue| issue.at("fileNames"))?;
     let editor = match item.get("editor") {
-        Some(value) => EditorDefaults::parse(value)?,
+        Some(value) => {
+            let mut found = Vec::new();
+            let editor = EditorDefaults::parse(value, &mut found);
+            notes.extend(found.into_iter().map(|issue| issue.at("editor")));
+            editor.map_err(|issue| issue.at("editor"))?
+        }
         None => EditorDefaults::default(),
     };
-    Some(FileTypes {
+    Ok(FileTypes {
         language,
         extensions,
         file_names,
@@ -693,11 +544,52 @@ pub(crate) fn valid_extension(ext: &str) -> bool {
             .any(|c| c.is_control() || r#"./\:<>"|?*"#.contains(c))
 }
 
-fn tool(item: &Json, default: Platforms) -> Option<Tool> {
-    Some(Tool {
-        language: language(item)?,
-        command: text_field(item, "command")?,
-        platforms: Platforms::read(item, default)?,
+/// 检查扩展名列表，问题的位置相对于列表。
+fn check_extensions(extensions: &[String]) -> Result<(), Issue> {
+    for (index, ext) in extensions.iter().enumerate() {
+        if !valid_extension(ext) {
+            return Err(Issue::from(Reason::BadExtension(ext.clone())).index(index));
+        }
+    }
+    Ok(())
+}
+
+/// 文件名是不含 `/` 的有效相对路径。
+pub(crate) fn valid_file_name(name: &str) -> bool {
+    !name.contains('/') && relative_path(name).is_some()
+}
+
+/// 检查文件名列表，问题的位置相对于列表。
+fn check_file_names(names: &[String]) -> Result<(), Issue> {
+    for (index, name) in names.iter().enumerate() {
+        if !valid_file_name(name) {
+            return Err(Issue::from(Reason::BadFileName(name.clone())).index(index));
+        }
+    }
+    Ok(())
+}
+
+/// 解析语言服务器、格式化或修复命令条目。
+fn tool(
+    item: &Json,
+    scope: &Scope<'_>,
+    kind: ToolKind,
+    notes: &mut Vec<Issue>,
+) -> Result<Tool, Issue> {
+    notes.extend(unknown_keys(item, keys::TOOL_FIELDS));
+    let language = language_field(item, "language")?;
+    let command = text_field(item, "command")?;
+    let platforms = Platforms::read(item, scope.platforms)?;
+    scope
+        .tool_references(&command, kind)
+        .map_err(|issue| issue.at("command"))?;
+    scope
+        .permitted(&command, false, platforms)
+        .map_err(|issue| issue.at("command"))?;
+    Ok(Tool {
+        language,
+        command,
+        platforms,
     })
 }
 

@@ -4,6 +4,8 @@ use regex::Regex;
 
 use crate::Json;
 
+use super::issue::{Expected, Issue, Reason, optional_bool, optional_string};
+
 /// 文本模式表达式的最大字节数。
 const MAX_PATTERN_BYTES: usize = 1024;
 
@@ -21,16 +23,20 @@ impl PartialEq for TextPattern {
 }
 
 impl TextPattern {
-    /// 编译清单中的表达式，超过长度上限或语法无效时返回 `None`。
+    /// 编译清单中的表达式，超过长度上限或语法无效时返回原因。
     ///
     /// 表达式先单独编译，保证其中的括号与分支完整，再加上首尾锚点，使整个值都须匹配。
-    fn parse(source: &str) -> Option<Self> {
-        if source.len() > MAX_PATTERN_BYTES || source.contains('\0') {
-            return None;
+    fn parse(source: &str) -> Result<Self, Reason> {
+        if source.len() > MAX_PATTERN_BYTES {
+            return Err(Reason::TooLong(MAX_PATTERN_BYTES));
         }
-        Regex::new(source).ok()?;
-        let regexp = Regex::new(&format!("^(?:{source})$")).ok()?;
-        Some(Self {
+        if source.contains('\0') {
+            return Err(Reason::Type(Expected::String));
+        }
+        Regex::new(source).map_err(|error| Reason::BadRegex(regex_error(&error)))?;
+        let regexp = Regex::new(&format!("^(?:{source})$"))
+            .map_err(|error| Reason::BadRegex(regex_error(&error)))?;
+        Ok(Self {
             source: source.to_owned(),
             regexp,
         })
@@ -78,37 +84,53 @@ pub struct Constraints {
 impl Constraints {
     /// 读取 `min`、`max`、`integer`、`pattern` 与 `patternMessage`。
     ///
-    /// `numeric` 与 `textual` 指出字段类型允许哪一组键，出现不允许的键或取值无效时返回
-    /// `None`。
-    pub(super) fn parse(item: &Json, numeric: bool, textual: bool) -> Option<Self> {
+    /// `numeric` 与 `textual` 指出类型为 `kind` 的字段允许哪一组键，出现不允许的键或取值无效时
+    /// 返回原因。
+    pub(super) fn parse(
+        item: &Json,
+        numeric: bool,
+        textual: bool,
+        kind: &str,
+    ) -> Result<Self, Issue> {
+        let not_for = |key: &str| Issue::from(Reason::NotForType(kind.to_owned())).at(key);
         let number = |field: &str| match item.get(field) {
-            Some(_) if !numeric => None,
-            Some(value) => Some(Some(value.as_number().filter(|n| n.is_finite())?)),
-            None => Some(None),
+            Some(_) if !numeric => Err(not_for(field)),
+            Some(value) => value
+                .as_number()
+                .filter(|n| n.is_finite())
+                .map(Some)
+                .ok_or_else(|| Issue::from(Reason::Type(Expected::Number)).at(field)),
+            None => Ok(None),
         };
         let min = number("min")?;
         let max = number("max")?;
         if let (Some(min), Some(max)) = (min, max)
             && min > max
         {
-            return None;
+            return Err(Issue::from(Reason::MinAboveMax).at("min"));
         }
         let integer = match item.get("integer") {
-            Some(_) if !numeric => return None,
-            Some(value) => value.as_bool()?,
-            None => false,
+            Some(_) if !numeric => return Err(not_for("integer")),
+            _ => optional_bool(item, "integer")?.unwrap_or(false),
         };
         let pattern = match item.get("pattern") {
-            Some(_) if !textual => return None,
-            Some(value) => Some(TextPattern::parse(value.as_str()?)?),
+            Some(_) if !textual => return Err(not_for("pattern")),
+            Some(value) => {
+                let at = |reason: Reason| Issue::from(reason).at("pattern");
+                let source = value
+                    .as_str()
+                    .ok_or_else(|| at(Reason::Type(Expected::String)))?;
+                Some(TextPattern::parse(source).map_err(at)?)
+            }
             None => None,
         };
         let pattern_message = match item.get("patternMessage") {
-            Some(_) if pattern.is_none() => return None,
-            Some(value) => crate::run::text(value)?,
-            None => String::new(),
+            Some(_) if pattern.is_none() => {
+                return Err(Issue::from(Reason::Requires("pattern")).at("patternMessage"));
+            }
+            _ => optional_string(item, "patternMessage")?,
         };
-        Some(Self {
+        Ok(Self {
             min,
             max,
             integer,
@@ -150,4 +172,15 @@ pub fn check_global_path(text: &str) -> Option<Violation> {
         || text.starts_with("\\\\")
         || drive;
     (!valid).then_some(Violation::Path)
+}
+
+/// 返回正则表达式错误的一行说明。
+pub(super) fn regex_error(error: &regex::Error) -> String {
+    let text = error.to_string();
+    text.lines()
+        .find_map(|line| line.trim().strip_prefix("error: "))
+        .map_or_else(
+            || text.split_whitespace().collect::<Vec<_>>().join(" "),
+            str::to_owned,
+        )
 }

@@ -4,6 +4,7 @@ use std::ops::RangeInclusive;
 
 use crate::{Config, Json};
 
+use crate::plugin::issue::{Expected, Issue, Reason, unknown_keys};
 use crate::plugin::keys::EDITOR_FIELDS;
 
 /// `tabWidth` 的取值范围。
@@ -29,40 +30,46 @@ pub struct EditorDefaults {
 }
 
 impl EditorDefaults {
-    /// 解析 `editor` 对象。含有未知的键或取值不符合要求时返回 `None`。
-    pub(in crate::plugin) fn parse(value: &Json) -> Option<Self> {
+    /// 解析 `editor` 对象，未知的键记入 `notes`。取值不符合要求时返回原因，位置相对于该对象。
+    pub(in crate::plugin) fn parse(value: &Json, notes: &mut Vec<Issue>) -> Result<Self, Issue> {
         let mut out = Self::default();
-        let fields = value.as_object()?;
-        if fields
-            .keys()
-            .any(|key| !EDITOR_FIELDS.contains(&key.as_str()))
-        {
-            return None;
-        }
+        let fields = value
+            .as_object()
+            .ok_or_else(|| Issue::from(Reason::Type(Expected::Object)))?;
+        notes.extend(unknown_keys(value, EDITOR_FIELDS));
+        let flag = |value: &Json, key: &str| {
+            value
+                .as_bool()
+                .ok_or_else(|| Issue::from(Reason::Type(Expected::Bool)).at(key))
+        };
         for (key, value) in fields {
             match key.as_str() {
-                "tabWidth" => out.tab_width = Some(integer(value, TAB_WIDTH_RANGE)?),
-                "insertSpaces" => out.insert_spaces = Some(value.as_bool()?),
-                "wordWrap" => out.word_wrap = Some(value.as_bool()?),
+                "tabWidth" => out.tab_width = Some(integer(value, TAB_WIDTH_RANGE, key)?),
+                "insertSpaces" => out.insert_spaces = Some(flag(value, key)?),
+                "wordWrap" => out.word_wrap = Some(flag(value, key)?),
                 "rulers" => {
-                    let items = value.as_array()?;
+                    let items = value
+                        .as_array()
+                        .ok_or_else(|| Issue::from(Reason::Type(Expected::Array)).at(key))?;
                     if items.len() > MAX_RULERS {
-                        return None;
+                        return Err(Issue::from(Reason::TooMany(MAX_RULERS)).at(key));
                     }
-                    let columns = items
-                        .iter()
-                        .map(|item| integer(item, RULER_RANGE))
-                        .collect::<Option<Vec<_>>>()?;
+                    let columns = (items.iter().enumerate())
+                        .map(|(index, item)| {
+                            integer(item, RULER_RANGE, key)
+                                .map_err(|issue| Issue::from(issue.reason).index(index).at(key))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
                     if !columns.is_sorted_by(|a, b| a < b) {
-                        return None;
+                        return Err(Issue::from(Reason::NotIncreasing).at(key));
                     }
                     out.rulers = Some(columns);
                 }
-                "formatOnSave" => out.format_on_save = Some(value.as_bool()?),
-                _ => return None,
+                "formatOnSave" => out.format_on_save = Some(flag(value, key)?),
+                _ => {}
             }
         }
-        Some(out)
+        Ok(out)
     }
 
     /// 是否没有给出任何一项。
@@ -124,10 +131,12 @@ impl EditorDefaults {
     }
 }
 
-/// 读取 `range` 范围内的整数。带小数部分的数不算整数。
-fn integer(value: &Json, range: RangeInclusive<usize>) -> Option<usize> {
-    let number = value.as_number()?;
-    let valid =
-        number.fract() == 0.0 && number >= *range.start() as f64 && number <= *range.end() as f64;
-    valid.then_some(number as usize)
+/// 读取 `range` 范围内的整数，问题的位置为 `key`。带小数部分的数不算整数。
+fn integer(value: &Json, range: RangeInclusive<usize>, key: &str) -> Result<usize, Issue> {
+    let valid = value.as_number().filter(|number| {
+        number.fract() == 0.0 && *number >= *range.start() as f64 && *number <= *range.end() as f64
+    });
+    valid
+        .map(|number| number as usize)
+        .ok_or_else(|| Issue::from(Reason::Range(*range.start(), *range.end())).at(key))
 }

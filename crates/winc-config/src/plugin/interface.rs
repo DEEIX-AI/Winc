@@ -2,9 +2,14 @@
 
 use std::path::PathBuf;
 
-use super::keys::{BUTTON_LOCATIONS, MENU_LOCATIONS};
+use super::issue::{
+    Expected, Issue, Reason, choice, optional_text, quoted, required, required_choice, text_field,
+    unknown_keys,
+};
+use super::keys::{BUTTON_FIELDS, BUTTON_LOCATIONS, MENU_FIELDS, MENU_LOCATIONS};
+use super::scope::Scope;
 use super::variables::has_input_reference;
-use super::{Json, KeybindingTarget, When, relative_path, text_field};
+use super::{Json, KeybindingTarget, When};
 
 /// 插件菜单项的位置。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,74 +93,96 @@ pub struct Button {
 }
 
 impl Menu {
-    pub(super) fn parse(item: &Json) -> Option<Self> {
+    pub(super) fn parse(
+        item: &Json,
+        scope: &Scope<'_>,
+        notes: &mut Vec<Issue>,
+    ) -> Result<Self, Issue> {
+        if item.as_object().is_none() {
+            return Err(Reason::Type(Expected::Object).into());
+        }
+        notes.extend(unknown_keys(item, MENU_FIELDS));
         let target = KeybindingTarget::parse_command(item)?;
+        let values = required(item, "where")?
+            .as_array()
+            .ok_or_else(|| Issue::from(Reason::Type(Expected::Strings)).at("where"))?;
+        if values.is_empty() {
+            return Err(Issue::from(Reason::Empty).at("where"));
+        }
         let mut locations = Vec::new();
-        for value in item.get("where")?.as_array()? {
-            let location = MenuLocation::parse(value.as_str()?)?;
-            if locations.contains(&location)
-                || (matches!(target, KeybindingTarget::NamedSnippet(_))
-                    && !matches!(location, MenuLocation::Editor | MenuLocation::Selection))
+        for (index, value) in values.iter().enumerate() {
+            let at = |issue: Issue| issue.index(index).at("where");
+            let name = choice(value, MENU_LOCATIONS).map_err(at)?;
+            let location = MenuLocation::parse(name)
+                .ok_or_else(|| at(Reason::NotOneOf(value.compact(), MENU_LOCATIONS).into()))?;
+            if locations.contains(&location) {
+                return Err(at(Reason::Duplicate(quoted(name)).into()));
+            }
+            if matches!(target, KeybindingTarget::NamedSnippet(_))
+                && !matches!(location, MenuLocation::Editor | MenuLocation::Selection)
             {
-                return None;
+                return Err(at(Reason::SnippetLocation(name.to_owned()).into()));
             }
             locations.push(location);
         }
-        if locations.is_empty() {
-            return None;
+        let title = optional_text(item, "title")?;
+        if title.as_deref().is_some_and(has_input_reference) {
+            return Err(Issue::from(Reason::InputReference).at("title"));
         }
-        let title = match item.get("title") {
-            Some(_) => {
-                let title = text_field(item, "title")?;
-                if has_input_reference(&title) {
-                    return None;
-                }
-                Some(title)
-            }
-            None => None,
-        };
-        Some(Self {
+        let when = When::parse(item, notes)?;
+        when.check_settings(scope.settings)
+            .map_err(|issue| issue.at("when"))?;
+        Ok(Self {
             target,
             locations,
             title,
-            when: When::parse(item)?,
+            when,
         })
     }
 }
 
 impl Button {
-    pub(super) fn parse(item: &Json) -> Option<Self> {
+    pub(super) fn parse(
+        item: &Json,
+        scope: &Scope<'_>,
+        notes: &mut Vec<Issue>,
+    ) -> Result<Self, Issue> {
+        if item.as_object().is_none() {
+            return Err(Reason::Type(Expected::Object).into());
+        }
+        notes.extend(unknown_keys(item, BUTTON_FIELDS));
         let title = text_field(item, "title")?;
         if has_input_reference(&title) {
-            return None;
+            return Err(Issue::from(Reason::InputReference).at("title"));
         }
-        Some(Self {
-            target: KeybindingTarget::parse_command(item)?,
-            location: match item
-                .get("where")?
-                .as_str()
-                .filter(|name| BUTTON_LOCATIONS.contains(name))?
-            {
-                "tabBar" => ButtonLocation::TabBar,
-                "statusBar" => ButtonLocation::StatusBar,
-                "toolbar" => ButtonLocation::Toolbar,
-                _ => return None,
-            },
-            title,
-            icon: match item.get("icon") {
-                Some(value) => {
-                    let path = relative_path(value.as_str()?)?;
-                    if !path
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
-                    {
-                        return None;
-                    }
-                    Some(path.to_path_buf())
+        let target = KeybindingTarget::parse_command(item)?;
+        let location = match required_choice(item, "where", BUTTON_LOCATIONS)? {
+            "tabBar" => ButtonLocation::TabBar,
+            "statusBar" => ButtonLocation::StatusBar,
+            _ => ButtonLocation::Toolbar,
+        };
+        let icon = match item.get("icon") {
+            Some(value) => {
+                let path = super::plugin_path(value).map_err(|issue| issue.at("icon"))?;
+                if !path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+                {
+                    return Err(Issue::from(Reason::NotSvg).at("icon"));
                 }
-                None => None,
-            },
-            when: When::parse(item)?,
+                Some(path)
+            }
+            None => None,
+        };
+        let when = When::parse(item, notes)?;
+        when.check_settings(scope.settings)
+            .map_err(|issue| issue.at("when"))?;
+        Ok(Self {
+            target,
+            location,
+            title,
+            icon,
+            when,
         })
     }
 }

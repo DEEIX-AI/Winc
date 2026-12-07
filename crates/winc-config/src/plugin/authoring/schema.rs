@@ -3,7 +3,6 @@
 //! 只实现清单结构说明用到的关键字：`$ref`、`anyOf`、`oneOf`、`type`、`const`、`enum`、
 //! `properties`、`additionalProperties`、`items`、`required` 与常见的取值约束。
 
-use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use crate::Json;
@@ -159,14 +158,6 @@ pub(super) struct View {
     pub fields: Vec<Field>,
     /// 未列出的键的值适用的结构，来自 `additionalProperties`。
     pub extra: Vec<&'static Json>,
-    /// 任一分支中出现过的键，包括被禁止的键。
-    pub mentioned: BTreeSet<&'static str>,
-    /// 选中的分支是否都拒绝未列出的键。
-    pub closed: bool,
-    /// 是否有分支接受对象。
-    pub object: bool,
-    /// 选中的分支。
-    pub alts: Vec<Alt>,
 }
 
 impl View {
@@ -196,12 +187,6 @@ pub(super) fn view(schemas: &[&'static Json], members: &[Member], skip: Option<u
         .into_iter()
         .filter(|alt| alt_allows(alt, Kind::Object))
         .collect();
-    let mut mentioned = BTreeSet::new();
-    for schema in objects.iter().flatten() {
-        if let Some(properties) = schema.get("properties").and_then(Json::as_object) {
-            mentioned.extend(properties.keys().map(String::as_str));
-        }
-    }
     let fitting: Vec<Alt> = objects
         .iter()
         .filter(|alt| fits(alt, members, skip))
@@ -240,14 +225,7 @@ pub(super) fn view(schemas: &[&'static Json], members: &[Member], skip: Option<u
         }
     }
     fields.sort_by(|a, b| a.name.cmp(&b.name));
-    View {
-        fields,
-        extra,
-        mentioned,
-        closed: !alts.is_empty() && alts.iter().all(|alt| alt.iter().any(|s| closed(s))),
-        object: !alts.is_empty(),
-        alts,
-    }
+    View { fields, extra }
 }
 
 fn property_is_false(schema: &Json, name: &str) -> bool {
@@ -286,73 +264,4 @@ pub(super) fn values(schemas: &[&'static Json]) -> Vec<(&'static str, Option<&'s
         }
     }
     out
-}
-
-/// 返回一组结构要求而对象缺少的第一个键。
-pub(super) fn missing(alt: &Alt, members: &[Member]) -> Option<&'static str> {
-    alt.iter()
-        .filter_map(|schema| schema.get("required")?.as_array())
-        .flatten()
-        .filter_map(Json::as_str)
-        .find(|key| !members.iter().any(|member| member.key == *key))
-}
-
-/// 标量值是否满足一组结构中的取值约束。
-pub(super) fn scalar_fits(alt: &Alt, node: &Node) -> bool {
-    alt.iter().all(|schema| {
-        let text = node.as_str();
-        let number = node.as_number();
-        if let Some(expected) = schema.get("const")
-            && node.to_json().as_ref() != Some(expected)
-        {
-            return false;
-        }
-        if let Some(values) = schema.get("enum").and_then(Json::as_array)
-            && !node.to_json().is_some_and(|value| values.contains(&value))
-        {
-            return false;
-        }
-        let limit = |key: &str| schema.get(key).and_then(Json::as_number);
-        if let Some(text) = text {
-            let len = text.chars().count() as f64;
-            if limit("minLength").is_some_and(|min| len < min)
-                || limit("maxLength").is_some_and(|max| len > max)
-            {
-                return false;
-            }
-            if let Some(pattern) = schema.get("pattern").and_then(Json::as_str)
-                && regex::Regex::new(pattern).is_ok_and(|regex| !regex.is_match(text))
-            {
-                return false;
-            }
-            if let Some(pattern) = schema
-                .get("not")
-                .and_then(|not| not.get("pattern"))
-                .and_then(Json::as_str)
-                && regex::Regex::new(pattern).is_ok_and(|regex| regex.is_match(text))
-            {
-                return false;
-            }
-        }
-        if let Some(number) = number {
-            let integer = schema.get("type").and_then(Json::as_str) == Some("integer");
-            if (integer && number.fract() != 0.0)
-                || limit("minimum").is_some_and(|min| number < min)
-                || limit("maximum").is_some_and(|max| number > max)
-            {
-                return false;
-            }
-        }
-        true
-    })
-}
-
-/// 数组长度是否满足一组结构中的约束。
-pub(super) fn length_fits(alt: &Alt, len: usize) -> bool {
-    let len = len as f64;
-    alt.iter().all(|schema| {
-        let limit = |key: &str| schema.get(key).and_then(Json::as_number);
-        !limit("minItems").is_some_and(|min| len < min)
-            && !limit("maxItems").is_some_and(|max| len > max)
-    })
 }

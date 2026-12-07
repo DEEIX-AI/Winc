@@ -2,19 +2,22 @@
 
 use std::collections::BTreeSet;
 
-use winc_i18n::t;
-
 use crate::Json;
 
+use super::When;
 use super::inputs::Input;
+use super::issue::{
+    Expected, Issue, Reason, Report, choice, optional_string, optional_text, quoted, text_field,
+    unknown_keys,
+};
 use super::keys::{
     DIALOG_BUTTON_ROW_FIELDS, DIALOG_FIELDS, DIALOG_FOOTER_ACTIONS, DIALOG_FOOTER_BUTTON_FIELDS,
     DIALOG_FOOTER_FIELDS, DIALOG_KEY_ROW_FIELDS,
 };
 use super::platforms::Platforms;
+use super::scope::Scope;
 use super::settings::Setting;
 use super::variables::has_input_reference;
-use super::{When, text_field, valid_local_id};
 
 /// 单个插件最多声明的对话框数。
 pub const MAX_DIALOGS: usize = 16;
@@ -105,100 +108,35 @@ pub struct Dialog {
     pub platforms: Platforms,
 }
 
-/// 对话框条目的解析失败原因。
-enum DialogParseError {
-    /// 字段缺失、类型不符、键未知或约束不满足。
-    Invalid,
-    /// 字段行数量超出上限。
-    FieldLimit,
-    /// 底部右侧按钮数量超出上限。
-    ButtonLimit,
-}
-
-/// 解析 `contributes.dialogs`，把无效条目与超限条目写入问题列表。
-pub(super) fn parse_all(
-    contributes: &Json,
-    settings: &[Setting],
-    inputs: &[Input],
-    default_platforms: Platforms,
-    problems: &mut Vec<String>,
-) -> Vec<Dialog> {
-    let Some(value) = contributes.get("dialogs") else {
-        return Vec::new();
-    };
-    let Some(entries) = value.as_array() else {
-        problems.push(t!("config-plugin-invalid", field = "dialogs"));
-        return Vec::new();
-    };
+/// 解析 `contributes.dialogs`，把无效条目与超限条目记入 `report`。
+pub(super) fn parse_all(contributes: &Json, scope: &Scope<'_>, report: &mut Report) -> Vec<Dialog> {
     let mut ids = BTreeSet::new();
-    let mut dialogs = Vec::new();
-    for (index, item) in entries.iter().enumerate() {
-        let index = index + 1;
-        if dialogs.len() >= MAX_DIALOGS {
-            problems.push(t!(
-                "config-plugin-dialog-limit",
-                field = "dialogs",
-                index = index,
-                limit = MAX_DIALOGS
-            ));
-            continue;
+    let mut count = 0;
+    super::items(contributes, "dialogs", report, |item, notes| {
+        count += 1;
+        if count > MAX_DIALOGS {
+            return Err(Reason::Limit(MAX_DIALOGS).into());
         }
-        let problem = match Dialog::parse(item, settings, inputs, default_platforms) {
-            Ok(dialog) if ids.insert(dialog.id.clone()) => {
-                dialogs.push(dialog);
-                continue;
-            }
-            Ok(_) | Err(DialogParseError::Invalid) => {
-                t!(
-                    "config-plugin-invalid-entry",
-                    field = "dialogs",
-                    index = index
-                )
-            }
-            Err(DialogParseError::FieldLimit) => t!(
-                "config-plugin-dialog-field-limit",
-                field = "dialogs",
-                index = index,
-                limit = MAX_DIALOG_FIELDS
-            ),
-            Err(DialogParseError::ButtonLimit) => t!(
-                "config-plugin-dialog-button-limit",
-                field = "dialogs",
-                index = index,
-                limit = MAX_DIALOG_FOOTER_RIGHT
-            ),
-        };
-        problems.push(problem);
-    }
-    dialogs
+        let dialog = Dialog::parse(item, scope, notes)?;
+        if !ids.insert(dialog.id.clone()) {
+            return Err(Issue::from(Reason::DialogTaken(dialog.id)).at("id"));
+        }
+        Ok(dialog)
+    })
 }
 
 impl Dialog {
-    fn parse(
-        item: &Json,
-        settings: &[Setting],
-        inputs: &[Input],
-        default_platforms: Platforms,
-    ) -> Result<Self, DialogParseError> {
-        let object = item.as_object().ok_or(DialogParseError::Invalid)?;
-        if object
-            .keys()
-            .any(|field| !DIALOG_FIELDS.contains(&field.as_str()))
-        {
-            return Err(DialogParseError::Invalid);
+    fn parse(item: &Json, scope: &Scope<'_>, notes: &mut Vec<Issue>) -> Result<Self, Issue> {
+        if item.as_object().is_none() {
+            return Err(Reason::Type(Expected::Object).into());
         }
-        let id = text_field(item, "id")
-            .filter(|id| valid_local_id(id))
-            .ok_or(DialogParseError::Invalid)?;
-        let title = text_field(item, "title").ok_or(DialogParseError::Invalid)?;
-        let description = match item.get("description") {
-            Some(value) => crate::run::text(value).ok_or(DialogParseError::Invalid)?,
-            None => String::new(),
-        };
-        let platforms =
-            Platforms::read(item, default_platforms).ok_or(DialogParseError::Invalid)?;
-        let fields = parse_fields(item, settings, inputs)?;
-        let footer = parse_footer(item)?;
+        notes.extend(unknown_keys(item, DIALOG_FIELDS));
+        let id = super::local_id(item)?;
+        let title = text_field(item, "title")?;
+        let description = optional_string(item, "description")?;
+        let platforms = Platforms::read(item, scope.platforms)?;
+        let fields = parse_fields(item, scope, notes)?;
+        let footer = parse_footer(item, notes)?;
         let has_command = fields
             .iter()
             .any(|field| matches!(field, DialogField::Button(_)))
@@ -208,7 +146,7 @@ impl Dialog {
                 .chain(footer.right.iter())
                 .any(|button| matches!(button, DialogFooterButton::Command { .. }));
         if fields.is_empty() && !has_command {
-            return Err(DialogParseError::Invalid);
+            return Err(Reason::EmptyDialog.into());
         }
         Ok(Self {
             id,
@@ -221,123 +159,134 @@ impl Dialog {
     }
 }
 
+/// 读取 `fields`，问题的位置相对于对话框条目。
 fn parse_fields(
     item: &Json,
-    settings: &[Setting],
-    inputs: &[Input],
-) -> Result<Vec<DialogField>, DialogParseError> {
+    scope: &Scope<'_>,
+    notes: &mut Vec<Issue>,
+) -> Result<Vec<DialogField>, Issue> {
     let Some(value) = item.get("fields") else {
         return Ok(Vec::new());
     };
-    let entries = value.as_array().ok_or(DialogParseError::Invalid)?;
+    let entries = value
+        .as_array()
+        .ok_or_else(|| Issue::from(Reason::Type(Expected::Array)).at("fields"))?;
     if entries.len() > MAX_DIALOG_FIELDS {
-        return Err(DialogParseError::FieldLimit);
+        return Err(Issue::from(Reason::TooMany(MAX_DIALOG_FIELDS)).at("fields"));
     }
     let mut seen_keys = BTreeSet::new();
     let mut fields = Vec::with_capacity(entries.len());
-    for entry in entries {
-        let keyed = match entry {
-            Json::String(key) => Some((key.as_str(), When::default())),
-            _ if entry.get("key").is_some() => {
-                let object = entry.as_object().ok_or(DialogParseError::Invalid)?;
-                if object
-                    .keys()
-                    .any(|field| !DIALOG_KEY_ROW_FIELDS.contains(&field.as_str()))
-                {
-                    return Err(DialogParseError::Invalid);
-                }
-                let key = entry.get("key").and_then(Json::as_str);
-                let when = When::parse_row(entry);
-                Some(key.zip(when).ok_or(DialogParseError::Invalid)?)
-            }
-            _ => None,
-        };
-        if let Some((key, when)) = keyed {
-            let field = if settings.iter().any(|setting| setting.key == key) {
-                DialogField::Setting(key.to_owned(), when)
-            } else if inputs.iter().any(|input| input.key == key) {
-                DialogField::Input(key.to_owned(), when)
-            } else {
-                return Err(DialogParseError::Invalid);
-            };
-            if !seen_keys.insert(key.to_owned()) {
-                return Err(DialogParseError::Invalid);
-            }
-            fields.push(field);
-        } else {
-            let row = parse_button_row(entry).ok_or(DialogParseError::Invalid)?;
-            fields.push(DialogField::Button(row));
-        }
+    for (index, entry) in entries.iter().enumerate() {
+        let at = |issue: Issue| issue.index(index).at("fields");
+        let mut found = Vec::new();
+        let field = parse_field(entry, scope, &mut seen_keys, &mut found);
+        notes.extend(found.into_iter().map(at));
+        fields.push(field.map_err(at)?);
     }
-    let shown_settings: Vec<&Setting> = settings
-        .iter()
+    let shown_settings: Vec<&Setting> = (scope.settings.iter())
         .filter(|setting| seen_keys.contains(&setting.key))
         .collect();
-    let shown_inputs: Vec<&Input> = inputs
-        .iter()
+    let shown_inputs: Vec<&Input> = (scope.inputs.iter())
         .filter(|input| seen_keys.contains(&input.key))
         .collect();
-    let valid = fields.iter().all(|field| {
+    for (index, field) in fields.iter().enumerate() {
         let when = field.when();
-        when.settings_valid(settings) && when.values_valid(&shown_settings, &shown_inputs)
-    });
-    if !valid {
-        return Err(DialogParseError::Invalid);
+        when.check_settings(scope.settings)
+            .and_then(|()| when.check_values(&shown_settings, &shown_inputs))
+            .map_err(|issue| issue.at("when").index(index).at("fields"))?;
     }
     Ok(fields)
 }
 
-fn parse_button_row(item: &Json) -> Option<DialogButtonRow> {
-    let object = item.as_object()?;
-    if object
-        .keys()
-        .any(|field| !DIALOG_BUTTON_ROW_FIELDS.contains(&field.as_str()))
-    {
-        return None;
-    }
-    let title = text_field(item, "title")?;
-    let description = match item.get("description") {
-        Some(value) => crate::run::text(value)?,
-        None => String::new(),
+/// 读取 `fields` 中的一行，问题的位置相对于该行。
+fn parse_field(
+    entry: &Json,
+    scope: &Scope<'_>,
+    seen_keys: &mut BTreeSet<String>,
+    notes: &mut Vec<Issue>,
+) -> Result<DialogField, Issue> {
+    let (key, when, at_key) = match entry {
+        Json::String(key) => (key.as_str(), When::default(), false),
+        Json::Object(object) if object.contains_key("key") => {
+            notes.extend(unknown_keys(entry, DIALOG_KEY_ROW_FIELDS));
+            let key = entry
+                .get("key")
+                .and_then(Json::as_str)
+                .ok_or_else(|| Issue::from(Reason::Type(Expected::Text)).at("key"))?;
+            (key, When::parse_row(entry, notes)?, true)
+        }
+        _ => return Ok(DialogField::Button(parse_button_row(entry, notes)?)),
     };
-    let label = text_field(item, "label")?;
-    let command = parse_dialog_command(item)?;
-    Some(DialogButtonRow {
-        title,
-        description,
-        label,
-        command,
-        when: When::parse_row(item)?,
+    let wrap = |issue: Issue| if at_key { issue.at("key") } else { issue };
+    let field = if scope.setting(key).is_some() {
+        DialogField::Setting(key.to_owned(), when)
+    } else if scope.input(key).is_some() {
+        DialogField::Input(key.to_owned(), when)
+    } else {
+        return Err(wrap(Reason::UnknownRow(key.to_owned()).into()));
+    };
+    if !seen_keys.insert(key.to_owned()) {
+        return Err(wrap(Reason::Duplicate(quoted(key)).into()));
+    }
+    Ok(field)
+}
+
+fn parse_button_row(item: &Json, notes: &mut Vec<Issue>) -> Result<DialogButtonRow, Issue> {
+    if item.as_object().is_none() {
+        return Err(Reason::Type(Expected::Object).into());
+    }
+    notes.extend(unknown_keys(item, DIALOG_BUTTON_ROW_FIELDS));
+    Ok(DialogButtonRow {
+        title: text_field(item, "title")?,
+        description: optional_string(item, "description")?,
+        label: text_field(item, "label")?,
+        command: parse_dialog_command(item)?,
+        when: When::parse_row(item, notes)?,
     })
 }
 
-fn parse_footer(item: &Json) -> Result<DialogFooter, DialogParseError> {
+/// 读取 `footer`，问题的位置相对于对话框条目。
+fn parse_footer(item: &Json, notes: &mut Vec<Issue>) -> Result<DialogFooter, Issue> {
     let Some(value) = item.get("footer") else {
         return Ok(DialogFooter {
             left: None,
             right: vec![DialogFooterButton::Apply { title: None }],
         });
     };
-    let object = value.as_object().ok_or(DialogParseError::Invalid)?;
-    if object
-        .keys()
-        .any(|field| !DIALOG_FOOTER_FIELDS.contains(&field.as_str()))
-    {
-        return Err(DialogParseError::Invalid);
+    let at = |issue: Issue| issue.at("footer");
+    if value.as_object().is_none() {
+        return Err(at(Reason::Type(Expected::Object).into()));
     }
+    notes.extend(
+        unknown_keys(value, DIALOG_FOOTER_FIELDS)
+            .into_iter()
+            .map(at),
+    );
     let left = match value.get("left") {
-        Some(button) => Some(parse_footer_button(button).ok_or(DialogParseError::Invalid)?),
+        Some(button) => {
+            let mut found = Vec::new();
+            let button = parse_footer_button(button, &mut found);
+            notes.extend(found.into_iter().map(|issue| at(issue.at("left"))));
+            Some(button.map_err(|issue| at(issue.at("left")))?)
+        }
         None => None,
     };
     let right = match value.get("right") {
         Some(list) => {
-            let entries = list.as_array().ok_or(DialogParseError::Invalid)?;
+            let entries = list
+                .as_array()
+                .ok_or_else(|| at(Issue::from(Reason::Type(Expected::Array)).at("right")))?;
             if entries.len() > MAX_DIALOG_FOOTER_RIGHT {
-                return Err(DialogParseError::ButtonLimit);
+                let issue = Issue::from(Reason::TooMany(MAX_DIALOG_FOOTER_RIGHT)).at("right");
+                return Err(at(issue));
             }
             let mut buttons = Vec::with_capacity(entries.len());
-            for entry in entries {
-                buttons.push(parse_footer_button(entry).ok_or(DialogParseError::Invalid)?);
+            for (index, entry) in entries.iter().enumerate() {
+                let place = |issue: Issue| at(issue.index(index).at("right"));
+                let mut found = Vec::new();
+                let button = parse_footer_button(entry, &mut found);
+                notes.extend(found.into_iter().map(place));
+                buttons.push(button.map_err(place)?);
             }
             buttons
         }
@@ -349,49 +298,38 @@ fn parse_footer(item: &Json) -> Result<DialogFooter, DialogParseError> {
         .filter(|button| matches!(button, DialogFooterButton::Apply { .. }))
         .count();
     if apply_count > 1 {
-        return Err(DialogParseError::Invalid);
+        return Err(at(Reason::ApplyTwice.into()));
     }
     Ok(DialogFooter { left, right })
 }
 
-fn parse_footer_button(item: &Json) -> Option<DialogFooterButton> {
-    let object = item.as_object()?;
-    if object
-        .keys()
-        .any(|field| !DIALOG_FOOTER_BUTTON_FIELDS.contains(&field.as_str()))
-    {
-        return None;
+fn parse_footer_button(item: &Json, notes: &mut Vec<Issue>) -> Result<DialogFooterButton, Issue> {
+    if item.as_object().is_none() {
+        return Err(Reason::Type(Expected::Object).into());
     }
+    notes.extend(unknown_keys(item, DIALOG_FOOTER_BUTTON_FIELDS));
     match (item.get("action"), item.get("command")) {
         (Some(action), None) => {
-            if !action
-                .as_str()
-                .is_some_and(|action| DIALOG_FOOTER_ACTIONS.contains(&action))
-            {
-                return None;
-            }
-            let title = match item.get("title") {
-                Some(_) => Some(text_field(item, "title")?),
-                None => None,
-            };
-            Some(DialogFooterButton::Apply { title })
+            choice(action, DIALOG_FOOTER_ACTIONS).map_err(|issue| issue.at("action"))?;
+            let title = optional_text(item, "title")?;
+            Ok(DialogFooterButton::Apply { title })
         }
         (None, Some(_)) => {
             let title = text_field(item, "title")?;
             let command = parse_dialog_command(item)?;
-            Some(DialogFooterButton::Command { title, command })
+            Ok(DialogFooterButton::Command { title, command })
         }
-        _ => None,
+        _ => Err(Reason::NeedsOne(&["action", "command"]).into()),
     }
 }
 
-fn parse_dialog_command(item: &Json) -> Option<String> {
+fn parse_dialog_command(item: &Json) -> Result<String, Issue> {
     let command = text_field(item, "command")?;
-    if has_input_reference(&command)
-        || command.starts_with("snippet:")
-        || command.starts_with("dialog:")
-    {
-        return None;
+    if has_input_reference(&command) {
+        return Err(Issue::from(Reason::InputReference).at("command"));
     }
-    Some(command)
+    if command.starts_with("snippet:") || command.starts_with("dialog:") {
+        return Err(Issue::from(Reason::DialogTarget(command)).at("command"));
+    }
+    Ok(command)
 }

@@ -211,6 +211,31 @@ pub const INPUT_COMMON_FIELDS: &[&str] = &[
     "remember",
 ];
 
+/// 输入条目的全部键，其中一部分只适用于部分类型。
+pub const INPUT_FIELDS: &[&str] = &[
+    "key",
+    "title",
+    "description",
+    "type",
+    "default",
+    "required",
+    "remember",
+    "placeholder",
+    "pattern",
+    "patternMessage",
+    "min",
+    "max",
+    "integer",
+    "options",
+    "optionLabels",
+    "extensions",
+];
+
+/// 输入 `type` 的取值。
+pub const INPUT_TYPES: &[&str] = &[
+    "text", "number", "boolean", "choice", "file", "folder", "saveFile", "secret",
+];
+
 /// 输入 `type` 的取值及该类型在 [`INPUT_COMMON_FIELDS`] 之外接受的键。
 ///
 /// 输入条目出现所属类型不接受的键时无效。

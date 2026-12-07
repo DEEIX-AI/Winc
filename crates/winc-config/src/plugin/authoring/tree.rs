@@ -2,8 +2,6 @@
 //!
 //! 输入可能正在编辑：缺少引号、冒号或括号时尽量读出已有部分，不报告错误。
 
-use crate::Json;
-
 /// 嵌套层数上限，超出后其余文字不再读取。
 const MAX_DEPTH: usize = 128;
 
@@ -28,7 +26,7 @@ pub(super) enum Value {
     /// 解码后的字符串，以及是否有结尾引号。
     String(String, bool),
     /// 数字、`true`、`false`、`null` 或无法识别的词。
-    Word(String),
+    Word,
 }
 
 /// 对象中的一个成员。
@@ -68,21 +66,6 @@ pub(super) enum Kind {
 }
 
 impl Node {
-    /// 返回值的种类。
-    pub fn kind(&self) -> Kind {
-        match &self.value {
-            Value::Object(..) => Kind::Object,
-            Value::Array(..) => Kind::Array,
-            Value::String(..) => Kind::String,
-            Value::Word(word) => match word.as_str() {
-                "true" | "false" => Kind::Boolean,
-                "null" => Kind::Null,
-                _ if word.parse::<f64>().is_ok_and(f64::is_finite) => Kind::Number,
-                _ => Kind::Unknown,
-            },
-        }
-    }
-
     /// 是对象时返回成员。
     pub fn members(&self) -> Option<&[Member]> {
         match &self.value {
@@ -120,47 +103,16 @@ impl Node {
         self.member(key)?.value.as_ref()
     }
 
-    /// 是数字时返回其值。
-    pub fn as_number(&self) -> Option<f64> {
-        match &self.value {
-            Value::Word(word) => word.parse::<f64>().ok().filter(|n| n.is_finite()),
-            _ => None,
-        }
-    }
-
     /// `offset` 是否落在值的内部，可以在此处编辑这个值。
     ///
     /// 字符串与容器要求在开头的引号或括号之后，未结束时文字末尾也算在内。
     pub fn contains(&self, offset: usize) -> bool {
         match &self.value {
-            Value::Word(_) => self.start <= offset && offset <= self.end,
+            Value::Word => self.start <= offset && offset <= self.end,
             Value::String(_, closed) | Value::Object(_, closed) | Value::Array(_, closed) => {
                 self.start < offset && (offset < self.end || (!closed && offset == self.end))
             }
         }
-    }
-
-    /// 转成 [`Json`]。含有无法识别的词或未结束的部分时返回 `None`。
-    pub fn to_json(&self) -> Option<Json> {
-        Some(match &self.value {
-            Value::Object(members, true) => Json::Object(
-                members
-                    .iter()
-                    .map(|member| Some((member.key.clone(), member.value.as_ref()?.to_json()?)))
-                    .collect::<Option<_>>()?,
-            ),
-            Value::Array(items, true) => {
-                Json::Array(items.iter().map(Node::to_json).collect::<Option<_>>()?)
-            }
-            Value::String(text, true) => Json::String(text.clone()),
-            Value::Word(word) => match word.as_str() {
-                "true" => Json::Bool(true),
-                "false" => Json::Bool(false),
-                "null" => Json::Null,
-                _ => Json::Number(self.as_number()?),
-            },
-            _ => return None,
-        })
     }
 }
 
@@ -243,11 +195,11 @@ impl Reader<'_> {
             b',' | b':' | b'}' | b']' => None,
             _ => {
                 let start = self.pos;
-                let word = self.word().to_owned();
-                (!word.is_empty()).then_some(Node {
+                let empty = self.word().is_empty();
+                (!empty).then_some(Node {
                     start,
                     end: self.pos,
-                    value: Value::Word(word),
+                    value: Value::Word,
                 })
             }
         }

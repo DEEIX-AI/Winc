@@ -6,8 +6,11 @@ use crate::Json;
 
 use super::constraints::{Constraints, Violation, check_global_path};
 use super::inputs::parse_extensions;
-use super::keys::SETTING_TYPES;
-use super::text_field;
+use super::issue::{
+    Expected, Issue, Reason, optional_bool, optional_choice, optional_string, quoted, required,
+    string, strings, text_field, unknown_keys,
+};
+use super::keys::{SETTING_FIELDS, SETTING_TYPES};
 
 pub(crate) fn valid_key(key: &str) -> bool {
     key.as_bytes().split_first().is_some_and(|(first, rest)| {
@@ -65,68 +68,61 @@ pub struct Setting {
 }
 
 impl Setting {
-    pub(super) fn parse(item: &Json) -> Option<Self> {
-        let key = text_field(item, "key").filter(|key| valid_key(key))?;
+    pub(super) fn parse(item: &Json, notes: &mut Vec<Issue>) -> Result<Self, Issue> {
+        if item.as_object().is_none() {
+            return Err(Reason::Type(Expected::Object).into());
+        }
+        notes.extend(unknown_keys(item, SETTING_FIELDS));
+        let key = text_field(item, "key")?;
+        if !valid_key(&key) {
+            return Err(Issue::from(Reason::BadKey(key)).at("key"));
+        }
         let title = text_field(item, "title")?;
-        let description = match item.get("description") {
-            Some(value) => crate::run::text(value)?,
-            None => String::new(),
-        };
-        let kind = match item
-            .get("type")?
-            .as_str()
-            .filter(|name| SETTING_TYPES.contains(name))?
-        {
+        let description = optional_string(item, "description")?;
+        let type_name = optional_choice(item, "type", SETTING_TYPES)?
+            .ok_or(Reason::MissingOneOf("type", SETTING_TYPES))?;
+        let kind = match type_name {
             "string" => SettingType::String,
             "boolean" => SettingType::Boolean,
             "number" => SettingType::Number,
             "choice" => SettingType::Choice,
             "file" => SettingType::File,
             "folder" => SettingType::Folder,
-            "secret" => SettingType::Secret,
-            _ => return None,
+            _ => SettingType::Secret,
         };
+        let not_for = |key: &str| Issue::from(Reason::NotForType(type_name.to_owned())).at(key);
         let textual = matches!(kind, SettingType::String | SettingType::Secret);
-        let constraints = Constraints::parse(item, kind == SettingType::Number, textual)?;
+        let constraints =
+            Constraints::parse(item, kind == SettingType::Number, textual, type_name)?;
         let placeholder = match item.get("placeholder") {
             Some(_) if !textual && !matches!(kind, SettingType::File | SettingType::Folder) => {
-                return None;
+                return Err(not_for("placeholder"));
             }
-            Some(value) => crate::run::text(value)?,
-            None => String::new(),
+            _ => optional_string(item, "placeholder")?,
         };
         let multiline = match item.get("multiline") {
-            Some(_) if kind != SettingType::String => return None,
-            Some(value) => value.as_bool()?,
-            None => false,
+            Some(_) if kind != SettingType::String => return Err(not_for("multiline")),
+            _ => optional_bool(item, "multiline")?.unwrap_or(false),
         };
         let extensions = match item.get("extensions") {
-            Some(_) if kind != SettingType::File => return None,
-            Some(value) => parse_extensions(value)?,
+            Some(_) if kind != SettingType::File => return Err(not_for("extensions")),
+            Some(value) => parse_extensions(value).map_err(|issue| issue.at("extensions"))?,
             None => Vec::new(),
         };
         let default = match (kind, item.get("default")) {
             (SettingType::Secret, None) => Json::String(String::new()),
-            (SettingType::Secret, Some(_)) | (_, None) => return None,
+            (SettingType::Secret, Some(_)) => {
+                return Err(Issue::from(Reason::NotForSecret).at("default"));
+            }
+            (_, None) => return Err(Reason::Missing("default").into()),
             (_, Some(value)) => value.clone(),
         };
         let (options, option_labels) = if kind == SettingType::Choice {
-            let values = item.get("options")?.as_array()?;
-            if values.is_empty() {
-                return None;
-            }
-            let mut options = Vec::with_capacity(values.len());
-            for value in values {
-                let value = crate::run::text(value)?;
-                if options.contains(&value) {
-                    return None;
-                }
-                options.push(value);
-            }
-            let option_labels = parse_option_labels(item, options.len())?;
-            (options, option_labels)
-        } else if item.get("options").is_some() || item.get("optionLabels").is_some() {
-            return None;
+            parse_options(item)?
+        } else if item.get("options").is_some() {
+            return Err(not_for("options"));
+        } else if item.get("optionLabels").is_some() {
+            return Err(not_for("optionLabels"));
         } else {
             (Vec::new(), Vec::new())
         };
@@ -143,7 +139,42 @@ impl Setting {
             multiline,
             extensions,
         };
-        (setting.is_secret() || setting.accepts(&setting.default)).then_some(setting)
+        if !setting.is_secret() {
+            setting
+                .check(&setting.default)
+                .map_err(|reason| Issue::from(reason).at("default"))?;
+        }
+        Ok(setting)
+    }
+
+    /// 检查值是否符合设置声明，返回不符合的原因。
+    pub(super) fn check(&self, value: &Json) -> Result<(), Reason> {
+        if !self.accepts_type(value) {
+            return Err(Reason::Type(match self.kind {
+                SettingType::Boolean => Expected::Bool,
+                SettingType::Number => Expected::Number,
+                _ => Expected::String,
+            }));
+        }
+        let shown = value.compact();
+        if self.kind == SettingType::Choice
+            && !value
+                .as_str()
+                .is_some_and(|value| self.options.iter().any(|option| option == value))
+        {
+            return Err(Reason::NotAnOption(shown, self.options.clone()));
+        }
+        if let Some(violation) = self.violation(value) {
+            return Err(violation_reason(violation, shown));
+        }
+        if self.kind == SettingType::File
+            && value
+                .as_str()
+                .is_some_and(|path| !path.is_empty() && !self.matches_extension(path))
+        {
+            return Err(Reason::ExtensionMismatch(shown));
+        }
+        Ok(())
     }
 
     /// 值的类型是否与设置声明一致。
@@ -263,15 +294,46 @@ impl Setting {
     }
 }
 
-pub(super) fn parse_option_labels(item: &Json, len: usize) -> Option<Vec<String>> {
-    let Some(value) = item.get("optionLabels") else {
-        return Some(Vec::new());
-    };
-    let values = value.as_array()?;
-    if values.len() != len {
-        return None;
+/// 读取选项字段的 `options` 与 `optionLabels`。
+pub(super) fn parse_options(item: &Json) -> Result<(Vec<String>, Vec<String>), Issue> {
+    let values = required(item, "options")?
+        .as_array()
+        .ok_or_else(|| Issue::from(Reason::Type(Expected::Strings)).at("options"))?;
+    if values.is_empty() {
+        return Err(Issue::from(Reason::Empty).at("options"));
     }
-    values.iter().map(crate::run::text).collect()
+    let mut options = Vec::with_capacity(values.len());
+    for (index, value) in values.iter().enumerate() {
+        let at = |issue: Issue| issue.index(index).at("options");
+        let value = string(value).map_err(at)?;
+        if options.contains(&value) {
+            return Err(at(Reason::Duplicate(quoted(&value)).into()));
+        }
+        options.push(value);
+    }
+    let option_labels = strings(item, "optionLabels")?;
+    if item.get("optionLabels").is_some() && option_labels.len() != options.len() {
+        return Err(Issue::from(Reason::OptionLabels(options.len())).at("optionLabels"));
+    }
+    Ok((options, option_labels))
+}
+
+/// 把不满足的约束转成原因，`shown` 是值的清单写法。
+pub(super) fn violation_reason(violation: Violation, shown: String) -> Reason {
+    match violation {
+        Violation::Range(min, max) => {
+            let range = match (min, max) {
+                (Some(min), Some(max)) => format!("[{min}, {max}]"),
+                (Some(min), None) => format!(">= {min}"),
+                (None, Some(max)) => format!("<= {max}"),
+                (None, None) => String::new(),
+            };
+            Reason::OutOfRange(shown, range)
+        }
+        Violation::Integer => Reason::NotInteger(shown),
+        Violation::Pattern => Reason::PatternMismatch(shown),
+        Violation::Path => Reason::NotGlobalPath(shown),
+    }
 }
 
 /// 把以 `~/` 开头的路径设置展开到 `home` 之下，其他文字保持不变。

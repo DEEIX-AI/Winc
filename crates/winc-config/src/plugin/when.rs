@@ -3,10 +3,11 @@
 use std::collections::BTreeMap;
 
 use super::inputs::Input;
+use super::issue::{Expected, Issue, Reason, optional_bool, strings, unknown_keys};
 use super::keys::{ROW_WHEN_FIELDS, WHEN_FIELDS};
 use super::platforms::{Platform, Platforms};
 use super::settings::{Setting, SettingType};
-use super::{Json, relative_path, strings, valid_extension, valid_language_id};
+use super::{Json, relative_path};
 
 #[cfg(test)]
 mod tests;
@@ -82,64 +83,99 @@ impl When {
                 .is_some_and(|(left, right)| left.without(right) == left)
     }
 
-    /// 读取条目的 `when` 字段，没有时返回始终成立的条件。
-    pub(super) fn parse(item: &Json) -> Option<Self> {
-        item.get("when")
-            .map_or_else(|| Some(Self::default()), Self::parse_object)
-    }
-
-    /// 读取菜单、按钮、命令和快捷键使用的条件对象，不接受 `values`。
-    pub(super) fn parse_object(when: &Json) -> Option<Self> {
-        Self::parse_with(when, false)
-    }
-
-    /// 读取对话框行的 `when` 字段，接受 `values`。
-    pub(super) fn parse_row(item: &Json) -> Option<Self> {
+    /// 读取条目的 `when` 字段，没有时返回始终成立的条件。问题的位置相对于条目。
+    pub(super) fn parse(item: &Json, notes: &mut Vec<Issue>) -> Result<Self, Issue> {
         item.get("when").map_or_else(
-            || Some(Self::default()),
-            |when| Self::parse_with(when, true),
+            || Ok(Self::default()),
+            |when| Self::parse_with(when, false, "when", notes),
         )
     }
 
-    fn parse_with(when: &Json, allow_values: bool) -> Option<Self> {
-        let name = |name: &str| !name.contains('/') && relative_path(name).is_some();
-        let list = |field, valid: &dyn Fn(&str) -> bool| {
-            let values = strings(when, field)?;
-            values
-                .iter()
-                .all(|value| valid(value))
-                .then(|| when.get(field).map(|_| values))
-        };
+    /// 读取条目中 `field` 字段的条件对象，不接受 `values`。问题的位置相对于条目。
+    pub(super) fn parse_object(
+        when: &Json,
+        field: &str,
+        notes: &mut Vec<Issue>,
+    ) -> Result<Self, Issue> {
+        Self::parse_with(when, false, field, notes)
+    }
+
+    /// 读取对话框行的 `when` 字段，接受 `values`。问题的位置相对于行。
+    pub(super) fn parse_row(item: &Json, notes: &mut Vec<Issue>) -> Result<Self, Issue> {
+        item.get("when").map_or_else(
+            || Ok(Self::default()),
+            |when| Self::parse_with(when, true, "when", notes),
+        )
+    }
+
+    fn parse_with(
+        when: &Json,
+        allow_values: bool,
+        field: &str,
+        notes: &mut Vec<Issue>,
+    ) -> Result<Self, Issue> {
+        if when.as_object().is_none() {
+            return Err(Issue::from(Reason::Type(Expected::Object)).at(field));
+        }
         let allowed = if allow_values {
             ROW_WHEN_FIELDS
         } else {
             WHEN_FIELDS
         };
-        if when
-            .as_object()?
-            .keys()
-            .any(|field| !allowed.contains(&field.as_str()))
+        if !allow_values
+            && when
+                .as_object()
+                .is_some_and(|object| object.contains_key("values"))
         {
-            return None;
+            return Err(Issue::from(Reason::RowOnly).at("values").at(field).on_key());
         }
-        Some(Self {
-            languages: list("languages", &valid_language_id)?,
-            extensions: list("extensions", &valid_extension)?,
-            file_names: list("fileNames", &name)?,
-            project_files: list("projectFiles", &valid_project_file)?,
-            git_hosts: list("gitHosts", &|host| {
-                git_host_setting(host).is_some() || valid_host_pattern(host)
-            })?,
-            settings: value_map(when.get("settings"))?,
+        notes.extend(
+            unknown_keys(when, allowed)
+                .into_iter()
+                .map(|issue| issue.at(field)),
+        );
+        Self::read(when, allow_values).map_err(|issue| issue.at(field))
+    }
+
+    fn read(when: &Json, allow_values: bool) -> Result<Self, Issue> {
+        let list = |key: &'static str, check: &dyn Fn(&str) -> Option<Reason>| {
+            let values = strings(when, key)?;
+            for (index, value) in values.iter().enumerate() {
+                if let Some(reason) = check(value) {
+                    return Err(Issue::from(reason).index(index).at(key));
+                }
+            }
+            Ok(when.get(key).map(|_| values))
+        };
+        let language =
+            |id: &str| (!super::valid_language_id(id)).then(|| Reason::BadLanguage(id.to_owned()));
+        let extension = |ext: &str| {
+            (!super::valid_extension(ext)).then(|| Reason::BadExtension(ext.to_owned()))
+        };
+        let file_name = |name: &str| {
+            (!super::valid_file_name(name)).then(|| Reason::BadFileName(name.to_owned()))
+        };
+        let project_file = |path: &str| {
+            (!valid_project_file(path))
+                .then(|| Reason::BadProjectFile(path.to_owned(), MAX_PROJECT_FILE_SEGMENTS))
+        };
+        let host = |host: &str| {
+            (git_host_setting(host).is_none() && !valid_host_pattern(host))
+                .then(|| Reason::BadHost(host.to_owned()))
+        };
+        Ok(Self {
+            languages: list("languages", &language)?,
+            extensions: list("extensions", &extension)?,
+            file_names: list("fileNames", &file_name)?,
+            project_files: list("projectFiles", &project_file)?,
+            git_hosts: list("gitHosts", &host)?,
+            settings: value_map(when.get("settings")).map_err(|issue| issue.at("settings"))?,
             values: if allow_values {
-                value_map(when.get("values"))?
+                value_map(when.get("values")).map_err(|issue| issue.at("values"))?
             } else {
                 None
             },
-            remote: match when.get("remote") {
-                Some(value) => Some(value.as_bool()?),
-                None => None,
-            },
+            remote: optional_bool(when, "remote")?,
             platforms: match when.get("platforms") {
                 Some(_) => Some(Platforms::read(when, Platforms::ALL)?),
                 None => None,
@@ -147,44 +183,66 @@ impl When {
         })
     }
 
-    /// `settings` 中的键是否均为本插件的非机密设置，且取值符合设置的声明，`gitHosts` 引用的
-    /// 设置是否均为本插件的字符串设置。
-    pub(super) fn settings_valid(&self, settings: &[Setting]) -> bool {
-        let values_valid = self.settings.iter().flatten().all(|(key, values)| {
-            settings.iter().any(|setting| {
-                setting.key == *key
-                    && !setting.is_secret()
-                    && values.iter().all(|value| setting.accepts(value))
-            })
-        });
-        let hosts_valid = self
-            .git_hosts
-            .iter()
-            .flatten()
-            .filter_map(|host| git_host_setting(host))
-            .all(|key| {
-                settings
-                    .iter()
-                    .any(|setting| setting.key == key && setting.kind == SettingType::String)
-            });
-        values_valid && hosts_valid
+    /// 检查 `settings` 与 `gitHosts` 引用的设置：须为本插件的非机密设置，取值须符合设置的
+    /// 声明，`gitHosts` 引用的须为字符串设置。问题的位置相对于条件对象。
+    pub(super) fn check_settings(&self, settings: &[Setting]) -> Result<(), Issue> {
+        for (key, values) in self.settings.iter().flatten() {
+            let at = |reason: Reason| Issue::from(reason).at(key).at("settings");
+            let Some(setting) = settings.iter().find(|setting| setting.key == *key) else {
+                return Err(at(Reason::UnknownSetting(key.clone())).on_key());
+            };
+            if setting.is_secret() {
+                return Err(at(Reason::SecretCondition(key.clone())).on_key());
+            }
+            for value in values {
+                setting.check(value).map_err(at)?;
+            }
+        }
+        for (index, host) in self.git_hosts.iter().flatten().enumerate() {
+            let Some(key) = git_host_setting(host) else {
+                continue;
+            };
+            let at = |reason: Reason| Issue::from(reason).index(index).at("gitHosts");
+            match settings.iter().find(|setting| setting.key == key) {
+                None => return Err(at(Reason::UnknownSetting(key.to_owned()))),
+                Some(setting) if setting.kind != SettingType::String => {
+                    return Err(at(Reason::HostSetting(key.to_owned())));
+                }
+                Some(_) => {}
+            }
+        }
+        Ok(())
     }
 
-    /// `values` 中的键是否均为对话框中出现的非机密设置或输入，且取值符合其声明。
-    pub(super) fn values_valid(&self, settings: &[&Setting], inputs: &[&Input]) -> bool {
-        self.values.iter().flatten().all(|(key, values)| {
+    /// 检查 `values` 引用的键：须为对话框中显示的非机密设置或输入，取值须符合其声明。问题的
+    /// 位置相对于条件对象。
+    pub(super) fn check_values(
+        &self,
+        settings: &[&Setting],
+        inputs: &[&Input],
+    ) -> Result<(), Issue> {
+        for (key, values) in self.values.iter().flatten() {
+            let at = |reason: Reason| Issue::from(reason).at(key).at("values");
             let setting = settings.iter().find(|setting| setting.key == *key);
             let input = inputs.iter().find(|input| input.key == *key);
-            match (setting, input) {
-                (Some(setting), _) if !setting.is_secret() => {
-                    values.iter().all(|value| setting.accepts(value))
+            for value in values {
+                match (setting, input) {
+                    (Some(setting), _) if !setting.is_secret() => {
+                        setting.check(value).map_err(at)?;
+                    }
+                    (_, Some(input)) if !input.is_secret() => {
+                        input.check_value(value).map_err(at)?;
+                    }
+                    (Some(_), _) | (_, Some(_)) => {
+                        return Err(at(Reason::SecretCondition(key.clone())).on_key());
+                    }
+                    (None, None) => {
+                        return Err(at(Reason::UnshownValue(key.clone())).on_key());
+                    }
                 }
-                (_, Some(input)) if !input.is_secret() => {
-                    values.iter().all(|value| input.accepts_value(value))
-                }
-                _ => false,
             }
-        })
+        }
+        Ok(())
     }
 
     /// 按设置的当前值判断 `settings` 是否成立。
@@ -203,26 +261,34 @@ impl When {
     }
 }
 
-/// 读取键到一个值或一组值的对象，值只能是布尔、有限数或字符串。
-fn value_map(value: Option<&Json>) -> Option<Option<BTreeMap<String, Vec<Json>>>> {
+/// 读取键到一个值或一组值的对象，值只能是布尔、有限数或字符串。问题的位置相对于该对象。
+fn value_map(value: Option<&Json>) -> Result<Option<BTreeMap<String, Vec<Json>>>, Issue> {
     let Some(value) = value else {
-        return Some(None);
+        return Ok(None);
     };
+    let object = value
+        .as_object()
+        .ok_or_else(|| Issue::from(Reason::Type(Expected::Object)))?;
     let scalar = |value: &Json| match value {
         Json::Bool(_) | Json::String(_) => Some(value.clone()),
         Json::Number(number) if number.is_finite() => Some(value.clone()),
         _ => None,
     };
     let mut map = BTreeMap::new();
-    for (key, entry) in value.as_object()? {
+    for (key, entry) in object {
+        let invalid = || Issue::from(Reason::Type(Expected::Scalars)).at(key);
         let values = match entry.as_array() {
-            Some([]) => return None,
-            Some(items) => items.iter().map(scalar).collect::<Option<Vec<_>>>()?,
-            None => vec![scalar(entry)?],
+            Some([]) => return Err(Issue::from(Reason::Empty).at(key)),
+            Some(items) => items
+                .iter()
+                .map(scalar)
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(invalid)?,
+            None => vec![scalar(entry).ok_or_else(invalid)?],
         };
         map.insert(key.clone(), values);
     }
-    Some(Some(map))
+    Ok(Some(map))
 }
 
 /// `projectFiles` 中的路径：不以 `/` 开头，不含 `\`、`.`、`..` 或空段，至多 8 段。

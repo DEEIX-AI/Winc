@@ -1,13 +1,14 @@
 //! 插件声明的运行时输入及其默认值与校验。
 
-use winc_i18n::t;
-
 use crate::Json;
 
 use super::constraints::Constraints;
-use super::keys::{INPUT_TYPE_FIELDS, input_accepts};
-use super::settings::{Setting, SettingType, parse_option_labels, valid_key};
-use super::text_field;
+use super::issue::{
+    Expected, Issue, Reason, optional_bool, optional_choice, optional_string, quoted, text_field,
+    unknown_keys,
+};
+use super::keys::{INPUT_FIELDS, INPUT_TYPES, input_accepts};
+use super::settings::{Setting, SettingType, parse_options, valid_key, violation_reason};
 use super::variables::{ContextVariable, Reference, references};
 use super::when::{MAX_PROJECT_FILE_SEGMENTS, valid_project_file};
 
@@ -68,18 +69,23 @@ pub struct Input {
 }
 
 impl Input {
-    pub(super) fn parse(item: &Json, settings: &[Setting]) -> Option<Self> {
-        let object = item.as_object()?;
-        let key = text_field(item, "key").filter(|key| valid_key(key))?;
+    pub(super) fn parse(
+        item: &Json,
+        settings: &[Setting],
+        notes: &mut Vec<Issue>,
+    ) -> Result<Self, Issue> {
+        let object = item
+            .as_object()
+            .ok_or_else(|| Issue::from(Reason::Type(Expected::Object)))?;
+        notes.extend(unknown_keys(item, INPUT_FIELDS));
+        let key = text_field(item, "key")?;
+        if !valid_key(&key) {
+            return Err(Issue::from(Reason::BadKey(key)).at("key"));
+        }
         let title = text_field(item, "title")?;
-        let description = match item.get("description") {
-            Some(value) => crate::run::text(value)?,
-            None => String::new(),
-        };
-        let type_name = item
-            .get("type")?
-            .as_str()
-            .filter(|name| INPUT_TYPE_FIELDS.iter().any(|(kind, _)| kind == name))?;
+        let description = optional_string(item, "description")?;
+        let type_name = optional_choice(item, "type", INPUT_TYPES)?
+            .ok_or(Reason::MissingOneOf("type", INPUT_TYPES))?;
         let kind = match type_name {
             "text" => InputType::Text,
             "number" => InputType::Number,
@@ -88,16 +94,14 @@ impl Input {
             "file" => InputType::File,
             "folder" => InputType::Folder,
             "saveFile" => InputType::SaveFile,
-            "secret" => InputType::Secret,
-            _ => return None,
+            _ => InputType::Secret,
         };
-        if object.keys().any(|field| !input_accepts(type_name, field)) {
-            return None;
+        if let Some(field) = object.keys().find(|field| {
+            INPUT_FIELDS.contains(&field.as_str()) && !input_accepts(type_name, field)
+        }) {
+            return Err(Issue::from(Reason::NotForType(type_name.to_owned())).at(field));
         }
-        let required_flag = match item.get("required") {
-            Some(value) => Some(value.as_bool()?),
-            None => None,
-        };
+        let required_flag = optional_bool(item, "required")?;
         let required = match kind {
             InputType::Text
             | InputType::File
@@ -106,42 +110,29 @@ impl Input {
             | InputType::Secret => required_flag.unwrap_or(true),
             InputType::Boolean | InputType::Choice | InputType::Number => false,
         };
-        let remember = match item.get("remember") {
-            Some(value) => value.as_bool()?,
-            None => kind != InputType::Secret,
-        };
-        if kind == InputType::Secret && (remember || item.get("default").is_some()) {
-            return None;
+        let remember = optional_bool(item, "remember")?.unwrap_or(kind != InputType::Secret);
+        if kind == InputType::Secret {
+            if item.get("default").is_some() {
+                return Err(Issue::from(Reason::NotForSecret).at("default"));
+            }
+            if remember {
+                return Err(Issue::from(Reason::NotForSecret).at("remember"));
+            }
         }
-        let placeholder = match item.get("placeholder") {
-            Some(value) => crate::run::text(value)?,
-            None => String::new(),
-        };
+        let placeholder = optional_string(item, "placeholder")?;
         let constraints = Constraints::parse(
             item,
             kind == InputType::Number,
             matches!(kind, InputType::Text | InputType::Secret),
+            type_name,
         )?;
         let (options, option_labels) = if kind == InputType::Choice {
-            let values = item.get("options")?.as_array()?;
-            if values.is_empty() {
-                return None;
-            }
-            let mut options = Vec::with_capacity(values.len());
-            for value in values {
-                let value = crate::run::text(value)?;
-                if options.contains(&value) {
-                    return None;
-                }
-                options.push(value);
-            }
-            let option_labels = parse_option_labels(item, options.len())?;
-            (options, option_labels)
+            parse_options(item)?
         } else {
             (Vec::new(), Vec::new())
         };
         let extensions = match item.get("extensions") {
-            Some(value) => parse_extensions(value)?,
+            Some(value) => parse_extensions(value).map_err(|issue| issue.at("extensions"))?,
             None => Vec::new(),
         };
         let default = item.get("default").cloned();
@@ -159,59 +150,115 @@ impl Input {
             option_labels,
             extensions,
         };
-        if let Some(default) = &input.default
-            && !input.valid_default(default, settings)
-        {
-            return None;
+        if let Some(default) = &input.default {
+            input
+                .check_default(default, settings)
+                .map_err(|issue| issue.at("default"))?;
         }
-        Some(input)
+        Ok(input)
     }
 
-    fn valid_default(&self, value: &Json, settings: &[Setting]) -> bool {
+    /// 检查默认值，问题的位置相对于 `default`。
+    fn check_default(&self, value: &Json, settings: &[Setting]) -> Result<(), Issue> {
         if let Some(items) = value.as_array() {
-            return matches!(self.kind, InputType::File | InputType::Folder)
-                && candidates_problem(items).is_none();
+            if !matches!(self.kind, InputType::File | InputType::Folder) {
+                return Err(Reason::Type(self.expected()).into());
+            }
+            return match candidates_problem(items) {
+                None => Ok(()),
+                Some(CandidateProblem::Count) => {
+                    Err(Reason::CandidateCount(MAX_DEFAULT_CANDIDATES).into())
+                }
+                Some(CandidateProblem::Path(index, path)) => {
+                    let text = path.as_str().map_or_else(|| path.compact(), quoted);
+                    let reason = Reason::CandidatePath(text, MAX_PROJECT_FILE_SEGMENTS);
+                    Err(Issue::from(reason).index(index))
+                }
+            };
         }
         if let Some(key) = setting_reference(self.kind, value) {
-            return settings
+            return if settings
                 .iter()
-                .any(|setting| setting.key == key && self.takes_setting(setting.kind));
+                .any(|setting| setting.key == key && self.takes_setting(setting.kind))
+            {
+                Ok(())
+            } else {
+                Err(Reason::DefaultSetting(key.to_owned()).into())
+            };
+        }
+        if !self.accepts_type(value) {
+            return Err(Reason::Type(self.expected()).into());
         }
         let template = self.is_text_like()
             && value
                 .as_str()
                 .is_some_and(|text| references(text).any(|(_, reference)| reference.is_some()));
-        if !self.accepts_type(value) || (!template && !self.accepts_value(value)) {
-            return false;
+        if !template {
+            return self.check_value(value).map_err(Issue::from);
         }
-        if self.is_text_like()
-            && let Some(text) = value.as_str()
-        {
-            for (_, reference) in references(text) {
-                let Some(reference) = reference else {
-                    continue;
-                };
-                match reference {
-                    Reference::Setting(key) => {
-                        if !settings
-                            .iter()
-                            .any(|setting| setting.key == key && !setting.is_secret())
-                        {
-                            return false;
-                        }
+        for (_, reference) in references(value.as_str().unwrap_or_default()) {
+            let Some(reference) = reference else {
+                continue;
+            };
+            match reference {
+                Reference::Setting(key) => match settings.iter().find(|setting| setting.key == key)
+                {
+                    None => return Err(Reason::UnknownSetting(key.to_owned()).into()),
+                    Some(setting) if setting.is_secret() => {
+                        return Err(Reason::SecretReference.into());
                     }
-                    Reference::Context(
-                        ContextVariable::SelectionText
-                        | ContextVariable::FilesPaths
-                        | ContextVariable::FilesNames,
-                    )
-                    | Reference::Input(_)
-                    | Reference::Unknown(_) => return false,
-                    Reference::Context(_) => {}
+                    Some(_) => {}
+                },
+                Reference::Context(
+                    variable @ (ContextVariable::SelectionText
+                    | ContextVariable::FilesPaths
+                    | ContextVariable::FilesNames),
+                ) => {
+                    let name = format!("${{{}}}", super::variables::variable_name(variable));
+                    return Err(Reason::UnknownVariable(name).into());
                 }
+                Reference::Input(_) => return Err(Reason::InputReference.into()),
+                Reference::Unknown(name) => {
+                    return Err(Reason::UnknownVariable(format!("${{{name}}}")).into());
+                }
+                Reference::Context(_) => {}
             }
         }
-        true
+        Ok(())
+    }
+
+    /// 检查值是否满足类型、数值范围与选项列表约束，返回不满足的原因。
+    pub(super) fn check_value(&self, value: &Json) -> Result<(), Reason> {
+        if !self.accepts_type(value) {
+            return Err(Reason::Type(self.expected()));
+        }
+        let shown = value.compact();
+        let violation = match self.kind {
+            InputType::Text | InputType::Secret => self
+                .constraints
+                .check_text(value.as_str().unwrap_or_default()),
+            InputType::Number => self
+                .constraints
+                .check_number(value.as_number().unwrap_or_default()),
+            InputType::Choice => {
+                let text = value.as_str().unwrap_or_default();
+                if !self.options.iter().any(|option| option == text) {
+                    return Err(Reason::NotAnOption(shown, self.options.clone()));
+                }
+                None
+            }
+            _ => None,
+        };
+        violation.map_or(Ok(()), |violation| Err(violation_reason(violation, shown)))
+    }
+
+    /// 返回值应有的类型。
+    fn expected(&self) -> Expected {
+        match self.kind {
+            InputType::Number => Expected::Number,
+            InputType::Boolean => Expected::Bool,
+            _ => Expected::String,
+        }
     }
 
     fn takes_setting(&self, kind: SettingType) -> bool {
@@ -354,26 +401,35 @@ fn setting_reference(kind: InputType, value: &Json) -> Option<&str> {
     valid_key(key).then_some(key)
 }
 
-/// 读取不含点号的小写扩展名列表，重复或无效时返回 `None`。
-pub(super) fn parse_extensions(value: &Json) -> Option<Vec<String>> {
-    let values = value.as_array()?;
+/// 读取不含点号的小写扩展名列表，问题的位置相对于列表。
+pub(super) fn parse_extensions(value: &Json) -> Result<Vec<String>, Issue> {
+    let values = value
+        .as_array()
+        .ok_or_else(|| Issue::from(Reason::Type(Expected::Strings)))?;
     let mut extensions = Vec::with_capacity(values.len());
-    for item in values {
-        let ext = crate::run::text(item)?;
-        if !valid_extension(&ext) || extensions.contains(&ext) {
-            return None;
+    for (index, item) in values.iter().enumerate() {
+        let at = |reason: Reason| Issue::from(reason).index(index);
+        let ext = crate::run::text(item).ok_or_else(|| at(Reason::Type(Expected::String)))?;
+        if !super::valid_extension(&ext) || ext.chars().any(char::is_whitespace) {
+            return Err(at(Reason::BadExtension(ext)));
+        }
+        if ext != ext.to_lowercase() {
+            return Err(at(Reason::UpperExtension(ext)));
+        }
+        if extensions.contains(&ext) {
+            return Err(at(Reason::Duplicate(quoted(&ext))));
         }
         extensions.push(ext);
     }
-    Some(extensions)
+    Ok(extensions)
 }
 
 /// 候选路径数组中的问题。
 enum CandidateProblem<'a> {
     /// 数组为空或超过 [`MAX_DEFAULT_CANDIDATES`] 项。
     Count,
-    /// 不是字符串或不符合 `projectFiles` 路径写法的一项。
-    Path(&'a Json),
+    /// 不是字符串或不符合 `projectFiles` 路径写法的一项及其序号。
+    Path(usize, &'a Json),
 }
 
 /// 候选路径：符合 `projectFiles` 的路径写法，且不含变量，不以 `~` 段开头。
@@ -387,43 +443,9 @@ fn candidates_problem(items: &[Json]) -> Option<CandidateProblem<'_>> {
     }
     items
         .iter()
-        .find(|item| !item.as_str().is_some_and(valid_candidate))
-        .map(CandidateProblem::Path)
-}
-
-/// 返回 `field` 第 `index` 项（从 1 开始）候选路径数量不符时的问题文字。
-pub(super) fn candidate_count_message(field: &str, index: usize) -> String {
-    t!(
-        "config-plugin-input-candidate-count",
-        field = field,
-        index = index,
-        limit = MAX_DEFAULT_CANDIDATES
-    )
-}
-
-/// 返回 `field` 第 `index` 项（从 1 开始）候选路径 `path` 无效时的问题文字。
-pub(super) fn candidate_path_message(field: &str, index: usize, path: &Json) -> String {
-    let text = path.as_str().map_or_else(|| path.compact(), str::to_owned);
-    t!(
-        "config-plugin-input-candidate-path",
-        field = field,
-        index = index,
-        path = text.as_str(),
-        limit = MAX_PROJECT_FILE_SEGMENTS
-    )
-}
-
-/// 文件或文件夹输入的 `default` 是不合要求的候选路径数组时，返回具体的问题文字。
-pub(super) fn candidate_problem(item: &Json, field: &str, index: usize) -> Option<String> {
-    let kind = item.get("type")?.as_str()?;
-    let items = item.get("default")?.as_array()?;
-    if !matches!(kind, "file" | "folder") {
-        return None;
-    }
-    match candidates_problem(items)? {
-        CandidateProblem::Count => Some(candidate_count_message(field, index)),
-        CandidateProblem::Path(path) => Some(candidate_path_message(field, index, path)),
-    }
+        .enumerate()
+        .find(|(_, item)| !item.as_str().is_some_and(valid_candidate))
+        .map(|(index, item)| CandidateProblem::Path(index, item))
 }
 
 /// 检查路径的扩展名是否在 `extensions` 中，列表为空时始终通过。
@@ -440,12 +462,6 @@ pub fn matches_extension(extensions: &[String], path: &str) -> bool {
     }
     let lower = ext.to_lowercase();
     extensions.iter().any(|allowed| allowed == &lower)
-}
-
-fn valid_extension(ext: &str) -> bool {
-    super::valid_extension(ext)
-        && !ext.chars().any(char::is_whitespace)
-        && ext == ext.to_lowercase()
 }
 
 #[cfg(test)]

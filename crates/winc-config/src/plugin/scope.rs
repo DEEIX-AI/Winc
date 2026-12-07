@@ -1,0 +1,129 @@
+//! 解析条目时可用的清单信息，以及依赖设置、输入与权限的检查。
+
+use super::issue::{Issue, Reason};
+use super::variables::variable_name;
+use super::{
+    Input, Permission, Platform, Platforms, Reference, Setting, permits, permits_tool,
+    plain_program, references,
+};
+
+/// 解析条目时可用的清单信息。设置与输入在其他贡献之前解析。
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Scope<'a> {
+    /// 顶层声明的系统，条目的 `platforms` 须在其中。
+    pub platforms: Platforms,
+    /// 顶层声明的权限。
+    pub permissions: &'a [Permission],
+    /// 有效的设置。
+    pub settings: &'a [Setting],
+    /// 有效的输入。
+    pub inputs: &'a [Input],
+}
+
+/// 工具命令的种类，决定可以使用的占位符。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ToolKind {
+    /// 语言服务器。
+    Server,
+    /// 格式化或修复命令。
+    Formatter,
+}
+
+/// 返回引用在清单文字中的写法。
+fn written(reference: Reference<'_>) -> String {
+    match reference {
+        Reference::Setting(key) => format!("${{setting:{key}}}"),
+        Reference::Input(key) => format!("${{input:{key}}}"),
+        Reference::Context(variable) => format!("${{{}}}", variable_name(variable)),
+        Reference::Unknown(name) => format!("${{{name}}}"),
+    }
+}
+
+impl Scope<'_> {
+    /// 返回键为 `key` 的设置。
+    pub fn setting(&self, key: &str) -> Option<&Setting> {
+        self.settings.iter().find(|setting| setting.key == key)
+    }
+
+    /// 返回键为 `key` 的输入。
+    pub fn input(&self, key: &str) -> Option<&Input> {
+        self.inputs.iter().find(|input| input.key == key)
+    }
+
+    /// 检查插件命令字段中的引用：设置与输入须已声明，`file:` 等变量须已知。`env` 为假时
+    /// 不能引用机密设置或机密输入。
+    pub fn command_references(&self, text: &str, env: bool) -> Result<(), Issue> {
+        for reference in references(text).filter_map(|(_, reference)| reference) {
+            let mark = |reason: Reason| Issue::from(reason).marking(&written(reference));
+            let secret = match reference {
+                Reference::Setting(key) => match self.setting(key) {
+                    Some(setting) => setting.is_secret(),
+                    None => return Err(mark(Reason::UnknownSetting(key.to_owned()))),
+                },
+                Reference::Input(key) => match self.input(key) {
+                    Some(input) => input.is_secret(),
+                    None => return Err(mark(Reason::UnknownInput(key.to_owned()))),
+                },
+                Reference::Context(_) => false,
+                Reference::Unknown(_) => {
+                    return Err(mark(Reason::UnknownVariable(written(reference))));
+                }
+            };
+            if secret && !env {
+                return Err(mark(Reason::SecretReference));
+            }
+        }
+        Ok(())
+    }
+
+    /// 检查工具命令中的引用：只能引用已声明的非机密设置。
+    pub fn tool_references(&self, text: &str, kind: ToolKind) -> Result<(), Issue> {
+        for reference in references(text).filter_map(|(_, reference)| reference) {
+            let mark = |reason: Reason| Issue::from(reason).marking(&written(reference));
+            match reference {
+                Reference::Setting(key) => match self.setting(key) {
+                    Some(setting) if setting.is_secret() => {
+                        return Err(mark(Reason::SecretReference));
+                    }
+                    Some(_) => {}
+                    None => return Err(mark(Reason::UnknownSetting(key.to_owned()))),
+                },
+                Reference::Unknown(_) => {
+                    return Err(mark(Reason::UnknownVariable(written(reference))));
+                }
+                Reference::Input(_) | Reference::Context(_) => {
+                    let name = written(reference);
+                    return Err(mark(match kind {
+                        ToolKind::Formatter => Reason::ToolVariable(name),
+                        ToolKind::Server => Reason::ServerVariable(name),
+                    }));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 检查权限是否覆盖命令行在 `platforms` 各系统上启动的程序。`shell` 为真时命令行交给
+    /// shell 执行，否则直接启动。
+    pub fn permitted(&self, line: &str, shell: bool, platforms: Platforms) -> Result<(), Issue> {
+        let permit = if shell { permits } else { permits_tool };
+        if platforms
+            .iter()
+            .all(|platform| permit(self.permissions, line, platform == Platform::Windows))
+        {
+            return Ok(());
+        }
+        let program = if shell {
+            plain_program(line)
+        } else {
+            crate::split_tool_command(line, None)
+                .ok()
+                .and_then(|words| words.into_iter().next())
+        };
+        Err(match program {
+            Some(program) => Reason::Uncovered(program),
+            None => Reason::UncoveredLine,
+        }
+        .into())
+    }
+}

@@ -7,6 +7,7 @@ use winc_i18n::t;
 
 use crate::{Json, split_tool_command};
 
+use super::issue::{Issue, Reason};
 use super::keys::{PERMISSION_FIELDS, PERMISSION_KINDS};
 use super::references;
 
@@ -22,28 +23,46 @@ pub enum Permission {
 impl Permission {
     /// 读取清单或状态文件中的权限条目。
     pub fn from_json(value: &Json) -> Option<Self> {
+        Self::parse(value).ok()
+    }
+
+    /// 读取清单中的权限条目，无效时返回原因。
+    pub(super) fn parse(value: &Json) -> Result<Self, Issue> {
         if value
             .as_str()
             .is_some_and(|kind| PERMISSION_KINDS.contains(&kind))
         {
-            return Some(Self::Process);
+            return Ok(Self::Process);
         }
-        let object = value.as_object()?;
+        let invalid = || Issue::from(Reason::BadPermission(value.compact()));
+        let Some(object) = value.as_object() else {
+            return Err(invalid());
+        };
+        let kind = value.get("kind").and_then(Json::as_str);
         if object.len() != 2
             || object
                 .keys()
                 .any(|field| !PERMISSION_FIELDS.contains(&field.as_str()))
-            || !PERMISSION_KINDS.contains(&value.get("kind")?.as_str()?)
+            || !kind.is_some_and(|kind| PERMISSION_KINDS.contains(&kind))
         {
-            return None;
+            return Err(invalid());
         }
-        let name = value.get("command")?.as_str()?;
-        (!name.is_empty()
+        let name = value
+            .get("command")
+            .and_then(Json::as_str)
+            .unwrap_or_default();
+        if !name.is_empty()
             && !matches!(name, "." | "..")
             && name
                 .chars()
-                .all(|c| c.is_alphanumeric() || "._-+".contains(c)))
-        .then(|| Self::Program(name.to_owned()))
+                .all(|c| c.is_alphanumeric() || "._-+".contains(c))
+        {
+            Ok(Self::Program(name.to_owned()))
+        } else if name.split_whitespace().nth(1).is_some() {
+            Err(Issue::from(Reason::ProgramArguments(name.to_owned())).at("command"))
+        } else {
+            Err(invalid())
+        }
     }
 
     /// 返回可写回状态文件的权限条目。

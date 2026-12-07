@@ -2,6 +2,7 @@
 
 use crate::Json;
 
+use super::issue::{Expected, Issue, Reason, choice, quoted};
 use super::keys::PLATFORM_NAMES;
 
 /// 插件支持的操作系统。
@@ -54,27 +55,34 @@ impl Platforms {
     /// 尚未识别的 Unix 主机需要同时适用的系统。
     pub const UNIX: Self = Self(3);
 
-    pub(super) fn read(item: &Json, default: Self) -> Option<Self> {
+    pub(super) fn read(item: &Json, default: Self) -> Result<Self, Issue> {
         let Some(value) = item.get("platforms") else {
-            return Some(default);
+            return Ok(default);
         };
+        let items = value
+            .as_array()
+            .ok_or_else(|| Issue::from(Reason::Type(Expected::Strings)).at("platforms"))?;
         let mut found = Self::default();
-        for value in value.as_array()? {
-            let platform = match value
-                .as_str()
-                .filter(|name| PLATFORM_NAMES.contains(name))?
-            {
+        for (index, value) in items.iter().enumerate() {
+            let at = |issue: Issue| issue.index(index).at("platforms");
+            let name = choice(value, PLATFORM_NAMES).map_err(at)?;
+            let platform = match name {
                 "macos" => Platform::Macos,
                 "linux" => Platform::Linux,
-                "windows" => Platform::Windows,
-                _ => return None,
+                _ => Platform::Windows,
             };
-            if !default.contains(platform) || found.contains(platform) {
-                return None;
+            if !default.contains(platform) {
+                return Err(at(Reason::UndeclaredPlatform(name.to_owned()).into()));
+            }
+            if found.contains(platform) {
+                return Err(at(Reason::Duplicate(quoted(name)).into()));
             }
             found.0 |= platform as u8;
         }
-        (!found.is_empty()).then_some(found)
+        if found.is_empty() {
+            return Err(Issue::from(Reason::Empty).at("platforms"));
+        }
+        Ok(found)
     }
 
     /// 是否包含单个系统。

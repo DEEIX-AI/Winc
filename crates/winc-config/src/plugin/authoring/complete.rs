@@ -66,7 +66,7 @@ pub fn complete(text: &str, offset: usize) -> Option<Completion> {
                 }
             }
             Value::String(_, false) => return values(&schemas, node.start..offset),
-            Value::String(..) | Value::Word(_) => {
+            Value::String(..) | Value::Word => {
                 return values(&schemas, node.start..node.end);
             }
         }
