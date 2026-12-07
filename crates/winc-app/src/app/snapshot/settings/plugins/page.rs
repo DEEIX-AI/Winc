@@ -276,6 +276,27 @@ fn plugin_settings_search_opens_and_scrolls_to_the_setting() {
     delete_for_test(&dir).unwrap();
 }
 
+/// 重新读取插件后插件页所示的插件和设置都没有变化时，正在编辑的值和选中的行保留。声明的设置
+/// 有变化时取消编辑。
+#[test]
+fn plugin_settings_keep_the_edit_across_an_unchanged_reload() {
+    let dir = search_folder("plugin-settings-reload");
+    let mut app = plugin_settings_app(&dir, false);
+    click_part(&mut app, SettingsPart::Action(Setting::Plugin(1)));
+    click_part(&mut app, SettingsPart::Field(TEXT));
+    app.edit_field(|field| field.insert("draft"));
+    reload(&mut app, &dir);
+    assert!(matches!(&app.settings.editing, Some((setting, field))
+            if *setting == TEXT && field.text().contains("draft")));
+    assert_eq!(app.settings.selected, TEXT);
+
+    let changed = SETTINGS_MANIFEST.replace("Build profile", "Compilation profile");
+    manifest(&dir.join("plugins"), "tools", &changed);
+    reload(&mut app, &dir);
+    assert!(app.settings.editing.is_none());
+    delete_for_test(&dir).unwrap();
+}
+
 #[test]
 fn plugin_settings_palette_tracks_manifest_changes_and_uninstall() {
     let dir = search_folder("plugin-settings-palette");
