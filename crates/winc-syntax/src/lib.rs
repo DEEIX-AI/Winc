@@ -252,12 +252,16 @@ impl Highlighter {
         out: &mut Vec<Token>,
         read: limn_cache::Read,
     ) {
+        out.clear();
         if line >= text.line_count() {
-            out.clear();
             return;
         }
         self.prepare(text, line);
-        self.known_tokens_for(line, out, read);
+        // 直接读取 prepare 刚补齐的缓存。分析中遇到的嵌入语言会在后台开始编译，编译完成时注册表
+        // 版本号增加，此时缓存仍是本次分析的结果，下次分析时再按新版本重建。
+        if let Some(cache) = &self.cache {
+            cache.read(line, out, read);
+        }
     }
 
     /// 在第 `line` 行发生编辑后，丢弃可能受影响的状态与着色范围。
