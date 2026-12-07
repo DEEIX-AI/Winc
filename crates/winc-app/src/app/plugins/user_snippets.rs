@@ -272,7 +272,8 @@ impl App {
         }
     }
 
-    /// 采用后台读出的片段文件，问题输出到标准错误，保存时读取的以提示显示第一条。
+    /// 采用后台读出的片段文件，问题输出到标准错误，保存时读取的以提示显示第一条。文件名既不是
+    /// 本窗口的语言标识也不是 `all` 的文件记为问题。
     pub(in crate::app) fn snippet_files_loaded(&mut self, files: SnippetFiles) {
         let Some(plugins) = &mut self.plugins else {
             return;
@@ -284,9 +285,25 @@ impl App {
         {
             return;
         }
-        let Some((layer, problems, stamps)) = files.read else {
+        let Some((layer, mut problems, stamps)) = files.read else {
             return;
         };
+        let languages = &plugins.active.files;
+        for stem in layer.keys() {
+            if stem != ALL_LANGUAGES && languages.by_id(stem).is_none() {
+                let file = files
+                    .folder
+                    .join(format!("{stem}.json"))
+                    .display()
+                    .to_string();
+                let language = stem.as_str();
+                problems.push(t!(
+                    "snippet-file-language",
+                    file = file,
+                    language = language
+                ));
+            }
+        }
         state.stamps[index] = Some(stamps);
         state.layers[index] = layer;
         if files.announce

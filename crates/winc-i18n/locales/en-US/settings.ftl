@@ -808,6 +808,7 @@ settings-plugin-snippet-duplicate = Snippet “{ $name }” is defined more than
 snippet-origin-user = User snippet
 snippet-origin-project = Project snippet
 snippet-file-too-many = { $folder }: Only the first { $limit } snippet files are read
+snippet-file-language = { $file }: No language has the identifier “{ $language }”, so these snippets are not used
 snippet-file-failed = Couldn’t open the snippet file ({ $error })
 settings-plugin-invalid-inline-snippet = Invalid snippet body for shortcut { $key }
 settings-plugin-interface-target = Unknown command { $command } in { $field }.

@@ -798,6 +798,7 @@ settings-plugin-snippet-duplicate = 代码片段「{ $name }」在 { $language }
 snippet-origin-user = 用户片段
 snippet-origin-project = 项目片段
 snippet-file-too-many = { $folder }：只读取前 { $limit } 个片段文件
+snippet-file-language = { $file }：没有标识为「{ $language }」的语言，其中的片段不会使用
 snippet-file-failed = 无法打开片段文件（{ $error }）
 settings-plugin-invalid-inline-snippet = 快捷键 { $key } 的片段正文无效
 settings-plugin-interface-target = { $field } 中的命令 { $command } 不存在。
