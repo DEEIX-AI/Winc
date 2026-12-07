@@ -290,6 +290,7 @@ fn sample() -> State {
                 path: Some("zig".into()),
             },
         )]),
+        plugin_trees: BTreeMap::new(),
         plugin_updates: Default::default(),
         plugin_inputs: Vec::new(),
         trusted_repos: vec![(PathBuf::from("/a/项目"), u64::MAX - 1)],

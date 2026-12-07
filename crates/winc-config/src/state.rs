@@ -30,7 +30,7 @@ use plugin_inputs::{PluginProjectInputs, plugin_inputs_json, read_plugin_inputs}
 use plugin_updates::{PluginUpdates, plugin_updates_json, read_plugin_updates};
 use plugins::{
     PluginApproval, approved_plugins_json, plugin_sources_json, read_approved_plugins,
-    read_plugin_sources,
+    read_plugin_sources, read_plugin_trees,
 };
 
 impl State {
@@ -169,6 +169,8 @@ pub struct State {
     approved_plugins: BTreeMap<String, PluginApproval>,
     /// 从 Git 安装的插件来源，按插件标识保存。
     plugin_sources: BTreeMap<String, PluginSource>,
+    /// 从 Git 安装、位于仓库子目录的插件目录在已记录提交中的树对象号，按插件标识保存。
+    plugin_trees: BTreeMap<String, String>,
     /// 从 Git 安装的插件的更新检查时间和结果。
     plugin_updates: PluginUpdates,
     /// 用户是否同意从 GitHub 加载社区插件列表。
@@ -430,6 +432,7 @@ impl State {
 
         let approved_plugins = read_approved_plugins(root);
         let plugin_sources = read_plugin_sources(root);
+        let plugin_trees = read_plugin_trees(root, &plugin_sources);
         let plugin_updates = read_plugin_updates(root);
         let plugin_inputs = read_plugin_inputs(root);
 
@@ -472,6 +475,7 @@ impl State {
             approved_commands,
             approved_plugins,
             plugin_sources,
+            plugin_trees,
             plugin_updates,
             community_plugins_allowed: root
                 .get("communityPluginsAllowed")
@@ -832,7 +836,7 @@ impl State {
         if let Some(plugins) = approved_plugins_json(&self.approved_plugins) {
             fields.push(("approvedPlugins", plugins));
         }
-        if let Some(sources) = plugin_sources_json(&self.plugin_sources) {
+        if let Some(sources) = plugin_sources_json(&self.plugin_sources, &self.plugin_trees) {
             fields.push(("pluginSources", sources));
         }
         if let Some(updates) = plugin_updates_json(&self.plugin_updates) {

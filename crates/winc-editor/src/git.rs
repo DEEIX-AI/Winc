@@ -31,7 +31,9 @@ pub use ignore_rules::{IgnoreFile, add_ignore_rule};
 pub use output::{on_output, output_since, output_snapshot, output_text};
 pub use pending::{FilePatch, PatchLimits, PendingPatch};
 pub use rebase::{RebaseAction, RebaseCommit, RebasePlan, RebaseStep, rebase_todo};
-pub use remote::{CloneProgress, Remote, TagTarget, repository_dir_name, valid_dir_name};
+pub use remote::{
+    CloneProgress, PluginTrees, Remote, TagTarget, repository_dir_name, valid_dir_name,
+};
 pub use sync::{Carried, MINIMUM_VERSION, Outgoing, Synced};
 pub use web::{Forge, WebRepo};
 mod discover;

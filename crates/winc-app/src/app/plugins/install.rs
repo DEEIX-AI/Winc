@@ -45,6 +45,8 @@ pub struct InstallPlugin {
     pub(super) version: String,
     pub(super) old: Option<(PathBuf, Option<String>)>,
     git_source: Option<PluginSource>,
+    /// 插件位于仓库子目录时该目录在克隆的提交中的树对象号。
+    git_tree: Option<String>,
     temp: Option<Arc<TempDirGuard>>,
     /// 所选版本顶层 `CHANGELOG.md` 的文字，检查来源时读入内存：临时目录可能先于确认被删除。
     changelog: Option<Arc<str>>,
@@ -66,10 +68,11 @@ impl InstallPlugin {
 /// 插件目录操作的结果。
 #[derive(Debug)]
 pub enum PluginOperation {
-    /// 安装成功，附带插件标识与可选的 Git 来源。
+    /// 安装成功，附带插件标识、可选的 Git 来源与插件目录的树对象号。
     Installed {
         id: String,
         source: Option<PluginSource>,
+        tree: Option<String>,
     },
     /// 已移除插件，参数是按其删除记录的插件标识、插件目录与是否为开发插件。
     Removed {
@@ -282,6 +285,7 @@ fn prepare_plugin_at(
         name: plugin.name,
         version: plugin.version,
         git_source: None,
+        git_tree: None,
         temp: None,
         changelog,
         unchanged: false,
@@ -342,16 +346,21 @@ fn prepare_source(source: PathBuf, root: PathBuf, archive: bool) -> Result<Plugi
     sources::found(source.display().to_string(), items)
 }
 
-/// 准备克隆的仓库中位于 `source` 的插件，`path` 是它在仓库中的子目录名。
+/// 准备克隆的仓库中位于 `source` 的插件，`path` 是它在仓库中的子目录名，`trees` 是克隆的
+/// 提交中根目录下各子目录的名称与树对象号。
 pub(super) fn prepare_from_git(
     source: PathBuf,
     root: &Path,
     url: &str,
     commit: &str,
     path: Option<String>,
+    trees: &[(String, String)],
     temp: &Arc<TempDirGuard>,
 ) -> Result<InstallPlugin, String> {
     let mut prepared = prepare_folder(source, root)?;
+    prepared.git_tree = (trees.iter())
+        .find(|(name, _)| path.as_ref() == Some(name))
+        .map(|(_, tree)| tree.clone());
     prepared.git_source = Some(PluginSource {
         url: url.to_owned(),
         commit: commit.to_owned(),
@@ -492,6 +501,7 @@ fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
         version,
         old,
         git_source,
+        git_tree,
         temp,
         ..
     } = prepared;
@@ -542,6 +552,7 @@ fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
         Ok(PluginOperation::Installed {
             id,
             source: git_source,
+            tree: git_tree,
         })
     })();
     if !retain_backup {
@@ -661,6 +672,7 @@ impl App {
         self.plugin_operation(Ok(PluginOperation::Installed {
             id: plugin.id,
             source: plugin.git_source,
+            tree: plugin.git_tree,
         }));
     }
 
@@ -792,16 +804,21 @@ impl App {
 
     pub(in crate::app) fn plugin_operation(&mut self, result: Result<PluginOperation, String>) {
         match result {
-            Ok(PluginOperation::Installed { id, source }) => {
+            Ok(PluginOperation::Installed { id, source, tree }) => {
                 self.forget_plugin_update(&id);
                 let installed = id.clone();
                 self.update_state(move |state| match source {
-                    Some(source) => state.set_plugin_source(
-                        &id,
-                        &source.url,
-                        &source.commit,
-                        source.path.as_deref(),
-                    ),
+                    Some(source) => {
+                        state.set_plugin_source(
+                            &id,
+                            &source.url,
+                            &source.commit,
+                            source.path.as_deref(),
+                        );
+                        if let Some(tree) = &tree {
+                            state.set_plugin_source_tree(&id, tree);
+                        }
+                    }
                     None => state.forget_plugin_source(&id),
                 });
                 self.refresh_community_view();

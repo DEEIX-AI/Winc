@@ -18,7 +18,8 @@ pub(super) struct PluginApproval {
 pub struct PluginSource {
     /// 克隆插件所使用的 `https://` 地址。
     pub url: String,
-    /// 克隆时的 `HEAD` 提交号。
+    /// 已安装的插件内容对应的提交号：克隆时的 `HEAD`。之后的检查发现插件目录在远端更新的提交
+    /// 中没有变化时，改为该提交。
     pub commit: String,
     /// 插件在仓库中的第一层子目录名，插件位于仓库根目录时为 `None`。
     pub path: Option<String>,
@@ -98,6 +99,27 @@ pub(super) fn read_approved_plugins(
         .collect()
 }
 
+/// 从状态文件的根对象读出 `pluginSources` 中各插件目录的树对象号，只保留 `sources` 中位于
+/// 仓库子目录的插件。
+pub(super) fn read_plugin_trees(
+    root: &BTreeMap<String, Json>,
+    sources: &BTreeMap<String, PluginSource>,
+) -> BTreeMap<String, String> {
+    root.get("pluginSources")
+        .and_then(Json::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(id, item)| {
+            sources.get(id)?.path.as_ref()?;
+            let tree = item
+                .get("tree")?
+                .as_str()
+                .filter(|tree| valid_commit(tree))?;
+            Some((id.clone(), tree.to_owned()))
+        })
+        .collect()
+}
+
 /// 从状态文件的根对象读出 `pluginSources`。
 pub(super) fn read_plugin_sources(root: &BTreeMap<String, Json>) -> BTreeMap<String, PluginSource> {
     root.get("pluginSources")
@@ -158,7 +180,10 @@ pub(super) fn approved_plugins_json(approved: &BTreeMap<String, PluginApproval>)
 }
 
 /// 返回 `pluginSources` 在状态文件中的 JSON 表示。
-pub(super) fn plugin_sources_json(sources: &BTreeMap<String, PluginSource>) -> Option<Json> {
+pub(super) fn plugin_sources_json(
+    sources: &BTreeMap<String, PluginSource>,
+    trees: &BTreeMap<String, String>,
+) -> Option<Json> {
     if sources.is_empty() {
         return None;
     }
@@ -169,6 +194,9 @@ pub(super) fn plugin_sources_json(sources: &BTreeMap<String, PluginSource>) -> O
         ];
         if let Some(path) = &source.path {
             item.push(("path", Json::String(path.clone())));
+        }
+        if let Some(tree) = trees.get(id) {
+            item.push(("tree", Json::String(tree.clone())));
         }
         (id.as_str(), Json::object(item))
     });
@@ -246,11 +274,12 @@ impl State {
             .any(|source| normalize_git_url(&source.url) == target)
     }
 
-    /// 记录插件的 Git 安装来源、提交号与插件在仓库中的子目录名。
+    /// 记录插件的 Git 安装来源、提交号与插件在仓库中的子目录名，原有的树对象号一并删除。
     pub fn set_plugin_source(&mut self, id: &str, url: &str, commit: &str, path: Option<&str>) {
         if !crate::plugin::valid_id(id) || url.is_empty() || !valid_commit(commit) {
             return;
         }
+        self.plugin_trees.remove(id);
         self.plugin_sources.insert(
             id.to_owned(),
             PluginSource {
@@ -266,12 +295,40 @@ impl State {
     /// 删除插件的 Git 安装来源记录。
     pub fn forget_plugin_source(&mut self, id: &str) {
         self.plugin_sources.remove(id);
+        self.plugin_trees.remove(id);
+    }
+
+    /// 返回位于仓库子目录的插件目录在已记录提交中的 Git 树对象号，没有记下时返回 `None`。
+    pub fn plugin_source_tree(&self, id: &str) -> Option<&str> {
+        self.plugin_trees.get(id).map(String::as_str)
+    }
+
+    /// 记下插件目录在已记录提交中的 Git 树对象号。插件没有来源记录或位于仓库根目录时不记录。
+    pub fn set_plugin_source_tree(&mut self, id: &str, tree: &str) {
+        let in_folder = self
+            .plugin_sources
+            .get(id)
+            .is_some_and(|source| source.path.is_some());
+        if in_folder && valid_commit(tree) {
+            self.plugin_trees.insert(id.to_owned(), tree.to_owned());
+        }
+    }
+
+    /// 插件目录在远端的新提交 `to` 中没有变化：已记录的提交号仍为 `from` 时改为 `to`。
+    pub fn advance_plugin_source(&mut self, id: &str, from: &str, to: &str) {
+        if let Some(source) = self.plugin_sources.get_mut(id)
+            && source.commit == from
+            && valid_commit(to)
+        {
+            to.clone_into(&mut source.commit);
+        }
     }
 
     /// 与另一个状态中的插件批准、来源和更新检查记录比较。
     pub fn plugin_approvals_changed(&self, other: &Self) -> bool {
         self.approved_plugins != other.approved_plugins
             || self.plugin_sources != other.plugin_sources
+            || self.plugin_trees != other.plugin_trees
             || self.plugin_updates != other.plugin_updates
     }
 }

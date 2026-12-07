@@ -8,6 +8,12 @@ const CLONE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// 读取插件仓库远端 `HEAD` 的时长上限（20 秒）：只交换引用列表，超时视为网络或服务失去响应。
 const PLUGIN_HEAD_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// 读取插件仓库远端目录树的时长上限（60 秒）：只下载一个提交及其目录树，不下载文件内容。
+const PLUGIN_TREES_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// 插件仓库一个提交的提交号，以及该提交根目录下各子目录的名称与树对象号。
+pub type PluginTrees = (String, Vec<(String, String)>);
+
 /// 删除标签的位置。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TagTarget {
@@ -169,6 +175,31 @@ fn plugin_clone_args_with<'a>(url: &'a str, dir: &'a str, allow_file: bool) -> V
         dir,
     ]);
     args
+}
+
+/// 返回只读取插件仓库目录树使用的命令行参数：浅克隆为裸仓库，不下载文件内容，协议限制与
+/// [`plugin_clone_args`] 相同。
+fn plugin_tree_args<'a>(url: &'a str, dir: &'a str, allow_file: bool) -> Vec<&'a str> {
+    let mut args = plugin_clone_args_with(url, dir, allow_file);
+    let end = args
+        .iter()
+        .position(|arg| *arg == "--")
+        .unwrap_or(args.len());
+    args.splice(end..end, ["--bare", "--filter=blob:none"]);
+    args
+}
+
+/// 从 `git ls-tree -z` 的输出中取出各子目录的名称与树对象号。
+fn parse_trees(stdout: &[u8]) -> Vec<(String, String)> {
+    stdout
+        .split(|&byte| byte == 0)
+        .filter_map(|record| {
+            let (info, name) = std::str::from_utf8(record).ok()?.split_once('\t')?;
+            let mut fields = info.split(' ');
+            let (kind, object) = (fields.nth(1)?, fields.next()?);
+            (kind == "tree" && is_commit_hash(object)).then(|| (name.to_owned(), object.to_owned()))
+        })
+        .collect()
 }
 
 /// 返回读取插件仓库远端 `HEAD` 使用的命令行参数，协议限制与 [`plugin_clone_args`] 相同。
@@ -356,6 +387,88 @@ impl Git {
         let stdout = git.run(&mut command, PLUGIN_HEAD_TIMEOUT, cancel)?;
         parse_remote_head(&String::from_utf8_lossy(&stdout))
             .ok_or_else(|| winc_i18n::t!("git-remote-head-missing").to_owned())
+    }
+
+    /// 读取克隆的插件仓库 `repo` 中 `HEAD` 根目录下各子目录的名称与树对象号。
+    ///
+    /// # Errors
+    ///
+    /// `git` 运行失败、超时或已取消时返回原因。
+    pub fn plugin_trees(
+        &self,
+        repo: &Path,
+        cancel: &Cancel,
+    ) -> Result<Vec<(String, String)>, String> {
+        let mut command = self.command(repo);
+        command.args(["ls-tree", "-z", "HEAD"]);
+        let stdout = self.run(&mut command, STATUS_TIMEOUT, cancel)?;
+        Ok(parse_trees(&stdout))
+    }
+
+    /// 读取插件仓库 `url` 远端默认分支的提交号与根目录下各子目录的树对象号。
+    ///
+    /// 在本机目录 `parent` 下把仓库浅克隆为裸仓库 `dir`，只下载提交和目录树，不下载文件内容，
+    /// 最长运行 60 秒。协议限制、凭据和终端提示的处理与 [`Git::clone_plugin`] 相同，由 `cancel`
+    /// 取消时终止 `git`。`dir` 由调用者删除。
+    ///
+    /// # Errors
+    ///
+    /// 本机没有可用 `git`、协议不被允许、连接或认证失败、超时、已取消或无法读取 `HEAD` 时
+    /// 返回原因。
+    pub fn plugin_remote_trees(
+        &self,
+        parent: &Path,
+        url: &str,
+        dir: &str,
+        cancel: &Cancel,
+    ) -> Result<PluginTrees, String> {
+        self.plugin_remote_trees_inner(parent, url, dir, false, cancel)
+    }
+
+    /// 与 [`Git::plugin_remote_trees`] 相同，但在测试中额外允许 `file` 协议。
+    ///
+    /// # Errors
+    ///
+    /// 与 [`Git::plugin_remote_trees`] 相同。
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn plugin_remote_trees_allowing_file(
+        &self,
+        parent: &Path,
+        url: &str,
+        dir: &str,
+        cancel: &Cancel,
+    ) -> Result<PluginTrees, String> {
+        self.plugin_remote_trees_inner(parent, url, dir, true, cancel)
+    }
+
+    fn plugin_remote_trees_inner(
+        &self,
+        parent: &Path,
+        url: &str,
+        dir: &str,
+        allow_file: bool,
+        cancel: &Cancel,
+    ) -> Result<PluginTrees, String> {
+        if !self.local || !locate::runs_here(parent) {
+            return Err(Unavailable::NotInstalled.to_string());
+        }
+        let git = self.clone().with_askpass(None);
+        let args = plugin_tree_args(url, dir, allow_file);
+        let control = Control {
+            cancel: cancel.clone(),
+            watch: None,
+        };
+        git.run_controlled(
+            parent,
+            &args,
+            Vec::new(),
+            PLUGIN_TREES_TIMEOUT,
+            |_| {},
+            control,
+        )?;
+        let repo = parent.join(dir);
+        let commit = git.head_commit(&repo, cancel)?;
+        Ok((commit, git.plugin_trees(&repo, cancel)?))
     }
 
     fn head_commit(&self, root: &Path, cancel: &Cancel) -> Result<String, String> {

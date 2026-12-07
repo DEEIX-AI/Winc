@@ -1,12 +1,14 @@
 //! 从 Git 安装的插件的更新检查与更新提示。
 //!
-//! 检查用 `git ls-remote` 读取远端默认分支的提交号，与安装时记录的提交号不同即有更新。
-//! 检查时刻与结果保存在状态文件中，多个窗口和重新启动之间共用。
+//! 检查用 `git ls-remote` 读取远端默认分支的提交号，与记录的提交号不同即有更新。插件位于仓库
+//! 子目录且记下了树对象号时，再不下载文件内容地读取远端的目录树：插件目录没有变化时不算更新，
+//! 记录的提交号改为远端的提交号。检查时刻与结果保存在状态文件中，多个窗口和重新启动之间共用。
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use winc_config::{PluginSource, State};
 use winc_editor::format::Cancel;
+use winc_editor::git::PluginTrees;
 
 use super::*;
 use crate::app::git::unusable;
@@ -32,6 +34,18 @@ type RemoteHead = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
 
 /// 在检查线程内读取仓库地址对应的远端提交号。
 type ReadHead = Box<dyn Fn(&str) -> Result<String, String>>;
+
+/// 读取仓库地址对应的远端提交号与根目录下各子目录的树对象号，可在线程之间共享。
+type RemoteTrees = Arc<dyn Fn(&str) -> Result<PluginTrees, String> + Send + Sync>;
+
+/// 在检查线程内读取仓库地址对应的远端提交号与目录树。
+type ReadTrees = Box<dyn Fn(&str) -> Result<PluginTrees, String>>;
+
+/// 一个需要检查的插件：标识、来源与插件目录在已记录提交中的树对象号。
+type Target = (String, PluginSource, Option<String>);
+
+/// 各插件标识及其远端提交号或失败原因。
+type Results = Vec<(String, Result<String, String>)>;
 
 /// 正在后台进行的一次检查，丢弃时终止仍在运行的 `git`。
 #[derive(Debug)]
@@ -73,6 +87,8 @@ pub(super) struct PluginUpdateState {
     current: Option<(String, Step)>,
     #[cfg(test)]
     remote: Option<RemoteHead>,
+    #[cfg(test)]
+    trees: Option<RemoteTrees>,
 }
 
 impl std::fmt::Debug for PluginUpdateState {
@@ -96,7 +112,9 @@ pub struct PluginUpdateReport {
     /// 开始检查的时刻（自 Unix 纪元起的秒数）。
     checked: u64,
     /// 各插件标识及其远端提交号或失败原因。
-    results: Vec<(String, Result<String, String>)>,
+    results: Results,
+    /// 远端提交变化而插件目录没有变化的插件标识，以及检查时记录的提交号。
+    unchanged: Vec<(String, String)>,
 }
 
 fn epoch_seconds(time: SystemTime) -> u64 {
@@ -109,29 +127,55 @@ fn check_due(checked: Option<u64>, now: u64, interval: u64) -> bool {
 }
 
 /// 读取各插件仓库的远端提交号，同一仓库只读取一次，结果用于从它安装的每个插件。
+///
+/// 提交号与记录不同、插件位于仓库子目录且记下了树对象号时，用 `trees` 读取远端的目录树，同样
+/// 每个仓库只读一次。插件目录的树对象号没有变化的插件另外列出，附带检查时记录的提交号。读不到
+/// 目录树时按提交号判断。
 fn read_remotes(
-    targets: Vec<(String, PluginSource)>,
+    targets: Vec<Target>,
     cancel: &Cancel,
     read: impl Fn(&str) -> Result<String, String>,
-) -> Vec<(String, Result<String, String>)> {
-    let mut known: Vec<(String, Result<String, String>)> = Vec::new();
+    trees: impl Fn(&str) -> Result<PluginTrees, String>,
+) -> (Results, Vec<(String, String)>) {
+    let mut heads: Vec<(String, Result<String, String>)> = Vec::new();
+    let mut listed: Vec<(String, Result<PluginTrees, String>)> = Vec::new();
     let mut results = Vec::with_capacity(targets.len());
-    for (id, source) in targets {
+    let mut unchanged = Vec::new();
+    for (id, source, tree) in targets {
         if cancel.is_cancelled() {
             break;
         }
         let repository = source.repository();
-        let result = match known.iter().find(|(seen, _)| *seen == repository) {
+        let mut result = match heads.iter().find(|(seen, _)| *seen == repository) {
             Some((_, result)) => result.clone(),
             None => {
                 let result = read(&source.url);
-                known.push((repository, result.clone()));
+                heads.push((repository.clone(), result.clone()));
                 result
             }
         };
+        if let (Ok(remote), Some(path), Some(tree)) = (&result, &source.path, &tree)
+            && *remote != source.commit
+            && !cancel.is_cancelled()
+        {
+            let found = match listed.iter().find(|(seen, _)| *seen == repository) {
+                Some((_, found)) => found.clone(),
+                None => {
+                    let found = trees(&source.url);
+                    listed.push((repository, found.clone()));
+                    found
+                }
+            };
+            if let Ok((commit, folders)) = found {
+                if folders.iter().any(|(name, id)| name == path && id == tree) {
+                    unchanged.push((id.clone(), source.commit.clone()));
+                }
+                result = Ok(commit);
+            }
+        }
         results.push((id, result));
     }
-    results
+    (results, unchanged)
 }
 
 impl App {
@@ -177,8 +221,8 @@ impl App {
         self.check_plugin_updates(wall, PAGE_INTERVAL);
     }
 
-    /// 返回有 Git 来源、需要检查的插件标识与来源。开发插件和重复的插件不检查。
-    fn plugin_update_targets(&self) -> Vec<(String, PluginSource)> {
+    /// 返回有 Git 来源、需要检查的插件标识、来源与树对象号。开发插件和重复的插件不检查。
+    fn plugin_update_targets(&self) -> Vec<Target> {
         let Some(catalog) = self.plugins.as_ref().and_then(|p| p.catalog.as_ref()) else {
             return Vec::new();
         };
@@ -189,7 +233,8 @@ impl App {
             .filter_map(|plugin| {
                 let id = &plugin.manifest.as_ref().ok()?.id;
                 let source = self.state.plugin_source(id)?;
-                Some((id.clone(), source.clone()))
+                let tree = self.state.plugin_source_tree(id).map(str::to_owned);
+                Some((id.clone(), source.clone(), tree))
             })
             .collect()
     }
@@ -231,9 +276,12 @@ impl App {
             cancel: cancel.clone(),
         });
         #[cfg(test)]
-        let fake = plugins.updates.remote.clone();
+        let (fake, fake_trees) = (
+            plugins.updates.remote.clone(),
+            plugins.updates.trees.clone(),
+        );
         #[cfg(not(test))]
-        let fake: Option<RemoteHead> = None;
+        let (fake, fake_trees): (Option<RemoteHead>, Option<RemoteTrees>) = (None, None);
         let (tool, shell) = (self.git.tool.clone(), self.format.formatter.shell().clone());
         let program = self.config.git_path.clone();
         let work = move || {
@@ -244,29 +292,50 @@ impl App {
                 });
                 claimed
             });
-            let results = if claimed {
-                let read: ReadHead = match fake {
-                    Some(fake) => Box::new(move |url| fake(url)),
+            let (results, unchanged) = if claimed {
+                let (read, trees): (ReadHead, ReadTrees) = match fake {
+                    Some(fake) => (
+                        Box::new(move |url| fake(url)),
+                        match fake_trees {
+                            Some(trees) => Box::new(move |url| trees(url)),
+                            None => Box::new(|_| Err(String::new())),
+                        },
+                    ),
                     None => match tool.resolve(&shell, program.as_deref()) {
                         Ok(git) => {
+                            let (head, head_dir, head_cancel) =
+                                (git.clone(), dir.clone(), cancel.clone());
                             let cancel = cancel.clone();
-                            Box::new(move |url| git.plugin_remote_head(&dir, url, &cancel))
+                            (
+                                Box::new(move |url| {
+                                    head.plugin_remote_head(&head_dir, url, &head_cancel)
+                                }),
+                                Box::new(move |url| {
+                                    let temp = super::install::create_temp_dir(&dir)?;
+                                    let clone = git::CLONE_DIR;
+                                    git.plugin_remote_trees(temp.path(), url, clone, &cancel)
+                                }),
+                            )
                         }
                         Err(error) => {
                             let reason = unusable(&error);
-                            Box::new(move |_| Err(reason.clone()))
+                            (
+                                Box::new(move |_| Err(reason.clone())),
+                                Box::new(|_| Err(String::new())),
+                            )
                         }
                     },
                 };
-                read_remotes(targets, &cancel, read)
+                read_remotes(targets, &cancel, read, trees)
             } else {
-                Vec::new()
+                (Vec::new(), Vec::new())
             };
             PluginUpdateReport {
                 job,
                 claimed,
                 checked: now,
                 results,
+                unchanged,
             }
         };
         if let Some(proxy) = self.link.proxy.clone() {
@@ -299,10 +368,17 @@ impl App {
             };
             let installed = self.state.plugin_source(id).map(|source| &source.commit);
             let known = self.state.plugin_update(id).and_then(|u| u.remote.as_ref());
-            installed.is_some_and(|commit| commit != remote) && known != Some(remote)
+            let same = report
+                .unchanged
+                .iter()
+                .any(|(unchanged, _)| unchanged == id);
+            installed.is_some_and(|commit| commit != remote) && known != Some(remote) && !same
         });
         let PluginUpdateReport {
-            checked, results, ..
+            checked,
+            results,
+            unchanged,
+            ..
         } = report;
         self.update_state(move |state| {
             if state
@@ -313,6 +389,12 @@ impl App {
             }
             for (id, result) in &results {
                 state.record_plugin_update(id, result.as_deref().map_err(String::as_str));
+            }
+            for (id, from) in &unchanged {
+                let remote = results.iter().find(|(known, _)| known == id);
+                if let Some((_, Ok(to))) = remote {
+                    state.advance_plugin_source(id, from, to);
+                }
             }
         });
         self.refresh_plugins();

@@ -4,8 +4,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use winc_config::plugin::{PluginGitUrlError, validate_git_url};
 use winc_editor::format::Cancel;
-#[cfg(test)]
-use winc_editor::git::Git;
+use winc_editor::git::{Git, PluginTrees};
 
 use super::install::{TempDirGuard, create_temp_dir, invalid, prepare_from_git};
 use super::sources::{self, Candidate, PluginChoice, PluginFound};
@@ -129,7 +128,7 @@ fn prepare_cloned(
     repo: &Path,
     root: &Path,
     url: &str,
-    commit: &str,
+    (commit, trees): &PluginTrees,
     temp: &Arc<TempDirGuard>,
 ) -> PluginGitOutcome {
     let folders = match sources::plugin_folders(repo) {
@@ -143,7 +142,7 @@ fn prepare_cloned(
             let path = repo_path(repo, &dir);
             Candidate {
                 folder: path.clone().unwrap_or_else(|| url.to_owned()),
-                plugin: prepare_from_git(dir, root, url, commit, path, temp),
+                plugin: prepare_from_git(dir, root, url, commit, path, trees, temp),
             }
         })
         .collect();
@@ -155,21 +154,27 @@ fn prepare_cloned(
 }
 
 /// 临时目录内克隆仓库使用的子目录名。
-const CLONE_DIR: &str = "repo";
+pub(super) const CLONE_DIR: &str = "repo";
+
+/// 克隆得到的提交号加上该提交中各子目录的树对象号。读不出树对象号时不记录，照常安装。
+fn with_trees(git: &Git, temp: &Path, commit: String, cancel: &Cancel) -> PluginTrees {
+    let trees = git.plugin_trees(&temp.join(CLONE_DIR), cancel);
+    (commit, trees.unwrap_or_default())
+}
 
 fn clone_and_prepare(
     root: PathBuf,
     url: &str,
     update: Vec<PluginGitUpdate>,
     cancel: &Cancel,
-    clone: impl FnOnce(&Path, &Cancel) -> Result<String, String>,
+    clone: impl FnOnce(&Path, &Cancel) -> Result<PluginTrees, String>,
 ) -> PluginGitOutcome {
     let temp = match create_temp_dir(&root) {
         Ok(temp) => temp,
         Err(error) => return PluginGitOutcome::Failed(error),
     };
-    let commit = match clone(temp.path(), cancel) {
-        Ok(commit) => commit,
+    let cloned = match clone(temp.path(), cancel) {
+        Ok(cloned) => cloned,
         Err(_) if cancel.is_cancelled() => return PluginGitOutcome::Cancelled,
         Err(error) => return PluginGitOutcome::Failed(error),
     };
@@ -178,14 +183,15 @@ fn clone_and_prepare(
     }
     let repo = temp.path().join(CLONE_DIR);
     if update.is_empty() {
-        return prepare_cloned(&repo, &root, url, &commit, &temp);
+        return prepare_cloned(&repo, &root, url, &cloned, &temp);
     }
+    let (commit, trees) = &cloned;
     let mut results: Vec<_> = update
         .iter()
-        .filter(|known| known.commit != commit)
+        .filter(|known| known.commit != *commit)
         .map(|target| {
             let (dir, path) = find_cloned_plugin(&repo, target)?;
-            let mut prepared = prepare_from_git(dir, &root, url, &commit, path, &temp)?;
+            let mut prepared = prepare_from_git(dir, &root, url, commit, path, trees, &temp)?;
             prepared.check_unchanged();
             Ok(prepared)
         })
@@ -329,12 +335,15 @@ impl App {
             #[cfg(test)]
             if let Some(git) = local {
                 return clone_and_prepare(root, &url, update, &cancel, |temp, cancel| {
-                    git.clone_plugin_allowing_file(temp, &url, CLONE_DIR, cancel, report)
+                    let commit =
+                        git.clone_plugin_allowing_file(temp, &url, CLONE_DIR, cancel, report)?;
+                    Ok(with_trees(&git, temp, commit, cancel))
                 });
             }
             match tool.resolve(&shell, program.as_deref()) {
                 Ok(git) => clone_and_prepare(root, &url, update, &cancel, |temp, cancel| {
-                    git.clone_plugin(temp, &url, CLONE_DIR, cancel, report)
+                    let commit = git.clone_plugin(temp, &url, CLONE_DIR, cancel, report)?;
+                    Ok(with_trees(&git, temp, commit, cancel))
                 }),
                 Err(error) => PluginGitOutcome::Failed(unusable(&error)),
             }
@@ -504,7 +513,8 @@ impl App {
         }
         let update = update.into_iter().collect();
         let outcome = clone_and_prepare(root, url, update, &job_cancel, |temp, cancel| {
-            git.clone_plugin_allowing_file(temp, url, CLONE_DIR, cancel, report)
+            let commit = git.clone_plugin_allowing_file(temp, url, CLONE_DIR, cancel, report)?;
+            Ok(with_trees(git, temp, commit, cancel))
         });
         self.plugin_git_finished(id, outcome);
     }
