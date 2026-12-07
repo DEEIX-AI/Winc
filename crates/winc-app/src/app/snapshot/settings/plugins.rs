@@ -125,10 +125,11 @@ fn plugins_page_shows_on_off_and_broken() {
     let search = crate::layout::plugin_search_rect(toolbar);
     assert!(search.right() <= toolbar.control.x);
     assert!(toolbar.row.bottom() <= layout.row(Setting::Plugin(0)).unwrap().row.y);
+    let updates = layout.row(Setting::PluginCheckUpdates).unwrap().row;
+    let token = layout.row(Setting::GithubToken).unwrap().row;
     let community = layout.row(Setting::CommunityNotice).unwrap().row;
-    assert!(community.y >= layout.row(Setting::Plugin(2)).unwrap().row.bottom());
-    assert!(community.bottom() <= layout.row(Setting::PluginCheckUpdates).unwrap().row.y);
-    assert!(layout.row(Setting::GithubToken).is_some());
+    assert!(updates.y >= layout.row(Setting::Plugin(2)).unwrap().row.bottom());
+    assert!(token.bottom() <= community.y);
     assert!(app.switch_on(Setting::Plugin(1)));
     assert!(!app.switch_on(Setting::Plugin(2)));
     assert!(layout.row(Setting::PluginDetails(1)).is_none());
