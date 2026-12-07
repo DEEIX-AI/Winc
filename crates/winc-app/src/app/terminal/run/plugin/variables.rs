@@ -293,7 +293,7 @@ mod tests {
             quoted(file, ShellKind::Posix)
         );
         assert_eq!(shell, expected);
-        assert!(
+        assert_eq!(
             shell_command(
                 source,
                 ShellKind::Posix,
@@ -305,8 +305,8 @@ mod tests {
                     }
                 },
                 std::iter::empty()
-            )
-            .is_none()
+            ),
+            Err(Unresolved::Missing("${file:path}".into()))
         );
         let original = r#"tool --label="${setting:label}""#;
         let tool =
@@ -342,7 +342,7 @@ mod tests {
             cwd: Some("${file:dir}/../out".into()),
             ..run
         };
-        assert!(
+        assert_eq!(
             resolve(
                 &run,
                 base,
@@ -351,8 +351,8 @@ mod tests {
                 (Some(dir), Some(base)),
                 std::iter::empty(),
                 |_| None
-            )
-            .is_none()
+            ),
+            Err(Unresolved::Cwd("../out".into()))
         );
     }
 
@@ -380,7 +380,10 @@ mod tests {
         let nu = |text| run(text, ShellKind::Nu);
         assert_eq!(nu("t ${file:path}").unwrap(), r#"t "it's \"a\\b$""#);
         assert_eq!(nu(r#"t "${file:path}""#).unwrap(), r#"t "it's \"a\\b$""#);
-        assert!(nu("t '${file:path}'").is_none());
+        assert_eq!(
+            nu("t '${file:path}'"),
+            Err(Unresolved::Unsafe("${file:path}".into()))
+        );
         assert_eq!(nu("${file:path} -x").unwrap(), r#"^"it's \"a\\b$" -x"#);
     }
 

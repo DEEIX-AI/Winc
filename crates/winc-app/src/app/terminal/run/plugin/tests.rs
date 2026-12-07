@@ -129,7 +129,10 @@ fn plugin_selection_text_uses_shell_argument_rules() {
         )
     };
     for value in ["%", "!", "\"", "\n", "\r"] {
-        assert!(resolve(ShellKind::Cmd, value).is_none());
+        assert_eq!(
+            resolve(ShellKind::Cmd, value),
+            Err(variables::Unresolved::Unsafe("${selection:text}".into()))
+        );
     }
     assert_eq!(
         resolve(ShellKind::Cmd, "a & b").unwrap().command,
