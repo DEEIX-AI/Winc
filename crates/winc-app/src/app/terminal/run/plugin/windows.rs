@@ -55,7 +55,8 @@ fn invoke(program: &str, tail: &str, kind: ShellKind) -> String {
             let missing = quoted(&missing, kind);
             format!("& $( {LOOKUP} {literal} {missing} ){tail}")
         }
-        ShellKind::Cmd => format!("{}{tail}", quote(&program, kind)),
+        // 程序名一律加双引号：cmd 在未加引号的程序名中把逗号、等号和分号当作分隔符。
+        ShellKind::Cmd => format!("\"{program}\"{tail}"),
         ShellKind::Nu => format!("^{}{tail}", quoted(&program, kind)),
         _ => format!("{}{tail}", quoted(&program, kind)),
     }

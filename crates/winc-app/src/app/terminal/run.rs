@@ -395,6 +395,12 @@ fn run_launch_mode(
             .args
             .insert(index, winc_pty::protocol::RAW_CMD_TAIL.to_vec());
     }
+    // cmd 默认先在当前目录中查找程序，插件命令的工作目录可能是项目或插件目录，只按 `PATH` 查找。
+    if plugin && windows && kind == ShellKind::Cmd {
+        let key = b"NoDefaultCurrentDirectoryInExePath";
+        env.retain(|(old, _)| !old.eq_ignore_ascii_case(key));
+        env.push((key.to_vec(), b"1".to_vec()));
+    }
     if kind != ShellKind::Wsl {
         for (key, value) in &config.env {
             env.retain(|(old, _)| {
