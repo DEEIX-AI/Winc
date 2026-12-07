@@ -286,6 +286,7 @@ fn sample() -> State {
             PluginSource {
                 url: "https://example.com/plugin.git".into(),
                 commit: "0123456789abcdef0123456789abcdef01234567".into(),
+                path: Some("zig".into()),
             },
         )]),
         plugin_updates: Default::default(),
@@ -1012,6 +1013,7 @@ fn plugin_sources_ignore_invalid_urls_and_commits() {
         Some(&PluginSource {
             url: "https://example.com/plugin.git".into(),
             commit: "0123456789abcdef0123456789abcdef01234567".into(),
+            path: None,
         })
     );
     for id in ["acme.http", "acme.secret", "acme.file", "acme.badcommit"] {

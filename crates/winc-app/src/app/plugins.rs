@@ -12,6 +12,7 @@ use super::*;
 
 mod authoring;
 pub(crate) mod background;
+mod choose;
 mod community;
 mod confirm;
 mod contributions;
@@ -33,6 +34,7 @@ mod settings;
 mod shortcuts;
 mod snippet_picker;
 mod snippets;
+mod sources;
 mod syntax;
 mod updates;
 
@@ -53,18 +55,21 @@ pub(crate) use docs::MAX_DOC_BYTES;
 pub use docs::PluginDocEvent;
 pub(crate) use docs::{confined_file, confined_path, read_doc_image};
 pub(crate) use editor_defaults::rulers;
-pub(crate) use git::{PluginGitForm, PluginGitOutcome};
 #[cfg(test)]
-pub(crate) use git::{PluginGitUpdate, locate_cloned_plugin};
+pub(crate) use git::PluginGitUpdate;
+pub(crate) use git::{PluginGitForm, PluginGitOutcome};
 pub(in crate::app) use inputs::ResolvedInput;
 pub(crate) use install::cleanup_stale_temps;
 pub(in crate::app) use platforms::{matches_platform, program_arch, program_platform};
 pub(in crate::app) use snippets::SnippetEntry;
+#[cfg(test)]
+pub(crate) use sources::plugin_folders;
 
 pub use install::{InstallPlugin, PluginOperation};
 pub(in crate::app) use interface::OwnedPluginTarget;
 pub(in crate::app) use interface::PluginTarget;
 pub(crate) use interface::{ICON_EDGE, IconResult, LargeSelection, RootEntries, VisibleButton};
+pub use sources::PluginFound;
 pub use updates::PluginUpdateReport;
 
 /// 不随界面语言变化的插件资源。

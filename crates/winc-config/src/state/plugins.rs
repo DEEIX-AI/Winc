@@ -20,6 +20,20 @@ pub struct PluginSource {
     pub url: String,
     /// 克隆时的 `HEAD` 提交号。
     pub commit: String,
+    /// 插件在仓库中的第一层子目录名，插件位于仓库根目录时为 `None`。
+    pub path: Option<String>,
+}
+
+impl PluginSource {
+    /// 返回用于比较仓库是否相同的地址：去掉末尾的 `/` 与 `.git`，主机名转为小写。
+    pub fn repository(&self) -> String {
+        normalize_git_url(&self.url)
+    }
+}
+
+/// 判断 `path` 能否作为插件在仓库中的子目录名：合规的单段路径，且不以点号开头。
+fn valid_source_path(path: &str) -> bool {
+    !path.starts_with('.') && !path.contains('/') && crate::plugin::relative_path(path).is_some()
 }
 
 fn valid_commit(commit: &str) -> bool {
@@ -102,11 +116,18 @@ pub(super) fn read_plugin_sources(root: &BTreeMap<String, Json>) -> BTreeMap<Str
                 .get("commit")?
                 .as_str()
                 .filter(|commit| valid_commit(commit))?;
+            // 子目录名无效时视为没有记录，更新时按标识在仓库中查找。
+            let path = item
+                .get("path")
+                .and_then(Json::as_str)
+                .filter(|path| valid_source_path(path))
+                .map(str::to_owned);
             Some((
                 id.clone(),
                 PluginSource {
                     url: url.to_owned(),
                     commit: commit.to_owned(),
+                    path,
                 },
             ))
         })
@@ -142,11 +163,14 @@ pub(super) fn plugin_sources_json(sources: &BTreeMap<String, PluginSource>) -> O
         return None;
     }
     let items = sources.iter().map(|(id, source)| {
-        let item = Json::object([
+        let mut item = vec![
             ("url", Json::String(source.url.clone())),
             ("commit", Json::String(source.commit.clone())),
-        ]);
-        (id.as_str(), item)
+        ];
+        if let Some(path) = &source.path {
+            item.push(("path", Json::String(path.clone())));
+        }
+        (id.as_str(), Json::object(item))
     });
     Some(Json::object(items))
 }
@@ -222,8 +246,8 @@ impl State {
             .any(|source| normalize_git_url(&source.url) == target)
     }
 
-    /// 记录插件的 Git 安装来源和提交号。
-    pub fn set_plugin_source(&mut self, id: &str, url: &str, commit: &str) {
+    /// 记录插件的 Git 安装来源、提交号与插件在仓库中的子目录名。
+    pub fn set_plugin_source(&mut self, id: &str, url: &str, commit: &str, path: Option<&str>) {
         if !crate::plugin::valid_id(id) || url.is_empty() || !valid_commit(commit) {
             return;
         }
@@ -232,6 +256,9 @@ impl State {
             PluginSource {
                 url: url.to_owned(),
                 commit: commit.to_owned(),
+                path: path
+                    .filter(|path| valid_source_path(path))
+                    .map(str::to_owned),
             },
         );
     }

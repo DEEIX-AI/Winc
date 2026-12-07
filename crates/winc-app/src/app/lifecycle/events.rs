@@ -700,7 +700,7 @@ impl App {
             UserEvent::ProjectPlugins(project) => self.project_plugins_loaded(*project),
             UserEvent::PluginSyntaxChanged => self.plugin_syntax_changed(),
             UserEvent::PluginApproved(approval) => self.approve_plugin(*approval),
-            UserEvent::PluginPrepared(prepared) => self.plugin_prepared(*prepared),
+            UserEvent::PluginPrepared(prepared) => self.plugin_found(*prepared),
             UserEvent::PluginReplace(prepared) => self.install_plugin(*prepared),
             UserEvent::PluginRemove(folder) => self.remove_plugin(folder),
             UserEvent::PluginOperation(result) => self.plugin_operation(*result),

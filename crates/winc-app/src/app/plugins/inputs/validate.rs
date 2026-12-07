@@ -1,10 +1,11 @@
 //! 插件输入与设置字段的取值校验及其提示文字。
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use winc_backend::fs;
 use winc_config::Json;
-use winc_config::plugin::{self, Input, InputType, Violation};
+use winc_config::plugin::{self, ContextVariable, Input, InputType, Reference, Violation};
 use winc_i18n::t;
 
 use super::{PluginFieldKind, PluginInputField, ResolvedInput, paths};
@@ -21,6 +22,26 @@ pub(in crate::app::plugins) fn initial_value(spec: &Input, default: Option<Json>
         | InputType::SaveFile
         | InputType::Secret => Some(Json::String(String::new())),
     })
+}
+
+/// 返回字段当前生效的默认值，文本模板中的设置与上下文变量已展开。
+pub(in crate::app::plugins) fn input_default(
+    spec: &Input,
+    settings: &BTreeMap<String, String>,
+    context: &impl Fn(ContextVariable) -> Option<String>,
+) -> Option<Json> {
+    spec.resolve_default(
+        |key| settings.get(key).cloned(),
+        |template| {
+            plugin::substitute(template, |reference| match reference {
+                Reference::Setting(key) => settings.get(key).cloned(),
+                Reference::Context(ContextVariable::SelectionText) => None,
+                Reference::Context(variable) => context(variable),
+                Reference::Input(_) | Reference::Unknown(_) => None,
+            })
+            .unwrap_or_default()
+        },
+    )
 }
 
 /// 返回提交的值是否与字段的初始值相同。路径字段比较去掉首尾空白后的文字。

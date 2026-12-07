@@ -797,7 +797,7 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let (running, error) = (dialog.running.is_some(), dialog.error.clone());
     let (title, placeholder, first) = match &dialog.kind {
         FormKind::PluginGit(form) => (
-            if form.update.is_some() {
+            if !form.update.is_empty() {
                 t!("settings-plugin-git-update-title")
             } else {
                 t!("settings-plugin-git-title")

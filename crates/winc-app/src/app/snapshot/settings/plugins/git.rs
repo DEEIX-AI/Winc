@@ -12,18 +12,16 @@ use winit::keyboard::{Key, NamedKey};
 use super::*;
 use crate::app::NoticeKind;
 use crate::app::input::context_menu::{MenuCommand, MenuTarget, menu_below};
-use crate::app::plugins::{
-    PluginCatalog, PluginGitUpdate, cleanup_stale_temps, locate_cloned_plugin,
-};
+use crate::app::plugins::{PluginCatalog, PluginGitUpdate, cleanup_stale_temps, plugin_folders};
 
-fn local_git() -> Option<Git> {
+pub(super) fn local_git() -> Option<Git> {
     Git::find(&winc_editor::shell::Shell::with_vars(
         std::env::vars_os().collect(),
     ))
     .ok()
 }
 
-fn file_url(path: &Path) -> String {
+pub(super) fn file_url(path: &Path) -> String {
     if cfg!(windows) {
         format!("file:///{}", path.to_string_lossy().replace('\\', "/"))
     } else {
@@ -31,7 +29,7 @@ fn file_url(path: &Path) -> String {
     }
 }
 
-fn git_commit_all(git: &Git, repo: &Path, message: &str) -> String {
+pub(super) fn git_commit_all(git: &Git, repo: &Path, message: &str) -> String {
     git.operate(repo, &["add", "--all"]).unwrap();
     git.operate(
         repo,
@@ -60,18 +58,18 @@ fn git_commit_all(git: &Git, repo: &Path, message: &str) -> String {
         .oid
 }
 
-fn init_repo(git: &Git, repo: &Path) {
+pub(super) fn init_repo(git: &Git, repo: &Path) {
     fs::create_dir_all(repo).unwrap();
     git.init(repo).unwrap();
 }
 
-fn write_manifest(dir: &Path, id: &str, name: &str, version: &str) {
+pub(super) fn write_manifest(dir: &Path, id: &str, name: &str, version: &str) {
     fs::create_dir_all(dir).unwrap();
     let json = format!(r#"{{"id":"{id}","name":"{name}","version":"{version}","winc":">=0.2.0"}}"#);
     fs::write(dir.join("plugin.json"), json.as_bytes()).unwrap();
 }
 
-fn temp_dirs(root: &Path) -> Vec<PathBuf> {
+pub(super) fn temp_dirs(root: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(root) else {
         return Vec::new();
     };
@@ -84,7 +82,7 @@ fn temp_dirs(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn reload_plugins(app: &mut App, root: &Path) {
+pub(super) fn reload_plugins(app: &mut App, root: &Path) {
     app.receive_plugins(Some(Arc::new(PluginCatalog::load(
         root.to_path_buf(),
         &[],
@@ -92,7 +90,7 @@ fn reload_plugins(app: &mut App, root: &Path) {
     ))));
 }
 
-fn plugin_app(dir: &Path, root: &Path) -> App {
+pub(super) fn plugin_app(dir: &Path, root: &Path) -> App {
     let mut app = app_with(dir, false);
     app.config.plugins_enabled = Some(true);
     reload_plugins(&mut app, root);
@@ -127,6 +125,7 @@ fn plugin_git_install_locates_root_subfolder_rejects_ambiguous_and_cleans_temps(
         Some(&PluginSource {
             url: root_url.clone(),
             commit: root_commit.clone(),
+            path: None,
         })
     );
 
@@ -148,18 +147,16 @@ fn plugin_git_install_locates_root_subfolder_rejects_ambiguous_and_cleans_temps(
         Some(&PluginSource {
             url: sub_url,
             commit: sub_commit,
+            path: Some("pkg".into()),
         })
     );
 
     // `.git` 目录中的 plugin.json 绝不能被当作候选子目录。
     let dot_git_only = dir.join("dot-git-only");
     write_manifest(&dot_git_only.join(".git"), "acme.git", "Git", "1.0.0");
-    assert_eq!(
-        locate_cloned_plugin(&dot_git_only),
-        Err(t!("settings-plugin-invalid-package").to_owned())
-    );
+    assert_eq!(plugin_folders(&dot_git_only), Ok(Vec::new()));
 
-    // 两个候选子目录必须按无效插件包拒绝，且清理临时目录。
+    // 两个候选子目录时显示选择对话框，取消后清理临时目录。
     let repo_two = dir.join("repo-two");
     init_repo(&git, &repo_two);
     write_manifest(&repo_two.join("a"), "acme.a", "A", "1.0.0");
@@ -168,15 +165,11 @@ fn plugin_git_install_locates_root_subfolder_rejects_ambiguous_and_cleans_temps(
 
     app.open_plugin_git_dialog();
     app.run_plugin_git_local_for_test(&git, &file_url(&repo_two), None, Cancel::default());
-    assert_eq!(
-        app.overlays
-            .form_dialog
-            .as_ref()
-            .and_then(|dialog| dialog.error.as_deref()),
-        Some(t!("settings-plugin-invalid-package"))
-    );
+    assert!(app.overlays.form_dialog.is_none());
+    assert!(app.overlays.plugin_input.is_some());
+    assert_eq!(temp_dirs(&root).len(), 1);
+    app.close_plugin_input();
     assert!(temp_dirs(&root).is_empty());
-    app.close_form_dialog();
 
     // 克隆失败和取消时都必须清理临时目录。
     app.open_plugin_git_dialog();
@@ -282,6 +275,7 @@ fn plugin_git_update_and_source_removal_follow_lifecycle() {
         Some(PluginGitUpdate {
             id: "acme.upd".into(),
             commit: commit_v1.clone(),
+            path: None,
         }),
         Cancel::default(),
     );
@@ -307,6 +301,7 @@ fn plugin_git_update_and_source_removal_follow_lifecycle() {
         Some(PluginGitUpdate {
             id: "acme.upd".into(),
             commit: commit_v1,
+            path: None,
         }),
         Cancel::default(),
     );
@@ -325,6 +320,7 @@ fn plugin_git_update_and_source_removal_follow_lifecycle() {
         Some(&PluginSource {
             url: url.clone(),
             commit: commit_v2,
+            path: None,
         })
     );
 

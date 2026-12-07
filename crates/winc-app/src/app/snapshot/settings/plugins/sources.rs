@@ -1,0 +1,270 @@
+//! 一个来源中有多个插件：选择对话框、依次安装、Git 来源的子目录记录、按仓库检查与更新。
+
+use std::sync::Mutex;
+use std::time::SystemTime;
+
+use winc_backend::fs;
+use winc_config::PluginSource;
+use winc_editor::format::Cancel;
+use winit::keyboard::{Key, NamedKey};
+
+use super::git::{
+    file_url, git_commit_all, init_repo, local_git, plugin_app, reload_plugins, temp_dirs,
+    write_manifest,
+};
+use super::*;
+
+fn enter(app: &mut App) -> bool {
+    app.alert_key(&Key::Named(NamedKey::Enter), false)
+}
+
+fn alert_names(app: &App, id: &str) -> bool {
+    app.overlays
+        .alert
+        .as_ref()
+        .is_some_and(|alert| alert.message.contains(id))
+}
+
+fn write_plugin(dir: &Path, id: &str, version: &str) {
+    write_manifest(dir, id, id, version);
+    fs::write(dir.join("marker.txt"), version.as_bytes()).unwrap();
+}
+
+fn marker(root: &Path, id: &str) -> String {
+    fs::read_to_string(root.join(id).join("marker.txt")).unwrap()
+}
+
+fn recorded(app: &App, id: &str) -> PluginSource {
+    app.state.plugin_source(id).cloned().unwrap()
+}
+
+/// 选择对话框中各行的标题、说明、是否勾选与是否不能勾选。
+fn rows(app: &App) -> Vec<(String, String, bool, bool)> {
+    let dialog = app.overlays.plugin_input.as_ref().unwrap();
+    dialog
+        .fields
+        .iter()
+        .map(|field| {
+            let spec = &field.spec;
+            (
+                spec.title.clone(),
+                spec.description.clone(),
+                field.checked,
+                field.disabled,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn several_plugins_in_a_git_repo_install_after_choosing() {
+    let Some(git) = local_git() else {
+        return;
+    };
+    let dir = search_folder("plugin-git-several");
+    let root = dir.join("plugins");
+    let mut app = plugin_app(&dir, &root);
+
+    let local = dir.join("local-b");
+    write_plugin(&local, "acme.b", "0.9.0");
+    app.prepare_plugin(local, false);
+    reload_plugins(&mut app, &root);
+
+    let repo = dir.join("repo");
+    init_repo(&git, &repo);
+    write_plugin(&repo.join("a"), "acme.a", "1.0.0");
+    write_plugin(&repo.join("b"), "acme.b", "1.0.0");
+    fs::create_dir_all(repo.join("broken")).unwrap();
+    fs::write(repo.join("broken/plugin.json"), b"{").unwrap();
+    write_plugin(&repo.join(".hidden"), "acme.hidden", "1.0.0");
+    fs::write(repo.join("README.md"), b"several").unwrap();
+    let commit = git_commit_all(&git, &repo, "v1");
+    let url = file_url(&repo);
+
+    // 无效的插件列出原因且不能勾选，以点号开头的目录不列出，已安装的插件注明已安装的版本。
+    app.open_plugin_git_dialog();
+    app.run_plugin_git_local_for_test(&git, &url, None, Cancel::default());
+    assert!(app.overlays.form_dialog.is_none());
+    let listed = rows(&app);
+    assert_eq!(listed.len(), 3, "{listed:?}");
+    let detail = t!(
+        "settings-plugin-choose-detail",
+        id = "acme.a",
+        version = "1.0.0"
+    );
+    assert_eq!(listed[0], ("acme.a".into(), detail, true, false));
+    let detail = t!(
+        "settings-plugin-choose-detail-installed",
+        id = "acme.b",
+        version = "1.0.0",
+        installed = "0.9.0"
+    );
+    assert_eq!(listed[1], ("acme.b".into(), detail, true, false));
+    assert_eq!(
+        (listed[2].0.as_str(), listed[2].2, listed[2].3),
+        ("broken", false, true)
+    );
+    let fields = &app.overlays.plugin_input.as_ref().unwrap().fields;
+    assert!(fields[2].visible_error().is_some());
+    shoot_if_asked(&mut app, "settings-plugins-choose");
+
+    // 新插件直接安装，已安装的插件先确认替换，最后一个结束后删除临时克隆目录。
+    app.submit_plugin_input();
+    assert!(app.overlays.plugin_input.is_none());
+    assert_eq!(marker(&root, "acme.a"), "1.0.0");
+    assert!(alert_names(&app, "acme.b"));
+    assert_eq!(temp_dirs(&root).len(), 1);
+    assert!(enter(&mut app));
+    assert_eq!(marker(&root, "acme.b"), "1.0.0");
+    assert!(temp_dirs(&root).is_empty());
+    assert!(!app.plugin_update_all_running());
+    assert!(!root.join("acme.hidden").exists());
+    let source = |path: &str| PluginSource {
+        url: url.clone(),
+        commit: commit.clone(),
+        path: Some(path.into()),
+    };
+    assert_eq!(app.state.plugin_source("acme.a"), Some(&source("a")));
+    assert_eq!(app.state.plugin_source("acme.b"), Some(&source("b")));
+
+    // 只勾选一个插件时只安装它。
+    write_plugin(&repo.join("a"), "acme.a", "2.0.0");
+    write_plugin(&repo.join("b"), "acme.b", "2.0.0");
+    git_commit_all(&git, &repo, "v2");
+    reload_plugins(&mut app, &root);
+    app.open_plugin_git_dialog();
+    app.run_plugin_git_local_for_test(&git, &url, None, Cancel::default());
+    app.overlays.plugin_input.as_mut().unwrap().fields[0].checked = false;
+    app.submit_plugin_input();
+    assert!(alert_names(&app, "acme.b"));
+    assert!(enter(&mut app));
+    assert_eq!(marker(&root, "acme.a"), "1.0.0");
+    assert_eq!(marker(&root, "acme.b"), "2.0.0");
+    assert!(temp_dirs(&root).is_empty());
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
+fn plugins_from_one_repo_check_once_update_by_path_and_keep_each_record() {
+    let Some(git) = local_git() else {
+        return;
+    };
+    let dir = search_folder("plugin-git-several-update");
+    let root = dir.join("plugins");
+    let mut app = plugin_app(&dir, &root);
+    app.use_local_plugin_git_for_test(git.clone());
+    let repo = dir.join("repo");
+    init_repo(&git, &repo);
+    write_plugin(&repo.join("a"), "acme.a", "1.0.0");
+    write_plugin(&repo.join("b"), "acme.b", "1.0.0");
+    git_commit_all(&git, &repo, "v1");
+    let url = file_url(&repo);
+    app.open_plugin_git_dialog();
+    app.run_plugin_git_local_for_test(&git, &url, None, Cancel::default());
+    app.submit_plugin_input();
+    assert_eq!(marker(&root, "acme.b"), "1.0.0");
+
+    // 两个插件来自同一仓库，检查更新时只读取一次远端提交号，两个插件都提示更新。
+    write_plugin(&repo.join("a"), "acme.a", "2.0.0");
+    write_plugin(&repo.join("b"), "acme.b", "2.0.0");
+    let second = git_commit_all(&git, &repo, "v2");
+    reload_plugins(&mut app, &root);
+    let calls = Arc::new(Mutex::new(0));
+    app.set_plugin_remote_head_for_test({
+        let (calls, second) = (Arc::clone(&calls), second.clone());
+        move |_| {
+            *calls.lock().unwrap() += 1;
+            Ok(second.clone())
+        }
+    });
+    app.plugin_updates_page_opened_at(SystemTime::now());
+    assert_eq!(*calls.lock().unwrap(), 1);
+    assert_eq!(app.settings.listed.plugin_update_count(), 2);
+
+    // 「全部更新」由一次克隆更新两个插件，每个插件仍然确认替换。
+    app.update_all_plugins();
+    assert!(alert_names(&app, "acme.a"));
+    assert!(enter(&mut app));
+    assert!(alert_names(&app, "acme.b"));
+    assert!(enter(&mut app));
+    assert!(!app.plugin_update_all_running());
+    assert_eq!(marker(&root, "acme.a"), "2.0.0");
+    assert_eq!(marker(&root, "acme.b"), "2.0.0");
+    assert!(temp_dirs(&root).is_empty());
+    assert_eq!(recorded(&app, "acme.b").commit, second);
+    assert_eq!(recorded(&app, "acme.b").path.as_deref(), Some("b"));
+
+    // 插件移到仓库中的另一个子目录后，按标识找到它并记录新的子目录。
+    fs::rename(repo.join("b"), repo.join("moved")).unwrap();
+    write_plugin(&repo.join("moved"), "acme.b", "3.0.0");
+    git_commit_all(&git, &repo, "move b");
+    reload_plugins(&mut app, &root);
+    app.update_plugin_from_git(&root.join("acme.b"));
+    assert!(enter(&mut app));
+    assert_eq!(marker(&root, "acme.b"), "3.0.0");
+    assert_eq!(recorded(&app, "acme.b").path.as_deref(), Some("moved"));
+
+    // 没有子目录的旧记录同样可以更新，更新后记下子目录。
+    app.state
+        .set_plugin_source("acme.a", &url, &recorded(&app, "acme.a").commit, None);
+    write_plugin(&repo.join("a"), "acme.a", "3.0.0");
+    git_commit_all(&git, &repo, "a 3");
+    reload_plugins(&mut app, &root);
+    app.update_plugin_from_git(&root.join("acme.a"));
+    assert!(enter(&mut app));
+    assert_eq!(marker(&root, "acme.a"), "3.0.0");
+    assert_eq!(recorded(&app, "acme.a").path.as_deref(), Some("a"));
+
+    // 仓库中已没有该插件时更新失败并说明原因。
+    fs::remove_all(repo.join("a")).unwrap();
+    git_commit_all(&git, &repo, "drop a");
+    app.update_plugin_from_git(&root.join("acme.a"));
+    let missing = t!("settings-plugin-git-missing", id = "acme.a");
+    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    assert_eq!(dialog.error.as_deref(), Some(missing.as_str()));
+    app.close_form_dialog();
+    assert!(temp_dirs(&root).is_empty());
+
+    // 移除一个插件只删除它自己的来源记录。
+    app.remove_plugin(root.join("acme.a"));
+    assert_eq!(app.state.plugin_source("acme.a"), None);
+    assert!(app.state.plugin_source("acme.b").is_some());
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
+fn a_zip_with_two_plugin_folders_installs_both_and_a_duplicate_id_refuses_the_source() {
+    let dir = search_folder("plugin-zip-several");
+    let root = dir.join("plugins");
+    let mut app = plugin_app(&dir, &root);
+    let manifest =
+        |id: &str| format!(r#"{{"id":"{id}","name":"{id}","version":"1.0.0","winc":">=0.2.0"}}"#);
+    let (first, second) = (manifest("acme.za"), manifest("acme.zb"));
+
+    // 两个插件位于唯一顶层目录之下的子目录中，包中的其他文件不解压。
+    let bytes = winc_preview::zip::write(&[
+        ("bundle/README.md", b"readme"),
+        ("bundle/za/plugin.json", first.as_bytes()),
+        ("bundle/za/marker.txt", b"za"),
+        ("bundle/zb/plugin.json", second.as_bytes()),
+    ])
+    .unwrap();
+    fs::write(dir.join("bundle.zip"), &bytes).unwrap();
+    app.prepare_plugin(dir.join("bundle.zip"), true);
+    assert_eq!(rows(&app).len(), 2);
+    app.submit_plugin_input();
+    assert_eq!(marker(&root, "acme.za"), "za");
+    assert!(root.join("acme.zb/plugin.json").is_file());
+    assert!(!root.join("acme.zb/marker.txt").exists());
+
+    // 两个插件使用同一标识时整个来源不能安装，提示中写明标识。
+    let folder = dir.join("dup");
+    write_manifest(&folder.join("x"), "acme.dup", "X", "1.0.0");
+    write_manifest(&folder.join("y"), "acme.dup", "Y", "1.0.0");
+    app.prepare_plugin(folder, false);
+    assert!(app.overlays.plugin_input.is_none());
+    let refused = t!("settings-plugin-source-duplicate", id = "acme.dup");
+    assert_eq!(app.notices.take_text().as_deref(), Some(refused.as_str()));
+    assert!(!root.join("acme.dup").exists());
+    delete_for_test(&dir).unwrap();
+}

@@ -5,7 +5,7 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use winc_config::State;
+use winc_config::{PluginSource, State};
 use winc_editor::format::Cancel;
 
 use super::*;
@@ -46,11 +46,13 @@ impl Drop for CheckJob {
     }
 }
 
-/// 「全部更新」中当前插件所处的步骤。
+/// 「全部更新」或依次安装中当前一步所处的阶段。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
-    /// 正在克隆并校验新版本。
+    /// 正在克隆仓库并校验新版本，此时记录的是仓库地址。
     Cloning,
+    /// 插件已准备好，将要显示替换确认或开始替换。
+    Ready,
     /// 等待用户回答替换确认。
     Confirming,
     /// 正在替换插件目录。
@@ -63,7 +65,11 @@ pub(super) struct PluginUpdateState {
     due: Option<Instant>,
     started: u64,
     running: Option<CheckJob>,
-    queue: std::collections::VecDeque<String>,
+    /// 「全部更新」中尚未克隆的仓库地址及其中要更新的插件。
+    queue: std::collections::VecDeque<(String, Vec<git::PluginGitUpdate>)>,
+    /// 已准备好、等待依次确认或安装的插件。
+    pending: std::collections::VecDeque<InstallPlugin>,
+    /// 当前一步：克隆时为仓库地址，其余阶段为插件标识。
     current: Option<(String, Step)>,
     #[cfg(test)]
     remote: Option<RemoteHead>,
@@ -75,6 +81,7 @@ impl std::fmt::Debug for PluginUpdateState {
             .field("due", &self.due)
             .field("running", &self.running)
             .field("queue", &self.queue)
+            .field("pending", &self.pending.len())
             .field("current", &self.current)
             .finish_non_exhaustive()
     }
@@ -101,19 +108,30 @@ fn check_due(checked: Option<u64>, now: u64, interval: u64) -> bool {
     checked.is_none_or(|checked| checked > now || now - checked >= interval)
 }
 
+/// 读取各插件仓库的远端提交号，同一仓库只读取一次，结果用于从它安装的每个插件。
 fn read_remotes(
-    targets: Vec<(String, String)>,
+    targets: Vec<(String, PluginSource)>,
     cancel: &Cancel,
     read: impl Fn(&str) -> Result<String, String>,
 ) -> Vec<(String, Result<String, String>)> {
-    targets
-        .into_iter()
-        .take_while(|_| !cancel.is_cancelled())
-        .map(|(id, url)| {
-            let result = read(&url);
-            (id, result)
-        })
-        .collect()
+    let mut known: Vec<(String, Result<String, String>)> = Vec::new();
+    let mut results = Vec::with_capacity(targets.len());
+    for (id, source) in targets {
+        if cancel.is_cancelled() {
+            break;
+        }
+        let repository = source.repository();
+        let result = match known.iter().find(|(seen, _)| *seen == repository) {
+            Some((_, result)) => result.clone(),
+            None => {
+                let result = read(&source.url);
+                known.push((repository, result.clone()));
+                result
+            }
+        };
+        results.push((id, result));
+    }
+    results
 }
 
 impl App {
@@ -159,8 +177,8 @@ impl App {
         self.check_plugin_updates(wall, PAGE_INTERVAL);
     }
 
-    /// 返回有 Git 来源、需要检查的插件标识与仓库地址。开发插件和重复的插件不检查。
-    fn plugin_update_targets(&self) -> Vec<(String, String)> {
+    /// 返回有 Git 来源、需要检查的插件标识与来源。开发插件和重复的插件不检查。
+    fn plugin_update_targets(&self) -> Vec<(String, PluginSource)> {
         let Some(catalog) = self.plugins.as_ref().and_then(|p| p.catalog.as_ref()) else {
             return Vec::new();
         };
@@ -171,12 +189,12 @@ impl App {
             .filter_map(|plugin| {
                 let id = &plugin.manifest.as_ref().ok()?.id;
                 let source = self.state.plugin_source(id)?;
-                Some((id.clone(), source.url.clone()))
+                Some((id.clone(), source.clone()))
             })
             .collect()
     }
 
-    /// 距上次检查已满 `interval` 秒时在后台逐个检查插件。
+    /// 距上次检查已满 `interval` 秒时在后台逐个仓库检查插件。
     ///
     /// 先按内存中的状态判断，再在后台读改写状态文件时取得这次检查：其他窗口或进程已在
     /// 这段时间内检查过时放弃。

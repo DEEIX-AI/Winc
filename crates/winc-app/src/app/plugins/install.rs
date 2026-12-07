@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use winc_config::{PluginSource, files::canonicalize, plugin::relative_path};
 use winc_preview::zip::Archive;
 
+use super::sources::{self, Candidate, PluginFound};
 use super::*;
 use crate::layout::PluginDoc;
 
@@ -36,12 +37,13 @@ impl Drop for TempDirGuard {
 #[derive(Debug, Clone)]
 pub struct InstallPlugin {
     source: PathBuf,
-    archive: bool,
+    /// 来源为压缩包时插件在包中的目录前缀（以 `/` 结尾，位于根目录时为空串）。
+    archive: Option<String>,
     root: PathBuf,
-    id: String,
-    name: String,
-    version: String,
-    old: Option<(PathBuf, Option<String>)>,
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) version: String,
+    pub(super) old: Option<(PathBuf, Option<String>)>,
     git_source: Option<PluginSource>,
     temp: Option<Arc<TempDirGuard>>,
     /// 所选版本顶层 `CHANGELOG.md` 的文字，检查来源时读入内存：临时目录可能先于确认被删除。
@@ -194,21 +196,15 @@ fn cleanup_stale_temps_locked(root: &Path) {
     }
 }
 
-fn inspect(source: &Path, archive: bool) -> Result<Plugin, String> {
-    if !archive {
-        return read_localized_manifest(source);
-    }
-    let bytes = fs::read(source).map_err(io_problem)?;
-    let zip = Archive::open(&bytes).map_err(|_| invalid())?;
-    let name = manifest_name(&zip).ok_or_else(invalid)?;
-    let prefix = name.strip_suffix("plugin.json").ok_or_else(invalid)?;
+/// 读出压缩包中目录前缀 `prefix` 下的清单，并按界面语言解析。
+fn inspect_zip(zip: &Archive<'_>, prefix: &str) -> Result<Plugin, String> {
     let manifest = zip
-        .read_exact(name)
+        .read_exact(&format!("{prefix}plugin.json"))
         .ok_or_else(invalid)?
         .map_err(|_| invalid())?;
     let manifest = std::str::from_utf8(&manifest).map_err(|_| invalid())?;
     let mut plugin = Plugin::parse(manifest, winc_version::VERSION)?;
-    let locales = locales::load_locales_from_zip(&zip, prefix);
+    let locales = locales::load_locales_from_zip(zip, prefix);
     plugin.apply_locales(&locales, crate::current_locale());
     Ok(plugin)
 }
@@ -236,24 +232,28 @@ fn installed(root: &Path, id: &str) -> Result<Option<(PathBuf, Option<String>)>,
     Ok(matches.pop())
 }
 
-fn prepare(source: PathBuf, root: PathBuf, archive: bool) -> Result<InstallPlugin, String> {
-    let source = canonicalize(source).map_err(io_problem)?;
-    let plugin = inspect(&source, archive)?;
-    let old = installed(&root, &plugin.id)?;
+/// 用已读出的清单准备安装 `source`（已规范化的目录或压缩包）中的插件。
+fn prepare_plugin_at(
+    source: PathBuf,
+    root: &Path,
+    archive: Option<String>,
+    plugin: Plugin,
+) -> Result<InstallPlugin, String> {
+    let old = installed(root, &plugin.id)?;
     if old.as_ref().is_some_and(|(path, _)| *path == source)
         || source == root
         || root.starts_with(&source)
     {
         return Err(invalid());
     }
-    let changelog = (old.is_some() && !archive)
+    let changelog = (old.is_some() && archive.is_none())
         .then(|| docs::PluginDocs::find(&source))
         .and_then(|docs| docs::read_doc(docs.get(PluginDoc::Changelog)?).ok())
         .map(Arc::from);
     Ok(InstallPlugin {
         source,
         archive,
-        root,
+        root: root.to_path_buf(),
         old,
         id: plugin.id,
         name: plugin.name,
@@ -264,16 +264,76 @@ fn prepare(source: PathBuf, root: PathBuf, archive: bool) -> Result<InstallPlugi
     })
 }
 
+fn prepare_folder(folder: PathBuf, root: &Path) -> Result<InstallPlugin, String> {
+    let folder = canonicalize(folder).map_err(io_problem)?;
+    let plugin = read_localized_manifest(&folder)?;
+    prepare_plugin_at(folder, root, None, plugin)
+}
+
+/// 返回来源中插件所在目录的名称，插件位于来源根目录时返回来源的文件名。
+fn folder_label(source: &Path, folder: &str) -> String {
+    let name = folder
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or_default();
+    if name.is_empty() {
+        source
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+    } else {
+        name.to_owned()
+    }
+}
+
+/// 准备「安装插件…」所选的目录或压缩包：只有一个插件时返回它，有多个时返回待选择的列表。
+fn prepare_source(source: PathBuf, root: PathBuf, archive: bool) -> Result<PluginFound, String> {
+    let source = canonicalize(source).map_err(io_problem)?;
+    let items = if archive {
+        let bytes = fs::read(&source).map_err(io_problem)?;
+        let zip = Archive::open(&bytes).map_err(|_| invalid())?;
+        sources::zip_plugins(&zip)?
+            .into_iter()
+            .map(|prefix| Candidate {
+                folder: folder_label(&source, &prefix),
+                plugin: inspect_zip(&zip, &prefix).and_then(|plugin| {
+                    prepare_plugin_at(source.clone(), &root, Some(prefix), plugin)
+                }),
+            })
+            .collect()
+    } else {
+        let mut folders = sources::plugin_folders(&source)?;
+        // 目录中没有插件时按目录本身准备，报告缺少清单。
+        if folders.is_empty() {
+            folders.push(source.clone());
+        }
+        folders
+            .into_iter()
+            .map(|folder| Candidate {
+                folder: folder_label(&folder, ""),
+                plugin: prepare_folder(folder, &root),
+            })
+            .collect()
+    };
+    sources::found(source.display().to_string(), items)
+}
+
+/// 准备克隆的仓库中位于 `source` 的插件，`path` 是它在仓库中的子目录名。
 pub(super) fn prepare_from_git(
     source: PathBuf,
-    root: PathBuf,
-    url: String,
-    commit: String,
-    temp: Arc<TempDirGuard>,
+    root: &Path,
+    url: &str,
+    commit: &str,
+    path: Option<String>,
+    temp: &Arc<TempDirGuard>,
 ) -> Result<InstallPlugin, String> {
-    let mut prepared = prepare(source, root, false)?;
-    prepared.git_source = Some(PluginSource { url, commit });
-    prepared.temp = Some(temp);
+    let mut prepared = prepare_folder(source, root)?;
+    prepared.git_source = Some(PluginSource {
+        url: url.to_owned(),
+        commit: commit.to_owned(),
+        path,
+    });
+    prepared.temp = Some(Arc::clone(temp));
     Ok(prepared)
 }
 
@@ -307,29 +367,15 @@ fn copy_folder(from: &Path, into: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn manifest_name<'a>(zip: &'a Archive<'_>) -> Option<&'a str> {
-    zip.names().find(|name| *name == "plugin.json").or_else(|| {
-        let mut nested = zip.names().filter(|name| {
-            name.split_once('/').is_some_and(|(folder, file)| {
-                relative_path(folder).is_some() && file == "plugin.json"
-            })
-        });
-        let name = nested.next()?;
-        nested.next().is_none().then_some(name)
-    })
-}
-
-fn unpack(source: &Path, into: &Path) -> Result<(), String> {
+/// 把压缩包中目录前缀 `prefix` 之下的条目解压到 `into`，其他插件和来源中的其他文件不解压。
+fn unpack(source: &Path, into: &Path, prefix: &str) -> Result<(), String> {
     let bytes = fs::read(source).map_err(io_problem)?;
     let zip = Archive::open(&bytes).map_err(|_| invalid())?;
-    let manifest = manifest_name(&zip).ok_or_else(invalid)?;
-    let prefix = manifest.strip_suffix("plugin.json").ok_or_else(invalid)?;
     let mut seen = std::collections::BTreeSet::new();
     for (index, name) in zip.names().enumerate() {
-        if !prefix.is_empty() && name == prefix {
+        let Some(name) = name.strip_prefix(prefix).filter(|name| !name.is_empty()) else {
             continue;
-        }
-        let name = name.strip_prefix(prefix).ok_or_else(invalid)?;
+        };
         let file = !name.ends_with('/');
         let name = name.strip_suffix('/').unwrap_or(name);
         let path = relative_path(name).ok_or_else(invalid)?;
@@ -399,8 +445,8 @@ fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
     let mut retain_backup = false;
     let result = (|| {
         fs::create_dir(&data).map_err(io_problem)?;
-        if archive {
-            unpack(&source, &data)?
+        if let Some(prefix) = &archive {
+            unpack(&source, &data, prefix)?
         } else {
             copy_folder(&source, &data)?
         }
@@ -472,12 +518,12 @@ impl App {
         };
         if let Some(proxy) = self.link.proxy.clone() {
             winc_editor::background::spawn_blocking(move || {
-                let result = prepare(source, root, archive);
+                let result = prepare_source(source, root, archive);
                 let _ = proxy.send_event(UserEvent::PluginPrepared(Box::new(result)));
             });
         } else {
-            let result = prepare(source, root, archive);
-            self.plugin_prepared(result);
+            let result = prepare_source(source, root, archive);
+            self.plugin_found(result);
         }
     }
 
@@ -652,7 +698,12 @@ impl App {
                 self.forget_plugin_update(&id);
                 let installed = id.clone();
                 self.update_state(move |state| match source {
-                    Some(source) => state.set_plugin_source(&id, &source.url, &source.commit),
+                    Some(source) => state.set_plugin_source(
+                        &id,
+                        &source.url,
+                        &source.commit,
+                        source.path.as_deref(),
+                    ),
                     None => state.forget_plugin_source(&id),
                 });
                 self.refresh_community_view();

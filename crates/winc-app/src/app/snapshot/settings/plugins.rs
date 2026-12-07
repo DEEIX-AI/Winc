@@ -18,6 +18,7 @@ mod problems;
 mod scaffold;
 mod secrets;
 mod snippets;
+mod sources;
 mod updates;
 mod when;
 

@@ -122,6 +122,7 @@ fn community_list_module_off_menu_installed_and_snapshots() {
         "acme.zig",
         "https://github.com/acme/winc-zig.git",
         "0123456789abcdef",
+        None,
     );
     app.open_settings();
     app.settings_show_page(SettingsPage::Plugins);
@@ -269,11 +270,13 @@ fn community_plugin_consent_modal_lifecycle_and_snapshots() {
         "acme.theme",
         "https://github.com/acme/nord-theme.git",
         "1111111111111111",
+        None,
     );
     app.state.set_plugin_source(
         "acme.tools",
         "https://github.com/acme/zig-tools.git",
         "2222222222222222",
+        None,
     );
     let dev_folder = dev.join("acme.dev");
     let reload = |app: &mut App| {

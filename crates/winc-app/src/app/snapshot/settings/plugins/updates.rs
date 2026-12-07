@@ -28,7 +28,7 @@ fn plugin_update_check_marks_new_commits_once_a_day_unless_turned_off() {
     let mut app = app_with(&dir, false);
     app.config.plugins_enabled = Some(true);
     app.state
-        .set_plugin_source("acme.git", "https://example.com/acme.git", INSTALLED);
+        .set_plugin_source("acme.git", "https://example.com/acme.git", INSTALLED, None);
     app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
     let calls = Arc::new(Mutex::new(Vec::<String>::new()));
     let answer = Arc::new(Mutex::new(Ok::<String, String>(REMOTE.to_owned())));

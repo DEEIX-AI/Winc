@@ -238,7 +238,7 @@ pub enum UserEvent {
     /// 用户已确认插件的权限。
     PluginApproved(Box<plugins::PluginApproval>),
     /// 后台已检查选中的安装来源。
-    PluginPrepared(Box<Result<plugins::InstallPlugin, String>>),
+    PluginPrepared(Box<Result<plugins::PluginFound, String>>),
     /// 用户已确认替换已安装的插件。
     PluginReplace(Box<plugins::InstallPlugin>),
     /// 用户已确认移除插件。

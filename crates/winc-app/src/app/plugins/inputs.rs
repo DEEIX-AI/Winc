@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use winc_config::Json;
-use winc_config::plugin::{self, ContextVariable, Input, InputType, Reference};
+use winc_config::plugin::{self, ContextVariable, Input, InputType};
 use winc_i18n::t;
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
@@ -23,7 +23,7 @@ pub(in crate::app) use validate::{
     format_remembered_value, validate_field_value, validate_json_input, validate_raw,
     violation_message,
 };
-pub(super) use validate::{initial_value, same_as_initial};
+pub(super) use validate::{initial_value, input_default, same_as_initial};
 
 /// 已校验的单个输入结果，包含保存值和命令替换值。
 #[derive(Debug, Clone)]
@@ -50,6 +50,8 @@ pub(crate) enum PluginInputMode {
     Save,
     /// 插件声明的模态对话框。
     Dialog(Box<super::dialogs::PluginDialogState>),
+    /// 选择来源中要安装的插件，每个插件是一个勾选框。
+    Choose(Box<super::sources::PluginChoice>),
 }
 
 /// 对话框中一行的来源与用途。
@@ -203,9 +205,11 @@ pub(crate) struct PluginInputDialog {
 }
 
 impl PluginInputDialog {
-    /// 返回所有字段是否全部有效。
+    /// 返回所有字段是否全部有效。选择插件时还要求至少勾选一个。
     pub(crate) fn all_valid(&self) -> bool {
         self.fields.iter().all(|field| field.valid || field.hidden)
+            && (!matches!(self.mode, PluginInputMode::Choose(_))
+                || self.fields.iter().any(|field| field.checked))
     }
 
     /// 返回主按钮文字。
@@ -214,6 +218,7 @@ impl PluginInputDialog {
             PluginInputMode::Run { .. } => t!("settings-plugin-input-run"),
             PluginInputMode::Save => t!("settings-plugin-input-save"),
             PluginInputMode::Dialog(_) => t!("settings-plugin-dialog-apply"),
+            PluginInputMode::Choose(_) => t!("settings-plugin-choose-install"),
         }
     }
 
@@ -289,26 +294,6 @@ pub(super) fn input_field(
         field.show_error = true;
     }
     field
-}
-
-/// 返回字段当前生效的默认值，文本模板中的设置与上下文变量已展开。
-pub(super) fn input_default(
-    spec: &Input,
-    settings: &BTreeMap<String, String>,
-    context: &impl Fn(ContextVariable) -> Option<String>,
-) -> Option<Json> {
-    spec.resolve_default(
-        |key| settings.get(key).cloned(),
-        |template| {
-            plugin::substitute(template, |reference| match reference {
-                Reference::Setting(key) => settings.get(key).cloned(),
-                Reference::Context(ContextVariable::SelectionText) => None,
-                Reference::Context(variable) => context(variable),
-                Reference::Input(_) | Reference::Unknown(_) => None,
-            })
-            .unwrap_or_default()
-        },
-    )
 }
 
 pub(super) fn validate_field(field: &mut PluginInputField, base_dir: Option<&Path>) {
@@ -762,6 +747,7 @@ impl App {
                 self.execute_plugin_command(&command, target.as_target(), &resolved);
             }
             PluginInputMode::Dialog(_) => {}
+            PluginInputMode::Choose(choice) => self.install_chosen_plugins(*choice, &dialog.fields),
         }
         self.update_cursor_icon();
         self.request_redraw();
@@ -806,7 +792,7 @@ impl App {
                             .eq(dialog.fields.iter().map(|field| &field.spec))
                     })
             }
-            PluginInputMode::Dialog(_) => true,
+            PluginInputMode::Dialog(_) | PluginInputMode::Choose(_) => true,
         }
     }
 

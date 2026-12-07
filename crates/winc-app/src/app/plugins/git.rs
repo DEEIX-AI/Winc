@@ -2,12 +2,13 @@
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use winc_config::plugin::{PluginGitUrlError, relative_path, validate_git_url};
+use winc_config::plugin::{PluginGitUrlError, validate_git_url};
 use winc_editor::format::Cancel;
 #[cfg(test)]
 use winc_editor::git::Git;
 
-use super::install::{create_temp_dir, invalid, io_problem, prepare_from_git};
+use super::install::{TempDirGuard, create_temp_dir, invalid, prepare_from_git};
+use super::sources::{self, Candidate, PluginChoice, PluginFound};
 use super::*;
 use crate::app::git::clone::NO_PROGRESS;
 use crate::app::git::form::{FormDialog, FormKind, FormPlan};
@@ -22,13 +23,15 @@ pub(crate) struct PluginGitUpdate {
     pub id: String,
     /// 已记录的上次克隆提交号。
     pub commit: String,
+    /// 已记录的插件在仓库中的子目录名，位于仓库根目录或没有记录时为 `None`。
+    pub path: Option<String>,
 }
 
 /// 从 Git 安装或更新插件对话框的表单状态。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct PluginGitForm {
-    /// 更新已有插件时的原插件信息，新安装时为 `None`。
-    pub update: Option<PluginGitUpdate>,
+    /// 更新时为同一仓库中要更新的已安装插件，新安装时为空。
+    pub update: Vec<PluginGitUpdate>,
 }
 
 /// 正在运行的插件 Git 克隆任务，丢弃时取消底层 `git` 进程。
@@ -78,6 +81,10 @@ impl Default for PluginGitState {
 pub enum PluginGitOutcome {
     /// 克隆与清单校验成功，等待安装或替换确认。
     Prepared(Box<InstallPlugin>),
+    /// 新安装的仓库中有多个插件，等待用户选择。
+    Choose(Box<PluginChoice>),
+    /// 同一仓库中多个插件的更新，各自为准备好的安装或失败的原因。
+    Batch(Vec<Result<InstallPlugin, String>>),
     /// 远端 `HEAD` 与已记录提交一致，无需更新。
     UpToDate,
     /// 用户取消了克隆。
@@ -86,36 +93,66 @@ pub enum PluginGitOutcome {
     Failed(String),
 }
 
-/// 在克隆后的仓库目录中定位包含 `plugin.json` 的插件根目录。
+/// 在克隆的仓库中找到标识为 `target.id` 的插件，返回插件目录和它在仓库中的子目录名。
 ///
-/// 仓库根目录存在普通的 `plugin.json` 时直接使用根目录，否则要求第一层子目录中恰好只有一个
-/// 目录包含普通的 `plugin.json`，且 `.git` 不参与匹配。
-pub(crate) fn locate_cloned_plugin(repo: &Path) -> Result<PathBuf, String> {
-    if fs::symlink_metadata(repo.join("plugin.json")).is_ok_and(|metadata| metadata.is_file()) {
-        return Ok(repo.to_path_buf());
+/// 先看记录的子目录（没有记录时为仓库根目录），标识不同时再查找仓库根目录和第一层子目录。
+fn find_cloned_plugin(
+    repo: &Path,
+    target: &PluginGitUpdate,
+) -> Result<(PathBuf, Option<String>), String> {
+    let matches = |dir: &Path| read_manifest(dir).is_ok_and(|plugin| plugin.id == target.id);
+    let recorded = target
+        .path
+        .as_ref()
+        .map_or_else(|| repo.to_path_buf(), |path| repo.join(path));
+    if matches(&recorded) {
+        return Ok((recorded, target.path.clone()));
     }
-    let mut found = None;
-    for entry in fs::read_dir(repo).map_err(io_problem)? {
-        let entry = entry.map_err(io_problem)?;
-        if !entry.kind.is_dir() || entry.name == ".git" {
-            continue;
-        }
-        let valid_name = entry
-            .name
-            .to_str()
-            .is_some_and(|name| relative_path(name).is_some() && !name.contains('/'));
-        if !valid_name {
-            continue;
-        }
-        let path = entry.path();
-        if fs::symlink_metadata(path.join("plugin.json")).is_ok_and(|metadata| metadata.is_file()) {
-            if found.is_some() {
-                return Err(invalid());
+    let mut dirs = vec![repo.to_path_buf()];
+    dirs.extend(sources::plugin_subfolders(repo)?);
+    let dir = dirs
+        .into_iter()
+        .find(|dir| matches(dir))
+        .ok_or_else(|| t!("settings-plugin-git-missing", id = target.id.as_str()))?;
+    let path = repo_path(repo, &dir);
+    Ok((dir, path))
+}
+
+/// 返回插件目录 `dir` 在仓库 `repo` 中的子目录名，位于仓库根目录时为 `None`。
+fn repo_path(repo: &Path, dir: &Path) -> Option<String> {
+    (dir != repo)
+        .then(|| dir.file_name()?.to_str().map(str::to_owned))
+        .flatten()
+}
+
+/// 准备新安装的仓库中的插件：只有一个插件时与原有流程相同，有多个时等待用户选择。
+fn prepare_cloned(
+    repo: &Path,
+    root: &Path,
+    url: &str,
+    commit: &str,
+    temp: &Arc<TempDirGuard>,
+) -> PluginGitOutcome {
+    let folders = match sources::plugin_folders(repo) {
+        Ok(folders) if folders.is_empty() => return PluginGitOutcome::Failed(invalid()),
+        Ok(folders) => folders,
+        Err(error) => return PluginGitOutcome::Failed(error),
+    };
+    let items = folders
+        .into_iter()
+        .map(|dir| {
+            let path = repo_path(repo, &dir);
+            Candidate {
+                folder: path.clone().unwrap_or_else(|| url.to_owned()),
+                plugin: prepare_from_git(dir, root, url, commit, path, temp),
             }
-            found = Some(path);
-        }
+        })
+        .collect();
+    match sources::found(url.to_owned(), items) {
+        Ok(PluginFound::One(prepared)) => PluginGitOutcome::Prepared(prepared),
+        Ok(PluginFound::Several(choice)) => PluginGitOutcome::Choose(choice),
+        Err(error) => PluginGitOutcome::Failed(error),
     }
-    found.ok_or_else(invalid)
 }
 
 /// 临时目录内克隆仓库使用的子目录名。
@@ -124,7 +161,7 @@ const CLONE_DIR: &str = "repo";
 fn clone_and_prepare(
     root: PathBuf,
     url: &str,
-    update: Option<PluginGitUpdate>,
+    update: Vec<PluginGitUpdate>,
     cancel: &Cancel,
     clone: impl FnOnce(&Path, &Cancel) -> Result<String, String>,
 ) -> PluginGitOutcome {
@@ -140,17 +177,25 @@ fn clone_and_prepare(
     if cancel.is_cancelled() {
         return PluginGitOutcome::Cancelled;
     }
-    if update.as_ref().is_some_and(|known| known.commit == commit) {
-        return PluginGitOutcome::UpToDate;
-    }
     let repo = temp.path().join(CLONE_DIR);
-    let located = match locate_cloned_plugin(&repo) {
-        Ok(path) => path,
-        Err(error) => return PluginGitOutcome::Failed(error),
-    };
-    match prepare_from_git(located, root, url.to_owned(), commit, temp) {
-        Ok(prepared) => PluginGitOutcome::Prepared(Box::new(prepared)),
-        Err(error) => PluginGitOutcome::Failed(error),
+    if update.is_empty() {
+        return prepare_cloned(&repo, &root, url, &commit, &temp);
+    }
+    let mut results: Vec<_> = update
+        .iter()
+        .filter(|known| known.commit != commit)
+        .map(|target| {
+            let (dir, path) = find_cloned_plugin(&repo, target)?;
+            prepare_from_git(dir, &root, url, &commit, path, &temp)
+        })
+        .collect();
+    if results.len() > 1 {
+        return PluginGitOutcome::Batch(results);
+    }
+    match results.pop() {
+        None => PluginGitOutcome::UpToDate,
+        Some(Ok(prepared)) => PluginGitOutcome::Prepared(Box::new(prepared)),
+        Some(Err(error)) => PluginGitOutcome::Failed(error),
     }
 }
 
@@ -191,20 +236,29 @@ impl App {
 
     /// 使用已记录的 Git 地址更新 `path` 处的插件。
     pub(in crate::app) fn update_plugin_from_git(&mut self, path: &Path) {
-        if !self.plugins_enabled() || self.overlays.form_dialog.is_some() {
-            return;
-        }
         let Some((id, source)) = self.plugin_git_source_at(path) else {
             return;
         };
+        let target = PluginGitUpdate {
+            id,
+            commit: source.commit,
+            path: source.path,
+        };
+        self.update_plugins_from_git(&source.url, vec![target]);
+    }
+
+    /// 克隆一次仓库 `url`，更新从它安装的插件 `targets`。
+    pub(in crate::app) fn update_plugins_from_git(
+        &mut self,
+        url: &str,
+        targets: Vec<PluginGitUpdate>,
+    ) {
+        if !self.plugins_enabled() || self.overlays.form_dialog.is_some() || targets.is_empty() {
+            return;
+        }
         let mut field = TextField::default();
-        field.insert(&source.url);
-        let kind = FormKind::PluginGit(PluginGitForm {
-            update: Some(PluginGitUpdate {
-                id,
-                commit: source.commit,
-            }),
-        });
+        field.insert(url);
+        let kind = FormKind::PluginGit(PluginGitForm { update: targets });
         self.show_form_dialog(kind, field, DialogPart::Branch);
         self.submit_form_dialog();
     }
@@ -348,29 +402,42 @@ impl App {
             dialog.running == Some(id) && matches!(dialog.kind, FormKind::PluginGit(_))
         });
         let sequenced = self.plugin_update_all_running();
+        // 单独安装或更新失败时把原因留在对话框中，其余结果都关闭对话框。
+        let keep_dialog = match &outcome {
+            PluginGitOutcome::Cancelled => true,
+            PluginGitOutcome::Failed(_) => !sequenced,
+            _ => false,
+        };
+        if matching_dialog && !keep_dialog {
+            if let Some(dialog) = &mut self.overlays.form_dialog {
+                dialog.running = None;
+            }
+            self.close_form_dialog();
+        }
         match outcome {
             PluginGitOutcome::Cancelled => {}
             PluginGitOutcome::UpToDate => {
-                if matching_dialog {
-                    if let Some(dialog) = &mut self.overlays.form_dialog {
-                        dialog.running = None;
-                    }
-                    self.close_form_dialog();
-                }
                 self.notify(NoticeKind::Info, t!("settings-plugin-git-up-to-date"));
             }
-            PluginGitOutcome::Prepared(prepared) => {
-                if matching_dialog {
-                    if let Some(dialog) = &mut self.overlays.form_dialog {
-                        dialog.running = None;
+            // 「全部更新」中先排入队列，由克隆结束后开始的下一步显示替换确认。
+            PluginGitOutcome::Prepared(prepared) if sequenced => {
+                self.queue_plugin_installs([*prepared]);
+            }
+            PluginGitOutcome::Prepared(prepared) => self.plugin_prepared(Ok(*prepared)),
+            PluginGitOutcome::Choose(choice) => self.choose_plugins(*choice),
+            PluginGitOutcome::Batch(results) => {
+                let mut prepared = Vec::new();
+                for result in results {
+                    match result {
+                        Ok(plugin) => prepared.push(plugin),
+                        Err(error) => self.notify(NoticeKind::Error, error),
                     }
-                    self.close_form_dialog();
                 }
-                self.plugin_prepared(Ok(*prepared));
+                self.queue_plugin_installs(prepared);
             }
             PluginGitOutcome::Failed(error) => {
                 if matching_dialog
-                    && !sequenced
+                    && keep_dialog
                     && let Some(dialog) = &mut self.overlays.form_dialog
                 {
                     dialog.running = None;
@@ -378,12 +445,6 @@ impl App {
                     dialog.focus = DialogPart::Branch;
                     self.request_redraw();
                 } else {
-                    if matching_dialog {
-                        if let Some(dialog) = &mut self.overlays.form_dialog {
-                            dialog.running = None;
-                        }
-                        self.close_form_dialog();
-                    }
                     self.notify(NoticeKind::Error, error);
                 }
             }
@@ -450,6 +511,7 @@ impl App {
         if cancel.is_cancelled() {
             job_cancel.cancel();
         }
+        let update = update.into_iter().collect();
         let outcome = clone_and_prepare(root, url, update, &job_cancel, |temp, cancel| {
             git.clone_plugin_allowing_file(temp, url, CLONE_DIR, cancel, report)
         });
