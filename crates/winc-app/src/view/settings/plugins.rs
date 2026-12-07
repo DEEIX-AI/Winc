@@ -305,7 +305,7 @@ fn draw_update_all_row(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip:
         app,
         frame,
         row.control,
-        &t!("settings-plugin-update-all", count = count),
+        t!("settings-plugin-update-all"),
         ButtonRole::Normal,
         enabled,
         hovered,
