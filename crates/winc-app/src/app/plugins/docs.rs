@@ -347,7 +347,7 @@ impl App {
 
     /// 返回插件设置页标题行中说明按钮的右缘。
     pub(crate) fn plugin_doc_right(&self, row: &SettingRow) -> f32 {
-        crate::layout::plugin_header_menu_rect(row).x - 8.0
+        row.control.x - 8.0
     }
 
     /// 返回插件设置页标题行 `row` 中 `(x, y)` 处的说明按钮。

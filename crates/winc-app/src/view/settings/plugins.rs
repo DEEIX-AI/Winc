@@ -351,7 +351,7 @@ fn draw_plugin_header(
         draw_action_button(app, frame, rect, label, ButtonRole::Normal, true, hovered);
     }
     let menu = plugin_header_menu_rect(row);
-    let edge = buttons.first().map_or(menu, |&(_, rect)| rect);
+    let edge = buttons.first().map_or(row.control, |&(_, rect)| rect);
     let room = description_room(row.row, edge);
     let (top, bottom) = two_lines(Rect {
         y: row.row.y + 4.0,

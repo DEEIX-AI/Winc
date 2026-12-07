@@ -586,7 +586,7 @@ pub(crate) fn plugin_row_menu_rect(row: &SettingRow) -> Rect {
     )
 }
 
-/// 返回插件设置页标题行中操作菜单的位置。
+/// 返回插件设置页标题行中操作菜单的位置，与已安装插件行相同，位于开关之后。
 pub(crate) fn plugin_header_menu_rect(row: &SettingRow) -> Rect {
-    plugin_menu_rect(row.control)
+    plugin_row_menu_rect(row)
 }
