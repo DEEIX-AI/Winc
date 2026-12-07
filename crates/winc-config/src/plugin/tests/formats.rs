@@ -196,7 +196,9 @@ fn plugin_script_permissions_cover_only_the_declared_direct_start() {
         r#"{"commands":[
             {"id":"a","title":"A","command":"sh","args":["${plugin:dir}/run.sh"],
                 "cwd":"${plugin:dir}/work","shell":false,"in":"terminal"},
-            {"id":"b","title":"B","command":"sh ${plugin:dir}/run.sh","in":"terminal"}
+            {"id":"b","title":"B","command":"sh ${plugin:dir}/run.sh","in":"terminal"},
+            {"id":"c","title":"C","command":"sh","args":["run.sh"],"shell":false,
+                "in":"terminal"}
         ]}"#,
     );
     assert_eq!(plugin.commands.len(), 1);
@@ -204,8 +206,16 @@ fn plugin_script_permissions_cover_only_the_declared_direct_start() {
         plugin.commands[0].run.cwd.as_deref(),
         Some("${plugin:dir}/work")
     );
-    let issue = Issue::from(Reason::Uncovered("sh".into())).at("command");
-    assert_eq!(plugin.problems, [expect::named("commands", 2, "b", issue)]);
+    let shell = Issue::from(Reason::InvocationOnlyDirect("sh".into())).at("command");
+    let start = vec!["${plugin:dir}/run.sh".to_owned()];
+    let args = Issue::from(Reason::InvocationArgs("sh".into(), start)).at("command");
+    assert_eq!(
+        plugin.problems,
+        [
+            expect::named("commands", 2, "b", shell),
+            expect::named("commands", 3, "c", args),
+        ]
+    );
 }
 
 #[test]
