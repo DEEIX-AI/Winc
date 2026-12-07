@@ -461,22 +461,32 @@
           "$ref": "#/$defs/localized"
         },
         "command": {
-          "description": "Program and arguments. It may contain variables such as ${file:path}. With \"shell\": false it is a single program.",
-          "type": "string",
-          "minLength": 1
+          "description": "Program and arguments. It may contain variables such as ${file:path}. With \"shell\": false it is a single program. An object gives a value per system.",
+          "anyOf": [
+            { "type": "string", "minLength": 1 },
+            { "$ref": "#/$defs/platformCommand" }
+          ]
         },
         "args": {
-          "description": "Extra arguments passed without shell processing.",
-          "$ref": "#/$defs/stringList"
+          "description": "Extra arguments passed without shell processing. An object gives a list per system.",
+          "anyOf": [
+            { "$ref": "#/$defs/stringList" },
+            { "$ref": "#/$defs/platformArgs" }
+          ]
         },
         "cwd": {
-          "description": "Working folder, relative to the project root, ${file:dir} or ${project:root}. null uses the default.",
-          "type": ["string", "null"]
+          "description": "Working folder, relative to the project root, ${file:dir} or ${project:root}. null uses the default. An object gives a value per system.",
+          "anyOf": [
+            { "type": ["string", "null"] },
+            { "$ref": "#/$defs/platformCwd" }
+          ]
         },
         "env": {
-          "description": "Environment variables for the program.",
-          "type": "object",
-          "additionalProperties": { "type": "string" }
+          "description": "Environment variables for the program. An object of objects keyed by system gives variables per system.",
+          "anyOf": [
+            { "type": "object", "additionalProperties": { "type": "string" } },
+            { "$ref": "#/$defs/platformEnv" }
+          ]
         },
         "shell": {
           "description": "false runs command as one program with args, without a shell. Defaults to true.",
@@ -532,6 +542,54 @@
             { "type": "string", "pattern": "\\S", "maxLength": 500 }
           ]
         }
+      }
+    },
+    "platformCommand": {
+      "description": "Command per system. A system without its own key uses default.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "macos": { "type": "string", "minLength": 1 },
+        "linux": { "type": "string", "minLength": 1 },
+        "windows": { "type": "string", "minLength": 1 },
+        "default": { "type": "string", "minLength": 1 }
+      }
+    },
+    "platformArgs": {
+      "description": "Arguments per system. A system without its own key uses default.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "macos": { "$ref": "#/$defs/stringList" },
+        "linux": { "$ref": "#/$defs/stringList" },
+        "windows": { "$ref": "#/$defs/stringList" },
+        "default": { "$ref": "#/$defs/stringList" }
+      }
+    },
+    "platformCwd": {
+      "description": "Working folder per system. A system without its own key uses default.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "macos": { "type": ["string", "null"] },
+        "linux": { "type": ["string", "null"] },
+        "windows": { "type": ["string", "null"] },
+        "default": { "type": ["string", "null"] }
+      }
+    },
+    "platformEnv": {
+      "description": "Environment variables per system. The value of a system replaces default entirely. A system without its own key uses default.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "macos": { "type": "object", "additionalProperties": { "type": "string" } },
+        "linux": { "type": "object", "additionalProperties": { "type": "string" } },
+        "windows": { "type": "object", "additionalProperties": { "type": "string" } },
+        "default": { "type": "object", "additionalProperties": { "type": "string" } }
       }
     },
     "commandOutput": {

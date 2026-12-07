@@ -10,6 +10,9 @@ use super::keys::{
     COMMAND_FIELDS, COMMAND_LOCATIONS, COMMAND_SAVE, COMMAND_STDIN, OUTPUT_FIELDS, OUTPUT_TARGETS,
 };
 use super::scope::Scope;
+use variants::variants;
+
+mod variants;
 use super::{
     ContextVariable, Input, Platforms, ProblemPattern, Reference, Setting, When, references,
     relative_path, substitute,
@@ -111,14 +114,35 @@ impl Command {
             .chain(output_path)
     }
 
+    /// 读取命令条目。按系统分别取值的条目得到每组系统各一个命令，命令的系统互不重叠。
     pub(super) fn parse(
         item: &Json,
         scope: &Scope<'_>,
         notes: &mut Vec<Issue>,
-    ) -> Result<Self, Issue> {
+    ) -> Result<Vec<Self>, Issue> {
         if item.as_object().is_none() {
             return Err(Reason::Type(Expected::Object).into());
         }
+        let platforms = || Platforms::read(item, scope.platforms);
+        let mut commands = Vec::new();
+        for variant in variants(item, platforms, notes)? {
+            let mut found = Vec::new();
+            let command = Self::parse_variant(&variant.item, scope, &mut found);
+            for note in found.into_iter().map(|note| variant.locate(note)) {
+                if !notes.contains(&note) {
+                    notes.push(note);
+                }
+            }
+            commands.push(command.map_err(|issue| variant.locate(issue))?);
+        }
+        Ok(commands)
+    }
+
+    fn parse_variant(
+        item: &Json,
+        scope: &Scope<'_>,
+        notes: &mut Vec<Issue>,
+    ) -> Result<Self, Issue> {
         notes.extend(unknown_keys(item, COMMAND_FIELDS));
         let id = super::local_id(item)?;
         let title = text_field(item, "title")?;

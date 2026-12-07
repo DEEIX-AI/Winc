@@ -297,6 +297,12 @@ pub(crate) enum Reason {
     UncoveredLine,
     /// 不经 shell 启动的命令在程序名后写了参数。
     DirectArguments(String),
+    /// 按系统取值的对象中有系统名称之外的键。
+    BadPlatformKey(String),
+    /// 按系统取值的对象缺少某个系统的值，也没有 `default`。
+    NoPlatformValue(&'static str),
+    /// 按系统取值的键不会用于条目运行的任何系统。
+    UnusedPlatformValue,
     /// `runOnSave` 不能与所写的字段值一起使用。
     SaveConflict(&'static str, String),
     /// `runOnSave` 不能用于引用输入或选区的命令。
@@ -708,6 +714,13 @@ impl Reason {
                 )
             }
             Self::UncoveredLine => t!("config-plugin-uncovered-line", key = key),
+            Self::BadPlatformKey(_) => t!("config-plugin-bad-platform-key", key = key),
+            Self::NoPlatformValue(platform) => t!(
+                "config-plugin-no-platform-value",
+                key = key,
+                value = quoted(platform)
+            ),
+            Self::UnusedPlatformValue => t!("config-plugin-unused-platform-value", key = key),
             Self::DirectArguments(value) => t!(
                 "config-plugin-direct-arguments",
                 key = key,

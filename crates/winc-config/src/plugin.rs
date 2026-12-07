@@ -328,7 +328,10 @@ impl Plugin {
         });
         let commands = items(contributes, "commands", report, |item, notes| {
             Command::parse(item, &scope, notes)
-        });
+        })
+        .into_iter()
+        .flatten()
+        .collect();
         let menus = items(contributes, "menus", report, |item, notes| {
             Menu::parse(item, &scope, notes)
         });

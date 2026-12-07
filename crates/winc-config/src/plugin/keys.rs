@@ -282,6 +282,9 @@ pub const DIALOG_FOOTER_ACTIONS: &[&str] = &["apply"];
 /// `platforms` 中的系统名称。
 pub const PLATFORM_NAMES: &[&str] = &["macos", "linux", "windows"];
 
+/// 按系统取值的对象可用的键。
+pub const PLATFORM_VALUE_KEYS: &[&str] = &["macos", "linux", "windows", "default"];
+
 /// 返回输入类型 `kind` 是否接受键 `field`。类型未知时返回 `false`。
 pub(super) fn input_accepts(kind: &str, field: &str) -> bool {
     INPUT_COMMON_FIELDS.contains(&field)
