@@ -38,7 +38,7 @@ impl App {
                         snippet.name.as_str(),
                         &snippet.prefix_label,
                         &snippet.description,
-                        snippet.plugin.as_ref(),
+                        snippet.source(),
                     ]
                     .into_iter()
                     .filter_map(|text| rate(&query, text))
@@ -68,5 +68,36 @@ impl App {
         };
         self.close_picker();
         self.insert_parsed_snippet(snippet.body(), None, Vec::new());
+    }
+
+    /// 选择器中按左右键：分支、位置选择器展开、收起目录或打开操作菜单，片段选择器按右键打开
+    /// 选中片段的菜单。返回是否处理了按键。
+    pub(in crate::app) fn picker_side(&mut self, right: bool) -> bool {
+        self.branch_picker_side(right)
+            || self.location_picker_side(right)
+            || (right && self.open_snippet_picker_menu())
+    }
+
+    /// 片段选择器的光标在输入框末尾且没有选区时，为选中的片段打开菜单。返回是否打开了菜单。
+    fn open_snippet_picker_menu(&mut self) -> bool {
+        let picker = &self.overlays.picker;
+        let input = &picker.input;
+        if !picker.snippets || input.caret() != input.text().len() || input.selected_text() != "" {
+            return false;
+        }
+        let selected = picker.selected;
+        let Some(entry) = (picker.hits.get(selected))
+            .and_then(|&index| self.snippet_picker_entry(index))
+            .cloned()
+        else {
+            return false;
+        };
+        let parts = crate::app::workspace::picker::picker_parts(self, self.layout.picker);
+        let rect = parts.row(selected, self.overlays.picker.scroll);
+        self.open_context_menu(
+            MenuTarget::Snippet(entry),
+            (rect.right() - 14.0, rect.bottom()),
+        );
+        true
     }
 }

@@ -314,7 +314,7 @@ fn plugin_snippets_palette_inserts_at_every_cursor_with_selected_text_and_shows_
     assert_eq!(entry.name, "Wrap Link");
     assert_eq!(entry.prefix_label, "link");
     assert_eq!(entry.description, "Wrap selection as link");
-    assert_eq!(entry.plugin.as_ref(), "Markdown Kit");
+    assert_eq!(entry.source(), "Markdown Kit");
 
     paint(&mut app);
     app.snippet_picker_accept();
@@ -529,6 +529,252 @@ fn plugin_snippets_reload_disable_escape_path_and_module_off() {
     app.set_plugin(0, false);
     assert!(app.snippet_completions("rust", "fresh").next().is_none());
     assert!(!app.snippet_completion_available());
+
+    delete_for_test(&dir).unwrap();
+}
+
+/// 返回当前文档语言中各片段的名称和来源。
+fn snippet_rows(app: &App) -> Vec<(String, String)> {
+    (app.language_snippets())
+        .map(|snippet| (snippet.name.clone(), snippet.source().to_owned()))
+        .collect()
+}
+
+/// 选中整个文档后按下 `key`，返回插入片段后的文档文字。
+fn shortcut_text(app: &mut App, key: &str) -> String {
+    let len = doc_text(app).chars().count();
+    app.select(0, len);
+    assert!(app.on_shortcut(parse_spec(key).unwrap().0));
+    doc_text(app)
+}
+
+#[test]
+fn user_and_project_snippets_override_plugin_snippets_by_name() {
+    let dir = search_folder("user-snippets-priority");
+    let root = dir.join("plugins");
+    let (main_key, log_key) = if cfg!(target_os = "macos") {
+        ("cmd+alt+j", "cmd+alt+8")
+    } else {
+        ("ctrl+alt+j", "ctrl+alt+8")
+    };
+    manifest(
+        &root,
+        "kit",
+        &format!(
+            r#"{{
+                "id": "acme.kit",
+                "name": "Kit",
+                "version": "1.0.0",
+                "winc": ">=0.2.0",
+                "contributes": {{
+                    "snippets": [
+                        {{ "language": "c", "path": "snippets/c.json" }},
+                        {{ "language": "cpp", "path": "snippets/cpp.json" }}
+                    ],
+                    "keybindings": [
+                        {{ "key": "{main_key}", "command": "snippet:acme.kit.Main" }},
+                        {{ "key": "{log_key}", "command": "snippet:acme.kit.Log" }}
+                    ]
+                }}
+            }}"#
+        ),
+    );
+    let write = |path: PathBuf, text: &str| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text.as_bytes()).unwrap();
+    };
+    write(
+        root.join("kit/snippets/c.json"),
+        r#"{
+            "Main": { "prefix": "main", "body": "c main" },
+            "Log": { "prefix": "log", "body": "plugin log" },
+            "Gone": { "prefix": "gone", "body": "gone" }
+        }"#,
+    );
+    write(
+        root.join("kit/snippets/cpp.json"),
+        r#"{ "Main": { "prefix": "main", "body": "cpp main" } }"#,
+    );
+    let user = dir.join("config/snippets");
+    write(
+        user.join("c.json"),
+        r#"{
+            "Log": { "prefix": "log", "body": "user log" },
+            "Gone": null,
+            "Mine": { "prefix": "mine", "body": "mine" }
+        }"#,
+    );
+    write(
+        user.join("all.json"),
+        r#"{ "Extra": { "prefix": "extra", "body": "user extra" } }"#,
+    );
+    let project = dir.join(".winc/snippets");
+    write(
+        project.join("cpp.json"),
+        r#"{ "Main": { "prefix": "main", "body": "project main" } }"#,
+    );
+    write(project.join("c.json"), r#"{ "Mine": null }"#);
+    let c_file = dir.join("main.c");
+    let cpp_file = dir.join("main.cpp");
+    fs::write(&c_file, b"").unwrap();
+    fs::write(&cpp_file, b"").unwrap();
+
+    let mut app = app_with(&c_file, false);
+    app.store.config_path = Some(dir.join("config/config.json"));
+    let catalog = || Arc::new(PluginCatalog::load(root.clone(), &[], || true));
+    enable(&mut app, &["acme.kit"], catalog());
+    app.close_settings();
+    assert!(
+        app.settings.listed.plugin_details_page[0]
+            .problems
+            .is_empty()
+    );
+
+    // C 中用户片段取代同名插件片段并占据其位置，`null` 隐藏插件片段和优先级更低的用户片段，
+    // 新名称排在最后。
+    let (user_origin, project_origin) = (t!("snippet-origin-user"), t!("snippet-origin-project"));
+    let rows = |names: &[(&str, &str)]| -> Vec<(String, String)> {
+        let row = |&(name, source): &(&str, &str)| (name.to_owned(), source.to_owned());
+        names.iter().map(row).collect()
+    };
+    let c_rows = rows(&[
+        ("Log", user_origin),
+        ("Main", "Kit"),
+        ("Extra", user_origin),
+    ]);
+    assert_eq!(snippet_rows(&app), c_rows);
+    assert_eq!(shortcut_text(&mut app, main_key), "c main");
+    assert_eq!(shortcut_text(&mut app, log_key), "user log");
+
+    // C++ 中项目片段取代同名插件片段，C 中的同名片段不受影响。
+    app.open_path(&cpp_file);
+    let cpp_rows = rows(&[("Main", project_origin), ("Extra", user_origin)]);
+    assert_eq!(snippet_rows(&app), cpp_rows);
+    assert_eq!(shortcut_text(&mut app, main_key), "project main");
+
+    // 插件更新替换了插件目录，用户和项目片段照样生效。
+    write(
+        root.join("kit/snippets/c.json"),
+        r#"{
+            "Main": { "prefix": "main", "body": "c main 2" },
+            "Log": { "prefix": "log", "body": "plugin log 2" },
+            "Gone": { "prefix": "gone", "body": "gone" }
+        }"#,
+    );
+    app.receive_plugins(Some(catalog()));
+    app.open_path(&c_file);
+    assert_eq!(snippet_rows(&app), c_rows);
+    assert_eq!(shortcut_text(&mut app, main_key), "c main 2");
+    assert_eq!(shortcut_text(&mut app, log_key), "user log");
+
+    // 项目片段文件改变后重新读取，项目片段优先于用户片段。
+    write(
+        project.join("c.json"),
+        r#"{ "Mine": null, "Log": { "prefix": "log", "body": "project log" } }"#,
+    );
+    app.snippet_paths_changed(false, &[project.join("c.json")]);
+    assert_eq!(shortcut_text(&mut app, log_key), "project log");
+    let c_rows = rows(&[
+        ("Log", project_origin),
+        ("Main", "Kit"),
+        ("Extra", user_origin),
+    ]);
+    assert_eq!(snippet_rows(&app), c_rows);
+
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
+fn customize_snippet_appends_the_entry_and_keeps_existing_entries() {
+    let dir = search_folder("user-snippets-customize");
+    let root = dir.join("plugins");
+    manifest(
+        &root,
+        "kit",
+        r#"{
+            "id": "acme.kit",
+            "name": "Kit",
+            "version": "1.0.0",
+            "winc": ">=0.2.0",
+            "contributes": {
+                "snippets": [{ "language": "rust", "path": "snippets/rust.json" }]
+            }
+        }"#,
+    );
+    fs::create_dir_all(root.join("kit/snippets")).unwrap();
+    fs::write(
+        root.join("kit/snippets/rust.json"),
+        br#"{
+            "Helper": {
+                "prefix": ["hp", "helper"],
+                "body": ["fn helper() {", "\t$0", "}"],
+                "description": "Helper function"
+            }
+        }"#,
+    )
+    .unwrap();
+    let user = dir.join("config/snippets/rust.json");
+    let existing = r#"{
+  // 保留这一行
+  "Keep": { "prefix": "keep", "body": "keep" }
+}
+"#;
+    fs::create_dir_all(user.parent().unwrap()).unwrap();
+    fs::write(&user, existing).unwrap();
+    let file = dir.join("lib.rs");
+    fs::write(&file, b"").unwrap();
+
+    let mut app = app_with(&file, false);
+    app.store.config_path = Some(dir.join("config/config.json"));
+    let catalog = Arc::new(PluginCatalog::load(root, &[], || true));
+    enable(&mut app, &["acme.kit"], catalog);
+    app.close_settings();
+
+    // 片段选择器中按右键打开片段菜单，打开了目录时另有「自定义到项目」。
+    let customize = |app: &mut App, project: bool| {
+        app.open_path(&file);
+        app.open_snippet_picker();
+        assert!(app.picker_side(true));
+        let commands = menu_commands(app);
+        let offered = [false, true].map(|project| (MenuCommand::CustomizeSnippet(project), true));
+        assert_eq!(commands, offered);
+        app.run_menu_command(MenuCommand::CustomizeSnippet(project));
+        assert!(!app.overlays.picker.open);
+    };
+    customize(&mut app, false);
+    let added = r#"{
+  // 保留这一行
+  "Keep": { "prefix": "keep", "body": "keep" },
+  "Helper": {
+    "prefix": [
+      "hp",
+      "helper"
+    ],
+    "body": [
+      "fn helper() {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Helper function"
+  }
+}
+"#;
+    assert_eq!(fs::read_to_string(&user).unwrap(), added);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.path.as_deref(), Some(user.as_path()));
+    assert!(!doc.is_dirty());
+    let key = added[..added.find("\"Helper\"").unwrap()].chars().count();
+    assert_eq!(selection_ranges(&app), [(key, key)]);
+
+    // 已有同名的项时不改动文件，光标放在这一项上。
+    customize(&mut app, false);
+    assert_eq!(fs::read_to_string(&user).unwrap(), added);
+    assert_eq!(selection_ranges(&app), [(key, key)]);
+
+    // 自定义到项目时新建项目片段文件。
+    customize(&mut app, true);
+    let project = fs::read_to_string(dir.join(".winc/snippets/rust.json")).unwrap();
+    assert!(project.starts_with("{\n  \"Helper\": {\n"), "{project}");
 
     delete_for_test(&dir).unwrap();
 }

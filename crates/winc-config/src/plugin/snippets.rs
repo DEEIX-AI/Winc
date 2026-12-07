@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use super::keys::SNIPPET_ANY_LANGUAGE;
 use super::variables::has_input_reference;
 use super::{Json, When, relative_path, text_field, valid_id};
+use crate::json::{quote_into, write_object};
 
 /// 插件中的一份片段文件及其适用语言。
 #[derive(Debug, Clone)]
@@ -201,4 +202,112 @@ pub fn parse_snippets(text: &str) -> Result<Vec<Result<SnippetSpec, String>>, us
         .into_iter()
         .map(|(name, item)| SnippetSpec::parse(name.clone(), &item).ok_or(name))
         .collect())
+}
+
+/// 用户或项目片段文件中的一项。
+#[derive(Debug, PartialEq, Eq)]
+pub enum SnippetOverride {
+    /// 定义片段，取代插件和优先级更低的文件中的同名片段。
+    Define(SnippetSpec),
+    /// 值为 `null`，隐藏插件和优先级更低的文件中的同名片段。
+    Hide(String),
+    /// 无效的条目，值为其名称。
+    Invalid(String),
+}
+
+/// 解析用户或项目的 JSONC 片段文件。格式与 [`parse_snippets`] 相同，另外允许值为 `null`。
+///
+/// # Errors
+///
+/// 文件不是合法的 JSONC 对象时返回行号。
+pub fn parse_snippet_overrides(text: &str) -> Result<Vec<SnippetOverride>, usize> {
+    let (json, _) = Json::parse_jsonc_with_line(text)?;
+    let Json::Object(items) = json else {
+        return Err(1);
+    };
+    Ok(items
+        .into_iter()
+        .map(|(name, item)| match item {
+            Json::Null => SnippetOverride::Hide(name),
+            item => SnippetSpec::parse(name.clone(), &item)
+                .map_or(SnippetOverride::Invalid(name), SnippetOverride::Define),
+        })
+        .collect())
+}
+
+/// 向片段文件加入一项时要做的修改。
+#[derive(Debug, PartialEq, Eq)]
+pub enum SnippetEdit {
+    /// 文件中已有同名的键，值为该键左引号的字节偏移。
+    Exists(usize),
+    /// 把原文中的一段换成新的文字。
+    Insert {
+        /// 被替换部分的起点，字节偏移。
+        at: usize,
+        /// 被替换部分的字节数。
+        replaced: usize,
+        /// 换入的文字。
+        text: String,
+        /// 修改后的文本中新键左引号的字节偏移。
+        key: usize,
+    },
+}
+
+/// 返回把 `spec` 加入片段文件 `text` 所需的修改。
+///
+/// 新键写在顶层对象最后一项之后，最后一项同一行末尾的注释仍留在该项之后，原有的文字保持不变。
+/// 只有一个前缀时写成字符串，正文按行写成数组，说明为空时省略，不写出 `scope`。换行符沿用原文的
+/// 写法。
+///
+/// # Errors
+///
+/// 文本不是合法的 JSONC 对象时返回行号。
+pub fn add_snippet(text: &str, spec: &SnippetSpec) -> Result<SnippetEdit, usize> {
+    let layout = Json::object_layout(text)?;
+    if let Some(&(_, at)) = layout.keys.iter().rev().find(|(key, _)| *key == spec.name) {
+        return Ok(SnippetEdit::Exists(at));
+    }
+    let prefix = match spec.prefixes.as_slice() {
+        [one] => Json::String(one.clone()),
+        all => Json::Array(all.iter().cloned().map(Json::String).collect()),
+    };
+    let lines = spec
+        .body
+        .split('\n')
+        .map(|line| Json::String(line.to_owned()));
+    let mut fields = vec![("prefix", prefix), ("body", Json::Array(lines.collect()))];
+    if !spec.description.is_empty() {
+        fields.push(("description", Json::String(spec.description.clone())));
+    }
+    let mut entry = String::from("  ");
+    quote_into(&mut entry, &spec.name);
+    entry.push_str(": ");
+    write_object(&mut entry, 1, fields, |out, value, indent| {
+        value.write_into(out, indent);
+    });
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let (lead, tail) = match (layout.keys.is_empty(), layout.comma) {
+        (true, _) => ("", ""),
+        (false, true) => ("", ","),
+        (false, false) => (",", ""),
+    };
+    let gap = &text[layout.end..layout.close];
+    let line = gap.split('\n').next().unwrap_or_default();
+    let kept = match line.trim_end_matches('\r') {
+        comment if gap.contains('\n') && !comment.trim().is_empty() => comment,
+        _ => "",
+    };
+    let mut inserted = format!("{lead}{kept}{newline}");
+    let key = layout.end + inserted.len() + 2;
+    inserted.push_str(&entry.replace('\n', newline));
+    inserted.push_str(tail);
+    if !gap.contains('\n') {
+        inserted.push_str(newline);
+    }
+    Ok(SnippetEdit::Insert {
+        at: layout.end,
+        replaced: kept.len(),
+        text: inserted,
+        key,
+    })
 }

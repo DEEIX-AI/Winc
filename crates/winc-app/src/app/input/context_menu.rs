@@ -104,6 +104,8 @@ pub enum MenuButton {
 pub enum MenuCommand {
     /// 插件提供的菜单命令。
     PluginContribution(usize),
+    /// 把代码片段复制到用户片段文件（`false`）或项目片段文件（`true`）以便修改。
+    CustomizeSnippet(bool),
     /// 选择要安装的插件目录。
     PickPluginFolder,
     /// 选择要安装的插件压缩包。
@@ -770,10 +772,20 @@ const LINE_ENDINGS: [LineEnding; 3] = [LineEnding::Lf, LineEnding::CrLf, LineEnd
 pub const INDENT_SIZES: std::ops::RangeInclusive<usize> = 1..=8;
 
 impl MenuCommand {
+    /// 是否由插件模块执行：插件贡献的菜单命令和片段的自定义。
+    pub fn runs_in_plugins(self) -> bool {
+        matches!(
+            self,
+            MenuCommand::PluginContribution(_) | MenuCommand::CustomizeSnippet(_)
+        )
+    }
+
     /// 返回菜单项的标题；带数据的项（最近的目录、工作树）由调用方给出标题，这里返回空串。
     pub fn label(self) -> &'static str {
         match self {
             MenuCommand::PluginContribution(_) => "",
+            MenuCommand::CustomizeSnippet(false) => t!("menu-customize-snippet"),
+            MenuCommand::CustomizeSnippet(true) => t!("menu-customize-snippet-project"),
             MenuCommand::GitAction(action) => {
                 let title = action.title();
                 let rest = title.split_once(['：', ':']).map(|(_, rest)| rest);

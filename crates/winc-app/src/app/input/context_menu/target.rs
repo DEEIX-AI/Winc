@@ -15,6 +15,8 @@ pub enum MenuTarget {
     PluginChoice(Setting),
     /// 插件运行时输入对话框的选项菜单。
     PluginInputChoice(usize),
+    /// 片段选择器或补全列表中的一个代码片段。
+    Snippet(std::sync::Arc<crate::app::plugins::SnippetEntry>),
     /// 辅助栏标签栏上的一个辅助标签。
     AuxTab(crate::app::AuxTab),
     /// 文件树下方大纲的标题行。

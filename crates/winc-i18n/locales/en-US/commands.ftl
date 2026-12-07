@@ -494,4 +494,6 @@ cmd-clear-recent = Clear Recent
 
 cmd-insert-snippet = Insert Snippet…
 cmd-new-plugin = Plugins: New Plugin…
+cmd-edit-snippets = Edit Snippets
+cmd-edit-project-snippets = Edit Project Snippets
 completion-kind-snippet = Snippet

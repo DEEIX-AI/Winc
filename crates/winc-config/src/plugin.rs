@@ -43,7 +43,10 @@ pub use platforms::{Platform, Platforms};
 pub use problem_pattern::{ProblemMatch, ProblemPattern};
 pub(crate) use settings::valid_key;
 pub use settings::{Setting, SettingType, expand_home, setting_text};
-pub use snippets::{Keybinding, KeybindingTarget, SnippetFile, SnippetSpec, parse_snippets};
+pub use snippets::{
+    Keybinding, KeybindingTarget, SnippetEdit, SnippetFile, SnippetOverride, SnippetSpec,
+    add_snippet, parse_snippet_overrides, parse_snippets,
+};
 pub use variables::{ContextVariable, Reference, references, substitute, tool_command};
 pub use when::{MAX_PROJECT_FILE_SEGMENTS, When, git_host_setting, segment_matches};
 

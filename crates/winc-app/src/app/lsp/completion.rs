@@ -312,6 +312,13 @@ impl App {
         active
     }
 
+    /// 返回补全列表中下标为 `index` 的候选所对应的代码片段，不是代码片段时返回 `None`。
+    pub(in crate::app) fn completion_snippet(&self, index: usize) -> Option<Arc<SnippetEntry>> {
+        let list = self.lsp.completion.list.as_ref()?;
+        let slot = index.checked_sub(list.items.len())?;
+        list.snippets.get(slot).cloned()
+    }
+
     /// 关闭语言服务器补全并取消尚未回到界面的查询。
     pub(in crate::app) fn dismiss_lsp_completion(&mut self) {
         self.lsp.completion.list = None;

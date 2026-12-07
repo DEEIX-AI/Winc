@@ -42,8 +42,37 @@ impl Json {
     ///
     /// 文本格式错误时返回从 1 开始的行号。
     pub(crate) fn parse_jsonc_with_line(text: &str) -> Result<(Json, bool), usize> {
+        let (value, parser) = Self::parse_jsonc_in(text, None)?;
+        Ok((value, parser.comments))
+    }
+
+    /// 按 JSONC 解析文本，返回顶层对象中各键和右括号的位置，字节偏移对应原文（含开头的 BOM）。
+    ///
+    /// # Errors
+    ///
+    /// 文本格式错误或顶层不是对象时返回从 1 开始的行号。
+    pub(crate) fn object_layout(text: &str) -> Result<ObjectLayout, usize> {
+        let bom = if text.starts_with('\u{feff}') { 3 } else { 0 };
+        let (value, parser) = Self::parse_jsonc_in(text, Some(ObjectLayout::default()))?;
+        let (Json::Object(_), Some(mut layout)) = (value, parser.layout) else {
+            return Err(1);
+        };
+        for (_, at) in &mut layout.keys {
+            *at += bom;
+        }
+        layout.end += bom;
+        layout.close += bom;
+        Ok(layout)
+    }
+
+    /// 按 JSONC 解析文本，`layout` 不为空时记录顶层对象的位置。
+    fn parse_jsonc_in(
+        text: &str,
+        layout: Option<ObjectLayout>,
+    ) -> Result<(Json, Parser<'_>), usize> {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let mut parser = Parser::new(text, true);
+        parser.layout = layout;
         let value = parser.document().ok_or_else(|| {
             text.as_bytes()[..parser.pos]
                 .iter()
@@ -55,7 +84,7 @@ impl Json {
                 .count()
                 + 1
         })?;
-        Ok((value, parser.comments))
+        Ok((value, parser))
     }
 
     /// 是字符串时返回其中的文本，否则返回 `None`。
@@ -245,7 +274,7 @@ fn push_pad(out: &mut String, indent: usize) {
 }
 
 /// 把字符串写成带引号的 JSON 字面量，转义 `"`、`\` 和控制字符，其他字符（含中文、emoji）原样保留。
-fn quote_into(out: &mut String, text: &str) {
+pub(crate) fn quote_into(out: &mut String, text: &str) {
     use std::fmt::Write;
 
     out.reserve(text.len() + 2);
@@ -275,6 +304,19 @@ fn quote_into(out: &mut String, text: &str) {
 /// 嵌套深度。
 const MAX_DEPTH: usize = 256;
 
+/// JSONC 文本中顶层对象的位置，用于在不改动其余文字的前提下加入新的键。
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct ObjectLayout {
+    /// 各键解码后的名称和左引号的字节偏移，按出现顺序排列。
+    pub(crate) keys: Vec<(String, usize)>,
+    /// 最后一个值之后的字节偏移，值后面有逗号时为逗号之后，没有键时为左括号之后。
+    pub(crate) end: usize,
+    /// 最后一个值后面是否有逗号。
+    pub(crate) comma: bool,
+    /// 右括号的字节偏移。
+    pub(crate) close: usize,
+}
+
 /// 递归下降的 JSON 解析器。
 struct Parser<'a> {
     /// 待解析的 UTF-8 文本。
@@ -287,6 +329,8 @@ struct Parser<'a> {
     jsonc: bool,
     /// 是否读到过注释。
     comments: bool,
+    /// 不为空时记录顶层对象的位置。
+    layout: Option<ObjectLayout>,
 }
 
 impl<'a> Parser<'a> {
@@ -297,6 +341,7 @@ impl<'a> Parser<'a> {
             depth: 0,
             jsonc,
             comments: false,
+            layout: None,
         }
     }
 
@@ -384,18 +429,30 @@ impl<'a> Parser<'a> {
     }
 
     fn object(&mut self) -> Option<Json> {
+        // 顶层对象由 `value` 计为第 1 层。
+        let top = self.depth == 1;
         self.pos += 1; // '{'
+        if top && let Some(layout) = &mut self.layout {
+            layout.end = self.pos;
+        }
         let mut map = BTreeMap::new();
         self.skip_whitespace();
 
         if self.peek() == Some(b'}') {
+            if top && let Some(layout) = &mut self.layout {
+                layout.close = self.pos;
+            }
             self.pos += 1;
             return Some(Json::Object(map));
         }
 
         loop {
             self.skip_whitespace();
+            let start = self.pos;
             let key = self.string()?;
+            if top && let Some(layout) = &mut self.layout {
+                layout.keys.push((key.clone(), start));
+            }
             self.skip_whitespace();
             if self.peek() != Some(b':') {
                 return None;
@@ -403,16 +460,28 @@ impl<'a> Parser<'a> {
             self.pos += 1;
             let value = self.value()?;
             map.insert(key, value);
+            if top && let Some(layout) = &mut self.layout {
+                layout.end = self.pos;
+            }
 
             self.skip_whitespace();
             match self.peek()? {
                 b',' => {
                     self.pos += 1;
+                    let after = self.pos;
                     if self.trailing_comma(b'}') {
+                        if top && let Some(layout) = &mut self.layout {
+                            layout.end = after;
+                            layout.comma = true;
+                            layout.close = self.pos - 1;
+                        }
                         return Some(Json::Object(map));
                     }
                 }
                 b'}' => {
+                    if top && let Some(layout) = &mut self.layout {
+                        layout.close = self.pos;
+                    }
                     self.pos += 1;
                     return Some(Json::Object(map));
                 }

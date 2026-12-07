@@ -233,6 +233,8 @@ pub enum UserEvent {
     PluginIcons(plugins::IconResult),
     /// 后台已读取当前项目中的插件设置。
     ProjectPlugins(Box<plugins::ProjectPlugins>),
+    /// 后台已读出用户或项目的片段文件。
+    SnippetFiles(Box<plugins::SnippetFiles>),
     /// 窗口中的插件词法状态已改变。
     PluginSyntaxChanged,
     /// 用户已确认插件的权限。

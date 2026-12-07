@@ -39,6 +39,7 @@ mod snippets;
 mod sources;
 mod syntax;
 mod updates;
+mod user_snippets;
 
 pub(crate) use authoring::run_command;
 pub(in crate::app) use candidates::CandidateMatches;
@@ -82,6 +83,8 @@ pub(in crate::app) use interface::PluginTarget;
 pub(crate) use interface::{ICON_EDGE, IconResult, LargeSelection, RootEntries, VisibleButton};
 pub use sources::PluginFound;
 pub use updates::PluginUpdateReport;
+pub use user_snippets::SnippetFiles;
+pub(in crate::app) use user_snippets::SnippetPlace;
 
 /// 不随界面语言变化的插件资源。
 #[derive(Debug, Default)]
@@ -333,6 +336,7 @@ pub(crate) struct Plugins {
     community: community::CommunityState,
     updates: updates::PluginUpdateState,
     docs: docs::DocTabs,
+    user_snippets: user_snippets::UserSnippets,
 }
 
 impl Plugins {
@@ -458,6 +462,7 @@ impl App {
                     MenuTarget::Plugin(_)
                         | MenuTarget::CommunityPlugin(_)
                         | MenuTarget::PluginChoice(_)
+                        | MenuTarget::Snippet(_)
                         | MenuTarget::Language(_)
                         | MenuTarget::AddLanguage(_)
                         | MenuTarget::AddLspLanguage
@@ -523,6 +528,7 @@ impl App {
 
     pub(super) fn load_project_plugins(&mut self) {
         self.clear_plugin_problems_if_project_changed();
+        self.sync_snippet_folders();
         let Some(plugins) = &mut self.plugins else {
             return;
         };
@@ -607,6 +613,10 @@ impl App {
                 &mut active.files,
                 self.link.proxy.as_ref(),
             );
+            let layers = &plugins.user_snippets.layers;
+            active
+                .snippets
+                .apply_user(layers, |id| active.files.by_id(id));
             plugins.notes = notes;
             if plugins.active != active {
                 let old = std::mem::replace(&mut plugins.active, active);

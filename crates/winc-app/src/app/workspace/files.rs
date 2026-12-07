@@ -1059,6 +1059,7 @@ impl App {
                 self.run_file_saved(id);
                 self.exclude_file_saved(id);
                 self.config_file_saved(id);
+                self.snippet_file_saved(id);
                 if saved_as {
                     if let Some((other, _)) = other {
                         self.close_documents(&[other]);
@@ -1126,6 +1127,7 @@ impl App {
         self.sync_documents(|_| true);
         self.git_rediscover();
         self.restart_exited_watcher();
+        self.check_user_snippets();
         // `.git` 在监视范围内时分支、储藏的变化已由监视报告，只补查一次工作区状态；否则（打开的
         // 是仓库中的子目录、工作树或子模块，或没有监视）连同分支、储藏一起重读。
         if self.git_watched() {

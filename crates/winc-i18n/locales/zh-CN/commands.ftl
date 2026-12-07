@@ -473,4 +473,6 @@ cmd-clear-recent = 清空最近列表
 
 cmd-insert-snippet = 插入代码片段…
 cmd-new-plugin = 插件：新建插件…
+cmd-edit-snippets = 编辑代码片段
+cmd-edit-project-snippets = 编辑项目代码片段
 completion-kind-snippet = 代码片段

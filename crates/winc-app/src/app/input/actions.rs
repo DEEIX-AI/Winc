@@ -9,6 +9,7 @@ use winc_preview::markdown::paragraph::Kind;
 use winit::keyboard::NamedKey;
 
 use super::*;
+use crate::app::plugins::SnippetPlace;
 use crate::keymap::{Action, Context, Group};
 use crate::layout::{PanelButton, SearchButton, SettingsPage, SidebarView};
 
@@ -109,6 +110,8 @@ impl App {
             RecordKeys if self.settings.open => self.toggle_recording(),
             RecordKeys => return false,
             NewPlugin => self.open_new_plugin_dialog(),
+            EditSnippets => self.edit_snippet_file(SnippetPlace::User),
+            EditProjectSnippets => self.edit_snippet_file(SnippetPlace::Project),
 
             NewFile => self.new_file(),
             NewWindow => self.new_window(None),
@@ -799,7 +802,11 @@ impl App {
             Action::DiffCopyToLeft | Action::DiffCopyToRight if !self.file_pair_active() => {
                 return false;
             }
-            Action::RunConfiguration if self.editor.root().is_none() => return false,
+            Action::RunConfiguration | Action::EditProjectSnippets
+                if self.editor.root().is_none() =>
+            {
+                return false;
+            }
             Action::ToggleAlwaysOnTop => return self.can_toggle_always_on_top(),
             // 焦点不在文件树或没有选中项时不可用：快捷键不被占用，交给其他控件处理。
             Action::CopyAsPrompt => {

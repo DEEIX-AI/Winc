@@ -802,7 +802,7 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
                 None,
                 std::borrow::Cow::Borrowed(snippet.name.as_str()),
                 snippet.picker_detail.as_str(),
-                Some(snippet.plugin.as_ref()),
+                Some(snippet.source()),
             )
         } else if let Some(&action) = crate::app::palette().get(index) {
             (

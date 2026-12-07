@@ -24,6 +24,8 @@ impl Action {
             KeyboardShortcuts => "Keyboard Shortcuts",
             RecordKeys => "Record Keys",
             NewPlugin => "Plugins: New Plugin…",
+            EditSnippets => "Edit Snippets",
+            EditProjectSnippets => "Edit Project Snippets",
             NewFile => "New File",
             NewWindow => "New Window",
             ReloadFromDisk => "Reload All from Disk",

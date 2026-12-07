@@ -37,8 +37,8 @@ impl App {
             return;
         }
 
-        if let MenuCommand::PluginContribution(index) = command {
-            return self.run_plugin_menu(menu.target, index);
+        if command.runs_in_plugins() {
+            return self.run_plugin_menu_item(menu.target, command);
         }
         // 选择器里的菜单选了一项：操作开始，选择器不再需要；取消时选择器留着。
         if matches!(
@@ -689,8 +689,8 @@ impl App {
                     self.run_tree_tool(tool);
                 }
             }
-            // 目录菜单没有命令，选中的文件直接打开（`PopupRow::Entry`）。
-            MenuTarget::Folder => {}
+            // 目录菜单的文件直接打开（`PopupRow::Entry`），片段菜单的命令在开头处理。
+            MenuTarget::Folder | MenuTarget::Snippet(_) => {}
         }
 
         self.request_redraw();

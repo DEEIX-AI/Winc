@@ -1,8 +1,10 @@
 //! 随清单读取代码片段，并为当前窗口索引可用的名称和前缀。
+//!
+//! 用户和项目的片段文件按片段名称覆盖插件片段，合并后的列表见 [`SnippetIndex::apply_user`]。
 
 use std::collections::BTreeSet;
 
-use winc_config::plugin::{KeybindingTarget, parse_snippets};
+use winc_config::plugin::{KeybindingTarget, SnippetSpec, parse_snippets};
 use winc_editor::snippet::Snippet;
 use winc_syntax::Language;
 
@@ -17,20 +19,36 @@ impl PartialEq for SnippetBody {
     }
 }
 
-/// 插件提供的代码片段及其显示信息。
-#[derive(Debug, Clone, PartialEq)]
+impl Eq for SnippetBody {}
+
+/// 代码片段的来源。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SnippetOrigin {
+    /// 插件目录中的片段文件。
+    Plugin,
+    /// 配置目录下 `snippets` 中的片段文件。
+    User,
+    /// 项目中 `.winc/snippets` 下的片段文件。
+    Project,
+}
+
+/// 代码片段及其显示信息。
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SnippetEntry {
     /// 片段名称。
     pub(crate) name: String,
     /// 片段说明。
     pub(crate) description: String,
-    /// 插件显示名。
-    pub(crate) plugin: Arc<str>,
+    /// 插件显示名，用户和项目片段为空。
+    plugin: Arc<str>,
+    origin: SnippetOrigin,
     /// 全部前缀的显示文本。
     pub(crate) prefix_label: String,
     /// 前缀与说明在选择器中共享的显示文本。
     pub(crate) picker_detail: String,
     prefixes: Vec<String>,
+    /// 片段文件中正文的原文，各行以换行符连接。
+    text: String,
     body: SnippetBody,
 }
 
@@ -39,7 +57,36 @@ impl SnippetEntry {
     pub(in crate::app) fn body(&self) -> &Snippet {
         &self.body.0
     }
+
+    /// 返回来源的显示文本：插件的显示名，或表示用户片段、项目片段的文字。
+    pub(crate) fn source(&self) -> &str {
+        match self.origin {
+            SnippetOrigin::Plugin => &self.plugin,
+            SnippetOrigin::User => t!("snippet-origin-user"),
+            SnippetOrigin::Project => t!("snippet-origin-project"),
+        }
+    }
+
+    /// 返回写入片段文件所需的定义。
+    pub(super) fn spec(&self) -> SnippetSpec {
+        SnippetSpec {
+            name: self.name.clone(),
+            prefixes: self.prefixes.clone(),
+            body: self.text.clone(),
+            description: self.description.clone(),
+            scope: Vec::new(),
+        }
+    }
 }
+
+/// 一个用户片段文件中的条目：键为片段名称，值为条目及其 `scope`，`None` 表示隐藏同名片段。
+pub(super) type OverrideFile = BTreeMap<String, Option<(Arc<SnippetEntry>, Vec<String>)>>;
+
+/// 一处位置中的全部用户片段文件：键为文件名去掉 `.json` 后的语言标识。
+pub(super) type OverrideLayer = BTreeMap<String, OverrideFile>;
+
+/// 适用于所有语言的用户片段文件的名称，不含 `.json`。
+pub(super) const ALL_LANGUAGES: &str = "all";
 
 #[derive(Debug)]
 struct CatalogEntry {
@@ -105,7 +152,7 @@ impl CatalogSnippets {
     }
 }
 
-fn problem(file: &Path, line: usize, detail: &str) -> String {
+pub(super) fn problem(file: &Path, line: usize, detail: &str) -> String {
     t!(
         "settings-plugin-snippet-problem",
         problem = format!("{}:{line}: {detail}", file.display())
@@ -127,48 +174,59 @@ fn load_file(
     };
     items
         .into_iter()
-        .filter_map(|item| {
-            let item = match item {
-                Ok(item) => item,
-                Err(name) => {
-                    let file = path.display().to_string();
-                    problems.push(t!(
-                        "settings-plugin-snippet-fields",
-                        file = file,
-                        name = name
-                    ));
-                    return None;
-                }
-            };
-            let Some(body) = Snippet::parse_checked(&item.body) else {
-                let file = path.display().to_string();
-                let name = item.name;
-                problems.push(t!("settings-plugin-snippet-body", file = file, name = name));
-                return None;
-            };
-            let prefix_label = item.prefixes.join(", ");
-            let summary: String = item
-                .description
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
-            let picker_detail = if summary.is_empty() || prefix_label.is_empty() {
-                format!("{prefix_label}{summary}")
-            } else {
-                format!("{prefix_label} · {summary}")
-            };
-            let snippet = Arc::new(SnippetEntry {
-                name: item.name,
-                description: item.description,
-                plugin: Arc::clone(plugin),
-                prefix_label,
-                picker_detail,
-                prefixes: item.prefixes,
-                body: SnippetBody(Arc::new(body)),
-            });
-            Some((snippet, item.scope))
+        .filter_map(|item| match item {
+            Ok(item) => build_entry(path, item, plugin, SnippetOrigin::Plugin, problems),
+            Err(name) => {
+                problems.push(invalid_fields(path, &name));
+                None
+            }
         })
         .collect()
+}
+
+/// 返回片段文件 `path` 中名为 `name` 的条目字段无效的问题。
+pub(super) fn invalid_fields(path: &Path, name: &str) -> String {
+    let file = path.display().to_string();
+    t!("settings-plugin-snippet-fields", file = file, name = name)
+}
+
+/// 由片段文件 `path` 中的一项生成条目和其 `scope`，正文无效时记下问题并返回 `None`。
+pub(super) fn build_entry(
+    path: &Path,
+    item: SnippetSpec,
+    plugin: &Arc<str>,
+    origin: SnippetOrigin,
+    problems: &mut Vec<String>,
+) -> Option<(Arc<SnippetEntry>, Vec<String>)> {
+    let Some(body) = Snippet::parse_checked(&item.body) else {
+        let file = path.display().to_string();
+        let name = item.name;
+        problems.push(t!("settings-plugin-snippet-body", file = file, name = name));
+        return None;
+    };
+    let prefix_label = item.prefixes.join(", ");
+    let summary: String = item
+        .description
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let picker_detail = if summary.is_empty() || prefix_label.is_empty() {
+        format!("{prefix_label}{summary}")
+    } else {
+        format!("{prefix_label} · {summary}")
+    };
+    let snippet = Arc::new(SnippetEntry {
+        name: item.name,
+        description: item.description,
+        plugin: Arc::clone(plugin),
+        origin,
+        prefix_label,
+        picker_detail,
+        prefixes: item.prefixes,
+        text: item.body,
+        body: SnippetBody(Arc::new(body)),
+    });
+    Some((snippet, item.scope))
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -178,6 +236,9 @@ pub(super) struct SnippetIndex {
     pub(super) names: BTreeMap<String, NamedSnippet>,
     /// 命名片段所属的插件标识和适用的语言，键与 `names` 相同，语言含 `*` 时适用于所有语言。
     pub(super) scopes: BTreeMap<String, (String, BTreeSet<&'static str>)>,
+    /// 合并了用户和项目片段后各语言的完整列表，键 `*` 用于没有单独列表的语言。没有用户和项目
+    /// 片段时为 `None`，直接使用插件片段。
+    merged: Option<BTreeMap<&'static str, Bucket>>,
 }
 
 /// 一个命名片段在各语言中的正文。
@@ -247,7 +308,120 @@ impl Bucket {
 
 impl SnippetIndex {
     pub(super) fn is_empty(&self) -> bool {
-        self.languages.is_empty() && self.names.is_empty()
+        self.languages.is_empty() && self.names.is_empty() && self.merged.is_none()
+    }
+
+    /// 是否有任何语言可用的片段。
+    pub(super) fn has_snippets(&self) -> bool {
+        match &self.merged {
+            Some(merged) => merged.values().any(|bucket| !bucket.entries.is_empty()),
+            None => !self.languages.is_empty(),
+        }
+    }
+
+    /// 按用户和项目的片段文件重建各语言的片段列表，`layers` 按优先级从低到高排列。
+    ///
+    /// 同一层中语言文件优先于 `all.json`。名称相同的条目取代插件和优先级更低的条目，并占据
+    /// 被取代条目的位置，值为 `null` 的条目将其隐藏，其余条目排在插件片段之后。
+    pub(super) fn apply_user(
+        &mut self,
+        layers: &[OverrideLayer],
+        lookup: impl Fn(&str) -> Option<&'static Language>,
+    ) {
+        if layers.iter().all(BTreeMap::is_empty) {
+            self.merged = None;
+            return;
+        }
+        let mut ids: BTreeSet<&'static str> = self.languages.keys().copied().collect();
+        for (stem, file) in layers.iter().flatten() {
+            if stem == ALL_LANGUAGES {
+                let scopes = file.values().flatten().flat_map(|(_, scope)| scope);
+                ids.extend(
+                    scopes
+                        .filter_map(|id| lookup(id))
+                        .map(|language| language.id),
+                );
+            } else if let Some(language) = lookup(stem) {
+                ids.insert(language.id);
+            }
+        }
+        ids.insert("*");
+        let merged = ids
+            .into_iter()
+            .map(|id| (id, self.merge_language(id, layers)))
+            .collect();
+        self.merged = Some(merged);
+    }
+
+    /// 同 [`Self::apply_user`]，返回片段列表是否改变。
+    pub(super) fn reapply_user(
+        &mut self,
+        layers: &[OverrideLayer],
+        lookup: impl Fn(&str) -> Option<&'static Language>,
+    ) -> bool {
+        let old = self.merged.take();
+        self.apply_user(layers, lookup);
+        old != self.merged
+    }
+
+    fn merge_language(&self, language: &'static str, layers: &[OverrideLayer]) -> Bucket {
+        let global = language == "*";
+        let mut names: BTreeMap<&str, Option<&Arc<SnippetEntry>>> = BTreeMap::new();
+        for layer in layers {
+            let own = (!global).then(|| layer.get(language)).flatten();
+            for (name, value) in [layer.get(ALL_LANGUAGES), own]
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                let applies = value.as_ref().is_none_or(|(_, scope)| {
+                    scope.is_empty() || (!global && scope.iter().any(|id| id == language))
+                });
+                if applies {
+                    names.insert(name.as_str(), value.as_ref().map(|(entry, _)| entry));
+                }
+            }
+        }
+        let plugin = self.languages.get(language).into_iter();
+        let plugin = plugin.chain((!global).then(|| self.languages.get("*")).flatten());
+        let mut replaced = BTreeSet::new();
+        let mut entries = Vec::new();
+        for entry in plugin.flat_map(|bucket| &bucket.entries) {
+            match names.get(entry.name.as_str()) {
+                None => entries.push(Arc::clone(entry)),
+                Some(own) => {
+                    if replaced.insert(entry.name.as_str()) {
+                        entries.extend(own.map(Arc::clone));
+                    }
+                }
+            }
+        }
+        let added = names.iter().filter(|(name, _)| !replaced.contains(**name));
+        entries.extend(added.filter_map(|(_, own)| own.map(Arc::clone)));
+        let mut bucket = Bucket {
+            entries,
+            prefixes: Vec::new(),
+        };
+        bucket.finish();
+        bucket
+    }
+
+    /// 返回命名片段 `name` 在语言 `language` 中实际使用的正文：有同名的用户或项目片段时用它的
+    /// 正文，否则为插件片段的正文 `body`。
+    pub(super) fn resolve(
+        &self,
+        name: &str,
+        body: &SnippetBody,
+        language: Option<&str>,
+    ) -> SnippetBody {
+        let merged = self.merged.as_ref();
+        let bucket = language.and_then(|id| merged?.get(id).or_else(|| merged?.get("*")));
+        bucket
+            .and_then(|bucket| {
+                (bucket.entries.iter())
+                    .find(|entry| entry.name == name && entry.origin != SnippetOrigin::Plugin)
+            })
+            .map_or_else(|| body.clone(), |entry| entry.body.clone())
     }
 
     pub(super) fn add(
@@ -362,10 +536,11 @@ impl SnippetIndex {
     }
 
     fn buckets(&self, language: &str) -> impl Iterator<Item = &Bucket> {
-        self.languages
-            .get(language)
-            .into_iter()
-            .chain(self.languages.get("*"))
+        let (own, global) = match &self.merged {
+            Some(merged) => (merged.get(language).or_else(|| merged.get("*")), None),
+            None => (self.languages.get(language), self.languages.get("*")),
+        };
+        own.into_iter().chain(global)
     }
 }
 
@@ -373,7 +548,7 @@ impl App {
     pub(in crate::app) fn snippet_completion_available(&self) -> bool {
         let Some(active) = self
             .contributions()
-            .filter(|active| !active.snippets.languages.is_empty())
+            .filter(|active| active.snippets.has_snippets())
         else {
             return false;
         };
@@ -387,14 +562,17 @@ impl App {
         })
     }
 
-    /// 返回命名片段 `id` 在当前文档的语言中插入的正文。没有适用于该语言的正文时返回 `None`。
+    /// 返回命名片段 `id` 在当前文档的语言中插入的正文，有同名的用户或项目片段时用它的正文。
+    /// 没有适用于该语言的正文时返回 `None`。
     pub(super) fn named_snippet_body(&self, id: &str) -> Option<SnippetBody> {
         let language = self
             .editor
             .active()
             .map(|doc| doc.highlighter.language().id);
-        let named = self.contributions()?.snippets.names.get(id)?;
-        named.body(language).cloned()
+        let snippets = &self.contributions()?.snippets;
+        let named = snippets.names.get(id)?;
+        let body = named.body(language)?;
+        Some(snippets.resolve(&named.name, body, language))
     }
 
     pub(in crate::app) fn snippets_for_language(&self, language: &str) -> bool {
@@ -446,19 +624,21 @@ mod tests {
     use super::*;
 
     fn catalog_entry(language: &str, body: &str) -> CatalogEntry {
-        let snippet = Arc::new(SnippetEntry {
+        let spec = SnippetSpec {
             name: "Main".to_owned(),
-            description: String::new(),
-            plugin: Arc::from("C/C++"),
-            prefix_label: "main".to_owned(),
-            picker_detail: "main".to_owned(),
             prefixes: vec!["main".to_owned()],
-            body: SnippetBody(Arc::new(Snippet::parse_checked(body).unwrap())),
-        });
+            body: body.to_owned(),
+            description: String::new(),
+            scope: Vec::new(),
+        };
+        let plugin = Arc::from("C/C++");
+        let path = Path::new("main.json");
+        let built = build_entry(path, spec, &plugin, SnippetOrigin::Plugin, &mut Vec::new());
+        let (snippet, scope) = built.unwrap();
         CatalogEntry {
             snippet,
             language: Arc::from(language),
-            scope: Vec::new(),
+            scope,
         }
     }
 

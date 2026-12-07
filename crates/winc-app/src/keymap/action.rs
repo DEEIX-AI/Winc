@@ -32,6 +32,10 @@ pub enum Action {
     RecordKeys,
     /// 新建插件：填写标识、名称和位置后生成插件目录，并登记为开发插件。
     NewPlugin,
+    /// 打开当前语言的用户片段文件，文件不存在时新建。
+    EditSnippets,
+    /// 打开当前语言的项目片段文件，文件不存在时新建。
+    EditProjectSnippets,
 
     NewFile,
     NewWindow,

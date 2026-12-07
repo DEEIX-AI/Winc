@@ -249,9 +249,9 @@ impl App {
             MenuTarget::InstallPlugin => install_plugin_menu_entries(),
             MenuTarget::Plugin(path) => self.plugin_menu_entries(path),
             MenuTarget::CommunityPlugin(index) => self.community_plugin_menu_entries(*index),
-            MenuTarget::PluginChoice(_) | MenuTarget::PluginInputChoice(_) => {
-                self.plugin_choice_menu_entries(&target)
-            }
+            MenuTarget::PluginChoice(_)
+            | MenuTarget::PluginInputChoice(_)
+            | MenuTarget::Snippet(_) => self.plugin_choice_menu_entries(&target),
             MenuTarget::ImportTheme => import_theme_menu(&self.settings.theme_sources),
             MenuTarget::SkipOnSave => {
                 skip_menu(self.editor.languages(), &self.settings.listed.format)

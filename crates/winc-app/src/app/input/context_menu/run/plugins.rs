@@ -70,6 +70,7 @@ impl App {
                 .as_ref()
                 .and_then(|dialog| dialog.fields.get(*field))
                 .map_or(0, |field| field.spec.options.len()),
+            MenuTarget::Snippet(_) => return self.snippet_menu_entries(),
             _ => 0,
         };
         (0..count)
