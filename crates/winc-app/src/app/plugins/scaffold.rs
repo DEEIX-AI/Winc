@@ -106,7 +106,8 @@ impl App {
 
 /// 在 `folder` 中生成标识为 `id`、名称为 `name` 的插件，返回规范化后的目录。
 ///
-/// `folder` 已存在且不为空、或不是目录时拒绝，不写入任何文件。
+/// `folder` 已存在且不为空、或不是目录时拒绝，不写入任何文件。写入中途失败时删除已写入的内容，
+/// 修正问题后可以重试。
 fn create(folder: &Path, id: &str, name: &str) -> Result<PathBuf, String> {
     let occupied = || {
         t!(
@@ -124,9 +125,22 @@ fn create(folder: &Path, id: &str, name: &str) -> Result<PathBuf, String> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(io_problem(error)),
     }
-    fs::create_dir_all(folder.join("locales")).map_err(io_problem)?;
-    fs::create_new(folder.join(MANIFEST_FILE), manifest(id).as_bytes()).map_err(io_problem)?;
-    fs::create_new(folder.join(LOCALE_FILE), locale(name).as_bytes()).map_err(io_problem)?;
+    let existed = fs::symlink_metadata(folder).is_ok();
+    let written = (|| {
+        fs::create_dir_all(folder.join("locales"))?;
+        fs::create_new(folder.join(MANIFEST_FILE), manifest(id).as_bytes())?;
+        fs::create_new(folder.join(LOCALE_FILE), locale(name).as_bytes())
+    })();
+    if let Err(error) = written {
+        // 目录原本为空，其中的内容都是这次写入的。
+        if existed {
+            let _ = fs::remove_file(folder.join(MANIFEST_FILE));
+            let _ = fs::remove_all(folder.join("locales"));
+        } else {
+            let _ = fs::remove_all(folder);
+        }
+        return Err(io_problem(error));
+    }
     Ok(canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf()))
 }
 
