@@ -541,6 +541,7 @@ impl App {
         let Some(root) = self.editor.root().map(Path::to_path_buf) else {
             plugins.project = None;
             self.refresh_plugins();
+            self.reconcile_plugin_input();
             return;
         };
         let requested = Instant::now();
@@ -556,6 +557,7 @@ impl App {
                 loaded: false,
             });
             self.refresh_plugins();
+            self.reconcile_plugin_input();
         } else if let Some(plugins) = &mut self.plugins
             && let Some(project) = &mut plugins.project
         {

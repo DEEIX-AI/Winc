@@ -758,14 +758,18 @@ impl App {
         self.request_redraw();
     }
 
+    /// 对话框是否仍然有效。运行命令的对话框要求命令仍然存在，且目标的项目目录与打开时相同。
     pub(super) fn plugin_input_still_valid(&self, dialog: &PluginInputDialog) -> bool {
         if !self.plugins_enabled() {
             return false;
         }
         match &dialog.mode {
-            PluginInputMode::Run { command, .. } => self
-                .contributions()
-                .is_some_and(|active| active.commands.iter().any(|item| item == command.as_ref())),
+            PluginInputMode::Run { command, target } => {
+                let context = self.plugin_command_context_at(target.as_target());
+                let active = self.contributions();
+                context.root() == dialog.project.as_deref()
+                    && active.is_some_and(|active| active.commands.contains(command.as_ref()))
+            }
             PluginInputMode::Save => {
                 self.input_plugin_manifest(&dialog.plugin_id)
                     .is_some_and(|manifest| {
