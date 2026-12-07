@@ -117,9 +117,14 @@ impl App {
         self.plugins.as_ref()?.updates.current.as_ref()
     }
 
+    /// 「全部更新」是否正在克隆仓库。
+    pub(in crate::app) fn plugin_update_cloning(&self) -> bool {
+        matches!(self.plugin_update_current(), Some((_, Step::Cloning)))
+    }
+
     /// 当前仓库的克隆结束时开始下一步：准备好的插件已排入队列，或已是最新、失败、被取消。
     pub(in crate::app) fn plugin_update_clone_ended(&mut self) {
-        if matches!(self.plugin_update_current(), Some((_, Step::Cloning))) {
+        if self.plugin_update_cloning() {
             self.next_plugin_update();
         }
     }

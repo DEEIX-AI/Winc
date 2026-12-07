@@ -452,12 +452,15 @@ impl App {
         self.plugin_update_clone_ended();
     }
 
-    /// 取消正在进行的插件 Git 克隆。
+    /// 取消正在进行的插件 Git 克隆。「全部更新」中取消克隆时停止全部更新，不再开始其余的仓库。
     pub(in crate::app) fn cancel_plugin_git(&mut self) {
         if let Some(plugins) = &mut self.plugins {
             plugins.git.running = None;
         }
-        self.plugin_update_clone_ended();
+        if self.plugin_update_cloning() {
+            self.stop_plugin_update_all();
+            self.request_redraw();
+        }
     }
 
     /// 返回正在进行的插件 Git 克隆进度（0 到 100），尚未上报时返回 `None`。
