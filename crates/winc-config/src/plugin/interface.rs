@@ -145,7 +145,10 @@ impl Button {
             icon: match item.get("icon") {
                 Some(value) => {
                     let path = relative_path(value.as_str()?)?;
-                    if path.extension().and_then(|ext| ext.to_str()) != Some("svg") {
+                    if !path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+                    {
                         return None;
                     }
                     Some(path.to_path_buf())

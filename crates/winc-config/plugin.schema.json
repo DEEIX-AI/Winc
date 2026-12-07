@@ -724,7 +724,7 @@
         "icon": {
           "description": "SVG icon relative to the plugin folder.",
           "type": "string",
-          "pattern": "\\.svg$"
+          "pattern": "\\.[sS][vV][gG]$"
         },
         "when": {
           "description": "Condition under which the button is shown.",
