@@ -34,6 +34,9 @@ pub(crate) use targets::OwnedPluginTarget;
 pub(in crate::app) use targets::PluginTarget;
 use tree_menu::TreeTargets;
 
+/// 每个插件在一个栏上最多提供的按钮数，也是一个栏上同时显示的插件按钮数。
+pub(super) const BAR_BUTTONS: usize = 4;
+
 #[derive(Debug, Clone, PartialEq)]
 enum Target {
     Action(Action),
@@ -255,6 +258,7 @@ impl Interface {
         }
         for (index, installed, plugin) in plugins {
             super::candidates::add_candidates(&mut out.candidates, &plugin.inputs);
+            let mut counts = [0; 2];
             for (row, button) in plugin.buttons.iter().enumerate() {
                 let Some(target) = Target::resolve(&button.target, all) else {
                     notes[index].push(invalid("buttons", &button.target));
@@ -272,21 +276,24 @@ impl Interface {
                 {
                     continue;
                 }
-                let bar = &mut out.buttons[button.location as usize];
-                if bar.len() == 4 {
+                // 只限制单个插件的按钮数。各按钮的条件在显示时才判断，栏上的数量上限届时再应用。
+                let count = &mut counts[button.location as usize];
+                if *count == BAR_BUTTONS {
                     notes[index].push(t!(
                         "settings-plugin-button-limit",
-                        title = button.title.as_str()
+                        title = button.title.as_str(),
+                        limit = BAR_BUTTONS
                     ));
                     continue;
                 }
+                *count += 1;
                 if let Target::Command(index) = target {
                     out.buttons_need_selection |= all.command_ids[&all.commands[index].id]
                         .iter()
                         .any(|&index| all.commands[index].needs_selection);
                 }
                 add_patterns(&mut out.project_files, &button.when);
-                bar.push(BarButton {
+                out.buttons[button.location as usize].push(BarButton {
                     entry: Entry {
                         target,
                         title: Some(button.title.clone()),

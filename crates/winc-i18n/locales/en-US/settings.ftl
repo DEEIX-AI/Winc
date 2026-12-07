@@ -784,7 +784,7 @@ settings-plugin-snippet-fields = { $file }: Snippet “{ $name }” needs a vali
 settings-plugin-snippet-body = { $file }: Invalid body in snippet “{ $name }”
 settings-plugin-invalid-inline-snippet = Invalid snippet body for shortcut { $key }
 settings-plugin-interface-target = Unknown command { $command } in { $field }.
-settings-plugin-button-limit = No room on this bar for { $title }.
+settings-plugin-button-limit = A plugin can add at most { $limit } buttons to each bar. { $title } was skipped.
 settings-plugin-button-icon = Could not load plugin icon { $path }.
 
 settings-plugin-input-remember = Remember these values for this project

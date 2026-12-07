@@ -83,6 +83,108 @@ fn plugin_buttons_draw_click_and_follow_project_and_document() {
 }
 
 #[test]
+fn plugin_bars_show_the_first_four_matching_buttons() {
+    let dir = sample_folder("plugin-button-languages");
+    let plugins = dir.join("plugins");
+    let languages = [
+        ("a", "rust", "short.rs"),
+        ("b", "python", "main.py"),
+        ("c", "go", "main.go"),
+        ("d", "ruby", "main.rb"),
+        ("e", "php", "index.php"),
+        ("f", "javascript", "app.js"),
+    ];
+    // 除第一个插件外，其余五个插件的按钮在纯文本文档中同时成立。
+    for (index, (id, language, file)) in languages.iter().enumerate() {
+        let shared = if index == 0 { "" } else { r#","text""# };
+        manifest(
+            &plugins,
+            id,
+            &format!(
+                r#"{{"id":"lang.{id}","name":"Lang {id}","version":"1.0.0","winc":">=0.2.0",
+                    "contributes":{{"buttons":[
+                        {{"command":"selectAll","where":"tabBar","title":"Run {id}",
+                          "when":{{"languages":["{language}"{shared}]}}}}
+                    ]}}}}"#
+            ),
+        );
+        winc_backend::fs::write(dir.join(file), b"x\n").unwrap();
+    }
+    // 同一插件在状态栏上的前四个按钮只在 Python 文档中成立，第五个按钮没有条件。
+    manifest(
+        &plugins,
+        "g",
+        r#"{"id":"lang.g","name":"Lang g","version":"1.0.0","winc":">=0.2.0",
+            "contributes":{"buttons":[
+                {"command":"selectAll","where":"statusBar","title":"G1",
+                 "when":{"languages":["python"]}},
+                {"command":"selectAll","where":"statusBar","title":"G2",
+                 "when":{"languages":["python"]}},
+                {"command":"selectAll","where":"statusBar","title":"G3",
+                 "when":{"languages":["python"]}},
+                {"command":"selectAll","where":"statusBar","title":"G4",
+                 "when":{"languages":["python"]}},
+                {"command":"selectAll","where":"statusBar","title":"G5"}
+            ]}}"#,
+    );
+
+    let mut app = app_with(&dir, false);
+    app.open_path(&dir.join("app.js"));
+    app.config.plugins_enabled = Some(true);
+    for id in ["a", "b", "c", "d", "e", "f", "g"] {
+        let id = format!("lang.{id}");
+        app.config.plugins_active.insert(id.clone(), true);
+        app.state.approve_plugin(&id, "1.0.0", &[]);
+    }
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(plugins, &[], || true))));
+    let titles = |app: &mut App, bar: ButtonLocation| -> Vec<String> {
+        paint(app);
+        app.visible_plugin_buttons(bar)
+            .iter()
+            .map(|button| button.title.clone())
+            .collect()
+    };
+
+    assert_eq!(titles(&mut app, ButtonLocation::TabBar), ["Run f"]);
+    let last = app.plugin_tab_rects()[0].0;
+    app.open_path(&dir.join("short.rs"));
+    assert_eq!(titles(&mut app, ButtonLocation::TabBar), ["Run a"]);
+    assert!(titles(&mut app, ButtonLocation::StatusBar).is_empty());
+
+    app.open_path(&dir.join("app.js"));
+    paint(&mut app);
+    // 显示列表已更新而按钮区域尚未重新布局时，隐藏的按钮不响应指针。
+    app.editor
+        .choose_active_language(winc_syntax::by_id("text").unwrap());
+    app.sync_plugin_buttons();
+    assert_eq!(app.plugin_button_at(last.x + 1.0, last.y + 1.0), None);
+    app.open_path(&dir.join("a.txt"));
+    shoot_if_asked(&mut app, "plugin-buttons-first-four");
+    assert_eq!(
+        titles(&mut app, ButtonLocation::TabBar),
+        ["Run b", "Run c", "Run d", "Run e"]
+    );
+    let shown: Vec<_> = app.plugin_tab_rects().iter().map(|&(_, i)| i).collect();
+    assert_eq!(shown, [1, 2, 3, 4]);
+    assert!(app.plugin_button_at(last.x + 1.0, last.y + 1.0) == Some((ButtonLocation::TabBar, 1)));
+    assert!(titles(&mut app, ButtonLocation::StatusBar).is_empty());
+
+    app.open_path(&dir.join("main.py"));
+    assert_eq!(titles(&mut app, ButtonLocation::TabBar), ["Run b"]);
+    assert_eq!(
+        titles(&mut app, ButtonLocation::StatusBar),
+        ["G1", "G2", "G3", "G4"]
+    );
+
+    let details = &app.settings.listed.plugin_expanded_details;
+    assert_eq!(details.len(), 7);
+    assert!(details[..6].iter().all(|detail| !detail.contains("Run ")));
+    assert!(details[6].contains("G5"));
+    assert!(!details[6].contains("G4"));
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
 fn plugin_menus_follow_locations_selection_and_platform() {
     let dir = search_folder("plugin-menus");
     let plugins = dir.join("plugins");

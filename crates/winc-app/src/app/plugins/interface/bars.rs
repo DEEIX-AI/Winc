@@ -169,6 +169,7 @@ impl App {
                 readonly: doc.readonly_reason().is_some(),
                 renaming: self.lsp_renaming(),
             });
+            // 按插件 id 和清单中的顺序取前几个条件成立的按钮，取够后不再判断其余按钮的条件。
             let make = |bar: usize| {
                 all.buttons[bar]
                     .iter()
@@ -206,6 +207,7 @@ impl App {
                             pixels,
                         })
                     })
+                    .take(super::BAR_BUTTONS)
                     .collect()
             };
             let buttons = [make(0), make(1)];
@@ -312,6 +314,7 @@ impl App {
         }
     }
 
+    /// 返回位于该点的插件按钮。只返回当前显示列表中的按钮，按钮区域尚未随列表更新时也是如此。
     pub(in crate::app) fn plugin_button_at(&self, x: f32, y: f32) -> Option<ButtonId> {
         let hit =
             |hits: &[(Rect, usize)]| hits.iter().find(|(r, _)| r.contains(x, y)).map(|(_, i)| *i);
@@ -324,6 +327,11 @@ impl App {
                             .map(|index| (ButtonLocation::StatusBar, index))
                     })
                     .flatten()
+            })
+            .filter(|&(bar, index)| {
+                self.visible_plugin_buttons(bar)
+                    .iter()
+                    .any(|button| button.index == index)
             })
     }
 
