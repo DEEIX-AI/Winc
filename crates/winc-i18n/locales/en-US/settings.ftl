@@ -764,6 +764,7 @@ plugin-command-problems-found =
     }
 settings-plugin-overridden = Overridden by development plugin
 settings-plugin-development = Development
+settings-plugin-dev-installed = { $path } is inside the plugins folder, so it’s already loaded as an installed plugin.
 settings-plugin-unknown-language = Unknown language { $id }
 settings-plugin-language-limit = Language definition limit reached for { $id }
 settings-plugin-grammar-problem = Highlighting: { $problem }

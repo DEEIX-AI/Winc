@@ -664,12 +664,23 @@ impl App {
         &self.config.plugins_dev
     }
 
+    /// 把目录 `path` 按真实路径登记为开发插件。已登记过时不重复登记。位于插件目录之中时不登记，
+    /// 提示其中的插件已经加载。
     pub(in crate::app) fn register_plugin_folder(&mut self, path: PathBuf) {
-        if !self.plugins_enabled()
-            || !path.is_absolute()
-            || winc_backend::is_remote(&path)
-            || self.config.plugins_dev.contains(&path)
-        {
+        if !self.plugins_enabled() || !path.is_absolute() || winc_backend::is_remote(&path) {
+            return;
+        }
+        let real = |path: &Path| canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let path = real(&path);
+        let root = self.plugins_root();
+        if root.is_some_and(|root| path.starts_with(real(&root))) {
+            let shown = path.display().to_string();
+            let message = t!("settings-plugin-dev-installed", path = shown);
+            self.notify(NoticeKind::Info, message);
+            return;
+        }
+        let registered = &self.config.plugins_dev;
+        if registered.iter().any(|folder| real(folder) == path) {
             return;
         }
         self.config.plugins_dev.push(path);

@@ -754,6 +754,7 @@ settings-plugin-command-output-open-failed = 无法打开命令生成的文件 {
 plugin-command-problems-found = 发现 { $count } 个问题
 settings-plugin-overridden = 已被开发插件覆盖
 settings-plugin-development = 开发
+settings-plugin-dev-installed = { $path } 位于插件目录中，已作为已安装的插件加载。
 settings-plugin-unknown-language = 未知语言 { $id }
 settings-plugin-language-limit = 已达到语言定义容量上限，无法注册 { $id }
 settings-plugin-grammar-problem = 语法高亮：{ $problem }
