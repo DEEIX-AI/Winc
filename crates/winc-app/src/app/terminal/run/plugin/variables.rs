@@ -239,10 +239,10 @@ fn push_shell_value(
 ) -> Option<()> {
     match (kind, delimiter) {
         (ShellKind::Cmd, _) if !safe_cmd_argument(value) => return None,
-        (ShellKind::Cmd, Some(_)) => result.push_str(value),
+        (ShellKind::Cmd, Some(_)) => result.push_str(&msvcrt_quoted(value)),
         (ShellKind::Cmd, None) => {
             result.push('"');
-            result.push_str(value);
+            result.push_str(&msvcrt_quoted(value));
             result.push('"');
         }
         (ShellKind::Nu, Some('"')) => result.push_str(&nu_double(value)),
