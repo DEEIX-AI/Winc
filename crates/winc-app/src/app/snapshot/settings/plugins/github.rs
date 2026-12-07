@@ -9,8 +9,8 @@ use crate::app::plugins::{CommunityError, Token, authorization, resolve, scrub};
 use crate::credentials;
 use crate::web::Failure;
 
-/// 环境变量 `GH_TOKEN` 优先于 `GITHUB_TOKEN`，其后依次是 GitHub CLI 和凭据存储。前面的来源
-/// 找到有效的令牌时不再运行 `gh`，空的或含有空白、换行的值跳过。
+/// 凭据存储中保存的令牌优先，其后依次是环境变量 `GH_TOKEN`、`GITHUB_TOKEN` 和 GitHub CLI。
+/// 前面的来源找到有效的令牌时不再运行 `gh`，空的或含有空白、换行的值跳过。
 #[test]
 fn token_sources_are_tried_in_order() {
     let ran = Cell::new(0);
@@ -21,7 +21,7 @@ fn token_sources_are_tried_in_order() {
             value.map(str::to_owned)
         }
     };
-    let stored = || Some("stored_1".to_owned());
+    let stored = |value: Option<&'static str>| move || value.map(str::to_owned);
     let env = |pairs: &'static [(&'static str, &'static str)]| {
         move |name: &str| {
             (pairs.iter())
@@ -33,12 +33,17 @@ fn token_sources_are_tried_in_order() {
 
     let both = env(&[("GITHUB_TOKEN", "github_2"), ("GH_TOKEN", "gh_1")]);
     assert_eq!(
-        found(resolve(both, gh(Some("cli")), stored)).unwrap(),
+        found(resolve(both, gh(Some("cli")), stored(Some("stored_1")))).unwrap(),
+        "stored_1"
+    );
+    let both = env(&[("GITHUB_TOKEN", "github_2"), ("GH_TOKEN", "gh_1")]);
+    assert_eq!(
+        found(resolve(both, gh(Some("cli")), stored(Some(" \n")))).unwrap(),
         "gh_1"
     );
     let second = env(&[("GH_TOKEN", ""), ("GITHUB_TOKEN", " github_2\n")]);
     assert_eq!(
-        found(resolve(second, gh(Some("cli")), stored)).unwrap(),
+        found(resolve(second, gh(Some("cli")), stored(None))).unwrap(),
         "github_2"
     );
     assert_eq!(ran.get(), 0);
@@ -48,15 +53,11 @@ fn token_sources_are_tried_in_order() {
         ("GITHUB_TOKEN", "a\nAuthorization: x"),
     ]);
     assert_eq!(
-        found(resolve(unusable, gh(Some("gho_cli\n")), stored)).unwrap(),
+        found(resolve(unusable, gh(Some("gho_cli\n")), stored(None))).unwrap(),
         "gho_cli"
     );
-    assert_eq!(
-        found(resolve(env(&[]), gh(None), stored)).unwrap(),
-        "stored_1"
-    );
-    assert_eq!(found(resolve(env(&[]), gh(None), || None)), None);
-    assert_eq!(ran.get(), 3);
+    assert_eq!(found(resolve(env(&[]), gh(None), stored(None))), None);
+    assert_eq!(ran.get(), 2);
 }
 
 /// 只有 `https://api.github.com/` 之下的地址带 `Authorization`，原文地址、相似的主机名和
