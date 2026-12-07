@@ -46,3 +46,24 @@ fn caret_lines_map_back_to_head() {
     assert_eq!(head_line(&hunks, 9), 6);
     assert_eq!(head_line(&hunks, 10), 7);
 }
+
+/// 分支面板拖到比默认宽度宽得多时写得下长分支名：宽度够时按请求的宽度排，超过上限按上限收住；
+/// 详情并排时先让出列表和详情的最小宽度，上限随之降低。
+#[test]
+fn the_branch_panel_can_be_dragged_past_its_default_width() {
+    let editor = Rect::new(0.0, 0.0, 1600.0, 800.0);
+    // 详情收起时只需给提交列表留出最小宽度。
+    let parts = log_parts(editor, (None, 0.0), (Some(1000.0), 1.0));
+    assert_eq!(parts.branches_w, 1000.0);
+    assert_eq!(parts.branches.w, 1000.0);
+    // 超过上限的部分按上限收住。
+    let parts = log_parts(editor, (None, 0.0), (Some(1400.0), 1.0));
+    assert_eq!(parts.branches_w, 1000.0);
+    // 详情并排时先让出列表和详情的最小宽度：1600 − 360 − 300。
+    let parts = log_parts(editor, (Some(300.0), 1.0), (Some(1400.0), 1.0));
+    assert_eq!(parts.branches_w, 940.0);
+    // 更窄的编辑区只剩 `编辑区宽度 - 列表最小宽度 - 详情最小宽度`。
+    let narrow = Rect::new(0.0, 0.0, 1200.0, 800.0);
+    let parts = log_parts(narrow, (Some(300.0), 1.0), (Some(1400.0), 1.0));
+    assert_eq!(parts.branches_w, 540.0);
+}

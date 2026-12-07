@@ -51,7 +51,11 @@ pub(crate) fn details_top(line_height: f32) -> f32 {
 /// 更长的截短，可拖动右边缘加宽。
 pub(crate) const BRANCHES_W: f32 = 200.0;
 /// 拖动后分支面板的最小、最大宽度（逻辑像素）。
-const BRANCHES_RANGE: (f32, f32) = (140.0, 480.0);
+///
+/// 上限是默认宽度的五倍：留出树里各层缩进（各占 [`crate::theme::TREE_INDENT`]）与图标之后，
+/// 仍能写下 `origin/feature/2025-q4-some-long-branch-description` 这类很长的远程分支名。实际
+/// 可见的上限还要受提交列表、详情一栏的最小宽度限制（见 [`log_parts`]）。
+const BRANCHES_RANGE: (f32, f32) = (140.0, 1000.0);
 
 /// 日志标签的几何。
 #[derive(Debug, Clone, Copy, PartialEq)]
