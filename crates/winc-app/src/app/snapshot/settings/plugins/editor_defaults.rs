@@ -107,3 +107,39 @@ fn plugin_editor_defaults_apply_until_the_user_sets_a_value() {
     assert!(!app.prepares_on_save(id));
     delete_for_test(&dir).unwrap();
 }
+
+#[test]
+fn toggling_word_wrap_keeps_plugin_defaults_of_other_languages() {
+    let dir = search_folder("plugin-editor-wrap-toggle");
+    let root = dir.join("plugins");
+    manifest(
+        &root,
+        "acme",
+        r#"{
+            "id":"acme","name":"Acme","version":"1.0.0","winc":">=0.2.0",
+            "contributes":{"languages":[{"language":"markdown","editor":{"wordWrap":true}}]}
+        }"#,
+    );
+    let file = dir.join("a.md");
+    winc_backend::fs::write(&file, b"word\n").unwrap();
+    let mut app = app_with(&file, false);
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("acme".into(), true);
+    app.state.approve_plugin("acme", "1.0.0", &[]);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
+    let wraps = |app: &mut App, language: &str| {
+        app.use_language(app.editor.find_language(language).unwrap());
+        app.word_wrap_on()
+    };
+
+    assert!(!wraps(&mut app, "python"));
+    app.toggle_word_wrap();
+    assert!(app.word_wrap_on());
+    assert!(wraps(&mut app, "markdown"));
+    app.toggle_word_wrap();
+    assert!(!app.word_wrap_on() && !app.editor.active().unwrap().is_wrapping());
+    assert!(wraps(&mut app, "python"));
+    assert!(!wraps(&mut app, "markdown"));
+    assert_eq!(app.config.word_wrap, None);
+    delete_for_test(&dir).unwrap();
+}
