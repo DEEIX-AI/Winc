@@ -18,12 +18,13 @@ fn plugin_context_uses_clicked_file_folder_and_tab() {
     let mut editor = winc_editor::Editor::default();
     editor.workspace = Some(winc_editor::Workspace::open(&root).unwrap());
     let tab = editor.open(&other);
+    editor.documents[tab].selection = winc_core::Selection::new(0, 2);
     let tab = editor.documents[tab].id;
     editor.open(&active);
     editor.active_mut().unwrap().selection = winc_core::Selection::new(4, 7);
     let mut app = App::for_test(editor, Config::default());
 
-    for (target, path, parent, name, stem, line) in [
+    for (target, path, parent, name, stem, line, selection) in [
         (
             PluginTarget::File(&active),
             &active,
@@ -31,6 +32,7 @@ fn plugin_context_uses_clicked_file_folder_and_tab() {
             "active.rs",
             "active",
             Some("2"),
+            Some("two"),
         ),
         (
             PluginTarget::File(&other),
@@ -39,6 +41,7 @@ fn plugin_context_uses_clicked_file_folder_and_tab() {
             "other.txt",
             "other",
             None,
+            Some("ot"),
         ),
         (
             PluginTarget::Tab(tab),
@@ -47,6 +50,7 @@ fn plugin_context_uses_clicked_file_folder_and_tab() {
             "other.txt",
             "other",
             None,
+            Some("ot"),
         ),
         (
             PluginTarget::Folder(&folder),
@@ -54,6 +58,7 @@ fn plugin_context_uses_clicked_file_folder_and_tab() {
             folder.as_path(),
             "some.dir",
             "some.dir",
+            None,
             None,
         ),
     ] {
@@ -75,7 +80,7 @@ fn plugin_context_uses_clicked_file_folder_and_tab() {
         );
         assert_eq!(
             context.value(ContextVariable::SelectionText).as_deref(),
-            Some("two")
+            selection
         );
     }
 
