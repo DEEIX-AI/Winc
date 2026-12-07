@@ -201,3 +201,20 @@ fn plugin_script_permissions_cover_only_the_declared_direct_start() {
     let issue = Issue::from(Reason::Uncovered("sh".into())).at("command");
     assert_eq!(plugin.problems, [expect::named("commands", 2, "b", issue)]);
 }
+
+#[test]
+fn nearest_markers_are_single_names_and_anchor_the_working_folder() {
+    let plugin = parse(
+        r#"["process"]"#,
+        r#"{"commands":[
+            {"id":"a","title":"A","command":"go test ./...","cwd":"${file:nearest:go.mod}/cmd",
+                "in":"terminal"},
+            {"id":"b","title":"B","command":"tool ${file:nearest:a/b}","in":"terminal"}
+        ]}"#,
+    );
+    assert_eq!(plugin.commands.len(), 1);
+    let issue = Issue::from(Reason::BadNearest("a/b".into()))
+        .marking("${file:nearest:a/b}")
+        .at("command");
+    assert_eq!(plugin.problems, [expect::named("commands", 2, "b", issue)]);
+}

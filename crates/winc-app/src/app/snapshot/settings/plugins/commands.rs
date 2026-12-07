@@ -231,6 +231,34 @@ fn plugin_folder_variables_point_into_the_installed_plugin() {
 }
 
 #[test]
+fn nearest_markers_are_looked_up_above_the_file_before_the_command_runs() {
+    let dir = search_folder("plugin-nearest-marker");
+    let nested = dir.join("pkg").join("src");
+    winc_backend::fs::create_dir_all(&nested).unwrap();
+    winc_backend::fs::write(dir.join("pkg").join("package.json"), "{}").unwrap();
+    let file = nested.join("a.ts");
+    winc_backend::fs::write(&file, "x").unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_path(&file);
+    enable(
+        &mut app,
+        &dir,
+        r#"[{"id":"run","title":"Run","command":"tool","args":["${file:nearest:package.json}"],
+            "cwd":"${file:nearest:Cargo.toml}","shell":false,"in":"background"},
+            {"id":"miss","title":"Miss","command":"tool ${file:nearest:deno.json}",
+            "in":"background"}]"#,
+    );
+    assert!(app.run_plugin_command(0));
+    let config = &app.plugin_command_runs.background[0].entry.config;
+    assert_eq!(config.args, [dir.join("pkg").to_str().unwrap()]);
+    assert_eq!(config.cwd.as_deref(), dir.to_str());
+    assert!(!app.run_plugin_command(1));
+    assert!(app.notices.take_text().unwrap().contains("deno.json"));
+    assert_eq!(app.plugin_command_runs.background.len(), 1);
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
 fn queued_terminal_runs_survive_setting_changes_and_report_removal() {
     let dir = search_folder("plugin-queued-run");
     let path = dir.join("main.txt");
