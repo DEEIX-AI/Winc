@@ -297,3 +297,52 @@ fn a_development_checkout_leaves_the_installed_approval_alone() {
     assert!(on(&app));
     delete_for_test(&dir).unwrap();
 }
+
+/// 开发插件关闭时新声明的权限记为等待允许，不当作撤销。开启插件时提示允许这些权限。
+#[test]
+fn pending_permissions_of_a_development_plugin_are_asked_when_it_is_turned_on() {
+    let dir = search_folder("plugin-dev-pending");
+    let root = dir.join("plugins");
+    let dev = dir.join("source");
+    let write = |version: &str, permissions: &str| {
+        let json = format!(
+            r#"{{"id":"acme.wait","name":"Wait","version":"{version}","winc":">=0.2.0",
+            "permissions":{permissions}}}"#
+        );
+        winc_backend::fs::create_dir_all(&dev).unwrap();
+        winc_backend::fs::write(dev.join("plugin.json"), json.as_bytes()).unwrap();
+    };
+    write("1.0.0", "[]");
+    let mut app = plugin_app(&dir, &root);
+    app.config.plugins_dev = vec![dev.clone()];
+    let key = winc_config::ApprovalKey {
+        id: "acme.wait",
+        development: Some(&dev),
+    };
+    app.state.approve_plugin(key, "1.0.0", &[]);
+
+    write("1.1.0", r#"["process"]"#);
+    reload(&mut app, &root);
+    assert!(app.notices.is_empty());
+    let process = [winc_config::plugin::Permission::Process];
+    assert_eq!(
+        app.state.plugin_pending(key, "1.1.0", &process),
+        Some(&process[..])
+    );
+
+    app.settings_toggle(Setting::Plugin(0));
+    let expected = t!(
+        "settings-plugin-new-permissions",
+        name = "Wait",
+        permissions = process[0].label()
+    );
+    let notice = app.notices.top().unwrap();
+    assert_eq!(notice.text, expected);
+    let id = notice.id;
+    app.run_notice_action(id);
+    assert_eq!(
+        app.state.plugin_grants(key, "1.1.0", &process),
+        Some(&process[..])
+    );
+    delete_for_test(&dir).unwrap();
+}
