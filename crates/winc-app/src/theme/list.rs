@@ -123,6 +123,24 @@ impl BuiltIn {
             .expect("每种外观都应包含内置主题")
     }
 
+    /// 返回外观为 `dark` 的内置主题中卡片底色与 `card` 最接近的一个。
+    ///
+    /// 为背景图设计的「幕」系列不参与比较。没有给出底色时返回该外观的默认主题。
+    pub(super) fn closest(dark: bool, card: Option<Color>) -> &'static Self {
+        let Some(card) = card else {
+            return Self::default_for(dark);
+        };
+        let distance = |theme: &Self| {
+            let c = theme.tokens.card;
+            (c.r - card.r).powi(2) + (c.g - card.g).powi(2) + (c.b - card.b).powi(2)
+        };
+        BUILT_INS
+            .iter()
+            .filter(|theme| theme.tokens.dark == dark && !theme.id.starts_with("veil-"))
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+            .unwrap_or_else(|| Self::default_for(dark))
+    }
+
     /// 从给定的基本颜色生成配色，再应用此主题的调整。
     pub(super) fn build(&self, tokens: Tokens) -> Palette {
         let palette = Palette::build(tokens);
