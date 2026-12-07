@@ -19,7 +19,7 @@ const PLUGIN_DIR: &str = "${plugin:dir}";
 pub enum Permission {
     /// 可以启动任意程序。
     Process,
-    /// 只允许启动指定名称的程序。
+    /// 只允许启动指定名称、按 `PATH` 查找的程序。
     Program(String),
     /// 只允许不经 shell 直接启动指定的程序，参数须以指定的几项开头。
     Invocation {
@@ -318,19 +318,19 @@ fn covered(
     let Some(program) = program() else {
         return false;
     };
-    let program = program_name(&program, windows);
-    if windows && (program.is_empty() || program.contains(':')) {
+    // 程序名权限只覆盖按 `PATH` 查找的程序名。写成路径的程序可能是插件或项目自带的文件。
+    if program.is_empty() || program.contains(['/', '\\']) || (windows && program.contains(':'))
+    {
         return false;
     }
     permissions.iter().any(|permission| {
         let Permission::Program(name) = permission else {
             return false;
         };
-        let name = program_name(name, windows);
         if windows {
-            windows_program(program).eq_ignore_ascii_case(&windows_program(name))
+            windows_program(&program).eq_ignore_ascii_case(&windows_program(name))
         } else {
-            program == name
+            program == *name
         }
     })
 }
