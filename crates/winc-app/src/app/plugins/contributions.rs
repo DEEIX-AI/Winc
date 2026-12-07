@@ -212,6 +212,22 @@ impl Contributions {
                 lookup,
                 problems,
             );
+            let conditions = plugin
+                .conditions()
+                .flat_map(|when| when.languages.iter().flatten());
+            let outputs = plugin
+                .commands
+                .iter()
+                .filter_map(|command| match &command.output {
+                    plugin::CommandOutput::NewDocument { language } => language.as_ref(),
+                    _ => None,
+                });
+            for id in conditions.chain(outputs) {
+                let message = t!("settings-plugin-unknown-language", id = id.as_str());
+                if lookup(id).is_none() && !problems.contains(&message) {
+                    problems.push(message);
+                }
+            }
             let saved = config.plugins_settings.get(&plugin.id);
             for setting in &plugin.settings {
                 if setting.rejected(saved).is_some() {
