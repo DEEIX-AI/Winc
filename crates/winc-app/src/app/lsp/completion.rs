@@ -368,6 +368,11 @@ impl App {
             }
             start -= 1;
         }
+        let language = doc.highlighter.language().id;
+        if self.snippets_for_language(language) {
+            start = (self.snippet_word_start(language, rope, (start, head), PREFIX_CHARS))
+                .unwrap_or(start);
+        }
         Some(Cursor {
             doc: doc.id,
             revision: doc.revision,

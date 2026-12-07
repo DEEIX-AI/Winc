@@ -596,6 +596,43 @@ impl App {
         })
     }
 
+    /// 返回光标 `head` 前能作为片段前缀输入的最长一段的起点，`word` 是标识符的起点。
+    ///
+    /// 片段前缀可以含 `-` 和 `.`：标识符前紧接着这两种字符时，向前取由字母、数字和 `_$-.` 组成、
+    /// 总长不超过 `limit` 个字符的一段，依次尝试这一段的开头和其中每个 `-`、`.` 之后的位置，
+    /// 返回第一个是语言 `language` 某个片段前缀开头的位置。没有这样的位置时返回 `None`。
+    pub(in crate::app) fn snippet_word_start(
+        &self,
+        language: &str,
+        rope: &ropey::Rope,
+        (word, head): (usize, usize),
+        limit: usize,
+    ) -> Option<usize> {
+        let joins = |c: char| c == '-' || c == '.';
+        if !word
+            .checked_sub(1)
+            .and_then(|at| rope.get_char(at))
+            .is_some_and(joins)
+        {
+            return None;
+        }
+        let mut wide = word;
+        let mut chars = rope.chars_at(word);
+        while head - wide < limit
+            && chars
+                .prev()
+                .is_some_and(|c| c.is_alphanumeric() || joins(c) || c == '_' || c == '$')
+        {
+            wide -= 1;
+        }
+        (wide..word)
+            .filter(|&at| at == wide || rope.get_char(at - 1).is_some_and(joins))
+            .find(|&at| {
+                let query = rope.slice(at..head).to_string().to_lowercase();
+                self.snippet_completions(language, &query).next().is_some()
+            })
+    }
+
     pub(in crate::app) fn snippet_completions<'a>(
         &'a self,
         language: &str,
