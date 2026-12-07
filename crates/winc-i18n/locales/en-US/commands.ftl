@@ -448,8 +448,9 @@ cmd-cli-plugin-packed =
        *[other] Packed { $count } files into { $path }
     }
 cmd-cli-plugin-new-needs-id = new requires a plugin ID, such as acme.tools
-cmd-cli-plugin-new-invalid-id = Invalid plugin ID “{ $id }”: use lowercase letters, digits, “.”, “-” and “_”, and don’t end it with “.”
-cmd-cli-plugin-new-created = Created { $path }. Load it in Winc with Settings → Plugins → Load Development Plugin.
+cmd-cli-plugin-new-invalid-id = Invalid plugin ID “{ $id }”: use lowercase letters, digits, “.”, “-” and “_”, don’t end it with “.”, and don’t start it with a Windows device name such as con, aux or com1
+cmd-cli-plugin-new-extra-argument = Unexpected argument “{ $arg }”: new takes one plugin ID
+cmd-cli-plugin-new-created = Created { $path }. Load it in Winc with Settings → Plugins → Add Plugin → Load Development Plugin.
 cmd-cli-plugin-import-needs-folder = import-vscode requires a VS Code extension folder
 cmd-cli-plugin-import-unreadable = Can’t read the extension folder “{ $path }”: { $error }
 cmd-cli-plugin-import-no-manifest = package.json isn’t a JSON object

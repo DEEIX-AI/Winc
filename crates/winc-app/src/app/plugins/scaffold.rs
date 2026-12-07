@@ -156,6 +156,7 @@ pub(super) fn create(folder: &Path, id: &str, name: &str) -> Result<PathBuf, Str
 }
 
 /// 按插件标识 `id` 拟定的名称：取最后一个点号之后的部分，按 `-` 和 `_` 分词，各词首字母大写。
+/// 这一部分没有可用的词时用标识本身。
 pub(super) fn default_name(id: &str) -> String {
     let last = id.rsplit('.').next().unwrap_or(id);
     let words = last.split(['-', '_']).filter(|word| !word.is_empty());
@@ -167,6 +168,9 @@ pub(super) fn default_name(id: &str) -> String {
             })
         })
         .collect();
+    if words.is_empty() {
+        return id.to_owned();
+    }
     words.join(" ")
 }
 

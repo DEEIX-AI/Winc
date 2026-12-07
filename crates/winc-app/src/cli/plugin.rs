@@ -131,7 +131,10 @@ fn parse_verb(verb: Verb, args: &[OsString]) -> Result<Command, String> {
         }
         if folder.is_some() {
             let arg = arg.to_string_lossy();
-            let message = t!("cmd-cli-plugin-extra-argument", arg = arg.as_ref());
+            let message = match verb {
+                Verb::New => t!("cmd-cli-plugin-new-extra-argument", arg = arg.as_ref()),
+                _ => t!("cmd-cli-plugin-extra-argument", arg = arg.as_ref()),
+            };
             return Err(with_usage(&message));
         }
         folder = Some(PathBuf::from(arg));
