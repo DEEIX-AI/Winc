@@ -325,7 +325,6 @@ pub(crate) struct ActionButton {
     pub(crate) label: &'static str,
     /// 标签前是否画加号：主题的保存、替换、取消三个按钮没有。
     pub(crate) plus: bool,
-    aligned: bool,
 }
 
 impl ActionButton {
@@ -348,20 +347,12 @@ impl ActionButton {
                 | Setting::PluginForgetInputs(_)
                 | Setting::PluginResetAll(_)
         );
-        Self {
-            label,
-            plus,
-            aligned: plus
-                || matches!(
-                    setting,
-                    Setting::PluginEditInputs(_) | Setting::PluginForgetInputs(_)
-                ),
-        }
+        Self { label, plus }
     }
 
     /// 标签左端到按钮左边的距离（逻辑像素）：有加号时让出加号和 7.5 的间距。
     pub(crate) fn text_inset(&self) -> f32 {
-        if self.aligned {
+        if self.plus {
             SETTINGS_INSET + Self::PLUS / 2.0 + 7.5
         } else {
             SETTINGS_INSET
