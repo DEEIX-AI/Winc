@@ -436,7 +436,19 @@ impl Listed {
             }
             Setting::Plugin(index) => {
                 let text = self.plugin_details.get(index).map_or("", String::as_str);
-                let room = description_room(row, control);
+                // 有可用更新时说明止于「更新」按钮左侧，与绘制时相同。
+                let update = self
+                    .plugin_details_page
+                    .get(index)
+                    .is_some_and(|page| page.update);
+                let room = match update {
+                    true => {
+                        let text_w = measure(t!("settings-plugin-update"), SettingsText::Label);
+                        plugin_update_button(control, control.x - 8.0, text_w)
+                    }
+                    false => control,
+                };
+                let room = description_room(row, room);
                 let lines = crate::layout::wrap_text(text, room, |line| {
                     measure(line, SettingsText::Description)
                 });
