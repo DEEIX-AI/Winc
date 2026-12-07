@@ -99,7 +99,7 @@ pub(in crate::app::plugins) fn load_icons(folder: &Path, plugin: &mut Plugin) ->
 #[derive(Debug)]
 pub struct IconResult {
     pub(super) requested: Instant,
-    pub(super) masks: [Vec<Option<Arc<Pixels>>>; 2],
+    pub(super) masks: [Vec<Option<Arc<Pixels>>>; ButtonLocation::COUNT],
 }
 
 pub(super) fn tinted(mask: &Pixels, color: Color) -> Pixels {

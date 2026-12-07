@@ -203,7 +203,7 @@ struct BarButton {
 pub(super) struct Interface {
     menus: Vec<Entry>,
     menu_locations: [Vec<usize>; 5],
-    buttons: [Vec<BarButton>; 2],
+    buttons: [Vec<BarButton>; ButtonLocation::COUNT],
     /// 各条件 `projectFiles` 中的全部路径。
     pub(super) project_files: BTreeSet<String>,
     /// 各输入 `default` 中的全部候选路径。
@@ -258,7 +258,7 @@ impl Interface {
         }
         for (index, installed, plugin) in plugins {
             super::candidates::add_candidates(&mut out.candidates, &plugin.inputs);
-            let mut counts = [0; 2];
+            let mut counts = [0; ButtonLocation::COUNT];
             for (row, button) in plugin.buttons.iter().enumerate() {
                 let Some(target) = Target::resolve(&button.target, all) else {
                     notes[index].push(invalid("buttons", &button.target));

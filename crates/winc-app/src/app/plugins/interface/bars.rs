@@ -6,7 +6,7 @@ use winc_preview::image::Pixels;
 use super::icons::{ICON_EDGE, tinted};
 use super::selection::SelectionKey;
 use super::*;
-use crate::theme::{BUTTON, TAB_GAP};
+use crate::theme::{BUTTON, BUTTON_SMALL, TAB_GAP};
 
 type ButtonId = (ButtonLocation, usize);
 
@@ -44,12 +44,13 @@ pub(in crate::app) struct WindowInterface {
     /// 最近一次检查根目录时查找的候选路径。
     pub(super) root_candidates: BTreeSet<super::super::candidates::Candidate>,
     context: Option<ButtonContext>,
-    buttons: [Vec<VisibleButton>; 2],
+    buttons: [Vec<VisibleButton>; ButtonLocation::COUNT],
     tab_rects: Vec<(Rect, usize)>,
+    toolbar_rects: Vec<(Rect, usize)>,
     pressed: Option<ButtonId>,
     scale: u32,
     icon_request: Option<Instant>,
-    masks: [Vec<Option<Arc<Pixels>>>; 2],
+    masks: [Vec<Option<Arc<Pixels>>>; ButtonLocation::COUNT],
     appearance: Option<(Color, Color, f32, f32, u64)>,
 }
 
@@ -82,6 +83,7 @@ impl App {
             ui.icon_request = None;
             ui.buttons.iter_mut().for_each(Vec::clear);
             ui.tab_rects.clear();
+            ui.toolbar_rects.clear();
             ui.masks.iter_mut().for_each(Vec::clear);
             ui.pressed = None;
             let active = &plugins.active.interface;
@@ -210,7 +212,7 @@ impl App {
                     .take(super::BAR_BUTTONS)
                     .collect()
             };
-            let buttons = [make(0), make(1)];
+            let buttons = std::array::from_fn(make);
             if let Some(plugins) = &mut self.plugins {
                 let ui = &mut plugins.interface;
                 if ui.context.as_ref().map(|old| old.doc) != context.as_ref().map(|new| new.doc) {
@@ -279,17 +281,22 @@ impl App {
             .map_or(&[], |p| p.interface.buttons[bar as usize].as_slice())
     }
 
-    pub(crate) fn plugin_tab_rects(&self) -> &[(Rect, usize)] {
-        if self.showing_background_pane() {
-            &[]
-        } else {
-            self.plugins
+    pub(crate) fn plugin_button_rects(&self, bar: ButtonLocation) -> &[(Rect, usize)] {
+        match bar {
+            ButtonLocation::StatusBar => &self.hits.plugin_status,
+            _ if self.showing_background_pane() => &[],
+            ButtonLocation::TabBar => self
+                .plugins
                 .as_ref()
-                .map_or(&[], |plugins| plugins.interface.tab_rects.as_slice())
+                .map_or(&[], |plugins| plugins.interface.tab_rects.as_slice()),
+            ButtonLocation::Toolbar => self
+                .plugins
+                .as_ref()
+                .map_or(&[], |plugins| plugins.interface.toolbar_rects.as_slice()),
         }
     }
 
-    pub(in crate::app) fn place_plugin_tab_buttons(&mut self) {
+    pub(in crate::app) fn place_plugin_buttons(&mut self) {
         if self.showing_background_pane() {
             return;
         }
@@ -297,35 +304,53 @@ impl App {
             return;
         };
         let ui = &mut plugins.interface;
-        ui.tab_rects.clear();
-        let tabs = &mut self.layout.tabs;
-        for button in &ui.buttons[ButtonLocation::TabBar as usize] {
-            if tabs.w < button.width + BUTTON * 3.0 {
-                break;
-            }
-            let rect = Rect::new(
-                tabs.right() - button.width,
-                tabs.y + (tabs.h - BUTTON) / 2.0,
-                button.width,
+        let bar = self.layout.plugin_toolbar;
+        let mut toolbar = bar.inset(TAB_GAP, 0.0);
+        for (location, area, rects, reserve, height) in [
+            (
+                ButtonLocation::TabBar,
+                &mut self.layout.tabs,
+                &mut ui.tab_rects,
+                BUTTON * 3.0,
                 BUTTON,
-            );
-            tabs.w -= button.width + TAB_GAP;
-            ui.tab_rects.push((rect, button.index));
+            ),
+            (
+                ButtonLocation::Toolbar,
+                &mut toolbar,
+                &mut ui.toolbar_rects,
+                0.0,
+                BUTTON_SMALL.min(bar.h),
+            ),
+        ] {
+            rects.clear();
+            if height <= 0.0 {
+                continue;
+            }
+            for button in &ui.buttons[location as usize] {
+                if area.w < button.width + reserve {
+                    break;
+                }
+                let rect = Rect::new(
+                    area.right() - button.width,
+                    area.y + (area.h - height) / 2.0,
+                    button.width,
+                    height,
+                );
+                area.w -= button.width + TAB_GAP;
+                rects.push((rect, button.index));
+            }
         }
     }
 
     /// 返回位于该点的插件按钮。只返回当前显示列表中的按钮，按钮区域尚未随列表更新时也是如此。
     pub(in crate::app) fn plugin_button_at(&self, x: f32, y: f32) -> Option<ButtonId> {
         let hit =
-            |hits: &[(Rect, usize)]| hits.iter().find(|(r, _)| r.contains(x, y)).map(|(_, i)| *i);
-        hit(self.plugin_tab_rects())
-            .map(|index| (ButtonLocation::TabBar, index))
+            |bar| crate::layout::hit(self.plugin_button_rects(bar), x, y).map(|index| (bar, index));
+        hit(ButtonLocation::TabBar)
+            .or_else(|| hit(ButtonLocation::Toolbar))
             .or_else(|| {
                 (self.status_bar_shown() && !self.vim_prompt_open())
-                    .then(|| {
-                        hit(&self.hits.plugin_status)
-                            .map(|index| (ButtonLocation::StatusBar, index))
-                    })
+                    .then(|| hit(ButtonLocation::StatusBar))
                     .flatten()
             })
             .filter(|&(bar, index)| {
@@ -380,10 +405,7 @@ impl App {
         bar: ButtonLocation,
         index: usize,
     ) -> Option<(Rect, String)> {
-        let hits = match bar {
-            ButtonLocation::TabBar => self.plugin_tab_rects(),
-            ButtonLocation::StatusBar => &self.hits.plugin_status,
-        };
+        let hits = self.plugin_button_rects(bar);
         let rect = hits.iter().find(|(_, i)| *i == index)?.0;
         let button = self
             .visible_plugin_buttons(bar)

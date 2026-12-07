@@ -62,11 +62,16 @@ use workspace::top_bar::{draw_top_bar, draw_window_controls};
 /// 侧栏收起时其矩形位于窗口之外。
 pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
     let (l, p) = (&app.layout, &*app.palette);
+    let content = app.panes.card.unwrap_or_else(|| {
+        let editor = l.editor;
+        let h = l.plugin_toolbar.h;
+        Rect::new(editor.x, editor.y - h, editor.w, editor.h + h)
+    });
     [
         (l.sidebar, p.sidebar_bg),
         (l.top_bar, p.editor_bg),
         // 拆分后编辑区只是前台窗格的那一块：底色铺满整个卡片。
-        (app.panes.card.unwrap_or(l.editor), p.editor_bg),
+        (content, p.editor_bg),
     ]
 }
 
@@ -90,6 +95,7 @@ fn draw_editor(app: &mut App, frame: &mut Frame<'_>) {
 fn draw_pane(app: &mut App, frame: &mut Frame<'_>, front: bool) {
     draw_top_bar(app, frame);
     if front {
+        plugin_buttons::draw_toolbar(app, frame);
         app.sync_merge_panes();
     }
     draw_editor(app, frame);

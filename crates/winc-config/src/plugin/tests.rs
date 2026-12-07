@@ -616,6 +616,25 @@ fn plugin_menu_and_button_manifest_validation() {
 }
 
 #[test]
+fn plugin_toolbar_button_location_parses() {
+    let raw = r#"{
+        "id":"acme.tools","name":"Tools","version":"1.0.0","winc":">=0.2.0",
+        "contributes":{"buttons":[
+            {"command":"copy","where":"toolbar","title":"Copy",
+             "when":{"languages":["markdown"]}}
+        ]}
+    }"#;
+    let plugin = Plugin::parse(raw, "0.2.500").unwrap();
+    assert!(plugin.problems.is_empty());
+    assert_eq!(plugin.buttons.len(), 1);
+    assert_eq!(plugin.buttons[0].location, ButtonLocation::Toolbar);
+    assert_eq!(
+        plugin.buttons[0].when.languages.as_deref().unwrap(),
+        ["markdown"]
+    );
+}
+
+#[test]
 fn plugin_inputs_parse_all_types_and_drop_invalid_entries() {
     let raw = r#"{
         "id":"acme.cpp","name":"C++ Tools","version":"1.0.0","winc":">=0.2.0",

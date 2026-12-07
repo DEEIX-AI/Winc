@@ -44,6 +44,13 @@ pub enum ButtonLocation {
     TabBar,
     /// 状态栏。
     StatusBar,
+    /// 标签栏下方的插件工具栏。
+    Toolbar,
+}
+
+impl ButtonLocation {
+    /// 插件按钮栏的数量。
+    pub const COUNT: usize = Self::Toolbar as usize + 1;
 }
 
 /// 插件菜单项及其显示条件。
@@ -125,6 +132,7 @@ impl Button {
             {
                 "tabBar" => ButtonLocation::TabBar,
                 "statusBar" => ButtonLocation::StatusBar,
+                "toolbar" => ButtonLocation::Toolbar,
                 _ => return None,
             },
             title,

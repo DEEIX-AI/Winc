@@ -143,7 +143,7 @@ impl App {
         let l = &self.layout;
         let mut controls = vec![self.tabs.new_tab];
         controls.extend(self.tabs.list);
-        controls.extend(self.plugin_tab_rects().iter().map(|&(rect, _)| rect));
+        controls.extend(self.plugin_button_rects(TabBar).iter().map(|&(r, _)| r));
         controls.extend(
             self.hits
                 .tabs

@@ -18,6 +18,7 @@ use std::time::Instant;
 use winit::event::{MouseButton, MouseScrollDelta, TouchPhase};
 use winit::window::CursorIcon;
 
+use winc_config::plugin::ButtonLocation::TabBar;
 use winc_core::{Lines, Selection, movement};
 
 use crate::app::{

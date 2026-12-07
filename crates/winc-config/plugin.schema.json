@@ -187,7 +187,7 @@
           "items": { "$ref": "#/$defs/menu" }
         },
         "buttons": {
-          "description": "Buttons on the tab bar or the status bar.",
+          "description": "Buttons on the tab bar, status bar or plugin toolbar.",
           "type": "array",
           "items": { "$ref": "#/$defs/button" }
         },
@@ -699,8 +699,8 @@
           "minLength": 1
         },
         "where": {
-          "description": "Bar that shows the button.",
-          "enum": ["tabBar", "statusBar"]
+          "description": "Bar that shows the button. The plugin toolbar is below the tab bar and appears when the active document has at least one visible toolbar button.",
+          "enum": ["tabBar", "statusBar", "toolbar"]
         },
         "title": {
           "description": "Button text and tooltip.",

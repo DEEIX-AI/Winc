@@ -2,6 +2,8 @@
 
 use super::*;
 
+use winc_config::plugin::ButtonLocation;
+
 use crate::app::scroll::set_scroll_line;
 
 /// 预览滚动测量中每帧滚动的距离（逻辑像素）。
@@ -414,27 +416,8 @@ impl App {
             (true, false) => 1,
             (true, true) => 2,
         };
-        // ⌘P 面板高度随结果数变化：至少一行（显示「正在整理文件…」「没有匹配」），最多
-        // `PICKER_MAX_ROWS` 行，且不能延伸到状态栏。
-        let picker_rows = if self.overlays.picker.open {
-            let room =
-                (h - status_height - TOP_BAR_END - BAR_HEIGHT - 2.0 * PICKER_PAD - 16.0).max(0.0);
-            let most = ((room / PICKER_ROW).floor() as usize).clamp(1, PICKER_MAX_ROWS);
-            self.overlays.picker.hits.len().clamp(1, most)
-        } else {
-            0
-        };
         let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
-        self.layout = Layout::compute(
-            w,
-            h,
-            panel,
-            shown,
-            rows,
-            picker_rows,
-            self.gutter_width(),
-            status_height,
-        );
+        self.layout = Layout::compute(w, h, panel, shown, rows, self.gutter_width(), status_height);
         // 缩略图的行高取整到物理像素，行与行之间不出现半个像素的接缝；至少两个物理像素，微缩
         // 字形才有笔画可见。
         self.layout.minimap_row_height = (MINIMAP_ROW * scale).floor().max(2.0) / scale;
@@ -460,6 +443,26 @@ impl App {
         }
         self.sync_plugin_selection();
         self.sync_plugin_buttons();
+        if !self.showing_background_pane()
+            && !self
+                .visible_plugin_buttons(ButtonLocation::Toolbar)
+                .is_empty()
+        {
+            self.layout.reserve_plugin_toolbar();
+        }
+        // 快速打开面板至少显示一行，最多显示 `PICKER_MAX_ROWS` 行，且不能延伸到状态栏。
+        if self.overlays.picker.open {
+            let bar = self.layout.plugin_toolbar;
+            let top = if bar.y == TOP_BAR_END {
+                bar.bottom()
+            } else {
+                TOP_BAR_END
+            };
+            let room = (h - status_height - top - BAR_HEIGHT - 2.0 * PICKER_PAD - 16.0).max(0.0);
+            let most = ((room / PICKER_ROW).floor() as usize).clamp(1, PICKER_MAX_ROWS);
+            self.layout
+                .place_picker(self.overlays.picker.hits.len().clamp(1, most), top);
+        }
         self.place_editor_parts();
         // 依附于触发位置的浮层在终端、窗格都排好以后再放。
         self.place_places();
@@ -489,7 +492,7 @@ impl App {
         self.place_preview_button();
         self.place_browser_button();
         self.place_run_button();
-        self.place_plugin_tab_buttons();
+        self.place_plugin_buttons();
         self.place_split();
         self.place_merge_panes();
         self.place_minimap();

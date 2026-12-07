@@ -5,14 +5,28 @@ use winc_config::plugin::ButtonLocation;
 use super::*;
 use crate::app::plugins::{ICON_EDGE, VisibleButton};
 
-pub(super) fn draw_tab_buttons(app: &App, frame: &mut Frame<'_>) {
-    let bar = ButtonLocation::TabBar;
+pub(super) fn draw_placed_buttons(
+    app: &App,
+    frame: &mut Frame<'_>,
+    bar: ButtonLocation,
+    area: Rect,
+) {
     let buttons = app.visible_plugin_buttons(bar);
-    for &(button, index) in app.plugin_tab_rects() {
+    for &(button, index) in app.plugin_button_rects(bar) {
         if let Some(content) = buttons.iter().find(|entry| entry.index == index) {
-            draw(app, frame, bar, content, button, app.layout.top_bar);
+            draw(app, frame, bar, content, button, area);
         }
     }
+}
+
+pub(super) fn draw_toolbar(app: &App, frame: &mut Frame<'_>) {
+    let bar = app.layout.plugin_toolbar;
+    if bar.h <= 0.0 {
+        return;
+    }
+    let line = Rect::new(bar.x, bar.y, bar.w, 1.0_f32.min(bar.h));
+    frame.rect(line, app.palette.separator);
+    draw_placed_buttons(app, frame, ButtonLocation::Toolbar, bar);
 }
 
 pub(super) fn draw_status_buttons(

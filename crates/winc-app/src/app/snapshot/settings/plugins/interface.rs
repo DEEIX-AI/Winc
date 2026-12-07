@@ -1,6 +1,7 @@
 //! 插件菜单和栏按钮的呈现及操作。
 
 use winc_config::plugin::ButtonLocation;
+use winit::window::Theme;
 
 use super::*;
 use crate::app::input::context_menu::{MenuEntry, MenuTarget};
@@ -43,7 +44,8 @@ fn plugin_buttons_draw_click_and_follow_project_and_document() {
     app.state.approve_plugin("bars", "1.0.0", &[]);
     app.receive_plugins(Some(Arc::new(PluginCatalog::load(plugins, &[], || true))));
     paint(&mut app);
-    assert_eq!(app.plugin_tab_rects().len(), 1);
+    let tab = ButtonLocation::TabBar;
+    assert_eq!(app.plugin_button_rects(tab).len(), 1);
     assert!(
         app.visible_plugin_buttons(ButtonLocation::TabBar)[0]
             .pixels
@@ -59,7 +61,10 @@ fn plugin_buttons_draw_click_and_follow_project_and_document() {
     });
     shoot_if_asked(&mut app, "plugin-buttons-both-bars");
     assert_eq!(app.hits.plugin_status.len(), 1);
-    for rect in [app.plugin_tab_rects()[0].0, app.hits.plugin_status[0].0] {
+    for rect in [
+        app.plugin_button_rects(tab)[0].0,
+        app.hits.plugin_status[0].0,
+    ] {
         let doc = app.editor.active_mut().unwrap();
         doc.selection = winc_core::Selection::point(0);
         click(&mut app, centre(rect));
@@ -73,12 +78,143 @@ fn plugin_buttons_draw_click_and_follow_project_and_document() {
     app.editor
         .choose_active_language(winc_syntax::by_id("text").unwrap());
     paint(&mut app);
-    assert!(app.plugin_tab_rects().is_empty());
+    assert!(app.plugin_button_rects(tab).is_empty());
     assert_eq!(app.hits.plugin_status.len(), 1);
     app.open_path(&dir.join("a.txt"));
     shoot_if_asked(&mut app, "plugin-buttons-unmatched");
-    assert!(app.plugin_tab_rects().is_empty());
+    assert!(app.plugin_button_rects(tab).is_empty());
     assert!(app.hits.plugin_status.is_empty());
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
+fn plugin_toolbar_tracks_the_active_document_and_runs_buttons() {
+    use crate::theme::{BUTTON, PLUGIN_TOOLBAR_HEIGHT, TAB_GAP};
+
+    let dir = sample_folder("plugin-toolbar");
+    let plugins = dir.join("plugins");
+    manifest(
+        &plugins,
+        "tools",
+        r#"{
+            "id":"tools","name":"Tools","version":"1.0.0","winc":">=0.2.0",
+            "contributes":{"buttons":[
+                {"command":"selectAll","where":"toolbar","title":"Select All",
+                 "icon":"select.svg","when":{"languages":["rust"]}},
+                {"command":"selectAll","where":"toolbar","title":"Select Source",
+                 "when":{"languages":["rust"]}}
+            ]}
+        }"#,
+    );
+    winc_backend::fs::write(
+        plugins.join("tools/select.svg"),
+        br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+              <path d="M2 2H14V14H2Z"/>
+            </svg>"#,
+    )
+    .unwrap();
+
+    let mut app = app_with(&dir.join("a.txt"), false);
+    let unmatched = app.editor.active.unwrap();
+    app.open_path(&dir.join("short.rs"));
+    let matching = app.editor.active.unwrap();
+    paint_once(&mut app);
+    let original = app.layout.editor;
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("tools".into(), true);
+    app.state.approve_plugin("tools", "1.0.0", &[]);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(plugins, &[], || true))));
+    paint_once(&mut app);
+
+    let bar = app.layout.plugin_toolbar;
+    let location = ButtonLocation::Toolbar;
+    assert_eq!((bar.x, bar.y, bar.w), (original.x, original.y, original.w));
+    assert_eq!(bar.y, app.layout.tabs.bottom());
+    assert_eq!(bar.h, PLUGIN_TOOLBAR_HEIGHT);
+    assert_eq!(app.layout.editor.y, bar.bottom());
+    assert_eq!(app.layout.text.y, bar.bottom());
+    assert_eq!(app.layout.editor.bottom(), original.bottom());
+    let &[(icon, 0), (text, 1)] = app.plugin_button_rects(location) else {
+        panic!("插件工具栏缺少按清单顺序排列的按钮");
+    };
+    assert_eq!(icon.w, BUTTON);
+    assert_eq!(icon.right() + TAB_GAP, bar.right());
+    assert!(text.right() <= icon.x);
+    for (theme, name) in [
+        (Theme::Light, "plugin-toolbar-matching"),
+        (Theme::Dark, "plugin-toolbar-matching-dark"),
+    ] {
+        app.set_theme(theme);
+        shoot_if_asked(&mut app, name);
+        #[cfg(unix)]
+        {
+            assert!(near(
+                pixel(&app, (bar.x + 12.0, centre(bar).1)),
+                app.palette.editor_bg
+            ));
+            assert!(near(pixel(&app, centre(icon)), app.palette.text_muted));
+        }
+    }
+    app.set_theme(Theme::Light);
+
+    let (x, y) = centre(icon);
+    app.on_mouse_move(x, y);
+    assert_eq!(app.pointer.hover, Hover::PluginButton(location, 0));
+    assert!(app.pointer.hover.has_tooltip());
+    let tip = Some((icon, "Select All".to_owned()));
+    assert_eq!(app.plugin_button_tooltip(location, 0), tip);
+    #[cfg(unix)]
+    assert_eq!(crate::view::tests::tooltip(&app), tip);
+    assert!(app.editor.active().unwrap().selection.is_empty());
+    app.on_mouse_down(MouseButton::Left);
+    assert!(app.plugin_button_pressed(location, 0));
+    app.on_mouse_up(MouseButton::Left);
+    assert!(!app.editor.active().unwrap().selection.is_empty());
+    assert_eq!(
+        app.history.commands.first(),
+        Some(&crate::keymap::Action::SelectAll)
+    );
+
+    app.activate_tab(unmatched);
+    paint_once(&mut app);
+    assert_eq!(app.layout.plugin_toolbar.h, 0.0);
+    assert_eq!(app.layout.editor, original);
+    assert_eq!(app.plugin_button_at(x, y), None);
+    shoot_if_asked(&mut app, "plugin-toolbar-unmatched");
+
+    app.activate_tab(matching);
+    paint_once(&mut app);
+    assert_eq!(app.layout.plugin_toolbar, bar);
+    app.editor.show_log("Git Log");
+    app.editor
+        .choose_active_language(winc_syntax::by_id("rust").unwrap());
+    paint_once(&mut app);
+    assert_eq!(app.layout.plugin_toolbar.h, 0.0);
+    assert!(app.plugin_button_rects(location).is_empty());
+
+    app.activate_tab(matching);
+    app.editor
+        .choose_active_language(winc_syntax::by_id("text").unwrap());
+    paint_once(&mut app);
+    assert_eq!(app.layout.plugin_toolbar.h, 0.0);
+    assert_eq!(app.layout.editor, original);
+    assert!(app.plugin_button_rects(location).is_empty());
+
+    app.editor
+        .choose_active_language(winc_syntax::by_id("rust").unwrap());
+    app.run_action(crate::keymap::Action::SplitDown);
+    paint_once(&mut app);
+    let [upper, lower] = app.panes.rects[..] else {
+        panic!("缺少上下拆分的窗格");
+    };
+    assert_eq!(app.layout.plugin_toolbar.y, lower.tabs.bottom());
+    assert_eq!(app.layout.editor.y, lower.editor.y + bar.h);
+    assert_eq!(app.plugin_button_rects(location).len(), 2);
+    app.with_pane(upper.id, |app| {
+        assert_eq!(app.layout.plugin_toolbar.h, 0.0);
+        assert_eq!(app.layout.editor, upper.editor);
+        assert!(app.plugin_button_rects(location).is_empty());
+    });
     delete_for_test(&dir).unwrap();
 }
 
@@ -145,8 +281,9 @@ fn plugin_bars_show_the_first_four_matching_buttons() {
             .collect()
     };
 
-    assert_eq!(titles(&mut app, ButtonLocation::TabBar), ["Run f"]);
-    let last = app.plugin_tab_rects()[0].0;
+    let tab = ButtonLocation::TabBar;
+    assert_eq!(titles(&mut app, tab), ["Run f"]);
+    let last = app.plugin_button_rects(tab)[0].0;
     app.open_path(&dir.join("short.rs"));
     assert_eq!(titles(&mut app, ButtonLocation::TabBar), ["Run a"]);
     assert!(titles(&mut app, ButtonLocation::StatusBar).is_empty());
@@ -164,7 +301,11 @@ fn plugin_bars_show_the_first_four_matching_buttons() {
         titles(&mut app, ButtonLocation::TabBar),
         ["Run b", "Run c", "Run d", "Run e"]
     );
-    let shown: Vec<_> = app.plugin_tab_rects().iter().map(|&(_, i)| i).collect();
+    let shown: Vec<_> = app
+        .plugin_button_rects(tab)
+        .iter()
+        .map(|&(_, i)| i)
+        .collect();
     assert_eq!(shown, [1, 2, 3, 4]);
     assert!(app.plugin_button_at(last.x + 1.0, last.y + 1.0) == Some((ButtonLocation::TabBar, 1)));
     assert!(titles(&mut app, ButtonLocation::StatusBar).is_empty());
