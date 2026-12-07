@@ -105,6 +105,7 @@ impl Listed {
             items.extend([
                 Setting::InstallPlugin,
                 Setting::InstallDevelopmentPlugin,
+                Setting::NewPlugin,
                 Setting::OpenPluginsFolder,
             ]);
             return vec![Section { title: None, items }];
@@ -340,4 +341,22 @@ pub(crate) fn plugin_detail_lines(
 ) -> Vec<&str> {
     let room = (row.w - SETTINGS_INSET * 2.0).max(0.0);
     crate::layout::wrap_text(text, room, measure)
+}
+
+/// 若下一项是插件作用域说明行，则取出并返回该行，同时把 `y` 下移一行说明的高度。
+pub(super) fn take_scope_row(
+    items: &mut std::iter::Peekable<std::vec::IntoIter<Setting>>,
+    x: f32,
+    w: f32,
+    y: &mut f32,
+) -> Option<SettingRow> {
+    let setting =
+        items.next_if(|s| matches!(s, Setting::PluginGlobalScope | Setting::PluginProject))?;
+    let row = Rect::new(x, *y - 2.0, w, SETTINGS_DESC_LINE);
+    *y += SETTINGS_DESC_LINE + 4.0;
+    Some(SettingRow {
+        setting,
+        row,
+        control: row,
+    })
 }

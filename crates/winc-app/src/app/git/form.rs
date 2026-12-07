@@ -43,6 +43,8 @@ pub(crate) enum FormKind {
     Clone(super::clone::CloneForm),
     /// 从 Git 地址安装或更新插件。
     PluginGit(crate::app::plugins::PluginGitForm),
+    /// 新建插件：标识、名称、位置，见 [`crate::app::plugins`]。
+    NewPlugin,
     /// 添加远程仓库，或修改 `editing` 的地址。
     Remote { editing: Option<String> },
     /// 在 Git 日志中转到一个提交：输入提交号、分支名或标签名。
@@ -122,6 +124,7 @@ impl FormKind {
             | FormKind::Branch { .. }
             | FormKind::Clone(_)
             | FormKind::PluginGit(_)
+            | FormKind::NewPlugin
             | FormKind::Transfer(_)
             | FormKind::Rebase(_) => None,
         }
@@ -426,7 +429,7 @@ impl App {
         let window = self.layout.window;
         let dialog = self.overlays.form_dialog.as_ref();
         match dialog.map(|d| &d.kind) {
-            Some(FormKind::Clone(_)) => {
+            Some(FormKind::Clone(_) | FormKind::NewPlugin) => {
                 DialogLayout::clone_form(window, dialog.map_or(0.0, confirm_shown))
             }
             Some(FormKind::PluginGit(_)) => {
@@ -485,6 +488,7 @@ impl App {
             FormKind::Rebase(form) => self.rebase_plan(form, dialog.name.text()),
             FormKind::Clone(form) => self.clone_plan(form),
             FormKind::PluginGit(_) => self.plugin_git_plan(dialog),
+            FormKind::NewPlugin => self.new_plugin_plan(dialog),
             FormKind::Remote { editing } => {
                 self.remote_plan(editing.as_deref(), dialog.name.text(), dialog.second.text())
             }
@@ -719,6 +723,10 @@ impl App {
             self.submit_plugin_git();
             return;
         }
+        if matches!(dialog.kind, FormKind::NewPlugin) {
+            self.submit_new_plugin();
+            return;
+        }
         if matches!(dialog.kind, FormKind::GoToRevision) {
             let revision = dialog.name.text().trim().to_owned();
             self.close_form_dialog();
@@ -777,6 +785,7 @@ impl App {
             FormKind::Question(..)
             | FormKind::Connect
             | FormKind::PluginGit(_)
+            | FormKind::NewPlugin
             | FormKind::GoToRevision
             | FormKind::CompareRevision { .. }
             | FormKind::RenameGroup(_)
@@ -1163,7 +1172,7 @@ impl App {
         chosen.is_some() && chosen == self.git.remotes.get(i).map(String::as_str)
     }
 
-    /// 目录按钮选好了目录：工作树建在它下面，克隆到它下面。
+    /// 目录按钮选好了目录：工作树建在它下面，克隆到它下面，新建的插件目录也建在它下面。
     pub(in crate::app) fn worktree_folder_picked(&mut self, folder: PathBuf) {
         if let Some(dialog) = &mut self.overlays.form_dialog {
             dialog.folder = Some(folder);

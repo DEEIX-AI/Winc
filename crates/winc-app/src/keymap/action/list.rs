@@ -24,6 +24,7 @@ pub const ACTIONS: &[Action] = {
         RecentNotices,
         KeyboardShortcuts,
         RecordKeys,
+        NewPlugin,
         Format,
         FormatSelection,
         Fix,

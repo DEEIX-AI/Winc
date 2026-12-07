@@ -658,6 +658,7 @@ impl Setting {
             S::ExportSettings | S::ImportSettings => SettingsPage::General,
             S::InstallPlugin
             | S::InstallDevelopmentPlugin
+            | S::NewPlugin
             | S::OpenPluginsFolder
             | S::Plugin(_)
             | S::PluginHeader(_)

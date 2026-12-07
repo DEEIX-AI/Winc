@@ -237,6 +237,7 @@ impl Setting {
             | Setting::CancelTheme
             | Setting::InstallPlugin
             | Setting::InstallDevelopmentPlugin
+            | Setting::NewPlugin
             | Setting::OpenPluginsFolder
             | Setting::PluginEditInputs(_)
             | Setting::PluginForgetInputs(_)

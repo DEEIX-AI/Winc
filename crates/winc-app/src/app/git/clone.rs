@@ -54,7 +54,7 @@ fn check_target(dir: &Path) -> CloneTarget {
 }
 
 /// 返回当前用户的主目录；相应的环境变量未设置时返回 `None`。
-fn home_dir() -> Option<PathBuf> {
+pub(in crate::app) fn home_dir() -> Option<PathBuf> {
     let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     std::env::var_os(name).map(PathBuf::from)
 }

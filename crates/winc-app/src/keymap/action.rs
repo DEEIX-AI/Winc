@@ -30,6 +30,8 @@ pub enum Action {
     RecentNotices,
     KeyboardShortcuts,
     RecordKeys,
+    /// 新建插件：填写标识、名称和位置后生成插件目录，并登记为开发插件。
+    NewPlugin,
 
     NewFile,
     NewWindow,

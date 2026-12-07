@@ -108,6 +108,7 @@ impl App {
             }
             RecordKeys if self.settings.open => self.toggle_recording(),
             RecordKeys => return false,
+            NewPlugin => self.open_new_plugin_dialog(),
 
             NewFile => self.new_file(),
             NewWindow => self.new_window(None),

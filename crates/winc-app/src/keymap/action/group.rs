@@ -23,6 +23,7 @@ impl Action {
             | RecentNotices
             | KeyboardShortcuts
             | RecordKeys
+            | NewPlugin
             | InstallShellCommand
             | UninstallShellCommand => Group::General,
             NewFile
@@ -429,7 +430,7 @@ impl Action {
             | Action::PreviousError
             | Action::SendToTerminal => Some(Module::Terminal),
             Action::RemoteConnect | Action::RemoteDisconnect => Some(Module::Remote),
-            Action::InsertSnippet => Some(Module::Plugins),
+            Action::InsertSnippet | Action::NewPlugin => Some(Module::Plugins),
             Action::LspStart
             | Action::LspStop
             | Action::LspRestart

@@ -416,6 +416,8 @@ pub enum Setting {
     InstallPlugin,
     /// 登记开发插件。
     InstallDevelopmentPlugin,
+    /// 新建插件并登记为开发插件。
+    NewPlugin,
     /// 用文件管理器打开插件目录。
     OpenPluginsFolder,
     /// 第几项已安装的插件。
@@ -696,6 +698,7 @@ impl Setting {
             | S::ImportSettings
             | S::InstallPlugin
             | S::InstallDevelopmentPlugin
+            | S::NewPlugin
             | S::PluginHeader(_)
             | S::PluginGear(_)
             | S::PluginBreadcrumb
@@ -896,6 +899,7 @@ impl Setting {
             Setting::PluginsModule => t!("settings-plugins-module"),
             Setting::InstallPlugin => t!("settings-plugin-install"),
             Setting::InstallDevelopmentPlugin => t!("settings-plugin-install-development"),
+            Setting::NewPlugin => t!("settings-plugin-new"),
             Setting::OpenPluginsFolder => t!("settings-plugins-open-folder"),
             Setting::Plugin(_)
             | Setting::PluginHeader(_)
@@ -1347,18 +1351,7 @@ impl SettingsLayout {
                 headings.push((line, title));
                 y += SETTINGS_TITLE;
             }
-            if let Some(setting @ (Setting::PluginGlobalScope | Setting::PluginProject)) =
-                items.peek().copied()
-            {
-                let _ = items.next();
-                let row = Rect::new(x, y - 2.0, group_w, SETTINGS_DESC_LINE);
-                rows.push(SettingRow {
-                    setting,
-                    row,
-                    control: row,
-                });
-                y += SETTINGS_DESC_LINE + 4.0;
-            }
+            rows.extend(plugins::take_scope_row(&mut items, x, group_w, &mut y));
             // 正在输入的「添加请求头…」作为组的最后一行，右侧是输入框。
             let (in_group, below): (Vec<Setting>, Vec<Setting>) =
                 items.partition(|&s| s.control() != SettingControl::Action || editing == Some(s));

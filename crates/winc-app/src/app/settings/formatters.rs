@@ -577,6 +577,7 @@ impl App {
         let (target, anchor) = match setting {
             Setting::InstallPlugin => (MenuTarget::InstallPlugin, row.row.inset(4.0, 4.0)),
             Setting::InstallDevelopmentPlugin => return self.pick(Pick::DevelopmentPluginFolder),
+            Setting::NewPlugin => return self.open_new_plugin_dialog(),
             Setting::CommunityBack => return self.close_community_plugins(),
             Setting::CommunityRefresh | Setting::CommunityRetry => {
                 if !self.community_loading() {

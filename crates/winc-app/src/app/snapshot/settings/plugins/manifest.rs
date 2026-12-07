@@ -42,7 +42,7 @@ fn write_manifest(folder: &Path, schema: bool) -> PathBuf {
 }
 
 /// 当前文档的清单诊断：字符范围、是否为错误。
-fn winc_problems(app: &App) -> Vec<(std::ops::Range<usize>, bool)> {
+pub(super) fn winc_problems(app: &App) -> Vec<(std::ops::Range<usize>, bool)> {
     let doc = app.editor.active().unwrap();
     doc.plugin_diagnostics(0..usize::MAX)
         .filter(|(_, item)| item.source.as_deref() == Some("Winc"))

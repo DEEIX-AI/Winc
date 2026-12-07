@@ -60,6 +60,8 @@ pub enum PluginOperation {
     },
     /// 插件目录已打开。
     Opened,
+    /// 新建插件的结果：规范化后的插件目录，或失败的原因。
+    Created(Result<PathBuf, String>),
 }
 
 pub(super) fn invalid() -> String {
@@ -588,7 +590,7 @@ impl App {
         }
     }
 
-    fn run_plugin_operation(
+    pub(super) fn run_plugin_operation(
         &mut self,
         work: impl FnOnce() -> Result<PluginOperation, String> + Send + 'static,
     ) {
@@ -632,6 +634,7 @@ impl App {
                 self.refresh_plugins();
                 self.save_config();
             }
+            Ok(PluginOperation::Created(result)) => self.new_plugin_created(result),
             Ok(_) => {}
             Err(error) => self.notify(NoticeKind::Error, error),
         }

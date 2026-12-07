@@ -24,6 +24,7 @@ mod locales;
 mod platforms;
 pub(in crate::app) mod problems;
 pub(crate) mod save_commands;
+mod scaffold;
 pub(crate) mod secrets;
 mod settings;
 mod shortcuts;

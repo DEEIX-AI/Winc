@@ -131,7 +131,9 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         | FormKind::AddRepository => {
             return draw_question(app, frame, layout);
         }
-        FormKind::Clone(_) | FormKind::PluginGit(_) => return draw_clone(app, frame, layout),
+        FormKind::Clone(_) | FormKind::PluginGit(_) | FormKind::NewPlugin => {
+            return draw_clone(app, frame, layout);
+        }
         FormKind::Rebase(ref form) if form.message_only() => {
             return draw_reword(app, frame, layout);
         }
@@ -793,7 +795,7 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     };
     let (hover, focus, plan) = (dialog.hover, dialog.focus, app.form_plan(dialog));
     let (running, error) = (dialog.running.is_some(), dialog.error.clone());
-    let (title, placeholder, plugin_git) = match &dialog.kind {
+    let (title, placeholder, first) = match &dialog.kind {
         FormKind::PluginGit(form) => (
             if form.update.is_some() {
                 t!("settings-plugin-git-update-title")
@@ -801,14 +803,21 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
                 t!("settings-plugin-git-title")
             },
             t!("settings-plugin-git-url-placeholder"),
-            true,
+            t!("git-clone-url"),
+        ),
+        FormKind::NewPlugin => (
+            t!("settings-plugin-new-title"),
+            t!("settings-plugin-new-id-placeholder"),
+            t!("settings-plugin-new-id"),
         ),
         _ => (
             t!("git-clone-title"),
             t!("git-clone-url-placeholder"),
-            false,
+            t!("git-clone-url"),
         ),
     };
+    let plugin_git = matches!(dialog.kind, FormKind::PluginGit(_));
+    let new_plugin = matches!(dialog.kind, FormKind::NewPlugin);
     let card = layout.card;
     frame.rounded(card, RADIUS_CARD, p.editor_bg);
     let header = layout.header;
@@ -826,7 +835,7 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     draw_button(frame, p, close, card, closing, false);
     icons::close(frame, center(close), 7.0, p.text_muted, close);
     let labels = [
-        t!("git-clone-url"),
+        first,
         t!("common-dialog-name"),
         t!("common-dialog-location"),
     ];
@@ -851,7 +860,11 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         placeholder,
     );
     if layout.second.w > 0.0 {
-        let hint = app.clone_name_hint();
+        let hint = if new_plugin {
+            t!("settings-plugin-new-name-placeholder").to_owned()
+        } else {
+            app.clone_name_hint()
+        };
         draw_field(app, frame, layout.second, DialogPart::Second, &plan, &hint);
     }
     if let Some((rect, change)) = layout.location {
@@ -867,7 +880,10 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         hover,
     );
     // 克隆中主按钮显示总进度：按比例铺强调色；进度还没开始（远端计数、压缩）时写「正在克隆…」。
-    let progress = if plugin_git {
+    // 新建插件没有进度，生成期间主按钮置灰。
+    let progress = if new_plugin {
+        None
+    } else if plugin_git {
         app.plugin_git_progress()
     } else {
         app.clone_progress()
@@ -879,7 +895,7 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
             draw_progress_button(app, frame, layout.confirm, &text, fraction);
         }
         None => {
-            let confirm = if running {
+            let confirm = if running && !new_plugin {
                 t!("git-clone-running")
             } else {
                 plan.confirm

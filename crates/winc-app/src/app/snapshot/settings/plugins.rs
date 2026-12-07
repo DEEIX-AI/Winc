@@ -12,6 +12,7 @@ mod locales;
 mod manifest;
 mod page;
 mod problems;
+mod scaffold;
 mod secrets;
 mod snippets;
 mod when;

@@ -23,6 +23,7 @@ impl Action {
             RecentNotices => "Recent Notices",
             KeyboardShortcuts => "Keyboard Shortcuts",
             RecordKeys => "Record Keys",
+            NewPlugin => "Plugins: New Plugin…",
             NewFile => "New File",
             NewWindow => "New Window",
             ReloadFromDisk => "Reload All from Disk",
