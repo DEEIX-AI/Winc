@@ -71,13 +71,12 @@ impl App {
                 .is_some_and(|server| server.client.is_none() && server.error.is_some())
     }
 
-    /// `key` 的程序是否位于服务器根目录或其上级目录中插件指定的存放程序的目录里。
+    /// `key` 的程序是否是查找时在插件指定的存放程序的目录里找到的。
     fn project_lsp_program(&self, key: &ServerKey) -> bool {
-        let Some(active) = self.contributions() else {
-            return false;
-        };
-        let program = winc_editor::shell::lsp_local_path(&key.root, &key.program);
-        (active.lsp_bins()).any(|bins| winc_editor::format::in_local_bin(&program, &key.root, bins))
+        self.lsp
+            .probes
+            .values()
+            .any(|probe| probe.found_in_project(key))
     }
 
     /// 记下用户为该项目启用了 `key`，之后需要时直接启动。

@@ -598,12 +598,6 @@ impl Contributions {
     ) -> Option<(&Vec<String>, &str)> {
         tool_on(&self.lsp, id, program_platform(path))
     }
-
-    /// 插件语言服务器指定的全部存放程序的目录。
-    pub(in crate::app) fn lsp_bins(&self) -> impl Iterator<Item = &[String]> {
-        let entries = self.lsp.values().flatten();
-        entries.filter_map(|(.., bins)| bins.as_deref())
-    }
 }
 
 impl App {

@@ -99,9 +99,19 @@ struct Found {
     server: Result<ServerKey, String>,
     /// 改用包含该文件的运行中服务器之前查找到的服务器；未改用时为 `None`。
     own: Option<ServerKey>,
+    /// 程序是在插件指定的存放程序的目录中找到的，来自项目。
+    project: bool,
 }
 
 impl Probe {
+    /// `key` 是否是在插件指定的存放程序的目录中找到的服务器。
+    fn found_in_project(&self, key: &ServerKey) -> bool {
+        (self.servers.iter()).any(|found| {
+            found.project
+                && (found.server.as_ref().ok() == Some(key) || found.own.as_ref() == Some(key))
+        })
+    }
+
     /// 按顺序返回查找到的服务器。
     fn keys(&self) -> impl Iterator<Item = &ServerKey> {
         self.servers
@@ -279,14 +289,19 @@ impl App {
             let mut servers: Vec<Found> = (commands.into_iter())
                 .map(|command| {
                     let root = root.clone().ok_or_else(|| t!("lsp-unavailable").to_owned());
+                    let mut project = false;
                     let server = root.and_then(|root| {
                         let resolved = match command {
                             Some(command) if plugin => {
                                 shell.lsp_plugin_program(language, &root, command, bins.as_deref())
                             }
-                            _ => shell.lsp_program(language, &root, command),
+                            _ => shell
+                                .lsp_program(language, &root, command)
+                                .map(|(program, args)| (program, args, false)),
                         };
-                        let (program, args) = resolved.map_err(|error| error.to_string())?;
+                        let (program, args, from_project) =
+                            resolved.map_err(|error| error.to_string())?;
+                        project |= from_project;
                         let key = ServerKey {
                             root,
                             program,
@@ -304,7 +319,11 @@ impl App {
                             _ => key,
                         })
                     });
-                    Found { server, own: None }
+                    Found {
+                        server,
+                        own: None,
+                        project,
+                    }
                 })
                 .collect();
             // Vue 服务器的脚本功能由带插件的 TypeScript 服务器提供，与之同时运行。
@@ -324,7 +343,11 @@ impl App {
             {
                 let server = vue::companion(&shell, &key.root, &key.program)
                     .map(|key| key.configured(&settings));
-                servers.push(Found { server, own: None });
+                servers.push(Found {
+                    server,
+                    own: None,
+                    project: false,
+                });
             }
             Probe {
                 id,

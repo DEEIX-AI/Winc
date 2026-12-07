@@ -673,14 +673,6 @@ pub(crate) fn find_in_bins(
     search_project(&mut Files::default(), name, dir, exact, Some(bins)).map(|(path, _)| path)
 }
 
-/// 程序 `program` 是否位于 `root` 或其某一级上级目录中插件指定的目录 `bins` 里。
-pub fn in_local_bin(program: &Path, root: &Path, bins: &[String]) -> bool {
-    let bins = local_bins(bins, true);
-    program.parent().is_some_and(|folder| {
-        (root.ancestors()).any(|level| bins.iter().any(|bin| level.join(bin) == folder))
-    })
-}
-
 /// 项目内存放可执行程序的目录（相对于每一级目录）。
 ///
 /// Windows 上 Python 虚拟环境的程序位于 `Scripts` 中。

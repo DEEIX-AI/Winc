@@ -196,7 +196,7 @@ impl App {
                     (Some(command), Some((folder, _, bins))) => LspCheck {
                         program: shell
                             .lsp_plugin_program(key.0, folder, command, bins.as_deref())
-                            .map(|(program, _)| program)
+                            .map(|(program, ..)| program)
                             .map_err(|error| error.to_string()),
                         server: winc_lsp::server_with_command(key.0, command),
                         version: VersionCheck::Skipped,

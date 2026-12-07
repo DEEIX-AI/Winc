@@ -118,7 +118,7 @@ impl Shell {
     /// 在项目所在主机上解析插件的语言服务器命令。
     ///
     /// 插件给出 `bins` 时，先在服务器根目录 `root` 及其各级上级目录中按这些目录查找程序，找不到
-    /// 再按 `PATH` 查找。
+    /// 再按 `PATH` 查找。返回程序、参数，以及程序是否在这些目录中找到、来自项目。
     ///
     /// # Errors
     ///
@@ -129,11 +129,14 @@ impl Shell {
         root: &Path,
         configured: &str,
         bins: Option<&[String]>,
-    ) -> io::Result<(PathBuf, Vec<String>)> {
-        if let Some(found) = bins.and_then(|bins| local_bin_program(root, configured, bins)) {
-            return Ok(found);
+    ) -> io::Result<(PathBuf, Vec<String>, bool)> {
+        if let Some((program, args)) =
+            bins.and_then(|bins| local_bin_program(root, configured, bins))
+        {
+            return Ok((program, args, true));
         }
-        self.lsp_program_mode(language, root, Some(configured), true)
+        let (program, args) = self.lsp_program_mode(language, root, Some(configured), true)?;
+        Ok((program, args, false))
     }
 
     fn lsp_program_mode(
