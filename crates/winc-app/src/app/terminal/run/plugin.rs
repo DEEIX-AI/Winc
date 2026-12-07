@@ -126,9 +126,14 @@ impl App {
         let kind = plugin_shell(&folder, shell);
         if !command.broad
             && matches!(kind, ShellKind::Posix | ShellKind::Fish | ShellKind::Wsl)
-            && winc_config::plugin::plain_program(&command.command.run.command)
-                .is_some_and(|program| program.contains('\\'))
+            && let Some(program) = winc_config::plugin::plain_program(&command.command.run.command)
+            && program.contains('\\')
         {
+            let message = t!(
+                "settings-plugin-command-backslash",
+                program = program.as_str()
+            );
+            self.notify(NoticeKind::Error, message.to_owned());
             return false;
         }
         let home = (winc_backend::locate(&folder).is_none() && kind != ShellKind::Wsl)
@@ -152,7 +157,7 @@ impl App {
             Reference::Context(variable) => at.value(variable),
             Reference::Unknown(_) => None,
         };
-        let Some(mut config) = variables::resolve(
+        let resolved = variables::resolve(
             &command.command.run,
             &folder,
             kind,
@@ -160,22 +165,22 @@ impl App {
             (at.file_dir(), at.root),
             at.targets.iter().map(PathBuf::as_path).chain(at.file),
             |key| inputs.get(key).and_then(|item| item.folder.as_deref()),
-        ) else {
-            self.notify(
-                NoticeKind::Error,
-                t!("settings-plugin-command-values").to_owned(),
-            );
-            return false;
+        );
+        let mut config = match resolved {
+            Ok(config) => config,
+            Err(unresolved) => {
+                self.notify(NoticeKind::Error, unresolved.message());
+                return false;
+            }
         };
         if at.platform == Some(Platform::Windows) {
             let approved = (!command.broad)
                 .then(|| winc_config::plugin::plain_program(&command.command.run.command))
                 .flatten();
             let Some(line) = windows::command(&config.command, kind, approved.as_deref()) else {
-                self.notify(
-                    NoticeKind::Error,
-                    t!("settings-plugin-command-values").to_owned(),
-                );
+                let declared = command.command.run.command.as_str();
+                let message = t!("settings-plugin-command-program", command = declared);
+                self.notify(NoticeKind::Error, message.to_owned());
                 return false;
             };
             config.command = line;

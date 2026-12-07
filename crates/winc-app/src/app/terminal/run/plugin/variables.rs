@@ -2,6 +2,31 @@
 
 use super::*;
 
+/// 插件命令无法展开的原因。
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Unresolved {
+    /// 引用没有可用的值，内容为引用的写法，例如 `${file:path}`。
+    Missing(String),
+    /// 值无法在所用的 shell 中原样写出，内容为引用或参数的写法。
+    Unsafe(String),
+    /// 工作目录不符合路径规则，内容为替换后的写法。
+    Cwd(String),
+}
+
+impl Unresolved {
+    /// 返回向用户说明原因的提示。
+    pub(super) fn message(&self) -> String {
+        match self {
+            Unresolved::Missing(name) => {
+                t!("settings-plugin-command-missing", name = name.as_str())
+            }
+            Unresolved::Unsafe(name) => t!("settings-plugin-command-unsafe", name = name.as_str()),
+            Unresolved::Cwd(cwd) => t!("settings-plugin-command-cwd", cwd = cwd.as_str()),
+        }
+        .to_owned()
+    }
+}
+
 pub(super) fn resolve<'a, 'b>(
     run: &RunConfig,
     base: &Path,
@@ -10,7 +35,8 @@ pub(super) fn resolve<'a, 'b>(
     (file_dir, root): (Option<&Path>, Option<&Path>),
     targets: impl Iterator<Item = &'b Path> + Clone,
     mut input_folder: impl FnMut(&str) -> Option<&'a Path>,
-) -> Option<RunConfig> {
+) -> Result<RunConfig, Unresolved> {
+    let missing = |name: &str| Unresolved::Missing(name.to_owned());
     let mut config = run.clone();
     config.command = shell_command(&run.command, kind, &mut get, targets.clone())?;
     config.args.clear();
@@ -20,44 +46,72 @@ pub(super) fn resolve<'a, 'b>(
             "${files:names}" => Some(ContextVariable::FilesNames),
             _ => None,
         };
-        if let Some(variable) = variable {
-            config
-                .args
-                .extend(target_values(variable, targets.clone())?);
+        let values = if let Some(variable) = variable {
+            target_values(variable, targets.clone()).ok_or_else(|| missing(argument))?
         } else {
-            config.args.push(substitute(argument, &mut get)?);
+            vec![substitute_named(argument, &mut get)?]
+        };
+        if kind == ShellKind::Cmd && !values.iter().all(|value| safe_cmd_argument(value)) {
+            return Err(Unresolved::Unsafe(argument.clone()));
         }
-    }
-    if kind == ShellKind::Cmd
-        && !config
-            .args
-            .iter()
-            .all(|argument| safe_cmd_argument(argument))
-    {
-        return None;
+        config.args.extend(values);
     }
     for (_, value) in &mut config.env {
-        *value = substitute(value, &mut get)?;
+        *value = substitute_named(value, &mut get)?;
     }
     if let Some(cwd) = &run.cwd {
+        let invalid = |tail: &str| Unresolved::Cwd(tail.to_owned());
         let (anchor, tail) = if let Some(tail) = cwd.strip_prefix("${file:dir}") {
-            (file_dir?, anchored_tail(tail)?)
+            let anchor = file_dir.ok_or_else(|| missing("${file:dir}"))?;
+            (anchor, anchored_tail(tail).ok_or_else(|| invalid(cwd))?)
         } else if let Some(tail) = cwd.strip_prefix("${project:root}") {
-            (root?, anchored_tail(tail)?)
+            let anchor = root.ok_or_else(|| missing("${project:root}"))?;
+            (anchor, anchored_tail(tail).ok_or_else(|| invalid(cwd))?)
         } else if let Some((folder, tail)) = input_cwd_anchor(cwd, &mut input_folder) {
-            (folder, anchored_tail(tail)?)
+            (folder, anchored_tail(tail).ok_or_else(|| invalid(cwd))?)
         } else {
             (base, cwd.as_str())
         };
-        let tail = substitute(tail, &mut get)?;
+        let tail = substitute_named(tail, &mut get)?;
         let dir = if tail == "." {
             anchor.to_path_buf()
         } else {
-            anchor.join(relative_path(&tail)?)
+            anchor.join(relative_path(&tail).ok_or_else(|| invalid(&tail))?)
         };
-        config.cwd = Some(dir.to_str()?.to_owned());
+        config.cwd = Some(dir.to_str().ok_or_else(|| invalid(&tail))?.to_owned());
     }
-    Some(config)
+    Ok(config)
+}
+
+/// 同 [`winc_config::plugin::references`]，变量另附写法，例如 `${setting:path}`。
+fn named_references(text: &str) -> impl Iterator<Item = (&str, Option<(Reference<'_>, &str)>)> {
+    let mut offset = 0;
+    winc_config::plugin::references(text).map(move |(before, reference)| {
+        offset += before.len();
+        let reference = reference.map(|reference| {
+            let rest = &text[offset..];
+            let name = &rest[..rest.find('}').map_or(rest.len(), |end| end + 1)];
+            offset += name.len();
+            (reference, name)
+        });
+        (before, reference)
+    })
+}
+
+/// 同 [`substitute`]，变量没有值时返回写明该变量的错误。
+fn substitute_named(
+    text: &str,
+    mut get: impl FnMut(Reference<'_>) -> Option<String>,
+) -> Result<String, Unresolved> {
+    let mut output = String::with_capacity(text.len());
+    for (before, reference) in named_references(text) {
+        output.push_str(before);
+        if let Some((reference, name)) = reference {
+            let value = get(reference).ok_or_else(|| Unresolved::Missing(name.to_owned()))?;
+            output.push_str(&value);
+        }
+    }
+    Ok(output)
 }
 
 fn input_cwd_anchor<'a, 'b>(
@@ -101,11 +155,11 @@ fn shell_command<'a>(
     kind: ShellKind,
     mut get: impl FnMut(Reference<'_>) -> Option<String>,
     targets: impl Iterator<Item = &'a Path> + Clone,
-) -> Option<String> {
+) -> Result<String, Unresolved> {
     let mut result = String::with_capacity(text.len());
     let mut delimiter = None;
     let mut escaped = false;
-    for (before, reference) in winc_config::plugin::references(text) {
+    for (before, reference) in named_references(text) {
         result.push_str(before);
         for c in before.chars() {
             if escaped {
@@ -128,24 +182,29 @@ fn shell_command<'a>(
                 delimiter = Some(c);
             }
         }
-        if let Some(reference) = reference {
+        if let Some((reference, name)) = reference {
+            let unsafe_value = || Unresolved::Unsafe(name.to_owned());
             if escaped {
-                return None;
+                return Err(unsafe_value());
             }
+            let missing = || Unresolved::Missing(name.to_owned());
             if let Reference::Context(
                 variable @ (ContextVariable::FilesPaths | ContextVariable::FilesNames),
             ) = reference
             {
-                for (index, value) in target_values(variable, targets.clone())?.iter().enumerate() {
+                let values = target_values(variable, targets.clone()).ok_or_else(missing)?;
+                for (index, value) in values.iter().enumerate() {
                     if index != 0 {
                         result.extend(delimiter);
                         result.push(' ');
                         result.extend(delimiter);
                     }
-                    push_shell_value(&mut result, value, kind, delimiter)?;
+                    push_shell_value(&mut result, value, kind, delimiter)
+                        .ok_or_else(unsafe_value)?;
                 }
             } else {
-                push_shell_value(&mut result, &get(reference)?, kind, delimiter)?;
+                let value = get(reference).ok_or_else(missing)?;
+                push_shell_value(&mut result, &value, kind, delimiter).ok_or_else(unsafe_value)?;
             }
         }
     }
@@ -157,7 +216,7 @@ fn shell_command<'a>(
         _ => "",
     };
     result.insert_str(result.len() - head.len(), call);
-    Some(result)
+    Ok(result)
 }
 
 fn push_shell_value(
