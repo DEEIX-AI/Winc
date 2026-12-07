@@ -482,6 +482,18 @@ impl SnippetIndex {
                 continue;
             }
             let id = format!("snippet:{plugin}.{}", snippet.name);
+            // 片段名称可以含有点号，不同插件的标识与名称可能拼成同一个完整标识。
+            if (self.scopes.get(&id)).is_some_and(|(owner, _)| owner != plugin) {
+                let message = t!(
+                    "settings-plugin-conflict",
+                    field = "snippets",
+                    target = id.as_str()
+                );
+                if !problems.contains(&message) {
+                    problems.push(message);
+                }
+                continue;
+            }
             let named = self
                 .names
                 .entry(id.clone())
