@@ -745,6 +745,7 @@ settings-plugin-conflict = Another plugin already provides { $target } in { $fie
 settings-plugin-repeated = This plugin provides { $target } in { $field } more than once. Where the entries overlap, only the first one is used.
 settings-plugin-setting-rejected = The saved value of setting “{ $key }” is invalid. The default value is used instead.
 settings-plugin-invalid-binding = Invalid shortcut { $key } for { $command }.
+settings-plugin-tool-skipped = { $field }: { $command } was skipped because a value it refers to is unavailable.
 settings-tool-from-plugin = From { $name }
 settings-plugin-command-failed = { $title } failed · { $detail }
 settings-plugin-command-document-required = The command needs an open document.

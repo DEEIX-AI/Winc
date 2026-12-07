@@ -202,6 +202,7 @@ impl Contributions {
             &mut notes,
         );
         let lookup = |id: &str| winc_syntax::by_id(id).or_else(|| languages.get(id).copied());
+        let home = std::env::home_dir().and_then(|home| home.to_str().map(str::to_owned));
         for (index, installed, plugin, grants) in source_plugins.clone() {
             let problems = &mut notes[index];
             let source = Arc::<str>::from(plugin.name.as_str());
@@ -448,9 +449,21 @@ impl Contributions {
                         }
                         continue;
                     };
-                    let Some(command) =
-                        plugin::tool_command(&tool.command, |key| values.get(key).cloned())
-                    else {
+                    // 工具命令不经过 shell：路径设置开头的 `~/` 在代入前展开。
+                    let value = |key: &str| {
+                        let value = values.get(key)?;
+                        let path = plugin.settings.iter().any(|s| s.key == key && s.is_path());
+                        Some(match &home {
+                            Some(home) if path => plugin::expand_home(value, home),
+                            _ => value.clone(),
+                        })
+                    };
+                    let Some(command) = plugin::tool_command(&tool.command, value) else {
+                        problems.push(t!(
+                            "settings-plugin-tool-skipped",
+                            field = field,
+                            command = tool.command.as_str()
+                        ));
                         continue;
                     };
                     let source = Arc::clone(&source);

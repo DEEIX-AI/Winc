@@ -739,6 +739,7 @@ settings-plugin-conflict = 另一插件已在 { $field } 中提供 { $target }�
 settings-plugin-repeated = 本插件在 { $field } 中多次提供 { $target }，重叠之处只使用第一个条目。
 settings-plugin-setting-rejected = 设置“{ $key }”保存的值无效，已改用默认值。
 settings-plugin-invalid-binding = 命令 { $command } 的快捷键 { $key } 无效。
+settings-plugin-tool-skipped = { $field }：{ $command } 引用了无法取得的值，已跳过。
 settings-tool-from-plugin = 来自 { $name }
 settings-plugin-command-failed = { $title } 运行失败 · { $detail }
 settings-plugin-command-document-required = 此命令需要打开一个文档。
