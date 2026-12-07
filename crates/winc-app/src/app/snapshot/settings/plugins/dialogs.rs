@@ -140,9 +140,8 @@ fn plugin_dialog_open_apply_validation_escape_and_commands() {
     let root = app.editor.root().unwrap().to_path_buf();
 
     // 不存在的命令与缺失的 dialog: 引用都在插件详情中报告问题。
-    let details = &app.settings.listed.plugin_expanded_details[0];
-    assert!(details.contains("acme.builder.nope"));
-    assert!(details.contains("dialog:acme.builder.missing"));
+    assert!(plugin_has_problem(&app, 0, "acme.builder.nope"));
+    assert!(plugin_has_problem(&app, 0, "dialog:acme.builder.missing"));
 
     // 预先写入 config.json 设置值与 state.json 记住值（含不在对话框内的 extra）。
     app.config.plugins_settings.insert(

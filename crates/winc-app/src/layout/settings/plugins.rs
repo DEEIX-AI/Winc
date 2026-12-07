@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 插件名称在展开箭头后留出的宽度，也是搜索结果中插件设置项的缩进。
+/// 搜索结果中插件设置项的缩进。
 pub(crate) const PLUGIN_SETTING_INDENT: f32 = 12.0;
 
 /// 社区插件列表中单行的展示数据。
@@ -20,25 +20,18 @@ pub(crate) struct CommunityPluginRow {
     pub(crate) installed: bool,
 }
 
-/// 社区插件列表子视图当前展示状态。
+/// 社区插件列表当前展示状态。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) enum CommunityView {
-    /// 正在请求列表。
+    /// 尚未请求列表。
     #[default]
+    NotLoaded,
+    /// 正在请求列表。
     Loading,
     /// 已加载仓库列表，可能为空。
     Loaded(Vec<CommunityPluginRow>),
     /// 加载失败的原因。
     Error(String),
-}
-
-/// 设置布局中用于社区插件子视图的数据。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct CommunityListed {
-    /// 是否正在插件页中显示社区插件子视图。
-    pub(crate) open: bool,
-    /// 当前列表状态。
-    pub(crate) view: CommunityView,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -86,6 +79,8 @@ pub(crate) struct PluginKeysListed {
 /// 插件设置页用于绘制标题和问题的展示数据。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct PluginPageRow {
+    pub(crate) name: String,
+    pub(crate) description: String,
     pub(crate) status: String,
     pub(crate) version: Option<String>,
     pub(crate) id: Option<String>,
@@ -116,43 +111,20 @@ pub(super) fn plugin_back_rect(
 impl Listed {
     pub(super) fn plugin_sections(&self) -> Vec<Section> {
         let Some(plugin) = self.plugin_page else {
-            let mut items = Vec::new();
-            if self.plugins == 0 {
-                items.push(Setting::PluginsEmpty);
-            }
-            for plugin in 0..self.plugins {
-                items.push(Setting::Plugin(plugin));
-                if self.expanded_plugin == Some(plugin)
-                    && self.plugin_expandable.get(plugin) == Some(&true)
-                {
-                    items.push(Setting::PluginExpandedDetails(plugin));
-                }
-            }
-            items.extend([
-                Setting::InstallPlugin,
-                Setting::InstallDevelopmentPlugin,
-                Setting::NewPlugin,
-                Setting::OpenPluginsFolder,
-            ]);
-            let mut sections = Vec::new();
-            if self.plugin_update_count() > 0 {
-                sections.push(Section {
-                    title: None,
-                    items: vec![Setting::PluginUpdateAll],
-                });
-            }
-            sections.push(Section { title: None, items });
-            sections.push(Section {
-                title: None,
-                items: vec![Setting::PluginCheckUpdates, Setting::GithubToken],
-            });
-            return sections;
+            return self.plugin_list_sections();
         };
 
-        let header = Section {
+        let mut header = Section {
             title: None,
             items: vec![Setting::PluginHeader(plugin)],
         };
+        if self
+            .plugin_detail_text
+            .get(plugin)
+            .is_some_and(|text| !text.is_empty())
+        {
+            header.items.push(Setting::PluginDetails(plugin));
+        }
         let details = self.plugin_details_page.get(plugin);
         let mut globals = Vec::new();
         if details.is_some_and(|row| row.changed) {
@@ -163,13 +135,19 @@ impl Listed {
         if self.plugin_values.get(plugin).is_none_or(Vec::is_empty) {
             globals.push(Setting::PluginNoSettings);
         }
-        let mut sections = vec![
-            header,
-            Section {
-                title: Some(t!("settings-plugin-global")),
-                items: globals,
-            },
-        ];
+        let mut sections = vec![header];
+        if let Some(row) = details.filter(|row| !row.problems.is_empty()) {
+            sections.push(Section {
+                title: Some(t!("settings-plugin-problems")),
+                items: (0..row.problems.len())
+                    .map(|index| Setting::PluginProblem(plugin, index))
+                    .collect(),
+            });
+        }
+        sections.push(Section {
+            title: Some(t!("settings-plugin-global")),
+            items: globals,
+        });
         if let Some(keys) = self
             .plugin_keys
             .get(plugin)
@@ -190,15 +168,106 @@ impl Listed {
                 items,
             });
         }
-        if let Some(row) = details.filter(|row| !row.problems.is_empty()) {
-            sections.push(Section {
-                title: Some(t!("settings-plugin-problems")),
-                items: (0..row.problems.len())
-                    .map(|index| Setting::PluginProblem(plugin, index))
-                    .collect(),
-            });
-        }
         sections
+    }
+
+    fn plugin_list_sections(&self) -> Vec<Section> {
+        let plain = |items| Section { title: None, items };
+        let mut sections = vec![plain(vec![Setting::InstallPlugin])];
+        if self.plugin_update_count() > 0 {
+            sections.push(plain(vec![Setting::PluginUpdateAll]));
+        }
+        let mut installed: Vec<_> = if self.plugin_filter.is_empty() {
+            (0..self.plugins).map(Setting::Plugin).collect()
+        } else {
+            self.installed_matches
+                .iter()
+                .copied()
+                .map(Setting::Plugin)
+                .collect()
+        };
+        if installed.is_empty() {
+            installed.push(Setting::PluginsEmpty);
+        }
+        sections.push(Section {
+            title: Some(t!("settings-plugin-installed")),
+            items: installed,
+        });
+        let mut community = Vec::new();
+        if !matches!(self.community, CommunityView::NotLoaded) {
+            community.push(Setting::CommunityRefresh);
+        }
+        community.push(Setting::CommunityNotice);
+        match &self.community {
+            CommunityView::NotLoaded => community.push(Setting::CommunityLoad),
+            CommunityView::Loading => community.push(Setting::CommunityStatus),
+            CommunityView::Error(_) => community.push(Setting::CommunityRetry),
+            CommunityView::Loaded(items) => {
+                let start = community.len();
+                if self.plugin_filter.is_empty() {
+                    community.extend((0..items.len()).map(Setting::CommunityPlugin));
+                } else {
+                    community.extend(
+                        self.community_matches
+                            .iter()
+                            .copied()
+                            .map(Setting::CommunityPlugin),
+                    );
+                }
+                if community.len() == start {
+                    community.push(Setting::CommunityStatus);
+                }
+            }
+        }
+        sections.push(Section {
+            title: Some(t!("settings-plugin-community-title")),
+            items: community,
+        });
+        sections.push(plain(vec![
+            Setting::PluginCheckUpdates,
+            Setting::GithubToken,
+        ]));
+        sections
+    }
+
+    pub(super) fn section_heading(&self, title: &'static str) -> Cow<'static, str> {
+        if title != t!("settings-plugin-installed") {
+            return Cow::Borrowed(title);
+        }
+        let count = if self.plugin_filter.is_empty() {
+            self.plugins
+        } else {
+            self.installed_matches.len()
+        };
+        Cow::Owned(t!("settings-plugin-installed-count", count = count))
+    }
+
+    pub(crate) fn refresh_plugin_filter(&mut self) {
+        self.installed_matches.clear();
+        self.community_matches.clear();
+        let query = &self.plugin_filter;
+        if query.is_empty() {
+            return;
+        }
+        let matches = |text: &str| text.to_lowercase().contains(query);
+        self.installed_matches
+            .extend(
+                self.plugin_details_page
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, plugin)| {
+                        (matches(&plugin.name)
+                            || matches(&plugin.description)
+                            || plugin.id.as_deref().is_some_and(matches))
+                        .then_some(index)
+                    }),
+            );
+        if let CommunityView::Loaded(items) = &self.community {
+            self.community_matches
+                .extend(items.iter().enumerate().filter_map(|(index, item)| {
+                    (matches(&item.full_name) || matches(&item.description)).then_some(index)
+                }));
+        }
     }
 
     /// 返回有可用更新的插件数。
@@ -292,7 +361,10 @@ impl Listed {
                     || self
                         .plugin_remembered(plugin)
                         .is_some_and(|info| info.remembered.iter().any(|(title, _)| named(title))));
-            if whole || !values.is_empty() || inputs_match {
+            let plugin_matches = self.plugin_details_page.get(plugin).is_some_and(|row| {
+                named(&row.name) || named(&row.description) || row.id.as_deref().is_some_and(&named)
+            });
+            if whole || plugin_matches || !values.is_empty() || inputs_match {
                 rows.push(Setting::Plugin(plugin));
                 rows.extend(values);
                 if inputs_match {
@@ -325,23 +397,21 @@ impl Listed {
         match setting {
             Setting::Plugin(index) => {
                 let text = self.plugin_details.get(index).map_or("", String::as_str);
-                let room = description_room(row, plugin_gear_rect(control));
+                let room = description_room(row, control);
                 let lines = crate::layout::wrap_text(text, room, |line| {
                     measure(line, SettingsText::Description)
                 });
                 Some(SETTINGS_ROW_TALL + lines.len().saturating_sub(1) as f32 * SETTINGS_DESC_LINE)
             }
-            Setting::CommunityRefresh => {
-                let room = description_room(row, control);
-                let lines = crate::layout::wrap_text(
-                    t!("settings-plugin-community-notice"),
-                    room,
-                    |line| measure(line, SettingsText::Description),
-                );
-                Some(SETTINGS_ROW_TALL + lines.len().saturating_sub(1) as f32 * SETTINGS_DESC_LINE)
+            Setting::CommunityNotice => {
+                let lines =
+                    plugin_detail_lines(row, t!("settings-plugin-community-notice"), |line| {
+                        measure(line, SettingsText::Description)
+                    });
+                Some(SETTINGS_ROW + lines.len().saturating_sub(1) as f32 * SETTINGS_DESC_LINE)
             }
             Setting::CommunityRetry => {
-                let text = match &self.community.view {
+                let text = match &self.community {
                     CommunityView::Error(message) => message.as_str(),
                     _ => "",
                 };
@@ -352,7 +422,7 @@ impl Listed {
                 Some(SETTINGS_ROW_TALL + lines.len().saturating_sub(1) as f32 * SETTINGS_DESC_LINE)
             }
             Setting::CommunityPlugin(index) => {
-                let CommunityView::Loaded(items) = &self.community.view else {
+                let CommunityView::Loaded(items) = &self.community else {
                     return None;
                 };
                 let item = items.get(index)?;
@@ -369,8 +439,8 @@ impl Listed {
                 Some(SETTINGS_ROW_TALL + sub_lines.saturating_sub(1) as f32 * SETTINGS_DESC_LINE)
             }
             Setting::PluginHeader(_) => Some(SETTINGS_ROW_TALL + 8.0),
-            Setting::PluginExpandedDetails(plugin) => {
-                let text = self.plugin_expanded_details.get(plugin)?;
+            Setting::PluginDetails(plugin) => {
+                let text = self.plugin_detail_text.get(plugin)?;
                 Some(
                     plugin_detail_lines(row, text, |line| measure(line, SettingsText::Description))
                         .len() as f32
@@ -421,6 +491,33 @@ pub(crate) fn plugin_detail_lines(
     crate::layout::wrap_text(text, room, measure)
 }
 
+pub(super) fn take_heading_action(
+    items: &mut std::iter::Peekable<std::vec::IntoIter<Setting>>,
+    line: &mut Rect,
+    listed: &Listed,
+    measure: &mut dyn FnMut(&str, SettingsText) -> f32,
+) -> Option<SettingRow> {
+    let setting = items.next_if(|setting| {
+        matches!(
+            setting,
+            Setting::PluginResetAll(_) | Setting::CommunityRefresh
+        )
+    })?;
+    let w = if setting == Setting::CommunityRefresh {
+        SETTINGS_TITLE.min(line.w)
+    } else {
+        let action = ActionButton::new(setting, listed);
+        action.width(measure(action.label, SettingsText::Label), line.w / 2.0)
+    };
+    let row = Rect::new(line.right() - w, line.y, w, line.h);
+    line.w -= w;
+    Some(SettingRow {
+        setting,
+        row,
+        control: row,
+    })
+}
+
 /// 若下一项是插件作用域说明行，则取出并返回该行，同时把 `y` 下移一行说明的高度。
 pub(super) fn take_scope_row(
     items: &mut std::iter::Peekable<std::vec::IntoIter<Setting>>,
@@ -441,4 +538,20 @@ pub(super) fn take_scope_row(
         row,
         control: row,
     })
+}
+
+/// 返回插件筛选框在工具行中的位置。
+pub(crate) fn plugin_search_rect(row: &SettingRow) -> Rect {
+    let x = row.row.x + SETTINGS_INSET;
+    Rect::new(
+        x,
+        row.control.y,
+        (row.control.x - x - SETTINGS_INSET).max(0.0),
+        row.control.h,
+    )
+}
+
+/// 返回插件设置页标题行中操作菜单的位置。
+pub(crate) fn plugin_header_menu_rect(row: &SettingRow) -> Rect {
+    plugin_menu_rect(row.control)
 }

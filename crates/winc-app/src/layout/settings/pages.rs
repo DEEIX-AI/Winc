@@ -113,21 +113,6 @@ impl SettingsPage {
             items,
         };
         match self {
-            SettingsPage::Plugins if listed.community.open => {
-                let list = match &listed.community.view {
-                    CommunityView::Loading => vec![S::CommunityStatus],
-                    CommunityView::Error(_) => vec![S::CommunityRetry],
-                    CommunityView::Loaded(items) if items.is_empty() => vec![S::CommunityStatus],
-                    CommunityView::Loaded(items) => {
-                        (0..items.len()).map(S::CommunityPlugin).collect()
-                    }
-                };
-                vec![
-                    plain(vec![S::CommunityBack]),
-                    plain(vec![S::CommunityRefresh]),
-                    plain(list),
-                ]
-            }
             SettingsPage::Plugins => listed.plugin_sections(),
             SettingsPage::General => {
                 // 「随最后一个窗口退出」只在 macOS 上列出：其他平台上关闭最后一个窗口总是退出。
@@ -519,6 +504,7 @@ impl SettingsPage {
     pub fn first(self) -> Setting {
         match self {
             SettingsPage::Keys => Setting::KeySearch,
+            SettingsPage::Plugins => Setting::PluginSearch,
             page => page.sections(&Listed::default())[0].items[0],
         }
     }
@@ -657,15 +643,13 @@ impl Setting {
             S::ExplorerMenu | S::FileAssociations => SettingsPage::General,
             S::ExportSettings | S::ImportSettings => SettingsPage::General,
             S::InstallPlugin
-            | S::InstallDevelopmentPlugin
-            | S::NewPlugin
-            | S::OpenPluginsFolder
+            | S::PluginSearch
             | S::PluginUpdateAll
             | S::PluginCheckUpdates
             | S::GithubToken
             | S::Plugin(_)
             | S::PluginHeader(_)
-            | S::PluginGear(_)
+            | S::PluginActions(_)
             | S::PluginBreadcrumb
             | S::PluginReset(..)
             | S::PluginResetAll(_)
@@ -673,7 +657,7 @@ impl Setting {
             | S::PluginProject
             | S::PluginNoSettings
             | S::PluginProblem(..)
-            | S::PluginExpandedDetails(_)
+            | S::PluginDetails(_)
             | S::PluginValue(..)
             | S::PluginRememberedEmpty(_)
             | S::PluginRememberedValue(..)
@@ -682,7 +666,8 @@ impl Setting {
             | S::PluginKeysNote(_)
             | S::PluginKey(..)
             | S::PluginsEmpty
-            | S::CommunityBack
+            | S::CommunityLoad
+            | S::CommunityNotice
             | S::CommunityRefresh
             | S::CommunityStatus
             | S::CommunityRetry

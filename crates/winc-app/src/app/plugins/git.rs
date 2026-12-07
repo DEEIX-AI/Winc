@@ -13,7 +13,6 @@ use super::*;
 use crate::app::git::clone::NO_PROGRESS;
 use crate::app::git::form::{FormDialog, FormKind, FormPlan};
 use crate::app::git::unusable;
-use crate::app::input::context_menu::{MenuCommand, MenuEntry};
 use crate::layout::DialogPart;
 
 /// 从 Git 更新插件时记录的原插件信息。
@@ -200,16 +199,6 @@ fn clone_and_prepare(
 }
 
 impl App {
-    /// 返回设置页「安装插件…」按钮的菜单项。
-    pub(in crate::app) fn install_plugin_menu_entries(&self) -> Vec<MenuEntry> {
-        vec![
-            MenuEntry::Item(MenuCommand::PickPluginFolder, true),
-            MenuEntry::Item(MenuCommand::PickPluginArchive, true),
-            MenuEntry::Item(MenuCommand::InstallPluginGit, true),
-            MenuEntry::Item(MenuCommand::BrowseCommunityPlugins, true),
-        ]
-    }
-
     /// 打开「从 Git 地址安装插件」对话框。
     pub(in crate::app) fn open_plugin_git_dialog(&mut self) {
         if !self.plugins_enabled() || self.overlays.form_dialog.is_some() {

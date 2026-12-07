@@ -72,6 +72,7 @@ fn an_unreadable_or_damaged_file_is_not_overwritten_with_an_empty_state() {
 
 fn sample() -> State {
     let mut state = State {
+        community_plugins_allowed: true,
         lsp_approved: vec!["[\"file:///a/%E9%A1%B9%E7%9B%AE\",\"file:///bin/ls\"]".to_owned()],
         lsp_ignored: vec![PathBuf::from("/a/项目")],
         recent: vec![PathBuf::from("/a/项目"), PathBuf::from("/b")],

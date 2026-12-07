@@ -81,7 +81,9 @@ pub enum MenuButton {
     LastCommit,
     /// 文件树工具栏收起按钮以后的「⋯」。
     TreeMore,
-    /// 插件行的「⋯」，参数为安装列表中的序号。
+    /// 插件列表顶部的「添加插件」。
+    AddPlugin,
+    /// 插件设置页标题行的「⋯」，参数为安装列表中的序号。
     PluginMenu(usize),
     /// 标签栏无法容纳全部标签时显示在最右端的「⌄」。
     TabList,
@@ -108,8 +110,12 @@ pub enum MenuCommand {
     PickPluginArchive,
     /// 从 Git 地址安装插件。
     InstallPluginGit,
-    /// 浏览社区插件列表。
-    BrowseCommunityPlugins,
+    /// 选择要作为开发插件加载的目录。
+    PickDevelopmentPluginFolder,
+    /// 打开新建插件的对话框。
+    NewPlugin,
+    /// 用文件管理器打开已安装插件的父目录。
+    OpenPluginsFolder,
     /// 从社区插件列表安装插件。
     InstallCommunityPlugin,
     /// 在浏览器中打开社区插件仓库页面。
@@ -126,8 +132,6 @@ pub enum MenuCommand {
     ViewPluginReadme,
     /// 在阅读标签中打开插件目录中的更新日志。
     ViewPluginChangelog,
-    /// 打开此插件的设置页。
-    OpenPluginSettings,
     /// 用文件管理器打开插件目录。
     OpenPluginFolder,
     /// 移除插件。
@@ -833,7 +837,9 @@ impl MenuCommand {
             MenuCommand::PickPluginFolder => t!("settings-plugin-pick-folder"),
             MenuCommand::PickPluginArchive => t!("settings-plugin-pick-archive"),
             MenuCommand::InstallPluginGit => t!("settings-plugin-install-git"),
-            MenuCommand::BrowseCommunityPlugins => t!("settings-plugin-browse-community"),
+            MenuCommand::PickDevelopmentPluginFolder => t!("settings-plugin-install-development"),
+            MenuCommand::NewPlugin => t!("settings-plugin-new"),
+            MenuCommand::OpenPluginsFolder => t!("settings-plugins-open-folder"),
             MenuCommand::InstallCommunityPlugin => t!("settings-plugin-community-install"),
             MenuCommand::OpenCommunityPluginUrl => t!("settings-plugin-community-open-url"),
             MenuCommand::ViewCommunityReadme => t!("settings-plugin-community-readme"),
@@ -842,7 +848,6 @@ impl MenuCommand {
             MenuCommand::ViewPluginOverview => crate::layout::PluginDoc::Overview.label(),
             MenuCommand::ViewPluginReadme => crate::layout::PluginDoc::Readme.label(),
             MenuCommand::ViewPluginChangelog => crate::layout::PluginDoc::Changelog.label(),
-            MenuCommand::OpenPluginSettings => t!("settings-plugin-settings-menu"),
             MenuCommand::OpenPluginFolder => t!("settings-plugin-open-folder"),
             MenuCommand::RemovePlugin => t!("settings-plugin-remove"),
             MenuCommand::ImportThemeFile => t!("theme-import-file"),

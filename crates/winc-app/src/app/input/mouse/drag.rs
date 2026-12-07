@@ -578,7 +578,6 @@ impl App {
         }
         let part = self.settings_part_at(x, y);
         let hover = match part {
-            Some(SettingsPart::PluginGear(index)) => Hover::PluginSettingsGear(index),
             None => self
                 .settings_scrollbar_at(x, y)
                 .map_or(Hover::None, |(bar, _)| Hover::Scrollbar(bar)),

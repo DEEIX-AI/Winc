@@ -329,7 +329,6 @@ pub(crate) struct Plugins {
     notes: Vec<Vec<String>>,
     problems: problems::PluginProblems,
     base_themes: Option<Arc<Themes>>,
-    expanded: Option<PathBuf>,
     git: git::PluginGitState,
     community: community::CommunityState,
     updates: updates::PluginUpdateState,
@@ -618,38 +617,33 @@ impl App {
         } else {
             self.settings.listed.plugins = 0;
             self.settings.listed.plugin_details.clear();
-            self.settings.listed.plugin_expanded_details.clear();
-            self.settings.listed.plugin_expandable.clear();
+            self.settings.listed.plugin_detail_text.clear();
             self.settings.listed.plugin_details_page.clear();
             self.settings.listed.plugin_values.clear();
             self.settings.listed.plugin_inputs.clear();
             self.settings.listed.plugin_keys.clear();
-            self.settings.listed.expanded_plugin = None;
             self.settings.listed.community = Default::default();
             self.sync_plugin_page();
         }
         let selected = self.settings.selected;
         let missing = match selected {
-            Setting::Plugin(index) | Setting::PluginGear(index) => {
-                index >= self.settings.listed.plugins
-            }
+            Setting::Plugin(index) => index >= self.settings.listed.plugins,
             Setting::PluginValue(..) => self.settings.listed.plugin_value(selected).is_none(),
             Setting::PluginRememberedEmpty(index)
             | Setting::PluginRememberedValue(index, _)
             | Setting::PluginEditInputs(index)
             | Setting::PluginForgetInputs(index) => !self.settings.listed.plugin_has_inputs(index),
             Setting::PluginUpdateAll => self.settings.listed.plugin_update_count() == 0,
-            Setting::CommunityBack
-            | Setting::CommunityRefresh
-            | Setting::CommunityStatus
-            | Setting::CommunityRetry
-            | Setting::CommunityPlugin(_) => !self.settings.listed.community.open,
+            setting if setting.page() == SettingsPage::Plugins => !self.plugins_enabled(),
             _ => false,
         };
         if missing {
             self.settings.selected = if self.plugins_enabled() {
-                Setting::InstallPlugin
+                Setting::PluginSearch
             } else {
+                if self.focus == Focus::PluginSearch {
+                    self.focus = Focus::Settings;
+                }
                 Setting::PluginsModule
             };
         }
@@ -660,7 +654,6 @@ impl App {
                 !matches!(
                     part,
                     SettingsPart::PluginMenu(_)
-                        | SettingsPart::PluginGear(_)
                         | SettingsPart::PluginSearchHit(_)
                         | SettingsPart::Switch(Setting::Plugin(_) | Setting::PluginHeader(_))
                 )
@@ -689,6 +682,7 @@ impl App {
         let mut summary = vec![current.label().to_owned()];
         let mut details = Vec::new();
         let mut page = crate::layout::PluginPageRow {
+            name: plugin.name().to_owned(),
             status: current.label().to_owned(),
             docs: plugin.docs.kinds(),
             ..Default::default()
@@ -709,8 +703,18 @@ impl App {
                         setting.value(saved) != &setting.default
                     });
                 }
+                page.description.clone_from(&manifest.description);
                 if !manifest.description.is_empty() {
                     details.push(manifest.description.clone());
+                }
+                if !plugin.development
+                    && plugin.owns_values()
+                    && let Some(source) = self.state.plugin_source(&manifest.id)
+                {
+                    details.push(t!(
+                        "settings-plugin-consent-source",
+                        url = source.url.as_str()
+                    ));
                 }
                 if !manifest.permissions.is_empty() {
                     let labels = manifest
@@ -749,7 +753,10 @@ impl App {
                 }
                 page.problems.extend(manifest.problems.iter().cloned());
             }
-            Err(error) => page.problems.push(error.clone()),
+            Err(error) => {
+                summary.push(error.clone());
+                page.problems.push(error.clone());
+            }
         }
         if plugin.development {
             details.push(t!("settings-plugin-development").to_owned());
@@ -765,7 +772,6 @@ impl App {
         if let Some(syntax) = &self.plugins.as_ref()?.syntax {
             page.problems.extend(syntax.problems(index));
         }
-        details.extend(page.problems.iter().cloned());
         Some((summary.join(" · "), details.join(" · "), page))
     }
 
@@ -773,20 +779,17 @@ impl App {
         let count = self.plugins.as_ref().map_or(0, |plugins| plugins.on.len());
         let mut summaries = Vec::with_capacity(count);
         let mut details = Vec::with_capacity(count);
-        let mut expandable = Vec::with_capacity(count);
         let mut pages = Vec::with_capacity(count);
         for index in 0..count {
             if let Some((summary, detail, page)) = self.plugin_details(index) {
                 summaries.push(summary);
-                expandable.push(!detail.is_empty());
                 details.push(detail);
                 pages.push(page);
             }
         }
         self.settings.listed.plugins = count;
         self.settings.listed.plugin_details = summaries;
-        self.settings.listed.plugin_expanded_details = details;
-        self.settings.listed.plugin_expandable = expandable;
+        self.settings.listed.plugin_detail_text = details;
         self.settings.listed.plugin_details_page = pages;
         self.refresh_plugin_values();
     }
@@ -952,8 +955,8 @@ impl App {
             return;
         };
         let target = MenuTarget::Plugin(plugin.folder.clone());
-        if let Some(row) = self.settings_layout().row(Setting::Plugin(index)) {
-            let anchor = crate::layout::plugin_menu_rect(row.control);
+        if let Some(row) = self.settings_layout().row(Setting::PluginHeader(index)) {
+            let anchor = crate::layout::plugin_header_menu_rect(row);
             self.open_button_menu(MenuButton::PluginMenu(index), target, menu_below(anchor));
         }
     }

@@ -80,6 +80,7 @@ fn plugin_update_check_marks_new_commits_once_a_day_unless_turned_off() {
             .is_some()
     );
     shoot_if_asked(&mut app, "settings-plugins-updates");
+    app.open_plugin_settings(0);
     app.open_plugin_menu(0);
     assert_eq!(
         app.menu_label(MenuCommand::UpdatePluginFromGit)
@@ -108,7 +109,7 @@ fn plugin_update_check_marks_new_commits_once_a_day_unless_turned_off() {
     assert_eq!(count(), 3);
     assert!(app.notices.is_empty());
     let reason = t!("settings-plugin-update-failed", reason = "timed out");
-    assert!(app.settings.listed.plugin_expanded_details[0].contains(&reason));
+    assert!(app.settings.listed.plugin_detail_text[0].contains(&reason));
     assert_eq!(app.settings.listed.plugin_update_count(), 1);
 
     // 远端出现新的提交时再次提示，成功的检查清除失败原因。
@@ -117,7 +118,7 @@ fn plugin_update_check_marks_new_commits_once_a_day_unless_turned_off() {
     app.plugin_update_tick_at(at, wall + hour * 50);
     assert_eq!(count(), 4);
     assert!(app.notices.take_text().is_some());
-    assert!(!app.settings.listed.plugin_expanded_details[0].contains(&reason));
+    assert!(!app.settings.listed.plugin_detail_text[0].contains(&reason));
 
     // 关闭「检查插件更新」后不再检查，也不显示更新。
     app.settings_toggle(Setting::PluginCheckUpdates);

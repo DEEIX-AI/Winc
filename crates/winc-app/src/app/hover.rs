@@ -37,8 +37,6 @@ pub enum Hover {
     RunFile,
     /// 插件提供的栏按钮。
     PluginButton(winc_config::plugin::ButtonLocation, usize),
-    /// 插件行的设置按钮，参数为安装列表中的序号。
-    PluginSettingsGear(usize),
     /// Markdown 预览里的链接（`MarkdownPreview::links` 的序号）。
     MarkdownLink(usize),
     /// 链接地址补全列表的第几行。
@@ -203,7 +201,6 @@ impl Hover {
                 | Hover::Browser
                 | Hover::RunFile
                 | Hover::PluginButton(..)
-                | Hover::PluginSettingsGear(_)
                 | Hover::ViewTab(_)
                 | Hover::Outline(OutlineTarget::FoldAll)
                 | Hover::MarkdownToc(preview::markdown::TocTarget::Pin)

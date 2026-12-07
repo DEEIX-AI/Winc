@@ -9,14 +9,15 @@ impl App {
             MenuCommand::PickPluginFolder => self.pick(Pick::PluginFolder),
             MenuCommand::PickPluginArchive => self.pick(Pick::PluginArchive),
             MenuCommand::InstallPluginGit => self.open_plugin_git_dialog(),
-            MenuCommand::BrowseCommunityPlugins => self.open_community_plugins(),
+            MenuCommand::PickDevelopmentPluginFolder => self.pick(Pick::DevelopmentPluginFolder),
+            MenuCommand::NewPlugin => self.open_new_plugin_dialog(),
+            MenuCommand::OpenPluginsFolder => self.open_plugins_folder(),
             _ => {}
         }
     }
 
     pub(super) fn run_plugin_menu_command(&mut self, command: MenuCommand, path: PathBuf) {
         match command {
-            MenuCommand::OpenPluginSettings => self.open_plugin_settings_at(&path),
             MenuCommand::OpenPluginFolder => self.open_plugin_folder(path),
             MenuCommand::UpdatePluginFromGit => self.update_plugin_from_git(&path),
             MenuCommand::ViewPluginOverview => self.open_plugin_doc(&path, PluginDoc::Overview),

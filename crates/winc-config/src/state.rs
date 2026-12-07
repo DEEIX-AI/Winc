@@ -171,6 +171,8 @@ pub struct State {
     plugin_sources: BTreeMap<String, PluginSource>,
     /// 从 Git 安装的插件的更新检查时间和结果。
     plugin_updates: PluginUpdates,
+    /// 用户是否同意从 GitHub 加载社区插件列表。
+    pub community_plugins_allowed: bool,
     /// 插件运行时输入的按项目记住值，最近使用的项目在前，最多 [`MAX_PLUGIN_INPUT_PROJECTS`] 项。
     plugin_inputs: Vec<PluginProjectInputs>,
     /// 用户信任了配置的 Git 仓库（根目录）和当时配置的指纹，最近的在前，最多
@@ -471,6 +473,10 @@ impl State {
             approved_plugins,
             plugin_sources,
             plugin_updates,
+            community_plugins_allowed: root
+                .get("communityPluginsAllowed")
+                .and_then(Json::as_bool)
+                .unwrap_or(false),
             plugin_inputs,
             trusted_repos,
             remote_keys,
@@ -831,6 +837,9 @@ impl State {
         }
         if let Some(updates) = plugin_updates_json(&self.plugin_updates) {
             fields.push(("pluginUpdates", updates));
+        }
+        if self.community_plugins_allowed {
+            fields.push(("communityPluginsAllowed", Json::Bool(true)));
         }
         if let Some(inputs) = plugin_inputs_json(&self.plugin_inputs) {
             fields.push(("pluginInputs", inputs));

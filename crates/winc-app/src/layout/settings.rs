@@ -17,8 +17,9 @@ mod pages;
 mod parts;
 mod plugins;
 pub(crate) use plugins::{
-    CommunityListed, CommunityPluginRow, CommunityView, PLUGIN_SETTING_INDENT, PluginInputsListed,
-    PluginKeyLine, PluginKeysListed, PluginPageRow, PluginValueRow, plugin_detail_lines,
+    CommunityPluginRow, CommunityView, PLUGIN_SETTING_INDENT, PluginInputsListed, PluginKeyLine,
+    PluginKeysListed, PluginPageRow, PluginValueRow, plugin_detail_lines, plugin_header_menu_rect,
+    plugin_search_rect,
 };
 
 pub use about::*;
@@ -384,12 +385,8 @@ pub enum Setting {
     PluginsModule,
     /// 选择安装来源。
     InstallPlugin,
-    /// 登记开发插件。
-    InstallDevelopmentPlugin,
-    /// 新建插件并登记为开发插件。
-    NewPlugin,
-    /// 用文件管理器打开插件目录。
-    OpenPluginsFolder,
+    /// 插件列表的筛选框，供键盘导航定位。
+    PluginSearch,
     /// 插件列表顶部的可用更新数与「全部更新」按钮。
     PluginUpdateAll,
     /// 定期检查从 Git 安装的插件有无更新（`plugins.checkUpdates`）。
@@ -398,8 +395,8 @@ pub enum Setting {
     Plugin(usize),
     /// 插件设置页的名称、状态与开关。
     PluginHeader(usize),
-    /// 插件设置页的齿轮按钮，供键盘导航定位。
-    PluginGear(usize),
+    /// 插件设置页的操作菜单，供键盘导航定位。
+    PluginActions(usize),
     /// 插件设置页返回列表的路径段，供键盘导航定位。
     PluginBreadcrumb,
     /// 指定插件设置的恢复默认按钮，供键盘导航定位。
@@ -414,8 +411,8 @@ pub enum Setting {
     PluginNoSettings,
     /// 插件设置页中的一条问题说明。
     PluginProblem(usize, usize),
-    /// 插件列表中展开后的详情。
-    PluginExpandedDetails(usize),
+    /// 插件设置页的详细说明。
+    PluginDetails(usize),
     /// 插件设置所在的插件、设置序号与类型。
     PluginValue(usize, usize, winc_config::plugin::SettingType),
     /// 插件记住的运行时输入为空时的提示行。
@@ -432,9 +429,11 @@ pub enum Setting {
     PluginKey(usize, usize),
     /// 没有安装插件时的说明。
     PluginsEmpty,
-    /// 从社区插件列表返回已安装插件页。
-    CommunityBack,
-    /// 社区插件列表的说明与刷新按钮。
+    /// 请求加载社区插件列表。
+    CommunityLoad,
+    /// 社区插件列表的说明。
+    CommunityNotice,
+    /// 刷新社区插件列表。
     CommunityRefresh,
     /// 社区插件列表加载中或空列表提示。
     CommunityStatus,
@@ -675,17 +674,22 @@ impl Setting {
             | S::ReplaceTheme
             | S::CancelTheme => return None,
             S::ExplorerMenu | S::FileAssociations => return None,
-            S::ExportSettings | S::ImportSettings | S::InstallPlugin => return None,
-            S::InstallDevelopmentPlugin | S::NewPlugin | S::PluginHeader(_) => return None,
-            S::PluginGear(_) | S::PluginBreadcrumb | S::PluginReset(..) => return None,
+            S::ExportSettings | S::ImportSettings | S::InstallPlugin | S::PluginSearch => {
+                return None;
+            }
+            S::PluginActions(_) | S::PluginHeader(_) | S::PluginBreadcrumb | S::PluginReset(..) => {
+                return None;
+            }
             S::PluginResetAll(_) | S::PluginGlobalScope | S::PluginProject => return None,
             S::PluginNoSettings | S::PluginProblem(..) | S::PluginValue(..) => return None,
-            S::PluginExpandedDetails(_) | S::PluginRememberedEmpty(_) => return None,
+            S::PluginDetails(_) | S::PluginRememberedEmpty(_) => return None,
             S::PluginRememberedValue(..) | S::PluginEditInputs(_) => return None,
-            S::PluginForgetInputs(_) | S::OpenPluginsFolder | S::PluginUpdateAll => return None,
+            S::PluginForgetInputs(_) | S::PluginUpdateAll => return None,
             S::PluginKeysNote(_) | S::PluginKey(..) => return None,
-            S::Plugin(_) | S::PluginsEmpty | S::CommunityBack | S::CommunityRefresh => return None,
-            S::CommunityStatus | S::CommunityRetry | S::CommunityPlugin(_) => return None,
+            S::Plugin(_) | S::PluginsEmpty | S::CommunityLoad | S::CommunityRefresh => return None,
+            S::CommunityNotice | S::CommunityStatus | S::CommunityRetry | S::CommunityPlugin(_) => {
+                return None;
+            }
             // 令牌保存在系统凭据存储中，不写入配置文件。
             S::GithubToken => return None,
             // 提示词保存在单独的文件中。
@@ -864,18 +868,16 @@ impl Setting {
             Setting::LspModule => t!("settings-lsp-module"),
             Setting::PluginsModule => t!("settings-plugins-module"),
             Setting::InstallPlugin => t!("settings-plugin-install"),
-            Setting::InstallDevelopmentPlugin => t!("settings-plugin-install-development"),
-            Setting::NewPlugin => t!("settings-plugin-new"),
-            Setting::OpenPluginsFolder => t!("settings-plugins-open-folder"),
+            Setting::PluginSearch => t!("settings-plugin-search"),
             Setting::PluginUpdateAll => t!("settings-plugin-update-all-title"),
             Setting::PluginCheckUpdates => t!("settings-plugin-check-updates"),
             Setting::GithubToken => t!("settings-plugin-github-token"),
             Setting::Plugin(_)
             | Setting::PluginHeader(_)
             | Setting::PluginBreadcrumb
-            | Setting::PluginExpandedDetails(_)
+            | Setting::PluginDetails(_)
             | Setting::PluginValue(..) => t!("settings-page-plugins"),
-            Setting::PluginGear(_) => t!("settings-plugin-settings"),
+            Setting::PluginActions(_) => t!("settings-plugin-settings"),
             Setting::PluginReset(..) => t!("settings-reset"),
             Setting::PluginResetAll(_) => t!("settings-plugin-reset-all"),
             Setting::PluginGlobalScope => t!("settings-plugin-global-scope"),
@@ -890,8 +892,9 @@ impl Setting {
             Setting::PluginKeysNote(true) => t!("settings-plugin-keys-off"),
             Setting::PluginKey(..) => t!("settings-plugin-keys"),
             Setting::PluginsEmpty => t!("settings-plugins-empty"),
-            Setting::CommunityBack => t!("settings-plugin-community-back"),
-            Setting::CommunityRefresh | Setting::CommunityStatus | Setting::CommunityRetry => {
+            Setting::CommunityLoad => t!("settings-plugin-community-load"),
+            Setting::CommunityRefresh => t!("settings-plugin-community-refresh"),
+            Setting::CommunityNotice | Setting::CommunityStatus | Setting::CommunityRetry => {
                 t!("settings-plugin-community-title")
             }
             Setting::CommunityPlugin(_) => t!("settings-plugin-community-title"),
@@ -1171,7 +1174,7 @@ pub struct SettingsLayout {
     /// 每组的底色区域。
     pub groups: Vec<Rect>,
     /// 组上方的标题：标题所在行的位置和标题文字。
-    pub headings: Vec<(Rect, &'static str)>,
+    pub headings: Vec<(Rect, Cow<'static, str>)>,
     /// 组内行与行之间的细线。
     pub separators: Vec<Rect>,
     /// 各设置行。
@@ -1289,22 +1292,10 @@ impl SettingsLayout {
             if let Some(title) = section.title {
                 // 与组的底色左对齐。
                 let mut line = Rect::new(x, y, group_w, SETTINGS_TITLE);
-                if items
-                    .peek()
-                    .is_some_and(|&setting| matches!(setting, Setting::PluginResetAll(_)))
-                    && let Some(setting) = items.next()
-                {
-                    let action = ActionButton::new(setting, listed);
-                    let w = action.width(measure(action.label, SettingsText::Label), group_w / 2.0);
-                    let row = Rect::new(line.right() - w, y, w, SETTINGS_TITLE);
-                    rows.push(SettingRow {
-                        setting,
-                        row,
-                        control: row,
-                    });
-                    line.w -= w;
-                }
-                headings.push((line, title));
+                rows.extend(plugins::take_heading_action(
+                    &mut items, &mut line, listed, measure,
+                ));
+                headings.push((line, listed.section_heading(title)));
                 y += SETTINGS_TITLE;
             }
             rows.extend(plugins::take_scope_row(&mut items, x, group_w, &mut y));

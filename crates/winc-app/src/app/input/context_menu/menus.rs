@@ -5,6 +5,26 @@ use winc_i18n::t;
 
 use super::*;
 
+/// 返回插件设置页「添加插件」按钮的菜单项。
+pub(super) fn install_plugin_menu_entries() -> Vec<MenuEntry> {
+    use MenuCommand::{
+        InstallPluginGit, NewPlugin, OpenPluginsFolder, PickDevelopmentPluginFolder,
+        PickPluginArchive, PickPluginFolder,
+    };
+    use MenuEntry::{Item, Separator};
+
+    vec![
+        Item(InstallPluginGit, true),
+        Item(PickPluginFolder, true),
+        Item(PickPluginArchive, true),
+        Separator,
+        Item(PickDevelopmentPluginFolder, true),
+        Item(NewPlugin, true),
+        Separator,
+        Item(OpenPluginsFolder, true),
+    ]
+}
+
 /// 返回预览菜单顶部的链接复制项及分隔线。
 pub(super) fn markdown_link_menu(link: Option<&MarkdownMenuLink>) -> Vec<MenuEntry> {
     use MenuCommand::{CopyLinkText, CopyLinkUrl};

@@ -148,11 +148,14 @@ impl App {
             {
                 CursorIcon::Text
             }
-            Some(SettingsPart::KeySearch | SettingsPart::SearchField) => CursorIcon::Text,
+            Some(
+                SettingsPart::KeySearch | SettingsPart::PluginSearch | SettingsPart::SearchField,
+            ) => CursorIcon::Text,
             Some(
                 SettingsPart::Link(_)
                 | SettingsPart::CommunityUrl(_)
                 | SettingsPart::PluginBack
+                | SettingsPart::Action(crate::layout::Setting::Plugin(_))
                 | SettingsPart::PluginSearchHit(_)
                 | SettingsPart::Browse(_),
             ) => CursorIcon::Pointer,
@@ -190,6 +193,9 @@ impl App {
 
         // 鼠标点击之后不再显示键盘选中的底色。
         self.settings.keyboard = false;
+        if self.focus == Focus::PluginSearch && part != Some(SettingsPart::PluginSearch) {
+            self.focus = Focus::Settings;
+        }
 
         // 右边缘的滚动条：没有点到控件时按下即抓住滑块。
         if part.is_none()
@@ -244,8 +250,13 @@ impl App {
                 self.settings.selected = setting;
                 self.settings_toggle(setting);
             }
-            Some(SettingsPart::Action(setting)) => self.settings_open_menu(setting),
-            Some(part @ (SettingsPart::PluginGear(_) | SettingsPart::PluginMenu(_))) => {
+            Some(SettingsPart::Action(setting)) => {
+                if setting.page() == crate::layout::SettingsPage::Plugins {
+                    self.settings.selected = setting;
+                }
+                self.settings_open_menu(setting);
+            }
+            Some(part @ SettingsPart::PluginMenu(_)) => {
                 self.pointer.settings_plugin_pressed = Some(part);
             }
             Some(SettingsPart::PluginBack) => {
@@ -271,6 +282,11 @@ impl App {
             Some(SettingsPart::KeySearch) => {
                 self.set_recording(false);
                 self.focus = Focus::KeySearch;
+                self.click_field(x, y);
+            }
+            Some(SettingsPart::PluginSearch) => {
+                self.settings.selected = crate::layout::Setting::PluginSearch;
+                self.focus = Focus::PluginSearch;
                 self.click_field(x, y);
             }
             Some(SettingsPart::SearchField) => {
@@ -308,12 +324,10 @@ impl App {
             && !self.overlays.has_dialog()
             && !self.modal_open()
             && self.settings_part_at(x, y) == Some(part)
+            && let SettingsPart::PluginMenu(index) = part
         {
-            match part {
-                SettingsPart::PluginGear(index) => self.open_plugin_settings(index),
-                SettingsPart::PluginMenu(index) => self.open_plugin_menu(index),
-                _ => {}
-            }
+            self.settings.selected = crate::layout::Setting::PluginActions(index);
+            self.open_plugin_menu(index);
         }
         self.request_redraw();
         true

@@ -17,10 +17,7 @@ impl App {
     }
 
     pub(in crate::app) fn plugin_menu_entries(&self, path: &Path) -> Vec<MenuEntry> {
-        let mut entries = vec![
-            MenuEntry::Item(MenuCommand::OpenPluginSettings, true),
-            MenuEntry::Item(MenuCommand::OpenPluginFolder, true),
-        ];
+        let mut entries = vec![MenuEntry::Item(MenuCommand::OpenPluginFolder, true)];
         entries.extend(self.plugin_doc_kinds(path).into_iter().map(|kind| {
             let command = match kind {
                 PluginDoc::Overview => MenuCommand::ViewPluginOverview,

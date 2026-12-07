@@ -4,13 +4,14 @@ use std::sync::Arc;
 
 use winc_config::plugin::Permission;
 use winc_i18n::t;
-use winit::keyboard::{Key, NamedKey};
+use winit::event::Ime;
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::*;
-use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget, menu_below};
+use crate::app::input::context_menu::{MenuCommand, MenuEntry};
 use crate::app::plugins::{
-    CommunityError, CommunityPlugin, MAX_DESCRIPTION_CHARS, MAX_RESPONSE_BYTES, PluginCatalog,
-    parse_search_response,
+    CommunityError, CommunityOutcome, CommunityPlugin, MAX_DESCRIPTION_CHARS, MAX_RESPONSE_BYTES,
+    PluginCatalog, parse_search_response,
 };
 use crate::layout::{CommunityView, Setting};
 
@@ -103,20 +104,45 @@ fn community_search_response_parser_validates_and_sanitizes() {
     assert!(parse_search_response(&oversized).is_err());
 }
 
+const COMMUNITY_SAMPLE: &[u8] = br#"{
+    "items": [
+        {
+            "full_name": "acme/winc-zig",
+            "description": "Zig language server, formatter and dark theme for Winc.",
+            "stargazers_count": 128,
+            "pushed_at": "2026-11-20T09:15:00Z",
+            "html_url": "https://github.com/acme/winc-zig",
+            "clone_url": "https://github.com/acme/winc-zig.git"
+        },
+        {
+            "full_name": "nord/winc-nord",
+            "description": "Arctic color palette and syntax theme.",
+            "stargazers_count": 64,
+            "pushed_at": "2026-10-05T18:00:00Z",
+            "html_url": "https://github.com/nord/winc-nord",
+            "clone_url": "https://github.com/nord/winc-nord.git"
+        }
+    ]
+}"#;
+
 #[test]
-fn community_list_module_off_menu_installed_and_snapshots() {
+fn community_list_inline_consent_installed_and_snapshots() {
     let dir = search_folder("settings-plugins-community");
     let root = dir.join("plugins");
     let mut app = app_with(&dir, false);
 
-    // 插件模块关闭时打开社区插件列表不得触发任何请求或打开子视图。
-    app.open_community_plugins();
+    // 插件模块关闭时刷新列表不得触发请求或弹出确认框。
+    app.refresh_community_plugins();
     assert!(app.plugins.is_none());
-    assert!(!app.community_open());
+    assert!(app.overlays.alert.is_none());
     assert_eq!(app.community_fetch_count_for_test(), 0);
 
-    // 开启插件模块后验证安装菜单中的第四项「浏览社区插件…」。
     app.config.plugins_enabled = Some(true);
+    manifest(
+        &root,
+        "acme.zig",
+        r#"{"id":"acme.zig","name":"Zig Tools","version":"1.0.0","winc":">=0.2.0"}"#,
+    );
     app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
     app.state.set_plugin_source(
         "acme.zig",
@@ -126,55 +152,36 @@ fn community_list_module_off_menu_installed_and_snapshots() {
     );
     app.open_settings();
     app.settings_show_page(SettingsPage::Plugins);
-    let anchor = app
-        .settings_layout()
-        .row(Setting::InstallPlugin)
-        .unwrap()
-        .row
-        .inset(4.0, 4.0);
-    app.open_context_menu(MenuTarget::InstallPlugin, menu_below(anchor));
-    assert_eq!(
-        menu_commands(&app),
-        vec![
-            (MenuCommand::PickPluginFolder, true),
-            (MenuCommand::PickPluginArchive, true),
-            (MenuCommand::InstallPluginGit, true),
-            (MenuCommand::BrowseCommunityPlugins, true),
-        ]
-    );
-    app.overlays.context_menu = None;
+    assert_eq!(app.community_fetch_count_for_test(), 0);
+    assert!(app.overlays.alert.is_none());
+    assert!(matches!(
+        app.settings.listed.community,
+        CommunityView::NotLoaded
+    ));
+    assert!(app.settings_layout().row(Setting::CommunityLoad).is_some());
+    shoot_if_asked(&mut app, "settings-plugins-community-load");
 
-    // 打开社区插件列表后进入加载状态，再注入样例响应体。
-    app.open_community_plugins();
-    assert!(app.community_open());
+    // 确认前不得请求列表，取消后保留加载入口。
+    click_part(&mut app, SettingsPart::Action(Setting::CommunityLoad));
+    assert!(app.overlays.alert.is_some());
+    assert_eq!(app.community_fetch_count_for_test(), 0);
+    shoot_if_asked(&mut app, "settings-plugins-community-network-consent");
+    assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
+    assert!(app.overlays.alert.is_none());
+    assert_eq!(app.community_fetch_count_for_test(), 0);
+    assert!(app.settings_layout().row(Setting::CommunityLoad).is_some());
+
+    click_part(&mut app, SettingsPart::Action(Setting::CommunityLoad));
+    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+    assert!(app.overlays.alert.is_none());
     assert!(app.community_loading());
     assert_eq!(app.community_fetch_count_for_test(), 1);
     assert!(matches!(
-        app.settings.listed.community.view,
+        app.settings.listed.community,
         CommunityView::Loading
     ));
 
-    let sample = br#"{
-        "items": [
-            {
-                "full_name": "acme/winc-zig",
-                "description": "Zig language server, formatter and dark theme for Winc.",
-                "stargazers_count": 128,
-                "pushed_at": "2026-11-20T09:15:00Z",
-                "html_url": "https://github.com/acme/winc-zig",
-                "clone_url": "https://github.com/acme/winc-zig.git"
-            },
-            {
-                "full_name": "nord/winc-nord",
-                "description": "Arctic color palette and syntax theme.",
-                "stargazers_count": 64,
-                "pushed_at": "2026-10-05T18:00:00Z",
-                "html_url": "https://github.com/nord/winc-nord",
-                "clone_url": "https://github.com/nord/winc-nord.git"
-            }
-        ]
-    }"#;
-    app.load_community_body_for_test(sample);
+    app.load_community_body_for_test(COMMUNITY_SAMPLE);
     assert!(!app.community_loading());
     assert!(app.community_plugin_installed(0));
     assert!(!app.community_plugin_installed(1));
@@ -197,7 +204,8 @@ fn community_list_module_off_menu_installed_and_snapshots() {
         ]
     );
     let layout = app.settings_layout();
-    assert!(layout.row(Setting::CommunityBack).is_some());
+    assert!(layout.row(Setting::Plugin(0)).is_some());
+    assert!(layout.row(Setting::CommunityLoad).is_none());
     assert!(layout.row(Setting::CommunityRefresh).is_some());
     assert!(layout.row(Setting::CommunityPlugin(0)).is_some());
     assert!(layout.row(Setting::CommunityPlugin(1)).is_some());
@@ -209,20 +217,28 @@ fn community_list_module_off_menu_installed_and_snapshots() {
     app.install_community_plugin(0);
     assert!(app.overlays.form_dialog.is_none());
 
-    // 返回已安装插件列表再重新进入，沿用内存缓存而不重复请求，手动刷新则再次请求。
-    app.close_community_plugins();
-    assert!(!app.community_open());
-    app.open_community_plugins();
-    assert!(app.community_open());
+    // 离开插件页后重新进入时沿用内存缓存，手动刷新再次请求。
+    app.settings_show_page(SettingsPage::Editor);
+    assert!(
+        app.settings_layout()
+            .row(Setting::CommunityPlugin(0))
+            .is_none()
+    );
+    app.settings_show_page(SettingsPage::Plugins);
+    assert!(
+        app.settings_layout()
+            .row(Setting::CommunityPlugin(0))
+            .is_some()
+    );
     assert_eq!(app.community_fetch_count_for_test(), 1);
-    app.refresh_community_plugins();
+    click_part(&mut app, SettingsPart::Action(Setting::CommunityRefresh));
+    assert!(app.overlays.alert.is_none());
     assert_eq!(app.community_fetch_count_for_test(), 2);
 
-    // 速率受限错误状态与截图。
     app.fail_community_for_test(CommunityError::RateLimited {
         without_token: false,
     });
-    let CommunityView::Error(message) = &app.settings.listed.community.view else {
+    let CommunityView::Error(message) = &app.settings.listed.community else {
         panic!("expected error view");
     };
     assert_eq!(message, t!("settings-plugin-community-rate-limited"));
@@ -230,12 +246,119 @@ fn community_list_module_off_menu_installed_and_snapshots() {
     shoot_if_asked(&mut app, "settings-plugins-community-error");
 
     app.refresh_community_plugins();
+    app.fail_community_for_test(CommunityError::RateLimited {
+        without_token: true,
+    });
+    assert_eq!(
+        app.settings.listed.community,
+        CommunityView::Error(t!("settings-plugin-community-rate-limited-hint").to_owned())
+    );
+    app.refresh_community_plugins();
     app.fail_community_for_test(CommunityError::Offline);
     assert_eq!(
-        app.settings.listed.community.view,
+        app.settings.listed.community,
         CommunityView::Error(t!("settings-plugin-community-offline").to_owned())
     );
+    app.refresh_community_plugins();
+    let pending = app.community_fetch_count_for_test();
+    app.settings_toggle(Setting::PluginsModule);
+    app.community_plugins_loaded(pending, CommunityOutcome::Failed(CommunityError::Offline));
+    assert!(app.plugins.is_none());
+    assert!(matches!(
+        app.settings.listed.community,
+        CommunityView::NotLoaded
+    ));
+    assert!(
+        app.settings_layout()
+            .row(Setting::CommunityRefresh)
+            .is_none()
+    );
 
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
+fn plugins_page_filters_installed_and_community_rows() {
+    let dir = search_folder("settings-plugins-filter");
+    let root = dir.join("plugins");
+    manifest(
+        &root,
+        "forge.zig",
+        r#"{"id":"forge.zig","name":"Forge Helpers","version":"1.0.0","winc":">=0.2.0",
+            "description":"Build formatter"}"#,
+    );
+    manifest(
+        &root,
+        "palette",
+        r#"{"id":"palette","name":"Nord Theme","version":"1.0.0","winc":">=0.2.0"}"#,
+    );
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Plugins);
+    app.load_community_body_for_test(COMMUNITY_SAMPLE);
+    let installed = [Setting::Plugin(0), Setting::Plugin(1)];
+    let community = [Setting::CommunityPlugin(0), Setting::CommunityPlugin(1)];
+    let rows = [installed[0], installed[1], community[0], community[1]];
+    let visible = |app: &App| {
+        let layout = app.settings_layout();
+        rows.into_iter()
+            .filter(|setting| layout.row(*setting).is_some())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(visible(&app), rows);
+    let installed_heading = |app: &App, count| {
+        let label = t!("settings-plugin-installed-count", count = count);
+        app.settings_layout()
+            .headings
+            .iter()
+            .any(|(_, heading)| heading.as_ref() == label)
+    };
+    assert!(installed_heading(&app, 2));
+    click_part(&mut app, SettingsPart::PluginSearch);
+    assert_eq!(app.focus, Focus::PluginSearch);
+    assert!(app.settings_named_key(NamedKey::Tab));
+    assert_eq!(app.settings.selected, Setting::InstallPlugin);
+    assert!(app.settings_named_key(NamedKey::ArrowDown));
+    assert_eq!(app.settings.selected, installed[0]);
+    assert!(app.settings_named_key(NamedKey::ArrowUp));
+    assert_eq!(app.settings.selected, Setting::InstallPlugin);
+    app.pointer.modifiers = ModifiersState::SHIFT;
+    assert!(app.settings_named_key(NamedKey::Tab));
+    assert_eq!(app.focus, Focus::PluginSearch);
+    app.pointer.modifiers = ModifiersState::empty();
+
+    for (query, index) in [("ZiG", 0), ("ForMaTtEr", 0), ("nOrD", 1)] {
+        app.on_ime(Ime::Commit(query.into()));
+        assert_eq!(visible(&app), [installed[index], community[index]]);
+        assert!(installed_heading(&app, 1));
+        assert!(!app.settings_layout().searching);
+        assert!(app.settings.search.text().is_empty());
+        if query == "ZiG" {
+            shoot_if_asked(&mut app, "settings-plugins-filter");
+        }
+        assert!(app.settings_named_key(NamedKey::Escape));
+        assert!(app.settings.open);
+        assert_eq!(app.focus, Focus::PluginSearch);
+        assert_eq!(visible(&app), rows);
+    }
+
+    app.on_ime(Ime::Commit("no-such-plugin".into()));
+    let layout = app.settings_layout();
+    assert!(visible(&app).is_empty());
+    assert!(installed_heading(&app, 0));
+    assert!(layout.row(Setting::PluginsEmpty).is_some());
+    assert!(layout.row(Setting::CommunityStatus).is_some());
+    assert!(layout.row(Setting::PluginCheckUpdates).is_some());
+    assert!(layout.row(Setting::GithubToken).is_some());
+    shoot_if_asked(&mut app, "settings-plugins-filter-empty");
+
+    click_part(&mut app, SettingsPart::SearchField);
+    app.on_ime(Ime::Commit("Nord Theme".into()));
+    let layout = app.settings_layout();
+    assert!(layout.searching);
+    assert!(layout.row(Setting::Plugin(1)).is_some());
     delete_for_test(&dir).unwrap();
 }
 

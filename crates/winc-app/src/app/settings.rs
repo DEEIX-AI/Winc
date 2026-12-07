@@ -98,6 +98,10 @@ pub struct SettingsState {
     pub probing: bool,
     /// 分类栏顶部的搜索框：按设置项的名称和说明搜索，不为空白时正文换成搜索结果。
     pub search: TextField,
+    /// 插件页的筛选框。
+    pub(crate) plugin_query: TextField,
+    /// 本窗口已经发出的社区插件请求数。
+    pub(in crate::app) community_request: u64,
     /// 搜索开始前选中的设置项，以及搜索时自动选中的第一条结果：清空搜索框时仍选中后者（没有另选
     /// 结果）则回到前者。进入结果或换页后为 `None`。
     pub before_search: Option<(Setting, Setting)>,
@@ -241,13 +245,13 @@ impl App {
         self.settings.selected = Setting::default();
         self.settings.logo_played = false;
         self.settings.search.set_text("");
+        self.settings.plugin_query.set_text("");
         self.settings.before_search = None;
         self.settings.error = self.broken_font(self.settings.selected.page());
         self.settings.keyboard = false;
         self.settings.hover = None;
         self.settings.listed = Listed::default();
         if self.plugins_enabled() {
-            self.close_community_plugins();
             self.refresh_plugin_details();
             self.refresh_community_view();
         }
@@ -294,9 +298,6 @@ impl App {
             self.notify_with(NoticeKind::Info, message, NoticeAction::NewTerminal);
         }
         self.pointer.settings_plugin_pressed = None;
-        if matches!(self.pointer.hover, Hover::PluginSettingsGear(_)) {
-            self.set_hover(Hover::None);
-        }
         self.settings.theme_preview = None;
         self.settings.replace_theme = None;
         self.settings.theme_sources.clear();
@@ -327,7 +328,11 @@ impl App {
         self.set_recording(false);
         if matches!(
             self.focus,
-            Focus::Settings | Focus::Setting | Focus::KeySearch | Focus::SettingsSearch
+            Focus::Settings
+                | Focus::Setting
+                | Focus::KeySearch
+                | Focus::SettingsSearch
+                | Focus::PluginSearch
         ) {
             self.focus = Focus::Editor;
         }
@@ -411,6 +416,12 @@ impl App {
             {
                 None
             }
+            SettingsPart::Action(
+                Setting::PluginsEmpty
+                | Setting::CommunityNotice
+                | Setting::CommunityStatus
+                | Setting::PluginDetails(_),
+            ) => None,
             part => Some(part),
         }
     }
@@ -507,21 +518,36 @@ impl App {
             Setting::found(self.settings.search.text(), listed, modules)
         } else if let Some(plugin) = listed.plugin_page {
             self.plugin_page_items(plugin)
-        } else if self.plugins_enabled() && !listed.community.open {
-            Setting::all(listed, modules)
-                .into_iter()
-                .filter(|setting| !matches!(setting, Setting::PluginExpandedDetails(_)))
-                .flat_map(|setting| {
-                    let gear = match setting {
-                        Setting::Plugin(index) => Some(Setting::PluginGear(index)),
-                        _ => None,
-                    };
-                    std::iter::once(setting).chain(gear)
-                })
-                .collect()
         } else {
             Setting::all(listed, modules)
+                .into_iter()
+                .flat_map(|setting| {
+                    (setting == Setting::InstallPlugin)
+                        .then_some(Setting::PluginSearch)
+                        .into_iter()
+                        .chain(std::iter::once(setting))
+                })
+                .filter(|setting| {
+                    !matches!(
+                        setting,
+                        Setting::PluginsEmpty | Setting::CommunityNotice | Setting::CommunityStatus
+                    )
+                })
+                .collect()
         }
+    }
+
+    pub(super) fn plugin_search_changed(&mut self) {
+        let listed = &mut self.settings.listed;
+        listed.plugin_filter = self.settings.plugin_query.text().trim().to_lowercase();
+        listed.refresh_plugin_filter();
+        self.hits.community_urls.clear();
+        self.settings.selected = Setting::PluginSearch;
+        self.settings.scroll = 0.0;
+        self.settings.hover = None;
+        self.settings.cache = None;
+        self.settings.scroll_base = None;
+        self.request_redraw();
     }
 
     /// 把焦点移到分类栏顶部的搜索框，全选其中的文字。
@@ -539,7 +565,6 @@ impl App {
         if self.settings_searching()
             && self.settings.selected.page() == SettingsPage::Plugins
             && self.settings.plugin_page.is_none()
-            && !self.community_open()
         {
             self.settings
                 .plugin_list_scroll
@@ -616,9 +641,6 @@ impl App {
             self.settings.search.set_text("");
             self.settings.scroll = 0.0;
         }
-        if self.community_open() {
-            self.close_community_plugins();
-        }
         if self.settings.selected.page() != page {
             self.settings.selected = page.first();
             self.settings.scroll = 0.0;
@@ -636,6 +658,7 @@ impl App {
         if page == SettingsPage::Plugins {
             self.plugin_updates_page_opened();
             self.look_up_github_token();
+            self.community_page_opened();
         }
     }
 
@@ -723,14 +746,17 @@ impl App {
         if all.is_empty() {
             return;
         }
-        let position = all
+        let next = match all
             .iter()
-            .position(|s| *s == self.settings.selected)
-            .unwrap_or(0);
-        let next = if down {
-            (position + 1).min(all.len() - 1)
-        } else {
-            position.saturating_sub(1)
+            .position(|&setting| setting == self.settings.selected)
+        {
+            Some(position) if down => (position + 1).min(all.len() - 1),
+            Some(position) => position.saturating_sub(1),
+            None if self.settings.selected.page() == SettingsPage::Plugins => all
+                .iter()
+                .position(|setting| setting.page() == SettingsPage::Plugins)
+                .unwrap_or(0),
+            None => usize::from(down && all.len() > 1),
         };
 
         self.settings.keyboard = true;
@@ -741,11 +767,15 @@ impl App {
         }
         self.settings.selected = all[next];
         self.set_recording(false);
-        self.focus = if all[next] == Setting::KeySearch {
-            Focus::KeySearch
-        } else {
-            Focus::Settings
+        self.focus = match all[next] {
+            Setting::KeySearch => Focus::KeySearch,
+            Setting::PluginSearch => Focus::PluginSearch,
+            _ => Focus::Settings,
         };
+        if !self.settings_searching() && all[next].page() == SettingsPage::Plugins {
+            self.community_page_opened();
+        }
+
         self.settings_nav_into_view();
         self.settings_scroll_into_view();
         self.request_redraw();
@@ -770,7 +800,8 @@ impl App {
             return;
         }
         let row_setting = match selected {
-            Setting::PluginGear(index) => Setting::Plugin(index),
+            Setting::PluginSearch => Setting::InstallPlugin,
+            Setting::PluginActions(index) => Setting::PluginHeader(index),
             Setting::PluginReset(plugin, index, kind) => Setting::PluginValue(plugin, index, kind),
             _ => selected,
         };
@@ -905,7 +936,15 @@ impl App {
             return;
         }
         match setting {
-            Setting::PluginGear(index) => return self.open_plugin_settings(index),
+            Setting::Plugin(index) => return self.open_plugin_settings(index),
+            Setting::PluginActions(index) => return self.open_plugin_menu(index),
+            Setting::PluginSearch => {
+                self.focus = Focus::PluginSearch;
+                self.reset_blink();
+                self.request_redraw();
+                return;
+            }
+
             Setting::PluginBreadcrumb => {
                 self.close_plugin_settings();
                 return;
@@ -914,20 +953,9 @@ impl App {
                 return self.settings_reset(Setting::PluginValue(plugin, index, kind));
             }
             Setting::PluginKey(..) => return self.open_plugin_key(setting),
-            Setting::Plugin(index)
-                if !self.plugin_has_switch(index) && !self.plugin_has_details(index) =>
-            {
-                return;
-            }
             Setting::PluginHeader(index) if !self.plugin_has_switch(index) => return,
             _ => {}
         }
-        if let Setting::Plugin(index) = setting
-            && self.plugin_has_details(index)
-        {
-            return self.expand_plugin_details(index);
-        }
-
         match setting.control() {
             SettingControl::Font => self.settings_start_editing(setting),
             SettingControl::Switch => self.settings_toggle(setting),

@@ -289,7 +289,7 @@ fn plugin_highlighting_problems_keep_languages_available_as_plain_text() {
     );
     app.open_settings();
     app.settings_show_page(SettingsPage::Plugins);
-    let details = &app.settings.listed.plugin_expanded_details[0];
+    let problems = &app.settings.listed.plugin_details_page[0].problems;
     for evidence in [
         "syntax/parse.syntax:3:",
         "missing.syntax:1:",
@@ -298,7 +298,10 @@ fn plugin_highlighting_problems_keep_languages_available_as_plain_text() {
         "cycle.syntax:2:",
         "large.syntax:1:",
     ] {
-        assert!(details.contains(evidence), "{evidence}: {details}");
+        assert!(
+            plugin_has_problem(&app, 0, evidence),
+            "{evidence}: {problems:?}"
+        );
     }
     let registry = app.plugin_registry().unwrap().clone();
     assert_eq!(
@@ -320,10 +323,10 @@ fn plugin_highlighting_problems_keep_languages_available_as_plain_text() {
 
     let wake = notifications(&registry);
     app.use_language(app.editor.find_language("compile").unwrap());
-    assert!(!app.settings.listed.plugin_expanded_details[0].contains("compile.syntax:3:"));
+    assert!(!plugin_has_problem(&app, 0, "compile.syntax:3:"));
     assert!(tokens(&mut app, 0).is_empty());
     wait_for_worker(&mut app, &wake);
-    assert!(app.settings.listed.plugin_expanded_details[0].contains("compile.syntax:3:"));
+    assert!(plugin_has_problem(&app, 0, "compile.syntax:3:"));
     assert!(tokens(&mut app, 0).is_empty());
     delete_for_test(&dir).unwrap();
 }
@@ -352,6 +355,6 @@ fn plugin_highlighting_rejects_a_link_outside_the_plugin_folder() {
     );
     assert!(app.editor.find_language("linked").is_some());
     assert!(app.plugin_registry().is_none());
-    assert!(app.settings.listed.plugin_expanded_details[0].contains("link.syntax:1:"));
+    assert!(plugin_has_problem(&app, 0, "link.syntax:1:"));
     delete_for_test(&dir).unwrap();
 }

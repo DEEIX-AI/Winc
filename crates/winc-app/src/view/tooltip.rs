@@ -177,51 +177,6 @@ pub(super) fn keep_long_names_in_place(app: &mut App, frame: &mut Frame<'_>) {
     app.hits.name_tip = tip;
 }
 
-/// 绘制插件行设置按钮的悬停提示。
-pub(super) fn draw_settings_tip(
-    app: &App,
-    frame: &mut Frame<'_>,
-    layout: &crate::layout::SettingsLayout,
-) {
-    use crate::app::animation::TipPlace;
-    use crate::layout::{Setting, SettingsPart, plugin_gear_rect};
-
-    if app.settings.motion.is_some()
-        || app.overlays.plugin_input.is_some()
-        || app.overlays.alert.is_some()
-        || app.popup().is_some()
-    {
-        return;
-    }
-    let label = t!("settings-plugin-settings");
-    let tip = &app.overlays.tooltip;
-    if let Some((button, previous, place, clock)) = &tip.leaving
-        && previous == label
-    {
-        draw_tip(app, frame, (*button, label, *place), clock.fade_out());
-    }
-    let Hover::PluginSettingsGear(index) = app.pointer.hover else {
-        return;
-    };
-    if app.settings.hover != Some(SettingsPart::PluginGear(index))
-        || !tip
-            .since
-            .is_some_and(|since| since.elapsed() >= TOOLTIP_DELAY)
-    {
-        return;
-    }
-    let Some(row) = layout.row(Setting::Plugin(index)) else {
-        return;
-    };
-    let button = plugin_gear_rect(row.control).intersect(layout.body);
-    let (x, y) = app.mouse_position();
-    if button.contains(x, y) {
-        let place = TipPlace::Below;
-        draw_tip(app, frame, (button, label, place), app.tooltip_opacity());
-        *tip.last.borrow_mut() = Some((button, label.to_owned(), place));
-    }
-}
-
 /// 返回鼠标所在的文件树中文件的详情（设置 `tree.showDetails` 打开时）：对着这一行，文字是大小和
 /// 修改时间。
 fn tree_tip(app: &App) -> Option<(Rect, String)> {

@@ -94,7 +94,7 @@ fn secret_settings_are_kept_in_the_credential_store_and_shown_as_dots() {
         app.plugin_value_placeholder(TOKEN),
         Some(t!("settings-plugin-secret-not-set"))
     );
-    let details = &app.settings.listed.plugin_expanded_details[0];
+    let details = &app.settings.listed.plugin_detail_text[0];
     assert!(details.contains(&t!(
         "settings-plugin-secrets",
         settings = "API token, Spare key"

@@ -575,11 +575,14 @@ impl App {
             return;
         };
         let (target, anchor) = match setting {
-            Setting::InstallPlugin => (MenuTarget::InstallPlugin, row.row.inset(4.0, 4.0)),
-            Setting::InstallDevelopmentPlugin => return self.pick(Pick::DevelopmentPluginFolder),
-            Setting::NewPlugin => return self.open_new_plugin_dialog(),
-            Setting::CommunityBack => return self.close_community_plugins(),
-            Setting::CommunityRefresh | Setting::CommunityRetry => {
+            Setting::InstallPlugin => {
+                return self.open_button_menu(
+                    crate::app::input::context_menu::MenuButton::AddPlugin,
+                    MenuTarget::InstallPlugin,
+                    menu_below(row.control),
+                );
+            }
+            Setting::CommunityLoad | Setting::CommunityRefresh | Setting::CommunityRetry => {
                 if !self.community_loading() {
                     self.refresh_community_plugins();
                 }
@@ -593,7 +596,7 @@ impl App {
                 }
                 return;
             }
-            Setting::Plugin(index) => return self.expand_plugin_details(index),
+            Setting::Plugin(index) => return self.open_plugin_settings(index),
             Setting::PluginKey(..) => return self.open_plugin_key(setting),
             Setting::PluginResetAll(index) => return self.reset_plugin_settings(index),
             Setting::PluginEditInputs(index) => return self.open_plugin_inputs_edit(index),
@@ -604,7 +607,6 @@ impl App {
                 return self.settings_start_editing(setting);
             }
             Setting::PluginValue(..) => (MenuTarget::PluginChoice(setting), row.control),
-            Setting::OpenPluginsFolder => return self.open_plugins_folder(),
             Setting::PluginUpdateAll => return self.update_all_plugins(),
             Setting::ImportTheme => return self.discover_theme_sources(),
             Setting::SaveTheme => return self.save_theme_import(false),

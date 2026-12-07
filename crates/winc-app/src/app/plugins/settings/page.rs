@@ -1,7 +1,7 @@
 //! 单个插件设置页的导航、焦点与命中区域。
 
 use super::*;
-use crate::layout::{plugin_gear_rect, plugin_menu_rect};
+use crate::layout::{plugin_header_menu_rect, plugin_search_rect};
 
 impl App {
     pub(in crate::app) fn open_plugin_settings(&mut self, index: usize) {
@@ -17,11 +17,9 @@ impl App {
         if self.settings.plugin_page.is_none()
             && self.settings.selected.page() == SettingsPage::Plugins
             && !self.settings_searching()
-            && !self.community_open()
         {
             self.settings.plugin_list_scroll = Some(self.settings.scroll);
         }
-        self.close_community_plugins();
         self.settings.plugin_page = Some(folder);
         self.settings.listed.plugin_page = Some(index);
         self.settings.selected = Setting::PluginHeader(index);
@@ -29,12 +27,6 @@ impl App {
         self.finish_plugin_page_navigation();
         self.settings_nav_into_view();
         self.refresh_plugin_reset_links();
-    }
-
-    pub(in crate::app) fn open_plugin_settings_at(&mut self, folder: &Path) {
-        if let Some(index) = self.plugin_index_at(folder) {
-            self.open_plugin_settings(index);
-        }
     }
 
     pub(in crate::app) fn close_plugin_settings(&mut self) -> bool {
@@ -45,13 +37,17 @@ impl App {
         self.settings_cancel_field();
         self.settings.selected = if !self.plugins_enabled() {
             Setting::PluginsModule
-        } else if let Some(index) = index {
-            Setting::PluginGear(index)
+        } else if let Some(index) = index.filter(|index| {
+            self.settings.listed.plugin_filter.is_empty()
+                || self.settings.listed.installed_matches.contains(index)
+        }) {
+            Setting::Plugin(index)
         } else {
             Setting::InstallPlugin
         };
         self.settings.scroll = self.settings.plugin_list_scroll.take().unwrap_or(0.0);
         self.refresh_plugin_reset_links();
+        self.community_page_opened();
         self.finish_plugin_page_navigation();
         self.settings.scroll = self
             .settings
@@ -72,7 +68,7 @@ impl App {
         self.set_hover(Hover::None);
         if matches!(
             self.focus,
-            Focus::Settings | Focus::SettingsSearch | Focus::Setting
+            Focus::Settings | Focus::SettingsSearch | Focus::Setting | Focus::PluginSearch
         ) {
             self.focus = Focus::Settings;
         }
@@ -147,7 +143,13 @@ impl App {
             .flat_map(|section| section.items)
         {
             match setting {
-                Setting::PluginHeader(_) if self.plugin_has_switch(plugin) => items.push(setting),
+                Setting::PluginHeader(_) => {
+                    if self.plugin_has_switch(plugin) {
+                        items.push(setting);
+                    }
+                    items.push(Setting::PluginActions(plugin));
+                }
+
                 Setting::PluginValue(plugin, index, kind)
                     if self.plugin_value_editable(setting) =>
                 {
@@ -182,17 +184,15 @@ impl App {
         y: f32,
     ) -> Option<SettingsPart> {
         let row = layout.rows.iter().find(|row| row.row.contains(x, y))?;
-        if let Setting::PluginHeader(index) = row.setting
-            && let Some(kind) = self.plugin_doc_at(row, index, x, y)
-        {
-            return Some(SettingsPart::PluginDoc(index, kind));
+        if row.setting == Setting::InstallPlugin && plugin_search_rect(row).contains(x, y) {
+            return Some(SettingsPart::PluginSearch);
         }
-        if let Setting::Plugin(index) = row.setting {
-            if plugin_gear_rect(row.control).contains(x, y) {
-                return Some(SettingsPart::PluginGear(index));
-            }
-            if plugin_menu_rect(row.control).contains(x, y) {
+        if let Setting::PluginHeader(index) = row.setting {
+            if plugin_header_menu_rect(row).contains(x, y) {
                 return Some(SettingsPart::PluginMenu(index));
+            }
+            if let Some(kind) = self.plugin_doc_at(row, index, x, y) {
+                return Some(SettingsPart::PluginDoc(index, kind));
             }
         }
         if self.settings.listed.plugin_key_opens(row.setting) {
@@ -202,7 +202,6 @@ impl App {
             return Some(SettingsPart::PluginSearchHit(row.setting));
         }
         if let Setting::Plugin(index) = row.setting
-            && self.plugin_has_details(index)
             && !(self.plugin_has_switch(index) && row.control.contains(x, y))
         {
             return Some(SettingsPart::Action(row.setting));

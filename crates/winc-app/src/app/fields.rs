@@ -58,6 +58,7 @@ impl App {
             Focus::SearchMask => Some(&mut self.search_dialog.mask),
             Focus::Setting => self.settings.editing.as_mut().map(|(_, field)| field),
             Focus::KeySearch => Some(&mut self.settings.keys_query),
+            Focus::PluginSearch => Some(&mut self.settings.plugin_query),
             Focus::SettingsSearch => Some(&mut self.settings.search),
             Focus::LogFilter => Some(&mut self.git.log.filter),
             Focus::TreeFilter => self.panels.tree.filter.as_mut(),
@@ -122,6 +123,7 @@ impl App {
                 Focus::LogBranchSearch => self.log_branch_search_changed(),
                 Focus::TerminalFind => self.terminal_find_changed(),
                 Focus::SettingsSearch => self.settings_search_changed(),
+                Focus::PluginSearch => self.plugin_search_changed(),
                 Focus::Dialog => {
                     self.refresh_transfer_list();
                     self.refresh_clone_check();

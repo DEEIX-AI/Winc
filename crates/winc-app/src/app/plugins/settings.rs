@@ -80,16 +80,7 @@ impl App {
                 )
             })
             .collect();
-        let expanded = self
-            .plugins
-            .as_ref()
-            .and_then(|plugins| plugins.expanded.as_deref());
-        self.settings.listed.expanded_plugin = catalog.and_then(|catalog| {
-            catalog
-                .plugins
-                .iter()
-                .position(|plugin| Some(plugin.folder.as_path()) == expanded)
-        });
+        self.settings.listed.refresh_plugin_filter();
         self.refresh_plugin_keys();
         self.sync_plugin_page();
     }
@@ -133,16 +124,6 @@ impl App {
             })
     }
 
-    /// 插件行是否含有可展开的详细信息。
-    pub(crate) fn plugin_has_details(&self, index: usize) -> bool {
-        self.settings
-            .listed
-            .plugin_expandable
-            .get(index)
-            .copied()
-            .unwrap_or(false)
-    }
-
     /// 打开指定插件行的记住值编辑对话框。
     pub(in crate::app) fn open_plugin_inputs_edit(&mut self, index: usize) {
         let Some(plugin_id) = self
@@ -153,24 +134,6 @@ impl App {
             return;
         };
         self.open_plugin_input_save(&plugin_id);
-    }
-
-    pub(in crate::app) fn expand_plugin_details(&mut self, index: usize) {
-        if !self.plugin_has_details(index) {
-            return;
-        }
-        let Some(path) = self.plugin_at(index).map(|plugin| plugin.folder.clone()) else {
-            return;
-        };
-        let Some(plugins) = &mut self.plugins else {
-            return;
-        };
-        plugins.expanded = (plugins.expanded.as_ref() != Some(&path)).then_some(path);
-        self.settings.listed.expanded_plugin = plugins.expanded.as_ref().map(|_| index);
-        self.settings.selected = Setting::Plugin(index);
-        self.settings.cache = None;
-        self.settings.scroll_base = None;
-        self.request_redraw();
     }
 
     pub(in crate::app) fn plugin_setting(&self, row: Setting) -> Option<(&str, &plugin::Setting)> {

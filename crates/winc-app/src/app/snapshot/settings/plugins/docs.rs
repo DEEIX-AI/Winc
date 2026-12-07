@@ -205,7 +205,6 @@ fn community_readme_opens_in_a_reading_tab() {
     let dir = sample_folder("settings-plugin-community-readme");
     std::fs::write(dir.join("logo.svg"), SQUARE).unwrap();
     let mut app = plugin_app(&dir);
-    app.open_community_plugins();
     app.load_community_body_for_test(
         br#"{"items":[{"full_name":"acme/winc-zig","html_url":"https://github.com/acme/winc-zig",
         "clone_url":"https://github.com/acme/winc-zig.git"}]}"#,

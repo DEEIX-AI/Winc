@@ -49,6 +49,13 @@ fn show_row(app: &mut App, setting: Setting) {
     app.settings_scroll_by(layout.body.y + layout.body.h / 2.0 - midpoint);
 }
 
+fn plugin_has_problem(app: &App, index: usize, text: &str) -> bool {
+    app.settings.listed.plugin_details_page[index]
+        .problems
+        .iter()
+        .any(|problem| problem.contains(text))
+}
+
 #[test]
 fn plugins_page_shows_on_off_and_broken() {
     let dir = search_folder("settings-plugins");
@@ -84,6 +91,14 @@ fn plugins_page_shows_on_off_and_broken() {
         Setting::found("show guides", &app.settings.listed, app.settings_modules())
             .contains(&Setting::PluginValue(1, 0, SettingType::Boolean))
     );
+    assert!(
+        Setting::found(
+            "example theme",
+            &app.settings.listed,
+            app.settings_modules()
+        )
+        .contains(&Setting::Plugin(1))
+    );
     shoot_if_asked(&mut app, "settings-plugins");
     let layout = app.settings_layout();
     for (index, name, label) in [
@@ -98,28 +113,45 @@ fn plugins_page_shows_on_off_and_broken() {
     assert!(!app.plugin_has_switch(0));
     assert!(app.plugin_has_switch(1));
     assert!(
-        !app.settings.listed.plugin_expanded_details[1]
+        !app.settings.listed.plugin_detail_text[1]
             .contains(t!("settings-plugin-permission-process"))
     );
     assert!(
-        app.settings.listed.plugin_expanded_details[2]
+        app.settings.listed.plugin_detail_text[2]
             .contains(t!("settings-plugin-permission-process"))
     );
-    assert_eq!(
-        layout.row(Setting::InstallPlugin).unwrap().row.x,
-        layout.row(Setting::OpenPluginsFolder).unwrap().row.x
-    );
+    let toolbar = layout.row(Setting::InstallPlugin).unwrap();
+    let search = crate::layout::plugin_search_rect(toolbar);
+    assert!(search.right() <= toolbar.control.x);
+    assert!(toolbar.row.bottom() <= layout.row(Setting::Plugin(0)).unwrap().row.y);
+    let community = layout.row(Setting::CommunityNotice).unwrap().row;
+    assert!(community.y >= layout.row(Setting::Plugin(2)).unwrap().row.bottom());
+    assert!(community.bottom() <= layout.row(Setting::PluginCheckUpdates).unwrap().row.y);
+    assert!(layout.row(Setting::GithubToken).is_some());
     assert!(app.switch_on(Setting::Plugin(1)));
     assert!(!app.switch_on(Setting::Plugin(2)));
-    app.expand_plugin_details(1);
-    let layout = app.settings_layout();
-    assert!(layout.row(Setting::PluginExpandedDetails(1)).is_some());
+    assert!(layout.row(Setting::PluginDetails(1)).is_none());
     assert!(
         layout
             .row(Setting::PluginValue(1, 0, SettingType::Boolean))
             .is_none()
     );
-    click_part(&mut app, SettingsPart::PluginGear(0));
+    click_part(&mut app, SettingsPart::Action(Setting::Plugin(1)));
+    let layout = app.settings_layout();
+    let details = layout.row(Setting::PluginDetails(1)).unwrap().row;
+    let header = layout.row(Setting::PluginHeader(1)).unwrap().row;
+    assert!(header.bottom() <= details.y);
+    assert!(
+        details.bottom()
+            <= layout
+                .row(Setting::PluginValue(1, 0, SettingType::Boolean))
+                .unwrap()
+                .row
+                .y
+    );
+    assert!(app.settings.listed.plugin_detail_text[1].contains("A light theme"));
+    click_part(&mut app, SettingsPart::PluginBack);
+    click_part(&mut app, SettingsPart::Action(Setting::Plugin(0)));
     assert_eq!(app.settings.listed.plugin_page, Some(0));
     assert!(
         app.settings_layout()
@@ -161,7 +193,7 @@ fn plugins_fall_between_explicit_commands_and_automatic_tools() {
     app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
     let effective = |app: &App| app.format_command(Task::Format, "rust", None).0.cloned();
     assert_eq!(effective(&app).as_deref(), Some("plugin-fmt"));
-    assert!(app.settings.listed.plugin_expanded_details[1].contains("formatters"));
+    assert!(plugin_has_problem(&app, 1, "formatters"));
     let mut project = Config::default();
     project
         .format_commands

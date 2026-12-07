@@ -317,11 +317,10 @@ fn plugin_bars_show_the_first_four_matching_buttons() {
         ["G1", "G2", "G3", "G4"]
     );
 
-    let details = &app.settings.listed.plugin_expanded_details;
-    assert_eq!(details.len(), 7);
-    assert!(details[..6].iter().all(|detail| !detail.contains("Run ")));
-    assert!(details[6].contains("G5"));
-    assert!(!details[6].contains("G4"));
+    assert_eq!(app.settings.listed.plugin_details_page.len(), 7);
+    assert!((0..6).all(|index| !plugin_has_problem(&app, index, "Run ")));
+    assert!(plugin_has_problem(&app, 6, "G5"));
+    assert!(!plugin_has_problem(&app, 6, "G4"));
     delete_for_test(&dir).unwrap();
 }
 
@@ -451,11 +450,10 @@ fn plugin_menus_follow_locations_selection_and_platform() {
             .starts_with("[fn]")
     );
 
-    let details = &app.settings.listed.plugin_expanded_details[0];
-    assert!(details.contains("doesNotExist"));
-    assert!(details.contains("unknownButton"));
-    assert!(details.contains("Fifth"));
-    assert!(!details.contains("menus.foreign"));
+    assert!(plugin_has_problem(&app, 0, "doesNotExist"));
+    assert!(plugin_has_problem(&app, 0, "unknownButton"));
+    assert!(plugin_has_problem(&app, 0, "Fifth"));
+    assert!(!plugin_has_problem(&app, 0, "menus.foreign"));
     delete_for_test(&dir).unwrap();
 }
 

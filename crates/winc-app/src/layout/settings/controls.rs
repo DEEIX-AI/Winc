@@ -238,29 +238,25 @@ impl Setting {
             | Setting::SaveTheme
             | Setting::ReplaceTheme
             | Setting::CancelTheme
-            | Setting::InstallPlugin
-            | Setting::InstallDevelopmentPlugin
-            | Setting::NewPlugin
-            | Setting::OpenPluginsFolder
             | Setting::PluginEditInputs(_)
             | Setting::PluginForgetInputs(_)
-            | Setting::PluginResetAll(_)
-            | Setting::CommunityBack => SettingControl::Action,
+            | Setting::PluginResetAll(_) => SettingControl::Action,
             Setting::PluginsEmpty
+            | Setting::CommunityNotice
             | Setting::CommunityStatus
             | Setting::PluginRememberedEmpty(_)
             | Setting::PluginRememberedValue(..)
-            | Setting::PluginGear(_)
+            | Setting::PluginActions(_)
             | Setting::PluginBreadcrumb
             | Setting::PluginReset(..)
-            | Setting::PluginExpandedDetails(_)
+            | Setting::PluginDetails(_)
             | Setting::PluginGlobalScope
             | Setting::PluginKeysNote(_)
             | Setting::PluginKey(..)
             | Setting::PluginProject
             | Setting::PluginNoSettings
             | Setting::PluginProblem(..) => SettingControl::Search,
-            Setting::KeySearch => SettingControl::Search,
+            Setting::KeySearch | Setting::PluginSearch => SettingControl::Search,
             Setting::Version => SettingControl::Product,
             Setting::ThemePreview => SettingControl::Preview,
             Setting::ReleaseNotes
@@ -271,6 +267,8 @@ impl Setting {
             | Setting::License => SettingControl::Link,
             Setting::Updates
             | Setting::KeyMatches
+            | Setting::InstallPlugin
+            | Setting::CommunityLoad
             | Setting::CommunityRefresh
             | Setting::CommunityRetry
             | Setting::PluginUpdateAll
@@ -346,11 +344,9 @@ impl ActionButton {
             Setting::SaveTheme
                 | Setting::ReplaceTheme
                 | Setting::CancelTheme
-                | Setting::OpenPluginsFolder
                 | Setting::PluginEditInputs(_)
                 | Setting::PluginForgetInputs(_)
                 | Setting::PluginResetAll(_)
-                | Setting::CommunityBack
         );
         Self {
             label,
@@ -358,10 +354,7 @@ impl ActionButton {
             aligned: plus
                 || matches!(
                     setting,
-                    Setting::OpenPluginsFolder
-                        | Setting::CommunityBack
-                        | Setting::PluginEditInputs(_)
-                        | Setting::PluginForgetInputs(_)
+                    Setting::PluginEditInputs(_) | Setting::PluginForgetInputs(_)
                 ),
         }
     }
@@ -391,12 +384,6 @@ pub(crate) fn plugin_menu_rect(control: Rect) -> Rect {
         SETTINGS_CONTROL_H,
         SETTINGS_CONTROL_H,
     )
-}
-
-/// 返回插件菜单旁的齿轮按钮位置。
-pub(crate) fn plugin_gear_rect(control: Rect) -> Rect {
-    let menu = plugin_menu_rect(control);
-    Rect::new(menu.x - menu.w - 4.0, menu.y, menu.w, menu.h)
 }
 
 /// 返回字体输入框 `control` 右端下拉按钮的位置。
@@ -444,6 +431,12 @@ pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
         }
         // 产品信息铺满整行。
         SettingControl::Product | SettingControl::Preview => return row,
+        SettingControl::Button if setting == Setting::CommunityRefresh => {
+            (SETTINGS_CONTROL_H, SETTINGS_CONTROL_H)
+        }
+        SettingControl::Button if setting == Setting::CommunityLoad => {
+            (SETTINGS_CHOICE_W, SETTINGS_CONTROL_H)
+        }
         SettingControl::Button => (SETTINGS_BUTTON_W, SETTINGS_CONTROL_H),
         SettingControl::Switch => (SETTINGS_SWITCH_W, SETTINGS_SWITCH_H),
         SettingControl::Stepper => (SETTINGS_STEP_W * 2.0 + SETTINGS_VALUE_W, SETTINGS_CONTROL_H),

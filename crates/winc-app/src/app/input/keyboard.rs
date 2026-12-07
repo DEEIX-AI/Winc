@@ -211,11 +211,11 @@ impl App {
             Focus::Picker => self.on_key_picker(event, &base, cmd),
             Focus::SearchDialog | Focus::SearchMask => self.on_key_search_dialog(event, &base, cmd),
             Focus::SearchDock => self.on_key_search_dock(&event.logical_key),
-            // 设置浮层打开时已在上方处理，不会执行到这里。
             Focus::Setting
             | Focus::Settings
             | Focus::KeySearch
             | Focus::SettingsSearch
+            | Focus::PluginSearch
             | Focus::Dialog
             | Focus::PluginInput => {}
             Focus::Tree => self.on_key_tree(&event.logical_key),

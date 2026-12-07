@@ -55,7 +55,7 @@ fn plugin_editor_defaults_apply_until_the_user_sets_a_value() {
     assert!(!app.prepares_on_save(id));
     app.config.format_on_save_exclude.clear();
 
-    let details = &app.settings.listed.plugin_expanded_details;
+    let details = &app.settings.listed.plugin_detail_text;
     assert!(details[0].contains(&t!(
         "settings-plugin-editor-defaults",
         languages = "MyLang, YAML"
@@ -72,7 +72,12 @@ fn plugin_editor_defaults_apply_until_the_user_sets_a_value() {
             target = "mylang"
         );
         assert!(
-            !details[0].contains(&conflict) && details[1].contains(&conflict),
+            !app.settings.listed.plugin_details_page[0]
+                .problems
+                .contains(&conflict)
+                && app.settings.listed.plugin_details_page[1]
+                    .problems
+                    .contains(&conflict),
             "{key}"
         );
     }

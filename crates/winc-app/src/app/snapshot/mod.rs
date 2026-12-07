@@ -509,13 +509,18 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             links.clone().find(|(setting, _)| *setting == s).unwrap().1
         }
         SettingsPart::Field(s) | SettingsPart::Switch(s) | SettingsPart::Action(s) => {
-            layout.row(s).unwrap().control
+            let row = layout.row(s).unwrap();
+            if matches!(part, SettingsPart::Action(Setting::Plugin(_))) {
+                row.row
+            } else {
+                row.control
+            }
         }
-        SettingsPart::PluginMenu(index) => {
-            crate::layout::plugin_menu_rect(layout.row(Setting::Plugin(index)).unwrap().control)
-        }
-        SettingsPart::PluginGear(index) => {
-            crate::layout::plugin_gear_rect(layout.row(Setting::Plugin(index)).unwrap().control)
+        SettingsPart::PluginMenu(index) => crate::layout::plugin_header_menu_rect(
+            layout.row(Setting::PluginHeader(index)).unwrap(),
+        ),
+        SettingsPart::PluginSearch => {
+            crate::layout::plugin_search_rect(layout.row(Setting::InstallPlugin).unwrap())
         }
         SettingsPart::PluginBack => layout.plugin_back.unwrap(),
         SettingsPart::PluginDoc(index, kind) => {
@@ -523,7 +528,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             let docs = &app.settings.listed.plugin_details_page[index].docs;
             let font = cpui_render::Font::ui(app.fonts.ui);
             let fonts = app.frame.renderer.as_ref().unwrap().font_system();
-            let right = app.plugin_doc_right(row, index);
+            let right = app.plugin_doc_right(row);
             let buttons =
                 crate::layout::plugin_doc_buttons(row.row, right, docs, |t| fonts.measure(font, t));
             buttons.into_iter().find(|(doc, _)| *doc == kind).unwrap().1

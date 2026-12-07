@@ -246,7 +246,7 @@ impl App {
                 };
                 language_menu(self.editor.languages(), task, listed)
             }
-            MenuTarget::InstallPlugin => self.install_plugin_menu_entries(),
+            MenuTarget::InstallPlugin => install_plugin_menu_entries(),
             MenuTarget::Plugin(path) => self.plugin_menu_entries(path),
             MenuTarget::CommunityPlugin(index) => self.community_plugin_menu_entries(*index),
             MenuTarget::PluginChoice(_) | MenuTarget::PluginInputChoice(_) => {

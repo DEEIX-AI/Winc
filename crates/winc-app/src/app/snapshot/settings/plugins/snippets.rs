@@ -509,11 +509,10 @@ fn plugin_snippets_reload_disable_escape_path_and_module_off() {
     assert!(app.snippet_completions("rust", "old").next().is_some());
     assert!(app.snippet_completions("rust", "secret").next().is_none());
     assert!(app.snippet_completions("rust", "bad").next().is_none());
-    let detail = &app.settings.listed.plugin_expanded_details[0];
-    assert!(detail.contains("snippets/missing.json"));
-    assert!(detail.contains("Broken"));
+    assert!(plugin_has_problem(&app, 0, "snippets/missing.json"));
+    assert!(plugin_has_problem(&app, 0, "Broken"));
     #[cfg(unix)]
-    assert!(detail.contains("snippets/link.json"));
+    assert!(plugin_has_problem(&app, 0, "snippets/link.json"));
 
     // 修改开发插件片段文件并重新加载，索引替换为新内容。
     fs::write(

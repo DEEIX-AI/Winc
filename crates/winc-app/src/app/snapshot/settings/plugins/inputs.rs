@@ -406,6 +406,8 @@ fn plugin_inputs_settings_palette_menu_folder_and_disable() {
     assert!(layout.row(Setting::PluginForgetInputs(0)).is_none());
 
     // 从设置页点「编辑…」打开保存模式对话框，保存不运行任何命令。
+    app.settings.selected = Setting::PluginEditInputs(0);
+    app.settings_scroll_into_view();
     click_part(&mut app, SettingsPart::Action(Setting::PluginEditInputs(0)));
     let dialog = app.overlays.plugin_input.as_ref().unwrap();
     assert_eq!(dialog.confirm_label(), t!("settings-plugin-input-save"));

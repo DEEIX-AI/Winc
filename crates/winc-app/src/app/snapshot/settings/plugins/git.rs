@@ -11,7 +11,7 @@ use winit::keyboard::{Key, NamedKey};
 
 use super::*;
 use crate::app::NoticeKind;
-use crate::app::input::context_menu::{MenuCommand, MenuTarget, menu_below};
+use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget, PopupRow};
 use crate::app::plugins::{PluginCatalog, PluginGitUpdate, cleanup_stale_temps, plugin_folders};
 
 pub(super) fn local_git() -> Option<Git> {
@@ -418,27 +418,29 @@ fn plugin_git_install_menu_and_cloning_dialog_snapshots() {
 
     app.open_settings();
     app.settings_show_page(SettingsPage::Plugins);
-    let anchor = app
-        .settings_layout()
-        .row(Setting::InstallPlugin)
-        .unwrap()
-        .row
-        .inset(4.0, 4.0);
-    app.open_context_menu(MenuTarget::InstallPlugin, menu_below(anchor));
-    let commands = menu_commands(&app);
+    click_part(&mut app, SettingsPart::Action(Setting::InstallPlugin));
+    let menu = app.overlays.context_menu.as_ref().unwrap();
+    assert_eq!(menu.target, MenuTarget::InstallPlugin);
     assert_eq!(
-        commands,
-        vec![
-            (MenuCommand::PickPluginFolder, true),
-            (MenuCommand::PickPluginArchive, true),
-            (MenuCommand::InstallPluginGit, true),
-            (MenuCommand::BrowseCommunityPlugins, true),
+        menu.entries,
+        [
+            MenuEntry::Item(MenuCommand::InstallPluginGit, true),
+            MenuEntry::Item(MenuCommand::PickPluginFolder, true),
+            MenuEntry::Item(MenuCommand::PickPluginArchive, true),
+            MenuEntry::Separator,
+            MenuEntry::Item(MenuCommand::PickDevelopmentPluginFolder, true),
+            MenuEntry::Item(MenuCommand::NewPlugin, true),
+            MenuEntry::Separator,
+            MenuEntry::Item(MenuCommand::OpenPluginsFolder, true),
         ]
     );
     shoot_if_asked(&mut app, "settings-plugins-install-menu");
 
-    app.overlays.context_menu = None;
-    app.open_plugin_git_dialog();
+    let menu = app.overlays.context_menu.as_ref().unwrap();
+    let level = &menu.popup.as_ref().unwrap().levels[0];
+    assert!(matches!(&level.rows[0], PopupRow::Item { .. }));
+    let rect = level.row_rects[0];
+    click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
     let layout = app.dialog_layout();
     assert_eq!(layout.second.w, 0.0);
     assert!(layout.location.is_none());

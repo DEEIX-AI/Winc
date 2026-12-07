@@ -126,7 +126,6 @@ fn community_overview_tab_shows_one_or_several_plugins() {
     app.config.plugins_enabled = Some(true);
     app.open_settings();
     app.settings_show_page(SettingsPage::Plugins);
-    app.open_community_plugins();
     app.load_community_body_for_test(
         br#"{"items":[{"full_name":"acme/winc-zig","html_url":"https://github.com/acme/winc-zig",
         "clone_url":"https://github.com/acme/winc-zig.git"}]}"#,

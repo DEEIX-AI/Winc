@@ -78,7 +78,7 @@ fn new_plugin_refuses_bad_input_and_creates_a_loadable_development_plugin() {
         "settings-plugin-permissions",
         permissions = Permission::Program("echo".into()).label()
     );
-    let details = &app.settings.listed.plugin_expanded_details[0];
+    let details = &app.settings.listed.plugin_detail_text[0];
     assert!(details.contains(&permissions), "{details}");
     delete_for_test(&dir).unwrap();
 }

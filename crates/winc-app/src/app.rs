@@ -247,6 +247,8 @@ pub enum UserEvent {
     PluginOperation(Box<Result<plugins::PluginOperation, String>>),
     /// 后台已完成插件 Git 仓库克隆和校验。
     PluginGitFinished(u64, Box<plugins::PluginGitOutcome>),
+    /// 用户已同意向 GitHub 请求社区插件列表。
+    CommunityPluginsAllowed,
     /// 后台已完成社区插件列表的获取和解析。
     CommunityPluginsLoaded(u64, Box<plugins::CommunityOutcome>),
     /// 后台已完成从 Git 安装的插件的更新检查。
@@ -542,6 +544,8 @@ pub enum Focus {
     Settings,
     /// 设置中「快捷键」页的搜索框。
     KeySearch,
+    /// 设置中「插件」页的筛选框。
+    PluginSearch,
     /// 设置浮层分类栏顶部的搜索框。
     SettingsSearch,
     /// 侧栏提交视图的提交信息输入框。

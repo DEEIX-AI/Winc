@@ -21,10 +21,10 @@ pub enum SettingsPart {
     Browse(Setting),
     /// 开关。
     Switch(Setting),
-    /// 插件行的菜单。
+    /// 插件设置页标题行的菜单。
     PluginMenu(usize),
-    /// 打开指定插件设置页的齿轮按钮。
-    PluginGear(usize),
+    /// 插件列表的筛选框。
+    PluginSearch,
     /// 插件设置页中返回插件列表的路径段。
     PluginBack,
     /// 插件设置页标题行中查看说明文件或更新日志的按钮，参数为安装列表中的序号。

@@ -345,13 +345,9 @@ impl App {
             .map_or_else(Vec::new, |plugin| plugin.docs.kinds())
     }
 
-    /// 插件设置页标题行中说明按钮的右缘：有开关时在开关左侧，否则对齐控件的右缘。
-    pub(crate) fn plugin_doc_right(&self, row: &SettingRow, index: usize) -> f32 {
-        if self.plugin_has_switch(index) {
-            row.control.x - 12.0
-        } else {
-            row.control.right()
-        }
+    /// 返回插件设置页标题行中说明按钮的右缘。
+    pub(crate) fn plugin_doc_right(&self, row: &SettingRow) -> f32 {
+        crate::layout::plugin_header_menu_rect(row).x - 8.0
     }
 
     /// 返回插件设置页标题行 `row` 中 `(x, y)` 处的说明按钮。
@@ -369,7 +365,7 @@ impl App {
         let renderer = self.frame.renderer.as_ref();
         let font = cpui_render::Font::ui(self.fonts.ui);
         let measure = |text: &str| renderer.map_or(0.0, |r| r.font_system().measure(font, text));
-        let right = self.plugin_doc_right(row, index);
+        let right = self.plugin_doc_right(row);
         (plugin_doc_buttons(row.row, right, docs, measure).into_iter())
             .find(|(_, rect)| rect.contains(x, y))
             .map(|(doc, _)| doc)

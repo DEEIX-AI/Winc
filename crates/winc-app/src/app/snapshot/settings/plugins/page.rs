@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use winc_config::Json;
 use winc_config::plugin::SettingType;
-use winit::keyboard::{ModifiersState, NamedKey};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::*;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry, PopupRow};
@@ -16,6 +16,7 @@ const SETTINGS_MANIFEST: &str = r#"{
     "name": "Build Tools",
     "version": "1.2.0",
     "winc": ">=0.2.0",
+    "description": "Local tools for building and checking a project.",
     "contributes": {
         "settings": [
             {"key":"target","title":"Target name","description":"Default executable name.",
@@ -64,17 +65,17 @@ fn plugin_settings_app(dir: &Path, dark: bool) -> App {
 }
 
 #[test]
-fn plugin_settings_gear_navigation_and_menu() {
+fn plugin_settings_row_navigation_and_header_menu() {
     let dir = search_folder("plugin-settings-navigation");
     let mut app = plugin_settings_app(&dir, false);
     app.frame.renderer = Some(offscreen(&app, (1280.0, 350.0), SCALE));
     app.relayout();
-    app.settings_scroll_by(-30.0);
+    show_row(&mut app, Setting::Plugin(1));
     let scroll = app.settings.scroll;
     assert!(scroll > 0.0);
 
     paint(&mut app);
-    click_part(&mut app, SettingsPart::PluginGear(1));
+    click_part(&mut app, SettingsPart::Action(Setting::Plugin(1)));
     assert_eq!(app.settings.listed.plugin_page, Some(1));
     assert!(app.settings_layout().row(TEXT).is_some());
     click_part(&mut app, SettingsPart::PluginBack);
@@ -83,21 +84,29 @@ fn plugin_settings_gear_navigation_and_menu() {
 
     app.settings.selected = Setting::Plugin(1);
     assert!(app.settings_named_key(NamedKey::Tab));
-    assert_eq!(app.settings.selected, Setting::PluginGear(1));
+    assert_eq!(app.settings.selected, Setting::Plugin(2));
+    assert!(app.settings_named_key(NamedKey::Space));
+    assert!(!app.switch_on(Setting::Plugin(2)));
+    assert_eq!(app.settings.listed.plugin_page, None);
+    click_part(&mut app, SettingsPart::Switch(Setting::Plugin(2)));
+    assert!(app.switch_on(Setting::Plugin(2)));
+    assert_eq!(app.settings.listed.plugin_page, None);
+
     app.pointer.modifiers = ModifiersState::SHIFT;
     assert!(app.settings_named_key(NamedKey::Tab));
     assert_eq!(app.settings.selected, Setting::Plugin(1));
     app.pointer.modifiers = ModifiersState::empty();
-    assert!(app.settings_named_key(NamedKey::Tab));
     let scroll = app.settings.scroll;
-    assert!(app.settings_named_key(NamedKey::Space));
+    assert!(app.settings_named_key(NamedKey::Enter));
     assert_eq!(app.settings.listed.plugin_page, Some(1));
+    assert!(app.settings_named_key(NamedKey::Tab));
+    assert_eq!(app.settings.selected, Setting::PluginActions(1));
     assert!(app.settings_named_key(NamedKey::Tab));
     assert_eq!(app.settings.selected, TEXT);
     assert!(app.settings_named_key(NamedKey::Escape));
     assert_eq!(app.settings.listed.plugin_page, None);
     assert_eq!(app.settings.scroll, scroll);
-    assert_eq!(app.settings.selected, Setting::PluginGear(1));
+    assert_eq!(app.settings.selected, Setting::Plugin(1));
     assert!(app.settings_named_key(NamedKey::Enter));
     assert_eq!(app.settings.listed.plugin_page, Some(1));
     assert!(app.settings_named_key(NamedKey::Escape));
@@ -106,13 +115,25 @@ fn plugin_settings_gear_navigation_and_menu() {
 
     app.open_settings();
     app.settings_show_page(SettingsPage::Plugins);
+    app.state.set_plugin_source(
+        "acme.visual",
+        "https://github.com/acme/winc-visual.git",
+        "0123456789abcdef",
+        None,
+    );
     show_row(&mut app, Setting::Plugin(2));
+    click_part(&mut app, SettingsPart::Action(Setting::Plugin(2)));
+    assert_eq!(app.settings.listed.plugin_page, Some(2));
     click_part(&mut app, SettingsPart::PluginMenu(2));
     paint(&mut app);
     let menu = app.overlays.context_menu.as_ref().unwrap();
-    assert!(
-        menu.entries
-            .contains(&MenuEntry::Item(MenuCommand::OpenPluginSettings, true))
+    assert_eq!(
+        menu.entries,
+        [
+            MenuEntry::Item(MenuCommand::OpenPluginFolder, true),
+            MenuEntry::Item(MenuCommand::UpdatePluginFromGit, true),
+            MenuEntry::Item(MenuCommand::RemovePlugin, true),
+        ]
     );
     let level = &menu.popup.as_ref().unwrap().levels[0];
     let item = level
@@ -120,12 +141,14 @@ fn plugin_settings_gear_navigation_and_menu() {
         .iter()
         .position(|row| {
             matches!(row, PopupRow::Item { label, .. }
-            if label.title == t!("settings-plugin-settings-menu"))
+            if label.title == t!("settings-plugin-remove"))
         })
         .unwrap();
     let rect = level.row_rects[item];
     click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
     assert_eq!(app.settings.listed.plugin_page, Some(2));
+    assert!(app.overlays.alert.is_some());
+    assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
     let layout = app.settings_layout();
     let empty = layout.row(Setting::PluginNoSettings).unwrap();
     assert_eq!(empty.setting.label(), t!("settings-plugin-no-settings"));
@@ -145,7 +168,7 @@ fn plugin_settings_edit_and_reset_preserve_project_inputs() {
         .remember_plugin_inputs(Some(&project), PLUGIN_ID, state_values.clone(), true);
     app.refresh_plugins();
 
-    click_part(&mut app, SettingsPart::PluginGear(1));
+    click_part(&mut app, SettingsPart::Action(Setting::Plugin(1)));
     assert!(!app.switch_on(Setting::PluginHeader(1)));
     click_part(&mut app, SettingsPart::Field(TEXT));
     app.edit_field(|field| field.insert("build-global"));
@@ -335,7 +358,7 @@ fn plugin_settings_validate_paths_text_and_stored_values() {
             .contains(&rejected)
     );
 
-    click_part(&mut app, SettingsPart::PluginGear(0));
+    click_part(&mut app, SettingsPart::Action(Setting::Plugin(0)));
     click_part(&mut app, SettingsPart::Field(region));
     app.edit_field(|field| field.insert("EU"));
     app.settings_commit_field();
@@ -399,13 +422,14 @@ fn plugin_settings_page_snapshots() {
         }
         shoot_if_asked(&mut app, &format!("settings-plugin-list-{theme}"));
 
-        click_part(&mut app, SettingsPart::PluginGear(1));
+        click_part(&mut app, SettingsPart::Action(Setting::Plugin(1)));
         assert_eq!(app.settings.listed.plugin_page, Some(1));
         app.on_mouse_move(4.0, 4.0);
         let layout = app.settings_layout();
         let mut last = layout.body.y;
         for setting in [
             Setting::PluginHeader(1),
+            Setting::PluginDetails(1),
             Setting::PluginGlobalScope,
             TEXT,
             SWITCH,

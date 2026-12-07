@@ -6,7 +6,8 @@ use winc_i18n::t;
 
 use super::*;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry};
-use crate::layout::{CommunityListed, CommunityPluginRow, CommunityView};
+use crate::app::lifecycle::alert::AlertButton;
+use crate::layout::{CommunityPluginRow, CommunityView};
 use crate::web::Failure;
 
 pub(super) mod github;
@@ -107,11 +108,9 @@ enum CommunityStatus {
     Failed(CommunityError),
 }
 
-/// 窗口内社区插件子视图与缓存状态。
+/// 窗口内社区插件列表的缓存状态。
 #[derive(Debug, Default)]
 pub(super) struct CommunityState {
-    open: bool,
-    request_id: u64,
     status: CommunityStatus,
 }
 
@@ -267,11 +266,6 @@ fn format_meta(stars: u64, pushed_at: &str) -> String {
 }
 
 impl App {
-    /// 返回插件页当前是否处于社区插件列表子视图。
-    pub(crate) fn community_open(&self) -> bool {
-        self.plugins_enabled() && self.settings.listed.community.open
-    }
-
     /// 返回社区插件列表当前是否正在加载。
     pub(crate) fn community_loading(&self) -> bool {
         self.plugins
@@ -279,63 +273,39 @@ impl App {
             .is_some_and(|plugins| matches!(plugins.community.status, CommunityStatus::Loading))
     }
 
-    /// 打开设置页的社区插件列表子视图，首次打开时在后台请求列表。
-    pub(crate) fn open_community_plugins(&mut self) {
-        if !self.plugins_enabled() {
-            return;
-        }
-        let should_fetch = {
-            let plugins = self.plugins.get_or_insert_with(Box::default);
-            plugins.community.open = true;
-            matches!(plugins.community.status, CommunityStatus::Idle)
-        };
-        self.settings.scroll = 0.0;
-        self.settings.selected = Setting::CommunityBack;
-        if should_fetch {
+    pub(in crate::app) fn community_page_opened(&mut self) {
+        if self.state.community_plugins_allowed
+            && self
+                .plugins
+                .as_ref()
+                .is_none_or(|plugins| matches!(plugins.community.status, CommunityStatus::Idle))
+        {
             self.refresh_community_plugins();
-        } else {
-            self.refresh_community_view();
-            self.request_redraw();
         }
     }
 
-    /// 退出社区插件列表子视图，返回已安装插件页并保留内存缓存。
-    pub(crate) fn close_community_plugins(&mut self) {
-        let was_open = self
-            .plugins
-            .as_mut()
-            .is_some_and(|plugins| std::mem::replace(&mut plugins.community.open, false));
-        if !was_open && !self.settings.listed.community.open {
-            return;
-        }
-        self.settings.listed.community.open = false;
-        self.settings.scroll = 0.0;
-        if matches!(
-            self.settings.selected,
-            Setting::CommunityBack
-                | Setting::CommunityRefresh
-                | Setting::CommunityStatus
-                | Setting::CommunityRetry
-                | Setting::CommunityPlugin(_)
-        ) {
-            self.settings.selected = Setting::InstallPlugin;
-        }
-        self.settings.cache = None;
-        self.settings.scroll_base = None;
-        self.request_redraw();
-    }
-
-    /// 重新向 GitHub 请求社区插件列表。
+    /// 经用户同意后向 GitHub 请求社区插件列表。
     pub(crate) fn refresh_community_plugins(&mut self) {
-        if !self.plugins_enabled() {
+        if !self.plugins_enabled() || self.community_loading() {
             return;
         }
-        let request_id = {
-            let plugins = self.plugins.get_or_insert_with(Box::default);
-            plugins.community.request_id += 1;
-            plugins.community.status = CommunityStatus::Loading;
-            plugins.community.request_id
-        };
+        if !self.state.community_plugins_allowed {
+            self.show_alert(
+                t!("settings-plugin-community-consent-title"),
+                t!("settings-plugin-community-consent-detail"),
+                vec![
+                    AlertButton::new(t!("settings-plugin-community-load")),
+                    AlertButton::cancel(t!("common-cancel")),
+                ],
+                None,
+                |index, _| (index == 0).then_some(UserEvent::CommunityPluginsAllowed),
+            );
+            return;
+        }
+        let plugins = self.plugins.get_or_insert_with(Box::default);
+        plugins.community.status = CommunityStatus::Loading;
+        self.settings.community_request += 1;
+        let request_id = self.settings.community_request;
         self.refresh_community_view();
         self.request_redraw();
         if let Some(proxy) = self.link.proxy.clone() {
@@ -346,6 +316,13 @@ impl App {
                     Box::new(outcome),
                 ));
             });
+        }
+    }
+
+    pub(in crate::app) fn allow_community_plugins(&mut self) {
+        if self.plugins_enabled() {
+            self.update_state(|state| state.community_plugins_allowed = true);
+            self.refresh_community_plugins();
         }
     }
 
@@ -361,7 +338,9 @@ impl App {
         let Some(plugins) = &mut self.plugins else {
             return;
         };
-        if plugins.community.request_id != request_id {
+        if self.settings.community_request != request_id
+            || !matches!(plugins.community.status, CommunityStatus::Loading)
+        {
             return;
         }
         plugins.community.status = match outcome {
@@ -375,11 +354,12 @@ impl App {
     /// 将当前社区插件列表缓存同步到设置布局数据中。
     pub(in crate::app) fn refresh_community_view(&mut self) {
         let Some(plugins) = &self.plugins else {
-            self.settings.listed.community = CommunityListed::default();
+            self.settings.listed.community = CommunityView::NotLoaded;
             return;
         };
         let view = match &plugins.community.status {
-            CommunityStatus::Idle | CommunityStatus::Loading => CommunityView::Loading,
+            CommunityStatus::Idle => CommunityView::NotLoaded,
+            CommunityStatus::Loading => CommunityView::Loading,
             CommunityStatus::Failed(error) => CommunityView::Error(error.message()),
             CommunityStatus::Loaded(items) => CommunityView::Loaded(
                 items
@@ -394,22 +374,26 @@ impl App {
                     .collect(),
             ),
         };
-        let open = plugins.community.open;
-        let count = match &view {
-            CommunityView::Loaded(rows) => rows.len(),
-            _ => 0,
-        };
-        self.settings.listed.community = CommunityListed { open, view };
-        if let Setting::CommunityPlugin(index) = self.settings.selected
-            && (!open || index >= count)
-        {
-            self.settings.selected = if open {
-                Setting::CommunityBack
-            } else {
-                Setting::InstallPlugin
-            };
-        }
+        self.settings.listed.community = view;
+        self.settings.listed.refresh_plugin_filter();
+        self.hits.community_urls.clear();
+        let selected = self.settings.selected;
+        let community_selected = matches!(
+            selected,
+            Setting::CommunityLoad | Setting::CommunityRetry | Setting::CommunityPlugin(_)
+        );
         if self.settings.open {
+            if selected.page() == SettingsPage::Plugins
+                && self.settings.listed.plugin_page.is_none()
+                && !self.settings_searching()
+                && (community_selected || self.settings.scroll > 0.0)
+            {
+                let layout = self.settings_layout();
+                self.settings.scroll = self.settings.scroll.min(layout.max_scroll());
+                if community_selected && layout.row(selected).is_none() {
+                    self.settings.selected = Setting::CommunityRefresh;
+                }
+            }
             self.settings.cache = None;
             self.settings.scroll_base = None;
         }
@@ -480,30 +464,29 @@ impl App {
 
     #[cfg(test)]
     pub(crate) fn load_community_body_for_test(&mut self, body: &[u8]) {
-        let id = self
-            .plugins
-            .as_ref()
-            .map_or(0, |plugins| plugins.community.request_id);
         let outcome = match parse_search_response(body) {
             Ok(list) => CommunityOutcome::Loaded(list),
             Err(error) => CommunityOutcome::Failed(error),
         };
-        self.community_plugins_loaded(id, outcome);
+        self.finish_community_request_for_test(outcome);
     }
 
     #[cfg(test)]
     pub(crate) fn fail_community_for_test(&mut self, error: CommunityError) {
-        let id = self
-            .plugins
-            .as_ref()
-            .map_or(0, |plugins| plugins.community.request_id);
-        self.community_plugins_loaded(id, CommunityOutcome::Failed(error));
+        self.finish_community_request_for_test(CommunityOutcome::Failed(error));
+    }
+
+    #[cfg(test)]
+    fn finish_community_request_for_test(&mut self, outcome: CommunityOutcome) {
+        self.plugins
+            .get_or_insert_with(Box::default)
+            .community
+            .status = CommunityStatus::Loading;
+        self.community_plugins_loaded(self.settings.community_request, outcome);
     }
 
     #[cfg(test)]
     pub(crate) fn community_fetch_count_for_test(&self) -> u64 {
-        self.plugins
-            .as_ref()
-            .map_or(0, |plugins| plugins.community.request_id)
+        self.settings.community_request
     }
 }

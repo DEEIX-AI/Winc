@@ -140,17 +140,21 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     if caret.is_some() {
         app.ime.cursor = caret;
     }
-    super::tooltip::draw_settings_tip(app, frame, layout);
 }
 
-/// 绘制分类栏顶部的搜索框，返回其中光标的矩形。
-///
-/// 样式与「快捷键」页的搜索框相同：编辑区底色，有焦点时外圈为强调色，没有焦点时一圈细边，
-/// 左侧是放大镜图标。
 fn draw_search(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> Option<Rect> {
-    let p = &*app.palette;
-    let search = layout.search;
     let focused = app.focus == Focus::SettingsSearch;
+    let area = draw_search_box(app, frame, layout.search, focused);
+    let mut field = std::mem::take(&mut app.settings.search);
+    let placeholder = t!("settings-search-placeholder");
+    let caret = crate::view::draw_bar_field(app, frame, area, &mut field, placeholder, focused);
+    app.settings.search = field;
+    caret
+}
+
+/// 绘制搜索框的边框和图标，返回输入文字的区域。
+fn draw_search_box(app: &App, frame: &mut Frame<'_>, search: Rect, focused: bool) -> Rect {
+    let p = &*app.palette;
     if focused {
         frame.rounded(search.inset(-1.5, -1.5), RADIUS_ROW + 1.5, p.accent);
     }
@@ -161,12 +165,7 @@ fn draw_search(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) ->
     let cy = search.y + search.h / 2.0;
     icons::magnifier(frame, (search.x + 14.0, cy), p.text_dim, search);
     let x = search.x + 26.0;
-    let area = Rect::new(x, search.y, (search.right() - 8.0 - x).max(0.0), search.h);
-    let placeholder = t!("settings-search-placeholder");
-    let mut field = std::mem::take(&mut app.settings.search);
-    let caret = crate::view::draw_bar_field(app, frame, area, &mut field, placeholder, focused);
-    app.settings.search = field;
-    caret
+    Rect::new(x, search.y, (search.right() - 8.0 - x).max(0.0), search.h)
 }
 
 /// 绘制分类栏：每项一个图标加名称，行样式与文件树的行相同：当前页铺选中底色，悬停的项铺淡底色。
@@ -261,13 +260,7 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     if let Some(back) = layout.plugin_back {
         plugins::draw_breadcrumb(app, frame, layout, back);
     } else {
-        let end = ui_text(frame, app, x + 20.0, header, page, p.text, header);
-        if layout.page == SettingsPage::Plugins && !layout.searching && app.community_open() {
-            let arrow = (end + 10.0, header.y + header.h / 2.0);
-            icons::chevron(frame, arrow, 6.5, Direction::Right, p.text_dim, header);
-            let sub = t!("settings-plugin-community-title");
-            ui_text(frame, app, end + 20.0, header, sub, p.text, header);
-        }
+        ui_text(frame, app, x + 20.0, header, page, p.text, header);
     }
 
     let close = layout.close;
@@ -299,12 +292,12 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
     } else {
         p.text_dim
     };
-    for &(rect, title) in &layout.headings {
+    for (rect, title) in &layout.headings {
         ui_text_small(
             frame,
             app,
             rect.x,
-            rect,
+            *rect,
             title,
             heading_color,
             rect.intersect(body),
@@ -368,6 +361,9 @@ fn draw_row(
     clip: Rect,
     searching: bool,
 ) -> Option<Rect> {
+    if row.setting == Setting::InstallPlugin {
+        return plugins::draw_toolbar(app, frame, row, clip);
+    }
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let selected = app.settings.keyboard
@@ -386,7 +382,7 @@ fn draw_row(
             p.hover
         };
         frame.rect_clipped(row.row, RADIUS_ROW, color, clip);
-    } else if selected || search_hovered {
+    } else if selected || search_hovered || (hovered && matches!(row.setting, Setting::Plugin(_))) {
         // 内缩 4 逻辑像素，使圆角在组的底色上清晰可见。
         frame.rect_clipped(
             row.row.inset(4.0, 4.0),
@@ -405,21 +401,6 @@ fn draw_row(
     }
 
     if plugins::draw_plugin_row(app, frame, row, clip) {
-        return None;
-    }
-    if row.setting == Setting::PluginsEmpty {
-        let label = app
-            .plugin_catalog_problem()
-            .unwrap_or_else(|| row.setting.label());
-        ui_text_small(
-            frame,
-            app,
-            row.row.x + SETTINGS_INSET,
-            row.row,
-            label,
-            p.text_muted,
-            clip,
-        );
         return None;
     }
     let plugin_value = app.settings.listed.plugin_value(row.setting);
@@ -653,9 +634,6 @@ fn draw_action(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     if button.plus {
         let center = (rect.x + SETTINGS_INSET, icon_center_y(app, rect, size));
         icons::plus(frame, center, ActionButton::PLUS, color, clip);
-    } else if row.setting == Setting::CommunityBack {
-        let center = (rect.x + SETTINGS_INSET, icon_center_y(app, rect, size));
-        icons::chevron(frame, center, 6.5, Direction::Left, color, clip);
     }
 
     let x = rect.x + button.text_inset();

@@ -23,10 +23,11 @@ pub struct Listed {
     pub(crate) plugin_page: Option<usize>,
     pub(crate) plugin_details_page: Vec<PluginPageRow>,
     pub(crate) plugin_project: Option<String>,
-    pub(crate) plugin_expandable: Vec<bool>,
-    pub(crate) plugin_expanded_details: Vec<String>,
-    pub(crate) expanded_plugin: Option<usize>,
-    pub(crate) community: CommunityListed,
+    pub(crate) plugin_detail_text: Vec<String>,
+    pub(crate) plugin_filter: String,
+    pub(crate) installed_matches: Vec<usize>,
+    pub(crate) community_matches: Vec<usize>,
+    pub(crate) community: CommunityView,
     /// 各插件设置页中「快捷键」一组列出的行。
     pub(crate) plugin_keys: Vec<PluginKeysListed>,
     /// 「快捷键冲突」一组列出的键：与 `Ctrl` 组合、Vim 有命令、编辑区也有快捷键的字符。Vim
