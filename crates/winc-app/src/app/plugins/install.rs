@@ -563,6 +563,18 @@ fn unpack(source: &Path, into: &Path, prefix: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 插件目录中的锁文件：安装、更新、移除和清理临时目录时独占，读取插件目录时共享。
+const PLUGINS_LOCK: &str = ".winc-plugin-lock";
+
+/// 读取插件目录 `root` 时持有的共享锁，等到正在进行的安装、更新或移除结束，不会读到替换到一半
+/// 的插件目录。还没有锁文件时（从未在此安装过插件）不锁定。
+#[allow(clippy::disallowed_methods, reason = "只锁定本机插件目录")]
+pub(super) fn share_plugins(root: &Path) -> Option<std::fs::File> {
+    let file = std::fs::File::open(root.join(PLUGINS_LOCK)).ok()?;
+    file.lock_shared().ok()?;
+    Some(file)
+}
+
 #[allow(clippy::disallowed_methods, reason = "只锁定本机插件目录")]
 fn lock_plugins(root: &Path) -> Result<std::fs::File, String> {
     fs::create_dir_all(root).map_err(io_problem)?;
@@ -575,7 +587,7 @@ fn lock_plugins(root: &Path) -> Result<std::fs::File, String> {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(root.join(".winc-plugin-lock"))
+        .open(root.join(PLUGINS_LOCK))
         .map_err(io_problem)?;
     file.lock().map_err(io_problem)?;
     Ok(file)

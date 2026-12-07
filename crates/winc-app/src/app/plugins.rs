@@ -243,8 +243,9 @@ pub struct PluginCatalog {
 }
 
 impl PluginCatalog {
-    /// 读取已安装的插件。来自相同标识的重复目录只让第一项生效。
+    /// 读取已安装的插件。来自相同标识的重复目录只让第一项生效。读取插件目录期间持有其共享锁。
     pub(crate) fn load(folder: PathBuf, dev: &[PathBuf], active: impl Fn() -> bool) -> Self {
+        let _shared = install::share_plugins(&folder);
         let locale = crate::current_locale();
         let (mut plugins, problem) = match fs::read_dir(&folder) {
             Ok(entries) => (
