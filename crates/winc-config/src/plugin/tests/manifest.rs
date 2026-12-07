@@ -211,7 +211,12 @@ fn bare_targets_name_commands_of_the_same_plugin() {
 }"#,
     );
     let builtin = |id: &str| ["copy", "paste"].contains(&id);
-    assert!(check_with(&text, "0.2.500", &builtin).is_empty());
+    // 与内置命令同名的本插件命令遮住内置命令，不带点号的这类目标报告为警告。
+    let problems: Vec<_> = check_with(&text, "0.2.500", &builtin)
+        .iter()
+        .map(|problem| (problem.start.line + 1, problem.error))
+        .collect();
+    assert_eq!(problems, [(8, false), (11, false)]);
     let plugin = Plugin::parse(&text, "0.2.500").unwrap();
     assert_eq!(plugin.keybindings[0].target.id(), "acme.lua.build");
     assert_eq!(plugin.menus[0].target.id(), "acme.lua.copy");
