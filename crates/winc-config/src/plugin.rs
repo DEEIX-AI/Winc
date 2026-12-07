@@ -584,7 +584,10 @@ fn tool(
 ) -> Result<Tool, Issue> {
     notes.extend(unknown_keys(item, keys::TOOL_FIELDS));
     let language = language_field(item, "language")?;
-    let command = text_field(item, "command")?;
+    let mut command = text_field(item, "command")?;
+    if kind == ToolKind::Formatter {
+        command = command.replace("${file:path}", "{file}");
+    }
     let platforms = Platforms::read(item, scope.platforms)?;
     scope
         .tool_references(&command, kind)
