@@ -811,7 +811,14 @@ impl App {
             if current != id {
                 return Err(t!("settings-plugin-install-changed").to_owned());
             }
-            fs::remove_all(&path).map_err(io_problem)?;
+            // 先整个移入临时目录再删除：删除中途失败时，剩下的内容留在临时目录中，下次清理时删除，
+            // 不会在插件目录中留下残缺的插件。
+            let trash = next_temp_dir(&root)?;
+            if let Err(error) = fs::rename(&path, trash.join(PREVIOUS)) {
+                remove_temp_dir(&trash);
+                return Err(io_problem(error));
+            }
+            remove_temp_dir(&trash);
             Ok(PluginOperation::Removed {
                 id: records,
                 folder: path,
