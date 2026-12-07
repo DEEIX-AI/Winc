@@ -19,6 +19,7 @@ use super::inputs::{
 };
 use super::interface::{Conditions, OwnedPluginTarget, PluginTarget, add_patterns};
 use super::platforms::matches_platform;
+use super::secrets;
 use super::*;
 use crate::keymap::Action;
 use crate::layout::{
@@ -431,6 +432,9 @@ impl App {
         if let Some(dialog) = self.overlays.plugin_input.as_mut() {
             dialog.refresh_rows();
         }
+        let owner = self.input_plugin_manifest(&plugin_dialog.plugin_id);
+        self.look_up_plugin_secrets(owner.and_then(secrets::secret_owner));
+        self.plugin_secrets_changed();
         true
     }
 
@@ -753,10 +757,15 @@ impl App {
             };
             let base_dir = dialog.base_dir.clone();
             let mut setting_updates = Vec::new();
+            let mut secret_updates = Vec::new();
             let mut input_items = Vec::new();
             let mut all_ok = true;
             for (index, field) in dialog.fields.iter_mut().enumerate() {
-                if matches!(field.kind, PluginFieldKind::Button { .. }) {
+                let secret = field.kind == PluginFieldKind::Setting && field.spec.is_secret();
+                // 留空的机密设置保持已保存的值不变。
+                if matches!(field.kind, PluginFieldKind::Button { .. })
+                    || (secret && (field.disabled || field.text.text().is_empty()))
+                {
                     continue;
                 }
                 match validate_field_value(field, base_dir.as_deref()) {
@@ -764,6 +773,10 @@ impl App {
                         field.valid = true;
                         field.error = None;
                         match field.kind {
+                            PluginFieldKind::Setting if secret => {
+                                let value = field.text.text().to_owned();
+                                secret_updates.push((field.spec.clone(), value));
+                            }
                             PluginFieldKind::Setting => {
                                 setting_updates.push((
                                     field.spec.key.clone(),
@@ -791,15 +804,30 @@ impl App {
                     dialog.plugin_id.clone(),
                     dialog.project.clone(),
                     state.target.clone(),
-                    setting_updates,
+                    (setting_updates, secret_updates),
                     input_items,
                 )
             })
         };
-        let Some((plugin_id, project, target, setting_updates, input_items)) = validated else {
+        let Some((plugin_id, project, target, (setting_updates, secret_updates), input_items)) =
+            validated
+        else {
             self.request_redraw();
             return None;
         };
+        for (spec, value) in secret_updates {
+            self.save_plugin_secret(&plugin_id, &spec.key, &spec.title, value);
+            let fields = self
+                .overlays
+                .plugin_input
+                .iter_mut()
+                .flat_map(|d| &mut d.fields);
+            for field in fields.filter(|field| field.kind == PluginFieldKind::Setting) {
+                if field.spec.key == spec.key {
+                    field.text.set_text("");
+                }
+            }
+        }
 
         if !setting_updates.is_empty() {
             self.apply_plugin_setting_values(&plugin_id, &setting_updates);

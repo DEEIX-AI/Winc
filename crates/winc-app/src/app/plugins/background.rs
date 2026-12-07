@@ -30,6 +30,8 @@ pub(in crate::app) struct Edit {
 pub(in crate::app) struct BackgroundCommand {
     pub(in crate::app) input: Vec<u8>,
     pub(in crate::app) destination: Destination,
+    /// 本次运行用到的机密值，失败通知与诊断中出现时遮盖。
+    pub(in crate::app) mask: Vec<String>,
     pub(in crate::app) save_run: Option<SaveRunKey>,
 }
 
@@ -175,15 +177,23 @@ impl BackgroundCommand {
         problems: Option<PluginProblemRun>,
         output: winc_editor::shell::BackgroundOutput,
     ) -> PluginCommandFinished {
-        let problems = problems.map(|run| run.collect(&output.stdout, &output.stderr));
-        let effect = if output.failure.is_none() {
+        let problems = problems.map(|run| {
+            let mut found = run.collect(&output.stdout, &output.stderr);
+            found.mask(&self.mask);
+            found
+        });
+        let mut failure = output.failure;
+        if let Some(text) = &mut failure {
+            super::secrets::mask(text, &self.mask, true);
+        }
+        let effect = if failure.is_none() {
             self.destination.finish(output.stdout)
         } else {
             Effect::None
         };
         PluginCommandFinished {
             title,
-            failure: output.failure,
+            failure,
             problems,
             effect,
             save_run: self.save_run,

@@ -23,6 +23,7 @@ pub(in crate::app) use validate::{
     format_remembered_value, validate_field_value, validate_json_input, validate_raw,
     violation_message,
 };
+pub(super) use validate::{initial_value, same_as_initial};
 
 /// 已校验的单个输入结果，包含保存值和命令替换值。
 #[derive(Debug, Clone)]
@@ -91,6 +92,8 @@ pub(crate) struct PluginInputField {
     pub(crate) default: Option<Json>,
     /// 是否因显示条件不成立而隐藏。隐藏的行保留取值，不参与校验与焦点切换。
     pub(crate) hidden: bool,
+    /// 是否不可编辑。系统凭据存储不可用时机密设置不可编辑，不参与焦点切换。
+    pub(crate) disabled: bool,
 }
 
 impl PluginInputField {
@@ -119,6 +122,7 @@ impl PluginInputField {
             browse,
             default,
             hidden: false,
+            disabled: false,
         };
         field.set_value(value.unwrap_or(&Json::Null));
         field
@@ -158,6 +162,7 @@ impl PluginInputField {
     /// 返回是否由文本输入框编辑。
     pub(crate) fn is_text_input(&self) -> bool {
         !matches!(self.kind, PluginFieldKind::Button { .. })
+            && !self.disabled
             && !matches!(self.spec.kind, InputType::Boolean | InputType::Choice)
     }
 
@@ -232,7 +237,7 @@ impl PluginInputDialog {
         };
         let mut order = Vec::with_capacity(self.fields.len() * 2 + extra);
         for (i, field) in self.fields.iter().enumerate() {
-            if field.hidden {
+            if field.hidden || field.disabled {
                 continue;
             }
             order.push(PluginInputPart::Field(i));
@@ -304,31 +309,6 @@ pub(super) fn input_default(
             .unwrap_or_default()
         },
     )
-}
-
-/// 返回未记住值时字段的初始值。没有默认值时布尔为假，选项为第一项，文本与路径为空。
-pub(super) fn initial_value(spec: &Input, default: Option<Json>) -> Option<Json> {
-    default.or_else(|| match spec.kind {
-        InputType::Boolean => Some(Json::Bool(false)),
-        InputType::Choice => spec.options.first().cloned().map(Json::String),
-        InputType::Number => None,
-        InputType::Text
-        | InputType::File
-        | InputType::Folder
-        | InputType::SaveFile
-        | InputType::Secret => Some(Json::String(String::new())),
-    })
-}
-
-/// 返回提交的值是否与字段的初始值相同。路径字段比较去掉首尾空白后的文字。
-pub(super) fn same_as_initial(spec: &Input, value: &Json, initial: Option<&Json>) -> bool {
-    let Some(initial) = initial else {
-        return false;
-    };
-    if spec.is_path() {
-        return value.as_str() == initial.as_str().map(str::trim);
-    }
-    value == initial
 }
 
 pub(super) fn validate_field(field: &mut PluginInputField, base_dir: Option<&Path>) {
@@ -1194,6 +1174,10 @@ impl App {
                 }
                 self.browse_plugin_input(index);
             }
+            PluginInputPart::Field(index)
+                if (self.overlays.plugin_input.as_ref())
+                    .and_then(|d| d.fields.get(index))
+                    .is_some_and(|f| f.disabled) => {}
             PluginInputPart::Field(index) => {
                 let target = self
                     .overlays

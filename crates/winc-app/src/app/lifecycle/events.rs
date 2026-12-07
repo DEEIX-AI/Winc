@@ -695,6 +695,7 @@ impl App {
             }
             UserEvent::PluginIcons(icons) => self.receive_plugin_icons(icons),
             UserEvent::PluginCommandFinished(done) => self.finish_background_plugin_command(*done),
+            UserEvent::PluginSecrets(done) => self.receive_plugin_secrets(*done),
             UserEvent::ProjectPlugins(project) => self.project_plugins_loaded(*project),
             UserEvent::PluginSyntaxChanged => self.plugin_syntax_changed(),
             UserEvent::PluginApproved(approval) => self.approve_plugin(*approval),

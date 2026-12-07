@@ -64,6 +64,8 @@ pub(crate) struct PluginCommand {
     pub(in crate::app) values: BTreeMap<String, String>,
     /// 取值为路径的设置键，本机运行时展开其中开头的 `~/`。
     pub(in crate::app) path_settings: std::collections::BTreeSet<String>,
+    /// 机密设置的键，其值在运行前从系统凭据存储中读取。
+    pub(in crate::app) secret_settings: std::collections::BTreeSet<String>,
     pub(in crate::app) platforms: Platforms,
     pub(in crate::app) broad: bool,
     pub(in crate::app) needs_file: bool,
@@ -278,6 +280,12 @@ impl Contributions {
                             .settings
                             .iter()
                             .filter(|setting| setting.is_path())
+                            .map(|setting| setting.key.clone())
+                            .collect(),
+                        secret_settings: plugin
+                            .settings
+                            .iter()
+                            .filter(|setting| setting.is_secret())
                             .map(|setting| setting.key.clone())
                             .collect(),
                         needs_file: command_references(command).any(|reference| {

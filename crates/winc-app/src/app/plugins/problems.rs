@@ -57,6 +57,19 @@ impl PluginProblemsResult {
     pub(in crate::app) fn count(&self) -> usize {
         self.count
     }
+
+    /// 把诊断说明和问题代码中的机密值 `secrets` 换成固定的圆点。
+    pub(in crate::app) fn mask(&mut self, secrets: &[String]) {
+        if secrets.iter().all(String::is_empty) {
+            return;
+        }
+        for diagnostic in self.files.values_mut().flatten() {
+            super::secrets::mask(&mut diagnostic.message, secrets, false);
+            if let Some(code) = &mut diagnostic.code {
+                super::secrets::mask(code, secrets, false);
+            }
+        }
+    }
 }
 
 impl PluginProblemRun {

@@ -11,6 +11,7 @@ mod interface;
 mod locales;
 mod page;
 mod problems;
+mod secrets;
 mod snippets;
 mod when;
 

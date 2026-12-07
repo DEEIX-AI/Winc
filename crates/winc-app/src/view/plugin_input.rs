@@ -330,7 +330,7 @@ fn draw_field_row(
     let multiline = field.text.is_multiline();
     let title = field.spec.title.clone();
     let description = field.spec.description.clone();
-    let placeholder = field.spec.placeholder.clone();
+    let placeholder = app.plugin_field_placeholder(&dialog.plugin_id, field);
     let kind = field.spec.kind;
     let field_kind = field.kind.clone();
     let dialog_target = match &dialog.mode {
@@ -341,8 +341,9 @@ fn draw_field_row(
     let choice = field.spec.label_for(&field.choice).to_owned();
     let error = field.visible_error().map(str::to_owned);
     let has_error = error.is_some();
-    let focused =
-        app.focus == crate::app::Focus::PluginInput && focus == PluginInputPart::Field(index);
+    let focused = app.focus == crate::app::Focus::PluginInput
+        && focus == PluginInputPart::Field(index)
+        && !field.disabled;
 
     // 左侧标题。
     let label = ellipsize(frame, &title, app.fonts.ui, row.label.w);

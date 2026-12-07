@@ -9,6 +9,35 @@ use winc_i18n::t;
 
 use super::{PluginFieldKind, PluginInputField, ResolvedInput, paths};
 
+/// 返回未记住值时字段的初始值。没有默认值时布尔为假，选项为第一项，文本与路径为空。
+pub(in crate::app::plugins) fn initial_value(spec: &Input, default: Option<Json>) -> Option<Json> {
+    default.or_else(|| match spec.kind {
+        InputType::Boolean => Some(Json::Bool(false)),
+        InputType::Choice => spec.options.first().cloned().map(Json::String),
+        InputType::Number => None,
+        InputType::Text
+        | InputType::File
+        | InputType::Folder
+        | InputType::SaveFile
+        | InputType::Secret => Some(Json::String(String::new())),
+    })
+}
+
+/// 返回提交的值是否与字段的初始值相同。路径字段比较去掉首尾空白后的文字。
+pub(in crate::app::plugins) fn same_as_initial(
+    spec: &Input,
+    value: &Json,
+    initial: Option<&Json>,
+) -> bool {
+    let Some(initial) = initial else {
+        return false;
+    };
+    if spec.is_path() {
+        return value.as_str() == initial.as_str().map(str::trim);
+    }
+    value == initial
+}
+
 /// 格式化展示在设置页「记住的值」分组中的值文字。
 pub(in crate::app) fn format_remembered_value(spec: &Input, value: &Json) -> String {
     match (spec.kind, value) {
@@ -66,7 +95,16 @@ pub(in crate::app) fn validate_field_value(
     field: &PluginInputField,
     base_dir: Option<&Path>,
 ) -> Result<ResolvedInput, String> {
-    if field.kind == PluginFieldKind::Setting && field.spec.is_path() {
+    // 留空的机密设置表示保持已保存的值，不按约束校验。
+    if field.kind == PluginFieldKind::Setting && field.spec.is_secret() {
+        if field.text.text().is_empty() {
+            return Ok(ResolvedInput {
+                json: Json::String(String::new()),
+                substituted: String::new(),
+                folder: None,
+            });
+        }
+    } else if field.kind == PluginFieldKind::Setting && field.spec.is_path() {
         let trimmed = field.text.text().trim();
         if let Some(violation) = plugin::check_global_path(trimmed) {
             return Err(violation_message(violation, ""));

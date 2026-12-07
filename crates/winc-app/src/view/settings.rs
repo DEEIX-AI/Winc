@@ -443,7 +443,7 @@ fn draw_row(
     let plugin_reset =
         !searching && plugin_value.is_some() && app.settings.changed.contains(&row.setting);
     let reset_room = if plugin_reset {
-        frame.measure(Font::ui(app.fonts.ui_small), t!("settings-reset")) + 14.0
+        frame.measure(Font::ui(app.fonts.ui_small), app.reset_label(row.setting)) + 14.0
     } else {
         0.0
     };
@@ -764,7 +764,7 @@ fn draw_reset(
         p.text_dim
     };
     let x = end + 10.0;
-    let label = t!("settings-reset");
+    let label = app.reset_label(setting);
     let last = if matches!(setting, Setting::PluginValue(..)) {
         ui_text_small(frame, app, x, line, label, color, clip)
     } else {

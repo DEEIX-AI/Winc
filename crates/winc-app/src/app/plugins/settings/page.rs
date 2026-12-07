@@ -8,6 +8,10 @@ impl App {
         let Some(folder) = self.plugin_at(index).map(|entry| entry.folder.clone()) else {
             return;
         };
+        let owner = self
+            .plugin_at(index)
+            .and_then(|entry| entry.manifest.as_ref().ok());
+        self.look_up_plugin_secrets(owner.and_then(secrets::secret_owner));
         self.open_settings();
         self.settings_leave_field();
         if self.settings.plugin_page.is_none()
@@ -119,7 +123,7 @@ impl App {
         }
     }
 
-    fn refresh_plugin_reset_links(&mut self) {
+    pub(in crate::app) fn refresh_plugin_reset_links(&mut self) {
         self.settings
             .changed
             .retain(|setting| !matches!(setting, Setting::PluginValue(..)));

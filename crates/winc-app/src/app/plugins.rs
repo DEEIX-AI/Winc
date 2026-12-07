@@ -24,6 +24,7 @@ mod locales;
 mod platforms;
 pub(in crate::app) mod problems;
 pub(crate) mod save_commands;
+pub(crate) mod secrets;
 mod settings;
 mod shortcuts;
 mod snippet_picker;
@@ -662,10 +663,13 @@ impl App {
                 page.id = Some(manifest.id.clone());
                 if plugin.owns_values() {
                     let saved = self.config.plugins_settings.get(&manifest.id);
-                    page.changed = manifest
-                        .settings
-                        .iter()
-                        .any(|setting| setting.value(saved) != &setting.default);
+                    page.changed = manifest.settings.iter().any(|setting| {
+                        if setting.is_secret() {
+                            let state = self.plugin_secret_state(&manifest.id, &setting.key);
+                            return state == secrets::SecretState::Set;
+                        }
+                        setting.value(saved) != &setting.default
+                    });
                 }
                 if !manifest.description.is_empty() {
                     details.push(manifest.description.clone());
@@ -680,6 +684,14 @@ impl App {
                         "settings-plugin-permissions",
                         permissions = labels.join(", ")
                     ));
+                }
+                let secret_titles: Vec<&str> = (manifest.settings.iter())
+                    .filter(|setting| setting.is_secret())
+                    .map(|setting| setting.title.as_str())
+                    .collect();
+                if !secret_titles.is_empty() {
+                    let settings = secret_titles.join(", ");
+                    details.push(t!("settings-plugin-secrets", settings = settings));
                 }
                 let languages = self.editor_default_languages(manifest);
                 if !languages.is_empty() {

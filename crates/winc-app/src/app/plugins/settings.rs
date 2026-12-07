@@ -5,6 +5,7 @@ mod page;
 use winc_config::{Json, plugin};
 
 use super::inputs::{format_remembered_value, violation_message};
+use super::secrets::{DOTS, SecretState};
 use super::*;
 use crate::app::workspace::files::{Pick, PickField};
 use crate::layout::{PluginInputsListed, PluginValueRow};
@@ -168,7 +169,27 @@ impl App {
 
     /// 返回设置项是否可编辑。
     pub(crate) fn plugin_value_editable(&self, row: Setting) -> bool {
-        self.plugin_setting(row).is_some()
+        self.plugin_setting(row).is_some_and(|(id, setting)| {
+            !setting.is_secret()
+                || self.plugin_secret_state(id, &setting.key) != SecretState::Unavailable
+        })
+    }
+
+    /// 返回机密设置行 `row` 的状态，不是机密设置时返回 `None`。
+    pub(crate) fn plugin_value_secret(&self, row: Setting) -> Option<SecretState> {
+        let (_, id, setting) = self.plugin_setting_definition(row)?;
+        setting
+            .is_secret()
+            .then(|| self.plugin_secret_state(id, &setting.key))
+    }
+
+    /// 返回设置行 `row` 的恢复链接文字：机密设置为「清除」。
+    pub(crate) fn reset_label(&self, row: Setting) -> &'static str {
+        if self.plugin_value_secret(row).is_some() {
+            t!("settings-plugin-secret-clear")
+        } else {
+            t!("settings-reset")
+        }
     }
 
     pub(in crate::app) fn plugin_value(&self, setting: Setting) -> Option<&Json> {
@@ -182,6 +203,9 @@ impl App {
 
     pub(in crate::app) fn plugin_value_changed(&self, row: Setting) -> bool {
         self.plugin_setting(row).is_some_and(|(id, setting)| {
+            if setting.is_secret() {
+                return self.plugin_secret_state(id, &setting.key) == SecretState::Set;
+            }
             setting.value(self.config.plugins_settings.get(id)) != &setting.default
         })
     }
@@ -192,6 +216,13 @@ impl App {
             return;
         };
         let (id, key) = (id.to_owned(), setting.key.clone());
+        if setting.is_secret() {
+            if matches!(self.settings.selected, Setting::PluginReset(..)) {
+                self.settings.selected = row;
+            }
+            self.clear_plugin_secrets(&id, vec![key]);
+            return;
+        }
         let values = &mut self.config.plugins_settings;
         let Some(saved) = values.get_mut(&id) else {
             return;
@@ -220,6 +251,14 @@ impl App {
             return;
         };
         let id = manifest.id.clone();
+        let secrets: Vec<String> = (manifest.settings.iter())
+            .filter(|setting| setting.is_secret())
+            .map(|setting| setting.key.clone())
+            .collect();
+        if !secrets.is_empty() {
+            self.settings.selected = Setting::PluginHeader(index);
+            self.clear_plugin_secrets(&id, secrets);
+        }
         if self.config.plugins_settings.remove(&id).is_some() {
             self.settings.selected = Setting::PluginHeader(index);
             self.save_plugin_values();
@@ -229,6 +268,10 @@ impl App {
     /// 返回插件文本框或选项菜单显示的当前文字。
     pub(crate) fn plugin_value_text(&self, setting: Setting) -> Option<String> {
         let (installed, id, spec) = self.plugin_setting_definition(setting)?;
+        if spec.is_secret() {
+            let set = self.plugin_secret_state(id, &spec.key) == SecretState::Set;
+            return Some(if set { DOTS } else { "" }.to_owned());
+        }
         let saved = installed
             .owns_values()
             .then(|| self.config.plugins_settings.get(id))
@@ -246,7 +289,9 @@ impl App {
         let Some((id, setting)) = self.plugin_setting(row) else {
             return;
         };
-        if !setting.accepts(&value) || setting.value(self.config.plugins_settings.get(id)) == &value
+        if setting.is_secret()
+            || !setting.accepts(&value)
+            || setting.value(self.config.plugins_settings.get(id)) == &value
         {
             return;
         }
@@ -314,12 +359,18 @@ impl App {
     }
 
     pub(in crate::app) fn commit_plugin_field(&mut self, row: Setting) {
-        let Some((_, setting)) = self.plugin_setting(row) else {
+        let Some((id, setting)) = self.plugin_setting(row) else {
             return;
         };
         let Some((_, field)) = self.settings.editing.as_ref() else {
             return;
         };
+        // 机密设置留空表示不修改，输入的内容整体替换已保存的值。
+        if setting.is_secret() && field.text().is_empty() {
+            self.settings_cancel_field();
+            self.request_redraw();
+            return;
+        }
         let value = match setting.parse_input(field.text()) {
             Ok(value) => value,
             Err(violation) => {
@@ -341,6 +392,13 @@ impl App {
                 return;
             }
         };
+        if setting.is_secret() {
+            let (id, key, title) = (id.to_owned(), setting.key.clone(), setting.title.clone());
+            let secret = value.as_str().unwrap_or_default().to_owned();
+            self.settings_cancel_field();
+            self.save_plugin_secret(&id, &key, &title, secret);
+            return;
+        }
         self.settings_cancel_field();
         self.set_plugin_value(row, value);
     }
@@ -353,8 +411,17 @@ impl App {
 
     /// 返回设置输入框为空时显示的提示文字。
     pub(crate) fn plugin_value_placeholder(&self, row: Setting) -> Option<&str> {
-        let (_, _, spec) = self.plugin_setting_definition(row)?;
-        Some(spec.placeholder.as_str())
+        let (_, id, spec) = self.plugin_setting_definition(row)?;
+        if !spec.is_secret() {
+            return Some(spec.placeholder.as_str());
+        }
+        let editing = matches!(&self.settings.editing, Some((s, _)) if *s == row);
+        Some(match self.plugin_secret_state(id, &spec.key) {
+            SecretState::Unavailable => t!("settings-plugin-secret-unavailable"),
+            _ if editing && !spec.placeholder.is_empty() => spec.placeholder.as_str(),
+            SecretState::Set if editing => DOTS,
+            _ => t!("settings-plugin-secret-not-set"),
+        })
     }
 
     /// 为文件或文件夹设置弹出本机的选择面板，从当前值所在的目录或主目录开始。

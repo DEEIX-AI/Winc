@@ -18,7 +18,9 @@ impl Setting {
             Setting::PluginValue(
                 _,
                 _,
-                winc_config::plugin::SettingType::String | winc_config::plugin::SettingType::Number
+                winc_config::plugin::SettingType::String
+                    | winc_config::plugin::SettingType::Number
+                    | winc_config::plugin::SettingType::Secret
             )
         ) || self.is_plugin_path()
             || self.is_ai_text()

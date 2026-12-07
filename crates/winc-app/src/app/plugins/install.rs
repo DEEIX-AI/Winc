@@ -628,6 +628,7 @@ impl App {
                     }
                 });
                 self.config.plugins_active.remove(&id);
+                self.forget_removed_plugin_secrets(&id);
                 self.refresh_plugins();
                 self.save_config();
             }

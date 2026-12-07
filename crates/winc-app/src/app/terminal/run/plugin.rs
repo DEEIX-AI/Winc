@@ -8,6 +8,7 @@ use winc_core::Lines;
 use super::super::helper::{bytes_path, terminal_ssh_args};
 use crate::app::plugins::background::{BackgroundCommand, Destination, command_input};
 use crate::app::plugins::save_commands::SaveRunKey;
+use crate::app::plugins::secrets;
 use crate::app::plugins::{
     PluginCommand, PluginTarget, ResolvedInput, matches_platform, program_platform,
 };
@@ -127,6 +128,9 @@ impl App {
             .flatten()
             .and_then(|home| home.to_str().map(str::to_owned));
         let get = |reference: Reference<'_>| match reference {
+            Reference::Setting(key) if command.secret_settings.contains(key) => {
+                Some(secrets::marker(key))
+            }
             Reference::Setting(key) => {
                 let value = command.values.get(key)?;
                 Some(match &home {
@@ -177,6 +181,7 @@ impl App {
                     &folder,
                     |path| substitute(path, get),
                 )?,
+                mask: secrets::input_secrets(command, inputs),
                 save_run: command
                     .command
                     .run_on_save
@@ -205,6 +210,20 @@ impl App {
             detected: false,
             plugin: Some(Box::new(command.clone())),
         };
+        let keys = secrets::env_secret_settings(command);
+        if keys.is_empty() {
+            self.dispatch_plugin_run(entry, background)
+        } else {
+            self.run_with_plugin_secrets(entry, background, keys)
+        }
+    }
+
+    /// 启动已展开的插件命令：后台命令交给后台线程或保存时运行的队列，其余在终端中运行。
+    pub(in crate::app) fn dispatch_plugin_run(
+        &mut self,
+        entry: RunEntry,
+        background: Option<BackgroundCommand>,
+    ) -> bool {
         if let Some(background) = background {
             if background.save_run.is_some() {
                 self.schedule_plugin_save_run(entry, background)
