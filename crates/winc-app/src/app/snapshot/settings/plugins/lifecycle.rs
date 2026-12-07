@@ -66,3 +66,39 @@ fn removing_a_plugin_with_a_broken_manifest_drops_its_records() {
     assert_eq!(app.state.plugin_source("acme.broken"), None);
     delete_for_test(&dir).unwrap();
 }
+
+/// 在 `folder` 中写入标识为 `id`、需要 Winc `winc` 的插件清单。
+fn write_requiring(folder: &Path, id: &str, version: &str, winc: &str) {
+    winc_backend::fs::create_dir_all(folder).unwrap();
+    let json = format!(r#"{{"id":"{id}","name":"{id}","version":"{version}","winc":"{winc}"}}"#);
+    winc_backend::fs::write(folder.join("plugin.json"), json.as_bytes()).unwrap();
+}
+
+/// 已安装的插件不能替换为这个 Winc 无法运行的版本，提示写明需要的 Winc 版本。全新安装不受限制。
+#[test]
+fn an_update_that_needs_a_newer_winc_is_refused() {
+    let dir = search_folder("plugin-update-incompatible");
+    let root = dir.join("plugins");
+    let mut app = plugin_app(&dir, &root);
+    write_requiring(&dir.join("v1"), "acme.newer", "1.0.0", ">=0.2.0");
+    app.prepare_plugin(dir.join("v1"), false);
+    reload(&mut app, &root);
+
+    write_requiring(&dir.join("v2"), "acme.newer", "2.0.0", ">=999.0.0");
+    app.prepare_plugin(dir.join("v2"), false);
+    assert!(app.overlays.alert.is_none());
+    let refused = t!(
+        "settings-plugin-update-incompatible",
+        name = "acme.newer",
+        version = "2.0.0",
+        winc = ">=999.0.0"
+    );
+    assert_eq!(app.notices.take_text().as_deref(), Some(refused.as_str()));
+    let installed = winc_backend::fs::read_to_string(root.join("acme.newer/plugin.json"));
+    assert!(installed.unwrap().contains("1.0.0"));
+
+    write_requiring(&dir.join("fresh"), "acme.fresh", "1.0.0", ">=999.0.0");
+    app.prepare_plugin(dir.join("fresh"), false);
+    assert!(root.join("acme.fresh/plugin.json").is_file());
+    delete_for_test(&dir).unwrap();
+}
