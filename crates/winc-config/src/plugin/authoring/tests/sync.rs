@@ -68,7 +68,9 @@ const SAMPLE: &str = r##"{
       {"language": "acmelang", "command": "acme-ls --level ${setting:level}",
         "platforms": ["linux"]}
     ],
-    "formatters": [{"language": "acmelang", "command": "acmefmt"}],
+    "formatters": [
+      {"language": "acmelang", "command": "acmefmt", "localBin": ["node_modules/.bin"]}
+    ],
     "fixers": [{"language": "acmelang", "command": "acmefix"}],
     "snippets": [
       {"language": "*", "path": "snippets/all.json"},
