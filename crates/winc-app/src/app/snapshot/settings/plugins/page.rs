@@ -175,6 +175,10 @@ fn plugin_settings_row_navigation_and_header_menu() {
     assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
     let layout = app.settings_layout();
     assert!(layout.row(Setting::PluginProject).is_none());
+    // 没有设置项的插件不显示「全局设置」一组。
+    assert!(layout.row(Setting::PluginGlobalScope).is_none());
+    let global = t!("settings-plugin-global");
+    assert!(!layout.headings.iter().any(|(_, title)| title == global));
     delete_for_test(&dir).unwrap();
 }
 
