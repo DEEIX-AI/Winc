@@ -307,6 +307,15 @@ impl PluginCatalog {
         }
     }
 
+    /// 返回标识为 `id` 的开发插件所在的目录。
+    #[cfg(test)]
+    pub(crate) fn development_folder(&self, id: &str) -> Option<&Path> {
+        let plugin = (self.plugins.iter()).find(|plugin| {
+            plugin.development && plugin.manifest.as_ref().is_ok_and(|m| m.id == id)
+        })?;
+        Some(plugin.folder.as_path())
+    }
+
     /// 按新的界面语言在内存中重新解析清单文本，不重新读取磁盘。
     pub(crate) fn relocalize(&self, locale: winc_i18n::Locale) -> Self {
         Self {

@@ -228,7 +228,11 @@ fn a_development_plugin_stays_on_when_its_version_and_permissions_change() {
     let mut app = plugin_app(&dir, &root);
     app.config.plugins_dev = vec![dev.clone()];
     app.config.plugins_active.insert("acme.dev".into(), true);
-    app.state.approve_plugin("acme.dev", "1.0.0", &[]);
+    let key = winc_config::ApprovalKey {
+        id: "acme.dev",
+        development: Some(&dev),
+    };
+    app.state.approve_plugin(key, "1.0.0", &[]);
     let on =
         |app: &App| app.settings.listed.plugin_details[0].starts_with(t!("settings-plugin-on"));
     let formatter = |app: &App| app.format_command(Task::Format, "python", None).2.is_some();
@@ -251,5 +255,45 @@ fn a_development_plugin_stays_on_when_its_version_and_permissions_change() {
     let id = notice.id;
     app.run_notice_action(id);
     assert!(on(&app) && formatter(&app));
+    delete_for_test(&dir).unwrap();
+}
+
+/// 与已安装插件同标识的开发插件不沿用已安装插件的批准。取消登记开发插件后，已安装插件的批准
+/// 记录不变，插件仍然开启。
+#[test]
+fn a_development_checkout_leaves_the_installed_approval_alone() {
+    let dir = search_folder("plugin-dev-installed-approval");
+    let root = dir.join("plugins");
+    let dev = dir.join("source");
+    let write = |folder: &Path, version: &str| {
+        let json = format!(
+            r#"{{"id":"acme.zig","name":"Zig","version":"{version}","winc":">=0.2.0",
+            "permissions":["process"]}}"#
+        );
+        winc_backend::fs::create_dir_all(folder).unwrap();
+        winc_backend::fs::write(folder.join("plugin.json"), json.as_bytes()).unwrap();
+    };
+    write(&root.join("acme.zig"), "1.0.0");
+    write(&dev, "1.1.0");
+    let process = [winc_config::plugin::Permission::Process];
+    let mut app = plugin_app(&dir, &root);
+    app.config.plugins_active.insert("acme.zig".into(), true);
+    app.state.approve_plugin("acme.zig", "1.0.0", &process);
+    let on =
+        |app: &App| app.settings.listed.plugin_details[0].starts_with(t!("settings-plugin-on"));
+
+    app.config.plugins_dev = vec![dev.clone()];
+    reload(&mut app, &root);
+    assert!(!on(&app));
+    assert!(
+        app.state
+            .plugin_grants("acme.zig", "1.0.0", &process)
+            .is_some()
+    );
+
+    app.remove_plugin(dev.clone());
+    reload(&mut app, &root);
+    assert!(app.config.plugins_dev.is_empty());
+    assert!(on(&app));
     delete_for_test(&dir).unwrap();
 }

@@ -14,7 +14,9 @@ fn enable(app: &mut App, ids: &[&str], catalog: Arc<PluginCatalog>) {
     app.config.plugins_enabled = Some(true);
     for id in ids {
         app.config.plugins_active.insert((*id).to_owned(), true);
-        app.state.approve_plugin(id, VERSION, &[]);
+        let development = catalog.development_folder(id);
+        let key = winc_config::ApprovalKey { id, development };
+        app.state.approve_plugin(key, VERSION, &[]);
     }
     app.receive_plugins(Some(catalog));
 }

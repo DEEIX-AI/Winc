@@ -297,11 +297,14 @@ fn development_plugin_overrides_the_installed_copy() {
         .entry("sample".into())
         .or_default()
         .insert("show-guides".into(), Json::Bool(false));
-    app.state.approve_plugin(
-        "sample",
-        "1.0.0",
-        &[winc_config::plugin::Permission::Program("ruff".into())],
-    );
+    let ruff = [winc_config::plugin::Permission::Program("ruff".into())];
+    app.state.approve_plugin("sample", "1.0.0", &ruff);
+    let folder = dev.join("sample");
+    let key = winc_config::ApprovalKey {
+        id: "sample",
+        development: Some(&folder),
+    };
+    app.state.approve_plugin(key, "1.0.0", &ruff);
     app.receive_plugins(Some(Arc::new(PluginCatalog::load(
         root,
         &[dev.join("sample")],
