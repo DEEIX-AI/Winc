@@ -168,8 +168,11 @@ impl App {
                 .and_then(|(_, level)| native_path(level)),
             Reference::Unknown(_) => None,
         };
+        // 直接启动的程序：本机且不在 WSL 中的后台命令不经 shell 启动，其余写成 shell 中的一个词。
+        let local = !terminal && kind != ShellKind::Wsl && winc_backend::locate(&folder).is_none();
+        let spawned = !command.command.shell && local;
         let resolved = variables::resolve(
-            (&command.command.run, command.command.shell),
+            (&command.command.run, command.command.shell, spawned),
             &folder,
             kind,
             get,
@@ -192,10 +195,8 @@ impl App {
             }
         };
         let windows = at.platform == Some(Platform::Windows);
-        // 直接启动的程序：本机且不在 WSL 中的后台命令不经 shell 启动，其余写成 shell 中的一个词。
         let program = (!command.command.shell).then(|| config.command.clone());
-        let local = !terminal && kind != ShellKind::Wsl && winc_backend::locate(&folder).is_none();
-        let spawn = program.as_ref().filter(|_| local).map(|program| {
+        let spawn = program.as_ref().filter(|_| spawned).map(|program| {
             if windows {
                 winc_config::plugin::windows_program(program).into_owned()
             } else {

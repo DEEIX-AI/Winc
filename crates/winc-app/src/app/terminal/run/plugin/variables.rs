@@ -27,9 +27,10 @@ impl Unresolved {
     }
 }
 
-/// 展开运行配置。`shell` 为假时 `command` 是一个程序，展开后不加引号。
+/// 展开运行配置。`shell` 为假时 `command` 是一个程序，展开后不加引号。`spawned` 表示程序由
+/// Winc 直接启动，参数不经 shell 传递。
 pub(super) fn resolve<'a, 'b>(
-    (run, shell): (&RunConfig, bool),
+    (run, shell, spawned): (&RunConfig, bool, bool),
     base: &Path,
     kind: ShellKind,
     mut get: impl FnMut(Reference<'_>) -> Option<String>,
@@ -57,6 +58,14 @@ pub(super) fn resolve<'a, 'b>(
             vec![substitute_named(argument, &mut get)?]
         };
         if kind == ShellKind::Cmd && !values.iter().all(|value| safe_cmd_argument(value)) {
+            return Err(Unresolved::Unsafe(argument.clone()));
+        }
+        let referenced = || winc_config::plugin::references(argument).any(|(_, r)| r.is_some());
+        if kind == ShellKind::PowerShell
+            && !spawned
+            && referenced()
+            && !values.iter().all(|value| safe_powershell_argument(value))
+        {
             return Err(Unresolved::Unsafe(argument.clone()));
         }
         config.args.extend(values);
@@ -146,6 +155,18 @@ fn anchored_tail(tail: &str) -> Option<&str> {
 
 fn safe_cmd_argument(text: &str) -> bool {
     !text.contains(['%', '!', '"', '\r', '\n'])
+}
+
+/// 引用变量的值能否经 PowerShell 原样传给外部程序。Windows PowerShell 5.1 与 PowerShell 7 中
+/// 的 `.cmd`、`.bat` 按旧规则传参：含空白的参数直接加上双引号，不转义其中的 `"` 和结尾的 `\`，
+/// 空字符串被丢掉，这三种值都会改变程序收到的参数。
+fn safe_powershell_value(text: &str) -> bool {
+    !text.contains('"') && !(text.ends_with('\\') && text.contains(char::is_whitespace))
+}
+
+/// 同 [`safe_powershell_value`]，参数还不能为空。
+fn safe_powershell_argument(text: &str) -> bool {
+    !text.is_empty() && safe_powershell_value(text)
 }
 
 fn target_values<'a>(
@@ -239,6 +260,7 @@ fn push_shell_value(
 ) -> Option<()> {
     match (kind, delimiter) {
         (ShellKind::Cmd, _) if !safe_cmd_argument(value) => return None,
+        (ShellKind::PowerShell, _) if !safe_powershell_value(value) => return None,
         (ShellKind::Cmd, Some(_)) => result.push_str(&msvcrt_quoted(value)),
         (ShellKind::Cmd, None) => {
             result.push('"');
@@ -327,7 +349,7 @@ mod tests {
         };
         let dir = Path::new("/work/with space");
         let resolved = resolve(
-            (&run, true),
+            (&run, true, false),
             base,
             ShellKind::Posix,
             get,
@@ -345,7 +367,7 @@ mod tests {
         };
         assert_eq!(
             resolve(
-                (&run, true),
+                (&run, true, false),
                 base,
                 ShellKind::Posix,
                 get,
@@ -402,7 +424,7 @@ mod tests {
             Path::new("/work/o'brien.txt"),
         ];
         let resolved = resolve(
-            (&run, true),
+            (&run, true, false),
             Path::new("/work"),
             ShellKind::Posix,
             |_| None,

@@ -116,7 +116,7 @@ fn plugin_selection_text_uses_shell_argument_rules() {
     };
     let resolve = |kind, value: &str| {
         variables::resolve(
-            (&run, true),
+            (&run, true, false),
             Path::new("."),
             kind,
             |reference| {
