@@ -166,6 +166,20 @@ pub(crate) fn redact(text: &str) -> String {
 ///
 /// 请求失败或超过上限时返回失败的原因。
 pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u8>, Failure> {
+    fetch_with(url, &[], timeout, limit)
+}
+
+/// 同 [`fetch`]，请求时附带 `headers` 中的各个请求头（`名称: 值`）。
+///
+/// # Errors
+///
+/// 请求失败或超过上限时返回失败的原因。
+pub(crate) fn fetch_with(
+    url: &str,
+    headers: &[&str],
+    timeout: u64,
+    limit: Option<u64>,
+) -> Result<Vec<u8>, Failure> {
     let timeout = timeout.to_string();
     let within = limit.map(|limit| limit.to_string());
     let bound = within
@@ -177,6 +191,7 @@ pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u
         .args(["--fail", "--silent", "--show-error", "--location"])
         .args(["--max-time", &timeout])
         .args(bound)
+        .args(headers.iter().flat_map(|header| ["--header", header]))
         .arg(url)
         .stdin(Stdio::null())
         .output();
@@ -184,6 +199,7 @@ pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             let output = wget()
                 .args(["--quiet", "--timeout", &timeout, "--output-document", "-"])
+                .args(headers.iter().map(|header| format!("--header={header}")))
                 .arg(url)
                 .stdin(Stdio::null())
                 .output();
