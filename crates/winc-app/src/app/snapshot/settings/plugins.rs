@@ -16,6 +16,7 @@ mod problems;
 mod scaffold;
 mod secrets;
 mod snippets;
+mod updates;
 mod when;
 
 use std::sync::Arc;

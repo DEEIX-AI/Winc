@@ -629,6 +629,9 @@ impl App {
         self.settings_nav_into_view();
         self.reset_blink();
         self.request_redraw();
+        if page == SettingsPage::Plugins {
+            self.plugin_updates_page_opened();
+        }
     }
 
     /// 返回快捷键页当前帧的几何布局，内容按搜索框中的文字筛选。

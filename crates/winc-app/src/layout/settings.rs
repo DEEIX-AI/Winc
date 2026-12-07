@@ -420,6 +420,10 @@ pub enum Setting {
     NewPlugin,
     /// 用文件管理器打开插件目录。
     OpenPluginsFolder,
+    /// 插件列表顶部的可用更新数与「全部更新」按钮。
+    PluginUpdateAll,
+    /// 定期检查从 Git 安装的插件有无更新（`plugins.checkUpdates`）。
+    PluginCheckUpdates,
     /// 第几项已安装的插件。
     Plugin(usize),
     /// 插件设置页的名称、状态与开关。
@@ -671,6 +675,7 @@ impl Setting {
             S::RemoteModule => "remote.enabled",
             S::LspModule => "lsp.enabled",
             S::PluginsModule => "plugins.enabled",
+            S::PluginCheckUpdates => "plugins.checkUpdates",
             S::RemoteRememberPasswords => "remote.rememberPasswords",
             S::GitTree
             | S::FormatCommand(_)
@@ -715,6 +720,7 @@ impl Setting {
             | S::PluginEditInputs(_)
             | S::PluginForgetInputs(_)
             | S::OpenPluginsFolder
+            | S::PluginUpdateAll
             | S::Plugin(_)
             | S::PluginsEmpty
             | S::CommunityBack
@@ -901,6 +907,8 @@ impl Setting {
             Setting::InstallDevelopmentPlugin => t!("settings-plugin-install-development"),
             Setting::NewPlugin => t!("settings-plugin-new"),
             Setting::OpenPluginsFolder => t!("settings-plugins-open-folder"),
+            Setting::PluginUpdateAll => t!("settings-plugin-update-all-title"),
+            Setting::PluginCheckUpdates => t!("settings-plugin-check-updates"),
             Setting::Plugin(_)
             | Setting::PluginHeader(_)
             | Setting::PluginBreadcrumb
@@ -1050,6 +1058,7 @@ impl Setting {
             Setting::RemoteModule => Some(t!("settings-remote-module-desc")),
             Setting::LspModule => Some(t!("settings-lsp-module-desc")),
             Setting::PluginsModule => Some(t!("settings-plugins-module-desc")),
+            Setting::PluginCheckUpdates => Some(t!("settings-plugin-check-updates-desc")),
             Setting::Plugin(_) => Some(""),
             Setting::RemoteRememberPasswords => Some(t!("settings-remote-remember-passwords-desc")),
             Setting::ExplorerMenu => Some(t!("settings-explorer-menu-desc")),
@@ -1107,24 +1116,6 @@ impl Setting {
         };
         text.map(Cow::Borrowed)
     }
-}
-
-/// 设置浮层的滚动条轨道：贴着滚动区域 `area` 的右边，宽 4，上下各让出 4。
-pub fn settings_track(area: Rect) -> Rect {
-    Rect::new(area.right() - 7.0, area.y + 4.0, 4.0, area.h - 8.0)
-}
-
-/// 设置页滚动条的滑块：`area` 为滚动区域，`scroll`、`max` 为滚动量和最大滚动量；内容放得下时
-/// 返回 `None`。
-///
-/// 绘制、点击和拖动都用这份几何。滑块的长度和位置按轨道折算，滚到底时滑块到达轨道末端。
-pub fn settings_thumb(area: Rect, scroll: f32, max: f32) -> Option<Rect> {
-    if max <= 0.0 {
-        return None;
-    }
-    let track = settings_track(area);
-    let thumb = scrollbar_thumb(track, scroll, max + track.h)?;
-    Some(Rect::new(track.x, thumb.y, track.w, thumb.h))
 }
 
 /// 计算设置浮层布局所需的界面状态。

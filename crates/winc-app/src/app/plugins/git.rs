@@ -50,6 +50,15 @@ pub(super) struct PluginGitState {
     started: u64,
     running: Option<PluginGitJob>,
     progress: Arc<AtomicU8>,
+    #[cfg(test)]
+    local: Option<Git>,
+}
+
+impl PluginGitState {
+    /// 是否有正在进行的克隆。
+    pub(super) fn cloning(&self) -> bool {
+        self.running.is_some()
+    }
 }
 
 impl Default for PluginGitState {
@@ -58,6 +67,8 @@ impl Default for PluginGitState {
             started: 0,
             running: None,
             progress: Arc::new(AtomicU8::new(NO_PROGRESS)),
+            #[cfg(test)]
+            local: None,
         }
     }
 }
@@ -222,7 +233,7 @@ impl App {
     /// 按对话框当前输入的 Git 地址校验是否可以安装。
     pub(in crate::app) fn plugin_git_plan(&self, dialog: &FormDialog) -> FormPlan {
         let url = dialog.name.text().trim();
-        let problem = if url.is_empty() {
+        let problem = if url.is_empty() || self.local_plugin_git_url(url) {
             None
         } else {
             match validate_git_url(url) {
@@ -255,7 +266,7 @@ impl App {
         }) else {
             return;
         };
-        if validate_git_url(&url).is_err() {
+        if validate_git_url(&url).is_err() && !self.local_plugin_git_url(&url) {
             return;
         }
         let Some(root) = self.plugins_root() else {
@@ -264,11 +275,24 @@ impl App {
         let (id, cancel, report) = self.start_plugin_git_job();
         let (tool, shell) = (self.git.tool.clone(), self.format.formatter.shell().clone());
         let program = self.config.git_path.clone();
-        let work = move || match tool.resolve(&shell, program.as_deref()) {
-            Ok(git) => clone_and_prepare(root, &url, update, &cancel, |temp, cancel| {
-                git.clone_plugin(temp, &url, CLONE_DIR, cancel, report)
-            }),
-            Err(error) => PluginGitOutcome::Failed(unusable(&error)),
+        #[cfg(test)]
+        let local = self
+            .plugins
+            .as_ref()
+            .and_then(|plugins| plugins.git.local.clone());
+        let work = move || {
+            #[cfg(test)]
+            if let Some(git) = local {
+                return clone_and_prepare(root, &url, update, &cancel, |temp, cancel| {
+                    git.clone_plugin_allowing_file(temp, &url, CLONE_DIR, cancel, report)
+                });
+            }
+            match tool.resolve(&shell, program.as_deref()) {
+                Ok(git) => clone_and_prepare(root, &url, update, &cancel, |temp, cancel| {
+                    git.clone_plugin(temp, &url, CLONE_DIR, cancel, report)
+                }),
+                Err(error) => PluginGitOutcome::Failed(unusable(&error)),
+            }
         };
         if let Some(proxy) = self.link.proxy.clone() {
             winc_editor::background::spawn_blocking(move || {
@@ -323,6 +347,7 @@ impl App {
         let matching_dialog = self.overlays.form_dialog.as_ref().is_some_and(|dialog| {
             dialog.running == Some(id) && matches!(dialog.kind, FormKind::PluginGit(_))
         });
+        let sequenced = self.plugin_update_all_running();
         match outcome {
             PluginGitOutcome::Cancelled => {}
             PluginGitOutcome::UpToDate => {
@@ -344,16 +369,26 @@ impl App {
                 self.plugin_prepared(Ok(*prepared));
             }
             PluginGitOutcome::Failed(error) => {
-                if matching_dialog && let Some(dialog) = &mut self.overlays.form_dialog {
+                if matching_dialog
+                    && !sequenced
+                    && let Some(dialog) = &mut self.overlays.form_dialog
+                {
                     dialog.running = None;
                     dialog.error = Some(error);
                     dialog.focus = DialogPart::Branch;
                     self.request_redraw();
                 } else {
+                    if matching_dialog {
+                        if let Some(dialog) = &mut self.overlays.form_dialog {
+                            dialog.running = None;
+                        }
+                        self.close_form_dialog();
+                    }
                     self.notify(NoticeKind::Error, error);
                 }
             }
         }
+        self.plugin_update_clone_ended();
     }
 
     /// 取消正在进行的插件 Git 克隆。
@@ -361,12 +396,33 @@ impl App {
         if let Some(plugins) = &mut self.plugins {
             plugins.git.running = None;
         }
+        self.plugin_update_clone_ended();
     }
 
     /// 返回正在进行的插件 Git 克隆进度（0 到 100），尚未上报时返回 `None`。
     pub(crate) fn plugin_git_progress(&self) -> Option<u8> {
         let percent = self.plugins.as_ref()?.git.progress.load(Ordering::Relaxed);
         (percent != NO_PROGRESS).then_some(percent)
+    }
+
+    /// 测试中使用本机 `git` 时额外接受 `file://` 地址。
+    #[cfg(test)]
+    fn local_plugin_git_url(&self, url: &str) -> bool {
+        url.starts_with("file://")
+            && self
+                .plugins
+                .as_ref()
+                .is_some_and(|plugins| plugins.git.local.is_some())
+    }
+
+    #[cfg(not(test))]
+    fn local_plugin_git_url(&self, _url: &str) -> bool {
+        false
+    }
+
+    #[cfg(test)]
+    pub(crate) fn use_local_plugin_git_for_test(&mut self, git: Git) {
+        self.plugins.get_or_insert_with(Box::default).git.local = Some(git);
     }
 
     #[cfg(test)]

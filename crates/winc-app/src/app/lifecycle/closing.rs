@@ -495,6 +495,7 @@ impl App {
         if self.editor.workspace.is_some() {
             self.close_folder_now();
         }
+        self.stop_plugin_update_all();
         if self
             .overlays
             .form_dialog

@@ -288,12 +288,17 @@ fn sample() -> State {
                 commit: "0123456789abcdef0123456789abcdef01234567".into(),
             },
         )]),
+        plugin_updates: Default::default(),
         plugin_inputs: Vec::new(),
         trusted_repos: vec![(PathBuf::from("/a/项目"), u64::MAX - 1)],
         remote_keys: Vec::new(),
     };
     state.set_remote_key("me@devbox:2200", "~/.ssh/工作 key");
     state.set_remote_key("build", "/keys/build");
+    assert!(state.claim_plugin_update_check(1_765_000_000, 86_400));
+    state.record_plugin_update("acme.zig", Ok("89abcdef0123456789abcdef0123456789abcdef"));
+    state.record_plugin_update("acme.zig", Err("无法连接"));
+    state.record_plugin_update("acme.other", Err("timed out"));
     state.assign_badges();
     state
 }

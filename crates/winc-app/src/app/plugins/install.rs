@@ -490,9 +490,17 @@ impl App {
                     old = old,
                     new = plugin.version.as_str()
                 );
-                self.show_confirm(&message, &detail, t!("cmd-replace"), move |ok| {
-                    ok.then(|| UserEvent::PluginReplace(Box::new(plugin.clone())))
+                let sequenced = self.plugin_update_confirming(&plugin.id);
+                let shown = self.show_confirm(&message, &detail, t!("cmd-replace"), move |ok| {
+                    if ok {
+                        Some(UserEvent::PluginReplace(Box::new(plugin.clone())))
+                    } else {
+                        sequenced.then_some(UserEvent::PluginUpdateNext)
+                    }
                 });
+                if sequenced && !shown {
+                    self.next_plugin_update();
+                }
             }
             Ok(plugin) => self.install_plugin(plugin),
             Err(error) => self.plugin_operation(Err(error)),
@@ -500,6 +508,7 @@ impl App {
     }
 
     pub(in crate::app) fn install_plugin(&mut self, prepared: InstallPlugin) {
+        self.plugin_update_installing(&prepared.id);
         self.run_plugin_operation(move || install(prepared));
     }
 
@@ -610,12 +619,15 @@ impl App {
     pub(in crate::app) fn plugin_operation(&mut self, result: Result<PluginOperation, String>) {
         match result {
             Ok(PluginOperation::Installed { id, source }) => {
+                self.forget_plugin_update(&id);
+                let installed = id.clone();
                 self.update_state(move |state| match source {
                     Some(source) => state.set_plugin_source(&id, &source.url, &source.commit),
                     None => state.forget_plugin_source(&id),
                 });
                 self.refresh_community_view();
                 self.request_redraw();
+                self.plugin_update_installed(Some(&installed));
             }
             Ok(PluginOperation::Removed {
                 id: Some(id),
@@ -629,6 +641,7 @@ impl App {
                         state.forget_plugin_source(&approved);
                     }
                 });
+                self.forget_plugin_update(&id);
                 self.config.plugins_active.remove(&id);
                 self.forget_removed_plugin_secrets(&id);
                 self.refresh_plugins();
@@ -636,7 +649,10 @@ impl App {
             }
             Ok(PluginOperation::Created(result)) => self.new_plugin_created(result),
             Ok(_) => {}
-            Err(error) => self.notify(NoticeKind::Error, error),
+            Err(error) => {
+                self.notify(NoticeKind::Error, error);
+                self.plugin_update_installed(None);
+            }
         }
         if let Some(proxy) = &self.link.proxy {
             let _ = proxy.send_event(UserEvent::RefreshPlugins);

@@ -353,6 +353,68 @@ fn plugin_git_update_and_source_removal_follow_lifecycle() {
 }
 
 #[test]
+fn update_all_goes_on_after_a_cancelled_confirmation() {
+    let Some(git) = local_git() else {
+        return;
+    };
+    let dir = search_folder("plugin-git-update-all");
+    let root = dir.join("plugins");
+    let mut app = plugin_app(&dir, &root);
+    app.use_local_plugin_git_for_test(git.clone());
+    let ids = ["acme.first", "acme.second"];
+    for id in ids {
+        let repo = dir.join(id);
+        init_repo(&git, &repo);
+        write_manifest(&repo, id, id, "1.0.0");
+        fs::write(repo.join("marker.txt"), b"v1").unwrap();
+        git_commit_all(&git, &repo, "v1");
+        app.open_plugin_git_dialog();
+        app.run_plugin_git_local_for_test(&git, &file_url(&repo), None, Cancel::default());
+    }
+    for id in ids {
+        let repo = dir.join(id);
+        write_manifest(&repo, id, id, "2.0.0");
+        fs::write(repo.join("marker.txt"), b"v2").unwrap();
+        let commit = git_commit_all(&git, &repo, "v2");
+        app.state.record_plugin_update(id, Ok(&commit));
+    }
+    reload_plugins(&mut app, &root);
+    assert_eq!(app.settings.listed.plugin_update_count(), 2);
+
+    // 取消第一个插件的替换确认后继续第二个，确认后替换并清除它的更新提示。
+    app.update_all_plugins();
+    assert!(
+        app.overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("acme.first")
+    );
+    assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
+    assert!(
+        app.overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("acme.second")
+    );
+    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+    assert!(app.overlays.alert.is_none());
+    assert!(!app.plugin_update_all_running());
+    let marker = |id: &str| fs::read_to_string(root.join(id).join("marker.txt")).unwrap();
+    assert_eq!(marker("acme.first"), "v1");
+    assert_eq!(marker("acme.second"), "v2");
+    assert!(app.state.plugin_update("acme.first").is_some());
+    assert_eq!(app.state.plugin_update("acme.second"), None);
+    reload_plugins(&mut app, &root);
+    assert_eq!(app.settings.listed.plugin_update_count(), 1);
+    assert!(temp_dirs(&root).is_empty());
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
 fn plugin_git_install_menu_and_cloning_dialog_snapshots() {
     let dir = search_folder("settings-plugins-git-ui");
     let root = dir.join("plugins");

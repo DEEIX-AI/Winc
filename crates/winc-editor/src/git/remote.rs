@@ -5,6 +5,9 @@ use super::*;
 /// 克隆的时长上限（秒）：大型仓库经普通网络下载可能需要数十分钟，超时只用于结束失去响应的进程。
 const CLONE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
+/// 读取插件仓库远端 `HEAD` 的时长上限（20 秒）：只交换引用列表，超时视为网络或服务失去响应。
+const PLUGIN_HEAD_TIMEOUT: Duration = Duration::from_secs(20);
+
 /// 删除标签的位置。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TagTarget {
@@ -168,6 +171,29 @@ fn plugin_clone_args_with<'a>(url: &'a str, dir: &'a str, allow_file: bool) -> V
     args
 }
 
+/// 返回读取插件仓库远端 `HEAD` 使用的命令行参数，协议限制与 [`plugin_clone_args`] 相同。
+fn plugin_head_args(url: &str) -> [&str; 8] {
+    [
+        "-c",
+        "protocol.allow=never",
+        "-c",
+        "protocol.https.allow=always",
+        "ls-remote",
+        "--",
+        url,
+        "HEAD",
+    ]
+}
+
+/// 从 `git ls-remote <url> HEAD` 的输出中取出 `HEAD` 的完整提交号。
+fn parse_remote_head(text: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let (commit, name) = line.split_once('\t')?;
+        (name.trim() == "HEAD" && matches!(commit.len(), 40 | 64) && is_commit_hash(commit))
+            .then(|| commit.to_owned())
+    })
+}
+
 impl Git {
     /// 在目录 `dir` 中初始化仓库，返回 `git` 的结论。
     ///
@@ -303,6 +329,33 @@ impl Git {
                 Err(error)
             }
         }
+    }
+
+    /// 读取插件仓库 `url` 远端默认分支（`HEAD`）的完整提交号，不克隆仓库。
+    ///
+    /// 以本机目录 `dir` 为工作目录运行，协议限制、凭据和终端提示的处理与
+    /// [`Git::clone_plugin`] 相同，最长运行 20 秒。由 `cancel` 取消时终止 `git`。
+    ///
+    /// # Errors
+    ///
+    /// 本机没有可用 `git`、协议不被允许、连接或认证失败、超时、已取消或输出中没有 `HEAD`
+    /// 时返回原因。
+    pub fn plugin_remote_head(
+        &self,
+        dir: &Path,
+        url: &str,
+        cancel: &Cancel,
+    ) -> Result<String, String> {
+        if !self.local || !locate::runs_here(dir) {
+            return Err(Unavailable::NotInstalled.to_string());
+        }
+        let git = self.clone().with_askpass(None);
+        let mut command = git.command(dir);
+        crate::proxy::apply(&mut command);
+        command.args(plugin_head_args(url));
+        let stdout = git.run(&mut command, PLUGIN_HEAD_TIMEOUT, cancel)?;
+        parse_remote_head(&String::from_utf8_lossy(&stdout))
+            .ok_or_else(|| winc_i18n::t!("git-remote-head-missing").to_owned())
     }
 
     fn head_commit(&self, root: &Path, cancel: &Cancel) -> Result<String, String> {

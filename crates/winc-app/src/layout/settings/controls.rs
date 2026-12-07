@@ -166,6 +166,7 @@ impl Setting {
             | Setting::RemoteModule
             | Setting::LspModule
             | Setting::PluginsModule
+            | Setting::PluginCheckUpdates
             | Setting::Plugin(_)
             | Setting::PluginHeader(_)
             | Setting::RemoteRememberPasswords
@@ -268,6 +269,7 @@ impl Setting {
             | Setting::KeyMatches
             | Setting::CommunityRefresh
             | Setting::CommunityRetry
+            | Setting::PluginUpdateAll
             | Setting::CommunityPlugin(_) => SettingControl::Button,
             Setting::ExportSettings | Setting::ImportSettings => SettingControl::Button,
         }

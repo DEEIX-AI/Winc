@@ -69,6 +69,8 @@ pub(crate) struct PluginPageRow {
     pub(crate) id: Option<String>,
     pub(crate) problems: Vec<String>,
     pub(crate) changed: bool,
+    /// 从 Git 安装的插件是否有可用更新。
+    pub(crate) update: bool,
 }
 
 pub(super) fn plugin_back_rect(
@@ -108,7 +110,19 @@ impl Listed {
                 Setting::NewPlugin,
                 Setting::OpenPluginsFolder,
             ]);
-            return vec![Section { title: None, items }];
+            let mut sections = Vec::new();
+            if self.plugin_update_count() > 0 {
+                sections.push(Section {
+                    title: None,
+                    items: vec![Setting::PluginUpdateAll],
+                });
+            }
+            sections.push(Section { title: None, items });
+            sections.push(Section {
+                title: None,
+                items: vec![Setting::PluginCheckUpdates],
+            });
+            return sections;
         };
 
         let header = Section {
@@ -149,6 +163,14 @@ impl Listed {
             });
         }
         sections
+    }
+
+    /// 返回有可用更新的插件数。
+    pub(crate) fn plugin_update_count(&self) -> usize {
+        self.plugin_details_page
+            .iter()
+            .filter(|row| row.update)
+            .count()
     }
 
     pub(crate) fn plugin_value(&self, setting: Setting) -> Option<&PluginValueRow> {
@@ -227,6 +249,10 @@ impl Listed {
                     rows.extend(self.plugin_remembered_rows(plugin));
                 }
             }
+        }
+        let check = Setting::PluginCheckUpdates;
+        if whole || named(check.label()) || check.description().is_some_and(|text| named(&text)) {
+            rows.push(check);
         }
         rows
     }

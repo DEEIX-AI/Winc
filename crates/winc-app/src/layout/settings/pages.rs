@@ -660,6 +660,8 @@ impl Setting {
             | S::InstallDevelopmentPlugin
             | S::NewPlugin
             | S::OpenPluginsFolder
+            | S::PluginUpdateAll
+            | S::PluginCheckUpdates
             | S::Plugin(_)
             | S::PluginHeader(_)
             | S::PluginGear(_)

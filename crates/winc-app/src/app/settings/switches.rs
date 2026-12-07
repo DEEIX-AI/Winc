@@ -90,6 +90,7 @@ impl App {
             Setting::RemoteModule => self.remote_enabled(),
             Setting::LspModule => self.lsp_enabled(),
             Setting::PluginsModule => self.plugins_enabled(),
+            Setting::PluginCheckUpdates => self.config.plugins_check_updates != Some(false),
             Setting::Plugin(index) | Setting::PluginHeader(index) => self.plugin_on(index),
             Setting::PluginValue(..) => {
                 self.plugin_value(setting)
@@ -240,6 +241,7 @@ impl App {
             Setting::RemoteModule => self.config.remote_enabled = Some(on),
             Setting::LspModule => self.config.lsp_enabled = Some(on),
             Setting::PluginsModule => self.config.plugins_enabled = Some(on),
+            Setting::PluginCheckUpdates => self.config.plugins_check_updates = Some(on),
             Setting::Plugin(index) | Setting::PluginHeader(index) => {
                 return self.set_plugin(index, on);
             }
@@ -351,7 +353,10 @@ impl App {
                 false => self.stop_remote(),
             }
         }
-        if setting == Setting::PluginsModule {
+        if matches!(
+            setting,
+            Setting::PluginsModule | Setting::PluginCheckUpdates
+        ) {
             self.plugins_config_changed();
         }
         if setting == Setting::LspModule {

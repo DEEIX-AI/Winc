@@ -704,6 +704,8 @@ impl App {
             UserEvent::PluginRemove(folder) => self.remove_plugin(folder),
             UserEvent::PluginOperation(result) => self.plugin_operation(*result),
             UserEvent::PluginGitFinished(id, outcome) => self.plugin_git_finished(id, *outcome),
+            UserEvent::PluginUpdatesChecked(report) => self.plugin_updates_checked(*report),
+            UserEvent::PluginUpdateNext => self.next_plugin_update(),
             UserEvent::CommunityPluginsLoaded(id, outcome) => {
                 self.community_plugins_loaded(id, *outcome);
             }
@@ -987,6 +989,7 @@ impl App {
         earliest(&mut wake, self.blame_tick(now));
 
         earliest(&mut wake, self.auto_fetch_tick(now));
+        earliest(&mut wake, self.plugin_update_tick(now));
 
         // 停止绘制后处理空闲的呈现缓冲（每块与窗口大小相同）：
         // 标记为可清除或释放，无需等到下一次绘制。

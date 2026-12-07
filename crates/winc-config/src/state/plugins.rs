@@ -241,9 +241,10 @@ impl State {
         self.plugin_sources.remove(id);
     }
 
-    /// 与另一个状态中的插件批准和来源记录比较。
+    /// 与另一个状态中的插件批准、来源和更新检查记录比较。
     pub fn plugin_approvals_changed(&self, other: &Self) -> bool {
         self.approved_plugins != other.approved_plugins
             || self.plugin_sources != other.plugin_sources
+            || self.plugin_updates != other.plugin_updates
     }
 }

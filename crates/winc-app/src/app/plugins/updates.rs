@@ -1,0 +1,364 @@
+//! 从 Git 安装的插件的更新检查与更新提示。
+//!
+//! 检查用 `git ls-remote` 读取远端默认分支的提交号，与安装时记录的提交号不同即有更新。
+//! 检查时刻与结果保存在状态文件中，多个窗口和重新启动之间共用。
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use winc_config::State;
+use winc_editor::format::Cancel;
+
+use super::*;
+use crate::app::git::unusable;
+use crate::app::input::context_menu::MenuLabel;
+
+mod all;
+
+/// 插件模块载入后到第一次后台检查的等待时间（60 秒）。
+const FIRST_DELAY: Duration = Duration::from_secs(60);
+
+/// 两次后台检查之间至少相隔的系统时间（24 小时，秒）。
+const CHECK_INTERVAL: u64 = 24 * 60 * 60;
+
+/// 打开插件页时，距上次检查超过该时间（1 小时，秒）才再次检查。
+const PAGE_INTERVAL: u64 = 60 * 60;
+
+/// 后台检查到期后复查的间隔（1 小时）：是否到期按状态文件中的系统时间判断，计时器只决定
+/// 何时再看一次。
+const RECHECK: Duration = Duration::from_secs(60 * 60);
+
+/// 读取仓库地址对应的远端提交号，可在线程之间共享。
+type RemoteHead = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
+
+/// 在检查线程内读取仓库地址对应的远端提交号。
+type ReadHead = Box<dyn Fn(&str) -> Result<String, String>>;
+
+/// 正在后台进行的一次检查，丢弃时终止仍在运行的 `git`。
+#[derive(Debug)]
+struct CheckJob {
+    id: u64,
+    cancel: Cancel,
+}
+
+impl Drop for CheckJob {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
+/// 「全部更新」中当前插件所处的步骤。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    /// 正在克隆并校验新版本。
+    Cloning,
+    /// 等待用户回答替换确认。
+    Confirming,
+    /// 正在替换插件目录。
+    Installing,
+}
+
+/// 窗口内插件更新检查与「全部更新」的状态。
+#[derive(Default)]
+pub(super) struct PluginUpdateState {
+    due: Option<Instant>,
+    started: u64,
+    running: Option<CheckJob>,
+    queue: std::collections::VecDeque<String>,
+    current: Option<(String, Step)>,
+    #[cfg(test)]
+    remote: Option<RemoteHead>,
+}
+
+impl std::fmt::Debug for PluginUpdateState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PluginUpdateState")
+            .field("due", &self.due)
+            .field("running", &self.running)
+            .field("queue", &self.queue)
+            .field("current", &self.current)
+            .finish_non_exhaustive()
+    }
+}
+
+/// 后台检查的结果。
+#[derive(Debug)]
+pub struct PluginUpdateReport {
+    job: u64,
+    /// 是否由本窗口取得这次检查，其他窗口或进程已在同一时段检查时为 `false`。
+    claimed: bool,
+    /// 开始检查的时刻（自 Unix 纪元起的秒数）。
+    checked: u64,
+    /// 各插件标识及其远端提交号或失败原因。
+    results: Vec<(String, Result<String, String>)>,
+}
+
+fn epoch_seconds(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+fn check_due(checked: Option<u64>, now: u64, interval: u64) -> bool {
+    checked.is_none_or(|checked| checked > now || now - checked >= interval)
+}
+
+fn read_remotes(
+    targets: Vec<(String, String)>,
+    cancel: &Cancel,
+    read: impl Fn(&str) -> Result<String, String>,
+) -> Vec<(String, Result<String, String>)> {
+    targets
+        .into_iter()
+        .take_while(|_| !cancel.is_cancelled())
+        .map(|(id, url)| {
+            let result = read(&url);
+            (id, result)
+        })
+        .collect()
+}
+
+impl App {
+    /// 插件模块开启且用户没有关闭「检查插件更新」。
+    pub(in crate::app) fn plugin_updates_on(&self) -> bool {
+        self.plugins_enabled() && self.config.plugins_check_updates != Some(false)
+    }
+
+    /// 后台检查的计时：插件目录载入 60 秒后第一次检查，之后每小时按状态文件中的检查时刻
+    /// 判断是否已满 24 小时。返回下一次唤醒的时刻。
+    pub(in crate::app) fn plugin_update_tick(&mut self, now: Instant) -> Option<Instant> {
+        self.plugin_update_tick_at(now, SystemTime::now())
+    }
+
+    /// 与 [`App::plugin_update_tick`] 相同，系统时间由 `wall` 给出。
+    pub(in crate::app) fn plugin_update_tick_at(
+        &mut self,
+        now: Instant,
+        wall: SystemTime,
+    ) -> Option<Instant> {
+        let on = self.plugin_updates_on();
+        let plugins = self.plugins.as_mut()?;
+        if !on || plugins.catalog.is_none() {
+            plugins.updates.due = None;
+            return None;
+        }
+        let due = *plugins.updates.due.get_or_insert(now + FIRST_DELAY);
+        if now < due {
+            return Some(due);
+        }
+        plugins.updates.due = Some(now + RECHECK);
+        self.check_plugin_updates(wall, CHECK_INTERVAL);
+        Some(now + RECHECK)
+    }
+
+    /// 打开插件页时距上次检查已超过 1 小时则检查。
+    pub(in crate::app) fn plugin_updates_page_opened(&mut self) {
+        self.plugin_updates_page_opened_at(SystemTime::now());
+    }
+
+    /// 与 [`App::plugin_updates_page_opened`] 相同，系统时间由 `wall` 给出。
+    pub(in crate::app) fn plugin_updates_page_opened_at(&mut self, wall: SystemTime) {
+        self.check_plugin_updates(wall, PAGE_INTERVAL);
+    }
+
+    /// 返回有 Git 来源、需要检查的插件标识与仓库地址。开发插件和重复的插件不检查。
+    fn plugin_update_targets(&self) -> Vec<(String, String)> {
+        let Some(catalog) = self.plugins.as_ref().and_then(|p| p.catalog.as_ref()) else {
+            return Vec::new();
+        };
+        catalog
+            .plugins
+            .iter()
+            .filter(|plugin| !plugin.development && plugin.owns_values())
+            .filter_map(|plugin| {
+                let id = &plugin.manifest.as_ref().ok()?.id;
+                let source = self.state.plugin_source(id)?;
+                Some((id.clone(), source.url.clone()))
+            })
+            .collect()
+    }
+
+    /// 距上次检查已满 `interval` 秒时在后台逐个检查插件。
+    ///
+    /// 先按内存中的状态判断，再在后台读改写状态文件时取得这次检查：其他窗口或进程已在
+    /// 这段时间内检查过时放弃。
+    fn check_plugin_updates(&mut self, wall: SystemTime, interval: u64) {
+        if !self.plugin_updates_on()
+            || self
+                .plugins
+                .as_ref()
+                .is_none_or(|plugins| plugins.updates.running.is_some())
+        {
+            return;
+        }
+        let now = epoch_seconds(wall);
+        if !check_due(self.state.plugin_updates_checked(), now, interval) {
+            return;
+        }
+        let targets = self.plugin_update_targets();
+        let Some(dir) = self.plugins_root().filter(|_| !targets.is_empty()) else {
+            return;
+        };
+        let path = self.store.state_path.clone();
+        if path.is_none() && !self.state.claim_plugin_update_check(now, interval) {
+            return;
+        }
+        let current = self.state.clone();
+        let cancel = Cancel::default();
+        let Some(plugins) = &mut self.plugins else {
+            return;
+        };
+        plugins.updates.started += 1;
+        let job = plugins.updates.started;
+        plugins.updates.running = Some(CheckJob {
+            id: job,
+            cancel: cancel.clone(),
+        });
+        #[cfg(test)]
+        let fake = plugins.updates.remote.clone();
+        #[cfg(not(test))]
+        let fake: Option<RemoteHead> = None;
+        let (tool, shell) = (self.git.tool.clone(), self.format.formatter.shell().clone());
+        let program = self.config.git_path.clone();
+        let work = move || {
+            let claimed = path.is_none_or(|path| {
+                let mut claimed = false;
+                let _ = State::update(&path, &current, |state| {
+                    claimed = state.claim_plugin_update_check(now, interval);
+                });
+                claimed
+            });
+            let results = if claimed {
+                let read: ReadHead = match fake {
+                    Some(fake) => Box::new(move |url| fake(url)),
+                    None => match tool.resolve(&shell, program.as_deref()) {
+                        Ok(git) => {
+                            let cancel = cancel.clone();
+                            Box::new(move |url| git.plugin_remote_head(&dir, url, &cancel))
+                        }
+                        Err(error) => {
+                            let reason = unusable(&error);
+                            Box::new(move |_| Err(reason.clone()))
+                        }
+                    },
+                };
+                read_remotes(targets, &cancel, read)
+            } else {
+                Vec::new()
+            };
+            PluginUpdateReport {
+                job,
+                claimed,
+                checked: now,
+                results,
+            }
+        };
+        if let Some(proxy) = self.link.proxy.clone() {
+            winc_editor::background::spawn_blocking(move || {
+                let report = work();
+                let _ = proxy.send_event(UserEvent::PluginUpdatesChecked(Box::new(report)));
+            });
+        } else {
+            let report = work();
+            self.plugin_updates_checked(report);
+        }
+    }
+
+    /// 处理后台检查的结果：保存到状态文件，发现此前未提示过的远端提交时提示一次。
+    pub(in crate::app) fn plugin_updates_checked(&mut self, report: PluginUpdateReport) {
+        let Some(plugins) = &mut self.plugins else {
+            return;
+        };
+        if plugins.updates.running.as_ref().map(|job| job.id) != Some(report.job) {
+            return;
+        }
+        plugins.updates.running = None;
+        if !report.claimed {
+            self.reload_state();
+            return;
+        }
+        let fresh = report.results.iter().any(|(id, result)| {
+            let Ok(remote) = result else {
+                return false;
+            };
+            let installed = self.state.plugin_source(id).map(|source| &source.commit);
+            let known = self.state.plugin_update(id).and_then(|u| u.remote.as_ref());
+            installed.is_some_and(|commit| commit != remote) && known != Some(remote)
+        });
+        let PluginUpdateReport {
+            checked, results, ..
+        } = report;
+        self.update_state(move |state| {
+            if state
+                .plugin_updates_checked()
+                .is_none_or(|old| old < checked)
+            {
+                state.claim_plugin_update_check(checked, 0);
+            }
+            for (id, result) in &results {
+                state.record_plugin_update(id, result.as_deref().map_err(String::as_str));
+            }
+        });
+        self.refresh_plugins();
+        let count = self.settings.listed.plugin_update_count();
+        if fresh && count > 0 {
+            self.notify_with(
+                NoticeKind::Info,
+                t!("settings-plugin-updates-available", count = count),
+                NoticeAction::ShowSetting(Setting::PluginUpdateAll),
+            );
+        }
+    }
+
+    /// 返回插件是否有可用更新，以及最近一次检查失败的原因。
+    pub(super) fn plugin_update_hint(&self, plugin: &InstalledPlugin) -> (bool, Option<String>) {
+        if !self.plugin_updates_on() || plugin.development || !plugin.owns_values() {
+            return (false, None);
+        }
+        let Some(id) = plugin.manifest.as_ref().ok().map(|manifest| &manifest.id) else {
+            return (false, None);
+        };
+        let (Some(source), Some(update)) =
+            (self.state.plugin_source(id), self.state.plugin_update(id))
+        else {
+            return (false, None);
+        };
+        let available = update
+            .remote
+            .as_ref()
+            .is_some_and(|remote| *remote != source.commit);
+        (available, update.error.clone())
+    }
+
+    /// 返回插件菜单「从 Git 更新」的文字，有可用更新时在下方注明。
+    pub(in crate::app) fn plugin_update_menu_label(&self, title: &str) -> MenuLabel {
+        let available = match self.overlays.context_menu.as_ref().map(|menu| &menu.target) {
+            Some(MenuTarget::Plugin(path)) => self
+                .plugins
+                .as_ref()
+                .and_then(|plugins| plugins.catalog.as_ref())
+                .and_then(|catalog| catalog.plugins.iter().find(|p| p.folder == *path))
+                .is_some_and(|plugin| self.plugin_update_hint(plugin).0),
+            _ => false,
+        };
+        MenuLabel {
+            subtitle: available.then(|| t!("settings-plugin-update-available").to_owned()),
+            ..MenuLabel::plain(title)
+        }
+    }
+
+    /// 插件安装或移除后清除它的更新检查结果。
+    pub(super) fn forget_plugin_update(&mut self, id: &str) {
+        if self.state.plugin_update(id).is_none() {
+            return;
+        }
+        let id = id.to_owned();
+        self.update_state(move |state| state.forget_plugin_update(&id));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_plugin_remote_head_for_test(
+        &mut self,
+        read: impl Fn(&str) -> Result<String, String> + Send + Sync + 'static,
+    ) {
+        self.plugins.get_or_insert_with(Box::default).updates.remote = Some(Arc::new(read));
+    }
+}

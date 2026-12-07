@@ -656,6 +656,16 @@ settings-plugin-git-install-button = Install
 settings-plugin-git-https-only = Use an https:// URL with a host
 settings-plugin-git-no-credentials = Remove username and token from URL
 settings-plugin-git-up-to-date = Plugin is already up to date.
+settings-plugin-check-updates = Check for plugin updates
+settings-plugin-check-updates-desc = Check plugins installed from Git for new commits once a day.
+settings-plugin-update-available = Update available
+settings-plugin-update-failed = Could not check for updates: { $reason }
+settings-plugin-update-all-title = Plugin Updates
+settings-plugin-update-all = Update All ({ $count })
+settings-plugin-updates-available = { $count ->
+        [one] { $count } plugin update is available.
+       *[other] { $count } plugin updates are available.
+    }
 settings-plugin-archive = ZIP archives
 settings-plugin-open-folder = Open Folder
 settings-plugin-settings = Plugin Settings

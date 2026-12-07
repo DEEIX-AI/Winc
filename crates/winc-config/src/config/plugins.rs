@@ -98,6 +98,13 @@ pub(super) const PLUGINS: &[Field] = &[
     PLUGIN_ACTIVE,
     PLUGIN_SETTINGS,
     PLUGIN_DEV,
+    Field {
+        key: "checkUpdates",
+        read: |config, value, name, problems| {
+            config.plugins_check_updates = read_bool(value, name, problems)
+        },
+        write: |config| config.plugins_check_updates.map(Json::Bool),
+    },
 ];
 pub(super) const PROJECT_PLUGINS: &[Field] = &[PLUGIN_ACTIVE];
 

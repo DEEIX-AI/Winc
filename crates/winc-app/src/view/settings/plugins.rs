@@ -56,6 +56,7 @@ pub(super) fn draw_plugin_row(
                 draw_details(app, frame, row.row, text, app.palette.text_muted, clip);
             }
         }
+        Setting::PluginUpdateAll => draw_update_all_row(app, frame, row, clip),
         Setting::CommunityRefresh => {
             draw_notice_row(app, frame, row, clip);
         }
@@ -166,8 +167,38 @@ fn draw_plugin(app: &App, frame: &mut Frame<'_>, row: &SettingRow, index: usize,
     } else {
         x
     };
-    let name = ellipsize(frame, name, app.fonts.ui, room - (name_x - x));
-    ui_text(frame, app, name_x, top, &name, p.text, clip);
+    let badge = app
+        .settings
+        .listed
+        .plugin_details_page
+        .get(index)
+        .is_some_and(|info| info.update)
+        .then(|| t!("settings-plugin-update-available"));
+    let badge_w = badge.map_or(0.0, |text| {
+        frame.measure(Font::ui(app.fonts.ui_small), text) + UPDATE_BADGE_PAD * 2.0
+    });
+    let name_room = (room - (name_x - x) - badge_w - UPDATE_BADGE_GAP).max(0.0);
+    let name = ellipsize(frame, name, app.fonts.ui, name_room);
+    let end = ui_text(frame, app, name_x, top, &name, p.text, clip);
+    if let Some(text) = badge {
+        let h = (top.h - 6.0).min(18.0);
+        let pill = Rect::new(
+            end + UPDATE_BADGE_GAP,
+            (top.y + (top.h - h) / 2.0).round(),
+            badge_w,
+            h,
+        );
+        frame.rect_clipped(pill, 4.0, p.accent.alpha(p.accent.a * 0.16), clip);
+        ui_text_small(
+            frame,
+            app,
+            pill.x + UPDATE_BADGE_PAD,
+            pill,
+            text,
+            p.accent,
+            clip,
+        );
+    }
     let color = if warning { p.warning } else { p.text_muted };
     let lines = crate::layout::wrap_text(detail, room, |s| {
         frame.measure(Font::ui(app.fonts.ui_small), s)
@@ -190,6 +221,33 @@ fn draw_plugin(app: &App, frame: &mut Frame<'_>, row: &SettingRow, index: usize,
     if app.plugin_has_switch(index) {
         draw_switch(app, frame, row, clip);
     }
+}
+
+/// 「有可用更新」标记中文字左右的内边距（逻辑像素）。
+const UPDATE_BADGE_PAD: f32 = 6.0;
+
+/// 「有可用更新」标记与插件名之间的间距（逻辑像素）。
+const UPDATE_BADGE_GAP: f32 = 8.0;
+
+/// 绘制插件列表顶部的可用更新数与「全部更新」按钮。
+fn draw_update_all_row(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
+    let count = app.settings.listed.plugin_update_count();
+    let room = description_room(row.row, row.control);
+    let text = t!("settings-plugin-updates-available", count = count);
+    let text = ellipsize(frame, &text, app.fonts.ui, room);
+    let x = row.row.x + SETTINGS_INSET;
+    ui_text(frame, app, x, row.row, &text, app.palette.text, clip);
+    let enabled = !app.plugin_update_all_running();
+    let hovered = enabled && app.settings.hover == Some(SettingsPart::Action(row.setting));
+    draw_action_button(
+        app,
+        frame,
+        row.control,
+        &t!("settings-plugin-update-all", count = count),
+        ButtonRole::Normal,
+        enabled,
+        hovered,
+    );
 }
 
 fn draw_row_button(app: &App, frame: &mut Frame<'_>, part: SettingsPart, rect: Rect, clip: Rect) {

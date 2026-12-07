@@ -32,6 +32,7 @@ mod shortcuts;
 mod snippet_picker;
 mod snippets;
 mod syntax;
+mod updates;
 
 pub(crate) use authoring::run_command;
 pub use community::CommunityOutcome;
@@ -56,6 +57,7 @@ pub use install::{InstallPlugin, PluginOperation};
 pub(in crate::app) use interface::OwnedPluginTarget;
 pub(in crate::app) use interface::PluginTarget;
 pub(crate) use interface::{ICON_EDGE, IconResult, LargeSelection, RootEntries, VisibleButton};
+pub use updates::PluginUpdateReport;
 
 /// 不随界面语言变化的插件资源。
 #[derive(Debug, Default)]
@@ -302,6 +304,7 @@ pub(crate) struct Plugins {
     expanded: Option<PathBuf>,
     git: git::PluginGitState,
     community: community::CommunityState,
+    updates: updates::PluginUpdateState,
 }
 
 impl Plugins {
@@ -605,6 +608,7 @@ impl App {
             | Setting::PluginRememberedValue(index, _)
             | Setting::PluginEditInputs(index)
             | Setting::PluginForgetInputs(index) => !self.settings.listed.plugin_has_inputs(index),
+            Setting::PluginUpdateAll => self.settings.listed.plugin_update_count() == 0,
             Setting::CommunityBack
             | Setting::CommunityRefresh
             | Setting::CommunityStatus
@@ -720,6 +724,10 @@ impl App {
             details.push(t!("settings-plugin-development").to_owned());
             details.push(plugin.folder.display().to_string());
         }
+        let (update, check_error) = self.plugin_update_hint(plugin);
+        page.update = update;
+        details
+            .extend(check_error.map(|reason| t!("settings-plugin-update-failed", reason = reason)));
         if let Some(notes) = self.plugins.as_ref()?.notes.get(index) {
             page.problems.extend(notes.iter().cloned());
         }
