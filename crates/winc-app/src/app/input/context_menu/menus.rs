@@ -861,6 +861,20 @@ pub(in crate::app) fn menu_below(button: Rect) -> (f32, f32) {
     (button.x, button.bottom() + MENU_GAP + MENU_TOP_PADDING)
 }
 
+/// 「导入主题」菜单：先是选择文件，再按扩展分组列出找到的可导入主题。
+pub(super) fn import_theme_menu(sources: &[crate::theme::vscode::Source]) -> Vec<MenuEntry> {
+    let mut entries = vec![MenuEntry::Item(MenuCommand::ImportThemeFile, true)];
+    let mut offset = 0;
+    for group in sources.chunk_by(|a, b| a.extension == b.extension) {
+        let items = (offset..offset + group.len())
+            .map(|i| MenuEntry::Item(MenuCommand::ImportTheme(i), true))
+            .collect();
+        entries.push(MenuEntry::Submenu(group[0].extension.clone(), items));
+        offset += group.len();
+    }
+    entries
+}
+
 /// 返回「语言」菜单的菜单项：跟随系统和各种语言，当前的选择打勾。
 pub fn locale_menu() -> Vec<MenuEntry> {
     (0..winc_i18n::LocaleChoice::ALL.len())

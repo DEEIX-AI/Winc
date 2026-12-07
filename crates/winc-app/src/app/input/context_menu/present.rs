@@ -252,22 +252,7 @@ impl App {
             MenuTarget::PluginChoice(_) | MenuTarget::PluginInputChoice(_) => {
                 self.plugin_choice_menu_entries(&target)
             }
-            MenuTarget::ImportTheme => {
-                let mut entries = vec![MenuEntry::Item(MenuCommand::ImportThemeFile, true)];
-                let mut offset = 0;
-                for group in self
-                    .settings
-                    .theme_sources
-                    .chunk_by(|a, b| a.extension == b.extension)
-                {
-                    let items = (offset..offset + group.len())
-                        .map(|i| MenuEntry::Item(MenuCommand::ImportTheme(i), true))
-                        .collect();
-                    entries.push(MenuEntry::Submenu(group[0].extension.clone(), items));
-                    offset += group.len();
-                }
-                entries
-            }
+            MenuTarget::ImportTheme => import_theme_menu(&self.settings.theme_sources),
             MenuTarget::SkipOnSave => {
                 skip_menu(self.editor.languages(), &self.settings.listed.format)
             }
