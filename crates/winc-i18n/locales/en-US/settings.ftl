@@ -816,7 +816,7 @@ settings-plugin-command-confirm-run = Run
 settings-plugin-grant = Restore Permission: { $permission }
 settings-plugin-revoke = Revoke Permission: { $permission }
 settings-plugin-grant-button = Restore Permission
-settings-plugin-new-permissions = { $name } declares new permissions: { $permissions }
+settings-plugin-new-permissions = { $name } declares new permissions: { $permissions }. They stay off until you allow them.
 settings-plugin-allow = Allow
 settings-plugin-invalid-value = Enter a valid value.
 

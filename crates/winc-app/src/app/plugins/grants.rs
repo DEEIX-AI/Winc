@@ -108,7 +108,8 @@ impl App {
 
     /// 开发中的插件改了版本或权限声明后沿用原有的批准，插件不因此关闭。
     ///
-    /// 新声明的权限不授予。插件开启着时，每个插件用一条提示请用户允许这些权限。
+    /// 新声明的权限不授予，记为等待允许。插件开启着时，每个插件用一条提示请用户允许全部等待
+    /// 允许的权限。
     pub(super) fn carry_development_approvals(&mut self) {
         let Some(catalog) = (self.plugins.as_ref()).and_then(|plugins| plugins.catalog.clone())
         else {
@@ -124,44 +125,74 @@ impl App {
             if self.state.plugin_grants(key, version, declared).is_some() {
                 continue;
             }
-            let Some(added) = self.state.carry_plugin_approval(key, version, declared) else {
-                continue;
-            };
-            let project = self
-                .plugins
-                .as_ref()
-                .and_then(|plugins| plugins.project.as_ref());
-            let on = status(plugin, &self.state, &self.config.plugins_active, project);
-            if on == PluginStatus::On && !added.is_empty() {
-                let labels: Vec<String> = added.iter().map(Permission::label).collect();
-                let message = t!(
-                    "settings-plugin-new-permissions",
-                    name = plugin.name(),
-                    permissions = labels.join(", ")
-                );
-                let action =
-                    NoticeAction::GrantPluginPermissions(Box::new((approval.clone(), added)));
-                self.notify_with(NoticeKind::Warning, message, action);
+            if self
+                .state
+                .carry_plugin_approval(key, version, declared)
+                .is_some()
+            {
+                carried.push(approval);
             }
-            carried.push(approval);
         }
-        if !carried.is_empty() {
-            self.update_state(move |state| {
-                for approval in &carried {
-                    let (key, version) = (approval.key(), &approval.version);
-                    state.carry_plugin_approval(key, version, &approval.permissions);
-                }
-            });
+        if carried.is_empty() {
+            return;
+        }
+        let folders: Vec<PathBuf> = carried.iter().map(|a| a.folder.clone()).collect();
+        self.update_state(move |state| {
+            for approval in &carried {
+                let (key, version) = (approval.key(), &approval.version);
+                state.carry_plugin_approval(key, version, &approval.permissions);
+            }
+        });
+        for folder in folders {
+            self.notify_pending_permissions(&folder);
         }
     }
 
-    /// 授予开发中的插件新声明的权限 `added`。插件此后又改了版本或权限声明时不做任何事。
+    /// 目录 `folder` 中的开发插件开启着且有等待允许的权限时，用一条提示列出全部这些权限。
+    pub(super) fn notify_pending_permissions(&mut self, folder: &Path) {
+        let Some(plugins) = self.plugins.as_ref() else {
+            return;
+        };
+        let Some(plugin) = (plugins.catalog.as_ref())
+            .and_then(|catalog| catalog.plugins.iter().find(|p| p.folder == folder))
+            .filter(|plugin| plugin.development)
+        else {
+            return;
+        };
+        let Some(approval) = plugin.approval() else {
+            return;
+        };
+        let (key, version) = (approval.key(), &approval.version);
+        let Some(pending) = (self
+            .state
+            .plugin_pending(key, version, &approval.permissions))
+        .filter(|pending| !pending.is_empty())
+        .map(<[Permission]>::to_vec) else {
+            return;
+        };
+        let active = &self.config.plugins_active;
+        if status(plugin, &self.state, active, plugins.project.as_ref()) != PluginStatus::On {
+            return;
+        }
+        let labels: Vec<String> = pending.iter().map(Permission::label).collect();
+        let message = t!(
+            "settings-plugin-new-permissions",
+            name = plugin.name(),
+            permissions = labels.join(", ")
+        );
+        let action = NoticeAction::GrantPluginPermissions(Box::new((approval, pending)));
+        self.notify_with(NoticeKind::Warning, message, action);
+    }
+
+    /// 授予开发中的插件等待允许的权限 `added`。插件此后又改了版本或权限声明时不授予，改为提示
+    /// 当前等待允许的权限。
     pub(in crate::app) fn grant_plugin_permissions(
         &mut self,
         approval: PluginApproval,
         added: Vec<Permission>,
     ) {
         if self.approval_at(&approval.folder).as_ref() != Some(&approval) {
+            self.notify_pending_permissions(&approval.folder);
             return;
         }
         self.update_state(move |state| {

@@ -12,6 +12,8 @@ pub(super) struct PluginApproval {
     pub version: String,
     pub declared: Vec<crate::plugin::Permission>,
     pub granted: Vec<crate::plugin::Permission>,
+    /// 开发插件新声明、等待用户允许的权限，与用户撤销的权限分开记录。
+    pub pending: Vec<crate::plugin::Permission>,
 }
 
 /// 插件批准记录的归属。
@@ -169,10 +171,16 @@ fn read_approval(item: &Json) -> Option<PluginApproval> {
         None => declared.clone(),
     };
     granted.retain(|permission| declared.contains(permission));
+    let mut pending = match item.get("pending") {
+        Some(value) => read(value)?,
+        None => Vec::new(),
+    };
+    pending.retain(|permission| declared.contains(permission) && !granted.contains(permission));
     Some(PluginApproval {
         version,
         declared,
         granted,
+        pending,
     })
 }
 
@@ -279,6 +287,9 @@ fn approval_fields(approval: &PluginApproval, id: Option<&str>) -> Json {
         ("permissions", permissions(&approval.declared)),
         ("granted", permissions(&approval.granted)),
     ]);
+    if !approval.pending.is_empty() {
+        item.push(("pending", permissions(&approval.pending)));
+    }
     Json::object(item)
 }
 
@@ -361,14 +372,15 @@ impl State {
                 version: version.to_owned(),
                 declared: permissions.to_vec(),
                 granted,
+                pending: Vec::new(),
             },
         );
     }
 
     /// 把 `key` 已有的批准改记为版本 `version` 和权限声明 `permissions`，用于开发中的插件。
     ///
-    /// 仍声明的已授予权限保持授予，不再声明的权限移除，新声明的权限不授予。返回新声明的权限，
-    /// 没有批准记录时返回 `None`。
+    /// 仍声明的已授予权限保持授予，不再声明的权限移除，新声明的权限不授予而记为等待允许。
+    /// 返回全部等待允许的权限，没有批准记录时返回 `None`。
     pub fn carry_plugin_approval<'k>(
         &mut self,
         key: impl Into<ApprovalKey<'k>>,
@@ -376,19 +388,35 @@ impl State {
         permissions: &[crate::plugin::Permission],
     ) -> Option<Vec<crate::plugin::Permission>> {
         let approval = self.approved_plugins.get_mut(key.into())?;
-        let added = (permissions.iter())
+        let added: Vec<_> = (permissions.iter())
             .filter(|permission| !approval.declared.contains(permission))
             .cloned()
             .collect();
         approval
             .granted
             .retain(|permission| permissions.contains(permission));
+        approval
+            .pending
+            .retain(|permission| permissions.contains(permission));
+        approval.pending.extend(added);
         approval.version = version.to_owned();
         approval.declared = permissions.to_vec();
-        Some(added)
+        Some(approval.pending.clone())
     }
 
-    /// 调整已批准的插件的一项权限。
+    /// 返回此版本和权限声明中等待用户允许的权限。
+    pub fn plugin_pending<'k>(
+        &self,
+        key: impl Into<ApprovalKey<'k>>,
+        version: &str,
+        permissions: &[crate::plugin::Permission],
+    ) -> Option<&[crate::plugin::Permission]> {
+        let approval = self.approved_plugins.get(key.into())?;
+        (approval.version == version && approval.declared == permissions)
+            .then_some(approval.pending.as_slice())
+    }
+
+    /// 调整已批准的插件的一项权限，该权限不再等待允许。
     pub fn set_plugin_grant<'k>(
         &mut self,
         key: impl Into<ApprovalKey<'k>>,
@@ -407,6 +435,7 @@ impl State {
             return;
         };
         approval.granted.retain(|entry| entry != permission);
+        approval.pending.retain(|entry| entry != permission);
         if grant {
             approval.granted.push(permission.clone());
         }

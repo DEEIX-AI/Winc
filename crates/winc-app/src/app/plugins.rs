@@ -914,7 +914,9 @@ impl App {
             .plugin_grants(approval.key(), &approval.version, &approval.permissions)
             .is_some();
         if approved {
+            let folder = approval.folder.clone();
             self.approve_plugin(approval);
+            self.notify_pending_permissions(&folder);
             return;
         }
         if plugin.development {
