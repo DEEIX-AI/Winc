@@ -303,6 +303,10 @@ pub(crate) enum Reason {
     BadNearest(String),
     /// 引用的问题模式名称未定义，另附可用的名称。
     UnknownPattern(String, String),
+    /// `winc:` 之后不是内置图标的名称。
+    UnknownIcon(String),
+    /// 菜单项的图标不是内置图标。
+    MenuIcon,
     /// 按系统取值的对象中有系统名称之外的键。
     BadPlatformKey(String),
     /// 按系统取值的对象缺少某个系统的值，也没有 `default`。
@@ -727,6 +731,13 @@ impl Reason {
                 value = quoted(platform)
             ),
             Self::UnusedPlatformValue => t!("config-plugin-unused-platform-value", key = key),
+            Self::UnknownIcon(name) => t!(
+                "config-plugin-unknown-icon",
+                key = key,
+                value = quoted(&format!("winc:{name}")),
+                names = super::icons::BUILTIN_ICONS.join(", ")
+            ),
+            Self::MenuIcon => t!("config-plugin-menu-icon", key = key),
             Self::UnknownPattern(name, available) => t!(
                 "config-plugin-unknown-pattern",
                 key = key,

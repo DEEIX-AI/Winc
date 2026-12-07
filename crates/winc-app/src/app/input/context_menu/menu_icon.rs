@@ -22,6 +22,8 @@ pub(crate) enum MenuIcon {
     /// 目录菜单中的文件、语言菜单中的语言：文件类型的记号和它在深色、浅色配色下的颜色（同
     /// 文件树）。
     File(icons::FileGlyph, [u32; 2]),
+    /// 插件菜单项声明的内置图标。
+    Plugin(icons::Icon),
 }
 
 impl MenuIcon {
@@ -29,7 +31,9 @@ impl MenuIcon {
     pub(crate) fn size(self) -> (f32, f32) {
         match self {
             MenuIcon::Tab(_) | MenuIcon::File(..) => (TAB_LIST_ICON, TAB_LIST_ICON),
-            MenuIcon::Folder | MenuIcon::Folders | MenuIcon::Server => MENU_ICON,
+            MenuIcon::Folder | MenuIcon::Folders | MenuIcon::Server | MenuIcon::Plugin(_) => {
+                MENU_ICON
+            }
         }
     }
 }
@@ -62,6 +66,7 @@ impl App {
                 let (glyph, colors) = crate::theme::language_kind(language);
                 Some(MenuIcon::File(glyph, colors))
             }
+            MenuCommand::PluginContribution(i) => self.plugin_menu_icon(i).map(MenuIcon::Plugin),
             _ => None,
         }
     }
@@ -91,6 +96,13 @@ impl App {
         match icon {
             MenuIcon::Server => icons::server(
                 frame,
+                (x + w / 2.0, y + h / 2.0),
+                self.palette.text_muted,
+                clip,
+            ),
+            MenuIcon::Plugin(icon) => icons::menu(
+                frame,
+                icon,
                 (x + w / 2.0, y + h / 2.0),
                 self.palette.text_muted,
                 clip,

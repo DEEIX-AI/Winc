@@ -73,8 +73,19 @@ pub struct Menu {
     pub locations: Vec<MenuLocation>,
     /// 覆盖目标标题的文字。
     pub title: Option<String>,
+    /// Winc 内置图标的名称。
+    pub icon: Option<&'static str>,
     /// 显示条件。
     pub when: When,
+}
+
+/// 插件按钮的图标。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ButtonIcon {
+    /// 相对于插件目录的 SVG 文件。
+    File(PathBuf),
+    /// Winc 内置图标的名称。
+    Builtin(&'static str),
 }
 
 /// 插件按钮及其显示条件。
@@ -86,8 +97,8 @@ pub struct Button {
     pub location: ButtonLocation,
     /// 按钮文字和悬停提示。
     pub title: String,
-    /// 相对于插件目录的 SVG 路径。
-    pub icon: Option<PathBuf>,
+    /// 按钮的图标。
+    pub icon: Option<ButtonIcon>,
     /// 显示条件。
     pub when: When,
 }
@@ -129,6 +140,14 @@ impl Menu {
         if title.as_deref().is_some_and(has_input_reference) {
             return Err(Issue::from(Reason::InputReference).at("title"));
         }
+        let icon = match item.get("icon") {
+            Some(value) => Some(
+                super::icons::builtin(value)
+                    .unwrap_or_else(|| Err(Reason::MenuIcon.into()))
+                    .map_err(|issue| issue.at("icon"))?,
+            ),
+            None => None,
+        };
         let when = When::parse(item, notes)?;
         when.check_settings(scope.settings)
             .map_err(|issue| issue.at("when"))?;
@@ -136,6 +155,7 @@ impl Menu {
             target,
             locations,
             title,
+            icon,
             when,
         })
     }
@@ -162,6 +182,9 @@ impl Button {
             _ => ButtonLocation::Toolbar,
         };
         let icon = match item.get("icon") {
+            Some(value) if let Some(builtin) = super::icons::builtin(value) => Some(
+                ButtonIcon::Builtin(builtin.map_err(|issue| issue.at("icon"))?),
+            ),
             Some(value) => {
                 let path = super::plugin_path(value).map_err(|issue| issue.at("icon"))?;
                 if !path
@@ -170,7 +193,7 @@ impl Button {
                 {
                     return Err(Issue::from(Reason::NotSvg).at("icon"));
                 }
-                Some(path)
+                Some(ButtonIcon::File(path))
             }
             None => None,
         };

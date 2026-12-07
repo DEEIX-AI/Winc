@@ -14,6 +14,7 @@ use crate::app::input::context_menu::{MenuCommand, MenuEntry};
 use crate::keymap::Action;
 
 mod bars;
+mod builtin_icons;
 mod icons;
 mod root;
 mod selection;
@@ -24,6 +25,7 @@ mod tree_menu;
 
 pub(crate) use bars::VisibleButton;
 pub(super) use bars::WindowInterface;
+pub(in crate::app) use builtin_icons::builtin_icon;
 pub(crate) use icons::ICON_EDGE;
 pub(crate) use icons::IconResult;
 pub(super) use icons::{Icon, load_icons};
@@ -236,6 +238,8 @@ struct BarButton {
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Interface {
     menus: Vec<Entry>,
+    /// 各菜单项的内置图标，与 `menus` 一一对应。
+    menu_icons: Vec<Option<crate::icons::Icon>>,
     menu_locations: [Vec<usize>; MenuLocation::COUNT],
     buttons: [Vec<BarButton>; ButtonLocation::COUNT],
     /// 各条件 `projectFiles` 中的全部路径。
@@ -285,6 +289,7 @@ impl Interface {
                     out.menu_locations[location as usize].push(out.menus.len());
                 }
                 add_patterns(&mut out.project_files, &menu.when);
+                out.menu_icons.push(menu.icon.and_then(builtin_icon));
                 out.menus.push(Entry {
                     plugin: index,
                     target,
@@ -615,6 +620,11 @@ impl App {
                 ));
             }
         }
+    }
+
+    /// 返回第 `index` 个插件菜单项的内置图标。
+    pub(in crate::app) fn plugin_menu_icon(&self, index: usize) -> Option<crate::icons::Icon> {
+        *self.contributions()?.interface.menu_icons.get(index)?
     }
 
     pub(in crate::app) fn plugin_menu_title(&self, index: usize) -> &str {

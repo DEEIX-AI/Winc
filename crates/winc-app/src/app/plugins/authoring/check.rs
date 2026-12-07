@@ -359,7 +359,10 @@ pub(super) fn referenced(plugin: &Plugin) -> Vec<&Path> {
             plugin
                 .buttons
                 .iter()
-                .filter_map(|button| button.icon.as_deref()),
+                .filter_map(|button| match &button.icon {
+                    Some(winc_config::plugin::ButtonIcon::File(path)) => Some(path.as_path()),
+                    _ => None,
+                }),
         )
         .collect();
     files.sort_unstable();

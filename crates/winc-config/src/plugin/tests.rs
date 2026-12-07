@@ -612,8 +612,8 @@ fn plugin_menu_and_button_manifest_validation() {
     assert_eq!(plugin.menus[2].locations, [MenuLocation::Project]);
     assert_eq!(plugin.buttons.len(), 2);
     assert_eq!(
-        plugin.buttons[0].icon.as_deref(),
-        Some(Path::new("icons/copy.svg"))
+        plugin.buttons[0].icon,
+        Some(ButtonIcon::File("icons/copy.svg".into()))
     );
     assert_eq!(plugin.buttons[1].location, ButtonLocation::StatusBar);
     assert_eq!(plugin.problems.len(), 13);

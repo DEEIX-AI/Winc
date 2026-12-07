@@ -792,6 +792,19 @@ pub fn split_scaled(
     draw(frame, icon, center, FRAME * k, STROKE, color, clip);
 }
 
+/// 绘制菜单项中图标集的图标 `icon`：外形和笔宽与终端图标相同。
+pub fn menu(frame: &mut Frame<'_>, icon: Icon, center: (f32, f32), color: Color, clip: Rect) {
+    draw(
+        frame,
+        icon,
+        frame_center(center),
+        FRAME,
+        STROKE,
+        color,
+        clip,
+    );
+}
+
 /// 绘制终端图标：与侧栏开关尺寸相同的圆角框，内部为提示符 `>_`。
 pub fn terminal(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     let icon = Icon::Terminal;

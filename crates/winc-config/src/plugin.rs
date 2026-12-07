@@ -15,6 +15,7 @@ mod command;
 mod constraints;
 mod dialogs;
 mod git;
+mod icons;
 mod inputs;
 mod interface;
 pub(crate) mod issue;
@@ -37,8 +38,9 @@ pub use dialogs::{
     MAX_DIALOG_FOOTER_RIGHT, MAX_DIALOGS,
 };
 pub use git::{PluginGitUrlError, valid_git_url, validate_git_url};
+pub use icons::BUILTIN_ICONS;
 pub use inputs::{Input, InputType, MAX_DEFAULT_CANDIDATES, MAX_INPUTS, matches_extension};
-pub use interface::{Button, ButtonLocation, Menu, MenuLocation};
+pub use interface::{Button, ButtonIcon, ButtonLocation, Menu, MenuLocation};
 pub use languages::{EditorDefaults, PluginLanguage};
 pub use locales::{
     LocaleTable, LocaleTables, MAX_LOCALE_BYTES, MAX_LOCALE_FILES, locale_reference,

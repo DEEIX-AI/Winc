@@ -810,6 +810,10 @@
           "description": "Entry text. The command title is used when omitted.",
           "$ref": "#/$defs/localized"
         },
+        "icon": {
+          "description": "Built-in icon shown before the entry text.",
+          "$ref": "#/$defs/builtinIcon"
+        },
         "when": {
           "description": "Condition under which the entry is shown.",
           "$ref": "#/$defs/when"
@@ -834,15 +838,33 @@
           "$ref": "#/$defs/localized"
         },
         "icon": {
-          "description": "SVG icon relative to the plugin folder.",
-          "type": "string",
-          "pattern": "\\.[sS][vV][gG]$"
+          "description": "SVG icon relative to the plugin folder, or a built-in icon such as winc:run.",
+          "anyOf": [
+            { "type": "string", "pattern": "\\.[sS][vV][gG]$" },
+            { "$ref": "#/$defs/builtinIcon" }
+          ]
         },
         "when": {
           "description": "Condition under which the button is shown.",
           "$ref": "#/$defs/when"
         }
       }
+    },
+    "builtinIcon": {
+      "description": "Winc built-in icon.",
+      "enum": [
+        "winc:run", "winc:launch", "winc:stop", "winc:pause", "winc:restart", "winc:refresh",
+        "winc:sync", "winc:debug", "winc:test", "winc:check", "winc:task", "winc:build",
+        "winc:settings", "winc:configure", "winc:package", "winc:deploy", "winc:terminal",
+        "winc:script", "winc:export", "winc:upload", "winc:download", "winc:format", "winc:lint",
+        "winc:diff", "winc:search", "winc:filter", "winc:clean", "winc:delete", "winc:history",
+        "winc:clock", "winc:info", "winc:warning", "winc:error", "winc:help", "winc:code",
+        "winc:file", "winc:file-code", "winc:document", "winc:folder", "winc:open", "winc:preview",
+        "winc:markdown", "winc:server", "winc:cloud", "winc:globe", "winc:database",
+        "winc:git-branch", "winc:git-commit", "winc:tag", "winc:link", "winc:copy", "winc:save",
+        "winc:key", "winc:lock", "winc:list", "winc:layers", "winc:cpu", "winc:archive",
+        "winc:container", "winc:send", "winc:share", "winc:generate", "winc:print"
+      ]
     },
     "setting": {
       "type": "object",
