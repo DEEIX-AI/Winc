@@ -185,7 +185,9 @@ fn clone_and_prepare(
         .filter(|known| known.commit != commit)
         .map(|target| {
             let (dir, path) = find_cloned_plugin(&repo, target)?;
-            prepare_from_git(dir, &root, url, &commit, path, &temp)
+            let mut prepared = prepare_from_git(dir, &root, url, &commit, path, &temp)?;
+            prepared.check_unchanged();
+            Ok(prepared)
         })
         .collect();
     if results.len() > 1 {

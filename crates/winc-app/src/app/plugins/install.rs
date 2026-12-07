@@ -48,6 +48,19 @@ pub struct InstallPlugin {
     temp: Option<Arc<TempDirGuard>>,
     /// 所选版本顶层 `CHANGELOG.md` 的文字，检查来源时读入内存：临时目录可能先于确认被删除。
     changelog: Option<Arc<str>>,
+    /// 更新时新版本的版本号和目录内容都与已安装的相同：不替换目录，只记下新的来源。
+    pub(super) unchanged: bool,
+}
+
+impl InstallPlugin {
+    /// 更新时调用：比较新版本与已安装的插件，版本号和目录内容都相同时记下。
+    pub(super) fn check_unchanged(&mut self) {
+        self.unchanged = self.archive.is_none()
+            && self.old.as_ref().is_some_and(|(path, version)| {
+                version.as_deref() == Some(self.version.as_str())
+                    && same_content(&self.source, path)
+            });
+    }
 }
 
 /// 插件目录操作的结果。
@@ -271,6 +284,7 @@ fn prepare_plugin_at(
         git_source: None,
         temp: None,
         changelog,
+        unchanged: false,
     })
 }
 
@@ -375,6 +389,50 @@ fn copy_folder(from: &Path, into: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// 文件 `a` 与 `b` 的内容和可执行位是否都相同。
+fn same_file(a: &Path, b: &Path) -> bool {
+    let (Ok(left), Ok(right)) = (fs::symlink_metadata(a), fs::symlink_metadata(b)) else {
+        return false;
+    };
+    let exec = |metadata: &fs::Metadata| metadata.unix.map(|unix| unix.mode & 0o111);
+    left.len == right.len
+        && exec(&left) == exec(&right)
+        && matches!((fs::read(a), fs::read(b)), (Ok(left), Ok(right)) if left == right)
+}
+
+/// 目录 `from` 复制后的内容是否与已安装的插件目录 `installed` 相同：各层条目的名称和种类相同，
+/// 文件的内容和可执行位相同。`from` 顶层的 `.git` 不复制，也不比较。
+fn same_content(from: &Path, installed: &Path) -> bool {
+    let list = |dir: &Path, top: bool| {
+        let entries = fs::read_dir(dir).ok()?;
+        let mut kinds = entries
+            .map(|entry| entry.ok().map(|entry| (entry.name, entry.kind)))
+            .collect::<Option<std::collections::BTreeMap<_, _>>>()?;
+        if top {
+            kinds.remove(std::ffi::OsStr::new(".git"));
+        }
+        Some(kinds)
+    };
+    let mut dirs = vec![(from.to_path_buf(), installed.to_path_buf(), true)];
+    while let Some((from, installed, top)) = dirs.pop() {
+        let (Some(left), Some(right)) = (list(&from, top), list(&installed, false)) else {
+            return false;
+        };
+        if left != right {
+            return false;
+        }
+        for (name, kind) in left {
+            let (from, installed) = (from.join(&name), installed.join(&name));
+            match kind {
+                fs::Kind::Dir => dirs.push((from, installed, false)),
+                fs::Kind::File if same_file(&from, &installed) => {}
+                _ => return false,
+            }
+        }
+    }
+    true
 }
 
 /// 把压缩包中目录前缀 `prefix` 之下的条目解压到 `into`，其他插件和来源中的其他文件不解压。
@@ -542,6 +600,7 @@ impl App {
             return;
         }
         match result {
+            Ok(plugin) if plugin.unchanged => self.keep_unchanged_plugin(plugin),
             Ok(plugin) if plugin.old.is_some() => {
                 let old = plugin
                     .old
@@ -591,6 +650,18 @@ impl App {
             Ok(plugin) => self.install_plugin(plugin),
             Err(error) => self.plugin_operation(Err(error)),
         }
+    }
+
+    /// 更新的插件目录和版本都没有变化：不替换目录，只记下新的来源。单独更新时提示已是最新。
+    fn keep_unchanged_plugin(&mut self, plugin: InstallPlugin) {
+        if !self.plugin_update_all_running() {
+            self.notify(NoticeKind::Info, t!("settings-plugin-git-up-to-date"));
+        }
+        self.plugin_update_installing(&plugin.id);
+        self.plugin_operation(Ok(PluginOperation::Installed {
+            id: plugin.id,
+            source: plugin.git_source,
+        }));
     }
 
     pub(in crate::app) fn install_plugin(&mut self, prepared: InstallPlugin) {
