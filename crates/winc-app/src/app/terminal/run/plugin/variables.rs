@@ -33,7 +33,7 @@ pub(super) fn resolve<'a, 'b>(
     base: &Path,
     kind: ShellKind,
     mut get: impl FnMut(Reference<'_>) -> Option<String>,
-    (file_dir, root): (Option<&Path>, Option<&Path>),
+    (file_dir, root, plugin_dir): (Option<&Path>, Option<&Path>, Option<&Path>),
     targets: impl Iterator<Item = &'b Path> + Clone,
     mut input_folder: impl FnMut(&str) -> Option<&'a Path>,
 ) -> Result<RunConfig, Unresolved> {
@@ -71,6 +71,9 @@ pub(super) fn resolve<'a, 'b>(
             (anchor, anchored_tail(tail).ok_or_else(|| invalid(cwd))?)
         } else if let Some(tail) = cwd.strip_prefix("${project:root}") {
             let anchor = root.ok_or_else(|| missing("${project:root}"))?;
+            (anchor, anchored_tail(tail).ok_or_else(|| invalid(cwd))?)
+        } else if let Some(tail) = cwd.strip_prefix("${plugin:dir}") {
+            let anchor = plugin_dir.ok_or_else(|| missing("${plugin:dir}"))?;
             (anchor, anchored_tail(tail).ok_or_else(|| invalid(cwd))?)
         } else if let Some((folder, tail)) = input_cwd_anchor(cwd, &mut input_folder) {
             (folder, anchored_tail(tail).ok_or_else(|| invalid(cwd))?)
@@ -335,7 +338,7 @@ mod tests {
             base,
             ShellKind::Posix,
             get,
-            (Some(dir), Some(base)),
+            (Some(dir), Some(base), None),
             std::iter::empty(),
             |_| None,
         )
@@ -353,7 +356,7 @@ mod tests {
                 base,
                 ShellKind::Posix,
                 get,
-                (Some(dir), Some(base)),
+                (Some(dir), Some(base), None),
                 std::iter::empty(),
                 |_| None
             ),
@@ -410,7 +413,7 @@ mod tests {
             Path::new("/work"),
             ShellKind::Posix,
             |_| None,
-            (None, None),
+            (None, None, None),
             paths.into_iter(),
             |_| None,
         )

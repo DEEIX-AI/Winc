@@ -179,6 +179,7 @@ config-plugin-uncovered-line = { $key }不是单个程序调用，只有 "proces
 config-plugin-bad-platform-key = { $key }不是系统名称，按系统取值时只能使用 "macos"、"linux"、"windows" 与 "default"
 config-plugin-no-platform-value = { $key }没有 { $value } 的值，也没有 "default"
 config-plugin-unused-platform-value = { $key }不会用于条目运行的任何系统
+config-plugin-permission-variable = { $key }引用了 { $value }，权限中只能引用 { "${plugin:dir}" }
 config-plugin-direct-arguments = { $key }的值 { $value } 带有参数，"shell": false 时只写程序，参数请写在「args」中
 config-plugin-uncovered-command = { $field }：权限未覆盖 { $command }
 config-plugin-save-conflict = 「{ $other }」为 { $value } 时不能使用{ $key }

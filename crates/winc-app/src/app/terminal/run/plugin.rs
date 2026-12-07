@@ -155,6 +155,9 @@ impl App {
                 })
             }
             Reference::Input(key) => inputs.get(key).map(|item| item.substituted.clone()),
+            Reference::Context(ContextVariable::PluginDir) => {
+                command.plugin_dir.as_deref().and_then(native_path)
+            }
             Reference::Context(variable) => at.value(variable),
             Reference::Unknown(_) => None,
         };
@@ -163,7 +166,7 @@ impl App {
             &folder,
             kind,
             get,
-            (at.file_dir(), at.root),
+            (at.file_dir(), at.root, command.plugin_dir.as_deref()),
             at.targets.iter().map(PathBuf::as_path).chain(at.file),
             |key| inputs.get(key).and_then(|item| item.folder.as_deref()),
         );
@@ -415,6 +418,7 @@ impl<'a> PluginCommandContext<'a> {
             && (!command.needs_root || self.root.is_some())
             && (!command.needs_host_os || self.platform.is_some())
             && (!command.needs_host_arch || program_arch(self.folder).is_some())
+            && (command.plugin_dir.is_none() || self.folder.is_none_or(on_this_machine))
             && matches_platform(command.platforms, self.platform)
             && command.when.as_ref().is_none_or(|when| {
                 when.matches(&self.app.interface_input(self.target, self.platform))
@@ -479,6 +483,7 @@ impl<'a> PluginCommandContext<'a> {
             }
             ContextVariable::HostOs => Some(self.platform?.key().to_owned()),
             ContextVariable::HostArch => program_arch(self.folder).map(str::to_owned),
+            ContextVariable::PluginDir => None,
         }
     }
 }
@@ -563,6 +568,11 @@ impl App {
             target,
         }
     }
+}
+
+/// 目录 `folder` 中的命令是否在本机运行，而不是在远程主机或 WSL 发行版中运行。
+fn on_this_machine(folder: &Path) -> bool {
+    winc_backend::locate(folder).is_none() && winc_editor::wsl::locate_here(folder).is_none()
 }
 
 fn same_host(path: &Path, folder: &Path) -> bool {

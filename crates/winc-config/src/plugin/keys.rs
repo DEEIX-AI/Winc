@@ -15,8 +15,8 @@ pub const ROOT_FIELDS: &[&str] = &[
     "contributes",
 ];
 
-/// 只允许启动指定程序的权限对象的键，两个键都必须出现。
-pub const PERMISSION_FIELDS: &[&str] = &["kind", "command"];
+/// 只允许启动指定程序的权限对象的键，`args` 之外的键都必须出现。
+pub const PERMISSION_FIELDS: &[&str] = &["kind", "command", "args"];
 
 /// 权限的种类，同时是允许启动任意程序的权限字符串。
 pub const PERMISSION_KINDS: &[&str] = &["process"];

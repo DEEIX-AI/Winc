@@ -114,7 +114,7 @@
           "const": "process"
         },
         {
-          "description": "Start only the named program.",
+          "description": "Start only the named program. With args, or with a file in the plugin folder, it covers only commands with \"shell\": false that start this program with these leading arguments.",
           "type": "object",
           "required": ["kind", "command"],
           "additionalProperties": false,
@@ -124,9 +124,13 @@
               "const": "process"
             },
             "command": {
-              "description": "Program name without a path, such as zig.",
+              "description": "Program name without a path, such as zig, or a file in the plugin folder, such as ${plugin:dir}/scripts/build.sh.",
               "type": "string",
-              "pattern": "^[^\\s/\\\\]+$"
+              "pattern": "^(?:[^\\s/\\\\$]+|\\$\\{plugin:dir\\}/[^\\\\]+)$"
+            },
+            "args": {
+              "description": "Arguments the command must start with, compared word by word. They may use ${plugin:dir}.",
+              "$ref": "#/$defs/stringList"
             }
           }
         }

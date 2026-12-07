@@ -244,7 +244,7 @@ impl Command {
         let permitted = if shell {
             scope.permitted(&command.run.command, true, platforms)
         } else {
-            scope.permitted_direct(&command.run.command, platforms)
+            scope.permitted_direct(&command.run.command, &command.run.args, platforms)
         };
         permitted.map_err(|issue| issue.at("command"))?;
         match item.get("runOnSave") {
@@ -435,7 +435,10 @@ fn absolute_first(path: &str, scope: &Scope<'_>) -> Result<(), Issue> {
         let absolute = match reference {
             Reference::Context(variable) => matches!(
                 variable,
-                ContextVariable::FilePath | ContextVariable::FileDir | ContextVariable::ProjectRoot
+                ContextVariable::FilePath
+                    | ContextVariable::FileDir
+                    | ContextVariable::ProjectRoot
+                    | ContextVariable::PluginDir
             ),
             Reference::Setting(key) => scope.setting(key).is_some_and(Setting::is_path),
             Reference::Input(key) => scope.input(key).is_some_and(Input::is_path),
@@ -474,9 +477,9 @@ fn files_name(text: &str) -> &'static str {
 }
 
 fn valid_cwd(cwd: &str) -> bool {
-    let candidate = if let Some(tail) = cwd
-        .strip_prefix("${file:dir}")
-        .or_else(|| cwd.strip_prefix("${project:root}"))
+    let candidate = if let Some(tail) = ["${file:dir}", "${project:root}", "${plugin:dir}"]
+        .iter()
+        .find_map(|anchor| cwd.strip_prefix(anchor))
     {
         if tail.is_empty() {
             return true;

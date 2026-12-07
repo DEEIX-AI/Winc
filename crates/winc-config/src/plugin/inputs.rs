@@ -212,7 +212,8 @@ impl Input {
                 Reference::Context(
                     variable @ (ContextVariable::SelectionText
                     | ContextVariable::FilesPaths
-                    | ContextVariable::FilesNames),
+                    | ContextVariable::FilesNames
+                    | ContextVariable::PluginDir),
                 ) => {
                     let name = format!("${{{}}}", super::variables::variable_name(variable));
                     return Err(Reason::UnknownVariable(name).into());

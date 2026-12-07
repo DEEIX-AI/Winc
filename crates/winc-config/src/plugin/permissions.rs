@@ -9,7 +9,10 @@ use crate::{Json, split_tool_command};
 
 use super::issue::{Issue, Reason};
 use super::keys::{PERMISSION_FIELDS, PERMISSION_KINDS};
-use super::references;
+use super::{ContextVariable, Reference, references, relative_path};
+
+/// 权限中表示插件目录的变量，后接 `/` 与插件内的相对路径。
+const PLUGIN_DIR: &str = "${plugin:dir}";
 
 /// 可以启动的程序范围。
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -18,6 +21,13 @@ pub enum Permission {
     Process,
     /// 只允许启动指定名称的程序。
     Program(String),
+    /// 只允许不经 shell 直接启动指定的程序，参数须以指定的几项开头。
+    Invocation {
+        /// 程序名，或以 `${plugin:dir}/` 开头的插件内文件。
+        command: String,
+        /// 参数开头须逐项相同的几项，可以引用 `${plugin:dir}`。
+        args: Vec<String>,
+    },
 }
 
 impl Permission {
@@ -39,7 +49,8 @@ impl Permission {
             return Err(invalid());
         };
         let kind = value.get("kind").and_then(Json::as_str);
-        if object.len() != 2
+        let args = value.get("args");
+        if object.len() != 2 + usize::from(args.is_some())
             || object
                 .keys()
                 .any(|field| !PERMISSION_FIELDS.contains(&field.as_str()))
@@ -51,13 +62,38 @@ impl Permission {
             .get("command")
             .and_then(Json::as_str)
             .unwrap_or_default();
-        if !name.is_empty()
-            && !matches!(name, "." | "..")
-            && name
-                .chars()
-                .all(|c| c.is_alphanumeric() || "._-+".contains(c))
-        {
+        let args = match args {
+            None => Vec::new(),
+            Some(args) => {
+                let args = args.as_array().ok_or_else(invalid)?;
+                let args: Vec<String> = args
+                    .iter()
+                    .map(|arg| arg.as_str().map(str::to_owned))
+                    .collect::<Option<_>>()
+                    .ok_or_else(invalid)?;
+                for (index, arg) in args.iter().enumerate() {
+                    plugin_dir_only(arg).map_err(|issue| issue.index(index).at("args"))?;
+                }
+                args
+            }
+        };
+        let plugin_file = name
+            .strip_prefix(PLUGIN_DIR)
+            .and_then(|path| path.strip_prefix('/'))
+            .is_some_and(|path| {
+                references(path).all(|(_, reference)| reference.is_none())
+                    && relative_path(path).is_some()
+            });
+        if valid_name(name) && args.is_empty() {
             Ok(Self::Program(name.to_owned()))
+        } else if valid_name(name) || plugin_file {
+            Ok(Self::Invocation {
+                command: name.to_owned(),
+                args,
+            })
+        } else if name.contains("${") {
+            plugin_dir_only(name).map_err(|issue| issue.at("command"))?;
+            Err(invalid())
         } else if name.split_whitespace().nth(1).is_some() {
             Err(Issue::from(Reason::ProgramArguments(name.to_owned())).at("command"))
         } else {
@@ -73,6 +109,14 @@ impl Permission {
                 ("kind", Json::String("process".into())),
                 ("command", Json::String(command.clone())),
             ]),
+            Self::Invocation { command, args } => {
+                let args = args.iter().map(|arg| Json::String(arg.clone())).collect();
+                Json::object([
+                    ("kind", Json::String("process".into())),
+                    ("command", Json::String(command.clone())),
+                    ("args", Json::Array(args)),
+                ])
+            }
         }
     }
 
@@ -81,8 +125,44 @@ impl Permission {
         match self {
             Self::Process => t!("settings-plugin-permission-process").to_owned(),
             Self::Program(name) => t!("settings-plugin-permission-program", name = name.as_str()),
+            Self::Invocation { command, args } => {
+                let folder = t!("settings-plugin-permission-folder");
+                let words = std::iter::once(command).chain(args);
+                let line: Vec<String> = words
+                    .map(|word| word.replace(PLUGIN_DIR, folder))
+                    .collect();
+                t!(
+                    "settings-plugin-permission-invocation",
+                    line = line.join(" ")
+                )
+            }
         }
     }
+}
+
+/// 是否是权限中可写的程序名。
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && !matches!(name, "." | "..")
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || "._-+".contains(c))
+}
+
+/// 检查权限中的文字只引用 `${plugin:dir}`。
+fn plugin_dir_only(text: &str) -> Result<(), Issue> {
+    for (before, reference) in references(text) {
+        match reference {
+            None | Some(Reference::Context(ContextVariable::PluginDir)) => {}
+            Some(_) => {
+                let rest = &text[before.len()..];
+                let written = &rest[..rest.find('}').map_or(rest.len(), |end| end + 1)];
+                let reason = Reason::PermissionVariable(written.to_owned());
+                return Err(Issue::from(reason).marking(written));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// 命令行是否只包含一个程序和普通参数。
@@ -192,11 +272,39 @@ pub fn permits_tool(permissions: &[Permission], line: &str, windows: bool) -> bo
     })
 }
 
-/// 是否有权限不经 shell 直接启动程序 `program`。程序含变量时只有 `process` 权限能覆盖。
-pub fn permits_direct(permissions: &[Permission], program: &str, windows: bool) -> bool {
-    covered(permissions, windows, || {
-        (!program.is_empty() && references(program).all(|(_, reference)| reference.is_none()))
-            .then(|| program.to_owned())
+/// 是否有权限不经 shell 以参数 `args` 直接启动程序 `program`。
+///
+/// 程序名权限按 [`permits`] 的规则覆盖不含变量的程序。启动方式权限要求程序与所写的程序相同，
+/// 参数开头逐项与所写的参数相同，写法中的 `${plugin:dir}` 按原文比较。其余情况只有 `process`
+/// 权限能覆盖。
+pub fn permits_direct(
+    permissions: &[Permission],
+    program: &str,
+    args: &[String],
+    windows: bool,
+) -> bool {
+    let plain =
+        !program.is_empty() && references(program).all(|(_, reference)| reference.is_none());
+    if covered(permissions, windows, || plain.then(|| program.to_owned())) {
+        return true;
+    }
+    permissions.iter().any(|permission| {
+        let Permission::Invocation {
+            command,
+            args: start,
+        } = permission
+        else {
+            return false;
+        };
+        let same_program = if command.starts_with(PLUGIN_DIR) {
+            command == program
+        } else {
+            plain
+                && covered(&[Permission::Program(command.clone())], windows, || {
+                    Some(program.to_owned())
+                })
+        };
+        same_program && args.starts_with(start)
     })
 }
 

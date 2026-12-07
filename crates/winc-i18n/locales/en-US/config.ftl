@@ -179,6 +179,7 @@ config-plugin-uncovered-line = { $key } is not a single program call, which only
 config-plugin-bad-platform-key = { $key } is not a system name. Values split by system use "macos", "linux", "windows" and "default"
 config-plugin-no-platform-value = { $key } has no value for { $value } and no "default"
 config-plugin-unused-platform-value = { $key } is not used on any system this entry runs on
+config-plugin-permission-variable = { $key } uses { $value }, but a permission can only use { "${plugin:dir}" }
 config-plugin-direct-arguments = { $key } is { $value }, but with "shell": false it names only the program. Put the arguments in "args"
 config-plugin-uncovered-command = { $field }: Permission does not cover { $command }
 config-plugin-save-conflict = { $key } cannot be used when "{ $other }" is { $value }

@@ -123,7 +123,7 @@ fn plugin_selection_text_uses_shell_argument_rules() {
                 (reference == Reference::Context(ContextVariable::SelectionText))
                     .then(|| value.to_owned())
             },
-            (None, None),
+            (None, None, None),
             std::iter::empty(),
             |_| None,
         )

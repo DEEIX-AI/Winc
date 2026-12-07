@@ -297,6 +297,8 @@ pub(crate) enum Reason {
     UncoveredLine,
     /// 不经 shell 启动的命令在程序名后写了参数。
     DirectArguments(String),
+    /// 权限引用了 `${plugin:dir}` 之外的变量。
+    PermissionVariable(String),
     /// 按系统取值的对象中有系统名称之外的键。
     BadPlatformKey(String),
     /// 按系统取值的对象缺少某个系统的值，也没有 `default`。
@@ -721,6 +723,11 @@ impl Reason {
                 value = quoted(platform)
             ),
             Self::UnusedPlatformValue => t!("config-plugin-unused-platform-value", key = key),
+            Self::PermissionVariable(value) => t!(
+                "config-plugin-permission-variable",
+                key = key,
+                value = value.as_str()
+            ),
             Self::DirectArguments(value) => t!(
                 "config-plugin-direct-arguments",
                 key = key,

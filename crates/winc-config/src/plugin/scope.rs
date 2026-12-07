@@ -117,10 +117,20 @@ impl Scope<'_> {
         .into())
     }
 
-    /// 检查权限是否覆盖不经 shell 直接启动的程序 `program`。
-    pub fn permitted_direct(&self, program: &str, platforms: Platforms) -> Result<(), Issue> {
+    /// 检查权限是否覆盖以参数 `args` 不经 shell 直接启动的程序 `program`。
+    pub fn permitted_direct(
+        &self,
+        program: &str,
+        args: &[String],
+        platforms: Platforms,
+    ) -> Result<(), Issue> {
         if platforms.iter().all(|platform| {
-            permits_direct(self.permissions, program, platform == Platform::Windows)
+            permits_direct(
+                self.permissions,
+                program,
+                args,
+                platform == Platform::Windows,
+            )
         }) {
             return Ok(());
         }

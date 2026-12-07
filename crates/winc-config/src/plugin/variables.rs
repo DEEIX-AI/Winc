@@ -25,6 +25,8 @@ pub enum ContextVariable {
     HostOs,
     /// 运行命令的主机的处理器架构，写法与 `std::env::consts::ARCH` 相同。
     HostArch,
+    /// 插件所在的目录。
+    PluginDir,
 }
 
 /// 插件贡献中的引用。
@@ -62,6 +64,7 @@ pub fn references(mut text: &str) -> impl Iterator<Item = (&str, Option<Referenc
                 "selection:text" => ContextVariable::SelectionText,
                 "host:os" => ContextVariable::HostOs,
                 "host:arch" => ContextVariable::HostArch,
+                "plugin:dir" => ContextVariable::PluginDir,
                 _ => {
                     let reference = if let Some(key) = name.strip_prefix("setting:") {
                         Reference::Setting(key)
@@ -72,6 +75,7 @@ pub fn references(mut text: &str) -> impl Iterator<Item = (&str, Option<Referenc
                         || name.starts_with("project:")
                         || name.starts_with("selection:")
                         || name.starts_with("host:")
+                        || name.starts_with("plugin:")
                     {
                         Reference::Unknown(name)
                     } else {
@@ -134,6 +138,7 @@ pub(super) fn variable_name(variable: ContextVariable) -> &'static str {
         ContextVariable::SelectionText => "selection:text",
         ContextVariable::HostOs => "host:os",
         ContextVariable::HostArch => "host:arch",
+        ContextVariable::PluginDir => "plugin:dir",
     }
 }
 
