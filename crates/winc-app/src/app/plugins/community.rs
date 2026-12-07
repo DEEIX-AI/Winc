@@ -369,7 +369,7 @@ impl App {
                         description: item.description.clone(),
                         meta: format_meta(item.stars, &item.pushed_at),
                         html_url: item.html_url.clone(),
-                        installed: self.state.has_plugin_source_url(&item.clone_url),
+                        installed: self.community_repo_installed(&item.clone_url),
                     })
                     .collect(),
             ),
@@ -406,10 +406,26 @@ impl App {
         items.get(index)
     }
 
-    /// 返回第 `index` 个社区插件是否已记录在 `pluginSources` 中。
+    /// 返回第 `index` 个社区插件的仓库根目录的插件是否已安装。
     pub(crate) fn community_plugin_installed(&self, index: usize) -> bool {
         self.community_plugin_at(index)
-            .is_some_and(|item| self.state.has_plugin_source_url(&item.clone_url))
+            .is_some_and(|item| self.community_repo_installed(&item.clone_url))
+    }
+
+    /// 插件目录中有从仓库 `url` 的根目录安装的插件时返回 `true`。含有多个插件的仓库总是可以
+    /// 再次安装，选择对话框中注明已安装的插件。
+    fn community_repo_installed(&self, url: &str) -> bool {
+        let catalog = self
+            .plugins
+            .as_ref()
+            .and_then(|plugins| plugins.catalog.as_ref());
+        catalog.is_some_and(|catalog| {
+            (catalog.plugins.iter())
+                .filter(|plugin| !plugin.development)
+                .filter_map(|plugin| plugin.manifest.as_ref().ok())
+                .filter_map(|manifest| self.state.plugin_source(&manifest.id))
+                .any(|source| source.path.is_none() && source.same_repository(url))
+        })
     }
 
     /// 在浏览器中打开第 `index` 个社区插件的仓库主页。
@@ -430,7 +446,7 @@ impl App {
         else {
             return;
         };
-        if self.state.has_plugin_source_url(&url) {
+        if self.community_repo_installed(&url) {
             return;
         }
         self.install_plugin_from_git_url(&url);
@@ -441,7 +457,7 @@ impl App {
         let Some(item) = self.community_plugin_at(index) else {
             return Vec::new();
         };
-        let installed = self.state.has_plugin_source_url(&item.clone_url);
+        let installed = self.community_repo_installed(&item.clone_url);
         vec![
             MenuEntry::Item(MenuCommand::InstallCommunityPlugin, !installed),
             MenuEntry::Item(MenuCommand::OpenCommunityPluginUrl, true),

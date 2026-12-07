@@ -30,6 +30,11 @@ impl PluginSource {
     pub fn repository(&self) -> String {
         normalize_git_url(&self.url)
     }
+
+    /// 来源是否为仓库地址 `url`，比较方式同 [`PluginSource::repository`]。
+    pub fn same_repository(&self, url: &str) -> bool {
+        self.repository() == normalize_git_url(url)
+    }
 }
 
 /// 判断 `path` 能否作为插件在仓库中的子目录名：合规的单段路径，且不以点号开头。
@@ -268,10 +273,7 @@ impl State {
 
     /// 判断已记录的 Git 来源中是否包含仓库地址 `url`。
     pub fn has_plugin_source_url(&self, url: &str) -> bool {
-        let target = normalize_git_url(url);
-        self.plugin_sources
-            .values()
-            .any(|source| normalize_git_url(&source.url) == target)
+        (self.plugin_sources.values()).any(|source| source.same_repository(url))
     }
 
     /// 记录插件的 Git 安装来源、提交号与插件在仓库中的子目录名，原有的树对象号一并删除。
