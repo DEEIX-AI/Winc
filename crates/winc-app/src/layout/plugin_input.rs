@@ -22,6 +22,8 @@ const PLUGIN_GROUP_PAD_Y: f32 = 10.0;
 const PLUGIN_GROUP_GAP: f32 = 14.0;
 /// 勾选框在标题左侧的行中，标题文字相对行左缘的缩进（逻辑像素）。
 const PLUGIN_INPUT_CHECK_TEXT_X: f32 = 20.0;
+/// 命令预览行与底部按钮之间的间距（逻辑像素）。
+const PLUGIN_INPUT_PREVIEW_GAP: f32 = 10.0;
 /// 对话框一次最多显示的输入字段行数，超出时字段区可滚动。
 pub const PLUGIN_INPUT_MAX_VISIBLE: usize = 8;
 
@@ -100,6 +102,17 @@ pub struct PluginInputGroupLayout {
     pub card: Rect,
 }
 
+/// 运行、保存与选择插件模式中字段以外的可选部分。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PluginInputExtras {
+    /// 左下角是否有勾选框。
+    pub check: bool,
+    /// 副标题下方是否有说明行。
+    pub description: bool,
+    /// 底部按钮上方是否有命令预览行。
+    pub preview: bool,
+}
+
 /// 对话框模式底部按钮的布局规格。
 #[derive(Debug, Clone)]
 pub struct PluginInputFooterSpec {
@@ -136,6 +149,8 @@ pub struct PluginInputLayout {
     pub rows: Vec<PluginInputRowLayout>,
     /// 底部记住勾选框区域，无记住项时为 `None`。
     pub remember: Option<Rect>,
+    /// 底部按钮上方的命令预览行，没有预览时为 `None`。
+    pub preview: Option<Rect>,
     /// 底部取消按钮，或在对话框模式下为左侧内置关闭按钮。
     pub cancel: Rect,
     /// 底部主按钮（运行与保存模式使用）。
@@ -248,24 +263,15 @@ fn layout_dialog_footer(
 }
 
 impl PluginInputLayout {
-    /// 根据窗口矩形、字段行规格、左下角勾选框开关、是否有说明行和滚动位置计算运行、保存与
-    /// 选择插件模式的布局。
+    /// 根据窗口矩形、字段行规格、字段以外的可选部分和滚动位置计算运行、保存与选择插件模式的
+    /// 布局。
     pub fn compute(
         window: Rect,
         specs: &[PluginInputRowSpec],
-        can_remember: bool,
-        has_description: bool,
+        extras: PluginInputExtras,
         scroll: f32,
     ) -> Self {
-        Self::compute_full(
-            window,
-            specs,
-            &[],
-            has_description,
-            can_remember,
-            None,
-            scroll,
-        )
+        Self::compute_full(window, specs, &[], extras, None, scroll)
     }
 
     /// 根据窗口矩形、分组与自定义底部规格计算声明式对话框布局。
@@ -277,24 +283,18 @@ impl PluginInputLayout {
         footer: &PluginInputFooterSpec,
         scroll: f32,
     ) -> Self {
-        Self::compute_full(
-            window,
-            specs,
-            groups,
-            has_description,
-            false,
-            Some(footer),
-            scroll,
-        )
+        let extras = PluginInputExtras {
+            description: has_description,
+            ..PluginInputExtras::default()
+        };
+        Self::compute_full(window, specs, groups, extras, Some(footer), scroll)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn compute_full(
         window: Rect,
         specs: &[PluginInputRowSpec],
         group_specs: &[PluginInputGroupSpec],
-        has_description: bool,
-        can_remember: bool,
+        extras: PluginInputExtras,
         dialog_footer: Option<&PluginInputFooterSpec>,
         scroll: f32,
     ) -> Self {
@@ -313,7 +313,7 @@ impl PluginInputLayout {
         let title_w = (close.x - 8.0 - x).max(0.0);
         let title = Rect::new(x, 12.0, title_w, 22.0);
         let subtitle = Rect::new(x, title.bottom() + 2.0, title_w, PLUGIN_INPUT_SUB_H);
-        let description = has_description
+        let description = (extras.description)
             .then(|| Rect::new(x, subtitle.bottom() + 2.0, inner, PLUGIN_INPUT_SUB_H));
         let header_h = if let Some(desc) = description {
             desc.bottom() + 6.0
@@ -397,7 +397,12 @@ impl PluginInputLayout {
 
         let content_height = content_y;
         let footer_top_gap = 16.0;
-        let footer_h = footer_top_gap + SETTINGS_CONTROL_H + SETTINGS_PAD;
+        let preview_h = if extras.preview {
+            PLUGIN_INPUT_SUB_H + PLUGIN_INPUT_PREVIEW_GAP
+        } else {
+            0.0
+        };
+        let footer_h = footer_top_gap + preview_h + SETTINGS_CONTROL_H + SETTINGS_PAD;
         let max_card_h = (window.h - SETTINGS_MARGIN * 2.0).max(header_h + footer_h);
         let max_viewport_h = (max_card_h - header_h - 4.0 - footer_h).max(0.0);
         let viewport_h = if specs.len() > PLUGIN_INPUT_MAX_VISIBLE {
@@ -409,7 +414,11 @@ impl PluginInputLayout {
         let scroll = scroll.clamp(0.0, max_scroll);
         let viewport_local = Rect::new(x, header_h + 4.0, inner, viewport_h);
 
-        let footer_y = viewport_local.bottom() + footer_top_gap;
+        let preview = (extras.preview).then(|| {
+            let y = viewport_local.bottom() + footer_top_gap;
+            Rect::new(x, y, inner, PLUGIN_INPUT_SUB_H)
+        });
+        let footer_y = viewport_local.bottom() + footer_top_gap + preview_h;
         let (cancel, confirm, remember, footer_buttons) = if let Some(footer) = dialog_footer {
             let (cancel, buttons) = layout_dialog_footer(x, inner, footer_y, footer);
             (cancel, Rect::default(), None, buttons)
@@ -426,7 +435,7 @@ impl PluginInputLayout {
                 DIALOG_BUTTON_W,
                 SETTINGS_CONTROL_H,
             );
-            let remember = can_remember.then(|| {
+            let remember = extras.check.then(|| {
                 Rect::new(
                     x,
                     footer_y,
@@ -480,6 +489,7 @@ impl PluginInputLayout {
             groups,
             rows,
             remember: remember.map(at),
+            preview: preview.map(at),
             cancel: at(cancel),
             confirm: if confirm.w > 0.0 {
                 at(confirm)

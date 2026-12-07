@@ -15,9 +15,10 @@ use super::interface::{OwnedPluginTarget, PluginTarget};
 use super::*;
 use crate::app::input::context_menu::{MenuTarget, menu_below};
 use crate::app::workspace::files::{Pick, PickField};
-use crate::layout::{PluginInputLayout, PluginInputPart};
+use crate::layout::{PluginInputExtras, PluginInputLayout, PluginInputPart};
 
 pub(crate) mod paths;
+mod preview;
 mod validate;
 
 pub(in crate::app) use validate::{
@@ -588,11 +589,13 @@ impl App {
             return self.compute_plugin_dialog_layout(dialog, state, measure);
         }
         let choose = matches!(dialog.mode, PluginInputMode::Choose(_));
-        let specs: Vec<_> = (dialog.fields.iter())
-            .map(|field| field.row_spec(choose))
-            .collect();
-        let footer = dialog.can_remember;
-        PluginInputLayout::compute(self.layout.window, &specs, footer, choose, dialog.scroll)
+        let specs: Vec<_> = (dialog.fields.iter()).map(|f| f.row_spec(choose)).collect();
+        let extras = PluginInputExtras {
+            check: dialog.can_remember,
+            description: choose,
+            preview: matches!(dialog.mode, PluginInputMode::Run { .. }),
+        };
+        PluginInputLayout::compute(self.layout.window, &specs, extras, dialog.scroll)
     }
 
     /// 文本或数值字段修改后重新校验当前焦点字段。

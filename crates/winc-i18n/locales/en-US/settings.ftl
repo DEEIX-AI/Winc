@@ -831,6 +831,7 @@ settings-plugin-interface-target = Unknown command { $command } in { $field }.
 settings-plugin-button-limit = A plugin can add at most { $limit } buttons to each bar. { $title } was skipped.
 settings-plugin-button-icon = Could not load plugin icon { $path }.
 
+settings-plugin-input-preview = Runs: { $command }
 settings-plugin-input-remember = Remember these values for this project
 settings-plugin-input-run = Run
 settings-plugin-input-save = Save

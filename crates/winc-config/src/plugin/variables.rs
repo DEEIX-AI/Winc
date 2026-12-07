@@ -110,6 +110,16 @@ pub(super) fn has_input_reference(text: &str) -> bool {
     references(text).any(|(_, reference)| matches!(reference, Some(Reference::Input(_))))
 }
 
+/// 返回引用在清单文字中的写法，例如 `${file:path}`。
+pub fn written(reference: Reference<'_>) -> String {
+    match reference {
+        Reference::Setting(key) => format!("${{setting:{key}}}"),
+        Reference::Input(key) => format!("${{input:{key}}}"),
+        Reference::Context(variable) => format!("${{{}}}", variable_name(variable)),
+        Reference::Unknown(name) => format!("${{{name}}}"),
+    }
+}
+
 /// 返回引用的原始名称。
 pub(super) fn variable_name(variable: ContextVariable) -> &'static str {
     match variable {

@@ -46,6 +46,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
     let remember = dialog.remember;
     let chosen = matches!(dialog.mode, PluginInputMode::Choose(_)).then(|| dialog.chosen_state());
     let choose_description = dialog.choose_description();
+    let preview = dialog.command_preview();
     let confirm_label = dialog.confirm_label();
     let confirm_enabled = dialog.all_valid();
     let scroll = dialog.scroll;
@@ -212,6 +213,11 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
             );
         }
     } else {
+        if let (Some(rect), Some(command)) = (layout.preview, preview.as_deref()) {
+            let text = t!("settings-plugin-input-preview", command = command);
+            let text = ellipsize(frame, &text, app.fonts.ui_small, rect.w);
+            ui_text_small(frame, app, rect.x, rect, &text, p.text_muted, card);
+        }
         if let Some(rect) = layout.remember {
             let room = (rect.w - 22.0).max(0.0);
             let text = match chosen {

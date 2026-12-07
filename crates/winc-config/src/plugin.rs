@@ -52,7 +52,7 @@ pub use snippets::{
     Keybinding, KeybindingTarget, SnippetEdit, SnippetFile, SnippetOverride, SnippetSpec,
     add_snippet, parse_snippet_overrides, parse_snippets,
 };
-pub use variables::{ContextVariable, Reference, references, substitute, tool_command};
+pub use variables::{ContextVariable, Reference, references, substitute, tool_command, written};
 pub use when::{MAX_PROJECT_FILE_SEGMENTS, When, git_host_setting, segment_matches};
 
 /// 插件清单及其中可以使用的贡献。

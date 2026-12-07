@@ -1,7 +1,7 @@
 //! 解析条目时可用的清单信息，以及依赖设置、输入与权限的检查。
 
 use super::issue::{Issue, Reason};
-use super::variables::variable_name;
+use super::variables::written;
 use super::{
     Input, Permission, Platform, Platforms, Reference, Setting, permits, permits_tool,
     plain_program, references,
@@ -27,16 +27,6 @@ pub(super) enum ToolKind {
     Server,
     /// 格式化或修复命令。
     Formatter,
-}
-
-/// 返回引用在清单文字中的写法。
-fn written(reference: Reference<'_>) -> String {
-    match reference {
-        Reference::Setting(key) => format!("${{setting:{key}}}"),
-        Reference::Input(key) => format!("${{input:{key}}}"),
-        Reference::Context(variable) => format!("${{{}}}", variable_name(variable)),
-        Reference::Unknown(name) => format!("${{{name}}}"),
-    }
 }
 
 impl Scope<'_> {

@@ -1,0 +1,71 @@
+//! 运行模式对话框底部预览的命令行。
+
+use winc_config::plugin::{InputType, Reference, references, written};
+
+use super::{PluginInputDialog, PluginInputMode, validate_raw};
+use crate::app::plugins::secrets::DOTS;
+
+/// 参数为空或含有空白、引号时加上双引号，使预览中的参数边界清楚。
+fn quoted(argument: String) -> String {
+    let plain = !argument.is_empty()
+        && !(argument.chars()).any(|c| c.is_whitespace() || c == '"' || c == '\'');
+    if plain {
+        argument
+    } else {
+        format!("\"{argument}\"")
+    }
+}
+
+impl PluginInputDialog {
+    /// 返回运行模式下将要运行的命令行，其他模式为 `None`。
+    ///
+    /// 运行时输入按各字段当前的值代入，路径字段和值无效的字段代入输入框中的文字。秘密输入与
+    /// 秘密设置显示为圆点，文件与项目等其余变量保持原文。参数为空或含有空白、引号时加上双引号。
+    pub(crate) fn command_preview(&self) -> Option<String> {
+        let PluginInputMode::Run { command, .. } = &self.mode else {
+            return None;
+        };
+        let value = |reference: Reference<'_>| -> Option<String> {
+            match reference {
+                Reference::Setting(key) if command.secret_settings.contains(key) => {
+                    Some(DOTS.to_owned())
+                }
+                Reference::Setting(key) => command.values.get(key).cloned(),
+                Reference::Input(key) => {
+                    let field = self.fields.iter().find(|field| field.spec.key == key)?;
+                    let text = field.text.text();
+                    match field.spec.kind {
+                        InputType::Secret if text.is_empty() => return Some(String::new()),
+                        InputType::Secret => return Some(DOTS.to_owned()),
+                        InputType::File | InputType::Folder | InputType::SaveFile => {
+                            return Some(text.to_owned());
+                        }
+                        _ => {}
+                    }
+                    let base = self.base_dir.as_deref();
+                    let checked = field.checked;
+                    let resolved = validate_raw(&field.spec, text, checked, &field.choice, base);
+                    Some(resolved.map_or_else(|_| text.to_owned(), |item| item.substituted))
+                }
+                Reference::Context(_) | Reference::Unknown(_) => None,
+            }
+        };
+        let render = |text: &str| {
+            let mut output = String::with_capacity(text.len());
+            for (before, reference) in references(text) {
+                output.push_str(before);
+                if let Some(reference) = reference {
+                    output.push_str(&value(reference).unwrap_or_else(|| written(reference)));
+                }
+            }
+            output
+        };
+        let run = &command.command.run;
+        let mut line = render(&run.command);
+        for argument in &run.args {
+            line.push(' ');
+            line.push_str(&quoted(render(argument)));
+        }
+        Some(line)
+    }
+}
