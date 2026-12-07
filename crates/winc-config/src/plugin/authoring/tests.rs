@@ -121,7 +121,7 @@ fn completion_offers_only_what_is_valid_at_the_caret() {
     assert_eq!(location, ["terminal", "background"]);
     assert_eq!(
         labels(r#"{"contributes": {"menus": [{"where": ["|"]}]}}"#),
-        ["file", "folder", "tab", "editor", "selection"]
+        ["file", "folder", "tab", "editor", "selection", "project"]
     );
     let when = labels(r#"{"contributes": {"buttons": [{"when": {|}}]}}"#);
     assert!(when.contains(&"platforms".to_owned()), "{when:?}");

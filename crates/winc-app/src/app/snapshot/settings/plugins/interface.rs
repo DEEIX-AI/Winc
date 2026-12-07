@@ -376,7 +376,11 @@ fn plugin_menus_follow_locations_selection_and_platform() {
         "1.0.0",
         &[winc_config::plugin::Permission::Process],
     );
-    app.receive_plugins(Some(Arc::new(PluginCatalog::load(plugins, &[], || true))));
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        plugins.clone(),
+        &[],
+        || true,
+    ))));
     let doc = app.editor.active().unwrap().id;
 
     let mut entries = vec![MenuEntry::Item(MenuCommand::Copy, true)];
@@ -391,8 +395,9 @@ fn plugin_menus_follow_locations_selection_and_platform() {
     app.editor.active_mut().unwrap().selection = winc_core::Selection::new(0, 2);
     let mut entries = vec![MenuEntry::Item(MenuCommand::Copy, true)];
     app.add_plugin_menu(&MenuTarget::Editor(doc), &mut entries);
+    // 收起的各项来自同一个插件：子菜单用插件名称。
     assert!(matches!(&entries[2], MenuEntry::Submenu(label, items)
-        if label == t!("settings-plugins-module") && items.len() == 4));
+        if label == "Menus" && items.len() == 4));
 
     for at in [
         MenuTarget::Tree(None),
@@ -454,6 +459,27 @@ fn plugin_menus_follow_locations_selection_and_platform() {
     assert!(plugin_has_problem(&app, 0, "unknownButton"));
     assert!(plugin_has_problem(&app, 0, "Fifth"));
     assert!(!plugin_has_problem(&app, 0, "menus.foreign"));
+
+    // 收起的各项来自多个插件：子菜单仍为「插件」。
+    manifest(
+        &plugins,
+        "extra",
+        r#"{
+            "id":"extra","name":"Extra","version":"1.0.0","winc":">=0.2.0",
+            "contributes":{"menus":[{"command":"selectAll","where":["editor"],"title":"Five"}]}
+        }"#,
+    );
+    app.config.plugins_active.insert("extra".into(), true);
+    app.state.approve_plugin("extra", "1.0.0", &[]);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(plugins, &[], || true))));
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::new(0, 2);
+    let mut entries = Vec::new();
+    app.add_plugin_menu(&MenuTarget::Editor(doc), &mut entries);
+    assert!(
+        matches!(&entries[0], MenuEntry::Submenu(label, items)
+        if label == t!("settings-plugins-module") && items.len() == 5),
+        "{entries:?}"
+    );
     delete_for_test(&dir).unwrap();
 }
 
@@ -519,5 +545,74 @@ fn plugin_tree_menus_check_each_selected_target() {
                 .collect::<Vec<_>>()
         );
     }
+    delete_for_test(&dir).unwrap();
+}
+
+/// 项目菜单中的插件项在「关闭目录」之前单独成组，条件按项目根目录判断，命令的目标是项目根目录。
+#[test]
+fn plugin_project_menu_items_target_the_project_root() {
+    let dir = sample_folder("plugin-project-menu");
+    let plugins = dir.join("plugins");
+    manifest(
+        &plugins,
+        "project",
+        r#"{
+            "id":"project","name":"Project","version":"1.0.0","winc":">=0.2.0",
+            "permissions":["process"],
+            "contributes":{
+                "commands":[{"id":"publish","title":"Publish","command":"tool",
+                             "args":["${project:root}"],"in":"background"}],
+                "menus":[{"command":"project.publish","where":["project"],
+                          "when":{"projectFiles":[".git"]}}]
+            }
+        }"#,
+    );
+    let mut app = blank_app(false);
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("project".into(), true);
+    app.state.approve_plugin(
+        "project",
+        "1.0.0",
+        &[winc_config::plugin::Permission::Process],
+    );
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(plugins, &[], || true))));
+    let plugin_entries = |app: &mut App| {
+        app.open_context_menu(MenuTarget::Project, (10.0, 10.0));
+        let entries = app.overlays.context_menu.as_ref().unwrap().entries.clone();
+        let at = entries.iter().position(|entry| {
+            matches!(
+                entry,
+                MenuEntry::Item(MenuCommand::PluginContribution(_), true)
+            )
+        });
+        (entries, at)
+    };
+    // 没有打开目录时没有插件一组。
+    assert_eq!(plugin_entries(&mut app).1, None);
+
+    app.open_folder_now(&dir);
+    assert_eq!(plugin_entries(&mut app).1, None);
+    let marker = dir.join(".git");
+    winc_backend::fs::create_dir_all(&marker).unwrap();
+    app.apply_changes(winc_editor::Changes {
+        paths: vec![marker],
+        ..Default::default()
+    });
+    let (entries, at) = plugin_entries(&mut app);
+    let at = at.unwrap();
+    assert_eq!(entries[at - 1], MenuEntry::Separator);
+    assert_eq!(entries[at + 1], MenuEntry::Separator);
+    assert_eq!(
+        entries[at + 2],
+        MenuEntry::Item(MenuCommand::CloseFolder, true)
+    );
+    let MenuEntry::Item(command, _) = entries[at] else {
+        unreachable!()
+    };
+    assert_eq!(app.menu_label(command).title, "Publish");
+
+    app.run_menu_command(command);
+    let run = &app.plugin_command_runs.background[0];
+    assert_eq!(run.entry.config.args, [dir.to_string_lossy()]);
     delete_for_test(&dir).unwrap();
 }

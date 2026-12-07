@@ -166,7 +166,7 @@ pub const ROW_WHEN_FIELDS: &[&str] = &[
 pub const MENU_FIELDS: &[&str] = &["command", "where", "title", "when"];
 
 /// 菜单项 `where` 的取值。
-pub const MENU_LOCATIONS: &[&str] = &["file", "folder", "tab", "editor", "selection"];
+pub const MENU_LOCATIONS: &[&str] = &["file", "folder", "tab", "editor", "selection", "project"];
 
 /// 按钮条目的键。
 pub const BUTTON_FIELDS: &[&str] = &["command", "where", "title", "icon", "when"];

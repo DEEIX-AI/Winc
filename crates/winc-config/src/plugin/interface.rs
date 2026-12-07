@@ -19,9 +19,14 @@ pub enum MenuLocation {
     Editor,
     /// 有非空选区的编辑区。
     Selection,
+    /// 项目菜单。
+    Project,
 }
 
 impl MenuLocation {
+    /// 插件菜单位置的数量。
+    pub const COUNT: usize = Self::Project as usize + 1;
+
     fn parse(text: &str) -> Option<Self> {
         if !MENU_LOCATIONS.contains(&text) {
             return None;
@@ -32,6 +37,7 @@ impl MenuLocation {
             "tab" => Self::Tab,
             "editor" => Self::Editor,
             "selection" => Self::Selection,
+            "project" => Self::Project,
             _ => return None,
         })
     }

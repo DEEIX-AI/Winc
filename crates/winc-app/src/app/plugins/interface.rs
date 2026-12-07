@@ -188,6 +188,8 @@ impl MatchInput<'_> {
 
 #[derive(Debug, Clone, PartialEq)]
 struct Entry {
+    /// 提供该项的插件在插件目录中的序号。
+    plugin: usize,
     target: Target,
     title: Option<String>,
     when: Conditions,
@@ -202,7 +204,7 @@ struct BarButton {
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Interface {
     menus: Vec<Entry>,
-    menu_locations: [Vec<usize>; 5],
+    menu_locations: [Vec<usize>; MenuLocation::COUNT],
     buttons: [Vec<BarButton>; ButtonLocation::COUNT],
     /// 各条件 `projectFiles` 中的全部路径。
     pub(super) project_files: BTreeSet<String>,
@@ -250,6 +252,7 @@ impl Interface {
                 }
                 add_patterns(&mut out.project_files, &menu.when);
                 out.menus.push(Entry {
+                    plugin: index,
                     target,
                     title: menu.title.clone(),
                     when: Conditions::of(&menu.when, plugin, config),
@@ -295,6 +298,7 @@ impl Interface {
                 add_patterns(&mut out.project_files, &button.when);
                 out.buttons[button.location as usize].push(BarButton {
                     entry: Entry {
+                        plugin: index,
                         target,
                         title: Some(button.title.clone()),
                         when: Conditions::of(&button.when, plugin, config),
@@ -462,6 +466,10 @@ impl App {
                 })
             }
             MenuTarget::Tab(id) => Some((PluginTarget::Tab(*id), MenuLocation::Tab)),
+            MenuTarget::Project => Some((
+                PluginTarget::Folder(self.editor.root()?),
+                MenuLocation::Project,
+            )),
             MenuTarget::Editor(id) if self.editor.active().is_some_and(|doc| doc.id == *id) => {
                 Some((PluginTarget::Active, MenuLocation::Editor))
             }
@@ -487,17 +495,42 @@ impl App {
         if entries.is_empty() {
             return;
         }
-        if !items.is_empty() && items.last() != Some(&MenuEntry::Separator) {
-            items.push(MenuEntry::Separator);
-        }
         if entries.len() > 3 {
-            items.push(MenuEntry::Submenu(
-                t!("settings-plugins-module").to_owned(),
+            entries = vec![MenuEntry::Submenu(
+                self.plugin_submenu_title(all, &entries),
                 entries,
-            ));
-        } else {
-            items.extend(entries);
+            )];
         }
+        // 项目菜单中插件一组位于「关闭」之前，其他菜单中位于末尾。
+        let mut at = items.len();
+        if matches!(menu, MenuTarget::Project) {
+            at = items.iter().position(is_close).unwrap_or(at);
+        }
+        if at < items.len() && items[at] != MenuEntry::Separator {
+            entries.push(MenuEntry::Separator);
+        }
+        if at > 0 && items[at - 1] != MenuEntry::Separator {
+            entries.insert(0, MenuEntry::Separator);
+        }
+        items.splice(at..at, entries);
+    }
+
+    /// 返回收起插件菜单项的子菜单标题：各项来自同一个插件时为该插件的名称，否则为「插件」。
+    fn plugin_submenu_title(&self, all: &Contributions, entries: &[MenuEntry]) -> String {
+        let mut plugins = entries.iter().map(|entry| match entry {
+            MenuEntry::Item(MenuCommand::PluginContribution(index), _) => {
+                all.interface.menus.get(*index).map(|entry| entry.plugin)
+            }
+            _ => None,
+        });
+        let first = plugins.next().flatten();
+        first
+            .filter(|&first| plugins.all(|plugin| plugin == Some(first)))
+            .and_then(|plugin| self.plugin_at(plugin))
+            .map_or_else(
+                || t!("settings-plugins-module").to_owned(),
+                |plugin| plugin.name().to_owned(),
+            )
     }
 
     fn add_single_plugin_menu(
@@ -600,10 +633,23 @@ impl App {
                 }
             }
             MenuTarget::Tab(id) => self.run_interface_target(target, PluginTarget::Tab(id), force),
+            MenuTarget::Project if location.is_some() => {
+                if let Some(root) = self.editor.root().map(Path::to_path_buf) {
+                    self.run_interface_target(target, PluginTarget::Folder(&root), force);
+                }
+            }
             MenuTarget::Editor(_) if location.is_some() => {
                 self.run_interface_target(target, PluginTarget::Active, force)
             }
             _ => {}
         }
     }
+}
+
+/// 菜单项是否为「关闭目录」或「关闭项目」。
+fn is_close(entry: &MenuEntry) -> bool {
+    matches!(
+        entry,
+        MenuEntry::Item(MenuCommand::CloseFolder | MenuCommand::CloseProject, _)
+    )
 }

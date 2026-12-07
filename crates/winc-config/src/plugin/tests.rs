@@ -580,12 +580,14 @@ fn plugin_menu_and_button_manifest_validation() {
                     "projectFiles":["build.gradle"]
                 }},
                 {"command":"snippet:acme.tools.wrap","where":["selection"]},
+                {"command":"acme.tools.export","where":["project"]},
                 {"where":["tab"]},
                 {"command":"copy","where":"editor"},
                 {"command":"copy","where":[]},
                 {"command":"copy","where":["file","file"]},
                 {"command":"copy","where":["statusBar"]},
                 {"command":"snippet:acme.tools.wrap","where":["selection","file"]},
+                {"command":"snippet:acme.tools.wrap","where":["project"]},
                 {"command":"copy","where":["tab"],"when":{"unknown":["x"]}}
             ],
             "buttons":[
@@ -600,19 +602,20 @@ fn plugin_menu_and_button_manifest_validation() {
         }
     }"#;
     let plugin = Plugin::parse(raw, "0.2.500").unwrap();
-    assert_eq!(plugin.menus.len(), 2);
+    assert_eq!(plugin.menus.len(), 3);
     assert_eq!(
         plugin.menus[0].locations,
         [MenuLocation::File, MenuLocation::Editor]
     );
     assert_eq!(plugin.menus[0].when.extensions.as_deref().unwrap(), ["MD"]);
+    assert_eq!(plugin.menus[2].locations, [MenuLocation::Project]);
     assert_eq!(plugin.buttons.len(), 2);
     assert_eq!(
         plugin.buttons[0].icon.as_deref(),
         Some(Path::new("icons/copy.svg"))
     );
     assert_eq!(plugin.buttons[1].location, ButtonLocation::StatusBar);
-    assert_eq!(plugin.problems.len(), 12);
+    assert_eq!(plugin.problems.len(), 13);
 }
 
 #[test]

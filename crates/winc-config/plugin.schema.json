@@ -673,11 +673,11 @@
           "minLength": 1
         },
         "where": {
-          "description": "Context menus that show the entry.",
+          "description": "Menus that show the entry. Use project for the menu opened from the project name. Snippets can appear only in editor and selection menus.",
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
-          "items": { "enum": ["file", "folder", "tab", "editor", "selection"] }
+          "items": { "enum": ["file", "folder", "tab", "editor", "selection", "project"] }
         },
         "title": {
           "description": "Entry text. The command title is used when omitted.",
