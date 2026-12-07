@@ -15,6 +15,8 @@ pub struct PluginUpdate {
     pub remote: Option<String>,
     /// 最近一次检查失败的原因，成功检查后清除。
     pub error: Option<String>,
+    /// 远端提交中插件清单的版本，未能读取时为 `None`。
+    pub version: Option<String>,
 }
 
 /// 插件更新检查的时间和各插件的结果。
@@ -63,8 +65,19 @@ pub(super) fn read_plugin_updates(root: &BTreeMap<String, Json>) -> PluginUpdate
                 .and_then(Json::as_str)
                 .filter(|error| !error.trim().is_empty())
                 .map(short_error);
-            (remote.is_some() || error.is_some())
-                .then(|| (id.clone(), PluginUpdate { remote, error }))
+            let version = item
+                .get("version")
+                .and_then(Json::as_str)
+                .filter(|version| remote.is_some() && crate::plugin::valid_version(version))
+                .map(str::to_owned);
+            (remote.is_some() || error.is_some()).then(|| {
+                let update = PluginUpdate {
+                    remote,
+                    error,
+                    version,
+                };
+                (id.clone(), update)
+            })
         })
         .collect();
     PluginUpdates { checked, plugins }
@@ -87,6 +100,9 @@ pub(super) fn plugin_updates_json(updates: &PluginUpdates) -> Option<Json> {
             }
             if let Some(error) = &update.error {
                 item.push(("error", Json::String(error.clone())));
+            }
+            if let Some(version) = &update.version {
+                item.push(("version", Json::String(version.clone())));
             }
             (id.as_str(), Json::object(item))
         });
@@ -120,18 +136,23 @@ impl State {
     }
 
     /// 记录插件 `id` 的检查结果：成功时保存远端提交号并清除失败原因，失败时保留此前读到的
-    /// 提交号并保存原因。
+    /// 提交号并保存原因。远端提交号不变时保留此前读到的版本。
     pub fn record_plugin_update(&mut self, id: &str, result: Result<&str, &str>) {
         if !crate::plugin::valid_id(id) {
             return;
         }
         match result {
             Ok(remote) if valid_commit(remote) => {
+                let old = self.plugin_updates.plugins.remove(id);
+                let version = old
+                    .filter(|old| old.remote.as_deref() == Some(remote))
+                    .and_then(|old| old.version);
                 self.plugin_updates.plugins.insert(
                     id.to_owned(),
                     PluginUpdate {
                         remote: Some(remote.to_owned()),
                         error: None,
+                        version,
                     },
                 );
             }
@@ -147,6 +168,19 @@ impl State {
                     self.plugin_updates.plugins.remove(id);
                 }
             }
+        }
+    }
+
+    /// 记下远端提交 `remote` 中插件 `id` 的清单版本。记录的远端提交号不是 `remote` 或版本无效时
+    /// 不修改。
+    pub fn set_plugin_update_version(&mut self, id: &str, remote: &str, version: &str) {
+        if !crate::plugin::valid_version(version) {
+            return;
+        }
+        if let Some(update) = self.plugin_updates.plugins.get_mut(id)
+            && update.remote.as_deref() == Some(remote)
+        {
+            update.version = Some(version.to_owned());
         }
     }
 

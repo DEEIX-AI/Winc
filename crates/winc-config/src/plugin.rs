@@ -353,6 +353,15 @@ impl Plugin {
     }
 }
 
+/// 返回清单文字顶层 `version` 字段中的有效版本，清单无效或没有有效版本时为 `None`。
+///
+/// 只读取这一个字段，不校验清单的其余部分。
+pub fn manifest_version(text: &str) -> Option<String> {
+    let (root, _) = Json::parse_jsonc_detailed(text).ok()?;
+    let version = root.get("version")?.as_str()?;
+    valid_version(version).then(|| version.to_owned())
+}
+
 /// 校验插件标识：小写字母、数字、`.`、`-` 与 `_`，不以点号结尾，也不是 Windows 保留名。
 ///
 /// 插件标识也是安装目录的名称，因此须符合相对路径的规则。
@@ -435,7 +444,8 @@ pub fn relative_path(text: &str) -> Option<&Path> {
     valid.then(|| Path::new(text))
 }
 
-fn valid_version(version: &str) -> bool {
+/// 校验插件版本：语义化版本 `主.次.修订`，可带预发布与构建标识。
+pub(crate) fn valid_version(version: &str) -> bool {
     let identifier = |part: &str| {
         !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
     };
