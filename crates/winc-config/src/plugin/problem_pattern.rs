@@ -14,10 +14,10 @@ mod builtin;
 /// 一个命令最多声明的问题模式数。
 const MAX_PATTERNS: usize = 4;
 
-/// 清单顶层 `problemPatterns` 中命名的问题模式。
-pub(super) type Named = Vec<(String, Vec<ProblemPattern>)>;
+/// 清单顶层 `problemPatterns` 中命名的问题模式，有问题的名称对应 `None`。
+pub(super) type Named = Vec<(String, Option<Vec<ProblemPattern>>)>;
 
-/// 读取清单顶层的 `problemPatterns`。有问题的名称记入 `report`，命令不能引用。
+/// 读取清单顶层的 `problemPatterns`。有问题的名称记入 `report`，命令引用时说明它有问题。
 pub(super) fn parse_named(value: Option<&Json>, report: &mut Report) -> Named {
     let Some(value) = value else {
         return Vec::new();
@@ -35,16 +35,36 @@ pub(super) fn parse_named(value: Option<&Json>, report: &mut Report) -> Named {
             continue;
         }
         let mut notes = Vec::new();
-        let patterns = ProblemPattern::parse_list(value, &[], &mut notes);
+        let patterns = match nested(value, |item| object.contains_key(item)) {
+            Some(issue) => Err(issue),
+            None => ProblemPattern::parse_list(value, &[], &mut notes),
+        };
         for note in notes {
             report.top(at(note.at(name)), false);
         }
         match patterns {
-            Ok(patterns) => named.push((name.clone(), patterns)),
-            Err(issue) => report.top(at(issue.at(name)), true),
+            Ok(patterns) => named.push((name.clone(), Some(patterns))),
+            Err(issue) => {
+                report.top(at(issue.at(name)), true);
+                named.push((name.clone(), None));
+            }
         }
     }
     named
+}
+
+/// 返回命名模式 `value` 中引用命名模式的第一项的问题，`named` 判断名称是否是命名模式。
+fn nested(value: &Json, named: impl Fn(&str) -> bool) -> Option<Issue> {
+    let nested = |item: &Json| {
+        let name = item.as_str().filter(|name| named(name))?;
+        Some(Issue::from(Reason::NestedPattern(name.to_owned())))
+    };
+    match value.as_array() {
+        Some(items) => {
+            (items.iter().enumerate()).find_map(|(index, item)| Some(nested(item)?.index(index)))
+        }
+        None => nested(value),
+    }
 }
 
 /// 用于识别进程输出中问题位置的表达式及其捕获组。
@@ -100,7 +120,7 @@ impl ProblemPattern {
     /// 名称，或以 `winc:` 开头的内置模式名称。
     pub(super) fn parse_list(
         value: &Json,
-        named: &[(String, Vec<Self>)],
+        named: &[(String, Option<Vec<Self>>)],
         notes: &mut Vec<Issue>,
     ) -> Result<Vec<Self>, Issue> {
         let Some(items) = value.as_array() else {
@@ -122,19 +142,20 @@ impl ProblemPattern {
     /// 读取一项：模式对象或模式名称。
     fn parse_item(
         value: &Json,
-        named: &[(String, Vec<Self>)],
+        named: &[(String, Option<Vec<Self>>)],
         notes: &mut Vec<Issue>,
     ) -> Result<Vec<Self>, Issue> {
         let Some(name) = value.as_str() else {
             return Ok(vec![Self::parse(value, notes)?]);
         };
         if let Some((_, patterns)) = named.iter().find(|(own, _)| own == name) {
-            return Ok(patterns.clone());
+            return (patterns.clone()).ok_or_else(|| Reason::BrokenPattern(name.to_owned()).into());
         }
         if let Some(patterns) = builtin::get(name) {
             return Ok(patterns.to_vec());
         }
         let available: Vec<String> = (named.iter())
+            .filter(|(_, patterns)| patterns.is_some())
             .map(|(own, _)| own.clone())
             .chain(builtin::names().map(str::to_owned))
             .collect();

@@ -20,7 +20,7 @@ pub(super) struct Scope<'a> {
     /// 有效的输入。
     pub inputs: &'a [Input],
     /// 清单顶层命名的问题模式。
-    pub problem_patterns: &'a [(String, Vec<ProblemPattern>)],
+    pub problem_patterns: &'a [(String, Option<Vec<ProblemPattern>>)],
 }
 
 /// 工具命令的种类，决定可以使用的占位符。

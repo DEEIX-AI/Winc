@@ -311,6 +311,10 @@ pub(crate) enum Reason {
     LookupEnv(String),
     /// 引用的问题模式名称未定义，另附可用的名称。
     UnknownPattern(String, String),
+    /// 引用的命名问题模式本身有问题。
+    BrokenPattern(String),
+    /// 命名问题模式引用了另一个命名问题模式。
+    NestedPattern(String),
     /// `winc:` 之后不是内置图标的名称。
     UnknownIcon(String),
     /// 菜单项的图标不是内置图标。
@@ -765,6 +769,17 @@ impl Reason {
                 key = key,
                 value = quoted(name),
                 names = available.as_str()
+            ),
+            Self::BrokenPattern(name) => t!(
+                "config-plugin-broken-pattern",
+                key = key,
+                value = quoted(name),
+                field = format!("problemPatterns.{name}")
+            ),
+            Self::NestedPattern(name) => t!(
+                "config-plugin-nested-pattern",
+                key = key,
+                value = quoted(name)
             ),
             Self::BadNearest(value) => t!(
                 "config-plugin-bad-nearest",
