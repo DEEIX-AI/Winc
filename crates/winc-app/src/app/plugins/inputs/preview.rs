@@ -6,14 +6,30 @@ use super::{PluginInputDialog, PluginInputMode, validate_raw};
 use crate::app::plugins::secrets::DOTS;
 
 /// 参数为空或含有空白、引号时加上双引号，使预览中的参数边界清楚。
+///
+/// 加上双引号时，内部的双引号前加反斜杠，紧挨双引号和结尾的反斜杠加倍，其余反斜杠不变。
 fn quoted(argument: String) -> String {
     let plain = !argument.is_empty()
         && !(argument.chars()).any(|c| c.is_whitespace() || c == '"' || c == '\'');
     if plain {
-        argument
-    } else {
-        format!("\"{argument}\"")
+        return argument;
     }
+    let mut output = String::with_capacity(argument.len() + 2);
+    output.push('"');
+    let mut slashes = 0;
+    for c in argument.chars() {
+        if c == '\\' {
+            slashes += 1;
+            continue;
+        }
+        let count = if c == '"' { slashes * 2 + 1 } else { slashes };
+        output.extend(std::iter::repeat_n('\\', count));
+        output.push(c);
+        slashes = 0;
+    }
+    output.extend(std::iter::repeat_n('\\', slashes * 2));
+    output.push('"');
+    output
 }
 
 impl PluginInputDialog {
@@ -21,7 +37,7 @@ impl PluginInputDialog {
     ///
     /// 运行时输入按各字段当前的值代入，路径字段和值无效的字段代入输入框中的文字。秘密输入与
     /// 秘密设置显示为圆点，文件与项目等其余变量保持原文。参数以及直接启动的程序为空或含有空白、
-    /// 引号时加上双引号。
+    /// 引号时加上双引号。经 shell 运行的命令中代入的每个值按同样的规则加引号。
     pub(crate) fn command_preview(&self) -> Option<String> {
         let PluginInputMode::Run { command, .. } = &self.mode else {
             return None;
@@ -51,12 +67,16 @@ impl PluginInputDialog {
                 Reference::Context(_) | Reference::Nearest(_) | Reference::Unknown(_) => None,
             }
         };
-        let render = |text: &str| {
+        let render = |text: &str, quote: bool| {
             let mut output = String::with_capacity(text.len());
             for (before, reference) in references(text) {
                 output.push_str(before);
                 if let Some(reference) = reference {
-                    output.push_str(&value(reference).unwrap_or_else(|| written(reference)));
+                    match value(reference) {
+                        Some(value) if quote => output.push_str(&quoted(value)),
+                        Some(value) => output.push_str(&value),
+                        None => output.push_str(&written(reference)),
+                    }
                 }
             }
             output
@@ -64,12 +84,12 @@ impl PluginInputDialog {
         let run = &command.command.run;
         // 直接启动的程序是一个词，路径中的空白与参数之间的空白要能分清。
         let mut line = match command.command.shell {
-            true => render(&run.command),
-            false => quoted(render(&run.command)),
+            true => render(&run.command, true),
+            false => quoted(render(&run.command, false)),
         };
         for argument in &run.args {
             line.push(' ');
-            line.push_str(&quoted(render(argument)));
+            line.push_str(&quoted(render(argument, false)));
         }
         Some(line)
     }
