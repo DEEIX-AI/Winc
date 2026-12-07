@@ -130,6 +130,27 @@ fn save_commands_coalesce_per_file_and_use_the_saved_document() {
     delete_for_test(&dir).unwrap();
 }
 
+#[test]
+fn a_saving_command_in_run_on_save_runs_once() {
+    let dir = search_folder("plugin-save-once");
+    let path = dir.join("main.rs");
+    winc_backend::fs::write(&path, "fn main() {}\n").unwrap();
+    let mut app = app_with(&path, false);
+    enable(
+        &mut app,
+        &dir,
+        r#"[{"id":"check","title":"Check","command":"tool","in":"background","save":"file",
+            "runOnSave":{"extensions":["rs"]}}]"#,
+    );
+    app.run(winc_editor::Command::Insert("x".to_owned()));
+    assert!(app.run_plugin_command(0));
+    assert!(!app.editor.active().unwrap().is_dirty());
+    assert_eq!(app.plugin_command_runs.background.len(), 1);
+    finish(&mut app, "");
+    assert!(app.plugin_command_runs.background.is_empty());
+    delete_for_test(&dir).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn background_commands_use_posix_quoting_whatever_the_terminal_shell() {
