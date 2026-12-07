@@ -76,11 +76,13 @@ fn repository_tree_lists_plugin_folders_like_installation() {
     );
 
     let mut many: Vec<String> = Vec::new();
-    for index in 0..33 {
+    for index in 0..65 {
         many.push(folder(&format!("p{index:02}")));
         many.push(blob(&format!("p{index:02}/plugin.json")));
     }
     assert!(parse_tree(&tree(&many)).is_err());
+    many.truncate(64 * 2);
+    assert_eq!(parse_tree(&tree(&many)).unwrap().len(), 64);
     assert!(parse_tree(br#"{"tree":[],"truncated":true}"#).is_err());
     assert!(parse_tree(b"{}").is_err());
     assert_eq!(parse_tree(&tree(&[blob("README.md")])).unwrap(), []);

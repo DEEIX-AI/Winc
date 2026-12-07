@@ -12,7 +12,7 @@ use super::install::{invalid, io_problem};
 use super::*;
 
 /// 一个来源中插件数量的上限。
-const MAX_PLUGINS: usize = 32;
+const MAX_PLUGINS: usize = 64;
 
 const MANIFEST: &str = "plugin.json";
 

@@ -268,3 +268,83 @@ fn a_zip_with_two_plugin_folders_installs_both_and_a_duplicate_id_refuses_the_so
     assert!(!root.join("acme.dup").exists());
     delete_for_test(&dir).unwrap();
 }
+
+#[test]
+fn a_source_with_more_than_32_plugins_scrolls_installs_the_chosen_and_stops_past_64() {
+    let dir = search_folder("plugin-many");
+    let root = dir.join("plugins");
+    let source = dir.join("many");
+    let add = |numbers: std::ops::RangeInclusive<usize>| {
+        for n in numbers {
+            let (folder, name) = (format!("p{n:02}"), format!("Plugin {n:02}"));
+            write_manifest(
+                &source.join(&folder),
+                &format!("acme.{folder}"),
+                &name,
+                "1.0.0",
+            );
+        }
+    };
+    add(1..=40);
+
+    let mut dark = app_with(&dir, true);
+    dark.config.plugins_enabled = Some(true);
+    reload_plugins(&mut dark, &root);
+    dark.prepare_plugin(source.clone(), false);
+    assert_eq!(rows(&dark).len(), 40);
+    shoot_if_asked(&mut dark, "settings-plugins-choose-many-dark");
+
+    let mut app = plugin_app(&dir, &root);
+    app.prepare_plugin(source.clone(), false);
+    assert_eq!(rows(&app).len(), 40);
+    shoot_if_asked(&mut app, "settings-plugins-choose-many");
+    // 字段区在窗口内滚动，底部按钮始终在窗口之内。
+    let layout = app.plugin_input_layout();
+    let window = app.layout.window;
+    assert!(layout.max_scroll > 0.0);
+    assert!(layout.card.y >= window.y && layout.card.bottom() <= window.bottom());
+    assert!(layout.confirm.y >= layout.viewport.bottom());
+
+    // 用 Tab 移到最后一行时字段区随之滚动，空格取消勾选。
+    for _ in 0..39 {
+        app.plugin_input_key(&Key::Named(NamedKey::Tab));
+    }
+    let layout = app.plugin_input_layout();
+    let last = layout.rows[39].bounds;
+    assert!(last.y >= layout.viewport.y && last.bottom() <= layout.viewport.bottom());
+    app.plugin_input_key(&Key::Named(NamedKey::Space));
+    assert!(!rows(&app)[39].2);
+
+    // 滚轮回到顶部后点击第一行取消勾选，再点击「安装」。
+    app.wheel_plugin_input(layout.max_scroll * 2.0);
+    let layout = app.plugin_input_layout();
+    assert_eq!(layout.rows[0].bounds.y, layout.viewport.y);
+    let control = layout.rows[0].control;
+    click(
+        &mut app,
+        (control.x + control.w / 2.0, control.y + control.h / 2.0),
+    );
+    assert!(!rows(&app)[0].2);
+    let confirm = app.plugin_input_layout().confirm;
+    click(
+        &mut app,
+        (confirm.x + confirm.w / 2.0, confirm.y + confirm.h / 2.0),
+    );
+    assert!(app.overlays.plugin_input.is_none());
+    for (id, installed) in [("p01", false), ("p02", true), ("p39", true), ("p40", false)] {
+        let manifest = root.join(format!("acme.{id}/plugin.json"));
+        assert_eq!(manifest.is_file(), installed, "{id}");
+    }
+
+    // 64 个插件仍然列出，超过 64 个时整个来源不能安装。
+    add(41..=64);
+    app.prepare_plugin(source.clone(), false);
+    assert_eq!(rows(&app).len(), 64);
+    app.close_plugin_input();
+    add(65..=65);
+    app.prepare_plugin(source, false);
+    assert!(app.overlays.plugin_input.is_none());
+    let refused = t!("settings-plugin-source-too-many", max = 64usize);
+    assert_eq!(app.notices.take_text().as_deref(), Some(refused.as_str()));
+    delete_for_test(&dir).unwrap();
+}
