@@ -1,7 +1,8 @@
 //! 新建插件：对话框中的标识、名称和位置，生成插件目录，再登记为开发插件并打开清单。
 //!
-//! 生成的插件含一条在终端中回显当前文件名的示例命令，清单只申请该命令所需的权限，名称和
-//! 命令标题写在 `locales/en-US.json` 中，清单以 `%键%` 引用。
+//! 生成的插件含一条在终端中运行 `git status` 的示例命令和插件栏中运行它的按钮，命令只在
+//! Git 项目中可用，清单只申请运行 `git` 的权限。名称、说明和命令标题写在英文和简体中文的
+//! 语言文件中，清单以 `%键%` 引用。插件目录中还有按钮图标、介绍和更新日志。
 
 use winc_config::Json;
 use winc_config::files::canonicalize;
@@ -13,8 +14,8 @@ use crate::app::git::clone::home_dir;
 use crate::app::git::form::{FormDialog, FormKind, FormPlan};
 use crate::layout::DialogPart;
 
-/// 生成的语言文件相对插件目录的路径。
-const LOCALE_FILE: &str = "locales/en-US.json";
+/// 生成的文件所在的子目录，相对插件目录。
+const FOLDERS: [&str; 2] = ["locales", "icons"];
 
 impl App {
     /// 打开新建插件对话框：标识、名称和位置三行，键盘焦点在标识上。
@@ -126,22 +127,85 @@ fn create(folder: &Path, id: &str, name: &str) -> Result<PathBuf, String> {
         Err(error) => return Err(io_problem(error)),
     }
     let existed = fs::symlink_metadata(folder).is_ok();
+    let files = files(id, name);
     let written = (|| {
-        fs::create_dir_all(folder.join("locales"))?;
-        fs::create_new(folder.join(MANIFEST_FILE), manifest(id).as_bytes())?;
-        fs::create_new(folder.join(LOCALE_FILE), locale(name).as_bytes())
+        for sub in FOLDERS {
+            fs::create_dir_all(folder.join(sub))?;
+        }
+        for (path, text) in &files {
+            fs::create_new(folder.join(path), text.as_bytes())?;
+        }
+        Ok(())
     })();
     if let Err(error) = written {
         // 目录原本为空，其中的内容都是这次写入的。
         if existed {
-            let _ = fs::remove_file(folder.join(MANIFEST_FILE));
-            let _ = fs::remove_all(folder.join("locales"));
+            for (path, _) in &files {
+                let _ = fs::remove_file(folder.join(path));
+            }
+            for sub in FOLDERS {
+                let _ = fs::remove_all(folder.join(sub));
+            }
         } else {
             let _ = fs::remove_all(folder);
         }
         return Err(io_problem(error));
     }
     Ok(canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf()))
+}
+
+/// 新插件的全部文件：相对插件目录的路径与内容。
+fn files(id: &str, name: &str) -> [(&'static str, String); 6] {
+    let quoted = Json::String(name.to_owned()).compact();
+    let locale = |description: &str, title: &str| {
+        format!(
+            r#"{{
+  "plugin.name": {quoted},
+  "plugin.description": "{description}",
+  "command.git-status": "{title}"
+}}
+"#
+        )
+    };
+    [
+        (MANIFEST_FILE, manifest(id)),
+        (
+            "locales/en-US.json",
+            locale("Shows the Git status of the project.", "Git Status"),
+        ),
+        (
+            "locales/zh-CN.json",
+            locale("显示项目的 Git 状态。", "Git 状态"),
+        ),
+        ("icons/git-status.svg", ICON.to_owned()),
+        ("OVERVIEW.md", overview(name)),
+        ("CHANGELOG.md", CHANGELOG.to_owned()),
+    ]
+}
+
+/// 插件栏按钮的图标：一个分支的形状。
+const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#000" stroke-width="1.5">
+  <circle cx="4.5" cy="3.5" r="1.75"/>
+  <circle cx="4.5" cy="12.5" r="1.75"/>
+  <circle cx="11.5" cy="5" r="1.75"/>
+  <path d="M4.5 5.25v5.5M11.5 6.75c0 3-7 1.5-7 4"/>
+</svg>
+"##;
+
+/// 新插件的更新日志。
+const CHANGELOG: &str = "# Changelog\n\n## 0.1.0\n\n- First version.\n";
+
+/// 新插件的介绍，以名称 `name` 为标题。
+fn overview(name: &str) -> String {
+    format!(
+        "# {name}\n\n\
+         Adds a Git Status button to the plugin toolbar in Git projects. The button runs \
+         `git status --short --branch` in a terminal tab.\n\n\
+         ## Requirements\n\n\
+         - Git on the `PATH`\n\n\
+         ## Platforms\n\n\
+         macOS, Linux and Windows\n"
+    )
 }
 
 /// 新插件的清单。`id` 已通过 [`winc_config::plugin::valid_id`]，无需转义。
@@ -152,32 +216,30 @@ fn manifest(id: &str) -> String {
   "$schema": "{SCHEMA_URL}",
   "id": "{id}",
   "name": "%plugin.name%",
+  "description": "%plugin.description%",
   "version": "0.1.0",
   "winc": ">={version}",
-  "permissions": [{{ "kind": "process", "command": "echo" }}],
+  "permissions": [{{ "kind": "process", "command": "git" }}],
   "contributes": {{
     "commands": [
       {{
-        "id": "echo-file-name",
-        "title": "%command.echo-file-name%",
-        "command": "echo",
-        "args": ["${{file:name}}"],
-        "in": "terminal"
+        "id": "git-status",
+        "title": "%command.git-status%",
+        "command": "git",
+        "args": ["status", "--short", "--branch"],
+        "in": "terminal",
+        "when": {{ "projectFiles": [".git"] }}
+      }}
+    ],
+    "buttons": [
+      {{
+        "command": "git-status",
+        "where": "toolbar",
+        "title": "%command.git-status%",
+        "icon": "icons/git-status.svg"
       }}
     ]
   }}
-}}
-"#
-    )
-}
-
-/// 新插件的英文语言文件：插件名称和示例命令的标题。
-fn locale(name: &str) -> String {
-    let name = Json::String(name.to_owned()).compact();
-    format!(
-        r#"{{
-  "plugin.name": {name},
-  "command.echo-file-name": "Echo File Name"
 }}
 "#
     )
