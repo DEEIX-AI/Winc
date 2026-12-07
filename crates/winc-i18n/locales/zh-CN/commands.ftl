@@ -377,6 +377,8 @@ cmd-cli-usage =
       winc ssh://主机/目录 [ssh://主机/文件:行[:列]]
                             打开远端主机上的目录和其中的文件（需要启用远程模块）
       winc -                读取标准输入（例如 cargo build 2>&1 | winc -）
+      winc plugin new 插件标识 [-o 目录]
+                            创建含示例命令、插件栏按钮和翻译的插件目录（默认以标识命名）
       winc plugin check [目录]
                             检查插件目录（默认为当前目录）并列出问题
       winc plugin pack [目录] [-o 文件.zip]
@@ -414,8 +416,8 @@ cmd-cli-wait-folder = 「{ $path }」是目录，--wait 只能打开文件
 cmd-cli-open-failed = 无法打开「{ $path }」：{ $error }
 cmd-cli-no-such-folder = 目录不存在
 cmd-cli-event-loop-failed = 无法创建事件循环：{ $error }
-cmd-cli-plugin-needs-command = winc plugin 需要指定命令：check、pack 或 import-vscode
-cmd-cli-plugin-unknown-command = 无法识别的插件命令「{ $command }」，应为 check、pack 或 import-vscode
+cmd-cli-plugin-needs-command = winc plugin 需要指定命令：new、check、pack 或 import-vscode
+cmd-cli-plugin-unknown-command = 无法识别的插件命令「{ $command }」，应为 new、check、pack 或 import-vscode
 cmd-cli-plugin-extra-argument = 多余的参数「{ $arg }」，只能指定一个插件目录
 cmd-cli-plugin-output-needs-file = -o 需要指定文件名
 cmd-cli-plugin-not-folder = 不是目录
@@ -434,6 +436,9 @@ cmd-cli-plugin-overview-too-large = 超过 64 KiB
 cmd-cli-plugin-overview-not-utf8 = 不是有效的 UTF-8 文本
 cmd-cli-plugin-write-failed = 无法写入「{ $path }」：{ $error }
 cmd-cli-plugin-packed = 已将 { $count } 个文件打包到 { $path }
+cmd-cli-plugin-new-needs-id = new 需要指定插件标识，例如 acme.tools
+cmd-cli-plugin-new-invalid-id = 插件标识「{ $id }」无效：只能使用小写字母、数字、「.」「-」和「_」，且不能以「.」结尾
+cmd-cli-plugin-new-created = 已创建 { $path }。在 Winc 中选择「设置 → 插件 → 加载开发插件」以加载它。
 cmd-cli-plugin-import-needs-folder = import-vscode 需要指定 VS Code 扩展目录
 cmd-cli-plugin-import-unreadable = 无法读取扩展目录「{ $path }」：{ $error }
 cmd-cli-plugin-import-no-manifest = package.json 不是 JSON 对象

@@ -1,4 +1,5 @@
-//! 新建插件：对话框中的标识、名称和位置，生成插件目录，再登记为开发插件并打开清单。
+//! 新建插件：对话框中的标识、名称和位置，生成插件目录，再登记为开发插件并打开清单。命令行的
+//! `winc plugin new` 生成同样的插件目录。
 //!
 //! 生成的插件含一条在终端中运行 `git status` 的示例命令和插件栏中运行它的按钮，命令只在
 //! Git 项目中可用，清单只申请运行 `git` 的权限。名称、说明和命令标题写在英文和简体中文的
@@ -109,7 +110,7 @@ impl App {
 ///
 /// `folder` 已存在且不为空、或不是目录时拒绝，不写入任何文件。写入中途失败时删除已写入的内容，
 /// 修正问题后可以重试。
-fn create(folder: &Path, id: &str, name: &str) -> Result<PathBuf, String> {
+pub(super) fn create(folder: &Path, id: &str, name: &str) -> Result<PathBuf, String> {
     let occupied = || {
         t!(
             "settings-plugin-new-occupied",
@@ -152,6 +153,21 @@ fn create(folder: &Path, id: &str, name: &str) -> Result<PathBuf, String> {
         return Err(io_problem(error));
     }
     Ok(canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf()))
+}
+
+/// 按插件标识 `id` 拟定的名称：取最后一个点号之后的部分，按 `-` 和 `_` 分词，各词首字母大写。
+pub(super) fn default_name(id: &str) -> String {
+    let last = id.rsplit('.').next().unwrap_or(id);
+    let words = last.split(['-', '_']).filter(|word| !word.is_empty());
+    let words: Vec<String> = words
+        .map(|word| {
+            let mut chars = word.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(chars).collect()
+            })
+        })
+        .collect();
+    words.join(" ")
 }
 
 /// 新插件的全部文件：相对插件目录的路径与内容。

@@ -1,5 +1,5 @@
-//! `winc plugin <命令>` 的解析：`check` 检查插件目录，`pack` 检查后打包为可安装的压缩包，
-//! `import-vscode` 把 VS Code 扩展中的声明式内容转换为新的插件目录。
+//! `winc plugin <命令>` 的解析：`new` 生成新的插件目录，`check` 检查插件目录，`pack` 检查后
+//! 打包为可安装的压缩包，`import-vscode` 把 VS Code 扩展中的声明式内容转换为新的插件目录。
 //!
 //! 第一个参数是 `plugin` 且第二个参数是已知的命令或 `-h`、`--help` 时按子命令处理。当前目录中
 //! 没有名为 `plugin` 的文件或目录时，`plugin` 之后缺少命令或命令无法识别也按子命令报告错误。
@@ -15,6 +15,13 @@ use winc_i18n::t;
 pub enum Command {
     /// 显示用法。
     Help,
+    /// 按插件标识生成新的插件目录，再检查生成结果。
+    New {
+        /// 新插件的标识。
+        id: String,
+        /// `-o`、`--output` 指定的插件目录，未给出时为当前目录中以标识命名的目录。
+        output: Option<PathBuf>,
+    },
     /// 检查插件目录并列出问题。
     Check {
         /// 插件目录，未给出时为当前目录。
@@ -39,6 +46,7 @@ pub enum Command {
 /// 子命令的种类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Verb {
+    New,
     Check,
     Pack,
     ImportVscode,
@@ -48,6 +56,7 @@ impl Verb {
     /// 按命令名查找子命令。
     fn named(name: &str) -> Option<Self> {
         match name {
+            "new" => Some(Self::New),
             "check" => Some(Self::Check),
             "pack" => Some(Self::Pack),
             "import-vscode" => Some(Self::ImportVscode),
@@ -57,7 +66,7 @@ impl Verb {
 
     /// 是否接受 `-o`、`--output`。
     fn has_output(self) -> bool {
-        matches!(self, Self::Pack | Self::ImportVscode)
+        matches!(self, Self::New | Self::Pack | Self::ImportVscode)
     }
 }
 
@@ -65,8 +74,8 @@ impl Verb {
 ///
 /// # Errors
 ///
-/// 缺少命令、命令无法识别、出现无法识别的选项、多于一个目录、`-o` 之后缺少文件名或
-/// `import-vscode` 缺少扩展目录时，返回面向用户的错误说明（含用法）。
+/// 缺少命令、命令无法识别、出现无法识别的选项、多于一个目录、`-o` 之后缺少文件名、`new` 缺少
+/// 插件标识或标识无效、`import-vscode` 缺少扩展目录时，返回面向用户的错误说明（含用法）。
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Option<Result<Command, String>> {
     let mut args = args.into_iter();
     if args.next()? != "plugin" {
@@ -128,6 +137,14 @@ fn parse_verb(verb: Verb, args: &[OsString]) -> Result<Command, String> {
         folder = Some(PathBuf::from(arg));
     }
     Ok(match verb {
+        Verb::New => {
+            let id = folder.ok_or_else(|| with_usage(t!("cmd-cli-plugin-new-needs-id")))?;
+            let id = id.to_string_lossy().into_owned();
+            if !winc_config::plugin::valid_id(&id) {
+                return Err(with_usage(&t!("cmd-cli-plugin-new-invalid-id", id = id)));
+            }
+            Command::New { id, output }
+        }
         Verb::Check => Command::Check { folder },
         Verb::Pack => Command::Pack { folder, output },
         Verb::ImportVscode => Command::ImportVscode {

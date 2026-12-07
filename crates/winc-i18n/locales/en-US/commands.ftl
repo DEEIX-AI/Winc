@@ -377,6 +377,8 @@ cmd-cli-usage =
       winc ssh://host/folder [ssh://host/file:line[:col]]
                             Open a folder on a remote host and files in it (needs the Remote module)
       winc -                Read standard input (e.g. cargo build 2>&1 | winc -)
+      winc plugin new plugin-id [-o folder]
+                            Create a plugin folder with a sample command, toolbar button and translations (named after the ID by default)
       winc plugin check [folder]
                             Check a plugin folder (the current folder by default) and list its problems
       winc plugin pack [folder] [-o file.zip]
@@ -414,8 +416,8 @@ cmd-cli-wait-folder = “{ $path }” is a folder; --wait can only open files
 cmd-cli-open-failed = Couldn’t open “{ $path }”: { $error }
 cmd-cli-no-such-folder = The folder doesn’t exist
 cmd-cli-event-loop-failed = Couldn’t create the event loop: { $error }
-cmd-cli-plugin-needs-command = winc plugin requires a command: check, pack or import-vscode
-cmd-cli-plugin-unknown-command = Unknown plugin command “{ $command }”: expected check, pack or import-vscode
+cmd-cli-plugin-needs-command = winc plugin requires a command: new, check, pack or import-vscode
+cmd-cli-plugin-unknown-command = Unknown plugin command “{ $command }”: expected new, check, pack or import-vscode
 cmd-cli-plugin-extra-argument = Unexpected argument “{ $arg }”: give at most one plugin folder
 cmd-cli-plugin-output-needs-file = -o requires a file name
 cmd-cli-plugin-not-folder = Not a folder
@@ -445,6 +447,9 @@ cmd-cli-plugin-packed =
         [one] Packed 1 file into { $path }
        *[other] Packed { $count } files into { $path }
     }
+cmd-cli-plugin-new-needs-id = new requires a plugin ID, such as acme.tools
+cmd-cli-plugin-new-invalid-id = Invalid plugin ID “{ $id }”: use lowercase letters, digits, “.”, “-” and “_”, and don’t end it with “.”
+cmd-cli-plugin-new-created = Created { $path }. Load it in Winc with Settings → Plugins → Load Development Plugin.
 cmd-cli-plugin-import-needs-folder = import-vscode requires a VS Code extension folder
 cmd-cli-plugin-import-unreadable = Can’t read the extension folder “{ $path }”: { $error }
 cmd-cli-plugin-import-no-manifest = package.json isn’t a JSON object
