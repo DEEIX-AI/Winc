@@ -1,9 +1,9 @@
 //! 社区插件列表访问 GitHub 接口时使用的令牌：查找来源、本次运行内的缓存，以及插件页中的
 //! 「GitHub 令牌」一项。
 //!
-//! 来源依次为环境变量 `GH_TOKEN`、`GITHUB_TOKEN`，已登录的 GitHub CLI（`gh auth token`），以及
-//! 保存在系统凭据存储中的令牌，取第一个找到的。查找只在发出请求的后台线程中进行，结果缓存到
-//! 本次运行结束或令牌设置改变为止。令牌只用于社区插件列表的接口请求，不传给插件。
+//! 来源依次为在「GitHub 令牌」中保存到系统凭据存储的令牌，环境变量 `GH_TOKEN`、`GITHUB_TOKEN`，
+//! 以及已登录的 GitHub CLI（`gh auth token`），取第一个找到的。查找只在发出请求的后台线程中
+//! 进行，结果缓存到本次运行结束或令牌设置改变为止。令牌只用于社区插件列表的接口请求，不传给插件。
 
 use std::io::Read;
 use std::process::Stdio;
@@ -53,45 +53,66 @@ impl Token {
     }
 }
 
-/// 按来源的顺序找出令牌：`env` 读取环境变量，`gh` 运行 GitHub CLI，`stored` 读取系统凭据存储。
+/// 找出令牌：`env` 读取环境变量，`gh` 运行 GitHub CLI，`stored` 读取系统凭据存储。
 ///
-/// 前面的来源找到有效的令牌时，后面的来源不再查找。
+/// 依次查找 `stored`、`env` 和 `gh`，前面的来源找到有效的令牌时，后面的来源不再查找。
 pub(crate) fn resolve(
     env: impl Fn(&str) -> Option<String>,
     gh: impl FnOnce() -> Option<String>,
     stored: impl FnOnce() -> Option<String>,
 ) -> Option<Token> {
     let valid = |raw: Option<String>| raw.as_deref().and_then(Token::new);
-    (ENV_NAMES.iter())
-        .find_map(|name| valid(env(name)))
+    valid(stored())
+        .or_else(|| ENV_NAMES.iter().find_map(|name| valid(env(name))))
         .or_else(|| valid(gh()))
-        .or_else(|| valid(stored()))
 }
 
-/// 本次运行中查到的令牌。外层为 `None` 表示尚未查找或需要重新查找。
-static CACHE: Mutex<Option<Option<Token>>> = Mutex::new(None);
+/// 本次运行中查到的令牌。
+struct Cache {
+    /// 查到的令牌。外层为 `None` 表示尚未查找或需要重新查找。
+    token: Option<Option<Token>>,
+    /// 每次丢弃缓存时加一。查找结束时与开始时不同，说明令牌设置在查找期间改变，结果不缓存。
+    generation: u64,
+}
+
+static CACHE: Mutex<Cache> = Mutex::new(Cache {
+    token: None,
+    generation: 0,
+});
+
+/// 查找令牌期间持有，同时发出的请求等待同一次查找的结果。
+static RESOLVING: Mutex<()> = Mutex::new(());
 
 /// 返回当前的令牌，首次调用或令牌设置改变后重新查找。
 ///
-/// 可能运行 `gh` 并访问系统的凭据存储：只在后台线程调用。查找期间持有缓存的锁，同时发出的
-/// 请求等待同一次查找的结果。
+/// 可能运行 `gh` 并访问系统的凭据存储：只在后台线程调用。查找期间不持有缓存的锁，凭据线程
+/// 丢弃缓存时无需等待。
 pub(crate) fn current() -> Option<Token> {
-    let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(token) = cache.as_ref() {
-        return token.clone();
-    }
+    let _resolving = RESOLVING.lock().unwrap_or_else(PoisonError::into_inner);
+    let generation = {
+        let cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(token) = &cache.token {
+            return token.clone();
+        }
+        cache.generation
+    };
     let token = resolve(
         |name| std::env::var(name).ok(),
         gh_auth_token,
         credentials::find_github_token,
     );
-    *cache = Some(token.clone());
+    let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+    if cache.generation == generation {
+        cache.token = Some(token.clone());
+    }
     token
 }
 
 /// 丢弃缓存的令牌，下次请求时重新查找。在凭据线程写入或删除令牌之后调用。
 fn forget_cached() {
-    *CACHE.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+    cache.token = None;
+    cache.generation += 1;
 }
 
 /// 运行 `gh auth token` 读取 GitHub CLI 已登录账号的令牌。
