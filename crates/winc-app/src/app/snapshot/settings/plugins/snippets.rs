@@ -843,3 +843,42 @@ fn customize_snippet_appends_the_entry_and_keeps_existing_entries() {
 
     delete_for_test(&dir).unwrap();
 }
+
+#[test]
+fn customizing_a_snippet_for_all_languages_writes_all_json() {
+    let dir = search_folder("user-snippets-customize-all");
+    let root = dir.join("plugins");
+    manifest(
+        &root,
+        "kit",
+        r#"{
+            "id": "acme.kit", "name": "Kit", "version": "1.0.0", "winc": ">=0.2.0",
+            "contributes": { "snippets": [{ "language": "*", "path": "snippets/all.json" }] }
+        }"#,
+    );
+    fs::create_dir_all(root.join("kit/snippets")).unwrap();
+    let body = br#"{ "Note": { "prefix": "note", "body": "NOTE: $0" } }"#;
+    fs::write(root.join("kit/snippets/all.json"), body).unwrap();
+    let file = dir.join("lib.rs");
+    fs::write(&file, b"").unwrap();
+    let mut app = app_with(&file, false);
+    app.store.config_path = Some(dir.join("config/config.json"));
+    enable(
+        &mut app,
+        &["acme.kit"],
+        Arc::new(PluginCatalog::load(root, &[], || true)),
+    );
+    app.close_settings();
+
+    app.open_snippet_picker();
+    assert!(app.picker_side(true));
+    app.run_menu_command(MenuCommand::CustomizeSnippet(false));
+    let user = dir.join("config/snippets");
+    assert!(
+        fs::read_to_string(user.join("all.json"))
+            .unwrap()
+            .contains("\"Note\"")
+    );
+    assert!(!user.join("rust.json").exists());
+    delete_for_test(&dir).unwrap();
+}
