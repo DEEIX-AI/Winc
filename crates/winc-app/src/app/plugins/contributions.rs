@@ -202,8 +202,8 @@ impl Contributions {
                     return None;
                 }
                 let plugin = installed.manifest.as_ref().ok()?;
-                let grants =
-                    state.plugin_grants(&plugin.id, &plugin.version, &plugin.permissions)?;
+                let key = installed.approval_key(&plugin.id);
+                let grants = state.plugin_grants(key, &plugin.version, &plugin.permissions)?;
                 Some((index, installed, plugin, grants))
             });
         let WindowLanguages {

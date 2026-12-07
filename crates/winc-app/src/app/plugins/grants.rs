@@ -33,7 +33,7 @@ impl App {
         if let Some(approval) = self.approval_at(path)
             && let Some(grants) =
                 self.state
-                    .plugin_grants(&approval.id, &approval.version, &approval.permissions)
+                    .plugin_grants(approval.key(), &approval.version, &approval.permissions)
         {
             entries.extend(
                 approval
@@ -84,7 +84,7 @@ impl App {
         };
         let Some(grants) =
             self.state
-                .plugin_grants(&approval.id, &approval.version, &approval.permissions)
+                .plugin_grants(approval.key(), &approval.version, &approval.permissions)
         else {
             return;
         };
@@ -119,11 +119,12 @@ impl App {
             let Some(approval) = plugin.approval() else {
                 continue;
             };
-            let (id, version, declared) = (&approval.id, &approval.version, &approval.permissions);
-            if self.state.plugin_grants(id, version, declared).is_some() {
+            let (key, version, declared) =
+                (approval.key(), &approval.version, &approval.permissions);
+            if self.state.plugin_grants(key, version, declared).is_some() {
                 continue;
             }
-            let Some(added) = self.state.carry_plugin_approval(id, version, declared) else {
+            let Some(added) = self.state.carry_plugin_approval(key, version, declared) else {
                 continue;
             };
             let project = self
@@ -147,8 +148,8 @@ impl App {
         if !carried.is_empty() {
             self.update_state(move |state| {
                 for approval in &carried {
-                    let (id, version) = (&approval.id, &approval.version);
-                    state.carry_plugin_approval(id, version, &approval.permissions);
+                    let (key, version) = (approval.key(), &approval.version);
+                    state.carry_plugin_approval(key, version, &approval.permissions);
                 }
             });
         }
@@ -165,8 +166,8 @@ impl App {
         }
         self.update_state(move |state| {
             for permission in &added {
-                let (id, version) = (&approval.id, &approval.version);
-                state.set_plugin_grant(id, version, &approval.permissions, permission, true);
+                let (key, version) = (approval.key(), &approval.version);
+                state.set_plugin_grant(key, version, &approval.permissions, permission, true);
             }
         });
         self.refresh_plugins();

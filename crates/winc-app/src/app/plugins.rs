@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::io;
 
 use winc_backend::fs;
+use winc_config::ApprovalKey;
 use winc_config::plugin::{Permission, Plugin};
 use winc_i18n::t;
 
@@ -185,6 +186,14 @@ impl InstalledPlugin {
         )
     }
 
+    /// 返回标识为 `id` 时本插件的批准记录归属：开发插件按目录单独记录。
+    fn approval_key<'a>(&'a self, id: &'a str) -> ApprovalKey<'a> {
+        ApprovalKey {
+            id,
+            development: self.development.then_some(self.folder.as_path()),
+        }
+    }
+
     fn approval(&self) -> Option<PluginApproval> {
         let plugin =
             self.manifest.as_ref().ok().filter(|plugin| {
@@ -192,6 +201,7 @@ impl InstalledPlugin {
             })?;
         Some(PluginApproval {
             folder: self.folder.clone(),
+            development: self.development,
             id: plugin.id.clone(),
             version: plugin.version.clone(),
             permissions: plugin.permissions.clone(),
@@ -316,10 +326,21 @@ impl PluginCatalog {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginApproval {
     folder: PathBuf,
+    development: bool,
     id: String,
     version: String,
     permissions: Vec<Permission>,
     change: Option<(Permission, bool)>,
+}
+
+impl PluginApproval {
+    /// 返回批准记录的归属。
+    fn key(&self) -> ApprovalKey<'_> {
+        ApprovalKey {
+            id: &self.id,
+            development: self.development.then_some(self.folder.as_path()),
+        }
+    }
 }
 
 /// 项目配置中允许使用的插件。
@@ -399,8 +420,9 @@ fn status(
     if !manifest.compatible {
         return PluginStatus::Incompatible;
     }
+    let key = plugin.approval_key(&manifest.id);
     if state
-        .plugin_grants(&manifest.id, &manifest.version, &manifest.permissions)
+        .plugin_grants(key, &manifest.version, &manifest.permissions)
         .is_none()
     {
         return PluginStatus::Off;
@@ -880,7 +902,7 @@ impl App {
         }
         let approved = self
             .state
-            .plugin_grants(&approval.id, &approval.version, &approval.permissions)
+            .plugin_grants(approval.key(), &approval.version, &approval.permissions)
             .is_some();
         if approved {
             self.approve_plugin(approval);
@@ -966,17 +988,17 @@ impl App {
         self.update_state(move |state| {
             if let Some((permission, grant)) = &change {
                 state.set_plugin_grant(
-                    &approval.id,
+                    approval.key(),
                     &approval.version,
                     &approval.permissions,
                     permission,
                     *grant,
                 );
             } else if state
-                .plugin_grants(&approval.id, &approval.version, &approval.permissions)
+                .plugin_grants(approval.key(), &approval.version, &approval.permissions)
                 .is_none()
             {
-                state.approve_plugin(&approval.id, &approval.version, &approval.permissions);
+                state.approve_plugin(approval.key(), &approval.version, &approval.permissions);
             }
         });
         if enabling {

@@ -1,6 +1,7 @@
 //! 插件权限批准记录与 Git 安装来源在状态文件中的读写。
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use super::State;
 use crate::json::Json;
@@ -11,6 +12,87 @@ pub(super) struct PluginApproval {
     pub version: String,
     pub declared: Vec<crate::plugin::Permission>,
     pub granted: Vec<crate::plugin::Permission>,
+}
+
+/// 插件批准记录的归属。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ApprovalKey<'a> {
+    /// 插件标识。
+    pub id: &'a str,
+    /// 开发插件所在的目录，已安装的插件为 `None`。开发插件按目录单独记录批准，与同一标识的
+    /// 已安装插件互不影响。
+    pub development: Option<&'a Path>,
+}
+
+impl<'a> From<&'a str> for ApprovalKey<'a> {
+    fn from(id: &'a str) -> Self {
+        Self {
+            id,
+            development: None,
+        }
+    }
+}
+
+impl<'a> From<&&'a str> for ApprovalKey<'a> {
+    fn from(id: &&'a str) -> Self {
+        Self::from(*id)
+    }
+}
+
+impl<'a> From<&'a String> for ApprovalKey<'a> {
+    fn from(id: &'a String) -> Self {
+        Self::from(id.as_str())
+    }
+}
+
+/// 全部批准记录：已安装的插件按标识保存，开发插件按目录保存并附带标识。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct PluginApprovals {
+    installed: BTreeMap<String, PluginApproval>,
+    development: BTreeMap<PathBuf, (String, PluginApproval)>,
+}
+
+impl PluginApprovals {
+    fn get(&self, key: ApprovalKey<'_>) -> Option<&PluginApproval> {
+        match key.development {
+            None => self.installed.get(key.id),
+            Some(folder) => (self.development.get(folder))
+                .filter(|(id, _)| id == key.id)
+                .map(|(_, approval)| approval),
+        }
+    }
+
+    fn get_mut(&mut self, key: ApprovalKey<'_>) -> Option<&mut PluginApproval> {
+        match key.development {
+            None => self.installed.get_mut(key.id),
+            Some(folder) => (self.development.get_mut(folder))
+                .filter(|(id, _)| id == key.id)
+                .map(|(_, approval)| approval),
+        }
+    }
+
+    fn insert(&mut self, key: ApprovalKey<'_>, approval: PluginApproval) {
+        match key.development {
+            None => {
+                self.installed.insert(key.id.to_owned(), approval);
+            }
+            Some(folder) => {
+                let record = (key.id.to_owned(), approval);
+                self.development.insert(folder.to_path_buf(), record);
+            }
+        }
+    }
+
+    /// 删除记录。开发插件按目录删除，不论记下的标识。
+    fn remove(&mut self, key: ApprovalKey<'_>) {
+        match key.development {
+            None => self.installed.remove(key.id),
+            Some(folder) => self
+                .development
+                .remove(folder)
+                .map(|(_, approval)| approval),
+        };
+    }
 }
 
 /// 从 Git 仓库安装的插件来源信息。
@@ -71,42 +153,55 @@ fn normalize_git_url(url: &str) -> String {
     format!("https://{authority}{tail}")
 }
 
-/// 从状态文件的根对象读出 `approvedPlugins`。
-pub(super) fn read_approved_plugins(
-    root: &BTreeMap<String, Json>,
-) -> BTreeMap<String, PluginApproval> {
-    root.get("approvedPlugins")
-        .and_then(Json::as_object)
-        .into_iter()
-        .flatten()
-        .filter_map(|(id, item)| {
-            if !crate::plugin::valid_id(id) {
-                return None;
-            }
-            let version = item.get("version")?.as_str()?.to_owned();
-            let read = |value: &Json| {
-                value
-                    .as_array()?
-                    .iter()
-                    .map(crate::plugin::Permission::from_json)
-                    .collect::<Option<Vec<_>>>()
-            };
-            let declared = read(item.get("permissions")?)?;
-            let mut granted = match item.get("granted") {
-                Some(value) => read(value)?,
-                None => declared.clone(),
-            };
-            granted.retain(|permission| declared.contains(permission));
-            Some((
-                id.clone(),
-                PluginApproval {
-                    version,
-                    declared,
-                    granted,
-                },
-            ))
+/// 读出一条批准记录的版本与权限，格式无效时返回 `None`。
+fn read_approval(item: &Json) -> Option<PluginApproval> {
+    let version = item.get("version")?.as_str()?.to_owned();
+    let read = |value: &Json| {
+        value
+            .as_array()?
+            .iter()
+            .map(crate::plugin::Permission::from_json)
+            .collect::<Option<Vec<_>>>()
+    };
+    let declared = read(item.get("permissions")?)?;
+    let mut granted = match item.get("granted") {
+        Some(value) => read(value)?,
+        None => declared.clone(),
+    };
+    granted.retain(|permission| declared.contains(permission));
+    Some(PluginApproval {
+        version,
+        declared,
+        granted,
+    })
+}
+
+/// 从状态文件的根对象读出 `approvedPlugins` 与 `developmentPlugins`。
+pub(super) fn read_approved_plugins(root: &BTreeMap<String, Json>) -> PluginApprovals {
+    let object = |key: &str| {
+        root.get(key)
+            .and_then(Json::as_object)
+            .into_iter()
+            .flatten()
+    };
+    let installed = object("approvedPlugins")
+        .filter(|(id, _)| crate::plugin::valid_id(id))
+        .filter_map(|(id, item)| Some((id.clone(), read_approval(item)?)))
+        .collect();
+    let development = object("developmentPlugins")
+        .filter_map(|(folder, item)| {
+            let id = item
+                .get("id")?
+                .as_str()
+                .filter(|id| crate::plugin::valid_id(id))?;
+            let record = (id.to_owned(), read_approval(item)?);
+            Some((PathBuf::from(folder), record))
         })
-        .collect()
+        .collect();
+    PluginApprovals {
+        installed,
+        development,
+    }
 }
 
 /// 从状态文件的根对象读出 `pluginSources` 中各插件目录的树对象号，只保留 `sources` 中位于
@@ -166,27 +261,43 @@ pub(super) fn read_plugin_sources(root: &BTreeMap<String, Json>) -> BTreeMap<Str
         .collect()
 }
 
-/// 返回 `approvedPlugins` 在状态文件中的 JSON 表示。
-pub(super) fn approved_plugins_json(approved: &BTreeMap<String, PluginApproval>) -> Option<Json> {
-    if approved.is_empty() {
-        return None;
+/// 返回一条批准记录在状态文件中的字段，`id` 为开发插件记下的标识。
+fn approval_fields(approval: &PluginApproval, id: Option<&str>) -> Json {
+    let permissions = |list: &[crate::plugin::Permission]| {
+        Json::Array(
+            list.iter()
+                .map(crate::plugin::Permission::to_json)
+                .collect(),
+        )
+    };
+    let mut item = Vec::new();
+    if let Some(id) = id {
+        item.push(("id", Json::String(id.to_owned())));
     }
-    let plugins = approved.iter().map(|(id, approval)| {
-        let permissions = |list: &[crate::plugin::Permission]| {
-            Json::Array(
-                list.iter()
-                    .map(crate::plugin::Permission::to_json)
-                    .collect(),
-            )
-        };
-        let item = Json::object([
-            ("version", Json::String(approval.version.clone())),
-            ("permissions", permissions(&approval.declared)),
-            ("granted", permissions(&approval.granted)),
-        ]);
-        (id.as_str(), item)
-    });
-    Some(Json::object(plugins))
+    item.extend([
+        ("version", Json::String(approval.version.clone())),
+        ("permissions", permissions(&approval.declared)),
+        ("granted", permissions(&approval.granted)),
+    ]);
+    Json::object(item)
+}
+
+/// 返回 `approvedPlugins` 与 `developmentPlugins` 在状态文件中的 JSON 表示，没有记录的一项省略。
+pub(super) fn approved_plugins_json(approved: &PluginApprovals) -> Vec<(&'static str, Json)> {
+    let mut fields = Vec::new();
+    if !approved.installed.is_empty() {
+        let plugins = (approved.installed.iter())
+            .map(|(id, approval)| (id.as_str(), approval_fields(approval, None)));
+        fields.push(("approvedPlugins", Json::object(plugins)));
+    }
+    if !approved.development.is_empty() {
+        let folders = (approved.development.iter()).map(|(folder, (id, approval))| {
+            let folder = folder.to_string_lossy().into_owned();
+            (folder, approval_fields(approval, Some(id)))
+        });
+        fields.push(("developmentPlugins", Json::object(folders)));
+    }
+    fields
 }
 
 /// 返回 `pluginSources` 在状态文件中的 JSON 表示。
@@ -215,27 +326,28 @@ pub(super) fn plugin_sources_json(
 
 impl State {
     /// 返回此版本和权限声明已获批准的权限子集。
-    pub fn plugin_grants(
+    pub fn plugin_grants<'k>(
         &self,
-        id: &str,
+        key: impl Into<ApprovalKey<'k>>,
         version: &str,
         permissions: &[crate::plugin::Permission],
     ) -> Option<&[crate::plugin::Permission]> {
-        let approval = self.approved_plugins.get(id)?;
+        let approval = self.approved_plugins.get(key.into())?;
         (approval.version == version && approval.declared == permissions)
             .then_some(approval.granted.as_slice())
     }
 
     /// 保存插件的权限声明。初次批准时授予所有声明的权限。再次批准（例如版本变化之后）时，之前
     /// 声明过但已撤销的权限仍声明的，保持撤销。
-    pub fn approve_plugin(
+    pub fn approve_plugin<'k>(
         &mut self,
-        id: &str,
+        key: impl Into<ApprovalKey<'k>>,
         version: &str,
         permissions: &[crate::plugin::Permission],
     ) {
+        let key = key.into();
         let revoked = |permission: &crate::plugin::Permission| {
-            self.approved_plugins.get(id).is_some_and(|old| {
+            self.approved_plugins.get(key).is_some_and(|old| {
                 old.declared.contains(permission) && !old.granted.contains(permission)
             })
         };
@@ -244,7 +356,7 @@ impl State {
             .cloned()
             .collect();
         self.approved_plugins.insert(
-            id.to_owned(),
+            key,
             PluginApproval {
                 version: version.to_owned(),
                 declared: permissions.to_vec(),
@@ -253,17 +365,17 @@ impl State {
         );
     }
 
-    /// 把插件 `id` 已有的批准改记为版本 `version` 和权限声明 `permissions`，用于开发中的插件。
+    /// 把 `key` 已有的批准改记为版本 `version` 和权限声明 `permissions`，用于开发中的插件。
     ///
     /// 仍声明的已授予权限保持授予，不再声明的权限移除，新声明的权限不授予。返回新声明的权限，
     /// 没有批准记录时返回 `None`。
-    pub fn carry_plugin_approval(
+    pub fn carry_plugin_approval<'k>(
         &mut self,
-        id: &str,
+        key: impl Into<ApprovalKey<'k>>,
         version: &str,
         permissions: &[crate::plugin::Permission],
     ) -> Option<Vec<crate::plugin::Permission>> {
-        let approval = self.approved_plugins.get_mut(id)?;
+        let approval = self.approved_plugins.get_mut(key.into())?;
         let added = (permissions.iter())
             .filter(|permission| !approval.declared.contains(permission))
             .cloned()
@@ -277,20 +389,21 @@ impl State {
     }
 
     /// 调整已批准的插件的一项权限。
-    pub fn set_plugin_grant(
+    pub fn set_plugin_grant<'k>(
         &mut self,
-        id: &str,
+        key: impl Into<ApprovalKey<'k>>,
         version: &str,
         permissions: &[crate::plugin::Permission],
         permission: &crate::plugin::Permission,
         grant: bool,
     ) {
-        if self.plugin_grants(id, version, permissions).is_none()
+        let key = key.into();
+        if self.plugin_grants(key, version, permissions).is_none()
             || !permissions.contains(permission)
         {
             return;
         }
-        let Some(approval) = self.approved_plugins.get_mut(id) else {
+        let Some(approval) = self.approved_plugins.get_mut(key) else {
             return;
         };
         approval.granted.retain(|entry| entry != permission);
@@ -300,8 +413,8 @@ impl State {
     }
 
     /// 删除已移除插件的批准记录。
-    pub fn forget_plugin_approval(&mut self, id: &str) {
-        self.approved_plugins.remove(id);
+    pub fn forget_plugin_approval<'k>(&mut self, key: impl Into<ApprovalKey<'k>>) {
+        self.approved_plugins.remove(key.into());
     }
 
     /// 返回从 Git 安装的插件来源信息。

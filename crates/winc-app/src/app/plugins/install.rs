@@ -939,13 +939,13 @@ impl App {
             Ok(PluginOperation::Installed { id, source, tree }) => {
                 self.forget_plugin_update(&id);
                 let installed = id.clone();
-                // 来源改变后须重新批准，机密设置只留给同一来源的插件。开发插件覆盖时记录归它所有。
+                // 来源改变后须重新批准，机密设置只留给同一来源的插件。开发插件的批准另行记录，
+                // 机密设置在开发插件覆盖时归它所有。
                 let repository =
                     |source: Option<&PluginSource>| source.map(PluginSource::repository);
-                let moved = repository(self.state.plugin_source(&id))
-                    != repository(source.as_ref())
-                    && !self.development_plugin_has(&id);
-                if moved {
+                let moved =
+                    repository(self.state.plugin_source(&id)) != repository(source.as_ref());
+                if moved && !self.development_plugin_has(&id) {
                     self.forget_all_plugin_secrets(&id);
                 }
                 self.update_state(move |state| {
@@ -976,7 +976,18 @@ impl App {
                 folder,
                 development,
             }) => {
-                // 开发插件只删除登记的路径。同一标识的其他目录仍在时，按标识保存的记录归它所有。
+                // 开发插件只删除登记的路径和按目录保存的批准。同一标识的其他目录仍在时，按标识
+                // 保存的记录归它所有。
+                if development && let Some(id) = &id {
+                    let (id, folder) = (id.clone(), folder.clone());
+                    self.update_state(move |state| {
+                        let development = Some(folder.as_path());
+                        state.forget_plugin_approval(ApprovalKey {
+                            id: &id,
+                            development,
+                        });
+                    });
+                }
                 if let Some(id) =
                     id.filter(|id| !development && !self.plugin_id_remains(id, &folder))
                 {

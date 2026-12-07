@@ -29,7 +29,7 @@ pub const MAX_COMMIT_MESSAGES: usize = 50;
 use plugin_inputs::{PluginProjectInputs, plugin_inputs_json, read_plugin_inputs};
 use plugin_updates::{PluginUpdates, plugin_updates_json, read_plugin_updates};
 use plugins::{
-    PluginApproval, approved_plugins_json, plugin_sources_json, read_approved_plugins,
+    PluginApprovals, approved_plugins_json, plugin_sources_json, read_approved_plugins,
     read_plugin_sources, read_plugin_trees,
 };
 
@@ -165,8 +165,8 @@ pub struct State {
     /// 每项为（所在的目录，原文）：项目设置（`.winc/config.json`）中的命令记在项目的 `.winc`
     /// 目录下，`latexmkrc` 记在它所在的目录下。同意只对这份原文有效，改写后重新询问。
     approved_commands: Vec<(PathBuf, String)>,
-    /// 用户批准的插件版本和权限，按插件标识保存。
-    approved_plugins: BTreeMap<String, PluginApproval>,
+    /// 用户批准的插件版本和权限：已安装的插件按标识保存，开发插件按目录保存。
+    approved_plugins: PluginApprovals,
     /// 从 Git 安装的插件来源，按插件标识保存。
     plugin_sources: BTreeMap<String, PluginSource>,
     /// 从 Git 安装、位于仓库子目录的插件目录在已记录提交中的树对象号，按插件标识保存。
@@ -833,9 +833,7 @@ impl State {
             });
             fields.push(("approvedCommands", Json::Array(commands.collect())));
         }
-        if let Some(plugins) = approved_plugins_json(&self.approved_plugins) {
-            fields.push(("approvedPlugins", plugins));
-        }
+        fields.extend(approved_plugins_json(&self.approved_plugins));
         if let Some(sources) = plugin_sources_json(&self.plugin_sources, &self.plugin_trees) {
             fields.push(("pluginSources", sources));
         }
@@ -1391,7 +1389,7 @@ pub use places::{FilePlace, MAX_PLACES};
 use places::{read_file_places, write_file_places};
 pub use plugin_inputs::MAX_PLUGIN_INPUT_PROJECTS;
 pub use plugin_updates::PluginUpdate;
-pub use plugins::PluginSource;
+pub use plugins::{ApprovalKey, PluginSource};
 pub use repositories::SessionRepositories;
 use repositories::repositories_json;
 use session::read_session;
