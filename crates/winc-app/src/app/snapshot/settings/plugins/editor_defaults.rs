@@ -143,3 +143,37 @@ fn toggling_word_wrap_keeps_plugin_defaults_of_other_languages() {
     assert_eq!(app.config.word_wrap, None);
     delete_for_test(&dir).unwrap();
 }
+
+#[test]
+fn a_formatter_entry_turns_on_format_on_save_for_its_language() {
+    let dir = search_folder("plugin-formatter-on-save");
+    let root = dir.join("plugins");
+    manifest(
+        &root,
+        "acme",
+        r#"{
+            "id":"acme","name":"Acme","version":"1.0.0","winc":">=0.2.0",
+            "permissions":["process"],
+            "contributes":{
+                "formatters":[{"language":"python","command":"black -","formatOnSave":true}],
+                "fixers":[{"language":"python","command":"ruff -","formatOnSave":true}]
+            }
+        }"#,
+    );
+    let file = dir.join("a.py");
+    winc_backend::fs::write(&file, b"x = 1\n").unwrap();
+    let mut app = app_with(&file, false);
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("acme".into(), true);
+    let process = [winc_config::plugin::Permission::Process];
+    app.state.approve_plugin("acme", "1.0.0", &process);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
+
+    let id = app.editor.active().unwrap().id;
+    assert!(app.prepares_on_save(id));
+    let details = &app.settings.listed.plugin_detail_text;
+    let python = t!("settings-plugin-editor-defaults", languages = "Python");
+    assert!(details[0].contains(&python));
+    assert!(plugin_has_problem(&app, 0, "fixers"));
+    delete_for_test(&dir).unwrap();
+}
