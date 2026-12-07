@@ -118,6 +118,9 @@ impl Permission {
                     .iter()
                     .map(|arg| arg.as_str().map(str::to_owned))
                     .collect::<Option<_>>()
+                    .filter(|args: &Vec<String>| {
+                        !args.iter().any(|arg| arg.chars().any(char::is_control))
+                    })
                     .ok_or_else(invalid)?;
                 for (index, arg) in args.iter().enumerate() {
                     plugin_dir_only(arg).map_err(|issue| issue.index(index).at("args"))?;
@@ -176,14 +179,28 @@ impl Permission {
             Self::Invocation { command, args } => {
                 let folder = t!("settings-plugin-permission-folder");
                 let words = std::iter::once(command).chain(args);
-                let line: Vec<String> =
-                    words.map(|word| word.replace(PLUGIN_DIR, folder)).collect();
+                let line: Vec<String> = words.map(|word| label_word(word, folder)).collect();
                 t!(
                     "settings-plugin-permission-invocation",
                     line = line.join(" ")
                 )
             }
         }
+    }
+}
+
+/// 返回确认框中权限的一个词：插件目录换成 `folder`。按原文判断，空的词和含有空白、引号或
+/// 尖括号的词加上双引号，使词的边界清楚，原文写出的 `<插件目录>` 也不会与变量混同。
+fn label_word(word: &str, folder: &str) -> String {
+    let plain = !word.is_empty()
+        && !word
+            .chars()
+            .any(|c| c.is_whitespace() || "\"'<>".contains(c));
+    let shown = word.replace(PLUGIN_DIR, folder);
+    if plain {
+        shown
+    } else {
+        format!("\"{}\"", shown.replace('"', "\\\""))
     }
 }
 
