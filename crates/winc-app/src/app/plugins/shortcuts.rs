@@ -1,10 +1,11 @@
-//! 合并插件快捷键，并按编辑文档的语言选择对应的绑定。
+//! 合并插件快捷键，并按编辑文档的语言与条目的 `when` 选择对应的绑定。
 
 use std::collections::{BTreeSet, HashMap};
 
-use winc_config::plugin::{KeybindingTarget, Platform};
+use winc_config::plugin::{KeybindingTarget, Platform, When};
 use winc_syntax::Language;
 
+use super::interface::{Conditions, MatchInput, PluginTarget, add_patterns};
 use super::snippets::SnippetBody;
 use super::*;
 use crate::keymap::{self, Action, Context, Mods, Stroke};
@@ -18,7 +19,17 @@ pub(in crate::app) enum PluginKey {
     Chord,
 }
 
-type Binding = (Option<Stroke>, PluginKey);
+/// 按第一段按键查到的一个绑定。
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Binding {
+    /// 两段组合键的第二段，单段按键为 `None`。
+    second: Option<Stroke>,
+    target: PluginKey,
+    /// 条目所属插件在收集顺序中的序号。
+    plugin: usize,
+    /// 条目的 `when` 在 [`Shortcuts::conditions`] 中的位置，没有写 `when` 时为 `None`。
+    when: Option<usize>,
+}
 
 #[derive(Debug, Default, PartialEq)]
 struct Bindings {
@@ -27,20 +38,22 @@ struct Bindings {
 }
 
 impl Bindings {
+    /// 加入绑定，与已有绑定冲突时不加入并返回 `false`。`separate` 为真的已有绑定不参与冲突判定。
     fn insert(
         &mut self,
         keys: (Stroke, Option<Stroke>),
-        target: PluginKey,
+        binding: Binding,
         languages: Option<BTreeSet<&'static str>>,
+        separate: &dyn Fn(&Binding) -> bool,
     ) -> bool {
         let add = |bindings: &mut Vec<Binding>| {
             if bindings
                 .iter()
-                .any(|&(second, _)| keymap::clashes(keys, (keys.0, second)))
+                .any(|other| !separate(other) && keymap::clashes(keys, (keys.0, other.second)))
             {
                 return false;
             }
-            bindings.push((keys.1, target));
+            bindings.push(binding);
             true
         };
         let mut inserted = true;
@@ -72,6 +85,8 @@ impl Bindings {
 pub(super) struct Shortcuts {
     keys: HashMap<Stroke, Bindings>,
     bodies: Vec<SnippetBody>,
+    /// 写了 `when` 的条目预先整理好的条件，按键时只比较，不读取文件。
+    conditions: Vec<Conditions>,
 }
 
 impl Shortcuts {
@@ -81,6 +96,7 @@ impl Shortcuts {
         active: &Contributions,
         lookup: impl Fn(&str) -> Option<&'static Language>,
         notes: &mut [Vec<String>],
+        patterns: &mut BTreeSet<String>,
     ) -> Self {
         let custom = config
             .shortcuts
@@ -90,6 +106,8 @@ impl Shortcuts {
             .collect::<Vec<_>>();
         let mut out = Self::default();
         let mut other_hosts: HashMap<(u8, Stroke), Bindings> = HashMap::new();
+        // 与 `out.conditions` 一一对应的清单条件，用于判断同一插件的两个条目是否条件不同。
+        let mut sources: Vec<&When> = Vec::new();
         for (index, installed, plugin) in plugins {
             let problems = &mut notes[index];
             for (row, binding) in plugin.keybindings.iter().enumerate() {
@@ -160,6 +178,29 @@ impl Shortcuts {
                 if languages.as_ref().is_some_and(BTreeSet::is_empty) {
                     continue;
                 }
+                let when = (binding.when != When::default()).then(|| {
+                    if local {
+                        add_patterns(patterns, &binding.when);
+                    }
+                    out.conditions
+                        .push(Conditions::of(&binding.when, plugin, config));
+                    sources.push(&binding.when);
+                    out.conditions.len() - 1
+                });
+                // 同一插件中条件不同的两个条目不冲突，按清单顺序依次判断。
+                let separate = |other: &Binding| {
+                    other.plugin == index
+                        && other
+                            .when
+                            .zip(when)
+                            .is_some_and(|(other, when)| sources[other] != sources[when])
+                };
+                let entry = Binding {
+                    second: keys.1,
+                    target,
+                    plugin: index,
+                    when,
+                };
                 let mut conflict = false;
                 for platform in binding.platforms.iter() {
                     let bindings = if platform == Platform::LOCAL {
@@ -167,7 +208,7 @@ impl Shortcuts {
                     } else {
                         other_hosts.entry((platform as u8, keys.0)).or_default()
                     };
-                    conflict |= !bindings.insert(keys, target, languages.clone());
+                    conflict |= !bindings.insert(keys, entry, languages.clone(), &separate);
                 }
                 if conflict {
                     problems.push(t!(
@@ -185,7 +226,7 @@ impl Shortcuts {
     pub(super) fn has_key(&self, stroke: Stroke, second: Option<Stroke>) -> bool {
         self.keys
             .get(&stroke)
-            .is_some_and(|bindings| bindings.global.iter().any(|&(key, _)| key == second))
+            .is_some_and(|bindings| bindings.global.iter().any(|b| b.second == second))
     }
 
     fn add_body(&mut self, body: &SnippetBody) -> PluginKey {
@@ -202,7 +243,8 @@ impl App {
         pending: Option<Stroke>,
     ) -> Option<PluginKey> {
         let first = pending.unwrap_or(stroke);
-        let keys = self.contributions()?.shortcuts.keys.get(&first)?;
+        let shortcuts = &self.contributions()?.shortcuts;
+        let keys = shortcuts.keys.get(&first)?;
         let context = self.key_context();
         if context == Context::Terminal
             && !first.mods.has(Mods::META)
@@ -220,7 +262,20 @@ impl App {
                 .active()
                 .map(|doc| doc.highlighter.language().id)
         };
-        for &(second, target) in keys.for_language(language) {
+        let mut input = None;
+        for &Binding {
+            second,
+            target,
+            when,
+            ..
+        } in keys.for_language(language)
+        {
+            if let Some(when) = when {
+                let input = input.get_or_insert_with(|| self.plugin_key_input());
+                if !shortcuts.conditions[when].matches(input) {
+                    continue;
+                }
+            }
             let target = if let PluginKey::Command(index) = target {
                 let context = self.plugin_command_context();
                 let active = self.contributions()?;
@@ -263,6 +318,17 @@ impl App {
             }
         }
         None
+    }
+
+    /// 判断快捷键 `when` 时当前文档与项目的情况。焦点不在编辑区时没有目标文件。
+    fn plugin_key_input(&self) -> MatchInput<'_> {
+        let platform = self.plugin_command_context().platform();
+        let input = self.interface_input(PluginTarget::Active, platform);
+        if self.focus == Focus::Editor {
+            input
+        } else {
+            input.without_file()
+        }
     }
 
     pub(in crate::app) fn can_insert_plugin_snippet(&self) -> bool {

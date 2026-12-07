@@ -130,6 +130,63 @@ fn dialog_rows_accept_key_objects_with_values_and_reject_bad_references() {
 }
 
 #[test]
+fn keybinding_when_drops_bad_entries_and_points_at_the_condition() {
+    let text = r#"{
+        "id":"acme.keys","name":"Keys","version":"1.0.0","winc":">=0.2.0",
+        "contributes":{
+            "settings":[{"key":"mode","title":"Mode","type":"choice","options":["a","b"],"default":"a"}],
+            "keybindings":[
+                {"key":"ctrl+alt+1","command":"copy","language":"rust",
+                 "when":{"extensions":["rs"],"settings":{"mode":"b"},"projectFiles":["Cargo.toml"]}},
+                {"key":"ctrl+alt+2","command":"copy","when":{"values":{"mode":"a"}}},
+                {"key":"ctrl+alt+3","snippet":"x","when":{"settings":{"missing":"x"}}}
+            ]
+        }
+    }"#;
+    let plugin = Plugin::parse(text, "0.2.500").unwrap();
+    assert_eq!(plugin.keybindings.len(), 1);
+    let binding = &plugin.keybindings[0];
+    assert_eq!(binding.languages.as_deref(), Some(&["rust".to_owned()][..]));
+    assert_eq!(
+        binding.when.extensions.as_deref(),
+        Some(&["rs".to_owned()][..])
+    );
+    assert_eq!(
+        binding.when.project_files.as_deref(),
+        Some(&["Cargo.toml".to_owned()][..])
+    );
+    assert_eq!(
+        plugin.problems,
+        [
+            winc_i18n::t!(
+                "config-plugin-invalid-entry",
+                field = "keybindings",
+                index = 2
+            ),
+            winc_i18n::t!(
+                "config-plugin-when-setting",
+                field = "keybindings",
+                entry = "ctrl+alt+3"
+            ),
+        ]
+    );
+
+    // 清单诊断与 `winc plugin check` 把两个问题分别定位到 `values` 键和整个 `when` 对象。
+    let column = |line: usize, part: &str| text.lines().nth(line).unwrap().find(part).unwrap();
+    let located: Vec<_> = crate::plugin::authoring::check(text, "0.2.500")
+        .iter()
+        .map(|problem| (problem.start.line, problem.start.column, problem.error))
+        .collect();
+    assert_eq!(
+        located,
+        [
+            (7, column(7, "\"values\""), true),
+            (8, column(8, "{\"settings\""), true),
+        ]
+    );
+}
+
+#[test]
 fn settings_and_values_hold_against_current_values() {
     let when = When {
         settings: Some(BTreeMap::from([(

@@ -69,6 +69,8 @@ pub(crate) use git::{PluginGitForm, PluginGitOutcome};
 pub(in crate::app) use inputs::ResolvedInput;
 pub(crate) use install::cleanup_stale_temps;
 pub(in crate::app) use platforms::{matches_platform, program_arch, program_platform};
+#[cfg(test)]
+pub(in crate::app) use shortcuts::PluginKey;
 pub(in crate::app) use snippets::SnippetEntry;
 #[cfg(test)]
 pub(crate) use sources::plugin_folders;

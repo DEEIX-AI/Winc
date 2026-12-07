@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use super::keys::SNIPPET_ANY_LANGUAGE;
 use super::variables::has_input_reference;
-use super::{Json, relative_path, text_field, valid_id};
+use super::{Json, When, relative_path, text_field, valid_id};
 
 /// 插件中的一份片段文件及其适用语言。
 #[derive(Debug, Clone)]
@@ -36,6 +36,8 @@ pub struct Keybinding {
     pub target: KeybindingTarget,
     /// 快捷键适用的本机系统。
     pub platforms: super::Platforms,
+    /// 按当前文档和当前项目判断的生效条件，与 `languages` 须同时成立。
+    pub when: When,
 }
 
 /// 插件快捷键执行的操作。
@@ -120,6 +122,7 @@ impl Keybinding {
             languages,
             target,
             platforms: super::Platforms::read(item, default)?,
+            when: When::parse(item)?,
         })
     }
 }

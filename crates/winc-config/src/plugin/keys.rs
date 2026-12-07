@@ -81,7 +81,8 @@ pub const SNIPPET_FILE_FIELDS: &[&str] = &["language", "path"];
 pub const SNIPPET_ANY_LANGUAGE: &[&str] = &["*"];
 
 /// 快捷键条目的键。
-pub const KEYBINDING_FIELDS: &[&str] = &["command", "snippet", "language", "key", "platforms"];
+pub const KEYBINDING_FIELDS: &[&str] =
+    &["command", "snippet", "language", "key", "platforms", "when"];
 
 /// 命令条目的键。
 pub const COMMAND_FIELDS: &[&str] = &[
@@ -138,7 +139,7 @@ pub const PROBLEM_PATTERN_FIELDS: &[&str] = &[
     "code",
 ];
 
-/// 菜单、按钮与命令的条件对象的键，出现其他键时条件无效。
+/// 菜单、按钮、命令与快捷键的条件对象的键，出现其他键时条件无效。
 pub const WHEN_FIELDS: &[&str] = &[
     "languages",
     "extensions",

@@ -407,6 +407,10 @@
         "platforms": {
           "description": "Systems where the shortcut works.",
           "$ref": "#/$defs/platforms"
+        },
+        "when": {
+          "description": "Condition under which the shortcut works.",
+          "$ref": "#/$defs/when"
         }
       }
     },

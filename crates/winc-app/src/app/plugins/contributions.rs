@@ -480,13 +480,16 @@ impl Contributions {
                 })
             })
             .collect();
+        let mut patterns = std::collections::BTreeSet::new();
         out.shortcuts = Shortcuts::collect(
             source_plugins.map(|(index, installed, plugin, _)| (index, installed, plugin)),
             config,
             &out,
             lookup,
             &mut notes,
+            &mut patterns,
         );
+        out.interface.project_files.extend(patterns);
         (out, notes, syntax)
     }
 

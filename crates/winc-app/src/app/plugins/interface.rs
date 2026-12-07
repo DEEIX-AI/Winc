@@ -170,6 +170,19 @@ pub(in crate::app) struct MatchInput<'a> {
     platform: Option<Platform>,
 }
 
+impl MatchInput<'_> {
+    /// 去掉目标文件，`languages`、`extensions` 与 `fileNames` 随之不成立，项目条件不受影响。
+    pub(in crate::app) fn without_file(self) -> Self {
+        Self {
+            language: None,
+            extension: None,
+            name: None,
+            windows_name: None,
+            ..self
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct Entry {
     target: Target,

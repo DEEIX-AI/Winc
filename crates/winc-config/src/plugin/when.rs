@@ -14,7 +14,7 @@ mod tests;
 /// `projectFiles` 中一个路径最多包含的段数。
 pub const MAX_PROJECT_FILE_SEGMENTS: usize = 8;
 
-/// 插件界面条目的显示条件及保存时运行命令的条件。
+/// 插件界面条目与快捷键的生效条件及保存时运行命令的条件。
 ///
 /// 各字段同时成立时条件成立，一个字段中的多个取值满足其一即可。
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -47,7 +47,7 @@ impl When {
             .map_or_else(|| Some(Self::default()), Self::parse_object)
     }
 
-    /// 读取菜单、按钮和命令使用的条件对象，不接受 `values`。
+    /// 读取菜单、按钮、命令和快捷键使用的条件对象，不接受 `values`。
     pub(super) fn parse_object(when: &Json) -> Option<Self> {
         Self::parse_with(when, false)
     }

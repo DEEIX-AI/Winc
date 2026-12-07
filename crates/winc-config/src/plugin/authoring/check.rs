@@ -311,6 +311,10 @@ fn entry_targets(text: &str, field: &str, index: usize, entry: &Node, out: &mut 
         let message = t!("config-plugin-when-setting", field = field, entry = id);
         push(message, when_span(), true);
     }
+    if let Some(key) = entry.get("key").and_then(Node::as_str) {
+        let message = t!("config-plugin-when-setting", field = field, entry = key);
+        push(message, when_span(), true);
+    }
 }
 
 /// 收集值中的全部字符串节点。

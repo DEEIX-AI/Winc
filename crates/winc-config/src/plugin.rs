@@ -383,6 +383,8 @@ impl Plugin {
             .retain(|menu| check("menus", menu.target.id(), &menu.when));
         self.buttons
             .retain(|button| check("buttons", button.target.id(), &button.when));
+        self.keybindings
+            .retain(|binding| check("keybindings", &binding.key, &binding.when));
         self.commands.retain(|command| {
             check("commands", &command.id, &command.when)
                 && command
