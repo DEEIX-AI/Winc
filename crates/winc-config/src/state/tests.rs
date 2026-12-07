@@ -1028,6 +1028,20 @@ fn plugin_sources_ignore_invalid_urls_and_commits() {
     assert!(state.has_plugin_source_url("https://EXAMPLE.COM/插件.GIT/"));
     assert!(!state.has_plugin_source_url("https://example.com/other.git"));
     assert!(!state.has_plugin_source_url("https://example.com/其他插件"));
+    // GitHub 的所有者和仓库名不区分大小写，其他主机的路径区分。
+    let source = |url: &str| PluginSource {
+        url: url.into(),
+        commit: "0123456789abcdef0123456789abcdef01234567".into(),
+        path: None,
+    };
+    assert!(
+        source("https://github.com/Acme/Plugins")
+            .same_repository("https://GitHub.com/acme/plugins.git")
+    );
+    assert!(
+        !source("https://example.com/Acme/Plugins")
+            .same_repository("https://example.com/acme/plugins")
+    );
 }
 
 #[test]
