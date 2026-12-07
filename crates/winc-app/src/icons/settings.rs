@@ -80,22 +80,14 @@ pub fn code(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect)
 
 /// 按比例 `k` 缩放绘制 [`code`] 图标，线宽不变；用于出现、消失的动画。
 pub fn code_scaled(frame: &mut Frame<'_>, center: (f32, f32), k: f32, color: Color, clip: Rect) {
-    draw(
-        frame,
-        Icon::Code,
-        center,
-        14.0 * k,
-        RING_STROKE,
-        color,
-        clip,
-    );
+    draw_scaled(frame, Icon::Code, center, 14.0, k, RING_STROKE, color, clip);
 }
 
 /// 绘制「预览」图标，15×9：一只眼睛，上下两道圆弧围成眼眶，中间一个圆的瞳孔。
 ///
 /// 图形按比例 `k` 缩放，线宽不变；出现、消失的动画中 `k` 逐渐变化。
 pub fn eye(frame: &mut Frame<'_>, center: (f32, f32), k: f32, color: Color, clip: Rect) {
-    draw(frame, Icon::Eye, center, 15.0 * k, RING_STROKE, color, clip);
+    draw_scaled(frame, Icon::Eye, center, 15.0, k, RING_STROKE, color, clip);
 }
 
 /// 绘制「在浏览器中打开」图标，13×13：一个地球，外圈一个圆，中间一道竖着的经线和一道横着的
@@ -103,11 +95,12 @@ pub fn eye(frame: &mut Frame<'_>, center: (f32, f32), k: f32, color: Color, clip
 ///
 /// 图形按比例 `k` 缩放，线宽不变；出现、消失的动画中 `k` 逐渐变化。
 pub fn globe(frame: &mut Frame<'_>, center: (f32, f32), k: f32, color: Color, clip: Rect) {
-    draw(
+    draw_scaled(
         frame,
         Icon::Globe,
         center,
-        13.0 * k,
+        13.0,
+        k,
         RING_STROKE,
         color,
         clip,

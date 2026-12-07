@@ -312,6 +312,8 @@ fn draw(
 }
 
 /// 绘制绕中心顺时针转过 `angle` 弧度的图标 `icon`，其余参数同 [`draw`]。
+///
+/// 图标整体平移到 [`snapped_center`] 给出的中心再旋转，转动途中中心不变。
 #[allow(clippy::too_many_arguments)]
 fn draw_turned(
     frame: &mut Frame<'_>,
@@ -323,8 +325,119 @@ fn draw_turned(
     color: Color,
     clip: Rect,
 ) {
+    let center = snapped_center(frame, icon, center, extent, width);
     let strokes = shape(icon, center, grid(extent), angle);
     frame.stroke(strokes.as_slice(), width, color, clip);
+}
+
+/// 按比例 `k` 缩放绘制图标 `icon`，其余参数同 [`draw`]，用于出现、消失的动画。
+///
+/// 中心按原尺寸 `extent` 的图形对齐像素，缩放途中中心不随图形大小变化而跳动，`k` 为 1 时与
+/// [`draw`] 相同。
+#[allow(clippy::too_many_arguments)]
+fn draw_scaled(
+    frame: &mut Frame<'_>,
+    icon: Icon,
+    center: (f32, f32),
+    extent: f32,
+    k: f32,
+    width: f32,
+    color: Color,
+    clip: Rect,
+) {
+    let center = snapped_center(frame, icon, center, extent, width);
+    let strokes = shape(icon, center, grid(extent * k), 0.0);
+    frame.stroke(strokes.as_slice(), width, color, clip);
+}
+
+/// 返回图标 `icon`（外形 `extent`，笔宽 `width`）对齐物理像素后的中心。
+///
+/// 按未旋转的图形计算，见 [`pixel_offset`]。
+fn snapped_center(
+    frame: &Frame<'_>,
+    icon: Icon,
+    (cx, cy): (f32, f32),
+    extent: f32,
+    width: f32,
+) -> (f32, f32) {
+    let rest = shape(icon, (cx, cy), grid(extent), 0.0);
+    let (dx, dy) = pixel_offset(rest.as_slice(), frame.scale(), width);
+    (cx + dx, cy + dy)
+}
+
+/// 判断两个物理像素坐标相同时允许的误差（物理像素）。
+const PIXEL_EPSILON: f32 = 1.0 / 64.0;
+
+/// 比较 [`pixel_offset`] 中两个模糊程度时允许的误差（物理像素的立方）。
+const BLUR_EPSILON: f32 = 1.0 / 4096.0;
+
+/// 图标不再平移对齐像素的最小缩放倍数（无单位）。
+///
+/// 布局把图标中心取整到 0.5 逻辑像素，缩放倍数为 2 时落在整数物理像素上。笔宽此时至少 2 个
+/// 物理像素，半个像素的偏差不明显，图标按布局给出的位置绘制。
+const SNAP_SCALE_LIMIT: f32 = 2.0;
+
+/// 返回笔宽 `width`（物理像素）的直线中线应在的位置相对整数物理像素坐标的偏移（物理像素）。
+///
+/// 笔宽取整后为奇数时中线在像素中央（0.5），为偶数时在像素边界（0）。笔宽的小数部分为 0.5
+/// 时，中线无论在像素中央还是边界，两条边缘都离最近的像素边界四分之一个像素，清晰程度相同，
+/// 此时返回 `None`，图标保持原位。
+fn line_phase(width: f32) -> Option<f32> {
+    if (width.fract() - 0.5).abs() < PIXEL_EPSILON {
+        return None;
+    }
+    Some(if width.round() % 2.0 == 1.0 { 0.5 } else { 0.0 })
+}
+
+/// 返回把笔画 `strokes` 整体平移到横竖直线清晰的位置所需的平移量（逻辑像素）。
+///
+/// `scale` 是缩放倍数（物理像素每逻辑像素），`width` 是笔宽（逻辑像素）。横、竖两个方向分别
+/// 计算。一条直线两侧的边缘越接近像素边界，半覆盖的像素越少，因此以各直线两条边缘到最近像素
+/// 边界的距离的平方乘以线长之和作为模糊程度。候选的平移量是不平移，以及把某条直线的中线移到
+/// [`line_phase`] 处的最小平移量，取模糊程度最低的一个，相同时取较小的平移量。没有竖线（横线）
+/// 的方向不平移。整体平移不改变图形，间距不是整数物理像素的直线不能同时对齐。
+///
+/// 缩放倍数不小于 [`SNAP_SCALE_LIMIT`] 时不平移，见该常量的说明。
+fn pixel_offset(strokes: &[Stroke], scale: f32, width: f32) -> (f32, f32) {
+    if scale >= SNAP_SCALE_LIMIT {
+        return (0.0, 0.0);
+    }
+    let pen = width * scale;
+    let axis = |vertical: bool| {
+        // 竖线（横线）中线的坐标与线长（物理像素）。
+        let lines = || {
+            strokes.iter().filter_map(move |&stroke| {
+                let Stroke::Line(x0, y0, x1, y1) = stroke else {
+                    return None;
+                };
+                let (a, b, length) = if vertical {
+                    (x0, x1, (y1 - y0).abs())
+                } else {
+                    (y0, y1, (x1 - x0).abs())
+                };
+                ((a - b).abs() * scale <= PIXEL_EPSILON).then_some((a * scale, length * scale))
+            })
+        };
+        let blur = |shift: f32| {
+            let edge = |e: f32| (e - e.round()).powi(2);
+            let line = |(at, length): (f32, f32)| {
+                let at = at + shift;
+                length * (edge(at - pen / 2.0) + edge(at + pen / 2.0))
+            };
+            lines().map(line).sum::<f32>()
+        };
+        let shifts = line_phase(pen)
+            .into_iter()
+            .flat_map(|phase| lines().map(move |(at, _)| (at - phase).round() + phase - at));
+        let best = shifts.fold((0.0_f32, blur(0.0)), |best, shift| {
+            let cost = blur(shift);
+            let lower = cost < best.1 - BLUR_EPSILON;
+            let nearer = cost <= best.1 + BLUR_EPSILON && shift.abs() < best.0.abs();
+            if lower || nearer { (shift, cost) } else { best }
+        });
+        best.0 / scale
+    };
+    (axis(true), axis(false))
 }
 
 /// 返回图标在网格上占 `span` 格的一维画成 `size` 逻辑像素时，传给 [`draw`] 的外形尺寸。
@@ -518,8 +631,20 @@ pub fn more(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect)
 ///
 /// `scale` 是相对原大小的缩放倍数（视图切换中的小号图标传入小于 1 的值），笔宽不变。
 pub fn files(frame: &mut Frame<'_>, center: (f32, f32), scale: f32, color: Color, clip: Rect) {
+    files_scaled(frame, center, scale, 1.0, color, clip);
+}
+
+/// 按比例 `k` 缩放绘制 `scale` 倍的 [`files`] 图标，线宽不变，用于出现、消失的动画。
+pub fn files_scaled(
+    frame: &mut Frame<'_>,
+    center: (f32, f32),
+    scale: f32,
+    k: f32,
+    color: Color,
+    clip: Rect,
+) {
     let (icon, extent) = (Icon::Files, 13.5 * scale);
-    draw(frame, icon, center, extent, STROKE, color, clip);
+    draw_scaled(frame, icon, center, extent, k, STROKE, color, clip);
 }
 
 /// 绘制放大镜图标，约 13×13：线条风格，一个圆框加右下的手柄，笔宽 `STROKE`。
@@ -527,8 +652,20 @@ pub fn files(frame: &mut Frame<'_>, center: (f32, f32), scale: f32, color: Color
 /// 顶栏的查找按钮、空编辑区的「在文件中查找」与侧栏的「搜索」切换都使用该图标。`scale` 是相对
 /// 原大小的缩放倍数，笔宽不变。
 pub fn search(frame: &mut Frame<'_>, center: (f32, f32), scale: f32, color: Color, clip: Rect) {
+    search_scaled(frame, center, scale, 1.0, color, clip);
+}
+
+/// 按比例 `k` 缩放绘制 `scale` 倍的 [`search`] 图标，线宽不变，用于出现、消失的动画。
+pub fn search_scaled(
+    frame: &mut Frame<'_>,
+    center: (f32, f32),
+    scale: f32,
+    k: f32,
+    color: Color,
+    clip: Rect,
+) {
     let extent = fit(11.5 * scale, 15.5);
-    draw(frame, Icon::Search, center, extent, STROKE, color, clip);
+    draw_scaled(frame, Icon::Search, center, extent, k, STROKE, color, clip);
 }
 
 /// 绘制 Git 图标，约 14×14：线条风格，一条主干、两个提交、一道四分之一圆弧，笔宽 `STROKE`，
@@ -536,8 +673,20 @@ pub fn search(frame: &mut Frame<'_>, center: (f32, f32), scale: f32, color: Colo
 ///
 /// `scale` 是相对原大小的缩放倍数，笔宽不变。
 pub fn git(frame: &mut Frame<'_>, center: (f32, f32), scale: f32, color: Color, clip: Rect) {
+    git_scaled(frame, center, scale, 1.0, color, clip);
+}
+
+/// 按比例 `k` 缩放绘制 `scale` 倍的 [`git`] 图标，线宽不变，用于出现、消失的动画。
+pub fn git_scaled(
+    frame: &mut Frame<'_>,
+    center: (f32, f32),
+    scale: f32,
+    k: f32,
+    color: Color,
+    clip: Rect,
+) {
     let (icon, extent) = (Icon::GitBranch, 12.6 * scale);
-    draw(frame, icon, center, extent, STROKE, color, clip);
+    draw_scaled(frame, icon, center, extent, k, STROKE, color, clip);
 }
 
 /// 绘制「回滚」图标，12×10：一道折返后指向左侧的箭头，表示撤回改动。
@@ -765,7 +914,8 @@ pub fn single_column(frame: &mut Frame<'_>, center: (f32, f32), color: Color, cl
 /// 按缩放倍数 `k` 绘制分栏图标，用于出现与消失的动画：`rows` 为真时是上下分栏（与
 /// [`single_column`] 同一图形），否则是 [`split`]。
 ///
-/// 线宽不变，坐标不取整；`k` 不小于 1 时绘制原尺寸图标。
+/// 线宽不变。`k` 小于 1 时中心不经 `frame_center` 取整，只按原尺寸的图形对齐像素（见
+/// [`draw_scaled`]），`k` 不小于 1 时绘制原尺寸图标。
 pub fn split_scaled(
     frame: &mut Frame<'_>,
     center: (f32, f32),
@@ -783,7 +933,7 @@ pub fn split_scaled(
     } else {
         Icon::SplitView
     };
-    draw(frame, icon, center, FRAME * k, STROKE, color, clip);
+    draw_scaled(frame, icon, center, FRAME, k, STROKE, color, clip);
 }
 
 /// 绘制终端图标：与侧栏开关尺寸相同的圆角框，内部为提示符 `>_`。

@@ -88,17 +88,18 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
         // 模块的视图出现、消失途中（`App::view_tab_share`）这一段按比例变窄，图标跟着淡入淡出、
         // 从小到大，只绘制在这一段里，不压到旁边。
         let share = app.view_tab_share(view);
-        let (color, scale, clip) = if share < 1.0 {
+        let (color, k, clip) = if share < 1.0 {
             let opacity = app.view_tab_opacity(view);
             let color = color.alpha(color.a * opacity);
-            (color, VIEW_ICON * (0.6 + 0.4 * share), rect.intersect(clip))
+            (color, 0.6 + 0.4 * share, rect.intersect(clip))
         } else {
-            (color, VIEW_ICON, clip)
+            (color, 1.0, clip)
         };
+        let c = center(rect);
         match view {
-            SidebarView::Files => icons::files(frame, center(rect), scale, color, clip),
-            SidebarView::Search => icons::search(frame, center(rect), scale, color, clip),
-            SidebarView::Commit => icons::git(frame, center(rect), scale, color, clip),
+            SidebarView::Files => icons::files_scaled(frame, c, VIEW_ICON, k, color, clip),
+            SidebarView::Search => icons::search_scaled(frame, c, VIEW_ICON, k, color, clip),
+            SidebarView::Commit => icons::git_scaled(frame, c, VIEW_ICON, k, color, clip),
         }
         if view == SidebarView::Commit && share >= 1.0 && app.commit_count_text().is_some() {
             draw_change_dot(frame, p, rect, base, clip);
