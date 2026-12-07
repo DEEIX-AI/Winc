@@ -180,3 +180,31 @@ fn cleanup_restores_a_plugin_left_in_an_interrupted_replace() {
     assert!(kept.join("previous/plugin.json").is_file());
     delete_for_test(&dir).unwrap();
 }
+
+/// 插件目录本身是指向其他位置的符号链接时，安装、替换和移除照常进行。
+#[cfg(unix)]
+#[test]
+fn a_plugins_folder_that_is_a_symlink_works() {
+    use winit::keyboard::{Key, NamedKey};
+
+    let dir = search_folder("plugin-root-symlink");
+    let (real, root) = (dir.join("real"), dir.join("plugins"));
+    winc_backend::fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(&real, &root).unwrap();
+    let mut app = plugin_app(&dir, &root);
+    write_manifest(&dir.join("v1"), "acme.linked", "Linked", "1.0.0");
+    app.prepare_plugin(dir.join("v1"), false);
+    assert!(real.join("acme.linked/plugin.json").is_file());
+
+    reload(&mut app, &root);
+    write_manifest(&dir.join("v2"), "acme.linked", "Linked", "2.0.0");
+    app.prepare_plugin(dir.join("v2"), false);
+    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+    let text = winc_backend::fs::read_to_string(real.join("acme.linked/plugin.json"));
+    assert!(text.unwrap().contains("2.0.0"));
+
+    reload(&mut app, &root);
+    app.remove_plugin(root.join("acme.linked"));
+    assert!(!real.join("acme.linked").exists());
+    delete_for_test(&dir).unwrap();
+}
