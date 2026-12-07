@@ -108,6 +108,23 @@ fn several_plugins_in_a_git_repo_install_after_choosing() {
     assert!(fields[2].visible_error().is_some());
     shoot_if_asked(&mut app, "settings-plugins-choose");
 
+    // 左下角的勾选框全部取消或全部勾选可以安装的插件，主按钮写明要安装的个数。
+    let dialog = || app.overlays.plugin_input.as_ref().unwrap();
+    let two = t!("settings-plugin-choose-install-count", count = 2);
+    assert_eq!(dialog().confirm_label(), two.as_str());
+    assert_eq!(dialog().chosen_state(), Some(true));
+    let remember = app.plugin_input_layout().remember.unwrap();
+    let at = (remember.x + 6.0, remember.y + remember.h / 2.0);
+    click(&mut app, at);
+    let dialog = app.overlays.plugin_input.as_ref().unwrap();
+    assert_eq!(dialog.chosen_state(), None);
+    assert!(!dialog.all_valid());
+    assert_eq!(dialog.confirm_label(), t!("settings-plugin-choose-install"));
+    click(&mut app, at);
+    let dialog = app.overlays.plugin_input.as_ref().unwrap();
+    assert_eq!(dialog.confirm_label(), two.as_str());
+    assert!(!dialog.fields[2].checked);
+
     // 新插件直接安装，已安装的插件先确认替换，最后一个结束后删除临时克隆目录。
     app.submit_plugin_input();
     assert!(app.overlays.plugin_input.is_none());
@@ -318,6 +335,8 @@ fn a_source_with_more_than_32_plugins_scrolls_installs_the_chosen_and_stops_past
     assert!(last.y >= layout.viewport.y && last.bottom() <= layout.viewport.bottom());
     app.plugin_input_key(&Key::Named(NamedKey::Space));
     assert!(!rows(&app)[39].2);
+    let dialog = app.overlays.plugin_input.as_ref().unwrap();
+    assert_eq!(dialog.chosen_state(), Some(false));
 
     // 滚轮回到顶部后点击第一行取消勾选，再点击「安装」。
     app.wheel_plugin_input(layout.max_scroll * 2.0);
