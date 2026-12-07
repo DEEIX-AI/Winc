@@ -1,7 +1,6 @@
 //! 以私有临时副本与只接受文件的格式化工具交换内容。
 
-use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use super::MAX_OUTPUT;
@@ -26,7 +25,7 @@ impl FormatFile {
         if let Some(extension) = file.extension() {
             path.set_extension(extension);
         }
-        File::create_new(&path)?.write_all(input)?;
+        winc_backend::fs::create_new(&path, input)?;
         Ok(Self {
             _directory: directory,
             path,
@@ -40,7 +39,8 @@ impl FormatFile {
     /// 与管道输出使用相同的长度上限。
     pub(super) fn read(&self) -> io::Result<Vec<u8>> {
         let mut output = Vec::new();
-        File::open(&self.path)?
+        let mut file = winc_backend::fs::open(&self.path, 0)?;
+        file.reader()?
             .take(MAX_OUTPUT as u64 + 1)
             .read_to_end(&mut output)?;
         Ok(output)
