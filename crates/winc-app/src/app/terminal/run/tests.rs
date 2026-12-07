@@ -22,7 +22,9 @@ fn texts(args: &[Vec<u8>]) -> Vec<String> {
 fn shells_are_told_apart_by_name() {
     for (program, kind) in [
         ("/bin/zsh", ShellKind::Posix),
-        ("fish", ShellKind::Posix),
+        ("/usr/bin/bash", ShellKind::Posix),
+        ("fish", ShellKind::Fish),
+        ("nu.exe", ShellKind::Nu),
         ("pwsh", ShellKind::PowerShell),
         (r"C:\Windows\System32\PowerShell.exe", ShellKind::PowerShell),
         ("cmd.exe", ShellKind::Cmd),
@@ -41,6 +43,8 @@ fn arguments_are_quoted_for_the_shell() {
     assert_eq!(quote("$HOME", ShellKind::Wsl), "'$HOME'");
     assert_eq!(quote("it's", ShellKind::PowerShell), "'it''s'");
     assert_eq!(quote("a \"b\"", ShellKind::Cmd), "\"a \"\"b\"\"\"");
+    assert_eq!(quote(r"it's a\b", ShellKind::Fish), r"'it\'s a\\b'");
+    assert_eq!(quote(r#"it's "a\b""#, ShellKind::Nu), r#""it's \"a\\b\"""#);
 }
 
 /// 横幅中的控制字符换成空格：运行配置来自项目文件，不能借此向终端写入控制序列。

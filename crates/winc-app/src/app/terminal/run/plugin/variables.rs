@@ -311,6 +311,21 @@ mod tests {
     }
 
     #[test]
+    fn fish_and_nushell_receive_the_exact_value() {
+        let get = |_: Reference<'_>| Some(r#"it's "a\b$"#.to_owned());
+        let run = |text, kind| shell_command(text, kind, get, std::iter::empty());
+        let fish = |text| run(text, ShellKind::Fish).unwrap();
+        assert_eq!(fish("t ${file:path}"), r#"t 'it\'s "a\\b$'"#);
+        assert_eq!(fish(r#"t "${file:path}""#), r#"t "it's \"a\\b\$""#);
+        assert_eq!(fish("t '${file:path}'"), r#"t 'it\'s "a\\b$'"#);
+        let nu = |text| run(text, ShellKind::Nu);
+        assert_eq!(nu("t ${file:path}").unwrap(), r#"t "it's \"a\\b$""#);
+        assert_eq!(nu(r#"t "${file:path}""#).unwrap(), r#"t "it's \"a\\b$""#);
+        assert!(nu("t '${file:path}'").is_none());
+        assert_eq!(nu("${file:path} -x").unwrap(), r#"^"it's \"a\\b$" -x"#);
+    }
+
+    #[test]
     fn file_targets_expand_as_separate_shell_words_and_arguments() {
         let run = RunConfig {
             name: "Export".into(),
