@@ -325,8 +325,9 @@ impl App {
     }
 
     fn apply_workspace_changes(&mut self, changes: Changes, root_changed: bool) {
+        let git_hosts = changes.git && self.plugin_tracks_git_hosts();
         self.plugin_root_changed(
-            root_changed || changes.rescan || changes.repository,
+            root_changed || changes.rescan || changes.repository || git_hosts,
             &changes.paths,
         );
         if changes.is_empty() {

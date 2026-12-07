@@ -452,6 +452,7 @@ impl App {
             && when.extensions.is_none()
             && when.file_names.is_none()
             && when.project_files.is_none()
+            && when.git_hosts.is_none()
             && when.settings.is_none()
             && when.remote.is_none()
             && when.platforms.is_none()

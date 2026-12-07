@@ -3,7 +3,8 @@
 use std::collections::{BTreeSet, HashSet};
 
 use winc_config::plugin::{
-    ButtonLocation, KeybindingTarget, MenuLocation, Platform, Platforms, When,
+    ButtonLocation, KeybindingTarget, MenuLocation, Platform, Platforms, When, git_host_setting,
+    segment_matches,
 };
 use winc_config::{Config, Json};
 
@@ -80,6 +81,8 @@ pub(in crate::app) struct Conditions {
     file_names: Option<HashSet<String>>,
     windows_names: Option<HashSet<String>>,
     project_files: Option<HashSet<String>>,
+    /// `gitHosts` 的主机模式，引用的设置已按当前值换成其中的主机。
+    git_hosts: Option<Vec<String>>,
     /// 条件中的设置取值不成立。设置改变时贡献随之重建，因此在收集时求值。
     settings_fail: bool,
     remote: Option<bool>,
@@ -108,11 +111,25 @@ pub(super) fn add_patterns(patterns: &mut BTreeSet<String>, when: &When) {
 
 impl Conditions {
     /// 按插件设置的当前值构造条件。
+    ///
+    /// `gitHosts` 引用的设置取其值中的主机，值为空或读不出主机时不加入。主机中不会出现 `*`，
+    /// 因此按模式比较即为完全相同。
     pub(super) fn of(when: &When, plugin: &Plugin, config: &Config) -> Self {
-        Self::new(when, when.settings_hold(setting_lookup(plugin, config)))
+        let lookup = setting_lookup(plugin, config);
+        let mut conditions = Self::new(when, when.settings_hold(&lookup));
+        if let (Some(hosts), Some(values)) = (&mut conditions.git_hosts, &when.git_hosts) {
+            hosts.extend(
+                values
+                    .iter()
+                    .filter_map(|value| lookup(git_host_setting(value)?)?.as_str())
+                    .filter_map(winc_editor::git::address_host)
+                    .filter(|host| !host.contains('*')),
+            );
+        }
+        conditions
     }
 
-    /// 构造条件，`settings_hold` 为 `settings` 字段是否成立。
+    /// 构造条件，`settings_hold` 为 `settings` 字段是否成立。`gitHosts` 只保留主机模式。
     pub(super) fn new(when: &When, settings_hold: bool) -> Self {
         let exact = |values: &Option<Vec<String>>| {
             values.as_ref().map(|names| names.iter().cloned().collect())
@@ -128,6 +145,12 @@ impl Conditions {
             file_names: exact(&when.file_names),
             windows_names: lower(&when.file_names),
             project_files: exact(&when.project_files),
+            git_hosts: when.git_hosts.as_ref().map(|hosts| {
+                (hosts.iter())
+                    .filter(|host| git_host_setting(host).is_none())
+                    .cloned()
+                    .collect()
+            }),
             settings_fail: !settings_hold,
             remote: when.remote,
             platforms: when.platforms,
@@ -156,6 +179,13 @@ impl Conditions {
                 .project_files
                 .as_ref()
                 .is_none_or(|files| input.root.is_some_and(|root| !root.is_disjoint(files)))
+            && self.git_hosts.as_ref().is_none_or(|patterns| {
+                input.git_hosts.is_some_and(|hosts| {
+                    hosts
+                        .iter()
+                        .any(|host| (patterns.iter()).any(|pattern| segment_matches(pattern, host)))
+                })
+            })
     }
 }
 
@@ -168,6 +198,8 @@ pub(in crate::app) struct MatchInput<'a> {
     windows_name: Option<String>,
     /// 项目中存在的 `projectFiles` 路径。
     root: Option<&'a HashSet<String>>,
+    /// 项目所在仓库远程地址中的主机，尚未读取时为 `None`。
+    git_hosts: Option<&'a [String]>,
     remote: bool,
     /// 运行命令的主机的系统，远端主机的系统尚未识别时为 `None`。
     platform: Option<Platform>,
@@ -208,6 +240,8 @@ pub(super) struct Interface {
     buttons: [Vec<BarButton>; ButtonLocation::COUNT],
     /// 各条件 `projectFiles` 中的全部路径。
     pub(super) project_files: BTreeSet<String>,
+    /// 是否有条件使用 `gitHosts`，需要读取项目所在仓库的远程地址。
+    pub(super) git_hosts: bool,
     /// 各输入 `default` 中的全部候选路径。
     pub(super) candidates: BTreeSet<super::candidates::Candidate>,
     buttons_need_selection: bool,
@@ -216,7 +250,7 @@ pub(super) struct Interface {
 impl Interface {
     /// 是否需要检查项目根目录下的路径。
     pub(super) fn tracks_root(&self) -> bool {
-        !self.project_files.is_empty() || !self.candidates.is_empty()
+        !self.project_files.is_empty() || !self.candidates.is_empty() || self.git_hosts
     }
 
     pub(super) fn collect<'a>(
@@ -370,6 +404,10 @@ impl App {
                 .plugins
                 .as_ref()
                 .and_then(|p| p.interface.root_names(self.editor.root())),
+            git_hosts: self
+                .plugins
+                .as_ref()
+                .and_then(|p| p.interface.root_git_hosts(self.editor.root())),
             remote: self.editor.root().is_some_and(|root| {
                 winc_backend::is_remote(root) || winc_editor::wsl::locate_here(root).is_some()
             }),

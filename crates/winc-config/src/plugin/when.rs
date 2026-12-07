@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use super::inputs::Input;
 use super::keys::{ROW_WHEN_FIELDS, WHEN_FIELDS};
 use super::platforms::{Platform, Platforms};
-use super::settings::Setting;
+use super::settings::{Setting, SettingType};
 use super::{Json, relative_path, strings, valid_id};
 
 #[cfg(test)]
@@ -27,6 +27,8 @@ pub struct When {
     pub file_names: Option<Vec<String>>,
     /// 项目目录下的路径，各段可以用 `*` 匹配段内任意文字。
     pub project_files: Option<Vec<String>>,
+    /// 项目所在 Git 仓库远程地址的主机：主机模式，或 `${setting:<id>}` 引用的本插件字符串设置。
+    pub git_hosts: Option<Vec<String>>,
     /// 本插件设置的键与可取的值，当前值等于其中之一时成立。
     pub settings: Option<BTreeMap<String, Vec<Json>>>,
     /// 同一对话框中设置或输入的键与可取的值，按对话框中当前显示的值判断。
@@ -125,6 +127,9 @@ impl When {
             extensions: list("extensions", &|ext| !ext.contains('.') && name(ext))?,
             file_names: list("fileNames", &name)?,
             project_files: list("projectFiles", &valid_project_file)?,
+            git_hosts: list("gitHosts", &|host| {
+                git_host_setting(host).is_some() || valid_host_pattern(host)
+            })?,
             settings: value_map(when.get("settings"))?,
             values: if allow_values {
                 value_map(when.get("values"))?
@@ -142,15 +147,27 @@ impl When {
         })
     }
 
-    /// `settings` 中的键是否均为本插件的非机密设置，且取值类型与设置一致。
+    /// `settings` 中的键是否均为本插件的非机密设置，且取值类型与设置一致，`gitHosts` 引用的
+    /// 设置是否均为本插件的字符串设置。
     pub(super) fn settings_valid(&self, settings: &[Setting]) -> bool {
-        self.settings.iter().flatten().all(|(key, values)| {
+        let values_valid = self.settings.iter().flatten().all(|(key, values)| {
             settings.iter().any(|setting| {
                 setting.key == *key
                     && !setting.is_secret()
                     && values.iter().all(|value| setting.accepts_type(value))
             })
-        })
+        });
+        let hosts_valid = self
+            .git_hosts
+            .iter()
+            .flatten()
+            .filter_map(|host| git_host_setting(host))
+            .all(|key| {
+                settings
+                    .iter()
+                    .any(|setting| setting.key == key && setting.kind == SettingType::String)
+            });
+        values_valid && hosts_valid
     }
 
     /// `values` 中的键是否均为对话框中出现的非机密设置或输入，且取值类型与之一致。
@@ -212,6 +229,20 @@ fn value_map(value: Option<&Json>) -> Option<Option<BTreeMap<String, Vec<Json>>>
 pub(super) fn valid_project_file(text: &str) -> bool {
     text.split('/').count() <= MAX_PROJECT_FILE_SEGMENTS
         && relative_path(&text.replace('*', "x")).is_some()
+}
+
+/// `gitHosts` 中的主机模式：非空，只含小写 ASCII 字母、数字、`.`、`-` 与 `*`。
+fn valid_host_pattern(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b".-*".contains(&b))
+}
+
+/// 返回 `gitHosts` 中 `${setting:<id>}` 写法引用的设置键，其他写法返回 `None`。
+pub fn git_host_setting(value: &str) -> Option<&str> {
+    let key = value.strip_prefix("${setting:")?.strip_suffix('}')?;
+    (!key.is_empty() && !key.contains(['$', '{', '}'])).then_some(key)
 }
 
 /// 名称是否匹配路径的一段，`*` 匹配任意长度的文字。

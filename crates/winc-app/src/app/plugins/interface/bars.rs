@@ -41,6 +41,8 @@ pub(in crate::app) struct WindowInterface {
     pub(super) root_requested: Option<(PathBuf, Instant)>,
     /// 最近一次检查根目录时使用的路径模式。
     pub(super) root_patterns: BTreeSet<String>,
+    /// 最近一次检查根目录时是否读取了仓库远程地址中的主机。
+    pub(super) root_git_hosts: bool,
     /// 最近一次检查根目录时查找的候选路径。
     pub(super) root_candidates: BTreeSet<super::super::candidates::Candidate>,
     context: Option<ButtonContext>,
@@ -90,6 +92,7 @@ impl App {
             let root = self.editor.root();
             if !active.tracks_root()
                 || ui.root_patterns != active.project_files
+                || ui.root_git_hosts != active.git_hosts
                 || ui.root_candidates != active.candidates
                 || ui.root_requested.as_ref().map(|(path, _)| path.as_path()) != root
             {

@@ -14,7 +14,8 @@ fn manifest(menus: &str, commands: &str, dialogs: &str) -> String {
             "settings":[
                 {{"key":"mode","title":"Mode","type":"choice","options":["debug","release"],"default":"debug"}},
                 {{"key":"jobs","title":"Jobs","type":"number","default":4}},
-                {{"key":"token","title":"Token","type":"secret"}}
+                {{"key":"token","title":"Token","type":"secret"}},
+                {{"key":"host","title":"Host","type":"string","default":""}}
             ],
             "inputs":[
                 {{"key":"target","title":"Target","type":"text","default":"app"}},
@@ -35,7 +36,8 @@ fn menu_when_parses_settings_remote_platforms_and_nested_project_files() {
             "settings":{"mode":["debug","release"],"jobs":4},
             "remote":true,
             "platforms":["windows","linux"],
-            "projectFiles":[".github/workflows","src/*.csproj","a/b/c/d/e/f/g/h"]
+            "projectFiles":[".github/workflows","src/*.csproj","a/b/c/d/e/f/g/h"],
+            "gitHosts":["github.com","*.gitlab*","${setting:host}"]
         }},
         {"command":"copy","where":["editor"],"when":{"settings":{"missing":"x"}}},
         {"command":"copy","where":["editor"],"when":{"settings":{"jobs":"4"}}},
@@ -53,7 +55,9 @@ fn menu_when_parses_settings_remote_platforms_and_nested_project_files() {
         {"command":"copy","where":["editor"],"when":{"platforms":[]}},
         {"command":"copy","where":["editor"],"when":{"platforms":["linux","linux"]}},
         {"command":"copy","where":["editor"],"when":{"platforms":["freebsd"]}},
-        {"command":"copy","where":["editor"],"when":{"platforms":"linux"}}
+        {"command":"copy","where":["editor"],"when":{"platforms":"linux"}},
+        {"command":"copy","where":["editor"],"when":{"gitHosts":["GitHub.com"]}},
+        {"command":"copy","where":["editor"],"when":{"gitHosts":["${setting:token}"]}}
     "#;
     let plugin = Plugin::parse(&manifest(menus, "", ""), "0.2.500").unwrap();
     assert_eq!(plugin.menus.len(), 1);
@@ -71,7 +75,11 @@ fn menu_when_parses_settings_remote_platforms_and_nested_project_files() {
     let settings = when.settings.as_ref().unwrap();
     assert_eq!(settings["mode"], [text("debug"), text("release")]);
     assert_eq!(settings["jobs"], [Json::Number(4.0)]);
-    assert_eq!(plugin.problems.len(), 17);
+    assert_eq!(
+        when.git_hosts.as_deref().unwrap(),
+        ["github.com", "*.gitlab*", "${setting:host}"]
+    );
+    assert_eq!(plugin.problems.len(), 19);
 }
 
 #[test]

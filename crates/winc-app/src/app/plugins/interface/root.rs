@@ -1,4 +1,5 @@
-//! 在后台检查项目根目录下存在哪些 `projectFiles` 路径，并查找输入的候选默认值。
+//! 在后台检查项目根目录下存在哪些 `projectFiles` 路径，查找输入的候选默认值，并读取项目所在
+//! 仓库远程地址中的主机。
 
 use std::collections::HashMap;
 
@@ -11,7 +12,8 @@ use super::*;
 /// 一次检查最多列出的目录数。
 const MAX_LISTED_DIRECTORIES: usize = 256;
 
-/// 在后台检查的项目根目录：存在的路径模式、候选路径的匹配及检查时列出过的目录。
+/// 在后台检查的项目根目录：存在的路径模式、候选路径的匹配、检查时列出过的目录及仓库远程地址
+/// 中的主机。
 #[derive(Debug)]
 pub struct RootEntries {
     root: PathBuf,
@@ -19,12 +21,22 @@ pub struct RootEntries {
     matched: HashSet<String>,
     found: CandidateMatches,
     listed: HashSet<PathBuf>,
+    /// 未要求读取时为 `None`。
+    git_hosts: Option<Vec<String>>,
 }
 
 impl WindowInterface {
     pub(super) fn root_names(&self, root: Option<&Path>) -> Option<&HashSet<String>> {
         let entries = self.root.as_ref()?;
         (root == Some(entries.root.as_path())).then_some(&entries.matched)
+    }
+
+    /// 返回 `root` 所在仓库远程地址中的主机，尚未读取或读取的是其他目录时为 `None`。
+    pub(super) fn root_git_hosts(&self, root: Option<&Path>) -> Option<&[String]> {
+        let entries = self.root.as_ref()?;
+        (root == Some(entries.root.as_path()))
+            .then_some(entries.git_hosts.as_deref())
+            .flatten()
     }
 
     /// 返回 `root` 下候选路径的匹配，尚未检查或检查的是其他目录时为 `None`。
@@ -128,6 +140,12 @@ impl App {
             .is_some_and(|all| all.interface.tracks_root())
     }
 
+    /// 是否有显示条件使用 `gitHosts`，仓库配置改变时需要重新读取远程地址。
+    pub(in crate::app) fn plugin_tracks_git_hosts(&self) -> bool {
+        self.contributions()
+            .is_some_and(|all| all.interface.git_hosts)
+    }
+
     /// 变化涉及上次检查列出过的目录或其中的一项时重新检查。
     pub(in crate::app) fn plugin_root_changed(&mut self, rescan: bool, paths: &[PathBuf]) {
         if !self.plugin_tracks_root() {
@@ -160,6 +178,7 @@ impl App {
         let ui = &mut plugins.interface;
         let patterns = plugins.active.interface.project_files.clone();
         let candidates = plugins.active.interface.candidates.clone();
+        let git_hosts = plugins.active.interface.git_hosts;
         let root = self
             .editor
             .root()
@@ -179,15 +198,18 @@ impl App {
         ui.root_requested = Some((root.to_path_buf(), requested));
         ui.root_patterns.clone_from(&patterns);
         ui.root_candidates.clone_from(&candidates);
+        ui.root_git_hosts = git_hosts;
         let root = root.to_path_buf();
         let load = move || {
             let (matched, found, listed) = scan(&root, &patterns, &candidates);
+            let git_hosts = git_hosts.then(|| winc_editor::git::remote_hosts(&root));
             RootEntries {
                 root,
                 requested,
                 matched,
                 found,
                 listed,
+                git_hosts,
             }
         };
         if let Some(proxy) = self.link.proxy.clone() {

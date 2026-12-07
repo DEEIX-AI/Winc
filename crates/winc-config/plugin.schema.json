@@ -76,6 +76,13 @@
       "type": "array",
       "items": { "type": "string" }
     },
+    "gitHosts": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^([a-z0-9.*-]+|\\$\\{setting:[^${}]+\\})$"
+      }
+    },
     "pathDefault": {
       "anyOf": [
         { "type": "string" },
@@ -598,6 +605,10 @@
           "description": "Paths in the project folder. * matches any text within a segment.",
           "$ref": "#/$defs/stringList"
         },
+        "gitHosts": {
+          "description": "Hosts of the remotes of the project's git repository: origin if it exists, otherwise every remote. A host pattern in lowercase where * matches any text within the host, or ${setting:<id>} naming a string setting of this plugin whose URL or host is compared exactly.",
+          "$ref": "#/$defs/gitHosts"
+        },
         "settings": {
           "description": "Plugin setting keys and the values that satisfy the condition.",
           "$ref": "#/$defs/valueMap"
@@ -632,6 +643,10 @@
         "projectFiles": {
           "description": "Paths in the project folder. * matches any text within a segment.",
           "$ref": "#/$defs/stringList"
+        },
+        "gitHosts": {
+          "description": "Hosts of the remotes of the project's git repository: origin if it exists, otherwise every remote. A host pattern in lowercase where * matches any text within the host, or ${setting:<id>} naming a string setting of this plugin whose URL or host is compared exactly.",
+          "$ref": "#/$defs/gitHosts"
         },
         "settings": {
           "description": "Plugin setting keys and the values that satisfy the condition.",

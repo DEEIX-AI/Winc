@@ -31,8 +31,8 @@ pub struct Changes {
     ///
     /// 为 `true` 时 `paths` 不完整（此后的路径不再记录），调用方应当整个重新扫描，不依赖 `paths`。
     pub rescan: bool,
-    /// 某个 `.git` 本身，或其中的 `HEAD`、`index`、`packed-refs`、`refs/` 是否变了：提交、
-    /// 暂存、切换分支以及新建、删除仓库等操作，Git 模块据此刷新或重新查找仓库。
+    /// 某个 `.git` 本身，或其中的 `HEAD`、`index`、`packed-refs`、`config`、`refs/` 是否变了：
+    /// 提交、暂存、切换分支、改动远程以及新建、删除仓库等操作，Git 模块据此刷新或重新查找仓库。
     ///
     /// 这些路径不在 `paths` 里。
     pub git: bool,
@@ -74,7 +74,10 @@ impl Pending {
             if self.track_root_entries && (path == base || path.parent() == Some(base)) {
                 self.root_entries_changed = true;
             }
-            if git_state(&path) {
+            // 另外监视的公共 Git 目录不一定以 `.git` 结尾（子模块），其中的 `config` 同样算。
+            let outside_config = (self.git_dir.as_deref())
+                .is_some_and(|dir| path.parent() == Some(dir) && path.ends_with("config"));
+            if git_state(&path) || outside_config {
                 self.git = true;
                 self.repository |= path.file_name() == Some(std::ffi::OsStr::new(".git"));
             } else if (self.git_dir.as_ref()).is_some_and(|dir| path.starts_with(dir)) {
@@ -349,8 +352,8 @@ impl Watcher {
 }
 
 /// `path` 是不是某个 `.git` 目录（打开的目录里可能有多个仓库）里记录仓库状态的文件：`HEAD`、
-/// `index`、`packed-refs`、`refs/` 下的文件，以及 `worktrees/<名字>/` 下各工作树自己的 `HEAD`、
-/// `index`；或者是 `.git` 本身。
+/// `index`、`packed-refs`、`config`、`refs/` 下的文件，以及 `worktrees/<名字>/` 下各工作树自己的
+/// `HEAD`、`index`，或者是 `.git` 本身。
 ///
 /// 新建仓库时 `.git` 中的文件可能在监视建立之前就已写好，因此 `.git` 本身的出现、消失也算。
 /// `index.lock` 这类临时文件不算，操作完成时正式的文件会再变一次。
@@ -367,7 +370,7 @@ fn git_state(path: &Path) -> bool {
     };
     let mut parts = relative.components().map(|c| c.as_os_str());
     match parts.next().and_then(|c| c.to_str()) {
-        Some("HEAD" | "index" | "packed-refs") => parts.next().is_none(),
+        Some("HEAD" | "index" | "packed-refs" | "config") => parts.next().is_none(),
         Some("worktrees") => {
             let file = parts.nth(1).and_then(|c| c.to_str());
             matches!(file, Some("HEAD" | "index")) && parts.next().is_none()

@@ -26,6 +26,7 @@ fn platforms_condition_waits_for_the_remote_system_and_follows_it() {
             windows: platform == Some(Platform::Windows),
             windows_name: None,
             root: None,
+            git_hosts: None,
             remote: true,
             platform,
         };

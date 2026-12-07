@@ -1,4 +1,5 @@
-//! 插件 `when` 条件：设置取值、远端项目、运行主机的系统、嵌套的项目路径、命令条件与对话框行条件。
+//! 插件 `when` 条件：设置取值、远端项目、运行主机的系统、嵌套的项目路径、仓库远程的主机、命令条件
+//! 与对话框行条件。
 
 use std::collections::BTreeMap;
 
@@ -114,6 +115,63 @@ fn plugin_when_follows_settings_remote_platforms_nested_project_files_and_comman
     assert_eq!(titles(&mut app, ButtonLocation::TabBar), ["Here", "Ship"]);
     let ship = &app.plugin_commands()[0];
     assert!(app.plugin_command_context().available(ship));
+    delete_for_test(&dir).unwrap();
+}
+
+/// `gitHosts` 按仓库配置中 `origin` 的主机判断，配置改变后重新读取，设置引用按设置的当前值比较。
+#[test]
+fn plugin_when_follows_git_hosts_of_the_origin() {
+    let dir = search_folder("plugin-when-git-hosts");
+    let plugins = dir.join("plugins");
+    manifest(
+        &plugins,
+        "hosts",
+        r#"{
+            "id":"acme.hosts","name":"Hosts","version":"1.0.0","winc":">=0.2.0",
+            "contributes":{
+                "settings":[{"key":"instanceUrl","title":"Instance","type":"string",
+                             "default":""}],
+                "buttons":[
+                    {"command":"selectAll","where":"statusBar","title":"GitHub",
+                     "when":{"gitHosts":["github.com"]}},
+                    {"command":"selectAll","where":"statusBar","title":"GitLab",
+                     "when":{"gitHosts":["gitlab.com","${setting:instanceUrl}"]}}
+                ]
+            }
+        }"#,
+    );
+    let git = dir.join(".git");
+    winc_backend::fs::create_dir_all(&git).unwrap();
+    winc_backend::fs::write(git.join("HEAD"), b"ref: refs/heads/main\n").unwrap();
+    let config = |origin: &str| {
+        let text = format!(
+            "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = \"{origin}\" # origin\n\
+             [remote \"upstream\"]\n\turl = https://gitlab.com/acme/tool.git\n"
+        );
+        winc_backend::fs::write(git.join("config"), text.as_bytes()).unwrap();
+    };
+    config("git@github.com:acme/tool.git");
+    let mut app = app_with(&dir, false);
+    app.open_path(&dir.join("short.rs"));
+    load(&mut app, &plugins, "acme.hosts", &[]);
+    assert_eq!(status_titles(&mut app), ["GitHub"]);
+
+    config("https://git.example.com:8443/acme/tool.git");
+    app.apply_changes(winc_editor::Changes {
+        git: true,
+        ..Default::default()
+    });
+    assert!(status_titles(&mut app).is_empty());
+
+    app.config.plugins_settings.insert(
+        "acme.hosts".into(),
+        BTreeMap::from([(
+            "instanceUrl".into(),
+            Json::String("https://Git.Example.com/".into()),
+        )]),
+    );
+    app.refresh_plugins();
+    assert_eq!(status_titles(&mut app), ["GitLab"]);
     delete_for_test(&dir).unwrap();
 }
 

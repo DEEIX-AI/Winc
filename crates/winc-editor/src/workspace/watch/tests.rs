@@ -31,6 +31,7 @@ fn only_repository_state_files_count_as_git_changes() {
         ".git/HEAD",
         ".git/index",
         ".git/packed-refs",
+        ".git/config",
         ".git/refs/heads/main",
         ".git/worktrees/feat/HEAD",
         ".git/worktrees/feat/index",

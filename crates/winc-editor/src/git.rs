@@ -40,6 +40,8 @@ pub use discover::{
     scan_repositories,
 };
 mod history;
+mod hosts;
+pub use hosts::{address_host, remote_host, remote_hosts};
 mod line_counts;
 pub use line_counts::{LineCounts, UntrackedLines};
 mod locate;

@@ -45,7 +45,7 @@ pub(crate) use settings::valid_key;
 pub use settings::{Setting, SettingType, expand_home, setting_text};
 pub use snippets::{Keybinding, KeybindingTarget, SnippetFile, SnippetSpec, parse_snippets};
 pub use variables::{ContextVariable, Reference, references, substitute, tool_command};
-pub use when::{MAX_PROJECT_FILE_SEGMENTS, When, segment_matches};
+pub use when::{MAX_PROJECT_FILE_SEGMENTS, When, git_host_setting, segment_matches};
 
 /// 插件清单及其中可以使用的贡献。
 #[derive(Debug, Clone)]
@@ -296,6 +296,20 @@ impl Plugin {
             }
         }
         Ok(plugin)
+    }
+
+    /// 返回快捷键、菜单、按钮、命令、保存时运行与对话框行的全部显示条件。
+    pub fn conditions(&self) -> impl Iterator<Item = &When> {
+        let keys = self.keybindings.iter().map(|binding| &binding.when);
+        let menus = self.menus.iter().map(|menu| &menu.when);
+        let buttons = self.buttons.iter().map(|button| &button.when);
+        let commands = self
+            .commands
+            .iter()
+            .flat_map(|command| std::iter::once(&command.when).chain(command.run_on_save.as_ref()));
+        let rows =
+            (self.dialogs.iter()).flat_map(|dialog| dialog.fields.iter().map(DialogField::when));
+        keys.chain(menus).chain(buttons).chain(commands).chain(rows)
     }
 
     /// 按界面语言 `locale` 和翻译表集合解析清单中的全部可本地化字段。

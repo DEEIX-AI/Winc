@@ -472,6 +472,9 @@ impl Contributions {
             platform,
         );
         out.interface.project_files.extend(patterns);
+        out.interface.git_hosts = source_plugins
+            .clone()
+            .any(|(_, _, plugin, _)| plugin.conditions().any(|when| when.git_hosts.is_some()));
         out.on_save = out
             .commands
             .iter()

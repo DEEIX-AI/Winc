@@ -101,7 +101,7 @@ config-plugin-unknown-permission = Unknown plugin permission: { $permission }
 config-plugin-invalid-entry = Invalid entry { $index } in { $field }
 config-plugin-invalid-command-field = Invalid { $field } in command entry { $index }
 config-plugin-secret-reference = A secret can only be referenced in env, not in { $field }: { $command }
-config-plugin-when-setting = The when condition in { $field } uses an unknown or secret setting, or a value of the wrong type: { $entry }
+config-plugin-when-setting = The when condition in { $field } uses an unknown or secret setting, a value of the wrong type, or a gitHosts setting that is not a string setting: { $entry }
 
 config-plugin-unknown-setting = { $field }: Unknown setting { $key }
 config-plugin-unknown-input = { $field }: Unknown input { $key }
