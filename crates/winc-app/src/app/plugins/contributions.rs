@@ -12,7 +12,11 @@ use super::syntax::{CatalogSyntax, SyntaxPlan, WindowLanguages, collect_language
 use super::*;
 use crate::theme::ThemeEntry;
 
-type ToolTable<T> = BTreeMap<&'static str, Vec<(Platforms, T, Arc<str>)>>;
+/// 各语言的插件工具：适用的系统、工具、来源插件的名称，以及插件指定的存放程序的目录。
+type ToolTable<T> = BTreeMap<&'static str, Vec<(Platforms, T, Arc<str>, Bins)>>;
+
+/// 插件指定的存放程序的目录（`localBin`），没有指定时为 `None`。
+pub(in crate::app) type Bins = Option<Arc<[String]>>;
 
 /// 当前窗口允许使用的插件贡献。
 #[derive(Debug, Default, PartialEq)]
@@ -102,14 +106,14 @@ fn repeated(field: &str, target: &str) -> String {
 fn insert_tool<T>(
     map: &mut ToolTable<T>,
     id: &'static str,
-    platforms: Platforms,
+    (platforms, bins): (Platforms, Bins),
     value: T,
     source: Arc<str>,
 ) -> Result<(), bool> {
     let entries = map.entry(id).or_default();
     let mut available = platforms;
     let mut same = true;
-    for (used, _, earlier) in entries.iter() {
+    for (used, _, earlier, _) in entries.iter() {
         if platforms.without(*used) != platforms {
             same &= Arc::ptr_eq(earlier, &source);
         }
@@ -117,7 +121,7 @@ fn insert_tool<T>(
     }
     let overlap = available != platforms;
     if !available.is_empty() {
-        entries.push((available, value, source));
+        entries.push((available, value, source, bins));
     }
     if overlap { Err(same) } else { Ok(()) }
 }
@@ -129,8 +133,17 @@ fn tool_on<'a, T>(
 ) -> Option<(&'a T, &'a str)> {
     map.get(id)?
         .iter()
-        .find(|(platforms, _, _)| matches_platform(*platforms, platform))
-        .map(|(_, command, source)| (command, source.as_ref()))
+        .find(|(platforms, ..)| matches_platform(*platforms, platform))
+        .map(|(_, command, source, _)| (command, source.as_ref()))
+}
+
+/// 返回插件为语言 `id` 在 `platform` 上的工具指定的存放程序的目录。
+fn bins_on<T>(map: &ToolTable<T>, id: &str, platform: Option<Platform>) -> Bins {
+    let entries = map.get(id)?;
+    let entry = entries
+        .iter()
+        .find(|(platforms, ..)| matches_platform(*platforms, platform));
+    entry?.3.clone()
 }
 
 fn uncovered(field: &str, command: &str) -> String {
@@ -490,24 +503,15 @@ impl Contributions {
                         continue;
                     };
                     let source = Arc::clone(&source);
+                    let place = (tool.platforms, tool.local_bin.as_deref().map(Arc::from));
                     let inserted = match field {
-                        "languageServers" => insert_tool(
-                            &mut out.lsp,
-                            language.id,
-                            tool.platforms,
-                            vec![command],
-                            source,
-                        ),
-                        "formatters" => insert_tool(
-                            &mut out.format,
-                            language.id,
-                            tool.platforms,
-                            command,
-                            source,
-                        ),
-                        _ => {
-                            insert_tool(&mut out.fix, language.id, tool.platforms, command, source)
+                        "languageServers" => {
+                            insert_tool(&mut out.lsp, language.id, place, vec![command], source)
                         }
+                        "formatters" => {
+                            insert_tool(&mut out.format, language.id, place, command, source)
+                        }
+                        _ => insert_tool(&mut out.fix, language.id, place, command, source),
                     };
                     if let Err(same) = inserted {
                         let report = if same { repeated } else { conflict };
@@ -588,6 +592,12 @@ impl Contributions {
     ) -> Option<(&Vec<String>, &str)> {
         tool_on(&self.lsp, id, program_platform(path))
     }
+
+    /// 插件语言服务器指定的全部存放程序的目录。
+    pub(in crate::app) fn lsp_bins(&self) -> impl Iterator<Item = &[String]> {
+        let entries = self.lsp.values().flatten();
+        entries.filter_map(|(.., bins)| bins.as_deref())
+    }
 }
 
 impl App {
@@ -611,6 +621,29 @@ impl App {
     ) -> Option<(&String, &str)> {
         self.contributions()?
             .tool(task, language, program_platform(path))
+    }
+
+    /// 返回插件为语言 `language` 的修复或格式化工具指定的存放程序的目录，`path` 决定所在的系统。
+    pub(in crate::app) fn plugin_bins_at(
+        &self,
+        task: Task,
+        language: &str,
+        path: Option<&Path>,
+    ) -> Bins {
+        let active = self.contributions()?;
+        let table = match task {
+            Task::Format => &active.format,
+            Task::Fix => &active.fix,
+        };
+        bins_on(table, language, program_platform(path))
+    }
+
+    /// 返回插件为语言 `id` 的语言服务器指定的存放程序的目录，`path` 决定所在的系统。
+    pub(in crate::app) fn plugin_lsp_bins_at(&self, id: &str, path: Option<&Path>) -> Bins {
+        if self.config.lsp_commands.contains_key(id) {
+            return None;
+        }
+        bins_on(&self.contributions()?.lsp, id, program_platform(path))
     }
 
     pub(in crate::app) fn plugin_folder(&self) -> Option<&Path> {

@@ -60,7 +60,7 @@ pub(crate) use community::{
 };
 use contributions::Contributions;
 pub(crate) use contributions::PluginCommand;
-pub(in crate::app) use contributions::lsp_commands_for;
+pub(in crate::app) use contributions::{Bins, lsp_commands_for};
 pub use docs::PluginDocEvent;
 #[cfg(test)]
 pub(crate) use docs::{MAX_DOC_BYTES, MAX_OVERVIEW_BYTES};

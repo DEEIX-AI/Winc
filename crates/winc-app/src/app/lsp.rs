@@ -257,6 +257,8 @@ impl App {
             return;
         }
         let configured = configured.cloned();
+        let bins = plugin.then(|| self.plugin_lsp_bins_at(language, Some(path)));
+        let bins = bins.flatten();
         let path = path.clone();
         let folder = folder.map(PathBuf::from);
         self.lsp.pending.insert(id, (path.clone(), language));
@@ -280,7 +282,7 @@ impl App {
                     let server = root.and_then(|root| {
                         let resolved = match command {
                             Some(command) if plugin => {
-                                shell.lsp_plugin_program(language, &root, command)
+                                shell.lsp_plugin_program(language, &root, command, bins.as_deref())
                             }
                             _ => shell.lsp_program(language, &root, command),
                         };

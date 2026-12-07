@@ -13,7 +13,8 @@ mod tools;
 pub use crate::tools::shell::Cancel;
 pub use install::{guide as install_guide, knows as knows_how_to_install};
 pub use place::ToolPlace;
-pub use tools::{Auto, PRESETS, Preset, Survey, presets, presets_for};
+pub(crate) use tools::find_in_bins;
+pub use tools::{Auto, PRESETS, Preset, Survey, in_local_bin, presets, presets_for};
 
 /// 把可以任选其一的工具名写成一句话中的并列项：最后两个之间写「或」，其余用顿号（英文逗号）。
 pub fn tool_list(names: &[&str]) -> String {
@@ -240,6 +241,8 @@ impl Plan {
 
     /// 为插件指定的命令创建计划。
     ///
+    /// `bins` 是插件指定的存放程序的目录，为 `None` 时查看默认的目录。
+    ///
     /// # Errors
     ///
     /// 命令无法解析或不适用于文档时返回错误。
@@ -249,8 +252,9 @@ impl Plan {
         file: &Path,
         root: Option<&Path>,
         command: &str,
+        bins: Option<&[String]>,
     ) -> Result<Plan, FormatError> {
-        Survey::default().plan_plugin(task, language, file, root, command)
+        Survey::default().plan_plugin(task, language, file, root, command, bins)
     }
 
     /// 用 `command` 创建格式化 `file` 的计划。
@@ -267,8 +271,12 @@ impl Plan {
         file: &Path,
         root: Option<&Path>,
         survey: Option<&mut Survey>,
-        plugin: bool,
+        origin: Origin<'_>,
     ) -> Result<Plan, FormatError> {
+        let (plugin, bins) = match origin {
+            Origin::Settings => (false, None),
+            Origin::Plugin(bins) => (true, bins),
+        };
         let dir = file.parent().unwrap_or(Path::new("/"));
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let mut args = command::split(command, home.as_deref()).map_err(FormatError::Failed)?;
@@ -286,9 +294,9 @@ impl Plan {
             None
         };
         let program = program.unwrap_or_else(|| {
-            match survey
-                .and_then(|survey| tools::find_in_project_mode(survey, name, dir, exact_program))
-            {
+            match survey.and_then(|survey| {
+                tools::find_in_project_mode(survey, name, dir, exact_program, bins)
+            }) {
                 Some((path, folder)) => Program::Project {
                     path,
                     folder,
@@ -344,8 +352,15 @@ impl Plan {
                 // 预设的命令都是预先写好的，一定能拆分。使用系统中安装的程序，不去项目里找
                 // （项目自带的程序运行前必须先询问用户）。
                 let auto = Some((preset.name, None));
-                let mut plan =
-                    Plan::with_command(preset.command, auto, &self.file, None, None, false).ok()?;
+                let mut plan = Plan::with_command(
+                    preset.command,
+                    auto,
+                    &self.file,
+                    None,
+                    None,
+                    Origin::Settings,
+                )
+                .ok()?;
                 plan.range = self.range.clone();
                 plan.language = self.language;
                 plan.task = self.task;
@@ -456,10 +471,12 @@ impl Survey {
         root: Option<&Path>,
         configured: Option<&str>,
     ) -> Result<Plan, FormatError> {
-        self.plan_mode(task, language, file, root, configured, false)
+        self.plan_mode(task, language, file, root, configured, Origin::Settings)
     }
 
     /// 选择插件指定的工具，共用本次项目文件查询。
+    ///
+    /// `bins` 是插件指定的存放程序的目录，为 `None` 时查看默认的目录。
     ///
     /// # Errors
     ///
@@ -471,8 +488,10 @@ impl Survey {
         file: &Path,
         root: Option<&Path>,
         command: &str,
+        bins: Option<&[String]>,
     ) -> Result<Plan, FormatError> {
-        self.plan_mode(task, language, file, root, Some(command), true)
+        let origin = Origin::Plugin(bins);
+        self.plan_mode(task, language, file, root, Some(command), origin)
     }
 
     fn plan_mode(
@@ -482,7 +501,7 @@ impl Survey {
         file: &Path,
         root: Option<&Path>,
         configured: Option<&str>,
-        plugin: bool,
+        origin: Origin<'_>,
     ) -> Result<Plan, FormatError> {
         if language.id == "text" {
             return Err(FormatError::Unavailable(
@@ -520,12 +539,21 @@ impl Survey {
         };
         // 运行前才确定工具时，使用系统中安装的程序，不在项目中查找（见 `Plan::settle`）。
         let survey = guesses.is_empty().then_some(self);
-        let mut plan = Plan::with_command(command, auto, file, root, survey, plugin)?;
+        let mut plan = Plan::with_command(command, auto, file, root, survey, origin)?;
         plan.language = language.name;
         plan.task = task;
         plan.guesses = guesses;
         Ok(plan)
     }
+}
+
+/// 命令的来源。
+#[derive(Debug, Clone, Copy)]
+enum Origin<'a> {
+    /// 用户设置或预设。
+    Settings,
+    /// 插件，附带插件指定的存放程序的目录。
+    Plugin(Option<&'a [String]>),
 }
 
 /// 拆分后的命令 `args` 是否把 `{file}` 当成要处理的文件，见 [`Plan::reads_file_from_disk`]。

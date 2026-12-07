@@ -12,6 +12,7 @@ use winc_i18n::t;
 
 use super::*;
 
+use crate::app::plugins::Bins;
 use crate::app::scroll::set_scroll_line;
 
 /// 手动格式化、修复的最长等待时间。
@@ -128,6 +129,8 @@ pub(in crate::app) struct CommitTool {
     /// 设置中写的命令：项目设置优先于用户设置。
     configured: Option<String>,
     plugin: bool,
+    /// 插件指定的存放程序的目录。
+    bins: Bins,
     /// 项目设置中写的命令。
     project: Option<String>,
 }
@@ -148,7 +151,8 @@ impl CommitTool {
         let configured = self.configured.as_deref();
         let mut plan = match configured {
             Some(command) if self.plugin => {
-                survey.plan_plugin(self.task, self.language, path, root, command)
+                let bins = self.bins.as_deref();
+                survey.plan_plugin(self.task, self.language, path, root, command, bins)
             }
             _ => survey.plan(self.task, self.language, path, root, configured),
         }
@@ -180,7 +184,8 @@ struct Launch {
     root: Option<PathBuf>,
     /// 项目设置中为这种语言写的命令。
     project: Option<String>,
-    plugin: Option<(&'static str, String)>,
+    /// 插件提供的工具：语言、命令和插件指定的存放程序的目录。
+    plugin: Option<(&'static str, String, Bins)>,
 }
 
 /// 后台为一次格式化选好的工具，或选不出的原因。
@@ -309,12 +314,14 @@ impl App {
         let (configured, project, plugin) =
             self.format_command_at(task, language.id, project, Some(path));
         let (configured, project) = (configured.cloned(), project.cloned());
+        let bins = plugin.and_then(|_| self.plugin_bins_at(task, language.id, Some(path)));
         Some(CommitTool {
             task,
             language,
             configured,
             project,
             plugin: plugin.is_some(),
+            bins,
         })
     }
 
@@ -503,7 +510,9 @@ impl App {
             project.as_ref(),
             doc.path.as_deref().or(root.as_deref()),
         );
-        let plugin = plugin.map(|command| (language.id, command.clone()));
+        let place = doc.path.as_deref().or(root.as_deref());
+        let bins = plugin.and_then(|_| self.plugin_bins_at(task, language.id, place));
+        let plugin = plugin.map(|command| (language.id, command.clone(), bins));
         let configured = configured.cloned();
         let project = project.cloned();
         let path = match doc.path.clone() {
@@ -547,7 +556,9 @@ impl App {
         self.spawn_blocking_then(UserEvent::FormatPlanned, move || {
             let root = launch.root.as_deref();
             let plan = match &launch.plugin {
-                Some((_, command)) => Plan::for_plugin(task, language, &path, root, command),
+                Some((_, command, bins)) => {
+                    Plan::for_plugin(task, language, &path, root, command, bins.as_deref())
+                }
                 None => Plan::for_task(task, language, &path, root, configured.as_deref()),
             }
             .and_then(|plan| fit(plan, &launch, &formatter));
@@ -562,7 +573,7 @@ impl App {
     ///
     /// 用户不允许运行项目自带的工具或项目设置中的命令，或无法弹出询问时返回 [`FormatError`]。
     fn launch(&mut self, launch: Launch, mut plan: Plan) -> Result<(), FormatError> {
-        if let Some((language, command)) = &launch.plugin
+        if let Some((language, command, _)) = &launch.plugin
             && (launch.root.as_deref() != self.editor.root()
                 || self
                     .plugin_tool_at(

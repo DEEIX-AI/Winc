@@ -15,13 +15,14 @@ use winc_syntax::Language;
 
 use crate::app::Focus;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuLabel, add_language_menu};
+use crate::app::plugins::Bins;
 use crate::app::settings::FormatRow;
 use crate::layout::{Setting, SettingsPage};
 
 use super::*;
 
-/// 插件服务器运行所在的目录及当时识别出的系统。
-type PluginHost = (PathBuf, Option<winc_config::plugin::Platform>);
+/// 插件服务器运行所在的目录、当时识别出的系统和插件指定的存放程序的目录。
+type PluginHost = (PathBuf, Option<winc_config::plugin::Platform>, Bins);
 
 /// 服务器检查按语言、配置的命令和插件运行的位置区分。
 type CheckKey = (&'static str, Option<String>, Option<PluginHost>);
@@ -149,6 +150,7 @@ impl App {
             (
                 folder.unwrap_or(Path::new(".")).to_path_buf(),
                 crate::app::plugins::program_platform(folder),
+                self.plugin_lsp_bins_at(id, folder),
             )
         })
     }
@@ -191,9 +193,9 @@ impl App {
             let result = known
                 .entry(same)
                 .or_insert_with(|| match (&key.1, &key.2) {
-                    (Some(command), Some((folder, _))) => LspCheck {
+                    (Some(command), Some((folder, _, bins))) => LspCheck {
                         program: shell
-                            .lsp_plugin_program(key.0, folder, command)
+                            .lsp_plugin_program(key.0, folder, command, bins.as_deref())
                             .map(|(program, _)| program)
                             .map_err(|error| error.to_string()),
                         server: winc_lsp::server_with_command(key.0, command),

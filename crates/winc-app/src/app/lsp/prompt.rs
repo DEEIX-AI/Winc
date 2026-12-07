@@ -59,15 +59,25 @@ impl App {
     /// 是否不经询问直接启动 `key`：模块开启，项目未设为不再询问，且用户为该项目启用过同一服务器
     /// 或设置为启动所有项目的语言服务器。
     ///
-    /// 上次启动失败或异常退出的服务器不再自动启动，避免每打开一个文件就重试一次；由用户启动或
-    /// 重新启动时再次尝试。
+    /// 在插件指定的存放程序的目录中找到的程序来自项目，只在用户为该项目启用过时自动启动。上次
+    /// 启动失败或异常退出的服务器不再自动启动，避免每打开一个文件就重试一次。由用户启动或重新
+    /// 启动时再次尝试。
     pub(super) fn auto_starts_lsp(&self, key: &ServerKey) -> bool {
         self.lsp_enabled()
             && !self.state.lsp_ignored.contains(&key.root)
-            && (self.config.lsp_auto_start == Some(true)
+            && (self.config.lsp_auto_start == Some(true) && !self.project_lsp_program(key)
                 || self.state.lsp_approved.contains(&key.record()))
             && !(self.link.shared.lsp.borrow().get(key))
                 .is_some_and(|server| server.client.is_none() && server.error.is_some())
+    }
+
+    /// `key` 的程序是否位于服务器根目录或其上级目录中插件指定的存放程序的目录里。
+    fn project_lsp_program(&self, key: &ServerKey) -> bool {
+        let Some(active) = self.contributions() else {
+            return false;
+        };
+        let program = winc_editor::shell::lsp_local_path(&key.root, &key.program);
+        (active.lsp_bins()).any(|bins| winc_editor::format::in_local_bin(&program, &key.root, bins))
     }
 
     /// 记下用户为该项目启用了 `key`，之后需要时直接启动。

@@ -13,7 +13,7 @@ use winc_backend::remote::{self, Exec, Running, Stopper};
 use winc_i18n::t;
 use winc_lsp::{Control, Exit, Launch, Spawned};
 
-use super::{Error, ErrorKind, Shell, split_command, split_for_host};
+use super::{Error, ErrorKind, Shell, names_a_path, split_command, split_for_host};
 use crate::tools::{remote_env, wsl};
 
 /// 语言服务器所在的主机。
@@ -117,6 +117,9 @@ impl Shell {
 
     /// 在项目所在主机上解析插件的语言服务器命令。
     ///
+    /// 插件给出 `bins` 时，先在服务器根目录 `root` 及其各级上级目录中按这些目录查找程序，找不到
+    /// 再按 `PATH` 查找。
+    ///
     /// # Errors
     ///
     /// 命令无法解析或找不到程序时返回错误。
@@ -125,7 +128,11 @@ impl Shell {
         language: &str,
         root: &Path,
         configured: &str,
+        bins: Option<&[String]>,
     ) -> io::Result<(PathBuf, Vec<String>)> {
+        if let Some(found) = bins.and_then(|bins| local_bin_program(root, configured, bins)) {
+            return Ok(found);
+        }
         self.lsp_program_mode(language, root, Some(configured), true)
     }
 
@@ -261,6 +268,43 @@ impl Shell {
             }
         }
     }
+}
+
+/// 在服务器根目录 `root` 及其各级上级目录中按插件指定的目录 `bins` 查找命令 `configured` 的
+/// 程序，返回程序在服务器所在主机上的路径和参数。命令无法解析、程序写成路径或没有找到时返回
+/// `None`。
+fn local_bin_program(
+    root: &Path,
+    configured: &str,
+    bins: &[String],
+) -> Option<(PathBuf, Vec<String>)> {
+    let place = LspPlace::of(root);
+    let windows = match &place {
+        LspPlace::Local => cfg!(windows),
+        LspPlace::Wsl(_) => false,
+        LspPlace::Remote(at) => remote_env::on_windows(&at.target),
+    };
+    let (name, args) = split_for_host(configured, Some(windows)).ok()?;
+    if names_a_path(&name, windows) {
+        return None;
+    }
+    let name = match windows {
+        true => winc_config::plugin::windows_program(&name).into_owned(),
+        false => name,
+    };
+    let found = crate::tools::format::find_in_bins(&name, root, bins, windows)?;
+    let program = match place {
+        LspPlace::Local => found,
+        LspPlace::Wsl(_) => PathBuf::from(wsl::locate_here(&found)?.path),
+        LspPlace::Remote(_) => {
+            let wire = winc_backend::locate(&found)?.path;
+            match windows {
+                true => PathBuf::from(winc_backend::host_path::windows_text(&wire)?),
+                false => PathBuf::from(String::from_utf8(wire).ok()?),
+            }
+        }
+    };
+    Some((program, args))
 }
 
 /// 在 `root` 所在的远端主机上启动保持标准输入打开的 `exec`，作为语言服务器的进程。

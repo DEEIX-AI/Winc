@@ -168,7 +168,11 @@ impl App {
         let wanted: Vec<_> = wanted
             .into_iter()
             .filter(|key| !plans.plans.contains_key(key))
-            .filter_map(|key| Some((self.editor.find_language(key.1)?, key)))
+            .filter_map(|key| {
+                let folder = self.plugin_folder();
+                let bins = (key.3).then(|| self.plugin_bins_at(key.0, key.1, folder));
+                Some((self.editor.find_language(key.1)?, key, bins.flatten()))
+            })
             .collect();
         if wanted.is_empty() {
             return;
@@ -186,11 +190,12 @@ impl App {
             let mut survey = Survey::default();
             let mut checked = HashMap::new();
             let chosen = (wanted.into_iter())
-                .map(|(language, key)| {
+                .map(|(language, key, bins)| {
                     let (task, _, command, plugin) = &key;
                     let plan = match command {
                         Some(command) if *plugin => {
-                            survey.plan_plugin(*task, language, &file, root.as_deref(), command)
+                            let (root, bins) = (root.as_deref(), bins.as_deref());
+                            survey.plan_plugin(*task, language, &file, root, command, bins)
                         }
                         _ => {
                             survey.plan(*task, language, &file, root.as_deref(), command.as_deref())

@@ -137,6 +137,9 @@ pub struct Tool {
     pub platforms: Platforms,
     /// 格式化命令条目要求该语言保存时是否先格式化（`formatOnSave`），其他条目为 `None`。
     pub format_on_save: Option<bool>,
+    /// 先于 `PATH` 查找程序的项目目录，相对于文件所在目录及其各级上级目录。未声明时格式化与
+    /// 修复命令使用默认的目录，语言服务器不在项目中查找。
+    pub local_bin: Option<Vec<String>>,
 }
 
 impl Plugin {
@@ -676,13 +679,33 @@ fn tool(
     } else {
         None
     };
+    let local_bin = match item.get("localBin") {
+        Some(_) => {
+            let bins = strings(item, "localBin")?;
+            if bins.len() > MAX_LOCAL_BINS {
+                return Err(Issue::from(Reason::TooMany(MAX_LOCAL_BINS)).at("localBin"));
+            }
+            for (index, bin) in bins.iter().enumerate() {
+                if bin.contains("${") || relative_path(bin).is_none() {
+                    let issue = Issue::from(Reason::BadPath(bin.clone()));
+                    return Err(issue.index(index).at("localBin"));
+                }
+            }
+            Some(bins)
+        }
+        None => None,
+    };
     Ok(Tool {
         language,
         command,
         platforms,
         format_on_save,
+        local_bin,
     })
 }
+
+/// 工具 `localBin` 最多列出的目录数。
+const MAX_LOCAL_BINS: usize = 8;
 
 #[cfg(test)]
 mod tests;

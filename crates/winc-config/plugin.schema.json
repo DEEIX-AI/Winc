@@ -382,6 +382,16 @@
         "platforms": {
           "description": "Systems the tool runs on.",
           "$ref": "#/$defs/platforms"
+        },
+        "localBin": {
+          "description": "Project folders searched for the program before PATH, such as node_modules/.bin or .venv/bin, relative to the file's folder, or the server root for language servers, and each folder above it. On Windows .exe, .cmd and .bat are tried, and a folder ending in bin is also tried as Scripts.",
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "not": { "pattern": "(^/|\\\\|(^|/)\\.\\.?(/|$)|\\$\\{)" }
+          }
         }
       }
     },
@@ -401,6 +411,16 @@
         "platforms": {
           "description": "Systems the formatter runs on.",
           "$ref": "#/$defs/platforms"
+        },
+        "localBin": {
+          "description": "Project folders searched for the program before PATH, such as node_modules/.bin or .venv/bin, relative to the file's folder, or the server root for language servers, and each folder above it. On Windows .exe, .cmd and .bat are tried, and a folder ending in bin is also tried as Scripts.",
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "not": { "pattern": "(^/|\\\\|(^|/)\\.\\.?(/|$)|\\$\\{)" }
+          }
         },
         "formatOnSave": {
           "description": "Whether documents of the language are formatted when saved, the same as editor.formatOnSave of the language.",
