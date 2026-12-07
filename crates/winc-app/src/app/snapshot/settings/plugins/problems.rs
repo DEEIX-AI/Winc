@@ -144,3 +144,45 @@ fn terminal_commands_run_in_the_background_publish_problems_when_the_terminal_is
     let doc = app.editor.active_mut().unwrap();
     assert_eq!(doc.diagnostics(0..2).next().unwrap().1.message, "broken");
 }
+
+#[test]
+fn plugin_problem_columns_count_bytes() {
+    let dir = search_folder("plugin-problem-bytes");
+    let root = dir.join("plugins");
+    manifest(
+        &root,
+        "bytes",
+        r#"{
+            "id":"bytes","name":"Bytes","version":"1.0.0","winc":">=0.2.0",
+            "permissions":["process"],
+            "contributes":{"commands":[{
+                "id":"check","title":"Check","command":"checker","in":"background",
+                "problemPattern":{"regexp":"^([^:]+):(\\d+):(\\d+):(\\d+):(.*)$",
+                    "file":1,"line":2,"column":3,"endColumn":4,"message":5}
+            }]}
+        }"#,
+    );
+    let file = dir.join("a.txt");
+    winc_backend::fs::write(&file, "界面 xy\n".as_bytes()).unwrap();
+    let mut app = app_with(&dir, false);
+    app.editor.open(&file);
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("bytes".into(), true);
+    app.state
+        .approve_plugin("bytes", "1.0.0", &[Permission::Process]);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
+    let command = app.plugin_command(0).unwrap();
+    let entry = RunEntry {
+        config: command.command.run.clone(),
+        folder: dir.clone(),
+        detected: false,
+        plugin: Some(Box::new(command.clone())),
+    };
+
+    let run = app.begin_plugin_problems(&entry).unwrap();
+    app.finish_plugin_problems(run.collect("a.txt:1:8:10:at x\na.txt:1:2:3:inside\n", ""));
+    let doc = app.editor.active().unwrap();
+    let ranges: Vec<_> = doc.diagnostics(0..8).map(|(range, _)| range).collect();
+    assert_eq!(ranges, [0..0, 3..5]);
+    delete_for_test(&dir).unwrap();
+}
