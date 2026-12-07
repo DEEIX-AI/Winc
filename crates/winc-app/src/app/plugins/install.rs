@@ -257,9 +257,12 @@ fn prepare_plugin_at(
     plugin: Plugin,
 ) -> Result<InstallPlugin, String> {
     let old = installed(root, &plugin.id)?;
-    if old.as_ref().is_some_and(|(path, _)| *path == source)
-        || source == root
-        || root.starts_with(&source)
+    // 插件目录可以是符号链接，与已规范化的来源比较时同样规范化。
+    let real = |path: &Path| canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let real_root = real(root);
+    if old.as_ref().is_some_and(|(path, _)| real(path) == source)
+        || source == real_root
+        || real_root.starts_with(&source)
     {
         return Err(invalid());
     }
@@ -479,8 +482,10 @@ fn unpack(source: &Path, into: &Path, prefix: &str) -> Result<(), String> {
 #[allow(clippy::disallowed_methods, reason = "只锁定本机插件目录")]
 fn lock_plugins(root: &Path) -> Result<std::fs::File, String> {
     fs::create_dir_all(root).map_err(io_problem)?;
-    if !fs::symlink_metadata(root).is_ok_and(|metadata| metadata.is_dir()) {
-        return Err(invalid());
+    // 插件目录本身可以是指向其他位置的符号链接，其中的条目仍按不跟随链接处理。
+    if !fs::metadata(root).is_ok_and(|metadata| metadata.is_dir()) {
+        let path = root.display().to_string();
+        return Err(t!("settings-plugin-root-not-folder", path = path));
     }
     let file = std::fs::OpenOptions::new()
         .write(true)

@@ -730,6 +730,7 @@ settings-plugin-requires-winc = Requires Winc { $version }
 settings-plugin-no-manifest = The plugin folder needs a regular plugin.json file.
 settings-plugin-duplicate = Another installed plugin has the ID { $id }.
 settings-plugin-invalid-package = The plugin package contains an invalid path or entry.
+settings-plugin-root-not-folder = { $path } isn’t a folder, so it can’t hold plugins.
 settings-plugin-install-changed = The plugin changed during the operation. Choose it again.
 settings-plugin-update-incompatible = { $name } { $version } requires Winc { $winc }, so it can’t replace the installed version.
 settings-plugin-restore-failed = Could not restore the previous plugin from { $path } · { $error }
