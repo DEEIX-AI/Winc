@@ -1171,7 +1171,11 @@ fn plugin_targets_in_shortcuts_parse_and_stay_as_written() {
     };
     let command = Some((PluginTargetKind::Command, true));
     assert_eq!(plugin("acme.keys.build"), command);
-    assert_eq!(plugin("acme.keys.build.release"), command);
+    // 命令标识不含点号，最后一个点号之前都是插件标识。
+    assert_eq!(
+        plugin("acme.keys.build.release"),
+        Some((PluginTargetKind::Command, false))
+    );
     let snippet = Some((PluginTargetKind::Snippet, true));
     assert_eq!(plugin("snippet:acme.keys.Bold Wrap"), snippet);
     assert_eq!(
