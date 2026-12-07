@@ -130,3 +130,55 @@ fn plugin_update_check_marks_new_commits_once_a_day_unless_turned_off() {
     assert_eq!(app.settings.listed.plugin_update_count(), 0);
     delete_for_test(&dir).unwrap();
 }
+
+/// 同一仓库子目录中的多个插件：远端提交变化时按各插件目录的树对象号比较，只有目录变化的插件
+/// 显示更新，目录没有变化的插件改记远端的提交，不再提示。
+#[test]
+fn only_plugins_whose_folder_changed_in_a_shared_repository_are_updatable() {
+    const TREE_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const TREE_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const TREE_B2: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    let dir = search_folder("settings-plugins-updates-trees");
+    let root = dir.join("plugins");
+    let url = "https://example.com/acme-plugins.git";
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    for (id, folder, tree) in [("acme.a", "a", TREE_A), ("acme.b", "b", TREE_B)] {
+        manifest(
+            &root,
+            id,
+            &format!(r#"{{"id":"{id}","name":"{id}","version":"1.0.0","winc":">=0.2.0"}}"#),
+        );
+        app.state
+            .set_plugin_source(id, url, INSTALLED, Some(folder));
+        app.state.set_plugin_source_tree(id, tree);
+    }
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
+    let fetched = Arc::new(Mutex::new(0));
+    app.set_plugin_remote_head_for_test(|_| Ok(REMOTE.to_owned()));
+    app.set_plugin_remote_trees_for_test({
+        let fetched = Arc::clone(&fetched);
+        move |_| {
+            *fetched.lock().unwrap() += 1;
+            let trees = [("a", TREE_A), ("b", TREE_B2), ("c", TREE_A)];
+            let trees = trees.map(|(path, tree)| (path.to_owned(), tree.to_owned()));
+            Ok((REMOTE.to_owned(), trees.to_vec()))
+        }
+    });
+    let start = Instant::now();
+    let due = app.plugin_update_tick_at(start, SystemTime::now()).unwrap();
+    app.plugin_update_tick_at(due, SystemTime::now());
+
+    // 同一仓库只读取一次目录树。
+    assert_eq!(*fetched.lock().unwrap(), 1);
+    assert_eq!(app.settings.listed.plugin_update_count(), 1);
+    assert!(!app.settings.listed.plugin_details_page[0].update);
+    assert!(app.settings.listed.plugin_details_page[1].update);
+    assert_eq!(app.state.plugin_source("acme.a").unwrap().commit, REMOTE);
+    assert_eq!(app.state.plugin_source("acme.b").unwrap().commit, INSTALLED);
+    assert_eq!(
+        app.notices.take_text().as_deref(),
+        Some(t!("settings-plugin-updates-available", count = 1).as_str())
+    );
+    delete_for_test(&dir).unwrap();
+}
