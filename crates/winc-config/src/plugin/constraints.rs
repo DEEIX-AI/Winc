@@ -132,8 +132,19 @@ impl Constraints {
 }
 
 /// 检查全局路径设置的文字：空文字、绝对路径或以 `~/` 开头的路径。
+///
+/// 设置可能用于其他系统的远端主机，绝对路径不按本机系统判断：以 `/` 或 `\\` 开头，或以盘符
+/// 加 `\` 或 `/` 开头的路径都是绝对路径。
 pub fn check_global_path(text: &str) -> Option<Violation> {
-    let valid =
-        text.is_empty() || text.starts_with("~/") || std::path::Path::new(text).is_absolute();
+    let bytes = text.as_bytes();
+    let drive = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/');
+    let valid = text.is_empty()
+        || text.starts_with("~/")
+        || text.starts_with('/')
+        || text.starts_with("\\\\")
+        || drive;
     (!valid).then_some(Violation::Path)
 }

@@ -1341,6 +1341,10 @@ fn setting_types_constraints_and_secret_references() {
         config.parse_input("/etc/deploy.toml"),
         Ok(Json::String("/etc/deploy.toml".into()))
     );
+    assert_eq!(
+        config.parse_input(r"C:\etc\deploy.toml"),
+        Ok(Json::String(r"C:\etc\deploy.toml".into()))
+    );
     assert_eq!(config.parse_input("/etc/deploy.yaml"), Err(None));
     assert_eq!(
         config.parse_input("deploy.toml"),
