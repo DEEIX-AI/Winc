@@ -526,7 +526,8 @@ fn same_content(from: &Path, installed: &Path) -> bool {
     true
 }
 
-/// 把压缩包中目录前缀 `prefix` 之下的条目解压到 `into`，其他插件和来源中的其他文件不解压。
+/// 把压缩包中目录前缀 `prefix` 之下的条目解压到 `into`，其他插件、来源中的其他文件和
+/// [`sources::zip_metadata`] 不解压。
 fn unpack(source: &Path, into: &Path, prefix: &str) -> Result<(), String> {
     let bytes = fs::read(source).map_err(path_problem(source))?;
     let zip = Archive::open(&bytes).map_err(|_| invalid())?;
@@ -535,6 +536,9 @@ fn unpack(source: &Path, into: &Path, prefix: &str) -> Result<(), String> {
         let Some(name) = name.strip_prefix(prefix).filter(|name| !name.is_empty()) else {
             continue;
         };
+        if sources::zip_metadata(name) {
+            continue;
+        }
         let file = !name.ends_with('/');
         let name = name.strip_suffix('/').unwrap_or(name);
         let path = relative_path(name)

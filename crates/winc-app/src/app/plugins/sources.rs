@@ -48,6 +48,13 @@ pub(super) fn plugin_dir_name(name: &str) -> bool {
     !name.starts_with('.') && !name.contains('/') && relative_path(name).is_some()
 }
 
+/// 压缩包条目 `name` 是否为访达等工具附带的元数据：顶层的 `__MACOSX` 目录及其中的条目，以及
+/// 名称以 `._` 开头的资源分叉文件。这些条目不属于插件，查找和解压时忽略。
+pub(super) fn zip_metadata(name: &str) -> bool {
+    let top = name.split('/').next();
+    top == Some("__MACOSX") || name.split('/').any(|part| part.starts_with("._"))
+}
+
 fn has_manifest(dir: &Path) -> bool {
     fs::symlink_metadata(dir.join(MANIFEST)).is_ok_and(|metadata| metadata.is_file())
 }
@@ -128,12 +135,12 @@ fn nested_plugins(zip: &Archive<'_>, base: &str) -> Vec<String> {
     found
 }
 
-/// 包中所有条目都位于同一个顶层目录时返回该目录的前缀。
+/// 包中除 [`zip_metadata`] 之外的条目都位于同一个顶层目录时返回该目录的前缀。
 fn single_top(zip: &Archive<'_>) -> Option<String> {
-    let (top, _) = zip.names().next()?.split_once('/')?;
+    let mut names = zip.names().filter(|name| !zip_metadata(name));
+    let (top, _) = names.next()?.split_once('/')?;
     let prefix = format!("{top}/");
-    (relative_path(top).is_some() && zip.names().all(|name| name.starts_with(&prefix)))
-        .then_some(prefix)
+    (relative_path(top).is_some() && names.all(|name| name.starts_with(&prefix))).then_some(prefix)
 }
 
 /// 按来源中插件的数量返回结果：只有一个插件时返回它的准备结果，有多个时返回待选择的列表。
