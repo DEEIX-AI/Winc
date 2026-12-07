@@ -33,6 +33,7 @@ fn rust_and_go_are_always_formatted_others_use_a_sign_or_what_is_installed() {
     assert_eq!(installed(format("javascript")), ["Prettier", "Biome"]);
     assert_eq!(installed(format("python")), ["Black", "Ruff"]);
     assert_eq!(installed(format("shell")), ["shfmt"]);
+    assert_eq!(installed(format("cangjie")), ["cjfmt"]);
     // `jq` 会改写内容，不作为回退候选。
     assert_eq!(installed(format("json")), ["Prettier", "Biome"]);
     assert_eq!(format("xml"), Detected::NoPreset);

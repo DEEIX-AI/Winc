@@ -7,6 +7,8 @@ use winc_i18n::t;
 
 /// 占位符：被格式化文件的完整路径。
 pub(super) const FILE: &str = "{file}";
+/// 占位符：作为独立参数传入的编辑器内容临时副本，由工具原地改写。
+pub(super) const FORMAT_FILE: &str = "{format-file}";
 /// 占位符：文件所属 crate 的 Rust 版次（`edition`）。
 pub(super) const RUST_EDITION: &str = "{rust-edition}";
 

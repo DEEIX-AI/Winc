@@ -100,6 +100,13 @@ curl --proto '=https' --tlsv1.2 -fLO https://winc.si/releases/arch/install-arch.
 
 便携 ZIP 把设置和状态保存在 `winc.exe` 旁边的 `data` 目录中，没有该目录时保存在用户目录中。
 
+### 格式化仓颉代码
+
+安装仓颉 SDK，并让 Winc 能找到 `cjfmt`。Winc 格式化编辑器缓冲区的私有临时副本，不改写原文件。
+如需指定配置，请将仓颉格式化命令设为
+`cjfmt -f {format-file} -c "/绝对路径/cangjie-format.toml"`。
+文件型格式化目前仅适用于本机文件。
+
 ## 命令行
 
 ```bash

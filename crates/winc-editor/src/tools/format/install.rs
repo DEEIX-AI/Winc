@@ -155,6 +155,13 @@ const INSTALLS: &[Install] = &[
         package: None,
     },
     Install {
+        program: "cjfmt",
+        ways: &[],
+        note: Some(|| t!("format-install-note-cjfmt")),
+        url: "https://cangjie-lang.cn/download",
+        package: None,
+    },
+    Install {
         program: "shfmt",
         ways: &[
             way("brew", "brew install shfmt"),

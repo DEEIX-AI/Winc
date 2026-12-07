@@ -26,6 +26,7 @@ notify.workspace = true
 encoding_rs.workspace = true
 chardetng.workspace = true
 png.workspace = true
+tempfile = "3"
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

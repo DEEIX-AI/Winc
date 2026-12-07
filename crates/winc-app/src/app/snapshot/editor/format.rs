@@ -849,3 +849,30 @@ fn untitled_files_format_after_choosing_a_language_in_the_status_bar() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cjfmt_changes_the_unsaved_buffer_and_undo_restores_it() {
+    let dir = format_folder("cjfmt-undo");
+    let file = dir.join("example 字.cj");
+    std::fs::write(&file, "disk\n").unwrap();
+    let tool = fake_tool(
+        &dir.join("bin"),
+        "cjfmt",
+        r#"test "$1" = -f && tr a-z A-Z < "$2" > result && mv result "$2""#,
+    );
+    let mut app = app_with(&dir, false);
+    app.open_path(&file);
+    app.config.format_commands.insert(
+        "cangjie".to_owned(),
+        format!("'{}' -f {{format-file}}", tool.display()),
+    );
+    app.select(0, 4);
+    app.run(Command::Insert("buffer".into()));
+    app.format_active();
+    app.wait_formatting();
+    assert_eq!(text(&app), "BUFFER\n");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "disk\n");
+    app.run(Command::Undo);
+    assert_eq!(text(&app), "buffer\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}

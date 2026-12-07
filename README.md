@@ -100,6 +100,14 @@ curl --proto '=https' --tlsv1.2 -fLO https://winc.si/releases/arch/install-arch.
 
 The portable ZIP keeps settings and state in the `data` folder beside `winc.exe`. Without that folder, they are kept in the user profile.
 
+### Formatting Cangjie
+
+Install the Cangjie SDK and make `cjfmt` available in Winc's tool environment.
+Winc formats a private temporary copy of the editor buffer, not the source
+file. To select a specific configuration, set the Cangjie format command to
+`cjfmt -f {format-file} -c "/absolute/path/to/cangjie-format.toml"`.
+File-based formatting currently supports local files only.
+
 ## Command Line
 
 ```bash

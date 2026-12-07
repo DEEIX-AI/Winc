@@ -1,10 +1,11 @@
-//! 格式化和修复：把文档通过标准输入交给外部工具，用工具的标准输出替换文档内容。
+//! 格式化和修复：把文档交给外部工具，以标准输入输出或临时文件交换内容。
 //!
 //! 可用的工具见 [`tools::PRESETS`]。[`Plan`] 决定运行哪条命令（设置里写的命令优先，否则按
 //! 项目里的迹象自动选择），[`Formatter`] 在后台线程里运行该命令，[`Job`] 携带一次运行所需的
 //! 全部输入。工具不支持时返回 [`FormatError`]，不会修改文档。
 
 pub(super) mod command;
+mod file;
 mod fragment;
 mod install;
 mod place;
@@ -33,6 +34,8 @@ use crate::document::content::Content;
 use crate::tools::shell::process::{self, MAX_OUTPUT, RunError};
 use crate::tools::shell::{Shell, is_executable};
 use crate::{Document, display_name};
+use command::FORMAT_FILE;
+use file::{FormatFile, native_path};
 use fragment::Fragment;
 use tools::Detected;
 
@@ -355,7 +358,7 @@ impl Plan {
             if self.auto.is_some() || self.args.iter().any(|a| a == ESLINT_DRY_RUN) {
                 return Err(unsupported);
             }
-            if passes_file(&self.args) {
+            if passes_file(&self.args) || self.args.iter().any(|arg| arg == FORMAT_FILE) {
                 let tool = self.tool();
                 let message = t!("format-range-reads-file", tool = tool.as_ref());
                 return Err(FormatError::Unavailable(message));
@@ -637,10 +640,15 @@ impl Formatter {
     ///
     /// 无法确认候选工具是否安装或候选工具均未安装时返回错误。
     pub fn resolve(&self, plan: &Plan) -> Result<Plan, FormatError> {
+        let place = ToolPlace::of(&plan.file);
+        if place != ToolPlace::Local && plan.args.iter().any(|arg| arg == FORMAT_FILE) {
+            return Err(FormatError::Unavailable(
+                t!("format-file-local-only").to_owned(),
+            ));
+        }
         if !plan.is_guess() {
             return Ok(plan.clone());
         }
-        let place = ToolPlace::of(&plan.file);
         let settled = if place == ToolPlace::Local {
             plan.settle(|name| self.find_for(&place, name).map(|path| path.is_some()))
         } else {
@@ -747,11 +755,7 @@ impl Formatter {
         // 发行版内的工具只接受发行版内的路径，远端主机上的工具只接受那台主机上的路径。
         let remote = winc_backend::is_remote(&plan.file);
         let place = crate::wsl::locate_here(&plan.file);
-        let file = match &place {
-            Some(place) => PathBuf::from(&place.path),
-            None if remote => PathBuf::from(winc_backend::native_lossy(&plan.file).into_owned()),
-            None => plan.file.clone(),
-        };
+        let file = native_path(&plan.file);
         let dir = plan.file.parent().unwrap_or(Path::new("/"));
         let edition = plan
             .args
@@ -759,10 +763,36 @@ impl Formatter {
             .any(|arg| arg.contains(command::RUST_EDITION))
             .then(|| tools::rust_edition(dir))
             .flatten();
+        // 工具收到的内容统一为 LF，使只用 CR 换行的旧文件不会被当作一整行；输出再转换回文件
+        // 原有的换行符。`old` 留着和输出比较；送去格式化的输入直接移交给写标准输入的线程。
+        let old = job.text.to_string();
+        let unified = unify_newlines(&old, "\n");
+        let range = plan.range.as_ref().filter(|_| plan.fragment);
+        let fragment = range.map(|range| Fragment::cut(&unified, range));
+        // 只交出所选内容时留着全文，输出放回原处时要用。
+        let (input, whole) = match &fragment {
+            Some(fragment) => (fragment.sent.clone(), Some(unified)),
+            None => (unified.into_owned(), None),
+        };
+        let input = input.into_bytes();
+        // 文件型工具只改写临时副本，不接触磁盘上的原文。
+        let format_file = if plan.args.iter().any(|arg| arg == FORMAT_FILE) {
+            if cancel.is_cancelled() {
+                return Err(FormatError::Cancelled);
+            }
+            Some(FormatFile::new(&plan.file, &input).map_err(|error| {
+                FormatError::Failed(t!("format-temp-file", error = error.to_string()))
+            })?)
+        } else {
+            None
+        };
         let args: Vec<_> = plan.args[1..]
             .iter()
             .chain(&range_args)
-            .map(|arg| command::expand(arg, &file, edition.as_deref()))
+            .map(|arg| match &format_file {
+                Some(temp) if arg == FORMAT_FILE => temp.path().as_os_str().to_owned(),
+                _ => command::expand(arg, &file, edition.as_deref()),
+            })
             .collect();
         // 工作目录取文件所在的目录（工具从这里向上查找配置）；该目录已被删除时取向上第一个
         // 仍存在的目录。
@@ -800,18 +830,11 @@ impl Formatter {
             .env("WINC_FILE", &file)
             .stderr(Stdio::piped());
 
-        // 工具收到的内容统一为 LF，使只用 CR 换行的旧文件不会被当作一整行；输出再转换回文件
-        // 原有的换行符。`old` 留着和输出比较；送去格式化的输入直接移交给写标准输入的线程。
-        let old = job.text.to_string();
-        let unified = unify_newlines(&old, "\n");
-        let range = plan.range.as_ref().filter(|_| plan.fragment);
-        let fragment = range.map(|range| Fragment::cut(&unified, range));
-        // 只交出所选内容时留着全文，输出放回原处时要用。
-        let (input, whole) = match &fragment {
-            Some(fragment) => (fragment.sent.clone(), Some(unified)),
-            None => (unified.into_owned(), None),
+        let input = if format_file.is_some() {
+            Vec::new()
+        } else {
+            input
         };
-        let input = input.into_bytes();
         let output = match process::run(&mut command, input, job.timeout, cancel) {
             Ok(output) => output,
             Err(RunError::Spawn(e)) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -867,7 +890,12 @@ impl Formatter {
                 .collect::<Vec<_>>()
                 .join(" ");
             let note = t!("format-transcript-note", status = status);
-            format!("$ {command} < {name}\n{note}\n\n{stderr}")
+            let input = if format_file.is_some() {
+                String::new()
+            } else {
+                format!(" < {name}")
+            };
+            format!("$ {command}{input}\n{note}\n\n{stderr}")
         };
         // ESLint 不直接输出修复后的内容，见 `eslint_output`。仍有无法自动修复的问题时退出码是 1，
         // 不算失败。按参数 `--fix-dry-run` 识别，而不是按程序名：项目里的路径是
@@ -888,7 +916,23 @@ impl Formatter {
                 output: transcript(),
             });
         }
-        if output.stdout.is_empty() && !old.is_empty() {
+        if cancel.is_cancelled() {
+            return Err(FormatError::Cancelled);
+        }
+        let result = match &format_file {
+            Some(temp) => temp.read().map_err(|error| {
+                FormatError::Failed(t!("format-temp-file", error = error.to_string()))
+            })?,
+            None => output.stdout,
+        };
+        if result.len() > MAX_OUTPUT {
+            return Err(FormatError::Failed(t!(
+                "format-output-too-large",
+                tool = tool.as_str(),
+                size = MAX_OUTPUT >> 20
+            )));
+        }
+        if result.is_empty() && !old.is_empty() {
             let message = t!("format-no-output", tool = tool.as_str());
             return Err(if stderr.trim().is_empty() {
                 FormatError::Failed(message)
@@ -899,7 +943,7 @@ impl Formatter {
                 }
             });
         }
-        let Ok(formatted) = String::from_utf8(output.stdout) else {
+        let Ok(formatted) = String::from_utf8(result) else {
             let message = t!("format-output-not-utf8", tool = tool.as_str());
             return Err(FormatError::Failed(message));
         };

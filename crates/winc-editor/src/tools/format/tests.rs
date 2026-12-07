@@ -804,3 +804,160 @@ fn tools_found_in_a_wsl_distro_are_remembered_until_forgotten() {
     formatter.forget_tools();
     assert_eq!(formatter.wsl_asked("Ubuntu", "ruff"), None);
 }
+
+/// 文件型工具修改的是编辑器内容的副本，不改动尚未保存的原文件。
+#[cfg(unix)]
+#[test]
+fn file_formatter_uses_the_buffer_and_removes_the_copy() {
+    let dir = scratch("file-formatter");
+    let bin = dir.join("bin");
+    fake_tool(
+        &bin,
+        "cjfmt",
+        "printf '%s' \"$2\" > copy-path && tr a-z A-Z < \"$2\" > \"$2.out\" && mv \"$2.out\" \"$2\"",
+    );
+    let file = dir.join("main.cj");
+    std::fs::write(&file, "disk").unwrap();
+    let formatted = format(&formatter(&bin), &file, "cjfmt -f {format-file}", "buffer").unwrap();
+    assert_eq!(formatted, "BUFFER");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "disk");
+    let copy = PathBuf::from(std::fs::read_to_string(dir.join("copy-path")).unwrap());
+    assert_ne!(copy, file);
+    assert_eq!(copy.extension().unwrap(), "cj");
+    assert!(!copy.parent().unwrap().exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 工具改写副本后失败，也不能留下副本或改动磁盘上的原文。
+#[cfg(unix)]
+#[test]
+fn file_formatter_removes_the_copy_on_failure() {
+    let dir = scratch("file-formatter-failure");
+    let bin = dir.join("bin");
+    fake_tool(
+        &bin,
+        "cjfmt",
+        "printf '%s' \"$2\" > copy-path && printf partial > \"$2\"; exit 1",
+    );
+    let file = dir.join("main.cj");
+    std::fs::write(&file, "disk").unwrap();
+    let result = format(&formatter(&bin), &file, "cjfmt -f {format-file}", "buffer");
+    assert!(matches!(result, Err(FormatError::Tool { .. })));
+    let copy = PathBuf::from(std::fs::read_to_string(dir.join("copy-path")).unwrap());
+    assert_ne!(copy, file);
+    assert!(!copy.parent().unwrap().exists());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "disk");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 文件型工具使用源文件扩展名，范围格式化接收全文与行号。
+#[cfg(unix)]
+#[test]
+fn file_formatter_preserves_extension_and_passes_line_range() {
+    let dir = scratch("file-formatter-range");
+    let bin = dir.join("bin");
+    fake_tool(
+        &bin,
+        "cjfmt",
+        "test \"$3\" = -l && test \"$4\" = 2:2 && case \"$2\" in *.cj) sed '2s/b/B/' \"$2\" > \"$2.out\" && mv \"$2.out\" \"$2\";; *) exit 1;; esac",
+    );
+    let file = dir.join("main.cj");
+    let text = Rope::from_str("a\nb\nc\n");
+    let formatter = formatter(&bin);
+    let mut plan = Plan::new(language("cangjie"), &file, None, None).unwrap();
+    plan.restrict(&FormatRange::new(&text, 2, 4)).unwrap();
+    let job = Job {
+        plan,
+        line_ending: LineEnding::detect(&text),
+        text,
+        timeout: TOOL_TIMEOUT,
+    };
+    let result = formatter.run(job, &Cancel::default()).unwrap();
+    let mut rope = Rope::from_str("a\nb\nc\n");
+    for change in &result.changes {
+        rope.remove(change.start..change.start + change.removed.chars().count());
+        rope.insert(change.start, &change.inserted);
+    }
+    assert_eq!(rope.to_string(), "a\nB\nc\n");
+    assert!(!file.exists());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 本机临时副本不在项目中，失败或正常结束时都按作用域删除。
+#[test]
+fn file_formatter_copy_lives_outside_the_project() {
+    let dir = scratch("file-formatter-temp");
+    let file = dir.join("main.cj");
+    let temp = FormatFile::new(&file, b"buffer").unwrap();
+    assert_eq!(temp.path().extension().unwrap(), "cj");
+    assert_eq!(
+        temp.path().parent().unwrap().parent(),
+        Some(std::env::temp_dir().as_path())
+    );
+    assert_eq!(temp.read().unwrap(), b"buffer");
+    let path = temp.path().parent().unwrap().to_path_buf();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o077, 0);
+    }
+    drop(temp);
+    assert!(!path.exists());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 文件型格式化将配置参数原样交给工具，工作目录仍是源文件目录。
+#[cfg(unix)]
+#[test]
+fn file_formatter_uses_an_explicit_config_from_the_source_directory() {
+    let dir = scratch("file-formatter-config");
+    let bin = dir.join("bin");
+    let file = dir.join("main.cj");
+    std::fs::write(dir.join("project config.toml"), "chosen").unwrap();
+    fake_tool(
+        &bin,
+        "cjfmt",
+        r#"test "$3" = -c && test "$4" = 'project config.toml' && cat "$4" > "$2""#,
+    );
+    assert_eq!(
+        format(
+            &formatter(&bin),
+            &file,
+            r#"cjfmt -f {format-file} -c "project config.toml""#,
+            "buffer",
+        )
+        .unwrap(),
+        "chosen"
+    );
+    assert!(!file.exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 先取消的任务不启动工具，不读回副本。
+#[cfg(unix)]
+#[test]
+fn cancelled_file_formatter_never_starts() {
+    let dir = scratch("file-formatter-cancel");
+    let bin = dir.join("bin");
+    fake_tool(&bin, "cjfmt", "touch started");
+    let file = dir.join("main.cj");
+    let text = Rope::from_str("buffer");
+    let plan = Plan::new(language("cangjie"), &file, None, None).unwrap();
+    let cancel = Cancel::default();
+    cancel.cancel();
+    let job = Job {
+        plan,
+        line_ending: LineEnding::detect(&text),
+        text,
+        timeout: TOOL_TIMEOUT,
+    };
+    assert!(matches!(
+        formatter(&bin).run(job, &cancel),
+        Err(FormatError::Cancelled)
+    ));
+    assert!(!dir.join("started").exists());
+    assert!(!file.exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}

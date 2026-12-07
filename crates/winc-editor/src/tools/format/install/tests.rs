@@ -11,8 +11,22 @@ fn every_preset_says_how_to_install_it() {
         assert!(knows(preset.program()), "{}", preset.program());
     }
     for install in INSTALLS {
-        assert!(!install.ways.is_empty() && install.url.starts_with("https://"));
+        assert!(
+            !install.ways.is_empty() || install.note.is_some(),
+            "{}",
+            install.program
+        );
+        assert!(install.url.starts_with("https://"));
     }
+}
+
+#[test]
+fn cjfmt_installation_describes_the_sdk() {
+    let dir = scratch("install-cjfmt");
+    let text = guide(&["cjfmt"], &dir, |_| false).unwrap();
+    assert!(text.contains("仓颉 SDK"));
+    assert!(text.contains("PATH"));
+    assert!(text.contains("https://cangjie-lang.cn/download"));
 }
 
 #[test]

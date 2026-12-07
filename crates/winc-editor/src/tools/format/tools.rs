@@ -215,6 +215,13 @@ pub const PRESETS: &[Preset] = &[
         auto: Auto::When(&[Sign::File(".taplo.toml"), Sign::File("taplo.toml")]),
     },
     Preset {
+        name: "cjfmt",
+        task: Task::Format,
+        command: "cjfmt -f {format-file}",
+        languages: &["cangjie"],
+        auto: Auto::Installed,
+    },
+    Preset {
         name: "shfmt",
         task: Task::Format,
         command: "shfmt -filename {file}",
@@ -283,6 +290,7 @@ pub const PRESETS: &[Preset] = &[
 /// 参数追加在末尾，因为 `ruff format`、`swift-format format` 的选项必须跟在子命令之后。
 const RANGE_ARGS: &[(&str, Option<&str>, &[&str])] = &[
     ("clang-format", None, &["--lines={start-line}:{end-line}"]),
+    ("cjfmt", None, &["-l", "{start-line}:{end-line}"]),
     (
         "swift-format",
         Some("format"),

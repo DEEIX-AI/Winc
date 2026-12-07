@@ -3451,6 +3451,7 @@ dependencies = [
  "png",
  "regex",
  "ropey",
+ "tempfile",
  "winc-backend",
  "winc-config",
  "winc-core",
