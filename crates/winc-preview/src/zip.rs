@@ -1,9 +1,13 @@
-//! 读 zip 压缩包中的文件：支持「存储」（不压缩）和 deflate 两种压缩方法，不支持 zip64 和加密。
+//! 读写 zip 压缩包。读取支持「存储」（不压缩）和 deflate 两种压缩方法，不支持 zip64 和加密。
 //!
 //! 按包末尾的中央目录找各文件的记录，再按记录的偏移找到本地文件头和数据；字段顺序与签名见
 //! ZIP 文件格式的 APPNOTE.TXT。
 
 use miniz_oxide::inflate::decompress_to_vec_with_limit;
+
+mod write;
+
+pub use write::write;
 
 /// 中央目录结束记录的签名（`0x06054b50`）。
 const END_SIGNATURE: u32 = 0x0605_4b50;
