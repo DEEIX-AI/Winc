@@ -479,8 +479,8 @@
           ]
         },
         "runOnSave": {
-          "description": "Run the command after a document is saved: true, or a condition.",
-          "anyOf": [{ "const": true }, { "$ref": "#/$defs/when" }]
+          "description": "Run the command after a document is saved: true, false, or a condition.",
+          "anyOf": [{ "type": "boolean" }, { "$ref": "#/$defs/when" }]
         },
         "when": {
           "description": "Condition under which the command is available.",

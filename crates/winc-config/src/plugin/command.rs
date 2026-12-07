@@ -113,7 +113,7 @@ pub(super) fn parse_all(
         .enumerate()
         .filter_map(|(index, item)| match Command::parse(item, platforms) {
             Ok(command) => {
-                if command.confirm.is_some() && item.get("runOnSave").is_some() {
+                if command.confirm.is_some() && run_on_save(item).is_some() {
                     problems.push(t!(
                         "config-plugin-confirm-run-on-save",
                         field = "commands",
@@ -248,7 +248,7 @@ impl Command {
         };
         // 需要确认的命令不在保存后自动运行，`runOnSave` 由调用方报告后忽略。
         if command.confirm.is_none()
-            && let Some(value) = item.get("runOnSave")
+            && let Some(value) = run_on_save(item)
         {
             if terminal
                 || command.output != CommandOutput::Notify
@@ -276,6 +276,12 @@ impl Command {
         }
         Ok(command)
     }
+}
+
+/// 返回 `runOnSave` 的值，没有写或写作 `false` 时返回 `None`。
+fn run_on_save(item: &Json) -> Option<&Json> {
+    item.get("runOnSave")
+        .filter(|value| **value != Json::Bool(false))
 }
 
 impl CommandOutput {
