@@ -300,6 +300,11 @@ fn sample() -> State {
     state.set_remote_key("build", "/keys/build");
     assert!(state.claim_plugin_update_check(1_765_000_000, 86_400));
     state.record_plugin_update("acme.zig", Ok("89abcdef0123456789abcdef0123456789abcdef"));
+    state.set_plugin_update_version(
+        "acme.zig",
+        "89abcdef0123456789abcdef0123456789abcdef",
+        "1.1.0",
+    );
     state.record_plugin_update("acme.zig", Err("无法连接"));
     state.record_plugin_update("acme.other", Err("timed out"));
     state.assign_badges();
@@ -321,6 +326,8 @@ fn a_key_file_is_kept_per_remote_host_until_cleared() {
 #[test]
 fn round_trips_through_json() {
     let state = sample();
+    let update = state.plugin_update("acme.zig").unwrap();
+    assert_eq!(update.version.as_deref(), Some("1.1.0"));
     assert_eq!(State::parse(&state.to_json()), state);
     assert_eq!(State::parse(&State::default().to_json()), State::default());
 }

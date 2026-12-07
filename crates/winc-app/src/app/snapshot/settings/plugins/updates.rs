@@ -39,7 +39,16 @@ fn plugin_update_check_marks_new_commits_once_a_day_unless_turned_off() {
             answer.lock().unwrap().clone()
         }
     });
+    let versions = Arc::new(Mutex::new(Vec::<String>::new()));
+    app.set_plugin_remote_version_for_test({
+        let versions = Arc::clone(&versions);
+        move |_, path| {
+            versions.lock().unwrap().push(path.to_owned());
+            Some("1.1.0".to_owned())
+        }
+    });
     let count = || calls.lock().unwrap().len();
+    let read_versions = || versions.lock().unwrap().len();
     let hour = Duration::from_secs(60 * 60);
     let wall = SystemTime::now();
     let start = Instant::now();
@@ -56,6 +65,16 @@ fn plugin_update_check_marks_new_commits_once_a_day_unless_turned_off() {
     assert_eq!(app.settings.listed.plugin_update_count(), 1);
     assert!(app.settings.listed.plugin_details_page[0].update);
     assert!(!app.settings.listed.plugin_details_page[1].update);
+    // 有更新的插件读取一次远端清单，行中显示新旧版本。
+    assert_eq!(*versions.lock().unwrap(), ["plugin.json"]);
+    let arrow = t!(
+        "settings-plugin-version-update",
+        old = "1.0.0",
+        new = "1.1.0"
+    );
+    let page = &app.settings.listed.plugin_details_page[0];
+    assert_eq!(page.version.as_deref(), Some(arrow.as_str()));
+    assert!(app.settings.listed.plugin_details[0].contains(&arrow));
     assert_eq!(
         app.notices.action(),
         Some(&NoticeAction::ShowSetting(Setting::PluginUpdateAll))
@@ -80,6 +99,15 @@ fn plugin_update_check_marks_new_commits_once_a_day_unless_turned_off() {
             .is_some()
     );
     shoot_if_asked(&mut app, "settings-plugins-updates");
+    // 只有有更新的插件行有「更新」按钮。
+    let (x, y) = settings_point(&app, SettingsPart::PluginUpdate(0));
+    assert_eq!(
+        app.settings_part_at(x, y),
+        Some(SettingsPart::PluginUpdate(0))
+    );
+    let layout = app.settings_layout();
+    let other = layout.row(Setting::Plugin(1)).unwrap();
+    assert_eq!(app.plugin_update_rect(other, 1, |_| 0.0), None);
     app.open_plugin_settings(0);
     app.open_plugin_menu(0);
     assert_eq!(
@@ -96,6 +124,10 @@ fn plugin_update_check_marks_new_commits_once_a_day_unless_turned_off() {
     app.plugin_updates_page_opened_at(wall + hour * 2);
     assert_eq!(count(), 2);
     assert!(app.notices.is_empty());
+    // 已读到这个远端提交中的版本，不再下载清单。
+    assert_eq!(read_versions(), 1);
+    let page = &app.settings.listed.plugin_details_page[0];
+    assert_eq!(page.version.as_deref(), Some(arrow.as_str()));
 
     // 后台检查按状态中的检查时刻至少相隔 24 小时。
     at += hour;
@@ -117,6 +149,7 @@ fn plugin_update_check_marks_new_commits_once_a_day_unless_turned_off() {
     at += hour;
     app.plugin_update_tick_at(at, wall + hour * 50);
     assert_eq!(count(), 4);
+    assert_eq!(read_versions(), 2);
     assert!(app.notices.take_text().is_some());
     assert!(!app.settings.listed.plugin_detail_text[0].contains(&reason));
 
