@@ -53,3 +53,14 @@ pub fn host(target: &Target) -> Option<Host> {
         .and_then(|all| all.get(target))
         .map(|connection| connection.host)
 }
+
+/// 返回 `target` 上的处理器架构，写法与 `std::env::consts::ARCH` 相同，只有 `x86_64` 与
+/// `aarch64` 两种。没有登记连接或架构未识别时返回 `None`。不等待网络，可以在界面线程上调用。
+pub fn arch(target: &Target) -> Option<&'static str> {
+    let connections = super::CONNECTIONS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    (connections.as_ref())
+        .and_then(|all| all.get(target))
+        .and_then(|connection| connection.arch)
+}
