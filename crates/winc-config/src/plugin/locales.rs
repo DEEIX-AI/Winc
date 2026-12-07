@@ -62,8 +62,18 @@ impl LocaleTables {
                 chain.push(table);
             }
         }
-        for (tag, table) in &self.tables {
-            if tag.split('-').next() == Some(language) && seen.insert(tag.as_str()) {
+        // 同一语言的其他翻译表先取文字相同的，再取地区相同的，其余按标签顺序。
+        let mut related: Vec<(&String, &LocaleTable)> = (self.tables.iter())
+            .filter(|(tag, _)| tag.split('-').next() == Some(language))
+            .collect();
+        related.sort_by_key(|(tag, _)| {
+            (
+                script_of(tag) != script_of(exact),
+                region_of(tag) != region_of(exact),
+            )
+        });
+        for (tag, table) in related {
+            if seen.insert(tag.as_str()) {
                 chain.push(table);
             }
         }
@@ -76,6 +86,31 @@ impl LocaleTables {
         }
         chain
     }
+}
+
+/// 返回规范化标签的文字。没有写出文字时，中文按地区推断为简体或繁体，其他语言返回 `None`。
+fn script_of(tag: &str) -> Option<&str> {
+    let mut parts = tag.split('-');
+    let language = parts.next()?;
+    let rest: Vec<&str> = parts.collect();
+    if let Some(script) = rest
+        .first()
+        .filter(|part| part.len() == 4 && part.bytes().all(|b| b.is_ascii_alphabetic()))
+    {
+        return Some(script);
+    }
+    (language == "zh").then(|| match region_of(tag) {
+        Some("TW" | "HK" | "MO") => "Hant",
+        _ => "Hans",
+    })
+}
+
+/// 返回规范化标签的地区，没有时返回 `None`。
+fn region_of(tag: &str) -> Option<&str> {
+    tag.split('-').skip(1).take(2).find(|part| {
+        (part.len() == 2 && part.bytes().all(|b| b.is_ascii_uppercase()))
+            || (part.len() == 3 && part.bytes().all(|b| b.is_ascii_digit()))
+    })
 }
 
 /// 从 `locales/` 下的文件名提取并规范化语言标签，例如 `zh-CN.json` 返回 `zh-CN`。
