@@ -118,3 +118,5 @@ config-plugin-confirm-limit = { $field }：{ $command } 的 confirm 文字超过
 config-plugin-locale-invalid = 无效的语言文件：{ $file }
 config-plugin-locale-size = 语言文件 { $file } 超过 { $limit } 字节
 config-plugin-locale-missing-key = 缺少语言键：{ $key }
+config-plugin-locale-blank = { $key } 的译文为空白，已改为显示引用
+config-plugin-locale-too-long = { $key } 的译文超过 { $limit } 个字符，已改为显示引用

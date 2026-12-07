@@ -118,3 +118,5 @@ config-plugin-confirm-limit = { $field }: The confirm text of { $command } excee
 config-plugin-locale-invalid = Invalid locale file: { $file }
 config-plugin-locale-size = Locale file { $file } exceeds { $limit } bytes
 config-plugin-locale-missing-key = Missing locale key: { $key }
+config-plugin-locale-blank = The translation of { $key } is blank, so the reference is shown instead
+config-plugin-locale-too-long = The translation of { $key } is longer than { $limit } characters, so the reference is shown instead

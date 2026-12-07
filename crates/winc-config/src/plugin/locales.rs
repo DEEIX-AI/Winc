@@ -208,74 +208,79 @@ pub fn locale_reference(text: &str) -> Option<&str> {
     valid_key(key).then_some(key)
 }
 
+/// 必需文字的译文要求：不能是空白，没有字符数上限。
+const REQUIRED: Option<usize> = Some(usize::MAX);
+
 pub(super) fn apply(plugin: &mut Plugin, locales: &LocaleTables, locale: Locale) {
     let chain = locales.chain(locale);
-    let mut missing = BTreeSet::new();
-    let mut resolve = |text: &mut String, problems: &mut Vec<String>| {
+    let mut reported = BTreeSet::new();
+    // `required` 不为空时译文不能是空白，字符数也不能超过其中的上限，否则保留引用。
+    let mut resolve = |text: &mut String, required: Option<usize>, problems: &mut Vec<String>| {
         let Some(key) = locale_reference(text) else {
             return;
         };
-        if let Some(value) = chain.iter().find_map(|table| table.get(key)) {
-            value.clone_into(text);
-        } else if missing.insert(key.to_owned()) {
-            problems.push(t!("config-plugin-locale-missing-key", key = key));
+        let problem = match chain.iter().find_map(|table| table.get(key)) {
+            None => t!("config-plugin-locale-missing-key", key = key),
+            Some(value) if required.is_some() && value.trim().is_empty() => {
+                t!("config-plugin-locale-blank", key = key)
+            }
+            Some(value) if required.is_some_and(|limit| value.chars().count() > limit) => {
+                let limit = required.unwrap_or_default();
+                t!("config-plugin-locale-too-long", key = key, limit = limit)
+            }
+            Some(value) => {
+                value.clone_into(text);
+                return;
+            }
+        };
+        if reported.insert(key.to_owned()) {
+            problems.push(problem);
         }
     };
 
     let problems = &mut plugin.problems;
-    resolve(&mut plugin.name, problems);
-    resolve(&mut plugin.description, problems);
+    resolve(&mut plugin.name, REQUIRED, problems);
+    resolve(&mut plugin.description, None, problems);
     for setting in &mut plugin.settings {
-        resolve(&mut setting.title, problems);
-        resolve(&mut setting.description, problems);
-        resolve(&mut setting.placeholder, problems);
-        resolve(&mut setting.constraints.pattern_message, problems);
+        resolve(&mut setting.title, REQUIRED, problems);
+        resolve(&mut setting.description, None, problems);
+        resolve(&mut setting.placeholder, None, problems);
+        resolve(&mut setting.constraints.pattern_message, None, problems);
         for label in &mut setting.option_labels {
-            resolve(label, problems);
+            resolve(label, None, problems);
         }
     }
     for input in &mut plugin.inputs {
-        resolve(&mut input.title, problems);
-        resolve(&mut input.description, problems);
-        resolve(&mut input.placeholder, problems);
-        resolve(&mut input.constraints.pattern_message, problems);
+        resolve(&mut input.title, REQUIRED, problems);
+        resolve(&mut input.description, None, problems);
+        resolve(&mut input.placeholder, None, problems);
+        resolve(&mut input.constraints.pattern_message, None, problems);
         for label in &mut input.option_labels {
-            resolve(label, problems);
+            resolve(label, None, problems);
         }
     }
-    plugin.commands.retain_mut(|command| {
-        resolve(&mut command.run.name, problems);
-        let Some(confirm) = &mut command.confirm else {
-            return true;
-        };
-        resolve(confirm, problems);
-        let keep = confirm.chars().count() <= MAX_CONFIRM_CHARS;
-        if !keep {
-            problems.push(t!(
-                "config-plugin-confirm-limit",
-                field = "commands",
-                command = command.id.as_str(),
-                limit = MAX_CONFIRM_CHARS
-            ));
+    for command in &mut plugin.commands {
+        resolve(&mut command.run.name, REQUIRED, problems);
+        if let Some(confirm) = &mut command.confirm {
+            resolve(confirm, Some(MAX_CONFIRM_CHARS), problems);
         }
-        keep
-    });
+    }
     for menu in &mut plugin.menus {
         if let Some(title) = &mut menu.title {
-            resolve(title, problems);
+            resolve(title, REQUIRED, problems);
         }
     }
     for button in &mut plugin.buttons {
-        resolve(&mut button.title, problems);
+        resolve(&mut button.title, REQUIRED, problems);
     }
     for dialog in &mut plugin.dialogs {
-        resolve(&mut dialog.title, problems);
-        resolve(&mut dialog.description, problems);
+        resolve(&mut dialog.title, REQUIRED, problems);
+        resolve(&mut dialog.description, None, problems);
         for field in &mut dialog.fields {
             if let DialogField::Button(row) = field {
-                resolve(&mut row.title, problems);
-                resolve(&mut row.description, problems);
-                resolve(&mut row.label, problems);
+                resolve(&mut row.title, REQUIRED, problems);
+                resolve(&mut row.description, None, problems);
+                resolve(&mut row.label, REQUIRED, problems);
             }
         }
         if let Some(button) = &mut dialog.footer.left {
@@ -289,12 +294,12 @@ pub(super) fn apply(plugin: &mut Plugin, locales: &LocaleTables, locale: Locale)
 
 fn resolve_footer_button(
     button: &mut DialogFooterButton,
-    resolve: &mut impl FnMut(&mut String, &mut Vec<String>),
+    resolve: &mut impl FnMut(&mut String, Option<usize>, &mut Vec<String>),
     problems: &mut Vec<String>,
 ) {
     match button {
         DialogFooterButton::Apply { title: Some(title) }
-        | DialogFooterButton::Command { title, .. } => resolve(title, problems),
+        | DialogFooterButton::Command { title, .. } => resolve(title, REQUIRED, problems),
         DialogFooterButton::Apply { title: None } => {}
     }
 }
