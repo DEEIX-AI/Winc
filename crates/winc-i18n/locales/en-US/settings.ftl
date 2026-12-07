@@ -681,6 +681,7 @@ settings-plugin-choose-title = Choose Plugins to Install
 settings-plugin-choose-install = Install
 settings-plugin-choose-detail = { $id } · { $version }
 settings-plugin-choose-detail-installed = { $id } · { $version } · Installed { $installed }
+settings-plugin-sources-title = Sources and Updates
 settings-plugin-check-updates = Check for Plugin Updates
 settings-plugin-check-updates-desc = Check plugins installed from Git for new commits once a day.
 settings-plugin-github-token = GitHub Token

@@ -203,6 +203,11 @@ impl Listed {
             title: Some(t!("settings-plugin-installed")),
             items: installed,
         });
+        // 社区插件列表可能很长，更新检查与令牌放在它之前。
+        sections.push(Section {
+            title: Some(t!("settings-plugin-sources-title")),
+            items: vec![Setting::PluginCheckUpdates, Setting::GithubToken],
+        });
         let mut community = Vec::new();
         if !matches!(self.community, CommunityView::NotLoaded) {
             community.push(Setting::CommunityRefresh);
@@ -233,10 +238,6 @@ impl Listed {
             title: Some(t!("settings-plugin-community-title")),
             items: community,
         });
-        sections.push(plain(vec![
-            Setting::PluginCheckUpdates,
-            Setting::GithubToken,
-        ]));
         sections
     }
 

@@ -678,6 +678,7 @@ settings-plugin-choose-title = 选择要安装的插件
 settings-plugin-choose-install = 安装
 settings-plugin-choose-detail = { $id } · { $version }
 settings-plugin-choose-detail-installed = { $id } · { $version } · 已安装 { $installed }
+settings-plugin-sources-title = 来源与更新
 settings-plugin-check-updates = 检查插件更新
 settings-plugin-check-updates-desc = 每天检查一次从 Git 安装的插件是否有新的提交。
 settings-plugin-github-token = GitHub 令牌
