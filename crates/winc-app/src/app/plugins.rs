@@ -338,6 +338,8 @@ pub(crate) struct Plugins {
     updates: updates::PluginUpdateState,
     docs: docs::DocTabs,
     user_snippets: user_snippets::UserSnippets,
+    /// 本窗口中用户为各语言切换的自动换行，键为语言标识。
+    wraps: BTreeMap<&'static str, bool>,
 }
 
 impl Plugins {
