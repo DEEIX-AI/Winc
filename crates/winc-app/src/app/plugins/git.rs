@@ -159,6 +159,16 @@ pub(super) const CLONE_DIR: &str = "repo";
 /// 官方插件仓库的地址。
 const OFFICIAL_PLUGINS_URL: &str = "https://github.com/Niox1337/winc-plugins";
 
+/// 仓库地址 `url` 是否为官方插件仓库。
+pub(super) fn official_plugins(url: &str) -> bool {
+    let source = winc_config::PluginSource {
+        url: url.to_owned(),
+        commit: String::new(),
+        path: None,
+    };
+    source.same_repository(OFFICIAL_PLUGINS_URL)
+}
+
 /// 克隆得到的提交号加上该提交中各子目录的树对象号。读不出树对象号时不记录，照常安装。
 fn with_trees(git: &Git, temp: &Path, commit: String, cancel: &Cancel) -> PluginTrees {
     let trees = git.plugin_trees(&temp.join(CLONE_DIR), cancel);

@@ -203,6 +203,8 @@ pub(crate) struct PluginInputDialog {
     pub(crate) scroll: f32,
     /// 当前键盘焦点所在的部件。
     pub(crate) focus: PluginInputPart,
+    /// 最近聚焦的字段行。选择插件时焦点离开各行后，Tab 回到这一行。
+    pub(crate) row: usize,
     /// 当前鼠标悬停的部件。
     pub(crate) hover: Option<PluginInputPart>,
     /// 打开对话框前的焦点，关闭时恢复。
@@ -238,6 +240,9 @@ impl PluginInputDialog {
             }
             self.focus = next;
         }
+        if let PluginInputPart::Field(row) = next {
+            self.row = row;
+        }
     }
 
     pub(super) fn focus_order(&self) -> Vec<PluginInputPart> {
@@ -261,6 +266,15 @@ impl PluginInputDialog {
                 order.push(PluginInputPart::FooterButton(i));
             }
             return order;
+        }
+        // 选择插件时各行只占焦点顺序中的一项：聚焦的行，没有时为最近聚焦的行或第一行。行之间
+        // 用方向键移动。
+        if matches!(self.mode, PluginInputMode::Choose(_)) {
+            let row = |part: &PluginInputPart| matches!(part, PluginInputPart::Field(_));
+            let candidates = [self.focus, PluginInputPart::Field(self.row)];
+            let focused = candidates.into_iter().find(|p| row(p) && order.contains(p));
+            let keep = focused.or_else(|| order.first().copied());
+            order.retain(|part| !row(part) || Some(*part) == keep);
         }
         if self.can_remember {
             order.push(PluginInputPart::Remember);
@@ -540,6 +554,7 @@ impl App {
             remember,
             scroll: 0.0,
             focus,
+            row: 0,
             hover: None,
             back,
         });

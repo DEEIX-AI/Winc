@@ -987,6 +987,7 @@ impl App {
             remember: false,
             scroll: 0.0,
             focus,
+            row: dialog.row,
             hover: None,
             back: dialog.back,
         });

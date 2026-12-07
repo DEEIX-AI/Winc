@@ -11,8 +11,8 @@ use super::sources::{Candidate, PluginChoice, PluginFound};
 use super::*;
 use crate::layout::PluginInputRowSpec;
 
-/// 返回选择对话框中第 `index` 个插件的一行。
-fn choice_field(index: usize, item: &Candidate) -> PluginInputField {
+/// 返回选择对话框中第 `index` 个插件的一行，`checked` 为可以安装时是否预先勾选。
+fn choice_field(index: usize, item: &Candidate, checked: bool) -> PluginInputField {
     let (title, description, problem) = match &item.plugin {
         Ok(plugin) => {
             let (id, version) = (plugin.id.as_str(), plugin.version.as_str());
@@ -45,7 +45,7 @@ fn choice_field(index: usize, item: &Candidate) -> PluginInputField {
         option_labels: Vec::new(),
         extensions: Vec::new(),
     };
-    let checked = Json::Bool(problem.is_none());
+    let checked = Json::Bool(checked && problem.is_none());
     let mut field =
         PluginInputField::new(PluginFieldKind::Input, spec, Some(&checked), None, false);
     field.disabled = problem.is_some();
@@ -129,16 +129,18 @@ impl App {
         }
     }
 
-    /// 显示选择对话框，列出来源中的插件，默认勾选全部可以安装的插件。
+    /// 显示选择对话框，列出来源中的插件。官方插件仓库中的插件都不预先勾选，其他来源默认勾选
+    /// 全部可以安装的插件。
     pub(in crate::app) fn choose_plugins(&mut self, choice: PluginChoice) {
         if !self.plugins_enabled() {
             return;
         }
+        let checked = !super::git::official_plugins(&choice.source);
         let fields = choice
             .items
             .iter()
             .enumerate()
-            .map(|(index, item)| choice_field(index, item))
+            .map(|(index, item)| choice_field(index, item, checked))
             .collect();
         let source = choice.source.clone();
         let mode = PluginInputMode::Choose(Box::new(choice));

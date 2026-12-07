@@ -19,6 +19,8 @@ impl App {
                 self.cycle_plugin_input_focus(shift);
                 return true;
             }
+            Key::Named(NamedKey::ArrowUp) if self.move_plugin_choice_focus(true) => return true,
+            Key::Named(NamedKey::ArrowDown) if self.move_plugin_choice_focus(false) => return true,
             Key::Named(NamedKey::Enter) => {
                 let focus = self.overlays.plugin_input.as_ref().map(|d| d.focus);
                 let is_row_button = match focus {
@@ -100,6 +102,30 @@ impl App {
             return true;
         }
         false
+    }
+
+    /// 选择插件时焦点在某一行上：移到上一个或下一个可以勾选的行，已处理时返回 `true`。
+    fn move_plugin_choice_focus(&mut self, up: bool) -> bool {
+        let Some(dialog) = self.overlays.plugin_input.as_mut() else {
+            return false;
+        };
+        let (PluginInputMode::Choose(_), PluginInputPart::Field(index)) =
+            (&dialog.mode, dialog.focus)
+        else {
+            return false;
+        };
+        let fields = &dialog.fields;
+        let enabled = |i: &usize| fields.get(*i).is_some_and(|f| !f.disabled && !f.hidden);
+        let next = match up {
+            true => (0..index).rev().find(enabled),
+            false => (index + 1..fields.len()).find(enabled),
+        };
+        if let Some(next) = next {
+            dialog.set_focus(PluginInputPart::Field(next));
+            self.ensure_plugin_input_focus_visible();
+            self.request_redraw();
+        }
+        true
     }
 
     pub(super) fn toggle_plugin_input_bool(&mut self, index: usize) {
