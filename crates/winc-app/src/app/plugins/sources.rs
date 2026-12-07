@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use winc_config::plugin::relative_path;
 use winc_preview::zip::Archive;
 
-use super::install::{invalid, io_problem};
+use super::install::{invalid, path_problem};
 use super::*;
 
 /// 一个来源中插件数量的上限。
@@ -79,8 +79,8 @@ pub(crate) fn plugin_folders(dir: &Path) -> Result<Vec<PathBuf>, String> {
 /// 目录无法读取或插件超过数量上限时返回原因。
 pub(super) fn plugin_subfolders(dir: &Path) -> Result<Vec<PathBuf>, String> {
     let mut found = Vec::new();
-    for entry in fs::read_dir(dir).map_err(io_problem)? {
-        let entry = entry.map_err(io_problem)?;
+    for entry in fs::read_dir(dir).map_err(path_problem(dir))? {
+        let entry = entry.map_err(path_problem(dir))?;
         if !entry.kind.is_dir() || !entry.name.to_str().is_some_and(plugin_dir_name) {
             continue;
         }

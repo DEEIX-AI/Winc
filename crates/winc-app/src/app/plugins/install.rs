@@ -111,6 +111,24 @@ pub(super) fn io_problem(error: io::Error) -> String {
     error.to_string()
 }
 
+/// 读写 `path` 失败时的说明，以路径开头。
+pub(super) fn path_problem(path: &Path) -> impl Fn(io::Error) -> String + '_ {
+    move |error| format!("{} · {error}", path.display())
+}
+
+/// 提示中显示的条目名称，控制字符转义显示。
+fn shown_name(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_control() {
+                c.escape_default().to_string()
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
+
 #[cfg(windows)]
 #[allow(clippy::disallowed_methods, reason = "只清理本机插件临时目录")]
 fn clear_readonly(root: &Path) {
@@ -350,7 +368,7 @@ fn prepare_plugin_at(
 }
 
 fn prepare_folder(folder: PathBuf, root: &Path) -> Result<InstallPlugin, String> {
-    let folder = canonicalize(folder).map_err(io_problem)?;
+    let folder = canonicalize(&folder).map_err(path_problem(&folder))?;
     let plugin = read_localized_manifest(&folder)?;
     prepare_plugin_at(folder, root, None, plugin)
 }
@@ -373,9 +391,9 @@ fn folder_label(source: &Path, folder: &str) -> String {
 
 /// 准备「安装插件…」所选的目录或压缩包：只有一个插件时返回它，有多个时返回待选择的列表。
 fn prepare_source(source: PathBuf, root: PathBuf, archive: bool) -> Result<PluginFound, String> {
-    let source = canonicalize(source).map_err(io_problem)?;
+    let source = canonicalize(&source).map_err(path_problem(&source))?;
     let items = if archive {
-        let bytes = fs::read(&source).map_err(io_problem)?;
+        let bytes = fs::read(&source).map_err(path_problem(&source))?;
         let zip = Archive::open(&bytes).map_err(|_| invalid())?;
         sources::zip_plugins(&zip)?
             .into_iter()
@@ -427,30 +445,39 @@ pub(super) fn prepare_from_git(
     Ok(prepared)
 }
 
+/// 访达为带自定义图标的文件夹生成的隐藏文件，不属于插件内容。
+const FINDER_ICON: &str = "Icon\r";
+
+/// 把插件目录 `from` 复制到 `into`，顶层的 `.git` 和各层的 [`FINDER_ICON`] 不复制。
+///
+/// 遇到符号链接、无法在所有系统上使用的名称或其他种类的条目时，返回指明其相对路径的原因。
 fn copy_folder(from: &Path, into: &Path) -> Result<(), String> {
-    let mut dirs = vec![(from.to_path_buf(), into.to_path_buf(), true)];
-    while let Some((from, into, top)) = dirs.pop() {
-        for entry in fs::read_dir(&from).map_err(io_problem)? {
-            let entry = entry.map_err(io_problem)?;
-            if top && entry.name == ".git" {
+    let mut dirs = vec![(from.to_path_buf(), into.to_path_buf(), String::new())];
+    while let Some((from, into, prefix)) = dirs.pop() {
+        for entry in fs::read_dir(&from).map_err(path_problem(&from))? {
+            let entry = entry.map_err(path_problem(&from))?;
+            if (prefix.is_empty() && entry.name == ".git") || entry.name == FINDER_ICON {
                 continue;
             }
+            let label = format!("{prefix}{}", shown_name(&entry.name.to_string_lossy()));
             let Some(name) = entry
                 .name
                 .to_str()
                 .filter(|name| relative_path(name).is_some() && !name.contains('/'))
             else {
-                return Err(invalid());
+                return Err(t!("settings-plugin-entry-name", path = label));
             };
             let source = entry.path();
             let dest = into.join(name);
             if entry.kind.is_dir() {
-                fs::create_dir(&dest).map_err(io_problem)?;
-                dirs.push((source, dest, false));
+                fs::create_dir(&dest).map_err(path_problem(&dest))?;
+                dirs.push((source, dest, format!("{label}/")));
             } else if entry.kind.is_file() {
-                fs::copy(source, dest).map_err(io_problem)?;
+                fs::copy(&source, dest).map_err(path_problem(&source))?;
+            } else if entry.kind.is_symlink() {
+                return Err(t!("settings-plugin-entry-link", path = label));
             } else {
-                return Err(invalid());
+                return Err(t!("settings-plugin-entry-kind", path = label));
             }
         }
     }
@@ -469,16 +496,14 @@ fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 /// 目录 `from` 复制后的内容是否与已安装的插件目录 `installed` 相同：各层条目的名称和种类相同，
-/// 文件的内容和可执行位相同。`from` 顶层的 `.git` 不复制，也不比较。
+/// 文件的内容和可执行位相同。`from` 顶层的 `.git` 和各层的 [`FINDER_ICON`] 不复制，也不比较。
 fn same_content(from: &Path, installed: &Path) -> bool {
     let list = |dir: &Path, top: bool| {
         let entries = fs::read_dir(dir).ok()?;
         let mut kinds = entries
             .map(|entry| entry.ok().map(|entry| (entry.name, entry.kind)))
             .collect::<Option<std::collections::BTreeMap<_, _>>>()?;
-        if top {
-            kinds.remove(std::ffi::OsStr::new(".git"));
-        }
+        kinds.retain(|name, _| !(top && name == ".git") && name != FINDER_ICON);
         Some(kinds)
     };
     let mut dirs = vec![(from.to_path_buf(), installed.to_path_buf(), true)];
@@ -503,7 +528,7 @@ fn same_content(from: &Path, installed: &Path) -> bool {
 
 /// 把压缩包中目录前缀 `prefix` 之下的条目解压到 `into`，其他插件和来源中的其他文件不解压。
 fn unpack(source: &Path, into: &Path, prefix: &str) -> Result<(), String> {
-    let bytes = fs::read(source).map_err(io_problem)?;
+    let bytes = fs::read(source).map_err(path_problem(source))?;
     let zip = Archive::open(&bytes).map_err(|_| invalid())?;
     let mut seen = std::collections::BTreeSet::new();
     for (index, name) in zip.names().enumerate() {
@@ -512,7 +537,8 @@ fn unpack(source: &Path, into: &Path, prefix: &str) -> Result<(), String> {
         };
         let file = !name.ends_with('/');
         let name = name.strip_suffix('/').unwrap_or(name);
-        let path = relative_path(name).ok_or_else(invalid)?;
+        let path = relative_path(name)
+            .ok_or_else(|| t!("settings-plugin-entry-name", path = shown_name(name)))?;
         if !seen.insert(name.to_lowercase()) {
             return Err(invalid());
         }
@@ -816,7 +842,7 @@ impl App {
             let trash = next_temp_dir(&root)?;
             if let Err(error) = fs::rename(&path, trash.join(PREVIOUS)) {
                 remove_temp_dir(&trash);
-                return Err(io_problem(error));
+                return Err(path_problem(&path)(error));
             }
             remove_temp_dir(&trash);
             Ok(PluginOperation::Removed {
@@ -829,7 +855,7 @@ impl App {
 
     pub(in crate::app) fn open_plugin_folder(&mut self, path: PathBuf) {
         self.run_plugin_operation(move || {
-            crate::system::open_with_default_app(&path).map_err(io_problem)?;
+            crate::system::open_with_default_app(&path).map_err(path_problem(&path))?;
             Ok(PluginOperation::Opened)
         });
     }
