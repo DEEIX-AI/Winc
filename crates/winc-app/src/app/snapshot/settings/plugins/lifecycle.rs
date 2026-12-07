@@ -136,3 +136,21 @@ fn replacing_a_plugin_from_another_source_asks_for_approval_again() {
     crate::credentials::forget_plugin_secrets(id);
     delete_for_test(&dir).unwrap();
 }
+
+/// 以新插件标识命名的文件夹中是另一个插件时不替换它，新插件装入加了后缀的文件夹。
+#[test]
+fn a_folder_named_after_a_new_plugin_but_holding_another_is_kept() {
+    let dir = search_folder("plugin-install-taken-folder");
+    let root = dir.join("plugins");
+    write_manifest(&root.join("acme.new"), "acme.other", "Other", "1.0.0");
+    let mut app = plugin_app(&dir, &root);
+    write_manifest(&dir.join("new"), "acme.new", "New", "1.0.0");
+    app.prepare_plugin(dir.join("new"), false);
+    assert!(app.overlays.alert.is_none());
+    let manifest_in = |folder: &str| {
+        winc_backend::fs::read_to_string(root.join(folder).join("plugin.json")).unwrap()
+    };
+    assert!(manifest_in("acme.new").contains("acme.other"));
+    assert!(manifest_in("acme.new-2").contains(r#""id":"acme.new""#));
+    delete_for_test(&dir).unwrap();
+}
