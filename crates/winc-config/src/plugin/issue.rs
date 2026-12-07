@@ -317,6 +317,10 @@ pub(crate) enum Reason {
     BuiltInLanguage(String),
     /// 执行目标的写法无效。
     BadTarget(String),
+    /// 目标既不是内置命令，也不是本插件的命令。
+    UnknownCommand(String),
+    /// 目标不是本插件的对话框。
+    UnknownDialog(String),
     /// 对话框中的按钮只能运行命令。
     DialogTarget(String),
     /// 对话框没有字段，也没有命令按钮。
@@ -745,6 +749,20 @@ impl Reason {
             }
             Self::BadTarget(value) => {
                 t!("config-plugin-bad-target", key = key, value = quoted(value))
+            }
+            Self::UnknownCommand(value) => {
+                t!(
+                    "config-plugin-unknown-command",
+                    key = key,
+                    value = quoted(value)
+                )
+            }
+            Self::UnknownDialog(value) => {
+                t!(
+                    "config-plugin-unknown-dialog",
+                    key = key,
+                    value = quoted(value)
+                )
             }
             Self::DialogTarget(value) => {
                 t!(

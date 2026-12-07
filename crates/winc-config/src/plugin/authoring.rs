@@ -10,9 +10,10 @@ use super::issue::Step;
 mod check;
 mod complete;
 mod schema;
+mod targets;
 mod tree;
 
-pub use check::check;
+pub use check::{check, check_with};
 pub use complete::complete;
 
 /// 插件清单的结构说明（JSON Schema 2020-12）。

@@ -8,14 +8,24 @@ use crate::plugin::issue::{Spot, Step};
 use super::tree::{self, Node};
 use super::{Lines, Problem};
 
-/// 检查清单文字，返回按位置排序的问题。
+/// 检查清单文字，返回按位置排序的问题。不带点号的命令名都当作内置命令，见 [`check_with`]。
+pub fn check(text: &str, winc_version: &str) -> Vec<Problem> {
+    check_with(text, winc_version, &|id| !id.contains('.'))
+}
+
+/// 检查清单文字，返回按位置排序的问题。`builtin` 判断名称是否为内置命令。
 ///
 /// 每个解析问题对应一项，位于问题所指的键或值。路径中途缺少的部分无法定位时，问题位于已找到的
-/// 最深一层的开头。
-pub fn check(text: &str, winc_version: &str) -> Vec<Problem> {
+/// 最深一层的开头。菜单、按钮、快捷键与对话框按钮指向不存在的命令或对话框时另报告一项。
+pub fn check_with(text: &str, winc_version: &str, builtin: &dyn Fn(&str) -> bool) -> Vec<Problem> {
     let lines = Lines::new(text);
     let found = match Plugin::parse_located(text, winc_version) {
-        Ok((_, found)) => found,
+        Ok((plugin, mut found)) => {
+            if let Ok((root, _)) = crate::Json::parse_jsonc_detailed(text) {
+                found.extend(super::targets::unknown(&root, &plugin, builtin));
+            }
+            found
+        }
         Err(found) => vec![found],
     };
     let tree = tree::parse(text);

@@ -230,7 +230,8 @@ fn inspect(folder: &Path) -> Result<Report, String> {
             return Ok(report);
         }
     };
-    for problem in authoring::check(&text, winc_version::VERSION) {
+    let builtin = |id: &str| crate::keymap::Action::from_id(id).is_some();
+    for problem in authoring::check_with(&text, winc_version::VERSION, &builtin) {
         let at = (problem.start.line + 1, problem.start.column + 1);
         report.push(MANIFEST_FILE, Some(at), problem.error, problem.message);
     }
