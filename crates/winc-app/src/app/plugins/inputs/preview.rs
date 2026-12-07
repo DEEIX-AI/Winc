@@ -20,7 +20,8 @@ impl PluginInputDialog {
     /// 返回运行模式下将要运行的命令行，其他模式为 `None`。
     ///
     /// 运行时输入按各字段当前的值代入，路径字段和值无效的字段代入输入框中的文字。秘密输入与
-    /// 秘密设置显示为圆点，文件与项目等其余变量保持原文。参数为空或含有空白、引号时加上双引号。
+    /// 秘密设置显示为圆点，文件与项目等其余变量保持原文。参数以及直接启动的程序为空或含有空白、
+    /// 引号时加上双引号。
     pub(crate) fn command_preview(&self) -> Option<String> {
         let PluginInputMode::Run { command, .. } = &self.mode else {
             return None;
@@ -61,7 +62,11 @@ impl PluginInputDialog {
             output
         };
         let run = &command.command.run;
-        let mut line = render(&run.command);
+        // 直接启动的程序是一个词，路径中的空白与参数之间的空白要能分清。
+        let mut line = match command.command.shell {
+            true => render(&run.command),
+            false => quoted(render(&run.command)),
+        };
         for argument in &run.args {
             line.push(' ');
             line.push_str(&quoted(render(argument)));
