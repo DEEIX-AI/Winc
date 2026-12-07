@@ -253,15 +253,22 @@ impl App {
         {
             return;
         }
-        let mut queue = std::mem::take(&mut self.terminal.run_queue);
-        queue.retain(|start| {
+        let queue = std::mem::take(&mut self.terminal.run_queue);
+        let (kept, dropped): (Vec<_>, Vec<_>) = queue.into_iter().partition(|start| {
             start
                 .entry
                 .plugin
                 .as_deref()
                 .is_none_or(|command| self.plugin_run_available(command, &start.entry.folder))
         });
-        self.terminal.run_queue = queue;
+        self.terminal.run_queue = kept;
+        for start in dropped {
+            let name = start.label;
+            self.notify(
+                NoticeKind::Warning,
+                t!("terminal-run-plugin-dropped", name = name).to_owned(),
+            );
+        }
     }
 
     pub(in crate::app) fn run_plugin_in_background(

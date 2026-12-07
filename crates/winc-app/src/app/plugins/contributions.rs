@@ -635,8 +635,11 @@ impl App {
             .flatten()
             .any(|&index| {
                 let command = &active.commands[index];
+                // 设置值变化后排队的运行仍使用排队时的值，声明或权限变化时取消。
                 command.command.terminal
-                    && command == queued
+                    && command.plugin_id == queued.plugin_id
+                    && command.command == queued.command
+                    && command.broad == queued.broad
                     && matches_platform(command.platforms, program_platform(Some(folder)))
             })
             && self.terminal_enabled()
