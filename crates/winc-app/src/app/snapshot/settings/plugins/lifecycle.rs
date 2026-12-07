@@ -208,3 +208,48 @@ fn a_plugins_folder_that_is_a_symlink_works() {
     assert!(!real.join("acme.linked").exists());
     delete_for_test(&dir).unwrap();
 }
+
+/// 开发中的插件改了版本和权限声明后保持开启。新声明的权限在提示中允许之后才授予。
+#[test]
+fn a_development_plugin_stays_on_when_its_version_and_permissions_change() {
+    let dir = search_folder("plugin-dev-approval");
+    let root = dir.join("plugins");
+    let dev = dir.join("source");
+    let write = |version: &str, permissions: &str| {
+        let json = format!(
+            r#"{{"id":"acme.dev","name":"Dev","version":"{version}","winc":">=0.2.0",
+            "permissions":{permissions},
+            "contributes":{{"formatters":[{{"language":"python","command":"ruff format -"}}]}}}}"#
+        );
+        winc_backend::fs::create_dir_all(&dev).unwrap();
+        winc_backend::fs::write(dev.join("plugin.json"), json.as_bytes()).unwrap();
+    };
+    write("1.0.0", "[]");
+    let mut app = plugin_app(&dir, &root);
+    app.config.plugins_dev = vec![dev.clone()];
+    app.config.plugins_active.insert("acme.dev".into(), true);
+    app.state.approve_plugin("acme.dev", "1.0.0", &[]);
+    let on =
+        |app: &App| app.settings.listed.plugin_details[0].starts_with(t!("settings-plugin-on"));
+    let formatter = |app: &App| app.format_command(Task::Format, "python", None).2.is_some();
+
+    write("1.1.0", "[]");
+    reload(&mut app, &root);
+    assert!(on(&app));
+    assert!(app.notices.is_empty());
+
+    write("1.2.0", r#"["process"]"#);
+    reload(&mut app, &root);
+    assert!(on(&app) && !formatter(&app));
+    let notice = app.notices.top().unwrap();
+    let expected = t!(
+        "settings-plugin-new-permissions",
+        name = "Dev",
+        permissions = winc_config::plugin::Permission::Process.label()
+    );
+    assert_eq!(notice.text, expected);
+    let id = notice.id;
+    app.run_notice_action(id);
+    assert!(on(&app) && formatter(&app));
+    delete_for_test(&dir).unwrap();
+}
