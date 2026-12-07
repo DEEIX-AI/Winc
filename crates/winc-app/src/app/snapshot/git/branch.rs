@@ -873,3 +873,200 @@ fn compare_file_with_branch_uses_open_buffer_and_handles_missing_file() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// 远程跟踪分支的右键删除：确认后推送删除；可勾选一并删除本地跟踪分支。
+#[test]
+fn a_remote_branch_can_be_deleted_from_the_menu() {
+    use crate::app::git::branch::BranchOp;
+    use crate::app::input::context_menu::MenuCommand;
+
+    let Some((mut app, root)) = git_app("git-delete-remote-branch", false) else {
+        return;
+    };
+    git_in(&root, &["add", "."]);
+    git_in(&root, &["commit", "-q", "-m", "second"]);
+    // 与 main 同一提交，删除时不必强制，避免测试掺进二次确认。
+    git_in(&root, &["branch", "feat"]);
+
+    let remote = root.with_extension("remote.git");
+    let _ = std::fs::remove_dir_all(&remote);
+    git_in(
+        root.parent().unwrap(),
+        &["init", "-q", "--bare", remote.to_str().unwrap()],
+    );
+    git_in(
+        &root,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    git_in(&root, &["push", "-q", "-u", "origin", "main", "feat"]);
+    app.git_refresh();
+
+    let remote_feat = app
+        .git
+        .branches
+        .iter()
+        .position(|b| b.name == "origin/feat")
+        .unwrap();
+    // 当前分支是 main：删除 origin/main 没有可删的本地跟踪，只有短说明、没有勾选框。
+    let remote_main = app
+        .git
+        .branches
+        .iter()
+        .position(|b| b.name == "origin/main")
+        .unwrap();
+    choose_in_branch_menu(
+        &mut app,
+        MenuCommand::GitBranch(BranchOp::Delete, remote_main),
+    );
+    let alert = app.overlays.alert.as_ref().unwrap();
+    assert!(alert.buttons[0].destructive);
+    assert!(alert.suppression.is_none());
+    assert!(!alert.detail.is_empty());
+    app.overlays.alert = None;
+
+    // feat 不是当前分支：删除 origin/feat 有「同时删除本地」勾选框，不再放说明。
+    choose_in_branch_menu(
+        &mut app,
+        MenuCommand::GitBranch(BranchOp::Delete, remote_feat),
+    );
+    let alert = app.overlays.alert.as_ref().unwrap();
+    assert!(alert.buttons[0].destructive);
+    assert!(alert.suppression.is_some());
+    assert!(alert.detail.is_empty());
+    // 不勾选：只删远程，本地 feat 还在。
+    press_alert(&mut app, 0);
+    assert!(app.git.branches.iter().all(|b| b.name != "origin/feat"));
+    assert!(app.git.branches.iter().any(|b| b.name == "feat"));
+
+    // 再推一次远程分支，勾选一并删除本地。
+    git_in(&root, &["push", "-q", "origin", "feat"]);
+    app.git_refresh();
+    let remote_feat = app
+        .git
+        .branches
+        .iter()
+        .position(|b| b.name == "origin/feat")
+        .unwrap();
+    choose_in_branch_menu(
+        &mut app,
+        MenuCommand::GitBranch(BranchOp::Delete, remote_feat),
+    );
+    app.overlays.alert.as_mut().unwrap().checked = true;
+    press_alert(&mut app, 0);
+    assert!(app.git.branches.iter().all(|b| b.name != "origin/feat"));
+    assert!(app.git.branches.iter().all(|b| b.name != "feat"));
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&remote);
+}
+
+/// 删除本地分支时可勾选一并删除上游；未勾选时远程不受影响。
+#[test]
+fn deleting_a_local_branch_can_also_remove_its_upstream() {
+    use crate::app::git::branch::BranchOp;
+    use crate::app::input::context_menu::MenuCommand;
+
+    let Some((mut app, root)) = git_app("git-delete-also-remote", false) else {
+        return;
+    };
+    git_in(&root, &["add", "."]);
+    git_in(&root, &["commit", "-q", "-m", "second"]);
+    git_in(&root, &["branch", "feat"]);
+
+    let remote = root.with_extension("remote.git");
+    let _ = std::fs::remove_dir_all(&remote);
+    git_in(
+        root.parent().unwrap(),
+        &["init", "-q", "--bare", remote.to_str().unwrap()],
+    );
+    git_in(
+        &root,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    git_in(&root, &["push", "-q", "-u", "origin", "feat"]);
+    app.git_refresh();
+
+    let feat = app
+        .git
+        .branches
+        .iter()
+        .position(|b| b.name == "feat")
+        .unwrap();
+    choose_in_branch_menu(&mut app, MenuCommand::GitBranch(BranchOp::Delete, feat));
+    let alert = app.overlays.alert.as_ref().unwrap();
+    assert!(alert.suppression.is_some());
+    assert!(alert.detail.is_empty());
+    // 未勾选：只删本地。
+    press_alert(&mut app, 0);
+    assert!(app.git.branches.iter().all(|b| b.name != "feat"));
+    assert!(app.git.branches.iter().any(|b| b.name == "origin/feat"));
+
+    git_in(&root, &["branch", "feat", "origin/feat"]);
+    git_in(&root, &["branch", "--set-upstream-to=origin/feat", "feat"]);
+    app.git_refresh();
+    let feat = app
+        .git
+        .branches
+        .iter()
+        .position(|b| b.name == "feat")
+        .unwrap();
+    choose_in_branch_menu(&mut app, MenuCommand::GitBranch(BranchOp::Delete, feat));
+    app.overlays.alert.as_mut().unwrap().checked = true;
+    press_alert(&mut app, 0);
+    assert!(app.git.branches.iter().all(|b| b.name != "feat"));
+    assert!(app.git.branches.iter().all(|b| b.name != "origin/feat"));
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&remote);
+}
+
+/// 未合并的二次确认仍带着第一次勾选的「同时删除远程」。
+#[test]
+fn force_delete_keeps_the_also_remote_choice() {
+    use crate::app::git::branch::BranchOp;
+    use crate::app::input::context_menu::MenuCommand;
+
+    let Some((mut app, root)) = git_app("git-delete-force-also-remote", false) else {
+        return;
+    };
+    git_in(&root, &["add", "."]);
+    git_in(&root, &["commit", "-q", "-m", "second"]);
+    git_in(&root, &["switch", "-q", "-c", "side"]);
+    git_in(&root, &["commit", "-q", "--allow-empty", "-m", "only here"]);
+    let remote = root.with_extension("remote.git");
+    let _ = std::fs::remove_dir_all(&remote);
+    git_in(
+        root.parent().unwrap(),
+        &["init", "-q", "--bare", remote.to_str().unwrap()],
+    );
+    git_in(
+        &root,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    // 先设上游，再留一个仅本地提交，这样 `branch -d` 会要求强制删除。
+    git_in(&root, &["push", "-q", "-u", "origin", "side"]);
+    git_in(
+        &root,
+        &["commit", "-q", "--allow-empty", "-m", "local only"],
+    );
+    git_in(&root, &["switch", "-q", "main"]);
+    app.git_refresh();
+
+    let side = app
+        .git
+        .branches
+        .iter()
+        .position(|b| b.name == "side")
+        .unwrap();
+    choose_in_branch_menu(&mut app, MenuCommand::GitBranch(BranchOp::Delete, side));
+    let alert = app.overlays.alert.as_mut().unwrap();
+    assert!(alert.suppression.is_some());
+    assert!(!alert.checked);
+    alert.checked = true;
+    press_alert(&mut app, 0);
+    assert!(app.git.branches.iter().any(|b| b.name == "side"));
+    assert!(app.overlays.alert.as_ref().unwrap().buttons[0].destructive);
+    press_alert(&mut app, 0);
+    assert!(app.git.branches.iter().all(|b| b.name != "side"));
+    assert!(app.git.branches.iter().all(|b| b.name != "origin/side"));
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&remote);
+}

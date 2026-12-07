@@ -257,6 +257,55 @@ impl Git {
         self.operate(root, &args)
     }
 
+    /// 从远程仓库 `remote` 删除分支 `branch`（`git push --delete`）。
+    ///
+    /// `branch` 可以是短名（`feat`）或完整引用（`refs/heads/feat`）；短名会写成
+    /// `refs/heads/…`，避免与同名标签歧义。远程上已经没有该分支时（报错含
+    /// `remote ref does not exist`），改为 `git remote prune` 清掉本地过期的远程跟踪引用，
+    /// 并返回 prune 的结论。
+    ///
+    /// # Errors
+    ///
+    /// `remote` 或 `branch` 以 `-` 开头、推送删除失败（且不是「远程引用已不存在」）或 prune
+    /// 失败时返回 `git` 给出的原因。
+    pub fn delete_remote_branch(
+        &self,
+        root: &Path,
+        remote: &str,
+        branch: &str,
+    ) -> Result<String, String> {
+        if remote.starts_with('-') || branch.starts_with('-') {
+            return Err(winc_i18n::t!("git-push-no-remote").to_owned());
+        }
+        let spec = if branch.starts_with("refs/") {
+            branch.to_owned()
+        } else {
+            format!("refs/heads/{branch}")
+        };
+        let args = [
+            "push",
+            "--delete",
+            "--end-of-options",
+            remote,
+            spec.as_str(),
+        ];
+        if let Err(refused) = self.require_trust(root) {
+            output::record(root, &args, None, refused.as_bytes());
+            return Err(refused);
+        }
+        // 要按报错认出「远程引用已不存在」，报错不能被翻译成用户的语言。
+        let english = |command: &mut Command| {
+            command.env("LC_ALL", "C");
+        };
+        match self.run_prepared(root, &args, Vec::new(), OPERATION_TIMEOUT, english) {
+            Ok(summary) => Ok(summary),
+            Err(e) if e.contains("remote ref does not exist") => {
+                self.operate(root, &["remote", "prune", "--end-of-options", remote])
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     /// 返回推送和删除标签使用的远程仓库：优先 `origin`，否则第一个。
     ///
     /// # Errors

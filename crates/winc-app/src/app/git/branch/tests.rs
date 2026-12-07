@@ -1,5 +1,5 @@
-//! 分支操作的测试：提交视图「⋯」里的拉取、分支菜单里的拉取和推送、被占用的分支不能签出到
-//! 新工作树。
+//! 分支操作的测试：提交视图「⋯」里的拉取、分支菜单里的拉取和推送、删除项是否出现，以及被占用
+//! 的分支不能签出到新工作树。
 
 use super::*;
 
@@ -54,6 +54,8 @@ fn branches_held_by_another_worktree_cannot_go_into_a_new_one() {
     for op in [BranchOp::Checkout, BranchOp::Delete] {
         assert!(items.contains(&MenuEntry::Item(GitBranch(op, 5), false)));
     }
+    // 被其他工作树占用的本地分支：删除置灰。
+    assert!(items.contains(&MenuEntry::Item(GitBranch(BranchOp::Delete, 2), false)));
     let offered: Vec<usize> = items
         .iter()
         .filter_map(|e| match e {
@@ -108,8 +110,36 @@ fn local_branches_can_be_pulled_and_pushed() {
 }
 
 #[test]
+fn remote_branches_offer_delete_but_not_rename() {
+    use MenuCommand::GitBranch;
+    let branches = [
+        branch("main", false, true, None),
+        branch("feat", false, false, Some("origin/feat")),
+        branch("origin/feat", true, false, None),
+        branch("origin/main", true, false, None),
+    ];
+    let remote = branch_ops(2, &branches, &[], &[], false, true, false);
+    assert!(remote.contains(&MenuEntry::Item(GitBranch(BranchOp::Delete, 2), true)));
+    assert!(
+        !remote
+            .iter()
+            .any(|e| matches!(e, MenuEntry::Item(GitBranch(BranchOp::Rename, 2), _)))
+    );
+    // 忙的时候远程删除置灰。
+    let busy = branch_ops(2, &branches, &[], &[], true, true, false);
+    assert!(busy.contains(&MenuEntry::Item(GitBranch(BranchOp::Delete, 2), false)));
+    // 当前本地分支仍然没有删除。
+    let current = branch_ops(0, &branches, &[], &[], false, true, false);
+    assert!(
+        !current
+            .iter()
+            .any(|e| matches!(e, MenuEntry::Item(GitBranch(BranchOp::Delete, 0), _)))
+    );
+}
+
+#[test]
 fn split_upstream_picks_the_longest_remote_prefix() {
-    let remotes = ["origin".into(), "my/fork".into()];
+    let remotes = ["my/fork".to_owned(), "origin".to_owned(), "my".to_owned()];
     assert_eq!(
         split_upstream("my/fork/feat", &remotes),
         Some(("my/fork", "feat"))
@@ -119,6 +149,8 @@ fn split_upstream_picks_the_longest_remote_prefix() {
         Some(("origin", "dev"))
     );
     assert_eq!(split_upstream("other/dev", &remotes), None);
+    // 本地上游没有远程前缀：确认框不会提供「同时删除远程」。
+    assert_eq!(split_upstream("kept", &remotes), None);
 }
 
 /// 网页两项（#1226）：远程仓库有网页、分支在远程仓库里（远程分支，或有上游的本地分支）时才有。

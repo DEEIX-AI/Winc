@@ -193,6 +193,46 @@ impl Git {
         self.operate(root, &["fetch", "--end-of-options", &remote, &spec])
     }
 
+    /// 本地分支 `branch` 可推送删除的上游：（远程，完整引用，展示名）。
+    ///
+    /// 按该分支自己的 `branch.<名字>.remote` 与 `branch.<名字>.merge` 计算，与签出后删除上游
+    /// 远程分支相同；上游在本仓库（远程为 `.`）或没有上游时不能删。
+    ///
+    /// # Errors
+    ///
+    /// 没有上游、上游不在远程，或名字以 `-` 开头时返回原因。
+    pub fn upstream_delete_target(
+        &self,
+        root: &Path,
+        branch: &str,
+    ) -> Result<(String, String, String), String> {
+        let cancel = Cancel::default();
+        let key = |name: &str| format!("branch.{branch}.{name}");
+        let remote = self.config(root, &key("remote"), &cancel);
+        let merge = self.config(root, &key("merge"), &cancel);
+        let (Some(remote), Some(merge)) = (remote, merge) else {
+            return Err(winc_i18n::t!("git-branch-no-upstream", name = branch).to_owned());
+        };
+        if [branch, remote.as_str(), merge.as_str()]
+            .iter()
+            .any(|s| s.starts_with('-'))
+        {
+            return Err(winc_i18n::t!("git-push-no-remote").to_owned());
+        }
+        // 上游在本仓库时没有可推送删除的远程分支。
+        if remote == "." {
+            return Err(winc_i18n::t!("git-no-remote").to_owned());
+        }
+        let short = merge.strip_prefix("refs/heads/").unwrap_or(&merge);
+        let label = format!("{remote}/{short}");
+        let spec = if merge.starts_with("refs/") {
+            merge
+        } else {
+            format!("refs/heads/{merge}")
+        };
+        Ok((remote, spec, label))
+    }
+
     /// 推送本地分支 `branch`（不必是当前分支）：`publish` 为假时推到上游，为真时发布，目标见
     /// [`Git::branch_destination`]。发布到同名的分支时把它设为上游。
     ///

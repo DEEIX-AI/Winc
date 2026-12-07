@@ -589,3 +589,53 @@ fn other_branches_are_pulled_and_pushed_without_a_checkout() {
     assert!(git.fast_forward(&work, "side").is_err());
     assert_eq!(sh(&work, &["rev-parse", "side"]), local);
 }
+
+#[test]
+fn upstream_delete_target_uses_the_named_branch_config() {
+    let Some(git) = real_git() else {
+        return;
+    };
+    let (work, remote_bare) = cloned("upstream-delete-target");
+    assert_eq!(sh(&work, &["branch", "--show-current"]), "main");
+    sh(&work, &["branch", "feat"]);
+    sh(&work, &["push", "-q", "-u", "origin", "feat"]);
+    let (remote, spec, label) = git.upstream_delete_target(&work, "feat").unwrap();
+    assert_eq!(
+        (remote.as_str(), spec.as_str(), label.as_str()),
+        ("origin", "refs/heads/feat", "origin/feat")
+    );
+
+    let other = work.parent().unwrap().join("other.git");
+    sh(
+        work.parent().unwrap(),
+        &[
+            "init",
+            "-q",
+            "--bare",
+            "-b",
+            "main",
+            other.to_str().unwrap(),
+        ],
+    );
+    sh(
+        &work,
+        &["remote", "add", "--", "review", other.to_str().unwrap()],
+    );
+    sh(&work, &["config", "branch.feat.pushRemote", "review"]);
+    sh(&work, &["config", "push.default", "current"]);
+    let again = git.upstream_delete_target(&work, "feat").unwrap();
+    assert_eq!(
+        (again.0.as_str(), again.1.as_str(), again.2.as_str()),
+        ("origin", "refs/heads/feat", "origin/feat")
+    );
+
+    sh(&work, &["branch", "side", "main"]);
+    sh(&work, &["branch", "--set-upstream-to=main", "side"]);
+    assert_eq!(sh(&work, &["config", "branch.side.remote"]), ".");
+    assert!(git.upstream_delete_target(&work, "side").is_err());
+    assert!(git.upstream_delete_target(&work, "-feat").is_err());
+
+    sh(&work, &["branch", "-D", "feat"]);
+    assert!(git.upstream_delete_target(&work, "feat").is_err());
+    assert!(!sh(&remote_bare, &["rev-parse", "--verify", "refs/heads/feat"]).is_empty());
+}

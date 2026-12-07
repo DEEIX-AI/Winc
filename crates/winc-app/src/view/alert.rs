@@ -1,5 +1,5 @@
 //! 窗口里画出来的提示框（没有系统提示框时，见 `app/lifecycle/alert.rs`）：窗口上铺一层遮罩，
-//! 中间一张卡片，上面是主句和说明，下面左边是「不再询问」这样的勾选框，右边一排按钮。
+//! 中间一张卡片，上面是主句和说明，有勾选框时单独占满一行（在按钮上方），下面再排按钮。
 //! 第一个按钮是默认按钮（↩），排在最右边、铺强调色；危险操作的按钮文字用错误色。卡片的宽度、
 //! 内边距，按钮和勾选框的样式，以及出现、消失时连同遮罩一起淡入淡出，都与功能对话框
 //! （`view/dialog.rs`）相同。各部分的位置记回提示框，悬停和点击按它判断。
@@ -52,7 +52,13 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         } else {
             6.0 + detail.len() as f32 * (LINE - 2.0)
         };
-    let height = PAD + text_h + PAD + BUTTON_H + PAD;
+    // 勾选框单独一行，避免和按钮挤在一起、长标签被截短。
+    let check_h = if alert.suppression.is_some() {
+        BUTTON_H + BUTTON_GAP
+    } else {
+        0.0
+    };
+    let height = PAD + text_h + PAD + check_h + BUTTON_H + PAD;
     let card = Rect::new(
         (window.x + (window.w - width) / 2.0).round(),
         (window.y + (window.h - height) / 2.0).round(),
@@ -101,7 +107,7 @@ fn draw_contents(
         }
     }
 
-    // 按钮：第一个在最右边，其余依次向左。
+    // 按钮：第一个在最右边，其余依次向左，单独一行。
     let row_y = card.bottom() - PAD - BUTTON_H;
     let mut right = card.right() - PAD;
     let mut buttons = Vec::with_capacity(alert.buttons.len());
@@ -121,13 +127,12 @@ fn draw_contents(
         buttons.push(rect);
     }
 
-    // 勾选框在按钮那一行的左边。
+    // 勾选框在按钮上方单独一行，占满内容宽度，长标签可以完整显示。
     let checkbox = alert.suppression.as_ref().map(|text| {
-        let w = frame.measure(Font::ui(size), text);
         let row = Rect::new(
             card.x + PAD,
-            row_y,
-            (w + 20.0).min(right - card.x - PAD),
+            row_y - BUTTON_GAP - BUTTON_H,
+            text_w,
             BUTTON_H,
         );
         draw_check_option(app, frame, row, text, alert.checked);
@@ -139,7 +144,8 @@ fn draw_contents(
     }
 }
 
-/// 返回不折行时提示框内容的宽度（逻辑像素）：主句、说明各段与按钮一行（含勾选框）中最宽的。
+/// 返回不折行时提示框内容的宽度（逻辑像素）：主句、说明各段、按钮一行、勾选框（单独一行）
+/// 中最宽的。
 fn natural_width(frame: &mut Frame<'_>, (size, small): (f32, f32), alert: &InAppAlert) -> f32 {
     let mut widest = |size: f32, text: &str| {
         (text.split('\n'))
@@ -151,10 +157,9 @@ fn natural_width(frame: &mut Frame<'_>, (size, small): (f32, f32), alert: &InApp
         .map(|b| fitted_button_w(frame, size, &b.title))
         .sum::<f32>()
         + BUTTON_GAP * alert.buttons.len().saturating_sub(1) as f32;
-    let checkbox = (alert.suppression.as_deref()).map_or(0.0, |text| {
-        frame.measure(Font::ui(size), text) + 20.0 + 2.0 * BUTTON_GAP
-    });
-    text.max(buttons + checkbox)
+    let checkbox = (alert.suppression.as_deref())
+        .map_or(0.0, |text| frame.measure(Font::ui(size), text) + 20.0);
+    text.max(buttons).max(checkbox)
 }
 
 /// 按宽度 `width` 折好 `text`：先按换行符分段，每段再折行；空行保留。

@@ -436,7 +436,7 @@ impl App {
             Then::Nothing
             | Then::ConfirmRemove(_)
             | Then::ConfirmForcePush(_)
-            | Then::ConfirmForceDelete(_)
+            | Then::ConfirmForceDelete(..)
             | Then::RebasePlan(_)
             | Then::History(_)
             | Then::Warn(_) => return,
