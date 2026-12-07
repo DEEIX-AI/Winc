@@ -169,6 +169,69 @@ fn plugin_snippets_completion_without_server_replaces_prefix_and_previews_doc() 
 }
 
 #[test]
+fn plugin_snippet_prefixes_with_hyphens_stay_listed_and_replace_the_whole_prefix() {
+    let dir = search_folder("plugin-snippets-hyphen");
+    let root = dir.join("plugins");
+    manifest(
+        &root,
+        "compose",
+        r#"{
+            "id": "compose",
+            "name": "Compose Snippets",
+            "version": "1.0.0",
+            "winc": ">=0.2.0",
+            "contributes": {
+                "snippets": [{ "language": "*", "path": "snippets/all.json" }]
+            }
+        }"#,
+    );
+    fs::create_dir_all(root.join("compose/snippets")).unwrap();
+    fs::write(
+        root.join("compose/snippets/all.json"),
+        br#"{
+            "Service": { "prefix": "compose-service", "body": "services:$0" },
+            "Size": { "prefix": "size", "body": "size: $0" }
+        }"#,
+    )
+    .unwrap();
+
+    let file = dir.join("compose.txt");
+    fs::write(&file, b"").unwrap();
+    let mut app = app_with(&file, false);
+    enable(
+        &mut app,
+        &["compose"],
+        Arc::new(PluginCatalog::load(root, &[], || true)),
+    );
+    app.close_settings();
+    let now = Instant::now();
+    app.lsp_feature_tick(now);
+
+    app.run(Command::Insert("compose".into()));
+    app.lsp_feature_tick(now + Duration::from_millis(10));
+    app.lsp_feature_tick(now + Duration::from_secs(1));
+    assert_eq!(completion_labels(&app), ["compose-service"]);
+    for (step, text) in ["-", "s"].into_iter().enumerate() {
+        app.run(Command::Insert(text.into()));
+        app.lsp_feature_tick(now + Duration::from_secs(2 + step as u64));
+        assert_eq!(completion_labels(&app), ["compose-service"]);
+    }
+    paint(&mut app);
+    assert!(app.suggest_key(&Key::Named(NamedKey::Tab)));
+    assert_eq!(doc_text(&app), "services:");
+
+    // 不能组成片段前缀时，`-` 之后的部分单独匹配。
+    app.run(Command::Insert(" font-si".into()));
+    app.show_lsp_completion();
+    assert_eq!(completion_labels(&app), ["size"]);
+    paint(&mut app);
+    assert!(app.suggest_key(&Key::Named(NamedKey::Tab)));
+    assert_eq!(doc_text(&app), "services: font-size: ");
+
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
 fn plugin_snippets_merge_with_lsp_completion() {
     let dir = search_folder("plugin-snippets-lsp-merge");
     let root = dir.join("plugins");
