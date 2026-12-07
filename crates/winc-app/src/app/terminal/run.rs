@@ -342,7 +342,10 @@ fn run_launch_mode(
 ) -> (Launch, Env) {
     let dir = run_working_directory(config, root);
     if let Some(at) = winc_backend::locate(&dir) {
-        return (plugin::remote_run_launch(&at, config, terminal), env);
+        return (
+            plugin::remote_run_launch(&at, config, terminal, plugin),
+            env,
+        );
     }
     let dir = os_bytes(dir.as_os_str());
     // 默认 shell 是本机的命令：目录在 WSL 发行版中时命令在发行版内运行。
@@ -375,16 +378,25 @@ fn run_launch_mode(
             } else {
                 r#"command=$1; shift; exec env -- "$@" "${SHELL:-/bin/sh}" -lc "$command""#
             };
+            // 插件的命令行按 POSIX shell 的规则写出，交给 `/bin/sh` 执行，登录 shell 只解释固定的
+            // 一行，提供登录环境。
+            let (command, line) = if plugin {
+                let line = format!("{}={line}", plugin::RUN_LINE);
+                (plugin::LOGIN_RUN.to_owned(), Some(line))
+            } else {
+                (line, None)
+            };
             ["--exec", "sh", "-c", script, "sh"]
                 .into_iter()
                 .map(str::to_owned)
-                .chain([line])
+                .chain([command])
                 .chain(
                     config
                         .env
                         .iter()
                         .map(|(key, value)| format!("{key}={value}")),
                 )
+                .chain(line)
                 .collect()
         }
     };

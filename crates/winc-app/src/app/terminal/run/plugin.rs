@@ -711,10 +711,33 @@ fn quoted(text: &str, kind: ShellKind) -> String {
     }
 }
 
+/// 在 WSL 与 POSIX 远程主机上运行插件命令时，保存命令行的环境变量。
+pub(super) const RUN_LINE: &str = "WINC_RUN_LINE";
+
+/// 交给登录 shell 的一行：取出 [`RUN_LINE`] 中的命令行交给 `/bin/sh` 执行。只有单引号字符串和
+/// 普通的词，sh、bash、zsh、fish、tcsh 与 Nushell 都按原样读出，登录 shell 不解释命令行本身。
+pub(super) const LOGIN_RUN: &str =
+    r#"exec /bin/sh -c 'c=$WINC_RUN_LINE; unset WINC_RUN_LINE; eval "$c"'"#;
+
+/// 返回 `script` 在 `printf` 格式中的写法：字母、数字、空格和 `_./:=,+-` 之外的字节写成三位八进制
+/// 转义。结果放在 sh 的双引号内、各种登录 shell 的单引号内都按原样读出。
+fn printf_literal(script: &str) -> String {
+    let mut literal = String::with_capacity(script.len());
+    for byte in script.bytes() {
+        if byte.is_ascii_alphanumeric() || b" _./:=,+-".contains(&byte) {
+            literal.push(char::from(byte));
+        } else {
+            literal.push_str(&format!("\\{byte:03o}"));
+        }
+    }
+    literal
+}
+
 pub(super) fn remote_run_launch(
     at: &winc_backend::Location,
     config: &RunConfig,
     terminal: bool,
+    plugin: bool,
 ) -> Launch {
     let host = winc_backend::remote::host(&at.target);
     let settings_shell = remote_shell(at) == ShellKind::PowerShell;
@@ -746,16 +769,30 @@ pub(super) fn remote_run_launch(
         let script = winc_backend::remote::encode_powershell(&script);
         format!("powershell.exe -NoLogo -EncodedCommand {script}")
     } else {
+        // 远程主机先用用户的登录 shell 解释这一行，因此其中只有各种 shell 都按原样读出的写法，
+        // 脚本本身编码后由 `/bin/sh` 解码执行。插件的命令行再交给 `/bin/sh`，项目的运行配置交给
+        // 登录 shell。
         let kind = ShellKind::Posix;
         let mut run = format!("cd {} && exec env --", quoted(&dir, kind));
         for (key, value) in &config.env {
             run.push(' ');
             run.push_str(&quoted(&format!("{key}={value}"), kind));
         }
-        let command = quoted(&command_line(config, kind), kind);
+        let line = command_line(config, kind);
+        let command = if plugin {
+            let line = format!("{RUN_LINE}={line}");
+            run.push(' ');
+            run.push_str(&quoted(&line, kind));
+            quoted(LOGIN_RUN, kind)
+        } else {
+            quoted(&line, kind)
+        };
         let flags = if terminal { "-lic" } else { "-lc" };
         run.push_str(&format!(" \"${{SHELL:-/bin/sh}}\" {flags} {command}"));
-        run
+        format!(
+            r#"exec /bin/sh -c 'eval "$(printf "{}")"'"#,
+            printf_literal(&run)
+        )
     };
     args.push(line);
     Launch {
