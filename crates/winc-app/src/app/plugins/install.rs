@@ -238,6 +238,18 @@ fn inspect_zip(zip: &Archive<'_>, prefix: &str) -> Result<Plugin, String> {
     Ok(plugin)
 }
 
+/// 返回插件目录 `root` 中放新插件 `id` 的文件夹：以标识命名，该名称已被占用（例如另一个插件的
+/// 文件夹）时依次加上 `-2`、`-3` 等后缀。
+fn free_folder(root: &Path, id: &str) -> PathBuf {
+    let mut path = root.join(id);
+    let mut n = 1;
+    while fs::symlink_metadata(&path).is_ok() {
+        n += 1;
+        path = root.join(format!("{id}-{n}"));
+    }
+    path
+}
+
 fn installed(root: &Path, id: &str) -> Result<Option<(PathBuf, Option<String>)>, String> {
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
@@ -250,7 +262,11 @@ fn installed(root: &Path, id: &str) -> Result<Option<(PathBuf, Option<String>)>,
         if entry.kind.is_dir() && !entry.name.to_string_lossy().starts_with(TEMP_PREFIX) {
             let path = entry.path();
             let plugin = read_manifest(&path).ok();
-            if plugin.as_ref().is_some_and(|plugin| plugin.id == id) || entry.name == id {
+            // 按清单中的标识匹配。清单无法读取时，以标识命名的文件夹视为该插件，以便替换修复。
+            if plugin
+                .as_ref()
+                .map_or(entry.name == id, |plugin| plugin.id == id)
+            {
                 matches.push((path, plugin.map(|plugin| plugin.version)));
             }
         }
@@ -527,9 +543,10 @@ fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
     if installed(&root, &id)? != old {
         return Err(t!("settings-plugin-install-changed").to_owned());
     }
-    let dest = old
-        .as_ref()
-        .map_or_else(|| root.join(&id), |(path, _)| path.clone());
+    let dest = match &old {
+        Some((path, _)) => path.clone(),
+        None => free_folder(&root, &id),
+    };
     if fs::symlink_metadata(&dest).is_ok_and(|metadata| !metadata.is_dir()) {
         return Err(invalid());
     }
