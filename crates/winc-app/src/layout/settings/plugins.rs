@@ -128,15 +128,6 @@ impl Listed {
             header.items.push(Setting::PluginDetails(plugin));
         }
         let details = self.plugin_details_page.get(plugin);
-        let mut globals = Vec::new();
-        if details.is_some_and(|row| row.changed) {
-            globals.push(Setting::PluginResetAll(plugin));
-        }
-        globals.push(Setting::PluginGlobalScope);
-        globals.extend(self.plugin_value_rows(plugin));
-        if self.plugin_values.get(plugin).is_none_or(Vec::is_empty) {
-            globals.push(Setting::PluginNoSettings);
-        }
         let mut sections = vec![header];
         if let Some(row) = details.filter(|row| !row.problems.is_empty()) {
             sections.push(Section {
@@ -146,10 +137,23 @@ impl Listed {
                     .collect(),
             });
         }
-        sections.push(Section {
-            title: Some(t!("settings-plugin-global")),
-            items: globals,
-        });
+        // 没有设置项的插件不显示「全局设置」一组。
+        if self
+            .plugin_values
+            .get(plugin)
+            .is_some_and(|values| !values.is_empty())
+        {
+            let mut globals = Vec::new();
+            if details.is_some_and(|row| row.changed) {
+                globals.push(Setting::PluginResetAll(plugin));
+            }
+            globals.push(Setting::PluginGlobalScope);
+            globals.extend(self.plugin_value_rows(plugin));
+            sections.push(Section {
+                title: Some(t!("settings-plugin-global")),
+                items: globals,
+            });
+        }
         if let Some(keys) = self
             .plugin_keys
             .get(plugin)

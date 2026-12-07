@@ -46,13 +46,6 @@ pub(super) fn draw_plugin_row(
                 .unwrap_or_else(|| row.setting.label());
             draw_muted(app, frame, row.row, text, clip);
         }
-        Setting::PluginNoSettings => draw_muted(
-            app,
-            frame,
-            row.row.inset(SETTINGS_INSET, 0.0),
-            row.setting.label(),
-            clip,
-        ),
         Setting::PluginProblem(plugin, index) => {
             if let Some(text) = app
                 .settings

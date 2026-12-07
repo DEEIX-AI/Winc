@@ -407,8 +407,6 @@ pub enum Setting {
     PluginGlobalScope,
     /// 插件记住值所属的项目。
     PluginProject,
-    /// 没有声明全局设置的说明。
-    PluginNoSettings,
     /// 插件设置页中的一条问题说明。
     PluginProblem(usize, usize),
     /// 插件设置页的详细说明。
@@ -681,7 +679,7 @@ impl Setting {
                 return None;
             }
             S::PluginResetAll(_) | S::PluginGlobalScope | S::PluginProject => return None,
-            S::PluginNoSettings | S::PluginProblem(..) | S::PluginValue(..) => return None,
+            S::PluginProblem(..) | S::PluginValue(..) => return None,
             S::PluginDetails(_) | S::PluginRememberedEmpty(_) => return None,
             S::PluginRememberedValue(..) | S::PluginEditInputs(_) => return None,
             S::PluginForgetInputs(_) | S::PluginUpdateAll => return None,
@@ -882,7 +880,6 @@ impl Setting {
             Setting::PluginResetAll(_) => t!("settings-plugin-reset-all"),
             Setting::PluginGlobalScope => t!("settings-plugin-global-scope"),
             Setting::PluginProject => t!("settings-plugin-project-none"),
-            Setting::PluginNoSettings => t!("settings-plugin-no-settings"),
             Setting::PluginProblem(..) => t!("settings-plugin-problems"),
             Setting::PluginRememberedEmpty(_) => t!("settings-plugin-remembered-empty"),
             Setting::PluginRememberedValue(..) => t!("settings-plugin-remembered-title"),

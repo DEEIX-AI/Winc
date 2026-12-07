@@ -841,7 +841,6 @@ settings-plugin-input-error-pattern = The value does not match the expected form
 settings-plugin-input-error-global-path = Enter an absolute path or a path starting with ~/.
 settings-plugin-global = Global Settings
 settings-plugin-global-scope = Applies to all projects.
-settings-plugin-no-settings = This plugin has no settings.
 settings-plugin-reset-all = Reset All
 settings-plugin-remembered-project = Remembered for This Project
 settings-plugin-project-name = Project: { $name }

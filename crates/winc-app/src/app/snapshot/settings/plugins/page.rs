@@ -174,8 +174,6 @@ fn plugin_settings_row_navigation_and_header_menu() {
     assert!(app.overlays.alert.is_some());
     assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
     let layout = app.settings_layout();
-    let empty = layout.row(Setting::PluginNoSettings).unwrap();
-    assert_eq!(empty.setting.label(), t!("settings-plugin-no-settings"));
     assert!(layout.row(Setting::PluginProject).is_none());
     delete_for_test(&dir).unwrap();
 }

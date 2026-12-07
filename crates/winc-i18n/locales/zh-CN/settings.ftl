@@ -831,7 +831,6 @@ settings-plugin-input-error-pattern = 值的格式不符合要求。
 settings-plugin-input-error-global-path = 请输入绝对路径或以 ~/ 开头的路径。
 settings-plugin-global = 全局设置
 settings-plugin-global-scope = 对所有项目生效。
-settings-plugin-no-settings = 此插件没有设置项。
 settings-plugin-reset-all = 全部恢复默认
 settings-plugin-remembered-project = 此项目记住的值
 settings-plugin-project-name = 项目：{ $name }
