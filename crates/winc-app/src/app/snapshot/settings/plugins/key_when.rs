@@ -121,3 +121,48 @@ fn plugin_key_when_follows_document_focus_settings_project_and_language() {
     assert_eq!(app.plugin_key(project, None), dialog);
     delete_for_test(&dir).unwrap();
 }
+
+/// 只在部分语言中与其他插件冲突的键在其余语言中生效，设置中的行列出该键，问题只写冲突的语言。
+#[test]
+fn plugin_keys_that_clash_in_some_languages_stay_listed() {
+    let dir = search_folder("plugin-key-partial");
+    let plugins = dir.join("plugins");
+    for (id, languages) in [("acme.a", r#""rust""#), ("acme.b", r#"["python","rust"]"#)] {
+        let text = format!(
+            r#"{{
+            "id":"{id}","name":"{id}","version":"1.0.0","winc":">=0.2.0",
+            "permissions":["process"],
+            "contributes":{{
+                "commands":[{{"id":"run","title":"Run","command":"true","in":"background"}}],
+                "keybindings":[{{"key":"ctrl+alt+shift+f6","command":"{id}.run",
+                                 "language":{languages}}}]
+            }}
+        }}"#
+        );
+        manifest(&plugins, id, &text);
+    }
+    winc_backend::fs::write(dir.join("a.py"), b"").unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_path(&dir.join("a.py"));
+    app.config.plugins_enabled = Some(true);
+    for id in ["acme.a", "acme.b"] {
+        app.config.plugins_active.insert(id.into(), true);
+        app.state
+            .approve_plugin(id, "1.0.0", &[winc_config::plugin::Permission::Process]);
+    }
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(plugins, &[], || true))));
+
+    let key = stroke("ctrl+alt+shift+f6");
+    assert_eq!(app.plugin_key(key, None), Some(PluginKey::Command(1)));
+    let rows = app.plugin_key_rows().rows;
+    let row = rows
+        .iter()
+        .find(|row| row.title.starts_with("acme.b"))
+        .unwrap();
+    assert_eq!(row.keys, [parse_spec("ctrl+alt+shift+f6").unwrap()]);
+    let page = &app.settings.listed.plugin_details_page;
+    let b = page.iter().find(|row| row.name == "acme.b").unwrap();
+    assert!(b.problems.iter().any(|problem| problem.contains("Rust")));
+    assert!(!b.problems.iter().any(|problem| problem.contains("Python")));
+    delete_for_test(&dir).unwrap();
+}
