@@ -1,0 +1,185 @@
+//! 命令行 `winc plugin check` 与 `winc plugin pack` 的测试。
+
+use winc_backend::fs;
+use winc_preview::zip::Archive;
+
+use super::*;
+use crate::app::plugins::run_command;
+use crate::cli::plugin::Command;
+
+/// 执行子命令，返回退出码、标准输出与标准错误的文字。
+fn run(command: &Command) -> (i32, String, String) {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = run_command(command, &mut out, &mut err);
+    let text = |bytes| String::from_utf8(bytes).unwrap();
+    (code, text(out), text(err))
+}
+
+#[test]
+fn plugin_check_locates_problems_in_every_file_and_sets_the_exit_code() {
+    let dir = search_folder("plugin-cli-check");
+    let folder = dir.join("acme.check");
+    fs::create_dir_all(folder.join("themes")).unwrap();
+    fs::create_dir_all(folder.join("snippets")).unwrap();
+    let manifest = r#"{
+  "id": "acme.check", "name": "Check", "version": "1.0.0", "winc": ">=0.2.0",
+  "colour": "blue",
+  "contributes": {
+    "themes": ["themes/night.json"],
+    "snippets": [{"language": "rust", "path": "snippets/rust.json"}],
+    "languages": [{"id": "acme-lang", "grammar": "acme.syntax"}]
+  }
+}"#;
+    fs::write(folder.join("plugin.json"), manifest.as_bytes()).unwrap();
+    fs::write(folder.join("themes/night.json"), br#"{"base": "nope"}"#).unwrap();
+    fs::write(folder.join("snippets/rust.json"), b"{\n  \"a\": {\n").unwrap();
+    // 规则能解析但无法编译，窗口只在后台编译时发现。
+    let grammar = "language acme-lang\nmode code\n  /n(?=a)/ keyword\n";
+    fs::write(folder.join("acme.syntax"), grammar.as_bytes()).unwrap();
+
+    let check = Command::Check {
+        folder: Some(folder.clone()),
+    };
+    let (code, out, err) = run(&check);
+    assert_eq!((code, err.as_str()), (1, ""));
+    let path = |file: &str| folder.join(file).display().to_string();
+    let (error, warning) = (t!("cmd-cli-plugin-error"), t!("cmd-cli-plugin-warning"));
+    let lines: Vec<&str> = out.lines().collect();
+    let expected = [
+        format!(
+            "{}:3:3: {warning}: {}",
+            path("plugin.json"),
+            t!("config-run-unsupported-key", key = "colour")
+        ),
+        format!(
+            "{}: {warning}: {}",
+            path("themes/night.json"),
+            t!("config-custom-theme-unknown-base", value = "nope")
+        ),
+        format!(
+            "{}:3:1: {error}: {}",
+            path("snippets/rust.json"),
+            t!(
+                "settings-plugin-snippet-problem",
+                problem = t!("settings-plugin-snippet-json")
+            )
+        ),
+    ];
+    assert_eq!(lines.len(), 5, "{out}");
+    assert_eq!(lines[..2], expected[..2], "{out}");
+    let compile = format!("{}:3:1: {error}: ", path("acme.syntax"));
+    assert!(lines[2].starts_with(&compile), "{out}");
+    assert_eq!(lines[3], expected[2], "{out}");
+    let summary = t!("cmd-cli-plugin-summary", errors = 2, warnings = 2);
+    assert_eq!(lines[4], summary);
+
+    // 只剩警告时退出码为 0。
+    fs::write(folder.join("snippets/rust.json"), b"{}").unwrap();
+    let grammar = "language acme-lang\nmode code\n  /name/ keyword\n";
+    fs::write(folder.join("acme.syntax"), grammar.as_bytes()).unwrap();
+    let (code, out, _) = run(&check);
+    assert_eq!(code, 0, "{out}");
+    let summary = t!("cmd-cli-plugin-summary", errors = 0, warnings = 2);
+    assert_eq!(out.lines().last(), Some(summary.as_str()));
+
+    // 目录无法读取时退出码为 2，原因写到标准错误。
+    let missing = Command::Check {
+        folder: Some(dir.join("missing")),
+    };
+    let (code, out, err) = run(&missing);
+    assert_eq!((code, out.as_str()), (2, ""));
+    assert!(
+        err.contains(&dir.join("missing").display().to_string()),
+        "{err}"
+    );
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
+fn plugin_pack_is_reproducible_and_installs_through_the_installer() {
+    let dir = search_folder("plugin-cli-pack");
+    let root = dir.join("plugins");
+    let folder = dir.join("work");
+    fs::create_dir_all(folder.join("themes")).unwrap();
+    fs::create_dir_all(folder.join("locales")).unwrap();
+    let manifest = r#"{
+  "id": "acme.pack", "name": "%name%", "version": "1.2.0", "winc": ">=0.2.0",
+  "contributes": {"themes": ["themes/night.json"]}
+}"#;
+    for (file, text) in [
+        ("plugin.json", manifest),
+        (
+            "themes/night.json",
+            r#"{"name": "Night", "base": "winc-night"}"#,
+        ),
+        ("themes/unused.json", "{}"),
+        ("locales/en-US.json", r#"{"name": "Acme Pack"}"#),
+        ("locales/notes.txt", "not a locale"),
+        ("README.md", "readme"),
+        ("LICENSE", "license"),
+        ("notes.txt", "notes"),
+        (".env", "secret"),
+    ] {
+        fs::write(folder.join(file), text.as_bytes()).unwrap();
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.join("a.txt"), folder.join("CHANGELOG.md")).unwrap();
+
+    let pack = |name: &str| {
+        let output = dir.join(name);
+        let command = Command::Pack {
+            folder: Some(folder.clone()),
+            output: Some(output.clone()),
+        };
+        let (code, out, err) = run(&command);
+        assert_eq!((code, err.as_str()), (0, ""), "{out}");
+        fs::read(output).unwrap()
+    };
+    let bytes = pack("first.zip");
+    assert_eq!(bytes, pack("second.zip"));
+    let zip = Archive::open(&bytes).unwrap();
+    let names: Vec<&str> = zip.names().collect();
+    assert_eq!(
+        names,
+        [
+            "LICENSE",
+            "README.md",
+            "locales/en-US.json",
+            "plugin.json",
+            "themes/night.json"
+        ]
+    );
+
+    // 经设置页面的安装过程安装压缩包，安装后的插件读取时没有问题。
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    let load = |root: &Path| Arc::new(PluginCatalog::load(root.to_path_buf(), &[], || true));
+    app.receive_plugins(Some(load(&root)));
+    app.prepare_plugin(dir.join("first.zip"), true);
+    let installed = root.join("acme.pack");
+    for name in names {
+        let source = fs::read(folder.join(name)).unwrap();
+        assert_eq!(fs::read(installed.join(name)).unwrap(), source, "{name}");
+    }
+    app.receive_plugins(Some(load(&root)));
+    assert_eq!(app.plugin_row(0).unwrap().0, "Acme Pack");
+    let problems = &app.settings.listed.plugin_details_page[0].problems;
+    assert!(problems.is_empty(), "{problems:?}");
+
+    // 清单引用的文件位于符号链接之后时不打包，即使链接指向插件目录之内。
+    #[cfg(unix)]
+    {
+        fs::rename(folder.join("themes"), folder.join("styles")).unwrap();
+        std::os::unix::fs::symlink(folder.join("styles"), folder.join("themes")).unwrap();
+        let command = Command::Pack {
+            folder: Some(folder.clone()),
+            output: Some(dir.join("third.zip")),
+        };
+        let (code, _, err) = run(&command);
+        assert_eq!(code, 1);
+        let refused = t!("cmd-cli-plugin-pack-unpackable", file = "themes/night.json");
+        assert_eq!(err.trim_end(), refused);
+        assert!(!fs::exists(dir.join("third.zip")));
+    }
+    delete_for_test(&dir).unwrap();
+}

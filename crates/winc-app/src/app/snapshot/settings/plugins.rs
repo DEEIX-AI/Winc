@@ -1,5 +1,6 @@
 //! 插件页及工具选择。
 
+mod authoring;
 mod commands;
 mod community;
 mod dialogs;

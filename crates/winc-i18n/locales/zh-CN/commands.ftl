@@ -377,6 +377,10 @@ cmd-cli-usage =
       winc ssh://主机/目录 [ssh://主机/文件:行[:列]]
                             打开远端主机上的目录和其中的文件（需要启用远程模块）
       winc -                读取标准输入（例如 cargo build 2>&1 | winc -）
+      winc plugin check [目录]
+                            检查插件目录（默认为当前目录）并列出问题
+      winc plugin pack [目录] [-o 文件.zip]
+                            检查插件目录并打包为 Winc 可以安装的压缩包（默认为「标识-版本.zip」）
       -g, --goto 文件:行[:列]
                             与直接写「文件:行[:列]」相同，供以此写法调用编辑器的工具使用
       -d, --diff 文件1 文件2
@@ -408,6 +412,21 @@ cmd-cli-wait-folder = 「{ $path }」是目录，--wait 只能打开文件
 cmd-cli-open-failed = 无法打开「{ $path }」：{ $error }
 cmd-cli-no-such-folder = 目录不存在
 cmd-cli-event-loop-failed = 无法创建事件循环：{ $error }
+cmd-cli-plugin-needs-command = winc plugin 需要指定命令：check 或 pack
+cmd-cli-plugin-unknown-command = 无法识别的插件命令「{ $command }」，应为 check 或 pack
+cmd-cli-plugin-extra-argument = 多余的参数「{ $arg }」，只能指定一个插件目录
+cmd-cli-plugin-output-needs-file = -o 需要指定文件名
+cmd-cli-plugin-not-folder = 不是目录
+cmd-cli-plugin-unreadable = 无法读取插件目录「{ $path }」：{ $error }
+cmd-cli-plugin-error = 错误
+cmd-cli-plugin-warning = 警告
+cmd-cli-plugin-summary = { $errors } 个错误，{ $warnings } 个警告
+cmd-cli-plugin-pack-stopped = 插件存在错误，未打包
+cmd-cli-plugin-pack-unpackable = 无法打包「{ $file }」：以点号开头的文件、符号链接和插件目录之外的文件不会打包
+cmd-cli-plugin-pack-case = 「{ $file }」与「{ $other }」仅大小写不同，安装时会被拒绝
+cmd-cli-plugin-pack-too-large = 插件过大，无法打包为压缩包
+cmd-cli-plugin-write-failed = 无法写入「{ $path }」：{ $error }
+cmd-cli-plugin-packed = 已将 { $count } 个文件打包到 { $path }
 
 ## 「快捷键」页：命令的生效范围和分组
 

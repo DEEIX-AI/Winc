@@ -10,6 +10,7 @@ use winc_i18n::t;
 use super::input::context_menu::{MenuTarget, menu_below};
 use super::*;
 
+mod authoring;
 pub(crate) mod background;
 mod community;
 mod contributions;
@@ -32,6 +33,7 @@ mod snippet_picker;
 mod snippets;
 mod syntax;
 
+pub(crate) use authoring::run_command;
 pub use community::CommunityOutcome;
 #[cfg(test)]
 pub(crate) use community::{

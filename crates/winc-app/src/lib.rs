@@ -3,7 +3,7 @@
 //! 入口是 [`run`]，由可执行文件 `winc` 调用。`app` 模块放 `App` 的状态与各项功能，`view` 绘制并把
 //! 几何交给 `layout`，`keymap`、`theme`、`icons` 给出快捷键、配色和尺寸，`field` 是单行输入框，
 //! `macos` 放直接调用 `AppKit` 的能力。Windows 上是图形界面程序：从命令行启动时接上该命令行的
-//! 控制台，`--help` 和错误信息输出到该控制台（`windows::attach_console`）。
+//! 控制台，`--help`、`winc plugin` 子命令和错误信息输出到该控制台（`windows::attach_console`）。
 
 // 测试直接在本机的临时目录中准备和检查文件。
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
@@ -99,6 +99,20 @@ pub fn run() {
     windows::attach_console();
     // `--help` 和无法识别的选项不需要窗口，先处理参数；用法与错误信息按系统语言输出。
     winc_i18n::set_locale(winc_i18n::Locale::system());
+    // `winc plugin` 子命令同样不需要窗口，结果输出后以子命令的退出码结束进程。
+    if let Some(command) = cli::plugin::parse(std::env::args_os().skip(1)) {
+        let code = match command {
+            Ok(command) => {
+                let (mut out, mut err) = (std::io::stdout().lock(), std::io::stderr().lock());
+                app::plugins::run_command(&command, &mut out, &mut err)
+            }
+            Err(message) => {
+                eprintln!("{message}");
+                2
+            }
+        };
+        std::process::exit(code);
+    }
     let args = match cli::parse(std::env::args_os().skip(1)) {
         Ok(args) if args.help => {
             println!("{}", cli::usage());

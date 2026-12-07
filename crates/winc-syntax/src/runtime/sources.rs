@@ -5,8 +5,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use super::scanner::Compiled;
 use super::{Entry, Job, LanguageRegistry, MAX_LANGUAGES, read_definition};
-use crate::definition::{self, Def, Item};
+use crate::definition::{self, Def, Item, Program};
 
 /// 已解析的运行时语言定义，可在多个窗口间共用。
 #[derive(Debug)]
@@ -147,6 +148,21 @@ impl GrammarSources {
                 }
             })
             .transpose()
+    }
+
+    /// 在当前线程上编译一种语言的词法规则，只报告结果，不保留编译产物。没有该语言时返回 `Ok`。
+    ///
+    /// # Errors
+    ///
+    /// 继承关系、片段引用或规则无法编译时返回位置和原因。
+    pub fn compile(&self, id: &str) -> Result<(), String> {
+        let Some(def) = self.languages.get(id) else {
+            return Ok(());
+        };
+        definition::resolve(def, &self.languages)
+            .and_then(|def| Program::from_definition(&def, &self.fragments))
+            .and_then(Compiled::new)
+            .map(drop)
     }
 
     /// 移除该标识的语言定义。

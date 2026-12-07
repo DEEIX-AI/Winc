@@ -1,0 +1,34 @@
+//! 命令行中的插件编写工具：`winc plugin check` 检查插件目录，`winc plugin pack` 打包插件。
+//!
+//! 两者都在创建窗口之前运行，按开发插件的加载过程读取目录，结果按系统语言输出。
+
+use std::io::Write;
+
+use crate::cli::plugin::Command;
+
+mod check;
+mod pack;
+
+/// 没有错误时的退出码。
+const EXIT_OK: i32 = 0;
+/// 插件有错误或无法写出压缩包时的退出码。
+const EXIT_FAILED: i32 = 1;
+/// 插件目录无法读取时的退出码。
+const EXIT_UNREADABLE: i32 = 2;
+
+/// 执行 `winc plugin` 子命令，结果写到 `out`，无法继续的原因写到 `err`，返回进程的退出码。
+pub(crate) fn run_command(command: &Command, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let code = match command {
+        Command::Help => {
+            let _ = writeln!(out, "{}", crate::cli::usage());
+            EXIT_OK
+        }
+        Command::Check { folder } => check::run(folder.as_deref(), out, err),
+        Command::Pack { folder, output } => {
+            pack::run(folder.as_deref(), output.as_deref(), out, err)
+        }
+    };
+    let _ = out.flush();
+    let _ = err.flush();
+    code
+}

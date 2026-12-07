@@ -39,6 +39,22 @@ pub(super) struct LoadedLocales {
     problems: Vec<LocaleFileProblem>,
 }
 
+impl LoadedLocales {
+    /// 返回读出的翻译表。
+    pub(super) fn tables(&self) -> &LocaleTables {
+        &self.tables
+    }
+
+    /// 返回每个被忽略的文件或目录（相对于插件目录）及其说明。
+    pub(super) fn problems(&self) -> impl Iterator<Item = (&str, String)> {
+        self.problems.iter().map(|problem| match problem {
+            LocaleFileProblem::Invalid(file) | LocaleFileProblem::TooLarge(file) => {
+                (file.as_str(), problem.message())
+            }
+        })
+    }
+}
+
 /// 读取插件目录下的 `locales/*.json`，超出大小或格式不合法的文件忽略并记入问题列表。
 pub(super) fn load_locales(folder: &Path) -> LoadedLocales {
     let mut loaded = LoadedLocales::default();

@@ -58,6 +58,31 @@ impl CatalogSyntax {
         }
         out
     }
+
+    /// 只组合本插件的语言和片段，在当前线程上解析继承关系并编译每种语言，返回发现的问题。
+    ///
+    /// 窗口中的组合与编译在后台进行，结果随插件详细信息显示，这里供命令行检查同步得到。
+    pub(super) fn check(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        let mut sources = GrammarSources::default();
+        for fragments in &self.fragments {
+            if let Err(error) = sources.insert_fragments(fragments) {
+                problems.push(problem(&error));
+            }
+        }
+        for language in self.languages.values() {
+            if let Err(error) = sources.insert_language(language) {
+                problems.push(problem(&error));
+            }
+        }
+        for language in self.languages.values() {
+            let id = language.definition().id.as_str();
+            if let Err(error) = sources.definition(id).and_then(|_| sources.compile(id)) {
+                problems.push(problem(&error));
+            }
+        }
+        problems
+    }
 }
 
 fn read_source(root: &Path, file: &Path) -> Result<String, String> {
