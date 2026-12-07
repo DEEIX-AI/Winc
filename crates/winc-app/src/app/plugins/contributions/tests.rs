@@ -112,7 +112,7 @@ fn platform_disjoint_entries_coexist_and_only_overlapping_entries_conflict() {
     assert_eq!(
         notes[0],
         [
-            conflict("commands", "alpha.open"),
+            repeated("commands", "alpha.open"),
             conflict("keybindings", "ctrl+alt+j")
         ]
     );
@@ -198,9 +198,9 @@ fn same_id_commands_with_mutually_exclusive_conditions_coexist() {
     assert_eq!(
         notes,
         [[
-            conflict("commands", "alpha.overlap"),
-            conflict("commands", "alpha.mixed-fields"),
-            conflict("commands", "alpha.by-name")
+            repeated("commands", "alpha.overlap"),
+            repeated("commands", "alpha.mixed-fields"),
+            repeated("commands", "alpha.by-name")
         ]]
     );
 }
