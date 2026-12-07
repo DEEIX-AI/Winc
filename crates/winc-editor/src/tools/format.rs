@@ -35,7 +35,7 @@ use crate::tools::shell::process::{self, MAX_OUTPUT, RunError};
 use crate::tools::shell::{Shell, is_executable};
 use crate::{Document, display_name};
 use command::FORMAT_FILE;
-use file::{FormatFile, native_path};
+use file::FormatFile;
 use fragment::Fragment;
 use tools::Detected;
 
@@ -755,7 +755,11 @@ impl Formatter {
         // 发行版内的工具只接受发行版内的路径，远端主机上的工具只接受那台主机上的路径。
         let remote = winc_backend::is_remote(&plan.file);
         let place = crate::wsl::locate_here(&plan.file);
-        let file = native_path(&plan.file);
+        let file = match &place {
+            Some(place) => PathBuf::from(&place.path),
+            None if remote => PathBuf::from(winc_backend::native_lossy(&plan.file).into_owned()),
+            None => plan.file.clone(),
+        };
         let dir = plan.file.parent().unwrap_or(Path::new("/"));
         let edition = plan
             .args
