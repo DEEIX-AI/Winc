@@ -26,7 +26,8 @@ pub struct PluginSource {
 }
 
 impl PluginSource {
-    /// 返回用于比较仓库是否相同的地址：去掉末尾的 `/` 与 `.git`，主机名转为小写。
+    /// 返回用于比较仓库是否相同的地址：去掉末尾的 `/` 与 `.git`，主机名转为小写。GitHub 的所有者
+    /// 和仓库名不区分大小写，主机为 `github.com` 时路径同样转为小写。
     pub fn repository(&self) -> String {
         normalize_git_url(&self.url)
     }
@@ -63,7 +64,11 @@ fn normalize_git_url(url: &str) -> String {
     };
     let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (authority, tail) = rest.split_at(authority_end);
-    format!("https://{}{tail}", authority.to_ascii_lowercase())
+    let authority = authority.to_ascii_lowercase();
+    if authority == "github.com" {
+        return format!("https://{authority}{}", tail.to_ascii_lowercase());
+    }
+    format!("https://{authority}{tail}")
 }
 
 /// 从状态文件的根对象读出 `approvedPlugins`。
