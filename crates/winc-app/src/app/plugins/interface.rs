@@ -327,7 +327,7 @@ impl Interface {
                 if let Target::Command(index) = target {
                     out.buttons_need_selection |= all.command_ids[&all.commands[index].id]
                         .iter()
-                        .any(|&index| all.commands[index].needs_selection);
+                        .any(|&index| uses_selection(&all.commands[index]));
                 }
                 add_patterns(&mut out.project_files, &button.when);
                 out.buttons[button.location as usize].push(BarButton {
@@ -343,6 +343,13 @@ impl Interface {
         }
         out
     }
+}
+
+/// 命令是否随选区改变可用状态：引用了选中的文本，或从选区读取输入、用输出替换选区。
+fn uses_selection(command: &PluginCommand) -> bool {
+    command.needs_selection
+        || command.command.stdin == winc_config::plugin::CommandStdin::Selection
+        || command.command.output == winc_config::plugin::CommandOutput::ReplaceSelection
 }
 
 impl App {

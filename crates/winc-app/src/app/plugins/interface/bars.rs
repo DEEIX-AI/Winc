@@ -15,6 +15,7 @@ struct ButtonContext {
     doc: DocumentId,
     language: &'static str,
     path: Option<PathBuf>,
+    root: Option<PathBuf>,
     pending: bool,
     selection: Option<(u64, winc_core::Selection)>,
     platform: Option<Platform>,
@@ -149,6 +150,7 @@ impl App {
                 old.doc == doc.id
                     && old.language == doc.highlighter.language().id
                     && old.path == doc.path
+                    && old.root.as_deref() == self.editor.root()
                     && old.pending == doc.is_pending()
                     && old.selection == selection.then_some((doc.revision, doc.selection))
                     && old.platform == platform
@@ -166,6 +168,7 @@ impl App {
                 doc: doc.id,
                 language: doc.highlighter.language().id,
                 path: doc.path.clone(),
+                root: self.editor.root().map(Path::to_path_buf),
                 pending: doc.is_pending(),
                 selection: selection.then_some((doc.revision, doc.selection)),
                 platform,
