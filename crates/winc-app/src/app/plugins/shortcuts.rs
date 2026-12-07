@@ -41,15 +41,27 @@ struct Bindings {
     languages: BTreeMap<&'static str, Vec<Binding>>,
 }
 
+/// [`Bindings::insert`] 的结果。
+#[derive(Debug, Default)]
+struct Inserted {
+    /// 至少在一组中加入了绑定。
+    any: bool,
+    /// 不限语言的一组中有冲突。
+    global: bool,
+    /// 有冲突的语言。
+    languages: BTreeSet<&'static str>,
+}
+
 impl Bindings {
-    /// 加入绑定，与已有绑定冲突时不加入并返回 `false`。`separate` 为真的已有绑定不参与冲突判定。
+    /// 在各语言的组中分别加入绑定，与组中已有绑定冲突时该组不加入。`separate` 为真的已有绑定
+    /// 不参与冲突判定。
     fn insert(
         &mut self,
         keys: (Stroke, Option<Stroke>),
         binding: Binding,
         languages: Option<BTreeSet<&'static str>>,
         separate: &dyn Fn(&Binding) -> bool,
-    ) -> bool {
+    ) -> Inserted {
         let add = |bindings: &mut Vec<Binding>| {
             if bindings
                 .iter()
@@ -60,19 +72,28 @@ impl Bindings {
             bindings.push(binding);
             true
         };
-        let mut inserted = true;
+        let mut inserted = Inserted::default();
+        let mut record = |language: Option<&'static str>, added: bool| {
+            if added {
+                inserted.any = true;
+            } else if let Some(language) = language {
+                inserted.languages.insert(language);
+            } else {
+                inserted.global = true;
+            }
+        };
         if let Some(languages) = languages {
             for language in languages {
                 let bindings = self
                     .languages
                     .entry(language)
                     .or_insert_with(|| self.global.clone());
-                inserted &= add(bindings);
+                record(Some(language), add(bindings));
             }
         } else {
-            inserted = add(&mut self.global);
-            for bindings in self.languages.values_mut() {
-                inserted &= add(bindings);
+            record(None, add(&mut self.global));
+            for (&language, bindings) in &mut self.languages {
+                record(Some(language), add(bindings));
             }
         }
         inserted
@@ -230,7 +251,7 @@ impl Shortcuts {
                     plugin: index,
                     when,
                 };
-                let mut conflict = false;
+                let (mut everywhere, mut clashes) = (false, BTreeSet::new());
                 for platform in binding.platforms.iter() {
                     let bindings = if platform == Platform::LOCAL {
                         out.keys.entry(keys.0).or_default()
@@ -238,16 +259,29 @@ impl Shortcuts {
                         other_hosts.entry((platform as u8, keys.0)).or_default()
                     };
                     let inserted = bindings.insert(keys, entry, languages.clone(), &separate);
-                    if inserted && platform == Platform::LOCAL {
+                    // 只在部分语言中生效的键同样列在设置的行中。
+                    if inserted.any && platform == Platform::LOCAL {
                         assigned.push((at.clone(), keys));
                     }
-                    conflict |= !inserted;
+                    everywhere |= !inserted.any || inserted.global;
+                    clashes.extend(inserted.languages);
                 }
-                if conflict {
+                if everywhere {
                     problems.push(t!(
                         "settings-plugin-conflict",
                         field = "keybindings",
                         target = spec
+                    ));
+                } else if !clashes.is_empty() {
+                    let names: Vec<&str> = (clashes.into_iter())
+                        .map(|id| lookup(id).map_or(id, |language| language.name))
+                        .collect();
+                    let languages = names.join(t!("settings-list-separator"));
+                    problems.push(t!(
+                        "settings-plugin-conflict-languages",
+                        field = "keybindings",
+                        target = spec,
+                        languages = languages
                     ));
                 }
             }
