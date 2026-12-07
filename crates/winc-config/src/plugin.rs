@@ -6,12 +6,14 @@ use winc_i18n::t;
 
 use crate::{Json, compare_versions, run};
 
+pub mod authoring;
 mod command;
 mod constraints;
 mod dialogs;
 mod git;
 mod inputs;
 mod interface;
+pub mod keys;
 mod languages;
 mod locales;
 mod permissions;
@@ -129,9 +131,15 @@ impl Plugin {
     ///
     /// 清单不是对象，或标识、名称、版本范围、权限等公共字段不合法时返回错误。
     pub fn parse(text: &str, winc_version: &str) -> Result<Self, String> {
+        let (root, _) = Json::parse_jsonc(text)
+            .ok_or_else(|| t!("config-plugin-invalid", field = "plugin.json"))?;
+        Self::from_json(&root, winc_version)
+    }
+
+    /// 按 `winc_version` 解析已读成 JSON 的清单，错误与 [`Plugin::parse`] 相同。
+    fn from_json(root: &Json, winc_version: &str) -> Result<Self, String> {
         let invalid = |field| t!("config-plugin-invalid", field = field);
-        let (root, _) = Json::parse_jsonc(text).ok_or_else(|| invalid("plugin.json"))?;
-        let field = |name| text_field(&root, name).ok_or_else(|| invalid(name));
+        let field = |name| text_field(root, name).ok_or_else(|| invalid(name));
         let id =
             field("id").and_then(|id| valid_id(&id).then_some(id).ok_or_else(|| invalid("id")))?;
         let name = field("name")?;
@@ -142,7 +150,7 @@ impl Plugin {
         let winc = field("winc")?;
         let compatible = in_range(winc_version, &winc).ok_or_else(|| invalid("winc"))?;
         let platforms =
-            Platforms::read(&root, Platforms::ALL).ok_or_else(|| invalid("platforms"))?;
+            Platforms::read(root, Platforms::ALL).ok_or_else(|| invalid("platforms"))?;
         let description = match root.get("description") {
             Some(value) => run::text(value).ok_or_else(|| invalid("description"))?,
             None => String::new(),
@@ -190,24 +198,7 @@ impl Plugin {
         if let Some(contributes) = root.get("contributes") {
             if let Some(fields) = contributes.as_object() {
                 for field in fields.keys() {
-                    if ![
-                        "themes",
-                        "languages",
-                        "grammarFragments",
-                        "settings",
-                        "inputs",
-                        "languageServers",
-                        "formatters",
-                        "fixers",
-                        "snippets",
-                        "keybindings",
-                        "commands",
-                        "menus",
-                        "buttons",
-                        "dialogs",
-                    ]
-                    .contains(&field.as_str())
-                    {
+                    if !keys::CONTRIBUTION_FIELDS.contains(&field.as_str()) {
                         plugin.problems.push(invalid(field));
                     }
                 }

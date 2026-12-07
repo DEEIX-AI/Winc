@@ -9,6 +9,7 @@ mod highlighting;
 mod inputs;
 mod interface;
 mod locales;
+mod manifest;
 mod page;
 mod problems;
 mod secrets;

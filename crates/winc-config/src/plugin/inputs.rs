@@ -3,6 +3,7 @@
 use crate::Json;
 
 use super::constraints::Constraints;
+use super::keys::{INPUT_TYPE_FIELDS, input_accepts};
 use super::settings::{Setting, SettingType, parse_option_labels, valid_key};
 use super::variables::{ContextVariable, Reference, references};
 use super::{relative_path, text_field};
@@ -69,7 +70,11 @@ impl Input {
             Some(value) => crate::run::text(value)?,
             None => String::new(),
         };
-        let kind = match item.get("type")?.as_str()? {
+        let type_name = item
+            .get("type")?
+            .as_str()
+            .filter(|name| INPUT_TYPE_FIELDS.iter().any(|(kind, _)| kind == name))?;
+        let kind = match type_name {
             "text" => InputType::Text,
             "number" => InputType::Number,
             "boolean" => InputType::Boolean,
@@ -80,10 +85,8 @@ impl Input {
             "secret" => InputType::Secret,
             _ => return None,
         };
-        for field in object.keys() {
-            if !allowed_field(kind, field) {
-                return None;
-            }
+        if object.keys().any(|field| !input_accepts(type_name, field)) {
+            return None;
         }
         let required_flag = match item.get("required") {
             Some(value) => Some(value.as_bool()?),
@@ -313,23 +316,6 @@ impl Input {
             .position(|option| option == value)
             .and_then(|index| self.option_labels.get(index))
             .map_or(value, String::as_str)
-    }
-}
-
-fn allowed_field(kind: InputType, field: &str) -> bool {
-    matches!(
-        field,
-        "key" | "title" | "description" | "type" | "default" | "required" | "remember"
-    ) || match kind {
-        InputType::Text => matches!(field, "placeholder" | "pattern" | "patternMessage"),
-        InputType::Secret => matches!(
-            field,
-            "placeholder" | "pattern" | "patternMessage" | "required" | "remember"
-        ),
-        InputType::Number => matches!(field, "min" | "max" | "integer"),
-        InputType::Boolean | InputType::Folder => false,
-        InputType::Choice => matches!(field, "options" | "optionLabels"),
-        InputType::File | InputType::SaveFile => field == "extensions",
     }
 }
 

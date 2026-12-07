@@ -7,6 +7,7 @@ use winc_i18n::t;
 
 use crate::{Json, split_tool_command};
 
+use super::keys::{PERMISSION_FIELDS, PERMISSION_KINDS};
 use super::references;
 
 /// 可以启动的程序范围。
@@ -21,11 +22,19 @@ pub enum Permission {
 impl Permission {
     /// 读取清单或状态文件中的权限条目。
     pub fn from_json(value: &Json) -> Option<Self> {
-        if value.as_str() == Some("process") {
+        if value
+            .as_str()
+            .is_some_and(|kind| PERMISSION_KINDS.contains(&kind))
+        {
             return Some(Self::Process);
         }
         let object = value.as_object()?;
-        if object.len() != 2 || value.get("kind")?.as_str()? != "process" {
+        if object.len() != 2
+            || object
+                .keys()
+                .any(|field| !PERMISSION_FIELDS.contains(&field.as_str()))
+            || !PERMISSION_KINDS.contains(&value.get("kind")?.as_str()?)
+        {
             return None;
         }
         let name = value.get("command")?.as_str()?;

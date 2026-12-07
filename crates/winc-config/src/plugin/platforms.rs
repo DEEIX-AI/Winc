@@ -2,6 +2,8 @@
 
 use crate::Json;
 
+use super::keys::PLATFORM_NAMES;
+
 /// 插件支持的操作系统。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Platform {
@@ -49,7 +51,10 @@ impl Platforms {
         };
         let mut found = Self::default();
         for value in value.as_array()? {
-            let platform = match value.as_str()? {
+            let platform = match value
+                .as_str()
+                .filter(|name| PLATFORM_NAMES.contains(name))?
+            {
                 "macos" => Platform::Macos,
                 "linux" => Platform::Linux,
                 "windows" => Platform::Windows,

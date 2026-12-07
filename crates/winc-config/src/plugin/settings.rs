@@ -6,6 +6,7 @@ use crate::Json;
 
 use super::constraints::{Constraints, Violation, check_global_path};
 use super::inputs::parse_extensions;
+use super::keys::SETTING_TYPES;
 use super::text_field;
 
 pub(crate) fn valid_key(key: &str) -> bool {
@@ -71,7 +72,11 @@ impl Setting {
             Some(value) => crate::run::text(value)?,
             None => String::new(),
         };
-        let kind = match item.get("type")?.as_str()? {
+        let kind = match item
+            .get("type")?
+            .as_str()
+            .filter(|name| SETTING_TYPES.contains(name))?
+        {
             "string" => SettingType::String,
             "boolean" => SettingType::Boolean,
             "number" => SettingType::Number,

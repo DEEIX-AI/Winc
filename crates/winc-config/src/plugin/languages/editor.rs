@@ -4,6 +4,8 @@ use std::ops::RangeInclusive;
 
 use crate::{Config, Json};
 
+use crate::plugin::keys::EDITOR_FIELDS;
+
 /// `tabWidth` 的取值范围。
 const TAB_WIDTH_RANGE: RangeInclusive<usize> = 1..=16;
 /// `rulers` 中每一项的取值范围。
@@ -30,7 +32,14 @@ impl EditorDefaults {
     /// 解析 `editor` 对象。含有未知的键或取值不符合要求时返回 `None`。
     pub(in crate::plugin) fn parse(value: &Json) -> Option<Self> {
         let mut out = Self::default();
-        for (key, value) in value.as_object()? {
+        let fields = value.as_object()?;
+        if fields
+            .keys()
+            .any(|key| !EDITOR_FIELDS.contains(&key.as_str()))
+        {
+            return None;
+        }
+        for (key, value) in fields {
             match key.as_str() {
                 "tabWidth" => out.tab_width = Some(integer(value, TAB_WIDTH_RANGE)?),
                 "insertSpaces" => out.insert_spaces = Some(value.as_bool()?),

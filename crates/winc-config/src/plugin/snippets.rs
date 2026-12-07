@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use super::keys::SNIPPET_ANY_LANGUAGE;
 use super::variables::has_input_reference;
 use super::{Json, relative_path, text_field, valid_id};
 
@@ -17,7 +18,8 @@ pub struct SnippetFile {
 impl SnippetFile {
     pub(super) fn parse(item: &Json) -> Option<Self> {
         Some(Self {
-            language: text_field(item, "language").filter(|id| id == "*" || valid_id(id))?,
+            language: text_field(item, "language")
+                .filter(|id| SNIPPET_ANY_LANGUAGE.contains(&id.as_str()) || valid_id(id))?,
             path: relative_path(item.get("path")?.as_str()?)?.to_path_buf(),
         })
     }

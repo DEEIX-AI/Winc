@@ -428,7 +428,7 @@ fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
 }
 
 impl App {
-    pub(super) fn plugins_root(&self) -> Option<PathBuf> {
+    pub(in crate::app) fn plugins_root(&self) -> Option<PathBuf> {
         self.plugins
             .as_ref()
             .and_then(|plugins| plugins.catalog.as_ref())

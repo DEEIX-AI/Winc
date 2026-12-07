@@ -33,6 +33,7 @@ impl App {
         match task {
             Background::Probe(probe) => self.lsp_probed(probe),
             Background::Semantic(result) => self.accept_lsp_semantic(result),
+            Background::Manifest(result) => self.manifest_checked(result),
             Background::Workspace(result) => self.finish_lsp_workspace(result),
             Background::Checked(checked) => self.lsp_checked(checked),
         }

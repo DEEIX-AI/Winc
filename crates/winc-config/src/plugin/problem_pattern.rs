@@ -4,6 +4,8 @@ use regex::Regex;
 
 use crate::Json;
 
+use super::keys::PROBLEM_PATTERN_FIELDS;
+
 /// 用于识别进程输出中问题位置的表达式及其捕获组。
 #[derive(Debug, Clone)]
 pub struct ProblemPattern {
@@ -63,20 +65,10 @@ impl ProblemPattern {
 
     fn parse(value: &Json) -> Option<Self> {
         let fields = value.as_object()?;
-        if fields.keys().any(|field| {
-            !matches!(
-                field.as_str(),
-                "regexp"
-                    | "file"
-                    | "line"
-                    | "column"
-                    | "endLine"
-                    | "endColumn"
-                    | "severity"
-                    | "message"
-                    | "code"
-            )
-        }) {
+        if fields
+            .keys()
+            .any(|field| !PROBLEM_PATTERN_FIELDS.contains(&field.as_str()))
+        {
             return None;
         }
         let pattern = fields.get("regexp")?.as_str()?;

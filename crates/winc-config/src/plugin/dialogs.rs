@@ -7,6 +7,10 @@ use winc_i18n::t;
 use crate::Json;
 
 use super::inputs::Input;
+use super::keys::{
+    DIALOG_BUTTON_ROW_FIELDS, DIALOG_FIELDS, DIALOG_FOOTER_ACTIONS, DIALOG_FOOTER_BUTTON_FIELDS,
+    DIALOG_FOOTER_FIELDS, DIALOG_KEY_ROW_FIELDS,
+};
 use super::platforms::Platforms;
 use super::settings::Setting;
 use super::variables::has_input_reference;
@@ -177,13 +181,11 @@ impl Dialog {
         default_platforms: Platforms,
     ) -> Result<Self, DialogParseError> {
         let object = item.as_object().ok_or(DialogParseError::Invalid)?;
-        for field in object.keys() {
-            if !matches!(
-                field.as_str(),
-                "id" | "title" | "description" | "fields" | "footer" | "platforms"
-            ) {
-                return Err(DialogParseError::Invalid);
-            }
+        if object
+            .keys()
+            .any(|field| !DIALOG_FIELDS.contains(&field.as_str()))
+        {
+            return Err(DialogParseError::Invalid);
         }
         let id = text_field(item, "id")
             .filter(|id| valid_id(id))
@@ -240,7 +242,7 @@ fn parse_fields(
                 let object = entry.as_object().ok_or(DialogParseError::Invalid)?;
                 if object
                     .keys()
-                    .any(|field| !matches!(field.as_str(), "key" | "when"))
+                    .any(|field| !DIALOG_KEY_ROW_FIELDS.contains(&field.as_str()))
                 {
                     return Err(DialogParseError::Invalid);
                 }
@@ -287,13 +289,11 @@ fn parse_fields(
 
 fn parse_button_row(item: &Json) -> Option<DialogButtonRow> {
     let object = item.as_object()?;
-    for field in object.keys() {
-        if !matches!(
-            field.as_str(),
-            "title" | "description" | "label" | "command" | "when"
-        ) {
-            return None;
-        }
+    if object
+        .keys()
+        .any(|field| !DIALOG_BUTTON_ROW_FIELDS.contains(&field.as_str()))
+    {
+        return None;
     }
     let title = text_field(item, "title")?;
     let description = match item.get("description") {
@@ -319,10 +319,11 @@ fn parse_footer(item: &Json) -> Result<DialogFooter, DialogParseError> {
         });
     };
     let object = value.as_object().ok_or(DialogParseError::Invalid)?;
-    for field in object.keys() {
-        if !matches!(field.as_str(), "left" | "right") {
-            return Err(DialogParseError::Invalid);
-        }
+    if object
+        .keys()
+        .any(|field| !DIALOG_FOOTER_FIELDS.contains(&field.as_str()))
+    {
+        return Err(DialogParseError::Invalid);
     }
     let left = match value.get("left") {
         Some(button) => Some(parse_footer_button(button).ok_or(DialogParseError::Invalid)?),
@@ -355,14 +356,18 @@ fn parse_footer(item: &Json) -> Result<DialogFooter, DialogParseError> {
 
 fn parse_footer_button(item: &Json) -> Option<DialogFooterButton> {
     let object = item.as_object()?;
-    for field in object.keys() {
-        if !matches!(field.as_str(), "title" | "command" | "action") {
-            return None;
-        }
+    if object
+        .keys()
+        .any(|field| !DIALOG_FOOTER_BUTTON_FIELDS.contains(&field.as_str()))
+    {
+        return None;
     }
     match (item.get("action"), item.get("command")) {
         (Some(action), None) => {
-            if action.as_str() != Some("apply") {
+            if !action
+                .as_str()
+                .is_some_and(|action| DIALOG_FOOTER_ACTIONS.contains(&action))
+            {
                 return None;
             }
             let title = match item.get("title") {

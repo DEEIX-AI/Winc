@@ -4,6 +4,7 @@ use winc_i18n::t;
 
 use crate::{Json, RunConfig, run};
 
+use super::keys::{COMMAND_LOCATIONS, COMMAND_SAVE, COMMAND_STDIN, OUTPUT_FIELDS, OUTPUT_TARGETS};
 use super::{
     ContextVariable, Platforms, ProblemPattern, Reference, When, references, relative_path,
     substitute, text_field, valid_id,
@@ -147,7 +148,11 @@ impl Command {
             .filter(|id| valid_id(id))
             .ok_or(Entry)?;
         let title = text_field(item, "title").ok_or(Entry)?;
-        let terminal = match item.get("in").and_then(Json::as_str) {
+        let location = item
+            .get("in")
+            .and_then(Json::as_str)
+            .filter(|value| COMMAND_LOCATIONS.contains(value));
+        let terminal = match location {
             Some("terminal") => true,
             Some("background") => false,
             _ => return Err(Entry),
@@ -169,12 +174,14 @@ impl Command {
         }
         let stdin = match item.get("stdin") {
             None => CommandStdin::None,
-            Some(value) if !terminal => match value.as_str() {
-                Some("none") => CommandStdin::None,
-                Some("selection") => CommandStdin::Selection,
-                Some("document") => CommandStdin::Document,
-                _ => return Err(Field("stdin")),
-            },
+            Some(value) if !terminal => {
+                match value.as_str().filter(|v| COMMAND_STDIN.contains(v)) {
+                    Some("none") => CommandStdin::None,
+                    Some("selection") => CommandStdin::Selection,
+                    Some("document") => CommandStdin::Document,
+                    _ => return Err(Field("stdin")),
+                }
+            }
             Some(_) => return Err(Field("stdin")),
         };
         let output = match item.get("output") {
@@ -184,7 +191,7 @@ impl Command {
         };
         let save = match item.get("save") {
             None => CommandSave::None,
-            Some(value) => match value.as_str() {
+            Some(value) => match value.as_str().filter(|v| COMMAND_SAVE.contains(v)) {
                 Some("none") => CommandSave::None,
                 Some("file") => CommandSave::File,
                 Some("all") => CommandSave::All,
@@ -239,12 +246,14 @@ impl Command {
 impl CommandOutput {
     fn parse(value: &Json) -> Option<Self> {
         let target = value.as_str().or_else(|| value.get("to")?.as_str())?;
+        if !OUTPUT_TARGETS.contains(&target) {
+            return None;
+        }
         if value.as_object().is_some_and(|object| {
             object.keys().any(|field| match field.as_str() {
-                "to" => false,
                 "path" => target != "open",
                 "language" => target != "newDocument",
-                _ => true,
+                field => !OUTPUT_FIELDS.contains(&field),
             })
         }) {
             return None;

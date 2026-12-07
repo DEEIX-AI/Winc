@@ -12,6 +12,7 @@ mod features;
 pub(crate) mod hover;
 mod hub;
 mod inlays;
+mod manifest;
 mod navigation;
 mod prompt;
 mod pull;
@@ -185,6 +186,8 @@ pub(crate) struct Manager {
     requested: Option<ServerKey>,
     /// 正在后台读取预览行的定义或引用列表。
     previews: Option<navigation::PlacePreviews>,
+    /// 按插件清单检查的文档。
+    manifests: manifest::Manifests,
 }
 
 impl Manager {
@@ -588,6 +591,7 @@ impl App {
 
     /// 处理文件更名、关闭等结构变化。只在有进程时遍历已打开的文档。
     pub(in crate::app) fn lsp_documents_changed(&mut self) {
+        self.redecide_manifests();
         if self.plugins_enabled() {
             let ids: Vec<_> = self.editor.documents.iter().map(|doc| doc.id).collect();
             for id in ids {
@@ -806,6 +810,7 @@ impl App {
     /// 在保存通知之前同步该文档已捕获的改动，再通知各服务器。诊断依赖其他文件的服务器随后
     /// 重新拉取其他文档的诊断。
     pub(in crate::app) fn lsp_saved(&mut self, id: DocumentId) {
+        self.manifest_saved(id);
         if !self.lsp_running() {
             return;
         }
@@ -1091,6 +1096,8 @@ pub enum Background {
     Workspace(workspace::WorkspaceResult),
     /// 已从协议列换算为字符列的语义标记。
     Semantic(semantic::SemanticResult),
+    /// 插件清单文档的检查结果。
+    Manifest(manifest::ManifestResult),
 }
 
 #[cfg(all(test, unix))]

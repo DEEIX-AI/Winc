@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use super::keys::{BUTTON_LOCATIONS, MENU_LOCATIONS};
 use super::variables::has_input_reference;
 use super::{Json, KeybindingTarget, When, relative_path, text_field};
 
@@ -22,6 +23,9 @@ pub enum MenuLocation {
 
 impl MenuLocation {
     fn parse(text: &str) -> Option<Self> {
+        if !MENU_LOCATIONS.contains(&text) {
+            return None;
+        }
         Some(match text {
             "file" => Self::File,
             "folder" => Self::Folder,
@@ -114,7 +118,11 @@ impl Button {
         }
         Some(Self {
             target: KeybindingTarget::parse_command(item)?,
-            location: match item.get("where")?.as_str()? {
+            location: match item
+                .get("where")?
+                .as_str()
+                .filter(|name| BUTTON_LOCATIONS.contains(name))?
+            {
                 "tabBar" => ButtonLocation::TabBar,
                 "statusBar" => ButtonLocation::StatusBar,
                 _ => return None,

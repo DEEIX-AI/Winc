@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::inputs::Input;
+use super::keys::{ROW_WHEN_FIELDS, WHEN_FIELDS};
 use super::settings::Setting;
 use super::{Json, relative_path, strings, valid_id};
 
@@ -65,12 +66,16 @@ impl When {
                 .all(|value| valid(value))
                 .then(|| when.get(field).map(|_| values))
         };
-        if when.as_object()?.keys().any(|field| {
-            !matches!(
-                field.as_str(),
-                "languages" | "extensions" | "fileNames" | "projectFiles" | "settings" | "remote"
-            ) && !(allow_values && field == "values")
-        }) {
+        let allowed = if allow_values {
+            ROW_WHEN_FIELDS
+        } else {
+            WHEN_FIELDS
+        };
+        if when
+            .as_object()?
+            .keys()
+            .any(|field| !allowed.contains(&field.as_str()))
+        {
             return None;
         }
         Some(Self {
@@ -79,7 +84,11 @@ impl When {
             file_names: list("fileNames", &name)?,
             project_files: list("projectFiles", &valid_project_file)?,
             settings: value_map(when.get("settings"))?,
-            values: value_map(when.get("values"))?,
+            values: if allow_values {
+                value_map(when.get("values"))?
+            } else {
+                None
+            },
             remote: match when.get("remote") {
                 Some(value) => Some(value.as_bool()?),
                 None => None,

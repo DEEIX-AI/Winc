@@ -21,6 +21,7 @@ use crate::app::plugins::SnippetEntry;
 use crate::app::preview::markdown::suggest::{Hit, Kind};
 
 mod doc;
+mod manifest;
 
 /// 连续输入后请求补全的等待时间（毫秒，120）。
 ///
@@ -83,6 +84,8 @@ struct List {
     snippets: Vec<Arc<SnippetEntry>>,
     /// 片段列表的代次，每次重新筛选时递增。
     snippet_generation: u64,
+    /// 本次筛选命中的插件清单候选，排在代码片段之后。
+    manifest: Vec<winc_config::plugin::authoring::CompletionItem>,
     /// 此次补全是否由触发字符发起。
     trigger_character: bool,
 }
@@ -266,7 +269,8 @@ impl App {
                         .find(|t| after.as_ref() == Some(*t))
                         .cloned()
                 });
-                if trigger.is_some() || cursor.head > cursor.start {
+                let quote = after.as_deref() == Some("\"") && self.is_manifest(cursor.doc);
+                if trigger.is_some() || quote || cursor.head > cursor.start {
                     let trigger = if valid && incomplete {
                         CompletionTrigger::Incomplete
                     } else if let Some(trigger) = trigger {
@@ -337,7 +341,9 @@ impl App {
             return None;
         }
         let doc = self.editor.active().filter(|doc| {
-            (doc.lsp_attached() || self.snippets_for_language(doc.highlighter.language().id))
+            (doc.lsp_attached()
+                || self.snippets_for_language(doc.highlighter.language().id)
+                || self.is_manifest(doc.id))
                 && doc.selection.is_empty()
                 && doc.extra_selections().is_empty()
                 && doc.readonly_reason().is_none()
@@ -393,7 +399,7 @@ impl App {
     /// 没有语言服务器应答时，仅以当前语言可用的插件代码片段打开补全列表。
     fn open_snippet_completion(&mut self, cursor: Cursor) {
         let Some(text) = self.editor.active().and_then(|doc| {
-            self.snippets_for_language(doc.highlighter.language().id)
+            (self.snippets_for_language(doc.highlighter.language().id) || self.is_manifest(doc.id))
                 .then(|| doc.text().rope().cloned())
                 .flatten()
         }) else {
@@ -414,6 +420,7 @@ impl App {
             resolved: Vec::new(),
             snippets: Vec::new(),
             snippet_generation: 0,
+            manifest: Vec::new(),
             trigger_character: self.lsp.completion.trigger_character,
         });
         self.show_completion_rows(cursor);
@@ -479,6 +486,7 @@ impl App {
             serial: self.lsp.completion.serial,
             snippets: Vec::new(),
             snippet_generation: 0,
+            manifest: Vec::new(),
             trigger_character: self.lsp.completion.trigger_character,
         });
         self.show_completion_rows(cursor);
@@ -512,6 +520,7 @@ impl App {
                     .map(|(prefix, entry)| (prefix.to_owned(), Arc::clone(entry)))
                     .collect()
             };
+        let manifest = self.manifest_completion().map(|(_, items)| items);
         let Some(list) = self.lsp.completion.list.as_mut() else {
             return;
         };
@@ -538,6 +547,13 @@ impl App {
                 index, &prefix, &entry,
             )));
             list.snippets.push(entry);
+        }
+        let base = list.items.len() + list.snippets.len();
+        let (rows, kept) = manifest::rows(manifest.unwrap_or_default(), &query, base, &list.items);
+        list.manifest = kept;
+        if !rows.is_empty() {
+            hits.splice(0..0, rows);
+            hits.truncate(MATCHES);
         }
         let suggest = &mut self.preview.markdown.suggest;
         if hits.is_empty() {
@@ -573,6 +589,12 @@ impl App {
             return;
         };
         if let Some(slot) = index.checked_sub(list.items.len()) {
+            if let Some(slot) = slot.checked_sub(list.snippets.len()) {
+                if let Some(item) = list.manifest.get(slot) {
+                    self.accept_manifest_completion(item);
+                }
+                return;
+            }
             let Some(snippet) = list.snippets.get(slot) else {
                 return;
             };

@@ -174,6 +174,7 @@ impl App {
         self.restore_text_place(index);
         self.lsp_opened(id);
         self.run_problems_opened(index);
+        self.decide_manifest(id);
         self.apply_plugin_problems_to_document(id);
         // 未读取的标签不参与磁盘同步，读取期间文件可能再次被修改：读完后按路径同步一次元数据。
         if let Some(path) = self.editor.documents[index].path.clone() {

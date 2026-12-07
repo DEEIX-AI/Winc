@@ -258,9 +258,10 @@ impl App {
         &mut self,
         now: std::time::Instant,
     ) -> Option<std::time::Instant> {
+        let manifest = self.manifest_tick(now);
         // 就地重命名期间不查询悬停说明、补全等：临时修改不发给服务器。
         if self.lsp_renaming() {
-            return None;
+            return manifest;
         }
         let (mut hover, mut signature, mut completion) = (false, false, false);
         let (mut actions, mut semantic, mut symbols) = (false, false, false);
@@ -275,8 +276,10 @@ impl App {
             symbols |= caps.interactive.symbols;
             None::<()>
         });
-        let completion_active =
-            completion || self.snippet_completion_available() || self.lsp.completion.active();
+        let completion_active = completion
+            || self.snippet_completion_available()
+            || self.manifest_active()
+            || self.lsp.completion.active();
         let a = hover.then(|| self.lsp_hover_tick(now)).flatten();
         let b = signature.then(|| self.lsp_signature_tick(now)).flatten();
         let c = completion_active
@@ -301,6 +304,7 @@ impl App {
             .chain(g)
             .chain(h)
             .chain(i)
+            .chain(manifest)
             .min()
     }
 

@@ -1,0 +1,1148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://niox1337.github.io/winc-plugin-docs/schema/plugin.schema.json",
+  "title": "Winc plugin manifest",
+  "description": "The plugin.json file of a declarative Winc plugin.",
+  "type": "object",
+  "required": ["id", "name", "version", "winc"],
+  "properties": {
+    "$schema": {
+      "description": "URL of this schema. Winc ignores the value.",
+      "type": "string"
+    },
+    "id": {
+      "description": "Plugin identifier: lowercase letters, digits, dots, hyphens and underscores, such as acme.zig.",
+      "$ref": "#/$defs/identifier"
+    },
+    "name": {
+      "description": "Display name.",
+      "$ref": "#/$defs/localized"
+    },
+    "version": {
+      "description": "Plugin version in semantic versioning form, such as 1.2.0.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
+    },
+    "winc": {
+      "description": "Supported Winc versions as comma separated bounds, such as >=0.2.400,<0.3.0.",
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "description": "Short description shown on the Plugins page.",
+      "$ref": "#/$defs/localized"
+    },
+    "permissions": {
+      "description": "Programs the plugin may start. Required by language servers, formatters, fixers and commands.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/permission" }
+    },
+    "platforms": {
+      "description": "Systems the plugin runs on. Entries inherit this list and may only narrow it.",
+      "$ref": "#/$defs/platforms"
+    },
+    "contributes": {
+      "description": "What the plugin adds to Winc.",
+      "$ref": "#/$defs/contributes"
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-z0-9._-]*[a-z0-9_-]$"
+    },
+    "key": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9._-]*$"
+    },
+    "relativePath": {
+      "description": "Path relative to the plugin folder, with / as separator.",
+      "type": "string",
+      "minLength": 1,
+      "not": { "pattern": "(^/|\\\\|(^|/)\\.\\.?(/|$))" }
+    },
+    "localized": {
+      "description": "Text, or a %key% reference to the plugin's locale files.",
+      "anyOf": [
+        {
+          "description": "Reference to a key in the locale files.",
+          "type": "string",
+          "pattern": "^%[A-Za-z][A-Za-z0-9._-]*%$"
+        },
+        { "type": "string" }
+      ]
+    },
+    "stringList": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "platforms": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": ["macos", "linux", "windows"]
+      }
+    },
+    "permission": {
+      "anyOf": [
+        {
+          "description": "Start any program.",
+          "const": "process"
+        },
+        {
+          "description": "Start only the named program.",
+          "type": "object",
+          "required": ["kind", "command"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "description": "Permission kind.",
+              "const": "process"
+            },
+            "command": {
+              "description": "Program name without a path, such as zig.",
+              "type": "string",
+              "pattern": "^[^\\s/\\\\]+$"
+            }
+          }
+        }
+      ]
+    },
+    "contributes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "themes": {
+          "description": "Theme files relative to the plugin folder.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/relativePath" }
+        },
+        "languages": {
+          "description": "File types for existing languages, or new language definitions.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/languageEntry" }
+        },
+        "grammarFragments": {
+          "description": "Grammar fragment files shared by the plugin's grammars.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/relativePath" }
+        },
+        "settings": {
+          "description": "Settings shown on the plugin's settings page.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/setting" }
+        },
+        "inputs": {
+          "description": "Values asked from the user before a command runs.",
+          "type": "array",
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/input" }
+        },
+        "languageServers": {
+          "description": "Language server commands.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/tool" }
+        },
+        "formatters": {
+          "description": "Formatter commands that read the document on standard input.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/tool" }
+        },
+        "fixers": {
+          "description": "Fixer commands that read the document on standard input.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/tool" }
+        },
+        "snippets": {
+          "description": "Snippet files.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/snippetFile" }
+        },
+        "keybindings": {
+          "description": "Keyboard shortcuts for commands and snippets.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/keybinding" }
+        },
+        "commands": {
+          "description": "Commands that start a program.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/command" }
+        },
+        "menus": {
+          "description": "Context menu entries.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/menu" }
+        },
+        "buttons": {
+          "description": "Buttons on the tab bar or the status bar.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/button" }
+        },
+        "dialogs": {
+          "description": "Dialogs that show settings, inputs and command buttons.",
+          "type": "array",
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/dialog" }
+        }
+      }
+    },
+    "languageEntry": {
+      "oneOf": [
+        { "$ref": "#/$defs/languageFiles" },
+        { "$ref": "#/$defs/languageDefinition" }
+      ]
+    },
+    "languageFiles": {
+      "description": "Extra file types for an existing language.",
+      "type": "object",
+      "required": ["language"],
+      "properties": {
+        "id": false,
+        "grammar": false,
+        "language": {
+          "description": "Identifier of an existing language.",
+          "$ref": "#/$defs/identifier"
+        },
+        "extensions": {
+          "description": "File extensions without the dot.",
+          "$ref": "#/$defs/stringList"
+        },
+        "fileNames": {
+          "description": "Complete file names.",
+          "$ref": "#/$defs/stringList"
+        },
+        "editor": {
+          "description": "Editor defaults for the language. User settings take precedence.",
+          "$ref": "#/$defs/editor"
+        }
+      }
+    },
+    "languageDefinition": {
+      "description": "A new language.",
+      "type": "object",
+      "required": ["id"],
+      "anyOf": [{ "required": ["name"] }, { "required": ["grammar"] }],
+      "properties": {
+        "language": false,
+        "id": {
+          "description": "Identifier of the new language. It must not name a built-in language.",
+          "$ref": "#/$defs/identifier"
+        },
+        "name": {
+          "description": "Display name. Taken from the grammar when omitted.",
+          "type": "string",
+          "minLength": 1
+        },
+        "extensions": {
+          "description": "File extensions without the dot.",
+          "$ref": "#/$defs/stringList"
+        },
+        "fileNames": {
+          "description": "Complete file names.",
+          "$ref": "#/$defs/stringList"
+        },
+        "editor": {
+          "description": "Editor defaults for the language. User settings take precedence.",
+          "$ref": "#/$defs/editor"
+        },
+        "grammar": {
+          "description": "Grammar file relative to the plugin folder. Fields given here override the grammar.",
+          "$ref": "#/$defs/relativePath"
+        },
+        "lineComments": {
+          "description": "Line comment markers.",
+          "$ref": "#/$defs/stringList"
+        },
+        "blockComments": {
+          "description": "Pairs of block comment start and end markers.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": { "type": "string", "minLength": 1 }
+          }
+        },
+        "nestedComments": {
+          "description": "Whether block comments nest.",
+          "type": "boolean"
+        },
+        "indentUnit": {
+          "description": "Text of one indentation level, made of spaces or tabs.",
+          "type": "string",
+          "pattern": "^[ \\t]+$"
+        },
+        "indentAfter": {
+          "description": "Single characters after which the next line is indented.",
+          "$ref": "#/$defs/charList"
+        },
+        "singleQuotes": {
+          "description": "Whether single quotes delimit strings.",
+          "type": "boolean"
+        },
+        "backticks": {
+          "description": "Whether backticks delimit strings.",
+          "type": "boolean"
+        },
+        "tripleQuotes": {
+          "description": "Whether triple quotes delimit strings.",
+          "type": "boolean"
+        },
+        "surround": {
+          "description": "Single characters that wrap a selection when typed.",
+          "$ref": "#/$defs/charList"
+        },
+        "nameChars": {
+          "description": "Single characters, besides letters and digits, that belong to names.",
+          "$ref": "#/$defs/charList"
+        }
+      }
+    },
+    "charList": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1, "maxLength": 2 }
+    },
+    "editor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tabWidth": {
+          "description": "Width of a tab in columns, from 1 to 16.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "insertSpaces": {
+          "description": "Whether the Tab key inserts spaces.",
+          "type": "boolean"
+        },
+        "wordWrap": {
+          "description": "Whether long lines wrap.",
+          "type": "boolean"
+        },
+        "rulers": {
+          "description": "Up to 4 ruler columns in increasing order, from 1 to 400.",
+          "type": "array",
+          "maxItems": 4,
+          "items": { "type": "integer", "minimum": 1, "maximum": 400 }
+        },
+        "formatOnSave": {
+          "description": "Whether documents are formatted when saved.",
+          "type": "boolean"
+        }
+      }
+    },
+    "tool": {
+      "type": "object",
+      "required": ["language", "command"],
+      "properties": {
+        "language": {
+          "description": "Identifier of the language the tool serves.",
+          "$ref": "#/$defs/identifier"
+        },
+        "command": {
+          "description": "Command line. It may contain ${setting:key}.",
+          "type": "string",
+          "minLength": 1
+        },
+        "platforms": {
+          "description": "Systems the tool runs on.",
+          "$ref": "#/$defs/platforms"
+        }
+      }
+    },
+    "snippetFile": {
+      "type": "object",
+      "required": ["language", "path"],
+      "properties": {
+        "language": {
+          "description": "Language identifier, or * for every language.",
+          "anyOf": [{ "const": "*" }, { "$ref": "#/$defs/identifier" }]
+        },
+        "path": {
+          "description": "Snippet file relative to the plugin folder.",
+          "$ref": "#/$defs/relativePath"
+        }
+      }
+    },
+    "keybinding": {
+      "type": "object",
+      "required": ["key"],
+      "oneOf": [{ "required": ["command"] }, { "required": ["snippet"] }],
+      "properties": {
+        "command": {
+          "description": "Command to run: a plugin command id, a Winc command, snippet:<plugin>.<name> or dialog:<plugin>.<dialog>.",
+          "type": "string",
+          "minLength": 1
+        },
+        "snippet": {
+          "description": "Snippet body to insert, as text or as lines.",
+          "anyOf": [{ "type": "string" }, { "$ref": "#/$defs/stringList" }]
+        },
+        "language": {
+          "description": "Language identifiers where the shortcut works.",
+          "anyOf": [
+            { "$ref": "#/$defs/identifier" },
+            { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/identifier" } }
+          ]
+        },
+        "key": {
+          "description": "Key combination, such as cmd+shift+t.",
+          "type": "string",
+          "minLength": 1
+        },
+        "platforms": {
+          "description": "Systems where the shortcut works.",
+          "$ref": "#/$defs/platforms"
+        }
+      }
+    },
+    "command": {
+      "type": "object",
+      "required": ["id", "title", "command", "in"],
+      "properties": {
+        "id": {
+          "description": "Command identifier within the plugin.",
+          "$ref": "#/$defs/identifier"
+        },
+        "title": {
+          "description": "Title shown in the command palette.",
+          "$ref": "#/$defs/localized"
+        },
+        "command": {
+          "description": "Program and arguments. It may contain variables such as ${file:path}.",
+          "type": "string",
+          "minLength": 1
+        },
+        "args": {
+          "description": "Extra arguments passed without shell processing.",
+          "$ref": "#/$defs/stringList"
+        },
+        "cwd": {
+          "description": "Working folder, relative to the project root, ${file:dir} or ${project:root}. null uses the default.",
+          "type": ["string", "null"]
+        },
+        "env": {
+          "description": "Environment variables for the program.",
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "in": {
+          "description": "Where the command runs.",
+          "enum": ["terminal", "background"]
+        },
+        "stdin": {
+          "description": "Text sent on standard input. Background commands only.",
+          "enum": ["none", "selection", "document"]
+        },
+        "output": {
+          "description": "Where standard output goes after success. Background commands only.",
+          "$ref": "#/$defs/commandOutput"
+        },
+        "save": {
+          "description": "Documents saved before the command starts.",
+          "enum": ["none", "file", "all"]
+        },
+        "problemPattern": {
+          "description": "Pattern, or up to 4 patterns, that find problems in the output.",
+          "anyOf": [
+            { "$ref": "#/$defs/problemPattern" },
+            {
+              "type": "array",
+              "maxItems": 4,
+              "items": { "$ref": "#/$defs/problemPattern" }
+            }
+          ]
+        },
+        "runOnSave": {
+          "description": "Run the command after a document is saved: true, or a condition.",
+          "anyOf": [{ "const": true }, { "$ref": "#/$defs/when" }]
+        },
+        "when": {
+          "description": "Condition under which the command is available.",
+          "$ref": "#/$defs/when"
+        },
+        "platforms": {
+          "description": "Systems the command runs on.",
+          "$ref": "#/$defs/platforms"
+        }
+      }
+    },
+    "commandOutput": {
+      "anyOf": [
+        {
+          "description": "Target of the output.",
+          "enum": [
+            "notify",
+            "replaceSelection",
+            "insert",
+            "replaceDocument",
+            "newDocument",
+            "clipboard",
+            "open"
+          ]
+        },
+        {
+          "type": "object",
+          "required": ["to"],
+          "additionalProperties": false,
+          "properties": {
+            "to": {
+              "description": "Target of the output.",
+              "enum": [
+                "notify",
+                "replaceSelection",
+                "insert",
+                "replaceDocument",
+                "newDocument",
+                "clipboard",
+                "open"
+              ]
+            },
+            "path": {
+              "description": "File to open, relative to the working folder. Only with open.",
+              "type": "string",
+              "minLength": 1
+            },
+            "language": {
+              "description": "Language of the new document. Only with newDocument.",
+              "$ref": "#/$defs/identifier"
+            }
+          }
+        }
+      ]
+    },
+    "problemPattern": {
+      "type": "object",
+      "required": ["regexp", "file", "line", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "regexp": {
+          "description": "Regular expression applied to each output line.",
+          "type": "string",
+          "maxLength": 1024
+        },
+        "file": { "description": "Capture group of the file.", "$ref": "#/$defs/group" },
+        "line": { "description": "Capture group of the line.", "$ref": "#/$defs/group" },
+        "column": { "description": "Capture group of the column.", "$ref": "#/$defs/group" },
+        "endLine": {
+          "description": "Capture group of the end line.",
+          "$ref": "#/$defs/group"
+        },
+        "endColumn": {
+          "description": "Capture group of the end column.",
+          "$ref": "#/$defs/group"
+        },
+        "severity": {
+          "description": "Capture group of the severity.",
+          "$ref": "#/$defs/group"
+        },
+        "message": {
+          "description": "Capture group of the message.",
+          "$ref": "#/$defs/group"
+        },
+        "code": { "description": "Capture group of the code.", "$ref": "#/$defs/group" }
+      }
+    },
+    "group": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9
+    },
+    "when": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "languages": {
+          "description": "Language identifiers of the document.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/identifier" }
+        },
+        "extensions": {
+          "description": "File extensions of the document, without the dot.",
+          "$ref": "#/$defs/stringList"
+        },
+        "fileNames": {
+          "description": "File names of the document.",
+          "$ref": "#/$defs/stringList"
+        },
+        "projectFiles": {
+          "description": "Paths in the project folder. * matches any text within a segment.",
+          "$ref": "#/$defs/stringList"
+        },
+        "settings": {
+          "description": "Plugin setting keys and the values that satisfy the condition.",
+          "$ref": "#/$defs/valueMap"
+        },
+        "remote": {
+          "description": "true only in remote projects, false only in local ones.",
+          "type": "boolean"
+        }
+      }
+    },
+    "rowWhen": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "languages": {
+          "description": "Language identifiers of the document.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/identifier" }
+        },
+        "extensions": {
+          "description": "File extensions of the document, without the dot.",
+          "$ref": "#/$defs/stringList"
+        },
+        "fileNames": {
+          "description": "File names of the document.",
+          "$ref": "#/$defs/stringList"
+        },
+        "projectFiles": {
+          "description": "Paths in the project folder. * matches any text within a segment.",
+          "$ref": "#/$defs/stringList"
+        },
+        "settings": {
+          "description": "Plugin setting keys and the values that satisfy the condition.",
+          "$ref": "#/$defs/valueMap"
+        },
+        "values": {
+          "description": "Keys of settings or inputs in the same dialog and the values shown there that satisfy the condition.",
+          "$ref": "#/$defs/valueMap"
+        },
+        "remote": {
+          "description": "true only in remote projects, false only in local ones.",
+          "type": "boolean"
+        }
+      }
+    },
+    "valueMap": {
+      "type": "object",
+      "additionalProperties": {
+        "anyOf": [
+          { "$ref": "#/$defs/scalar" },
+          { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/scalar" } }
+        ]
+      }
+    },
+    "scalar": {
+      "type": ["string", "number", "boolean"]
+    },
+    "menu": {
+      "type": "object",
+      "required": ["command", "where"],
+      "properties": {
+        "command": {
+          "description": "Command to run: a plugin command id, a Winc command, snippet:<plugin>.<name> or dialog:<plugin>.<dialog>.",
+          "type": "string",
+          "minLength": 1
+        },
+        "where": {
+          "description": "Context menus that show the entry.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["file", "folder", "tab", "editor", "selection"] }
+        },
+        "title": {
+          "description": "Entry text. The command title is used when omitted.",
+          "$ref": "#/$defs/localized"
+        },
+        "when": {
+          "description": "Condition under which the entry is shown.",
+          "$ref": "#/$defs/when"
+        }
+      }
+    },
+    "button": {
+      "type": "object",
+      "required": ["command", "where", "title"],
+      "properties": {
+        "command": {
+          "description": "Command to run: a plugin command id, a Winc command, snippet:<plugin>.<name> or dialog:<plugin>.<dialog>.",
+          "type": "string",
+          "minLength": 1
+        },
+        "where": {
+          "description": "Bar that shows the button.",
+          "enum": ["tabBar", "statusBar"]
+        },
+        "title": {
+          "description": "Button text and tooltip.",
+          "$ref": "#/$defs/localized"
+        },
+        "icon": {
+          "description": "SVG icon relative to the plugin folder.",
+          "type": "string",
+          "pattern": "\\.svg$"
+        },
+        "when": {
+          "description": "Condition under which the button is shown.",
+          "$ref": "#/$defs/when"
+        }
+      }
+    },
+    "setting": {
+      "type": "object",
+      "required": ["key", "title", "type"],
+      "properties": {
+        "key": {
+          "description": "Setting key: a letter followed by letters, digits, dots, hyphens or underscores.",
+          "$ref": "#/$defs/key"
+        },
+        "title": {
+          "description": "Title shown on the settings page.",
+          "$ref": "#/$defs/localized"
+        },
+        "description": {
+          "description": "Explanation shown below the title.",
+          "$ref": "#/$defs/localized"
+        },
+        "type": {
+          "description": "Kind of value.",
+          "enum": ["string", "boolean", "number", "choice", "file", "folder", "secret"]
+        },
+        "default": {
+          "description": "Default value of the setting type. Required except for secret, where it is not allowed."
+        },
+        "placeholder": {
+          "description": "Hint shown in an empty field. For string, secret, file and folder.",
+          "$ref": "#/$defs/localized"
+        },
+        "multiline": {
+          "description": "Whether the field accepts several lines. For string.",
+          "type": "boolean"
+        },
+        "extensions": {
+          "description": "Allowed lowercase file extensions without the dot. For file.",
+          "$ref": "#/$defs/stringList"
+        },
+        "options": {
+          "description": "Values to choose from. For choice.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string" }
+        },
+        "optionLabels": {
+          "description": "Labels of the options, one per option. For choice.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/localized" }
+        },
+        "min": { "description": "Smallest value. For number.", "type": "number" },
+        "max": { "description": "Largest value. For number.", "type": "number" },
+        "integer": {
+          "description": "Whether only whole numbers are allowed. For number.",
+          "type": "boolean"
+        },
+        "pattern": {
+          "description": "Regular expression the whole text must match. For string and secret.",
+          "type": "string"
+        },
+        "patternMessage": {
+          "description": "Message shown when the text does not match pattern.",
+          "$ref": "#/$defs/localized"
+        }
+      },
+      "oneOf": [
+        {
+          "required": ["default"],
+          "properties": {
+            "type": { "const": "string" },
+            "default": { "type": "string" },
+            "extensions": false,
+            "options": false,
+            "optionLabels": false,
+            "min": false,
+            "max": false,
+            "integer": false
+          }
+        },
+        {
+          "required": ["default"],
+          "properties": {
+            "type": { "const": "boolean" },
+            "default": { "type": "boolean" },
+            "placeholder": false,
+            "multiline": false,
+            "extensions": false,
+            "options": false,
+            "optionLabels": false,
+            "min": false,
+            "max": false,
+            "integer": false,
+            "pattern": false,
+            "patternMessage": false
+          }
+        },
+        {
+          "required": ["default"],
+          "properties": {
+            "type": { "const": "number" },
+            "default": { "type": "number" },
+            "placeholder": false,
+            "multiline": false,
+            "extensions": false,
+            "options": false,
+            "optionLabels": false,
+            "pattern": false,
+            "patternMessage": false
+          }
+        },
+        {
+          "required": ["default", "options"],
+          "properties": {
+            "type": { "const": "choice" },
+            "default": { "type": "string" },
+            "placeholder": false,
+            "multiline": false,
+            "extensions": false,
+            "min": false,
+            "max": false,
+            "integer": false,
+            "pattern": false,
+            "patternMessage": false
+          }
+        },
+        {
+          "required": ["default"],
+          "properties": {
+            "type": { "const": "file" },
+            "default": { "type": "string" },
+            "multiline": false,
+            "options": false,
+            "optionLabels": false,
+            "min": false,
+            "max": false,
+            "integer": false,
+            "pattern": false,
+            "patternMessage": false
+          }
+        },
+        {
+          "required": ["default"],
+          "properties": {
+            "type": { "const": "folder" },
+            "default": { "type": "string" },
+            "multiline": false,
+            "extensions": false,
+            "options": false,
+            "optionLabels": false,
+            "min": false,
+            "max": false,
+            "integer": false,
+            "pattern": false,
+            "patternMessage": false
+          }
+        },
+        {
+          "properties": {
+            "type": { "const": "secret" },
+            "default": false,
+            "multiline": false,
+            "extensions": false,
+            "options": false,
+            "optionLabels": false,
+            "min": false,
+            "max": false,
+            "integer": false
+          }
+        }
+      ]
+    },
+    "input": {
+      "type": "object",
+      "required": ["key", "title", "type"],
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "description": "Input key: a letter followed by letters, digits, dots, hyphens or underscores. It must differ from every setting key.",
+          "$ref": "#/$defs/key"
+        },
+        "title": {
+          "description": "Title shown in the input dialog.",
+          "$ref": "#/$defs/localized"
+        },
+        "description": {
+          "description": "Explanation shown below the title.",
+          "$ref": "#/$defs/localized"
+        },
+        "type": {
+          "description": "Kind of value.",
+          "enum": ["text", "number", "boolean", "choice", "file", "folder", "saveFile", "secret"]
+        },
+        "default": {
+          "description": "Value filled in first, or ${setting:key} to use a setting of the same type. Not allowed for secret."
+        },
+        "required": {
+          "description": "Whether text and path fields must not be empty. Defaults to true.",
+          "type": "boolean"
+        },
+        "remember": {
+          "description": "Whether the last value is remembered per project. Defaults to true, and must be false for secret.",
+          "type": "boolean"
+        },
+        "placeholder": {
+          "description": "Hint shown in an empty field. For text and secret.",
+          "$ref": "#/$defs/localized"
+        },
+        "pattern": {
+          "description": "Regular expression the whole text must match. For text and secret.",
+          "type": "string"
+        },
+        "patternMessage": {
+          "description": "Message shown when the text does not match pattern.",
+          "$ref": "#/$defs/localized"
+        },
+        "min": { "description": "Smallest value. For number.", "type": "number" },
+        "max": { "description": "Largest value. For number.", "type": "number" },
+        "integer": {
+          "description": "Whether only whole numbers are allowed. For number.",
+          "type": "boolean"
+        },
+        "options": {
+          "description": "Values to choose from. For choice.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string" }
+        },
+        "optionLabels": {
+          "description": "Labels of the options, one per option. For choice.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/localized" }
+        },
+        "extensions": {
+          "description": "Allowed lowercase file extensions without the dot. For file and saveFile.",
+          "$ref": "#/$defs/stringList"
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "type": { "const": "text" },
+            "min": false,
+            "max": false,
+            "integer": false,
+            "options": false,
+            "optionLabels": false,
+            "extensions": false
+          }
+        },
+        {
+          "properties": {
+            "type": { "const": "number" },
+            "placeholder": false,
+            "pattern": false,
+            "patternMessage": false,
+            "options": false,
+            "optionLabels": false,
+            "extensions": false
+          }
+        },
+        {
+          "properties": {
+            "type": { "const": "boolean" },
+            "placeholder": false,
+            "pattern": false,
+            "patternMessage": false,
+            "min": false,
+            "max": false,
+            "integer": false,
+            "options": false,
+            "optionLabels": false,
+            "extensions": false
+          }
+        },
+        {
+          "required": ["options"],
+          "properties": {
+            "type": { "const": "choice" },
+            "placeholder": false,
+            "pattern": false,
+            "patternMessage": false,
+            "min": false,
+            "max": false,
+            "integer": false,
+            "extensions": false
+          }
+        },
+        {
+          "properties": {
+            "type": { "const": "file" },
+            "placeholder": false,
+            "pattern": false,
+            "patternMessage": false,
+            "min": false,
+            "max": false,
+            "integer": false,
+            "options": false,
+            "optionLabels": false
+          }
+        },
+        {
+          "properties": {
+            "type": { "const": "folder" },
+            "placeholder": false,
+            "pattern": false,
+            "patternMessage": false,
+            "min": false,
+            "max": false,
+            "integer": false,
+            "options": false,
+            "optionLabels": false,
+            "extensions": false
+          }
+        },
+        {
+          "properties": {
+            "type": { "const": "saveFile" },
+            "placeholder": false,
+            "pattern": false,
+            "patternMessage": false,
+            "min": false,
+            "max": false,
+            "integer": false,
+            "options": false,
+            "optionLabels": false
+          }
+        },
+        {
+          "properties": {
+            "type": { "const": "secret" },
+            "default": false,
+            "remember": { "const": false },
+            "min": false,
+            "max": false,
+            "integer": false,
+            "options": false,
+            "optionLabels": false,
+            "extensions": false
+          }
+        }
+      ]
+    },
+    "dialog": {
+      "type": "object",
+      "required": ["id", "title"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Dialog identifier, opened with dialog:<plugin>.<id>.",
+          "$ref": "#/$defs/identifier"
+        },
+        "title": {
+          "description": "Dialog title.",
+          "$ref": "#/$defs/localized"
+        },
+        "description": {
+          "description": "Text shown below the title.",
+          "$ref": "#/$defs/localized"
+        },
+        "fields": {
+          "description": "Rows of the dialog: setting or input keys, and command buttons.",
+          "type": "array",
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/dialogField" }
+        },
+        "footer": {
+          "description": "Buttons at the bottom of the dialog.",
+          "$ref": "#/$defs/dialogFooter"
+        },
+        "platforms": {
+          "description": "Systems where the dialog is available.",
+          "$ref": "#/$defs/platforms"
+        }
+      }
+    },
+    "dialogField": {
+      "anyOf": [
+        {
+          "description": "Key of a setting or input shown as a row.",
+          "$ref": "#/$defs/key"
+        },
+        { "$ref": "#/$defs/dialogKeyRow" },
+        { "$ref": "#/$defs/dialogButtonRow" }
+      ]
+    },
+    "dialogKeyRow": {
+      "type": "object",
+      "required": ["key"],
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "description": "Key of a setting or input shown as a row.",
+          "$ref": "#/$defs/key"
+        },
+        "when": {
+          "description": "Condition under which the row is shown.",
+          "$ref": "#/$defs/rowWhen"
+        }
+      }
+    },
+    "dialogButtonRow": {
+      "type": "object",
+      "required": ["title", "label", "command"],
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "description": "Row title.",
+          "$ref": "#/$defs/localized"
+        },
+        "description": {
+          "description": "Text shown below the row title.",
+          "$ref": "#/$defs/localized"
+        },
+        "label": {
+          "description": "Button text.",
+          "$ref": "#/$defs/localized"
+        },
+        "command": {
+          "description": "Command run by the button. Inputs, snippets and dialogs are not allowed.",
+          "type": "string",
+          "minLength": 1
+        },
+        "when": {
+          "description": "Condition under which the row is shown.",
+          "$ref": "#/$defs/rowWhen"
+        }
+      }
+    },
+    "dialogFooter": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "left": {
+          "description": "Button on the left side.",
+          "$ref": "#/$defs/dialogFooterButton"
+        },
+        "right": {
+          "description": "Up to 6 buttons on the right side. Defaults to one apply button.",
+          "type": "array",
+          "maxItems": 6,
+          "items": { "$ref": "#/$defs/dialogFooterButton" }
+        }
+      }
+    },
+    "dialogFooterButton": {
+      "type": "object",
+      "additionalProperties": false,
+      "oneOf": [{ "required": ["action"] }, { "required": ["command", "title"] }],
+      "properties": {
+        "title": {
+          "description": "Button text.",
+          "$ref": "#/$defs/localized"
+        },
+        "command": {
+          "description": "Command run by the button.",
+          "type": "string",
+          "minLength": 1
+        },
+        "action": {
+          "description": "Built-in action of the button.",
+          "enum": ["apply"]
+        }
+      }
+    }
+  }
+}
