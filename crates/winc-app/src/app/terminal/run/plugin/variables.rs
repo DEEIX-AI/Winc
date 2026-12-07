@@ -105,8 +105,6 @@ fn shell_command<'a>(
     let mut result = String::with_capacity(text.len());
     let mut delimiter = None;
     let mut escaped = false;
-    let mut first = true;
-    let mut word = false;
     for (before, reference) in winc_config::plugin::references(text) {
         result.push_str(before);
         for c in before.chars() {
@@ -122,19 +120,11 @@ fn shell_command<'a>(
                 delimiter = None;
             } else if delimiter.is_none() && (c == '"' || c == '\'' && kind != ShellKind::Cmd) {
                 delimiter = Some(c);
-                word = true;
-            } else if delimiter.is_none() && c.is_whitespace() {
-                first &= !word;
-            } else {
-                word = true;
             }
         }
         if let Some(reference) = reference {
             if escaped {
                 return None;
-            }
-            if first && !word && kind == ShellKind::PowerShell {
-                result.push_str("& ");
             }
             if let Reference::Context(
                 variable @ (ContextVariable::FilesPaths | ContextVariable::FilesNames),
@@ -151,8 +141,14 @@ fn shell_command<'a>(
             } else {
                 push_shell_value(&mut result, &get(reference)?, kind, delimiter)?;
             }
-            word = true;
         }
+    }
+    // PowerShell 把以引号开头的第一个词当作字符串求值，前面加调用运算符 `&` 才作为程序运行。
+    let head = result.trim_start();
+    if kind == ShellKind::PowerShell
+        && head.starts_with(|c| matches!(c, '\'' | '"' | '\u{2018}'..='\u{201e}'))
+    {
+        result.insert_str(result.len() - head.len(), "& ");
     }
     Some(result)
 }
