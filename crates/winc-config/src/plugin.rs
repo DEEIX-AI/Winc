@@ -510,15 +510,20 @@ impl Plugin {
     }
 }
 
-/// 校验插件和命令使用的标识。
+/// 校验插件标识：小写字母、数字、`.`、`-` 与 `_`，不以点号结尾，也不是 Windows 保留名。
+///
+/// 插件标识也是安装目录的名称，因此须符合相对路径的规则。
 pub fn valid_id(id: &str) -> bool {
+    valid_language_id(id) && relative_path(id).is_some()
+}
+
+/// 校验语言标识：非空，只含小写字母、数字、`.`、`-` 与 `_`，不以点号结尾。
+pub(crate) fn valid_language_id(id: &str) -> bool {
     !id.is_empty()
-        && id != "."
-        && id != ".."
+        && !id.ends_with('.')
         && id
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b".-_".contains(&b))
-        && relative_path(id).is_some()
 }
 
 /// 校验可在各平台使用的相对路径。
@@ -641,15 +646,14 @@ fn text_field(item: &Json, field: &str) -> Option<String> {
 }
 
 fn language(item: &Json) -> Option<String> {
-    text_field(item, "language").filter(|id| valid_id(id))
+    text_field(item, "language").filter(|id| valid_language_id(id))
 }
 
 fn file_types(item: &Json, language: String) -> Option<FileTypes> {
     let extensions = strings(item, "extensions")?;
     let file_names = strings(item, "fileNames")?;
     let name = |name: &String| !name.contains('/') && relative_path(name).is_some();
-    if !extensions.iter().all(|ext| !ext.contains('.') && name(ext)) || !file_names.iter().all(name)
-    {
+    if !extensions.iter().all(|ext| valid_extension(ext)) || !file_names.iter().all(name) {
         return None;
     }
     let editor = match item.get("editor") {
@@ -662,6 +666,15 @@ fn file_types(item: &Json, language: String) -> Option<FileTypes> {
         file_names,
         editor,
     })
+}
+
+/// 扩展名不含点号与路径分隔符，没有 Windows 文件名中不允许的字符，也不以空格结尾。
+pub(crate) fn valid_extension(ext: &str) -> bool {
+    !ext.is_empty()
+        && !ext.ends_with(' ')
+        && !ext
+            .chars()
+            .any(|c| c.is_control() || r#"./\:<>"|?*"#.contains(c))
 }
 
 fn tool(item: &Json, default: Platforms) -> Option<Tool> {

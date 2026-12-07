@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use super::keys::SNIPPET_ANY_LANGUAGE;
 use super::variables::has_input_reference;
-use super::{Json, When, relative_path, text_field, valid_id};
+use super::{Json, When, relative_path, text_field, valid_id, valid_language_id};
 use crate::json::{quote_into, write_object};
 
 /// 插件中的一份片段文件及其适用语言。
@@ -19,8 +19,9 @@ pub struct SnippetFile {
 impl SnippetFile {
     pub(super) fn parse(item: &Json) -> Option<Self> {
         Some(Self {
-            language: text_field(item, "language")
-                .filter(|id| SNIPPET_ANY_LANGUAGE.contains(&id.as_str()) || valid_id(id))?,
+            language: text_field(item, "language").filter(|id| {
+                SNIPPET_ANY_LANGUAGE.contains(&id.as_str()) || valid_language_id(id)
+            })?,
             path: relative_path(item.get("path")?.as_str()?)?.to_path_buf(),
         })
     }
@@ -107,7 +108,7 @@ impl Keybinding {
         };
         let languages = if let Some(value) = item.get("language") {
             let languages = string_list(value)?;
-            if languages.is_empty() || !languages.iter().all(|id| valid_id(id)) {
+            if languages.is_empty() || !languages.iter().all(|id| valid_language_id(id)) {
                 return None;
             }
             Some(languages)

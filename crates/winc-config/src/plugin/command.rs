@@ -7,7 +7,7 @@ use crate::{Json, RunConfig, run};
 use super::keys::{COMMAND_LOCATIONS, COMMAND_SAVE, COMMAND_STDIN, OUTPUT_FIELDS, OUTPUT_TARGETS};
 use super::{
     ContextVariable, Platforms, ProblemPattern, Reference, When, references, relative_path,
-    substitute, text_field, valid_id,
+    substitute, text_field, valid_id, valid_language_id,
 };
 
 /// 命令 `confirm` 文字的字符数上限，按翻译前后的文字分别检查。
@@ -307,7 +307,9 @@ impl CommandOutput {
             "replaceDocument" => Self::ReplaceDocument,
             "newDocument" => Self::NewDocument {
                 language: match value.get("language") {
-                    Some(_) => Some(text_field(value, "language").filter(|id| valid_id(id))?),
+                    Some(_) => {
+                        Some(text_field(value, "language").filter(|id| valid_language_id(id))?)
+                    }
                     None => None,
                 },
             },

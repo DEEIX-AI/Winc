@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use winc_syntax::{LanguageDefinition, definition::Def};
 
-use super::{FileTypes, Json, file_types, language, relative_path, strings, text_field, valid_id};
+use super::{
+    FileTypes, Json, file_types, language, relative_path, strings, text_field, valid_language_id,
+};
 
 mod editor;
 
@@ -84,7 +86,10 @@ pub(super) fn parse(item: &Json) -> Option<Entry> {
         return Some(Entry::Files(file_types(item, language(item)?)?));
     }
     let id = text_field(item, "id")?;
-    if !valid_id(&id) || winc_syntax::by_id(&id).is_some() || item.get("language").is_some() {
+    if !valid_language_id(&id)
+        || winc_syntax::by_id(&id).is_some()
+        || item.get("language").is_some()
+    {
         return None;
     }
     let FileTypes {

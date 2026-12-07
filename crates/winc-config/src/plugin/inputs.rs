@@ -7,9 +7,9 @@ use crate::Json;
 use super::constraints::Constraints;
 use super::keys::{INPUT_TYPE_FIELDS, input_accepts};
 use super::settings::{Setting, SettingType, parse_option_labels, valid_key};
+use super::text_field;
 use super::variables::{ContextVariable, Reference, references};
 use super::when::{MAX_PROJECT_FILE_SEGMENTS, valid_project_file};
-use super::{relative_path, text_field};
 
 /// 单个插件最多声明的输入字段数。
 pub const MAX_INPUTS: usize = 16;
@@ -443,11 +443,9 @@ pub fn matches_extension(extensions: &[String], path: &str) -> bool {
 }
 
 fn valid_extension(ext: &str) -> bool {
-    !ext.is_empty()
-        && !ext.contains(['.', '/', '\\'])
-        && !ext.chars().any(|c| c.is_control() || c.is_whitespace())
+    super::valid_extension(ext)
+        && !ext.chars().any(char::is_whitespace)
         && ext == ext.to_lowercase()
-        && relative_path(ext).is_some()
 }
 
 #[cfg(test)]

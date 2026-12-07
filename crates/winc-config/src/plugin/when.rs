@@ -6,7 +6,7 @@ use super::inputs::Input;
 use super::keys::{ROW_WHEN_FIELDS, WHEN_FIELDS};
 use super::platforms::{Platform, Platforms};
 use super::settings::{Setting, SettingType};
-use super::{Json, relative_path, strings, valid_id};
+use super::{Json, relative_path, strings, valid_extension, valid_language_id};
 
 #[cfg(test)]
 mod tests;
@@ -123,8 +123,8 @@ impl When {
             return None;
         }
         Some(Self {
-            languages: list("languages", &valid_id)?,
-            extensions: list("extensions", &|ext| !ext.contains('.') && name(ext))?,
+            languages: list("languages", &valid_language_id)?,
+            extensions: list("extensions", &valid_extension)?,
             file_names: list("fileNames", &name)?,
             project_files: list("projectFiles", &valid_project_file)?,
             git_hosts: list("gitHosts", &|host| {
