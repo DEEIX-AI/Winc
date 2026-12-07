@@ -512,6 +512,7 @@ impl App {
                 self.plugin_contributions_changed(plugins.active);
             }
         }
+        self.carry_development_approvals();
         self.refresh_plugins();
         if self.overlays.picker.open && self.picker_lists_commands() {
             self.picker_refresh();

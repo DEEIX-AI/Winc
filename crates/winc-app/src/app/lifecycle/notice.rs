@@ -53,6 +53,13 @@ pub enum NoticeAction {
     ShowSetting(Setting),
     /// 「新建终端」：用于只对新终端生效的设置。
     NewTerminal,
+    /// 「允许」：授予开发中的插件新声明的权限。
+    GrantPluginPermissions(
+        Box<(
+            crate::app::plugins::PluginApproval,
+            Vec<winc_config::plugin::Permission>,
+        )>,
+    ),
 }
 
 /// 提示的种类，决定提示条左侧的图标和颜色。
@@ -98,6 +105,7 @@ impl NoticeAction {
             NoticeAction::OpenProject(_) => t!("workspace-notice-open-project"),
             NoticeAction::TrustGitRepository(_) => t!("workspace-notice-trust-repository"),
             NoticeAction::NewTerminal => t!("cmd-new-terminal"),
+            NoticeAction::GrantPluginPermissions(_) => t!("settings-plugin-allow"),
         }
     }
 }
@@ -349,6 +357,10 @@ impl App {
             NoticeAction::VimKey(c) => self.show_setting(Setting::VimKey(c)),
             NoticeAction::ShowSetting(setting) => self.show_setting(setting),
             NoticeAction::NewTerminal => self.new_terminal_tab(),
+            NoticeAction::GrantPluginPermissions(grant) => {
+                let (approval, added) = *grant;
+                self.grant_plugin_permissions(approval, added);
+            }
         }
         self.request_redraw();
     }

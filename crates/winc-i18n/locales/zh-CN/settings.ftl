@@ -800,6 +800,8 @@ settings-plugin-command-confirm-run = 运行
 settings-plugin-grant = 恢复权限：{ $permission }
 settings-plugin-revoke = 撤销权限：{ $permission }
 settings-plugin-grant-button = 恢复权限
+settings-plugin-new-permissions = 「{ $name }」声明了新的权限：{ $permissions }
+settings-plugin-allow = 允许
 settings-plugin-invalid-value = 请输入有效的值。
 
 settings-plugin-snippet-problem = 代码片段：{ $problem }

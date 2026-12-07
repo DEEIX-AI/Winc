@@ -253,6 +253,29 @@ impl State {
         );
     }
 
+    /// 把插件 `id` 已有的批准改记为版本 `version` 和权限声明 `permissions`，用于开发中的插件。
+    ///
+    /// 仍声明的已授予权限保持授予，不再声明的权限移除，新声明的权限不授予。返回新声明的权限，
+    /// 没有批准记录时返回 `None`。
+    pub fn carry_plugin_approval(
+        &mut self,
+        id: &str,
+        version: &str,
+        permissions: &[crate::plugin::Permission],
+    ) -> Option<Vec<crate::plugin::Permission>> {
+        let approval = self.approved_plugins.get_mut(id)?;
+        let added = (permissions.iter())
+            .filter(|permission| !approval.declared.contains(permission))
+            .cloned()
+            .collect();
+        approval
+            .granted
+            .retain(|permission| permissions.contains(permission));
+        approval.version = version.to_owned();
+        approval.declared = permissions.to_vec();
+        Some(added)
+    }
+
     /// 调整已批准的插件的一项权限。
     pub fn set_plugin_grant(
         &mut self,

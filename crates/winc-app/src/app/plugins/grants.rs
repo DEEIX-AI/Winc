@@ -1,4 +1,4 @@
-//! 插件菜单中的权限撤销与恢复。
+//! 插件菜单中的权限撤销与恢复，以及开发中的插件改变权限声明后的批准。
 
 use super::*;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry};
@@ -104,5 +104,72 @@ impl App {
         } else {
             self.approve_plugin(approval);
         }
+    }
+
+    /// 开发中的插件改了版本或权限声明后沿用原有的批准，插件不因此关闭。
+    ///
+    /// 新声明的权限不授予。插件开启着时，每个插件用一条提示请用户允许这些权限。
+    pub(super) fn carry_development_approvals(&mut self) {
+        let Some(catalog) = (self.plugins.as_ref()).and_then(|plugins| plugins.catalog.clone())
+        else {
+            return;
+        };
+        let mut carried = Vec::new();
+        for plugin in catalog.plugins.iter().filter(|plugin| plugin.development) {
+            let Some(approval) = plugin.approval() else {
+                continue;
+            };
+            let (id, version, declared) = (&approval.id, &approval.version, &approval.permissions);
+            if self.state.plugin_grants(id, version, declared).is_some() {
+                continue;
+            }
+            let Some(added) = self.state.carry_plugin_approval(id, version, declared) else {
+                continue;
+            };
+            let project = self
+                .plugins
+                .as_ref()
+                .and_then(|plugins| plugins.project.as_ref());
+            let on = status(plugin, &self.state, &self.config.plugins_active, project);
+            if on == PluginStatus::On && !added.is_empty() {
+                let labels: Vec<String> = added.iter().map(Permission::label).collect();
+                let message = t!(
+                    "settings-plugin-new-permissions",
+                    name = plugin.name(),
+                    permissions = labels.join(", ")
+                );
+                let action =
+                    NoticeAction::GrantPluginPermissions(Box::new((approval.clone(), added)));
+                self.notify_with(NoticeKind::Warning, message, action);
+            }
+            carried.push(approval);
+        }
+        if !carried.is_empty() {
+            self.update_state(move |state| {
+                for approval in &carried {
+                    let (id, version) = (&approval.id, &approval.version);
+                    state.carry_plugin_approval(id, version, &approval.permissions);
+                }
+            });
+        }
+    }
+
+    /// 授予开发中的插件新声明的权限 `added`。插件此后又改了版本或权限声明时不做任何事。
+    pub(in crate::app) fn grant_plugin_permissions(
+        &mut self,
+        approval: PluginApproval,
+        added: Vec<Permission>,
+    ) {
+        if self.approval_at(&approval.folder).as_ref() != Some(&approval) {
+            return;
+        }
+        self.update_state(move |state| {
+            for permission in &added {
+                let (id, version) = (&approval.id, &approval.version);
+                state.set_plugin_grant(id, version, &approval.permissions, permission, true);
+            }
+        });
+        self.refresh_plugins();
+        self.request_redraw();
     }
 }
