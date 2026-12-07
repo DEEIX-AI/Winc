@@ -107,7 +107,6 @@ impl App {
         let mut at = self.plugin_command_context_at(target);
         if pinned_document {
             at.document = at.io_document;
-            at.active = at.io_document;
             at.large_selection = None;
         }
         if !at.available(command) {
@@ -327,7 +326,6 @@ pub(in crate::app) struct PluginCommandContext<'a> {
     document: Option<&'a winc_editor::Document>,
     io_document: Option<&'a winc_editor::Document>,
     targets: &'a [PathBuf],
-    active: Option<&'a winc_editor::Document>,
     large_selection: Option<&'a str>,
     platform: Option<Platform>,
     app: &'a App,
@@ -393,7 +391,7 @@ impl<'a> PluginCommandContext<'a> {
     }
 
     fn selection(&self) -> Option<ropey::RopeSlice<'_>> {
-        let doc = self.active?;
+        let doc = self.io_document?;
         let range = doc.selection.range();
         if range.is_empty() || range.len() > 64 * 1024 {
             return None;
@@ -495,19 +493,23 @@ impl App {
             (path.is_absolute() || winc_backend::is_remote(path))
                 && folder.is_some_and(|folder| same_host(path, folder))
         });
+        let io_document = self.plugin_io_document(target);
+        // 后台读出的大文件选区属于当前标签，命令作用于其他文档时不使用。
+        let large_selection = self
+            .large_plugin_selection()
+            .filter(|_| io_document.map(|doc| doc.id) == active.map(|doc| doc.id));
         PluginCommandContext {
             root: root.filter(|root| folder.is_some_and(|folder| same_host(root, folder))),
             folder,
             file,
             directory,
             document: active.filter(|_| !directory && file.is_some() && file == active_path),
-            io_document: self.plugin_io_document(target),
+            io_document,
             targets: match target {
                 PluginTarget::Multiple(paths) => paths,
                 _ => &[],
             },
-            active,
-            large_selection: self.large_plugin_selection(),
+            large_selection,
             platform: program_platform(folder),
             app: self,
             target,
