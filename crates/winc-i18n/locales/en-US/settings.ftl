@@ -696,7 +696,7 @@ settings-plugin-choose-detail = { $id } · { $version }
 settings-plugin-choose-detail-installed = { $id } · { $version } · Installed { $installed }
 settings-plugin-sources-title = Sources and Updates
 settings-plugin-check-updates = Check for Plugin Updates
-settings-plugin-check-updates-desc = Check plugins installed from Git for new versions once a day.
+settings-plugin-check-updates-desc = Check plugins installed from Git for updates once a day.
 settings-plugin-github-token = GitHub Token
 settings-plugin-github-token-desc = Raises the GitHub request limit of the community plugin list. Needs no permissions.
 settings-plugin-github-token-invalid = A token can only contain letters, digits and - _ . ~ + / =

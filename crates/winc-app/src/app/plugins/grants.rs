@@ -178,7 +178,7 @@ impl App {
         let message = t!(
             "settings-plugin-new-permissions",
             name = plugin.name(),
-            permissions = labels.join(", ")
+            permissions = labels.join(t!("settings-list-separator"))
         );
         let action = NoticeAction::GrantPluginPermissions(Box::new((approval, pending)));
         self.notify_with(NoticeKind::Warning, message, action);

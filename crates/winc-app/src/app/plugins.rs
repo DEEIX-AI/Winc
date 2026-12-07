@@ -786,7 +786,7 @@ impl App {
                         .collect::<Vec<_>>();
                     details.push(t!(
                         "settings-plugin-permissions",
-                        permissions = labels.join(", ")
+                        permissions = labels.join(t!("settings-list-separator"))
                     ));
                 }
                 let secret_titles: Vec<&str> = (manifest.settings.iter())
@@ -794,14 +794,14 @@ impl App {
                     .map(|setting| setting.title.as_str())
                     .collect();
                 if !secret_titles.is_empty() {
-                    let settings = secret_titles.join(", ");
+                    let settings = secret_titles.join(t!("settings-list-separator"));
                     details.push(t!("settings-plugin-secrets", settings = settings));
                 }
                 let languages = self.editor_default_languages(manifest);
                 if !languages.is_empty() {
                     details.push(t!(
                         "settings-plugin-editor-defaults",
-                        languages = languages.join(", ")
+                        languages = languages.join(t!("settings-list-separator"))
                     ));
                 }
                 if let Some(duplicate) = &plugin.duplicate {
