@@ -37,4 +37,16 @@ pub struct Listed {
     pub vim_keys: Vec<char>,
     /// 「请求头」一组列出的请求头名称，即 `ai.headers` 中的各项，按名称排列。
     pub ai_headers: Vec<&'static str>,
+    /// 插件为某些语言开启了保存时格式化时「保存时格式化」一行的说明。
+    pub(crate) format_on_save_note: Option<String>,
+}
+
+impl Listed {
+    /// 返回设置项 `setting` 的说明。「保存时格式化」有随插件变化的说明时用它。
+    pub(crate) fn description(&self, setting: Setting) -> Option<Cow<'_, str>> {
+        match (setting, &self.format_on_save_note) {
+            (Setting::FormatOnSave, Some(note)) => Some(Cow::Borrowed(note)),
+            _ => setting.description(),
+        }
+    }
 }

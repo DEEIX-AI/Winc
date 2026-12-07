@@ -10,7 +10,8 @@ impl App {
                 self.config.files_trim_trailing_whitespace == Some(true)
             }
             Setting::InsertFinalNewline => self.config.files_insert_final_newline == Some(true),
-            Setting::FormatOnSave => self.config.format_on_save == Some(true),
+            Setting::FormatOnSave => (self.config.format_on_save)
+                .unwrap_or_else(|| !self.plugin_format_on_save_languages().is_empty()),
             Setting::FixOnSave => self.config.fix_on_save == Some(true),
             Setting::LspAutoStart => self.config.lsp_auto_start == Some(true),
             Setting::LspInlayHints => self.lsp_inlays_enabled(),

@@ -1314,7 +1314,7 @@ impl SettingsLayout {
                 let editing = editing == Some(setting);
                 let place = (Rect::new(x, y, group_w, 0.0), editing, described);
                 let h = listed
-                    .plugin_row_height(setting, place.0, editing, searching, measure)
+                    .plugin_row_height(setting, place, searching, measure)
                     .unwrap_or_else(|| {
                         row_height(setting, place, themes, &mut |text| {
                             measure(text, SettingsText::Description)

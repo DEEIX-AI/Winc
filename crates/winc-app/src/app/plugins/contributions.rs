@@ -640,6 +640,32 @@ impl App {
         }
     }
 
+    /// 返回插件开启了保存时格式化的语言标识。
+    ///
+    /// 语言的编辑器默认值写了此项时取它，否则用户没有为该语言设置格式化命令时取生效的插件格式化
+    /// 命令条目中的值。用户排除的语言不算。
+    pub(in crate::app) fn plugin_format_on_save_languages(&self) -> Vec<&'static str> {
+        let Some(active) = self.contributions() else {
+            return Vec::new();
+        };
+        let path = self.plugin_folder();
+        let tool = |id: &str| {
+            let own = self.config.format_commands.contains_key(id);
+            self.plugin_format_on_save_at(id, path).filter(|_| !own)
+        };
+        let ids: std::collections::BTreeSet<&'static str> =
+            (active.editor.keys().chain(active.format.keys()))
+                .copied()
+                .collect();
+        let excluded = |id: &str| self.config.format_on_save_exclude.iter().any(|l| l == id);
+        (ids.into_iter())
+            .filter(|&id| {
+                let editor = active.editor.get(id).and_then(|d| d.format_on_save);
+                editor.or_else(|| tool(id)) == Some(true) && !excluded(id)
+            })
+            .collect()
+    }
+
     /// 返回插件为语言 `language` 生效的格式化命令条目中的 `formatOnSave`，`path` 决定所在的系统。
     pub(in crate::app) fn plugin_format_on_save_at(
         &self,

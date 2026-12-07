@@ -211,6 +211,13 @@ impl App {
     /// 返回 `setting` 当前取值的文字，只用来比较两份配置下的取值是否相同。
     fn setting_shown(&self, setting: Setting) -> String {
         match setting.control() {
+            // 插件为某些语言开启了保存时格式化时，写了开或关都与默认不同。
+            SettingControl::Switch
+                if setting == Setting::FormatOnSave
+                    && !self.plugin_format_on_save_languages().is_empty() =>
+            {
+                format!("{:?}", self.config.format_on_save)
+            }
             SettingControl::Switch => self.switch_on(setting).to_string(),
             SettingControl::Stepper => self.setting_value(setting).0,
             SettingControl::Choice => self.choice_text(setting).0,
@@ -224,6 +231,7 @@ impl App {
     /// 重新找出取值与默认不同的设置项（`SettingsState::changed`）：写在配置文件里，并且去掉
     /// 这一项后取值会变的。
     pub(in crate::app) fn refresh_changed_settings(&mut self) {
+        self.refresh_format_on_save_note();
         let modules = crate::layout::Modules {
             git: true,
             terminal: true,

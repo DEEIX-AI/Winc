@@ -484,7 +484,7 @@ fn draw_row(
                 // 说明按布局时的宽度折行，最后一行仍放不下时在末尾截短。
                 setting => {
                     let text = app.settings.listed.plugin_value(setting).map_or_else(
-                        || setting.description().unwrap_or_default(),
+                        || app.settings.listed.description(setting).unwrap_or_default(),
                         |value| Cow::Borrowed(&value.description),
                     );
                     let size = app.fonts.ui_small;

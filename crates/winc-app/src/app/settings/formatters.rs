@@ -90,6 +90,30 @@ struct Chosen {
 }
 
 impl App {
+    /// 按插件开启了保存时格式化的语言更新「保存时格式化」一行的说明。用户开启了此项或没有这样
+    /// 的语言时用固定的说明。
+    pub(in crate::app) fn refresh_format_on_save_note(&mut self) {
+        let languages = self.plugin_format_on_save_languages();
+        let names: Vec<&str> = (languages.into_iter())
+            .map(|id| {
+                self.editor
+                    .find_language(id)
+                    .map_or(id, |language| language.name)
+            })
+            .collect();
+        let languages = names.join(t!("settings-list-separator"));
+        let languages = languages.as_str();
+        self.settings.listed.format_on_save_note = match self.config.format_on_save {
+            _ if names.is_empty() => None,
+            None => Some(t!("settings-format-on-save-plugins", languages = languages)),
+            Some(false) => Some(t!(
+                "settings-format-on-save-plugins-off",
+                languages = languages
+            )),
+            Some(true) => None,
+        };
+    }
+
     /// 重新计算格式化页每一行上显示的内容；打开设置、修改命令和后台送回结果之后调用。
     ///
     /// `list_new` 为 `true` 时先把应列出的新语言补到列表中（见 [`App::list_new_languages`]）。

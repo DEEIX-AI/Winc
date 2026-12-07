@@ -417,8 +417,7 @@ impl Listed {
     pub(super) fn plugin_row_height(
         &self,
         setting: Setting,
-        row: Rect,
-        editing: bool,
+        (row, editing, described): (Rect, bool, bool),
         searching: bool,
         measure: &mut dyn FnMut(&str, SettingsText) -> f32,
     ) -> Option<f32> {
@@ -428,6 +427,13 @@ impl Listed {
         };
         let control = control_rect(setting, base, editing);
         match setting {
+            Setting::FormatOnSave => {
+                let text = self.format_on_save_note.as_deref().filter(|_| described)?;
+                let room = description_room(row, control);
+                let mut measure = |line: &str| measure(line, SettingsText::Description);
+                let lines = description_lines(setting, text, room, &mut measure).len();
+                Some(SETTINGS_ROW_TALL + lines.saturating_sub(1) as f32 * SETTINGS_DESC_LINE)
+            }
             Setting::Plugin(index) => {
                 let text = self.plugin_details.get(index).map_or("", String::as_str);
                 let room = description_room(row, control);

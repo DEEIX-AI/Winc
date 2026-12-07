@@ -666,6 +666,7 @@ impl App {
             }
             self.refresh_plugin_details();
             self.refresh_community_view();
+            self.refresh_format_on_save_note();
         } else {
             self.settings.listed.plugins = 0;
             self.settings.listed.plugin_details.clear();
