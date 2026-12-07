@@ -9,7 +9,7 @@ use crate::icons;
 use crate::layout::{
     CommunityView, Setting, SettingRow, SettingsLayout, SettingsPart, description_room,
     plugin_detail_lines, plugin_doc_buttons, plugin_header_menu_rect, plugin_menu_rect,
-    plugin_search_rect,
+    plugin_row_menu_rect, plugin_search_rect,
 };
 use crate::theme::*;
 use crate::view::{ButtonRole, draw_action_button, ellipsize, ui_text, ui_text_small};
@@ -283,6 +283,7 @@ fn draw_plugin(app: &App, frame: &mut Frame<'_>, row: &SettingRow, index: usize,
     if app.plugin_has_switch(index) {
         draw_switch(app, frame, row, clip);
     }
+    draw_plugin_menu(app, frame, index, plugin_row_menu_rect(row), clip);
 }
 
 /// 「有可用更新」标记中文字左右的内边距（逻辑像素）。

@@ -86,6 +86,8 @@ fn plugin_settings_row_navigation_and_header_menu() {
     assert_eq!(app.settings.listed.installed_order, [2, 0, 1]);
     app.settings.selected = Setting::Plugin(2);
     assert!(app.settings_named_key(NamedKey::Tab));
+    assert_eq!(app.settings.selected, Setting::PluginActions(2));
+    assert!(app.settings_named_key(NamedKey::Tab));
     assert_eq!(app.settings.selected, Setting::Plugin(0));
     app.settings.selected = Setting::Plugin(2);
     let top = |app: &App| app.settings_layout().row(Setting::Plugin(2)).unwrap().row.y;
@@ -98,10 +100,23 @@ fn plugin_settings_row_navigation_and_header_menu() {
     assert!(app.switch_on(Setting::Plugin(2)));
     assert_eq!(app.settings.listed.plugin_page, None);
 
+    // 行末的「⋯」位于开关之后，点击后弹出该插件的菜单，不进入插件页。
+    let row = *app.settings_layout().row(Setting::Plugin(2)).unwrap();
+    assert!(crate::layout::plugin_row_menu_rect(&row).x > row.control.right());
+    click_part(&mut app, SettingsPart::PluginMenu(2));
+    assert_eq!(app.settings.listed.plugin_page, None);
+    let menu = app.overlays.context_menu.as_ref().unwrap();
+    assert_eq!(
+        menu.entries[0],
+        MenuEntry::Item(MenuCommand::OpenPluginFolder, true)
+    );
+    app.overlays.context_menu = None;
+    app.overlays.menu_button = None;
+
     app.settings.selected = Setting::Plugin(1);
     app.pointer.modifiers = ModifiersState::SHIFT;
     assert!(app.settings_named_key(NamedKey::Tab));
-    assert_eq!(app.settings.selected, Setting::Plugin(0));
+    assert_eq!(app.settings.selected, Setting::PluginActions(0));
     app.pointer.modifiers = ModifiersState::empty();
     assert!(app.settings_named_key(NamedKey::Tab));
     assert_eq!(app.settings.selected, Setting::Plugin(1));

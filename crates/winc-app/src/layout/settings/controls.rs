@@ -454,6 +454,8 @@ pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
             SETTINGS_GLYPH_PAD
         }
         SettingControl::Font | SettingControl::Command if !editing => SETTINGS_GLYPH_PAD,
+        // 已安装插件行的开关左移，行末留给操作菜单「⋯」。
+        _ if matches!(setting, Setting::Plugin(_)) => -(SETTINGS_CONTROL_H + SETTINGS_INSET),
         _ => 0.0,
     };
     Rect::new(

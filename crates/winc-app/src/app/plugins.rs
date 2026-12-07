@@ -964,9 +964,14 @@ impl App {
             return;
         };
         let target = MenuTarget::Plugin(plugin.folder.clone());
-        if let Some(row) = self.settings_layout().row(Setting::PluginHeader(index)) {
-            let anchor = crate::layout::plugin_header_menu_rect(row);
-            self.open_button_menu(MenuButton::PluginMenu(index), target, menu_below(anchor));
-        }
+        let layout = self.settings_layout();
+        let anchor = if let Some(row) = layout.row(Setting::PluginHeader(index)) {
+            crate::layout::plugin_header_menu_rect(row)
+        } else if let Some(row) = layout.row(Setting::Plugin(index)) {
+            crate::layout::plugin_row_menu_rect(row)
+        } else {
+            return;
+        };
+        self.open_button_menu(MenuButton::PluginMenu(index), target, menu_below(anchor));
     }
 }

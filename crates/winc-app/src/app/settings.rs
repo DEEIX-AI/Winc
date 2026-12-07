@@ -522,10 +522,15 @@ impl App {
             Setting::all(listed, modules)
                 .into_iter()
                 .flat_map(|setting| {
+                    let actions = match setting {
+                        Setting::Plugin(index) => Some(Setting::PluginActions(index)),
+                        _ => None,
+                    };
                     (setting == Setting::InstallPlugin)
                         .then_some(Setting::PluginSearch)
                         .into_iter()
                         .chain(std::iter::once(setting))
+                        .chain(actions)
                 })
                 .filter(|setting| {
                     !matches!(
@@ -804,7 +809,10 @@ impl App {
         }
         let row_setting = match selected {
             Setting::PluginSearch => Setting::InstallPlugin,
-            Setting::PluginActions(index) => Setting::PluginHeader(index),
+            Setting::PluginActions(index) if self.settings.listed.plugin_page.is_some() => {
+                Setting::PluginHeader(index)
+            }
+            Setting::PluginActions(index) => Setting::Plugin(index),
             Setting::PluginReset(plugin, index, kind) => Setting::PluginValue(plugin, index, kind),
             _ => selected,
         };

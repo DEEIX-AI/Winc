@@ -568,6 +568,16 @@ pub(crate) fn plugin_search_rect(row: &SettingRow) -> Rect {
     )
 }
 
+/// 返回已安装插件行末尾操作菜单「⋯」的位置，位于开关之后。
+pub(crate) fn plugin_row_menu_rect(row: &SettingRow) -> Rect {
+    Rect::new(
+        row.row.right() - SETTINGS_INSET - SETTINGS_CONTROL_H,
+        row.control.y + (row.control.h - SETTINGS_CONTROL_H) / 2.0,
+        SETTINGS_CONTROL_H,
+        SETTINGS_CONTROL_H,
+    )
+}
+
 /// 返回插件设置页标题行中操作菜单的位置。
 pub(crate) fn plugin_header_menu_rect(row: &SettingRow) -> Rect {
     plugin_menu_rect(row.control)
