@@ -746,6 +746,7 @@ settings-plugin-repeated = This plugin provides { $target } in { $field } more t
 settings-plugin-conflict-languages = Another plugin already provides { $target } in { $field } for { $languages }.
 settings-plugin-setting-rejected = The saved value of setting “{ $key }” is invalid. The default value is used instead.
 settings-plugin-invalid-binding = Invalid shortcut { $key } for { $command }.
+settings-plugin-typing-binding = { $key } types text and can’t be bound to { $command }.
 settings-plugin-tool-skipped = { $field }: { $command } was skipped because a value it refers to is unavailable.
 settings-tool-from-plugin = From { $name }
 settings-plugin-command-failed = { $title } failed · { $detail }

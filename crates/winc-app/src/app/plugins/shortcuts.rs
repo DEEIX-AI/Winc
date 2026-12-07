@@ -12,7 +12,7 @@ use super::interface::{Conditions, MatchInput, PluginTarget, add_patterns};
 use super::key_rows::{Assigned, KeyRows, Resolved, UserKeys};
 use super::snippets::SnippetBody;
 use super::*;
-use crate::keymap::{self, Action, Context, Mods, Stroke};
+use crate::keymap::{self, Action, Context, KeyCode, Mods, Stroke};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum PluginKey {
@@ -194,6 +194,23 @@ impl Shortcuts {
                     }
                     continue;
                 };
+                // 第一段是不带修饰键或只带 Shift 的字符键、小键盘键或空格键时，按下它用于输入文字。
+                if Mods::SHIFT.has(keys.0.mods)
+                    && matches!(
+                        keys.0.key,
+                        KeyCode::Char(_) | KeyCode::Numpad(_) | KeyCode::Space
+                    )
+                {
+                    if local {
+                        let command = label;
+                        problems.push(t!(
+                            "settings-plugin-typing-binding",
+                            key = spec,
+                            command = command
+                        ));
+                    }
+                    continue;
+                }
                 let at = match (&binding.target, target) {
                     (_, PluginKey::Action(action)) => Assigned::Action(index, action),
                     (KeybindingTarget::InlineSnippet(_), _) => Assigned::Inline(index, row),

@@ -740,6 +740,7 @@ settings-plugin-repeated = 本插件在 { $field } 中多次提供 { $target }�
 settings-plugin-conflict-languages = 另一插件已在 { $field } 中为 { $languages } 提供 { $target }。
 settings-plugin-setting-rejected = 设置“{ $key }”保存的值无效，已改用默认值。
 settings-plugin-invalid-binding = 命令 { $command } 的快捷键 { $key } 无效。
+settings-plugin-typing-binding = { $key } 用于输入文字，不能作为 { $command } 的快捷键。
 settings-plugin-tool-skipped = { $field }：{ $command } 引用了无法取得的值，已跳过。
 settings-tool-from-plugin = 来自 { $name }
 settings-plugin-command-failed = { $title } 运行失败 · { $detail }
