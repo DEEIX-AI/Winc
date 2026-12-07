@@ -725,6 +725,7 @@ settings-plugin-no-manifest = 插件文件夹需要包含普通的 plugin.json �
 settings-plugin-duplicate = 另一个已安装的插件使用了标识 { $id }。
 settings-plugin-invalid-package = 插件包包含无效的路径或条目。
 settings-plugin-install-changed = 插件在操作期间发生变化，请重新选择。
+settings-plugin-update-incompatible = 「{ $name }」{ $version } 需要 Winc { $winc }，不能替换已安装的版本。
 settings-plugin-restore-failed = 无法从 { $path } 恢复旧版插件 · { $error }
 settings-plugin-replace = 要替换 { $name } 吗？
 settings-plugin-replace-detail = 已安装版本 { $old } · 所选版本 { $new }

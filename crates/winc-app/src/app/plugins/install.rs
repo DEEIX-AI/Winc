@@ -247,6 +247,15 @@ fn prepare_plugin_at(
     {
         return Err(invalid());
     }
+    // 不替换为本机 Winc 无法运行的版本：替换后已安装的版本即失效，且无法回退。
+    if old.is_some() && !plugin.compatible {
+        return Err(t!(
+            "settings-plugin-update-incompatible",
+            name = plugin.name.as_str(),
+            version = plugin.version.as_str(),
+            winc = plugin.winc.as_str()
+        ));
+    }
     let changelog = (old.is_some() && archive.is_none())
         .then(|| docs::PluginDocs::find(&source))
         .and_then(|docs| docs::read_doc(docs.get(PluginDoc::Changelog)?).ok())
