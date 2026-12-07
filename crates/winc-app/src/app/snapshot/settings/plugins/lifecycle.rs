@@ -102,3 +102,37 @@ fn an_update_that_needs_a_newer_winc_is_refused() {
     assert!(root.join("acme.fresh/plugin.json").is_file());
     delete_for_test(&dir).unwrap();
 }
+
+/// 以同一来源替换插件时保留批准记录与机密设置。以不同的来源替换同一标识的插件时两者都删除，
+/// 插件须重新确认。
+#[test]
+fn replacing_a_plugin_from_another_source_asks_for_approval_again() {
+    use winit::keyboard::{Key, NamedKey};
+
+    let id = "acme.moved";
+    let dir = search_folder("plugin-source-change");
+    let root = dir.join("plugins");
+    let mut app = plugin_app(&dir, &root);
+    let source = dir.join("local");
+    write_manifest(&source, id, "Moved", "1.0.0");
+    app.prepare_plugin(source.clone(), false);
+    app.state.approve_plugin(id, "1.0.0", &[]);
+    crate::credentials::save_plugin_secret(id, "token", "tok-1");
+    let approved = |app: &App| app.state.plugin_grants(id, "1.0.0", &[]).is_some();
+    let secret = || crate::credentials::find_plugin_secret(id, "token").is_some();
+
+    reload(&mut app, &root);
+    app.prepare_plugin(source.clone(), false);
+    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+    assert!(approved(&app) && secret());
+
+    let url = "https://example.com/moved.git";
+    app.state.set_plugin_source(id, url, COMMIT, None);
+    reload(&mut app, &root);
+    app.prepare_plugin(source, false);
+    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+    assert!(!approved(&app) && !secret());
+    assert_eq!(app.state.plugin_source(id), None);
+    crate::credentials::forget_plugin_secrets(id);
+    delete_for_test(&dir).unwrap();
+}
