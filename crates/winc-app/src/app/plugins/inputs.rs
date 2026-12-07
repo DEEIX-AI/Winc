@@ -1,5 +1,6 @@
 //! 插件运行时输入对话框的状态、校验、交互与执行桥接。
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -14,7 +15,7 @@ use super::interface::{OwnedPluginTarget, PluginTarget};
 use super::*;
 use crate::app::input::context_menu::{MenuTarget, menu_below};
 use crate::app::workspace::files::{Pick, PickField};
-use crate::layout::{PluginInputLayout, PluginInputPart, PluginInputRowSpec};
+use crate::layout::{PluginInputLayout, PluginInputPart};
 
 pub(crate) mod paths;
 mod validate;
@@ -192,7 +193,7 @@ pub(crate) struct PluginInputDialog {
     pub(crate) base_dir: Option<PathBuf>,
     /// 所有展示的输入字段。
     pub(crate) fields: Vec<PluginInputField>,
-    /// 是否至少有一个字段支持记住。
+    /// 左下角是否有勾选框：运行时为记住选项（至少有一个字段支持记住），选择插件时为全选。
     pub(crate) can_remember: bool,
     /// 是否勾选记住选项。
     pub(crate) remember: bool,
@@ -215,12 +216,12 @@ impl PluginInputDialog {
     }
 
     /// 返回主按钮文字。
-    pub(crate) fn confirm_label(&self) -> &'static str {
+    pub(crate) fn confirm_label(&self) -> Cow<'static, str> {
         match self.mode {
-            PluginInputMode::Run { .. } => t!("settings-plugin-input-run"),
-            PluginInputMode::Save => t!("settings-plugin-input-save"),
-            PluginInputMode::Dialog(_) => t!("settings-plugin-dialog-apply"),
-            PluginInputMode::Choose(_) => t!("settings-plugin-choose-install"),
+            PluginInputMode::Run { .. } => t!("settings-plugin-input-run").into(),
+            PluginInputMode::Save => t!("settings-plugin-input-save").into(),
+            PluginInputMode::Dialog(_) => t!("settings-plugin-dialog-apply").into(),
+            PluginInputMode::Choose(_) => self.choose_label().into(),
         }
     }
 
@@ -586,24 +587,12 @@ impl App {
         if let PluginInputMode::Dialog(state) = &dialog.mode {
             return self.compute_plugin_dialog_layout(dialog, state, measure);
         }
-        let specs: Vec<PluginInputRowSpec> = dialog
-            .fields
-            .iter()
-            .map(|field| PluginInputRowSpec {
-                browse: field.browse,
-                lines: 1,
-                hidden: false,
-                has_description: !field.spec.description.is_empty(),
-                has_error: field.visible_error().is_some(),
-                button_width: None,
-            })
+        let choose = matches!(dialog.mode, PluginInputMode::Choose(_));
+        let specs: Vec<_> = (dialog.fields.iter())
+            .map(|field| field.row_spec(choose))
             .collect();
-        PluginInputLayout::compute(
-            self.layout.window,
-            &specs,
-            dialog.can_remember,
-            dialog.scroll,
-        )
+        let footer = dialog.can_remember;
+        PluginInputLayout::compute(self.layout.window, &specs, footer, choose, dialog.scroll)
     }
 
     /// 文本或数值字段修改后重新校验当前焦点字段。
@@ -1043,7 +1032,7 @@ impl App {
                 Some(PluginInputPart::Browse(index)) => self.browse_plugin_input(index),
                 Some(PluginInputPart::Remember) => {
                     if let Some(dialog) = self.overlays.plugin_input.as_mut() {
-                        dialog.remember = !dialog.remember;
+                        dialog.toggle_remember();
                         self.request_redraw();
                     }
                 }
@@ -1138,7 +1127,7 @@ impl App {
             PluginInputPart::Remember => {
                 if let Some(dialog) = self.overlays.plugin_input.as_mut() {
                     dialog.set_focus(PluginInputPart::Remember);
-                    dialog.remember = !dialog.remember;
+                    dialog.toggle_remember();
                 }
                 self.request_redraw();
             }

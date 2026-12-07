@@ -20,6 +20,8 @@ const PLUGIN_GROUP_PAD_X: f32 = 12.0;
 const PLUGIN_GROUP_PAD_Y: f32 = 10.0;
 /// 相邻分组之间的纵向间距（逻辑像素）。
 const PLUGIN_GROUP_GAP: f32 = 14.0;
+/// 勾选框在标题左侧的行中，标题文字相对行左缘的缩进（逻辑像素）。
+const PLUGIN_INPUT_CHECK_TEXT_X: f32 = 20.0;
 /// 对话框一次最多显示的输入字段行数，超出时字段区可滚动。
 pub const PLUGIN_INPUT_MAX_VISIBLE: usize = 8;
 
@@ -74,6 +76,8 @@ pub struct PluginInputRowSpec {
     pub has_error: bool,
     /// 按钮行右侧按钮的期望宽度，普通字段为 `None`。
     pub button_width: Option<f32>,
+    /// 勾选框是否在标题左侧：主控件占满整行，标题、错误与说明文字跟在勾选框之后。
+    pub check_left: bool,
 }
 
 /// 对话框内容区一个分组的起止行范围。
@@ -148,11 +152,19 @@ fn layout_row(spec: PluginInputRowSpec, row_x: f32, row_w: f32, row_top: f32) ->
         return ((empty, empty, empty, None, None, None), row_top);
     }
     let label_w = PLUGIN_INPUT_LABEL_W.min((row_w * 0.36).max(80.0));
-    let cx = row_x + label_w + DIALOG_LABEL_GAP;
-    let cw = (row_w - label_w - DIALOG_LABEL_GAP).max(0.0);
+    let (cx, cw, label) = if spec.check_left {
+        let cx = row_x + PLUGIN_INPUT_CHECK_TEXT_X;
+        let cw = (row_w - PLUGIN_INPUT_CHECK_TEXT_X).max(0.0);
+        (cx, cw, Rect::new(cx, row_top, cw, DIALOG_FIELD_H))
+    } else {
+        let cx = row_x + label_w + DIALOG_LABEL_GAP;
+        let cw = (row_w - label_w - DIALOG_LABEL_GAP).max(0.0);
+        (cx, cw, Rect::new(row_x, row_top, label_w, DIALOG_FIELD_H))
+    };
     let field_h = DIALOG_FIELD_H + spec.lines.saturating_sub(1) as f32 * PLUGIN_INPUT_LINE_H;
-    let label = Rect::new(row_x, row_top, label_w, DIALOG_FIELD_H);
-    let (control, browse) = if let Some(button_w) = spec.button_width {
+    let (control, browse) = if spec.check_left {
+        (Rect::new(row_x, row_top, row_w, DIALOG_FIELD_H), None)
+    } else if let Some(button_w) = spec.button_width {
         (
             Rect::new(cx, row_top, button_w.min(cw), DIALOG_FIELD_H),
             None,
@@ -177,7 +189,8 @@ fn layout_row(spec: PluginInputRowSpec, row_x: f32, row_w: f32, row_top: f32) ->
         rect
     });
     let description = spec.has_description.then(|| {
-        let rect = Rect::new(row_x, sub_y + 2.0, row_w, PLUGIN_INPUT_SUB_H);
+        let left = if spec.check_left { cx } else { row_x };
+        let rect = Rect::new(left, sub_y + 2.0, row_x + row_w - left, PLUGIN_INPUT_SUB_H);
         sub_y = rect.bottom();
         rect
     });
@@ -235,14 +248,24 @@ fn layout_dialog_footer(
 }
 
 impl PluginInputLayout {
-    /// 根据窗口矩形、字段行规格、记住项开关和滚动位置计算运行与保存模式布局。
+    /// 根据窗口矩形、字段行规格、左下角勾选框开关、是否有说明行和滚动位置计算运行、保存与
+    /// 选择插件模式的布局。
     pub fn compute(
         window: Rect,
         specs: &[PluginInputRowSpec],
         can_remember: bool,
+        has_description: bool,
         scroll: f32,
     ) -> Self {
-        Self::compute_full(window, specs, &[], false, can_remember, None, scroll)
+        Self::compute_full(
+            window,
+            specs,
+            &[],
+            has_description,
+            can_remember,
+            None,
+            scroll,
+        )
     }
 
     /// 根据窗口矩形、分组与自定义底部规格计算声明式对话框布局。

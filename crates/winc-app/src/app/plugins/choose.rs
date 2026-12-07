@@ -6,9 +6,10 @@
 use winc_config::Json;
 use winc_config::plugin::{Input, InputType};
 
-use super::inputs::{PluginFieldKind, PluginInputField, PluginInputMode};
+use super::inputs::{PluginFieldKind, PluginInputDialog, PluginInputField, PluginInputMode};
 use super::sources::{Candidate, PluginChoice, PluginFound};
 use super::*;
+use crate::layout::PluginInputRowSpec;
 
 /// 返回选择对话框中第 `index` 个插件的一行。
 fn choice_field(index: usize, item: &Candidate) -> PluginInputField {
@@ -53,6 +54,71 @@ fn choice_field(index: usize, item: &Candidate) -> PluginInputField {
     field
 }
 
+impl PluginInputField {
+    /// 返回运行、保存与选择插件模式下这一行的布局规格，`choose` 为真时勾选框在标题左侧。
+    pub(super) fn row_spec(&self, choose: bool) -> PluginInputRowSpec {
+        PluginInputRowSpec {
+            browse: self.browse,
+            lines: 1,
+            hidden: false,
+            has_description: !self.spec.description.is_empty(),
+            has_error: self.visible_error().is_some(),
+            button_width: None,
+            check_left: choose,
+        }
+    }
+}
+
+impl PluginInputDialog {
+    /// 可以安装的插件中已勾选的个数与总数。
+    fn chosen_count(&self) -> (usize, usize) {
+        let enabled = self.fields.iter().filter(|field| !field.disabled);
+        let checked = enabled.clone().filter(|field| field.checked).count();
+        (checked, enabled.count())
+    }
+
+    /// 选择插件时主按钮的文字，带上勾选的插件数。
+    pub(super) fn choose_label(&self) -> String {
+        match self.chosen_count().0 {
+            0 => t!("settings-plugin-choose-install").to_owned(),
+            count => t!("settings-plugin-choose-install-count", count = count),
+        }
+    }
+
+    /// 选择插件时副标题下方的说明，其他模式为 `None`。
+    pub(crate) fn choose_description(&self) -> Option<String> {
+        let PluginInputMode::Choose(choice) = &self.mode else {
+            return None;
+        };
+        Some(t!(
+            "settings-plugin-choose-desc",
+            count = choice.items.len()
+        ))
+    }
+
+    /// 选择插件时左下角「全选」勾选框的状态：全部勾选为 `Some(true)`，只勾选了一部分为
+    /// `Some(false)`，都没有勾选为 `None`。
+    pub(crate) fn chosen_state(&self) -> Option<bool> {
+        match self.chosen_count() {
+            (0, _) => None,
+            (checked, total) => Some(checked == total),
+        }
+    }
+
+    /// 切换左下角的勾选框：选择插件时全部勾选可以安装的插件，已全部勾选时全部取消，其他模式
+    /// 切换记住选项。
+    pub(super) fn toggle_remember(&mut self) {
+        if !matches!(self.mode, PluginInputMode::Choose(_)) {
+            self.remember = !self.remember;
+            return;
+        }
+        let all = self.chosen_state() != Some(true);
+        for field in self.fields.iter_mut().filter(|field| !field.disabled) {
+            field.checked = all;
+        }
+    }
+}
+
 impl App {
     /// 处理准备「安装插件…」所选来源的结果。
     pub(in crate::app) fn plugin_found(&mut self, result: Result<PluginFound, String>) {
@@ -85,7 +151,7 @@ impl App {
             None,
             None,
             fields,
-            false,
+            true,
             false,
         );
         // 第一行无法安装时，焦点落在第一个可以操作的部件上。

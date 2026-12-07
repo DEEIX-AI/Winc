@@ -635,6 +635,7 @@ impl App {
                     PluginFieldKind::Button { label, .. } => Some(button_width(label)),
                     _ => None,
                 },
+                check_left: false,
             })
             .collect();
         let groups: Vec<PluginInputGroupSpec> = state

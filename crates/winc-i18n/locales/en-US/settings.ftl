@@ -684,6 +684,12 @@ settings-plugin-source-too-many = The source contains more than { $max } plugins
 settings-plugin-source-duplicate = Two plugins in the source use the ID { $id }.
 settings-plugin-choose-title = Choose Plugins to Install
 settings-plugin-choose-install = Install
+settings-plugin-choose-install-count = Install { $count }
+settings-plugin-choose-all = Select All
+settings-plugin-choose-desc = { $count ->
+        [one] Found { $count } plugin. Installed plugins are only replaced after you confirm.
+       *[other] Found { $count } plugins. Installed plugins are only replaced after you confirm.
+    }
 settings-plugin-choose-detail = { $id } · { $version }
 settings-plugin-choose-detail-installed = { $id } · { $version } · Installed { $installed }
 settings-plugin-sources-title = Sources and Updates

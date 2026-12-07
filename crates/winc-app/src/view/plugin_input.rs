@@ -44,6 +44,8 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
     let hover = dialog.hover;
     let focus = dialog.focus;
     let remember = dialog.remember;
+    let chosen = matches!(dialog.mode, PluginInputMode::Choose(_)).then(|| dialog.chosen_state());
+    let choose_description = dialog.choose_description();
     let confirm_label = dialog.confirm_label();
     let confirm_enabled = dialog.all_valid();
     let scroll = dialog.scroll;
@@ -81,7 +83,8 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
         p.text_muted,
         card,
     );
-    if let (Some(rect), Some((description, _, _, _))) = (layout.description, &dialog_view) {
+    let description = (dialog_view.as_ref().map(|view| &view.0)).or(choose_description.as_ref());
+    if let (Some(rect), Some(description)) = (layout.description, description) {
         let desc_text = ellipsize(frame, description, app.fonts.ui_small, rect.w);
         ui_text_small(frame, app, rect.x, rect, &desc_text, p.text_muted, card);
     }
@@ -211,13 +214,16 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
     } else {
         if let Some(rect) = layout.remember {
             let room = (rect.w - 22.0).max(0.0);
-            let label = ellipsize(
-                frame,
-                t!("settings-plugin-input-remember"),
-                app.fonts.ui,
-                room,
-            );
-            draw_check_option(app, frame, rect, &label, remember);
+            let text = match chosen {
+                Some(_) => t!("settings-plugin-choose-all"),
+                None => t!("settings-plugin-input-remember"),
+            };
+            let label = ellipsize(frame, text, app.fonts.ui, room);
+            if let Some(state) = chosen {
+                draw_partial_check(app, frame, rect, &label, state);
+            } else {
+                draw_check_option(app, frame, rect, &label, remember);
+            }
         }
         draw_action_button(
             app,
@@ -232,7 +238,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
             app,
             frame,
             layout.confirm,
-            confirm_label,
+            &confirm_label,
             ButtonRole::Primary,
             confirm_enabled,
             hover == Some(PluginInputPart::Confirm),
@@ -303,6 +309,29 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
     if let Some(rect) = ring {
         super::dialog::focus_outline(frame, rect.inset(-2.0, -2.0), radius, p.accent, clip);
     }
+}
+
+/// 绘制带文字的三态勾选框：`state` 为 `Some(true)` 时全部勾选，`Some(false)` 时只勾选了一部分，
+/// `None` 时都没有勾选。勾选框与文字的位置同 [`draw_check_option`]。
+fn draw_partial_check(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: Rect,
+    text: &str,
+    state: Option<bool>,
+) {
+    let p = &*app.palette;
+    let at = (row.x + 6.0, row.y + row.h / 2.0);
+    icons::checkbox(
+        frame,
+        at,
+        state,
+        p.accent,
+        p.text_dim,
+        p.text_on_accent,
+        row,
+    );
+    ui_text(frame, app, row.x + 20.0, row, text, p.text, row);
 }
 
 #[allow(clippy::too_many_arguments)]
