@@ -104,11 +104,12 @@ const SAMPLE: &str = r##"{
     ],
     "menus": [
       {"command": "build", "where": ["editor", "selection"], "title": "%menu.build%",
-        "when": {"settings": {"mode": "fast"}}}
+        "icon": "winc:build", "when": {"settings": {"mode": "fast"}}}
     ],
     "buttons": [
       {"command": "build", "where": "statusBar", "title": "Build", "icon": "icons/build.svg",
-        "when": {"remote": false}}
+        "when": {"remote": false}},
+      {"command": "render", "where": "toolbar", "title": "Render", "icon": "winc:preview"}
     ],
     "dialogs": [
       {"id": "setup", "title": "Setup", "description": "d",
@@ -280,6 +281,10 @@ fn enums() -> BTreeMap<(String, Option<String>), BTreeSet<String>> {
 #[test]
 fn schema_enums_list_exactly_the_values_the_parser_accepts() {
     let input_types: Vec<&str> = INPUT_TYPE_FIELDS.iter().map(|(name, _)| *name).collect();
+    let icons: Vec<String> = (crate::plugin::BUILTIN_ICONS.iter())
+        .map(|name| format!("winc:{name}"))
+        .collect();
+    let icons: Vec<&str> = icons.iter().map(String::as_str).collect();
     let expected: Vec<(&str, Option<&str>, &[&str])> = vec![
         ("platforms", None, PLATFORM_NAMES),
         ("permission", None, PERMISSION_KINDS),
@@ -295,6 +300,7 @@ fn schema_enums_list_exactly_the_values_the_parser_accepts() {
         ("setting", Some("type"), SETTING_TYPES),
         ("input", Some("type"), &input_types),
         ("dialogFooterButton", Some("action"), DIALOG_FOOTER_ACTIONS),
+        ("builtinIcon", None, &icons),
     ];
     let expected: BTreeMap<(String, Option<String>), BTreeSet<String>> = expected
         .into_iter()

@@ -398,3 +398,35 @@ fn built_in_problem_patterns_read_compiler_output() {
             .is_none()
     }));
 }
+
+#[test]
+fn icons_name_built_in_artwork_for_buttons_and_menus() {
+    let plugin = parse(
+        r#"["process"]"#,
+        r#"{"commands":[{"id":"a","title":"A","command":"make","in":"terminal"}],
+        "buttons":[
+            {"command":"a","where":"toolbar","title":"A","icon":"winc:run"},
+            {"command":"a","where":"toolbar","title":"B","icon":"winc:rocket-ship"}
+        ],
+        "menus":[
+            {"command":"a","where":["editor"],"icon":"winc:test"},
+            {"command":"a","where":["editor"],"icon":"icons/a.svg"}
+        ]}"#,
+    );
+    assert_eq!(plugin.buttons.len(), 1);
+    assert_eq!(plugin.buttons[0].icon, Some(ButtonIcon::Builtin("run")));
+    assert_eq!(plugin.menus.len(), 1);
+    assert_eq!(plugin.menus[0].icon, Some("test"));
+    assert_eq!(
+        plugin.problems,
+        [
+            expect::named("menus", 2, "a", Issue::from(Reason::MenuIcon).at("icon")),
+            expect::named(
+                "buttons",
+                2,
+                "a",
+                Issue::from(Reason::UnknownIcon("rocket-ship".into())).at("icon")
+            ),
+        ]
+    );
+}
