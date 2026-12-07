@@ -183,6 +183,18 @@ fn community_list_inline_consent_installed_and_snapshots() {
 
     app.load_community_body_for_test(COMMUNITY_SAMPLE);
     assert!(!app.community_loading());
+    // 从仓库根目录安装过的条目显示插件名称，仓库全名移到星标之前。
+    let rows = |app: &App| match &app.settings.listed.community {
+        CommunityView::Loaded(rows) => rows.clone(),
+        _ => Vec::new(),
+    };
+    let listed = rows(&app);
+    assert_eq!(listed[0].title, "Zig Tools");
+    assert_eq!(listed[0].installed, Some(0));
+    assert!(listed[0].meta.starts_with("acme/winc-zig · "));
+    assert_eq!(listed[1].title, "nord/winc-nord");
+    assert_eq!(listed[1].installed, None);
+    assert!(!listed[1].meta.contains("nord/winc-nord"));
     assert_eq!(
         app.community_plugin_menu_entries(0),
         vec![
@@ -213,6 +225,18 @@ fn community_list_inline_consent_installed_and_snapshots() {
     // 已安装条目触发安装时不会打开 Git 安装对话框。
     app.install_community_plugin(0);
     assert!(app.overlays.form_dialog.is_none());
+
+    // 已安装条目的按钮打开插件设置页，有可用更新时改为更新。
+    click_part(&mut app, SettingsPart::Action(Setting::CommunityPlugin(0)));
+    assert_eq!(app.settings.listed.plugin_page, Some(0));
+    assert!(app.overlays.form_dialog.is_none());
+    app.close_plugin_settings();
+    assert!(!rows(&app)[0].update);
+    app.state
+        .record_plugin_update("acme.zig", Ok("89abcdef0123456789abcdef0123456789abcdef"));
+    app.refresh_plugins();
+    assert!(rows(&app)[0].update);
+    assert!(!rows(&app)[1].update);
 
     // 离开插件页后重新进入时沿用内存缓存，手动刷新再次请求。
     app.settings_show_page(SettingsPage::Editor);
