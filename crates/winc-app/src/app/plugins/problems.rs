@@ -282,8 +282,23 @@ pub(in crate::app) fn resolve_path(
     if cfg!(windows) && winc_backend::names_host(file) {
         return None;
     }
+    let native = (cfg!(windows) && platform == Some(Platform::Windows))
+        .then(|| msys_drive(file))
+        .flatten();
+    let path = native.as_deref().map_or(path, Path::new);
     let path = reported_path(Some(cwd), path.to_path_buf())?;
     Some(cwd.join(path))
+}
+
+/// 把 MSYS2 与 Git Bash 中的程序报告的 `/c/Users/me` 换成 `C:/Users/me`。不是以 `/` 加单个
+/// 盘符字母开头的路径时返回 `None`。
+fn msys_drive(file: &str) -> Option<String> {
+    let mut chars = file.strip_prefix('/')?.chars();
+    let drive = chars.next().filter(char::is_ascii_alphabetic)?;
+    let rest = chars.as_str();
+    let rest = if rest.is_empty() { "/" } else { rest };
+    rest.starts_with('/')
+        .then(|| format!("{}:{rest}", drive.to_ascii_uppercase()))
 }
 
 /// 返回 `items` 的副本，列换成 `text` 中的字符偏移（见 [`char_column`]）。
