@@ -11,6 +11,9 @@ use super::*;
 
 mod open;
 
+/// `output: notify` 的命令成功时显示的输出长度上限（4 KiB，与失败时相同）。
+const NOTIFY_TAIL: usize = 4096;
+
 pub(in crate::app) enum Destination {
     Notify,
     Edit(Edit),
@@ -37,6 +40,8 @@ pub(in crate::app) struct BackgroundCommand {
 
 enum Effect {
     None,
+    /// 成功时在通知中显示的标准输出末尾，没有输出时为空。
+    Notify(String),
     Edit {
         edit: Box<Edit>,
         text: String,
@@ -133,9 +138,19 @@ impl Destination {
         })
     }
 
-    fn finish(self, text: String) -> Effect {
+    /// 返回成功时对输出 `text` 的处理，`mask` 是要遮盖的机密值。
+    fn finish(self, text: String, mask: &[String]) -> Effect {
         match self {
-            Self::Notify => Effect::None,
+            Self::Notify => {
+                let text = text.trim();
+                let mut start = text.len().saturating_sub(NOTIFY_TAIL);
+                while !text.is_char_boundary(start) {
+                    start += 1;
+                }
+                let mut tail = text[start..].trim_start().to_owned();
+                super::secrets::mask(&mut tail, mask, start > 0);
+                Effect::Notify(tail)
+            }
             Self::Edit(edit) => Effect::Edit {
                 edit: Box::new(edit),
                 text,
@@ -187,7 +202,7 @@ impl BackgroundCommand {
             super::secrets::mask(text, &self.mask, true);
         }
         let effect = if failure.is_none() {
-            self.destination.finish(output.stdout)
+            self.destination.finish(output.stdout, &self.mask)
         } else {
             Effect::None
         };
@@ -248,6 +263,18 @@ impl App {
                     detail = detail
                 ),
             );
+        } else if let Effect::Notify(output) = done.effect {
+            // 问题匹配器已收集输出时不再重复显示。
+            if !output.is_empty() && count.is_none() {
+                let message = t!(
+                    "settings-plugin-command-output",
+                    title = done.title.as_str(),
+                    output = output
+                );
+                self.notify(NoticeKind::Info, message);
+            } else if done.save_run.is_none() {
+                self.flash(t!("settings-plugin-command-done", title = done.title));
+            }
         } else {
             self.apply_plugin_command_effect(done.effect);
         }
@@ -259,7 +286,7 @@ impl App {
 
     fn apply_plugin_command_effect(&mut self, effect: Effect) {
         match effect {
-            Effect::None => {}
+            Effect::None | Effect::Notify(_) => {}
             Effect::Edit { edit, mut text } => {
                 let Some(doc) = self
                     .editor
