@@ -119,7 +119,11 @@ impl App {
             .or_else(std::env::home_dir)
             .unwrap_or_default();
         let terminal = command.command.terminal && self.terminal_enabled();
-        let shell = self.config.terminal_shell.as_deref();
+        let shell = if terminal {
+            self.config.terminal_shell.as_deref()
+        } else {
+            BACKGROUND_SHELL
+        };
         let kind = plugin_shell(&folder, shell);
         if !command.broad
             && matches!(kind, ShellKind::Posix | ShellKind::Wsl)
@@ -283,44 +287,21 @@ impl App {
             return false;
         };
         let problems = self.begin_plugin_problems(&entry);
-        let shell = self.config.terminal_shell.clone();
+        let tools = self.format.formatter.shell().clone();
         winc_editor::background::spawn_blocking(move || {
             let (launch, env) = run_launch_mode(
                 &entry.config,
                 &entry.folder,
-                plugin_local_shell(&entry.folder, shell.as_deref()).as_deref(),
+                BACKGROUND_SHELL,
                 cfg!(windows),
                 Vec::new(),
                 false,
                 true,
             );
-            let program = launch
-                .program
-                .as_deref()
-                .map(bytes_path)
-                .or_else(|| {
-                    if cfg!(windows) {
-                        Some(PathBuf::from("powershell.exe"))
-                    } else {
-                        std::env::var_os("SHELL")
-                            .filter(|shell| !shell.is_empty())
-                            .map(PathBuf::from)
-                    }
-                })
-                .unwrap_or_else(|| PathBuf::from("/bin/sh"));
-            let mut process = std::process::Command::new(program);
-            #[cfg(windows)]
-            if let [args @ .., marker, line] = &launch.args[..]
-                && marker == winc_pty::protocol::RAW_CMD_TAIL
-            {
-                use std::os::windows::process::CommandExt;
-                process
-                    .args(args.iter().map(|arg| bytes_path(arg)))
-                    .raw_arg(bytes_path(line));
-            } else {
-                process.args(launch.args.iter().map(|arg| bytes_path(arg)));
-            }
-            #[cfg(not(windows))]
+            // 本机 Windows 上不指定 shell，启动方式中没有程序，由 PowerShell 执行。
+            let program = (launch.program.as_deref())
+                .map_or_else(|| PathBuf::from("powershell.exe"), bytes_path);
+            let mut process = tools.command(&program);
             process.args(launch.args.iter().map(|arg| bytes_path(arg)));
             process.envs(
                 env.iter()
@@ -575,6 +556,11 @@ fn native_path(path: &Path) -> Option<String> {
     }
     path.to_str().map(str::to_owned)
 }
+
+/// 后台运行插件命令的本机 shell：不随用户的登录 shell 和终端设置变化，插件按 POSIX shell
+/// 编写的命令行在各台机器上含义相同。环境由 [`winc_editor::shell::Shell`] 给出，与语言服务器
+/// 和格式化工具相同。Windows 上为 `None`，使用默认的 PowerShell。
+const BACKGROUND_SHELL: Option<&str> = if cfg!(windows) { None } else { Some("/bin/sh") };
 
 pub(super) fn plugin_local_shell(folder: &Path, configured: Option<&str>) -> Option<String> {
     if configured.is_some() || cfg!(windows) || winc_backend::is_remote(folder) {

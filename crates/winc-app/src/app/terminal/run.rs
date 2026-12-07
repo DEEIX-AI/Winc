@@ -265,6 +265,8 @@ fn run_launch(
     run_launch_mode(config, root, shell, windows, env, true, false)
 }
 
+/// 返回运行 `config` 的启动方式和完整的环境变量。`terminal` 为假时 POSIX shell 以 `-c` 运行，
+/// 不读取登录脚本，环境由调用方给出。`plugin` 表示插件命令。
 fn run_launch_mode(
     config: &RunConfig,
     root: &Path,
@@ -286,7 +288,7 @@ fn run_launch_mode(
     let line = command_line(config, kind);
     let args: Vec<String> = match kind {
         ShellKind::Posix if terminal => vec!["-i".into(), "-c".into(), line],
-        ShellKind::Posix => vec!["-lc".into(), line],
+        ShellKind::Posix => vec!["-c".into(), line],
         ShellKind::PowerShell if plugin && windows => vec![
             "-NoLogo".into(),
             "-EncodedCommand".into(),
