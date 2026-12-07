@@ -2,26 +2,24 @@
 //!
 //! 查找从当前文件所在目录开始向上，文件在项目之内时到项目根目录为止，否则到文件系统根目录为止。
 //! 远程项目的各级候选路径在一次往返中问完。查找期间命令等待，结果送回后按原来的目标和输入继续
-//! 运行。
-
-use std::time::Instant;
+//! 运行。多个命令可以同时等待，各自的结果按请求编号对应。
 
 use super::*;
 
-/// 等待查找结果的插件命令。同一窗口同时只有一个命令在等待，新的请求取代旧的。
+/// 等待查找结果的插件命令。
 pub(in crate::app) struct PendingNearest {
     command: PluginCommand,
     target: OwnedPluginTarget,
     root: Option<PathBuf>,
     inputs: BTreeMap<String, ResolvedInput>,
     pinned_document: bool,
-    requested: Instant,
+    request: u64,
 }
 
 /// 后台查找的结果：各名称所在的最近目录，找不到时为 `None`。
 #[derive(Debug)]
 pub(crate) struct NearestFound {
-    requested: Instant,
+    request: u64,
     start: PathBuf,
     found: Vec<(String, Option<PathBuf>)>,
 }
@@ -92,21 +90,7 @@ impl App {
                 return Ok(found);
             }
         }
-        let requested = Instant::now();
-        self.plugin_command_runs.nearest = Some(PendingNearest {
-            command: command.clone(),
-            target: OwnedPluginTarget::from_target(target),
-            root: self.editor.root().map(Path::to_path_buf),
-            inputs: inputs.clone(),
-            pinned_document,
-            requested,
-        });
-        let names = command.nearest.clone();
-        let load = move || NearestFound {
-            found: search(&start, stop.as_deref(), &names),
-            requested,
-            start,
-        };
+        let load = self.queue_plugin_nearest(command, target, inputs, pinned_document, start, stop);
         if let Some(proxy) = self.link.proxy.clone() {
             winc_editor::background::spawn_blocking(move || {
                 let _ = proxy.send_event(UserEvent::PluginNearest(Box::new(load())));
@@ -117,20 +101,44 @@ impl App {
         }
     }
 
+    /// 记下等待查找结果的命令，返回在 `start` 至 `stop` 之间查找的工作。
+    pub(in crate::app) fn queue_plugin_nearest(
+        &mut self,
+        command: &PluginCommand,
+        target: PluginTarget<'_>,
+        inputs: &BTreeMap<String, ResolvedInput>,
+        pinned_document: bool,
+        start: PathBuf,
+        stop: Option<PathBuf>,
+    ) -> impl FnOnce() -> NearestFound + Send + use<> {
+        let runs = &mut self.plugin_command_runs;
+        runs.nearest_requests += 1;
+        let request = runs.nearest_requests;
+        runs.nearest.push(PendingNearest {
+            command: command.clone(),
+            target: OwnedPluginTarget::from_target(target),
+            root: self.editor.root().map(Path::to_path_buf),
+            inputs: inputs.clone(),
+            pinned_document,
+            request,
+        });
+        let names = command.nearest.clone();
+        move || NearestFound {
+            found: search(&start, stop.as_deref(), &names),
+            request,
+            start,
+        }
+    }
+
     /// 处理查找结果。项目与命令均未变化时按原来的目标和输入继续运行，有名称找不到时提示命令
     /// 不可用。返回命令是否已开始运行或提示。
     pub(in crate::app) fn receive_plugin_nearest(&mut self, done: NearestFound) -> bool {
         let runs = &mut self.plugin_command_runs;
-        if runs
-            .nearest
-            .as_ref()
-            .is_none_or(|pending| pending.requested != done.requested)
-        {
-            return false;
-        }
-        let Some(pending) = runs.nearest.take() else {
+        let Some(index) = (runs.nearest.iter()).position(|pending| pending.request == done.request)
+        else {
             return false;
         };
+        let pending = runs.nearest.remove(index);
         if pending.root.as_deref() != self.editor.root()
             || !self.plugin_commands().contains(&pending.command)
         {
