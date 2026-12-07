@@ -1,0 +1,161 @@
+//! 插件输入对话框中的键盘导航：切换焦点、勾选与确认。
+
+use winc_config::plugin::InputType;
+use winit::keyboard::{Key, NamedKey};
+
+use super::*;
+use crate::layout::PluginInputPart;
+
+impl App {
+    /// 处理插件输入对话框中的导航与确认按键，已处理时返回 `true`。
+    pub(in crate::app) fn plugin_input_key(&mut self, key: &Key) -> bool {
+        let shift = self.pointer.modifiers.shift_key();
+        match key {
+            Key::Named(NamedKey::Escape) => {
+                self.close_plugin_input();
+                return true;
+            }
+            Key::Named(NamedKey::Tab) => {
+                self.cycle_plugin_input_focus(shift);
+                return true;
+            }
+            Key::Named(NamedKey::Enter) => {
+                let focus = self.overlays.plugin_input.as_ref().map(|d| d.focus);
+                let is_row_button = match focus {
+                    Some(PluginInputPart::Field(index)) => self
+                        .overlays
+                        .plugin_input
+                        .as_ref()
+                        .and_then(|d| d.fields.get(index))
+                        .is_some_and(|f| matches!(f.kind, PluginFieldKind::Button { .. })),
+                    _ => false,
+                };
+                match focus {
+                    Some(PluginInputPart::Cancel) => self.close_plugin_input(),
+                    Some(PluginInputPart::Browse(index)) => self.browse_plugin_input(index),
+                    Some(PluginInputPart::Field(index)) if is_row_button => {
+                        self.trigger_plugin_dialog_row_button(index);
+                    }
+                    Some(PluginInputPart::FooterButton(index)) => {
+                        self.trigger_plugin_dialog_footer(index);
+                    }
+                    _ => self.submit_plugin_input(),
+                }
+                return true;
+            }
+            _ => {}
+        }
+
+        let focus = self.overlays.plugin_input.as_ref().map(|d| d.focus);
+        let in_text = match focus {
+            Some(PluginInputPart::Field(index)) => self
+                .overlays
+                .plugin_input
+                .as_ref()
+                .and_then(|d| d.fields.get(index))
+                .is_some_and(PluginInputField::is_text_input),
+            _ => false,
+        };
+        if in_text {
+            return false;
+        }
+
+        if matches!(key, Key::Named(NamedKey::Space)) {
+            match focus {
+                Some(PluginInputPart::Field(index)) => {
+                    let action = self
+                        .overlays
+                        .plugin_input
+                        .as_ref()
+                        .and_then(|d| d.fields.get(index))
+                        .map(|f| {
+                            (
+                                matches!(f.kind, PluginFieldKind::Button { .. }),
+                                f.spec.kind,
+                            )
+                        });
+                    match action {
+                        Some((true, _)) => self.trigger_plugin_dialog_row_button(index),
+                        Some((false, InputType::Boolean)) => self.toggle_plugin_input_bool(index),
+                        Some((false, InputType::Choice)) => {
+                            self.open_plugin_input_choice_menu(index)
+                        }
+                        _ => {}
+                    }
+                }
+                Some(PluginInputPart::Browse(index)) => self.browse_plugin_input(index),
+                Some(PluginInputPart::Remember) => {
+                    if let Some(dialog) = self.overlays.plugin_input.as_mut() {
+                        dialog.toggle_remember();
+                        self.request_redraw();
+                    }
+                }
+                Some(PluginInputPart::Cancel) => self.close_plugin_input(),
+                Some(PluginInputPart::Confirm) => self.submit_plugin_input(),
+                Some(PluginInputPart::FooterButton(index)) => {
+                    self.trigger_plugin_dialog_footer(index);
+                }
+                _ => {}
+            }
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn toggle_plugin_input_bool(&mut self, index: usize) {
+        let Some(dialog) = self.overlays.plugin_input.as_mut() else {
+            return;
+        };
+        let base_dir = dialog.base_dir.clone();
+        if let Some(field) = dialog.fields.get_mut(index) {
+            field.checked = !field.checked;
+            field.show_error = true;
+            validate_field(field, base_dir.as_deref());
+        }
+        dialog.refresh_rows();
+        self.request_redraw();
+    }
+
+    fn cycle_plugin_input_focus(&mut self, backwards: bool) {
+        let Some(dialog) = self.overlays.plugin_input.as_ref() else {
+            return;
+        };
+        let order = dialog.focus_order();
+        if order.is_empty() {
+            return;
+        }
+        let next = match order.iter().position(|&part| part == dialog.focus) {
+            Some(pos) if backwards => order[(pos + order.len() - 1) % order.len()],
+            Some(pos) => order[(pos + 1) % order.len()],
+            None => order[0],
+        };
+        if let Some(dialog) = self.overlays.plugin_input.as_mut() {
+            dialog.set_focus(next);
+        }
+        self.ensure_plugin_input_focus_visible();
+        self.ime.field_preedit.clear();
+        self.reset_blink();
+        self.request_redraw();
+    }
+
+    fn ensure_plugin_input_focus_visible(&mut self) {
+        let focus = self.overlays.plugin_input.as_ref().map(|d| d.focus);
+        let index = match focus {
+            Some(PluginInputPart::Field(i) | PluginInputPart::Browse(i)) => i,
+            _ => return,
+        };
+        let layout = self.plugin_input_layout();
+        let Some(row) = layout.rows.get(index) else {
+            return;
+        };
+        let Some(dialog) = self.overlays.plugin_input.as_mut() else {
+            return;
+        };
+        if row.bounds.y < layout.viewport.y {
+            dialog.scroll = (dialog.scroll - (layout.viewport.y - row.bounds.y)).max(0.0);
+        } else if row.bounds.bottom() > layout.viewport.bottom() {
+            dialog.scroll = (dialog.scroll + (row.bounds.bottom() - layout.viewport.bottom()))
+                .min(layout.max_scroll);
+        }
+    }
+}
