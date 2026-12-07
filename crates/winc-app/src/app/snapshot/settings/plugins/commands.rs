@@ -131,6 +131,24 @@ fn save_commands_coalesce_per_file_and_use_the_saved_document() {
 }
 
 #[test]
+fn a_successful_notify_command_shows_its_output() {
+    let dir = search_folder("plugin-notify-output");
+    let path = dir.join("main.txt");
+    winc_backend::fs::write(&path, "x").unwrap();
+    let mut app = app_with(&path, false);
+    enable(
+        &mut app,
+        &dir,
+        r#"[{"id":"count","title":"Count","command":"tool","in":"background"}]"#,
+    );
+    assert!(app.run_plugin_command(0));
+    app.notices.take_text();
+    finish(&mut app, "\n42 words\n");
+    assert_eq!(app.notices.take_text().as_deref(), Some("Count · 42 words"));
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
 fn a_saving_command_in_run_on_save_runs_once() {
     let dir = search_folder("plugin-save-once");
     let path = dir.join("main.rs");
