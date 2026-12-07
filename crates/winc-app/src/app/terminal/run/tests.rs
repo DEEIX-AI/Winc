@@ -47,6 +47,47 @@ fn arguments_are_quoted_for_the_shell() {
     assert_eq!(quote(r#"it's "a\b""#, ShellKind::Nu), r#""it's \"a\\b\"""#);
 }
 
+/// 文件名、选区和输入中的特殊字符不能结束引号或改变参数的个数。
+#[test]
+fn hostile_arguments_stay_one_argument_in_each_shell() {
+    let powershell = |arg| quote(arg, ShellKind::PowerShell);
+    assert_eq!(powershell("notes’$(calc)’.md"), "'notes’’$(calc)’’.md'");
+    assert_eq!(powershell("‘$(calc)‛"), "'‘‘$(calc)‛‛'");
+    for word in ["a,--output=x.md", "@name", "--%", "-x"] {
+        assert_eq!(powershell(word), format!("'{word}'"));
+    }
+    let cmd = |arg| quote(arg, ShellKind::Cmd);
+    assert_eq!(cmd(r"C:\"), r#""C:\\""#);
+    assert_eq!(cmd(r"C:\out dir\"), r#""C:\out dir\\""#);
+    assert_eq!(cmd(r#"a\"b"#), r#""a\\""b""#);
+    assert_eq!(cmd(r"a\b"), r#""a\b""#);
+    for kind in [ShellKind::Posix, ShellKind::Wsl, ShellKind::Fish] {
+        assert_eq!(quote("=foo.txt", kind), "'=foo.txt'");
+    }
+    assert_eq!(quote(r"\'(id)#.md", ShellKind::Fish), r"'\\\'(id)#.md'");
+}
+
+/// WSL 中插件的命令行经环境变量交给 `/bin/sh`，登录 shell 只解释固定的一行。
+#[test]
+fn wsl_plugin_lines_reach_the_login_shell_only_through_the_environment() {
+    let hostile = RunConfig {
+        command: "tool".into(),
+        args: vec![r"\'(id)#.md".into()],
+        cwd: None,
+        env: vec![("A".into(), "1".into())],
+        ..config()
+    };
+    let root = Path::new(r"\\wsl.localhost\Ubuntu\home\me\project");
+    let (launch, _) = run_launch_mode(&hostile, root, None, true, Vec::new(), false, true);
+    let args = texts(&launch.args);
+    let line = format!(
+        "{}=tool {}",
+        plugin::RUN_LINE,
+        quote(r"\'(id)#.md", ShellKind::Posix)
+    );
+    assert_eq!(args[args.len() - 3..], [plugin::LOGIN_RUN, "A=1", &line]);
+}
+
 /// 横幅中的控制字符换成空格：运行配置来自项目文件，不能借此向终端写入控制序列。
 #[test]
 fn the_banner_replaces_control_characters() {
@@ -114,7 +155,7 @@ fn windows_uses_powershell_and_ignores_variable_case() {
     assert_eq!(launch.program, None);
     assert_eq!(
         texts(&launch.args),
-        ["-NoLogo", "-Command", "cargo run --release 'a b' 'it''s'"]
+        ["-NoLogo", "-Command", "cargo run '--release' 'a b' 'it''s'"]
     );
     assert_eq!(env, [(b"RUST_LOG".to_vec(), b"debug info".to_vec())]);
 }

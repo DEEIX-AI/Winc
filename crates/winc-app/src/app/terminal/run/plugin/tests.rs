@@ -166,6 +166,7 @@ fn direct_programs_stay_one_word_in_every_shell() {
     );
     assert_eq!(direct_word("A=b", ShellKind::Posix), "'A=b'");
     assert_eq!(direct_word("time", ShellKind::Fish), "'time'");
+    assert_eq!(direct_word("eval", ShellKind::Posix), "env -- 'eval'");
     assert_eq!(
         direct_word("/opt/my tool", ShellKind::PowerShell),
         "& '/opt/my tool'"
@@ -176,4 +177,71 @@ fn direct_programs_stay_one_word_in_every_shell() {
         Some(r#""C:\Tools\fmt.exe""#)
     );
     assert!(windows::direct("50%", ShellKind::Cmd).is_none());
+}
+
+#[test]
+fn powershell_refuses_values_that_native_programs_would_split() {
+    let run = RunConfig {
+        command: "tool".to_owned(),
+        name: "Selection".to_owned(),
+        args: vec!["--text".into(), "${selection:text}".into()],
+        cwd: None,
+        env: Vec::new(),
+    };
+    let resolve = |value: &str, spawned| {
+        variables::resolve(
+            (&run, false, spawned),
+            Path::new("."),
+            ShellKind::PowerShell,
+            |_| Some(value.to_owned()),
+            (None, None, None),
+            std::iter::empty(),
+            |_| None,
+        )
+        .map(|config| config.args)
+    };
+    let unsafe_value = Err(variables::Unresolved::Unsafe("${selection:text}".into()));
+    for value in [r#"a b" --evil "c"#, r"C:\out dir\", ""] {
+        assert_eq!(resolve(value, false), unsafe_value, "{value}");
+        assert_eq!(resolve(value, true).unwrap()[1], value);
+    }
+    assert_eq!(resolve(r"C:\", false).unwrap()[1], r"C:\");
+}
+
+#[test]
+fn ssh_scripts_survive_any_login_shell_as_printf_escapes() {
+    let script = "cd '/a b' && exec env -- 'K=\\'\\'' \"${SHELL:-/bin/sh}\" -lc '%s 中文’$(id)!'";
+    let literal = printf_literal(script);
+    assert!(!literal.contains(['\'', '"', '$', '`', '%', '!']));
+    assert!(!literal.contains(r"\\") && !literal.ends_with('\\'));
+    let mut decoded = Vec::new();
+    let mut rest = literal.as_bytes();
+    while let Some((&byte, tail)) = rest.split_first() {
+        if byte == b'\\' {
+            let digits = std::str::from_utf8(&tail[..3]).unwrap();
+            decoded.push(u8::from_str_radix(digits, 8).unwrap());
+            rest = &tail[3..];
+        } else {
+            decoded.push(byte);
+            rest = tail;
+        }
+    }
+    assert_eq!(String::from_utf8(decoded).unwrap(), script);
+}
+
+#[test]
+fn cmd_plugin_runs_quote_the_program_and_skip_the_current_folder() {
+    let run = RunConfig {
+        command: windows::direct("cmd,/zig", ShellKind::Cmd).unwrap(),
+        name: "Zig".to_owned(),
+        args: Vec::new(),
+        cwd: None,
+        env: Vec::new(),
+    };
+    let root = Path::new(r"C:\code\project");
+    let (launch, env) = run_launch_mode(&run, root, Some("cmd.exe"), true, Vec::new(), true, true);
+    let last = String::from_utf8_lossy(launch.args.last().unwrap()).into_owned();
+    assert_eq!(last, r#"""cmd,/zig.exe"""#);
+    let key = b"NoDefaultCurrentDirectoryInExePath".to_vec();
+    assert!(env.contains(&(key, b"1".to_vec())));
 }

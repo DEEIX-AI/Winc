@@ -93,10 +93,10 @@ mod tests {
             ShellKind::Cmd,
             Some("prettier.cmd"),
         );
-        assert_eq!(cmd.as_deref(), Some(r#"prettier.cmd "two words""#));
+        assert_eq!(cmd.as_deref(), Some(r#""prettier.cmd" "two words""#));
         assert_eq!(
             command("zls", ShellKind::Cmd, Some("zls")).as_deref(),
-            Some("zls.exe")
+            Some(r#""zls.exe""#)
         );
         assert!(command("zls.cmd", ShellKind::PowerShell, Some("zls")).is_none());
     }
