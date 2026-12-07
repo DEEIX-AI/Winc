@@ -4,12 +4,12 @@ use super::*;
 use crate::app::settings::{EXPORTED_SETTINGS, SETTINGS_EXTENSIONS};
 
 /// 插件路径选择结果填入的位置。
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum PickField {
     /// 插件对话框中的第几个字段。
     Input(usize),
     /// 插件设置页中的一项设置。
-    Setting(crate::layout::Setting),
+    Setting(Box<crate::layout::Setting>),
 }
 
 /// 系统文件对话框的用途。
@@ -535,7 +535,7 @@ impl App {
             | Pick::PluginInputFolder { field, .. }
             | Pick::PluginInputSaveFile { field, .. } => match field {
                 PickField::Input(index) => self.plugin_input_picked(index, path),
-                PickField::Setting(setting) => self.plugin_setting_picked(setting, path),
+                PickField::Setting(setting) => self.plugin_setting_picked(*setting, path),
             },
             Pick::SaveAs(id) => {
                 if self.save_picked(id, path)

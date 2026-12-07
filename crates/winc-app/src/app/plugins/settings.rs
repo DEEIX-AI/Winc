@@ -444,7 +444,7 @@ impl App {
         };
         let (dir, _) = super::inputs::paths::browse_start(kind, &typed, None, None);
         let dir = dir.or(home);
-        let field = PickField::Setting(row);
+        let field = PickField::Setting(Box::new(row));
         let pick = match kind {
             plugin::InputType::Folder => Pick::PluginInputFolder { field, dir },
             _ => Pick::PluginInputFile {
