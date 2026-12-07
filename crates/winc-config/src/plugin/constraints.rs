@@ -22,10 +22,13 @@ impl PartialEq for TextPattern {
 
 impl TextPattern {
     /// 编译清单中的表达式，超过长度上限或语法无效时返回 `None`。
+    ///
+    /// 表达式先单独编译，保证其中的括号与分支完整，再加上首尾锚点，使整个值都须匹配。
     fn parse(source: &str) -> Option<Self> {
         if source.len() > MAX_PATTERN_BYTES || source.contains('\0') {
             return None;
         }
+        Regex::new(source).ok()?;
         let regexp = Regex::new(&format!("^(?:{source})$")).ok()?;
         Some(Self {
             source: source.to_owned(),
