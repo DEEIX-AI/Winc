@@ -192,6 +192,14 @@ pub fn permits_tool(permissions: &[Permission], line: &str, windows: bool) -> bo
     })
 }
 
+/// 是否有权限不经 shell 直接启动程序 `program`。程序含变量时只有 `process` 权限能覆盖。
+pub fn permits_direct(permissions: &[Permission], program: &str, windows: bool) -> bool {
+    covered(permissions, windows, || {
+        (!program.is_empty() && references(program).all(|(_, reference)| reference.is_none()))
+            .then(|| program.to_owned())
+    })
+}
+
 fn covered(
     permissions: &[Permission],
     windows: bool,

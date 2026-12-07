@@ -36,6 +36,9 @@ pub(in crate::app) struct BackgroundCommand {
     /// 本次运行用到的机密值，失败通知与诊断中出现时遮盖。
     pub(in crate::app) mask: Vec<String>,
     pub(in crate::app) save_run: Option<SaveRunKey>,
+    /// 不经 shell 直接启动的程序，参数、环境与工作目录取自运行配置。为 `None` 时由 shell
+    /// 执行命令行。
+    pub(in crate::app) program: Option<String>,
 }
 
 enum Effect {

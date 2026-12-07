@@ -295,6 +295,8 @@ pub(crate) enum Reason {
     Uncovered(String),
     /// 命令行不是单个程序调用，只有 `process` 权限能覆盖。
     UncoveredLine,
+    /// 不经 shell 启动的命令在程序名后写了参数。
+    DirectArguments(String),
     /// `runOnSave` 不能与所写的字段值一起使用。
     SaveConflict(&'static str, String),
     /// `runOnSave` 不能用于引用输入或选区的命令。
@@ -706,6 +708,11 @@ impl Reason {
                 )
             }
             Self::UncoveredLine => t!("config-plugin-uncovered-line", key = key),
+            Self::DirectArguments(value) => t!(
+                "config-plugin-direct-arguments",
+                key = key,
+                value = quoted(value)
+            ),
             Self::SaveConflict(other, value) => t!(
                 "config-plugin-save-conflict",
                 key = key,

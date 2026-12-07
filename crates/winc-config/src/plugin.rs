@@ -44,7 +44,9 @@ pub use locales::{
     LocaleTable, LocaleTables, MAX_LOCALE_BYTES, MAX_LOCALE_FILES, locale_reference,
     locale_tag_from_file_name, parse_locale_table, parse_locale_tag,
 };
-pub use permissions::{Permission, permits, permits_tool, plain_program, windows_program};
+pub use permissions::{
+    Permission, permits, permits_direct, permits_tool, plain_program, windows_program,
+};
 pub use platforms::{Platform, Platforms};
 pub use problem_pattern::{ProblemMatch, ProblemPattern};
 pub(crate) use settings::valid_key;

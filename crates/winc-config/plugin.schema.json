@@ -461,7 +461,7 @@
           "$ref": "#/$defs/localized"
         },
         "command": {
-          "description": "Program and arguments. It may contain variables such as ${file:path}.",
+          "description": "Program and arguments. It may contain variables such as ${file:path}. With \"shell\": false it is a single program.",
           "type": "string",
           "minLength": 1
         },
@@ -477,6 +477,10 @@
           "description": "Environment variables for the program.",
           "type": "object",
           "additionalProperties": { "type": "string" }
+        },
+        "shell": {
+          "description": "false runs command as one program with args, without a shell. Defaults to true.",
+          "type": "boolean"
         },
         "in": {
           "description": "Where the command runs.",

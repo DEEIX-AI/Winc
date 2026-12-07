@@ -176,6 +176,7 @@ config-plugin-host-setting = { $key }引用的 { $value } 不是已声明的字�
 config-plugin-default-setting = { $key }引用的设置 { $value } 未声明，或类型与此输入不符
 config-plugin-uncovered = { $key }运行的 { $value } 不在「permissions」的范围之内
 config-plugin-uncovered-line = { $key }不是单个程序调用，只有 "process" 权限能覆盖
+config-plugin-direct-arguments = { $key }的值 { $value } 带有参数，"shell": false 时只写程序，参数请写在「args」中
 config-plugin-uncovered-command = { $field }：权限未覆盖 { $command }
 config-plugin-save-conflict = 「{ $other }」为 { $value } 时不能使用{ $key }
 config-plugin-save-interactive = 引用了输入或选中文字的命令不能使用{ $key }

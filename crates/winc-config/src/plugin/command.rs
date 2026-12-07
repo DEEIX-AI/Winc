@@ -3,8 +3,8 @@
 use crate::{Json, RunConfig};
 
 use super::issue::{
-    Expected, Issue, Reason, choice, optional_choice, optional_text, quoted, required_choice,
-    string, strings, text_field, unknown_keys,
+    Expected, Issue, Reason, choice, optional_bool, optional_choice, optional_text, quoted,
+    required_choice, string, strings, text_field, unknown_keys,
 };
 use super::keys::{
     COMMAND_FIELDS, COMMAND_LOCATIONS, COMMAND_SAVE, COMMAND_STDIN, OUTPUT_FIELDS, OUTPUT_TARGETS,
@@ -25,6 +25,8 @@ pub struct Command {
     pub id: String,
     /// 运行配置，名称用于显示。
     pub run: RunConfig,
+    /// 是否把 `command` 交给 shell 解释。为假时 `command` 是一个程序，与 `args` 一起直接启动。
+    pub shell: bool,
     /// 是否优先在终端里运行。
     pub terminal: bool,
     /// 命令可运行的系统。
@@ -122,6 +124,20 @@ impl Command {
         let title = text_field(item, "title")?;
         let terminal = required_choice(item, "in", COMMAND_LOCATIONS)? == "terminal";
         let run = run_fields(item, title)?;
+        let shell = optional_bool(item, "shell")?.unwrap_or(true);
+        if !shell {
+            let command = &run.command;
+            if has_files_reference(command) {
+                let reason = Reason::FilesReference(files_name(command));
+                return Err(Issue::from(reason).at("command"));
+            }
+            // 程序路径可以含空格，不含路径分隔符时空格之后的部分应是参数。
+            let plain = substitute(command, |_| Some("/".to_owned())).unwrap_or_default();
+            if plain.contains(char::is_whitespace) && !plain.contains(['/', '\\']) {
+                let reason = Reason::DirectArguments(command.clone());
+                return Err(Issue::from(reason).at("command"));
+            }
+        }
         if let Some(cwd) = run.cwd.as_deref() {
             if has_files_reference(cwd) {
                 return Err(Issue::from(Reason::FilesReference(files_name(cwd))).at("cwd"));
@@ -189,6 +205,7 @@ impl Command {
         let mut command = Self {
             id,
             run,
+            shell,
             terminal,
             platforms,
             stdin,
@@ -200,9 +217,12 @@ impl Command {
             confirm,
         };
         command.check_fields(scope)?;
-        scope
-            .permitted(&command.run.command, true, platforms)
-            .map_err(|issue| issue.at("command"))?;
+        let permitted = if shell {
+            scope.permitted(&command.run.command, true, platforms)
+        } else {
+            scope.permitted_direct(&command.run.command, platforms)
+        };
+        permitted.map_err(|issue| issue.at("command"))?;
         match item.get("runOnSave") {
             None | Some(Json::Bool(false)) => {}
             Some(_) if command.confirm.is_some() => {

@@ -176,6 +176,7 @@ config-plugin-host-setting = { $key } references { $value }, which is not a decl
 config-plugin-default-setting = { $key } references setting { $value }, which is not declared or does not match the input type
 config-plugin-uncovered = { $key } runs { $value }, which "permissions" does not cover
 config-plugin-uncovered-line = { $key } is not a single program call, which only the "process" permission covers
+config-plugin-direct-arguments = { $key } is { $value }, but with "shell": false it names only the program. Put the arguments in "args"
 config-plugin-uncovered-command = { $field }: Permission does not cover { $command }
 config-plugin-save-conflict = { $key } cannot be used when "{ $other }" is { $value }
 config-plugin-save-interactive = { $key } cannot be used on a command that references an input or the selected text

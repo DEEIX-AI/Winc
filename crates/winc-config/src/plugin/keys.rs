@@ -95,6 +95,7 @@ pub const COMMAND_FIELDS: &[&str] = &[
     "args",
     "cwd",
     "env",
+    "shell",
     "in",
     "stdin",
     "output",

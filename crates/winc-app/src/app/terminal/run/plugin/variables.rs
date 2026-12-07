@@ -27,8 +27,9 @@ impl Unresolved {
     }
 }
 
+/// 展开运行配置。`shell` 为假时 `command` 是一个程序，展开后不加引号。
 pub(super) fn resolve<'a, 'b>(
-    run: &RunConfig,
+    (run, shell): (&RunConfig, bool),
     base: &Path,
     kind: ShellKind,
     mut get: impl FnMut(Reference<'_>) -> Option<String>,
@@ -38,7 +39,11 @@ pub(super) fn resolve<'a, 'b>(
 ) -> Result<RunConfig, Unresolved> {
     let missing = |name: &str| Unresolved::Missing(name.to_owned());
     let mut config = run.clone();
-    config.command = shell_command(&run.command, kind, &mut get, targets.clone())?;
+    config.command = if shell {
+        shell_command(&run.command, kind, &mut get, targets.clone())?
+    } else {
+        substitute_named(&run.command, &mut get)?
+    };
     config.args.clear();
     for argument in &run.args {
         let variable = match argument.as_str() {
@@ -326,7 +331,7 @@ mod tests {
         };
         let dir = Path::new("/work/with space");
         let resolved = resolve(
-            &run,
+            (&run, true),
             base,
             ShellKind::Posix,
             get,
@@ -344,7 +349,7 @@ mod tests {
         };
         assert_eq!(
             resolve(
-                &run,
+                (&run, true),
                 base,
                 ShellKind::Posix,
                 get,
@@ -401,7 +406,7 @@ mod tests {
             Path::new("/work/o'brien.txt"),
         ];
         let resolved = resolve(
-            &run,
+            (&run, true),
             Path::new("/work"),
             ShellKind::Posix,
             |_| None,

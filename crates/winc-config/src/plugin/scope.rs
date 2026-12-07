@@ -3,8 +3,8 @@
 use super::issue::{Issue, Reason};
 use super::variables::written;
 use super::{
-    Input, Permission, Platform, Platforms, Reference, Setting, permits, permits_tool,
-    plain_program, references,
+    Input, Permission, Platform, Platforms, Reference, Setting, permits, permits_direct,
+    permits_tool, plain_program, references,
 };
 
 /// 解析条目时可用的清单信息。设置与输入在其他贡献之前解析。
@@ -115,5 +115,15 @@ impl Scope<'_> {
             None => Reason::UncoveredLine,
         }
         .into())
+    }
+
+    /// 检查权限是否覆盖不经 shell 直接启动的程序 `program`。
+    pub fn permitted_direct(&self, program: &str, platforms: Platforms) -> Result<(), Issue> {
+        if platforms.iter().all(|platform| {
+            permits_direct(self.permissions, program, platform == Platform::Windows)
+        }) {
+            return Ok(());
+        }
+        Err(Reason::Uncovered(program.to_owned()).into())
     }
 }

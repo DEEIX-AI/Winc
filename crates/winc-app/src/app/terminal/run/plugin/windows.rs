@@ -32,8 +32,23 @@ pub(super) fn command(line: &str, kind: ShellKind, approved: Option<&str>) -> Op
     {
         return None;
     }
+    Some(invoke(program, tail, kind))
+}
+
+/// 返回不经 shell 解释、直接启动的程序 `program` 在 `kind` 中的写法。值无法原样写出时返回
+/// `None`。
+pub(super) fn direct(program: &str, kind: ShellKind) -> Option<String> {
+    let unsafe_char = |c: char| c.is_control() || (kind == ShellKind::Cmd && "%!\"".contains(c));
+    if program.is_empty() || program.chars().any(unsafe_char) {
+        return None;
+    }
+    Some(invoke(program, "", kind))
+}
+
+/// 返回以补全扩展名后的程序 `program` 开头、后接 `tail` 的命令行。
+fn invoke(program: &str, tail: &str, kind: ShellKind) -> String {
     let program = winc_config::plugin::windows_program(program);
-    let line = match kind {
+    match kind {
         ShellKind::PowerShell => {
             let literal = quoted(&program, kind);
             let missing = t!("format-tool-not-found", tool = program.as_ref());
@@ -43,8 +58,7 @@ pub(super) fn command(line: &str, kind: ShellKind, approved: Option<&str>) -> Op
         ShellKind::Cmd => format!("{}{tail}", quote(&program, kind)),
         ShellKind::Nu => format!("^{}{tail}", quoted(&program, kind)),
         _ => format!("{}{tail}", quoted(&program, kind)),
-    };
-    Some(line)
+    }
 }
 
 // 使用完整路径调用程序，以免同名的函数、别名或脚本改变实际运行的文件。

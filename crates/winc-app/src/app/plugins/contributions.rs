@@ -264,7 +264,12 @@ impl Contributions {
             }
             for command in &plugin.commands {
                 if !command.platforms.iter().all(|platform| {
-                    plugin::permits(grants, &command.run.command, platform == Platform::Windows)
+                    let windows = platform == Platform::Windows;
+                    if command.shell {
+                        plugin::permits(grants, &command.run.command, windows)
+                    } else {
+                        plugin::permits_direct(grants, &command.run.command, windows)
+                    }
                 }) {
                     problems.push(uncovered("commands", &command.run.command));
                     continue;

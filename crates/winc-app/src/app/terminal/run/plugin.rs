@@ -125,6 +125,7 @@ impl App {
         };
         let kind = plugin_shell(&folder, shell);
         if !command.broad
+            && command.command.shell
             && matches!(kind, ShellKind::Posix | ShellKind::Fish | ShellKind::Wsl)
             && let Some(program) = winc_config::plugin::plain_program(&command.command.run.command)
             && program.contains('\\')
@@ -158,7 +159,7 @@ impl App {
             Reference::Unknown(_) => None,
         };
         let resolved = variables::resolve(
-            &command.command.run,
+            (&command.command.run, command.command.shell),
             &folder,
             kind,
             get,
@@ -173,7 +174,31 @@ impl App {
                 return false;
             }
         };
-        if at.platform == Some(Platform::Windows) {
+        let windows = at.platform == Some(Platform::Windows);
+        // 直接启动的程序：本机且不在 WSL 中的后台命令不经 shell 启动，其余写成 shell 中的一个词。
+        let program = (!command.command.shell).then(|| config.command.clone());
+        let local = !terminal && kind != ShellKind::Wsl && winc_backend::locate(&folder).is_none();
+        let spawn = program.as_ref().filter(|_| local).map(|program| {
+            if windows {
+                winc_config::plugin::windows_program(program).into_owned()
+            } else {
+                program.clone()
+            }
+        });
+        if let Some(program) = &program {
+            let line = if windows {
+                windows::direct(program, kind)
+            } else {
+                Some(direct_word(program, kind))
+            };
+            let Some(line) = line else {
+                let declared = command.command.run.command.as_str();
+                let message = t!("settings-plugin-command-program", command = declared);
+                self.notify(NoticeKind::Error, message.to_owned());
+                return false;
+            };
+            config.command = line;
+        } else if windows {
             let approved = (!command.broad)
                 .then(|| winc_config::plugin::plain_program(&command.command.run.command))
                 .flatten();
@@ -208,6 +233,7 @@ impl App {
                                 .unwrap_or(path),
                         )
                     }),
+                program: spawn,
             })
         });
         let background = match background.transpose() {
@@ -300,6 +326,17 @@ impl App {
         let problems = self.begin_plugin_problems(&entry);
         let tools = self.format.formatter.shell().clone();
         winc_editor::background::spawn_blocking(move || {
+            let input = std::mem::take(&mut command.input);
+            if let Some(program) = command.program.take() {
+                let mut process = tools.command(Path::new(&program));
+                process.args(&entry.config.args);
+                process.envs(entry.config.env.iter().map(|(key, value)| (key, value)));
+                process.current_dir(run_working_directory(&entry.config, &entry.folder));
+                let output = winc_editor::shell::capture_background(&mut process, input);
+                let done = command.finish(entry.config.name, problems, output);
+                let _ = proxy.send_event(UserEvent::PluginCommandFinished(Box::new(done)));
+                return;
+            }
             let (launch, env) = run_launch_mode(
                 &entry.config,
                 &entry.folder,
@@ -321,7 +358,6 @@ impl App {
             if !launch.cwd.is_empty() {
                 process.current_dir(bytes_path(&launch.cwd));
             }
-            let input = std::mem::take(&mut command.input);
             let output = winc_editor::shell::capture_background(&mut process, input);
             let done = command.finish(entry.config.name, problems, output);
             let _ = proxy.send_event(UserEvent::PluginCommandFinished(Box::new(done)));
@@ -606,6 +642,24 @@ fn remote_shell(at: &winc_backend::Location) -> ShellKind {
         ShellKind::PowerShell
     } else {
         ShellKind::Posix
+    }
+}
+
+/// 返回直接启动的程序 `program` 在 shell 中作为一个词的写法：Unix shell 不会把它当作关键字
+/// 或变量赋值，PowerShell 与 Nushell 中加调用运算符。
+fn direct_word(program: &str, kind: ShellKind) -> String {
+    const KEYWORDS: &[&str] = &[
+        "if", "then", "else", "elif", "fi", "case", "esac", "for", "while", "until", "do", "done",
+        "in", "function", "select", "time", "coproc", "begin", "end", "switch", "not", "and", "or",
+        "exec", "command",
+    ];
+    match kind {
+        ShellKind::PowerShell => format!("& {}", quoted(program, kind)),
+        ShellKind::Nu => format!("^{}", quoted(program, kind)),
+        _ if program.contains('=') || program.starts_with('-') || KEYWORDS.contains(&program) => {
+            quoted(program, kind)
+        }
+        _ => quote(program, kind),
     }
 }
 
