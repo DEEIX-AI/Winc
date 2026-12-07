@@ -1,26 +1,27 @@
-//! 检查跨平台的工具、命令和快捷键选择。
+//! 检查跨平台的工具、命令和快捷键选择，以及命令条件的冲突判定。
 
 use super::*;
 
+fn manifest(id: &str, entries: &str) -> InstalledPlugin {
+    let text = r#"{"id":"ID","name":"ID","version":"1.0.0","winc":">=0.2.0",
+        "permissions":["process"],"contributes":ENTRIES}"#
+        .replace("ID", id)
+        .replace("ENTRIES", entries);
+    InstalledPlugin {
+        folder: PathBuf::new(),
+        raw_manifest: None,
+        locales: Arc::default(),
+        manifest: Plugin::parse(&text, winc_version::VERSION),
+        assets: Arc::default(),
+        development: false,
+        overridden: false,
+        duplicate: None,
+        docs: Default::default(),
+    }
+}
+
 #[test]
 fn platform_disjoint_entries_coexist_and_only_overlapping_entries_conflict() {
-    let manifest = |id, entries: &str| {
-        let text = r#"{"id":"ID","name":"ID","version":"1.0.0","winc":">=0.2.0",
-            "permissions":["process"],"contributes":ENTRIES}"#
-            .replace("ID", id)
-            .replace("ENTRIES", entries);
-        InstalledPlugin {
-            folder: PathBuf::new(),
-            raw_manifest: None,
-            locales: Arc::default(),
-            manifest: Plugin::parse(&text, winc_version::VERSION),
-            assets: Arc::default(),
-            development: false,
-            overridden: false,
-            duplicate: None,
-            docs: Default::default(),
-        }
-    };
     let alpha = manifest(
         "alpha",
         r#"{
@@ -116,4 +117,90 @@ fn platform_disjoint_entries_coexist_and_only_overlapping_entries_conflict() {
         ]
     );
     assert_eq!(notes[1], [conflict("formatters", "rust")]);
+}
+
+#[test]
+fn same_id_commands_with_mutually_exclusive_conditions_coexist() {
+    let alpha = manifest(
+        "alpha",
+        r#"{
+            "settings":[
+                {"key":"cCompiler","title":"C compiler","type":"choice",
+                 "options":["cc","gcc","clang"],"default":"cc"},
+                {"key":"cxxCompiler","title":"C++ compiler","type":"choice",
+                 "options":["c++","g++","clang++"],"default":"c++"}
+            ],
+            "commands":[
+                {"id":"compile-file","title":"Compile File","command":"cc","in":"background",
+                 "when":{"extensions":["c"],"settings":{"cCompiler":"cc"}}},
+                {"id":"compile-file","title":"Compile File","command":"gcc","in":"background",
+                 "when":{"extensions":["c"],"settings":{"cCompiler":"gcc"}}},
+                {"id":"compile-file","title":"Compile File","command":"clang","in":"background",
+                 "when":{"extensions":["c"],"settings":{"cCompiler":"clang"}}},
+                {"id":"compile-file","title":"Compile File","command":"c++","in":"background",
+                 "when":{"extensions":["cpp","cc","cxx","c++"],"settings":{"cxxCompiler":"c++"}}},
+                {"id":"compile-file","title":"Compile File","command":"g++","in":"background",
+                 "when":{"extensions":["cpp","cc","cxx","c++"],"settings":{"cxxCompiler":"g++"}}},
+                {"id":"compile-file","title":"Compile File","command":"clang++","in":"background",
+                 "when":{"extensions":["cpp","cc","cxx","c++"],"settings":{"cxxCompiler":"clang++"}}},
+                {"id":"overlap","title":"Overlap","command":"gcc","in":"background",
+                 "when":{"extensions":["C"],"settings":{"cCompiler":["gcc","cc"]}}},
+                {"id":"overlap","title":"Overlap","command":"clang","in":"background",
+                 "when":{"extensions":["c"],"settings":{"cCompiler":["clang","cc"]}}},
+                {"id":"mixed-fields","title":"Mixed Fields","command":"gcc","in":"background",
+                 "when":{"extensions":["c"]}},
+                {"id":"mixed-fields","title":"Mixed Fields","command":"clang","in":"background",
+                 "when":{"languages":["cpp"]}},
+                {"id":"by-language","title":"By Language","command":"gcc","in":"background",
+                 "when":{"languages":["c"]}},
+                {"id":"by-language","title":"By Language","command":"g++","in":"background",
+                 "when":{"languages":["cpp"]}},
+                {"id":"by-name","title":"By Name","command":"gcc","in":"background",
+                 "when":{"fileNames":["É.c"],"platforms":["linux"]}},
+                {"id":"by-name","title":"By Name","command":"clang","in":"background",
+                 "when":{"fileNames":["é.c"]}},
+                {"id":"by-name","title":"By Name","command":"cc","in":"background",
+                 "when":{"fileNames":["other.c"]}},
+                {"id":"by-name","title":"By Name","command":"c++","in":"background",
+                 "when":{"fileNames":["É.C"]}}
+            ]
+        }"#,
+    );
+    assert!(alpha.manifest.as_ref().unwrap().problems.is_empty());
+    let plugins = Plugins {
+        catalog: Some(Arc::new(PluginCatalog {
+            folder: PathBuf::new(),
+            locale: crate::current_locale(),
+            plugins: vec![alpha],
+            problem: None,
+        })),
+        on: vec![PluginStatus::On],
+        ..Plugins::default()
+    };
+    let mut state = State::default();
+    state.approve_plugin("alpha", "1.0.0", &[Permission::Process]);
+    let (active, notes, _) =
+        Contributions::collect(&plugins, &Config::default(), &state, Some(Platform::LOCAL));
+    let programs = |id: &str| {
+        active.command_ids[id]
+            .iter()
+            .map(|&index| active.commands[index].command.run.command.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        programs("alpha.compile-file"),
+        ["cc", "gcc", "clang", "c++", "g++", "clang++"]
+    );
+    assert_eq!(programs("alpha.overlap"), ["gcc"]);
+    assert_eq!(programs("alpha.mixed-fields"), ["gcc"]);
+    assert_eq!(programs("alpha.by-language"), ["gcc", "g++"]);
+    assert_eq!(programs("alpha.by-name"), ["gcc", "clang", "cc"]);
+    assert_eq!(
+        notes,
+        [[
+            conflict("commands", "alpha.overlap"),
+            conflict("commands", "alpha.mixed-fields"),
+            conflict("commands", "alpha.by-name")
+        ]]
+    );
 }

@@ -419,7 +419,7 @@
       "required": ["id", "title", "command", "in"],
       "properties": {
         "id": {
-          "description": "Command identifier within the plugin.",
+          "description": "Command identifier within the plugin. Variants can share an id if their platforms do not overlap or their when conditions are mutually exclusive through settings, remote, platforms, languages, extensions, or fileNames.",
           "$ref": "#/$defs/identifier"
         },
         "title": {

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use super::inputs::Input;
 use super::keys::{ROW_WHEN_FIELDS, WHEN_FIELDS};
-use super::platforms::Platforms;
+use super::platforms::{Platform, Platforms};
 use super::settings::Setting;
 use super::{Json, relative_path, strings, valid_id};
 
@@ -41,6 +41,45 @@ pub struct When {
 impl Eq for When {}
 
 impl When {
+    /// 判断两组条件是否因文件属性、设置、远端状态或平台而互斥。
+    pub fn excludes(&self, other: &Self) -> bool {
+        let disjoint = |left: &Option<Vec<String>>, right: &Option<Vec<String>>, ignore_case| {
+            left.as_ref()
+                .zip(right.as_ref())
+                .is_some_and(|(left, right)| {
+                    left.iter().all(|left| {
+                        !right.iter().any(|right| {
+                            left == right
+                                || (ignore_case && left.to_lowercase() == right.to_lowercase())
+                        })
+                    })
+                })
+        };
+        // 两组条件均允许 Windows 时，按小写比较文件名。
+        let windows = [self.platforms, other.platforms]
+            .into_iter()
+            .flatten()
+            .all(|platforms| platforms.contains(Platform::Windows));
+        disjoint(&self.extensions, &other.extensions, true)
+            || disjoint(&self.languages, &other.languages, false)
+            || disjoint(&self.file_names, &other.file_names, windows)
+            || self.settings.iter().flatten().any(|(key, values)| {
+                other
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.get(key))
+                    .is_some_and(|other| values.iter().all(|value| !other.contains(value)))
+            })
+            || self
+                .remote
+                .zip(other.remote)
+                .is_some_and(|(left, right)| left != right)
+            || self
+                .platforms
+                .zip(other.platforms)
+                .is_some_and(|(left, right)| left.without(right) == left)
+    }
+
     /// 读取条目的 `when` 字段，没有时返回始终成立的条件。
     pub(super) fn parse(item: &Json) -> Option<Self> {
         item.get("when")

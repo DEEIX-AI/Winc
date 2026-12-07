@@ -244,7 +244,10 @@ impl Contributions {
                 let indices = out.command_ids.entry(id.clone()).or_default();
                 let mut platforms = command.platforms;
                 for &index in indices.iter() {
-                    platforms = platforms.without(out.commands[index].platforms);
+                    let earlier = &out.commands[index];
+                    if !earlier.command.when.excludes(&command.when) {
+                        platforms = platforms.without(earlier.platforms);
+                    }
                 }
                 if platforms != command.platforms {
                     problems.push(conflict("commands", &id));
