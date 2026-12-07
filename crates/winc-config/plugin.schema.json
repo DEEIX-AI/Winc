@@ -423,7 +423,7 @@
           }
         },
         "formatOnSave": {
-          "description": "Whether documents of the language are formatted when saved, the same as editor.formatOnSave of the language.",
+          "description": "Whether documents of the language are formatted when saved. Applies only while this entry is the formatter in use for the language and the user or project sets no format command for it. editor.formatOnSave of the language takes precedence.",
           "type": "boolean"
         }
       }
