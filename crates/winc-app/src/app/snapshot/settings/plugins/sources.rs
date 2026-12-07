@@ -352,3 +352,44 @@ fn a_source_with_more_than_32_plugins_scrolls_installs_the_chosen_and_stops_past
     assert_eq!(app.notices.take_text().as_deref(), Some(refused.as_str()));
     delete_for_test(&dir).unwrap();
 }
+
+/// 仓库中只有另一个插件变化时，从 Git 更新本插件不显示替换确认，提示已是最新，记下新的提交号，
+/// 插件目录的树对象号不变。
+#[test]
+fn updating_an_unchanged_plugin_from_a_shared_repository_only_records_the_commit() {
+    let Some(git) = local_git() else {
+        return;
+    };
+    let dir = search_folder("plugin-git-unchanged-update");
+    let root = dir.join("plugins");
+    let mut app = plugin_app(&dir, &root);
+    app.use_local_plugin_git_for_test(git.clone());
+    let repo = dir.join("repo");
+    init_repo(&git, &repo);
+    write_plugin(&repo.join("a"), "acme.a", "1.0.0");
+    write_plugin(&repo.join("b"), "acme.b", "1.0.0");
+    git_commit_all(&git, &repo, "v1");
+    let url = file_url(&repo);
+    app.open_plugin_git_dialog();
+    app.run_plugin_git_local_for_test(&git, &url, None, Cancel::default());
+    app.submit_plugin_input();
+    let tree = app.state.plugin_source_tree("acme.a").map(str::to_owned);
+    assert!(tree.is_some());
+
+    write_plugin(&repo.join("b"), "acme.b", "2.0.0");
+    let second = git_commit_all(&git, &repo, "b 2");
+    reload_plugins(&mut app, &root);
+    app.update_plugin_from_git(&root.join("acme.a"));
+    assert!(app.overlays.alert.is_none());
+    assert_eq!(
+        app.notices.take_text().as_deref(),
+        Some(t!("settings-plugin-git-up-to-date"))
+    );
+    assert_eq!(recorded(&app, "acme.a").commit, second);
+    assert_eq!(
+        app.state.plugin_source_tree("acme.a").map(str::to_owned),
+        tree
+    );
+    assert!(temp_dirs(&root).is_empty());
+    delete_for_test(&dir).unwrap();
+}
