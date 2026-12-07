@@ -775,6 +775,16 @@ impl App {
         }
     }
 
+    /// 是否有标识为 `id` 的开发插件。
+    fn development_plugin_has(&self, id: &str) -> bool {
+        let catalog = self.plugins.as_ref().and_then(|p| p.catalog.as_ref());
+        catalog.is_some_and(|catalog| {
+            (catalog.plugins.iter()).any(|plugin| {
+                plugin.development && plugin.manifest.as_ref().is_ok_and(|m| m.id == id)
+            })
+        })
+    }
+
     /// 插件目录中除 `folder` 之外是否还有标识为 `id` 的插件。
     fn plugin_id_remains(&self, id: &str, folder: &Path) -> bool {
         let catalog = self.plugins.as_ref().and_then(|p| p.catalog.as_ref());
@@ -807,19 +817,33 @@ impl App {
             Ok(PluginOperation::Installed { id, source, tree }) => {
                 self.forget_plugin_update(&id);
                 let installed = id.clone();
-                self.update_state(move |state| match source {
-                    Some(source) => {
-                        state.set_plugin_source(
-                            &id,
-                            &source.url,
-                            &source.commit,
-                            source.path.as_deref(),
-                        );
-                        if let Some(tree) = &tree {
-                            state.set_plugin_source_tree(&id, tree);
-                        }
+                // 来源改变后须重新批准，机密设置只留给同一来源的插件。开发插件覆盖时记录归它所有。
+                let repository =
+                    |source: Option<&PluginSource>| source.map(PluginSource::repository);
+                let moved = repository(self.state.plugin_source(&id))
+                    != repository(source.as_ref())
+                    && !self.development_plugin_has(&id);
+                if moved {
+                    self.forget_all_plugin_secrets(&id);
+                }
+                self.update_state(move |state| {
+                    if moved {
+                        state.forget_plugin_approval(&id);
                     }
-                    None => state.forget_plugin_source(&id),
+                    match source {
+                        Some(source) => {
+                            state.set_plugin_source(
+                                &id,
+                                &source.url,
+                                &source.commit,
+                                source.path.as_deref(),
+                            );
+                            if let Some(tree) = &tree {
+                                state.set_plugin_source_tree(&id, tree);
+                            }
+                        }
+                        None => state.forget_plugin_source(&id),
+                    }
                 });
                 self.refresh_community_view();
                 self.request_redraw();
@@ -842,7 +866,7 @@ impl App {
                     });
                     self.forget_plugin_update(&id);
                     self.config.plugins_active.remove(&id);
-                    self.forget_removed_plugin_secrets(&id);
+                    self.forget_all_plugin_secrets(&id);
                     self.save_config();
                 }
                 self.refresh_plugins();

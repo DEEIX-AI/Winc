@@ -414,8 +414,8 @@ impl App {
         self.plugin_secrets_changed();
     }
 
-    /// 插件 `plugin` 已被移除：在后台删除它保存的全部机密设置，包括清单中已不再声明的。
-    pub(in crate::app) fn forget_removed_plugin_secrets(&mut self, plugin: &str) {
+    /// 插件 `plugin` 已被移除或换了来源：在后台删除它保存的全部机密设置，包括清单中已不再声明的。
+    pub(in crate::app) fn forget_all_plugin_secrets(&mut self, plugin: &str) {
         self.plugin_secrets.stored.remove(plugin);
         let plugin = plugin.to_owned();
         self.credential_task(move || {
