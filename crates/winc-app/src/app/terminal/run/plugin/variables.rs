@@ -286,6 +286,19 @@ mod tests {
     }
 
     #[test]
+    fn powershell_runs_a_quoted_first_word_as_a_program() {
+        let get = |_: Reference<'_>| Some("/opt/my tool".to_owned());
+        let run = |text| shell_command(text, ShellKind::PowerShell, get, std::iter::empty());
+        assert_eq!(run("${setting:p} -x").unwrap(), "& '/opt/my tool' -x");
+        assert_eq!(
+            run(r#" "${setting:p}" -x"#).unwrap(),
+            r#" & "/opt/my tool" -x"#
+        );
+        assert_eq!(run("'/opt/b c' -x").unwrap(), "& '/opt/b c' -x");
+        assert_eq!(run("tool '${setting:p}'").unwrap(), "tool '/opt/my tool'");
+    }
+
+    #[test]
     fn file_targets_expand_as_separate_shell_words_and_arguments() {
         let run = RunConfig {
             name: "Export".into(),
