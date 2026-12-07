@@ -210,4 +210,27 @@ mod tests {
         assert!(start_if_enabled(true, read).is_some());
         assert_eq!(attempts.get(), 1);
     }
+
+    /// 只涉及临时目录的事件不触发重新读取，从临时目录移入插件目录的事件仍然触发。
+    #[test]
+    fn events_inside_temp_folders_alone_are_ignored() {
+        use notify::event::{CreateKind, EventKind, ModifyKind, RenameMode};
+
+        let dir = Path::new("/plugins");
+        let temp = dir.join("~winc-plugin-1-0/data/plugin.json");
+        let event = |kind, paths: &[&Path]| {
+            let event = notify::Event::new(kind);
+            (paths.iter()).fold(event, |event, path| event.add_path(path.to_path_buf()))
+        };
+        let create = EventKind::Create(CreateKind::File);
+        assert!(only_temp(dir, &event(create, &[&temp])));
+        assert!(!only_temp(
+            dir,
+            &event(create, &[&dir.join("acme/plugin.json")])
+        ));
+        let rename = EventKind::Modify(ModifyKind::Name(RenameMode::Both));
+        let moved = [dir.join("~winc-plugin-1-0/data"), dir.join("acme")];
+        assert!(!only_temp(dir, &event(rename, &[&moved[0], &moved[1]])));
+        assert!(!only_temp(dir, &event(create, &[])));
+    }
 }
