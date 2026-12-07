@@ -245,3 +245,32 @@ fn removing_a_plugin_deletes_its_secrets() {
     assert!(credentials::plugin_secret_keys(id).is_empty());
     delete_for_test(&dir).unwrap();
 }
+
+/// 一个窗口保存或删除机密设置后，另一个窗口获得焦点时重新查找，显示新的状态。
+#[test]
+fn other_windows_see_saved_secrets_when_focused() {
+    let id = "secret.windows";
+    let (dir_a, dir_b) = (
+        search_folder("plugin-secret-window-a"),
+        search_folder("plugin-secret-window-b"),
+    );
+    let (mut a, mut b) = (secret_app(&dir_a, id), secret_app(&dir_b, id));
+    for app in [&mut a, &mut b] {
+        app.open_settings();
+        app.settings_show_page(SettingsPage::Plugins);
+        app.open_plugin_settings(0);
+        assert_eq!(app.plugin_value_text(TOKEN).as_deref(), Some(""));
+    }
+    a.save_plugin_secret(id, "token", "API token", "tok-1".into());
+    assert_eq!(a.plugin_value_text(TOKEN).as_deref(), Some(DOTS));
+    assert_eq!(b.plugin_value_text(TOKEN).as_deref(), Some(""));
+    b.focus_changed(true);
+    assert_eq!(b.plugin_value_text(TOKEN).as_deref(), Some(DOTS));
+
+    b.clear_plugin_secrets(id, vec!["token".into()]);
+    a.focus_changed(true);
+    assert_eq!(a.plugin_value_text(TOKEN).as_deref(), Some(""));
+    credentials::forget_plugin_secrets(id);
+    delete_for_test(&dir_a).unwrap();
+    delete_for_test(&dir_b).unwrap();
+}
