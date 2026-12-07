@@ -58,9 +58,10 @@ pub enum PluginOperation {
         id: String,
         source: Option<PluginSource>,
     },
-    /// 已移除插件，参数是清单中的标识与是否为开发插件。
+    /// 已移除插件，参数是清单中的标识、插件目录与是否为开发插件。
     Removed {
         id: Option<String>,
+        folder: PathBuf,
         development: bool,
     },
     /// 插件目录已打开。
@@ -633,6 +634,7 @@ impl App {
             self.config.plugins_dev.retain(|folder| *folder != path);
             self.plugin_operation(Ok(PluginOperation::Removed {
                 id,
+                folder: path,
                 development: true,
             }));
             self.save_config();
@@ -650,9 +652,10 @@ impl App {
             if current != id {
                 return Err(t!("settings-plugin-install-changed").to_owned());
             }
-            fs::remove_all(path).map_err(io_problem)?;
+            fs::remove_all(&path).map_err(io_problem)?;
             Ok(PluginOperation::Removed {
                 id,
+                folder: path,
                 development: false,
             })
         });
@@ -673,6 +676,16 @@ impl App {
                 Ok(PluginOperation::Opened)
             });
         }
+    }
+
+    /// 插件目录中除 `folder` 之外是否还有标识为 `id` 的插件。
+    fn plugin_id_remains(&self, id: &str, folder: &Path) -> bool {
+        let catalog = self.plugins.as_ref().and_then(|p| p.catalog.as_ref());
+        catalog.is_some_and(|catalog| {
+            catalog.plugins.iter().any(|plugin| {
+                plugin.folder != folder && plugin.manifest.as_ref().is_ok_and(|m| m.id == id)
+            })
+        })
     }
 
     pub(super) fn run_plugin_operation(
@@ -711,22 +724,26 @@ impl App {
                 self.plugin_update_installed(Some(&installed));
             }
             Ok(PluginOperation::Removed {
-                id: Some(id),
+                id,
+                folder,
                 development,
             }) => {
-                let approved = id.clone();
-                self.update_state(move |state| {
-                    state.forget_plugin_approval(&approved);
-                    state.forget_all_plugin_inputs(&approved);
-                    if !development {
+                // 开发插件只删除登记的路径。同一标识的其他目录仍在时，按标识保存的记录归它所有。
+                if let Some(id) =
+                    id.filter(|id| !development && !self.plugin_id_remains(id, &folder))
+                {
+                    let approved = id.clone();
+                    self.update_state(move |state| {
+                        state.forget_plugin_approval(&approved);
+                        state.forget_all_plugin_inputs(&approved);
                         state.forget_plugin_source(&approved);
-                    }
-                });
-                self.forget_plugin_update(&id);
-                self.config.plugins_active.remove(&id);
-                self.forget_removed_plugin_secrets(&id);
+                    });
+                    self.forget_plugin_update(&id);
+                    self.config.plugins_active.remove(&id);
+                    self.forget_removed_plugin_secrets(&id);
+                    self.save_config();
+                }
                 self.refresh_plugins();
-                self.save_config();
             }
             Ok(PluginOperation::Created(result)) => self.new_plugin_created(result),
             Ok(_) => {}
