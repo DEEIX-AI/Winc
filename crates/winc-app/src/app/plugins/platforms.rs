@@ -11,6 +11,14 @@ pub(in crate::app) fn program_platform(folder: Option<&Path>) -> Option<Platform
     platform_on(&place, remote::host)
 }
 
+/// 返回运行命令的主机的处理器架构。WSL 与本机相同，远端主机由连接时的引导脚本得知。
+pub(in crate::app) fn program_arch(folder: Option<&Path>) -> Option<&'static str> {
+    match folder.map_or(ToolPlace::Local, ToolPlace::of) {
+        ToolPlace::Local | ToolPlace::Wsl(_) => Some(std::env::consts::ARCH),
+        ToolPlace::Remote(target) => remote::arch(&target),
+    }
+}
+
 fn platform_on(
     place: &ToolPlace,
     host: impl FnOnce(&winc_backend::Target) -> Option<Host>,

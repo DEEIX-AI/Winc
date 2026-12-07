@@ -21,6 +21,10 @@ pub enum ContextVariable {
     ProjectRoot,
     /// 当前编辑器的主选区文本。
     SelectionText,
+    /// 运行命令的主机的系统，取值为 `macos`、`linux` 或 `windows`。
+    HostOs,
+    /// 运行命令的主机的处理器架构，写法与 `std::env::consts::ARCH` 相同。
+    HostArch,
 }
 
 /// 插件贡献中的引用。
@@ -56,6 +60,8 @@ pub fn references(mut text: &str) -> impl Iterator<Item = (&str, Option<Referenc
                 "files:names" => ContextVariable::FilesNames,
                 "project:root" => ContextVariable::ProjectRoot,
                 "selection:text" => ContextVariable::SelectionText,
+                "host:os" => ContextVariable::HostOs,
+                "host:arch" => ContextVariable::HostArch,
                 _ => {
                     let reference = if let Some(key) = name.strip_prefix("setting:") {
                         Reference::Setting(key)
@@ -65,6 +71,7 @@ pub fn references(mut text: &str) -> impl Iterator<Item = (&str, Option<Referenc
                         || name.starts_with("files:")
                         || name.starts_with("project:")
                         || name.starts_with("selection:")
+                        || name.starts_with("host:")
                     {
                         Reference::Unknown(name)
                     } else {
@@ -115,6 +122,8 @@ pub(super) fn variable_name(variable: ContextVariable) -> &'static str {
         ContextVariable::FilesNames => "files:names",
         ContextVariable::ProjectRoot => "project:root",
         ContextVariable::SelectionText => "selection:text",
+        ContextVariable::HostOs => "host:os",
+        ContextVariable::HostArch => "host:arch",
     }
 }
 

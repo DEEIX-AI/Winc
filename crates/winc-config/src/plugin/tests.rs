@@ -29,6 +29,9 @@ fn manifest_validation() {
         ),
         ("\"process\"", "", true, 2, 0),
         ("\"cwd\":null", "\"cwd\":\"../work\"", true, 1, 0),
+        ("build test", "build ${host:os} ${host:arch}", true, 0, 1),
+        ("build test", "build ${host:cpu}", true, 1, 0),
+        ("--zig ${setting:zigPath}", "--zig ${host:os}", true, 1, 1),
     ] {
         let plugin = Plugin::parse(&valid.replacen(from, to, 1), "0.2.441").unwrap();
         assert_eq!(plugin.settings[0].key, "zigPath");

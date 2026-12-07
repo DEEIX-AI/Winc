@@ -74,6 +74,10 @@ pub(crate) struct PluginCommand {
     pub(in crate::app) needs_root: bool,
     pub(in crate::app) needs_line: bool,
     pub(in crate::app) needs_selection: bool,
+    /// 命令引用了 `${host:os}`，须已知运行主机的系统。
+    pub(in crate::app) needs_host_os: bool,
+    /// 命令引用了 `${host:arch}`，须已知运行主机的处理器架构。
+    pub(in crate::app) needs_host_arch: bool,
     /// 命令的显示条件，清单中没有写 `when` 时为 `None`。
     pub(in crate::app) when: Option<interface::Conditions>,
     /// `runOnSave` 的条件，没有声明时为 `None`。
@@ -320,6 +324,12 @@ impl Contributions {
                         }),
                         needs_selection: command_references(command).any(|reference| {
                             reference == Reference::Context(ContextVariable::SelectionText)
+                        }),
+                        needs_host_os: command_references(command).any(|reference| {
+                            reference == Reference::Context(ContextVariable::HostOs)
+                        }),
+                        needs_host_arch: command_references(command).any(|reference| {
+                            reference == Reference::Context(ContextVariable::HostArch)
                         }),
                     });
                 }

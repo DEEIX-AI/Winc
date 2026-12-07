@@ -49,7 +49,7 @@ pub(crate) use git::{PluginGitForm, PluginGitOutcome};
 pub(crate) use git::{PluginGitUpdate, locate_cloned_plugin};
 pub(in crate::app) use inputs::ResolvedInput;
 pub(crate) use install::cleanup_stale_temps;
-pub(in crate::app) use platforms::{matches_platform, program_platform};
+pub(in crate::app) use platforms::{matches_platform, program_arch, program_platform};
 pub(in crate::app) use snippets::SnippetEntry;
 
 pub use install::{InstallPlugin, PluginOperation};

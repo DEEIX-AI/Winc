@@ -1,8 +1,8 @@
-//! 插件 `when` 条件：设置取值、远端项目、嵌套的项目路径、命令条件与对话框行条件。
+//! 插件 `when` 条件：设置取值、远端项目、运行主机的系统、嵌套的项目路径、命令条件与对话框行条件。
 
 use std::collections::BTreeMap;
 
-use winc_config::plugin::{ButtonLocation, Permission};
+use winc_config::plugin::{ButtonLocation, Permission, Platform};
 use winit::keyboard::{Key, NamedKey};
 
 use super::*;
@@ -33,20 +33,23 @@ fn status_titles(app: &mut App) -> Vec<String> {
 }
 
 #[test]
-fn plugin_when_follows_settings_remote_nested_project_files_and_commands() {
+fn plugin_when_follows_settings_remote_platforms_nested_project_files_and_commands() {
     let dir = search_folder("plugin-when-conditions");
     let plugins = dir.join("plugins");
-    manifest(
-        &plugins,
-        "when",
-        r#"{
+    let elsewhere = match Platform::LOCAL {
+        Platform::Linux => "macos",
+        _ => "linux",
+    };
+    let text = r#"{
             "id":"acme.when","name":"When","version":"1.0.0","winc":">=0.2.0",
             "permissions":["process"],
             "contributes":{
                 "settings":[{"key":"mode","title":"Mode","type":"choice",
                              "options":["debug","release"],"default":"debug"}],
                 "commands":[{"id":"ship","title":"When: Ship","command":"echo ship",
-                             "in":"background","when":{"settings":{"mode":"release"}}}],
+                             "in":"background","when":{"settings":{"mode":"release"}}},
+                            {"id":"host","title":"When: Host","command":"echo",
+                             "args":["${host:os}-${host:arch}"],"in":"background"}],
                 "buttons":[
                     {"command":"selectAll","where":"statusBar","title":"Release",
                      "when":{"settings":{"mode":["release"]}}},
@@ -56,18 +59,31 @@ fn plugin_when_follows_settings_remote_nested_project_files_and_commands() {
                      "when":{"remote":true}},
                     {"command":"selectAll","where":"statusBar","title":"Workflow",
                      "when":{"projectFiles":[".github/workflows/*.yml"]}},
+                    {"command":"selectAll","where":"tabBar","title":"Here",
+                     "when":{"platforms":["@HERE@"]}},
+                    {"command":"selectAll","where":"tabBar","title":"Elsewhere",
+                     "when":{"platforms":["@ELSEWHERE@"]}},
                     {"command":"acme.when.ship","where":"tabBar","title":"Ship"}
                 ]
             }
-        }"#,
-    );
+        }"#;
+    let text = text
+        .replace("@HERE@", Platform::LOCAL.key())
+        .replace("@ELSEWHERE@", elsewhere);
+    manifest(&plugins, "when", &text);
     let mut app = app_with(&dir, false);
     app.open_path(&dir.join("short.rs"));
     load(&mut app, &plugins, "acme.when", &[Permission::Process]);
     assert_eq!(status_titles(&mut app), ["Local"]);
-    assert!(titles(&mut app, ButtonLocation::TabBar).is_empty());
+    assert_eq!(titles(&mut app, ButtonLocation::TabBar), ["Here"]);
     let ship = &app.plugin_commands()[0];
     assert!(!app.plugin_command_context().available(ship));
+
+    // 本机项目的主机变量取本机的系统和架构。
+    assert!(app.run_plugin_command(1));
+    let run = app.plugin_command_runs.background.pop_front().unwrap();
+    let host = format!("{}-{}", Platform::LOCAL.key(), std::env::consts::ARCH);
+    assert_eq!(run.entry.config.args, [host]);
 
     // 嵌套路径按段匹配，新建的目录在根目录下，变化通知根目录中的一项即重新检查。
     let workflows = dir.join(".github/workflows");
@@ -94,7 +110,7 @@ fn plugin_when_follows_settings_remote_nested_project_files_and_commands() {
     );
     app.refresh_plugins();
     assert_eq!(status_titles(&mut app), ["Release", "Local", "Workflow"]);
-    assert_eq!(titles(&mut app, ButtonLocation::TabBar), ["Ship"]);
+    assert_eq!(titles(&mut app, ButtonLocation::TabBar), ["Here", "Ship"]);
     let ship = &app.plugin_commands()[0];
     assert!(app.plugin_command_context().available(ship));
     delete_for_test(&dir).unwrap();

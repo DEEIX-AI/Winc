@@ -25,6 +25,15 @@ impl Platform {
         Self::Linux
     };
 
+    /// 返回清单中使用的系统名称，也是 `${host:os}` 的取值。
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Macos => "macos",
+            Self::Linux => "linux",
+            Self::Windows => "windows",
+        }
+    }
+
     /// 返回界面中使用的系统名称。
     pub fn name(self) -> &'static str {
         match self {

@@ -10,7 +10,7 @@ use crate::app::plugins::background::{BackgroundCommand, Destination, command_in
 use crate::app::plugins::save_commands::SaveRunKey;
 use crate::app::plugins::secrets;
 use crate::app::plugins::{
-    PluginCommand, PluginTarget, ResolvedInput, matches_platform, program_platform,
+    PluginCommand, PluginTarget, ResolvedInput, matches_platform, program_arch, program_platform,
 };
 
 mod variables;
@@ -381,6 +381,8 @@ impl PluginCommandContext<'_> {
                 || self.large_selection.is_some()
                 || self.selection().is_some())
             && (!command.needs_root || self.root.is_some())
+            && (!command.needs_host_os || self.platform.is_some())
+            && (!command.needs_host_arch || program_arch(self.folder).is_some())
             && matches_platform(command.platforms, self.platform)
             && command.when.as_ref().is_none_or(|when| {
                 when.matches(&self.app.interface_input(self.target, self.platform))
@@ -438,6 +440,8 @@ impl PluginCommandContext<'_> {
                 let doc = self.document?;
                 Some((1 + doc.text().line_of(doc.selection.head)).to_string())
             }
+            ContextVariable::HostOs => Some(self.platform?.key().to_owned()),
+            ContextVariable::HostArch => program_arch(self.folder).map(str::to_owned),
         }
     }
 }
