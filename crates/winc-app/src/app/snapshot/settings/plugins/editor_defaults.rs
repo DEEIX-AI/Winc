@@ -218,3 +218,46 @@ fn format_on_save_follows_only_the_formatter_that_runs() {
     assert!(!app.prepares_on_save(id));
     delete_for_test(&dir).unwrap();
 }
+
+#[test]
+fn the_format_on_save_switch_shows_what_plugins_turn_on() {
+    let dir = search_folder("plugin-formatter-on-save-switch");
+    let root = dir.join("plugins");
+    manifest(
+        &root,
+        "acme",
+        r#"{
+            "id":"acme","name":"Acme","version":"1.0.0","winc":">=0.2.0",
+            "permissions":["process"],
+            "contributes":{
+                "formatters":[{"language":"python","command":"black -","formatOnSave":true}]
+            }
+        }"#,
+    );
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("acme".into(), true);
+    let process = [winc_config::plugin::Permission::Process];
+    app.state.approve_plugin("acme", "1.0.0", &process);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
+    app.refresh_changed_settings();
+    let note = |app: &App| {
+        (app.settings.listed.description(Setting::FormatOnSave)).map(std::borrow::Cow::into_owned)
+    };
+    assert!(app.switch_on(Setting::FormatOnSave));
+    let on = t!("settings-format-on-save-plugins", languages = "Python");
+    assert_eq!(note(&app), Some(on));
+    assert!(!app.settings.changed.contains(&Setting::FormatOnSave));
+
+    // 关闭写入 false，说明指出插件的默认值不再生效，并可恢复默认。
+    app.settings_toggle(Setting::FormatOnSave);
+    app.refresh_changed_settings();
+    assert_eq!(app.config.format_on_save, Some(false));
+    let off = t!("settings-format-on-save-plugins-off", languages = "Python");
+    assert_eq!(note(&app), Some(off));
+    assert!(app.settings.changed.contains(&Setting::FormatOnSave));
+    app.settings_reset(Setting::FormatOnSave);
+    assert_eq!(app.config.format_on_save, None);
+    assert!(app.switch_on(Setting::FormatOnSave));
+    delete_for_test(&dir).unwrap();
+}
