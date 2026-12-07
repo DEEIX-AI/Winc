@@ -247,9 +247,10 @@ impl Plugin {
             dialogs: Vec::new(),
             problems: Vec::new(),
         };
+        let named = problem_pattern::parse_named(root.get("problemPatterns"), report);
         if let Some(contributes) = root.get("contributes") {
             if contributes.as_object().is_some() {
-                plugin.contributions(contributes, report);
+                plugin.contributions(contributes, &named, report);
             } else {
                 let issue = Issue::from(Reason::Type(Expected::Object)).at("contributes");
                 report.top(issue, true);
@@ -258,8 +259,13 @@ impl Plugin {
         Ok(plugin)
     }
 
-    /// 解析 `contributes` 中的各项。
-    fn contributions(&mut self, contributes: &Json, report: &mut Report) {
+    /// 解析 `contributes` 中的各项。`named` 是清单顶层命名的问题模式。
+    fn contributions(
+        &mut self,
+        contributes: &Json,
+        named: &problem_pattern::Named,
+        report: &mut Report,
+    ) {
         for issue in unknown_keys(contributes, keys::CONTRIBUTION_FIELDS) {
             report.top(issue.at("contributes"), false);
         }
@@ -300,6 +306,7 @@ impl Plugin {
             permissions: &self.permissions,
             settings: &self.settings,
             inputs: &self.inputs,
+            problem_patterns: named,
         };
         let tool = |kind, fields| {
             move |item: &Json, notes: &mut Vec<Issue>| tool(item, &scope, kind, fields, notes)

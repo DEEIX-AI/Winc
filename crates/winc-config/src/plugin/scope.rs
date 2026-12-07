@@ -3,8 +3,8 @@
 use super::issue::{Issue, Reason};
 use super::variables::written;
 use super::{
-    Input, Permission, Platform, Platforms, Reference, Setting, permits, permits_direct,
-    permits_tool, plain_program, references,
+    Input, Permission, Platform, Platforms, ProblemPattern, Reference, Setting, permits,
+    permits_direct, permits_tool, plain_program, references,
 };
 
 /// 解析条目时可用的清单信息。设置与输入在其他贡献之前解析。
@@ -18,6 +18,8 @@ pub(super) struct Scope<'a> {
     pub settings: &'a [Setting],
     /// 有效的输入。
     pub inputs: &'a [Input],
+    /// 清单顶层命名的问题模式。
+    pub problem_patterns: &'a [(String, Vec<ProblemPattern>)],
 }
 
 /// 工具命令的种类，决定可以使用的占位符。

@@ -41,6 +41,12 @@
       "description": "Systems the plugin runs on. Entries inherit this list and may only narrow it.",
       "$ref": "#/$defs/platforms"
     },
+    "problemPatterns": {
+      "description": "Named problem patterns that commands refer to by name in problemPattern.",
+      "type": "object",
+      "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9._-]*$" },
+      "additionalProperties": { "$ref": "#/$defs/problemPatternList" }
+    },
     "contributes": {
       "description": "What the plugin adds to Winc.",
       "$ref": "#/$defs/contributes"
@@ -513,15 +519,8 @@
           "enum": ["none", "file", "all"]
         },
         "problemPattern": {
-          "description": "Pattern, or up to 4 patterns, that find problems in the output.",
-          "anyOf": [
-            { "$ref": "#/$defs/problemPattern" },
-            {
-              "type": "array",
-              "maxItems": 4,
-              "items": { "$ref": "#/$defs/problemPattern" }
-            }
-          ]
+          "description": "Pattern, pattern name, or up to 4 of them, that find problems in the output.",
+          "$ref": "#/$defs/problemPatternList"
         },
         "runOnSave": {
           "description": "Run the command after a document is saved: true, false, or a condition.",
@@ -595,6 +594,26 @@
         "windows": { "type": "object", "additionalProperties": { "type": "string" } },
         "default": { "type": "object", "additionalProperties": { "type": "string" } }
       }
+    },
+    "problemPatternList": {
+      "anyOf": [
+        { "$ref": "#/$defs/problemPatternItem" },
+        {
+          "type": "array",
+          "maxItems": 4,
+          "items": { "$ref": "#/$defs/problemPatternItem" }
+        }
+      ]
+    },
+    "problemPatternItem": {
+      "anyOf": [
+        { "$ref": "#/$defs/problemPattern" },
+        {
+          "description": "Name of a pattern in problemPatterns, or a built-in pattern: winc:gcc (gcc, clang and tools with file:line:column: severity: message), winc:rustc (rustc and cargo), winc:tsc (TypeScript), winc:go (go build, vet and test), winc:python (tracebacks, mypy, ruff and flake8).",
+          "type": "string",
+          "examples": ["winc:gcc", "winc:rustc", "winc:tsc", "winc:go", "winc:python"]
+        }
+      ]
     },
     "commandOutput": {
       "anyOf": [

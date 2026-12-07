@@ -12,6 +12,7 @@ pub const ROOT_FIELDS: &[&str] = &[
     "description",
     "permissions",
     "platforms",
+    "problemPatterns",
     "contributes",
 ];
 

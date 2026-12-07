@@ -5,11 +5,47 @@ use regex::Regex;
 use crate::Json;
 
 use super::constraints::regex_error;
-use super::issue::{Expected, Issue, Reason, required, unknown_keys};
+use super::issue::{Expected, Issue, Reason, Report, required, unknown_keys};
 use super::keys::PROBLEM_PATTERN_FIELDS;
+use super::valid_key;
+
+mod builtin;
 
 /// 一个命令最多声明的问题模式数。
 const MAX_PATTERNS: usize = 4;
+
+/// 清单顶层 `problemPatterns` 中命名的问题模式。
+pub(super) type Named = Vec<(String, Vec<ProblemPattern>)>;
+
+/// 读取清单顶层的 `problemPatterns`。有问题的名称记入 `report`，命令不能引用。
+pub(super) fn parse_named(value: Option<&Json>, report: &mut Report) -> Named {
+    let Some(value) = value else {
+        return Vec::new();
+    };
+    let at = |issue: Issue| issue.at("problemPatterns");
+    let Some(object) = value.as_object() else {
+        report.top(at(Reason::Type(Expected::Object).into()), true);
+        return Vec::new();
+    };
+    let mut named = Vec::new();
+    for (name, value) in object {
+        if !valid_key(name) {
+            let issue = Issue::from(Reason::BadKey(name.clone())).at(name).on_key();
+            report.top(at(issue), true);
+            continue;
+        }
+        let mut notes = Vec::new();
+        let patterns = ProblemPattern::parse_list(value, &[], &mut notes);
+        for note in notes {
+            report.top(at(note.at(name)), false);
+        }
+        match patterns {
+            Ok(patterns) => named.push((name.clone(), patterns)),
+            Err(issue) => report.top(at(issue.at(name)), true),
+        }
+    }
+    named
+}
 
 /// 用于识别进程输出中问题位置的表达式及其捕获组。
 #[derive(Debug, Clone)]
@@ -60,22 +96,49 @@ impl PartialEq for ProblemPattern {
 impl Eq for ProblemPattern {}
 
 impl ProblemPattern {
-    /// 读取一个模式或至多 4 个模式的数组，问题的位置相对于该字段。
-    pub(super) fn parse_list(value: &Json, notes: &mut Vec<Issue>) -> Result<Vec<Self>, Issue> {
-        match value.as_array() {
-            Some(items) if items.len() <= MAX_PATTERNS => items
-                .iter()
-                .enumerate()
-                .map(|(index, item)| {
-                    let mut found = Vec::new();
-                    let pattern = Self::parse(item, &mut found);
-                    notes.extend(found.into_iter().map(|issue| issue.index(index)));
-                    pattern.map_err(|issue| issue.index(index))
-                })
-                .collect(),
-            Some(_) => Err(Reason::TooMany(MAX_PATTERNS).into()),
-            None => Ok(vec![Self::parse(value, notes)?]),
+    /// 读取一项或至多 4 项的数组，问题的位置相对于该字段。每项是模式对象，或 `named` 中的
+    /// 名称，或以 `winc:` 开头的内置模式名称。
+    pub(super) fn parse_list(
+        value: &Json,
+        named: &[(String, Vec<Self>)],
+        notes: &mut Vec<Issue>,
+    ) -> Result<Vec<Self>, Issue> {
+        let Some(items) = value.as_array() else {
+            return Self::parse_item(value, named, notes);
+        };
+        if items.len() > MAX_PATTERNS {
+            return Err(Reason::TooMany(MAX_PATTERNS).into());
         }
+        let mut patterns = Vec::new();
+        for (index, item) in items.iter().enumerate() {
+            let mut found = Vec::new();
+            let item = Self::parse_item(item, named, &mut found);
+            notes.extend(found.into_iter().map(|issue| issue.index(index)));
+            patterns.extend(item.map_err(|issue| issue.index(index))?);
+        }
+        Ok(patterns)
+    }
+
+    /// 读取一项：模式对象或模式名称。
+    fn parse_item(
+        value: &Json,
+        named: &[(String, Vec<Self>)],
+        notes: &mut Vec<Issue>,
+    ) -> Result<Vec<Self>, Issue> {
+        let Some(name) = value.as_str() else {
+            return Ok(vec![Self::parse(value, notes)?]);
+        };
+        if let Some((_, patterns)) = named.iter().find(|(own, _)| own == name) {
+            return Ok(patterns.clone());
+        }
+        if let Some(patterns) = builtin::get(name) {
+            return Ok(patterns.to_vec());
+        }
+        let available: Vec<String> = (named.iter())
+            .map(|(own, _)| own.clone())
+            .chain(builtin::names().map(str::to_owned))
+            .collect();
+        Err(Reason::UnknownPattern(name.to_owned(), available.join(", ")).into())
     }
 
     fn parse(value: &Json, notes: &mut Vec<Issue>) -> Result<Self, Issue> {

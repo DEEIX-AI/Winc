@@ -301,6 +301,8 @@ pub(crate) enum Reason {
     PermissionVariable(String),
     /// `${file:nearest:<name>}` 中的名称不是单个文件或目录名。
     BadNearest(String),
+    /// 引用的问题模式名称未定义，另附可用的名称。
+    UnknownPattern(String, String),
     /// 按系统取值的对象中有系统名称之外的键。
     BadPlatformKey(String),
     /// 按系统取值的对象缺少某个系统的值，也没有 `default`。
@@ -725,6 +727,12 @@ impl Reason {
                 value = quoted(platform)
             ),
             Self::UnusedPlatformValue => t!("config-plugin-unused-platform-value", key = key),
+            Self::UnknownPattern(name, available) => t!(
+                "config-plugin-unknown-pattern",
+                key = key,
+                value = quoted(name),
+                names = available.as_str()
+            ),
             Self::BadNearest(value) => t!(
                 "config-plugin-bad-nearest",
                 key = key,

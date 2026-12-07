@@ -209,7 +209,8 @@ impl Command {
         let problem_patterns = match item.get("problemPattern") {
             Some(value) => {
                 let mut found = Vec::new();
-                let patterns = ProblemPattern::parse_list(value, &mut found);
+                let patterns =
+                    ProblemPattern::parse_list(value, scope.problem_patterns, &mut found);
                 notes.extend(found.into_iter().map(|issue| issue.at("problemPattern")));
                 patterns.map_err(|issue| issue.at("problemPattern"))?
             }
