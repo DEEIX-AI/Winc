@@ -616,3 +616,37 @@ fn plugin_project_menu_items_target_the_project_root() {
     assert_eq!(run.entry.config.args, [dir.to_string_lossy()]);
     delete_for_test(&dir).unwrap();
 }
+
+#[test]
+fn plugin_buttons_follow_the_selection_read_as_input() {
+    let dir = search_folder("plugin-buttons-selection");
+    let plugins = dir.join("plugins");
+    manifest(
+        &plugins,
+        "sel",
+        r#"{
+            "id":"sel","name":"Selection","version":"1.0.0","winc":">=0.2.0",
+            "permissions":["process"],
+            "contributes":{
+                "commands":[{"id":"sort","title":"Sort","command":"sort","in":"background",
+                             "stdin":"selection","output":"replaceSelection"}],
+                "buttons":[{"command":"sel.sort","where":"tabBar","title":"Sort"}]
+            }
+        }"#,
+    );
+    let file = dir.join("lines.txt");
+    winc_backend::fs::write(&file, b"b\na\n").unwrap();
+    let mut app = app_with(&file, false);
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("sel".into(), true);
+    app.state
+        .approve_plugin("sel", "1.0.0", &[winc_config::plugin::Permission::Process]);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(plugins, &[], || true))));
+    paint(&mut app);
+    assert!(app.plugin_button_rects(ButtonLocation::TabBar).is_empty());
+
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::new(0, 3);
+    paint(&mut app);
+    assert_eq!(app.plugin_button_rects(ButtonLocation::TabBar).len(), 1);
+    delete_for_test(&dir).unwrap();
+}
