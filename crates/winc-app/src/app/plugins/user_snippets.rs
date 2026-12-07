@@ -410,9 +410,13 @@ impl App {
             .map_or(ALL_LANGUAGES, |doc| doc.highlighter.language().id)
     }
 
-    /// 返回 `place` 中当前语言的片段文件，文件不存在时以 `{}` 新建。无法新建时提示并返回 `None`。
-    fn prepare_snippet_file(&mut self, place: SnippetPlace) -> Option<(PathBuf, bool)> {
-        let language = self.snippet_language();
+    /// 返回 `place` 中语言 `language` 的片段文件，文件不存在时以 `{}` 新建。无法新建时提示并
+    /// 返回 `None`。
+    fn prepare_snippet_file(
+        &mut self,
+        place: SnippetPlace,
+        language: &str,
+    ) -> Option<(PathBuf, bool)> {
         let path = self.snippet_folder(place)?.join(format!("{language}.json"));
         match create_snippet_file(&path) {
             Ok(created) => Some((path, created)),
@@ -427,7 +431,8 @@ impl App {
     /// 「编辑代码片段」和「编辑项目代码片段」：打开 `place` 中当前语言的片段文件。新建的文件只有
     /// `{}`，光标放在两个括号之间。
     pub(in crate::app) fn edit_snippet_file(&mut self, place: SnippetPlace) {
-        if let Some((path, created)) = self.prepare_snippet_file(place) {
+        let language = self.snippet_language();
+        if let Some((path, created)) = self.prepare_snippet_file(place, language) {
             self.open_path_then(&path, move |app| {
                 if created {
                     app.jump_to(0, 1, 0);
@@ -486,14 +491,22 @@ impl App {
         }
     }
 
-    /// 「自定义此片段」：把片段的定义写入 `place` 中当前语言的片段文件，打开该文件并把光标放在
-    /// 这一项上。文件中已有同名的项时不改动文件。
+    /// 「自定义此片段」：把片段的定义写入 `place` 中当前语言的片段文件，适用于所有语言的片段写入
+    /// `all.json`，打开该文件并把光标放在这一项上。文件中已有同名的项时不改动文件。
     fn customize_snippet(&mut self, entry: &SnippetEntry, place: SnippetPlace) {
         if self.overlays.picker.open {
             self.close_picker();
         }
         self.dismiss_lsp_completion();
-        let Some((path, _)) = self.prepare_snippet_file(place) else {
+        let everywhere = (self.plugins.as_ref()).is_some_and(|plugins| {
+            let layers = &plugins.user_snippets.layers;
+            plugins.active.snippets.for_all_languages(entry, layers)
+        });
+        let language = match everywhere {
+            true => ALL_LANGUAGES,
+            false => self.snippet_language(),
+        };
+        let Some((path, _)) = self.prepare_snippet_file(place, language) else {
             return;
         };
         let spec = entry.spec();

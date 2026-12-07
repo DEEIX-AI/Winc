@@ -353,6 +353,17 @@ impl SnippetIndex {
         self.merged = Some(merged);
     }
 
+    /// 片段 `entry` 是否适用于所有语言：是插件中 `language` 为 `"*"` 且没有 `scope` 的片段，或者
+    /// `layers` 的 `all.json` 中没有 `scope` 的片段。
+    pub(super) fn for_all_languages(&self, entry: &SnippetEntry, layers: &[OverrideLayer]) -> bool {
+        let same = |other: &Arc<SnippetEntry>| std::ptr::eq(&**other, entry);
+        let plugin = self.languages.get("*");
+        plugin.is_some_and(|bucket| bucket.entries.iter().any(same))
+            || (layers.iter().filter_map(|layer| layer.get(ALL_LANGUAGES)))
+                .flat_map(|file| file.values().flatten())
+                .any(|(other, scope)| scope.is_empty() && same(other))
+    }
+
     /// 同 [`Self::apply_user`]，返回片段列表是否改变。
     pub(super) fn reapply_user(
         &mut self,
