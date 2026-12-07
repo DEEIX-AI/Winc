@@ -256,7 +256,7 @@ fn draw_branch_row(
             let icon = arrow_x(x, depth) + 10.0;
             let key = RowName::Ref(format!("{remote}/{path}/"));
             let text = (label.as_str(), None);
-            let out = draw_ref_name(app, frame, line, (key, true, text), (icon, depth), &[]);
+            let out = draw_ref_name(app, frame, line, (key, true, text, &[]), (icon, depth), &[]);
             chevron(frame, depth, *open);
             icons::folder(
                 frame,
@@ -278,12 +278,20 @@ fn draw_branch_row(
             let branch = app.git.branches.get(*index);
             let key = RowName::Ref(branch.map_or_else(String::new, |b| b.name.clone()));
             let text = (label.as_str(), None);
+            let marked = app.log_branch_matched(row);
             // 有上游的本地分支名后跟着和上游差的提交数；远程分支、没有上游的不标。
             let counts = branch
                 .filter(|b| !b.remote && b.upstream.is_some())
                 .map(|b| track::counts(u32::from(b.ahead), u32::from(b.behind)))
                 .unwrap_or_default();
-            let out = draw_ref_name(app, frame, line, (key, false, text), (icon, depth), &counts);
+            let out = draw_ref_name(
+                app,
+                frame,
+                line,
+                (key, false, text, &marked),
+                (icon, depth),
+                &counts,
+            );
             let at = (icon + icons::FOLDER_WIDTH / 2.0, cy);
             match branch {
                 Some(b) if b.current => icons::check(frame, at, 9.0, p.text, line.clip),
@@ -302,7 +310,15 @@ fn draw_branch_row(
             let icon = arrow_x(x, 1) + 10.0;
             let tag = app.git.tags.get(*index).map_or("", String::as_str);
             let key = RowName::Ref(format!("refs/tags/{tag}"));
-            let out = draw_ref_name(app, frame, line, (key, false, (tag, None)), (icon, 1), &[]);
+            let marked = app.log_branch_matched(row);
+            let out = draw_ref_name(
+                app,
+                frame,
+                line,
+                (key, false, (tag, None), &marked),
+                (icon, 1),
+                &[],
+            );
             let at = (icon + icons::FOLDER_WIDTH / 2.0, cy);
             icons::ref_icon(frame, icons::RefMark::Tag, at, p.text_dim, line.clip);
             out
@@ -314,8 +330,9 @@ fn draw_branch_row(
     }
 }
 
-/// 画一行的底色、缩进参考线和名字（`key`、是否目录、文字）：图标从 `icon` 开始，在树里的第
-/// `depth` 层。名字放不下时同文件列表在截断处淡出，鼠标停着时展开成全名。
+/// 画一行的底色、缩进参考线和名字（`key`、是否目录、文字、搜索命中的字符下标）：图标从 `icon`
+/// 开始，在树里的第 `depth` 层。搜索时命中的字符用强调色标出（`marked`），其余与文件列表相同；
+/// 名字放不下时同文件列表在截断处淡出，鼠标停着时展开成全名。
 ///
 /// `counts` 是本地分支和上游差的提交数，紧跟在名字后面：先给它留出宽度，行窄时截短的是名字，
 /// 鼠标停着展开全名时也不盖住它。
@@ -323,7 +340,7 @@ fn draw_ref_name(
     app: &App,
     frame: &mut Frame<'_>,
     line: &BranchLine<'_>,
-    (key, folder, text): (RowName, bool, (&str, Option<&str>)),
+    (key, folder, text, marked): (RowName, bool, (&str, Option<&str>), &[usize]),
     (icon, depth): (f32, usize),
     counts: &[Count],
 ) -> BranchOut {
@@ -339,6 +356,7 @@ fn draw_ref_name(
         text,
         color: app.palette.text,
         span: (left, (band.right() - ROW_PAD - reserve).max(left)),
+        marked,
     };
     let edge = line.lane.spill.unwrap_or(band.right() - ROW_PAD);
     let lane = Lane {

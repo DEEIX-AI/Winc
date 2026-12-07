@@ -339,6 +339,8 @@ pub(super) struct Label<'a> {
     pub color: Color,
     /// 名字的左边和平时能写到的右端（逻辑像素）。
     pub span: (f32, f32),
+    /// `text.0` 里要用强调色标出的字符下标（字符下标，升序）；为空时不标。
+    pub marked: &'a [usize],
 }
 
 /// 排好的名字：各部分和本帧的过渡状态。
@@ -408,7 +410,14 @@ pub(super) fn draw_laid(
     let width = (laid.end - clip.x).max(0.0);
     let clip = Rect::new(clip.x, clip.y, width, clip.h).intersect(clip);
     let place = (left, row, label.folder, label.color);
-    draw_name(app, frame, place, (&laid.parts, &laid.view), clip);
+    draw_name(
+        app,
+        frame,
+        place,
+        (&laid.parts, &laid.view),
+        label.marked,
+        clip,
+    );
     let content = parts_width(app, frame, &laid.parts, label.folder);
     let reach = NAME_FADE * stage(laid.view.progress, FADE_FROM, 1.0);
     if !laid.wanted && left + content > laid.end + 0.5 && reach > 0.0 {
@@ -506,6 +515,7 @@ fn draw_dir_row(
         text: (label, None),
         color: p.text,
         span: (left, row.right() - ROW_PAD),
+        marked: &[],
     };
     let laid = lay_label(app, frame, &list.lane, (&text, row, hovered));
     let color = row_color(p, false, false, hovered);
@@ -573,6 +583,7 @@ fn draw_file_row(
         text: (&name, after.as_deref()),
         color: git_color(p, file.change),
         span: (left, stat_x - 12.0),
+        marked: &[],
     };
     let laid = lay_label(app, frame, &list.lane, (&text, row, hovered));
     let color = row_color(p, chosen, focused, hovered);

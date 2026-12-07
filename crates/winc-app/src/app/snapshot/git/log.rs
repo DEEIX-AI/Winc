@@ -1034,3 +1034,119 @@ fn the_branch_tree_search_does_not_change_the_log_query() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn log_branch_search_marks_matched_chars() {
+    use crate::app::git::branch::picker::BranchRow;
+    use crate::app::git::log::LogTarget;
+
+    // 在分支面板里找到完整分支名（或标签名）`name` 对应的行，返回该行搜索命中的字符下标。
+    // 找不到时直接 panic：断言里不该用「找不到就当空」来掩盖列表里根本没有这一行。
+    fn matched_at(app: &App, name: &str) -> Vec<usize> {
+        let rows = app.log_branch_rows();
+        let row = rows.iter().find(|row| match row {
+            BranchRow::Branch { index, .. } => {
+                app.git.branches.get(*index).is_some_and(|b| b.name == name)
+            }
+            BranchRow::Tag(index) => app.git.tags.get(*index).is_some_and(|t| t == name),
+            _ => false,
+        });
+        let row = row.unwrap_or_else(|| panic!("no row for {name}"));
+        app.log_branch_matched(row)
+    }
+
+    for dark in [false, true] {
+        let theme = if dark { "dark" } else { "light" };
+        let Some((mut app, root)) = history_app(&format!("git-log-branch-marks-{theme}"), 10, dark)
+        else {
+            return;
+        };
+        git_in(
+            &root,
+            &[
+                "update-ref",
+                "refs/remotes/origin/feature/login",
+                "feature/login",
+            ],
+        );
+        app.git_refresh();
+        show_all_log(&mut app);
+        paint(&mut app);
+        // 在分支搜索框里输入 `q` 并重绘一帧，确认绘制不 panic。
+        let search = |app: &mut App, q: &str| {
+            app.press_log(LogTarget::BranchSearch);
+            app.edit_field(|f| {
+                f.set_text(q);
+                true
+            });
+            paint(app);
+        };
+
+        // 空查询：列表里所有行都不标。
+        search(&mut app, "");
+        let rows = app.log_branch_rows();
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|r| app.log_branch_matched(r).is_empty()));
+
+        search(&mut app, "login");
+        assert_eq!(matched_at(&app, "feature/login"), [0, 1, 2, 3, 4]);
+        assert_eq!(matched_at(&app, "origin/feature/login"), [0, 1, 2, 3, 4]);
+
+        // 大小写不敏感。
+        search(&mut app, "LOGIN");
+        assert_eq!(matched_at(&app, "feature/login"), [0, 1, 2, 3, 4]);
+        assert_eq!(matched_at(&app, "origin/feature/login"), [0, 1, 2, 3, 4]);
+
+        // 查询跨过目录：目录里的一部分不算在叶子上。
+        search(&mut app, "feature/lo");
+        assert_eq!(matched_at(&app, "feature/login"), [0, 1]);
+        assert_eq!(matched_at(&app, "origin/feature/login"), [0, 1]);
+
+        search(&mut app, "main");
+        assert_eq!(matched_at(&app, "main"), [0, 1, 2, 3]);
+        assert_eq!(matched_at(&app, "origin/main"), [0, 1, 2, 3]);
+
+        // 远程 `main` 的完整名先命中 `origin`，但显示的名字优先。
+        search(&mut app, "in");
+        assert_eq!(matched_at(&app, "main"), [2, 3]);
+        assert_eq!(matched_at(&app, "origin/main"), [2, 3]);
+        assert_eq!(matched_at(&app, "feature/login"), [3, 4]);
+        assert_eq!(matched_at(&app, "origin/feature/login"), [3, 4]);
+
+        // 分散命中：`f` 在目录 `feature` 里，`n` 在叶子里。
+        search(&mut app, "fn");
+        assert_eq!(matched_at(&app, "feature/login"), [4]);
+        assert_eq!(matched_at(&app, "origin/feature/login"), [4]);
+
+        search(&mut app, "v1");
+        assert_eq!(matched_at(&app, "v1.0"), [0, 1]);
+
+        // 目录行不标：搜索时目录名也可能含查询，但目录不是搜索结果本身。`feature` 既是目录名又
+        // 含查询，此时面板里确有目录行：先确认有，再确认它们都不标。
+        search(&mut app, "feature");
+        let rows = app.log_branch_rows();
+        let folders: Vec<_> = rows
+            .iter()
+            .filter(|r| matches!(r, BranchRow::Folder { .. }))
+            .collect();
+        assert!(!folders.is_empty());
+        assert!(folders.iter().all(|r| app.log_branch_matched(r).is_empty()));
+
+        // 查询 `in` 并选中 `feature/login`（按它筛选）时留截图：`ma|in`、`log|in` 是部分命中，
+        // 截图能看出分段绘制的接缝。
+        search(&mut app, "in");
+        let rows = app.log_branch_rows();
+        let pos = rows
+            .iter()
+            .position(|r| {
+                matches!(r, BranchRow::Branch { index, .. }
+                    if app.git.branches.get(*index).is_some_and(|b| b.name == "feature/login"))
+            })
+            .expect("no row for feature/login");
+        app.press_log(LogTarget::BranchRow(pos));
+        paint(&mut app);
+        shoot_if_asked(&mut app, &format!("log-branch-marks-{theme}"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

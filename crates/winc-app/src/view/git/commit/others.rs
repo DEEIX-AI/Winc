@@ -669,6 +669,7 @@ fn draw_other_file(
         (text_x, band),
         &parts,
         (file_color(change, p), |_| 1.0),
+        &[],
         clip,
     );
     // 和当前仓库使用相同的名称排版与截断渐隐，底色随这一行的悬停状态变化。

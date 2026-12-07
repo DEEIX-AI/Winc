@@ -163,17 +163,23 @@ pub(super) fn nearest_dirs<'a>(
 
 /// 画文件行名字的各部分 `parts`（见 [`file_parts`]）：文件名用 `color`，后面的目录用小一号的
 /// 淡色；不透明度和 [`draw_dir_parts`] 一样由 `alpha` 给出。返回名字末尾的 x 坐标（逻辑像素）。
+///
+/// `marked` 是第 0 部分（文件名或分支名）里要用强调色标出的字符下标（升序），为空时走原来的
+/// 路径、结果不变：命中的字符改用强调色，其余仍用 `color`，两者都乘上 `alpha` 给的不透明度。
+/// 界面字体不做字距调整，分段依次绘制没有可见缝隙，末尾的 x 与一次画完一致。
 pub(super) fn draw_file_parts<S: AsRef<str>>(
     app: &App,
     frame: &mut Frame<'_>,
     (x, band): (f32, Rect),
     parts: &[S],
     (color, alpha): (Color, impl Fn(usize) -> f32),
+    marked: &[usize],
     clip: Rect,
 ) -> f32 {
     let p = &*app.palette;
     let mut x = x;
     for (k, part) in parts.iter().enumerate() {
+        let part = part.as_ref();
         let (size, ink, start) = if k == 0 {
             (app.fonts.ui, color, x)
         } else {
@@ -181,10 +187,29 @@ pub(super) fn draw_file_parts<S: AsRef<str>>(
         };
         let a = alpha(k);
         let ink = ink.alpha(ink.a * a);
-        x = match (k, a > 0.0) {
-            (0, true) => ui_text(frame, app, start, band, part.as_ref(), ink, clip),
-            (_, true) => ui_text_small(frame, app, start, band, part.as_ref(), ink, clip),
-            (_, false) => start + frame.measure(Font::ui(size), part.as_ref()),
+        // 第 0 部分里命中的字符换成强调色，与快速打开、命令面板一致；`marked` 为空或整段透明时
+        // 走原来的路径（透明时只测量不绘制，见 `draw_dir_parts`）。
+        x = if k == 0 && !marked.is_empty() && a > 0.0 {
+            let accent = p.accent.alpha(p.accent.a * a);
+            let (mut x, mut begin, mut on) = (start, 0, false);
+            for (i, (at, _)) in part.char_indices().enumerate() {
+                let hit = marked.binary_search(&i).is_ok();
+                if hit != on {
+                    if at > begin {
+                        let c = if on { accent } else { ink };
+                        x = ui_text(frame, app, x, band, &part[begin..at], c, clip);
+                    }
+                    (begin, on) = (at, hit);
+                }
+            }
+            let c = if on { accent } else { ink };
+            ui_text(frame, app, x, band, &part[begin..], c, clip)
+        } else {
+            match (k, a > 0.0) {
+                (0, true) => ui_text(frame, app, start, band, part, ink, clip),
+                (_, true) => ui_text_small(frame, app, start, band, part, ink, clip),
+                (_, false) => start + frame.measure(Font::ui(size), part),
+            }
         };
     }
     x
@@ -232,11 +257,15 @@ pub(super) fn crossfade(view: &LabelView) -> (f32, f32) {
 
 /// 画改动行名字过渡中的一帧：旧内容淡出、新内容 `parts` 同时淡入（见 [`crossfade`]），相同的
 /// 前缀只由新内容画一次。返回新内容末尾的 x 坐标（逻辑像素）。
+///
+/// `marked` 是第 0 部分（文件名或分支名）里要用强调色标出的字符下标，只在非目录时生效（见
+/// [`draw_file_parts`]）；目录行忽略它。
 pub(in crate::view::git) fn draw_name<S: AsRef<str>>(
     app: &App,
     frame: &mut Frame<'_>,
     (x, band, folder, color): (f32, Rect, bool, Color),
     (parts, view): (&[S], &LabelView),
+    marked: &[usize],
     clip: Rect,
 ) -> f32 {
     let common = view.common;
@@ -247,7 +276,7 @@ pub(in crate::view::git) fn draw_name<S: AsRef<str>>(
         draw_dir_parts(app, frame, (x, band), &view.old, old, clip);
         draw_dir_parts(app, frame, (x, band), parts, new, clip)
     } else {
-        draw_file_parts(app, frame, (x, band), &view.old, (color, old), clip);
-        draw_file_parts(app, frame, (x, band), parts, (color, new), clip)
+        draw_file_parts(app, frame, (x, band), &view.old, (color, old), marked, clip);
+        draw_file_parts(app, frame, (x, band), parts, (color, new), marked, clip)
     }
 }

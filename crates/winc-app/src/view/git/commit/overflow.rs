@@ -162,7 +162,7 @@ pub(in crate::view) fn draw_commit_overflow(app: &App, frame: &mut Frame<'_>) {
     let clip = Rect::new(spill.x, y, spill.w, COMMIT_ROW);
     let parts = full_parts(&text);
     let style = (x, band, text.folder, text.color);
-    draw_name(app, frame, style, (&parts, &view), clip);
+    draw_name(app, frame, style, (&parts, &view), &[], clip);
 }
 
 /// 绘制鼠标移开后正在收回、还伸在侧栏外面的改动行名字：不响应点击，收回到侧栏边缘时消失。
@@ -235,7 +235,15 @@ pub(in crate::view) fn draw_commit_overflow_closing(app: &App, frame: &mut Frame
         if text.folder {
             draw_dir_parts(app, frame, (x, band), &parts, alpha, clip);
         } else {
-            draw_file_parts(app, frame, (x, band), &parts, (text.color, alpha), clip);
+            draw_file_parts(
+                app,
+                frame,
+                (x, band),
+                &parts,
+                (text.color, alpha),
+                &[],
+                clip,
+            );
         }
     }
 }

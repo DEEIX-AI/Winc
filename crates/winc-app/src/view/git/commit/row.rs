@@ -325,6 +325,7 @@ fn draw_dir_row(
         frame,
         (text_x, band, true, p.text),
         (&parts, &view),
+        &[],
         name_clip,
     );
     if let (Some(strip), Some(targets)) = (actions, targets) {
@@ -481,6 +482,7 @@ fn draw_file_row(
         frame,
         (text_x, band, false, color),
         (&parts, &view),
+        &[],
         name_clip,
     );
     // 放不下的名字和文件树一样在截断处淡出，不在半个字处直接切断；收回途中名字还连着侧栏

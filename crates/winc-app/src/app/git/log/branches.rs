@@ -132,6 +132,51 @@ impl App {
         rows
     }
 
+    /// 分支面板一行 `row` 的名字里，分支搜索命中的字符下标（按这一行画出来的名字算）：画的时候
+    /// 标出来。没有搜索，或者不是分支、标签行时为空。
+    ///
+    /// 下标一律是字符下标，升序、不重复。分支行显示的是完整名的后缀：先只用显示的名字匹配，命中就
+    /// 用它；否则查询跨过了目录、或分散命中有一部分落在目录里，这时按完整名匹配再换算回显示的名字。
+    pub(crate) fn log_branch_matched(&self, row: &BranchRow) -> Vec<usize> {
+        let needle = crate::app::input::palette::needle(self.git.log.branch_filter.text());
+        let matched = crate::app::input::palette::matched;
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        match row {
+            BranchRow::Branch { index, label, .. } => {
+                let full = self
+                    .git
+                    .branches
+                    .get(*index)
+                    .map_or("", |b| b.name.as_str());
+                // 显示的名字本身含查询时，标出的就是它自己的命中（例如查 `in` 时远程 `main` 的
+                // 完整名先命中 `origin`，但叶子 `main` 仍应标出 `in`）。
+                let own = matched(&needle, label);
+                if !own.is_empty() {
+                    return own;
+                }
+                // 查询跨过了目录（如 `feature/lo`），或分散命中有一部分落在目录里（如 `fn`）：
+                // 按完整名匹配，再换算到显示的名字上。
+                if !full.ends_with(label) {
+                    return own;
+                }
+                let offset = full.chars().count().saturating_sub(label.chars().count());
+                matched(&needle, full)
+                    .into_iter()
+                    .filter(|&i| i >= offset)
+                    .map(|i| i - offset)
+                    .collect()
+            }
+            BranchRow::Tag(index) => self
+                .git
+                .tags
+                .get(*index)
+                .map_or_else(Vec::new, |tag| matched(&needle, tag)),
+            _ => Vec::new(),
+        }
+    }
+
     /// 分支面板第 `i` 行的分支（`GitState::branches` 里的）；不是分支的行为 `None`。
     fn log_branch_at(&self, i: usize) -> Option<&winc_editor::git::Branch> {
         match self.log_branch_rows().into_iter().nth(i)? {
