@@ -71,8 +71,11 @@ pub const EDITOR_FIELDS: &[&str] = &[
     "formatOnSave",
 ];
 
-/// 语言服务器、格式化与修复命令条目的键。
+/// 语言服务器与修复命令条目的键。
 pub const TOOL_FIELDS: &[&str] = &["language", "command", "platforms"];
+
+/// 格式化命令条目的键。
+pub const FORMATTER_FIELDS: &[&str] = &["language", "command", "platforms", "formatOnSave"];
 
 /// 片段文件条目的键。
 pub const SNIPPET_FILE_FIELDS: &[&str] = &["language", "path"];

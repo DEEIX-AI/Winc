@@ -170,7 +170,7 @@
         "formatters": {
           "description": "Formatter commands that read the document on standard input.",
           "type": "array",
-          "items": { "$ref": "#/$defs/tool" }
+          "items": { "$ref": "#/$defs/formatter" }
         },
         "fixers": {
           "description": "Fixer commands that read the document on standard input.",
@@ -372,6 +372,29 @@
         "platforms": {
           "description": "Systems the tool runs on.",
           "$ref": "#/$defs/platforms"
+        }
+      }
+    },
+    "formatter": {
+      "type": "object",
+      "required": ["language", "command"],
+      "properties": {
+        "language": {
+          "description": "Identifier of the language the formatter serves.",
+          "$ref": "#/$defs/identifier"
+        },
+        "command": {
+          "description": "Command line. It may contain ${setting:key}.",
+          "type": "string",
+          "minLength": 1
+        },
+        "platforms": {
+          "description": "Systems the formatter runs on.",
+          "$ref": "#/$defs/platforms"
+        },
+        "formatOnSave": {
+          "description": "Whether documents of the language are formatted when saved, the same as editor.formatOnSave of the language.",
+          "type": "boolean"
         }
       }
     },

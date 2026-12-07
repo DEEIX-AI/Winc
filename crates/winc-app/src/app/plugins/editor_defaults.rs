@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use winc_config::plugin::EditorDefaults;
+use winc_config::plugin::{EditorDefaults, Platform};
 use winc_editor::Document;
 use winc_syntax::Language;
 
@@ -15,7 +15,8 @@ pub(super) type EditorTable = BTreeMap<&'static str, EditorDefaults>;
 /// 把插件 `plugin` 为各语言给出的编辑器默认值并入 `table`。
 ///
 /// `own` 是该插件在本窗口生效的语言定义，`lookup` 按标识查找本窗口的语言，`indented` 是指定了
-/// 缩进单位的插件语言。同一语言的同一项已由先处理的条目给出时，后一条目的该项不生效并记入
+/// 缩进单位的插件语言。可在本机运行的格式化命令条目中的 `formatOnSave` 视为该语言的
+/// `editor.formatOnSave`。同一语言的同一项已由先处理的条目给出时，后一条目的该项不生效并记入
 /// `problems`。插件按标识的字典序处理，因此字典序在前的插件生效。指定了缩进单位的语言不采用
 /// `insertSpaces`。
 pub(super) fn add(
@@ -29,14 +30,15 @@ pub(super) fn add(
     let defined = plugin.definitions.iter().filter_map(|spec| {
         let id = spec.definition.id.as_str();
         let language = own.iter().copied().find(|language| language.id == id)?;
-        Some((language, &spec.editor))
+        Some((language, spec.editor.clone()))
     });
     let added = (plugin.languages.iter())
-        .filter_map(|files| Some((lookup(&files.language)?, &files.editor)));
+        .filter_map(|files| Some((lookup(&files.language)?, files.editor.clone())));
+    let formatted = formatter_defaults(plugin)
+        .filter_map(|(language, defaults)| Some((lookup(language)?, defaults)));
     // 本插件已给出的项，用来区分插件内的重复与插件之间的冲突。
     let mut given_here = EditorTable::new();
-    for (language, given) in defined.chain(added) {
-        let mut defaults = given.clone();
+    for (language, mut defaults) in defined.chain(added).chain(formatted) {
         if has_indent_unit(language, indented) {
             defaults.insert_spaces = None;
         }
@@ -55,6 +57,21 @@ pub(super) fn add(
             });
         }
     }
+}
+
+/// 返回插件 `plugin` 中可在本机运行、写了 `formatOnSave` 的格式化命令条目给出的编辑器默认值，
+/// 与条目的语言标识成对。
+fn formatter_defaults(plugin: &Plugin) -> impl Iterator<Item = (&str, EditorDefaults)> {
+    (plugin.formatters.iter())
+        .filter(|tool| tool.platforms.contains(Platform::LOCAL))
+        .filter_map(|tool| {
+            let format_on_save = Some(tool.format_on_save?);
+            let defaults = EditorDefaults {
+                format_on_save,
+                ..EditorDefaults::default()
+            };
+            Some((tool.language.as_str(), defaults))
+        })
 }
 
 /// 语言是否指定了缩进单位。插件语言按清单和语法定义判断，内置语言的缩进单位与纯文本不同时
@@ -106,15 +123,24 @@ impl App {
     pub(super) fn editor_default_languages(&self, plugin: &Plugin) -> Vec<String> {
         let defined = (plugin.definitions.iter())
             .filter(|spec| !spec.editor.is_empty())
-            .map(|spec| spec.definition.name.clone());
+            .map(|spec| spec.definition.id.as_str());
         let added = (plugin.languages.iter())
             .filter(|files| !files.editor.is_empty())
-            .map(|files| match self.editor.find_language(&files.language) {
-                Some(language) => language.name.to_owned(),
-                None => files.language.clone(),
-            });
+            .map(|files| files.language.as_str());
+        let formatted = formatter_defaults(plugin).map(|(language, _)| language);
+        let name = |id: &str| {
+            let own = plugin
+                .definitions
+                .iter()
+                .find(|spec| spec.definition.id == id);
+            match (own, self.editor.find_language(id)) {
+                (Some(spec), _) => spec.definition.name.clone(),
+                (None, Some(language)) => language.name.to_owned(),
+                (None, None) => id.to_owned(),
+            }
+        };
         let mut names: Vec<String> = Vec::new();
-        for name in defined.chain(added) {
+        for name in defined.chain(added).chain(formatted).map(name) {
             if !names.contains(&name) {
                 names.push(name);
             }

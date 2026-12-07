@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use crate::{Json, compare_versions};
 
 use issue::{
-    Expected, Found, Issue, Reason, Report, optional_string, strings, text_field, unknown_keys,
+    Expected, Found, Issue, Reason, Report, optional_bool, optional_string, strings, text_field,
+    unknown_keys,
 };
 use scope::{Scope, ToolKind};
 
@@ -130,6 +131,8 @@ pub struct Tool {
     pub command: String,
     /// 工具可运行的系统。
     pub platforms: Platforms,
+    /// 格式化命令条目要求该语言保存时是否先格式化（`formatOnSave`），其他条目为 `None`。
+    pub format_on_save: Option<bool>,
 }
 
 impl Plugin {
@@ -296,16 +299,27 @@ impl Plugin {
             settings: &self.settings,
             inputs: &self.inputs,
         };
-        let tool =
-            |kind| move |item: &Json, notes: &mut Vec<Issue>| tool(item, &scope, kind, notes);
+        let tool = |kind, fields| {
+            move |item: &Json, notes: &mut Vec<Issue>| tool(item, &scope, kind, fields, notes)
+        };
         let language_servers = items(
             contributes,
             "languageServers",
             report,
-            tool(ToolKind::Server),
+            tool(ToolKind::Server, keys::TOOL_FIELDS),
         );
-        let formatters = items(contributes, "formatters", report, tool(ToolKind::Formatter));
-        let fixers = items(contributes, "fixers", report, tool(ToolKind::Formatter));
+        let formatters = items(
+            contributes,
+            "formatters",
+            report,
+            tool(ToolKind::Formatter, keys::FORMATTER_FIELDS),
+        );
+        let fixers = items(
+            contributes,
+            "fixers",
+            report,
+            tool(ToolKind::Formatter, keys::TOOL_FIELDS),
+        );
         let snippets = items(contributes, "snippets", report, SnippetFile::parse);
         let keybindings = items(contributes, "keybindings", report, |item, notes| {
             Keybinding::parse(item, &scope, notes)
@@ -585,14 +599,15 @@ fn check_file_names(names: &[String]) -> Result<(), Issue> {
     Ok(())
 }
 
-/// 解析语言服务器、格式化或修复命令条目。
+/// 解析语言服务器、格式化或修复命令条目，`fields` 是条目可用的键。
 fn tool(
     item: &Json,
     scope: &Scope<'_>,
     kind: ToolKind,
+    fields: &'static [&'static str],
     notes: &mut Vec<Issue>,
 ) -> Result<Tool, Issue> {
-    notes.extend(unknown_keys(item, keys::TOOL_FIELDS));
+    notes.extend(unknown_keys(item, fields));
     let language = language_field(item, "language")?;
     let mut command = text_field(item, "command")?;
     if kind == ToolKind::Formatter {
@@ -605,10 +620,16 @@ fn tool(
     scope
         .permitted(&command, false, platforms)
         .map_err(|issue| issue.at("command"))?;
+    let format_on_save = if fields.contains(&"formatOnSave") {
+        optional_bool(item, "formatOnSave")?
+    } else {
+        None
+    };
     Ok(Tool {
         language,
         command,
         platforms,
+        format_on_save,
     })
 }
 

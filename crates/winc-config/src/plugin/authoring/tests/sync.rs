@@ -179,6 +179,7 @@ fn schema_objects_list_exactly_the_keys_the_parser_accepts() {
         ),
         ("editor", sorted(EDITOR_FIELDS), true),
         ("tool", sorted(TOOL_FIELDS), false),
+        ("formatter", sorted(FORMATTER_FIELDS), false),
         ("snippetFile", sorted(SNIPPET_FILE_FIELDS), false),
         ("keybinding", sorted(KEYBINDING_FIELDS), false),
         ("command", sorted(COMMAND_FIELDS), false),
