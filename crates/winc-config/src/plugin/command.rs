@@ -287,11 +287,13 @@ impl Command {
         for (name, value) in &self.run.env {
             scope
                 .command_references(value, true)
+                .and_then(|()| no_plugin_dir(value))
                 .map_err(|issue| issue.at(name).at("env"))?;
         }
         if let CommandOutput::Open { path } = &self.output {
             let at = |issue: Issue| issue.at("path").at("output");
             scope.command_references(path, false).map_err(at)?;
+            no_plugin_dir(path).map_err(at)?;
             absolute_first(path, scope).map_err(at)?;
         }
         Ok(())
@@ -425,6 +427,17 @@ impl CommandOutput {
     }
 }
 
+/// 插件目录只能用于 `command`、`args` 与 `cwd`。环境变量和输出路径中的插件目录会让权限之外的
+/// 插件文件参与运行，例如经 `PATH` 找到插件自带的同名程序。
+fn no_plugin_dir(text: &str) -> Result<(), Issue> {
+    let found = references(text)
+        .any(|(_, reference)| reference == Some(Reference::Context(ContextVariable::PluginDir)));
+    if found {
+        return Err(Issue::from(Reason::PluginDirField).marking("${plugin:dir}"));
+    }
+    Ok(())
+}
+
 /// 展开为绝对路径的变量只能写在 `output.path` 的开头。
 fn absolute_first(path: &str, scope: &Scope<'_>) -> Result<(), Issue> {
     let mut first = true;
@@ -436,10 +449,7 @@ fn absolute_first(path: &str, scope: &Scope<'_>) -> Result<(), Issue> {
         let absolute = match reference {
             Reference::Context(variable) => matches!(
                 variable,
-                ContextVariable::FilePath
-                    | ContextVariable::FileDir
-                    | ContextVariable::ProjectRoot
-                    | ContextVariable::PluginDir
+                ContextVariable::FilePath | ContextVariable::FileDir | ContextVariable::ProjectRoot
             ),
             Reference::Nearest(_) => true,
             Reference::Setting(key) => scope.setting(key).is_some_and(Setting::is_path),

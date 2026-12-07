@@ -301,6 +301,8 @@ pub(crate) enum Reason {
     PermissionVariable(String),
     /// `${file:nearest:<name>}` 中的名称不是单个文件或目录名。
     BadNearest(String),
+    /// `${plugin:dir}` 写在 `command`、`args` 与 `cwd` 之外的字段中。
+    PluginDirField,
     /// 引用的问题模式名称未定义，另附可用的名称。
     UnknownPattern(String, String),
     /// `winc:` 之后不是内置图标的名称。
@@ -749,6 +751,7 @@ impl Reason {
                 key = key,
                 value = quoted(value)
             ),
+            Self::PluginDirField => t!("config-plugin-plugin-dir-field", key = key),
             Self::PermissionVariable(value) => t!(
                 "config-plugin-permission-variable",
                 key = key,

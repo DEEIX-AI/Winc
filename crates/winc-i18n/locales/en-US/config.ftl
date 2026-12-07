@@ -184,6 +184,7 @@ config-plugin-menu-icon = { $key } must be a built-in icon such as "winc:run"
 config-plugin-unknown-pattern = { $key } refers to problem pattern { $value }, which is not defined. Available: { $names }
 config-plugin-bad-nearest = { $key } looks for { $value }, which is not a single file or folder name
 config-plugin-permission-variable = { $key } uses { $value }, but a permission can only use { "${plugin:dir}" }
+config-plugin-plugin-dir-field = { $key } uses { "${plugin:dir}" }, which only "command", "args" and "cwd" can use
 config-plugin-direct-arguments = { $key } is { $value }, but with "shell": false it names only the program. Put the arguments in "args"
 config-plugin-uncovered-command = { $field }: Permission does not cover { $command }
 config-plugin-save-conflict = { $key } cannot be used when "{ $other }" is { $value }
