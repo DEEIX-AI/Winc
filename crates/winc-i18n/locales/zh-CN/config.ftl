@@ -97,6 +97,7 @@ config-label-lines = 行数
 config-label-contrast = 对比度
 
 config-plugin-invalid = 插件字段无效：{ $field }
+config-plugin-syntax = plugin.json 不是有效的 JSONC，第 { $line } 行第 { $column } 列：{ $reason }
 config-plugin-unknown-permission = 未知的插件权限：{ $permission }
 config-plugin-invalid-entry = { $field } 的第 { $index } 项无效
 config-plugin-invalid-command-field = 第 { $index } 个命令条目的 { $field } 字段无效
@@ -120,3 +121,15 @@ config-plugin-locale-size = 语言文件 { $file } 超过 { $limit } 字节
 config-plugin-locale-missing-key = 缺少语言键：{ $key }
 config-plugin-locale-blank = { $key } 的译文为空白，已改为显示引用
 config-plugin-locale-too-long = { $key } 的译文超过 { $limit } 个字符，已改为显示引用
+
+config-json-expected-value = 此处应为一个值
+config-json-expected-key = 此处应为带引号的键
+config-json-expected-colon = 键之后应为冒号
+config-json-expected-comma-brace = 此处应为逗号或右花括号
+config-json-expected-comma-bracket = 此处应为逗号或右方括号
+config-json-unclosed-string = 字符串没有结束引号
+config-json-bad-escape = 字符串中的转义无效
+config-json-bad-number = 数字无效
+config-json-unclosed-comment = 块注释没有结束
+config-json-trailing = 文档结束后还有多余的内容
+config-json-too-deep = 嵌套层数过多

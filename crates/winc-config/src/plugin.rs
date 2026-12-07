@@ -134,8 +134,14 @@ impl Plugin {
     ///
     /// 清单不是对象，或标识、名称、版本范围、权限等公共字段不合法时返回错误。
     pub fn parse(text: &str, winc_version: &str) -> Result<Self, String> {
-        let (root, _) = Json::parse_jsonc(text)
-            .ok_or_else(|| t!("config-plugin-invalid", field = "plugin.json"))?;
+        let (root, _) = Json::parse_jsonc_detailed(text).map_err(|error| {
+            t!(
+                "config-plugin-syntax",
+                reason = error.kind.text(),
+                line = error.line,
+                column = error.column
+            )
+        })?;
         Self::from_json(&root, winc_version)
     }
 

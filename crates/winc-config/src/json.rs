@@ -42,6 +42,15 @@ impl Json {
     ///
     /// 文本格式错误时返回从 1 开始的行号。
     pub(crate) fn parse_jsonc_with_line(text: &str) -> Result<(Json, bool), usize> {
+        Self::parse_jsonc_detailed(text).map_err(|error| error.line)
+    }
+
+    /// 解析 JSONC 文本，并在失败时报告位置与原因。
+    ///
+    /// # Errors
+    ///
+    /// 文本格式错误时返回解析停下的位置与原因。
+    pub(crate) fn parse_jsonc_detailed(text: &str) -> Result<(Json, bool), JsonError> {
         let (value, parser) = Self::parse_jsonc_in(text, None)?;
         Ok((value, parser.comments))
     }
@@ -53,7 +62,8 @@ impl Json {
     /// 文本格式错误或顶层不是对象时返回从 1 开始的行号。
     pub(crate) fn object_layout(text: &str) -> Result<ObjectLayout, usize> {
         let bom = if text.starts_with('\u{feff}') { 3 } else { 0 };
-        let (value, parser) = Self::parse_jsonc_in(text, Some(ObjectLayout::default()))?;
+        let (value, parser) = Self::parse_jsonc_in(text, Some(ObjectLayout::default()))
+            .map_err(|error| error.line)?;
         let (Json::Object(_), Some(mut layout)) = (value, parser.layout) else {
             return Err(1);
         };
@@ -69,21 +79,36 @@ impl Json {
     fn parse_jsonc_in(
         text: &str,
         layout: Option<ObjectLayout>,
-    ) -> Result<(Json, Parser<'_>), usize> {
-        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    ) -> Result<(Json, Parser<'_>), JsonError> {
+        let bom = if text.starts_with('\u{feff}') { 3 } else { 0 };
+        let text = &text[bom..];
         let mut parser = Parser::new(text, true);
         parser.layout = layout;
-        let value = parser.document().ok_or_else(|| {
-            text.as_bytes()[..parser.pos]
+        let Some(value) = parser.document() else {
+            let (pos, kind) = parser
+                .error
+                .unwrap_or((parser.pos, JsonErrorKind::ExpectedValue));
+            let before = &text.as_bytes()[..pos];
+            let breaks = before
                 .iter()
                 .enumerate()
                 .filter(|&(index, byte)| {
                     *byte == b'\n'
                         || (*byte == b'\r' && text.as_bytes().get(index + 1) != Some(&b'\n'))
                 })
-                .count()
-                + 1
-        })?;
+                .count();
+            let start = before
+                .iter()
+                .rposition(|byte| matches!(byte, b'\n' | b'\r'))
+                .map_or(0, |at| at + 1);
+            let column = text.get(start..pos).map_or(0, |part| part.chars().count());
+            return Err(JsonError {
+                line: breaks + 1,
+                column: column + 1,
+                offset: pos + bom,
+                kind,
+            });
+        };
         Ok((value, parser))
     }
 
@@ -297,6 +322,66 @@ pub(crate) fn quote_into(out: &mut String, text: &str) {
     out.push('"');
 }
 
+/// JSONC 文本无法解析的原因。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JsonErrorKind {
+    /// 此处应为一个值。
+    ExpectedValue,
+    /// 此处应为带引号的键。
+    ExpectedKey,
+    /// 键之后应为冒号。
+    ExpectedColon,
+    /// 对象成员之后应为逗号或右花括号。
+    ExpectedCommaOrBrace,
+    /// 数组元素之后应为逗号或右方括号。
+    ExpectedCommaOrBracket,
+    /// 字符串没有结束。
+    UnclosedString,
+    /// 字符串中的转义无效。
+    BadEscape,
+    /// 数字无效。
+    BadNumber,
+    /// 块注释没有结束。
+    UnclosedComment,
+    /// 文档结束后还有内容。
+    Trailing,
+    /// 嵌套层数超过上限。
+    TooDeep,
+}
+
+impl JsonErrorKind {
+    /// 返回界面上显示的原因。
+    pub(crate) fn text(self) -> &'static str {
+        use winc_i18n::t;
+        match self {
+            Self::ExpectedValue => t!("config-json-expected-value"),
+            Self::ExpectedKey => t!("config-json-expected-key"),
+            Self::ExpectedColon => t!("config-json-expected-colon"),
+            Self::ExpectedCommaOrBrace => t!("config-json-expected-comma-brace"),
+            Self::ExpectedCommaOrBracket => t!("config-json-expected-comma-bracket"),
+            Self::UnclosedString => t!("config-json-unclosed-string"),
+            Self::BadEscape => t!("config-json-bad-escape"),
+            Self::BadNumber => t!("config-json-bad-number"),
+            Self::UnclosedComment => t!("config-json-unclosed-comment"),
+            Self::Trailing => t!("config-json-trailing"),
+            Self::TooDeep => t!("config-json-too-deep"),
+        }
+    }
+}
+
+/// JSONC 文本无法解析的位置与原因。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct JsonError {
+    /// 行号，从 1 开始。
+    pub line: usize,
+    /// 列号，按 Unicode 标量计，从 1 开始。
+    pub column: usize,
+    /// 原文中的字节偏移，含开头的 BOM。
+    pub offset: usize,
+    /// 原因。
+    pub kind: JsonErrorKind,
+}
+
 /// 解析允许的最大嵌套层数（层）。
 ///
 /// 超过时按格式错误处理：解析是递归的，一长串 `[` 会耗尽调用栈，导致进程中止，使未保存的内容丢失。
@@ -331,6 +416,8 @@ struct Parser<'a> {
     comments: bool,
     /// 不为空时记录顶层对象的位置。
     layout: Option<ObjectLayout>,
+    /// 最先发现的错误的位置与原因。
+    error: Option<(usize, JsonErrorKind)>,
 }
 
 impl<'a> Parser<'a> {
@@ -342,7 +429,16 @@ impl<'a> Parser<'a> {
             jsonc,
             comments: false,
             layout: None,
+            error: None,
         }
+    }
+
+    /// 在当前位置记下错误原因并返回 `None`。已记下的错误保持不变。
+    fn fail<T>(&mut self, kind: JsonErrorKind) -> Option<T> {
+        if self.error.is_none() {
+            self.error = Some((self.pos, kind));
+        }
+        None
     }
 
     /// 解析整个文本：一个值，前后只能有空白（JSONC 还可以有注释）。
@@ -352,7 +448,10 @@ impl<'a> Parser<'a> {
         self.skip_whitespace();
 
         // 后面还有别的内容说明文件里有多个顶层值或注释，按格式错误处理。
-        (self.pos == self.bytes.len()).then_some(value)
+        if self.pos != self.bytes.len() {
+            return self.fail(JsonErrorKind::Trailing);
+        }
+        Some(value)
     }
 
     fn peek(&self) -> Option<u8> {
@@ -378,6 +477,9 @@ impl<'a> Parser<'a> {
                 None
             };
             let Some(end) = end else {
+                if self.jsonc && rest.starts_with(b"/*") {
+                    self.fail::<()>(JsonErrorKind::UnclosedComment);
+                }
                 return;
             };
             self.pos += end;
@@ -399,7 +501,7 @@ impl<'a> Parser<'a> {
     fn value(&mut self) -> Option<Json> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
-            return None;
+            return self.fail(JsonErrorKind::TooDeep);
         }
         let value = self.value_inner();
         self.depth -= 1;
@@ -408,15 +510,15 @@ impl<'a> Parser<'a> {
 
     fn value_inner(&mut self) -> Option<Json> {
         self.skip_whitespace();
-        match self.peek()? {
-            b'{' => self.object(),
-            b'[' => self.array(),
-            b'"' => self.string().map(Json::String),
-            b't' => self.literal("true", Json::Bool(true)),
-            b'f' => self.literal("false", Json::Bool(false)),
-            b'n' => self.literal("null", Json::Null),
-            b'-' | b'0'..=b'9' => self.number(),
-            _ => None,
+        match self.peek() {
+            Some(b'{') => self.object(),
+            Some(b'[') => self.array(),
+            Some(b'"') => self.string().map(Json::String),
+            Some(b't') => self.literal("true", Json::Bool(true)),
+            Some(b'f') => self.literal("false", Json::Bool(false)),
+            Some(b'n') => self.literal("null", Json::Null),
+            Some(b'-' | b'0'..=b'9') => self.number(),
+            _ => self.fail(JsonErrorKind::ExpectedValue),
         }
     }
 
@@ -425,7 +527,7 @@ impl<'a> Parser<'a> {
             self.pos += word.len();
             return Some(value);
         }
-        None
+        self.fail(JsonErrorKind::ExpectedValue)
     }
 
     fn object(&mut self) -> Option<Json> {
@@ -449,13 +551,16 @@ impl<'a> Parser<'a> {
         loop {
             self.skip_whitespace();
             let start = self.pos;
+            if self.peek() != Some(b'"') {
+                return self.fail(JsonErrorKind::ExpectedKey);
+            }
             let key = self.string()?;
             if top && let Some(layout) = &mut self.layout {
                 layout.keys.push((key.clone(), start));
             }
             self.skip_whitespace();
             if self.peek() != Some(b':') {
-                return None;
+                return self.fail(JsonErrorKind::ExpectedColon);
             }
             self.pos += 1;
             let value = self.value()?;
@@ -465,8 +570,8 @@ impl<'a> Parser<'a> {
             }
 
             self.skip_whitespace();
-            match self.peek()? {
-                b',' => {
+            match self.peek() {
+                Some(b',') => {
                     self.pos += 1;
                     let after = self.pos;
                     if self.trailing_comma(b'}') {
@@ -478,14 +583,14 @@ impl<'a> Parser<'a> {
                         return Some(Json::Object(map));
                     }
                 }
-                b'}' => {
+                Some(b'}') => {
                     if top && let Some(layout) = &mut self.layout {
                         layout.close = self.pos;
                     }
                     self.pos += 1;
                     return Some(Json::Object(map));
                 }
-                _ => return None,
+                _ => return self.fail(JsonErrorKind::ExpectedCommaOrBrace),
             }
         }
     }
@@ -503,18 +608,18 @@ impl<'a> Parser<'a> {
         loop {
             items.push(self.value()?);
             self.skip_whitespace();
-            match self.peek()? {
-                b',' => {
+            match self.peek() {
+                Some(b',') => {
                     self.pos += 1;
                     if self.trailing_comma(b']') {
                         return Some(Json::Array(items));
                     }
                 }
-                b']' => {
+                Some(b']') => {
                     self.pos += 1;
                     return Some(Json::Array(items));
                 }
-                _ => return None,
+                _ => return self.fail(JsonErrorKind::ExpectedCommaOrBracket),
             }
         }
     }
@@ -523,19 +628,27 @@ impl<'a> Parser<'a> {
         if self.peek() != Some(b'"') {
             return None;
         }
+        let start = self.pos;
         self.pos += 1;
 
         let mut out = String::new();
         loop {
-            let byte = self.peek()?;
+            let Some(byte) = self.peek() else {
+                self.pos = start;
+                return self.fail(JsonErrorKind::UnclosedString);
+            };
             match byte {
                 b'"' => {
                     self.pos += 1;
                     return Some(out);
                 }
                 b'\\' => {
+                    let at = self.pos;
                     self.pos += 1;
-                    let escape = self.peek()?;
+                    let Some(escape) = self.peek() else {
+                        self.pos = start;
+                        return self.fail(JsonErrorKind::UnclosedString);
+                    };
                     self.pos += 1;
                     match escape {
                         b'"' => out.push('"'),
@@ -546,8 +659,17 @@ impl<'a> Parser<'a> {
                         b'n' => out.push('\n'),
                         b'r' => out.push('\r'),
                         b't' => out.push('\t'),
-                        b'u' => out.push(self.unicode_escape()?),
-                        _ => return None,
+                        b'u' => match self.unicode_escape() {
+                            Some(c) => out.push(c),
+                            None => {
+                                self.pos = at;
+                                return self.fail(JsonErrorKind::BadEscape);
+                            }
+                        },
+                        _ => {
+                            self.pos = at;
+                            return self.fail(JsonErrorKind::BadEscape);
+                        }
                     }
                 }
                 // 连续复制到下一个引号或反斜杠为止。这两个字符都是 ASCII，输入又来自 `&str`，
@@ -627,7 +749,13 @@ impl<'a> Parser<'a> {
         }
 
         let text = std::str::from_utf8(self.bytes.get(start..self.pos)?).ok()?;
-        text.parse().ok().map(Json::Number)
+        match text.parse() {
+            Ok(number) => Some(Json::Number(number)),
+            Err(_) => {
+                self.pos = start;
+                self.fail(JsonErrorKind::BadNumber)
+            }
+        }
     }
 }
 

@@ -97,6 +97,7 @@ config-label-lines = line count
 config-label-contrast = contrast
 
 config-plugin-invalid = Invalid plugin field: { $field }
+config-plugin-syntax = plugin.json is not valid JSONC at line { $line }, column { $column }: { $reason }
 config-plugin-unknown-permission = Unknown plugin permission: { $permission }
 config-plugin-invalid-entry = Invalid entry { $index } in { $field }
 config-plugin-invalid-command-field = Invalid { $field } in command entry { $index }
@@ -120,3 +121,15 @@ config-plugin-locale-size = Locale file { $file } exceeds { $limit } bytes
 config-plugin-locale-missing-key = Missing locale key: { $key }
 config-plugin-locale-blank = The translation of { $key } is blank, so the reference is shown instead
 config-plugin-locale-too-long = The translation of { $key } is longer than { $limit } characters, so the reference is shown instead
+
+config-json-expected-value = expected a value
+config-json-expected-key = expected a quoted key
+config-json-expected-colon = expected a colon after the key
+config-json-expected-comma-brace = expected a comma or a closing brace
+config-json-expected-comma-bracket = expected a comma or a closing bracket
+config-json-unclosed-string = the string has no closing quote
+config-json-bad-escape = invalid escape sequence in a string
+config-json-bad-number = invalid number
+config-json-unclosed-comment = the block comment is not closed
+config-json-trailing = unexpected content after the end of the document
+config-json-too-deep = nesting is too deep
