@@ -204,3 +204,39 @@ fn same_id_commands_with_mutually_exclusive_conditions_coexist() {
         ]]
     );
 }
+
+#[test]
+fn tool_commands_expand_home_in_path_settings() {
+    let tools = manifest(
+        "tools",
+        r#"{
+            "settings":[{"key":"path","title":"Path","type":"file","default":"~/bin/ruff"}],
+            "formatters":[{"language":"python","command":"${setting:path} format -"}]
+        }"#,
+    );
+    let plugins = Plugins {
+        catalog: Some(Arc::new(PluginCatalog {
+            folder: PathBuf::new(),
+            locale: crate::current_locale(),
+            plugins: vec![tools],
+            problem: None,
+        })),
+        on: vec![PluginStatus::On],
+        ..Plugins::default()
+    };
+    let mut state = State::default();
+    state.approve_plugin("tools", "1.0.0", &[Permission::Process]);
+    let (active, notes, _) =
+        Contributions::collect(&plugins, &Config::default(), &state, Some(Platform::LOCAL));
+    assert_eq!(notes, [Vec::<String>::new()]);
+    let (command, _) = active
+        .tool(Task::Format, "python", Some(Platform::LOCAL))
+        .unwrap();
+    let home = std::env::home_dir().unwrap();
+    let ruff = plugin::expand_home("~/bin/ruff", home.to_str().unwrap());
+    assert!(!ruff.starts_with('~'));
+    assert_eq!(
+        winc_config::split_tool_command(command, None).unwrap(),
+        [ruff.as_str(), "format", "-"]
+    );
+}
