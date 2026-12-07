@@ -274,14 +274,6 @@ fn sample() -> State {
         badges: Vec::new(),
         tool_choices: vec![(PathBuf::from("/a/项目"), true)],
         approved_commands: vec![(PathBuf::from("/a/项目/.winc"), "rustfmt \"$FILE\"".into())],
-        approved_plugins: BTreeMap::from([(
-            "acme.zig".into(),
-            PluginApproval {
-                version: "1.0.0".into(),
-                declared: vec![crate::plugin::Permission::Process],
-                granted: vec![],
-            },
-        )]),
         plugin_sources: BTreeMap::from([(
             "acme.zig".into(),
             PluginSource {
@@ -290,12 +282,14 @@ fn sample() -> State {
                 path: Some("zig".into()),
             },
         )]),
-        plugin_trees: BTreeMap::new(),
-        plugin_updates: Default::default(),
         plugin_inputs: Vec::new(),
         trusted_repos: vec![(PathBuf::from("/a/项目"), u64::MAX - 1)],
         remote_keys: Vec::new(),
+        ..State::default()
     };
+    let process = [crate::plugin::Permission::Process];
+    state.approve_plugin("acme.zig", "1.0.0", &process);
+    state.set_plugin_grant("acme.zig", "1.0.0", &process, &process[0], false);
     state.set_remote_key("me@devbox:2200", "~/.ssh/工作 key");
     state.set_remote_key("build", "/keys/build");
     assert!(state.claim_plugin_update_check(1_765_000_000, 86_400));
