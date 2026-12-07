@@ -34,18 +34,18 @@ impl PluginWatch {
             crate::app::plugins::cleanup_stale_temps(&dir);
             let dev = dev_dirs;
             // 每个目标单独登记，避免共用上级目录时互相解除监视。
-            let mut watches: Vec<_> = std::iter::once(&dir)
-                .chain(&dev)
-                .map(|path| {
+            let mut watches: Vec<_> = std::iter::once((&dir, true))
+                .chain(dev.iter().map(|path| (path, false)))
+                .map(|(path, root)| {
                     let path = watch_path(path);
                     let event_dir = path.clone();
                     let notify = notify.clone();
                     let watcher = RecommendedWatcher::new(
                         move |event: notify::Result<notify::Event>| {
-                            if event
-                                .as_ref()
-                                .is_ok_and(|event| !theme_watch::theme_event(&event_dir, event))
-                            {
+                            if event.as_ref().is_ok_and(|event| {
+                                !theme_watch::theme_event(&event_dir, event)
+                                    || (root && only_temp(&event_dir, event))
+                            }) {
                                 return;
                             }
                             let _ = notify.try_send(());
@@ -113,6 +113,22 @@ impl Drop for PluginWatch {
         self.stop.store(true, Ordering::Release);
         let _ = self.wake.try_send(());
     }
+}
+
+/// 事件是否只涉及插件目录 `dir` 中的临时目录：克隆的仓库和安装的中间内容不改变已安装的插件，
+/// 安装最后移入插件目录时另有事件。
+fn only_temp(dir: &Path, event: &notify::Event) -> bool {
+    !event.need_rescan()
+        && !event.paths.is_empty()
+        && event.paths.iter().all(|path| {
+            let mut parts = path
+                .strip_prefix(dir)
+                .into_iter()
+                .flat_map(Path::components);
+            parts.next().is_some_and(|first| {
+                (first.as_os_str().to_string_lossy()).starts_with(crate::app::plugins::TEMP_PREFIX)
+            })
+        })
 }
 
 fn watch_path(path: &Path) -> PathBuf {

@@ -9,7 +9,8 @@ use super::sources::{self, Candidate, PluginFound};
 use super::*;
 use crate::layout::PluginDoc;
 
-pub(super) const TEMP_PREFIX: &str = "~winc-plugin-";
+/// 插件目录中临时目录名称的前缀：克隆的仓库和安装时的中间内容。
+pub(crate) const TEMP_PREFIX: &str = "~winc-plugin-";
 const TEMP_LOCK: &str = ".winc-lock";
 const KEEP_MARKER: &str = ".winc-keep";
 
