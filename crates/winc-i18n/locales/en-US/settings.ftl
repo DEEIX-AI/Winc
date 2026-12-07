@@ -628,6 +628,7 @@ settings-plugin-install = Add Plugin
 settings-plugin-search = Search Plugins
 settings-plugin-installed = Installed
 settings-plugin-installed-count = Installed ({ $count })
+settings-plugin-installed-filtered = Installed ({ $shown } / { $total })
 settings-plugin-no-matches = No matching plugins
 settings-plugins-open-folder = Open Plugins Folder
 settings-plugins-empty = Install a plugin or place its folder in the plugins folder.

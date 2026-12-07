@@ -244,12 +244,15 @@ impl Listed {
         if title != t!("settings-plugin-installed") {
             return Cow::Borrowed(title);
         }
-        let count = if self.plugin_filter.is_empty() {
-            self.plugins
+        Cow::Owned(if self.plugin_filter.is_empty() {
+            t!("settings-plugin-installed-count", count = self.plugins)
         } else {
-            self.installed_matches.len()
-        };
-        Cow::Owned(t!("settings-plugin-installed-count", count = count))
+            t!(
+                "settings-plugin-installed-filtered",
+                shown = self.installed_matches.len(),
+                total = self.plugins
+            )
+        })
     }
 
     /// 按开关的当前状态重新排列已安装插件行。

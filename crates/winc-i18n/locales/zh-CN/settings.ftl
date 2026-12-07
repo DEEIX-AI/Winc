@@ -625,6 +625,7 @@ settings-plugin-install = 添加插件
 settings-plugin-search = 搜索插件
 settings-plugin-installed = 已安装
 settings-plugin-installed-count = 已安装（{ $count }）
+settings-plugin-installed-filtered = 已安装（{ $shown } / { $total }）
 settings-plugin-no-matches = 没有匹配的插件
 settings-plugins-open-folder = 打开插件目录
 settings-plugins-empty = 请安装插件，或将插件文件夹放入插件目录。
