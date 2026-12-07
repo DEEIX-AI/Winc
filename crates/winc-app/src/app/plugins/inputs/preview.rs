@@ -94,3 +94,16 @@ impl PluginInputDialog {
         Some(line)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::quoted;
+
+    #[test]
+    fn quoted_arguments_escape_inner_quotes_and_the_backslashes_before_them() {
+        assert_eq!(quoted("plain".into()), "plain");
+        assert_eq!(quoted(r#"a"b"#.into()), r#""a\"b""#);
+        assert_eq!(quoted(r#"a\"b c"#.into()), r#""a\\\"b c""#);
+        assert_eq!(quoted(r"C:\My Tools\".into()), r#""C:\My Tools\\""#);
+    }
+}
