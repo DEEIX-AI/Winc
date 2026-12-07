@@ -58,7 +58,7 @@ pub enum PluginOperation {
         id: String,
         source: Option<PluginSource>,
     },
-    /// 已移除插件，参数是清单中的标识、插件目录与是否为开发插件。
+    /// 已移除插件，参数是按其删除记录的插件标识、插件目录与是否为开发插件。
     Removed {
         id: Option<String>,
         folder: PathBuf,
@@ -630,10 +630,15 @@ impl App {
             .as_ref()
             .ok()
             .map(|plugin| plugin.id.clone());
+        // 清单无法读取时，按目录名删除安装时以该名称记下的记录。
+        let records = id.clone().or_else(|| {
+            let name = path.file_name()?.to_str()?;
+            winc_config::plugin::valid_id(name).then(|| name.to_owned())
+        });
         if plugin.development {
             self.config.plugins_dev.retain(|folder| *folder != path);
             self.plugin_operation(Ok(PluginOperation::Removed {
-                id,
+                id: records,
                 folder: path,
                 development: true,
             }));
@@ -654,7 +659,7 @@ impl App {
             }
             fs::remove_all(&path).map_err(io_problem)?;
             Ok(PluginOperation::Removed {
-                id,
+                id: records,
                 folder: path,
                 development: false,
             })
