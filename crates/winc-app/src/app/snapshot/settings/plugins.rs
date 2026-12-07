@@ -14,6 +14,7 @@ mod highlighting;
 mod inputs;
 mod interface;
 mod key_when;
+mod lifecycle;
 mod locales;
 mod manifest;
 mod overview;
