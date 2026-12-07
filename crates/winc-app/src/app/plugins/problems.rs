@@ -357,3 +357,20 @@ fn diagnostic(item: ProblemMatch<'_>, source: &str) -> Diagnostic {
         tags: Default::default(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn msys_paths_name_a_drive() {
+        assert_eq!(
+            msys_drive("/c/Users/me/a.c").as_deref(),
+            Some("C:/Users/me/a.c")
+        );
+        assert_eq!(msys_drive("/d").as_deref(), Some("D:/"));
+        for other in ["/cc/a.c", "/1/a.c", "c/a.c", "C:/a.c", "/"] {
+            assert_eq!(msys_drive(other), None, "{other}");
+        }
+    }
+}
