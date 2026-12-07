@@ -9,6 +9,7 @@ use crate::app::git::log::RowName;
 use crate::app::git::log::{BRANCH_ROW, BranchRow};
 use crate::view::git::commit::draw_count_pill_in;
 use crate::view::git::track::{self, Count};
+use crate::view::workspace::sidebar::CHAIN_GAP;
 
 /// 分支名与其后提交数之间的距离（逻辑像素）。
 const COUNT_GAP: f32 = 8.0;
@@ -256,7 +257,16 @@ fn draw_branch_row(
             let icon = arrow_x(x, depth) + 10.0;
             let key = RowName::Ref(format!("{remote}/{path}/"));
             let text = (label.as_str(), None);
-            let out = draw_ref_name(app, frame, line, (key, true, text), (icon, depth), &[]);
+            let marked = app.log_branch_matched(text.0);
+            let out = draw_ref_name(
+                app,
+                frame,
+                line,
+                (key, true, text),
+                (icon, depth),
+                &marked,
+                &[],
+            );
             chevron(frame, depth, *open);
             icons::folder(
                 frame,
@@ -283,7 +293,16 @@ fn draw_branch_row(
                 .filter(|b| !b.remote && b.upstream.is_some())
                 .map(|b| track::counts(u32::from(b.ahead), u32::from(b.behind)))
                 .unwrap_or_default();
-            let out = draw_ref_name(app, frame, line, (key, false, text), (icon, depth), &counts);
+            let marked = app.log_branch_matched(text.0);
+            let out = draw_ref_name(
+                app,
+                frame,
+                line,
+                (key, false, text),
+                (icon, depth),
+                &marked,
+                &counts,
+            );
             let at = (icon + icons::FOLDER_WIDTH / 2.0, cy);
             match branch {
                 Some(b) if b.current => icons::check(frame, at, 9.0, p.text, line.clip),
@@ -302,7 +321,16 @@ fn draw_branch_row(
             let icon = arrow_x(x, 1) + 10.0;
             let tag = app.git.tags.get(*index).map_or("", String::as_str);
             let key = RowName::Ref(format!("refs/tags/{tag}"));
-            let out = draw_ref_name(app, frame, line, (key, false, (tag, None)), (icon, 1), &[]);
+            let marked = app.log_branch_matched(tag);
+            let out = draw_ref_name(
+                app,
+                frame,
+                line,
+                (key, false, (tag, None)),
+                (icon, 1),
+                &marked,
+                &[],
+            );
             let at = (icon + icons::FOLDER_WIDTH / 2.0, cy);
             icons::ref_icon(frame, icons::RefMark::Tag, at, p.text_dim, line.clip);
             out
@@ -317,14 +345,17 @@ fn draw_branch_row(
 /// 画一行的底色、缩进参考线和名字（`key`、是否目录、文字）：图标从 `icon` 开始，在树里的第
 /// `depth` 层。名字放不下时同文件列表在截断处淡出，鼠标停着时展开成全名。
 ///
+/// `marked` 是搜索框的文字在名字里命中的字符下标，铺在名字下面（见 [`draw_name_marks`]）。
 /// `counts` 是本地分支和上游差的提交数，紧跟在名字后面：先给它留出宽度，行窄时截短的是名字，
 /// 鼠标停着展开全名时也不盖住它。
+#[allow(clippy::too_many_arguments)]
 fn draw_ref_name(
     app: &App,
     frame: &mut Frame<'_>,
     line: &BranchLine<'_>,
     (key, folder, text): (RowName, bool, (&str, Option<&str>)),
     (icon, depth): (f32, usize),
+    marked: &[usize],
     counts: &[Count],
 ) -> BranchOut {
     let band = line.row;
@@ -351,6 +382,7 @@ fn draw_ref_name(
     let place = (band, depth, laid.end + reserve);
     let spill = row_base(app, frame, line.lane, place, line.color, line.clip);
     let clip = label_clip(&lane, line.clip);
+    draw_name_marks(app, frame, (&label, &laid, band), marked, clip);
     draw_laid(app, frame, (&label, &laid, band), line.color, clip);
     let at = (laid.end + COUNT_GAP, band);
     let clip = label_clip(line.lane, line.clip);
@@ -361,4 +393,76 @@ fn draw_ref_name(
         spill,
         cut: laid.cut,
     }
+}
+
+/// 在名字下面铺搜索命中的底色：`marked` 是名字原文里命中的字符下标（升序，见
+/// [`App::log_branch_matched`]），与提交列表筛选的命中标记同色、同圆角。
+///
+/// 命中落在哪一段文字上就标哪一段：目录行的名字按 `/` 拆成几部分画，跨段的命中不连成一段；折成
+/// `…` 的几级、被截断淡出的部分没有文字，不标。名字正在展开、收回时标的是新的内容，与
+/// [`draw_laid`] 后画的部分一致。
+fn draw_name_marks(
+    app: &App,
+    frame: &mut Frame<'_>,
+    (label, laid, row): (&Label<'_>, &Laid<'_>, Rect),
+    marked: &[usize],
+    clip: Rect,
+) {
+    if marked.is_empty() {
+        return;
+    }
+    let (name, _) = label.text;
+    let runs = marked_runs(name, marked);
+    if runs.is_empty() {
+        return;
+    }
+    let p = &*app.palette;
+    let size = app.fonts.ui;
+    // 名字只画到 `laid.end`（再往后是截断处的淡出），底色也画到这里为止。
+    let clip = Rect::new(clip.x, clip.y, (laid.end - clip.x).max(0.0), clip.h).intersect(clip);
+    // 各部分在行内的起点，与 `draw_file_parts`、`draw_dir_parts` 的排法相同：目录行各部分之间是
+    // 「/」加两侧的 `CHAIN_GAP`。
+    let mut x = label.span.0;
+    let slash = frame.measure(Font::ui(size), "/") + 2.0 * CHAIN_GAP;
+    // 各部分在名字原文里的位置：按顺序往后找，`…` 段在原文里没有对应的文字。
+    let mut at = 0;
+    for (k, part) in laid.parts.iter().enumerate() {
+        let part = part.as_ref();
+        // 分支、标签的名字只有一段，段与段之间的「/」只在目录行有。
+        if k > 0 && label.folder {
+            x += slash;
+        }
+        let start = match label.folder {
+            true => match name[at..].find(part) {
+                Some(found) => at + found,
+                None => {
+                    x += frame.measure(Font::ui(size), part);
+                    continue;
+                }
+            },
+            false => 0,
+        };
+        let end = start + part.len();
+        for run in runs.iter().filter(|r| r.start >= start && r.end <= end) {
+            let (from, to) = (run.start - start, run.end - start);
+            let inset = frame.measure(Font::ui(size), &part[..from]);
+            let width = frame.measure(Font::ui(size), &part[from..to]);
+            let mark = Rect::new(x + inset - 1.0, row.y + 5.0, width + 2.0, row.h - 10.0);
+            frame.rect_clipped(mark, 3.0, p.search_match, clip);
+        }
+        x += frame.measure(Font::ui(size), part);
+        at = end;
+    }
+}
+
+/// 把命中的字符下标（升序）合并成连续的字节范围：相邻的字符合成一段，铺成一个圆角矩形。
+fn marked_runs(name: &str, marked: &[usize]) -> Vec<Range<usize>> {
+    let mut runs: Vec<Range<usize>> = Vec::new();
+    for (at, ch) in marked.iter().filter_map(|&i| name.char_indices().nth(i)) {
+        match runs.last_mut() {
+            Some(run) if run.end == at => run.end = at + ch.len_utf8(),
+            _ => runs.push(at..at + ch.len_utf8()),
+        }
+    }
+    runs
 }

@@ -132,6 +132,15 @@ impl App {
         rows
     }
 
+    /// 分支面板搜索框里的文字在 `text` 里命中的字符下标，画的时候给这些字符铺查找结果的底色。
+    ///
+    /// 与分支选择器、命令面板同一套匹配（`needle` / `matched`）：连续出现时是第一处那一段，
+    /// 只在几处分散出现时是按顺序找到的那几个字；搜索框为空时为空。
+    pub(crate) fn log_branch_matched(&self, text: &str) -> Vec<usize> {
+        use crate::app::input::palette::{matched, needle};
+        matched(&needle(self.git.log.branch_filter.text()), text)
+    }
+
     /// 分支面板第 `i` 行的分支（`GitState::branches` 里的）；不是分支的行为 `None`。
     fn log_branch_at(&self, i: usize) -> Option<&winc_editor::git::Branch> {
         match self.log_branch_rows().into_iter().nth(i)? {

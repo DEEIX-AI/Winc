@@ -343,7 +343,9 @@ pub(super) struct Label<'a> {
 
 /// 排好的名字：各部分和本帧的过渡状态。
 pub(super) struct Laid<'a> {
-    parts: Vec<Cow<'a, str>>,
+    /// 名字各部分：目录行的名字按 `/` 拆成几级（可能折成 `…`），画搜索命中的底色时按它算每段
+    /// 的起点。
+    pub(super) parts: Vec<Cow<'a, str>>,
     view: LabelView,
     /// 名字现在画到的右端（逻辑像素）。
     pub end: f32,

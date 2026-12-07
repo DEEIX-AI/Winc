@@ -980,3 +980,157 @@ fn the_branch_tree_search_does_not_change_the_log_query() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// 半透明的颜色 `fg` 铺在不透明的底色 `bg` 上的样子，与 `view::workspace::panel::over` 相同。
+fn over(bg: Color, fg: Color) -> Color {
+    let mix = |b: f32, f: f32| b + (f - b) * fg.a;
+    Color {
+        r: mix(bg.r, fg.r),
+        g: mix(bg.g, fg.g),
+        b: mix(bg.b, fg.b),
+        a: 1.0,
+    }
+}
+
+/// 在 `rect` 里数接近 `color` 的像素，以及这些列连成了几段：命中之间隔着没标的字时各是一段。
+fn marks(app: &App, rect: Rect, color: Color) -> (usize, usize) {
+    let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+    let width = image.width as usize;
+    let xs = (rect.x * SCALE) as usize..(rect.right() * SCALE) as usize;
+    let ys = (rect.y * SCALE) as usize..(rect.bottom() * SCALE) as usize;
+    let (mut pixels, mut runs, mut on) = (0, 0, false);
+    for x in xs {
+        let mut column = false;
+        for y in ys.clone() {
+            if near(image.pixels[y * width + x], color) {
+                pixels += 1;
+                column = true;
+            }
+        }
+        if column && !on {
+            runs += 1;
+        }
+        on = column;
+    }
+    (pixels, runs)
+}
+
+/// 分支面板搜索框里的命中文字铺查找结果的底色：连续命中合成一段，分散命中各标一段，目录行、
+/// 标签行同样标出，清空搜索后不再有标记。
+#[test]
+fn the_branch_search_marks_the_matched_text() {
+    use crate::app::git::branch::picker::BranchRow;
+    use crate::app::git::log::LogTarget;
+
+    let Some((mut app, root)) = history_app("git-log-branch-marks", 10, false) else {
+        return;
+    };
+    show_all_log(&mut app);
+    paint(&mut app);
+    let color = over(app.palette.editor_bg, app.palette.search_match);
+
+    // 分支面板各行的命中像素数（整块面板一起数，见 `marks`）。
+    let panel = |app: &App| -> usize {
+        (app.hits.log.iter())
+            .filter(|(_, target)| matches!(target, LogTarget::BranchRow(_)))
+            .map(|(rect, _)| marks(app, *rect, color).0)
+            .sum()
+    };
+    // 第 `row` 行（[`App::log_branch_rows`] 的下标）画在屏幕上的范围。
+    let row_rect = |app: &App, row: usize| -> Option<Rect> {
+        (app.hits.log.iter())
+            .find(|(_, target)| matches!(target, LogTarget::BranchRow(i) if *i == row))
+            .map(|(rect, _)| *rect)
+    };
+    // 名字是 `name` 的分支行。
+    let branch_row = |app: &App, name: &str| -> Option<usize> {
+        app.log_branch_rows().iter().position(|row| {
+            matches!(row, BranchRow::Branch { index, .. }
+                if app.git.branches.get(*index).is_some_and(|b| !b.remote && b.name == name))
+        })
+    };
+
+    // 没有搜索时分支面板里没有查找的底色。
+    assert_eq!(panel(&app), 0);
+
+    // `ma` 连续命中 `main`：两个字连成一段。
+    app.press_log(LogTarget::BranchSearch);
+    app.edit_field(|f| {
+        f.set_text("ma");
+        true
+    });
+    shoot_if_asked(&mut app, "git-log-branch-marks-ma");
+    let row = branch_row(&app, "main").expect("分支面板里有 main");
+    let rect = row_rect(&app, row).expect("main 一行在屏幕内");
+    let (pixels, runs) = marks(&app, rect, color);
+    assert!(pixels > 0, "连续命中的 `ma` 没有标出");
+    assert_eq!(runs, 1, "连续命中的两个字应连成一段");
+
+    // `mn` 在 `main` 里分散命中：两个字符各标一段。
+    app.edit_field(|f| {
+        f.set_text("mn");
+        true
+    });
+    shoot_if_asked(&mut app, "git-log-branch-marks-mn");
+    let (_, runs) = marks(&app, rect, color);
+    assert_eq!(runs, 2, "分散命中的两个字各标一段");
+
+    // 目录行：`feat` 命中 `feature` 这一级目录。
+    app.edit_field(|f| {
+        f.set_text("feat");
+        true
+    });
+    shoot_if_asked(&mut app, "git-log-branch-marks-folder");
+    let folder = (app.log_branch_rows().into_iter())
+        .position(|row| matches!(row, BranchRow::Folder { ref label, .. } if label == "feature"))
+        .expect("分支面板里有 feature 目录");
+    let rect = row_rect(&app, folder).expect("feature 目录在屏幕内");
+    assert!(marks(&app, rect, color).0 > 0, "目录行没有标出");
+
+    // 标签行：`v1` 命中标签 `v1.0`。
+    app.edit_field(|f| {
+        f.set_text("v1");
+        true
+    });
+    shoot_if_asked(&mut app, "git-log-branch-marks-tag");
+    let tag = (app.log_branch_rows().into_iter())
+        .position(|row| matches!(row, BranchRow::Tag(_)))
+        .expect("标签组里有标签");
+    let rect = row_rect(&app, tag).expect("标签一行在屏幕内");
+    assert!(marks(&app, rect, color).0 > 0, "标签行没有标出");
+
+    // 正在按它筛选提交的选中行（铺选中底色）上照样标出：底色叠在选中底色上。
+    app.edit_field(|f| {
+        f.set_text("");
+        true
+    });
+    paint(&mut app);
+    let row = branch_row(&app, "main").expect("分支面板里有 main");
+    app.press_log(LogTarget::BranchRow(row));
+    app.edit_field(|f| {
+        f.set_text("ma");
+        true
+    });
+    shoot_if_asked(&mut app, "git-log-branch-marks-chosen");
+    let row = branch_row(&app, "main").expect("分支面板里有 main");
+    let rect = row_rect(&app, row).expect("main 一行在屏幕内");
+    // 分支面板的行没有键盘焦点，选中时铺的是 `selected_unfocused`。
+    let chosen = over(
+        over(app.palette.editor_bg, app.palette.selected_unfocused),
+        app.palette.search_match,
+    );
+    assert!(
+        marks(&app, rect, chosen).0 > 0,
+        "选中行的命中没有标出（或选中底色把命中盖住了）"
+    );
+
+    // 清空搜索：标记消失。
+    app.edit_field(|f| {
+        f.set_text("");
+        true
+    });
+    paint(&mut app);
+    assert_eq!(panel(&app), 0);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
