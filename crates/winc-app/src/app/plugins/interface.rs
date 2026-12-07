@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use winc_config::plugin::{ButtonLocation, KeybindingTarget, MenuLocation, Platform, When};
+use winc_config::plugin::{
+    ButtonLocation, KeybindingTarget, MenuLocation, Platform, Platforms, When,
+};
 use winc_config::{Config, Json};
 
 use super::contributions::Contributions;
@@ -15,6 +17,8 @@ mod icons;
 mod root;
 mod selection;
 mod targets;
+#[cfg(test)]
+mod tests;
 mod tree_menu;
 
 pub(crate) use bars::VisibleButton;
@@ -75,6 +79,7 @@ pub(in crate::app) struct Conditions {
     /// 条件中的设置取值不成立。设置改变时贡献随之重建，因此在收集时求值。
     settings_fail: bool,
     remote: Option<bool>,
+    platforms: Option<Platforms>,
 }
 
 /// 返回按设置键查询插件设置当前值的函数。
@@ -121,6 +126,7 @@ impl Conditions {
             project_files: exact(&when.project_files),
             settings_fail: !settings_hold,
             remote: when.remote,
+            platforms: when.platforms,
         }
     }
 
@@ -136,6 +142,9 @@ impl Conditions {
         };
         !self.settings_fail
             && self.remote.is_none_or(|remote| remote == input.remote)
+            && self
+                .platforms
+                .is_none_or(|platforms| matches_platform(platforms, input.platform))
             && field(&self.languages, input.language)
             && field(&self.extensions, input.extension.as_deref())
             && field(names, name)
@@ -156,6 +165,8 @@ pub(in crate::app) struct MatchInput<'a> {
     /// 项目中存在的 `projectFiles` 路径。
     root: Option<&'a HashSet<String>>,
     remote: bool,
+    /// 运行命令的主机的系统，远端主机的系统尚未识别时为 `None`。
+    platform: Option<Platform>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -329,6 +340,7 @@ impl App {
             remote: self.editor.root().is_some_and(|root| {
                 winc_backend::is_remote(root) || winc_editor::wsl::locate_here(root).is_some()
             }),
+            platform,
         }
     }
 

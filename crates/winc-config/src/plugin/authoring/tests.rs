@@ -123,6 +123,12 @@ fn completion_offers_only_what_is_valid_at_the_caret() {
         labels(r#"{"contributes": {"menus": [{"where": ["|"]}]}}"#),
         ["file", "folder", "tab", "editor", "selection"]
     );
+    let when = labels(r#"{"contributes": {"buttons": [{"when": {|}}]}}"#);
+    assert!(when.contains(&"platforms".to_owned()), "{when:?}");
+    assert_eq!(
+        labels(r#"{"contributes": {"menus": [{"when": {"platforms": ["|"]}}]}}"#),
+        ["macos", "linux", "windows"]
+    );
     let root = complete(r#"{"id": "a", }"#, 11).expect("顶层有可补全的键");
     let schema = root
         .items

@@ -1,4 +1,4 @@
-use super::super::{DialogField, Plugin};
+use super::super::{DialogField, Platform, Plugin};
 use super::*;
 
 fn text(value: &str) -> Json {
@@ -29,11 +29,12 @@ fn manifest(menus: &str, commands: &str, dialogs: &str) -> String {
 }
 
 #[test]
-fn menu_when_parses_settings_remote_and_nested_project_files() {
+fn menu_when_parses_settings_remote_platforms_and_nested_project_files() {
     let menus = r#"
         {"command":"copy","where":["editor"],"when":{
             "settings":{"mode":["debug","release"],"jobs":4},
             "remote":true,
+            "platforms":["windows","linux"],
             "projectFiles":[".github/workflows","src/*.csproj","a/b/c/d/e/f/g/h"]
         }},
         {"command":"copy","where":["editor"],"when":{"settings":{"missing":"x"}}},
@@ -48,12 +49,21 @@ fn menu_when_parses_settings_remote_and_nested_project_files() {
         {"command":"copy","where":["editor"],"when":{"projectFiles":["a\\b"]}},
         {"command":"copy","where":["editor"],"when":{"projectFiles":["a//b"]}},
         {"command":"copy","where":["editor"],"when":{"projectFiles":["a/"]}},
-        {"command":"copy","where":["editor"],"when":{"projectFiles":["a/b/c/d/e/f/g/h/i"]}}
+        {"command":"copy","where":["editor"],"when":{"projectFiles":["a/b/c/d/e/f/g/h/i"]}},
+        {"command":"copy","where":["editor"],"when":{"platforms":[]}},
+        {"command":"copy","where":["editor"],"when":{"platforms":["linux","linux"]}},
+        {"command":"copy","where":["editor"],"when":{"platforms":["freebsd"]}},
+        {"command":"copy","where":["editor"],"when":{"platforms":"linux"}}
     "#;
     let plugin = Plugin::parse(&manifest(menus, "", ""), "0.2.500").unwrap();
     assert_eq!(plugin.menus.len(), 1);
     let when = &plugin.menus[0].when;
     assert_eq!(when.remote, Some(true));
+    let platforms = when.platforms.unwrap();
+    assert_eq!(
+        platforms.iter().collect::<Vec<_>>(),
+        [Platform::Linux, Platform::Windows]
+    );
     assert_eq!(
         when.project_files.as_deref().unwrap(),
         [".github/workflows", "src/*.csproj", "a/b/c/d/e/f/g/h"]
@@ -61,7 +71,7 @@ fn menu_when_parses_settings_remote_and_nested_project_files() {
     let settings = when.settings.as_ref().unwrap();
     assert_eq!(settings["mode"], [text("debug"), text("release")]);
     assert_eq!(settings["jobs"], [Json::Number(4.0)]);
-    assert_eq!(plugin.problems.len(), 13);
+    assert_eq!(plugin.problems.len(), 17);
 }
 
 #[test]

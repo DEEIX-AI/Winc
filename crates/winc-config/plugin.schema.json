@@ -578,6 +578,10 @@
         "remote": {
           "description": "true only in remote projects, false only in local ones.",
           "type": "boolean"
+        },
+        "platforms": {
+          "description": "Systems of the host that runs the plugin's commands.",
+          "$ref": "#/$defs/platforms"
         }
       }
     },
@@ -613,6 +617,10 @@
         "remote": {
           "description": "true only in remote projects, false only in local ones.",
           "type": "boolean"
+        },
+        "platforms": {
+          "description": "Systems of the host that runs the plugin's commands.",
+          "$ref": "#/$defs/platforms"
         }
       }
     },

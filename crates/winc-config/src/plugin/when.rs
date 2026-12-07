@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use super::inputs::Input;
 use super::keys::{ROW_WHEN_FIELDS, WHEN_FIELDS};
+use super::platforms::Platforms;
 use super::settings::Setting;
 use super::{Json, relative_path, strings, valid_id};
 
@@ -32,6 +33,8 @@ pub struct When {
     pub values: Option<BTreeMap<String, Vec<Json>>>,
     /// 为 `true` 时只在远端项目中成立，为 `false` 时只在本机项目或没有项目时成立。
     pub remote: Option<bool>,
+    /// 运行命令的主机的系统须在其中，不要求包含在插件声明的系统之内。
+    pub platforms: Option<Platforms>,
 }
 
 // 条件中的数值均为有限数，比较满足自反性。
@@ -91,6 +94,10 @@ impl When {
             },
             remote: match when.get("remote") {
                 Some(value) => Some(value.as_bool()?),
+                None => None,
+            },
+            platforms: match when.get("platforms") {
+                Some(_) => Some(Platforms::read(when, Platforms::ALL)?),
                 None => None,
             },
         })

@@ -454,6 +454,7 @@ impl App {
             && when.project_files.is_none()
             && when.settings.is_none()
             && when.remote.is_none()
+            && when.platforms.is_none()
         {
             return true;
         }

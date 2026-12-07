@@ -145,6 +145,7 @@ pub const WHEN_FIELDS: &[&str] = &[
     "projectFiles",
     "settings",
     "remote",
+    "platforms",
 ];
 
 /// 对话框行的条件对象的键，比 [`WHEN_FIELDS`] 多出 `values`。
@@ -156,6 +157,7 @@ pub const ROW_WHEN_FIELDS: &[&str] = &[
     "settings",
     "values",
     "remote",
+    "platforms",
 ];
 
 /// 菜单项条目的键。
