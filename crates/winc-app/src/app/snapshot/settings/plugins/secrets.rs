@@ -95,10 +95,8 @@ fn secret_settings_are_kept_in_the_credential_store_and_shown_as_dots() {
         Some(t!("settings-plugin-secret-not-set"))
     );
     let details = &app.settings.listed.plugin_detail_text[0];
-    assert!(details.contains(&t!(
-        "settings-plugin-secrets",
-        settings = "API token, Spare key"
-    )));
+    let settings = ["API token", "Spare key"].join(t!("settings-list-separator"));
+    assert!(details.contains(&t!("settings-plugin-secrets", settings = settings.as_str())));
 
     click_part(&mut app, SettingsPart::Field(TOKEN));
     app.edit_field(|field| field.insert("tok-0123"));

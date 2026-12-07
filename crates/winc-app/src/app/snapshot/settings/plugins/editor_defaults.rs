@@ -56,13 +56,15 @@ fn plugin_editor_defaults_apply_until_the_user_sets_a_value() {
     app.config.format_on_save_exclude.clear();
 
     let details = &app.settings.listed.plugin_detail_text;
+    let languages = ["MyLang", "YAML"].join(t!("settings-list-separator"));
     assert!(details[0].contains(&t!(
         "settings-plugin-editor-defaults",
-        languages = "MyLang, YAML"
+        languages = languages.as_str()
     )));
+    let languages = ["MyLang", "Python"].join(t!("settings-list-separator"));
     assert!(details[1].contains(&t!(
         "settings-plugin-editor-defaults",
-        languages = "MyLang, Python"
+        languages = languages.as_str()
     )));
     for key in ["tabWidth", "wordWrap"] {
         let field = format!("editor.{key}");
