@@ -203,6 +203,7 @@ config-plugin-built-in-language = { $key } is { $value }, which is a built-in la
 config-plugin-bad-target = { $key } is { $value }, expected a command id, "snippet:<plugin id>.<name>" or "dialog:<plugin id>.<dialog id>"
 config-plugin-unknown-command = { $key } is { $value }, which is neither a built-in command nor a command of this plugin
 config-plugin-unknown-dialog = { $key } is { $value }, which is not a dialog of this plugin
+config-plugin-shadows-builtin = { $key } is { $value }, which runs this plugin’s own command instead of the built-in command of the same name. Rename the plugin command to run the built-in
 config-plugin-dialog-target = { $key } is { $value }, but a dialog button can only run a command
 config-plugin-empty-dialog = the dialog has no fields and no command button
 config-plugin-unknown-row = { $key } is { $value }, which is neither a declared setting nor a declared input

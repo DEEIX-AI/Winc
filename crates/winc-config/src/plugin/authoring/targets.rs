@@ -4,12 +4,19 @@ use crate::Json;
 use crate::plugin::Plugin;
 use crate::plugin::issue::{Found, Reason, Report, Step};
 
-/// 返回清单中指向不存在的命令或对话框的目标。`builtin` 判断名称是否为内置命令。
+/// 返回清单中指向不存在的命令或对话框的目标。`builtin` 判断名称是否为内置命令，为 `None` 时不带
+/// 点号的名称都当作内置命令，也不报告遮住内置命令的目标。
 ///
 /// 以本插件标识和点号开头的目标须是本插件中有效的命令或对话框。不含点号的命令目标须是本插件的
 /// 命令或内置命令。其他带点号的命令可能来自别的插件，不报告。片段目标所在的片段文件不在清单中，
-/// 不检查。
-pub(super) fn unknown(root: &Json, plugin: &Plugin, builtin: &dyn Fn(&str) -> bool) -> Vec<Found> {
+/// 不检查。不含点号的命令目标同时是内置命令和本插件的命令时运行本插件的命令，报告为警告。
+pub(super) fn unknown(
+    root: &Json,
+    plugin: &Plugin,
+    builtin: Option<&dyn Fn(&str) -> bool>,
+) -> Vec<Found> {
+    let known = builtin.is_some();
+    let builtin = |id: &str| builtin.map_or(!id.contains('.'), |builtin| builtin(id));
     let prefix = format!("{}.", plugin.id);
     let local = |id: &str| plugin.commands.iter().any(|command| command.id == id);
     let command = |id: &str| {
@@ -25,14 +32,16 @@ pub(super) fn unknown(root: &Json, plugin: &Plugin, builtin: &dyn Fn(&str) -> bo
     let mut report = Report::default();
     let mut check = |steps: Vec<Step>, target: &str| {
         let reason = if let Some(id) = target.strip_prefix("dialog:") {
-            (!dialog(id)).then(|| Reason::UnknownDialog(target.to_owned()))
+            (!dialog(id)).then(|| (Reason::UnknownDialog(target.to_owned()), true))
         } else if target.starts_with("snippet:") {
             None
+        } else if known && builtin(target) && local(target) {
+            Some((Reason::ShadowsBuiltin(target.to_owned()), false))
         } else {
-            (!command(target)).then(|| Reason::UnknownCommand(target.to_owned()))
+            (!command(target)).then(|| (Reason::UnknownCommand(target.to_owned()), true))
         };
-        if let Some(reason) = reason {
-            report.path(root, steps, false, reason, true);
+        if let Some((reason, error)) = reason {
+            report.path(root, steps, false, reason, error);
         }
     };
     let entries = |field: &str| {

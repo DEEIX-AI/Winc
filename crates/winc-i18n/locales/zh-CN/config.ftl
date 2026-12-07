@@ -203,6 +203,7 @@ config-plugin-built-in-language = { $key }的值 { $value } 是内置语言，�
 config-plugin-bad-target = { $key }的值 { $value } 无效，须为命令标识、"snippet:<插件标识>.<名称>" 或 "dialog:<插件标识>.<对话框标识>"
 config-plugin-unknown-command = { $key }的值 { $value } 既不是内置命令，也不是本插件的命令
 config-plugin-unknown-dialog = { $key }的值 { $value } 不是本插件的对话框
+config-plugin-shadows-builtin = { $key }的值 { $value } 运行的是本插件的同名命令，而不是内置命令。要运行内置命令，请给本插件的命令改名
 config-plugin-dialog-target = { $key }的值 { $value } 无效，对话框中的按钮只能运行命令
 config-plugin-empty-dialog = 对话框没有字段，也没有命令按钮
 config-plugin-unknown-row = { $key }的值 { $value } 既不是已声明的设置，也不是已声明的输入

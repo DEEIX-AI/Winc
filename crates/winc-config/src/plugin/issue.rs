@@ -351,6 +351,8 @@ pub(crate) enum Reason {
     UnknownCommand(String),
     /// 目标不是本插件的对话框。
     UnknownDialog(String),
+    /// 不含点号的目标既是内置命令的名称，也是本插件的命令，运行的是本插件的命令。
+    ShadowsBuiltin(String),
     /// 对话框中的按钮只能运行命令。
     DialogTarget(String),
     /// 对话框没有字段，也没有命令按钮。
@@ -854,6 +856,13 @@ impl Reason {
             Self::UnknownDialog(value) => {
                 t!(
                     "config-plugin-unknown-dialog",
+                    key = key,
+                    value = quoted(value)
+                )
+            }
+            Self::ShadowsBuiltin(value) => {
+                t!(
+                    "config-plugin-shadows-builtin",
                     key = key,
                     value = quoted(value)
                 )
