@@ -129,3 +129,24 @@ fn save_commands_coalesce_per_file_and_use_the_saved_document() {
     assert!(app.plugin_command_runs.background.is_empty());
     delete_for_test(&dir).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn background_commands_use_posix_quoting_whatever_the_terminal_shell() {
+    let dir = search_folder("plugin-background-shell");
+    let path = dir.join("it's.txt");
+    winc_backend::fs::write(&path, "x").unwrap();
+    let mut app = app_with(&path, false);
+    app.config.terminal_shell = Some("/usr/local/bin/fish".into());
+    enable(
+        &mut app,
+        &dir,
+        r#"[{"id":"show","title":"Show","command":"tool ${file:name}","in":"background"}]"#,
+    );
+    assert!(app.run_plugin_command(0));
+    assert_eq!(
+        app.plugin_command_runs.background[0].entry.config.command,
+        r"tool 'it'\''s.txt'"
+    );
+    delete_for_test(&dir).unwrap();
+}
