@@ -167,6 +167,16 @@ fn plugin_inputs_dialog_remember_validation_alt_and_substitution() {
     set_dialog_field(&mut app, "source", "src/main.cpp");
     set_dialog_field(&mut app, "jobs", "8");
     set_dialog_field(&mut app, "target", "demo");
+    // 底部预览按当前的值代入，路径保持输入框中的写法。
+    let preview = app
+        .overlays
+        .plugin_input
+        .as_ref()
+        .unwrap()
+        .command_preview();
+    let expected = "clang++ src/main.cpp -std=c++20 -Iinclude -o build/main -j8 -DDEBUG=true \
+                    -DTARGET=demo";
+    assert_eq!(preview.as_deref(), Some(expected));
     app.overlays.plugin_input.as_mut().unwrap().remember = true;
     app.submit_plugin_input();
     assert!(app.overlays.plugin_input.is_none());
