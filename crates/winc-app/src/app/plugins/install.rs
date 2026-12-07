@@ -28,8 +28,19 @@ impl TempDirGuard {
 
 impl Drop for TempDirGuard {
     fn drop(&mut self) {
-        self.lock.take();
-        remove_temp_dir(&self.path);
+        let lock = self.lock.take();
+        let path = std::mem::take(&mut self.path);
+        let remove = move || {
+            drop(lock);
+            remove_temp_dir(&path);
+        };
+        // 最后一个引用常在界面线程上释放（取消替换确认、关闭选择对话框），整个克隆目录交给后台
+        // 线程删除。测试中就地删除，随后即可检查。
+        if cfg!(test) {
+            remove();
+        } else {
+            winc_editor::background::spawn_blocking(remove);
+        }
     }
 }
 
