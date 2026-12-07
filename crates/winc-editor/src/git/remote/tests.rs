@@ -332,6 +332,46 @@ fn a_remote_branch_can_be_deleted() {
     let _ = remove_repo(&dir);
 }
 
+/// 只含目录树的插件仓库中，清单对象号从本地的目录树读出，新对象一次下载，超过上限的对象不读出。
+#[test]
+fn plugin_manifests_are_listed_then_fetched_at_once_and_capped() {
+    let Some(git) = git_with_shell(Shell::with_vars(std::env::vars_os().collect())) else {
+        return;
+    };
+    let dir = crate::test_util::scratch("remote-plugin-blobs");
+    let root = winc_config::files::canonicalize(&dir).unwrap();
+    let source = root.join("source");
+    std::fs::create_dir_all(source.join("a")).unwrap();
+    std::fs::create_dir_all(source.join("b")).unwrap();
+    git.init(&source).unwrap();
+    let small = br#"{"version":"1.2.0"}"#;
+    std::fs::write(source.join("a/plugin.json"), small).unwrap();
+    std::fs::write(source.join("b/plugin.json"), vec![b' '; 4096]).unwrap();
+    git.operate(&source, &["add", "-A"]).unwrap();
+    commit_first(&git, &source);
+    git.operate(&source, &["config", "uploadpack.allowFilter", "true"])
+        .unwrap();
+    let url = if cfg!(windows) {
+        format!("file:///{}", source.to_string_lossy().replace('\\', "/"))
+    } else {
+        format!("file://{}", source.display())
+    };
+    let cancel = Cancel::default();
+    git.plugin_remote_trees_allowing_file(&root, &url, "bare", &cancel)
+        .unwrap();
+    let repo = root.join("bare");
+    let paths = ["a/plugin.json", "b/plugin.json", "c/plugin.json"].map(str::to_owned);
+    let blobs = git.plugin_blobs(&repo, &paths, &cancel).unwrap();
+    let listed: Vec<&str> = blobs.iter().map(|(path, _)| path.as_str()).collect();
+    assert_eq!(listed, ["a/plugin.json", "b/plugin.json"]);
+    let oids: Vec<String> = blobs.into_iter().map(|(_, oid)| oid).collect();
+    let read = git
+        .plugin_remote_blobs_inner(&repo, &oids, 1024, true, &cancel)
+        .unwrap();
+    assert_eq!(read, [(oids[0].clone(), small.to_vec())]);
+    let _ = remove_repo(&dir);
+}
+
 fn first_commit(root: &Path) {
     copy_template(root, Template::FirstCommit, |dir| {
         let git = real_git().unwrap();

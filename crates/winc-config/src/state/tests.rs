@@ -294,10 +294,11 @@ fn sample() -> State {
     state.set_remote_key("build", "/keys/build");
     assert!(state.claim_plugin_update_check(1_765_000_000, 86_400));
     state.record_plugin_update("acme.zig", Ok("89abcdef0123456789abcdef0123456789abcdef"));
-    state.set_plugin_update_version(
+    state.set_plugin_update_manifest(
         "acme.zig",
         "89abcdef0123456789abcdef0123456789abcdef",
-        "1.1.0",
+        Some("fedcba9876543210fedcba9876543210fedcba98"),
+        Some("1.1.0"),
     );
     state.record_plugin_update("acme.zig", Err("无法连接"));
     state.record_plugin_update("acme.other", Err("timed out"));
