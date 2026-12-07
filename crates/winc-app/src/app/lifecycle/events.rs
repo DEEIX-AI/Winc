@@ -513,6 +513,7 @@ impl App {
             self.terminal_window_focused();
             // 其他 winc 窗口可能修改了最近列表，重新读取后开始页和项目菜单显示最新内容。
             self.reload_state();
+            self.refresh_plugin_secrets();
         } else {
             self.cancel_chord();
             self.close_tab_switch();

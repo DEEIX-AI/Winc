@@ -4,6 +4,7 @@
 //! 读取所需的值并填入环境变量，后台命令的失败通知和诊断在显示前遮盖本次用到的机密值。
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, PoisonError};
 
@@ -30,9 +31,20 @@ pub(crate) enum SecretState {
     Unavailable,
 }
 
-/// 各插件的机密设置是否已保存的缓存，只在本窗口的读写完成后改变。
+/// 各窗口写入或删除机密设置与 GitHub 令牌的次数，在凭据线程中写入或删除之后加一。
+static REVISION: AtomicU64 = AtomicU64::new(0);
+
+/// 记下一次机密设置或 GitHub 令牌的写入或删除。在凭据线程中写入或删除之后调用。
+pub(super) fn note_secret_change() {
+    REVISION.fetch_add(1, Ordering::AcqRel);
+}
+
+/// 各插件的机密设置是否已保存的缓存，在本窗口的读写完成后改变。其他窗口改过之后，本窗口获得
+/// 焦点时重新查找（见 [`App::refresh_plugin_secrets`]）。
 #[derive(Debug, Default)]
 pub(crate) struct SecretCache {
+    /// 上次与其他窗口同步时的 [`REVISION`]。
+    revision: u64,
     /// 系统凭据存储是否可用，尚未检查时为 `None`。
     available: Option<bool>,
     /// 已查找过的插件及其已保存的机密设置标识。
@@ -73,6 +85,16 @@ impl SecretCache {
     pub(super) fn start_github_lookup(&mut self) -> bool {
         let known = self.github.is_some() && self.available != Some(false);
         if known || self.github_pending {
+            return false;
+        }
+        self.github_pending = true;
+        true
+    }
+
+    /// 已经查到 GitHub 令牌是否已保存时开始重新查找，返回是否需要查找：尚未查过或正在查找时
+    /// 不需要。
+    fn restart_github_lookup(&mut self) -> bool {
+        if self.github.is_none() || self.github_pending {
             return false;
         }
         self.github_pending = true;
@@ -348,11 +370,16 @@ impl App {
         let Some(plugin) = plugin else {
             return;
         };
-        let cache = &mut self.plugin_secrets;
+        let cache = &self.plugin_secrets;
         if cache.pending.contains(&plugin) || cache.stored.contains_key(&plugin) {
             return;
         }
-        cache.pending.insert(plugin.clone());
+        self.list_plugin_secrets(plugin);
+    }
+
+    /// 在凭据线程中查找插件 `plugin` 的哪些机密设置已保存。
+    fn list_plugin_secrets(&mut self, plugin: String) {
+        self.plugin_secrets.pending.insert(plugin.clone());
         self.credential_task(move || {
             let available = credentials::available();
             let keys = if available {
@@ -382,6 +409,7 @@ impl App {
         let (plugin, key, title) = (plugin.to_owned(), key.to_owned(), title.to_owned());
         self.credential_task(move || {
             let saved = credentials::save_plugin_secret(&plugin, &key, &value);
+            note_secret_change();
             let stored = saved || credentials::plugin_secret_keys(&plugin).contains(&key);
             SecretsDone(Done::Changed {
                 plugin,
@@ -405,6 +433,7 @@ impl App {
             for key in &keys {
                 credentials::forget_plugin_secret(&plugin, key);
             }
+            note_secret_change();
             SecretsDone(Done::Changed {
                 plugin,
                 keys: keys.into_iter().map(|key| (key, false)).collect(),
@@ -420,12 +449,34 @@ impl App {
         let plugin = plugin.to_owned();
         self.credential_task(move || {
             credentials::forget_plugin_secrets(&plugin);
+            note_secret_change();
             SecretsDone(Done::Changed {
                 plugin,
                 keys: Vec::new(),
                 failed: None,
             })
         });
+    }
+
+    /// 其他窗口写入或删除过机密设置或 GitHub 令牌时，重新查找本窗口查过的插件和令牌。查到之前
+    /// 仍显示原来的状态。窗口获得焦点时调用。
+    pub(in crate::app) fn refresh_plugin_secrets(&mut self) {
+        let revision = REVISION.load(Ordering::Acquire);
+        let cache = &mut self.plugin_secrets;
+        if cache.revision == revision {
+            return;
+        }
+        cache.revision = revision;
+        let plugins: BTreeSet<String> = (cache.stored.keys())
+            .chain(&cache.pending)
+            .cloned()
+            .collect();
+        for plugin in plugins {
+            self.list_plugin_secrets(plugin);
+        }
+        if self.plugin_secrets.restart_github_lookup() {
+            self.query_github_token();
+        }
     }
 
     /// 在凭据线程中读取命令所需的机密设置，读完后启动命令。

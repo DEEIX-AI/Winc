@@ -11,7 +11,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::app::plugins::secrets::{DOTS, SecretState, SecretsDone};
+use crate::app::plugins::secrets::{DOTS, SecretState, SecretsDone, note_secret_change};
 use crate::credentials;
 
 /// 读取令牌的环境变量，按先后顺序。
@@ -195,9 +195,13 @@ impl App {
 
     /// 在凭据线程中查找是否已保存 GitHub 令牌，已经查到时使用缓存。
     pub(in crate::app) fn look_up_github_token(&mut self) {
-        if !self.plugin_secrets.start_github_lookup() {
-            return;
+        if self.plugin_secrets.start_github_lookup() {
+            self.query_github_token();
         }
+    }
+
+    /// 在凭据线程中查找是否已保存 GitHub 令牌。
+    pub(in crate::app) fn query_github_token(&mut self) {
         self.credential_task(|| {
             let available = credentials::available();
             let stored = available && credentials::find_github_token().is_some();
@@ -228,6 +232,7 @@ impl App {
         self.credential_task(move || {
             let saved = credentials::save_github_token(&text);
             forget_cached();
+            note_secret_change();
             let stored = saved || credentials::find_github_token().is_some();
             SecretsDone::github(credentials::available(), stored, !saved)
         });
@@ -241,6 +246,7 @@ impl App {
         self.credential_task(|| {
             credentials::forget_github_token();
             forget_cached();
+            note_secret_change();
             SecretsDone::github(credentials::available(), false, false)
         });
         self.github_token_changed();
