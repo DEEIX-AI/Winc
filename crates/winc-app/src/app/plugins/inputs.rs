@@ -23,7 +23,9 @@ pub(in crate::app) use validate::{
     format_remembered_value, validate_field_value, validate_json_input, validate_raw,
     violation_message,
 };
-pub(super) use validate::{initial_value, input_default, same_as_initial};
+pub(super) use validate::{
+    initial_value, input_default, same_as_initial, validate_field, validate_typed_field,
+};
 
 /// 已校验的单个输入结果，包含保存值和命令替换值。
 #[derive(Debug, Clone)]
@@ -294,24 +296,6 @@ pub(super) fn input_field(
         field.show_error = true;
     }
     field
-}
-
-pub(super) fn validate_field(field: &mut PluginInputField, base_dir: Option<&Path>) {
-    if matches!(field.kind, PluginFieldKind::Button { .. }) {
-        field.valid = true;
-        field.error = None;
-        return;
-    }
-    match validate_field_value(field, base_dir) {
-        Ok(_) => {
-            field.valid = true;
-            field.error = None;
-        }
-        Err(error) => {
-            field.valid = false;
-            field.error = Some(error);
-        }
-    }
 }
 
 impl App {
@@ -631,7 +615,7 @@ impl App {
             && let Some(field) = dialog.fields.get_mut(index)
         {
             field.show_error = true;
-            validate_field(field, dialog.base_dir.as_deref());
+            validate_typed_field(field, dialog.base_dir.as_deref());
         }
         dialog.refresh_rows();
     }

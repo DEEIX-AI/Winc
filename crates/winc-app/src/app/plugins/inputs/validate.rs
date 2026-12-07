@@ -158,6 +158,41 @@ pub(in crate::app) fn validate_field_value(
     )
 }
 
+/// 校验字段并记下结果与错误文字。
+pub(in crate::app::plugins) fn validate_field(
+    field: &mut PluginInputField,
+    base_dir: Option<&Path>,
+) {
+    record(field, |field| validate_field_value(field, base_dir));
+}
+
+/// 输入过程中校验字段。远程目录下的路径输入只检查形式与扩展名，是否存在留到提交时检查。
+pub(in crate::app::plugins) fn validate_typed_field(
+    field: &mut PluginInputField,
+    base_dir: Option<&Path>,
+) {
+    let remote = base_dir.is_some_and(winc_backend::is_remote);
+    record(field, |field| {
+        if remote && field.kind == PluginFieldKind::Input && field.spec.is_path() {
+            path_value(&field.spec, field.text.text(), base_dir, false)
+        } else {
+            validate_field_value(field, base_dir)
+        }
+    });
+}
+
+fn record(
+    field: &mut PluginInputField,
+    check: impl FnOnce(&PluginInputField) -> Result<ResolvedInput, String>,
+) {
+    let result = match field.kind {
+        PluginFieldKind::Button { .. } => Ok(()),
+        _ => check(field).map(drop),
+    };
+    field.valid = result.is_ok();
+    field.error = result.err();
+}
+
 /// 校验单个文本或布尔值，返回保存值与替换值，失败时返回本地化错误信息。
 pub(in crate::app) fn validate_raw(
     spec: &Input,
@@ -200,12 +235,18 @@ pub(in crate::app) fn validate_raw(
             })
         }
         InputType::File | InputType::Folder | InputType::SaveFile => {
-            path_value(spec, text, base_dir)
+            path_value(spec, text, base_dir, true)
         }
     }
 }
 
-fn path_value(spec: &Input, text: &str, base_dir: Option<&Path>) -> Result<ResolvedInput, String> {
+/// 校验路径输入。`exists` 为假时不访问文件系统，只检查形式与扩展名。
+fn path_value(
+    spec: &Input,
+    text: &str,
+    base_dir: Option<&Path>,
+    exists: bool,
+) -> Result<ResolvedInput, String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         if spec.required {
@@ -232,18 +273,18 @@ fn path_value(spec: &Input, text: &str, base_dir: Option<&Path>) -> Result<Resol
             if !spec.matches_extension(trimmed) {
                 return Err(extension_error());
             }
-            if !fs::is_file(&fs_path) {
+            if exists && !fs::is_file(&fs_path) {
                 return Err(t!("settings-plugin-input-error-file-missing").to_owned());
             }
         }
         InputType::Folder => {
-            if !fs::is_dir(&fs_path) {
+            if exists && !fs::is_dir(&fs_path) {
                 return Err(t!("settings-plugin-input-error-folder-missing").to_owned());
             }
             folder = Some(fs_path);
         }
         _ => {
-            if trimmed.ends_with(['/', '\\']) || fs::is_dir(&fs_path) {
+            if trimmed.ends_with(['/', '\\']) || (exists && fs::is_dir(&fs_path)) {
                 return Err(t!("settings-plugin-input-error-save-folder").to_owned());
             }
             if !spec.matches_extension(trimmed) {
