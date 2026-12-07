@@ -14,7 +14,7 @@ use super::keys::{
 use super::platforms::Platforms;
 use super::settings::Setting;
 use super::variables::has_input_reference;
-use super::{When, text_field, valid_id};
+use super::{When, text_field, valid_local_id};
 
 /// 单个插件最多声明的对话框数。
 pub const MAX_DIALOGS: usize = 16;
@@ -188,7 +188,7 @@ impl Dialog {
             return Err(DialogParseError::Invalid);
         }
         let id = text_field(item, "id")
-            .filter(|id| valid_id(id))
+            .filter(|id| valid_local_id(id))
             .ok_or(DialogParseError::Invalid)?;
         let title = text_field(item, "title").ok_or(DialogParseError::Invalid)?;
         let description = match item.get("description") {

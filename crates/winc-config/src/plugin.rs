@@ -517,6 +517,16 @@ pub fn valid_id(id: &str) -> bool {
     valid_language_id(id) && relative_path(id).is_some()
 }
 
+/// 校验命令与对话框的标识：非空，只含小写字母、数字、`-` 与 `_`。
+///
+/// 完整标识由插件标识、点号和该标识组成，不含点号保证完整标识只有一种拆分方式。
+pub fn valid_local_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_".contains(&b))
+}
+
 /// 校验语言标识：非空，只含小写字母、数字、`.`、`-` 与 `_`，不以点号结尾。
 pub(crate) fn valid_language_id(id: &str) -> bool {
     !id.is_empty()

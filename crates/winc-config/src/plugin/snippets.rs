@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use super::keys::SNIPPET_ANY_LANGUAGE;
 use super::variables::has_input_reference;
-use super::{Json, When, relative_path, text_field, valid_id, valid_language_id};
+use super::{Json, When, relative_path, text_field, valid_id, valid_language_id, valid_local_id};
 use crate::json::{quote_into, write_object};
 
 /// 插件中的一份片段文件及其适用语言。
@@ -82,7 +82,7 @@ impl KeybindingTarget {
         } else if let Some(id) = command.strip_prefix("dialog:") {
             if !id
                 .match_indices('.')
-                .any(|(at, _)| valid_id(&id[..at]) && valid_id(&id[at + 1..]))
+                .any(|(at, _)| valid_id(&id[..at]) && valid_local_id(&id[at + 1..]))
             {
                 return None;
             }

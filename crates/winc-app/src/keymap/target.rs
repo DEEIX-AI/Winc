@@ -4,7 +4,7 @@
 //! `snippet:<插件标识>.<片段名称>` 和 `dialog:<插件标识>.<对话框标识>`。插件标识含有点号，
 //! 不会与首字母小写的驼峰形式的内置命令标识相同。
 
-use winc_config::plugin::valid_id;
+use winc_config::plugin::{valid_id, valid_local_id};
 
 use super::*;
 
@@ -38,11 +38,12 @@ impl PluginTarget<'_> {
 }
 
 impl PluginTargetKind {
-    /// 名称是否符合该种类的规则：片段名称不能为空，命令和对话框标识的规则同插件标识。
+    /// 名称是否符合该种类的规则：片段名称不能为空，命令和对话框标识只含小写字母、数字、`-`
+    /// 与 `_`。
     fn valid_name(self, name: &str) -> bool {
         match self {
             PluginTargetKind::Snippet => !name.is_empty(),
-            PluginTargetKind::Command | PluginTargetKind::Dialog => valid_id(name),
+            PluginTargetKind::Command | PluginTargetKind::Dialog => valid_local_id(name),
         }
     }
 }

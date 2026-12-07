@@ -7,7 +7,7 @@ use crate::{Json, RunConfig, run};
 use super::keys::{COMMAND_LOCATIONS, COMMAND_SAVE, COMMAND_STDIN, OUTPUT_FIELDS, OUTPUT_TARGETS};
 use super::{
     ContextVariable, Platforms, ProblemPattern, Reference, When, references, relative_path,
-    substitute, text_field, valid_id, valid_language_id,
+    substitute, text_field, valid_language_id, valid_local_id,
 };
 
 /// 命令 `confirm` 文字的字符数上限，按翻译前后的文字分别检查。
@@ -166,7 +166,7 @@ impl Command {
         use ParseError::{Entry, Field};
 
         let id = text_field(item, "id")
-            .filter(|id| valid_id(id))
+            .filter(|id| valid_local_id(id))
             .ok_or(Entry)?;
         let title = text_field(item, "title").ok_or(Entry)?;
         let location = item

@@ -51,6 +51,10 @@
       "type": "string",
       "pattern": "^[a-z0-9._-]*[a-z0-9_-]$"
     },
+    "localIdentifier": {
+      "type": "string",
+      "pattern": "^[a-z0-9_-]+$"
+    },
     "key": {
       "type": "string",
       "pattern": "^[A-Za-z][A-Za-z0-9._-]*$"
@@ -426,8 +430,8 @@
       "required": ["id", "title", "command", "in"],
       "properties": {
         "id": {
-          "description": "Command identifier within the plugin. Variants can share an id if their platforms do not overlap or their when conditions are mutually exclusive through settings, remote, platforms, languages, extensions, or fileNames.",
-          "$ref": "#/$defs/identifier"
+          "description": "Command identifier within the plugin: lowercase letters, digits, - and _. Variants can share an id if their platforms do not overlap or their when conditions are mutually exclusive through settings, remote, platforms, languages, extensions, or fileNames.",
+          "$ref": "#/$defs/localIdentifier"
         },
         "title": {
           "description": "Title shown in the command palette.",
@@ -1085,8 +1089,8 @@
       "additionalProperties": false,
       "properties": {
         "id": {
-          "description": "Dialog identifier, opened with dialog:<plugin>.<id>.",
-          "$ref": "#/$defs/identifier"
+          "description": "Dialog identifier, opened with dialog:<plugin>.<id>: lowercase letters, digits, - and _.",
+          "$ref": "#/$defs/localIdentifier"
         },
         "title": {
           "description": "Dialog title.",
