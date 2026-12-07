@@ -436,6 +436,9 @@ cmd-cli-plugin-checking = Checking { $path }
 cmd-cli-plugin-pack-unpackable = Can’t pack “{ $file }”: dot files, symbolic links and files outside the plugin folder are left out
 cmd-cli-plugin-pack-case = “{ $file }” and “{ $other }” differ only in case, which the installer rejects
 cmd-cli-plugin-pack-too-large = The plugin is too large for a zip package
+cmd-cli-plugin-overview-not-file = Not a regular file
+cmd-cli-plugin-overview-too-large = Larger than 64 KiB
+cmd-cli-plugin-overview-not-utf8 = Not valid UTF-8 text
 cmd-cli-plugin-write-failed = Couldn’t write “{ $path }”: { $error }
 cmd-cli-plugin-packed =
     { $count ->

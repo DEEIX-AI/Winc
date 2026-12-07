@@ -44,7 +44,7 @@ pub enum PluginFound {
 }
 
 /// 子目录名可以作为插件目录：合规的单段路径，且不以点号开头。
-fn plugin_dir_name(name: &str) -> bool {
+pub(super) fn plugin_dir_name(name: &str) -> bool {
     !name.starts_with('.') && !name.contains('/') && relative_path(name).is_some()
 }
 
@@ -52,7 +52,7 @@ fn has_manifest(dir: &Path) -> bool {
     fs::symlink_metadata(dir.join(MANIFEST)).is_ok_and(|metadata| metadata.is_file())
 }
 
-fn within_limit<T>(found: Vec<T>) -> Result<Vec<T>, String> {
+pub(super) fn within_limit<T>(found: Vec<T>) -> Result<Vec<T>, String> {
     if found.len() > MAX_PLUGINS {
         return Err(t!("settings-plugin-source-too-many", max = MAX_PLUGINS));
     }

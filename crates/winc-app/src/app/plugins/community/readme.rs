@@ -13,17 +13,24 @@ pub(crate) const MAX_README_BYTES: u64 = 1024 * 1024;
 /// 请求说明时的 `Accept` 请求头：接口直接返回文件原文，而不是包装后的 JSON。
 const RAW_MEDIA_TYPE: &str = "Accept: application/vnd.github.raw+json";
 
-/// 返回仓库 `full_name`（`owner/name`）的说明接口地址。
+/// 把仓库全名 `full_name`（`owner/name`）拆成所有者和仓库名。
 ///
 /// 名称不是由字母、数字、`-`、`_`、`.` 组成的两段，或某段为 `.`、`..` 时返回 `None`。
-pub(crate) fn readme_url(full_name: &str) -> Option<String> {
+pub(crate) fn repo_parts(full_name: &str) -> Option<(&str, &str)> {
     let (owner, name) = full_name.split_once('/')?;
     let valid = |part: &str| {
         !matches!(part, "" | "." | "..")
             && (part.bytes()).all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
     };
-    (valid(owner) && valid(name))
-        .then(|| format!("https://api.github.com/repos/{owner}/{name}/readme"))
+    (valid(owner) && valid(name)).then_some((owner, name))
+}
+
+/// 返回仓库 `full_name` 的说明接口地址，名称无效时返回 `None`（见 [`repo_parts`]）。
+pub(crate) fn readme_url(full_name: &str) -> Option<String> {
+    let (owner, name) = repo_parts(full_name)?;
+    Some(format!(
+        "https://api.github.com/repos/{owner}/{name}/readme"
+    ))
 }
 
 /// 把取回的说明原文 `body` 转为文字。
@@ -48,11 +55,16 @@ fn fetch_readme(url: &str) -> Result<String, CommunityError> {
 
 /// 返回说明未能取回时给用户看的原因：请求频率受限和无法连接时与社区插件列表的说明相同。
 pub(crate) fn readme_error(error: &CommunityError) -> String {
+    tab_error(error, |reason| {
+        t!("settings-plugin-community-readme-failed", reason = reason)
+    })
+}
+
+/// 返回阅读标签中的内容未能取回时给用户看的原因。其他原因由 `other` 写成说明，请求频率受限和
+/// 无法连接时与社区插件列表的说明相同。
+pub(crate) fn tab_error(error: &CommunityError, other: impl FnOnce(&str) -> String) -> String {
     match error {
-        CommunityError::Other(reason) => t!(
-            "settings-plugin-community-readme-failed",
-            reason = reason.as_str()
-        ),
+        CommunityError::Other(reason) => other(reason),
         CommunityError::RateLimited | CommunityError::Offline => error.message(),
     }
 }
@@ -103,9 +115,19 @@ impl App {
         id: DocumentId,
         result: Result<String, CommunityError>,
     ) {
+        self.community_tab_loaded(id, result.map_err(|error| readme_error(&error)));
+    }
+
+    /// 把取回的文字换入阅读标签 `id`，未能取回时标签中说明并提示原因 `error`。标签已经关闭时
+    /// 不再打开。
+    pub(in crate::app) fn community_tab_loaded(
+        &mut self,
+        id: DocumentId,
+        result: Result<String, String>,
+    ) {
         let (reading, error) = match result {
             Ok(text) => (Reading::Ready(text.into()), None),
-            Err(error) => (Reading::Failed, Some(readme_error(&error))),
+            Err(error) => (Reading::Failed, Some(error)),
         };
         if !self.editor.update_reading(id, reading) {
             return;

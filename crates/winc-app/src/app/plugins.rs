@@ -41,6 +41,8 @@ mod updates;
 pub(crate) use authoring::run_command;
 pub use community::CommunityOutcome;
 #[cfg(test)]
+pub(crate) use community::overview::{OverviewSlot, overview_text, parse_tree, raw_url, tree_url};
+#[cfg(test)]
 pub(crate) use community::readme::{MAX_README_BYTES, parse_readme, readme_url};
 #[cfg(test)]
 pub(crate) use community::{
@@ -50,9 +52,9 @@ pub(crate) use community::{
 use contributions::Contributions;
 pub(crate) use contributions::PluginCommand;
 pub(in crate::app) use contributions::lsp_commands_for;
-#[cfg(test)]
-pub(crate) use docs::MAX_DOC_BYTES;
 pub use docs::PluginDocEvent;
+#[cfg(test)]
+pub(crate) use docs::{MAX_DOC_BYTES, MAX_OVERVIEW_BYTES};
 pub(crate) use docs::{confined_file, confined_path, read_doc_image};
 pub(crate) use editor_defaults::rulers;
 #[cfg(test)]

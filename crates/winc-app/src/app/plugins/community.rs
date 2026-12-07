@@ -9,6 +9,7 @@ use crate::app::input::context_menu::{MenuCommand, MenuEntry};
 use crate::layout::{CommunityListed, CommunityPluginRow, CommunityView};
 use crate::web::Failure;
 
+pub(super) mod overview;
 pub(super) mod readme;
 
 /// 搜索带有 `winc-plugin` 标签的 GitHub 仓库接口地址。
@@ -453,6 +454,7 @@ impl App {
             MenuEntry::Item(MenuCommand::InstallCommunityPlugin, !installed),
             MenuEntry::Item(MenuCommand::OpenCommunityPluginUrl, true),
             MenuEntry::Item(MenuCommand::ViewCommunityReadme, true),
+            MenuEntry::Item(MenuCommand::ViewCommunityOverview, true),
         ]
     }
 

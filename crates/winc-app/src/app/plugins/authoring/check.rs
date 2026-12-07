@@ -15,6 +15,7 @@ use winc_config::plugin::Plugin;
 use winc_config::plugin::authoring::{self, MANIFEST_FILE};
 use winc_i18n::{Locale, t};
 
+use super::super::docs::{MAX_OVERVIEW_BYTES, is_overview_name};
 use super::super::snippets::CatalogSnippets;
 use super::super::sources::plugin_folders;
 use super::super::syntax::CatalogSyntax;
@@ -215,6 +216,7 @@ fn inspect(folder: &Path) -> Result<Report, String> {
         plugin: None,
         findings: Vec::new(),
     };
+    check_overview(&mut report);
     let manifest = report.root.join(MANIFEST_FILE);
     if !fs::symlink_metadata(&manifest).is_ok_and(|metadata| metadata.is_file()) {
         let message = t!("settings-plugin-no-manifest").to_owned();
@@ -253,6 +255,46 @@ fn inspect(folder: &Path) -> Result<Report, String> {
         .findings
         .sort_by_key(|finding| finding.file != MANIFEST_FILE);
     Ok(report)
+}
+
+/// 检查插件目录顶层的 `OVERVIEW.md`（文件名不区分大小写）：须是普通文件，不超过
+/// [`MAX_OVERVIEW_BYTES`]，且是有效的 UTF-8 文本。没有这个文件时不报告。
+fn check_overview(report: &mut Report) {
+    let Ok(entries) = fs::read_dir(&report.root) else {
+        return;
+    };
+    let mut found = Vec::new();
+    for entry in entries.filter_map(Result::ok) {
+        if let Some(name) = entry.name.to_str().filter(|name| is_overview_name(name)) {
+            found.push((name.to_owned(), entry.path()));
+        }
+    }
+    found.sort();
+    for (name, path) in found {
+        let problem = match fs::symlink_metadata(&path) {
+            Ok(meta) if !meta.is_file() => Some(t!("cmd-cli-plugin-overview-not-file")),
+            Ok(meta) if meta.len > MAX_OVERVIEW_BYTES => {
+                Some(t!("cmd-cli-plugin-overview-too-large"))
+            }
+            Ok(_) => match fs::read(&path) {
+                Ok(bytes) if std::str::from_utf8(&bytes).is_err() => {
+                    Some(t!("cmd-cli-plugin-overview-not-utf8"))
+                }
+                Ok(_) => None,
+                Err(error) => {
+                    report.push(&name, None, true, error.to_string());
+                    None
+                }
+            },
+            Err(error) => {
+                report.push(&name, None, true, error.to_string());
+                None
+            }
+        };
+        if let Some(message) = problem {
+            report.push(&name, None, true, message.to_owned());
+        }
+    }
 }
 
 /// 读取语言文件和清单引用的文件，把问题记入 `report`。

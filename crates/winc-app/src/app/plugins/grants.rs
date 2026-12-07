@@ -23,6 +23,7 @@ impl App {
         ];
         entries.extend(self.plugin_doc_kinds(path).into_iter().map(|kind| {
             let command = match kind {
+                PluginDoc::Overview => MenuCommand::ViewPluginOverview,
                 PluginDoc::Readme => MenuCommand::ViewPluginReadme,
                 PluginDoc::Changelog => MenuCommand::ViewPluginChangelog,
             };

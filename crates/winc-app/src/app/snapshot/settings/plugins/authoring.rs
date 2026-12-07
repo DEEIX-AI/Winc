@@ -4,7 +4,7 @@ use winc_backend::fs;
 use winc_preview::zip::Archive;
 
 use super::*;
-use crate::app::plugins::run_command;
+use crate::app::plugins::{MAX_OVERVIEW_BYTES, run_command};
 use crate::cli::plugin::Command;
 
 /// 执行子命令，返回退出码、标准输出与标准错误的文字。
@@ -189,6 +189,7 @@ fn plugin_pack_is_reproducible_and_installs_through_the_installer() {
         ("locales/en-US.json", r#"{"name": "Acme Pack"}"#),
         ("locales/notes.txt", "not a locale"),
         ("README.md", "readme"),
+        ("Overview.md", "intro"),
         ("LICENSE", "license"),
         ("notes.txt", "notes"),
         (".env", "secret"),
@@ -216,6 +217,7 @@ fn plugin_pack_is_reproducible_and_installs_through_the_installer() {
         names,
         [
             "LICENSE",
+            "Overview.md",
             "README.md",
             "locales/en-US.json",
             "plugin.json",
@@ -238,6 +240,22 @@ fn plugin_pack_is_reproducible_and_installs_through_the_installer() {
     assert_eq!(app.plugin_row(0).unwrap().0, "Acme Pack");
     let problems = &app.settings.listed.plugin_details_page[0].problems;
     assert!(problems.is_empty(), "{problems:?}");
+
+    // 介绍超过 64 KiB 时检查报告错误，也不打包。
+    let big = vec![b'#'; MAX_OVERVIEW_BYTES as usize + 1];
+    fs::write(folder.join("Overview.md"), &big).unwrap();
+    let (code, out, _) = run(&Command::Check {
+        folder: Some(folder.clone()),
+    });
+    assert_eq!(code, 1);
+    let line = format!(
+        "{}: {}: {}",
+        folder.join("Overview.md").display(),
+        t!("cmd-cli-plugin-error"),
+        t!("cmd-cli-plugin-overview-too-large")
+    );
+    assert!(out.lines().any(|text| text == line), "{out}");
+    fs::write(folder.join("Overview.md"), b"intro").unwrap();
 
     // 清单引用的文件位于符号链接之后时不打包，即使链接指向插件目录之内。
     #[cfg(unix)]

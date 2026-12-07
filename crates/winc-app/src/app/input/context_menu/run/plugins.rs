@@ -19,6 +19,7 @@ impl App {
             MenuCommand::OpenPluginSettings => self.open_plugin_settings_at(&path),
             MenuCommand::OpenPluginFolder => self.open_plugin_folder(path),
             MenuCommand::UpdatePluginFromGit => self.update_plugin_from_git(&path),
+            MenuCommand::ViewPluginOverview => self.open_plugin_doc(&path, PluginDoc::Overview),
             MenuCommand::ViewPluginReadme => self.open_plugin_doc(&path, PluginDoc::Readme),
             MenuCommand::ViewPluginChangelog => self.open_plugin_doc(&path, PluginDoc::Changelog),
             MenuCommand::RemovePlugin => self.ask_remove_plugin(&path),
@@ -34,6 +35,7 @@ impl App {
             MenuCommand::InstallCommunityPlugin => self.install_community_plugin(index),
             MenuCommand::OpenCommunityPluginUrl => self.open_community_plugin_url(index),
             MenuCommand::ViewCommunityReadme => self.open_community_readme(index),
+            MenuCommand::ViewCommunityOverview => self.open_community_overview(index),
             _ => {}
         }
     }

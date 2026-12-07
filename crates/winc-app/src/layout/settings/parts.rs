@@ -161,6 +161,8 @@ pub fn settings_thumb(area: Rect, scroll: f32, max: f32) -> Option<Rect> {
 /// 插件目录中可以在只读的阅读标签中查看的文件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PluginDoc {
+    /// 介绍（`OVERVIEW.md`）。
+    Overview,
     /// 说明文件（`README.md` 或 `README`）。
     Readme,
     /// 更新日志（`CHANGELOG.md`）。
@@ -171,6 +173,7 @@ impl PluginDoc {
     /// 菜单项和按钮上的文字。
     pub fn label(self) -> &'static str {
         match self {
+            PluginDoc::Overview => t!("settings-plugin-view-overview"),
             PluginDoc::Readme => t!("settings-plugin-view-readme"),
             PluginDoc::Changelog => t!("settings-plugin-view-changelog"),
         }

@@ -1,5 +1,5 @@
-//! 插件的说明文件与更新日志：读取插件目录时查找，在只读的阅读标签中打开，并把其中的相对
-//! 地址限制在插件目录之内。
+//! 插件的介绍、说明文件与更新日志：读取插件目录时查找，在只读的阅读标签中打开，并把其中的
+//! 相对地址限制在插件目录之内。
 
 use winc_editor::Reading;
 use winc_preview::image::{self, Picture};
@@ -12,16 +12,35 @@ use crate::layout::{PluginDoc, SettingRow, plugin_doc_buttons};
 /// 可以查看的说明文件和更新日志的大小上限（字节），1 MiB。
 pub(crate) const MAX_DOC_BYTES: u64 = 1024 * 1024;
 
-/// 插件目录顶层可以查看的说明文件和更新日志。
+/// 插件介绍（`OVERVIEW.md`）的大小上限（字节），64 KiB。
+pub(crate) const MAX_OVERVIEW_BYTES: u64 = 64 * 1024;
+
+/// 文件名 `name` 是否为插件介绍 `OVERVIEW.md`，不区分大小写。
+pub(crate) fn is_overview_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case("OVERVIEW.md")
+}
+
+/// `kind` 这类文件的大小上限（字节）。
+fn doc_limit(kind: PluginDoc) -> u64 {
+    match kind {
+        PluginDoc::Overview => MAX_OVERVIEW_BYTES,
+        PluginDoc::Readme | PluginDoc::Changelog => MAX_DOC_BYTES,
+    }
+}
+
+/// 插件目录顶层可以查看的介绍、说明文件和更新日志。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct PluginDocs {
+    overview: Option<PathBuf>,
     readme: Option<PathBuf>,
     changelog: Option<PathBuf>,
 }
 
 /// 顶层文件名 `name` 对应的说明文件种类，以及同类文件并存时是否优先采用。
 fn doc_name(name: &str) -> Option<(PluginDoc, bool)> {
-    if name.eq_ignore_ascii_case("README.md") {
+    if is_overview_name(name) {
+        Some((PluginDoc::Overview, true))
+    } else if name.eq_ignore_ascii_case("README.md") {
         Some((PluginDoc::Readme, true))
     } else if name.eq_ignore_ascii_case("README") {
         Some((PluginDoc::Readme, false))
@@ -33,16 +52,17 @@ fn doc_name(name: &str) -> Option<(PluginDoc, bool)> {
 }
 
 impl PluginDocs {
-    /// 查找 `folder` 顶层的 `README.md`（或 `README`）与 `CHANGELOG.md`，文件名不区分大小写。
+    /// 查找 `folder` 顶层的 `OVERVIEW.md`、`README.md`（或 `README`）与 `CHANGELOG.md`，文件名
+    /// 不区分大小写。
     ///
-    /// 在后台读取插件目录时与清单一同调用。符号链接、特殊文件和超过 [`MAX_DOC_BYTES`] 的文件
-    /// 不算。`README.md` 与 `README` 并存时取前者。
+    /// 在后台读取插件目录时与清单一同调用。符号链接、特殊文件和超过大小上限的文件不算：介绍为
+    /// [`MAX_OVERVIEW_BYTES`]，其余为 [`MAX_DOC_BYTES`]。`README.md` 与 `README` 并存时取前者。
     pub(super) fn find(folder: &Path) -> Self {
         let mut docs = Self::default();
         let Ok(entries) = fs::read_dir(folder) else {
             return docs;
         };
-        let mut preferred = [false; 2];
+        let mut preferred = [false; 3];
         for entry in entries.filter_map(Result::ok) {
             let Some((kind, best)) = entry.name.to_str().and_then(doc_name) else {
                 continue;
@@ -50,10 +70,11 @@ impl PluginDocs {
             let path = entry.path();
             let fits = entry.kind.is_file()
                 && fs::symlink_metadata(&path)
-                    .is_ok_and(|meta| meta.is_file() && meta.len <= MAX_DOC_BYTES);
+                    .is_ok_and(|meta| meta.is_file() && meta.len <= doc_limit(kind));
             let (slot, chosen) = match kind {
-                PluginDoc::Readme => (&mut docs.readme, &mut preferred[0]),
-                PluginDoc::Changelog => (&mut docs.changelog, &mut preferred[1]),
+                PluginDoc::Overview => (&mut docs.overview, &mut preferred[0]),
+                PluginDoc::Readme => (&mut docs.readme, &mut preferred[1]),
+                PluginDoc::Changelog => (&mut docs.changelog, &mut preferred[2]),
             };
             if fits && (slot.is_none() || best && !*chosen) {
                 *slot = Some(path);
@@ -66,6 +87,7 @@ impl PluginDocs {
     /// 返回 `kind` 这类文件的路径，没有时返回 `None`。
     pub(super) fn get(&self, kind: PluginDoc) -> Option<&Path> {
         match kind {
+            PluginDoc::Overview => self.overview.as_deref(),
             PluginDoc::Readme => self.readme.as_deref(),
             PluginDoc::Changelog => self.changelog.as_deref(),
         }
@@ -73,7 +95,7 @@ impl PluginDocs {
 
     /// 返回存在的文件种类，按菜单和按钮中的顺序。
     pub(super) fn kinds(&self) -> Vec<PluginDoc> {
-        [PluginDoc::Readme, PluginDoc::Changelog]
+        [PluginDoc::Overview, PluginDoc::Readme, PluginDoc::Changelog]
             .into_iter()
             .filter(|&kind| self.get(kind).is_some())
             .collect()
@@ -82,13 +104,24 @@ impl PluginDocs {
 
 /// 读取说明文件 `path` 的文字：打开时它须仍是普通文件，且不超过 [`MAX_DOC_BYTES`]。
 pub(super) fn read_doc(path: &Path) -> Result<String, String> {
-    let unavailable = || t!("settings-plugin-doc-unavailable").to_owned();
-    if !fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file() && meta.len <= MAX_DOC_BYTES) {
+    read_doc_within(path, MAX_DOC_BYTES)
+}
+
+/// 读取 `path` 的文字：打开时它须仍是普通文件，且不超过 `limit` 字节。
+fn read_doc_within(path: &Path, limit: u64) -> Result<String, String> {
+    let unavailable = || {
+        let size = if limit.is_multiple_of(1024 * 1024) {
+            format!("{} MiB", limit >> 20)
+        } else {
+            format!("{} KiB", limit >> 10)
+        };
+        t!("settings-plugin-doc-unavailable", size = size)
+    };
+    if !fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file() && meta.len <= limit) {
         return Err(unavailable());
     }
-    let (data, _) =
-        fs::read_range(path, 0, MAX_DOC_BYTES as u32 + 1).map_err(|error| error.to_string())?;
-    if data.len() as u64 > MAX_DOC_BYTES {
+    let (data, _) = fs::read_range(path, 0, limit as u32 + 1).map_err(|error| error.to_string())?;
+    if data.len() as u64 > limit {
         return Err(unavailable());
     }
     Ok(String::from_utf8_lossy(&data).into_owned())
@@ -171,6 +204,8 @@ pub(super) enum DocSource {
     Plugin { folder: PathBuf, kind: PluginDoc },
     /// 社区插件仓库的说明，从 GitHub 取回，相对地址不解析。
     Community { full_name: String, html_url: String },
+    /// 社区插件仓库中各插件的介绍，从 GitHub 取回，相对地址不解析。
+    CommunityOverview { full_name: String, html_url: String },
 }
 
 /// 窗口中打开的说明标签及其来源。
@@ -184,6 +219,8 @@ pub(super) struct DocTabs {
 pub enum PluginDocEvent {
     /// 社区插件仓库的说明已取回：标签的文档标识与取回的结果。
     CommunityReadme(DocumentId, Result<String, community::CommunityError>),
+    /// 社区插件仓库中各插件的介绍已取回：标签的文档标识与写成 Markdown 的结果。
+    CommunityOverview(DocumentId, Result<String, community::CommunityError>),
     /// 在阅读标签中显示已读入内存的更新日志：标题、文字，以及是否属于「全部更新」。
     Changelog {
         title: String,
@@ -215,7 +252,7 @@ impl App {
         let id = self.editor.active()?.id;
         match self.doc_tab_source(id)? {
             DocSource::Plugin { folder, .. } => Some(folder.clone()),
-            DocSource::Community { .. } => None,
+            DocSource::Community { .. } | DocSource::CommunityOverview { .. } => None,
         }
     }
 
@@ -264,7 +301,7 @@ impl App {
 
     /// 在只读的阅读标签中打开插件目录 `folder` 中的 `kind` 文件，已打开时切换到该标签。
     ///
-    /// 文件只在本机，打开时再确认一次它仍是普通文件且不超过 [`MAX_DOC_BYTES`]。
+    /// 文件只在本机，打开时再确认一次它仍是普通文件且不超过这类文件的大小上限。
     pub(in crate::app) fn open_plugin_doc(&mut self, folder: &Path, kind: PluginDoc) {
         let Some(plugin) = self.plugin_in(folder) else {
             return;
@@ -273,6 +310,7 @@ impl App {
             return;
         };
         let title = match kind {
+            PluginDoc::Overview => t!("settings-plugin-overview-title", name = plugin.name()),
             PluginDoc::Readme => t!("settings-plugin-readme-title", name = plugin.name()),
             PluginDoc::Changelog => t!("settings-plugin-changelog-title", name = plugin.name()),
         };
@@ -283,7 +321,7 @@ impl App {
         if self.focus_doc_tab(&source) {
             return;
         }
-        match read_doc(&path) {
+        match read_doc_within(&path, doc_limit(kind)) {
             Ok(text) => {
                 self.show_doc_tab(&title, Reading::Ready(text.into()), Some(source));
             }
@@ -346,19 +384,27 @@ impl App {
         let Some(id) = self.editor.documents.get(index).map(|doc| doc.id) else {
             return false;
         };
-        let Some(DocSource::Community {
-            full_name,
-            html_url,
-        }) = self.doc_tab_source(id).cloned()
-        else {
-            return false;
+        let (full_name, html_url, overview) = match self.doc_tab_source(id).cloned() {
+            Some(DocSource::Community {
+                full_name,
+                html_url,
+            }) => (full_name, html_url, false),
+            Some(DocSource::CommunityOverview {
+                full_name,
+                html_url,
+            }) => (full_name, html_url, true),
+            _ => return false,
         };
         match action {
             PlaceholderAction::Retry => {
                 self.editor.update_reading(id, Reading::Loading);
                 self.relayout();
                 self.request_redraw();
-                self.fetch_community_readme(id, &full_name);
+                if overview {
+                    self.fetch_community_overview(id, &full_name);
+                } else {
+                    self.fetch_community_readme(id, &full_name);
+                }
             }
             PlaceholderAction::OpenInBrowser => self.open_community_page(&html_url),
             _ => {}
@@ -370,6 +416,9 @@ impl App {
     pub(in crate::app) fn plugin_doc_event(&mut self, event: PluginDocEvent) {
         match event {
             PluginDocEvent::CommunityReadme(id, result) => self.community_readme_loaded(id, result),
+            PluginDocEvent::CommunityOverview(id, result) => {
+                self.community_overview_loaded(id, result);
+            }
             PluginDocEvent::Changelog {
                 title,
                 text,

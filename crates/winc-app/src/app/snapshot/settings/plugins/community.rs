@@ -184,6 +184,7 @@ fn community_list_module_off_menu_installed_and_snapshots() {
             MenuEntry::Item(MenuCommand::InstallCommunityPlugin, false),
             MenuEntry::Item(MenuCommand::OpenCommunityPluginUrl, true),
             MenuEntry::Item(MenuCommand::ViewCommunityReadme, true),
+            MenuEntry::Item(MenuCommand::ViewCommunityOverview, true),
         ]
     );
     assert_eq!(
@@ -192,6 +193,7 @@ fn community_list_module_off_menu_installed_and_snapshots() {
             MenuEntry::Item(MenuCommand::InstallCommunityPlugin, true),
             MenuEntry::Item(MenuCommand::OpenCommunityPluginUrl, true),
             MenuEntry::Item(MenuCommand::ViewCommunityReadme, true),
+            MenuEntry::Item(MenuCommand::ViewCommunityOverview, true),
         ]
     );
     let layout = app.settings_layout();
