@@ -156,3 +156,24 @@ fn absolute_output_paths_inside_the_command_folder_become_relative() {
     );
     assert_eq!(relative("/tmp/a.pdf"), "/tmp/a.pdf");
 }
+
+#[test]
+fn direct_programs_stay_one_word_in_every_shell() {
+    assert_eq!(direct_word("cargo", ShellKind::Posix), "cargo");
+    assert_eq!(
+        direct_word("/opt/my tool", ShellKind::Posix),
+        "'/opt/my tool'"
+    );
+    assert_eq!(direct_word("A=b", ShellKind::Posix), "'A=b'");
+    assert_eq!(direct_word("time", ShellKind::Fish), "'time'");
+    assert_eq!(
+        direct_word("/opt/my tool", ShellKind::PowerShell),
+        "& '/opt/my tool'"
+    );
+    assert_eq!(direct_word("tool", ShellKind::Nu), "^\"tool\"");
+    assert_eq!(
+        windows::direct(r"C:\Tools\fmt", ShellKind::Cmd).as_deref(),
+        Some(r#""C:\Tools\fmt.exe""#)
+    );
+    assert!(windows::direct("50%", ShellKind::Cmd).is_none());
+}

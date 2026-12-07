@@ -190,6 +190,26 @@ fn background_commands_use_posix_quoting_whatever_the_terminal_shell() {
     delete_for_test(&dir).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn direct_background_commands_spawn_the_program_with_raw_arguments() {
+    let dir = search_folder("plugin-direct-command");
+    let path = dir.join("it's.txt");
+    winc_backend::fs::write(&path, "x").unwrap();
+    let mut app = app_with(&path, false);
+    enable(
+        &mut app,
+        &dir,
+        r#"[{"id":"show","title":"Show","command":"tool","args":["${file:name}"],
+            "shell":false,"in":"background"}]"#,
+    );
+    assert!(app.run_plugin_command(0));
+    let run = &app.plugin_command_runs.background[0];
+    assert_eq!(run.command.program.as_deref(), Some("tool"));
+    assert_eq!(run.entry.config.args, ["it's.txt"]);
+    delete_for_test(&dir).unwrap();
+}
+
 #[test]
 fn queued_terminal_runs_survive_setting_changes_and_report_removal() {
     let dir = search_folder("plugin-queued-run");
