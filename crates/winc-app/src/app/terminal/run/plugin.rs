@@ -197,10 +197,18 @@ impl App {
         let windows = at.platform == Some(Platform::Windows);
         let program = (!command.command.shell).then(|| config.command.clone());
         let spawn = program.as_ref().filter(|_| spawned).map(|program| {
-            if windows {
+            let program = if windows {
                 winc_config::plugin::windows_program(program).into_owned()
             } else {
                 program.clone()
+            };
+            // 写成相对路径的程序相对于工作目录，与经 shell 启动时相同。直接交给系统时，Windows
+            // 会按 Winc 自己的工作目录查找。
+            if Path::new(&program).is_relative() && program.contains(std::path::is_separator) {
+                let dir = run_working_directory(&config, &folder);
+                dir.join(&program).to_string_lossy().into_owned()
+            } else {
+                program
             }
         });
         if let Some(program) = &program {
