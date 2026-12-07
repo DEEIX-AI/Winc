@@ -495,6 +495,8 @@ fn plugin_snippets_keybindings_named_inline_language_scoped_and_selected_text() 
     assert_eq!(doc_text(&app), "// let x = 1;");
     assert!(app.on_shortcut(toggle_stroke));
     assert_eq!(doc_text(&app), "let x = 1;");
+    // 命名片段只有 Markdown 的正文，在 Rust 中按键不由插件处理。
+    assert!(app.plugin_key(wrap_stroke, None).is_none());
 
     // 用户自定义快捷键优先级高于插件快捷键。
     app.open_path(&md_file);
