@@ -241,12 +241,15 @@ fn a_zip_with_two_plugin_folders_installs_both_and_a_duplicate_id_refuses_the_so
         |id: &str| format!(r#"{{"id":"{id}","name":"{id}","version":"1.0.0","winc":">=0.2.0"}}"#);
     let (first, second) = (manifest("acme.za"), manifest("acme.zb"));
 
-    // 两个插件位于唯一顶层目录之下的子目录中，包中的其他文件不解压。
+    // 两个插件位于唯一顶层目录之下的子目录中，包中的其他文件不解压。访达附带的 `__MACOSX`
+    // 目录和 `._` 文件不影响查找，也不解压。
     let bytes = winc_preview::zip::write(&[
         ("bundle/README.md", b"readme"),
         ("bundle/za/plugin.json", first.as_bytes()),
         ("bundle/za/marker.txt", b"za"),
+        ("bundle/za/._marker.txt", b"meta"),
         ("bundle/zb/plugin.json", second.as_bytes()),
+        ("__MACOSX/bundle/za/._plugin.json", b"meta"),
     ])
     .unwrap();
     fs::write(dir.join("bundle.zip"), &bytes).unwrap();
@@ -254,6 +257,7 @@ fn a_zip_with_two_plugin_folders_installs_both_and_a_duplicate_id_refuses_the_so
     assert_eq!(rows(&app).len(), 2);
     app.submit_plugin_input();
     assert_eq!(marker(&root, "acme.za"), "za");
+    assert!(!root.join("acme.za/._marker.txt").exists());
     assert!(root.join("acme.zb/plugin.json").is_file());
     assert!(!root.join("acme.zb/marker.txt").exists());
 
