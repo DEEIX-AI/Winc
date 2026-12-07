@@ -13,7 +13,7 @@ use crate::app::plugins::{
     CommunityError, CommunityOutcome, CommunityPlugin, MAX_DESCRIPTION_CHARS, MAX_RESPONSE_BYTES,
     PluginCatalog, parse_search_response,
 };
-use crate::layout::{CommunityView, Setting};
+use crate::layout::{CommunityView, PluginStarter, Setting};
 
 #[test]
 fn community_search_response_parser_validates_and_sanitizes() {
@@ -571,5 +571,36 @@ fn community_plugin_consent_modal_lifecycle_and_snapshots() {
     assert!(app.overlays.alert.as_ref().unwrap().require_checked);
     assert!(!app.overlays.alert.as_ref().unwrap().checked);
 
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
+fn an_empty_plugin_list_offers_official_and_community_plugins() {
+    let dir = search_folder("settings-plugins-empty");
+    let root = dir.join("plugins");
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Plugins);
+    let official = Setting::PluginStarter(PluginStarter::Official);
+    let community = Setting::PluginStarter(PluginStarter::Community);
+    let layout = app.settings_layout();
+    assert!(layout.row(Setting::PluginsEmpty).is_some());
+    assert!(layout.row(official).is_some() && layout.row(community).is_some());
+    shoot_if_asked(&mut app, "settings-plugins-empty");
+
+    // 浏览社区插件时先征得同意，并选中社区插件一组的加载按钮。
+    click_part(&mut app, SettingsPart::Action(community));
+    assert!(app.overlays.alert.is_some());
+    assert_eq!(app.settings.selected, Setting::CommunityLoad);
+    assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
+
+    // 筛选没有结果时只显示没有匹配的说明。
+    app.focus = Focus::PluginSearch;
+    app.on_ime(Ime::Commit("zig".into()));
+    let layout = app.settings_layout();
+    assert!(layout.row(Setting::PluginsEmpty).is_some());
+    assert!(layout.row(official).is_none() && layout.row(community).is_none());
     delete_for_test(&dir).unwrap();
 }
