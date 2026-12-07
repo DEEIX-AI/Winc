@@ -1,6 +1,7 @@
 //! 解析条目时可用的清单信息，以及依赖设置、输入与权限的检查。
 
 use super::issue::{Issue, Reason};
+use super::permissions::invocations;
 use super::variables::written;
 use super::{
     Input, Permission, Platform, Platforms, ProblemPattern, Reference, Setting, permits,
@@ -125,6 +126,16 @@ impl Scope<'_> {
                 .and_then(|words| words.into_iter().next())
         };
         Err(match program {
+            Some(program)
+                if platforms.iter().any(|platform| {
+                    let windows = platform == Platform::Windows;
+                    invocations(self.permissions, &program, windows)
+                        .next()
+                        .is_some()
+                }) =>
+            {
+                Reason::InvocationOnlyDirect(program)
+            }
             Some(program) => Reason::Uncovered(program),
             None => Reason::UncoveredLine,
         }
@@ -148,6 +159,14 @@ impl Scope<'_> {
         }) {
             return Ok(());
         }
-        Err(Reason::Uncovered(program.to_owned()).into())
+        let expected = platforms.iter().find_map(|platform| {
+            let windows = platform == Platform::Windows;
+            invocations(self.permissions, program, windows).next()
+        });
+        Err(match expected {
+            Some(start) => Reason::InvocationArgs(program.to_owned(), start.to_vec()),
+            None => Reason::Uncovered(program.to_owned()),
+        }
+        .into())
     }
 }

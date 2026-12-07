@@ -352,13 +352,24 @@ pub fn permits_direct(
     if covered(permissions, windows, || plain.then(|| program.to_owned())) {
         return true;
     }
-    permissions.iter().any(|permission| {
+    invocations(permissions, program, windows).any(|start| args.starts_with(start))
+}
+
+/// 返回程序与 `program` 相同的各项启动方式权限要求的参数开头。
+pub(super) fn invocations<'a>(
+    permissions: &'a [Permission],
+    program: &'a str,
+    windows: bool,
+) -> impl Iterator<Item = &'a [String]> {
+    let plain =
+        !program.is_empty() && references(program).all(|(_, reference)| reference.is_none());
+    permissions.iter().filter_map(move |permission| {
         let Permission::Invocation {
             command,
             args: start,
         } = permission
         else {
-            return false;
+            return None;
         };
         let same_program = if command.starts_with(PLUGIN_DIR) {
             command == program
@@ -368,7 +379,7 @@ pub fn permits_direct(
                     Some(program.to_owned())
                 })
         };
-        same_program && args.starts_with(start)
+        same_program.then_some(start.as_slice())
     })
 }
 

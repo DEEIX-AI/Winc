@@ -295,6 +295,10 @@ pub(crate) enum Reason {
     Uncovered(String),
     /// 命令行不是单个程序调用，只有 `process` 权限能覆盖。
     UncoveredLine,
+    /// 交给 shell 的命令启动的程序只有限定参数的权限，它只覆盖 `"shell": false` 的命令。
+    InvocationOnlyDirect(String),
+    /// 直接启动的程序只有限定参数的权限，参数开头与它要求的不同，另附要求的参数。
+    InvocationArgs(String, Vec<String>),
     /// 不经 shell 启动的命令在程序名后写了参数。
     DirectArguments(String),
     /// 权限引用了 `${plugin:dir}` 之外的变量。
@@ -728,6 +732,20 @@ impl Reason {
                 )
             }
             Self::UncoveredLine => t!("config-plugin-uncovered-line", key = key),
+            Self::InvocationOnlyDirect(program) => t!(
+                "config-plugin-invocation-shell",
+                key = key,
+                value = quoted(program)
+            ),
+            Self::InvocationArgs(program, start) => {
+                let start: Vec<String> = start.iter().map(|arg| quoted(arg)).collect();
+                t!(
+                    "config-plugin-invocation-args",
+                    key = key,
+                    value = quoted(program),
+                    args = start.join(", ")
+                )
+            }
             Self::BadPlatformKey(_) => t!("config-plugin-bad-platform-key", key = key),
             Self::NoPlatformValue(platform) => t!(
                 "config-plugin-no-platform-value",
