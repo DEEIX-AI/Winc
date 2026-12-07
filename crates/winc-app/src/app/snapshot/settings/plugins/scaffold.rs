@@ -82,3 +82,33 @@ fn new_plugin_refuses_bad_input_and_creates_a_loadable_development_plugin() {
     assert!(details.contains(&permissions), "{details}");
     delete_for_test(&dir).unwrap();
 }
+
+/// 插件目录中的文件夹不登记为开发插件。经符号链接再次选择已登记的目录时不重复登记。
+#[test]
+fn development_folders_are_registered_once_and_never_inside_the_plugins_folder() {
+    let dir = search_folder("plugin-dev-register");
+    let root = dir.join("plugins");
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        root.clone(),
+        &[],
+        || true,
+    ))));
+    let installed = root.join("acme.installed");
+    winc_backend::fs::create_dir_all(&installed).unwrap();
+    app.register_plugin_folder(installed);
+    assert!(app.config.plugins_dev.is_empty());
+
+    let work = dir.join("work");
+    winc_backend::fs::create_dir_all(&work).unwrap();
+    app.register_plugin_folder(work.clone());
+    #[cfg(unix)]
+    {
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&work, &link).unwrap();
+        app.register_plugin_folder(link);
+    }
+    assert_eq!(app.config.plugins_dev, [canonicalize(&work).unwrap()]);
+    delete_for_test(&dir).unwrap();
+}
