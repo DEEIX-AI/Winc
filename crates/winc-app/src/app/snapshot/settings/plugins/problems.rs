@@ -107,3 +107,40 @@ fn plugin_command_problems_replace_only_their_previous_diagnostics() {
     assert_eq!(app.editor.active().unwrap().diagnostics(0..2).count(), 1);
     delete_for_test(&dir).unwrap();
 }
+
+#[test]
+fn terminal_commands_run_in_the_background_publish_problems_when_the_terminal_is_off() {
+    let dir = search_folder("plugin-terminal-problems");
+    let root = dir.join("plugins");
+    manifest(
+        &root,
+        "example",
+        r#"{
+            "id":"example","name":"Example runner","version":"1.0.0","winc":">=0.2.0",
+            "permissions":["process"],
+            "contributes":{"commands":[{
+                "id":"run","title":"Run","command":"runner","in":"terminal",
+                "problemPattern":{"regexp":"^(.+):(\\d+): (.*)$","file":1,"line":2,"message":3}
+            }]}
+        }"#,
+    );
+    let file = dir.join("a.txt");
+    winc_backend::fs::write(&file, b"first\nsecond\n").unwrap();
+    let mut app = app_with(&dir, false);
+    app.editor.open(&file);
+    app.config.terminal_enabled = Some(false);
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("example".into(), true);
+    app.state
+        .approve_plugin("example", "1.0.0", &[Permission::Process]);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
+
+    assert!(app.run_plugin_command(0));
+    let run = app.plugin_command_runs.background.pop_front().unwrap();
+    let problems = run.problems.expect("后台运行的终端命令应发布诊断");
+    let problems = problems.collect("", "a.txt:2: broken");
+    assert_eq!(problems.count(), 1);
+    app.finish_plugin_problems(problems);
+    let doc = app.editor.active_mut().unwrap();
+    assert_eq!(doc.diagnostics(0..2).next().unwrap().1.message, "broken");
+}

@@ -119,7 +119,8 @@ impl App {
         entry: &RunEntry,
     ) -> Option<PluginProblemRun> {
         let command = entry.plugin.as_ref()?;
-        if command.command.terminal || command.command.problem_patterns.is_empty() {
+        // 只在后台运行时调用：写明在终端运行的命令在终端模块关闭时也改为后台运行，同样发布诊断。
+        if command.command.problem_patterns.is_empty() {
             return None;
         }
         self.clear_plugin_problems_if_project_changed();
