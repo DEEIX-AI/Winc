@@ -15,8 +15,7 @@ pub(super) type EditorTable = BTreeMap<&'static str, EditorDefaults>;
 /// 把插件 `plugin` 为各语言给出的编辑器默认值并入 `table`。
 ///
 /// `own` 是该插件在本窗口生效的语言定义，`lookup` 按标识查找本窗口的语言，`indented` 是指定了
-/// 缩进单位的插件语言。可在本机运行的格式化命令条目中的 `formatOnSave` 视为该语言的
-/// `editor.formatOnSave`。同一语言的同一项已由先处理的条目给出时，后一条目的该项不生效并记入
+/// 缩进单位的插件语言。同一语言的同一项已由先处理的条目给出时，后一条目的该项不生效并记入
 /// `problems`。插件按标识的字典序处理，因此字典序在前的插件生效。指定了缩进单位的语言不采用
 /// `insertSpaces`。
 pub(super) fn add(
@@ -34,11 +33,9 @@ pub(super) fn add(
     });
     let added = (plugin.languages.iter())
         .filter_map(|files| Some((lookup(&files.language)?, files.editor.clone())));
-    let formatted = formatter_defaults(plugin)
-        .filter_map(|(language, defaults)| Some((lookup(language)?, defaults)));
     // 本插件已给出的项，用来区分插件内的重复与插件之间的冲突。
     let mut given_here = EditorTable::new();
-    for (language, mut defaults) in defined.chain(added).chain(formatted) {
+    for (language, mut defaults) in defined.chain(added) {
         if has_indent_unit(language, indented) {
             defaults.insert_spaces = None;
         }
@@ -59,19 +56,11 @@ pub(super) fn add(
     }
 }
 
-/// 返回插件 `plugin` 中可在本机运行、写了 `formatOnSave` 的格式化命令条目给出的编辑器默认值，
-/// 与条目的语言标识成对。
-fn formatter_defaults(plugin: &Plugin) -> impl Iterator<Item = (&str, EditorDefaults)> {
+/// 返回插件 `plugin` 中可在本机运行、写了 `formatOnSave` 的格式化命令条目的语言标识。
+fn formatter_defaults(plugin: &Plugin) -> impl Iterator<Item = &str> {
     (plugin.formatters.iter())
-        .filter(|tool| tool.platforms.contains(Platform::LOCAL))
-        .filter_map(|tool| {
-            let format_on_save = Some(tool.format_on_save?);
-            let defaults = EditorDefaults {
-                format_on_save,
-                ..EditorDefaults::default()
-            };
-            Some((tool.language.as_str(), defaults))
-        })
+        .filter(|tool| tool.platforms.contains(Platform::LOCAL) && tool.format_on_save.is_some())
+        .map(|tool| tool.language.as_str())
 }
 
 /// 语言是否指定了缩进单位。插件语言按清单和语法定义判断，内置语言的缩进单位与纯文本不同时
@@ -127,7 +116,7 @@ impl App {
         let added = (plugin.languages.iter())
             .filter(|files| !files.editor.is_empty())
             .map(|files| files.language.as_str());
-        let formatted = formatter_defaults(plugin).map(|(language, _)| language);
+        let formatted = formatter_defaults(plugin);
         let name = |id: &str| {
             let own = plugin
                 .definitions

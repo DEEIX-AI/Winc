@@ -341,15 +341,21 @@ impl App {
     ///
     /// 条件是：开启了对应的开关，且该语言没有被排除（被排除的语言修复和格式化都不做）。
     /// 项目设置（`.winc/config.json`）优先于用户设置，项目中排除的语言同样不做。两者都没有
-    /// 设置「保存时格式化」时，取文档语言的编辑器默认值。
+    /// 设置「保存时格式化」时，取文档语言的编辑器默认值，再取实际运行的插件格式化命令条目中的
+    /// `formatOnSave`。用户或项目为该语言设置了格式化命令时，插件条目不生效。
     fn on_save_with(&self, project: Option<&Config>, task: Task, id: DocumentId) -> bool {
         let Some(doc) = self.editor.document(id) else {
             return false;
         };
         let language = doc.highlighter.language().id;
         let switch = |config: &Config| save_switch(config, task);
+        let plugin = || {
+            let path = doc.path.as_deref();
+            self.format_command_at(task, language, project, path).2?;
+            self.plugin_format_on_save_at(language, path)
+        };
         let fallback = match task {
-            Task::Format => doc.editor_defaults().format_on_save,
+            Task::Format => doc.editor_defaults().format_on_save.or_else(plugin),
             Task::Fix => None,
         };
         let on = (project.and_then(switch).or(switch(&self.config))).or(fallback);

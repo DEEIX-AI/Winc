@@ -23,7 +23,8 @@ pub(in crate::app) type Bins = Option<Arc<[String]>>;
 pub(in crate::app) struct Contributions {
     themes: Vec<ThemeEntry>,
     pub(super) files: FileAssociations,
-    format: ToolTable<String>,
+    /// 格式化命令及条目中的 `formatOnSave`。
+    format: ToolTable<(String, Option<bool>)>,
     fix: ToolTable<String>,
     lsp: ToolTable<Vec<String>>,
     pub(super) shortcuts: Shortcuts,
@@ -515,7 +516,8 @@ impl Contributions {
                             insert_tool(&mut out.lsp, language.id, place, vec![command], source)
                         }
                         "formatters" => {
-                            insert_tool(&mut out.format, language.id, place, command, source)
+                            let entry = (command, tool.format_on_save);
+                            insert_tool(&mut out.format, language.id, place, entry, source)
                         }
                         _ => insert_tool(&mut out.fix, language.id, place, command, source),
                     };
@@ -584,11 +586,11 @@ impl Contributions {
         language: &str,
         platform: Option<Platform>,
     ) -> Option<(&String, &str)> {
-        let table = match task {
-            Task::Format => &self.format,
-            Task::Fix => &self.fix,
-        };
-        tool_on(table, language, platform)
+        match task {
+            Task::Format => tool_on(&self.format, language, platform)
+                .map(|((command, _), source)| (command, source)),
+            Task::Fix => tool_on(&self.fix, language, platform),
+        }
     }
 
     pub(in crate::app) fn lsp_tool(
@@ -631,11 +633,23 @@ impl App {
         path: Option<&Path>,
     ) -> Bins {
         let active = self.contributions()?;
-        let table = match task {
-            Task::Format => &active.format,
-            Task::Fix => &active.fix,
-        };
-        bins_on(table, language, program_platform(path))
+        let platform = program_platform(path);
+        match task {
+            Task::Format => bins_on(&active.format, language, platform),
+            Task::Fix => bins_on(&active.fix, language, platform),
+        }
+    }
+
+    /// 返回插件为语言 `language` 生效的格式化命令条目中的 `formatOnSave`，`path` 决定所在的系统。
+    pub(in crate::app) fn plugin_format_on_save_at(
+        &self,
+        language: &str,
+        path: Option<&Path>,
+    ) -> Option<bool> {
+        let active = self.contributions()?;
+        tool_on(&active.format, language, program_platform(path))?
+            .0
+            .1
     }
 
     /// 返回插件为语言 `id` 的语言服务器指定的存放程序的目录，`path` 决定所在的系统。
