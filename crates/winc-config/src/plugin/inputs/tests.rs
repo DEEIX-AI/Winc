@@ -1,5 +1,7 @@
-use super::super::Plugin;
 use super::super::authoring::check;
+use super::super::issue::{Expected, Issue, Reason};
+use super::super::tests::expect;
+use super::super::{MAX_PROJECT_FILE_SEGMENTS, Plugin};
 use super::*;
 
 const MANIFEST: &str = r#"{
@@ -47,26 +49,42 @@ fn candidate_defaults_are_limited_to_file_and_folder_with_project_file_paths() {
         None
     );
 
-    let invalid = |index| {
-        t!(
-            "config-plugin-invalid-entry",
-            field = "inputs",
-            index = index
+    let names = [
+        "entry", "out", "save", "name", "empty", "many", "rooted", "parent", "variable", "home",
+        "deep", "number",
+    ];
+    let problem = |index: usize, reason: Reason, at: Option<usize>| {
+        let issue = Issue::from(reason);
+        let issue = match at {
+            Some(at) => issue.index(at),
+            None => issue,
+        };
+        expect::named("inputs", index, names[index - 1], issue.at("default"))
+    };
+    let count = |index| problem(index, Reason::CandidateCount(MAX_DEFAULT_CANDIDATES), None);
+    let path = |index, text: &str, at| {
+        let shown = Json::String(text.into()).compact();
+        problem(
+            index,
+            Reason::CandidatePath(shown, MAX_PROJECT_FILE_SEGMENTS),
+            Some(at),
         )
     };
-    let path =
-        |index, text: &str| candidate_path_message("inputs", index, &Json::String(text.into()));
     let expected = [
-        invalid(3),
-        invalid(4),
-        candidate_count_message("inputs", 5),
-        candidate_count_message("inputs", 6),
-        path(7, "/main.py"),
-        path(8, "src/../main.py"),
-        path(9, "${x}/main.py"),
-        path(10, "~/work"),
-        path(11, "a/b/c/d/e/f/g/h/i"),
-        candidate_path_message("inputs", 12, &Json::Number(1.0)),
+        problem(3, Reason::Type(Expected::String), None),
+        problem(4, Reason::Type(Expected::String), None),
+        count(5),
+        count(6),
+        path(7, "/main.py", 0),
+        path(8, "src/../main.py", 0),
+        path(9, "${x}/main.py", 0),
+        path(10, "~/work", 0),
+        path(11, "a/b/c/d/e/f/g/h/i", 0),
+        problem(
+            12,
+            Reason::CandidatePath("1".to_owned(), MAX_PROJECT_FILE_SEGMENTS),
+            Some(1),
+        ),
     ];
     assert_eq!(plugin.problems, expected);
 

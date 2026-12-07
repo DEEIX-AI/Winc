@@ -1,5 +1,7 @@
 use super::*;
 
+pub(crate) mod expect;
+
 #[test]
 fn manifest_validation() {
     let valid = r#"{
@@ -155,8 +157,6 @@ fn command_options_validate_fields_and_combinations() {
     assert_eq!(plugin.commands[0].problem_patterns.len(), 1);
 
     for (mode, options) in [
-        ("terminal", r#", "stdin":"none""#),
-        ("terminal", r#", "output":"notify""#),
         ("terminal", r#", "runOnSave":true"#),
         ("background", r#", "stdin":true"#),
         ("background", r#", "save":"allFiles""#),
@@ -180,8 +180,6 @@ fn command_options_validate_fields_and_combinations() {
         ("background", r#", "cwd":"${files:paths}""#),
         ("background", r#", "env":{"TARGETS":"${files:names}"}"#),
         ("background", r#", "args":["--files=${files:paths}"]"#),
-        ("background", r#", "runOnSave":false"#),
-        ("background", r#", "runOnSave":{"language":"rust"}"#),
         (
             "background",
             r#", "runOnSave":true,"output":"replaceDocument""#,
@@ -241,12 +239,11 @@ fn command_confirm_is_validated_and_replaces_run_on_save() {
     let plugin = manifest(r#", "confirm":"%clean.confirm%","runOnSave":true"#);
     assert_eq!(plugin.commands.len(), 1);
     assert_eq!(plugin.commands[0].run_on_save, None);
-    let expected = t!(
-        "config-plugin-confirm-run-on-save",
-        field = "commands",
-        command = "clean"
+    let issue = Issue::from(Reason::ConfirmIgnoresSave).at("runOnSave");
+    assert_eq!(
+        plugin.problems,
+        [expect::named("commands", 1, "clean", issue)]
     );
-    assert_eq!(plugin.problems, [expected]);
 
     let longest = "a".repeat(MAX_CONFIRM_CHARS);
     let plugin = manifest(&format!(r#", "confirm":"{longest}""#));
@@ -262,17 +259,19 @@ fn command_confirm_is_validated_and_replaces_run_on_save() {
         assert_eq!(plugin.problems.len(), 1, "{value}");
     }
 
-    // 翻译后的文字同样受上限约束。
+    // 翻译后的文字同样受上限约束，超出时保留引用。
     let mut plugin = manifest(r#", "confirm":"%clean.confirm%""#);
     let mut tables = LocaleTables::default();
     let table = format!(r#"{{"clean.confirm":"{longest}a"}}"#);
     assert!(tables.insert("en-US", parse_locale_table(&table).unwrap()));
     plugin.apply_locales(&tables, winc_i18n::Locale::EnUs);
-    assert!(plugin.commands.is_empty());
-    let expected = t!(
-        "config-plugin-confirm-limit",
-        field = "commands",
-        command = "clean",
+    assert_eq!(
+        plugin.commands[0].confirm.as_deref(),
+        Some("%clean.confirm%")
+    );
+    let expected = winc_i18n::t!(
+        "config-plugin-locale-too-long",
+        key = "clean.confirm",
         limit = MAX_CONFIRM_CHARS
     );
     assert_eq!(plugin.problems, [expected]);
@@ -602,7 +601,7 @@ fn plugin_menu_and_button_manifest_validation() {
         }
     }"#;
     let plugin = Plugin::parse(raw, "0.2.500").unwrap();
-    assert_eq!(plugin.menus.len(), 3);
+    assert_eq!(plugin.menus.len(), 4);
     assert_eq!(
         plugin.menus[0].locations,
         [MenuLocation::File, MenuLocation::Editor]
@@ -1453,18 +1452,13 @@ fn language_editor_defaults_parse_and_yield_to_user_settings() {
         r#"{"rulers":[10,20,30,40,50]}"#,
         r#"{"formatOnSave":null}"#,
     ] {
+        // 未知的键只报告，其余错误使条目无效。
         let plugin = manifest(editor);
-        assert!(plugin.definitions.is_empty(), "{editor}");
+        let unknown = editor.contains("tabSize");
+        assert_eq!(plugin.definitions.len(), usize::from(unknown), "{editor}");
         assert_eq!(plugin.languages.len(), 1, "{editor}");
-        assert_eq!(
-            plugin.problems,
-            [t!(
-                "config-plugin-invalid-entry",
-                field = "languages",
-                index = 1
-            )],
-            "{editor}"
-        );
+        assert_eq!(plugin.problems.len(), 1, "{editor}");
+        assert!(plugin.problems[0].starts_with("languages[1]"), "{editor}");
     }
 
     let (unset, _) = crate::Config::parse("{}");

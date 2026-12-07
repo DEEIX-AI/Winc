@@ -55,8 +55,8 @@ fn manifest_problems_point_at_the_offending_key_or_value() {
         ),
         // 公共字段无效时整份清单无效，位置在该值上。
         ("\"1.0.0\"", "\"1.02.0\"", vec![(2, 50, true)]),
-        // 文字无法解析时报告解析停下的行。
-        ("\"make\",", "\"make\"", vec![(9, 1, true)]),
+        // 文字无法解析时报告解析停下的位置。
+        ("\"make\",", "\"make\"", vec![(9, 7, true)]),
     ] {
         let text = valid.replacen(from, to, 1);
         assert_eq!(located(&text), expected, "{to}");

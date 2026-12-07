@@ -1,3 +1,5 @@
+use super::super::issue::{Issue, Reason};
+use super::super::tests::expect;
 use super::super::{DialogField, Platform, Plugin};
 use super::*;
 
@@ -127,7 +129,6 @@ fn dialog_rows_accept_key_objects_with_values_and_reject_bad_references() {
         r#""mode",{"key":"target","when":{"values":{"mode":true}}}"#,
         r#""mode",{"key":"target","when":{"values":{"missing":"x"}}}"#,
         r#""mode",{"key":"target","when":{"settings":{"mode":1}}}"#,
-        r#""mode",{"key":"target","extra":1}"#,
         r#""mode",{"key":"target","when":{"projectFiles":["../x"]}}"#,
         r#""mode",{"title":"T","label":"L","command":"copy","when":{"values":{"jobs":1}}}"#,
     ] {
@@ -163,23 +164,18 @@ fn keybinding_when_drops_bad_entries_and_points_at_the_condition() {
         binding.when.project_files.as_deref(),
         Some(&["Cargo.toml".to_owned()][..])
     );
+    let values = Issue::from(Reason::RowOnly).at("values").at("when");
+    let missing = Issue::from(Reason::UnknownSetting("missing".to_owned()));
+    let missing = missing.at("missing").at("settings").at("when");
     assert_eq!(
         plugin.problems,
         [
-            winc_i18n::t!(
-                "config-plugin-invalid-entry",
-                field = "keybindings",
-                index = 2
-            ),
-            winc_i18n::t!(
-                "config-plugin-when-setting",
-                field = "keybindings",
-                entry = "ctrl+alt+3"
-            ),
+            expect::named("keybindings", 2, "ctrl+alt+2", values),
+            expect::named("keybindings", 3, "ctrl+alt+3", missing),
         ]
     );
 
-    // 清单诊断与 `winc plugin check` 把两个问题分别定位到 `values` 键和整个 `when` 对象。
+    // 清单诊断与 `winc plugin check` 把两个问题分别定位到 `values` 键和未声明的设置键。
     let column = |line: usize, part: &str| text.lines().nth(line).unwrap().find(part).unwrap();
     let located: Vec<_> = crate::plugin::authoring::check(text, "0.2.500")
         .iter()
@@ -189,7 +185,7 @@ fn keybinding_when_drops_bad_entries_and_points_at_the_condition() {
         located,
         [
             (7, column(7, "\"values\""), true),
-            (8, column(8, "{\"settings\""), true),
+            (8, column(8, "\"missing\""), true),
         ]
     );
 }

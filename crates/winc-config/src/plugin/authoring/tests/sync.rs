@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::Json;
 use crate::json::reads;
 use crate::plugin::Plugin;
+use crate::plugin::issue::Report;
 use crate::plugin::keys::*;
 
 use super::super::schema::{self, all_alts, alt_allows};
@@ -407,9 +408,15 @@ fn objects(value: &Json, out: &mut BTreeSet<usize>) {
 #[test]
 fn every_key_the_parser_reads_is_in_the_schema() {
     let (root, _) = Json::parse_jsonc(SAMPLE).expect("样例是有效的 JSONC");
-    let (plugin, reads) = reads::record(|| Plugin::from_json(&root, "0.2.441"));
-    let plugin = plugin.expect("样例清单有效");
-    assert_eq!(plugin.problems, Vec::<String>::new());
+    let mut report = Report::default();
+    let (plugin, reads) = reads::record(|| Plugin::from_json(&root, "0.2.441", &mut report));
+    plugin.expect("样例清单有效");
+    let problems: Vec<&str> = report
+        .found
+        .iter()
+        .map(|found| found.message.as_str())
+        .collect();
+    assert_eq!(problems, Vec::<&str>::new());
     let mut names = HashMap::new();
     walk(&root, &[schema::root()], &mut names);
     let mut all = BTreeSet::new();

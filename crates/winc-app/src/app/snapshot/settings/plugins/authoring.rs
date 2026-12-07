@@ -45,12 +45,13 @@ fn plugin_check_locates_problems_in_every_file_and_sets_the_exit_code() {
     let path = |file: &str| folder.join(file).display().to_string();
     let (error, warning) = (t!("cmd-cli-plugin-error"), t!("cmd-cli-plugin-warning"));
     let lines: Vec<&str> = out.lines().collect();
+    let colour = winc_config::plugin::authoring::check(manifest, winc_version::VERSION)
+        .into_iter()
+        .find(|problem| problem.message.contains("colour"))
+        .unwrap()
+        .message;
     let expected = [
-        format!(
-            "{}:3:3: {warning}: {}",
-            path("plugin.json"),
-            t!("config-run-unsupported-key", key = "colour")
-        ),
+        format!("{}:3:3: {warning}: {colour}", path("plugin.json")),
         format!(
             "{}: {warning}: {}",
             path("themes/night.json"),
