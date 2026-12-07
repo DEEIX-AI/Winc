@@ -211,10 +211,14 @@ fn shell_kind(program: &[u8]) -> ShellKind {
 /// 给参数加上 `kind` 对应的 shell 的引号，使它按原样传给程序。
 ///
 /// PowerShell 中的参数一律写成单引号字符串：未加引号的 `,` 构成数组，`@` 开头是展开，`--%`
-/// 之后不再解析。
+/// 之后不再解析。以 `=` 开头的参数也加引号，zsh 会把未加引号的 `=name` 换成程序的路径。
 fn quote(arg: &str, kind: ShellKind) -> String {
     let plain = |c: char| c.is_ascii_alphanumeric() || "-_./=:@%+,".contains(c);
-    if kind != ShellKind::PowerShell && !arg.is_empty() && arg.chars().all(plain) {
+    if kind != ShellKind::PowerShell
+        && !arg.is_empty()
+        && !arg.starts_with('=')
+        && arg.chars().all(plain)
+    {
         return arg.to_owned();
     }
     match kind {
