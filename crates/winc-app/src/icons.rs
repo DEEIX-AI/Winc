@@ -508,8 +508,14 @@ pub fn tree_view(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: 
 
 /// 绘制「更多操作」图标，12×2：横排三个圆点，相邻圆心间距 4.5 逻辑像素，点径约 2 逻辑像素。
 pub fn more(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    // 圆心在网格上相距 7 格；点按 2 逻辑像素描成实心点。
-    draw(frame, Icon::More, center, fit(9.0, 14.0), 2.0, color, clip);
+    // 圆点直接填充为圆角矩形。描边近乎零半径的圆在界面缩放倍数为 1 时几乎不产生像素。
+    const GAP: f32 = 4.5;
+    const RADIUS: f32 = 1.0;
+    let (x, y) = center;
+    for dx in [-GAP, 0.0, GAP] {
+        let dot = Rect::new(x + dx - RADIUS, y - RADIUS, RADIUS * 2.0, RADIUS * 2.0);
+        frame.rect_clipped(dot, RADIUS, color, clip);
+    }
 }
 
 /// 绘制侧栏「文件」视图图标，约 13×14：线条风格（笔宽 `STROKE`，与顶栏其他图标一致），图形为前后叠
