@@ -131,7 +131,7 @@ impl App {
         }
         if url == crate::app::preview::markdown::laid::RUN {
             if let Some(code) = self.hits.markdown_copy.clone() {
-                self.run_in_terminal(&code);
+                self.run_in_terminal(&code, false);
             }
             return;
         }

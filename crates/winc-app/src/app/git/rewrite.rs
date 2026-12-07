@@ -4,11 +4,11 @@
 //! 范围和要推送的提交先在后台读出，读到以后再打开对话框或请用户确认。
 
 use crate::app::git::PushPreview;
+use crate::app::git::commit::PushSource;
 use winc_editor::git::{RebaseAction, RebasePlan, RebaseStep};
 use winc_i18n::t;
 
 use super::branch::Then;
-use super::form::FormKind;
 use super::log::{LogConfirmed, short};
 use crate::app::{App, NoticeKind};
 
@@ -37,13 +37,8 @@ pub(in crate::app) enum Loaded {
     Into(RebasePlan, bool),
     /// 压缩开头的这么多个提交的范围：打开编辑说明的对话框。
     Squash(RebasePlan, usize),
-    /// 推送到提交 `oid` 为止：打开推送对话框，列出会送出的提交。
-    PushUpTo {
-        /// 完整的提交号。
-        oid: String,
-        /// 推送还是发布、会送出的提交和实际推到的目标。
-        preview: PushPreview,
-    },
+    /// 推送到某个提交为止：打开推送对话框，列出会送出的提交。
+    PushUpTo(PushPreview),
 }
 
 impl App {
@@ -100,8 +95,8 @@ impl App {
         };
         self.git_operate_then(t!("git-op-rebase-load").into(), move |git, root| {
             git.on_branch(root, &oid)?;
-            let preview = PushPreview::read(git, root, intent, &oid)?;
-            let loaded = Loaded::PushUpTo { oid, preview };
+            let preview = PushPreview::read(git, root, intent, PushSource::Commit(oid))?;
+            let loaded = Loaded::PushUpTo(preview);
             Ok((String::new(), Then::History(Box::new(loaded))))
         });
     }
@@ -128,20 +123,7 @@ impl App {
                     pushed: plan.pushed,
                 });
             }
-            Loaded::PushUpTo { oid, preview } => self.open_push_up_to(oid, preview),
-        }
-    }
-
-    /// 打开推送到提交 `oid` 为止的推送对话框，列出 `preview` 中会送出的提交。
-    fn open_push_up_to(&mut self, oid: String, preview: PushPreview) {
-        if self.overlays.form_dialog.is_some() {
-            return;
-        }
-        self.open_push_dialog(preview);
-        if let Some(dialog) = &mut self.overlays.form_dialog
-            && let FormKind::Transfer(form) = &mut dialog.kind
-        {
-            form.upto = Some(oid);
+            Loaded::PushUpTo(preview) => self.open_push_dialog(preview),
         }
     }
 

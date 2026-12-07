@@ -603,6 +603,21 @@ fn saving_formats_first_and_always_saves() {
         Some("已保存 main.rs，使用 reindent 格式化了 2 行")
     );
 
+    // 「保存但不格式化」（#1204）：这一次不格式化，也不按 `.editorconfig` 删行尾空白，原样写出。
+    let config = dir.join(".editorconfig");
+    std::fs::write(
+        &config,
+        "root = true\n[*]\ntrim_trailing_whitespace = true\n",
+    )
+    .unwrap();
+    app.run(Command::Insert("// raw  \n".into()));
+    app.run_action(crate::keymap::Action::SaveWithoutFormatting);
+    assert_eq!(app.formatting_count(), 0);
+    assert!(on_disk().contains("// raw  \n"), "{}", on_disk());
+    assert!(!app.editor.active().unwrap().is_dirty());
+    std::fs::remove_file(&config).unwrap();
+    app.run(Command::Undo);
+
     // 格式化失败仍然保存，只在状态栏提示，不弹出提示条。
     let broken = fake_tool(&dir.join("bin"), "broken", "echo 'bad input' >&2; exit 2");
     warm_up(&broken);

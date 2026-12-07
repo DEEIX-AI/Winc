@@ -1275,14 +1275,12 @@ impl Cx<'_, '_> {
             ascent: m.ascent,
             descent: m.descent,
         };
-        let language = winc_syntax::find("markdown");
-        let mut state = winc_syntax::LineState::default();
         let Some((&source, before)) = blanks.split_last() else {
             return 0.0;
         };
         let gap = if before.is_empty() { 0.0 } else { size };
         let source = u32::try_from(source).unwrap_or(0);
-        let piece = self.code_piece("", source, "markdown", language, &mut state, row);
+        let piece = self.code_piece("", source, &[], row);
         self.paste(&piece, x, y + gap, source, &mut out.items);
         gap + piece.height
     }

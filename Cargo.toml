@@ -30,9 +30,9 @@ winc-vim = { path = "crates/winc-vim" }
 winc-watch = { path = "crates/winc-watch" }
 
 # CPUI 的渲染层：文字整形、字形光栅化和 CPU 合成。
-cpui-render = "0.1.2"
+cpui-render = "0.1.4"
 # CPUI 的图标集：零依赖的线性图标几何数据。
-cpui-icons = "0.1"
+cpui-icons = "0.1.4"
 
 # 只把 LF、CR、CRLF 当换行。默认的 `unicode_lines` 还认 VT、FF、U+0085、U+2028、U+2029，
 # 行号会和编译器、git、grep 报的对不上（C 和 Python 源码里常见分页符 FF）。
@@ -42,7 +42,6 @@ unicode-segmentation = "1"
 icu_segmenter = { version = "2", default-features = false, features = ["compiled_data"] }
 unicode-width = "0.2"
 winit = "0.30"
-swash = "0.2"
 memmap2 = "0.9"
 memchr = "2"
 # Windows API，各 crate 共用一个版本（与 `softbuffer` 相同）。
@@ -52,10 +51,8 @@ regex = { version = "1", default-features = false, features = ["std", "perf", "u
 # 查找里 `regex` 不支持的环视（`(?=…)`、`(?<=…)`）和反向引用（`\1`）由它匹配。
 # 它建立在 `regex` 的底层实现之上，Unicode 表与上面一样不带全。
 fancy-regex = { version = "0.19.2", default-features = false, features = ["std", "perf", "variable-lookbehinds"] }
-# 语法高亮的规则在构建期编译成 DFA，运行时只做查表匹配。
-regex-automata = { version = "0.4.18", default-features = false, features = ["std", "dfa-search"] }
-# 规则数据中的 DFA 按 deflate 压缩，语言首次使用时解压；本来就在依赖树里（`png` 使用它）。
-miniz_oxide = "0.9.1"
+# 运行时语言使用混合 DFA 匹配词法规则，正则查找也使用这一底层库。
+regex-automata = { version = "0.4.18", default-features = false, features = ["std"] }
 arboard = { version = "3", default-features = false }
 # 全局搜索遍历目录：遵守 .gitignore、.ignore 和全局忽略规则（`ripgrep` 使用的规则集）。
 ignore = "0.4"
@@ -71,14 +68,14 @@ globset = { version = "0.4", default-features = false }
 encoding_rs = "0.8"
 chardetng = "0.1"
 # 图片预览：PNG、JPEG、GIF、WebP 的解码，纯 Rust，各平台一样
-# （BMP、ICO 自己解，SVG 用 swash 里的 zeno 画）。
+# （BMP、ICO 自己解，SVG 用 zeno 画）。
 # macOS 上要缩小的 JPEG 例外，交给系统的 ImageIO 按目标大小解码
 # （winc-preview 的 src/image/imageio.rs）。
 png = "0.18"
 zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
 gif = { version = "0.14", default-features = false, features = ["std"] }
 image-webp = "0.2"
-# SVG 预览：XML 解析；路径光栅化用 swash 里本来就有的 zeno。
+# SVG 预览：XML 解析；路径光栅化用渲染层也在用的 zeno。
 roxmltree = "0.20"
 # Markdown 预览：CommonMark 加 GitHub 的扩展（表格、任务列表、删除线），纯 Rust 实现，解析速度快；
 # 不要默认的 HTML 输出和命令行参数解析。
@@ -116,8 +113,8 @@ doc_markdown = "warn"
 [profile.dev]
 debug = "line-tables-only"
 
-# 依赖在 dev 构建下也开优化，否则 swash 和逐像素合成太慢，无法评估交互的流畅度；自己的 crate
-# 保持 0，编译快。
+# 依赖在 dev 构建下也开优化，否则字形整形、光栅化和逐像素合成太慢，无法评估交互的流畅度；
+# 自己的 crate 保持 0，编译快。
 [profile.dev.package."*"]
 opt-level = 2
 debug = false

@@ -57,17 +57,26 @@ fn branch_menu_creates_switches_pushes_and_deletes() {
     assert_eq!(head(&app), "featurex");
     assert!(app.git.branches.iter().any(|b| b.name == "side"));
 
-    // 菜单里：当前分支只能从它新建分支、重命名和复制名字，别的分支另外还能检出、比较、合并、
-    // 变基、删除。没有上游：分支选择器里的拉取灰显。
+    // 菜单里：当前分支只能从它新建分支、重命名、复制名字和推送（没有远程时不显示拉取），别的
+    // 分支另外还能检出、比较、推送、合并、变基、删除。没有上游：分支选择器里的拉取灰显。
     assert!(!app.picker_action_enabled(crate::app::PickerPart::Pull));
     let ops = |app: &App, name: &str| {
-        branch_ops(index_of(app, name), &app.git.branches, &[], &[], false)
-            .iter()
-            .filter(|entry| matches!(entry, MenuEntry::Item(..)))
-            .count()
+        branch_ops(
+            index_of(app, name),
+            &app.git.branches,
+            &[],
+            &[],
+            false,
+            !app.git.remotes.is_empty(),
+            false,
+        )
+        .iter()
+        .filter(|entry| matches!(entry, MenuEntry::Item(..)))
+        .count()
     };
-    assert_eq!(ops(&app, "featurex"), 3);
-    assert_eq!(ops(&app, "main"), 9);
+    // 此夹具没有远程：多了推送，没有拉取。
+    assert_eq!(ops(&app, "featurex"), 4);
+    assert_eq!(ops(&app, "main"), 10);
 
     // 检出 main，再删除 featurex。
     let main = index_of(&app, "main");
@@ -635,6 +644,95 @@ fn publishing_asks_with_the_target_remote_until_told_not_to() {
 
     let _ = std::fs::remove_dir_all(&fork);
     let _ = std::fs::remove_dir_all(&origin);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 异步推送预览稍后打开对话框时仍带上选定的本地源分支，不会退回当前分支 / `HEAD`。
+/// 分支菜单里推送其他分支：确认框以该分支为源、目标是它的上游，确认后推的是它，不是 `HEAD`；
+/// 没有上游的分支发布到同名的分支并设为上游，即使没有新的提交。
+#[test]
+fn pushing_another_branch_pushes_that_branch() {
+    use crate::app::git::branch::BranchOp;
+    use crate::app::git::commit::PushIntent;
+    use crate::app::git::form::{Direction, FormKind, PushSource};
+    use crate::app::input::context_menu::MenuCommand;
+    use crate::layout::DialogPart;
+
+    let Some((mut app, root)) = git_app("git-push-other-branch", false) else {
+        return;
+    };
+    git_in(&root, &["add", "-A"]);
+    git_in(&root, &["commit", "-q", "-m", "base"]);
+    let remote = root.with_extension("remote.git");
+    let _ = std::fs::remove_dir_all(&remote);
+    git_in(
+        root.parent().unwrap(),
+        &["init", "-q", "--bare", remote.to_str().unwrap()],
+    );
+    git_in(
+        &root,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    git_in(&root, &["push", "-u", "-q", "origin", "HEAD:main"]);
+    git_in(&root, &["branch", "fresh"]);
+    git_in(&root, &["switch", "-q", "-c", "feature"]);
+    git_in(&root, &["push", "-u", "-q", "origin", "HEAD:feature"]);
+    git_in(
+        &root,
+        &["commit", "-q", "--allow-empty", "-m", "feature tip"],
+    );
+    git_in(&root, &["switch", "-q", "main"]);
+    git_in(&root, &["commit", "-q", "--allow-empty", "-m", "on main"]);
+    let rev = |dir: &Path, name: &str| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["rev-parse", "--verify", "-q", name])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    let push = |app: &mut App, name: &str| {
+        app.git_refresh();
+        let index = (app.git.branches.iter())
+            .position(|b| b.name == name && !b.remote)
+            .unwrap();
+        choose_in_branch_menu(app, MenuCommand::GitBranch(BranchOp::Push, index));
+        paint(app);
+    };
+
+    push(&mut app, "feature");
+    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    let FormKind::Transfer(form) = &dialog.kind else {
+        panic!("{:?}", dialog.kind);
+    };
+    assert_eq!(form.source, PushSource::Branch("feature".into()));
+    assert_eq!(form.branch, "feature");
+    let target = (form.remote.as_str(), form.target.as_str());
+    assert_eq!(target, ("origin", "feature"));
+    assert_eq!(form.subjects, ["feature tip"]);
+    // 与推送当前分支相同，可以勾选「不再询问」。
+    let options = app.dialog_layout().options;
+    assert!(
+        options
+            .iter()
+            .any(|(part, _)| *part == DialogPart::NewWindow)
+    );
+    press_alert(&mut app, 0);
+    assert_eq!(rev(&remote, "refs/heads/feature"), rev(&root, "feature"));
+
+    push(&mut app, "fresh");
+    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    let FormKind::Transfer(form) = &dialog.kind else {
+        panic!("{:?}", dialog.kind);
+    };
+    let publish = Direction::Push(PushIntent::Publish("origin".into()));
+    assert_eq!(form.direction, publish);
+    assert_eq!(form.target, "fresh");
+    press_alert(&mut app, 0);
+    assert_eq!(rev(&remote, "refs/heads/fresh"), rev(&root, "fresh"));
+    assert_eq!(rev(&root, "fresh@{upstream}"), rev(&root, "fresh"));
+    let _ = std::fs::remove_dir_all(&remote);
     let _ = std::fs::remove_dir_all(&root);
 }
 

@@ -2,6 +2,59 @@
 
 use super::*;
 
+/// 「关于」页「软件更新」一行的按钮，见 [`App::update_action`]。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UpdateAction {
+    /// 当前版本不检查更新：不显示按钮。
+    None,
+    /// 检查更新。
+    Check,
+    /// 正在检查：按钮变淡。
+    Busy,
+    /// 下载并安装找到的新版本。
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    Install,
+    /// 正在下载：按钮仍是「更新」，变淡，进度写在说明行。
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    Downloading,
+    /// 新版本已经准备好：重新启动。
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    Restart,
+    /// 下载或安装失败：重新下载。
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    Retry,
+}
+
+impl UpdateAction {
+    /// 更新状态为 `state` 时按钮做什么；`installs` 为真时应用能自己下载安装。
+    pub(crate) fn of(state: &crate::winc::UpdateState, installs: bool) -> Self {
+        use crate::winc::UpdateState;
+        match state {
+            UpdateState::Off => UpdateAction::None,
+            UpdateState::Found(_) if installs => UpdateAction::Install,
+            UpdateState::Downloading(..) if installs => UpdateAction::Downloading,
+            UpdateState::Ready(_) if installs => UpdateAction::Restart,
+            UpdateState::InstallFailed(_) if installs => UpdateAction::Retry,
+            UpdateState::Checking | UpdateState::Downloading(..) | UpdateState::Ready(_) => {
+                UpdateAction::Busy
+            }
+            _ => UpdateAction::Check,
+        }
+    }
+
+    /// 按钮上的文字：与状态栏上的更新按钮相同。
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            UpdateAction::None | UpdateAction::Check | UpdateAction::Busy => {
+                t!("settings-check-now")
+            }
+            UpdateAction::Install | UpdateAction::Downloading => t!("workspace-status-update"),
+            UpdateAction::Restart => t!("workspace-status-update-restart"),
+            UpdateAction::Retry => t!("workspace-status-update-retry"),
+        }
+    }
+}
+
 impl App {
     /// 返回边长 `size`（物理像素）的产品图标（RGBA），首次用到或缩放改变时从应用图标的 SVG
     /// 渲染并留存。
@@ -69,30 +122,64 @@ impl App {
         }
     }
 
-    /// 处理「关于」页「检查更新」项的点击：macOS 上由 Sparkle 弹出更新窗口，其他平台在后台
-    /// 检查更新，结果显示在该页和状态栏上。
+    /// 「关于」页「软件更新」一行的按钮现在做什么，见 [`UpdateAction`]。
     ///
-    /// 当前版本不检查更新，或正在检查、下载时忽略本次点击。
+    /// 找到新版本以后，应用能自己更新时（AppImage、Windows 的安装包）按钮接着下载安装、重新
+    /// 启动，与状态栏上的更新按钮相同；由别处更新的安装（下载页、pacman、Scoop）仍是「检查
+    /// 更新」，说明行写明从哪里更新。macOS 上更新在 Sparkle 的窗口里进行，按钮一直是检查更新。
+    pub(crate) fn update_action(&self) -> UpdateAction {
+        #[cfg(not(target_os = "macos"))]
+        let installs = crate::updates::delivery() == Some(crate::updates::Delivery::Install);
+        #[cfg(target_os = "macos")]
+        let installs = false;
+        UpdateAction::of(&self.link.shared.update_state.borrow(), installs)
+    }
+
+    /// 点击「关于」页「软件更新」一行的按钮，见 [`Self::update_action`]。
     pub(in crate::app) fn settings_check_updates(&mut self) {
         self.settings.selected = Setting::Updates;
-        if self.can_check_updates() {
+        match self.update_action() {
+            UpdateAction::None | UpdateAction::Busy | UpdateAction::Downloading => {}
             #[cfg(target_os = "macos")]
-            crate::macos::check_for_updates(true);
+            _ => crate::macos::check_for_updates(true),
             #[cfg(not(target_os = "macos"))]
-            crate::updates::check();
+            UpdateAction::Check => crate::updates::check(),
+            #[cfg(not(target_os = "macos"))]
+            UpdateAction::Install | UpdateAction::Retry | UpdateAction::Restart => {
+                self.update_now()
+            }
         }
     }
 
-    /// 是否可以检查更新：当前版本启用了更新检查，且没有正在检查、下载或已下载完成的更新。
-    pub(crate) fn can_check_updates(&self) -> bool {
+    /// 取得找到的新版本（macOS 以外的平台；状态栏的更新按钮和「关于」页共用）：已经准备好时
+    /// 重新启动，正在下载时不处理，否则开始下载安装。不由应用自己更新的安装改为打开下载页，
+    /// Arch 包和 Scoop 装的提示用各自的命令更新。
+    #[cfg(not(target_os = "macos"))]
+    pub(in crate::app) fn update_now(&mut self) {
+        use crate::updates::Delivery;
         use crate::winc::UpdateState;
-        !matches!(
-            *self.link.shared.update_state.borrow(),
-            UpdateState::Off
-                | UpdateState::Checking
-                | UpdateState::Downloading(..)
-                | UpdateState::Ready(_)
-        )
+        let state = self.link.shared.update_state.borrow().clone();
+        match state {
+            UpdateState::Ready(_) => {
+                crate::updates::restart();
+                self.request_quit();
+            }
+            UpdateState::Downloading(..) => {}
+            _ => match crate::updates::delivery() {
+                Some(Delivery::Download) => {
+                    let page = crate::release_notes::downloads(winc_i18n::locale());
+                    if let Err(e) = crate::system::open_url(page) {
+                        self.notify(
+                            NoticeKind::Error,
+                            t!("preview-markdown-link-open-failed", error = e.to_string()),
+                        );
+                    }
+                }
+                Some(Delivery::Pacman) => self.flash(t!("workspace-status-update-pacman")),
+                Some(Delivery::Scoop) => self.flash(t!("workspace-status-update-scoop")),
+                _ => crate::updates::install(),
+            },
+        }
     }
 
     /// 把版本信息（[`crate::system::info::report`]：版本、架构和系统）复制到剪贴板，供问题反馈

@@ -1366,6 +1366,33 @@ impl App {
         self.combined_tab().is_some_and(|t| t.pressed.is_some())
     }
 
+    /// 正在按着鼠标拖选的合并差异段：所在的区域、差异，以及整页还能否上下滚动。
+    pub(in crate::app) fn combined_drag_diff_view(&self) -> Option<crate::app::diff::DragView<'_>> {
+        if !self.combined_active() {
+            return None;
+        }
+        let tab = self.combined_tab()?;
+        let i = tab.pressed?;
+        let (area, pos, _) = self.combined_section_frame(i)?;
+        let Body::Ready(view) = &tab.sections.get(i)?.body else {
+            return None;
+        };
+        let page_scroll = self.combined_scroll();
+        let page_max = self.max_scroll_line();
+        let section_max = crate::layout::editor_max_scroll(
+            view.scroll_rows(),
+            (area.h - crate::app::diff::diff_top(view)).max(0.0),
+            self.fonts.line_height,
+        );
+        Some(crate::app::diff::DragView {
+            area,
+            view,
+            up: pos > 0.0 && page_scroll > 0.0,
+            down: pos < section_max && page_scroll < page_max,
+            scroll_x: self.editor.active()?.scroll_x,
+        })
+    }
+
     /// 按下鼠标：落在某一段的差异正文里时交给那一段，它成为当前段；返回是否交了出去。
     pub(in crate::app) fn combined_mouse_down(&mut self, button: MouseButton) -> bool {
         let (x, y) = self.pointer.mouse;
@@ -1468,3 +1495,6 @@ fn arrange(view: &mut DiffView, unified: bool, collapse: bool) {
     view.set_unified(unified);
     view.set_collapse(collapse, 0);
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,9 +1,0 @@
-%%{init: {"theme": "dark"}}%%
-flowchart LR
-    %% 入口
-    A[Start] --> B{Is it end?}
-    B -->|Yes| C("Done")
-    B -- No --> D[(Retry 3 times)]
-    subgraph loop
-        D --> A
-    end

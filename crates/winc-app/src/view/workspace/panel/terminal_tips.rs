@@ -15,9 +15,19 @@ pub(super) fn header_tip(app: &App, hit: HeaderHit) -> Option<(Rect, String)> {
             let rect = app.terminal_hovered_hit(hit)?;
             Some((rect, t!("terminal-new").to_owned()))
         }
-        hit @ HeaderHit::Tab(i) if app.terminal_tab_list().is_some() => {
+        // 标签：程序报告了状态时是那句话，竖向列表里没有时是标签名（可能被截短）。
+        hit @ HeaderHit::Tab(i) => {
             let rect = app.terminal_hovered_hit(hit)?;
-            Some((rect, app.terminal_hovered_tab(i)?.label().to_owned()))
+            let tab = app.terminal_hovered_tab(i)?;
+            let text = tab.group_status_text();
+            let text = text.or_else(|| app.terminal_tab_list().map(|_| tab.label().to_owned()));
+            Some((rect, text?))
+        }
+        hit @ HeaderHit::Pane(i, at) => {
+            let rect = app.terminal_hovered_hit(hit)?;
+            let tab = app.terminal_hovered_tab(i)?;
+            let pane = *tab.split_order().get(at)?;
+            Some((rect, pane.status_text()?))
         }
         hit @ HeaderHit::ShellMenu => {
             let rect = app.terminal_hovered_hit(hit)?;

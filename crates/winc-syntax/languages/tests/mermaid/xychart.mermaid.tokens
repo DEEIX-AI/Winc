@@ -1,6 +1,0 @@
-  1 | xychart-beta
-    | ^^^^^^^^^^^^ keyword
-  2 |     title "Sales"
-    |     ^^^^^ keyword
-    |           ^^^^^^^ string
-  3 |     bar [5000, 6000, 7500]

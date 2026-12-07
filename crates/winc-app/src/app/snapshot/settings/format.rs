@@ -10,6 +10,9 @@ fn format_settings_add_a_language_and_pick_a_tool() {
     paint(&mut app);
 
     // 「添加语言…」弹出尚未列出的语言，有预设工具的排在前面。
+    app.settings.selected = Setting::AddLanguage;
+    app.settings_scroll_into_view();
+    paint(&mut app);
     click_part(&mut app, SettingsPart::Action(Setting::AddLanguage));
     let menu = menu_commands(&app);
     let index = |id: &str| {

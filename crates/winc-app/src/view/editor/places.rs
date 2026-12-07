@@ -10,7 +10,7 @@
 use std::fmt::Write as _;
 
 use winc_i18n::t;
-use winc_syntax::{LineState, TokenKind, highlight_text};
+use winc_syntax::{Token, TokenKind};
 
 use super::*;
 use crate::app::editor::definition::{Place, Places, PlacesKind};
@@ -372,28 +372,25 @@ pub(in crate::view) fn draw_code_with(
     area: Rect,
     alpha: f32,
 ) {
-    let highlight = app.place_highlight(&place.path, place.line);
-    draw_code_from(app, frame, place, (area, None), alpha, highlight);
+    let highlight = app.place_highlight(place);
+    draw_code_from(app, frame, place, (area, None), alpha, &highlight);
 }
 
-/// 与 [`draw_code_with`] 相同，按语言 `language` 从行首状态 `state` 开始着色，返回下一行行首的
-/// 状态：连续绘制几行时依次传下去，跨行的结构（块注释、Vue 的 `<script>`）中的行也能着色。
+/// 使用原文的词法范围绘制预览行。
 ///
-/// `scroll` 为横向滚动量（逻辑像素）：给出时整行左移这么多，不再为露出匹配而省略行首。
+/// 指定横向滚动量时，按该位置裁剪整行。
 pub(in crate::view) fn draw_code_from(
     app: &App,
     frame: &mut Frame<'_>,
     place: &Place,
     (area, scroll): (Rect, Option<f32>),
     alpha: f32,
-    (language, state): (&'static winc_syntax::Language, LineState),
-) -> LineState {
-    let chars: Vec<char> = place.preview.chars().collect();
-    let mut tokens = Vec::new();
-    let next = highlight_text(language, &place.preview, state, &mut tokens);
+    tokens: &[Token],
+) {
     if area.w <= 0.0 {
-        return next;
+        return;
     }
+    let chars: Vec<char> = place.preview.chars().collect();
     let p = &*app.palette;
 
     let cell = app.metrics.cell;
@@ -478,7 +475,6 @@ pub(in crate::view) fn draw_code_from(
         let font = (token_font(kind, size, italic_comments), cell);
         joined = col + draw_grid_char(frame, font, at, (&chars, col), color, area);
     }
-    next
 }
 
 fn file_name(place: &Place) -> &str {

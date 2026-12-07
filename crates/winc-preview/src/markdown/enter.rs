@@ -693,7 +693,7 @@ pub fn source<'a>(
     }
     let empty = p.rest.trim().is_empty() && after.trim().is_empty();
     if p.marker.is_none() && !empty {
-        return Some(Edit::insert(line_break(before)));
+        return Some(Edit::insert(line_break(before, false)));
     }
     Some(enter(before, after, next, above))
 }
@@ -742,13 +742,18 @@ pub fn inside_fence<'a>(lines: impl Iterator<Item = &'a str>) -> bool {
 /// 返回 ⇧ 回车要插入的文字：段内换行。
 ///
 /// 位于列表项或引用中时，下一行继续同一项或同一段引用，行首带引用的 `>` 和与内容对齐的缩进。
-pub fn line_break(before: &str) -> String {
+/// `hard` 为真时写成硬换行：行尾加反斜杠，光标前已是硬换行（两个空格、未转义的反斜杠）时
+/// 不再加。
+pub fn line_break(before: &str, hard: bool) -> String {
     let p = parse(before);
     let indent = match &p.marker {
         Some(m) => format!("{}{}", p.indent, " ".repeat(m.width())),
         None => String::new(),
     };
-    format!("\n{}{indent}", p.quote)
+    let trailing = before.len() - before.trim_end_matches('\\').len();
+    let broken = before.ends_with("  ") || trailing % 2 == 1;
+    let mark = if hard && !broken { "\\" } else { "" };
+    format!("{mark}\n{}{indent}", p.quote)
 }
 
 /// 返回在开围栏（```` ```rust ````、`~~~`、`$$`）末尾按回车时要插入到光标前后的文字。
@@ -791,7 +796,7 @@ pub fn fence<'a>(
         });
         (!closed).then(|| c.to_string().repeat(n))?
     };
-    let prefix = &line_break(before)[1..];
+    let prefix = &line_break(before, false)[1..];
     Some((format!("\n{prefix}"), format!("\n{prefix}{fence}")))
 }
 

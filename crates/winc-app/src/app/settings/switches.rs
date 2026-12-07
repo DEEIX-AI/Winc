@@ -6,6 +6,10 @@ impl App {
     /// 开关 `setting` 当前是否开启。
     pub(crate) fn switch_on(&self, setting: Setting) -> bool {
         match setting {
+            Setting::TrimTrailingWhitespace => {
+                self.config.files_trim_trailing_whitespace == Some(true)
+            }
+            Setting::InsertFinalNewline => self.config.files_insert_final_newline == Some(true),
             Setting::FormatOnSave => self.config.format_on_save == Some(true),
             Setting::FixOnSave => self.config.fix_on_save == Some(true),
             Setting::LspAutoStart => self.config.lsp_auto_start == Some(true),
@@ -50,6 +54,7 @@ impl App {
             Setting::PreviewOnClick => self.config.preview_on_click == Some(true),
             Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers != Some(false),
+            Setting::MarkdownStrictBreaks => self.config.markdown_strict_breaks == Some(true),
             Setting::MarkdownOutline => self.config.markdown_outline != Some(false),
             Setting::MarkdownDrag => self.config.markdown_drag == Some(true),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts != Some(false),
@@ -113,6 +118,10 @@ impl App {
         }
         self.vim_forget_option(setting);
         match setting {
+            Setting::TrimTrailingWhitespace => {
+                self.config.files_trim_trailing_whitespace = Some(on)
+            }
+            Setting::InsertFinalNewline => self.config.files_insert_final_newline = Some(on),
             Setting::FormatOnSave => self.config.format_on_save = Some(on),
             Setting::FixOnSave => self.config.fix_on_save = Some(on),
             Setting::LspAutoStart => {
@@ -175,6 +184,7 @@ impl App {
             Setting::PreviewOnClick => self.config.preview_on_click = Some(on),
             Setting::RemoteImages => self.config.markdown_remote_images = Some(on),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers = Some(on),
+            Setting::MarkdownStrictBreaks => self.config.markdown_strict_breaks = Some(on),
             Setting::MarkdownOutline => self.config.markdown_outline = Some(on),
             Setting::MarkdownDrag => {
                 self.config.markdown_drag = Some(on);

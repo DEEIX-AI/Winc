@@ -55,6 +55,36 @@ impl App {
         let lines: Vec<String> = (first..=last).map(|l| line_text(rope, l)).collect();
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
         let changed = paragraph::change(&refs, kind);
+        self.replace_paragraphs(first, last, caret, &changed);
+    }
+
+    /// 切换当前行或选中各行的任务勾选状态；空行与代码块不变，整次操作占一步撤销。
+    pub(in crate::app) fn markdown_toggle_task(&mut self) {
+        let Some((first, last, caret)) = self.selected_lines() else {
+            return;
+        };
+        let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
+            return;
+        };
+        let changed = paragraph::toggle_tasks(&rope.to_string(), first..last + 1);
+        if changed
+            .iter()
+            .enumerate()
+            .all(|(i, line)| line.text == line_text(rope, first + i))
+        {
+            return;
+        }
+        self.replace_paragraphs(first, last, caret, &changed);
+    }
+
+    /// 写入段落命令的结果，单个光标跟随正文，选区覆盖改过的各行。
+    fn replace_paragraphs(
+        &mut self,
+        first: usize,
+        last: usize,
+        caret: Option<usize>,
+        changed: &[paragraph::Line],
+    ) {
         let text: Vec<&str> = changed.iter().map(|l| l.text.as_str()).collect();
         let text = text.join("\n");
         // 只有一行、没有选区时光标随内容移动，否则选中改过的各行。

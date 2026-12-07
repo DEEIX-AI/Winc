@@ -4,6 +4,7 @@ use super::*;
 use crate::protocol::{Attrs, CommandMark, Underline};
 
 mod blocks;
+mod status;
 
 /// shell 集成上报命令行时附带的随机数（16 个十六进制字符）。
 const NONCE: &str = "0123456789abcdef";

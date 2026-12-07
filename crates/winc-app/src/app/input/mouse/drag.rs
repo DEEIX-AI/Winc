@@ -607,19 +607,32 @@ impl App {
     /// 停在边缘外不动时仍逐帧滚动（[`App::drag_autoscrolling`]），滚动速度也不受鼠标晃动快慢影响。
     pub(in crate::app) fn scroll_while_dragging(&mut self, x: Option<f32>, y: f32) -> bool {
         let t = self.layout.text;
-        let outside = if y < t.y {
-            y - t.y
-        } else if y > t.bottom() {
-            y - t.bottom()
+        let right = self.text_hscroll_track().right();
+        let rect = cpui_render::Rect::new(t.x, t.y, (right - t.x).max(0.0), t.h);
+        self.scroll_outside_rect(rect, x, y)
+    }
+
+    /// 拖选时鼠标位于区域 `rect` 边缘之外，按超出的距离滚动；返回鼠标是否在边缘之外。
+    ///
+    /// `x` 为 `None` 时只按上下边缘滚动（例如拖选整行）。
+    pub(in crate::app) fn scroll_outside_rect(
+        &mut self,
+        rect: cpui_render::Rect,
+        x: Option<f32>,
+        y: f32,
+    ) -> bool {
+        let outside = if y < rect.y {
+            y - rect.y
+        } else if y > rect.bottom() {
+            y - rect.bottom()
         } else {
             0.0
         };
-        let right = self.text_hscroll_track().right();
         let outside_x = x.map_or(0.0, |x| {
-            if x < t.x {
-                x - t.x
-            } else if x > right {
-                x - right
+            if x < rect.x {
+                x - rect.x
+            } else if x > rect.right() {
+                x - rect.right()
             } else {
                 0.0
             }
@@ -685,6 +698,9 @@ impl App {
     pub(in crate::app) fn drag_autoscrolling(&self) -> bool {
         if self.pointer.drag == Drag::MarkdownBlock {
             return self.markdown_drag_autoscrolling();
+        }
+        if self.diff_drag_autoscrolling() {
+            return true;
         }
         if self.pointer.drag == Drag::TerminalSelect {
             let view = self.terminal_view();

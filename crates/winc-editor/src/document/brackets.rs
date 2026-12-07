@@ -29,8 +29,7 @@ impl Document {
         let brackets = self
             .brackets
             .get_or_insert_with(|| Box::new(winc_syntax::Brackets::new(language, tab_width)));
-        brackets.update(&self.text, &context);
-        brackets.pending()
+        brackets.update(&self.text, &context, &mut self.highlighter)
     }
 
     /// 丢弃括号对解析结果。关闭引导线后调用，使查看文档时不保留额外的数据。

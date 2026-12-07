@@ -1,63 +1,123 @@
-//! 语法高亮：按编译后的规则逐行做词法分析，跨行结构的状态记录在行首的 [`LineState`] 中。
+//! 文档词法高亮。limn 连续分析代码并缓存行内着色范围。
 //!
-//! [`Highlighter`] 按文档逐行缓存行首状态，编辑后从修改行开始失效，绘制时只推算可见区域。
-//! 本 crate 不依赖绘制与主题：token 只标出类别，颜色由 `winc-app` 决定。
+//! [`Highlighter`] 按需要分析文档，编辑后失效受影响的范围。着色类别由本库提供，颜色由主题决定。
 
 pub mod brackets;
 
 pub use brackets::{BracketPosition, Brackets, Guide, ParseContext, ParsedBracket};
 
 pub mod columns;
-mod dfa;
+
+/// 语言定义中与编辑和词法分析共用的类型和解析函数。
+#[doc(hidden)]
+pub mod definition;
 mod lang;
 mod lexer;
+mod limn_cache;
+mod limn_tokens;
+
+/// 注册和管理运行时语言。
+pub mod runtime;
+pub use runtime::{LanguageRegistry, LanguageStatus};
+
+pub use limn_cache::highlight_block;
 
 use std::borrow::Cow;
-use std::ops::ControlFlow;
 
+use winc_core::Selection;
+use winc_core::text::Lines;
 /// 着色时一行最多分析的字符数，见 [`winc_core::text::MAX_LINE_CHARS`]；调用方据此跳过更长的行。
 pub use winc_core::text::MAX_LINE_CHARS;
-use winc_core::text::{Lines, MAX_LINE_BYTES};
 
 pub use lang::{
     Language, by_id, detect, detect_with_first_line, fence, find, languages,
     set_extension_languages, unrecognized_extension,
 };
-pub use lexer::{LineState, Token, TokenKind, highlight_line, highlight_text};
+pub use lexer::{Token, TokenKind};
 
-/// 编译后规则数据的格式，供 `xtask` 编译语言定义时使用。
-#[doc(hidden)]
-pub use dfa::format as dfa_format;
-
-/// 一个文档的高亮状态：每行行首的词法状态缓存。
-///
-/// 只保存已经推算到的行，其余行在需要时向后推算；编辑后从修改所在行开始失效。
+/// 一个文档的词法缓存。
 #[derive(Debug, Clone)]
 pub struct Highlighter {
-    /// 文档使用的语言规则。
     language: &'static Language,
-    /// `states[i]` 是第 `i` 行行首的状态（行号从 0 起）。
-    ///
-    /// 长度等于已推算的行数，且不小于 1。
-    states: Vec<LineState>,
-    /// 大文件按 [`Self::state_near`] 推算出的一段连续行首状态：`near[i]` 是第
-    /// `near_from + i` 行行首的状态，`near[0]` 从 [`Language::start_state`] 开始推算。
-    ///
-    /// 为空时没有可用的结果。
-    near: Vec<LineState>,
-    /// `near` 第一项对应的行号（从 0 起）。
-    near_from: usize,
+    cache: Option<Box<limn_cache::Cache>>,
+    runtime: Option<Box<Runtime>>,
+}
+
+/// 已分析的行所用的词法上下文，供同一文档版本内的显示缓存使用。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TokenContext(usize, u64);
+
+#[derive(Debug, Clone)]
+struct Runtime {
+    registry: LanguageRegistry,
+    id: String,
+    generation: Option<u64>,
+    pending: bool,
 }
 
 impl Highlighter {
-    /// 创建只含第 0 行行首状态（[`Language::start_state`]）的高亮状态。
+    /// 创建指定语言的文档词法缓存。
     pub fn new(language: &'static Language) -> Self {
+        let cache = language.limn.map(|_| Box::default());
+        let runtime = (language.id == "ignore").then(|| {
+            Box::new(Runtime {
+                registry: runtime::ignore().clone(),
+                id: language.id.to_owned(),
+                generation: None,
+                pending: false,
+            })
+        });
         Self {
             language,
-            states: vec![language.start_state()],
-            near: Vec::new(),
-            near_from: 0,
+            cache,
+            runtime,
         }
+    }
+
+    /// 选用由调用方持有的运行时语言。内置元数据继续用于编辑功能。
+    pub fn with_runtime(language: &'static Language, registry: LanguageRegistry, id: &str) -> Self {
+        Self {
+            language,
+            cache: None,
+            runtime: Some(Box::new(Runtime {
+                registry,
+                id: id.to_owned(),
+                generation: None,
+                pending: false,
+            })),
+        }
+    }
+
+    fn refresh_runtime(&mut self) -> bool {
+        let Some(runtime) = &mut self.runtime else {
+            return false;
+        };
+        let generation = runtime.registry.generation();
+        if runtime.generation == Some(generation) {
+            return false;
+        }
+        let (source, pending) = runtime.registry.select(&runtime.id);
+        self.cache = source.map(|source| Box::new(limn_cache::Cache::with_runtime(source)));
+        runtime.generation = Some(generation);
+        runtime.pending = pending;
+        true
+    }
+
+    fn runtime_pending(&self) -> bool {
+        self.runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.pending || runtime.registry.pending())
+    }
+
+    fn current_cache(&self) -> Option<&limn_cache::Cache> {
+        if self
+            .runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.generation != Some(runtime.registry.generation()))
+        {
+            return None;
+        }
+        self.cache.as_deref()
     }
 
     /// 返回创建时传入的语言规则。
@@ -65,16 +125,29 @@ impl Highlighter {
         self.language
     }
 
-    /// 返回已推算出的第 `line` 行行首的状态，不做新的推算；尚未推算到该行时返回 `None`。
-    pub fn known_state(&self, line: usize) -> Option<LineState> {
-        let near = || self.near.get(line.checked_sub(self.near_from)?);
-        self.states.get(line).or_else(near).copied()
+    /// 返回影响词法范围的运行时定义版本。
+    pub fn syntax_revision(&self) -> u64 {
+        self.runtime
+            .as_ref()
+            .map_or(0, |runtime| runtime.registry.generation())
+    }
+
+    /// 将词法分析推进到第 `line` 行。运行时语言仍在编译、高亮暂不可用时返回 `false`。
+    pub fn prepare(&mut self, text: &impl Lines, line: usize) -> bool {
+        self.refresh_runtime();
+        if let Some(cache) = &mut self.cache {
+            cache.prepare(
+                self.language,
+                text,
+                line.min(text.line_count().saturating_sub(1)),
+            );
+        }
+        !self.runtime_pending()
     }
 
     /// 判断位置 `pos` 处的引号是否结束它所在的字符串（光标在字符串内、正停在结束引号之前）。
     ///
-    /// 所在行的行首状态按 [`Self::peek_state`] 推算，要推算的行数超过 `budget` 时、所在行超过
-    /// [`MAX_LINE_CHARS`] 个字符时返回 `false`。没有编译规则的语言只认双引号，按反斜杠转义计算。
+    /// 推算的行数或单行字符数超过上限时返回 `false`。纯文本中的双引号按反斜杠转义计算。
     pub fn closes_quote(&self, text: &impl Lines, pos: usize, budget: usize) -> bool {
         let line = text.line_of(pos);
         let col = pos - text.line_start(line);
@@ -91,11 +164,13 @@ impl Highlighter {
         if !matches!(bytes[at], b'"' | b'\'' | b'`') {
             return false;
         }
-        if let Some(index) = self.language.compiled {
-            let Some(state) = self.peek_state(text, line, budget) else {
+        if let Some(cache) = self.current_cache() {
+            if (bytes[at] == b'\'' && !self.language.single_quote_string)
+                || (bytes[at] == b'`' && !self.language.backtick_string)
+            {
                 return false;
-            };
-            return dfa::closes_quote(index, &source, state, at);
+            }
+            return cache.closes_quote(self.language, text, line, at, budget);
         }
         if bytes[at] != b'"' {
             return false;
@@ -110,111 +185,135 @@ impl Highlighter {
         quoted && !escaped
     }
 
-    /// 丢弃第 `line` 行之后各行行首的状态；在第 `line` 行发生编辑后调用。
+    /// 分析指定范围内可精确分析的行，返回值同 [`Self::prepare`]。
+    pub fn prepare_exact_range(
+        &mut self,
+        text: &impl Lines,
+        range: std::ops::Range<usize>,
+    ) -> bool {
+        self.refresh_runtime();
+        if let Some(cache) = &mut self.cache {
+            cache.prepare_exact_range(self.language, text, range);
+        }
+        !self.runtime_pending()
+    }
+
+    /// 返回已分析的行是否从字符串、注释或其他跨行结构内开始。
+    pub fn known_quoted(&self, line: usize) -> Option<bool> {
+        self.current_cache()
+            .map_or(Some(false), |cache| cache.quoted(line))
+    }
+
+    /// 返回该行缓存使用的词法上下文，供视图判断能否复用已排好的结果。
+    pub fn token_context(&self, line: usize) -> Option<TokenContext> {
+        let from = match self.current_cache() {
+            Some(cache) => cache.context(line)?,
+            None if self.runtime_pending() => return None,
+            None => 0,
+        };
+        Some(TokenContext(from, self.syntax_revision()))
+    }
+
+    /// 将已分析的行内着色范围写入 `out`，尚未分析时返回 `false`。
+    pub fn known_tokens(&self, line: usize, out: &mut Vec<Token>) -> bool {
+        self.known_tokens_for(line, out, limn_cache::Read::Color)
+    }
+
+    /// 读取已分析的范围，正则字面量按字符串返回。
+    pub fn known_code_tokens(&self, line: usize, out: &mut Vec<Token>) -> bool {
+        self.known_tokens_for(line, out, limn_cache::Read::Code)
+    }
+
+    fn known_tokens_for(&self, line: usize, out: &mut Vec<Token>, read: limn_cache::Read) -> bool {
+        out.clear();
+        self.current_cache()
+            .is_none_or(|cache| cache.read(line, out, read).is_some())
+    }
+
+    /// 按需分析第 `line` 行，将行内着色范围写入 `out`。
+    pub fn tokens(&mut self, text: &impl Lines, line: usize, out: &mut Vec<Token>) {
+        self.tokens_for(text, line, out, limn_cache::Read::Color);
+    }
+
+    /// 按需分析一行，正则字面量按字符串返回，供定义和用法识别使用。
+    pub fn code_tokens(&mut self, text: &impl Lines, line: usize, out: &mut Vec<Token>) {
+        self.tokens_for(text, line, out, limn_cache::Read::Code);
+    }
+
+    fn tokens_for(
+        &mut self,
+        text: &impl Lines,
+        line: usize,
+        out: &mut Vec<Token>,
+        read: limn_cache::Read,
+    ) {
+        if line >= text.line_count() {
+            out.clear();
+            return;
+        }
+        self.prepare(text, line);
+        self.known_tokens_for(line, out, read);
+    }
+
+    /// 在第 `line` 行发生编辑后，丢弃可能受影响的状态与着色范围。
     pub fn invalidate_from(&mut self, line: usize) {
-        self.states.truncate(line + 1);
-        match line.checked_sub(self.near_from) {
-            Some(kept) => self.near.truncate(kept + 1),
-            None => self.near.clear(),
+        if let Some(cache) = &mut self.cache {
+            cache.invalidate_from(self.language, line);
         }
     }
 
-    /// 返回第 `line` 行行首的状态（行号从 0 起）；本次推算后仍未到达该行时返回 `None`。
+    /// 标记改动范围及未改动后缀在两个版本中的起始行。
+    pub fn invalidate_edit(
+        &mut self,
+        text: &impl Lines,
+        line: usize,
+        old_suffix: usize,
+        new_suffix: usize,
+    ) {
+        if let Some(cache) = &mut self.cache {
+            cache.invalidate_edit(self.language, text, line, old_suffix, new_suffix);
+        }
+    }
+
+    /// 返回切换注释时处理的选区和注释所用的语言（选区第一行所在那段代码的语言）。
     ///
-    /// 从已推算到的位置向后推算，每次最多推算 `budget` 行。返回 `None` 时，调用方先按 `Normal`
-    /// 绘制，下一帧继续推算，使跳转到长文件末尾时不会阻塞单帧。`line` 超过末行时按末行计算。
-    pub fn state_at(&mut self, text: &impl Lines, line: usize, budget: usize) -> Option<LineState> {
-        let target = line.min(text.line_count() - 1);
-        let start = self.states.len() - 1;
-        let end = start + target.saturating_sub(start).min(budget);
-
-        if end > start {
-            let (language, states) = (self.language, &mut self.states);
-
-            text.visit_short_lines(start, MAX_LINE_BYTES, |index, _, content| {
-                if index >= end {
-                    return ControlFlow::Break(());
-                }
-
-                let state = states[states.len() - 1];
-                states.push(content.map_or(state, |line| scan(language, line, state)));
-                ControlFlow::Continue(())
-            });
-        }
-
-        self.states.get(target).copied()
-    }
-
-    /// 同 [`Self::state_at`]，但不写缓存；要推算的行数超过 `budget` 时返回 `None`。
-    pub fn peek_state(&self, text: &impl Lines, line: usize, budget: usize) -> Option<LineState> {
-        let target = line.min(text.line_count().saturating_sub(1));
-        if let Some(state) = self.known_state(target) {
-            return Some(state);
-        }
-        let start = self.states.len() - 1;
-        if target.saturating_sub(start) > budget {
-            return None;
-        }
-        let mut state = self.states[start];
-        text.visit_short_lines(start, MAX_LINE_BYTES, |index, _, content| {
-            if index >= target {
-                return ControlFlow::Break(());
+    /// Astro frontmatter 两端的 `---` 分隔行不参与：选区从开头的分隔行开始时从下一行算起，从
+    /// frontmatter 中开始时到结束的分隔行之前为止。分隔行注释后 frontmatter 不再闭合，之后的
+    /// 模板会被当作 TypeScript。选区只含分隔行时选区为 `None`。
+    pub fn comment_scope(
+        &self,
+        text: &impl Lines,
+        sel: Selection,
+        budget: usize,
+    ) -> (Option<Selection>, &'static Language) {
+        let language = self.language();
+        let (first, last) = winc_core::edit::selected_lines(text, sel);
+        if let Some(cache) = self.current_cache()
+            && limn_tokens::markup::embeds(language)
+        {
+            if language.first_line
+                && let Some((start, end)) =
+                    limn_tokens::markup::frontmatter(text, first, last, budget)
+            {
+                let code = by_id("typescript").unwrap_or(language);
+                return (
+                    end.map(|end| {
+                        if start == first && end == last {
+                            sel
+                        } else {
+                            Selection::new(text.line_start(start), text.line_end(end))
+                        }
+                    }),
+                    code,
+                );
             }
-            state = content.map_or(state, |line| scan(self.language, line, state));
-            ControlFlow::Continue(())
-        });
-        Some(state)
-    }
-
-    /// 返回第 `line` 行行首的状态，从 `line` 之前 `lookback` 行处开始推算。
-    ///
-    /// 推算起点是第 0 行时按 [`Language::start_state`]（通常是 `Normal`）开始，否则按
-    /// `Normal` 开始。
-    ///
-    /// 查看大文件末尾时无需从文件开头扫描；代价是跨度超过 `lookback` 行的块注释和多行
-    /// 字符串可能着色错误。
-    ///
-    /// 推算出的一段状态保留在 `near` 中，`line` 落在其中时直接返回，否则从该段末尾继续推算。
-    pub fn state_near(&mut self, text: &impl Lines, line: usize, lookback: usize) -> LineState {
-        let end = self.near_from + self.near.len();
-        if self.near.is_empty() || line < self.near_from || line > end + lookback {
-            self.near_from = line.saturating_sub(lookback);
-            self.near = vec![if self.near_from == 0 {
-                self.language.start_state()
-            } else {
-                LineState::Normal
-            }];
+            let code = cache
+                .comment_language(language, first)
+                .unwrap_or_else(|| limn_tokens::markup::language_at(language, text, first, budget));
+            return (Some(sel), code);
         }
-        let (language, near) = (self.language, &mut self.near);
-        let from = self.near_from;
-        if line >= from + near.len() {
-            text.visit_short_lines(
-                from + near.len() - 1,
-                MAX_LINE_BYTES,
-                |index, _, content| {
-                    if index >= line {
-                        return ControlFlow::Break(());
-                    }
-                    let state = near[near.len() - 1];
-                    near.push(content.map_or(state, |line| scan(language, line, state)));
-                    ControlFlow::Continue(())
-                },
-            );
-        }
-        near.get(line - from).copied().unwrap_or(LineState::Normal)
+        (Some(sel), language)
     }
-}
-
-/// 推算 `language` 中行首状态为 `state` 的一行 `line` 之后，下一行行首的状态（位于注释、字符串
-/// 中等）；高亮以外，大纲识别符号时也据此跳过注释和多行字符串。
-///
-/// 超过 `MAX_LINE_CHARS` 个字符的行不分析，直接返回 `state`，避免截断位置落在字符串或块注释
-/// 中间时后续整个文件都按字符串着色。
-pub fn scan(language: &Language, line: &str, state: LineState) -> LineState {
-    if line.len() > MAX_LINE_CHARS && line.chars().nth(MAX_LINE_CHARS).is_some() {
-        return state;
-    }
-    lexer::scan_line(language, line, state)
 }
 
 #[cfg(test)]

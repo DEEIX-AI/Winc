@@ -520,10 +520,13 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
             None
         }
         SettingControl::Button => {
-            // 不支持应用内更新时说明行已写明原因，不显示按钮；正在检查、下载时按钮变淡。
-            if app.updates_supported() {
-                let enabled = app.can_check_updates();
-                let label = t!("settings-check-now");
+            // 不支持应用内更新时说明行已写明原因，不显示按钮；正在检查、下载时按钮变淡。找到
+            // 新版本以后按钮接着更新（见 `App::update_action`）。
+            use crate::app::UpdateAction;
+            let action = app.update_action();
+            if action != UpdateAction::None {
+                let enabled = !matches!(action, UpdateAction::Busy | UpdateAction::Downloading);
+                let label = action.label();
                 let role = ButtonRole::Normal;
                 draw_action_button(app, frame, row.control, label, role, enabled, hovered);
             }

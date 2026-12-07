@@ -28,6 +28,15 @@ pub struct FileConfig {
     pub insert_final_newline: Option<bool>,
 }
 
+/// 设置中保存时的清理，`.editorconfig` 没有写的项按它。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SaveDefaults {
+    /// 删除行尾空白。Markdown 文件不删：行尾两个空格表示换行。
+    pub trim_trailing_whitespace: bool,
+    /// 文件末尾补一个换行。
+    pub insert_final_newline: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum IndentStyle {
     Tab,

@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 
 use vte::{Params, Perform};
 
-use super::{Dcs, Emulator, MAX_LINK_BYTES, Pos, Redraw};
+use super::{Dcs, Emulator, MAX_LINK_BYTES, Pos, Redraw, status};
 use crate::protocol::{
     Attrs, Color, CommandMark, CursorShape, Event, Marks, Modes, Style, Underline,
     is_remote_open_path,
@@ -383,6 +383,20 @@ impl Perform for Emulator {
                 }
             }
             b"133" => self.shell_mark(params),
+            b"7501" => {
+                let body = params[1..].join(&b';');
+                match status::parse(&body) {
+                    Some(status::Message::Query) => {
+                        self.respond(&format!("\x1b]7501;{}{end}", status::FEATURES));
+                    }
+                    Some(message) => {
+                        if self.status.apply(message) {
+                            self.events.push(Event::Status(self.status.summary()));
+                        }
+                    }
+                    None => {}
+                }
+            }
             b"9" => {
                 // `9;编号;…` 是另一组扩展命令（进度条、当前目录等，编号 1 至 12），不是通知。
                 let extension = |p: &&[u8]| {
@@ -716,6 +730,13 @@ impl Emulator {
         sgr_params(&self.pen)
     }
 
+    /// 去掉程序报告的运行中、等用户处理的状态（进程退出、出现新的提示符时）。
+    pub(super) fn end_transient_status(&mut self) {
+        if self.status.end_transient() {
+            self.events.push(Event::Status(self.status.summary()));
+        }
+    }
+
     /// 记录一条通知，标题和正文各截到 [`MAX_NOTIFICATION`] 个字符。
     fn notify(&mut self, mut title: String, mut body: String) {
         for text in [&mut title, &mut body] {
@@ -823,6 +844,8 @@ impl Emulator {
         // 没有携带参数时不改动（提示符主题也可能发送 `A`）。命令运行期间收到的 `A` 来自命令的输出
         // （远程 shell、日志文件），不代表本地 shell 会重画。
         if flag == Marks::PROMPT && !self.blocks.running() {
+            // 新的提示符：程序报告的运行中、等用户处理的状态随之结束。
+            self.end_transient_status();
             for param in params.get(2..).unwrap_or_default() {
                 match *param {
                     b"redraw=1" => self.blocks.redraw = Redraw::All,
@@ -978,7 +1001,7 @@ fn percent_decode(text: &[u8]) -> Vec<u8> {
 /// 解码 base64，忽略空白和 `=`，遇到无法识别的字符时返回 `None`。
 ///
 /// 不检查填充与末尾剩余的位。
-fn base64(data: &[u8]) -> Option<Vec<u8>> {
+pub(super) fn base64(data: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(data.len() / 4 * 3);
     let mut acc = 0u32;
     let mut bits = 0;

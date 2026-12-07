@@ -470,3 +470,36 @@ fn pasting_or_formatting_in_a_blank_paragraph_keeps_it_apart() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 回归（#1216）：敲出的分隔线在光标离开前只显示原文，行尾回车在其下另起一段。Setext 标题的
+/// 下划线、代码块里的 `---` 不是分隔线，回车按原样处理。
+#[test]
+fn enter_after_a_typed_rule_starts_a_paragraph_below() {
+    use winit::keyboard::{Key, NamedKey};
+
+    let (mut app, dir) = live_doc("md-live-rule", "a\n\n");
+    put_caret_at_line(&mut app, 2);
+    app.insert_typed_text("---".into());
+    settle(&mut app);
+    let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+    assert!(shown.contains("---"), "{shown}");
+    assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+    settle(&mut app);
+    assert_eq!(with_caret(&app), "a\n\n---\n\n|");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    for (name, text, after) in [
+        ("md-live-rule-setext", "a\n---\n", "a\n---\n\n|"),
+        ("md-live-rule-code", "```\n---\n```\n", "```\n---|\n```\n"),
+    ] {
+        let (mut app, dir) = live_doc(name, text);
+        put_caret_at_line(&mut app, 1);
+        let at = app.editor.active().unwrap().selection.head + 3;
+        app.editor.active_mut().unwrap().selection = winc_core::Selection::point(at);
+        settle(&mut app);
+        app.markdown_key(&Key::Named(NamedKey::Enter), false);
+        settle(&mut app);
+        assert_eq!(with_caret(&app), after, "{name}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

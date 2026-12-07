@@ -5,6 +5,9 @@
 
 use super::enter::parse;
 
+mod tasks;
+pub use tasks::toggle_tasks;
+
 #[cfg(test)]
 mod tests;
 

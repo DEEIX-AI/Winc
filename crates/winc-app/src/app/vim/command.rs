@@ -517,7 +517,7 @@ impl App {
         let active = self.editor.active().map(|doc| doc.id);
         match self.vim_document().map(|doc| doc.id) {
             Some(id) if Some(id) != active => {
-                if !self.confirm_overwrite(id) {
+                if !self.confirm_overwrite(id, false) {
                     self.save_by_id(id);
                 }
             }

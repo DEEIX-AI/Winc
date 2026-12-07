@@ -86,6 +86,8 @@ impl App {
             Key::Named(NamedKey::Enter) if !shift && self.live_table_step(Step::Down) => {
                 return true;
             }
+            // 分隔线那一行上按回车：按 `/` 菜单的「分隔线」在其下另起一段。
+            Key::Named(NamedKey::Enter) if !shift && self.live_append_after_rule() => return true,
             Key::Named(NamedKey::Enter) => return self.live_enter(shift, false),
             Key::Named(NamedKey::Backspace) => return self.live_backspace(),
             Key::Named(NamedKey::Delete) => return self.live_delete(),
@@ -522,10 +524,12 @@ impl App {
         let first = line_of(from);
         let prev = (first > 0).then(|| line_text(first - 1));
         let edit = if shift {
+            // 严格换行时单个换行按空格连接：预览中写成硬换行，行尾加反斜杠。
+            let hard = !source && self.config.markdown_strict_breaks == Some(true);
             enter::Edit {
                 before: 0,
                 after: 0,
-                text: enter::line_break(&before),
+                text: enter::line_break(&before, hard),
             }
         } else {
             let next = (to_line + 1 < rope.len_lines()).then(|| line_text(to_line + 1));
@@ -1321,13 +1325,18 @@ impl App {
             doc.collapse_selections();
             doc.selection = winc_core::Selection::point(chars);
         }
+        self.live_insert_paragraph_break();
+        true
+    }
+
+    /// 在光标处插入一个空行另起一段，并复位预览的光标状态。
+    pub(super) fn live_insert_paragraph_break(&mut self) {
         self.run(winc_editor::Command::Insert("\n\n".to_owned()));
         self.preview.markdown.goal = None;
         self.preview.markdown.line_end = None;
         self.start_live_editing();
         self.reset_blink();
         self.request_redraw();
-        true
     }
 
     /// 对选区切换行内格式的标记 `mark`（`**`、`*`、`` ` ``、`~~`、`==`），规则见

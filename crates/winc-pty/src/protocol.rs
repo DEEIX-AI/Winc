@@ -329,6 +329,49 @@ pub enum CommandMark {
     Done(Option<i32>),
 }
 
+/// 程序报告的状态（OSC 7501）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StatusState {
+    /// 空闲，等用户的下一个指令。
+    Idle,
+    /// 已完成，用户还没看结果。
+    Done,
+    /// 正在运行。
+    Working,
+    /// 失败并停止。
+    Error,
+    /// 要用户处理才能继续（批准、回答、登录）。
+    Blocked,
+}
+
+/// 停在 [`StatusState::Blocked`] 的程序要用户做什么。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusKind {
+    /// 批准一项操作。
+    Permission,
+    /// 回答一个问题。
+    Question,
+    /// 登录或提供凭据。
+    Auth,
+}
+
+/// 终端里程序报告的状态（OSC 7501）：多条记录中最要紧的一条，见 `term::status`。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgramStatus {
+    /// 状态。
+    pub state: StatusState,
+    /// 停住时要用户做什么。
+    pub kind: Option<StatusKind>,
+    /// 进度（0 至 100）；没有或不确定时为 `None`。
+    pub progress: Option<u8>,
+    /// 程序的名字。
+    pub app: Option<String>,
+    /// 简短的标题。
+    pub title: Option<String>,
+    /// 一行说明。
+    pub msg: Option<String>,
+}
+
 /// 终端中发生、不属于屏幕内容的事件。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
@@ -353,6 +396,8 @@ pub enum Event {
     Link(u16, String),
     /// shell 集成的命令边界标记。
     Command(CommandMark),
+    /// 程序报告的状态变了（OSC 7501）；没有记录时为 `None`。
+    Status(Option<ProgramStatus>),
     /// 远端终端请求在本机打开目录或文件（OSC 777）。
     Open {
         /// 已经解开百分号转义的远端绝对路径。

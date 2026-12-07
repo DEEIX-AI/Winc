@@ -1,6 +1,6 @@
 //! 日志里提交菜单上改写历史的操作的测试：编辑提交说明、删除提交、撤销提交、推送此前所有提交。
 
-use crate::app::git::form::FormKind;
+use crate::app::git::form::{FormKind, PushSource};
 use crate::app::git::rebase::RebaseMode;
 use crate::app::input::context_menu::{MenuCommand, MenuTarget};
 use crate::layout::DialogPart;
@@ -167,7 +167,7 @@ fn pushing_up_to_a_commit_leaves_later_commits_local() {
     let FormKind::Transfer(form) = &dialog.kind else {
         panic!("应当是推送对话框");
     };
-    assert_eq!(form.upto.as_deref(), Some(c.as_str()));
+    assert_eq!(form.source, PushSource::Commit(c.clone()));
     assert_eq!(form.subjects, ["c", "b"]);
     assert_eq!(form.total, 2);
     app.submit_form_dialog();

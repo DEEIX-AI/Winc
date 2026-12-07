@@ -272,6 +272,9 @@ pub struct FileIndex {
     files: Arc<Files>,
     /// 本窗口打开过、属于工作区但未被遍历收录的相对路径。排在索引文件的下标之后。
     opened: Vec<String>,
+    /// 快速打开中输入的工作区以外的文件：显示的路径（以 `/` 分隔）和完整路径，排在 `opened`
+    /// 之后，见 [`Self::outside`]。
+    outside: Option<(String, PathBuf)>,
     narrowing: Narrowing,
     /// 后台线程检查该标志，决定是否提前结束（换了工作区、关闭窗口、重新遍历时置位）。
     cancel: Option<Arc<AtomicBool>>,
@@ -586,6 +589,14 @@ impl FileIndex {
         self.opened = missing;
     }
 
+    /// 把工作区以外的文件 `path` 列为一项，返回它在快速打开结果中的下标；它不参与查找，
+    /// 下一次列出时换成新输入的。
+    pub fn outside(&mut self, path: PathBuf) -> usize {
+        let shown = path.to_string_lossy().replace('\\', "/");
+        self.outside = Some((shown, path));
+        self.quick_open_len()
+    }
+
     /// 快速打开可匹配的文件总数，包括索引外的已访问文件。
     pub fn quick_open_len(&self) -> usize {
         self.len() + self.opened.len()
@@ -684,15 +695,23 @@ impl FileIndex {
         if index < self.len() {
             return self.files.get(index);
         }
-        let path = self.opened.get(index - self.len())?.as_str();
+        let path = match self.opened.get(index - self.len()) {
+            Some(path) => path.as_str(),
+            None if index == self.quick_open_len() => self.outside.as_ref()?.0.as_str(),
+            None => return None,
+        };
         Some(IndexedFile {
             path,
             name: path.rsplit('/').next()?,
         })
     }
 
-    /// 返回文件表中第 `index` 个文件的绝对路径；越界或没有根目录时返回 `None`。
+    /// 返回快速打开结果中第 `index` 个文件的绝对路径；越界，或工作区里的文件而没有根目录时
+    /// 返回 `None`。
     pub fn absolute(&self, index: usize) -> Option<PathBuf> {
+        if index == self.quick_open_len() {
+            return self.outside.as_ref().map(|(_, path)| path.clone());
+        }
         let root = self.root.as_ref()?;
         let file = self.file(index)?;
         let inside = |(label, folder): &(String, PathBuf)| {

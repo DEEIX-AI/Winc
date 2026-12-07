@@ -41,6 +41,7 @@ mod live;
 mod live_caret;
 mod paste;
 pub(crate) mod resize;
+mod rule;
 mod scroll;
 pub(crate) mod slash;
 pub(crate) mod suggest;
@@ -173,6 +174,8 @@ pub(crate) struct MarkdownPreview {
     checked: Option<u64>,
     /// 正在后台解析的版本号（`revision`）。
     pending: Option<u64>,
+    /// 最近一次解析所用的软换行显示方式，见 [`App::markdown_soft_breaks`]。
+    soft_breaks: markdown::SoftBreaks,
     /// 最近一次解析当前文档所用的时间（含拼接整段文字）；尚未解析过时为 `None`。
     ///
     /// 决定可编辑的预览是否在界面线程上解析，见 [`INLINE_PARSE`]。
@@ -410,6 +413,7 @@ impl Default for MarkdownPreview {
             lines: None,
             checked: None,
             pending: None,
+            soft_breaks: markdown::SoftBreaks::Lines,
             cost: None,
             scrolls: HashMap::new(),
             layout: None,
@@ -637,6 +641,22 @@ pub(crate) fn shown_area(app: &App) -> Option<cpui_render::Rect> {
 }
 
 impl App {
+    /// 设置中软换行的显示方式（`markdown.strictLineBreaks`）。与上次解析所用的不同时作废解析
+    /// 结果，下一次绘制前按新的方式重新解析。
+    fn markdown_soft_breaks(&mut self) -> markdown::SoftBreaks {
+        let wanted = match self.config.markdown_strict_breaks {
+            Some(true) => markdown::SoftBreaks::Joined,
+            _ => markdown::SoftBreaks::Lines,
+        };
+        let md = &mut self.preview.markdown;
+        if md.soft_breaks != wanted {
+            md.soft_breaks = wanted;
+            md.checked = None;
+            md.pending = None;
+        }
+        wanted
+    }
+
     /// 当前标签显示 Markdown 预览且解析结果落后于文字时，在后台解析最新的文字。
     ///
     /// 不再显示预览时释放预览占用的内存，见 [`MarkdownPreview::reset`]。
@@ -656,6 +676,7 @@ impl App {
             self.preview.markdown.reset(Some(id));
             self.keep_markdown_drag_current();
         }
+        let soft_breaks = self.markdown_soft_breaks();
         let md = &mut self.preview.markdown;
         if md.checked == Some(revision) {
             return;
@@ -714,9 +735,10 @@ impl App {
                 (markdown::parse(&fenced), None)
             } else if edited {
                 // 块之间多出的空行显示为空段落，与可编辑的预览在界面线程上的解析一致。
-                (markdown::parse(&text).with_blank_lines(&text), None)
+                let parsed = markdown::parse_with(&text, soft_breaks);
+                (parsed.with_blank_lines(&text), None)
             } else {
-                (markdown::parse(&text), None)
+                (markdown::parse_with(&text, soft_breaks), None)
             };
             let done = Done::Parsed(id, revision, parsed, started.elapsed(), lines);
             if sender.send(done).is_ok()
@@ -736,6 +758,7 @@ impl App {
         if !self.markdown_live() {
             return false;
         }
+        let soft_breaks = self.markdown_soft_breaks();
         let Some(doc) = self.editor.active() else {
             return false;
         };
@@ -770,7 +793,7 @@ impl App {
         }
         let started = std::time::Instant::now();
         let text = rope.to_string();
-        let parsed = markdown::parse(&text).with_blank_lines(&text);
+        let parsed = markdown::parse_with(&text, soft_breaks).with_blank_lines(&text);
         md.cost = Some(started.elapsed());
         md.pending = None;
         md.checked = Some(revision);

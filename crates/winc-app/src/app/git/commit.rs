@@ -14,7 +14,7 @@ mod ignore;
 mod reformat;
 mod strip;
 pub(in crate::app) use actions::COMMITTED_SHOWN;
-pub(crate) use actions::{PUSH_PREVIEW, PushIntent, RollbackTo, SyncState};
+pub(crate) use actions::{PUSH_PREVIEW, PushIntent, PushSource, RollbackTo, SyncState};
 pub(crate) use compose::{AUTHOR_COMMITS, OWN_MESSAGES};
 pub use ignore::IgnoreKind;
 mod history;

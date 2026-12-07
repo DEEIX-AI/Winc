@@ -166,6 +166,8 @@ impl App {
                 .any(|c| c.oid == oid && !c.parents.is_empty()),
             changes: same && status.is_some_and(|s| !s.entries.is_empty()),
             in_log,
+            // 网页按提交视图所在仓库的远程拼出：日志属于别的仓库时没有。
+            web: same && self.web_repo(None).is_some(),
         }
     }
 
@@ -202,6 +204,8 @@ impl App {
                 | MenuCommand::LogCopyShortOid
                 | MenuCommand::LogCopyMessage
                 | MenuCommand::LogCopyPatch
+                | MenuCommand::LogOpenInBrowser
+                | MenuCommand::LogCopyWebLink
                 | MenuCommand::LogGoTo
                 | MenuCommand::LogGoToChild
                 | MenuCommand::LogGoToParent
@@ -287,6 +291,12 @@ impl App {
             MenuCommand::LogCopyShortOid => {
                 self.flash(t!("git-log-copied-short-oid", commit = tag.as_str()));
                 self.set_clipboard(tag, false);
+            }
+            MenuCommand::LogOpenInBrowser | MenuCommand::LogCopyWebLink => {
+                if let Some(repo) = self.web_repo(None) {
+                    let copy = command == MenuCommand::LogCopyWebLink;
+                    self.open_web_link(repo.commit(&oid), copy);
+                }
             }
             MenuCommand::LogGoTo => self.open_go_to_revision(),
             MenuCommand::LogGoToChild | MenuCommand::LogGoToParent => {

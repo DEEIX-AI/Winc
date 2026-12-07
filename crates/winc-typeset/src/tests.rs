@@ -96,6 +96,27 @@ fn lines(out: &Out) -> usize {
     baselines.len()
 }
 
+/// 伸缩箭头的箭身随上下标注中较宽的一个伸长。
+#[test]
+fn extensible_arrows_stretch_to_the_wider_label() {
+    let shaft = |src| {
+        let laid = lay(src, 800.0);
+        (laid[0].0.items.iter())
+            .find_map(|item| match item {
+                Item::Path { strokes, .. } => match strokes.first() {
+                    Some(Stroke::Line(x1, _, x2, _)) => Some(x2 - x1),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap()
+    };
+    let short = shaft(r"$$\xrightarrow{a}$$");
+    assert!(short > 0.0);
+    assert!(shaft(r"$$\xrightarrow{abcdefghij}$$") > short);
+    assert!(shaft(r"$$\xLeftarrow[abcdefghij]{a}$$") > short);
+}
+
 #[test]
 fn paragraphs_wrap_to_the_width() {
     let text = "word ".repeat(60);
@@ -502,5 +523,36 @@ fn thai_paragraphs_wrap_between_words() {
             line.starts_with("สวัสดี") || line.starts_with("ครับ"),
             "{line}"
         );
+    }
+}
+
+/// 回归（#927）：连续的全角标点、emoji 之后的间距随上下文变化。段落和代码块折行切开的各段从
+/// 整段中截取，画出的终点与量出的宽度一致，光标能到达行尾。
+#[test]
+fn split_text_ends_where_it_was_measured() {
+    let text = "追踪（（tracing））：记录每次调用 🔍 追踪（（tracing））：记录";
+    for markdown in [text.to_owned(), format!("```\n{text}\n```")] {
+        let mut renderer = Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff)).unwrap();
+        let laid = lay_in(&mut renderer, &markdown, 150.0, &HashMap::new(), (0.0, 0.0));
+        let mut pieces = 0;
+        renderer.draw(|frame| {
+            for item in &laid[0].0.items {
+                if let Item::Text {
+                    x,
+                    baseline,
+                    text,
+                    font,
+                    span: Some(span),
+                    ..
+                } = item
+                {
+                    let end = text.draw(frame, *font, (*x, *baseline), TEXT, frame.bounds());
+                    let measured = x + span.advances.iter().sum::<f32>();
+                    assert!((end - measured).abs() < 0.01, "{markdown}: {:?}", &**text);
+                    pieces += 1;
+                }
+            }
+        });
+        assert!(pieces > 2, "{markdown}");
     }
 }

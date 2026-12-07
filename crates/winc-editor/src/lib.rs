@@ -36,7 +36,7 @@ pub use document::progress::ReadProgress;
 pub use document::{
     ByteEdit, COPY_LIMIT, DiskChange, Document, DocumentId, EDIT_LIMIT, LARGE_FILE, OpenError,
     PictureState, PreviewKind, PreviewMode, Reading, TableState, TableView, Unsupported,
-    line_highlight_states, looks_binary, opens_as_large, size_text,
+    line_highlight_tokens, looks_binary, opens_as_large, size_text,
 };
 pub use document::{editorconfig, encoding};
 pub use editing::command::Command;

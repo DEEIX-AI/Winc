@@ -239,7 +239,7 @@ fn by_extension(ext: &str) -> Option<(FileGlyph, [u32; 2])> {
         "ex" | "exs" | "heex" | "erl" | "hrl" | "gleam" => (Code, PURPLE),
         "hs" | "lhs" | "elm" | "purs" | "ml" | "mli" | "re" | "res" => (Code, PURPLE),
         "clj" | "cljs" | "cljc" | "edn" | "lisp" | "el" | "scm" | "rkt" => (Code, GREEN),
-        "zig" | "jai" | "nim" | "v" | "odin" | "d" => (Code, YELLOW),
+        "zig" | "jai" | "nim" | "odin" | "d" => (Code, YELLOW),
         "pl" | "pm" | "tcl" | "awk" | "sed" => (Code, BLUE),
         "proto" | "thrift" | "capnp" | "fbs" => (Code, TEAL),
         "tf" | "tfvars" | "hcl" | "nix" | "dhall" | "bicep" => (Code, PURPLE),
@@ -251,7 +251,9 @@ fn by_extension(ext: &str) -> Option<(FileGlyph, [u32; 2])> {
         "pas" | "pp" | "dpr" | "lpr" | "cr" | "coffee" | "litcoffee" => (Code, YELLOW),
         "ada" | "adb" | "ads" => (Code, GREEN),
         "hx" => (Code, ORANGE),
-        "gd" | "gdshader" | "sv" | "svh" | "vhd" | "vhdl" => (Code, TEAL),
+        "gd" | "gdshader" | "v" | "vh" | "sv" | "svh" | "vhd" | "vhdl" | "dts" | "dtsi" => {
+            (Code, TEAL)
+        }
         // 用文字写的图：Mermaid、PlantUML、Graphviz、D2。
         "mmd" | "mermaid" | "puml" | "plantuml" | "dot" | "gv" | "d2" => (Code, TEAL),
 
@@ -271,11 +273,10 @@ fn by_extension(ext: &str) -> Option<(FileGlyph, [u32; 2])> {
         // 配置文件都是齿轮，按格式配色：先凭形状认出是配置文件，再凭颜色分辨具体格式。
         "yaml" | "yml" => (Config, RED),
         "toml" => (Config, TOML),
-        "ini" | "cfg" | "conf" | "config" | "properties" | "editorconfig" | "npmrc" | "yarnrc"
-        | "nvmrc" | "prettierrc" | "eslintrc" | "babelrc" | "browserslistrc" | "stylelintrc"
-        | "reg" | "desktop" | "service" | "xcconfig" | "cnf" | "htaccess" | "entitlements" => {
-            (Config, GREY)
-        }
+        "ini" | "tscn" | "tres" | "godot" | "cfg" | "conf" | "config" | "properties"
+        | "editorconfig" | "npmrc" | "yarnrc" | "nvmrc" | "prettierrc" | "eslintrc" | "babelrc"
+        | "browserslistrc" | "stylelintrc" | "reg" | "desktop" | "service" | "xcconfig" | "cnf"
+        | "htaccess" | "entitlements" => (Config, GREY),
         "env" => (Key, YELLOW),
         // 各种 `.xxxignore`：一行一个要忽略的路径。
         "keep" => (Data, DIM),

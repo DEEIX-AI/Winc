@@ -196,13 +196,18 @@ fn tab_nests_list_items() {
     assert_eq!(tab("- 一\n段落", false), None);
 }
 
+/// 段内换行留在同一块中；硬换行在行尾加反斜杠，已是硬换行时不再加。
 #[test]
 fn line_breaks_stay_in_the_block() {
-    assert_eq!(line_break("一段"), "\n");
-    assert_eq!(line_break("- 一"), "\n  ");
-    assert_eq!(line_break("  1. 一"), "\n     ");
-    assert_eq!(line_break("> - [ ] 一"), "\n>       ");
-    assert_eq!(line_break("> 引用"), "\n> ");
+    assert_eq!(line_break("一段", false), "\n");
+    assert_eq!(line_break("- 一", false), "\n  ");
+    assert_eq!(line_break("  1. 一", false), "\n     ");
+    assert_eq!(line_break("> - [ ] 一", false), "\n>       ");
+    assert_eq!(line_break("> 引用", false), "\n> ");
+    assert_eq!(line_break("> 引用", true), "\\\n> ");
+    assert_eq!(line_break("一段  ", true), "\n");
+    assert_eq!(line_break("一段\\", true), "\n");
+    assert_eq!(line_break("一段\\\\", true), "\\\n");
 }
 
 #[test]

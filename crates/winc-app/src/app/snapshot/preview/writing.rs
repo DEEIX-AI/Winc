@@ -88,6 +88,28 @@ fn writing_commands_edit_the_markdown_source() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 切换任务勾选框（#1193）：光标所在的一行依次加上、勾选、取消勾选，光标跟着正文；选中的各行
+/// 逐行切换，一次撤销。
+#[test]
+fn the_task_command_toggles_checkboxes_line_by_line() {
+    let (mut app, dir) = source_doc("md-writing-task", "你好\n");
+    put_caret(&mut app, "你", true);
+    for expected in ["- [ ] 你|好\n", "- [x] 你|好\n", "- [ ] 你|好\n"] {
+        assert!(app.run_action(Action::MarkdownToggleTask));
+        assert_eq!(marked(&app), expected);
+    }
+
+    let text = "正文\n- [X] 完成\n尾行\n";
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert(text.into()));
+    select(&mut app, "正文\n- [X] 完成");
+    assert!(app.run_action(Action::MarkdownToggleTask));
+    assert_eq!(doc_text(&app), "- [ ] 正文\n- [ ] 完成\n尾行\n");
+    app.run(winc_editor::Command::Undo);
+    assert_eq!(doc_text(&app), text);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 拖动把手或使用右键菜单调整图片大小时，只改写该图片的原文，光标位置和显示方式不变。
 #[test]
 fn images_resize_by_dragging_the_handle_or_from_the_menu() {

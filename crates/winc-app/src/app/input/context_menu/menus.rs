@@ -334,6 +334,8 @@ pub struct CommitActions {
     /// 菜单在日志中弹出；否则在提交历史中弹出，没有比较、转到等依赖日志的项，
     /// 改为第一项「在日志中显示」。
     pub in_log: bool,
+    /// 远程仓库有网页：可以在浏览器中打开这个提交、复制它的网页链接。
+    pub web: bool,
 }
 
 /// 日志或提交历史里一个提交的右键菜单（见 [`CommitActions::in_log`]），分组和顺序：复制与拣选；
@@ -367,6 +369,11 @@ pub fn log_commit_menu(
         Item(LogCopyShortOid, true),
         Item(LogCopyMessage, true),
         Item(LogCopyPatch, true),
+    ]);
+    if actions.web {
+        menu.extend([Item(LogOpenInBrowser, true), Item(LogCopyWebLink, true)]);
+    }
+    menu.extend([
         Item(LogCherryPick, enabled && foreign),
         Separator,
         Item(LogCheckout, enabled),

@@ -97,28 +97,55 @@ impl App {
         self.request_redraw();
     }
 
-    /// ⌃⇧↩：把编辑区选中的代码（没有选区时是光标所在的一行）发到正在看的终端执行，见
-    /// [`Self::run_in_terminal`]。
+    /// ⌃⇧↩：把编辑区选中的代码发到正在看的终端执行，见 [`Self::run_in_terminal`]。
+    ///
+    /// 没有选中文字时发送光标所在的一条语句（括号闭合为止，Python 还包括缩进的块），发送后
+    /// 光标移到下一条语句，可以接着逐条运行。
     pub(in crate::app) fn send_to_terminal(&mut self) {
         let Some(doc) = self.editor.active() else {
             return;
         };
-        let selection = doc.selection;
-        let range = if selection.is_empty() {
-            doc.text().line_span(doc.text().line_of(selection.head))
-        } else {
-            selection.range()
+        let python = doc.highlighter.language().id == "python";
+        let content = doc.text();
+        let count = content.line_count();
+        let line_text = |n: usize| {
+            let span = (n < count).then(|| content.line_span(n))?;
+            let text = doc.text_range(span.start, span.end)?;
+            Some(text.trim_end_matches(['\n', '\r']).to_owned())
         };
-        if let Some(text) = doc.text_range(range.start, range.end) {
-            self.run_in_terminal(&text);
+        let selection = doc.selection;
+        let (range, next) = if selection.is_empty() {
+            // 没有选中文字：发送光标所在的一条语句，光标移到下一条语句。
+            let lines = statement::statement(line_text, content.line_of(selection.head), python);
+            let next = statement::next_code_line(line_text, lines.end);
+            let start = content.line_span(lines.start).start;
+            let end = content.line_span(lines.end.max(lines.start + 1) - 1).end;
+            (start..end, next)
+        } else {
+            (selection.range(), None)
+        };
+        let Some(code) = doc.text_range(range.start, range.end) else {
+            return;
+        };
+        if let Some(next) = next {
+            let start = content.line_span(next).start;
+            let indent =
+                line_text(next).map_or(0, |l| l.chars().take_while(|c| c.is_whitespace()).count());
+            if let Some(doc) = self.editor.active_mut() {
+                doc.collapse_selections();
+                doc.selection = winc_core::Selection::point(start + indent);
+            }
+            self.ensure_caret_visible();
         }
+        self.run_in_terminal(&code, python);
     }
 
     /// 把代码 `text` 发到正在看的终端执行：⌃⇧↩，以及 Markdown 预览中代码块的运行按钮。
+    /// `python` 为真时按 Python 交互式解释器的规则输入（见 [`statement::python_bytes`]）。
     ///
     /// 多行的在 shell 开着括号粘贴时整段粘进去再回车，不会一行一行地执行到一半。还没有终端时
     /// 新建一个。焦点留在原处。
-    pub(in crate::app) fn run_in_terminal(&mut self, text: &str) {
+    pub(in crate::app) fn run_in_terminal(&mut self, text: &str, python: bool) {
         if !self.terminal_enabled() {
             self.flash(winc_i18n::t!("terminal-module-disabled"));
             return;
@@ -129,12 +156,15 @@ impl App {
         }
         let modes = self.terminal.tab().map_or_else(Modes::default, |t| t.modes);
         let mut bytes = Vec::new();
-        if text.contains('\n') {
+        if python {
+            bytes = statement::python_bytes(text, modes);
+        } else if text.contains('\n') {
             input::paste(text, modes, &mut bytes);
+            bytes.push(b'\r');
         } else {
             bytes.extend_from_slice(text.as_bytes());
+            bytes.push(b'\r');
         }
-        bytes.push(b'\r');
 
         let focus = self.focus;
         let t = &self.terminal;
@@ -162,6 +192,8 @@ impl App {
         self.request_redraw();
     }
 }
+
+mod statement;
 
 #[cfg(test)]
 mod tests;

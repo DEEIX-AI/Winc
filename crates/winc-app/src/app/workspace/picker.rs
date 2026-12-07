@@ -90,6 +90,22 @@ impl PickerMotion {
     }
 }
 
+/// 输入框中的文字 `query` 写的是存在的文件时返回其路径：绝对路径，或以 `~` 开头的路径。
+pub(crate) fn typed_path(query: &str, home: Option<&Path>) -> Option<PathBuf> {
+    let query = query.trim();
+    let path = match query.strip_prefix('~') {
+        Some(rest) => home?.join(rest.trim_start_matches(['/', '\\'])),
+        None => PathBuf::from(query),
+    };
+    (path.is_absolute() && winc_backend::fs::is_file(&path)).then_some(path)
+}
+
+/// 用户的主目录；相应的环境变量未设置时为 `None`。
+pub(crate) fn home_dir() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(name).map(PathBuf::from)
+}
+
 impl App {
     /// 返回文件列表第 `i` 行（`Picker::hits` 中的下标）路径里命中查询的字符下标，绘制时标出
     /// 这些字符；末尾的位置不参与匹配。
@@ -111,7 +127,7 @@ impl App {
         dotted.unwrap_or(query).to_owned()
     }
 
-    /// 打开面板；没有打开目录时在状态栏提示。
+    /// 打开列出文件的面板，见 [`Self::open_file_picker`]。
     ///
     /// 文件表由 `picker_refresh` 在需要时建立；通常已在打开目录时由 `index_folder` 预先建好。
     pub(in crate::app) fn open_picker(&mut self) {
@@ -139,12 +155,8 @@ impl App {
 
     /// 打开列出文件的面板：`recent` 为真时只列出本窗口最近打开的文件（「打开最近的文件」），
     /// 否则列出整个目录的文件。后者在编辑区有选区时用选区文字预填查询（见 [`Self::picker_seed`]）。
+    /// 没有打开目录时也可以打开，输入文件的完整路径打开工作区以外的文件。
     pub(in crate::app) fn open_file_picker(&mut self, recent: bool) {
-        if self.editor.root().is_none() {
-            self.flash(winc_i18n::t!("workspace-open-folder-first"));
-            return;
-        }
-
         self.finish_name_input();
         self.overlays.picker.places = None;
         self.overlays.picker.branch_rows = None;
@@ -455,15 +467,25 @@ impl App {
         }
         self.end_goto_preview(false);
 
+        // 写的是工作区以外存在的文件（绝对路径或 `~/` 开头）：只列出这一个文件。
+        let (path, goto) = goto::split_typed(self.overlays.picker.input.text());
+        let path = path.to_owned();
+        self.overlays.picker.goto = goto;
+        if let Some(file) = typed_path(&path, home_dir().as_deref())
+            .filter(|file| self.overlays.picker.index.indexed(file).is_none())
+        {
+            let index = self.overlays.picker.index.outside(file);
+            self.overlays.picker.hits = vec![index];
+            self.overlays.picker.query.clear();
+            return;
+        }
         // 没有打开目录（已关闭）时，文件表仍属于旧目录，不能列出。
         if self.editor.root().is_none() {
             self.overlays.picker.hits.clear();
             return;
         }
         self.prepare_index();
-        let (path, goto) = goto::split_typed(self.overlays.picker.input.text());
-        self.overlays.picker.goto = goto;
-        let query = self.file_query(path);
+        let query = self.file_query(&path);
 
         // 最近打开过、文件表中没有的文件（被忽略或已删除）要看磁盘上是否还在，只看这几个；打开的
         // 标签仍然列出。远端的路径按 `may_be_file` 的规则，不阻塞界面。

@@ -1,6 +1,7 @@
 //! 局部重解析的测试：结果与全文解析逐项相同，可能影响窗口之外的改动改为解析全文。
 
 use super::*;
+use crate::markdown::parse;
 
 /// 按 `blanks` 解析 `text`：为真时同可编辑的预览，插入空行处的空段落。
 fn full(text: &str, blanks: bool) -> Markdown {

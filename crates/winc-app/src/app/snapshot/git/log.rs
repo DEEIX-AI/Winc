@@ -619,6 +619,7 @@ fn a_tag_can_be_created_on_a_commit_from_the_log() {
         parent: true,
         changes: true,
         in_log: true,
+        web: false,
     };
     let menu = log_commit_menu(actions, "main", Vec::new(), &[]);
     for command in [MenuCommand::LogNewTag, MenuCommand::LogCopyShortOid] {

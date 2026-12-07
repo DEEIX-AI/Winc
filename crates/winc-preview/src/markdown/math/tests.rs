@@ -40,6 +40,33 @@ fn symbols_from_the_common_packages() {
     assert_eq!(nodes[5], sym("⊞", Class::Bin, Font::Roman));
 }
 
+/// 伸缩箭头：方向、双线、`\xmapsto` 的竖线，方括号里的是下方的标注。
+#[test]
+fn extensible_arrows_take_an_optional_label_below() {
+    let arrow = |left, right, double, bar| Arrow {
+        left,
+        right,
+        double,
+        bar,
+    };
+    for (name, expected) in [
+        ("xrightarrow", arrow(false, true, false, false)),
+        ("xleftarrow", arrow(true, false, false, false)),
+        ("xleftrightarrow", arrow(true, true, false, false)),
+        ("xRightarrow", arrow(false, true, true, false)),
+        ("xLeftarrow", arrow(true, false, true, false)),
+        ("xLeftrightarrow", arrow(true, true, true, false)),
+        ("xmapsto", arrow(false, true, false, true)),
+    ] {
+        let Node::XArrow(found, above, below) = parse(&format!("\\{name}[b]{{a}}")) else {
+            panic!("{name}");
+        };
+        assert_eq!(found, expected, "{name}");
+        assert_eq!(*above, Node::Row(vec![sym("a", Class::Ord, Font::Italic)]));
+        assert!(below.is_some());
+    }
+}
+
 #[test]
 fn fractions_roots_fences_and_ops() {
     let Node::Row(nodes) =

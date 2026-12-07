@@ -102,6 +102,8 @@ LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 
   !insertmacro ${Action} DESKTOP config
   !insertmacro ${Action} DIFF text
   !insertmacro ${Action} DOCKERFILE config
+  !insertmacro ${Action} DTS code
+  !insertmacro ${Action} DTSI code
   !insertmacro ${Action} DTX markup
   !insertmacro ${Action} EDN code
   !insertmacro ${Action} ENV config
@@ -116,9 +118,11 @@ LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 
   !insertmacro ${Action} FSI code
   !insertmacro ${Action} FSPROJ markup
   !insertmacro ${Action} FSX code
+  !insertmacro ${Action} GD code
   !insertmacro ${Action} GEMSPEC code
   !insertmacro ${Action} GEOJSON json
   !insertmacro ${Action} GO go
+  !insertmacro ${Action} GODOT config
   !insertmacro ${Action} GQL code
   !insertmacro ${Action} GRADLE code
   !insertmacro ${Action} GRAPHQL code
@@ -185,6 +189,7 @@ LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 
   !insertmacro ${Action} NIX code
   !insertmacro ${Action} NJK markup
   !insertmacro ${Action} NOMAD code
+  !insertmacro ${Action} NU script
   !insertmacro ${Action} NUNJUCKS markup
   !insertmacro ${Action} NUSPEC markup
   !insertmacro ${Action} PATCH text
@@ -231,8 +236,10 @@ LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 
   !insertmacro ${Action} STORYBOARD markup
   !insertmacro ${Action} STY markup
   !insertmacro ${Action} SUBLIME-PROJECT project
+  !insertmacro ${Action} SV code
   !insertmacro ${Action} SVELTE markup
   !insertmacro ${Action} SVG markup
+  !insertmacro ${Action} SVH code
   !insertmacro ${Action} SWIFT code
   !insertmacro ${Action} T code
   !insertmacro ${Action} TAB table
@@ -243,13 +250,17 @@ LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 
   !insertmacro ${Action} TFVARS code
   !insertmacro ${Action} TOML config
   !insertmacro ${Action} TPP c
+  !insertmacro ${Action} TRES config
   !insertmacro ${Action} TS typescript
+  !insertmacro ${Action} TSCN config
   !insertmacro ${Action} TSV table
   !insertmacro ${Action} TSX typescript
   !insertmacro ${Action} TXT text
   !insertmacro ${Action} TYP code
+  !insertmacro ${Action} V code
   !insertmacro ${Action} VBPROJ markup
   !insertmacro ${Action} VCXPROJ markup
+  !insertmacro ${Action} VH code
   !insertmacro ${Action} VUE markup
   !insertmacro ${Action} WEBMANIFEST json
   !insertmacro ${Action} WINC-PROJECT project

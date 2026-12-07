@@ -11,7 +11,7 @@ use cpui_render::{Font, Frame, Rect, Stroke};
 use winc_i18n::t;
 
 use super::*;
-use crate::app::git::form::{Direction, FormKind, FormPlan};
+use crate::app::git::form::{Direction, FormKind, FormPlan, PushSource};
 use crate::layout::{DialogLayout, DialogPart, QUESTION_LINE_H, REBASE_PILL_W, REBASE_ROW_H};
 
 /// 绘制对话框：遮罩，再绘制卡片（淡入途中按 [`draw_moving_card`] 整张叠上去）。
@@ -82,7 +82,10 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         _ => None,
     };
     let upto = match &dialog.kind {
-        FormKind::Transfer(form) => form.upto.as_deref().map(crate::app::git::log::short),
+        FormKind::Transfer(form) => match &form.source {
+            PushSource::Commit(oid) => Some(crate::app::git::log::short(oid)),
+            _ => None,
+        },
         _ => None,
     };
     let pull = matches!(&dialog.kind, FormKind::Transfer(f) if f.direction == Direction::Pull);

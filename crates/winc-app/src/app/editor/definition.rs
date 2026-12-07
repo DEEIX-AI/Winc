@@ -16,7 +16,7 @@ use winc_editor::definition::{self, Finder, Kind};
 use winc_editor::usages::{self, Filter};
 use winc_editor::{FileResult, MAX_SEARCH_THREADS, ProjectSearch, Query};
 use winc_i18n::t;
-use winc_syntax::{Language, LineState};
+use winc_syntax::{Language, Token};
 
 use super::*;
 use crate::layout::SidebarView;
@@ -187,27 +187,48 @@ pub struct DefinitionSearch {
 }
 
 impl App {
-    /// 返回绘制 `path` 第 `line` 行代码（浮窗、搜索结果中的一行）用的语言和行首的高亮状态。
-    ///
-    /// 文件已打开时用文档的语言和已推算出的状态：块注释、Vue 的 `<script>` 这类跨行结构中的行
-    /// 也能着色。文件没有打开时用搜索结果在后台推算好的状态（见 `search_dialog/rows.rs`）；都没有
-    /// 时按文件名识别语言，从 `Normal` 开始。
-    pub(crate) fn place_highlight(
-        &self,
-        path: &Path,
-        line: usize,
-    ) -> (&'static Language, LineState) {
-        let open = (self.editor.documents.iter()).find(|d| d.path.as_deref() == Some(path));
-        match open {
-            Some(doc) => (
-                doc.highlighter.language(),
-                doc.known_highlight_state(line).unwrap_or(LineState::Normal),
-            ),
-            None => (
-                winc_syntax::detect(&winc_editor::display_name(path)),
-                (self.search_dialog.rows.state(path, line)).unwrap_or(LineState::Normal),
-            ),
-        }
+    /// 返回预览文字内的着色范围，按原文中的起点换算。
+    pub(crate) fn place_highlight(&self, place: &Place) -> Vec<Token> {
+        let mut tokens = Vec::new();
+        let open = self
+            .editor
+            .documents
+            .iter()
+            .find(|d| d.path.as_ref() == Some(&place.path));
+        let indent = match open {
+            Some(doc)
+                if place.line < doc.text().line_count()
+                    && doc.known_highlight_tokens(place.line, &mut tokens) =>
+            {
+                crate::app::workspace::search_dialog::rows::indent(doc, place.line)
+            }
+            _ => match self.search_dialog.rows.tokens(&place.path, place.line) {
+                Some(row) => {
+                    tokens.clone_from(&row.tokens);
+                    row.indent
+                }
+                None => {
+                    let language = winc_syntax::detect(&winc_editor::display_name(&place.path));
+                    return winc_syntax::highlight_block(language, &place.preview)
+                        .into_iter()
+                        .next()
+                        .unwrap_or_default();
+                }
+            },
+        };
+        let offset = place
+            .col
+            .zip(place.marks.first())
+            .map_or(indent as isize, |(col, mark)| {
+                col as isize - mark.start as isize
+            });
+        let len = place.preview.chars().count();
+        tokens.retain_mut(|token| {
+            token.start = (token.start as isize - offset).clamp(0, len as isize) as usize;
+            token.end = (token.end as isize - offset).clamp(0, len as isize) as usize;
+            token.start < token.end
+        });
+        tokens
     }
 
     /// 返回光标所在名字的字符范围（有选区时为选区）；光标处没有名字时返回 `None`。

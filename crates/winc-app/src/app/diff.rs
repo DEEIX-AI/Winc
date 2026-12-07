@@ -15,6 +15,7 @@ mod fold;
 mod navigate;
 mod open;
 mod pointer;
+pub(in crate::app) use pointer::DragView;
 mod split;
 mod sticky;
 mod transfer;

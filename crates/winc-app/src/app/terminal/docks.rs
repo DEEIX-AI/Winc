@@ -233,7 +233,7 @@ impl App {
             let t = &mut self.terminal;
             if t.dock_visible(dock) {
                 if selected && let Some(tab) = t.tab_mut() {
-                    tab.unseen = None;
+                    tab.mark_seen();
                 }
                 for (at, group) in t.groups.iter_mut().enumerate() {
                     if at != t.group_at
@@ -241,7 +241,7 @@ impl App {
                         && group.editor.is_none()
                         && let Some(tab) = group.tabs.get_mut(group.active)
                     {
-                        tab.unseen = None;
+                        tab.mark_seen();
                     }
                 }
             }

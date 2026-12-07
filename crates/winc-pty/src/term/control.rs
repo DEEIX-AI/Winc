@@ -288,6 +288,9 @@ impl Emulator {
         self.blink = None;
         self.sync = false;
         self.reset_tabs();
+        if self.status.clear() {
+            self.events.push(crate::protocol::Event::Status(None));
+        }
         self.damage.all();
     }
 

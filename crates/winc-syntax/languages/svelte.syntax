@@ -1,5 +1,11 @@
-# Svelte 组件：按 HTML 着色，属性值中的 `{…}` 是表达式。
 language svelte
 name Svelte
-extends html
 extensions svelte
+comment block "<!--" "-->"
+name-chars "-"
+indent-after "{"
+tag-indent
+indent-unit "  "
+editor names-in-strings
+
+limn svelte

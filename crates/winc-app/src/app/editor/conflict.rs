@@ -45,8 +45,8 @@ impl ConflictAction {
 pub enum OverwriteChoice {
     /// 先比较两边的差异，不保存。
     Compare,
-    /// 用未保存的内容覆盖磁盘上的文件。
-    Overwrite,
+    /// 用未保存的内容覆盖磁盘上的文件；为真时原样写出（「保存但不格式化」）。
+    Overwrite(bool),
     /// 不保存。
     Cancel,
 }
@@ -178,7 +178,7 @@ impl App {
 
     /// 是否需要先确认才能保存文档 `id`：保存会覆盖其他程序对磁盘文件所做的修改时，弹出提示框
     /// 询问，返回 `true`，由回答决定是否继续保存。
-    pub(in crate::app) fn confirm_overwrite(&mut self, id: DocumentId) -> bool {
+    pub(in crate::app) fn confirm_overwrite(&mut self, id: DocumentId, as_is: bool) -> bool {
         let Some(doc) = self.editor.document_mut(id) else {
             return false;
         };
@@ -205,7 +205,7 @@ impl App {
             self.show_alert(&message, detail, buttons, None, move |index, _| {
                 let choice = match index {
                     0 => OverwriteChoice::Compare,
-                    2 => OverwriteChoice::Overwrite,
+                    2 => OverwriteChoice::Overwrite(as_is),
                     _ => OverwriteChoice::Cancel,
                 };
                 Some(UserEvent::Overwrite(id, choice))
@@ -230,11 +230,11 @@ impl App {
                 }
                 self.compare_with_disk(id);
             }
-            OverwriteChoice::Overwrite => {
+            OverwriteChoice::Overwrite(as_is) => {
                 if let Some(doc) = self.editor.document_mut(id) {
                     doc.keep_mine();
                 }
-                self.save_by_id(id);
+                self.save_with(id, as_is);
             }
             OverwriteChoice::Cancel => {}
         }

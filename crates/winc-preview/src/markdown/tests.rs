@@ -308,6 +308,32 @@ fn empty_table_cells_know_where_they_are() {
     assert_eq!(text[start + rows[1][1].source..].chars().next(), Some('b'));
 }
 
+/// 表格里行内公式中的 `|` 不分隔单元格，Tab 跳过公式到下一格；与 GFM 相同，`\|` 仍是转义的
+/// `|`。代码块中的示例、表格以外的公式不受影响。
+#[test]
+fn pipes_in_table_formulas_stay_in_the_cell() {
+    let text = "| $|x|$ | Note |\n|---|---|\n| $2^{|W|}$ | end |\n| $\\|v\\|$ | x |\n";
+    let doc = parse(text);
+    let Block::Table(_, rows, _) = &doc.blocks[0] else {
+        panic!("expected a table");
+    };
+    let expected = [("|x|", "Note"), ("2^{|W|}", "end"), ("|v|", "x")];
+    assert_eq!(rows.len(), expected.len());
+    for (row, (formula, neighbor)) in rows.iter().zip(expected) {
+        assert_eq!(row.len(), 2);
+        assert_eq!(row[0].text, formula);
+        assert_ne!(row[0].runs[0].style.flags & Style::MATH, 0);
+        assert_eq!(row[1].text, neighbor);
+    }
+    let target = cells::step(text, text.find('W').unwrap(), cells::Step::Next).unwrap();
+    assert_eq!(&text[target.select], "end");
+
+    let text = "```\n| $|x|$ |\n```\n\n$|y|$\n\n| h | note |\n|---|---|\n| $|z|$ | end |\n";
+    let (masked, _) = table_math::mask(text);
+    assert_eq!(masked.unwrap(), text.replace("|z|", ":z:"));
+    assert!(table_math::formulas(r"| `$|x|$` | \$ | unmatched $ |").is_empty());
+}
+
 /// 没有地址的 `<a id>`、`<a name>` 是锚点：写在段落、标题中时记在其上，单独成块或所在段落
 /// 没有文字时记到下一个段落或标题上；`<a id="…"/>` 不影响后面文字的样式。
 #[test]
@@ -1037,4 +1063,45 @@ fn headings_get_github_anchors() {
     assert_eq!(slug("Getting Started!"), "getting-started");
     assert_eq!(slug("安装 winc"), "安装-winc");
     assert_eq!(slug("a_b-c"), "a_b-c");
+}
+
+/// 严格换行（#1228）：段落和列表项中的单个换行按空格连接，中日韩文字之间不加空格；行尾两个
+/// 空格、反斜杠仍是换行。默认保留换行；局部重解析沿用解析时的方式。
+#[test]
+fn strict_soft_breaks_join_lines() {
+    let text = "first\nsecond  \nthird\\\nfourth\n中文\n接着\n\n- one\n  two\n";
+    let shown = |doc: &Markdown| {
+        let Block::List(_, items) = &doc.blocks[1] else {
+            panic!("expected a list");
+        };
+        (
+            paragraph(&doc.blocks[0]).text.clone(),
+            paragraph(&items[0].blocks[0]).text.clone(),
+        )
+    };
+    let joined = parse_with(text, SoftBreaks::Joined);
+    assert_eq!(
+        shown(&joined),
+        (
+            "first second\nthird\nfourth 中文接着".into(),
+            "one two".into()
+        )
+    );
+    assert_eq!(
+        shown(&parse(text)),
+        (
+            "first\nsecond\nthird\nfourth\n中文\n接着".into(),
+            "one\ntwo".into()
+        )
+    );
+
+    let mut local = joined;
+    let next = text.replacen("first", "1st", 1);
+    let edited = (0..5, 0..3);
+    let line_of = |b: usize| next[..b].matches('\n').count();
+    assert!(
+        local.reparse_local(edited, (next.len(), usize::MAX), line_of, |r| next[r]
+            .to_owned())
+    );
+    assert_eq!(local, parse_with(&next, SoftBreaks::Joined));
 }

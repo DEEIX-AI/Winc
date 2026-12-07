@@ -9,7 +9,11 @@ fn parse(text: &str, id: &str) -> Brackets {
     let language = crate::by_id(id).expect("语言存在");
     let rope = Rope::from_str(text);
     let mut brackets = Brackets::new(language, 4);
-    brackets.update(&rope, &context(language, 1, 0, None));
+    brackets.update(
+        &rope,
+        &context(language, 1, 0, None),
+        &mut Highlighter::new(language),
+    );
     brackets
 }
 
@@ -131,6 +135,28 @@ fn brackets_in_comments_and_strings_are_ignored() {
         summary(&parse("`a${foo(1)}c`\n", "javascript")),
         vec![(0, 7, '(', 0, Some((0, 9))), (0, 9, ')', 0, Some((0, 7)))]
     );
+}
+
+#[test]
+fn jsx_text_cannot_steal_the_closing_parenthesis() {
+    assert_eq!(
+        summary(&parse("const x = (<div>(</div>);", "javascript")),
+        [
+            (0, 10, '(', 0, Some((0, 23))),
+            (0, 23, ')', 0, Some((0, 10)))
+        ],
+    );
+}
+
+#[test]
+fn regex_literals_do_not_change_following_pairs() {
+    let code = "x.replace(/[(]/, ''); x.split(/[^]*[{]/); x.test(/()/);\nnext({});\n";
+    let plain = "x.replace(/abc/, ''); x.split(/abcdefg/); x.test(/ab/);\nnext({});\n";
+    for (id, prefix, suffix) in [("javascript", "", ""), ("html", "<script>\n", "</script>")] {
+        let source = format!("{prefix}{code}{suffix}");
+        let expected = format!("{prefix}{plain}{suffix}");
+        assert_eq!(summary(&parse(&source, id)), summary(&parse(&expected, id)));
+    }
 }
 
 #[test]
@@ -272,17 +298,33 @@ fn an_edit_reuses_the_unchanged_suffix() {
     let after = "fn a() {\n    x();\n    z;\n}\nfn b() {\n    y();\n}\n";
     let old = Rope::from_str(before);
     let mut brackets = Brackets::new(language, 4);
-    brackets.update(&old, &context(language, 1, 0, None));
+    brackets.update(
+        &old,
+        &context(language, 1, 0, None),
+        &mut Highlighter::new(language),
+    );
     let new = Rope::from_str(after);
-    brackets.update(&new, &context(language, 2, 2, Some(3)));
+    brackets.update(
+        &new,
+        &context(language, 2, 2, Some(3)),
+        &mut Highlighter::new(language),
+    );
     assert_eq!(summary(&brackets), summary(&parse(after, "rust")));
 
     // 在开头插入一个开括号：只重新分析插入的行，后面各行的层级整体加一。
     let old = Rope::from_str("a\nb\n");
     let mut brackets = Brackets::new(language, 4);
-    brackets.update(&old, &context(language, 1, 0, None));
+    brackets.update(
+        &old,
+        &context(language, 1, 0, None),
+        &mut Highlighter::new(language),
+    );
     let new = Rope::from_str("{\na\nb\n");
-    brackets.update(&new, &context(language, 2, 0, Some(1)));
+    brackets.update(
+        &new,
+        &context(language, 2, 0, Some(1)),
+        &mut Highlighter::new(language),
+    );
     assert_eq!(brackets.analyzed, 1);
     assert_eq!(summary(&brackets), vec![(0, 0, '{', 0, None)]);
 
@@ -291,14 +333,20 @@ fn an_edit_reuses_the_unchanged_suffix() {
     let before = "fn a() {\n  if x {\n      y();\n  }\n}\nfn b() {\n    z();\n}\n";
     let after = "fn a() {\n  if x {\n/*    y();\n  }\n}\nfn b() {\n    z();\n}\n";
     let mut brackets = Brackets::new(language, 4);
-    let step = |brackets: &mut Brackets, text: &Rope, context: ParseContext| {
+    let mut highlighter = Highlighter::new(language);
+    let mut step = |brackets: &mut Brackets, text: &Rope, context: ParseContext| {
+        if brackets.revision() != context.revision {
+            highlighter.invalidate_from(context.first_changed_line);
+        }
         brackets.update(
             text,
             &ParseContext {
                 budget: 2,
                 ..context
             },
+            &mut highlighter,
         );
+        assert!(brackets.analyzed <= 2);
     };
     let old = Rope::from_str(before);
     step(&mut brackets, &old, context(language, 1, 0, None));
@@ -327,9 +375,17 @@ fn the_same_revision_changes_nothing() {
     let language = crate::find("rust").unwrap();
     let text = Rope::from_str("{\n}\n");
     let mut brackets = Brackets::new(language, 4);
-    brackets.update(&text, &context(language, 7, 0, None));
+    brackets.update(
+        &text,
+        &context(language, 7, 0, None),
+        &mut Highlighter::new(language),
+    );
     let before = summary(&brackets);
-    brackets.update(&text, &context(language, 7, 0, None));
+    brackets.update(
+        &text,
+        &context(language, 7, 0, None),
+        &mut Highlighter::new(language),
+    );
     assert_eq!(summary(&brackets), before);
 }
 
@@ -343,12 +399,20 @@ fn inserting_a_brace_at_the_start_only_analyzes_the_first_line() {
     }
     let old = Rope::from_str(&text);
     let mut brackets = Brackets::new(language, 4);
-    brackets.update(&old, &context(language, 1, 0, None));
+    brackets.update(
+        &old,
+        &context(language, 1, 0, None),
+        &mut Highlighter::new(language),
+    );
     let mut inserted = String::with_capacity(text.len() + 2);
     inserted.push_str("{\n");
     inserted.push_str(&text);
     let new = Rope::from_str(&inserted);
-    brackets.update(&new, &context(language, 2, 0, Some(1)));
+    brackets.update(
+        &new,
+        &context(language, 2, 0, Some(1)),
+        &mut Highlighter::new(language),
+    );
     assert_eq!(brackets.analyzed, 1, "只分析插入的一行");
     assert_eq!(brackets.parsed().len(), 198_001);
     assert_eq!(brackets.parsed(), parse(&inserted, "rust").parsed());
@@ -369,7 +433,11 @@ fn inserting_a_brace_at_the_start_is_fast() {
     let old = Rope::from_str(&text);
     let mut brackets = Brackets::new(language, 4);
     let start = Instant::now();
-    brackets.update(&old, &context(language, 1, 0, None));
+    brackets.update(
+        &old,
+        &context(language, 1, 0, None),
+        &mut Highlighter::new(language),
+    );
     eprintln!("首次解析：{:?}", start.elapsed());
     let _ = brackets.pairs_in(0..100);
 
@@ -378,7 +446,11 @@ fn inserting_a_brace_at_the_start_is_fast() {
     inserted.push_str(&text);
     let new = Rope::from_str(&inserted);
     let start = Instant::now();
-    brackets.update(&new, &context(language, 2, 0, Some(1)));
+    brackets.update(
+        &new,
+        &context(language, 2, 0, Some(1)),
+        &mut Highlighter::new(language),
+    );
     let elapsed = start.elapsed();
     eprintln!("开头插入一个花括号后更新：{elapsed:?}");
     assert!(elapsed.as_millis() < 16, "{elapsed:?}");

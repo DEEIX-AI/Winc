@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use winc_i18n::t;
 use winc_pty::input::{self, Key as TermKey, Mods};
-use winc_pty::protocol::{Block, Line, Modes};
+use winc_pty::protocol::{Block, Line, Modes, ProgramStatus, StatusState};
 
 use super::locate::locations;
 use super::tab::{Point, Selection, Unit};
@@ -190,6 +190,43 @@ impl App {
             let tab = &mut t.tabs[index];
             tab.unseen = Some(tab.unseen == Some(true));
         }
+        self.terminal_notice(message);
+    }
+
+    /// 程序报告的状态变了（OSC 7501）：记在标签上（见 [`TermTab::mark`]）。转为等用户处理或
+    /// 出错、用户又没在看这个标签时提示，提示的方式同 [`Self::terminal_alert`]。
+    ///
+    /// [`TermTab::mark`]: super::TermTab::mark
+    pub(in crate::app) fn terminal_status(&mut self, id: u16, status: Option<ProgramStatus>) {
+        let t = &mut self.terminal;
+        let Some(index) = t.index_of(id) else {
+            return;
+        };
+        // 拆分的标签里不在前台的终端看不到。
+        let foreground = t.tabs[index].id == id;
+        let seen =
+            foreground && t.group_shown(t.group_at) && t.active == index && self.window.focused;
+        let Some(tab) = t.by_id(id) else {
+            return;
+        };
+        let before = tab.status.as_ref().map(|s| s.state);
+        let after = status.as_ref().map(|s| s.state);
+        // 新报告的完成、出错要用户看到才算看过。
+        tab.status_seen = seen;
+        tab.status = status;
+        let urgent = matches!(after, Some(StatusState::Blocked | StatusState::Error));
+        if urgent && after != before && !seen {
+            let message = tab.status_text();
+            self.terminal_notice(message);
+        } else {
+            self.request_redraw();
+        }
+    }
+
+    /// 终端里的程序要用户知道的事：窗口在前台时直接提示，不在时程序坞图标跳一次，回到窗口时
+    /// 提示。
+    fn terminal_notice(&mut self, message: Option<String>) {
+        let t = &mut self.terminal;
         if self.window.focused {
             if let Some(message) = message {
                 self.notify(NoticeKind::Info, message);
@@ -215,7 +252,7 @@ impl App {
         if t.group_shown(t.group_at)
             && let Some(tab) = t.tabs.get_mut(t.active)
         {
-            tab.unseen = None;
+            tab.mark_seen();
         }
     }
 

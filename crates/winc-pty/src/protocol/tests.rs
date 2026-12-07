@@ -185,6 +185,21 @@ fn from_helper() -> Vec<FromHelper> {
         },
         FromHelper::Event {
             tab: 1,
+            event: Event::Status(Some(crate::protocol::ProgramStatus {
+                state: crate::protocol::StatusState::Blocked,
+                kind: Some(crate::protocol::StatusKind::Question),
+                progress: Some(40),
+                app: Some("agent".into()),
+                title: None,
+                msg: Some("继续吗？".into()),
+            })),
+        },
+        FromHelper::Event {
+            tab: 1,
+            event: Event::Status(None),
+        },
+        FromHelper::Event {
+            tab: 1,
             event: Event::Link(2, "https://example.com".into()),
         },
         FromHelper::Event {

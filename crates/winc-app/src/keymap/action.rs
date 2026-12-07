@@ -51,6 +51,8 @@ pub enum Action {
     /// 列出本窗口在当前目录中最近打开过的文件。
     OpenRecentFile,
     Save,
+    /// 保存当前文档，这一次不做保存时的格式化、修复和整理。
+    SaveWithoutFormatting,
     SaveAs,
     /// 依次保存所有有未保存修改的文档，未命名的逐个选择保存位置。
     SaveAll,
@@ -141,6 +143,8 @@ pub enum Action {
     MarkdownOrderedList,
     /// Markdown 中选中的各行改为无序列表，或去掉列表记号。
     MarkdownBulletList,
+    /// Markdown 中切换当前行或选中各行的任务勾选框，没有勾选框的行加上未勾选的勾选框。
+    MarkdownToggleTask,
     /// Markdown 中把选中的各行放进代码块，或插入一个空的代码块。
     MarkdownCodeBlock,
     /// Markdown 中把选中的各行放进公式块，或插入一个空的公式块。
@@ -591,6 +595,7 @@ impl Action {
                 | MarkdownQuote
                 | MarkdownOrderedList
                 | MarkdownBulletList
+                | MarkdownToggleTask
                 | MarkdownCodeBlock
                 | MarkdownMathBlock
                 | MarkdownTable
@@ -610,7 +615,7 @@ impl Action {
     pub fn edits_in_diff(self) -> bool {
         use Action::*;
         match self {
-            Save | SelectAllMatches => true,
+            Save | SaveWithoutFormatting | SelectAllMatches => true,
             Fold
             | Unfold
             | ToggleFold
@@ -663,6 +668,7 @@ impl Action {
             | MarkdownQuote
             | MarkdownOrderedList
             | MarkdownBulletList
+            | MarkdownToggleTask
             | MarkdownCodeBlock
             | MarkdownMathBlock
             | MarkdownTable

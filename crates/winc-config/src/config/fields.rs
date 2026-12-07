@@ -558,6 +558,7 @@ const MARKDOWN: &[Field] = &[
         write: |config| config.markdown_size.map(number),
     },
     bool_field!("lineNumbers", markdown_line_numbers),
+    bool_field!("strictLineBreaks", markdown_strict_breaks),
     bool_field!("outline", markdown_outline),
     bool_field!("drag", markdown_drag),
     bool_field!("shortcuts", markdown_shortcuts),
@@ -909,6 +910,22 @@ const GIT: &[Field] = &[
     bool_field!("commitHistory", git_commit_history),
     bool_field!("lineCounts", git_line_counts),
     bool_field!("autoFetch", git_auto_fetch),
+    Field {
+        key: "forges",
+        read: |config, value, name, problems| {
+            read_forges(value, name, &mut config.git_forges, problems)
+        },
+        write: |config| {
+            let forges = &config.git_forges;
+            (!forges.is_empty()).then(|| {
+                Json::Object(
+                    (forges.iter())
+                        .map(|(host, forge)| (host.clone(), Json::String(forge.clone())))
+                        .collect(),
+                )
+            })
+        },
+    },
     bool_field!("stagingArea", git_staging_area),
     bool_field!("combinedDiff", git_combined_diff),
     bool_field!("generateCommitMessage", git_generate_commit_message),
@@ -1076,6 +1093,30 @@ const REMOTE: &[Field] = &[
     },
 ];
 
+/// 把「域名 → 平台」的对象（`git.forges`）读入 `out`：域名转成小写，平台只能是 `github`、
+/// `gitlab`、`bitbucket`、`gitea` 或 `forgejo`，其余记入 `problems`。
+fn read_forges(
+    value: &Json,
+    name: &str,
+    out: &mut BTreeMap<String, String>,
+    problems: &mut Vec<String>,
+) {
+    let Some(pairs) = value.as_object() else {
+        problems.push(t!("config-not-object", name = name));
+        return;
+    };
+    for (host, forge) in pairs {
+        let entry = format!("{name}.{host}");
+        let forge = forge.as_str().map(str::to_ascii_lowercase);
+        match forge.as_deref() {
+            Some("github" | "gitlab" | "bitbucket" | "gitea" | "forgejo") => {
+                out.insert(host.trim().to_ascii_lowercase(), forge.unwrap_or_default());
+            }
+            _ => problems.push(t!("config-forge-invalid", name = entry)),
+        }
+    }
+}
+
 /// 把「远端目录 → 本机目录」的对象（`remote.localFolders`）读入 `out`，无法理解的地方记入
 /// `problems`，文案中用 `name` 指代这一项。
 ///
@@ -1179,29 +1220,33 @@ const KEYBOARD: &[Field] = &[
 ];
 
 /// `files` 一节，用户配置和项目配置共用。
-pub(super) const FILES: &[Field] = &[Field {
-    key: "exclude",
-    read: |config, value, name, problems| {
-        let Some(items) = value.as_array() else {
-            problems.push(t!("config-not-array", name = name));
-            return;
-        };
-        let strings = items.iter().filter_map(|item| {
-            let text = item.as_str();
-            if text.is_none() {
-                problems.push(t!("config-item-not-string", name = name));
-            }
-            text.map(str::to_owned)
-        });
-        config.files_exclude = Some(strings.collect());
+pub(super) const FILES: &[Field] = &[
+    bool_field!("trimTrailingWhitespace", files_trim_trailing_whitespace),
+    bool_field!("insertFinalNewline", files_insert_final_newline),
+    Field {
+        key: "exclude",
+        read: |config, value, name, problems| {
+            let Some(items) = value.as_array() else {
+                problems.push(t!("config-not-array", name = name));
+                return;
+            };
+            let strings = items.iter().filter_map(|item| {
+                let text = item.as_str();
+                if text.is_none() {
+                    problems.push(t!("config-item-not-string", name = name));
+                }
+                text.map(str::to_owned)
+            });
+            config.files_exclude = Some(strings.collect());
+        },
+        write: |config| {
+            let patterns = config.files_exclude.as_ref()?;
+            Some(Json::Array(
+                patterns.iter().cloned().map(Json::String).collect(),
+            ))
+        },
     },
-    write: |config| {
-        let patterns = config.files_exclude.as_ref()?;
-        Some(Json::Array(
-            patterns.iter().cloned().map(Json::String).collect(),
-        ))
-    },
-}];
+];
 
 /// `format` 一节，用户配置和项目配置共用。
 ///

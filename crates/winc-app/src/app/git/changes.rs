@@ -143,8 +143,6 @@ pub(crate) struct ChangePopup {
 /// 按（文档版本号、基准、该处改动）缓存，避免每帧重新查找基准、逐词比较和着色。
 pub(crate) struct Preview {
     key: PreviewKey,
-    /// 着色时是否使用了文档在该处改动开头的高亮状态；尚未推算到时从头着色，下一帧重新计算。
-    settled: bool,
     /// 原内容的各行，最多 `PREVIEW_LINES` 行。
     pub lines: Vec<PreviewLine>,
     /// 未显示的行数。
@@ -439,7 +437,6 @@ impl App {
         };
         if let Some(preview) = &self.git.changes.preview
             && preview.key == key
-            && preview.settled
         {
             return Some(preview.clone());
         }
@@ -457,15 +454,17 @@ impl App {
                 inline_marks(&Rope::from_str(&old), &Rope::from_str(&new), &local)
             })
             .flatten();
-        // 着色沿用文档在该处改动开头的高亮状态，使块注释、多行字符串中的行颜色正确。
-        let state = self.editor.documents[index].highlight_state(hunk.new.start, 20_000);
-        let settled = state.is_some();
-        let mut state = state.unwrap_or_default();
+        let rows: Vec<_> = hunk.old.clone().take(PREVIEW_LINES).collect();
+        let block_tokens =
+            winc_editor::line_highlight_tokens(&Rope::from_str(&base), language, &rows);
         let mut lines = Vec::new();
-        for (i, line) in old.split_inclusive('\n').take(PREVIEW_LINES).enumerate() {
+        for (i, (line, tokens)) in old
+            .split_inclusive('\n')
+            .take(PREVIEW_LINES)
+            .zip(block_tokens)
+            .enumerate()
+        {
             let line = line.trim_end_matches(['\n', '\r']);
-            let mut tokens = Vec::new();
-            state = winc_syntax::highlight_text(language, line, state, &mut tokens);
             let chars: Vec<char> = line.chars().collect();
             let words = marks
                 .as_ref()
@@ -479,7 +478,6 @@ impl App {
         }
         let preview = Rc::new(Preview {
             key,
-            settled,
             more: hunk.old.len().saturating_sub(lines.len()),
             lines,
         });

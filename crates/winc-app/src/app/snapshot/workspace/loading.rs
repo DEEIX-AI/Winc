@@ -43,6 +43,36 @@ fn numbered(lines: usize) -> String {
 }
 
 #[test]
+fn command_line_positions_reveal_the_target_after_layout() {
+    let dir = sample_folder("loading-launch-viewport-jump");
+    let path = dir.join("long.txt");
+    std::fs::write(&path, numbered(300)).unwrap();
+    let path = winc_config::files::canonicalize(&path).unwrap();
+    for line in [1, 221] {
+        let target = format!("{}:{line}:1", path.display());
+        let args = crate::cli::parse([target.into()]).unwrap();
+        let mut editor = Editor::default();
+        let opened = crate::open_targets(&mut editor, &args);
+        let mut app = blank_app(false);
+        app.editor = editor;
+        app.state
+            .set_place(&path, |place| place.text = Some((2, 1, 120)));
+        app.restore_text_places();
+        app.load_at_launch(opened.jumps);
+        app.prepare_frame();
+        paint(&mut app);
+        let doc = app.editor.active().unwrap();
+        assert_eq!(
+            doc.text().pos_to_line_col(doc.selection.head),
+            (line - 1, 0)
+        );
+        assert!(doc.scroll_line <= (line - 1) as f64);
+        assert!(doc.scroll_line + app.visible_lines() as f64 > (line - 1) as f64);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn jumps_wait_until_the_file_is_read() {
     let dir = sample_folder("loading-jump");
     let path = dir.join("long.txt");

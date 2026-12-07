@@ -655,6 +655,7 @@ impl Helper {
                 if tab.banner {
                     tab.term.feed(format!("\x1b]133;D;{code}\x07").as_bytes());
                 }
+                tab.term.process_exited();
                 // shell 退出后，留在后台、还占着这个终端的进程一起挂断。
                 if let Some(pty) = tab.pty.take() {
                     pty.hang_up_group();
@@ -910,6 +911,7 @@ fn coalesce(mut events: Vec<Event>) -> Vec<Event> {
                 | Event::Cwd(_)
                 | Event::Clipboard(_)
                 | Event::Notify { .. }
+                | Event::Status(_)
                 | Event::Bell
         )
     };

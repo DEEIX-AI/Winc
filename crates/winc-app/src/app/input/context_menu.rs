@@ -554,6 +554,10 @@ pub enum MenuCommand {
     LogCopyMessage,
     /// 日志里的提交：复制它的补丁（`git format-patch`）。
     LogCopyPatch,
+    /// 在浏览器中打开远程仓库里的这个提交。
+    LogOpenInBrowser,
+    /// 复制远程仓库里这个提交的网页链接。
+    LogCopyWebLink,
     /// 日志里改动的一个文件：把它在这个提交里的版本和工作区里的版本并排比较。
     LogCompareWithLocal,
     /// 日志：转到提交号、分支或标签。
@@ -886,6 +890,8 @@ impl MenuCommand {
             MenuCommand::LogShowInLog => t!("menu-log-show-in-log"),
             MenuCommand::LogCopyMessage => t!("menu-log-copy-message"),
             MenuCommand::LogCopyPatch => t!("menu-log-copy-patch"),
+            MenuCommand::LogOpenInBrowser => t!("git-open-in-browser"),
+            MenuCommand::LogCopyWebLink => t!("git-copy-web-link"),
             MenuCommand::LogCompareWithLocal => t!("menu-log-compare-with-local"),
             MenuCommand::ToggleBlame => t!("menu-git-blame"),
             MenuCommand::MergeBlame(_) => t!("menu-git-blame"),

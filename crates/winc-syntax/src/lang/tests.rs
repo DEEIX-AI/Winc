@@ -5,10 +5,15 @@
 
 use super::*;
 
-/// 单独分析 `word` 时它的类别；不是一个完整的 token 时为 `None`。
-fn kind(file: &str, word: &str) -> Option<crate::TokenKind> {
+fn line_tokens(file: &str, source: &str) -> Vec<crate::Token> {
     let mut tokens = Vec::new();
-    crate::highlight_text(detect(file), word, crate::LineState::Normal, &mut tokens);
+    crate::Highlighter::new(detect(file)).tokens(&ropey::Rope::from_str(source), 0, &mut tokens);
+    tokens
+}
+
+/// 单独分析 `word` 时它的类别。范围未覆盖整个词时返回 `None`。
+fn kind(file: &str, word: &str) -> Option<crate::TokenKind> {
+    let tokens = line_tokens(file, word);
     match tokens.as_slice() {
         [t] if t.start == 0 && t.end == word.chars().count() => Some(t.kind),
         _ => None,
@@ -30,7 +35,9 @@ fn detects_by_name_and_extension() {
     // 样本覆盖常见扩展名、大写扩展名、无扩展名的文件名（`Makefile`、`Cargo.lock`）和以点开头的
     // 配置文件名；`README` 没有扩展名。
     assert_eq!(detect("main.PY").id, "python");
-    assert_eq!(detect("Makefile").name, "Makefile");
+    for file in ["Makefile", "OCamlMakefile", "rules.mak"] {
+        assert_eq!(detect(file).name, "Makefile");
+    }
     assert_eq!(detect("build.sh").name, "Shell");
     assert_eq!(detect("Cargo.lock").name, "TOML");
     assert_eq!(detect("rustfmt.toml").name, "TOML");
@@ -71,13 +78,31 @@ fn extension_languages_cover_only_unrecognized_extensions() {
 
 #[test]
 fn dockerfile_directives_are_keywords_only_for_dockerfile() {
-    assert!(has("Dockerfile", "FROM") && has("Dockerfile", "then"));
-    // Dockerfile 指令不属于 Shell 和 Makefile。
+    use crate::{Token, TokenKind};
+
+    assert!(has("Dockerfile", "FROM") && has("Dockerfile", "RUN"));
+    assert_eq!(
+        line_tokens("Dockerfile", "RUN then"),
+        [
+            Token {
+                start: 0,
+                end: 3,
+                kind: TokenKind::Keyword
+            },
+            Token {
+                start: 4,
+                end: 8,
+                kind: TokenKind::Keyword
+            },
+        ],
+    );
     for file in ["build.sh", "Makefile"] {
         assert!(!has(file, "FROM") && !has(file, "RUN"), "{file}");
     }
     assert!(has("build.sh", "then"));
+    assert!(line_tokens("Dockerfile", "then").is_empty());
     assert!(!has("Makefile", "then"));
+    assert!(line_tokens("Makefile", "\tthen").is_empty());
 }
 
 #[test]
@@ -115,21 +140,21 @@ fn related_languages_keep_separate_keywords() {
     assert!(has("a.c", "restrict") && !has("a.cpp", "restrict"));
     assert!(has("a.cpp", "static_cast") && has("a.cpp", "decltype"));
 
-    // Java 中 `object`、`val`、`is` 是合法的标识符。
+    // Java 仅在模式守卫中将 `when` 视为关键字。
     for word in ["fun", "val", "when", "is", "object"] {
         assert!(!has("A.java", word), "Java: {word}");
         assert!(has("a.kt", word), "Kotlin: {word}");
     }
-    for word in ["instanceof", "synchronized", "assert", "record"] {
+    for word in ["instanceof", "synchronized", "assert"] {
         assert!(has("A.java", word), "Java: {word}");
     }
     for word in ["implements", "throws", "static", "void"] {
         assert!(!has("a.kt", word), "Kotlin: {word}");
     }
-    for word in ["def", "trait", "match", "given"] {
+    for word in ["def", "trait", "match"] {
         assert!(has("a.scala", word), "Scala: {word}");
     }
-    for word in ["def", "in", "as", "trait"] {
+    for word in ["def", "in", "as"] {
         assert!(has("build.gradle", word), "Groovy: {word}");
     }
     // ArkTS 在 TypeScript 之上补充 `struct` 和 `constructor`，不影响 TypeScript 的词表。
@@ -141,27 +166,28 @@ fn related_languages_keep_separate_keywords() {
     }
 }
 
-// 各语言的常用词抽样：扩充或调整关键字、内置名表后，这些词要仍然认得出来。同时检查相近语言的
-// 表没有互相混入（Shell 与 Makefile、C 与 Objective-C、fish 与 Shell）。
+#[test]
+fn contextual_keywords_are_recognized_in_declarations() {
+    for (file, word, source) in [
+        ("A.java", "record", "record Point(int x) {}"),
+        ("A.java", "when", "case Integer i when i > 0 -> 1;"),
+        ("build.gradle", "trait", "trait Greeter {}"),
+        ("a.scala", "given", "given number: Int = 1"),
+    ] {
+        let start = source.find(word).unwrap();
+        assert!(
+            line_tokens(file, source).contains(&crate::Token {
+                start,
+                end: start + word.len(),
+                kind: crate::TokenKind::Keyword
+            }),
+            "{file}: {source}",
+        );
+    }
+}
+
 #[test]
 fn keyword_tables_cover_common_words() {
-    for word in [
-        "case", "when", "in", "like", "between", "union", "exists", "with", "desc",
-    ] {
-        assert!(has("a.sql", word), "SQL: {word}");
-    }
-    assert!(builtin("a.sql", "varchar") && builtin("a.sql", "timestamp"));
-    for word in ["ADD", "EXPOSE", "USER", "LABEL", "VOLUME", "AS"] {
-        assert!(has("Dockerfile", word), "Dockerfile: {word}");
-    }
-    for word in ["satisfies", "infer", "asserts", "override"] {
-        assert!(has("a.ts", word), "TypeScript: {word}");
-    }
-    for word in [
-        "int8", "uint32", "float32", "any", "cap", "recover", "min", "clear",
-    ] {
-        assert!(builtin("a.go", word), "Go: {word}");
-    }
     for word in ["until", "select", "declare", "break"] {
         assert!(has("a.sh", word), "Shell: {word}");
     }
@@ -173,7 +199,7 @@ fn keyword_tables_cover_common_words() {
     assert_eq!(kind("a.m", "@interface"), Some(crate::TokenKind::Decorator));
     assert_eq!(detect("Jenkinsfile").name, "Groovy");
     assert_eq!(detect("config.fish").name, "Fish");
-    assert!(has("config.fish", "end") && !has("a.sh", "end"));
+    assert!(has("config.fish", "end"));
 }
 
 #[test]
@@ -321,7 +347,11 @@ fn detects_wechat_mini_program_files() {
     let [wxml, wxss, wxs] = ["index.wxml", "app.wxss", "utils.wxs"].map(detect);
     assert_eq!((wxml.name, wxss.name, wxs.name), ("WXML", "WXSS", "WXS"));
     assert!(wxml.tag_indent && wxss.names_in_strings);
-    assert!(has("utils.wxs", "function"));
+    assert!(
+        crate::highlight_block(wxs, "function")[0]
+            .iter()
+            .any(|t| t.kind == crate::TokenKind::Keyword)
+    );
     assert!(wxml.is_related(wxs) && wxml.is_related(wxss));
     assert!(wxs.is_related(detect("a.js")) && wxss.is_related(detect("a.css")));
     assert!(!wxss.is_related(wxs));

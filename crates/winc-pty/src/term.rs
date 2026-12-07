@@ -13,6 +13,7 @@ mod perform;
 mod record;
 mod reflow;
 mod row;
+mod status;
 pub mod width;
 
 use std::collections::HashMap;
@@ -75,6 +76,11 @@ impl Terminal {
             emu: Emulator::new(cols.max(1), rows.max(1), scrollback),
             osc: Osc::Outside,
         }
+    }
+
+    /// 终端里的进程退出了：程序报告的运行中、等用户处理的状态随之结束。
+    pub fn process_exited(&mut self) {
+        self.emu.end_transient_status();
     }
 
     /// 取走上次调用以来重复序列（`CSI b`）写入的格数。
@@ -535,6 +541,8 @@ struct Emulator {
     title: String,
     /// 程序保存的窗口标题（`CSI 22 t`），供退出时恢复（`CSI 23 t`）。
     titles: Vec<String>,
+    /// 程序报告的状态（OSC 7501）。
+    status: status::Records,
 }
 
 impl Emulator {
@@ -581,6 +589,7 @@ impl Emulator {
             verified: false,
             title: String::new(),
             titles: Vec::new(),
+            status: status::Records::default(),
         };
         emu.reset_tabs();
         emu.damage.clear(rows);

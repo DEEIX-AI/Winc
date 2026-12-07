@@ -655,6 +655,7 @@ fn edits_in_diff_matches_the_diff_command_list() {
     use Action::*;
     let expected = [
         Save,
+        SaveWithoutFormatting,
         Undo,
         Redo,
         Cut,

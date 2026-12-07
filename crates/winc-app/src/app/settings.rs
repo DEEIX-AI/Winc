@@ -3,7 +3,7 @@
 //! [`SettingsState`] 保存选中的分类、页内滚动位置和正在编辑的控件；改动先更新运行时状态，
 //! 再写回 [`winc_config::Config`]。关闭浮层时先离开输入框。
 
-mod about;
+pub(crate) mod about;
 mod adopt;
 mod card;
 mod choices;

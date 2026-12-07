@@ -119,6 +119,33 @@ fn rewalking_keeps_a_selected_history_only_file() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 输入工作区以外文件的完整路径（#1223）：只列出这个文件，回车打开并跳到写的位置；没有打开
+/// 目录时也可以这样打开文件。
+#[test]
+fn quick_open_opens_a_typed_path_outside_the_folder() {
+    let dir = sample_folder("picker-outside");
+    let outside = sample_folder("picker-outside-file").join("notes.txt");
+    std::fs::write(&outside, "one\ntwo\n").unwrap();
+    let typed = format!("{}:2", outside.display());
+    for folder in [true, false] {
+        let mut app = match folder {
+            true => app_with(&dir, false),
+            false => blank_app(false),
+        };
+        app.open_picker();
+        assert!(app.overlays.picker.open);
+        app.overlays.picker.input.set_text(&typed);
+        app.picker_refresh();
+        assert_eq!(app.overlays.picker.hits.len(), 1);
+        app.picker_accept();
+        let doc = app.editor.active().unwrap();
+        assert_eq!(doc.path.as_deref(), Some(outside.as_path()));
+        assert_eq!(doc.text().line_of(doc.selection.head), 1);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(outside.parent().unwrap());
+}
+
 #[test]
 fn picker_lists_recent_files_first_and_jumps_to_a_line() {
     let dir = search_folder("picker-recent");

@@ -11,6 +11,7 @@ use winc_i18n::t;
 
 use super::found::{self, Env, Interpreter, Places};
 use crate::app::input::palette::{matched, needle, rate};
+use crate::app::workspace::picker::{home_dir, typed_path};
 use crate::app::{App, Focus};
 
 /// 面板中列出的解释器。
@@ -88,22 +89,6 @@ fn conda_name(root: &Path) -> String {
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
         false => "base".to_owned(),
     }
-}
-
-/// 输入框中的文字 `query` 写的是存在的文件时返回其路径：绝对路径，或以 `~` 开头的路径。
-fn typed_path(query: &str, home: Option<&Path>) -> Option<PathBuf> {
-    let query = query.trim();
-    let path = match query.strip_prefix('~') {
-        Some(rest) => home?.join(rest.trim_start_matches(['/', '\\'])),
-        None => PathBuf::from(query),
-    };
-    (path.is_absolute() && winc_backend::fs::is_file(&path)).then_some(path)
-}
-
-/// 用户的主目录；相应的环境变量未设置时为 `None`。
-fn home_dir() -> Option<PathBuf> {
-    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    std::env::var_os(name).map(PathBuf::from)
 }
 
 impl App {

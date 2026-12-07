@@ -377,45 +377,6 @@ pub(super) fn draw_columns(
     positions.last().copied().unwrap_or(0)
 }
 
-impl App {
-    /// 为文档 `doc` 第 `line` 行的字符 `chars` 着色，结果写入 `tokens`，返回下一行行首的状态；
-    /// 长行的结果跨帧复用（[`LineTokens`]）。
-    pub(super) fn highlight_cached(
-        &self,
-        doc: &winc_editor::Document,
-        line: usize,
-        language: &'static winc_syntax::Language,
-        chars: &[char],
-        state: LineState,
-        tokens: &mut Vec<winc_syntax::Token>,
-    ) -> LineState {
-        // 表格不做语法着色，按列着色；按列对齐时由 `draw_columns` 逐字符着色，颜色相同。
-        if let Some(separator) = doc.delimiter() {
-            winc_syntax::columns::column_tokens(chars, separator, tokens);
-            return state;
-        }
-        if chars.len() < LONG_TOKENS_MIN {
-            return winc_syntax::highlight_line(language, chars, state, tokens);
-        }
-        let key = (doc.id, doc.revision, line, chars.len(), state, language.id);
-        let mut cache = self.caches.line_tokens.borrow_mut();
-        if let Some(i) = cache.entries.iter().position(|(k, ..)| *k == key) {
-            let entry = cache.entries.remove(i);
-            tokens.clear();
-            tokens.extend_from_slice(&entry.1);
-            let next = entry.2;
-            cache.entries.push(entry);
-            return next;
-        }
-        let next = winc_syntax::highlight_line(language, chars, state, tokens);
-        if cache.entries.len() >= LONG_TOKENS_LINES {
-            cache.entries.remove(0);
-        }
-        cache.entries.push((key, tokens.clone(), next));
-        next
-    }
-}
-
 /// 在等宽网格上绘制从 `chars[col]` 起的一个单位，返回已处理的字符数，见 [`draw_grid_unit`]。
 ///
 /// emoji 序列占 [`text::sequence_cells`] 给出的列数，无法合成时只绘制首字符。`chars` 截止到

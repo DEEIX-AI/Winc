@@ -8,14 +8,16 @@
 //! 坐标和尺寸都是逻辑像素。
 
 use cpui_render::{Color, FontKind, Rect, Stroke};
-use winc_preview::markdown::math::{self, Accent, Class, Font, Grid, Node};
+use winc_preview::markdown::math::{self, Accent, Arrow, Class, Font, Grid, Node};
 
 use super::{Cx, Item};
 
 mod support;
 
 pub(crate) use support::polyline;
-use support::{drawn_delimiter, italic_letter, letter, named_color, single_glyph, spacing};
+use support::{
+    arrow_strokes, drawn_delimiter, italic_letter, letter, named_color, single_glyph, spacing,
+};
 
 /// 括号用放大的字绘制时的最大放大倍数（无量纲，相对于字的自然高度）；更高的括号画出来。
 const GLYPH_STRETCH: f32 = 2.2;
@@ -181,6 +183,10 @@ impl Math<'_, '_, '_> {
                     Class::Ord,
                 )
             }
+            Node::XArrow(arrow, above, below) => Laid::new(
+                self.x_arrow(*arrow, above, below.as_deref(), env),
+                Class::Rel,
+            ),
             Node::Space(n) => {
                 // `\!` 记成 0：往回退一点。
                 let mu = if *n == 0 { -3.0 } else { f32::from(*n) };
@@ -532,6 +538,46 @@ impl Math<'_, '_, '_> {
         let s = self.size(env.level);
         let over = over.map(|n| self.node(n, script).b);
         let under = under.map(|n| self.node(n, script).b);
+        Self::stack_boxes(base, over, under, gap, s)
+    }
+
+    /// 伸缩箭头 `arrow`：长度随上下的公式 `above`、`below`（按上下标的字号排）中较宽的一个，
+    /// 两端各多出一点；箭身在数学轴上，与 `→` 这类关系符同高。
+    fn x_arrow(&mut self, arrow: Arrow, above: &Node, below: Option<&Node>, env: Env) -> MathBox {
+        let script = Env {
+            level: env.level.script(),
+            ..env
+        };
+        let above = self.node(above, script).b;
+        let below = below.map(|n| self.node(n, script).b);
+        let s = self.size(env.level);
+        let label = above.w.max(below.as_ref().map_or(0.0, |b| b.w));
+        let w = (label + s * 0.6).max(s * 1.4);
+        let y = -self.axis(env.level);
+        let head = s * 0.2;
+        let t = self.rule(env.level);
+        let half = head * 0.7 + t / 2.0;
+        let base = MathBox {
+            w,
+            asc: -y + half,
+            desc: (y + half).max(0.0),
+            items: vec![Item::path(
+                arrow_strokes(arrow, 0.0, w, y, head),
+                t,
+                env.color,
+            )],
+        };
+        Self::stack_boxes(base, Some(above), below, s * 0.1, s)
+    }
+
+    /// 把排好的 `over`、`under` 放在 `base` 的正上方、正下方，三者水平居中。
+    fn stack_boxes(
+        base: MathBox,
+        over: Option<MathBox>,
+        under: Option<MathBox>,
+        gap: f32,
+        s: f32,
+    ) -> MathBox {
         let w = base
             .w
             .max(over.as_ref().map_or(0.0, |b| b.w))
@@ -678,20 +724,14 @@ impl Math<'_, '_, '_> {
                 };
                 let y = top - s * 0.08;
                 let head = s * 0.13;
-                let (tip, dir) = if accent == Accent::Vec {
-                    (x1, -1.0)
-                } else {
-                    (x0, 1.0)
+                let arrow = Arrow {
+                    left: accent == Accent::LeftArrow,
+                    right: accent == Accent::Vec,
+                    double: false,
+                    bar: false,
                 };
-                out.items.push(Item::path(
-                    vec![
-                        Stroke::Line(x0, y, x1, y),
-                        Stroke::Line(tip, y, tip + dir * head, y - head * 0.7),
-                        Stroke::Line(tip, y, tip + dir * head, y + head * 0.7),
-                    ],
-                    t,
-                    color,
-                ));
+                out.items
+                    .push(Item::path(arrow_strokes(arrow, x0, x1, y, head), t, color));
                 out.asc = out.asc.max(-y + head);
             }
             Accent::Dot | Accent::DDot => {

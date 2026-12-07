@@ -934,6 +934,7 @@ impl App {
                     }
                 }
                 Event::Bell => self.terminal_alert(id, None),
+                Event::Status(status) => self.terminal_status(id, status),
                 Event::Notify { title, body } => {
                     let message = match (title.is_empty(), body.is_empty()) {
                         (false, false) => {

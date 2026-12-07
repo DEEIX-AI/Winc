@@ -48,6 +48,11 @@ terminal-port-forwarded = Port { $remote } on { $host } is forwarded to local po
 terminal-port-forward-failed = Couldn’t forward port { $remote } on { $host }: { $error }
 terminal-port-not-listening = Nothing is listening on port { $remote } on { $host }
 terminal-notification = { $title }: { $body }
+terminal-status-permission = Needs approval
+terminal-status-question = Needs an answer
+terminal-status-auth = Needs sign-in
+terminal-status-blocked = Needs attention
+terminal-status-error = Failed
 
 ## Find
 

@@ -87,8 +87,11 @@ fn search_finds_settings_on_every_page() {
     let page = SettingsPage::Markdown.sections(&Default::default());
     let all = page.into_iter().flat_map(|section| section.items);
     let cjk = Setting::AutoPair(winc_config::AutoPair::Cjk);
-    assert_eq!(rows, std::iter::once(cjk).chain(all).collect::<Vec<_>>());
-    assert_eq!(titles, ["编辑器", "Markdown"]);
+    // 说明中提到 Markdown 的设置项也列出（保存时删除行尾空白，Markdown 文件除外）。
+    let trim = Setting::TrimTrailingWhitespace;
+    let expected = std::iter::once(cjk).chain(all).chain([trim]);
+    assert_eq!(rows, expected.collect::<Vec<_>>());
+    assert_eq!(titles, ["编辑器", "Markdown", "格式化"]);
 
     // 没有匹配时正文为空，键盘移动不做任何事。
     search(&mut app, "没有这一项");

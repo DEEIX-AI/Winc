@@ -95,7 +95,7 @@ impl App {
             #[cfg(target_os = "macos")]
             crate::macos::check_for_updates(true);
             #[cfg(not(target_os = "macos"))]
-            self.click_update();
+            self.update_now();
             return;
         }
         // 服务器尚未启动时，点击重新弹出启用提示，其他状态弹出服务器菜单。
@@ -426,39 +426,6 @@ impl App {
         self.relayout();
         self.ensure_caret_visible();
         self.request_redraw();
-    }
-}
-
-impl App {
-    /// 点击状态栏上的更新提示（macOS 以外的平台）：新版本已经准备好时重新启动，正在下载时不
-    /// 处理，否则开始下载安装。不由应用自己更新的安装改为打开下载页，Arch 包和 Scoop 装的提示用
-    /// 各自的命令更新。
-    #[cfg(not(target_os = "macos"))]
-    fn click_update(&mut self) {
-        use crate::updates::Delivery;
-        use crate::winc::UpdateState;
-        let state = self.link.shared.update_state.borrow().clone();
-        match state {
-            UpdateState::Ready(_) => {
-                crate::updates::restart();
-                self.request_quit();
-            }
-            UpdateState::Downloading(..) => {}
-            _ => match crate::updates::delivery() {
-                Some(Delivery::Download) => {
-                    let page = crate::release_notes::downloads(winc_i18n::locale());
-                    if let Err(e) = crate::system::open_url(page) {
-                        self.notify(
-                            NoticeKind::Error,
-                            t!("preview-markdown-link-open-failed", error = e.to_string()),
-                        );
-                    }
-                }
-                Some(Delivery::Pacman) => self.flash(t!("workspace-status-update-pacman")),
-                Some(Delivery::Scoop) => self.flash(t!("workspace-status-update-scoop")),
-                _ => crate::updates::install(),
-            },
-        }
     }
 }
 

@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use super::{Block, LeafRange, Markdown, parse};
+use super::{Block, LeafRange, Markdown, parse_with};
 
 /// 返回原文中是否可能有链接引用定义（`[id]: url`，脚注除外）。
 ///
@@ -243,7 +243,7 @@ impl Markdown {
             return None;
         }
 
-        let mut local = parse(&window);
+        let mut local = parse_with(&window, self.soft_breaks);
         if self.blank_lines {
             local = local.with_blank_lines_inner(&window, end < body);
         }

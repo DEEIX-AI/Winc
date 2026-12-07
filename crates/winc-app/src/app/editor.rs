@@ -33,8 +33,6 @@ pub(crate) struct EditorCaches {
     pub(in crate::app) wraps: Arc<Mutex<Vec<(DocumentId, winc_editor::WrapResult)>>>,
     /// 与剪贴板、已保存的版本比较的后台结果（见 [`App::poll_compares`]）。
     pub(in crate::app) compares: editor::compare::Comparing,
-    /// 长行的着色结果，跨帧复用（见 [`crate::view::LineTokens`]）。
-    pub(crate) line_tokens: std::cell::RefCell<crate::view::LineTokens>,
     /// 缩略图的字形与各窗格的行位图，跨帧复用。
     pub(crate) minimap: std::cell::RefCell<crate::view::MinimapCache>,
     /// 最近一次计算的最大横向滚动量及其依据的条件（见 [`App::text_max_scroll_x`]）。

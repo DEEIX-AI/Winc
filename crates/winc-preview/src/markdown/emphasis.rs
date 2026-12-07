@@ -15,12 +15,14 @@ pub(super) struct Input<'a> {
     latex: Cow<'a, str>,
     /// 补足强调定界符方向后的文本，无需替换时为空。
     emphasis: Option<String>,
+    /// 表格里含 `|` 的公式的范围，升序（见 [`super::table_math::mask`]）。
+    formulas: Vec<Range<usize>>,
     /// 单独成行的公式中换掉了行首字符的位置，升序（见 [`delims::protect`]）。
     protected: Vec<usize>,
 }
 
 impl<'a> Input<'a> {
-    /// 按顺序应用公式和强调的等长替换。
+    /// 按顺序应用公式、表格里的公式和强调的等长替换。
     pub(super) fn new(text: &'a str) -> Self {
         let (latex, protected) = match delims::mask(text) {
             Cow::Borrowed(text) => delims::protect(text),
@@ -29,10 +31,12 @@ impl<'a> Input<'a> {
                 (Cow::Owned(latex.into_owned()), protected)
             }
         };
-        let emphasis = mask(&latex);
+        let (pipes, formulas) = super::table_math::mask(&latex);
+        let emphasis = mask(pipes.as_deref().unwrap_or(&latex)).or(pipes);
         Self {
             latex,
             emphasis,
+            formulas,
             protected,
         }
     }
@@ -48,6 +52,14 @@ impl<'a> Input<'a> {
                     && std::ptr::eq(*value, &text[range.clone()])
                 {
                     *value = &self.latex[range.clone()];
+                }
+                if let Event::InlineMath(value) = &mut event
+                    && self
+                        .formulas
+                        .binary_search_by_key(&range.start, |r| r.start)
+                        .is_ok_and(|i| self.formulas[i] == range)
+                {
+                    *value = super::table_math::content(&self.latex[range.clone()]).into();
                 }
                 let k = self.protected.partition_point(|&at| at < range.start);
                 let swapped = self.protected.get(k).is_some_and(|&at| at < range.end);

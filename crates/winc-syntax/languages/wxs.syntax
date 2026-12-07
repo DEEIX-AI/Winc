@@ -1,5 +1,11 @@
-# 微信小程序的 WXS：语法是 JavaScript 的子集，沿用 JavaScript 的规则，不按解释器识别。
 language wxs
 name WXS
-extends javascript
 extensions wxs
+comment line //
+comment block /* */
+name-chars "$"
+indent-after "{(["
+indent-unit "  "
+editor single-quotes backticks
+limn js
+role word capitalized -> type

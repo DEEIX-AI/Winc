@@ -20,6 +20,7 @@ mod pending;
 mod rebase;
 mod remote;
 mod sync;
+mod web;
 
 pub use branch::BranchDeleted;
 pub use commit::RecentHistory;
@@ -30,6 +31,7 @@ pub use pending::{FilePatch, PatchLimits, PendingPatch};
 pub use rebase::{RebaseAction, RebaseCommit, RebasePlan, RebaseStep, rebase_todo};
 pub use remote::{CloneProgress, Remote, TagTarget, repository_dir_name, valid_dir_name};
 pub use sync::{Carried, MINIMUM_VERSION, Outgoing, Synced};
+pub use web::{Forge, WebRepo};
 mod discover;
 pub use discover::{
     are_repositories, find_repositories, find_root, is_repository, nested_repositories,
@@ -1119,7 +1121,7 @@ impl Git {
             args.extend(self.push_target(root, &Cancel::default()));
             return self.operate(root, &args);
         }
-        let remote = self.publish_target(root)?;
+        let remote = self.publish_target(root, None)?;
         self.publish(root, &remote)
     }
 
@@ -1138,7 +1140,7 @@ impl Git {
         if remote.starts_with('-') {
             return Err(winc_i18n::t!("git-push-no-remote").to_owned());
         }
-        if let Some(target) = self.configured_push(root, remote, &Cancel::default()) {
+        if let Some(target) = self.configured_push(root, remote, None, &Cancel::default()) {
             let spec = format!("HEAD:{target}");
             return self.operate(root, &["push", "--end-of-options", remote, &spec]);
         }
@@ -1183,13 +1185,13 @@ impl Git {
         self.operate(root, &args)
     }
 
-    /// 返回发布当前分支（第一次推送）时使用的远程：优先取分支和仓库配置的推送目标，其次是
-    /// `origin`，都没有时取第一个；跳过以 `-` 开头的远程名。
+    /// 返回发布分支 `branch`（`None` 时是当前分支）时使用的远程：优先取分支和仓库配置的推送
+    /// 目标，其次是 `origin`，都没有时取第一个；跳过以 `-` 开头的远程名。
     ///
     /// # Errors
     ///
     /// 没有可用的远程或 `git` 运行失败时返回原因。
-    pub fn publish_target(&self, root: &Path) -> Result<String, String> {
+    pub fn publish_target(&self, root: &Path, branch: Option<&str>) -> Result<String, String> {
         let remotes = self.remotes(root, &Cancel::default())?;
         let usable: Vec<&String> = remotes.iter().filter(|r| !r.starts_with('-')).collect();
         if usable.is_empty() {
@@ -1198,17 +1200,18 @@ impl Git {
         if let [only] = usable.as_slice() {
             return Ok((*only).clone());
         }
-        let preferred = self.preferred_remote(root);
+        let preferred = self.preferred_remote(root, branch);
         publish_remote(&usable, &preferred)
             .cloned()
             .ok_or_else(|| winc_i18n::t!("git-push-no-remote").to_owned())
     }
 
-    /// 当前分支配置的推送目标，优先的在前，顺序和 `git push` 选择远程时相同；上游已不存在的分支
-    /// 仍然留着 `branch.<名字>.remote`。
-    fn preferred_remote(&self, root: &Path) -> Vec<String> {
+    /// 分支 `branch`（`None` 时是当前分支）配置的推送目标，优先的在前，顺序和 `git push` 选择
+    /// 远程时相同；上游已不存在的分支仍然留着 `branch.<名字>.remote`。
+    fn preferred_remote(&self, root: &Path, branch: Option<&str>) -> Vec<String> {
         let cancel = Cancel::default();
-        let branch = self.current_branch(root, &cancel).unwrap_or_default();
+        let branch = (branch.map(str::to_owned))
+            .unwrap_or_else(|| self.current_branch(root, &cancel).unwrap_or_default());
         [
             format!("branch.{branch}.pushRemote"),
             "remote.pushDefault".to_owned(),

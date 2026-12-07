@@ -1089,13 +1089,8 @@ fn draw_terminal_tab(
             color,
         );
     }
-    // 左上角的圆点：未查看的命令结束时为强调色，命令失败时为红色；否则标签内有程序运行时为灰色。
-    let dot = match tab.unseen {
-        Some(true) => Some(p.error),
-        Some(false) => Some(p.accent),
-        None => tab.busy().map(|_| p.text_dim),
-    };
-    if let Some(dot) = dot {
+    // 左上角的圆点，颜色见 [`mark_color`]。
+    if let Some(dot) = tab.group_mark().map(|mark| mark_color(p, mark)) {
         let at = Rect::new(rect.x + 3.0, rect.y + 3.0, 5.0, 5.0);
         frame.rect_clipped(at, 2.5, dot, clip);
     }
@@ -1108,6 +1103,18 @@ fn draw_terminal_tab(
     hits.push((close.intersect(clip), HeaderHit::Close(i)));
     hits.push((rect.intersect(clip), HeaderHit::Tab(i)));
     None
+}
+
+/// 标签上状态点的颜色：等用户处理为警示色，失败、出错为红色，完成了还没看为强调色，有程序在
+/// 运行为灰色。
+pub(super) fn mark_color(p: &Palette, mark: crate::app::terminal::TabMark) -> Color {
+    use crate::app::terminal::TabMark;
+    match mark {
+        TabMark::Blocked => p.warning,
+        TabMark::Failed => p.error,
+        TabMark::Finished => p.accent,
+        TabMark::Busy => p.text_dim,
+    }
 }
 
 /// 一个标签的底（与编辑区的标签相同）和名字，名字放不下时省略。

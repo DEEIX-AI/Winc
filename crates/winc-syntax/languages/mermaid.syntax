@@ -1,38 +1,7 @@
-# Mermaid
 language mermaid
 name Mermaid
 extensions mmd mermaid
 comment line %%
 indent-unit "    "
 
-keywords keyword
-  graph flowchart subgraph end direction TB TD BT RL LR
-  sequenceDiagram participant actor as note Note over of loop alt else opt par and rect critical
-  break box activate deactivate autonumber create destroy link links
-  classDiagram class namespace classDef cssClass callback click call href style linkStyle
-  stateDiagram state erDiagram journey title section gantt dateFormat axisFormat tickInterval
-  excludes includes todayMarker weekday pie showData mindmap root gitGraph commit branch checkout
-  merge timeline quadrantChart requirementDiagram requirement element kanban accTitle accDescr
-  C4Context C4Container C4Component C4Dynamic C4Deployment
-
-mode code
-  @spaces
-  /%%\{.*\}%%/   decorator
-  /%%.*/   comment
-  # 带连字符的图表类型（`stateDiagram-v2`、`xychart-beta`）
-  /stateDiagram-v2\b|[A-Za-z0-9]+-beta\b/   keyword
-  /"/   string push double
-  # 冒号之后的消息、说明是普通文字
-  /:[ \t].*/   text
-  # 节点的文字：括号里的内容不按关键字着色
-  /[\[({]+/   text push label
-  @code-numbers
-  /[A-Za-z_\xc0-\xff][A-Za-z0-9_\x80-\xff]*/   word
-
-mode label kind text eol-pop
-  /"/   string push double
-  /[\])}]+/   text pop
-
-mode double kind string eol-pop
-  /"/   string pop
-  /[^"]+/   string
+limn mermaid

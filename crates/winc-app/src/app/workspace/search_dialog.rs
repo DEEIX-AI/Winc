@@ -7,15 +7,16 @@
 //! 位置浮窗（书签、用法、定义）的「在面板中显示」把条目放进面板，每种条目一个标签，与「搜索」标签
 //! 并列。
 
-mod rows;
+pub(crate) mod rows;
 mod session;
 
 use std::path::PathBuf;
+use std::sync::mpsc;
 use std::time::Instant;
 
 use cpui_render::Rect;
 use winc_editor::{ProjectSearch, Query};
-use winc_syntax::LineState;
+use winc_syntax::Token;
 
 use super::global::SEARCH_DELAY;
 use super::picker::PICKER_ROW;
@@ -196,6 +197,10 @@ impl SearchDialog {
     }
 }
 
+/// 选中行、首行、预览文字与着色范围。
+type SearchContext = (usize, usize, Vec<String>, Vec<Vec<Token>>);
+type ContextLines = (Vec<String>, Vec<Vec<Token>>, bool);
+
 /// 缓存的预览内容。
 struct Context {
     /// 选中处的路径和行号。
@@ -205,14 +210,12 @@ struct Context {
     /// 首行的行号。
     first: usize,
     lines: Vec<String>,
-    /// 首行行首的高亮状态：跨行的结构（块注释、Vue 的 `<script>`）中的行据此着色。
-    state: LineState,
+    tokens: Vec<Vec<Token>>,
+    document: Option<(winc_editor::DocumentId, u64, &'static str, u64)>,
+    /// 所用的词法规则均已就绪。
+    settled: bool,
+    pending: Option<mpsc::Receiver<ContextLines>>,
 }
-
-/// 预览没有打开的文件时，从文件开头推算高亮状态的行数上限（行）：与编辑区每帧推算的上限相同，
-/// 约一次屏幕刷新的耗时。更靠后的行从上方几百行处推算
-/// （见 [`winc_editor::line_highlight_states`]）。
-pub(super) const CONTEXT_STATE_BUDGET: usize = 4_000;
 
 /// 辅助栏的「搜索」标签中各部件的位置。
 #[derive(Debug, Clone, Copy)]
@@ -1187,26 +1190,13 @@ impl App {
         self.request_redraw();
     }
 
-    /// 返回选中的一处周围的几行（选中的行号、首行的行号、各行文字、首行行首的高亮状态），按需
-    /// 从文档或磁盘读取并缓存。
-    pub(crate) fn search_dialog_context(
-        &mut self,
-    ) -> Option<(usize, usize, Vec<String>, LineState)> {
+    /// 返回预览的行号、原文与着色范围。
+    pub(crate) fn search_dialog_context(&mut self) -> Option<SearchContext> {
         let d = &self.search_dialog;
         let place = d.places.as_ref()?.items.get(d.selected)?;
         let key = (place.path.clone(), place.line);
         let bookmarks = d.pinned_bookmarks.as_ref().map(|(id, ..)| *id);
         let count = self.search_dialog_preview_lines();
-        // 按要取的行数（而不是取到的行数）判断缓存是否够用。
-        let cached = (d.context.as_ref()).filter(|c| c.at == key && c.taken >= count);
-        if let Some(c) = cached {
-            // 上次没有读到内容的也记着（各行为空）：不在每一帧重新读取。
-            return (!c.lines.is_empty()).then(|| (c.at.1, c.first, c.lines.clone(), c.state));
-        }
-        if (d.context.as_ref()).is_none_or(|c| c.at != key) {
-            self.search_dialog.preview_x = None;
-        }
-        let first = key.1.saturating_sub(count / 2);
         // 列出的是书签时按书签所在的文档取：未命名的文档没有路径。
         let open = match bookmarks {
             Some(id) => self.editor.document_mut(id),
@@ -1214,41 +1204,72 @@ impl App {
                 (self.editor.documents.iter_mut()).find(|doc| doc.path.as_ref() == Some(&key.0))
             }
         };
-        let (lines, state): (Vec<String>, LineState) = match open {
-            Some(doc) => {
-                let state = (doc.highlight_state(first, CONTEXT_STATE_BUDGET))
-                    .unwrap_or_else(|| doc.approx_highlight_state(first));
-                let text = doc.text();
-                let lines = (first..(first + count).min(text.line_count()))
-                    .map(|l| text.line_content(l).slice().to_string())
-                    .collect();
-                (lines, state)
+        let document = open.as_ref().map(|doc| {
+            (
+                doc.id,
+                doc.revision,
+                doc.highlighter.language().id,
+                doc.highlighter.syntax_revision(),
+            )
+        });
+        if let Some(c) = self.search_dialog.context.as_mut().filter(|c| {
+            c.at == key
+                && c.taken >= count
+                && c.document == document
+                && (c.settled || c.pending.is_some())
+        }) {
+            if let Some(job) = &c.pending {
+                match job.try_recv() {
+                    Ok((lines, tokens, settled)) => {
+                        c.lines = lines;
+                        c.tokens = tokens;
+                        c.pending = None;
+                        c.settled = settled;
+                        self.caches.highlight_pending |= !settled;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => return None,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        c.pending = None;
+                        c.settled = true;
+                    }
+                }
             }
-            // 过大的文件不为几行预览读进内存；读不到的与之相同，记为没有内容。
-            None => {
-                let small = |m: winc_backend::fs::Metadata| m.len <= winc_editor::LARGE_FILE;
-                let bytes = (winc_backend::fs::metadata(&key.0).is_ok_and(small))
-                    .then(|| winc_backend::fs::read(&key.0).ok())
-                    .flatten()
-                    .unwrap_or_default();
-                let text = String::from_utf8_lossy(&bytes);
-                let lines = text.lines().skip(first).take(count);
-                let lines = lines.map(str::to_owned).collect();
-                let language = winc_syntax::detect(&winc_editor::display_name(&key.0));
-                // 推算只用到首行之前的内容。
-                let end = match first {
-                    0 => 0,
-                    n => (text.match_indices('\n').nth(n - 1)).map_or(text.len(), |(i, _)| i + 1),
-                };
-                let rope = ropey::Rope::from_str(&text[..end]);
-                let state = winc_editor::line_highlight_states(
-                    &rope,
-                    language,
-                    &[first],
-                    CONTEXT_STATE_BUDGET,
-                );
-                (lines, state[0])
+            return (!c.lines.is_empty())
+                .then(|| (c.at.1, c.first, c.lines.clone(), c.tokens.clone()));
+        }
+        if self
+            .search_dialog
+            .context
+            .as_ref()
+            .is_none_or(|c| c.at != key)
+        {
+            self.search_dialog.preview_x = None;
+        }
+        let first = key.1.saturating_sub(count / 2);
+        let mut pending = None;
+        let empty = || (Vec::new(), Vec::new(), true);
+        let (lines, tokens, settled) = match open {
+            Some(doc) => context_lines(doc, first, count),
+            None if winc_backend::is_remote(&key.0)
+                || winc_backend::fs::metadata(&key.0).is_ok_and(|m| m.len > 512 << 10) =>
+            {
+                let (send, receive) = mpsc::channel();
+                pending = Some(receive);
+                let path = key.0.clone();
+                let proxy = self.link.proxy.clone();
+                winc_editor::background::spawn(move || {
+                    let contents = winc_editor::Document::read_search_preview(&path)
+                        .map_or_else(|_| empty(), |mut doc| context_lines(&mut doc, first, count));
+                    if send.send(contents).is_ok()
+                        && let Some(proxy) = proxy
+                    {
+                        let _ = proxy.send_event(UserEvent::Searched);
+                    }
+                });
+                empty()
             }
+            None => winc_editor::Document::read_search_preview(&key.0)
+                .map_or_else(|_| empty(), |mut doc| context_lines(&mut doc, first, count)),
         };
         let line = key.1;
         self.search_dialog.context = Some(Context {
@@ -1256,10 +1277,34 @@ impl App {
             taken: count,
             first,
             lines: lines.clone(),
-            state,
+            tokens: tokens.clone(),
+            document,
+            settled,
+            pending,
         });
-        (!lines.is_empty()).then_some((line, first, lines, state))
+        self.caches.highlight_pending |= !settled;
+        (!lines.is_empty()).then_some((line, first, lines, tokens))
     }
+}
+
+/// 从文档中读取预览所需的文字与着色范围。
+fn context_lines(doc: &mut winc_editor::Document, first: usize, count: usize) -> ContextLines {
+    let total = doc.text().line_count();
+    let last_is_empty = doc.text().line_prefix(total - 1, 1).slice().len_chars() == 0;
+    let end = (first + count).min(total - usize::from(last_is_empty));
+    let settled = first >= end || doc.prepare_highlight(end - 1);
+    let (lines, tokens) = (first..end)
+        .map(|line| {
+            let source = doc
+                .text()
+                .line_prefix(line, winc_core::text::MAX_LINE_BYTES);
+            let source = source.slice().to_string();
+            let mut tokens = Vec::new();
+            doc.highlight_tokens(line, &mut tokens);
+            (source, tokens)
+        })
+        .unzip();
+    (lines, tokens, settled)
 }
 
 /// 把对话框限制在窗口 `window` 之内，并保证不小于最小大小（窗口放得下时）。

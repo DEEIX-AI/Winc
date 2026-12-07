@@ -299,3 +299,32 @@ fn files_opened_at_launch_use_the_remembered_mode() {
     assert_eq!(editor.documents[index].preview_mode(), PreviewMode::Source);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 严格换行（#1228）：打开后可编辑的预览随即重新解析，段内的换行按空格连接（中文之间不加空格），
+/// ⇧ 回车写出硬换行；光标所在的段落仍按原文的行显示。
+#[test]
+fn strict_line_breaks_join_lines_in_the_preview() {
+    use winit::keyboard::{Key, ModifiersState, NamedKey};
+
+    let (mut app, dir) = live_doc("md-strict-breaks", "一行\n两行\n\nfirst\nsecond\n");
+    let shown = |app: &App| crate::app::preview::markdown::laid::full_text(app).unwrap();
+    assert!(shown(&app).contains("first\nsecond"));
+    app.config.markdown_strict_breaks = Some(true);
+    settle(&mut app);
+    let joined = shown(&app);
+    assert!(
+        joined.contains("一行两行") && joined.contains("first second"),
+        "{joined}"
+    );
+
+    put_caret(&mut app, "fir", true);
+    app.pointer.modifiers = ModifiersState::SHIFT;
+    assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+    app.pointer.modifiers = ModifiersState::empty();
+    settle(&mut app);
+    assert_eq!(with_caret(&app), "一行\n两行\n\nfir\\\n|st\nsecond\n");
+    // 光标所在的段落按原文的行显示，离开后按严格换行排版。
+    put_caret(&mut app, "一行", true);
+    assert!(shown(&app).contains("fir\nst second"), "{}", shown(&app));
+    let _ = std::fs::remove_dir_all(&dir);
+}

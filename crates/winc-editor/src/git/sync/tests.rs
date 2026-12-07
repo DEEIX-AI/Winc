@@ -526,3 +526,66 @@ fn review_refs_are_pushed_without_touching_branches() {
         .unwrap();
     assert!(!upstream.status.success(), "发布到代码评审不设上游");
 }
+
+/// 推送不签出的分支：按推送去的远程、远程配置的推送的引用和 `push.default` 算出签出后推到的
+/// 目标；没有上游时不推送。
+#[test]
+fn another_branch_is_pushed_where_its_checkout_would_push() {
+    let target = |extra: &[(&str, &str)]| {
+        let lines = [
+            ("branch.pr.remote", "fork"),
+            ("branch.pr.merge", "refs/heads/feat"),
+        ];
+        let config = (lines.iter().chain(extra))
+            .map(|(k, v)| format!("{k}\n{v}\0"))
+            .collect::<String>();
+        branch_target(&config, "pr")
+    };
+    let to = |remote: &str, target: &str| Some((remote.to_owned(), target.to_owned()));
+    assert_eq!(target(&[]), to("fork", "refs/heads/feat"));
+    assert_eq!(
+        target(&[("push.default", "current")]),
+        to("fork", "refs/heads/pr")
+    );
+    assert_eq!(target(&[("push.default", "nothing")]), None);
+    let mine = ("branch.pr.pushremote", "mine");
+    assert_eq!(target(&[mine]), to("mine", "refs/heads/pr"));
+    let review = ("remote.fork.push", "refs/heads/*:refs/for/*");
+    assert_eq!(target(&[review]), to("fork", "refs/for/pr"));
+    assert_eq!(branch_target("", "pr"), None);
+}
+
+/// 不签出的分支：拉取快进到上游，与上游分叉时拒绝、不改分支；推送到上游，没有上游时发布并设为
+/// 上游。
+#[test]
+fn other_branches_are_pulled_and_pushed_without_a_checkout() {
+    let Some(git) = real_git() else {
+        return;
+    };
+    let (work, remote) = cloned("other-branches");
+    sh(&work, &["branch", "side"]);
+    sh(&work, &["push", "-q", "-u", "origin", "side"]);
+    sh(&work, &["commit", "-q", "--allow-empty", "-m", "two"]);
+    sh(&work, &["push", "-q", "origin", "HEAD:side"]);
+    git.fast_forward(&work, "side").unwrap();
+    let head = || sh(&work, &["rev-parse", "HEAD"]);
+    assert_eq!(sh(&work, &["rev-parse", "side"]), head());
+
+    sh(&work, &["commit", "-q", "--allow-empty", "-m", "three"]);
+    sh(&work, &["branch", "-f", "side", "HEAD"]);
+    git.push_branch(&work, "side", false).unwrap();
+    assert_eq!(sh(&remote, &["rev-parse", "side"]), head());
+
+    sh(&work, &["branch", "fresh"]);
+    git.push_branch(&work, "fresh", true).unwrap();
+    assert_eq!(sh(&remote, &["rev-parse", "fresh"]), head());
+    let merge = sh(&work, &["config", "branch.fresh.merge"]);
+    assert_eq!(merge, "refs/heads/fresh");
+
+    let local = head();
+    sh(&work, &["reset", "-q", "--hard", "HEAD~1"]);
+    sh(&work, &["commit", "-q", "--allow-empty", "-m", "elsewhere"]);
+    sh(&work, &["push", "-q", "-f", "origin", "HEAD:side"]);
+    assert!(git.fast_forward(&work, "side").is_err());
+    assert_eq!(sh(&work, &["rev-parse", "side"]), local);
+}

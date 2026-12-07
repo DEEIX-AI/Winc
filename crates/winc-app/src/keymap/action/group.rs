@@ -25,15 +25,48 @@ impl Action {
             | RecordKeys
             | InstallShellCommand
             | UninstallShellCommand => Group::General,
-            NewFile | OpenFile | OpenFolder | OpenProject | AddFolder | SaveProjectAs
-            | RemoteConnect | RemoteDisconnect | Save | SaveAs | SaveAll | CloseTab
-            | CloseOtherTabs | CloseAllTabs | ReopenClosed | NextTab | PreviousTab | FocusTab1
-            | FocusTab2 | FocusTab3 | FocusTab4 | FocusTab5 | FocusTab6 | FocusTab7 | FocusTab8
-            | FocusTab9 | SwitchTab | SwitchTabBack | CloseFolder | CloseWindow | CopyPath
-            | CopyRelativePath | CopyFileName | CopyAsPrompt | RevealInFinder | CopyActivePath
-            | CopyKeyPath | RevealActiveFile | RevealActiveInTree | OpenInTerminal | Quit => {
-                Group::File
-            }
+            NewFile
+            | OpenFile
+            | OpenFolder
+            | OpenProject
+            | AddFolder
+            | SaveProjectAs
+            | RemoteConnect
+            | RemoteDisconnect
+            | Save
+            | SaveWithoutFormatting
+            | SaveAs
+            | SaveAll
+            | CloseTab
+            | CloseOtherTabs
+            | CloseAllTabs
+            | ReopenClosed
+            | NextTab
+            | PreviousTab
+            | FocusTab1
+            | FocusTab2
+            | FocusTab3
+            | FocusTab4
+            | FocusTab5
+            | FocusTab6
+            | FocusTab7
+            | FocusTab8
+            | FocusTab9
+            | SwitchTab
+            | SwitchTabBack
+            | CloseFolder
+            | CloseWindow
+            | CopyPath
+            | CopyRelativePath
+            | CopyFileName
+            | CopyAsPrompt
+            | RevealInFinder
+            | CopyActivePath
+            | CopyKeyPath
+            | RevealActiveFile
+            | RevealActiveInTree
+            | OpenInTerminal
+            | Quit => Group::File,
             NewWindow
             | ReloadFromDisk
             | Restart
@@ -64,6 +97,7 @@ impl Action {
             | MarkdownQuote
             | MarkdownOrderedList
             | MarkdownBulletList
+            | MarkdownToggleTask
             | MarkdownCodeBlock
             | MarkdownMathBlock
             | MarkdownTable

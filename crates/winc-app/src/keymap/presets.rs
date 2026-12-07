@@ -275,6 +275,7 @@ pub(super) const COMMON: &[PresetRow] = &[
         &["ctrl+shift+]"],
     ),
     row(MarkdownImage, Markdown, &["ctrl+cmd+i"], &["ctrl+shift+i"]),
+    row(MarkdownToggleTask, Markdown, &["alt+cmd+x"], &["alt+x"]),
     row(MarkdownFocusMode, Markdown, &["f8"], &["f8"]),
     row(MarkdownTypewriterMode, Markdown, &["f9"], &["f9"]),
     row(
@@ -779,6 +780,12 @@ pub(super) const VSCODE: &[PresetRow] = &[
     row(Save, Global, &["cmd+s"], &["ctrl+s"]),
     row(SaveAs, Global, &["shift+cmd+s"], &["ctrl+shift+s"]),
     row(SaveAll, Global, &["alt+cmd+s"], &["ctrl+k s"]),
+    row(
+        SaveWithoutFormatting,
+        Global,
+        &["cmd+k s"],
+        &["ctrl+k ctrl+shift+s"],
+    ),
     row(CloseTab, Global, &["cmd+w"], &["ctrl+f4", "ctrl+w"]),
     row(CloseWindow, Global, &["shift+cmd+w"], &["ctrl+shift+w"]),
     row(CloseOtherTabs, Global, &["alt+cmd+t"], &[]),

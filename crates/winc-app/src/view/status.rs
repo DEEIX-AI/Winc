@@ -471,9 +471,11 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
                 }
             })
             .flat_map(|at| t.group_tabs(at))
-            .filter_map(|tab| tab.unseen);
-        if let Some(failed) = unseen.reduce(|a, b| a || b) {
-            let dot = if failed { p.error } else { p.accent };
+            .filter_map(|tab| tab.group_mark())
+            .filter(|&mark| mark != crate::app::terminal::TabMark::Busy);
+        // 收起的终端里最要紧的一个点：运行中的不算。
+        if let Some(mark) = unseen.min() {
+            let dot = terminal::mark_color(p, mark);
             let at = Rect::new(pill.right() - 7.0, pill.y + 2.0, 5.0, 5.0);
             frame.rect_clipped(at, 2.5, dot.alpha(opacity), bar);
         }
