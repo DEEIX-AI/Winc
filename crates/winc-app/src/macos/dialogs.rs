@@ -250,6 +250,7 @@ unsafe fn fill_menu(
             }
             if let Some(image) = item.icon.as_ref().and_then(icon_image) {
                 let () = msg_send![&*entry, setImage: &*image];
+                show_item_image(&entry);
             }
             if let Some(tooltip) = item.tooltip.and_then(ns_string) {
                 let () = msg_send![&*entry, setToolTip: &*tooltip];
@@ -349,6 +350,30 @@ pub(super) fn icon_image(icon: &MenuIcon<'_>) -> Option<Retained<AnyObject>> {
         let image = Retained::from_raw(image)?;
         let () = msg_send![&*image, addRepresentation: &*rep];
         Some(image)
+    }
+}
+
+/// 让菜单项的图标一定显示。
+///
+/// macOS 27 起由系统决定菜单项图标是否显示，默认通常隐藏（用 macOS 27 SDK 链接的应用连非符号
+/// 图标也隐藏），`preferredImageVisibility` 设为 `NSMenuItemImageVisibilityVisible` 才一定显示。
+/// 更早的系统没有这个属性，不做任何事。
+///
+/// # Safety
+///
+/// 须在主线程上调用，`entry` 必须是有效的 `NSMenuItem`。
+pub(super) unsafe fn show_item_image(entry: &AnyObject) {
+    // SAFETY: `instancesRespondToSelector:` 是公开的类方法，只读查询，参数是有效的 selector；
+    // 确认有这个方法（macOS 27 起才有）之后才发送 `setPreferredImageVisibility:`。
+    unsafe {
+        let has: bool = msg_send![
+            class!(NSMenuItem),
+            instancesRespondToSelector: sel!(setPreferredImageVisibility:)
+        ];
+        if has {
+            // NSMenuItemImageVisibilityVisible = 1。
+            let () = msg_send![entry, setPreferredImageVisibility: 1isize];
+        }
     }
 }
 

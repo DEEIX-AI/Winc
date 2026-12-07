@@ -126,6 +126,18 @@ fn panel_messages_match_appkit_signatures() {
     // 最近项目菜单：小字、图标、悬停提示。
     assert_eq!(encoding(c"NSMenuItem", sel!(setSubtitle:), true), "v@:@");
     assert_eq!(encoding(c"NSMenuItem", sel!(setImage:), true), "v@:@");
+    // 图标可见性（macOS 27 起）：更早的 SDK 上没有这个方法，代码里先判断再发送。
+    if AnyClass::get(c"NSMenuItem").is_some_and(|class| {
+        class
+            .instance_method(sel!(setPreferredImageVisibility:))
+            .is_some()
+    }) {
+        assert_eq!(
+            encoding(c"NSMenuItem", sel!(setPreferredImageVisibility:), true),
+            "v@:q",
+            "图标可见性按 NSInteger 传入"
+        );
+    }
     assert_eq!(encoding(c"NSMenuItem", sel!(setToolTip:), true), "v@:@");
     assert_eq!(
         encoding(
