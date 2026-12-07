@@ -219,6 +219,10 @@ impl Input {
                     return Err(Reason::UnknownVariable(name).into());
                 }
                 Reference::Input(_) => return Err(Reason::InputReference.into()),
+                Reference::Nearest(name) => {
+                    let name = format!("${{file:nearest:{name}}}");
+                    return Err(Reason::UnknownVariable(name).into());
+                }
                 Reference::Unknown(name) => {
                     return Err(Reason::UnknownVariable(format!("${{{name}}}")).into());
                 }

@@ -440,6 +440,7 @@ fn absolute_first(path: &str, scope: &Scope<'_>) -> Result<(), Issue> {
                     | ContextVariable::ProjectRoot
                     | ContextVariable::PluginDir
             ),
+            Reference::Nearest(_) => true,
             Reference::Setting(key) => scope.setting(key).is_some_and(Setting::is_path),
             Reference::Input(key) => scope.input(key).is_some_and(Input::is_path),
             Reference::Unknown(_) => false,
@@ -477,9 +478,14 @@ fn files_name(text: &str) -> &'static str {
 }
 
 fn valid_cwd(cwd: &str) -> bool {
+    let nearest = cwd
+        .strip_prefix("${file:nearest:")
+        .and_then(|rest| rest.split_once('}'))
+        .map(|(_, tail)| tail);
     let candidate = if let Some(tail) = ["${file:dir}", "${project:root}", "${plugin:dir}"]
         .iter()
         .find_map(|anchor| cwd.strip_prefix(anchor))
+        .or(nearest)
     {
         if tail.is_empty() {
             return true;

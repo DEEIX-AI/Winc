@@ -38,6 +38,8 @@ pub enum Reference<'a> {
     Input(&'a str),
     /// 当前文件或项目的值。
     Context(ContextVariable),
+    /// 当前文件的上级目录中，最近一个含有该名称的目录。
+    Nearest(&'a str),
     /// 插件变量的名称无法识别。
     Unknown(&'a str),
 }
@@ -68,6 +70,8 @@ pub fn references(mut text: &str) -> impl Iterator<Item = (&str, Option<Referenc
                 _ => {
                     let reference = if let Some(key) = name.strip_prefix("setting:") {
                         Reference::Setting(key)
+                    } else if let Some(marker) = name.strip_prefix("file:nearest:") {
+                        Reference::Nearest(marker)
                     } else if let Some(key) = name.strip_prefix("input:") {
                         Reference::Input(key)
                     } else if name.starts_with("file:")
@@ -120,6 +124,7 @@ pub fn written(reference: Reference<'_>) -> String {
         Reference::Setting(key) => format!("${{setting:{key}}}"),
         Reference::Input(key) => format!("${{input:{key}}}"),
         Reference::Context(variable) => format!("${{{}}}", variable_name(variable)),
+        Reference::Nearest(name) => format!("${{file:nearest:{name}}}"),
         Reference::Unknown(name) => format!("${{{name}}}"),
     }
 }

@@ -47,7 +47,7 @@ impl PluginInputDialog {
                     let resolved = validate_raw(&field.spec, text, checked, &field.choice, base);
                     Some(resolved.map_or_else(|_| text.to_owned(), |item| item.substituted))
                 }
-                Reference::Context(_) | Reference::Unknown(_) => None,
+                Reference::Context(_) | Reference::Nearest(_) | Reference::Unknown(_) => None,
             }
         };
         let render = |text: &str| {

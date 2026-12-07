@@ -104,14 +104,17 @@ impl App {
         inputs: &BTreeMap<String, ResolvedInput>,
         pinned_document: bool,
     ) -> bool {
-        let mut at = self.plugin_command_context_at(target);
-        if pinned_document {
-            at.document = at.io_document;
-            at.large_selection = None;
-        }
-        if !at.available(command) {
+        if !self
+            .plugin_run_context(target, pinned_document)
+            .available(command)
+        {
             return false;
         }
+        let nearest = match self.plugin_nearest(command, target, inputs, pinned_document) {
+            Ok(nearest) => nearest,
+            Err(waiting) => return waiting,
+        };
+        let at = self.plugin_run_context(target, pinned_document);
         let folder = at
             .folder
             .map(Path::to_path_buf)
@@ -159,6 +162,10 @@ impl App {
                 command.plugin_dir.as_deref().and_then(native_path)
             }
             Reference::Context(variable) => at.value(variable),
+            Reference::Nearest(name) => nearest
+                .iter()
+                .find(|(marker, _)| marker == name)
+                .and_then(|(_, level)| native_path(level)),
             Reference::Unknown(_) => None,
         };
         let resolved = variables::resolve(
@@ -168,7 +175,14 @@ impl App {
             get,
             (at.file_dir(), at.root, command.plugin_dir.as_deref()),
             at.targets.iter().map(PathBuf::as_path).chain(at.file),
-            |key| inputs.get(key).and_then(|item| item.folder.as_deref()),
+            |reference| match reference {
+                Reference::Input(key) => inputs.get(key).and_then(|item| item.folder.as_deref()),
+                Reference::Nearest(name) => nearest
+                    .iter()
+                    .find(|(marker, _)| marker == name)
+                    .map(|(_, level)| level.as_path()),
+                _ => None,
+            },
         );
         let mut config = match resolved {
             Ok(config) => config,
@@ -506,6 +520,20 @@ impl App {
             PluginTarget::Folder(_) | PluginTarget::Multiple(_) => None,
         }?;
         (!doc.is_pending()).then_some(doc)
+    }
+
+    /// 返回运行命令所用的上下文：`pinned_document` 时以命令读写的文档作为当前文档。
+    fn plugin_run_context<'a>(
+        &'a self,
+        target: PluginTarget<'a>,
+        pinned_document: bool,
+    ) -> PluginCommandContext<'a> {
+        let mut at = self.plugin_command_context_at(target);
+        if pinned_document {
+            at.document = at.io_document;
+            at.large_selection = None;
+        }
+        at
     }
 
     pub(in crate::app) fn plugin_command_context_at<'a>(

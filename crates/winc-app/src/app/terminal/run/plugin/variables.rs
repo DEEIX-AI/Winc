@@ -35,7 +35,7 @@ pub(super) fn resolve<'a, 'b>(
     mut get: impl FnMut(Reference<'_>) -> Option<String>,
     (file_dir, root, plugin_dir): (Option<&Path>, Option<&Path>, Option<&Path>),
     targets: impl Iterator<Item = &'b Path> + Clone,
-    mut input_folder: impl FnMut(&str) -> Option<&'a Path>,
+    mut folder: impl FnMut(Reference<'_>) -> Option<&'a Path>,
 ) -> Result<RunConfig, Unresolved> {
     let missing = |name: &str| Unresolved::Missing(name.to_owned());
     let mut config = run.clone();
@@ -75,7 +75,7 @@ pub(super) fn resolve<'a, 'b>(
         } else if let Some(tail) = cwd.strip_prefix("${plugin:dir}") {
             let anchor = plugin_dir.ok_or_else(|| missing("${plugin:dir}"))?;
             (anchor, anchored_tail(tail).ok_or_else(|| invalid(cwd))?)
-        } else if let Some((folder, tail)) = input_cwd_anchor(cwd, &mut input_folder) {
+        } else if let Some((folder, tail)) = cwd_anchor(cwd, &mut folder) {
             (folder, anchored_tail(tail).ok_or_else(|| invalid(cwd))?)
         } else {
             (base, cwd.as_str())
@@ -122,14 +122,18 @@ fn substitute_named(
     Ok(output)
 }
 
-fn input_cwd_anchor<'a, 'b>(
+/// 返回以输入或 `${file:nearest:<name>}` 开头的工作目录所指的目录和其后的部分。
+fn cwd_anchor<'a, 'b>(
     cwd: &'b str,
-    input_folder: &mut impl FnMut(&str) -> Option<&'a Path>,
+    folder: &mut impl FnMut(Reference<'_>) -> Option<&'a Path>,
 ) -> Option<(&'a Path, &'b str)> {
-    let rest = cwd.strip_prefix("${input:")?;
-    let (key, tail) = rest.split_once('}')?;
-    let folder = input_folder(key)?;
-    Some((folder, tail))
+    let (before, reference) = winc_config::plugin::references(cwd).next()?;
+    let reference = reference.filter(|_| before.is_empty())?;
+    if !matches!(reference, Reference::Input(_) | Reference::Nearest(_)) {
+        return None;
+    }
+    let tail = &cwd[cwd.find('}')? + 1..];
+    Some((folder(reference)?, tail))
 }
 
 fn anchored_tail(tail: &str) -> Option<&str> {

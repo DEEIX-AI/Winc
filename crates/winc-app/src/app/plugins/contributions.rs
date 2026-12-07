@@ -80,6 +80,8 @@ pub(crate) struct PluginCommand {
     pub(in crate::app) needs_host_arch: bool,
     /// 命令引用了 `${plugin:dir}` 时为插件所在的目录，命令只能在本机运行。
     pub(in crate::app) plugin_dir: Option<PathBuf>,
+    /// `${file:nearest:<name>}` 引用的名称，运行前在后台查找。
+    pub(in crate::app) nearest: Vec<String>,
     /// 命令的显示条件，清单中没有写 `when` 时为 `None`。
     pub(in crate::app) when: Option<interface::Conditions>,
     /// `runOnSave` 的条件，没有声明时为 `None`。
@@ -338,7 +340,7 @@ impl Contributions {
                                 reference,
                                 Reference::Context(
                                     ContextVariable::FilePath | ContextVariable::FileDir
-                                )
+                                ) | Reference::Nearest(_)
                             )
                         }),
                         needs_name: command_references(command).any(|reference| {
@@ -377,6 +379,14 @@ impl Contributions {
                                 reference == Reference::Context(ContextVariable::PluginDir)
                             })
                             .then(|| installed.folder.clone()),
+                        nearest: command_references(command)
+                            .filter_map(|reference| match reference {
+                                Reference::Nearest(name) => Some(name.to_owned()),
+                                _ => None,
+                            })
+                            .collect::<std::collections::BTreeSet<_>>()
+                            .into_iter()
+                            .collect(),
                     });
                 }
             }

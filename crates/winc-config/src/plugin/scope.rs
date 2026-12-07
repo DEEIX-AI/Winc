@@ -29,6 +29,14 @@ pub(super) enum ToolKind {
     Formatter,
 }
 
+/// 是否是 `${file:nearest:<name>}` 可查找的名称：单个文件或目录名。
+fn valid_marker(name: &str) -> bool {
+    !name.is_empty()
+        && !matches!(name, "." | "..")
+        && !name.contains(['/', '\\'])
+        && !name.chars().any(char::is_control)
+}
+
 impl Scope<'_> {
     /// 返回键为 `key` 的设置。
     pub fn setting(&self, key: &str) -> Option<&Setting> {
@@ -55,6 +63,12 @@ impl Scope<'_> {
                     None => return Err(mark(Reason::UnknownInput(key.to_owned()))),
                 },
                 Reference::Context(_) => false,
+                Reference::Nearest(name) => {
+                    if !valid_marker(name) {
+                        return Err(mark(Reason::BadNearest(name.to_owned())));
+                    }
+                    false
+                }
                 Reference::Unknown(_) => {
                     return Err(mark(Reason::UnknownVariable(written(reference))));
                 }
@@ -81,7 +95,7 @@ impl Scope<'_> {
                 Reference::Unknown(_) => {
                     return Err(mark(Reason::UnknownVariable(written(reference))));
                 }
-                Reference::Input(_) | Reference::Context(_) => {
+                Reference::Input(_) | Reference::Context(_) | Reference::Nearest(_) => {
                     let name = written(reference);
                     return Err(mark(match kind {
                         ToolKind::Formatter => Reason::ToolVariable(name),

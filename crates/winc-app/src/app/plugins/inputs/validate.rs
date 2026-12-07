@@ -44,7 +44,7 @@ pub(in crate::app::plugins) fn input_default(
                 Reference::Setting(key) => settings.get(key).cloned(),
                 Reference::Context(ContextVariable::SelectionText) => None,
                 Reference::Context(variable) => context.value(variable),
-                Reference::Input(_) | Reference::Unknown(_) => None,
+                Reference::Input(_) | Reference::Nearest(_) | Reference::Unknown(_) => None,
             })
             .unwrap_or_default()
         },

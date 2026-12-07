@@ -299,6 +299,8 @@ pub(crate) enum Reason {
     DirectArguments(String),
     /// 权限引用了 `${plugin:dir}` 之外的变量。
     PermissionVariable(String),
+    /// `${file:nearest:<name>}` 中的名称不是单个文件或目录名。
+    BadNearest(String),
     /// 按系统取值的对象中有系统名称之外的键。
     BadPlatformKey(String),
     /// 按系统取值的对象缺少某个系统的值，也没有 `default`。
@@ -723,6 +725,11 @@ impl Reason {
                 value = quoted(platform)
             ),
             Self::UnusedPlatformValue => t!("config-plugin-unused-platform-value", key = key),
+            Self::BadNearest(value) => t!(
+                "config-plugin-bad-nearest",
+                key = key,
+                value = quoted(value)
+            ),
             Self::PermissionVariable(value) => t!(
                 "config-plugin-permission-variable",
                 key = key,

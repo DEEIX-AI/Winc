@@ -675,6 +675,9 @@ impl App {
                 self.answer_plugin_command_overwrite(id, choice);
             }
             UserEvent::PluginCommandConfirmed(run) => self.answer_plugin_command_confirm(run),
+            UserEvent::PluginNearest(done) => {
+                self.receive_plugin_nearest(*done);
+            }
             UserEvent::FolderItem(path) => self.open_path(&path),
             // 提示框对应的窗口可能已经关闭：找不到目标窗口时不打开。
             UserEvent::FocusFolder(path) => _ = self.focus_window_with(&path),

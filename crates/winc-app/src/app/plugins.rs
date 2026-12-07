@@ -27,6 +27,7 @@ mod install;
 mod interface;
 mod key_rows;
 mod locales;
+pub(crate) mod nearest;
 mod platforms;
 pub(in crate::app) mod problems;
 pub(crate) mod save_commands;

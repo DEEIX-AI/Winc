@@ -72,6 +72,10 @@ pub(crate) struct SaveCommands {
     saving_for: Option<PendingCommand>,
     /// 等待用户回答的运行确认。
     pub(super) confirming: Option<super::confirm::PendingConfirm>,
+    /// 等待查找最近目录的命令。
+    pub(super) nearest: Option<super::nearest::PendingNearest>,
+    /// 查找得到、交给下一次展开命令使用的最近目录。
+    pub(super) nearest_values: Option<super::nearest::NearestValues>,
     #[cfg(test)]
     pub(in crate::app) background: VecDeque<super::background::TestBackgroundCommand>,
 }

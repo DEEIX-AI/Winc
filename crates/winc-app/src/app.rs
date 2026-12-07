@@ -324,6 +324,8 @@ pub enum UserEvent {
     PluginCommandOverwrite(DocumentId, OverwriteChoice),
     /// 用户已回答插件命令的运行确认，参数为是否运行。
     PluginCommandConfirmed(bool),
+    /// 已在后台查找插件命令引用的最近目录。
+    PluginNearest(Box<plugins::nearest::NearestFound>),
     /// 用户确认放弃未保存的修改，按指定编码重新打开文档。
     ReopenEncoding(DocumentId, winc_editor::Encoding),
     /// 用户确认放弃未保存的修改，改按十六进制查看文档。
