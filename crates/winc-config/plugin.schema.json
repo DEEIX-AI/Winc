@@ -130,7 +130,7 @@
               "const": "process"
             },
             "command": {
-              "description": "Program name without a path, such as zig, or a file in the plugin folder, such as ${plugin:dir}/scripts/build.sh.",
+              "description": "Program name without a path, such as zig, which covers only that name looked up in PATH, or a file in the plugin folder, such as ${plugin:dir}/scripts/build.sh. A command that names a program by path needs \"process\" or a plugin file permission.",
               "type": "string",
               "pattern": "^(?:[^\\s/\\\\$]+|\\$\\{plugin:dir\\}/[^\\\\]+)$"
             },
@@ -505,14 +505,14 @@
           ]
         },
         "cwd": {
-          "description": "Working folder, relative to the project root, ${file:dir} or ${project:root}. null uses the default. An object gives a value per system.",
+          "description": "Working folder: a relative path, or a path that starts with ${file:dir}, ${project:root}, ${plugin:dir} or ${file:nearest:<name>}. null uses the default. An object gives a value per system.",
           "anyOf": [
             { "type": ["string", "null"] },
             { "$ref": "#/$defs/platformCwd" }
           ]
         },
         "env": {
-          "description": "Environment variables for the program. An object of objects keyed by system gives variables per system.",
+          "description": "Environment variables for the program. Values cannot use ${plugin:dir}. Variables that change how programs are found or loaded, such as PATH, LD_PRELOAD or NODE_OPTIONS, need the \"process\" permission. An object of objects keyed by system gives variables per system.",
           "anyOf": [
             { "type": "object", "additionalProperties": { "type": "string" } },
             { "$ref": "#/$defs/platformEnv" }
