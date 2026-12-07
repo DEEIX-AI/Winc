@@ -466,11 +466,7 @@ impl App {
                 }
             }
             Target::Snippet(id) if self.can_insert_plugin_snippet() => {
-                let body = self
-                    .contributions()
-                    .and_then(|all| all.snippets.names.get(&id))
-                    .map(|(_, body)| body.clone());
-                if let Some(body) = body {
+                if let Some(body) = self.named_snippet_body(&id) {
                     self.dismiss_lsp_completion();
                     self.focus = Focus::Editor;
                     self.insert_parsed_snippet(&body.0, None, Vec::new());
@@ -633,7 +629,7 @@ impl App {
                     .and_then(|menu| self.plugin_menu_target(&menu.target))
                     .and_then(|(at, _)| self.interface_command(*index, at))
                     .map_or("", |index| all.commands[index].command.run.name.as_str()),
-                Target::Snippet(id) => all.snippets.names[id].0.as_str(),
+                Target::Snippet(id) => all.snippets.names[id].name.as_str(),
                 Target::Dialog(index) => all
                     .dialogs
                     .get(*index)

@@ -786,6 +786,7 @@ settings-plugin-snippet-json = Invalid JSON object
 settings-plugin-snippet-size = Snippet file exceeds { $limit } bytes
 settings-plugin-snippet-fields = { $file }: Snippet “{ $name }” needs a valid prefix and body and valid optional fields
 settings-plugin-snippet-body = { $file }: Invalid body in snippet “{ $name }”
+settings-plugin-snippet-duplicate = Snippet “{ $name }” is defined more than once for { $language }. Only the first is used.
 settings-plugin-invalid-inline-snippet = Invalid snippet body for shortcut { $key }
 settings-plugin-interface-target = Unknown command { $command } in { $field }.
 settings-plugin-button-limit = A plugin can add at most { $limit } buttons to each bar. { $title } was skipped.

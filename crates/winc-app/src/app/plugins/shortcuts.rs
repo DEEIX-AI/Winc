@@ -87,10 +87,18 @@ impl Bindings {
     }
 }
 
+/// 快捷键插入的片段：内联片段的正文，或按文档语言选取正文的命名片段。
+#[derive(Debug, PartialEq)]
+enum KeyBody {
+    Inline(SnippetBody),
+    /// 命名片段的标识 `snippet:<插件标识>.<名称>`。
+    Named(String),
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Shortcuts {
     keys: HashMap<Stroke, Bindings>,
-    bodies: Vec<SnippetBody>,
+    bodies: Vec<KeyBody>,
     /// 与 `bodies` 一一对应：用户为命名片段指定的键只在这些语言的文档中插入，`None` 表示不限。
     body_languages: Vec<Option<BTreeSet<&'static str>>>,
     /// 写了 `when` 的条目预先整理好的条件，按键时只比较，不读取文件。
@@ -141,11 +149,8 @@ impl Shortcuts {
                         (target, command.as_str())
                     }
                     KeybindingTarget::NamedSnippet(name) => {
-                        let target = active
-                            .snippets
-                            .names
-                            .get(name)
-                            .map(|(_, body)| out.add_body(body, None));
+                        let target = (active.snippets.names.contains_key(name))
+                            .then(|| out.add_body(KeyBody::Named(name.clone()), None));
                         (target, name.as_str())
                     }
                     KeybindingTarget::InlineSnippet(_) => {
@@ -153,7 +158,7 @@ impl Shortcuts {
                             continue;
                         };
                         (
-                            Some(out.add_body(body, None)),
+                            Some(out.add_body(KeyBody::Inline(body.clone()), None)),
                             t!("completion-kind-snippet"),
                         )
                     }
@@ -259,14 +264,14 @@ impl Shortcuts {
                 Resolved::Command(index) => PluginKey::Command(index),
                 Resolved::Dialog(index) => PluginKey::Dialog(index),
                 Resolved::Snippet => {
-                    let Some((_, body)) = active.snippets.names.get(*id) else {
+                    if !active.snippets.names.contains_key(*id) {
                         continue;
-                    };
+                    }
                     let languages = (active.snippets.scopes.get(*id))
                         .map(|(_, languages)| languages)
                         .filter(|languages| !languages.contains("*"))
                         .cloned();
-                    self.add_body(body, languages)
+                    self.add_body(KeyBody::Named((*id).to_owned()), languages)
                 }
             };
             for &keys in keys {
@@ -290,14 +295,10 @@ impl Shortcuts {
             .is_some_and(|bindings| bindings.global.iter().any(|b| b.second == second))
     }
 
-    /// 记下片段正文，`languages` 是用户指定的键可以插入该片段的语言。
-    fn add_body(
-        &mut self,
-        body: &SnippetBody,
-        languages: Option<BTreeSet<&'static str>>,
-    ) -> PluginKey {
+    /// 记下快捷键插入的片段，`languages` 是用户指定的键可以插入该片段的语言。
+    fn add_body(&mut self, body: KeyBody, languages: Option<BTreeSet<&'static str>>) -> PluginKey {
         let index = self.bodies.len();
-        self.bodies.push(body.clone());
+        self.bodies.push(body);
         self.body_languages.push(languages);
         PluginKey::Snippet(index)
     }
@@ -432,10 +433,12 @@ impl App {
     }
 
     pub(in crate::app) fn run_plugin_snippet(&mut self, index: usize) -> bool {
-        let Some(body) = self
-            .contributions()
-            .and_then(|active| active.shortcuts.bodies.get(index))
-            .cloned()
+        let Some(body) =
+            self.contributions()
+                .and_then(|active| match active.shortcuts.bodies.get(index)? {
+                    KeyBody::Inline(body) => Some(body.clone()),
+                    KeyBody::Named(id) => self.named_snippet_body(id),
+                })
         else {
             return false;
         };

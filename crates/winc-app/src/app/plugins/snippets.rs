@@ -174,9 +174,31 @@ fn load_file(
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct SnippetIndex {
     languages: BTreeMap<&'static str, Bucket>,
-    pub(super) names: BTreeMap<String, (String, SnippetBody)>,
+    /// 命名片段，键为 `snippet:<插件标识>.<名称>`。
+    pub(super) names: BTreeMap<String, NamedSnippet>,
     /// 命名片段所属的插件标识和适用的语言，键与 `names` 相同，语言含 `*` 时适用于所有语言。
     pub(super) scopes: BTreeMap<String, (String, BTreeSet<&'static str>)>,
+}
+
+/// 一个命名片段在各语言中的正文。
+#[derive(Debug, PartialEq)]
+pub(super) struct NamedSnippet {
+    /// 片段名称。
+    pub(super) name: String,
+    /// 各组语言及其正文，各组的语言互不相同，含 `*` 的一组适用于所有语言。
+    bodies: Vec<(BTreeSet<&'static str>, SnippetBody)>,
+}
+
+impl NamedSnippet {
+    /// 返回在语言 `language` 中使用的正文：语言相符的一组，否则为适用于所有语言的一组。
+    pub(super) fn body(&self, language: Option<&str>) -> Option<&SnippetBody> {
+        let of = |id: &str| {
+            (self.bodies.iter())
+                .find(|(languages, _)| languages.contains(id))
+                .map(|(_, body)| body)
+        };
+        language.and_then(of).or_else(|| of("*"))
+    }
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -286,26 +308,38 @@ impl SnippetIndex {
                 continue;
             }
             let id = format!("snippet:{plugin}.{}", snippet.name);
-            let scope = self
-                .scopes
+            let named = self
+                .names
                 .entry(id.clone())
-                .or_insert_with(|| (plugin.to_owned(), BTreeSet::new()));
-            match self.names.entry(id) {
-                std::collections::btree_map::Entry::Vacant(name) => {
-                    scope.1.extend(added);
-                    name.insert((snippet.name.to_string(), snippet.body.clone()));
+                .or_insert_with(|| NamedSnippet {
+                    name: snippet.name.clone(),
+                    bodies: Vec::new(),
+                });
+            let mut fresh = BTreeSet::new();
+            for language in added {
+                match (named.bodies.iter()).find(|(languages, _)| languages.contains(language)) {
+                    Some((_, body)) if *body != snippet.body => problems.push(t!(
+                        "settings-plugin-snippet-duplicate",
+                        name = snippet.name.as_str(),
+                        language = language
+                    )),
+                    Some(_) => {}
+                    None => {
+                        fresh.insert(language);
+                    }
                 }
-                std::collections::btree_map::Entry::Occupied(name)
-                    if name.get().1 != snippet.body =>
-                {
-                    problems.push(t!(
-                        "settings-plugin-conflict",
-                        field = "snippets",
-                        target = name.key().as_str()
-                    ));
-                }
-                _ => scope.1.extend(added),
             }
+            match (named.bodies.iter_mut()).find(|(_, body)| *body == snippet.body) {
+                Some((languages, _)) => languages.extend(&fresh),
+                None if !fresh.is_empty() => {
+                    named.bodies.push((fresh.clone(), snippet.body.clone()));
+                }
+                None => {}
+            }
+            (self.scopes.entry(id))
+                .or_insert_with(|| (plugin.to_owned(), BTreeSet::new()))
+                .1
+                .extend(fresh);
         }
     }
 
@@ -353,6 +387,16 @@ impl App {
         })
     }
 
+    /// 返回命名片段 `id` 在当前文档的语言中插入的正文。没有适用于该语言的正文时返回 `None`。
+    pub(super) fn named_snippet_body(&self, id: &str) -> Option<SnippetBody> {
+        let language = self
+            .editor
+            .active()
+            .map(|doc| doc.highlighter.language().id);
+        let named = self.contributions()?.snippets.names.get(id)?;
+        named.body(language).cloned()
+    }
+
     pub(in crate::app) fn snippets_for_language(&self, language: &str) -> bool {
         self.contributions().is_some_and(|active| {
             active
@@ -394,5 +438,65 @@ impl App {
             .into_iter()
             .flat_map(|(active, doc)| active.snippets.buckets(doc.highlighter.language().id))
             .flat_map(|bucket| &bucket.entries)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn catalog_entry(language: &str, body: &str) -> CatalogEntry {
+        let snippet = Arc::new(SnippetEntry {
+            name: "Main".to_owned(),
+            description: String::new(),
+            plugin: Arc::from("C/C++"),
+            prefix_label: "main".to_owned(),
+            picker_detail: "main".to_owned(),
+            prefixes: vec!["main".to_owned()],
+            body: SnippetBody(Arc::new(Snippet::parse_checked(body).unwrap())),
+        });
+        CatalogEntry {
+            snippet,
+            language: Arc::from(language),
+            scope: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn named_snippet_keeps_one_body_per_language() {
+        let catalog = CatalogSnippets {
+            entries: vec![
+                catalog_entry("c", "int main(void) {}"),
+                catalog_entry("cpp", "int main() {}"),
+                catalog_entry("c", "void main() {}"),
+            ],
+            ..CatalogSnippets::default()
+        };
+        let mut index = SnippetIndex::default();
+        let mut problems = Vec::new();
+        let source = Arc::from("C/C++");
+        index.add(
+            &catalog,
+            "winc.c-cpp",
+            &source,
+            winc_syntax::by_id,
+            &mut problems,
+        );
+        let duplicate = t!(
+            "settings-plugin-snippet-duplicate",
+            name = "Main",
+            language = "c"
+        );
+        assert_eq!(problems, [duplicate]);
+
+        let named = &index.names["snippet:winc.c-cpp.Main"];
+        let body = |language| named.body(Some(language));
+        assert_eq!(body("c"), Some(&catalog.entries[0].snippet.body));
+        assert_eq!(body("cpp"), Some(&catalog.entries[1].snippet.body));
+        assert_eq!(body("python"), None);
+        assert_eq!(
+            index.scopes["snippet:winc.c-cpp.Main"].1,
+            BTreeSet::from(["c", "cpp"])
+        );
     }
 }

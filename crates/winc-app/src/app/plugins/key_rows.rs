@@ -227,7 +227,7 @@ pub(super) fn collect<'a>(
         } else if let Some(&index) = active.dialog_ids.get(target) {
             active.dialogs[index].dialog.title.clone()
         } else {
-            (active.snippets.names.get(target)).map_or_else(String::new, |(name, _)| name.clone())
+            (active.snippets.names.get(target)).map_or_else(String::new, |named| named.name.clone())
         }
     };
     let keys_for = |target: &str| -> Vec<Keys> {
