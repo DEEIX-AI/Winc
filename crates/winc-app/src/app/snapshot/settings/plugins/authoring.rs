@@ -1,4 +1,4 @@
-//! 命令行 `winc plugin check` 与 `winc plugin pack` 的测试。
+//! 命令行 `winc plugin check`、`winc plugin pack` 与 `winc plugin import-vscode` 的测试。
 
 use winc_backend::fs;
 use winc_preview::zip::Archive;
@@ -181,5 +181,111 @@ fn plugin_pack_is_reproducible_and_installs_through_the_installer() {
         assert_eq!(err.trim_end(), refused);
         assert!(!fs::exists(dir.join("third.zip")));
     }
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
+fn plugin_import_vscode_converts_snippets_languages_and_themes_into_a_valid_plugin() {
+    let dir = search_folder("plugin-cli-import");
+    let folder = dir.join("ext");
+    fs::create_dir_all(folder.join("snippets")).unwrap();
+    fs::create_dir_all(folder.join("themes")).unwrap();
+    let manifest = r#"{
+  "name": "Acme-Lang", "publisher": "Acme", "displayName": "%display%", "version": "1.4.2",
+  "contributes": {
+    "languages": [
+      {"id": "acmelang", "aliases": ["Acme"], "extensions": [".acme"],
+       "configuration": "./language-configuration.json"},
+      {"id": "shellscript", "extensions": [".acmesh"]}
+    ],
+    "snippets": [{"language": "acmelang", "path": "./snippets/acme.json"}],
+    "themes": [{"label": "Acme Night", "uiTheme": "vs-dark", "path": "./themes/night.json"}],
+    "grammars": [{"language": "acmelang", "path": "./acme.tmLanguage.json"}]
+  }
+}"#;
+    let configuration = r#"{
+  // 注释
+  "comments": {"lineComment": "//", "blockComment": ["/*", "*/"]},
+  "brackets": [["{", "}"]],
+  "autoClosingPairs": [{"open": "'", "close": "'"}],
+  "indentationRules": {"increaseIndentPattern": "^.*:\\s*$"},
+}"#;
+    let snippets = r#"{
+  "Function": {"prefix": "fn", "body": ["fn ${1:name}() {", "\t$0", "}"]},
+  "Upper": {"prefix": "up", "body": "${1/(.*)/${1:/upcase}/u}"}
+}"#;
+    let theme = r##"{
+  "colors": {"editor.background": "#202020", "editor.selectionBackground": "#FFFFFF80"},
+  "tokenColors": [
+    {"scope": ["keyword", "storage.type"], "settings": {"foreground": "#BB9AF7"}},
+    {"scope": "keyword.control", "settings": {"foreground": "#FF79C6"}}
+  ]
+}"##;
+    for (file, text) in [
+        ("package.json", manifest),
+        ("package.nls.json", r#"{"display": "Acme Language"}"#),
+        ("language-configuration.json", configuration),
+        ("snippets/acme.json", snippets),
+        ("themes/night.json", theme),
+    ] {
+        fs::write(folder.join(file), text.as_bytes()).unwrap();
+    }
+
+    let output = dir.join("out");
+    let import = Command::ImportVscode {
+        folder: folder.clone(),
+        output: Some(output.clone()),
+    };
+    let (code, out, err) = run(&import);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    let skipped = t!(
+        "cmd-cli-plugin-import-snippet-syntax",
+        name = "Upper",
+        file = "snippets/acme.json"
+    );
+    assert!(out.lines().any(|line| line == skipped), "{out}");
+    let unconverted = t!("cmd-cli-plugin-import-not-converted", items = "grammars");
+    assert!(out.lines().any(|line| line == unconverted), "{out}");
+    let summary = t!("cmd-cli-plugin-summary", errors = 0, warnings = 0);
+    assert_eq!(out.lines().last(), Some(summary.as_str()));
+
+    let read = |file: &str| fs::read_to_string(output.join(file)).unwrap();
+    let plugin =
+        winc_config::plugin::Plugin::parse(&read("plugin.json"), winc_version::VERSION).unwrap();
+    assert_eq!(
+        (plugin.id.as_str(), plugin.name.as_str()),
+        ("acme.acme-lang", "Acme Language")
+    );
+    let language = &plugin.definitions[0].definition;
+    assert_eq!(
+        (language.id.as_str(), language.name.as_str()),
+        ("acmelang", "Acme")
+    );
+    assert_eq!(language.line_comments, ["//"]);
+    assert_eq!(language.block_comments, [("/*".into(), "*/".into())]);
+    assert_eq!(language.indent_after, ['{', ':']);
+    assert!(language.single_quotes && !language.backticks);
+    assert_eq!(plugin.languages[0].language, "shell");
+    let snippet_file = plugin.snippets[0].path.to_string_lossy().into_owned();
+    assert_eq!(plugin.snippets[0].language, "acmelang");
+    assert!(read(&snippet_file).contains("\"Function\""));
+    assert!(!read(&snippet_file).contains("\"Upper\""));
+    // 半透明的选区叠在编辑区背景上，关键字取更具体的 `keyword.control`。
+    let theme = read(&plugin.themes[0].to_string_lossy());
+    for expected in [
+        r##""card": "#202020""##,
+        r##""selection": "#909090""##,
+        r##""keyword": "#FF79C6""##,
+        r#""dark": true"#,
+    ] {
+        assert!(theme.contains(expected), "{expected}: {theme}");
+    }
+
+    // 输出目录不为空时不写入，退出码为 2。
+    let (code, _, err) = run(&import);
+    assert_eq!(code, 2);
+    let path = output.display().to_string();
+    let occupied = t!("cmd-cli-plugin-import-occupied", path = path);
+    assert_eq!(err.trim_end(), occupied);
     delete_for_test(&dir).unwrap();
 }

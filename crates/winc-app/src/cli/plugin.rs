@@ -1,4 +1,5 @@
-//! `winc plugin <命令>` 的解析：`check` 检查插件目录，`pack` 检查后打包为可安装的压缩包。
+//! `winc plugin <命令>` 的解析：`check` 检查插件目录，`pack` 检查后打包为可安装的压缩包，
+//! `import-vscode` 把 VS Code 扩展中的声明式内容转换为新的插件目录。
 //!
 //! 第一个参数是 `plugin` 且第二个参数是已知的命令或 `-h`、`--help` 时按子命令处理。当前目录中
 //! 没有名为 `plugin` 的文件或目录时，`plugin` 之后缺少命令或命令无法识别也按子命令报告错误。
@@ -26,6 +27,13 @@ pub enum Command {
         /// `-o`、`--output` 指定的压缩包路径，未给出时为当前目录中的 `<id>-<version>.zip`。
         output: Option<PathBuf>,
     },
+    /// 把 VS Code 扩展目录转换为新的插件目录，再检查转换结果。
+    ImportVscode {
+        /// VS Code 扩展目录。
+        folder: PathBuf,
+        /// `-o`、`--output` 指定的输出目录，未给出时为当前目录中的 `<发布者>.<名称>-winc`。
+        output: Option<PathBuf>,
+    },
 }
 
 /// 子命令的种类。
@@ -33,6 +41,7 @@ pub enum Command {
 enum Verb {
     Check,
     Pack,
+    ImportVscode,
 }
 
 impl Verb {
@@ -41,13 +50,14 @@ impl Verb {
         match name {
             "check" => Some(Self::Check),
             "pack" => Some(Self::Pack),
+            "import-vscode" => Some(Self::ImportVscode),
             _ => None,
         }
     }
 
     /// 是否接受 `-o`、`--output`。
     fn has_output(self) -> bool {
-        self == Self::Pack
+        matches!(self, Self::Pack | Self::ImportVscode)
     }
 }
 
@@ -55,8 +65,8 @@ impl Verb {
 ///
 /// # Errors
 ///
-/// 缺少命令、命令无法识别、出现无法识别的选项、多于一个目录或 `-o` 之后缺少文件名时，返回
-/// 面向用户的错误说明（含用法）。
+/// 缺少命令、命令无法识别、出现无法识别的选项、多于一个目录、`-o` 之后缺少文件名或
+/// `import-vscode` 缺少扩展目录时，返回面向用户的错误说明（含用法）。
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Option<Result<Command, String>> {
     let mut args = args.into_iter();
     if args.next()? != "plugin" {
@@ -120,6 +130,10 @@ fn parse_verb(verb: Verb, args: &[OsString]) -> Result<Command, String> {
     Ok(match verb {
         Verb::Check => Command::Check { folder },
         Verb::Pack => Command::Pack { folder, output },
+        Verb::ImportVscode => Command::ImportVscode {
+            folder: folder.ok_or_else(|| with_usage(t!("cmd-cli-plugin-import-needs-folder")))?,
+            output,
+        },
     })
 }
 

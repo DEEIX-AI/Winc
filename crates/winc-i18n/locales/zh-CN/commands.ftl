@@ -381,6 +381,8 @@ cmd-cli-usage =
                             检查插件目录（默认为当前目录）并列出问题
       winc plugin pack [目录] [-o 文件.zip]
                             检查插件目录并打包为 Winc 可以安装的压缩包（默认为「标识-版本.zip」）
+      winc plugin import-vscode 扩展目录 [-o 目录]
+                            将 VS Code 扩展的代码片段、语言和配色主题转换为新的插件目录（默认为「发布者.名称-winc」）
       -g, --goto 文件:行[:列]
                             与直接写「文件:行[:列]」相同，供以此写法调用编辑器的工具使用
       -d, --diff 文件1 文件2
@@ -412,8 +414,8 @@ cmd-cli-wait-folder = 「{ $path }」是目录，--wait 只能打开文件
 cmd-cli-open-failed = 无法打开「{ $path }」：{ $error }
 cmd-cli-no-such-folder = 目录不存在
 cmd-cli-event-loop-failed = 无法创建事件循环：{ $error }
-cmd-cli-plugin-needs-command = winc plugin 需要指定命令：check 或 pack
-cmd-cli-plugin-unknown-command = 无法识别的插件命令「{ $command }」，应为 check 或 pack
+cmd-cli-plugin-needs-command = winc plugin 需要指定命令：check、pack 或 import-vscode
+cmd-cli-plugin-unknown-command = 无法识别的插件命令「{ $command }」，应为 check、pack 或 import-vscode
 cmd-cli-plugin-extra-argument = 多余的参数「{ $arg }」，只能指定一个插件目录
 cmd-cli-plugin-output-needs-file = -o 需要指定文件名
 cmd-cli-plugin-not-folder = 不是目录
@@ -427,6 +429,19 @@ cmd-cli-plugin-pack-case = 「{ $file }」与「{ $other }」仅大小写不同�
 cmd-cli-plugin-pack-too-large = 插件过大，无法打包为压缩包
 cmd-cli-plugin-write-failed = 无法写入「{ $path }」：{ $error }
 cmd-cli-plugin-packed = 已将 { $count } 个文件打包到 { $path }
+cmd-cli-plugin-import-needs-folder = import-vscode 需要指定 VS Code 扩展目录
+cmd-cli-plugin-import-unreadable = 无法读取扩展目录「{ $path }」：{ $error }
+cmd-cli-plugin-import-no-manifest = package.json 不是 JSON 对象
+cmd-cli-plugin-import-outside = 不是扩展目录中的文件
+cmd-cli-plugin-import-too-large = 超过 { $limit } MiB
+cmd-cli-plugin-import-occupied = 输出目录「{ $path }」不为空
+cmd-cli-plugin-import-file-skipped = 已跳过 { $file }：{ $error }
+cmd-cli-plugin-import-snippet-syntax = 已跳过 { $file } 中的代码片段「{ $name }」：使用了 Winc 不支持的片段语法
+cmd-cli-plugin-import-snippet-fields = 已跳过 { $file } 中的代码片段「{ $name }」：前缀或正文缺失或无效
+cmd-cli-plugin-import-language = 已跳过 { $file }：语言「{ $language }」既不是内置语言，也不是扩展定义的语言
+cmd-cli-plugin-import-extension = 已跳过语言「{ $language }」的扩展名「{ $extension }」：Winc 只匹配单段扩展名
+cmd-cli-plugin-import-not-converted = 未转换：{ $items }
+cmd-cli-plugin-import-converted = 已写入 { $path }：{ $snippets } 个代码片段、{ $languages } 个语言条目、{ $themes } 个主题
 
 ## 「快捷键」页：命令的生效范围和分组
 

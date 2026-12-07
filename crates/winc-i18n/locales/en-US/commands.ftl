@@ -381,6 +381,8 @@ cmd-cli-usage =
                             Check a plugin folder (the current folder by default) and list its problems
       winc plugin pack [folder] [-o file.zip]
                             Check a plugin folder and pack it into a zip that Winc can install (id-version.zip by default)
+      winc plugin import-vscode extension-folder [-o folder]
+                            Convert a VS Code extension’s snippets, languages and color themes into a new plugin folder (publisher.name-winc by default)
       -g, --goto file:line[:col]
                             Same as file:line[:col], for tools that call the editor this way
       -d, --diff file1 file2
@@ -412,8 +414,8 @@ cmd-cli-wait-folder = “{ $path }” is a folder; --wait can only open files
 cmd-cli-open-failed = Couldn’t open “{ $path }”: { $error }
 cmd-cli-no-such-folder = The folder doesn’t exist
 cmd-cli-event-loop-failed = Couldn’t create the event loop: { $error }
-cmd-cli-plugin-needs-command = winc plugin requires a command: check or pack
-cmd-cli-plugin-unknown-command = Unknown plugin command “{ $command }”: expected check or pack
+cmd-cli-plugin-needs-command = winc plugin requires a command: check, pack or import-vscode
+cmd-cli-plugin-unknown-command = Unknown plugin command “{ $command }”: expected check, pack or import-vscode
 cmd-cli-plugin-extra-argument = Unexpected argument “{ $arg }”: give at most one plugin folder
 cmd-cli-plugin-output-needs-file = -o requires a file name
 cmd-cli-plugin-not-folder = Not a folder
@@ -437,6 +439,29 @@ cmd-cli-plugin-packed =
     { $count ->
         [one] Packed 1 file into { $path }
        *[other] Packed { $count } files into { $path }
+    }
+cmd-cli-plugin-import-needs-folder = import-vscode requires a VS Code extension folder
+cmd-cli-plugin-import-unreadable = Can’t read the extension folder “{ $path }”: { $error }
+cmd-cli-plugin-import-no-manifest = package.json isn’t a JSON object
+cmd-cli-plugin-import-outside = Not a file inside the extension folder
+cmd-cli-plugin-import-too-large = Larger than { $limit } MiB
+cmd-cli-plugin-import-occupied = The output folder “{ $path }” isn’t empty
+cmd-cli-plugin-import-file-skipped = Skipped { $file }: { $error }
+cmd-cli-plugin-import-snippet-syntax = Skipped the snippet “{ $name }” in { $file }: it uses snippet syntax that Winc doesn’t support
+cmd-cli-plugin-import-snippet-fields = Skipped the snippet “{ $name }” in { $file }: its prefix or body is missing or invalid
+cmd-cli-plugin-import-language = Skipped { $file }: the language “{ $language }” is neither built in nor defined by the extension
+cmd-cli-plugin-import-extension = Skipped the extension “{ $extension }” of the language “{ $language }”: Winc matches single-part extensions only
+cmd-cli-plugin-import-not-converted = Not converted: { $items }
+cmd-cli-plugin-import-converted =
+    Wrote { $path } with { $snippets ->
+        [one] 1 snippet
+       *[other] { $snippets } snippets
+    }, { $languages ->
+        [one] 1 language entry
+       *[other] { $languages } language entries
+    } and { $themes ->
+        [one] 1 theme
+       *[other] { $themes } themes
     }
 
 ## Keyboard Shortcuts page: command scopes and groups
