@@ -193,22 +193,23 @@ impl Command {
         }) {
             return Err(Field("args"));
         }
+        // 终端中运行的命令只接受默认的 `stdin` 与 `output`。
         let stdin = match item.get("stdin") {
             None => CommandStdin::None,
-            Some(value) if !terminal => {
-                match value.as_str().filter(|v| COMMAND_STDIN.contains(v)) {
-                    Some("none") => CommandStdin::None,
-                    Some("selection") => CommandStdin::Selection,
-                    Some("document") => CommandStdin::Document,
-                    _ => return Err(Field("stdin")),
-                }
-            }
-            Some(_) => return Err(Field("stdin")),
+            Some(value) => match value.as_str().filter(|v| COMMAND_STDIN.contains(v)) {
+                Some("none") => CommandStdin::None,
+                Some("selection") if !terminal => CommandStdin::Selection,
+                Some("document") if !terminal => CommandStdin::Document,
+                _ => return Err(Field("stdin")),
+            },
         };
         let output = match item.get("output") {
             None => CommandOutput::Notify,
-            Some(value) if !terminal => CommandOutput::parse(value).ok_or(Field("output"))?,
-            Some(_) => return Err(Field("output")),
+            Some(value) => match CommandOutput::parse(value).ok_or(Field("output"))? {
+                CommandOutput::Notify => CommandOutput::Notify,
+                _ if terminal => return Err(Field("output")),
+                output => output,
+            },
         };
         let save = match item.get("save") {
             None => CommandSave::None,
