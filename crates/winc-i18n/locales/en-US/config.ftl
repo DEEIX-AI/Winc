@@ -124,6 +124,7 @@ config-plugin-missing-choice = missing required field { $key }, expected { $valu
 config-plugin-not-one-of = { $key } is { $value }, expected { $values }
 config-plugin-unknown-key-suggest = unknown key { $key } is ignored, did you mean "{ $suggestion }"?
 config-plugin-unknown-key = unknown key { $key } is ignored, expected one of { $values }
+config-plugin-duplicate-key = { $key } appears more than once, only the last one is used
 config-plugin-bad-plugin-id = { $key } is { $value }, expected lowercase letters, digits, ".", "-" and "_", not ending with "." and not a name Windows reserves
 config-plugin-bad-id = { $key } is { $value }, expected only lowercase letters, digits, "-" and "_"
 config-plugin-dotted-id = { $key } is { $value }, but command and dialog ids cannot contain ".". Use "-" or "_" instead

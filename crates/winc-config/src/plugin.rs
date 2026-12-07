@@ -162,6 +162,12 @@ impl Plugin {
         };
         let mut report = Report::default();
         let mut plugin = Self::from_json(&root, winc_version, &mut report)?;
+        for (steps, offset) in authoring::duplicate_keys(text) {
+            report.path(&root, steps, true, Reason::DuplicateKey, false);
+            if let Some(found) = report.found.last_mut() {
+                found.spot.offset = Some(offset);
+            }
+        }
         plugin.problems = report
             .found
             .iter()

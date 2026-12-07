@@ -124,6 +124,7 @@ config-plugin-missing-choice = 缺少必需的字段{ $key }，可用的取值�
 config-plugin-not-one-of = { $key }的值 { $value } 无效，可用的取值为 { $values }
 config-plugin-unknown-key-suggest = 已忽略未知的键{ $key }，是否应为「{ $suggestion }」？
 config-plugin-unknown-key = 已忽略未知的键{ $key }，可用的键为 { $values }
+config-plugin-duplicate-key = { $key }出现了多次，只有最后一个生效
 config-plugin-bad-plugin-id = { $key }的值 { $value } 无效，插件标识只能含有小写字母、数字、.、- 与 _，不能以点号结尾，也不能是 Windows 保留的名称
 config-plugin-bad-id = { $key }的值 { $value } 无效，标识只能含有小写字母、数字、- 与 _
 config-plugin-dotted-id = { $key }的值 { $value } 含有点号，命令与对话框的标识不能含有点号，可改用 - 或 _

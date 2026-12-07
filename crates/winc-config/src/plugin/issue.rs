@@ -109,6 +109,40 @@ impl Report {
             error,
         });
     }
+
+    /// 记下位于 `steps`（从清单顶层起）的问题。位于某个贡献条目之内时按条目报告。
+    pub fn path(&mut self, root: &Json, steps: Vec<Step>, key: bool, reason: Reason, error: bool) {
+        if let [
+            Step::Key(top),
+            Step::Key(field),
+            Step::Index(index),
+            rest @ ..,
+        ] = steps.as_slice()
+            && top == "contributes"
+            && let Some(item) = root
+                .get("contributes")
+                .and_then(|value| value.get(field))
+                .and_then(Json::as_array)
+                .and_then(|items| items.get(*index))
+        {
+            let issue = Issue {
+                reason,
+                at: rest.to_vec(),
+                key,
+                needle: None,
+            };
+            let (field, index) = (field.clone(), *index);
+            self.entry(&field, index, item, issue, error);
+            return;
+        }
+        let issue = Issue {
+            reason,
+            at: steps,
+            key,
+            needle: None,
+        };
+        self.top(issue, error);
+    }
 }
 
 /// 返回条目用于说明文字的名称：标识、键、语言、路径或执行目标。没有时返回 `None`。
@@ -171,6 +205,8 @@ pub(crate) enum Reason {
     NotOneOf(String, &'static [&'static str]),
     /// 未知的键，可能给出拼写相近的键。
     UnknownKey(Option<&'static str>, &'static [&'static str]),
+    /// 键在同一对象中出现多次。
+    DuplicateKey,
     /// 命令或对话框的标识无效。
     BadId(String),
     /// 命令或对话框的标识含有点号。
@@ -494,6 +530,7 @@ impl Reason {
                 key = key,
                 values = list(allowed.iter().copied())
             ),
+            Self::DuplicateKey => t!("config-plugin-duplicate-key", key = key),
             Self::BadId(value) => t!("config-plugin-bad-id", key = key, value = quoted(value)),
             Self::DottedId(value) => {
                 t!("config-plugin-dotted-id", key = key, value = quoted(value))

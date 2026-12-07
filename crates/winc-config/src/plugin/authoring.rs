@@ -5,6 +5,8 @@
 
 use std::ops::Range;
 
+use super::issue::Step;
+
 mod check;
 mod complete;
 mod schema;
@@ -76,6 +78,40 @@ pub fn declares_schema(text: &str) -> bool {
         .as_ref()
         .and_then(|root| root.get("$schema")?.as_str().map(str::to_owned))
         .is_some_and(|url| url.ends_with(SCHEMA_FILE))
+}
+
+/// 返回清单中被后面同名键覆盖的键：路径从清单顶层起，另附键在文字中的字节位置。
+///
+/// 被覆盖的值不会读取，因此不进入其内部查找。
+pub(crate) fn duplicate_keys(text: &str) -> Vec<(Vec<Step>, usize)> {
+    let mut out = Vec::new();
+    if let Some(root) = tree::parse(text) {
+        collect_duplicates(&root, &mut Vec::new(), &mut out);
+    }
+    out
+}
+
+fn collect_duplicates(node: &tree::Node, path: &mut Vec<Step>, out: &mut Vec<(Vec<Step>, usize)>) {
+    if let Some(members) = node.members() {
+        for (index, member) in members.iter().enumerate() {
+            path.push(Step::Key(member.key.clone()));
+            if members[index + 1..]
+                .iter()
+                .any(|later| later.key == member.key)
+            {
+                out.push((path.clone(), member.key_start));
+            } else if let Some(value) = &member.value {
+                collect_duplicates(value, path, out);
+            }
+            path.pop();
+        }
+    } else if let Some(items) = node.items() {
+        for (index, item) in items.iter().enumerate() {
+            path.push(Step::Index(index));
+            collect_duplicates(item, path, out);
+            path.pop();
+        }
+    }
 }
 
 /// 字节位置与行列的换算。
