@@ -540,6 +540,7 @@ impl App {
     pub(super) fn plugin_search_changed(&mut self) {
         let listed = &mut self.settings.listed;
         listed.plugin_filter = self.settings.plugin_query.text().trim().to_lowercase();
+        listed.sort_installed();
         listed.refresh_plugin_filter();
         self.hits.community_urls.clear();
         self.settings.selected = Setting::PluginSearch;
@@ -656,6 +657,8 @@ impl App {
         self.reset_blink();
         self.request_redraw();
         if page == SettingsPage::Plugins {
+            self.settings.listed.sort_installed();
+            self.settings.listed.refresh_plugin_filter();
             self.plugin_updates_page_opened();
             self.look_up_github_token();
             self.community_page_opened();

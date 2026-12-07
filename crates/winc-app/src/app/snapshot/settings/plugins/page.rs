@@ -82,20 +82,29 @@ fn plugin_settings_row_navigation_and_header_menu() {
     assert_eq!(app.settings.listed.plugin_page, None);
     assert_eq!(app.settings.scroll, scroll);
 
-    app.settings.selected = Setting::Plugin(1);
+    // 开启的插件排在前面。切换开关后各行留在原处，重新打开插件页时才重新排列。
+    assert_eq!(app.settings.listed.installed_order, [2, 0, 1]);
+    app.settings.selected = Setting::Plugin(2);
     assert!(app.settings_named_key(NamedKey::Tab));
-    assert_eq!(app.settings.selected, Setting::Plugin(2));
+    assert_eq!(app.settings.selected, Setting::Plugin(0));
+    app.settings.selected = Setting::Plugin(2);
+    let top = |app: &App| app.settings_layout().row(Setting::Plugin(2)).unwrap().row.y;
+    let y = top(&app);
     assert!(app.settings_named_key(NamedKey::Space));
     assert!(!app.switch_on(Setting::Plugin(2)));
+    assert_eq!(top(&app), y);
     assert_eq!(app.settings.listed.plugin_page, None);
     click_part(&mut app, SettingsPart::Switch(Setting::Plugin(2)));
     assert!(app.switch_on(Setting::Plugin(2)));
     assert_eq!(app.settings.listed.plugin_page, None);
 
+    app.settings.selected = Setting::Plugin(1);
     app.pointer.modifiers = ModifiersState::SHIFT;
     assert!(app.settings_named_key(NamedKey::Tab));
-    assert_eq!(app.settings.selected, Setting::Plugin(1));
+    assert_eq!(app.settings.selected, Setting::Plugin(0));
     app.pointer.modifiers = ModifiersState::empty();
+    assert!(app.settings_named_key(NamedKey::Tab));
+    assert_eq!(app.settings.selected, Setting::Plugin(1));
     let scroll = app.settings.scroll;
     assert!(app.settings_named_key(NamedKey::Enter));
     assert_eq!(app.settings.listed.plugin_page, Some(1));

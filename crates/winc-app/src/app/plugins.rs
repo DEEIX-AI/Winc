@@ -684,6 +684,7 @@ impl App {
         let mut page = crate::layout::PluginPageRow {
             name: plugin.name().to_owned(),
             status: current.label().to_owned(),
+            on: current == PluginStatus::On,
             docs: plugin.docs.kinds(),
             ..Default::default()
         };
@@ -787,10 +788,18 @@ impl App {
                 pages.push(page);
             }
         }
-        self.settings.listed.plugins = count;
-        self.settings.listed.plugin_details = summaries;
-        self.settings.listed.plugin_detail_text = details;
-        self.settings.listed.plugin_details_page = pages;
+        let identity = |row: &crate::layout::PluginPageRow| (row.name.clone(), row.id.clone());
+        let listed = &mut self.settings.listed;
+        // 插件增减时重新排列，只有开关状态改变时保持原有顺序。
+        let changed =
+            !(listed.plugin_details_page.iter().map(identity)).eq(pages.iter().map(identity));
+        listed.plugins = count;
+        listed.plugin_details = summaries;
+        listed.plugin_detail_text = details;
+        listed.plugin_details_page = pages;
+        if changed {
+            listed.sort_installed();
+        }
         self.refresh_plugin_values();
     }
 

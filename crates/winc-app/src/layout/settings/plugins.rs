@@ -86,6 +86,8 @@ pub(crate) struct PluginPageRow {
     pub(crate) id: Option<String>,
     pub(crate) problems: Vec<String>,
     pub(crate) changed: bool,
+    /// 插件的开关是否开启。
+    pub(crate) on: bool,
     /// 从 Git 安装的插件是否有可用更新。
     pub(crate) update: bool,
     /// 插件目录中可以查看的说明文件和更新日志。
@@ -178,7 +180,11 @@ impl Listed {
             sections.push(plain(vec![Setting::PluginUpdateAll]));
         }
         let mut installed: Vec<_> = if self.plugin_filter.is_empty() {
-            (0..self.plugins).map(Setting::Plugin).collect()
+            self.installed_order
+                .iter()
+                .copied()
+                .map(Setting::Plugin)
+                .collect()
         } else {
             self.installed_matches
                 .iter()
@@ -242,6 +248,20 @@ impl Listed {
         Cow::Owned(t!("settings-plugin-installed-count", count = count))
     }
 
+    /// 按开关的当前状态重新排列已安装插件行。
+    ///
+    /// 只在打开插件页、搜索文字改变以及插件增减时调用。切换开关后不调用，以免行离开指针所在的位置。
+    pub(crate) fn sort_installed(&mut self) {
+        let mut order: Vec<usize> = (0..self.plugins).collect();
+        order.sort_by_key(|&index| {
+            !self
+                .plugin_details_page
+                .get(index)
+                .is_some_and(|row| row.on)
+        });
+        self.installed_order = order;
+    }
+
     pub(crate) fn refresh_plugin_filter(&mut self) {
         self.installed_matches.clear();
         self.community_matches.clear();
@@ -250,18 +270,15 @@ impl Listed {
             return;
         }
         let matches = |text: &str| text.to_lowercase().contains(query);
+        let pages = &self.plugin_details_page;
         self.installed_matches
-            .extend(
-                self.plugin_details_page
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, plugin)| {
-                        (matches(&plugin.name)
-                            || matches(&plugin.description)
-                            || plugin.id.as_deref().is_some_and(matches))
-                        .then_some(index)
-                    }),
-            );
+            .extend(self.installed_order.iter().copied().filter(|&index| {
+                pages.get(index).is_some_and(|plugin| {
+                    matches(&plugin.name)
+                        || matches(&plugin.description)
+                        || plugin.id.as_deref().is_some_and(matches)
+                })
+            }));
         if let CommunityView::Loaded(items) = &self.community {
             self.community_matches
                 .extend(items.iter().enumerate().filter_map(|(index, item)| {
@@ -347,7 +364,7 @@ impl Listed {
         let mut rows = Vec::new();
         let group_matches = named(t!("settings-plugin-remembered-title"))
             || named(t!("settings-plugin-remembered-project"));
-        for plugin in 0..self.plugins {
+        for &plugin in &self.installed_order {
             let values: Vec<_> = self
                 .plugin_value_rows(plugin)
                 .filter(|&setting| {

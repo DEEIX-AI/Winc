@@ -26,6 +26,8 @@ pub struct Listed {
     pub(crate) plugin_detail_text: Vec<String>,
     pub(crate) plugin_filter: String,
     pub(crate) installed_matches: Vec<usize>,
+    /// 已安装插件行的显示顺序：开启的插件在前，其余在后，各组内保持插件目录中的顺序。
+    pub(crate) installed_order: Vec<usize>,
     pub(crate) community_matches: Vec<usize>,
     pub(crate) community: CommunityView,
     /// 各插件设置页中「快捷键」一组列出的行。
