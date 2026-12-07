@@ -33,8 +33,6 @@ struct Binding {
     plugin: usize,
     /// 条目的 `when` 在 [`Shortcuts::conditions`] 中的位置，没有写 `when` 时为 `None`。
     when: Option<usize>,
-    /// 是否来自用户的 `keyboard.shortcuts`。
-    user: bool,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -99,7 +97,7 @@ enum KeyBody {
 pub(super) struct Shortcuts {
     keys: HashMap<Stroke, Bindings>,
     bodies: Vec<KeyBody>,
-    /// 与 `bodies` 一一对应：用户为命名片段指定的键只在这些语言的文档中插入，`None` 表示不限。
+    /// 与 `bodies` 一一对应：命名片段的键只在这些语言的文档中插入，`None` 表示不限。
     body_languages: Vec<Option<BTreeSet<&'static str>>>,
     /// 写了 `when` 的条目预先整理好的条件，按键时只比较，不读取文件。
     conditions: Vec<Conditions>,
@@ -149,8 +147,10 @@ impl Shortcuts {
                         (target, command.as_str())
                     }
                     KeybindingTarget::NamedSnippet(name) => {
-                        let target = (active.snippets.names.contains_key(name))
-                            .then(|| out.add_body(KeyBody::Named(name.clone()), None));
+                        let target = (active.snippets.names.contains_key(name)).then(|| {
+                            let languages = snippet_languages(active, name);
+                            out.add_body(KeyBody::Named(name.clone()), languages)
+                        });
                         (target, name.as_str())
                     }
                     KeybindingTarget::InlineSnippet(_) => {
@@ -229,7 +229,6 @@ impl Shortcuts {
                     target,
                     plugin: index,
                     when,
-                    user: false,
                 };
                 let mut conflict = false;
                 for platform in binding.platforms.iter() {
@@ -267,10 +266,7 @@ impl Shortcuts {
                     if !active.snippets.names.contains_key(*id) {
                         continue;
                     }
-                    let languages = (active.snippets.scopes.get(*id))
-                        .map(|(_, languages)| languages)
-                        .filter(|languages| !languages.contains("*"))
-                        .cloned();
+                    let languages = snippet_languages(active, id);
                     self.add_body(KeyBody::Named((*id).to_owned()), languages)
                 }
             };
@@ -280,7 +276,6 @@ impl Shortcuts {
                     target,
                     plugin: usize::MAX,
                     when: None,
-                    user: true,
                 };
                 let bindings = self.keys.entry(keys.0).or_default();
                 bindings.insert(keys, entry, None, &|_| false);
@@ -295,13 +290,21 @@ impl Shortcuts {
             .is_some_and(|bindings| bindings.global.iter().any(|b| b.second == second))
     }
 
-    /// 记下快捷键插入的片段，`languages` 是用户指定的键可以插入该片段的语言。
+    /// 记下快捷键插入的片段，`languages` 是可以插入该片段的语言。
     fn add_body(&mut self, body: KeyBody, languages: Option<BTreeSet<&'static str>>) -> PluginKey {
         let index = self.bodies.len();
         self.bodies.push(body);
         self.body_languages.push(languages);
         PluginKey::Snippet(index)
     }
+}
+
+/// 返回命名片段 `id` 有正文的语言，适用于所有语言时为 `None`。
+fn snippet_languages(active: &Contributions, id: &str) -> Option<BTreeSet<&'static str>> {
+    (active.snippets.scopes.get(id))
+        .map(|(_, languages)| languages)
+        .filter(|languages| !languages.contains("*"))
+        .cloned()
 }
 
 impl App {
@@ -335,7 +338,6 @@ impl App {
             second,
             target,
             when,
-            user,
             ..
         } in keys.for_language(language)
         {
@@ -369,8 +371,7 @@ impl App {
             {
                 continue;
             }
-            if user
-                && let PluginKey::Snippet(index) = target
+            if let PluginKey::Snippet(index) = target
                 && !self.snippet_language_allows(shortcuts.body_languages[index].as_ref())
             {
                 continue;
