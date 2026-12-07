@@ -665,6 +665,7 @@ impl Setting {
             | S::PluginKeysNote(_)
             | S::PluginKey(..)
             | S::PluginsEmpty
+            | S::PluginStarter(_)
             | S::CommunityLoad
             | S::CommunityNotice
             | S::CommunityRefresh

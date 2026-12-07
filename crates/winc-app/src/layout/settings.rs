@@ -427,6 +427,8 @@ pub enum Setting {
     PluginKey(usize, usize),
     /// 没有安装插件时的说明。
     PluginsEmpty,
+    /// 没有安装插件时的入门操作。
+    PluginStarter(PluginStarter),
     /// 请求加载社区插件列表。
     CommunityLoad,
     /// 社区插件列表的说明。
@@ -683,7 +685,7 @@ impl Setting {
             S::PluginDetails(_) | S::PluginRememberedEmpty(_) => return None,
             S::PluginRememberedValue(..) | S::PluginEditInputs(_) => return None,
             S::PluginForgetInputs(_) | S::PluginUpdateAll => return None,
-            S::PluginKeysNote(_) | S::PluginKey(..) => return None,
+            S::PluginKeysNote(_) | S::PluginKey(..) | S::PluginStarter(_) => return None,
             S::Plugin(_) | S::PluginsEmpty | S::CommunityLoad | S::CommunityRefresh => return None,
             S::CommunityNotice | S::CommunityStatus | S::CommunityRetry | S::CommunityPlugin(_) => {
                 return None;
@@ -889,6 +891,7 @@ impl Setting {
             Setting::PluginKeysNote(true) => t!("settings-plugin-keys-off"),
             Setting::PluginKey(..) => t!("settings-plugin-keys"),
             Setting::PluginsEmpty => t!("settings-plugins-empty"),
+            Setting::PluginStarter(starter) => starter.label(),
             Setting::CommunityLoad => t!("settings-plugin-community-load"),
             Setting::CommunityRefresh => t!("settings-plugin-community-refresh"),
             Setting::CommunityNotice | Setting::CommunityStatus | Setting::CommunityRetry => {

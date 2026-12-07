@@ -7,9 +7,9 @@ use super::{center, draw_button, draw_search_box, draw_switch, label, outline, t
 use crate::app::{App, Focus, MenuButton};
 use crate::icons;
 use crate::layout::{
-    CommunityView, Setting, SettingRow, SettingsLayout, SettingsPart, description_room,
-    plugin_detail_lines, plugin_doc_buttons, plugin_header_menu_rect, plugin_menu_rect,
-    plugin_row_menu_rect, plugin_search_rect,
+    CommunityView, PluginStarter, Setting, SettingRow, SettingsLayout, SettingsPart,
+    description_room, plugin_detail_lines, plugin_doc_buttons, plugin_header_menu_rect,
+    plugin_menu_rect, plugin_row_menu_rect, plugin_search_rect,
 };
 use crate::theme::*;
 use crate::view::{ButtonRole, draw_action_button, ellipsize, ui_text, ui_text_small};
@@ -92,6 +92,7 @@ pub(super) fn draw_plugin_row(
         Setting::CommunityPlugin(index) => {
             draw_community_plugin(app, frame, row, index, clip);
         }
+        Setting::PluginStarter(starter) => draw_starter(app, frame, row, starter, clip),
         Setting::PluginRememberedEmpty(_) => {
             draw_remembered_empty(app, frame, row, clip);
         }
@@ -254,6 +255,42 @@ fn draw_plugin(app: &App, frame: &mut Frame<'_>, row: &SettingRow, index: usize,
         draw_switch(app, frame, row, clip);
     }
     draw_plugin_menu(app, frame, index, plugin_row_menu_rect(row), clip);
+}
+
+/// 绘制没有安装插件时的一个入门操作：名称、说明与右侧的按钮。
+fn draw_starter(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: &SettingRow,
+    starter: PluginStarter,
+    clip: Rect,
+) {
+    let p = &*app.palette;
+    let x = row.row.x + SETTINGS_INSET;
+    let (top, bottom) = two_lines(Rect {
+        h: SETTINGS_ROW_TALL,
+        ..row.row
+    });
+    let room = description_room(row.row, row.control);
+    let name = ellipsize(frame, starter.label(), app.fonts.ui, room);
+    ui_text(frame, app, x, top, &name, p.text, clip);
+    let small = Font::ui(app.fonts.ui_small);
+    let lines = crate::layout::wrap_text(starter.description(), room, |s| frame.measure(small, s));
+    for (i, line) in lines.into_iter().enumerate() {
+        let at = Rect::new(x, bottom.y + i as f32 * SETTINGS_DESC_LINE, room, bottom.h);
+        ui_text_small(frame, app, x, at, line, p.text_muted, clip);
+    }
+    let hovered = app.settings.hover == Some(SettingsPart::Action(row.setting));
+    let role = ButtonRole::Normal;
+    draw_action_button(
+        app,
+        frame,
+        row.control,
+        starter.button(),
+        role,
+        true,
+        hovered,
+    );
 }
 
 /// 绘制插件列表顶部的可用更新数与「全部更新」按钮。

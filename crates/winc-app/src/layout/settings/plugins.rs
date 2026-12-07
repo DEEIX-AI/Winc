@@ -200,6 +200,11 @@ impl Listed {
         };
         if installed.is_empty() {
             installed.push(Setting::PluginsEmpty);
+            if self.plugin_filter.is_empty() {
+                installed.extend(
+                    [PluginStarter::Official, PluginStarter::Community].map(Setting::PluginStarter),
+                );
+            }
         }
         sections.push(Section {
             title: Some(t!("settings-plugin-installed")),
@@ -427,6 +432,13 @@ impl Listed {
                 let text = self.plugin_details.get(index).map_or("", String::as_str);
                 let room = description_room(row, control);
                 let lines = crate::layout::wrap_text(text, room, |line| {
+                    measure(line, SettingsText::Description)
+                });
+                Some(SETTINGS_ROW_TALL + lines.len().saturating_sub(1) as f32 * SETTINGS_DESC_LINE)
+            }
+            Setting::PluginStarter(starter) => {
+                let room = description_room(row, control);
+                let lines = crate::layout::wrap_text(starter.description(), room, |line| {
                     measure(line, SettingsText::Description)
                 });
                 Some(SETTINGS_ROW_TALL + lines.len().saturating_sub(1) as f32 * SETTINGS_DESC_LINE)

@@ -156,6 +156,9 @@ fn prepare_cloned(
 /// 临时目录内克隆仓库使用的子目录名。
 pub(super) const CLONE_DIR: &str = "repo";
 
+/// 官方插件仓库的地址。
+const OFFICIAL_PLUGINS_URL: &str = "https://github.com/Niox1337/winc-plugins";
+
 /// 克隆得到的提交号加上该提交中各子目录的树对象号。读不出树对象号时不记录，照常安装。
 fn with_trees(git: &Git, temp: &Path, commit: String, cancel: &Cancel) -> PluginTrees {
     let trees = git.plugin_trees(&temp.join(CLONE_DIR), cancel);
@@ -214,6 +217,11 @@ impl App {
         }
         let kind = FormKind::PluginGit(PluginGitForm::default());
         self.show_form_dialog(kind, TextField::default(), DialogPart::Branch);
+    }
+
+    /// 通过 Git 安装流程从官方插件仓库选择插件安装。
+    pub(in crate::app) fn install_official_plugins(&mut self) {
+        self.install_plugin_from_git_url(OFFICIAL_PLUGINS_URL);
     }
 
     /// 预填 Git 地址并立即运行已有的 Git 安装流程。

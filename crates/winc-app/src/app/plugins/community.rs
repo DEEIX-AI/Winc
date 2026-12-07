@@ -319,6 +319,24 @@ impl App {
         }
     }
 
+    /// 浏览社区插件：尚未加载或加载失败时重新加载（首次加载前先征得同意），并滚动到社区插件
+    /// 一组。
+    pub(in crate::app) fn browse_community_plugins(&mut self) {
+        let community = &self.settings.listed.community;
+        if matches!(
+            community,
+            CommunityView::NotLoaded | CommunityView::Error(_)
+        ) {
+            self.refresh_community_plugins();
+        }
+        self.settings.selected = match self.settings.listed.community {
+            CommunityView::NotLoaded => Setting::CommunityLoad,
+            _ => Setting::CommunityRefresh,
+        };
+        self.settings_scroll_into_view();
+        self.request_redraw();
+    }
+
     pub(in crate::app) fn allow_community_plugins(&mut self) {
         if self.plugins_enabled() {
             self.update_state(|state| state.community_plugins_allowed = true);
