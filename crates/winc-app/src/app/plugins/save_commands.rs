@@ -68,6 +68,8 @@ impl SaveRuns {
 #[derive(Default)]
 pub(crate) struct SaveCommands {
     waiting: HashMap<DocumentId, Vec<PendingCommand>>,
+    /// 正在同步保存文档、保存后即运行的命令。
+    saving_for: Option<PendingCommand>,
     /// 等待用户回答的运行确认。
     pub(super) confirming: Option<super::confirm::PendingConfirm>,
     #[cfg(test)]
@@ -146,7 +148,13 @@ impl App {
                 self.format_then_save(id);
                 return true;
             }
-            if !self.save_document(id, None) {
+            self.plugin_command_runs.saving_for = Some(pending);
+            let saved = self.save_document(id, None);
+            let Some(next) = self.plugin_command_runs.saving_for.take() else {
+                return false;
+            };
+            pending = next;
+            if !saved {
                 return false;
             }
         }
@@ -198,6 +206,7 @@ impl App {
             .iter()
             .filter(|entry| self.plugin_save_condition(id, &entry.when))
             .map(|entry| all.commands[entry.index].clone())
+            .filter(|command| !self.runs_after_save(id, command))
             .collect();
         for command in matches {
             self.execute_plugin_command_now(
@@ -207,6 +216,20 @@ impl App {
                 true,
             );
         }
+    }
+
+    /// 保存文档 `id` 后是否即将运行作用于该文档的 `command`：保存由这样的命令发起时，保存触发的
+    /// 同一命令不再单独运行。
+    fn runs_after_save(&self, id: DocumentId, command: &PluginCommand) -> bool {
+        let runs = &self.plugin_command_runs;
+        let waiting = runs.waiting.get(&id).into_iter().flatten();
+        runs.saving_for.iter().chain(waiting).any(|pending| {
+            pending.command.plugin_id == command.plugin_id
+                && pending.command.id == command.id
+                && self
+                    .plugin_io_document(pending.target.as_target())
+                    .is_some_and(|doc| doc.id == id)
+        })
     }
 
     pub(in crate::app) fn schedule_plugin_save_run(
