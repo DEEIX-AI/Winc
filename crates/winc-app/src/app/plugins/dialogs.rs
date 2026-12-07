@@ -534,9 +534,7 @@ impl App {
                 }
                 DialogField::Input(key, _) => {
                     if let Some(input) = plugin_dialog.inputs.get(key) {
-                        let default = input_default(input, &settings_text, &|variable| {
-                            context.value(variable)
-                        });
+                        let default = input_default(input, &settings_text, &context);
                         let field = input_field(input, saved_inputs, base_dir.as_deref(), default);
                         project_rows.push((field, row));
                         last_scope = Some(FieldScope::Project);
@@ -843,10 +841,7 @@ impl App {
         {
             let context = self.plugin_command_context_at(target.as_target());
             for (index, spec, item) in input_items {
-                let initial = initial_value(
-                    &spec,
-                    input_default(&spec, &settings_text, &|variable| context.value(variable)),
-                );
+                let initial = initial_value(&spec, input_default(&spec, &settings_text, &context));
                 new_defaults.push((index, initial.clone()));
                 if spec.remember {
                     asked.push(spec.key.clone());

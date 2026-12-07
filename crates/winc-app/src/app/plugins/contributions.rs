@@ -621,7 +621,7 @@ impl App {
     pub(super) fn plugin_contributions_changed(&mut self, old: Contributions) {
         self.prune_plugin_problems();
         let track_root = self.plugin_tracks_root();
-        if !old.interface.project_files.is_empty() != track_root
+        if old.interface.tracks_root() != track_root
             && let Some(watcher) = &self.disk.watcher
         {
             watcher.track_root_entries(track_root);

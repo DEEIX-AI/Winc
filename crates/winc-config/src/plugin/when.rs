@@ -170,7 +170,7 @@ fn value_map(value: Option<&Json>) -> Option<Option<BTreeMap<String, Vec<Json>>>
 }
 
 /// `projectFiles` 中的路径：不以 `/` 开头，不含 `\`、`.`、`..` 或空段，至多 8 段。
-fn valid_project_file(text: &str) -> bool {
+pub(super) fn valid_project_file(text: &str) -> bool {
     text.split('/').count() <= MAX_PROJECT_FILE_SEGMENTS
         && relative_path(&text.replace('*', "x")).is_some()
 }

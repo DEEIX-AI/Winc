@@ -54,7 +54,7 @@ const SAMPLE: &str = r##"{
       {"key": "flavor", "title": "Flavor", "type": "choice", "default": "a",
         "options": ["a", "b"], "optionLabels": ["A", "B"]},
       {"key": "source", "title": "Source", "type": "file", "extensions": ["rs"],
-        "required": false},
+        "default": ["src/main.rs", "src/bin/*.rs"], "required": false},
       {"key": "dir", "title": "Dir", "type": "folder"},
       {"key": "dest", "title": "Dest", "type": "saveFile", "extensions": ["txt"]},
       {"key": "password", "title": "Password", "type": "secret", "remember": false,

@@ -31,7 +31,7 @@ pub use dialogs::{
     MAX_DIALOG_FOOTER_RIGHT, MAX_DIALOGS,
 };
 pub use git::{PluginGitUrlError, valid_git_url, validate_git_url};
-pub use inputs::{Input, InputType, MAX_INPUTS};
+pub use inputs::{Input, InputType, MAX_DEFAULT_CANDIDATES, MAX_INPUTS, matches_extension};
 pub use interface::{Button, ButtonLocation, Menu, MenuLocation};
 pub use languages::{EditorDefaults, PluginLanguage};
 pub use locales::{
@@ -249,11 +249,14 @@ impl Plugin {
                             if let Some(input) = parsed {
                                 plugin.inputs.push(input);
                             } else {
-                                plugin.problems.push(t!(
-                                    "config-plugin-invalid-entry",
-                                    field = "inputs",
-                                    index = index + 1
-                                ));
+                                let problem = inputs::candidate_problem(item, "inputs", index + 1);
+                                plugin.problems.push(problem.unwrap_or_else(|| {
+                                    t!(
+                                        "config-plugin-invalid-entry",
+                                        field = "inputs",
+                                        index = index + 1
+                                    )
+                                }));
                             }
                         }
                     } else {

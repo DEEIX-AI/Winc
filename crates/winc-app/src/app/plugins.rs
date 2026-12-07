@@ -12,6 +12,7 @@ use super::*;
 
 mod authoring;
 pub(crate) mod background;
+mod candidates;
 mod choose;
 mod community;
 mod confirm;
@@ -39,6 +40,7 @@ mod syntax;
 mod updates;
 
 pub(crate) use authoring::run_command;
+pub(in crate::app) use candidates::CandidateMatches;
 pub use community::CommunityOutcome;
 #[cfg(test)]
 pub(crate) use community::github::{authorization, scrub};

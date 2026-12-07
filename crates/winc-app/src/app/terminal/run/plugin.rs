@@ -10,7 +10,8 @@ use crate::app::plugins::background::{BackgroundCommand, Destination, command_in
 use crate::app::plugins::save_commands::SaveRunKey;
 use crate::app::plugins::secrets;
 use crate::app::plugins::{
-    PluginCommand, PluginTarget, ResolvedInput, matches_platform, program_arch, program_platform,
+    CandidateMatches, PluginCommand, PluginTarget, ResolvedInput, matches_platform, program_arch,
+    program_platform,
 };
 
 mod variables;
@@ -66,7 +67,7 @@ impl App {
                     project.as_deref(),
                     base_dir.as_deref(),
                     overrides,
-                    |variable| at.value(variable),
+                    &at,
                 )
             {
                 if self
@@ -352,7 +353,7 @@ pub(in crate::app) struct PluginCommandContext<'a> {
     target: PluginTarget<'a>,
 }
 
-impl PluginCommandContext<'_> {
+impl<'a> PluginCommandContext<'a> {
     pub(in crate::app) fn platform(&self) -> Option<Platform> {
         self.platform
     }
@@ -395,6 +396,11 @@ impl PluginCommandContext<'_> {
 
     pub(in crate::app) fn root(&self) -> Option<&Path> {
         self.root
+    }
+
+    /// 返回项目目录下候选路径的检查结果，没有项目或结果尚未就绪时为 `None`。
+    pub(in crate::app) fn candidate_matches(&self) -> Option<&'a CandidateMatches> {
+        self.app.plugin_candidate_matches(self.root?)
     }
 
     pub(in crate::app) fn file_dir(&self) -> Option<&Path> {

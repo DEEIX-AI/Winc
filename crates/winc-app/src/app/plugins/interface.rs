@@ -26,6 +26,7 @@ pub(super) use bars::WindowInterface;
 pub(crate) use icons::ICON_EDGE;
 pub(crate) use icons::IconResult;
 pub(super) use icons::{Icon, load_icons};
+pub(super) use root::Listings;
 pub(crate) use root::RootEntries;
 pub(crate) use selection::LargeSelection;
 
@@ -189,10 +190,17 @@ pub(super) struct Interface {
     buttons: [Vec<BarButton>; 2],
     /// 各条件 `projectFiles` 中的全部路径。
     pub(super) project_files: BTreeSet<String>,
+    /// 各输入 `default` 中的全部候选路径。
+    pub(super) candidates: BTreeSet<super::candidates::Candidate>,
     buttons_need_selection: bool,
 }
 
 impl Interface {
+    /// 是否需要检查项目根目录下的路径。
+    pub(super) fn tracks_root(&self) -> bool {
+        !self.project_files.is_empty() || !self.candidates.is_empty()
+    }
+
     pub(super) fn collect<'a>(
         plugins: impl Iterator<Item = (usize, &'a InstalledPlugin, &'a Plugin)> + Clone,
         all: &Contributions,
@@ -233,6 +241,7 @@ impl Interface {
             }
         }
         for (index, installed, plugin) in plugins {
+            super::candidates::add_candidates(&mut out.candidates, &plugin.inputs);
             for (row, button) in plugin.buttons.iter().enumerate() {
                 let Some(target) = Target::resolve(&button.target, all) else {
                     notes[index].push(invalid("buttons", &button.target));

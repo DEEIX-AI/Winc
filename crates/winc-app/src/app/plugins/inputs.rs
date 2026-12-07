@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use winc_config::Json;
-use winc_config::plugin::{self, ContextVariable, Input, InputType};
+use winc_config::plugin::{self, Input, InputType};
 use winc_i18n::t;
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
@@ -325,7 +325,7 @@ impl App {
         project: Option<&Path>,
         base_dir: Option<&Path>,
         overrides: &BTreeMap<String, ResolvedInput>,
-        context: impl Fn(ContextVariable) -> Option<String>,
+        context: &crate::app::terminal::run::PluginCommandContext<'_>,
     ) -> Option<BTreeMap<String, ResolvedInput>> {
         let saved = self.state.plugin_inputs(project, &command.plugin_id);
         let mut resolved = BTreeMap::new();
@@ -340,7 +340,7 @@ impl App {
             }
             let value = match saved.get(&spec.key) {
                 Some(value) => value.clone(),
-                None => initial_value(spec, input_default(spec, &command.values, &context))?,
+                None => initial_value(spec, input_default(spec, &command.values, context))?,
             };
             let item = validate_json_input(spec, &value, base_dir).ok()?;
             resolved.insert(spec.key.clone(), item);
@@ -367,7 +367,7 @@ impl App {
             &command.inputs,
             project.as_deref(),
             base_dir.as_deref(),
-            |spec| input_default(spec, &command.values, &|variable| context.value(variable)),
+            |spec| input_default(spec, &command.values, &context),
         );
         for field in &mut fields {
             if let Some(item) = overrides.get(&field.spec.key) {
@@ -426,7 +426,7 @@ impl App {
             &inputs,
             project.as_deref(),
             base_dir.as_deref(),
-            |spec| input_default(spec, &settings, &|variable| context.value(variable)),
+            |spec| input_default(spec, &settings, &context),
         );
         self.show_plugin_input_dialog(
             plugin_id.to_owned(),

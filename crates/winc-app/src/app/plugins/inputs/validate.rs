@@ -8,7 +8,9 @@ use winc_config::Json;
 use winc_config::plugin::{self, ContextVariable, Input, InputType, Reference, Violation};
 use winc_i18n::t;
 
+use super::super::candidates;
 use super::{PluginFieldKind, PluginInputField, ResolvedInput, paths};
+use crate::app::terminal::run::PluginCommandContext;
 
 /// 返回未记住值时字段的初始值。没有默认值时布尔为假，选项为第一项，文本与路径为空。
 pub(in crate::app::plugins) fn initial_value(spec: &Input, default: Option<Json>) -> Option<Json> {
@@ -25,18 +27,23 @@ pub(in crate::app::plugins) fn initial_value(spec: &Input, default: Option<Json>
 }
 
 /// 返回字段当前生效的默认值，文本模板中的设置与上下文变量已展开。
+///
+/// 默认值为候选路径数组时，取项目目录下第一个有匹配的候选路径。
 pub(in crate::app::plugins) fn input_default(
     spec: &Input,
     settings: &BTreeMap<String, String>,
-    context: &impl Fn(ContextVariable) -> Option<String>,
+    context: &PluginCommandContext<'_>,
 ) -> Option<Json> {
+    if spec.default_candidates().next().is_some() {
+        return candidates::resolve(spec, context.candidate_matches());
+    }
     spec.resolve_default(
         |key| settings.get(key).cloned(),
         |template| {
             plugin::substitute(template, |reference| match reference {
                 Reference::Setting(key) => settings.get(key).cloned(),
                 Reference::Context(ContextVariable::SelectionText) => None,
-                Reference::Context(variable) => context(variable),
+                Reference::Context(variable) => context.value(variable),
                 Reference::Input(_) | Reference::Unknown(_) => None,
             })
             .unwrap_or_default()

@@ -1,15 +1,21 @@
 //! 插件声明的运行时输入及其默认值与校验。
 
+use winc_i18n::t;
+
 use crate::Json;
 
 use super::constraints::Constraints;
 use super::keys::{INPUT_TYPE_FIELDS, input_accepts};
 use super::settings::{Setting, SettingType, parse_option_labels, valid_key};
 use super::variables::{ContextVariable, Reference, references};
+use super::when::{MAX_PROJECT_FILE_SEGMENTS, valid_project_file};
 use super::{relative_path, text_field};
 
 /// 单个插件最多声明的输入字段数。
 pub const MAX_INPUTS: usize = 16;
+
+/// `file` 与 `folder` 输入的 `default` 写成数组时最多列出的候选路径数。
+pub const MAX_DEFAULT_CANDIDATES: usize = 16;
 
 /// 运行时输入字段的类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,6 +168,10 @@ impl Input {
     }
 
     fn valid_default(&self, value: &Json, settings: &[Setting]) -> bool {
+        if let Some(items) = value.as_array() {
+            return matches!(self.kind, InputType::File | InputType::Folder)
+                && candidates_problem(items).is_none();
+        }
         if let Some(key) = setting_reference(self.kind, value) {
             return settings
                 .iter()
@@ -248,6 +258,16 @@ impl Input {
             default.clone()
         };
         self.accepts_value(&value).then_some(value)
+    }
+
+    /// `default` 写成候选路径数组时按顺序返回各候选路径，否则不返回任何内容。
+    pub fn default_candidates(&self) -> impl Iterator<Item = &str> {
+        self.default
+            .as_ref()
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Json::as_str)
     }
 
     /// 返回该字段是否为文件或文件夹路径类型。
@@ -348,8 +368,66 @@ pub(super) fn parse_extensions(value: &Json) -> Option<Vec<String>> {
     Some(extensions)
 }
 
+/// 候选路径数组中的问题。
+enum CandidateProblem<'a> {
+    /// 数组为空或超过 [`MAX_DEFAULT_CANDIDATES`] 项。
+    Count,
+    /// 不是字符串或不符合 `projectFiles` 路径写法的一项。
+    Path(&'a Json),
+}
+
+/// 候选路径：符合 `projectFiles` 的路径写法，且不含变量，不以 `~` 段开头。
+fn valid_candidate(text: &str) -> bool {
+    valid_project_file(text) && !text.contains("${") && text.split('/').next() != Some("~")
+}
+
+fn candidates_problem(items: &[Json]) -> Option<CandidateProblem<'_>> {
+    if items.is_empty() || items.len() > MAX_DEFAULT_CANDIDATES {
+        return Some(CandidateProblem::Count);
+    }
+    items
+        .iter()
+        .find(|item| !item.as_str().is_some_and(valid_candidate))
+        .map(CandidateProblem::Path)
+}
+
+/// 返回 `field` 第 `index` 项（从 1 开始）候选路径数量不符时的问题文字。
+pub(super) fn candidate_count_message(field: &str, index: usize) -> String {
+    t!(
+        "config-plugin-input-candidate-count",
+        field = field,
+        index = index,
+        limit = MAX_DEFAULT_CANDIDATES
+    )
+}
+
+/// 返回 `field` 第 `index` 项（从 1 开始）候选路径 `path` 无效时的问题文字。
+pub(super) fn candidate_path_message(field: &str, index: usize, path: &Json) -> String {
+    let text = path.as_str().map_or_else(|| path.compact(), str::to_owned);
+    t!(
+        "config-plugin-input-candidate-path",
+        field = field,
+        index = index,
+        path = text.as_str(),
+        limit = MAX_PROJECT_FILE_SEGMENTS
+    )
+}
+
+/// 文件或文件夹输入的 `default` 是不合要求的候选路径数组时，返回具体的问题文字。
+pub(super) fn candidate_problem(item: &Json, field: &str, index: usize) -> Option<String> {
+    let kind = item.get("type")?.as_str()?;
+    let items = item.get("default")?.as_array()?;
+    if !matches!(kind, "file" | "folder") {
+        return None;
+    }
+    match candidates_problem(items)? {
+        CandidateProblem::Count => Some(candidate_count_message(field, index)),
+        CandidateProblem::Path(path) => Some(candidate_path_message(field, index, path)),
+    }
+}
+
 /// 检查路径的扩展名是否在 `extensions` 中，列表为空时始终通过。
-pub(super) fn matches_extension(extensions: &[String], path: &str) -> bool {
+pub fn matches_extension(extensions: &[String], path: &str) -> bool {
     if extensions.is_empty() {
         return true;
     }
@@ -371,3 +449,6 @@ fn valid_extension(ext: &str) -> bool {
         && ext == ext.to_lowercase()
         && relative_path(ext).is_some()
 }
+
+#[cfg(test)]
+mod tests;

@@ -41,6 +41,8 @@ pub(in crate::app) struct WindowInterface {
     pub(super) root_requested: Option<(PathBuf, Instant)>,
     /// 最近一次检查根目录时使用的路径模式。
     pub(super) root_patterns: BTreeSet<String>,
+    /// 最近一次检查根目录时查找的候选路径。
+    pub(super) root_candidates: BTreeSet<super::super::candidates::Candidate>,
     context: Option<ButtonContext>,
     buttons: [Vec<VisibleButton>; 2],
     tab_rects: Vec<(Rect, usize)>,
@@ -82,10 +84,11 @@ impl App {
             ui.tab_rects.clear();
             ui.masks.iter_mut().for_each(Vec::clear);
             ui.pressed = None;
-            let patterns = &plugins.active.interface.project_files;
+            let active = &plugins.active.interface;
             let root = self.editor.root();
-            if patterns.is_empty()
-                || ui.root_patterns != *patterns
+            if !active.tracks_root()
+                || ui.root_patterns != active.project_files
+                || ui.root_candidates != active.candidates
                 || ui.root_requested.as_ref().map(|(path, _)| path.as_path()) != root
             {
                 self.load_plugin_root();

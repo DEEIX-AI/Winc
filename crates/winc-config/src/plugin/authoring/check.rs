@@ -7,6 +7,7 @@ use std::ops::Range;
 use winc_i18n::t;
 
 use crate::Json;
+use crate::plugin::inputs::{candidate_count_message, candidate_path_message};
 use crate::plugin::keys::{CONTRIBUTION_FIELDS, ROOT_FIELDS};
 use crate::plugin::{MAX_DIALOG_FIELDS, MAX_DIALOG_FOOTER_RIGHT, MAX_DIALOGS, MAX_INPUTS, Plugin};
 
@@ -195,6 +196,24 @@ fn entry_targets(text: &str, field: &str, index: usize, entry: &Node, out: &mut 
     );
     push(message, span.clone(), true);
     let value_span = |key: &str| entry.get(key).map(node_span);
+    if let Some(default) = entry.get("default").filter(|_| field == "inputs")
+        && let Some(items) = default.items()
+    {
+        push(
+            candidate_count_message(field, index),
+            node_span(default),
+            true,
+        );
+        for item in items {
+            if let Some(path) = item.to_json() {
+                push(
+                    candidate_path_message(field, index, &path),
+                    node_span(item),
+                    true,
+                );
+            }
+        }
+    }
     if let Some(span) = value_span("fields") {
         let limit = MAX_DIALOG_FIELDS;
         let message = t!(
