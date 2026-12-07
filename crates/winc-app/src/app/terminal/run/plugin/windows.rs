@@ -4,12 +4,13 @@ use super::*;
 
 pub(super) fn command(line: &str, kind: ShellKind, approved: Option<&str>) -> Option<String> {
     let line = line.trim_start();
-    let line = if kind == ShellKind::PowerShell {
-        line.strip_prefix('&')
+    let line = match kind {
+        ShellKind::PowerShell => line
+            .strip_prefix('&')
             .filter(|tail| tail.starts_with(char::is_whitespace))
-            .map_or(line, str::trim_start)
-    } else {
-        line
+            .map_or(line, str::trim_start),
+        ShellKind::Nu => line.strip_prefix('^').unwrap_or(line),
+        _ => line,
     };
     let (program, tail) = if let Some(delimiter @ ('\'' | '"')) = line.chars().next() {
         let (program, tail) = line[1..].split_once(delimiter)?;
@@ -40,6 +41,7 @@ pub(super) fn command(line: &str, kind: ShellKind, approved: Option<&str>) -> Op
             format!("& $( {LOOKUP} {literal} {missing} ){tail}")
         }
         ShellKind::Cmd => format!("{}{tail}", quote(&program, kind)),
+        ShellKind::Nu => format!("^{}{tail}", quoted(&program, kind)),
         _ => format!("{}{tail}", quoted(&program, kind)),
     };
     Some(line)

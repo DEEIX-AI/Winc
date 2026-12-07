@@ -113,12 +113,18 @@ fn shell_command<'a>(
             } else if match kind {
                 ShellKind::PowerShell => c == '`' && delimiter != Some('\''),
                 ShellKind::Posix | ShellKind::Wsl => c == '\\' && delimiter != Some('\''),
+                ShellKind::Fish => c == '\\',
+                ShellKind::Nu => c == '\\' && delimiter == Some('"'),
                 ShellKind::Cmd => c == '^' && delimiter.is_none(),
             } {
                 escaped = true;
             } else if delimiter == Some(c) {
                 delimiter = None;
-            } else if delimiter.is_none() && (c == '"' || c == '\'' && kind != ShellKind::Cmd) {
+            } else if delimiter.is_none()
+                && (c == '"'
+                    || c == '\'' && kind != ShellKind::Cmd
+                    || c == '`' && kind == ShellKind::Nu)
+            {
                 delimiter = Some(c);
             }
         }
@@ -143,13 +149,14 @@ fn shell_command<'a>(
             }
         }
     }
-    // PowerShell 把以引号开头的第一个词当作字符串求值，前面加调用运算符 `&` 才作为程序运行。
+    // PowerShell 和 Nushell 中以引号开头的第一个词前加调用运算符（`&`、`^`），使它作为程序运行。
     let head = result.trim_start();
-    if kind == ShellKind::PowerShell
-        && head.starts_with(|c| matches!(c, '\'' | '"' | '\u{2018}'..='\u{201e}'))
-    {
-        result.insert_str(result.len() - head.len(), "& ");
-    }
+    let call = match head.chars().next() {
+        Some('\'' | '"' | '\u{2018}'..='\u{201e}') if kind == ShellKind::PowerShell => "& ",
+        Some('\'' | '"') if kind == ShellKind::Nu => "^",
+        _ => "",
+    };
+    result.insert_str(result.len() - head.len(), call);
     Some(result)
 }
 
@@ -167,6 +174,9 @@ fn push_shell_value(
             result.push_str(value);
             result.push('"');
         }
+        (ShellKind::Nu, Some('"')) => result.push_str(&nu_double(value)),
+        (ShellKind::Nu, Some(delimiter)) if value.contains(delimiter) => return None,
+        (ShellKind::Nu, Some(_)) => result.push_str(value),
         (_, Some('"')) => {
             let escape = if kind == ShellKind::PowerShell {
                 '`'
@@ -175,7 +185,8 @@ fn push_shell_value(
             };
             for c in value.chars() {
                 if c == escape
-                    || matches!(c, '"' | '$' | '`')
+                    || matches!(c, '"' | '$')
+                    || c == '`' && kind != ShellKind::Fish
                     || kind == ShellKind::PowerShell && matches!(c, '\u{201c}'..='\u{201f}')
                 {
                     result.push(escape);
@@ -184,6 +195,7 @@ fn push_shell_value(
             }
         }
         (ShellKind::PowerShell, Some('\'')) => result.push_str(&powershell_single(value)),
+        (ShellKind::Fish, Some('\'')) => result.push_str(&fish_single(value)),
         (_, Some('\'')) => result.push_str(&value.replace('\'', r"'\''")),
         _ => result.push_str(&quoted(value, kind)),
     }

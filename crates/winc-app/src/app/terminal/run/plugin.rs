@@ -126,7 +126,7 @@ impl App {
         };
         let kind = plugin_shell(&folder, shell);
         if !command.broad
-            && matches!(kind, ShellKind::Posix | ShellKind::Wsl)
+            && matches!(kind, ShellKind::Posix | ShellKind::Fish | ShellKind::Wsl)
             && winc_config::plugin::plain_program(&command.command.run.command)
                 .is_some_and(|program| program.contains('\\'))
         {
@@ -598,6 +598,8 @@ fn remote_shell(at: &winc_backend::Location) -> ShellKind {
 fn quoted(text: &str, kind: ShellKind) -> String {
     match kind {
         ShellKind::PowerShell => format!("'{}'", variables::powershell_single(text)),
+        ShellKind::Fish => format!("'{}'", fish_single(text)),
+        ShellKind::Nu => format!("\"{}\"", nu_double(text)),
         _ => format!("'{}'", text.replace('\'', r"'\''")),
     }
 }

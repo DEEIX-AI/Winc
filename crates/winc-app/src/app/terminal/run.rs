@@ -184,6 +184,10 @@ pub(super) struct RunStart {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ShellKind {
     Posix,
+    /// fish：单引号内的 `\` 和 `'` 前要加 `\`。
+    Fish,
+    /// Nushell：单引号内不能转义，参数写在双引号内。
+    Nu,
     PowerShell,
     Cmd,
     /// `wsl.exe`：命令在发行版内由用户的 shell 执行。
@@ -198,6 +202,8 @@ fn shell_kind(program: &[u8]) -> ShellKind {
         "pwsh" | "powershell" => ShellKind::PowerShell,
         "cmd" => ShellKind::Cmd,
         "wsl" => ShellKind::Wsl,
+        "fish" => ShellKind::Fish,
+        "nu" => ShellKind::Nu,
         _ => ShellKind::Posix,
     }
 }
@@ -210,9 +216,21 @@ fn quote(arg: &str, kind: ShellKind) -> String {
     }
     match kind {
         ShellKind::Posix | ShellKind::Wsl => format!("'{}'", arg.replace('\'', r"'\''")),
+        ShellKind::Fish => format!("'{}'", fish_single(arg)),
+        ShellKind::Nu => format!("\"{}\"", nu_double(arg)),
         ShellKind::PowerShell => format!("'{}'", arg.replace('\'', "''")),
         ShellKind::Cmd => format!("\"{}\"", arg.replace('"', "\"\"")),
     }
+}
+
+/// 返回 fish 单引号内表示 `text` 的写法：`\` 和 `'` 前加 `\`。
+fn fish_single(text: &str) -> String {
+    text.replace('\\', r"\\").replace('\'', r"\'")
+}
+
+/// 返回 Nushell 双引号内表示 `text` 的写法：`\` 和 `"` 前加 `\`。
+fn nu_double(text: &str) -> String {
+    text.replace('\\', r"\\").replace('"', r#"\""#)
 }
 
 /// 拼出交给 shell 的命令行：命令加上加了引号的参数。
@@ -287,8 +305,10 @@ fn run_launch_mode(
     let kind = launch_kind(&launch, windows);
     let line = command_line(config, kind);
     let args: Vec<String> = match kind {
-        ShellKind::Posix if terminal => vec!["-i".into(), "-c".into(), line],
-        ShellKind::Posix => vec!["-c".into(), line],
+        ShellKind::Posix | ShellKind::Fish | ShellKind::Nu if terminal => {
+            vec!["-i".into(), "-c".into(), line]
+        }
+        ShellKind::Posix | ShellKind::Fish | ShellKind::Nu => vec!["-c".into(), line],
         ShellKind::PowerShell if plugin && windows => vec![
             "-NoLogo".into(),
             "-EncodedCommand".into(),
