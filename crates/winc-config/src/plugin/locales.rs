@@ -7,7 +7,7 @@ use winc_i18n::{Locale, t};
 use crate::Json;
 
 use super::dialogs::{DialogField, DialogFooterButton};
-use super::{Plugin, relative_path, valid_key};
+use super::{MAX_CONFIRM_CHARS, Plugin, relative_path, valid_key};
 
 /// 单个语言文件的字节上限（64 KiB）。
 pub const MAX_LOCALE_BYTES: usize = 64 * 1024;
@@ -208,9 +208,23 @@ pub(super) fn apply(plugin: &mut Plugin, locales: &LocaleTables, locale: Locale)
             resolve(label, problems);
         }
     }
-    for command in &mut plugin.commands {
+    plugin.commands.retain_mut(|command| {
         resolve(&mut command.run.name, problems);
-    }
+        let Some(confirm) = &mut command.confirm else {
+            return true;
+        };
+        resolve(confirm, problems);
+        let keep = confirm.chars().count() <= MAX_CONFIRM_CHARS;
+        if !keep {
+            problems.push(t!(
+                "config-plugin-confirm-limit",
+                field = "commands",
+                command = command.id.as_str(),
+                limit = MAX_CONFIRM_CHARS
+            ));
+        }
+        keep
+    });
     for menu in &mut plugin.menus {
         if let Some(title) = &mut menu.title {
             resolve(title, problems);

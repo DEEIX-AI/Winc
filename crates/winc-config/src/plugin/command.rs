@@ -10,6 +10,9 @@ use super::{
     substitute, text_field, valid_id,
 };
 
+/// 命令 `confirm` 文字的字符数上限，按翻译前后的文字分别检查。
+pub const MAX_CONFIRM_CHARS: usize = 500;
+
 /// 插件提供的程序命令。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Command {
@@ -33,6 +36,8 @@ pub struct Command {
     pub run_on_save: Option<When>,
     /// 命令可用的条件，不成立时命令不出现在命令面板中，快捷键也不起作用。
     pub when: When,
+    /// 运行前请用户确认时显示的文字，未声明时直接运行。
+    pub confirm: Option<String>,
 }
 
 /// 插件命令标准输入的来源。
@@ -88,6 +93,7 @@ pub enum CommandSave {
 enum ParseError {
     Entry,
     Field(&'static str),
+    ConfirmLimit(String),
 }
 
 pub(super) fn parse_all(
@@ -106,7 +112,16 @@ pub(super) fn parse_all(
         .iter()
         .enumerate()
         .filter_map(|(index, item)| match Command::parse(item, platforms) {
-            Ok(command) => Some(command),
+            Ok(command) => {
+                if command.confirm.is_some() && item.get("runOnSave").is_some() {
+                    problems.push(t!(
+                        "config-plugin-confirm-run-on-save",
+                        field = "commands",
+                        command = command.id.as_str()
+                    ));
+                }
+                Some(command)
+            }
             Err(error) => {
                 let index = index + 1;
                 problems.push(match error {
@@ -119,6 +134,12 @@ pub(super) fn parse_all(
                         "config-plugin-invalid-command-field",
                         field = field,
                         index = index
+                    ),
+                    ParseError::ConfirmLimit(id) => t!(
+                        "config-plugin-confirm-limit",
+                        field = "commands",
+                        command = id.as_str(),
+                        limit = MAX_CONFIRM_CHARS
                     ),
                 });
                 None
@@ -202,6 +223,16 @@ impl Command {
             .get("problemPattern")
             .map_or_else(|| Some(Vec::new()), ProblemPattern::parse_list)
             .ok_or(Field("problemPattern"))?;
+        let confirm = match item.get("confirm") {
+            None => None,
+            Some(_) => Some(text_field(item, "confirm").ok_or(Field("confirm"))?),
+        };
+        if confirm
+            .as_deref()
+            .is_some_and(|text| text.chars().count() > MAX_CONFIRM_CHARS)
+        {
+            return Err(ParseError::ConfirmLimit(id));
+        }
         let mut command = Self {
             id,
             run,
@@ -213,8 +244,12 @@ impl Command {
             problem_patterns,
             run_on_save: None,
             when: When::parse(item).ok_or(Field("when"))?,
+            confirm,
         };
-        if let Some(value) = item.get("runOnSave") {
+        // 需要确认的命令不在保存后自动运行，`runOnSave` 由调用方报告后忽略。
+        if command.confirm.is_none()
+            && let Some(value) = item.get("runOnSave")
+        {
             if terminal
                 || command.output != CommandOutput::Notify
                 || command.stdin == CommandStdin::Selection

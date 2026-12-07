@@ -3,6 +3,7 @@
 mod authoring;
 mod commands;
 mod community;
+mod confirm;
 mod dialogs;
 mod docs;
 mod editor_defaults;

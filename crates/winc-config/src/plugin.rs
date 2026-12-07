@@ -24,7 +24,7 @@ mod snippets;
 mod variables;
 mod when;
 
-pub use command::{Command, CommandOutput, CommandSave, CommandStdin};
+pub use command::{Command, CommandOutput, CommandSave, CommandStdin, MAX_CONFIRM_CHARS};
 pub use constraints::{Constraints, TextPattern, Violation, check_global_path};
 pub use dialogs::{
     Dialog, DialogButtonRow, DialogField, DialogFooter, DialogFooterButton, MAX_DIALOG_FIELDS,

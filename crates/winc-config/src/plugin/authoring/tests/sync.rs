@@ -78,6 +78,7 @@ const SAMPLE: &str = r##"{
       {"id": "build", "title": "%command.build%", "command": "cargo build",
         "args": ["--release"], "cwd": "${project:root}", "env": {"RUST_LOG": "info"},
         "in": "terminal", "save": "all", "platforms": ["macos", "linux", "windows"],
+        "confirm": "%command.confirm%",
         "when": {"languages": ["rust"], "extensions": ["rs"], "fileNames": ["Cargo.toml"],
           "projectFiles": ["Cargo.toml"], "settings": {"mode": ["fast", "slow"]},
           "remote": false}},

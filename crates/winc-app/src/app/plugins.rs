@@ -13,6 +13,7 @@ use super::*;
 mod authoring;
 pub(crate) mod background;
 mod community;
+mod confirm;
 mod contributions;
 pub(crate) mod dialogs;
 mod docs;

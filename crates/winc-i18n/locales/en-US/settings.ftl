@@ -750,6 +750,7 @@ settings-plugin-new-invalid-id = Invalid plugin ID
 settings-plugin-new-create = Create
 settings-plugin-new-occupied = { $path } already exists and isn’t empty.
 settings-plugin-command-values = A command value cannot be used in this shell or working directory.
+settings-plugin-command-confirm-run = Run
 settings-plugin-grant = Restore permission: { $permission }
 settings-plugin-revoke = Revoke permission: { $permission }
 settings-plugin-grant-button = Restore permission

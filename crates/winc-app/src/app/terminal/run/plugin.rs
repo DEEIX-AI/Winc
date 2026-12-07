@@ -53,6 +53,10 @@ impl App {
         if !at.available(&command) {
             return false;
         }
+        // 已有运行确认在等待回答时，需要确认的命令不再询问输入，也不运行。
+        if command.command.confirm.is_some() && self.plugin_confirm_pending() {
+            return true;
+        }
         if !command.inputs.is_empty() {
             let project = at.root.map(Path::to_path_buf);
             let base_dir = at.root.or_else(|| at.file_dir()).map(Path::to_path_buf);
@@ -89,7 +93,7 @@ impl App {
         target: PluginTarget<'_>,
         inputs: &BTreeMap<String, ResolvedInput>,
     ) -> bool {
-        self.execute_plugin_command_saving(command, target, inputs)
+        self.confirm_plugin_command(command, target, inputs)
     }
 
     pub(in crate::app) fn execute_plugin_command_now(

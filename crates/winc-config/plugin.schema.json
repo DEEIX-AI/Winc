@@ -466,6 +466,17 @@
         "platforms": {
           "description": "Systems the command runs on.",
           "$ref": "#/$defs/platforms"
+        },
+        "confirm": {
+          "description": "Confirmation message shown before the command runs. Not with runOnSave.",
+          "anyOf": [
+            {
+              "description": "Reference to a key in the locale files.",
+              "type": "string",
+              "pattern": "^%[A-Za-z][A-Za-z0-9._-]*%$"
+            },
+            { "type": "string", "pattern": "\\S", "maxLength": 500 }
+          ]
         }
       }
     },

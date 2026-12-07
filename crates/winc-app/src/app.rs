@@ -318,6 +318,8 @@ pub enum UserEvent {
     Overwrite(DocumentId, OverwriteChoice),
     /// 插件命令准备保存时，用户已回应覆盖提示。
     PluginCommandOverwrite(DocumentId, OverwriteChoice),
+    /// 用户已回答插件命令的运行确认，参数为是否运行。
+    PluginCommandConfirmed(bool),
     /// 用户确认放弃未保存的修改，按指定编码重新打开文档。
     ReopenEncoding(DocumentId, winc_editor::Encoding),
     /// 用户确认放弃未保存的修改，改按十六进制查看文档。

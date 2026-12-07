@@ -217,6 +217,68 @@ fn command_options_validate_fields_and_combinations() {
 }
 
 #[test]
+fn command_confirm_is_validated_and_replaces_run_on_save() {
+    let manifest = |options: &str| {
+        Plugin::parse(
+            &format!(
+                r#"{{
+                    "id":"acme.confirm","name":"Confirm","version":"1.0.0","winc":">=0.2.0",
+                    "permissions":["process"],"contributes":{{"commands":[{{
+                        "id":"clean","title":"Clean","command":"make","in":"background"{options}
+                    }}]}}
+                }}"#
+            ),
+            "0.2.500",
+        )
+        .unwrap()
+    };
+    let plugin = manifest(r#", "confirm":"Delete the build folder?""#);
+    assert!(plugin.problems.is_empty(), "{:?}", plugin.problems);
+    let confirm = plugin.commands[0].confirm.as_deref();
+    assert_eq!(confirm, Some("Delete the build folder?"));
+
+    // 需要确认的命令保留，`runOnSave` 被忽略并报告。
+    let plugin = manifest(r#", "confirm":"%clean.confirm%","runOnSave":true"#);
+    assert_eq!(plugin.commands.len(), 1);
+    assert_eq!(plugin.commands[0].run_on_save, None);
+    let expected = t!(
+        "config-plugin-confirm-run-on-save",
+        field = "commands",
+        command = "clean"
+    );
+    assert_eq!(plugin.problems, [expected]);
+
+    let longest = "a".repeat(MAX_CONFIRM_CHARS);
+    let plugin = manifest(&format!(r#", "confirm":"{longest}""#));
+    assert!(plugin.problems.is_empty(), "{:?}", plugin.problems);
+    for value in [
+        "true".to_owned(),
+        r#""""#.to_owned(),
+        r#""  ""#.to_owned(),
+        format!(r#""{longest}a""#),
+    ] {
+        let plugin = manifest(&format!(r#", "confirm":{value}"#));
+        assert!(plugin.commands.is_empty(), "{value}");
+        assert_eq!(plugin.problems.len(), 1, "{value}");
+    }
+
+    // 翻译后的文字同样受上限约束。
+    let mut plugin = manifest(r#", "confirm":"%clean.confirm%""#);
+    let mut tables = LocaleTables::default();
+    let table = format!(r#"{{"clean.confirm":"{longest}a"}}"#);
+    assert!(tables.insert("en-US", parse_locale_table(&table).unwrap()));
+    plugin.apply_locales(&tables, winc_i18n::Locale::EnUs);
+    assert!(plugin.commands.is_empty());
+    let expected = t!(
+        "config-plugin-confirm-limit",
+        field = "commands",
+        command = "clean",
+        limit = MAX_CONFIRM_CHARS
+    );
+    assert_eq!(plugin.problems, [expected]);
+}
+
+#[test]
 fn narrow_process_permissions_follow_the_execution_mode() {
     let grants = [Permission::Program("ruff".to_owned())];
     for (line, windows, shell, tool) in [

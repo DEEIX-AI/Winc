@@ -68,6 +68,8 @@ impl SaveRuns {
 #[derive(Default)]
 pub(crate) struct SaveCommands {
     waiting: HashMap<DocumentId, Vec<PendingCommand>>,
+    /// 等待用户回答的运行确认。
+    pub(super) confirming: Option<super::confirm::PendingConfirm>,
     #[cfg(test)]
     pub(in crate::app) background: VecDeque<super::background::TestBackgroundCommand>,
 }

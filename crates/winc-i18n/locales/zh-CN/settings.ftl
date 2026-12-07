@@ -740,6 +740,7 @@ settings-plugin-new-invalid-id = 插件标识无效
 settings-plugin-new-create = 创建
 settings-plugin-new-occupied = { $path } 已存在且不为空。
 settings-plugin-command-values = 命令中的值无法用于当前 shell 或工作目录。
+settings-plugin-command-confirm-run = 运行
 settings-plugin-grant = 恢复权限：{ $permission }
 settings-plugin-revoke = 撤销权限：{ $permission }
 settings-plugin-grant-button = 恢复权限

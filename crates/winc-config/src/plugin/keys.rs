@@ -99,6 +99,7 @@ pub const COMMAND_FIELDS: &[&str] = &[
     "runOnSave",
     "when",
     "platforms",
+    "confirm",
 ];
 
 /// 命令 `in` 的取值。
