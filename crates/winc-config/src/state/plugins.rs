@@ -221,19 +221,29 @@ impl State {
             .then_some(approval.granted.as_slice())
     }
 
-    /// 保存插件的权限声明，初次批准时授予所有声明的权限。
+    /// 保存插件的权限声明。初次批准时授予所有声明的权限。再次批准（例如版本变化之后）时，之前
+    /// 声明过但已撤销的权限仍声明的，保持撤销。
     pub fn approve_plugin(
         &mut self,
         id: &str,
         version: &str,
         permissions: &[crate::plugin::Permission],
     ) {
+        let revoked = |permission: &crate::plugin::Permission| {
+            self.approved_plugins.get(id).is_some_and(|old| {
+                old.declared.contains(permission) && !old.granted.contains(permission)
+            })
+        };
+        let granted = (permissions.iter())
+            .filter(|permission| !revoked(permission))
+            .cloned()
+            .collect();
         self.approved_plugins.insert(
             id.to_owned(),
             PluginApproval {
                 version: version.to_owned(),
                 declared: permissions.to_vec(),
-                granted: permissions.to_vec(),
+                granted,
             },
         );
     }
