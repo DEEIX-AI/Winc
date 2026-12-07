@@ -209,18 +209,34 @@ fn shell_kind(program: &[u8]) -> ShellKind {
 }
 
 /// 给参数加上 `kind` 对应的 shell 的引号，使它按原样传给程序。
+///
+/// PowerShell 中的参数一律写成单引号字符串：未加引号的 `,` 构成数组，`@` 开头是展开，`--%`
+/// 之后不再解析。
 fn quote(arg: &str, kind: ShellKind) -> String {
     let plain = |c: char| c.is_ascii_alphanumeric() || "-_./=:@%+,".contains(c);
-    if !arg.is_empty() && arg.chars().all(plain) {
+    if kind != ShellKind::PowerShell && !arg.is_empty() && arg.chars().all(plain) {
         return arg.to_owned();
     }
     match kind {
         ShellKind::Posix | ShellKind::Wsl => format!("'{}'", arg.replace('\'', r"'\''")),
         ShellKind::Fish => format!("'{}'", fish_single(arg)),
         ShellKind::Nu => format!("\"{}\"", nu_double(arg)),
-        ShellKind::PowerShell => format!("'{}'", arg.replace('\'', "''")),
+        ShellKind::PowerShell => format!("'{}'", powershell_single(arg)),
         ShellKind::Cmd => format!("\"{}\"", arg.replace('"', "\"\"")),
     }
+}
+
+/// 返回 PowerShell 单引号内表示 `text` 的写法：PowerShell 把 `'` 与 U+2018 至 U+201B 都当作
+/// 单引号，各自重复一次。
+fn powershell_single(text: &str) -> String {
+    let mut literal = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(c, '\'' | '\u{2018}'..='\u{201b}') {
+            literal.push(c);
+        }
+        literal.push(c);
+    }
+    literal
 }
 
 /// 返回 fish 单引号内表示 `text` 的写法：`\` 和 `'` 前加 `\`。

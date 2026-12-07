@@ -703,7 +703,7 @@ fn direct_word(program: &str, kind: ShellKind) -> String {
 
 fn quoted(text: &str, kind: ShellKind) -> String {
     match kind {
-        ShellKind::PowerShell => format!("'{}'", variables::powershell_single(text)),
+        ShellKind::PowerShell => format!("'{}'", powershell_single(text)),
         ShellKind::Fish => format!("'{}'", fish_single(text)),
         ShellKind::Nu => format!("\"{}\"", nu_double(text)),
         _ => format!("'{}'", text.replace('\'', r"'\''")),
