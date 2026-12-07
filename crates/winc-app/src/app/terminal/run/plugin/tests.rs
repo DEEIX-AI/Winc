@@ -135,3 +135,16 @@ fn plugin_selection_text_uses_shell_argument_rules() {
         "echo 'a'\\''b'"
     );
 }
+
+#[test]
+fn absolute_output_paths_inside_the_command_folder_become_relative() {
+    let folder = Path::new("/home/me/project");
+    let relative = |path: &str| output_relative(folder, path.to_owned());
+    assert_eq!(relative("/home/me/project/docs/a.pdf"), "docs/a.pdf");
+    assert_eq!(relative("out/a.pdf"), "out/a.pdf");
+    assert_eq!(
+        relative("/home/me/project2/a.pdf"),
+        "/home/me/project2/a.pdf"
+    );
+    assert_eq!(relative("/tmp/a.pdf"), "/tmp/a.pdf");
+}
