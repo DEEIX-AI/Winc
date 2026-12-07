@@ -121,14 +121,19 @@ impl App {
     }
 
     fn advance_plugin_save(&mut self, mut pending: PendingCommand) -> bool {
-        if pending.root.as_deref() != self.editor.root()
-            || !self.plugin_commands().contains(&pending.command)
-        {
-            return false;
+        let title = pending.command.command.run.name.clone();
+        let title = title.as_str();
+        if pending.root.as_deref() != self.editor.root() {
+            let message = t!("settings-plugin-command-root-changed", title = title);
+            return self.plugin_save_dropped(message);
         }
+        if !self.plugin_commands().contains(&pending.command) {
+            return self.plugin_save_dropped(t!("settings-plugin-command-gone", title = title));
+        }
+        let closed = || t!("settings-plugin-command-document-closed", title = title);
         while let Some(id) = pending.remaining.pop_front() {
             let Some(doc) = self.editor.document(id) else {
-                return false;
+                return self.plugin_save_dropped(closed());
             };
             if !doc.is_dirty() {
                 continue;
@@ -162,7 +167,7 @@ impl App {
         if let PluginTarget::Tab(id) = target
             && self.editor.document(id).is_none()
         {
-            return false;
+            return self.plugin_save_dropped(closed());
         }
         self.execute_plugin_command_now(
             &pending.command,
@@ -170,6 +175,12 @@ impl App {
             &pending.inputs,
             pending.pinned_document,
         )
+    }
+
+    /// 提示为命令保存文档期间情况有变、命令未运行，返回 `false`。
+    fn plugin_save_dropped(&mut self, message: String) -> bool {
+        self.notify(NoticeKind::Warning, message);
+        false
     }
 
     pub(in crate::app) fn plugin_command_overwrite_confirmed(&mut self, id: DocumentId) {
