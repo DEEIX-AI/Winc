@@ -147,14 +147,14 @@ impl When {
         })
     }
 
-    /// `settings` 中的键是否均为本插件的非机密设置，且取值类型与设置一致，`gitHosts` 引用的
+    /// `settings` 中的键是否均为本插件的非机密设置，且取值符合设置的声明，`gitHosts` 引用的
     /// 设置是否均为本插件的字符串设置。
     pub(super) fn settings_valid(&self, settings: &[Setting]) -> bool {
         let values_valid = self.settings.iter().flatten().all(|(key, values)| {
             settings.iter().any(|setting| {
                 setting.key == *key
                     && !setting.is_secret()
-                    && values.iter().all(|value| setting.accepts_type(value))
+                    && values.iter().all(|value| setting.accepts(value))
             })
         });
         let hosts_valid = self
@@ -170,17 +170,17 @@ impl When {
         values_valid && hosts_valid
     }
 
-    /// `values` 中的键是否均为对话框中出现的非机密设置或输入，且取值类型与之一致。
+    /// `values` 中的键是否均为对话框中出现的非机密设置或输入，且取值符合其声明。
     pub(super) fn values_valid(&self, settings: &[&Setting], inputs: &[&Input]) -> bool {
         self.values.iter().flatten().all(|(key, values)| {
             let setting = settings.iter().find(|setting| setting.key == *key);
             let input = inputs.iter().find(|input| input.key == *key);
             match (setting, input) {
                 (Some(setting), _) if !setting.is_secret() => {
-                    values.iter().all(|value| setting.accepts_type(value))
+                    values.iter().all(|value| setting.accepts(value))
                 }
                 (_, Some(input)) if !input.is_secret() => {
-                    values.iter().all(|value| input.accepts_type(value))
+                    values.iter().all(|value| input.accepts_value(value))
                 }
                 _ => false,
             }
