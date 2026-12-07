@@ -12,7 +12,8 @@ use super::App;
 use super::blocks::path_from_bytes;
 use super::locate::{locations, position, url_across};
 use super::tab::{TermTab, cells_text, col_at, logical_text};
-use crate::app::NoticeKind;
+use crate::app::plugins::problems::char_column;
+use crate::app::{Focus, NoticeKind};
 use crate::system;
 use cpui_render::Rect;
 use winc_editor::goto::{self, TargetPos};
@@ -27,6 +28,12 @@ pub(crate) enum Target {
     File {
         path: PathBuf,
         line: Option<usize>,
+        col: Option<usize>,
+    },
+    /// 插件问题匹配器认出的文件位置。行号从 1 起，列号是行内从 1 起的 UTF-8 字节数。
+    Problem {
+        path: PathBuf,
+        line: usize,
         col: Option<usize>,
     },
 }
@@ -283,9 +290,9 @@ fn plugin_problem_at(tab: &TermTab, text: &str, col: usize) -> Option<(usize, us
     Some((
         0,
         end,
-        Target::File {
+        Target::Problem {
             path,
-            line: Some(problem.line),
+            line: problem.line,
             col: problem.column,
         },
     ))
@@ -349,20 +356,19 @@ impl App {
         let top = origin + ((y - origin) / height).floor() * height;
         let left = self.terminal_grid().x + link.start as f32 * cell;
         let anchor = Rect::new(left, top, (link.end - link.start) as f32 * cell, height);
-        let text = match &link.target {
-            Target::Url(url) => url.clone(),
-            Target::File { path, line, col } => {
-                let relative = self.relative_path(path);
-                let mut text = relative.unwrap_or_else(|| path.display().to_string());
-                if let Some(line) = line {
-                    text += &format!(":{line}");
-                    if let Some(col) = col {
-                        text += &format!(":{col}");
-                    }
-                }
-                text
-            }
+        let (path, line, col) = match &link.target {
+            Target::Url(url) => return Some((anchor, url.clone())),
+            Target::File { path, line, col } => (path, *line, *col),
+            Target::Problem { path, line, col } => (path, Some(*line), *col),
         };
+        let relative = self.relative_path(path);
+        let mut text = relative.unwrap_or_else(|| path.display().to_string());
+        if let Some(line) = line {
+            text += &format!(":{line}");
+            if let Some(col) = col {
+                text += &format!(":{col}");
+            }
+        }
         Some((anchor, text))
     }
 
@@ -387,13 +393,27 @@ impl App {
                     );
                 }
             }
-            Target::File { path, .. } if reveal || self.is_folder(&path) => {
+            Target::File { path, .. } | Target::Problem { path, .. }
+                if reveal || self.is_folder(&path) =>
+            {
                 self.reveal_path(&path);
             }
             Target::File { path, line, col } => {
                 self.open_path(&path);
                 if let Some(line) = line {
                     self.jump_to(line - 1, col.unwrap_or(1) - 1, 0);
+                }
+            }
+            Target::Problem { path, line, col } => {
+                self.open_path(&path);
+                if self.editor.active().is_some() {
+                    self.focus = Focus::Editor;
+                    self.when_loaded(move |app| {
+                        let byte = col.unwrap_or(1) - 1;
+                        let col = (app.editor.active())
+                            .map_or(byte, |doc| char_column(doc.text(), line - 1, byte));
+                        app.go_to(line - 1, col, 0);
+                    });
                 }
             }
         }

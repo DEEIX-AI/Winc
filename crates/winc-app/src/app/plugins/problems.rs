@@ -286,19 +286,11 @@ pub(in crate::app) fn resolve_path(
     Some(cwd.join(path))
 }
 
-/// 返回 `items` 的副本，列换成 `text` 中的字符偏移。问题匹配器报告的列按行内的 UTF-8 字节计，
-/// 落在字符中间时取该字符，超出行尾时取行尾。
+/// 返回 `items` 的副本，列换成 `text` 中的字符偏移（见 [`char_column`]）。
 fn char_columns(text: &impl Lines, items: &[Diagnostic]) -> Vec<Diagnostic> {
-    let column = |position: Position| {
-        if position.line >= text.line_count() {
-            return position;
-        }
-        let prefix = text.line_prefix(position.line, position.character);
-        let line = prefix.slice();
-        Position {
-            character: line.byte_to_char(position.character.min(line.len_bytes())),
-            ..position
-        }
+    let column = |position: Position| Position {
+        character: char_column(text, position.line, position.character),
+        ..position
     };
     (items.iter())
         .map(|item| Diagnostic {
@@ -309,6 +301,17 @@ fn char_columns(text: &impl Lines, items: &[Diagnostic]) -> Vec<Diagnostic> {
             ..item.clone()
         })
         .collect()
+}
+
+/// 第 `line` 行（从 0 起）第 `byte` 个字节所在字符的偏移。问题匹配器报告的列按行内的 UTF-8
+/// 字节计，落在字符中间时取该字符，超出行尾时取行尾，行号超出文本时原样返回。
+pub(in crate::app) fn char_column(text: &impl Lines, line: usize, byte: usize) -> usize {
+    if line >= text.line_count() {
+        return byte;
+    }
+    let prefix = text.line_prefix(line, byte);
+    let prefix = prefix.slice();
+    prefix.byte_to_char(byte.min(prefix.len_bytes()))
 }
 
 fn diagnostic(item: ProblemMatch<'_>, source: &str) -> Diagnostic {
