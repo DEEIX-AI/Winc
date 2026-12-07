@@ -128,9 +128,8 @@ impl Permission {
             Self::Invocation { command, args } => {
                 let folder = t!("settings-plugin-permission-folder");
                 let words = std::iter::once(command).chain(args);
-                let line: Vec<String> = words
-                    .map(|word| word.replace(PLUGIN_DIR, folder))
-                    .collect();
+                let line: Vec<String> =
+                    words.map(|word| word.replace(PLUGIN_DIR, folder)).collect();
                 t!(
                     "settings-plugin-permission-invocation",
                     line = line.join(" ")

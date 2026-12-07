@@ -211,6 +211,26 @@ fn direct_background_commands_spawn_the_program_with_raw_arguments() {
 }
 
 #[test]
+fn plugin_folder_variables_point_into_the_installed_plugin() {
+    let dir = search_folder("plugin-folder-variable");
+    let path = dir.join("a.txt");
+    winc_backend::fs::write(&path, "x").unwrap();
+    let mut app = app_with(&path, false);
+    enable(
+        &mut app,
+        &dir,
+        r#"[{"id":"run","title":"Run","command":"sh","args":["${plugin:dir}/run.sh"],
+            "cwd":"${plugin:dir}","shell":false,"in":"background"}]"#,
+    );
+    assert!(app.run_plugin_command(0));
+    let folder = dir.join("plugins").join("commands");
+    let config = &app.plugin_command_runs.background[0].entry.config;
+    assert_eq!(config.args, [format!("{}/run.sh", folder.display())]);
+    assert_eq!(config.cwd.as_deref(), folder.to_str());
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
 fn queued_terminal_runs_survive_setting_changes_and_report_removal() {
     let dir = search_folder("plugin-queued-run");
     let path = dir.join("main.txt");

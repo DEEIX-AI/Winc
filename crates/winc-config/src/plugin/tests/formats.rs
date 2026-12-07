@@ -132,3 +132,72 @@ fn values_per_system_split_one_entry_into_disjoint_commands() {
     );
     assert!(plugin.commands.iter().any(|command| command.id == "c"));
 }
+
+#[test]
+fn plugin_script_permissions_cover_only_the_declared_direct_start() {
+    let script = Permission::from_json(
+        &Json::parse_jsonc(r#"{"kind":"process","command":"${plugin:dir}/scripts/run.sh"}"#)
+            .unwrap()
+            .0,
+    )
+    .unwrap();
+    let interpreter = Permission::from_json(
+        &Json::parse_jsonc(
+            r#"{"kind":"process","command":"sh","args":["${plugin:dir}/scripts/run.sh"]}"#,
+        )
+        .unwrap()
+        .0,
+    )
+    .unwrap();
+    assert_eq!(
+        Permission::from_json(&interpreter.to_json()),
+        Some(interpreter.clone())
+    );
+    let args = |list: &[&str]| list.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+    let file = "${plugin:dir}/scripts/run.sh";
+    for (permission, program, given, covered) in [
+        (&script, file, args(&["${file:path}"]), true),
+        (&script, "${plugin:dir}/scripts/other.sh", args(&[]), false),
+        (&interpreter, "sh", args(&[file, "${file:path}"]), true),
+        (&interpreter, "/bin/sh", args(&[file]), true),
+        (&interpreter, "sh", args(&["-c", "anything"]), false),
+        (&interpreter, "bash", args(&[file]), false),
+    ] {
+        let grants = std::slice::from_ref(permission);
+        assert_eq!(
+            permits_direct(grants, program, &given, false),
+            covered,
+            "{program} {given:?}"
+        );
+        assert!(!permits(
+            grants,
+            &format!("{program} {}", given.join(" ")),
+            false
+        ));
+    }
+    for invalid in [
+        r#"{"kind":"process","command":"${plugin:dir}/../x.sh"}"#,
+        r#"{"kind":"process","command":"${setting:x}"}"#,
+        r#"{"kind":"process","command":"sh","args":["${file:path}"]}"#,
+        r#"{"kind":"process","command":"sh","args":"x"}"#,
+    ] {
+        let value = Json::parse_jsonc(invalid).unwrap().0;
+        assert_eq!(Permission::from_json(&value), None, "{invalid}");
+    }
+
+    let plugin = parse(
+        r#"[{"kind":"process","command":"sh","args":["${plugin:dir}/run.sh"]}]"#,
+        r#"{"commands":[
+            {"id":"a","title":"A","command":"sh","args":["${plugin:dir}/run.sh"],
+                "cwd":"${plugin:dir}/work","shell":false,"in":"terminal"},
+            {"id":"b","title":"B","command":"sh ${plugin:dir}/run.sh","in":"terminal"}
+        ]}"#,
+    );
+    assert_eq!(plugin.commands.len(), 1);
+    assert_eq!(
+        plugin.commands[0].run.cwd.as_deref(),
+        Some("${plugin:dir}/work")
+    );
+    let issue = Issue::from(Reason::Uncovered("sh".into())).at("command");
+    assert_eq!(plugin.problems, [expect::named("commands", 2, "b", issue)]);
+}
