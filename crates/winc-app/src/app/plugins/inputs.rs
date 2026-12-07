@@ -580,7 +580,7 @@ impl App {
     /// 使用指定的文字测量函数计算插件输入对话框的布局，供绘制阶段复用帧内字体缓存。
     pub(crate) fn plugin_input_layout_with(
         &self,
-        measure: impl FnMut(&str) -> f32,
+        mut measure: impl FnMut(&str) -> f32,
     ) -> PluginInputLayout {
         let Some(dialog) = self.overlays.plugin_input.as_ref() else {
             return PluginInputLayout::default();
@@ -594,6 +594,7 @@ impl App {
             check: dialog.can_remember,
             description: choose,
             preview: matches!(dialog.mode, PluginInputMode::Run { .. }),
+            confirm_w: (measure(&dialog.confirm_label()) + 2.0 * DIALOG_BUTTON_PAD).ceil(),
         };
         PluginInputLayout::compute(self.layout.window, &specs, extras, dialog.scroll)
     }

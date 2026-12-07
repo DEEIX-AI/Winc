@@ -111,6 +111,8 @@ pub struct PluginInputExtras {
     pub description: bool,
     /// 底部按钮上方是否有命令预览行。
     pub preview: bool,
+    /// 主按钮的宽度，不足 [`DIALOG_BUTTON_W`] 时按它计。
+    pub confirm_w: f32,
 }
 
 /// 对话框模式底部按钮的布局规格。
@@ -423,10 +425,11 @@ impl PluginInputLayout {
             let (cancel, buttons) = layout_dialog_footer(x, inner, footer_y, footer);
             (cancel, Rect::default(), None, buttons)
         } else {
+            let confirm_w = extras.confirm_w.max(DIALOG_BUTTON_W);
             let confirm = Rect::new(
-                x + inner - DIALOG_BUTTON_W,
+                x + inner - confirm_w,
                 footer_y,
-                DIALOG_BUTTON_W,
+                confirm_w,
                 SETTINGS_CONTROL_H,
             );
             let cancel = Rect::new(
