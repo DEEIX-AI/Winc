@@ -59,3 +59,76 @@ fn direct_commands_name_one_program_that_the_permission_covers() {
         ]
     );
 }
+
+#[test]
+fn values_per_system_split_one_entry_into_disjoint_commands() {
+    let plugin = parse(
+        r#"["process"]"#,
+        r#"{"commands":[
+            {"id":"open","title":"Open","in":"background","shell":false,
+                "command":{"macos":"open","windows":"explorer.exe","default":"xdg-open"},
+                "args":{"default":["${file:dir}"]},
+                "env":{"windows":{"A":"1"},"default":{"A":"2"}}},
+            {"id":"a","title":"A","in":"terminal","command":{"mac":"open","default":"x"}},
+            {"id":"b","title":"B","in":"terminal","command":{"linux":"x","macos":"y"}},
+            {"id":"c","title":"C","in":"terminal","platforms":["linux"],
+                "command":{"linux":"x","windows":"y"}},
+            {"id":"d","title":"D","in":"terminal","cwd":{"windows":"../out","default":"."},
+                "command":"make"}
+        ]}"#,
+    );
+    let open: Vec<_> = plugin
+        .commands
+        .iter()
+        .filter(|command| command.id == "open")
+        .map(|command| {
+            let platforms: Vec<_> = command.platforms.iter().map(Platform::key).collect();
+            let env = &command.run.env[0].1;
+            (platforms, command.run.command.as_str(), env.as_str())
+        })
+        .collect();
+    assert_eq!(
+        open,
+        [
+            (vec!["macos"], "open", "2"),
+            (vec!["linux"], "xdg-open", "2"),
+            (vec!["windows"], "explorer.exe", "1"),
+        ]
+    );
+    let issue = |reason: Reason, steps: &[&str]| {
+        steps
+            .iter()
+            .rev()
+            .fold(Issue::from(reason), |issue, step| issue.at(step))
+    };
+    assert_eq!(
+        plugin.problems,
+        [
+            expect::named(
+                "commands",
+                2,
+                "a",
+                issue(Reason::BadPlatformKey("mac".into()), &["command", "mac"]).on_key()
+            ),
+            expect::named(
+                "commands",
+                3,
+                "b",
+                issue(Reason::NoPlatformValue("windows"), &["command"])
+            ),
+            expect::named(
+                "commands",
+                4,
+                "c",
+                issue(Reason::UnusedPlatformValue, &["command", "windows"]).on_key()
+            ),
+            expect::named(
+                "commands",
+                5,
+                "d",
+                issue(Reason::BadCwd("../out".into()), &["cwd", "windows"])
+            ),
+        ]
+    );
+    assert!(plugin.commands.iter().any(|command| command.id == "c"));
+}
