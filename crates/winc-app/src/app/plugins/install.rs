@@ -12,7 +12,12 @@ use crate::layout::PluginDoc;
 /// 插件目录中临时目录名称的前缀：克隆的仓库和安装时的中间内容。
 pub(crate) const TEMP_PREFIX: &str = "~winc-plugin-";
 const TEMP_LOCK: &str = ".winc-lock";
+/// 替换插件期间写在临时目录中的标记，内容是被替换的插件文件夹名。异常退出后清理临时目录时，
+/// 插件文件夹已移入临时目录而新版本尚未移入的，据此放回旧版本。内容为空时保留临时目录。
 const KEEP_MARKER: &str = ".winc-keep";
+
+/// 替换期间临时目录中旧版本插件文件夹的名称。
+const PREVIOUS: &str = "previous";
 
 /// 临时目录守卫，离开作用域时自动删除对应的临时克隆目录。
 #[derive(Debug)]
@@ -218,11 +223,32 @@ fn cleanup_stale_temps_locked(root: &Path) {
             continue;
         }
         let path = entry.path();
-        if fs::exists(path.join(KEEP_MARKER)) || temp_is_busy(&path) {
+        if temp_is_busy(&path) || !settle_interrupted(root, &path) {
             continue;
         }
         remove_temp_dir(&path);
     }
+}
+
+/// 处理临时目录 `stage` 中异常中断的替换，返回之后能否删除这个临时目录。
+///
+/// 没有标记时可以删除。标记记下的插件文件夹已不存在、旧版本仍在临时目录中时，先把旧版本放回。
+/// 标记为空、无法读取或放回失败时保留。
+fn settle_interrupted(root: &Path, stage: &Path) -> bool {
+    let name = match fs::read_to_string(stage.join(KEEP_MARKER)) {
+        Ok(name) => name,
+        Err(error) => return fs::is_absent(&error),
+    };
+    if name.contains('/') || relative_path(&name).is_none() || name.starts_with(TEMP_PREFIX) {
+        return false;
+    }
+    let (dest, previous) = (root.join(&name), stage.join(PREVIOUS));
+    if fs::symlink_metadata(&dest).is_ok()
+        || !fs::symlink_metadata(&previous).is_ok_and(|metadata| metadata.is_dir())
+    {
+        return true;
+    }
+    fs::rename(&previous, &dest).is_ok()
 }
 
 /// 读出压缩包中目录前缀 `prefix` 下的清单，并按界面语言解析。
@@ -553,7 +579,7 @@ fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
 
     let stage = next_temp_dir(&root)?;
     let data = stage.join("data");
-    let backup = stage.join("previous");
+    let backup = stage.join(PREVIOUS);
     let mut retain_backup = false;
     let result = (|| {
         fs::create_dir(&data).map_err(io_problem)?;
@@ -567,6 +593,9 @@ fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
             return Err(t!("settings-plugin-install-changed").to_owned());
         }
         if old.is_some() {
+            let name = dest.file_name().and_then(std::ffi::OsStr::to_str);
+            let marker = name.unwrap_or_default().as_bytes();
+            fs::write(stage.join(KEEP_MARKER), marker).map_err(io_problem)?;
             fs::rename(&dest, &backup).map_err(io_problem)?;
         }
         if let Err(error) = fs::rename(&data, &dest) {
@@ -574,7 +603,6 @@ fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
                 && let Err(restore) = fs::rename(&backup, &dest)
             {
                 retain_backup = true;
-                let _ = fs::write(stage.join(KEEP_MARKER), b"");
                 return Err(t!(
                     "settings-plugin-restore-failed",
                     path = backup.display().to_string(),
