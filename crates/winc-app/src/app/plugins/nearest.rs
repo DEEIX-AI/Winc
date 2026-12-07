@@ -111,6 +111,11 @@ impl App {
         start: PathBuf,
         stop: Option<PathBuf>,
     ) -> impl FnOnce() -> NearestFound + Send + use<> {
+        // 查找期间用户可能切换标签，命令仍作用于发出请求时的当前文档。
+        let target = match (target, self.editor.active()) {
+            (PluginTarget::Active, Some(doc)) => PluginTarget::Tab(doc.id),
+            _ => target,
+        };
         let runs = &mut self.plugin_command_runs;
         runs.nearest_requests += 1;
         let request = runs.nearest_requests;
@@ -158,11 +163,13 @@ impl App {
             found,
         });
         let target = pending.target.as_target();
+        // 文档已不是当前标签时，以它作为命令读写的文档。
+        let moved = matches!(target, PluginTarget::Tab(id) if self.editor.active().map(|doc| doc.id) != Some(id));
         let started = self.execute_plugin_command_now(
             &pending.command,
             target,
             &pending.inputs,
-            pending.pinned_document,
+            pending.pinned_document || moved,
         );
         self.plugin_command_runs.nearest_values = None;
         self.request_redraw();
