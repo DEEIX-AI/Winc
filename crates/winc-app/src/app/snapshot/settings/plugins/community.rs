@@ -308,14 +308,21 @@ fn plugins_page_filters_installed_and_community_rows() {
             .collect::<Vec<_>>()
     };
     assert_eq!(visible(&app), rows);
-    let installed_heading = |app: &App, count| {
-        let label = t!("settings-plugin-installed-count", count = count);
+    let installed_heading = |app: &App, shown: Option<usize>| {
+        let label = match shown {
+            None => t!("settings-plugin-installed-count", count = 2),
+            Some(shown) => t!(
+                "settings-plugin-installed-filtered",
+                shown = shown,
+                total = 2
+            ),
+        };
         app.settings_layout()
             .headings
             .iter()
             .any(|(_, heading)| heading.as_ref() == label)
     };
-    assert!(installed_heading(&app, 2));
+    assert!(installed_heading(&app, None));
     click_part(&mut app, SettingsPart::PluginSearch);
     assert_eq!(app.focus, Focus::PluginSearch);
     assert!(app.settings_named_key(NamedKey::Tab));
@@ -332,7 +339,7 @@ fn plugins_page_filters_installed_and_community_rows() {
     for (query, index) in [("ZiG", 0), ("ForMaTtEr", 0), ("nOrD", 1)] {
         app.on_ime(Ime::Commit(query.into()));
         assert_eq!(visible(&app), [installed[index], community[index]]);
-        assert!(installed_heading(&app, 1));
+        assert!(installed_heading(&app, Some(1)));
         assert!(!app.settings_layout().searching);
         assert!(app.settings.search.text().is_empty());
         if query == "ZiG" {
@@ -347,7 +354,7 @@ fn plugins_page_filters_installed_and_community_rows() {
     app.on_ime(Ime::Commit("no-such-plugin".into()));
     let layout = app.settings_layout();
     assert!(visible(&app).is_empty());
-    assert!(installed_heading(&app, 0));
+    assert!(installed_heading(&app, Some(0)));
     assert!(layout.row(Setting::PluginsEmpty).is_some());
     assert!(layout.row(Setting::CommunityStatus).is_some());
     assert!(layout.row(Setting::PluginCheckUpdates).is_some());
