@@ -46,3 +46,23 @@ fn removing_one_copy_of_a_plugin_keeps_the_records_of_the_other() {
     }
     delete_for_test(&dir).unwrap();
 }
+
+/// 移除清单无法读取的插件时，按文件夹名删除以该标识记下的批准记录和 Git 来源记录。
+#[test]
+fn removing_a_plugin_with_a_broken_manifest_drops_its_records() {
+    let dir = search_folder("plugin-remove-broken");
+    let root = dir.join("plugins");
+    let folder = root.join("acme.broken");
+    winc_backend::fs::create_dir_all(&folder).unwrap();
+    winc_backend::fs::write(folder.join("plugin.json"), b"{").unwrap();
+    let mut app = plugin_app(&dir, &root);
+    app.state.approve_plugin("acme.broken", "1.0.0", &[]);
+    let url = "https://example.com/broken.git";
+    app.state
+        .set_plugin_source("acme.broken", url, COMMIT, None);
+    app.remove_plugin(folder.clone());
+    assert!(!folder.exists());
+    assert_eq!(app.state.plugin_grants("acme.broken", "1.0.0", &[]), None);
+    assert_eq!(app.state.plugin_source("acme.broken"), None);
+    delete_for_test(&dir).unwrap();
+}
