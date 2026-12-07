@@ -183,8 +183,6 @@ fn community_list_inline_consent_installed_and_snapshots() {
 
     app.load_community_body_for_test(COMMUNITY_SAMPLE);
     assert!(!app.community_loading());
-    assert!(app.community_plugin_installed(0));
-    assert!(!app.community_plugin_installed(1));
     assert_eq!(
         app.community_plugin_menu_entries(0),
         vec![
@@ -210,7 +208,6 @@ fn community_list_inline_consent_installed_and_snapshots() {
     assert!(layout.row(Setting::CommunityPlugin(0)).is_some());
     assert!(layout.row(Setting::CommunityPlugin(1)).is_some());
     paint(&mut app);
-    assert_eq!(app.hits.community_urls.len(), 2);
     shoot_if_asked(&mut app, "settings-plugins-community-list");
 
     // 已安装条目触发安装时不会打开 Git 安装对话框。

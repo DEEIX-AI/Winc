@@ -588,14 +588,7 @@ impl App {
                 }
                 return;
             }
-            Setting::CommunityPlugin(index) => {
-                if self.community_plugin_installed(index) {
-                    self.open_community_plugin_menu(index);
-                } else {
-                    self.install_community_plugin(index);
-                }
-                return;
-            }
+            Setting::CommunityPlugin(index) => return self.run_community_plugin_button(index),
             Setting::Plugin(index) => return self.open_plugin_settings(index),
             Setting::PluginKey(..) => return self.open_plugin_key(setting),
             Setting::PluginResetAll(index) => return self.reset_plugin_settings(index),

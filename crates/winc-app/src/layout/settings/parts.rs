@@ -35,8 +35,6 @@ pub enum SettingsPart {
     PluginSearchHit(Setting),
     /// 社区插件行的菜单。
     CommunityMenu(usize),
-    /// 社区插件行中的仓库网址。
-    CommunityUrl(usize),
     /// 整行是按钮的一行，或点击后弹出菜单的值。
     Action(Setting),
     /// 某种语言名称下方的「安装方法…」，参数是所在的设置行。

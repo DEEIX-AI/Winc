@@ -651,7 +651,6 @@ settings-plugin-community-load-failed = Could not load community plugins: { $rea
 settings-plugin-community-stars = { $stars } stars
 settings-plugin-community-meta = { $stars } stars · Updated { $date }
 settings-plugin-community-install = Install
-settings-plugin-community-installed = Installed
 settings-plugin-community-open-url = Open in Browser
 settings-plugin-community-readme = README
 settings-plugin-community-readme-title = { $repo } README

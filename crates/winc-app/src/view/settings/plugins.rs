@@ -468,7 +468,7 @@ fn draw_community_plugin(
     });
     let menu = plugin_menu_rect(row.control);
     let room = crate::layout::description_room(row.row, menu);
-    let name = ellipsize(frame, &item.full_name, app.fonts.ui, room);
+    let name = ellipsize(frame, &item.title, app.fonts.ui, room);
     ui_text(frame, app, x, top, &name, p.text, clip);
 
     let mut line_index = 0usize;
@@ -496,22 +496,6 @@ fn draw_community_plugin(
     );
     let meta = ellipsize(frame, &item.meta, app.fonts.ui_small, room);
     ui_text_small(frame, app, x, meta_rect, &meta, p.text_dim, clip);
-    line_index += 1;
-
-    let url_rect = Rect::new(
-        x,
-        bottom.y + line_index as f32 * SETTINGS_DESC_LINE,
-        room,
-        bottom.h,
-    );
-    let url = ellipsize(frame, &item.html_url, app.fonts.ui_small, room);
-    let end = ui_text_small(frame, app, x, url_rect, &url, p.accent, clip);
-    let hit = Rect::new(x - 2.0, url_rect.y, (end - x + 4.0).max(0.0), url_rect.h);
-    if app.settings.hover == Some(SettingsPart::CommunityUrl(index)) {
-        let underline = Rect::new(x, (url_rect.bottom() - 4.0).round(), end - x, 1.0);
-        frame.rect_clipped(underline, 0.0, p.accent, clip);
-    }
-    app.hits.community_urls.push((index, hit));
 
     if app.settings.hover == Some(SettingsPart::CommunityMenu(index)) {
         frame.rect_clipped(menu, RADIUS_ROW, p.hover, clip);
@@ -523,19 +507,19 @@ fn draw_community_plugin(
         clip,
     );
 
-    let (label, enabled) = if item.installed {
-        (t!("settings-plugin-community-installed"), false)
-    } else {
-        (t!("settings-plugin-community-install"), true)
+    let label = match (item.installed, item.update) {
+        (None, _) => t!("settings-plugin-community-install"),
+        (Some(_), true) => t!("settings-plugin-update"),
+        (Some(_), false) => t!("common-open"),
     };
-    let hovered = enabled && app.settings.hover == Some(SettingsPart::Action(row.setting));
+    let hovered = app.settings.hover == Some(SettingsPart::Action(row.setting));
     draw_action_button(
         app,
         frame,
         row.control,
         label,
         ButtonRole::Normal,
-        enabled,
+        true,
         hovered,
     );
 }

@@ -364,19 +364,29 @@ impl App {
             CommunityStatus::Loaded(items) => CommunityView::Loaded(
                 items
                     .iter()
-                    .map(|item| CommunityPluginRow {
-                        full_name: item.full_name.clone(),
-                        description: item.description.clone(),
-                        meta: format_meta(item.stars, &item.pushed_at),
-                        html_url: item.html_url.clone(),
-                        installed: self.community_repo_installed(&item.clone_url),
+                    .map(|item| {
+                        let installed = self.community_repo_plugin(&item.clone_url);
+                        let plugin = installed.and_then(|index| self.plugin_at(index));
+                        let meta = format_meta(item.stars, &item.pushed_at);
+                        CommunityPluginRow {
+                            title: plugin
+                                .map_or(&item.full_name[..], InstalledPlugin::name)
+                                .into(),
+                            full_name: item.full_name.clone(),
+                            description: item.description.clone(),
+                            meta: match plugin {
+                                Some(_) => format!("{} · {meta}", item.full_name),
+                                None => meta,
+                            },
+                            installed,
+                            update: plugin.is_some_and(|plugin| self.plugin_update_hint(plugin).0),
+                        }
                     })
                     .collect(),
             ),
         };
         self.settings.listed.community = view;
         self.settings.listed.refresh_plugin_filter();
-        self.hits.community_urls.clear();
         let selected = self.settings.selected;
         let community_selected = matches!(
             selected,
@@ -406,25 +416,15 @@ impl App {
         items.get(index)
     }
 
-    /// 返回第 `index` 个社区插件的仓库根目录的插件是否已安装。
-    pub(crate) fn community_plugin_installed(&self, index: usize) -> bool {
-        self.community_plugin_at(index)
-            .is_some_and(|item| self.community_repo_installed(&item.clone_url))
-    }
-
-    /// 插件目录中有从仓库 `url` 的根目录安装的插件时返回 `true`。含有多个插件的仓库总是可以
+    /// 返回从仓库 `url` 的根目录安装的插件在安装列表中的序号。含有多个插件的仓库总是可以
     /// 再次安装，选择对话框中注明已安装的插件。
-    fn community_repo_installed(&self, url: &str) -> bool {
-        let catalog = self
-            .plugins
-            .as_ref()
-            .and_then(|plugins| plugins.catalog.as_ref());
-        catalog.is_some_and(|catalog| {
-            (catalog.plugins.iter())
-                .filter(|plugin| !plugin.development)
-                .filter_map(|plugin| plugin.manifest.as_ref().ok())
-                .filter_map(|manifest| self.state.plugin_source(&manifest.id))
-                .any(|source| source.path.is_none() && source.same_repository(url))
+    fn community_repo_plugin(&self, url: &str) -> Option<usize> {
+        let catalog = self.plugins.as_ref()?.catalog.as_ref()?;
+        catalog.plugins.iter().position(|plugin| {
+            !plugin.development
+                && (plugin.manifest.as_ref().ok())
+                    .and_then(|manifest| self.state.plugin_source(&manifest.id))
+                    .is_some_and(|source| source.path.is_none() && source.same_repository(url))
         })
     }
 
@@ -446,10 +446,26 @@ impl App {
         else {
             return;
         };
-        if self.community_repo_installed(&url) {
+        if self.community_repo_plugin(&url).is_some() {
             return;
         }
         self.install_plugin_from_git_url(&url);
+    }
+
+    /// 执行第 `index` 个社区插件行的按钮：未安装时安装，已安装的插件有可用更新时更新，否则
+    /// 打开它的设置页。
+    pub(in crate::app) fn run_community_plugin_button(&mut self, index: usize) {
+        let installed = (self.community_plugin_at(index))
+            .and_then(|item| self.community_repo_plugin(&item.clone_url));
+        let Some(plugin) = installed else {
+            return self.install_community_plugin(index);
+        };
+        let update = (self.plugin_at(plugin)).is_some_and(|entry| self.plugin_update_hint(entry).0);
+        if update {
+            self.update_plugin_at(plugin);
+        } else {
+            self.open_plugin_settings(plugin);
+        }
     }
 
     /// 返回第 `index` 个社区插件行的菜单项。
@@ -457,7 +473,7 @@ impl App {
         let Some(item) = self.community_plugin_at(index) else {
             return Vec::new();
         };
-        let installed = self.community_repo_installed(&item.clone_url);
+        let installed = self.community_repo_plugin(&item.clone_url).is_some();
         vec![
             MenuEntry::Item(MenuCommand::InstallCommunityPlugin, !installed),
             MenuEntry::Item(MenuCommand::OpenCommunityPluginUrl, true),

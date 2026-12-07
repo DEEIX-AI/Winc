@@ -356,14 +356,6 @@ impl App {
             if let Some(part) = self.plugin_settings_part_at(&layout, x, y) {
                 return Some(part);
             }
-            if let Some(&(index, _)) = self
-                .hits
-                .community_urls
-                .iter()
-                .find(|(_, rect)| rect.contains(x, y))
-            {
-                return Some(SettingsPart::CommunityUrl(index));
-            }
             for row in &layout.rows {
                 if let Setting::CommunityPlugin(index) = row.setting
                     && row.row.contains(x, y)
@@ -371,7 +363,7 @@ impl App {
                     if crate::layout::plugin_menu_rect(row.control).contains(x, y) {
                         return Some(SettingsPart::CommunityMenu(index));
                     }
-                    if !self.community_plugin_installed(index) && row.control.contains(x, y) {
+                    if row.control.contains(x, y) {
                         return Some(SettingsPart::Action(row.setting));
                     }
                     return None;
@@ -547,7 +539,6 @@ impl App {
         listed.plugin_filter = self.settings.plugin_query.text().trim().to_lowercase();
         listed.sort_installed();
         listed.refresh_plugin_filter();
-        self.hits.community_urls.clear();
         self.settings.selected = Setting::PluginSearch;
         self.settings.scroll = 0.0;
         self.settings.hover = None;

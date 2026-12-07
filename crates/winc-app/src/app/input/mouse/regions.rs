@@ -153,7 +153,6 @@ impl App {
             ) => CursorIcon::Text,
             Some(
                 SettingsPart::Link(_)
-                | SettingsPart::CommunityUrl(_)
                 | SettingsPart::PluginBack
                 | SettingsPart::Action(crate::layout::Setting::Plugin(_))
                 | SettingsPart::PluginSearchHit(_)
@@ -268,7 +267,6 @@ impl App {
                 self.open_plugin_search_hit(setting);
             }
             Some(SettingsPart::CommunityMenu(index)) => self.open_community_plugin_menu(index),
-            Some(SettingsPart::CommunityUrl(index)) => self.open_community_plugin_url(index),
             Some(SettingsPart::Record) => self.toggle_recording(),
             Some(SettingsPart::Keymap) => self.open_keymap_menu(),
             Some(

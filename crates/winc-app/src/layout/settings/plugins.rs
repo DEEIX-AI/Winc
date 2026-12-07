@@ -8,16 +8,18 @@ pub(crate) const PLUGIN_SETTING_INDENT: f32 = 12.0;
 /// 社区插件列表中单行的展示数据。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CommunityPluginRow {
+    /// 行标题：已安装时为插件名称，否则为仓库全名。
+    pub(crate) title: String,
     /// 仓库全名（`owner/name`）。
     pub(crate) full_name: String,
     /// 经过清理和截断的简介。
     pub(crate) description: String,
-    /// 星标数与最近推送日期。
+    /// 星标数与最近推送日期，已安装时前面另有仓库全名。
     pub(crate) meta: String,
-    /// 仓库主页地址。
-    pub(crate) html_url: String,
-    /// 该仓库是否已记录在 `pluginSources` 中。
-    pub(crate) installed: bool,
+    /// 从该仓库根目录安装的插件在安装列表中的序号。
+    pub(crate) installed: Option<usize>,
+    /// 已安装的插件是否有可用更新。
+    pub(crate) update: bool,
 }
 
 /// 社区插件列表当前展示状态。
@@ -290,7 +292,8 @@ impl Listed {
         if let CommunityView::Loaded(items) = &self.community {
             self.community_matches
                 .extend(items.iter().enumerate().filter_map(|(index, item)| {
-                    (matches(&item.full_name) || matches(&item.description)).then_some(index)
+                    let found = [&item.title, &item.full_name, &item.description];
+                    found.into_iter().any(|text| matches(text)).then_some(index)
                 }));
         }
     }
@@ -460,7 +463,7 @@ impl Listed {
                     })
                     .len()
                 };
-                let sub_lines = desc_lines + 2;
+                let sub_lines = desc_lines + 1;
                 Some(SETTINGS_ROW_TALL + sub_lines.saturating_sub(1) as f32 * SETTINGS_DESC_LINE)
             }
             Setting::PluginHeader(_) => Some(SETTINGS_ROW_TALL + 8.0),

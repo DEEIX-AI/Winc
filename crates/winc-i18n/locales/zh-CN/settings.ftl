@@ -648,7 +648,6 @@ settings-plugin-community-load-failed = 无法加载社区插件列表：{ $reas
 settings-plugin-community-stars = { $stars } 星标
 settings-plugin-community-meta = { $stars } 星标 · 更新于 { $date }
 settings-plugin-community-install = 安装
-settings-plugin-community-installed = 已安装
 settings-plugin-community-open-url = 在浏览器中打开
 settings-plugin-community-readme = README
 settings-plugin-community-readme-title = { $repo } README
