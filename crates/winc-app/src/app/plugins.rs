@@ -447,11 +447,13 @@ impl App {
             .retain(|(setting, _)| !matches!(setting, Setting::PluginValue(..)));
         self.pointer.settings_plugin_pressed = None;
         if self.plugins_enabled() {
-            if self
-                .settings
-                .editing
-                .as_ref()
-                .is_some_and(|(setting, _)| matches!(setting, Setting::PluginValue(..)))
+            let page_kept = self.plugin_page_kept(catalog.as_deref());
+            if !page_kept
+                && self
+                    .settings
+                    .editing
+                    .as_ref()
+                    .is_some_and(|(setting, _)| matches!(setting, Setting::PluginValue(..)))
             {
                 self.settings_cancel_field();
             }
@@ -475,6 +477,7 @@ impl App {
             self.plugins.get_or_insert_with(Box::default).catalog = catalog;
             if let Some(index) = self.settings.listed.plugin_page
                 && !self.settings_searching()
+                && !page_kept
             {
                 self.settings.selected = Setting::PluginHeader(index);
                 self.settings.error = None;

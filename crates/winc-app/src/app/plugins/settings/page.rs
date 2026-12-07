@@ -75,6 +75,27 @@ impl App {
         self.request_redraw();
     }
 
+    /// 重新读取插件后，插件页所示的插件是否仍在同一位置，且目录、是否拥有设置值和声明的设置都
+    /// 没有变化：这时页面上选中的行和正在编辑的值仍指向同一项设置，可以保留。
+    pub(in crate::app::plugins) fn plugin_page_kept(
+        &self,
+        catalog: Option<&PluginCatalog>,
+    ) -> bool {
+        let Some(index) = self.settings.listed.plugin_page else {
+            return false;
+        };
+        fn settings(plugin: &InstalledPlugin) -> (bool, Option<&[plugin::Setting]>) {
+            let manifest = plugin.manifest.as_ref().ok();
+            (
+                plugin.owns_values(),
+                manifest.map(|manifest| &manifest.settings[..]),
+            )
+        }
+        let new = catalog.and_then(|catalog| catalog.plugins.get(index));
+        matches!((self.plugin_at(index), new), (Some(old), Some(new))
+            if old.folder == new.folder && settings(old) == settings(new))
+    }
+
     fn plugin_index_at(&self, folder: &Path) -> Option<usize> {
         self.plugins
             .as_ref()?
