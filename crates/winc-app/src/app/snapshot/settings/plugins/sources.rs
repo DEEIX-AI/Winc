@@ -326,9 +326,9 @@ fn a_source_with_more_than_32_plugins_scrolls_installs_the_chosen_and_stops_past
     assert!(layout.card.y >= window.y && layout.card.bottom() <= window.bottom());
     assert!(layout.confirm.y >= layout.viewport.bottom());
 
-    // 用 Tab 移到最后一行时字段区随之滚动，空格取消勾选。
-    for _ in 0..39 {
-        app.plugin_input_key(&Key::Named(NamedKey::Tab));
+    // 用下方向键移到最后一行时字段区随之滚动，空格取消勾选。
+    for _ in 0..40 {
+        app.plugin_input_key(&Key::Named(NamedKey::ArrowDown));
     }
     let layout = app.plugin_input_layout();
     let last = layout.rows[39].bounds;
@@ -337,6 +337,15 @@ fn a_source_with_more_than_32_plugins_scrolls_installs_the_chosen_and_stops_past
     assert!(!rows(&app)[39].2);
     let dialog = app.overlays.plugin_input.as_ref().unwrap();
     assert_eq!(dialog.chosen_state(), Some(false));
+    // 各行在 Tab 顺序中只占一项：从行上按 Tab 到「全选」，Shift+Tab 回到原来的行。
+    app.plugin_input_key(&Key::Named(NamedKey::Tab));
+    let focus = app.overlays.plugin_input.as_ref().unwrap().focus;
+    assert_eq!(focus, crate::layout::PluginInputPart::Remember);
+    app.pointer.modifiers = winit::keyboard::ModifiersState::SHIFT;
+    app.plugin_input_key(&Key::Named(NamedKey::Tab));
+    app.pointer.modifiers = winit::keyboard::ModifiersState::empty();
+    let focus = app.overlays.plugin_input.as_ref().unwrap().focus;
+    assert_eq!(focus, crate::layout::PluginInputPart::Field(39));
 
     // 滚轮回到顶部后点击第一行取消勾选，再点击「安装」。
     app.wheel_plugin_input(layout.max_scroll * 2.0);
