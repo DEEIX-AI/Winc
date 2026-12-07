@@ -6,9 +6,10 @@
 //! 插件目录没有变化的不算更新，记录的提交号改为远端的提交号。
 //! 检查时刻与结果保存在状态文件中，多个窗口和重新启动之间共用。
 
+use std::cmp::Ordering;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use winc_config::{PluginSource, State};
+use winc_config::{PluginSource, State, compare_versions};
 use winc_editor::format::Cancel;
 use winc_editor::git::PluginTrees;
 
@@ -634,7 +635,7 @@ impl App {
         (available, update.error.clone())
     }
 
-    /// 返回插件可用更新的新版本：已读到远端最新提交中清单的版本且与已安装的版本不同时才有。
+    /// 返回插件可用更新的新版本：已读到远端最新提交中清单的版本且高于已安装的版本时才有。
     pub(super) fn plugin_update_version<'a>(&'a self, plugin: &InstalledPlugin) -> Option<&'a str> {
         if !self.plugin_update_hint(plugin).0 {
             return None;
@@ -645,7 +646,7 @@ impl App {
             return None;
         }
         let version = update.version.as_deref()?;
-        (version != manifest.version).then_some(version)
+        (compare_versions(version, &manifest.version) == Ordering::Greater).then_some(version)
     }
 
     /// 返回插件列表行 `row` 中「更新」按钮的矩形，第 `index` 个插件没有可用更新时为 `None`。
