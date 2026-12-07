@@ -13,7 +13,7 @@ use winc_config::plugin::authoring::MANIFEST_FILE;
 use winc_config::plugin::{Plugin, locale_tag_from_file_name, relative_path};
 use winc_i18n::t;
 
-use super::check::{inspect_or_report, referenced};
+use super::check::{inspect_or_report, plugin_subfolders, referenced};
 use super::{EXIT_FAILED, EXIT_OK, EXIT_UNREADABLE};
 
 /// 顶层随插件发布的说明文件的名称前缀，不区分大小写。
@@ -27,6 +27,11 @@ pub(super) fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
+    // 一个压缩包只含一个插件，含有多个插件的目录要分别打包每个子目录。
+    if !matches!(plugin_subfolders(folder), Ok(None)) {
+        let _ = writeln!(err, "{}", t!("cmd-cli-plugin-pack-several"));
+        return EXIT_FAILED;
+    }
     let Some(report) = inspect_or_report(folder, err) else {
         return EXIT_UNREADABLE;
     };

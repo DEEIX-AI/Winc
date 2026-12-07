@@ -431,6 +431,8 @@ cmd-cli-plugin-summary =
        *[other] { $warnings } warnings
     }
 cmd-cli-plugin-pack-stopped = The plugin has errors and wasn’t packed
+cmd-cli-plugin-pack-several = The folder contains several plugins. Pack each plugin folder separately
+cmd-cli-plugin-checking = Checking { $path }
 cmd-cli-plugin-pack-unpackable = Can’t pack “{ $file }”: dot files, symbolic links and files outside the plugin folder are left out
 cmd-cli-plugin-pack-case = “{ $file }” and “{ $other }” differ only in case, which the installer rejects
 cmd-cli-plugin-pack-too-large = The plugin is too large for a zip package

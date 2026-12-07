@@ -2,6 +2,9 @@
 //!
 //! 清单的问题由清单检查定位到键或值。语言文件、主题、词法定义、代码片段和图标由加载时使用的
 //! 函数读取，问题说明中带有文件和行号时拆出作为位置。
+//!
+//! 目录本身没有 `plugin.json` 而第一层子目录中有插件时，逐个检查这些插件，每个插件的问题
+//! 写在注明其目录的一行之下，最后写出全部插件的汇总。
 
 use std::collections::BTreeSet;
 use std::io::{self, Write};
@@ -13,6 +16,7 @@ use winc_config::plugin::authoring::{self, MANIFEST_FILE};
 use winc_i18n::{Locale, t};
 
 use super::super::snippets::CatalogSnippets;
+use super::super::sources::plugin_folders;
 use super::super::syntax::CatalogSyntax;
 use super::super::{interface, locales};
 use super::{EXIT_FAILED, EXIT_OK, EXIT_UNREADABLE};
@@ -60,6 +64,13 @@ impl Report {
     ///
     /// 给出 `folder` 时文件写作 `folder` 之下的路径，否则写作相对于插件目录的路径。
     pub(super) fn print(&self, folder: Option<&Path>, out: &mut dyn Write) -> io::Result<()> {
+        self.print_findings(folder, out)?;
+        let errors = self.errors();
+        print_summary(errors, self.findings.len() - errors, out)
+    }
+
+    /// 每行写出一个问题，文件路径的写法同 [`Report::print`]。
+    fn print_findings(&self, folder: Option<&Path>, out: &mut dyn Write) -> io::Result<()> {
         for finding in &self.findings {
             let file = match folder {
                 Some(folder) => folder.join(&finding.file).display().to_string(),
@@ -83,19 +94,49 @@ impl Report {
                 None => writeln!(out, "{file}: {severity}: {message}")?,
             }
         }
-        let errors = self.errors();
-        let warnings = self.findings.len() - errors;
-        let summary = t!(
-            "cmd-cli-plugin-summary",
-            errors = errors,
-            warnings = warnings
-        );
-        writeln!(out, "{summary}")
+        Ok(())
     }
+}
+
+fn print_summary(errors: usize, warnings: usize, out: &mut dyn Write) -> io::Result<()> {
+    let summary = t!(
+        "cmd-cli-plugin-summary",
+        errors = errors,
+        warnings = warnings
+    );
+    writeln!(out, "{summary}")
+}
+
+/// `folder`（未给出时为当前目录）本身没有 `plugin.json` 而第一层子目录中有插件时，返回这些
+/// 子目录的名称，否则返回 `None`。
+///
+/// # Errors
+///
+/// 子目录中的插件超过数量上限时返回原因。
+pub(super) fn plugin_subfolders(folder: Option<&Path>) -> Result<Option<Vec<String>>, String> {
+    let folder = folder.unwrap_or(Path::new("."));
+    if !fs::is_dir(folder) || fs::symlink_metadata(folder.join(MANIFEST_FILE)).is_ok() {
+        return Ok(None);
+    }
+    let names: Vec<String> = plugin_folders(folder)?
+        .iter()
+        .filter_map(|path| Some(path.file_name()?.to_string_lossy().into_owned()))
+        .collect();
+    Ok((!names.is_empty()).then_some(names))
 }
 
 /// 检查 `folder`（未给出时为当前目录），写出问题与汇总，返回退出码。
 pub(super) fn run(folder: Option<&Path>, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    match plugin_subfolders(folder) {
+        Ok(Some(names)) => return run_several(folder, &names, out, err),
+        Ok(None) => {}
+        Err(error) => {
+            let path = folder.unwrap_or(Path::new(".")).display().to_string();
+            let message = t!("cmd-cli-plugin-unreadable", path = path, error = error);
+            let _ = writeln!(err, "{message}");
+            return EXIT_UNREADABLE;
+        }
+    }
     match inspect_or_report(folder, err) {
         Some(report) => {
             let _ = report.print(folder, out);
@@ -106,6 +147,39 @@ pub(super) fn run(folder: Option<&Path>, out: &mut dyn Write, err: &mut dyn Writ
             }
         }
         None => EXIT_UNREADABLE,
+    }
+}
+
+/// 逐个检查 `folder` 之下名为 `names` 的插件目录，最后写出全部插件的汇总。
+///
+/// 有插件目录无法读取时退出码为 [`EXIT_UNREADABLE`]，否则有错误时为 [`EXIT_FAILED`]。
+fn run_several(
+    folder: Option<&Path>,
+    names: &[String],
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let (mut errors, mut warnings, mut unreadable) = (0, 0, false);
+    for name in names {
+        let shown = folder.map_or_else(|| PathBuf::from(name), |folder| folder.join(name));
+        let path = shown.display().to_string();
+        let _ = writeln!(out, "{}", t!("cmd-cli-plugin-checking", path = path));
+        match inspect_or_report(Some(&shown), err) {
+            Some(report) => {
+                let _ = report.print_findings(Some(&shown), out);
+                errors += report.errors();
+                warnings += report.findings.len() - report.errors();
+            }
+            None => unreadable = true,
+        }
+    }
+    let _ = print_summary(errors, warnings, out);
+    if unreadable {
+        EXIT_UNREADABLE
+    } else if errors > 0 {
+        EXIT_FAILED
+    } else {
+        EXIT_OK
     }
 }
 

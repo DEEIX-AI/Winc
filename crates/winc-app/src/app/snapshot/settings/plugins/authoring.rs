@@ -96,6 +96,79 @@ fn plugin_check_locates_problems_in_every_file_and_sets_the_exit_code() {
 }
 
 #[test]
+fn plugin_check_reports_each_plugin_of_a_folder_and_pack_refuses_it() {
+    let dir = search_folder("plugin-cli-several");
+    let folder = dir.join("bundle");
+    let manifests = [
+        (
+            "a",
+            r#"{"id": "acme.a", "name": "A", "version": "1.0.0", "winc": ">=0.2.0", "colour": 1}"#,
+        ),
+        ("b", r#"{"id": "acme.b", "name": "B", "version": "one"}"#),
+        (".hidden", "{"),
+    ];
+    for (name, text) in manifests {
+        fs::create_dir_all(folder.join(name)).unwrap();
+        fs::write(folder.join(name).join("plugin.json"), text.as_bytes()).unwrap();
+    }
+
+    // 每个插件的问题与单独检查它时相同，写在注明其目录的一行之下，最后一行汇总全部插件。
+    let single = |name: &str| {
+        let (code, out, _) = run(&Command::Check {
+            folder: Some(folder.join(name)),
+        });
+        let lines: Vec<&str> = out.lines().collect();
+        let body: Vec<String> = lines[..lines.len() - 1]
+            .iter()
+            .map(|line| (*line).to_owned())
+            .collect();
+        (code, body)
+    };
+    let ((code_a, body_a), (code_b, body_b)) = (single("a"), single("b"));
+    assert_eq!((code_a, code_b), (0, 1));
+    let count = |severity: &str| {
+        let mark = format!(": {severity}: ");
+        (body_a.iter().chain(&body_b))
+            .filter(|line| line.contains(&mark))
+            .count()
+    };
+    let (errors, warnings) = (
+        count(t!("cmd-cli-plugin-error")),
+        count(t!("cmd-cli-plugin-warning")),
+    );
+    assert!(errors > 0 && warnings > 0);
+    let header = |name: &str| {
+        let path = folder.join(name).display().to_string();
+        t!("cmd-cli-plugin-checking", path = path)
+    };
+    let mut expected = vec![header("a")];
+    expected.extend(body_a);
+    expected.push(header("b"));
+    expected.extend(body_b);
+    expected.push(t!(
+        "cmd-cli-plugin-summary",
+        errors = errors,
+        warnings = warnings
+    ));
+    let (code, out, err) = run(&Command::Check {
+        folder: Some(folder.clone()),
+    });
+    assert_eq!((code, err.as_str()), (1, ""));
+    assert_eq!(out.lines().collect::<Vec<_>>(), expected);
+
+    // 一个压缩包只含一个插件，含有多个插件的目录不打包。
+    let output = dir.join("bundle.zip");
+    let (code, out, err) = run(&Command::Pack {
+        folder: Some(folder),
+        output: Some(output.clone()),
+    });
+    assert_eq!((code, out.as_str()), (1, ""));
+    assert_eq!(err.trim_end(), t!("cmd-cli-plugin-pack-several"));
+    assert!(!fs::exists(output));
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
 fn plugin_pack_is_reproducible_and_installs_through_the_installer() {
     let dir = search_folder("plugin-cli-pack");
     let root = dir.join("plugins");
