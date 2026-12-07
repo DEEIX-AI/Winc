@@ -1,7 +1,7 @@
 //! 新建插件对话框的检查与生成结果测试。
 
 use winc_config::files::canonicalize;
-use winc_config::plugin::authoring;
+use winc_config::plugin::{Permission, authoring};
 
 use super::manifest::winc_problems;
 use super::*;
@@ -68,12 +68,20 @@ fn new_plugin_refuses_bad_input_and_creates_a_loadable_development_plugin() {
     assert!(text.contains(authoring::SCHEMA_URL));
     assert_eq!(authoring::check(&text, winc_version::VERSION), []);
 
-    // 经真实的加载过程读取：名称取自语言文件。
+    // 经真实的加载过程读取：名称取自语言文件，只申请示例命令所需的权限，按钮的图标可以读取。
     let dev = app.config.plugins_dev.clone();
     app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &dev, || true))));
     assert_eq!(app.plugin_row(0).unwrap().0, "Acme \"Fresh\"");
     let problems = &app.settings.listed.plugin_details_page[0].problems;
     assert!(problems.is_empty(), "{problems:?}");
+    let permissions = t!(
+        "settings-plugin-permissions",
+        permissions = Permission::Program("git".into()).label()
+    );
+    let details = &app.settings.listed.plugin_detail_text[0];
+    assert!(details.contains(&permissions), "{details}");
+    let zh = winc_backend::fs::read_to_string(folder.join("locales/zh-CN.json")).unwrap();
+    assert!(zh.contains("Acme \\\"Fresh\\\""), "{zh}");
     delete_for_test(&dir).unwrap();
 }
 

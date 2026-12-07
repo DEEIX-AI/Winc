@@ -1,4 +1,7 @@
-//! 命令行 `winc plugin check`、`winc plugin pack` 与 `winc plugin import-vscode` 的测试。
+//! 命令行 `winc plugin new`、`winc plugin check`、`winc plugin pack` 与 `winc plugin import-vscode`
+//! 的测试。
+
+use std::ffi::OsString;
 
 use winc_backend::fs;
 use winc_preview::zip::Archive;
@@ -379,5 +382,40 @@ fn plugin_import_vscode_converts_snippets_languages_and_themes_into_a_valid_plug
     let path = output.display().to_string();
     let occupied = t!("cmd-cli-plugin-import-occupied", path = path);
     assert_eq!(err.trim_end(), occupied);
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
+fn plugin_new_writes_a_clean_plugin_named_after_its_id() {
+    let dir = search_folder("plugin-cli-new");
+    let folder = dir.join("tools");
+    let parse = |args: &[&str]| {
+        let args = ["plugin", "new"].iter().chain(args).map(OsString::from);
+        crate::cli::plugin::parse(args.collect::<Vec<_>>()).unwrap()
+    };
+    assert!(parse(&[]).is_err());
+    assert!(parse(&["Acme Tools"]).is_err());
+    let output = folder.to_string_lossy().into_owned();
+    let command = parse(&["acme.zig-tools", "-o", &output]).unwrap();
+
+    let (code, out, err) = run(&command);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    let summary = t!("cmd-cli-plugin-summary", errors = 0, warnings = 0);
+    assert_eq!(out.lines().last(), Some(summary.as_str()));
+    let locale = fs::read_to_string(folder.join("locales/en-US.json")).unwrap();
+    assert!(locale.contains(r#""plugin.name": "Zig Tools""#), "{locale}");
+    for file in [
+        "locales/zh-CN.json",
+        "icons/git-status.svg",
+        "OVERVIEW.md",
+        "CHANGELOG.md",
+    ] {
+        assert!(folder.join(file).exists(), "{file}");
+    }
+
+    // 目录不为空时不覆盖。
+    let (code, _, err) = run(&command);
+    assert_eq!(code, 2);
+    assert!(!err.is_empty());
     delete_for_test(&dir).unwrap();
 }
