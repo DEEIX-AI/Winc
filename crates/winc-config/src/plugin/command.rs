@@ -155,9 +155,15 @@ impl Command {
                 let reason = Reason::FilesReference(files_name(command));
                 return Err(Issue::from(reason).at("command"));
             }
-            // 程序路径可以含空格，不含路径分隔符时空格之后的部分应是参数。
+            // 程序路径可以含空格。空白出现在第一个路径分隔符之前，或空白后的词以 `-` 或变量开头
+            // 时，空白之后的部分应是参数。
             let plain = substitute(command, |_| Some("/".to_owned())).unwrap_or_default();
-            if plain.contains(char::is_whitespace) && !plain.contains(['/', '\\']) {
+            let space = plain.find(char::is_whitespace);
+            let separator = plain.find(['/', '\\']);
+            let mut words = command.split_whitespace().skip(1);
+            if space.is_some_and(|space| separator.is_none_or(|separator| space < separator))
+                || words.any(|word| word.starts_with('-') || word.starts_with("${"))
+            {
                 let reason = Reason::DirectArguments(command.clone());
                 return Err(Issue::from(reason).at("command"));
             }
