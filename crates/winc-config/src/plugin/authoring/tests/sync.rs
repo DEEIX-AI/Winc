@@ -51,7 +51,11 @@ const SAMPLE: &str = r##"{
       {"key": "warn", "title": "Warn", "type": "flags", "default": ["-Wall"],
         "options": ["-Wall", "-Wextra"], "optionLabels": ["All", "Extra"]},
       {"key": "token", "title": "Token", "type": "secret", "placeholder": "p",
-        "pattern": "^.+$", "patternMessage": "m"}
+        "pattern": "^.+$", "patternMessage": "m"},
+      {"key": "python", "title": "Python", "type": "choice", "discover": {
+        "files": [".venv/bin/python"], "path": {"windows": ["python.exe"], "default": ["py*"]},
+        "browse": "file", "command": {"command": "pyenv", "args": ["root"], "shell": false,
+          "cwd": "${project:root}", "env": {"A": "1"}, "platforms": ["macos", "linux"]}}}
     ],
     "inputs": [
       {"key": "target", "title": "Target", "description": "d", "type": "text", "default": "all",
@@ -70,7 +74,9 @@ const SAMPLE: &str = r##"{
         "options": ["-Wall", "-Wextra"], "optionLabels": ["All", "Extra"]},
       {"key": "dest", "title": "Dest", "type": "saveFile", "extensions": ["txt"]},
       {"key": "password", "title": "Password", "type": "secret", "remember": false,
-        "placeholder": "p", "pattern": "^.+$", "patternMessage": "m"}
+        "placeholder": "p", "pattern": "^.+$", "patternMessage": "m"},
+      {"key": "node", "title": "Node", "type": "choice", "options": ["node"], "required": true,
+        "discover": {"path": ["node*"], "browse": "folder"}}
     ],
     "languageServers": [
       {"language": "acmelang", "command": "acme-ls --level ${setting:level}",
@@ -208,6 +214,9 @@ fn schema_objects_list_exactly_the_keys_the_parser_accepts() {
         ("platformArgs", sorted(PLATFORM_VALUE_KEYS), true),
         ("platformCwd", sorted(PLATFORM_VALUE_KEYS), true),
         ("platformEnv", sorted(PLATFORM_VALUE_KEYS), true),
+        ("platformPatterns", sorted(PLATFORM_VALUE_KEYS), true),
+        ("discover", sorted(DISCOVER_FIELDS), true),
+        ("discoverCommand", sorted(DISCOVER_COMMAND_FIELDS), true),
         ("commandOutput", sorted(OUTPUT_FIELDS), true),
         ("problemPattern", sorted(PROBLEM_PATTERN_FIELDS), true),
         ("when", sorted(WHEN_FIELDS), true),
@@ -310,6 +319,7 @@ fn schema_enums_list_exactly_the_values_the_parser_accepts() {
         ("menu", Some("where"), MENU_LOCATIONS),
         ("button", Some("where"), BUTTON_LOCATIONS),
         ("setting", Some("type"), SETTING_TYPES),
+        ("discover", Some("browse"), DISCOVER_BROWSE),
         ("input", Some("type"), &input_types),
         ("dialogFooterButton", Some("action"), DIALOG_FOOTER_ACTIONS),
         ("builtinIcon", None, &icons),

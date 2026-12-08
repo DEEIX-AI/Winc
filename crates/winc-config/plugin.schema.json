@@ -637,6 +637,97 @@
         }
       }
     },
+    "discover": {
+      "description": "Sources of choice values, looked up on the project's host each time the menu opens. files and path only list existing files and run nothing. command needs a process permission like a plugin command.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "description": "File globs relative to the project folder or starting with ~/. * and ? match within one path segment. At most 16. An object gives a list per system.",
+          "anyOf": [
+            { "$ref": "#/$defs/discoverPatterns" },
+            { "$ref": "#/$defs/platformPatterns" }
+          ]
+        },
+        "path": {
+          "description": "Program name globs looked up in each PATH folder, such as python3*. At most 16. An object gives a list per system.",
+          "anyOf": [
+            { "$ref": "#/$defs/discoverPatterns" },
+            { "$ref": "#/$defs/platformPatterns" }
+          ]
+        },
+        "command": {
+          "description": "Command whose output lists values, one per line as value, or value, a tab and a label. It runs in the background on the project's host with a time and output limit.",
+          "$ref": "#/$defs/discoverCommand"
+        },
+        "browse": {
+          "description": "Shows Browse… in the menu, which picks a file or folder. The absolute path becomes the value.",
+          "enum": ["file", "folder"]
+        }
+      }
+    },
+    "discoverPatterns": {
+      "type": "array",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "platformPatterns": {
+      "description": "Patterns per system. A system without its own key uses default.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "macos": { "$ref": "#/$defs/discoverPatterns" },
+        "linux": { "$ref": "#/$defs/discoverPatterns" },
+        "windows": { "$ref": "#/$defs/discoverPatterns" },
+        "default": { "$ref": "#/$defs/discoverPatterns" }
+      }
+    },
+    "discoverCommand": {
+      "type": "object",
+      "required": ["command"],
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "description": "Program and arguments. It may use non-secret settings, ${project:root}, ${plugin:dir}, ${host:os} and ${host:arch}. With \"shell\": false it is a single program. An object gives a value per system.",
+          "anyOf": [
+            { "type": "string", "minLength": 1 },
+            { "$ref": "#/$defs/platformCommand" }
+          ]
+        },
+        "args": {
+          "description": "Extra arguments passed without shell processing. An object gives a list per system.",
+          "anyOf": [
+            { "$ref": "#/$defs/stringList" },
+            { "$ref": "#/$defs/platformArgs" }
+          ]
+        },
+        "cwd": {
+          "description": "Working folder: a relative path, or a path that starts with ${project:root} or ${plugin:dir}. null uses the default. An object gives a value per system.",
+          "anyOf": [
+            { "type": ["string", "null"] },
+            { "$ref": "#/$defs/platformCwd" }
+          ]
+        },
+        "env": {
+          "description": "Environment variables for the program. An object of objects keyed by system gives variables per system.",
+          "anyOf": [
+            { "type": "object", "additionalProperties": { "type": "string" } },
+            { "$ref": "#/$defs/platformEnv" }
+          ]
+        },
+        "shell": {
+          "description": "false runs command as one program with args, without a shell. Defaults to true.",
+          "type": "boolean"
+        },
+        "platforms": {
+          "description": "Systems the command runs on.",
+          "$ref": "#/$defs/platforms"
+        }
+      }
+    },
     "platformCommand": {
       "description": "Command per system. A system without its own key uses default.",
       "type": "object",
@@ -977,7 +1068,7 @@
           "enum": ["string", "boolean", "number", "choice", "flags", "file", "folder", "secret"]
         },
         "default": {
-          "description": "Default value of the setting type. Required except for secret, where it is not allowed."
+          "description": "Default value of the setting type. Required except for secret, where it is not allowed, and for choice with discover, where it defaults to \"\", shown as Auto."
         },
         "placeholder": {
           "description": "Hint shown in an empty field. For string, secret, file and folder.",
@@ -992,7 +1083,7 @@
           "$ref": "#/$defs/stringList"
         },
         "options": {
-          "description": "Values to choose from. For choice and flags. Each option of flags is one argument passed as written.",
+          "description": "Values to choose from. For choice and flags. Each option of flags is one argument passed as written. A choice with discover may leave it out, and lists these options before the discovered values.",
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
@@ -1024,6 +1115,10 @@
         "offFlag": {
           "description": "Arguments passed when the setting is false and is referenced as a whole argument. Requires flag. For boolean.",
           "$ref": "#/$defs/flagArguments"
+        },
+        "discover": {
+          "description": "Where the menu looks for more values when it opens on the settings page or in a dialog. For choice.",
+          "$ref": "#/$defs/discover"
         }
       },
       "oneOf": [
@@ -1039,7 +1134,8 @@
             "max": false,
             "integer": false,
             "flag": false,
-            "offFlag": false
+            "offFlag": false,
+            "discover": false
           }
         },
         {
@@ -1056,7 +1152,8 @@
             "max": false,
             "integer": false,
             "pattern": false,
-            "patternMessage": false
+            "patternMessage": false,
+            "discover": false
           }
         },
         {
@@ -1072,11 +1169,15 @@
             "pattern": false,
             "patternMessage": false,
             "flag": false,
-            "offFlag": false
+            "offFlag": false,
+            "discover": false
           }
         },
         {
-          "required": ["default", "options"],
+          "anyOf": [
+            { "required": ["default", "options"] },
+            { "required": ["discover"] }
+          ],
           "properties": {
             "type": { "const": "choice" },
             "default": { "type": "string" },
@@ -1107,7 +1208,8 @@
             "pattern": false,
             "patternMessage": false,
             "flag": false,
-            "offFlag": false
+            "offFlag": false,
+            "discover": false
           }
         },
         {
@@ -1124,7 +1226,8 @@
             "pattern": false,
             "patternMessage": false,
             "flag": false,
-            "offFlag": false
+            "offFlag": false,
+            "discover": false
           }
         },
         {
@@ -1142,7 +1245,8 @@
             "pattern": false,
             "patternMessage": false,
             "flag": false,
-            "offFlag": false
+            "offFlag": false,
+            "discover": false
           }
         },
         {
@@ -1157,7 +1261,8 @@
             "max": false,
             "integer": false,
             "flag": false,
-            "offFlag": false
+            "offFlag": false,
+            "discover": false
           }
         }
       ]
@@ -1187,7 +1292,7 @@
           "description": "Value filled in first, or ${setting:key} to use a setting of the same type. For flags, a list of options. For file and folder, also a list of candidate paths in the project folder. Not allowed for secret."
         },
         "required": {
-          "description": "Whether text and path fields must not be empty. Defaults to true.",
+          "description": "Whether text and path fields must not be empty. Defaults to true. For choice with discover, whether the menu and dialog show the requires message when nothing is found and the value is empty. Defaults to false.",
           "type": "boolean"
         },
         "remember": {
@@ -1213,7 +1318,7 @@
           "type": "boolean"
         },
         "options": {
-          "description": "Values to choose from. For choice and flags. Each option of flags is one argument passed as written.",
+          "description": "Values to choose from. For choice and flags. Each option of flags is one argument passed as written. A choice with discover may leave it out, and lists these options before the discovered values.",
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
@@ -1235,6 +1340,10 @@
         "offFlag": {
           "description": "Arguments passed when the input is false and is referenced as a whole argument. Requires flag. For boolean.",
           "$ref": "#/$defs/flagArguments"
+        },
+        "discover": {
+          "description": "Where the menu looks for more values when it opens in the input dialog. For choice.",
+          "$ref": "#/$defs/discover"
         }
       },
       "oneOf": [
@@ -1249,7 +1358,8 @@
             "optionLabels": false,
             "extensions": false,
             "flag": false,
-            "offFlag": false
+            "offFlag": false,
+            "discover": false
           }
         },
         {
@@ -1263,7 +1373,8 @@
             "optionLabels": false,
             "extensions": false,
             "flag": false,
-            "offFlag": false
+            "offFlag": false,
+            "discover": false
           }
         },
         {
@@ -1278,11 +1389,15 @@
             "integer": false,
             "options": false,
             "optionLabels": false,
-            "extensions": false
+            "extensions": false,
+            "discover": false
           }
         },
         {
-          "required": ["options"],
+          "anyOf": [
+            { "required": ["options"] },
+            { "required": ["discover"] }
+          ],
           "properties": {
             "type": { "const": "choice" },
             "default": { "type": "string" },
@@ -1313,7 +1428,8 @@
             "integer": false,
             "extensions": false,
             "flag": false,
-            "offFlag": false
+            "offFlag": false,
+            "discover": false
           }
         },
         {
@@ -1329,7 +1445,8 @@
             "options": false,
             "optionLabels": false,
             "flag": false,
-            "offFlag": false
+            "offFlag": false,
+            "discover": false
           }
         },
         {
@@ -1346,7 +1463,8 @@
             "optionLabels": false,
             "extensions": false,
             "flag": false,
-            "offFlag": false
+            "offFlag": false,
+            "discover": false
           }
         },
         {
@@ -1362,7 +1480,8 @@
             "options": false,
             "optionLabels": false,
             "flag": false,
-            "offFlag": false
+            "offFlag": false,
+            "discover": false
           }
         },
         {
@@ -1377,7 +1496,8 @@
             "optionLabels": false,
             "extensions": false,
             "flag": false,
-            "offFlag": false
+            "offFlag": false,
+            "discover": false
           }
         }
       ]

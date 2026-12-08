@@ -4,12 +4,15 @@ use crate::Json;
 
 use super::arguments::{Flag, check_picked, picked};
 use super::constraints::Constraints;
+use super::discover::{Discover, MAX_CHOICE_CHARS};
 use super::issue::{
     Expected, Issue, Reason, optional_bool, optional_choice, optional_string, quoted, text_field,
     unknown_keys,
 };
 use super::keys::{INPUT_FIELDS, INPUT_TYPES, input_accepts};
-use super::settings::{Setting, SettingType, parse_options, valid_key, violation_reason};
+use super::settings::{
+    Setting, SettingType, discovered_only, parse_options, valid_key, violation_reason,
+};
 use super::variables::{ContextVariable, Reference, references};
 use super::when::{MAX_PROJECT_FILE_SEGMENTS, valid_project_file};
 
@@ -71,6 +74,8 @@ pub struct Input {
     pub extensions: Vec<String>,
     /// 布尔字段作为整个参数引用时代入的参数，未声明时按文字代入 `true` 或 `false`。
     pub flag: Option<Flag>,
+    /// 选项字段打开菜单时列出候选值的方式，没有声明时只有 `options`。
+    pub discover: Option<Discover>,
 }
 
 impl Input {
@@ -132,7 +137,10 @@ impl Input {
             matches!(kind, InputType::Text | InputType::Secret),
             type_name,
         )?;
-        let (options, option_labels) = if matches!(kind, InputType::Choice | InputType::Flags) {
+        let discover = Discover::parse(item, required_flag.unwrap_or(false))?;
+        let (options, option_labels) = if discover.is_some() && item.get("options").is_none() {
+            discovered_only(item)?
+        } else if matches!(kind, InputType::Choice | InputType::Flags) {
             parse_options(item, kind == InputType::Flags)?
         } else {
             (Vec::new(), Vec::new())
@@ -157,6 +165,7 @@ impl Input {
             option_labels,
             extensions,
             flag,
+            discover,
         };
         if let Some(default) = &input.default {
             input
@@ -259,7 +268,7 @@ impl Input {
                 .check_number(value.as_number().unwrap_or_default()),
             InputType::Choice => {
                 let text = value.as_str().unwrap_or_default();
-                if !self.options.iter().any(|option| option == text) {
+                if !self.offers(text) {
                     return Err(Reason::NotAnOption(shown, self.options.clone()));
                 }
                 None
@@ -377,11 +386,16 @@ impl Input {
             InputType::Number => value
                 .as_number()
                 .is_some_and(|n| n.is_finite() && self.constraints.check_number(n).is_none()),
-            InputType::Choice => value
-                .as_str()
-                .is_some_and(|text| self.options.iter().any(|option| option == text)),
+            InputType::Choice => value.as_str().is_some_and(|text| self.offers(text)),
             InputType::Flags => check_picked(value, &self.options).is_ok(),
         }
+    }
+
+    /// 选项字段可以取文字 `value`：`options` 中的一项。有 `discover` 时还可以是空文字和查找或
+    /// 浏览得到的任何不太长的文字。
+    pub fn offers(&self, value: &str) -> bool {
+        self.options.iter().any(|option| option == value)
+            || self.discover.is_some() && value.chars().count() <= MAX_CHOICE_CHARS
     }
 
     /// 检查文件路径是否满足扩展名限制，未声明扩展名时始终通过。

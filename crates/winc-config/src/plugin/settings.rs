@@ -6,6 +6,7 @@ use crate::Json;
 
 use super::arguments::{Flag, MAX_FLAG_ITEMS, argument, check_picked, picked};
 use super::constraints::{Constraints, Violation, check_global_path};
+use super::discover::{Discover, MAX_CHOICE_CHARS};
 use super::inputs::parse_extensions;
 use super::issue::{
     Expected, Issue, Reason, optional_bool, optional_choice, optional_string, quoted, required,
@@ -70,6 +71,8 @@ pub struct Setting {
     pub extensions: Vec<String>,
     /// 布尔设置作为整个参数引用时代入的参数，未声明时按文字代入 `true` 或 `false`。
     pub flag: Option<Flag>,
+    /// 选项设置打开菜单时列出候选值的方式，没有声明时只有 `options`。
+    pub discover: Option<Discover>,
 }
 
 impl Setting {
@@ -122,15 +125,22 @@ impl Setting {
             Some(key) if kind != SettingType::Boolean => return Err(not_for(key)),
             _ => Flag::parse(item)?,
         };
+        let discover = match item.get("discover") {
+            Some(_) if kind != SettingType::Choice => return Err(not_for("discover")),
+            _ => Discover::parse(item, false)?,
+        };
         let default = match (kind, item.get("default")) {
             (SettingType::Secret, None) => Json::String(String::new()),
+            (SettingType::Choice, None) if discover.is_some() => Json::String(String::new()),
             (SettingType::Secret, Some(_)) => {
                 return Err(Issue::from(Reason::NotForSecret).at("default"));
             }
             (_, None) => return Err(Reason::Missing("default").into()),
             (_, Some(value)) => value.clone(),
         };
-        let (options, option_labels) = if matches!(kind, SettingType::Choice | SettingType::Flags) {
+        let (options, option_labels) = if discover.is_some() && item.get("options").is_none() {
+            discovered_only(item)?
+        } else if matches!(kind, SettingType::Choice | SettingType::Flags) {
             parse_options(item, kind == SettingType::Flags)?
         } else if item.get("options").is_some() {
             return Err(not_for("options"));
@@ -152,6 +162,7 @@ impl Setting {
             multiline,
             extensions,
             flag,
+            discover,
         };
         if !setting.is_secret() {
             setting
@@ -182,11 +193,7 @@ impl Setting {
             return check_picked(value, &self.options);
         }
         let shown = value.compact();
-        if self.kind == SettingType::Choice
-            && !value
-                .as_str()
-                .is_some_and(|value| self.options.iter().any(|option| option == value))
-        {
+        if self.kind == SettingType::Choice && !self.offers(value.as_str().unwrap_or_default()) {
             return Err(Reason::NotAnOption(shown, self.options.clone()));
         }
         if let Some(violation) = self.violation(value) {
@@ -232,9 +239,7 @@ impl Setting {
             return false;
         }
         match self.kind {
-            SettingType::Choice => value
-                .as_str()
-                .is_some_and(|value| self.options.iter().any(|option| option == value)),
+            SettingType::Choice => value.as_str().is_some_and(|value| self.offers(value)),
             SettingType::Flags => check_picked(value, &self.options).is_ok(),
             SettingType::File => {
                 self.violation(value).is_none()
@@ -260,6 +265,13 @@ impl Setting {
     /// 返回是否只能作为整个参数引用：多选，或声明了 `flag` 的布尔设置。
     pub fn whole_only(&self) -> bool {
         self.flag.is_some() || self.kind == SettingType::Flags
+    }
+
+    /// 选项设置可以取文字 `value`：`options` 中的一项。有 `discover` 时还可以是空文字和查找或
+    /// 浏览得到的任何不太长的文字。
+    pub fn offers(&self, value: &str) -> bool {
+        self.options.iter().any(|option| option == value)
+            || self.discover.is_some() && value.chars().count() <= MAX_CHOICE_CHARS
     }
 
     /// 返回是否为机密设置。
@@ -368,6 +380,14 @@ pub(super) fn parse_options(item: &Json, flags: bool) -> Result<(Vec<String>, Ve
         return Err(Issue::from(Reason::OptionLabels(options.len())).at("optionLabels"));
     }
     Ok((options, option_labels))
+}
+
+/// 带有 `discover` 而没有写 `options` 的选项字段：选项为空，此时不能写 `optionLabels`。
+pub(super) fn discovered_only(item: &Json) -> Result<(Vec<String>, Vec<String>), Issue> {
+    match item.get("optionLabels") {
+        Some(_) => Err(Reason::Missing("options").into()),
+        None => Ok((Vec::new(), Vec::new())),
+    }
 }
 
 /// 把不满足的约束转成原因，`shown` 是值的清单写法。

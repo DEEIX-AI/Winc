@@ -15,6 +15,7 @@ pub mod authoring;
 mod command;
 mod constraints;
 mod dialogs;
+mod discover;
 mod git;
 mod icons;
 mod inputs;
@@ -39,6 +40,10 @@ pub use constraints::{Constraints, TextPattern, Violation, check_global_path};
 pub use dialogs::{
     Dialog, DialogButtonRow, DialogField, DialogFooter, DialogFooterButton, MAX_DIALOG_FIELDS,
     MAX_DIALOG_FOOTER_RIGHT, MAX_DIALOGS,
+};
+pub use discover::{
+    Browse, Discover, MAX_CHOICE_CHARS, MAX_DISCOVER_PATTERNS, MAX_DISCOVERED, SystemList,
+    glob_matches, parse_discovered_line,
 };
 pub use git::{PluginGitUrlError, valid_git_url, validate_git_url};
 pub use icons::BUILTIN_ICONS;
@@ -311,7 +316,22 @@ impl Plugin {
             }
             Ok(setting)
         });
-        let settings = std::mem::take(&mut self.settings);
+        let mut settings = std::mem::take(&mut self.settings);
+        let base = Scope {
+            platforms: self.platforms,
+            permissions: &self.permissions,
+            settings: &[],
+            inputs: &[],
+            problem_patterns: named,
+        };
+        discover_commands(
+            (contributes, "settings", report),
+            &mut settings,
+            |setting| (setting.key.clone(), &mut setting.discover),
+            |discover, settings, notes| {
+                discover::parse_commands(discover, &Scope { settings, ..base }, notes)
+            },
+        );
         let mut input_keys = std::collections::BTreeSet::new();
         let mut count = 0;
         self.inputs = items(contributes, "inputs", report, |item, notes| {
@@ -325,6 +345,21 @@ impl Plugin {
             }
             Ok(input)
         });
+        let mut inputs = std::mem::take(&mut self.inputs);
+        discover_commands(
+            (contributes, "inputs", report),
+            &mut inputs,
+            |input| (input.key.clone(), &mut input.discover),
+            |discover, inputs, notes| {
+                let scope = Scope {
+                    settings: &settings,
+                    inputs,
+                    ..base
+                };
+                discover::parse_commands(discover, &scope, notes)
+            },
+        );
+        self.inputs = inputs;
         self.settings = settings;
         let scope = Scope {
             platforms: self.platforms,
@@ -614,6 +649,45 @@ fn items<T>(
         }
     }
     out
+}
+
+/// 读取 `field` 中各项 `discover` 的列出命令，命令无效的项去掉。`part` 返回一项的键和它的
+/// `discover`，`parse` 读取命令时可以看到其余各项。
+fn discover_commands<T>(
+    (contributes, field, report): (&Json, &'static str, &mut Report),
+    entries: &mut Vec<T>,
+    part: impl Fn(&mut T) -> (String, &mut Option<Discover>),
+    parse: impl Fn(&mut Discover, &[T], &mut Vec<Issue>) -> Result<(), Issue>,
+) {
+    let listed = contributes.get(field).and_then(Json::as_array);
+    let mut failed = Vec::new();
+    for index in 0..entries.len() {
+        let (key, slot) = part(&mut entries[index]);
+        let Some(mut discover) = slot.take() else {
+            continue;
+        };
+        let mut notes = Vec::new();
+        let parsed = parse(&mut discover, entries, &mut notes);
+        let found = (listed.into_iter().flatten().enumerate())
+            .find(|(_, item)| item.get("key").and_then(Json::as_str) == Some(key.as_str()));
+        let mut note = |issue: Issue, error: bool| match found {
+            Some((at, item)) => report.entry(field, at, item, issue, error),
+            None => report.top(issue.at(field).at("contributes"), error),
+        };
+        for issue in notes {
+            note(issue, false);
+        }
+        match parsed {
+            Ok(()) => *part(&mut entries[index]).1 = Some(discover),
+            Err(issue) => {
+                note(issue, true);
+                failed.push(index);
+            }
+        }
+    }
+    for index in failed.into_iter().rev() {
+        entries.remove(index);
+    }
 }
 
 /// 读取扩展名与文件名列表和编辑器默认值。

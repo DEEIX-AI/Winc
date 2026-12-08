@@ -211,7 +211,18 @@ pub const SETTING_FIELDS: &[&str] = &[
     "patternMessage",
     "flag",
     "offFlag",
+    "discover",
 ];
+
+/// 选项的 `discover` 对象的键，出现其他键时条目无效。
+pub const DISCOVER_FIELDS: &[&str] = &["files", "path", "command", "browse"];
+
+/// `discover` 中 `command` 对象的键，出现其他键时条目无效。
+pub const DISCOVER_COMMAND_FIELDS: &[&str] =
+    &["command", "args", "cwd", "env", "shell", "platforms"];
+
+/// `discover` 中 `browse` 的取值。
+pub const DISCOVER_BROWSE: &[&str] = &["file", "folder"];
 
 /// 设置 `type` 的取值。
 pub const SETTING_TYPES: &[&str] = &[
@@ -249,6 +260,7 @@ pub const INPUT_FIELDS: &[&str] = &[
     "extensions",
     "flag",
     "offFlag",
+    "discover",
 ];
 
 /// 输入 `type` 的取值。
@@ -263,7 +275,7 @@ pub const INPUT_TYPE_FIELDS: &[(&str, &[&str])] = &[
     ("text", &["placeholder", "pattern", "patternMessage"]),
     ("number", &["min", "max", "integer"]),
     ("boolean", &["flag", "offFlag"]),
-    ("choice", &["options", "optionLabels"]),
+    ("choice", &["options", "optionLabels", "discover"]),
     ("flags", &["options", "optionLabels"]),
     ("file", &["extensions"]),
     ("folder", &[]),

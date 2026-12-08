@@ -295,6 +295,12 @@ pub(crate) enum Reason {
     SecretCondition(String),
     /// 条件读取了取值为数组的多选设置或输入。
     FlagsCondition(String),
+    /// `discover` 的文件模式不是相对于项目或以 `~/` 开头的路径。
+    DiscoverPattern(String),
+    /// `discover` 的 `path` 模式不是一个程序名。
+    DiscoverName(String),
+    /// 列出候选值的命令引用了菜单打开时无法取得的值。
+    DiscoverVariable(String),
     /// `gitHosts` 引用的不是字符串设置。
     HostSetting(String),
     /// 权限不覆盖所启动的程序。
@@ -755,6 +761,21 @@ impl Reason {
                     value = quoted(name)
                 )
             }
+            Self::DiscoverPattern(value) => t!(
+                "config-plugin-discover-pattern",
+                key = key,
+                value = quoted(value)
+            ),
+            Self::DiscoverName(value) => t!(
+                "config-plugin-discover-name",
+                key = key,
+                value = quoted(value)
+            ),
+            Self::DiscoverVariable(name) => t!(
+                "config-plugin-discover-variable",
+                key = key,
+                value = name.as_str()
+            ),
             Self::FlagsCondition(name) => {
                 t!(
                     "config-plugin-flags-condition",
