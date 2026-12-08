@@ -179,7 +179,7 @@ fn flags_expand_in_options_order_in_shell_and_direct_runs() {
     assert!(app.overlays.plugin_input.is_none());
     let runs = app.terminal.queued_run_configs();
     assert_eq!(runs.len(), 2);
-    assert_eq!(runs[1].command, "lint");
+    assert_eq!(program_args(&runs[1].command, "lint"), Some(""));
     assert_eq!(runs[1].args, ["-Werror", "-Wall", "-Werror", "."]);
     delete_for_test(&dir).unwrap();
 }
