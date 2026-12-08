@@ -97,8 +97,9 @@ pub fn run() {
     });
     #[cfg(windows)]
     windows::attach_console();
-    // `--help` 和无法识别的选项不需要窗口，先处理参数；用法与错误信息按系统语言输出。
-    winc_i18n::set_locale(winc_i18n::Locale::system());
+    // `--help` 和无法识别的选项不需要窗口，先处理参数。用法与错误信息写到终端，按终端的语言
+    // 环境变量选择语言。
+    winc_i18n::set_locale(winc_i18n::Locale::terminal());
     // `winc plugin` 子命令同样不需要窗口，结果输出后以子命令的退出码结束进程。
     if let Some(command) = cli::plugin::parse(std::env::args_os().skip(1)) {
         let code = match command {
@@ -137,8 +138,9 @@ pub fn run() {
         winc_config::files::import_into_portable();
     }
 
-    // 配置必须在加载字体之前读出，第一帧即使用用户指定的字体和字号。读入配置时的问题按系统语言
-    // 描述（语言已在处理参数之前设定），界面语言随后按配置设定。
+    // 配置必须在加载字体之前读出，第一帧即使用用户指定的字体和字号。读入配置时的问题显示在
+    // 界面中，按系统语言描述，界面语言随后按配置设定。
+    winc_i18n::set_locale(winc_i18n::Locale::system());
     let (config, mut problems) = Config::load();
     set_locale(config.language.unwrap_or_default().resolve());
     problems.extend(keymap::install_from(&config));
