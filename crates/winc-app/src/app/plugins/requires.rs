@@ -1,8 +1,9 @@
-//! 插件需要的程序（`requires`）：在用户运行命令时查找，找不到时提示。查找只确认程序或文件
-//! 存在，不运行程序。
+//! 插件需要的程序（`requires`）：在用户运行命令，以及将要使用插件的格式化、修复和语言服务器时
+//! 查找，找不到时提示。查找只确认程序或文件存在，不运行程序。
 //!
 //! 命令在它运行的主机上查找（本机、WSL 发行版或远端主机），结果送回后按原来的目标和输入继续
-//! 运行。用户发起的运行每次都提示，保存时自动运行的命令在本次会话中对每个程序和项目只提示一次。
+//! 运行。用户发起的运行每次都提示，保存时自动运行的命令和工具在本次会话中对每个程序和项目只
+//! 提示一次。
 
 use std::collections::BTreeSet;
 
@@ -61,6 +62,31 @@ pub(crate) fn missing_text(need: &Need) -> String {
         "settings-plugin-required-missing",
         program = need.wanted.name()
     )
+}
+
+/// 在文件 `path` 所在的主机上查找格式化或修复工具的插件需要的程序，返回第一个找不到的项。与查找
+/// 工具本身相同，先查工具的 `localBin` 列出的目录，没有列出时查项目中的默认目录，再查 `PATH`。
+pub(in crate::app) fn tool_missing(
+    formatter: &Formatter,
+    path: &Path,
+    needs: &[Need],
+    bins: Option<&[String]>,
+) -> Option<Need> {
+    let dir = path.parent().unwrap_or(path);
+    let dirs = bins.map_or(ProgramDirs::Default, ProgramDirs::Listed);
+    first_missing(formatter, (&ToolPlace::of(dir), dir), needs, dirs)
+}
+
+/// 在语言服务器的目录 `dir` 所在的主机上查找插件需要的程序，返回第一个找不到的项。与查找服务器
+/// 本身相同，先查 `localBin` 列出的目录，再查 `PATH`。
+pub(in crate::app) fn server_missing(
+    formatter: &Formatter,
+    dir: &Path,
+    needs: &[Need],
+    bins: Option<&[String]>,
+) -> Option<Need> {
+    let dirs = bins.map_or(ProgramDirs::None, ProgramDirs::Listed);
+    first_missing(formatter, (&ToolPlace::of(dir), dir), needs, dirs)
 }
 
 /// 运行命令前查找需要的程序时等待结果的命令，结果送回后按原来的方式继续。
@@ -244,7 +270,7 @@ impl App {
     }
 
     /// 同 [`App::notify_missing_program`]，但本次会话中每个程序和项目只提示一次：用于自动运行的
-    /// 命令，不在每次保存时重复提示。
+    /// 工具和命令，不在每次保存时重复提示。
     pub(crate) fn notify_missing_program_once(&mut self, need: &Need) {
         let key = (
             need.wanted.name().to_owned(),

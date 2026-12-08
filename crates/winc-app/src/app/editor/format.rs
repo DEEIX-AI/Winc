@@ -13,6 +13,7 @@ use winc_i18n::t;
 use super::*;
 
 use crate::app::plugins::Bins;
+use crate::app::plugins::requires::{Need, Needs, tool_missing};
 use crate::app::scroll::set_scroll_line;
 
 /// 手动格式化、修复的最长等待时间。
@@ -131,6 +132,8 @@ pub(in crate::app) struct CommitTool {
     plugin: bool,
     /// 插件指定的存放程序的目录。
     bins: Bins,
+    /// 提供工具的插件需要的程序。
+    needs: Option<Needs>,
     /// 项目设置中写的命令。
     project: Option<String>,
 }
@@ -140,18 +143,24 @@ impl CommitTool {
     /// `None`，该文件不做这一步。
     ///
     /// 尚未允许运行的项目工具或项目命令跳过，提交途中不弹出询问；用户此前的选择取自 `state`。
-    /// `root` 是打开的目录。逐级检查项目中的文件，应在后台线程调用。
+    /// 提供工具的插件需要的程序用 `formatter` 查找，找不到时同样跳过。`root` 是打开的目录。
+    /// 逐级检查项目中的文件，应在后台线程调用。
     pub(in crate::app) fn plan(
         &self,
         survey: &mut Survey,
+        formatter: &Formatter,
         path: &Path,
         root: Option<&Path>,
         state: &winc_config::State,
     ) -> Option<(Plan, Duration)> {
+        let bins = self.bins.as_deref();
+        let needs = self.needs.as_deref().unwrap_or_default();
+        if tool_missing(formatter, path, needs, bins).is_some() {
+            return None;
+        }
         let configured = self.configured.as_deref();
         let mut plan = match configured {
             Some(command) if self.plugin => {
-                let bins = self.bins.as_deref();
                 survey.plan_plugin(self.task, self.language, path, root, command, bins)
             }
             _ => survey.plan(self.task, self.language, path, root, configured),
@@ -186,6 +195,8 @@ struct Launch {
     project: Option<String>,
     /// 插件提供的工具：语言、命令和插件指定的存放程序的目录。
     plugin: Option<(&'static str, String, Bins)>,
+    /// 插件需要而找不到的程序，这时不选择工具，也不运行。
+    missing: Option<Need>,
 }
 
 /// 后台为一次格式化选好的工具，或选不出的原因。
@@ -315,6 +326,7 @@ impl App {
             self.format_command_at(task, language.id, project, Some(path));
         let (configured, project) = (configured.cloned(), project.cloned());
         let bins = plugin.and_then(|_| self.plugin_bins_at(task, language.id, Some(path)));
+        let needs = plugin.and_then(|_| self.plugin_tool_needs_at(task, language.id, Some(path)));
         Some(CommitTool {
             task,
             language,
@@ -322,6 +334,7 @@ impl App {
             project,
             plugin: plugin.is_some(),
             bins,
+            needs,
         })
     }
 
@@ -518,6 +531,7 @@ impl App {
         );
         let place = doc.path.as_deref().or(root.as_deref());
         let bins = plugin.and_then(|_| self.plugin_bins_at(task, language.id, place));
+        let needs = plugin.and_then(|_| self.plugin_tool_needs_at(task, language.id, place));
         let plugin = plugin.map(|command| (language.id, command.clone(), bins));
         let configured = configured.cloned();
         let project = project.cloned();
@@ -554,14 +568,20 @@ impl App {
             root,
             project,
             plugin,
+            missing: None,
         };
         // 选择工具要逐级检查项目中的文件，在后台进行，选好后由 [`App::poll_formatting`] 继续处理。
         self.format.planning.push((id, save));
         let sender = self.format.planned.0.clone();
         let formatter = self.format.formatter.clone();
         self.spawn_blocking_then(UserEvent::FormatPlanned, move || {
+            let mut launch = launch;
+            let bins = launch.plugin.as_ref().and_then(|plugin| plugin.2.clone());
+            launch.missing = (needs.as_deref())
+                .and_then(|needs| tool_missing(&formatter, &path, needs, bins.as_deref()));
             let root = launch.root.as_deref();
             let plan = match &launch.plugin {
+                _ if launch.missing.is_some() => Err(FormatError::Cancelled),
                 Some((_, command, bins)) => {
                     Plan::for_plugin(task, language, &path, root, command, bins.as_deref())
                 }
@@ -763,6 +783,12 @@ impl App {
             };
             launch.save |= self.format.planning.swap_remove(at).1;
             let save = launch.save;
+            // 保存时自动执行的工具对每个程序只提示一次，不在每次保存时重复提示。
+            match launch.missing.take() {
+                Some(need) if save => self.notify_missing_program_once(&need),
+                Some(need) => self.notify_missing_program(&need),
+                None => {}
+            }
             if let Err(e) = plan.and_then(|plan| self.launch(launch, plan)) {
                 if save {
                     self.save_step_done(task, id, note_for(task, e));

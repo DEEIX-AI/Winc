@@ -35,6 +35,7 @@ impl App {
             root: None,
             project: None,
             plugin: None,
+            missing: None,
         };
         self.format.planning.push((id, false));
         self.format.planned.0.send((launch, Ok(plan))).unwrap();

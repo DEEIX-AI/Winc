@@ -35,6 +35,7 @@ use winc_editor::{Document, DocumentId};
 use winc_i18n::t;
 use winc_lsp::{Capabilities, Client, Diagnostics, ProgressToken, ProgressValue, RequestError};
 
+use super::plugins::requires::{Need, missing_text, server_missing};
 use super::{App, UserEvent};
 pub(crate) use completion::{CompletionRow, symbol_kind};
 pub(crate) use hub::Hub;
@@ -90,6 +91,8 @@ pub struct Probe {
     start: bool,
     /// 各条命令的查找结果，与配置的命令按相同顺序排列，第一项为主服务器；未配置命令时只有一项。
     servers: Vec<Found>,
+    /// 提供服务器的插件需要而找不到的程序，这时各条命令都不查找。
+    missing: Option<Need>,
 }
 
 /// 一条服务器命令的查找结果。
@@ -269,6 +272,8 @@ impl App {
         let configured = configured.cloned();
         let bins = plugin.then(|| self.plugin_lsp_bins_at(language, Some(path)));
         let bins = bins.flatten();
+        let needs = plugin.then(|| self.plugin_lsp_needs_at(language, Some(path)));
+        let (needs, formatter) = (needs.flatten(), self.format.formatter.clone());
         let path = path.clone();
         let folder = folder.map(PathBuf::from);
         self.lsp.pending.insert(id, (path.clone(), language));
@@ -282,13 +287,20 @@ impl App {
             };
             let homes = home_spellings(home);
             let root = winc_lsp::root_for(&path, language, folder.as_deref(), &homes, ROOT_FS);
+            let missing = needs.as_deref().and_then(|needs| {
+                let dir = root.as_deref().or(path.parent())?;
+                server_missing(&formatter, dir, needs, bins.as_deref())
+            });
             let commands: Vec<Option<&str>> = match &configured {
                 Some(list) => list.iter().map(|command| Some(command.as_str())).collect(),
                 None => vec![None],
             };
             let mut servers: Vec<Found> = (commands.into_iter())
                 .map(|command| {
-                    let root = root.clone().ok_or_else(|| t!("lsp-unavailable").to_owned());
+                    let root = match &missing {
+                        Some(need) => Err(missing_text(need)),
+                        None => root.clone().ok_or_else(|| t!("lsp-unavailable").to_owned()),
+                    };
                     let mut project = false;
                     let server = root.and_then(|root| {
                         let resolved = match command {
@@ -359,6 +371,7 @@ impl App {
                 platform,
                 start,
                 servers,
+                missing,
             }
         };
         if let Some(proxy) = self.link.proxy.clone() {
@@ -398,18 +411,22 @@ impl App {
         {
             return;
         }
-        let start = probe.start;
+        let (start, missing) = (probe.start, probe.missing.clone());
         self.lsp.probes.insert(id, probe);
         self.link_lsp_probes();
-        if start {
-            self.lsp_start_found(id);
-        } else {
-            let keys: Vec<_> = self.lsp.keys(id).cloned().collect();
-            for key in keys {
-                if self.auto_starts_lsp(&key) {
-                    self.start_lsp(key);
-                } else {
-                    self.offer_lsp(key);
+        // 打开文件时自动查找的服务器对每个程序只提示一次，用户要求启动时每次都提示。
+        match missing {
+            Some(need) if start => self.notify_missing_program(&need),
+            Some(need) => self.notify_missing_program_once(&need),
+            None if start => self.lsp_start_found(id),
+            None => {
+                let keys: Vec<_> = self.lsp.keys(id).cloned().collect();
+                for key in keys {
+                    if self.auto_starts_lsp(&key) {
+                        self.start_lsp(key);
+                    } else {
+                        self.offer_lsp(key);
+                    }
                 }
             }
         }
