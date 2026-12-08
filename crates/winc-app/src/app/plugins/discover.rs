@@ -414,9 +414,9 @@ impl App {
         let program = background.and_then(|background| background.program);
         let (tools, cancel) = (self.format.formatter.shell().clone(), cancel.clone());
         Some(Box::new(move || {
-            let mut process = background_process(&tools, &run, program);
+            let (mut process, feed) = background_process(&tools, &run, program, Vec::new());
             let output =
-                winc_editor::shell::capture_listing(&mut process, COMMAND_TIMEOUT, &cancel);
+                winc_editor::shell::capture_listing(&mut process, feed, COMMAND_TIMEOUT, &cancel);
             DiscoverFound {
                 round,
                 part: Part::Command(parse_listing(&output)),

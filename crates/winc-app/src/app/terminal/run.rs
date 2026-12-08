@@ -383,6 +383,10 @@ fn run_launch_mode(
             // 插件的命令行按 POSIX shell 的规则写出，交给 `/bin/sh` 执行，登录 shell 只解释固定的
             // 一行，提供登录环境。
             let (command, line) = if plugin {
+                let line = match terminal {
+                    true => line,
+                    false => plugin::watched_line(&line),
+                };
                 let line = format!("{}={line}", plugin::RUN_LINE);
                 (plugin::LOGIN_RUN.to_owned(), Some(line))
             } else {

@@ -169,7 +169,8 @@ pub(crate) fn run_watched(
         return run_remote(command, dir, input, timeout, cancel);
     }
     let watch = [watch.clone(), watch];
-    let (status, [stdout, stderr]) = run_local(command, input, timeout, cancel, watch, MAX_OUTPUT);
+    let feed = Feed::Once(input);
+    let (status, [stdout, stderr]) = run_local(command, feed, timeout, cancel, watch, MAX_OUTPUT);
     Ok(Output {
         status: status?,
         stdout,
@@ -193,8 +194,9 @@ pub(crate) fn run_limited(
     if cancel.is_cancelled() {
         return Err(RunError::Cancelled);
     }
+    let feed = Feed::Once(input);
     let (status, [stdout, stderr]) =
-        run_local(command, input, timeout, cancel, [None, None], stdout_limit);
+        run_local(command, feed, timeout, cancel, [None, None], stdout_limit);
     Ok(Output {
         status: status?,
         stdout,
@@ -202,10 +204,19 @@ pub(crate) fn run_limited(
     })
 }
 
+/// 交给程序的标准输入。
+pub enum Feed {
+    /// 写入这些字节后关闭，为空时接空设备。
+    Once(Vec<u8>),
+    /// 写入这些字节后保持打开，直到程序结束或这次运行返回。读标准输入的一端读到结束，即可知道
+    /// 本机一端的进程已经不在，例如经 `ssh` 或 `wsl.exe` 运行的命令在本机的进程被终止。
+    Held(Vec<u8>),
+}
+
 /// 在本机运行命令，`watch` 依次对应标准输出和标准错误，返回退出状态和两路输出。
 fn run_local(
     command: &mut Command,
-    input: Vec<u8>,
+    feed: Feed,
     timeout: Duration,
     cancel: &Cancel,
     watch: [Option<Watch>; 2],
@@ -218,7 +229,11 @@ fn run_local(
     // 可避免这一点。
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000);
-    let stdin = if input.is_empty() {
+    let (input, held) = match feed {
+        Feed::Once(input) => (input, false),
+        Feed::Held(input) => (input, true),
+    };
+    let stdin = if input.is_empty() && !held {
         // 不继承 winc 自己的标准输入：从终端启动 winc 时，读标准输入的 hooks、凭据助手会一直
         // 等终端输入，直到超时。
         Stdio::null()
@@ -248,12 +263,17 @@ fn run_local(
     }
     let finished = Finished(cancel);
 
+    // 保持标准输入打开的线程等它断开：这次运行返回时随之断开，线程关闭标准输入后结束。
+    let (_hold, release) = mpsc::channel::<()>();
     if let Some(mut stdin) = child.stdin.take() {
         // 输入与每路输出各占一个线程：先写完输入再读输出会互相等待而锁死。
         // 程序没读完输入就退出（报错或根本不读输入）时，写入会失败；忽略该错误，结果以退出状态
         // 为准。
         thread::spawn(move || {
             let _ = stdin.write_all(&input);
+            if held {
+                let _ = release.recv();
+            }
         });
     }
     let readers: Vec<_> = [
@@ -564,14 +584,14 @@ pub struct BackgroundOutput {
     pub exit: BackgroundExit,
 }
 
-/// 运行已配置的后台插件命令，写入输入并分别收集两路输出。`cancel` 取消时终止程序及其启动的
-/// 子进程。
+/// 运行已配置的后台插件命令，写入标准输入 `feed` 并分别收集两路输出。`cancel` 取消时终止
+/// 程序及其启动的子进程。
 ///
 /// 运行途中每读到一段输出就在读取的线程上交给 `live`，第一个参数为 0 表示标准输出，为 1 表示
 /// 标准错误。
 pub fn capture_background(
     command: &mut Command,
-    input: Vec<u8>,
+    feed: Feed,
     cancel: &Cancel,
     live: impl Fn(usize, &[u8]) + Send + Sync + 'static,
 ) -> BackgroundOutput {
@@ -599,7 +619,7 @@ pub fn capture_background(
     command.stderr(Stdio::piped());
     let (status, [stdout, stderr]) = run_local(
         command,
-        input,
+        feed,
         Duration::from_secs(3600),
         cancel,
         watch,
@@ -653,21 +673,20 @@ pub fn capture_background(
 /// 列出选项候选值的命令的标准输出上限（256 KiB）。
 pub const LISTING_LIMIT: usize = 256 << 10;
 
-/// 运行列出选项候选值的命令，最多等待 `timeout`，返回收到的标准输出。超时、取消或输出超过
-/// [`LISTING_LIMIT`] 时终止进程组，输出超过上限时只保留其中完整的各行。
-pub fn capture_listing(command: &mut Command, timeout: Duration, cancel: &Cancel) -> Vec<u8> {
+/// 运行列出选项候选值的命令，写入标准输入 `feed`，最多等待 `timeout`，返回收到的标准输出。
+/// 超时、取消或输出超过 [`LISTING_LIMIT`] 时终止进程组，输出超过上限时只保留其中完整的各行。
+pub fn capture_listing(
+    command: &mut Command,
+    feed: Feed,
+    timeout: Duration,
+    cancel: &Cancel,
+) -> Vec<u8> {
     if cancel.is_cancelled() {
         return Vec::new();
     }
     command.stderr(Stdio::null());
-    let (status, [mut stdout, _]) = run_local(
-        command,
-        Vec::new(),
-        timeout,
-        cancel,
-        [None, None],
-        LISTING_LIMIT,
-    );
+    let (status, [mut stdout, _]) =
+        run_local(command, feed, timeout, cancel, [None, None], LISTING_LIMIT);
     match status {
         Err(RunError::Cancelled) => Vec::new(),
         Err(RunError::TooLarge) => {

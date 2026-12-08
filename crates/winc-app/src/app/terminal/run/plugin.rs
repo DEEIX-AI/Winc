@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use winc_config::plugin::{ContextVariable, Platform, Reference, relative_path, substitute};
 use winc_core::Lines;
+use winc_editor::shell::Feed;
 
 use super::super::helper::{bytes_path, terminal_ssh_args};
 use crate::app::plugins::background::{
@@ -396,19 +397,23 @@ pub(in crate::app) enum Halt {
     Failed(String),
 }
 
-/// 返回在后台运行已展开的插件命令 `entry` 的进程：`program` 是直接启动的程序，没有时经后台
-/// 命令所用的 shell 启动。
+/// 返回在后台运行已展开的插件命令 `entry` 的进程和交给它的标准输入，输入的内容为 `input`。
+/// `program` 是直接启动的程序，没有时经后台命令所用的 shell 启动。
+///
+/// 命令在 WSL 发行版或 POSIX 远程主机上运行时，命令行经 [`watched_line`] 包装，标准输入按它的
+/// 约定写出并保持打开。
 pub(in crate::app) fn background_process(
     tools: &winc_editor::shell::Shell,
     entry: &RunEntry,
     program: Option<String>,
-) -> std::process::Command {
+    input: Vec<u8>,
+) -> (std::process::Command, Feed) {
     if let Some(program) = program {
         let mut process = tools.command(Path::new(&program));
         process.args(&entry.config.args);
         process.envs(entry.config.env.iter().map(|(key, value)| (key, value)));
         process.current_dir(run_working_directory(&entry.config, &entry.folder));
-        return process;
+        return (process, Feed::Once(input));
     }
     let (launch, env) = run_launch_mode(
         &entry.config,
@@ -431,7 +436,18 @@ pub(in crate::app) fn background_process(
     if !launch.cwd.is_empty() {
         process.current_dir(bytes_path(&launch.cwd));
     }
-    process
+    let watched = match winc_backend::locate(&run_working_directory(&entry.config, &entry.folder)) {
+        Some(at) => remote_shell(&at) != ShellKind::PowerShell,
+        None => launch_kind(&launch, cfg!(windows)) == ShellKind::Wsl,
+    };
+    let feed = if watched {
+        let mut bytes = format!("{}\n", input.len()).into_bytes();
+        bytes.extend_from_slice(&input);
+        Feed::Held(bytes)
+    } else {
+        Feed::Once(input)
+    };
+    (process, feed)
 }
 
 /// 在当前线程中运行后台插件命令 `command` 直到结束或被停止，返回结果。`tools` 用于启动程序。
@@ -443,9 +459,9 @@ pub(in crate::app) fn run_background(
 ) -> PluginCommandFinished {
     let input = std::mem::take(&mut command.input);
     let cancel = command.started.cancel.clone();
-    let mut process = background_process(tools, &entry, command.program.take());
+    let (mut process, feed) = background_process(tools, &entry, command.program.take(), input);
     let live = command.started.on_output();
-    let output = winc_editor::shell::capture_background(&mut process, input, &cancel, live);
+    let output = winc_editor::shell::capture_background(&mut process, feed, &cancel, live);
     command.finish(entry.config.name, problems, output)
 }
 
@@ -942,6 +958,24 @@ pub(super) const RUN_LINE: &str = "WINC_RUN_LINE";
 pub(super) const LOGIN_RUN: &str =
     r#"exec /bin/sh -c 'c=$WINC_RUN_LINE; unset WINC_RUN_LINE; eval "$c"'"#;
 
+/// 返回后台运行时交给 `/bin/sh` 的一行：守着标准输入运行命令行 `line`。
+///
+/// 标准输入的第一行是输入的字节数，读出这么多字节交给命令。之后本机一端不再写入，但保持标准
+/// 输入打开直到运行结束，所以读到标准输入结束说明本机的 `ssh` 或 `wsl.exe` 已经不在（被停止，
+/// 或 Winc 已退出）。没有终端时远端收不到挂断信号，这时若这一行的 shell 仍在运行，守候的进程
+/// 就终止整个进程组，命令连同它启动的子进程一起结束。守候的进程在后台运行，不占用标准输出和
+/// 标准错误，命令自行结束时不耽误这一行结束和连接关闭。
+pub(super) fn watched_line(line: &str) -> String {
+    format!(
+        concat!(
+            "c={}; IFS= read -r n; {{ [ \"$n\" = 0 ] || head -c \"$n\"; ",
+            "{{ cat; kill -0 $$ && kill -9 0; }} <&3 >/dev/null 2>&1 3<&- & }} 3<&0",
+            " | {{ unset n; eval \"$c\"; }}"
+        ),
+        quoted(line, ShellKind::Posix)
+    )
+}
+
 /// 返回 `script` 在 `printf` 格式中的写法：字母、数字、空格和 `_./:=,+-` 之外的字节写成三位八进制
 /// 转义。结果放在 sh 的双引号内、各种登录 shell 的单引号内都按原样读出。
 fn printf_literal(script: &str) -> String {
@@ -1003,6 +1037,10 @@ pub(super) fn remote_run_launch(
         }
         let line = command_line(config, kind);
         let command = if plugin {
+            let line = match terminal {
+                true => line,
+                false => watched_line(&line),
+            };
             let line = format!("{RUN_LINE}={line}");
             run.push(' ');
             run.push_str(&quoted(&line, kind));
