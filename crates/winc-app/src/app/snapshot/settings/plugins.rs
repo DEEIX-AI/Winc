@@ -117,14 +117,13 @@ fn plugins_page_shows_on_off_and_broken() {
     }
     assert!(!app.plugin_has_switch(0));
     assert!(app.plugin_has_switch(1));
-    assert!(
-        !app.settings.listed.plugin_detail_text[1]
-            .contains(t!("settings-plugin-permission-process"))
-    );
-    assert!(
-        app.settings.listed.plugin_detail_text[2]
-            .contains(t!("settings-plugin-permission-process"))
-    );
+    // 「提供」一组的最后一行列出插件启动的程序，没有权限的插件说明不启动程序。
+    let programs = |index: usize| {
+        let lines = &app.settings.listed.plugin_provides[index];
+        lines.last().unwrap().value.clone()
+    };
+    assert_eq!(programs(1), t!("settings-plugin-provides-no-programs"));
+    assert_eq!(programs(2), t!("settings-plugin-permission-process"));
     let toolbar = layout.row(Setting::InstallPlugin).unwrap();
     let search = crate::layout::plugin_search_rect(toolbar);
     assert!(search.right() <= toolbar.control.x);
