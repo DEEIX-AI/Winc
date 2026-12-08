@@ -29,7 +29,8 @@ pub(crate) struct RunningCommand {
     key: Option<SaveRunKey>,
 }
 
-/// 本窗口中正在后台运行的插件命令，按开始的先后排列。
+/// 本窗口中正在后台运行的插件命令，按开始的先后排列。丢弃时（窗口去掉或应用退出）停止全部
+/// 运行并终止它们的进程。
 #[derive(Debug, Default)]
 pub(crate) struct Running {
     /// 下一次运行的编号。
@@ -108,6 +109,14 @@ impl Running {
         let found = self.commands.iter().find(|running| running.run == run)?;
         found.cancel.cancel();
         Some(found)
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        for running in &self.commands {
+            running.cancel.cancel();
+        }
     }
 }
 
@@ -201,6 +210,16 @@ impl App {
                 .drop_queued(key);
         }
         true
+    }
+
+    /// 关闭窗口时停止本窗口的全部后台运行，与「停止」一样终止它们的进程并丢弃排队的运行。
+    pub(in crate::app) fn stop_all_plugin_runs(&mut self) {
+        let runs: Vec<u64> = (self.plugin_command_runs.running.commands())
+            .map(|running| running.run)
+            .collect();
+        for run in runs {
+            self.stop_plugin_run(run);
+        }
     }
 
     /// 运行 `start`，期间开始的后台运行记为由保存文档 `path` 触发。
