@@ -88,24 +88,22 @@ impl Screen<'_> {
         }
     }
 
-    /// 逐行追溯：同一次提交连着的几行只在第一行写作者和时间，每一行左边一道按新旧深浅的色条；
-    /// 鼠标指着的那一次提交的几行铺一层底色，字深一些。
+    /// 逐行追溯：每一行写提交的日期和作者，同一次提交的行铺同一层底色；鼠标指着的那一次提交
+    /// 底色提亮、字深一些。底色按提交号取，相邻的两个提交不同色。
     pub(super) fn draw_blame(&self, frame: &mut Frame<'_>, row: &Row<'_>) {
-        let (Some(blame), Some(ages)) = (self.blame, self.ages) else {
+        let Some(blame) = self.blame else {
             return;
         };
         let gutter = self.gutter;
         let column = Rect::new(gutter.x, gutter.y, self.blame_w, gutter.h);
         let height = self.lh * row.breaks.rows() as f32;
-        let cx = (blame, ages, self.blame_hover, self.now);
-        let label = (row.gutter_y, row.line.checked_sub(1));
         draw_blame_cell(
             self.app,
             frame,
-            cx,
+            (blame, self.bands.unwrap_or(&[]), self.blame_hover),
             row.line,
             column,
-            (row.y, height, Some(label)),
+            (row.y, height, Some(row.gutter_y)),
         );
     }
 
@@ -240,28 +238,20 @@ impl Screen<'_> {
     }
 }
 
-/// 逐行追溯中提交时间的范围（Unix 秒）：最旧的提交色条最淡，最新的最深。
-pub(in crate::view) fn blame_ages(blame: &Blame) -> (i64, i64) {
-    let times = blame
-        .commits
-        .iter()
-        .filter(|c| !c.uncommitted)
-        .map(|c| c.time);
-    (times.clone().min().unwrap_or(0), times.max().unwrap_or(0))
-}
-
-/// 逐行追溯一栏 `column` 中第 `line` 行的一格：色条从 `bar_y` 起高 `bar_h`（自动换行时跨几个
-/// 显示行）；`label` 是（作者和时间写在哪一行，上方紧挨着显示的是哪一行），这一行与上方的行
-/// 不是同一次提交时才写，为 `None` 时不写（自动换行的后几段）。`cx` 是（追溯结果，提交时间的
-/// 范围，鼠标所指的提交，当前时间）。编辑区和差异的追溯一栏共用。
+/// 逐行追溯一栏 `column` 中第 `line` 行的一格：从 `top` 起高 `height` 的一层所属提交的底色
+/// （自动换行时跨几个显示行）；`label` 是文字写在哪一行，为 `None` 时不写（自动换行的后几段）。
+/// `bands` 是逐行算好的底色槽位（见 `crate::app::git::blame::band_slots`），`hover` 是鼠标所指的
+/// 提交（`commits` 中的位置）。编辑区和差异的追溯一栏共用。
 pub(in crate::view) fn draw_blame_cell(
     app: &App,
     frame: &mut Frame<'_>,
-    (blame, (oldest, newest), hover, now): (&Blame, (i64, i64), Option<u32>, i64),
+    (blame, bands, hover): (&Blame, &[u8], Option<u32>),
     line: usize,
     column: Rect,
-    (bar_y, bar_h, label): (f32, f32, Option<(f32, Option<usize>)>),
+    (top, height, label): (f32, f32, Option<f32>),
 ) {
+    use crate::app::git::blame::UNCOMMITTED_BAND;
+
     let (p, lh, x, w) = (&*app.palette, app.fonts.line_height, column.x, column.w);
     let Some(&index) = blame.lines.get(line) else {
         return;
@@ -269,60 +259,40 @@ pub(in crate::view) fn draw_blame_cell(
     let Some(commit) = blame.commits.get(index as usize) else {
         return;
     };
-    let strength = if commit.uncommitted || newest == oldest {
-        1.0
-    } else {
-        (commit.time - oldest) as f32 / (newest - oldest) as f32
+    // 底色：同一提交的行同色；未提交的行用「已修改」里更浓的一档，与任何提交的底色都分得开。
+    let band = match bands.get(line) {
+        Some(&UNCOMMITTED_BAND) => p.diff_modified.word,
+        Some(&slot) => p.blame_bands[usize::from(slot) % p.blame_bands.len()],
+        None => return,
     };
-    // 鼠标指着的那一次提交：它的每一行都铺一层底色。
+    frame.rect_clipped(Rect::new(x, top, w, height), 0.0, band, column);
+    // 鼠标指着的那一次提交：它的每一行都提亮一层。
     if hover == Some(index) {
-        let band = Rect::new(x, bar_y, w, bar_h);
-        frame.rect_clipped(band, 0.0, p.hover, column);
+        frame.rect_clipped(Rect::new(x, top, w, height), 0.0, p.hover, column);
     }
-    let bar_color = if commit.uncommitted {
-        p.diff_modified.mark
-    } else {
-        p.accent.alpha(p.accent.a * (0.12 + 0.7 * strength))
-    };
-    frame.rect_clipped(
-        Rect::new(x + 6.0, bar_y, 3.0, bar_h),
-        0.0,
-        bar_color,
-        column,
-    );
-    let Some((label_y, above)) = label else {
+    let Some(label_y) = label else {
         return;
     };
-    if above.is_some_and(|above| blame.lines.get(above) == Some(&index)) {
-        return;
-    }
     let hovered = hover == Some(index);
-    let band = Rect::new(x, label_y, w, lh);
-    let clip = Rect::new(x + 14.0, label_y, w - 22.0, lh);
-    let (who, color) = if commit.uncommitted {
-        (t!("editor-blame-uncommitted").to_owned(), p.text_dim)
-    } else if hovered {
-        (commit.author.clone(), p.text)
-    } else {
-        (commit.author.clone(), p.text_muted)
-    };
-    let when = if commit.uncommitted {
-        String::new()
-    } else {
-        crate::app::git::blame::blame_time(commit, now)
-    };
-    let when_w = frame.measure(Font::ui(app.fonts.ui_small), &when);
-    let when_x = x + w - 10.0 - when_w;
-    let who_clip = Rect::new(clip.x, clip.y, (when_x - 8.0 - clip.x).max(0.0), lh);
-    ui_text_small(
-        frame,
-        app,
-        clip.x,
-        band,
-        &who,
-        color,
-        who_clip.intersect(column),
-    );
-    let when_color = if hovered { p.text_muted } else { p.text_dim };
-    ui_text_small(frame, app, when_x, band, &when, when_color, column);
+    let clip = Rect::new(x + 10.0, label_y, (w - 20.0).max(0.0), lh);
+    let color = if hovered { p.text } else { p.text_muted };
+    if commit.uncommitted {
+        ui_text_small(
+            frame,
+            app,
+            clip.x,
+            clip,
+            t!("editor-blame-uncommitted"),
+            color,
+            clip,
+        );
+        return;
+    }
+    let date = crate::app::git::log::date_text(commit.time, commit.offset);
+    let date_end = ui_text_small(frame, app, clip.x, clip, &date, color, clip);
+    // 作者接在日期之后；放不下时截短，不让它挤掉日期。
+    let author_x = date_end + 4.0;
+    let room = (clip.right() - author_x).max(0.0);
+    let author = crate::view::truncate_end(frame, &commit.author, app.fonts.ui_small, room);
+    ui_text_small(frame, app, author_x, clip, &author, color, clip);
 }

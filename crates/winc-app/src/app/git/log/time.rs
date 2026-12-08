@@ -128,6 +128,14 @@ pub(crate) fn local_text(time: i64, offset: i64) -> String {
     )
 }
 
+/// Unix 秒 `time` 在和 UTC 差 `offset` 秒的时区里的日期「2026/10/26」。
+///
+/// 逐行追溯一栏用斜杠写法：不随界面语言变成「2026年10月26日」，各语言的日期等宽，作者名也对得齐。
+pub(crate) fn date_text(time: i64, offset: i64) -> String {
+    let (y, m, d) = civil_from_days((time + offset).div_euclid(86_400));
+    format!("{y:04}/{m:02}/{d:02}")
+}
+
 /// 1970-01-01 之后第 `days` 天的（年，月，日）（Howard Hinnant 的算法）。
 pub(super) fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
@@ -139,4 +147,22 @@ pub(super) fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::date_text;
+
+    #[test]
+    fn dates_follow_the_commit_time_zone() {
+        // 2024-12-01T00:00:00Z。
+        assert_eq!(date_text(1_733_011_200, 0), "2024/12/01");
+        // 作者在东八区：同一时刻已是 1 日早上。
+        assert_eq!(date_text(1_733_011_200, 28_800), "2024/12/01");
+        // 作者在西八区：还是 11 月 30 日。
+        assert_eq!(date_text(1_733_011_200, -28_800), "2024/11/30");
+        // 闰年的 2 月 29 日。
+        assert_eq!(date_text(1_709_164_800, 0), "2024/02/29");
+        assert_eq!(date_text(0, 0), "1970/01/01");
+    }
 }

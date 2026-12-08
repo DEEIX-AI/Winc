@@ -72,7 +72,7 @@ pub(crate) const DIFF_GUTTER_PAD: f32 = 10.0;
 const DIFF_SIGN_CELLS: f32 = 1.5;
 /// 文字和文字区边缘之间的空白（逻辑像素）。
 pub(crate) const DIFF_TEXT_PAD: f32 = 10.0;
-/// 差异一侧逐行追溯一栏的宽度（逻辑像素）：色条、作者和时间，比编辑区的一栏窄一些，
+/// 差异一侧逐行追溯一栏的宽度（逻辑像素）：日期和作者，比编辑区的一栏窄一些，
 /// 名字放不下时截短，完整的在悬停提示中。
 pub(crate) const DIFF_BLAME_W: f32 = 160.0;
 

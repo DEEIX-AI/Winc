@@ -266,3 +266,29 @@ fn winc_themes_are_comfortable_and_readable() {
         }
     }
 }
+
+/// 假提交号：字节 `byte` 重复 20 次，40 位十六进制。
+fn oid(byte: u8) -> String {
+    format!("{byte:02x}").repeat(20)
+}
+
+#[test]
+fn blame_bands_are_visible_and_distinct() {
+    for p in [&DARK, &LIGHT] {
+        // 每种底色都看得出与编辑区底色不同，彼此也不相同。
+        let mut seen = Vec::new();
+        for &band in &p.blame_bands {
+            assert!(band != p.editor_bg, "{:?}", p.dark);
+            assert!(!seen.contains(&band), "{:?}", p.dark);
+            seen.push(band);
+        }
+    }
+}
+
+#[test]
+fn blame_slots_are_stable_and_in_range() {
+    assert_eq!(blame_slot(&oid(7)), blame_slot(&oid(7)));
+    for byte in 0..=u8::MAX {
+        assert!(blame_slot(&oid(byte)) < BLAME_BANDS, "{byte}");
+    }
+}

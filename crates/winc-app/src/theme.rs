@@ -172,6 +172,10 @@ pub struct Palette {
     ///
     /// 各色的色相在色环上相隔，十种颜色并列时仍可区分。
     pub badges: [(Color, Color); BADGE_COLORS],
+    /// 逐行追溯一栏里各提交的底色，按提交号散列取一项；深色主题叠得浓一些。
+    ///
+    /// 都是不透明的柔和色，压在编辑区底色上，文字仍清晰。
+    pub blame_bands: [Color; BLAME_BANDS],
 
     // 语法高亮
     /// 代码正文；与界面正文 `text` 同色，使文件树、标签与代码在相同字号下的笔画粗细一致。
@@ -309,6 +313,32 @@ const BADGES_LIGHT: [(Color, Color); BADGE_COLORS] = [
     (Color::hex(0xC14596), WHITE),
     (Color::hex(0x637189), WHITE),
 ];
+
+/// 逐行追溯一栏的底色数（种）。
+///
+/// 取 8：色相彼此相隔、低浓度下仍能分辨；同时少到散列撞车的相邻两块不常见。
+pub(crate) const BLAME_BANDS: usize = 8;
+
+/// 逐行追溯底色的色相，按顺序取：蓝、绿、琥珀、紫、青、砖红、品红、橄榄。
+///
+/// 只给色相：实际颜色按主题深浅以不同比例叠在编辑区底色上（见 [`blame_bands`]）。
+const BLAME_BAND_HUES: [u32; BLAME_BANDS] = [
+    0x3B82F6, 0x22A06B, 0xC08A1E, 0x8B5CF6, 0x0E8FB8, 0xD4574F, 0xC04A8E, 0x7D8C2A,
+];
+
+/// 逐行追溯一栏的底色：把 [`BLAME_BAND_HUES`] 按 `t` 叠在卡片底色 `card` 上。
+///
+/// 深色主题叠得浓一些，否则在深色底上看不出色相；浅色主题淡一些，长时间看也不刺眼。
+const fn blame_bands(card: Color, dark: bool) -> [Color; BLAME_BANDS] {
+    let t = if dark { 0.18 } else { 0.12 };
+    let mut bands = [card; BLAME_BANDS];
+    let mut i = 0;
+    while i < BLAME_BANDS {
+        bands[i] = mix(Color::hex(BLAME_BAND_HUES[i]), card, t);
+        i += 1;
+    }
+    bands
+}
 
 /// 一套主题的基本颜色。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -471,6 +501,7 @@ impl Palette {
             scrollbar_active: ink.alpha(if dark { 0.32 } else { 0.36 }),
             drop_target: t.accent.alpha(if dark { 0.14 } else { 0.1 }),
             badges: if dark { BADGES_DARK } else { BADGES_LIGHT },
+            blame_bands: blame_bands(t.card, dark),
             modified_dot: t.text,
             git_modified: t.git[0],
             git_added: t.git[1],
@@ -590,6 +621,27 @@ impl Palette {
         let (glyph, [dark, light]) = language_kind(language);
         (glyph, Color::hex(if self.dark { dark } else { light }))
     }
+}
+
+/// 返回提交 `oid` 在逐行追溯底色中的槽位（`0..BLAME_BANDS`）。
+///
+/// 同一提交总是同一个槽位；相邻两块撞到同一槽位时由调用方换到下一个（见
+/// `crate::app::git::blame::band_slots`）。取散列值的高位：FNV-1a 的低位对同类字符串（如只有一处
+/// 字符不同的提交号）分布很差。
+pub(crate) fn blame_slot(oid: &str) -> usize {
+    ((fnv1a(oid) >> 32) as usize) % BLAME_BANDS
+}
+
+/// 返回文本的 FNV-1a 散列值（64 位）。
+///
+/// 用来把提交号分到底色上：只要分布均匀，不需要密码学性质。
+fn fnv1a(text: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
 }
 
 // 字号与行高（逻辑像素，下同）。上方的常量是默认值；运行时以 `ViewFonts` 为准，

@@ -29,14 +29,14 @@ use crate::app::{App, Hover, NoticeKind, UserEvent};
 
 /// 逐行追溯一栏的宽度（逻辑像素）。
 ///
-/// 取自调参：可容纳 7 位提交号以及常见长度的作者名和日期。
+/// 取自调参：可容纳 `yyyy/mm/dd` 以及常见长度的作者名。
 pub(crate) const BLAME_W: f32 = 176.0;
 
 /// 三栏审阅里追溯一栏的宽度（逻辑像素），三栏相同。
 ///
 /// 每栏只有编辑区的三分之一宽，用编辑区平时的 [`BLAME_W`] 会把正文挤没；取固定值，排布时
-/// 不依赖上一帧的栏宽。
-pub(crate) const REVIEW_BLAME_W: f32 = 120.0;
+/// 不依赖上一帧的栏宽。宽度要让 `yyyy/mm/dd` 之后仍留得下几个字的作者名。
+pub(crate) const REVIEW_BLAME_W: f32 = 150.0;
 
 /// 停止输入后重新运行 `git blame` 的等待时长。
 ///
@@ -55,8 +55,43 @@ struct Entry {
     /// 追溯的来源：差异标签换了内容（另一个文件、另一个版本）时不再沿用。
     source: BlameSource,
     blame: Arc<Blame>,
+    /// 每一行的底色槽位（见 [`band_slots`]）。
+    bands: Arc<[u8]>,
     /// 计算该结果时的文本，下一次原地平移时与新文本比较。
     text: Rope,
+}
+
+/// 尚未提交的行的底色槽位：不在提交的色板里，画成「已修改」的浓色。
+pub(crate) const UNCOMMITTED_BAND: u8 = u8::MAX;
+
+/// 返回每一行的底色槽位：同一提交的行同色；上面一块是另一个提交、却散列到同一个槽位时，
+/// 这一块换到下一个槽位，相邻两块才分得开。
+///
+/// 只和提交号、行归属有关，与配色无关，算一次后随追溯结果一起缓存。
+fn band_slots(blame: &Blame) -> Vec<u8> {
+    let count = crate::theme::BLAME_BANDS;
+    let mut slots = Vec::with_capacity(blame.lines.len());
+    let (mut block, mut slot, mut above) = (None, 0usize, None);
+    for &index in &blame.lines {
+        let commit = &blame.commits[index as usize];
+        if commit.uncommitted {
+            slots.push(UNCOMMITTED_BAND);
+            block = Some(index);
+            // 未提交的行有自己的颜色，下面一块不必再为它让色。
+            above = None;
+            continue;
+        }
+        if block != Some(index) {
+            block = Some(index);
+            slot = crate::theme::blame_slot(&commit.oid);
+            if above == Some(slot) {
+                slot = (slot + 1) % count;
+            }
+        }
+        slots.push(slot as u8);
+        above = Some(slot);
+    }
+    slots
 }
 
 /// 逐行追溯的对象：一个文档，或差异标签中的一侧（左侧 0、右侧 1）。
@@ -418,7 +453,9 @@ impl App {
         if let Some(entry) = self.git.blame.data.get_mut(&key)
             && entry.revision != revision
         {
-            entry.blame = Arc::new(shifted(&entry.blame, &entry.text, &rope));
+            let shifted = shifted(&entry.blame, &entry.text, &rope);
+            entry.bands = band_slots(&shifted).into();
+            entry.blame = Arc::new(shifted);
             entry.text = rope.clone();
             entry.revision = revision;
             self.git.blame.due.insert(key, Instant::now() + BLAME_IDLE);
@@ -556,6 +593,7 @@ impl App {
                     let entry = Entry {
                         revision: done.revision,
                         source: done.source,
+                        bands: band_slots(&blame).into(),
                         blame: Arc::new(blame),
                         text: done.text,
                     };
@@ -594,6 +632,16 @@ impl App {
     /// 返回 `key` 最近一次计算的逐行追溯；可能落后于当前文本。
     pub(crate) fn blame_of_key(&self, key: BlameKey) -> Option<Arc<Blame>> {
         self.git.blame.data.get(&key).map(|e| e.blame.clone())
+    }
+
+    /// 返回文档 `id` 的逐行追溯一栏每一行的底色槽位（见 [`band_slots`]）。
+    pub(crate) fn blame_bands(&self, id: DocumentId) -> Option<Arc<[u8]>> {
+        self.blame_bands_of_key(BlameKey::Doc(id))
+    }
+
+    /// 返回 `key` 的逐行追溯一栏每一行的底色槽位。
+    pub(crate) fn blame_bands_of_key(&self, key: BlameKey) -> Option<Arc<[u8]>> {
+        self.git.blame.data.get(&key).map(|e| e.bands.clone())
     }
 
     /// 返回窗口坐标 `(x, y)`（逻辑像素）处逐行追溯一栏对应的行号（从 0 起）。

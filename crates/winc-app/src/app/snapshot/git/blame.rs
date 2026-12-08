@@ -110,6 +110,93 @@ fn blame_annotates_lines_and_jumps_to_the_commit_in_the_log() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// 每一行都写日期和作者，同一次提交的行铺同一层底色，相邻的不同提交不同色；未提交的行换成
+/// 「已修改」的底色。
+#[test]
+fn every_line_is_labelled_and_bands_follow_commits() {
+    use crate::app::git::blame::UNCOMMITTED_BAND;
+    use winc_editor::DocumentId;
+
+    /// 追溯一栏中第 `line` 行的底色，与绘制时的选色规则一致。
+    fn band(app: &App, id: DocumentId, line: usize) -> Color {
+        let bands = app.blame_bands(id).expect("槽位算好了");
+        match bands[line] {
+            UNCOMMITTED_BAND => app.palette.diff_modified.word,
+            slot => app.palette.blame_bands[usize::from(slot) % app.palette.blame_bands.len()],
+        }
+    }
+
+    /// 追溯一栏中第 `line` 行右端（文字区之外）的像素。
+    fn at(app: &App, line: usize) -> u32 {
+        let l = app.layout;
+        let doc = app.editor.active().unwrap();
+        let lh = app.fonts.line_height;
+        let y = l.text.y + (doc.row_of(line) as f64 - doc.scroll_line) as f32 * lh + lh / 2.0;
+        let x = l.gutter.x + crate::app::git::blame::BLAME_W - 6.0;
+        pixel(app, (x, y))
+    }
+
+    /// 追溯一栏中第 `line` 行的文字区里有没有不是底色的像素（即这一行写了字）。
+    fn labelled(app: &App, id: DocumentId, line: usize) -> bool {
+        let l = app.layout;
+        let doc = app.editor.active().unwrap();
+        let lh = app.fonts.line_height;
+        let width = crate::app::git::blame::BLAME_W;
+        let y = l.text.y + (doc.row_of(line) as f64 - doc.scroll_line) as f32 * lh + lh / 2.0;
+        let color = band(app, id, line);
+        let mut x = l.gutter.x + 10.0;
+        while x < l.gutter.x + width - 10.0 {
+            if !near(pixel(app, (x, y)), color) {
+                return true;
+            }
+            x += 1.0;
+        }
+        false
+    }
+
+    let Some((mut app, root)) = git_app("git-blame-bands", false) else {
+        return;
+    };
+    blame_repo(&root);
+    app.git_refresh();
+    app.open_path(&root.join("src/server.rs"));
+    paint(&mut app);
+    assert!(app.run_action(Action::GitBlame));
+    paint(&mut app);
+    let id = app.editor.active().unwrap().id;
+
+    {
+        let blame = app.blame_of(id).expect("算好了");
+        // 第 0、1 行同属第一次提交，第 2、3 行分属前后两次提交。
+        assert_eq!(blame.lines[0], blame.lines[1]);
+        assert_ne!(blame.lines[2], blame.lines[3]);
+        assert!(near(at(&app, 0), band(&app, id, 0)));
+        assert!(near(at(&app, 1), band(&app, id, 1)));
+        assert!(near(at(&app, 3), band(&app, id, 3)));
+        // 同一提交的相邻行同色，相邻的不同提交一定不同色。
+        assert_eq!(at(&app, 0), at(&app, 1));
+        for line in 0..blame.lines.len() - 1 {
+            match blame.lines[line] == blame.lines[line + 1] {
+                true => assert_eq!(at(&app, line), at(&app, line + 1), "第 {}", line + 1),
+                false => assert_ne!(at(&app, line), at(&app, line + 1), "第 {}", line + 1),
+            }
+        }
+        // 同一次提交的后续行也写日期和作者，不是只有首行。
+        assert!(labelled(&app, id, 1), "第 2 行也应写出日期和作者");
+    }
+
+    // 改成未提交的一行：底色换成「已修改」，文字换成「未提交」。
+    let start = app.editor.active().unwrap().text().line_start(1);
+    app.select(start, start);
+    app.run(winc_editor::Command::Insert("// 新加的一行\n".into()));
+    paint(&mut app);
+    let blame = app.blame_of(id).unwrap();
+    assert!(blame.commits[blame.lines[1] as usize].uncommitted);
+    assert!(near(at(&app, 1), app.palette.diff_modified.word));
+    assert!(labelled(&app, id, 1), "未提交的行也应写出说明");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn blame_click_finds_a_commit_older_than_the_first_log_batch() {
     use std::fmt::Write as _;

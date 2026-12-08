@@ -11,7 +11,7 @@ use winc_i18n::t;
 use crate::app::git::merge::{MergePanes, MergeTarget, PANE_HEADER, PanesKind};
 use crate::theme::DiffShade;
 use crate::view::diff::draw_ribbon;
-use crate::view::editor::{blame_ages, draw_blame_cell};
+use crate::view::editor::draw_blame_cell;
 use crate::view::*;
 
 /// 标记行上的按钮，从左到右排列；冲突序号以 `usize::MAX` 占位，绘制时替换为当前冲突的序号。
@@ -462,7 +462,7 @@ fn draw_side_pane(
     let blame = blamed
         .then(|| {
             let key = crate::app::git::blame::BlameKey::Side(doc, side);
-            app.blame_of_key(key)
+            Some((app.blame_of_key(key)?, app.blame_bands_of_key(key)?))
         })
         .flatten();
     // 开着时留出追溯一栏，宽度与结果一栏的相同。
@@ -561,12 +561,8 @@ fn draw_side_pane(
         );
     }
 
-    // 逐行追溯一栏：色条按提交新旧深浅，同一次提交只在第一行写作者和时间，画法与编辑区相同。
-    if let Some(blame) = &blame {
-        let ages = blame_ages(blame);
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64);
+    // 逐行追溯一栏：每一行写提交的日期和作者、铺所属提交的底色，画法与编辑区相同。
+    if let Some((blame, bands)) = &blame {
         let hover = match app.pointer.hover {
             Hover::Merge(MergeTarget::BlameCell(at, line)) if at == part => {
                 blame.lines.get(line).copied()
@@ -575,14 +571,13 @@ fn draw_side_pane(
         };
         for line in first..(first + visible).min(total) {
             let y = row_y(line);
-            let label = Some((y, line.checked_sub(1)));
             draw_blame_cell(
                 app,
                 frame,
-                (blame, ages, hover, now),
+                (&**blame, &**bands, hover),
                 line,
                 blame_col,
-                (y, lh, label),
+                (y, lh, Some(y)),
             );
             let cell = Rect::new(blame_col.x, y, blame_col.w, lh).intersect(body);
             hits.push((cell, MergeTarget::BlameCell(part, line)));

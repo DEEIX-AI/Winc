@@ -5,7 +5,7 @@
 mod gutter;
 mod line;
 
-pub(in crate::view) use gutter::{blame_ages, draw_blame_cell};
+pub(in crate::view) use gutter::draw_blame_cell;
 
 use cpui_render::Color;
 use winc_config::BracketGuides;
@@ -105,8 +105,7 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
     app.update_blame(id);
     let blame_w = app.blame_width();
     let blame = (blame_w > 0.0).then(|| app.blame_of(id)).flatten();
-    // 提交时间的范围：最旧的提交色条最淡，最新的最深。
-    let ages = blame.as_deref().map(gutter::blame_ages);
+    let bands = (blame_w > 0.0).then(|| app.blame_bands(id)).flatten();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
@@ -240,8 +239,7 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
                 .map(|popup| popup.hunk),
             blame: blame.as_deref(),
             blame_w,
-            ages,
-            now,
+            bands: bands.as_deref(),
             blame_hover,
             line_blame,
             problems: app.latex_problem_lines(id),
@@ -413,12 +411,10 @@ struct Screen<'a> {
     /// 与 `HEAD` 比较得到的改动，以及改动卡片打开的一处。
     hunks: &'a [LineHunk],
     open: Option<usize>,
-    /// 逐行追溯、追溯栏的宽度、最旧和最新的提交时间、当前时间（Unix 秒），以及鼠标所指的
-    /// 提交（`commits` 中的位置）。
+    /// 逐行追溯、追溯栏的宽度、每一行的底色槽位，以及鼠标所指的提交（`commits` 中的位置）。
     blame: Option<&'a Blame>,
     blame_w: f32,
-    ages: Option<(i64, i64)>,
-    now: i64,
+    bands: Option<&'a [u8]>,
     blame_hover: Option<u32>,
     /// 当前行追溯：光标所在的行和要写在行尾的说明。
     line_blame: Option<(usize, String)>,
