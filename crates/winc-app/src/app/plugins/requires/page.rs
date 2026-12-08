@@ -51,6 +51,17 @@ impl App {
         let rows = (needs.iter())
             .map(|need| RequiredRow {
                 name: need.wanted.name().to_owned(),
+                setting: need.setting.as_ref().map(|setting| match setting.set {
+                    true => t!(
+                        "settings-plugin-required-set",
+                        setting = setting.title.as_str()
+                    ),
+                    false => t!(
+                        "settings-plugin-required-fallback",
+                        setting = setting.title.as_str(),
+                        program = need.wanted.name()
+                    ),
+                }),
                 message: need.message.clone(),
                 url: need.url.clone(),
                 status,
@@ -116,7 +127,7 @@ impl App {
             .collect();
         let platform = program_platform(self.editor.root());
         let mut unique: Vec<Need> = Vec::new();
-        for need in needs(&required(&list, &values), platform).iter() {
+        for need in needs(&required(&list, manifest, &values), platform).iter() {
             if !unique.iter().any(|item| item.wanted == need.wanted) {
                 unique.push(need.clone());
             }
@@ -163,12 +174,9 @@ impl App {
             .then_some(SettingsPart::Link(row.setting))
     }
 
-    /// 返回插件页「需要的程序」一行 `setting` 的安装页面地址。
+    /// 返回插件页「需要的程序」一行 `setting` 显示的安装页面地址。
     pub(in crate::app) fn plugin_required_url(&self, setting: Setting) -> Option<String> {
-        self.settings
-            .listed
-            .plugin_required_row(setting)?
-            .url
-            .clone()
+        let row = self.settings.listed.plugin_required_row(setting)?;
+        row.link().map(str::to_owned)
     }
 }

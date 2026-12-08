@@ -64,6 +64,8 @@ pub enum NoticeAction {
     ),
     /// 「查看输出」：在只读标签中打开该插件后台命令的输出记录，参数为插件标识。
     PluginLog(String),
+    /// 「打开设置」：打开插件设置页并定位到该设置，参数为插件标识和设置的键。
+    ShowPluginSetting(Box<(String, String)>),
 }
 
 /// 提示的种类，决定提示条左侧的图标和颜色。
@@ -98,7 +100,8 @@ impl NoticeAction {
             }
             NoticeAction::FormatSettings
             | NoticeAction::VimKey(_)
-            | NoticeAction::ShowSetting(_) => {
+            | NoticeAction::ShowSetting(_)
+            | NoticeAction::ShowPluginSetting(_) => {
                 t!("workspace-notice-open-settings")
             }
             NoticeAction::Reconnect(_) => t!("workspace-notice-reconnect"),
@@ -400,6 +403,10 @@ impl App {
                 self.grant_plugin_permissions(approval, added);
             }
             NoticeAction::PluginLog(plugin) => self.show_plugin_log(&plugin),
+            NoticeAction::ShowPluginSetting(setting) => {
+                let (plugin, key) = *setting;
+                self.show_plugin_setting(&plugin, &key);
+            }
         }
         self.request_redraw();
     }

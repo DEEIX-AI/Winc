@@ -417,6 +417,7 @@ impl CommandFrom<'_> {
                 .collect(),
             required: required(
                 &plugin::merged(&self.plugin.requires, &command.requires),
+                self.plugin,
                 self.values,
             ),
             bins: self.bins.clone(),
@@ -526,7 +527,7 @@ impl Contributions {
                 }
             }
             let (values, arguments) = setting_values(plugin, saved);
-            let plugin_needs = required(&plugin.requires, &values);
+            let plugin_needs = required(&plugin.requires, plugin, &values);
             let bins = plugin_bins(plugin);
             let rememberable: Vec<_> = plugin
                 .inputs

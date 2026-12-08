@@ -21,6 +21,8 @@ pub(crate) struct RequiredListed {
 pub(crate) struct RequiredRow {
     /// 查找的程序名或文件路径。
     pub(crate) name: String,
+    /// 程序取自插件设置时说明是哪个设置，设置为空时说明查找的是后备程序。
+    pub(crate) setting: Option<String>,
     /// 插件清单中的说明，已翻译。
     pub(crate) message: Option<String>,
     /// 安装或帮助页面的 `https://` 地址。
@@ -40,6 +42,31 @@ pub(crate) enum RequiredStatus {
     Missing,
     /// 无法查询，例如远端主机没有应答。
     Unknown,
+}
+
+impl RequiredRow {
+    /// 是否找不到程序或无法查找：只在这时显示清单中的说明和「安装方法…」链接。
+    fn unresolved(&self) -> bool {
+        matches!(
+            self.status,
+            RequiredStatus::Missing | RequiredStatus::Unknown
+        )
+    }
+
+    /// 名称下方的说明：程序取自的设置，找不到或无法查找时接上清单中的说明。都没有时为 `None`。
+    pub(crate) fn description(&self) -> Option<String> {
+        let message = self.message.as_deref().filter(|_| self.unresolved());
+        match (self.setting.as_deref(), message) {
+            (Some(setting), Some(message)) => Some(format!("{setting} · {message}")),
+            (Some(text), None) | (None, Some(text)) => Some(text.to_owned()),
+            (None, None) => None,
+        }
+    }
+
+    /// 「安装方法…」链接打开的地址，只在找不到或无法查找时有。
+    pub(crate) fn link(&self) -> Option<&str> {
+        self.url.as_deref().filter(|_| self.unresolved())
+    }
 }
 
 impl RequiredStatus {
@@ -71,7 +98,7 @@ impl RequiredParts {
     /// 按行 `row` 和它的内容 `item` 计算各部分的位置，`measure` 量界面小字号文字的宽度。
     pub(crate) fn new(row: Rect, item: &RequiredRow, mut measure: impl FnMut(&str) -> f32) -> Self {
         // 有说明时与其他两行高的设置行相同：名称在上，说明在下。
-        let line = if item.message.is_some() {
+        let line = if item.description().is_some() {
             Rect::new(row.x, row.y + 5.0, row.w, 26.0)
         } else {
             row
@@ -79,7 +106,7 @@ impl RequiredParts {
         let right = row.right() - SETTINGS_INSET;
         let status_w = measure(item.status.label());
         let status = Rect::new(right - status_w, line.y, status_w, line.h);
-        let link = item.url.as_ref().map(|_| {
+        let link = item.link().map(|_| {
             let w = measure(t!("format-install-link"));
             let y = line.y + (line.h - REQUIRED_LINK_H) / 2.0;
             Rect::new(status.x - REQUIRED_GAP - w, y, w, REQUIRED_LINK_H)
@@ -129,10 +156,11 @@ impl Listed {
         measure: &mut dyn FnMut(&str, SettingsText) -> f32,
     ) -> Option<f32> {
         let item = self.plugin_required_row(setting)?;
-        let Some(text) = &item.message else {
+        let Some(text) = item.description() else {
             return Some(SETTINGS_ROW);
         };
-        let lines = plugin_detail_lines(row, text, |line| measure(line, SettingsText::Description));
+        let lines =
+            plugin_detail_lines(row, &text, |line| measure(line, SettingsText::Description));
         Some(SETTINGS_ROW_TALL + lines.len().saturating_sub(1) as f32 * SETTINGS_DESC_LINE)
     }
 }

@@ -23,35 +23,62 @@ pub(crate) struct Need {
     pub(crate) message: Option<String>,
     /// 安装或帮助页面的 `https://` 地址。
     pub(crate) url: Option<String>,
+    /// 引用设置的项所引用的设置，程序名写在清单中时为 `None`。
+    pub(crate) setting: Option<FromSetting>,
+}
+
+/// 需要的程序所引用的设置。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FromSetting {
+    /// 声明设置的插件的标识。
+    pub(crate) plugin: String,
+    /// 设置的键。
+    pub(crate) key: String,
+    /// 设置的标题。
+    pub(crate) title: String,
+    /// 设置是否有值。没有值时查找的是 `fallback`。
+    pub(crate) set: bool,
 }
 
 /// 一组需要的程序。
 pub(in crate::app) type Needs = Arc<[Need]>;
 
-/// 一项需要的程序及其引用的设置的当前值，查找前按运行主机的系统换成 [`Need`]。
+/// 一项需要的程序及其引用的设置，查找前按运行主机的系统换成 [`Need`]。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Required {
     requirement: Requirement,
     /// `program` 引用的设置的当前值，`program` 是程序名时为空文字。
     value: String,
+    /// `program` 引用的设置，`program` 是程序名时为 `None`。
+    setting: Option<FromSetting>,
 }
 
 /// 插件和命令需要的程序，见 [`Required`]。
 pub(in crate::app) type Requires = Arc<[Required]>;
 
-/// 记下需要的程序 `requires` 引用的设置在 `values` 中的当前值。
+/// 记下需要的程序 `requires` 引用的插件 `owner` 的设置及其在 `values` 中的当前值。
 pub(in crate::app) fn required(
     requires: &[Requirement],
+    owner: &Plugin,
     values: &BTreeMap<String, String>,
 ) -> Requires {
-    let value = |requirement: &Requirement| match &requirement.setting {
-        Some(key) => values.get(key).cloned().unwrap_or_default(),
-        None => String::new(),
-    };
     (requires.iter())
-        .map(|requirement| Required {
-            requirement: requirement.clone(),
-            value: value(requirement),
+        .map(|requirement| {
+            let value = (requirement.setting.as_deref())
+                .and_then(|key| values.get(key).cloned())
+                .unwrap_or_default();
+            let setting = requirement.setting.as_deref().map(|key| FromSetting {
+                plugin: owner.id.clone(),
+                key: key.to_owned(),
+                title: (owner.settings.iter().find(|setting| setting.key == key))
+                    .map_or_else(|| key.to_owned(), |setting| setting.title.clone()),
+                set: !value.trim().is_empty(),
+            });
+            Required {
+                requirement: requirement.clone(),
+                value,
+                setting,
+            }
         })
         .collect()
 }
@@ -59,15 +86,19 @@ pub(in crate::app) fn required(
 /// 把需要的程序换成在系统 `platform` 的主机上查找的对象。引用的设置为空、在该系统上又没有
 /// 可查找的程序的项无需查找，不在结果中。
 pub(in crate::app) fn needs(requires: &[Required], platform: Option<Platform>) -> Needs {
-    let found = requires
-        .iter()
-        .filter_map(|Required { requirement, value }| {
-            Some(Need {
-                wanted: requirement.wanted(|_| Some(value), platform)?,
-                message: requirement.message.clone(),
-                url: requirement.url.clone(),
-            })
-        });
+    let found = requires.iter().filter_map(|required| {
+        let Required {
+            requirement,
+            value,
+            setting,
+        } = required;
+        Some(Need {
+            wanted: requirement.wanted(|_| Some(value), platform)?,
+            message: requirement.message.clone(),
+            url: requirement.url.clone(),
+            setting: setting.clone(),
+        })
+    });
     found.collect()
 }
 
@@ -95,6 +126,18 @@ pub(crate) fn missing_text(need: &Need) -> String {
         "settings-plugin-required-missing",
         program = need.wanted.name()
     )
+}
+
+/// 返回找不到需要的程序 `need` 时提示条上的按钮：程序取自有值的插件设置时打开这个设置，否则
+/// 有地址时在浏览器中打开安装页面。
+fn missing_action(need: &Need) -> Option<NoticeAction> {
+    match need.setting.as_ref().filter(|setting| setting.set) {
+        Some(setting) => {
+            let found = (setting.plugin.clone(), setting.key.clone());
+            Some(NoticeAction::ShowPluginSetting(Box::new(found)))
+        }
+        None => need.url.clone().map(NoticeAction::OpenUrl),
+    }
 }
 
 /// 在文件 `path` 所在的主机上查找格式化或修复工具的插件需要的程序，返回第一个找不到的项。与查找
@@ -330,11 +373,14 @@ impl App {
         }
         let started = match (missing, resume) {
             (Some(need), Resume::Run { .. }) => {
-                self.notify_missing_program(&need);
+                self.notify_blocked_command(&need, &command);
                 true
             }
             (Some(need), Resume::Save(_)) => {
-                self.notify_missing_program_once(&need);
+                let key = (need.wanted.name().to_owned(), root);
+                if self.plugin_command_runs.requires.notified.insert(key) {
+                    self.notify_blocked_command(&need, &command);
+                }
                 true
             }
             (
@@ -374,12 +420,44 @@ impl App {
         started
     }
 
-    /// 提示找不到需要的程序 `need`：消息写出查找的程序或路径，清单中的说明显示在下方，有地址时
-    /// 带一个在浏览器中打开它的按钮。
+    /// 提示找不到需要的程序 `need`：消息写出查找的程序或路径，清单中的说明显示在下方，按钮见
+    /// [`missing_action`]。
     pub(crate) fn notify_missing_program(&mut self, need: &Need) {
         let message = missing_text(need);
-        let action = need.url.clone().map(NoticeAction::OpenUrl);
+        let action = missing_action(need);
         self.notify_optional(NoticeKind::Warning, message, need.message.clone(), action);
+    }
+
+    /// 提示命令 `command` 因找不到需要的程序 `need` 而没有运行：消息写出插件、命令和程序，其余
+    /// 同 [`App::notify_missing_program`]。
+    fn notify_blocked_command(&mut self, need: &Need, command: &PluginCommand) {
+        let message = t!(
+            "settings-plugin-required-blocked",
+            title = command.command.run.name.as_str(),
+            plugin = &*command.source,
+            program = need.wanted.name()
+        );
+        let action = missing_action(need);
+        self.notify_optional(NoticeKind::Warning, message, need.message.clone(), action);
+    }
+
+    /// 打开标识为 `plugin` 的插件的设置页，滚动到键为 `key` 的设置并选中它。设置已不存在时只
+    /// 打开插件页，插件已不存在时不做任何事。
+    pub(in crate::app) fn show_plugin_setting(&mut self, plugin: &str, key: &str) {
+        let catalog = (self.plugins.as_ref()).and_then(|plugins| plugins.catalog.as_ref());
+        let found = catalog.and_then(|catalog| {
+            (catalog.plugins.iter().enumerate()).find_map(|(index, installed)| {
+                let manifest = installed.manifest.as_ref().ok()?;
+                (manifest.id == plugin && !installed.overridden).then_some((index, manifest))
+            })
+        });
+        let Some((index, manifest)) = found else {
+            return;
+        };
+        let setting = (manifest.settings.iter().enumerate())
+            .find(|(_, setting)| setting.key == key)
+            .map(|(row, setting)| Setting::PluginValue(index, row, setting.kind));
+        self.open_plugin_search_hit(setting.unwrap_or(Setting::Plugin(index)));
     }
 
     /// 同 [`App::notify_missing_program`]，但本次会话中每个程序和项目只提示一次：用于自动运行的

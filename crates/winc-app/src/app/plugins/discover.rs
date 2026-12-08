@@ -461,6 +461,7 @@ impl App {
             wanted: wanted.unwrap_or_else(|| Wanted::Program(spec.title.clone())),
             message: found.and_then(|requirement| requirement.message.clone()),
             url: found.and_then(|requirement| requirement.url.clone()),
+            setting: None,
         }
     }
 

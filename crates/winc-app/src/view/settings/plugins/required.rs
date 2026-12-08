@@ -8,8 +8,8 @@ use crate::layout::{RequiredParts, RequiredStatus, SettingRow, SettingsPart, plu
 use crate::theme::*;
 use crate::view::{ellipsize, ui_text, ui_text_small};
 
-/// 绘制「需要的程序」一行：左侧是程序名或路径，右侧是查找结果，有地址时结果左侧是「安装方法…」
-/// 链接，悬停时加下划线。有说明时写在名称下方，按行宽折行。
+/// 绘制「需要的程序」一行：左侧是程序名或路径，右侧是查找结果，找不到并有地址时结果左侧是
+/// 「安装方法…」链接，悬停时加下划线。有说明时写在名称下方，按行宽折行。
 pub(super) fn draw_required(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let Some(item) = app.settings.listed.plugin_required_row(row.setting) else {
         return;
@@ -36,10 +36,10 @@ pub(super) fn draw_required(app: &App, frame: &mut Frame<'_>, row: &SettingRow, 
     let right = parts.link.unwrap_or(parts.status).x - 10.0;
     let name = ellipsize(frame, &item.name, app.fonts.ui, (right - left).max(0.0));
     ui_text(frame, app, left, parts.line, &name, p.text, clip);
-    let Some(message) = &item.message else {
+    let Some(message) = item.description() else {
         return;
     };
-    let lines = plugin_detail_lines(row.row, message, |text| frame.measure(small, text));
+    let lines = plugin_detail_lines(row.row, &message, |text| frame.measure(small, text));
     let mut line = parts.message;
     for text in lines {
         ui_text_small(
