@@ -113,6 +113,18 @@ struct Pending {
     request: u64,
 }
 
+impl Pending {
+    /// 是否为命令 `command`（完整标识）在按钮按下时会取消的等待：用户运行的命令，或保存当前
+    /// 文档 `active` 后自动运行的命令。保存其他文档后自动运行的命令不算。
+    fn of_button(&self, command: &str, active: Option<DocumentId>) -> bool {
+        self.command.id == command
+            && match self.resume {
+                Resume::Run { .. } => true,
+                Resume::Save(id) => Some(id) == active,
+            }
+    }
+}
+
 /// 后台查找的结果。
 #[derive(Debug)]
 pub(crate) enum RequiresFound {
@@ -143,15 +155,19 @@ pub(in crate::app) struct RequireRuns {
 }
 
 impl RequireRuns {
-    /// 命令 `command`（完整标识）是否在等待查找结果，找到后运行。
-    pub(super) fn waiting(&self, command: &str) -> bool {
-        self.pending.iter().any(|item| item.command.id == command)
+    /// 命令 `command`（完整标识）是否有按钮按下时会取消的等待（见 [`Pending::of_button`]），
+    /// 当前文档为 `active`。
+    pub(super) fn waiting(&self, command: &str, active: Option<DocumentId>) -> bool {
+        self.pending
+            .iter()
+            .any(|item| item.of_button(command, active))
     }
 
-    /// 等待查找结果的命令 `command`（完整标识）不再运行，返回是否有这样的命令。
-    pub(super) fn cancel(&mut self, command: &str) -> bool {
+    /// 取消命令 `command`（完整标识）在按钮按下时会取消的等待，这些命令不再运行，当前文档为
+    /// `active`。返回是否有这样的等待。
+    pub(super) fn cancel(&mut self, command: &str, active: Option<DocumentId>) -> bool {
         let before = self.pending.len();
-        self.pending.retain(|item| item.command.id != command);
+        self.pending.retain(|item| !item.of_button(command, active));
         self.pending.len() < before
     }
 }

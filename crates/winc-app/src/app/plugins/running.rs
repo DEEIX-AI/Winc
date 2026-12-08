@@ -179,15 +179,17 @@ impl App {
     /// 运行命令 `command`（完整标识）的按钮是否显示为可停止：有按下时会停止的后台运行，或命令
     /// 在等待需要的程序的查找结果，找到后开始运行。
     pub(in crate::app) fn button_command_running(&self, command: &str) -> bool {
+        let active = self.plugin_button_document().map(|doc| doc.id);
         self.button_runs(command).next().is_some()
-            || self.plugin_command_runs.requires.waiting(command)
+            || self.plugin_command_runs.requires.waiting(command, active)
     }
 
     /// 按钮的「停止」：停止按钮运行的命令 `command`（完整标识）由按钮、菜单或快捷键开始的运行，
-    /// 以及由保存当前文档触发的运行。由保存其他文档触发的运行不受影响。等待查找结果的不再开始
-    /// 运行。返回是否有这样的运行。
+    /// 以及由保存当前文档触发的运行。由保存其他文档触发的运行不受影响。同样范围内等待查找结果
+    /// 的不再开始运行。返回是否有这样的运行。
     pub(in crate::app) fn stop_button_command(&mut self, command: &str) -> bool {
-        let waiting = self.plugin_command_runs.requires.cancel(command);
+        let active = self.plugin_button_document().map(|doc| doc.id);
+        let waiting = self.plugin_command_runs.requires.cancel(command, active);
         let mut found = false;
         for run in self.button_runs(command).collect::<Vec<_>>() {
             found |= self.stop_plugin_run(run);
