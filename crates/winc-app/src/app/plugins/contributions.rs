@@ -203,6 +203,153 @@ fn uncovered(field: &str, command: &str) -> String {
     )
 }
 
+/// 返回插件 `plugin` 各设置当前值的文字，以及作为整个参数引用时代入的参数，只含有这种写法的
+/// 设置。`saved` 是保存的设置值。
+pub(in crate::app) fn setting_values(
+    plugin: &Plugin,
+    saved: Option<&BTreeMap<String, winc_config::Json>>,
+) -> (BTreeMap<String, String>, BTreeMap<String, Vec<String>>) {
+    let values = (plugin.settings.iter())
+        .map(|setting| {
+            (
+                setting.key.clone(),
+                plugin::setting_text(setting.value(saved)),
+            )
+        })
+        .collect();
+    let arguments = (plugin.settings.iter())
+        .filter_map(|setting| {
+            let items = setting.arguments(setting.value(saved))?;
+            Some((setting.key.clone(), items))
+        })
+        .collect();
+    (values, arguments)
+}
+
+/// 命令所属的插件：已安装的插件与清单、授予的权限、显示名称、各设置当前值的文字与作为整个参数
+/// 代入的参数，以及先于 `PATH` 查找的目录。
+pub(in crate::app) struct CommandFrom<'a> {
+    pub(in crate::app) installed: &'a InstalledPlugin,
+    pub(in crate::app) plugin: &'a Plugin,
+    pub(in crate::app) grants: &'a [Permission],
+    pub(in crate::app) source: &'a Arc<str>,
+    pub(in crate::app) values: &'a BTreeMap<String, String>,
+    pub(in crate::app) arguments: &'a BTreeMap<String, Vec<String>>,
+    pub(in crate::app) bins: &'a Bins,
+}
+
+impl CommandFrom<'_> {
+    /// 授予的权限是否覆盖 `command` 在其各系统上启动的程序，以及改变程序查找方式的环境变量。
+    pub(in crate::app) fn covers(&self, command: &plugin::Command) -> bool {
+        let lookup_env = |(key, _): &(String, String)| plugin::changes_program_lookup(key);
+        if !self.grants.contains(&Permission::Process) && command.run.env.iter().any(lookup_env) {
+            return false;
+        }
+        command.platforms.iter().all(|platform| {
+            let windows = platform == Platform::Windows;
+            if command.shell {
+                plugin::permits(self.grants, &command.run.command, windows)
+            } else {
+                let (program, args) = (&command.run.command, &command.run.args);
+                plugin::permits_direct(self.grants, program, args, windows)
+            }
+        })
+    }
+
+    /// 生成运行 `command` 所需的信息：完整标识 `id`、适用的系统 `platforms`、引用的输入
+    /// `inputs`，以及 `runOnSave` 的条件 `save_when`。
+    pub(in crate::app) fn command(
+        &self,
+        command: &plugin::Command,
+        id: String,
+        platforms: Platforms,
+        inputs: Vec<plugin::Input>,
+        save_when: Option<interface::Conditions>,
+        config: &Config,
+    ) -> PluginCommand {
+        PluginCommand {
+            when: (command.when != plugin::When::default())
+                .then(|| interface::Conditions::of(&command.when, self.plugin, config)),
+            save_when,
+            plugin_id: self.plugin.id.clone(),
+            id,
+            source: Arc::clone(self.source),
+            command: command.clone(),
+            inputs,
+            platforms,
+            broad: self.grants.contains(&Permission::Process),
+            values: self.values.clone(),
+            setting_arguments: self.arguments.clone(),
+            whole_settings: self
+                .plugin
+                .settings
+                .iter()
+                .filter(|setting| setting.whole_only())
+                .map(|setting| setting.key.clone())
+                .collect(),
+            path_settings: self
+                .plugin
+                .settings
+                .iter()
+                .filter(|setting| setting.is_path())
+                .map(|setting| setting.key.clone())
+                .collect(),
+            secret_settings: self
+                .plugin
+                .settings
+                .iter()
+                .filter(|setting| setting.is_secret())
+                .map(|setting| setting.key.clone())
+                .collect(),
+            needs_file: command_references(command).any(|reference| {
+                matches!(
+                    reference,
+                    Reference::Context(ContextVariable::FilePath | ContextVariable::FileDir)
+                        | Reference::Nearest(_)
+                )
+            }),
+            needs_name: command_references(command).any(|reference| {
+                matches!(
+                    reference,
+                    Reference::Context(ContextVariable::FileName | ContextVariable::FileStem)
+                )
+            }),
+            needs_targets: command_references(command).any(|reference| {
+                matches!(
+                    reference,
+                    Reference::Context(ContextVariable::FilesPaths | ContextVariable::FilesNames)
+                )
+            }),
+            needs_root: command_references(command)
+                .any(|reference| reference == Reference::Context(ContextVariable::ProjectRoot)),
+            needs_line: command_references(command)
+                .any(|reference| reference == Reference::Context(ContextVariable::FileLine)),
+            needs_selection: command_references(command)
+                .any(|reference| reference == Reference::Context(ContextVariable::SelectionText)),
+            needs_host_os: command_references(command)
+                .any(|reference| reference == Reference::Context(ContextVariable::HostOs)),
+            needs_host_arch: command_references(command)
+                .any(|reference| reference == Reference::Context(ContextVariable::HostArch)),
+            plugin_dir: command_references(command)
+                .any(|reference| reference == Reference::Context(ContextVariable::PluginDir))
+                .then(|| self.installed.folder.clone()),
+            nearest: command_references(command)
+                .filter_map(|reference| match reference {
+                    Reference::Nearest(name) => Some(name.to_owned()),
+                    _ => None,
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+            needs: needs(
+                &plugin::merged(&self.plugin.requires, &command.requires),
+                self.values,
+            ),
+            bins: self.bins.clone(),
+        }
+    }
+}
+
 fn command_references(command: &plugin::Command) -> impl Iterator<Item = Reference<'_>> {
     command
         .fields()
@@ -304,24 +451,7 @@ impl Contributions {
                     ));
                 }
             }
-            let values: BTreeMap<_, _> = plugin
-                .settings
-                .iter()
-                .map(|setting| {
-                    (
-                        setting.key.clone(),
-                        plugin::setting_text(setting.value(saved)),
-                    )
-                })
-                .collect();
-            let arguments: BTreeMap<_, _> = plugin
-                .settings
-                .iter()
-                .filter_map(|setting| {
-                    let items = setting.arguments(setting.value(saved))?;
-                    Some((setting.key.clone(), items))
-                })
-                .collect();
+            let (values, arguments) = setting_values(plugin, saved);
             let plugin_needs = needs(&plugin.requires, &values);
             let bins = plugin_bins(plugin);
             let rememberable: Vec<_> = plugin
@@ -338,22 +468,17 @@ impl Contributions {
                     settings: values.clone(),
                 });
             }
+            let from = CommandFrom {
+                installed,
+                plugin,
+                grants,
+                source: &source,
+                values: &values,
+                arguments: &arguments,
+                bins: &bins,
+            };
             for command in &plugin.commands {
-                let lookup_env = |(key, _): &(String, String)| plugin::changes_program_lookup(key);
-                if !grants.contains(&Permission::Process) && command.run.env.iter().any(lookup_env)
-                {
-                    problems.push(uncovered("commands", &command.run.command));
-                    continue;
-                }
-                if !command.platforms.iter().all(|platform| {
-                    let windows = platform == Platform::Windows;
-                    if command.shell {
-                        plugin::permits(grants, &command.run.command, windows)
-                    } else {
-                        let (program, args) = (&command.run.command, &command.run.args);
-                        plugin::permits_direct(grants, program, args, windows)
-                    }
-                }) {
+                if !from.covers(command) {
                     problems.push(uncovered("commands", &command.run.command));
                     continue;
                 }
@@ -389,95 +514,8 @@ impl Contributions {
                         interface::add_patterns(&mut out.interface.project_files, when);
                         interface::Conditions::of(when, plugin, config)
                     });
-                    out.commands.push(PluginCommand {
-                        when: (command.when != plugin::When::default())
-                            .then(|| interface::Conditions::of(&command.when, plugin, config)),
-                        save_when,
-                        plugin_id: plugin.id.clone(),
-                        id,
-                        source: Arc::clone(&source),
-                        command: command.clone(),
-                        inputs,
-                        platforms,
-                        broad: grants.contains(&Permission::Process),
-                        values: values.clone(),
-                        setting_arguments: arguments.clone(),
-                        whole_settings: plugin
-                            .settings
-                            .iter()
-                            .filter(|setting| setting.whole_only())
-                            .map(|setting| setting.key.clone())
-                            .collect(),
-                        path_settings: plugin
-                            .settings
-                            .iter()
-                            .filter(|setting| setting.is_path())
-                            .map(|setting| setting.key.clone())
-                            .collect(),
-                        secret_settings: plugin
-                            .settings
-                            .iter()
-                            .filter(|setting| setting.is_secret())
-                            .map(|setting| setting.key.clone())
-                            .collect(),
-                        needs_file: command_references(command).any(|reference| {
-                            matches!(
-                                reference,
-                                Reference::Context(
-                                    ContextVariable::FilePath | ContextVariable::FileDir
-                                ) | Reference::Nearest(_)
-                            )
-                        }),
-                        needs_name: command_references(command).any(|reference| {
-                            matches!(
-                                reference,
-                                Reference::Context(
-                                    ContextVariable::FileName | ContextVariable::FileStem
-                                )
-                            )
-                        }),
-                        needs_targets: command_references(command).any(|reference| {
-                            matches!(
-                                reference,
-                                Reference::Context(
-                                    ContextVariable::FilesPaths | ContextVariable::FilesNames
-                                )
-                            )
-                        }),
-                        needs_root: command_references(command).any(|reference| {
-                            reference == Reference::Context(ContextVariable::ProjectRoot)
-                        }),
-                        needs_line: command_references(command).any(|reference| {
-                            reference == Reference::Context(ContextVariable::FileLine)
-                        }),
-                        needs_selection: command_references(command).any(|reference| {
-                            reference == Reference::Context(ContextVariable::SelectionText)
-                        }),
-                        needs_host_os: command_references(command).any(|reference| {
-                            reference == Reference::Context(ContextVariable::HostOs)
-                        }),
-                        needs_host_arch: command_references(command).any(|reference| {
-                            reference == Reference::Context(ContextVariable::HostArch)
-                        }),
-                        plugin_dir: command_references(command)
-                            .any(|reference| {
-                                reference == Reference::Context(ContextVariable::PluginDir)
-                            })
-                            .then(|| installed.folder.clone()),
-                        nearest: command_references(command)
-                            .filter_map(|reference| match reference {
-                                Reference::Nearest(name) => Some(name.to_owned()),
-                                _ => None,
-                            })
-                            .collect::<std::collections::BTreeSet<_>>()
-                            .into_iter()
-                            .collect(),
-                        needs: needs(
-                            &plugin::merged(&plugin.requires, &command.requires),
-                            &values,
-                        ),
-                        bins: bins.clone(),
-                    });
+                    out.commands
+                        .push(from.command(command, id, platforms, inputs, save_when, config));
                 }
             }
             for theme in &installed.assets.themes {
