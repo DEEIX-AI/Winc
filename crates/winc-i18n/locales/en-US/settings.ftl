@@ -799,6 +799,7 @@ plugin-log-stopped = Stopped
 plugin-log-failed = Failed: { $reason }
 settings-plugin-runs = Background Commands
 settings-plugin-run-running = Running in the background
+settings-plugin-run-terminal-off = Running in the background because the terminal module isn’t enabled
 settings-plugin-run-stop = Stop
 settings-plugin-log = Output Log
 settings-plugin-log-empty = Nothing has run in this window yet

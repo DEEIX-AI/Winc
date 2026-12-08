@@ -786,6 +786,7 @@ plugin-log-stopped = 已停止
 plugin-log-failed = 失败：{ $reason }
 settings-plugin-runs = 后台命令
 settings-plugin-run-running = 正在后台运行
+settings-plugin-run-terminal-off = 终端模块未启用，正在后台运行
 settings-plugin-run-stop = 停止
 settings-plugin-log = 输出记录
 settings-plugin-log-empty = 此窗口中尚未运行

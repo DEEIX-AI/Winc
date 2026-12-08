@@ -19,6 +19,8 @@ pub(crate) struct RunningCommand {
     pub(crate) command: String,
     /// 命令的标题。
     pub(crate) title: String,
+    /// 命令是否声明在终端中运行，因终端模块关闭而在后台运行。
+    pub(crate) terminal: bool,
     /// 取消这次运行的句柄。
     cancel: Cancel,
     /// 运行途中读到、尚未写入输出记录的输出。
@@ -44,12 +46,12 @@ pub(crate) struct Running {
 
 impl Running {
     /// 登记插件 `plugin` 的命令 `command`（标题为 `title`）开始运行，运行途中的输出存入
-    /// `live`，返回运行编号和取消句柄。
+    /// `live`，返回运行编号和取消句柄。`terminal` 为命令是否声明在终端中运行。
     pub(in crate::app) fn start(
         &mut self,
-        plugin: &str,
-        command: &str,
+        (plugin, command): (&str, &str),
         title: &str,
+        terminal: bool,
         live: LiveOutput,
     ) -> (u64, Cancel) {
         self.next += 1;
@@ -59,6 +61,7 @@ impl Running {
             plugin: plugin.to_owned(),
             command: command.to_owned(),
             title: title.to_owned(),
+            terminal,
             cancel: cancel.clone(),
             live,
             saved: self.saving.clone(),
@@ -149,7 +152,7 @@ impl App {
                     let id = installed_id(installed).unwrap_or_default();
                     PluginRunsListed {
                         running: (runs.running.of_plugin(id))
-                            .map(|running| (running.run, running.title.clone()))
+                            .map(|running| (running.run, running.title.clone(), running.terminal))
                             .collect(),
                         logged: runs.logs.runs(id),
                         commands: (installed.manifest.as_ref())

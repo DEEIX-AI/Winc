@@ -27,7 +27,8 @@ fn draw_row(
     draw_action_button(app, frame, row.control, button, role, enabled, hovered);
 }
 
-/// 绘制插件 `plugin` 正在运行的运行 `run` 及其「停止」按钮。
+/// 绘制插件 `plugin` 正在运行的运行 `run` 及其「停止」按钮。声明在终端中运行的命令说明它因终端
+/// 模块关闭而在后台运行。
 pub(super) fn draw_run(
     app: &App,
     frame: &mut Frame<'_>,
@@ -35,8 +36,12 @@ pub(super) fn draw_run(
     (plugin, run): (usize, u64),
     clip: Rect,
 ) {
-    if let Some((_, title)) = app.settings.listed.plugin_run(plugin, run) {
-        let text = (title.as_str(), t!("settings-plugin-run-running"));
+    if let Some((_, title, terminal)) = app.settings.listed.plugin_run(plugin, run) {
+        let detail = match terminal {
+            true => t!("settings-plugin-run-terminal-off"),
+            false => t!("settings-plugin-run-running"),
+        };
+        let text = (title.as_str(), detail);
         let button = (t!("settings-plugin-run-stop"), true);
         draw_row(app, frame, row, text, button, clip);
     }
