@@ -27,6 +27,7 @@ mod requires;
 mod runs;
 mod scaffold;
 mod secrets;
+mod shown;
 mod snippets;
 mod sources;
 mod updates;

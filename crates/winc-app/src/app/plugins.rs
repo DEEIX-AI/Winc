@@ -715,6 +715,12 @@ impl App {
         self.plugins.as_ref()?.catalog.as_ref()?.plugins.get(index)
     }
 
+    /// 返回插件目录中第 `index` 个插件所在的目录。
+    #[cfg(test)]
+    pub(crate) fn plugin_folder_at(&self, index: usize) -> Option<&Path> {
+        Some(self.plugin_at(index)?.folder.as_path())
+    }
+
     pub(super) fn plugin_on(&self, index: usize) -> bool {
         self.plugins
             .as_ref()
