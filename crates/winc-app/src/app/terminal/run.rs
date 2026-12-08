@@ -28,9 +28,9 @@ use crate::app::{App, UserEvent};
 
 mod plugin;
 
-pub(in crate::app) use plugin::{PluginCommandContext, background_process};
 #[cfg(test)]
 pub(in crate::app) use plugin::run_background;
+pub(in crate::app) use plugin::{PluginCommandContext, background_process};
 
 /// 传给辅助进程的环境变量，每项是（键，值）。
 type Env = Vec<(Vec<u8>, Vec<u8>)>;

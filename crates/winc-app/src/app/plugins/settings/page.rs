@@ -28,6 +28,7 @@ impl App {
         self.settings_nav_into_view();
         self.refresh_plugin_reset_links();
         self.look_up_plugin_requires(true);
+        self.refresh_plugin_shown();
     }
 
     pub(in crate::app) fn close_plugin_settings(&mut self) -> bool {

@@ -143,10 +143,7 @@ impl App {
         let at = PluginTarget::Active;
         let platform = self.plugin_command_context_at(at).platform();
         let selection = all.buttons_need_selection;
-        let active = self
-            .editor
-            .active()
-            .filter(|doc| !doc.terminal && doc.log.is_none());
+        let active = self.plugin_button_document();
         let ui = &plugins.interface;
         let unchanged = match (active, &ui.context) {
             (None, None) => true,
@@ -194,8 +191,7 @@ impl App {
                     .filter_map(|(index, button)| {
                         let entry = &button.entry;
                         if context.is_none()
-                            || !entry.when.matches(&input)
-                            || !self.interface_available(&entry.target, at)
+                            || self.plugin_entry_hidden(entry, &input, at).is_some()
                         {
                             return None;
                         }
@@ -238,6 +234,11 @@ impl App {
                 ui.buttons = buttons;
             }
         }
+    }
+
+    /// 返回插件按钮所针对的文档：当前标签中的文档，终端和日志除外。
+    pub(super) fn plugin_button_document(&self) -> Option<&winc_editor::Document> {
+        (self.editor.active()).filter(|doc| !doc.terminal && doc.log.is_none())
     }
 
     fn request_plugin_icons(&mut self, edge: u32) {

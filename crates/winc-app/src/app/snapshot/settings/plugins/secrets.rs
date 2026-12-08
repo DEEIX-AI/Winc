@@ -115,6 +115,7 @@ fn secret_settings_are_kept_in_the_credential_store_and_shown_as_dots() {
     assert_eq!(app.reset_label(TOKEN), t!("settings-plugin-secret-clear"));
     app.settings_scroll_by(-1000.0);
     shoot_if_asked(&mut app, "settings-plugin-secrets");
+    show_row(&mut app, TOKEN);
 
     // 再次编辑时输入框为空，不带出已保存的值。留空提交不改变已保存的值。
     click_part(&mut app, SettingsPart::Field(TOKEN));

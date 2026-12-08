@@ -20,9 +20,9 @@ mod plugins;
 mod required;
 pub(crate) use plugins::{
     CommunityPluginRow, CommunityView, PLUGIN_SETTING_INDENT, PROVIDES_GAP, PluginInputsListed,
-    PluginKeyLine, PluginKeysListed, PluginPageRow, PluginRunsListed, PluginValueRow, ProvidesLine,
-    plugin_check_rect, plugin_detail_lines, plugin_header_menu_rect, plugin_row_menu_rect,
-    plugin_search_rect, provides_layout,
+    PluginKeyLine, PluginKeysListed, PluginPageRow, PluginRunsListed, PluginShownLine,
+    PluginValueRow, ProvidesLine, plugin_check_rect, plugin_detail_lines, plugin_header_menu_rect,
+    plugin_row_menu_rect, plugin_search_rect, provides_layout, shown_lines,
 };
 
 pub use about::*;
@@ -423,6 +423,8 @@ pub enum Setting {
     PluginRun(usize, usize),
     /// 插件设置页「后台命令」一组中的输出记录，带「查看」按钮。
     PluginLog(usize),
+    /// 插件设置页「按钮与命令」一组中的一行：插件与行的序号。
+    PluginShown(usize, usize),
     /// 插件设置所在的插件、设置序号与类型。
     PluginValue(usize, usize, winc_config::plugin::SettingType),
     /// 插件记住的运行时输入为空时的提示行。
@@ -697,7 +699,7 @@ impl Setting {
             S::PluginDetails(_) | S::PluginProvides(_) | S::PluginRememberedEmpty(_) => {
                 return None;
             }
-            S::PluginRun(..) | S::PluginLog(_) => return None,
+            S::PluginRun(..) | S::PluginLog(_) | S::PluginShown(..) => return None,
             S::PluginRememberedValue(..) | S::PluginEditInputs(_) => return None,
             S::PluginForgetInputs(_) | S::PluginUpdateAll => return None,
             S::PluginKeysNote(_) | S::PluginKey(..) | S::PluginStarter(_) => return None,
@@ -902,6 +904,7 @@ impl Setting {
             Setting::PluginProvides(_) => t!("settings-plugin-provides"),
             Setting::PluginRun(..) => t!("settings-plugin-run-stop"),
             Setting::PluginLog(_) => t!("settings-plugin-log"),
+            Setting::PluginShown(..) => t!("settings-plugin-shown"),
             Setting::PluginRememberedEmpty(_) => t!("settings-plugin-remembered-empty"),
             Setting::PluginRememberedValue(..) => t!("settings-plugin-remembered-title"),
             Setting::PluginEditInputs(_) => t!("settings-plugin-remembered-edit"),

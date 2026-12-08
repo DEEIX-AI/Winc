@@ -24,6 +24,7 @@ mod docs;
 mod editor_defaults;
 mod git;
 mod grants;
+pub(in crate::app) mod hidden;
 pub(crate) mod inputs;
 mod install;
 mod interface;
@@ -429,35 +430,14 @@ fn status(
     global: &BTreeMap<String, bool>,
     project: Option<&ProjectPlugins>,
 ) -> PluginStatus {
-    if plugin.overridden {
-        return PluginStatus::Overridden;
-    }
-    let Ok(manifest) = &plugin.manifest else {
-        return PluginStatus::Error;
-    };
-    if plugin.duplicate.is_some() {
-        return PluginStatus::Error;
-    }
-    if !manifest.compatible {
-        return PluginStatus::Incompatible;
-    }
-    let key = plugin.approval_key(&manifest.id);
-    if state
-        .plugin_grants(key, &manifest.version, &manifest.permissions)
-        .is_none()
-    {
-        return PluginStatus::Off;
-    }
-    if project.is_some_and(|project| !project.loaded) {
-        return PluginStatus::Off;
-    }
-    let global = global.get(&manifest.id).copied().unwrap_or(false);
-    match project.and_then(|project| project.active.get(&manifest.id)) {
-        Some(true) => PluginStatus::On,
-        Some(false) if global => PluginStatus::ProjectOff,
-        Some(false) => PluginStatus::Off,
-        None if global => PluginStatus::On,
-        None => PluginStatus::Off,
+    use hidden::Blocked;
+    match hidden::blocked(plugin, state, global, project) {
+        None => PluginStatus::On,
+        Some(Blocked::Overridden) => PluginStatus::Overridden,
+        Some(Blocked::Duplicate | Blocked::Manifest) => PluginStatus::Error,
+        Some(Blocked::Incompatible) => PluginStatus::Incompatible,
+        Some(Blocked::NotApproved | Blocked::ProjectLoading | Blocked::Off) => PluginStatus::Off,
+        Some(Blocked::ProjectOff) => PluginStatus::ProjectOff,
     }
 }
 
@@ -685,6 +665,7 @@ impl App {
             self.settings.listed.plugin_detail_text.clear();
             self.settings.listed.plugin_provides.clear();
             self.settings.listed.plugin_runs.clear();
+            self.settings.listed.plugin_shown.clear();
             self.settings.listed.plugin_details_page.clear();
             self.settings.listed.plugin_values.clear();
             self.settings.listed.plugin_inputs.clear();

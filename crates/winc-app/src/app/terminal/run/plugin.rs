@@ -9,6 +9,7 @@ use super::super::helper::{bytes_path, terminal_ssh_args};
 use crate::app::plugins::background::{
     BackgroundCommand, Destination, PluginCommandFinished, StartedRun, command_input,
 };
+use crate::app::plugins::hidden::Need;
 use crate::app::plugins::problems::PluginProblemRun;
 use crate::app::plugins::save_commands::SaveRunKey;
 use crate::app::plugins::secrets;
@@ -465,49 +466,79 @@ impl<'a> PluginCommandContext<'a> {
         self.platform
     }
     pub(in crate::app) fn available(&self, command: &PluginCommand) -> bool {
-        (!command.needs_file || self.file.is_some())
-            && (!command.needs_targets
-                || self.file.is_some()
-                || (!self.targets.is_empty()
-                    && self.folder.is_some_and(|folder| {
-                        self.targets.iter().all(|path| same_host(path, folder))
-                    })))
-            && match command.command.stdin {
-                winc_config::plugin::CommandStdin::None => true,
-                winc_config::plugin::CommandStdin::Selection => self
-                    .io_document
-                    .is_some_and(|doc| !doc.selection.is_empty()),
-                winc_config::plugin::CommandStdin::Document => self.io_document.is_some(),
-            }
-            && match command.command.output {
-                winc_config::plugin::CommandOutput::ReplaceSelection => self
-                    .io_document
-                    .is_some_and(|doc| !doc.selection.is_empty()),
-                winc_config::plugin::CommandOutput::Insert
-                | winc_config::plugin::CommandOutput::ReplaceDocument => self.io_document.is_some(),
+        self.unavailable(command).is_none()
+    }
+
+    /// 返回命令 `command` 在此处不能运行的第一个原因，可以运行时为 `None`。
+    pub(in crate::app) fn unavailable(&self, command: &PluginCommand) -> Option<Need> {
+        use winc_config::plugin::{CommandOutput, CommandStdin};
+        let selected = || {
+            self.io_document
+                .is_some_and(|doc| !doc.selection.is_empty())
+        };
+        let document = || self.io_document.is_some();
+        let checks: [(Need, &dyn Fn() -> bool); 14] = [
+            (Need::File, &|| !command.needs_file || self.file.is_some()),
+            (Need::Targets, &|| {
+                !command.needs_targets
+                    || self.file.is_some()
+                    || (!self.targets.is_empty()
+                        && self.folder.is_some_and(|folder| {
+                            self.targets.iter().all(|path| same_host(path, folder))
+                        }))
+            }),
+            (Need::Selection, &|| {
+                command.command.stdin != CommandStdin::Selection || selected()
+            }),
+            (Need::Document, &|| {
+                command.command.stdin != CommandStdin::Document || document()
+            }),
+            (Need::Selection, &|| {
+                command.command.output != CommandOutput::ReplaceSelection || selected()
+            }),
+            (Need::Document, &|| match command.command.output {
+                CommandOutput::Insert | CommandOutput::ReplaceDocument => document(),
                 _ => true,
-            }
-            && (!command.needs_name || self.file.and_then(winc_editor::file_name).is_some())
-            && (!command.needs_line || (self.file.is_some() && self.document.is_some()))
-            && (!command.needs_selection
-                || self.large_selection.is_some()
-                || self.selection().is_some())
-            && (!command.needs_root || self.root.is_some())
-            && (!command.needs_host_os || self.platform.is_some())
-            && (!command.needs_host_arch || program_arch(self.folder).is_some())
+            }),
+            (Need::File, &|| {
+                !command.needs_name || self.file.and_then(winc_editor::file_name).is_some()
+            }),
+            (Need::Line, &|| {
+                !command.needs_line || (self.file.is_some() && self.document.is_some())
+            }),
+            (Need::Selection, &|| {
+                !command.needs_selection
+                    || self.large_selection.is_some()
+                    || self.selection().is_some()
+            }),
+            (Need::Root, &|| !command.needs_root || self.root.is_some()),
+            (Need::HostOs, &|| {
+                !command.needs_host_os || self.platform.is_some()
+            }),
+            (Need::HostArch, &|| {
+                !command.needs_host_arch || program_arch(self.folder).is_some()
+            }),
             // 插件目录是本机的路径：插件目录与命令都在本机，命令也不经 `wsl.exe` 在发行版内运行。
-            && command.plugin_dir.as_deref().is_none_or(|dir| {
-                on_this_machine(dir)
-                    && self.folder.is_none_or(on_this_machine)
-                    && self
-                        .app
-                        .plugin_command_shell(command, &command_folder(self.folder))
-                        != ShellKind::Wsl
-            })
-            && matches_platform(command.platforms, self.platform)
-            && command.when.as_ref().is_none_or(|when| {
-                when.matches(&self.app.interface_input(self.target, self.platform))
-            })
+            (Need::Local, &|| {
+                command.plugin_dir.as_deref().is_none_or(|dir| {
+                    on_this_machine(dir)
+                        && self.folder.is_none_or(on_this_machine)
+                        && self
+                            .app
+                            .plugin_command_shell(command, &command_folder(self.folder))
+                            != ShellKind::Wsl
+                })
+            }),
+            (Need::Platform, &|| {
+                matches_platform(command.platforms, self.platform)
+            }),
+        ];
+        if let Some((need, _)) = checks.into_iter().find(|(_, holds)| !holds()) {
+            return Some(need);
+        }
+        let when = command.when.as_ref()?;
+        let clause = when.failing(&self.app.interface_input(self.target, self.platform))?;
+        Some(Need::When(clause))
     }
 
     pub(in crate::app) fn root(&self) -> Option<&Path> {

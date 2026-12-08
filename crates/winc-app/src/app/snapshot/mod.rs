@@ -504,9 +504,10 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::Close => layout.close,
         SettingsPart::SearchField => layout.search,
         SettingsPart::Page(page) => layout.pages.iter().find(|(p, _)| *p == page).unwrap().1,
+        // 取最近一次绘制登记的位置：滚动以后，之前登记的位置可能尚未清除。
         SettingsPart::Reset(s) => {
-            let links = app.hits.reset_links.iter();
-            links.clone().find(|(setting, _)| *setting == s).unwrap().1
+            let mut links = app.hits.reset_links.iter();
+            links.rfind(|(setting, _)| *setting == s).unwrap().1
         }
         SettingsPart::Field(s) | SettingsPart::Switch(s) | SettingsPart::Action(s) => {
             let row = layout.row(s).unwrap();

@@ -4,9 +4,11 @@ use super::*;
 
 mod provides;
 mod runs;
+mod shown;
 
 pub(crate) use provides::{PROVIDES_GAP, ProvidesLine, provides_layout};
 pub(crate) use runs::PluginRunsListed;
+pub(crate) use shown::{PluginShownLine, shown_lines};
 
 /// 搜索结果中插件设置项的缩进。
 pub(crate) const PLUGIN_SETTING_INDENT: f32 = 12.0;
@@ -193,6 +195,7 @@ impl Listed {
                 items,
             });
         }
+        sections.extend(self.plugin_shown_section(plugin));
         sections
     }
 
@@ -516,6 +519,7 @@ impl Listed {
             Setting::PluginHeader(_) => Some(SETTINGS_ROW_TALL + 8.0),
             Setting::PluginProvides(plugin) => self.plugin_provides_height(plugin, row, measure),
             Setting::PluginRun(..) | Setting::PluginLog(_) => Some(SETTINGS_ROW_TALL),
+            Setting::PluginShown(_, index) => self.plugin_shown_height(index, row, measure),
             Setting::PluginDetails(plugin) => {
                 let text = self.plugin_detail_text.get(plugin)?;
                 Some(

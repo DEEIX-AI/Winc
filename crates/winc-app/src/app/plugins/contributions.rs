@@ -33,6 +33,8 @@ pub(in crate::app) struct Contributions {
     pub(super) interface: interface::Interface,
     pub(super) commands: Vec<PluginCommand>,
     pub(super) command_ids: BTreeMap<String, Vec<usize>>,
+    /// 未收集的命令，键为插件序号与命令在清单中的序号，值为命令的完整标识和原因。
+    pub(super) skipped_commands: BTreeMap<(usize, usize), (String, hidden::Hidden)>,
     pub(super) dialogs: Vec<PluginDialog>,
     pub(super) dialog_ids: BTreeMap<String, usize>,
     pub(super) input_plugins: Vec<PluginInputGroup>,
@@ -60,6 +62,8 @@ pub(crate) struct PluginInputGroup {
 pub(crate) struct PluginCommand {
     /// 所属插件标识。
     pub(crate) plugin_id: String,
+    /// 命令在插件清单 `commands` 中的序号，不在其中的命令（列出候选值的命令）为 0。
+    pub(in crate::app) row: usize,
     /// 命令的完整标识。
     pub(crate) id: String,
     /// 插件的显示名称。
@@ -268,6 +272,7 @@ impl CommandFrom<'_> {
         config: &Config,
     ) -> PluginCommand {
         PluginCommand {
+            row: 0,
             when: (command.when != plugin::When::default())
                 .then(|| interface::Conditions::of(&command.when, self.plugin, config)),
             save_when,
@@ -477,12 +482,17 @@ impl Contributions {
                 arguments: &arguments,
                 bins: &bins,
             };
-            for command in &plugin.commands {
+            for (row, command) in plugin.commands.iter().enumerate() {
+                let id = format!("{}.{}", plugin.id, command.id);
+                let mut skip = |reason| {
+                    let skipped = (id.clone(), reason);
+                    out.skipped_commands.insert((index, row), skipped);
+                };
                 if !from.covers(command) {
                     problems.push(uncovered("commands", &command.run.command));
+                    skip(hidden::Hidden::Permission);
                     continue;
                 }
-                let id = format!("{}.{}", plugin.id, command.id);
                 let indices = out.command_ids.entry(id.clone()).or_default();
                 let mut platforms = command.platforms;
                 for &index in indices.iter() {
@@ -495,7 +505,10 @@ impl Contributions {
                 if platforms != command.platforms {
                     problems.push(repeated("commands", &id));
                 }
-                if !platforms.is_empty() {
+                if platforms.is_empty() {
+                    let skipped = (id.clone(), hidden::Hidden::Repeated);
+                    out.skipped_commands.insert((index, row), skipped);
+                } else {
                     let used: std::collections::BTreeSet<&str> = command_references(command)
                         .filter_map(|reference| match reference {
                             Reference::Input(key) => Some(key),
@@ -514,8 +527,9 @@ impl Contributions {
                         interface::add_patterns(&mut out.interface.project_files, when);
                         interface::Conditions::of(when, plugin, config)
                     });
-                    out.commands
-                        .push(from.command(command, id, platforms, inputs, save_when, config));
+                    let mut entry = from.command(command, id, platforms, inputs, save_when, config);
+                    entry.row = row;
+                    out.commands.push(entry);
                 }
             }
             for theme in &installed.assets.themes {

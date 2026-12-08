@@ -1,6 +1,6 @@
 //! 合并和执行插件提供的菜单项和按钮。
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use winc_config::plugin::{
     ButtonLocation, KeybindingTarget, MenuLocation, Platform, Platforms, When, git_host_setting,
@@ -9,6 +9,7 @@ use winc_config::plugin::{
 use winc_config::{Config, Json};
 
 use super::contributions::Contributions;
+use super::hidden::{Clause, Hidden, Need};
 use super::*;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry};
 use crate::keymap::Action;
@@ -19,6 +20,7 @@ mod icons;
 mod overflow;
 mod root;
 mod selection;
+mod shown;
 mod targets;
 #[cfg(test)]
 mod tests;
@@ -162,6 +164,11 @@ impl Conditions {
     }
 
     pub(in crate::app) fn matches(&self, input: &MatchInput<'_>) -> bool {
+        self.failing(input).is_none()
+    }
+
+    /// 返回在 `input` 下不成立的第一项条件，全部成立时为 `None`。
+    pub(in crate::app) fn failing(&self, input: &MatchInput<'_>) -> Option<Clause> {
         let field = |set: &Option<HashSet<String>>, value: Option<&str>| {
             set.as_ref()
                 .is_none_or(|set| value.is_some_and(|value| set.contains(value)))
@@ -171,25 +178,39 @@ impl Conditions {
         } else {
             (&self.file_names, input.name.as_deref())
         };
-        !self.settings_fail
-            && self.remote.is_none_or(|remote| remote == input.remote)
-            && self
-                .platforms
-                .is_none_or(|platforms| matches_platform(platforms, input.platform))
-            && field(&self.languages, input.language)
-            && field(&self.extensions, input.extension.as_deref())
-            && field(names, name)
-            && self
-                .project_files
-                .as_ref()
-                .is_none_or(|files| input.root.is_some_and(|root| !root.is_disjoint(files)))
-            && self.git_hosts.as_ref().is_none_or(|patterns| {
-                input.git_hosts.is_some_and(|hosts| {
-                    hosts
-                        .iter()
-                        .any(|host| (patterns.iter()).any(|pattern| segment_matches(pattern, host)))
+        let checks: [(Clause, &dyn Fn() -> bool); 8] = [
+            (Clause::Settings, &|| !self.settings_fail),
+            (Clause::Remote, &|| {
+                self.remote.is_none_or(|remote| remote == input.remote)
+            }),
+            (Clause::Platforms, &|| {
+                (self.platforms).is_none_or(|platforms| matches_platform(platforms, input.platform))
+            }),
+            (Clause::Languages, &|| {
+                field(&self.languages, input.language)
+            }),
+            (Clause::Extensions, &|| {
+                field(&self.extensions, input.extension.as_deref())
+            }),
+            (Clause::FileNames, &|| field(names, name)),
+            (Clause::ProjectFiles, &|| {
+                (self.project_files.as_ref())
+                    .is_none_or(|files| input.root.is_some_and(|root| !root.is_disjoint(files)))
+            }),
+            (Clause::GitHosts, &|| {
+                self.git_hosts.as_ref().is_none_or(|patterns| {
+                    input.git_hosts.is_some_and(|hosts| {
+                        hosts.iter().any(|host| {
+                            (patterns.iter()).any(|pattern| segment_matches(pattern, host))
+                        })
+                    })
                 })
-            })
+            }),
+        ];
+        checks
+            .into_iter()
+            .find(|(_, holds)| !holds())
+            .map(|(clause, _)| clause)
     }
 }
 
@@ -234,6 +255,8 @@ struct Entry {
 #[derive(Debug, PartialEq)]
 struct BarButton {
     entry: Entry,
+    /// 按钮在插件清单中的序号。
+    row: usize,
     icon: Option<Icon>,
 }
 
@@ -244,6 +267,8 @@ pub(super) struct Interface {
     menu_icons: Vec<Option<crate::icons::Icon>>,
     menu_locations: [Vec<usize>; MenuLocation::COUNT],
     buttons: [Vec<BarButton>; ButtonLocation::COUNT],
+    /// 未收集的按钮，键为插件序号与按钮在清单中的序号，值为原因。
+    skipped: BTreeMap<(usize, usize), Hidden>,
     /// 各条件 `projectFiles` 中的全部路径。
     pub(super) project_files: BTreeSet<String>,
     /// 是否有条件使用 `gitHosts`，需要读取项目所在仓库的远程地址。
@@ -306,18 +331,22 @@ impl Interface {
             for (row, button) in plugin.buttons.iter().enumerate() {
                 let Some(target) = Target::resolve(&button.target, all) else {
                     notes[index].push(invalid("buttons", &button.target));
+                    // 目标命令因权限未收集时以此为原因。
+                    let skipped = (all.skipped_commands.values()).find(|(id, _)| {
+                        matches!(&button.target, KeybindingTarget::Command(target) if target == id)
+                    });
+                    let reason = skipped.map_or(Hidden::Target, |&(_, reason)| reason);
+                    out.skipped.insert((index, row), reason);
                     continue;
                 };
-                if let Target::Command(index) = target
-                    && !all.command_ids[&all.commands[index].id]
+                let platforms = target_platforms(&target, all);
+                if !platforms.is_empty()
+                    && !platforms
                         .iter()
-                        .any(|&index| matches_platform(all.commands[index].platforms, platform))
+                        .any(|&each| matches_platform(each, platform))
                 {
-                    continue;
-                }
-                if let Target::Dialog(index) = target
-                    && !matches_platform(all.dialogs[index].platforms, platform)
-                {
+                    let all = platforms.into_iter().fold(Platforms::default(), union);
+                    out.skipped.insert((index, row), Hidden::Platform(all));
                     continue;
                 }
                 // 只限制单个插件的按钮数。各按钮的条件在显示时才判断，栏上的数量上限届时再应用。
@@ -328,6 +357,7 @@ impl Interface {
                         title = button.title.as_str(),
                         limit = BAR_BUTTONS
                     ));
+                    out.skipped.insert((index, row), Hidden::Limit);
                     continue;
                 }
                 *count += 1;
@@ -344,12 +374,35 @@ impl Interface {
                         title: Some(button.title.clone()),
                         when: Conditions::of(&button.when, plugin, config),
                     },
+                    row,
                     icon: installed.assets.icons.get(row).cloned().flatten(),
                 });
             }
         }
         out
     }
+}
+
+/// 返回按钮目标各条目适用的系统：命令为同一标识的各条目，对话框为其自身，其他目标没有。
+fn target_platforms(target: &Target, all: &Contributions) -> Vec<Platforms> {
+    match *target {
+        Target::Command(index) => (all.command_ids.get(&all.commands[index].id).into_iter())
+            .flatten()
+            .map(|&index| all.commands[index].platforms)
+            .collect(),
+        Target::Dialog(index) => all
+            .dialogs
+            .get(index)
+            .map(|dialog| dialog.platforms)
+            .into_iter()
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// 返回两个系统集合的并集：全集去掉两者补集的交集。
+fn union(a: Platforms, b: Platforms) -> Platforms {
+    Platforms::ALL.without(Platforms::ALL.without(a).without(b))
 }
 
 /// 命令是否随选区改变可用状态：引用了选中的文本，或从选区读取输入、用输出替换选区。
@@ -436,30 +489,71 @@ impl App {
     }
 
     fn interface_command(&self, index: usize, at: PluginTarget<'_>) -> Option<usize> {
-        let all = self.contributions()?;
-        let context = self.plugin_command_context_at(at);
-        all.command_ids
-            .get(&all.commands[index].id)?
-            .iter()
-            .copied()
-            .find(|&index| context.available(&all.commands[index]))
+        self.interface_command_or_need(index, at)?.ok()
     }
 
-    fn interface_available(&self, target: &Target, at: PluginTarget<'_>) -> bool {
+    /// 在第 `index` 个命令及同一标识的其他条目中找出在 `at` 处可以运行的一个。都不能运行时
+    /// 返回其中一个条目的序号和原因：优先取支持运行主机系统的条目。命令不存在时为 `None`。
+    fn interface_command_or_need(
+        &self,
+        index: usize,
+        at: PluginTarget<'_>,
+    ) -> Option<Result<usize, (usize, Need)>> {
+        let all = self.contributions()?;
+        let context = self.plugin_command_context_at(at);
+        let mut found: Option<(usize, Need)> = None;
+        for &index in all.command_ids.get(&all.commands.get(index)?.id)? {
+            match context.unavailable(&all.commands[index]) {
+                None => return Some(Ok(index)),
+                Some(need) => {
+                    if found.is_none_or(|(_, old)| old == Need::Platform && need != Need::Platform)
+                    {
+                        found = Some((index, need));
+                    }
+                }
+            }
+        }
+        found.map(Err)
+    }
+
+    /// 返回条目 `entry` 在 `at` 处不显示的原因：显示条件中不成立的一项，或目标不可用的原因。
+    /// `input` 为 `at` 处判断显示条件的情况。
+    fn plugin_entry_hidden(
+        &self,
+        entry: &Entry,
+        input: &MatchInput<'_>,
+        at: PluginTarget<'_>,
+    ) -> Option<Hidden> {
+        if let Some(clause) = entry.when.failing(input) {
+            return Some(Hidden::When(clause));
+        }
+        self.interface_unavailable(&entry.target, at)
+    }
+
+    /// 返回目标 `target` 在 `at` 处不可用的原因，可用时为 `None`。
+    fn interface_unavailable(&self, target: &Target, at: PluginTarget<'_>) -> Option<Hidden> {
         match *target {
-            Target::Action(action) => self.action_available(action),
-            Target::ShellAction(_, available) => available,
-            Target::Command(index) => self.interface_command(index, at).is_some(),
-            Target::Snippet(_) => self.can_insert_plugin_snippet(),
-            Target::Dialog(index) => self
-                .contributions()
-                .and_then(|all| all.dialogs.get(index))
-                .is_some_and(|dialog| {
-                    matches_platform(
-                        dialog.platforms,
-                        self.plugin_command_context_at(at).platform(),
-                    )
-                }),
+            Target::Action(action) => {
+                (!self.action_available(action)).then_some(Hidden::Action(action))
+            }
+            Target::ShellAction(action, available) => {
+                (!available).then_some(Hidden::Action(action))
+            }
+            Target::Command(index) => match self.interface_command_or_need(index, at) {
+                Some(Ok(_)) => None,
+                Some(Err((index, need))) => Some(Hidden::Command(index, need)),
+                None => Some(Hidden::Target),
+            },
+            Target::Snippet(_) => (!self.can_insert_plugin_snippet()).then_some(Hidden::Snippet),
+            Target::Dialog(index) => {
+                let Some(dialog) = self.contributions().and_then(|all| all.dialogs.get(index))
+                else {
+                    return Some(Hidden::Target);
+                };
+                let platform = self.plugin_command_context_at(at).platform();
+                (!matches_platform(dialog.platforms, platform))
+                    .then_some(Hidden::Platform(dialog.platforms))
+            }
         }
     }
 
@@ -615,7 +709,7 @@ impl App {
             };
             let Some(index) = index else { break };
             let entry = &all.interface.menus[index];
-            if entry.when.matches(&input) && self.interface_available(&entry.target, at) {
+            if self.plugin_entry_hidden(entry, &input, at).is_none() {
                 entries.push(MenuEntry::Item(
                     MenuCommand::PluginContribution(index),
                     true,

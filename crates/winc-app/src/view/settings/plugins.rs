@@ -3,6 +3,7 @@
 mod provides;
 mod required;
 mod runs;
+mod shown;
 
 use cpui_render::{Font, Frame, Rect};
 use winc_i18n::t;
@@ -66,6 +67,7 @@ pub(super) fn draw_plugin_row(
         Setting::PluginProvides(index) => provides::draw_provides(app, frame, row, index, clip),
         Setting::PluginRun(plugin, index) => runs::draw_run(app, frame, row, (plugin, index), clip),
         Setting::PluginLog(plugin) => runs::draw_log(app, frame, row, plugin, clip),
+        Setting::PluginShown(_, index) => shown::draw_shown(app, frame, row, index, clip),
         Setting::PluginDetails(index) => {
             if let Some(text) = app.settings.listed.plugin_detail_text.get(index) {
                 draw_details(app, frame, row.row, text, app.palette.text_muted, clip);

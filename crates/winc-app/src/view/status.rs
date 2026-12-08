@@ -893,7 +893,11 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     app.status.motion = motion;
     app.hits.crumbs = hits;
     app.hits.status = status_hits;
-    app.hits.plugin_status = plugin_hits;
+    // 状态栏的插件按钮在绘制时才排好，排布变化时插件设置页「按钮与命令」一组随之更新。
+    if app.hits.plugin_status != plugin_hits {
+        app.hits.plugin_status = plugin_hits;
+        app.refresh_plugin_shown();
+    }
 }
 
 /// 在状态栏所在的一行绘制 Vim 模式的命令行或查找：开头是 `:`、`/` 或 `?`，其后是输入框。

@@ -661,6 +661,7 @@ impl Setting {
             | S::PluginProvides(_)
             | S::PluginRun(..)
             | S::PluginLog(_)
+            | S::PluginShown(..)
             | S::PluginValue(..)
             | S::PluginRememberedEmpty(_)
             | S::PluginRememberedValue(..)

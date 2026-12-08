@@ -1,6 +1,7 @@
 //! 设置页中的插件开关、设置项和选项。
 
 mod page;
+mod shown;
 
 use std::borrow::Cow;
 
