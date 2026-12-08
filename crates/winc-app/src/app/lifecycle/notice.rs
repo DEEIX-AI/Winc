@@ -62,6 +62,8 @@ pub enum NoticeAction {
             Vec<winc_config::plugin::Permission>,
         )>,
     ),
+    /// 「查看输出」：在只读标签中打开该插件后台命令的输出记录，参数为插件标识。
+    PluginLog(String),
 }
 
 /// 提示的种类，决定提示条左侧的图标和颜色。
@@ -88,7 +90,7 @@ impl NoticeAction {
     pub fn label(&self) -> &'static str {
         match self {
             NoticeAction::EnableLsp(_) => t!("lsp-enable"),
-            NoticeAction::ShowOutput(_) | NoticeAction::GitOutput => {
+            NoticeAction::ShowOutput(_) | NoticeAction::GitOutput | NoticeAction::PluginLog(_) => {
                 t!("workspace-notice-show-output")
             }
             NoticeAction::Install { .. } | NoticeAction::OpenUrl(_) => {
@@ -397,6 +399,7 @@ impl App {
                 let (approval, added) = *grant;
                 self.grant_plugin_permissions(approval, added);
             }
+            NoticeAction::PluginLog(plugin) => self.show_plugin_log(&plugin),
         }
         self.request_redraw();
     }

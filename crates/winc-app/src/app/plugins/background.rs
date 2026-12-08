@@ -1,9 +1,10 @@
 //! 处理后台插件命令的输出与完成事件。
 
 use std::ops::Range;
+use std::time::SystemTime;
 
 use winc_config::plugin::{CommandOutput, CommandStdin};
-use winc_editor::shell::PLUGIN_TEXT_LIMIT;
+use winc_editor::shell::{BackgroundExit, Cancel, PLUGIN_TEXT_LIMIT};
 
 use super::problems::{PluginProblemRun, PluginProblemsResult};
 use super::save_commands::SaveRunKey;
@@ -39,6 +40,28 @@ pub(in crate::app) struct BackgroundCommand {
     /// 不经 shell 直接启动的程序，参数、环境与工作目录取自运行配置。为 `None` 时由 shell
     /// 执行命令行。
     pub(in crate::app) program: Option<String>,
+    /// 开始运行时登记的运行状态，尚未开始时为默认值。
+    pub(in crate::app) started: StartedRun,
+}
+
+/// 后台命令开始运行时登记的运行编号、所属插件、取消句柄和开始时间。
+#[derive(Debug, Clone)]
+pub(in crate::app) struct StartedRun {
+    pub(in crate::app) run: u64,
+    pub(in crate::app) plugin: String,
+    pub(in crate::app) cancel: Cancel,
+    pub(in crate::app) at: SystemTime,
+}
+
+impl Default for StartedRun {
+    fn default() -> Self {
+        Self {
+            run: 0,
+            plugin: String::new(),
+            cancel: Cancel::default(),
+            at: SystemTime::now(),
+        }
+    }
 }
 
 enum Effect {
@@ -60,6 +83,14 @@ enum Effect {
 /// 一次后台插件命令的输出、诊断和后续操作。
 pub(crate) struct PluginCommandFinished {
     title: String,
+    /// 本窗口内的运行编号。
+    run: u64,
+    /// 所属插件的标识。
+    plugin: String,
+    /// 运行是否被停止。
+    stopped: bool,
+    /// 写入插件输出记录的这次运行的记录。
+    log: String,
     failure: Option<String>,
     problems: Option<PluginProblemsResult>,
     effect: Effect,
@@ -195,7 +226,11 @@ impl BackgroundCommand {
         problems: Option<PluginProblemRun>,
         output: winc_editor::shell::BackgroundOutput,
     ) -> PluginCommandFinished {
-        let problems = problems.map(|run| {
+        let stopped = output.exit == BackgroundExit::Cancelled;
+        let times = (self.started.at, SystemTime::now());
+        let log = super::logs::entry_text(&title, times, &output, &self.mask);
+        // 停止的运行只有部分输出，不据此更新诊断。
+        let problems = problems.filter(|_| !stopped).map(|run| {
             let mut found = run.collect(&output.stdout, &output.stderr);
             found.mask(&self.mask);
             found
@@ -211,6 +246,10 @@ impl BackgroundCommand {
         };
         PluginCommandFinished {
             title,
+            run: self.started.run,
+            plugin: self.started.plugin,
+            stopped,
+            log,
             failure,
             problems,
             effect,
@@ -249,23 +288,28 @@ fn replace_text(
 
 impl App {
     pub(in crate::app) fn finish_background_plugin_command(&mut self, done: PluginCommandFinished) {
+        self.plugin_command_runs.running.finish(done.run);
+        self.append_plugin_log(&done.plugin, &done.log);
+        self.refresh_plugin_runs();
+        self.request_redraw();
         let count = done.problems.as_ref().map(PluginProblemsResult::count);
         if let Some(problems) = done.problems {
             self.finish_plugin_problems(problems);
         }
-        if let Some(mut detail) = done.failure {
+        if done.stopped {
+            self.flash(t!("plugin-command-stopped", title = done.title));
+        } else if let Some(mut detail) = done.failure {
             if let Some(count) = count {
                 detail.push('\n');
                 detail.push_str(&t!("plugin-command-problems-found", count = count));
             }
-            self.notify(
-                NoticeKind::Error,
-                t!(
-                    "settings-plugin-command-failed",
-                    title = done.title,
-                    detail = detail
-                ),
+            let message = t!(
+                "settings-plugin-command-failed",
+                title = done.title,
+                detail = detail
             );
+            let action = NoticeAction::PluginLog(done.plugin);
+            self.notify_with(NoticeKind::Error, message, action);
         } else if let Effect::Notify(output) = done.effect {
             // 问题匹配器已收集输出时不再重复显示。
             if !output.is_empty() && count.is_none() {

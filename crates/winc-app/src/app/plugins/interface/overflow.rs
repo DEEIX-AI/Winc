@@ -1,5 +1,7 @@
 //! 插件工具栏放不下的按钮：排布时收进最左端的「更多」按钮，点击它弹出列出这些按钮的菜单。
 
+use std::borrow::Cow;
+
 use cpui_render::Rect;
 
 use super::*;
@@ -95,11 +97,17 @@ impl App {
             .collect()
     }
 
-    /// 返回工具栏第 `index` 个按钮的标题，按钮已不显示时为空串。
-    pub(in crate::app) fn plugin_button_title(&self, index: usize) -> &str {
-        (self.visible_plugin_buttons(ButtonLocation::Toolbar).iter())
+    /// 返回工具栏第 `index` 个按钮在「更多」菜单中的标题，命令正在运行时写作停止它，按钮已不
+    /// 显示时为空串。
+    pub(in crate::app) fn plugin_button_title(&self, index: usize) -> Cow<'_, str> {
+        let bar = ButtonLocation::Toolbar;
+        let title = (self.visible_plugin_buttons(bar).iter())
             .find(|button| button.index == index)
-            .map_or("", |button| button.title.as_str())
+            .map_or("", |button| button.title.as_str());
+        match self.plugin_button_running(bar, index) {
+            true => Cow::Owned(t!("plugin-button-stop", title = title)),
+            false => Cow::Borrowed(title),
+        }
     }
 
     /// 工具栏第 `index` 个按钮是否有已读取的图标，可在菜单中显示。

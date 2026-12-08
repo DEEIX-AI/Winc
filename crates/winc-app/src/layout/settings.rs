@@ -20,7 +20,7 @@ mod plugins;
 mod required;
 pub(crate) use plugins::{
     CommunityPluginRow, CommunityView, PLUGIN_SETTING_INDENT, PROVIDES_GAP, PluginInputsListed,
-    PluginKeyLine, PluginKeysListed, PluginPageRow, PluginValueRow, ProvidesLine,
+    PluginKeyLine, PluginKeysListed, PluginPageRow, PluginRunsListed, PluginValueRow, ProvidesLine,
     plugin_check_rect, plugin_detail_lines, plugin_header_menu_rect, plugin_row_menu_rect,
     plugin_search_rect, provides_layout,
 };
@@ -419,6 +419,10 @@ pub enum Setting {
     PluginDetails(usize),
     /// 插件设置页「提供」一组：插件提供的各类贡献及启动的程序。
     PluginProvides(usize),
+    /// 插件设置页「后台命令」一组中第几个正在运行的命令，带「停止」按钮。
+    PluginRun(usize, usize),
+    /// 插件设置页「后台命令」一组中的输出记录，带「查看」按钮。
+    PluginLog(usize),
     /// 插件设置所在的插件、设置序号与类型。
     PluginValue(usize, usize, winc_config::plugin::SettingType),
     /// 插件记住的运行时输入为空时的提示行。
@@ -693,6 +697,7 @@ impl Setting {
             S::PluginDetails(_) | S::PluginProvides(_) | S::PluginRememberedEmpty(_) => {
                 return None;
             }
+            S::PluginRun(..) | S::PluginLog(_) => return None,
             S::PluginRememberedValue(..) | S::PluginEditInputs(_) => return None,
             S::PluginForgetInputs(_) | S::PluginUpdateAll => return None,
             S::PluginKeysNote(_) | S::PluginKey(..) | S::PluginStarter(_) => return None,
@@ -895,6 +900,8 @@ impl Setting {
             Setting::PluginProblem(..) => t!("settings-plugin-problems"),
             Setting::PluginRequired(..) => t!("settings-plugin-required"),
             Setting::PluginProvides(_) => t!("settings-plugin-provides"),
+            Setting::PluginRun(..) => t!("settings-plugin-run-stop"),
+            Setting::PluginLog(_) => t!("settings-plugin-log"),
             Setting::PluginRememberedEmpty(_) => t!("settings-plugin-remembered-empty"),
             Setting::PluginRememberedValue(..) => t!("settings-plugin-remembered-title"),
             Setting::PluginEditInputs(_) => t!("settings-plugin-remembered-edit"),

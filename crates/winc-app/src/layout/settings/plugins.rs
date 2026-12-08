@@ -3,8 +3,10 @@
 use super::*;
 
 mod provides;
+mod runs;
 
 pub(crate) use provides::{PROVIDES_GAP, ProvidesLine, provides_layout};
+pub(crate) use runs::PluginRunsListed;
 
 /// 搜索结果中插件设置项的缩进。
 pub(crate) const PLUGIN_SETTING_INDENT: f32 = 12.0;
@@ -153,6 +155,7 @@ impl Listed {
         }
         sections.extend(self.plugin_provides_section(plugin));
         sections.extend(self.plugin_required_section(plugin));
+        sections.extend(self.plugin_runs_section(plugin));
         // 没有设置项的插件不显示「全局设置」一组。
         if self
             .plugin_values
@@ -512,6 +515,7 @@ impl Listed {
             }
             Setting::PluginHeader(_) => Some(SETTINGS_ROW_TALL + 8.0),
             Setting::PluginProvides(plugin) => self.plugin_provides_height(plugin, row, measure),
+            Setting::PluginRun(..) | Setting::PluginLog(_) => Some(SETTINGS_ROW_TALL),
             Setting::PluginDetails(plugin) => {
                 let text = self.plugin_detail_text.get(plugin)?;
                 Some(

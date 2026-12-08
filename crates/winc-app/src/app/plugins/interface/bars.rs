@@ -390,9 +390,47 @@ impl App {
         true
     }
 
+    /// 返回栏 `bar` 上第 `index` 个按钮运行的插件命令的完整标识，按钮不运行插件命令时为
+    /// `None`。
+    pub(in crate::app) fn plugin_button_command(
+        &self,
+        bar: ButtonLocation,
+        index: usize,
+    ) -> Option<&str> {
+        let all = self.contributions()?;
+        match all.interface.buttons[bar as usize].get(index)?.entry.target {
+            Target::Command(command) => Some(all.commands.get(command)?.id.as_str()),
+            _ => None,
+        }
+    }
+
+    /// 栏 `bar` 上第 `index` 个按钮的命令是否正在本窗口的后台运行。
+    pub(crate) fn plugin_button_running(&self, bar: ButtonLocation, index: usize) -> bool {
+        (self.plugin_button_command(bar, index)).is_some_and(|id| self.plugin_command_running(id))
+    }
+
+    /// 是否有显示着的插件按钮的命令正在后台运行，需要逐帧转动按钮上的圆弧。
+    pub(crate) fn plugin_buttons_spinning(&self) -> bool {
+        [
+            ButtonLocation::TabBar,
+            ButtonLocation::Toolbar,
+            ButtonLocation::StatusBar,
+        ]
+        .into_iter()
+        .any(|bar| {
+            (self.plugin_button_rects(bar).iter())
+                .any(|&(_, index)| index != MORE_BUTTON && self.plugin_button_running(bar, index))
+        })
+    }
+
     /// 运行栏 `bar` 上第 `index` 个按钮的目标，按钮的显示条件已不成立时不运行。按着 `⌥` 时
-    /// 强制运行。
+    /// 强制运行。按钮的命令正在后台运行时改为停止它。
     pub(in crate::app) fn run_plugin_button(&mut self, bar: ButtonLocation, index: usize) {
+        if let Some(id) = self.plugin_button_command(bar, index).map(str::to_owned)
+            && self.stop_plugin_command(&id)
+        {
+            return;
+        }
         let at = PluginTarget::Active;
         if let Some(button) = self
             .contributions()
@@ -421,6 +459,12 @@ impl App {
             .visible_plugin_buttons(bar)
             .iter()
             .find(|b| b.index == index)?;
+        if self.plugin_button_running(bar, index) {
+            return Some((
+                rect,
+                t!("plugin-button-stop", title = button.title.as_str()),
+            ));
+        }
         Some((rect, button.title.clone()))
     }
 }

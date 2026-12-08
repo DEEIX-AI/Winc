@@ -628,6 +628,8 @@ impl App {
             Setting::PluginKey(..) => return self.open_plugin_key(setting),
             Setting::PluginResetAll(index) => return self.reset_plugin_settings(index),
             Setting::PluginEditInputs(index) => return self.open_plugin_inputs_edit(index),
+            Setting::PluginRun(plugin, index) => return self.stop_plugin_page_run(plugin, index),
+            Setting::PluginLog(plugin) => return self.show_plugin_page_log(plugin),
             Setting::PluginForgetInputs(index) => {
                 return self.forget_plugin_remembered_inputs(index);
             }

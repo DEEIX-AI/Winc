@@ -6,7 +6,10 @@ use winc_config::plugin::{ContextVariable, Platform, Reference, relative_path, s
 use winc_core::Lines;
 
 use super::super::helper::{bytes_path, terminal_ssh_args};
-use crate::app::plugins::background::{BackgroundCommand, Destination, command_input};
+use crate::app::plugins::background::{
+    BackgroundCommand, Destination, PluginCommandFinished, StartedRun, command_input,
+};
+use crate::app::plugins::problems::PluginProblemRun;
 use crate::app::plugins::save_commands::SaveRunKey;
 use crate::app::plugins::secrets;
 use crate::app::plugins::{
@@ -275,6 +278,7 @@ impl App {
                         )
                     }),
                 program: spawn,
+                started: Default::default(),
             })
         });
         let background = background
@@ -334,11 +338,24 @@ impl App {
         }
     }
 
+    /// 在后台线程中运行插件命令，登记运行状态以便停止，结束后把结果送回本窗口。
     pub(in crate::app) fn run_plugin_in_background(
         &mut self,
         entry: RunEntry,
         mut command: BackgroundCommand,
     ) -> bool {
+        let (plugin, id) =
+            (entry.plugin.as_deref()).map_or(("", ""), |plugin| (&plugin.plugin_id, &plugin.id));
+        let running = &mut self.plugin_command_runs.running;
+        let (run, cancel) = running.start(plugin, id, &entry.config.name);
+        command.started = StartedRun {
+            run,
+            plugin: plugin.to_owned(),
+            cancel,
+            at: std::time::SystemTime::now(),
+        };
+        self.refresh_plugin_runs();
+        self.request_redraw();
         let Some(proxy) = self.link.proxy.clone() else {
             #[cfg(test)]
             {
@@ -353,15 +370,16 @@ impl App {
                 return true;
             }
             #[cfg(not(test))]
-            return false;
+            {
+                self.plugin_command_runs.running.finish(run);
+                self.refresh_plugin_runs();
+                return false;
+            }
         };
         let problems = self.begin_plugin_problems(&entry);
         let tools = self.format.formatter.shell().clone();
         winc_editor::background::spawn_blocking(move || {
-            let input = std::mem::take(&mut command.input);
-            let mut process = background_process(&tools, &entry, command.program.take());
-            let output = winc_editor::shell::capture_background(&mut process, input);
-            let done = command.finish(entry.config.name, problems, output);
+            let done = run_background(&tools, entry, command, problems);
             let _ = proxy.send_event(UserEvent::PluginCommandFinished(Box::new(done)));
         });
         true
@@ -412,6 +430,20 @@ pub(in crate::app) fn background_process(
         process.current_dir(bytes_path(&launch.cwd));
     }
     process
+}
+
+/// 在当前线程中运行后台插件命令 `command` 直到结束或被停止，返回结果。`tools` 用于启动程序。
+pub(in crate::app) fn run_background(
+    tools: &winc_editor::shell::Shell,
+    entry: RunEntry,
+    mut command: BackgroundCommand,
+    problems: Option<PluginProblemRun>,
+) -> PluginCommandFinished {
+    let input = std::mem::take(&mut command.input);
+    let cancel = command.started.cancel.clone();
+    let mut process = background_process(tools, &entry, command.program.take());
+    let output = winc_editor::shell::capture_background(&mut process, input, &cancel);
+    command.finish(entry.config.name, problems, output)
 }
 
 pub(in crate::app) struct PluginCommandContext<'a> {

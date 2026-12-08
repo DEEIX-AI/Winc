@@ -83,7 +83,14 @@ fn draw(
     let pressed = hovered && app.plugin_button_pressed(bar, content.index);
     draw_button(frame, p, rect, clip, hovered, pressed);
     let clip = rect.intersect(clip);
-    if let Some(pixels) = &content.pixels {
+    // 命令正在后台运行时显示转动的圆弧，悬停时显示停止图标，点击即停止。
+    if app.plugin_button_running(bar, content.index) {
+        if hovered {
+            icons::stop(frame, center(rect), p.error, clip);
+        } else {
+            icons::spinner(frame, center(rect), 5.0, icons::spin_turn(), p.text, clip);
+        }
+    } else if let Some(pixels) = &content.pixels {
         let pixels = &pixels[usize::from(hovered)];
         let scale = ICON_EDGE / pixels.width.max(pixels.height) as f32;
         let (w, h) = (pixels.width as f32 * scale, pixels.height as f32 * scale);

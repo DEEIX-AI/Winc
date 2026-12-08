@@ -11,7 +11,7 @@ impl App {
             MenuCommand::PluginContribution(index) => {
                 MenuLabel::plain(self.plugin_menu_title(index))
             }
-            MenuCommand::PluginButton(index) => MenuLabel::plain(self.plugin_button_title(index)),
+            MenuCommand::PluginButton(index) => MenuLabel::plain(&self.plugin_button_title(index)),
             MenuCommand::Language(index)
             | MenuCommand::UseLanguage(index)
             | MenuCommand::SkipOnSave(index) => MenuLabel::plain(

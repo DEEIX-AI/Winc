@@ -275,6 +275,8 @@ impl Setting {
             | Setting::CommunityRetry
             | Setting::PluginUpdateAll
             | Setting::PluginStarter(_)
+            | Setting::PluginRun(..)
+            | Setting::PluginLog(_)
             | Setting::CommunityPlugin(_) => SettingControl::Button,
             Setting::ExportSettings | Setting::ImportSettings => SettingControl::Button,
         }

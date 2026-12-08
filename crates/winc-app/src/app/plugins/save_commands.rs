@@ -80,6 +80,10 @@ pub(crate) struct SaveCommands {
     pub(super) nearest_values: Option<super::nearest::NearestValues>,
     /// 查找插件需要的程序的状态。
     pub(super) requires: super::requires::RequireRuns,
+    /// 正在后台运行的命令。
+    pub(in crate::app) running: super::running::Running,
+    /// 各插件后台命令的输出记录。
+    pub(in crate::app) logs: super::logs::PluginLogs,
     #[cfg(test)]
     pub(in crate::app) background: VecDeque<super::background::TestBackgroundCommand>,
 }

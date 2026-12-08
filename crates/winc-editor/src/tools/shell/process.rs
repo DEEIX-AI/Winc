@@ -536,6 +536,19 @@ mod tests;
 /// 插件命令允许接收的 UTF-8 输入和标准输出的字节上限。
 pub const PLUGIN_TEXT_LIMIT: usize = 16 << 20;
 
+/// 后台插件命令的结束方式。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BackgroundExit {
+    /// 程序自行退出，参数为退出码。
+    Code(i32),
+    /// 程序被信号终止，参数为信号编号。
+    Signal(i32),
+    /// 运行被取消，程序连同它启动的子进程一起被终止。
+    Cancelled,
+    /// 程序无法启动、超时或输出过多，参数为原因。
+    Failed(String),
+}
+
 /// 后台插件命令捕获的输出与失败原因。
 pub struct BackgroundOutput {
     /// 标准输出，无法解码的字节替换为 Unicode 替换字符。
@@ -544,10 +557,17 @@ pub struct BackgroundOutput {
     pub stderr: String,
     /// 失败时的原因及输出末尾。
     pub failure: Option<String>,
+    /// 命令的结束方式。
+    pub exit: BackgroundExit,
 }
 
-/// 运行已配置的后台插件命令，写入输入并分别收集两路输出。
-pub fn capture_background(command: &mut Command, input: Vec<u8>) -> BackgroundOutput {
+/// 运行已配置的后台插件命令，写入输入并分别收集两路输出。`cancel` 取消时终止程序及其启动的
+/// 子进程。
+pub fn capture_background(
+    command: &mut Command,
+    input: Vec<u8>,
+    cancel: &Cancel,
+) -> BackgroundOutput {
     use std::collections::VecDeque;
     use std::sync::{Mutex, PoisonError};
 
@@ -566,19 +586,32 @@ pub fn capture_background(command: &mut Command, input: Vec<u8>) -> BackgroundOu
         command,
         input,
         Duration::from_secs(3600),
-        &Cancel::default(),
+        cancel,
         Some(watch),
         PLUGIN_TEXT_LIMIT,
     );
+    let exit = match &status {
+        Ok(status) => match status.code() {
+            Some(code) => BackgroundExit::Code(code),
+            #[cfg(unix)]
+            None if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(status) => {
+                BackgroundExit::Signal(signal)
+            }
+            None => BackgroundExit::Failed(status.to_string()),
+        },
+        Err(RunError::Cancelled) => BackgroundExit::Cancelled,
+        Err(RunError::TooLarge) if stdout.len() == PLUGIN_TEXT_LIMIT => {
+            BackgroundExit::Failed(t!("settings-plugin-command-output-too-large").to_owned())
+        }
+        Err(error) => BackgroundExit::Failed(error.to_string()),
+    };
     let failure = match status {
         Ok(status) if status.success() => None,
         failure => {
-            let reason = match failure {
-                Ok(status) => status.to_string(),
-                Err(RunError::TooLarge) if stdout.len() == PLUGIN_TEXT_LIMIT => {
-                    t!("settings-plugin-command-output-too-large").to_owned()
-                }
-                Err(error) => error.to_string(),
+            let reason = match (failure, &exit) {
+                (Ok(status), _) => status.to_string(),
+                (Err(_), BackgroundExit::Failed(reason)) => reason.clone(),
+                (Err(error), _) => error.to_string(),
             };
             let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
             let text = String::from_utf8_lossy(last.make_contiguous());
@@ -598,6 +631,7 @@ pub fn capture_background(command: &mut Command, input: Vec<u8>) -> BackgroundOu
         stdout: decode(stdout),
         stderr: decode(stderr),
         failure,
+        exit,
     }
 }
 

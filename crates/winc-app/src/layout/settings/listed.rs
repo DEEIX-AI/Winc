@@ -26,6 +26,8 @@ pub struct Listed {
     pub(crate) plugin_detail_text: Vec<String>,
     /// 各插件设置页「提供」一组列出的贡献。
     pub(crate) plugin_provides: Vec<Vec<ProvidesLine>>,
+    /// 各插件设置页「后台命令」一组的内容。
+    pub(crate) plugin_runs: Vec<PluginRunsListed>,
     pub(crate) plugin_filter: String,
     pub(crate) installed_matches: Vec<usize>,
     /// 已安装插件行的显示顺序：开启的插件在前，其余在后，各组内保持插件目录中的顺序。

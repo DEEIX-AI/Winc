@@ -29,11 +29,13 @@ mod install;
 mod interface;
 mod key_rows;
 mod locales;
+pub(crate) mod logs;
 pub(crate) mod nearest;
 mod platforms;
 pub(in crate::app) mod problems;
 mod provides;
 pub(crate) mod requires;
+pub(crate) mod running;
 pub(crate) mod save_commands;
 mod scaffold;
 pub(crate) mod secrets;
@@ -682,6 +684,7 @@ impl App {
             self.settings.listed.plugin_details.clear();
             self.settings.listed.plugin_detail_text.clear();
             self.settings.listed.plugin_provides.clear();
+            self.settings.listed.plugin_runs.clear();
             self.settings.listed.plugin_details_page.clear();
             self.settings.listed.plugin_values.clear();
             self.settings.listed.plugin_inputs.clear();
@@ -698,6 +701,7 @@ impl App {
             | Setting::PluginEditInputs(index)
             | Setting::PluginForgetInputs(index) => !self.settings.listed.plugin_has_inputs(index),
             Setting::PluginUpdateAll => self.settings.listed.plugin_update_count() == 0,
+            Setting::PluginRun(index, run) => self.settings.listed.plugin_run(index, run).is_none(),
             setting if setting.page() == SettingsPage::Plugins => !self.plugins_enabled(),
             _ => false,
         };
@@ -863,6 +867,7 @@ impl App {
         }
         self.refresh_plugin_values();
         self.refresh_plugin_provides();
+        self.refresh_plugin_runs();
     }
 
     /// 返回插件行的名称及其状态是否需要留意。

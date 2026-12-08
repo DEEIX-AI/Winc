@@ -33,6 +33,7 @@ fn finish(app: &mut App, stdout: &str) {
             stdout: stdout.into(),
             stderr: String::new(),
             failure: None,
+            exit: winc_editor::shell::BackgroundExit::Code(0),
         },
     );
     app.finish_background_plugin_command(done);

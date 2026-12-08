@@ -68,6 +68,7 @@ fn fail(app: &mut App, stderr: &str, failure: &str) {
         stdout: String::new(),
         stderr: stderr.into(),
         failure: Some(failure.into()),
+        exit: winc_editor::shell::BackgroundExit::Code(1),
     };
     let done = run
         .command

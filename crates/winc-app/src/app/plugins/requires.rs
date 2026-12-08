@@ -137,6 +137,20 @@ pub(in crate::app) struct RequireRuns {
     page: page::PageLookup,
 }
 
+impl RequireRuns {
+    /// 命令 `command`（完整标识）是否在等待查找结果，找到后运行。
+    pub(super) fn waiting(&self, command: &str) -> bool {
+        self.pending.iter().any(|item| item.command.id == command)
+    }
+
+    /// 等待查找结果的命令 `command`（完整标识）不再运行，返回是否有这样的命令。
+    pub(super) fn cancel(&mut self, command: &str) -> bool {
+        let before = self.pending.len();
+        self.pending.retain(|item| item.command.id != command);
+        self.pending.len() < before
+    }
+}
+
 impl App {
     /// 运行 `command` 前查找它需要的程序。
     ///

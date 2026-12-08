@@ -787,6 +787,27 @@ plugin-command-problems-found =
         [one] One problem found
        *[other] { $count } problems found
     }
+plugin-command-stopped = Stopped “{ $title }”.
+plugin-button-stop = Stop { $title }
+plugin-log-title = { $name } Output
+plugin-log-empty = No background command of this plugin has run in this window yet.
+plugin-log-trimmed = (Earlier output was removed to keep the log under 256 KiB.)
+plugin-log-omitted = (Omitted { $bytes } bytes of earlier output.)
+plugin-log-exit-code = Exited with code { $code }
+plugin-log-signal = Ended by signal { $signal }
+plugin-log-stopped = Stopped
+plugin-log-failed = Failed: { $reason }
+settings-plugin-runs = Background Commands
+settings-plugin-run-running = Running in the background
+settings-plugin-run-stop = Stop
+settings-plugin-log = Output Log
+settings-plugin-log-empty = Nothing has run in this window yet
+settings-plugin-log-runs =
+    { $count ->
+        [one] Ran once in this window
+       *[other] Ran { $count } times in this window
+    }
+settings-plugin-log-show = Show
 settings-plugin-overridden = Overridden by development plugin
 settings-plugin-development = Development
 settings-plugin-dev-installed = { $path } is inside the plugins folder, so it’s already loaded as an installed plugin.
