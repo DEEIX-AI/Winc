@@ -322,15 +322,14 @@ impl App {
                 self.plugin_command_runs.requires.passed = None;
                 started
             }
-            (None, Resume::Save(id)) => {
-                self.editor.document(id).is_some()
-                    && self.execute_plugin_command_now(
-                        &command,
-                        PluginTarget::Tab(id),
-                        &BTreeMap::new(),
-                        true,
-                    )
-            }
+            // 查找结束后开始的运行同样记为由保存该文档触发。
+            (None, Resume::Save(id)) => match self.editor.document(id) {
+                Some(doc) => self.starting_for_save(doc.path.clone(), |app| {
+                    let target = PluginTarget::Tab(id);
+                    app.execute_plugin_command_now(&command, target, &BTreeMap::new(), true)
+                }),
+                None => false,
+            },
         };
         self.request_redraw();
         started
