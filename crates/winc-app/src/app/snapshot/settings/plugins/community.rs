@@ -455,25 +455,38 @@ fn community_plugin_consent_modal_lifecycle_and_snapshots() {
     assert!(app.overlays.alert.is_none());
     assert!(app.plugin_on(0));
 
-    // 无权限的社区插件开启时弹出应用内确认框，未勾选前主按钮禁用且忽略回车。
-    app.settings_toggle(Setting::Plugin(1));
+    // 启动程序的社区插件开启时弹出应用内确认框，列出来源和程序，未勾选前主按钮禁用且忽略回车。
+    let declared = vec![Permission::Process, Permission::Program("zls".into())];
+    app.settings_toggle(Setting::Plugin(2));
     let alert = app.overlays.alert.as_ref().unwrap();
+    assert!(alert.suppression.is_some());
     assert!(alert.require_checked);
     assert!(!alert.checked);
     assert!(!alert.button_enabled(0));
+    assert!(alert.detail.starts_with(t!("settings-plugin-consent-body")));
     assert!(
         alert
             .detail
-            .contains("https://github.com/acme/nord-theme.git")
+            .contains("https://github.com/acme/zig-tools.git")
+    );
+    assert!(
+        alert
+            .detail
+            .contains(t!("settings-plugin-permission-process"))
+    );
+    assert!(
+        alert
+            .detail
+            .contains(&t!("settings-plugin-permission-program", name = "zls"))
     );
     shoot_if_asked(&mut app, "settings-plugins-consent-unchecked");
 
     assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
     assert!(app.overlays.alert.is_some());
-    assert!(!app.plugin_on(1));
+    assert!(!app.plugin_on(2));
     assert!(
         app.state
-            .plugin_grants("acme.theme", "1.0.0", &[])
+            .plugin_grants("acme.tools", "1.0.0", &declared)
             .is_none()
     );
 
@@ -483,24 +496,63 @@ fn community_plugin_consent_modal_lifecycle_and_snapshots() {
     app.pointer.mouse = (btn0.x + btn0.w / 2.0, btn0.y + btn0.h / 2.0);
     assert!(app.alert_mouse_down());
     assert!(app.overlays.alert.is_some());
-    assert!(!app.plugin_on(1));
+    assert!(!app.plugin_on(2));
 
     // 取消后状态和批准记录均不变。
     assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
     assert!(app.overlays.alert.is_none());
-    assert!(!app.plugin_on(1));
+    assert!(!app.plugin_on(2));
     assert!(
         app.state
-            .plugin_grants("acme.theme", "1.0.0", &[])
+            .plugin_grants("acme.tools", "1.0.0", &declared)
             .is_none()
     );
 
     // 再次开启并勾选确认框后，开启按钮启用，回车确认即开启并记录批准。
-    app.settings_toggle(Setting::Plugin(1));
+    app.settings_toggle(Setting::Plugin(2));
     assert!(app.alert_key(&Key::Named(NamedKey::Space), false));
     assert!(app.overlays.alert.as_ref().unwrap().checked);
     assert!(app.overlays.alert.as_ref().unwrap().button_enabled(0));
     shoot_if_asked(&mut app, "settings-plugins-consent-checked");
+
+    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+    assert!(app.overlays.alert.is_none());
+    assert!(app.plugin_on(2));
+    assert_eq!(
+        app.state.plugin_grants("acme.tools", "1.0.0", &declared),
+        Some(declared.as_slice())
+    );
+
+    // 确认后撤销单项权限保留同意记录。
+    app.change_plugin_permission(&root.join("acme.tools"), 0, false);
+    assert_eq!(
+        app.state.plugin_grants("acme.tools", "1.0.0", &declared),
+        Some(&[Permission::Program("zls".into())][..])
+    );
+    assert!(app.plugin_on(2));
+
+    // 不启动程序的社区插件仍弹出确认框说明来源和内容，但没有勾选框，回车即开启并记录批准。
+    app.settings_toggle(Setting::Plugin(1));
+    let alert = app.overlays.alert.as_ref().unwrap();
+    assert!(alert.suppression.is_none());
+    assert!(!alert.require_checked);
+    assert!(alert.button_enabled(0));
+    assert!(
+        alert
+            .detail
+            .starts_with(t!("settings-plugin-consent-declarative"))
+    );
+    assert!(
+        alert
+            .detail
+            .contains("https://github.com/acme/nord-theme.git")
+    );
+    assert!(
+        alert
+            .detail
+            .contains(t!("settings-plugin-provides-no-programs"))
+    );
+    shoot_if_asked(&mut app, "settings-plugins-consent-declarative");
 
     assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
     assert!(app.overlays.alert.is_none());
@@ -517,51 +569,13 @@ fn community_plugin_consent_modal_lifecycle_and_snapshots() {
     assert!(app.overlays.alert.is_none());
     assert!(app.plugin_on(1));
 
-    // 带权限的社区插件合并在同一个确认框中列出来源和权限，确认后撤销单项权限保留同意记录。
-    app.settings_toggle(Setting::Plugin(2));
-    let alert = app.overlays.alert.as_ref().unwrap();
-    assert!(alert.require_checked);
-    assert!(!alert.checked);
-    assert!(
-        alert
-            .detail
-            .contains("https://github.com/acme/zig-tools.git")
-    );
-    assert!(
-        alert
-            .detail
-            .contains(t!("settings-plugin-permission-process"))
-    );
-    assert!(
-        alert
-            .detail
-            .contains(&t!("settings-plugin-permission-program", name = "zls"))
-    );
-    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
-    assert!(app.overlays.alert.is_some());
-    assert!(app.alert_key(&Key::Named(NamedKey::Space), false));
-    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
-    assert!(app.overlays.alert.is_none());
-    assert!(app.plugin_on(2));
-    let declared = vec![Permission::Process, Permission::Program("zls".into())];
-    assert_eq!(
-        app.state.plugin_grants("acme.tools", "1.0.0", &declared),
-        Some(declared.as_slice())
-    );
-    app.change_plugin_permission(&root.join("acme.tools"), 0, false);
-    assert_eq!(
-        app.state.plugin_grants("acme.tools", "1.0.0", &declared),
-        Some(&[Permission::Program("zls".into())][..])
-    );
-    assert!(app.plugin_on(2));
-
-    // 版本变更后插件关闭，重新开启时再次弹出社区插件确认框。
+    // 新版本开始启动程序时插件关闭，重新开启时弹出须勾选的社区插件确认框。
     manifest(
         &root,
         "acme.theme",
         r#"{
             "id":"acme.theme","name":"Nord Theme","version":"1.1.0","winc":">=0.2.0",
-            "description":"Updated version"
+            "description":"Updated version","permissions":["process"]
         }"#,
     );
     reload(&mut app);
