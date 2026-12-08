@@ -24,6 +24,8 @@ pub(crate) enum MenuIcon {
     File(icons::FileGlyph, [u32; 2]),
     /// 插件菜单项声明的内置图标。
     Plugin(icons::Icon),
+    /// 插件工具栏第几个按钮的图标。
+    PluginButton(usize),
 }
 
 impl MenuIcon {
@@ -31,9 +33,11 @@ impl MenuIcon {
     pub(crate) fn size(self) -> (f32, f32) {
         match self {
             MenuIcon::Tab(_) | MenuIcon::File(..) => (TAB_LIST_ICON, TAB_LIST_ICON),
-            MenuIcon::Folder | MenuIcon::Folders | MenuIcon::Server | MenuIcon::Plugin(_) => {
-                MENU_ICON
-            }
+            MenuIcon::Folder
+            | MenuIcon::Folders
+            | MenuIcon::Server
+            | MenuIcon::Plugin(_)
+            | MenuIcon::PluginButton(_) => MENU_ICON,
         }
     }
 }
@@ -67,6 +71,9 @@ impl App {
                 Some(MenuIcon::File(glyph, colors))
             }
             MenuCommand::PluginContribution(i) => self.plugin_menu_icon(i).map(MenuIcon::Plugin),
+            MenuCommand::PluginButton(i) => {
+                (self.plugin_button_has_icon(i)).then_some(MenuIcon::PluginButton(i))
+            }
             _ => None,
         }
     }
@@ -107,6 +114,9 @@ impl App {
                 self.palette.text_muted,
                 clip,
             ),
+            MenuIcon::PluginButton(index) => {
+                self.draw_plugin_button_icon(frame, index, Rect::new(x, y, w, h), clip);
+            }
             MenuIcon::Folder => icons::folder(frame, (x, y), false, self.palette.folder, clip),
             MenuIcon::Folders => icons::folders(frame, (x, y), self.palette.folder, clip),
             MenuIcon::File(glyph, [dark, light]) => {

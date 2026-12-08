@@ -145,6 +145,8 @@ pub enum MenuTarget {
     LastCommit,
     /// 文件树工具栏的「⋯」：收起的各个工具。
     TreeTools,
+    /// 插件工具栏的「⋯」：放不下而收起的插件按钮。
+    PluginOverflow,
     /// 标签栏最右端「⌄」弹出的标签列表。
     TabList,
     /// 编辑区有终端时标签栏的「+」弹出的菜单：新建文件、新建终端。

@@ -4,6 +4,7 @@ use cpui_render::{Color, Font, Rect};
 use winc_preview::image::Pixels;
 
 use super::icons::{ICON_EDGE, tinted};
+use super::overflow::{MORE_BUTTON, place_toolbar};
 use super::selection::SelectionKey;
 use super::*;
 use crate::theme::{BUTTON, BUTTON_SMALL, TAB_GAP};
@@ -50,6 +51,8 @@ pub(in crate::app) struct WindowInterface {
     buttons: [Vec<VisibleButton>; ButtonLocation::COUNT],
     tab_rects: Vec<(Rect, usize)>,
     toolbar_rects: Vec<(Rect, usize)>,
+    /// 收进工具栏「更多」菜单的按钮。
+    pub(super) toolbar_folded: Vec<usize>,
     pressed: Option<ButtonId>,
     scale: u32,
     icon_request: Option<Instant>,
@@ -87,6 +90,7 @@ impl App {
             ui.buttons.iter_mut().for_each(Vec::clear);
             ui.tab_rects.clear();
             ui.toolbar_rects.clear();
+            ui.toolbar_folded.clear();
             ui.masks.iter_mut().for_each(Vec::clear);
             ui.pressed = None;
             let active = &plugins.active.interface;
@@ -178,7 +182,12 @@ impl App {
                 renaming: self.lsp_renaming(),
             });
             // 按插件 id 和清单中的顺序取前几个条件成立的按钮，取够后不再判断其余按钮的条件。
+            // 工具栏取全部条件成立的按钮，放不下的收进「更多」菜单。
             let make = |bar: usize| {
+                let limit = match bar == ButtonLocation::Toolbar as usize {
+                    true => usize::MAX,
+                    false => super::BAR_BUTTONS,
+                };
                 all.buttons[bar]
                     .iter()
                     .enumerate()
@@ -215,7 +224,7 @@ impl App {
                             pixels,
                         })
                     })
-                    .take(super::BAR_BUTTONS)
+                    .take(limit)
                     .collect()
             };
             let buttons = std::array::from_fn(make);
@@ -310,42 +319,25 @@ impl App {
             return;
         };
         let ui = &mut plugins.interface;
-        let bar = self.layout.plugin_toolbar;
-        let mut toolbar = bar.inset(TAB_GAP, 0.0);
-        for (location, area, rects, reserve, height) in [
-            (
-                ButtonLocation::TabBar,
-                &mut self.layout.tabs,
-                &mut ui.tab_rects,
-                BUTTON * 3.0,
-                BUTTON,
-            ),
-            (
-                ButtonLocation::Toolbar,
-                &mut toolbar,
-                &mut ui.toolbar_rects,
-                0.0,
-                BUTTON_SMALL.min(bar.h),
-            ),
-        ] {
-            rects.clear();
-            if height <= 0.0 {
-                continue;
+        let area = &mut self.layout.tabs;
+        let reserve = BUTTON * 3.0;
+        ui.tab_rects.clear();
+        for button in &ui.buttons[ButtonLocation::TabBar as usize] {
+            if area.w < button.width + reserve {
+                break;
             }
-            for button in &ui.buttons[location as usize] {
-                if area.w < button.width + reserve {
-                    break;
-                }
-                let rect = Rect::new(
-                    area.right() - button.width,
-                    area.y + (area.h - height) / 2.0,
-                    button.width,
-                    height,
-                );
-                area.w -= button.width + TAB_GAP;
-                rects.push((rect, button.index));
-            }
+            let y = area.y + (area.h - BUTTON) / 2.0;
+            let rect = Rect::new(area.right() - button.width, y, button.width, BUTTON);
+            area.w -= button.width + TAB_GAP;
+            ui.tab_rects.push((rect, button.index));
         }
+        let bar = self.layout.plugin_toolbar;
+        let buttons: Vec<(usize, f32)> = (ui.buttons[ButtonLocation::Toolbar as usize].iter())
+            .map(|button| (button.index, button.width))
+            .collect();
+        let placement = place_toolbar(bar.inset(TAB_GAP, 0.0), BUTTON_SMALL.min(bar.h), &buttons);
+        ui.toolbar_rects = placement.rects;
+        ui.toolbar_folded = placement.folded;
     }
 
     /// 返回位于该点的插件按钮。只返回当前显示列表中的按钮，按钮区域尚未随列表更新时也是如此。
@@ -360,9 +352,8 @@ impl App {
                     .flatten()
             })
             .filter(|&(bar, index)| {
-                self.visible_plugin_buttons(bar)
-                    .iter()
-                    .any(|button| button.index == index)
+                index == MORE_BUTTON
+                    || (self.visible_plugin_buttons(bar).iter()).any(|button| button.index == index)
             })
     }
 
@@ -372,8 +363,11 @@ impl App {
             .is_some_and(|p| p.interface.pressed == Some((bar, index)))
     }
 
+    /// 按下插件按钮。按下工具栏的「更多」按钮时随即弹出收起按钮的菜单。
     pub(in crate::app) fn press_plugin_button(&mut self, bar: ButtonLocation, index: usize) {
-        if let Some(plugins) = &mut self.plugins {
+        if index == MORE_BUTTON {
+            self.open_plugin_overflow_menu();
+        } else if let Some(plugins) = &mut self.plugins {
             plugins.interface.pressed = Some((bar, index));
             self.request_redraw();
         }
@@ -390,20 +384,27 @@ impl App {
         let (x, y) = self.pointer.mouse;
         if self.plugin_button_at(x, y) == Some(pressed) {
             let (bar, index) = pressed;
-            let at = PluginTarget::Active;
-            if let Some(button) = self
-                .contributions()
-                .and_then(|all| all.interface.buttons[bar as usize].get(index))
-                && button.entry.when.matches(
-                    &self.interface_input(at, self.plugin_command_context_at(at).platform()),
-                )
-            {
-                let force = self.alt_held();
-                self.run_interface_target(button.entry.target.clone(), at, force);
-            }
+            self.run_plugin_button(bar, index);
         }
         self.request_redraw();
         true
+    }
+
+    /// 运行栏 `bar` 上第 `index` 个按钮的目标，按钮的显示条件已不成立时不运行。按着 `⌥` 时
+    /// 强制运行。
+    pub(in crate::app) fn run_plugin_button(&mut self, bar: ButtonLocation, index: usize) {
+        let at = PluginTarget::Active;
+        if let Some(button) = self
+            .contributions()
+            .and_then(|all| all.interface.buttons[bar as usize].get(index))
+            && button
+                .entry
+                .when
+                .matches(&self.interface_input(at, self.plugin_command_context_at(at).platform()))
+        {
+            let force = self.alt_held();
+            self.run_interface_target(button.entry.target.clone(), at, force);
+        }
     }
 
     pub(crate) fn plugin_button_tooltip(
@@ -413,6 +414,9 @@ impl App {
     ) -> Option<(Rect, String)> {
         let hits = self.plugin_button_rects(bar);
         let rect = hits.iter().find(|(_, i)| *i == index)?.0;
+        if index == MORE_BUTTON {
+            return Some((rect, t!("workspace-tip-more-buttons").to_owned()));
+        }
         let button = self
             .visible_plugin_buttons(bar)
             .iter()

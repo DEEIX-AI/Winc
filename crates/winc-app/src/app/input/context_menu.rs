@@ -81,6 +81,8 @@ pub enum MenuButton {
     LastCommit,
     /// 文件树工具栏收起按钮以后的「⋯」。
     TreeMore,
+    /// 插件工具栏收起按钮以后的「⋯」。
+    PluginOverflow,
     /// 插件列表顶部的「添加插件」。
     AddPlugin,
     /// 插件设置页标题行的「⋯」，参数为安装列表中的序号。
@@ -104,6 +106,8 @@ pub enum MenuButton {
 pub enum MenuCommand {
     /// 插件提供的菜单命令。
     PluginContribution(usize),
+    /// 插件工具栏「更多」菜单中的按钮，参数为工具栏按钮的序号。
+    PluginButton(usize),
     /// 把代码片段复制到用户片段文件（`false`）或项目片段文件（`true`）以便修改。
     CustomizeSnippet(bool),
     /// 选择要安装的插件目录。
@@ -778,14 +782,16 @@ impl MenuCommand {
     pub fn runs_in_plugins(self) -> bool {
         matches!(
             self,
-            MenuCommand::PluginContribution(_) | MenuCommand::CustomizeSnippet(_)
+            MenuCommand::PluginContribution(_)
+                | MenuCommand::PluginButton(_)
+                | MenuCommand::CustomizeSnippet(_)
         )
     }
 
     /// 返回菜单项的标题；带数据的项（最近的目录、工作树）由调用方给出标题，这里返回空串。
     pub fn label(self) -> &'static str {
         match self {
-            MenuCommand::PluginContribution(_) => "",
+            MenuCommand::PluginContribution(_) | MenuCommand::PluginButton(_) => "",
             MenuCommand::CustomizeSnippet(false) => t!("menu-customize-snippet"),
             MenuCommand::CustomizeSnippet(true) => t!("menu-customize-snippet-project"),
             MenuCommand::GitAction(action) => {

@@ -86,7 +86,9 @@ pub(crate) use sources::plugin_folders;
 pub use install::{InstallPlugin, PluginOperation};
 pub(in crate::app) use interface::OwnedPluginTarget;
 pub(in crate::app) use interface::PluginTarget;
-pub(crate) use interface::{ICON_EDGE, IconResult, LargeSelection, RootEntries, VisibleButton};
+pub(crate) use interface::{
+    ICON_EDGE, IconResult, LargeSelection, MORE_BUTTON, RootEntries, VisibleButton,
+};
 pub use sources::PluginFound;
 pub use updates::PluginUpdateReport;
 pub use user_snippets::SnippetFiles;

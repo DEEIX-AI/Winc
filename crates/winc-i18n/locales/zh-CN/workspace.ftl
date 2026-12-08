@@ -348,6 +348,7 @@ workspace-tip-commit-menu = 更多提交方式
 workspace-tip-git-log = Git 日志
 workspace-tip-git-refresh = 刷新
 workspace-tip-more-actions = 更多操作
+workspace-tip-more-buttons = 更多按钮
 workspace-tip-file-details = { $size } · 修改于 { $time }
 workspace-tip-missed-notices = 有未查看的提示
 workspace-tip-show-as-tree = 以树形显示

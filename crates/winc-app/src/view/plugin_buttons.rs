@@ -3,7 +3,7 @@
 use winc_config::plugin::ButtonLocation;
 
 use super::*;
-use crate::app::plugins::{ICON_EDGE, VisibleButton};
+use crate::app::plugins::{ICON_EDGE, MORE_BUTTON, VisibleButton};
 
 pub(super) fn draw_placed_buttons(
     app: &App,
@@ -13,10 +13,26 @@ pub(super) fn draw_placed_buttons(
 ) {
     let buttons = app.visible_plugin_buttons(bar);
     for &(button, index) in app.plugin_button_rects(bar) {
-        if let Some(content) = buttons.iter().find(|entry| entry.index == index) {
+        if index == MORE_BUTTON {
+            draw_more(app, frame, bar, button, area);
+        } else if let Some(content) = buttons.iter().find(|entry| entry.index == index) {
             draw(app, frame, bar, content, button, area);
         }
     }
+}
+
+/// 绘制工具栏的「更多」按钮，菜单打开时显示为按下状态。
+fn draw_more(app: &App, frame: &mut Frame<'_>, bar: ButtonLocation, rect: Rect, clip: Rect) {
+    let p = &app.palette;
+    let open = app.overlays.menu_button == Some(MenuButton::PluginOverflow);
+    let hovered = app.pointer.hover == Hover::PluginButton(bar, MORE_BUTTON);
+    draw_button(frame, p, rect, clip, hovered, open);
+    let color = if hovered || open {
+        p.text
+    } else {
+        p.text_muted
+    };
+    icons::more(frame, center(rect), color, rect.intersect(clip));
 }
 
 pub(super) fn draw_toolbar(app: &App, frame: &mut Frame<'_>) {

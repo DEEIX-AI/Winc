@@ -479,6 +479,9 @@ impl App {
     pub(in crate::app) fn run_plugin_menu_item(&mut self, menu: MenuTarget, command: MenuCommand) {
         match (command, menu) {
             (MenuCommand::PluginContribution(index), menu) => self.run_plugin_menu(menu, index),
+            (MenuCommand::PluginButton(index), _) => {
+                self.run_plugin_button(winc_config::plugin::ButtonLocation::Toolbar, index);
+            }
             (MenuCommand::CustomizeSnippet(project), MenuTarget::Snippet(entry)) => {
                 let place = if project {
                     SnippetPlace::Project

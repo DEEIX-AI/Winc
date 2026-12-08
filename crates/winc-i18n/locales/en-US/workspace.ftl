@@ -420,6 +420,7 @@ workspace-tip-commit-menu = More commit options
 workspace-tip-git-log = Git log
 workspace-tip-git-refresh = Refresh
 workspace-tip-more-actions = More actions
+workspace-tip-more-buttons = More Buttons
 workspace-tip-file-details = { $size } · Modified { $time }
 workspace-tip-missed-notices = Missed notices
 workspace-tip-show-as-tree = Show as Tree

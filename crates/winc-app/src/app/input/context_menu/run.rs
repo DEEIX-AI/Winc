@@ -689,8 +689,8 @@ impl App {
                     self.run_tree_tool(tool);
                 }
             }
-            // 目录菜单的文件直接打开（`PopupRow::Entry`），片段菜单的命令在开头处理。
-            MenuTarget::Folder | MenuTarget::Snippet(_) => {}
+            // 目录菜单的文件直接打开（`PopupRow::Entry`），片段与插件按钮菜单的命令在开头处理。
+            MenuTarget::Folder | MenuTarget::Snippet(_) | MenuTarget::PluginOverflow => {}
         }
 
         self.request_redraw();
