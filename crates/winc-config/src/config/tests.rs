@@ -3,6 +3,21 @@
 use super::*;
 
 #[test]
+fn markdown_heading_numbers_round_trip_and_can_be_unset() {
+    assert_eq!(Config::default().markdown_heading_numbers, None);
+    for on in [false, true] {
+        let text = format!(r#"{{"markdown":{{"headingNumbers":{on}}}}}"#);
+        let (mut config, problems) = Config::parse(&text);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(config.markdown_heading_numbers, Some(on));
+        assert_eq!(Config::parse(&config.to_json()).0, config);
+        assert!(config.is_set("markdown.headingNumbers"));
+        config.unset("markdown.headingNumbers");
+        assert_eq!(config, Config::default());
+    }
+}
+
+#[test]
 fn whitespace_modes_round_trip() {
     for (value, mode) in [
         ("boundary", RenderWhitespace::Boundary),
@@ -586,6 +601,7 @@ fn round_trips_through_json() {
         markdown_line_numbers: Some(false),
         markdown_strict_breaks: Some(true),
         markdown_outline: Some(false),
+        markdown_heading_numbers: Some(true),
         markdown_drag: Some(true),
         markdown_shortcuts: Some(false),
         markdown_focus: Some(true),

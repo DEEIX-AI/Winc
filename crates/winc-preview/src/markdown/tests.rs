@@ -721,6 +721,48 @@ fn toc_marker_becomes_a_nested_list_of_heading_links() {
     assert!(matches!(&wiki.blocks[1], Block::List(None, _)));
 }
 
+#[test]
+fn heading_numbers_follow_the_document_hierarchy() {
+    let md = parse("# 概述\n\n## 安装\n\n正文\n\n## 使用\n\n### 示例\n\n# 附录\n");
+    let numbers: Vec<_> = md.heading_numbers().into_iter().flatten().collect();
+    assert_eq!(numbers, ["1", "1.1", "1.2", "1.2.1", "2"]);
+}
+
+#[test]
+fn numbered_headings_and_contents_keep_the_original_targets_and_source() {
+    let source = "[TOC]\n\n# **概述**\n\n## 使用\n\n## 使用\n";
+    let md = parse(source);
+    let numbered = md.numbered_blocks();
+    let Block::Heading(_, title) = numbered[1].as_ref().unwrap() else {
+        panic!("没有标题")
+    };
+    assert_eq!(title.text, "1 概述");
+    assert!(title.ids.contains(&"概述".to_owned()));
+    assert_eq!(title.char_source_of(0), None);
+    assert_eq!(
+        title.char_source_of(2),
+        Some("[TOC]\n\n# **".len() - md.ranges[1].start)
+    );
+    assert!(title.runs().any(|(_, style)| style.has(Style::STRONG)));
+
+    let Block::List(None, items) = numbered[0].as_ref().unwrap() else {
+        panic!("没有目录")
+    };
+    assert_eq!(paragraph(&items[0].blocks[0]).text, "1 概述");
+    let Block::List(None, children) = &items[0].blocks[1] else {
+        panic!("没有子目录")
+    };
+    let titles: Vec<_> = children
+        .iter()
+        .map(|item| {
+            let inline = paragraph(&item.blocks[0]);
+            (inline.text.as_str(), inline.links[0].as_str())
+        })
+        .collect();
+    assert_eq!(titles, [("1.1 使用", "#使用"), ("1.2 使用", "#使用-1")]);
+    assert_eq!(md.blocks, parse(source).blocks);
+}
+
 /// 只有记号的列表项里有一个空段落，位于记号之后，是一个叶子块：可编辑的预览中光标停在这里。
 #[test]
 fn empty_list_items_hold_an_empty_paragraph() {

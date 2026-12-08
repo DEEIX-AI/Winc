@@ -167,6 +167,8 @@ pub(crate) struct Key {
     pub(crate) images: u64,
     /// 代码块是否显示从 1 起的行号（见 `Cx::line_numbers`）。
     pub(crate) numbers: bool,
+    /// 标题与目录是否显示层级编号。
+    pub(crate) heading_numbers: bool,
     /// mermaid 图的高度上限（逻辑像素，见 `Cx::tall`）。
     pub(crate) tall: f32,
     /// 比正文宽的表格可以占用的两侧留白（逻辑像素，见 `Cx::bleed`）。
@@ -468,6 +470,7 @@ pub(crate) fn lay_out(
     let folded = (app.editor.active()).and_then(|d| app.preview.markdown.folds.get(&d.id));
     let hidden = hidden_blocks(&sections, folded, live.map(|l| l.block));
     let near = near.filter(|_| parsed.blocks.len() > SHED_BLOCKS);
+    let numbered = key.heading_numbers.then(|| parsed.numbered_blocks());
     let (blocks, tops, starts, chars, y, stale, wanted) = with_cx(app, frame, key, |cx, env| {
         let mut blocks = Vec::with_capacity(parsed.blocks.len());
         let mut tops = Vec::with_capacity(parsed.blocks.len());
@@ -479,6 +482,11 @@ pub(crate) fn lay_out(
         // 的块内容相同时共用排版结果。
         let mut repeats: HashMap<u64, u32> = HashMap::new();
         for (i, (block, &hash)) in parsed.blocks.iter().zip(&parsed.hashes).enumerate() {
+            let numbered = numbered.as_ref().and_then(|blocks| blocks[i].as_ref());
+            let block = numbered.unwrap_or(block);
+            let hash = numbered.map_or(hash, |block| {
+                winc_typeset::memo_key(|h| std::hash::Hash::hash(&(hash, block), h))
+            });
             let repeat = match has_toggles(block) {
                 true => *repeats.entry(hash).and_modify(|n| *n += 1).or_insert(0),
                 false => 0,
@@ -652,9 +660,14 @@ impl Laid {
             .collect();
         if !entering.is_empty() {
             let key = self.key;
+            let numbered = key.heading_numbers.then(|| parsed.numbered_blocks());
             let wanted = with_cx(app, frame, key, |cx, env| {
                 for i in entering {
                     let (block, hash) = (&parsed.blocks[i], parsed.hashes[i]);
+                    let block = numbered
+                        .as_ref()
+                        .and_then(|blocks| blocks[i].as_ref())
+                        .unwrap_or(block);
                     // 与整篇排版相同：有开合状态的块取它在内容相同的块中的序号。
                     cx.repeat = match has_toggles(block) {
                         true => parsed.hashes[..i].iter().filter(|&&h| h == hash).count() as u32,
@@ -1097,7 +1110,10 @@ fn hit_in(laid: &Laid, x: f32, y: f32) -> Option<Hit> {
             *b == block && cell.contains(ix, y0 + h / 2.0 - laid.tops[*b])
         });
         let slot = if here { &mut inside } else { &mut best };
-        if slot.as_ref().is_some_and(|(d, _)| *d <= (dy, dx)) {
+        // 生成的编号紧接原文时，交界处距离相同：优先选有原文位置的文字。
+        if slot.as_ref().is_some_and(|(d, hit)| {
+            *d < (dy, dx) || (*d == (dy, dx) && (hit.source.is_some() || span.source.is_none()))
+        }) {
             continue;
         }
         // 找离 `x` 最近的字缝。

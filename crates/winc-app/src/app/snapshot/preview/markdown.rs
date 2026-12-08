@@ -3,6 +3,47 @@
 use super::*;
 
 #[test]
+fn heading_numbers_show_in_the_preview_and_can_be_switched_off() {
+    let source = "[TOC]\n\n# 概述\n\n## 安装\n\n正文\n\n## 使用\n";
+    let (mut app, dir) = live_doc("md-heading-numbers", source);
+    app.set_preview_mode(PreviewMode::Split);
+    settle(&mut app);
+    let shown = |app: &App| {
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        laid.text(0, laid.chars())
+    };
+    shoot_if_asked(&mut app, "markdown-heading-numbers-before");
+    app.settings_toggle(crate::layout::Setting::MarkdownHeadingNumbers);
+    shoot_if_asked(&mut app, "markdown-heading-numbers-after");
+    let text = shown(&app);
+    assert!(text.contains("1 概述"), "{text}");
+    assert!(text.contains("1.1 安装"), "{text}");
+    assert!(text.contains("1.2 使用"), "{text}");
+    assert_eq!(text.matches("1.1 安装").count(), 2, "标题与目录都应编号");
+    assert_eq!(doc_text(&app), source);
+    let at = source.find("安装").unwrap();
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let (x, y, h) = laid.caret_point(at).expect("标题保留原文位置");
+    assert_eq!(laid.source_near(x, y + h / 2.0), Some(at));
+    assert!(crate::app::preview::markdown::laid::anchor_top(&app, "安装").is_some());
+    app.settings_toggle(crate::layout::Setting::MarkdownHeadingNumbers);
+    paint(&mut app);
+    assert!(!shown(&app).contains("1.1 安装"));
+    assert_eq!(doc_text(&app), source);
+    // 插入前一章后，已有标题与目录重新编号，不沿用旧编号的排版缓存。
+    app.settings_toggle(crate::layout::Setting::MarkdownHeadingNumbers);
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::new(0, 0);
+    app.run(winc_editor::Command::Insert("# 前言\n\n".into()));
+    settle(&mut app);
+    let text = shown(&app);
+    assert!(text.contains("1 前言") && text.contains("2 概述"), "{text}");
+    assert_eq!(text.matches("2.1 安装").count(), 2, "{text}");
+    assert!(!text.contains("1.1 安装"), "{text}");
+    assert_eq!(doc_text(&app), format!("# 前言\n\n{source}"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn pasting_urls_and_spreadsheet_cells_rewrites_them() {
     let (mut app, dir) = live_doc("md-paste-link", "见文档。\n\n`代码`\n\n```\n块\n```\n");
     let select = |app: &mut App, needle: &str| {

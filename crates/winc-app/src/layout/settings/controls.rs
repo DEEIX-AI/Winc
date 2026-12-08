@@ -107,6 +107,7 @@ impl Setting {
             | Setting::MarkdownLineNumbers
             | Setting::MarkdownStrictBreaks
             | Setting::MarkdownOutline
+            | Setting::MarkdownHeadingNumbers
             | Setting::MarkdownDrag
             | Setting::MarkdownShortcuts
             | Setting::MarkdownFocus

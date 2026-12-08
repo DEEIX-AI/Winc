@@ -1470,6 +1470,7 @@ mod incremental;
 mod item;
 mod list;
 mod mark;
+mod numbering;
 mod shrink;
 pub mod syntax;
 mod table_math;

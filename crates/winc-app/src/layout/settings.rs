@@ -201,6 +201,8 @@ pub enum Setting {
     MarkdownStrictBreaks,
     /// Markdown 预览左侧显示标题目录（`markdown.outline`）。
     MarkdownOutline,
+    /// Markdown 标题与目录显示层级编号（`markdown.headingNumbers`）。
+    MarkdownHeadingNumbers,
     /// Markdown 预览显示块把手：拖动排序、在上下插入新块（`markdown.drag`）。
     MarkdownDrag,
     /// Markdown 文件的源代码也使用写作快捷键（`markdown.shortcuts`）。
@@ -529,6 +531,7 @@ impl Setting {
             S::MarkdownLineNumbers => "markdown.lineNumbers",
             S::MarkdownStrictBreaks => "markdown.strictLineBreaks",
             S::MarkdownOutline => "markdown.outline",
+            S::MarkdownHeadingNumbers => "markdown.headingNumbers",
             S::MarkdownDrag => "markdown.drag",
             S::MarkdownShortcuts => "markdown.shortcuts",
             S::MarkdownFocus => "markdown.focusMode",
@@ -702,6 +705,7 @@ impl Setting {
             Setting::MarkdownLineNumbers => t!("settings-markdown-line-numbers"),
             Setting::MarkdownStrictBreaks => t!("settings-markdown-strict-breaks"),
             Setting::MarkdownOutline => t!("settings-markdown-outline"),
+            Setting::MarkdownHeadingNumbers => t!("settings-markdown-heading-numbers"),
             Setting::MarkdownDrag => t!("settings-markdown-drag"),
             Setting::MarkdownShortcuts => t!("settings-markdown-shortcuts"),
             Setting::MarkdownFocus | Setting::LatexFocus => t!("settings-markdown-focus"),
@@ -888,6 +892,7 @@ impl Setting {
             Setting::MarkdownLineNumbers => Some(t!("settings-markdown-line-numbers-desc")),
             Setting::MarkdownStrictBreaks => Some(t!("settings-markdown-strict-breaks-desc")),
             Setting::MarkdownOutline => Some(t!("settings-markdown-outline-desc")),
+            Setting::MarkdownHeadingNumbers => Some(t!("settings-markdown-heading-numbers-desc")),
             Setting::MarkdownDrag => Some(t!("settings-markdown-drag-desc")),
             Setting::MarkdownShortcuts => Some(t!("settings-markdown-shortcuts-desc")),
             Setting::MarkdownFocus => Some(t!("settings-markdown-focus-desc")),

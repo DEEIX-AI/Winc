@@ -40,7 +40,7 @@ pub(super) fn contents(blocks: &mut [Block]) -> bool {
 }
 
 /// 把按先后排列的（级别，标题）排成嵌套的列表项：级别比前一项高的标题排在前一项下面。
-fn contents_items(headings: &[(u8, String)]) -> Vec<Item> {
+pub(super) fn contents_items(headings: &[(u8, String)]) -> Vec<Item> {
     let mut items = Vec::new();
     let mut i = 0;
     while i < headings.len() {

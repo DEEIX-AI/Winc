@@ -208,6 +208,8 @@ pub struct Config {
     /// Markdown 预览左侧是否显示标题目录（每个标题一条横线，鼠标停留时展开为标题列表），默认
     /// 为是。
     pub markdown_outline: Option<bool>,
+    /// Markdown 预览中的标题与目录是否显示层级编号，默认为否；不修改原文。
+    pub markdown_heading_numbers: Option<bool>,
     /// Markdown 预览是否允许拖动块和列表项调整顺序，默认为否。
     pub markdown_drag: Option<bool>,
     /// Markdown 文件的源代码是否也使用写作快捷键（标题、列表、链接等），默认为是；可编辑的

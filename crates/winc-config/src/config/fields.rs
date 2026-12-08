@@ -564,6 +564,7 @@ const MARKDOWN: &[Field] = &[
     bool_field!("lineNumbers", markdown_line_numbers),
     bool_field!("strictLineBreaks", markdown_strict_breaks),
     bool_field!("outline", markdown_outline),
+    bool_field!("headingNumbers", markdown_heading_numbers),
     bool_field!("drag", markdown_drag),
     bool_field!("shortcuts", markdown_shortcuts),
     bool_field!("focusMode", markdown_focus),

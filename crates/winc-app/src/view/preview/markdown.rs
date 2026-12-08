@@ -188,6 +188,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         images: app.preview.markdown.images_version,
         // 可编辑的预览在左侧按原文编行号，代码块里不再另编。
         numbers: app.markdown_line_numbers_on() && !app.markdown_live(),
+        heading_numbers: app.config.markdown_heading_numbers == Some(true),
         tall: (area.h * TALL_SHARE).round().max(TALL_MIN),
         bleed,
     };
@@ -991,6 +992,8 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
         return;
     }
     // 各标题：（级别，文字，所在顶层块的上边缘，块高）。
+    let heading_numbers =
+        (app.config.markdown_heading_numbers == Some(true)).then(|| parsed.heading_numbers());
     let headings: Vec<(u8, String, f32, f32, usize)> = parsed
         .blocks
         .iter()
@@ -999,7 +1002,16 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
         .filter_map(|(i, (block, (&top, entry)))| match block {
             winc_preview::markdown::Block::Heading(level, inline) => Some((
                 *level,
-                heading_title(&inline.text),
+                {
+                    let title = heading_title(&inline.text);
+                    match heading_numbers
+                        .as_ref()
+                        .and_then(|numbers| numbers[i].as_deref())
+                    {
+                        Some(number) => format!("{number} {title}"),
+                        None => title,
+                    }
+                },
                 top,
                 entry.block.height,
                 i,
