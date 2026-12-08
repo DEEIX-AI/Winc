@@ -1,6 +1,6 @@
 //! 展开插件命令的设置值、文件路径和项目路径。
 
-use winc_config::plugin::whole_reference;
+use winc_config::plugin::{ShellSpot, ShellSyntax, shell_spots, whole_reference};
 
 use super::*;
 
@@ -205,44 +205,26 @@ fn shell_command<'a>(
     targets: impl Iterator<Item = &'a Path> + Clone,
 ) -> Result<String, Unresolved> {
     let mut result = String::with_capacity(text.len());
-    let mut delimiter = None;
-    let mut escaped = false;
-    let mut offset = 0;
+    let syntax = match kind {
+        ShellKind::Posix | ShellKind::Wsl => ShellSyntax::Posix,
+        ShellKind::PowerShell => ShellSyntax::PowerShell,
+        ShellKind::Cmd => ShellSyntax::Cmd,
+        ShellKind::Fish => ShellSyntax::Fish,
+        ShellKind::Nu => ShellSyntax::Nu,
+    };
+    let mut spots = shell_spots(text, syntax).into_iter();
     for (before, reference) in named_references(text) {
         result.push_str(before);
-        offset += before.len();
-        for c in before.chars() {
-            if escaped {
-                escaped = false;
-            } else if match kind {
-                ShellKind::PowerShell => c == '`' && delimiter != Some('\''),
-                ShellKind::Posix | ShellKind::Wsl => c == '\\' && delimiter != Some('\''),
-                ShellKind::Fish => c == '\\',
-                ShellKind::Nu => c == '\\' && delimiter == Some('"'),
-                ShellKind::Cmd => c == '^' && delimiter.is_none(),
-            } {
-                escaped = true;
-            } else if delimiter == Some(c) {
-                delimiter = None;
-            } else if delimiter.is_none()
-                && (c == '"'
-                    || c == '\'' && kind != ShellKind::Cmd
-                    || c == '`' && kind == ShellKind::Nu)
-            {
-                delimiter = Some(c);
-            }
-        }
         if let Some((reference, name)) = reference {
-            let start = offset;
-            offset += name.len();
             let unsafe_value = || Unresolved::Unsafe(name.to_owned());
+            let ShellSpot {
+                delimiter,
+                escaped,
+                word,
+            } = spots.next().ok_or_else(unsafe_value)?;
             if escaped {
                 return Err(unsafe_value());
             }
-            let spaced = |c: Option<char>| c.is_none_or(char::is_whitespace);
-            let word = delimiter.is_none()
-                && spaced(text[..start].chars().next_back())
-                && spaced(text[offset..].chars().next());
             if let Some(values) = items(reference) {
                 if word {
                     for (index, value) in values.iter().enumerate() {
