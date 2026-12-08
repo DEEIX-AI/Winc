@@ -240,9 +240,18 @@ pub(in crate::app) fn provides(plugin: &Plugin, assets: &CatalogAssets) -> Vec<P
     lines
 }
 
-/// 返回社区插件确认框的说明：风险提示、来源与插件提供的内容。`source` 为安装来源的地址。
-pub(in crate::app) fn consent_detail(source: Option<&str>, lines: &[ProvidesLine]) -> String {
-    let mut detail = t!("settings-plugin-consent-body").to_owned();
+/// 返回社区插件确认框的说明：风险提示、来源与插件提供的内容。`runs` 为插件是否启动程序，
+/// `source` 为安装来源的地址。
+pub(in crate::app) fn consent_detail(
+    runs: bool,
+    source: Option<&str>,
+    lines: &[ProvidesLine],
+) -> String {
+    let mut detail = match runs {
+        true => t!("settings-plugin-consent-body"),
+        false => t!("settings-plugin-consent-declarative"),
+    }
+    .to_owned();
     if let Some(url) = source {
         detail.push_str("\n\n");
         detail.push_str(&t!("settings-plugin-consent-source", url = url));

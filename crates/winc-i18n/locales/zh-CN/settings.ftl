@@ -670,6 +670,7 @@ settings-plugin-consent-body = 社区插件由第三方作者发布，Winc 未�
 settings-plugin-consent-source = 来源：{ $url }
 settings-plugin-consent-checkbox = 我已了解风险，并信任此插件的作者
 settings-plugin-consent-button = 开启
+settings-plugin-consent-declarative = 社区插件由第三方作者发布，Winc 未审核其内容。此插件不启动程序，只添加下面列出的内容。
 settings-plugin-update-git = 从 Git 更新
 settings-plugin-git-title = 从 Git 地址安装插件
 settings-plugin-git-update-title = 从 Git 更新插件

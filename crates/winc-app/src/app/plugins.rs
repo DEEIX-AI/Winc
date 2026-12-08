@@ -951,19 +951,22 @@ impl App {
             |_| Vec::new(),
             |manifest| provides::provides(manifest, &plugin.assets),
         );
-        let detail = provides::consent_detail(source, &lines);
+        // 启动程序的插件须勾选确认才能开启，只提供声明式内容的插件直接确认。
+        let runs = provides::runs_programs(&approval.permissions);
+        let detail = provides::consent_detail(runs, source, &lines);
         let buttons = vec![
             AlertButton::new(t!("settings-plugin-consent-button")),
             AlertButton::cancel(t!("common-cancel")),
         ];
+        let checkbox = runs.then(|| (t!("settings-plugin-consent-checkbox"), false));
         self.show_in_app_alert(
             &message,
             &detail,
             buttons,
-            Some((t!("settings-plugin-consent-checkbox"), false)),
-            true,
+            checkbox,
+            runs,
             move |index, checked| {
-                (index == 0 && checked)
+                (index == 0 && (checked || !runs))
                     .then(|| UserEvent::PluginApproved(Box::new(approval.clone())))
             },
         );

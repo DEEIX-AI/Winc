@@ -673,6 +673,7 @@ settings-plugin-consent-body = Community plugins are published by third parties 
 settings-plugin-consent-source = Source: { $url }
 settings-plugin-consent-checkbox = I understand the risks and trust this plugin's author
 settings-plugin-consent-button = Turn On
+settings-plugin-consent-declarative = Community plugins are published by third parties and are not reviewed by Winc. This plugin starts no programs. It only adds the items listed below.
 settings-plugin-update-git = Update from Git
 settings-plugin-git-title = Install Plugin from Git
 settings-plugin-git-update-title = Update Plugin from Git
