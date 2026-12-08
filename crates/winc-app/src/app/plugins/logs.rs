@@ -190,3 +190,51 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use winc_editor::shell::BackgroundOutput;
+
+    use super::*;
+
+    /// 记录超过上限时只从开头删去整行，保留最新的运行和总次数。
+    #[test]
+    fn the_log_drops_whole_lines_from_the_front_past_the_limit() {
+        let mut logs = PluginLogs::default();
+        let line = "x".repeat(99);
+        let entry = |run: usize| format!("[run {run}]\n{}", format!("{line}\n").repeat(100));
+        let changes: Vec<LogChange> = (0..40).map(|run| logs.append("p", &entry(run))).collect();
+        assert!(matches!(changes[0], LogChange::Appended(_)));
+        assert_eq!(changes[39], LogChange::Replaced);
+        let text = &logs.0["p"].text;
+        assert!(text.len() <= LOG_LIMIT);
+        assert!(text.len() > LOG_LIMIT - line.len() - 1);
+        let first = text.lines().next().unwrap();
+        assert!(first.is_empty() || *first == line || first.starts_with("[run "));
+        assert!(text.ends_with(&entry(39)));
+        assert_eq!(logs.runs("p"), 40);
+        let shown = logs.text("p").unwrap();
+        assert!(shown.starts_with(t!("plugin-log-trimmed")));
+    }
+
+    /// 一次运行的输出过多时只保留末尾，写明省略的字节数，末行仍是结束方式。
+    #[test]
+    fn a_long_run_keeps_the_tail_of_its_output() {
+        let output = BackgroundOutput {
+            stdout: format!("first\n{}last\n", "y\n".repeat(LOG_LIMIT)),
+            stderr: "oops\n".into(),
+            failure: None,
+            exit: BackgroundExit::Code(2),
+        };
+        let now = SystemTime::now();
+        let text = entry_text("Build", (now, now), &output, &[]);
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[0].ends_with("] Build"));
+        let omitted = output.stdout.len() + "oops\n".len() - LOG_LIMIT / 2;
+        assert_eq!(lines[1], t!("plugin-log-omitted", bytes = omitted));
+        assert!(text.len() < LOG_LIMIT / 2 + 200);
+        assert!(text.contains("y\nlast\noops\n["));
+        let exit = exit_text(&BackgroundExit::Code(2));
+        assert!(lines.last().unwrap().ends_with(&exit));
+    }
+}

@@ -1,0 +1,96 @@
+//! 后台插件命令的运行状态、停止和输出记录。
+
+use std::time::{Duration, Instant};
+
+use winc_config::plugin::{ButtonLocation, Permission};
+
+use super::*;
+use crate::app::terminal::run::run_background;
+
+/// 按钮的命令找到需要的程序后在后台运行，运行时显示为可停止，再次按下会终止命令及其启动的
+/// 子进程，输出记录写明已停止。
+#[cfg(unix)]
+#[test]
+fn pressing_a_running_button_stops_the_command_and_logs_it() {
+    let dir = sample_folder("plugin-run-stop");
+    let plugins = dir.join("plugins");
+    let pid = dir.join("child.pid");
+    let script = format!("echo started; sleep 30 & echo $! > {}; wait", pid.display());
+    manifest(
+        &plugins,
+        "runs",
+        &format!(
+            r#"{{
+                "id":"runs","name":"Runs","version":"1.0.0","winc":">=0.2.0",
+                "permissions":["process"],
+                "requires":[{{"program":"sh"}}],
+                "contributes":{{
+                    "commands":[{{"id":"wait","title":"Wait","command":"sh",
+                                  "args":["-c","{script}"],"in":"background"}}],
+                    "buttons":[{{"command":"runs.wait","where":"toolbar","title":"Wait",
+                                 "icon":"winc:run"}}]
+                }}
+            }}"#
+        ),
+    );
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("runs".into(), true);
+    app.state
+        .approve_plugin("runs", "1.0.0", &[Permission::Process]);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(plugins, &[], || true))));
+    paint(&mut app);
+
+    // 按下按钮，找到 `sh` 后开始运行：按钮提示改为停止，插件设置页列出这次运行。
+    let bar = ButtonLocation::Toolbar;
+    app.run_plugin_button(bar, 0);
+    assert!(app.plugin_button_running(bar, 0));
+    let rect = app.plugin_button_rects(bar)[0].0;
+    let tip = t!("plugin-button-stop", title = "Wait");
+    assert_eq!(app.plugin_button_tooltip(bar, 0), Some((rect, tip)));
+    assert_eq!(app.settings.listed.plugin_runs[0].running.len(), 1);
+
+    let run = app.plugin_command_runs.background.pop_front().unwrap();
+    let tools = app.format.formatter.shell().clone();
+    let worker =
+        std::thread::spawn(move || run_background(&tools, run.entry, run.command, run.problems));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let child = loop {
+        let text = winc_backend::fs::read_to_string(&pid).unwrap_or_default();
+        if text.ends_with('\n') {
+            break text.trim().to_owned();
+        }
+        assert!(Instant::now() < deadline, "the command did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+
+    // 再次按下按钮停止运行，记录保留已有的输出并写明已停止。
+    app.run_plugin_button(bar, 0);
+    let done = worker.join().unwrap();
+    app.finish_background_plugin_command(done);
+    assert!(!app.plugin_button_running(bar, 0));
+    let runs = &app.settings.listed.plugin_runs[0];
+    assert!(runs.running.is_empty());
+    assert_eq!(runs.logged, 1);
+    let log = app.plugin_command_runs.logs.text("runs").unwrap();
+    assert!(log.contains("] Wait\nstarted\n"), "{log}");
+    assert!(log.ends_with(t!("plugin-log-stopped")), "{log}");
+
+    // 命令启动的子进程也已终止。
+    let alive = || {
+        std::process::Command::new("kill")
+            .args(["-0", &child])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while alive() {
+        assert!(
+            Instant::now() < deadline,
+            "the child process is still running"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    delete_for_test(&dir).unwrap();
+}
