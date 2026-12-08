@@ -31,9 +31,13 @@ struct PluginLog {
     last: u64,
 }
 
-/// 本窗口中各插件后台命令的输出记录，按插件标识区分。
+/// 本窗口中各插件后台命令的输出记录和打开着的记录标签，按插件标识区分。
 #[derive(Debug, Default)]
-pub(crate) struct PluginLogs(BTreeMap<String, PluginLog>);
+pub(crate) struct PluginLogs {
+    logs: BTreeMap<String, PluginLog>,
+    /// 各插件的记录标签的文档标识。标签关闭后仍留着，更新时找不到就不做事。
+    tabs: BTreeMap<String, DocumentId>,
+}
 
 /// 一次后台运行途中读到、尚未写入记录的输出：读取的线程存入，界面线程取走。
 #[derive(Debug, Clone, Default)]
@@ -198,7 +202,7 @@ impl PluginLogs {
     /// 记下插件 `plugin` 的运行 `run` 开始，在记录末尾写入开始一行 `line`，与之前的内容之间
     /// 空一行。
     pub(in crate::app) fn start(&mut self, plugin: &str, run: u64, line: &str) -> LogChange {
-        let log = self.0.entry(plugin.to_owned()).or_default();
+        let log = self.logs.entry(plugin.to_owned()).or_default();
         log.runs += 1;
         log.last = run;
         let mut more = String::new();
@@ -218,7 +222,7 @@ impl PluginLogs {
         text: &str,
         resumed: impl FnOnce() -> String,
     ) -> LogChange {
-        let log = self.0.entry(plugin.to_owned()).or_default();
+        let log = self.logs.entry(plugin.to_owned()).or_default();
         let mut more = String::new();
         if log.last != run {
             log.last = run;
@@ -236,12 +240,17 @@ impl PluginLogs {
 
     /// 返回插件 `plugin` 记录过几次运行。
     pub(in crate::app) fn runs(&self, plugin: &str) -> usize {
-        self.0.get(plugin).map_or(0, |log| log.runs)
+        self.logs.get(plugin).map_or(0, |log| log.runs)
+    }
+
+    /// 不再更新已不在插件列表中的插件的记录标签，`installed` 判断插件是否仍在列表中。
+    pub(in crate::app) fn forget_tabs(&mut self, installed: impl Fn(&str) -> bool) {
+        self.tabs.retain(|plugin, _| installed(plugin));
     }
 
     /// 返回插件 `plugin` 的全部记录，删去过最早的内容时开头说明这一点。没有记录时为 `None`。
     pub(in crate::app) fn text(&self, plugin: &str) -> Option<String> {
-        let log = self.0.get(plugin).filter(|log| !log.text.is_empty())?;
+        let log = self.logs.get(plugin).filter(|log| !log.text.is_empty())?;
         Some(match log.trimmed {
             true => format!("{}\n\n{}", t!("plugin-log-trimmed"), log.text),
             false => log.text.clone(),
@@ -287,6 +296,15 @@ impl App {
             || plugin.to_owned(),
             |installed| installed.name().to_owned(),
         )
+    }
+
+    /// 插件列表更新后，不再更新已不在列表中的插件的记录标签。
+    pub(in crate::app) fn forget_plugin_log_tabs(&mut self) {
+        let catalog = (self.plugins.as_ref()).and_then(|plugins| plugins.catalog.as_ref());
+        let installed: Vec<&str> = catalog
+            .map(|catalog| catalog.plugins.iter().filter_map(installed_id).collect())
+            .unwrap_or_default();
+        (self.plugin_command_runs.logs).forget_tabs(|plugin| installed.contains(&plugin));
     }
 
     /// 记下插件 `plugin` 的运行 `run`（命令标题为 `title`）开始，在输出记录中写入开始时间和
@@ -341,16 +359,21 @@ impl App {
 
     /// 按记录的变化 `change` 更新打开着的插件 `plugin` 的记录标签。
     fn show_plugin_log_change(&mut self, plugin: &str, change: LogChange) {
+        let Some(&tab) = self.plugin_command_runs.logs.tabs.get(plugin) else {
+            return;
+        };
         let title = t!("plugin-log-title", name = self.plugin_display_name(plugin));
         let refreshed = match change {
-            LogChange::Appended(more) => self.editor.refresh_output(&title, Some(&more), ""),
+            LogChange::Appended(more) => {
+                (self.editor).refresh_output_at(tab, &title, Some(&more), "")
+            }
             LogChange::Replaced => {
                 let text = self
                     .plugin_command_runs
                     .logs
                     .text(plugin)
                     .unwrap_or_default();
-                self.editor.refresh_output(&title, None, &text)
+                self.editor.refresh_output_at(tab, &title, None, &text)
             }
         };
         if refreshed {
@@ -364,7 +387,11 @@ impl App {
         let title = t!("plugin-log-title", name = self.plugin_display_name(plugin));
         let text = (self.plugin_command_runs.logs.text(plugin))
             .unwrap_or_else(|| t!("plugin-log-empty").to_owned());
-        self.editor.show_output(&title, &text);
+        let logs = &mut self.plugin_command_runs.logs;
+        let tab = self
+            .editor
+            .show_output_at(logs.tabs.get(plugin).copied(), &title, &text);
+        logs.tabs.insert(plugin.to_owned(), tab);
         self.focus = Focus::Editor;
         self.close_settings();
         self.relayout();
@@ -400,7 +427,7 @@ mod tests {
             .collect();
         assert!(matches!(changes[0], LogChange::Appended(_)));
         assert_eq!(changes[39], LogChange::Replaced);
-        let text = &logs.0["p"].text;
+        let text = &logs.logs["p"].text;
         assert!(text.len() <= LOG_LIMIT);
         assert!(text.len() > LOG_LIMIT - line.len() - 1);
         let first = text.lines().next().unwrap();

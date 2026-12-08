@@ -417,6 +417,74 @@ impl Editor {
         true
     }
 
+    /// 在文档标识为 `id` 的输出标签中显示 `text`，标题改为 `title`，并切换到该标签。`id` 为
+    /// `None` 或这个标签已关闭、已转为可编辑的文档时新建标签。返回标签的文档标识。
+    ///
+    /// 与 [`Editor::show_output`] 不同，不按标题查找标签，同名的输出标签互不影响。
+    pub fn show_output_at(
+        &mut self,
+        id: Option<DocumentId>,
+        title: &str,
+        text: &str,
+    ) -> DocumentId {
+        let existing = id.and_then(|id| self.output_index(id));
+        let index = match existing {
+            Some(index) => {
+                let slot = &mut self.documents[index];
+                let fresh = Document::output(slot.id, title, text);
+                replace_document(slot, fresh, self.file_associations.as_deref());
+                self.bring(index)
+            }
+            None => {
+                let id = self.allocate_id();
+                self.insert_tab(Document::output(id, title, text))
+            }
+        };
+        self.active = Some(index);
+        self.documents[index].id
+    }
+
+    /// 更新文档标识为 `id` 的输出标签，不切换标签：标题改为 `title`，`more` 有值时接在末尾
+    /// （光标和滚动位置不动），否则把内容换成 `text`。没有这个输出标签时不做事，返回是否有。
+    pub fn refresh_output_at(
+        &mut self,
+        id: DocumentId,
+        title: &str,
+        more: Option<&str>,
+        text: &str,
+    ) -> bool {
+        let Some(index) = self.output_index(id) else {
+            return false;
+        };
+        let slot = &mut self.documents[index];
+        match more {
+            Some(more) => {
+                if slot.title.as_deref() != Some(title) {
+                    slot.title = Some(title.to_owned());
+                }
+                slot.append_output(more);
+            }
+            None => {
+                let fresh = Document::output(slot.id, title, text);
+                replace_document(slot, fresh, self.file_associations.as_deref());
+            }
+        }
+        true
+    }
+
+    /// 返回文档标识为 `id` 的输出标签的序号，这个文档不是输出标签时为 `None`。
+    fn output_index(&self, id: DocumentId) -> Option<usize> {
+        self.documents.iter().position(|d| {
+            d.id == id
+                && !d.terminal
+                && d.path.is_none()
+                && d.title.is_some()
+                && d.reading.is_none()
+                && d.diff.is_none()
+                && d.log.is_none()
+        })
+    }
+
     /// 在只读的阅读标签中显示 `reading`，标签标题为 `title`，并切换到该标签。
     ///
     /// 已存在标题相同且没有对应文件的标签时，替换其内容而不新开标签。返回标签序号（从 0 起）。
