@@ -8,7 +8,7 @@ use super::*;
 use crate::app::terminal::run::run_background;
 
 /// 按钮的命令找到需要的程序后在后台运行，运行时显示为可停止，再次按下会终止命令及其启动的
-/// 子进程，输出记录写明已停止。
+/// 子进程。输出记录从开始运行起就可以打开，运行途中的输出随即写入，结束时写明已停止。
 #[cfg(unix)]
 #[test]
 fn pressing_a_running_button_stops_the_command_and_logs_it() {
@@ -50,6 +50,11 @@ fn pressing_a_running_button_stops_the_command_and_logs_it() {
     assert_eq!(app.plugin_button_tooltip(bar, 0), Some((rect, tip)));
     assert_eq!(app.settings.listed.plugin_runs[0].running.len(), 1);
 
+    // 开始运行时记录已有开始一行，「输出记录」一行计入这次运行。
+    assert_eq!(app.settings.listed.plugin_runs[0].logged, 1);
+    let log = app.plugin_command_runs.logs.text("runs").unwrap();
+    assert!(log.ends_with("] Wait"), "{log}");
+
     let run = app.plugin_command_runs.background.pop_front().unwrap();
     let tools = app.format.formatter.shell().clone();
     let worker =
@@ -64,7 +69,30 @@ fn pressing_a_running_button_stops_the_command_and_logs_it() {
         std::thread::sleep(Duration::from_millis(20));
     };
 
-    // 再次按下按钮停止运行，记录保留已有的输出并写明已停止。
+    // 运行途中读到的输出写入记录，此时打开的记录标签显示到这一行。
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        app.drain_plugin_output();
+        let log = app.plugin_command_runs.logs.text("runs").unwrap();
+        if log.ends_with("] Wait\nstarted") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{log}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    app.show_plugin_page_log(0);
+    let tab = |app: &App| {
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string()
+    };
+    assert!(tab(&app).ends_with("] Wait\nstarted"), "{}", tab(&app));
+
+    // 再次按下按钮停止运行，记录保留已有的输出并写明已停止，打开的标签随之更新。
     app.run_plugin_button(bar, 0);
     let done = worker.join().unwrap();
     app.finish_background_plugin_command(done);
@@ -75,6 +103,7 @@ fn pressing_a_running_button_stops_the_command_and_logs_it() {
     let log = app.plugin_command_runs.logs.text("runs").unwrap();
     assert!(log.contains("] Wait\nstarted\n"), "{log}");
     assert!(log.ends_with(t!("plugin-log-stopped")), "{log}");
+    assert_eq!(tab(&app), log);
 
     // 命令启动的子进程也已终止。
     let alive = || {
