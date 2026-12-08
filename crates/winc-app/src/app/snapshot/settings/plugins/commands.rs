@@ -6,6 +6,11 @@ use winc_editor::shell::BackgroundOutput;
 use super::*;
 
 fn enable(app: &mut App, dir: &Path, commands: &str) {
+    enable_with(app, dir, &format!(r#"{{"commands":{commands}}}"#));
+}
+
+/// 启用只有 `contributes` 的插件。
+fn enable_with(app: &mut App, dir: &Path, contributes: &str) {
     let root = dir.join("plugins");
     manifest(
         &root,
@@ -13,7 +18,7 @@ fn enable(app: &mut App, dir: &Path, commands: &str) {
         &format!(
             r#"{{
                 "id":"commands","name":"Commands","version":"1.0.0","winc":">=0.2.0",
-                "permissions":["process"],"contributes":{{"commands":{commands}}}
+                "permissions":["process"],"contributes":{contributes}
             }}"#
         ),
     );
@@ -340,5 +345,82 @@ fn nearest_lookups_in_flight_together_all_run() {
         .map(|run| program_args(&run.entry.config.command, "cargo").map(str::to_owned))
         .collect();
     assert_eq!(lines, [Some("clippy".to_owned()), Some("check".to_owned())]);
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
+fn a_printed_folder_opens_here_or_in_a_new_window_and_only_inside_the_working_directory() {
+    use crate::layout::PluginInputPart;
+    use crate::winc::{Request, Winc};
+
+    let dir = search_folder("plugin-open-folder");
+    let parent = dir.join("clones");
+    winc_backend::fs::create_dir_all(parent.join("repo")).unwrap();
+    winc_backend::fs::write(parent.join("notes.txt"), "").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&dir, parent.join("up")).unwrap();
+    let mut winc = Winc::new(None, None);
+    let key = winc.add_detached(blank_app(false));
+    enable_with(
+        winc.app(key),
+        &dir,
+        r#"{
+            "inputs":[{"key":"parent","title":"Parent","type":"folder"}],
+            "commands":[{"id":"clone","title":"Clone","command":"tool","cwd":"${input:parent}",
+                         "in":"background","output":"openFolder"}]
+        }"#,
+    );
+    let run = |winc: &mut Winc, stdout: &str| {
+        let app = winc.app(key);
+        assert!(app.run_plugin_command(0));
+        if let Some(dialog) = app.overlays.plugin_input.as_mut() {
+            dialog.focus = PluginInputPart::Field(0);
+            dialog.fields[0].text.set_text(parent.to_str().unwrap());
+            app.plugin_input_field_changed();
+            app.submit_plugin_input();
+        }
+        let cwd = &app.plugin_command_runs.background[0].entry.config.cwd;
+        assert_eq!(cwd.as_deref(), parent.to_str());
+        app.notices.take_text();
+        finish(app, stdout);
+        let notice = app.notices.take_text();
+        (notice, winc.settle_for_test().0)
+    };
+
+    // 没有打开文件夹：在本窗口打开最后一个非空行所指的文件夹。
+    let printed = format!(
+        "Cloning into 'repo'...\n{}\n\n",
+        parent.join("repo").display()
+    );
+    assert_eq!(run(&mut winc, &printed), (None, Vec::new()));
+    let repo = winc_config::files::canonicalize(parent.join("repo")).unwrap();
+    assert_eq!(winc.app(key).editor.root(), Some(repo.as_path()));
+
+    // 已经打开了文件夹：相对于工作目录的路径在新窗口中打开，本窗口不变。
+    let opened = (None, vec![Request::NewWindow(Some(parent.join("repo")))]);
+    assert_eq!(run(&mut winc, "repo"), opened);
+    assert_eq!(winc.app(key).editor.root(), Some(repo.as_path()));
+
+    let outside = |path: &str| t!("settings-plugin-command-output-folder-outside", path = path);
+    let missing = |path: &str| t!("settings-plugin-command-output-folder-missing", path = path);
+    let empty = t!("settings-plugin-command-output-folder-empty").to_owned();
+    let mut refused = vec![
+        ("..", outside("..")),
+        (dir.to_str().unwrap(), outside(dir.to_str().unwrap())),
+        ("notes.txt", missing("notes.txt")),
+        ("missing", missing("missing")),
+        (" \n", empty),
+    ];
+    if cfg!(unix) {
+        refused.push(("up", outside("up")));
+    }
+    for (printed, message) in refused {
+        assert_eq!(
+            run(&mut winc, printed),
+            (Some(message), Vec::new()),
+            "{printed}"
+        );
+    }
+    assert_eq!(winc.app(key).editor.root(), Some(repo.as_path()));
     delete_for_test(&dir).unwrap();
 }
