@@ -243,6 +243,43 @@ pub(in crate::app) fn provides(
             listed(tools.iter().map(String::as_str)),
         );
     }
+    // 插件为语言给出的编辑器默认值，以及默认在保存时运行的格式化。
+    let mut editor: Vec<String> = Vec::new();
+    let own = (plugin.definitions.iter())
+        .filter(|spec| !spec.editor.is_empty())
+        .map(|spec| spec.definition.name.clone());
+    let added = (plugin.languages.iter())
+        .filter(|files| !files.editor.is_empty())
+        .map(|files| language(&files.language));
+    for name in own.chain(added) {
+        if !editor.contains(&name) {
+            editor.push(name);
+        }
+    }
+    push(
+        editor.len(),
+        t!("settings-plugin-provides-editor", count = editor.len()),
+        listed(editor.iter().map(String::as_str)),
+    );
+    let mut saved: Vec<String> = Vec::new();
+    let on_save = (plugin.formatters.iter())
+        .filter(|tool| {
+            tool.platforms.contains(Platform::LOCAL) && tool.format_on_save == Some(true)
+        })
+        .map(|tool| language(&tool.language));
+    for name in on_save {
+        if !saved.contains(&name) {
+            saved.push(name);
+        }
+    }
+    push(
+        saved.len(),
+        t!(
+            "settings-plugin-provides-format-on-save",
+            count = saved.len()
+        ),
+        listed(saved.iter().map(String::as_str)),
+    );
     let defined: Vec<&str> = (plugin.definitions.iter())
         .map(|spec| spec.definition.name.as_str())
         .collect();

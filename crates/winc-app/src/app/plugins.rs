@@ -801,13 +801,6 @@ impl App {
                     let settings = secret_titles.join(t!("settings-list-separator"));
                     details.push(t!("settings-plugin-secrets", settings = settings));
                 }
-                let languages = self.editor_default_languages(manifest);
-                if !languages.is_empty() {
-                    details.push(t!(
-                        "settings-plugin-editor-defaults",
-                        languages = languages.join(t!("settings-list-separator"))
-                    ));
-                }
                 if let Some(duplicate) = &plugin.duplicate {
                     page.problems.push(duplicate.clone());
                 }

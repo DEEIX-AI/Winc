@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use winc_config::plugin::{EditorDefaults, Platform};
+use winc_config::plugin::EditorDefaults;
 use winc_editor::Document;
 use winc_syntax::Language;
 
@@ -56,13 +56,6 @@ pub(super) fn add(
     }
 }
 
-/// 返回插件 `plugin` 中可在本机运行、写了 `formatOnSave` 的格式化命令条目的语言标识。
-fn formatter_defaults(plugin: &Plugin) -> impl Iterator<Item = &str> {
-    (plugin.formatters.iter())
-        .filter(|tool| tool.platforms.contains(Platform::LOCAL) && tool.format_on_save.is_some())
-        .map(|tool| tool.language.as_str())
-}
-
 /// 语言是否指定了缩进单位。插件语言按清单和语法定义判断，内置语言的缩进单位与纯文本不同时
 /// 视为已指定。
 fn has_indent_unit(language: &Language, indented: &BTreeSet<&'static str>) -> bool {
@@ -104,37 +97,6 @@ impl App {
             self.relayout();
             self.request_redraw();
         }
-    }
-
-    /// 返回插件 `plugin` 给出了编辑器默认值的语言的显示名称，按清单中的顺序排列，不重复。
-    ///
-    /// 插件定义的语言用清单中的名称，其他语言按本窗口的语言查找名称，找不到时显示标识。
-    pub(super) fn editor_default_languages(&self, plugin: &Plugin) -> Vec<String> {
-        let defined = (plugin.definitions.iter())
-            .filter(|spec| !spec.editor.is_empty())
-            .map(|spec| spec.definition.id.as_str());
-        let added = (plugin.languages.iter())
-            .filter(|files| !files.editor.is_empty())
-            .map(|files| files.language.as_str());
-        let formatted = formatter_defaults(plugin);
-        let name = |id: &str| {
-            let own = plugin
-                .definitions
-                .iter()
-                .find(|spec| spec.definition.id == id);
-            match (own, self.editor.find_language(id)) {
-                (Some(spec), _) => spec.definition.name.clone(),
-                (None, Some(language)) => language.name.to_owned(),
-                (None, None) => id.to_owned(),
-            }
-        };
-        let mut names: Vec<String> = Vec::new();
-        for name in defined.chain(added).chain(formatted).map(name) {
-            if !names.contains(&name) {
-                names.push(name);
-            }
-        }
-        names
     }
 
     /// 当前文档是否自动换行。用户设置优先，没有设置时取文档语言的编辑器默认值。
