@@ -107,6 +107,11 @@ impl CatalogSnippets {
         self.entries.len()
     }
 
+    /// 片段文件中是否有名为 `name` 的片段。
+    pub(super) fn contains(&self, name: &str) -> bool {
+        self.entries.iter().any(|entry| entry.snippet.name == name)
+    }
+
     /// 返回片段适用的语言标识，按首次出现的顺序排列，`*` 表示所有语言。
     pub(super) fn languages(&self) -> Vec<&str> {
         let mut languages: Vec<&str> = Vec::new();

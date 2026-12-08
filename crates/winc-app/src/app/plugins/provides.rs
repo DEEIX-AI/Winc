@@ -1,6 +1,6 @@
 //! 插件提供的内容摘要：插件设置页「提供」一组与社区插件确认框列出的各类贡献及插件启动的程序。
 
-use winc_config::plugin::{KeybindingTarget, Permission, Tool};
+use winc_config::plugin::{KeybindingTarget, Menu, Permission, Tool};
 
 use super::*;
 use crate::layout::ProvidesLine;
@@ -38,31 +38,111 @@ fn program(tool: &Tool) -> String {
     name.to_owned()
 }
 
-/// 返回各语言的工具，写作「语言（程序）」。
-fn tools(tools: &[Tool], language: &dyn Fn(&str) -> String) -> Vec<String> {
-    (tools.iter())
-        .map(|tool| {
-            let name = language(&tool.language);
-            t!(
-                "settings-plugin-provides-tool",
-                language = name,
-                program = program(tool)
-            )
-        })
-        .collect()
+/// 查找插件条目所引用目标的显示名称：先查本插件的清单与资源，再查插件目录中的其他插件。
+struct Names<'a> {
+    plugin: &'a Plugin,
+    assets: &'a CatalogAssets,
+    others: &'a [InstalledPlugin],
 }
 
-/// 返回插件 `plugin` 提供的各类贡献及启动的程序，没有的种类不列出。启动的程序总是列出，没有
-/// 权限时说明插件不启动程序。`assets` 是读取插件目录时载入的主题与片段。
-pub(in crate::app) fn provides(plugin: &Plugin, assets: &CatalogAssets) -> Vec<ProvidesLine> {
-    let language = |id: &str| {
-        let own = (plugin.definitions.iter()).find(|spec| spec.definition.id == id);
-        match (own, winc_syntax::by_id(id)) {
-            (Some(spec), _) => spec.definition.name.clone(),
-            (None, Some(language)) => language.name.to_owned(),
-            (None, None) => id.to_owned(),
+impl Names<'_> {
+    /// 依次返回本插件和插件目录中清单可读的其他插件，以及各自载入的资源。
+    fn plugins(&self) -> impl Iterator<Item = (&Plugin, &CatalogAssets)> {
+        let others = (self.others.iter())
+            .filter_map(|installed| Some((installed.manifest.as_ref().ok()?, &*installed.assets)));
+        std::iter::once((self.plugin, self.assets)).chain(others)
+    }
+
+    /// 在标识以 `<插件标识>.` 开头的插件中查找目标 `id`：`find` 收到插件、资源和去掉前缀后
+    /// 的部分，返回第一个找到的结果。
+    fn owned<T>(
+        &self,
+        id: &str,
+        find: impl Fn(&Plugin, &CatalogAssets, &str) -> Option<T>,
+    ) -> Option<T> {
+        self.plugins().find_map(|(plugin, assets)| {
+            let own = id.strip_prefix(plugin.id.as_str())?.strip_prefix('.')?;
+            find(plugin, assets, own)
+        })
+    }
+
+    /// 返回语言 `id` 的名称：依次查本插件定义的语言、内置语言和其他插件定义的语言。都找不到
+    /// 时为标识本身，这样的语言在读取清单时已作为问题报告。
+    fn language(&self, id: &str) -> String {
+        let defined = |plugin: &Plugin| {
+            let spec = (plugin.definitions.iter()).find(|spec| spec.definition.id == id)?;
+            Some(spec.definition.name.clone())
+        };
+        defined(self.plugin)
+            .or_else(|| winc_syntax::by_id(id).map(|language| language.name.to_owned()))
+            .or_else(|| self.plugins().find_map(|(plugin, _)| defined(plugin)))
+            .unwrap_or_else(|| id.to_owned())
+    }
+
+    /// 返回菜单项 `menu` 在菜单中显示的文字：自身的标题，或所运行的命令、片段、对话框的标题。
+    /// 目标不存在时为 `None`，菜单中这一项同样没有文字。
+    fn menu(&self, menu: &Menu) -> Option<String> {
+        if let Some(title) = &menu.title {
+            return Some(title.clone());
         }
+        match &menu.target {
+            KeybindingTarget::Command(id) => self
+                .owned(id, |plugin, _, own| {
+                    let command = plugin.commands.iter().find(|command| command.id == own)?;
+                    Some(command.run.name.clone())
+                })
+                .or_else(|| {
+                    crate::keymap::Action::from_id(id).map(|action| action.title().to_owned())
+                }),
+            KeybindingTarget::NamedSnippet(id) => {
+                let id = id.strip_prefix("snippet:")?;
+                self.owned(id, |_, assets, name| {
+                    assets.snippets.contains(name).then(|| name.to_owned())
+                })
+            }
+            KeybindingTarget::Dialog(id) => {
+                let id = id.strip_prefix("dialog:")?;
+                self.owned(id, |plugin, _, own| {
+                    let dialog = plugin.dialogs.iter().find(|dialog| dialog.id == own)?;
+                    Some(dialog.title.clone())
+                })
+            }
+            KeybindingTarget::InlineSnippet(_) => None,
+        }
+    }
+
+    /// 返回各语言的工具，写作「语言（程序）」，取不到程序名时只写语言。
+    fn tools(&self, tools: &[Tool]) -> Vec<String> {
+        (tools.iter())
+            .map(|tool| {
+                let (language, program) = (self.language(&tool.language), program(tool));
+                match program.is_empty() {
+                    true => language,
+                    false => t!(
+                        "settings-plugin-provides-tool",
+                        language = language,
+                        program = program
+                    ),
+                }
+            })
+            .collect()
+    }
+}
+
+/// 返回插件 `plugin` 提供的各类贡献及启动的程序，没有的种类不列出，一类中没有可显示的名称时
+/// 只给出种类和数目。启动的程序总是列出，没有权限时说明插件不启动程序。`assets` 是读取插件
+/// 目录时载入的主题与片段，`others` 是插件目录中的全部插件，用于查找其他插件提供的目标。
+pub(in crate::app) fn provides(
+    plugin: &Plugin,
+    assets: &CatalogAssets,
+    others: &[InstalledPlugin],
+) -> Vec<ProvidesLine> {
+    let lookup = Names {
+        plugin,
+        assets,
+        others,
     };
+    let language = |id: &str| lookup.language(id);
     let mut lines = Vec::new();
     let mut push = |count: usize, label: String, value: String| {
         if count > 0 {
@@ -88,25 +168,13 @@ pub(in crate::app) fn provides(plugin: &Plugin, assets: &CatalogAssets) -> Vec<P
         listed(buttons),
     );
     let count = plugin.menus.len();
-    let menus = (plugin.menus.iter()).map(|menu| match (&menu.title, &menu.target) {
-        (Some(title), _) => title.as_str(),
-        (None, KeybindingTarget::Command(id)) => {
-            let own = id
-                .strip_prefix(plugin.id.as_str())
-                .and_then(|id| id.strip_prefix('.'));
-            let own = own.and_then(|own| plugin.commands.iter().find(|command| command.id == own));
-            match (own, crate::keymap::Action::from_id(id)) {
-                (Some(command), _) => command.run.name.as_str(),
-                (None, Some(action)) => action.title(),
-                (None, None) => id.as_str(),
-            }
-        }
-        (None, target) => target.id(),
-    });
+    let menus: Vec<String> = (plugin.menus.iter())
+        .filter_map(|menu| lookup.menu(menu))
+        .collect();
     push(
         count,
         t!("settings-plugin-provides-menus", count = count),
-        listed(menus),
+        listed(menus.iter().map(String::as_str)),
     );
     let count = plugin.keybindings.len();
     let keys: Vec<String> = (plugin.keybindings.iter())
@@ -167,11 +235,11 @@ pub(in crate::app) fn provides(plugin: &Plugin, assets: &CatalogAssets) -> Vec<P
             ),
         ),
     ] {
-        let names = tools(entries, &language);
+        let tools = lookup.tools(entries);
         push(
             entries.len(),
             label,
-            listed(names.iter().map(String::as_str)),
+            listed(tools.iter().map(String::as_str)),
         );
     }
     let defined: Vec<&str> = (plugin.definitions.iter())
@@ -262,6 +330,10 @@ pub(in crate::app) fn consent_detail(
     for line in lines {
         detail.push('\n');
         let (label, value) = (line.label.as_str(), line.value.as_str());
+        if value.is_empty() {
+            detail.push_str(label);
+            continue;
+        }
         detail.push_str(&t!(
             "settings-plugin-provides-line",
             label = label,
@@ -272,16 +344,25 @@ pub(in crate::app) fn consent_detail(
 }
 
 impl App {
+    /// 返回已安装插件 `installed` 提供的内容，插件设置页与社区插件确认框共用。清单无法读取时
+    /// 为空。
+    pub(super) fn plugin_provides_lines(&self, installed: &InstalledPlugin) -> Vec<ProvidesLine> {
+        let others = (self.plugins.as_ref())
+            .and_then(|plugins| plugins.catalog.as_ref())
+            .map_or(&[][..], |catalog| catalog.plugins.as_slice());
+        match &installed.manifest {
+            Ok(plugin) => provides(plugin, &installed.assets, others),
+            Err(_) => Vec::new(),
+        }
+    }
+
     /// 按插件清单重新列出各插件设置页「提供」一组的内容。
     pub(super) fn refresh_plugin_provides(&mut self) {
         let provides = (self.plugins.as_ref())
             .and_then(|plugins| plugins.catalog.as_ref())
             .map(|catalog| {
                 (catalog.plugins.iter())
-                    .map(|installed| match &installed.manifest {
-                        Ok(plugin) => provides(plugin, &installed.assets),
-                        Err(_) => Vec::new(),
-                    })
+                    .map(|installed| self.plugin_provides_lines(installed))
                     .collect()
             })
             .unwrap_or_default();
