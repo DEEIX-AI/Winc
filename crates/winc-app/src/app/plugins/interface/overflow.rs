@@ -132,3 +132,63 @@ impl App {
         frame.pixels_scaled(icon, pixels.width, pixels.height, &pixels.rgba, clip);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 返回排布中按钮的序号，「更多」按钮为 [`MORE_BUTTON`]。
+    fn indices(placement: &ToolbarPlacement) -> Vec<usize> {
+        placement.rects.iter().map(|&(_, index)| index).collect()
+    }
+
+    #[test]
+    fn toolbar_buttons_fold_from_the_left_and_the_rest_keep_their_place() {
+        let area = |w: f32| Rect::new(10.0, 0.0, w, 30.0);
+        let widths = [BUTTON, 60.0, BUTTON, 48.0, BUTTON, BUTTON];
+        let six: Vec<(usize, f32)> = widths.into_iter().enumerate().collect();
+
+        // 不超过四个且放得下时全部显示，没有「更多」按钮。
+        let four = place_toolbar(area(400.0), 24.0, &six[..4]);
+        assert_eq!(indices(&four), [0, 1, 2, 3]);
+        assert!(four.folded.is_empty());
+        let exact: f32 = six[..4].iter().map(|&(_, w)| w + TAB_GAP).sum::<f32>() - TAB_GAP;
+        let exact = place_toolbar(area(exact), 24.0, &six[..4]);
+        assert_eq!(indices(&exact), [0, 1, 2, 3]);
+
+        // 超过四个时显示前四个，其余收进「更多」菜单，「更多」按钮在显示的按钮左边。
+        let wide = place_toolbar(area(400.0), 24.0, &six);
+        assert_eq!(indices(&wide), [0, 1, 2, 3, MORE_BUTTON]);
+        assert_eq!(wide.folded, [4, 5]);
+        let more = wide.rects[4].0;
+        assert_eq!(more.right() + TAB_GAP, wide.rects[3].0.x);
+        assert_eq!(more.y, 3.0);
+
+        // 区域逐渐变窄时按钮从左端逐个收起，显示的按钮到右端的距离不变，排布不超出区域。
+        let offset = |placement: &ToolbarPlacement, w: f32, index: usize| {
+            let found = placement.rects.iter().find(|&&(_, i)| i == index);
+            area(w).right() - found.unwrap().0.x
+        };
+        let mut shown = 4;
+        for w in (0..=400).rev().map(|w| w as f32) {
+            let placement = place_toolbar(area(w), 24.0, &six);
+            let mut buttons = indices(&placement);
+            let has_more = buttons.last() == Some(&MORE_BUTTON);
+            buttons.retain(|&index| index != MORE_BUTTON);
+            assert!(buttons.len() <= shown, "{w}");
+            shown = buttons.len();
+            assert_eq!(buttons, (0..shown).collect::<Vec<_>>(), "{w}");
+            for &index in &buttons {
+                let kept = offset(&placement, w, index) == offset(&wide, 400.0, index);
+                assert!(kept, "{w}");
+            }
+            // 连「更多」按钮也放不下时不显示任何按钮。
+            assert_eq!(has_more, w >= BUTTON, "{w}");
+            let folded = if has_more { shown..6 } else { 0..0 };
+            assert_eq!(placement.folded, folded.collect::<Vec<_>>(), "{w}");
+            let inside = placement.rects.iter().all(|&(rect, _)| rect.x >= 10.0);
+            assert!(inside, "{w}");
+        }
+        assert_eq!(shown, 0);
+    }
+}
