@@ -32,6 +32,8 @@ pub struct Listed {
     pub(crate) community: CommunityView,
     /// 各插件设置页中「快捷键」一组列出的行。
     pub(crate) plugin_keys: Vec<PluginKeysListed>,
+    /// 插件设置页「需要的程序」一组列出的行，在后台查找后更新查找结果。
+    pub(crate) plugin_required: Option<RequiredListed>,
     /// 「快捷键冲突」一组列出的键：与 `Ctrl` 组合、Vim 有命令、编辑区也有快捷键的字符。Vim
     /// 模式关闭时为空，不列出这一组。
     pub vim_keys: Vec<char>,

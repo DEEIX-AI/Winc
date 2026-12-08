@@ -962,6 +962,7 @@ impl App {
                 return self.settings_reset(Setting::PluginValue(plugin, index, kind));
             }
             Setting::PluginKey(..) => return self.open_plugin_key(setting),
+            Setting::PluginRequired(..) => return self.settings_open_link(setting),
             Setting::PluginHeader(index) if !self.plugin_has_switch(index) => return,
             _ => {}
         }

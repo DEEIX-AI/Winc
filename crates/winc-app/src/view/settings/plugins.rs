@@ -1,5 +1,7 @@
 //! 已安装插件、插件设置和社区插件列表的绘制。
 
+mod required;
+
 use cpui_render::{Font, Frame, Rect};
 use winc_i18n::t;
 
@@ -58,6 +60,7 @@ pub(super) fn draw_plugin_row(
                 draw_details(app, frame, row.row, text, app.palette.warning, clip);
             }
         }
+        Setting::PluginRequired(..) => required::draw_required(app, frame, row, clip),
         Setting::PluginDetails(index) => {
             if let Some(text) = app.settings.listed.plugin_detail_text.get(index) {
                 draw_details(app, frame, row.row, text, app.palette.text_muted, clip);

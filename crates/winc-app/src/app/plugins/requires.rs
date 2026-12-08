@@ -1,5 +1,5 @@
-//! 插件需要的程序（`requires`）：在用户运行命令，以及将要使用插件的格式化、修复和语言服务器时
-//! 查找，找不到时提示。查找只确认程序或文件存在，不运行程序。
+//! 插件需要的程序（`requires`）：在用户运行命令、将要使用插件的格式化、修复和语言服务器，以及
+//! 打开插件页时查找，找不到时提示。查找只确认程序或文件存在，不运行程序。
 //!
 //! 命令在它运行的主机上查找（本机、WSL 发行版或远端主机），结果送回后按原来的目标和输入继续
 //! 运行。用户发起的运行每次都提示，保存时自动运行的命令和工具在本次会话中对每个程序和项目只
@@ -11,6 +11,8 @@ use winc_config::plugin::{Requirement, Wanted};
 use winc_editor::format::{Formatter, ProgramDirs, ToolPlace};
 
 use super::*;
+
+pub(in crate::app) mod page;
 
 /// 一项需要的程序，引用的设置已按当前值代入。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +116,8 @@ struct Pending {
 pub(crate) enum RequiresFound {
     /// 命令需要的程序：请求编号，以及第一个找不到的程序。
     Command(u64, Option<Need>),
+    /// 插件页列出的程序：请求编号，以及各项是否找到。
+    Page(u64, Vec<Option<bool>>),
 }
 
 /// 一个窗口中查找需要的程序的状态。
@@ -127,6 +131,8 @@ pub(in crate::app) struct RequireRuns {
     passed: Option<String>,
     /// 本次会话中已提示过的程序和项目，自动运行时不再提示。
     notified: BTreeSet<(String, Option<PathBuf>)>,
+    /// 插件页的查找。
+    page: page::PageLookup,
 }
 
 impl App {
@@ -205,7 +211,13 @@ impl App {
 
     /// 处理后台查找的结果，返回命令是否已继续运行或已提示。
     pub(in crate::app) fn receive_plugin_requires(&mut self, done: RequiresFound) -> bool {
-        let RequiresFound::Command(request, missing) = done;
+        let (request, missing) = match done {
+            RequiresFound::Command(request, missing) => (request, missing),
+            RequiresFound::Page(request, found) => {
+                self.plugin_page_requires_found(request, found);
+                return false;
+            }
+        };
         let runs = &mut self.plugin_command_runs.requires;
         let Some(at) = runs.pending.iter().position(|item| item.request == request) else {
             return false;

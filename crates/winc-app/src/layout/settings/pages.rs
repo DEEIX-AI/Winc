@@ -656,6 +656,7 @@ impl Setting {
             | S::PluginGlobalScope
             | S::PluginProject
             | S::PluginProblem(..)
+            | S::PluginRequired(..)
             | S::PluginDetails(_)
             | S::PluginValue(..)
             | S::PluginRememberedEmpty(_)

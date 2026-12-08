@@ -27,6 +27,7 @@ impl App {
         self.finish_plugin_page_navigation();
         self.settings_nav_into_view();
         self.refresh_plugin_reset_links();
+        self.look_up_plugin_requires(true);
     }
 
     pub(in crate::app) fn close_plugin_settings(&mut self) -> bool {
@@ -138,6 +139,7 @@ impl App {
                 .scroll
                 .min(self.settings_layout().max_scroll());
         }
+        self.look_up_plugin_requires(false);
     }
 
     pub(in crate::app) fn refresh_plugin_reset_links(&mut self) {
@@ -185,6 +187,9 @@ impl App {
                 Setting::PluginKey(..) if self.settings.listed.plugin_key_opens(setting) => {
                     items.push(setting);
                 }
+                Setting::PluginRequired(..) if self.plugin_required_url(setting).is_some() => {
+                    items.push(setting);
+                }
                 Setting::PluginRememberedEmpty(_)
                 | Setting::PluginRememberedValue(..)
                 | Setting::PluginValue(..)
@@ -223,6 +228,9 @@ impl App {
             if self.plugin_update_at(row, index, x, y) {
                 return Some(SettingsPart::PluginUpdate(index));
             }
+        }
+        if let Some(part) = self.plugin_required_link_at(row, x, y) {
+            return Some(part);
         }
         if self.settings.listed.plugin_key_opens(row.setting) {
             return Some(SettingsPart::Action(row.setting));

@@ -182,7 +182,7 @@ fn place_on<T>(map: &ToolTable<T>, id: &str, platform: Option<Platform>) -> Opti
 }
 
 /// 返回插件各工具 `localBin` 列出的目录的合集，没有工具列出时为 `None`。
-fn plugin_bins(plugin: &Plugin) -> Bins {
+pub(super) fn plugin_bins(plugin: &Plugin) -> Bins {
     let tools = (plugin.language_servers.iter())
         .chain(&plugin.formatters)
         .chain(&plugin.fixers);

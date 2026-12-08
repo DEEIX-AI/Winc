@@ -255,7 +255,8 @@ impl Setting {
             | Setting::PluginKeysNote(_)
             | Setting::PluginKey(..)
             | Setting::PluginProject
-            | Setting::PluginProblem(..) => SettingControl::Search,
+            | Setting::PluginProblem(..)
+            | Setting::PluginRequired(..) => SettingControl::Search,
             Setting::KeySearch | Setting::PluginSearch => SettingControl::Search,
             Setting::Version => SettingControl::Product,
             Setting::ThemePreview => SettingControl::Preview,

@@ -16,6 +16,7 @@ mod nav;
 mod pages;
 mod parts;
 mod plugins;
+mod required;
 pub(crate) use plugins::{
     CommunityPluginRow, CommunityView, PLUGIN_SETTING_INDENT, PluginInputsListed, PluginKeyLine,
     PluginKeysListed, PluginPageRow, PluginValueRow, plugin_check_rect, plugin_detail_lines,
@@ -29,6 +30,7 @@ pub use keys::*;
 pub use listed::*;
 pub use pages::*;
 pub use parts::*;
+pub(crate) use required::*;
 
 /// 一页中的一组设置项，共用一块底色，可以带标题。
 #[derive(Debug, Clone, PartialEq)]
@@ -409,6 +411,8 @@ pub enum Setting {
     PluginProject,
     /// 插件设置页中的一条问题说明。
     PluginProblem(usize, usize),
+    /// 插件设置页「需要的程序」一组中的一行（插件序号与行序号）。
+    PluginRequired(usize, usize),
     /// 插件设置页的详细说明。
     PluginDetails(usize),
     /// 插件设置所在的插件、设置序号与类型。
@@ -681,7 +685,7 @@ impl Setting {
                 return None;
             }
             S::PluginResetAll(_) | S::PluginGlobalScope | S::PluginProject => return None,
-            S::PluginProblem(..) | S::PluginValue(..) => return None,
+            S::PluginProblem(..) | S::PluginRequired(..) | S::PluginValue(..) => return None,
             S::PluginDetails(_) | S::PluginRememberedEmpty(_) => return None,
             S::PluginRememberedValue(..) | S::PluginEditInputs(_) => return None,
             S::PluginForgetInputs(_) | S::PluginUpdateAll => return None,
@@ -883,6 +887,7 @@ impl Setting {
             Setting::PluginGlobalScope => t!("settings-plugin-global-scope"),
             Setting::PluginProject => t!("settings-plugin-project-none"),
             Setting::PluginProblem(..) => t!("settings-plugin-problems"),
+            Setting::PluginRequired(..) => t!("settings-plugin-required"),
             Setting::PluginRememberedEmpty(_) => t!("settings-plugin-remembered-empty"),
             Setting::PluginRememberedValue(..) => t!("settings-plugin-remembered-title"),
             Setting::PluginEditInputs(_) => t!("settings-plugin-remembered-edit"),

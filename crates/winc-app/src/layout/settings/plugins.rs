@@ -147,6 +147,7 @@ impl Listed {
                     .collect(),
             });
         }
+        sections.extend(self.plugin_required_section(plugin));
         // 没有设置项的插件不显示「全局设置」一组。
         if self
             .plugin_values
@@ -523,6 +524,7 @@ impl Listed {
                         + 16.0,
                 )
             }
+            Setting::PluginRequired(..) => self.plugin_required_height(setting, row, measure),
             Setting::PluginValue(..) => {
                 let value = self.plugin_value(setting)?;
                 let checks = match value.checks {
