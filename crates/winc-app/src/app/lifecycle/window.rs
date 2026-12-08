@@ -893,6 +893,16 @@ impl App {
         drawn
     }
 
+    /// 立即同步绘制一帧，不等待下一轮事件循环，画法与平常的一帧相同（见 `App::prepare_frame`）。
+    pub(in crate::app) fn paint_now(&mut self) {
+        self.prepare_frame();
+        if let Some(mut renderer) = self.frame.renderer.take() {
+            self.declare_base(&mut renderer);
+            self.draw_scrolled(&mut renderer);
+            self.frame.renderer = Some(renderer);
+        }
+    }
+
     /// 绘制一帧并提交。
     ///
     /// 窗口看不见时跳过绘制；当前标签还在后台读取时保留上一帧；绘制后重新判断悬停目标，
