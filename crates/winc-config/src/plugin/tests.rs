@@ -1,6 +1,7 @@
 use super::*;
 
 pub(crate) mod expect;
+mod flags;
 mod formats;
 mod manifest;
 

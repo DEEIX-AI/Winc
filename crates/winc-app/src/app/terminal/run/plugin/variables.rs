@@ -490,4 +490,102 @@ mod tests {
             ["before", "/work/a file.txt", "/work/o'brien.txt", "after"]
         );
     }
+
+    #[test]
+    fn whole_references_expand_to_separate_words_in_every_shell() {
+        let items = |reference: Reference<'_>| match reference {
+            Reference::Setting("opt") => Some(vec!["-O2".to_owned(), "it's x".to_owned()]),
+            Reference::Input("off") => Some(Vec::new()),
+            _ => None,
+        };
+        let get = |reference: Reference<'_>| match reference {
+            Reference::Context(_) => Some("/a b/c.c".to_owned()),
+            _ => None,
+        };
+        let line = "cc ${setting:opt} ${input:off} ${file:path}";
+        for (kind, expected) in [
+            (ShellKind::Posix, r"cc '-O2' 'it'\''s x'  '/a b/c.c'"),
+            (ShellKind::Wsl, r"cc '-O2' 'it'\''s x'  '/a b/c.c'"),
+            (ShellKind::Fish, r"cc '-O2' 'it\'s x'  '/a b/c.c'"),
+            (ShellKind::Nu, r#"cc "-O2" "it's x"  "/a b/c.c""#),
+            (ShellKind::PowerShell, "cc '-O2' 'it''s x'  '/a b/c.c'"),
+            (ShellKind::Cmd, r#"cc "-O2" "it's x"  "/a b/c.c""#),
+        ] {
+            let command = shell_command(line, kind, (get, items), std::iter::empty());
+            assert_eq!(command.as_deref(), Ok(expected), "{kind:?}");
+        }
+        let unsafe_opt = Err(Unresolved::Unsafe("${setting:opt}".into()));
+        for line in [
+            "cc -x${setting:opt}",
+            r#"cc "${setting:opt}""#,
+            r"cc \${setting:opt}",
+        ] {
+            let command = shell_command(line, ShellKind::Posix, (get, items), std::iter::empty());
+            assert_eq!(command, unsafe_opt, "{line}");
+        }
+        let command = shell_command(
+            "${input:off} cc",
+            ShellKind::Posix,
+            (get, items),
+            std::iter::empty(),
+        );
+        assert_eq!(command.as_deref(), Ok(" cc"));
+
+        let run = RunConfig {
+            name: "Build".into(),
+            command: "cc".into(),
+            args: ["${setting:opt}", "${input:off}", "-x${file:path}"]
+                .map(Into::into)
+                .into(),
+            cwd: None,
+            env: Vec::new(),
+        };
+        // 直接启动、写成 WSL 或 SSH 中 shell 的一个词，以及经 shell 运行时，展开的各项都是参数。
+        for (shell, spawned, kind) in [
+            (false, true, ShellKind::Posix),
+            (false, false, ShellKind::Wsl),
+            (false, false, ShellKind::PowerShell),
+            (true, false, ShellKind::PowerShell),
+        ] {
+            let resolved = resolve(
+                (&run, shell, spawned),
+                Path::new("/work"),
+                kind,
+                (get, items),
+                (None, None, None),
+                std::iter::empty(),
+                |_| None,
+            );
+            assert_eq!(resolved.unwrap().args, ["-O2", "it's x", "-x/a b/c.c"]);
+        }
+        let percent = |_: Reference<'_>| Some(vec!["%PATH%".to_owned()]);
+        let resolved = resolve(
+            (&run, true, false),
+            Path::new("/work"),
+            ShellKind::Cmd,
+            (get, percent),
+            (None, None, None),
+            std::iter::empty(),
+            |_| None,
+        );
+        assert_eq!(resolved, Err(Unresolved::Unsafe("${setting:opt}".into())));
+        // 经 PowerShell 交给外部程序时，展开的参数同样不能含有双引号，直接启动时不受限制。
+        let quote = |_: Reference<'_>| Some(vec![r#"a"b"#.to_owned()]);
+        for spawned in [false, true] {
+            let resolved = resolve(
+                (&run, false, spawned),
+                Path::new("/work"),
+                ShellKind::PowerShell,
+                (get, quote),
+                (None, None, None),
+                std::iter::empty(),
+                |_| None,
+            );
+            let expected = [r#"a"b"#, r#"a"b"#, "-x/a b/c.c"];
+            match spawned {
+                false => assert_eq!(resolved, Err(Unresolved::Unsafe("${setting:opt}".into()))),
+                true => assert_eq!(resolved.unwrap().args, expected),
+            }
+        }
+    }
 }

@@ -8,6 +8,7 @@ mod confirm;
 mod dialogs;
 mod docs;
 mod editor_defaults;
+mod flags;
 mod git;
 mod github;
 mod highlighting;

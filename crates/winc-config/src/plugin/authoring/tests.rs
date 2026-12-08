@@ -111,7 +111,9 @@ fn completion_offers_only_what_is_valid_at_the_caret() {
         [
             "default",
             "description",
+            "flag",
             "key",
+            "offFlag",
             "remember",
             "required",
             "title"
