@@ -905,11 +905,14 @@ impl Reason {
                 )
             }
             Self::Uncovered(program) => {
-                t!(
-                    "config-plugin-uncovered",
-                    key = key,
-                    value = quoted(program)
-                )
+                let value = quoted(program);
+                if super::permissions::valid_name(program) {
+                    t!("config-plugin-uncovered", key = key, value = value)
+                } else if program.contains("${setting:") {
+                    t!("config-plugin-uncovered-setting", key = key, value = value)
+                } else {
+                    t!("config-plugin-uncovered-path", key = key, value = value)
+                }
             }
             Self::UncoveredLine => t!("config-plugin-uncovered-line", key = key),
             Self::InvocationOnlyDirect(program) => t!(
