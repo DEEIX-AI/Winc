@@ -8,21 +8,54 @@ use super::*;
 /// 卡片的角接近直角；取一半时为 4，仍能看出圆角。
 const MIN_CONCENTRIC: f32 = 0.5;
 
+/// Linux 无系统标题栏窗口未最大化、非全屏时的圆角半径（逻辑像素），与 Windows 11 和 KDE Breeze 一致。
+#[cfg(all(unix, not(target_os = "macos")))]
+const LINUX_CORNER_RADIUS: f32 = 8.0;
+
 impl App {
     /// 按系统窗口更新 `WindowState::corner_radii`；全屏时窗口没有圆角。
     ///
     /// 在窗口创建、大小改变（含最大化、贴靠与全屏的切换）和窗口装饰改变时调用。
     pub(in crate::app) fn sync_window_corners(&mut self) {
-        self.window.corner_radii = match &self.window.handle {
-            Some(_) if self.window.fullscreen => [0.0; 4],
-            #[cfg(windows)]
-            Some(window) => {
-                [crate::windows::corner_radius(window, self.window.corners_supported); 4]
-            }
-            #[cfg(target_os = "macos")]
-            Some(window) => crate::macos::window_corner_radii(window),
-            _ => [0.0; 4],
-        };
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            let is_wayland = self.window.handle.as_ref().is_some_and(|w| {
+                matches!(
+                    w.window_handle().map(|h| h.as_raw()),
+                    Ok(RawWindowHandle::Wayland(_))
+                )
+            });
+            let rounded = is_wayland
+                && self.window.controls
+                && !self.window.fullscreen
+                && !self.window_maximized()
+                && self.config.ui_background_image.is_none();
+            let active = if let Some(renderer) = self.frame.renderer.as_mut() {
+                renderer.set_transparent(rounded);
+                rounded && renderer.is_transparent()
+            } else {
+                false
+            };
+            self.window.corner_radii = if active {
+                [LINUX_CORNER_RADIUS; 4]
+            } else {
+                [0.0; 4]
+            };
+        }
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        {
+            self.window.corner_radii = match &self.window.handle {
+                Some(_) if self.window.fullscreen => [0.0; 4],
+                #[cfg(windows)]
+                Some(window) => {
+                    [crate::windows::corner_radius(window, self.window.corners_supported); 4]
+                }
+                #[cfg(target_os = "macos")]
+                Some(window) => crate::macos::window_corner_radii(window),
+                _ => [0.0; 4],
+            };
+        }
     }
 
     /// 返回卡片 `card` 四角的圆角半径（逻辑像素，顺序为左上、右上、右下、左下）。

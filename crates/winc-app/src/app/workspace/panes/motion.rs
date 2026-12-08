@@ -33,8 +33,7 @@ impl App {
         self.declare_base(&mut renderer);
         let scrolled = self.begin_scroll_frame();
         let mut before = None;
-        renderer.draw(|frame| {
-            crate::view::draw(self, frame);
+        self.draw_window_frame(&mut renderer, |frame| {
             before = Some(frame.capture(card));
         });
         self.end_scroll_frame(scrolled);

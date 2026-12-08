@@ -873,9 +873,42 @@ impl App {
     /// 返回是否画成。
     pub(in crate::app) fn draw_scrolled(&mut self, renderer: &mut FrameRenderer) -> bool {
         let scrolled = self.begin_scroll_frame();
-        let drawn = renderer.draw(|frame| view::draw(self, frame));
+        let drawn = self.draw_window_frame(renderer, |_| {});
         self.end_scroll_frame(scrolled);
         drawn
+    }
+
+    /// 用 `renderer` 绘制一帧完整窗口内容（透明圆角窗口以 `Frame::within_rounded` 裁切四角），
+    /// 并在 `view::draw` 之后、恢复圆角之前调用 `after_view`。
+    pub(in crate::app) fn draw_window_frame(
+        &mut self,
+        renderer: &mut FrameRenderer,
+        mut after_view: impl FnMut(&mut cpui_render::Frame<'_>),
+    ) -> bool {
+        let transparent = renderer.is_transparent();
+        let zoom = self.zoom();
+        let radii = self.window.corner_radii.map(|r| r / zoom);
+        renderer.draw(|frame| {
+            if transparent && radii.iter().any(|&r| r > 0.0) {
+                frame.within_rounded(
+                    self.layout.window,
+                    radii,
+                    (0, 0),
+                    (0, 0, i32::MAX, i32::MAX),
+                    |frame| {
+                        frame.rect(self.layout.window, self.palette.frame_bg);
+                        view::draw(self, frame);
+                        after_view(frame);
+                    },
+                );
+            } else {
+                if transparent {
+                    frame.rect(self.layout.window, self.palette.frame_bg);
+                }
+                view::draw(self, frame);
+                after_view(frame);
+            }
+        })
     }
 
     /// 绘制一帧并提交。
