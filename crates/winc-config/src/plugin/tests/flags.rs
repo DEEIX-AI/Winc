@@ -1,4 +1,4 @@
-//! 作为整个参数引用的布尔开关：解析、引用位置与权限。
+//! 作为整个参数引用的布尔开关与多选：解析、引用位置与权限。
 
 use super::super::authoring::check;
 use super::super::issue::{Expected, Issue, Reason};
@@ -266,4 +266,226 @@ fn an_empty_choice_drops_only_whole_arguments() {
     assert_eq!(std.arguments(&empty), Some(Vec::new()));
     assert_eq!(std.arguments(&Json::String("c11".to_owned())), None);
     assert!(!std.whole_only());
+}
+
+const LISTS: &str = r#"
+    {"key":"warn","title":"Warn","type":"flags","default":["-Wextra","-Wall"],
+     "options":["-Wall","-Wextra","-Werror"],"optionLabels":["All","Extra","Errors"]},
+    {"key":"name","title":"Name","type":"string","default":"a"}"#;
+
+const LIST_INPUTS: &str = r#"
+    {"key":"extra","title":"Extra","type":"flags","default":"${setting:warn}",
+     "options":["-Wall","-Wextra","-Werror"]},
+    {"key":"more","title":"More","type":"flags","options":["-v","-q"]}"#;
+
+/// 由不重复的字符串组成的 JSON 数组。
+fn strings(items: &[&str]) -> Json {
+    Json::Array(
+        items
+            .iter()
+            .map(|item| Json::String((*item).to_owned()))
+            .collect(),
+    )
+}
+
+#[test]
+fn flags_parse_and_expand_in_options_order() {
+    let text = manifest("[]", LISTS, LIST_INPUTS, "");
+    let plugin = Plugin::parse(&text, "0.2.500").unwrap();
+    assert_eq!(plugin.problems, Vec::<String>::new());
+    let warn = &plugin.settings[0];
+    assert_eq!(warn.kind, SettingType::Flags);
+    assert_eq!(warn.default, strings(&["-Wall", "-Wextra"]));
+    assert!(warn.whole_only());
+    let picked = warn.arguments(&strings(&["-Werror", "-Wall"]));
+    assert_eq!(picked, Some(vec!["-Wall".to_owned(), "-Werror".to_owned()]));
+    assert_eq!(warn.arguments(&strings(&[])), Some(Vec::new()));
+    assert!(warn.accepts(&strings(&["-Werror"])));
+    assert!(!warn.accepts(&strings(&["-Wall", "-Wall"])));
+    assert!(!warn.accepts(&strings(&["-Wnope"])));
+    assert!(!warn.accepts(&Json::String("-Wall".to_owned())));
+
+    let extra = &plugin.inputs[0];
+    assert!(extra.whole_only());
+    let setting = |_: &str| Some(r#"["-Werror"]"#.to_owned());
+    let resolved = extra.resolve_default(setting, |text| text.to_owned());
+    assert_eq!(resolved, Some(strings(&["-Werror"])));
+    let more = &plugin.inputs[1];
+    assert_eq!(more.default, None);
+    assert_eq!(
+        more.arguments(&strings(&["-q", "-v"])),
+        Some(vec!["-v".into(), "-q".into()])
+    );
+}
+
+#[test]
+fn flags_reject_bad_options_defaults_and_conditions() {
+    let many: Vec<String> = (0..=MAX_FLAG_ITEMS).map(|n| format!(r#""-{n}""#)).collect();
+    let many = format!(r#""default":[],"options":[{}]"#, many.join(","));
+    let options = |list: &str| format!(r#""default":[],"options":{list}"#);
+    for (fields, issue) in [
+        (
+            r#""default":[]"#.to_owned(),
+            Issue::from(Reason::Missing("options")),
+        ),
+        (options("[]"), Issue::from(Reason::Empty).at("options")),
+        (
+            many,
+            Issue::from(Reason::TooMany(MAX_FLAG_ITEMS)).at("options"),
+        ),
+        (
+            options(r#"["-a",""]"#),
+            Issue::from(Reason::Empty).index(1).at("options"),
+        ),
+        (
+            options(r#"["-a",3]"#),
+            Issue::from(Reason::Type(Expected::String))
+                .index(1)
+                .at("options"),
+        ),
+        (
+            options(r#"["-a","-a"]"#),
+            Issue::from(Reason::Duplicate(r#""-a""#.to_owned()))
+                .index(1)
+                .at("options"),
+        ),
+        (
+            options(r#"["-I${file:dir}"]"#),
+            Issue::from(Reason::FlagVariable("${file:dir}".to_owned()))
+                .index(0)
+                .at("options"),
+        ),
+        (
+            r#""options":["-a"]"#.to_owned(),
+            Issue::from(Reason::Missing("default")),
+        ),
+        (
+            r#""default":"-a","options":["-a"]"#.to_owned(),
+            Issue::from(Reason::Type(Expected::Strings)).at("default"),
+        ),
+        (
+            r#""default":["-b"],"options":["-a"]"#.to_owned(),
+            Issue::from(Reason::NotAnOption(
+                r#""-b""#.to_owned(),
+                vec!["-a".to_owned()],
+            ))
+            .at("default"),
+        ),
+        (
+            r#""default":["-a","-a"],"options":["-a"]"#.to_owned(),
+            Issue::from(Reason::Duplicate(r#""-a""#.to_owned())).at("default"),
+        ),
+        (
+            r#""default":[],"options":["-a"],"flag":"-x""#.to_owned(),
+            Issue::from(Reason::NotForType("flags".to_owned())).at("flag"),
+        ),
+    ] {
+        let settings = format!(r#"{{"key":"x","title":"X","type":"flags",{fields}}}"#);
+        let plugin = Plugin::parse(&manifest("[]", &settings, "", ""), "0.2.500").unwrap();
+        assert!(plugin.settings.is_empty(), "{fields}");
+        assert_eq!(
+            plugin.problems,
+            [expect::named("settings", 1, "x", issue)],
+            "{fields}"
+        );
+    }
+    for (fields, issue) in [
+        (
+            r#""default":"${setting:name}""#,
+            Issue::from(Reason::DefaultSetting("name".to_owned())).at("default"),
+        ),
+        (
+            r#""default":["-z"]"#,
+            Issue::from(Reason::NotAnOption(
+                r#""-z""#.to_owned(),
+                vec!["-a".to_owned()],
+            ))
+            .at("default"),
+        ),
+    ] {
+        let inputs =
+            format!(r#"{{"key":"x","title":"X","type":"flags","options":["-a"],{fields}}}"#);
+        let plugin = Plugin::parse(&manifest("[]", LISTS, &inputs, ""), "0.2.500").unwrap();
+        assert!(plugin.inputs.is_empty(), "{fields}");
+        assert_eq!(
+            plugin.problems,
+            [expect::named("inputs", 1, "x", issue)],
+            "{fields}"
+        );
+    }
+
+    // 条件比较单个取值，读取多选的条件是清单错误。
+    let condition = |key: &str| Issue::from(Reason::FlagsCondition(key.to_owned()));
+    let commands = r#"{"id":"c","title":"C","in":"terminal","command":"cc",
+        "when":{"settings":{"warn":["-Wall"]}}}"#;
+    let plugin = Plugin::parse(&manifest(r#"["process"]"#, LISTS, "", commands), "0.2.500");
+    let issue = condition("warn").at("warn").at("settings").at("when");
+    let expected = expect::named("commands", 1, "c", issue);
+    assert_eq!(plugin.unwrap().problems, [expected]);
+    for key in ["warn", "extra"] {
+        let text = format!(
+            r#"{{"id":"acme.cc","name":"CC","version":"1.0.0","winc":">=0.2.0",
+            "contributes":{{"settings":[{LISTS}],"inputs":[{LIST_INPUTS}],
+            "dialogs":[{{"id":"main","title":"Main","fields":["warn","extra",
+              {{"key":"name","when":{{"values":{{"{key}":["-Wall"]}}}}}}],
+              "footer":{{"right":[{{"action":"apply"}}]}}}}]}}}}"#
+        );
+        let plugin = Plugin::parse(&text, "0.2.500").unwrap();
+        assert!(plugin.dialogs.is_empty(), "{key}");
+        let issue = condition(key)
+            .at(key)
+            .at("values")
+            .at("when")
+            .index(2)
+            .at("fields");
+        assert_eq!(
+            plugin.problems,
+            [expect::named("dialogs", 1, "main", issue)],
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn flags_stand_alone_in_args_and_shell_words() {
+    let parse = |command: &str| {
+        let command = format!(r#"{{"id":"c","title":"C","in":"terminal",{command}}}"#);
+        let text = manifest(r#"["process"]"#, LISTS, LIST_INPUTS, &command);
+        Plugin::parse(&text, "0.2.500").unwrap()
+    };
+    for command in [
+        r#""command":"cc","shell":false,"args":["${setting:warn}","${input:extra}","a.c"]"#,
+        r#""command":"cc ${setting:warn} ${input:more} a.c""#,
+    ] {
+        let plugin = parse(command);
+        assert_eq!(plugin.problems, Vec::<String>::new(), "{command}");
+    }
+    let warn = "${setting:warn}";
+    let extra = "${input:extra}";
+    for (command, issue) in [
+        (
+            r#""command":"cc","args":["-x${setting:warn}"]"#,
+            whole(warn).index(0).at("args"),
+        ),
+        (
+            r#""command":"cc '${input:extra}'""#,
+            whole(extra).at("command"),
+        ),
+        (
+            r#""command":"cc","env":{"W":"${setting:warn}"}"#,
+            whole(warn).at("W").at("env"),
+        ),
+        (
+            r#""command":"cc","cwd":"${input:extra}""#,
+            whole(extra).at("cwd"),
+        ),
+    ] {
+        let plugin = parse(command);
+        assert!(plugin.commands.is_empty(), "{command}");
+        assert_eq!(
+            plugin.problems,
+            [expect::named("commands", 1, "c", issue)],
+            "{command}"
+        );
+    }
 }

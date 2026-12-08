@@ -46,6 +46,8 @@ const SAMPLE: &str = r##"{
       {"key": "config", "title": "Config", "type": "file", "default": "", "placeholder": "p",
         "extensions": ["toml"]},
       {"key": "out", "title": "Out", "type": "folder", "default": "", "placeholder": "p"},
+      {"key": "warn", "title": "Warn", "type": "flags", "default": ["-Wall"],
+        "options": ["-Wall", "-Wextra"], "optionLabels": ["All", "Extra"]},
       {"key": "token", "title": "Token", "type": "secret", "placeholder": "p",
         "pattern": "^.+$", "patternMessage": "m"}
     ],
@@ -62,6 +64,8 @@ const SAMPLE: &str = r##"{
       {"key": "source", "title": "Source", "type": "file", "extensions": ["rs"],
         "default": ["src/main.rs", "src/bin/*.rs"], "required": false},
       {"key": "dir", "title": "Dir", "type": "folder"},
+      {"key": "extra", "title": "Extra", "type": "flags", "default": "${setting:warn}",
+        "options": ["-Wall", "-Wextra"], "optionLabels": ["All", "Extra"]},
       {"key": "dest", "title": "Dest", "type": "saveFile", "extensions": ["txt"]},
       {"key": "password", "title": "Password", "type": "secret", "remember": false,
         "placeholder": "p", "pattern": "^.+$", "patternMessage": "m"}
