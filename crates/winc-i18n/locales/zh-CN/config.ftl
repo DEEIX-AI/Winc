@@ -99,6 +99,7 @@ config-label-contrast = 对比度
 config-plugin-invalid = 插件字段无效：{ $field }
 config-plugin-entry = { $field }[{ $index }]：{ $reason }
 config-plugin-entry-named = { $field }[{ $index }]（{ $name }）：{ $reason }
+config-plugin-in-file = { $file }：{ $reason }
 config-plugin-key = 「{ $key }」
 config-plugin-the-entry = 条目
 config-plugin-list-separator = 、

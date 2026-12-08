@@ -206,7 +206,11 @@ impl Plugin {
                 [issue::Step::Key(top), issue::Step::Index(_), ..] if top == "requires" => {
                     found.message.clone()
                 }
-                _ => format!("{}: {}", authoring::MANIFEST_FILE, found.message),
+                _ => winc_i18n::t!(
+                    "config-plugin-in-file",
+                    file = authoring::MANIFEST_FILE,
+                    reason = found.message.as_str()
+                ),
             })
             .collect();
         Ok((plugin, report))

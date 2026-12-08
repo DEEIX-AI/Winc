@@ -99,6 +99,7 @@ config-label-contrast = contrast
 config-plugin-invalid = Invalid plugin field: { $field }
 config-plugin-entry = { $field }[{ $index }]: { $reason }
 config-plugin-entry-named = { $field }[{ $index }] ({ $name }): { $reason }
+config-plugin-in-file = { $file }: { $reason }
 config-plugin-key = "{ $key }"
 config-plugin-the-entry = the entry
 config-plugin-list-separator = {", "}
