@@ -337,8 +337,8 @@ fn nearest_lookups_in_flight_together_all_run() {
         assert!(app.receive_plugin_nearest(done));
     }
     let lines: Vec<_> = (app.plugin_command_runs.background.iter())
-        .map(|run| run.entry.config.command.clone())
+        .map(|run| program_args(&run.entry.config.command, "cargo").map(str::to_owned))
         .collect();
-    assert_eq!(lines, ["cargo clippy", "cargo check"]);
+    assert_eq!(lines, [Some("clippy".to_owned()), Some("check".to_owned())]);
     delete_for_test(&dir).unwrap();
 }

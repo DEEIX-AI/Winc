@@ -58,6 +58,18 @@ fn show_row(app: &mut App, setting: Setting) {
     app.settings_scroll_by(layout.body.y + layout.body.h / 2.0 - midpoint);
 }
 
+/// 返回终端命令行 `line` 中程序 `program` 之后的参数部分，开头不是该程序时返回 `None`。
+///
+/// Windows 上程序部分是 PowerShell 按完整路径调用 `<program>.exe` 的写法，以 ` ) ` 结束。
+fn program_args<'a>(line: &'a str, program: &str) -> Option<&'a str> {
+    if cfg!(windows) {
+        let (head, args) = line.split_once(" ) ")?;
+        head.contains(&format!("'{program}.exe'")).then_some(args)
+    } else {
+        line.strip_prefix(program)?.strip_prefix(' ')
+    }
+}
+
 fn plugin_has_problem(app: &App, index: usize, text: &str) -> bool {
     app.settings.listed.plugin_details_page[index]
         .problems

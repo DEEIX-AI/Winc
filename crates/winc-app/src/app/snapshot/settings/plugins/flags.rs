@@ -77,7 +77,8 @@ fn whole_arguments_expand_in_the_preview_and_the_run() {
     let runs = app.terminal.queued_run_configs();
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].args, ["a b"]);
-    assert_eq!(runs[0].command.replace(['\'', '"'], ""), "cc -O2  -o out");
+    let args = program_args(&runs[0].command, "cc").unwrap();
+    assert_eq!(args.replace(['\'', '"'], ""), "-O2  -o out");
     delete_for_test(&dir).unwrap();
 
     let dir = search_folder("plugin-boolean-off-flags");
@@ -165,8 +166,8 @@ fn flags_expand_in_options_order_in_shell_and_direct_runs() {
     app.submit_plugin_input();
     let runs = app.terminal.queued_run_configs();
     assert_eq!(runs.len(), 1);
-    let command = runs[0].command.replace(['\'', '"'], "");
-    assert_eq!(command, "lint -Wall -Werror -Werror .");
+    let args = program_args(&runs[0].command, "lint").unwrap();
+    assert_eq!(args.replace(['\'', '"'], ""), "-Wall -Werror -Werror .");
     let saved = app
         .state
         .plugin_inputs(root.as_deref(), "acme.lint")

@@ -308,8 +308,8 @@ fn the_auto_entry_names_the_auto_value_of_the_host_system() {
         app.run_discover_work();
         let auto = t!("settings-plugin-choice-auto-value", value = local_auto());
         let browse = plain(t!("settings-plugin-choice-browse"));
-        let venv = plain(".venv/bin/python3");
-        assert_eq!(labels(&app), [plain(&auto), venv, browse]);
+        let venv = [".venv", "bin", "python3"].join(std::path::MAIN_SEPARATOR_STR);
+        assert_eq!(labels(&app), [plain(&auto), plain(&venv), browse]);
         assert_eq!(app.discover_checked(0), Some(true));
         shoot_if_asked(&mut app, name);
         assert_eq!(app.plugin_value_text(ROW).as_deref(), Some(auto.as_str()));
