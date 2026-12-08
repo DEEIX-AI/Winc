@@ -245,3 +245,19 @@ fn flags_toggle_as_checkbox_groups_in_the_dialog_and_settings() {
     }
     delete_for_test(&dir).unwrap();
 }
+
+/// 插件更新删去了一个选项：保存的设置和记住的输入只略去这一项，其余勾选的项照常代入。
+#[test]
+fn a_removed_option_drops_only_itself_from_saved_flags() {
+    let dir = search_folder("plugin-flags-removed");
+    let saved = strings(&["-Werror", "-Wgone", "-Wall"]);
+    let mut app = setup_lint(&dir, false, &[("warn", saved)]);
+    let root = app.editor.root().map(Path::to_path_buf);
+    let remembered = [("extra".to_owned(), strings(&["-Wgone", "-Wextra"]))];
+    (app.state).remember_plugin_inputs(root.as_deref(), "acme.lint", remembered.into(), true);
+    assert!(app.run_plugin_command(1));
+    assert!(app.overlays.plugin_input.is_none());
+    let runs = app.terminal.queued_run_configs();
+    assert_eq!(runs[0].args, ["-Wextra", "-Wall", "-Werror", "."]);
+    delete_for_test(&dir).unwrap();
+}
