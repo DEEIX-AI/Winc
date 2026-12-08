@@ -5,6 +5,7 @@
 //! 全部输入。工具不支持时返回 [`FormatError`]，不会修改文档。
 
 pub(super) mod command;
+mod discover;
 mod fragment;
 mod install;
 mod place;
@@ -12,6 +13,7 @@ mod required;
 mod tools;
 
 pub use crate::tools::shell::Cancel;
+pub use discover::Listed;
 pub use install::{guide as install_guide, knows as knows_how_to_install};
 pub use place::ToolPlace;
 pub use required::ProgramDirs;

@@ -600,3 +600,29 @@ pub fn capture_background(command: &mut Command, input: Vec<u8>) -> BackgroundOu
         failure,
     }
 }
+
+/// 列出选项候选值的命令的标准输出上限（256 KiB）。
+pub const LISTING_LIMIT: usize = 256 << 10;
+
+/// 运行列出选项候选值的命令，最多等待 `timeout`，返回收到的标准输出。超时、取消或输出超过
+/// [`LISTING_LIMIT`] 时终止进程组，输出超过上限时只保留其中完整的各行。
+pub fn capture_listing(command: &mut Command, timeout: Duration, cancel: &Cancel) -> Vec<u8> {
+    if cancel.is_cancelled() {
+        return Vec::new();
+    }
+    command.stderr(Stdio::null());
+    let (status, [mut stdout, _]) =
+        run_local(command, Vec::new(), timeout, cancel, None, LISTING_LIMIT);
+    match status {
+        Err(RunError::Cancelled) => Vec::new(),
+        Err(RunError::TooLarge) => {
+            let end = stdout
+                .iter()
+                .rposition(|&byte| byte == b'\n')
+                .map_or(0, |at| at + 1);
+            stdout.truncate(end);
+            stdout
+        }
+        _ => stdout,
+    }
+}
