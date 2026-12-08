@@ -600,6 +600,10 @@ mod tests {
             ("cc \u{2018}a ${setting:opt}\u{2019}", false),
             (r#"cc "a\" ${setting:opt}"#, false),
             ("cc a\u{a0}${setting:opt}", false),
+            ("cc ${setting:opt}\nnext", true),
+            ("cc\n${setting:opt} x", true),
+            ("cc \\\n${setting:opt}", false),
+            ("cc ${setting:opt}\r\nnext", false),
         ] {
             assert_eq!(winc_config::plugin::shell_words(line), [accepted], "{line}");
             for kind in kinds.into_iter().filter(|_| accepted) {
@@ -611,6 +615,17 @@ mod tests {
         let line = r"cc a\ ${setting:opt}";
         let command = shell_command(line, ShellKind::Posix, (get, items), std::iter::empty());
         assert_eq!(command, Err(Unresolved::Unsafe("${setting:opt}".into())));
+        // 行尾的引用展开后，下一行照常开始。
+        let line = "cc ${setting:opt}\nnext";
+        let command = shell_command(line, ShellKind::Posix, (get, items), std::iter::empty());
+        assert_eq!(command.as_deref(), Ok("cc '-O2' '-g'\nnext"));
+        // 换行前的回车在 POSIX shell 与 fish 中属于前一个词，在其余 shell 中随换行结束一个词。
+        let line = "cc ${setting:opt}\r\nnext";
+        for kind in kinds {
+            let command = shell_command(line, kind, (get, items), std::iter::empty());
+            let separate = !matches!(kind, ShellKind::Posix | ShellKind::Wsl | ShellKind::Fish);
+            assert_eq!(command.is_ok(), separate, "{kind:?}");
+        }
     }
 
     #[test]
