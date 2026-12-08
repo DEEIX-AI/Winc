@@ -10,7 +10,7 @@ use std::time::Duration;
 use std::borrow::Cow;
 use winc_config::Json;
 use winc_config::plugin::{
-    self, Browse, Input, InputType, MAX_DISCOVERED, Platform, Requirement, Wanted,
+    self, Browse, Discover, Input, InputType, MAX_DISCOVERED, Platform, Requirement, Wanted,
 };
 
 use winc_editor::format::{Cancel, Listed, Places, ToolPlace};
@@ -58,6 +58,8 @@ pub(in crate::app) struct DiscoverMenu {
     rows: Vec<Row>,
     /// 查找所在的位置。
     place: ToolPlace,
+    /// 查找所在主机的系统，决定「自动」一项写出的 `auto`。
+    platform: Option<Platform>,
     /// 把找到的路径写短时用到的项目目录与主目录。
     places: Places,
     /// 测试中没有事件循环：查找先留在这里，由测试取出运行。
@@ -154,11 +156,8 @@ impl DiscoverMenu {
     /// 不列出「浏览…」。
     fn arrange(&mut self) {
         let spec = &self.spec;
-        let mut rows = vec![Row::Value(
-            String::new(),
-            t!("settings-plugin-choice-auto").to_owned(),
-            None,
-        )];
+        let auto = choice_text(spec, "", &self.places, self.platform).into_owned();
+        let mut rows = vec![Row::Value(String::new(), auto, None)];
         for (index, option) in spec.options.iter().enumerate() {
             let label = spec.option_label(index).unwrap_or(option).to_owned();
             rows.push(Row::Value(option.clone(), label, None));
@@ -335,6 +334,7 @@ impl App {
             need,
             rows: Vec::new(),
             place: (self.editor.root()).map_or(ToolPlace::Local, ToolPlace::of),
+            platform,
             places: self.discover_places(),
             #[cfg(test)]
             queued: Vec::new(),
@@ -664,6 +664,11 @@ impl App {
         places
     }
 
+    /// 返回项目所在主机的系统，没有项目时为当前文件所在的主机，决定「自动」写出的 `auto`。
+    pub(crate) fn discover_platform(&self) -> Option<Platform> {
+        program_platform(self.plugin_folder())
+    }
+
     /// 选项菜单已关闭时结束它的查找，终止还在运行的列出命令。
     pub(in crate::app) fn discover_tick(&mut self) {
         let Some(menu) = self.discover_menu() else {
@@ -695,13 +700,36 @@ impl App {
     }
 }
 
-/// 选项字段显示的文字：带 `discover` 的字段值为空时显示「自动」，是路径时按 `places` 写短，
-/// 其余显示 `label`。
-pub(crate) fn choice_text<'a>(spec: &Input, label: &'a str, places: &Places) -> Cow<'a, str> {
-    match spec.discover {
-        Some(_) if label.is_empty() => Cow::Borrowed(t!("settings-plugin-choice-auto")),
+/// 选项字段显示的文字：带 `discover` 的字段值为空时显示「自动」，见 [`auto_text`]，是路径时
+/// 按 `places` 写短，其余显示 `label`。
+pub(crate) fn choice_text<'a>(
+    spec: &Input,
+    label: &'a str,
+    places: &Places,
+    platform: Option<Platform>,
+) -> Cow<'a, str> {
+    match &spec.discover {
+        Some(discover) if label.is_empty() => auto_text(discover, platform, places),
         Some(_) => places.label(label),
         None => Cow::Borrowed(label),
+    }
+}
+
+/// 「自动」的文字：写了 `auto` 时在括号中写出系统 `platform` 上的值，路径按 `places` 写短。
+pub(crate) fn auto_text(
+    discover: &Discover,
+    platform: Option<Platform>,
+    places: &Places,
+) -> Cow<'static, str> {
+    match discover.auto_on(platform) {
+        Some(value) => {
+            let value = places.label(value);
+            Cow::Owned(t!(
+                "settings-plugin-choice-auto-value",
+                value = value.as_ref()
+            ))
+        }
+        None => Cow::Borrowed(t!("settings-plugin-choice-auto")),
     }
 }
 

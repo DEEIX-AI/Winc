@@ -45,7 +45,7 @@ impl App {
             })
             .collect();
         let project = self.editor.root();
-        let places = self.discover_places();
+        let (places, platform) = (self.discover_places(), self.discover_platform());
         self.settings.listed.plugin_project = project.map(|path| {
             let name = path
                 .file_name()
@@ -76,7 +76,7 @@ impl App {
                                 input.accepts_type(value).then(|| {
                                     (
                                         input.title.clone(),
-                                        format_remembered_value(input, value, &places),
+                                        format_remembered_value(input, value, &places, platform),
                                     )
                                 })
                             })
@@ -289,8 +289,11 @@ impl App {
         if spec.kind == plugin::SettingType::Choice
             && let Some(text) = value.as_str()
         {
-            let label = match spec.discover {
-                Some(_) if text.is_empty() => Cow::Borrowed(t!("settings-plugin-choice-auto")),
+            let label = match &spec.discover {
+                Some(discover) if text.is_empty() => {
+                    let platform = self.discover_platform();
+                    super::discover::auto_text(discover, platform, &self.discover_places())
+                }
                 Some(_) => self.discover_places().label(spec.label_for(text)),
                 None => Cow::Borrowed(spec.label_for(text)),
             };

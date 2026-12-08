@@ -5,7 +5,9 @@ use std::path::Path;
 
 use winc_backend::fs;
 use winc_config::Json;
-use winc_config::plugin::{self, ContextVariable, Input, InputType, Reference, Violation};
+use winc_config::plugin::{
+    self, ContextVariable, Input, InputType, Platform, Reference, Violation,
+};
 use winc_editor::format::Places;
 use winc_i18n::t;
 
@@ -74,11 +76,12 @@ pub(in crate::app::plugins) fn same_as_initial(
 
 /// 格式化展示在设置页「记住的值」分组中的值文字。
 ///
-/// 带 `discover` 的选项中的路径按 `places` 写短。
+/// 带 `discover` 的选项中的路径按 `places` 写短，为空时写出系统 `platform` 上的 `auto`。
 pub(in crate::app) fn format_remembered_value(
     spec: &Input,
     value: &Json,
     places: &Places,
+    platform: Option<Platform>,
 ) -> String {
     match (spec.kind, value) {
         (InputType::Boolean, Json::Bool(true)) => t!("settings-plugin-remembered-true").to_owned(),
@@ -96,7 +99,7 @@ pub(in crate::app) fn format_remembered_value(
         }
         (_, Json::String(text)) => {
             let label = spec.label_for(text);
-            crate::app::plugins::choice_text(spec, label, places).into_owned()
+            crate::app::plugins::choice_text(spec, label, places, platform).into_owned()
         }
         _ => plugin::setting_text(value),
     }

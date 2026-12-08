@@ -950,6 +950,7 @@ settings-plugin-required-not-found = Not Found
 settings-plugin-required-unknown = Could Not Check
 settings-plugin-required-missing = “{ $program }” was not found
 settings-plugin-choice-auto = Auto
+settings-plugin-choice-auto-value = Auto ({ $value })
 settings-plugin-choice-searching = Searching…
 settings-plugin-choice-nothing = Nothing Found
 settings-plugin-choice-custom = Custom

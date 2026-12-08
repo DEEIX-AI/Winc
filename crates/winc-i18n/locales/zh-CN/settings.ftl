@@ -933,6 +933,7 @@ settings-plugin-required-not-found = 未找到
 settings-plugin-required-unknown = 无法查找
 settings-plugin-required-missing = 未找到「{ $program }」
 settings-plugin-choice-auto = 自动
+settings-plugin-choice-auto-value = 自动（{ $value }）
 settings-plugin-choice-searching = 正在查找…
 settings-plugin-choice-nothing = 没有找到
 settings-plugin-choice-custom = 自定义
