@@ -250,3 +250,30 @@ fn output_reaches_the_watcher_while_the_program_is_still_running() {
     // 第一行比程序结束至少早半秒（程序中间睡了一秒）。
     assert!(finished.duration_since(first.1) > Duration::from_millis(500));
 }
+
+#[test]
+fn listing_keeps_whole_lines_within_the_limit_and_stops_on_timeout_or_cancel() {
+    let mut command = sh("while :; do echo 0123456789; done");
+    let output = capture_listing(&mut command, Duration::from_secs(20), &Cancel::default());
+    assert!(output.len() <= LISTING_LIMIT && output.len() > LISTING_LIMIT - 11);
+    assert!(output.chunks(11).all(|line| line == b"0123456789\n"));
+
+    let started = Instant::now();
+    let mut command = sh("echo first; sleep 30");
+    let output = capture_listing(&mut command, Duration::from_millis(300), &Cancel::default());
+    assert_eq!(output, b"first\n");
+    assert!(started.elapsed() < Duration::from_secs(10));
+
+    let cancel = Cancel::default();
+    let later = cancel.clone();
+    let stop = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(200));
+        later.cancel();
+    });
+    let started = Instant::now();
+    let mut command = sh("echo first; sleep 30");
+    let output = capture_listing(&mut command, Duration::from_secs(60), &cancel);
+    stop.join().unwrap();
+    assert!(output.is_empty());
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
