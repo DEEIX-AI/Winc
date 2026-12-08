@@ -387,6 +387,16 @@ fn built_in_problem_patterns_read_compiler_output() {
             "F401 `os` imported but unused",
             Some("F401"),
         ),
+        (
+            "winc:python",
+            "tests/test_app.py:12: AssertionError",
+            "tests/test_app.py",
+            12,
+            None,
+            None,
+            "AssertionError",
+            None,
+        ),
     ] {
         let found: Vec<_> = parse(name)
             .iter()
@@ -408,11 +418,20 @@ fn built_in_problem_patterns_read_compiler_output() {
         );
     }
     let python = parse("winc:python");
-    assert!(python.iter().all(|pattern| {
-        pattern
-            .captures(r#"  File "<frozen runpy>", line 1"#)
-            .is_none()
-    }));
+    // 回溯中间帧、不是文件的项和普通的输出都不算问题。
+    for line in [
+        r#"  File "<frozen runpy>", line 1"#,
+        "tests/test_app.py:8: in test_total",
+        "app.py:42: done",
+        "app.py:42: Ready to serve",
+    ] {
+        assert!(
+            python
+                .iter()
+                .all(|pattern| pattern.captures(line).is_none()),
+            "{line}"
+        );
+    }
 }
 
 #[test]
