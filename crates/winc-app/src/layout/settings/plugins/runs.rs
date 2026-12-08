@@ -20,8 +20,8 @@ impl Listed {
         if !runs.commands && runs.logged == 0 && runs.running.is_empty() {
             return None;
         }
-        let mut items: Vec<Setting> = (0..runs.running.len())
-            .map(|index| Setting::PluginRun(plugin, index))
+        let mut items: Vec<Setting> = (runs.running.iter())
+            .map(|&(run, _)| Setting::PluginRun(plugin, run))
             .collect();
         items.push(Setting::PluginLog(plugin));
         Some(Section {
@@ -30,9 +30,10 @@ impl Listed {
         })
     }
 
-    /// 返回插件 `plugin` 第 `index` 个正在运行的命令的运行编号和标题。
-    pub(crate) fn plugin_run(&self, plugin: usize, index: usize) -> Option<&(u64, String)> {
-        self.plugin_runs.get(plugin)?.running.get(index)
+    /// 返回插件 `plugin` 正在运行的运行 `run` 的运行编号和标题，已结束时为 `None`。
+    pub(crate) fn plugin_run(&self, plugin: usize, run: u64) -> Option<&(u64, String)> {
+        let running = &self.plugin_runs.get(plugin)?.running;
+        running.iter().find(|(id, _)| *id == run)
     }
 
     /// 返回插件 `plugin` 的输出记录中有几次运行。

@@ -146,6 +146,12 @@ impl App {
                 .collect()
         });
         self.settings.listed.plugin_runs = listed;
+        // 选中的运行已结束时改选输出记录一行，不落到换到同一位置的其他运行上。
+        if let Setting::PluginRun(plugin, run) = self.settings.selected
+            && self.settings.listed.plugin_run(plugin, run).is_none()
+        {
+            self.settings.selected = Setting::PluginLog(plugin);
+        }
     }
 
     /// 命令 `command`（完整标识）是否正在本窗口的后台运行，或在等待需要的程序的查找结果，
@@ -164,9 +170,10 @@ impl App {
         found || waiting
     }
 
-    /// 插件设置页正在运行的命令一行的「停止」：停止第 `plugin` 个插件第 `index` 个运行。
-    pub(in crate::app) fn stop_plugin_page_run(&mut self, plugin: usize, index: usize) {
-        if let Some(&(run, _)) = self.settings.listed.plugin_run(plugin, index) {
+    /// 插件设置页正在运行的命令一行的「停止」：停止第 `plugin` 个插件的运行 `run`，运行已结束
+    /// 时什么也不做。
+    pub(in crate::app) fn stop_plugin_page_run(&mut self, plugin: usize, run: u64) {
+        if self.settings.listed.plugin_run(plugin, run).is_some() {
             self.plugin_command_runs.running.stop(run);
             self.request_redraw();
         }

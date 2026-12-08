@@ -65,7 +65,7 @@ pub(super) fn draw_plugin_row(
         }
         Setting::PluginRequired(..) => required::draw_required(app, frame, row, clip),
         Setting::PluginProvides(index) => provides::draw_provides(app, frame, row, index, clip),
-        Setting::PluginRun(plugin, index) => runs::draw_run(app, frame, row, (plugin, index), clip),
+        Setting::PluginRun(plugin, run) => runs::draw_run(app, frame, row, (plugin, run), clip),
         Setting::PluginLog(plugin) => runs::draw_log(app, frame, row, plugin, clip),
         Setting::PluginShown(_, index) => shown::draw_shown(app, frame, row, index, clip),
         Setting::PluginDetails(index) => {

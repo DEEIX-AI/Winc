@@ -419,8 +419,8 @@ pub enum Setting {
     PluginDetails(usize),
     /// 插件设置页「提供」一组：插件提供的各类贡献及启动的程序。
     PluginProvides(usize),
-    /// 插件设置页「后台命令」一组中第几个正在运行的命令，带「停止」按钮。
-    PluginRun(usize, usize),
+    /// 插件设置页「后台命令」一组中一个正在运行的命令（插件序号与运行编号），带「停止」按钮。
+    PluginRun(usize, u64),
     /// 插件设置页「后台命令」一组中的输出记录，带「查看」按钮。
     PluginLog(usize),
     /// 插件设置页「按钮与命令」一组中的一行：插件与行的序号。
