@@ -82,3 +82,6 @@ fn file_at(place: &ToolPlace, dir: &Path, text: &str) -> Option<bool> {
         Err(_) => None,
     }
 }
+
+#[cfg(test)]
+mod tests;
