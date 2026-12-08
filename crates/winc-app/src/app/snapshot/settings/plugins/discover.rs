@@ -316,3 +316,21 @@ fn the_auto_entry_names_the_auto_value_of_the_host_system() {
         delete_for_test(&dir).unwrap();
     }
 }
+
+#[test]
+fn a_menu_opened_while_the_page_scrolls_is_drawn() {
+    let dir = search_folder("plugin-discover-scrolling");
+    let mut app = enable(&dir, false, "");
+    app.open_plugin_settings(0);
+    app.settings.motion = None;
+    app.settings_scroll_by(-1.0);
+    paint_once(&mut app);
+    assert!(app.settings.scroll_base.is_some());
+    app.settings.selected = ROW;
+    app.settings_activate();
+    paint_once(&mut app);
+    let menu = app.overlays.context_menu.as_ref().unwrap();
+    let level = &menu.popup.as_ref().unwrap().levels[0];
+    assert!(level.rect.h > 0.0, "{:?}", level.rect);
+    delete_for_test(&dir).unwrap();
+}
