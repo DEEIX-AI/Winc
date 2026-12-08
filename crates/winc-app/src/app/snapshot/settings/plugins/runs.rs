@@ -182,3 +182,79 @@ fn a_finished_run_does_not_hand_its_row_to_the_next_run() {
     assert!(second.is_cancelled());
     delete_for_test(&dir).unwrap();
 }
+
+/// 结束测试队列中第 `index` 个后台运行，`exit` 是结束方式。
+fn finish_queued(app: &mut App, index: usize, exit: BackgroundExit) {
+    let run = app.plugin_command_runs.background.remove(index).unwrap();
+    let output = BackgroundOutput {
+        stdout: String::new(),
+        stderr: String::new(),
+        failure: None,
+        exit,
+    };
+    let done = run
+        .command
+        .finish(run.entry.config.name, run.problems, output);
+    app.finish_background_plugin_command(done);
+}
+
+/// 按钮的「停止」只停止按钮开始的运行和保存当前文档触发的运行，保存其他文档触发的运行继续。
+/// 停止的运行期间再次保存而排队的运行随之取消，不在停止后立刻开始。
+#[test]
+fn button_stop_keeps_other_documents_save_runs_and_drops_the_queued_rerun() {
+    let dir = sample_folder("plugin-run-stop-scope");
+    let plugins = dir.join("plugins");
+    manifest(
+        &plugins,
+        "runs",
+        r#"{"id":"runs","name":"Runs","version":"1.0.0","winc":">=0.2.0",
+            "permissions":["process"],
+            "contributes":{
+                "commands":[{"id":"check","title":"Check","command":"tool","args":["${file:name}"],
+                             "in":"background","runOnSave":{"extensions":["rs"]}}],
+                "buttons":[{"command":"runs.check","where":"toolbar","title":"Check"}]
+            }}"#,
+    );
+    let (first, second) = (dir.join("short.rs"), dir.join("other.rs"));
+    winc_backend::fs::write(&second, "another file").unwrap();
+    let mut app = app_with(&first, false);
+    let first_id = app.editor.active().unwrap().id;
+    app.open_path(&second);
+    let second_id = app.editor.active().unwrap().id;
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("runs".into(), true);
+    app.state
+        .approve_plugin("runs", "1.0.0", &[Permission::Process]);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(plugins, &[], || true))));
+
+    // 两个文档保存后各运行一次，当前文档再次保存时排队等它的运行结束。
+    assert!(app.save_document(first_id, None));
+    assert!(app.save_document(second_id, None));
+    assert!(app.save_document(second_id, None));
+    let queued = &app.plugin_command_runs.background;
+    let args: Vec<_> = (queued.iter())
+        .map(|run| run.entry.config.args.clone())
+        .collect();
+    assert_eq!(args, [["short.rs"], ["other.rs"]]);
+    let bar = ButtonLocation::Toolbar;
+    assert!(app.plugin_button_running(bar, 0));
+
+    // 当前标签是第二个文档：「停止」只停止它的运行。
+    app.run_plugin_button(bar, 0);
+    let cancelled = |app: &App, index: usize| {
+        app.plugin_command_runs.background[index]
+            .command
+            .started
+            .cancel
+            .is_cancelled()
+    };
+    assert!(!cancelled(&app, 0));
+    assert!(cancelled(&app, 1));
+
+    // 停止的运行结束后，排队的运行不再开始。另一个文档的运行仍在进行，按钮不再显示为可停止。
+    finish_queued(&mut app, 1, BackgroundExit::Cancelled);
+    assert_eq!(app.plugin_command_runs.background.len(), 1);
+    assert!(!cancelled(&app, 0));
+    assert!(!app.plugin_button_running(bar, 0));
+    delete_for_test(&dir).unwrap();
+}
