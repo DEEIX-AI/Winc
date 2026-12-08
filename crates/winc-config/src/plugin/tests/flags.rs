@@ -223,30 +223,33 @@ fn whole_arguments_follow_each_system_value() {
 fn flag_arguments_never_satisfy_a_permission_prefix() {
     let permissions = r#"[{"kind":"process","command":"tool","args":["--safe"]},
         {"kind":"process","command":"cc"}]"#;
-    let settings = r#"{"key":"mode","title":"Mode","type":"boolean","default":true,
+    let boolean = r#"{"key":"mode","title":"Mode","type":"boolean","default":true,
         "flag":"--safe","offFlag":"--unsafe"}"#;
-    let parse = |command: &str| {
-        let command = format!(r#"{{"id":"c","title":"C","in":"terminal",{command}}}"#);
-        Plugin::parse(&manifest(permissions, settings, "", &command), "0.2.500").unwrap()
-    };
-    let plugin = parse(r#""command":"tool","shell":false,"args":["--safe","${setting:mode}"]"#);
-    assert_eq!(plugin.problems, Vec::<String>::new());
-    // 开关的参数不算作权限要求的开头参数，即使它展开后与之相同。
-    let plugin = parse(r#""command":"tool","shell":false,"args":["${setting:mode}","x"]"#);
-    let safe = Some(vec!["--safe".to_owned()]);
-    assert_eq!(plugin.settings[0].arguments(&Json::Bool(true)), safe);
-    let start = vec!["--safe".to_owned()];
-    let issue = Issue::from(Reason::InvocationArgs("tool".to_owned(), start)).at("command");
-    assert_eq!(plugin.problems, [expect::named("commands", 1, "c", issue)]);
-    assert!(
-        parse(r#""command":"cc ${setting:mode} a.c""#)
-            .problems
-            .is_empty()
-    );
-    // 位于开头的开关可能展开为空，使后面的词成为程序，只有 `process` 权限能覆盖。
-    let plugin = parse(r#""command":"${setting:mode} cc a.c""#);
-    let issue = Issue::from(Reason::UncoveredLine).at("command");
-    assert_eq!(plugin.problems, [expect::named("commands", 1, "c", issue)]);
+    let flags = r#"{"key":"mode","title":"Mode","type":"flags","default":["--safe"],
+        "options":["--safe","--unsafe"]}"#;
+    for (settings, on) in [(boolean, Json::Bool(true)), (flags, strings(&["--safe"]))] {
+        let parse = |command: &str| {
+            let command = format!(r#"{{"id":"c","title":"C","in":"terminal",{command}}}"#);
+            Plugin::parse(&manifest(permissions, settings, "", &command), "0.2.500").unwrap()
+        };
+        let line = r#""command":"tool","shell":false,"args":["--safe","${setting:mode}"]"#;
+        assert_eq!(parse(line).problems, Vec::<String>::new(), "{settings}");
+        // 开关与多选的参数不算作权限要求的开头参数，即使展开后与之相同。
+        let plugin = parse(r#""command":"tool","shell":false,"args":["${setting:mode}","x"]"#);
+        let safe = Some(vec!["--safe".to_owned()]);
+        assert_eq!(plugin.settings[0].arguments(&on), safe, "{settings}");
+        let start = vec!["--safe".to_owned()];
+        let issue = Issue::from(Reason::InvocationArgs("tool".to_owned(), start)).at("command");
+        let expected = [expect::named("commands", 1, "c", issue)];
+        assert_eq!(plugin.problems, expected, "{settings}");
+        let line = r#""command":"cc ${setting:mode} a.c""#;
+        assert_eq!(parse(line).problems, Vec::<String>::new(), "{settings}");
+        // 位于开头的开关或多选可能展开为空，使后面的词成为程序，只有 `process` 权限能覆盖。
+        let plugin = parse(r#""command":"${setting:mode} cc a.c""#);
+        let issue = Issue::from(Reason::UncoveredLine).at("command");
+        let expected = [expect::named("commands", 1, "c", issue)];
+        assert_eq!(plugin.problems, expected, "{settings}");
+    }
 }
 
 #[test]
