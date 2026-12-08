@@ -1,7 +1,10 @@
 //! 带 `discover` 的选项：打开菜单时查找，结果送回后补上各项，关闭菜单时取消查找。找不到的
 //! 当前值标为未找到，浏览选中的路径标为自定义，须选择的输入一项也没有找到时提示所需程序。
+//! 写了 `auto` 时「自动」写出它的值，值为空的引用代入运行主机的系统上的 `auto`。
 
-use winc_config::plugin::Permission;
+use std::collections::BTreeMap;
+
+use winc_config::plugin::{Permission, Platform, Reference};
 
 use super::*;
 use crate::app::input::context_menu::MenuEntry;
@@ -30,12 +33,40 @@ const PYTHON: &str = r#"{
     }
 }"#;
 
+/// 解释器设置与运行器输入都写了 `auto`，测试命令直接启动解释器。
+const AUTO: &str = r#"{
+    "id":"acme.py","name":"Py","version":"1.0.0","winc":">=0.2.0",
+    "permissions":["process"],"contributes":{
+        "settings":[{"key":"interpreter","title":"Interpreter","type":"choice",
+            "discover":{"files":[".venv/bin/python*"],"browse":"file",
+                "auto":{"macos":"python3","linux":"python3.12","windows":"py"}}}],
+        "inputs":[{"key":"runner","title":"Runner","type":"choice",
+            "discover":{"path":["winc-missing-runner*"],"auto":"pytest"}}],
+        "commands":[{"id":"test","title":"Test","in":"terminal","shell":false,
+            "command":"${setting:interpreter}","args":["-m","${input:runner}","-q"]}]
+    }
+}"#;
+
 const ROW: Setting = Setting::PluginValue(0, 0, SettingType::Choice);
+
+/// 本机系统上解释器设置的 `auto`。
+fn local_auto() -> &'static str {
+    match Platform::LOCAL {
+        Platform::Macos => "python3",
+        Platform::Linux => "python3.12",
+        Platform::Windows => "py",
+    }
+}
 
 /// 载入插件并开启它，解释器设置保存为 `stored`。项目中有两个虚拟环境。
 fn enable(dir: &Path, dark: bool, stored: &str) -> App {
+    enable_with(dir, dark, stored, PYTHON)
+}
+
+/// 同 [`enable`]，插件清单为 `text`。
+fn enable_with(dir: &Path, dark: bool, stored: &str, text: &str) -> App {
     let plugins = dir.join("plugins");
-    manifest(&plugins, "py", PYTHON);
+    manifest(&plugins, "py", text);
     for venv in [".venv/bin/python3", "venv/bin/python"] {
         let path = dir.join(venv);
         winc_backend::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -235,6 +266,53 @@ fn a_required_input_with_nothing_found_explains_the_missing_program() {
         let auto = plain(t!("settings-plugin-choice-auto"));
         let hint = "Choose a Python interpreter.";
         assert_eq!(labels(&app), [auto, noted(&missing, hint)]);
+        delete_for_test(&dir).unwrap();
+    }
+}
+
+#[test]
+fn an_empty_choice_with_auto_runs_the_auto_value_of_the_host_system() {
+    let dir = search_folder("plugin-discover-auto-run");
+    let mut app = enable_with(&dir, false, "", AUTO);
+    app.config.terminal_enabled = Some(true);
+    assert!(app.run_plugin_command(0));
+    let dialog = app.overlays.plugin_input.as_ref().unwrap();
+    let local = local_auto();
+    assert_eq!(
+        dialog.command_preview().unwrap(),
+        format!("{local} -m pytest -q")
+    );
+    app.submit_plugin_input();
+    // 程序是本机系统上的 `auto`，单独作为一项的空输入代入 `auto`，不被去掉。
+    let runs = app.terminal.queued_run_configs();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].args, ["-m", "pytest", "-q"]);
+    let program = match Platform::LOCAL {
+        Platform::Windows => "py.exe",
+        _ => local,
+    };
+    assert!(runs[0].command.contains(program), "{}", runs[0].command);
+    let command = &app.plugin_commands()[0];
+    let setting = Reference::Setting("interpreter");
+    let windows = command.auto(setting, &BTreeMap::new(), Some(Platform::Windows));
+    assert_eq!(windows, Some("py"));
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
+fn the_auto_entry_names_the_auto_value_of_the_host_system() {
+    for (dark, name) in [(false, "discover-auto-light"), (true, "discover-auto-dark")] {
+        let dir = search_folder("plugin-discover-auto");
+        let mut app = enable_with(&dir, dark, "", AUTO);
+        open_menu(&mut app);
+        app.run_discover_work();
+        let auto = t!("settings-plugin-choice-auto-value", value = local_auto());
+        let browse = plain(t!("settings-plugin-choice-browse"));
+        let venv = plain(".venv/bin/python3");
+        assert_eq!(labels(&app), [plain(&auto), venv, browse]);
+        assert_eq!(app.discover_checked(0), Some(true));
+        shoot_if_asked(&mut app, name);
+        assert_eq!(app.plugin_value_text(ROW).as_deref(), Some(auto.as_str()));
         delete_for_test(&dir).unwrap();
     }
 }

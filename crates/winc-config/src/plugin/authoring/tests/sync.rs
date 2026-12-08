@@ -17,7 +17,8 @@ const SAMPLE: &str = r##"{
   "id": "acme.tools", "name": "%name%", "version": "1.0.0", "winc": ">=0.2.0",
   "description": "%description%", "platforms": ["macos", "linux", "windows"],
   "requires": [{"program": "cargo", "message": "%requires.cargo%", "url": "https://rustup.rs/"},
-    {"program": "${setting:config}", "fallback": "acme"}],
+    {"program": "${setting:config}", "fallback": "acme"},
+    {"program": "${setting:python}", "fallback": {"windows": "py", "default": "python3"}}],
   "permissions": ["process", {"kind": "process", "command": "cargo"},
     {"kind": "process", "command": "sh", "args": ["${plugin:dir}/run.sh"]}],
   "problemPatterns": {"short": {"regexp": "^(.+):(\\d+): (.+)$", "file": 1, "line": 2,
@@ -54,7 +55,8 @@ const SAMPLE: &str = r##"{
         "pattern": "^.+$", "patternMessage": "m"},
       {"key": "python", "title": "Python", "type": "choice", "discover": {
         "files": [".venv/bin/python"], "path": {"windows": ["python.exe"], "default": ["py*"]},
-        "browse": "file", "command": {"command": "pyenv", "args": ["root"], "shell": false,
+        "browse": "file", "auto": {"windows": "py", "default": "~/.local/bin/python3"},
+        "command": {"command": "pyenv", "args": ["root"], "shell": false,
           "cwd": "${project:root}", "env": {"A": "1"}, "platforms": ["macos", "linux"]}}}
     ],
     "inputs": [
@@ -76,7 +78,7 @@ const SAMPLE: &str = r##"{
       {"key": "password", "title": "Password", "type": "secret", "remember": false,
         "placeholder": "p", "pattern": "^.+$", "patternMessage": "m"},
       {"key": "node", "title": "Node", "type": "choice", "options": ["node"], "required": true,
-        "discover": {"path": ["node*"], "browse": "folder"}}
+        "discover": {"path": ["node*"], "browse": "folder", "auto": "node"}}
     ],
     "languageServers": [
       {"language": "acmelang", "command": "acme-ls --level ${setting:level}",
@@ -210,6 +212,8 @@ fn schema_objects_list_exactly_the_keys_the_parser_accepts() {
         ("keybinding", sorted(KEYBINDING_FIELDS), false),
         ("command", sorted(COMMAND_FIELDS), false),
         ("requirement", sorted(REQUIREMENT_FIELDS), true),
+        ("platformProgram", sorted(PLATFORM_VALUE_KEYS), true),
+        ("platformAuto", sorted(PLATFORM_VALUE_KEYS), true),
         ("platformCommand", sorted(PLATFORM_VALUE_KEYS), true),
         ("platformArgs", sorted(PLATFORM_VALUE_KEYS), true),
         ("platformCwd", sorted(PLATFORM_VALUE_KEYS), true),

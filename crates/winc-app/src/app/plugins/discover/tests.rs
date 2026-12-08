@@ -45,6 +45,7 @@ fn browse_is_listed_only_for_a_local_project() {
             rows: Vec::new(),
             place,
             places: Places::default(),
+            platform: None,
             queued: Vec::new(),
         };
         menu.arrange();
