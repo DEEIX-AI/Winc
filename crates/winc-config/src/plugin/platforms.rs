@@ -111,4 +111,9 @@ impl Platforms {
     pub fn without(self, used: Self) -> Self {
         Self(self.0 & !used.0)
     }
+
+    /// 加入单个系统。
+    pub fn with(self, platform: Platform) -> Self {
+        Self(self.0 | platform as u8)
+    }
 }

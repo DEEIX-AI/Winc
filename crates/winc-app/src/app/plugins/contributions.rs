@@ -1,6 +1,8 @@
 //! 合并已启用插件提供的主题、文件类型、工具和快捷键。
 
-use winc_config::plugin::{self, ContextVariable, Permission, Platform, Platforms, Reference};
+use winc_config::plugin::{
+    self, ContextVariable, Permission, Platform, Platforms, Reference, SystemText,
+};
 use winc_editor::format::Task;
 use winc_syntax::FileAssociations;
 
@@ -77,6 +79,8 @@ pub(crate) struct PluginCommand {
     pub(in crate::app) setting_arguments: BTreeMap<String, Vec<String>>,
     /// 只能作为整个参数引用的设置的键，这些设置没有文字形式。
     pub(in crate::app) whole_settings: std::collections::BTreeSet<String>,
+    /// 写了 `discover.auto` 的选项设置的键及其 `auto`。
+    pub(in crate::app) auto_settings: BTreeMap<String, SystemText>,
     /// 取值为路径的设置键，本机运行时展开其中开头的 `~/`。
     pub(in crate::app) path_settings: std::collections::BTreeSet<String>,
     /// 机密设置的键，其值在运行前从系统凭据存储中读取。
@@ -120,6 +124,28 @@ impl PluginCommand {
             Reference::Input(key) => {
                 let spec = self.inputs.iter().find(|input| input.key == key)?;
                 spec.arguments(&inputs.get(key)?.json)
+            }
+            _ => None,
+        }
+    }
+
+    /// 返回引用 `reference` 在系统 `platform` 的主机上代入的 `auto`：引用的是值为空、写了
+    /// `discover.auto` 的选项设置或输入，`auto` 又有该系统的值时才有。输入的值取自 `inputs`。
+    pub(in crate::app) fn auto(
+        &self,
+        reference: Reference<'_>,
+        inputs: &BTreeMap<String, super::inputs::ResolvedInput>,
+        platform: Option<Platform>,
+    ) -> Option<&str> {
+        match reference {
+            Reference::Setting(key) => {
+                let empty = self.values.get(key).is_some_and(String::is_empty);
+                self.auto_settings.get(key).filter(|_| empty)?.on(platform)
+            }
+            Reference::Input(key) => {
+                let empty = inputs.get(key)?.json.as_str().is_some_and(str::is_empty);
+                let spec = self.inputs.iter().find(|input| input.key == key)?;
+                spec.discover.as_ref().filter(|_| empty)?.auto_on(platform)
             }
             _ => None,
         }
@@ -201,6 +227,39 @@ pub(super) fn plugin_bins(plugin: &Plugin) -> Bins {
         }
     }
     (!bins.is_empty()).then(|| Arc::from(bins))
+}
+
+/// 返回工具 `tool` 在其各系统上的命令，命令相同的系统共用一项。设置按 `values` 代入，值为空的
+/// 选项代入该系统上的 `discover.auto`。工具命令不经过 shell，路径设置与 `auto` 开头的 `~/` 在
+/// 代入前按 `home` 展开。引用无法代入时返回 `None`。
+fn tool_commands(
+    tool: &plugin::Tool,
+    plugin: &Plugin,
+    values: &BTreeMap<String, String>,
+    home: Option<&str>,
+) -> Option<Vec<(Platforms, String)>> {
+    let mut commands: Vec<(Platforms, String)> = Vec::new();
+    for platform in tool.platforms.iter() {
+        let value = |key: &str| {
+            let setting = plugin.settings.iter().find(|setting| setting.key == key)?;
+            let value = values.get(key)?;
+            let auto = (setting.discover.as_ref())
+                .and_then(|discover| discover.auto_on(Some(platform)))
+                .filter(|_| value.is_empty());
+            Some(match home {
+                Some(home) if setting.is_path() || auto.is_some() => {
+                    plugin::expand_home(auto.unwrap_or(value), home)
+                }
+                _ => auto.unwrap_or(value).to_owned(),
+            })
+        };
+        let command = plugin::tool_command(&tool.command, value)?;
+        match commands.iter_mut().find(|(_, seen)| *seen == command) {
+            Some((platforms, _)) => *platforms = platforms.with(platform),
+            None => commands.push((Platforms::default().with(platform), command)),
+        }
+    }
+    Some(commands)
 }
 
 fn uncovered(field: &str, command: &str) -> String {
@@ -295,6 +354,12 @@ impl CommandFrom<'_> {
                 .iter()
                 .filter(|setting| setting.whole_only())
                 .map(|setting| setting.key.clone())
+                .collect(),
+            auto_settings: (self.plugin.settings.iter())
+                .filter_map(|setting| {
+                    let auto = setting.discover.as_ref()?.auto.clone()?;
+                    Some((setting.key.clone(), auto))
+                })
                 .collect(),
             path_settings: self
                 .plugin
@@ -618,16 +683,8 @@ impl Contributions {
                         }
                         continue;
                     };
-                    // 工具命令不经过 shell：路径设置开头的 `~/` 在代入前展开。
-                    let value = |key: &str| {
-                        let value = values.get(key)?;
-                        let path = plugin.settings.iter().any(|s| s.key == key && s.is_path());
-                        Some(match &home {
-                            Some(home) if path => plugin::expand_home(value, home),
-                            _ => value.clone(),
-                        })
-                    };
-                    let Some(command) = plugin::tool_command(&tool.command, value) else {
+                    let Some(commands) = tool_commands(tool, plugin, &values, home.as_deref())
+                    else {
                         problems.push(t!(
                             "settings-plugin-tool-skipped",
                             field = field,
@@ -635,19 +692,24 @@ impl Contributions {
                         ));
                         continue;
                     };
-                    let source = Arc::clone(&source);
-                    let bins = tool.local_bin.as_deref().map(Arc::from);
-                    let place = (tool.platforms, bins, Arc::clone(&plugin_needs));
-                    let inserted = match field {
-                        "languageServers" => {
-                            insert_tool(&mut out.lsp, language.id, place, vec![command], source)
-                        }
-                        "formatters" => {
-                            let entry = (command, tool.format_on_save);
-                            insert_tool(&mut out.format, language.id, place, entry, source)
-                        }
-                        _ => insert_tool(&mut out.fix, language.id, place, command, source),
-                    };
+                    let mut inserted = Ok(());
+                    for (platforms, command) in commands {
+                        let source = Arc::clone(&source);
+                        let bins = tool.local_bin.as_deref().map(Arc::from);
+                        let place = (platforms, bins, Arc::clone(&plugin_needs));
+                        let id = language.id;
+                        let added = match field {
+                            "languageServers" => {
+                                insert_tool(&mut out.lsp, id, place, vec![command], source)
+                            }
+                            "formatters" => {
+                                let entry = (command, tool.format_on_save);
+                                insert_tool(&mut out.format, id, place, entry, source)
+                            }
+                            _ => insert_tool(&mut out.fix, id, place, command, source),
+                        };
+                        inserted = inserted.and(added);
+                    }
                     if let Err(same) = inserted {
                         let report = if same { repeated } else { conflict };
                         problems.push(report(field, language.id));

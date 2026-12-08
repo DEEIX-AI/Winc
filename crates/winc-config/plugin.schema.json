@@ -195,7 +195,7 @@
           "pattern": "^(?:(?!\\.\\.?$)[\\p{Alphabetic}\\p{N}._+-]+|\\$\\{setting:[A-Za-z][A-Za-z0-9._-]*\\})$"
         },
         "fallback": {
-          "description": "Program name of letters, digits, '.', '_', '-' and '+' looked up when the referenced setting is empty. Only with a ${setting:<key>} program. An object gives a name per system. Without it an empty setting needs nothing.",
+          "description": "Program name of letters, digits, '.', '_', '-' and '+' looked up when the referenced setting is empty. Only with a ${setting:<key>} program. An object gives a name per system. Without a value for the host's system an empty setting looks up the setting's discover auto, and without that it needs nothing.",
           "anyOf": [
             { "$ref": "#/$defs/programName" },
             { "$ref": "#/$defs/platformProgram" }
@@ -696,7 +696,31 @@
         "browse": {
           "description": "Shows Browse… in the menu, which picks a file or folder. The absolute path becomes the value.",
           "enum": ["file", "folder"]
+        },
+        "auto": {
+          "description": "Program name, absolute path or path that starts with ~/, used by every reference while the value is empty (Auto). An object gives a value per system, chosen for the host where the command runs. The menu reads Auto (value). Without it Auto is an empty value, which drops a reference that is a whole argument.",
+          "anyOf": [
+            { "$ref": "#/$defs/autoValue" },
+            { "$ref": "#/$defs/platformAuto" }
+          ]
         }
+      }
+    },
+    "autoValue": {
+      "type": "string",
+      "maxLength": 4096,
+      "pattern": "^(?!.*\\$\\{)(?:(?!\\.\\.?$)[\\p{Alphabetic}\\p{N}._+-]+|(?:~/|/|\\\\\\\\|[A-Za-z]:[\\\\/])[^\\u0000-\\u001f\\u007f-\\u009f]*)$"
+    },
+    "platformAuto": {
+      "description": "Auto value per system. A system without its own key uses default.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "macos": { "$ref": "#/$defs/autoValue" },
+        "linux": { "$ref": "#/$defs/autoValue" },
+        "windows": { "$ref": "#/$defs/autoValue" },
+        "default": { "$ref": "#/$defs/autoValue" }
       }
     },
     "discoverPatterns": {

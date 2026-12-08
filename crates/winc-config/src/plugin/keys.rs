@@ -215,7 +215,7 @@ pub const SETTING_FIELDS: &[&str] = &[
 ];
 
 /// 选项的 `discover` 对象的键，出现其他键时条目无效。
-pub const DISCOVER_FIELDS: &[&str] = &["files", "path", "command", "browse"];
+pub const DISCOVER_FIELDS: &[&str] = &["files", "path", "command", "browse", "auto"];
 
 /// `discover` 中 `command` 对象的键，出现其他键时条目无效。
 pub const DISCOVER_COMMAND_FIELDS: &[&str] =

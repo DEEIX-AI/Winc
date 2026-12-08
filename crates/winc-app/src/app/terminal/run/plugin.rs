@@ -168,7 +168,7 @@ impl App {
             .then(std::env::home_dir)
             .flatten()
             .and_then(|home| home.to_str().map(str::to_owned));
-        let get = |reference: Reference<'_>| match reference {
+        let text = |reference: Reference<'_>| match reference {
             Reference::Setting(key) if command.secret_settings.contains(key) => {
                 Some(secrets::marker(key))
             }
@@ -196,7 +196,18 @@ impl App {
                 .and_then(|(_, level)| native_path(level)),
             Reference::Unknown(_) => None,
         };
-        let items = |reference: Reference<'_>| command.arguments(reference, inputs);
+        // 值为空的选项代入 `auto`，开头的 `~/` 与路径设置一样只在本机展开。这样的引用按文字
+        // 代入一个参数，不按空值去掉。
+        let auto = |reference: Reference<'_>| command.auto(reference, inputs, at.platform);
+        let get = |reference: Reference<'_>| match (auto(reference), &home) {
+            (Some(value), Some(home)) => Some(winc_config::plugin::expand_home(value, home)),
+            (Some(value), None) => Some(value.to_owned()),
+            (None, _) => text(reference),
+        };
+        let items = |reference: Reference<'_>| match auto(reference) {
+            Some(_) => None,
+            None => command.arguments(reference, inputs),
+        };
         // 直接启动的程序：本机且不在 WSL 中的后台命令不经 shell 启动，其余写成 shell 中的一个词。
         let local = !terminal && kind != ShellKind::Wsl && winc_backend::locate(&folder).is_none();
         let spawned = !command.command.shell && local;

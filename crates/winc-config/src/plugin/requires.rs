@@ -27,6 +27,8 @@ pub struct Requirement {
     pub setting: Option<String>,
     /// 引用的设置为空时查找的程序名，可以按系统分别给出。
     pub fallback: Option<SystemText>,
+    /// 引用的选项设置的 `discover.auto`：设置为空、在该系统上又没有 `fallback` 时查找它。
+    pub auto: Option<SystemText>,
     /// 找不到程序时显示的说明，可以引用翻译表。
     pub message: Option<String>,
     /// 安装或帮助页面的 `https://` 地址。
@@ -65,9 +67,13 @@ impl Requirement {
         }
     }
 
-    /// 返回引用的设置为空时在系统 `platform` 上查找的程序：`fallback` 在该系统上的值。
+    /// 返回引用的设置为空时在系统 `platform` 上查找的程序或路径：`fallback` 在该系统上的值，
+    /// 没有时为设置的 `discover.auto` 在该系统上的值。
     pub fn unset(&self, platform: Option<Platform>) -> Option<&str> {
-        self.fallback.as_ref()?.on(platform)
+        let auto = || self.auto.as_ref()?.on(platform);
+        (self.fallback.as_ref())
+            .and_then(|fallback| fallback.on(platform))
+            .or_else(auto)
     }
 }
 
@@ -185,6 +191,9 @@ fn parse(item: &Json, settings: &[Setting]) -> Result<Requirement, Issue> {
             .map_err(|issue| issue.at("fallback"))
     });
     let fallback = fallback.transpose()?;
+    let auto = (setting.as_ref())
+        .and_then(|key| settings.iter().find(|declared| declared.key == *key))
+        .and_then(|declared| declared.discover.as_ref()?.auto.clone());
     if fallback.is_some() && setting.is_none() {
         return Err(Issue::from(Reason::FallbackNeedsSetting)
             .at("fallback")
@@ -206,6 +215,7 @@ fn parse(item: &Json, settings: &[Setting]) -> Result<Requirement, Issue> {
         program,
         setting,
         fallback,
+        auto,
         message,
         url,
     })

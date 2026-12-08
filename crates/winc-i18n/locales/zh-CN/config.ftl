@@ -181,6 +181,7 @@ config-plugin-flags-condition = 条件不能读取「flags」类型的设置或�
 config-plugin-discover-pattern = { $key }的值 { $value } 无效，须为相对于项目文件夹或以 ~/ 开头的路径，不能有 ..、盘符或变量
 config-plugin-discover-name = { $key }的值 { $value } 无效，须为不带路径的程序名，可以使用 * 和 ?
 config-plugin-discover-variable = { $key }中不能使用 { $value }，列出候选值的命令在打开菜单时运行，此时只能取得非机密设置、${"{"}project:root{"}"}、${"{"}plugin:dir{"}"}、${"{"}host:os{"}"} 和 ${"{"}host:arch{"}"}
+config-plugin-discover-auto = { $key }的值 { $value } 无效，须为程序名、绝对路径或以 ~/ 开头的路径，不能含有变量
 config-plugin-host-setting = { $key }引用的 { $value } 不是已声明的字符串设置
 config-plugin-default-setting = { $key }引用的设置 { $value } 未声明，或类型与此输入不符
 config-plugin-uncovered = { $key }运行的 { $value } 不在「permissions」的范围之内。请添加 "process"，或只覆盖这个程序的 {"{"}"kind": "process", "command": { $value }{"}"}

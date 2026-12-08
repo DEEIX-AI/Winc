@@ -9,7 +9,7 @@ use super::issue::{Expected, Issue, Reason, optional_choice, quoted, unknown_key
 use super::keys::{DISCOVER_BROWSE, DISCOVER_COMMAND_FIELDS, DISCOVER_FIELDS, PLATFORM_VALUE_KEYS};
 use super::scope::Scope;
 use super::variables::{ContextVariable, Reference, references, written};
-use super::{Command, Platform};
+use super::{Command, Platform, check_global_path, permissions};
 
 /// `files` 与 `path` 中一组模式最多的项数。
 pub const MAX_DISCOVER_PATTERNS: usize = 16;
@@ -169,6 +169,9 @@ pub struct Discover {
     pub commands: Vec<Command>,
     /// 菜单中「浏览…」选择的对象，没有声明时不显示。
     pub browse: Option<Browse>,
+    /// 值为空（「自动」）时引用代入的程序名或路径，按运行命令的主机的系统取值。没有声明时
+    /// 照常代入空值。
+    pub auto: Option<SystemText>,
     /// 运行时输入写了 `"required": true`：查找结束、一项也没有找到且值为空时，菜单与对话框
     /// 中提示所需的程序。
     pub required: bool,
@@ -205,6 +208,10 @@ impl Discover {
             "folder" => Browse::Folder,
             _ => Browse::File,
         });
+        let auto = value.get("auto").map(|auto| {
+            SystemText::parse(auto, valid_auto, Reason::DiscoverAuto).map_err(|i| i.at("auto"))
+        });
+        let auto = auto.transpose()?;
         let command = value.get("command").cloned();
         if command
             .as_ref()
@@ -220,9 +227,15 @@ impl Discover {
             path,
             commands: Vec::new(),
             browse,
+            auto,
             required,
             command,
         })
+    }
+
+    /// 返回值为空时在系统 `platform` 上代入的 `auto`，没有声明或没有该系统的值时为 `None`。
+    pub fn auto_on(&self, platform: Option<Platform>) -> Option<&str> {
+        self.auto.as_ref()?.on(platform)
     }
 
     /// 返回在系统 `platform` 上运行的列出命令。系统未知且有多项时返回 `None`。
@@ -320,6 +333,15 @@ fn valid_file_pattern(text: &str) -> bool {
         && rest
             .split(['/', '\\'])
             .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+/// `auto` 的值：程序名，或绝对路径、以 `~/` 开头的路径，不含变量与控制字符，至多
+/// [`MAX_CHOICE_CHARS`] 个字符。
+fn valid_auto(text: &str) -> bool {
+    !text.contains("${")
+        && !text.chars().any(char::is_control)
+        && text.chars().count() <= MAX_CHOICE_CHARS
+        && (permissions::valid_name(text) || check_global_path(text).is_none())
 }
 
 /// 程序名模式：一个文件名，不含分隔符、盘符与变量。

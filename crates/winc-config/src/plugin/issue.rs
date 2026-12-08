@@ -432,6 +432,8 @@ pub(crate) enum Reason {
     DiscoverName(String),
     /// 列出候选值的命令引用了菜单打开时无法取得的值。
     DiscoverVariable(String),
+    /// `discover` 的 `auto` 不是程序名、绝对路径或以 `~/` 开头的路径。
+    DiscoverAuto(String),
     /// `gitHosts` 引用的不是字符串设置。
     HostSetting(String),
     /// 权限不覆盖所启动的程序。
@@ -927,6 +929,11 @@ impl Reason {
                 "config-plugin-discover-variable",
                 key = key,
                 value = name.as_str()
+            ),
+            Self::DiscoverAuto(value) => t!(
+                "config-plugin-discover-auto",
+                key = key,
+                value = quoted(value)
             ),
             Self::FlagsCondition(name) => {
                 t!(

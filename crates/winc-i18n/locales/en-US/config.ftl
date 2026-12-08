@@ -181,6 +181,7 @@ config-plugin-flags-condition = { $key } reads { $value }, a setting or input of
 config-plugin-discover-pattern = { $key } is { $value }, expected a path relative to the project folder or one that starts with ~/, without .., drive letters or variables
 config-plugin-discover-name = { $key } is { $value }, expected a program name that may use * and ?, without a path
 config-plugin-discover-variable = { $key } cannot use { $value }, because the discover command runs when a menu opens and only settings that are not secret, ${"{"}project:root{"}"}, ${"{"}plugin:dir{"}"}, ${"{"}host:os{"}"} and ${"{"}host:arch{"}"} are known then
+config-plugin-discover-auto = { $key } is { $value }, expected a program name, an absolute path or a path that starts with ~/, without variables
 config-plugin-host-setting = { $key } references { $value }, which is not a declared string setting
 config-plugin-default-setting = { $key } references setting { $value }, which is not declared or does not match the input type
 config-plugin-uncovered = { $key } runs { $value }, which "permissions" does not cover. Add "process", or {"{"}"kind": "process", "command": { $value }{"}"} for this program only

@@ -5,6 +5,7 @@ use winc_config::plugin::{
 };
 
 use super::{PluginInputDialog, PluginInputMode, validate_raw};
+use crate::app::plugins::program_platform;
 use crate::app::plugins::secrets::DOTS;
 
 /// 参数为空或含有空白、引号时加上双引号，使预览中的参数边界清楚。
@@ -41,7 +42,8 @@ impl PluginInputDialog {
     /// 秘密设置显示为圆点，文件与项目等其余变量保持原文。参数以及直接启动的程序为空或含有空白、
     /// 引号时加上双引号。经 shell 运行的命令中代入的每个值按同样的规则加引号。单独构成 `args`
     /// 中一项或 shell 命令行中一个词的布尔开关与多选展开为各个参数，每个参数按同样的规则加引号，
-    /// 选中空选项的单选去掉这一项或这个词。
+    /// 选中空选项的单选去掉这一项或这个词。写了 `discover.auto` 的单选为空时代入基准目录所在
+    /// 主机的系统上的 `auto`。
     pub(crate) fn command_preview(&self) -> Option<String> {
         let PluginInputMode::Run { command, .. } = &self.mode else {
             return None;
@@ -62,7 +64,20 @@ impl PluginInputDialog {
                 ),
             ))
         };
+        let platform = program_platform(self.base_dir.as_deref());
+        let auto = |reference: Reference<'_>| match reference {
+            Reference::Input(key) => {
+                let (field, resolved) = current(key)?;
+                let empty = resolved.ok()?.json.as_str().is_some_and(str::is_empty);
+                let discover = field.spec.discover.as_ref().filter(|_| empty)?;
+                discover.auto_on(platform).map(str::to_owned)
+            }
+            _ => (command.auto(reference, &Default::default(), platform)).map(str::to_owned),
+        };
         let value = |reference: Reference<'_>| -> Option<String> {
+            if let Some(auto) = auto(reference) {
+                return Some(auto);
+            }
             match reference {
                 Reference::Setting(key) if command.secret_settings.contains(key) => {
                     Some(DOTS.to_owned())
@@ -85,6 +100,9 @@ impl PluginInputDialog {
             }
         };
         let items = |reference: Reference<'_>| -> Option<Vec<String>> {
+            if auto(reference).is_some() {
+                return None;
+            }
             match reference {
                 Reference::Setting(key) => command.setting_arguments.get(key).cloned(),
                 Reference::Input(key) => {
