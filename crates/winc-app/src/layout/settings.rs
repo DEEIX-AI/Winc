@@ -1394,39 +1394,3 @@ impl SettingsLayout {
         Rect::new(self.card.x, self.card.y, self.card.w, self.header.h)
     }
 }
-
-/// 返回一行的高度。
-///
-/// 格式化命令行在名称下方显示所用的命令，因此总是两行高；写说明的行按说明折成的行数加高
-/// （见 [`description_lines`]）；主题一行是几排缩略图，高度按主题个数和组宽算。
-///
-/// `row` 给出该行的横向位置和宽度，`editing` 为该行是否正在输入，`described` 为所在的组是否写
-/// 说明，`measure` 量说明文字的宽度。
-fn row_height(
-    setting: Setting,
-    (row, editing, described): (Rect, bool, bool),
-    themes: &Themes,
-    measure: &mut dyn FnMut(&str) -> f32,
-) -> f32 {
-    match setting.control() {
-        SettingControl::ThemeList => {
-            let count = themes.list(setting == Setting::DarkTheme).len();
-            theme_grid_height(count, (row.w - SETTINGS_INSET * 2.0).max(0.0))
-        }
-        SettingControl::Command
-            if setting != Setting::TerminalShell && !setting.is_text_field() =>
-        {
-            SETTINGS_ROW_TALL
-        }
-        SettingControl::Preview => 104.0,
-        SettingControl::Product => SETTINGS_PRODUCT_H,
-        _ => match setting.description().filter(|_| described) {
-            Some(text) => {
-                let room = description_room(row, control_rect(setting, row, editing));
-                let lines = description_lines(setting, &text, room, measure).len();
-                SETTINGS_ROW_TALL + lines.saturating_sub(1) as f32 * SETTINGS_DESC_LINE
-            }
-            None => SETTINGS_ROW,
-        },
-    }
-}
