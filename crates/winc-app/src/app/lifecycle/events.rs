@@ -703,6 +703,7 @@ impl App {
             }
             UserEvent::PluginIcons(icons) => self.receive_plugin_icons(icons),
             UserEvent::PluginCommandFinished(done) => self.finish_background_plugin_command(*done),
+            UserEvent::PluginCommandOutput => self.drain_plugin_output(),
             UserEvent::PluginSecrets(done) => self.receive_plugin_secrets(*done),
             UserEvent::ProjectPlugins(project) => self.project_plugins_loaded(*project),
             UserEvent::SnippetFiles(files) => self.snippet_files_loaded(*files),

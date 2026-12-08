@@ -1,7 +1,9 @@
-//! 本窗口中正在后台运行的插件命令：登记各次运行的取消句柄，供按钮显示运行状态和停止运行。
+//! 本窗口中正在后台运行的插件命令：登记各次运行的取消句柄和运行途中的输出，供按钮显示运行
+//! 状态、停止运行和随时写入输出记录。
 
 use winc_editor::shell::Cancel;
 
+use super::logs::LiveOutput;
 use super::*;
 use crate::layout::PluginRunsListed;
 
@@ -18,6 +20,8 @@ pub(crate) struct RunningCommand {
     pub(crate) title: String,
     /// 取消这次运行的句柄。
     cancel: Cancel,
+    /// 运行途中读到、尚未写入输出记录的输出。
+    pub(in crate::app) live: LiveOutput,
 }
 
 /// 本窗口中正在后台运行的插件命令，按开始的先后排列。
@@ -29,12 +33,14 @@ pub(crate) struct Running {
 }
 
 impl Running {
-    /// 登记插件 `plugin` 的命令 `command`（标题为 `title`）开始运行，返回运行编号和取消句柄。
+    /// 登记插件 `plugin` 的命令 `command`（标题为 `title`）开始运行，运行途中的输出存入
+    /// `live`，返回运行编号和取消句柄。
     pub(in crate::app) fn start(
         &mut self,
         plugin: &str,
         command: &str,
         title: &str,
+        live: LiveOutput,
     ) -> (u64, Cancel) {
         self.next += 1;
         let cancel = Cancel::default();
@@ -44,8 +50,14 @@ impl Running {
             command: command.to_owned(),
             title: title.to_owned(),
             cancel: cancel.clone(),
+            live,
         });
         (self.next, cancel)
+    }
+
+    /// 返回全部正在运行的命令，按开始的先后排列。
+    pub(in crate::app) fn commands(&self) -> impl Iterator<Item = &RunningCommand> {
+        self.commands.iter()
     }
 
     /// 移除已结束的运行 `run`，返回它的登记。

@@ -168,6 +168,7 @@ pub(crate) fn run_watched(
     {
         return run_remote(command, dir, input, timeout, cancel);
     }
+    let watch = [watch.clone(), watch];
     let (status, [stdout, stderr]) = run_local(command, input, timeout, cancel, watch, MAX_OUTPUT);
     Ok(Output {
         status: status?,
@@ -192,7 +193,8 @@ pub(crate) fn run_limited(
     if cancel.is_cancelled() {
         return Err(RunError::Cancelled);
     }
-    let (status, [stdout, stderr]) = run_local(command, input, timeout, cancel, None, stdout_limit);
+    let (status, [stdout, stderr]) =
+        run_local(command, input, timeout, cancel, [None, None], stdout_limit);
     Ok(Output {
         status: status?,
         stdout,
@@ -200,12 +202,13 @@ pub(crate) fn run_limited(
     })
 }
 
+/// 在本机运行命令，`watch` 依次对应标准输出和标准错误，返回退出状态和两路输出。
 fn run_local(
     command: &mut Command,
     input: Vec<u8>,
     timeout: Duration,
     cancel: &Cancel,
-    watch: Option<Watch>,
+    watch: [Option<Watch>; 2],
     stdout_limit: usize,
 ) -> (Result<ExitStatus, RunError>, [Vec<u8>; 2]) {
     let failed = |error| (Err(error), Default::default());
@@ -265,10 +268,10 @@ fn run_local(
     ]
     .into_iter()
     .zip([stdout_limit, MAX_OUTPUT])
-    .map(|(pipe, limit)| {
+    .zip(watch)
+    .map(|((pipe, limit), watch)| {
         let (sender, receiver) = mpsc::channel();
         let too_large = too_large.clone();
-        let watch = watch.clone();
         if let Some(pipe) = pipe {
             thread::spawn(move || {
                 let _ = sender.send(read_capped(pipe, pid, &too_large, watch.as_ref(), limit));
@@ -563,23 +566,35 @@ pub struct BackgroundOutput {
 
 /// 运行已配置的后台插件命令，写入输入并分别收集两路输出。`cancel` 取消时终止程序及其启动的
 /// 子进程。
+///
+/// 运行途中每读到一段输出就在读取的线程上交给 `live`，第一个参数为 0 表示标准输出，为 1 表示
+/// 标准错误。
 pub fn capture_background(
     command: &mut Command,
     input: Vec<u8>,
     cancel: &Cancel,
+    live: impl Fn(usize, &[u8]) + Send + Sync + 'static,
 ) -> BackgroundOutput {
     use std::collections::VecDeque;
     use std::sync::{Mutex, PoisonError};
 
     const TAIL: usize = 4096;
     let last = Arc::new(Mutex::new(VecDeque::with_capacity(TAIL)));
-    let observed = Arc::clone(&last);
-    let watch = Arc::new(move |data: &[u8]| {
-        let mut last = observed.lock().unwrap_or_else(PoisonError::into_inner);
-        let data = &data[data.len().saturating_sub(TAIL)..];
-        let excess = (last.len() + data.len()).saturating_sub(TAIL);
-        last.drain(..excess);
-        last.extend(data);
+    let live = Arc::new(live);
+    let watch = [0, 1].map(|pipe| {
+        let observed = Arc::clone(&last);
+        let live = Arc::clone(&live);
+        let watch: Watch = Arc::new(move |data: &[u8]| {
+            {
+                let mut last = observed.lock().unwrap_or_else(PoisonError::into_inner);
+                let tail = &data[data.len().saturating_sub(TAIL)..];
+                let excess = (last.len() + tail.len()).saturating_sub(TAIL);
+                last.drain(..excess);
+                last.extend(tail);
+            }
+            live(pipe, data);
+        });
+        Some(watch)
     });
     command.stderr(Stdio::piped());
     let (status, [stdout, stderr]) = run_local(
@@ -587,7 +602,7 @@ pub fn capture_background(
         input,
         Duration::from_secs(3600),
         cancel,
-        Some(watch),
+        watch,
         PLUGIN_TEXT_LIMIT,
     );
     let exit = match &status {
@@ -645,8 +660,14 @@ pub fn capture_listing(command: &mut Command, timeout: Duration, cancel: &Cancel
         return Vec::new();
     }
     command.stderr(Stdio::null());
-    let (status, [mut stdout, _]) =
-        run_local(command, Vec::new(), timeout, cancel, None, LISTING_LIMIT);
+    let (status, [mut stdout, _]) = run_local(
+        command,
+        Vec::new(),
+        timeout,
+        cancel,
+        [None, None],
+        LISTING_LIMIT,
+    );
     match status {
         Err(RunError::Cancelled) => Vec::new(),
         Err(RunError::TooLarge) => {

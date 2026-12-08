@@ -1,11 +1,11 @@
 //! 处理后台插件命令的输出与完成事件。
 
 use std::ops::Range;
-use std::time::SystemTime;
 
 use winc_config::plugin::{CommandOutput, CommandStdin};
 use winc_editor::shell::{BackgroundExit, Cancel, PLUGIN_TEXT_LIMIT};
 
+use super::logs::LiveOutput;
 use super::problems::{PluginProblemRun, PluginProblemsResult};
 use super::save_commands::SaveRunKey;
 use super::*;
@@ -44,22 +44,28 @@ pub(in crate::app) struct BackgroundCommand {
     pub(in crate::app) started: StartedRun,
 }
 
-/// 后台命令开始运行时登记的运行编号、所属插件、取消句柄和开始时间。
-#[derive(Debug, Clone)]
+/// 后台命令开始运行时登记的运行编号、所属插件、取消句柄和运行途中的输出。
+#[derive(Debug, Clone, Default)]
 pub(in crate::app) struct StartedRun {
     pub(in crate::app) run: u64,
     pub(in crate::app) plugin: String,
     pub(in crate::app) cancel: Cancel,
-    pub(in crate::app) at: SystemTime,
+    pub(in crate::app) live: LiveOutput,
+    /// 有了待写入输出记录的行时用来通知本窗口，测试中为 `None`。
+    pub(in crate::app) wake: Option<crate::winc::WindowProxy>,
 }
 
-impl Default for StartedRun {
-    fn default() -> Self {
-        Self {
-            run: 0,
-            plugin: String::new(),
-            cancel: Cancel::default(),
-            at: SystemTime::now(),
+impl StartedRun {
+    /// 返回交给后台命令的输出回调：读到的输出存入运行途中的输出，有了待写入的行时通知本窗口
+    /// 取走。
+    pub(in crate::app) fn on_output(&self) -> impl Fn(usize, &[u8]) + Send + Sync + 'static {
+        let (live, wake) = (self.live.clone(), self.wake.clone());
+        move |pipe, data| {
+            if live.push(pipe, data)
+                && let Some(wake) = &wake
+            {
+                let _ = wake.send_event(UserEvent::PluginCommandOutput);
+            }
         }
     }
 }
@@ -89,8 +95,8 @@ pub(crate) struct PluginCommandFinished {
     plugin: String,
     /// 运行是否被停止。
     stopped: bool,
-    /// 写入插件输出记录的这次运行的记录。
-    log: String,
+    /// 写入插件输出记录的结束一行：结束时间和结束方式。
+    end: String,
     failure: Option<String>,
     problems: Option<PluginProblemsResult>,
     effect: Effect,
@@ -227,8 +233,7 @@ impl BackgroundCommand {
         output: winc_editor::shell::BackgroundOutput,
     ) -> PluginCommandFinished {
         let stopped = output.exit == BackgroundExit::Cancelled;
-        let times = (self.started.at, SystemTime::now());
-        let log = super::logs::entry_text(&title, times, &output, &self.mask);
+        let end = super::logs::end_line(&output.exit);
         // 停止的运行只有部分输出，不据此更新诊断。
         let problems = problems.filter(|_| !stopped).map(|run| {
             let mut found = run.collect(&output.stdout, &output.stderr);
@@ -249,7 +254,7 @@ impl BackgroundCommand {
             run: self.started.run,
             plugin: self.started.plugin,
             stopped,
-            log,
+            end,
             failure,
             problems,
             effect,
@@ -288,8 +293,12 @@ fn replace_text(
 
 impl App {
     pub(in crate::app) fn finish_background_plugin_command(&mut self, done: PluginCommandFinished) {
-        self.plugin_command_runs.running.finish(done.run);
-        self.append_plugin_log(&done.plugin, &done.log);
+        let running = self.plugin_command_runs.running.finish(done.run);
+        let text = match running.and_then(|running| running.live.take(true)) {
+            Some(rest) => format!("{rest}\n{}", done.end),
+            None => done.end,
+        };
+        self.write_plugin_log(&done.plugin, done.run, &done.title, &text);
         self.refresh_plugin_runs();
         self.request_redraw();
         let count = done.problems.as_ref().map(PluginProblemsResult::count);

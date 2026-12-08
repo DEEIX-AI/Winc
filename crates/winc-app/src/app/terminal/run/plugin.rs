@@ -10,6 +10,7 @@ use crate::app::plugins::background::{
     BackgroundCommand, Destination, PluginCommandFinished, StartedRun, command_input,
 };
 use crate::app::plugins::hidden::Need;
+use crate::app::plugins::logs::LiveOutput;
 use crate::app::plugins::problems::PluginProblemRun;
 use crate::app::plugins::save_commands::SaveRunKey;
 use crate::app::plugins::secrets;
@@ -339,45 +340,45 @@ impl App {
         }
     }
 
-    /// 在后台线程中运行插件命令，登记运行状态以便停止，结束后把结果送回本窗口。
+    /// 在后台线程中运行插件命令，登记运行状态以便停止，在输出记录中写入开始一行，运行途中的
+    /// 输出随时写入记录，结束后把结果送回本窗口。
     pub(in crate::app) fn run_plugin_in_background(
         &mut self,
         entry: RunEntry,
         mut command: BackgroundCommand,
     ) -> bool {
+        let wake = self.link.proxy.clone();
+        if wake.is_none() && !cfg!(test) {
+            return false;
+        }
         let (plugin, id) =
             (entry.plugin.as_deref()).map_or(("", ""), |plugin| (&plugin.plugin_id, &plugin.id));
+        let live = LiveOutput::new(command.mask.clone());
         let running = &mut self.plugin_command_runs.running;
-        let (run, cancel) = running.start(plugin, id, &entry.config.name);
+        let (run, cancel) = running.start(plugin, id, &entry.config.name, live.clone());
         command.started = StartedRun {
             run,
             plugin: plugin.to_owned(),
             cancel,
-            at: std::time::SystemTime::now(),
+            live,
+            wake: wake.clone(),
         };
+        self.start_plugin_log(plugin, run, &entry.config.name);
         self.refresh_plugin_runs();
         self.request_redraw();
-        let Some(proxy) = self.link.proxy.clone() else {
-            #[cfg(test)]
-            {
-                let problems = self.begin_plugin_problems(&entry);
-                self.plugin_command_runs.background.push_back(
-                    crate::app::plugins::background::TestBackgroundCommand {
-                        entry,
-                        command,
-                        problems,
-                    },
-                );
-                return true;
-            }
-            #[cfg(not(test))]
-            {
-                self.plugin_command_runs.running.finish(run);
-                self.refresh_plugin_runs();
-                return false;
-            }
-        };
         let problems = self.begin_plugin_problems(&entry);
+        // 测试中没有事件循环，命令留在队列中，由测试取出运行。
+        let Some(proxy) = wake else {
+            #[cfg(test)]
+            self.plugin_command_runs.background.push_back(
+                crate::app::plugins::background::TestBackgroundCommand {
+                    entry,
+                    command,
+                    problems,
+                },
+            );
+            return true;
+        };
         let tools = self.format.formatter.shell().clone();
         winc_editor::background::spawn_blocking(move || {
             let done = run_background(&tools, entry, command, problems);
@@ -443,7 +444,8 @@ pub(in crate::app) fn run_background(
     let input = std::mem::take(&mut command.input);
     let cancel = command.started.cancel.clone();
     let mut process = background_process(tools, &entry, command.program.take());
-    let output = winc_editor::shell::capture_background(&mut process, input, &cancel);
+    let live = command.started.on_output();
+    let output = winc_editor::shell::capture_background(&mut process, input, &cancel, live);
     command.finish(entry.config.name, problems, output)
 }
 

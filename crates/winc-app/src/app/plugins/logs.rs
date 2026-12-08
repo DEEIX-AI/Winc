@@ -1,6 +1,7 @@
-//! 各插件后台命令的输出记录：每次运行的开始时间、标准输出与标准错误、结束时间与结束方式。
-//! 每个插件的记录有字节数上限，超出时删去最早的内容。
+//! 各插件后台命令的输出记录：每次运行的开始时间、运行途中读到的标准输出与标准错误、结束
+//! 时间与结束方式。每个插件的记录有字节数上限，超出时删去最早的内容。
 
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use winc_editor::shell::BackgroundExit;
@@ -14,17 +15,106 @@ pub(crate) const LOG_LIMIT: usize = 256 << 10;
 /// 一个插件的记录。
 #[derive(Debug, Default)]
 struct PluginLog {
-    /// 各次运行的记录，按时间先后排列，相邻两次之间空一行。
+    /// 按写入的先后排列的各行。每次运行以开始一行起头，与之前的内容之间空一行。
     text: String,
     /// 是否因超出上限删去过最早的内容。
     trimmed: bool,
     /// 记录过几次运行，包括已删去的。
     runs: usize,
+    /// 最近一次写入的运行编号，尚未写入时为 0。
+    last: u64,
 }
 
 /// 本窗口中各插件后台命令的输出记录，按插件标识区分。
 #[derive(Debug, Default)]
 pub(crate) struct PluginLogs(BTreeMap<String, PluginLog>);
+
+/// 一次后台运行途中读到、尚未写入记录的输出：读取的线程存入，界面线程取走。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LiveOutput(Arc<Live>);
+
+#[derive(Debug, Default)]
+struct Live {
+    pending: Mutex<Pending>,
+    /// 这次运行用到的机密值，取走的输出中出现时遮盖。
+    mask: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+struct Pending {
+    /// 标准输出和标准错误各自尚未读完的一行。
+    partial: [Vec<u8>; 2],
+    /// 已读完、等待写入记录的各行，按读完的先后排列。
+    lines: Vec<u8>,
+    /// 是否已请求界面线程取走而尚未取走。
+    woken: bool,
+}
+
+impl Live {
+    fn lock(&self) -> MutexGuard<'_, Pending> {
+        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl LiveOutput {
+    /// 创建空的运行途中输出，取走时遮盖机密值 `mask`。
+    pub(in crate::app) fn new(mask: Vec<String>) -> Self {
+        Self(Arc::new(Live {
+            pending: Mutex::default(),
+            mask,
+        }))
+    }
+
+    /// 存入从第 `pipe` 路（0 为标准输出，1 为标准错误）读到的 `data`，读完的行移入待写入的
+    /// 各行。有了待写入的行且尚未请求界面线程取走时返回真。
+    pub(in crate::app) fn push(&self, pipe: usize, data: &[u8]) -> bool {
+        let mut pending = self.0.lock();
+        let Pending {
+            partial,
+            lines,
+            woken,
+        } = &mut *pending;
+        let partial = &mut partial[pipe];
+        match data.iter().rposition(|&byte| byte == b'\n') {
+            Some(end) => {
+                lines.append(partial);
+                lines.extend_from_slice(&data[..=end]);
+                partial.extend_from_slice(&data[end + 1..]);
+            }
+            None => partial.extend_from_slice(data),
+        }
+        let wake = !lines.is_empty() && !*woken;
+        *woken |= wake;
+        wake
+    }
+
+    /// 取走待写入的各行，`all` 为真时连同两路尚未读完的行一起取走。返回的文本末尾不带换行，
+    /// 无法解码的字节换成替换字符，机密值换成圆点。没有可取走的行时为 `None`。
+    pub(in crate::app) fn take(&self, all: bool) -> Option<String> {
+        let mut pending = self.0.lock();
+        pending.woken = false;
+        let mut bytes = std::mem::take(&mut pending.lines);
+        if all {
+            for partial in &mut pending.partial {
+                if !partial.is_empty() {
+                    bytes.append(partial);
+                    bytes.push(b'\n');
+                }
+            }
+        }
+        drop(pending);
+        if bytes.is_empty() {
+            return None;
+        }
+        if bytes.last() == Some(&b'\n') {
+            bytes.pop();
+        }
+        let mut text = String::from_utf8(bytes)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+        super::secrets::mask(&mut text, &self.0.mask, false);
+        Some(text)
+    }
+}
 
 /// 追加记录后打开着的记录标签的更新方式。
 #[derive(Debug, PartialEq, Eq)]
@@ -35,26 +125,60 @@ pub(in crate::app) enum LogChange {
     Replaced,
 }
 
+impl PluginLog {
+    /// 在末尾接上 `more`，超出 [`LOG_LIMIT`] 时从开头删去整行，返回打开着的记录标签的更新
+    /// 方式。
+    fn push(&mut self, more: String) -> LogChange {
+        self.text.push_str(&more);
+        let excess = self.text.len().saturating_sub(LOG_LIMIT);
+        if excess == 0 {
+            return LogChange::Appended(more);
+        }
+        let cut = (self.text[excess..].find('\n')).map_or(self.text.len(), |at| excess + at + 1);
+        self.text.drain(..cut);
+        self.trimmed = true;
+        LogChange::Replaced
+    }
+}
+
 impl PluginLogs {
-    /// 在插件 `plugin` 的记录末尾追加一次运行的记录 `entry`，超出 [`LOG_LIMIT`] 时从开头删去
-    /// 整行，返回打开着的记录标签的更新方式。
-    pub(in crate::app) fn append(&mut self, plugin: &str, entry: &str) -> LogChange {
+    /// 记下插件 `plugin` 的运行 `run` 开始，在记录末尾写入开始一行 `line`，与之前的内容之间
+    /// 空一行。
+    pub(in crate::app) fn start(&mut self, plugin: &str, run: u64, line: &str) -> LogChange {
         let log = self.0.entry(plugin.to_owned()).or_default();
         log.runs += 1;
+        log.last = run;
         let mut more = String::new();
         if !log.text.is_empty() {
             more.push_str("\n\n");
         }
-        more.push_str(entry);
-        log.text.push_str(&more);
-        let excess = log.text.len().saturating_sub(LOG_LIMIT);
-        if excess == 0 {
-            return LogChange::Appended(more);
+        more.push_str(line);
+        log.push(more)
+    }
+
+    /// 在插件 `plugin` 的记录末尾写入运行 `run` 的各行 `text`。最近一次写入的是另一次运行时，
+    /// 先空一行写入接续一行 `resumed()`，标明之后的内容属于这次运行。
+    pub(in crate::app) fn write(
+        &mut self,
+        plugin: &str,
+        run: u64,
+        text: &str,
+        resumed: impl FnOnce() -> String,
+    ) -> LogChange {
+        let log = self.0.entry(plugin.to_owned()).or_default();
+        let mut more = String::new();
+        if log.last != run {
+            log.last = run;
+            if !log.text.is_empty() {
+                more.push_str("\n\n");
+            }
+            more.push_str(&resumed());
         }
-        let cut = (log.text[excess..].find('\n')).map_or(log.text.len(), |at| excess + at + 1);
-        log.text.drain(..cut);
-        log.trimmed = true;
-        LogChange::Replaced
+        if !log.text.is_empty() || !more.is_empty() {
+            more.push('\n');
+        }
+        more.push_str(text);
+        log.push(more)
     }
 
     /// 返回插件 `plugin` 记录过几次运行。
@@ -91,42 +215,9 @@ fn exit_text(exit: &BackgroundExit) -> String {
     }
 }
 
-/// 返回一次运行的记录：首行为开始时间和命令标题，其后为标准输出和标准错误，末行为结束时间和
-/// 结束方式。输出中的机密值 `mask` 换成圆点。两路输出合计超过 [`LOG_LIMIT`] 的一半时只保留
-/// 末尾，并在前面说明省略了多少字节。
-pub(in crate::app) fn entry_text(
-    title: &str,
-    (started, ended): (SystemTime, SystemTime),
-    output: &winc_editor::shell::BackgroundOutput,
-    mask: &[String],
-) -> String {
-    let mut text = format!("[{}] {title}\n", date_time(started));
-    let mut body = String::new();
-    for part in [output.stdout.trim_end(), output.stderr.trim_end()] {
-        if !part.is_empty() {
-            body.push_str(part);
-            body.push('\n');
-        }
-    }
-    super::secrets::mask(&mut body, mask, false);
-    let room = LOG_LIMIT / 2;
-    if body.len() > room {
-        let mut start = body.len() - room;
-        while !body.is_char_boundary(start) {
-            start += 1;
-        }
-        text.push_str(&t!("plugin-log-omitted", bytes = start));
-        text.push('\n');
-        text.push_str(&body[start..]);
-    } else {
-        text.push_str(&body);
-    }
-    text.push_str(&format!(
-        "[{}] {}",
-        date_time(ended),
-        exit_text(&output.exit)
-    ));
-    text
+/// 返回一次运行的结束一行：当前时间和结束方式 `exit`。
+pub(in crate::app) fn end_line(exit: &BackgroundExit) -> String {
+    format!("[{}] {}", date_time(SystemTime::now()), exit_text(exit))
 }
 
 impl App {
@@ -145,12 +236,58 @@ impl App {
         )
     }
 
-    /// 在插件 `plugin` 的输出记录末尾追加一次运行的记录 `entry`，记录标签开着时随即更新。
-    pub(in crate::app) fn append_plugin_log(&mut self, plugin: &str, entry: &str) {
+    /// 记下插件 `plugin` 的运行 `run`（命令标题为 `title`）开始，在输出记录中写入开始时间和
+    /// 标题一行，记录标签开着时随即更新。
+    pub(in crate::app) fn start_plugin_log(&mut self, plugin: &str, run: u64, title: &str) {
         if plugin.is_empty() {
             return;
         }
-        let change = self.plugin_command_runs.logs.append(plugin, entry);
+        let line = format!("[{}] {title}", date_time(SystemTime::now()));
+        let change = self.plugin_command_runs.logs.start(plugin, run, &line);
+        self.show_plugin_log_change(plugin, change);
+    }
+
+    /// 在插件 `plugin` 的输出记录中写入运行 `run`（命令标题为 `title`）的各行 `text`，记录
+    /// 标签开着时随即更新。
+    pub(in crate::app) fn write_plugin_log(
+        &mut self,
+        plugin: &str,
+        run: u64,
+        title: &str,
+        text: &str,
+    ) {
+        if plugin.is_empty() {
+            return;
+        }
+        let resumed = || {
+            let line = t!("plugin-log-resumed", title = title);
+            format!("[{}] {line}", date_time(SystemTime::now()))
+        };
+        let change = self
+            .plugin_command_runs
+            .logs
+            .write(plugin, run, text, resumed);
+        self.show_plugin_log_change(plugin, change);
+    }
+
+    /// 把各次后台运行途中已读完的输出行写入所属插件的输出记录。
+    pub(in crate::app) fn drain_plugin_output(&mut self) {
+        let taken: Vec<_> = (self.plugin_command_runs.running.commands())
+            .filter_map(|running| {
+                let text = running.live.take(false)?;
+                Some((
+                    (running.plugin.clone(), running.run, running.title.clone()),
+                    text,
+                ))
+            })
+            .collect();
+        for ((plugin, run, title), text) in taken {
+            self.write_plugin_log(&plugin, run, &title, &text);
+        }
+    }
+
+    /// 按记录的变化 `change` 更新打开着的插件 `plugin` 的记录标签。
+    fn show_plugin_log_change(&mut self, plugin: &str, change: LogChange) {
         let title = t!("plugin-log-title", name = self.plugin_display_name(plugin));
         let refreshed = match change {
             LogChange::Appended(more) => self.editor.refresh_output(&title, Some(&more), ""),
@@ -165,6 +302,7 @@ impl App {
         };
         if refreshed {
             self.relayout();
+            self.request_redraw();
         }
     }
 
@@ -193,8 +331,6 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use winc_editor::shell::BackgroundOutput;
-
     use super::*;
 
     /// 记录超过上限时只从开头删去整行，保留最新的运行和总次数。
@@ -202,8 +338,13 @@ mod tests {
     fn the_log_drops_whole_lines_from_the_front_past_the_limit() {
         let mut logs = PluginLogs::default();
         let line = "x".repeat(99);
-        let entry = |run: usize| format!("[run {run}]\n{}", format!("{line}\n").repeat(100));
-        let changes: Vec<LogChange> = (0..40).map(|run| logs.append("p", &entry(run))).collect();
+        let body = format!("{line}\n").repeat(100);
+        let changes: Vec<LogChange> = (1..=40)
+            .map(|run| {
+                logs.start("p", run, &format!("[run {run}]"));
+                logs.write("p", run, &body, String::new)
+            })
+            .collect();
         assert!(matches!(changes[0], LogChange::Appended(_)));
         assert_eq!(changes[39], LogChange::Replaced);
         let text = &logs.0["p"].text;
@@ -211,30 +352,9 @@ mod tests {
         assert!(text.len() > LOG_LIMIT - line.len() - 1);
         let first = text.lines().next().unwrap();
         assert!(first.is_empty() || *first == line || first.starts_with("[run "));
-        assert!(text.ends_with(&entry(39)));
+        assert!(text.ends_with(&format!("[run 40]\n{body}")));
         assert_eq!(logs.runs("p"), 40);
         let shown = logs.text("p").unwrap();
         assert!(shown.starts_with(t!("plugin-log-trimmed")));
-    }
-
-    /// 一次运行的输出过多时只保留末尾，写明省略的字节数，末行仍是结束方式。
-    #[test]
-    fn a_long_run_keeps_the_tail_of_its_output() {
-        let output = BackgroundOutput {
-            stdout: format!("first\n{}last\n", "y\n".repeat(LOG_LIMIT)),
-            stderr: "oops\n".into(),
-            failure: None,
-            exit: BackgroundExit::Code(2),
-        };
-        let now = SystemTime::now();
-        let text = entry_text("Build", (now, now), &output, &[]);
-        let lines: Vec<&str> = text.lines().collect();
-        assert!(lines[0].ends_with("] Build"));
-        let omitted = output.stdout.len() + "oops\n".len() - LOG_LIMIT / 2;
-        assert_eq!(lines[1], t!("plugin-log-omitted", bytes = omitted));
-        assert!(text.len() < LOG_LIMIT / 2 + 200);
-        assert!(text.contains("y\nlast\noops\n["));
-        let exit = exit_text(&BackgroundExit::Code(2));
-        assert!(lines.last().unwrap().ends_with(&exit));
     }
 }
