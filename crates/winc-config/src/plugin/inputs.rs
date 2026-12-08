@@ -377,10 +377,12 @@ impl Input {
         matches_extension(&self.extensions, path)
     }
 
-    /// 返回值 `value` 作为整个参数引用时代入的参数，按文字代入一个参数时返回 `None`。
+    /// 返回值 `value` 作为整个参数引用时代入的参数，按文字代入一个参数时返回 `None`。选中空
+    /// 选项的单选字段不代入任何参数。
     pub fn arguments(&self, value: &Json) -> Option<Vec<String>> {
         match self.kind {
             InputType::Boolean => Some(self.flag.as_ref()?.items(value.as_bool()?).to_vec()),
+            InputType::Choice => value.as_str()?.is_empty().then(Vec::new),
             _ => None,
         }
     }
