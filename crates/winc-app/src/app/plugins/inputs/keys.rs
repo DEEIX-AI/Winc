@@ -4,7 +4,7 @@ use winc_config::plugin::InputType;
 use winit::keyboard::{Key, NamedKey};
 
 use super::*;
-use crate::layout::PluginInputPart;
+use crate::layout::{PluginInputPart, plugin_input_option_at};
 
 impl App {
     /// 处理插件输入对话框中的导航与确认按键，已处理时返回 `true`。
@@ -21,6 +21,8 @@ impl App {
             }
             Key::Named(NamedKey::ArrowUp) if self.move_plugin_choice_focus(true) => return true,
             Key::Named(NamedKey::ArrowDown) if self.move_plugin_choice_focus(false) => return true,
+            Key::Named(NamedKey::ArrowUp) if self.move_plugin_flag_focus(true) => return true,
+            Key::Named(NamedKey::ArrowDown) if self.move_plugin_flag_focus(false) => return true,
             Key::Named(NamedKey::Enter) => {
                 let focus = self.overlays.plugin_input.as_ref().map(|d| d.focus);
                 let is_row_button = match focus {
@@ -79,6 +81,7 @@ impl App {
                     match action {
                         Some((true, _)) => self.trigger_plugin_dialog_row_button(index),
                         Some((false, InputType::Boolean)) => self.toggle_plugin_input_bool(index),
+                        Some((false, InputType::Flags)) => self.toggle_plugin_flag(index, None),
                         Some((false, InputType::Choice)) => {
                             self.open_plugin_input_choice_menu(index)
                         }
@@ -126,6 +129,49 @@ impl App {
             self.request_redraw();
         }
         true
+    }
+
+    /// 焦点在多选字段上时把键盘焦点移到上一个或下一个选项，已处理时返回 `true`。
+    fn move_plugin_flag_focus(&mut self, up: bool) -> bool {
+        let Some(dialog) = self.overlays.plugin_input.as_mut() else {
+            return false;
+        };
+        let PluginInputPart::Field(index) = dialog.focus else {
+            return false;
+        };
+        let Some(field) = (dialog.fields.get_mut(index)).filter(|field| {
+            field.spec.kind == InputType::Flags
+                && !matches!(field.kind, PluginFieldKind::Button { .. })
+        }) else {
+            return false;
+        };
+        let last = field.spec.options.len().saturating_sub(1);
+        field.option = match up {
+            true => field.option.saturating_sub(1),
+            false => (field.option + 1).min(last),
+        };
+        self.request_redraw();
+        true
+    }
+
+    /// 勾选或取消多选字段中的一项。`y` 为点击位置的纵坐标，为 `None` 时取键盘焦点所在的选项。
+    pub(super) fn toggle_plugin_flag(&mut self, index: usize, y: Option<f32>) {
+        let clicked =
+            y.and_then(|y| Some((self.plugin_input_layout().rows.get(index)?.control, y)));
+        let Some(dialog) = self.overlays.plugin_input.as_mut() else {
+            return;
+        };
+        let base_dir = dialog.base_dir.clone();
+        if let Some(field) = dialog.fields.get_mut(index) {
+            if let Some((control, y)) = clicked {
+                field.option = plugin_input_option_at(control, y, field.spec.options.len());
+            }
+            field.toggle_option(field.option);
+            field.show_error = true;
+            validate_field(field, base_dir.as_deref());
+        }
+        dialog.refresh_rows();
+        self.request_redraw();
     }
 
     pub(super) fn toggle_plugin_input_bool(&mut self, index: usize) {

@@ -40,8 +40,8 @@ impl PluginInputDialog {
     /// 运行时输入按各字段当前的值代入，路径字段和值无效的字段代入输入框中的文字。秘密输入与
     /// 秘密设置显示为圆点，文件与项目等其余变量保持原文。参数以及直接启动的程序为空或含有空白、
     /// 引号时加上双引号。经 shell 运行的命令中代入的每个值按同样的规则加引号。单独构成 `args`
-    /// 中一项或 shell 命令行中一个词的布尔开关展开为各个参数，每个参数按同样的规则加引号，选中
-    /// 空选项的单选去掉这一项或这个词。
+    /// 中一项或 shell 命令行中一个词的布尔开关与多选展开为各个参数，每个参数按同样的规则加引号，
+    /// 选中空选项的单选去掉这一项或这个词。
     pub(crate) fn command_preview(&self) -> Option<String> {
         let PluginInputMode::Run { command, .. } = &self.mode else {
             return None;
@@ -52,7 +52,14 @@ impl PluginInputDialog {
             let base = self.base_dir.as_deref();
             Some((
                 field,
-                validate_raw(&field.spec, text, checked, &field.choice, base),
+                validate_raw(
+                    &field.spec,
+                    text,
+                    checked,
+                    &field.choice,
+                    &field.picked,
+                    base,
+                ),
             ))
         };
         let value = |reference: Reference<'_>| -> Option<String> {

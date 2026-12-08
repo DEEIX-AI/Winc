@@ -32,6 +32,10 @@ impl App {
                                 kind: setting.kind,
                                 title: setting.title.clone(),
                                 description: setting.description.clone(),
+                                checks: match setting.kind {
+                                    plugin::SettingType::Flags => setting.options.len(),
+                                    _ => 0,
+                                },
                             })
                             .collect()
                     })
@@ -295,6 +299,75 @@ impl App {
             .or_default()
             .insert(key, value);
         self.save_plugin_values();
+    }
+
+    /// 返回多选设置行 `row` 各选项的标签与是否勾选，按 `options` 的顺序排列。
+    pub(crate) fn plugin_checks(&self, row: Setting) -> Vec<(String, bool)> {
+        let Some((_, _, setting)) = self.plugin_setting_definition(row) else {
+            return Vec::new();
+        };
+        let picked = self
+            .plugin_value(row)
+            .and_then(|value| setting.arguments(value));
+        let picked = picked.unwrap_or_default();
+        (setting.options.iter())
+            .map(|option| {
+                (
+                    setting.label_for(option).to_owned(),
+                    picked.contains(option),
+                )
+            })
+            .collect()
+    }
+
+    /// 勾选或取消多选设置行 `row` 的第 `index` 个选项，写入的值按 `options` 的顺序排列。
+    pub(in crate::app) fn toggle_plugin_check(&mut self, row: Setting, index: usize) {
+        let Some((_, setting)) = self.plugin_setting(row) else {
+            return;
+        };
+        let Some(option) = setting.options.get(index) else {
+            return;
+        };
+        let picked = self
+            .plugin_value(row)
+            .and_then(|value| setting.arguments(value));
+        let mut picked = picked.unwrap_or_default();
+        match picked.iter().position(|item| item == option) {
+            Some(at) => {
+                picked.remove(at);
+            }
+            None => picked.push(option.clone()),
+        }
+        let chosen = setting
+            .options
+            .iter()
+            .filter(|option| picked.contains(option));
+        let value = Json::Array(chosen.cloned().map(Json::String).collect());
+        self.settings.check = index;
+        self.set_plugin_value(row, value);
+    }
+
+    /// 用键盘在选中的多选设置中移到上一个或下一个选项，已到首尾或选中的不是多选设置时返回
+    /// `false`。
+    pub(in crate::app) fn settings_move_check(&mut self, down: bool) -> bool {
+        let count = self.plugin_checks(self.settings.selected).len();
+        let next = match down {
+            true => self.settings.check + 1,
+            false => self.settings.check.wrapping_sub(1),
+        };
+        if next >= count {
+            return false;
+        }
+        self.settings.check = next;
+        self.settings.keyboard = true;
+        self.request_redraw();
+        true
+    }
+
+    /// 用键盘移到一行之后：移到多选设置时焦点落在移入方向上的第一个选项。
+    pub(in crate::app) fn settings_enter_checks(&mut self, down: bool) {
+        let count = self.plugin_checks(self.settings.selected).len();
+        self.settings.check = if down { 0 } else { count.saturating_sub(1) };
     }
 
     pub(super) fn apply_plugin_setting_values(

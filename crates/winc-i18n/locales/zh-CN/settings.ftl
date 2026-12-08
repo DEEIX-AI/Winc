@@ -866,6 +866,7 @@ settings-plugin-keys-off = 插件未开启，快捷键不生效。
 settings-plugin-remembered-palette = { $name }：编辑记住的值
 settings-plugin-remembered-true = 是
 settings-plugin-remembered-false = 否
+settings-plugin-remembered-none = 无
 settings-plugin-dialog-project = 此项目
 settings-plugin-dialog-apply = 应用
 settings-plugin-dialog-palette = { $name }：{ $title }

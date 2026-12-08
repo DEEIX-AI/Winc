@@ -293,6 +293,8 @@ pub(crate) enum Reason {
     SecretReference,
     /// 条件读取了机密设置。
     SecretCondition(String),
+    /// 条件读取了取值为数组的多选设置或输入。
+    FlagsCondition(String),
     /// `gitHosts` 引用的不是字符串设置。
     HostSetting(String),
     /// 权限不覆盖所启动的程序。
@@ -737,6 +739,13 @@ impl Reason {
             Self::SecretCondition(name) => {
                 t!(
                     "config-plugin-secret-condition",
+                    key = key,
+                    value = quoted(name)
+                )
+            }
+            Self::FlagsCondition(name) => {
+                t!(
+                    "config-plugin-flags-condition",
                     key = key,
                     value = quoted(name)
                 )

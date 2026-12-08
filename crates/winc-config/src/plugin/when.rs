@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::inputs::Input;
+use super::inputs::{Input, InputType};
 use super::issue::{Expected, Issue, Reason, optional_bool, strings, unknown_keys};
 use super::keys::{ROW_WHEN_FIELDS, WHEN_FIELDS};
 use super::platforms::{Platform, Platforms};
@@ -194,6 +194,9 @@ impl When {
             if setting.is_secret() {
                 return Err(at(Reason::SecretCondition(key.clone())).on_key());
             }
+            if setting.kind == SettingType::Flags {
+                return Err(at(Reason::FlagsCondition(key.clone())).on_key());
+            }
             for value in values {
                 setting.check(value).map_err(at)?;
             }
@@ -225,6 +228,11 @@ impl When {
             let at = |reason: Reason| Issue::from(reason).at(key).at("values");
             let setting = settings.iter().find(|setting| setting.key == *key);
             let input = inputs.iter().find(|input| input.key == *key);
+            if setting.is_some_and(|setting| setting.kind == SettingType::Flags)
+                || input.is_some_and(|input| input.kind == InputType::Flags)
+            {
+                return Err(at(Reason::FlagsCondition(key.clone())).on_key());
+            }
             for value in values {
                 match (setting, input) {
                     (Some(setting), _) if !setting.is_secret() => {

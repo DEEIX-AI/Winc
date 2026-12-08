@@ -18,11 +18,16 @@ pub(super) struct PluginProjectInputs {
     pub plugins: BTreeMap<String, BTreeMap<String, Json>>,
 }
 
+/// 返回记住的值是否为可以保存的形式：字符串、布尔、有限的数值，或多选的字符串数组。
 fn valid_stored_value(value: &Json) -> bool {
     match value {
         Json::String(text) => !text.contains('\0'),
         Json::Bool(_) => true,
         Json::Number(number) => number.is_finite(),
+        Json::Array(items) => {
+            items.len() <= crate::plugin::MAX_FLAG_ITEMS
+                && (items.iter()).all(|item| item.as_str().is_some_and(|text| !text.contains('\0')))
+        }
         _ => false,
     }
 }

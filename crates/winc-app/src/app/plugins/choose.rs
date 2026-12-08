@@ -60,7 +60,7 @@ impl PluginInputField {
     pub(super) fn row_spec(&self, choose: bool) -> PluginInputRowSpec {
         PluginInputRowSpec {
             browse: self.browse,
-            lines: 1,
+            lines: super::dialogs::field_lines(self),
             hidden: false,
             has_description: !self.spec.description.is_empty(),
             has_error: self.visible_error().is_some(),

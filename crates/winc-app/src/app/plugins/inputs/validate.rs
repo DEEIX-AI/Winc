@@ -12,12 +12,17 @@ use super::super::candidates;
 use super::{PluginFieldKind, PluginInputField, ResolvedInput, paths};
 use crate::app::terminal::run::PluginCommandContext;
 
-/// 返回未记住值时字段的初始值。没有默认值时布尔为假，选项为第一项，文本与路径为空。
+/// 返回未记住值时字段的初始值。没有默认值时布尔为假，选项为第一项，多选不勾选任何一项，
+/// 文本与路径为空。多选的初始值按 `options` 的顺序排列。
 pub(in crate::app::plugins) fn initial_value(spec: &Input, default: Option<Json>) -> Option<Json> {
+    if spec.kind == InputType::Flags {
+        let picked = default.and_then(|value| spec.arguments(&value));
+        return Some(flags_json(spec, &picked.unwrap_or_default()));
+    }
     default.or_else(|| match spec.kind {
         InputType::Boolean => Some(Json::Bool(false)),
         InputType::Choice => spec.options.first().cloned().map(Json::String),
-        InputType::Number => None,
+        InputType::Number | InputType::Flags => None,
         InputType::Text
         | InputType::File
         | InputType::Folder
@@ -74,6 +79,14 @@ pub(in crate::app) fn format_remembered_value(spec: &Input, value: &Json) -> Str
             t!("settings-plugin-remembered-false").to_owned()
         }
         (InputType::Number, Json::Number(number)) => number.to_string(),
+        (InputType::Flags, Json::Array(_)) => {
+            let picked = spec.arguments(value).unwrap_or_default();
+            if picked.is_empty() {
+                return t!("settings-plugin-remembered-none").to_owned();
+            }
+            let labels: Vec<_> = picked.iter().map(|item| spec.label_for(item)).collect();
+            labels.join(t!("settings-list-separator"))
+        }
         (_, Json::String(text)) => spec.label_for(text).to_owned(),
         _ => plugin::setting_text(value),
     }
@@ -154,6 +167,7 @@ pub(in crate::app) fn validate_field_value(
         field.text.text(),
         field.checked,
         &field.choice,
+        &field.picked,
         base_dir,
     )
 }
@@ -193,12 +207,14 @@ fn record(
     field.error = result.err();
 }
 
-/// 校验单个文本或布尔值，返回保存值与替换值，失败时返回本地化错误信息。
+/// 校验单个字段的取值，返回保存值与替换值，失败时返回本地化错误信息。`text`、`checked`、
+/// `choice` 与 `picked` 分别是输入框、勾选框、单选与多选的取值，只读取与字段类型对应的一项。
 pub(in crate::app) fn validate_raw(
     spec: &Input,
     text: &str,
     checked: bool,
     choice: &str,
+    picked: &[String],
     base_dir: Option<&Path>,
 ) -> Result<ResolvedInput, String> {
     match spec.kind {
@@ -234,10 +250,27 @@ pub(in crate::app) fn validate_raw(
                 folder: None,
             })
         }
+        InputType::Flags => {
+            if picked.iter().any(|item| !spec.options.contains(item)) {
+                return Err(t!("settings-plugin-input-error-choice").to_owned());
+            }
+            let json = flags_json(spec, picked);
+            Ok(ResolvedInput {
+                substituted: json.compact(),
+                json,
+                folder: None,
+            })
+        }
         InputType::File | InputType::Folder | InputType::SaveFile => {
             path_value(spec, text, base_dir, true)
         }
     }
+}
+
+/// 返回多选勾选了 `picked` 中各项时的值：按 `options` 的顺序排列的字符串数组。
+pub(in crate::app::plugins) fn flags_json(spec: &Input, picked: &[String]) -> Json {
+    let chosen = spec.options.iter().filter(|option| picked.contains(option));
+    Json::Array(chosen.cloned().map(Json::String).collect())
 }
 
 /// 校验路径输入。`exists` 为假时不访问文件系统，只检查形式与扩展名。
@@ -309,16 +342,28 @@ pub(in crate::app) fn validate_json_input(
         return Err(t!("settings-plugin-invalid-value").to_owned());
     }
     match spec.kind {
-        InputType::Boolean => {
-            validate_raw(spec, "", value.as_bool().unwrap_or(false), "", base_dir)
+        InputType::Boolean => validate_raw(
+            spec,
+            "",
+            value.as_bool().unwrap_or(false),
+            "",
+            &[],
+            base_dir,
+        ),
+        InputType::Choice => {
+            validate_raw(spec, "", false, value.as_str().unwrap_or(""), &[], base_dir)
         }
-        InputType::Choice => validate_raw(spec, "", false, value.as_str().unwrap_or(""), base_dir),
+        InputType::Flags => {
+            let items = value.as_array().into_iter().flatten();
+            let picked: Vec<_> = items.filter_map(Json::as_str).map(str::to_owned).collect();
+            validate_raw(spec, "", false, "", &picked, base_dir)
+        }
         InputType::Number => {
             let text = value
                 .as_number()
                 .map_or_else(String::new, |n| n.to_string());
-            validate_raw(spec, &text, false, "", base_dir)
+            validate_raw(spec, &text, false, "", &[], base_dir)
         }
-        _ => validate_raw(spec, value.as_str().unwrap_or(""), false, "", base_dir),
+        _ => validate_raw(spec, value.as_str().unwrap_or(""), false, "", &[], base_dir),
     }
 }

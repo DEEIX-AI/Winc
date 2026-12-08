@@ -18,8 +18,8 @@ mod parts;
 mod plugins;
 pub(crate) use plugins::{
     CommunityPluginRow, CommunityView, PLUGIN_SETTING_INDENT, PluginInputsListed, PluginKeyLine,
-    PluginKeysListed, PluginPageRow, PluginValueRow, plugin_detail_lines, plugin_header_menu_rect,
-    plugin_row_menu_rect, plugin_search_rect,
+    PluginKeysListed, PluginPageRow, PluginValueRow, plugin_check_rect, plugin_detail_lines,
+    plugin_header_menu_rect, plugin_row_menu_rect, plugin_search_rect,
 };
 
 pub use about::*;

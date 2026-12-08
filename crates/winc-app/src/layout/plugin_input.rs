@@ -161,6 +161,20 @@ pub struct PluginInputLayout {
     pub footer_buttons: Vec<Rect>,
 }
 
+/// 多选字段第 `index` 个选项所在的行：第一项与单行控件垂直居中对齐，其后每项下移一行。
+pub fn plugin_input_option(control: Rect, index: usize) -> Rect {
+    let top = control.y + (DIALOG_FIELD_H - PLUGIN_INPUT_LINE_H) / 2.0;
+    let y = top + index as f32 * PLUGIN_INPUT_LINE_H;
+    Rect::new(control.x, y, control.w, PLUGIN_INPUT_LINE_H)
+}
+
+/// 返回多选字段中纵坐标 `y` 所在选项的下标，`count` 为选项数，越出首尾的位置取首项或末项。
+pub fn plugin_input_option_at(control: Rect, y: f32, count: usize) -> usize {
+    let top = control.y + (DIALOG_FIELD_H - PLUGIN_INPUT_LINE_H) / 2.0;
+    let index = ((y - top) / PLUGIN_INPUT_LINE_H).floor().max(0.0) as usize;
+    index.min(count.saturating_sub(1))
+}
+
 type RawRow = (Rect, Rect, Rect, Option<Rect>, Option<Rect>, Option<Rect>);
 
 fn layout_row(spec: PluginInputRowSpec, row_x: f32, row_w: f32, row_top: f32) -> (RawRow, f32) {

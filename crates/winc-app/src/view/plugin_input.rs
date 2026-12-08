@@ -288,6 +288,13 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
                 (Some((false, _, InputType::Choice)), Some(row)) => {
                     (Some(row.control), field_clip, RADIUS_ROW + 2.0)
                 }
+                (Some((false, _, InputType::Flags)), Some(row)) => {
+                    let at = dialog_option(app, index);
+                    let option = crate::layout::plugin_input_option(row.control, at);
+                    let ring =
+                        Rect::new(option.x - 1.0, option.y + option.h / 2.0 - 7.0, 14.0, 14.0);
+                    (Some(ring), field_clip, RADIUS_ROW + 2.0)
+                }
                 _ => (None, card, RADIUS_ROW + 2.0),
             }
         }
@@ -315,6 +322,18 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
     if let Some(rect) = ring {
         super::dialog::focus_outline(frame, rect.inset(-2.0, -2.0), radius, p.accent, clip);
     }
+}
+
+/// 返回对话框第 `index` 个字段中键盘焦点所在选项的下标。
+fn dialog_option(app: &App, index: usize) -> usize {
+    let fields = app
+        .overlays
+        .plugin_input
+        .as_ref()
+        .map(|d| d.fields.as_slice());
+    fields
+        .and_then(|f| f.get(index))
+        .map_or(0, |field| field.option)
 }
 
 /// 绘制带文字的三态勾选框：`state` 为 `Some(true)` 时全部勾选，`Some(false)` 时只勾选了一部分，
@@ -374,6 +393,13 @@ fn draw_field_row(
     };
     let checked = field.checked;
     let choice = field.spec.label_for(&field.choice).to_owned();
+    let flags: Vec<(String, bool)> = (field.spec.options.iter().enumerate())
+        .filter(|_| kind == InputType::Flags)
+        .map(|(i, option)| {
+            let label = field.spec.option_label(i).unwrap_or(option).to_owned();
+            (label, field.picked.contains(option))
+        })
+        .collect();
     let error = field.visible_error().map(str::to_owned);
     let has_error = error.is_some();
     let focused = app.focus == crate::app::Focus::PluginInput
@@ -408,6 +434,14 @@ fn draw_field_row(
                         super::controls::switch(frame, p, switch_rect(row.control), t, clip);
                     } else {
                         draw_check_option(app, frame, row.control, "", checked);
+                    }
+                }
+                InputType::Flags => {
+                    for (i, (label, on)) in flags.iter().enumerate() {
+                        let option = crate::layout::plugin_input_option(row.control, i);
+                        let text =
+                            ellipsize(frame, label, app.fonts.ui, (option.w - 20.0).max(0.0));
+                        draw_check_option(app, frame, option, &text, *on);
                     }
                 }
                 InputType::Choice => {

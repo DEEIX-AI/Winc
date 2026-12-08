@@ -25,12 +25,12 @@ mod validate;
 
 pub(super) use field::input_field;
 pub(crate) use field::{PluginFieldKind, PluginInputField};
+pub(super) use validate::{
+    flags_json, initial_value, input_default, same_as_initial, validate_field, validate_typed_field,
+};
 pub(in crate::app) use validate::{
     format_remembered_value, validate_field_value, validate_json_input, validate_raw,
     violation_message,
-};
-pub(super) use validate::{
-    initial_value, input_default, same_as_initial, validate_field, validate_typed_field,
 };
 
 /// 已校验的单个输入结果，包含保存值和命令替换值。
@@ -507,6 +507,7 @@ impl App {
                 field.text.text(),
                 field.checked,
                 &field.choice,
+                &field.picked,
                 base_dir.as_deref(),
             ) {
                 Ok(item) => {
@@ -881,6 +882,7 @@ impl App {
                 match target {
                     Some((true, _)) => self.trigger_plugin_dialog_row_button(index),
                     Some((false, InputType::Boolean)) => self.toggle_plugin_input_bool(index),
+                    Some((false, InputType::Flags)) => self.toggle_plugin_flag(index, Some(y)),
                     Some((false, InputType::Choice)) => self.open_plugin_input_choice_menu(index),
                     Some((false, _)) => {
                         self.click_field(x, y);

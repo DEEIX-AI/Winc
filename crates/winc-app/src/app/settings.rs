@@ -63,6 +63,8 @@ pub struct SettingsState {
     ///
     /// 只有此时才给选中的那一行铺底色，使用鼠标时不显示。
     pub keyboard: bool,
+    /// 选中的插件多选设置中键盘焦点所在选项的下标。
+    pub(crate) check: usize,
     /// 正在编辑字体名或格式化命令时，对应的设置项和输入框的当前内容。
     pub editing: Option<(Setting, TextField)>,
     /// 开始编辑前的字体设置；按 `Esc` 或关闭浮层时退回该值。
@@ -740,6 +742,9 @@ impl App {
     /// 正在编辑时先离开输入框（见 [`App::settings_leave_field`]）。
     pub(super) fn settings_move(&mut self, down: bool) {
         self.settings_leave_field();
+        if self.settings_move_check(down) {
+            return;
+        }
 
         let all = self.settings_items();
         if all.is_empty() {
@@ -765,6 +770,7 @@ impl App {
             self.settings.error = self.broken_font(all[next].page());
         }
         self.settings.selected = all[next];
+        self.settings_enter_checks(down);
         self.set_recording(false);
         self.focus = match all[next] {
             Setting::KeySearch => Focus::KeySearch,
@@ -921,7 +927,8 @@ impl App {
             | SettingControl::Product
             | SettingControl::Preview
             | SettingControl::Link
-            | SettingControl::Button => {}
+            | SettingControl::Button
+            | SettingControl::Checks => {}
         }
     }
 
@@ -972,6 +979,7 @@ impl App {
                 self.settings_step(true)
             }
             SettingControl::Search => self.focus = Focus::KeySearch,
+            SettingControl::Checks => self.toggle_plugin_check(setting, self.settings.check),
         }
     }
 

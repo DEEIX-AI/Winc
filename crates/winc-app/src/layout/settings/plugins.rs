@@ -4,6 +4,12 @@ use super::*;
 
 /// 搜索结果中插件设置项的缩进。
 pub(crate) const PLUGIN_SETTING_INDENT: f32 = 12.0;
+/// 插件多选设置中一列勾选框的宽度。
+const PLUGIN_CHECKS_W: f32 = 200.0;
+/// 插件多选设置中每个勾选框所占的高度。
+const PLUGIN_CHECK_H: f32 = 20.0;
+/// 两行高的插件多选设置中第一个勾选框与行上沿的距离，使它与名称垂直居中对齐。
+const PLUGIN_CHECKS_TOP: f32 = 8.0;
 
 /// 社区插件列表中单行的展示数据。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +47,8 @@ pub(crate) struct PluginValueRow {
     pub(crate) kind: winc_config::plugin::SettingType,
     pub(crate) title: String,
     pub(crate) description: String,
+    /// 多选设置的选项数，其他类型为 0。
+    pub(crate) checks: usize,
 }
 
 /// 单个插件在当前项目中记住的运行时输入展示数据。
@@ -516,9 +524,14 @@ impl Listed {
                 )
             }
             Setting::PluginValue(..) => {
-                let text = &self.plugin_value(setting)?.description;
+                let value = self.plugin_value(setting)?;
+                let checks = match value.checks {
+                    0 => 0.0,
+                    count => count as f32 * PLUGIN_CHECK_H + PLUGIN_CHECKS_TOP * 2.0,
+                };
+                let text = &value.description;
                 if text.is_empty() {
-                    return Some(SETTINGS_ROW);
+                    return Some(SETTINGS_ROW.max(checks));
                 }
                 let indent = if searching {
                     PLUGIN_SETTING_INDENT
@@ -529,7 +542,9 @@ impl Listed {
                 let lines = crate::layout::wrap_text(text, room, |line| {
                     measure(line, SettingsText::Description)
                 });
-                Some(SETTINGS_ROW_TALL + lines.len().saturating_sub(1) as f32 * SETTINGS_DESC_LINE)
+                let text_h =
+                    SETTINGS_ROW_TALL + lines.len().saturating_sub(1) as f32 * SETTINGS_DESC_LINE;
+                Some(text_h.max(checks))
             }
             Setting::PluginRememberedEmpty(_) | Setting::PluginRememberedValue(..) => {
                 Some(SETTINGS_ROW)
@@ -537,6 +552,30 @@ impl Listed {
             _ => None,
         }
     }
+}
+
+/// 返回插件多选设置一行 `row` 中那列勾选框的位置：靠右，单行高的行中垂直居中，两行高的行中
+/// 第一个勾选框与名称对齐。
+pub(super) fn checks_rect(row: Rect) -> Rect {
+    let w = PLUGIN_CHECKS_W.min((row.w - SETTINGS_INSET * 2.0 - 80.0).max(0.0));
+    let top = if row.h >= SETTINGS_ROW_TALL {
+        PLUGIN_CHECKS_TOP
+    } else {
+        (row.h - PLUGIN_CHECK_H) / 2.0
+    };
+    let h = (row.h - top * 2.0).max(0.0);
+    Rect::new(row.right() - SETTINGS_INSET - w, row.y + top, w, h)
+}
+
+/// 返回插件多选设置中第 `index` 个勾选框所在的行，`control` 为那列勾选框的位置。
+pub(crate) fn plugin_check_rect(control: Rect, index: usize) -> Rect {
+    let y = control.y + index as f32 * PLUGIN_CHECK_H;
+    Rect::new(control.x, y, control.w, PLUGIN_CHECK_H)
+}
+
+/// 返回插件多选设置中纵坐标 `y` 处勾选框的下标，`control` 为那列勾选框的位置。
+pub(super) fn plugin_check_at(control: Rect, y: f32) -> usize {
+    ((y - control.y) / PLUGIN_CHECK_H).floor().max(0.0) as usize
 }
 
 /// 按插件详情和问题行可用的宽度折行。

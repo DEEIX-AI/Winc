@@ -2,10 +2,10 @@
 
 use crate::Json;
 
-use super::issue::{Expected, Issue, Reason};
+use super::issue::{Expected, Issue, Reason, quoted};
 use super::variables::{references, written};
 
-/// `flag` 与 `offFlag` 写成数组时最多列出的参数数。
+/// `flag`、`offFlag` 写成数组时与多选的 `options` 最多列出的参数数。
 pub const MAX_FLAG_ITEMS: usize = 32;
 
 /// 布尔设置或输入作为整个参数引用时代入的参数。
@@ -77,4 +77,26 @@ pub(super) fn argument(value: &Json) -> Result<(), Issue> {
         return Err(Issue::from(Reason::FlagVariable(name.clone())).marking(&name));
     }
     Ok(())
+}
+
+/// 检查多选的值：由不重复的选项组成的数组，顺序不限。
+pub(super) fn check_picked(value: &Json, options: &[String]) -> Result<(), Reason> {
+    let items = value.as_array().ok_or(Reason::Type(Expected::Strings))?;
+    for (index, item) in items.iter().enumerate() {
+        let text = item.as_str().ok_or(Reason::Type(Expected::Strings))?;
+        if !options.iter().any(|option| option == text) {
+            return Err(Reason::NotAnOption(item.compact(), options.to_vec()));
+        }
+        if items[..index].contains(item) {
+            return Err(Reason::Duplicate(quoted(text)));
+        }
+    }
+    Ok(())
+}
+
+/// 返回多选的值 `value` 中勾选的选项，按 `options` 的顺序排列。`value` 不是数组时返回 `None`。
+pub(super) fn picked(value: &Json, options: &[String]) -> Option<Vec<String>> {
+    let items = value.as_array()?;
+    let chosen = |option: &&String| items.iter().any(|item| item.as_str() == Some(option));
+    Some(options.iter().filter(chosen).cloned().collect())
 }

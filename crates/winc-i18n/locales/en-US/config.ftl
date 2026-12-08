@@ -174,6 +174,7 @@ config-plugin-tool-variable = { $key } uses { $value }, which formatter and fixe
 config-plugin-server-variable = { $key } uses { $value }, which language server commands do not support. Only { "${setting:<key>}" } is available there
 config-plugin-secret-reference = { $key } references a secret, which is only allowed in "env"
 config-plugin-secret-condition = { $key } reads secret setting { $value }, which conditions cannot use
+config-plugin-flags-condition = { $key } reads { $value }, a setting or input of type "flags", which conditions cannot use
 config-plugin-host-setting = { $key } references { $value }, which is not a declared string setting
 config-plugin-default-setting = { $key } references setting { $value }, which is not declared or does not match the input type
 config-plugin-uncovered = { $key } runs { $value }, which "permissions" does not cover

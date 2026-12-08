@@ -8,13 +8,14 @@ use crate::app::{App, Focus, MenuButton};
 use crate::icons;
 use crate::layout::{
     CommunityView, PluginStarter, Setting, SettingRow, SettingsLayout, SettingsPart,
-    description_room, plugin_detail_lines, plugin_doc_buttons, plugin_header_menu_rect,
-    plugin_menu_rect, plugin_row_menu_rect, plugin_search_rect,
+    description_room, plugin_check_rect, plugin_detail_lines, plugin_doc_buttons,
+    plugin_header_menu_rect, plugin_menu_rect, plugin_row_menu_rect, plugin_search_rect,
 };
 use crate::theme::*;
 use crate::view::{ButtonRole, draw_action_button, ellipsize, ui_text, ui_text_small};
 
-/// 绘制插件专用行，返回是否已由本函数处理。
+/// 绘制插件专用行，返回是否已由本函数处理。多选设置只由本函数绘制勾选框，名称与说明仍按普通
+/// 设置行绘制，因此返回 `false`。
 pub(super) fn draw_plugin_row(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -99,9 +100,34 @@ pub(super) fn draw_plugin_row(
         Setting::PluginRememberedValue(plugin, index) => {
             draw_remembered_value(app, frame, row, plugin, index, clip);
         }
+        Setting::PluginValue(_, _, winc_config::plugin::SettingType::Flags) => {
+            draw_plugin_checks(app, frame, row, clip);
+            return false;
+        }
         _ => return false,
     }
     true
+}
+
+/// 绘制插件多选设置右侧的一列勾选框。用键盘选中这一行时，在焦点所在选项的勾选框外画细线。
+fn draw_plugin_checks(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
+    let checks = app.plugin_checks(row.setting);
+    let focused = app.settings.keyboard
+        && app.settings.selected == row.setting
+        && matches!(app.focus, Focus::Settings | Focus::Setting);
+    let clip = clip.intersect(row.row);
+    frame.within(clip, |frame| {
+        for (index, (label, on)) in checks.iter().enumerate() {
+            let rect = plugin_check_rect(row.control, index);
+            let text = ellipsize(frame, label, app.fonts.ui, (rect.w - 20.0).max(0.0));
+            crate::view::draw_check_option(app, frame, rect, &text, *on);
+            if focused && index == app.settings.check {
+                let cy = rect.y + rect.h / 2.0;
+                let ring = Rect::new(rect.x - 1.0, cy - 7.0, 14.0, 14.0).inset(-2.0, -2.0);
+                outline(frame, app.palette.accent, ring, RADIUS_ROW + 2.0, clip);
+            }
+        }
+    });
 }
 
 /// 绘制插件筛选框和添加按钮，返回输入框内光标的位置。

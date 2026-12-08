@@ -86,6 +86,17 @@
       "type": "array",
       "items": { "type": "string" }
     },
+    "flagOptions": {
+      "description": "Options of flags: at most 32 non-empty strings.",
+      "maxItems": 32,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "flagsDefault": {
+      "description": "Options checked at first, each at most once.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string" }
+    },
     "flagArguments": {
       "description": "Arguments passed when a whole \"args\" item or a separate shell word is ${setting:key} or ${input:key} of this boolean: one argument, or one argument per item. They are passed as written.",
       "anyOf": [
@@ -916,7 +927,7 @@
         },
         "type": {
           "description": "Kind of value.",
-          "enum": ["string", "boolean", "number", "choice", "file", "folder", "secret"]
+          "enum": ["string", "boolean", "number", "choice", "flags", "file", "folder", "secret"]
         },
         "default": {
           "description": "Default value of the setting type. Required except for secret, where it is not allowed."
@@ -934,14 +945,14 @@
           "$ref": "#/$defs/stringList"
         },
         "options": {
-          "description": "Values to choose from. For choice.",
+          "description": "Values to choose from. For choice and flags. Each option of flags is one argument passed as written.",
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
           "items": { "type": "string" }
         },
         "optionLabels": {
-          "description": "Labels of the options, one per option. For choice.",
+          "description": "Labels of the options, one per option. For choice and flags.",
           "type": "array",
           "items": { "$ref": "#/$defs/localized" }
         },
@@ -1035,6 +1046,24 @@
           }
         },
         {
+          "required": ["default", "options"],
+          "properties": {
+            "type": { "const": "flags" },
+            "default": { "$ref": "#/$defs/flagsDefault" },
+            "options": { "$ref": "#/$defs/flagOptions" },
+            "placeholder": false,
+            "multiline": false,
+            "extensions": false,
+            "min": false,
+            "max": false,
+            "integer": false,
+            "pattern": false,
+            "patternMessage": false,
+            "flag": false,
+            "offFlag": false
+          }
+        },
+        {
           "required": ["default"],
           "properties": {
             "type": { "const": "file" },
@@ -1105,10 +1134,10 @@
         },
         "type": {
           "description": "Kind of value.",
-          "enum": ["text", "number", "boolean", "choice", "file", "folder", "saveFile", "secret"]
+          "enum": ["text", "number", "boolean", "choice", "flags", "file", "folder", "saveFile", "secret"]
         },
         "default": {
-          "description": "Value filled in first, or ${setting:key} to use a setting of the same type. For file and folder, also a list of candidate paths in the project folder. Not allowed for secret."
+          "description": "Value filled in first, or ${setting:key} to use a setting of the same type. For flags, a list of options. For file and folder, also a list of candidate paths in the project folder. Not allowed for secret."
         },
         "required": {
           "description": "Whether text and path fields must not be empty. Defaults to true.",
@@ -1137,14 +1166,14 @@
           "type": "boolean"
         },
         "options": {
-          "description": "Values to choose from. For choice.",
+          "description": "Values to choose from. For choice and flags. Each option of flags is one argument passed as written.",
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
           "items": { "type": "string" }
         },
         "optionLabels": {
-          "description": "Labels of the options, one per option. For choice.",
+          "description": "Labels of the options, one per option. For choice and flags.",
           "type": "array",
           "items": { "$ref": "#/$defs/localized" }
         },
@@ -1210,6 +1239,25 @@
           "properties": {
             "type": { "const": "choice" },
             "default": { "type": "string" },
+            "placeholder": false,
+            "pattern": false,
+            "patternMessage": false,
+            "min": false,
+            "max": false,
+            "integer": false,
+            "extensions": false,
+            "flag": false,
+            "offFlag": false
+          }
+        },
+        {
+          "required": ["options"],
+          "properties": {
+            "type": { "const": "flags" },
+            "default": {
+              "anyOf": [{ "$ref": "#/$defs/flagsDefault" }, { "type": "string" }]
+            },
+            "options": { "$ref": "#/$defs/flagOptions" },
             "placeholder": false,
             "pattern": false,
             "patternMessage": false,

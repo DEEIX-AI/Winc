@@ -2,7 +2,7 @@
 
 use crate::Json;
 
-use super::arguments::Flag;
+use super::arguments::{Flag, check_picked, picked};
 use super::constraints::Constraints;
 use super::issue::{
     Expected, Issue, Reason, optional_bool, optional_choice, optional_string, quoted, text_field,
@@ -30,6 +30,8 @@ pub enum InputType {
     Boolean,
     /// 从固定选项中选择字符串。
     Choice,
+    /// 从固定选项中勾选任意几项，值为所选选项的数组，每项一个参数。
+    Flags,
     /// 已有文件的路径。
     File,
     /// 已有文件夹的路径。
@@ -94,6 +96,7 @@ impl Input {
             "number" => InputType::Number,
             "boolean" => InputType::Boolean,
             "choice" => InputType::Choice,
+            "flags" => InputType::Flags,
             "file" => InputType::File,
             "folder" => InputType::Folder,
             "saveFile" => InputType::SaveFile,
@@ -111,7 +114,7 @@ impl Input {
             | InputType::Folder
             | InputType::SaveFile
             | InputType::Secret => required_flag.unwrap_or(true),
-            InputType::Boolean | InputType::Choice | InputType::Number => false,
+            InputType::Boolean | InputType::Choice | InputType::Flags | InputType::Number => false,
         };
         let remember = optional_bool(item, "remember")?.unwrap_or(kind != InputType::Secret);
         if kind == InputType::Secret {
@@ -129,8 +132,8 @@ impl Input {
             matches!(kind, InputType::Text | InputType::Secret),
             type_name,
         )?;
-        let (options, option_labels) = if kind == InputType::Choice {
-            parse_options(item)?
+        let (options, option_labels) = if matches!(kind, InputType::Choice | InputType::Flags) {
+            parse_options(item, kind == InputType::Flags)?
         } else {
             (Vec::new(), Vec::new())
         };
@@ -165,7 +168,7 @@ impl Input {
 
     /// 检查默认值，问题的位置相对于 `default`。
     fn check_default(&self, value: &Json, settings: &[Setting]) -> Result<(), Issue> {
-        if let Some(items) = value.as_array() {
+        if let Some(items) = value.as_array().filter(|_| self.kind != InputType::Flags) {
             if !matches!(self.kind, InputType::File | InputType::Folder) {
                 return Err(Reason::Type(self.expected()).into());
             }
@@ -261,6 +264,7 @@ impl Input {
                 }
                 None
             }
+            InputType::Flags => return check_picked(value, &self.options),
             _ => None,
         };
         violation.map_or(Ok(()), |violation| Err(violation_reason(violation, shown)))
@@ -271,6 +275,7 @@ impl Input {
         match self.kind {
             InputType::Number => Expected::Number,
             InputType::Boolean => Expected::Bool,
+            InputType::Flags => Expected::Strings,
             _ => Expected::String,
         }
     }
@@ -280,6 +285,7 @@ impl Input {
             InputType::Number => kind == SettingType::Number,
             InputType::Boolean => kind == SettingType::Boolean,
             InputType::Choice => matches!(kind, SettingType::Choice | SettingType::String),
+            InputType::Flags => kind == SettingType::Flags,
             InputType::Text
             | InputType::File
             | InputType::Folder
@@ -297,8 +303,9 @@ impl Input {
 
     /// 返回当前生效的默认值。
     ///
-    /// 文本与路径字段的默认值是模板，由 `expand` 展开。数值、布尔与选项字段的默认值为
-    /// `${setting:<key>}` 时，由 `setting` 给出该设置的文字后按字段类型读取。
+    /// 文本与路径字段的默认值是模板，由 `expand` 展开。数值、布尔、选项与多选字段的默认值为
+    /// `${setting:<key>}` 时，由 `setting` 给出该设置的文字后按字段类型读取，多选设置的文字是
+    /// JSON 数组。
     /// 没有默认值或结果不满足字段约束时返回 `None`。
     pub fn resolve_default(
         &self,
@@ -311,6 +318,7 @@ impl Input {
             match self.kind {
                 InputType::Number => Json::Number(text.trim().parse().ok()?),
                 InputType::Boolean => Json::Bool(text.parse().ok()?),
+                InputType::Flags => Json::parse(&text)?,
                 _ => Json::String(text),
             }
         } else if self.is_text_like() {
@@ -350,6 +358,9 @@ impl Input {
             | InputType::Secret => value.as_str().is_some_and(|s| !s.contains('\0')),
             InputType::Number => value.as_number().is_some_and(f64::is_finite),
             InputType::Boolean => value.as_bool().is_some(),
+            InputType::Flags => value.as_array().is_some_and(|items| {
+                (items.iter()).all(|item| item.as_str().is_some_and(|s| !s.contains('\0')))
+            }),
         }
     }
 
@@ -369,6 +380,7 @@ impl Input {
             InputType::Choice => value
                 .as_str()
                 .is_some_and(|text| self.options.iter().any(|option| option == text)),
+            InputType::Flags => check_picked(value, &self.options).is_ok(),
         }
     }
 
@@ -378,18 +390,19 @@ impl Input {
     }
 
     /// 返回值 `value` 作为整个参数引用时代入的参数，按文字代入一个参数时返回 `None`。选中空
-    /// 选项的单选字段不代入任何参数。
+    /// 选项的单选字段不代入任何参数，多选按选项的顺序代入勾选的各项。
     pub fn arguments(&self, value: &Json) -> Option<Vec<String>> {
         match self.kind {
             InputType::Boolean => Some(self.flag.as_ref()?.items(value.as_bool()?).to_vec()),
             InputType::Choice => value.as_str()?.is_empty().then(Vec::new),
+            InputType::Flags => picked(value, &self.options),
             _ => None,
         }
     }
 
-    /// 返回是否只能作为整个参数引用：声明了 `flag` 的布尔字段。
+    /// 返回是否只能作为整个参数引用：多选，或声明了 `flag` 的布尔字段。
     pub fn whole_only(&self) -> bool {
-        self.flag.is_some()
+        self.flag.is_some() || self.kind == InputType::Flags
     }
 
     /// 返回是否为机密输入。
@@ -415,11 +428,11 @@ impl Input {
     }
 }
 
-/// 数值、布尔与选项字段的默认值恰为 `${setting:<key>}` 时返回其中的设置标识。
+/// 数值、布尔、选项与多选字段的默认值恰为 `${setting:<key>}` 时返回其中的设置标识。
 fn setting_reference(kind: InputType, value: &Json) -> Option<&str> {
     if !matches!(
         kind,
-        InputType::Number | InputType::Boolean | InputType::Choice
+        InputType::Number | InputType::Boolean | InputType::Choice | InputType::Flags
     ) {
         return None;
     }

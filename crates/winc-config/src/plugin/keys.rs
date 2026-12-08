@@ -210,7 +210,7 @@ pub const SETTING_FIELDS: &[&str] = &[
 
 /// 设置 `type` 的取值。
 pub const SETTING_TYPES: &[&str] = &[
-    "string", "boolean", "number", "choice", "file", "folder", "secret",
+    "string", "boolean", "number", "choice", "flags", "file", "folder", "secret",
 ];
 
 /// 各类型输入条目都接受的键。
@@ -248,7 +248,7 @@ pub const INPUT_FIELDS: &[&str] = &[
 
 /// 输入 `type` 的取值。
 pub const INPUT_TYPES: &[&str] = &[
-    "text", "number", "boolean", "choice", "file", "folder", "saveFile", "secret",
+    "text", "number", "boolean", "choice", "flags", "file", "folder", "saveFile", "secret",
 ];
 
 /// 输入 `type` 的取值及该类型在 [`INPUT_COMMON_FIELDS`] 之外接受的键。
@@ -259,6 +259,7 @@ pub const INPUT_TYPE_FIELDS: &[(&str, &[&str])] = &[
     ("number", &["min", "max", "integer"]),
     ("boolean", &["flag", "offFlag"]),
     ("choice", &["options", "optionLabels"]),
+    ("flags", &["options", "optionLabels"]),
     ("file", &["extensions"]),
     ("folder", &[]),
     ("saveFile", &["extensions"]),

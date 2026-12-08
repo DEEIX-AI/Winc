@@ -69,6 +69,7 @@ impl Setting {
             Setting::PluginValue(_, _, kind) => match kind {
                 winc_config::plugin::SettingType::Boolean => SettingControl::Switch,
                 winc_config::plugin::SettingType::Choice => SettingControl::Choice,
+                winc_config::plugin::SettingType::Flags => SettingControl::Checks,
                 _ => SettingControl::Command,
             },
             Setting::EditorFont
@@ -308,6 +309,8 @@ pub enum SettingControl {
     Link,
     /// 右侧的按钮（「检查更新」）。
     Button,
+    /// 插件多选设置的一列勾选框，在名称右边，每个选项一行。
+    Checks,
 }
 
 /// 布局中要量宽度的文字，决定测量所用的字号。
@@ -422,6 +425,7 @@ pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
         }
         // 产品信息铺满整行。
         SettingControl::Product | SettingControl::Preview => return row,
+        SettingControl::Checks => return plugins::checks_rect(row),
         SettingControl::Button if setting == Setting::CommunityRefresh => {
             (SETTINGS_CONTROL_H, SETTINGS_CONTROL_H)
         }

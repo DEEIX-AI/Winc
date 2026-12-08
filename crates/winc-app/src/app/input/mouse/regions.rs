@@ -249,6 +249,10 @@ impl App {
                 self.settings.selected = setting;
                 self.settings_toggle(setting);
             }
+            Some(SettingsPart::Check(setting, index)) => {
+                self.settings.selected = setting;
+                self.toggle_plugin_check(setting, index);
+            }
             Some(SettingsPart::Action(setting)) => {
                 if setting.page() == crate::layout::SettingsPage::Plugins {
                     self.settings.selected = setting;

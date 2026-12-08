@@ -174,6 +174,7 @@ config-plugin-tool-variable = { $key }中的 { $value } 不能用于格式化与
 config-plugin-server-variable = { $key }中的 { $value } 不能用于语言服务器命令，这里只能引用 { "${setting:<key>}" }
 config-plugin-secret-reference = { $key }引用了机密值，机密值只能在「env」中引用
 config-plugin-secret-condition = 条件不能读取机密设置，{ $key }读取了 { $value }
+config-plugin-flags-condition = 条件不能读取「flags」类型的设置或输入，{ $key }读取了 { $value }
 config-plugin-host-setting = { $key }引用的 { $value } 不是已声明的字符串设置
 config-plugin-default-setting = { $key }引用的设置 { $value } 未声明，或类型与此输入不符
 config-plugin-uncovered = { $key }运行的 { $value } 不在「permissions」的范围之内

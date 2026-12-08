@@ -37,6 +37,10 @@ pub(crate) struct PluginInputField {
     pub(crate) checked: bool,
     /// 选项类型的当前取值。
     pub(crate) choice: String,
+    /// 多选类型勾选的选项，按 `options` 的顺序排列。
+    pub(crate) picked: Vec<String>,
+    /// 多选类型中键盘焦点所在选项的下标。
+    pub(crate) option: usize,
     /// 当前取值是否通过校验。
     pub(crate) valid: bool,
     /// 最近一次校验失败的原因。
@@ -73,6 +77,8 @@ impl PluginInputField {
             text,
             checked: false,
             choice: String::new(),
+            picked: Vec::new(),
+            option: 0,
             valid: true,
             error: None,
             show_error: false,
@@ -90,6 +96,7 @@ impl PluginInputField {
         match self.spec.kind {
             InputType::Boolean => self.checked = value.as_bool().unwrap_or(false),
             InputType::Choice => self.choice = value.as_str().unwrap_or_default().to_owned(),
+            InputType::Flags => self.picked = self.spec.arguments(value).unwrap_or_default(),
             InputType::Number => {
                 let shown = value.as_number().map(|n| n.to_string()).unwrap_or_default();
                 self.text.set_text(&shown);
@@ -120,7 +127,25 @@ impl PluginInputField {
     pub(crate) fn is_text_input(&self) -> bool {
         !matches!(self.kind, PluginFieldKind::Button { .. })
             && !self.disabled
-            && !matches!(self.spec.kind, InputType::Boolean | InputType::Choice)
+            && !matches!(
+                self.spec.kind,
+                InputType::Boolean | InputType::Choice | InputType::Flags
+            )
+    }
+
+    /// 勾选或取消多选的第 `index` 个选项，勾选的选项保持 `options` 的顺序。
+    pub(in crate::app::plugins) fn toggle_option(&mut self, index: usize) {
+        let options = &self.spec.options;
+        let Some(option) = options.get(index) else {
+            return;
+        };
+        match self.picked.iter().position(|item| item == option) {
+            Some(at) => {
+                self.picked.remove(at);
+            }
+            None => self.picked.push(option.clone()),
+        }
+        (self.picked).sort_by_key(|item| options.iter().position(|option| option == item));
     }
 
     /// 返回当前应当在界面上展示的错误提示。

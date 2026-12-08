@@ -21,6 +21,8 @@ pub enum SettingsPart {
     Browse(Setting),
     /// 开关。
     Switch(Setting),
+    /// 插件多选设置中的一个勾选框，参数为所在的设置行和选项的下标。
+    Check(Setting, usize),
     /// 插件设置页标题行的菜单。
     PluginMenu(usize),
     /// 插件列表的筛选框。
@@ -115,6 +117,10 @@ impl SettingsLayout {
                 Some(SettingsPart::Field(row.setting))
             }
             SettingControl::Switch => Some(SettingsPart::Switch(row.setting)),
+            SettingControl::Checks => Some(SettingsPart::Check(
+                row.setting,
+                plugins::plugin_check_at(row.control, y),
+            )),
             SettingControl::Action | SettingControl::Choice | SettingControl::Button => {
                 Some(SettingsPart::Action(row.setting))
             }

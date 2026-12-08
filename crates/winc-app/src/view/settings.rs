@@ -553,7 +553,7 @@ fn draw_row(
             None
         }
         SettingControl::Action if editing => draw_field(app, frame, row, clip),
-        SettingControl::Action | SettingControl::Search => None,
+        SettingControl::Action | SettingControl::Search | SettingControl::Checks => None,
         SettingControl::Link => {
             draw_link(app, frame, row, clip);
             None

@@ -259,6 +259,7 @@ fn setting_to_input(setting: &plugin::Setting) -> Input {
         SettingType::Boolean => InputType::Boolean,
         SettingType::Number => InputType::Number,
         SettingType::Choice => InputType::Choice,
+        SettingType::Flags => InputType::Flags,
         SettingType::File => InputType::File,
         SettingType::Folder => InputType::Folder,
         SettingType::Secret => InputType::Secret,
@@ -323,7 +324,9 @@ fn build_button_field(row: &DialogButtonRow, target: DialogCommandTarget) -> Plu
 
 /// 多行输入框显示的行数：按文字中的行数增长，最少两行，最多六行。
 pub(super) fn field_lines(field: &PluginInputField) -> usize {
-    if field.text.is_multiline() {
+    if field.spec.kind == InputType::Flags {
+        field.spec.options.len()
+    } else if field.text.is_multiline() {
         field.text.text().split('\n').count().clamp(2, 6)
     } else {
         1
@@ -1004,6 +1007,7 @@ fn shown_value(field: &PluginInputField) -> Option<Json> {
     match field.spec.kind {
         InputType::Boolean => Some(Json::Bool(field.checked)),
         InputType::Choice => Some(Json::String(field.choice.clone())),
+        InputType::Flags => Some(super::inputs::flags_json(&field.spec, &field.picked)),
         InputType::Number => (text.trim().parse::<f64>().ok())
             .filter(|number| number.is_finite())
             .map(Json::Number),

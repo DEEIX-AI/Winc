@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::Json;
 
-use super::arguments::Flag;
+use super::arguments::{Flag, MAX_FLAG_ITEMS, argument, check_picked, picked};
 use super::constraints::{Constraints, Violation, check_global_path};
 use super::inputs::parse_extensions;
 use super::issue::{
@@ -33,6 +33,8 @@ pub enum SettingType {
     Number,
     /// 从固定选项中选择字符串。
     Choice,
+    /// 从固定选项中勾选任意几项，值为所选选项的数组，每项一个参数。
+    Flags,
     /// 文件路径，绝对路径或以 `~/` 开头。
     File,
     /// 文件夹路径，绝对路径或以 `~/` 开头。
@@ -89,6 +91,7 @@ impl Setting {
             "boolean" => SettingType::Boolean,
             "number" => SettingType::Number,
             "choice" => SettingType::Choice,
+            "flags" => SettingType::Flags,
             "file" => SettingType::File,
             "folder" => SettingType::Folder,
             _ => SettingType::Secret,
@@ -127,8 +130,8 @@ impl Setting {
             (_, None) => return Err(Reason::Missing("default").into()),
             (_, Some(value)) => value.clone(),
         };
-        let (options, option_labels) = if kind == SettingType::Choice {
-            parse_options(item)?
+        let (options, option_labels) = if matches!(kind, SettingType::Choice | SettingType::Flags) {
+            parse_options(item, kind == SettingType::Flags)?
         } else if item.get("options").is_some() {
             return Err(not_for("options"));
         } else if item.get("optionLabels").is_some() {
@@ -136,7 +139,7 @@ impl Setting {
         } else {
             (Vec::new(), Vec::new())
         };
-        let setting = Self {
+        let mut setting = Self {
             key,
             title,
             description,
@@ -155,6 +158,13 @@ impl Setting {
                 .check(&setting.default)
                 .map_err(|reason| Issue::from(reason).at("default"))?;
         }
+        // 多选的默认值按 `options` 的顺序保存，与界面写出的值可以直接比较。
+        if let Some(items) = setting
+            .arguments(&setting.default)
+            .filter(|_| kind == SettingType::Flags)
+        {
+            setting.default = Json::Array(items.into_iter().map(Json::String).collect());
+        }
         Ok(setting)
     }
 
@@ -164,8 +174,12 @@ impl Setting {
             return Err(Reason::Type(match self.kind {
                 SettingType::Boolean => Expected::Bool,
                 SettingType::Number => Expected::Number,
+                SettingType::Flags => Expected::Strings,
                 _ => Expected::String,
             }));
+        }
+        if self.kind == SettingType::Flags {
+            return check_picked(value, &self.options);
         }
         let shown = value.compact();
         if self.kind == SettingType::Choice
@@ -193,6 +207,9 @@ impl Setting {
         match self.kind {
             SettingType::Boolean => value.as_bool().is_some(),
             SettingType::Number => value.as_number().is_some_and(f64::is_finite),
+            SettingType::Flags => value.as_array().is_some_and(|items| {
+                (items.iter()).all(|item| item.as_str().is_some_and(|s| !s.contains('\0')))
+            }),
             _ => value.as_str().is_some_and(|s| !s.contains('\0')),
         }
     }
@@ -205,7 +222,7 @@ impl Setting {
                 self.constraints.check_text(value.as_str()?)
             }
             SettingType::File | SettingType::Folder => check_global_path(value.as_str()?),
-            SettingType::Boolean | SettingType::Choice => None,
+            SettingType::Boolean | SettingType::Choice | SettingType::Flags => None,
         }
     }
 
@@ -218,6 +235,7 @@ impl Setting {
             SettingType::Choice => value
                 .as_str()
                 .is_some_and(|value| self.options.iter().any(|option| option == value)),
+            SettingType::Flags => check_picked(value, &self.options).is_ok(),
             SettingType::File => {
                 self.violation(value).is_none()
                     && value
@@ -229,18 +247,19 @@ impl Setting {
     }
 
     /// 返回值 `value` 作为整个参数引用时代入的参数，按文字代入一个参数时返回 `None`。选中空
-    /// 选项的单选字段不代入任何参数。
+    /// 选项的单选字段不代入任何参数，多选按选项的顺序代入勾选的各项。
     pub fn arguments(&self, value: &Json) -> Option<Vec<String>> {
         match self.kind {
             SettingType::Boolean => Some(self.flag.as_ref()?.items(value.as_bool()?).to_vec()),
             SettingType::Choice => value.as_str()?.is_empty().then(Vec::new),
+            SettingType::Flags => picked(value, &self.options),
             _ => None,
         }
     }
 
-    /// 返回是否只能作为整个参数引用：声明了 `flag` 的布尔设置。
+    /// 返回是否只能作为整个参数引用：多选，或声明了 `flag` 的布尔设置。
     pub fn whole_only(&self) -> bool {
-        self.flag.is_some()
+        self.flag.is_some() || self.kind == SettingType::Flags
     }
 
     /// 返回是否为机密设置。
@@ -284,7 +303,7 @@ impl Setting {
             SettingType::Number => Json::Number(text.trim().parse().map_err(|_| None)?),
             SettingType::File | SettingType::Folder => Json::String(text.trim().to_owned()),
             SettingType::String | SettingType::Secret => Json::String(text.to_owned()),
-            SettingType::Boolean | SettingType::Choice => return Err(None),
+            SettingType::Boolean | SettingType::Choice | SettingType::Flags => return Err(None),
         };
         if let Some(violation) = self.violation(&value) {
             return Err(Some(violation));
@@ -320,17 +339,24 @@ impl Setting {
     }
 }
 
-/// 读取选项字段的 `options` 与 `optionLabels`。
-pub(super) fn parse_options(item: &Json) -> Result<(Vec<String>, Vec<String>), Issue> {
+/// 读取选项字段的 `options` 与 `optionLabels`。多选（`flags` 为真）的每个选项是按原文传递的
+/// 一个参数，最多 [`MAX_FLAG_ITEMS`] 项。
+pub(super) fn parse_options(item: &Json, flags: bool) -> Result<(Vec<String>, Vec<String>), Issue> {
     let values = required(item, "options")?
         .as_array()
         .ok_or_else(|| Issue::from(Reason::Type(Expected::Strings)).at("options"))?;
     if values.is_empty() {
         return Err(Issue::from(Reason::Empty).at("options"));
     }
+    if flags && values.len() > MAX_FLAG_ITEMS {
+        return Err(Issue::from(Reason::TooMany(MAX_FLAG_ITEMS)).at("options"));
+    }
     let mut options = Vec::with_capacity(values.len());
     for (index, value) in values.iter().enumerate() {
         let at = |issue: Issue| issue.index(index).at("options");
+        if flags {
+            argument(value).map_err(at)?;
+        }
         let value = string(value).map_err(at)?;
         if options.contains(&value) {
             return Err(at(Reason::Duplicate(quoted(&value)).into()));
