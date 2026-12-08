@@ -264,7 +264,7 @@ struct BarButton {
 pub(super) struct Interface {
     menus: Vec<Entry>,
     /// 各菜单项的内置图标，与 `menus` 一一对应。
-    menu_icons: Vec<Option<crate::icons::Icon>>,
+    menu_icons: Vec<Option<crate::icons::LineIcon>>,
     menu_locations: [Vec<usize>; MenuLocation::COUNT],
     buttons: [Vec<BarButton>; ButtonLocation::COUNT],
     /// 未收集的按钮，键为插件序号与按钮在清单中的序号，值为原因。
@@ -719,7 +719,7 @@ impl App {
     }
 
     /// 返回第 `index` 个插件菜单项的内置图标。
-    pub(in crate::app) fn plugin_menu_icon(&self, index: usize) -> Option<crate::icons::Icon> {
+    pub(in crate::app) fn plugin_menu_icon(&self, index: usize) -> Option<crate::icons::LineIcon> {
         *self.contributions()?.interface.menu_icons.get(index)?
     }
 

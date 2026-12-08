@@ -1,10 +1,10 @@
-//! 插件清单中 `winc:<name>` 内置图标对应的图标集图标。
+//! 插件清单中 `winc:<name>` 内置图标对应的线条图标。
 
-use crate::icons::Icon;
+use crate::icons::{Icon, LineIcon, OwnIcon};
 
 /// 返回内置图标名称 `name` 对应的图标。
-pub(in crate::app) fn builtin_icon(name: &str) -> Option<Icon> {
-    Some(match name {
+pub(in crate::app) fn builtin_icon(name: &str) -> Option<LineIcon> {
+    let icon = match name {
         "run" => Icon::Play,
         "launch" => Icon::PlaySquare,
         "stop" => Icon::Stop,
@@ -16,7 +16,9 @@ pub(in crate::app) fn builtin_icon(name: &str) -> Option<Icon> {
         "test" => Icon::Success,
         "check" => Icon::Check,
         "task" => Icon::SquareCheck,
+        "checklist" => return Some(LineIcon::Own(OwnIcon::Checklist)),
         "build" => Icon::Wrench,
+        "hammer" => return Some(LineIcon::Own(OwnIcon::Hammer)),
         "settings" => Icon::Settings,
         "configure" => Icon::Gear,
         "package" => Icon::Package,
@@ -69,5 +71,6 @@ pub(in crate::app) fn builtin_icon(name: &str) -> Option<Icon> {
         "generate" => Icon::Sparkle,
         "print" => Icon::Printer,
         _ => return None,
-    })
+    };
+    Some(LineIcon::Set(icon))
 }

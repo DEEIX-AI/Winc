@@ -8,12 +8,14 @@
 //! 图标以左上角定位，具体见各函数的参数说明。
 
 mod files;
+mod own;
 mod search;
 mod settings;
 mod symbols;
 mod writing;
 
 pub use files::*;
+pub use own::{LineIcon, OwnIcon};
 pub use search::*;
 pub use settings::*;
 pub use symbols::*;
@@ -261,9 +263,9 @@ fn grid(extent: f32) -> f32 {
     extent * GRID_PER_EXTENT
 }
 
-/// 返回图标 `icon` 的笔画：网格中心在 `(cx, cy)`，网格边长为 `size` 逻辑像素，绕中心顺时针转过
-/// `angle` 弧度。
-fn shape(icon: Icon, (cx, cy): (f32, f32), size: f32, angle: f32) -> Strokes<40> {
+/// 返回笔画 `parts`（以网格的格为单位）在屏幕上的笔画：网格中心在 `(cx, cy)`，网格边长为
+/// `size` 逻辑像素，绕中心顺时针转过 `angle` 弧度。
+fn shape(parts: &[cpui_icons::Shape], (cx, cy): (f32, f32), size: f32, angle: f32) -> Strokes<40> {
     let unit = size / cpui_icons::GRID;
     let half = cpui_icons::GRID / 2.0;
     let (sin, cos) = angle.sin_cos();
@@ -273,7 +275,7 @@ fn shape(icon: Icon, (cx, cy): (f32, f32), size: f32, angle: f32) -> Strokes<40>
         (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos)
     };
     let mut out = Strokes::new();
-    for part in &icon.shapes() {
+    for part in parts {
         out.push(match *part {
             cpui_icons::Shape::Line { from, to } => {
                 let ((x0, y0), (x1, y1)) = (at(from), at(to));
@@ -323,7 +325,7 @@ fn draw_turned(
     color: Color,
     clip: Rect,
 ) {
-    let strokes = shape(icon, center, grid(extent), angle);
+    let strokes = shape(&icon.shapes(), center, grid(extent), angle);
     frame.stroke(strokes.as_slice(), width, color, clip);
 }
 
@@ -792,17 +794,14 @@ pub fn split_scaled(
     draw(frame, icon, center, FRAME * k, STROKE, color, clip);
 }
 
-/// 绘制菜单项中图标集的图标 `icon`：外形和笔宽与终端图标相同。
-pub fn menu(frame: &mut Frame<'_>, icon: Icon, center: (f32, f32), color: Color, clip: Rect) {
-    draw(
-        frame,
-        icon,
-        frame_center(center),
-        FRAME,
-        STROKE,
-        color,
-        clip,
-    );
+/// 绘制菜单项中的线条图标 `icon`：外形和笔宽与终端图标相同。
+pub fn menu(frame: &mut Frame<'_>, icon: LineIcon, center: (f32, f32), color: Color, clip: Rect) {
+    let (center, size) = (frame_center(center), grid(FRAME));
+    let strokes = match icon {
+        LineIcon::Set(icon) => shape(&icon.shapes(), center, size, 0.0),
+        LineIcon::Own(own) => shape(own.shapes(), center, size, 0.0),
+    };
+    frame.stroke(strokes.as_slice(), STROKE, color, clip);
 }
 
 /// 绘制终端图标：与侧栏开关尺寸相同的圆角框，内部为提示符 `>_`。
