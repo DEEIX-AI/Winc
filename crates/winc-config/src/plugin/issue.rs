@@ -424,6 +424,8 @@ pub(crate) enum Reason {
     BrokenPattern(String),
     /// 命名问题模式引用了另一个命名问题模式。
     NestedPattern(String),
+    /// 整段为 `%<key>%` 的文字引用的键在语言文件中没有译文。
+    MissingLocaleKey(String),
     /// 引用的设置因无效而去掉：名称与该设置条目的位置。
     InvalidSetting(String, String),
     /// 引用的输入因无效而去掉：名称与该输入条目的位置。
@@ -954,6 +956,11 @@ impl Reason {
                 key = key,
                 value = quoted(name),
                 field = format!("problemPatterns.{name}")
+            ),
+            Self::MissingLocaleKey(name) => t!(
+                "config-plugin-locale-missing-at",
+                key = key,
+                value = quoted(name)
             ),
             Self::InvalidSetting(name, entry) => t!(
                 "config-plugin-invalid-setting",

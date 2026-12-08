@@ -242,6 +242,7 @@ config-plugin-repeated-program = { $key }的值 { $value } 已由前面的一项
 config-plugin-locale-invalid = 无效的语言文件：{ $file }
 config-plugin-locale-size = 语言文件 { $file } 超过 { $limit } 字节
 config-plugin-locale-missing-key = 缺少语言键：{ $key }
+config-plugin-locale-missing-at = { $key }使用的语言键 { $value } 并非在每种界面语言下都有定义，缺少时显示引用
 config-plugin-locale-blank = { $key } 的译文为空白，已改为显示引用
 config-plugin-locale-too-long = { $key } 的译文超过 { $limit } 个字符，已改为显示引用
 

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use winc_backend::fs;
 use winc_config::plugin::Plugin;
-use winc_config::plugin::authoring::{self, MANIFEST_FILE};
+use winc_config::plugin::authoring::{self, MANIFEST_FILE, Problem};
 use winc_i18n::{Locale, t};
 
 use super::super::docs::{MAX_OVERVIEW_BYTES, is_overview_name};
@@ -240,6 +240,7 @@ fn inspect(folder: &Path) -> Result<Report, String> {
         return Ok(report);
     };
     report.plugin = Some(plugin.clone());
+    let references = authoring::locale_references(&text);
     if !plugin.compatible {
         let message = t!(
             "settings-plugin-requires-winc",
@@ -250,7 +251,7 @@ fn inspect(folder: &Path) -> Result<Report, String> {
     // 清单本身的问题已带位置报告。版本不满足时窗口不读取其余文件，这里照常检查。
     plugin.problems.clear();
     plugin.compatible = true;
-    load_files(&mut report, &mut plugin);
+    load_files(&mut report, &mut plugin, &references);
     // 同一文件的问题排在一起，清单在前，其余文件按读取顺序。
     report
         .findings
@@ -298,21 +299,34 @@ fn check_overview(report: &mut Report) {
     }
 }
 
-/// 读取语言文件和清单引用的文件，把问题记入 `report`。
-fn load_files(report: &mut Report, plugin: &mut Plugin) {
+/// 读取语言文件和清单引用的文件，把问题记入 `report`。`references` 是清单中的本地化引用，见
+/// [`authoring::locale_references`]。
+fn load_files(report: &mut Report, plugin: &mut Plugin, references: &[(String, Problem)]) {
     let root = report.root.clone();
     let loaded = locales::load_locales(&root);
     for (file, message) in loaded.problems() {
         report.push(file, None, true, message);
     }
-    // 引用的键在任一界面语言下都找不到时，界面上显示的是引用原文。
-    let mut missing = BTreeSet::new();
+    // 引用的键在任一界面语言下都找不到时，界面上显示的是引用原文。缺少的键报告在清单中引用它的
+    // 每一处，其余问题报告一次。
+    let mut reported = BTreeSet::new();
     for locale in Locale::ALL {
         let mut localized = plugin.clone();
         localized.apply_locales(loaded.tables(), locale);
         for message in localized.problems {
-            if missing.insert(message.clone()) {
+            if !reported.insert(message.clone()) {
+                continue;
+            }
+            let located: Vec<&Problem> = (references.iter())
+                .filter(|(key, _)| message == t!("config-plugin-locale-missing-key", key = key))
+                .map(|(_, problem)| problem)
+                .collect();
+            if located.is_empty() {
                 report.push(MANIFEST_FILE, None, false, message);
+            }
+            for problem in located {
+                let at = (problem.start.line + 1, problem.start.column + 1);
+                report.push(MANIFEST_FILE, Some(at), false, problem.message.clone());
             }
         }
     }

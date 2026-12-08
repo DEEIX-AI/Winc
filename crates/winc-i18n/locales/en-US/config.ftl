@@ -242,6 +242,7 @@ config-plugin-repeated-program = { $key } is { $value }, which an earlier entry 
 config-plugin-locale-invalid = Invalid locale file: { $file }
 config-plugin-locale-size = Locale file { $file } exceeds { $limit } bytes
 config-plugin-locale-missing-key = Missing locale key: { $key }
+config-plugin-locale-missing-at = { $key } uses locale key { $value }, which the locale files do not define for every interface language. The reference is shown where it is missing
 config-plugin-locale-blank = The translation of { $key } is blank, so the reference is shown instead
 config-plugin-locale-too-long = The translation of { $key } is longer than { $limit } characters, so the reference is shown instead
 

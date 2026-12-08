@@ -2,8 +2,8 @@
 
 use std::ops::Range;
 
-use crate::plugin::Plugin;
-use crate::plugin::issue::{Spot, Step};
+use crate::plugin::issue::{Reason, Report, Spot, Step};
+use crate::plugin::{Plugin, locale_reference};
 
 use super::tree::{self, Node};
 use super::{Lines, Problem};
@@ -49,6 +49,52 @@ fn check_targets(
         .collect();
     problems.sort_by_key(|problem| (problem.start, problem.end));
     problems
+}
+
+/// 返回清单文字中整段写作 `%<key>%` 的字符串值：引用的键，以及位于该值处、说明这个键没有
+/// 译文的警告。说明与其他问题一样带有所在的条目和字段。被后面同名键覆盖的值不计。
+pub fn locale_references(text: &str) -> Vec<(String, Problem)> {
+    let (Ok((root, _)), Some(tree)) = (crate::Json::parse_jsonc_detailed(text), tree::parse(text))
+    else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    collect_references(&tree, &mut Vec::new(), &mut found);
+    let lines = Lines::new(text);
+    let mut out = Vec::new();
+    for (steps, key) in found {
+        let mut report = Report::default();
+        let reason = Reason::MissingLocaleKey(key.clone());
+        report.path(&root, steps, false, reason, false);
+        if let Some(found) = report.found.pop() {
+            let span = locate(text, Some(&tree), &found.spot);
+            out.push((key, lines.problem(span, false, found.message)));
+        }
+    }
+    out
+}
+
+fn collect_references(node: &Node, path: &mut Vec<Step>, out: &mut Vec<(Vec<Step>, String)>) {
+    if let Some(key) = node.as_str().and_then(locale_reference) {
+        out.push((path.clone(), key.to_owned()));
+    } else if let Some(members) = node.members() {
+        for (index, member) in members.iter().enumerate() {
+            let overridden = members[index + 1..]
+                .iter()
+                .any(|later| later.key == member.key);
+            if let (false, Some(value)) = (overridden, &member.value) {
+                path.push(Step::Key(member.key.clone()));
+                collect_references(value, path, out);
+                path.pop();
+            }
+        }
+    } else if let Some(items) = node.items() {
+        for (index, item) in items.iter().enumerate() {
+            path.push(Step::Index(index));
+            collect_references(item, path, out);
+            path.pop();
+        }
+    }
 }
 
 /// 返回位置在清单文字中的字节范围。
