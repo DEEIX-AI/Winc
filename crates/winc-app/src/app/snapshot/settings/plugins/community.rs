@@ -472,12 +472,12 @@ fn community_plugin_consent_modal_lifecycle_and_snapshots() {
     assert!(
         alert
             .detail
-            .contains(t!("settings-plugin-permission-process"))
+            .contains(t!("settings-plugin-permission-any-program"))
     );
     assert!(
         alert
             .detail
-            .contains(&t!("settings-plugin-permission-program", name = "zls"))
+            .contains(&t!("settings-plugin-consent-program", program = "zls"))
     );
     shoot_if_asked(&mut app, "settings-plugins-consent-unchecked");
 

@@ -725,6 +725,7 @@ settings-plugin-error = 错误
 settings-plugin-permission-process = 启动程序
 settings-plugin-permission-program = 启动 { $name }
 settings-plugin-permission-invocation = 启动 { $line }
+settings-plugin-permission-any-program = 任意程序
 settings-plugin-permission-folder = <插件目录>
 settings-plugin-secrets = 机密设置：{ $settings }
 settings-plugin-secret-not-set = 未设置

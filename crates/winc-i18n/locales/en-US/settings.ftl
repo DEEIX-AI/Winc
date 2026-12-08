@@ -734,6 +734,7 @@ settings-plugin-error = Error
 settings-plugin-permission-process = Start programs
 settings-plugin-permission-program = Start { $name }
 settings-plugin-permission-invocation = Start { $line }
+settings-plugin-permission-any-program = Any program
 settings-plugin-permission-folder = <plugin folder>
 settings-plugin-secrets = Secret settings: { $settings }
 settings-plugin-secret-not-set = Not set

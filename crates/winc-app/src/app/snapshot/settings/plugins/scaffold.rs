@@ -74,7 +74,7 @@ fn new_plugin_refuses_bad_input_and_creates_a_loadable_development_plugin() {
     assert_eq!(app.plugin_row(0).unwrap().0, "Acme \"Fresh\"");
     let problems = &app.settings.listed.plugin_details_page[0].problems;
     assert!(problems.is_empty(), "{problems:?}");
-    let git = Permission::Program("git".into()).label();
+    let git = Permission::Program("git".into()).program();
     let provides = &app.settings.listed.plugin_provides[0];
     let programs = provides.last().unwrap();
     assert_eq!(programs.label, t!("settings-plugin-provides-programs"));

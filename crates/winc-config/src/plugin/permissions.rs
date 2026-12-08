@@ -176,14 +176,24 @@ impl Permission {
         match self {
             Self::Process => t!("settings-plugin-permission-process").to_owned(),
             Self::Program(name) => t!("settings-plugin-permission-program", name = name.as_str()),
+            Self::Invocation { .. } => {
+                let line = self.program();
+                t!("settings-plugin-permission-invocation", line = line)
+            }
+        }
+    }
+
+    /// 返回权限允许启动的程序，不带动词，供程序列表使用。`process` 写作任意程序，限定参数的
+    /// 权限写出整个命令行。
+    pub fn program(&self) -> String {
+        match self {
+            Self::Process => t!("settings-plugin-permission-any-program").to_owned(),
+            Self::Program(name) => name.clone(),
             Self::Invocation { command, args } => {
                 let folder = t!("settings-plugin-permission-folder");
                 let words = std::iter::once(command).chain(args);
                 let line: Vec<String> = words.map(|word| label_word(word, folder)).collect();
-                t!(
-                    "settings-plugin-permission-invocation",
-                    line = line.join(" ")
-                )
+                line.join(" ")
             }
         }
     }

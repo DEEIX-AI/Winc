@@ -400,10 +400,10 @@ fn covered_platforms(plugin: &Plugin, permission: &Permission) -> Platforms {
     found
 }
 
-/// 返回权限 `permission` 的说明。它覆盖的命令和工具只在插件支持的一部分系统上运行时，在后面
-/// 写出这些系统。
+/// 返回权限 `permission` 允许启动的程序。它覆盖的命令和工具只在插件支持的一部分系统上运行时，
+/// 在后面写出这些系统。
 fn program_label(plugin: &Plugin, permission: &Permission) -> String {
-    let label = permission.label();
+    let label = permission.program();
     let platforms = covered_platforms(plugin, permission);
     if platforms.is_empty() || platforms.includes(plugin.platforms) {
         return label;

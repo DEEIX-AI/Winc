@@ -126,7 +126,7 @@ fn plugins_page_shows_on_off_and_broken() {
         lines.last().unwrap().value.clone()
     };
     assert_eq!(programs(1), t!("settings-plugin-provides-no-programs"));
-    assert_eq!(programs(2), t!("settings-plugin-permission-process"));
+    assert_eq!(programs(2), t!("settings-plugin-permission-any-program"));
     let toolbar = layout.row(Setting::InstallPlugin).unwrap();
     let search = crate::layout::plugin_search_rect(toolbar);
     assert!(search.right() <= toolbar.control.x);
