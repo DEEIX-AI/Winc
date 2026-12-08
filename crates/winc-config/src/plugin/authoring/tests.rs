@@ -183,3 +183,22 @@ fn references_to_an_invalid_entry_point_at_that_entry() {
     }
     assert_eq!(problems.len(), 7, "{messages:?}");
 }
+
+#[test]
+fn missing_files_are_reported_at_the_field_that_names_them() {
+    let text = r#"{
+  "contributes": {
+    "languages": [{"id": "brew", "extensions": ["brew"], "grammar": "syntax/brew.syntax"}],
+    "buttons": [{"command": "x", "where": "toolbar", "title": "X", "icon": "winc:run"}],
+    "themes": ["themes/night.json"]
+  }
+}"#;
+    let found = missing_files(text, &|path| path != "themes/night.json");
+    let found: Vec<_> = (found.iter())
+        .map(|(path, problem)| {
+            let at = (problem.start.line + 1, problem.start.column + 1);
+            (path.as_str(), at, problem.error)
+        })
+        .collect();
+    assert_eq!(found, [("syntax/brew.syntax", (3, 69), true)]);
+}
