@@ -150,6 +150,9 @@ fn the_menu_lists_the_stored_value_at_once_and_fills_in_when_the_lookup_ends() {
 
         app.run_menu_command(MenuCommand::PluginPick(2));
         assert_eq!(stored(&app), &Json::String(venv));
+        // 设置页中收起的控件同样写短路径。
+        let text = app.plugin_value_text(ROW);
+        assert_eq!(text.as_deref(), Some(".venv/bin/python3"));
         assert!(!app.discovering());
         delete_for_test(&dir).unwrap();
     }

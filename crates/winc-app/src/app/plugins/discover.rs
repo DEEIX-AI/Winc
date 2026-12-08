@@ -683,3 +683,6 @@ pub(crate) fn choice_text<'a>(spec: &Input, label: &'a str, places: &Places) -> 
         None => Cow::Borrowed(label),
     }
 }
+
+#[cfg(test)]
+mod tests;

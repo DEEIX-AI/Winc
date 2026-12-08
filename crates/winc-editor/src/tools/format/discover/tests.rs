@@ -64,3 +64,46 @@ fn files_and_path_programs_are_listed_in_pattern_order_without_duplicates() {
     assert_eq!(lookup(&expected[3], &cancel), Listed::default());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn found_paths_are_written_relative_to_the_project_or_home_on_that_host() {
+    let unix = Places {
+        root: Some("/home/me/app/".to_owned()),
+        home: Some("/home/me".to_owned()),
+        windows: false,
+    };
+    assert_eq!(
+        unix.label("/home/me/app/.venv/bin/python"),
+        ".venv/bin/python"
+    );
+    assert_eq!(
+        unix.label("/home/me/.pyenv/bin/python"),
+        "~/.pyenv/bin/python"
+    );
+    assert_eq!(unix.label("/home/me/apple/python"), "~/apple/python");
+    assert_eq!(unix.label("/usr/bin/python3"), "/usr/bin/python3");
+    assert_eq!(unix.label("/home/me/app"), "~/app");
+    let root = Places {
+        root: Some("/".to_owned()),
+        ..Places::default()
+    };
+    assert_eq!(root.label("/usr/bin/python3"), "/usr/bin/python3");
+
+    let windows = Places {
+        root: Some(r"C:\Work\App".to_owned()),
+        home: Some(r"C:\Users\Me".to_owned()),
+        windows: true,
+    };
+    assert_eq!(
+        windows.label(r"c:\work\app\.venv\Scripts\python.exe"),
+        r".venv\Scripts\python.exe"
+    );
+    assert_eq!(
+        windows.label(r"C:\Users\Me\AppData\python.exe"),
+        r"~\AppData\python.exe"
+    );
+    assert_eq!(
+        windows.label(r"D:\Python\python.exe"),
+        r"D:\Python\python.exe"
+    );
+}
