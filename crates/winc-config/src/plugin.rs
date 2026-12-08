@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use crate::{Json, compare_versions};
 
 use issue::{
-    Expected, Found, Issue, Reason, Report, optional_bool, optional_string, strings, text_field,
-    unknown_keys,
+    Declared, Expected, Found, Issue, Reason, Report, optional_bool, optional_string, strings,
+    text_field, unknown_keys,
 };
 use scope::{Scope, ToolKind};
 
@@ -171,15 +171,12 @@ impl Plugin {
             .map_err(|found| found.message)
     }
 
-    /// 解析清单，同时返回每个问题在清单中的位置。
+    /// 解析清单，同时返回带有每个问题在清单中位置的记录。
     ///
     /// # Errors
     ///
     /// 清单整体无效时返回该问题。
-    pub(crate) fn parse_located(
-        text: &str,
-        winc_version: &str,
-    ) -> Result<(Self, Vec<Found>), Found> {
+    pub(crate) fn parse_located(text: &str, winc_version: &str) -> Result<(Self, Report), Found> {
         let root = match Json::parse_jsonc_detailed(text) {
             Ok((root, _)) => root,
             Err(error) => {
@@ -200,7 +197,7 @@ impl Plugin {
             .iter()
             .map(|found| found.message.clone())
             .collect();
-        Ok((plugin, report.found))
+        Ok((plugin, report))
     }
 
     /// 按 `winc_version` 解析已读成 JSON 的清单，把问题记入 `report`。错误与
@@ -390,22 +387,31 @@ impl Plugin {
             tool(ToolKind::Formatter, keys::TOOL_FIELDS),
         );
         let snippets = items(contributes, "snippets", report, SnippetFile::parse);
-        let keybindings = items(contributes, "keybindings", report, |item, notes| {
-            Keybinding::parse(item, &scope, notes)
-        });
         let commands = items(contributes, "commands", report, |item, notes| {
             Command::parse(item, &scope, notes)
         })
         .into_iter()
         .flatten()
         .collect();
+        // 运行命令或打开对话框的条目在命令与对话框之后读取，以便识别指向无效条目的目标。
+        let dialogs = dialogs::parse_all(contributes, (&scope, &self.id), report);
+        let invalid = report.invalid_names();
+        let plugin = self.id.as_str();
+        let keybindings = items(contributes, "keybindings", report, |item, notes| {
+            let binding = Keybinding::parse(item, &scope, notes)?;
+            item_target(item, plugin, &invalid)?;
+            Ok(binding)
+        });
         let menus = items(contributes, "menus", report, |item, notes| {
-            Menu::parse(item, &scope, notes)
+            let menu = Menu::parse(item, &scope, notes)?;
+            item_target(item, plugin, &invalid)?;
+            Ok(menu)
         });
         let buttons = items(contributes, "buttons", report, |item, notes| {
-            Button::parse(item, &scope, notes)
+            let button = Button::parse(item, &scope, notes)?;
+            item_target(item, plugin, &invalid)?;
+            Ok(button)
         });
-        let dialogs = dialogs::parse_all(contributes, &scope, report);
         self.language_servers = language_servers;
         self.formatters = formatters;
         self.fixers = fixers;
@@ -643,12 +649,54 @@ fn items<T>(
         for note in notes {
             report.entry(field, index, item, note, false);
         }
+        report.declare(field, index, item, parsed.is_ok());
         match parsed {
             Ok(value) => out.push(value),
             Err(issue) => report.entry(field, index, item, issue, true),
         }
     }
     out
+}
+
+/// 目标 `target` 是插件 `plugin` 中因无效而去掉的命令或对话框时，返回指向该条目的原因。
+///
+/// `invalid` 来自 [`Report::invalid_names`]。不带点号的命令目标按本插件的命令查找，与本插件
+/// 命令优先于同名内置命令一致。
+pub(crate) fn invalid_target(
+    target: &str,
+    plugin: &str,
+    invalid: &[(Declared, String, String)],
+) -> Option<Reason> {
+    let local = |id: &str| Some(id.strip_prefix(plugin)?.strip_prefix('.')?.to_owned());
+    let (kind, id) = match target.strip_prefix("dialog:") {
+        Some(id) => (Declared::Dialog, local(id)?),
+        None if target.starts_with("snippet:") => return None,
+        None => (
+            Declared::Command,
+            local(target).unwrap_or_else(|| target.to_owned()),
+        ),
+    };
+    let (_, _, entry) = (invalid.iter()).find(|(own, name, _)| *own == kind && *name == id)?;
+    Some(match kind {
+        Declared::Dialog => Reason::InvalidDialog(target.to_owned(), entry.clone()),
+        _ => Reason::InvalidCommand(target.to_owned(), entry.clone()),
+    })
+}
+
+/// 条目的 `command` 是本插件中因无效而去掉的命令或对话框时返回问题，见 [`invalid_target`]。
+fn item_target(
+    item: &Json,
+    plugin: &str,
+    invalid: &[(Declared, String, String)],
+) -> Result<(), Issue> {
+    let target = item
+        .get("command")
+        .and_then(Json::as_str)
+        .unwrap_or_default();
+    match invalid_target(target, plugin, invalid) {
+        Some(reason) => Err(Issue::from(reason).at("command")),
+        None => Ok(()),
+    }
 }
 
 /// 读取 `field` 中各项 `discover` 的列出命令，命令无效的项去掉。`part` 返回一项的键和它的
@@ -681,6 +729,9 @@ fn discover_commands<T>(
             Ok(()) => *part(&mut entries[index]).1 = Some(discover),
             Err(issue) => {
                 note(issue, true);
+                if let Some((at, item)) = found {
+                    report.withdraw(field, at, item);
+                }
                 failed.push(index);
             }
         }

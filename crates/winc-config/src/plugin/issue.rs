@@ -3,6 +3,8 @@
 //! 解析条目时，无效的原因记为 [`Issue`]，其中的路径相对于条目。汇总时加上条目在清单中的位置，
 //! 生成带有条目序号与名称的说明文字 [`Found`]，供插件页面显示，并供清单检查定位到键或值。
 
+use std::collections::BTreeMap;
+
 use winc_i18n::t;
 
 use crate::Json;
@@ -63,24 +65,117 @@ impl Found {
     }
 }
 
+/// 可被其他条目按名称引用的条目种类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Declared {
+    /// 设置，按 `key` 引用。
+    Setting,
+    /// 运行时输入，按 `key` 引用。
+    Input,
+    /// 命令，按 `id` 引用。
+    Command,
+    /// 对话框，按 `id` 引用。
+    Dialog,
+}
+
+impl Declared {
+    /// 返回 `contributes` 中字段 `field` 的条目种类及其名称所在的键。
+    fn of(field: &str) -> Option<(Self, &'static str)> {
+        match field {
+            "settings" => Some((Self::Setting, "key")),
+            "inputs" => Some((Self::Input, "key")),
+            "commands" => Some((Self::Command, "id")),
+            "dialogs" => Some((Self::Dialog, "id")),
+            _ => None,
+        }
+    }
+}
+
 /// 解析清单时收集的问题。
 #[derive(Debug, Default)]
 pub(crate) struct Report {
     /// 按发现顺序排列的问题。
     pub found: Vec<Found>,
+    /// 已读取的可引用条目：值为 `None` 时有效，否则是因无效而去掉的条目，写作 `<用法>[<序号>]`。
+    names: BTreeMap<(Declared, String), Option<String>>,
 }
 
 impl Report {
     /// 记下路径从清单顶层起的问题。
     pub fn top(&mut self, issue: Issue, error: bool) {
+        let issue = self.resolve(issue);
         self.found.push(Found {
             error,
             ..Found::top(issue)
         });
     }
 
+    /// 记下 `contributes.<field>` 第 `index` 项（从 0 开始）已读取。`kept` 为假时该项因无效而
+    /// 去掉，此前已有同名的有效条目时不改变记录。
+    pub fn declare(&mut self, field: &str, index: usize, item: &Json, kept: bool) {
+        let Some((kind, key)) = Declared::of(field) else {
+            return;
+        };
+        let Some(name) = item.get(key).and_then(Json::as_str) else {
+            return;
+        };
+        let name = (kind, name.to_owned());
+        if kept {
+            self.names.insert(name, None);
+        } else {
+            (self.names.entry(name)).or_insert_with(|| Some(format!("{field}[{}]", index + 1)));
+        }
+    }
+
+    /// 记下 `contributes.<field>` 第 `index` 项读取后又被去掉。
+    pub fn withdraw(&mut self, field: &str, index: usize, item: &Json) {
+        if let Some((kind, key)) = Declared::of(field)
+            && let Some(name) = item.get(key).and_then(Json::as_str)
+        {
+            let entry = format!("{field}[{}]", index + 1);
+            self.names.insert((kind, name.to_owned()), Some(entry));
+        }
+    }
+
+    /// 名为 `name` 的 `kind` 条目因无效而去掉，且没有同名的有效条目时，返回该条目的位置。
+    pub fn invalid(&self, kind: Declared, name: &str) -> Option<&str> {
+        self.names.get(&(kind, name.to_owned()))?.as_deref()
+    }
+
+    /// 返回因无效而去掉的条目名称及其位置，用于在解析之后检查引用。
+    pub fn invalid_names(&self) -> Vec<(Declared, String, String)> {
+        (self.names.iter())
+            .filter_map(|((kind, name), entry)| Some((*kind, name.clone(), entry.clone()?)))
+            .collect()
+    }
+
+    /// 引用的设置、输入或对话框行指向因无效而去掉的条目时，把原因换成指向该条目的说明，
+    /// 而不是说没有声明。
+    fn resolve(&self, mut issue: Issue) -> Issue {
+        let invalid = |kinds: &[Declared], name: &String| {
+            let entry = kinds.iter().find_map(|kind| self.invalid(*kind, name))?;
+            Some((name.clone(), entry.to_owned()))
+        };
+        let replaced = match &issue.reason {
+            Reason::UnknownSetting(name) | Reason::DefaultSetting(name) => {
+                invalid(&[Declared::Setting], name).map(|(n, at)| Reason::InvalidSetting(n, at))
+            }
+            Reason::UnknownInput(name) => {
+                invalid(&[Declared::Input], name).map(|(n, at)| Reason::InvalidInput(n, at))
+            }
+            Reason::UnknownRow(name) => invalid(&[Declared::Setting, Declared::Input], name)
+                .map(|(n, at)| Reason::InvalidRow(n, at)),
+            _ => None,
+        };
+        if let Some(reason) = replaced {
+            issue.reason = reason;
+        }
+        issue
+    }
+
     /// 记下 `contributes.<field>` 第 `index` 项（从 0 开始）的问题，说明文字带有条目的序号与名称。
     pub fn entry(&mut self, field: &str, index: usize, item: &Json, issue: Issue, error: bool) {
+        let issue = self.resolve(issue);
         let reason = issue.text();
         let position = index + 1;
         let message = match entry_name(field, item) {
@@ -327,6 +422,16 @@ pub(crate) enum Reason {
     BrokenPattern(String),
     /// 命名问题模式引用了另一个命名问题模式。
     NestedPattern(String),
+    /// 引用的设置因无效而去掉：名称与该设置条目的位置。
+    InvalidSetting(String, String),
+    /// 引用的输入因无效而去掉：名称与该输入条目的位置。
+    InvalidInput(String, String),
+    /// 对话框行的键对应的设置或输入因无效而去掉：键与该条目的位置。
+    InvalidRow(String, String),
+    /// 运行的本插件命令因无效而去掉：目标与该命令条目的位置。
+    InvalidCommand(String, String),
+    /// 打开的本插件对话框因无效而去掉：目标与该对话框条目的位置。
+    InvalidDialog(String, String),
     /// `winc:` 之后不是内置图标的名称。
     UnknownIcon(String),
     /// 菜单项的图标不是内置图标。
@@ -837,6 +942,36 @@ impl Reason {
                 key = key,
                 value = quoted(name),
                 field = format!("problemPatterns.{name}")
+            ),
+            Self::InvalidSetting(name, entry) => t!(
+                "config-plugin-invalid-setting",
+                key = key,
+                value = quoted(name),
+                field = entry.as_str()
+            ),
+            Self::InvalidInput(name, entry) => t!(
+                "config-plugin-invalid-input",
+                key = key,
+                value = quoted(name),
+                field = entry.as_str()
+            ),
+            Self::InvalidRow(name, entry) => t!(
+                "config-plugin-invalid-row",
+                key = key,
+                value = quoted(name),
+                field = entry.as_str()
+            ),
+            Self::InvalidCommand(target, entry) => t!(
+                "config-plugin-invalid-command",
+                key = key,
+                value = quoted(target),
+                field = entry.as_str()
+            ),
+            Self::InvalidDialog(target, entry) => t!(
+                "config-plugin-invalid-dialog",
+                key = key,
+                value = quoted(target),
+                field = entry.as_str()
             ),
             Self::NestedPattern(name) => t!(
                 "config-plugin-nested-pattern",

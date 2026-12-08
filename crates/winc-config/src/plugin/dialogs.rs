@@ -7,8 +7,8 @@ use crate::Json;
 use super::When;
 use super::inputs::Input;
 use super::issue::{
-    Expected, Issue, Reason, Report, choice, optional_string, optional_text, quoted, text_field,
-    unknown_keys,
+    Expected, Issue, Reason, Report, Step, choice, optional_string, optional_text, quoted,
+    text_field, unknown_keys,
 };
 use super::keys::{
     DIALOG_BUTTON_ROW_FIELDS, DIALOG_FIELDS, DIALOG_FOOTER_ACTIONS, DIALOG_FOOTER_BUTTON_FIELDS,
@@ -108,10 +108,17 @@ pub struct Dialog {
     pub platforms: Platforms,
 }
 
-/// 解析 `contributes.dialogs`，把无效条目与超限条目记入 `report`。
-pub(super) fn parse_all(contributes: &Json, scope: &Scope<'_>, report: &mut Report) -> Vec<Dialog> {
+/// 解析插件 `plugin` 的 `contributes.dialogs`，把无效条目与超限条目记入 `report`。
+///
+/// 按钮运行本插件中因无效而去掉的命令时，对话框同样无效。
+pub(super) fn parse_all(
+    contributes: &Json,
+    (scope, plugin): (&Scope<'_>, &str),
+    report: &mut Report,
+) -> Vec<Dialog> {
     let mut ids = BTreeSet::new();
     let mut count = 0;
+    let invalid = report.invalid_names();
     super::items(contributes, "dialogs", report, |item, notes| {
         count += 1;
         if count > MAX_DIALOGS {
@@ -121,8 +128,51 @@ pub(super) fn parse_all(contributes: &Json, scope: &Scope<'_>, report: &mut Repo
         if !ids.insert(dialog.id.clone()) {
             return Err(Issue::from(Reason::DialogTaken(dialog.id)).at("id"));
         }
+        for (path, target) in button_targets(item) {
+            if let Some(reason) = super::invalid_target(target, plugin, &invalid) {
+                let issue = path
+                    .into_iter()
+                    .rev()
+                    .fold(Issue::from(reason), |issue, step| match step {
+                        Step::Key(key) => issue.at(&key),
+                        Step::Index(index) => issue.index(index),
+                    });
+                return Err(issue);
+            }
+        }
         Ok(dialog)
     })
+}
+
+/// 返回对话框条目中各按钮的 `command` 及其相对于条目的路径：内容区的按钮行、底部左侧按钮和
+/// 底部右侧的各个按钮。
+pub(crate) fn button_targets(item: &Json) -> Vec<(Vec<Step>, &str)> {
+    fn command(value: &Json) -> Option<&str> {
+        value.get("command")?.as_str()
+    }
+    let key = |name: &str| Step::Key(name.to_owned());
+    let mut out = Vec::new();
+    let rows = item.get("fields").and_then(Json::as_array);
+    for (row, value) in rows.into_iter().flatten().enumerate() {
+        if let Some(target) = command(value) {
+            out.push((
+                vec![key("fields"), Step::Index(row), key("command")],
+                target,
+            ));
+        }
+    }
+    let footer = item.get("footer");
+    if let Some(target) = footer.and_then(|footer| command(footer.get("left")?)) {
+        out.push((vec![key("footer"), key("left"), key("command")], target));
+    }
+    let right = footer.and_then(|footer| footer.get("right")?.as_array());
+    for (at, value) in right.into_iter().flatten().enumerate() {
+        if let Some(target) = command(value) {
+            let path = vec![key("footer"), key("right"), Step::Index(at), key("command")];
+            out.push((path, target));
+        }
+    }
+    out
 }
 
 impl Dialog {

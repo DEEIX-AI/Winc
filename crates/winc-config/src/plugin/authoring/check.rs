@@ -29,9 +29,11 @@ fn check_targets(
 ) -> Vec<Problem> {
     let lines = Lines::new(text);
     let found = match Plugin::parse_located(text, winc_version) {
-        Ok((plugin, mut found)) => {
+        Ok((plugin, report)) => {
+            let invalid = report.invalid_names();
+            let mut found = report.found;
             if let Ok((root, _)) = crate::Json::parse_jsonc_detailed(text) {
-                found.extend(super::targets::unknown(&root, &plugin, builtin));
+                found.extend(super::targets::unknown(&root, &plugin, &invalid, builtin));
             }
             found
         }

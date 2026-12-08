@@ -32,6 +32,7 @@ pub(super) fn parse_named(value: Option<&Json>, report: &mut Report) -> Named {
         if !valid_key(name) {
             let issue = Issue::from(Reason::BadKey(name.clone())).at(name).on_key();
             report.top(at(issue), true);
+            named.push((name.clone(), None));
             continue;
         }
         let mut notes = Vec::new();
