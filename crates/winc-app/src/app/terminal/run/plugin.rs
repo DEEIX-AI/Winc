@@ -107,16 +107,41 @@ impl App {
         inputs: &BTreeMap<String, ResolvedInput>,
         pinned_document: bool,
     ) -> bool {
+        let (entry, background) =
+            match self.prepare_plugin_run(command, target, inputs, pinned_document) {
+                Ok(prepared) => prepared,
+                Err(Halt::Stopped(started)) => return started,
+                Err(Halt::Failed(message)) => {
+                    self.notify(NoticeKind::Error, message);
+                    return false;
+                }
+            };
+        let keys = secrets::env_secret_settings(command);
+        if keys.is_empty() {
+            self.dispatch_plugin_run(entry, background)
+        } else {
+            self.run_with_plugin_secrets(entry, background, keys)
+        }
+    }
+
+    /// 展开 `command` 中的变量，返回运行它的配置，后台命令还返回后台运行的方式。`target`、
+    /// `inputs` 与 `pinned_document` 同 [`App::execute_plugin_command_now`]。
+    pub(in crate::app) fn prepare_plugin_run(
+        &mut self,
+        command: &PluginCommand,
+        target: PluginTarget<'_>,
+        inputs: &BTreeMap<String, ResolvedInput>,
+        pinned_document: bool,
+    ) -> Result<(RunEntry, Option<BackgroundCommand>), Halt> {
         if !self
             .plugin_run_context(target, pinned_document)
             .available(command)
         {
-            return false;
+            return Err(Halt::Stopped(false));
         }
-        let nearest = match self.plugin_nearest(command, target, inputs, pinned_document) {
-            Ok(nearest) => nearest,
-            Err(waiting) => return waiting,
-        };
+        let nearest = self
+            .plugin_nearest(command, target, inputs, pinned_document)
+            .map_err(Halt::Stopped)?;
         let at = self.plugin_run_context(target, pinned_document);
         let folder = command_folder(at.folder);
         let terminal = command.command.terminal && self.terminal_enabled();
@@ -131,8 +156,7 @@ impl App {
                 "settings-plugin-command-backslash",
                 program = program.as_str()
             );
-            self.notify(NoticeKind::Error, message.to_owned());
-            return false;
+            return Err(Halt::Failed(message.to_owned()));
         }
         let home = (winc_backend::locate(&folder).is_none() && kind != ShellKind::Wsl)
             .then(std::env::home_dir)
@@ -186,13 +210,7 @@ impl App {
                 _ => None,
             },
         );
-        let mut config = match resolved {
-            Ok(config) => config,
-            Err(unresolved) => {
-                self.notify(NoticeKind::Error, unresolved.message());
-                return false;
-            }
-        };
+        let mut config = resolved.map_err(|unresolved| Halt::Failed(unresolved.message()))?;
         let windows = at.platform == Some(Platform::Windows);
         let program = (!command.command.shell).then(|| config.command.clone());
         let spawn = program.as_ref().filter(|_| spawned).map(|program| {
@@ -219,8 +237,7 @@ impl App {
             let Some(line) = line else {
                 let declared = command.command.run.command.as_str();
                 let message = t!("settings-plugin-command-program", command = declared);
-                self.notify(NoticeKind::Error, message.to_owned());
-                return false;
+                return Err(Halt::Failed(message.to_owned()));
             };
             config.command = line;
         } else if windows {
@@ -230,8 +247,7 @@ impl App {
             let Some(line) = windows::command(&config.command, kind, approved.as_deref()) else {
                 let declared = command.command.run.command.as_str();
                 let message = t!("settings-plugin-command-program", command = declared);
-                self.notify(NoticeKind::Error, message.to_owned());
-                return false;
+                return Err(Halt::Failed(message.to_owned()));
             };
             config.command = line;
         }
@@ -261,25 +277,16 @@ impl App {
                 program: spawn,
             })
         });
-        let background = match background.transpose() {
-            Ok(background) => background,
-            Err(message) => {
-                self.notify(NoticeKind::Error, message);
-                return false;
-            }
-        };
+        let background = background
+            .transpose()
+            .map_err(|message| Halt::Failed(message.to_owned()))?;
         let entry = RunEntry {
             folder,
             config,
             detected: false,
             plugin: Some(Box::new(command.clone())),
         };
-        let keys = secrets::env_secret_settings(command);
-        if keys.is_empty() {
-            self.dispatch_plugin_run(entry, background)
-        } else {
-            self.run_with_plugin_secrets(entry, background, keys)
-        }
+        Ok((entry, background))
     }
 
     /// 启动已展开的插件命令：后台命令交给后台线程或保存时运行的队列，其余在终端中运行。
@@ -352,43 +359,59 @@ impl App {
         let tools = self.format.formatter.shell().clone();
         winc_editor::background::spawn_blocking(move || {
             let input = std::mem::take(&mut command.input);
-            if let Some(program) = command.program.take() {
-                let mut process = tools.command(Path::new(&program));
-                process.args(&entry.config.args);
-                process.envs(entry.config.env.iter().map(|(key, value)| (key, value)));
-                process.current_dir(run_working_directory(&entry.config, &entry.folder));
-                let output = winc_editor::shell::capture_background(&mut process, input);
-                let done = command.finish(entry.config.name, problems, output);
-                let _ = proxy.send_event(UserEvent::PluginCommandFinished(Box::new(done)));
-                return;
-            }
-            let (launch, env) = run_launch_mode(
-                &entry.config,
-                &entry.folder,
-                BACKGROUND_SHELL,
-                cfg!(windows),
-                Vec::new(),
-                false,
-                true,
-            );
-            // 本机 Windows 上不指定 shell，启动方式中没有程序，由 PowerShell 执行。
-            let program = (launch.program.as_deref())
-                .map_or_else(|| PathBuf::from("powershell.exe"), bytes_path);
-            let mut process = tools.command(&program);
-            process.args(launch.args.iter().map(|arg| bytes_path(arg)));
-            process.envs(
-                env.iter()
-                    .map(|(key, value)| (bytes_path(key), bytes_path(value))),
-            );
-            if !launch.cwd.is_empty() {
-                process.current_dir(bytes_path(&launch.cwd));
-            }
+            let mut process = background_process(&tools, &entry, command.program.take());
             let output = winc_editor::shell::capture_background(&mut process, input);
             let done = command.finish(entry.config.name, problems, output);
             let _ = proxy.send_event(UserEvent::PluginCommandFinished(Box::new(done)));
         });
         true
     }
+}
+
+/// 插件命令没有展开成可以运行的配置的原因。
+pub(in crate::app) enum Halt {
+    /// 命令现在不可用，或在等待后台的查找，值为是否已开始处理。
+    Stopped(bool),
+    /// 命令无法运行，值为提示的消息。
+    Failed(String),
+}
+
+/// 返回在后台运行已展开的插件命令 `entry` 的进程：`program` 是直接启动的程序，没有时经后台
+/// 命令所用的 shell 启动。
+pub(in crate::app) fn background_process(
+    tools: &winc_editor::shell::Shell,
+    entry: &RunEntry,
+    program: Option<String>,
+) -> std::process::Command {
+    if let Some(program) = program {
+        let mut process = tools.command(Path::new(&program));
+        process.args(&entry.config.args);
+        process.envs(entry.config.env.iter().map(|(key, value)| (key, value)));
+        process.current_dir(run_working_directory(&entry.config, &entry.folder));
+        return process;
+    }
+    let (launch, env) = run_launch_mode(
+        &entry.config,
+        &entry.folder,
+        BACKGROUND_SHELL,
+        cfg!(windows),
+        Vec::new(),
+        false,
+        true,
+    );
+    // 本机 Windows 上不指定 shell，启动方式中没有程序，由 PowerShell 执行。
+    let program =
+        (launch.program.as_deref()).map_or_else(|| PathBuf::from("powershell.exe"), bytes_path);
+    let mut process = tools.command(&program);
+    process.args(launch.args.iter().map(|arg| bytes_path(arg)));
+    process.envs(
+        env.iter()
+            .map(|(key, value)| (bytes_path(key), bytes_path(value))),
+    );
+    if !launch.cwd.is_empty() {
+        process.current_dir(bytes_path(&launch.cwd));
+    }
+    process
 }
 
 pub(in crate::app) struct PluginCommandContext<'a> {
