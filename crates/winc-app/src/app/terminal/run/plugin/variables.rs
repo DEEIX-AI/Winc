@@ -588,4 +588,32 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn an_empty_choice_removes_whole_words_and_keeps_embedded_text() {
+        let items = |_: Reference<'_>| Some(Vec::new());
+        let get = |_: Reference<'_>| Some(String::new());
+        let line = "cc ${setting:std} '${setting:std}' -x${setting:std}";
+        let command = shell_command(line, ShellKind::Posix, (get, items), std::iter::empty());
+        assert_eq!(command.as_deref(), Ok("cc  '' -x''"));
+        let run = RunConfig {
+            name: "Build".into(),
+            command: "cc".into(),
+            args: ["${setting:std}", "-std=${setting:std}"]
+                .map(Into::into)
+                .into(),
+            cwd: None,
+            env: Vec::new(),
+        };
+        let resolved = resolve(
+            (&run, false, false),
+            Path::new("/work"),
+            ShellKind::Cmd,
+            (get, items),
+            (None, None, None),
+            std::iter::empty(),
+            |_| None,
+        );
+        assert_eq!(resolved.unwrap().args, ["-std="]);
+    }
 }

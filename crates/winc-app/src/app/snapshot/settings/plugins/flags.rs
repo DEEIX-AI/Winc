@@ -21,12 +21,14 @@ const MANIFEST: &str = r#"{
         "inputs": [
             {"key": "verbose", "title": "Verbose", "type": "boolean", "default": true,
              "flag": ["-v", "--trace"]},
+            {"key": "std", "title": "Standard", "type": "choice", "default": "",
+             "options": ["", "c11"], "optionLabels": ["Default", "C11"]},
             {"key": "name", "title": "Name", "type": "text", "default": "a b"}
         ],
         "commands": [
             {"id": "build", "title": "CC: Build", "in": "terminal",
              "command": "cc ${setting:opt} ${input:verbose} -o out",
-             "args": ["${input:verbose}", "${input:name}"]}
+             "args": ["${input:verbose}", "${input:std}", "${input:name}"]}
         ]
     }
 }"#;
@@ -58,7 +60,7 @@ fn preview(app: &App) -> String {
 }
 
 #[test]
-fn boolean_flags_expand_in_the_preview_and_the_run() {
+fn whole_arguments_expand_in_the_preview_and_the_run() {
     let dir = search_folder("plugin-boolean-flags");
     let mut app = setup(&dir, &[]);
     assert!(app.run_plugin_command(0));

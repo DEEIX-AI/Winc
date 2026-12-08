@@ -248,3 +248,22 @@ fn flag_arguments_never_satisfy_a_permission_prefix() {
     let issue = Issue::from(Reason::UncoveredLine).at("command");
     assert_eq!(plugin.problems, [expect::named("commands", 1, "c", issue)]);
 }
+
+#[test]
+fn an_empty_choice_drops_only_whole_arguments() {
+    let settings = r#"{"key":"std","title":"Std","type":"choice","default":"",
+        "options":["","c11"],"optionLabels":["Default","C11"]}"#;
+    let inputs = r#"{"key":"arch","title":"Arch","type":"choice","options":["x86",""]}"#;
+    let commands = r#"{"id":"c","title":"C","in":"terminal","command":"cc ${setting:std}",
+        "args":["${setting:std}","-std=${setting:std}"],"env":{"STD":"${setting:std}"}}"#;
+    let text = manifest(r#"["process"]"#, settings, inputs, commands);
+    let plugin = Plugin::parse(&text, "0.2.500").unwrap();
+    assert_eq!(plugin.problems, Vec::<String>::new());
+    let empty = Json::String(String::new());
+    assert_eq!(plugin.inputs[0].arguments(&empty), Some(Vec::new()));
+    let std = &plugin.settings[0];
+    assert_eq!(std.label_for(""), "Default");
+    assert_eq!(std.arguments(&empty), Some(Vec::new()));
+    assert_eq!(std.arguments(&Json::String("c11".to_owned())), None);
+    assert!(!std.whole_only());
+}
