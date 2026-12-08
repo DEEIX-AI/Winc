@@ -207,7 +207,12 @@ impl App {
             if setting.is_secret() {
                 return self.plugin_secret_state(id, &setting.key) == SecretState::Set;
             }
-            setting.value(self.config.plugins_settings.get(id)) != &setting.default
+            let value = setting.value(self.config.plugins_settings.get(id));
+            // 多选的值中已不是选项的项不起作用，按实际代入的选项与默认值比较。
+            if setting.kind == plugin::SettingType::Flags {
+                return setting.arguments(value) != setting.arguments(&setting.default);
+            }
+            value != &setting.default
         })
     }
 
