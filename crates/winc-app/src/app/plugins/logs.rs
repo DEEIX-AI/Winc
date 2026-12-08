@@ -1,5 +1,5 @@
 //! 各插件后台命令的输出记录：每次运行的开始时间、运行途中读到的标准输出与标准错误、结束
-//! 时间与结束方式。每个插件的记录有字节数上限，超出时删去最早的内容。
+//! 时间与结束方式。每个插件的记录有字节数上限，超出时删去最早的内容。超长的一行只保留开头。
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -11,6 +11,12 @@ use super::*;
 
 /// 每个插件保留的记录字节数上限（256 KiB）。
 pub(crate) const LOG_LIMIT: usize = 256 << 10;
+
+/// 记录中一行保留的字节数上限（16 KiB），超出的部分换成省略号。
+pub(crate) const LINE_LIMIT: usize = 16 << 10;
+
+/// 截断的一行末尾的省略号。
+const CUT_MARK: &[u8] = "…".as_bytes();
 
 /// 一个插件的记录。
 #[derive(Debug, Default)]
@@ -42,8 +48,10 @@ struct Live {
 
 #[derive(Debug, Default)]
 struct Pending {
-    /// 标准输出和标准错误各自尚未读完的一行。
+    /// 标准输出和标准错误各自尚未读完的一行，不超过 [`LINE_LIMIT`] 字节。
     partial: [Vec<u8>; 2],
+    /// 标准输出和标准错误当前的一行是否已截断写出，为真时读到换行前的内容都丢弃。
+    cut: [bool; 2],
     /// 已读完、等待写入记录的各行，按读完的先后排列。
     lines: Vec<u8>,
     /// 是否已请求界面线程取走而尚未取走。
@@ -66,22 +74,40 @@ impl LiveOutput {
     }
 
     /// 存入从第 `pipe` 路（0 为标准输出，1 为标准错误）读到的 `data`，读完的行移入待写入的
-    /// 各行。有了待写入的行且尚未请求界面线程取走时返回真。
+    /// 各行。一行超过 [`LINE_LIMIT`] 字节时只保留开头、末尾加省略号，随即移入待写入的各行，
+    /// 这一行其余的内容丢弃。有了待写入的行且尚未请求界面线程取走时返回真。
     pub(in crate::app) fn push(&self, pipe: usize, data: &[u8]) -> bool {
         let mut pending = self.0.lock();
         let Pending {
             partial,
+            cut,
             lines,
             woken,
         } = &mut *pending;
-        let partial = &mut partial[pipe];
-        match data.iter().rposition(|&byte| byte == b'\n') {
-            Some(end) => {
-                lines.append(partial);
-                lines.extend_from_slice(&data[..=end]);
-                partial.extend_from_slice(&data[end + 1..]);
+        let (partial, cut) = (&mut partial[pipe], &mut cut[pipe]);
+        let mut rest = data;
+        while !rest.is_empty() {
+            let newline = rest.iter().position(|&byte| byte == b'\n');
+            let piece = &rest[..newline.unwrap_or(rest.len())];
+            rest = &rest[newline.map_or(rest.len(), |at| at + 1)..];
+            if *cut {
+                *cut = newline.is_none();
+                continue;
             }
-            None => partial.extend_from_slice(data),
+            let room = LINE_LIMIT - partial.len();
+            if piece.len() > room {
+                partial.extend_from_slice(&piece[..room]);
+                partial.truncate(complete_end(partial));
+                partial.extend_from_slice(CUT_MARK);
+                *cut = newline.is_none();
+            } else {
+                partial.extend_from_slice(piece);
+                if newline.is_none() {
+                    break;
+                }
+            }
+            lines.append(partial);
+            lines.push(b'\n');
         }
         let wake = !lines.is_empty() && !*woken;
         *woken |= wake;
@@ -95,6 +121,7 @@ impl LiveOutput {
         pending.woken = false;
         let mut bytes = std::mem::take(&mut pending.lines);
         if all {
+            pending.cut = [false; 2];
             for partial in &mut pending.partial {
                 if !partial.is_empty() {
                     bytes.append(partial);
@@ -125,16 +152,42 @@ pub(in crate::app) enum LogChange {
     Replaced,
 }
 
+/// 返回字节串 `bytes` 去掉末尾不完整的 UTF-8 字符后的长度。
+fn complete_end(bytes: &[u8]) -> usize {
+    let len = bytes.len();
+    let lead = (len.saturating_sub(4)..len)
+        .rev()
+        .find(|&at| bytes[at] & 0xC0 != 0x80);
+    let Some(lead) = lead else {
+        return len;
+    };
+    let need = match bytes[lead] {
+        0xC0..=0xDF => 2,
+        0xE0..=0xEF => 3,
+        0xF0..=0xF7 => 4,
+        _ => 1,
+    };
+    if lead + need > len { lead } else { len }
+}
+
 impl PluginLog {
     /// 在末尾接上 `more`，超出 [`LOG_LIMIT`] 时从开头删去整行，返回打开着的记录标签的更新
-    /// 方式。
+    /// 方式。超出的部分之后没有换行时只删到字符边界，保留最后一行的末尾。
     fn push(&mut self, more: String) -> LogChange {
         self.text.push_str(&more);
         let excess = self.text.len().saturating_sub(LOG_LIMIT);
         if excess == 0 {
             return LogChange::Appended(more);
         }
-        let cut = (self.text[excess..].find('\n')).map_or(self.text.len(), |at| excess + at + 1);
+        let newline = self.text.as_bytes()[excess..]
+            .iter()
+            .position(|&byte| byte == b'\n');
+        let cut = match newline {
+            Some(at) => excess + at + 1,
+            None => (excess..self.text.len())
+                .find(|&at| self.text.is_char_boundary(at))
+                .unwrap_or(self.text.len()),
+        };
         self.text.drain(..cut);
         self.trimmed = true;
         LogChange::Replaced
