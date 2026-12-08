@@ -104,6 +104,18 @@ impl App {
         let keys = (0..count)
             .map(|index| {
                 let (off, rows) = self.plugin_page_key_rows(index);
+                // 插件页的标题已是插件名称，各行去掉名称前缀。
+                let name = (self.plugin_at(index))
+                    .and_then(|installed| installed.manifest.as_ref().ok())
+                    .map(|plugin| plugin.name.as_str());
+                let prefix =
+                    name.map(|name| t!("settings-keys-plugin-row", plugin = name, title = ""));
+                let short = |title: Arc<str>| match prefix.as_deref() {
+                    Some(prefix) if !prefix.is_empty() => {
+                        (title.strip_prefix(prefix)).map_or(title.clone(), Arc::from)
+                    }
+                    _ => title,
+                };
                 let lines = (rows.into_iter())
                     .map(|(row, line)| PluginKeyLine {
                         keys: (line.keys.iter())
@@ -112,7 +124,7 @@ impl App {
                             })
                             .collect(),
                         fixed: line.target.is_none(),
-                        title: line.title,
+                        title: short(line.title),
                         row,
                     })
                     .collect();

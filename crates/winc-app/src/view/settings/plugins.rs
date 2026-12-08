@@ -622,7 +622,17 @@ fn draw_plugin_key(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rec
         frame.rect_clipped(row.row.inset(4.0, 4.0), RADIUS_ROW, p.hover, clip);
     }
     let hovered = app.settings.hover == Some(SettingsPart::Action(row.setting));
-    let right = super::keys::draw_keys(app, frame, row.row, &line.keys, hovered, clip);
+    let right = match line.keys.is_empty() {
+        // 没有键的行在键的位置写「未设置」。
+        true => {
+            let unset = t!("settings-plugin-key-unset");
+            let w = frame.measure(Font::ui(app.fonts.ui_small), unset);
+            let x = row.row.right() - SETTINGS_INSET - w;
+            ui_text_small(frame, app, x, row.row, unset, p.text_dim, clip);
+            x
+        }
+        false => super::keys::draw_keys(app, frame, row.row, &line.keys, hovered, clip),
+    };
     let color = if line.row.is_some() {
         p.text
     } else {

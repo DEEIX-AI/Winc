@@ -964,6 +964,7 @@ settings-plugin-remembered-forget = Forget
 settings-plugin-keys = Shortcuts
 settings-plugin-keys-note = Change these on the Shortcuts page.
 settings-plugin-keys-off = The plugin is off, so these shortcuts do not work.
+settings-plugin-key-unset = Not set
 settings-plugin-provides = Provides
 settings-plugin-provides-line = { $label }: { $value }
 settings-plugin-provides-more = { $names } and { $count } more

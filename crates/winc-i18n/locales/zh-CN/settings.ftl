@@ -947,6 +947,7 @@ settings-plugin-remembered-forget = 清除
 settings-plugin-keys = 快捷键
 settings-plugin-keys-note = 在「快捷键」页中修改。
 settings-plugin-keys-off = 插件未开启，快捷键不生效。
+settings-plugin-key-unset = 未设置
 settings-plugin-provides = 提供
 settings-plugin-provides-line = { $label }：{ $value }
 settings-plugin-provides-more = { $names }，另有 { $count } 项

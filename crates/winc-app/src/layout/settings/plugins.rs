@@ -75,9 +75,9 @@ pub(crate) struct PluginInputsListed {
 /// 插件设置页「快捷键」一组中的一行。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PluginKeyLine {
-    /// 「<插件名称>: <标题>」。
+    /// 命令、片段或对话框的标题，不含插件名称。
     pub(crate) title: std::sync::Arc<str>,
-    /// 生效的键的显示文字。
+    /// 生效的键的显示文字，没有键时为空。
     pub(crate) keys: Vec<String>,
     /// 是否为插件为内置命令或内联片段指定、不能修改的键。
     pub(crate) fixed: bool,
