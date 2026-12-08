@@ -385,5 +385,77 @@ fn scan_backward(
     None
 }
 
+/// 第 `line` 行是否为空白行（空行或仅含空白字符）。
+fn is_blank_line(text: &impl Lines, line: usize) -> bool {
+    text.line_content(line)
+        .slice()
+        .chars()
+        .all(char::is_whitespace)
+}
+
+/// 返回 `pos` 向上跳到上一段落/代码块边界后的位置。
+///
+/// 若当前在空白行上，先向上跳过连续空白行，再跳过非空白行，停在紧邻其前的空白行行首；
+/// 若上方没有空白行，则停在文档开头（0）。
+pub fn prev_paragraph(text: &impl Lines, pos: usize) -> usize {
+    if pos == 0 {
+        return 0;
+    }
+
+    let mut line = text.line_of(pos);
+    if line == 0 {
+        return 0;
+    }
+
+    // 每行只读一次内容：先跳过连续空白行，再跳过连续非空白行。
+    while is_blank_line(text, line) {
+        if line == 0 {
+            return 0;
+        }
+        line -= 1;
+    }
+
+    while line > 0 {
+        line -= 1;
+        if is_blank_line(text, line) {
+            return text.line_start(line);
+        }
+    }
+    0
+}
+
+/// 返回 `pos` 向下跳到下一段落/代码块边界后的位置。
+///
+/// 若当前在空白行上，先向下跳过连续空白行，再跳过非空白行，停在紧邻其后的空白行行首；
+/// 若下方没有空白行，则停在文档末尾。
+pub fn next_paragraph(text: &impl Lines, pos: usize) -> usize {
+    let end = text.end_pos();
+    if pos >= end {
+        return end;
+    }
+
+    let last = text.line_count().saturating_sub(1);
+    let mut line = text.line_of(pos);
+    if line >= last {
+        return end;
+    }
+
+    // 每行只读一次内容：先跳过连续空白行，再跳过连续非空白行。
+    while is_blank_line(text, line) {
+        if line >= last {
+            return end;
+        }
+        line += 1;
+    }
+
+    while line < last {
+        line += 1;
+        if is_blank_line(text, line) {
+            return text.line_start(line);
+        }
+    }
+    end
+}
+
 #[cfg(test)]
 mod tests;

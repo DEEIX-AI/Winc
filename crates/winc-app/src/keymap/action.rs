@@ -176,6 +176,11 @@ pub enum Action {
     /// 光标移到这一行的第 0 列、末尾：不按折行分段，也不停在首个非空白字符处。
     CursorLineStart,
     CursorLineEnd,
+    /// 光标向上或向下跳到上一段落/下一段落边界（以及带选区扩展）。
+    CursorParagraphUp,
+    CursorParagraphDown,
+    SelectParagraphUp,
+    SelectParagraphDown,
     DeleteLeft,
     DeleteRight,
     DeleteAllRight,
@@ -560,7 +565,12 @@ impl Action {
     pub(crate) fn unbound_scope(self) -> super::When {
         match self {
             Self::CopyAsPrompt => super::When::Tree,
-            Self::DiffCopyToLeft | Self::DiffCopyToRight => super::When::Editor,
+            Self::DiffCopyToLeft
+            | Self::DiffCopyToRight
+            | Self::CursorParagraphUp
+            | Self::CursorParagraphDown
+            | Self::SelectParagraphUp
+            | Self::SelectParagraphDown => super::When::Editor,
             _ => super::When::Global,
         }
     }
@@ -726,6 +736,10 @@ impl Action {
                 | CursorEnd
                 | CursorLineStart
                 | CursorLineEnd
+                | CursorParagraphUp
+                | CursorParagraphDown
+                | SelectParagraphUp
+                | SelectParagraphDown
                 | DeleteLeft
                 | DeleteRight
                 | ToggleCase

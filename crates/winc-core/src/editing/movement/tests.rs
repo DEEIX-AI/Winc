@@ -163,3 +163,66 @@ fn bracket_scans_count_empty_lines() {
     assert_eq!(matching_bracket(&text, end + 1, 50), None);
     assert_eq!(matching_bracket(&text, 0, 300), Some((0, end)));
 }
+
+#[test]
+fn paragraph_jumps_between_blocks() {
+    let text = Rope::from_str("aaa\nbbb\n\nccc\nddd\n   \n\neee\nfff");
+    let blank1 = text.line_start(2);
+    let blank2 = text.line_start(5);
+    let blank3 = text.line_start(6);
+    let end = text.end_pos();
+
+    // 向下跳过单个与连续空白行（包括仅含空格的行）。
+    assert_eq!(next_paragraph(&text, 0), blank1);
+    assert_eq!(next_paragraph(&text, text.line_start(1) + 2), blank1);
+    assert_eq!(next_paragraph(&text, blank1), blank2);
+    assert_eq!(next_paragraph(&text, blank2), end);
+    assert_eq!(next_paragraph(&text, blank3), end);
+    assert_eq!(next_paragraph(&text, end), end);
+
+    // 向上跳过单个与连续空白行。
+    assert_eq!(prev_paragraph(&text, end), blank3);
+    assert_eq!(prev_paragraph(&text, text.line_start(7)), blank3);
+    assert_eq!(prev_paragraph(&text, blank3), blank1);
+    assert_eq!(prev_paragraph(&text, blank2), blank1);
+    assert_eq!(prev_paragraph(&text, blank1), 0);
+    assert_eq!(prev_paragraph(&text, 2), 0);
+    assert_eq!(prev_paragraph(&text, 0), 0);
+
+    // CRLF 换行符与 LF 行为一致。
+    let crlf = Rope::from_str("aaa\r\n\r\nbbb\r\n");
+    assert_eq!(next_paragraph(&crlf, 0), crlf.line_start(1));
+    assert_eq!(
+        prev_paragraph(&crlf, crlf.line_start(2) + 2),
+        crlf.line_start(1)
+    );
+}
+
+#[test]
+fn paragraph_handles_edge_documents() {
+    let empty = Rope::from_str("");
+    assert_eq!(prev_paragraph(&empty, 0), 0);
+    assert_eq!(next_paragraph(&empty, 0), 0);
+
+    let all_blank = Rope::from_str("\n  \n\n");
+    assert_eq!(prev_paragraph(&all_blank, all_blank.end_pos()), 0);
+    assert_eq!(next_paragraph(&all_blank, 0), all_blank.end_pos());
+
+    let leading_trailing = Rope::from_str("\n\nhello\n\n");
+    assert_eq!(
+        prev_paragraph(&leading_trailing, leading_trailing.line_start(2) + 3),
+        leading_trailing.line_start(1)
+    );
+    assert_eq!(
+        prev_paragraph(&leading_trailing, leading_trailing.line_start(1)),
+        0
+    );
+    assert_eq!(
+        next_paragraph(&leading_trailing, 0),
+        leading_trailing.line_start(3)
+    );
+    assert_eq!(
+        next_paragraph(&leading_trailing, leading_trailing.line_start(3)),
+        leading_trailing.end_pos()
+    );
+}

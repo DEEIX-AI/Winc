@@ -117,6 +117,10 @@ impl Action {
             | CursorEnd
             | CursorLineStart
             | CursorLineEnd
+            | CursorParagraphUp
+            | CursorParagraphDown
+            | SelectParagraphUp
+            | SelectParagraphDown
             | DeleteLeft
             | DeleteRight
             | DeleteAllRight

@@ -675,6 +675,10 @@ fn edits_in_diff_matches_the_diff_command_list() {
         DeleteAllLeft,
         CursorLineStart,
         CursorLineEnd,
+        CursorParagraphUp,
+        CursorParagraphDown,
+        SelectParagraphUp,
+        SelectParagraphDown,
         DeleteAllRight,
         CutToLineEnd,
         TransposeLetters,
@@ -1161,5 +1165,17 @@ fn macos_character_palette_stroke_is_unbound() {
                 .iter()
                 .all(|b| b.first != stroke && b.second != Some(stroke))
         );
+    }
+}
+
+#[test]
+fn paragraph_actions_bind_only_in_editor() {
+    for action in [
+        Action::CursorParagraphUp,
+        Action::CursorParagraphDown,
+        Action::SelectParagraphUp,
+        Action::SelectParagraphDown,
+    ] {
+        assert_eq!(action.unbound_scope(), When::Editor);
     }
 }

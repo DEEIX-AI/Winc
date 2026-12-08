@@ -317,6 +317,10 @@ impl App {
                     Command::WholeLineEnd { extend }
                 });
             }
+            CursorParagraphUp => self.run_key_command(Command::ParagraphUp { extend: false }),
+            CursorParagraphDown => self.run_key_command(Command::ParagraphDown { extend: false }),
+            SelectParagraphUp => self.run_key_command(Command::ParagraphUp { extend: true }),
+            SelectParagraphDown => self.run_key_command(Command::ParagraphDown { extend: true }),
             DeleteLeft => self.press_editor_key(NamedKey::Backspace),
             DeleteRight => self.press_editor_key(NamedKey::Delete),
             DeleteAllRight => editing(self, Command::DeleteToLineEnd),

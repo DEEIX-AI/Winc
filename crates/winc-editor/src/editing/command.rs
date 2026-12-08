@@ -89,6 +89,16 @@ pub enum Command {
         /// 是否扩展选区（按住 Shift）。
         extend: bool,
     },
+    /// 光标向上跳到上一段落/代码块边界。
+    ParagraphUp {
+        /// 是否扩展选区（按住 Shift）。
+        extend: bool,
+    },
+    /// 光标向下跳到下一段落/代码块边界。
+    ParagraphDown {
+        /// 是否扩展选区（按住 Shift）。
+        extend: bool,
+    },
     /// 选中整个文档。
     SelectAll,
     /// 输入文本：替换选区（没有选区时在光标处插入），单个括号或引号补全另一半或包住选区。
@@ -207,6 +217,8 @@ impl Command {
                 | Command::WholeLineEnd { .. }
                 | Command::DocStart { .. }
                 | Command::DocEnd { .. }
+                | Command::ParagraphUp { .. }
+                | Command::ParagraphDown { .. }
                 | Command::SelectAll
                 | Command::JumpToBracket
                 | Command::ExpandSelection
@@ -330,13 +342,15 @@ impl Document {
             }
             command => {
                 let before = self.selection.head;
-                // 左右移动、移到文件末尾时跳过折叠隐藏的行；跳到配对括号、全选不跳过，
+                // 左右移动、按段落跳转、移到文件末尾时跳过折叠隐藏的行；跳到配对括号、全选不跳过，
                 // 目标在哪里就展开到哪里。
                 let steps = matches!(
                     command,
                     Command::MoveLeft { .. }
                         | Command::MoveRight { .. }
                         | Command::DocEnd { extend: false }
+                        | Command::ParagraphUp { .. }
+                        | Command::ParagraphDown { .. }
                 );
                 self.selection = self.moved(command);
                 if steps {
@@ -470,6 +484,12 @@ impl Document {
             }
             Command::DocStart { extend } => sel.moved_to(0, extend),
             Command::DocEnd { extend } => sel.moved_to(text.end_pos(), extend),
+            Command::ParagraphUp { extend } => {
+                sel.moved_to(movement::prev_paragraph(text, sel.head), extend)
+            }
+            Command::ParagraphDown { extend } => {
+                sel.moved_to(movement::next_paragraph(text, sel.head), extend)
+            }
             Command::SelectAll => Selection::new(0, text.end_pos()),
             Command::JumpToBracket => {
                 transform::jump_to_bracket(text, sel.head).map_or(sel, Selection::point)

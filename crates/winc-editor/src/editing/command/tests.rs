@@ -430,3 +430,47 @@ fn templates_comment_with_their_own_syntax() {
     d.execute(Command::ToggleComment, 10, 4);
     assert_eq!(text(&d), "{% comment %} <p>{{ a }}</p> {% endcomment %}\n");
 }
+
+#[test]
+fn paragraph_commands_move_select_and_work_with_multiple_cursors() {
+    let mut d = doc("a.rs", "fn a() {}\n\nfn b() {}\n\nfn c() {}", 0);
+    let b1 = d.text().line_start(1);
+    let b2 = d.text().line_start(3);
+    let end = d.text().end_pos();
+
+    // 向下、向上跳转与扩展选区。
+    d.execute(Command::ParagraphDown { extend: false }, 10, 4);
+    assert_eq!(d.selection, Selection::point(b1));
+    d.execute(Command::ParagraphDown { extend: true }, 10, 4);
+    assert_eq!(d.selection, Selection::new(b1, b2));
+    d.execute(Command::ParagraphUp { extend: true }, 10, 4);
+    assert_eq!(d.selection, Selection::point(b1));
+    d.execute(Command::ParagraphUp { extend: true }, 10, 4);
+    assert_eq!(d.selection, Selection::new(b1, 0));
+    d.execute(Command::ParagraphDown { extend: false }, 10, 4);
+    assert_eq!(d.selection, Selection::point(b1));
+
+    // 只读文档也允许按段落移动。
+    d.readonly = true;
+    d.execute(Command::ParagraphUp { extend: false }, 10, 4);
+    assert_eq!(d.selection, Selection::point(0));
+    d.readonly = false;
+
+    // 多光标各自独立跳转，并在同一边界处自动合并。
+    d.set_selections(
+        vec![
+            Selection::point(0),
+            Selection::point(d.text().line_start(2)),
+        ],
+        0,
+    );
+    d.execute(Command::ParagraphDown { extend: false }, 10, 4);
+    let (all, _) = d.selections();
+    assert_eq!(all, vec![Selection::point(b1), Selection::point(b2)]);
+    d.execute(Command::ParagraphDown { extend: false }, 10, 4);
+    let (all, _) = d.selections();
+    assert_eq!(all, vec![Selection::point(b2), Selection::point(end)]);
+    d.execute(Command::ParagraphDown { extend: false }, 10, 4);
+    let (all, _) = d.selections();
+    assert_eq!(all, vec![Selection::point(end)]);
+}
