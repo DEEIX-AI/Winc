@@ -326,7 +326,7 @@ impl App {
             self.flash(t!("plugin-command-stopped", title = done.title));
         } else if let Some(tail) = done.failure {
             let mut status = done.status;
-            if let Some(count) = count {
+            if let Some(count) = count.filter(|count| *count > 0) {
                 let found = t!("plugin-command-problems-found", count = count);
                 status = t!(
                     "settings-plugin-command-failed-problems",
