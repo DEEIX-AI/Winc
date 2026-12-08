@@ -658,6 +658,7 @@ impl Setting {
             | S::PluginProblem(..)
             | S::PluginRequired(..)
             | S::PluginDetails(_)
+            | S::PluginProvides(_)
             | S::PluginValue(..)
             | S::PluginRememberedEmpty(_)
             | S::PluginRememberedValue(..)

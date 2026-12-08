@@ -102,6 +102,22 @@ pub(super) struct CatalogSnippets {
 }
 
 impl CatalogSnippets {
+    /// 返回片段文件中的片段数。
+    pub(super) fn count(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// 返回片段适用的语言标识，按首次出现的顺序排列，`*` 表示所有语言。
+    pub(super) fn languages(&self) -> Vec<&str> {
+        let mut languages: Vec<&str> = Vec::new();
+        for entry in &self.entries {
+            if !languages.contains(&&*entry.language) {
+                languages.push(&entry.language);
+            }
+        }
+        languages
+    }
+
     pub(super) fn load(folder: &Path, plugin: &mut Plugin) -> Self {
         let mut out = Self::default();
         if !plugin.snippets.is_empty() {

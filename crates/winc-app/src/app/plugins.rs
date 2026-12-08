@@ -32,6 +32,7 @@ mod locales;
 pub(crate) mod nearest;
 mod platforms;
 pub(in crate::app) mod problems;
+mod provides;
 pub(crate) mod requires;
 pub(crate) mod save_commands;
 mod scaffold;
@@ -678,6 +679,7 @@ impl App {
             self.settings.listed.plugins = 0;
             self.settings.listed.plugin_details.clear();
             self.settings.listed.plugin_detail_text.clear();
+            self.settings.listed.plugin_provides.clear();
             self.settings.listed.plugin_details_page.clear();
             self.settings.listed.plugin_values.clear();
             self.settings.listed.plugin_inputs.clear();
@@ -785,17 +787,6 @@ impl App {
                         url = source.url.as_str()
                     ));
                 }
-                if !manifest.permissions.is_empty() {
-                    let labels = manifest
-                        .permissions
-                        .iter()
-                        .map(Permission::label)
-                        .collect::<Vec<_>>();
-                    details.push(t!(
-                        "settings-plugin-permissions",
-                        permissions = labels.join(t!("settings-list-separator"))
-                    ));
-                }
                 let secret_titles: Vec<&str> = (manifest.settings.iter())
                     .filter(|setting| setting.is_secret())
                     .map(|setting| setting.title.as_str())
@@ -869,6 +860,7 @@ impl App {
             listed.sort_installed();
         }
         self.refresh_plugin_values();
+        self.refresh_plugin_provides();
     }
 
     /// 返回插件行的名称及其状态是否需要留意。
@@ -953,23 +945,13 @@ impl App {
             return;
         }
         let message = t!("settings-plugin-consent-title", name = plugin.name());
-        let mut detail = t!("settings-plugin-consent-body").to_owned();
-        if let Some(source) = self.state.plugin_source(&approval.id) {
-            detail.push_str("\n\n");
-            detail.push_str(&t!(
-                "settings-plugin-consent-source",
-                url = source.url.as_str()
-            ));
-        }
-        if !approval.permissions.is_empty() {
-            let labels = approval
-                .permissions
-                .iter()
-                .map(Permission::label)
-                .collect::<Vec<_>>();
-            detail.push_str("\n\n");
-            detail.push_str(&labels.join("\n"));
-        }
+        let source = self.state.plugin_source(&approval.id);
+        let source = source.map(|source| source.url.as_str());
+        let lines = plugin.manifest.as_ref().map_or_else(
+            |_| Vec::new(),
+            |manifest| provides::provides(manifest, &plugin.assets),
+        );
+        let detail = provides::consent_detail(source, &lines);
         let buttons = vec![
             AlertButton::new(t!("settings-plugin-consent-button")),
             AlertButton::cancel(t!("common-cancel")),

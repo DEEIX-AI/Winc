@@ -251,6 +251,7 @@ impl Setting {
             | Setting::PluginBreadcrumb
             | Setting::PluginReset(..)
             | Setting::PluginDetails(_)
+            | Setting::PluginProvides(_)
             | Setting::PluginGlobalScope
             | Setting::PluginKeysNote(_)
             | Setting::PluginKey(..)
