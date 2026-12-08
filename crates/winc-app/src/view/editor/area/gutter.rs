@@ -217,6 +217,69 @@ impl Screen<'_> {
         hits.push((button, row.line));
     }
 
+    /// 行号栏双向导航箭头（绿色向下 `↓` 跳实现，蓝色向上 `↑` 跳上层声明），位置记入 `hits`。
+    ///
+    /// 若该行已有书签、快速修复灯泡或 LSP 诊断圆点，优先保留前者不遮挡。
+    pub(super) fn draw_gutter_nav(
+        &self,
+        frame: &mut Frame<'_>,
+        row: &Row<'_>,
+        hits: &mut GutterNavHits,
+    ) {
+        use crate::app::lsp::GutterNavKind;
+
+        let Some(nav) = self.app.lsp_gutter_nav(self.doc, row.line) else {
+            return;
+        };
+        if !nav.has_impl() && !nav.has_super() {
+            return;
+        }
+        // 优先保留书签、快速修复灯泡、LaTeX 错误点、LSP 诊断圆点，避免重叠遮挡。
+        if self.doc.bookmarks().contains(row.line)
+            || self.lsp_action == Some(row.line)
+            || self.problems.binary_search(&row.line).is_ok()
+            || self
+                .doc
+                .lsp_diagnostics(row.line..row.line + 1)
+                .next()
+                .is_some()
+        {
+            return;
+        }
+        let (app, p, gutter) = (self.app, &*self.app.palette, self.gutter);
+        let slot = Rect::new(
+            gutter.x + self.blame_w,
+            row.gutter_y,
+            GUTTER_PADDING,
+            self.lh,
+        );
+        let mut draw_one = |frame: &mut Frame<'_>, button: Rect, kind: GutterNavKind| {
+            if app.pointer.hover == Hover::GutterNav(row.line, kind) {
+                frame.rect_clipped(button.inset(1.0, 1.0), RADIUS_ROW, p.hover, gutter);
+            }
+            let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+            let (down, color) = match kind {
+                GutterNavKind::Implementations => (true, p.git_added),
+                GutterNavKind::SuperDeclaration => (false, p.accent),
+            };
+            icons::gutter_nav_arrow(frame, center, down, color, gutter);
+            hits.push((button, (row.line, kind)));
+        };
+        match (nav.has_super(), nav.has_impl()) {
+            (true, true) => {
+                // 同一行同时存在上层声明和下层实现（如中间抽象类重写方法）时左右并排，不压到行号。
+                let half = slot.w / 2.0;
+                let left = Rect::new(slot.x, slot.y, half, slot.h);
+                let right = Rect::new(slot.x + half, slot.y, half, slot.h);
+                draw_one(frame, left, GutterNavKind::SuperDeclaration);
+                draw_one(frame, right, GutterNavKind::Implementations);
+            }
+            (true, false) => draw_one(frame, slot, GutterNavKind::SuperDeclaration),
+            (false, true) => draw_one(frame, slot, GutterNavKind::Implementations),
+            (false, false) => {}
+        }
+    }
+
     /// 折叠箭头：已折叠的行、鼠标在行号栏上时可折叠的行，以及动画中转动的那一个。
     pub(super) fn draw_fold_arrow(&self, frame: &mut Frame<'_>, row: &Row<'_>) {
         let line = row.line;

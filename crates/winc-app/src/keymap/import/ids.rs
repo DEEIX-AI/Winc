@@ -19,6 +19,16 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         &["editor.action.revealDefinition"],
     ),
     (
+        GoToDeclaration,
+        &["GotoSuperMethod"],
+        &["editor.action.revealDeclaration"],
+    ),
+    (
+        GoToImplementation,
+        &["GotoImplementation"],
+        &["editor.action.goToImplementation"],
+    ),
+    (
         FindReferences,
         &["FindUsages", "ShowUsages"],
         &[

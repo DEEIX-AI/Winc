@@ -54,6 +54,10 @@ impl App {
 pub(super) enum Goal {
     /// 转到定义。
     Definition,
+    /// 转到上层声明（`⌘U` / `Ctrl+U`）。
+    Declaration,
+    /// 转到实现（`⌥⌘B` / `⌘F12`）。
+    Implementation,
     /// 查找引用（`⇧F12`）。
     References,
     /// 光标原本就在定义上时转到定义：列出用法，没有用法时提示，不回退到文本查找。
@@ -82,7 +86,40 @@ impl App {
         })
     }
 
-    /// 按 `goal` 向服务器查询光标处名字的定义或引用，返回是否已发出请求。
+    /// 查询光标处的协议上层声明，返回是否已发出请求。
+    pub(in crate::app) fn lsp_go_to_declaration(&mut self) -> bool {
+        self.lsp_request_places(Goal::Declaration)
+    }
+
+    /// 查询光标处的协议实现，返回是否已发出请求。
+    pub(in crate::app) fn lsp_go_to_implementation(&mut self) -> bool {
+        self.lsp_request_places(Goal::Implementation)
+    }
+
+    /// 按指定坐标请求实现（供行号栏 `↓` 箭头点击使用）。
+    pub(super) fn lsp_request_implementation_at(
+        &mut self,
+        position: winc_lsp::Position,
+        name: String,
+    ) -> bool {
+        use features::Feature;
+
+        if !self.editor.active().is_some_and(Document::lsp_attached) {
+            return false;
+        }
+        self.request_lsp(
+            Feature::Navigate {
+                goal: Goal::Implementation,
+                name,
+            },
+            move |_, caps| {
+                caps.implementation
+                    .then_some(winc_lsp::Request::Implementation(position))
+            },
+        )
+    }
+
+    /// 按 `goal` 向服务器查询光标处名字的定义、声明、实现或引用，返回是否已发出请求。
     fn lsp_request_places(&mut self, goal: Goal) -> bool {
         use features::Feature;
 
@@ -109,6 +146,12 @@ impl App {
                 Goal::Definition if caps.definition => {
                     Some(winc_lsp::Request::Definition(position))
                 }
+                Goal::Declaration if caps.declaration => {
+                    Some(winc_lsp::Request::Declaration(position))
+                }
+                Goal::Implementation if caps.implementation => {
+                    Some(winc_lsp::Request::Implementation(position))
+                }
                 _ => None,
             }
         })
@@ -129,7 +172,12 @@ impl App {
 
         self.lsp.previews = None;
         let mut locations = match result {
-            Ok(Response::Definition(locations) | Response::References(locations)) => locations,
+            Ok(
+                Response::Definition(locations)
+                | Response::Declaration(locations)
+                | Response::Implementation(locations)
+                | Response::References(locations),
+            ) => locations,
             _ => Vec::new(),
         };
         // 服务器可能重复报告同一位置，列表中只保留首次出现的一项。
@@ -138,6 +186,9 @@ impl App {
             let start = location.selection.start;
             seen.insert((location.uri.clone(), start.line, start.character))
         });
+        if goal == Goal::Declaration {
+            self.filter_self_line(&mut locations);
+        }
         if goal == Goal::Definition && self.lsp_points_at_caret(&locations, encoding) {
             if !self.lsp_request_places(Goal::Usages) {
                 self.text_definition();
@@ -150,6 +201,13 @@ impl App {
             .collect();
         match (goal, items.as_slice()) {
             (Goal::Definition, []) => return self.text_definition(),
+            (Goal::Declaration, []) => {
+                return self.hint_at_name(t!("editor-declaration-not-found", name = name.as_str()));
+            }
+            (Goal::Implementation, []) => {
+                return self
+                    .hint_at_name(t!("editor-implementation-not-found", name = name.as_str()));
+            }
             (Goal::References, []) => return self.text_references(),
             (Goal::Usages, []) => {
                 return self.hint_at_name(t!("editor-usages-not-found", name = name.as_str()));
@@ -159,6 +217,8 @@ impl App {
         }
         let kind = match goal {
             Goal::Definition => PlacesKind::Definitions,
+            Goal::Declaration => PlacesKind::Declarations,
+            Goal::Implementation => PlacesKind::Implementations,
             Goal::References | Goal::Usages => PlacesKind::Usages,
         };
         if items.iter().all(|place| place.col.is_some()) {
@@ -230,6 +290,36 @@ impl App {
             [only] => self.open_place(only, &name),
             _ => self.show_places(kind, name, items),
         }
+    }
+
+    /// 过滤掉指向当前文档同一行的自身位置（例如非重写方法的 `textDocument/declaration` 返回自身）。
+    pub(super) fn filter_self_line(&self, locations: &mut Vec<winc_lsp::Location>) {
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        let Some(path) = doc.path.as_deref() else {
+            return;
+        };
+        let line = doc.text().line_of(doc.selection.head);
+        locations.retain(|location| {
+            !(self.lsp_uri_path(&location.uri).as_deref() == Some(path)
+                && location.selection.start.line == line)
+        });
+    }
+
+    /// 供行号栏 `↑` 箭头直接展示缓存好的上层声明目标：1 处直跳，多处弹出 Places 浮窗。
+    pub(super) fn open_cached_declarations(
+        &mut self,
+        name: String,
+        encoding: winc_lsp::PositionEncoding,
+        locations: Vec<winc_lsp::Location>,
+    ) {
+        self.lsp_navigation_result(
+            Goal::Declaration,
+            name,
+            encoding,
+            Ok(winc_lsp::Response::Declaration(locations)),
+        );
     }
 
     /// `locations` 是否都指向光标所在的名字，即光标原本就在定义上。

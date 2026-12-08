@@ -631,6 +631,8 @@ pub fn editor_menu(
 
     let mut menu = vec![
         Item(GoToDefinition, true),
+        Item(GoToDeclaration, true),
+        Item(GoToImplementation, true),
         Item(FindReferences, true),
         Separator,
         Item(AddBookmark, !bookmarked),

@@ -50,6 +50,8 @@ pub(super) enum Lane {
     SemanticFull,
     /// 当前文档的符号。
     Symbols,
+    /// 当前文档的代码镜头（用于行号栏 `↓` 箭头）。
+    CodeLens,
     /// 可见范围的语义标记。
     SemanticRange,
     /// 可见范围的内联提示。
@@ -101,6 +103,13 @@ pub(super) enum Feature {
     SemanticFull,
     /// 当前文档的符号。
     Symbols,
+    /// 当前文档的代码镜头（用于行号栏 `↓` 实现箭头）。
+    CodeLens,
+    /// 探测某行方法的上层声明（用于行号栏 `↑` 箭头，独立请求互不取消）。
+    ProbeDeclaration {
+        /// 0-based 行号。
+        line: usize,
+    },
     /// 更新指定的可见行。
     SemanticRange(std::ops::Range<usize>),
     /// 放入指定行范围（从 0 起，末端不含）内的内联提示。
@@ -136,6 +145,8 @@ impl Feature {
             Self::Highlights { .. } => Lane::Highlights,
             Self::SemanticFull => Lane::SemanticFull,
             Self::Symbols => Lane::Symbols,
+            Self::CodeLens => Lane::CodeLens,
+            Self::ProbeDeclaration { .. } => return None,
             Self::SemanticRange(_) => Lane::SemanticRange,
             Self::InlayHints(_) => Lane::InlayHints,
             Self::ResolveInlay(_) => Lane::ResolveInlay,
@@ -235,6 +246,7 @@ impl App {
         self.forget_lsp_inlays(id);
         self.forget_lsp_pulls(id);
         self.forget_symbols(id);
+        self.lsp.gutter_nav.forget(id);
         if self.editor.active().is_some_and(|doc| doc.id == id) || self.lsp.active == Some(id) {
             self.lsp.hover = Default::default();
             self.lsp.signature = Default::default();
@@ -260,6 +272,7 @@ impl App {
         let (mut hover, mut signature, mut completion) = (false, false, false);
         let (mut actions, mut semantic, mut symbols) = (false, false, false);
         let mut inlays = false;
+        let mut gutter_nav = false;
         self.lsp_find(|_, caps| {
             inlays |= caps.interactive.inlay_hints.is_some();
             hover |= caps.hover;
@@ -268,6 +281,8 @@ impl App {
             actions |= caps.interactive.code_actions;
             semantic |= caps.interactive.semantic.is_some();
             symbols |= caps.interactive.symbols;
+            gutter_nav |= (caps.interactive.code_lens && caps.implementation)
+                || (caps.declaration && caps.interactive.symbols);
             None::<()>
         });
         let a = hover.then(|| self.lsp_hover_tick(now)).flatten();
@@ -283,6 +298,7 @@ impl App {
             .then(|| self.lsp_inlay_tick(now))
             .flatten();
         let i = self.lsp_pull_tick(now);
+        let j = gutter_nav.then(|| self.lsp_gutter_nav_tick(now)).flatten();
         a.into_iter()
             .chain(b)
             .chain(c)
@@ -292,6 +308,7 @@ impl App {
             .chain(g)
             .chain(h)
             .chain(i)
+            .chain(j)
             .min()
     }
 
@@ -582,6 +599,24 @@ impl App {
                 }
                 return;
             }
+            Feature::CodeLens => {
+                if let Ok(Response::Interactive(InteractiveResponse::CodeLens(lenses))) = result {
+                    self.accept_lsp_code_lens(pending.doc, pending.revision, lenses);
+                }
+                return;
+            }
+            Feature::ProbeDeclaration { line } => {
+                if let Ok(Response::Declaration(locations)) = result {
+                    self.accept_lsp_declaration_probe(
+                        pending.doc,
+                        pending.revision,
+                        line,
+                        encoding,
+                        locations,
+                    );
+                }
+                return;
+            }
             // 卡片位置与光标无关，由卡片的查询依据核对。
             Feature::CardActions(at) => {
                 let place = (pending.doc, pending.revision, at);
@@ -682,6 +717,8 @@ impl App {
             Feature::SemanticFull
             | Feature::SemanticRange(_)
             | Feature::Symbols
+            | Feature::CodeLens
+            | Feature::ProbeDeclaration { .. }
             | Feature::CardActions(_)
             | Feature::ResolveCompletion(_)
             | Feature::CompletionDoc { .. }
@@ -766,7 +803,12 @@ fn unanswered(result: &Result<Response, RequestError>) -> bool {
         Err(RequestError::Timeout) => false,
         Err(_) => true,
         Ok(Response::Hover(hover)) => hover.is_none(),
-        Ok(Response::Definition(places) | Response::References(places)) => places.is_empty(),
+        Ok(
+            Response::Definition(places)
+            | Response::Declaration(places)
+            | Response::Implementation(places)
+            | Response::References(places),
+        ) => places.is_empty(),
         Ok(Response::Interactive(InteractiveResponse::Signature(signature))) => signature.is_none(),
         Ok(Response::Interactive(InteractiveResponse::Symbols(symbols))) => symbols.is_empty(),
         Ok(_) => false,

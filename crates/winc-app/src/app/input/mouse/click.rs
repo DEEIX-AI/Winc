@@ -489,6 +489,9 @@ impl App {
             Target::HttpRun(line) => {
                 self.send_http_request(Some(line));
             }
+            Target::GutterNav(line, kind) => {
+                self.click_gutter_nav(line, kind);
+            }
             Target::LongLine(line) => {
                 self.focus = Focus::Editor;
                 self.show_whole_line(line);

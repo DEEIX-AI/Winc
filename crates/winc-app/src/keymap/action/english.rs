@@ -12,6 +12,8 @@ impl Action {
             GoToSymbol => "Go to Symbol in Editor",
             GoToLine => "Go to Line",
             GoToDefinition => "Go to Definition",
+            GoToDeclaration => "Go to Super Declaration",
+            GoToImplementation => "Go to Implementation",
             OpenLink => "Open Link",
             FindReferences => "Find All References",
             GoBack => "Go Back",

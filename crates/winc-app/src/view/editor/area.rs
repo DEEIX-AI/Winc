@@ -335,6 +335,7 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
     app.hits.long_lines = scratch.long_hits;
     app.hits.inline_blame = scratch.inline_blame_hit;
     app.hits.http_runs = scratch.http_hits;
+    app.hits.gutter_nav = scratch.gutter_nav_hits;
     draw_sticky(app, frame, index);
     minimap::draw_minimap(app, frame, index);
     // 滚动条绘制在固定行的上层，使滚动条从上到下是完整的一条。
@@ -438,6 +439,9 @@ struct Screen<'a> {
 /// 行尾可点击的区域及其所在的行。
 type LineHits = Vec<(Rect, usize)>;
 
+/// 行号栏双向导航箭头的可点击区域及其所在的行与方向。
+type GutterNavHits = Vec<(Rect, (usize, crate::app::lsp::GutterNavKind))>;
+
 /// 一行上的一条括号对竖线。
 struct VerticalGuide {
     /// 所在的显示列（从 0 起）。
@@ -481,6 +485,8 @@ struct Scratch {
     inline_blame_hit: Option<(Rect, usize)>,
     /// `.http` 文件行号栏中发送请求的按钮及其所在的请求行。
     http_hits: LineHits,
+    /// 行号栏双向导航箭头及其所在的行与方向。
+    gutter_nav_hits: GutterNavHits,
     /// 这一帧所绘制的诊断及其提示。
     lsp_hits: Vec<crate::app::hits::DiagnosticHit>,
     /// 本帧绘制的内联提示各部分的命中范围。
@@ -523,6 +529,7 @@ impl Scratch {
             long_hits: Vec::new(),
             inline_blame_hit: None,
             http_hits: Vec::new(),
+            gutter_nav_hits: Vec::new(),
             lsp_hits: Vec::new(),
             inlay_hits: Vec::new(),
             faded: Vec::new(),

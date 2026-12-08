@@ -230,6 +230,22 @@ fn button_tip(app: &App) -> Option<(Rect, String)> {
             ),
             None => return None,
         },
+        Hover::GutterNav(line, kind) => {
+            let &(button, _) = app
+                .hits
+                .gutter_nav
+                .iter()
+                .find(|(_, hit)| *hit == (line, kind))?;
+            let (label, action) = match kind {
+                crate::app::lsp::GutterNavKind::Implementations => {
+                    (t!("cmd-go-to-implementation"), Action::GoToImplementation)
+                }
+                crate::app::lsp::GutterNavKind::SuperDeclaration => {
+                    (t!("cmd-go-to-declaration"), Action::GoToDeclaration)
+                }
+            };
+            (button, crate::layout::with_key(label, Some(action)))
+        }
         Hover::Preview(mode) => {
             use winc_editor::PreviewMode::*;
             let [source, split, preview] = crate::layout::preview_segments(app.layout.preview);

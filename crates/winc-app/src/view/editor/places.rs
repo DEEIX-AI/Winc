@@ -262,6 +262,14 @@ pub(in crate::view) fn draw_title(
     let (title, kind) = match places.kind {
         PlacesKind::Usages => (places.name.as_str(), t!("editor-places-usages-suffix")),
         PlacesKind::Definitions => (places.name.as_str(), t!("editor-places-definitions-suffix")),
+        PlacesKind::Declarations => (
+            places.name.as_str(),
+            t!("editor-places-declarations-suffix"),
+        ),
+        PlacesKind::Implementations => (
+            places.name.as_str(),
+            t!("editor-places-implementations-suffix"),
+        ),
         PlacesKind::Bookmarks => (t!("editor-places-bookmarks"), ""),
         PlacesKind::Search => (places.name.as_str(), ""),
     };

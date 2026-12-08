@@ -180,11 +180,13 @@ fn menus_depend_on_what_was_clicked() {
     assert!(saved_tabs((0, 2), 3).contains(&(CloseOthers, false)));
     assert!(saved_tabs((0, 2), 2).contains(&(CloseOthers, true)));
 
-    // 可编辑的文件菜单项全部可用；只读的文件只能复制、复制代码引用，以及转到定义、查找引用。
+    // 可编辑的文件菜单项全部可用；只读的文件只能复制、复制代码引用，以及转到定义、转到上层声明、转到实现、查找引用。
     assert_eq!(
         commands(editor_menu(true, false, false, false, true, false)),
         [
             (GoToDefinition, true),
+            (GoToDeclaration, true),
+            (GoToImplementation, true),
             (FindReferences, true),
             (AddBookmark, true),
             (RemoveBookmark, false),
@@ -201,6 +203,8 @@ fn menus_depend_on_what_was_clicked() {
         commands(editor_menu(false, false, false, false, false, false)),
         [
             (GoToDefinition, true),
+            (GoToDeclaration, true),
+            (GoToImplementation, true),
             (FindReferences, true),
             (AddBookmark, true),
             (RemoveBookmark, false),
@@ -215,7 +219,7 @@ fn menus_depend_on_what_was_clicked() {
     );
     // 有选区时多一项「格式化选中部分」。
     assert_eq!(
-        commands(editor_menu(true, true, true, false, true, false))[6],
+        commands(editor_menu(true, true, true, false, true, false))[8],
         (FormatSelection, true)
     );
     // 「比较」子菜单：有选区时比较选中部分；没有存到磁盘上的文件不能与已保存的版本比较；

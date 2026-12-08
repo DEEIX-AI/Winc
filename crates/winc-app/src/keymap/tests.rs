@@ -883,6 +883,13 @@ fn idea_key_labels_per_system() {
         ["Ctrl+Shift+N", "Shift Shift"]
     );
     assert_eq!(label(Os::Mac, Action::GoToDefinition), ["⌘B"]);
+    assert_eq!(label(Os::Mac, Action::GoToDeclaration), ["⌘U"]);
+    assert_eq!(label(Os::Windows, Action::GoToDeclaration), ["Ctrl+U"]);
+    assert_eq!(label(Os::Mac, Action::GoToImplementation), ["⌥⌘B"]);
+    assert_eq!(
+        label(Os::Windows, Action::GoToImplementation),
+        ["Ctrl+Alt+B"]
+    );
     assert_eq!(label(Os::Mac, Action::Format), ["⌥⌘L"]);
     assert_eq!(label(Os::Windows, Action::Format), ["Ctrl+Alt+L"]);
     assert_eq!(label(Os::Mac, Action::CopyLinesDown), ["⌘D"]);
@@ -913,6 +920,14 @@ fn idea_key_labels_per_system() {
     assert_eq!(
         first(Mods::META, b, Context::Editor),
         Some(Action::GoToDefinition)
+    );
+    assert_eq!(
+        first(Mods::ALT | Mods::META, b, Context::Editor),
+        Some(Action::GoToImplementation)
+    );
+    assert_eq!(
+        first(Mods::ALT | Mods::META, b, Context::Markdown),
+        Some(Action::MarkdownMathBlock)
     );
     assert_eq!(
         first(Mods::META, b, Context::Markdown),

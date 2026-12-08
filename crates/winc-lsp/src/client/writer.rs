@@ -456,6 +456,8 @@ fn supports(caps: &Capabilities, request: &Request) -> bool {
         Request::Interactive(request) => request.supported(&caps.interactive),
         Request::Hover(_) => caps.hover,
         Request::Definition(_) => caps.definition,
+        Request::Declaration(_) => caps.declaration,
+        Request::Implementation(_) => caps.implementation,
         Request::References { .. } => caps.references,
         Request::Completion { .. } => caps.completion.is_some(),
         Request::Resolve(item) => {
@@ -610,6 +612,8 @@ fn encode_request(out: &mut String, id: RequestId, uri: &str, request: Request) 
         }
         Request::Hover(pos) => ("textDocument/hover", *pos),
         Request::Definition(pos) => ("textDocument/definition", *pos),
+        Request::Declaration(pos) => ("textDocument/declaration", *pos),
+        Request::Implementation(pos) => ("textDocument/implementation", *pos),
         Request::References { position, .. } => ("textDocument/references", *position),
         Request::Completion { position, .. } => ("textDocument/completion", *position),
         Request::Resolve(item) => {
@@ -714,6 +718,9 @@ pub(super) fn initialize(uri: &str, folder: &str, options: Option<&str>, watch: 
         r#""textDocument":{"publishDiagnostics":{"versionSupport":true,"tagSupport":{"valueSet":[1,2]}},"#,
         r#""diagnostic":{"dynamicRegistration":false,"relatedDocumentSupport":false},"#,
         r#""definition":{"linkSupport":true},"#,
+        r#""declaration":{"linkSupport":true},"#,
+        r#""implementation":{"linkSupport":true},"#,
+        r#""codeLens":{},"#,
         r#""documentSymbol":{"hierarchicalDocumentSymbolSupport":true},"#,
         r#""rename":{"prepareSupport":true},"documentHighlight":{},"#,
         r#""signatureHelp":{"contextSupport":true,"signatureInformation":{"documentationFormat":["plaintext","markdown"],"parameterInformation":{"labelOffsetSupport":true},"activeParameterSupport":true}},"#,

@@ -223,6 +223,7 @@ impl App {
                     crate::app::preview::markdown::TocTarget::Heading(_)
                         | crate::app::preview::markdown::TocTarget::Pin
                 )
+                | Hover::GutterNav(..)
         ) || matches!(target, Target::BlameOpen(_))
             || matches!(target, Target::InlineBlame(_)) && self.command_held()
             || self.terminal.link.is_some()

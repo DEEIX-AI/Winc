@@ -282,6 +282,8 @@ pub enum MenuCommand {
     /// 远端的文件树：把这一项（多选时选中的各项）下载到本机的一个目录。
     Download,
     GoToDefinition,
+    GoToDeclaration,
+    GoToImplementation,
     /// 打开光标处的链接。
     OpenLink,
     FindReferences,
@@ -1086,6 +1088,8 @@ impl MenuCommand {
             MenuCommand::Copy => t!("cmd-copy"),
             MenuCommand::Paste => t!("cmd-paste"),
             MenuCommand::GoToDefinition => t!("cmd-go-to-definition"),
+            MenuCommand::GoToDeclaration => t!("cmd-go-to-declaration"),
+            MenuCommand::GoToImplementation => t!("cmd-go-to-implementation"),
             MenuCommand::OpenLink => t!("cmd-open-link"),
             MenuCommand::FindReferences => t!("cmd-find-references"),
             MenuCommand::AddBookmark => t!("menu-add-bookmark"),
@@ -1196,6 +1200,8 @@ impl MenuCommand {
             MenuCommand::GitOpenFile => Action::ChangesOpenSource,
             MenuCommand::GitRollbackFile => Action::ChangesRollback,
             MenuCommand::GoToDefinition => Action::GoToDefinition,
+            MenuCommand::GoToDeclaration => Action::GoToDeclaration,
+            MenuCommand::GoToImplementation => Action::GoToImplementation,
             MenuCommand::OpenLink => Action::OpenLink,
             MenuCommand::FindReferences => Action::FindReferences,
             MenuCommand::LspCodeActions => Action::LspCodeActions,

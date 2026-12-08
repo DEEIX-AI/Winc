@@ -151,6 +151,10 @@ pub struct Capabilities {
     pub hover: bool,
     /// 是否支持定义跳转。
     pub definition: bool,
+    /// 是否支持声明跳转。
+    pub declaration: bool,
+    /// 是否支持实现跳转。
+    pub implementation: bool,
     /// 是否支持查找引用。
     pub references: bool,
     /// 补全能力。
@@ -487,6 +491,8 @@ pub(crate) fn capabilities(value: Value<'_>) -> Option<Capabilities> {
         interactive: interactive::options(caps, provider),
         hover: provider("hoverProvider"),
         definition: provider("definitionProvider"),
+        declaration: provider("declarationProvider"),
+        implementation: provider("implementationProvider"),
         references: provider("referencesProvider"),
         completion: caps
             .field("completionProvider")
@@ -718,5 +724,77 @@ mod tests {
             .unwrap();
         assert_eq!(doc.kind, MarkupKind::PlainText);
         assert_eq!(doc.value, "Returns the length.");
+    }
+
+    /// `implementationProvider` 支持布尔值和对象写法，缺失或为 `false` 时不支持。
+    #[test]
+    fn capabilities_parses_implementation_provider_bool_and_object() {
+        let caps =
+            capabilities(Value(r#"{"capabilities":{"implementationProvider":true}}"#)).unwrap();
+        assert!(caps.implementation);
+
+        let caps = capabilities(Value(
+            r#"{"capabilities":{"implementationProvider":{"workDoneProgress":true}}}"#,
+        ))
+        .unwrap();
+        assert!(caps.implementation);
+
+        let caps = capabilities(Value(
+            r#"{"capabilities":{"implementationProvider":false}}"#,
+        ))
+        .unwrap();
+        assert!(!caps.implementation);
+
+        let caps = capabilities(Value(r#"{"capabilities":{}}"#)).unwrap();
+        assert!(!caps.implementation);
+    }
+
+    /// `declarationProvider` 和 `codeLensProvider` 支持布尔值和对象写法。
+    #[test]
+    fn capabilities_parses_declaration_and_code_lens_providers() {
+        let caps = capabilities(Value(
+            r#"{"capabilities":{"declarationProvider":true,"codeLensProvider":{"resolveProvider":true}}}"#,
+        ))
+        .unwrap();
+        assert!(caps.declaration);
+        assert!(caps.interactive.code_lens);
+
+        let caps = capabilities(Value(
+            r#"{"capabilities":{"declarationProvider":{"workDoneProgress":true},"codeLensProvider":true}}"#,
+        ))
+        .unwrap();
+        assert!(caps.declaration);
+        assert!(caps.interactive.code_lens);
+
+        let caps = capabilities(Value(
+            r#"{"capabilities":{"declarationProvider":false,"codeLensProvider":false}}"#,
+        ))
+        .unwrap();
+        assert!(!caps.declaration);
+        assert!(!caps.interactive.code_lens);
+    }
+
+    /// `codeLens` 解码 `data.implementations == true` 及标准命令标题。
+    #[test]
+    fn code_lens_decodes_implementations_flag_and_command_title() {
+        let raw = concat!(
+            r#"["#,
+            r#"{"range":{"start":{"line":3,"character":11},"end":{"line":3,"character":21}},"data":{"implementations":true,"uri":"file:///A.java"}},"#,
+            r#"{"range":{"start":{"line":3,"character":11},"end":{"line":3,"character":21}},"data":{"implementations":false,"uri":"file:///A.java"}},"#,
+            r#"{"range":{"start":{"line":7,"character":4},"end":{"line":7,"character":10}},"command":{"title":"2 implementations","command":"java.show.impl"}}"#,
+            r#"]"#,
+        );
+        let InteractiveResponse::CodeLens(lenses) =
+            interactive_response(Value(raw), InteractiveKind::CodeLens).unwrap()
+        else {
+            panic!("expected CodeLens response");
+        };
+        assert_eq!(lenses.len(), 3);
+        assert!(lenses[0].implementations);
+        assert_eq!(lenses[0].range.start.line, 3);
+        assert_eq!(lenses[0].range.start.character, 11);
+        assert!(!lenses[1].implementations);
+        assert!(lenses[2].implementations);
+        assert_eq!(lenses[2].title.as_deref(), Some("2 implementations"));
     }
 }

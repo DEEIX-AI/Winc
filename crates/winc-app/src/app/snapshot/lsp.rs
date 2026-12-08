@@ -56,7 +56,7 @@ while IFS=' ' read -r header length && IFS= read -r blank; do
                 echo 'test server failure' >&2
                 exit 1
             fi
-            common='"positionEncoding":"utf-16","definitionProvider":true,"referencesProvider":true'
+            common='"positionEncoding":"utf-16","definitionProvider":true,"declarationProvider":true,"implementationProvider":true,"codeLensProvider":{"resolveProvider":true},"referencesProvider":true'
             sync='"textDocumentSync":{"openClose":true,"change":2,"save":{"includeText":true}}'
             edits='"documentFormattingProvider":true,"documentRangeFormattingProvider":true,"renameProvider":{"prepareProvider":true}'
             fix='"codeActionProvider":{"resolveProvider":true},"executeCommandProvider":{"commands":["sample.fix"]}'
@@ -94,17 +94,29 @@ while IFS=' ' read -r header length && IFS= read -r blank; do
                 *) reply "{\"kind\":\"full\",\"resultId\":\"r1\",\"items\":[$problem\"Pulled problem\"}]}" ;;
             esac
             ;;
-        *'"method":"textDocument/definition"'*|*'"method":"textDocument/references"'*)
+        *'"method":"textDocument/definition"'*|*'"method":"textDocument/declaration"'*|*'"method":"textDocument/implementation"'*|*'"method":"textDocument/references"'*)
             target="{\"uri\":\"$uri\",\"range\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":7}}}"
             second="{\"uri\":\"$uri\",\"range\":{\"start\":{\"line\":1,\"character\":4},\"end\":{\"line\":1,\"character\":11}}}"
             whole='{"start":{"line":0,"character":0},"end":{"line":3,"character":0}}'
             other="{\"uri\":\"${uri%/*}/a.txt\",\"range\":{\"start\":{\"line\":1,\"character\":4},\"end\":{\"line\":1,\"character\":11}}}"
             case "$uri:$body" in
                 *lsp-empty-nav*) reply '[]' ;;
+                *lsp-impl-one*) reply "[$second]" ;;
+                *lsp-impl-many*) reply "[$other,$second]" ;;
+                *lsp-impl-empty*) reply '[]' ;;
+                *lsp-decl-self*) reply "[$target]" ;;
+                *lsp-decl-other*) reply "[$target,$second]" ;;
+                *lsp-decl-many*) reply "[$other,$second]" ;;
                 *lsp-whole-nav*) reply "[{\"targetUri\":\"$uri\",\"targetRange\":$whole,\"targetSelectionRange\":$whole}]" ;;
                 *lsp-self-nav*'"textDocument/definition"'*) reply "[$target]" ;;
                 *lsp-self-nav*) reply "[$other,$second]" ;;
                 *) reply "[$target,$target,$second]" ;;
+            esac
+            ;;
+        *'"method":"textDocument/codeLens"'*)
+            case "$uri" in
+                *lsp-gutter-nav*) reply '[{"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":7}},"data":{"implementations":true}}]' ;;
+                *) reply '[]' ;;
             esac
             ;;
         *'"method":"textDocument/hover"'*)

@@ -118,6 +118,8 @@ pub enum Hover {
     Folded(usize),
     /// `.http` 文件行号栏中发送请求的按钮，参数是请求行的行号（从 0 起）。
     HttpRun(usize),
+    /// 行号栏双向导航箭头，参数是行号（从 0 起）和箭头方向。
+    GutterNav(usize, lsp::GutterNavKind),
     /// 超长行截断说明中的「显示整行」，参数是行号（从 0 起）。
     LongLine(usize),
     /// 滚动条的可点击区域。
@@ -315,6 +317,7 @@ impl Hover {
                 | Hover::LatexStatus
                 | Hover::LatexProblem(_)
                 | Hover::LspDiagnostic(_)
+                | Hover::GutterNav(..)
         )
     }
 }

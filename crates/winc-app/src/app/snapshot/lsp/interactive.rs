@@ -116,6 +116,146 @@ fn lsp_definition_at_the_caret_lists_usages() {
     finish_server_fixture(app, dir);
 }
 
+/// 转到实现：单个结果直接跳转，多个结果弹出 Implementations 列表，0 个结果提示未找到且不回退文本查找。
+#[test]
+fn lsp_go_to_implementation_jumps_lists_or_hints() {
+    // 1 个结果：直接跳转到第 2 行第 4 列。
+    let (mut app, dir, trace) = ready("lsp-impl-one");
+    app.go_to_implementation();
+    wait_for(&mut app, |app| {
+        let doc = app.editor.active().unwrap();
+        doc.text().pos_to_line_col(doc.selection.from()) == (1, 4)
+    });
+    assert!(
+        methods(&trace)
+            .iter()
+            .any(|m| m == "textDocument/implementation")
+    );
+    assert!(app.overlays.picker.places.is_none());
+    finish_server_fixture(app, dir);
+
+    // 多个结果：弹出 Places 列表，类型为 Implementations。
+    let (mut app, dir, _) = ready("lsp-impl-many");
+    app.go_to_implementation();
+    wait_for(&mut app, |app| app.overlays.picker.places.is_some());
+    let places = app.overlays.picker.places.as_ref().unwrap();
+    assert_eq!(places.kind, PlacesKind::Implementations);
+    assert_eq!(places.items.len(), 2);
+    finish_server_fixture(app, dir);
+
+    // 0 个结果：在名字上方给出未找到实现的提示，光标不动、不回退文本查找。
+    let (mut app, dir, _) = ready("lsp-impl-empty");
+    let before = app.editor.active().unwrap().selection;
+    app.go_to_implementation();
+    wait_for(&mut app, |app| app.jumps.name_hint.is_some());
+    assert_eq!(app.editor.active().unwrap().selection, before);
+    assert!(app.overlays.picker.places.is_none());
+    finish_server_fixture(app, dir);
+}
+
+/// 转到上层声明：过滤自身同文件同行位置，剩余 0 个提示未找到，1 个直跳，多个弹 Declarations 列表。
+#[test]
+fn lsp_go_to_declaration_filters_self_and_jumps_or_lists() {
+    // 仅返回自身同文件第 0 行：过滤后为空，光标不动并弹出提示。
+    let (mut app, dir, trace) = ready("lsp-decl-self");
+    let before = app.editor.active().unwrap().selection;
+    app.go_to_declaration();
+    wait_for(&mut app, |app| app.jumps.name_hint.is_some());
+    assert!(
+        methods(&trace)
+            .iter()
+            .any(|m| m == "textDocument/declaration")
+    );
+    assert_eq!(app.editor.active().unwrap().selection, before);
+    assert!(app.overlays.picker.places.is_none());
+    finish_server_fixture(app, dir);
+
+    // 返回自身第 0 行 + 另一行第 1 行：过滤自身后剩 1 个，直接跳转到第 1 行第 4 列。
+    let (mut app, dir, _) = ready("lsp-decl-other");
+    app.go_to_declaration();
+    wait_for(&mut app, |app| {
+        let doc = app.editor.active().unwrap();
+        doc.text().pos_to_line_col(doc.selection.from()) == (1, 4)
+    });
+    assert!(app.overlays.picker.places.is_none());
+    finish_server_fixture(app, dir);
+
+    // 返回多处不同位置：弹出 Declarations 列表。
+    let (mut app, dir, _) = ready("lsp-decl-many");
+    app.go_to_declaration();
+    wait_for(&mut app, |app| app.overlays.picker.places.is_some());
+    let places = app.overlays.picker.places.as_ref().unwrap();
+    assert_eq!(places.kind, PlacesKind::Declarations);
+    assert_eq!(places.items.len(), 2);
+    finish_server_fixture(app, dir);
+}
+
+/// 行号栏双向导航箭头：绘制命中区、悬停切换为 GutterNav，点击 `↑` 直接跳转且不选行。
+#[test]
+fn lsp_gutter_nav_arrows_hit_test_and_click_navigate() {
+    use crate::app::Hover;
+    use crate::app::lsp::{GutterNavKind, LineNav};
+
+    let (mut app, dir, _) = ready("lsp-gutter-nav");
+    // 在无诊断的第 2 行注入向上箭头，目标指向第 1 行第 4 列。
+    let doc = app.editor.active().unwrap();
+    let (id, rev) = (doc.id, doc.revision);
+    let uri = winc_lsp::file_uri(doc.path.as_deref().unwrap()).unwrap();
+    app.set_test_gutter_nav(
+        id,
+        rev,
+        2,
+        LineNav {
+            impl_pos: None,
+            super_targets: Some((
+                winc_lsp::PositionEncoding::Utf16,
+                vec![winc_lsp::Location {
+                    uri,
+                    range: winc_lsp::Range {
+                        start: winc_lsp::Position {
+                            line: 1,
+                            character: 4,
+                        },
+                        end: winc_lsp::Position {
+                            line: 1,
+                            character: 11,
+                        },
+                    },
+                    selection: winc_lsp::Range {
+                        start: winc_lsp::Position {
+                            line: 1,
+                            character: 4,
+                        },
+                        end: winc_lsp::Position {
+                            line: 1,
+                            character: 11,
+                        },
+                    },
+                    origin: None,
+                }],
+            )),
+        },
+    );
+    paint(&mut app);
+    let &(rect, hit) = app
+        .hits
+        .gutter_nav
+        .iter()
+        .find(|(_, (line, kind))| *line == 2 && *kind == GutterNavKind::SuperDeclaration)
+        .expect("第 2 行应绘制向上导航箭头命中区");
+    assert_eq!(hit, (2, GutterNavKind::SuperDeclaration));
+    let (cx, cy) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+    assert_eq!(
+        app.hover_at(cx, cy),
+        Hover::GutterNav(2, GutterNavKind::SuperDeclaration)
+    );
+    // 左键点击箭头直接跳到第 1 行第 4 列，不触发选行。
+    click(&mut app, (cx, cy));
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.from()), (1, 4));
+    finish_server_fixture(app, dir);
+}
+
 /// 确认完整补全在继续输入时本地筛选，接受候选后一次撤销全部修改。
 #[test]
 fn lsp_completion_filters_locally_and_undoes_as_one_edit() {

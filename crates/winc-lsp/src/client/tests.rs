@@ -376,9 +376,12 @@ fn registered_watchers_report_file_changes() {
 #[test]
 fn pipe_rpc_lifecycle_requests_timeout_and_cancel() {
     let (mut client, mut server, wakes) = Fake::start();
-    server.initialize(r#"{"positionEncoding":"utf-32","hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"completionProvider":{"resolveProvider":true,"triggerCharacters":["."]}}"#);
+    server.initialize(r#"{"positionEncoding":"utf-32","hoverProvider":true,"definitionProvider":true,"declarationProvider":true,"implementationProvider":{"workDoneProgress":true},"codeLensProvider":{"resolveProvider":true},"referencesProvider":true,"completionProvider":{"resolveProvider":true,"triggerCharacters":["."]}}"#);
     assert!(matches!(&events(&client, &wakes)[..], [Event::Ready(caps)]
         if caps.encoding == PositionEncoding::Utf32
+            && caps.declaration
+            && caps.implementation
+            && caps.interactive.code_lens
             && caps.completion.as_ref().unwrap().trigger_characters == ["."]));
 
     for (id, method, parameters, field, expected) in [
@@ -442,6 +445,16 @@ fn pipe_rpc_lifecycle_requests_timeout_and_cancel() {
     server.receive("textDocument/hover");
     let definition = request(&mut client, Request::Definition(pos), WAIT);
     server.receive("textDocument/definition");
+    let declaration = request(&mut client, Request::Declaration(pos), WAIT);
+    server.receive("textDocument/declaration");
+    let implementation = request(&mut client, Request::Implementation(pos), WAIT);
+    server.receive("textDocument/implementation");
+    let code_lens = request(
+        &mut client,
+        Request::Interactive(crate::InteractiveRequest::CodeLens),
+        WAIT,
+    );
+    server.receive("textDocument/codeLens");
     let refs = request(
         &mut client,
         Request::References {
@@ -463,6 +476,24 @@ fn pipe_rpc_lifecycle_requests_timeout_and_cancel() {
     assert!(
         matches!(&events(&client, &wakes)[..], [Event::Response { id, uri, revision: 37, result: Ok(Response::Definition(locations)) }]
         if *id == definition && uri == URI && locations[0].selection.start.character == 1)
+    );
+
+    server.send(&format!(r#"{{"jsonrpc":"2.0","id":{implementation},"result":[{{"targetUri":"{URI}","targetRange":{{"start":{{"line":2,"character":0}},"end":{{"line":2,"character":8}}}},"targetSelectionRange":{{"start":{{"line":2,"character":3}},"end":{{"line":2,"character":7}}}}}}]}}"#));
+    assert!(
+        matches!(&events(&client, &wakes)[..], [Event::Response { id, uri, revision: 37, result: Ok(Response::Implementation(locations)) }]
+        if *id == implementation && uri == URI && locations[0].selection.start.line == 2 && locations[0].selection.start.character == 3)
+    );
+
+    server.send(&format!(r#"{{"jsonrpc":"2.0","id":{declaration},"result":[{{"uri":"{URI}","range":{{"start":{{"line":5,"character":4}},"end":{{"line":5,"character":9}}}}}}]}}"#));
+    assert!(
+        matches!(&events(&client, &wakes)[..], [Event::Response { id, uri, revision: 37, result: Ok(Response::Declaration(locations)) }]
+        if *id == declaration && uri == URI && locations[0].selection.start.line == 5 && locations[0].selection.start.character == 4)
+    );
+
+    server.send(&format!(r#"{{"jsonrpc":"2.0","id":{code_lens},"result":[{{"range":{{"start":{{"line":1,"character":2}},"end":{{"line":1,"character":6}}}},"data":{{"implementations":true}}}}]}}"#));
+    assert!(
+        matches!(&events(&client, &wakes)[..], [Event::Response { id, uri, revision: 37, result: Ok(Response::Interactive(crate::InteractiveResponse::CodeLens(lenses))) }]
+        if *id == code_lens && uri == URI && lenses.len() == 1 && lenses[0].implementations)
     );
 
     server.send(&format!(r#"{{"jsonrpc":"2.0","id":{hover},"result":{{"contents":[{{"language":"rust","value":"fn x()"}},"**文档**"]}}}}"#));

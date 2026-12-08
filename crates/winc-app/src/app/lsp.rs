@@ -9,6 +9,7 @@ mod completion;
 mod configured;
 mod edits;
 mod features;
+pub(crate) mod gutter_nav;
 pub(crate) mod hover;
 mod hub;
 mod inlays;
@@ -36,6 +37,9 @@ use winc_lsp::{Capabilities, Client, Diagnostics, ProgressToken, ProgressValue, 
 
 use super::{App, UserEvent};
 pub(crate) use completion::{CompletionRow, symbol_kind};
+pub(crate) use gutter_nav::GutterNavKind;
+#[cfg(test)]
+pub(crate) use gutter_nav::LineNav;
 pub(crate) use hub::Hub;
 use hub::{Delivery, Owner, Server};
 pub(crate) use rename::RenameMarks;
@@ -179,6 +183,8 @@ pub(crate) struct Manager {
     pull: pull::PullState,
     /// 供符号列表、大纲与粘滞滚动共用的缓存。
     symbols: symbols::Symbols,
+    /// 行号栏双向导航箭头（`↓` 实现 / `↑` 上层声明）的缓存与刷新。
+    gutter_nav: gutter_nav::GutterNavState,
     /// 用户从状态栏要求显示启用提示的服务器，提示不受本项目不再询问的限制。
     requested: Option<ServerKey>,
     /// 正在后台读取预览行的定义或引用列表。

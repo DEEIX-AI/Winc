@@ -47,6 +47,10 @@ pub struct Place {
 pub enum PlacesKind {
     /// 多处定义。
     Definitions,
+    /// 多处上层声明。
+    Declarations,
+    /// 多处实现。
+    Implementations,
     /// 一个名字的多处用法（在定义上转到定义时）。
     Usages,
     /// 一个文件中的书签。
@@ -60,6 +64,8 @@ impl PlacesKind {
     pub fn title(self) -> &'static str {
         match self {
             PlacesKind::Definitions => t!("editor-places-definitions"),
+            PlacesKind::Declarations => t!("editor-places-declarations"),
+            PlacesKind::Implementations => t!("editor-places-implementations"),
             PlacesKind::Usages => t!("editor-places-usages"),
             PlacesKind::Bookmarks => t!("editor-places-bookmarks"),
             PlacesKind::Search => t!("workspace-search-dock-tab"),
@@ -70,6 +76,8 @@ impl PlacesKind {
     pub fn count(self, n: usize) -> String {
         match self {
             PlacesKind::Definitions => t!("editor-places-definitions-count", count = n),
+            PlacesKind::Declarations => t!("editor-places-declarations-count", count = n),
+            PlacesKind::Implementations => t!("editor-places-implementations-count", count = n),
             PlacesKind::Usages => t!("editor-places-usages-count", count = n),
             PlacesKind::Bookmarks => t!("editor-places-bookmarks-count", count = n),
             PlacesKind::Search => t!("editor-places-search-count", count = n),
@@ -284,6 +292,36 @@ impl App {
         }
         if !self.lsp_navigate(false) {
             self.text_definition();
+        }
+    }
+
+    /// 转到光标所在名字的上层声明（`⌘U` / `Ctrl+U`）。
+    ///
+    /// 仅依赖语言服务器的 `textDocument/declaration`，过滤掉当前文件同一行的自身位置；
+    /// 没有上层声明或服务器不支持时在名字上方提示，不回退到文本查找。
+    pub(in crate::app) fn go_to_declaration(&mut self) {
+        if self.navigate_declaration_in_diff() {
+            return;
+        }
+        if !self.lsp_go_to_declaration()
+            && let Some(name) = self.name_at_caret()
+        {
+            self.hint_at_name(t!("editor-declaration-not-found", name = name.as_str()));
+        }
+    }
+
+    /// 转到光标所在名字的实现（`⌥⌘B` / `⌘F12`）。
+    ///
+    /// 仅依赖语言服务器的 `textDocument/implementation`，没有结果或服务器不支持时在名字上方提示，
+    /// 不回退到文本查找。
+    pub(in crate::app) fn go_to_implementation(&mut self) {
+        if self.navigate_implementation_in_diff() {
+            return;
+        }
+        if !self.lsp_go_to_implementation()
+            && let Some(name) = self.name_at_caret()
+        {
+            self.hint_at_name(t!("editor-implementation-not-found", name = name.as_str()));
         }
     }
 

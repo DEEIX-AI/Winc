@@ -436,6 +436,29 @@ pub fn play_solid(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, cli
     frame.polygon(&points, color, clip);
 }
 
+/// 行号栏双向导航箭头（宽 8、高 9）：`down` 为真时画向下箭头 `↓`（跳实现），否则画向上箭头 `↑`（跳上层声明）。
+pub fn gutter_nav_arrow(
+    frame: &mut Frame<'_>,
+    (cx, cy): (f32, f32),
+    down: bool,
+    color: Color,
+    clip: Rect,
+) {
+    let dir = if down { 1.0 } else { -1.0 };
+    // 竖线干 + 三角箭头头，清晰锐利，在浅色/深色主题下均具备高辨识度。
+    let stem_w = 1.6;
+    let stem_h = 4.6;
+    let stem_top = if down { cy - 4.4 } else { cy - 0.2 };
+    let stem = Rect::new(cx - stem_w / 2.0, stem_top, stem_w, stem_h);
+    frame.rect_clipped(stem, 0.5, color, clip);
+
+    let tip_y = cy + dir * 4.6;
+    let base_y = cy + dir * 0.2;
+    let half_w = 3.8;
+    let head = [(cx, tip_y), (cx - half_w, base_y), (cx + half_w, base_y)];
+    frame.polygon(&head, color, clip);
+}
+
 /// 绘制按 `turn`（圈数，可为任意实数）顺时针转动的四分之三圆弧，表示操作正在进行，半径为
 /// `radius`（逻辑像素）。
 pub fn spinner(

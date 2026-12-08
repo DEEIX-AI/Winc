@@ -11,6 +11,7 @@ pub(super) fn encode(out: &mut String, id: RequestId, uri: &str, request: &Inter
         Q::Format(options) if options.range.is_some() => "textDocument/rangeFormatting",
         Q::Format(_) => "textDocument/formatting",
         Q::Symbols => "textDocument/documentSymbol",
+        Q::CodeLens => "textDocument/codeLens",
         Q::PrepareRename(_) => "textDocument/prepareRename",
         Q::Highlights(_) => "textDocument/documentHighlight",
         Q::Rename { .. } => "textDocument/rename",

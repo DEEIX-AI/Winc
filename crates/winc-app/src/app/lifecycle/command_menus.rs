@@ -63,6 +63,8 @@ const MENUS: [(CommandMenuKind, &[Option<Action>]); 5] = {
                 Some(GoToLine),
                 Some(GoToSymbol),
                 Some(GoToDefinition),
+                Some(GoToDeclaration),
+                Some(GoToImplementation),
             ],
         ),
         // 全屏在「窗口」菜单中（系统的标准项）。

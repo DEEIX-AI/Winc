@@ -39,6 +39,48 @@ impl App {
         true
     }
 
+    /// 当前标签是差异时，在光标处转到上层声明，返回真；不是差异时返回假。
+    pub(in crate::app) fn navigate_declaration_in_diff(&mut self) -> bool {
+        if self.combined_active() {
+            self.in_combined_current(App::navigate_declaration_in_diff);
+            return true;
+        }
+        let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) else {
+            return false;
+        };
+        let on_file = view.new.path.is_some()
+            && (view.editing || view.read_caret().is_some_and(|(side, _)| side == RIGHT));
+        if on_file && self.in_diff_navigation(App::go_to_declaration).is_some() {
+            return true;
+        }
+        if let Some((name, _)) = self.diff_read_name() {
+            self.flash(t!("editor-declaration-not-found", name = name.as_str()));
+        }
+        true
+    }
+
+    /// 当前标签是差异时，在光标处转到实现，返回真；不是差异时返回假。
+    ///
+    /// 光标在右侧的工作区文件中时委托给源文档的语言服务器；只读一侧没有语言服务器支持时提示未找到。
+    pub(in crate::app) fn navigate_implementation_in_diff(&mut self) -> bool {
+        if self.combined_active() {
+            self.in_combined_current(App::navigate_implementation_in_diff);
+            return true;
+        }
+        let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) else {
+            return false;
+        };
+        let on_file = view.new.path.is_some()
+            && (view.editing || view.read_caret().is_some_and(|(side, _)| side == RIGHT));
+        if on_file && self.in_diff_navigation(App::go_to_implementation).is_some() {
+            return true;
+        }
+        if let Some((name, _)) = self.diff_read_name() {
+            self.flash(t!("editor-implementation-not-found", name = name.as_str()));
+        }
+        true
+    }
+
     /// 以差异右侧文件的文档为当前文档运行 `f`（转到定义、查找用法，及其后到达的结果）。右侧不是
     /// 工作区中的文件，或光标在左侧时不运行，返回 `None`。
     ///

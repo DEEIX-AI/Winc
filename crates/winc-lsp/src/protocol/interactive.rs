@@ -11,6 +11,8 @@ pub struct InteractiveOptions {
     pub range_formatting: bool,
     /// 是否支持文档符号。
     pub symbols: bool,
+    /// 是否支持代码镜头（`textDocument/codeLens`）。
+    pub code_lens: bool,
     /// 是否支持重命名。
     pub rename: bool,
     /// 是否可以先验证重命名位置。
@@ -137,6 +139,17 @@ impl InlayHint {
     pub fn resolvable(&self) -> bool {
         self.original.is_some()
     }
+}
+
+/// 代码镜头的一项：记录所在范围、是否为实现入口，以及可选的命令标题。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeLens {
+    /// 镜头对应的代码范围。
+    pub range: Range,
+    /// 是否由 `data.implementations == true` 或命令标题指明为实现入口。
+    pub implementations: bool,
+    /// 可选的命令标题。
+    pub title: Option<String>,
 }
 
 /// 签名帮助使用的触发字符。
@@ -317,6 +330,7 @@ pub(super) fn options(caps: Value<'_>, provider: impl Fn(&str) -> bool) -> Inter
         formatting: provider("documentFormattingProvider"),
         range_formatting: provider("documentRangeFormattingProvider"),
         symbols: provider("documentSymbolProvider"),
+        code_lens: provider("codeLensProvider"),
         rename: provider("renameProvider"),
         prepare_rename: caps
             .field("renameProvider")
@@ -602,6 +616,8 @@ pub enum InteractiveRequest {
     Format(Formatting),
     /// 读取文档符号。
     Symbols,
+    /// 读取文档代码镜头。
+    CodeLens,
     /// 验证改名位置。
     PrepareRename(Position),
     /// 查找该位置的符号在文档内的各处出现。
@@ -647,6 +663,8 @@ pub enum InteractiveResponse {
     Format(Vec<TextEdit>),
     /// 文档符号。
     Symbols(Vec<DocumentSymbol>),
+    /// 文档代码镜头。
+    CodeLens(Vec<CodeLens>),
     /// 服务器认可的改名位置。
     PrepareRename(Option<RenameTarget>),
     /// 同一符号在文档内各处出现的范围。
@@ -686,6 +704,8 @@ pub(crate) enum InteractiveKind {
     Format,
     /// 文档符号。
     Symbols,
+    /// 文档代码镜头。
+    CodeLens,
     /// 改名位置。
     PrepareRename,
     /// 符号的各处出现。
@@ -721,6 +741,7 @@ impl InteractiveRequest {
         match self {
             Self::Format(_) => K::Format,
             Self::Symbols => K::Symbols,
+            Self::CodeLens => K::CodeLens,
             Self::PrepareRename(_) => K::PrepareRename,
             Self::Highlights(_) => K::Highlights,
             Self::Rename { .. } => K::Rename,
@@ -743,6 +764,7 @@ impl InteractiveRequest {
             Self::Format(options) if options.range.is_some() => caps.range_formatting,
             Self::Format(_) => caps.formatting,
             Self::Symbols => caps.symbols,
+            Self::CodeLens => caps.code_lens,
             Self::PrepareRename(_) => caps.prepare_rename,
             Self::Highlights(_) => caps.highlights,
             Self::Rename { .. } => caps.rename,
@@ -773,6 +795,8 @@ pub(crate) fn interactive_response(
     Some(match kind {
         K::Format => R::Format(text_edits(value)?),
         K::Symbols => R::Symbols(symbols(value)?),
+        K::CodeLens if value.is_null() => R::CodeLens(Vec::new()),
+        K::CodeLens => R::CodeLens(value.array()?.filter_map(code_lens).collect()),
         K::PrepareRename if value.is_null() => R::PrepareRename(None),
         K::PrepareRename => R::PrepareRename(Some(prepare_rename(value)?)),
         K::Highlights => R::Highlights(highlights(value)?),
@@ -805,6 +829,27 @@ fn report(value: Value<'_>) -> Option<DiagnosticReport> {
         }),
         _ => None,
     }
+}
+
+/// 解码单个代码镜头。支持 `java-analyzer` 的 `data.implementations == true` 及标准命令标题。
+fn code_lens(value: Value<'_>) -> Option<CodeLens> {
+    let range = super::range(value.field("range")?)?;
+    let title = value
+        .field("command")
+        .and_then(|cmd| cmd.field("title"))
+        .and_then(Value::text);
+    let data_impl = value
+        .field("data")
+        .and_then(|data| data.field("implementations"))
+        .is_some_and(Value::is_true);
+    let title_impl = title
+        .as_deref()
+        .is_some_and(|t| t.to_ascii_lowercase().contains("implementation"));
+    Some(CodeLens {
+        range,
+        implementations: data_impl || title_impl,
+        title,
+    })
 }
 
 /// 解码一个内联提示；标签为空或无法解码时返回 `None`。带 `data` 的提示保留原文，供获取详情。
