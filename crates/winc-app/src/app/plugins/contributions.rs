@@ -6,7 +6,7 @@ use winc_syntax::FileAssociations;
 
 use super::dialogs::PluginDialog;
 use super::platforms::matches_platform;
-use super::requires::{Needs, needs};
+use super::requires::{Needs, Requires, needs, required};
 use super::shortcuts::Shortcuts;
 use super::snippets::{CatalogSnippets, SnippetIndex};
 use super::syntax::{CatalogSyntax, SyntaxPlan, WindowLanguages, collect_languages};
@@ -15,7 +15,7 @@ use crate::theme::ThemeEntry;
 
 /// 各语言的插件工具：适用的系统、工具、来源插件的名称、插件指定的存放程序的目录，以及插件
 /// 需要的程序。
-type ToolTable<T> = BTreeMap<&'static str, Vec<(Platforms, T, Arc<str>, Bins, Needs)>>;
+type ToolTable<T> = BTreeMap<&'static str, Vec<(Platforms, T, Arc<str>, Bins, Requires)>>;
 
 /// 插件指定的存放程序的目录（`localBin`），没有指定时为 `None`。
 pub(in crate::app) type Bins = Option<Arc<[String]>>;
@@ -97,8 +97,8 @@ pub(crate) struct PluginCommand {
     pub(in crate::app) plugin_dir: Option<PathBuf>,
     /// `${file:nearest:<name>}` 引用的名称，运行前在后台查找。
     pub(in crate::app) nearest: Vec<String>,
-    /// 插件和命令需要的程序，设置引用已代入，运行前在后台查找。
-    pub(in crate::app) needs: Needs,
+    /// 插件和命令需要的程序及引用的设置的当前值，运行前在后台查找。
+    pub(in crate::app) required: Requires,
     /// 查找需要的程序时先于 `PATH` 查看的目录：插件各工具 `localBin` 的合集。
     pub(in crate::app) bins: Bins,
     /// 命令的显示条件，清单中没有写 `when` 时为 `None`。
@@ -145,7 +145,7 @@ fn repeated(field: &str, target: &str) -> String {
 fn insert_tool<T>(
     map: &mut ToolTable<T>,
     id: &'static str,
-    (platforms, bins, needs): (Platforms, Bins, Needs),
+    (platforms, bins, needs): (Platforms, Bins, Requires),
     value: T,
     source: Arc<str>,
 ) -> Result<(), bool> {
@@ -177,7 +177,11 @@ fn tool_on<'a, T>(
 }
 
 /// 返回插件为语言 `id` 在 `platform` 上的工具指定的存放程序的目录，以及插件需要的程序。
-fn place_on<T>(map: &ToolTable<T>, id: &str, platform: Option<Platform>) -> Option<(Bins, Needs)> {
+fn place_on<T>(
+    map: &ToolTable<T>,
+    id: &str,
+    platform: Option<Platform>,
+) -> Option<(Bins, Requires)> {
     let entries = map.get(id)?;
     let entry = entries
         .iter()
@@ -346,7 +350,7 @@ impl CommandFrom<'_> {
                 .collect::<std::collections::BTreeSet<_>>()
                 .into_iter()
                 .collect(),
-            needs: needs(
+            required: required(
                 &plugin::merged(&self.plugin.requires, &command.requires),
                 self.values,
             ),
@@ -457,7 +461,7 @@ impl Contributions {
                 }
             }
             let (values, arguments) = setting_values(plugin, saved);
-            let plugin_needs = needs(&plugin.requires, &values);
+            let plugin_needs = required(&plugin.requires, &values);
             let bins = plugin_bins(plugin);
             let rememberable: Vec<_> = plugin
                 .inputs
@@ -765,7 +769,8 @@ impl App {
         language: &str,
         path: Option<&Path>,
     ) -> Option<Needs> {
-        Some(self.plugin_tool_place_at(task, language, path)?.1)
+        let required = self.plugin_tool_place_at(task, language, path)?.1;
+        Some(needs(&required, program_platform(path)))
     }
 
     fn plugin_tool_place_at(
@@ -773,7 +778,7 @@ impl App {
         task: Task,
         language: &str,
         path: Option<&Path>,
-    ) -> Option<(Bins, Needs)> {
+    ) -> Option<(Bins, Requires)> {
         let active = self.contributions()?;
         let platform = program_platform(path);
         match task {
@@ -831,10 +836,11 @@ impl App {
         id: &str,
         path: Option<&Path>,
     ) -> Option<Needs> {
-        Some(self.plugin_lsp_place_at(id, path)?.1)
+        let required = self.plugin_lsp_place_at(id, path)?.1;
+        Some(needs(&required, program_platform(path)))
     }
 
-    fn plugin_lsp_place_at(&self, id: &str, path: Option<&Path>) -> Option<(Bins, Needs)> {
+    fn plugin_lsp_place_at(&self, id: &str, path: Option<&Path>) -> Option<(Bins, Requires)> {
         if self.config.lsp_commands.contains_key(id) {
             return None;
         }

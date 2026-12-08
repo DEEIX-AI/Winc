@@ -114,8 +114,9 @@ impl App {
                 )
             })
             .collect();
+        let platform = program_platform(self.editor.root());
         let mut unique: Vec<Need> = Vec::new();
-        for need in needs(&list, &values).iter() {
+        for need in needs(&required(&list, &values), platform).iter() {
             if !unique.iter().any(|item| item.wanted == need.wanted) {
                 unique.push(need.clone());
             }

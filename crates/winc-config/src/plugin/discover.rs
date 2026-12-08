@@ -101,6 +101,63 @@ impl SystemList {
 
 type ParseList = Result<SystemList, Issue>;
 
+/// 一个可以按系统分别给出的非空字符串。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SystemText {
+    /// 系统名称或 `default` 及其值。直接写成字符串时只有 `default` 一项。
+    listed: Vec<(String, String)>,
+}
+
+impl SystemText {
+    /// 返回在系统 `platform` 上使用的值：该系统自己的值，没有时为 `default` 的值。系统未知时
+    /// 使用 `default` 的值。
+    pub fn on(&self, platform: Option<Platform>) -> Option<&str> {
+        let find = |key: &str| self.listed.iter().find(|(name, _)| name == key);
+        let own = platform.and_then(|platform| find(platform.key()));
+        own.or_else(|| find("default"))
+            .map(|(_, text)| text.as_str())
+    }
+
+    /// 读取字符串或按系统取值的对象，`valid` 检查每个值，`reason` 给出不合格的原因。问题的
+    /// 位置相对于该值。
+    pub(super) fn parse(
+        value: &Json,
+        valid: fn(&str) -> bool,
+        reason: fn(String) -> Reason,
+    ) -> Result<Self, Issue> {
+        let text = |item: &Json| -> Result<String, Issue> {
+            let text = (item.as_str())
+                .filter(|text| !text.is_empty())
+                .ok_or(Issue::from(Reason::Type(Expected::Text)))?;
+            if !valid(text) {
+                return Err(reason(text.to_owned()).into());
+            }
+            Ok(text.to_owned())
+        };
+        let Some(object) = value.as_object() else {
+            if value.as_str().is_none() {
+                return Err(Reason::Type(Expected::StringOrObject).into());
+            }
+            return Ok(Self {
+                listed: vec![("default".to_owned(), text(value)?)],
+            });
+        };
+        if object.is_empty() {
+            return Err(Reason::Empty.into());
+        }
+        let mut listed = Vec::with_capacity(object.len());
+        for (key, item) in object {
+            if !PLATFORM_VALUE_KEYS.contains(&key.as_str()) {
+                return Err(Issue::from(Reason::BadPlatformKey(key.clone()))
+                    .at(key)
+                    .on_key());
+            }
+            listed.push((key.clone(), text(item).map_err(|issue| issue.at(key))?));
+        }
+        Ok(Self { listed })
+    }
+}
+
 /// 选项的候选值从哪里找。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Discover {

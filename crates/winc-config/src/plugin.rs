@@ -43,7 +43,7 @@ pub use dialogs::{
 };
 pub use discover::{
     Browse, Discover, MAX_CHOICE_CHARS, MAX_DISCOVER_PATTERNS, MAX_DISCOVERED, SystemList,
-    glob_matches, parse_discovered_line,
+    SystemText, glob_matches, parse_discovered_line,
 };
 pub use git::{PluginGitUrlError, valid_git_url, validate_git_url};
 pub use icons::BUILTIN_ICONS;

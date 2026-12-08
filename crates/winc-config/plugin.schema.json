@@ -195,9 +195,11 @@
           "pattern": "^(?:(?!\\.\\.?$)[\\p{Alphabetic}\\p{N}._+-]+|\\$\\{setting:[A-Za-z][A-Za-z0-9._-]*\\})$"
         },
         "fallback": {
-          "description": "Program name of letters, digits, '.', '_', '-' and '+' looked up when the referenced setting is empty. Only with a ${setting:<key>} program. Without it an empty setting needs nothing.",
-          "type": "string",
-          "pattern": "^(?!\\.\\.?$)[\\p{Alphabetic}\\p{N}._+-]+$"
+          "description": "Program name of letters, digits, '.', '_', '-' and '+' looked up when the referenced setting is empty. Only with a ${setting:<key>} program. An object gives a name per system. Without it an empty setting needs nothing.",
+          "anyOf": [
+            { "$ref": "#/$defs/programName" },
+            { "$ref": "#/$defs/platformProgram" }
+          ]
         },
         "message": {
           "description": "Explanation shown on the plugin page, and in the notice when the program is missing.",
@@ -215,6 +217,22 @@
           "type": "string",
           "pattern": "^https://[^\\s/?#@]+(?:[/?#]\\S*)?$"
         }
+      }
+    },
+    "programName": {
+      "type": "string",
+      "pattern": "^(?!\\.\\.?$)[\\p{Alphabetic}\\p{N}._+-]+$"
+    },
+    "platformProgram": {
+      "description": "Program name per system. A system without its own key uses default.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "macos": { "$ref": "#/$defs/programName" },
+        "linux": { "$ref": "#/$defs/programName" },
+        "windows": { "$ref": "#/$defs/programName" },
+        "default": { "$ref": "#/$defs/programName" }
       }
     },
     "contributes": {

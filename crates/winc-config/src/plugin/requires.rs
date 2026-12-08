@@ -5,9 +5,12 @@
 
 use crate::Json;
 
+use super::discover::SystemText;
 use super::issue::{Expected, Issue, Reason, optional_text, text, unknown_keys};
 use super::keys::REQUIREMENT_FIELDS;
-use super::{Setting, SettingType, check_global_path, permissions, valid_git_url, valid_key};
+use super::{
+    Platform, Setting, SettingType, check_global_path, permissions, valid_git_url, valid_key,
+};
 
 /// 一个 `requires` 列表最多的项数。
 pub const MAX_REQUIREMENTS: usize = 16;
@@ -22,8 +25,8 @@ pub struct Requirement {
     pub program: String,
     /// `program` 引用的设置的键，`program` 是程序名时为 `None`。
     pub setting: Option<String>,
-    /// 引用的设置为空时查找的程序名。
-    pub fallback: Option<String>,
+    /// 引用的设置为空时查找的程序名，可以按系统分别给出。
+    pub fallback: Option<SystemText>,
     /// 找不到程序时显示的说明，可以引用翻译表。
     pub message: Option<String>,
     /// 安装或帮助页面的 `https://` 地址。
@@ -49,23 +52,32 @@ impl Wanted {
 }
 
 impl Requirement {
-    /// 返回要查找的对象。`value` 返回设置的当前值，只对引用设置的项调用。设置为空且没有
-    /// `fallback` 时无需查找，返回 `None`。
-    pub fn wanted<'a>(&self, value: impl FnOnce(&str) -> Option<&'a str>) -> Option<Wanted> {
+    /// 返回在系统 `platform` 的主机上要查找的对象。`value` 返回设置的当前值，只对引用设置的项
+    /// 调用。设置为空时查找 [`Requirement::unset`]，没有时无需查找，返回 `None`。
+    pub fn wanted<'a>(
+        &self,
+        value: impl FnOnce(&str) -> Option<&'a str>,
+        platform: Option<Platform>,
+    ) -> Option<Wanted> {
         match &self.setting {
             None => Some(Wanted::Program(self.program.clone())),
-            Some(key) => setting_program(value(key).unwrap_or_default(), self.fallback.as_deref()),
+            Some(key) => setting_program(value(key).unwrap_or_default(), self.unset(platform)),
         }
+    }
+
+    /// 返回引用的设置为空时在系统 `platform` 上查找的程序：`fallback` 在该系统上的值。
+    pub fn unset(&self, platform: Option<Platform>) -> Option<&str> {
+        self.fallback.as_ref()?.on(platform)
     }
 }
 
-/// 把设置中给出的程序 `value` 换成查找的对象：程序名按名称查找，其余按路径检查。值为空时查找
-/// `fallback`，没有 `fallback` 时返回 `None`。
-pub fn setting_program(value: &str, fallback: Option<&str>) -> Option<Wanted> {
-    let value = value.trim();
-    if value.is_empty() {
-        return fallback.map(|name| Wanted::Program(name.to_owned()));
-    }
+/// 把设置中给出的程序 `value` 换成查找的对象：程序名按名称查找，其余按路径检查。值为空时按
+/// 同样的规则查找 `unset`，没有 `unset` 时返回 `None`。
+pub fn setting_program(value: &str, unset: Option<&str>) -> Option<Wanted> {
+    let value = match value.trim() {
+        "" => unset?.trim(),
+        value => value,
+    };
     Some(if permissions::valid_name(value) {
         Wanted::Program(value.to_owned())
     } else {
@@ -168,16 +180,15 @@ fn parse(item: &Json, settings: &[Setting]) -> Result<Requirement, Issue> {
     } else {
         return Err(at(Reason::BadProgram(program), "program"));
     };
-    let fallback = optional_text(item, "fallback")?;
-    if let Some(fallback) = &fallback {
-        if setting.is_none() {
-            return Err(Issue::from(Reason::FallbackNeedsSetting)
-                .at("fallback")
-                .on_key());
-        }
-        if !permissions::valid_name(fallback) {
-            return Err(at(Reason::BadProgram(fallback.clone()), "fallback"));
-        }
+    let fallback = item.get("fallback").map(|value| {
+        SystemText::parse(value, permissions::valid_name, Reason::BadProgram)
+            .map_err(|issue| issue.at("fallback"))
+    });
+    let fallback = fallback.transpose()?;
+    if fallback.is_some() && setting.is_none() {
+        return Err(Issue::from(Reason::FallbackNeedsSetting)
+            .at("fallback")
+            .on_key());
     }
     let message = optional_text(item, "message")?;
     if message

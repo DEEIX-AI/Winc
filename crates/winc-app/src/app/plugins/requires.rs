@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use winc_config::plugin::{Requirement, Wanted};
+use winc_config::plugin::{Platform, Requirement, Wanted};
 use winc_editor::format::{Formatter, ProgramDirs, ToolPlace};
 
 use super::*;
@@ -28,16 +28,46 @@ pub(crate) struct Need {
 /// 一组需要的程序。
 pub(in crate::app) type Needs = Arc<[Need]>;
 
-/// 按设置值 `values` 把需要的程序换成查找的对象。引用的设置为空且没有 `fallback` 的项无需查找，
-/// 不在结果中。
-pub(in crate::app) fn needs(requires: &[Requirement], values: &BTreeMap<String, String>) -> Needs {
-    let found = requires.iter().filter_map(|requirement| {
-        Some(Need {
-            wanted: requirement.wanted(|key| values.get(key).map(String::as_str))?,
-            message: requirement.message.clone(),
-            url: requirement.url.clone(),
+/// 一项需要的程序及其引用的设置的当前值，查找前按运行主机的系统换成 [`Need`]。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Required {
+    requirement: Requirement,
+    /// `program` 引用的设置的当前值，`program` 是程序名时为空文字。
+    value: String,
+}
+
+/// 插件和命令需要的程序，见 [`Required`]。
+pub(in crate::app) type Requires = Arc<[Required]>;
+
+/// 记下需要的程序 `requires` 引用的设置在 `values` 中的当前值。
+pub(in crate::app) fn required(
+    requires: &[Requirement],
+    values: &BTreeMap<String, String>,
+) -> Requires {
+    let value = |requirement: &Requirement| match &requirement.setting {
+        Some(key) => values.get(key).cloned().unwrap_or_default(),
+        None => String::new(),
+    };
+    (requires.iter())
+        .map(|requirement| Required {
+            requirement: requirement.clone(),
+            value: value(requirement),
         })
-    });
+        .collect()
+}
+
+/// 把需要的程序换成在系统 `platform` 的主机上查找的对象。引用的设置为空、在该系统上又没有
+/// 可查找的程序的项无需查找，不在结果中。
+pub(in crate::app) fn needs(requires: &[Required], platform: Option<Platform>) -> Needs {
+    let found = requires
+        .iter()
+        .filter_map(|Required { requirement, value }| {
+            Some(Need {
+                wanted: requirement.wanted(|_| Some(value), platform)?,
+                message: requirement.message.clone(),
+                url: requirement.url.clone(),
+            })
+        });
     found.collect()
 }
 
@@ -222,7 +252,11 @@ impl App {
         target: PluginTarget<'_>,
         resume: Resume,
     ) -> Result<(), bool> {
-        if command.needs.is_empty() {
+        let needs = needs(
+            &command.required,
+            self.plugin_command_context_at(target).platform(),
+        );
+        if needs.is_empty() {
             return Ok(());
         }
         let Some((place, dir)) = self.plugin_command_host(command, target) else {
@@ -239,7 +273,7 @@ impl App {
             request,
         });
         let formatter = self.format.formatter.clone();
-        let (needs, bins) = (Arc::clone(&command.needs), command.bins.clone());
+        let bins = command.bins.clone();
         let work = move || {
             let dirs = bins
                 .as_deref()

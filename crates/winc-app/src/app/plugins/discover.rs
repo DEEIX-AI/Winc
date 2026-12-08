@@ -448,10 +448,7 @@ impl App {
             .as_ref()
             .map_or(&[][..], |d| d.path.on(platform));
         let named = |requirement: &&&Requirement| {
-            let name = requirement
-                .fallback
-                .as_deref()
-                .unwrap_or(&requirement.program);
+            let name = requirement.unset(platform).unwrap_or(&requirement.program);
             patterns
                 .iter()
                 .any(|pattern| plugin::glob_matches(pattern, name, false))
@@ -459,7 +456,7 @@ impl App {
         let found = (listed.iter())
             .find(|requirement| requirement.setting.as_deref() == Some(followed))
             .or_else(|| listed.iter().find(named));
-        let wanted = found.and_then(|requirement| requirement.wanted(|_| Some("")));
+        let wanted = found.and_then(|requirement| requirement.wanted(|_| Some(""), platform));
         Need {
             wanted: wanted.unwrap_or_else(|| Wanted::Program(spec.title.clone())),
             message: found.and_then(|requirement| requirement.message.clone()),
