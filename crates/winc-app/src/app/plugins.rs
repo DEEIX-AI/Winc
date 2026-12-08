@@ -19,6 +19,7 @@ mod community;
 mod confirm;
 mod contributions;
 pub(crate) mod dialogs;
+pub(in crate::app) mod discover;
 mod docs;
 mod editor_defaults;
 mod git;
@@ -63,6 +64,7 @@ pub(crate) use community::{
 use contributions::Contributions;
 pub(crate) use contributions::PluginCommand;
 pub(in crate::app) use contributions::{Bins, lsp_commands_for};
+pub(crate) use discover::choice_text;
 pub use docs::PluginDocEvent;
 #[cfg(test)]
 pub(crate) use docs::{MAX_DOC_BYTES, MAX_OVERVIEW_BYTES};
@@ -372,6 +374,8 @@ pub(crate) struct Plugins {
     user_snippets: user_snippets::UserSnippets,
     /// 本窗口中用户为各语言切换的自动换行，键为语言标识。
     wraps: BTreeMap<&'static str, bool>,
+    /// 打开着的带 `discover` 的选项菜单及其查找。
+    discover: Option<Box<discover::DiscoverMenu>>,
 }
 
 impl Plugins {

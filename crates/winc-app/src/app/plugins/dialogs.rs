@@ -253,7 +253,7 @@ pub(super) fn collect<'a>(
     (dialogs, dialog_ids)
 }
 
-fn setting_to_input(setting: &plugin::Setting) -> Input {
+pub(super) fn setting_to_input(setting: &plugin::Setting) -> Input {
     let kind = match setting.kind {
         SettingType::String => InputType::Text,
         SettingType::Boolean => InputType::Boolean,
@@ -637,7 +637,7 @@ impl App {
                 lines: field_lines(field),
                 hidden: field.hidden,
                 has_description: !field.spec.description.is_empty(),
-                has_error: field.visible_error().is_some(),
+                has_error: field.visible_error().is_some() || field.missing.is_some(),
                 button_width: match &field.kind {
                     PluginFieldKind::Button { label, .. } => Some(button_width(label)),
                     _ => None,

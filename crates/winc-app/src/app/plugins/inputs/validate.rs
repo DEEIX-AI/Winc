@@ -87,7 +87,10 @@ pub(in crate::app) fn format_remembered_value(spec: &Input, value: &Json) -> Str
             let labels: Vec<_> = picked.iter().map(|item| spec.label_for(item)).collect();
             labels.join(t!("settings-list-separator"))
         }
-        (_, Json::String(text)) => spec.label_for(text).to_owned(),
+        (_, Json::String(text)) => {
+            let label = spec.label_for(text);
+            crate::app::plugins::choice_text(spec, label).to_owned()
+        }
         _ => plugin::setting_text(value),
     }
 }
@@ -241,7 +244,7 @@ pub(in crate::app) fn validate_raw(
             folder: None,
         }),
         InputType::Choice => {
-            if !spec.options.iter().any(|option| option == choice) {
+            if !spec.offers(choice) {
                 return Err(t!("settings-plugin-input-error-choice").to_owned());
             }
             Ok(ResolvedInput {

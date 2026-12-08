@@ -64,7 +64,7 @@ impl PluginInputField {
             lines: super::dialogs::field_lines(self),
             hidden: false,
             has_description: !self.spec.description.is_empty(),
-            has_error: self.visible_error().is_some(),
+            has_error: self.visible_error().is_some() || self.missing.is_some(),
             button_width: None,
             check_left: choose,
         }

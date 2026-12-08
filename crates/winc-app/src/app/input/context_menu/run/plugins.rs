@@ -47,11 +47,11 @@ impl App {
             MenuTarget::Plugin(path) => self.run_plugin_menu_command(command, path),
             MenuTarget::CommunityPlugin(index) => self.run_community_plugin_command(command, index),
             MenuTarget::PluginChoice(row) => self.run_plugin_choice_command(command, row),
-            MenuTarget::PluginInputChoice(field) => {
-                if let MenuCommand::PluginChoice(index) = command {
-                    self.choose_plugin_input_option(field, index);
-                }
-            }
+            MenuTarget::PluginInputChoice(field) => match command {
+                MenuCommand::PluginChoice(index) => self.choose_plugin_input_option(field, index),
+                MenuCommand::PluginPick(index) => self.run_discover_pick(index),
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -60,6 +60,9 @@ impl App {
         &self,
         target: &MenuTarget,
     ) -> Vec<MenuEntry> {
+        if let Some(entries) = self.discover_menu_entries(target) {
+            return entries;
+        }
         let count = match target {
             MenuTarget::PluginChoice(row) => self
                 .plugin_setting(*row)
@@ -79,8 +82,10 @@ impl App {
     }
 
     fn run_plugin_choice_command(&mut self, command: MenuCommand, row: Setting) {
-        if let MenuCommand::PluginChoice(index) = command {
-            self.choose_plugin_value(row, index);
+        match command {
+            MenuCommand::PluginChoice(index) => self.choose_plugin_value(row, index),
+            MenuCommand::PluginPick(index) => self.run_discover_pick(index),
+            _ => {}
         }
     }
 }

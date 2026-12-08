@@ -44,6 +44,8 @@ pub enum PluginInputPart {
     Confirm,
     /// 对话框模式底部的自定义按钮，按从左到右排列。
     FooterButton(usize),
+    /// 第 `usize` 个字段下方提示所需程序的一行，点击时打开安装页面。
+    Link(usize),
 }
 
 /// 单个字段在内容区中的几何信息。
@@ -543,6 +545,9 @@ impl PluginInputLayout {
                 }
                 if row.control.contains(x, y) {
                     return Some(PluginInputPart::Field(index));
+                }
+                if row.error.is_some_and(|rect| rect.contains(x, y)) {
+                    return Some(PluginInputPart::Link(index));
                 }
             }
         }

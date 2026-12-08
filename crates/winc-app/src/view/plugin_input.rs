@@ -7,6 +7,7 @@ use winc_i18n::t;
 use super::*;
 use crate::app::plugins::dialogs::DialogFooterAction;
 use crate::app::plugins::inputs::{PluginFieldKind, PluginInputMode};
+use crate::app::plugins::requires::missing_text;
 use crate::layout::{PluginInputLayout, PluginInputPart};
 use crate::theme::{SETTINGS_SWITCH_H, SETTINGS_SWITCH_W};
 
@@ -310,6 +311,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
             card,
             RADIUS_ROW + 2.0,
         ),
+        PluginInputPart::Link(_) => (None, card, RADIUS_ROW + 2.0),
         PluginInputPart::Cancel => (Some(layout.cancel), card, RADIUS_ROW + 2.0),
         PluginInputPart::Confirm => (Some(layout.confirm), card, RADIUS_ROW + 2.0),
         PluginInputPart::FooterButton(index) => (
@@ -392,7 +394,8 @@ fn draw_field_row(
         _ => None,
     };
     let checked = field.checked;
-    let choice = field.spec.label_for(&field.choice).to_owned();
+    let label = field.spec.label_for(&field.choice);
+    let choice = crate::app::plugins::choice_text(&field.spec, label).to_owned();
     let flags: Vec<(String, bool)> = (field.spec.options.iter().enumerate())
         .filter(|_| kind == InputType::Flags)
         .map(|(i, option)| {
@@ -402,6 +405,7 @@ fn draw_field_row(
         .collect();
     let error = field.visible_error().map(str::to_owned);
     let has_error = error.is_some();
+    let missing = (field.missing.as_ref()).map(|need| (missing_text(need), need.url.is_some()));
     let focused = app.focus == crate::app::Focus::PluginInput
         && focus == PluginInputPart::Field(index)
         && !field.disabled;
@@ -522,6 +526,12 @@ fn draw_field_row(
         if let (Some(rect), Some(message)) = (row.error, error.as_deref()) {
             let text = ellipsize(frame, message, app.fonts.ui_small, rect.w);
             ui_text_small(frame, app, rect.x, rect, &text, p.error, clip);
+        } else if let (Some(rect), Some((message, link))) = (row.error, missing) {
+            let link = if link { t!("format-install-link") } else { "" };
+            let room = rect.w - frame.measure(cpui_render::Font::ui(app.fonts.ui_small), link);
+            let text = ellipsize(frame, &message, app.fonts.ui_small, (room - 8.0).max(0.0));
+            let end = ui_text_small(frame, app, rect.x, rect, &text, p.warning, clip);
+            ui_text_small(frame, app, end + 8.0, rect, link, p.accent, clip);
         }
         if let Some(rect) = row.description {
             let text = ellipsize(frame, &description, app.fonts.ui_small, rect.w);

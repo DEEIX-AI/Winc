@@ -751,6 +751,7 @@ impl App {
             _ => return,
         };
         self.settings.selected = setting;
+        self.start_discover(&target);
         self.open_context_menu(target, menu_below(anchor));
     }
 

@@ -118,6 +118,8 @@ pub(crate) enum RequiresFound {
     Command(u64, Option<Need>),
     /// 插件页列出的程序：请求编号，以及各项是否找到。
     Page(u64, Vec<Option<bool>>),
+    /// 带 `discover` 的选项菜单查找到的一部分。
+    Discover(super::discover::DiscoverFound),
 }
 
 /// 一个窗口中查找需要的程序的状态。
@@ -215,6 +217,10 @@ impl App {
             RequiresFound::Command(request, missing) => (request, missing),
             RequiresFound::Page(request, found) => {
                 self.plugin_page_requires_found(request, found);
+                return false;
+            }
+            RequiresFound::Discover(found) => {
+                self.receive_discovered(found);
                 return false;
             }
         };

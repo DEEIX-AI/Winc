@@ -277,7 +277,13 @@ impl App {
         if spec.kind == plugin::SettingType::Choice
             && let Some(text) = value.as_str()
         {
-            return Some(spec.label_for(text).to_owned());
+            let auto = spec.discover.is_some() && text.is_empty();
+            let label = if auto {
+                t!("settings-plugin-choice-auto")
+            } else {
+                spec.label_for(text)
+            };
+            return Some(label.to_owned());
         }
         Some(plugin::setting_text(value))
     }
@@ -532,7 +538,9 @@ impl App {
         let Some((_, setting)) = self.plugin_setting(row) else {
             return;
         };
-        match setting.parse_input(&text) {
+        let choice =
+            (setting.kind == plugin::SettingType::Choice).then(|| Json::String(text.clone()));
+        match choice.map_or_else(|| setting.parse_input(&text), Ok) {
             Ok(value) => {
                 self.settings.error = None;
                 self.set_plugin_value(row, value);

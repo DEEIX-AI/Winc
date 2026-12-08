@@ -827,6 +827,7 @@ impl App {
         }
         self.track_navigation();
         self.check_lsp_rename();
+        self.discover_tick();
 
         if self.status.until.is_some_and(|t| now >= t) {
             self.status.message = None;

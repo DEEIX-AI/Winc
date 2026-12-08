@@ -170,6 +170,7 @@ impl App {
             crate::app::editor::format::task_commands(&self.config, task).get(id)
         });
         Some(match command {
+            MenuCommand::PluginPick(index) => return self.discover_checked(index),
             MenuCommand::SkipOnSave(i) => self.editor.languages().get(i).is_some_and(|l| {
                 self.config
                     .format_on_save_exclude

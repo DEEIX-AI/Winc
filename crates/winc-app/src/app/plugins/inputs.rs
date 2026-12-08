@@ -742,6 +742,9 @@ impl App {
         let Some(dialog) = self.overlays.plugin_input.as_mut() else {
             return;
         };
+        if (dialog.fields.get(field_index)).is_some_and(|f| f.spec.kind == InputType::Choice) {
+            return self.choose_plugin_input_value(field_index, &path.to_string_lossy());
+        }
         let base_dir = dialog.base_dir.clone();
         let project = dialog.project.clone();
         if let Some(field) = dialog.fields.get_mut(field_index) {
@@ -768,14 +771,22 @@ impl App {
         field_index: usize,
         option_index: usize,
     ) {
+        let option = (self.overlays.plugin_input.as_ref())
+            .and_then(|dialog| dialog.fields.get(field_index))
+            .and_then(|field| field.spec.options.get(option_index).cloned());
+        if let Some(option) = option {
+            self.choose_plugin_input_value(field_index, &option);
+        }
+    }
+
+    /// 把选项字段的值设为 `value`。
+    pub(in crate::app) fn choose_plugin_input_value(&mut self, field_index: usize, value: &str) {
         let Some(dialog) = self.overlays.plugin_input.as_mut() else {
             return;
         };
         let base_dir = dialog.base_dir.clone();
-        if let Some(field) = dialog.fields.get_mut(field_index)
-            && let Some(option) = field.spec.options.get(option_index).cloned()
-        {
-            field.choice = option;
+        if let Some(field) = dialog.fields.get_mut(field_index) {
+            (field.choice, field.missing) = (value.to_owned(), None);
             field.show_error = true;
             validate_field(field, base_dir.as_deref());
         }
@@ -788,10 +799,9 @@ impl App {
         let Some(row) = layout.rows.get(field_index) else {
             return;
         };
-        self.open_context_menu(
-            MenuTarget::PluginInputChoice(field_index),
-            menu_below(row.control),
-        );
+        let target = MenuTarget::PluginInputChoice(field_index);
+        self.start_discover(&target);
+        self.open_context_menu(target, menu_below(row.control));
     }
 
     /// 处理插件输入对话框打开时的键盘按键。
@@ -859,6 +869,7 @@ impl App {
                 }
                 self.browse_plugin_input(index);
             }
+            PluginInputPart::Link(index) => self.open_missing_link(index),
             PluginInputPart::Field(index)
                 if (self.overlays.plugin_input.as_ref())
                     .and_then(|d| d.fields.get(index))

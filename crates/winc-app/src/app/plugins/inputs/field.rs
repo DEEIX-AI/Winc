@@ -55,6 +55,8 @@ pub(crate) struct PluginInputField {
     pub(crate) hidden: bool,
     /// 是否不可编辑。系统凭据存储不可用时机密设置不可编辑，不参与焦点切换。
     pub(crate) disabled: bool,
+    /// 带 `discover` 的选项一项也没有找到、值为空且须选择时提示的程序，显示在字段下方。
+    pub(crate) missing: Option<crate::app::plugins::requires::Need>,
 }
 
 impl PluginInputField {
@@ -86,6 +88,7 @@ impl PluginInputField {
             default,
             hidden: false,
             disabled: false,
+            missing: None,
         };
         field.set_value(value.unwrap_or(&Json::Null));
         field

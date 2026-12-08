@@ -391,6 +391,11 @@ impl Input {
         }
     }
 
+    /// 数值、布尔、选项与多选字段的默认值恰为 `${setting:<key>}` 时返回所跟随的设置标识。
+    pub fn default_setting(&self) -> Option<&str> {
+        setting_reference(self.kind, self.default.as_ref()?)
+    }
+
     /// 选项字段可以取文字 `value`：`options` 中的一项。有 `discover` 时还可以是空文字和查找或
     /// 浏览得到的任何不太长的文字。
     pub fn offers(&self, value: &str) -> bool {

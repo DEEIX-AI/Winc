@@ -143,6 +143,22 @@ impl PopupMenu {
         }
     }
 
+    /// 换上第一级菜单的各行：收起子菜单，停留的一行超出范围时取消，正在筛选时按新的各行重新筛选。
+    pub(crate) fn replace_rows(&mut self, rows: Vec<PopupRow>) {
+        self.levels.truncate(1);
+        let level = &mut self.levels[0];
+        level.hover = level
+            .hover
+            .filter(|&row| rows.get(row).is_some_and(PopupRow::selectable));
+        if self.query.is_empty() {
+            level.rows = rows;
+        } else {
+            self.all = Some(rows);
+            let query = std::mem::take(&mut self.query);
+            self.set_query(query);
+        }
+    }
+
     /// 第 `level` 级菜单筛选前的全部行；没有筛选时即该级的各行。
     ///
     /// 菜单的版式（是否留出打勾的一列）按全部行决定，筛选时各行不左右移动。

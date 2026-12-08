@@ -142,6 +142,8 @@ pub enum MenuCommand {
     PluginGrant(usize, bool),
     /// 选择一项插件设置值。
     PluginChoice(usize),
+    /// 带 `discover` 的选项菜单中的一项。
+    PluginPick(usize),
     NewFile,
     NewFolder,
     /// 把一个目录加为窗口的附加目录。
@@ -845,7 +847,9 @@ impl MenuCommand {
             MenuCommand::ShortcutReset => t!("menu-shortcut-reset"),
             MenuCommand::KeymapPreset(preset) => preset.title(),
             MenuCommand::ResetAllShortcuts => t!("menu-shortcuts-reset-all"),
-            MenuCommand::PluginGrant(..) | MenuCommand::PluginChoice(_) => "",
+            MenuCommand::PluginGrant(..)
+            | MenuCommand::PluginChoice(_)
+            | MenuCommand::PluginPick(_) => "",
             MenuCommand::PickPluginFolder => t!("settings-plugin-pick-folder"),
             MenuCommand::PickPluginArchive => t!("settings-plugin-pick-archive"),
             MenuCommand::InstallPluginGit => t!("settings-plugin-install-git"),

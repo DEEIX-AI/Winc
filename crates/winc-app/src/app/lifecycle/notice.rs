@@ -353,7 +353,7 @@ impl App {
     }
 
     /// 执行提示上的按钮 `action` 对应的操作。
-    fn perform_notice_action(&mut self, action: NoticeAction) {
+    pub(in crate::app) fn perform_notice_action(&mut self, action: NoticeAction) {
         match action {
             NoticeAction::EnableLsp(key) => self.enable_lsp(key),
             NoticeAction::ShowOutput(text) => {

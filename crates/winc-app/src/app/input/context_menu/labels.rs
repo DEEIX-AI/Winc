@@ -23,6 +23,7 @@ impl App {
                 let label = self.plugin_grant_label(index, grant);
                 MenuLabel::plain(&label)
             }
+            MenuCommand::PluginPick(index) => self.discover_label(index),
             MenuCommand::PluginChoice(index) => {
                 let label =
                     self.overlays
