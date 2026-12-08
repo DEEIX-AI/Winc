@@ -21,6 +21,7 @@ mod manifest;
 mod overview;
 mod page;
 mod problems;
+mod requires;
 mod scaffold;
 mod secrets;
 mod snippets;
