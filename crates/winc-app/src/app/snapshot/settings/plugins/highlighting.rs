@@ -292,9 +292,10 @@ fn plugin_highlighting_problems_keep_languages_available_as_plain_text() {
     app.open_settings();
     app.settings_show_page(SettingsPage::Plugins);
     let problems = &app.settings.listed.plugin_details_page[0].problems;
+    let missing = t!("settings-plugin-file-missing", path = "missing.syntax");
     for evidence in [
         "syntax/parse.syntax:3:",
-        "missing.syntax:1:",
+        missing.as_str(),
         "mismatch.syntax:1:",
         "parent.syntax:2:",
         "cycle.syntax:2:",
