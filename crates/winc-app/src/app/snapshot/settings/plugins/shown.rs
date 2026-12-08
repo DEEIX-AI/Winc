@@ -1,6 +1,6 @@
 //! 插件设置页「按钮与命令」一组说明每个按钮和命令为何不显示。
 
-use winc_config::plugin::{Permission, Platform};
+use winc_config::plugin::{Permission, Platform, Platforms};
 
 use super::*;
 use crate::keymap::Action;
@@ -259,5 +259,37 @@ fn the_plugin_page_says_why_each_button_and_command_is_hidden() {
     blank.receive_plugins(Some(Arc::new(PluginCatalog::load(plugins, &[], || true))));
     let no_document = row("Go", false, t!("settings-plugin-hidden-no-document"));
     assert_eq!(shown(&mut blank, "why")[0], no_document);
+    delete_for_test(&dir).unwrap();
+}
+
+/// 按系统分开写的命令在「按钮与命令」中只占一行，种类后写出各条合起来适用的系统。
+#[test]
+fn a_command_written_per_system_is_one_row_naming_the_systems() {
+    let dir = search_folder("plugin-shown-variants");
+    let plugins = dir.join("plugins");
+    manifest(
+        &plugins,
+        "open",
+        r#"{"id":"acme.open","name":"Open","version":"1.0.0","winc":">=0.2.0",
+            "permissions":["process"],"contributes":{"commands":[
+            {"id":"open","title":"Reveal","in":"background",
+             "command":{"macos":"open","windows":"explorer.exe","default":"xdg-open"}}]}}"#,
+    );
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("acme.open".into(), true);
+    app.state
+        .approve_plugin("acme.open", "1.0.0", &[Permission::Process]);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(plugins, &[], || true))));
+
+    let palette = t!("settings-plugin-shown-palette");
+    assert_eq!(shown(&mut app, "open"), [row("Reveal", true, palette)]);
+    let names: Vec<_> = Platforms::ALL.iter().map(Platform::name).collect();
+    let kind = t!(
+        "settings-plugin-shown-systems",
+        kind = t!("settings-plugin-shown-command"),
+        platforms = names.join(t!("settings-list-separator"))
+    );
+    assert_eq!(app.settings.listed.plugin_shown[0].kind, kind);
     delete_for_test(&dir).unwrap();
 }
