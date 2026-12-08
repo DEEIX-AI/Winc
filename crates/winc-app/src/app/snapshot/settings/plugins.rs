@@ -6,6 +6,7 @@ mod commands;
 mod community;
 mod confirm;
 mod dialogs;
+mod discover;
 mod docs;
 mod editor_defaults;
 mod flags;

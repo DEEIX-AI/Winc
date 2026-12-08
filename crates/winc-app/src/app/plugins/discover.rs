@@ -54,6 +54,9 @@ pub(in crate::app) struct DiscoverMenu {
     need: Option<Need>,
     /// 菜单中的各项，下标即 [`MenuCommand::PluginPick`] 的参数。
     rows: Vec<Row>,
+    /// 测试中没有事件循环：查找先留在这里，由测试取出运行。
+    #[cfg(test)]
+    pub(in crate::app) queued: Vec<Work>,
 }
 
 impl std::fmt::Debug for DiscoverMenu {
@@ -293,6 +296,8 @@ impl App {
             stored_file: None,
             need,
             rows: Vec::new(),
+            #[cfg(test)]
+            queued: Vec::new(),
         };
         menu.arrange();
         let Some(plugins) = self.plugins.as_mut() else {
@@ -309,6 +314,12 @@ impl App {
                 }
                 plugins.discover = Some(Box::new(menu));
             }
+            #[cfg(test)]
+            None => {
+                menu.queued = work;
+                plugins.discover = Some(Box::new(menu));
+            }
+            #[cfg(not(test))]
             None => {
                 plugins.discover = Some(Box::new(menu));
                 for job in work {
@@ -587,6 +598,23 @@ impl App {
         {
             plugins.discover = None;
         }
+    }
+
+    /// 运行测试中留下的查找，送回结果。
+    #[cfg(test)]
+    pub(in crate::app) fn run_discover_work(&mut self) {
+        let queued = (self.plugins.as_mut())
+            .and_then(|plugins| plugins.discover.as_mut())
+            .map(|menu| std::mem::take(&mut menu.queued));
+        for job in queued.unwrap_or_default() {
+            self.receive_discovered(job());
+        }
+    }
+
+    /// 返回测试中当前查找的取消句柄。
+    #[cfg(test)]
+    pub(in crate::app) fn discover_cancel(&self) -> Option<Cancel> {
+        Some(self.discover_menu()?.cancel.clone())
     }
 }
 
