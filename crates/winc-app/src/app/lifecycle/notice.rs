@@ -310,6 +310,14 @@ impl App {
         }
     }
 
+    /// 收起按钮为 `action` 的提示：按钮要做的事已经由别处做了，提示不再需要。
+    pub(in crate::app) fn dismiss_notices_with(&mut self, action: &NoticeAction) {
+        let clock = self.clock(POPUP_OUT);
+        if self.notices.dismiss_action(action, clock) {
+            self.request_redraw();
+        }
+    }
+
     /// 收起编号为 `id` 的提示（点击提示条上的关闭按钮）。
     pub(in crate::app) fn close_notice(&mut self, id: u64) {
         let clock = self.clock(POPUP_OUT);
