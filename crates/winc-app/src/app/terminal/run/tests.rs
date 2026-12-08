@@ -67,7 +67,8 @@ fn hostile_arguments_stay_one_argument_in_each_shell() {
     assert_eq!(quote(r"\'(id)#.md", ShellKind::Fish), r"'\\\'(id)#.md'");
 }
 
-/// WSL 中插件的命令行经环境变量交给 `/bin/sh`，登录 shell 只解释固定的一行。
+/// WSL 中插件的命令行经环境变量交给 `/bin/sh`，登录 shell 只解释固定的一行。后台运行时命令行
+/// 守着标准输入，本机一端不在时结束。
 #[test]
 fn wsl_plugin_lines_reach_the_login_shell_only_through_the_environment() {
     let hostile = RunConfig {
@@ -80,11 +81,8 @@ fn wsl_plugin_lines_reach_the_login_shell_only_through_the_environment() {
     let root = Path::new(r"\\wsl.localhost\Ubuntu\home\me\project");
     let (launch, _) = run_launch_mode(&hostile, root, None, true, Vec::new(), false, true);
     let args = texts(&launch.args);
-    let line = format!(
-        "{}=tool {}",
-        plugin::RUN_LINE,
-        quote(r"\'(id)#.md", ShellKind::Posix)
-    );
+    let tool = format!("tool {}", quote(r"\'(id)#.md", ShellKind::Posix));
+    let line = format!("{}={}", plugin::RUN_LINE, plugin::watched_line(&tool));
     assert_eq!(args[args.len() - 3..], [plugin::LOGIN_RUN, "A=1", &line]);
 }
 
