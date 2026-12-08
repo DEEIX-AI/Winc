@@ -91,9 +91,18 @@
       "items": { "type": "string" }
     },
     "flagOptions": {
-      "description": "Options of flags: at most 32 non-empty strings.",
+      "description": "Options of flags: 1 to 32 different non-empty strings, each passed as one argument as written.",
+      "type": "array",
+      "minItems": 1,
       "maxItems": 32,
-      "items": { "type": "string", "minLength": 1 }
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/flagArgument" }
+    },
+    "flagArgument": {
+      "description": "One argument passed as written. It may not hold a plugin variable such as ${setting:key}.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?![\\s\\S]*\\$\\{(?:file|files|project|selection|host|plugin|setting|input):[^}]*\\})"
     },
     "flagsDefault": {
       "description": "Options checked at first, each at most once.",
@@ -104,12 +113,12 @@
     "flagArguments": {
       "description": "Arguments passed when a whole \"args\" item or a separate shell word is ${setting:key} or ${input:key} of this boolean: one argument, or one argument per item. They are passed as written.",
       "anyOf": [
-        { "type": "string", "minLength": 1 },
+        { "$ref": "#/$defs/flagArgument" },
         {
           "type": "array",
           "minItems": 1,
           "maxItems": 32,
-          "items": { "type": "string", "minLength": 1 }
+          "items": { "$ref": "#/$defs/flagArgument" }
         }
       ]
     },
@@ -181,14 +190,14 @@
       "additionalProperties": false,
       "properties": {
         "program": {
-          "description": "Program name without a path or arguments, such as cargo, looked up in the project's program folders and then in PATH on the host where the command runs. Or a whole ${setting:<key>} reference to a file setting, or to a choice setting whose options are programs or paths. Each program appears at most once per list.",
+          "description": "Program name of letters, digits, '.', '_', '-' and '+' without a path or arguments, such as cargo, looked up in the project's program folders and then in PATH on the host where the command runs. Or a whole ${setting:<key>} reference to a file setting, or to a choice setting whose options are programs or paths. Each program appears at most once per list.",
           "type": "string",
-          "pattern": "^(?:[^\\s/\\\\$]+|\\$\\{setting:[A-Za-z][A-Za-z0-9._-]*\\})$"
+          "pattern": "^(?:(?!\\.\\.?$)[\\p{Alphabetic}\\p{N}._+-]+|\\$\\{setting:[A-Za-z][A-Za-z0-9._-]*\\})$"
         },
         "fallback": {
-          "description": "Program name looked up when the referenced setting is empty. Only with a ${setting:<key>} program. Without it an empty setting needs nothing.",
+          "description": "Program name of letters, digits, '.', '_', '-' and '+' looked up when the referenced setting is empty. Only with a ${setting:<key>} program. Without it an empty setting needs nothing.",
           "type": "string",
-          "pattern": "^[^\\s/\\\\$]+$"
+          "pattern": "^(?!\\.\\.?$)[\\p{Alphabetic}\\p{N}._+-]+$"
         },
         "message": {
           "description": "Explanation shown on the plugin page, and in the notice when the program is missing.",
@@ -638,10 +647,15 @@
       }
     },
     "discover": {
-      "description": "Sources of choice values, looked up on the project's host each time the menu opens. files and path only list existing files and run nothing. command needs a process permission like a plugin command.",
+      "description": "Sources of choice values, looked up on the project's host each time the menu opens. files and path only list existing files and run nothing. command needs a process permission like a plugin command. At least one pattern, command or browse is needed.",
       "type": "object",
-      "minProperties": 1,
       "additionalProperties": false,
+      "anyOf": [
+        { "required": ["files"], "properties": { "files": { "$ref": "#/$defs/somePatterns" } } },
+        { "required": ["path"], "properties": { "path": { "$ref": "#/$defs/somePatterns" } } },
+        { "required": ["command"] },
+        { "required": ["browse"] }
+      ],
       "properties": {
         "files": {
           "description": "File globs relative to the project folder or starting with ~/. * and ? match within one path segment. At most 16. An object gives a list per system.",
@@ -672,6 +686,12 @@
       "maxItems": 16,
       "uniqueItems": true,
       "items": { "type": "string", "minLength": 1 }
+    },
+    "somePatterns": {
+      "anyOf": [
+        { "type": "array", "minItems": 1 },
+        { "type": "object", "not": { "additionalProperties": { "maxItems": 0 } } }
+      ]
     },
     "platformPatterns": {
       "description": "Patterns per system. A system without its own key uses default.",
@@ -1418,7 +1438,14 @@
           "properties": {
             "type": { "const": "flags" },
             "default": {
-              "anyOf": [{ "$ref": "#/$defs/flagsDefault" }, { "type": "string" }]
+              "anyOf": [
+                { "$ref": "#/$defs/flagsDefault" },
+                {
+                  "description": "A whole ${setting:key} reference to a flags setting.",
+                  "type": "string",
+                  "pattern": "^\\$\\{setting:[A-Za-z][A-Za-z0-9._-]*\\}$"
+                }
+              ]
             },
             "options": { "$ref": "#/$defs/flagOptions" },
             "placeholder": false,
