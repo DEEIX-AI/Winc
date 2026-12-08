@@ -222,6 +222,12 @@ config-plugin-bad-version = { $key }的值 { $value } 不是语义化版本号�
 config-plugin-bad-range = { $key }的值 { $value } 不是有效的版本范围，例如 ">=0.2.441" 或 ">=0.2.441,<0.3.0"
 config-plugin-bad-permission = { $key }的值 { $value } 无效，须为 "process" 或形如 {"{"}"kind": "process", "command": "make"{"}"} 的对象
 config-plugin-program-arguments = { $key }的值 { $value } 带有参数，权限只写程序名，例如 { $example }
+config-plugin-bad-program = { $key }的值 { $value } 不是程序名，须写不带路径和参数的程序名，例如 "cargo"
+config-plugin-program-reference = { $key }的值 { $value } 无效，引用须是整个值并引用设置，例如 "${"{"}setting:interpreter{"}"}"
+config-plugin-program-setting = { $key }引用的设置 { $value } 既不是文件设置，也不是选项均为程序或路径的选择设置
+config-plugin-fallback-needs-setting = { $key }只在「program」引用设置时适用
+config-plugin-bad-url = { $key }的值 { $value } 无效，须为带主机名的 https:// 地址
+config-plugin-repeated-program = { $key }的值 { $value } 已由前面的一项要求
 config-plugin-locale-invalid = 无效的语言文件：{ $file }
 config-plugin-locale-size = 语言文件 { $file } 超过 { $limit } 字节
 config-plugin-locale-missing-key = 缺少语言键：{ $key }

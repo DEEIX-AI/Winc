@@ -399,6 +399,18 @@ pub(crate) enum Reason {
     BadPermission(String),
     /// 权限中的程序名带有参数。
     ProgramArguments(String),
+    /// 需要的程序不是不带路径和参数的程序名。
+    BadProgram(String),
+    /// 需要的程序中的引用不是整个值，或不是对设置的引用。
+    ProgramReference(String),
+    /// 需要的程序引用的设置不是文件设置，也不是选项都是程序的选择设置。
+    ProgramSetting(String),
+    /// `fallback` 只用于引用设置的需要的程序。
+    FallbackNeedsSetting,
+    /// 地址不是带主机名的 `https://` 地址。
+    BadUrl(String),
+    /// 同一列表中前面的项已要求同一程序。
+    RepeatedProgram(String),
     /// 清单顶层不是对象。
     RootNotObject,
     /// 清单不是有效的 JSONC。
@@ -965,6 +977,30 @@ impl Reason {
                     value = quoted(value)
                 )
             }
+            Self::BadProgram(value) => {
+                t!(
+                    "config-plugin-bad-program",
+                    key = key,
+                    value = quoted(value)
+                )
+            }
+            Self::ProgramReference(value) => t!(
+                "config-plugin-program-reference",
+                key = key,
+                value = quoted(value)
+            ),
+            Self::ProgramSetting(name) => t!(
+                "config-plugin-program-setting",
+                key = key,
+                value = quoted(name)
+            ),
+            Self::FallbackNeedsSetting => t!("config-plugin-fallback-needs-setting", key = key),
+            Self::BadUrl(value) => t!("config-plugin-bad-url", key = key, value = quoted(value)),
+            Self::RepeatedProgram(value) => t!(
+                "config-plugin-repeated-program",
+                key = key,
+                value = quoted(value)
+            ),
             Self::BadPermission(value) => {
                 t!(
                     "config-plugin-bad-permission",

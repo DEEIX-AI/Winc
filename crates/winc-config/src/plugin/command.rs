@@ -14,8 +14,8 @@ use variants::variants;
 
 mod variants;
 use super::{
-    ContextVariable, Input, Permission, Platforms, ProblemPattern, Reference, Setting, When,
-    changes_program_lookup, references, relative_path, substitute,
+    ContextVariable, Input, Permission, Platforms, ProblemPattern, Reference, Requirement, Setting,
+    When, changes_program_lookup, references, relative_path, requires, substitute,
 };
 
 /// 命令 `confirm` 文字的字符数上限，按翻译前后的文字分别检查。
@@ -48,6 +48,8 @@ pub struct Command {
     pub when: When,
     /// 运行前请用户确认时显示的文字，未声明时直接运行。
     pub confirm: Option<String>,
+    /// 命令自己声明的需要的程序，不含插件顶层的列表，合并见 [`super::merged`]。
+    pub requires: Vec<Requirement>,
 }
 
 /// 插件命令标准输入的来源。
@@ -229,6 +231,12 @@ impl Command {
         {
             return Err(Issue::from(Reason::TooManyChars(MAX_CONFIRM_CHARS)).at("confirm"));
         }
+        let requires = match item.get("requires") {
+            Some(value) => {
+                requires::parse_list(value, scope.settings).map_err(|issue| issue.at("requires"))?
+            }
+            None => Vec::new(),
+        };
         let platforms = Platforms::read(item, scope.platforms)?;
         let when = When::parse(item, notes)?;
         when.check_settings(scope.settings)
@@ -246,6 +254,7 @@ impl Command {
             run_on_save: None,
             when,
             confirm,
+            requires,
         };
         command.check_fields(scope)?;
         let permitted = if shell {

@@ -222,6 +222,12 @@ config-plugin-bad-version = { $key } is { $value }, expected a semantic version 
 config-plugin-bad-range = { $key } is { $value }, expected version bounds such as ">=0.2.441" or ">=0.2.441,<0.3.0"
 config-plugin-bad-permission = { $key } is { $value }, expected "process" or an object such as {"{"}"kind": "process", "command": "make"{"}"}
 config-plugin-program-arguments = { $key } is { $value }, but a permission names only the program, such as { $example }
+config-plugin-bad-program = { $key } is { $value }, expected a program name without a path or arguments, such as "cargo"
+config-plugin-program-reference = { $key } is { $value }, but a reference must be the whole value and name a setting, such as "${"{"}setting:interpreter{"}"}"
+config-plugin-program-setting = { $key } references setting { $value }, which is neither a file setting nor a choice setting whose options are all programs or paths
+config-plugin-fallback-needs-setting = { $key } applies only when "program" references a setting
+config-plugin-bad-url = { $key } is { $value }, expected an https:// address with a host name
+config-plugin-repeated-program = { $key } is { $value }, which an earlier entry already requires
 config-plugin-locale-invalid = Invalid locale file: { $file }
 config-plugin-locale-size = Locale file { $file } exceeds { $limit } bytes
 config-plugin-locale-missing-key = Missing locale key: { $key }

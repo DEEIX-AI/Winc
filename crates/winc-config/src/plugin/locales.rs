@@ -7,7 +7,7 @@ use winc_i18n::{Locale, t};
 use crate::Json;
 
 use super::dialogs::{DialogField, DialogFooterButton};
-use super::{MAX_CONFIRM_CHARS, Plugin, relative_path, valid_key};
+use super::{MAX_CONFIRM_CHARS, MAX_REQUIREMENT_MESSAGE_CHARS, Plugin, relative_path, valid_key};
 
 /// 单个语言文件的字节上限（64 KiB）。
 pub const MAX_LOCALE_BYTES: usize = 64 * 1024;
@@ -241,6 +241,16 @@ pub(super) fn apply(plugin: &mut Plugin, locales: &LocaleTables, locale: Locale)
     let problems = &mut plugin.problems;
     resolve(&mut plugin.name, REQUIRED, problems);
     resolve(&mut plugin.description, None, problems);
+    let message = Some(MAX_REQUIREMENT_MESSAGE_CHARS);
+    let own = plugin
+        .commands
+        .iter_mut()
+        .flat_map(|command| &mut command.requires);
+    for requirement in plugin.requires.iter_mut().chain(own) {
+        if let Some(text) = &mut requirement.message {
+            resolve(text, message, problems);
+        }
+    }
     for setting in &mut plugin.settings {
         resolve(&mut setting.title, REQUIRED, problems);
         resolve(&mut setting.description, None, problems);

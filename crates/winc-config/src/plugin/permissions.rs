@@ -205,7 +205,7 @@ fn label_word(word: &str, folder: &str) -> String {
 }
 
 /// 是否是权限中可写的程序名。
-fn valid_name(name: &str) -> bool {
+pub(super) fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && !matches!(name, "." | "..")
         && name

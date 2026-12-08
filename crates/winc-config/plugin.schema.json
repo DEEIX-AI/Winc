@@ -41,6 +41,10 @@
       "description": "Systems the plugin runs on. Entries inherit this list and may only narrow it.",
       "$ref": "#/$defs/platforms"
     },
+    "requires": {
+      "description": "Programs that the plugin's commands, formatters, fixers and language servers need. Winc looks them up when a command runs, when a tool is about to be used and when the plugin page opens. It never runs them.",
+      "$ref": "#/$defs/requirements"
+    },
     "problemPatterns": {
       "description": "Named problem patterns that commands refer to by name in problemPattern.",
       "type": "object",
@@ -164,6 +168,45 @@
           }
         }
       ]
+    },
+    "requirements": {
+      "type": "array",
+      "maxItems": 16,
+      "items": { "$ref": "#/$defs/requirement" }
+    },
+    "requirement": {
+      "description": "A program that must be found before the command or tool runs. When it is missing the command does not run and a notice shows the message and the link.",
+      "type": "object",
+      "required": ["program"],
+      "additionalProperties": false,
+      "properties": {
+        "program": {
+          "description": "Program name without a path or arguments, such as cargo, looked up in the project's program folders and then in PATH on the host where the command runs. Or a whole ${setting:<key>} reference to a file setting, or to a choice setting whose options are programs or paths. Each program appears at most once per list.",
+          "type": "string",
+          "pattern": "^(?:[^\\s/\\\\$]+|\\$\\{setting:[A-Za-z][A-Za-z0-9._-]*\\})$"
+        },
+        "fallback": {
+          "description": "Program name looked up when the referenced setting is empty. Only with a ${setting:<key>} program. Without it an empty setting needs nothing.",
+          "type": "string",
+          "pattern": "^[^\\s/\\\\$]+$"
+        },
+        "message": {
+          "description": "Explanation shown on the plugin page, and in the notice when the program is missing.",
+          "anyOf": [
+            {
+              "description": "Reference to a key in the locale files.",
+              "type": "string",
+              "pattern": "^%[A-Za-z][A-Za-z0-9._-]*%$"
+            },
+            { "type": "string", "pattern": "\\S", "maxLength": 500 }
+          ]
+        },
+        "url": {
+          "description": "https:// address of an install or help page. The notice and the plugin page offer it as a link that opens in the browser.",
+          "type": "string",
+          "pattern": "^https://[^\\s/?#@]+(?:[/?#]\\S*)?$"
+        }
+      }
     },
     "contributes": {
       "type": "object",
@@ -587,6 +630,10 @@
             },
             { "type": "string", "pattern": "\\S", "maxLength": 500 }
           ]
+        },
+        "requires": {
+          "description": "Programs this command needs in addition to the plugin's requires. An entry with the same program as a plugin entry replaces it for this command.",
+          "$ref": "#/$defs/requirements"
         }
       }
     },

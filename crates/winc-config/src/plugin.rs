@@ -26,6 +26,7 @@ mod locales;
 mod permissions;
 mod platforms;
 mod problem_pattern;
+mod requires;
 mod scope;
 mod settings;
 mod snippets;
@@ -54,6 +55,9 @@ pub use permissions::{
 };
 pub use platforms::{Platform, Platforms};
 pub use problem_pattern::{ProblemMatch, ProblemPattern};
+pub use requires::{
+    MAX_REQUIREMENT_MESSAGE_CHARS, MAX_REQUIREMENTS, Requirement, Wanted, merged, setting_program,
+};
 pub(crate) use settings::valid_key;
 pub use settings::{Setting, SettingType, expand_home, setting_text};
 pub use snippets::{
@@ -85,6 +89,8 @@ pub struct Plugin {
     pub compatible: bool,
     /// 需要匹配的默认运行平台。
     pub platforms: Platforms,
+    /// 插件的命令、格式化、修复和语言服务器运行前须能找到的程序。
+    pub requires: Vec<Requirement>,
     /// 相对于插件目录的主题文件。
     pub themes: Vec<PathBuf>,
     /// 语言新增的文件类型。
@@ -241,6 +247,7 @@ impl Plugin {
             permissions,
             compatible,
             platforms,
+            requires: Vec::new(),
             themes: Vec::new(),
             languages: Vec::new(),
             definitions: Vec::new(),
@@ -266,6 +273,13 @@ impl Plugin {
                 let issue = Issue::from(Reason::Type(Expected::Object)).at("contributes");
                 report.top(issue, true);
             }
+        }
+        // 引用的设置在 `contributes` 中声明，因此最后读取。
+        if let Some(value) = root.get("requires") {
+            let settings = &plugin.settings;
+            plugin.requires = requires::parse_each(value, settings, |issue| {
+                report.top(issue.at("requires"), true);
+            });
         }
         Ok(plugin)
     }
