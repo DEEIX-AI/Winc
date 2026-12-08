@@ -155,7 +155,8 @@ impl App {
     /// 运行 `command` 前查找它需要的程序。
     ///
     /// 不需要程序或刚找到全部程序时返回 `Ok`。否则在后台开始查找并返回 `Err(true)`，找到后按
-    /// `target`、`force_dialog` 和 `overrides` 继续运行，有程序找不到时提示，命令不运行。
+    /// `target`、`force_dialog` 和 `overrides` 继续运行，有程序找不到时提示，命令不运行。目标为
+    /// 当前文档时固定为开始查找时的当前标签，结果送回时这个标签已关闭则提示，命令不运行。
     pub(in crate::app) fn plugin_requires(
         &mut self,
         command: &PluginCommand,
@@ -167,6 +168,11 @@ impl App {
         if runs.passed.take_if(|id| *id == command.id).is_some() {
             return Ok(());
         }
+        // 查找期间用户可能切换标签，命令仍作用于开始查找时的当前文档。
+        let target = match (target, self.editor.active()) {
+            (PluginTarget::Active, Some(doc)) => PluginTarget::Tab(doc.id),
+            _ => target,
+        };
         let resume = Resume::Run {
             target: OwnedPluginTarget::from_target(target),
             force_dialog,
@@ -272,8 +278,17 @@ impl App {
                     overrides,
                 },
             ) => {
-                self.plugin_command_runs.requires.passed = Some(command.id.clone());
                 let at = target.as_target();
+                if let PluginTarget::Tab(id) = at
+                    && self.editor.document(id).is_none()
+                {
+                    let title = command.command.run.name.as_str();
+                    let message = t!("settings-plugin-command-document-closed", title = title);
+                    self.notify(NoticeKind::Warning, message.to_owned());
+                    self.request_redraw();
+                    return true;
+                }
+                self.plugin_command_runs.requires.passed = Some(command.id.clone());
                 let started =
                     self.run_plugin_command_with_overrides(index, at, force_dialog, &overrides);
                 self.plugin_command_runs.requires.passed = None;
