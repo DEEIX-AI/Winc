@@ -74,6 +74,61 @@ pub fn locale_references(text: &str) -> Vec<(String, Problem)> {
     out
 }
 
+/// 返回清单中指向插件目录内文件、而 `missing` 认为不存在的字段：文件的相对路径，以及位于该
+/// 字段、说明文件不存在的错误。
+///
+/// 查看的字段为 `themes` 与 `grammarFragments` 的各项、`languages` 的 `grammar`、`snippets` 的
+/// `path` 和 `buttons` 中不以 `winc:` 开头的 `icon`。同一文件被多处引用时每一处各报告一次。
+pub fn missing_files(text: &str, missing: &dyn Fn(&str) -> bool) -> Vec<(String, Problem)> {
+    let (Ok((root, _)), Some(tree)) = (crate::Json::parse_jsonc_detailed(text), tree::parse(text))
+    else {
+        return Vec::new();
+    };
+    let Some(contributes) = tree.get("contributes") else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for (field, key) in [
+        ("themes", None),
+        ("grammarFragments", None),
+        ("languages", Some("grammar")),
+        ("snippets", Some("path")),
+        ("buttons", Some("icon")),
+    ] {
+        let items = contributes.get(field).and_then(Node::items);
+        for (index, item) in items.into_iter().flatten().enumerate() {
+            let value = match key {
+                Some(key) => item.get(key),
+                None => Some(item),
+            };
+            let Some(path) = value.and_then(Node::as_str) else {
+                continue;
+            };
+            if path.starts_with("winc:") || !missing(path) {
+                continue;
+            }
+            let mut steps = vec![
+                Step::Key("contributes".to_owned()),
+                Step::Key(field.to_owned()),
+                Step::Index(index),
+            ];
+            steps.extend(key.map(|key| Step::Key(key.to_owned())));
+            found.push((steps, path.to_owned()));
+        }
+    }
+    let lines = Lines::new(text);
+    let mut out = Vec::new();
+    for (steps, path) in found {
+        let mut report = Report::default();
+        report.path(&root, steps, false, Reason::MissingFile(path.clone()), true);
+        if let Some(found) = report.found.pop() {
+            let span = locate(text, Some(&tree), &found.spot);
+            out.push((path, lines.problem(span, true, found.message)));
+        }
+    }
+    out
+}
+
 fn collect_references(node: &Node, path: &mut Vec<Step>, out: &mut Vec<(Vec<Step>, String)>) {
     if let Some(key) = node.as_str().and_then(locale_reference) {
         out.push((path.clone(), key.to_owned()));

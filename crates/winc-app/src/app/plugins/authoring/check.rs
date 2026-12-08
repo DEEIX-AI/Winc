@@ -241,6 +241,20 @@ fn inspect(folder: &Path) -> Result<Report, String> {
     };
     report.plugin = Some(plugin.clone());
     let references = authoring::locale_references(&text);
+    // 不存在的文件报告在清单中引用它的字段，读取这些文件时的问题不再报告。
+    let files: BTreeSet<String> = referenced(&plugin)
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    let root = report.root.clone();
+    let missing = authoring::missing_files(&text, &|path| {
+        files.contains(path) && fs::symlink_metadata(root.join(path)).is_err()
+    });
+    for (_, problem) in &missing {
+        let at = (problem.start.line + 1, problem.start.column + 1);
+        report.push(MANIFEST_FILE, Some(at), true, problem.message.clone());
+    }
+    let missing: BTreeSet<String> = missing.into_iter().map(|(path, _)| path).collect();
     if !plugin.compatible {
         let message = t!(
             "settings-plugin-requires-winc",
@@ -251,11 +265,12 @@ fn inspect(folder: &Path) -> Result<Report, String> {
     // 清单本身的问题已带位置报告。版本不满足时窗口不读取其余文件，这里照常检查。
     plugin.problems.clear();
     plugin.compatible = true;
-    load_files(&mut report, &mut plugin, &references);
-    // 同一文件的问题排在一起，清单在前，其余文件按读取顺序。
-    report
-        .findings
-        .sort_by_key(|finding| finding.file != MANIFEST_FILE);
+    load_files(&mut report, &mut plugin, &references, &missing);
+    // 同一文件的问题排在一起，清单在前并按位置排列，其余文件按读取顺序。
+    report.findings.sort_by_key(|finding| {
+        let manifest = finding.file == MANIFEST_FILE;
+        (!manifest, if manifest { finding.at } else { None })
+    });
     Ok(report)
 }
 
@@ -300,8 +315,13 @@ fn check_overview(report: &mut Report) {
 }
 
 /// 读取语言文件和清单引用的文件，把问题记入 `report`。`references` 是清单中的本地化引用，见
-/// [`authoring::locale_references`]。
-fn load_files(report: &mut Report, plugin: &mut Plugin, references: &[(String, Problem)]) {
+/// [`authoring::locale_references`]。`missing` 中的文件不存在且已报告，读取它们时的问题不再报告。
+fn load_files(
+    report: &mut Report,
+    plugin: &mut Plugin,
+    references: &[(String, Problem)],
+    missing: &BTreeSet<String>,
+) {
     let root = report.root.clone();
     let loaded = locales::load_locales(&root);
     for (file, message) in loaded.problems() {
@@ -333,6 +353,9 @@ fn load_files(report: &mut Report, plugin: &mut Plugin, references: &[(String, P
 
     for relative in &plugin.themes {
         let file = relative.to_string_lossy();
+        if missing.contains(file.as_ref()) {
+            continue;
+        }
         match ThemeEntry::load_plugin(&root, relative, &plugin.id) {
             Ok((_, warnings)) => {
                 for warning in warnings {
@@ -355,7 +378,9 @@ fn load_files(report: &mut Report, plugin: &mut Plugin, references: &[(String, P
     files.sort_by_key(|file| std::cmp::Reverse(file.len()));
     for message in std::mem::take(&mut plugin.problems) {
         let (file, line, message) = locate(&files, message);
-        report.push(&file, line.map(|line| (line, 1)), true, message);
+        if !missing.contains(&file) {
+            report.push(&file, line.map(|line| (line, 1)), true, message);
+        }
     }
 }
 

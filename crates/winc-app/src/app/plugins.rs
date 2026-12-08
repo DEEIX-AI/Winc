@@ -234,6 +234,18 @@ fn read_localized_manifest(folder: &Path) -> Result<Plugin, String> {
     Ok(locales::resolve(&raw, &loaded, crate::current_locale()))
 }
 
+/// 插件目录 `root` 中没有清单引用的文件 `file` 时返回说明，用于代替系统的错误信息。
+fn missing_source(root: &Path, file: &Path) -> Option<String> {
+    let missing = fs::symlink_metadata(root.join(file))
+        .is_err_and(|error| error.kind() == io::ErrorKind::NotFound);
+    missing.then(|| {
+        t!(
+            "settings-plugin-file-missing",
+            path = file.to_string_lossy()
+        )
+    })
+}
+
 fn read_plugin_source(
     root: &Path,
     file: &Path,

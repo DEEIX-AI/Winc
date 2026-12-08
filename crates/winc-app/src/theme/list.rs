@@ -38,8 +38,16 @@ impl ThemeEntry {
         relative: &Path,
         plugin: &str,
     ) -> Result<(Self, Vec<String>), String> {
-        let path = winc_config::files::canonicalize(root.join(relative))
-            .map_err(|error| error.to_string())?;
+        let path = winc_config::files::canonicalize(root.join(relative)).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                t!(
+                    "settings-plugin-file-missing",
+                    path = relative.to_string_lossy()
+                )
+            } else {
+                error.to_string()
+            }
+        })?;
         let root = winc_config::files::canonicalize(root).map_err(|error| error.to_string())?;
         if !path.starts_with(&root) || !winc_backend::fs::is_file(&path) {
             return Err(t!("settings-plugin-invalid-package").to_owned());

@@ -888,7 +888,12 @@ snippet-file-failed = 无法打开片段文件（{ $error }）
 settings-plugin-invalid-inline-snippet = 快捷键 { $key } 的片段正文无效
 settings-plugin-interface-target = { $field } 中的命令 { $command } 不存在。
 settings-plugin-button-limit = 每个插件在同一栏上最多提供 { $limit } 个按钮，已忽略 { $title }。
-settings-plugin-button-icon = 无法加载插件图标 { $path }。
+settings-plugin-file-missing = { $path } 不存在
+settings-plugin-button-icon = 无法加载插件图标 { $path }：{ $reason }。
+settings-plugin-icon-missing = 文件不存在
+settings-plugin-icon-not-file = 不是插件目录中的普通文件
+settings-plugin-icon-too-large = 超过 { $limit } KiB
+settings-plugin-icon-invalid = 不是有效的 SVG 图像
 
 settings-plugin-input-preview = 将运行：{ $command }
 settings-plugin-input-remember = 为此项目记住这些值

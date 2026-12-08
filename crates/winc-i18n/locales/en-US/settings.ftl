@@ -905,7 +905,12 @@ snippet-file-failed = Couldn’t open the snippet file ({ $error })
 settings-plugin-invalid-inline-snippet = Invalid snippet body for shortcut { $key }
 settings-plugin-interface-target = Unknown command { $command } in { $field }.
 settings-plugin-button-limit = A plugin can add at most { $limit } buttons to each bar. { $title } was skipped.
-settings-plugin-button-icon = Could not load plugin icon { $path }.
+settings-plugin-file-missing = { $path } does not exist
+settings-plugin-button-icon = Could not load plugin icon { $path }: { $reason }.
+settings-plugin-icon-missing = the file does not exist
+settings-plugin-icon-not-file = it is not a regular file inside the plugin folder
+settings-plugin-icon-too-large = it is larger than { $limit } KiB
+settings-plugin-icon-invalid = it is not a valid SVG image
 
 settings-plugin-input-preview = Runs: { $command }
 settings-plugin-input-remember = Remember these values for this project

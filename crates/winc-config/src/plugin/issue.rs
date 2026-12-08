@@ -426,6 +426,8 @@ pub(crate) enum Reason {
     NestedPattern(String),
     /// 整段为 `%<key>%` 的文字引用的键在语言文件中没有译文。
     MissingLocaleKey(String),
+    /// 字段指向的插件内文件不存在。
+    MissingFile(String),
     /// 引用的设置因无效而去掉：名称与该设置条目的位置。
     InvalidSetting(String, String),
     /// 引用的输入因无效而去掉：名称与该输入条目的位置。
@@ -956,6 +958,11 @@ impl Reason {
                 key = key,
                 value = quoted(name),
                 field = format!("problemPatterns.{name}")
+            ),
+            Self::MissingFile(path) => t!(
+                "config-plugin-missing-file",
+                key = key,
+                value = quoted(path)
             ),
             Self::MissingLocaleKey(name) => t!(
                 "config-plugin-locale-missing-at",

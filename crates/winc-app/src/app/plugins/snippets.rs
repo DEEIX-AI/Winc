@@ -138,6 +138,13 @@ impl CatalogSnippets {
                             t!("settings-plugin-snippet-size", limit = limit)
                         })
                     };
+                    let missing = (root.as_ref().ok()).and_then(|root| missing_source(root, path));
+                    if let Some(message) = missing {
+                        plugin
+                            .problems
+                            .push(t!("settings-plugin-snippet-problem", problem = message));
+                        return Vec::new();
+                    }
                     let text = match read(path) {
                         Ok(text) => text,
                         Err(error) => {

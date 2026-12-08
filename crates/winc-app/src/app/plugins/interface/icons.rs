@@ -59,6 +59,20 @@ impl Icon {
         Self::parse(String::from_utf8(bytes).ok()?)
     }
 
+    /// 返回 [`Icon::load`] 无法读取图标文件 `path` 的原因。
+    fn unusable(folder: &Path, path: &Path) -> String {
+        match fs::symlink_metadata(folder.join(path)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                t!("settings-plugin-icon-missing").to_owned()
+            }
+            Ok(metadata) if metadata.is_file() && metadata.len > u64::from(ICON_LIMIT) => {
+                t!("settings-plugin-icon-too-large", limit = ICON_LIMIT / 1024)
+            }
+            Ok(metadata) if metadata.is_file() => t!("settings-plugin-icon-invalid").to_owned(),
+            _ => t!("settings-plugin-icon-not-file").to_owned(),
+        }
+    }
+
     fn parse(text: String) -> Option<Self> {
         let drawing = Drawing::parse_icon(&text).ok()?;
         if !drawing.width.is_finite() || !drawing.height.is_finite() {
@@ -103,7 +117,8 @@ pub(in crate::app::plugins) fn load_icons(folder: &Path, plugin: &mut Plugin) ->
                     {
                         plugin.problems.push(t!(
                             "settings-plugin-button-icon",
-                            path = path.to_string_lossy()
+                            path = path.to_string_lossy(),
+                            reason = Icon::unusable(folder, path)
                         ));
                     }
                     icon

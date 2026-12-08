@@ -13,7 +13,7 @@ mod schema;
 mod targets;
 mod tree;
 
-pub use check::{check, check_with, locale_references};
+pub use check::{check, check_with, locale_references, missing_files};
 pub use complete::complete;
 
 /// 插件清单的结构说明（JSON Schema 2020-12）。

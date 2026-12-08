@@ -132,6 +132,7 @@ config-plugin-bad-language = { $key } is { $value }, expected a language id of l
 config-plugin-bad-key = { $key } is { $value }, expected a letter followed by letters, digits, ".", "-" or "_"
 config-plugin-bad-env-name = The environment variable name { $value } is invalid, a name cannot be empty or contain "="
 config-plugin-bad-path = { $key } is { $value }, expected a path inside the plugin folder, separated by "/", without empty, "." or ".." segments and without names or characters that Windows does not allow
+config-plugin-missing-file = { $key } names { $value }, which does not exist in the plugin folder
 config-plugin-bad-local-bin = { $key } is { $value }, expected a relative path such as ".venv/bin", which is looked up in the folder of the file and in each folder above it. Segments are separated by "/" and cannot be empty, ".", ".." or a variable, or use names or characters that Windows does not allow
 config-plugin-bad-extension = { $key } is { $value }, expected an extension without the dot, such as "rs", and without "/" or characters that Windows does not allow in file names
 config-plugin-upper-extension = { $key } is { $value }, expected the extension in lowercase

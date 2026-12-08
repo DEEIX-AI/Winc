@@ -86,6 +86,9 @@ impl CatalogSyntax {
 }
 
 fn read_source(root: &Path, file: &Path) -> Result<String, String> {
+    if let Some(message) = missing_source(root, file) {
+        return Err(message);
+    }
     read_plugin_source(root, file, |limit| {
         t!("settings-plugin-grammar-size", limit = limit)
     })
