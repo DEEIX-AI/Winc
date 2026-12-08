@@ -95,3 +95,46 @@ fn a_set_path_must_exist_and_an_empty_setting_looks_up_the_fallback_in_path() {
     assert_eq!(run(&mut app, 1), (false, Some((fallback, None))));
     delete_for_test(&dir).unwrap();
 }
+
+const PINNED: &str = r#"{
+    "id":"acme.pinned","name":"Pinned","version":"1.0.0","winc":">=0.2.0",
+    "permissions":["process"],"contributes":{"commands":[
+        {"id":"check","title":"Check","command":"true ${file:name}","in":"background",
+         "requires":[{"program":"sh"}]}
+    ]}
+}"#;
+
+#[cfg(unix)] // 用 `sh` 作为一定能在 `PATH` 中找到的程序
+#[test]
+fn a_command_waiting_for_its_lookup_keeps_the_tab_it_started_on() {
+    let dir = search_folder("plugin-requires-pinned");
+    let other = dir.join("other.py");
+    winc_backend::fs::write(dir.join("main.py"), "a").unwrap();
+    winc_backend::fs::write(&other, "b").unwrap();
+    let mut app = enable(&dir, ("acme.pinned", PINNED), &[]);
+    app.plugin_command_runs.requires.held = Some(Vec::new());
+
+    // 查找期间切换到另一个标签，命令仍作用于开始查找时的文档。
+    assert!(app.run_plugin_command(0));
+    app.open_path(&other);
+    let held = app.plugin_command_runs.requires.held.replace(Vec::new());
+    for done in held.unwrap() {
+        assert!(app.receive_plugin_requires(done));
+    }
+    let runs = &app.plugin_command_runs.background;
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].entry.config.command, "true 'main.py'");
+
+    // 开始查找时的标签已关闭，命令不运行。
+    app.notices.clear();
+    assert!(app.run_plugin_command(0));
+    let id = app.editor.active().unwrap().id;
+    app.editor.close_everywhere(id);
+    let held = app.plugin_command_runs.requires.held.take();
+    for done in held.unwrap() {
+        assert!(app.receive_plugin_requires(done));
+    }
+    assert_eq!(app.plugin_command_runs.background.len(), 1);
+    assert_eq!(app.notices.kind(), Some(NoticeKind::Warning));
+    delete_for_test(&dir).unwrap();
+}

@@ -135,6 +135,9 @@ pub(in crate::app) struct RequireRuns {
     notified: BTreeSet<(String, Option<PathBuf>)>,
     /// 插件页的查找。
     page: page::PageLookup,
+    /// 为 `Some` 时命令的查找结果存在这里，由测试在需要时送回。
+    #[cfg(test)]
+    pub(in crate::app) held: Option<Vec<RequiresFound>>,
 }
 
 impl RequireRuns {
@@ -225,6 +228,12 @@ impl App {
                 winc_editor::background::spawn_blocking(move || {
                     let _ = proxy.send_event(UserEvent::PluginRequires(Box::new(work())));
                 });
+                Err(true)
+            }
+            #[cfg(test)]
+            None if self.plugin_command_runs.requires.held.is_some() => {
+                let held = self.plugin_command_runs.requires.held.as_mut();
+                held.into_iter().for_each(|held| held.push(work()));
                 Err(true)
             }
             None => Err(self.receive_plugin_requires(work())),

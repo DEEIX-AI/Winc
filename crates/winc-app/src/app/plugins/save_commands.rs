@@ -79,7 +79,7 @@ pub(crate) struct SaveCommands {
     /// 查找得到、交给下一次展开命令使用的最近目录。
     pub(super) nearest_values: Option<super::nearest::NearestValues>,
     /// 查找插件需要的程序的状态。
-    pub(super) requires: super::requires::RequireRuns,
+    pub(in crate::app) requires: super::requires::RequireRuns,
     /// 正在后台运行的命令。
     pub(in crate::app) running: super::running::Running,
     /// 各插件后台命令的输出记录。
