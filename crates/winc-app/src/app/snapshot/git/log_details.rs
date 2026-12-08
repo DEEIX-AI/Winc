@@ -528,3 +528,54 @@ fn selection_in_the_log_details_survives_rewrapping() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn clicking_a_ref_badge_in_log_details_copies_its_name() {
+    use crate::app::git::log::LogTarget;
+    use winc_editor::git::Ref;
+
+    let Some((mut app, root)) = history_app("git-log-copy-ref", 10, false) else {
+        return;
+    };
+    app.run_action(Action::GitShowLog);
+    {
+        let view = app.editor.active_mut().unwrap().log.as_deref_mut().unwrap();
+        view.selected = Some(0);
+        view.commits[0].refs = vec![
+            Ref::Head("dev".into()),
+            Ref::Remote("origin/dev".into()),
+            Ref::Remote("upstream/other".into()),
+            Ref::Tag("v1.0.0".into()),
+        ];
+    }
+    paint(&mut app);
+
+    let badge = |app: &App, target| {
+        app.hits
+            .log
+            .iter()
+            .find(|(_, t)| *t == target)
+            .map(|(r, _)| *r)
+    };
+    let head = badge(&app, LogTarget::CopyRef(0)).expect("当前分支徽章");
+    app.on_mouse_move(head.x + head.w / 2.0, head.y + head.h / 2.0);
+    assert_eq!(app.pointer.hover, Hover::Log(LogTarget::CopyRef(0)));
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Pointer);
+    assert!(!app.pointer.hover.has_tooltip());
+
+    click(&mut app, (head.x + head.w / 2.0, head.y + head.h / 2.0));
+    assert_eq!(app.clipboard.copied.as_deref(), Some("dev"));
+
+    let remote = badge(&app, LogTarget::CopyRef(1)).expect("未同步远程分支徽章");
+    click(
+        &mut app,
+        (remote.x + remote.w / 2.0, remote.y + remote.h / 2.0),
+    );
+    assert_eq!(app.clipboard.copied.as_deref(), Some("upstream/other"));
+
+    let tag = badge(&app, LogTarget::CopyRef(2)).expect("标签徽章");
+    click(&mut app, (tag.x + tag.w / 2.0, tag.y + tag.h / 2.0));
+    assert_eq!(app.clipboard.copied.as_deref(), Some("v1.0.0"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -4,6 +4,43 @@ use super::*;
 use crate::app::git::commit::{NaturalName, only_subdir};
 use std::collections::BTreeMap;
 
+/// 返回提交 `commit` 在列表和详情中展示的引用列表；已与本地分支同步的远程分支合并到对应本地分支，
+/// 不再单独列出。
+pub(crate) fn log_commit_refs(commit: &winc_editor::git::Commit) -> Vec<&winc_editor::git::Ref> {
+    use winc_editor::git::Ref;
+
+    let local: Vec<&str> = commit
+        .refs
+        .iter()
+        .filter_map(|r| match r {
+            Ref::Head(n) | Ref::Branch(n) => Some(n.as_str()),
+            _ => None,
+        })
+        .collect();
+    commit
+        .refs
+        .iter()
+        .filter(|r| match r {
+            Ref::Remote(name) => {
+                let branch = name.split_once('/').map_or(name.as_str(), |(_, b)| b);
+                !local.contains(&branch)
+            }
+            _ => true,
+        })
+        .collect()
+}
+
+/// 返回引用 `r` 可复制的名称及是否为标签；分离 `HEAD` 返回 `None`。
+pub(super) fn log_ref_name(r: &winc_editor::git::Ref) -> Option<(&str, bool)> {
+    use winc_editor::git::Ref;
+
+    match r {
+        Ref::Head(name) | Ref::Branch(name) | Ref::Remote(name) => Some((name.as_str(), false)),
+        Ref::Tag(name) => Some((name.as_str(), true)),
+        Ref::Detached => None,
+    }
+}
+
 /// 文件 `file` 的完整路径（相对仓库根目录 `root`），改过名时写成「原来的 → 现在的」：截短的
 /// 文件行悬停时提示。
 pub(crate) fn file_tip(file: &CommitFile, root: &Path) -> String {
@@ -700,6 +737,25 @@ impl App {
         });
         if let Some(row) = row {
             self.jump_log_row(row);
+        }
+    }
+
+    /// 复制详情中第 `i` 个引用徽章对应的分支或标签名。
+    pub(super) fn copy_log_ref(&mut self, i: usize) {
+        let copied = self.log_view().and_then(|view| {
+            let commit = view.commits.get(view.selected?)?;
+            let r = log_commit_refs(commit).get(i).copied()?;
+            let (name, is_tag) = log_ref_name(r)?;
+            Some((name.to_owned(), is_tag))
+        });
+        if let Some((name, is_tag)) = copied {
+            let message = if is_tag {
+                t!("git-tag-copied", name = name.as_str())
+            } else {
+                t!("git-branch-copied", name = name.as_str())
+            };
+            self.flash(message);
+            self.set_clipboard(name, false);
         }
     }
 

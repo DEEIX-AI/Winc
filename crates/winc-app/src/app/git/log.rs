@@ -84,6 +84,8 @@ const LOADING_DELAY: Duration = Duration::from_millis(300);
 /// 作者一列宽度的依据：日志标签、重取次数、是否还是重取之前的提交、提交数和字号。
 pub(crate) type AuthorFitKey = (DocumentId, u64, bool, usize, u32);
 
+pub(crate) use details::log_commit_refs;
+
 /// 日志标签中可点击的区域。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogTarget {
@@ -104,6 +106,10 @@ pub enum LogTarget {
     Child(usize),
     /// 详情中的提交号，点击时复制完整的提交号。
     CopyOid,
+    /// 详情中的引用徽章（分支、远程分支、标签），点击时复制其名称。
+    ///
+    /// 参数为 [`details::log_commit_refs`] 返回列表中的序号。
+    CopyRef(usize),
     /// 分支比较中另一方的名称，点击时换一个。
     CompareTarget,
     /// 分支比较中的「交换两方」。
@@ -1086,6 +1092,7 @@ impl App {
                     self.set_clipboard(oid, false);
                 }
             }
+            LogTarget::CopyRef(i) => self.copy_log_ref(i),
             LogTarget::Refresh => {
                 if let Some(id) = self.log_doc().map(|d| d.id) {
                     self.git.log.refreshing = Some(id);

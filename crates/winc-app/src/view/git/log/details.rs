@@ -163,12 +163,13 @@ pub(super) fn draw_details(
         }
     }
 
-    // 指向这个提交的分支、标签：列表里放不下时截短、收成「+N」，这里写全名，放不下换行。
+    // 指向这个提交的分支、标签：列表里放不下时截短、收成「+N」，这里写全名，放不下换行，
+    // 点击可复制分支或标签名。
     let refs = badges(p, commit);
     if !refs.is_empty() {
         y += 8.0;
         let mut bx = x;
-        for badge in &refs {
+        for (i, badge) in refs.iter().enumerate() {
             let size = app.fonts.ui_small;
             let w = frame.measure(Font::ui(size), &badge.text) + badge.pad();
             if bx > x && bx + w > x + width {
@@ -181,7 +182,14 @@ pub(super) fn draw_details(
                 text,
                 ..badge.clone()
             };
-            bx = draw_badge(app, frame, (bx, row), &badge, area) + 6.0;
+            let target = LogTarget::CopyRef(i);
+            let clickable = badge.mark != Some(crate::icons::RefMark::Commit);
+            let hovered = clickable && app.pointer.hover == Hover::Log(target);
+            let rect = draw_badge_rect(app, frame, (bx, row), &badge, hovered, area);
+            if clickable {
+                hits.push((rect.intersect(area), target));
+            }
+            bx = rect.right() + 6.0;
         }
         y += 22.0;
     }

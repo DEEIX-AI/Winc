@@ -41,14 +41,6 @@ const BADGE_MARK: f32 = 12.0;
 /// 当前分支铺强调色；和远程分支在同一个提交上（已经同步）的本地分支只画一个，后面写
 /// 远程名；远程分支、标签各一种淡色。每个徽章前面有表明种类的图标。
 pub(in crate::view::git) fn badges(p: &Palette, commit: &Commit) -> Vec<Badge> {
-    let local: Vec<&str> = commit
-        .refs
-        .iter()
-        .filter_map(|r| match r {
-            Ref::Head(n) | Ref::Branch(n) => Some(n.as_str()),
-            _ => None,
-        })
-        .collect();
     let synced = |name: &str| {
         commit.refs.iter().find_map(|r| match r {
             Ref::Remote(remote) => remote
@@ -60,7 +52,7 @@ pub(in crate::view::git) fn badges(p: &Palette, commit: &Commit) -> Vec<Badge> {
     };
     let soft = |c: Color| c.alpha(c.a * 0.16);
     let mut out = Vec::new();
-    for r in &commit.refs {
+    for r in crate::app::git::log::log_commit_refs(commit) {
         let (text, fill, ink, mark) = match r {
             Ref::Detached => (
                 "HEAD".to_owned(),
@@ -79,18 +71,12 @@ pub(in crate::view::git) fn badges(p: &Palette, commit: &Commit) -> Vec<Badge> {
                     (text, soft(p.accent), p.accent, RefMark::Branch)
                 }
             }
-            Ref::Remote(name) => {
-                let branch = name.split_once('/').map_or(name.as_str(), |(_, b)| b);
-                if local.contains(&branch) {
-                    continue;
-                }
-                (
-                    name.clone(),
-                    soft(p.text_muted),
-                    p.text_muted,
-                    RefMark::Remote,
-                )
-            }
+            Ref::Remote(name) => (
+                name.clone(),
+                soft(p.text_muted),
+                p.text_muted,
+                RefMark::Remote,
+            ),
             Ref::Tag(name) => (name.clone(), soft(p.warning), p.warning, RefMark::Tag),
         };
         let mark = Some(mark);
@@ -194,10 +180,25 @@ pub(super) fn draw_badge(
     badge: &Badge,
     clip: Rect,
 ) -> f32 {
+    draw_badge_rect(app, frame, (x, row), badge, false, clip).right()
+}
+
+/// 画一个圆角小徽章并返回其矩形范围；`hovered` 为真时在底色上叠一层悬停底色。
+pub(super) fn draw_badge_rect(
+    app: &App,
+    frame: &mut Frame<'_>,
+    (x, row): (f32, Rect),
+    badge: &Badge,
+    hovered: bool,
+    clip: Rect,
+) -> Rect {
     let w = badge.width(frame.measure(Font::ui(app.fonts.ui_small), &badge.text));
     let h = (row.h - 6.0).min(18.0);
     let rect = Rect::new(x, (row.y + (row.h - h) / 2.0).round(), w, h);
     frame.rect_clipped(rect, 4.0, badge.fill, clip);
+    if hovered {
+        frame.rect_clipped(rect, 4.0, app.palette.hover, clip);
+    }
     let mut text_x = x + BADGE_PAD / 2.0;
     if let Some(mark) = badge.mark {
         let center = (text_x + 4.5, rect.y + rect.h / 2.0);
@@ -205,7 +206,7 @@ pub(super) fn draw_badge(
         text_x += BADGE_MARK;
     }
     ui_text_small(frame, app, text_x, rect, &badge.text, badge.ink, clip);
-    rect.right()
+    rect
 }
 
 /// 作者的小头像：一个按邮箱取色的圆，里面是名字的第一个字。

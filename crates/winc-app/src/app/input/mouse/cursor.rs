@@ -214,8 +214,10 @@ impl App {
             CursorIcon::ColResize
         } else if matches!(
             self.pointer.hover,
-            Hover::Log(crate::app::git::log::LogTarget::Line(..))
-                | Hover::TerminalBlock(_)
+            Hover::Log(
+                crate::app::git::log::LogTarget::Line(..)
+                    | crate::app::git::log::LogTarget::CopyRef(_),
+            ) | Hover::TerminalBlock(_)
                 | Hover::Diff(crate::app::DiffTarget::Sticky(..))
                 | Hover::MarkdownLink(_)
                 | Hover::MarkdownInsert(..)
