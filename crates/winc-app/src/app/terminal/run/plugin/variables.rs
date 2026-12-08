@@ -1,5 +1,7 @@
 //! 展开插件命令的设置值、文件路径和项目路径。
 
+use winc_config::plugin::whole_reference;
+
 use super::*;
 
 /// 插件命令无法展开的原因。
@@ -29,11 +31,17 @@ impl Unresolved {
 
 /// 展开运行配置。`shell` 为假时 `command` 是一个程序，展开后不加引号。`spawned` 表示程序由
 /// Winc 直接启动，参数不经 shell 传递。
+///
+/// `items` 给出引用单独构成 `args` 中一项或 shell 命令行中一个词时代入的参数，返回 `None` 时
+/// 按 `get` 给出的文字代入。只能作为整个参数引用的值，`get` 返回 `None`。
 pub(super) fn resolve<'a, 'b>(
     (run, shell, spawned): (&RunConfig, bool, bool),
     base: &Path,
     kind: ShellKind,
-    mut get: impl FnMut(Reference<'_>) -> Option<String>,
+    (mut get, mut items): (
+        impl FnMut(Reference<'_>) -> Option<String>,
+        impl FnMut(Reference<'_>) -> Option<Vec<String>>,
+    ),
     (file_dir, root, plugin_dir): (Option<&Path>, Option<&Path>, Option<&Path>),
     targets: impl Iterator<Item = &'b Path> + Clone,
     mut folder: impl FnMut(Reference<'_>) -> Option<&'a Path>,
@@ -41,7 +49,7 @@ pub(super) fn resolve<'a, 'b>(
     let missing = |name: &str| Unresolved::Missing(name.to_owned());
     let mut config = run.clone();
     config.command = if shell {
-        shell_command(&run.command, kind, &mut get, targets.clone())?
+        shell_command(&run.command, kind, (&mut get, &mut items), targets.clone())?
     } else {
         substitute_named(&run.command, &mut get)?
     };
@@ -54,6 +62,8 @@ pub(super) fn resolve<'a, 'b>(
         };
         let values = if let Some(variable) = variable {
             target_values(variable, targets.clone()).ok_or_else(|| missing(argument))?
+        } else if let Some(values) = whole_reference(argument).and_then(&mut items) {
+            values
         } else {
             vec![substitute_named(argument, &mut get)?]
         };
@@ -183,17 +193,24 @@ fn target_values<'a>(
     (!values.is_empty()).then_some(values)
 }
 
+/// 展开交给 shell 的命令行。单独构成一个词的引用有 `items` 时代入其中各项，每项一个词，没有
+/// 任何一项时去掉这个词。
 fn shell_command<'a>(
     text: &str,
     kind: ShellKind,
-    mut get: impl FnMut(Reference<'_>) -> Option<String>,
+    (mut get, mut items): (
+        impl FnMut(Reference<'_>) -> Option<String>,
+        impl FnMut(Reference<'_>) -> Option<Vec<String>>,
+    ),
     targets: impl Iterator<Item = &'a Path> + Clone,
 ) -> Result<String, Unresolved> {
     let mut result = String::with_capacity(text.len());
     let mut delimiter = None;
     let mut escaped = false;
+    let mut offset = 0;
     for (before, reference) in named_references(text) {
         result.push_str(before);
+        offset += before.len();
         for c in before.chars() {
             if escaped {
                 escaped = false;
@@ -216,9 +233,30 @@ fn shell_command<'a>(
             }
         }
         if let Some((reference, name)) = reference {
+            let start = offset;
+            offset += name.len();
             let unsafe_value = || Unresolved::Unsafe(name.to_owned());
             if escaped {
                 return Err(unsafe_value());
+            }
+            let spaced = |c: Option<char>| c.is_none_or(char::is_whitespace);
+            let word = delimiter.is_none()
+                && spaced(text[..start].chars().next_back())
+                && spaced(text[offset..].chars().next());
+            if let Some(values) = items(reference) {
+                if word {
+                    for (index, value) in values.iter().enumerate() {
+                        if index != 0 {
+                            result.push(' ');
+                        }
+                        push_shell_value(&mut result, value, kind, None)
+                            .ok_or_else(unsafe_value)?;
+                    }
+                    continue;
+                }
+                let value = get(reference).ok_or_else(unsafe_value)?;
+                push_shell_value(&mut result, &value, kind, delimiter).ok_or_else(unsafe_value)?;
+                continue;
             }
             let missing = || Unresolved::Missing(name.to_owned());
             if let Reference::Context(
@@ -299,6 +337,11 @@ fn push_shell_value(
 mod tests {
     use super::*;
 
+    /// 所有引用都按文字代入。
+    fn text(_: Reference<'_>) -> Option<Vec<String>> {
+        None
+    }
+
     #[test]
     fn settings_and_file_variables_preserve_arguments() {
         let setting = "a \"quote\" 'back' \\slash";
@@ -309,7 +352,8 @@ mod tests {
             _ => None,
         };
         let source = r#"tool --label=${setting:label} ${file:path} ${HOME}"#;
-        let shell = shell_command(source, ShellKind::Posix, get, std::iter::empty()).unwrap();
+        let shell =
+            shell_command(source, ShellKind::Posix, (get, text), std::iter::empty()).unwrap();
         let expected = format!(
             "tool --label={} {} ${{HOME}}",
             quoted(setting, ShellKind::Posix),
@@ -320,13 +364,16 @@ mod tests {
             shell_command(
                 source,
                 ShellKind::Posix,
-                |reference| {
-                    if matches!(reference, Reference::Context(_)) {
-                        None
-                    } else {
-                        get(reference)
-                    }
-                },
+                (
+                    |reference| {
+                        if matches!(reference, Reference::Context(_)) {
+                            None
+                        } else {
+                            get(reference)
+                        }
+                    },
+                    text
+                ),
                 std::iter::empty()
             ),
             Err(Unresolved::Missing("${file:path}".into()))
@@ -352,7 +399,7 @@ mod tests {
             (&run, true, false),
             base,
             ShellKind::Posix,
-            get,
+            (get, text),
             (Some(dir), Some(base), None),
             std::iter::empty(),
             |_| None,
@@ -370,7 +417,7 @@ mod tests {
                 (&run, true, false),
                 base,
                 ShellKind::Posix,
-                get,
+                (get, text),
                 (Some(dir), Some(base), None),
                 std::iter::empty(),
                 |_| None
@@ -382,7 +429,8 @@ mod tests {
     #[test]
     fn powershell_runs_a_quoted_first_word_as_a_program() {
         let get = |_: Reference<'_>| Some("/opt/my tool".to_owned());
-        let run = |text| shell_command(text, ShellKind::PowerShell, get, std::iter::empty());
+        let run =
+            |line| shell_command(line, ShellKind::PowerShell, (get, text), std::iter::empty());
         assert_eq!(run("${setting:p} -x").unwrap(), "& '/opt/my tool' -x");
         assert_eq!(
             run(r#" "${setting:p}" -x"#).unwrap(),
@@ -395,7 +443,7 @@ mod tests {
     #[test]
     fn fish_and_nushell_receive_the_exact_value() {
         let get = |_: Reference<'_>| Some(r#"it's "a\b$"#.to_owned());
-        let run = |text, kind| shell_command(text, kind, get, std::iter::empty());
+        let run = |line, kind| shell_command(line, kind, (get, text), std::iter::empty());
         let fish = |text| run(text, ShellKind::Fish).unwrap();
         assert_eq!(fish("t ${file:path}"), r#"t 'it\'s "a\\b$'"#);
         assert_eq!(fish(r#"t "${file:path}""#), r#"t "it's \"a\\b\$""#);
@@ -427,7 +475,7 @@ mod tests {
             (&run, true, false),
             Path::new("/work"),
             ShellKind::Posix,
-            |_| None,
+            (|_| None, text),
             (None, None, None),
             paths.into_iter(),
             |_| None,

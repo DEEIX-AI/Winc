@@ -86,6 +86,18 @@
       "type": "array",
       "items": { "type": "string" }
     },
+    "flagArguments": {
+      "description": "Arguments passed when a whole \"args\" item or a separate shell word is ${setting:key} or ${input:key} of this boolean: one argument, or one argument per item. They are passed as written.",
+      "anyOf": [
+        { "type": "string", "minLength": 1 },
+        {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      ]
+    },
     "gitHosts": {
       "type": "array",
       "items": {
@@ -946,6 +958,14 @@
         "patternMessage": {
           "description": "Message shown when the text does not match pattern.",
           "$ref": "#/$defs/localized"
+        },
+        "flag": {
+          "description": "Arguments passed when the setting is true and is referenced as a whole argument. For boolean.",
+          "$ref": "#/$defs/flagArguments"
+        },
+        "offFlag": {
+          "description": "Arguments passed when the setting is false and is referenced as a whole argument. Requires flag. For boolean.",
+          "$ref": "#/$defs/flagArguments"
         }
       },
       "oneOf": [
@@ -959,7 +979,9 @@
             "optionLabels": false,
             "min": false,
             "max": false,
-            "integer": false
+            "integer": false,
+            "flag": false,
+            "offFlag": false
           }
         },
         {
@@ -990,7 +1012,9 @@
             "options": false,
             "optionLabels": false,
             "pattern": false,
-            "patternMessage": false
+            "patternMessage": false,
+            "flag": false,
+            "offFlag": false
           }
         },
         {
@@ -1005,7 +1029,9 @@
             "max": false,
             "integer": false,
             "pattern": false,
-            "patternMessage": false
+            "patternMessage": false,
+            "flag": false,
+            "offFlag": false
           }
         },
         {
@@ -1020,7 +1046,9 @@
             "max": false,
             "integer": false,
             "pattern": false,
-            "patternMessage": false
+            "patternMessage": false,
+            "flag": false,
+            "offFlag": false
           }
         },
         {
@@ -1036,7 +1064,9 @@
             "max": false,
             "integer": false,
             "pattern": false,
-            "patternMessage": false
+            "patternMessage": false,
+            "flag": false,
+            "offFlag": false
           }
         },
         {
@@ -1049,7 +1079,9 @@
             "optionLabels": false,
             "min": false,
             "max": false,
-            "integer": false
+            "integer": false,
+            "flag": false,
+            "offFlag": false
           }
         }
       ]
@@ -1119,6 +1151,14 @@
         "extensions": {
           "description": "Allowed lowercase file extensions without the dot. For file and saveFile.",
           "$ref": "#/$defs/stringList"
+        },
+        "flag": {
+          "description": "Arguments passed when the input is true and is referenced as a whole argument. For boolean.",
+          "$ref": "#/$defs/flagArguments"
+        },
+        "offFlag": {
+          "description": "Arguments passed when the input is false and is referenced as a whole argument. Requires flag. For boolean.",
+          "$ref": "#/$defs/flagArguments"
         }
       },
       "oneOf": [
@@ -1131,7 +1171,9 @@
             "integer": false,
             "options": false,
             "optionLabels": false,
-            "extensions": false
+            "extensions": false,
+            "flag": false,
+            "offFlag": false
           }
         },
         {
@@ -1143,7 +1185,9 @@
             "patternMessage": false,
             "options": false,
             "optionLabels": false,
-            "extensions": false
+            "extensions": false,
+            "flag": false,
+            "offFlag": false
           }
         },
         {
@@ -1172,7 +1216,9 @@
             "min": false,
             "max": false,
             "integer": false,
-            "extensions": false
+            "extensions": false,
+            "flag": false,
+            "offFlag": false
           }
         },
         {
@@ -1186,7 +1232,9 @@
             "max": false,
             "integer": false,
             "options": false,
-            "optionLabels": false
+            "optionLabels": false,
+            "flag": false,
+            "offFlag": false
           }
         },
         {
@@ -1201,7 +1249,9 @@
             "integer": false,
             "options": false,
             "optionLabels": false,
-            "extensions": false
+            "extensions": false,
+            "flag": false,
+            "offFlag": false
           }
         },
         {
@@ -1215,7 +1265,9 @@
             "max": false,
             "integer": false,
             "options": false,
-            "optionLabels": false
+            "optionLabels": false,
+            "flag": false,
+            "offFlag": false
           }
         },
         {
@@ -1228,7 +1280,9 @@
             "integer": false,
             "options": false,
             "optionLabels": false,
-            "extensions": false
+            "extensions": false,
+            "flag": false,
+            "offFlag": false
           }
         }
       ]

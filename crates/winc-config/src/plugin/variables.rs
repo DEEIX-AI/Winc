@@ -113,6 +113,49 @@ pub fn substitute(
     Some(output)
 }
 
+/// 返回文字恰为一个引用时的该引用。
+pub fn whole_reference(text: &str) -> Option<Reference<'_>> {
+    let mut found = references(text);
+    match (found.next(), found.next()) {
+        (Some(("", Some(reference))), None) if text == written(reference) => Some(reference),
+        _ => None,
+    }
+}
+
+/// 按出现顺序返回 shell 命令行中各引用是否单独构成一个词：前后是空白或行首行尾，不在引号之内，
+/// 也没有被反斜线转义。引号与转义按 POSIX shell 的写法识别。
+pub fn shell_words(text: &str) -> Vec<bool> {
+    let mut words = Vec::new();
+    let (mut quote, mut escaped, mut offset) = (None, false, 0);
+    for (before, reference) in references(text) {
+        for c in before.chars() {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' && quote != Some('\'') {
+                escaped = true;
+            } else if quote == Some(c) {
+                quote = None;
+            } else if quote.is_none() && matches!(c, '"' | '\'') {
+                quote = Some(c);
+            }
+        }
+        offset += before.len();
+        let Some(reference) = reference else {
+            continue;
+        };
+        let end = offset + written(reference).len();
+        let spaced = |c: Option<char>| c.is_none_or(char::is_whitespace);
+        words.push(
+            quote.is_none()
+                && !escaped
+                && spaced(text[..offset].chars().next_back())
+                && spaced(text[end..].chars().next()),
+        );
+        (escaped, offset) = (false, end);
+    }
+    words
+}
+
 /// 返回文本中是否包含运行时输入引用。
 pub(super) fn has_input_reference(text: &str) -> bool {
     references(text).any(|(_, reference)| matches!(reference, Some(Reference::Input(_))))

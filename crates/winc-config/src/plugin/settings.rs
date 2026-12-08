@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::Json;
 
+use super::arguments::Flag;
 use super::constraints::{Constraints, Violation, check_global_path};
 use super::inputs::parse_extensions;
 use super::issue::{
@@ -65,6 +66,8 @@ pub struct Setting {
     pub multiline: bool,
     /// 文件设置允许的扩展名，均为不含点号的小写字符串。
     pub extensions: Vec<String>,
+    /// 布尔设置作为整个参数引用时代入的参数，未声明时按文字代入 `true` 或 `false`。
+    pub flag: Option<Flag>,
 }
 
 impl Setting {
@@ -109,6 +112,13 @@ impl Setting {
             Some(value) => parse_extensions(value).map_err(|issue| issue.at("extensions"))?,
             None => Vec::new(),
         };
+        let flag = match ["flag", "offFlag"]
+            .into_iter()
+            .find(|key| item.get(key).is_some())
+        {
+            Some(key) if kind != SettingType::Boolean => return Err(not_for(key)),
+            _ => Flag::parse(item)?,
+        };
         let default = match (kind, item.get("default")) {
             (SettingType::Secret, None) => Json::String(String::new()),
             (SettingType::Secret, Some(_)) => {
@@ -138,6 +148,7 @@ impl Setting {
             constraints,
             multiline,
             extensions,
+            flag,
         };
         if !setting.is_secret() {
             setting
@@ -215,6 +226,19 @@ impl Setting {
             }
             _ => self.violation(value).is_none(),
         }
+    }
+
+    /// 返回值 `value` 作为整个参数引用时代入的参数，按文字代入一个参数时返回 `None`。
+    pub fn arguments(&self, value: &Json) -> Option<Vec<String>> {
+        match self.kind {
+            SettingType::Boolean => Some(self.flag.as_ref()?.items(value.as_bool()?).to_vec()),
+            _ => None,
+        }
+    }
+
+    /// 返回是否只能作为整个参数引用：声明了 `flag` 的布尔设置。
+    pub fn whole_only(&self) -> bool {
+        self.flag.is_some()
     }
 
     /// 返回是否为机密设置。

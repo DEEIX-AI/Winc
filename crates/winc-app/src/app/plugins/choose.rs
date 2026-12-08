@@ -44,6 +44,7 @@ fn choice_field(index: usize, item: &Candidate, checked: bool) -> PluginInputFie
         options: Vec::new(),
         option_labels: Vec::new(),
         extensions: Vec::new(),
+        flag: None,
     };
     let checked = Json::Bool(checked && problem.is_none());
     let mut field =

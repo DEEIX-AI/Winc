@@ -67,6 +67,10 @@ pub(crate) struct PluginCommand {
     /// 命令引用的输入字段，按插件清单中的声明顺序排列。
     pub(crate) inputs: Vec<plugin::Input>,
     pub(in crate::app) values: BTreeMap<String, String>,
+    /// 设置作为整个参数引用时代入的参数，只含有这种写法的设置。
+    pub(in crate::app) setting_arguments: BTreeMap<String, Vec<String>>,
+    /// 只能作为整个参数引用的设置的键，这些设置没有文字形式。
+    pub(in crate::app) whole_settings: std::collections::BTreeSet<String>,
     /// 取值为路径的设置键，本机运行时展开其中开头的 `~/`。
     pub(in crate::app) path_settings: std::collections::BTreeSet<String>,
     /// 机密设置的键，其值在运行前从系统凭据存储中读取。
@@ -91,6 +95,30 @@ pub(crate) struct PluginCommand {
     pub(in crate::app) when: Option<interface::Conditions>,
     /// `runOnSave` 的条件，没有声明时为 `None`。
     pub(in crate::app) save_when: Option<interface::Conditions>,
+}
+
+impl PluginCommand {
+    /// 返回引用 `reference` 作为整个参数时代入的参数，按文字代入时返回 `None`。输入的值取自
+    /// `inputs`。
+    pub(in crate::app) fn arguments(
+        &self,
+        reference: Reference<'_>,
+        inputs: &BTreeMap<String, super::inputs::ResolvedInput>,
+    ) -> Option<Vec<String>> {
+        match reference {
+            Reference::Setting(key) => self.setting_arguments.get(key).cloned(),
+            Reference::Input(key) => {
+                let spec = self.inputs.iter().find(|input| input.key == key)?;
+                spec.arguments(&inputs.get(key)?.json)
+            }
+            _ => None,
+        }
+    }
+
+    /// 返回键为 `key` 的输入是否只能作为整个参数引用。
+    pub(in crate::app) fn whole_input(&self, key: &str) -> bool {
+        (self.inputs.iter()).any(|input| input.key == key && input.whole_only())
+    }
 }
 
 fn conflict(field: &str, target: &str) -> String {
@@ -266,6 +294,14 @@ impl Contributions {
                     )
                 })
                 .collect();
+            let arguments: BTreeMap<_, _> = plugin
+                .settings
+                .iter()
+                .filter_map(|setting| {
+                    let items = setting.arguments(setting.value(saved))?;
+                    Some((setting.key.clone(), items))
+                })
+                .collect();
             let rememberable: Vec<_> = plugin
                 .inputs
                 .iter()
@@ -343,6 +379,13 @@ impl Contributions {
                         platforms,
                         broad: grants.contains(&Permission::Process),
                         values: values.clone(),
+                        setting_arguments: arguments.clone(),
+                        whole_settings: plugin
+                            .settings
+                            .iter()
+                            .filter(|setting| setting.whole_only())
+                            .map(|setting| setting.key.clone())
+                            .collect(),
                         path_settings: plugin
                             .settings
                             .iter()

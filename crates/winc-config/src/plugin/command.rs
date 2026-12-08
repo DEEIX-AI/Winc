@@ -9,7 +9,7 @@ use super::issue::{
 use super::keys::{
     COMMAND_FIELDS, COMMAND_LOCATIONS, COMMAND_SAVE, COMMAND_STDIN, OUTPUT_FIELDS, OUTPUT_TARGETS,
 };
-use super::scope::Scope;
+use super::scope::{Place, Scope};
 use variants::variants;
 
 mod variants;
@@ -274,21 +274,24 @@ impl Command {
         Ok(command)
     }
 
-    /// 检查执行字段中的引用，以及 `output.path` 中绝对路径变量的位置。
+    /// 检查执行字段中的引用、只能作为整个参数引用的值所在的位置，以及 `output.path` 中绝对
+    /// 路径变量的位置。
     fn check_fields(&self, scope: &Scope<'_>) -> Result<(), Issue> {
-        let at = |issue: Issue, key: &str| issue.at(key);
-        scope
-            .command_references(&self.run.command, false)
-            .map_err(|issue| at(issue, "command"))?;
+        let check = |text: &str, env: bool, place: Place| {
+            scope.command_references(text, env)?;
+            scope.whole_references(text, place)
+        };
+        let words = if self.shell {
+            Place::Words
+        } else {
+            Place::Text
+        };
+        check(&self.run.command, false, words).map_err(|issue| issue.at("command"))?;
         for (index, arg) in self.run.args.iter().enumerate() {
-            scope
-                .command_references(arg, false)
-                .map_err(|issue| issue.index(index).at("args"))?;
+            check(arg, false, Place::Item).map_err(|issue| issue.index(index).at("args"))?;
         }
         if let Some(cwd) = &self.run.cwd {
-            scope
-                .command_references(cwd, false)
-                .map_err(|issue| at(issue, "cwd"))?;
+            check(cwd, false, Place::Text).map_err(|issue| issue.at("cwd"))?;
         }
         let process = scope.permissions.contains(&Permission::Process);
         for (name, value) in &self.run.env {
@@ -296,14 +299,13 @@ impl Command {
                 let issue = Issue::from(Reason::LookupEnv(name.clone()));
                 return Err(issue.at(name).at("env").on_key());
             }
-            scope
-                .command_references(value, true)
+            check(value, true, Place::Text)
                 .and_then(|()| no_plugin_dir(value))
                 .map_err(|issue| issue.at(name).at("env"))?;
         }
         if let CommandOutput::Open { path } = &self.output {
             let at = |issue: Issue| issue.at("path").at("output");
-            scope.command_references(path, false).map_err(at)?;
+            check(path, false, Place::Text).map_err(at)?;
             no_plugin_dir(path).map_err(at)?;
             absolute_first(path, scope).map_err(at)?;
         }

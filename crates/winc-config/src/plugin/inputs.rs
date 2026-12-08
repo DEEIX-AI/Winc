@@ -2,6 +2,7 @@
 
 use crate::Json;
 
+use super::arguments::Flag;
 use super::constraints::Constraints;
 use super::issue::{
     Expected, Issue, Reason, optional_bool, optional_choice, optional_string, quoted, text_field,
@@ -66,6 +67,8 @@ pub struct Input {
     pub option_labels: Vec<String>,
     /// 文件字段允许的扩展名，均为不含点号的小写字符串。
     pub extensions: Vec<String>,
+    /// 布尔字段作为整个参数引用时代入的参数，未声明时按文字代入 `true` 或 `false`。
+    pub flag: Option<Flag>,
 }
 
 impl Input {
@@ -136,6 +139,7 @@ impl Input {
             None => Vec::new(),
         };
         let default = item.get("default").cloned();
+        let flag = Flag::parse(item)?;
         let input = Self {
             key,
             title,
@@ -149,6 +153,7 @@ impl Input {
             options,
             option_labels,
             extensions,
+            flag,
         };
         if let Some(default) = &input.default {
             input
@@ -206,6 +211,10 @@ impl Input {
                     None => return Err(Reason::UnknownSetting(key.to_owned()).into()),
                     Some(setting) if setting.is_secret() => {
                         return Err(Reason::SecretReference.into());
+                    }
+                    Some(setting) if setting.whole_only() => {
+                        let name = super::variables::written(reference);
+                        return Err(Issue::from(Reason::WholeArgument(name.clone())).marking(&name));
                     }
                     Some(_) => {}
                 },
@@ -366,6 +375,19 @@ impl Input {
     /// 检查文件路径是否满足扩展名限制，未声明扩展名时始终通过。
     pub fn matches_extension(&self, path: &str) -> bool {
         matches_extension(&self.extensions, path)
+    }
+
+    /// 返回值 `value` 作为整个参数引用时代入的参数，按文字代入一个参数时返回 `None`。
+    pub fn arguments(&self, value: &Json) -> Option<Vec<String>> {
+        match self.kind {
+            InputType::Boolean => Some(self.flag.as_ref()?.items(value.as_bool()?).to_vec()),
+            _ => None,
+        }
+    }
+
+    /// 返回是否只能作为整个参数引用：声明了 `flag` 的布尔字段。
+    pub fn whole_only(&self) -> bool {
+        self.flag.is_some()
     }
 
     /// 返回是否为机密输入。

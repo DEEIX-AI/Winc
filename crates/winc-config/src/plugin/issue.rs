@@ -273,6 +273,10 @@ pub(crate) enum Reason {
     InputReference,
     /// 文字中不能引用所写的多目标变量。
     FilesReference(&'static str),
+    /// 只能作为整个参数引用的设置或输入出现在其他位置，值为引用的写法。
+    WholeArgument(String),
+    /// 按原文传递的参数中引用了变量，值为引用的写法。
+    FlagVariable(String),
     /// 工作目录不是相对路径，也不以目录变量开头。
     BadCwd(String),
     /// 引用了未声明的设置。
@@ -678,6 +682,20 @@ impl Reason {
             Self::InputReference => t!("config-plugin-input-reference", key = key),
             Self::FilesReference(name) => {
                 t!("config-plugin-files-reference", key = key, value = *name)
+            }
+            Self::WholeArgument(name) => {
+                t!(
+                    "config-plugin-whole-argument",
+                    key = key,
+                    value = name.as_str()
+                )
+            }
+            Self::FlagVariable(name) => {
+                t!(
+                    "config-plugin-flag-variable",
+                    key = key,
+                    value = name.as_str()
+                )
             }
             Self::BadCwd(value) => t!("config-plugin-bad-cwd", key = key, value = quoted(value)),
             Self::UnknownSetting(name) => {

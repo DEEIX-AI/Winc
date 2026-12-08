@@ -204,6 +204,8 @@ pub const SETTING_FIELDS: &[&str] = &[
     "integer",
     "pattern",
     "patternMessage",
+    "flag",
+    "offFlag",
 ];
 
 /// 设置 `type` 的取值。
@@ -240,6 +242,8 @@ pub const INPUT_FIELDS: &[&str] = &[
     "options",
     "optionLabels",
     "extensions",
+    "flag",
+    "offFlag",
 ];
 
 /// 输入 `type` 的取值。
@@ -253,7 +257,7 @@ pub const INPUT_TYPES: &[&str] = &[
 pub const INPUT_TYPE_FIELDS: &[(&str, &[&str])] = &[
     ("text", &["placeholder", "pattern", "patternMessage"]),
     ("number", &["min", "max", "integer"]),
-    ("boolean", &[]),
+    ("boolean", &["flag", "offFlag"]),
     ("choice", &["options", "optionLabels"]),
     ("file", &["extensions"]),
     ("folder", &[]),

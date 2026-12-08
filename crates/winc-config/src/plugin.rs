@@ -10,6 +10,7 @@ use issue::{
 };
 use scope::{Scope, ToolKind};
 
+mod arguments;
 pub mod authoring;
 mod command;
 mod constraints;
@@ -31,6 +32,7 @@ mod snippets;
 mod variables;
 mod when;
 
+pub use arguments::{Flag, MAX_FLAG_ITEMS};
 pub use command::{Command, CommandOutput, CommandSave, CommandStdin, MAX_CONFIRM_CHARS};
 pub use constraints::{Constraints, TextPattern, Violation, check_global_path};
 pub use dialogs::{
@@ -58,7 +60,10 @@ pub use snippets::{
     Keybinding, KeybindingTarget, SnippetEdit, SnippetFile, SnippetOverride, SnippetSpec,
     add_snippet, parse_snippet_overrides, parse_snippets,
 };
-pub use variables::{ContextVariable, Reference, references, substitute, tool_command, written};
+pub use variables::{
+    ContextVariable, Reference, references, shell_words, substitute, tool_command, whole_reference,
+    written,
+};
 pub use when::{MAX_PROJECT_FILE_SEGMENTS, When, git_host_setting, segment_matches};
 
 /// 插件清单及其中可以使用的贡献。

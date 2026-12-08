@@ -139,6 +139,7 @@ impl App {
             Reference::Setting(key) if command.secret_settings.contains(key) => {
                 Some(secrets::marker(key))
             }
+            Reference::Setting(key) if command.whole_settings.contains(key) => None,
             Reference::Setting(key) => {
                 let value = command.values.get(key)?;
                 Some(match &home {
@@ -148,6 +149,7 @@ impl App {
                     _ => value.clone(),
                 })
             }
+            Reference::Input(key) if command.whole_input(key) => None,
             Reference::Input(key) => inputs.get(key).map(|item| item.substituted.clone()),
             Reference::Context(ContextVariable::PluginDir) => command
                 .plugin_dir
@@ -161,6 +163,7 @@ impl App {
                 .and_then(|(_, level)| native_path(level)),
             Reference::Unknown(_) => None,
         };
+        let items = |reference: Reference<'_>| command.arguments(reference, inputs);
         // 直接启动的程序：本机且不在 WSL 中的后台命令不经 shell 启动，其余写成 shell 中的一个词。
         let local = !terminal && kind != ShellKind::Wsl && winc_backend::locate(&folder).is_none();
         let spawned = !command.command.shell && local;
@@ -168,7 +171,7 @@ impl App {
             (&command.command.run, command.command.shell, spawned),
             &folder,
             kind,
-            get,
+            (get, items),
             (at.file_dir(), at.root, command.plugin_dir.as_deref()),
             at.targets.iter().map(PathBuf::as_path).chain(at.file),
             |reference| match reference {

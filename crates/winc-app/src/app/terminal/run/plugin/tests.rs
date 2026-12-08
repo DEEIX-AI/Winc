@@ -119,10 +119,13 @@ fn plugin_selection_text_uses_shell_argument_rules() {
             (&run, true, false),
             Path::new("."),
             kind,
-            |reference| {
-                (reference == Reference::Context(ContextVariable::SelectionText))
-                    .then(|| value.to_owned())
-            },
+            (
+                |reference| {
+                    (reference == Reference::Context(ContextVariable::SelectionText))
+                        .then(|| value.to_owned())
+                },
+                |_| None,
+            ),
             (None, None, None),
             std::iter::empty(),
             |_| None,
@@ -193,7 +196,7 @@ fn powershell_refuses_values_that_native_programs_would_split() {
             (&run, false, spawned),
             Path::new("."),
             ShellKind::PowerShell,
-            |_| Some(value.to_owned()),
+            (|_| Some(value.to_owned()), |_| None),
             (None, None, None),
             std::iter::empty(),
             |_| None,

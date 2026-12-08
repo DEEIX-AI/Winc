@@ -2,7 +2,7 @@
 
 use super::issue::{Issue, Reason};
 use super::permissions::invocations;
-use super::variables::written;
+use super::variables::{shell_words, written};
 use super::{
     Input, Permission, Platform, Platforms, ProblemPattern, Reference, Setting, permits,
     permits_direct, permits_tool, plain_program, references, relative_path,
@@ -30,6 +30,17 @@ pub(super) enum ToolKind {
     Server,
     /// 格式化或修复命令。
     Formatter,
+}
+
+/// 引用所在的位置，决定只能作为整个参数引用的设置与输入能否出现。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Place {
+    /// 不能出现，例如工作目录、环境变量与输出路径。
+    Text,
+    /// `args` 中的一项，须单独构成这一项。
+    Item,
+    /// 交给 shell 的命令行，须单独构成一个词。
+    Words,
 }
 
 /// 是否是 `${file:nearest:<name>}` 可查找的名称：单个文件或目录名，符合插件路径各段的规则。
@@ -81,6 +92,33 @@ impl Scope<'_> {
         Ok(())
     }
 
+    /// 检查只能作为整个参数引用的设置与输入只出现在 `place` 允许的位置。
+    pub fn whole_references(&self, text: &str, place: Place) -> Result<(), Issue> {
+        let words = if place == Place::Words {
+            shell_words(text)
+        } else {
+            Vec::new()
+        };
+        let found = references(text).filter_map(|(_, reference)| reference);
+        for (index, reference) in found.enumerate() {
+            let whole = match reference {
+                Reference::Setting(key) => self.setting(key).is_some_and(Setting::whole_only),
+                Reference::Input(key) => self.input(key).is_some_and(Input::whole_only),
+                _ => false,
+            };
+            let alone = match place {
+                Place::Text => false,
+                Place::Item => text == written(reference),
+                Place::Words => words.get(index).copied().unwrap_or(false),
+            };
+            if whole && !alone {
+                let name = written(reference);
+                return Err(Issue::from(Reason::WholeArgument(name.clone())).marking(&name));
+            }
+        }
+        Ok(())
+    }
+
     /// 检查工具命令中的引用：只能引用已声明的非机密设置。
     pub fn tool_references(&self, text: &str, kind: ToolKind) -> Result<(), Issue> {
         for reference in references(text).filter_map(|(_, reference)| reference) {
@@ -89,6 +127,9 @@ impl Scope<'_> {
                 Reference::Setting(key) => match self.setting(key) {
                     Some(setting) if setting.is_secret() => {
                         return Err(mark(Reason::SecretReference));
+                    }
+                    Some(setting) if setting.whole_only() => {
+                        return Err(mark(Reason::WholeArgument(written(reference))));
                     }
                     Some(_) => {}
                     None => return Err(mark(Reason::UnknownSetting(key.to_owned()))),
