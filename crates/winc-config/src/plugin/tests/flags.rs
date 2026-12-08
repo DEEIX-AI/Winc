@@ -138,6 +138,14 @@ fn whole_arguments_stand_alone_in_args_and_shell_words() {
             whole(opt).at("command"),
         ),
         (
+            r#""command":"cc a\\ ${setting:opt}""#,
+            whole(opt).at("command"),
+        ),
+        (
+            r#""command":"cc a` ${setting:opt}""#,
+            whole(opt).at("command"),
+        ),
+        (
             r#""command":"${setting:opt}","shell":false"#,
             whole(opt).at("command"),
         ),

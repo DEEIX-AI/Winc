@@ -571,6 +571,48 @@ mod tests {
         }
     }
 
+    /// 清单检查认为单独成词的引用，在每种 shell 中运行时都展开为几个词。检查不接受的写法在运行时
+    /// 也不会被当作单独的词展开。
+    #[test]
+    fn whole_references_the_check_accepts_expand_in_every_shell() {
+        let items = |reference: Reference<'_>| match reference {
+            Reference::Setting("opt") => Some(vec!["-O2".to_owned(), "-g".to_owned()]),
+            _ => None,
+        };
+        let get = |_: Reference<'_>| None;
+        let kinds = [
+            ShellKind::Posix,
+            ShellKind::Wsl,
+            ShellKind::Fish,
+            ShellKind::Nu,
+            ShellKind::PowerShell,
+            ShellKind::Cmd,
+        ];
+        for (line, accepted) in [
+            ("cc ${setting:opt}", true),
+            ("cc\t${setting:opt} x", true),
+            (r"cc a\\ ${setting:opt}", true),
+            (r"cc a\ ${setting:opt}", false),
+            ("cc a` ${setting:opt}", false),
+            ("cc a^ ${setting:opt}", false),
+            (r"cc 'a\' ${setting:opt}", false),
+            ("cc `a ${setting:opt}`", false),
+            ("cc \u{2018}a ${setting:opt}\u{2019}", false),
+            (r#"cc "a\" ${setting:opt}"#, false),
+            ("cc a\u{a0}${setting:opt}", false),
+        ] {
+            assert_eq!(winc_config::plugin::shell_words(line), [accepted], "{line}");
+            for kind in kinds.into_iter().filter(|_| accepted) {
+                let command = shell_command(line, kind, (get, items), std::iter::empty());
+                assert!(command.is_ok(), "{line} {kind:?}");
+            }
+        }
+        // POSIX shell 中转义的空格属于前一个词，引用不展开为几个词。
+        let line = r"cc a\ ${setting:opt}";
+        let command = shell_command(line, ShellKind::Posix, (get, items), std::iter::empty());
+        assert_eq!(command, Err(Unresolved::Unsafe("${setting:opt}".into())));
+    }
+
     #[test]
     fn an_empty_choice_removes_whole_words_and_keeps_embedded_text() {
         let items = |_: Reference<'_>| Some(Vec::new());
