@@ -106,7 +106,7 @@ pub enum MenuButton {
 pub enum MenuCommand {
     /// 插件提供的菜单命令。
     PluginContribution(usize),
-    /// 插件工具栏「更多」菜单中的按钮，参数为工具栏按钮的序号。
+    /// 插件工具栏「更多」菜单中的按钮，参数为打开菜单时记下的按钮标识的序号。
     PluginButton(usize),
     /// 把代码片段复制到用户片段文件（`false`）或项目片段文件（`true`）以便修改。
     CustomizeSnippet(bool),

@@ -24,7 +24,7 @@ pub(crate) enum MenuIcon {
     File(icons::FileGlyph, [u32; 2]),
     /// 插件菜单项声明的内置图标。
     Plugin(icons::LineIcon),
-    /// 插件工具栏第几个按钮的图标。
+    /// 插件工具栏「更多」菜单第几项所指按钮的图标。
     PluginButton(usize),
 }
 

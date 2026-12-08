@@ -77,12 +77,22 @@ impl App {
             .map_or(&[], |plugins| plugins.interface.toolbar_folded.as_slice())
     }
 
-    /// 在工具栏「更多」按钮下方弹出列出收起按钮的菜单。
+    /// 在工具栏「更多」按钮下方弹出列出收起按钮的菜单，记下各项所指按钮的标识。
     pub(in crate::app) fn open_plugin_overflow_menu(&mut self) {
         let rects = self.plugin_button_rects(ButtonLocation::Toolbar);
         let Some(&(rect, _)) = rects.iter().find(|&&(_, index)| index == MORE_BUTTON) else {
             return;
         };
+        let toolbar = (self.contributions()).map_or(&[][..], |all| {
+            &all.interface.buttons[ButtonLocation::Toolbar as usize]
+        });
+        let keys = (self.folded_plugin_buttons().iter())
+            .filter_map(|&index| toolbar.get(index))
+            .map(|button| button.key.clone())
+            .collect();
+        if let Some(plugins) = &mut self.plugins {
+            plugins.interface.overflow_menu = keys;
+        }
         self.open_button_menu(
             MenuButton::PluginOverflow,
             MenuTarget::PluginOverflow,
@@ -90,43 +100,76 @@ impl App {
         );
     }
 
-    /// 返回工具栏「更多」菜单的各项：每个收起的按钮一项，顺序与工具栏相同。
-    pub(in crate::app) fn plugin_overflow_menu_entries(&self) -> Vec<MenuEntry> {
-        (self.folded_plugin_buttons().iter())
-            .map(|&index| MenuEntry::Item(MenuCommand::PluginButton(index), true))
-            .collect()
-    }
-
-    /// 返回工具栏第 `index` 个按钮在「更多」菜单中的标题，命令正在运行时写作停止它，按钮已不
-    /// 显示时为空串。
-    pub(in crate::app) fn plugin_button_title(&self, index: usize) -> Cow<'_, str> {
-        let bar = ButtonLocation::Toolbar;
-        let title = (self.visible_plugin_buttons(bar).iter())
-            .find(|button| button.index == index)
-            .map_or("", |button| button.title.as_str());
-        match self.plugin_button_running(bar, index) {
-            true => Cow::Owned(t!("plugin-button-stop", title = title)),
-            false => Cow::Borrowed(title),
+    /// 关闭打开着的工具栏「更多」菜单。
+    pub(super) fn close_plugin_overflow_menu(&mut self) {
+        let open = self.overlays.context_menu.as_ref();
+        if open.is_some_and(|menu| menu.target == MenuTarget::PluginOverflow) {
+            self.overlays.context_menu = None;
+            self.overlays.menu_button = None;
+            self.request_redraw();
         }
     }
 
-    /// 工具栏第 `index` 个按钮是否有已读取的图标，可在菜单中显示。
-    pub(in crate::app) fn plugin_button_has_icon(&self, index: usize) -> bool {
-        (self.visible_plugin_buttons(ButtonLocation::Toolbar).iter())
-            .any(|button| button.index == index && button.pixels.is_some())
+    /// 返回工具栏「更多」菜单的各项：每个收起的按钮一项，顺序与工具栏相同。
+    pub(in crate::app) fn plugin_overflow_menu_entries(&self) -> Vec<MenuEntry> {
+        let count = self
+            .plugins
+            .as_ref()
+            .map_or(0, |plugins| plugins.interface.overflow_menu.len());
+        (0..count)
+            .map(|slot| MenuEntry::Item(MenuCommand::PluginButton(slot), true))
+            .collect()
     }
 
-    /// 在 `slot`（菜单项的图标位）中居中绘制工具栏第 `index` 个按钮的图标，颜色与菜单中的其他
-    /// 图标相同。
+    /// 返回「更多」菜单第 `slot` 项所指按钮现在在工具栏按钮中的序号。按钮已不在时为 `None`。
+    fn overflow_button(&self, slot: usize) -> Option<usize> {
+        let key = self.plugins.as_ref()?.interface.overflow_menu.get(slot)?;
+        let buttons = &self.contributions()?.interface.buttons[ButtonLocation::Toolbar as usize];
+        buttons.iter().position(|button| button.key == *key)
+    }
+
+    /// 返回「更多」菜单第 `slot` 项所指按钮现在显示着的数据。
+    fn overflow_visible(&self, slot: usize) -> Option<&VisibleButton> {
+        let index = self.overflow_button(slot)?;
+        (self.visible_plugin_buttons(ButtonLocation::Toolbar).iter())
+            .find(|button| button.index == index)
+    }
+
+    /// 运行「更多」菜单第 `slot` 项所指的按钮。按钮已不在时不运行。
+    pub(in crate::app) fn run_plugin_overflow_entry(&mut self, slot: usize) {
+        if let Some(index) = self.overflow_button(slot) {
+            self.run_plugin_button(ButtonLocation::Toolbar, index);
+        }
+    }
+
+    /// 返回「更多」菜单第 `slot` 项的标题，命令正在运行时写作停止它，按钮已不显示时为空串。
+    pub(in crate::app) fn plugin_button_title(&self, slot: usize) -> Cow<'_, str> {
+        let Some(button) = self.overflow_visible(slot) else {
+            return Cow::Borrowed("");
+        };
+        match self.plugin_button_running(ButtonLocation::Toolbar, button.index) {
+            true => Cow::Owned(t!("plugin-button-stop", title = button.title.as_str())),
+            false => Cow::Borrowed(button.title.as_str()),
+        }
+    }
+
+    /// 「更多」菜单第 `slot` 项所指按钮是否有已读取的图标，可在菜单中显示。
+    pub(in crate::app) fn plugin_button_has_icon(&self, slot: usize) -> bool {
+        self.overflow_visible(slot)
+            .is_some_and(|button| button.pixels.is_some())
+    }
+
+    /// 在 `slot`（菜单项的图标位）中居中绘制「更多」菜单第 `entry` 项所指按钮的图标，颜色与
+    /// 菜单中的其他图标相同。
     pub(crate) fn draw_plugin_button_icon(
         &self,
         frame: &mut cpui_render::Frame<'_>,
-        index: usize,
+        entry: usize,
         slot: Rect,
         clip: Rect,
     ) {
-        let Some(pixels) = (self.visible_plugin_buttons(ButtonLocation::Toolbar).iter())
-            .find(|button| button.index == index)
+        let Some(pixels) = self
+            .overflow_visible(entry)
             .and_then(|button| button.pixels.as_ref())
         else {
             return;

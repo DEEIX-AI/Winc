@@ -252,11 +252,20 @@ struct Entry {
     when: Conditions,
 }
 
+/// 按钮的稳定标识：提供按钮的插件 id 与清单中按钮目标的标识。插件重新载入后按钮在栏上的序号
+/// 可能改变，标识不变。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ButtonKey {
+    plugin: String,
+    target: String,
+}
+
 #[derive(Debug, PartialEq)]
 struct BarButton {
     entry: Entry,
     /// 按钮在插件清单中的序号。
     row: usize,
+    key: ButtonKey,
     icon: Option<Icon>,
 }
 
@@ -375,6 +384,10 @@ impl Interface {
                         when: Conditions::of(&button.when, plugin, config),
                     },
                     row,
+                    key: ButtonKey {
+                        plugin: plugin.id.clone(),
+                        target: button.target.id().to_owned(),
+                    },
                     icon: installed.assets.icons.get(row).cloned().flatten(),
                 });
             }

@@ -53,6 +53,8 @@ pub(in crate::app) struct WindowInterface {
     toolbar_rects: Vec<(Rect, usize)>,
     /// 收进工具栏「更多」菜单的按钮。
     pub(super) toolbar_folded: Vec<usize>,
+    /// 打开着的「更多」菜单各项所指按钮的标识，下标即菜单项的参数。
+    pub(super) overflow_menu: Vec<super::ButtonKey>,
     pressed: Option<ButtonId>,
     scale: u32,
     icon_request: Option<Instant>,
@@ -81,6 +83,7 @@ impl App {
         if had_menu {
             self.overlays.context_menu = None;
         }
+        self.close_plugin_overflow_menu();
         self.hits.plugin_status.clear();
         if let Some(plugins) = &mut self.plugins {
             let ui = &mut plugins.interface;
@@ -338,7 +341,11 @@ impl App {
             .collect();
         let placement = place_toolbar(bar.inset(TAB_GAP, 0.0), BUTTON_SMALL.min(bar.h), &buttons);
         ui.toolbar_rects = placement.rects;
+        let folded_changed = ui.toolbar_folded != placement.folded;
         ui.toolbar_folded = placement.folded;
+        if folded_changed {
+            self.close_plugin_overflow_menu();
+        }
     }
 
     /// 返回位于该点的插件按钮。只返回当前显示列表中的按钮，按钮区域尚未随列表更新时也是如此。
