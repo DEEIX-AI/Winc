@@ -783,6 +783,10 @@ settings-plugin-command-output-language = The output language { $language } is u
 settings-plugin-command-output-clipboard = Command output copied to the clipboard.
 settings-plugin-command-output-missing = The command's output file was not found at { $path }.
 settings-plugin-command-output-open-failed = Could not open the command's output file at { $path }: { $error }
+settings-plugin-command-output-folder-empty = The command printed no folder to open.
+settings-plugin-command-output-folder-outside = The folder { $path } printed by the command is not within its working directory.
+settings-plugin-command-output-folder-missing = The folder { $path } printed by the command was not found.
+settings-plugin-command-output-folder-failed = Could not open the folder { $path } printed by the command: { $error }
 plugin-command-problems-found =
     { $count ->
         [one] One problem found

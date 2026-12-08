@@ -23,7 +23,12 @@ pub(in crate::app) enum Destination {
     Edit(Edit),
     NewDocument(Option<String>),
     Clipboard,
-    Open { base: PathBuf, relative: String },
+    Open {
+        base: PathBuf,
+        relative: String,
+    },
+    /// 打开输出所指的文件夹，值是命令的工作目录。
+    OpenFolder(PathBuf),
 }
 
 pub(in crate::app) struct Edit {
@@ -87,6 +92,8 @@ enum Effect {
     },
     Clipboard(String),
     Open(open::OutputFile),
+    /// 要打开的文件夹，或不能打开的原因。
+    OpenFolder(Result<PathBuf, String>),
 }
 
 /// 一次后台插件命令的输出、诊断和后续操作。
@@ -127,7 +134,7 @@ impl Destination {
     pub(in crate::app) fn from_command(
         output: &CommandOutput,
         doc: Option<&winc_editor::Document>,
-        base: &Path,
+        (base, dir): (&Path, &Path),
         expand: impl FnOnce(&str) -> Option<String>,
     ) -> Result<Self, &'static str> {
         let edit = |doc: Option<&winc_editor::Document>| {
@@ -167,6 +174,7 @@ impl Destination {
             CommandOutput::Notify => Self::Notify,
             CommandOutput::NewDocument { language } => Self::NewDocument(language.clone()),
             CommandOutput::Clipboard => Self::Clipboard,
+            CommandOutput::OpenFolder => Self::OpenFolder(dir.to_path_buf()),
             CommandOutput::Open { path } => {
                 let relative = expand(path)
                     .filter(|path| winc_config::plugin::relative_path(path).is_some())
@@ -204,6 +212,7 @@ impl Destination {
             Self::NewDocument(language) => Effect::NewDocument { language, text },
             Self::Clipboard => Effect::Clipboard(text),
             Self::Open { base, relative } => Effect::Open(open::OutputFile::read(&base, &relative)),
+            Self::OpenFolder(dir) => Effect::OpenFolder(open::output_folder(&dir, &text, mask)),
         }
     }
 }
@@ -429,6 +438,12 @@ impl App {
                 open::OutputFile::External(path) => self.open_with_default_app(&path),
                 open::OutputFile::Error(message) => self.notify(NoticeKind::Error, message),
             },
+            // 窗口中没有打开文件夹时就在本窗口打开，否则在新窗口中打开，不替换当前的文件夹。
+            Effect::OpenFolder(Ok(path)) if self.editor.root().is_some() => {
+                self.new_window(Some(path));
+            }
+            Effect::OpenFolder(Ok(path)) => self.switch_folder(&path),
+            Effect::OpenFolder(Err(message)) => self.notify(NoticeKind::Error, message),
         }
     }
 }

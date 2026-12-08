@@ -140,6 +140,7 @@ pub const OUTPUT_TARGETS: &[&str] = &[
     "newDocument",
     "clipboard",
     "open",
+    "openFolder",
 ];
 
 /// 问题模式对象的键，出现其他键时模式无效。

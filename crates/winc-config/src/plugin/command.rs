@@ -88,6 +88,8 @@ pub enum CommandOutput {
         /// 相对于基准目录的路径模板。
         path: String,
     },
+    /// 打开标准输出最后一个非空行所指的文件夹。
+    OpenFolder,
 }
 
 /// 插件命令启动前保存的文档范围。
@@ -363,6 +365,7 @@ impl Command {
             CommandOutput::NewDocument { .. } => "newDocument",
             CommandOutput::Clipboard => "clipboard",
             CommandOutput::Open { .. } => "open",
+            CommandOutput::OpenFolder => "openFolder",
         };
         quoted(name)
     }
@@ -433,6 +436,7 @@ impl CommandOutput {
                 },
             },
             "clipboard" => Self::Clipboard,
+            "openFolder" => Self::OpenFolder,
             _ => {
                 let path = text_field(value, "path")?;
                 if has_files_reference(&path) {

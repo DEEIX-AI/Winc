@@ -869,7 +869,8 @@
             "replaceDocument",
             "newDocument",
             "clipboard",
-            "open"
+            "open",
+            "openFolder"
           ]
         },
         {
@@ -886,7 +887,8 @@
                 "replaceDocument",
                 "newDocument",
                 "clipboard",
-                "open"
+                "open",
+                "openFolder"
               ]
             },
             "path": {
