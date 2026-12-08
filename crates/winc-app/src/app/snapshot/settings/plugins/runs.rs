@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant};
 
 use winc_config::plugin::{ButtonLocation, Permission};
+use winc_editor::shell::{BackgroundExit, BackgroundOutput};
 
 use super::*;
 use crate::app::terminal::run::run_background;
@@ -121,5 +122,63 @@ fn pressing_a_running_button_stops_the_command_and_logs_it() {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+    delete_for_test(&dir).unwrap();
+}
+
+/// 插件设置页的运行行指向各自的运行：选中的运行结束后，选中项与仍指向它的操作不会落到换到
+/// 同一位置的另一次运行上。
+#[test]
+fn a_finished_run_does_not_hand_its_row_to_the_next_run() {
+    let dir = sample_folder("plugin-run-rows");
+    let plugins = dir.join("plugins");
+    manifest(
+        &plugins,
+        "runs",
+        r#"{"id":"runs","name":"Runs","version":"1.0.0","winc":">=0.2.0",
+            "permissions":["process"],
+            "contributes":{"commands":[{"id":"watch","title":"Watch","command":"tool",
+                                        "in":"background"}]}}"#,
+    );
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("runs".into(), true);
+    app.state
+        .approve_plugin("runs", "1.0.0", &[Permission::Process]);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(plugins, &[], || true))));
+    assert!(app.run_plugin_command(0));
+    assert!(app.run_plugin_command(0));
+    app.open_plugin_settings(0);
+    let rows: Vec<Setting> = (app.settings_layout().rows.iter())
+        .map(|row| row.setting)
+        .filter(|setting| matches!(setting, Setting::PluginRun(..)))
+        .collect();
+    assert_eq!(rows.len(), 2);
+
+    // 用键盘选中第一次运行，它随即结束：选中项改为输出记录，第二次运行不受影响。
+    app.settings.selected = rows[0];
+    app.settings.keyboard = true;
+    let first = app.plugin_command_runs.background.pop_front().unwrap();
+    let output = BackgroundOutput {
+        stdout: String::new(),
+        stderr: String::new(),
+        failure: None,
+        exit: BackgroundExit::Code(0),
+    };
+    let done = first.command.finish("Watch".into(), first.problems, output);
+    app.finish_background_plugin_command(done);
+    assert_eq!(app.settings.selected, Setting::PluginLog(0));
+    app.settings_activate();
+    let second = &app.plugin_command_runs.background[0].command.started.cancel;
+    assert!(!second.is_cancelled());
+
+    // 仍指向第一次运行的「停止」什么也不做，第二次运行的「停止」停止它。
+    app.settings.selected = rows[0];
+    app.settings_activate();
+    let second = &app.plugin_command_runs.background[0].command.started.cancel;
+    assert!(!second.is_cancelled());
+    app.settings.selected = rows[1];
+    app.settings_activate();
+    let second = &app.plugin_command_runs.background[0].command.started.cancel;
+    assert!(second.is_cancelled());
     delete_for_test(&dir).unwrap();
 }
