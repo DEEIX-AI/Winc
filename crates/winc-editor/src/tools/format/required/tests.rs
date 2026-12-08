@@ -29,7 +29,7 @@ fn programs_are_looked_up_in_project_folders_before_path() {
         path(&project.join("tools/missing")),
         path(&project.join("tools")),
     ];
-    let find = |dirs| formatter.find_wanted(&ToolPlace::Local, &src, &wanted, dirs);
+    let find = |dirs| formatter.find_wanted(&ToolPlace::Local, (&src, None), &wanted, dirs);
     let listed = ["tools".to_owned()];
     let (yes, no) = (Some(true), Some(false));
     assert_eq!(

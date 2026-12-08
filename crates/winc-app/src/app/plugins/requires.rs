@@ -42,15 +42,16 @@ pub(in crate::app) fn needs(requires: &[Requirement], values: &BTreeMap<String, 
 }
 
 /// 在 `place` 上查找 `needs`，返回第一个确认找不到的项。无法查询的项不阻止运行。`dir` 是该位置
-/// 上开始查找项目目录 `dirs` 的目录。要访问文件或等待远端应答，在后台线程调用。
+/// 上开始查找项目目录 `dirs` 的目录，相对路径相对于项目目录 `root`，见 [`Formatter::find_wanted`]。
+/// 要访问文件或等待远端应答，在后台线程调用。
 pub(in crate::app) fn first_missing(
     formatter: &Formatter,
-    (place, dir): (&ToolPlace, &Path),
+    (place, dir, root): (&ToolPlace, &Path, Option<&Path>),
     needs: &[Need],
     dirs: ProgramDirs<'_>,
 ) -> Option<Need> {
     let wanted: Vec<Wanted> = needs.iter().map(|need| need.wanted.clone()).collect();
-    let found = formatter.find_wanted(place, dir, &wanted, dirs);
+    let found = formatter.find_wanted(place, (dir, root), &wanted, dirs);
     let missing = needs
         .iter()
         .zip(found)
@@ -68,15 +69,16 @@ pub(crate) fn missing_text(need: &Need) -> String {
 
 /// 在文件 `path` 所在的主机上查找格式化或修复工具的插件需要的程序，返回第一个找不到的项。与查找
 /// 工具本身相同，先查工具的 `localBin` 列出的目录，没有列出时查项目中的默认目录，再查 `PATH`。
+/// 相对路径相对于打开的目录 `root`。
 pub(in crate::app) fn tool_missing(
     formatter: &Formatter,
-    path: &Path,
+    (path, root): (&Path, Option<&Path>),
     needs: &[Need],
     bins: Option<&[String]>,
 ) -> Option<Need> {
     let dir = path.parent().unwrap_or(path);
     let dirs = bins.map_or(ProgramDirs::Default, ProgramDirs::Listed);
-    first_missing(formatter, (&ToolPlace::of(dir), dir), needs, dirs)
+    first_missing(formatter, (&ToolPlace::of(dir), dir, root), needs, dirs)
 }
 
 /// 在语言服务器的目录 `dir` 所在的主机上查找插件需要的程序，返回第一个找不到的项。与查找服务器
@@ -88,7 +90,7 @@ pub(in crate::app) fn server_missing(
     bins: Option<&[String]>,
 ) -> Option<Need> {
     let dirs = bins.map_or(ProgramDirs::None, ProgramDirs::Listed);
-    first_missing(formatter, (&ToolPlace::of(dir), dir), needs, dirs)
+    first_missing(formatter, (&ToolPlace::of(dir), dir, None), needs, dirs)
 }
 
 /// 运行命令前查找需要的程序时等待结果的命令，结果送回后按原来的方式继续。
@@ -205,6 +207,7 @@ impl App {
         let Some((place, dir)) = self.plugin_command_host(command, target) else {
             return Ok(());
         };
+        let root = (self.plugin_command_context_at(target).root()).map(Path::to_path_buf);
         let runs = &mut self.plugin_command_runs.requires;
         runs.requests += 1;
         let request = runs.requests;
@@ -220,7 +223,7 @@ impl App {
             let dirs = bins
                 .as_deref()
                 .map_or(ProgramDirs::None, ProgramDirs::Listed);
-            let missing = first_missing(&formatter, (&place, &dir), &needs, dirs);
+            let missing = first_missing(&formatter, (&place, &dir, root.as_deref()), &needs, dirs);
             RequiresFound::Command(request, missing)
         };
         match self.link.proxy.clone() {

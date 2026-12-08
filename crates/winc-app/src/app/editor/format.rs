@@ -155,7 +155,7 @@ impl CommitTool {
     ) -> Option<(Plan, Duration)> {
         let bins = self.bins.as_deref();
         let needs = self.needs.as_deref().unwrap_or_default();
-        if tool_missing(formatter, path, needs, bins).is_some() {
+        if tool_missing(formatter, (path, root), needs, bins).is_some() {
             return None;
         }
         let configured = self.configured.as_deref();
@@ -577,9 +577,9 @@ impl App {
         self.spawn_blocking_then(UserEvent::FormatPlanned, move || {
             let mut launch = launch;
             let bins = launch.plugin.as_ref().and_then(|plugin| plugin.2.clone());
-            launch.missing = (needs.as_deref())
-                .and_then(|needs| tool_missing(&formatter, &path, needs, bins.as_deref()));
             let root = launch.root.as_deref();
+            launch.missing = (needs.as_deref())
+                .and_then(|needs| tool_missing(&formatter, (&path, root), needs, bins.as_deref()));
             let plan = match &launch.plugin {
                 _ if launch.missing.is_some() => Err(FormatError::Cancelled),
                 Some((_, command, bins)) => {

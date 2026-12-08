@@ -73,7 +73,10 @@ impl App {
             let dirs = bins
                 .as_deref()
                 .map_or(ProgramDirs::None, ProgramDirs::Listed);
-            RequiresFound::Page(request, formatter.find_wanted(&place, &dir, &wanted, dirs))
+            RequiresFound::Page(
+                request,
+                formatter.find_wanted(&place, (&dir, None), &wanted, dirs),
+            )
         };
         match self.link.proxy.clone() {
             Some(proxy) => winc_editor::background::spawn_blocking(move || {
