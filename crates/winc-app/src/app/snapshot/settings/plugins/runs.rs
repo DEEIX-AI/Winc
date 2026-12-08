@@ -1,11 +1,13 @@
 //! 后台插件命令的运行状态、停止的范围、关闭窗口时的停止和输出记录。
 
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 use winc_config::plugin::{ButtonLocation, Permission};
 use winc_editor::shell::{BackgroundExit, BackgroundOutput};
 
 use super::*;
+#[cfg(unix)]
 use crate::app::terminal::run::run_background;
 
 /// 按钮的命令找到需要的程序后在后台运行，运行时显示为可停止，再次按下会终止命令及其启动的

@@ -28,7 +28,7 @@ use crate::app::{App, UserEvent};
 
 mod plugin;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(in crate::app) use plugin::run_background;
 pub(in crate::app) use plugin::{PluginCommandContext, background_process};
 

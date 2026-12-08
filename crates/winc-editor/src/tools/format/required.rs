@@ -100,5 +100,5 @@ fn is_relative(text: &str) -> bool {
     !drive && !text.starts_with(['/', '\\'])
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // 用不带扩展名的脚本冒充程序。Windows 上程序要带 PATHEXT 中的扩展名
 mod tests;

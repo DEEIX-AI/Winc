@@ -68,7 +68,6 @@ fn blocked(plugin: &str, program: &str, title: &str) -> String {
     )
 }
 
-#[cfg(unix)] // 用 `sh` 作为一定能在 `PATH` 中找到的程序
 #[test]
 fn a_missing_program_stops_the_command_with_a_notice_that_links_to_the_install_page() {
     let dir = search_folder("plugin-requires-missing");
@@ -90,7 +89,6 @@ fn a_missing_program_stops_the_command_with_a_notice_that_links_to_the_install_p
     delete_for_test(&dir).unwrap();
 }
 
-#[cfg(unix)] // 用 `sh` 作为一定能在 `PATH` 中找到的程序
 #[test]
 fn a_set_path_must_exist_and_an_empty_setting_looks_up_the_fallback_in_path() {
     let dir = search_folder("plugin-requires-setting");
@@ -117,7 +115,6 @@ const PINNED: &str = r#"{
     ]}
 }"#;
 
-#[cfg(unix)] // 用 `sh` 作为一定能在 `PATH` 中找到的程序
 #[test]
 fn a_command_waiting_for_its_lookup_keeps_the_tab_it_started_on() {
     let dir = search_folder("plugin-requires-pinned");
@@ -163,7 +160,6 @@ const SAVED: &str = r#"{
 
 /// 按钮只计入并取消自己开始的查找和保存当前文档后的查找，保存其他文档后等待查找的运行不受
 /// 「停止」影响，查找结束后开始时仍记为由保存那个文档触发。
-#[cfg(unix)] // 用 `sh` 作为一定能在 `PATH` 中找到的程序
 #[test]
 fn button_stop_leaves_save_lookups_of_other_documents() {
     let dir = search_folder("plugin-requires-button-scope");

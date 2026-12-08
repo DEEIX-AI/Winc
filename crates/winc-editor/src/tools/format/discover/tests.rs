@@ -1,9 +1,12 @@
 //! 列出选项的候选文件：文件模式逐段展开，`PATH` 中只列可执行文件，结果去重，检查当前值。
 
+#[cfg(unix)]
 use std::ffi::OsString;
 
+#[cfg(unix)]
 use super::super::tests::fake_tool;
 use super::*;
+#[cfg(unix)]
 use crate::test_util::scratch;
 
 #[cfg(unix)] // 用不带扩展名的脚本冒充程序。Windows 上程序要带 PATHEXT 中的扩展名

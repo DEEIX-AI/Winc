@@ -6,7 +6,6 @@ use super::super::tests::fake_tool;
 use super::*;
 use crate::test_util::scratch;
 
-#[cfg(unix)] // 用不带扩展名的脚本冒充程序。Windows 上程序要带 PATHEXT 中的扩展名
 #[test]
 fn programs_are_looked_up_in_project_folders_before_path() {
     let dir = scratch("project-before-path");

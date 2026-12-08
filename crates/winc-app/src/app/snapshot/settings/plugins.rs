@@ -24,6 +24,7 @@ mod overview;
 mod page;
 mod problems;
 mod provides;
+#[cfg(unix)] // 用 `sh` 作为一定能在 `PATH` 中找到的程序
 mod requires;
 mod runs;
 mod scaffold;
