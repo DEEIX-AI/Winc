@@ -437,4 +437,45 @@ mod tests {
         let shown = logs.text("p").unwrap();
         assert!(shown.starts_with(t!("plugin-log-trimmed")));
     }
+
+    /// 删到的位置落在多字节字符中间时不出错，仍从开头删去整行。
+    #[test]
+    fn the_log_trims_multibyte_text_at_whole_lines() {
+        let mut logs = PluginLogs::default();
+        let line = "中文输出".repeat(8);
+        let body = format!("{line}\n").repeat(1000);
+        for run in 1..=8 {
+            logs.start("p", run, &format!("[运行 {run}]"));
+            logs.write("p", run, &body, String::new);
+        }
+        let text = &logs.logs["p"].text;
+        assert!(text.len() <= LOG_LIMIT);
+        let first = text.lines().next().unwrap();
+        assert!(first.is_empty() || first == line || first.starts_with("[运行 "));
+        assert!(text.ends_with(&format!("[运行 8]\n{body}")));
+    }
+
+    /// 没有换行的一行只保留开头，读取途中不会积攒，写入记录后也不会删去之前的运行。
+    #[test]
+    fn a_long_line_is_cut_and_keeps_earlier_runs() {
+        let mut logs = PluginLogs::default();
+        logs.start("p", 1, "[run 1]");
+        logs.write("p", 1, "earlier", String::new);
+        logs.start("p", 2, "[run 2]");
+        let live = LiveOutput::new(Vec::new());
+        let chunk = "中".repeat(1000);
+        for _ in 0..140 {
+            live.push(0, chunk.as_bytes());
+            assert!(live.0.lock().partial[0].len() <= LINE_LIMIT);
+        }
+        live.push(0, b"\nnext\n");
+        let text = live.take(false).unwrap();
+        let (long, next) = text.split_once('\n').unwrap();
+        assert!(long.len() <= LINE_LIMIT + CUT_MARK.len());
+        assert!(long.ends_with('…') && !long.contains('\u{FFFD}'));
+        assert_eq!(next, "next");
+        logs.write("p", 2, &text, String::new);
+        let kept = &logs.logs["p"].text;
+        assert!(kept.starts_with("[run 1]\nearlier\n\n[run 2]\n"));
+    }
 }
