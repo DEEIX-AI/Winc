@@ -743,7 +743,7 @@ impl App {
             return;
         };
         if (dialog.fields.get(field_index)).is_some_and(|f| f.spec.kind == InputType::Choice) {
-            return self.choose_plugin_input_value(field_index, &path.to_string_lossy());
+            return self.choose_browsed_input_value(field_index, &path);
         }
         let base_dir = dialog.base_dir.clone();
         let project = dialog.project.clone();

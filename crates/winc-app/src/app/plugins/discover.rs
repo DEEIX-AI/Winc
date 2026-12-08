@@ -150,7 +150,8 @@ fn parse_listing(output: &[u8]) -> Vec<(String, Option<String>)> {
 
 impl DiscoverMenu {
     /// 按已有的结果重新排出菜单各项：「自动」、静态选项、不在其中的当前值、找到的各项，然后是
-    /// 查找的状态与「浏览…」。
+    /// 查找的状态与「浏览…」。本机的选择面板选不到 WSL 与远端主机上的路径，项目在这些位置时
+    /// 不列出「浏览…」。
     fn arrange(&mut self) {
         let spec = &self.spec;
         let mut rows = vec![Row::Value(
@@ -207,7 +208,8 @@ impl DiscoverMenu {
                 _ => rows.push(Row::Nothing),
             }
         }
-        if spec.discover.as_ref().is_some_and(|d| d.browse.is_some()) {
+        let browse = spec.discover.as_ref().is_some_and(|d| d.browse.is_some());
+        if browse && self.place == ToolPlace::Local {
             rows.push(Row::Browse);
         }
         self.rows = rows;
@@ -585,6 +587,19 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// 本机的选择面板选中的路径能否作为值：项目在本机或没有打开项目时可以，在 WSL 或远端主机上
+    /// 时本机的路径在那里不存在。
+    pub(in crate::app) fn local_paths_apply(&self) -> bool {
+        (self.editor.root()).is_none_or(|root| ToolPlace::of(root) == ToolPlace::Local)
+    }
+
+    /// 收下「浏览…」为输入对话框中第 `index` 个选项字段选中的本机路径，本机的路径不适用时不收下。
+    pub(in crate::app) fn choose_browsed_input_value(&mut self, index: usize, path: &Path) {
+        if self.local_paths_apply() {
+            self.choose_plugin_input_value(index, &path.to_string_lossy());
         }
     }
 

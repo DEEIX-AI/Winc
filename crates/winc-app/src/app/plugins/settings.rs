@@ -544,8 +544,12 @@ impl App {
         let Some((_, setting)) = self.plugin_setting(row) else {
             return;
         };
-        let choice =
-            (setting.kind == plugin::SettingType::Choice).then(|| Json::String(text.clone()));
+        let is_choice = setting.kind == plugin::SettingType::Choice;
+        // 选项设置的路径来自「浏览…」，本机的路径不适用于项目所在的主机时不收下。
+        if is_choice && !self.local_paths_apply() {
+            return;
+        }
+        let choice = is_choice.then(|| Json::String(text.clone()));
         match choice.map_or_else(|| setting.parse_input(&text), Ok) {
             Ok(value) => {
                 self.settings.error = None;
