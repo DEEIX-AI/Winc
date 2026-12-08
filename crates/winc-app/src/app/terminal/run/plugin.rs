@@ -50,14 +50,17 @@ impl App {
         let Some(command) = self.plugin_command(index).cloned() else {
             return false;
         };
-        let at = self.plugin_command_context_at(target);
-        if !at.available(&command) {
+        if !self.plugin_command_context_at(target).available(&command) {
             return false;
         }
         // 已有运行确认在等待回答时，需要确认的命令不再询问输入，也不运行。
         if command.command.confirm.is_some() && self.plugin_confirm_pending() {
             return true;
         }
+        if let Err(started) = self.plugin_requires(&command, target, force_dialog, overrides) {
+            return started;
+        }
+        let at = self.plugin_command_context_at(target);
         if !command.inputs.is_empty() {
             let project = at.root.map(Path::to_path_buf);
             let base_dir = at.root.or_else(|| at.file_dir()).map(Path::to_path_buf);
@@ -612,6 +615,24 @@ impl App {
 }
 
 impl App {
+    /// 返回 `command` 作用于 `target` 时运行的主机，以及在那里开始查找项目目录的目录：文件所在
+    /// 的目录，没有文件时为命令的基准目录。命令经 WSL 的 shell 在本机目录中运行时无法确定发行版，
+    /// 返回 `None`。
+    pub(in crate::app) fn plugin_command_host(
+        &self,
+        command: &PluginCommand,
+        target: PluginTarget<'_>,
+    ) -> Option<(winc_editor::format::ToolPlace, PathBuf)> {
+        let at = self.plugin_command_context_at(target);
+        let folder = command_folder(at.folder);
+        if on_this_machine(&folder) && self.plugin_command_shell(command, &folder) == ShellKind::Wsl
+        {
+            return None;
+        }
+        let dir = at.file_dir().map_or(folder, Path::to_path_buf);
+        Some((winc_editor::format::ToolPlace::of(&dir), dir))
+    }
+
     /// 返回在目录 `folder` 中运行 `command` 所用的 shell 的类别。
     fn plugin_command_shell(&self, command: &PluginCommand, folder: &Path) -> ShellKind {
         let shell = if command.command.terminal && self.terminal_enabled() {

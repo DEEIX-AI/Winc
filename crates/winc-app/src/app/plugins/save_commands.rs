@@ -78,6 +78,8 @@ pub(crate) struct SaveCommands {
     pub(super) nearest_requests: u64,
     /// 查找得到、交给下一次展开命令使用的最近目录。
     pub(super) nearest_values: Option<super::nearest::NearestValues>,
+    /// 查找插件需要的程序的状态。
+    pub(super) requires: super::requires::RequireRuns,
     #[cfg(test)]
     pub(in crate::app) background: VecDeque<super::background::TestBackgroundCommand>,
 }
@@ -226,6 +228,9 @@ impl App {
             .filter(|command| !self.runs_after_save(id, command))
             .collect();
         for command in matches {
+            if self.plugin_save_requires(&command, id).is_err() {
+                continue;
+            }
             self.execute_plugin_command_now(
                 &command,
                 PluginTarget::Tab(id),

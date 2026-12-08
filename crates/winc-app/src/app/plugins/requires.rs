@@ -1,0 +1,257 @@
+//! 插件需要的程序（`requires`）：在用户运行命令时查找，找不到时提示。查找只确认程序或文件
+//! 存在，不运行程序。
+//!
+//! 命令在它运行的主机上查找（本机、WSL 发行版或远端主机），结果送回后按原来的目标和输入继续
+//! 运行。用户发起的运行每次都提示，保存时自动运行的命令在本次会话中对每个程序和项目只提示一次。
+
+use std::collections::BTreeSet;
+
+use winc_config::plugin::{Requirement, Wanted};
+use winc_editor::format::{Formatter, ProgramDirs, ToolPlace};
+
+use super::*;
+
+/// 一项需要的程序，引用的设置已按当前值代入。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Need {
+    /// 查找的对象，提示和插件页显示它的名称。
+    pub(crate) wanted: Wanted,
+    /// 清单中的说明，已翻译。
+    pub(crate) message: Option<String>,
+    /// 安装或帮助页面的 `https://` 地址。
+    pub(crate) url: Option<String>,
+}
+
+/// 一组需要的程序。
+pub(in crate::app) type Needs = Arc<[Need]>;
+
+/// 按设置值 `values` 把需要的程序换成查找的对象。引用的设置为空且没有 `fallback` 的项无需查找，
+/// 不在结果中。
+pub(in crate::app) fn needs(requires: &[Requirement], values: &BTreeMap<String, String>) -> Needs {
+    let found = requires.iter().filter_map(|requirement| {
+        Some(Need {
+            wanted: requirement.wanted(|key| values.get(key).map(String::as_str))?,
+            message: requirement.message.clone(),
+            url: requirement.url.clone(),
+        })
+    });
+    found.collect()
+}
+
+/// 在 `place` 上查找 `needs`，返回第一个确认找不到的项。无法查询的项不阻止运行。`dir` 是该位置
+/// 上开始查找项目目录 `dirs` 的目录。要访问文件或等待远端应答，在后台线程调用。
+pub(in crate::app) fn first_missing(
+    formatter: &Formatter,
+    (place, dir): (&ToolPlace, &Path),
+    needs: &[Need],
+    dirs: ProgramDirs<'_>,
+) -> Option<Need> {
+    let wanted: Vec<Wanted> = needs.iter().map(|need| need.wanted.clone()).collect();
+    let found = formatter.find_wanted(place, dir, &wanted, dirs);
+    let missing = needs
+        .iter()
+        .zip(found)
+        .find(|(_, found)| *found == Some(false));
+    missing.map(|(need, _)| need.clone())
+}
+
+/// 找不到需要的程序 `need` 时提示的消息，写出查找的程序名或路径。
+pub(crate) fn missing_text(need: &Need) -> String {
+    t!(
+        "settings-plugin-required-missing",
+        program = need.wanted.name()
+    )
+}
+
+/// 运行命令前查找需要的程序时等待结果的命令，结果送回后按原来的方式继续。
+enum Resume {
+    /// 用户运行的命令：继续询问输入、确认、保存并运行。
+    Run {
+        target: OwnedPluginTarget,
+        force_dialog: bool,
+        overrides: BTreeMap<String, ResolvedInput>,
+    },
+    /// 保存文档后自动运行的命令。
+    Save(DocumentId),
+}
+
+/// 等待查找结果的插件命令。
+struct Pending {
+    command: PluginCommand,
+    root: Option<PathBuf>,
+    resume: Resume,
+    request: u64,
+}
+
+/// 后台查找的结果。
+#[derive(Debug)]
+pub(crate) enum RequiresFound {
+    /// 命令需要的程序：请求编号，以及第一个找不到的程序。
+    Command(u64, Option<Need>),
+}
+
+/// 一个窗口中查找需要的程序的状态。
+#[derive(Default)]
+pub(in crate::app) struct RequireRuns {
+    /// 等待查找结果的命令。
+    pending: Vec<Pending>,
+    /// 已发出的请求数，用作下一个请求的编号。
+    requests: u64,
+    /// 已找到全部需要的程序、正在继续运行的命令的完整标识。
+    passed: Option<String>,
+    /// 本次会话中已提示过的程序和项目，自动运行时不再提示。
+    notified: BTreeSet<(String, Option<PathBuf>)>,
+}
+
+impl App {
+    /// 运行 `command` 前查找它需要的程序。
+    ///
+    /// 不需要程序或刚找到全部程序时返回 `Ok`。否则在后台开始查找并返回 `Err(true)`，找到后按
+    /// `target`、`force_dialog` 和 `overrides` 继续运行，有程序找不到时提示，命令不运行。
+    pub(in crate::app) fn plugin_requires(
+        &mut self,
+        command: &PluginCommand,
+        target: PluginTarget<'_>,
+        force_dialog: bool,
+        overrides: &BTreeMap<String, ResolvedInput>,
+    ) -> Result<(), bool> {
+        let runs = &mut self.plugin_command_runs.requires;
+        if runs.passed.take_if(|id| *id == command.id).is_some() {
+            return Ok(());
+        }
+        let resume = Resume::Run {
+            target: OwnedPluginTarget::from_target(target),
+            force_dialog,
+            overrides: overrides.clone(),
+        };
+        self.look_up_command_needs(command, target, resume)
+    }
+
+    /// 保存文档 `id` 后自动运行 `command` 前查找它需要的程序，含义同 [`App::plugin_requires`]。
+    pub(in crate::app) fn plugin_save_requires(
+        &mut self,
+        command: &PluginCommand,
+        id: DocumentId,
+    ) -> Result<(), bool> {
+        self.look_up_command_needs(command, PluginTarget::Tab(id), Resume::Save(id))
+    }
+
+    fn look_up_command_needs(
+        &mut self,
+        command: &PluginCommand,
+        target: PluginTarget<'_>,
+        resume: Resume,
+    ) -> Result<(), bool> {
+        if command.needs.is_empty() {
+            return Ok(());
+        }
+        let Some((place, dir)) = self.plugin_command_host(command, target) else {
+            return Ok(());
+        };
+        let runs = &mut self.plugin_command_runs.requires;
+        runs.requests += 1;
+        let request = runs.requests;
+        runs.pending.push(Pending {
+            command: command.clone(),
+            root: self.editor.root().map(Path::to_path_buf),
+            resume,
+            request,
+        });
+        let formatter = self.format.formatter.clone();
+        let (needs, bins) = (Arc::clone(&command.needs), command.bins.clone());
+        let work = move || {
+            let dirs = bins
+                .as_deref()
+                .map_or(ProgramDirs::None, ProgramDirs::Listed);
+            let missing = first_missing(&formatter, (&place, &dir), &needs, dirs);
+            RequiresFound::Command(request, missing)
+        };
+        match self.link.proxy.clone() {
+            Some(proxy) => {
+                winc_editor::background::spawn_blocking(move || {
+                    let _ = proxy.send_event(UserEvent::PluginRequires(Box::new(work())));
+                });
+                Err(true)
+            }
+            None => Err(self.receive_plugin_requires(work())),
+        }
+    }
+
+    /// 处理后台查找的结果，返回命令是否已继续运行或已提示。
+    pub(in crate::app) fn receive_plugin_requires(&mut self, done: RequiresFound) -> bool {
+        let RequiresFound::Command(request, missing) = done;
+        let runs = &mut self.plugin_command_runs.requires;
+        let Some(at) = runs.pending.iter().position(|item| item.request == request) else {
+            return false;
+        };
+        let Pending {
+            command,
+            root,
+            resume,
+            ..
+        } = runs.pending.remove(at);
+        let commands = self.plugin_commands();
+        let Some(index) = commands.iter().position(|item| *item == command) else {
+            return false;
+        };
+        if root.as_deref() != self.editor.root() {
+            return false;
+        }
+        let started = match (missing, resume) {
+            (Some(need), Resume::Run { .. }) => {
+                self.notify_missing_program(&need);
+                true
+            }
+            (Some(need), Resume::Save(_)) => {
+                self.notify_missing_program_once(&need);
+                true
+            }
+            (
+                None,
+                Resume::Run {
+                    target,
+                    force_dialog,
+                    overrides,
+                },
+            ) => {
+                self.plugin_command_runs.requires.passed = Some(command.id.clone());
+                let at = target.as_target();
+                let started =
+                    self.run_plugin_command_with_overrides(index, at, force_dialog, &overrides);
+                self.plugin_command_runs.requires.passed = None;
+                started
+            }
+            (None, Resume::Save(id)) => {
+                self.editor.document(id).is_some()
+                    && self.execute_plugin_command_now(
+                        &command,
+                        PluginTarget::Tab(id),
+                        &BTreeMap::new(),
+                        true,
+                    )
+            }
+        };
+        self.request_redraw();
+        started
+    }
+
+    /// 提示找不到需要的程序 `need`：消息写出查找的程序或路径，清单中的说明显示在下方，有地址时
+    /// 带一个在浏览器中打开它的按钮。
+    pub(crate) fn notify_missing_program(&mut self, need: &Need) {
+        let message = missing_text(need);
+        let action = need.url.clone().map(NoticeAction::OpenUrl);
+        self.notify_optional(NoticeKind::Warning, message, need.message.clone(), action);
+    }
+
+    /// 同 [`App::notify_missing_program`]，但本次会话中每个程序和项目只提示一次：用于自动运行的
+    /// 命令，不在每次保存时重复提示。
+    pub(crate) fn notify_missing_program_once(&mut self, need: &Need) {
+        let key = (
+            need.wanted.name().to_owned(),
+            self.editor.root().map(Path::to_path_buf),
+        );
+        if self.plugin_command_runs.requires.notified.insert(key) {
+            self.notify_missing_program(need);
+        }
+    }
+}

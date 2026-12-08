@@ -678,6 +678,9 @@ impl App {
             UserEvent::PluginNearest(done) => {
                 self.receive_plugin_nearest(*done);
             }
+            UserEvent::PluginRequires(done) => {
+                self.receive_plugin_requires(*done);
+            }
             UserEvent::FolderItem(path) => self.open_path(&path),
             // 提示框对应的窗口可能已经关闭：找不到目标窗口时不打开。
             UserEvent::FocusFolder(path) => _ = self.focus_window_with(&path),

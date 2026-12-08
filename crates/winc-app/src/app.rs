@@ -326,6 +326,8 @@ pub enum UserEvent {
     PluginCommandConfirmed(bool),
     /// 已在后台查找插件命令引用的最近目录。
     PluginNearest(Box<plugins::nearest::NearestFound>),
+    /// 已在后台查找插件需要的程序。
+    PluginRequires(Box<plugins::requires::RequiresFound>),
     /// 用户确认放弃未保存的修改，按指定编码重新打开文档。
     ReopenEncoding(DocumentId, winc_editor::Encoding),
     /// 用户确认放弃未保存的修改，改按十六进制查看文档。

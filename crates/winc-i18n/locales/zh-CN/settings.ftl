@@ -856,6 +856,7 @@ settings-plugin-remembered-project = 此项目记住的值
 settings-plugin-project-name = 项目：{ $name }
 settings-plugin-project-none = 项目外的文件
 settings-plugin-problems = 问题
+settings-plugin-required-missing = 未找到「{ $program }」
 settings-plugin-remembered-title = 记住的值
 settings-plugin-remembered-empty = 此项目全部使用默认值。
 settings-plugin-remembered-edit = 编辑…

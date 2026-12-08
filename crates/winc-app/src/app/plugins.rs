@@ -31,6 +31,7 @@ mod locales;
 pub(crate) mod nearest;
 mod platforms;
 pub(in crate::app) mod problems;
+pub(crate) mod requires;
 pub(crate) mod save_commands;
 mod scaffold;
 pub(crate) mod secrets;

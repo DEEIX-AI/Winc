@@ -869,6 +869,7 @@ settings-plugin-remembered-project = Remembered for This Project
 settings-plugin-project-name = Project: { $name }
 settings-plugin-project-none = Files outside a project
 settings-plugin-problems = Problems
+settings-plugin-required-missing = “{ $program }” was not found
 settings-plugin-remembered-title = Remembered Values
 settings-plugin-remembered-empty = This project uses the default values.
 settings-plugin-remembered-edit = Edit…

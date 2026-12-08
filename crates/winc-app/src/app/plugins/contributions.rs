@@ -6,6 +6,7 @@ use winc_syntax::FileAssociations;
 
 use super::dialogs::PluginDialog;
 use super::platforms::matches_platform;
+use super::requires::{Needs, needs};
 use super::shortcuts::Shortcuts;
 use super::snippets::{CatalogSnippets, SnippetIndex};
 use super::syntax::{CatalogSyntax, SyntaxPlan, WindowLanguages, collect_languages};
@@ -91,6 +92,10 @@ pub(crate) struct PluginCommand {
     pub(in crate::app) plugin_dir: Option<PathBuf>,
     /// `${file:nearest:<name>}` 引用的名称，运行前在后台查找。
     pub(in crate::app) nearest: Vec<String>,
+    /// 插件和命令需要的程序，设置引用已代入，运行前在后台查找。
+    pub(in crate::app) needs: Needs,
+    /// 查找需要的程序时先于 `PATH` 查看的目录：插件各工具 `localBin` 的合集。
+    pub(in crate::app) bins: Bins,
     /// 命令的显示条件，清单中没有写 `when` 时为 `None`。
     pub(in crate::app) when: Option<interface::Conditions>,
     /// `runOnSave` 的条件，没有声明时为 `None`。
@@ -173,6 +178,20 @@ fn bins_on<T>(map: &ToolTable<T>, id: &str, platform: Option<Platform>) -> Bins 
         .iter()
         .find(|(platforms, ..)| matches_platform(*platforms, platform));
     entry?.3.clone()
+}
+
+/// 返回插件各工具 `localBin` 列出的目录的合集，没有工具列出时为 `None`。
+fn plugin_bins(plugin: &Plugin) -> Bins {
+    let tools = (plugin.language_servers.iter())
+        .chain(&plugin.formatters)
+        .chain(&plugin.fixers);
+    let mut bins: Vec<String> = Vec::new();
+    for bin in tools.flat_map(|tool| tool.local_bin.iter().flatten()) {
+        if !bins.contains(bin) {
+            bins.push(bin.clone());
+        }
+    }
+    (!bins.is_empty()).then(|| Arc::from(bins))
 }
 
 fn uncovered(field: &str, command: &str) -> String {
@@ -302,6 +321,7 @@ impl Contributions {
                     Some((setting.key.clone(), items))
                 })
                 .collect();
+            let bins = plugin_bins(plugin);
             let rememberable: Vec<_> = plugin
                 .inputs
                 .iter()
@@ -450,6 +470,11 @@ impl Contributions {
                             .collect::<std::collections::BTreeSet<_>>()
                             .into_iter()
                             .collect(),
+                        needs: needs(
+                            &plugin::merged(&plugin.requires, &command.requires),
+                            &values,
+                        ),
+                        bins: bins.clone(),
                     });
                 }
             }
