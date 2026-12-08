@@ -4,9 +4,10 @@ use super::*;
 
 /// 绘制提示 `notice`：靠在所在区域（[`App::overlay_area`]）的右侧，上边位于 `top`。
 ///
-/// 左侧是提示种类的图标，正在进行的事情为转动的图标。有说明时以小字号淡色写在消息下方，提示条
-/// 随之加高。消息和说明放不下时从中间截短，使提示条不超出所在区域。右侧依次是按钮（如「查看
-/// 输出」）和关闭按钮，在提示条中垂直居中；正在进行的事情由「取消」结束，没有关闭按钮。
+/// 左侧是提示种类的图标，正在进行的事情为转动的图标。有说明时以小字号淡色写在消息下方，说明中
+/// 的每一行占一行，提示条随之加高。消息和说明放不下时从中间截短，使提示条不超出所在区域。右侧
+/// 依次是按钮（如「查看输出」）和关闭按钮，在提示条中垂直居中。正在进行的事情由「取消」结束，
+/// 没有关闭按钮。
 pub(super) fn draw_notice(
     app: &App,
     frame: &mut Frame<'_>,
@@ -26,17 +27,17 @@ pub(super) fn draw_notice(
     let pad = NOTICE_TEXT_X + 16.0;
     let room = (area.w - 2.0 * NOTICE_MARGIN - 20.0 - pad - button_w - close_w).max(0.0);
     let message = ellipsize(frame, &notice.text, size, room);
-    let detail = (notice.detail.as_deref()).map(|detail| ellipsize(frame, detail, small, room));
-    let text_w = frame.measure(Font::ui(size), &message).max(
-        detail
-            .as_ref()
-            .map_or(0.0, |detail| frame.measure(Font::ui(small), detail)),
-    );
+    let detail: Vec<_> = (notice.detail.iter().flat_map(|detail| detail.lines()))
+        .map(|line| ellipsize(frame, line, small, room))
+        .collect();
+    let message_w = frame.measure(Font::ui(size), &message);
+    let text_w = (detail.iter())
+        .map(|line| frame.measure(Font::ui(small), line))
+        .fold(message_w, f32::max);
     let width = text_w + pad + button_w + close_w;
-    // 消息一行与上边的距离不随说明变化；说明一行的高度为小字号的行高，提示条加高同样的高度。
-    let detail_h = detail
-        .as_ref()
-        .map_or(0.0, |_| (small * LINE_HEIGHT_RATIO).round());
+    // 消息一行与上边的距离不随说明变化。说明每行的高度为小字号的行高，提示条加高同样的高度。
+    let line_small = (small * LINE_HEIGHT_RATIO).round();
+    let detail_h = detail.len() as f32 * line_small;
     let x = area.right() - NOTICE_MARGIN - width;
     let rect = Rect::new(x, top.round(), width, NOTICE_H + detail_h);
     let line_h = (size * LINE_HEIGHT_RATIO).round();
@@ -55,9 +56,10 @@ pub(super) fn draw_notice(
     }
     let text_x = rect.x + NOTICE_TEXT_X;
     ui_text(frame, app, text_x, message_row, &message, p.text, rect);
-    if let Some(detail) = &detail {
-        let row = Rect::new(rect.x, message_row.bottom(), rect.w, detail_h);
-        ui_text_small(frame, app, text_x, row, detail, p.text_muted, rect);
+    for (i, line) in detail.iter().enumerate() {
+        let y = message_row.bottom() + i as f32 * line_small;
+        let row = Rect::new(rect.x, y, rect.w, line_small);
+        ui_text_small(frame, app, text_x, row, line, p.text_muted, rect);
     }
 
     let y = rect.y + (rect.h - BUTTON_SMALL) / 2.0;

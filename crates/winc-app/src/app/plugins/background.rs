@@ -15,6 +15,9 @@ mod open;
 /// `output: notify` 的命令成功时显示的输出长度上限（4 KiB，与失败时相同）。
 const NOTIFY_TAIL: usize = 4096;
 
+/// 失败通知中显示的输出末尾的行数。
+const FAILURE_LINES: usize = 3;
+
 pub(in crate::app) enum Destination {
     Notify,
     Edit(Edit),
@@ -97,6 +100,9 @@ pub(crate) struct PluginCommandFinished {
     stopped: bool,
     /// 写入插件输出记录的结束一行：结束时间和结束方式。
     end: String,
+    /// 失败时的结束方式，与输出记录中的写法相同。
+    status: String,
+    /// 失败时输出末尾的几行，没有输出时为空。成功时为 `None`。
     failure: Option<String>,
     problems: Option<PluginProblemsResult>,
     effect: Effect,
@@ -234,13 +240,23 @@ impl BackgroundCommand {
     ) -> PluginCommandFinished {
         let stopped = output.exit == BackgroundExit::Cancelled;
         let end = super::logs::end_line(&output.exit);
+        let status = super::logs::exit_text(&output.exit);
         // 停止的运行只有部分输出，不据此更新诊断。
         let problems = problems.filter(|_| !stopped).map(|run| {
             let mut found = run.collect(&output.stdout, &output.stderr);
             found.mask(&self.mask);
             found
         });
-        let mut failure = output.failure;
+        // 失败说明的第一行是未翻译的结束方式，其后是输出的最后 4 KiB，只取其中最后几行。
+        let mut failure = (output.failure.as_deref()).map(|text| {
+            let tail = text.split_once('\n').map_or("", |(_, tail)| tail);
+            let lines: Vec<&str> = (tail.lines().rev())
+                .filter(|line| !line.trim().is_empty())
+                .take(FAILURE_LINES)
+                .collect();
+            let lines: Vec<&str> = lines.into_iter().rev().collect();
+            lines.join("\n")
+        });
         if let Some(text) = &mut failure {
             super::secrets::mask(text, &self.mask, true);
         }
@@ -255,6 +271,7 @@ impl BackgroundCommand {
             plugin: self.started.plugin,
             stopped,
             end,
+            status,
             failure,
             problems,
             effect,
@@ -307,18 +324,24 @@ impl App {
         }
         if done.stopped {
             self.flash(t!("plugin-command-stopped", title = done.title));
-        } else if let Some(mut detail) = done.failure {
+        } else if let Some(tail) = done.failure {
+            let mut status = done.status;
             if let Some(count) = count {
-                detail.push('\n');
-                detail.push_str(&t!("plugin-command-problems-found", count = count));
+                let found = t!("plugin-command-problems-found", count = count);
+                status = t!(
+                    "settings-plugin-command-failed-problems",
+                    status = status,
+                    problems = found
+                );
             }
             let message = t!(
                 "settings-plugin-command-failed",
                 title = done.title,
-                detail = detail
+                detail = status
             );
-            let action = NoticeAction::PluginLog(done.plugin);
-            self.notify_with(NoticeKind::Error, message, action);
+            let tail = (!tail.is_empty()).then_some(tail);
+            let action = Some(NoticeAction::PluginLog(done.plugin));
+            self.notify_optional(NoticeKind::Error, message, tail, action);
         } else if let Effect::Notify(output) = done.effect {
             // 问题匹配器已收集输出时不再重复显示。
             if !output.is_empty() && count.is_none() {

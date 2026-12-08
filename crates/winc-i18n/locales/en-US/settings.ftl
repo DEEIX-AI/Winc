@@ -768,6 +768,7 @@ settings-plugin-typing-binding = { $key } types text and can’t be bound to { $
 settings-plugin-tool-skipped = { $field }: { $command } was skipped because a value it refers to is unavailable.
 settings-tool-from-plugin = From { $name }
 settings-plugin-command-failed = { $title } failed · { $detail }
+settings-plugin-command-failed-problems = { $status } · { $problems }
 settings-plugin-command-output = { $title } · { $output }
 settings-plugin-command-done = “{ $title }” finished.
 settings-plugin-command-document-required = The command needs an open document.

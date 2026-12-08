@@ -759,6 +759,7 @@ settings-plugin-typing-binding = { $key } 用于输入文字，不能作为 { $c
 settings-plugin-tool-skipped = { $field }：{ $command } 引用了无法取得的值，已跳过。
 settings-tool-from-plugin = 来自 { $name }
 settings-plugin-command-failed = { $title } 运行失败 · { $detail }
+settings-plugin-command-failed-problems = { $status } · { $problems }
 settings-plugin-command-output = { $title } · { $output }
 settings-plugin-command-done = 「{ $title }」已完成。
 settings-plugin-command-document-required = 此命令需要打开一个文档。

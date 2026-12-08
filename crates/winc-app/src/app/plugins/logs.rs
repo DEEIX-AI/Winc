@@ -268,7 +268,7 @@ fn date_time(time: SystemTime) -> String {
 }
 
 /// 返回结束方式 `exit` 的说明。
-fn exit_text(exit: &BackgroundExit) -> String {
+pub(in crate::app) fn exit_text(exit: &BackgroundExit) -> String {
     match exit {
         BackgroundExit::Code(code) => t!("plugin-log-exit-code", code = *code),
         BackgroundExit::Signal(signal) => t!("plugin-log-signal", signal = *signal),
