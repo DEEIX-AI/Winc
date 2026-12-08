@@ -116,4 +116,9 @@ impl Platforms {
     pub fn with(self, platform: Platform) -> Self {
         Self(self.0 | platform as u8)
     }
+
+    /// 返回两个集合的并集。
+    pub fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
 }

@@ -816,6 +816,7 @@ settings-plugin-shown-toolbar = Toolbar Button
 settings-plugin-shown-tab-bar = Tab Bar Button
 settings-plugin-shown-status-bar = Status Bar Button
 settings-plugin-shown-command = Command
+settings-plugin-shown-systems = { $kind } for { $platforms }
 settings-plugin-shown-more = In the More menu
 settings-plugin-shown-palette = Available in the command palette
 settings-plugin-hidden-overridden = A development plugin with the same ID overrides this plugin

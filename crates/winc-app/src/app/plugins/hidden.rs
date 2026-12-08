@@ -161,13 +161,14 @@ pub(super) fn blocked(
 }
 
 /// 返回系统集合 `platforms` 中各系统的名称，用列表分隔符连接。
-fn platform_names(platforms: Platforms) -> String {
+pub(super) fn platform_names(platforms: Platforms) -> String {
     let names: Vec<_> = platforms.iter().map(Platform::name).collect();
     names.join(t!("settings-list-separator"))
 }
 
-/// 返回条件 `when` 中不成立的一项 `clause` 的说明，列出条件要求的取值。
-pub(super) fn clause_text(clause: Clause, when: &When) -> String {
+/// 返回条件 `when` 中不成立的一项 `clause` 的说明，列出条件要求的取值。语言写出 `languages`
+/// 中的名称，不在其中的写出标识。
+fn clause_text(clause: Clause, when: &When, languages: &[&winc_syntax::Language]) -> String {
     let list = |values: &Option<Vec<String>>, prefix: &str| {
         let values: Vec<String> = (values.iter().flatten())
             .map(|value| format!("{prefix}{value}"))
@@ -193,10 +194,16 @@ pub(super) fn clause_text(clause: Clause, when: &When) -> String {
             let platforms = platform_names(when.platforms.unwrap_or_default());
             t!("settings-plugin-hidden-platforms", platforms = platforms)
         }
-        Clause::Languages => t!(
-            "settings-plugin-hidden-languages",
-            values = list(&when.languages, "")
-        ),
+        Clause::Languages => {
+            let names: Vec<&str> = (when.languages.iter().flatten())
+                .map(|id| {
+                    let language = languages.iter().find(|language| language.id == *id);
+                    language.map_or(id.as_str(), |language| language.name)
+                })
+                .collect();
+            let values = names.join(t!("settings-list-separator"));
+            t!("settings-plugin-hidden-languages", values = values)
+        }
         Clause::Extensions => {
             t!(
                 "settings-plugin-hidden-extensions",
@@ -220,8 +227,8 @@ pub(super) fn clause_text(clause: Clause, when: &When) -> String {
     }
 }
 
-/// 返回命令不能运行的原因 `need` 的说明。`command` 为该命令。
-fn need_text(need: Need, command: &PluginCommand) -> String {
+/// 返回命令不能运行的原因 `need` 的说明。`command` 为该命令，`languages` 为可用的语言。
+fn need_text(need: Need, command: &PluginCommand, languages: &[&winc_syntax::Language]) -> String {
     match need {
         Need::File => t!("settings-plugin-hidden-file").to_owned(),
         Need::Targets => t!("settings-plugin-hidden-targets").to_owned(),
@@ -236,7 +243,7 @@ fn need_text(need: Need, command: &PluginCommand) -> String {
             let platforms = platform_names(command.platforms);
             t!("settings-plugin-hidden-platform", platforms = platforms)
         }
-        Need::When(clause) => clause_text(clause, &command.command.when),
+        Need::When(clause) => clause_text(clause, &command.command.when, languages),
     }
 }
 
@@ -271,10 +278,12 @@ impl App {
                 limit = interface::BAR_BUTTONS
             ),
             Hidden::NoDocument => t!("settings-plugin-hidden-no-document").to_owned(),
-            Hidden::When(clause) => clause_text(clause, when),
+            Hidden::When(clause) => clause_text(clause, when, self.editor.languages()),
             Hidden::Command(index, need) => (self.contributions())
                 .and_then(|all| all.commands.get(index))
-                .map_or_else(String::new, |command| need_text(need, command)),
+                .map_or_else(String::new, |command| {
+                    need_text(need, command, self.editor.languages())
+                }),
             Hidden::Action(action) => t!("settings-plugin-hidden-action", title = action.title()),
             Hidden::Snippet => t!("settings-plugin-hidden-snippet").to_owned(),
             Hidden::Full => t!(

@@ -799,6 +799,7 @@ settings-plugin-shown-toolbar = 插件栏按钮
 settings-plugin-shown-tab-bar = 标签栏按钮
 settings-plugin-shown-status-bar = 状态栏按钮
 settings-plugin-shown-command = 命令
+settings-plugin-shown-systems = { $kind }（{ $platforms }）
 settings-plugin-shown-more = 收在「更多」菜单中
 settings-plugin-shown-palette = 可在命令面板中运行
 settings-plugin-hidden-overridden = 同一标识的开发插件覆盖了此插件

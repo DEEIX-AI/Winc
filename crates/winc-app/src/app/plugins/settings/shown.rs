@@ -3,7 +3,9 @@
 
 use winc_config::plugin::ButtonLocation;
 
-use super::super::hidden::{self, Hidden, Shown};
+use winc_config::plugin::Platforms;
+
+use super::super::hidden::{self, Clause, Hidden, Need, Shown};
 use super::*;
 use crate::layout::PluginShownLine;
 
@@ -14,6 +16,52 @@ fn button_kind(bar: ButtonLocation) -> &'static str {
         ButtonLocation::Toolbar => t!("settings-plugin-shown-toolbar"),
         ButtonLocation::StatusBar => t!("settings-plugin-shown-status-bar"),
     }
+}
+
+/// 同一按钮或命令按系统分开写的各条：清单中的序号与整组适用的系统。
+struct Variants {
+    rows: Vec<usize>,
+    platforms: Platforms,
+}
+
+/// 把 `items` 中键相同、适用系统互不重叠的各条合成一组，各组按其第一条在清单中的顺序排列。
+/// `items` 依次给出每条的键和适用的系统，没有限定系统的条目自成一组。
+fn variants<K: PartialEq>(items: impl Iterator<Item = (K, Option<Platforms>)>) -> Vec<Variants> {
+    let mut groups: Vec<(K, Variants)> = Vec::new();
+    for (row, (key, platforms)) in items.enumerate() {
+        let joined = platforms.and_then(|platforms| {
+            let group = groups.iter_mut().find(|(seen, group)| {
+                *seen == key
+                    && !group.platforms.is_empty()
+                    && platforms.without(group.platforms) == platforms
+            });
+            group.map(|(_, group)| (group, platforms))
+        });
+        match joined {
+            Some((group, platforms)) => {
+                group.rows.push(row);
+                group.platforms = group.platforms.union(platforms);
+            }
+            None => groups.push((
+                key,
+                Variants {
+                    rows: vec![row],
+                    platforms: platforms.unwrap_or_default(),
+                },
+            )),
+        }
+    }
+    groups.into_iter().map(|(_, group)| group).collect()
+}
+
+/// 不显示的原因是否只是运行主机的系统不在适用的系统之中。
+fn other_system(hidden: Hidden) -> bool {
+    matches!(
+        hidden,
+        Hidden::Platform(_)
+            | Hidden::When(Clause::Platforms)
+            | Hidden::Command(_, Need::Platform | Need::When(Clause::Platforms))
+    )
 }
 
 impl App {
@@ -32,6 +80,7 @@ impl App {
     }
 
     /// 返回插件目录中第 `index` 个插件的「按钮与命令」各行：先按清单顺序列出按钮，再列出命令。
+    /// 同一按钮或命令按系统分开写的各条合为一行，见 [`variants`]。
     fn plugin_shown_lines(&self, index: usize) -> Vec<PluginShownLine> {
         let Some(plugins) = &self.plugins else {
             return Vec::new();
@@ -46,21 +95,76 @@ impl App {
         let blocked = hidden::blocked(installed, &self.state, global, plugins.project.as_ref());
         let blocked = blocked.map(|blocked| Err(Hidden::Blocked(blocked)));
         let mut lines = Vec::new();
-        for (row, button) in plugin.buttons.iter().enumerate() {
-            let shown = blocked.or_else(|| self.plugin_button_shown(index, row, button.location));
-            if let Some(shown) = shown {
-                let kind = button_kind(button.location);
-                lines.push(self.shown_line(&button.title, kind, shown, &button.when));
+        let buttons = (plugin.buttons.iter()).map(|button| {
+            (
+                (button.title.as_str(), button.location),
+                button.when.platforms,
+            )
+        });
+        for group in variants(buttons) {
+            let button = &plugin.buttons[group.rows[0]];
+            let shown = (group.rows.iter()).filter_map(|&row| {
+                let location = plugin.buttons[row].location;
+                blocked.or_else(|| self.plugin_button_shown(index, row, location))
+            });
+            if let Some(line) = self.variant_line(
+                &button.title,
+                button_kind(button.location),
+                (shown.collect(), &group),
+                &button.when,
+            ) {
+                lines.push(line);
             }
         }
-        for (row, command) in plugin.commands.iter().enumerate() {
-            let shown = blocked.or_else(|| self.plugin_command_shown(index, &plugin.id, row));
-            if let Some(shown) = shown {
-                let kind = t!("settings-plugin-shown-command");
-                lines.push(self.shown_line(&command.run.name, kind, shown, &command.when));
+        let commands =
+            (plugin.commands.iter()).map(|command| (command.id.as_str(), Some(command.platforms)));
+        for group in variants(commands) {
+            let command = &plugin.commands[group.rows[0]];
+            let shown = (group.rows.iter()).filter_map(|&row| {
+                blocked.or_else(|| self.plugin_command_shown(index, &plugin.id, row))
+            });
+            if let Some(line) = self.variant_line(
+                &command.run.name,
+                t!("settings-plugin-shown-command"),
+                (shown.collect(), &group),
+                &command.when,
+            ) {
+                lines.push(line);
             }
         }
         lines
+    }
+
+    /// 返回一组按系统分开写的按钮或命令合成的一行。`shown` 为组中各条的显示情况：有一条显示时
+    /// 按这一条说明，否则按第一条不是因系统不符而不显示的说明。各条都因系统不符而不显示时，
+    /// 原因列出整组适用的系统。组中有多条时种类后写出整组适用的系统。没有可说明的条目时为
+    /// `None`。
+    fn variant_line(
+        &self,
+        title: &str,
+        kind: &str,
+        (shown, group): (Vec<Result<Shown, Hidden>>, &Variants),
+        when: &winc_config::plugin::When,
+    ) -> Option<PluginShownLine> {
+        let first = *shown.first()?;
+        let chosen = (shown.iter().find(|shown| shown.is_ok()))
+            .or_else(|| (shown.iter()).find(|shown| !shown.is_err_and(other_system)))
+            .copied();
+        let several = group.rows.len() > 1;
+        let names = hidden::platform_names(group.platforms);
+        let kind = match several {
+            true => t!(
+                "settings-plugin-shown-systems",
+                kind = kind,
+                platforms = names.as_str()
+            ),
+            false => kind.to_owned(),
+        };
+        let mut line = self.shown_line(title, &kind, chosen.unwrap_or(first), when);
+        if several && chosen.is_none() {
+            line.detail = t!("settings-plugin-hidden-platform", platforms = names);
+        }
+        Some(line)
     }
 
     /// 返回插件目录中第 `plugin` 个插件（标识为 `id`）清单里第 `row` 个命令在命令面板中的显示
