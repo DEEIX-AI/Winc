@@ -170,6 +170,11 @@ impl RequireRuns {
         self.pending.retain(|item| !item.of_button(command, active));
         self.pending.len() < before
     }
+
+    /// 取消全部等待查找结果的命令，这些命令不再运行。
+    pub(super) fn cancel_all(&mut self) {
+        self.pending.clear();
+    }
 }
 
 impl App {

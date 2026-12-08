@@ -214,8 +214,10 @@ impl App {
         true
     }
 
-    /// 关闭窗口时停止本窗口的全部后台运行，与「停止」一样终止它们的进程并丢弃排队的运行。
+    /// 关闭窗口时停止本窗口的全部后台运行，与「停止」一样终止它们的进程并丢弃排队的运行。等待
+    /// 查找结果的命令不再开始运行。
     pub(in crate::app) fn stop_all_plugin_runs(&mut self) {
+        self.plugin_command_runs.requires.cancel_all();
         let runs: Vec<u64> = (self.plugin_command_runs.running.commands())
             .map(|running| running.run)
             .collect();
