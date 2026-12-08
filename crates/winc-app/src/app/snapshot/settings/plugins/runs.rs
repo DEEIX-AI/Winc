@@ -1,4 +1,4 @@
-//! 后台插件命令的运行状态、停止和输出记录。
+//! 后台插件命令的运行状态、停止的范围、关闭窗口时的停止和输出记录。
 
 use std::time::{Duration, Instant};
 
@@ -256,5 +256,35 @@ fn button_stop_keeps_other_documents_save_runs_and_drops_the_queued_rerun() {
     assert_eq!(app.plugin_command_runs.background.len(), 1);
     assert!(!cancelled(&app, 0));
     assert!(!app.plugin_button_running(bar, 0));
+    delete_for_test(&dir).unwrap();
+}
+
+/// 关闭窗口时与「停止」一样停止窗口中的后台运行，不留下无法查看也无法停止的进程。
+#[test]
+fn closing_a_window_stops_its_background_runs() {
+    let dir = sample_folder("plugin-run-window-close");
+    let plugins = dir.join("plugins");
+    manifest(
+        &plugins,
+        "runs",
+        r#"{"id":"runs","name":"Runs","version":"1.0.0","winc":">=0.2.0",
+            "permissions":["process"],
+            "contributes":{"commands":[{"id":"serve","title":"Serve","command":"tool",
+                                        "in":"background"}]}}"#,
+    );
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("runs".into(), true);
+    app.state
+        .approve_plugin("runs", "1.0.0", &[Permission::Process]);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(plugins, &[], || true))));
+    assert!(app.run_plugin_command(0));
+    let cancel = (app.plugin_command_runs.background[0].command.started.cancel).clone();
+    let mut winc = crate::winc::Winc::new(None, None);
+    let key = winc.add_detached(app);
+    winc.add_detached(blank_app(false));
+    winc.app(key).request_close_window();
+    assert!(winc.app(key).window.hidden);
+    assert!(cancel.is_cancelled());
     delete_for_test(&dir).unwrap();
 }
