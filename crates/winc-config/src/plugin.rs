@@ -192,10 +192,22 @@ impl Plugin {
                 found.spot.offset = Some(offset);
             }
         }
+        // 插件页面没有清单中的位置：条目的问题以条目开头，其余问题前加上清单的文件名。
         plugin.problems = report
             .found
             .iter()
-            .map(|found| found.message.clone())
+            .map(|found| match found.spot.steps.as_slice() {
+                [
+                    issue::Step::Key(top),
+                    issue::Step::Key(_),
+                    issue::Step::Index(_),
+                    ..,
+                ] if top == "contributes" => found.message.clone(),
+                [issue::Step::Key(top), issue::Step::Index(_), ..] if top == "requires" => {
+                    found.message.clone()
+                }
+                _ => format!("{}: {}", authoring::MANIFEST_FILE, found.message),
+            })
             .collect();
         Ok((plugin, report))
     }
@@ -279,8 +291,20 @@ impl Plugin {
         // 引用的设置在 `contributes` 中声明，因此最后读取。
         if let Some(value) = root.get("requires") {
             let settings = &plugin.settings;
-            plugin.requires = requires::parse_each(value, settings, |issue| {
-                report.top(issue.at("requires"), true);
+            plugin.requires = requires::parse_each(value, settings, |mut issue| {
+                let item = match issue.at.first() {
+                    Some(&issue::Step::Index(index)) => value
+                        .as_array()
+                        .and_then(|items| Some((index, items.get(index)?))),
+                    _ => None,
+                };
+                match item {
+                    Some((index, item)) => {
+                        issue.at.remove(0);
+                        report.top_entry("requires", index, item, issue, true);
+                    }
+                    None => report.top(issue.at("requires"), true),
+                }
             });
         }
         Ok(plugin)
@@ -402,15 +426,22 @@ impl Plugin {
             item_target(item, plugin, &invalid)?;
             Ok(binding)
         });
+        let mut entry = 0..;
         let menus = items(contributes, "menus", report, |item, notes| {
+            let at = entry.next().unwrap_or_default();
             let menu = Menu::parse(item, &scope, notes)?;
             item_target(item, plugin, &invalid)?;
-            Ok(menu)
+            Ok(Menu { entry: at, ..menu })
         });
+        let mut entry = 0..;
         let buttons = items(contributes, "buttons", report, |item, notes| {
+            let at = entry.next().unwrap_or_default();
             let button = Button::parse(item, &scope, notes)?;
             item_target(item, plugin, &invalid)?;
-            Ok(button)
+            Ok(Button {
+                entry: at,
+                ..button
+            })
         });
         self.language_servers = language_servers;
         self.formatters = formatters;

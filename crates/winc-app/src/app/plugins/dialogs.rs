@@ -172,16 +172,13 @@ pub(super) fn collect<'a>(
 ) -> (Vec<PluginDialog>, BTreeMap<String, usize>) {
     let mut dialogs = Vec::new();
     let mut dialog_ids = BTreeMap::new();
-    let missing = |command: &str| {
-        t!(
-            "settings-plugin-interface-target",
-            field = "dialogs",
-            command = command
-        )
-    };
     for (index, _, plugin) in plugins {
         let source = Arc::<str>::from(plugin.name.as_str());
         for dialog in &plugin.dialogs {
+            let missing = |key: &str, command: &str| {
+                let entry = ("dialogs", dialog.entry, dialog.id.as_str());
+                super::interface::unknown_target(entry, key, command)
+            };
             let mut valid = true;
             let mut row_targets = BTreeMap::new();
             for (row_index, field) in dialog.fields.iter().enumerate() {
@@ -189,7 +186,8 @@ pub(super) fn collect<'a>(
                     if let Some(target) = DialogCommandTarget::resolve(&row.command, all) {
                         row_targets.insert(row_index, target);
                     } else {
-                        notes[index].push(missing(&row.command));
+                        let key = format!("fields[{}].command", row_index + 1);
+                        notes[index].push(missing(&key, &row.command));
                         valid = false;
                     }
                 }
@@ -199,7 +197,7 @@ pub(super) fn collect<'a>(
                 if let Some(target) = DialogCommandTarget::resolve(command, all) {
                     footer_left_target = Some(target);
                 } else {
-                    notes[index].push(missing(command));
+                    notes[index].push(missing("footer.left.command", command));
                     valid = false;
                 }
             }
@@ -209,7 +207,8 @@ pub(super) fn collect<'a>(
                     if let Some(target) = DialogCommandTarget::resolve(command, all) {
                         footer_right_targets.insert(btn_index, target);
                     } else {
-                        notes[index].push(missing(command));
+                        let key = format!("footer.right[{}].command", btn_index + 1);
+                        notes[index].push(missing(&key, command));
                         valid = false;
                     }
                 }

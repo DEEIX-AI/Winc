@@ -287,6 +287,27 @@ pub(super) struct Interface {
     buttons_need_selection: bool,
 }
 
+/// 返回清单条目 `<field>[<entry>]`（名称为 `name`）的字段 `key` 指向不存在的命令 `command` 时的
+/// 问题说明，写法与清单的其他问题相同。
+pub(super) fn unknown_target(
+    (field, entry, name): (&str, usize, &str),
+    key: &str,
+    command: &str,
+) -> String {
+    let reason = t!(
+        "settings-plugin-interface-target",
+        key = t!("config-plugin-key", key = key),
+        command = winc_config::Json::String(command.to_owned()).compact()
+    );
+    t!(
+        "config-plugin-entry-named",
+        field = field,
+        index = entry + 1,
+        name = name,
+        reason = reason
+    )
+}
+
 impl Interface {
     /// 是否需要检查项目根目录下的路径。
     pub(super) fn tracks_root(&self) -> bool {
@@ -301,16 +322,8 @@ impl Interface {
         platform: Option<Platform>,
     ) -> Self {
         let mut out = Self::default();
-        let invalid = |field: &str, target: &KeybindingTarget| {
-            let (KeybindingTarget::Command(id)
-            | KeybindingTarget::NamedSnippet(id)
-            | KeybindingTarget::InlineSnippet(id)
-            | KeybindingTarget::Dialog(id)) = target;
-            t!(
-                "settings-plugin-interface-target",
-                field = field,
-                command = id.as_str()
-            )
+        let invalid = |field: &str, entry: usize, target: &KeybindingTarget| {
+            unknown_target((field, entry, target.id()), "command", target.id())
         };
 
         let mut ordered: Vec<_> = plugins.clone().collect();
@@ -318,7 +331,7 @@ impl Interface {
         for (index, _, plugin) in ordered {
             for menu in &plugin.menus {
                 let Some(target) = Target::resolve(&menu.target, all) else {
-                    notes[index].push(invalid("menus", &menu.target));
+                    notes[index].push(invalid("menus", menu.entry, &menu.target));
                     continue;
                 };
                 for &location in &menu.locations {
@@ -339,7 +352,7 @@ impl Interface {
             let mut counts = [0; ButtonLocation::COUNT];
             for (row, button) in plugin.buttons.iter().enumerate() {
                 let Some(target) = Target::resolve(&button.target, all) else {
-                    notes[index].push(invalid("buttons", &button.target));
+                    notes[index].push(invalid("buttons", button.entry, &button.target));
                     // 目标命令因权限未收集时以此为原因。
                     let skipped = (all.skipped_commands.values()).find(|(id, _)| {
                         matches!(&button.target, KeybindingTarget::Command(target) if target == id)

@@ -175,6 +175,26 @@ impl Report {
 
     /// 记下 `contributes.<field>` 第 `index` 项（从 0 开始）的问题，说明文字带有条目的序号与名称。
     pub fn entry(&mut self, field: &str, index: usize, item: &Json, issue: Issue, error: bool) {
+        let base = vec![Step::Key("contributes".to_owned())];
+        self.entry_in(base, field, index, item, issue, error);
+    }
+
+    /// 记下清单顶层数组 `field` 第 `index` 项（从 0 开始）的问题，说明文字与
+    /// [`Report::entry`] 相同。
+    pub fn top_entry(&mut self, field: &str, index: usize, item: &Json, issue: Issue, error: bool) {
+        self.entry_in(Vec::new(), field, index, item, issue, error);
+    }
+
+    /// 记下 `base` 之下 `<field>` 第 `index` 项的问题。
+    fn entry_in(
+        &mut self,
+        mut base: Vec<Step>,
+        field: &str,
+        index: usize,
+        item: &Json,
+        issue: Issue,
+        error: bool,
+    ) {
         let issue = self.resolve(issue);
         let reason = issue.text();
         let position = index + 1;
@@ -193,11 +213,7 @@ impl Report {
                 reason = reason
             ),
         };
-        let base = vec![
-            Step::Key("contributes".to_owned()),
-            Step::Key(field.to_owned()),
-            Step::Index(index),
-        ];
+        base.extend([Step::Key(field.to_owned()), Step::Index(index)]);
         self.found.push(Found {
             message,
             spot: issue.spot(base),
@@ -205,7 +221,8 @@ impl Report {
         });
     }
 
-    /// 记下位于 `steps`（从清单顶层起）的问题。位于某个贡献条目之内时按条目报告。
+    /// 记下位于 `steps`（从清单顶层起）的问题。位于某个贡献条目或顶层 `requires` 的一项之内时
+    /// 按条目报告。
     pub fn path(&mut self, root: &Json, steps: Vec<Step>, key: bool, reason: Reason, error: bool) {
         if let [
             Step::Key(top),
@@ -230,6 +247,22 @@ impl Report {
             self.entry(&field, index, item, issue, error);
             return;
         }
+        if let [Step::Key(field), Step::Index(index), rest @ ..] = steps.as_slice()
+            && field == "requires"
+            && let Some(item) = root
+                .get(field)
+                .and_then(Json::as_array)
+                .and_then(|items| items.get(*index))
+        {
+            let issue = Issue {
+                reason,
+                at: rest.to_vec(),
+                key,
+                needle: None,
+            };
+            self.top_entry("requires", *index, item, issue, error);
+            return;
+        }
         let issue = Issue {
             reason,
             at: steps,
@@ -249,6 +282,7 @@ fn entry_name(field: &str, item: &Json) -> Option<String> {
         "languages" | "languageServers" | "formatters" | "fixers" => "language",
         "settings" | "inputs" | "keybindings" => "key",
         "snippets" => "path",
+        "requires" => "program",
         "menus" | "buttons" => "command",
         _ => return None,
     };

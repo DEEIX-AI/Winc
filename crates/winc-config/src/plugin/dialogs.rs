@@ -106,6 +106,8 @@ pub struct Dialog {
     pub footer: DialogFooter,
     /// 对话框适用的系统。
     pub platforms: Platforms,
+    /// 条目在清单中的序号，从 0 开始，用于在问题说明中指出条目。
+    pub entry: usize,
 }
 
 /// 解析插件 `plugin` 的 `contributes.dialogs`，把无效条目与超限条目记入 `report`。
@@ -124,7 +126,8 @@ pub(super) fn parse_all(
         if count > MAX_DIALOGS {
             return Err(Reason::Limit(MAX_DIALOGS).into());
         }
-        let dialog = Dialog::parse(item, scope, notes)?;
+        let mut dialog = Dialog::parse(item, scope, notes)?;
+        dialog.entry = count - 1;
         if !ids.insert(dialog.id.clone()) {
             return Err(Issue::from(Reason::DialogTaken(dialog.id)).at("id"));
         }
@@ -205,6 +208,7 @@ impl Dialog {
             fields,
             footer,
             platforms,
+            entry: 0,
         })
     }
 }

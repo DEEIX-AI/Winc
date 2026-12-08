@@ -77,6 +77,8 @@ pub struct Menu {
     pub icon: Option<&'static str>,
     /// 显示条件。
     pub when: When,
+    /// 条目在清单中的序号，从 0 开始，用于在问题说明中指出条目。
+    pub entry: usize,
 }
 
 /// 插件按钮的图标。
@@ -101,6 +103,8 @@ pub struct Button {
     pub icon: Option<ButtonIcon>,
     /// 显示条件。
     pub when: When,
+    /// 条目在清单中的序号，从 0 开始，用于在问题说明中指出条目。
+    pub entry: usize,
 }
 
 impl Menu {
@@ -157,6 +161,7 @@ impl Menu {
             title,
             icon,
             when,
+            entry: 0,
         })
     }
 }
@@ -206,6 +211,7 @@ impl Button {
             title,
             icon,
             when,
+            entry: 0,
         })
     }
 }
