@@ -376,6 +376,8 @@ pub(crate) struct Plugins {
     wraps: BTreeMap<&'static str, bool>,
     /// 打开着的带 `discover` 的选项菜单及其查找。
     discover: Option<Box<discover::DiscoverMenu>>,
+    /// 最近一次查找得到的 WSL 或远端主机上用户的主目录，用于把路径写短。
+    discover_home: Option<(winc_editor::format::ToolPlace, String)>,
 }
 
 impl Plugins {

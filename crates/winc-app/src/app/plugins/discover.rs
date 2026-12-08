@@ -7,11 +7,13 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use std::borrow::Cow;
 use winc_config::Json;
 use winc_config::plugin::{
     self, Browse, Input, InputType, MAX_DISCOVERED, Platform, Requirement, Wanted,
 };
-use winc_editor::format::{Cancel, Listed, ToolPlace};
+
+use winc_editor::format::{Cancel, Listed, Places, ToolPlace};
 
 use super::contributions::{CommandFrom, plugin_bins, setting_values};
 use super::requires::{Need, RequiresFound, missing_text};
@@ -54,6 +56,10 @@ pub(in crate::app) struct DiscoverMenu {
     need: Option<Need>,
     /// 菜单中的各项，下标即 [`MenuCommand::PluginPick`] 的参数。
     rows: Vec<Row>,
+    /// 查找所在的位置。
+    place: ToolPlace,
+    /// 把找到的路径写短时用到的项目目录与主目录。
+    places: Places,
     /// 测试中没有事件循环：查找先留在这里，由测试取出运行。
     #[cfg(test)]
     pub(in crate::app) queued: Vec<Work>,
@@ -108,6 +114,25 @@ enum Part {
     Command(Vec<(String, Option<String>)>),
 }
 
+/// 把 `shortened` 所列的、写短了路径的各项中与其他项文字相同的一项换回完整的路径。
+fn distinct(rows: &mut [Row], shortened: &[usize]) {
+    let title = |row: &Row| match row {
+        Row::Value(_, title, _) => Some(title.clone()),
+        _ => None,
+    };
+    let taken: Vec<usize> = (shortened.iter().copied())
+        .filter(|&index| {
+            let own = title(&rows[index]);
+            (rows.iter().enumerate()).any(|(other, row)| other != index && title(row) == own)
+        })
+        .collect();
+    for index in taken {
+        if let Row::Value(value, title, _) = &mut rows[index] {
+            title.clone_from(value);
+        }
+    }
+}
+
 /// 读取列出命令的输出：每行一个值，去掉无效的行与重复的值，最多 [`MAX_DISCOVERED`] 项。
 fn parse_listing(output: &[u8]) -> Vec<(String, Option<String>)> {
     let text = String::from_utf8_lossy(output);
@@ -148,6 +173,7 @@ impl DiscoverMenu {
             }
         }
         let stored = self.stored.as_str();
+        let mut shortened = Vec::new();
         let shown = stored.is_empty()
             || spec.options.iter().any(|option| option == stored)
             || found.iter().any(|(value, _)| *value == stored);
@@ -157,13 +183,19 @@ impl DiscoverMenu {
                 (_, 0) => Some(t!("settings-plugin-choice-not-found").to_owned()),
                 _ => None,
             };
-            rows.push(Row::Value(stored.to_owned(), stored.to_owned(), note));
+            shortened.push(rows.len());
+            let title = self.places.label(stored).into_owned();
+            rows.push(Row::Value(stored.to_owned(), title, note));
         }
         for (value, label) in &found {
-            let title = label.unwrap_or(value).to_owned();
+            if label.is_none() {
+                shortened.push(rows.len());
+            }
+            let title = label.map_or_else(|| self.places.label(value), Cow::Borrowed);
             let note = label.map(|_| (*value).to_owned());
-            rows.push(Row::Value((*value).to_owned(), title, note));
+            rows.push(Row::Value((*value).to_owned(), title.into_owned(), note));
         }
+        distinct(&mut rows, &shortened);
         if self.pending > 0 {
             rows.push(Row::Searching);
         } else if found.is_empty() {
@@ -296,6 +328,8 @@ impl App {
             stored_file: None,
             need,
             rows: Vec::new(),
+            place: (self.editor.root()).map_or(ToolPlace::Local, ToolPlace::of),
+            places: self.discover_places(),
             #[cfg(test)]
             queued: Vec::new(),
         };
@@ -429,7 +463,10 @@ impl App {
 
     /// 收下后台查找的一部分，更新打开着的菜单。菜单已关闭或已开始新的查找时丢弃。
     pub(in crate::app) fn receive_discovered(&mut self, found: DiscoverFound) {
-        let Some(menu) = self.plugins.as_mut().and_then(|p| p.discover.as_mut()) else {
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
+        };
+        let Some(menu) = plugins.discover.as_mut() else {
             return;
         };
         if menu.round != found.round {
@@ -439,6 +476,10 @@ impl App {
             Part::Files(listed) => {
                 menu.files = listed.values;
                 menu.stored_file = listed.stored;
+                if let Some(home) = listed.home {
+                    menu.places.home = Some(home.clone());
+                    plugins.discover_home = Some((menu.place.clone(), home));
+                }
             }
             Part::Command(listed) => menu.listed = listed,
         }
@@ -587,6 +628,21 @@ impl App {
         self.pick(pick);
     }
 
+    /// 返回把当前项目中找到的路径写短时用到的项目目录与主目录。WSL 与远端主机的主目录取自最近
+    /// 一次查找，还没有查找过时不写短主目录中的路径。
+    pub(crate) fn discover_places(&self) -> Places {
+        let root = self.editor.root();
+        let place = root.map_or(ToolPlace::Local, ToolPlace::of);
+        let mut places = Places::of(&place, root);
+        let known = self.plugins.as_ref().and_then(|p| p.discover_home.as_ref());
+        if places.home.is_none()
+            && let Some((_, home)) = known.filter(|(at, _)| *at == place)
+        {
+            places.home = Some(home.clone());
+        }
+        places
+    }
+
     /// 选项菜单已关闭时结束它的查找，终止还在运行的列出命令。
     pub(in crate::app) fn discover_tick(&mut self) {
         let Some(menu) = self.discover_menu() else {
@@ -618,11 +674,12 @@ impl App {
     }
 }
 
-/// 选项字段显示的文字：带 `discover` 的字段值为空时显示「自动」，其余显示 `label`。
-pub(crate) fn choice_text<'a>(spec: &Input, label: &'a str) -> &'a str {
-    if spec.discover.is_some() && label.is_empty() {
-        t!("settings-plugin-choice-auto")
-    } else {
-        label
+/// 选项字段显示的文字：带 `discover` 的字段值为空时显示「自动」，是路径时按 `places` 写短，
+/// 其余显示 `label`。
+pub(crate) fn choice_text<'a>(spec: &Input, label: &'a str, places: &Places) -> Cow<'a, str> {
+    match spec.discover {
+        Some(_) if label.is_empty() => Cow::Borrowed(t!("settings-plugin-choice-auto")),
+        Some(_) => places.label(label),
+        None => Cow::Borrowed(label),
     }
 }

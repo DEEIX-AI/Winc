@@ -395,7 +395,9 @@ fn draw_field_row(
     };
     let checked = field.checked;
     let label = field.spec.label_for(&field.choice);
-    let choice = crate::app::plugins::choice_text(&field.spec, label).to_owned();
+    let places =
+        (field.spec.discover.as_ref()).map_or_else(Default::default, |_| app.discover_places());
+    let choice = crate::app::plugins::choice_text(&field.spec, label, &places).into_owned();
     let flags: Vec<(String, bool)> = (field.spec.options.iter().enumerate())
         .filter(|_| kind == InputType::Flags)
         .map(|(i, option)| {

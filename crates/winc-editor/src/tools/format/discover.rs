@@ -1,5 +1,6 @@
 //! 选项的 `discover`：在项目所在的主机上按文件模式与程序名模式列出已有的文件，不运行程序。
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use winc_backend::fs::Metadata;
@@ -20,6 +21,70 @@ pub struct Listed {
     pub values: Vec<String>,
     /// 当前值是绝对路径或以 `~/` 开头时它是否仍是一个文件，其余情况和无法检查时为 `None`。
     pub stored: Option<bool>,
+    /// 该主机上用户的主目录在该主机上的写法，无法取得时为 `None`。
+    pub home: Option<String>,
+}
+
+/// 查找所在主机上的项目目录与用户的主目录，用于把找到的路径写短。
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Places {
+    /// 项目目录在该主机上的写法，没有项目时为 `None`。
+    pub root: Option<String>,
+    /// 用户的主目录在该主机上的写法，还不知道时为 `None`。
+    pub home: Option<String>,
+    /// 主机是 Windows：`\` 与 `/` 都是分隔符，比较不区分大小写。
+    pub windows: bool,
+}
+
+impl Places {
+    /// 返回 `place` 上项目目录 `root` 的位置，不访问磁盘：本机同时给出主目录，WSL 与远端主机的
+    /// 主目录由查找结果 [`Listed::home`] 补上。
+    pub fn of(place: &ToolPlace, root: Option<&Path>) -> Self {
+        let host = Host::new(place, root.unwrap_or(Path::new("")));
+        let home = match place {
+            ToolPlace::Local => std::env::home_dir().and_then(|home| host.native(&home)),
+            ToolPlace::Wsl(_) | ToolPlace::Remote(_) => None,
+        };
+        Self {
+            root: root.and_then(|root| host.native(root)),
+            home,
+            windows: host.windows,
+        }
+    }
+
+    /// 返回该主机上的路径 `value` 显示的文字：在项目目录中时为相对于项目目录的路径，在主目录中
+    /// 时以 `~` 和分隔符开头，其余原样返回。
+    pub fn label<'a>(&self, value: &'a str) -> Cow<'a, str> {
+        if let Some(rest) = self
+            .root
+            .as_deref()
+            .and_then(|root| self.under(value, root))
+        {
+            return Cow::Borrowed(rest);
+        }
+        match self
+            .home
+            .as_deref()
+            .and_then(|home| self.under(value, home))
+        {
+            Some(rest) => Cow::Owned(format!("~{}{rest}", if self.windows { '\\' } else { '/' })),
+            None => Cow::Borrowed(value),
+        }
+    }
+
+    /// 路径 `value` 在目录 `base` 之中时返回其后的部分。
+    fn under<'a>(&self, value: &'a str, base: &str) -> Option<&'a str> {
+        let separators: &[char] = if self.windows { &['\\', '/'] } else { &['/'] };
+        let base = base.trim_end_matches(separators);
+        let head = value.get(..base.len()).filter(|_| !base.is_empty())?;
+        let same = if self.windows {
+            head.eq_ignore_ascii_case(base)
+        } else {
+            head == base
+        };
+        let rest = value[base.len()..].strip_prefix(separators)?;
+        (same && !rest.is_empty()).then_some(rest)
+    }
 }
 
 impl Formatter {
@@ -38,10 +103,11 @@ impl Formatter {
         cancel: &Cancel,
     ) -> Listed {
         let host = Host::new(place, dir);
+        let home = host.home();
         let mut found = Vec::new();
         for pattern in files {
             let base = match pattern.strip_prefix("~/") {
-                Some(rest) => host.home().map(|home| (home, rest)),
+                Some(rest) => home.clone().map(|home| (home, rest)),
                 None => Some((dir.to_path_buf(), pattern.as_str())),
             };
             if let Some((base, rest)) = base {
@@ -62,10 +128,14 @@ impl Formatter {
                 values.push(value);
             }
         }
-        let stored = (!cancel.is_cancelled())
-            .then(|| host.is_file(stored))
-            .flatten();
-        Listed { values, stored }
+        if cancel.is_cancelled() {
+            return Listed::default();
+        }
+        Listed {
+            values,
+            stored: host.is_file(stored),
+            home: home.and_then(|home| host.native(&home)),
+        }
     }
 }
 

@@ -131,7 +131,7 @@ fn the_menu_lists_the_stored_value_at_once_and_fills_in_when_the_lookup_ends() {
 
         app.run_discover_work();
         let at = |path: &str| root.join(path).to_string_lossy().into_owned();
-        let (venv, other) = (at(".venv/bin/python3"), at("venv/bin/python"));
+        let venv = at(".venv/bin/python3");
         let python = "/opt/py/3.12/bin/python";
         let not_found = t!("settings-plugin-choice-not-found");
         assert_eq!(
@@ -139,8 +139,8 @@ fn the_menu_lists_the_stored_value_at_once_and_fills_in_when_the_lookup_ends() {
             [
                 auto,
                 noted(gone, not_found),
-                plain(&venv),
-                plain(&other),
+                plain(".venv/bin/python3"),
+                plain("venv/bin/python"),
                 noted("Python 3.12", python),
                 browse,
             ]
@@ -188,7 +188,7 @@ fn a_browsed_path_is_stored_and_listed_as_custom() {
     open_menu(&mut app);
     app.run_discover_work();
     let custom = t!("settings-plugin-choice-custom");
-    assert_eq!(labels(&app)[1], noted(&path, custom));
+    assert_eq!(labels(&app)[1], noted("tools/python", custom));
     assert_eq!(app.discover_checked(1), Some(true));
     delete_for_test(&dir).unwrap();
 }

@@ -2,6 +2,8 @@
 
 mod page;
 
+use std::borrow::Cow;
+
 use winc_config::{Json, plugin};
 
 use super::inputs::{format_remembered_value, violation_message};
@@ -42,6 +44,7 @@ impl App {
             })
             .collect();
         let project = self.editor.root();
+        let places = self.discover_places();
         self.settings.listed.plugin_project = project.map(|path| {
             let name = path
                 .file_name()
@@ -70,7 +73,10 @@ impl App {
                             .filter_map(|input| {
                                 let value = saved?.get(&input.key)?;
                                 input.accepts_type(value).then(|| {
-                                    (input.title.clone(), format_remembered_value(input, value))
+                                    (
+                                        input.title.clone(),
+                                        format_remembered_value(input, value, &places),
+                                    )
                                 })
                             })
                             .collect();
@@ -277,13 +283,12 @@ impl App {
         if spec.kind == plugin::SettingType::Choice
             && let Some(text) = value.as_str()
         {
-            let auto = spec.discover.is_some() && text.is_empty();
-            let label = if auto {
-                t!("settings-plugin-choice-auto")
-            } else {
-                spec.label_for(text)
+            let label = match spec.discover {
+                Some(_) if text.is_empty() => Cow::Borrowed(t!("settings-plugin-choice-auto")),
+                Some(_) => self.discover_places().label(spec.label_for(text)),
+                None => Cow::Borrowed(spec.label_for(text)),
             };
-            return Some(label.to_owned());
+            return Some(label.into_owned());
         }
         Some(plugin::setting_text(value))
     }

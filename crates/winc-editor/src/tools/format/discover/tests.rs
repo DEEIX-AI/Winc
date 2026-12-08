@@ -49,7 +49,8 @@ fn files_and_path_programs_are_listed_in_pattern_order_without_duplicates() {
         listed,
         Listed {
             values: expected.to_vec(),
-            stored: None
+            stored: None,
+            home: std::env::home_dir().map(at),
         }
     );
 
