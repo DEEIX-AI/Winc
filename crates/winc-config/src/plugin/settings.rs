@@ -284,24 +284,33 @@ impl Setting {
         matches!(self.kind, SettingType::File | SettingType::Folder)
     }
 
-    /// 返回已保存但不满足声明的值。机密设置不读取配置中的值。
+    /// 保存的值 `value` 能否沿用：符合声明，或是多选设置的字符串数组。多选的值中已不是选项的项
+    /// （例如插件更新后删去的选项）在代入参数和显示勾选时略去，其余勾选的项照常使用。
+    fn keeps(&self, value: &Json) -> bool {
+        match self.kind {
+            SettingType::Flags => self.accepts_type(value),
+            _ => self.accepts(value),
+        }
+    }
+
+    /// 返回已保存但不能沿用的值。机密设置不读取配置中的值。
     pub fn rejected<'a>(&self, settings: Option<&'a BTreeMap<String, Json>>) -> Option<&'a Json> {
         if self.is_secret() {
             return None;
         }
         settings
             .and_then(|values| values.get(&self.key))
-            .filter(|value| !self.accepts(value))
+            .filter(|value| !self.keeps(value))
     }
 
-    /// 返回有效的用户值，缺少或无效时采用默认值。机密设置总是返回空文字。
+    /// 返回有效的用户值，缺少或不能沿用时采用默认值。机密设置总是返回空文字。
     pub fn value<'a>(&'a self, settings: Option<&'a BTreeMap<String, Json>>) -> &'a Json {
         if self.is_secret() {
             return &self.default;
         }
         settings
             .and_then(|values| values.get(&self.key))
-            .filter(|value| self.accepts(value))
+            .filter(|value| self.keeps(value))
             .unwrap_or(&self.default)
     }
 

@@ -363,9 +363,9 @@ pub(in crate::app) fn validate_json_input(
         InputType::Choice => {
             validate_raw(spec, "", false, value.as_str().unwrap_or(""), &[], base_dir)
         }
+        // 记住的值中已不是选项的项略去，其余勾选的项照常使用。
         InputType::Flags => {
-            let items = value.as_array().into_iter().flatten();
-            let picked: Vec<_> = items.filter_map(Json::as_str).map(str::to_owned).collect();
+            let picked = spec.arguments(value).unwrap_or_default();
             validate_raw(spec, "", false, "", &picked, base_dir)
         }
         InputType::Number => {
