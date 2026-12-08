@@ -8,6 +8,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{MutexGuard, PoisonError};
 
+use winc_backend::fs::Metadata;
 use winc_backend::{Target, host_path};
 
 use super::{Formatter, Program, is_executable};
@@ -89,8 +90,30 @@ impl ToolPlace {
     /// 外层 `None` 表示无法检查，内层 `None` 表示不存在、不能运行或不在该位置上。本机以外的
     /// 位置要访问文件，在后台线程上调用。
     pub(super) fn locate_path(&self, file: &Path, path: &Path) -> Option<Option<PathBuf>> {
+        if *self == Self::Local {
+            return Some(is_executable(path).then(|| path.to_path_buf()));
+        }
+        let runnable = |m: &Metadata| m.is_file() && m.unix.is_none_or(|u| u.mode & 0o111 != 0);
+        self.check_path(file, path, runnable)
+    }
+
+    /// 检查该位置上的路径 `path` 是否存在且是文件，`file` 是该位置上的任一路径。外层 `None`
+    /// 表示无法检查。要访问文件，在后台线程上调用。
+    pub(super) fn has_file(&self, file: &Path, path: &Path) -> Option<bool> {
+        let found = self.check_path(file, path, Metadata::is_file)?;
+        Some(found.is_some())
+    }
+
+    /// 按 `accept` 检查该位置上的路径 `path`，返回它在该位置上的写法，含义同
+    /// [`ToolPlace::locate_path`]。
+    fn check_path(
+        &self,
+        file: &Path,
+        path: &Path,
+        accept: impl Fn(&Metadata) -> bool,
+    ) -> Option<Option<PathBuf>> {
         let (access, native) = match self {
-            Self::Local => return Some(is_executable(path).then(|| path.to_path_buf())),
+            Self::Local => (path.to_path_buf(), path.to_path_buf()),
             Self::Wsl(distro) => {
                 let at = crate::wsl::locate_here(file)?;
                 if let Some(tool) = crate::wsl::locate_here(path) {
@@ -128,10 +151,7 @@ impl ToolPlace {
             }
         };
         match winc_backend::fs::metadata(access) {
-            Ok(m) => {
-                let runnable = m.is_file() && m.unix.is_none_or(|u| u.mode & 0o111 != 0);
-                Some(runnable.then_some(native))
-            }
+            Ok(m) => Some(accept(&m).then_some(native)),
             Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
                 Some(None)
             }

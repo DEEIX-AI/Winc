@@ -8,11 +8,13 @@ pub(super) mod command;
 mod fragment;
 mod install;
 mod place;
+mod required;
 mod tools;
 
 pub use crate::tools::shell::Cancel;
 pub use install::{guide as install_guide, knows as knows_how_to_install};
 pub use place::ToolPlace;
+pub use required::ProgramDirs;
 pub(crate) use tools::find_in_bins;
 pub use tools::{Auto, PRESETS, Preset, Survey, presets, presets_for};
 

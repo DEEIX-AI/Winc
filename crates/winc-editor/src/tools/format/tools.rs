@@ -673,6 +673,12 @@ pub(crate) fn find_in_bins(
     search_project(&mut Files::default(), name, dir, exact, Some(bins)).map(|(path, _)| path)
 }
 
+/// 在 `dir` 及其各级上级目录中，按默认的项目目录（见 [`project_bins`]）查找程序 `name`，返回
+/// 程序的路径。每次都重新询问文件系统。
+pub(crate) fn find_in_project(name: &str, dir: &Path) -> Option<PathBuf> {
+    search_project(&mut Files::default(), name, dir, false, None).map(|(path, _)| path)
+}
+
 /// 项目内存放可执行程序的目录（相对于每一级目录）。
 ///
 /// Windows 上 Python 虚拟环境的程序位于 `Scripts` 中。
