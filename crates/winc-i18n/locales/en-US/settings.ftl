@@ -915,6 +915,10 @@ settings-plugin-icon-too-large = it is larger than { $limit } KiB
 settings-plugin-icon-invalid = it is not a valid SVG image
 
 settings-plugin-input-preview = Runs: { $command }
+settings-plugin-input-preview-cwd = Working directory: { $cwd }
+settings-plugin-input-preview-env = Environment: { $env }
+settings-plugin-input-required = Required
+settings-plugin-input-required-example = { $placeholder } (Required)
 settings-plugin-input-remember = Remember these values for this project
 settings-plugin-input-run = Run
 settings-plugin-input-save = Save

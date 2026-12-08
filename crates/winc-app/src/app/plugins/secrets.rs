@@ -351,7 +351,16 @@ impl App {
         field: &inputs::PluginInputField,
     ) -> String {
         if field.kind != inputs::PluginFieldKind::Setting || !field.spec.is_secret() {
-            return field.spec.placeholder.clone();
+            // 必填的输入在提示中写明「必填」，空着时一眼可见。
+            let placeholder = field.spec.placeholder.as_str();
+            return match (field.spec.required, placeholder.is_empty()) {
+                (false, _) => placeholder.to_owned(),
+                (true, true) => t!("settings-plugin-input-required").to_owned(),
+                (true, false) => t!(
+                    "settings-plugin-input-required-example",
+                    placeholder = placeholder
+                ),
+            };
         }
         match self.plugin_secret_state(plugin, &field.spec.key) {
             SecretState::Unavailable => t!("settings-plugin-secret-unavailable").to_owned(),

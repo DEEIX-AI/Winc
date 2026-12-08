@@ -48,6 +48,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
     let chosen = matches!(dialog.mode, PluginInputMode::Choose(_)).then(|| dialog.chosen_state());
     let choose_description = dialog.choose_description();
     let preview = dialog.command_preview();
+    let context = dialog.context_preview();
     let confirm_label = dialog.confirm_label();
     let confirm_enabled = dialog.all_valid();
     let scroll = dialog.scroll;
@@ -215,9 +216,15 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
         }
     } else {
         if let (Some(rect), Some(command)) = (layout.preview, preview.as_deref()) {
+            // 命令行一行，有运行环境时下方再写一行。
             let text = t!("settings-plugin-input-preview", command = command);
-            let text = ellipsize(frame, &text, app.fonts.ui_small, rect.w);
-            ui_text_small(frame, app, rect.x, rect, &text, p.text_muted, card);
+            let lines: Vec<String> = std::iter::once(text).chain(context.clone()).collect();
+            let h = rect.h / lines.len() as f32;
+            for (i, text) in lines.iter().enumerate() {
+                let line = Rect::new(rect.x, rect.y + i as f32 * h, rect.w, h);
+                let text = ellipsize(frame, text, app.fonts.ui_small, rect.w);
+                ui_text_small(frame, app, rect.x, line, &text, p.text_muted, card);
+            }
         }
         if let Some(rect) = layout.remember {
             let room = (rect.w - 22.0).max(0.0);

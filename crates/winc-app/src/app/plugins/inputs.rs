@@ -234,7 +234,7 @@ impl App {
         let plugin_id = command.plugin_id.clone();
         let plugin_name = command.source.to_string();
         let mode = PluginInputMode::Run {
-            command: Box::new(command),
+            command: Box::new(command.with_context(&context)),
             target: owned_target,
         };
         self.show_plugin_input_dialog(
@@ -462,7 +462,7 @@ impl App {
         let extras = PluginInputExtras {
             check: dialog.can_remember,
             description: choose,
-            preview: matches!(dialog.mode, PluginInputMode::Run { .. }),
+            preview: dialog.preview_lines(),
             confirm_w: (measure(&dialog.confirm_label()) + 2.0 * DIALOG_BUTTON_PAD).ceil(),
         };
         PluginInputLayout::compute(self.layout.window, &specs, extras, dialog.scroll)

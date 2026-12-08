@@ -111,8 +111,8 @@ pub struct PluginInputExtras {
     pub check: bool,
     /// 副标题下方是否有说明行。
     pub description: bool,
-    /// 底部按钮上方是否有命令预览行。
-    pub preview: bool,
+    /// 底部按钮上方命令预览的行数，没有预览时为 0。
+    pub preview: usize,
     /// 主按钮的宽度，不足 [`DIALOG_BUTTON_W`] 时按它计。
     pub confirm_w: f32,
 }
@@ -415,10 +415,9 @@ impl PluginInputLayout {
 
         let content_height = content_y;
         let footer_top_gap = 16.0;
-        let preview_h = if extras.preview {
-            PLUGIN_INPUT_SUB_H + PLUGIN_INPUT_PREVIEW_GAP
-        } else {
-            0.0
+        let preview_h = match extras.preview {
+            0 => 0.0,
+            lines => lines as f32 * PLUGIN_INPUT_SUB_H + PLUGIN_INPUT_PREVIEW_GAP,
         };
         let footer_h = footer_top_gap + preview_h + SETTINGS_CONTROL_H + SETTINGS_PAD;
         let max_card_h = (window.h - SETTINGS_MARGIN * 2.0).max(header_h + footer_h);
@@ -432,9 +431,9 @@ impl PluginInputLayout {
         let scroll = scroll.clamp(0.0, max_scroll);
         let viewport_local = Rect::new(x, header_h + 4.0, inner, viewport_h);
 
-        let preview = (extras.preview).then(|| {
+        let preview = (extras.preview > 0).then(|| {
             let y = viewport_local.bottom() + footer_top_gap;
-            Rect::new(x, y, inner, PLUGIN_INPUT_SUB_H)
+            Rect::new(x, y, inner, extras.preview as f32 * PLUGIN_INPUT_SUB_H)
         });
         let footer_y = viewport_local.bottom() + footer_top_gap + preview_h;
         let (cancel, confirm, remember, footer_buttons) = if let Some(footer) = dialog_footer {

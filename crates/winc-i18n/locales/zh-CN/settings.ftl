@@ -898,6 +898,10 @@ settings-plugin-icon-too-large = 超过 { $limit } KiB
 settings-plugin-icon-invalid = 不是有效的 SVG 图像
 
 settings-plugin-input-preview = 将运行：{ $command }
+settings-plugin-input-preview-cwd = 工作目录：{ $cwd }
+settings-plugin-input-preview-env = 环境变量：{ $env }
+settings-plugin-input-required = 必填
+settings-plugin-input-required-example = { $placeholder }（必填）
 settings-plugin-input-remember = 为此项目记住这些值
 settings-plugin-input-run = 运行
 settings-plugin-input-save = 保存
