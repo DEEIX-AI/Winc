@@ -168,6 +168,14 @@ impl ShellSyntax {
             _ => None,
         }
     }
+
+    /// `rest` 是否以结束一个词的空白开头，或为空：空格、制表符或换行。换行前的回车只在
+    /// PowerShell、cmd 与 Nushell 中随换行结束一个词，其余写法把它当作词中的字符。
+    fn ends_word(self, rest: &str) -> bool {
+        rest.is_empty()
+            || rest.starts_with([' ', '\t', '\n'])
+            || rest.starts_with("\r\n") && matches!(self, Self::PowerShell | Self::Cmd | Self::Nu)
+    }
 }
 
 /// 命令行中一个引用所在的位置。
@@ -177,8 +185,8 @@ pub struct ShellSpot {
     pub delimiter: Option<char>,
     /// 引用是否紧跟在转义符之后。
     pub escaped: bool,
-    /// 引用是否单独构成一个词：不在引号内，没有被转义，前后是行首、行尾或没有被转义的空格、
-    /// 制表符。
+    /// 引用是否单独构成一个词：不在引号内，没有被转义，前后是命令的开头、结尾或没有被转义的
+    /// 空格、制表符、换行。
     pub word: bool,
 }
 
@@ -211,15 +219,16 @@ pub fn shell_spots(text: &str, syntax: ShellSyntax) -> Vec<ShellSpot> {
             + text[offset..]
                 .find('}')
                 .map_or(text.len() - offset, |at| at + 1);
-        let blank = |c: Option<char>| c.is_none_or(|c| matches!(c, ' ' | '\t'));
+        let starts =
+            (text[..offset].chars().next_back()).is_none_or(|c| matches!(c, ' ' | '\t' | '\n'));
         spots.push(ShellSpot {
             delimiter,
             escaped,
             word: delimiter.is_none()
                 && !escaped
                 && !last_escaped
-                && blank(text[..offset].chars().next_back())
-                && blank(text[end..].chars().next()),
+                && starts
+                && syntax.ends_word(&text[end..]),
         });
         (escaped, offset) = (false, end);
     }
