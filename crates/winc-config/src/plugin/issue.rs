@@ -314,6 +314,8 @@ pub(crate) enum Reason {
     BadEnvName(String),
     /// 插件内的相对路径无效。
     BadPath(String),
+    /// `localBin` 的一项不是可用的相对路径。
+    BadLocalBin(String),
     /// 扩展名无效。
     BadExtension(String),
     /// 文件名无效。
@@ -710,6 +712,13 @@ impl Reason {
             Self::BadKey(value) => t!("config-plugin-bad-key", key = key, value = quoted(value)),
             Self::BadEnvName(value) => t!("config-plugin-bad-env-name", value = quoted(value)),
             Self::BadPath(value) => t!("config-plugin-bad-path", key = key, value = quoted(value)),
+            Self::BadLocalBin(value) => {
+                t!(
+                    "config-plugin-bad-local-bin",
+                    key = key,
+                    value = quoted(value)
+                )
+            }
             Self::BadExtension(value) => {
                 t!(
                     "config-plugin-bad-extension",

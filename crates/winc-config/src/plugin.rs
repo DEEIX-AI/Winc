@@ -832,7 +832,7 @@ fn tool(
             }
             for (index, bin) in bins.iter().enumerate() {
                 if bin.contains("${") || relative_path(bin).is_none() {
-                    let issue = Issue::from(Reason::BadPath(bin.clone()));
+                    let issue = Issue::from(Reason::BadLocalBin(bin.clone()));
                     return Err(issue.index(index).at("localBin"));
                 }
             }

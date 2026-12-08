@@ -132,6 +132,7 @@ config-plugin-bad-language = { $key }的值 { $value } 不是有效的语言标�
 config-plugin-bad-key = { $key }的值 { $value } 无效，键须以字母开头，只能含有字母、数字、.、- 与 _
 config-plugin-bad-env-name = 环境变量名 { $value } 无效，变量名不能为空，也不能含有 =
 config-plugin-bad-path = { $key }的值 { $value } 无效，须为插件目录中以 / 分隔的路径，不能含有空段、. 段或 .. 段，也不能使用 Windows 不允许的名称或字符
+config-plugin-bad-local-bin = { $key }的值 { $value } 无效，须为 ".venv/bin" 这样的相对路径，从文件所在目录起逐级向上，在每一级目录中查找。各段以 / 分隔，不能为空、. 或 ..，不能含有变量，也不能使用 Windows 不允许的名称或字符
 config-plugin-bad-extension = { $key }的值 { $value } 无效，扩展名不带点号，例如 "rs"，也不能含有 / 或 Windows 文件名不允许的字符
 config-plugin-upper-extension = { $key }的值 { $value } 含有大写字母，扩展名须为小写
 config-plugin-bad-file-name = { $key }的值 { $value } 无效，须为不含 / 的文件名，且不能使用 Windows 不允许的名称或字符
