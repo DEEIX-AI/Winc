@@ -23,6 +23,7 @@ mod overflow;
 mod overview;
 mod page;
 mod problems;
+mod provides;
 mod requires;
 mod runs;
 mod scaffold;
