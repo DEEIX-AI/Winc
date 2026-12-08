@@ -154,7 +154,7 @@ fn commands_get_secret_settings_and_their_output_is_masked() {
         "a.txt:2: token tok-4567 was rejected",
         "exit status: 1\nauth tok-4567 rejected",
     );
-    let notice = app.notices.take_text().unwrap();
+    let notice = app.notices.top().unwrap().detail.clone().unwrap();
     assert!(
         notice.contains(&format!("auth {DOTS} rejected")),
         "{notice}"
@@ -198,7 +198,7 @@ fn secret_inputs_start_empty_are_not_remembered_and_are_masked() {
     }
     app.plugin_command_runs.background.pop_front();
     fail(&mut app, "", "exit status: 1\ncode 564738 expired");
-    let notice = app.notices.take_text().unwrap();
+    let notice = app.notices.top().unwrap().detail.clone().unwrap();
     assert!(notice.contains(&format!("code {DOTS} expired")), "{notice}");
     delete_for_test(&dir).unwrap();
 }

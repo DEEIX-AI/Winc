@@ -55,17 +55,12 @@ fn plugin_editor_defaults_apply_until_the_user_sets_a_value() {
     assert!(!app.prepares_on_save(id));
     app.config.format_on_save_exclude.clear();
 
-    let details = &app.settings.listed.plugin_detail_text;
-    let languages = ["MyLang", "YAML"].join(t!("settings-list-separator"));
-    assert!(details[0].contains(&t!(
-        "settings-plugin-editor-defaults",
-        languages = languages.as_str()
-    )));
-    let languages = ["MyLang", "Python"].join(t!("settings-list-separator"));
-    assert!(details[1].contains(&t!(
-        "settings-plugin-editor-defaults",
-        languages = languages.as_str()
-    )));
+    let label = t!("settings-plugin-provides-editor", count = 2);
+    let separator = t!("settings-list-separator");
+    let languages = ["MyLang", "YAML"].join(separator);
+    assert_eq!(provided(&app, 0, &label), Some(languages));
+    let languages = ["MyLang", "Python"].join(separator);
+    assert_eq!(provided(&app, 1, &label), Some(languages));
     for key in ["tabWidth", "wordWrap"] {
         let field = format!("editor.{key}");
         let conflict = t!(
@@ -173,9 +168,8 @@ fn a_formatter_entry_turns_on_format_on_save_for_its_language() {
 
     let id = app.editor.active().unwrap().id;
     assert!(app.prepares_on_save(id));
-    let details = &app.settings.listed.plugin_detail_text;
-    let python = t!("settings-plugin-editor-defaults", languages = "Python");
-    assert!(details[0].contains(&python));
+    let label = t!("settings-plugin-provides-format-on-save", count = 1);
+    assert_eq!(provided(&app, 0, &label), Some("Python".to_owned()));
     assert!(plugin_has_problem(&app, 0, "fixers"));
     delete_for_test(&dir).unwrap();
 }
@@ -262,4 +256,11 @@ fn the_format_on_save_switch_shows_what_plugins_turn_on() {
     assert_eq!(app.config.format_on_save, None);
     assert!(app.switch_on(Setting::FormatOnSave));
     delete_for_test(&dir).unwrap();
+}
+
+/// 第 `index` 个插件的「提供」中标签为 `label` 的一行的内容。
+fn provided(app: &App, index: usize, label: &str) -> Option<String> {
+    let lines = &app.settings.listed.plugin_provides[index];
+    let line = lines.iter().find(|line| line.label == label);
+    line.map(|line| line.value.clone())
 }

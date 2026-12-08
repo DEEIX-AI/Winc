@@ -166,7 +166,7 @@ fn the_plugin_page_says_why_each_button_and_command_is_hidden() {
             row(
                 "Lang",
                 false,
-                &t!("settings-plugin-hidden-languages", values = list("python"))
+                &t!("settings-plugin-hidden-languages", values = list("Python"))
             ),
             row("Pane", false, &pane),
             row(
@@ -184,7 +184,7 @@ fn the_plugin_page_says_why_each_button_and_command_is_hidden() {
             row(
                 "Lang",
                 false,
-                &t!("settings-plugin-hidden-languages", values = list("python"))
+                &t!("settings-plugin-hidden-languages", values = list("Python"))
             ),
             row(
                 "Ext",

@@ -58,8 +58,14 @@ fn run(app: &mut App, index: usize) -> (bool, Option<(String, Option<String>)>) 
     (app.plugin_command_runs.background.len() > before, notice)
 }
 
-fn missing(program: &str) -> String {
-    t!("settings-plugin-required-missing", program = program)
+/// 插件 `plugin` 的命令 `title` 因找不到 `program` 没有运行时的提示。
+fn blocked(plugin: &str, program: &str, title: &str) -> String {
+    t!(
+        "settings-plugin-required-blocked",
+        plugin = plugin,
+        program = program,
+        title = title
+    )
 }
 
 #[cfg(unix)] // 用 `sh` 作为一定能在 `PATH` 中找到的程序
@@ -71,7 +77,10 @@ fn a_missing_program_stops_the_command_with_a_notice_that_links_to_the_install_p
     let detail = Some("Install Ruff to lint.".to_owned());
     assert_eq!(
         run(&mut app, 0),
-        (false, Some((missing("winc-missing-ruff"), detail)))
+        (
+            false,
+            Some((blocked("Lint", "winc-missing-ruff", "Lint"), detail))
+        )
     );
     assert_eq!(app.notices.kind(), Some(NoticeKind::Warning));
     let url = "https://docs.astral.sh/ruff/installation/".to_owned();
@@ -87,11 +96,15 @@ fn a_set_path_must_exist_and_an_empty_setting_looks_up_the_fallback_in_path() {
     let dir = search_folder("plugin-requires-setting");
     let set = "/winc-missing/bin/python3";
     let mut app = enable(&dir, ("acme.python", PYTHON), &[("python", set)]);
-    assert_eq!(run(&mut app, 0), (false, Some((missing(set), None))));
+    let notice = blocked("Python", set, "Run");
+    assert_eq!(run(&mut app, 0), (false, Some((notice, None))));
+    let setting = Box::new(("acme.python".to_owned(), "python".to_owned()));
+    let action = NoticeAction::ShowPluginSetting(setting);
+    assert_eq!(app.notices.action(), Some(&action));
 
     let mut app = enable(&dir, ("acme.python", PYTHON), &[("python", "")]);
     assert_eq!(run(&mut app, 0), (true, None));
-    let fallback = missing("winc-missing-python");
+    let fallback = blocked("Python", "winc-missing-python", "Check");
     assert_eq!(run(&mut app, 1), (false, Some((fallback, None))));
     delete_for_test(&dir).unwrap();
 }

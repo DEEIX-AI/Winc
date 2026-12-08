@@ -80,6 +80,6 @@ fn provides_lists_menu_items_by_the_text_the_menu_shows() {
     app.settings_show_page(SettingsPage::Plugins);
     app.settings_toggle(Setting::Plugin(0));
     let detail = &app.overlays.alert.as_ref().unwrap().detail;
-    assert!(detail.contains(&format!("\n{snippets}\n")), "{detail}");
+    assert!(detail.lines().any(|line| line == snippets), "{detail}");
     delete_for_test(&dir).unwrap();
 }
