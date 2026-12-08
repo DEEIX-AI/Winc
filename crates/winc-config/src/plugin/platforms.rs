@@ -49,6 +49,12 @@ impl Platform {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Platforms(u8);
 
+impl From<Platform> for Platforms {
+    fn from(platform: Platform) -> Self {
+        Self(platform as u8)
+    }
+}
+
 impl Platforms {
     /// 未限定平台的清单项。
     pub const ALL: Self = Self(7);

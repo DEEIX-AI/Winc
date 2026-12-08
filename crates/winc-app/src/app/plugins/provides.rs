@@ -1,6 +1,6 @@
 //! 插件提供的内容摘要：插件设置页「提供」一组与社区插件确认框列出的各类贡献及插件启动的程序。
 
-use winc_config::plugin::{KeybindingTarget, Menu, Permission, Tool};
+use winc_config::plugin::{self, KeybindingTarget, Menu, Permission, Platform, Platforms, Tool};
 
 use super::*;
 use crate::layout::ProvidesLine;
@@ -167,10 +167,11 @@ pub(in crate::app) fn provides(
         t!("settings-plugin-provides-buttons", count = count),
         listed(buttons),
     );
-    let count = plugin.menus.len();
+    // 目标不存在的菜单项不显示，已作为问题报告，不计入。
     let menus: Vec<String> = (plugin.menus.iter())
         .filter_map(|menu| lookup.menu(menu))
         .collect();
+    let count = menus.len();
     push(
         count,
         t!("settings-plugin-provides-menus", count = count),
@@ -296,7 +297,9 @@ pub(in crate::app) fn provides(
         t!("settings-plugin-provides-discover", count = count),
         listed(discovered),
     );
-    let permissions: Vec<String> = plugin.permissions.iter().map(Permission::label).collect();
+    let permissions: Vec<String> = (plugin.permissions.iter())
+        .map(|permission| program_label(plugin, permission))
+        .collect();
     lines.push(ProvidesLine {
         label: t!("settings-plugin-provides-programs").to_owned(),
         value: if runs_programs(&plugin.permissions) {
@@ -306,6 +309,53 @@ pub(in crate::app) fn provides(
         },
     });
     lines
+}
+
+/// 返回权限 `permission` 覆盖的命令和工具适用的系统，没有覆盖任何命令和工具时为空。
+fn covered_platforms(plugin: &Plugin, permission: &Permission) -> Platforms {
+    let grants = std::slice::from_ref(permission);
+    let mut found = Platforms::default();
+    for command in &plugin.commands {
+        for platform in command.platforms.iter() {
+            let windows = platform == Platform::Windows;
+            let (program, args) = (&command.run.command, &command.run.args);
+            let covered = match command.shell {
+                true => plugin::permits(grants, program, windows),
+                false => plugin::permits_direct(grants, program, args, windows),
+            };
+            if covered {
+                found = found.union(platform.into());
+            }
+        }
+    }
+    let tools = (plugin.language_servers.iter())
+        .chain(&plugin.formatters)
+        .chain(&plugin.fixers);
+    for tool in tools {
+        for platform in tool.platforms.iter() {
+            if plugin::permits_tool(grants, &tool.command, platform == Platform::Windows) {
+                found = found.union(platform.into());
+            }
+        }
+    }
+    found
+}
+
+/// 返回权限 `permission` 的说明。它覆盖的命令和工具只在插件支持的一部分系统上运行时，在后面
+/// 写出这些系统。
+fn program_label(plugin: &Plugin, permission: &Permission) -> String {
+    let label = permission.label();
+    let platforms = covered_platforms(plugin, permission);
+    if platforms.is_empty() || platforms.includes(plugin.platforms) {
+        return label;
+    }
+    let names: Vec<&str> = platforms.iter().map(Platform::name).collect();
+    let names = names.join(t!("settings-list-separator"));
+    t!(
+        "settings-plugin-provides-program-platforms",
+        program = label,
+        platforms = names
+    )
 }
 
 /// 返回社区插件确认框的说明：风险提示、来源与插件提供的内容。`runs` 为插件是否启动程序，

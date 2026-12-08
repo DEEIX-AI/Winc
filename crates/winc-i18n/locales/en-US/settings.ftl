@@ -985,6 +985,7 @@ settings-plugin-provides-themes = Themes ({ $count })
 settings-plugin-provides-settings = Settings ({ $count })
 settings-plugin-provides-discover = Discovered Options ({ $count })
 settings-plugin-provides-programs = Programs
+settings-plugin-provides-program-platforms = { $program } ({ $platforms })
 settings-plugin-provides-no-programs = Starts no programs
 settings-plugin-remembered-palette = { $name }: Edit Remembered Values
 settings-plugin-remembered-true = Yes

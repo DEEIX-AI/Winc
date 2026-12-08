@@ -968,6 +968,7 @@ settings-plugin-provides-themes = 主题（{ $count }）
 settings-plugin-provides-settings = 设置（{ $count }）
 settings-plugin-provides-discover = 自动查找的选项（{ $count }）
 settings-plugin-provides-programs = 程序
+settings-plugin-provides-program-platforms = { $program }（{ $platforms }）
 settings-plugin-provides-no-programs = 不启动程序
 settings-plugin-remembered-palette = { $name }：编辑记住的值
 settings-plugin-remembered-true = 是
