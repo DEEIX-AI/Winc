@@ -150,3 +150,36 @@ fn completion_offers_only_what_is_valid_at_the_caret() {
     let open = complete("{\"id\": \"a\", \"na }\n", 15).expect("未闭合的键上可以补全");
     assert_eq!(open.range, 12..15);
 }
+
+#[test]
+fn references_to_an_invalid_entry_point_at_that_entry() {
+    let text = r#"{
+  "id": "acme.tools", "name": "Acme", "version": "1.0.0", "winc": ">=0.2.0",
+  "permissions": ["process"],
+  "requires": [{"program": "${setting:tool}", "fallback": "tool"}],
+  "contributes": {
+    "settings": [{"key": "tool", "title": "Tool", "type": "choise", "options": ["a"]}],
+    "commands": [{"id": "run", "title": "Run", "command": "${setting:tool}", "in": "terminal"}],
+    "menus": [{"command": "run", "where": ["editor"]}],
+    "buttons": [{"command": "run", "where": "toolbar", "title": "Run"}],
+    "keybindings": [{"key": "ctrl+alt+r", "command": "run"}],
+    "dialogs": [{"id": "pick", "title": "Pick", "fields": [{"key": "tool"}]}]
+  }
+}"#;
+    let problems = check_with(text, "0.2.441", &|_| false);
+    let messages: Vec<&str> = problems.iter().map(|p| p.message.as_str()).collect();
+    // 每个引用只报告一次，并指向无效的条目，而不是说没有声明。
+    for (entry, target) in [
+        ("requires[1]", "settings[1]"),
+        ("commands[1]", "settings[1]"),
+        ("menus[1]", "commands[1]"),
+        ("buttons[1]", "commands[1]"),
+        ("keybindings[1]", "commands[1]"),
+        ("dialogs[1]", "settings[1]"),
+    ] {
+        let found: Vec<&&str> = messages.iter().filter(|m| m.starts_with(entry)).collect();
+        assert_eq!(found.len(), 1, "{entry}: {messages:?}");
+        assert!(found[0].contains(target), "{entry}: {found:?}");
+    }
+    assert_eq!(problems.len(), 7, "{messages:?}");
+}
