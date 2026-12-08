@@ -188,8 +188,13 @@ impl Listed {
             });
         }
         if self.plugin_has_inputs(plugin) {
-            let mut items = vec![Setting::PluginProject];
-            items.extend(self.plugin_remembered_rows(plugin));
+            // 「编辑…」和「清除」放在组标题的右侧，与「全部恢复默认」相同。
+            let (actions, values): (Vec<Setting>, Vec<Setting>) =
+                (self.plugin_remembered_rows(plugin).into_iter())
+                    .partition(|setting| setting.heading_action());
+            let mut items = actions;
+            items.push(Setting::PluginProject);
+            items.extend(values);
             sections.push(Section {
                 title: Some(t!("settings-plugin-remembered-project")),
                 items,
@@ -604,31 +609,54 @@ pub(crate) fn plugin_detail_lines(
     crate::layout::wrap_text(text, room, measure)
 }
 
+impl Setting {
+    /// 是否为放在组标题右侧的文字按钮。
+    pub(crate) fn heading_action(self) -> bool {
+        matches!(
+            self,
+            Setting::PluginResetAll(_)
+                | Setting::PluginEditInputs(_)
+                | Setting::PluginForgetInputs(_)
+        )
+    }
+}
+
+/// 取出组开头放在组标题右侧的按钮，返回它们的行，并把标题行 `line` 缩短到按钮左侧。按钮从左到
+/// 右按原来的顺序排列。
 pub(super) fn take_heading_action(
     items: &mut std::iter::Peekable<std::vec::IntoIter<Setting>>,
     line: &mut Rect,
     listed: &Listed,
     measure: &mut dyn FnMut(&str, SettingsText) -> f32,
-) -> Option<SettingRow> {
-    let setting = items.next_if(|setting| {
-        matches!(
-            setting,
-            Setting::PluginResetAll(_) | Setting::CommunityRefresh
-        )
-    })?;
-    let w = if setting == Setting::CommunityRefresh {
-        SETTINGS_TITLE.min(line.w)
-    } else {
-        let action = ActionButton::new(setting, listed);
-        action.width(measure(action.label, SettingsText::Label), line.w / 2.0)
-    };
-    let row = Rect::new(line.right() - w, line.y, w, line.h);
-    line.w -= w;
-    Some(SettingRow {
-        setting,
-        row,
-        control: row,
-    })
+) -> Vec<SettingRow> {
+    let mut taken = Vec::new();
+    while let Some(setting) =
+        items.next_if(|setting| setting.heading_action() || *setting == Setting::CommunityRefresh)
+    {
+        taken.push(setting);
+    }
+    let room = line.w / 2.0;
+    let mut rows: Vec<SettingRow> = (taken.into_iter().rev())
+        .map(|setting| {
+            let w = if setting == Setting::CommunityRefresh {
+                SETTINGS_TITLE.min(line.w)
+            } else {
+                // 标题行的文字靠右，按钮只取文字所需的宽度，并排的几个按钮之间不留空。
+                let action = ActionButton::new(setting, listed);
+                let text_w = measure(action.label, SettingsText::Label).ceil();
+                (action.text_inset() + text_w + SETTINGS_INSET).min(room)
+            };
+            let row = Rect::new(line.right() - w, line.y, w, line.h);
+            line.w -= w;
+            SettingRow {
+                setting,
+                row,
+                control: row,
+            }
+        })
+        .collect();
+    rows.reverse();
+    rows
 }
 
 /// 若下一项是插件作用域说明行，则取出并返回该行，同时把 `y` 下移一行说明的高度。

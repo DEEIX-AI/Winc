@@ -639,7 +639,7 @@ fn draw_action(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let x = rect.x + button.text_inset();
     let room = rect.right() - SETTINGS_INSET - x;
     let label = truncate_end(frame, button.label, size, room);
-    let x = if matches!(row.setting, Setting::PluginResetAll(_)) {
+    let x = if row.setting.heading_action() {
         rect.right() - SETTINGS_INSET - frame.measure(Font::ui(size), &label)
     } else {
         x
