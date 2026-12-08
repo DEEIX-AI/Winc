@@ -65,6 +65,9 @@ pub struct SettingsState {
     pub keyboard: bool,
     /// 选中的插件多选设置中键盘焦点所在选项的下标。
     pub(crate) check: usize,
+    /// `check` 所属的一行。选中项经鼠标、搜索、通知或重新载入换到别的行时与选中项不同，
+    /// `check` 随之作废。
+    pub(crate) check_row: Option<Setting>,
     /// 正在编辑字体名或格式化命令时，对应的设置项和输入框的当前内容。
     pub editing: Option<(Setting, TextField)>,
     /// 开始编辑前的字体设置；按 `Esc` 或关闭浮层时退回该值。
@@ -980,7 +983,7 @@ impl App {
                 self.settings_step(true)
             }
             SettingControl::Search => self.focus = Focus::KeySearch,
-            SettingControl::Checks => self.toggle_plugin_check(setting, self.settings.check),
+            SettingControl::Checks => self.toggle_plugin_check(setting, self.plugin_check_focus()),
         }
     }
 

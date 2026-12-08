@@ -122,16 +122,17 @@ pub(super) fn draw_plugin_row(
 /// 绘制插件多选设置右侧的一列勾选框。用键盘选中这一行时，在焦点所在选项的勾选框外画细线。
 fn draw_plugin_checks(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let checks = app.plugin_checks(row.setting);
-    let focused = app.settings.keyboard
+    let focused = (app.settings.keyboard
         && app.settings.selected == row.setting
-        && matches!(app.focus, Focus::Settings | Focus::Setting);
+        && matches!(app.focus, Focus::Settings | Focus::Setting))
+    .then(|| app.plugin_check_focus());
     let clip = clip.intersect(row.row);
     frame.within(clip, |frame| {
         for (index, (label, on)) in checks.iter().enumerate() {
             let rect = plugin_check_rect(row.control, index);
             let text = ellipsize(frame, label, app.fonts.ui, (rect.w - 20.0).max(0.0));
             crate::view::draw_check_option(app, frame, rect, &text, *on);
-            if focused && index == app.settings.check {
+            if focused == Some(index) {
                 let cy = rect.y + rect.h / 2.0;
                 let ring = Rect::new(rect.x - 1.0, cy - 7.0, 14.0, 14.0).inset(-2.0, -2.0);
                 outline(frame, app.palette.accent, ring, RADIUS_ROW + 2.0, clip);

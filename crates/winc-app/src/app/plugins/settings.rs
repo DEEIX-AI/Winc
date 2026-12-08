@@ -355,14 +355,32 @@ impl App {
             .iter()
             .filter(|option| picked.contains(option));
         let value = Json::Array(chosen.cloned().map(Json::String).collect());
-        self.settings.check = index;
+        (self.settings.check, self.settings.check_row) = (index, Some(row));
         self.set_plugin_value(row, value);
     }
 
+    /// 返回选中的多选设置中键盘焦点所在的选项。焦点属于别的行或超出选项数时为第一个选项。
+    pub(crate) fn plugin_check_focus(&self) -> usize {
+        let selected = self.settings.selected;
+        let owned = self.settings.check_row == Some(selected);
+        match owned && self.settings.check < self.plugin_checks(selected).len() {
+            true => self.settings.check,
+            false => 0,
+        }
+    }
+
     /// 用键盘在选中的多选设置中移到上一个或下一个选项，已到首尾或选中的不是多选设置时返回
-    /// `false`。
+    /// `false`。焦点属于别的行或超出选项数时，焦点落在移入方向上的第一个选项。
     pub(in crate::app) fn settings_move_check(&mut self, down: bool) -> bool {
-        let count = self.plugin_checks(self.settings.selected).len();
+        let selected = self.settings.selected;
+        let count = self.plugin_checks(selected).len();
+        let owned = self.settings.check_row == Some(selected) && self.settings.check < count;
+        if count > 0 && !owned {
+            self.settings_enter_checks(down);
+            self.settings.keyboard = true;
+            self.request_redraw();
+            return true;
+        }
         let next = match down {
             true => self.settings.check + 1,
             false => self.settings.check.wrapping_sub(1),
@@ -378,8 +396,10 @@ impl App {
 
     /// 用键盘移到一行之后：移到多选设置时焦点落在移入方向上的第一个选项。
     pub(in crate::app) fn settings_enter_checks(&mut self, down: bool) {
-        let count = self.plugin_checks(self.settings.selected).len();
+        let selected = self.settings.selected;
+        let count = self.plugin_checks(selected).len();
         self.settings.check = if down { 0 } else { count.saturating_sub(1) };
+        self.settings.check_row = Some(selected);
     }
 
     pub(super) fn apply_plugin_setting_values(
