@@ -215,11 +215,15 @@ impl DiscoverMenu {
         self.rows = rows;
     }
 
+    /// 菜单是否列出了静态选项以外的值。
+    fn found_any(&self) -> bool {
+        let found = self.rows.iter().skip(1 + self.spec.options.len());
+        found.into_iter().any(|row| matches!(row, Row::Value(..)))
+    }
+
     /// 返回查找结束后需要提示的程序：一项也没有找到、值为空且须选择时才有。
     fn missing(&self) -> Option<&Need> {
-        let found = self.rows.iter().skip(1 + self.spec.options.len());
-        let any = found.into_iter().any(|row| matches!(row, Row::Value(..)));
-        (self.pending == 0 && !any && self.stored.is_empty())
+        (self.pending == 0 && !self.found_any() && self.stored.is_empty())
             .then_some(self.need.as_ref())
             .flatten()
     }
@@ -487,12 +491,17 @@ impl App {
         }
         menu.pending = menu.pending.saturating_sub(1);
         menu.arrange();
+        // 查找结束或已找到值时按这次的结果更新字段下方的提示：先前一次没有找到时留下的提示
+        // 与安装链接在找到值后去掉。
+        let settled = menu.pending == 0 || menu.found_any();
         let (target, missing) = (menu.target.clone(), menu.missing().cloned());
-        if let (MenuTarget::PluginInputChoice(index), Some(need)) = (&target, missing)
+        if let MenuTarget::PluginInputChoice(index) = &target
+            && settled
             && let Some(dialog) = self.overlays.plugin_input.as_mut()
             && let Some(field) = dialog.fields.get_mut(*index)
+            && (field.missing.is_some() || missing.is_some())
         {
-            field.missing = Some(need);
+            field.missing = missing;
             dialog.refresh_rows();
         }
         self.refresh_discover_popup();
