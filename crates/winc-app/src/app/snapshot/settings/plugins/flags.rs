@@ -182,3 +182,66 @@ fn flags_expand_in_options_order_in_shell_and_direct_runs() {
     assert_eq!(runs[1].args, ["-Werror", "-Wall", "-Werror", "."]);
     delete_for_test(&dir).unwrap();
 }
+
+#[test]
+fn flags_toggle_as_checkbox_groups_in_the_dialog_and_settings() {
+    let dir = search_folder("plugin-flags-checks");
+    for (dark, dialog_name, page_name) in [
+        (
+            false,
+            "plugin-flags-dialog-light",
+            "plugin-flags-settings-light",
+        ),
+        (
+            true,
+            "plugin-flags-dialog-dark",
+            "plugin-flags-settings-dark",
+        ),
+    ] {
+        let mut app = setup_lint(&dir, dark, &[]);
+        assert!(app.run_plugin_command(0));
+        assert_eq!(preview(&app), "lint -Wall -Wextra -Wall -Wextra .");
+        let index = focus_field(&mut app, "extra");
+        app.focus = Focus::PluginInput;
+        // 上下键在选项之间移动，到首尾后停止，空格勾选焦点所在的选项。
+        for _ in 0..3 {
+            assert!(app.plugin_input_key(&Key::Named(NamedKey::ArrowDown)));
+        }
+        assert!(app.plugin_input_key(&Key::Named(NamedKey::Space)));
+        assert_eq!(preview(&app), "lint -Wall -Wextra -Wall -Wextra -Werror .");
+        let control = app.plugin_input_layout().rows[index].control;
+        let option = crate::layout::plugin_input_option(control, 1);
+        click(&mut app, (option.x + 30.0, option.y + option.h / 2.0));
+        assert_eq!(preview(&app), "lint -Wall -Wextra -Wall -Werror .");
+        let dialog = app.overlays.plugin_input.as_ref().unwrap();
+        assert_eq!(dialog.fields[index].option, 1);
+        assert_eq!(dialog.fields[index].picked, ["-Wall", "-Werror"]);
+        shoot_if_asked(&mut app, dialog_name);
+        app.overlays.plugin_input.as_mut().unwrap().remember = true;
+        app.submit_plugin_input();
+
+        // 记住的值在设置页中按选项的标签列出。
+        let listed = &app.settings.listed.plugin_inputs[0].remembered;
+        let label = ["All", "Errors"].join(t!("settings-list-separator"));
+        assert_eq!(listed, &[("Extra".to_owned(), label)]);
+
+        app.open_plugin_settings(0);
+        let row = Setting::PluginValue(0, 0, SettingType::Flags);
+        let point = settings_point(&app, SettingsPart::Check(row, 2));
+        click(&mut app, point);
+        assert!(app.settings.changed.contains(&row));
+        // 取消再勾选第一个选项后，写入的值仍按选项的顺序排列。
+        app.settings.check = 0;
+        app.settings_activate();
+        app.settings_activate();
+        let saved = &app.config.plugins_settings["acme.lint"]["warn"];
+        assert_eq!(saved, &strings(&["-Wall", "-Wextra", "-Werror"]));
+        app.settings_move(true);
+        assert_eq!((app.settings.selected, app.settings.check), (row, 1));
+        app.settings_activate();
+        let saved = &app.config.plugins_settings["acme.lint"]["warn"];
+        assert_eq!(saved, &strings(&["-Wall", "-Werror"]));
+        shoot_if_asked(&mut app, page_name);
+    }
+    delete_for_test(&dir).unwrap();
+}

@@ -1083,6 +1083,7 @@ fn plugin_inputs_round_trip_and_limit_to_fifty_projects() {
     let mut state = State::default();
     let project_a = PathBuf::from("/work/alpha");
     let project_b = PathBuf::from("/work/beta");
+    let warn = Json::Array(vec![Json::String("-Wall".into())]);
     state.remember_plugin_inputs(
         Some(&project_a),
         "acme.cpp",
@@ -1090,6 +1091,7 @@ fn plugin_inputs_round_trip_and_limit_to_fifty_projects() {
             ("output".into(), Json::String("build/main".into())),
             ("jobs".into(), Json::Number(8.0)),
             ("debug".into(), Json::Bool(true)),
+            ("warn".into(), warn.clone()),
         ]),
         false,
     );
@@ -1114,6 +1116,7 @@ fn plugin_inputs_round_trip_and_limit_to_fifty_projects() {
     );
     assert_eq!(saved_a.get("jobs"), Some(&Json::Number(8.0)));
     assert_eq!(saved_a.get("debug"), Some(&Json::Bool(true)));
+    assert_eq!(saved_a.get("warn"), Some(&warn));
     assert_eq!(saved_a.get("std"), Some(&Json::String("c++20".into())));
     assert_eq!(
         parsed
