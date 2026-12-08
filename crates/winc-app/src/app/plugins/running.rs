@@ -4,6 +4,7 @@
 use winc_editor::shell::Cancel;
 
 use super::logs::LiveOutput;
+use super::save_commands::SaveRunKey;
 use super::*;
 use crate::layout::PluginRunsListed;
 
@@ -22,6 +23,10 @@ pub(crate) struct RunningCommand {
     cancel: Cancel,
     /// 运行途中读到、尚未写入输出记录的输出。
     pub(in crate::app) live: LiveOutput,
+    /// 由保存文档触发时该文档的路径，其余运行为 `None`。
+    saved: Option<PathBuf>,
+    /// 保存时运行的命令合并重复请求所用的键。这次运行期间再次保存时按它排队，结束后再运行。
+    key: Option<SaveRunKey>,
 }
 
 /// 本窗口中正在后台运行的插件命令，按开始的先后排列。
@@ -30,6 +35,10 @@ pub(crate) struct Running {
     /// 下一次运行的编号。
     next: u64,
     commands: Vec<RunningCommand>,
+    /// 正在为保存文档开始命令时为该文档的路径，期间开始的运行随之记下。
+    saving: Option<PathBuf>,
+    /// 下一次开始的运行合并重复请求所用的键。
+    pub(in crate::app) next_key: Option<SaveRunKey>,
 }
 
 impl Running {
@@ -51,6 +60,8 @@ impl Running {
             title: title.to_owned(),
             cancel: cancel.clone(),
             live,
+            saved: self.saving.clone(),
+            key: self.next_key.take(),
         });
         (self.next, cancel)
     }
@@ -69,11 +80,17 @@ impl Running {
         Some(self.commands.remove(index))
     }
 
-    /// 命令 `command`（完整标识）是否正在运行。
-    pub(in crate::app) fn contains(&self, command: &str) -> bool {
-        self.commands
-            .iter()
-            .any(|running| running.command == command)
+    /// 返回按钮按下时停止的命令 `command`（完整标识）的运行：不是由保存触发的运行，以及由保存
+    /// 当前文档（路径为 `active`）触发的运行。
+    fn of_button<'a>(
+        &'a self,
+        command: &'a str,
+        active: Option<&'a Path>,
+    ) -> impl Iterator<Item = &'a RunningCommand> {
+        self.commands.iter().filter(move |running| {
+            running.command == command
+                && (running.saved.as_deref()).is_none_or(|saved| Some(saved) == active)
+        })
     }
 
     /// 返回插件 `plugin` 正在运行的命令，按开始的先后排列。
@@ -86,24 +103,11 @@ impl Running {
             .filter(move |running| running.plugin == plugin)
     }
 
-    /// 停止命令 `command`（完整标识）的全部运行，返回是否有正在运行的。
-    pub(in crate::app) fn stop_command(&self, command: &str) -> bool {
-        let mut found = false;
-        for running in self
-            .commands
-            .iter()
-            .filter(|running| running.command == command)
-        {
-            running.cancel.cancel();
-            found = true;
-        }
-        found
-    }
-
-    /// 停止运行 `run`，返回它是否还在运行。
-    pub(in crate::app) fn stop(&self, run: u64) -> bool {
-        let found = self.commands.iter().find(|running| running.run == run);
-        found.inspect(|running| running.cancel.cancel()).is_some()
+    /// 停止运行 `run`，返回它的登记，已结束时为 `None`。
+    fn stop(&self, run: u64) -> Option<&RunningCommand> {
+        let found = self.commands.iter().find(|running| running.run == run)?;
+        found.cancel.cancel();
+        Some(found)
     }
 }
 
@@ -154,27 +158,73 @@ impl App {
         }
     }
 
-    /// 命令 `command`（完整标识）是否正在本窗口的后台运行，或在等待需要的程序的查找结果，
-    /// 找到后开始运行。
-    pub(in crate::app) fn plugin_command_running(&self, command: &str) -> bool {
-        let runs = &self.plugin_command_runs;
-        runs.running.contains(command) || runs.requires.waiting(command)
+    /// 返回运行命令 `command` 的按钮此时按下会停止的运行（见 [`Running::of_button`]）。
+    fn button_runs<'a>(&'a self, command: &'a str) -> impl Iterator<Item = u64> + 'a {
+        let active = self
+            .plugin_button_document()
+            .and_then(|doc| doc.path.as_deref());
+        let runs = self.plugin_command_runs.running.of_button(command, active);
+        runs.map(|running| running.run)
     }
 
-    /// 停止命令 `command`（完整标识）在本窗口的全部后台运行，等待查找结果的不再开始运行，
-    /// 返回是否有这样的运行。
-    pub(in crate::app) fn stop_plugin_command(&mut self, command: &str) -> bool {
+    /// 运行命令 `command`（完整标识）的按钮是否显示为可停止：有按下时会停止的后台运行，或命令
+    /// 在等待需要的程序的查找结果，找到后开始运行。
+    pub(in crate::app) fn button_command_running(&self, command: &str) -> bool {
+        self.button_runs(command).next().is_some()
+            || self.plugin_command_runs.requires.waiting(command)
+    }
+
+    /// 按钮的「停止」：停止按钮运行的命令 `command`（完整标识）由按钮、菜单或快捷键开始的运行，
+    /// 以及由保存当前文档触发的运行。由保存其他文档触发的运行不受影响。等待查找结果的不再开始
+    /// 运行。返回是否有这样的运行。
+    pub(in crate::app) fn stop_button_command(&mut self, command: &str) -> bool {
         let waiting = self.plugin_command_runs.requires.cancel(command);
-        let found = self.plugin_command_runs.running.stop_command(command);
+        let mut found = false;
+        for run in self.button_runs(command).collect::<Vec<_>>() {
+            found |= self.stop_plugin_run(run);
+        }
         self.request_redraw();
         found || waiting
+    }
+
+    /// 停止运行 `run`，丢弃这次运行期间因再次保存而排队、结束后再运行的请求，返回它是否还在
+    /// 运行。
+    fn stop_plugin_run(&mut self, run: u64) -> bool {
+        let Some(stopped) = self.plugin_command_runs.running.stop(run) else {
+            return false;
+        };
+        if let Some(key) = &stopped.key {
+            self.link
+                .shared
+                .plugin_save_runs
+                .borrow_mut()
+                .drop_queued(key);
+        }
+        true
+    }
+
+    /// 运行 `start`，期间开始的后台运行记为由保存文档 `path` 触发。
+    pub(in crate::app) fn starting_for_save<R>(
+        &mut self,
+        path: Option<PathBuf>,
+        start: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let before = std::mem::replace(&mut self.plugin_command_runs.running.saving, path);
+        let result = start(self);
+        self.plugin_command_runs.running.saving = before;
+        result
+    }
+
+    /// 返回正在开始的运行由保存哪个文档触发。
+    pub(in crate::app) fn plugin_saving(&self) -> Option<PathBuf> {
+        self.plugin_command_runs.running.saving.clone()
     }
 
     /// 插件设置页正在运行的命令一行的「停止」：停止第 `plugin` 个插件的运行 `run`，运行已结束
     /// 时什么也不做。
     pub(in crate::app) fn stop_plugin_page_run(&mut self, plugin: usize, run: u64) {
         if self.settings.listed.plugin_run(plugin, run).is_some() {
-            self.plugin_command_runs.running.stop(run);
+            self.stop_plugin_run(run);
             self.request_redraw();
         }
     }

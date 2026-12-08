@@ -240,7 +240,7 @@ impl App {
     }
 
     /// 返回插件按钮所针对的文档：当前标签中的文档，终端和日志除外。
-    pub(super) fn plugin_button_document(&self) -> Option<&winc_editor::Document> {
+    pub(in crate::app::plugins) fn plugin_button_document(&self) -> Option<&winc_editor::Document> {
         (self.editor.active()).filter(|doc| !doc.terminal && doc.log.is_none())
     }
 
@@ -412,12 +412,13 @@ impl App {
         }
     }
 
-    /// 栏 `bar` 上第 `index` 个按钮的命令是否正在本窗口的后台运行。
+    /// 栏 `bar` 上第 `index` 个按钮是否显示为可停止：它的命令有按下按钮时会停止的运行（见
+    /// [`App::stop_button_command`]）。
     pub(crate) fn plugin_button_running(&self, bar: ButtonLocation, index: usize) -> bool {
-        (self.plugin_button_command(bar, index)).is_some_and(|id| self.plugin_command_running(id))
+        (self.plugin_button_command(bar, index)).is_some_and(|id| self.button_command_running(id))
     }
 
-    /// 是否有显示着的插件按钮的命令正在后台运行，需要逐帧转动按钮上的圆弧。
+    /// 是否有显示着的插件按钮显示为可停止，需要逐帧转动按钮上的圆弧。
     pub(crate) fn plugin_buttons_spinning(&self) -> bool {
         [
             ButtonLocation::TabBar,
@@ -432,10 +433,10 @@ impl App {
     }
 
     /// 运行栏 `bar` 上第 `index` 个按钮的目标，按钮的显示条件已不成立时不运行。按着 `⌥` 时
-    /// 强制运行。按钮的命令正在后台运行时改为停止它。
+    /// 强制运行。按钮显示为可停止时改为停止这些运行。
     pub(in crate::app) fn run_plugin_button(&mut self, bar: ButtonLocation, index: usize) {
         if let Some(id) = self.plugin_button_command(bar, index).map(str::to_owned)
-            && self.stop_plugin_command(&id)
+            && self.stop_button_command(&id)
         {
             return;
         }

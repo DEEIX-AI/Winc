@@ -28,6 +28,8 @@ impl SaveRunKey {
 
 pub(crate) struct SavedAgain {
     pub(crate) window: Option<crate::winc::WindowKey>,
+    /// 再次运行由保存哪个文档触发，由按钮、菜单或快捷键开始时为 `None`。
+    saved: Option<PathBuf>,
     root: Option<PathBuf>,
     entry: RunEntry,
     command: BackgroundCommand,
@@ -62,6 +64,13 @@ impl std::fmt::Debug for SaveRuns {
 impl SaveRuns {
     pub(crate) fn finished(&mut self, key: &SaveRunKey) -> Option<SavedAgain> {
         self.0.remove(key).flatten()
+    }
+
+    /// 丢弃键为 `key` 的运行期间排队、结束后再运行的请求。
+    pub(super) fn drop_queued(&mut self, key: &SaveRunKey) {
+        if let Some(again) = self.0.get_mut(key) {
+            *again = None;
+        }
     }
 }
 
@@ -231,17 +240,20 @@ impl App {
             .map(|entry| all.commands[entry.index].clone())
             .filter(|command| !self.runs_after_save(id, command))
             .collect();
-        for command in matches {
-            if self.plugin_save_requires(&command, id).is_err() {
-                continue;
+        let path = doc.path.clone();
+        self.starting_for_save(path, |app| {
+            for command in matches {
+                if app.plugin_save_requires(&command, id).is_err() {
+                    continue;
+                }
+                app.execute_plugin_command_now(
+                    &command,
+                    PluginTarget::Tab(id),
+                    &BTreeMap::new(),
+                    true,
+                );
             }
-            self.execute_plugin_command_now(
-                &command,
-                PluginTarget::Tab(id),
-                &BTreeMap::new(),
-                true,
-            );
-        }
+        });
     }
 
     /// 保存文档 `id` 后是否即将运行作用于该文档的 `command`：保存由这样的命令发起时，保存触发的
@@ -270,6 +282,7 @@ impl App {
         if let Some(again) = shared.borrow_mut().0.get_mut(key) {
             *again = Some(SavedAgain {
                 window: self.link.key,
+                saved: self.plugin_saving(),
                 root: self.editor.root().map(Path::to_path_buf),
                 entry,
                 command,
@@ -278,7 +291,10 @@ impl App {
         }
 
         let key = key.clone();
-        if self.run_plugin_in_background(entry, command) {
+        self.plugin_command_runs.running.next_key = Some(key.clone());
+        let started = self.run_plugin_in_background(entry, command);
+        self.plugin_command_runs.running.next_key = None;
+        if started {
             self.link
                 .shared
                 .plugin_save_runs
@@ -306,6 +322,7 @@ impl App {
 
     pub(crate) fn resume_plugin_save_run(&mut self, again: SavedAgain) {
         let SavedAgain {
+            saved,
             root,
             entry,
             command,
@@ -317,7 +334,7 @@ impl App {
                 .as_ref()
                 .is_some_and(|plugin| self.plugin_commands().contains(plugin))
         {
-            self.schedule_plugin_save_run(entry, command);
+            self.starting_for_save(saved, |app| app.schedule_plugin_save_run(entry, command));
         }
     }
 }
