@@ -666,12 +666,16 @@ impl Contributions {
                 &indented,
                 problems,
             );
+            let settings = super::interface::setting_lookup(plugin, config);
             for (field, tools) in [
                 ("languageServers", &plugin.language_servers),
                 ("formatters", &plugin.formatters),
                 ("fixers", &plugin.fixers),
             ] {
                 for tool in tools {
+                    if !tool.when.settings_hold(&settings) {
+                        continue;
+                    }
                     if !tool.platforms.iter().all(|platform| {
                         plugin::permits_tool(grants, &tool.command, platform == Platform::Windows)
                     }) {

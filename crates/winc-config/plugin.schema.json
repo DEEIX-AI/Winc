@@ -485,6 +485,16 @@
             "minLength": 1,
             "not": { "pattern": "(^/|\\\\|(^|/)\\.\\.?(/|$)|\\$\\{)" }
           }
+        },
+        "when": {
+          "description": "Condition on this plugin's settings for using the entry. Only settings is read.",
+          "type": "object",
+          "properties": {
+            "settings": {
+              "description": "Plugin setting keys and the values that satisfy the condition.",
+              "$ref": "#/$defs/valueMap"
+            }
+          }
         }
       }
     },
@@ -518,6 +528,16 @@
         "formatOnSave": {
           "description": "Whether documents of the language are formatted when saved. Applies only while this entry is the formatter in use for the language and the user or project sets no format command for it. editor.formatOnSave of the language takes precedence.",
           "type": "boolean"
+        },
+        "when": {
+          "description": "Condition on this plugin's settings for using the entry. Only settings is read.",
+          "type": "object",
+          "properties": {
+            "settings": {
+              "description": "Plugin setting keys and the values that satisfy the condition.",
+              "$ref": "#/$defs/valueMap"
+            }
+          }
         }
       }
     },

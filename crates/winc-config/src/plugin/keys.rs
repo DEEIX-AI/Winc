@@ -77,7 +77,7 @@ pub const EDITOR_FIELDS: &[&str] = &[
 ];
 
 /// 语言服务器与修复命令条目的键。
-pub const TOOL_FIELDS: &[&str] = &["language", "command", "platforms", "localBin"];
+pub const TOOL_FIELDS: &[&str] = &["language", "command", "platforms", "localBin", "when"];
 
 /// 格式化命令条目的键。
 pub const FORMATTER_FIELDS: &[&str] = &[
@@ -86,6 +86,7 @@ pub const FORMATTER_FIELDS: &[&str] = &[
     "platforms",
     "localBin",
     "formatOnSave",
+    "when",
 ];
 
 /// 片段文件条目的键。

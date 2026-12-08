@@ -100,6 +100,28 @@ impl When {
         Self::parse_with(when, false, field, notes)
     }
 
+    /// 读取工具条目的 `when` 字段，只接受 `settings`，其他键作为未知键报告并忽略。问题的位置
+    /// 相对于条目。
+    pub(super) fn parse_settings(item: &Json, notes: &mut Vec<Issue>) -> Result<Self, Issue> {
+        let Some(when) = item.get("when") else {
+            return Ok(Self::default());
+        };
+        if when.as_object().is_none() {
+            return Err(Issue::from(Reason::Type(Expected::Object)).at("when"));
+        }
+        notes.extend(
+            unknown_keys(when, &["settings"])
+                .into_iter()
+                .map(|issue| issue.at("when")),
+        );
+        let settings =
+            value_map(when.get("settings")).map_err(|issue| issue.at("settings").at("when"))?;
+        Ok(Self {
+            settings,
+            ..Self::default()
+        })
+    }
+
     /// 读取对话框行的 `when` 字段，接受 `values`。问题的位置相对于行。
     pub(super) fn parse_row(item: &Json, notes: &mut Vec<Issue>) -> Result<Self, Issue> {
         item.get("when").map_or_else(

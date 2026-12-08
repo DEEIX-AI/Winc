@@ -157,6 +157,8 @@ pub struct Tool {
     /// 先于 `PATH` 查找程序的项目目录，相对于文件所在目录及其各级上级目录。未声明时格式化与
     /// 修复命令使用默认的目录，语言服务器不在项目中查找。
     pub local_bin: Option<Vec<String>>,
+    /// 使用该工具的条件，只含 `settings`。
+    pub when: When,
 }
 
 impl Plugin {
@@ -875,12 +877,16 @@ fn tool(
         }
         None => None,
     };
+    let when = When::parse_settings(item, notes)?;
+    when.check_settings(scope.settings)
+        .map_err(|issue| issue.at("when"))?;
     Ok(Tool {
         language,
         command,
         platforms,
         format_on_save,
         local_bin,
+        when,
     })
 }
 
