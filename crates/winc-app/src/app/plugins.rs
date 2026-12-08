@@ -947,10 +947,10 @@ impl App {
         let message = t!("settings-plugin-consent-title", name = plugin.name());
         let source = self.state.plugin_source(&approval.id);
         let source = source.map(|source| source.url.as_str());
-        let lines = self.plugin_provides_lines(plugin);
+        let (lines, programs) = self.plugin_provides_parts(plugin);
         // 启动程序的插件须勾选确认才能开启，只提供声明式内容的插件直接确认。
         let runs = provides::runs_programs(&approval.permissions);
-        let detail = provides::consent_detail(runs, source, &lines);
+        let detail = provides::consent_detail(runs, source, (&programs, &lines));
         let buttons = vec![
             AlertButton::new(t!("settings-plugin-consent-button")),
             AlertButton::cancel(t!("common-cancel")),
