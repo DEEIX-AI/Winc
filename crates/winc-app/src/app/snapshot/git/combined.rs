@@ -167,9 +167,15 @@ fn diff_commands_act_on_the_combined_tab() {
     paint(&mut app);
     let main = section_of(&app, "src/main.rs");
     let unified = view(&app, main).is_unified();
+    let inline = app.config.diff_inline;
+    let config_rev = app.store.config_rev;
     assert!(app.run_action(Action::ToggleDiffLayout));
     assert_eq!(view(&app, main).is_unified(), !unified);
+    assert_eq!(app.config.diff_inline, inline);
+    assert_eq!(app.store.config_rev, config_rev);
     assert!(app.run_action(Action::ToggleDiffLayout));
+    assert_eq!(app.config.diff_inline, inline);
+    assert_eq!(app.store.config_rev, config_rev);
 
     app.focus = Focus::CommitList;
     let f7 = Stroke {

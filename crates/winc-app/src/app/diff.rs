@@ -410,7 +410,7 @@ impl App {
             DiffTarget::File(i) => self.open_log_diff_file(i),
             DiffTarget::FilesEdge | DiffTarget::Split => {}
             DiffTarget::BannerBack => self.git_show_log(),
-            DiffTarget::Layout => self.settings_toggle(crate::layout::Setting::DiffInline),
+            DiffTarget::Layout => self.toggle_diff_layout(),
             DiffTarget::Combined => self.toggle_combined_diff(),
             // 与设置中的「折叠未更改的内容」是同一项：所有差异一起折叠或展开。
             DiffTarget::Collapse => self.settings_toggle(crate::layout::Setting::DiffCollapse),
@@ -1116,11 +1116,23 @@ impl App {
         }
     }
 
+    /// 切换当前窗口的差异显示方式（单栏或并排），不写回配置。
+    ///
+    /// 设置页的 `diffInline` 仍是新窗口和新差异的默认值；标题栏的按钮和快捷键只改这个窗口。
+    pub(in crate::app) fn toggle_diff_layout(&mut self) {
+        self.apply_diff_layout_state(!self.editor.diff_unified);
+    }
+
     /// 使所有已打开和之后打开的差异按设置（`diffInline`）显示。
     ///
     /// 各标签顶部的行保持在顶部；已跳转到的改动仍为当前段。
     pub(in crate::app) fn apply_diff_layout(&mut self) {
         let on = self.config.diff_inline == Some(true);
+        self.apply_diff_layout_state(on);
+    }
+
+    /// 把当前窗口的差异显示方式设为 `on`（`true` 为单栏），不写回配置。
+    fn apply_diff_layout_state(&mut self, on: bool) {
         self.editor.diff_unified = on;
         let visible = f64::from(self.layout.editor.h / self.fonts.line_height);
         for doc in &mut self.editor.documents {

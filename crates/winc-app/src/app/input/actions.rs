@@ -569,7 +569,7 @@ impl App {
                 if !self.diff_active() && !self.combined_active() {
                     return false;
                 }
-                self.settings_toggle(crate::layout::Setting::DiffInline);
+                self.toggle_diff_layout();
             }
             GitShowChanges => self.git_show_changes(),
             GitShowAllChanges => self.open_combined(None),

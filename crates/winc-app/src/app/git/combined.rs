@@ -1457,7 +1457,7 @@ impl App {
             CombinedHit::Next => self.step_combined_change(true),
             CombinedHit::FoldFiles => self.fold_all_combined(!self.combined_files_folded()),
             CombinedHit::Collapse => self.settings_toggle(crate::layout::Setting::DiffCollapse),
-            CombinedHit::Layout => self.settings_toggle(crate::layout::Setting::DiffInline),
+            CombinedHit::Layout => self.toggle_diff_layout(),
             CombinedHit::View => self.toggle_combined_diff(),
         }
         self.request_redraw();

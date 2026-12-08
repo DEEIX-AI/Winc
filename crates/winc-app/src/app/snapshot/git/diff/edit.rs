@@ -192,10 +192,12 @@ fn the_inline_layout_can_be_toggled_and_edits_only_new_lines() {
     let layout = app.hits.diff.iter().any(|(_, t)| *t == DiffTarget::Layout);
     assert!(layout);
 
-    // 切换：修改的是设置，文字区占满整个宽度，两侧共用一个文字区。
+    // 切换：只改当前窗口的显示方式，不写回配置；文字区占满整个宽度，两侧共用一个文字区。
+    let config_rev = app.store.config_rev;
     assert!(app.run_action(Action::ToggleDiffLayout));
     assert!(view(&app).1);
-    assert_eq!(app.config.diff_inline, Some(true));
+    assert_eq!(app.config.diff_inline, None);
+    assert_eq!(app.store.config_rev, config_rev);
     assert!(app.editor.diff_unified);
     let parts = |app: &App| {
         let doc = app.editor.active().unwrap();
@@ -266,16 +268,17 @@ fn the_inline_layout_can_be_toggled_and_edits_only_new_lines() {
     assert!(view(&app).1);
     assert!(app.run_action(Action::ToggleDiffLayout));
     assert!(!view(&app).1);
-    assert_eq!(app.config.diff_inline, Some(false));
+    assert_eq!(app.config.diff_inline, None);
+    assert_eq!(app.store.config_rev, config_rev);
     paint(&mut app);
     assert_eq!(view(&app).0.fract(), 0.0);
 
-    // 设置页的开关、标题栏的按钮改的是同一项，已打开的差异随之更新。
+    // 设置页的开关改默认值，已打开的差异随之更新；标题栏的按钮只改当前窗口。
     app.settings_toggle(Setting::DiffInline);
     assert!(view(&app).1);
     app.press_diff(DiffTarget::Layout);
     assert!(!view(&app).1);
-    assert!(!app.switch_on(Setting::DiffInline));
+    assert!(app.switch_on(Setting::DiffInline));
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
