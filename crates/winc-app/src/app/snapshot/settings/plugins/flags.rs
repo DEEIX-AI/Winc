@@ -1,4 +1,4 @@
-//! 作为整个参数引用的设置与输入：预览、运行与快照。
+//! 作为整个参数引用的设置与输入以及多选：预览、运行与快照。
 
 use std::sync::Arc;
 
@@ -87,5 +87,98 @@ fn whole_arguments_expand_in_the_preview_and_the_run() {
         preview(&app),
         r#"cc -O0 -g -v --trace -o out -v --trace "a b""#
     );
+    delete_for_test(&dir).unwrap();
+}
+
+const LINT: &str = r#"{
+    "id": "acme.lint", "name": "Lint", "version": "1.0.0", "winc": ">=0.2.0",
+    "permissions": [{"kind": "process", "command": "lint"}],
+    "contributes": {
+        "settings": [
+            {"key": "warn", "title": "Warnings", "type": "flags", "default": ["-Wextra", "-Wall"],
+             "options": ["-Wall", "-Wextra", "-Werror"], "optionLabels": ["All", "Extra", "Errors"],
+             "description": "Warnings passed to every run."}
+        ],
+        "inputs": [
+            {"key": "extra", "title": "Extra", "type": "flags", "default": "${setting:warn}",
+             "options": ["-Wall", "-Wextra", "-Werror"], "optionLabels": ["All", "Extra", "Errors"]}
+        ],
+        "commands": [
+            {"id": "check", "title": "Lint: Check", "in": "terminal",
+             "command": "lint ${setting:warn} ${input:extra} ."},
+            {"id": "direct", "title": "Lint: Direct", "in": "terminal", "shell": false,
+             "command": "lint", "args": ["${input:extra}", "${setting:warn}", "."]}
+        ]
+    }
+}"#;
+
+/// 载入多选插件，`saved` 为已保存的设置值。
+fn setup_lint(dir: &Path, dark: bool, saved: &[(&str, Json)]) -> App {
+    let plugins = dir.join("plugins");
+    manifest(&plugins, "lint", LINT);
+    let main = dir.join("main.c");
+    winc_backend::fs::write(&main, b"int main(void) { return 0; }\n").unwrap();
+    let mut app = app_with(dir, dark);
+    app.open_path(&main);
+    app.config.plugins_enabled = Some(true);
+    app.config.terminal_enabled = Some(true);
+    app.config.plugins_active.insert("acme.lint".into(), true);
+    for (key, value) in saved {
+        let values = app.config.plugins_settings.entry("acme.lint".into());
+        values.or_default().insert((*key).into(), value.clone());
+    }
+    app.state
+        .approve_plugin("acme.lint", "1.0.0", &[Permission::Program("lint".into())]);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(plugins, &[], || true))));
+    app
+}
+
+/// 由字符串组成的 JSON 数组。
+fn strings(items: &[&str]) -> Json {
+    Json::Array(
+        items
+            .iter()
+            .map(|item| Json::String((*item).into()))
+            .collect(),
+    )
+}
+
+/// 把输入对话框的焦点移到键为 `key` 的字段。
+fn focus_field(app: &mut App, key: &str) -> usize {
+    let dialog = app.overlays.plugin_input.as_mut().unwrap();
+    let index = (dialog.fields.iter()).position(|field| field.spec.key == key);
+    dialog.focus = PluginInputPart::Field(index.unwrap());
+    index.unwrap()
+}
+
+#[test]
+fn flags_expand_in_options_order_in_shell_and_direct_runs() {
+    let dir = search_folder("plugin-flags-runs");
+    let mut app = setup_lint(&dir, false, &[("warn", strings(&["-Werror", "-Wall"]))]);
+    assert!(app.run_plugin_command(0));
+    assert_eq!(preview(&app), "lint -Wall -Werror -Wall -Werror .");
+    focus_field(&mut app, "extra");
+    assert!(app.plugin_input_key(&Key::Named(NamedKey::Space)));
+    assert_eq!(preview(&app), "lint -Wall -Werror -Werror .");
+    app.overlays.plugin_input.as_mut().unwrap().remember = true;
+    let root = app.overlays.plugin_input.as_ref().unwrap().project.clone();
+    app.submit_plugin_input();
+    let runs = app.terminal.queued_run_configs();
+    assert_eq!(runs.len(), 1);
+    let command = runs[0].command.replace(['\'', '"'], "");
+    assert_eq!(command, "lint -Wall -Werror -Werror .");
+    let saved = app
+        .state
+        .plugin_inputs(root.as_deref(), "acme.lint")
+        .unwrap();
+    assert_eq!(saved.get("extra"), Some(&strings(&["-Werror"])));
+
+    // 已记住的多选不再打开对话框，直接启动时每个选项是一个参数。
+    assert!(app.run_plugin_command(1));
+    assert!(app.overlays.plugin_input.is_none());
+    let runs = app.terminal.queued_run_configs();
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[1].command, "lint");
+    assert_eq!(runs[1].args, ["-Werror", "-Wall", "-Werror", "."]);
     delete_for_test(&dir).unwrap();
 }

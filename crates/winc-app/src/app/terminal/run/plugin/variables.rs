@@ -616,4 +616,62 @@ mod tests {
         );
         assert_eq!(resolved.unwrap().args, ["-std="]);
     }
+
+    #[test]
+    fn flags_expand_to_the_checked_options_in_every_shell() {
+        let text = r#"{"id":"acme.cc","name":"CC","version":"1.0.0","winc":">=0.2.0",
+            "contributes":{"settings":[{"key":"warn","title":"Warn","type":"flags",
+            "default":["$(id) x","-Wall"],"options":["-Wall","$(id) x","-Werror"]}]}}"#;
+        let plugin = winc_config::plugin::Plugin::parse(text, "0.2.500").unwrap();
+        let warn = &plugin.settings[0];
+        let none = winc_config::Json::Array(Vec::new());
+        let items = |reference: Reference<'_>| match reference {
+            Reference::Setting("warn") => warn.arguments(&warn.default),
+            Reference::Input("none") => warn.arguments(&none),
+            _ => None,
+        };
+        let get = |_: Reference<'_>| None;
+        let line = "cc ${setting:warn} ${input:none} a.c";
+        for (kind, expected) in [
+            (ShellKind::Posix, "cc '-Wall' '$(id) x'  a.c"),
+            (ShellKind::Wsl, "cc '-Wall' '$(id) x'  a.c"),
+            (ShellKind::Fish, "cc '-Wall' '$(id) x'  a.c"),
+            (ShellKind::Nu, r#"cc "-Wall" "$(id) x"  a.c"#),
+            (ShellKind::PowerShell, "cc '-Wall' '$(id) x'  a.c"),
+            (ShellKind::Cmd, r#"cc "-Wall" "$(id) x"  a.c"#),
+        ] {
+            let command = shell_command(line, kind, (get, items), std::iter::empty());
+            assert_eq!(command.as_deref(), Ok(expected), "{kind:?}");
+        }
+        let run = RunConfig {
+            name: "Build".into(),
+            command: "cc".into(),
+            args: ["${input:none}", "${setting:warn}", "a.c"]
+                .map(Into::into)
+                .into(),
+            cwd: None,
+            env: Vec::new(),
+        };
+        for (shell, spawned, kind) in [
+            (false, true, ShellKind::Posix),
+            (false, false, ShellKind::Wsl),
+            (false, true, ShellKind::Cmd),
+            (true, false, ShellKind::PowerShell),
+        ] {
+            let resolved = resolve(
+                (&run, shell, spawned),
+                Path::new("/work"),
+                kind,
+                (get, items),
+                (None, None, None),
+                std::iter::empty(),
+                |_| None,
+            );
+            assert_eq!(
+                resolved.unwrap().args,
+                ["-Wall", "$(id) x", "a.c"],
+                "{kind:?}"
+            );
+        }
+    }
 }
