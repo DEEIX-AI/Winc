@@ -77,6 +77,7 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
     let tip = workspace::panel::tooltip(app)
+        .or_else(|| app.project_rail_tip())
         .or_else(|| workspace::search_dialog::tooltip(app))
         .or_else(|| git_tip(app))
         .or_else(|| button_tip(app))
@@ -90,7 +91,9 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
     use crate::app::animation::TipPlace;
     use crate::app::git::log::LogTarget;
     let place = match app.pointer.hover {
-        Hover::RulerChange(_) | Hover::MarkdownInsert(..) => TipPlace::Beside,
+        Hover::RulerChange(_) | Hover::MarkdownInsert(..) | Hover::ProjectRail(_) => {
+            TipPlace::Beside
+        }
         // 列表的一行：提示从开始悬停时鼠标的位置开始。
         Hover::Log(
             LogTarget::Row(_) | LogTarget::Refs(_) | LogTarget::BranchRow(_) | LogTarget::File(_),

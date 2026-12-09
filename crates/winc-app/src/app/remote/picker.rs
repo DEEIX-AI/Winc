@@ -713,7 +713,9 @@ impl App {
         match (action, browsing) {
             (RowAction::Recent(folder), _) => {
                 self.close_picker();
-                self.reopen_remote(&folder);
+                if !self.request_project_open(&folder) {
+                    self.reopen_remote(&folder);
+                }
             }
             (RowAction::NewHost, _) => {
                 self.close_picker();
@@ -727,7 +729,7 @@ impl App {
             (RowAction::Host(target), _) => self.connect_from_picker(&target, true),
             (RowAction::Destination(target, folder), _) => {
                 self.close_picker();
-                self.remote_open(target, folder, After::Open);
+                self.open_picked_remote(target, folder);
             }
             (RowAction::Here, Some((target, dir))) => self.choose_folder(target, dir, purpose),
             (RowAction::Enter(name), Some((target, dir))) if directly => {
@@ -754,7 +756,7 @@ impl App {
     fn choose_folder(&mut self, target: Option<Target>, path: String, purpose: Purpose) {
         self.close_picker();
         match (purpose, target) {
-            (Purpose::Open, Some(target)) => self.remote_open(target, path, After::Open),
+            (Purpose::Open, Some(target)) => self.open_picked_remote(target, path),
             (Purpose::Add, Some(target)) => {
                 self.add_folder(&winc_backend::virtual_path(&target, path.as_bytes()));
             }
@@ -763,6 +765,13 @@ impl App {
             }
             // 打开和添加只用于远端主机。
             (Purpose::Open | Purpose::Add, None) => {}
+        }
+    }
+
+    fn open_picked_remote(&mut self, target: Target, folder: String) {
+        let path = winc_backend::virtual_path(&target, folder.as_bytes());
+        if !self.request_project_open(&path) {
+            self.remote_open(target, folder, After::Open);
         }
     }
 

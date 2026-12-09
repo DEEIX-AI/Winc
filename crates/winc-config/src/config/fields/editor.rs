@@ -102,6 +102,7 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("quitOnLastWindowClose", quit_on_last_window_close),
     bool_field!("closeWhenEmpty", close_when_empty),
     bool_field!("restoreFolder", restore_folder),
+    bool_field!("singleWindow", single_window),
     Field {
         key: "startupView",
         read: |config, value, name, problems| {

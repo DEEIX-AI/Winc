@@ -163,6 +163,9 @@ impl App {
     pub(in crate::app) fn on_wheel_event(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
         let fresh = self.note_wheel_gesture(delta, phase);
         let (x, y) = self.pointer.mouse;
+        if !self.covered_by_overlay(x, y) && self.scroll_project_rail(delta) {
+            return;
+        }
         // 可以滚动的语言提示卡片在鼠标下：滚动卡片，卡片保持显示。触控板的手势只在开始于卡片上时
         // 滚动卡片：开始于别处的手势（含惯性滚动）途中，卡片可能出现在指针下。
         let pixels = matches!(delta, MouseScrollDelta::PixelDelta(_));

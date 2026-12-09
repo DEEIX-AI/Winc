@@ -210,7 +210,8 @@ impl App {
                     }
                     return;
                 }
-                let max = (self.layout.window.w - 320.0).max(MIN_PANEL_WIDTH);
+                let max = (self.layout.window.w - self.layout.project_rail.right() - 320.0)
+                    .max(MIN_PANEL_WIDTH);
                 self.panels.sidebar.width = width.clamp(MIN_PANEL_WIDTH, max);
                 if self.panels.sidebar.visible {
                     self.relayout();

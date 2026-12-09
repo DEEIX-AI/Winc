@@ -53,6 +53,8 @@ pub(crate) enum FormKind {
     AddRepository,
     /// 为指定的最近目录或项目设置别名。
     RenameGroup(PathBuf),
+    /// 项目栏中的自定义名称或短标签。
+    RenameProjectRail(PathBuf, bool),
     /// 交互式变基。
     Rebase(Box<RebaseForm>),
     /// 连接远端主机：主机、端口，见 [`crate::app::remote`]。
@@ -116,6 +118,9 @@ impl FormKind {
             FormKind::LogPath => Some(QuestionView::log_path()),
             FormKind::AddRepository => Some(QuestionView::add_repository()),
             FormKind::RenameGroup(_) => Some(QuestionView::rename_group()),
+            FormKind::RenameProjectRail(_, label) => {
+                Some(QuestionView::rename_project_rail(*label))
+            }
             FormKind::Worktree
             | FormKind::Branch { .. }
             | FormKind::Clone(_)
@@ -498,7 +503,7 @@ impl App {
                     dir: None,
                 }
             }
-            FormKind::RenameGroup(_) => FormPlan {
+            FormKind::RenameGroup(_) | FormKind::RenameProjectRail(..) => FormPlan {
                 problem: None,
                 problem_in: None,
                 confirm: t!("workspace-group-rename-button"),
@@ -724,6 +729,18 @@ impl App {
             self.rename_recent(folder, name);
             return;
         }
+        if let FormKind::RenameProjectRail(folder, label) = &dialog.kind {
+            use crate::winc::project_rail::Command;
+            let (folder, value) = (folder.clone(), dialog.name.text().to_owned());
+            let command = if *label {
+                Command::Label(folder, value)
+            } else {
+                Command::Name(folder, value)
+            };
+            self.close_form_dialog();
+            self.project_action(command);
+            return;
+        }
         if matches!(dialog.kind, FormKind::AddRepository) {
             let path = self.repository_input_path(dialog.name.text());
             self.close_form_dialog();
@@ -765,6 +782,7 @@ impl App {
             | FormKind::GoToRevision
             | FormKind::CompareRevision { .. }
             | FormKind::RenameGroup(_)
+            | FormKind::RenameProjectRail(..)
             | FormKind::LogPath
             | FormKind::AddRepository => {}
             FormKind::Clone(_) => self.submit_clone(),

@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 
 use crate::json::Json;
 
+mod project_rail;
+pub use project_rail::{ProjectEntry, ProjectRail};
+
 /// 最近打开的目录的最大数量（个），全部列在「打开最近的项目」中。
 pub const MAX_RECENT: usize = 50;
 
@@ -77,6 +80,8 @@ pub struct State {
     ///
     /// 只在退出时写入。
     pub others: Vec<PathBuf>,
+    /// 项目栏的顺序、显示名称与上次选中的工作区。
+    pub project_rail: ProjectRail,
     /// 提交视图的改动列表是否按目录排成树显示。
     ///
     /// `false`（默认）时平铺，每个文件一行。所有窗口和仓库共用，下次启动沿用。
@@ -473,6 +478,7 @@ impl State {
             .filter_map(Json::as_str)
             .map(PathBuf::from)
             .collect();
+        state.project_rail = ProjectRail::read(root.get("projectRail"));
         // 目录的现场：没有记目录的不认。
         let folder_session = |value: &Json, earlier: &mut Vec<_>| {
             let folder = value.get("folder")?.as_str().filter(|f| !f.is_empty())?;
@@ -486,12 +492,11 @@ impl State {
         for s in (sessions.unwrap_or_default().iter())
             .filter_map(|value| folder_session(value, &mut earlier))
         {
-            if !state.sessions.iter().any(|old| old.folder == s.folder)
-                && state.sessions.len() < MAX_SESSIONS
-            {
+            if !state.sessions.iter().any(|old| old.folder == s.folder) {
                 state.sessions.push(s);
             }
         }
+        state.prune_sessions();
         state.last = root
             .get("last")
             .and_then(Json::as_str)
@@ -620,7 +625,23 @@ impl State {
     pub fn set_session(&mut self, session: Session) {
         self.sessions.retain(|s| s.folder != session.folder);
         self.sessions.insert(0, session);
-        self.sessions.truncate(MAX_SESSIONS);
+        self.prune_sessions();
+    }
+
+    fn prune_sessions(&mut self) {
+        let mut unpinned = 0;
+        self.sessions.retain(|session| {
+            if self
+                .project_rail
+                .entries
+                .iter()
+                .any(|entry| entry.path == session.folder)
+            {
+                return true;
+            }
+            unpinned += 1;
+            unpinned <= MAX_SESSIONS
+        });
     }
 
     /// 把 Vim 模式的大写标记与两种历史加入状态文件的字段 `fields`，为空的不加。
@@ -686,6 +707,9 @@ impl State {
                 "otherWindows",
                 Json::Array(self.others.iter().map(path).collect()),
             ));
+        }
+        if !self.project_rail.entries.is_empty() {
+            fields.push(("projectRail", self.project_rail.json()));
         }
 
         if self.commit_tree {

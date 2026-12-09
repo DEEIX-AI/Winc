@@ -265,7 +265,7 @@ impl App {
         if self.outline_docked() {
             return o.w > 0.0 && o.h > 0.0;
         }
-        self.layout.sidebar.right() > 0.0 && o.h > OUTLINE_HEADER
+        self.layout.sidebar_visible() && o.h > OUTLINE_HEADER
     }
 
     /// 大纲在辅助栏中显示时，列表铺满辅助标签所在面板标签栏以下的部分；在终端面板排好之后调用。

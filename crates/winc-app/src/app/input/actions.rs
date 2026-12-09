@@ -114,6 +114,10 @@ impl App {
             ReloadFromDisk => self.reload_from_disk(),
             OpenFile => self.pick(Pick::Open),
             OpenFolder => self.choose_folder_to_open(),
+            NextProject | PreviousProject => self.project_action(
+                crate::winc::project_rail::Command::Step(action == NextProject),
+            ),
+            JumpToProject => self.jump_to_project(),
             AddFolder => self.ask_add_folder(),
             SaveProjectAs => self.ask_save_project(),
             OpenProject => self.pick(Pick::OpenProject),
@@ -800,6 +804,15 @@ impl App {
 
     /// 命令当前是否可用：属于某个模块的命令只在模块开着时可用。
     pub(in crate::app) fn action_available(&self, action: Action) -> bool {
+        if matches!(
+            action,
+            Action::NextProject | Action::PreviousProject | Action::JumpToProject
+        ) {
+            return self
+                .project_rail
+                .as_ref()
+                .is_some_and(|rail| !rail.items.is_empty());
+        }
         match action {
             Action::Save | Action::SaveWithoutFormatting | Action::SaveAs
                 if self.editor.active().is_some_and(|doc| doc.terminal) =>

@@ -633,3 +633,16 @@ workspace-recent-clear-title = Clear Recent?
 workspace-recent-clear-detail = Only recent records will be removed. Files and folders on disk will stay as they are.
 workspace-recent-more = More…
 workspace-recent-remote = { $name } ({ $host })
+
+project-rail-open = Open
+project-rail-local = Open Local Folder…
+project-rail-ssh = Open SSH Workspace…
+project-rail-rename = Rename Project…
+project-rail-label = Edit Short Label…
+project-rail-short-label = Short Label
+project-rail-label-placeholder = Use the project initials
+project-rail-up = Move Up
+project-rail-down = Move Down
+project-rail-remove = Remove from Project Rail
+project-rail-connected = SSH connected
+project-rail-disconnected = SSH disconnected

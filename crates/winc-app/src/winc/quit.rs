@@ -16,6 +16,9 @@ pub(super) struct Quitting {
     /// 别的窗口还在询问时，已同意退出的窗口仍可编辑；全部同意后与当时比较，又有修改的窗口
     /// 重新询问。
     agreed: Vec<(WindowKey, Vec<(winc_editor::DocumentId, u64)>)>,
+    active: Option<WindowKey>,
+    rail_front: Option<WindowKey>,
+    close_host: bool,
 }
 
 /// 正在请其退出的窗口。
@@ -28,6 +31,35 @@ struct Asking {
 }
 
 impl Winc {
+    pub(super) fn close_project_host(&mut self) {
+        let Some(rail) = &self.rail else { return };
+        if self.quitting.is_some() {
+            return;
+        }
+        let front = rail.front;
+        let active = self.active_key();
+        let close_host = self.windows.iter().any(|s| !rail.contains(s.key))
+            || (cfg!(target_os = "macos")
+                && self
+                    .windows
+                    .iter()
+                    .find(|s| s.key == front)
+                    .is_some_and(|s| s.app.config.quit_on_last_window_close != Some(true)));
+        let rest = self
+            .windows
+            .iter()
+            .filter(|s| !close_host || rail.contains(s.key))
+            .map(|s| s.key)
+            .collect();
+        self.quitting = Some(Quitting {
+            active,
+            rail_front: Some(front),
+            close_host,
+            rest,
+            ..Quitting::default()
+        });
+    }
+
     /// 推进退出流程：有窗口请求退出（⌘Q，`Closing::quit_requested`）时逐个请求其他窗口退出，
     /// 由各窗口自行完成保存询问；全部窗口均已退出时返回 `true`，此时应结束事件循环。
     ///
@@ -58,6 +90,9 @@ impl Winc {
                 asking,
                 rest,
                 agreed,
+                active,
+                rail_front: self.rail.as_ref().map(|rail| rail.front),
+                close_host: false,
             });
         }
         loop {
@@ -98,6 +133,12 @@ impl Winc {
                     slot.is_some_and(|slot| slot.app.unsaved_on_quit() != *unsaved)
                 });
                 let Some(edited) = edited else {
+                    let close_host = quitting.close_host;
+                    self.restore_quit_selection();
+                    if close_host {
+                        self.finish_project_host_close();
+                        return false;
+                    }
                     if let Some(slot) = self.windows.first_mut() {
                         slot.app.stop_all_lsp();
                     }
@@ -114,6 +155,11 @@ impl Winc {
                 self.ask_to_quit(key);
                 continue;
             };
+            if self.rail.as_ref().is_some_and(|rail| rail.contains(key)) && !self.show_project(key)
+            {
+                self.quitting.as_mut().unwrap().rest.push(key);
+                return false;
+            }
             self.ask_to_quit(key);
         }
     }
@@ -151,6 +197,12 @@ impl Winc {
     /// 该窗口正在进行其他询问（例如关闭标签时的保存确认）时，退出请求不会打断该询问，
     /// 记为推迟。
     fn ask_to_quit(&mut self, key: WindowKey) {
+        if self.rail.as_ref().is_some_and(|rail| rail.contains(key)) && self.show_project(key) {
+            self.active = Some(key);
+            if let Some(app) = self.by_key(key).filter(|app| app.asks_before_quit()) {
+                app.raise();
+            }
+        }
         let deferred = self.by_key(key).is_some_and(|app| {
             app.request_quit();
             !app.closing.quit_requested && app.closing_pending() && !app.quit_pending()
@@ -162,6 +214,7 @@ impl Winc {
 
     /// 终止退出流程：已经同意退出的窗口保持打开，标签不关闭，备份继续写入。
     fn cancel_quit(&mut self) {
+        self.restore_quit_selection();
         self.quitting = None;
         // 为重新启动、完成更新而发起的退出（`relaunch::request`、`updates::restart`）被取消后，
         // 之后的退出不再重新启动，也不再启动新版本。
@@ -170,6 +223,18 @@ impl Winc {
         crate::updates::cancel_restart();
         for slot in &mut self.windows {
             slot.app.closing.quit_requested = false;
+        }
+    }
+
+    fn restore_quit_selection(&mut self) {
+        if let Some(quitting) = &self.quitting {
+            let (front, active) = (quitting.rail_front, quitting.active);
+            if let Some(front) = front {
+                self.show_project(front);
+                if let Some(active) = active {
+                    self.activate(active);
+                }
+            }
         }
     }
 
@@ -187,13 +252,25 @@ impl Winc {
         let standalone = current
             .filter(|_| reopen)
             .and_then(|slot| slot.app.standalone_session());
-        let others: Vec<PathBuf> = (self.windows.iter())
+        let mut others: Vec<PathBuf> = (self.windows.iter())
             .filter(|slot| reopen && Some(slot.key) != active)
             .filter_map(|slot| slot.app.session_key())
             .collect();
+        let rail = self.rail.as_ref().map(|rail| rail.snapshot(reopen));
+        if let Some(rail) = &rail {
+            // 可以在下一次启动时切回每目录一个窗口。
+            for entry in &rail.entries {
+                if rail.active.as_ref() != Some(&entry.path) && !others.contains(&entry.path) {
+                    others.push(entry.path.clone());
+                }
+            }
+        }
         let (_, result) = State::update(&path, &State::default(), |state| {
             state.others = others;
             state.standalone = standalone;
+            if let Some(rail) = rail {
+                state.project_rail = rail;
+            }
         });
         if let Err(e) = result {
             eprintln!("winc: 无法记下开着的窗口：{e}");

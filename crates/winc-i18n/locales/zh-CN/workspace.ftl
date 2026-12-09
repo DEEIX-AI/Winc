@@ -530,3 +530,16 @@ workspace-recent-clear-title = 清空最近列表？
 workspace-recent-clear-detail = 仅移除最近打开的记录，磁盘上的文件和目录不会更改。
 workspace-recent-more = 更多…
 workspace-recent-remote = { $name }（{ $host }）
+
+project-rail-open = 打开
+project-rail-local = 打开本地目录…
+project-rail-ssh = 打开 SSH 工作区…
+project-rail-rename = 重命名项目…
+project-rail-label = 编辑短标签…
+project-rail-short-label = 短标签
+project-rail-label-placeholder = 使用项目名称缩写
+project-rail-up = 上移
+project-rail-down = 下移
+project-rail-remove = 从项目栏移除
+project-rail-connected = SSH 已连接
+project-rail-disconnected = SSH 未连接

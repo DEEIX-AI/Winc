@@ -784,6 +784,9 @@ impl App {
             }
         }
         // 标题和前台进程随消息变化，编辑区中的终端标签跟着改名。
+        if self.project_rail.is_some() && self.window.handle.is_none() {
+            self.after_terminal_frame();
+        }
         shown |= self.sync_terminal_editor_titles();
         if shown || self.terminal.visible_state() != before {
             self.request_redraw();
@@ -905,7 +908,10 @@ impl App {
                 }
                 // 只接受正在看的标签写剪贴板：看不见的标签里的输出不能在用户不知情时改写它。
                 Event::Clipboard(text) => {
-                    if t.group_shown(t.group_at) && t.index_of(id) == Some(t.active) {
+                    if (self.project_rail.is_none() || self.window.handle.is_some())
+                        && t.group_shown(t.group_at)
+                        && t.index_of(id) == Some(t.active)
+                    {
                         self.set_clipboard(text, false);
                     }
                 }

@@ -99,6 +99,18 @@ impl App {
         let control_click = cfg!(target_os = "macos")
             && button == MouseButton::Left
             && self.pointer.modifiers.control_key();
+        let rail_button = if control_click {
+            MouseButton::Right
+        } else {
+            button
+        };
+        if !self.settings.open
+            && self.overlays.form_dialog.is_none()
+            && !self.project_window_busy()
+            && self.click_project_rail(rail_button, (x, y))
+        {
+            return;
+        }
         if self.picker_chooses_form_base() {
             let left = button == MouseButton::Left && !control_click;
             match self.target_at(x, y) {

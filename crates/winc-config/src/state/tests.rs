@@ -72,6 +72,21 @@ fn an_unreadable_or_damaged_file_is_not_overwritten_with_an_empty_state() {
 
 fn sample() -> State {
     let mut state = State {
+        project_rail: ProjectRail {
+            entries: vec![
+                ProjectEntry {
+                    path: "/b".into(),
+                    name: None,
+                    label: Some("B".into()),
+                },
+                ProjectEntry {
+                    path: "/a/项目".into(),
+                    name: Some("项目 A".into()),
+                    label: None,
+                },
+            ],
+            active: Some("/a/项目".into()),
+        },
         lsp_approved: vec!["[\"file:///a/%E9%A1%B9%E7%9B%AE\",\"file:///bin/ls\"]".to_owned()],
         lsp_ignored: vec![PathBuf::from("/a/项目")],
         recent: vec![PathBuf::from("/a/项目"), PathBuf::from("/b")],
@@ -829,7 +844,12 @@ fn sessions_are_kept_per_folder() {
             ..Session::default()
         });
     }
-    assert_eq!(state.sessions.len(), MAX_SESSIONS);
+    assert_eq!(state.sessions.len(), MAX_SESSIONS + 2);
+    for path in ["/a/项目", "/b"] {
+        assert!(state.session_for(Path::new(path)).is_some());
+    }
+    let restored = State::parse(&state.to_json());
+    assert_eq!(restored.sessions.len(), MAX_SESSIONS + 2);
 
     // 早先的现场没有 `languages`；路径或 id 为空、id 不是字符串的项被丢弃。
     let text = r#"{"sessions": [{"folder": "/a", "languages": {"/a/x": "rust", "": "go",

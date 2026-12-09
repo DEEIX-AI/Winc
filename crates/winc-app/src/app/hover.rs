@@ -25,6 +25,8 @@ pub enum Hover {
     /// 选择面板里的一个按钮。
     PickerPart(PickerPart),
     ProjectName,
+    ProjectRail(usize),
+    ProjectRailAdd,
     SidebarButton,
     NewTab,
     /// 标签栏无法容纳全部标签时显示在最右端的「⌄」，用于列出全部标签。
@@ -195,6 +197,7 @@ impl Hover {
                 )
                 | Hover::Commit(CommitTarget::Generate)
                 | Hover::SidebarButton
+                | Hover::ProjectRail(_)
                 | Hover::Tab(..)
                 | Hover::TabList
                 | Hover::Preview(_)

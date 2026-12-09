@@ -165,7 +165,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
 
     app.begin_scrollbars();
 
-    if layout.sidebar.right() > 0.0 {
+    if layout.sidebar_visible() {
         draw_sidebar(app, frame);
     }
     // 本帧没有绘制工具栏（侧栏收起或处于搜索视图）时，收起动画直接结束，不需要额外一帧。
@@ -189,7 +189,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     let git_full = app.git.panel.full && app.git_panel_shown();
     if git_full {
         round_editor_corners(app, frame);
-        if layout.sidebar.right() > 0.0 {
+        if layout.sidebar_visible() {
             round_island(app, frame, layout.sidebar);
         }
     }
@@ -207,6 +207,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     workspace::panel::draw_result_overflow_closing(app, frame);
     workspace::panel::draw_result_overflow(app, frame);
     git::changes::draw_change_popup(app, frame);
+    app.draw_project_rail(frame);
 
     if layout.search.h > 0.0 {
         draw_search(app, frame);
@@ -329,7 +330,7 @@ fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
 fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool, sidebar: bool) {
     let l = &app.layout;
 
-    if sidebar && l.sidebar.right() > 0.0 {
+    if sidebar && l.sidebar_visible() {
         round_island(app, frame, l.sidebar);
     }
     if editor {
@@ -714,7 +715,7 @@ fn draw_empty_state(
 /// 用于独自放在小框里的快捷键（⌘⇧F）、项目首字母、数字：按大写字母的高度居中（数字与大写字母
 /// 等高）。在一行内与普通文字并列的文本（状态栏、查找条的计数）以及含中日韩文字的文本（「双击」、
 /// 姓名首字）仍用 [`label`]，按其视觉中心居中。
-fn caps_label(
+pub(crate) fn caps_label(
     frame: &mut Frame<'_>,
     app: &App,
     size: f32,
@@ -734,7 +735,7 @@ fn caps_label(
 }
 
 /// 在 `row` 内按正文字号垂直居中绘制一段界面文本，返回文本末尾的 x 坐标。
-fn ui_text(
+pub(crate) fn ui_text(
     frame: &mut Frame<'_>,
     app: &App,
     x: f32,

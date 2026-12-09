@@ -438,7 +438,7 @@ impl App {
 
     /// 搜索控件是否正在显示：侧栏正在显示搜索视图。
     pub(crate) fn panel_shown(&self) -> bool {
-        self.panels.sidebar.view == SidebarView::Search && self.layout.sidebar.right() > 0.0
+        self.panels.sidebar.view == SidebarView::Search && self.layout.sidebar_visible()
     }
 
     /// 把侧栏切换到视图 `view`（文件树或搜索）。

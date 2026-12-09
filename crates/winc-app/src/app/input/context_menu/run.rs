@@ -44,6 +44,13 @@ impl App {
         }
 
         match menu.target {
+            MenuTarget::ProjectRailAdd => self.run_project_menu(command, None),
+            MenuTarget::ProjectRailEntry(index) => self.run_project_menu(command, Some(index)),
+            MenuTarget::ProjectRailJump => {
+                if let MenuCommand::ProjectRailSelect(index) = command {
+                    self.project_action(crate::winc::project_rail::Command::Select(index));
+                }
+            }
             MenuTarget::Tree(path) => self.run_tree_command(command, path),
             MenuTarget::Tab(id) => self.run_tab_command(command, id),
             MenuTarget::CommitFile(path) => self.run_commit_file_command(command, path),

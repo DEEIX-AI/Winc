@@ -121,7 +121,7 @@ impl ApplicationHandler<UserEvent> for App {
         #[cfg(target_os = "macos")]
         {
             crate::macos::keep_title_bar_drags(&window);
-            if let Some(proxy) = self.link.proxy.clone() {
+            if let Some(proxy) = self.native_window_proxy() {
                 crate::macos::hook_text_input(&window, proxy);
             }
             crate::macos::expose_selection(&window);
@@ -202,7 +202,7 @@ impl ApplicationHandler<UserEvent> for App {
         window.set_ime_allowed(true);
         #[cfg(target_os = "macos")]
         {
-            let proxy = self.link.proxy.clone();
+            let proxy = self.native_window_proxy();
             self.link.traffic_lights = crate::macos::TrafficLights::new(
                 &window,
                 // 这三个按钮在卡片顶部的顶栏里垂直居中：顶栏上方有 `ISLAND_MARGIN` 的留白，
@@ -488,6 +488,94 @@ impl ApplicationHandler<UserEvent> for App {
 }
 
 impl App {
+    #[cfg(all(test, unix))]
+    pub(crate) fn handle_project_event_for_test(&mut self, event: UserEvent) {
+        self.handle_event(event);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn native_window_proxy(&self) -> Option<crate::winc::WindowProxy> {
+        let proxy = self.link.proxy.as_ref()?;
+        Some(if self.project_rail.is_some() {
+            proxy.project_host()
+        } else {
+            proxy.clone()
+        })
+    }
+
+    /// 将主窗口交给另一个工作区。后台事件代理、编辑器及终端仍留在原工作区。
+    pub(crate) fn transfer_project_window(&mut self, to: &mut Self) {
+        let focused = self.window.focused;
+        self.cancel_touch();
+        self.cancel_chord();
+        self.drop_drags();
+        self.cursor_left();
+        self.window.focused = false;
+        self.after_terminal_frame();
+        #[cfg(target_os = "macos")]
+        self.withdraw_selection();
+        let mut window = std::mem::take(&mut self.window);
+        window.focused = focused;
+        self.window.focused = false;
+        self.window.frame = window.frame;
+        to.window = window;
+        std::mem::swap(&mut self.project_rail, &mut to.project_rail);
+        to.frame.renderer = self.frame.renderer.take();
+        if let Some(renderer) = &mut to.frame.renderer {
+            renderer.set_font_system(to.frame.fonts.clone());
+        }
+        #[cfg(any(target_os = "macos", windows))]
+        {
+            to.frame.display_link = self.frame.display_link.take();
+        }
+        #[cfg(target_os = "macos")]
+        {
+            to.link.traffic_lights = self.link.traffic_lights.take();
+        }
+        #[cfg(windows)]
+        {
+            to.touch.window_input = self.touch.window_input.take();
+        }
+        to.pointer.mouse = self.pointer.mouse;
+        to.pointer.modifiers = self.pointer.modifiers;
+        to.pointer.option_side = self.pointer.option_side;
+        to.hits.clear();
+        let title = to
+            .editor
+            .workspace
+            .as_ref()
+            .map_or(crate::layout::PRODUCT_NAME, |ws| ws.name.as_str());
+        to.set_window_title(title);
+        if let Some(theme) = to.system_theme() {
+            to.system_theme_changed(theme);
+        }
+        to.relayout();
+        if let Some(renderer) = &mut to.frame.renderer {
+            renderer.cover_next_frame(to.layout.window);
+        }
+        to.reset_blink();
+        #[cfg(windows)]
+        to.sync_window_input();
+        to.request_redraw();
+    }
+
+    /// 切换时保留工作区的界面状态；原生附属面板应先结束。
+    pub(crate) fn project_window_busy(&self) -> bool {
+        self.closing_pending() || {
+            #[cfg(target_os = "macos")]
+            {
+                self.window
+                    .handle
+                    .as_ref()
+                    .is_some_and(|window| crate::macos::has_sheet(window))
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                false
+            }
+        }
+    }
+
     /// 按下的修饰键变为 `state`：按下新的修饰键时收起悬停卡片，指针在语言提示卡片上或其中有
     /// 选区时保留。
     pub(in crate::app) fn modifiers_changed(&mut self, state: winit::keyboard::ModifiersState) {

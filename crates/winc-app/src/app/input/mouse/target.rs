@@ -265,6 +265,12 @@ impl App {
             _ => {}
         }
 
+        if !self.settings.open
+            && self.overlays.form_dialog.is_none()
+            && let Some(hover) = self.project_hover_at(x, y)
+        {
+            return hover;
+        }
         match self.target_at(x, y) {
             Target::WindowControl(control) => Hover::WindowControl(control),
             Target::ResizeEdge(direction) => Hover::ResizeEdge(direction),

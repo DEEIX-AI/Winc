@@ -17,6 +17,8 @@ pub enum CloseRequest {
     Quit,
     /// 关闭窗口而不退出应用（macOS）：关闭所有标签和目录，隐藏窗口。
     CloseWindow,
+    /// 关闭项目栏的一个工作区，主窗口留给其他工作区。
+    Project,
     /// 切换到另一个目录：关闭所有标签，再打开该目录。
     Switch(PathBuf),
     /// 关闭目录，回到开始页。
@@ -172,6 +174,12 @@ impl App {
     /// 相同，关闭最后一个窗口就是退出。还有别的窗口时只关闭当前窗口。开着目录的窗口与退出一样不逐个询问，未保存的内容写入备份；没开目录的窗口逐个
     /// 询问。窗口关闭后其中的终端随之结束，有程序在运行时先确认；macOS 上终端继续运行，不确认。
     fn close_window_confirmed(&mut self) {
+        if self.project_rail.is_some() {
+            self.link
+                .shared
+                .request(crate::winc::Request::CloseProjectHost);
+            return;
+        }
         if self.link.shared.others() {
             if !self.confirm_terminal_quit(CloseRequest::CloseWindow) {
                 self.request_close(CloseRequest::CloseWindow);
@@ -208,12 +216,22 @@ impl App {
 
     /// 关闭目录（项目名菜单中的「关闭目录」）：先记录它的现场，再关闭所有标签和终端，回到开始页。
     pub(in crate::app) fn close_folder(&mut self) {
+        if let Some(key) = self.link.key.filter(|_| self.project_rail.is_some()) {
+            self.project_action(crate::winc::project_rail::Command::CloseWorkspace(key));
+            return;
+        }
         if self.editor.workspace.is_none() {
             return;
         }
         self.remember_session();
         if !self.confirm_terminal_quit(CloseRequest::CloseFolder) {
             self.request_close(CloseRequest::CloseFolder);
+        }
+    }
+
+    pub(crate) fn request_remove_project(&mut self) {
+        if !self.confirm_terminal_quit(CloseRequest::Project) {
+            self.request_close(CloseRequest::Project);
         }
     }
 
@@ -243,7 +261,7 @@ impl App {
         // 已备份的文档在下次启动或再次打开原目录时恢复。没有打开目录的窗口单独关闭时逐个询问。
         let backed_up = match request {
             CloseRequest::Quit => self.back_up_for_quit(),
-            CloseRequest::CloseWindow | CloseRequest::Switch(_)
+            CloseRequest::CloseWindow | CloseRequest::Project | CloseRequest::Switch(_)
                 if self.editor.workspace.is_some() =>
             {
                 self.back_up_for_quit()
@@ -267,6 +285,7 @@ impl App {
                 }
                 CloseRequest::Quit
                 | CloseRequest::CloseWindow
+                | CloseRequest::Project
                 | CloseRequest::Switch(_)
                 | CloseRequest::CloseFolder => true,
             })
@@ -463,6 +482,18 @@ impl App {
                 self.closing.quit_requested = true;
             }
             CloseRequest::CloseWindow => self.close_window_now(),
+            CloseRequest::Project => {
+                self.stage_closed_workspace();
+                self.remove_all_tabs();
+                self.close_all_terminal_tabs();
+                self.cancel_remote();
+                self.close_folder_now();
+                self.close_settings();
+                self.leave_lsp();
+                if let Some(key) = self.link.key {
+                    self.project_action(crate::winc::project_rail::Command::Removed(key));
+                }
+            }
             CloseRequest::Switch(folder) => {
                 self.stage_closed_workspace();
                 self.remove_all_tabs();
@@ -500,6 +531,13 @@ impl App {
         self.close_settings();
         self.leave_lsp();
         self.hide_window();
+    }
+
+    pub(crate) fn hide_project_host(&mut self) {
+        self.cancel_remote();
+        self.close_window_now();
+        self.close_all_terminal_tabs();
+        self.closing.quit_requested = false;
     }
 
     /// 在移除标签之前，仅保留已确认的备份，记录现场并交还备份目录的锁。

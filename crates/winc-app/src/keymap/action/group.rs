@@ -28,6 +28,9 @@ impl Action {
             NewFile
             | OpenFile
             | OpenFolder
+            | NextProject
+            | PreviousProject
+            | JumpToProject
             | OpenProject
             | AddFolder
             | SaveProjectAs

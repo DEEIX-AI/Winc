@@ -578,7 +578,10 @@ impl App {
             return;
         }
         // 左右与侧栏、编辑区的卡片对齐：窗口两侧各留 `ISLAND_MARGIN`。
-        let (left, right) = (ISLAND_MARGIN, l.window.right() - ISLAND_MARGIN);
+        let (left, right) = (
+            l.project_rail.right() + ISLAND_MARGIN,
+            l.window.right() - ISLAND_MARGIN,
+        );
         let bottom = l.editor.bottom();
         if full {
             let top = l.top_bar.bottom();

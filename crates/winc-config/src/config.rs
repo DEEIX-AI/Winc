@@ -101,6 +101,8 @@ pub struct Config {
     ///
     /// 关闭后每次启动都显示开始页；命令行指定了目录或文件时仍然打开。
     pub restore_folder: Option<bool>,
+    /// 启动时启用项目栏，在同一窗口中切换多个工作区，默认为关。
+    pub single_window: Option<bool>,
     /// 启动或新建窗口且无可恢复的目录和标签时打开的页面，默认为开始页。
     pub startup_view: Option<StartupView>,
     /// 打开的目录是否记入最近列表，默认为是。

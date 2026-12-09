@@ -34,6 +34,8 @@ pub use wrap::wrap_text;
 pub struct Layout {
     /// 整个窗口。
     pub window: Rect,
+    /// 左侧项目栏，关闭单窗口模式时为空。
+    pub project_rail: Rect,
     /// 侧栏卡片，从窗口顶部的留白之下到状态栏。
     ///
     /// 宽度不随展开比例变化：未完全展开时左侧伸到窗口外，
@@ -129,6 +131,7 @@ impl Layout {
         picker_rows: usize,
         gutter_width: f32,
         status_height: f32,
+        rail_width: f32,
     ) -> Layout {
         let window = Rect::new(0.0, 0.0, width, height);
         let status = Rect::new(0.0, height - status_height, width, status_height);
@@ -137,10 +140,10 @@ impl Layout {
         // 取整：拖动分隔条时宽度来自鼠标位置，可能是小数。`visible_w` 已取整；若 `full_w` 不取整，
         // 两者的小数差会计入侧栏起点，拖动时整个侧栏随鼠标左右抖动。
         let full_w = panel_width
-            .min((width - 320.0).max(MIN_PANEL_WIDTH))
+            .min((width - rail_width - 320.0).max(MIN_PANEL_WIDTH))
             .round();
         let visible_w = (full_w * shown.clamp(0.0, 1.0)).round();
-        let side_x = visible_w - full_w;
+        let side_x = rail_width + visible_w - full_w;
         // 侧栏占据的一列宽 `full_w`：左侧和上方留出 `ISLAND_MARGIN`，右侧留出卡片间距的一半，
         // 其余是侧栏卡片。
         let m = ISLAND_MARGIN;
@@ -160,10 +163,10 @@ impl Layout {
         // 侧栏动画进行中（`shown` 小于 1）不显示分隔条，因此不能拖动；显示时宽 6 像素
         // （`ISLAND_GAP`）。
         let splitter_w = if shown >= 1.0 { 6.0 } else { 0.0 };
-        let splitter = Rect::new(visible_w - 3.0, 0.0, splitter_w, body_h);
+        let splitter = Rect::new(rail_width + visible_w - 3.0, 0.0, splitter_w, body_h);
 
         // 编辑区卡片从侧栏卡片右侧的间距之后开始；侧栏隐藏时与窗口左边缘相隔 `ISLAND_MARGIN`。
-        let main_x = (visible_w + ISLAND_GAP / 2.0).max(m);
+        let main_x = rail_width + (visible_w + ISLAND_GAP / 2.0).max(m);
         let main_w = (width - m - main_x).max(0.0);
         let top_bar = Rect::new(main_x, m, main_w, TOP_BAR);
 
@@ -172,7 +175,7 @@ impl Layout {
         // 侧栏展开时开关右边是视图切换图标（`view_tabs`）。
         let button_y = m + (TOP_BAR - BUTTON) / 2.0;
         let sidebar_button = Rect::new(
-            first_button_x(icons::SIDEBAR_WIDTH),
+            rail_width + first_button_x(icons::SIDEBAR_WIDTH),
             button_y,
             BUTTON,
             BUTTON,
@@ -219,6 +222,16 @@ impl Layout {
 
         Layout {
             window,
+            project_rail: if rail_width > 0.0 {
+                Rect::new(
+                    m,
+                    TOP_BAR_END,
+                    rail_width - m,
+                    (body_h - TOP_BAR_END).max(0.0),
+                )
+            } else {
+                Rect::default()
+            },
             sidebar,
             sidebar_header,
             tree,
@@ -256,6 +269,10 @@ impl Layout {
     /// 返回缩略图容纳的显示行数，包含底部部分可见的一行。
     pub fn minimap_visible_rows(&self) -> usize {
         (self.minimap.h / self.minimap_row_height).ceil() as usize
+    }
+
+    pub(crate) fn sidebar_visible(&self) -> bool {
+        self.sidebar.right() > self.project_rail.right()
     }
 }
 

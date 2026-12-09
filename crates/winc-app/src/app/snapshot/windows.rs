@@ -24,6 +24,261 @@ fn two_windows(
 }
 
 #[test]
+#[cfg(unix)]
+fn project_switching_keeps_the_renderer_tabs_and_terminal_in_their_respective_lifetimes() {
+    use crate::winc::project_rail::Command as Project;
+
+    let first = search_folder("project-rail-first");
+    let second = search_folder("project-rail-second");
+    let mut app = app_with(&first, false);
+    app.open_path(&first.join("src/main.rs"));
+    app.config.single_window = Some(true);
+    app.run(Command::Insert("unsaved".into()));
+    super::terminal::show_terminal(&mut app, "still running");
+    let terminal = app.terminal.tab().unwrap().id;
+    let document = app.editor.active().unwrap().id;
+    let mut winc = Winc::new(
+        None,
+        Some(crate::winc::Template {
+            config_path: None,
+            state_path: None,
+            backup_root: None,
+            themes: Arc::clone(&app.themes),
+        }),
+    );
+    let a = winc.add_detached(app);
+    winc.start_project_rail(a, &[], None, true, &[]);
+    paint_once(winc.app(a));
+    assert!(winc.app(a).layout.project_rail.w > 0.0);
+
+    winc.app(a).open_folder(&second);
+    winc.project_requests_for_test();
+    let b = winc.keys()[1];
+    assert!(winc.app(a).frame.renderer.is_none());
+    assert!(winc.app(b).frame.renderer.is_some());
+    assert_eq!(winc.app(b).editor.root(), Some(second.as_path()));
+    assert!(winc.app(b).terminal.tab().is_none());
+
+    // A delayed open response goes to A while B remains attached to the renderer.
+    let late = first.join("a.txt");
+    std::fs::write(&late, "late").unwrap();
+    winc.deliver_project_event_for_test(a, UserEvent::Picked(Pick::Open, Some(late.clone())));
+    assert!(
+        winc.app(a)
+            .editor
+            .documents
+            .iter()
+            .any(|doc| doc.path.as_deref() == Some(late.as_path()))
+    );
+    assert!(
+        winc.app(b)
+            .editor
+            .documents
+            .iter()
+            .all(|doc| doc.path.as_deref() != Some(late.as_path()))
+    );
+
+    winc.app(b).project_action(Project::Step(false));
+    winc.project_requests_for_test();
+    assert!(winc.app(b).frame.renderer.is_none());
+    let app = winc.app(a);
+    assert_eq!(app.terminal.tab().unwrap().id, terminal);
+    assert!(app.editor.document(document).unwrap().is_dirty());
+    assert_eq!(app.project_rail.as_ref().unwrap().selected, Some(0));
+    paint_once(app);
+    let rail = app.layout.project_rail;
+    right_click(app, (rail.x + 20.0, rail.y + 20.0));
+    assert!(menu_commands(app).contains(&(MenuCommand::ProjectRailRemove, true)));
+    let _ = std::fs::remove_dir_all(&first);
+    let _ = std::fs::remove_dir_all(&second);
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires the built winc-pty helper"]
+fn a_project_shell_keeps_running_while_its_workspace_is_inactive() {
+    use crate::winc::project_rail::Command as Project;
+    use std::time::{Duration, Instant};
+
+    let first = search_folder("project-rail-live-a");
+    let second = search_folder("project-rail-live-b");
+    let mut app = app_with(&first, false);
+    app.config.single_window = Some(true);
+    app.config.terminal_enabled = Some(true);
+    app.toggle_terminal();
+    assert!(app.terminal.error.is_none(), "{:?}", app.terminal.error);
+    let mut winc = Winc::new(
+        None,
+        Some(crate::winc::Template {
+            config_path: None,
+            state_path: None,
+            backup_root: None,
+            themes: Arc::clone(&app.themes),
+        }),
+    );
+    let a = winc.add_detached(app);
+    winc.start_project_rail(a, &[], None, true, &[]);
+    let wait = |winc: &mut Winc, done: &dyn Fn(&App) -> bool| {
+        let until = Instant::now() + Duration::from_secs(15);
+        loop {
+            let app = winc.app(a);
+            app.poll_terminal();
+            if app.frame.renderer.is_some() {
+                paint(app);
+                app.after_terminal_frame();
+            }
+            if done(app) {
+                break;
+            }
+            assert!(
+                Instant::now() < until,
+                "terminal did not deliver its output: {:?}",
+                app.terminal.tab().map(|tab| tab
+                    .rows
+                    .iter()
+                    .map(winc_pty::Line::trimmed)
+                    .collect::<Vec<_>>())
+            );
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    };
+    wait(&mut winc, &|app| app.terminal.tab().is_some());
+    let app = winc.app(a);
+    app.terminal_input(b"railvar=alive; sleep 1; printf 'rail-%s\\n' \"$railvar\"\r".to_vec());
+    app.open_folder(&second);
+    winc.project_requests_for_test();
+    let b = winc.keys()[1];
+    assert!(winc.app(a).frame.renderer.is_none());
+    wait(&mut winc, &|app| {
+        app.terminal
+            .tab()
+            .unwrap()
+            .rows
+            .iter()
+            .any(|line| line.trimmed() == "rail-alive")
+    });
+    winc.app(b).project_action(Project::Step(false));
+    winc.project_requests_for_test();
+    assert!(winc.app(a).frame.renderer.is_some());
+    assert!(winc.app(a).terminal.tab().unwrap().ended.is_none());
+    winc.app(a).terminal_input(b"exit\r".to_vec());
+    wait(&mut winc, &|app| {
+        app.terminal.tab().is_none_or(|tab| tab.ended.is_some())
+    });
+    let _ = std::fs::remove_dir_all(&first);
+    let _ = std::fs::remove_dir_all(&second);
+}
+
+#[test]
+fn rail_restores_order_and_keeps_unopened_ssh_entries_without_connecting() {
+    let folder = search_folder("project-rail-state");
+    let missing = folder.join("missing");
+    let remote = winc_backend::virtual_path(
+        &winc_backend::Target::new("unused.example").unwrap(),
+        b"/work",
+    );
+    let path = folder.join("state.json");
+    let entry = |path, name| winc_config::ProjectEntry {
+        path,
+        name,
+        label: None,
+    };
+    let mut app = blank_app(false);
+    app.config.single_window = Some(true);
+    app.state.project_rail = winc_config::ProjectRail {
+        entries: vec![
+            entry(remote.clone(), Some("Remote".into())),
+            entry(missing.clone(), None),
+            entry(folder.clone(), None),
+        ],
+        active: Some(folder.clone()),
+    };
+    let mut winc = Winc::new(
+        None,
+        Some(crate::winc::Template {
+            config_path: None,
+            state_path: Some(path.clone()),
+            backup_root: None,
+            themes: Arc::clone(&app.themes),
+        }),
+    );
+    let key = winc.add_detached(app);
+    winc.start_project_rail(key, &[], None, true, &[]);
+    winc.project_requests_for_test();
+    assert_eq!(winc.keys(), [key]);
+    assert_eq!(winc.app(key).editor.root(), Some(folder.as_path()));
+    assert_eq!(
+        winc.app(key).project_rail.as_ref().unwrap().items[0].connected,
+        Some(false)
+    );
+
+    use crate::winc::project_rail::Command as Project;
+    winc.app(key).project_action(Project::Move(2, false));
+    winc.app(key)
+        .project_action(Project::Label(folder.clone(), "AA".into()));
+    winc.project_requests_for_test();
+    winc_config::state_writer::flush();
+    let saved = State::load_from(&path).project_rail;
+    assert_eq!(saved.active.as_ref(), Some(&folder));
+    assert_eq!(saved.entries[0].path, remote);
+    assert_eq!(saved.entries[1].path, folder);
+    assert_eq!(saved.entries[1].label.as_deref(), Some("AA"));
+    assert_eq!(saved.entries[2].path, missing);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_project_file_keeps_its_own_workspace_and_removal_can_be_cancelled() {
+    let root = search_folder("project-rail-identity");
+    let alias = root.join("alias");
+    std::os::unix::fs::symlink(&root, &alias).unwrap();
+    let project = root.join("team.winc-project");
+    winc_config::write_project(&project, std::slice::from_ref(&root)).unwrap();
+    let mut app = app_with(&root, false);
+    app.config.single_window = Some(true);
+    app.config.hot_exit = Some(false);
+    let mut winc = Winc::new(
+        None,
+        Some(crate::winc::Template {
+            config_path: None,
+            state_path: None,
+            backup_root: None,
+            themes: Arc::clone(&app.themes),
+        }),
+    );
+    let bare = winc.add_detached(app);
+    winc.start_project_rail(bare, &[], None, true, &[]);
+    winc.app(bare).open_folder(&alias);
+    winc.project_requests_for_test();
+    assert_eq!(winc.keys(), [bare]);
+
+    winc.app(bare).open_folder(&project);
+    winc.project_requests_for_test();
+    let named = winc.keys()[1];
+    assert_eq!(winc.app(named).session_key(), Some(project.clone()));
+    assert_eq!(winc.app(bare).session_key(), Some(root.clone()));
+    winc.app(named).new_file();
+    winc.app(named).run(Command::Insert("draft".into()));
+    winc.app(named).close_folder();
+    winc.project_requests_for_test();
+    assert!(winc.app(named).closing.prompt.is_some());
+    winc.app(named).answer_save_prompt(SaveChoice::Cancel);
+    winc.project_requests_for_test();
+    assert_eq!(winc.keys(), [bare, named]);
+    assert!(winc.app(named).editor.active().unwrap().is_dirty());
+
+    winc.app(named).close_folder();
+    winc.project_requests_for_test();
+    winc.app(named).answer_save_prompt(SaveChoice::Discard);
+    winc.project_requests_for_test();
+    assert_eq!(winc.keys(), [bare]);
+    assert!(winc.app(bare).frame.renderer.is_some());
+    assert_eq!(winc.app(bare).project_rail.as_ref().unwrap().items.len(), 1);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn closing_one_of_two_windows_drops_it_and_the_last_one_stays_hidden() {
     let (mut winc, a, b, dir) = two_windows("windows-close");
     winc.app(b).request_close_window();

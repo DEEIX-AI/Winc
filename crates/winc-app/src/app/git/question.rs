@@ -115,6 +115,23 @@ impl QuestionView {
         }
     }
 
+    pub(super) fn rename_project_rail(label: bool) -> Self {
+        let mut view = Self::rename_group();
+        view.title = if label {
+            t!("project-rail-label")
+        } else {
+            t!("project-rail-rename")
+        }
+        .to_owned();
+        if label {
+            view.inputs[0] = QuestionInput {
+                label: t!("project-rail-short-label"),
+                placeholder: t!("project-rail-label-placeholder"),
+            };
+        }
+        view
+    }
+
     /// 返回「按路径筛选」对话框的内容：一个输入框。
     pub(super) fn log_path() -> Self {
         Self {

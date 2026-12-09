@@ -85,6 +85,7 @@ impl Setting {
             | Setting::QuitOnLastWindowClose
             | Setting::CloseWhenEmpty
             | Setting::RestoreFolder
+            | Setting::SingleWindow
             | Setting::RecordRecentFolders
             | Setting::RecordRecentFiles
             | Setting::DetectLanguageOnPaste

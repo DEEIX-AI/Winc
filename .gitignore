@@ -3,6 +3,9 @@ samples/
 .DS_Store
 release/out/
 docs/
+!/docs/
+/docs/*
+!/docs/adr/
 .idea/
 .devin/
 .claude/

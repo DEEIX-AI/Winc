@@ -282,6 +282,22 @@ pub(crate) fn prepare_restore(
     Prepared { lock, saved, files }
 }
 
+/// 将旧版本按主目录保存的草稿迁到项目文件的备份目录。调用方确认主目录没有独立会话。
+pub(in crate::app) fn migrate_project_backups(root: &Path, folder: &Path, project: &Path) {
+    let from = Backups::new(root, Some(folder));
+    let to = Backups::new(root, Some(project));
+    if winc_backend::fs::exists(to.dir()) || !winc_backend::fs::is_dir(from.dir()) {
+        return;
+    }
+    if let (Some(_source), Some(_target)) = (from.lock(), to.lock())
+        && !winc_backend::fs::exists(to.dir())
+        && let Err(error) = winc_backend::fs::rename(from.dir(), to.dir())
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!("winc: 无法迁移项目草稿：{error}");
+    }
+}
+
 /// 按上次的现场恢复标签，并把备份中未保存的内容放回文档；就在调用的线程上读磁盘。
 ///
 /// 界面线程上换目录时把读交给后台（[`prepare_restore`]），读好后调用 [`restore_prepared`]。
@@ -471,7 +487,7 @@ impl App {
     /// `None`，该目录暂不备份；之后每次到写备份的时刻再试一次，对方退出后由本进程接手。
     /// 加锁要建目录、打开锁文件，只在真正要写备份时调用。
     fn backups(&mut self) -> Option<Backups> {
-        let backups = Backups::new(self.backup.root.as_deref()?, self.editor.root());
+        let backups = Backups::new(self.backup.root.as_deref()?, self.session_path());
         match &self.backup.lock {
             Some((dir, held)) if dir == backups.dir() => {
                 if held.is_none()
@@ -676,7 +692,7 @@ impl App {
         let Some(root) = self.backup.root.as_deref() else {
             return false;
         };
-        let backups = Backups::new(root, self.editor.root());
+        let backups = Backups::new(root, self.session_path());
         let mut tracked = 0;
         let changed = self.editor.documents.iter().any(|doc| {
             let wanted = Backups::wanted(doc);

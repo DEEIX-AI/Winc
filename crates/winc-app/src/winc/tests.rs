@@ -35,6 +35,35 @@ impl Winc {
         self.settle()
     }
 
+    pub(crate) fn project_requests_for_test(&mut self) {
+        loop {
+            let (requests, _) = self.settle();
+            if requests.is_empty() {
+                return;
+            }
+            for request in requests {
+                match request {
+                    Request::OpenProject(path) => {
+                        self.open_project(&path, None);
+                    }
+                    Request::ProjectConnected(from, path, files) => {
+                        self.project_connected(from, path, files);
+                    }
+                    Request::Project(command) => self.project_command(command),
+                    Request::CloseProjectHost => self.close_project_host(),
+                    _ => panic!("unexpected request: {request:?}"),
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn deliver_project_event_for_test(&mut self, to: WindowKey, event: UserEvent) {
+        if let Some(app) = self.recipient(Recipient::Window(to)) {
+            app.handle_project_event_for_test(event);
+        }
+    }
+
     /// 测试用：返回打开 `targets` 的窗口，语义见 `window_for`。
     pub(crate) fn window_for_test(
         &mut self,

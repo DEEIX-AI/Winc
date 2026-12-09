@@ -5,6 +5,7 @@
 //! 送回的按发出它的窗口（[`WindowKey`]），属于整个应用的事件交给当前窗口。每处理完一个事件，
 //! 本层统一办理跨窗口的事情：新建窗口、切到前台（[`Request`]）、同步设置、去掉关掉的窗口。
 
+pub(crate) mod project_rail;
 mod quit;
 mod theme_watch;
 
@@ -41,6 +42,9 @@ pub struct WindowKey(u32);
 pub enum Recipient {
     /// 发出它的那个窗口。
     Window(WindowKey),
+    /// 主窗口的原生回调，交给当前附着在窗口上的工作区。
+    #[cfg(target_os = "macos")]
+    ProjectHost,
     /// 当前窗口：菜单栏、⌘Q、程序坞这些属于整个应用的。
     Active,
 }
@@ -84,12 +88,29 @@ impl WindowProxy {
             inner: self.inner.clone(),
         }
     }
+
+    /// 原生窗口的回调随项目栏的选择切换，后台任务继续使用原代理。
+    #[cfg(target_os = "macos")]
+    pub(crate) fn project_host(&self) -> Self {
+        Self {
+            to: Recipient::ProjectHost,
+            inner: self.inner.clone(),
+        }
+    }
 }
 
 /// 窗口要本层代做的事：新建窗口、切换到其他窗口等窗口自身无法完成的操作，先记录下来，
 /// 由 [`Winc`] 在处理完当前事件后执行。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
+    /// 在主窗口的项目栏中打开一个目录及其附带的文件。
+    OpenProject(PathBuf),
+    /// SSH 已解析工作区及待打开的文件。
+    ProjectConnected(WindowKey, PathBuf, Vec<Target>),
+    /// 操作项目栏。
+    Project(project_rail::Command),
+    /// 关闭整个项目栏窗口。
+    CloseProjectHost,
     /// 新建一个窗口；带目录时在里面打开它，目录已经开在某个窗口里时切到那个窗口。
     NewWindow(Option<PathBuf>),
     /// 新建一个窗口并在其中打开指定文件。
@@ -398,6 +419,7 @@ struct Slot {
 
 /// 整个应用：所有窗口，和当前是哪个（最近获得焦点或按下鼠标的）。
 pub struct Winc {
+    rail: Option<project_rail::Rail>,
     /// 事件循环的代理；测试中没有事件循环，为 `None`。
     proxy: Option<EventLoopProxy<Envelope>>,
     /// 所有窗口，以及本层为它们记下的东西。
@@ -437,6 +459,7 @@ impl Winc {
     /// 窗口用的（没有时不能新建窗口）。
     pub fn new(proxy: Option<EventLoopProxy<Envelope>>, template: Option<Template>) -> Winc {
         Winc {
+            rail: None,
             proxy,
             windows: Vec::new(),
             active: None,
@@ -486,6 +509,14 @@ impl Winc {
     /// 第一个窗口在开始页上时（上次的当前窗口没开目录），第一个目录就开在它里面，不多留一个空
     /// 窗口。新窗口在事件循环开始以后建。
     pub fn restore_windows(&mut self, folders: &[PathBuf]) {
+        if self.rail.is_some() {
+            for folder in folders.iter().filter(|path| {
+                winc_backend::fs::is_dir(path) || crate::app::workspace::project::is_project(path)
+            }) {
+                self.shared.request(Request::RestoreWindow(folder.clone()));
+            }
+            return;
+        }
         let Some(slot) = self.windows.first_mut() else {
             return;
         };
@@ -562,6 +593,8 @@ impl Winc {
     fn recipient(&mut self, to: Recipient) -> Option<&mut App> {
         let key = match to {
             Recipient::Window(key) => key,
+            #[cfg(target_os = "macos")]
+            Recipient::ProjectHost => self.rail.as_ref()?.front,
             Recipient::Active => self.active_key()?,
         };
         self.by_key(key)
@@ -598,6 +631,7 @@ impl Winc {
         }
         let exit = self.advance_quit();
         self.refresh_shared();
+        self.sync_project_rail();
         // 菜单栏的命令菜单随当前窗口的键位、语言和模块开关变化，菜单项的快捷键让出当前窗口
         // 中组合键即将按下的按键。
         #[cfg(target_os = "macos")]
@@ -708,14 +742,25 @@ impl Winc {
         if self.windows.iter().all(|slot| slot.app.window.hidden) {
             return;
         }
-        self.windows.retain(|slot| !slot.app.window.hidden);
+        let front = self.rail.as_ref().map(|rail| rail.front);
+        self.windows
+            .retain(|slot| Some(slot.key) == front || !slot.app.window.hidden);
     }
 
     /// 刷新共用的状态里各窗口的目录、已打开文档的路径和窗口个数。
     ///
     /// 每个事件之后都调用（包括鼠标移动），目录没变时不重建列表。
     fn refresh_shared(&mut self) {
-        self.shared.count.set(self.windows.len());
+        let count = self.rail.as_ref().map_or(self.windows.len(), |rail| {
+            self.windows
+                .iter()
+                .filter(|slot| {
+                    !slot.app.window.hidden && (slot.key == rail.front || !rail.contains(slot.key))
+                })
+                .count()
+                .max(1)
+        });
+        self.shared.count.set(count);
         let windows =
             || (self.windows.iter()).filter_map(|slot| Some((slot.key, slot.app.system_window()?)));
         let same = {
@@ -804,6 +849,14 @@ impl Winc {
             }
             for request in requests {
                 match request {
+                    Request::OpenProject(path) => {
+                        self.open_project(&path, None);
+                    }
+                    Request::ProjectConnected(from, path, files) => {
+                        self.project_connected(from, path, files);
+                    }
+                    Request::Project(command) => self.project_command(command),
+                    Request::CloseProjectHost => self.close_project_host(),
                     Request::NewWindow(folder) => {
                         self.new_window(event_loop, folder, None, true);
                     }
@@ -828,6 +881,9 @@ impl Winc {
                         self.new_window(event_loop, Some(folder), None, false);
                     }
                     Request::Focus(key, token) => {
+                        if !self.focus_project_if_needed(key) {
+                            continue;
+                        }
                         if let Some(app) = self.by_key(key) {
                             if token.is_some() {
                                 app.set_activation(token);
@@ -929,6 +985,9 @@ impl Winc {
         let Some(key) = key else {
             return;
         };
+        if !self.focus_project_if_needed(key) {
+            return;
+        }
         self.activate(key);
         if let Some(app) = self.by_key(key) {
             app.set_activation(token);
@@ -973,17 +1032,42 @@ impl Winc {
         }
         let rights = diffs.iter().map(|diff| Target::path(diff.right.clone()));
         let chosen: Vec<Target> = targets.iter().cloned().chain(rights).collect();
-        let key = match self.window_for(&chosen) {
-            Ok(key) => key,
-            Err(folder) => {
-                self.new_window(event_loop, folder, token.take(), true);
-                self.active_key()?
+        let folders = |path: &Path| {
+            crate::app::workspace::project::is_project(path) || winc_backend::fs::is_dir(path)
+        };
+        let mut projects = targets.iter().filter(|target| folders(&target.path));
+        let project = self.rail.as_ref().and_then(|_| projects.next());
+        let key = if let Some(project) = project {
+            self.project_index(&project.path)?;
+            for other in projects {
+                self.project_index(&other.path);
+            }
+            self.open_project(&project.path, token.take())?
+        } else {
+            match self.window_for(&chosen) {
+                Ok(key) => key,
+                Err(folder) => {
+                    self.new_window(event_loop, folder, token.take(), true);
+                    self.active_key()?
+                }
             }
         };
+        if !self.focus_project_if_needed(key) {
+            return None;
+        }
         self.activate(key);
         if let Some(app) = self.by_key(key) {
             app.set_activation(token);
-            app.open_files(targets);
+            if project.is_some() {
+                let files = targets
+                    .iter()
+                    .filter(|target| !folders(&target.path))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                app.open_project_files(&files);
+            } else {
+                app.open_files(targets);
+            }
             app.open_diffs(diffs);
             app.start_merges(merges);
         }
@@ -1000,6 +1084,18 @@ impl Winc {
         open: crate::cli::RemoteOpen,
         mut token: Option<String>,
     ) {
+        if self.rail.is_some() {
+            let requested = open.folder.clone();
+            if let Some(key) = self
+                .project_index(&requested)
+                .and_then(|index| self.select_project(index, false))
+                && let Some(app) = self.by_key(key)
+            {
+                app.set_activation(token);
+                app.open_remote(open);
+            }
+            return;
+        }
         let found = self.shared.window_with(&open.folder, None);
         let key = match found.or_else(|| self.blank_window()) {
             Some(key) => key,
@@ -1117,6 +1213,10 @@ impl Winc {
             .as_ref()
             .and_then(|f| self.shared.window_with(f, None))
         {
+            if !self.focus_project_if_needed(key) {
+                return None;
+            }
+            self.activate(key);
             if let Some(app) = self.by_key(key) {
                 app.set_activation(token);
                 app.raise();
@@ -1137,7 +1237,9 @@ impl Winc {
         let hidden = self
             .windows
             .iter()
-            .find(|s| s.app.window.hidden)
+            .find(|s| {
+                s.app.window.hidden && self.rail.as_ref().is_none_or(|rail| !rail.contains(s.key))
+            })
             .map(|s| s.key);
         if let Some(key) = hidden {
             if let Some(app) = self.by_key(key) {
@@ -1164,6 +1266,27 @@ impl Winc {
             Some((app.config.clone(), from, Some(app.fonts())))
         });
         let (config, cascade, fonts) = from.unwrap_or_default();
+        let key = self.create_app(config, fonts, template)?;
+        self.activate(key);
+        let app = self.by_key(key)?;
+        app.opening.cascade = cascade;
+        app.opening.fullscreen = fullscreen;
+        match &folder {
+            Some(folder) => app.open_folder_now(folder),
+            None => app.show_startup_view(),
+        }
+        app.set_activation(token);
+        app.resumed(event_loop);
+        self.refresh_shared();
+        Some(key)
+    }
+
+    fn create_app(
+        &mut self,
+        config: winc_config::Config,
+        fonts: Option<FontSystem>,
+        template: Template,
+    ) -> Option<WindowKey> {
         // 同一进程中新开的窗口复用来源窗口的字体和字形缓存，两者配置相同，无需重新加载。
         let fonts = match fonts.map_or_else(|| FontSystem::new(&font_set(&config)), Ok) {
             Ok(fonts) => fonts,
@@ -1194,18 +1317,7 @@ impl Winc {
         app.apply_preview_state();
         app.store.state_path = template.state_path;
         app.backup.root = template.backup_root;
-        app.opening.cascade = cascade;
-        app.opening.fullscreen = fullscreen;
         self.add(key, app);
-        self.activate(key);
-        let app = self.by_key(key)?;
-        match &folder {
-            Some(folder) => app.open_folder_now(folder),
-            None => app.show_startup_view(),
-        }
-        app.set_activation(token);
-        app.resumed(event_loop);
-        self.refresh_shared();
         Some(key)
     }
 
@@ -1262,6 +1374,15 @@ impl ApplicationHandler<Envelope> for Winc {
             UserEvent::RemoteShells => {
                 for slot in &mut self.windows {
                     slot.app.user_event(event_loop, UserEvent::RemoteShells);
+                }
+            }
+            UserEvent::RemoteClosed(target) if self.rail.is_some() => {
+                // 连接按主机共用。发起连接的工作区可能已经移除。
+                for slot in &mut self.windows {
+                    if slot.app.system_window().is_some() {
+                        slot.app
+                            .user_event(event_loop, UserEvent::RemoteClosed(target.clone()));
+                    }
                 }
             }
             // 设置是各窗口同步的，看哪个窗口都一样。

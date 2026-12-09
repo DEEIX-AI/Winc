@@ -96,6 +96,14 @@ pub enum MenuButton {
 /// 菜单中的一条命令。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuCommand {
+    ProjectRailLocal,
+    ProjectRailRemote,
+    ProjectRailRename,
+    ProjectRailLabel,
+    ProjectRailUp,
+    ProjectRailDown,
+    ProjectRailRemove,
+    ProjectRailSelect(usize),
     NewFile,
     NewFolder,
     /// 把一个目录加为窗口的附加目录。
@@ -743,6 +751,14 @@ impl MenuCommand {
             MenuCommand::AddFolder => t!("cmd-add-folder"),
             MenuCommand::RemoveFolder => t!("menu-remove-folder"),
             MenuCommand::RenameGroup => t!("menu-rename-group"),
+            MenuCommand::ProjectRailLocal => t!("project-rail-local"),
+            MenuCommand::ProjectRailRemote => t!("project-rail-ssh"),
+            MenuCommand::ProjectRailRename => t!("project-rail-rename"),
+            MenuCommand::ProjectRailLabel => t!("project-rail-label"),
+            MenuCommand::ProjectRailUp => t!("project-rail-up"),
+            MenuCommand::ProjectRailDown => t!("project-rail-down"),
+            MenuCommand::ProjectRailRemove => t!("project-rail-remove"),
+            MenuCommand::ProjectRailSelect(_) => "",
             MenuCommand::RenameRecent => t!("menu-recent-rename"),
             MenuCommand::OpenRecentEntry(false) => t!("common-open"),
             MenuCommand::OpenRecentEntry(true) => t!("menu-open-in-new-window"),
@@ -1288,6 +1304,9 @@ impl MarkdownMenuLink {
 /// 菜单所作用的目标：右键点击的位置，或弹出菜单的按钮。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuTarget {
+    ProjectRailAdd,
+    ProjectRailEntry(usize),
+    ProjectRailJump,
     /// 辅助栏标签栏上的一个辅助标签。
     AuxTab(crate::app::AuxTab),
     /// 文件树下方大纲的标题行。

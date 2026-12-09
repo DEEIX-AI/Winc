@@ -419,6 +419,7 @@ impl App {
             0
         };
         let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
+        let previous_rail_height = self.layout.project_rail.h;
         self.layout = Layout::compute(
             w,
             h,
@@ -428,7 +429,13 @@ impl App {
             picker_rows,
             self.gutter_width(),
             status_height,
+            self.project_rail
+                .as_ref()
+                .map_or(0.0, |_| crate::app::project_rail::WIDTH),
         );
+        if previous_rail_height != self.layout.project_rail.h {
+            self.reveal_active_project();
+        }
         // 缩略图的行高取整到物理像素，行与行之间不出现半个像素的接缝；至少两个物理像素，微缩
         // 字形才有笔画可见。
         self.layout.minimap_row_height = (MINIMAP_ROW * scale).floor().max(2.0) / scale;

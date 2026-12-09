@@ -124,6 +124,7 @@ impl SettingsPage {
                         t!("settings-group-launch"),
                         vec![
                             S::RestoreFolder,
+                            S::SingleWindow,
                             S::StartupView,
                             S::RestoreWindow,
                             S::OpenFilesInNewWindow,
@@ -550,6 +551,7 @@ impl Setting {
         match self {
             S::Language
             | S::RestoreFolder
+            | S::SingleWindow
             | S::StartupView
             | S::RestoreWindow
             | S::OpenFilesInNewWindow

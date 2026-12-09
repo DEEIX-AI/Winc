@@ -90,6 +90,7 @@ impl App {
             .workspace
             .as_ref()?
             .project()
+            .or(self.rail_project_file.as_deref())
             .or_else(|| self.editor.root())
     }
 
@@ -212,7 +213,7 @@ impl App {
 
     /// 打开项目文件 `file`：远端的文件先在后台连接并读取，其余同 [`Self::open_folder`]。
     pub(in crate::app) fn open_project_file(&mut self, file: &Path) {
-        if !self.reopen_remote(file) {
+        if !self.request_project_open(file) && !self.reopen_remote(file) {
             self.open_folder(file);
         }
     }

@@ -874,6 +874,10 @@ impl App {
         true
     }
 
+    pub(crate) fn project_connecting(&self) -> bool {
+        self.remote.connecting.is_some()
+    }
+
     /// 是否为远端主机的窗口：开着远端主机上的目录，或没有目录、正在连接远端主机。
     pub(crate) fn is_remote_window(&self) -> bool {
         match self.editor.root() {
@@ -1056,6 +1060,14 @@ impl App {
                 // 与本机最近列表中找不到的目录相同：移出最近列表；连接保留，从最近一级上级目录
                 // 开始选择别的目录。
                 self.remote.lost = false;
+                if self.project_rail.is_some() {
+                    let path = winc_editor::display_path(&wanted, None);
+                    self.notify(
+                        NoticeKind::Error,
+                        t!("workspace-folder-missing", path = path),
+                    );
+                    return;
+                }
                 if self.state.recent.contains(&wanted) {
                     self.forget_missing_recent(&wanted);
                 } else {
@@ -1083,6 +1095,10 @@ impl App {
                 self.remote.lost = false;
                 let file = project.file.clone();
                 *self.link.shared.remote_project.borrow_mut() = Some(project);
+                let targets = files.as_ref().map_or(&[][..], |(_, files)| files);
+                if self.rail_connected(&file, targets.to_vec()) {
+                    return;
+                }
                 self.open_folder(&file);
                 if let Some((_, files)) = files {
                     self.open_files(&files);
@@ -1095,6 +1111,16 @@ impl App {
                     // 重新连接到已打开的目录：按窗口重新获得焦点处理，重读文件树和文档。
                     self.check_disk();
                 } else {
+                    if self.remote.after == After::Open && self.project_rail.is_some() {
+                        let project = self.remote.project.take();
+                        let path = project.as_deref().unwrap_or(&folder);
+                        let targets = files.as_ref().map_or_else(Vec::new, |(wanted, files)| {
+                            rebase(files, wanted, &folder)
+                        });
+                        if self.rail_connected(path, targets) {
+                            return;
+                        }
+                    }
                     self.open_folder(&folder);
                 }
                 if let Some((wanted, files)) = files {

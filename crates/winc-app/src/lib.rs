@@ -237,12 +237,22 @@ pub fn run() {
     // 项目文件打开（见 `App::open_folder_now`）。只给出文件、文件在上次退出时开着的某个目录里
     // 时同样恢复，恢复的是那个目录（见 `launch_home`），文件开在其中；不在其中时恢复上次没有
     // 打开目录的窗口中的标签（见 `standalone_at_launch`）。
-    let home = launch_home(&state, &args);
-    let standalone = (home.is_none())
+    let rail_mode = !args.one_off() && !bench.silent() && config.single_window == Some(true);
+    let restore_rail = rail_mode
+        && config.restore_folder != Some(false)
+        && args.targets.is_empty()
+        && args.diffs.is_empty()
+        && !state.project_rail.entries.is_empty();
+    let home = (!restore_rail)
+        .then(|| launch_home(&state, &args))
+        .flatten();
+    let standalone = (home.is_none() && !restore_rail)
         .then(|| standalone_at_launch(&state, &config, &args, &editor, &opened))
         .flatten();
-    let restore =
-        (args.targets.is_empty() || home.is_some()) && !args.one_off() && standalone.is_none();
+    let restore = (args.targets.is_empty() || home.is_some())
+        && !args.one_off()
+        && standalone.is_none()
+        && !restore_rail;
     let last = home.as_deref().or(state.last.as_deref());
     let last_project = last
         .filter(|last| restore && app::workspace::project::is_project(last))
@@ -407,7 +417,8 @@ pub fn run() {
         match cli::remote_open(&args.targets) {
             Some(open) => app.open_remote(open),
             None if args.targets.is_empty() => {
-                let reconnecting = !restored_standalone && app.restore_remote_folder();
+                let reconnecting =
+                    !restore_rail && !restored_standalone && app.restore_remote_folder();
                 if !reconnecting && args.diffs.is_empty() {
                     app.show_startup_view();
                 }
@@ -418,7 +429,25 @@ pub fn run() {
         app.start_merges(&args.merges);
     }
 
+    let pending = if rail_mode && app.project_connecting() {
+        cli::remote_open(&args.targets)
+            .map(|open| open.folder)
+            .or_else(|| app.state.last.clone())
+    } else {
+        None
+    };
     winc.add(key, app);
+    let others = if rail_mode {
+        winc.start_project_rail(
+            key,
+            &others,
+            pending,
+            args.targets.is_empty() && args.diffs.is_empty(),
+            if args.add { &[] } else { &args.targets },
+        )
+    } else {
+        others
+    };
     winc.restore_windows(&others);
     // 指定了 `--new-instance` 的进程不接收之后启动的 winc 交来的目录和文件，这些仍交给原来
     // 运行着的 winc。

@@ -59,6 +59,9 @@ impl App {
     /// `path` 可以是项目文件（见 [`super::project`]），按其第一个目录判断；该目录位于未连接的
     /// 远端主机时先连接，再打开项目。
     pub(in crate::app) fn open_folder(&mut self, path: &Path) {
+        if self.request_project_open(path) {
+            return;
+        }
         let Some((root, project)) = self.folder_target(path) else {
             return;
         };
@@ -168,6 +171,9 @@ impl App {
     ///
     /// `path` 为项目文件时打开项目；其第一个目录已在当前窗口打开时就地载入项目。
     pub(in crate::app) fn switch_folder(&mut self, path: &Path) {
+        if self.request_project_open(path) {
+            return;
+        }
         let Some((folder, project)) = self.folder_target(path) else {
             return;
         };
@@ -247,6 +253,11 @@ impl App {
         if let Some(project) = &project {
             self.load_project(project);
         }
+        if self.project_rail.is_some()
+            || (self.link.key.is_none() && self.config.single_window == Some(true))
+        {
+            self.rail_project_file = project.as_ref().map(|project| project.file.clone());
+        }
         // 同一目录以前按真实路径记下的现场和最近列表中的位置，改到打开时的写法下；须在记下
         // 这次打开（`folder_opened`）之前，否则新写法已有一份空现场。
         let links = self.editor.folder_links();
@@ -288,9 +299,17 @@ impl App {
         // 备份和各标签的文件在后台读：要等备份锁，目录可能在很慢的磁盘上。
         self.disk.restoring = Some(root.clone());
         let backups = self.backup.root.clone();
+        let backup_key = self.session_key().unwrap_or_else(|| root.clone());
+        let migrate = backup_key != root
+            && session.is_some()
+            && self.state.session_for(&root).is_none()
+            && self.link.shared.window_with(&root, self.link.key).is_none();
         let slot = Arc::clone(&self.disk.prepared);
         self.spawn_blocking_then(UserEvent::TabsPrepared, move || {
-            let prepared = prepare_restore(Some(&root), session.as_ref(), backups.as_deref());
+            if let Some(backups) = backups.as_deref().filter(|_| migrate) {
+                crate::app::lifecycle::backup::migrate_project_backups(backups, &root, &backup_key);
+            }
+            let prepared = prepare_restore(Some(&backup_key), session.as_ref(), backups.as_deref());
             let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
             slot.push((root, session, prepared));
         });
@@ -401,6 +420,7 @@ impl App {
             });
         }
         self.editor.workspace = None;
+        self.rail_project_file = None;
         self.disk.restoring = None;
         // 标签都关了，没有要备份的：放开这个目录的备份锁（见 `release_folder_lock`）。
         self.release_folder_lock();
@@ -840,6 +860,9 @@ impl App {
 
     /// 打开指定的最近目录或项目，缺失时更新最近列表。
     pub(in crate::app) fn open_recent_folder(&mut self, folder: &Path, new_window: bool) {
+        if !new_window && self.request_project_open(folder) {
+            return;
+        }
         if self.reopen_remote(folder) {
             return;
         }

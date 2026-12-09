@@ -33,6 +33,9 @@ pub enum Action {
 
     NewFile,
     NewWindow,
+    NextProject,
+    PreviousProject,
+    JumpToProject,
     /// 从磁盘重新加载：重新扫描打开的目录，按磁盘核对已打开的文档，重启中断的监视。
     ReloadFromDisk,
     OpenFile,

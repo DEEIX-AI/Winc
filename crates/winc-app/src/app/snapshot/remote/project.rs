@@ -5,6 +5,47 @@ use std::os::unix::ffi::OsStrExt;
 
 use super::*;
 
+#[test]
+fn the_rail_switches_between_local_and_ssh_without_reconnecting() {
+    use crate::winc::project_rail::Command;
+    let _connections = remote_test();
+    let dir = sample_folder("rail-ssh").canonicalize().unwrap();
+    let target = loopback("rail-ssh-project");
+    let remote_folder = winc_backend::virtual_path(&target, dir.as_os_str().as_bytes());
+    let mut app = blank_app(false);
+    app.config.single_window = Some(true);
+    app.config.remote_enabled = Some(true);
+    app.open_folder(&dir);
+    let template = crate::winc::Template {
+        config_path: None,
+        state_path: None,
+        backup_root: None,
+        themes: std::sync::Arc::clone(&app.themes),
+    };
+    let mut winc = crate::winc::Winc::new(None, Some(template));
+    let local = winc.add_detached(app);
+    winc.start_project_rail(local, &[], None, true, &[]);
+    winc.app(local).open_folder(&remote_folder);
+    winc.project_requests_for_test();
+    let ssh = winc.keys()[1];
+    assert_eq!(winc.app(ssh).editor.root(), Some(remote_folder.as_path()));
+    assert_eq!(
+        winc.app(ssh).project_rail.as_ref().unwrap().items[1].connected,
+        Some(true)
+    );
+    winc.app(ssh).project_action(Command::Step(false));
+    winc.project_requests_for_test();
+    assert!(remote::is_connected(&target));
+    assert!(winc.app(local).frame.renderer.is_some());
+    assert_eq!(winc.app(ssh).editor.root(), Some(remote_folder.as_path()));
+    winc.app(local).project_action(Command::Step(true));
+    winc.project_requests_for_test();
+    assert_eq!(winc.keys(), [local, ssh]);
+    assert!(winc.app(ssh).frame.renderer.is_some());
+    remote::disconnect(&target);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 远端目录的窗口「打开目录…」在同一台主机上浏览，从打开的目录的上级开始，最后一行可改选本机
 /// 的目录；本次运行中再浏览这台主机时从上次浏览到的目录开始，新窗口从最近打开的目录开始。
 #[test]

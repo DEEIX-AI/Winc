@@ -144,6 +144,8 @@ use crate::layout::{
 use crate::theme::*;
 use crate::view;
 
+mod project_rail;
+
 /// 交给逐个执行的线程的一个任务（见 [`App::spawn_ordered_then`]）。
 type OrderedTask = Box<dyn FnOnce() + Send>;
 
@@ -799,6 +801,10 @@ pub(crate) struct WordHighlight {
 ///
 /// 各功能的事件处理方法分布在 `app/` 的子模块中，均只读写本结构的字段。
 pub struct App {
+    /// 主窗口的项目栏。仅项目栏中的工作区持有这份视图。
+    pub(crate) project_rail: Option<crate::winc::project_rail::RailView>,
+    /// 项目栏从只读项目文件打开时，仍用该文件独立保存现场。
+    rail_project_file: Option<PathBuf>,
     /// 本帧绘制时记录的可点击范围与位置。
     pub hits: hits::Hits,
     // 编辑器、配置和历史

@@ -239,6 +239,33 @@ impl App {
             return;
         }
         let entries = match &target {
+            MenuTarget::ProjectRailAdd => vec![
+                MenuEntry::Item(MenuCommand::ProjectRailLocal, true),
+                MenuEntry::Item(MenuCommand::ProjectRailRemote, self.remote_enabled()),
+            ],
+            MenuTarget::ProjectRailJump => {
+                let count = self
+                    .project_rail
+                    .as_ref()
+                    .map_or(0, |rail| rail.items.len());
+                (0..count)
+                    .map(|index| MenuEntry::Item(MenuCommand::ProjectRailSelect(index), true))
+                    .collect()
+            }
+            &MenuTarget::ProjectRailEntry(index) => {
+                let count = self
+                    .project_rail
+                    .as_ref()
+                    .map_or(0, |rail| rail.items.len());
+                vec![
+                    MenuEntry::Item(MenuCommand::ProjectRailRename, true),
+                    MenuEntry::Item(MenuCommand::ProjectRailLabel, true),
+                    MenuEntry::Item(MenuCommand::ProjectRailUp, index > 0),
+                    MenuEntry::Item(MenuCommand::ProjectRailDown, index + 1 < count),
+                    MenuEntry::Separator,
+                    MenuEntry::Item(MenuCommand::ProjectRailRemove, true),
+                ]
+            }
             &MenuTarget::AddLanguage(task) => {
                 let listed = match task {
                     Task::Format => &self.settings.listed.format,
