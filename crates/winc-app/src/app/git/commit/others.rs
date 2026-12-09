@@ -1035,10 +1035,15 @@ impl App {
             CommitTarget::OtherGroupStage(repo, on) => (repo, None, on),
             _ => return,
         };
+        let staging = self.git.commit.staging();
         let Some(root) = self.git.repositories.get(repo).cloned() else {
             return;
         };
-        self.stage_other_entries(&root, |i, _| entry.is_none_or(|n| n == i), on);
+        self.stage_other_entries(
+            &root,
+            |i, e| entry.is_none_or(|n| n == i) && (staging || e.untracked()),
+            on,
+        );
     }
 
     /// 暂存（`on` 为真）或取消暂存第 `repo` 个仓库中的文件 `paths`。
