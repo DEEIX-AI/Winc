@@ -108,7 +108,13 @@ impl SettingsPage {
         match self {
             SettingsPage::General => {
                 // 「随最后一个窗口退出」只在 macOS 上列出：其他平台上关闭最后一个窗口总是退出。
-                let mut saving = vec![S::AutoSave, S::HotExit, S::ConfirmClose, S::CloseWhenEmpty];
+                let mut saving = vec![
+                    S::AutoSave,
+                    S::HotExit,
+                    S::CloseWithoutSaving,
+                    S::ConfirmClose,
+                    S::CloseWhenEmpty,
+                ];
                 if cfg!(target_os = "macos") {
                     saving.push(S::QuitOnLastWindowClose);
                 }
@@ -116,7 +122,16 @@ impl SettingsPage {
                     group(t!("settings-group-language"), vec![S::Language]),
                     group(
                         t!("settings-group-launch"),
-                        vec![S::RestoreFolder, S::StartupView, S::RestoreWindow],
+                        vec![
+                            S::RestoreFolder,
+                            S::StartupView,
+                            S::RestoreWindow,
+                            S::OpenFilesInNewWindow,
+                        ],
+                    ),
+                    group(
+                        t!("settings-group-recent"),
+                        vec![S::RecordRecentFolders, S::RecordRecentFiles],
                     ),
                     group(t!("settings-group-saving"), saving),
                     group(
@@ -211,6 +226,7 @@ impl SettingsPage {
                         S::ItalicComments,
                         S::RenderWhitespace,
                         S::RenderLineEndings,
+                        S::ColorDecorators,
                     ],
                 ),
                 group(
@@ -335,6 +351,7 @@ impl SettingsPage {
                         t!("settings-group-shell"),
                         vec![
                             S::TerminalShell,
+                            S::TerminalStartFolder,
                             S::TerminalPrompt,
                             S::TerminalShellIntegration,
                             S::TerminalMarkErrors,
@@ -505,11 +522,16 @@ impl Setting {
     pub fn page(self) -> SettingsPage {
         use Setting as S;
         match self {
-            S::Language | S::RestoreFolder | S::StartupView | S::RestoreWindow => {
-                SettingsPage::General
-            }
+            S::Language
+            | S::RestoreFolder
+            | S::StartupView
+            | S::RestoreWindow
+            | S::OpenFilesInNewWindow
+            | S::RecordRecentFolders
+            | S::RecordRecentFiles => SettingsPage::General,
             S::AutoSave
             | S::HotExit
+            | S::CloseWithoutSaving
             | S::ConfirmClose
             | S::CloseWhenEmpty
             | S::QuitOnLastWindowClose => SettingsPage::General,
@@ -543,7 +565,7 @@ impl Setting {
             S::BracketGuides | S::BracketGuidesHorizontal | S::HighlightActiveBracketPair => {
                 SettingsPage::Editor
             }
-            S::UnsavedChanges | S::InlineDiagnostics => SettingsPage::Editor,
+            S::UnsavedChanges | S::InlineDiagnostics | S::ColorDecorators => SettingsPage::Editor,
             S::WholeLines | S::CursorStyle | S::SmoothCaret => SettingsPage::Editor,
             S::CursorBlinking | S::DragAndDrop | S::AutoPair(_) => SettingsPage::Editor,
             S::FullTabNames | S::CloseTabOnDoubleClick | S::NewFileOnDoubleClick => {
@@ -598,6 +620,7 @@ impl Setting {
                 SettingsPage::Terminal
             }
             S::TerminalConfirmClose
+            | S::TerminalStartFolder
             | S::TerminalPrompt
             | S::TerminalShellIntegration
             | S::TerminalMarkErrors

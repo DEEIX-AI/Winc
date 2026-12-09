@@ -61,15 +61,14 @@ fn format_settings_add_a_language_and_pick_a_tool() {
         Some("shfmt -filename {file}")
     );
 
-    // 自动列出的语言不能移除：Rust 总是用 rustfmt，Python 是项目在用 Ruff。只因写过命令才列出的
-    // JSON 可以。
-    for (id, removable) in [("rust", false), ("python", false), ("json", true)] {
+    // 自动选用得到工具的 Rust、Python 为「停用」，只因写过命令才列出的 JSON 为「移除」。
+    for (id, last) in [
+        ("rust", MenuCommand::ToolDisable),
+        ("python", MenuCommand::ToolDisable),
+        ("json", MenuCommand::ToolRemove),
+    ] {
         app.settings_open_menu(Setting::FormatCommand(id));
-        assert_eq!(
-            commands(&app).contains(&MenuCommand::ToolRemove),
-            removable,
-            "{id}"
-        );
+        assert_eq!(commands(&app).last(), Some(&last), "{id}");
         app.overlays.context_menu = None;
     }
 
@@ -162,10 +161,22 @@ fn format_settings_add_a_language_and_pick_a_tool() {
     assert!(!app.config.fix_commands.contains_key("javascript"));
     assert!(app.settings.listed.format.contains(&"javascript"));
     assert_eq!(app.settings.selected, Setting::FixCommand("python"));
-    // 项目在用的 Python 不能移除。
+    // 项目在用的 Python 停用后仍列出并注明已停用，选「自动」恢复。
     app.settings_open_menu(Setting::FixCommand("python"));
-    assert!(!commands(&app).contains(&MenuCommand::ToolRemove));
-    app.overlays.context_menu = None;
+    assert!(commands(&app).contains(&MenuCommand::ToolDisable));
+    app.run_menu_command(MenuCommand::ToolDisable);
+    assert_eq!(
+        app.config.fix_commands.get("python").map(String::as_str),
+        Some(winc_config::NO_TOOL)
+    );
+    assert_eq!(app.settings.listed.fix, ["python"]);
+    let row = app
+        .settings
+        .tool_row(Setting::FixCommand("python"))
+        .unwrap();
+    assert_eq!(row.tool, winc_i18n::t!("format-tool-off"));
+    app.settings_choose_tool(Setting::FixCommand("python"), MenuCommand::ToolAuto);
+    assert!(!app.config.fix_commands.contains_key("python"));
 
     // 再次打开：写过命令的 Shell 仍在，没写命令的 Makefile、移除了的 XML 不再列出。
     app.close_settings();

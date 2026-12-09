@@ -18,6 +18,10 @@ use winc_i18n::{LocaleChoice, t};
 pub use auto_pairs::{AutoPair, AutoPairs};
 pub use transfer::{Imported, export_config, import_config};
 
+/// [`Config::format_commands`]、[`Config::fix_commands`] 中表示这种语言不用工具的值，配置文件中
+/// 写作 `false`。
+pub const NO_TOOL: &str = "";
+
 /// 用户配置。
 ///
 /// 每一项都是可选的，`None`（集合类型为空）表示用户没写过，使用默认值。
@@ -81,6 +85,8 @@ pub struct Config {
     pub auto_save: Option<AutoSave>,
     /// 热退出：退出时不逐个询问是否保存，未保存的内容在下次启动时恢复，默认为开。
     pub hot_exit: Option<bool>,
+    /// 关闭标签时是否不询问保存、直接放弃未保存的修改，默认为否。不影响退出和关闭窗口。
+    pub close_without_saving: Option<bool>,
     /// 关闭窗口或退出前是否先确认，默认为否。
     pub confirm_close: Option<bool>,
     /// macOS 上关闭最后一个窗口时是否退出应用，默认为否（应用留在程序坞中）；其他平台上关闭
@@ -95,6 +101,13 @@ pub struct Config {
     pub restore_folder: Option<bool>,
     /// 启动或新建窗口且无可恢复的目录和标签时打开的页面，默认为开始页。
     pub startup_view: Option<StartupView>,
+    /// 打开的目录是否记入最近列表，默认为是。
+    ///
+    /// 关闭后打开目录不再加入最近列表，已有的记录保留。上次的目录、现场和别名仍然记下，
+    /// 启动时的恢复不受影响。
+    pub record_recent_folders: Option<bool>,
+    /// 打开的文件是否记入最近列表，默认为是。关闭后打开文件不再加入最近列表，已有的记录保留。
+    pub record_recent_files: Option<bool>,
     /// 新建的未命名文件的语言（语言的标识，如 `markdown`）；未设置时为纯文本。
     pub default_language: Option<String>,
     /// 内置规则认不出的扩展名所用的语言（`editor.extensionLanguages`）：扩展名（小写，不带点）
@@ -115,6 +128,10 @@ pub struct Config {
     ///
     /// 提示框上勾选「不再询问」后写入当时的选择。
     pub open_folder_in_new_window: Option<bool>,
+    /// 从窗口外（系统、命令行、「打开」面板）打开不在任何窗口目录中的文件时，是否不加入当前
+    /// 窗口，改在没有打开目录的窗口或新窗口中打开，默认为否。在某个窗口目录中的文件总是在该窗口
+    /// 打开。
+    pub open_files_in_new_window: Option<bool>,
     /// 滚动时，把已滚出可视区域的函数、类、标题的开头行固定在编辑区顶部，默认为开。
     pub sticky_scroll: Option<bool>,
     /// 自动换行：按编辑区宽度把长行断开显示（不修改文件），默认为否。
@@ -147,6 +164,8 @@ pub struct Config {
     pub render_line_endings: Option<bool>,
     /// 在错误和警告所在行的行尾显示说明，并为该行铺一层浅色，默认为否。
     pub inline_diagnostics: Option<bool>,
+    /// 在颜色字面量（`#rrggbb`、`rgb()`、`hsl()` 等）之前显示该颜色的色块，默认为是。
+    pub color_decorators: Option<bool>,
     /// 显示长行参考线的列：每一项 N 在第 N 列之后（距行首 N 个字符宽处）画一条竖线；为空时不显示。
     ///
     /// 各项的可用范围见 [`Config::RULER_RANGE`]。
@@ -313,6 +332,9 @@ pub struct Config {
     /// 终端运行的程序和参数，以空白分隔（如 `wsl.exe -d Ubuntu`）。未设置时运行系统默认的 shell；
     /// 打开的目录位于 WSL 发行版中时进入对应的发行版。
     pub terminal_shell: Option<String>,
+    /// 没有打开目录时新终端的启动目录：绝对路径，或以 `~` 开头、相对于用户主目录的路径。未设置、
+    /// 写法不符或目录不存在时从用户主目录启动。打开了目录时新终端从该目录启动。
+    pub terminal_start_folder: Option<String>,
     /// 终端是否自动注入 shell 集成（命令块与项目内 Python 环境），默认为是。
     pub terminal_shell_integration: Option<bool>,
     /// 命令失败时是否在输出指向的代码行上标出报错，默认为否。
@@ -443,13 +465,13 @@ pub struct Config {
     pub format_on_save_exclude: Vec<String>,
     /// 各语言的格式化命令，键是语言的 id。
     ///
-    /// 没写的语言自动选择工具。
+    /// 没写的语言自动选择工具，值为 [`NO_TOOL`] 的语言不格式化。
     pub format_commands: BTreeMap<String, String>,
     /// 保存时先修复（在格式化之前），默认为否。
     pub fix_on_save: Option<bool>,
     /// 各语言的修复命令，键是语言的 id。
     ///
-    /// 没写的语言自动选择工具。
+    /// 没写的语言自动选择工具，值为 [`NO_TOOL`] 的语言不修复。
     pub fix_commands: BTreeMap<String, String>,
     /// 是否启用语言服务器模块（为打开的文件提供语言服务器），默认为否。
     pub lsp_enabled: Option<bool>,
@@ -458,7 +480,8 @@ pub struct Config {
     pub lsp_auto_start: Option<bool>,
     /// 是否显示语言服务器的内联提示（类型、参数名等），默认为是。
     pub lsp_inlay_hints: Option<bool>,
-    /// 按语言标识指定的语言服务器命令，同时运行的多个服务器按顺序排列，至少有一项。
+    /// 按语言标识指定的语言服务器命令，同时运行的多个服务器按顺序排列。列表为空的语言不启动
+    /// 服务器，配置文件中写作 `false`。
     ///
     /// 第一项为主服务器：只能取一个结果的请求先交给它。
     pub lsp_commands: BTreeMap<String, Vec<String>>,

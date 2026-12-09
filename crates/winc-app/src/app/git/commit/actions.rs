@@ -559,12 +559,12 @@ impl App {
         if !self.git.commit.staging() {
             return self.git_commit_picked();
         }
-        let message = self.git.commit.message.text().trim().to_owned();
+        let message = self.git.commit.commit_message();
         let Some(status) = self.git.status.as_ref() else {
             return;
         };
         let rebasing = status.operation == Some(Operation::Rebase);
-        if message.is_empty() && !rebasing {
+        if self.git.commit.message_unwritten() && !rebasing {
             self.flash(t!("git-commit-message-required"));
             self.focus = Focus::CommitMessage;
             return;
@@ -1001,10 +1001,11 @@ impl App {
                             }
                             // 提交期间用户又改了信息，就留着改过的，不清空。
                             self.remember_commit_message(&message);
-                            if self.git.commit.message.text().trim() == message {
+                            if self.git.commit.commit_message() == message {
                                 self.git.commit.message.remember();
                                 self.git.commit.message.set_text("");
                             }
+                            self.git.commit.template_used();
                             let subject = message.lines().next().unwrap_or_default();
                             // 「提交并推送」「提交并同步」已经确认过，推送、同步不再询问。没有上游
                             // 时同步无从谈起，与推送一样发布到远程。
@@ -1080,7 +1081,7 @@ impl App {
                     let tag: String = last.oid.chars().take(7).collect();
                     match result {
                         Ok(()) if here => {
-                            if self.git.commit.message.text().trim().is_empty() {
+                            if self.git.commit.message_unwritten() {
                                 self.git.commit.message.set_text(&last.message);
                                 let end = last.message.len();
                                 self.git.commit.message.set_caret(end, false);

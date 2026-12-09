@@ -83,12 +83,12 @@ impl App {
     /// 提交按磁盘上的内容：勾上的文件在编辑器中未保存的修改先保存。没写提交信息、一个都没勾时在
     /// 状态栏说明，不提交。
     pub(super) fn git_commit_picked(&mut self) {
-        let message = self.git.commit.message.text().trim().to_owned();
+        let message = self.git.commit.commit_message();
         let Some(status) = self.git.status.as_ref() else {
             return;
         };
         let rebasing = status.operation == Some(Operation::Rebase);
-        if message.is_empty() && !rebasing {
+        if self.git.commit.message_unwritten() && !rebasing {
             self.flash(t!("git-commit-message-required"));
             self.focus = Focus::CommitMessage;
             return;

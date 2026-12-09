@@ -274,6 +274,7 @@ impl App {
                 ));
             }
             ToggleComment => editing(self, Command::ToggleComment),
+            ToggleBlockComment => editing(self, Command::ToggleBlockComment),
             MarkdownBold => self.live_format("**"),
             MarkdownItalic => self.live_format("*"),
             MarkdownCode => self.live_format("`"),

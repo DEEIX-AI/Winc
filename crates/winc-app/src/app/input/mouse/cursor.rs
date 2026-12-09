@@ -172,6 +172,8 @@ impl App {
             } else {
                 CursorIcon::ColResize
             }
+        } else if self.active_terminal_list_edge().is_some() {
+            CursorIcon::ColResize
         } else if self.active_terminal_split().is_some() {
             if self.terminal_group_right() {
                 CursorIcon::RowResize

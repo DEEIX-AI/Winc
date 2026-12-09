@@ -416,6 +416,8 @@ pub enum MenuCommand {
     ToolInstall,
     /// 设置中某种语言的格式化工具：把这种语言从列表中移除。
     ToolRemove,
+    /// 停用这种语言的工具或语言服务器。
+    ToolDisable,
     /// 设置中某种语言的语言服务器：内置服务器，参数为 [`winc_lsp::SERVERS`] 中的序号（从 0 起）。
     LspServerChoice(usize),
     /// 设置中某种语言的语言服务器：删除配置的命令，恢复按内置顺序选取。
@@ -1109,6 +1111,7 @@ impl MenuCommand {
             MenuCommand::ToolCustom => t!("format-tool-custom-command"),
             MenuCommand::ToolInstall => t!("format-install-link"),
             MenuCommand::ToolRemove => t!("format-tool-remove"),
+            MenuCommand::ToolDisable => t!("format-tool-disable"),
             MenuCommand::LspServerChoice(i) => winc_lsp::SERVERS.get(i).map_or("", |s| s.name),
             MenuCommand::LspDefault => t!("settings-reset"),
             MenuCommand::LspAddServer => t!("settings-lsp-add-server"),

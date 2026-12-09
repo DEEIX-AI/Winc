@@ -10,7 +10,8 @@ impl App {
     /// 处理固定行上的点击：光标放到该行上点击处的列，并滚动使该行位于固定行之下（行为同
     /// 编辑区的固定行）。
     ///
-    /// 右侧是工作区文件时光标放在右侧文档中，否则在该侧选中这一位置（只读）。
+    /// 右侧是已打开的工作区文件时光标放在右侧文档中，否则在该侧放置只读光标：文件未打开时不为
+    /// 此打开，开始修改时才打开。
     pub(super) fn click_diff_sticky(&mut self, side: usize, line: usize) {
         let max = self.max_scroll_line();
         let x = self.pointer.mouse.0;
@@ -28,7 +29,7 @@ impl App {
             .path
             .clone()
             .filter(|_| side == RIGHT)
-            .and_then(|path| self.diff_source(&path, true));
+            .and_then(|path| self.diff_source(&path, false));
         if let Some(source) = source {
             let tab_width = self.editor.active_tab_width();
             let doc = &mut self.editor.documents[source];

@@ -97,6 +97,7 @@ impl Action {
             Paste => t!("cmd-paste"),
             SelectAll => t!("cmd-select-all"),
             ToggleComment => t!("cmd-toggle-comment"),
+            ToggleBlockComment => t!("cmd-toggle-block-comment"),
             MarkdownBold => t!("cmd-markdown-bold"),
             MarkdownItalic => t!("cmd-markdown-italic"),
             MarkdownCode => t!("cmd-markdown-code"),

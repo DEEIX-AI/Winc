@@ -681,13 +681,6 @@ impl App {
         if in_diff && self.vim_places_caret(event) {
             self.place_read_caret();
         }
-        // 差异中光标在可编辑的一侧时，不带修饰键的字符先让该侧对应的文档接手。
-        let plain = !(self.pointer.modifiers.control_key()
-            || self.pointer.modifiers.super_key()
-            || self.pointer.modifiers.alt_key());
-        if in_diff && plain && matches!(event.logical_key, Key::Character(_)) {
-            self.edit_at_read_caret();
-        }
         self.vim_sync();
         let Some(mode) = self.vim_mode() else {
             return false;
@@ -742,9 +735,18 @@ impl App {
             return false;
         };
         let lines = self.vim_document().map_or(0, |doc| doc.text().line_count());
+        if let Some(held) = &mut state.side {
+            held.record(key);
+        }
         let result = self.vim_with(&mut state, |vim, shared, host| vim.key(shared, host, key));
+        let replay = (result.as_ref())
+            .and_then(|(_, messages, _)| self.vim_side_refused(&mut state, messages));
         let prompt = state.vim.prompt();
         self.vim = Some(state);
+        if let Some((start, keys)) = replay {
+            self.vim_side_edit(start, &keys, None);
+            return true;
+        }
         let Some((claimed, messages, deferred)) = result else {
             return false;
         };
@@ -767,10 +769,16 @@ impl App {
         let result = self.vim_with(&mut state, |vim, shared, host| {
             vim.prompt_submit(shared, host, text);
         });
+        let replay = (result.as_ref())
+            .and_then(|(_, messages, _)| self.vim_side_refused(&mut state, messages));
         state.previewed = None;
         // 命令行中执行的宏可以再次等待输入。
         let prompt = state.vim.prompt();
         self.vim = Some(state);
+        if let Some((start, keys)) = replay {
+            self.vim_side_edit(start, &keys, Some(text));
+            return;
+        }
         if let Some(((), messages, deferred)) = result {
             self.vim_after(lines, messages, deferred);
         }

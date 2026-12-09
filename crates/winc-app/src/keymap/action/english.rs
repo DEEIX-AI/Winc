@@ -1,4 +1,4 @@
-//! 命令的英文名：在命令面板中输入英文也能搜到命令。
+//! 命令的英文名与搜索别名：输入英文名或常用别名也能搜到命令。
 
 use super::*;
 
@@ -89,6 +89,7 @@ impl Action {
             Paste => "Paste",
             SelectAll => "Select All",
             ToggleComment => "Toggle Line Comment",
+            ToggleBlockComment => "Toggle Block Comment",
             MarkdownBold => "Markdown: Toggle Bold",
             MarkdownItalic => "Markdown: Toggle Italic",
             MarkdownCode => "Markdown: Toggle Inline Code",
@@ -353,6 +354,17 @@ impl Action {
             ShowPreviewOnly => "Show Preview Only",
             ToggleReadOnly => "Toggle Read-Only",
             ToggleReadOnlyAll => "Toggle Read-Only for All Files",
+        }
+    }
+
+    /// 返回命令在名称之外的搜索别名，中英文都列出，与界面语言无关。
+    ///
+    /// 别名只用于「快捷键」页和设置页的搜索，不显示。用于收录命令的常见叫法，例如「显示所有
+    /// 命令」通常称为 Command Palette。
+    pub fn aliases(self) -> &'static [&'static str] {
+        match self {
+            Action::ShowCommands => &["Command Palette", "命令面板"],
+            _ => &[],
         }
     }
 }

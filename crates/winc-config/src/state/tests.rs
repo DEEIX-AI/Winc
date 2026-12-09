@@ -111,6 +111,7 @@ fn sample() -> State {
                     open: true,
                     height: 320.0,
                     width: 0.0,
+                    list_width: 0.0,
                     maximized: true,
                     other_open: true,
                     other_maximized: false,

@@ -15,11 +15,11 @@ mod version;
 
 pub use config::{
     AiProtocol, AutoPair, AutoPairs, AutoSave, BackgroundFit, Backup, BracketGuides, Config,
-    CursorStyle, FolderDrop, Imported, LogPlacement, LspServer, OptionAsMeta, OutlinePosition,
-    PullMode, RenderWhitespace, Saved, SearchStyle, SmoothCaret, SplitPosition, StartupView,
-    TerminalRightClick, TextWidth, ThemeChoice, TreeSortOrder, VimClipboard, VimMapMode,
-    VimMapping, WorktreeOpen, config_path, export_config, import_config, project_config_path,
-    themes_dir,
+    CursorStyle, FolderDrop, Imported, LogPlacement, LspServer, NO_TOOL, OptionAsMeta,
+    OutlinePosition, PullMode, RenderWhitespace, Saved, SearchStyle, SmoothCaret, SplitPosition,
+    StartupView, TerminalRightClick, TextWidth, ThemeChoice, TreeSortOrder, VimClipboard,
+    VimMapMode, VimMapping, WorktreeOpen, config_path, export_config, import_config,
+    project_config_path, themes_dir,
 };
 pub use font::{FontRequest, font_list, resolve_font, resolve_font_list};
 pub use json::Json;

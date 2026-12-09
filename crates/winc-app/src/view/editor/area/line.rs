@@ -2,6 +2,7 @@
 
 use cpui_render::Color;
 use winc_config::{BracketGuides, RenderWhitespace, SmoothCaret};
+use winc_editor::SWATCH_CELLS;
 use winc_i18n::t;
 
 use super::*;
@@ -23,6 +24,9 @@ const INLAY_SCALE: f32 = 0.86;
 
 /// 内联提示底色的上下内缩（逻辑像素），与折叠行的小块相同。
 const INLAY_INSET: f32 = 3.0;
+
+/// 颜色色块的边长与行高之比（取自调参）：略小于字母的高度，不超出色块占用的两列。
+const SWATCH_SCALE: f32 = 0.6;
 
 /// 当前行追溯至少要有的宽度（逻辑像素，取自调参）：约能写下作者名的开头几个字；再窄时不写，
 /// 不只剩一个「…」。
@@ -187,6 +191,7 @@ impl Screen<'_> {
         }
         let cells = self.draw_content(frame, &row, (tokens, faded));
         self.draw_inlays(frame, &row, inlay_hits);
+        self.draw_swatches(frame, &row);
         self.draw_line_ending(frame, &row);
         let worst = (self.doc.has_diagnostics())
             .then(|| self.draw_diagnostics(frame, (&row, tokens), lsp_hits))
@@ -799,6 +804,36 @@ impl Screen<'_> {
                 hits.push(InlayHit { rect, spot });
                 at = end;
             }
+        }
+    }
+
+    /// 在颜色色块的虚拟宽度内绘制本行的色块：与其后的字面量相邻，居中于两列之内，带一圈细边，
+    /// 浅色和透明的颜色在任何底色上都能分辨。
+    fn draw_swatches(&self, frame: &mut Frame<'_>, row: &Row<'_>) {
+        if row.gaps.is_empty() {
+            return;
+        }
+        let (p, clip, cell) = (&*self.app.palette, self.text_rect, self.cell);
+        let room = SWATCH_CELLS as f32 * cell;
+        let side = (self.lh * SWATCH_SCALE).min(room - 2.0).round().max(4.0);
+        for (col, [r, g, b, a]) in self.doc.swatches_on(row.line) {
+            if col > row.chars.len() {
+                continue;
+            }
+            let (part, x) = self.place(row, row.line_start + col);
+            // 色块占用虚拟宽度的最后两列，紧挨其后的字符：同一位置的内联提示在它之前。
+            let end = x + row.gaps.at(col) as f32 * cell;
+            let y = row.y + part as f32 * self.lh + ((self.lh - side) / 2.0).round();
+            let rect = Rect::new((end - (room + side) / 2.0).round(), y, side, side);
+            if rect.right() < clip.x || rect.x > clip.right() {
+                continue;
+            }
+            let rgb = u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b);
+            let color = Color::hex(rgb).alpha(f32::from(a) / 255.0);
+            frame.rect_clipped(rect, 2.0, p.text_muted, clip);
+            let inner = Rect::new(rect.x + 1.0, rect.y + 1.0, side - 2.0, side - 2.0);
+            frame.rect_clipped(inner, 1.0, p.editor_bg, clip);
+            frame.rect_clipped(inner, 1.0, color, clip);
         }
     }
 

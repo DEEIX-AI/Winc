@@ -234,6 +234,9 @@ fn paths_keep_symlinks_when_handed_over() {
 fn only_one_winc_waits_for_launches_and_gets_them() {
     let lock = AppLock::acquire().expect("拿到整个应用的锁");
     assert!(AppLock::acquire().is_none(), "同时只有一个 winc 拿得到");
+    // 锁被持有时把目标交给持有者，对方拒绝时自己打开。
+    assert!(matches!(claim(|| Handoff::Accepted), Claim::Forwarded));
+    assert!(matches!(claim(|| Handoff::Refused), Claim::Own(None)));
 
     let (tx, rx) = std::sync::mpsc::channel();
     let listener = Listener::bind_app(move |launch, answer| {
@@ -259,7 +262,7 @@ fn only_one_winc_waits_for_launches_and_gets_them() {
             token: token.map(str::to_owned),
             ..Launch::default()
         };
-        assert!(forward_to_app(&launch));
+        assert_eq!(forward_to_app(&launch), Handoff::Accepted);
         let (got, _) = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
         assert_eq!(got, launch);
     }
@@ -278,11 +281,12 @@ fn only_one_winc_waits_for_launches_and_gets_them() {
     std::thread::sleep(std::time::Duration::from_millis(100));
     assert!(!caller.is_finished());
     drop(answer);
-    assert!(caller.join().unwrap());
+    assert_eq!(caller.join().unwrap(), Handoff::Accepted);
 
     drop(listener);
-    assert!(
-        !forward_to_app(&Launch::default()),
+    assert_ne!(
+        forward_to_app(&Launch::default()),
+        Handoff::Accepted,
         "不再等了：新进程自己开"
     );
     drop(lock);
@@ -326,7 +330,7 @@ fn oversized_messages_are_dropped() {
         targets: targets.clone(),
         ..Launch::default()
     };
-    assert!(imp::forward_to(&path, &launch));
+    assert_eq!(imp::forward_to(&path, &launch), Handoff::Accepted);
     let got = rx.recv_timeout(std::time::Duration::from_secs(2));
     assert_eq!(got, Ok(targets));
     drop(listener);

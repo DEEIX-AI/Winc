@@ -337,8 +337,8 @@ impl App {
             &MenuTarget::Tool(task, id) => {
                 let row = self.settings.tool_row(tool_setting(task, id));
                 let install = row.is_some_and(|r| !r.install.is_empty());
-                let removable = row.is_some_and(|r| r.removable);
-                tool_menu(task, id, install, removable)
+                let removal = row.and_then(|r| r.removal);
+                tool_menu(task, id, install, removal)
             }
             MenuTarget::Project => {
                 let root = self.session_path();

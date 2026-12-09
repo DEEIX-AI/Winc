@@ -264,6 +264,11 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         &["editor.action.commentLine"],
     ),
     (
+        ToggleBlockComment,
+        &["CommentByBlockComment"],
+        &["editor.action.blockComment"],
+    ),
+    (
         MarkdownBold,
         &["org.intellij.plugins.markdown.ui.actions.styling.ToggleBoldAction"],
         &[],

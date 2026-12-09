@@ -88,6 +88,7 @@ fn lsp_menu_writes_other_servers_and_drops_the_default() {
             MenuCommand::LspServerChoice(ruff),
             MenuCommand::ToolCustom,
             MenuCommand::LspAddServer,
+            MenuCommand::ToolDisable,
         ]
     );
     assert!(app.menu_checked(MenuCommand::LspServerChoice(pyright)));
@@ -210,7 +211,7 @@ fn lsp_languages_are_added_and_removed() {
     let row = lsp_row(&app, "lua");
     assert_eq!(row.tool, "lua-language-server");
     assert_eq!(row.warning.as_deref(), Some(t!("lsp-missing")));
-    assert!(row.removable);
+    assert_eq!(row.removal, Some(MenuCommand::ToolRemove));
     assert!(
         menu_commands(&app)
             .iter()
@@ -246,12 +247,15 @@ fn lsp_additional_servers_are_added_and_removed() {
     show_page(&mut app);
     app.settings_choose_lsp("python", 0, MenuCommand::LspAddServer);
     assert_eq!(app.settings.listed.lsp, [("python", 0), ("python", 1)]);
-    assert!(lsp_row(&app, "python").removable.eq(&false));
+    assert_eq!(
+        lsp_row(&app, "python").removal,
+        Some(MenuCommand::ToolDisable)
+    );
     let extra = app
         .settings
         .tool_row(Setting::LspCommand("python", 1))
         .unwrap();
-    assert!(extra.unset && extra.removable);
+    assert!(extra.unset && extra.removal == Some(MenuCommand::ToolRemove));
     assert_eq!(extra.detail, t!("settings-lsp-extra-unset"));
     assert!(matches!(
         app.overlays.context_menu.as_ref().map(|menu| &menu.target),

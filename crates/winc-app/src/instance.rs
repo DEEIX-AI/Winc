@@ -6,7 +6,8 @@
 //! [`LaunchTokens`]），第 3 版添加带种类的项目，第 4 版的位置可以带范围，第 5 版要求等待（见
 //! [`Launch::wait`]），格式见 [`encode`]。没有激活令牌、带种类的项目和范围时发送第 1 版消息。
 //!
-//! 持有 [`AppLock`] 的进程正在退出时回 `busy`，连接失败时新进程自己打开目标。
+//! 持有 [`AppLock`] 的进程正在退出时回 `busy`，此时新进程自己打开目标。连不上时新进程争夺
+//! [`AppLock`]（见 [`claim`]）：拿到的自己打开，没拿到的等持有者开始等待后再交给它。
 
 #![allow(
     clippy::disallowed_methods,
@@ -30,6 +31,29 @@ const HELLO_POS: &str = "winc-open 4\n";
 
 /// 要求等待的消息（第 5 版）的第一行，下一行是令牌（没有时为空行）。
 const HELLO_WAIT: &str = "winc-open 5\n";
+
+/// 把内容交给另一个 winc 的结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Handoff {
+    /// 对方已收下。
+    Accepted,
+    /// 连上了对方而对方没有收下：正在退出、界面线程迟迟不答复、不是本用户的进程或不认识消息。
+    /// 也包括本平台没有可连接的位置的情形。
+    Refused,
+    /// 没有连上：还没有进程在等待，或者等待连接的管道实例暂时都被占用。
+    Unreachable,
+}
+
+impl Handoff {
+    /// 由 [`deliver`] 的结果 `accepted` 和是否连上过对方 `reached` 得出转交的结果。
+    fn from(accepted: bool, reached: bool) -> Handoff {
+        match (accepted, reached) {
+            (true, _) => Handoff::Accepted,
+            (false, true) => Handoff::Refused,
+            (false, false) => Handoff::Unreachable,
+        }
+    }
+}
 
 /// 新启动的 winc 交来的内容。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -508,7 +532,7 @@ mod imp {
     use std::sync::mpsc::{Sender, channel};
     use std::time::Duration;
 
-    use super::{Launch, app_socket_path, decode, deliver, own_socket_path};
+    use super::{Handoff, Launch, app_socket_path, decode, deliver, own_socket_path};
 
     /// 收到交来的目标之后等待界面线程答复的时长（毫秒）。
     ///
@@ -524,20 +548,24 @@ mod imp {
     /// 取值由系统对命令行参数总长的限制决定：macOS 为 1 MiB，Linux 默认为 2 MiB；参数中的相对
     /// 路径改写为绝对路径后长度会增加，因此留出余量。
     pub(super) const MESSAGE_LIMIT: u64 = 16 << 20;
-    /// 把 `launch` 转交正在运行的 winc，返回对方是否已收下。
+    /// 把 `launch` 转交正在运行的 winc，返回转交的结果。
     ///
     /// 内容投递到 [`app_socket_path`] 对应的套接字，由对方决定切换到已打开该目录的窗口还是
-    /// 新建窗口；没有要打开的内容时对方把当前窗口切换到前台。
-    pub fn forward_to_app(launch: &Launch) -> bool {
-        app_socket_path().is_some_and(|path| forward_to(&path, launch))
+    /// 新建窗口，没有要打开的内容时对方把当前窗口切换到前台。无法构造套接字路径时没有进程能在
+    /// 那里等待，按 [`Handoff::Refused`] 处理。
+    pub fn forward_to_app(launch: &Launch) -> Handoff {
+        app_socket_path().map_or(Handoff::Refused, |path| forward_to(&path, launch))
     }
 
-    /// 把 `launch` 转交 `path` 上的 winc，返回对方是否已收下。
+    /// 把 `launch` 转交 `path` 上的 winc，返回转交的结果。
     ///
-    /// 连接失败、写入失败或对方没有回复 `ok` 时按未收下处理。
-    pub fn forward_to(path: &Path, launch: &Launch) -> bool {
-        deliver(launch, |message| {
+    /// 连接失败时为 [`Handoff::Unreachable`]，连上后写入失败或对方没有回复 `ok` 时为
+    /// [`Handoff::Refused`]。
+    pub fn forward_to(path: &Path, launch: &Launch) -> Handoff {
+        let reached = std::cell::Cell::new(false);
+        let accepted = deliver(launch, |message| {
             let mut stream = UnixStream::connect(path)?;
+            reached.set(true);
             stream.set_read_timeout(Some(REPLY_TIMEOUT))?;
             stream.set_write_timeout(Some(REPLY_TIMEOUT))?;
             stream.write_all(message)?;
@@ -551,7 +579,8 @@ mod imp {
                 let _ = std::io::copy(&mut reader, &mut std::io::sink());
             }
             Ok(reply)
-        })
+        });
+        Handoff::from(accepted, reached.get())
     }
 
     /// 在整个应用的套接字上等待其他 winc 交来的目标，丢弃时停止监听并删除套接字文件。
@@ -709,7 +738,7 @@ mod imp {
         GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
     };
 
-    use super::{Launch, app_pipe_name, decode, deliver};
+    use super::{Handoff, Launch, app_pipe_name, decode, deliver};
 
     /// 收到交来的目标之后等待界面线程答复的时长（毫秒）。
     ///
@@ -814,20 +843,23 @@ mod imp {
         (ok != 0).then_some(pid)
     }
 
-    /// 把 `launch` 转交正在运行的 winc，返回对方是否已收下。
+    /// 把 `launch` 转交正在运行的 winc，返回转交的结果。
     ///
     /// 内容投递到 [`app_pipe_name`] 对应的命名管道。
-    pub fn forward_to_app(launch: &Launch) -> bool {
+    pub fn forward_to_app(launch: &Launch) -> Handoff {
         forward_to(&app_pipe_name(), launch)
     }
 
-    /// 把 `launch` 转交 `pipe` 上的 winc，返回对方是否已收下。
+    /// 把 `launch` 转交 `pipe` 上的 winc，返回转交的结果。
     ///
-    /// 连接失败、对方不是本用户的进程、写入失败、超过 [`REPLY_TIMEOUT`] 或对方没有回复 `ok`
-    /// 时按未收下处理。
-    pub fn forward_to(pipe: &Path, launch: &Launch) -> bool {
-        deliver(launch, |message| {
+    /// 打不开管道（还没有进程创建它，或者它的实例都已被其他连接占用）时为
+    /// [`Handoff::Unreachable`]。对方不是本用户的进程、写入失败、超过 [`REPLY_TIMEOUT`] 或对方
+    /// 没有回复 `ok` 时为 [`Handoff::Refused`]。
+    pub fn forward_to(pipe: &Path, launch: &Launch) -> Handoff {
+        let reached = std::cell::Cell::new(false);
+        let accepted = deliver(launch, |message| {
             let stream = File::options().read(true).write(true).open(pipe)?;
+            reached.set(true);
             // 目标和激活令牌只交给本用户的进程；系统只允许拥有前台权限的进程切换前台窗口，
             // 由用户启动的新进程有，正在运行的没有：转让给它，否则它的窗口留在后台。
             let server = peer(&stream, true).filter(|pid| same_user(*pid));
@@ -847,7 +879,8 @@ mod imp {
                 let _ = std::io::copy(&mut &stream, &mut std::io::sink());
             }
             Ok(reply)
-        })
+        });
+        Handoff::from(accepted, reached.get())
     }
 
     /// 创建一个等待连接的管道实例；`first` 为真时要求它是该名字的第一个实例。
@@ -998,18 +1031,18 @@ mod imp {
 
 #[cfg(not(any(unix, windows)))]
 mod imp {
-    use super::Launch;
+    use super::{Handoff, Launch};
 
-    /// 把 `launch` 转交正在运行的 winc，返回是否已收下。
+    /// 把 `launch` 转交正在运行的 winc，返回转交的结果。
     ///
-    /// 不支持的平台上始终返回 `false`，由新进程自行打开目标。
-    pub fn forward_to_app(_launch: &Launch) -> bool {
-        false
+    /// 不支持的平台上没有可连接的位置，始终返回 [`Handoff::Refused`]，由新进程自行打开目标。
+    pub fn forward_to_app(_launch: &Launch) -> Handoff {
+        Handoff::Refused
     }
 
-    /// 不支持的平台上始终返回 `false`。
-    pub fn forward_to(_path: &std::path::Path, _launch: &Launch) -> bool {
-        false
+    /// 不支持的平台上始终返回 [`Handoff::Refused`]。
+    pub fn forward_to(_path: &std::path::Path, _launch: &Launch) -> Handoff {
+        Handoff::Refused
     }
 
     /// 不支持的平台上的空实现，不会等待目标。
@@ -1043,7 +1076,7 @@ pub(crate) use imp::{connect as connect_pipe, create as create_pipe};
 ///
 /// 每个用户同时只有一个进程能获取（文件锁，进程退出时由系统释放）；持有该凭据的进程在本地
 /// 套接字（Windows 上为命名管道）上等待，其他 winc 把要打开的目录和文件交给该进程。
-/// 两个 winc 几乎同时启动时，未获取到凭据的进程仍然自行打开窗口。
+/// 几个 winc 几乎同时启动时，未获取到凭据的进程等持有者开始等待后把目标交给它（见 [`claim`]）。
 pub struct AppLock {
     _file: std::fs::File,
 }
@@ -1053,15 +1086,67 @@ impl AppLock {
     ///
     /// 锁已被另一个 winc 持有时，或无法创建锁文件时返回 `None`。
     pub fn acquire() -> Option<AppLock> {
-        let path = private_file("app", "lock")?;
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(path)
-            .ok()?;
+        let file = lock_file()?;
         file.try_lock().ok()?;
         Some(AppLock { _file: file })
+    }
+}
+
+/// 打开（必要时创建）整个应用的锁文件，不加锁。无法打开时返回 `None`。
+fn lock_file() -> Option<std::fs::File> {
+    let path = private_file("app", "lock")?;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .ok()
+}
+
+/// [`claim`] 两次尝试之间的间隔（毫秒）。
+///
+/// 取值由连接失败的开销决定：没有进程等待时连接立即失败，间隔短也只占用很少的处理器时间，
+/// 持有者开始等待后其余进程很快就能交出目标。
+const CLAIM_RETRY: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// [`claim`] 等持有 [`AppLock`] 的进程开始等待的最长时间（秒）。
+///
+/// 取值由持有者从获取凭据到开始等待的耗时决定：这段时间包括读入文件、加载字体和建立事件循环，
+/// 正常远短于该值。持有者长时间停在启动阶段时，超过该值后本进程自己打开目标，仍能出现窗口。
+const CLAIM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// [`claim`] 的结果。
+pub enum Claim {
+    /// 目标已交给另一个 winc，本进程应当退出。
+    Forwarded,
+    /// 本进程自己打开窗口。拿到 [`AppLock`] 时带着它，由本进程等待之后启动的 winc。
+    Own(Option<AppLock>),
+}
+
+/// 第一次转交没有连上任何 winc（[`Handoff::Unreachable`]）之后，争当整个应用。
+///
+/// 文件管理器一次打开多个文件时为每个文件各启动一个进程。拿到 [`AppLock`] 的进程成为整个应用，
+/// 其余进程每隔 [`CLAIM_RETRY`] 经 `handoff` 再交一次：对方收下即退出，对方拒绝、超过
+/// [`CLAIM_TIMEOUT`] 或无法使用锁文件时自己打开；持有者退出后由本进程拿到凭据。
+pub fn claim(handoff: impl Fn() -> Handoff) -> Claim {
+    let Some(file) = lock_file() else {
+        return Claim::Own(None);
+    };
+    let deadline = std::time::Instant::now() + CLAIM_TIMEOUT;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Claim::Own(Some(AppLock { _file: file })),
+            Err(std::fs::TryLockError::WouldBlock) => {}
+            Err(std::fs::TryLockError::Error(_)) => return Claim::Own(None),
+        }
+        match handoff() {
+            Handoff::Accepted => return Claim::Forwarded,
+            Handoff::Refused => return Claim::Own(None),
+            Handoff::Unreachable if std::time::Instant::now() >= deadline => {
+                return Claim::Own(None);
+            }
+            Handoff::Unreachable => std::thread::sleep(CLAIM_RETRY),
+        }
     }
 }
 

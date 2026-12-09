@@ -114,6 +114,7 @@ pub const ACTIONS: &[Action] = {
         Paste,
         SelectAll,
         ToggleComment,
+        ToggleBlockComment,
         MarkdownBold,
         MarkdownItalic,
         MarkdownCode,

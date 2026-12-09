@@ -226,11 +226,18 @@ impl App {
         recent_parents(&self.state.recent, |path| self.recent_title(path))
     }
 
+    /// 设置中是否记录最近打开的文件（`editor.recordRecentFiles`），默认为是。
+    pub(in crate::app) fn records_recent_files(&self) -> bool {
+        self.config.record_recent_files != Some(false)
+    }
+
     /// 记下第 `index` 个标签的文件此刻打开，稍后随现场一并写入最近文件（见
-    /// [`Self::take_recent_files`]），切换标签不必每次写状态文件。预览标签、比较和终端不记。
+    /// [`Self::take_recent_files`]），切换标签不必每次写状态文件。预览标签、比较和终端不记，
+    /// 设置中停用了记录最近打开的文件时都不记。
     pub(in crate::app) fn queue_recent_file(&mut self, index: usize) {
         let doc = &self.editor.documents[index];
-        if self.preview_index() == Some(index) || doc.diff.is_some() || doc.terminal {
+        let skipped = self.preview_index() == Some(index) || doc.diff.is_some() || doc.terminal;
+        if skipped || !self.records_recent_files() {
             return;
         }
         let Some(path) = &doc.path else {
@@ -246,9 +253,12 @@ impl App {
 
     /// 取出待写入最近文件的记录，去掉已不存在的文件和不记入的目录中的文件（见
     /// [`Self::recent_file_exclusions`]）。
+    ///
+    /// 设置中停用了记录最近打开的文件时，停用之前记下、尚未写入的一并丢弃。
     pub(super) fn take_recent_files(&mut self) -> Vec<(PathBuf, u64)> {
         let mut files = std::mem::take(&mut self.history.pending_recent);
-        if files.is_empty() {
+        if files.is_empty() || !self.records_recent_files() {
+            files.clear();
             return files;
         }
         let excluded = self.recent_file_exclusions();

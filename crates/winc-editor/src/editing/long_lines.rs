@@ -252,7 +252,7 @@ impl Document {
             return;
         }
         self.whole.lines.toggle(line);
-        let inlays = self.lsp.as_deref().map(|lsp| &lsp.inlays);
+        let inlays = Some(&self.inlays);
         self.folds.rewrap(&self.text, line, &self.whole, inlays);
     }
 
@@ -267,7 +267,7 @@ impl Document {
             let limits = Limits {
                 base: self.wrap_limit(),
                 whole: Some(&self.whole),
-                inlays: self.lsp.as_deref().map(|lsp| &lsp.inlays),
+                inlays: Some(&self.inlays),
             };
             self.folds
                 .set_wrap(&self.text, Some(wrap), limits, self.revision);

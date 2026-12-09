@@ -97,6 +97,7 @@ pub(super) const EDITOR: &[Field] = &[
         },
     },
     bool_field!("hotExit", hot_exit),
+    bool_field!("closeWithoutSaving", close_without_saving),
     bool_field!("confirmClose", confirm_close),
     bool_field!("quitOnLastWindowClose", quit_on_last_window_close),
     bool_field!("closeWhenEmpty", close_when_empty),
@@ -126,6 +127,8 @@ pub(super) const EDITOR: &[Field] = &[
             Some(Json::String(value.into()))
         },
     },
+    bool_field!("recordRecentFolders", record_recent_folders),
+    bool_field!("recordRecentFiles", record_recent_files),
     string_field!("defaultLanguage", default_language),
     Field {
         key: "extensionLanguages",
@@ -140,6 +143,7 @@ pub(super) const EDITOR: &[Field] = &[
     },
     bool_field!("detectLanguageOnPaste", detect_language_on_paste),
     bool_field!("openFolderInNewWindow", open_folder_in_new_window),
+    bool_field!("openFilesInNewWindow", open_files_in_new_window),
     Field {
         key: "dropFolder",
         read: |config, value, name, problems| {
@@ -194,6 +198,7 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("markUnsavedChanges", mark_unsaved_changes),
     bool_field!("renderLineEndings", render_line_endings),
     bool_field!("inlineDiagnostics", inline_diagnostics),
+    bool_field!("colorDecorators", color_decorators),
     Field {
         key: "bracketPairGuides",
         read: |config, value, name, problems| {

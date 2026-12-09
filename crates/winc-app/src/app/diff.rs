@@ -849,12 +849,6 @@ impl App {
     ///
     /// 光标不在右侧时返回 `None`，不做任何改动。
     fn in_diff_source<R>(&mut self, f: impl FnOnce(&mut App) -> R) -> Option<R> {
-        self.run_in_diff_source(f, true)
-    }
-
-    /// 同 [`Self::in_diff_source`]。`always` 为 `false` 时，`f` 未改变右侧文档的选区和内容则
-    /// 不滚动差异，折叠的内容也不展开。
-    fn run_in_diff_source<R>(&mut self, f: impl FnOnce(&mut App) -> R, always: bool) -> Option<R> {
         let index = self.editor.active?;
         let view = self.editor.documents[index].diff.as_deref()?;
         if !view.editing {
@@ -863,8 +857,6 @@ impl App {
         let id = self.editor.documents[index].id;
         let path = view.new.path.clone()?;
         let source = self.diff_source(&path, true)?;
-        let doc = &self.editor.documents[source];
-        let (source_id, before) = (doc.id, (doc.selection, doc.revision));
         // 编辑后光标不一定仍在跳转到的那一段，因此清除当前段标记。
         if let Some(view) = self.editor.documents[index].diff.as_deref_mut() {
             view.focus = None;
@@ -873,17 +865,10 @@ impl App {
         let result = f(self);
         // `f` 可能关闭了标签：按标识找回差异标签。
         if let Some(index) = self.editor.index_of(id) {
-            let moved = always
-                || (self.editor.index_of(source_id)).is_none_or(|s| {
-                    let doc = &self.editor.documents[s];
-                    (doc.selection, doc.revision) != before
-                });
             self.editor.active = Some(index);
             self.relayout();
             self.sync_diff_source(index);
-            if moved {
-                self.diff_caret_visible(index);
-            }
+            self.diff_caret_visible(index);
         }
         self.reset_blink();
         self.request_redraw();
@@ -1019,19 +1004,18 @@ impl App {
         self.clamp_scroll();
     }
 
-    /// 在差异标签中执行查找 `f`，查找范围是右侧的工作区文件。
+    /// 在差异标签中执行替换 `f`：替换修改右侧的工作区文件，因此由右侧的文档执行，文件未打开时
+    /// 在后台打开。
     ///
-    /// 查找转给右侧文档执行，光标放到右侧，跳到的匹配即右侧的选区，差异随之滚动。光标原先不在
-    /// 右侧时从正在看的位置开始：右侧的只读光标处，没有时为右侧窗口顶部一行的行首。`f` 没有移动
-    /// 选区时（如查找内容为空）差异不滚动，折叠的内容不展开。
-    ///
-    /// 右侧不可编辑时（文件已删除，或比较的不是 Git 差异）返回 `None` 且不做任何改动。
-    pub(super) fn in_diff_search<R>(&mut self, f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    /// 光标原先不在右侧时从正在看的位置开始：右侧的只读选区处，没有时为右侧窗口顶部一行的行首。
+    /// 右侧不可编辑（文件已删除，或比较的不是 Git 差异）或文件尚未读好时返回 `None` 且不做任何
+    /// 改动。
+    pub(super) fn in_diff_replace<R>(&mut self, f: impl FnOnce(&mut App) -> R) -> Option<R> {
         let index = self.editor.active?;
         let view = self.editor.documents[index].diff.as_deref()?;
         view.new.path.as_ref()?;
         if !view.editing {
-            if !matches!(view.read_caret(), Some((RIGHT, _))) {
+            if !matches!(view.read_selection, Some(ReadSelection { side: RIGHT, .. })) {
                 let line = self.diff_top_line(index, RIGHT);
                 if let Some(view) = self.editor.documents[index].diff.as_deref_mut() {
                     let pos = view.new.text.line_to_char(line);
@@ -1043,10 +1027,7 @@ impl App {
             }
             self.edit_at_read_caret();
         }
-        let view = self.editor.documents[index].diff.as_deref_mut()?;
-        view.editing = true;
-        view.read_selection = None;
-        self.run_in_diff_source(f, false)
+        self.in_diff_source(f)
     }
 
     /// 当前标签是否为差异。
@@ -1188,12 +1169,19 @@ impl App {
     }
 }
 
-/// 按键 `key` 是否修改文字；方向键、翻页键只移动光标，不为此打开文件。
-pub(crate) fn edits_text(key: &Key) -> bool {
-    matches!(
-        key,
-        Key::Named(NamedKey::Enter | NamedKey::Backspace | NamedKey::Delete | NamedKey::Tab)
-    )
+/// 按键 `event` 是否修改文字：删除键，以及不带 `⌘`、`Ctrl`（`control`）的回车、`Tab` 与键入的
+/// 字符。方向键、翻页键只移动光标，不为此打开文件。
+fn edits_text(event: &super::input::keyboard::EditorKey, control: bool) -> bool {
+    match event.key {
+        Key::Named(NamedKey::Backspace | NamedKey::Delete) => true,
+        Key::Named(NamedKey::Enter | NamedKey::Tab) => !control,
+        _ => {
+            !control
+                && event
+                    .text
+                    .is_some_and(|t| !t.is_empty() && !t.contains(char::is_control))
+        }
+    }
 }
 
 /// 返回右侧（工作区）的标题。
@@ -1460,6 +1448,8 @@ pub struct DiffState {
     pub(crate) rediff: RediffState,
     /// 等右侧的远端文档读好后再替换的改动：差异标签、文件路径和改动的序号。
     pub(crate) revert_after_load: Option<(DocumentId, std::path::PathBuf, usize)>,
+    /// 右侧的远端文档读好前输入的文字：差异标签、文件路径和文字。
+    pub(crate) type_after_load: Option<(DocumentId, std::path::PathBuf, String)>,
 }
 
 /// 返回差异 `view` 中各处改动的键和在左侧的行区间，按块勾选时据此识别各处改动。

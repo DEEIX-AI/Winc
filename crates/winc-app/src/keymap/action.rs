@@ -113,6 +113,7 @@ pub enum Action {
     Paste,
     SelectAll,
     ToggleComment,
+    ToggleBlockComment,
     /// Markdown 中切换粗体（`**`）。
     MarkdownBold,
     /// Markdown 中切换斜体（`*`）。

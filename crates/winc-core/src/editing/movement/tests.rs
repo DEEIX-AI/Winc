@@ -32,7 +32,8 @@ fn words() {
     assert_eq!(next_word(&text, 0), 3);
     assert_eq!(next_word(&text, 3), 11);
     assert_eq!(next_word(&text, 11), 13);
-    assert_eq!(next_word(&text, 17), 18);
+    // 单个标点右侧紧邻词时连同该词一起跳过，连续多个标点仍作为一段停靠。
+    assert_eq!(next_word(&text, 17), 19);
     assert_eq!(next_word(&text, 19), 21);
     assert_eq!(prev_word(&text, 12), 4);
     assert_eq!(prev_word(&text, 4), 0);
@@ -62,13 +63,13 @@ fn words_split_cjk_latin_and_full_width_punctuation() {
     while let Some(&last) = stops.last().filter(|&&p| p < 18) {
         stops.push(next_word(&text, last));
     }
-    assert_eq!(stops, [0, 2, 8, 10, 11, 13, 17, 18]);
+    assert_eq!(stops, [0, 2, 8, 10, 13, 17, 18]);
 
     let mut stops = vec![18];
     while let Some(&last) = stops.last().filter(|&&p| p > 0) {
         stops.push(prev_word(&text, last));
     }
-    assert_eq!(stops, [18, 17, 14, 11, 10, 8, 2, 0]);
+    assert_eq!(stops, [18, 14, 11, 8, 2, 0]);
 
     assert_eq!(word_at(&text, 3), (2, 8));
     assert_eq!(word_at(&text, 9), (8, 10));

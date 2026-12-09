@@ -69,6 +69,10 @@ pub(super) fn session_json(session: &Session) -> Json {
         if t.other_maximized {
             fields.push(("otherMaximized", Json::Bool(true)));
         }
+        // 竖向列表没有拖过时不写。
+        if t.list_width > 0.0 {
+            fields.push(("listWidth", number(t.list_width)));
+        }
         if let Some(right) = t.right {
             fields.push(("right", Json::Bool(right)));
         }
@@ -272,6 +276,7 @@ pub(super) fn read_session(
             open: t.get("open").and_then(Json::as_bool).unwrap_or(false),
             height: number("height").unwrap_or(0.0) as f32,
             width: number("width").unwrap_or(0.0) as f32,
+            list_width: number("listWidth").unwrap_or(0.0) as f32,
             maximized: t.get("maximized").and_then(Json::as_bool).unwrap_or(false),
             other_open: t.get("otherOpen").and_then(Json::as_bool).unwrap_or(false),
             other_maximized: t

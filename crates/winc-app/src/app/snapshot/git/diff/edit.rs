@@ -58,13 +58,20 @@ fn diff_text_clicks_and_cursors_work_like_the_editor() {
         app.on_mouse_up(MouseButton::Left);
     };
 
+    // 右侧的文件未打开：点击、选择不打开文件，选中的是右侧的只读选区。
+    let read = |app: &App| {
+        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+        assert!(!view.editing);
+        view.read_selected().unwrap_or_default()
+    };
+    let tabs = app.editor.documents.len();
     // 右侧：双击选词、三击选行，按住期间轻微抖动也不会缩小选区。
     let word = at(&app, RIGHT, 5, 6, false);
     press(&mut app, word);
     press(&mut app, word);
-    assert_eq!(selected(&app), "value_5");
+    assert_eq!(read(&app), "value_5");
     press(&mut app, word);
-    assert_eq!(selected(&app), "let value_5 = 500;\n");
+    assert_eq!(read(&app), "let value_5 = 500;\n");
 
     // 点击行号选中整行，拖到下一行的行号选中两行。
     app.pointer.last_click = None;
@@ -74,9 +81,11 @@ fn diff_text_clicks_and_cursors_work_like_the_editor() {
     let (x, y) = at(&app, RIGHT, 7, 0, true);
     app.on_mouse_move(x, y);
     app.on_mouse_up(MouseButton::Left);
-    assert_eq!(selected(&app), "let value_6 = 6;\nlet value_7 = 7;\n");
+    assert_eq!(read(&app), "let value_6 = 6;\nlet value_7 = 7;\n");
+    assert_eq!(app.editor.documents.len(), tabs);
 
-    // ⌥ 单击再添加一个光标，键入的字符出现在两处；Esc 先移除多余的光标，再移除右侧的光标。
+    // ⌥ 单击在只读光标之外再添加一个光标，此时打开文件，键入的字符出现在两处。Esc 先移除多余的
+    // 光标，再移除右侧的光标。
     app.pointer.last_click = None;
     let point = at(&app, RIGHT, 6, 0, false);
     click(&mut app, point);
@@ -282,7 +291,6 @@ fn the_inline_layout_can_be_toggled_and_edits_only_new_lines() {
 
 #[test]
 fn typing_at_the_read_caret_opens_the_file_and_edits_there() {
-    use crate::app::diff::edits_text;
     use winit::keyboard::{Key, NamedKey};
 
     let dir = search_folder("git-diff-type");
@@ -305,11 +313,17 @@ fn typing_at_the_read_caret_opens_the_file_and_edits_there() {
     assert!(!view.editing);
     assert!(view.read_caret().is_some());
 
-    // 修改文字的键才打开文件，方向键只移动。
-    assert!(edits_text(&Key::Named(NamedKey::Backspace)));
-    assert!(edits_text(&Key::Named(NamedKey::Enter)));
-    assert!(!edits_text(&Key::Named(NamedKey::ArrowDown)));
-    assert!(!edits_text(&Key::Named(NamedKey::PageDown)));
+    // 方向键只移动只读光标，不打开文件。
+    for key in [NamedKey::ArrowDown, NamedKey::ArrowUp] {
+        let key = Key::Named(key);
+        let event = crate::app::input::keyboard::EditorKey {
+            key: &key,
+            text: None,
+            repeat: false,
+        };
+        app.on_key_editor(&event, false);
+    }
+    assert_eq!(app.editor.documents.len(), tabs);
 
     // 输入文字：打开文件但不切换标签，文字写入右侧文档中光标所在的行。
     assert!(app.diff_edit_text("X"));

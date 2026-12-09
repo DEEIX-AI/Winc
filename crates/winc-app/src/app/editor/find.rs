@@ -3,7 +3,6 @@
 //! 查找条的状态由 [`Search`] 保存；本模块负责打开、更新和关闭它，并把当前匹配滚动到可见
 //! 区域。跳转条只解析行号和列号。
 
-use winc_editor::diff_view::RIGHT;
 use winc_editor::goto::{self, TargetPos};
 use winc_i18n::t;
 
@@ -30,21 +29,10 @@ impl App {
     /// 打开查找条：`seed` 为真时预填选中的文字或光标下的词（见 [`Self::search_seed`]），否则
     /// 清空查找内容，打开时不查找。
     pub(in crate::app) fn open_find(&mut self, replace: bool, seed: bool) {
-        self.show_find(replace, seed, true);
-    }
-
-    /// 同 [`Self::open_find`]。`at_caret` 为假时光标位置不是用户放置的，不从该处取预填内容。
-    fn show_find(&mut self, replace: bool, seed: bool, at_caret: bool) {
-        // 可编辑的差异标签中查找右侧的文件。
-        if self.editable_diff_active() {
-            let placed = (self.editor.active().and_then(|d| d.diff.as_deref()))
-                .is_some_and(|v| v.editing || matches!(v.read_caret(), Some((RIGHT, _))));
-            self.in_diff_search(|app| app.show_find(replace, seed, placed));
-            return;
-        }
-        // 只读的差异快照不能替换，按只查找打开。
-        let snapshot = self.readonly_diff().is_some() || self.combined_active();
-        let replace = replace && !snapshot;
+        // 差异中查找该侧的文字，不为此打开右侧的文件（见 `update_diff_find`）。只读的差异快照
+        // 不能替换，按只查找打开。
+        let snapshot = self.diff_active() || self.combined_active();
+        let replace = replace && self.can_replace();
         let preview = self.markdown_focused();
         if !snapshot && !preview && !self.editor.active().is_some_and(|d| d.edits_text()) {
             return;
@@ -54,7 +42,7 @@ impl App {
         if !seed {
             self.bars.find.input.set_text("");
             self.bars.search.query.clear();
-        } else if let Some(seed) = at_caret.then(|| self.search_seed()).flatten() {
+        } else if let Some(seed) = self.search_seed() {
             // 被替换的旧查找内容记入历史，按 `↑` 可以恢复。
             self.bars.find.input.remember();
             self.bars.find.input.set_text(&seed);
@@ -97,17 +85,24 @@ impl App {
             let text = self.markdown_selected_text()?;
             return (text.chars().count() < 200 && !text.contains('\n')).then_some(text);
         }
-        if let Some(view) = self.readonly_diff() {
-            let selected = view.read_selection?;
-            let (a, b) = selected.range;
-            let text = &view.side(selected.side).text;
-            let selection = Selection::new(a, b);
-            let range = seed_range(text, selection);
-            return usable_seed(range, selection, |from, to| {
-                Some(text.slice(from..to).to_string())
-            });
-        }
-        let doc = self.editor.active()?;
+        let active = self.editor.active()?;
+        // 差异中取只读一侧的选区，光标在右侧文件中时取该文件的选区。
+        let doc = match active.diff.as_deref() {
+            Some(view) => match self.diff_editing_doc(view) {
+                Some(source) => source,
+                None => {
+                    let selected = view.read_selection?;
+                    let (a, b) = selected.range;
+                    let text = &view.side(selected.side).text;
+                    let selection = Selection::new(a, b);
+                    let range = seed_range(text, selection);
+                    return usable_seed(range, selection, |from, to| {
+                        Some(text.slice(from..to).to_string())
+                    });
+                }
+            },
+            None => active,
+        };
         let selection = doc.selection;
         let range = seed_range(doc.text(), selection);
         usable_seed(range, selection, |from, to| doc.text_range(from, to))
@@ -160,10 +155,6 @@ impl App {
     ///
     /// 还没有查找内容时，先用光标所在的词（`search_seed`）作为查找内容。
     pub(in crate::app) fn find_again(&mut self, backwards: bool) {
-        if self.editable_diff_active() {
-            self.in_diff_search(|app| app.find_again(backwards));
-            return;
-        }
         if self.bars.search.query.is_empty()
             && let Some(seed) = self.search_seed()
         {
@@ -347,10 +338,10 @@ impl App {
     ///
     /// 选区不是匹配时，只选中下一个匹配，再次执行才替换。
     pub(in crate::app) fn replace_current(&mut self) {
-        // 只读的差异快照不能替换。
+        // 只读的差异快照不能替换。可编辑的差异替换右侧的文件，之后的匹配仍在差异中选中。
         if self.diff_active() || self.combined_active() {
-            if self.editable_diff_active() {
-                self.in_diff_search(App::replace_current);
+            if self.editable_diff_active() && self.in_diff_replace(App::replace_current).is_some() {
+                self.search_changed();
             }
             return;
         }
@@ -382,7 +373,7 @@ impl App {
     pub(in crate::app) fn replace_all(&mut self) {
         if self.diff_active() || self.combined_active() {
             if self.editable_diff_active() {
-                self.in_diff_search(App::replace_all);
+                self.in_diff_replace(App::replace_all);
             }
             return;
         }
@@ -417,10 +408,6 @@ impl App {
         if let Some((_, selection)) = self.update_diff_find() {
             self.jump_to_match(selection.from(), false);
             self.request_redraw();
-            return;
-        }
-        if self.editable_diff_active() {
-            self.in_diff_search(App::search_changed);
             return;
         }
         if self.markdown_focused() {
@@ -554,10 +541,6 @@ impl App {
 
     /// 查找下一个匹配（`backwards` 为 `true` 时查找上一个）；查找内容为空时不处理。
     pub(in crate::app) fn find_next(&mut self, backwards: bool) {
-        if self.editable_diff_active() {
-            self.in_diff_search(|app| app.find_next(backwards));
-            return;
-        }
         self.bars.find.input.remember();
 
         if self.bars.search.query.is_empty() {

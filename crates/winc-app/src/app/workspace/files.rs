@@ -169,8 +169,11 @@ impl App {
     }
 
     /// 从窗口外（命令行、文件管理器、程序坞、拖入、「打开」面板）或最近列表打开了文件
-    /// `path`：立即记入最近打开的文件；目录不记。
+    /// `path`：立即记入最近打开的文件。目录不记，设置中停用了记录最近打开的文件时也不记。
     pub(in crate::app) fn note_opened_file(&mut self, path: &Path) {
+        if !self.records_recent_files() {
+            return;
+        }
         let path = self.editor.document_path(path);
         if self.is_folder(&path) || !self.may_be_file(&path) {
             return;
@@ -1384,7 +1387,7 @@ impl App {
         let Some(path) = path else { return };
 
         match kind {
-            Pick::Open => self.open_from_outside(&path),
+            Pick::Open => self.open_picked_file(&path),
             Pick::OpenFolder | Pick::FolderOf(_) | Pick::WslFolder(_) => self.open_path(&path),
             Pick::WorktreeFolder => self.worktree_folder_picked(path),
             Pick::AddFolder => self.add_folder(&path),

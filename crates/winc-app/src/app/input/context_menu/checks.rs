@@ -307,9 +307,9 @@ impl App {
             MenuCommand::ToolPreset(i) => {
                 configured.is_some_and(|c| PRESETS.get(i).is_some_and(|p| p.command == c))
             }
-            MenuCommand::ToolCustom => {
-                configured.is_some_and(|c| PRESETS.iter().all(|p| p.command != c))
-            }
+            MenuCommand::ToolCustom => configured.is_some_and(|c| {
+                c != winc_config::NO_TOOL && PRESETS.iter().all(|p| p.command != c)
+            }),
             _ => return None,
         })
     }

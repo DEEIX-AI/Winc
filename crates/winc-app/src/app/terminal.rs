@@ -16,6 +16,7 @@ pub(crate) mod groups;
 mod helper;
 mod keys;
 pub(crate) mod link;
+mod list_edge;
 pub(crate) mod local_paste;
 mod locate;
 pub(crate) mod output;
@@ -28,6 +29,7 @@ mod session;
 pub(crate) mod shells;
 mod shortcuts;
 mod split;
+mod start;
 pub(crate) mod strip;
 mod tab;
 pub(crate) mod upload;
@@ -191,6 +193,8 @@ pub(crate) struct TerminalPanel {
     pub height: f32,
     /// 面板在编辑区右边时的宽度（逻辑像素）。0 表示还没拖过，用默认值。
     pub width: f32,
+    /// 竖向标签列表的宽度（逻辑像素）。0 表示还没拖过，用默认值（见 [`list_edge::list_width`]）。
+    pub list_width: f32,
     /// 测试里没有窗口、没有时钟：设置后面板的动画都停在这一时刻。
     #[cfg(test)]
     pub frozen: Option<Duration>,

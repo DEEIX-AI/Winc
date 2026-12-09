@@ -86,7 +86,8 @@ fn the_diff_header_opens_the_file_where_the_diff_is_looking() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 打开查找条时差异不移动，`Esc` 关闭查找条；右侧在后台打开的标签停在差异中的高度。
+/// 打开查找条时差异不移动、不打开文件，`Esc` 关闭查找条；开始输入时在后台打开的标签停在差异中
+/// 的高度。
 #[test]
 fn finding_in_a_diff_keeps_the_place_being_read() {
     let Some((mut app, root)) = git_app("git-diff-find-place", false) else {
@@ -101,7 +102,7 @@ fn finding_in_a_diff_keeps_the_place_being_read() {
         let doc = &app.editor.documents[diff];
         let rows = &doc.diff.as_deref().unwrap().rows[1];
         let folds = rows.iter().filter(|r| matches!(r, SideRow::Fold { .. }));
-        (doc.scroll_line, folds.count())
+        (doc.scroll_line, folds.count(), app.editor.documents.len())
     };
     let before = place(&app);
     app.open_search(false);
@@ -118,15 +119,17 @@ fn finding_in_a_diff_keeps_the_place_being_read() {
     app.on_key_editor(&event, false);
     assert!(!app.bars.find.open);
 
+    assert!(app.place_read_caret());
+    app.diff_edit_text("x");
     let source = (app.editor.documents.iter())
         .position(|d| d.path.as_deref() == Some(file.as_path()))
         .unwrap();
     app.editor.active = Some(source);
     app.run_when_loaded();
-    // 光标在差异屏幕的顶部，切换过来后同样靠近顶部。
+    // 光标靠近差异屏幕的顶部，切换过来后同样靠近顶部；未对齐时停在底部。
     let doc = app.editor.active().unwrap();
     let row = doc.row_of(doc.text().line_of(doc.selection.head)) as f64;
-    assert!(doc.scroll_line > 0.0 && row - doc.scroll_line < 3.0);
+    assert!(doc.scroll_line > 0.0 && row - doc.scroll_line < 10.0);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -150,6 +153,7 @@ fn clicking_below_a_unified_diff_edits_the_file() {
     app.on_mouse_move(text.x + 4.0, text.y + text.h - 4.0);
     app.on_mouse_down(MouseButton::Left);
     app.on_mouse_up(MouseButton::Left);
+    app.diff_edit_text("x");
     assert!(
         app.editor
             .active()

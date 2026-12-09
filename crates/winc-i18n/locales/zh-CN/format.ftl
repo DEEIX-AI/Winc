@@ -13,6 +13,12 @@ format-tool-auto-reason = 自动 · 根据 { $reason }
 format-tool-auto-installed = 自动 · 已安装
 format-tool-auto-with-reason = { $name }（{ $reason }）
 format-tool-unset = 未设置
+format-tool-off = 已停用
+format-tool-off-project = 项目设置已停用
+format-tool-off-detail = 此语言不运行{ $task ->
+        [fix] 修复
+       *[other] 格式化
+    }工具，选择一个工具即可重新启用
 format-tool-fix-unset = 项目未配置修复工具，请选择要使用的工具
 format-tool-no-auto = 不自动选择工具，请选择要使用的工具
 format-tool-no-preset = 无预设的工具，请选择「自定义命令…」
@@ -27,6 +33,7 @@ format-tool-not-found = 未找到「{ $tool }」
 format-install-link = 安装方法…
 format-tool-custom-command = 自定义命令…
 format-tool-remove = 移除
+format-tool-disable = 停用
 
 ## 运行前的确认。
 
@@ -116,6 +123,10 @@ format-no-auto-tool = { $language } 无可自动使用的{ $task ->
         [fix] 修复
        *[other] 格式化
     }工具，请在设置中指定命令
+format-tool-turned-off = 已在设置中停用 { $language } 的{ $task ->
+        [fix] 修复
+       *[other] 格式化
+    }
 format-command-empty = 命令为空
 format-command-unclosed-single-quote = 命令中的单引号未闭合
 format-command-unclosed-double-quote = 命令中的双引号未闭合

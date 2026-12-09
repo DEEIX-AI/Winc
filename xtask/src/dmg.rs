@@ -690,7 +690,9 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "atom",
     "axaml",
     "bash",
+    "bazel",
     "bb",
+    "bib",
     "bzl",
     "c",
     "cc",
@@ -716,6 +718,7 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "cu",
     "cuh",
     "cxx",
+    "d",
     "dart",
     "desktop",
     "diff",
@@ -724,6 +727,7 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "dtsi",
     "dtx",
     "edn",
+    "el",
     "env",
     "erl",
     "escript",
@@ -746,6 +750,7 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "graphqls",
     "groovy",
     "h",
+    "haml",
     "hcl",
     "hh",
     "hpp",
@@ -829,8 +834,10 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "psd1",
     "psgi",
     "psm1",
+    "pxd",
     "py",
     "pyi",
+    "pyx",
     "r",
     "rake",
     "rb",
@@ -842,6 +849,7 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "rs",
     "rss",
     "sass",
+    "sbt",
     "sc",
     "scala",
     "scss",
@@ -860,7 +868,9 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "t",
     "tab",
     "targets",
+    "tcl",
     "tex",
+    "textile",
     "tf",
     "tftest",
     "tfvars",
@@ -924,8 +934,28 @@ fn exported_types() -> String {
 /// 文本按系统类型和扩展名各声明一次（系统不认识的扩展名没有类型），另有 Winc 能预览的
 /// PDF、EPUB。任意文件（`public.data`）只为能拖到程序坞的图标上。按扩展名的一项等级是
 /// `Default`，Winc 的项目文件是 `Owner`，其余是 `Alternate`。
+///
+/// 文本的系统类型除 `public.text` 外还列出常见的文本子类型，以及不遵从 `public.text` 的属性
+/// 列表和日志，使访达的「全部更改」和 `duti` 能把 Winc 设为这些类型的默认打开方式。
 fn document_types() -> String {
-    let text = ["public.plain-text", "public.text"];
+    let text = [
+        "public.plain-text",
+        "public.text",
+        "public.utf8-plain-text",
+        "public.utf16-plain-text",
+        "public.source-code",
+        "public.script",
+        "public.shell-script",
+        "public.xml",
+        "public.json",
+        "public.yaml",
+        "public.html",
+        "public.css",
+        "public.delimited-values-text",
+        "net.daringfireball.markdown",
+        "com.apple.property-list",
+        "public.log",
+    ];
     let documents = ["com.adobe.pdf", "org.idpf.epub-container"];
     let types = "LSItemContentTypes";
     [

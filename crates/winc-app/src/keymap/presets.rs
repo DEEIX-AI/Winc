@@ -378,6 +378,12 @@ pub(super) const IDEA: &[PresetRow] = &[
     row(SelectAll, Editor, &["cmd+a"], &["ctrl+a"]),
     row(SelectAll, NotEditor, &["cmd+a"], &["ctrl+a"]),
     row(ToggleComment, Editor, &["cmd+/"], &["ctrl+/"]),
+    row(
+        ToggleBlockComment,
+        Editor,
+        &["shift+alt+a"],
+        &["shift+alt+a"],
+    ),
     row(DeleteLine, Editor, &["cmd+backspace"], &["ctrl+y"]),
     row(MoveLinesUp, Editor, &["shift+alt+up"], &["shift+alt+up"]),
     row(
@@ -621,6 +627,12 @@ pub(super) const VSCODE: &[PresetRow] = &[
     row(SelectAll, Editor, &["cmd+a"], &["ctrl+a"]),
     row(SelectAll, NotEditor, &["cmd+a"], &["ctrl+a"]),
     row(ToggleComment, Editor, &["cmd+/"], &["ctrl+/"]),
+    row(
+        ToggleBlockComment,
+        Editor,
+        &["shift+alt+a"],
+        &["shift+alt+a"],
+    ),
     row(DeleteLine, Editor, &["shift+cmd+k"], &["ctrl+shift+k"]),
     row(DeleteAllLeft, Editor, &["cmd+backspace"], &[]),
     row(IndentLines, Editor, &["cmd+]"], &["ctrl+]"]),

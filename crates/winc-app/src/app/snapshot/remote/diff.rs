@@ -75,6 +75,35 @@ fn a_remote_diff_keeps_its_working_tree_side() {
     assert_eq!(right_text(&app), "one\n2\nthree\n");
     assert_eq!(std::fs::read_to_string(dir.join("a.c")).unwrap(), work);
 
+    // 文件尚在读取时输入的文字在读好后写入。
+    let source = (app.editor.documents.iter())
+        .find(|d| d.path.as_deref() == Some(file.as_path()))
+        .unwrap()
+        .id;
+    app.editor.close_everywhere(source);
+    let index = app.editor.open_tab(&file);
+    let job = app.editor.begin_load(index).unwrap();
+    let id = job.id();
+    let ticket = app.disk.loads.tickets.issue(id);
+    remote_diff(&mut app, &file, "one\n2\nthree\n", work);
+    let view = app
+        .editor
+        .active_mut()
+        .unwrap()
+        .diff
+        .as_deref_mut()
+        .unwrap();
+    view.editing = false;
+    assert!(app.place_read_caret());
+    app.diff_edit_text("x");
+    app.diff_edit_text("y");
+    let loaded = std::thread::spawn(move || job.run()).join().unwrap();
+    (app.disk.loads.results.0)
+        .send((id, ticket, loaded))
+        .unwrap();
+    app.poll_loads();
+    assert_eq!(right_text(&app), "xyone\ntwo\nthree\n");
+
     remote::disconnect(&target);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -192,7 +192,13 @@ impl App {
                     self.request_close(request);
                 }
             }
-            None => self.open_folder_now(&target),
+            // 没有打开目录时启动、尚未输入过内容的终端由该目录的终端替换，用过的保留。
+            None => {
+                if self.terminals_untouched() {
+                    self.close_all_terminal_tabs();
+                }
+                self.open_folder_now(&target);
+            }
         }
     }
 
@@ -442,8 +448,11 @@ impl App {
         self.jumps.navigation.clear();
     }
 
-    /// 把当前项目（见 [`App::session_key`]）移到最近列表的最前面并立即写入状态文件，避免进程
-    /// 异常中止后丢失。
+    /// 把当前项目（见 [`App::session_key`]）记为上次的目录，移到最近列表的最前面，并立即写入
+    /// 状态文件，避免进程异常中止后丢失。
+    ///
+    /// 设置中停用了记录最近打开的目录（`editor.recordRecentFolders`）时不动最近列表，上次的
+    /// 目录和现场仍然记下，启动时仍能恢复。
     pub(crate) fn remember_workspace(&mut self) {
         let Some(root) = self.session_key() else {
             return;
@@ -452,8 +461,11 @@ impl App {
         // 退出时会再记录一次；此处先设置 `last`，使进程异常中止后下次启动仍能回到该目录，
         // 并找回未保存的内容。还没有现场的目录先记一个空现场：`last` 只认有现场的目录。
         let time = super::recent::recent_time();
+        let recent = self.config.record_recent_folders != Some(false);
         self.update_state(move |state| {
-            state.remember_recent_folder(&root, time);
+            if recent {
+                state.remember_recent_folder(&root, time);
+            }
             if state.session_for(&root).is_none() {
                 state.set_session(Session {
                     folder: root.clone(),

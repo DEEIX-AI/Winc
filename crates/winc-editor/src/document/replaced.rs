@@ -58,6 +58,7 @@ impl Document {
             marks: &mut self.marks,
             parked: &mut self.parked,
             lsp: &mut self.lsp,
+            inlays: &mut self.inlays,
             run: &mut self.run,
         };
         for &(from, to) in ranges.iter().rev() {

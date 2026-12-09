@@ -5,8 +5,8 @@ use super::*;
 /// 把「语言 → 命令」的对象（`format.commands`、`format.fixCommands`）读入 `out`，无法理解的地方
 /// 记入 `problems`，文案中用 `name` 指代这一项。
 ///
-/// 命令去掉首尾空白，空字符串视为没写，自动选择工具。两个键指向同一种语言时（如 `JSON` 和
-/// `json`），按键名排序后靠后的一条生效。
+/// 命令去掉首尾空白，空字符串视为没写，自动选择工具。`false` 表示不用工具，读作 [`NO_TOOL`]。
+/// 两个键指向同一种语言时（如 `JSON` 和 `json`），按键名排序后靠后的一条生效。
 pub(super) fn read_commands(
     value: &Json,
     name: &str,
@@ -24,6 +24,7 @@ pub(super) fn read_commands(
         let command = match command.as_str().map(str::trim) {
             Some("") => continue,
             Some(command) => command.to_owned(),
+            None if command.as_bool() == Some(false) => NO_TOOL.to_owned(),
             None => {
                 problems.push(t!("config-not-string", name = format!("{name}.{language}")));
                 continue;
@@ -42,7 +43,8 @@ pub(super) fn read_commands(
 
 /// 把「语言 → 服务器命令」的对象读入 `out`：值为一条命令，或按顺序排列的多条命令。
 ///
-/// 空白的命令和重复的命令略过，一条都不剩的语言不写入；无法理解的地方记入 `problems`。
+/// 空白的命令和重复的命令略过，一条都不剩的语言不写入。`false` 和空数组表示不启动服务器，读作
+/// 空列表。无法理解的地方记入 `problems`。
 pub(super) fn read_server_commands(
     value: &Json,
     name: &str,
@@ -60,6 +62,7 @@ pub(super) fn read_server_commands(
         let entry = format!("{name}.{language}");
         let items = match value {
             Json::String(_) => std::slice::from_ref(value),
+            Json::Bool(false) => &[],
             Json::Array(items) => items.as_slice(),
             _ => {
                 problems.push(t!("config-not-string-or-array", name = entry));
@@ -77,7 +80,9 @@ pub(super) fn read_server_commands(
                 None => problems.push(t!("config-item-not-string", name = entry.as_str())),
             }
         }
-        if list.is_empty() {
+        let off = matches!(value, Json::Bool(false))
+            || matches!(value, Json::Array(items) if items.is_empty());
+        if list.is_empty() && !off {
             continue;
         }
         if out.insert(id, list).is_some() {
@@ -91,18 +96,24 @@ pub(super) fn read_server_commands(
     }
 }
 
-/// 把「语言 → 命令」写成 JSON 对象，没有命令时返回 `None`，不写出。
+/// 把「语言 → 命令」写成 JSON 对象，[`NO_TOOL`] 写成 `false`。没有命令时返回 `None`，不写出。
 pub(super) fn commands_json(commands: &BTreeMap<String, String>) -> Option<Json> {
-    let pairs = commands
-        .iter()
-        .map(|(id, command)| (id.as_str(), Json::String(command.clone())));
+    let pairs = commands.iter().map(|(id, command)| {
+        let value = match command.as_str() {
+            NO_TOOL => Json::Bool(false),
+            command => Json::String(command.to_owned()),
+        };
+        (id.as_str(), value)
+    });
     (!commands.is_empty()).then(|| Json::object(pairs))
 }
 
-/// 把「语言 → 服务器命令」写成 JSON 对象：只有一条命令的语言写成字符串，其余写成数组。
+/// 把「语言 → 服务器命令」写成 JSON 对象：只有一条命令的语言写成字符串，不启动服务器的语言写成
+/// `false`，其余写成数组。
 pub(super) fn server_commands_json(commands: &BTreeMap<String, Vec<String>>) -> Option<Json> {
     let pairs = commands.iter().map(|(id, list)| {
         let value = match list.as_slice() {
+            [] => Json::Bool(false),
             [command] => Json::String(command.clone()),
             _ => Json::Array(list.iter().cloned().map(Json::String).collect()),
         };

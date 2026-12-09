@@ -1078,9 +1078,14 @@ pub fn skip_menu(listed: &[&str]) -> Vec<MenuEntry> {
 /// 返回一种语言的格式化（修复）工具菜单的菜单项：自动、该语言的预设、自定义命令。
 ///
 /// 没有可自动使用的预设（没有预设，或预设都不自动使用）时不列出「自动」，选了也不会生效。
-/// `install` 为 `true`（工具没装且知道安装方法）时有「安装方法…」；`removable` 为 `true`
-/// （用户自己加的语言）时最后一项是「移除」。
-pub fn tool_menu(task: Task, language: &str, install: bool, removable: bool) -> Vec<MenuEntry> {
+/// `install` 为 `true`（工具没装且知道安装方法）时有「安装方法…」；`removal` 是最后一项（见
+/// `FormatRow::removal`）。
+pub fn tool_menu(
+    task: Task,
+    language: &str,
+    install: bool,
+    removal: Option<MenuCommand>,
+) -> Vec<MenuEntry> {
     use MenuEntry::{Item, Separator};
 
     // 各组之间用分隔线隔开。
@@ -1112,8 +1117,8 @@ pub fn tool_menu(task: Task, language: &str, install: bool, removable: bool) -> 
     if install {
         group(&mut menu, vec![Item(MenuCommand::ToolInstall, true)]);
     }
-    if removable {
-        group(&mut menu, vec![Item(MenuCommand::ToolRemove, true)]);
+    if let Some(removal) = removal {
+        group(&mut menu, vec![Item(removal, true)]);
     }
     menu
 }

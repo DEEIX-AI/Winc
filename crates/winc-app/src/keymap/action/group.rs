@@ -82,6 +82,7 @@ impl Action {
             | Paste
             | SelectAll
             | ToggleComment
+            | ToggleBlockComment
             | MarkdownBold
             | MarkdownItalic
             | MarkdownCode

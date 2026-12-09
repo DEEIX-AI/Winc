@@ -584,8 +584,7 @@ fn edit_state(app: &App, view: &DiffView, lines: Range<usize>) -> EditState {
         read,
         read_caret,
         modal,
-        searched: (app.layout.search.h > 0.0 && app.bars.search.document() == Some(source.id))
-            .then_some((RIGHT, 0)),
+        searched: snapshot.map(|side| (side, 0)),
     }
 }
 

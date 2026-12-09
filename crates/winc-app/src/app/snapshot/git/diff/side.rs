@@ -162,7 +162,7 @@ fn diff_right_side_edits_the_file_and_takes_hunks_from_the_left() {
         1
     );
 
-    // 在右侧点击放置光标：文件在后台打开，差异标签仍是当前标签。
+    // 在右侧点击放置光标：文件未打开时是只读光标，不为此打开文件。
     paint(&mut app);
     let view = app.editor.active().unwrap().diff.as_deref().unwrap();
     let parts = app.diff_parts(view);
@@ -171,18 +171,16 @@ fn diff_right_side_edits_the_file_and_takes_hunks_from_the_left() {
         pane.text.x + 30.0,
         parts.body.y + app.fonts.line_height * 0.5,
     );
+    let read_caret = |app: &App| {
+        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+        (!view.editing)
+            .then(|| view.read_caret().map(|c| c.0))
+            .flatten()
+    };
     click(&mut app, at);
-    assert_eq!(app.editor.documents.len(), tabs + 1);
+    assert_eq!(app.editor.documents.len(), tabs);
     assert!(app.editor.active().unwrap().diff.is_some());
-    assert!(
-        app.editor
-            .active()
-            .unwrap()
-            .diff
-            .as_deref()
-            .unwrap()
-            .editing
-    );
+    assert_eq!(read_caret(&app), Some(RIGHT));
 
     // 左侧：拖选一段，⌘C 复制；右侧的光标关闭。
     let lh = app.fonts.line_height;
@@ -205,19 +203,13 @@ fn diff_right_side_edits_the_file_and_takes_hunks_from_the_left() {
     let view = app.editor.active().unwrap().diff.as_deref().unwrap();
     assert_eq!(view.read_selected().unwrap(), view.old.text.to_string());
     click(&mut app, at);
-    assert!(
-        app.editor
-            .active()
-            .unwrap()
-            .diff
-            .as_deref()
-            .unwrap()
-            .read_selection
-            .is_none()
-    );
+    assert_eq!(read_caret(&app), Some(RIGHT));
 
-    // 键入的字符写入文件，差异随之重新比较；撤销也是文件的撤销。
+    // 键入的字符才在后台打开文件，差异标签仍是当前标签。字符写入文件，差异随之重新比较，撤销
+    // 也是文件的撤销。
     assert!(app.diff_edit_text("X"));
+    assert_eq!(app.editor.documents.len(), tabs + 1);
+    assert!(app.editor.active().unwrap().diff.is_some());
     let source = app
         .editor
         .documents

@@ -1,5 +1,6 @@
 //! 差异视图中只读的一侧：Vim 层在该侧文本的只读副本上移动、选择、复制与查找，选区写回差异
-//! 视图；修改类命令因副本只读而被拒绝。
+//! 视图。修改类命令因副本只读而被拒绝，右侧是工作区中的文件时改在该文件的文档中重新执行：此时
+//! 才打开文件。
 
 use crate::app::scroll::set_scroll_line;
 use ropey::Rope;
@@ -8,7 +9,9 @@ use winc_editor::diff_view::{DiffView, RIGHT, ReadSelection};
 use winc_editor::{Document, DocumentId};
 
 use super::{CaretShape, VimState};
-use crate::app::{App, Focus};
+use crate::app::{App, Focus, PromptKind};
+use winc_i18n::t;
+use winc_vim::{Key, Message, Mode};
 
 /// 差异中只读一侧的只读副本。
 pub(super) struct Side {
@@ -20,6 +23,20 @@ pub(super) struct Side {
     text: Rope,
     /// 文本与该侧共用的只读文档，其选区即该侧的选区。
     pub(super) doc: Document,
+    /// Vim 层上一次空闲（普通模式、没有未完成的按键与输入条）之后在该侧按下的键。
+    keys: Vec<Key>,
+    /// 按下 `keys` 中第一个键之前副本的选区。
+    start: Selection,
+}
+
+impl Side {
+    /// 记下按下的键 `key`，之前没有记下的键时同时记下此刻的选区。
+    pub(super) fn record(&mut self, key: Key) {
+        if self.keys.is_empty() {
+            self.start = self.doc.selection;
+        }
+        self.keys.push(key);
+    }
 }
 
 impl std::fmt::Debug for Side {
@@ -87,6 +104,8 @@ impl App {
                     side,
                     text: text.clone(),
                     doc: Document::snapshot(tab.id, text.clone()),
+                    keys: Vec::new(),
+                    start: Selection::default(),
                 })),
                 None => None,
             };
@@ -110,7 +129,60 @@ impl App {
         if held.doc.selection != selection {
             held.doc.collapse_selections();
             held.doc.selection = selection;
+            held.keys.clear();
         }
+    }
+
+    /// Vim 层处理按键之后调用，`messages` 是期间的提示。修改类命令在可编辑的右侧被拒绝时取出
+    /// 记下的键及开始时的选区，交给 [`Self::vim_side_edit`]。Vim 层空闲时清空记下的键。
+    pub(super) fn vim_side_refused(
+        &self,
+        state: &mut VimState,
+        messages: &[Message],
+    ) -> Option<(Selection, Vec<Key>)> {
+        let held = state.side.as_deref_mut()?;
+        let editable = (self.editor.document(held.tab))
+            .and_then(|tab| tab.diff.as_deref())
+            .is_some_and(|view| view.new.path.is_some());
+        if held.side == RIGHT && editable && messages.contains(&Message::ReadOnly) {
+            return Some((held.start, std::mem::take(&mut held.keys)));
+        }
+        let vim = &state.vim;
+        if vim.mode() == Mode::Normal && vim.pending().is_empty() && vim.prompt().is_none() {
+            held.keys.clear();
+        }
+        None
+    }
+
+    /// 打开差异右侧的文件，光标或选区放在 `start` 处，再在文件的文档中依次按下 `keys`。`submit`
+    /// 是之后提交给输入条的文字（命令行的命令被拒绝时）。文件读好之前（远端文件）提示只读。
+    pub(super) fn vim_side_edit(&mut self, start: Selection, keys: &[Key], submit: Option<&str>) {
+        let view = self.editor.active_mut().and_then(|d| d.diff.as_deref_mut());
+        if let Some(view) = view {
+            let range = (start.anchor, start.head);
+            view.read_selection = Some(ReadSelection { side: RIGHT, range });
+        }
+        self.edit_at_read_caret();
+        if self.vim_side().is_some() || self.vim_target().is_none() {
+            self.flash(t!("editor-vim-diff-read-only"));
+            return;
+        }
+        for &key in keys {
+            self.vim_press(key);
+        }
+        let Some(text) = submit else {
+            return;
+        };
+        // 重新按下的键再次打开了输入条：收起它，直接提交原来的文字。
+        if self.vim_prompt_open() {
+            self.bars.goto_input = None;
+            self.bars.prompt_kind = PromptKind::GoTo;
+        }
+        if self.bars.find.vim.is_some() {
+            self.close_search();
+        }
+        self.focus = Focus::Editor;
+        self.vim_prompt_submit(text);
     }
 
     /// 把副本的滚动位置设为该侧窗口顶部的行，返回该位置；Vim 层的滚动命令在其上增减。

@@ -284,6 +284,9 @@ impl App {
             Drag::PaneDivider { index } => self.drag_pane_divider(index, (x, y)),
             Drag::TerminalSplit { index } => self.drag_terminal_split(index, (x, y)),
             Drag::TerminalGroupSplit { index } => self.drag_terminal_group_split(index, (x, y)),
+            Drag::TerminalListEdge { group, start, size } => {
+                self.drag_terminal_list_edge(group, (start, size), x);
+            }
             Drag::SplitDivider { start, first } => {
                 // 比例按分栏前编辑区的总宽度（上下分栏为总高度）计算，排版时再限制在两边的最小
                 // 尺寸之间。

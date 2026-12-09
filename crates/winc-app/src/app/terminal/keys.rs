@@ -16,6 +16,7 @@ impl App {
         if tab.ended.is_some() || bytes.is_empty() {
             return;
         }
+        tab.typed = true;
         tab.scroll = 0;
         tab.scroll_frac = 0.0;
         tab.jump = None;

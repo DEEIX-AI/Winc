@@ -654,6 +654,7 @@ fn edits_in_diff_matches_the_diff_command_list() {
         Paste,
         SelectAll,
         ToggleComment,
+        ToggleBlockComment,
         DeleteLine,
         DeleteAllLeft,
         CursorLineStart,

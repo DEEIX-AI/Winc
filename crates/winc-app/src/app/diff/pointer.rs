@@ -15,9 +15,11 @@ pub(in crate::app) struct DragView<'a> {
 }
 
 impl App {
-    /// 处理差异文字上的右键点击，返回差异标签以及是否为右侧；不在文字上时返回 `None`。
+    /// 处理差异文字上的右键点击，返回差异标签以及是否为可编辑的右侧，不在文字上时返回 `None`。
     ///
-    /// 点在选区外时先把光标移到点击处；点在选区内时保留选区，菜单作用于该选区。
+    /// 点在选区外时先把光标移到点击处，点在选区内时保留选区，菜单作用于该选区。右侧的文件未打开
+    /// 时光标同样是只读光标，不为此打开文件：剪切、粘贴等修改时才打开（见
+    /// [`App::edit_at_read_caret`]）。
     pub(in crate::app) fn diff_context_target(
         &mut self,
         x: f32,
@@ -30,7 +32,8 @@ impl App {
         let id = self.editor.documents[index].id;
         self.focus = Focus::Editor;
         self.ime.preedit.clear();
-        if !self.over_diff_editable(x, y) {
+        let editable = self.over_diff_editable(x, y);
+        if !editable || !self.diff_source_open(index) {
             let view = self.editor.documents[index].diff.as_deref()?;
             let parts = self.diff_parts(view);
             let side = match self.diff_unified_side_at(y) {
@@ -53,9 +56,9 @@ impl App {
             }
             self.reset_blink();
             self.request_redraw();
-            return Some((id, false));
+            return Some((id, editable));
         }
-        let (source, pos) = self.diff_pos_at(x, y, true)?;
+        let (source, pos) = self.diff_pos_at(x, y, false)?;
         let doc = &mut self.editor.documents[source];
         let inside = doc
             .selections()
@@ -75,11 +78,12 @@ impl App {
         Some((id, true))
     }
 
-    /// 返回光标所在的右侧行号；光标不在右侧时为 `None`。
+    /// 返回光标所在的右侧行号，只读光标在右侧时取它所在的行，光标不在右侧时为 `None`。
     pub(super) fn diff_caret_line(&self, index: usize) -> Option<usize> {
         let view = self.editor.documents.get(index)?.diff.as_deref()?;
         if !view.editing {
-            return None;
+            let (side, pos) = view.read_caret()?;
+            return (side == RIGHT).then(|| view.new.text.char_to_line(pos));
         }
         let path = view.new.path.as_deref()?;
         let source = self
@@ -143,8 +147,9 @@ impl App {
     ///
     /// 行为同编辑区：单击放置光标（`⇧` 单击扩大选区），双击选词，三击或点击行号选整行，
     /// 按住后继续拖动时按相同单位扩展。左侧只读，选中后可以复制；右侧不是工作区文件时同样只读。
-    /// 右侧是工作区文件时可以编辑，之后输入的文字写入右侧文件；`⌥` 单击添加或移除光标，
-    /// `⌥` 拖动添加一个选区，`⇧⌥` 拖动进行列选择。点在选区外时收起选区。
+    /// 右侧是工作区文件时可以编辑，之后输入的文字写入右侧文件，文件未打开时在开始修改时才打开。
+    /// `⌥` 单击添加或移除光标，`⌥` 拖动添加一个选区，`⇧⌥` 拖动进行列选择。点在选区外时收起
+    /// 选区。
     pub(in crate::app) fn click_diff(&mut self, x: f32, y: f32) -> bool {
         // 过渡期间行的位置逐帧变化：先结束过渡，点击按最终的排版判定。
         self.finish_diff_fold(true);
@@ -172,22 +177,26 @@ impl App {
         let on_pane = |pane: &DiffPane| pane.text.contains(x, y) || pane.gutter.contains(x, y);
         let on_left = on_pane(&parts.panes[LEFT]);
         let on_right = on_pane(&right);
+        let on_gutter = parts.panes[LEFT].gutter.contains(x, y) || right.gutter.contains(x, y);
+        // 右侧的文件已打开时光标放进它的文档。未打开时右侧同样用只读光标，开始修改时才打开文件
+        // （见 `edit_at_read_caret`），点击、选择不新增标签。`⌥` 单击添加光标、`⇧⌥` 列选择
+        // 需要文档，此时打开。
+        let writable = editable && ((alt && !on_gutter) || self.diff_source_open(index));
         // 单栏的两列行号共用一个文字区：所属侧由该行决定，与鼠标所在的列无关。
         let (read_side, on_right) = match self.diff_unified_side_at(y) {
             Some(side) if on_left || on_right => {
-                ((side == LEFT || !editable).then_some(side), true)
+                ((side == LEFT || !writable).then_some(side), true)
             }
             Some(_) => (None, false),
-            // 单栏最后一行下方的空白属于右侧（同右键菜单），右侧没有内容时才属于左侧。
-            None if unified && (on_left || on_right) => match (editable, has_new) {
+            // 单栏最后一行下方的空白属于右侧（同右键菜单），右侧不可编辑且没有内容时才属于左侧。
+            None if unified && (on_left || on_right) => match (writable, editable || has_new) {
                 (true, _) => (None, true),
                 (false, true) => (Some(RIGHT), true),
                 (false, false) => (Some(LEFT), true),
             },
             None if on_left => (Some(LEFT), on_right),
-            None => ((!editable && on_right).then_some(RIGHT), on_right),
+            None => ((!writable && on_right).then_some(RIGHT), on_right),
         };
-        let on_gutter = parts.panes[LEFT].gutter.contains(x, y) || right.gutter.contains(x, y);
         // `⌘` 单击转到定义，其他平台上为 `Ctrl` 单击（同编辑区）：先放光标，再在该处查找。
         let jump = if cfg!(target_os = "macos") {
             self.pointer.modifiers.super_key()
@@ -225,6 +234,10 @@ impl App {
             self.reset_blink();
             self.request_redraw();
             return true;
+        }
+        // `⌥` 单击在只读光标之外再添加一个光标：先把只读光标放进文档。
+        if alt && !shift && !on_gutter && editable && on_right {
+            self.edit_at_read_caret();
         }
         if let Some(view) = self.editor.documents[index].diff.as_deref_mut() {
             view.read_selection = None;

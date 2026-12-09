@@ -46,7 +46,9 @@ impl App {
             self.bars.find.pending_jump = None;
         }
         let text = &tab.find.as_ref()?.text;
-        self.bars.search.update_snapshot(doc, token, text);
+        self.bars
+            .search
+            .update_snapshot(doc, token, tab.generation, text);
         Some((doc.id, selection))
     }
 

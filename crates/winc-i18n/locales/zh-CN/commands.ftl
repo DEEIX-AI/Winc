@@ -89,6 +89,7 @@ cmd-copy = 复制
 cmd-paste = 粘贴
 cmd-select-all = 全选
 cmd-toggle-comment = 切换行注释
+cmd-toggle-block-comment = 切换块注释
 cmd-markdown-bold = Markdown：切换粗体
 cmd-markdown-italic = Markdown：切换斜体
 cmd-markdown-code = Markdown：切换行内代码

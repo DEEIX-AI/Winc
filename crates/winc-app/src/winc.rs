@@ -94,6 +94,8 @@ pub enum Request {
     NewWindow(Option<PathBuf>),
     /// 新建一个窗口并在其中打开指定文件。
     NewWindowFile(PathBuf),
+    /// 「打开」面板选中了不在本窗口目录中的文件，按 [`Winc::window_for`] 另选窗口打开它。
+    OpenOutside(PathBuf),
     /// 新建一个窗口，把窗口 `.0` 交出的文档 `.1` 放进去；不能新建窗口时交还窗口 `.0`。
     MoveToNewWindow(WindowKey, Handoff),
     /// 启动时为上次开着的目录新建窗口：用该目录记下的大小和位置，不相对当前窗口错开。
@@ -453,9 +455,10 @@ impl Winc {
 
     /// 开始等待之后启动的 `winc`（见 `instance`）。
     ///
-    /// `shared` 为真且拿到锁时在整个应用的套接字上等；否则只在本进程自己的套接字上等本进程终端
-    /// 中的 `winc --wait`。不能新建窗口（临时打开、测量）或没有事件循环时不等。
-    pub fn listen_for_launches(&mut self, shared: bool) {
+    /// `lock` 是启动时已拿到的整个应用的锁（见 [`crate::instance::claim`]）。没有时，`shared`
+    /// 为真则再尝试获取。持有锁时在整个应用的套接字上等，否则只在本进程自己的套接字上等本进程
+    /// 终端中的 `winc --wait`。不能新建窗口（临时打开、测量）或没有事件循环时不等。
+    pub fn listen_for_launches(&mut self, shared: bool, lock: Option<AppLock>) {
         let (Some(_), Some(proxy)) = (&self.template, self.proxy.clone()) else {
             return;
         };
@@ -466,7 +469,7 @@ impl Winc {
                 event,
             });
         };
-        let lock = shared.then(AppLock::acquire).flatten();
+        let lock = lock.or_else(|| shared.then(AppLock::acquire).flatten());
         let listener = match lock {
             Some(_) => Listener::bind_app(open),
             None => Listener::bind_own(open),
@@ -811,6 +814,9 @@ impl Winc {
                             app.open_path(&file);
                         }
                     }
+                    Request::OpenOutside(file) => {
+                        self.open_targets(event_loop, &[Target::path(file)], (&[], &[]), None);
+                    }
                     Request::MoveToNewWindow(from, documents) => {
                         // 不能新建窗口（临时打开）时放回原来的窗口，文档不会丢。
                         let key = self.new_window(event_loop, None, None, true);
@@ -1016,7 +1022,8 @@ impl Winc {
     ///
     /// - 有目录：开着它的窗口；没有时用停在开始页上的空窗口，在其中打开目录。
     /// - 只有本机的文件：开着其所在目录的窗口，其次是本机窗口（见 [`Self::local_window`]），
-    ///   不打开文件所在的目录；没有本机窗口时返回 `Err(None)`。
+    ///   不打开文件所在的目录。设置了 `editor.openFilesInNewWindow` 时其次只考虑没有打开目录的
+    ///   本机窗口。没有这样的窗口时返回 `Err(None)`。
     /// - 只有远端主机上的文件：开着其所在目录的窗口，其次是当前窗口。
     /// - 没有目标：当前窗口。
     fn window_for(&mut self, targets: &[Target]) -> Result<WindowKey, Option<PathBuf>> {
@@ -1041,7 +1048,15 @@ impl Winc {
             .filter(|file| !winc_backend::is_remote(file));
         if let (None, Some(file)) = (&folder, local) {
             let inside = self.shared.window_containing(file);
-            return inside.or_else(|| self.local_window()).ok_or(None);
+            let apart = self
+                .windows
+                .first()
+                .is_some_and(|slot| slot.app.config.open_files_in_new_window == Some(true));
+            let fallback = || match apart {
+                true => self.recent_local(|app| app.editor.root().is_none()),
+                false => self.local_window(),
+            };
+            return inside.or_else(fallback).ok_or(None);
         }
         let key = match (&folder, &file) {
             (Some(folder), _) => self.shared.window_with(&root(folder), None),
@@ -1063,11 +1078,14 @@ impl Winc {
     /// 本机的窗口（不是 [`App::is_remote_window`]），当前窗口优先，其次是最近成为当前窗口的；
     /// 没有时返回 `None`。
     fn local_window(&self) -> Option<WindowKey> {
+        self.recent_local(|_| true)
+    }
+
+    /// 满足 `keep` 的本机窗口，当前窗口优先，其次是最近成为当前窗口的。没有时返回 `None`。
+    fn recent_local(&self, keep: impl Fn(&App) -> bool) -> Option<WindowKey> {
         let active = self.active_key();
-        let local = self
-            .windows
-            .iter()
-            .filter(|slot| !slot.app.is_remote_window());
+        let local =
+            (self.windows.iter()).filter(|slot| !slot.app.is_remote_window() && keep(&slot.app));
         let recent = local.max_by_key(|slot| (Some(slot.key) == active, slot.active_at));
         recent.map(|slot| slot.key)
     }

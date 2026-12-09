@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, Sender};
 
+use winc_config::NO_TOOL;
 use winc_editor::format::{Survey, ToolPlace};
 use winc_i18n::t;
 
@@ -103,9 +104,15 @@ impl App {
                 let command = task_commands(&project, task).get(id).cloned();
                 let language = winc_syntax::find(id)?;
                 let auto = self.auto_plan(task, language);
-                let removable = command.is_none() && !matches!(auto, Some(Ok(_)));
+                // 项目设置写了命令时以项目为准，不能停用或移除。已停用的一行同样没有。
+                let off = (task_commands(&self.config, task).get(id)).is_some_and(|c| c == NO_TOOL);
+                let removal = match auto {
+                    Some(Ok(_)) => MenuCommand::ToolDisable,
+                    _ => MenuCommand::ToolRemove,
+                };
+                let removal = (command.is_none() && !off).then_some(removal);
                 let mut row = self.tool_row(task, language, command, auto);
-                row.removable = removable;
+                row.removal = removal;
                 Some((tool_setting_of(task, id), row))
             })
             .collect();
@@ -143,7 +150,8 @@ impl App {
             };
             let configured = ids.iter().filter_map(|&id| {
                 let command = (task_commands(project, task).get(id))
-                    .or_else(|| task_commands(&self.config, task).get(id))?;
+                    .or_else(|| task_commands(&self.config, task).get(id))
+                    .filter(|command| *command != NO_TOOL)?;
                 Some((task, id, Some(command.clone())))
             });
             wanted.extend(configured);
@@ -343,8 +351,35 @@ impl App {
             Some(Ok(plan)) => plan.auto.as_ref(),
             _ => None,
         };
+        let auto_text = auto_tool.map(|(name, reason)| match reason {
+            Some(reason) => t!(
+                "format-tool-auto-with-reason",
+                name = *name,
+                reason = reason.as_str()
+            ),
+            None => (*name).to_owned(),
+        });
 
         let user = task_commands(&self.config, task);
+        // 用户或项目设置停用了这种语言的工具，项目设置优先。
+        let off =
+            (project.as_ref().or_else(|| user.get(language.id))).is_some_and(|c| c == NO_TOOL);
+        if off {
+            let detail = match project {
+                Some(_) => t!("format-tool-off-project").to_owned(),
+                None => t!("format-tool-off-detail", task = task.key()),
+            };
+            return FormatRow {
+                tool: t!("format-tool-off").to_owned(),
+                unset: true,
+                detail,
+                auto: auto_text,
+                project,
+                warning: None,
+                install: Vec::new(),
+                removal: None,
+            };
+        }
         let configured = project.as_ref().or_else(|| user.get(language.id));
         let preset = configured.and_then(|c| presets_for(language.id).find(|p| p.command == c));
         let always = |name: &str| {
@@ -422,14 +457,6 @@ impl App {
                 ),
             },
         };
-        let auto_text = auto_tool.map(|(name, reason)| match reason {
-            Some(reason) => t!(
-                "format-tool-auto-with-reason",
-                name = *name,
-                reason = reason.as_str()
-            ),
-            None => (*name).to_owned(),
-        });
         let plans = &self.settings.tool_plans;
         let chosen = plans.get(task, language.id, configured.map(String::as_str));
         let plan = match configured {
@@ -493,7 +520,7 @@ impl App {
             project,
             warning,
             install,
-            removable: false,
+            removal: None,
         }
     }
 
@@ -739,7 +766,7 @@ impl App {
     /// 处理某种语言的格式化（修复）工具菜单中选中的一项 `command`。
     ///
     /// 可选项：自动、某个预设（写入配置）、自定义命令（进入输入框）、安装方法（关闭设置并
-    /// 打开安装说明）、移除（把这种语言从列表中去掉）。
+    /// 打开安装说明）、停用（写入 [`NO_TOOL`]）、移除（把这种语言从列表中去掉）。
     pub(in crate::app) fn settings_choose_tool(&mut self, setting: Setting, command: MenuCommand) {
         let Some((task, id)) = tool_setting(setting) else {
             return;
@@ -754,6 +781,9 @@ impl App {
             }
             MenuCommand::ToolCustom => self.settings_start_editing(setting),
             MenuCommand::ToolRemove => self.settings_remove_language(task, id),
+            MenuCommand::ToolDisable => {
+                self.settings_commit_command(task, id, Some(NO_TOOL.to_owned()));
+            }
             MenuCommand::ToolInstall => {
                 let tools = self
                     .settings

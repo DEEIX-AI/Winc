@@ -13,6 +13,12 @@ format-tool-auto-reason = Auto · based on { $reason }
 format-tool-auto-installed = Auto · installed
 format-tool-auto-with-reason = { $name } ({ $reason })
 format-tool-unset = Not Set
+format-tool-off = Disabled
+format-tool-off-project = Disabled by the project settings
+format-tool-off-detail = { $task ->
+        [fix] No fixer runs for this language; choose a tool to enable it again
+       *[other] No formatter runs for this language; choose a tool to enable it again
+    }
 format-tool-fix-unset = The project has no fixer configured; choose a tool to use
 format-tool-no-auto = No tool is chosen automatically; choose a tool to use
 format-tool-no-preset = No preset tools; choose “Custom Command…”
@@ -27,6 +33,7 @@ format-tool-not-found = “{ $tool }” not found
 format-install-link = How to Install…
 format-tool-custom-command = Custom Command…
 format-tool-remove = Remove
+format-tool-disable = Disable
 
 ## Confirmation before running.
 
@@ -128,6 +135,10 @@ format-no-auto-tool = { $language } has no { $task ->
         [fix] fixer
        *[other] formatter
     } that can be used automatically; specify a command in Settings
+format-tool-turned-off = { $task ->
+        [fix] Fixing
+       *[other] Formatting
+    } is disabled for { $language } in Settings
 format-command-empty = The command is empty
 format-command-unclosed-single-quote = Unclosed single quote in the command
 format-command-unclosed-double-quote = Unclosed double quote in the command

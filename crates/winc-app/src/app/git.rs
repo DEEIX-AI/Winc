@@ -150,6 +150,8 @@ struct Refs {
     version: Option<(u32, u32)>,
     /// 最近提交的作者和自己写的提交信息（见 [`Git::recent_history`]）；这次没有读时为 `None`。
     history: Option<winc_editor::git::RecentHistory>,
+    /// 提交信息模板（见 [`Git::commit_template`]），没有配置或读不到时为 `None`。
+    template: Option<String>,
 }
 
 /// 读取分支和改动数的位置数上限（个）。
@@ -838,7 +840,7 @@ impl App {
         let stay = self.panels.sidebar.view == SidebarView::Commit
             || self.git.commit.busy
             || self.git.branch.running.is_some()
-            || !self.git.commit.message.text().is_empty();
+            || !self.git.commit.message_unwritten();
         if !stay {
             self.git_set_root(Some(root));
         }
@@ -1086,6 +1088,7 @@ impl App {
                     let stashes = scope.spawn(|| git.stashes(root, cancel));
                     let recent_branches = scope.spawn(|| git.recent_branches(root, cancel));
                     let worktrees = scope.spawn(|| git.worktrees(root, cancel));
+                    let template = scope.spawn(|| git.commit_template(root, cancel));
                     let version = read_version.then(|| scope.spawn(|| git.version(root, cancel)));
                     let history = read_authors.then(|| {
                         scope.spawn(|| {
@@ -1117,6 +1120,7 @@ impl App {
                         home: winc_editor::wsl::home_dir(root),
                         version: version.and_then(|v| v.join().ok().flatten()),
                         history: history.and_then(|h| h.join().ok().and_then(Result::ok)),
+                        template: template.join().ok().flatten(),
                     };
                     (status, Some(refs))
                 }),
@@ -1249,6 +1253,7 @@ impl App {
                         self.git.push_target = refs.push_target;
                         self.git.pull_rebase = refs.pull_rebase;
                         self.git.home = refs.home;
+                        self.git.commit.set_template(refs.template);
                         self.warn_old_git(refs.version);
                         if let Some(history) = refs.history {
                             self.git.authors = history.authors;
@@ -1318,6 +1323,7 @@ impl App {
                 self.refresh_combined();
                 self.sync_index_texts();
                 self.prefill_merge_message();
+                self.prefill_commit_template();
             }
             // 改动全部提交后，提交卡片随之收起。
             self.settle_commit_focus();
@@ -1452,7 +1458,7 @@ impl App {
             self.git.commit.prefilled = false;
             return;
         }
-        if self.git.commit.prefilled || !self.git.commit.message.text().trim().is_empty() {
+        if self.git.commit.prefilled || !self.git.commit.message_unwritten() {
             return;
         }
         let (Some(root), Some(git)) = (self.git.root.as_deref(), self.git.tool.get()) else {

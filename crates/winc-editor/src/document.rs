@@ -41,6 +41,7 @@ use winc_preview::image::Picture;
 use winc_preview::table::Table;
 
 mod brackets;
+mod changed;
 pub(crate) mod content;
 pub(crate) mod diagnostics;
 pub(crate) mod disk;
@@ -56,6 +57,7 @@ mod preview;
 pub(crate) mod progress;
 mod provisional;
 mod replaced;
+pub(crate) mod swatches;
 #[cfg(test)]
 mod tests;
 
@@ -353,73 +355,7 @@ type FoldCache = ((u64, usize), Rc<[FoldRange]>);
 /// 整个文件，耗时随文件大小线性增长，2 MiB 的文件约需数毫秒。超过上限的文件只着色、不对齐。
 const ALIGN_MAX: usize = 2 << 20;
 
-/// 返回 `old` 改为 `new` 时涉及的行 `(head, old_end, new_end)`。
-///
-/// `old` 的 `head..old_end` 行替换为 `new` 的 `head..new_end` 行，其余行不变。从两端逐块比较
-/// 相同的字节，不逐行比较。
-fn changed_lines(old: &ropey::Rope, new: &ropey::Rope) -> (usize, usize, usize) {
-    let same = |a: ropey::iter::Chunks<'_>, b: ropey::iter::Chunks<'_>, back: bool| {
-        let (mut a, mut b) = (a.map(str::as_bytes), b.map(str::as_bytes));
-        let (mut x, mut y): (&[u8], &[u8]) = (&[], &[]);
-        let mut same = 0;
-        loop {
-            if x.is_empty() {
-                match a.next() {
-                    Some(c) => x = c,
-                    None => return same,
-                }
-            }
-            if y.is_empty() {
-                match b.next() {
-                    Some(c) => y = c,
-                    None => return same,
-                }
-            }
-            let n = x.len().min(y.len());
-            let (p, q) = if back {
-                (&x[x.len() - n..], &y[y.len() - n..])
-            } else {
-                (&x[..n], &y[..n])
-            };
-            if p != q {
-                let pairs = p.iter().zip(q);
-                return same
-                    + if back {
-                        pairs.rev().take_while(|(u, v)| u == v).count()
-                    } else {
-                        pairs.take_while(|(u, v)| u == v).count()
-                    };
-            }
-            same += n;
-            (x, y) = if back {
-                (&x[..x.len() - n], &y[..y.len() - n])
-            } else {
-                (&x[n..], &y[n..])
-            };
-        }
-    };
-    let prefix = same(old.chunks(), new.chunks(), false);
-    let head = old.byte_to_line(prefix).min(new.byte_to_line(prefix));
-    fn tail_of(text: &ropey::Rope) -> ropey::iter::Chunks<'_> {
-        text.chunks_at_byte(text.len_bytes()).0.reversed()
-    }
-    let suffix = same(tail_of(old), tail_of(new), true);
-    // 完全落在相同结尾部分内的行数。
-    let full = |text: &ropey::Rope| {
-        let at = text.len_bytes() - suffix.min(text.len_bytes());
-        let line = text.byte_to_line(at);
-        let first = if text.line_to_byte(line) == at {
-            line
-        } else {
-            line + 1
-        };
-        text.len_lines() - first.min(text.len_lines())
-    };
-    let (old_n, new_n) = (old.len_lines(), new.len_lines());
-    let tail = full(old).min(full(new)).min(old_n - head).min(new_n - head);
-    (head, old_n - tail, new_n - tail)
-}
-
+use changed::changed_lines;
 pub(crate) use winc_search::OPEN_LIMIT;
 pub use winc_search::{LARGE_FILE, looks_binary};
 
@@ -548,8 +484,12 @@ pub struct Document {
     pub reading: Option<Reading>,
     /// 文本每变化一次加 1，搜索结果等缓存据此判断是否失效。
     pub revision: u64,
-    /// 接入语言服务器时的待同步改动、诊断与内联提示。未接入时为 `None`。
+    /// 接入语言服务器时的待同步改动与诊断。未接入时为 `None`。
     pub(crate) lsp: Option<Box<lsp::Attached>>,
+    /// 语言服务器的内联提示与颜色色块，随修改移动。
+    pub(crate) inlays: lsp::Inlays,
+    /// 颜色色块已扫描的行及当时的版本号。
+    pub(crate) swatch_scan: swatches::SwatchScan,
     /// 运行命令得到的诊断，与语言服务器的状态分开保存。没有时为 `None`。
     pub(crate) run: Option<Box<diagnostics::RunDiagnostics>>,
     /// 内联提示每变化一次加 1：提示改变行宽而不改变文本，按版本号缓存的行宽据此一并失效。
@@ -686,6 +626,8 @@ impl Document {
             reading: None,
             revision: 0,
             lsp: None,
+            inlays: Default::default(),
+            swatch_scan: Default::default(),
             run: None,
             inlay_epoch: 0,
             scroll_line: 0.0,
@@ -1440,6 +1382,7 @@ impl Document {
             marks: &mut self.marks,
             parked: &mut self.parked,
             lsp: &mut self.lsp,
+            inlays: &mut self.inlays,
             run: &mut self.run,
         });
         self.selection = transaction.after.clamped(self.text.end_pos());

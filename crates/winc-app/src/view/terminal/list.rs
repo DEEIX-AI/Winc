@@ -13,12 +13,12 @@ pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let clip = list.intersect(app.active_terminal_dock_card());
-    frame.rect_clipped(
-        Rect::new(list.x, list.y, 1.0, list.h),
-        0.0,
-        p.separator,
-        clip,
-    );
+    // 左边缘悬停或拖动时加深，与终端分栏的分隔线相同。
+    let edge = match app.active_terminal_list_edge() == Some(app.terminal.group_at) {
+        true => p.accent,
+        false => p.separator,
+    };
+    frame.rect_clipped(Rect::new(list.x, list.y, 1.0, list.h), 0.0, edge, clip);
     draw_new(app, frame, list, clip);
     let Some(rows) = app.terminal_tab_rows() else {
         return;

@@ -49,7 +49,7 @@ impl App {
             Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) if !cmd => {
                 let down = *key == Key::Named(NamedKey::ArrowDown);
                 let message = &self.git.commit.message;
-                let browse = !shift && (message.text().is_empty() || message.recalling());
+                let browse = !shift && (self.git.commit.message_unwritten() || message.recalling());
                 if browse {
                     self.seed_message_history();
                     self.edit_field(|f| f.recall(!down));

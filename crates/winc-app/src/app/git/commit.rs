@@ -869,6 +869,8 @@ pub(crate) struct CommitState {
     index_version: u64,
     /// 这次合并（拣选、还原）的提交信息草稿已经填进去过了：用户清空以后不再填。
     pub(super) prefilled: bool,
+    /// 当前仓库的提交信息模板（`commit.template`）。
+    template: compose::Template,
     /// 收起的组（下标是 `CommitGroup as usize`）。
     collapsed: [bool; CommitGroup::COUNT],
     /// 平铺显示（不按目录排成树）：每个文件一行，名字后面淡色写所在目录。默认平铺；用标题行的
@@ -1059,6 +1061,7 @@ impl Default for CommitState {
             index: HashMap::new(),
             index_version: 0,
             prefilled: false,
+            template: compose::Template::default(),
             collapsed: [false; CommitGroup::COUNT],
             flat: true,
             sort: CommitSort::Path,

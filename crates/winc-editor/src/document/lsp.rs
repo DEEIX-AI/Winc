@@ -27,8 +27,6 @@ pub(crate) struct Attached {
     diagnostics: Diagnostics,
     /// 错误和警告起点所在的行，首次查询时由 `diagnostics` 计算；诊断更新或行的划分改变时清空。
     problems: OnceCell<ProblemLines>,
-    /// 各服务器的内联提示。
-    pub(crate) inlays: Inlays,
 }
 
 /// 文档与一个服务器之间的同步状态。
@@ -100,7 +98,6 @@ impl Attached {
             self.problems.take();
         }
         self.diagnostics.edit(start, end, inserted);
-        self.inlays.edit(start, removed, inserted.chars().count());
     }
 
     /// 清除服务器 `server` 发布和拉取的诊断。
@@ -176,7 +173,6 @@ impl Document {
                     links: vec![link],
                     diagnostics: Diagnostics::default(),
                     problems: OnceCell::new(),
-                    inlays: Inlays::default(),
                 }));
             }
         }
@@ -192,7 +188,7 @@ impl Document {
             return;
         }
         lsp.forget_diagnostics(server);
-        let removed = (self.text.rope()).and_then(|rope| lsp.inlays.remove(rope, Some(server)));
+        let removed = (self.text.rope()).and_then(|rope| self.inlays.remove(rope, Some(server)));
         if let Some(lines) = removed {
             self.inlays_changed(lines);
         }
@@ -201,9 +197,11 @@ impl Document {
 
     /// 停止为全部服务器跟踪，清除待发送的修改、诊断与内联提示。
     pub fn detach_all_lsp(&mut self) {
-        let Some(lsp) = self.lsp.take() else { return };
+        if self.lsp.take().is_none() {
+            return;
+        }
         self.recount_run_problems();
-        if let Some(lines) = (self.text.rope()).and_then(|rope| lsp.inlays.lines(rope)) {
+        if let Some(lines) = (self.text.rope()).and_then(|rope| self.inlays.remove(rope, None)) {
             self.inlays_changed(lines);
         }
     }
@@ -232,10 +230,13 @@ impl Document {
         }
     }
 
-    /// 文本从磁盘重读或追加后，清除旧诊断和增量改动，按各服务器的同步方式安排全文。
+    /// 文本从磁盘重读或追加后，清除旧诊断、增量改动、内联提示和颜色色块，按各服务器的同步方式
+    /// 安排全文。
     ///
     /// 换入的内容不再符合接入条件时解除跟踪。
     pub(super) fn reset_lsp_text(&mut self) {
+        self.inlays = Inlays::default();
+        self.swatch_scan = Default::default();
         if self.lsp.is_none() {
             return;
         }
@@ -249,7 +250,6 @@ impl Document {
             }
             lsp.diagnostics = Diagnostics::default();
             lsp.problems.take();
-            lsp.inlays = Inlays::default();
             self.recount_run_problems();
         }
     }
@@ -340,13 +340,13 @@ impl Document {
         if revision != self.revision || !self.lsp_attached_to(server) {
             return false;
         }
-        let (Some(lsp), Some(rope)) = (&mut self.lsp, self.text.rope()) else {
+        let Some(rope) = self.text.rope() else {
             return false;
         };
         let inlays = (inlays.into_iter())
             .map(|inlay| Inlay { revision, ..inlay })
             .collect();
-        if let Some(changed) = lsp.inlays.replace(rope, server, lines, inlays) {
+        if let Some(changed) = self.inlays.replace(rope, server, lines, inlays) {
             self.inlays_changed(changed);
         }
         true
@@ -354,10 +354,10 @@ impl Document {
 
     /// 清除服务器 `server`（`None` 为全部服务器）的内联提示，例如关闭内联提示时。
     pub fn clear_inlays(&mut self, server: Option<u64>) {
-        let (Some(lsp), Some(rope)) = (&mut self.lsp, self.text.rope()) else {
+        let Some(rope) = self.text.rope() else {
             return;
         };
-        if let Some(lines) = lsp.inlays.remove(rope, server) {
+        if let Some(lines) = self.inlays.remove(rope, server) {
             self.inlays_changed(lines);
         }
     }
@@ -365,31 +365,28 @@ impl Document {
     /// 以服务器补充了说明和位置的 `hint` 更新第 `line` 行第 `nth` 条内联提示（序号同
     /// [`Document::inlays`]）；提示已不存在或文字有变化时返回 `false`。
     pub fn resolve_inlay(&mut self, line: usize, nth: usize, hint: winc_lsp::InlayHint) -> bool {
-        (self.lsp.as_mut()).is_some_and(|lsp| lsp.inlays.resolve(line, nth, hint))
+        self.inlays.resolve(line, nth, hint)
     }
 
-    /// 返回第 `line` 行内联提示占用的虚拟宽度。
+    /// 返回第 `line` 行内联提示和颜色色块占用的虚拟宽度。
     pub fn inlay_gaps(&self, line: usize) -> Gaps<'_> {
-        self.lsp
-            .as_ref()
-            .map_or(Gaps::NONE, |lsp| lsp.inlays.gaps(line))
+        self.inlays.gaps(line)
     }
 
     /// 按位置依次返回第 `lines` 行范围内的内联提示及其（行号，行内列）。
     pub fn inlays(&self, lines: Range<usize>) -> impl Iterator<Item = (&Inlay, (usize, usize))> {
-        self.lsp
-            .iter()
-            .flat_map(move |lsp| lsp.inlays.within(lines.clone()))
+        self.inlays.within(lines)
     }
 
-    /// 返回内联提示的变化计数：提示每变化一次加 1。
+    /// 返回内联提示和颜色色块的变化计数：每变化一次加 1。
     pub fn inlay_epoch(&self) -> u64 {
         self.inlay_epoch
     }
 
-    /// 内联提示有变化：重新断开 `lines` 范围内的行，缓存的行宽随版本号之外的显示变化失效。
-    fn inlays_changed(&mut self, lines: Range<usize>) {
-        let inlays = self.lsp.as_deref().map(|lsp| &lsp.inlays);
+    /// 内联提示或颜色色块有变化：重新断开 `lines` 范围内的行，缓存的行宽随版本号之外的显示变化
+    /// 失效。
+    pub(super) fn inlays_changed(&mut self, lines: Range<usize>) {
+        let inlays = Some(&self.inlays);
         let last = lines.end.saturating_sub(1).max(lines.start);
         (self.parked).edit_wraps(&self.text, (lines.start, last, last), (&self.whole, inlays));
         (self.folds).rewrap_lines(&self.text, lines, &self.whole, inlays);

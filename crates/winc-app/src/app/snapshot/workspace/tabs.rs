@@ -757,3 +757,38 @@ fn double_clicking_the_empty_tab_area_opens_an_untitled_file() {
     assert_eq!(app.editor.documents.len(), 2);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 开启「关闭标签页时放弃修改」后关闭标签不询问、不写盘，退出仍然询问。
+#[test]
+fn closing_a_tab_discards_edits_only_when_enabled() {
+    let dir = sample_folder("close-discard");
+    let file = dir.join("a.txt");
+    std::fs::write(&file, "a\n").unwrap();
+    let mut app = app_with(&file, false);
+    app.config.close_without_saving = Some(true);
+    app.config.hot_exit = Some(false);
+    app.run(winc_editor::Command::Insert("x".into()));
+    app.close_tab(app.editor.active.unwrap());
+    assert!(app.closing.prompt.is_none() && app.editor.documents.is_empty());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "a\n");
+
+    app.open_path(&file);
+    app.run(winc_editor::Command::Insert("x".into()));
+    app.request_close(crate::app::lifecycle::closing::CloseRequest::Quit);
+    assert!(app.closing.prompt.is_some() && !app.closing.quit_requested);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 关闭最近记录后打开目录和文件不进入最近列表，上次的目录仍然记下。
+#[test]
+fn recent_items_are_not_recorded_when_disabled() {
+    let dir = sample_folder("recent-off");
+    let mut app = blank_app(false);
+    app.config.record_recent_folders = Some(false);
+    app.config.record_recent_files = Some(false);
+    app.open_path(&dir);
+    app.note_opened_file(&dir.join("short.rs"));
+    assert!(app.state.recent.is_empty() && app.state.recent_files.is_empty());
+    assert_eq!(app.state.last.as_deref(), Some(dir.as_path()));
+    let _ = std::fs::remove_dir_all(&dir);
+}

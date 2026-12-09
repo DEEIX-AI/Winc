@@ -432,6 +432,12 @@ impl Survey {
         }
         let dir = file.parent().unwrap_or(Path::new("/"));
         let (command, auto, guesses) = match configured {
+            // 设置中停用了这种语言的工具：与无法执行一样，保存时不提示。
+            Some(winc_config::NO_TOOL) => {
+                let (language, task) = (language.name, task.key());
+                let message = t!("format-tool-turned-off", language = language, task = task);
+                return Err(FormatError::Unavailable(message));
+            }
             Some(command) => (command, None, Vec::new()),
             None => match tools::detect(self, task, language.id, dir) {
                 Detected::Preset(preset, reason) => {

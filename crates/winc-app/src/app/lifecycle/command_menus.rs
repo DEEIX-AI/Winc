@@ -45,6 +45,7 @@ const MENUS: [(CommandMenuKind, &[Option<Action>]); 5] = {
                 Some(SelectAll),
                 None,
                 Some(ToggleComment),
+                Some(ToggleBlockComment),
                 Some(Format),
             ],
         ),

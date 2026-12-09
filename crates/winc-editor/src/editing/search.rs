@@ -139,15 +139,16 @@ pub struct Search {
     gave_up: Option<usize>,
 }
 
-/// 搜索结果所属的文档、版本，以及差异快照的一侧。
+/// 搜索结果所属的文档、版本，以及差异快照的一侧与该侧文字的版本。
 ///
 /// 查询和选项另记在 `Search::compiled` 中，比较时不必复制查询。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Key {
     doc: DocumentId,
     revision: u64,
-    /// 在差异标签的哪一侧快照中搜索（`LEFT` 或 `RIGHT`）；搜索文档自身的文本时为 `None`。
-    snapshot_side: Option<usize>,
+    /// 在差异标签的哪一侧快照中搜索（`LEFT` 或 `RIGHT`）及该侧文字的版本，搜索文档自身的文本时
+    /// 为 `None`。差异的右侧随工作区文件改变，标签的版本却不变，因此另记该侧的版本。
+    snapshot: Option<(usize, u64)>,
 }
 
 /// 搜索断点：从第 `line` 行的 `byte` 处继续查找。
@@ -190,9 +191,10 @@ impl Search {
     /// 返回当前结果所属的差异快照一侧；结果不属于 `doc` 的当前版本，或不是快照的结果时
     /// 返回 `None`。
     pub fn snapshot_side(&self, doc: &Document) -> Option<usize> {
-        self.key
-            .filter(|k| k.doc == doc.id && k.revision == doc.revision)?
-            .snapshot_side
+        let key = self
+            .key
+            .filter(|k| k.doc == doc.id && k.revision == doc.revision)?;
+        key.snapshot.map(|(side, _)| side)
     }
 
     /// 返回已保存的匹配范围（`char` 偏移），按起点排序、互不重叠。
@@ -279,9 +281,9 @@ impl Search {
     ///
     /// 文档内容修改后、下一次 `update` 之前为 `false`。
     pub fn is_for(&self, doc: &Document) -> bool {
-        self.key.as_ref().is_some_and(|k| {
-            k.doc == doc.id && k.revision == doc.revision && k.snapshot_side.is_none()
-        })
+        self.key
+            .as_ref()
+            .is_some_and(|k| k.doc == doc.id && k.revision == doc.revision && k.snapshot.is_none())
     }
 
     /// 返回查询的错误说明（正则语法错误，或大文件上的跨行查找）；没有错误时返回 `None`。
@@ -434,13 +436,11 @@ impl Search {
         let key = Key {
             doc: doc.id,
             revision: doc.revision,
-            snapshot_side: None,
+            snapshot: None,
         };
         if self.key != Some(key) {
             let kept = match self.key {
-                Some(old)
-                    if old.doc == doc.id && old.snapshot_side.is_none() && self.resume_kept() =>
-                {
+                Some(old) if old.doc == doc.id && old.snapshot.is_none() && self.resume_kept() => {
                     doc.unchanged_lines_since(old.revision)
                 }
                 _ => 0,
@@ -452,15 +452,22 @@ impl Search {
         self.scan(doc.text(), !doc.text().is_large());
     }
 
-    /// 在差异标签 `doc` 第 `side` 侧的快照文本 `text` 中推进查找，耗时上限同 [`Self::update`]。
+    /// 在差异标签 `doc` 第 `side` 侧的快照文本 `text` 中推进查找，`version` 是该侧文字的版本，
+    /// 耗时上限同 [`Self::update`]。
     ///
-    /// 快照不可修改，结果按（标签，版本，侧）区分，任一项变化时从头搜索。
-    pub fn update_snapshot(&mut self, doc: &Document, side: usize, text: &ropey::Rope) {
+    /// 结果按（标签，版本，侧，文字的版本）区分，任一项变化时从头搜索。
+    pub fn update_snapshot(
+        &mut self,
+        doc: &Document,
+        side: usize,
+        version: u64,
+        text: &ropey::Rope,
+    ) {
         self.ensure_matcher();
         let key = Key {
             doc: doc.id,
             revision: doc.revision,
-            snapshot_side: Some(side),
+            snapshot: Some((side, version)),
         };
         if self.key != Some(key) {
             self.key = Some(key);

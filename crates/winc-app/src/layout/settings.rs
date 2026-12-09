@@ -78,6 +78,8 @@ pub enum Setting {
     AutoSave,
     /// 热退出：退出时不逐个询问是否保存，下次打开时恢复未保存的修改。
     HotExit,
+    /// 关闭标签时不询问保存，直接放弃未保存的修改（`editor.closeWithoutSaving`）。
+    CloseWithoutSaving,
     /// 关闭窗口或退出前先确认。
     ConfirmClose,
     /// macOS 上关闭最后一个窗口时退出应用（`editor.quitOnLastWindowClose`）。
@@ -88,6 +90,10 @@ pub enum Setting {
     RestoreFolder,
     /// 启动且无可恢复的内容时打开的页面（`editor.startupView`）。
     StartupView,
+    /// 打开的目录记入最近列表（`editor.recordRecentFolders`）。
+    RecordRecentFolders,
+    /// 打开的文件记入最近列表（`editor.recordRecentFiles`）。
+    RecordRecentFiles,
     /// 新建文件的默认语言（`editor.defaultLanguage`）。
     DefaultLanguage,
     /// 粘贴时按内容识别语言（`editor.detectLanguageOnPaste`）。
@@ -123,6 +129,8 @@ pub enum Setting {
     EditorRulers,
     /// 在行尾标出换行符（`editor.renderLineEndings`）。
     RenderLineEndings,
+    /// 在颜色字面量之前显示色块（`editor.colorDecorators`）。
+    ColorDecorators,
     /// 在错误和警告所在行的行尾显示说明并为该行着色（`editor.inlineDiagnostics`）。
     InlineDiagnostics,
     /// CSV、TSV 按列对齐显示。
@@ -161,6 +169,8 @@ pub enum Setting {
     NewFileOnDoubleClick,
     /// 记住窗口大小和位置。
     RestoreWindow,
+    /// 从窗口外打开的不在任何窗口目录中的文件不加入当前窗口（`editor.openFilesInNewWindow`）。
+    OpenFilesInNewWindow,
     /// 播放界面的过渡动画。
     Animations,
     /// 鼠标滚轮平滑滚动（`editor.smoothScrolling`）。
@@ -289,6 +299,8 @@ pub enum Setting {
     CancelTheme,
     /// 新建终端时运行的 shell（`terminal.shell`）。
     TerminalShell,
+    /// 没有打开目录时新终端的启动目录（`terminal.startFolder`）。
+    TerminalStartFolder,
     /// 终端面板的位置：编辑区下方或右侧。
     TerminalPosition,
     /// 终端标签的位置：顶部或右侧。
@@ -466,11 +478,14 @@ impl Setting {
             S::TabWidth => "editor.tabWidth",
             S::AutoSave => "editor.autoSave",
             S::HotExit => "editor.hotExit",
+            S::CloseWithoutSaving => "editor.closeWithoutSaving",
             S::ConfirmClose => "editor.confirmClose",
             S::QuitOnLastWindowClose => "editor.quitOnLastWindowClose",
             S::CloseWhenEmpty => "editor.closeWhenEmpty",
             S::RestoreFolder => "editor.restoreFolder",
             S::StartupView => "editor.startupView",
+            S::RecordRecentFolders => "editor.recordRecentFolders",
+            S::RecordRecentFiles => "editor.recordRecentFiles",
             S::DefaultLanguage => "editor.defaultLanguage",
             S::DetectLanguageOnPaste => "editor.detectLanguageOnPaste",
             S::DragAndDrop => "editor.dragAndDrop",
@@ -486,6 +501,7 @@ impl Setting {
             S::Minimap => "editor.minimap",
             S::UnsavedChanges => "editor.markUnsavedChanges",
             S::RenderLineEndings => "editor.renderLineEndings",
+            S::ColorDecorators => "editor.colorDecorators",
             S::InlineDiagnostics => "editor.inlineDiagnostics",
             S::Outline => "editor.outline",
             S::OutlinePosition => "editor.outlinePosition",
@@ -501,6 +517,7 @@ impl Setting {
             S::CloseTabOnDoubleClick => "editor.closeTabOnDoubleClick",
             S::NewFileOnDoubleClick => "editor.newFileOnDoubleClick",
             S::RestoreWindow => "editor.restoreWindow",
+            S::OpenFilesInNewWindow => "editor.openFilesInNewWindow",
             S::SmoothScrolling => "editor.smoothScrolling",
             S::DropFolder => "editor.dropFolder",
             S::FindInFiles => "editor.findInFiles",
@@ -552,6 +569,7 @@ impl Setting {
             S::FixOnSave => "format.fixOnSave",
             S::SkipOnSave => "format.onSaveExclude",
             S::TerminalShell => "terminal.shell",
+            S::TerminalStartFolder => "terminal.startFolder",
             S::TerminalPosition => "terminal.position",
             S::TerminalTabPosition => "terminal.verticalTabs",
             S::TerminalFont => "terminal.font",
@@ -646,11 +664,14 @@ impl Setting {
             Setting::TabWidth => t!("settings-tab-width"),
             Setting::AutoSave => t!("settings-auto-save"),
             Setting::HotExit => t!("settings-hot-exit"),
+            Setting::CloseWithoutSaving => t!("settings-close-without-saving"),
             Setting::ConfirmClose => t!("settings-confirm-close"),
             Setting::QuitOnLastWindowClose => t!("settings-quit-on-last-window-close"),
             Setting::CloseWhenEmpty => t!("settings-close-when-empty"),
             Setting::RestoreFolder => t!("settings-restore-folder"),
             Setting::StartupView => t!("settings-startup-view"),
+            Setting::RecordRecentFolders => t!("settings-record-recent-folders"),
+            Setting::RecordRecentFiles => t!("settings-record-recent-files"),
             Setting::DefaultLanguage => t!("settings-default-language"),
             Setting::DetectLanguageOnPaste => t!("settings-detect-language-on-paste"),
             Setting::DragAndDrop => t!("settings-drag-and-drop"),
@@ -672,6 +693,7 @@ impl Setting {
             Setting::Minimap => t!("settings-minimap"),
             Setting::UnsavedChanges => t!("settings-unsaved-changes"),
             Setting::RenderLineEndings => t!("settings-render-line-endings"),
+            Setting::ColorDecorators => t!("settings-color-decorators"),
             Setting::InlineDiagnostics => t!("settings-inline-diagnostics"),
             Setting::LineNumbers => t!("settings-line-numbers"),
             Setting::DiffInline => t!("settings-diff-inline"),
@@ -686,6 +708,7 @@ impl Setting {
             Setting::CloseTabOnDoubleClick => t!("settings-close-tab-on-double-click"),
             Setting::NewFileOnDoubleClick => t!("settings-new-file-on-double-click"),
             Setting::RestoreWindow => t!("settings-restore-window"),
+            Setting::OpenFilesInNewWindow => t!("settings-open-files-in-new-window"),
             Setting::Animations => t!("settings-animations"),
             Setting::SmoothScrolling => t!("settings-smooth-scrolling"),
             Setting::BackgroundImage => t!("settings-background-image"),
@@ -747,6 +770,7 @@ impl Setting {
             Setting::CancelTheme => t!("common-cancel"),
             Setting::NewTheme(_) => t!("settings-theme-new"),
             Setting::TerminalShell => t!("settings-terminal-shell"),
+            Setting::TerminalStartFolder => t!("settings-terminal-start-folder"),
             Setting::TerminalPosition => t!("settings-terminal-position"),
             Setting::TerminalTabPosition => t!("settings-terminal-tab-position"),
             Setting::TerminalFont => t!("settings-terminal-font"),
@@ -832,11 +856,14 @@ impl Setting {
             Setting::Zoom => Some(t!("settings-ui-zoom-desc")),
             Setting::AutoSave => Some(t!("settings-auto-save-desc")),
             Setting::HotExit => Some(t!("settings-hot-exit-desc")),
+            Setting::CloseWithoutSaving => Some(t!("settings-close-without-saving-desc")),
             Setting::ConfirmClose => Some(t!("settings-confirm-close-desc")),
             Setting::QuitOnLastWindowClose => Some(t!("settings-quit-on-last-window-close-desc")),
             Setting::CloseWhenEmpty => Some(t!("settings-close-when-empty-desc")),
             Setting::RestoreFolder => Some(t!("settings-restore-folder-desc")),
             Setting::StartupView => Some(t!("settings-startup-view-desc")),
+            Setting::RecordRecentFolders => Some(t!("settings-record-recent-folders-desc")),
+            Setting::RecordRecentFiles => Some(t!("settings-record-recent-files-desc")),
             Setting::DefaultLanguage => Some(t!("settings-default-language-desc")),
             Setting::DetectLanguageOnPaste => Some(t!("settings-detect-language-on-paste-desc")),
             Setting::DragAndDrop => Some(t!("settings-drag-and-drop-desc")),
@@ -864,6 +891,7 @@ impl Setting {
             Setting::Minimap => Some(t!("settings-minimap-desc")),
             Setting::UnsavedChanges => Some(t!("settings-unsaved-changes-desc")),
             Setting::RenderLineEndings => Some(t!("settings-render-line-endings-desc")),
+            Setting::ColorDecorators => Some(t!("settings-color-decorators-desc")),
             Setting::InlineDiagnostics => Some(t!("settings-inline-diagnostics-desc")),
             Setting::EditorLigatures => Some(t!("settings-editor-ligatures-desc")),
             Setting::ItalicComments => Some(t!("settings-italic-comments-desc")),
@@ -882,6 +910,7 @@ impl Setting {
             Setting::CloseTabOnDoubleClick => Some(t!("settings-close-tab-on-double-click-desc")),
             Setting::NewFileOnDoubleClick => Some(t!("settings-new-file-on-double-click-desc")),
             Setting::RestoreWindow => Some(t!("settings-restore-window-desc")),
+            Setting::OpenFilesInNewWindow => Some(t!("settings-open-files-in-new-window-desc")),
             Setting::Animations => Some(t!("settings-animations-desc")),
             Setting::SmoothScrolling => Some(t!("settings-smooth-scrolling-desc")),
             Setting::BackgroundImage => Some(t!("settings-background-image-desc")),
@@ -956,6 +985,7 @@ impl Setting {
             Setting::LatexPath => Some(t!("settings-latex-path-desc")),
             Setting::LatexFocus => Some(t!("settings-latex-focus-desc")),
             Setting::TerminalShell => Some(t!("settings-terminal-shell-desc")),
+            Setting::TerminalStartFolder => Some(t!("settings-terminal-start-folder-desc")),
             Setting::TerminalCursorStyle => Some(t!("settings-terminal-cursor-style-desc")),
             Setting::TerminalCursorBlinking => Some(t!("settings-terminal-cursor-blinking-desc")),
             Setting::TerminalCopyOnSelect => Some(t!("settings-terminal-copy-on-select-desc")),

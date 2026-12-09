@@ -1,14 +1,16 @@
-//! 文档中的内联提示：按字符位置保存，随编辑移动，按行给出显示时占用的虚拟宽度。
+//! 文档中的内联提示与颜色色块：按字符位置保存，随编辑移动，按行给出显示时占用的虚拟宽度。
 //!
-//! 提示属于接入语言服务器的状态，解除接入时一并清除。编辑删去提示所在的字符时移除该提示，
-//! 其余提示按修改平移；在提示所在位置插入文字时提示随其后的字符后移。一批修改结束后按当前
-//! 文本重建一次索引（[`Inlays::reindex`]），绘制和断行时只查索引。
+//! 提示来自语言服务器，解除接入时一并清除。色块由文档扫描可见行得到（见 `swatches`）。编辑删去
+//! 提示或色块所在的字符时移除它，其余的按修改平移。在其所在位置插入文字时随其后的字符后移。
+//! 一批修改结束后按当前文本重建一次索引（[`Inlays::reindex`]），绘制和断行时只查索引。
 
 use std::ops::Range;
 
 use ropey::Rope;
 use winc_core::text::{Gaps, MAX_LINE_CHARS, text_cells};
 use winc_lsp::InlayHint;
+
+use crate::document::swatches::{SWATCH_CELLS, Swatch};
 
 /// 显示提示的行的字符数上限（字符）：超过时该行不显示提示。
 ///
@@ -47,7 +49,7 @@ impl Inlay {
     }
 }
 
-/// 文档的全部内联提示及按行的索引。
+/// 文档的全部内联提示、颜色色块及按行的索引。
 #[derive(Debug, Default)]
 pub(crate) struct Inlays {
     /// 按位置排列的提示；同一位置的提示按服务器排列（同一服务器的保持其给出的顺序），某个服务器
@@ -55,6 +57,10 @@ pub(crate) struct Inlays {
     items: Vec<Inlay>,
     /// 各提示所在的（行号，行内列），与 `items` 按相同顺序排列。
     spots: Vec<(usize, usize)>,
+    /// 按位置排列的颜色色块。
+    swatches: Vec<Swatch>,
+    /// 各色块所在的（行号，行内列），与 `swatches` 按相同顺序排列。
+    swatch_spots: Vec<(usize, usize)>,
     /// 合并同一位置后各处虚拟宽度所在的行号，与 `gaps` 按相同顺序排列。
     lines: Vec<usize>,
     /// 合并同一位置后的（行内列，显示列数），按行号和列排列。
@@ -64,24 +70,28 @@ pub(crate) struct Inlays {
 }
 
 impl Inlays {
-    /// 是否没有提示。
+    /// 是否没有提示，也没有色块。
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
+        self.items.is_empty() && self.swatches.is_empty()
     }
 
-    /// 按一处修改（在 `start` 处删去 `removed` 个字符、插入 `inserted` 个字符）移动提示，并记下
-    /// 索引待重建；一批修改结束后由调用方重建一次（[`Inlays::reindex`]）。
+    /// 按一处修改（在 `start` 处删去 `removed` 个字符、插入文字 `inserted`）移动提示和色块，并
+    /// 记下索引待重建。一批修改结束后由调用方重建一次（[`Inlays::reindex`]）。
     ///
-    /// 耗时与提示数成正比，不访问文本：全部替换一次可能修改上万处，逐处重建索引的代价与修改数和
-    /// 提示数之积成正比。
-    pub fn edit(&mut self, start: usize, removed: usize, inserted: usize) {
-        if self.items.is_empty() && self.spots.is_empty() {
+    /// 耗时与提示和色块的数量成正比，不访问文本：全部替换一次可能修改上万处，逐处重建索引的代价
+    /// 与修改数和提示数之积成正比。
+    pub fn edit(&mut self, start: usize, removed: usize, inserted: &str) {
+        if self.is_empty() && self.gaps.is_empty() {
             return;
         }
-        let end = start + removed;
+        let (end, inserted) = (start + removed, inserted.chars().count());
         self.items.retain(|item| item.at < start || item.at >= end);
         for item in self.items.iter_mut().filter(|item| item.at >= end) {
             item.at = item.at - removed + inserted;
+        }
+        self.swatches.retain(|s| s.at < start || s.at >= end);
+        for swatch in self.swatches.iter_mut().filter(|s| s.at >= end) {
+            swatch.at = swatch.at - removed + inserted;
         }
         self.stale = true;
     }
@@ -178,35 +188,89 @@ impl Inlays {
         Some(range)
     }
 
-    /// 返回有提示的行的范围；没有提示时为 `None`。
+    /// 返回有提示或色块的行的范围。都没有时为 `None`。
     pub fn lines(&self, text: &Rope) -> Option<Range<usize>> {
-        let first = self.items.first()?;
-        let last = self.items.last()?;
+        let first = [
+            self.items.first().map(|i| i.at),
+            self.swatches.first().map(|s| s.at),
+        ];
+        let last = [
+            self.items.last().map(|i| i.at),
+            self.swatches.last().map(|s| s.at),
+        ];
         let line = |at: usize| text.char_to_line(at.min(text.len_chars()));
-        Some(line(first.at)..line(last.at) + 1)
+        let first = first.into_iter().flatten().min()?;
+        let last = last.into_iter().flatten().max()?;
+        Some(line(first)..line(last) + 1)
     }
 
-    /// 按当前文本 `text` 重新计算各提示所在的行和列，以及各行合并后的虚拟宽度；位置超出文本的
-    /// 提示移除。
+    /// 按当前文本 `text` 重新计算各提示和色块所在的行和列，以及各行合并后的虚拟宽度。位置超出
+    /// 文本的提示和色块移除。同一位置的色块排在提示之后，紧挨其后的字符。
     pub fn reindex(&mut self, text: &Rope) {
         self.stale = false;
         let end = text.len_chars();
         self.items.retain(|item| item.at <= end);
+        self.swatches.retain(|swatch| swatch.at < end);
+        let spot = |at: usize| {
+            let line = text.char_to_line(at);
+            (line, at - text.line_to_char(line))
+        };
         self.spots.clear();
+        self.spots
+            .extend(self.items.iter().map(|item| spot(item.at)));
+        self.swatch_spots.clear();
+        (self.swatch_spots).extend(self.swatches.iter().map(|swatch| spot(swatch.at)));
         self.lines.clear();
         self.gaps.clear();
-        for item in &self.items {
-            let line = text.char_to_line(item.at);
-            let col = item.at - text.line_to_char(line);
-            self.spots.push((line, col));
+        let hints = self.spots.iter().zip(&self.items);
+        let mut hints = hints.map(|(&spot, item)| (spot, item.cells)).peekable();
+        let swatches = self.swatch_spots.iter().map(|&spot| (spot, SWATCH_CELLS));
+        let mut swatches = swatches.peekable();
+        loop {
+            let next = match (hints.peek(), swatches.peek()) {
+                (Some(&(a, _)), Some(&(b, _))) if b < a => swatches.next(),
+                (Some(_), _) => hints.next(),
+                (None, _) => swatches.next(),
+            };
+            let Some(((line, col), cells)) = next else {
+                break;
+            };
             match (self.lines.last(), self.gaps.last_mut()) {
-                (Some(&last), Some(gap)) if last == line && gap.0 == col => gap.1 += item.cells,
+                (Some(&last), Some(gap)) if last == line && gap.0 == col => gap.1 += cells,
                 _ => {
                     self.lines.push(line);
-                    self.gaps.push((col, item.cells));
+                    self.gaps.push((col, cells));
                 }
             }
         }
+    }
+
+    /// 以 `fresh` 替换全部色块（按位置排列），按 `text` 重建索引。`fresh` 换为原来的色块。
+    pub fn swap_swatches(&mut self, text: &Rope, fresh: &mut Vec<Swatch>) {
+        std::mem::swap(&mut self.swatches, fresh);
+        self.reindex(text);
+    }
+
+    /// 按位置排列的全部色块。
+    pub fn swatches(&self) -> &[Swatch] {
+        &self.swatches
+    }
+
+    /// 按位置依次返回第 `lines` 行范围内的色块及其（行号，行内列）。索引待重建时没有。
+    pub fn swatches_within(
+        &self,
+        lines: Range<usize>,
+    ) -> impl Iterator<Item = (&Swatch, (usize, usize))> {
+        let spots = if self.stale {
+            &[][..]
+        } else {
+            &self.swatch_spots[..]
+        };
+        let from = spots.partition_point(|&(l, _)| l < lines.start);
+        let to = spots.partition_point(|&(l, _)| l < lines.end);
+        self.swatches[from..to]
+            .iter()
+            .zip(spots[from..to].iter().copied())
     }
 
     /// 返回第 `line` 行的虚拟宽度；索引待重建时没有。

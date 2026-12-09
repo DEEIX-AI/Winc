@@ -15,25 +15,7 @@ impl App {
         if self.terminal_in_editor() {
             return None;
         }
-        let shown = self
-            .terminal
-            .strip
-            .position
-            .share(self.config.terminal_vertical_tabs == Some(true));
-        if shown <= 0.0 {
-            return None;
-        }
-        let top = card.y + header_height(card);
-        // 约容纳 8 个汉字和关闭按钮，窄面板最多使用三分之一的宽度。
-        let width = (card.w / 3.0).min(144.0).floor();
-        (width > 0.0 && card.bottom() > top).then(|| {
-            Rect::new(
-                card.right() - width * shown,
-                top,
-                width,
-                card.bottom() - top,
-            )
-        })
+        self.vertical_list_in(card)
     }
 
     /// 竖向列表中的终端条目区域，顶部留给新建入口。
@@ -419,6 +401,7 @@ impl App {
                 self.pointer.drag,
                 crate::app::Drag::TerminalSplit { .. }
                     | crate::app::Drag::TerminalGroupSplit { .. }
+                    | crate::app::Drag::TerminalListEdge { .. }
             )
     }
 
@@ -548,7 +531,7 @@ impl App {
             .flatten();
         let spawn = python.map(|python| {
             (
-                self.terminal_cwd(),
+                self.terminal_start_dir(),
                 self.config.terminal_shell.clone(),
                 integration_dir(&self.config),
                 python,
@@ -640,9 +623,11 @@ impl App {
                     replay,
                     record,
                 });
+                let mut typed = false;
                 if t.tab_count() == target
                     && let Some(bytes) = t.pending_input.take()
                 {
+                    typed = true;
                     client.send(&ToHelper::Input {
                         tab: id,
                         bytes,
@@ -653,6 +638,7 @@ impl App {
                 tab.slack = slack;
                 tab.name = names.get(i).cloned().unwrap_or_default();
                 tab.shell = chosen;
+                tab.typed = typed;
                 tab.output = output;
                 tab.remote_target = host;
                 // shell 报告当前目录之前先记下启动目录：此时重启标签或保存现场仍回到这里，
@@ -759,7 +745,6 @@ impl App {
         t.request(id, range, Request::View);
     }
 
-    /// 新终端的工作目录：打开的目录，没有时是家目录（辅助进程按空路径处理）。
     /// 返回待建的标签所在的、尚未准备完集成脚本和 shell 列表的远端主机：有时这一批在
     /// [`UserEvent::RemoteShells`] 之后再建。
     pub(crate) fn terminal_awaited_host(&self) -> Option<winc_backend::Target> {
@@ -769,13 +754,6 @@ impl App {
             let host = winc_backend::locate(&bytes_path(dir))?.target;
             crate::app::remote::shell_pending(&host).then_some(host)
         })
-    }
-
-    pub(super) fn terminal_cwd(&self) -> Vec<u8> {
-        self.editor
-            .root()
-            .map(|root| os_bytes(root.as_os_str()))
-            .unwrap_or_default()
     }
 
     /// 读线程叫醒了事件循环：把收到的消息取完。

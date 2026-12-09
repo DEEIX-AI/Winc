@@ -740,24 +740,26 @@ pub(crate) struct Tracked<'a> {
     pub parked: &'a mut crate::document::Parked,
     /// 随修改记录同步范围并移动诊断的状态。文档未接入语言服务器时为 `None`。
     pub lsp: &'a mut Option<Box<crate::document::lsp::Attached>>,
+    /// 需要随修改移动的内联提示与颜色色块。
+    pub inlays: &'a mut Inlays,
     /// 运行命令得到的诊断，随修改移动。没有时为 `None`。
     pub run: &'a mut Option<Box<crate::document::diagnostics::RunDiagnostics>>,
 }
 
 impl Drop for Tracked<'_> {
-    /// 一批修改结束：重建内联提示的索引，补断有提示的行。修改期间提示的索引待重建，各行按没有
-    /// 提示断开。
+    /// 一批修改结束：重建内联提示和色块的索引，补断有提示或色块的行。修改期间索引待重建，各行
+    /// 按没有提示断开。
     fn drop(&mut self) {
-        let Some(lsp) = self.lsp.as_deref_mut().filter(|lsp| lsp.inlays.stale()) else {
+        if !self.inlays.stale() {
             return;
-        };
+        }
         let Some(rope) = self.text.rope() else { return };
-        lsp.inlays.reindex(rope);
-        let Some(lines) = lsp.inlays.lines(rope) else {
+        self.inlays.reindex(rope);
+        let Some(lines) = self.inlays.lines(rope) else {
             return;
         };
         let last = lines.end - 1;
-        let inlays = Some(&lsp.inlays);
+        let inlays = Some(&*self.inlays);
         (self.folds).edit_wrap(
             &*self.text,
             (lines.start, last, last),
@@ -777,6 +779,7 @@ impl EditBuffer for Tracked<'_> {
         if let Some(lsp) = self.lsp {
             lsp.edit(self.text.rope(), start, removed, inserted);
         }
+        self.inlays.edit(start, removed, inserted);
         if let Some(run) = self.run {
             run.edit(self.text.rope(), start, removed, inserted);
         }
@@ -829,24 +832,25 @@ impl EditBuffer for Tracked<'_> {
         if let Some((first, old_last)) = wrap_lines {
             let new_last = old_last.saturating_add_signed(delta);
             let lines = (first, old_last, new_last);
-            let inlays = self.lsp.as_deref().map(|lsp| &lsp.inlays);
+            let inlays = Some(&*self.inlays);
             self.folds
                 .edit_wrap(&*self.text, lines, (&*self.whole, inlays));
         }
         if let Some((first, old_last)) = parked_lines {
             let lines = (first, old_last, old_last.saturating_add_signed(delta));
-            let inlays = self.lsp.as_deref().map(|lsp| &lsp.inlays);
+            let inlays = Some(&*self.inlays);
             self.parked
                 .edit_wraps(&*self.text, lines, (&*self.whole, inlays));
         }
     }
 
-    /// 没有折叠、自动换行、行标记、其他窗格状态、语言服务器或诊断时，整批修改交给文本处理
-    /// （大文件的片段表可一次完成）。其余情况逐处计算范围再修改。
+    /// 没有折叠、自动换行、行标记、其他窗格状态、语言服务器、内联提示、色块或诊断时，整批修改交给
+    /// 文本处理（大文件的片段表可一次完成）。其余情况逐处计算范围再修改。
     fn replace_each(&mut self, changes: &[(usize, usize, &str)]) {
         let marked = !self.bookmarks.is_empty() || !self.whole.lines.is_empty();
         let parked = !self.parked.is_empty();
         if self.lsp.is_none()
+            && self.inlays.is_empty()
             && self.run.is_none()
             && self.folds.is_empty()
             && self.folds.wrap.is_none()

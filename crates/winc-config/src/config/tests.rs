@@ -312,7 +312,8 @@ fn bad_format_settings_are_reported_one_by_one() {
     assert_eq!(problems.len(), 9, "{problems:?}");
 }
 
-/// `lsp.commands` 的值可以是一条命令或按顺序排列的多条命令；空白和重复的命令略过。
+/// `lsp.commands` 的值可以是一条命令或按顺序排列的多条命令。空白和重复的命令略过，空数组表示
+/// 不启动服务器。
 #[test]
 fn lsp_commands_accept_a_command_or_a_list() {
     let (config, problems) = Config::parse(
@@ -331,6 +332,7 @@ fn lsp_commands_accept_a_command_or_a_list() {
                 vec!["ty server".to_owned(), "ruff server".to_owned()]
             ),
             ("rust".to_owned(), vec!["rust-analyzer".to_owned()]),
+            ("lua".to_owned(), Vec::new()),
         ])
     );
     for expected in [
@@ -527,6 +529,7 @@ fn round_trips_through_json() {
         editor_rulers: vec![80, 120],
         render_line_endings: Some(true),
         inline_diagnostics: Some(true),
+        color_decorators: Some(false),
         cursor_style: Some(CursorStyle::Underline),
         cursor_blinking: Some(false),
         ui_font: Some("「带引号」的字体".to_string()),
@@ -543,17 +546,21 @@ fn round_trips_through_json() {
         tab_width: Some(8),
         auto_save: Some(AutoSave::AfterDelay),
         hot_exit: Some(false),
+        close_without_saving: Some(true),
         confirm_close: Some(true),
         quit_on_last_window_close: Some(true),
         close_when_empty: Some(true),
         restore_folder: Some(false),
         startup_view: Some(StartupView::Terminal),
+        record_recent_folders: Some(false),
+        record_recent_files: Some(false),
         default_language: Some("markdown".to_string()),
         extension_languages: BTreeMap::from([("ux".to_string(), "vue".to_string())]),
         detect_language_on_paste: Some(false),
         drag_and_drop: Some(false),
         auto_pairs: AutoPairs::default(),
         open_folder_in_new_window: Some(true),
+        open_files_in_new_window: Some(true),
         sticky_scroll: Some(false),
         word_wrap: Some(true),
         align_columns: Some(false),
@@ -630,6 +637,7 @@ fn round_trips_through_json() {
         option_as_meta: Some(OptionAsMeta::Both),
         terminal_minimum_contrast: Some(4.5),
         terminal_shell: Some("wsl.exe -d Ubuntu".to_owned()),
+        terminal_start_folder: Some("~/work".to_owned()),
         terminal_shell_integration: Some(false),
         terminal_mark_errors: Some(true),
         terminal_confirm_close: Some(false),
