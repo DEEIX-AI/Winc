@@ -89,12 +89,14 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
     assert_eq!(app.settings.selected, Setting::KeySearch);
     assert_eq!(app.settings_layout().page, SettingsPage::Keys);
     assert_eq!(app.focus, Focus::KeySearch);
-    // 向回走一步，回到模块页最后的语言服务器开关，焦点回到浮层。再往回是远程、终端和 Git 开关，
-    // 再走一步是 AI 页最后的「添加请求头…」，走过该页的十项后是终端页的最后一项（macOS 上是
-    // 「Meta 键」，其他平台是「终端应用优先」）。
+    // 向回走一步，回到模块页最后的 coding agent 开关，焦点回到浮层。再往回是语言服务器、远程、
+    // 终端和 Git 开关，再走一步是 AI 页最后的「添加请求头…」，走过该页的十项后是终端页的最后一项
+    // （macOS 上是「Meta 键」，其他平台是「终端应用优先」）。
+    app.settings_move(false);
+    assert_eq!(app.settings.selected, Setting::AgentModule);
+    assert_eq!(app.focus, Focus::Settings);
     app.settings_move(false);
     assert_eq!(app.settings.selected, Setting::LspModule);
-    assert_eq!(app.focus, Focus::Settings);
     app.settings_move(false);
     assert_eq!(app.settings.selected, Setting::RemoteModule);
     app.settings_move(false);
@@ -451,6 +453,21 @@ fn the_start_page_shows_only_first_time_setup_until_it_is_finished() {
     assert!(app.setup_shown());
     app.editor.new_untitled();
     assert!(!app.setup_shown());
+}
+
+#[test]
+fn agent_module_is_off_by_default_and_toggles() {
+    let mut app = blank_app(false);
+    assert!(!app.agent_enabled());
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Modules);
+    assert!(!app.switch_on(Setting::AgentModule));
+    app.settings_toggle(Setting::AgentModule);
+    assert!(app.agent_enabled());
+    assert_eq!(app.config.agent_enabled, Some(true));
+    app.settings_toggle(Setting::AgentModule);
+    assert!(!app.agent_enabled());
+    assert_eq!(app.config.agent_enabled, Some(false));
 }
 
 #[cfg(not(windows))]

@@ -156,6 +156,7 @@ cargo xtask bench                   # 测启动、内存、滚动，对照性能
 | `winc-config` | 配置和状态文件 |
 | `winc-i18n` | 界面文案（Fluent 语言包） |
 | `winc-version` | 产品版本号，取自 `VERSION` 文件 |
+| `winc-agent` | 外部 coding agent 的连接；目前实现 Claude Code 的 IDE 协议（lock 文件、WebSocket、选区通知） |
 | `winc-app` | 应用本体：窗口、事件、各个界面 |
 | `winc` | 可执行文件的入口，只调用 `winc-app` |
 | `xtask` | 开发自动化：测试、基准、打包 |

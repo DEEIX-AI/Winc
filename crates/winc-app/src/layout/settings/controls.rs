@@ -138,6 +138,7 @@ impl Setting {
             | Setting::TerminalModule
             | Setting::RemoteModule
             | Setting::LspModule
+            | Setting::AgentModule
             | Setting::RemoteRememberPasswords
             | Setting::TerminalCursorBlinking
             | Setting::TerminalCopyOnSelect

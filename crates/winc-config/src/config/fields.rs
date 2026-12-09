@@ -126,6 +126,7 @@ pub(super) const SECTIONS: &[(&str, &[Field])] = &[
     ("format", FORMAT),
     ("files", FILES),
     ("lsp", LSP),
+    ("agent", AGENT),
 ];
 
 /// 顶层的单值设置，写在各节之后。
@@ -1073,6 +1074,9 @@ const LSP: &[Field] = &[
         write: |config| servers_json(&config.lsp_servers),
     },
 ];
+
+/// 外部 coding agent 的连接；目前只有 Claude Code 的 IDE 协议。
+const AGENT: &[Field] = &[bool_field!("enabled", agent_enabled)];
 
 /// 在 `fields` 中找键名为 `key` 的一项。
 pub(super) fn find<'a>(fields: &'a [Field], key: &str) -> Option<&'a Field> {

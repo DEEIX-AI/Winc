@@ -1,0 +1,18 @@
+[package]
+name = "winc-agent"
+description = "外部 coding agent 的连接：目前实现 Claude Code 的 IDE 协议（lock 文件、WebSocket、选区通知）。"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+winc-config.workspace = true
+winc-version.workspace = true
+base64.workspace = true
+sha1.workspace = true
+
+[lints]
+workspace = true

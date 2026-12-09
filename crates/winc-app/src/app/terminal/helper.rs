@@ -558,6 +558,7 @@ impl App {
         let prompt = self.config.terminal_prompt != Some(false);
         let git_editor = self.config.terminal_git_editor == Some(true);
         let outputs_dir = self.terminal_outputs_dir();
+        let agent_port = self.agent_port();
         let t = &mut self.terminal;
         // 先拿出来：建标签时要改各栏，最后放回去。
         let Some(owned) = t.client.take() else {
@@ -632,7 +633,12 @@ impl App {
                     args: launch.args,
                     login: launch.login,
                     cwd: launch.cwd,
-                    env: environment(prompt, &python, git_editor),
+                    env: environment(
+                        prompt,
+                        &python,
+                        git_editor,
+                        agent_port.filter(|_| host.is_none()),
+                    ),
                     scrollback,
                     size,
                     integration: integration.clone(),
@@ -1346,16 +1352,19 @@ pub(crate) const TERMINAL_ENV: &str = "WINC_TERMINAL";
 /// 返回给终端的环境变量；`prompt` 为假时加上 `WINC_PROMPT=0`，`python` 不加载环境时加上
 /// `WINC_PYTHON=0`，加载用户选择的环境时用 `WINC_PYTHON_ENV` 写明环境的目录；集成脚本据此决定
 /// 是否替换默认提示符、加载哪个 Python 环境。`git_editor` 为真时 `GIT_EDITOR` 指向本应用。
+/// `agent_port` 有值时写入 `CLAUDE_CODE_SSE_PORT`，让 Claude Code CLI 找到本窗口的连接。
 pub(super) fn environment(
     prompt: bool,
     python: &TermPython,
     git_editor: bool,
+    agent_port: Option<u16>,
 ) -> Vec<(Vec<u8>, Vec<u8>)> {
     let ours = [
         "WINC_PROMPT",
         "WINC_PYTHON",
         "WINC_PYTHON_ENV",
         TERMINAL_ENV,
+        "CLAUDE_CODE_SSE_PORT",
     ];
     let editor = git_editor.then(editor_command).flatten();
     let mut env: Vec<_> = std::env::vars_os()
@@ -1366,6 +1375,12 @@ pub(super) fn environment(
     if let Some(address) = crate::instance::own_address() {
         let address = os_bytes(address.as_os_str());
         env.push((TERMINAL_ENV.as_bytes().to_vec(), address));
+    }
+    if let Some(port) = agent_port {
+        env.push((
+            b"CLAUDE_CODE_SSE_PORT".to_vec(),
+            port.to_string().into_bytes(),
+        ));
     }
     if let Some(editor) = editor {
         env.push((b"GIT_EDITOR".to_vec(), editor.into_bytes()));

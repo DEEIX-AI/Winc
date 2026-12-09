@@ -52,6 +52,17 @@ impl App {
         let dark = forced_theme(&theme_choice) != Some(Theme::Light);
         let slot = super::appearance::configured_theme_slot(&config, &themes, dark);
         let palette = Arc::clone(&themes.list(dark)[slot].palette);
+        // 默认关闭；测试中没有事件循环，也不启动本机的 agent 连接服务。
+        let agent = if proxy.is_some() && config.agent_enabled.unwrap_or(false) {
+            let folders = editor
+                .workspace
+                .as_ref()
+                .map(|workspace| workspace.folders().map(Path::to_path_buf).collect())
+                .unwrap_or_default();
+            agent::Agent::new(folders)
+        } else {
+            None
+        };
 
         let mut app = Self {
             editor,
@@ -69,6 +80,7 @@ impl App {
             theme_choice,
             state: State::default(),
             lsp: Default::default(),
+            agent,
             backup: backup::BackupState::default(),
             opened_terminal: None,
             one_off: Default::default(),

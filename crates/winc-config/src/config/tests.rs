@@ -718,6 +718,7 @@ fn round_trips_through_json() {
             ),
             ("clangd".to_owned(), LspServer::default()),
         ]),
+        agent_enabled: Some(true),
     };
 
     let (parsed, problems) = Config::parse(&config.to_json());

@@ -464,6 +464,8 @@ pub struct Config {
     pub lsp_commands: BTreeMap<String, Vec<String>>,
     /// 各语言服务器的设置，键是服务器的程序名（不含扩展名，如 `rust-analyzer`）。
     pub lsp_servers: BTreeMap<String, LspServer>,
+    /// 是否启用外部 coding agent 的连接（目前是 Claude Code 的 IDE 协议），默认为否。
+    pub agent_enabled: Option<bool>,
 }
 
 /// 一个语言服务器的设置（`lsp.servers` 中的一项）。内容按服务器自己的文档书写，原样交给服务器。

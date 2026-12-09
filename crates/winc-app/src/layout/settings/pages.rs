@@ -433,6 +433,7 @@ impl SettingsPage {
                     S::TerminalModule,
                     S::RemoteModule,
                     S::LspModule,
+                    S::AgentModule,
                 ],
             )],
             SettingsPage::Format => {
@@ -632,7 +633,7 @@ impl Setting {
             | S::AddAiHeader => SettingsPage::Ai,
             S::ExplorerMenu | S::FileAssociations => SettingsPage::General,
             S::ExportSettings | S::ImportSettings => SettingsPage::General,
-            S::GitModule | S::TerminalModule | S::RemoteModule | S::LspModule => {
+            S::GitModule | S::TerminalModule | S::RemoteModule | S::LspModule | S::AgentModule => {
                 SettingsPage::Modules
             }
             S::RemoteRememberPasswords => SettingsPage::Remote,

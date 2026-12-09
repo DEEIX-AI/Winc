@@ -28,6 +28,7 @@ winc-app = { path = "crates/winc-app" }
 winc-typeset = { path = "crates/winc-typeset" }
 winc-vim = { path = "crates/winc-vim" }
 winc-watch = { path = "crates/winc-watch" }
+winc-agent = { path = "crates/winc-agent" }
 
 # CPUI 的渲染层：文字整形、字形光栅化和 CPU 合成。
 cpui-render = "0.1.4"
@@ -86,6 +87,9 @@ fluent-bundle = "0.16"
 unic-langid = "0.9"
 # 读取系统的首选语言，界面语言为「跟随系统」时使用。
 sys-locale = "0.3"
+# coding agent IDE 集成：WebSocket 握手的 SHA-1 与 Base64。
+sha1 = "0.10"
+base64 = "0.22"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

@@ -959,6 +959,7 @@ impl App {
         // 因此不能直接置 `dirty`，否则绘制频率会远高于刷新率。
         self.schedule_frame(started);
         self.update_ime_area();
+        self.publish_agent_selection();
         #[cfg(target_os = "macos")]
         self.publish_selection();
         #[cfg(target_os = "linux")]
