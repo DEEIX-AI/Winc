@@ -86,6 +86,7 @@ impl Setting {
             | Setting::CloseWhenEmpty
             | Setting::RestoreFolder
             | Setting::SingleWindow
+            | Setting::ProjectRailIconsOnly
             | Setting::RecordRecentFolders
             | Setting::RecordRecentFiles
             | Setting::DetectLanguageOnPaste

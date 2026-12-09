@@ -552,6 +552,7 @@ fn round_trips_through_json() {
         close_when_empty: Some(true),
         restore_folder: Some(false),
         single_window: Some(true),
+        project_rail_icons_only: Some(true),
         startup_view: Some(StartupView::Terminal),
         record_recent_folders: Some(false),
         record_recent_files: Some(false),

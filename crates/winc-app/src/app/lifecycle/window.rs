@@ -342,12 +342,25 @@ impl App {
     /// 摆放。
     pub(super) fn place_traffic_lights(&self) {
         #[cfg(target_os = "macos")]
-        if let (Some(window), Some(lights)) = (&self.window.handle, &self.link.traffic_lights)
-            && let Some(end) = lights.place()
-            && crate::layout::set_traffic_lights_end(end as f32)
         {
-            // 每次重绘都会重新计算布局。
-            window.request_redraw();
+            let center = self.project_rail.as_ref().map(|_| {
+                // 红绿灯按固定窄项目栏的中线居中；宽栏模式下也保持这个位置。
+                f64::from(
+                    crate::theme::ISLAND_MARGIN
+                        + (crate::app::project_rail::ICON_ONLY_WIDTH
+                            - crate::theme::ISLAND_MARGIN)
+                            / 2.0,
+                )
+            });
+            if let Some(lights) = &self.link.traffic_lights {
+                lights.set_center(center);
+                if let (Some(window), Some(end)) = (&self.window.handle, lights.place())
+                    && crate::layout::set_traffic_lights_end(end as f32)
+                {
+                    // 每次重绘都会重新计算布局。
+                    window.request_redraw();
+                }
+            }
         }
     }
 
@@ -429,9 +442,13 @@ impl App {
             picker_rows,
             self.gutter_width(),
             status_height,
-            self.project_rail
-                .as_ref()
-                .map_or(0.0, |_| crate::app::project_rail::WIDTH),
+            self.project_rail.as_ref().map_or(0.0, |_| {
+                if self.config.project_rail_icons_only == Some(true) {
+                    crate::app::project_rail::ICON_ONLY_WIDTH
+                } else {
+                    crate::app::project_rail::WIDTH
+                }
+            }),
         );
         if previous_rail_height != self.layout.project_rail.h {
             self.reveal_active_project();

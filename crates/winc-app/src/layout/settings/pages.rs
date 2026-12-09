@@ -5,7 +5,7 @@ use super::*;
 /// 设置的一个分类，对应左侧分类栏中的一项和右侧的一页。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SettingsPage {
-    /// 通用：界面语言和缩放、启动、保存与退出、更新。
+    /// 通用：界面语言和缩放、启动、窗口模式、最近打开、保存与退出、更新。
     #[default]
     General,
     /// 外观：主题、界面字体、界面的组成部分和背景图片。
@@ -124,11 +124,14 @@ impl SettingsPage {
                         t!("settings-group-launch"),
                         vec![
                             S::RestoreFolder,
-                            S::SingleWindow,
                             S::StartupView,
                             S::RestoreWindow,
                             S::OpenFilesInNewWindow,
                         ],
+                    ),
+                    group(
+                        t!("settings-group-window-mode"),
+                        vec![S::SingleWindow, S::ProjectRailIconsOnly],
                     ),
                     group(
                         t!("settings-group-recent"),
@@ -552,6 +555,7 @@ impl Setting {
             S::Language
             | S::RestoreFolder
             | S::SingleWindow
+            | S::ProjectRailIconsOnly
             | S::StartupView
             | S::RestoreWindow
             | S::OpenFilesInNewWindow

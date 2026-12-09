@@ -543,3 +543,5 @@ project-rail-down = 下移
 project-rail-remove = 从项目栏移除
 project-rail-connected = SSH 已连接
 project-rail-disconnected = SSH 未连接
+project-rail-recent = 最近
+project-rail-recent-empty = 暂无最近打开的项目

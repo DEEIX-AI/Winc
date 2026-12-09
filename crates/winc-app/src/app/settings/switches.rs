@@ -21,6 +21,7 @@ impl App {
             Setting::CloseWhenEmpty => self.config.close_when_empty == Some(true),
             Setting::RestoreFolder => self.config.restore_folder != Some(false),
             Setting::SingleWindow => self.config.single_window == Some(true),
+            Setting::ProjectRailIconsOnly => self.config.project_rail_icons_only == Some(true),
             Setting::RecordRecentFolders => self.config.record_recent_folders != Some(false),
             Setting::RecordRecentFiles => self.records_recent_files(),
             Setting::DetectLanguageOnPaste => self.config.detect_language_on_paste != Some(false),
@@ -153,6 +154,10 @@ impl App {
             Setting::CloseWhenEmpty => self.config.close_when_empty = Some(on),
             Setting::RestoreFolder => self.config.restore_folder = Some(on),
             Setting::SingleWindow => self.config.single_window = Some(on),
+            Setting::ProjectRailIconsOnly => {
+                self.config.project_rail_icons_only = Some(on);
+                self.relayout();
+            }
             Setting::RecordRecentFolders => self.config.record_recent_folders = Some(on),
             Setting::RecordRecentFiles => self.config.record_recent_files = Some(on),
             Setting::DetectLanguageOnPaste => self.config.detect_language_on_paste = Some(on),

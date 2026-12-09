@@ -14,6 +14,7 @@ use crate::winc::Request;
 use crate::winc::project_rail::Command;
 
 pub(crate) const WIDTH: f32 = 116.0;
+pub(crate) const ICON_ONLY_WIDTH: f32 = 64.0;
 const ROW: f32 = 32.0;
 const PAD: f32 = 6.0;
 
@@ -78,6 +79,17 @@ impl App {
         MenuLabel {
             title: self.rail_entry_name(&item.entry),
             subtitle,
+            tooltip: None,
+        }
+    }
+
+    pub(in crate::app) fn project_rail_recent_label(&self, index: usize) -> MenuLabel {
+        let Some(path) = self.state.recent.get(index) else {
+            return MenuLabel::plain("");
+        };
+        MenuLabel {
+            title: self.recent_title(path),
+            subtitle: Some(winc_editor::display_path(path, None)),
             tooltip: None,
         }
     }
@@ -216,6 +228,12 @@ impl App {
         match command {
             MenuCommand::ProjectRailLocal => self.pick(Pick::OpenFolder),
             MenuCommand::ProjectRailRemote => self.open_remote_picker(),
+            MenuCommand::ProjectRailRecent(index) => {
+                if let Some(path) = self.state.recent.get(index).cloned() {
+                    self.request_project_open(&path);
+                }
+            }
+            MenuCommand::ProjectRailRecentEmpty => {}
             command => {
                 let Some(index) = index else { return };
                 let Some(item) = self
@@ -256,6 +274,7 @@ impl App {
         };
         let p = &self.palette;
         let rect = self.layout.project_rail;
+        let icons_only = self.config.project_rail_icons_only == Some(true);
         let initials = Font::ui(self.fonts.initials);
         frame.rect_clipped(rect, crate::theme::RADIUS_ISLAND, p.sidebar_bg, rect);
         for (row, item) in rail
@@ -281,7 +300,19 @@ impl App {
                 item.entry.label.as_deref().unwrap_or(&name),
                 self.state.badge_color(path),
             );
-            let icon = Rect::new(row_rect.x + 4.0, row_rect.y + 4.0, 22.0, 22.0);
+            let icon_w = frame.measure(initials, &badge.initials) + 10.0;
+            let icon_w = icon_w.max(22.0);
+            let icon_area = if icons_only && item.connected.is_some() {
+                Rect::new(row_rect.x, row_rect.y, (row_rect.w - 12.0).max(0.0), row_rect.h)
+            } else {
+                row_rect
+            };
+            let icon_x = if icons_only {
+                icon_area.x + (icon_area.w - icon_w).max(0.0) / 2.0
+            } else {
+                row_rect.x + 4.0
+            };
+            let icon = Rect::new(icon_x, row_rect.y + 4.0, icon_w, 22.0);
             frame.rect_clipped(icon, 5.0, badge.background, rect);
             let badge_x = icon.x + (icon.w - frame.measure(initials, &badge.initials)) / 2.0;
             crate::view::caps_label(
@@ -293,11 +324,13 @@ impl App {
                 badge.text,
                 rect,
             );
-            let text_x = icon.right() + 5.0;
-            let width =
-                row_rect.right() - text_x - if item.connected.is_some() { 14.0 } else { 3.0 };
-            let title = crate::view::ellipsize(frame, &name, self.fonts.ui, width);
-            crate::view::ui_text(frame, self, text_x, row_rect, &title, p.text, rect);
+            if !icons_only {
+                let text_x = icon.right() + 5.0;
+                let width =
+                    row_rect.right() - text_x - if item.connected.is_some() { 14.0 } else { 3.0 };
+                let title = crate::view::ellipsize(frame, &name, self.fonts.ui, width);
+                crate::view::ui_text(frame, self, text_x, row_rect, &title, p.text, rect);
+            }
             if let Some(connected) = item.connected {
                 let dot = Rect::new(row_rect.right() - 9.0, row_rect.y + 12.0, 6.0, 6.0);
                 frame.rect_clipped(
@@ -320,15 +353,21 @@ impl App {
         if self.pointer.hover == Hover::ProjectRailAdd {
             frame.rect_clipped(add, 6.0, p.current_line, rect);
         }
-        crate::view::ui_text(frame, self, add.x + 9.0, add, "+", p.text, rect);
-        crate::view::ui_text(
-            frame,
-            self,
-            add.x + 24.0,
-            add,
-            t!("project-rail-open"),
-            p.text,
-            rect,
-        );
+        if icons_only {
+            let plus = "+";
+            let x = add.x + (add.w - frame.measure(Font::ui(self.fonts.ui), plus)) / 2.0;
+            crate::view::ui_text(frame, self, x, add, plus, p.text, rect);
+        } else {
+            crate::view::ui_text(frame, self, add.x + 9.0, add, "+", p.text, rect);
+            crate::view::ui_text(
+                frame,
+                self,
+                add.x + 24.0,
+                add,
+                t!("project-rail-open"),
+                p.text,
+                rect,
+            );
+        }
     }
 }

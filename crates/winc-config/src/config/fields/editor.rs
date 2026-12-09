@@ -103,6 +103,7 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("closeWhenEmpty", close_when_empty),
     bool_field!("restoreFolder", restore_folder),
     bool_field!("singleWindow", single_window),
+    bool_field!("projectRailIconsOnly", project_rail_icons_only),
     Field {
         key: "startupView",
         read: |config, value, name, problems| {

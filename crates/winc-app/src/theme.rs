@@ -507,14 +507,13 @@ impl Palette {
 
 /// 徽章文字最多占用的显示列数（显示列）。
 ///
-/// 徽章宽 20 逻辑像素，默认字号下两个半角字符两侧各留约 3 逻辑像素；全角字符占两列，
-/// 因此只显示一个。
-const BADGE_CELLS: usize = 2;
+/// 项目徽章最多显示三个半角字符；全角字符按两列计算，以免徽章文字挤出边界。
+const BADGE_CELLS: usize = 3;
 
 /// 项目徽章：项目名开头的字母或数字，以及最近列表为该目录选定的颜色。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProjectBadge {
-    /// 徽章上显示的字符（字母转为大写），不超过 [`BADGE_CELLS`] 个显示列；项目名中没有字母或
+    /// 徽章上显示的字符（首字母大写，其余字母小写），不超过 [`BADGE_CELLS`] 个显示列；项目名中没有字母或
     /// 数字时为「W」。
     pub initials: String,
     /// 徽章底色。
@@ -529,11 +528,21 @@ impl Palette {
     /// 颜色序号对 `BADGE_COLORS` 取余后选色。徽章文字从项目名的字母和数字中依次选取，
     /// 至下一个字符超出 [`BADGE_CELLS`] 为止：半角字符取两个，全角字符取一个。
     pub fn project_badge(&self, name: &str, color: usize) -> ProjectBadge {
-        let mut cells = 0;
+        let (mut cells, mut first_letter) = (0, true);
         let initials: String = name
             .chars()
             .filter(|c| c.is_alphanumeric())
-            .flat_map(char::to_uppercase)
+            .flat_map(|c| {
+                if !c.is_alphabetic() {
+                    return vec![c];
+                }
+                if first_letter {
+                    first_letter = false;
+                    c.to_uppercase().collect::<Vec<_>>()
+                } else {
+                    c.to_lowercase().collect::<Vec<_>>()
+                }
+            })
             .take_while(|&c| {
                 cells += text::char_cells(c, 0, 1);
                 cells <= BADGE_CELLS

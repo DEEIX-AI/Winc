@@ -646,3 +646,5 @@ project-rail-down = Move Down
 project-rail-remove = Remove from Project Rail
 project-rail-connected = SSH connected
 project-rail-disconnected = SSH disconnected
+project-rail-recent = Recent
+project-rail-recent-empty = No recent projects

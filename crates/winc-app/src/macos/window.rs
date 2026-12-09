@@ -137,6 +137,8 @@ struct Lights {
     bar_height: f64,
     /// 第一个按钮距窗口左边缘的距离（逻辑像素）。
     left: f64,
+    /// 可选的水平中心（逻辑像素）；设置后按系统实际按钮间距居中摆放。
+    center: std::cell::Cell<Option<f64>>,
     /// 界面缩放倍数：逻辑像素乘以该值得到 `AppKit` 的点，按钮本身的大小不随之变化。
     zoom: std::cell::Cell<f64>,
     /// 第一次摆放之前 `AppKit` 给出的位置：标题栏容器的矩形和三个按钮的原点；全屏时恢复。
@@ -171,6 +173,7 @@ impl TrafficLights {
             window,
             bar_height,
             left,
+            center: std::cell::Cell::new(None),
             zoom: std::cell::Cell::new(1.0),
             native: std::cell::Cell::new(None),
             fullscreen: std::cell::Cell::new(style & STYLE_FULL_SCREEN != 0),
@@ -209,6 +212,11 @@ impl TrafficLights {
     /// 红绿灯右侧留出空间；见 [`Lights::place`]。
     pub fn place(&self) -> Option<f64> {
         self.shared.place()
+    }
+
+    /// 让红绿灯组的中心对齐窗口坐标 `center`；`None` 时恢复使用初始左边距。
+    pub fn set_center(&self, center: Option<f64>) {
+        self.shared.center.set(center);
     }
 
     /// 窗口是否处于窗口模式：不在全屏中，也不在进入或退出全屏的过渡中。
@@ -312,7 +320,7 @@ impl Lights {
             // NSView 默认以左下角为原点：容器的底边放在窗口顶部向下 `bar_height` 处，使其占满
             // 顶栏。`AppKit` 可能忽略设置的高度，但按钮相对容器底边摆放，结果相同。
             let zoom = self.zoom.get();
-            let (bar_height, left) = (self.bar_height * zoom, self.left * zoom);
+            let bar_height = self.bar_height * zoom;
             let window_frame: CGRect = msg_send![ns_window, frame];
             let mut frame: CGRect = msg_send![container, frame];
             frame.size.height = bar_height;
@@ -322,6 +330,10 @@ impl Lights {
             let close_frame: CGRect = msg_send![close, frame];
             let minimize_frame: CGRect = msg_send![minimize, frame];
             let spacing = minimize_frame.origin.x - close_frame.origin.x;
+            let group_width = 2.0 * spacing + close_frame.size.width;
+            let left = self.center.get().map_or(self.left * zoom, |center| {
+                center * zoom - group_width / 2.0
+            });
 
             let mut end = left;
             for (i, button) in [close, minimize, maximize].into_iter().enumerate() {

@@ -98,6 +98,8 @@ pub enum MenuButton {
 pub enum MenuCommand {
     ProjectRailLocal,
     ProjectRailRemote,
+    ProjectRailRecent(usize),
+    ProjectRailRecentEmpty,
     ProjectRailRename,
     ProjectRailLabel,
     ProjectRailUp,
@@ -753,6 +755,8 @@ impl MenuCommand {
             MenuCommand::RenameGroup => t!("menu-rename-group"),
             MenuCommand::ProjectRailLocal => t!("project-rail-local"),
             MenuCommand::ProjectRailRemote => t!("project-rail-ssh"),
+            MenuCommand::ProjectRailRecent(_) => "",
+            MenuCommand::ProjectRailRecentEmpty => t!("project-rail-recent-empty"),
             MenuCommand::ProjectRailRename => t!("project-rail-rename"),
             MenuCommand::ProjectRailLabel => t!("project-rail-label"),
             MenuCommand::ProjectRailUp => t!("project-rail-up"),

@@ -239,10 +239,21 @@ impl App {
             return;
         }
         let entries = match &target {
-            MenuTarget::ProjectRailAdd => vec![
-                MenuEntry::Item(MenuCommand::ProjectRailLocal, true),
-                MenuEntry::Item(MenuCommand::ProjectRailRemote, self.remote_enabled()),
-            ],
+            MenuTarget::ProjectRailAdd => {
+                let recent = if self.state.recent.is_empty() {
+                    vec![MenuEntry::Item(MenuCommand::ProjectRailRecentEmpty, false)]
+                } else {
+                    (0..self.state.recent.len())
+                        .map(|index| MenuEntry::Item(MenuCommand::ProjectRailRecent(index), true))
+                        .collect()
+                };
+                vec![
+                    MenuEntry::Item(MenuCommand::ProjectRailLocal, true),
+                    MenuEntry::Item(MenuCommand::ProjectRailRemote, self.remote_enabled()),
+                    MenuEntry::Separator,
+                    MenuEntry::Submenu(t!("project-rail-recent").to_owned(), recent),
+                ]
+            }
             MenuTarget::ProjectRailJump => {
                 let count = self
                     .project_rail

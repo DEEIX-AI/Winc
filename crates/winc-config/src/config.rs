@@ -103,6 +103,8 @@ pub struct Config {
     pub restore_folder: Option<bool>,
     /// 启动时启用项目栏，在同一窗口中切换多个工作区，默认为关。
     pub single_window: Option<bool>,
+    /// 单窗口项目栏只显示项目徽章，不显示名称，默认为关。
+    pub project_rail_icons_only: Option<bool>,
     /// 启动或新建窗口且无可恢复的目录和标签时打开的页面，默认为开始页。
     pub startup_view: Option<StartupView>,
     /// 打开的目录是否记入最近列表，默认为是。

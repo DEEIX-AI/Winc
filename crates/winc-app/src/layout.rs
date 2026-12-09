@@ -170,12 +170,18 @@ impl Layout {
         let main_w = (width - m - main_x).max(0.0);
         let top_bar = Rect::new(main_x, m, main_w, TOP_BAR);
 
-        // 侧栏开关固定在红绿灯右侧，侧栏展开、收起和动画期间位置不变，连续点击时无需重新定位。
-        // 侧栏收起时标签从开关右侧开始，与开关相隔 `TAB_GAP`，和标签之间的间距相同；
-        // 侧栏展开时开关右边是视图切换图标（`view_tabs`）。
+        // 项目栏模式下，侧栏开关图标与项目徽章的中心对齐；普通模式仍放在红绿灯右侧。
+        // 两种情况下按钮都固定在顶栏：侧栏展开、收起和动画期间不随内容移动。
+        // 侧栏收起时标签从开关右侧开始；展开时开关右边是视图切换图标（`view_tabs`）。
         let button_y = m + (TOP_BAR - BUTTON) / 2.0;
+        let button_x = if rail_width > 0.0 {
+            // 项目徽章中心距文件树卡片左边缘 24；按钮图标中心距按钮左边缘 `BUTTON / 2`。
+            rail_width + m + 24.0 - BUTTON / 2.0
+        } else {
+            rail_width + first_button_x(icons::SIDEBAR_WIDTH)
+        };
         let sidebar_button = Rect::new(
-            rail_width + first_button_x(icons::SIDEBAR_WIDTH),
+            button_x,
             button_y,
             BUTTON,
             BUTTON,
