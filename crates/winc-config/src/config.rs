@@ -267,6 +267,10 @@ pub struct Config {
     pub tree_auto_reveal: Option<bool>,
     /// 文件树的排序方式，默认为按名称排序。
     pub tree_sort_order: Option<TreeSortOrder>,
+    /// 复制绝对路径时使用的分隔符，默认为自动。
+    pub tree_copy_path_separator: Option<CopyPathSeparator>,
+    /// 复制相对路径时使用的分隔符，默认为自动。
+    pub tree_copy_relative_path_separator: Option<CopyPathSeparator>,
     /// 鼠标停在文件树的文件上时是否显示它的大小和修改时间；未设置时不显示。
     pub tree_show_details: Option<bool>,
     /// 侧栏中放不下的名称在悬停时是否展开；关闭时改用提示框。未设置时展开。
@@ -661,6 +665,32 @@ pub enum TreeSortOrder {
 impl TreeSortOrder {
     /// 全部取值，按设置菜单中的顺序排列。
     pub const ALL: [Self; 2] = [Self::Name, Self::Modified];
+}
+
+/// 复制到剪贴板的路径使用的分隔符。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CopyPathSeparator {
+    /// 保留路径原有的分隔符。
+    #[default]
+    Auto,
+    /// 使用正斜杠 `/`。
+    Slash,
+    /// 使用反斜杠 `\`。
+    Backslash,
+}
+
+impl CopyPathSeparator {
+    /// 全部取值，按设置菜单中的顺序排列。
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Slash, Self::Backslash];
+
+    /// 在配置文件和设置菜单中的写法。
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Slash => "/",
+            Self::Backslash => "\\",
+        }
+    }
 }
 
 /// 启动或新建窗口且无可恢复的内容时打开的页面。

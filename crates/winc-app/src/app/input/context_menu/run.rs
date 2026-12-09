@@ -357,6 +357,17 @@ impl App {
                     self.set_tree_sort_order(choice);
                 }
             }
+            MenuTarget::CopyPathSeparator(relative) => {
+                if let MenuCommand::CopyPathSeparator(choice) = command {
+                    if relative {
+                        self.config.tree_copy_relative_path_separator = Some(choice);
+                    } else {
+                        self.config.tree_copy_path_separator = Some(choice);
+                    }
+                    self.save_config();
+                    self.request_redraw();
+                }
+            }
             MenuTarget::AutoSave => {
                 if let MenuCommand::AutoSave(i) = command
                     && let Some(&choice) = winc_config::AutoSave::ALL.get(i)

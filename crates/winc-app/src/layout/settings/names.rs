@@ -84,6 +84,8 @@ impl Setting {
             S::BackgroundOpacity => "ui.backgroundOpacity",
             S::CompactFolders => "tree.compactFolders",
             S::TreeSortOrder => "tree.sortOrder",
+            S::CopyPathSeparator => "tree.copyPathSeparator",
+            S::CopyRelativePathSeparator => "tree.copyRelativePathSeparator",
             S::TreeDetails => "tree.showDetails",
             S::ExpandLongNames => "ui.expandLongNames",
             S::FilesExclude => "files.exclude",
@@ -268,6 +270,8 @@ impl Setting {
             Setting::OutlinePosition => t!("settings-outline-position"),
             Setting::CompactFolders => t!("settings-compact-folders"),
             Setting::TreeSortOrder => t!("settings-tree-sort-order"),
+            Setting::CopyPathSeparator => t!("settings-copy-path-separator"),
+            Setting::CopyRelativePathSeparator => t!("settings-copy-relative-path-separator"),
             Setting::TreeDetails => t!("settings-tree-details"),
             Setting::ExpandLongNames => t!("settings-expand-long-names"),
             Setting::FilesExclude => t!("settings-files-exclude"),
@@ -438,6 +442,10 @@ impl Setting {
             Setting::OutlinePosition => Some(t!("settings-outline-position-desc")),
             Setting::CompactFolders => Some(t!("settings-compact-folders-desc")),
             Setting::TreeSortOrder => Some(t!("settings-tree-sort-order-desc")),
+            Setting::CopyPathSeparator => Some(t!("settings-copy-path-separator-desc")),
+            Setting::CopyRelativePathSeparator => {
+                Some(t!("settings-copy-relative-path-separator-desc"))
+            }
             Setting::TreeDetails => Some(t!("settings-tree-details-desc")),
             Setting::ExpandLongNames => Some(t!("settings-expand-long-names-desc")),
             Setting::FilesExclude => Some(t!("settings-files-exclude-desc")),

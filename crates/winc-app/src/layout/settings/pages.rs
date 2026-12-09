@@ -288,6 +288,8 @@ impl SettingsPage {
                     t!("settings-group-sidebar"),
                     vec![
                         S::TreeSortOrder,
+                        S::CopyPathSeparator,
+                        S::CopyRelativePathSeparator,
                         S::TreeDetails,
                         S::ExpandLongNames,
                         S::FilesExclude,
@@ -605,6 +607,8 @@ impl Setting {
             S::PreviewOnClick
             | S::DropFolder
             | S::TreeSortOrder
+            | S::CopyPathSeparator
+            | S::CopyRelativePathSeparator
             | S::TreeDetails
             | S::ExpandLongNames
             | S::FilesExclude

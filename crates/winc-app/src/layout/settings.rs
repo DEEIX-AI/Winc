@@ -207,6 +207,10 @@ pub enum Setting {
     CompactFolders,
     /// 文件树的排序方式（`tree.sortOrder`）。
     TreeSortOrder,
+    /// 复制绝对路径时使用的分隔符。
+    CopyPathSeparator,
+    /// 复制相对路径时使用的分隔符。
+    CopyRelativePathSeparator,
     /// 鼠标停在文件树的文件上时显示大小和修改时间（`tree.showDetails`）。
     TreeDetails,
     /// 侧栏中放不下的名称悬停时是否展开（`ui.expandLongNames`）。

@@ -28,10 +28,18 @@ impl App {
     ///
     /// 相对路径时不在已打开目录里的跳过，一个都不剩时不复制。
     pub(in crate::app) fn copy_paths(&mut self, paths: &[PathBuf], relative: bool) {
+        let separator = self.copy_path_separator(relative);
         let lines: Vec<String> = if relative {
-            paths.iter().filter_map(|p| self.relative_path(p)).collect()
+            paths
+                .iter()
+                .filter_map(|path| {
+                    let text = self.relative_path(path)?;
+                    let windows_path = cfg!(windows) && !winc_backend::is_remote(path);
+                    Some(with_copy_separator(text, separator, windows_path))
+                })
+                .collect()
         } else {
-            paths.iter().map(|p| path_to_copy(p)).collect()
+            paths.iter().map(|p| path_to_copy(p, separator)).collect()
         };
         let notice = if relative {
             t!("menu-copied-relative-path")
@@ -83,7 +91,7 @@ impl App {
         let path = (!absolute)
             .then(|| self.relative_path(&path))
             .flatten()
-            .unwrap_or_else(|| path_to_copy(&path));
+            .unwrap_or_else(|| path_to_copy(&path, CopyPathSeparator::Auto));
         let reference = if last > first {
             format!("{path}:{}-{}", first + 1, last + 1)
         } else {
@@ -418,11 +426,29 @@ impl App {
     }
 }
 
-/// 返回复制路径时给出的文字：WSL 发行版中的路径给出发行版内的写法（`/home/…`），拿到那个
-/// 发行版的终端里可以直接使用；其余路径照所在系统的写法。
-fn path_to_copy(path: &Path) -> String {
-    match winc_editor::wsl::locate_here(path) {
-        Some(place) => place.path,
-        None => winc_backend::native_lossy(path).into_owned(),
+/// 返回复制路径时给出的文字。WSL 路径先转为发行版内的路径；`auto` 保留路径原有的分隔符。
+fn path_to_copy(path: &Path, separator: CopyPathSeparator) -> String {
+    if let Some(place) = winc_editor::wsl::locate_here(path) {
+        return with_copy_separator(place.path, separator, false);
+    }
+    let windows_path = cfg!(windows) && !winc_backend::is_remote(path);
+    with_copy_separator(
+        winc_backend::native_lossy(path).into_owned(),
+        separator,
+        windows_path,
+    )
+}
+
+fn with_copy_separator(text: String, separator: CopyPathSeparator, windows_path: bool) -> String {
+    // POSIX 路径中的反斜杠是文件名的一部分，不是分隔符。
+    let (from, to) = match separator {
+        CopyPathSeparator::Slash if windows_path => ('\\', "/"),
+        CopyPathSeparator::Backslash => ('/', "\\"),
+        _ => return text,
+    };
+    if text.contains(from) {
+        text.replace(from, to)
+    } else {
+        text
     }
 }

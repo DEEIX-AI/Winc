@@ -106,6 +106,41 @@ fn tree_sort_order_reads_its_values_and_defaults_to_name() {
     assert!(problems[0].contains("tree.sortOrder"), "{problems:?}");
 }
 
+#[test]
+fn copy_path_separators_round_trip_independently() {
+    use CopyPathSeparator::{Auto, Backslash, Slash};
+
+    for (absolute, relative, expected) in [
+        (r#""auto""#, r#""/""#, (Auto, Slash)),
+        (r#""/""#, r#""\\""#, (Slash, Backslash)),
+        (r#""\\""#, r#""auto""#, (Backslash, Auto)),
+    ] {
+        let text = format!(
+            r#"{{"tree":{{"copyPathSeparator":{absolute},"copyRelativePathSeparator":{relative}}}}}"#
+        );
+        let (config, problems) = Config::parse(&text);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(config.tree_copy_path_separator, Some(expected.0));
+        assert_eq!(config.tree_copy_relative_path_separator, Some(expected.1));
+        assert_eq!(Json::parse(&config.to_json()), Json::parse(&text));
+    }
+}
+
+#[test]
+fn invalid_copy_path_separators_are_reported_and_ignored() {
+    let (config, problems) = Config::parse(
+        r#"{"tree":{"copyPathSeparator":"native","copyRelativePathSeparator":true}}"#,
+    );
+    assert_eq!(config, Config::default());
+    assert_eq!(problems.len(), 2);
+    for key in ["tree.copyPathSeparator", "tree.copyRelativePathSeparator"] {
+        assert!(
+            problems.iter().any(|problem| problem.contains(key)),
+            "{problems:?}"
+        );
+    }
+}
+
 /// `editor.findInFiles` 读 `sidebar` 和 `dialog`，其他值报告问题并忽略。
 #[test]
 fn find_in_files_reads_its_values() {
@@ -608,6 +643,8 @@ fn round_trips_through_json() {
         preview_on_click: Some(true),
         tree_auto_reveal: Some(false),
         tree_sort_order: Some(TreeSortOrder::Modified),
+        tree_copy_path_separator: Some(CopyPathSeparator::Slash),
+        tree_copy_relative_path_separator: Some(CopyPathSeparator::Backslash),
         tree_show_details: Some(true),
         ui_expand_long_names: Some(false),
         external_terminal: Some("test-terminal".to_string()),

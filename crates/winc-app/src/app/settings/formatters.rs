@@ -589,6 +589,8 @@ impl App {
             | Setting::AiCommitPrompt
             | Setting::DropFolder
             | Setting::TreeSortOrder
+            | Setting::CopyPathSeparator
+            | Setting::CopyRelativePathSeparator
             | Setting::FindInFiles
             | Setting::AutoSave
             | Setting::CursorStyle
@@ -624,6 +626,8 @@ impl App {
                     Setting::GitLogPlacement => MenuTarget::LogPlacement,
                     Setting::DropFolder => MenuTarget::DropFolder,
                     Setting::TreeSortOrder => MenuTarget::TreeSortOrder,
+                    Setting::CopyPathSeparator => MenuTarget::CopyPathSeparator(false),
+                    Setting::CopyRelativePathSeparator => MenuTarget::CopyPathSeparator(true),
                     Setting::FindInFiles => MenuTarget::SearchStyle,
                     Setting::AutoSave => MenuTarget::AutoSave,
                     Setting::CursorStyle | Setting::TerminalCursorStyle => {

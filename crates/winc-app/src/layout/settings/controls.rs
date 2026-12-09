@@ -210,6 +210,8 @@ impl Setting {
             | Setting::TerminalOptionAsMeta
             | Setting::DropFolder
             | Setting::TreeSortOrder
+            | Setting::CopyPathSeparator
+            | Setting::CopyRelativePathSeparator
             | Setting::FindInFiles
             | Setting::AutoSave
             | Setting::CursorStyle

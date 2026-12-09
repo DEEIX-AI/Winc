@@ -258,6 +258,10 @@ impl App {
             MenuTarget::TreeSortOrder => (0..winc_config::TreeSortOrder::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::TreeSortOrder(i), true))
                 .collect(),
+            MenuTarget::CopyPathSeparator(_) => CopyPathSeparator::ALL
+                .into_iter()
+                .map(|choice| MenuEntry::Item(MenuCommand::CopyPathSeparator(choice), true))
+                .collect(),
             MenuTarget::AutoSave => (0..winc_config::AutoSave::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::AutoSave(i), true))
                 .collect(),
@@ -1023,6 +1027,7 @@ impl App {
                 | MenuTarget::LogPlacement
                 | MenuTarget::DropFolder
                 | MenuTarget::TreeSortOrder
+                | MenuTarget::CopyPathSeparator(_)
                 | MenuTarget::SearchStyle
                 | MenuTarget::AutoSave
                 | MenuTarget::CursorStyle(_)
@@ -1058,6 +1063,8 @@ impl App {
             MenuTarget::LogPlacement => Some(Setting::GitLogPlacement),
             MenuTarget::DropFolder => Some(Setting::DropFolder),
             MenuTarget::TreeSortOrder => Some(Setting::TreeSortOrder),
+            MenuTarget::CopyPathSeparator(false) => Some(Setting::CopyPathSeparator),
+            MenuTarget::CopyPathSeparator(true) => Some(Setting::CopyRelativePathSeparator),
             MenuTarget::SearchStyle => Some(Setting::FindInFiles),
             MenuTarget::AutoSave => Some(Setting::AutoSave),
             MenuTarget::CursorStyle(setting) => Some(setting),

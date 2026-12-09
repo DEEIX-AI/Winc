@@ -235,6 +235,10 @@ impl App {
                 winc_config::TreeSortOrder::ALL.get(i)
                     == Some(&self.config.tree_sort_order.unwrap_or_default())
             }
+            MenuCommand::CopyPathSeparator(choice) => {
+                matches!(target, Some(MenuTarget::CopyPathSeparator(relative))
+                    if self.copy_path_separator(*relative) == choice)
+            }
             MenuCommand::AutoSave(i) => {
                 winc_config::AutoSave::ALL.get(i)
                     == Some(&self.config.auto_save.unwrap_or_default())

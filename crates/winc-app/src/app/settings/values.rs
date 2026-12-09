@@ -12,6 +12,20 @@ impl App {
         }
     }
 
+    /// 返回复制绝对路径或相对路径时使用的分隔符。
+    pub(in crate::app) fn copy_path_separator(
+        &self,
+        relative: bool,
+    ) -> winc_config::CopyPathSeparator {
+        if relative {
+            self.config
+                .tree_copy_relative_path_separator
+                .unwrap_or_default()
+        } else {
+            self.config.tree_copy_path_separator.unwrap_or_default()
+        }
+    }
+
     /// 返回点击后弹出菜单的设置项 `setting` 显示的文字，以及是否写成淡色（没有选择时）。
     pub(crate) fn choice_text(&self, setting: Setting) -> (String, bool) {
         if setting == Setting::Language {
@@ -49,6 +63,12 @@ impl App {
                 crate::layout::tree_sort_order_label(choice).to_owned(),
                 false,
             )
+        } else if matches!(
+            setting,
+            Setting::CopyPathSeparator | Setting::CopyRelativePathSeparator
+        ) {
+            let choice = self.copy_path_separator(setting == Setting::CopyRelativePathSeparator);
+            (choice.key().to_owned(), false)
         } else if setting == Setting::FindInFiles {
             let choice = self.search_style();
             (crate::layout::search_style_label(choice).to_owned(), false)

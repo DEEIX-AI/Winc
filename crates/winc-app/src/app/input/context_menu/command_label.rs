@@ -309,6 +309,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::TreeSortOrder(i) => winc_config::TreeSortOrder::ALL
             .get(i)
             .map_or("", |&choice| crate::layout::tree_sort_order_label(choice)),
+        MenuCommand::CopyPathSeparator(choice) => choice.key(),
         MenuCommand::AutoSave(i) => winc_config::AutoSave::ALL
             .get(i)
             .map_or("", |&choice| crate::layout::auto_save_label(choice)),

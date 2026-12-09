@@ -9,6 +9,7 @@ use winc_editor::encoding::CHOICES;
 
 #[cfg(any(target_os = "macos", test))]
 use cpui_render::Snapshot;
+use winc_config::CopyPathSeparator;
 use winc_core::{Indent, LineEnding};
 use winc_editor::format::{Auto, PRESETS, Task};
 use winc_editor::{DocumentId, EntryKind};
@@ -354,6 +355,8 @@ pub enum MenuCommand {
     /// 设置中文件树「排序方式」菜单的一项，参数为
     /// [`TreeSortOrder::ALL`](winc_config::TreeSortOrder::ALL) 中的序号（从 0 起）。
     TreeSortOrder(usize),
+    /// 复制路径分隔符菜单的一项。
+    CopyPathSeparator(CopyPathSeparator),
     /// 「在文件中查找」设置的选项：[`SearchStyle::ALL`](winc_config::SearchStyle::ALL) 中的序号。
     SearchStyle(usize),
     /// 设置中「自动保存」菜单的一项，参数为
@@ -948,6 +951,8 @@ pub enum MenuTarget {
     DropFolder,
     /// 设置的文件页中的文件树「排序方式」。
     TreeSortOrder,
+    /// 复制路径分隔符菜单；`true` 表示复制相对路径的设置。
+    CopyPathSeparator(bool),
     /// 「在文件中查找」设置的选项菜单。
     SearchStyle,
     /// 设置的编辑器页中的「自动保存」。

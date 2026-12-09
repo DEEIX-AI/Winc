@@ -47,6 +47,7 @@ config-drop-folder-invalid = { $name } must be ask, add, or open; ignored
 config-startup-view-invalid = { $name } must be startPage, newFile, or terminal; ignored
 config-find-in-files-invalid = { $name } must be sidebar or dialog; ignored
 config-tree-sort-order-invalid = { $name } must be name or modified; ignored
+config-copy-path-separator-invalid = { $name } must be auto, /, or \; ignored
 config-keymap-invalid = { $name } must be idea, vscode or eclipse; ignored
 config-shortcuts-invalid = { $name } should be an object whose values are arrays of keys; ignored
 config-shortcut-unknown-command = Unknown command “{ $name }” in keyboard.shortcuts; ignored

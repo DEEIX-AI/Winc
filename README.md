@@ -59,6 +59,8 @@ Measured on macOS; results vary with hardware and system load.
 | Modules | Git, the terminal, and SSH remote can each be turned off; the start page sets up appearance, theme, language, and modules on first launch |
 | Updates | Signed in-app updates on all three platforms, with the release notes shown after each update |
 
+In Settings → Files → Sidebar, choose `/` or `\` separately for Copy Path and Copy Relative Path. The default, `auto`, keeps the original separators.
+
 On touchscreens, tap to press buttons and place the caret, double-tap to select a word, swipe to scroll, drag scrollbars and dividers, and hold for 500 ms to open the context menu. On Windows, the title bar and window edges also respond to touch, with the same snapping as the mouse.
 
 Image, SVG, and PDF previews zoom with Ctrl (⌘ on macOS) and the wheel, a pinch, or Ctrl/⌘ with `+`, `-`, and `0`, keeping the point under the pointer in place. Scroll or drag to pan, and double-click to fit the window again.
