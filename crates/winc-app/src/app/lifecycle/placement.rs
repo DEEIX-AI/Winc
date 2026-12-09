@@ -358,6 +358,9 @@ impl App {
             },
             _ => frame,
         };
+        // 全屏期间关闭窗口时，仍保存临时还原前的最大化状态。
+        #[cfg(windows)]
+        let maximized = maximized || self.window.fullscreen_was_maximized;
         Some(WindowFrame { maximized, ..frame })
     }
 
