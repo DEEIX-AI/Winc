@@ -209,6 +209,10 @@ pub enum Setting {
     TreeSortOrder,
     /// 鼠标停在文件树的文件上时显示大小和修改时间（`tree.showDetails`）。
     TreeDetails,
+    /// 滚动文件树时将上级目录固定在顶部（`tree.stickyScroll`）。
+    TreeStickyScroll,
+    /// 显示文件树的缩进参考线（`tree.showIndentGuides`）。
+    TreeIndentGuides,
     /// 侧栏中放不下的名称悬停时是否展开（`ui.expandLongNames`）。
     ExpandLongNames,
     /// 文件树、快速打开和全局搜索排除的条目（`files.exclude`）。

@@ -570,6 +570,29 @@ pub(in crate::view) fn tree_name_cut(
     x + label_width(app, frame, entry) > name_limit(app, entry)
 }
 
+/// 在父目录箭头的正下方绘制缩进参考线，各行的线段首尾相接。
+fn draw_tree_indent_guides(
+    app: &App,
+    frame: &mut Frame<'_>,
+    indent: f32,
+    depth: usize,
+    row: Rect,
+    clip: Rect,
+) {
+    if app.config.tree_show_indent_guides == Some(false) {
+        return;
+    }
+    for level in 0..depth {
+        let x = (indent + level as f32 * TREE_INDENT + 4.0).round();
+        frame.rect_clipped(
+            Rect::new(x, row.y, 1.0, row.h),
+            0.0,
+            app.palette.indent_guide,
+            clip,
+        );
+    }
+}
+
 /// 绘制文件树的一行：选中或悬停的底色、缩进参考线、箭头、图标和名称。
 ///
 /// `open` 是目录箭头已转过的比例（0 为收起，1 为展开）。返回从行左边缘到名称末尾的宽度（逻辑像素，
@@ -655,11 +678,7 @@ fn draw_tree_entry(
     let indent = row.x + 14.0 + shift;
     let cy = icon_center_y(app, row, app.fonts.ui);
 
-    // 缩进参考线：每级一条，位于父目录箭头的正下方，相邻行的参考线连成竖线。
-    for level in 0..entry.depth {
-        let x = (indent + level as f32 * TREE_INDENT + 4.0).round();
-        frame.rect_clipped(Rect::new(x, row.y, 1.0, row.h), 0.0, p.indent_guide, clip);
-    }
+    draw_tree_indent_guides(app, frame, indent, entry.depth, row, clip);
 
     let mut x = indent + entry.depth as f32 * TREE_INDENT;
 
@@ -847,16 +866,7 @@ fn draw_name_input(
     let indent = row.x + 14.0 + shift;
     let x = indent + depth as f32 * TREE_INDENT + 14.0;
 
-    // 缩进参考线：与普通行相同，每级一条。
-    for level in 0..depth {
-        let guide = (indent + level as f32 * TREE_INDENT + 4.0).round();
-        frame.rect_clipped(
-            Rect::new(guide, row.y, 1.0, row.h),
-            0.0,
-            p.indent_guide,
-            row_clip,
-        );
-    }
+    draw_tree_indent_guides(app, frame, indent, depth, row, row_clip);
 
     // 重命名目录时仍然绘制箭头，使该行看起来就是原来的那一行变成了输入框。
     let open = match entry.rename {

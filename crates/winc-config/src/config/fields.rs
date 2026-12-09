@@ -247,6 +247,8 @@ const TREE: &[Field] = &[
     bool_field!("previewOnClick", preview_on_click),
     bool_field!("autoReveal", tree_auto_reveal),
     bool_field!("showDetails", tree_show_details),
+    bool_field!("stickyScroll", tree_sticky_scroll),
+    bool_field!("showIndentGuides", tree_show_indent_guides),
     Field {
         key: "sortOrder",
         read: |config, value, name, problems| {

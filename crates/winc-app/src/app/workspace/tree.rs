@@ -540,6 +540,9 @@ impl App {
 
     /// 返回文件树顶部最多固定的层数：不超过树高的 40%，也不超过 [`STICKY_MAX`]。
     fn tree_sticky_max(&self) -> usize {
+        if self.config.tree_sticky_scroll == Some(false) {
+            return 0;
+        }
         ((self.layout.tree.h * 0.4 / TREE_ROW).floor() as usize).min(STICKY_MAX)
     }
 
@@ -557,7 +560,8 @@ impl App {
         let tree = self.layout.tree;
         let mut stack: Vec<StickyRow> = Vec::new();
 
-        while stack.len() < self.tree_sticky_max() {
+        let max = self.tree_sticky_max();
+        while stack.len() < max {
             let level = stack.len();
             let top = tree.y + level as f32 * TREE_ROW;
             // 露出的是输入名字的那一行时，取它所在的目录；是正在收回的子行时，取被收起的目录。
