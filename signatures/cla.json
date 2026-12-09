@@ -679,6 +679,14 @@
       "created_at": "2026-12-09T09:47:36Z",
       "repoId": 1445237330,
       "pullRequestNo": 1457
+    },
+    {
+      "name": "A-kirami",
+      "id": 66513481,
+      "comment_id": 7547416479,
+      "created_at": "2026-12-09T10:04:18Z",
+      "repoId": 1445237330,
+      "pullRequestNo": 1459
     }
   ]
 }
