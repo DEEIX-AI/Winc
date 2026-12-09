@@ -67,6 +67,39 @@ fn lsp_navigation_falls_back_when_empty() {
     finish_server_fixture(app, dir);
 }
 
+/// 服务器因文本刚修改（`ContentModified`）拒绝定义请求时，同一个请求再发一次并采用服务器的结果；
+/// 一直拒绝时重发有限次，之后才沿用文本查找。
+#[test]
+fn lsp_navigation_resends_a_request_rejected_for_modified_content() {
+    let definitions = |trace: &Path| {
+        let methods = methods(trace);
+        methods
+            .iter()
+            .filter(|m| *m == "textDocument/definition")
+            .count()
+    };
+    let (mut app, dir, trace) = ready("lsp-modified-nav");
+    app.jump_to(1, 4, 0);
+    app.go_to_definition();
+    wait_for(&mut app, |app| app.overlays.picker.places.is_some());
+    let places = app.overlays.picker.places.as_ref().unwrap();
+    assert_eq!(places.kind, PlacesKind::Definitions);
+    assert_eq!(definitions(&trace), 2);
+    finish_server_fixture(app, dir);
+
+    let (mut app, dir, trace) = ready("lsp-stuck-nav");
+    app.jump_to(1, 4, 0);
+    app.go_to_definition();
+    wait_for(&mut app, |_| definitions(&trace) == 3);
+    for _ in 0..20 {
+        app.poll_lsp(None);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(definitions(&trace), 3, "重发的次数有限");
+    assert!(app.overlays.picker.places.is_none());
+    finish_server_fixture(app, dir);
+}
+
 /// 服务器给出跨行的目标范围（整个文件）时，跳转后只放光标，不选中。
 #[test]
 fn lsp_definition_of_a_whole_file_places_the_caret() {

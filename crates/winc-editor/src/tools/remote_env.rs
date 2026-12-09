@@ -30,6 +30,9 @@ static PATHS: Mutex<Option<HashMap<Target, Option<String>>>> = Mutex::new(None);
 /// 各台主机上用户的主目录（远端路径）；问不出来的记为 `None`，不反复再问。
 static HOMES: Mutex<Option<HashMap<Target, Option<Vec<u8>>>>> = Mutex::new(None);
 
+/// 各台 Windows 主机上服务进程的 `PATH`，问不出来的记为 `None`，不反复再问。
+static WINDOWS_PATHS: Mutex<Option<HashMap<Target, Option<String>>>> = Mutex::new(None);
+
 /// 在 `dir` 所在的主机上运行 `exec`，返回它的退出状态和标准输出；失败或超时时返回 `None`。
 fn run(dir: &Path, exec: &Exec) -> Option<(Option<i32>, String)> {
     let deadline = Instant::now() + TIMEOUT;
@@ -74,6 +77,75 @@ pub fn login_path(dir: &Path) -> Option<String> {
     path
 }
 
+/// 返回在 `dir` 所在的远端主机上启动用户的工具时要设置的环境变量，不在远端时为空。
+///
+/// `login` 为真时先放登录 shell 的 `PATH`（见 [`login_path`]），再放用户为那台主机设置的变量
+/// （见 `winc_backend::remote::env`），同名时后者生效。`PATH` 的值中的 `$PATH` 换成那台主机上
+/// 原有的 `PATH`，查不到时不设置这一项。查询要等远端应答，在后台线程上调用。
+pub fn tool_env(dir: &Path, login: bool) -> Vec<(String, String)> {
+    let Some(at) = winc_backend::locate(dir) else {
+        return Vec::new();
+    };
+    let query = remote::may_block();
+    let mut env = Vec::new();
+    if login
+        && query
+        && let Some(path) = login_path(dir)
+    {
+        env.push(("PATH".to_owned(), path));
+    }
+    let windows = on_windows(&at.target);
+    let mut base: Option<Option<String>> = None;
+    for (name, value) in remote::env(&at.target) {
+        let path = name == "PATH" || windows && name.eq_ignore_ascii_case("PATH");
+        if !path || !value.contains(remote::PATH_REFERENCE) {
+            env.push((name, value));
+            continue;
+        }
+        let base = base.get_or_insert_with(|| match (query, windows) {
+            (false, _) => None,
+            (true, true) => windows_path(&at.target),
+            (true, false) => login_path(dir),
+        });
+        if let Some(base) = base {
+            env.push((name, value.replace(remote::PATH_REFERENCE, base)));
+        }
+    }
+    env
+}
+
+/// 返回在 `dir` 所在的远端主机上查找用户的工具所用的 `PATH`，即 [`tool_env`] 最终设置的
+/// `PATH`，不设置时返回 `None`，沿用服务进程的。
+fn search_path(dir: &Path) -> Option<String> {
+    (tool_env(dir, true).into_iter().rev())
+        .find(|(name, _)| name.eq_ignore_ascii_case("PATH"))
+        .map(|(_, value)| value)
+}
+
+/// 返回 Windows 主机 `target` 上服务进程的 `PATH`，问不出来时返回 `None`。要等远端应答，在
+/// 后台线程上调用。
+fn windows_path(target: &Target) -> Option<String> {
+    let known = |paths: &Option<HashMap<Target, Option<String>>>| {
+        paths.as_ref().and_then(|all| all.get(target).cloned())
+    };
+    if let Some(path) = known(&WINDOWS_PATHS.lock().unwrap_or_else(PoisonError::into_inner)) {
+        return path;
+    }
+    let root = winc_backend::virtual_path(target, b"/");
+    let output = ask(&root, &Exec::this_server().arg("env"));
+    // Windows 的环境变量名不区分大小写。
+    let path = output.and_then(|env| {
+        let mut pairs = env.lines().filter_map(|line| line.split_once('='));
+        let found = pairs.find(|(name, _)| name.eq_ignore_ascii_case("PATH"));
+        found.map(|(_, value)| value.to_owned())
+    });
+    let mut paths = WINDOWS_PATHS.lock().unwrap_or_else(PoisonError::into_inner);
+    paths
+        .get_or_insert_default()
+        .insert(target.clone(), path.clone());
+    path
+}
+
 /// 返回 `dir` 所在的远端主机上用户的主目录（虚拟路径）；`dir` 不在远端、主机是 Windows 或问不
 /// 出来时返回 `None`。第一次调用要等远端应答，在后台线程上调用。
 pub fn home_dir(dir: &Path) -> Option<PathBuf> {
@@ -108,8 +180,13 @@ pub fn home_dir(dir: &Path) -> Option<PathBuf> {
 pub fn find_programs(target: &Target, names: &[String]) -> Option<Vec<Option<PathBuf>>> {
     let root = winc_backend::virtual_path(target, b"/");
     // Windows 主机上没有 `sh`：由服务进程按 `PATH` 和 `PATHEXT` 逐个查找，没找到时以 1 退出。
+    let path = search_path(&root);
     if on_windows(target) {
-        let which = |name: &String| match run(&root, &Exec::this_server().arg("which").arg(name))? {
+        let exec = |name: &String| {
+            let exec = Exec::this_server().arg("which").arg(name);
+            path.iter().fold(exec, |exec, path| exec.env("PATH", path))
+        };
+        let which = |name: &String| match run(&root, &exec(name))? {
             (Some(0), found) => {
                 let wire = found.lines().next()?.trim();
                 Some(winc_backend::host_path::windows_text(wire.as_bytes()).map(PathBuf::from))
@@ -124,7 +201,7 @@ pub fn find_programs(target: &Target, names: &[String]) -> Option<Vec<Option<Pat
         .arg(crate::host::FIND_PROGRAMS)
         .arg("sh");
     let mut exec = names.iter().fold(script, |exec, name| exec.arg(name));
-    if let Some(path) = login_path(&root) {
+    if let Some(path) = path {
         exec = exec.env("PATH", path);
     }
     let found = ask(&root, &exec)?;

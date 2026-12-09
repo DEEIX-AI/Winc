@@ -250,3 +250,19 @@ fn output_reaches_the_watcher_while_the_program_is_still_running() {
     // 第一行比程序结束至少早半秒（程序中间睡了一秒）。
     assert!(finished.duration_since(first.1) > Duration::from_millis(500));
 }
+
+#[test]
+fn cancel_ends_a_streaming_program() {
+    let cancel = Cancel::default();
+    let mut stream = Stream::spawn_cancellable(&mut sh("sleep 30"), &cancel).unwrap();
+    let canceller = cancel.clone();
+    let cancellation = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(100));
+        canceller.cancel();
+    });
+    let started = Instant::now();
+    let result = stream.read_records(b'\n', 10, Duration::from_secs(20));
+    cancellation.join().unwrap();
+    assert!(result.is_err(), "{result:?}");
+    assert!(started.elapsed() < Duration::from_secs(3));
+}

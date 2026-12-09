@@ -5,50 +5,9 @@ use winc_i18n::t;
 
 use crate::app::preview::images::is_picture_file;
 
+#[cfg(target_os = "macos")]
+use super::prepare::Prepared;
 use super::*;
-
-/// 菜单中一项需要的数据，由 `Prepared` 持有，弹出菜单时借给系统菜单。
-#[cfg(target_os = "macos")]
-struct Prepared {
-    label: MenuLabel,
-    /// 快捷键的按键字符和修饰键位。
-    key: (String, usize),
-    icon: Option<Snapshot>,
-    /// 图标的逻辑尺寸（宽，高）。
-    icon_size: (f32, f32),
-    enabled: bool,
-    checked: bool,
-    /// 按住 `⌥` 时代替前一项（[`MenuEntry::Alternate`]）。
-    alternate: bool,
-    tag: isize,
-    children: Vec<Option<Prepared>>,
-}
-
-#[cfg(target_os = "macos")]
-impl Prepared {
-    fn item(&self) -> crate::macos::MenuItem<'_> {
-        crate::macos::MenuItem {
-            title: &self.label.title,
-            subtitle: self.label.subtitle.as_deref(),
-            tooltip: self.label.tooltip.as_deref(),
-            icon: self.icon.as_ref().map(|image| crate::macos::MenuIcon {
-                image,
-                size: self.icon_size,
-            }),
-            key: &self.key.0,
-            modifiers: self.key.1,
-            enabled: self.enabled,
-            checked: self.checked,
-            alternate: self.alternate,
-            tag: self.tag,
-            submenu: self
-                .children
-                .iter()
-                .map(|c| c.as_ref().map(Prepared::item))
-                .collect(),
-        }
-    }
-}
 
 /// 子菜单 `items` 这一行用谁的图标：第一项打开整个目录组时用它的，其余子菜单没有图标。
 pub(super) fn submenu_lead(items: &[MenuEntry]) -> Option<MenuCommand> {
@@ -309,6 +268,7 @@ impl App {
                 .map(|i| MenuEntry::Item(MenuCommand::SmoothCaret(i), true))
                 .collect(),
             MenuTarget::DefaultShell => default_shell_menu(self.terminal.shells.len()),
+            MenuTarget::HostShell => default_shell_menu(self.host_shells().len()),
             MenuTarget::Proxy => ProxyMode::LISTED
                 .iter()
                 .map(|&mode| MenuEntry::Item(MenuCommand::ProxyMode(mode), true))
@@ -338,7 +298,11 @@ impl App {
                 let row = self.settings.tool_row(tool_setting(task, id));
                 let install = row.is_some_and(|r| !r.install.is_empty());
                 let removal = row.and_then(|r| r.removal);
-                tool_menu(task, id, install, removal)
+                // 主机上去掉这一项即改用全局的命令，全局写了命令时选不到自动选择，不列出「自动」。
+                let host = self.settings.listed.remote_host.is_some() && task == Task::Format;
+                let auto = !host || !self.config.format_commands.contains_key(id);
+                let global = host && self.host_overrides(false, id);
+                tool_menu(task, id, auto, global, install, removal)
             }
             MenuTarget::Project => {
                 let root = self.session_path();
@@ -603,6 +567,8 @@ impl App {
             .into_iter()
             .map(|position| MenuEntry::Item(MenuCommand::MoveOutline(position), true))
             .collect(),
+            // 块把手菜单：作用在被点击把手的那个单元上。
+            MenuTarget::MarkdownBlock(element, _) => block_menu(self, *element),
             MenuTarget::TerminalTab(id) => vec![
                 MenuEntry::Item(MenuCommand::RenameTerminal, true),
                 MenuEntry::Item(MenuCommand::SplitTerminal, self.terminal_splittable(*id)),
@@ -1015,6 +981,9 @@ impl App {
         // 编辑 Markdown 时取 Markdown 的键位（「粘贴为纯文本」只在这里有键）。
         let context = match &target {
             MenuTarget::Tree(_) => Context::Tree,
+            // 块把手菜单在可编辑的预览里弹出，键位按 Markdown 的算，写作命令的快捷键被关掉时
+            // （分栏模式下 `markdown.shortcuts = false`）这些键不生效，菜单右侧也就不显示它们。
+            MenuTarget::MarkdownBlock(..) if self.markdown_keys() => Context::Markdown,
             MenuTarget::Editor(_) | MenuTarget::Markdown(_) if self.markdown_keys() => {
                 Context::Markdown
             }
@@ -1022,6 +991,7 @@ impl App {
             | MenuTarget::Diff(..)
             | MenuTarget::DiffGutter(..)
             | MenuTarget::Markdown(_)
+            | MenuTarget::MarkdownBlock(..)
             | MenuTarget::LogCommit(_)
             | MenuTarget::LogCommits(_) => Context::Editor,
             MenuTarget::Terminal(..) | MenuTarget::TerminalTab(_) => Context::Terminal,
@@ -1143,9 +1113,15 @@ impl App {
         });
         self.set_hover(Hover::None);
 
-        // 没有系统菜单（macOS 以外的平台，以及没有窗口的测试中）：在窗口里画出来，由应用自己
-        // 处理悬停、点击和按键，打开期间菜单按钮保持按下的样子。
-        if !cfg!(target_os = "macos") || self.window.handle.is_none() {
+        // 没有系统菜单（macOS 以外的平台，以及没有窗口的测试中），或者需要顶部横排图标网格的
+        // 块把手菜单：统一在窗口里自绘，由应用自己处理悬停、点击和按键。
+        let use_popup = !cfg!(target_os = "macos")
+            || self.window.handle.is_none()
+            || matches!(
+                self.overlays.context_menu.as_ref().map(|m| &m.target),
+                Some(MenuTarget::MarkdownBlock(..))
+            );
+        if use_popup {
             let rows = self.popup_rows(&entries, context, &mut 0);
             if let Some(menu) = &mut self.overlays.context_menu {
                 let mut popup = PopupMenu::new(rows, at, right_aligned);
@@ -1183,57 +1159,6 @@ impl App {
             // 菜单关闭后才返回，系统跟踪菜单时收走了这次按下的松开：它保持的布局到此结束。
             self.end_pane_hold_after_press();
         }
-    }
-
-    /// 先算好各菜单项需要的数据（标题、快捷键、图标、是否打勾），再借给系统菜单。
-    ///
-    /// 菜单项按显示顺序从 1 起编号，和 [`MenuEntry::command_at`] 数的一样。
-    /// `numbered` 是已经编到的号。
-    #[cfg(target_os = "macos")]
-    fn prepare_menu(
-        &mut self,
-        entries: &[MenuEntry],
-        context: Context,
-        numbered: &mut isize,
-    ) -> Vec<Option<Prepared>> {
-        use crate::macos::key_equivalent;
-
-        entries
-            .iter()
-            .map(|entry| match entry {
-                MenuEntry::Item(command, enabled) | MenuEntry::Alternate(command, enabled) => {
-                    Some(Prepared {
-                        tag: {
-                            *numbered += 1;
-                            *numbered
-                        },
-                        label: self.menu_label(*command),
-                        key: command
-                            .shortcut(context)
-                            .and_then(key_equivalent)
-                            .unwrap_or_default(),
-                        icon: self.menu_icon(*command),
-                        icon_size: self.menu_icon_size(*command),
-                        enabled: *enabled,
-                        checked: self.menu_checked(*command),
-                        alternate: matches!(entry, MenuEntry::Alternate(..)),
-                        children: Vec::new(),
-                    })
-                }
-                MenuEntry::Submenu(title, items) => Some(Prepared {
-                    label: self.submenu_label(title, items),
-                    key: Default::default(),
-                    icon: submenu_lead(items).and_then(|c| self.menu_icon(c)),
-                    icon_size: submenu_lead(items).map_or(MENU_ICON, |c| self.menu_icon_size(c)),
-                    enabled: true,
-                    checked: false,
-                    alternate: false,
-                    tag: 0,
-                    children: self.prepare_menu(items, context, numbered),
-                }),
-                MenuEntry::Separator => None,
-            })
-            .collect()
     }
 
     /// 文件树工具栏「⋯」的菜单：列出收起的各个工具，按工具栏中的顺序排列。

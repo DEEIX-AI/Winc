@@ -30,7 +30,8 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 /// 发布诊断，否则只为第一个参数的 URI 发布；为 `quiet` 时悬停没有结果，补全只有一个候选；
 /// 为 `inlay` 时另外提供内联提示：第 0 行 `()` 之后的返回类型，带说明和写进代码的修改。为 `pull`
 /// 时不发布诊断，改为声明拉取诊断：首次请求返回结果 `r1`，带上 `r1` 的请求返回未变。保存后
-/// 要求客户端刷新诊断，此后的请求返回新的结果 `r2`。
+/// 要求客户端刷新诊断，此后的请求返回新的结果 `r2`。文档路径含 `lsp-modified-nav` 时，第一个
+/// 定义或引用请求以 `ContentModified` 拒绝；含 `lsp-stuck-nav` 时每个都拒绝。
 const SERVER: &str = r#"#!/bin/sh
 export LC_ALL=C
 uri=$1
@@ -46,6 +47,11 @@ reply() {
     id=${body#*'"id":'}
     id=${id%%,*}
     send "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$1}"
+}
+reject() {
+    id=${body#*'"id":'}
+    id=${id%%,*}
+    send "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32801,\"message\":\"content modified\"}}"
 }
 while IFS=' ' read -r header length && IFS= read -r blank; do
     body=$(/bin/dd bs=1 count="${length%?}" 2>/dev/null)
@@ -98,6 +104,10 @@ while IFS=' ' read -r header length && IFS= read -r blank; do
             target="{\"uri\":\"$uri\",\"range\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":7}}}"
             second="{\"uri\":\"$uri\",\"range\":{\"start\":{\"line\":1,\"character\":4},\"end\":{\"line\":1,\"character\":11}}}"
             whole='{"start":{"line":0,"character":0},"end":{"line":3,"character":0}}'
+            case "$uri" in
+                *lsp-modified-nav*) if [ -z "$modified" ]; then modified=1; reject; continue; fi ;;
+                *lsp-stuck-nav*) reject; continue ;;
+            esac
             other="{\"uri\":\"${uri%/*}/a.txt\",\"range\":{\"start\":{\"line\":1,\"character\":4},\"end\":{\"line\":1,\"character\":11}}}"
             case "$uri:$body" in
                 *lsp-empty-nav*) reply '[]' ;;
@@ -704,6 +714,52 @@ fn lsp_auto_start_skips_a_server_that_failed_to_start() {
     assert!(app.lsp_running());
     wait_for(&mut app, |app| !app.lsp_running());
     assert_eq!(starts(&trace), 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 验证自动选择的服务器没来得及就绪就退出时，文档改选后面的候选并说明原因；失败的程序不再被选中，
+/// 也不再重试。
+#[test]
+fn a_failed_automatic_server_gives_way_to_the_next_candidate() {
+    let dir = sample_folder("lsp-fall-back");
+    let bin = dir.join("bin");
+    let failing = "#!/bin/sh\necho 'env: node: No such file or directory' >&2\nexit 1\n";
+    std::fs::create_dir_all(&bin).unwrap();
+    let first = bin.join("basedpyright-langserver");
+    let second = bin.join("pyright-langserver");
+    winc_backend::testing::write_script(&first, failing);
+    winc_backend::testing::write_script(&second, "#!/bin/sh\ncat\n");
+    std::fs::write(dir.join("pyproject.toml"), "").unwrap();
+    let file = dir.join("a.py");
+    std::fs::write(&file, "x = 1\n").unwrap();
+    let mut app = app_with(&file, false);
+    app.config.lsp_enabled = Some(true);
+    app.format.formatter = winc_editor::format::Formatter::with_vars(vec![(
+        std::ffi::OsString::from("PATH"),
+        bin.into_os_string(),
+    )]);
+    let id = app.editor.active().unwrap().id;
+    app.probe_lsp(id, false);
+    let key = app.lsp_probed_server(id).unwrap().clone();
+    assert_eq!(key.program, first);
+
+    app.enable_lsp(key);
+    wait_for(&mut app, |app| {
+        app.lsp_probed_server(id)
+            .is_some_and(|key| key.program == second)
+    });
+    // 先说明原来的服务器为什么不能用，再问是否启用新的候选。
+    let mut notices = Vec::new();
+    while let Some(text) = app.notices.take_text() {
+        notices.push(text);
+    }
+    let fell_back = notices.iter().find(|text| text.contains("No such file"));
+    let fell_back = fell_back.unwrap_or_else(|| panic!("{notices:?}"));
+    assert!(fell_back.contains("basedpyright-langserver"), "{fell_back}");
+    assert!(
+        fell_back.contains("可改用「pyright-langserver」"),
+        "{fell_back}"
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 

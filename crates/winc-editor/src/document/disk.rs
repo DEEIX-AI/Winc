@@ -881,8 +881,7 @@ impl Document {
                 OpenedContent::Docx(mtime())
             } else if !as_text && winc_preview::epub::is_epub(path) {
                 OpenedContent::Epub(mtime())
-            } else if !as_text && winc_preview::pdf::supported() && winc_preview::pdf::is_pdf(path)
-            {
+            } else if !as_text && winc_preview::pdf::is_pdf(path) {
                 OpenedContent::Pdf(mtime())
             } else {
                 let loaded = load_chosen(path, encoding, as_text, Encoding::Utf8, progress);

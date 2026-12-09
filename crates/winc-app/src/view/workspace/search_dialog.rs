@@ -14,9 +14,6 @@ use crate::view::editor::places::{
     PlacesView, draw_code_from, draw_rows, draw_title, places_count,
 };
 
-/// 新的搜索还没有结果时，上一次的结果的不透明度。
-const STALE_ALPHA: f32 = 0.45;
-
 /// 绘制对话框，与其他对话框一样淡入；关闭后淡出期间绘制最后一帧。
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.track_card(Card::Search, app.search_dialog.open);

@@ -719,6 +719,8 @@ pub const DEFAULT_PANEL_WIDTH: f32 = 300.0;
 /// 的分段控件，由 `layout::view_tabs` 计算）：开关右端 118，隔 `SEGMENT_GAP` 6，底槽
 /// 3 × `SEGMENT_W` + 2 × `SEGMENT_SPACING` + 4 = 92，离侧栏右边 8，再加 `ISLAND_GAP` / 2，
 /// 合计 227；取 230 留出余量。
+///
+/// 应用在顶栏左端绘制窗口按钮的窗口按 [`crate::layout::min_panel_width`] 另行加宽。
 pub const MIN_PANEL_WIDTH: f32 = 230.0;
 /// 专注模式中光标所在段落以外的内容的不透明度：文字仍能看清，又明显淡于正在写的段落。
 pub const FOCUS_DIM: f32 = 0.35;
@@ -939,11 +941,11 @@ pub const TRAFFIC_LIGHTS_END: f32 = if cfg!(target_os = "macos") {
 } else {
     0.0
 };
-/// 红绿灯与右侧第一个图标之间的距离（逻辑像素，按两者可见的边缘计算）。
+/// 窗口左端的窗口按钮与右侧第一个图标之间的距离（逻辑像素，按两者可见的边缘计算）。
 ///
 /// 与顶栏上并排的两个图标之间的距离相同：14 宽的图标在 `BUTTON` 宽的按钮里两侧各留 7，
 /// 加上按钮间的 `BUTTON_GAP`，共 16。
-pub const LIGHTS_GAP: f32 = (BUTTON - 14.0) + BUTTON_GAP;
+pub const LEFT_BUTTONS_GAP: f32 = (BUTTON - 14.0) + BUTTON_GAP;
 
 #[cfg(test)]
 mod tests;

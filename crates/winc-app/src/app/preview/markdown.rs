@@ -31,6 +31,8 @@ use winit::keyboard::{Key, NamedKey};
 use crate::app::{App, Focus, UserEvent};
 use crate::system;
 
+mod block_menu;
+pub(crate) use block_menu::{BlockTarget, CALLOUT_ALERTS};
 mod book;
 pub(crate) mod drag;
 mod folds;

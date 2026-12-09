@@ -15,6 +15,7 @@ use cpui_render::Rect;
 use winc_preview::markdown::{Block, ListItems, Markdown, split_list_items};
 
 use crate::app::animation::Clock;
+use crate::app::input::context_menu::MenuTarget;
 use crate::app::preview::markdown::laid::{Before, Laid};
 use crate::app::{App, Drag, Focus};
 
@@ -102,8 +103,8 @@ pub(crate) enum GutterHover {
 }
 
 /// 按下或开始拖动时的文档标识与版本号；两者任一改变时，旧状态不再对应当前文字。
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct DocStamp {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DocStamp {
     /// 文档标识。
     doc: u64,
     /// 文档版本号。
@@ -112,7 +113,7 @@ struct DocStamp {
 
 impl DocStamp {
     /// 返回当前活动文档的标识与版本号。
-    fn of(app: &App) -> Option<DocStamp> {
+    pub(crate) fn of(app: &App) -> Option<DocStamp> {
         app.editor.active().map(|doc| DocStamp {
             doc: doc.id.0,
             revision: doc.revision,
@@ -120,7 +121,7 @@ impl DocStamp {
     }
 
     /// 当前活动文档是否仍是这个文档、这个版本。
-    fn is_current(self, app: &App) -> bool {
+    pub(crate) fn is_current(self, app: &App) -> bool {
         Self::of(app) == Some(self)
     }
 }
@@ -227,7 +228,7 @@ impl DragState {
     ///
     /// 拆分取自该解析结果对应的原文：放下后原文已改写、新解析尚未到达时，返回的仍是与旧排版
     /// 一致的拆分。
-    fn list_items(&self, app: &App, block: usize) -> Option<Rc<ListItems>> {
+    pub(super) fn list_items(&self, app: &App, block: usize) -> Option<Rc<ListItems>> {
         let serial = app.preview.markdown.parse_serial;
         {
             let cache = self.list_cache.borrow();
@@ -919,7 +920,7 @@ pub(crate) fn shows_handles(app: &App) -> bool {
 /// 预览中的块现在是否可以拖动：显示把手，并且解析结果与当前文字一致。
 ///
 /// 解析或排版进行中时把手暂时不响应，左侧留白仍按 [`shows_handles`] 保留，正文不左右移动。
-fn drag_ready(app: &App) -> bool {
+pub(super) fn drag_ready(app: &App) -> bool {
     let Some(doc) = app.editor.active() else {
         return false;
     };
@@ -1365,10 +1366,30 @@ impl App {
     }
 
     /// 松开鼠标：把块移到当前的放置位置，改写一次原文。返回是否改动了原文。
+    ///
+    /// 按下后没有形成拖动时（移动不足阈值）弹出这个块的菜单，不改动原文。
     pub(in crate::app) fn finish_markdown_block_drag(&mut self) -> bool {
-        // 没有形成拖动时只结束按住状态，不改动原文。
-        self.preview.markdown.drag.press = None;
+        // 没有形成拖动时结束按住状态，弹出这个块的菜单，不改动原文。
+        let press = self.preview.markdown.drag.press.take();
         let Some(drag) = self.preview.markdown.drag.session.take() else {
+            // 按下之后文档被修改过时不再弹出：单元已经不是按下时的那个。
+            if let Some(press) = press
+                && press.stamp.is_current(self)
+                && element_movable(self, press.element)
+                && let Some(rect) = self.preview.markdown.handle_rect(self, press.element)
+            {
+                let at = (rect.x, rect.bottom() + 4.0);
+                self.preview.markdown.drag.hover = Some(press.element);
+                self.open_context_menu(MenuTarget::MarkdownBlock(press.element, press.stamp), at);
+                if let Some(popup) = self
+                    .overlays
+                    .context_menu
+                    .as_mut()
+                    .and_then(|menu| menu.popup.as_mut())
+                {
+                    popup.line = Some((rect.y - 4.0, rect.bottom() + 4.0));
+                }
+            }
             return false;
         };
         self.preview.markdown.drag.clear_hover();
@@ -1402,84 +1423,13 @@ impl App {
     }
 }
 
-/// 返回列表项边界：距离内容坐标 `y` 最近的项起点，或列表末尾。
-fn item_target(app: &App, block: usize, y: f32, up: bool) -> Option<(usize, f32)> {
-    let layout = app.preview.markdown.layout.as_ref()?;
-    let items = app.preview.markdown.drag.list_items(app, block)?;
-    let shapes = app
-        .preview
-        .markdown
-        .drag
-        .item_shapes(layout, block, &items)?;
-    // 向上拖时指针进入某一项的下边缘即插到该项之前，向下拖时进入上边缘即插到该项之后：
-    // 指针进入相邻项时该项立即让位，不必越过该项的中线。
-    let edge = |shape: &ItemShape| if up { shape.bottom } else { shape.top };
-    let slot = (shapes.iter())
-        .position(|shape| y < edge(shape))
-        .unwrap_or(shapes.len());
-    let end = layout.tops[block] + layout.blocks[block].block.height;
-    let boundary = shapes.get(slot).map_or(end, |shape| shape.top);
-    Some((slot, boundary))
-}
-
-/// 目标边界是否可以放置并会改变顺序。
-///
-/// 原位和紧邻原位不改变顺序；文首 front matter 之前、收起的一节之中（含该节与下一个标题之间）
-/// 不可放置。
-fn boundary_effective(app: &App, parsed: &Markdown, element: Element, target: Boundary) -> bool {
-    let Some(laid) = app.preview.markdown.layout.as_ref() else {
-        return false;
-    };
-    match (element, target) {
-        (Element::Block(block), Boundary::Block(target)) => {
-            let (count, len) = (laid.blocks.len(), parsed.len);
-            let placeable = target == count || drop::visible_block(laid, parsed, len, target);
-            let next = (block + 1..count)
-                .find(|&i| drop::visible_block(laid, parsed, len, i))
-                .unwrap_or(count);
-            placeable
-                && target != block
-                && target != next
-                && !drop::inside_fold(laid, parsed, len, target)
-                && !(target == 0 && drop::front_matter(app))
-        }
-        (Element::Item { item, .. }, Boundary::Item(slot)) => slot != item && slot != item + 1,
-        _ => false,
-    }
-}
-
-/// 返回距离内容坐标 `y` 最近的块边界序号：插到第几块之前，等于块数时表示插到最后。
-///
-/// 看不见的块和脚注不算边界（见 [`drop::visible_block`]）：放在这些块之前的位置会被误认为
-/// 移到了别处。收起的标题之前可以放置；front matter 之前、收起的一节之中的边界仍会返回，由
-/// [`boundary_effective`] 判为不可放置，不显示插入框。
-fn boundary_near(laid: &Laid, parsed: &Markdown, y: f32, up: bool) -> usize {
-    // 向上拖时，指针进入某块的下边界即插到该块之前；向下拖时进入上边界即插到该块之后。
-    for i in 0..laid.blocks.len() {
-        if !drop::visible_block(laid, parsed, parsed.len, i) {
-            continue;
-        }
-        let edge = if up {
-            laid.tops[i] + laid.blocks[i].block.height
-        } else {
-            laid.tops[i]
-        };
-        if y < edge {
-            return i;
-        }
-    }
-    laid.blocks.len()
-}
-
-/// 返回第 `target` 个边界在内容中的纵坐标（逻辑像素）。
-fn boundary_y(laid: &Laid, target: usize) -> f32 {
-    laid.tops.get(target).copied().unwrap_or(laid.height)
-}
-
 mod drop;
 mod insert;
-mod rewrite;
+pub(super) mod rewrite;
 mod shapes;
+mod step;
 
 pub(crate) use insert::InsertSide;
 use shapes::{ItemShape, item_shapes};
+pub(crate) use step::{MoveDir, can_move_markdown_block};
+use step::{boundary_effective, boundary_near, boundary_y, item_target};

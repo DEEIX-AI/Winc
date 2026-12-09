@@ -54,6 +54,9 @@ use workspace::sidebar::{
 };
 use workspace::top_bar::{draw_top_bar, draw_window_controls};
 
+/// 新的结果还没有到达时，上一次的结果（搜索对话框的各处匹配、重新读取的日志）的不透明度。
+const STALE_ALPHA: f32 = 0.45;
+
 /// 返回本帧的底色矩形：侧栏、顶栏、编辑区的底色，由 [`draw`] 最先绘制。
 ///
 /// `App::declare_base` 事先向渲染器声明，使其随窗口背景色一趟绘制（见 [`Frame::base`]）。

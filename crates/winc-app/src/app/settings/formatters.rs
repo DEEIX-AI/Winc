@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, Sender};
 
+use winc_backend::Target;
 use winc_config::NO_TOOL;
 use winc_editor::format::{Survey, ToolPlace};
 use winc_i18n::t;
@@ -93,6 +94,8 @@ impl App {
         if list_new {
             self.list_new_languages(&project);
         }
+        let host = self.workspace_host();
+        let host = host.as_ref().map(Target::as_str);
         let listed = &self.settings.listed;
         let rows = (listed.format.iter().map(|&id| (Task::Format, id)))
             .chain(listed.fix.iter().map(|&id| (Task::Fix, id)));
@@ -105,7 +108,7 @@ impl App {
                 let language = winc_syntax::find(id)?;
                 let auto = self.auto_plan(task, language);
                 // 项目设置写了命令时以项目为准，不能停用或移除。已停用的一行同样没有。
-                let off = (task_commands(&self.config, task).get(id)).is_some_and(|c| c == NO_TOOL);
+                let off = host_command(&self.config, task, id, host).is_some_and(|c| c == NO_TOOL);
                 let removal = match auto {
                     Some(Ok(_)) => MenuCommand::ToolDisable,
                     _ => MenuCommand::ToolRemove,
@@ -117,8 +120,8 @@ impl App {
             })
             .collect();
         self.settings.tool_rows.extend(rows);
-        self.plan_tools(&project);
-        self.probe_tools(&project);
+        self.plan_tools(&project, host);
+        self.probe_tools(&project, host);
     }
 
     /// 界面语言改变后重新生成各行。选不出工具的结果带有按旧语言写出的原因，丢弃后在后台重算；
@@ -134,7 +137,9 @@ impl App {
     ///
     /// 选择工具要逐级检查项目中的文件，耗时与目录的层数和文件系统的延迟成正比，不能在界面线程上
     /// 进行。同时只进行一次计算，结束后（[`App::poll_tool_plans`]）再补算其间新缺少的。
-    fn plan_tools(&mut self, project: &Config) {
+    ///
+    /// `host` 是打开的目录所在的主机，按它选用设置中写的命令（见 [`host_command`]）。
+    fn plan_tools(&mut self, project: &Config, host: Option<&str>) {
         let plans = &self.settings.tool_plans;
         if plans.running {
             return;
@@ -150,7 +155,7 @@ impl App {
             };
             let configured = ids.iter().filter_map(|&id| {
                 let command = (task_commands(project, task).get(id))
-                    .or_else(|| task_commands(&self.config, task).get(id))
+                    .or_else(|| host_command(&self.config, task, id, host))
                     .filter(|command| *command != NO_TOOL)?;
                 Some((task, id, Some(command.clone())))
             });
@@ -216,8 +221,9 @@ impl App {
         }
     }
 
-    /// 在后台查询已配置的命令、菜单预设和自动选择的候选程序，查完后重新计算各行。
-    fn probe_tools(&mut self, project: &Config) {
+    /// 在后台查询已配置的命令、菜单预设和自动选择的候选程序，查完后重新计算各行。`host` 同
+    /// [`App::plan_tools`]。
+    fn probe_tools(&mut self, project: &Config, host: Option<&str>) {
         let plans = &self.settings.tool_plans;
         if self.settings.probing || plans.place == ToolPlace::Local {
             return;
@@ -233,7 +239,7 @@ impl App {
         let configured = rows().filter_map(|(task, id)| {
             let command = task_commands(project, task)
                 .get(id)
-                .or_else(|| task_commands(&self.config, task).get(id))?;
+                .or_else(|| host_command(&self.config, task, id, host))?;
             let plan = plans.get(task, id, Some(command))?.plan.as_ref().ok()?;
             match &plan.program {
                 Program::Search(name) => Some(name.as_str()),
@@ -282,11 +288,13 @@ impl App {
     /// [`App::auto_plan`] 判断，格式化看能否自动选中工具，修复看项目里有没有在用的迹象。其余语言
     /// 通过「添加语言…」加入。新语言追加在后面，已列出的不动。
     fn list_new_languages(&mut self, project: &Config) {
+        let host = self.workspace_host();
+        let host = host.as_ref().map(Target::as_str);
         for task in [Task::Format, Task::Fix] {
             let found: Vec<&'static str> = winc_syntax::languages()
                 .iter()
                 .filter(|l| {
-                    task_commands(&self.config, task).contains_key(l.id)
+                    host_command(&self.config, task, l.id, host).is_some()
                         || task_commands(project, task).contains_key(l.id)
                         || matches!(self.auto_plan(task, l), Some(Ok(_)))
                 })
@@ -360,10 +368,9 @@ impl App {
             None => (*name).to_owned(),
         });
 
-        let user = task_commands(&self.config, task);
+        let user = self.user_command(task, language.id);
         // 用户或项目设置停用了这种语言的工具，项目设置优先。
-        let off =
-            (project.as_ref().or_else(|| user.get(language.id))).is_some_and(|c| c == NO_TOOL);
+        let off = (project.as_ref().or(user.as_ref())).is_some_and(|c| c == NO_TOOL);
         if off {
             let detail = match project {
                 Some(_) => t!("format-tool-off-project").to_owned(),
@@ -380,7 +387,7 @@ impl App {
                 removal: None,
             };
         }
-        let configured = project.as_ref().or_else(|| user.get(language.id));
+        let configured = project.as_ref().or(user.as_ref());
         let preset = configured.and_then(|c| presets_for(language.id).find(|p| p.command == c));
         let always = |name: &str| {
             presets_for(language.id).any(|p| p.name == name && matches!(p.auto, Auto::Always))
@@ -556,7 +563,9 @@ impl App {
             Setting::SaveTheme => return self.save_theme_import(false),
             Setting::ReplaceTheme => return self.save_theme_import(true),
             Setting::CancelTheme => return self.cancel_theme_import(),
-            Setting::AddAiHeader => return self.settings_start_editing(setting),
+            Setting::AddAiHeader | Setting::AddHostEnv => {
+                return self.settings_start_editing(setting);
+            }
             Setting::AddLanguage => (
                 MenuTarget::AddLanguage(Task::Format),
                 row.row.inset(4.0, 4.0),
@@ -653,6 +662,7 @@ impl App {
                 return self.open_context_menu(target, (row.control.right(), y));
             }
             Setting::TerminalShell => (MenuTarget::DefaultShell, row.control),
+            Setting::HostShell => (MenuTarget::HostShell, row.control),
             Setting::Proxy => {
                 self.settings.selected = setting;
                 let (_, y) = menu_below(row.control);
@@ -725,7 +735,7 @@ impl App {
     }
 
     /// 把语言 `id` 从 `task` 那一组中移除（工具菜单中的「移除」），并删掉用户为它写的这一组的
-    /// 命令；另一组不受影响。
+    /// 命令（远端主机上为这台主机的命令），另一组不受影响。
     ///
     /// 选中项移到原位置上的下一行（已是最后一行时为上一行），组里没有语言了就选中这一组的
     /// 「添加语言…」。
@@ -750,7 +760,12 @@ impl App {
             self.settings.error = None;
         }
 
-        if task_commands_mut(&mut self.config, task)
+        // 打开的目录在远端主机上时只删掉这台主机的格式化命令，全局的设置不变。
+        if task == Task::Format && self.settings.listed.remote_host.is_some() {
+            self.update_host(|host| {
+                host.format_commands.remove(id);
+            });
+        } else if task_commands_mut(&mut self.config, task)
             .remove(id)
             .is_some()
         {
@@ -784,6 +799,7 @@ impl App {
             MenuCommand::ToolDisable => {
                 self.settings_commit_command(task, id, Some(NO_TOOL.to_owned()));
             }
+            MenuCommand::HostUseGlobal => self.settings_commit_command(task, id, None),
             MenuCommand::ToolInstall => {
                 let tools = self
                     .settings

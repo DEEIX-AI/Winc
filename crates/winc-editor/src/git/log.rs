@@ -115,6 +115,8 @@ pub struct LogView {
     /// `commits`、`graph` 还是重取之前的内容，仍然可以显示和点击，第一批到达时整体替换
     /// （`LogView::append`）。
     pub stale: bool,
+    /// 重取之后先接上了按提交号找到的提交（[`LogView::finish_pinned`]），第一批的其余提交还没到。
+    pinned_first: bool,
     /// 最近看过或预取过的提交详情，新的在后面，最多 [`DETAILS_CACHE`] 个；来回选择、用键盘
     /// 上下移动时不必再等后台。
     cache: Vec<Details>,
@@ -283,7 +285,7 @@ impl LogView {
                 Arrival::Dropped
             };
         }
-        let first = self.stale || self.commits.is_empty();
+        let first = self.stale || self.commits.is_empty() || std::mem::take(&mut self.pinned_first);
         match result {
             Ok(commits) => self.append(commits, max),
             Err(e) => {
@@ -295,14 +297,34 @@ impl LogView {
         Arrival::Applied { first }
     }
 
-    /// 接上取回来的一批提交，算好它们的提交图（见 [`crate::git::LogQuery::graphless`]）。
+    /// 后台在第 `generation` 次重取的第一批之前先交回了按提交号找到的提交
+    /// （[`crate::git::LogStream::take_pinned`]）：没有作废时换掉重取之前的提交，把它接成第一行。
+    ///
+    /// 这一批仍在读取，其余的提交之后交给 [`LogView::finish`]，届时同样算作第一批。
+    pub fn finish_pinned(&mut self, generation: u64, commit: Commit) -> Arrival {
+        let running = matches!(self.fetch, Fetch::Running { generation: g, .. } if g == generation);
+        if !running || generation != self.generation || self.next_skip() != 0 {
+            return Arrival::Dropped;
+        }
+        self.pinned_first = true;
+        self.push(vec![commit]);
+        Arrival::Applied { first: true }
+    }
+
+    /// 接上取回来的一批提交，见 [`LogView::push`]。
     ///
     /// 取回的条数不满 `max` 个时说明已经取完了。
     fn append(&mut self, commits: Vec<Commit>, max: usize) {
+        self.complete = commits.len() < max;
+        self.push(commits);
+    }
+
+    /// 接上提交（重取之后的第一批先换掉重取之前的提交），算好它们的提交图（见
+    /// [`crate::git::LogQuery::graphless`]）。
+    fn push(&mut self, commits: Vec<Commit>) {
         if std::mem::take(&mut self.stale) {
             self.drop_stale();
         }
-        self.complete = commits.len() < max;
         let graphless = self.query.graphless();
         for (i, commit) in commits.iter().enumerate() {
             if self.head.is_none()

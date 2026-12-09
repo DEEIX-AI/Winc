@@ -852,3 +852,8 @@ pub fn shrink(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rec
 pub fn copy(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     draw(frame, Icon::Copy, center, 11.5, STROKE, color, clip);
 }
+
+/// 绘制图标集里的一个图标：外形约 12 逻辑像素见方，中心在 `center`。
+pub fn stroke(frame: &mut Frame<'_>, icon: Icon, center: (f32, f32), color: Color, clip: Rect) {
+    draw(frame, icon, center, 12.0, STROKE, color, clip);
+}

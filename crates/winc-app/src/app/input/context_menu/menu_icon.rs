@@ -22,6 +22,10 @@ pub(crate) enum MenuIcon {
     /// 目录菜单中的文件、语言菜单中的语言：文件类型的记号和它在深色、浅色配色下的颜色（同
     /// 文件树）。
     File(icons::FileGlyph, [u32; 2]),
+    /// 描边图标：图标集里的一个图标。
+    Stroke(icons::Icon),
+    /// 写作命令的图形：与斜杠命令列表里的一样。
+    Writing(icons::WritingGlyph),
 }
 
 impl MenuIcon {
@@ -29,7 +33,11 @@ impl MenuIcon {
     pub(crate) fn size(self) -> (f32, f32) {
         match self {
             MenuIcon::Tab(_) | MenuIcon::File(..) => (TAB_LIST_ICON, TAB_LIST_ICON),
-            MenuIcon::Folder | MenuIcon::Folders | MenuIcon::Server => MENU_ICON,
+            MenuIcon::Folder
+            | MenuIcon::Folders
+            | MenuIcon::Server
+            | MenuIcon::Stroke(..)
+            | MenuIcon::Writing(..) => MENU_ICON,
         }
     }
 }
@@ -62,6 +70,8 @@ impl App {
                 let (glyph, colors) = crate::theme::language_kind(language);
                 Some(MenuIcon::File(glyph, colors))
             }
+            // 块把手菜单里的各项：复制、剪切、粘贴、删除、插入块与转换的目标。
+            MenuCommand::MarkdownBlock(op) => op.icon(),
             _ => None,
         }
     }
@@ -84,23 +94,38 @@ impl App {
         &self,
         frame: &mut cpui_render::Frame<'_>,
         icon: MenuIcon,
+        at: (f32, f32),
+        clip: Rect,
+    ) {
+        self.draw_menu_icon_tinted(frame, icon, at, None, clip);
+    }
+
+    /// 同 [`App::draw_menu_icon`]，但对单色描边类图标（`Stroke`、`Writing`、`Server`）优先使用
+    /// 指定的 `tint` 颜色（例如悬停、禁用、危险或激活态）。
+    pub(crate) fn draw_menu_icon_tinted(
+        &self,
+        frame: &mut cpui_render::Frame<'_>,
+        icon: MenuIcon,
         (x, y): (f32, f32),
+        tint: Option<cpui_render::Color>,
         clip: Rect,
     ) {
         let (w, h) = icon.size();
+        let monochrome = tint.unwrap_or(self.palette.text_muted);
         match icon {
-            MenuIcon::Server => icons::server(
-                frame,
-                (x + w / 2.0, y + h / 2.0),
-                self.palette.text_muted,
-                clip,
-            ),
+            MenuIcon::Server => icons::server(frame, (x + w / 2.0, y + h / 2.0), monochrome, clip),
             MenuIcon::Folder => icons::folder(frame, (x, y), false, self.palette.folder, clip),
             MenuIcon::Folders => icons::folders(frame, (x, y), self.palette.folder, clip),
             MenuIcon::File(glyph, [dark, light]) => {
                 let color = cpui_render::Color::hex(if self.palette.dark { dark } else { light });
                 // 文件图标 12 × 15。
                 icons::file(frame, (x + 2.0, y + 0.5), glyph, color, clip);
+            }
+            MenuIcon::Stroke(icon) => {
+                icons::stroke(frame, icon, (x + w / 2.0, y + h / 2.0), monochrome, clip);
+            }
+            MenuIcon::Writing(glyph) => {
+                icons::writing(frame, (x + w / 2.0, y + h / 2.0), glyph, monochrome, clip);
             }
             MenuIcon::Tab(i) => {
                 let Some(doc) = self.editor.documents.get(i) else {
@@ -115,12 +140,7 @@ impl App {
                         clip,
                     );
                 } else if doc.terminal {
-                    icons::terminal(
-                        frame,
-                        (x + w / 2.0, y + h / 2.0),
-                        self.palette.text_muted,
-                        clip,
-                    );
+                    icons::terminal(frame, (x + w / 2.0, y + h / 2.0), monochrome, clip);
                 } else {
                     let (glyph, color) = self
                         .palette
@@ -138,10 +158,24 @@ impl App {
         (self.menu_icon_kind(command)).map_or(MENU_ICON, MenuIcon::size)
     }
 
+    /// 子菜单这一行左边的图标：块菜单的「转换为提示块」用提示块图标，其余子菜单按首项取（打开
+    /// 整个目录组时用那一项的图标）。
+    pub(in crate::app) fn submenu_icon(&self, items: &[MenuEntry]) -> Option<MenuIcon> {
+        if block::is_block_menu(items) {
+            return Some(MenuIcon::Writing(crate::icons::WritingGlyph::Callout));
+        }
+        super::present::submenu_lead(items).and_then(|c| self.menu_icon_kind(c))
+    }
+
     /// 把菜单项 `command` 的图标画成图片，交给系统菜单；没有图标或没有渲染器时为 `None`。
     #[cfg(any(target_os = "macos", test))]
     pub(in crate::app) fn menu_icon(&mut self, command: MenuCommand) -> Option<Snapshot> {
-        let icon = self.menu_icon_kind(command)?;
+        self.menu_icon_image(self.menu_icon_kind(command)?)
+    }
+
+    /// 把图标 `icon` 画成图片，交给系统菜单，没有渲染器时为 `None`。
+    #[cfg(any(target_os = "macos", test))]
+    pub(in crate::app) fn menu_icon_image(&mut self, icon: MenuIcon) -> Option<Snapshot> {
         let (w, h) = icon.size();
         let clip = Rect::new(0.0, 0.0, w, h);
         let mut renderer = self.frame.renderer.take()?;

@@ -6,6 +6,7 @@ use winc_editor::PreviewMode;
 use super::*;
 
 mod blank_lines;
+mod block_menu;
 mod drag;
 mod drag_drop;
 mod epub;

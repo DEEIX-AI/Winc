@@ -200,7 +200,8 @@ impl App {
                 // 宽度拖到最小宽度的一半以下时收起侧栏，拖回该阈值以上时重新打开。
                 // 收起时宽度恢复为拖动前的值，之后用 `⌘B` 打开时仍为拖动前的宽度。
                 let width = start_width + x - start_x;
-                if width < MIN_PANEL_WIDTH / 2.0 {
+                let min = self.min_panel_width();
+                if width < min / 2.0 {
                     if self.panels.sidebar.visible {
                         self.panels.sidebar.width = start_width;
                         self.set_sidebar(false);
@@ -210,8 +211,8 @@ impl App {
                     }
                     return;
                 }
-                let max = (self.layout.window.w - 320.0).max(MIN_PANEL_WIDTH);
-                self.panels.sidebar.width = width.clamp(MIN_PANEL_WIDTH, max);
+                let max = (self.layout.window.w - 320.0).max(min);
+                self.panels.sidebar.width = width.clamp(min, max);
                 if self.panels.sidebar.visible {
                     self.relayout();
                     self.request_redraw();

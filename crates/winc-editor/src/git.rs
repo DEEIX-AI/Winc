@@ -40,6 +40,7 @@ pub use discover::{
     scan_repositories,
 };
 mod history;
+mod identity;
 mod line_counts;
 pub use line_counts::{LineCounts, UntrackedLines};
 mod locate;
@@ -658,6 +659,8 @@ pub struct Git {
     trust: Arc<Mutex<Trust>>,
     /// 处理输入请求的 askpass 程序，见 [`Git::with_askpass`]。
     askpass: Option<Askpass>,
+    /// 远端的仓库没有提交者身份时是否借用本机的，见 [`Git::borrow_identity`]。各个副本共用。
+    identity: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// 运行中的 `git` 命令接受的控制（见 [`Git::run_controlled`]）。
@@ -1238,11 +1241,13 @@ impl Git {
     /// 在返回的命令上另行设置。
     pub(super) fn at(&self, root: &Path) -> Command {
         // 远端主机上的仓库：以仓库为工作目录运行远端的 `git`，按名字在远端的 `PATH` 中查找
-        // （本机 `git` 的路径和本机 shell 的环境在远端没有意义）。命令经 `process::run` 在该
-        // 目录所在的主机上运行。
+        // （本机 `git` 的路径和本机 shell 的环境在远端没有意义），带上用户为那台主机设置的
+        // 变量。命令经 `process::run` 在该目录所在的主机上运行。
         if winc_backend::is_remote(root) {
             let mut command = Command::new("git");
-            command.current_dir(root);
+            command
+                .current_dir(root)
+                .envs(crate::remote_env::tool_env(root, false));
             return command;
         }
         let mut command = match crate::wsl::locate_here(root) {
@@ -1361,6 +1366,15 @@ impl LogStream {
             commits.insert(0, *pinned);
         }
         Ok(commits)
+    }
+
+    /// 取出按提交号找到的提交，不等 `git log` 的输出即可显示。
+    ///
+    /// 取出后 [`LogStream::next`] 不再把它排在第一批的最前面，`git log` 再次输出它时跳过。
+    pub fn take_pinned(&mut self) -> Option<Commit> {
+        let pinned = self.pinned.take()?;
+        self.skip = Some(pinned.oid.clone());
+        Some(*pinned)
     }
 
     fn read(&mut self, max: usize) -> Result<Vec<Commit>, String> {

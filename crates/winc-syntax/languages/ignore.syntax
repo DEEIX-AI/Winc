@@ -1,5 +1,5 @@
 language ignore
 name Ignore
-files .gitignore .dockerignore .npmignore .prettierignore .eslintignore .stylelintignore .hgignore .containerignore .gitattributes CODEOWNERS
+files .gitignore .dockerignore .npmignore .prettierignore .eslintignore .stylelintignore .hgignore .containerignore
 comment line "#"
-limn embedded
+limn gitignore

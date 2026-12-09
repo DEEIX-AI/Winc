@@ -439,10 +439,28 @@ impl SettingsPage {
                     ),
                 ]
             }
-            SettingsPage::Remote => vec![group(
-                t!("settings-group-sign-in"),
-                vec![S::RemoteRememberPasswords],
-            )],
+            SettingsPage::Remote => {
+                let mut sections = vec![
+                    group(
+                        t!("settings-group-sign-in"),
+                        vec![S::RemoteRememberPasswords],
+                    ),
+                    group(t!("settings-page-git"), vec![S::RemoteGitIdentity]),
+                ];
+                // 打开的目录在远端主机上时列出这台主机的设置，标题中写明主机。
+                if let Some(host) = listed.remote_host {
+                    let title = kept(&t!("settings-group-host", host = host));
+                    let env = listed.host_env.iter().map(|&name| S::HostEnv(name));
+                    sections.extend([
+                        group(title, vec![S::HostShell, S::HostServerDir]),
+                        group(
+                            t!("settings-group-host-env"),
+                            env.chain([S::AddHostEnv]).collect(),
+                        ),
+                    ]);
+                }
+                sections
+            }
             SettingsPage::Modules => vec![group(
                 t!("settings-page-modules"),
                 vec![
@@ -455,6 +473,12 @@ impl SettingsPage {
             SettingsPage::Format => {
                 let tools = |ids: &[&'static str], make: fn(&'static str) -> Setting, add| {
                     ids.iter().map(|&id| make(id)).chain([add]).collect()
+                };
+                // 打开的目录在远端主机上时，格式化命令按主机编辑，组标题写明主机。修复命令只有
+                // 全局的设置。
+                let format_title = match listed.remote_host {
+                    Some(host) => kept(&t!("settings-section-format-tools-host", host = host)),
+                    None => t!("settings-section-format-tools"),
                 };
                 vec![
                     group(
@@ -469,7 +493,7 @@ impl SettingsPage {
                     ),
                     // 没有列出的语言时只有「添加语言…」，直接跟在组标题下面。
                     group(
-                        t!("settings-section-format-tools"),
+                        format_title,
                         tools(&listed.format, S::FormatCommand, S::AddLanguage),
                     ),
                     group(
@@ -480,13 +504,15 @@ impl SettingsPage {
             }
             SettingsPage::LanguageServices => {
                 let servers = listed.lsp.iter().map(|&(id, slot)| S::LspCommand(id, slot));
+                // 与格式化页相同：远端主机上按主机编辑，组标题写明主机。
+                let servers_title = match listed.remote_host {
+                    Some(host) => kept(&t!("settings-section-lsp-servers-host", host = host)),
+                    None => t!("settings-section-lsp-servers"),
+                };
                 vec![
                     plain(vec![S::LspAutoStart, S::LspInlayHints]),
                     // 与格式化页相同：没有列出的语言时只有「添加语言…」。
-                    group(
-                        t!("settings-section-lsp-servers"),
-                        servers.chain([S::AddLspLanguage]).collect(),
-                    ),
+                    group(servers_title, servers.chain([S::AddLspLanguage]).collect()),
                 ]
             }
             SettingsPage::Keys => Vec::new(),
@@ -658,7 +684,8 @@ impl Setting {
             S::GitModule | S::TerminalModule | S::RemoteModule | S::LspModule => {
                 SettingsPage::Modules
             }
-            S::RemoteRememberPasswords => SettingsPage::Remote,
+            S::RemoteRememberPasswords | S::RemoteGitIdentity => SettingsPage::Remote,
+            S::HostShell | S::HostServerDir | S::HostEnv(_) | S::AddHostEnv => SettingsPage::Remote,
             S::Version | S::Updates | S::ReleaseNotes | S::Website | S::Repository => {
                 SettingsPage::About
             }

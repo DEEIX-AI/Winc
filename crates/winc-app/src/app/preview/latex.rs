@@ -155,7 +155,7 @@ impl App {
     /// 返回当前标签里能编译成 PDF 的 LaTeX 文档和它的路径。
     fn latex_doc(&self) -> Option<(DocumentId, PathBuf)> {
         let doc = self.editor.active()?;
-        if doc.preview_kind() != Some(PreviewKind::Latex) || !winc_preview::pdf::supported() {
+        if doc.preview_kind() != Some(PreviewKind::Latex) {
             return None;
         }
         let path = doc.path.clone().filter(|p| latex::compiles_here(p))?;

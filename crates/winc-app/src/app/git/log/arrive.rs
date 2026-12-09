@@ -98,6 +98,21 @@ impl App {
                     result,
                     stream,
                 } => self.log_commits_arrived(doc, generation, result, stream),
+                Loaded::Pinned {
+                    doc,
+                    generation,
+                    commit,
+                } => {
+                    let view = self.git.panel.doc_mut(&mut self.editor, doc);
+                    let Some(view) = view.and_then(|d| d.log.as_deref_mut()) else {
+                        continue;
+                    };
+                    // 重取之前选中的是另一个提交时，等其余提交到达后再选中：它可能在其中。
+                    let other = view.details.as_ref().is_some_and(|d| d.oid != commit.oid);
+                    if let Arrival::Applied { first } = view.finish_pinned(generation, *commit) {
+                        self.log_batch_applied(doc, first && !other);
+                    }
+                }
                 Loaded::Details {
                     doc,
                     oid,
@@ -303,13 +318,23 @@ impl App {
         if let (Arrival::Applied { .. }, false, Some(stream)) = (arrival, view.complete, stream) {
             self.git.log.streams.insert(doc, (generation, stream));
         }
-        let first = match arrival {
-            Arrival::Applied { first } => first,
-            Arrival::Dropped => return,
-            Arrival::Refetch => {
-                self.load_log(doc);
-                return;
-            }
+        match arrival {
+            Arrival::Applied { first } => self.log_batch_applied(doc, first),
+            Arrival::Dropped => {}
+            Arrival::Refetch => self.load_log(doc),
+        }
+    }
+
+    /// 文档 `doc` 的日志接上了一批提交（`first` 为重取之后的第一批）：处理等待定位的目标，
+    /// 第一批到达时选中提交。
+    fn log_batch_applied(&mut self, doc: DocumentId, first: bool) {
+        let Some(view) = self
+            .git
+            .panel
+            .doc_mut(&mut self.editor, doc)
+            .and_then(|d| d.log.as_deref_mut())
+        else {
+            return;
         };
         // 处理等待定位的目标：逐行追溯按提交号查找，父提交与提交图连线在上限内继续读取。
         let seek = match self.git.log.seek.take() {

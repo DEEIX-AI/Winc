@@ -28,7 +28,7 @@ fn capitalized_plain_identifiers_keep_their_type_color() {
                 ("Promise", Some(TokenKind::Type)),
             ][..],
         ),
-        ("a.go", "var x Shape", &[("Shape", None)][..]),
+        ("a.go", "x := Shape", &[("Shape", None)][..]),
     ] {
         let row = &highlight_block(detect(path), source)[0];
         for (name, kind) in expected {

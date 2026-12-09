@@ -5,6 +5,7 @@
 //! `.vue` 文档配上带插件的 TypeScript 服务器（[`companion`]），Vue 项目中的脚本文档使用同一个
 //! 进程（[`with_plugin`]）；[`Hub`](super::Hub) 在两个进程之间转发命令。
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use winc_editor::shell::Shell;
@@ -49,17 +50,27 @@ pub(super) fn hosts_plugin(key: &ServerKey) -> bool {
 /// 返回与 Vue 服务器 `vue`（已解析的程序）配合的 TypeScript 服务器：内置的
 /// `typescript-language-server`，以 `root` 为根目录并加载 Vue 插件。
 ///
-/// 会在 `PATH` 中查找程序并访问磁盘，应在后台线程调用。
+/// TypeScript 7 的原生服务器不能加载插件，不作为配合的服务器：此时 Vue 服务器的 tsserver 命令
+/// 没有转发目标，由 [`Hub`](super::Hub) 立即以空结果回复。会在 `PATH` 中查找程序并访问磁盘，
+/// 应在后台线程调用。
 ///
 /// # Errors
 ///
-/// 找不到 TypeScript 服务器或 Vue 插件时返回原因，按当前界面语言写出。
+/// 找不到 TypeScript 服务器或 Vue 插件，或只能使用 TypeScript 7 时返回原因，按当前界面语言写出。
 pub(super) fn companion(shell: &Shell, root: &Path, vue: &Path) -> Result<ServerKey, String> {
     let options = plugin_options(root, vue)?;
-    let (program, args) = (shell.lsp_program("typescript", root, None))
-        .map_err(|_| t!("lsp-vue-typescript-missing").to_owned())?;
+    let typescript7 = || t!("lsp-vue-typescript-7").to_owned();
+    let (program, args) =
+        (shell.lsp_program("typescript", root, None, &[])).map_err(|error| match error.kind() {
+            ErrorKind::Unsupported => typescript7(),
+            _ => t!("lsp-vue-typescript-missing").to_owned(),
+        })?;
     if preset("typescript", None, &program).is_none() {
-        return Err(t!("lsp-vue-typescript-missing").to_owned());
+        let native = program.file_stem() == Some(winc_lsp::TYPESCRIPT_NATIVE.as_ref());
+        return Err(match native {
+            true => typescript7(),
+            false => t!("lsp-vue-typescript-missing").to_owned(),
+        });
     }
     Ok(ServerKey {
         root: root.to_path_buf(),
@@ -79,7 +90,7 @@ pub(super) fn with_plugin(shell: &Shell, mut key: ServerKey) -> ServerKey {
     if key.options.is_some() || !depends_on_vue(&key.root) {
         return key;
     }
-    let vue = shell.lsp_program("vue", &key.root, None).ok();
+    let vue = shell.lsp_program("vue", &key.root, None, &[]).ok();
     let options = vue.and_then(|(program, _)| plugin_options(&key.root, &program).ok());
     key.options = options;
     key

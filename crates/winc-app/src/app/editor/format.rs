@@ -39,6 +39,20 @@ pub(in crate::app) fn task_commands(config: &Config, task: Task) -> &BTreeMap<St
     }
 }
 
+/// 返回设置 `config` 中在主机 `host`（`None` 为本机）上运行时 `language` 的 `task` 命令。格式化
+/// 命令中主机的设置（`remote.hosts`）优先于全局的设置，修复命令只有全局的设置。
+pub(in crate::app) fn host_command<'a>(
+    config: &'a Config,
+    task: Task,
+    language: &str,
+    host: Option<&str>,
+) -> Option<&'a String> {
+    match task {
+        Task::Format => config.format_command(language, host),
+        Task::Fix => config.fix_commands.get(language),
+    }
+}
+
 /// 返回设置 `config` 中 `task`（格式化或修复）的各语言命令的可变引用。
 pub(in crate::app) fn task_commands_mut(
     config: &mut Config,
@@ -311,6 +325,14 @@ impl App {
         })
     }
 
+    /// 返回用户设置中 `language` 的 `task` 命令。格式化命令按打开的目录所在的主机选用，主机的
+    /// 设置（`remote.hosts`）优先于全局的设置。修复命令只有全局的设置。
+    pub(in crate::app) fn user_command(&self, task: Task, language: &str) -> Option<String> {
+        let host = self.workspace_host();
+        let host = host.as_ref().map(winc_backend::Target::as_str);
+        host_command(&self.config, task, language, host).cloned()
+    }
+
     /// 是否需要在保存（`⌘S`）前先修复或格式化文档 `id`。
     pub(in crate::app) fn prepares_on_save(&self, id: DocumentId) -> bool {
         let project = self.project_format();
@@ -361,10 +383,14 @@ impl App {
 
     /// 返回已打开目录中的格式化设置（`.winc/config.json` 的 `format` 一节）。
     ///
-    /// 未打开目录或没有该文件时返回 `None`；无法识别的内容在标准错误输出中提示。远端目录的
-    /// 项目配置不用于格式化：格式化工具只在本机运行。
+    /// 未打开目录或没有该文件时返回 `None`，无法识别的内容在标准错误输出中提示。远端目录的项目
+    /// 配置经连接读取，不在界面线程上等待：用打开目录、保存项目配置时在后台读到的（见
+    /// [`App::remote_project`]）。
     pub(in crate::app) fn project_format(&self) -> Option<Config> {
-        let root = (self.editor.root()).filter(|root| !winc_backend::is_remote(root))?;
+        let root = self.editor.root()?;
+        if winc_backend::is_remote(root) {
+            return self.remote_project(root).cloned();
+        }
         let (config, problems) = Config::load_project(root)?;
         for problem in problems {
             eprintln!("winc: .winc/config.json：{problem}");
@@ -457,9 +483,11 @@ impl App {
         let language = doc.highlighter.language();
         let line_ending = doc.line_ending;
         let root = self.editor.root().map(Path::to_path_buf);
-        let command = |config: &Config| task_commands(config, task).get(language.id).cloned();
-        let project = project.as_ref().and_then(command);
-        let configured = project.clone().or_else(|| command(&self.config));
+        let project = (project.as_ref()).and_then(|p| task_commands(p, task).get(language.id));
+        let project = project.cloned();
+        let configured = project
+            .clone()
+            .or_else(|| self.user_command(task, language.id));
         let path = match doc.path.clone() {
             Some(path) => path,
             None if language.id == "text" => {

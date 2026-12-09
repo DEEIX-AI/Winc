@@ -110,9 +110,19 @@ impl App {
             return;
         }
 
-        // 「未提交的更改」中点在某一段的差异上：交给那一段，按差异标签处理。
-        if self.combined_takes_pointer(x, y) && self.combined_mouse_down(button) {
-            return;
+        // 「未提交的更改」中点在某一段的差异上：中键、侧键先按快捷键查找，命令作用于整个标签
+        // （如跨文件跳到上一处、下一处更改），同按键。侧键没有别的用途，其余交给那一段，按差异
+        // 标签处理。
+        if self.combined_takes_pointer(x, y) {
+            if self.combined_active()
+                && (self.mouse_shortcut(button, x, y)
+                    || matches!(button, MouseButton::Back | MouseButton::Forward))
+            {
+                return;
+            }
+            if self.combined_mouse_down(button) {
+                return;
+            }
         }
 
         // 点在前台以外的窗格里：先把它换到前台，这次按下按它的位置处理。
@@ -348,10 +358,11 @@ impl App {
             }
             // 从看到的宽度开始拖：记下的宽度可能比这个窗口放得下的大，否则开头一段拖了没有反应。
             Target::Splitter => {
-                let most = (self.layout.window.w - 320.0).max(crate::theme::MIN_PANEL_WIDTH);
+                let least = self.min_panel_width();
+                let most = (self.layout.window.w - 320.0).max(least);
                 self.pointer.drag = Drag::Splitter {
                     start_x: x,
-                    start_width: self.panels.sidebar.width.min(most),
+                    start_width: self.panels.sidebar.width.clamp(least, most),
                 };
             }
             Target::TreeTool(tool) => self.run_tree_tool(tool),

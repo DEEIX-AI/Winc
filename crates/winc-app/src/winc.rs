@@ -1252,6 +1252,11 @@ impl ApplicationHandler<Envelope> for Winc {
                     slot.app.system_theme_changed(theme);
                 }
             }
+            UserEvent::WindowControlsChanged(controls) => {
+                for slot in &mut self.windows {
+                    slot.app.set_window_controls(controls.clone());
+                }
+            }
             // 语言服务器由各窗口共用：取出事件后在收尾时交给各窗口。
             UserEvent::Lsp(wake) => self.shared.lsp.borrow_mut().drain(Some(wake)),
             UserEvent::ThemesLoaded(started, loaded) => {

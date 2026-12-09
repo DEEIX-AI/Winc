@@ -9,6 +9,8 @@ impl App {
     pub(crate) fn menu_label(&self, command: MenuCommand) -> MenuLabel {
         match command {
             MenuCommand::OpenRecent(i) | MenuCommand::RemoveRecentFolder(i) => self.recent_label(i),
+            // 块把手菜单里的各项：标题随操作而定。
+            MenuCommand::MarkdownBlock(op) => MenuLabel::plain(op.label()),
             MenuCommand::GroupFolder(i, j) => self.group_folder_label(i, j),
             MenuCommand::ShowTab(i) | MenuCommand::CompareWithTab(i) => self.tab_list_label(i),
             MenuCommand::CompareWithActive => {
@@ -94,12 +96,23 @@ impl App {
                 tooltip: None,
             },
             MenuCommand::DefaultShell(Some(i)) => {
-                let shell = self.terminal.shells.get(i);
+                let shell = self.menu_shells().into_iter().nth(i);
                 MenuLabel {
-                    title: shell.map(|s| s.name.clone()).unwrap_or_default(),
-                    subtitle: shell.map(|s| s.command.clone()),
+                    subtitle: shell.as_ref().map(|s| s.command.clone()),
+                    title: shell.map(|s| s.name).unwrap_or_default(),
                     tooltip: None,
                 }
+            }
+            MenuCommand::DefaultShell(None)
+                if matches!(
+                    &self.overlays.context_menu,
+                    Some(ContextMenu {
+                        target: MenuTarget::HostShell,
+                        ..
+                    })
+                ) =>
+            {
+                MenuLabel::plain(t!("settings-host-shell-default"))
             }
             MenuCommand::FontDefault
                 if matches!(

@@ -50,7 +50,7 @@ impl State {
     ) -> Option<TokenKind> {
         let token = &source[span.clone()];
         let prefix = &source[..span.start];
-        if matches!(language.id, "liquid" | "nunjucks")
+        if matches!(language.id, "liquid" | "nunjucks" | "jinja")
             && self.embedded.is_none()
             && matches!(
                 token,
@@ -154,7 +154,17 @@ impl State {
 pub(crate) fn embeds(language: &Language) -> bool {
     matches!(
         language.id,
-        "html" | "astro" | "vue" | "svelte" | "svg" | "wxml" | "liquid" | "nunjucks" | "markdown"
+        "html"
+            | "astro"
+            | "vue"
+            | "svelte"
+            | "svg"
+            | "wxml"
+            | "liquid"
+            | "nunjucks"
+            | "jinja"
+            | "markdown"
+            | "mdx"
     )
 }
 

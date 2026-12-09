@@ -51,6 +51,8 @@ pub(super) struct Server {
     restart: Option<Owner>,
     /// 启动、传输或退出错误。
     pub(super) error: Option<String>,
+    /// 进程没来得及就绪就退出或无法启动时的原因（有错误输出时取其第一行）；就绪过的为 `None`。
+    pub(super) failed_start: Option<String>,
     /// 最近的协议日志。
     pub(super) log: Vec<String>,
     /// 使用该服务器的窗口：启动它或向它关联过文档的窗口，窗口关闭时移除。
@@ -241,6 +243,7 @@ impl Hub {
             stopping: false,
             restart: None,
             error: None,
+            failed_start: None,
             log: Vec::new(),
             users,
             owners: HashMap::new(),
@@ -261,12 +264,22 @@ impl Hub {
             }
             Err(error) => {
                 server.error = Some(error.clone());
+                server.failed_start = Some(error.clone());
                 Err(error)
             }
         };
         self.servers.insert(key.clone(), server);
         self.broadcast(key, || Delivery::Changed(key.clone()));
         result
+    }
+
+    /// 返回没来得及就绪就退出、目前没有运行的服务器的程序：自动选择时排在其他候选之后（见
+    /// `winc_editor::shell::Shell::lsp_command_skipping`）。重新启动后不再计入。
+    pub(in crate::app) fn failed_programs(&self) -> Vec<std::path::PathBuf> {
+        (self.servers.iter())
+            .filter(|(_, server)| server.client.is_none() && server.failed_start.is_some())
+            .map(|(key, _)| key.program.clone())
+            .collect()
     }
 
     /// 各服务器改用设置 `servers` 中的 `settings`：有变化的通知运行中的进程，之后重新启动时
@@ -620,11 +633,17 @@ impl Hub {
                 }
                 Event::Stopped { error } => {
                     let stderr = client.stderr();
+                    let first = (stderr.lines().map(str::trim))
+                        .find(|line| !line.is_empty())
+                        .map(str::to_owned);
                     if !stderr.is_empty() {
                         server.log.push(stderr);
                     }
                     server.error =
                         error.or_else(|| (!server.stopping).then(|| t!("lsp-exited").to_owned()));
+                    if server.caps.is_none() && !server.stopping {
+                        server.failed_start = first.or_else(|| server.error.clone());
+                    }
                     stopped = true;
                 }
                 Event::Response { id, result, .. } if server.bridged.contains_key(&id) => {

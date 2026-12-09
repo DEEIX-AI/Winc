@@ -6,10 +6,12 @@ use winc_preview::markdown::paragraph::Kind;
 use super::suggest::Hit;
 use super::*;
 use crate::app::preview::line_text;
-use crate::keymap::Action;
 
 /// 命令为空时排在最前的最近使用的命令个数。
 const RECENT: usize = 3;
+
+/// 命令为空时顶部快捷网格固定展示的命令个数（前 10 项，2 行 × 6 列）。
+pub(crate) const QUICK_COUNT: usize = 10;
 
 /// 光标位置的标记，写入前从块中移除。
 const CARET: char = '\u{1}';
@@ -55,15 +57,17 @@ pub(crate) enum Chart {
 }
 
 /// 列表中的命令，按显示顺序排列。
-const ALL: [Slash; 25] = [
+const ALL: [Slash; 27] = [
     Slash::Heading(1),
     Slash::Heading(2),
     Slash::Heading(3),
-    Slash::Bullet,
+    Slash::Heading(4),
+    Slash::Heading(5),
     Slash::Ordered,
+    Slash::Bullet,
     Slash::Task,
-    Slash::Quote,
     Slash::Code,
+    Slash::Quote,
     Slash::Table,
     Slash::Image,
     Slash::Link,
@@ -89,7 +93,9 @@ impl Slash {
         match self {
             Slash::Heading(1) => t!("preview-slash-heading-1"),
             Slash::Heading(2) => t!("preview-slash-heading-2"),
-            Slash::Heading(_) => t!("preview-slash-heading-3"),
+            Slash::Heading(3) => t!("preview-slash-heading-3"),
+            Slash::Heading(4) => t!("preview-slash-heading-4"),
+            Slash::Heading(_) => t!("preview-slash-heading-5"),
             Slash::Bullet => t!("preview-slash-bullet"),
             Slash::Ordered => t!("preview-slash-ordered"),
             Slash::Task => t!("preview-slash-task"),
@@ -119,8 +125,13 @@ impl Slash {
     /// 命令之间有分隔线。
     pub(crate) fn group(self) -> u8 {
         match self {
-            Slash::Heading(_) | Slash::Bullet | Slash::Ordered | Slash::Task | Slash::Quote => 0,
-            Slash::Code | Slash::Table | Slash::Image | Slash::Link | Slash::Divider => 1,
+            Slash::Heading(_)
+            | Slash::Ordered
+            | Slash::Bullet
+            | Slash::Task
+            | Slash::Code
+            | Slash::Quote => 0,
+            Slash::Table | Slash::Image | Slash::Link | Slash::Divider => 1,
             Slash::Callout(_) | Slash::Details => 2,
             Slash::Math | Slash::InlineMath | Slash::Diagram(_) => 3,
             Slash::Contents | Slash::Date => 4,
@@ -156,7 +167,9 @@ impl Slash {
         match self {
             Slash::Heading(1) => "1 h1 heading title biaoti bt",
             Slash::Heading(2) => "2 h2 heading title biaoti bt",
-            Slash::Heading(_) => "3 h3 heading title biaoti bt",
+            Slash::Heading(3) => "3 h3 heading title biaoti bt",
+            Slash::Heading(4) => "4 h4 heading title biaoti bt",
+            Slash::Heading(_) => "5 h5 heading title biaoti bt",
             Slash::Bullet => "ul bullet list liebiao lb",
             Slash::Ordered => "ol ordered numbered list liebiao lb",
             Slash::Task => "todo task checkbox renwu rw",
@@ -182,22 +195,17 @@ impl Slash {
         }
     }
 
-    /// 返回对应的写作命令，列表中显示其快捷键。
-    pub(crate) fn action(self) -> Option<Action> {
-        Some(match self {
-            Slash::Heading(1) => Action::MarkdownHeading1,
-            Slash::Heading(2) => Action::MarkdownHeading2,
-            Slash::Heading(_) => Action::MarkdownHeading3,
-            Slash::Bullet => Action::MarkdownBulletList,
-            Slash::Ordered => Action::MarkdownOrderedList,
-            Slash::Quote => Action::MarkdownQuote,
-            Slash::Code => Action::MarkdownCodeBlock,
-            Slash::Math => Action::MarkdownMathBlock,
-            Slash::Table => Action::MarkdownTable,
-            Slash::Image => Action::MarkdownImage,
-            Slash::Link => Action::MarkdownLink,
-            _ => return None,
-        })
+    /// 是否属于顶部快捷网格的 10 项常用块命令。
+    pub(crate) fn is_quick(self) -> bool {
+        matches!(
+            self,
+            Slash::Heading(1..=5)
+                | Slash::Ordered
+                | Slash::Bullet
+                | Slash::Task
+                | Slash::Code
+                | Slash::Quote
+        )
     }
 
     /// 返回整行改成这一种时的记号和对应的段落种类；不是这类命令时为 `None`。
@@ -280,9 +288,12 @@ impl App {
         };
         let mut hits: Vec<Slash> = ALL.into_iter().filter(matches).collect();
         if query.is_empty() {
+            // 前 10 项固定在顶部快捷网格，不参与最近使用重排，仅对后续纵向列表项按最近使用排序。
             let recent = &self.preview.markdown.suggest.recent;
             let rank = |c: &Slash| recent.iter().position(|r| r == c).unwrap_or(RECENT);
-            hits.sort_by_key(rank);
+            if hits.len() > QUICK_COUNT {
+                hits[QUICK_COUNT..].sort_by_key(rank);
+            }
         } else {
             hits.sort_by_key(|c| !starts(c));
         }
@@ -304,10 +315,12 @@ impl App {
             return;
         };
         let content = line_text(rope, line);
-        let recent = &mut self.preview.markdown.suggest.recent;
-        recent.retain(|c| *c != command);
-        recent.insert(0, command);
-        recent.truncate(RECENT);
+        if !command.is_quick() {
+            let recent = &mut self.preview.markdown.suggest.recent;
+            recent.retain(|c| *c != command);
+            recent.insert(0, command);
+            recent.truncate(RECENT);
+        }
         if let Some((mark, kind)) = command.line() {
             // 空行写入记号；有文字的行按段落命令改写。
             match content.trim().is_empty() {

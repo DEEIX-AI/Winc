@@ -5,6 +5,7 @@
 mod auto_pairs;
 mod fields;
 mod proxy;
+mod remote_host;
 mod transfer;
 
 use std::collections::BTreeMap;
@@ -16,6 +17,7 @@ use fields::*;
 use winc_i18n::{LocaleChoice, t};
 
 pub use auto_pairs::{AutoPair, AutoPairs};
+pub use remote_host::RemoteHost;
 pub use transfer::{Imported, export_config, import_config};
 
 /// [`Config::format_commands`]、[`Config::fix_commands`] 中表示这种语言不用工具的值，配置文件中
@@ -371,6 +373,10 @@ pub struct Config {
     /// 远端的文件在这些目录之内时，「在文件管理器中显示」「用默认应用打开」改为对本机上
     /// 对应的位置执行；默认没有。键已规范：路径中没有空段、`.` 和 `..`。
     pub remote_local_folders: BTreeMap<String, String>,
+    /// 远端的仓库没有设置提交者的姓名或邮箱时，是否用本机 Git 配置中的补上，默认为否。
+    pub remote_git_identity: Option<bool>,
+    /// 各台远端主机的设置，键是连接时输入的主机写法，见 [`RemoteHost`]。
+    pub remote_hosts: BTreeMap<String, RemoteHost>,
     /// 键位方案：`idea`、`vscode` 或 `eclipse`；没写时用 `idea`。
     pub keymap: Option<String>,
     /// 改过的快捷键：命令名 → 按键写法的数组，空数组表示不设快捷键。

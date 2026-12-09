@@ -94,6 +94,10 @@ pub(super) struct Original {
     /// 发现外部修改时文件已经改变，`Original` 里只剩当时的行索引。`grow` 用这份记录确认
     /// 原有的末尾没有变动；重新读取文件得到的已是修改后的内容，无法用于比较。
     pub(super) tail: Vec<u8>,
+    /// 最近换算过的字符位置：字符偏移到（字节偏移，所在行号），见 [`MEMO_CAP`]。
+    ///
+    /// 原文的内容不变，这些位置就一直有效：末尾追加的内容不改变已有字符的位置。
+    memo: Mutex<std::collections::BTreeMap<u64, (u64, u64)>>,
 }
 
 /// 一段内容的扫描结果。
@@ -128,8 +132,18 @@ impl Original {
             checkpoints: self.checkpoints.clone(),
             marks: self.marks.clone(),
             tail: self.tail.clone(),
+            memo: Mutex::default(),
             ..*self
         })
+    }
+
+    /// 记下第 `char` 个字符在（字节偏移 `byte`，所在行号 `line`）。
+    fn remember(&self, char: u64, byte: u64, line: u64) {
+        let mut memo = self.memo.lock().unwrap_or_else(PoisonError::into_inner);
+        if memo.len() >= MEMO_CAP {
+            memo.clear();
+        }
+        memo.insert(char, (byte, line));
     }
 
     /// 原文实际所在的文件：远端的原文是远端的文件，否则是 `file`。
@@ -174,6 +188,7 @@ impl Original {
             crlf: false,
             longest_line: 0,
             tail: Vec::new(),
+            memo: Mutex::default(),
         };
         original.index(workers, progress)?;
         Ok(original)
@@ -306,28 +321,37 @@ impl Original {
         {
             at = mark;
         }
+        // 记住的位置比检查点更近时从它开始；每帧换算同样的位置，往往正好命中。
+        let near = (self.memo.lock().unwrap_or_else(PoisonError::into_inner))
+            .range(..=char)
+            .next_back()
+            .map(|(&char, &(byte, line))| Checkpoint { line, byte, char });
+        if let Some(near) = near.filter(|near| near.byte > at.byte) {
+            at = near;
+        }
         let mut buf = [0u8; PROBE];
 
         while at.char < char {
-            let chunk = self.read_aligned(at.byte, &mut buf);
+            let need = usize::try_from(char - at.char).unwrap_or(usize::MAX);
+            // 目标通常离检查点不远：只读装得下这些字符的字节，不必读满整块再校验。
+            let want = need.saturating_mul(4).clamp(MIN_LOCATE_READ, PROBE);
+            let chunk = self.read_aligned(at.byte, &mut buf[..want]);
 
             if chunk.is_empty() {
                 break;
             }
 
-            let need = (char - at.char) as usize;
-            let chars = char_count(chunk) as usize;
-            let take = if chars > need {
-                byte_of_char(chunk, need)
-            } else {
-                chunk.len()
-            };
+            let (take, chars) = take_chars(chunk, need);
 
             at.line += memchr::memchr_iter(b'\n', &chunk[..take]).count() as u64;
-            at.char += need.min(chars) as u64;
+            at.char += chars as u64;
             at.byte += take as u64;
         }
 
+        // 文件被截短而没有到达目标时，位置不可靠，不记。
+        if at.char == char {
+            self.remember(char, at.byte, at.line);
+        }
         (at.byte, at.line)
     }
 }

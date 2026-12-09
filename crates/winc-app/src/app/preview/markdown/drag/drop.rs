@@ -134,7 +134,7 @@ impl App {
     }
 
     /// 检查当前文档是否可由拖动或插入块改写；只读或超过编辑上限时在状态栏提示并返回 `false`。
-    pub(super) fn check_markdown_editable(&mut self) -> bool {
+    pub(in crate::app::preview::markdown) fn check_markdown_editable(&mut self) -> bool {
         let Some(doc) = self.editor.active() else {
             return false;
         };

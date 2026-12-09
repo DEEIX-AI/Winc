@@ -245,9 +245,15 @@ fn draw_nav_row(
 fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let p = &*app.palette;
     let header = layout.header;
-    let x = header.x + SETTINGS_PAD;
-    let title = t!("settings-title");
-    let x = ui_text(frame, app, x, header, title, p.text_muted, header);
+    let x = ui_text(
+        frame,
+        app,
+        header.x + SETTINGS_PAD,
+        header,
+        t!("settings-title"),
+        p.text_muted,
+        header,
+    );
     let arrow = (x + 10.0, header.y + header.h / 2.0);
     icons::chevron(frame, arrow, 6.5, Direction::Right, p.text_dim, header);
     let page = if layout.searching {
@@ -459,6 +465,7 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                     Some(shell) => (shell.name, false),
                     None => (t!("settings-terminal-shell-default").to_owned(), false),
                 },
+                None if row.setting == Setting::HostShell => (app.host_shell_text(), false),
                 None => (t!("format-tool-auto").to_owned(), false),
             };
             let hovered = app.settings.hover == Some(SettingsPart::Field(row.setting));
@@ -863,7 +870,12 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
             (None, t!("settings-command-placeholder"))
         }
         Setting::LspCommand(..) => (None, t!("settings-lsp-command-placeholder")),
-        Setting::TerminalShell => (None, t!("settings-terminal-shell-placeholder")),
+        Setting::TerminalShell | Setting::HostShell => {
+            (None, t!("settings-terminal-shell-placeholder"))
+        }
+        Setting::HostServerDir => (app.host_value(row.setting), "~/.winc-server"),
+        Setting::HostEnv(_) => (app.host_value(row.setting), ""),
+        Setting::AddHostEnv => (None, t!("settings-host-env-placeholder")),
         Setting::Proxy => (None, t!("settings-proxy-placeholder")),
         Setting::AiHeader(name) => (app.config.ai_headers.get(name).cloned(), ""),
         Setting::AddAiHeader => (None, t!("settings-ai-header-placeholder")),

@@ -1,12 +1,7 @@
 //! 「AI」页的请求头：每个请求头一行，右侧填写值；末尾的「添加请求头…」按「名称: 值」添加。
 
-use std::sync::{Mutex, PoisonError};
-
 use super::*;
-
-/// 列出过的请求头名称。设置项只保存 `&'static str`，同一名称只保留一份，数量以用户填写过的
-/// 名称为限。
-static NAMES: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+use crate::layout::kept;
 
 impl App {
     /// 按配置重新列出请求头：打开设置、配置文件改动和提交请求头之后调用。
@@ -69,15 +64,4 @@ impl App {
         self.settings_scroll_into_view();
         self.request_redraw();
     }
-}
-
-/// 返回与 `name` 相同、在程序运行期间一直有效的名称。
-fn kept(name: &str) -> &'static str {
-    let mut names = NAMES.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(&known) = names.iter().find(|&&known| known == name) {
-        return known;
-    }
-    let known: &'static str = name.to_owned().leak();
-    names.push(known);
-    known
 }

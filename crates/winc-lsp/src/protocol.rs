@@ -118,6 +118,10 @@ pub struct LogMessage {
 /// 服务器取消请求时使用的协议错误码（`ServerCancelled`）。
 pub const SERVER_CANCELLED: i32 = -32802;
 
+/// 服务器因文本刚修改或项目刚加载完而拒绝请求时使用的协议错误码（`ContentModified`）：之后
+/// 重新发出同样的请求通常就能得到结果。
+pub const CONTENT_MODIFIED: i32 = -32801;
+
 /// 服务器拒绝请求时返回的信息。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RpcError {

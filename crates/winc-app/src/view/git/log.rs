@@ -826,6 +826,11 @@ fn draw_list(
         }
         hits.push((band.intersect(list), LogTarget::Row(i)));
     }
+    // 重新读取超过 `LOADING_DELAY` 仍未返回时，重取之前的提交按 `STALE_ALPHA` 淡化（盖一层底色），
+    // 与标题栏的「正在刷新」一起表明它们不是新条件下的结果。
+    if view.stale && !app.log_list_quiet() {
+        frame.rect(list, p.editor_bg.alpha(1.0 - STALE_ALPHA));
+    }
 
     // 详情栏收起时不画分隔线，在列表下方时画一道横线且不可拖动。
     if parts.details.w > 0.0 && parts.details.h > 0.0 {

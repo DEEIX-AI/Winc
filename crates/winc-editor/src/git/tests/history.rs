@@ -484,6 +484,19 @@ fn log_filter_also_finds_a_commit_by_its_hash() {
         subjects(&first[..7], 1),
         ["x0", &format!("revert {}", &first[..7])]
     );
+    // 先取出按提交号找到的提交：之后的批里不再重复它，只剩说明里含该提交号的提交。
+    let query = LogQuery {
+        text: first[..7].to_owned(),
+        ..LogQuery::default()
+    };
+    let mut stream = git.log_stream(&root, &query).unwrap();
+    assert_eq!(
+        stream.take_pinned().map(|c| c.subject).as_deref(),
+        Some("x0")
+    );
+    let rest = stream.next(10).unwrap();
+    let rest: Vec<_> = rest.iter().map(|c| c.subject.as_str()).collect();
+    assert_eq!(rest, [format!("revert {}", &first[..7])]);
     // 不形如提交号、或无法解析的文字仍按提交说明查找。
     // 无法解析的提交号取 40 位：没有提交以它开头，7 位提交号的提交说明里也不含这 40 位。
     assert_eq!(subjects("x3", 10), ["x3"]);

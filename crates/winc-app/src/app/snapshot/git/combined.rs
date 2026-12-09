@@ -221,6 +221,48 @@ fn diff_commands_act_on_the_combined_tab() {
     assert_eq!(text.lines().nth(5), Some("let value_5 = 5;"));
 }
 
+/// 绑定了命令的中键、侧键在差异上也运行，与键盘相同：「未提交的更改」中作用于整个标签，按下处的
+/// 那一段先成为当前段，如跨文件跳到下一个文件。
+#[test]
+fn bound_mouse_buttons_run_over_the_diffs() {
+    use crate::keymap::{self, Custom, KeyCode, Mods, Preset, Stroke};
+    let Some((mut app, root)) = git_app("git-combined-mouse", true) else {
+        return;
+    };
+    add_big_files(&root);
+    app.git_refresh();
+    let stroke = |key| Stroke {
+        key,
+        mods: Mods::NONE,
+    };
+    let mut custom = Custom::default();
+    let step = vec![(stroke(KeyCode::MouseForward), None)];
+    custom.set(Action::NextDiffFile, step);
+    let layout = vec![(stroke(KeyCode::MouseMiddle), None)];
+    custom.set(Action::ToggleDiffLayout, layout);
+    keymap::install(Preset::Idea, &custom);
+    let press = |app: &mut App, button, (x, y): (f32, f32)| {
+        app.on_mouse_move(x, y);
+        app.on_mouse_down(button);
+        app.on_mouse_up(button);
+        paint(app);
+    };
+
+    assert!(app.run_action(Action::GitShowAllChanges));
+    paint(&mut app);
+    let i = section_of(&app, "src/big_0.rs");
+    app.set_active_scroll(app.combined_starts()[i] + 10.0);
+    paint(&mut app);
+    let body = app.combined_parts().body;
+    let at = (body.x + body.w * 0.75, body.y + body.h / 2.0);
+    press(&mut app, MouseButton::Forward, at);
+    assert_eq!(app.combined_tab().unwrap().current, Some(i + 1));
+    let unified = view(&app, i).is_unified();
+    press(&mut app, MouseButton::Middle, at);
+    assert_eq!(view(&app, i).is_unified(), !unified);
+    keymap::install(Preset::Idea, &Custom::default());
+}
+
 /// 第 `i` 段的差异（借用 `app` 的另一份写法，方便在可变借用之后再取）。
 fn view_of(app: &App, i: usize) -> &winc_editor::diff_view::DiffView {
     view(app, i)

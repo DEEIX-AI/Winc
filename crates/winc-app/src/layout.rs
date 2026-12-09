@@ -53,8 +53,10 @@ pub struct Layout {
     pub sidebar_button: Rect,
     /// 编辑区卡片顶部的顶栏。
     pub top_bar: Rect,
-    /// 顶栏右端的窗口按钮（最小化、最大化、关闭），由应用绘制标题栏时才有，否则为空矩形；由
+    /// 顶栏左端的窗口按钮：跟随桌面设置放在左边时才有（见 `crate::gnome`），否则为空矩形；由
     /// `App::relayout` 放置。
+    pub controls_left: Rect,
+    /// 顶栏右端的窗口按钮，由应用绘制标题栏时才有，否则为空矩形；由 `App::relayout` 放置。
     pub controls: Rect,
     /// 顶栏中放置标签和新建按钮的区域。
     pub tabs: Rect,
@@ -119,6 +121,7 @@ impl Layout {
     /// - `picker_rows`：快速打开面板的结果行数，0 为关闭。
     /// - `gutter_width`：行号栏的宽度。
     /// - `status_height`：窗口底部留给状态栏的高度。
+    /// - `left_end`：应用在顶栏左端绘制的窗口按钮的右端，左端没有按钮时为 0。
     #[allow(clippy::too_many_arguments)]
     pub fn compute(
         width: f32,
@@ -129,6 +132,7 @@ impl Layout {
         picker_rows: usize,
         gutter_width: f32,
         status_height: f32,
+        left_end: f32,
     ) -> Layout {
         let window = Rect::new(0.0, 0.0, width, height);
         let status = Rect::new(0.0, height - status_height, width, status_height);
@@ -136,8 +140,10 @@ impl Layout {
 
         // 取整：拖动分隔条时宽度来自鼠标位置，可能是小数。`visible_w` 已取整；若 `full_w` 不取整，
         // 两者的小数差会计入侧栏起点，拖动时整个侧栏随鼠标左右抖动。
+        let min_w = min_panel_width(left_end);
         let full_w = panel_width
-            .min((width - 320.0).max(MIN_PANEL_WIDTH))
+            .max(min_w)
+            .min((width - 320.0).max(min_w))
             .round();
         let visible_w = (full_w * shown.clamp(0.0, 1.0)).round();
         let side_x = visible_w - full_w;
@@ -172,7 +178,7 @@ impl Layout {
         // 侧栏展开时开关右边是视图切换图标（`view_tabs`）。
         let button_y = m + (TOP_BAR - BUTTON) / 2.0;
         let sidebar_button = Rect::new(
-            first_button_x(icons::SIDEBAR_WIDTH),
+            first_button_x(icons::SIDEBAR_WIDTH, left_end),
             button_y,
             BUTTON,
             BUTTON,
@@ -228,6 +234,7 @@ impl Layout {
             sidebar_button,
             top_bar,
             controls: Rect::default(),
+            controls_left: Rect::default(),
             tabs,
             preview: Rect::default(),
             browser: Rect::default(),

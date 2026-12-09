@@ -100,11 +100,13 @@ impl App {
     /// 服务器另占末尾一行。不访问磁盘。
     pub(in crate::app) fn refresh_lsp_rows(&mut self) {
         let checks = &self.lsp.checks;
-        let commands = &self.config.lsp_commands;
+        let host = self.workspace_host();
+        let host = host.as_ref().map(winc_backend::Target::as_str);
+        let config = &self.config;
         let old = std::mem::take(&mut self.settings.listed.lsp);
         let mut languages: Vec<&'static str> = (winc_syntax::languages().iter())
             .filter(|l| {
-                commands.contains_key(l.id)
+                config.lsp_command(l.id, host).is_some()
                     || checks.get(l.id, None).is_some_and(|c| c.program.is_ok())
                     || old.iter().any(|&(id, _)| id == l.id)
             })
@@ -114,7 +116,7 @@ impl App {
         let mut rows = Vec::new();
         for id in languages {
             // 关闭了服务器的语言（空列表）仍占一行，注明已关闭。
-            let count = commands.get(id).map_or(1, Vec::len);
+            let count = config.lsp_command(id, host).map_or(1, Vec::len);
             rows.extend((0..count.max(1)).map(|slot| (id, slot)));
             // 添加的服务器在选定之前保留为末尾的一行。
             if old.contains(&(id, count)) && count > 0 && self.lsp_primary_known(id) {
@@ -142,9 +144,12 @@ impl App {
         let builtin = (winc_syntax::languages().iter())
             .filter(|l| winc_lsp::auto_servers(l.id).next().is_some())
             .map(|l| (l.id, None));
-        let commands = &self.config.lsp_commands;
+        // 按打开的目录所在主机上生效的命令检查（主机的设置优先于全局的设置）。
+        let host = self.workspace_host();
+        let host = host.as_ref().map(winc_backend::Target::as_str);
+        let config = &self.config;
         let listed = (self.settings.listed.lsp.iter())
-            .map(|&(id, slot)| (id, configured(commands, id, slot).cloned()));
+            .map(|&(id, slot)| (id, configured(config.lsp_command(id, host), slot).cloned()));
         let checks = &mut self.lsp.checks;
         let wanted: Vec<CheckKey> = builtin
             .chain(listed)
@@ -210,14 +215,14 @@ impl App {
     /// 语言 `id` 的主服务器是否已确定：配置了命令，或内置服务器已找到。只有此时可以添加同时
     /// 运行的服务器。
     fn lsp_primary_known(&self, id: &'static str) -> bool {
-        self.config.lsp_commands.contains_key(id)
+        self.lsp_commands_for(id).is_some()
             || (self.lsp.checks.get(id, None)).is_some_and(|check| check.program.is_ok())
     }
 
     /// 返回语言 `id` 第 `slot` 个服务器使用的内置服务器：配置的命令为某个内置服务器时为该
     /// 服务器，其他命令为 `None`；主服务器未配置时见 [`App::lsp_default_server`]。
     fn lsp_server_of(&self, id: &'static str, slot: usize) -> Option<&'static Server> {
-        match configured(&self.config.lsp_commands, id, slot) {
+        match configured(self.lsp_commands_for(id), slot) {
             Some(command) => winc_lsp::server_with_command(id, command),
             None if slot == 0 && !self.lsp_off(id) => self.lsp_default_server(id),
             None => None,
@@ -239,7 +244,7 @@ impl App {
                 removal: None,
             };
         }
-        let configured = configured(&self.config.lsp_commands, id, slot);
+        let configured = configured(self.lsp_commands_for(id), slot);
         let server = self.lsp_server_of(id, slot);
         let tool = match (configured, server) {
             (_, Some(server)) => server.name,
@@ -268,7 +273,7 @@ impl App {
 
     /// 返回语言 `id` 第 `slot` 个服务器菜单的最后一项：唯一的服务器为「停用」，其余为「移除」。
     fn lsp_removal(&self, id: &'static str, slot: usize) -> MenuCommand {
-        let alone = (self.config.lsp_commands.get(id)).is_none_or(|list| list.len() <= 1);
+        let alone = self.lsp_commands_for(id).is_none_or(|list| list.len() <= 1);
         match slot == 0 && alone && self.lsp_primary_known(id) {
             true => MenuCommand::ToolDisable,
             false => MenuCommand::ToolRemove,
@@ -276,12 +281,13 @@ impl App {
     }
 
     /// 返回语言 `id` 第 `slot` 个服务器的菜单：内置服务器、「自定义命令…」。主服务器配置了命令或
-    /// 已关闭时有「恢复默认」，已确定且未关闭时有「添加服务器…」。可以移除时最后一项是「移除」。
+    /// 已关闭时有「恢复默认」，已确定且未关闭时有「添加服务器…」。打开的目录所在主机写了这种语言
+    /// 的命令时有「使用全局设置」。可以移除时最后一项是「移除」。
     pub(in crate::app) fn lsp_server_menu(&self, id: &'static str, slot: usize) -> Vec<MenuEntry> {
         let servers = (SERVERS.iter().enumerate())
             .filter(|(_, server)| server.languages.contains(&id))
             .map(|(i, _)| MenuEntry::Item(MenuCommand::LspServerChoice(i), true));
-        let configured = configured(&self.config.lsp_commands, id, slot).is_some();
+        let configured = configured(self.lsp_commands_for(id), slot).is_some();
         let setting = Setting::LspCommand(id, slot);
         let removal = (self.settings.tool_row(setting)).and_then(|r| r.removal);
         let (primary, off) = (slot == 0, self.lsp_off(id));
@@ -292,6 +298,8 @@ impl App {
             editable.then_some(MenuCommand::LspServerSettings),
             (primary && (configured || off)).then_some(MenuCommand::LspDefault),
             (primary && !off && self.lsp_primary_known(id)).then_some(MenuCommand::LspAddServer),
+            self.host_overrides(true, id)
+                .then_some(MenuCommand::HostUseGlobal),
             removal,
         ]
         .into_iter()
@@ -324,7 +332,7 @@ impl App {
         match command {
             MenuCommand::LspServerChoice(i) => server.is_some() && SERVERS.get(i) == server,
             MenuCommand::ToolCustom => {
-                server.is_none() && configured(&self.config.lsp_commands, id, slot).is_some()
+                server.is_none() && configured(self.lsp_commands_for(id), slot).is_some()
             }
             _ => false,
         }
@@ -375,6 +383,7 @@ impl App {
             }
             MenuCommand::LspAddServer => self.settings_add_lsp_server(id),
             MenuCommand::LspServerSettings => self.settings_edit_lsp_server(id, slot),
+            MenuCommand::HostUseGlobal => self.settings_use_global_lsp(id),
             MenuCommand::ToolRemove if slot > 0 => self.settings_remove_lsp_server(id, slot),
             MenuCommand::ToolRemove | MenuCommand::ToolDisable if self.lsp_primary_known(id) => {
                 self.settings_remove_lsp_primary(id);
@@ -390,7 +399,7 @@ impl App {
         if self.lsp_off(id) {
             return None;
         }
-        let configured = configured(&self.config.lsp_commands, id, slot);
+        let configured = configured(self.lsp_commands_for(id), slot);
         let check = self.lsp.checks.get(id, configured);
         let program = check.and_then(|check| check.program.as_ref().ok());
         (program.map(|program| super::configured::server_name(program))).or_else(|| {
@@ -457,7 +466,7 @@ impl App {
         self.settings.error = None;
         self.focus = Focus::Settings;
         let default = self.lsp_default_server(id).map(Server::command_line);
-        let mut list = match self.config.lsp_commands.get(id) {
+        let mut list = match self.lsp_commands_for(id) {
             Some(list) => list.clone(),
             None => default.iter().cloned().collect(),
         };
@@ -484,15 +493,9 @@ impl App {
                 kept.push(command);
             }
         }
-        let commands = &mut self.config.lsp_commands;
-        let changed = if kept.is_empty() || (kept.len() == 1 && kept.first() == default.as_ref()) {
-            commands.remove(id).is_some()
-        } else {
-            commands.insert(id.to_owned(), kept.clone()) != Some(kept)
-        };
-        if changed {
-            self.save_config();
-        }
+        let fallback = self.lsp_fallback(id, default);
+        let written = (!kept.is_empty() && Some(&kept) != fallback.as_ref()).then_some(kept);
+        self.write_lsp_commands(id, written);
         self.refresh_lsp_rows();
         self.request_redraw();
     }
@@ -523,7 +526,7 @@ impl App {
 
     /// 为语言 `id` 添加一个同时运行的服务器：在末尾加一行并弹出它的菜单。
     fn settings_add_lsp_server(&mut self, id: &'static str) {
-        let slot = self.config.lsp_commands.get(id).map_or(1, Vec::len);
+        let slot = self.lsp_commands_for(id).map_or(1, Vec::len);
         if !self.settings.listed.lsp.contains(&(id, slot)) {
             self.settings.listed.lsp.push((id, slot));
             self.refresh_lsp_rows();
@@ -548,7 +551,7 @@ impl App {
     /// （配置为空列表），这一行注明已关闭，在它的菜单中选择服务器或「恢复默认」即可恢复。
     fn settings_remove_lsp_primary(&mut self, id: &'static str) {
         let default = self.lsp_default_server(id).map(Server::command_line);
-        let list = match self.config.lsp_commands.get(id) {
+        let list = match self.lsp_commands_for(id) {
             Some(list) => list.clone(),
             None => default.iter().cloned().collect(),
         };
@@ -560,16 +563,11 @@ impl App {
             self.settings_forget_row(Setting::LspCommand(id, last));
             self.settings.listed.lsp.retain(|&row| row != (id, last));
         }
-        let commands = &mut self.config.lsp_commands;
-        // 剩下的只有不配置时就会使用的服务器时不写配置，与选择该服务器相同。
-        if rest.len() == 1 && rest.first() == default.as_ref() {
-            commands.remove(id);
-        } else {
-            commands.insert(id.to_owned(), rest);
-        }
+        // 剩下的与不写配置时所用的服务器相同时不写配置，与选择该服务器相同。
+        let fallback = self.lsp_fallback(id, default);
+        self.write_lsp_commands(id, (Some(&rest) != fallback.as_ref()).then_some(rest));
         self.settings.selected = Setting::LspCommand(id, 0);
         self.focus = Focus::Settings;
-        self.save_config();
         self.refresh_lsp_rows();
         // 已打开的这种语言的文件随即与不再使用的服务器解除关联。
         self.lsp_documents_changed();
@@ -598,6 +596,56 @@ impl App {
         self.request_redraw();
     }
 
+    /// 返回不写语言 `id` 的服务器命令时所用的命令：打开的目录在远端主机上时为全局的设置，否则
+    /// （或全局没有写时）为内置的服务器 `default`。没有时返回 `None`。
+    fn lsp_fallback(&self, id: &str, default: Option<String>) -> Option<Vec<String>> {
+        let global = (self.settings.listed.remote_host).and(self.config.lsp_commands.get(id));
+        global
+            .cloned()
+            .or_else(|| default.map(|default| vec![default]))
+    }
+
+    /// 把语言 `id` 的服务器命令写成 `commands`，`None` 表示去掉这一项，改变时写回配置。
+    ///
+    /// 打开的目录在远端主机上时写入这台主机的 `lspCommands`，去掉后改用全局的设置，否则写入
+    /// 全局的 `lsp.commands`。
+    fn write_lsp_commands(&mut self, id: &str, commands: Option<Vec<String>>) {
+        if self.settings.listed.remote_host.is_some() {
+            self.update_host(|host| {
+                match commands {
+                    Some(commands) => host.lsp_commands.insert(id.to_owned(), commands),
+                    None => host.lsp_commands.remove(id),
+                };
+            });
+            return;
+        }
+        let global = &mut self.config.lsp_commands;
+        let changed = match commands {
+            Some(commands) => global.insert(id.to_owned(), commands.clone()) != Some(commands),
+            None => global.remove(id).is_some(),
+        };
+        if changed {
+            self.save_config();
+        }
+    }
+
+    /// 去掉打开的目录所在主机为语言 `id` 写的服务器命令（服务器菜单中的「使用全局设置」），这种
+    /// 语言改用全局的设置。原来多出的各行不再列出。
+    fn settings_use_global_lsp(&mut self, id: &'static str) {
+        let count = self.lsp_commands_for(id).map_or(1, Vec::len);
+        self.write_lsp_commands(id, None);
+        let kept = self.lsp_commands_for(id).map_or(1, Vec::len).max(1);
+        for slot in kept..count.max(1) {
+            self.settings_forget_row(Setting::LspCommand(id, slot));
+        }
+        (self.settings.listed.lsp).retain(|&(row, slot)| row != id || slot < kept);
+        self.settings.selected = Setting::LspCommand(id, 0);
+        self.focus = Focus::Settings;
+        self.refresh_lsp_rows();
+        self.lsp_documents_changed();
+        self.request_redraw();
+    }
+
     /// 结束一行上的编辑和错误提示，用于移除这一行之前。
     fn settings_forget_row(&mut self, setting: Setting) {
         if matches!(&self.settings.editing, Some((s, _)) if *s == setting) {
@@ -609,13 +657,9 @@ impl App {
     }
 }
 
-/// 返回语言 `id` 第 `slot` 个服务器配置的命令；未配置时为 `None`。
-fn configured<'a>(
-    commands: &'a std::collections::BTreeMap<String, Vec<String>>,
-    id: &str,
-    slot: usize,
-) -> Option<&'a String> {
-    commands.get(id)?.get(slot)
+/// 返回一种语言的服务器命令 `commands` 中第 `slot` 个，未配置时为 `None`。
+fn configured(commands: Option<&Vec<String>>, slot: usize) -> Option<&String> {
+    commands?.get(slot)
 }
 
 /// 返回检查结果 `check` 在名称下方的说明和提醒。

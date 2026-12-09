@@ -1,7 +1,6 @@
 language properties
 name Properties
 extensions properties
-files Cargo.lock Pipfile poetry.lock uv.lock pdm.lock
 comment line "#"
 comment line "!"
 indent-unit "  "

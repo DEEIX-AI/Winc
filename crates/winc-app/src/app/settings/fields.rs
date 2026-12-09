@@ -13,13 +13,10 @@ impl App {
         self.settings_leave_field();
 
         let current = match tool_setting(setting) {
-            Some((task, id)) => task_commands(&self.config, task).get(id).cloned(),
-            None if let Setting::LspCommand(id, slot) = setting => self
-                .config
-                .lsp_commands
-                .get(id)
-                .and_then(|list| list.get(slot))
-                .cloned(),
+            Some((task, id)) => self.user_command(task, id),
+            None if let Setting::LspCommand(id, slot) = setting => {
+                (self.lsp_commands_for(id)).and_then(|list| list.get(slot).cloned())
+            }
             None if setting == Setting::TerminalShell => self.config.terminal_shell.clone(),
             None if setting == Setting::Proxy => self.config.network_proxy.clone(),
             None if setting == Setting::GitPath => self.config.git_path.clone(),
@@ -28,6 +25,7 @@ impl App {
             None if setting == Setting::FilesExclude => exclude_text(&self.config.files_exclude),
             None if setting.is_plain_text() => plain_text(&mut self.config, setting).clone(),
             None if setting.is_ai_header() => self.ai_header_value(setting),
+            None if setting.is_host_setting() => self.host_value(setting),
             None => self.font_setting(setting).clone(),
         };
         // 输入密钥时同样以圆点代替明文。
@@ -151,6 +149,7 @@ impl App {
             None if setting == Setting::EditorRulers => self.settings_commit_rulers(value),
             None if setting == Setting::FilesExclude => self.settings_commit_exclude(value),
             None if setting.is_ai_header() => self.settings_commit_ai_header(setting, value),
+            None if setting.is_host_setting() => self.settings_commit_host(setting, value),
             None if setting.is_plain_text() => {
                 self.settings.editing = None;
                 self.settings.editing_original = None;
@@ -169,24 +168,34 @@ impl App {
 
     /// 提交格式化（修复）命令并写回配置；`command` 为 `None`（清空）表示自动选择。
     ///
-    /// 命令对应的程序找不到时同样保存（工具可能只装在其他项目里，或稍后才安装），
-    /// 提醒显示在名字下方。
+    /// 打开的目录在远端主机上时格式化命令写入这台主机的 `formatCommands`，清空即去掉主机的这一
+    /// 项，改用全局的设置。命令对应的程序找不到时同样保存（工具可能只装在其他项目里，或稍后才
+    /// 安装），提醒显示在名字下方。
     pub(super) fn settings_commit_command(
         &mut self,
         task: Task,
         id: &'static str,
         command: Option<String>,
     ) {
-        let commands = task_commands_mut(&mut self.config, task);
-        match command {
-            Some(command) => commands.insert(id.to_owned(), command),
-            None => commands.remove(id),
-        };
         self.settings.editing = None;
         self.settings.editing_original = None;
         self.settings.error = None;
         self.focus = Focus::Settings;
-        self.save_config();
+        if task == Task::Format && self.settings.listed.remote_host.is_some() {
+            self.update_host(|host| {
+                match command {
+                    Some(command) => host.format_commands.insert(id.to_owned(), command),
+                    None => host.format_commands.remove(id),
+                };
+            });
+        } else {
+            let commands = task_commands_mut(&mut self.config, task);
+            match command {
+                Some(command) => commands.insert(id.to_owned(), command),
+                None => commands.remove(id),
+            };
+            self.save_config();
+        }
         self.refresh_format_rows(false);
         self.request_redraw();
     }

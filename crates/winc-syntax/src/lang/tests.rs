@@ -230,6 +230,22 @@ fn detects_common_languages_and_names() {
         ("CMakeLists.txt", "CMake"),
         ("main.tf", "HCL"),
         ("a.proto", "Protocol Buffers"),
+        ("a.asm", "Assembly"),
+        ("a.vert", "GLSL"),
+        ("a.hlsl", "HLSL"),
+        ("a.wgsl", "WGSL"),
+        ("a.sol", "Solidity"),
+        ("Justfile", "Justfile"),
+        (".vimrc", "Vim Script"),
+        ("nginx.conf", "Nginx"),
+        ("a.prisma", "Prisma"),
+        ("a.j2", "Jinja"),
+        ("a.mdx", "MDX"),
+        ("a.rst", "reStructuredText"),
+        ("a.rest", "HTTP"),
+        (".gitattributes", "Git Attributes"),
+        ("CODEOWNERS", "CODEOWNERS"),
+        (".gitignore", "Ignore"),
         ("schema.graphql", "GraphQL"),
         ("flake.nix", "Nix"),
         ("App.svelte", "Svelte"),
@@ -413,4 +429,19 @@ fn every_language_names_a_file_of_its_own() {
     assert_eq!(named("untitled.html"), "untitled.html");
     // 纯文本不对应某种文件。
     assert_eq!(detect("").file_name("untitled"), None);
+}
+
+/// 同一个扩展名或文件名只属于一种语言，否则先排到的语言悄悄占用它。
+#[test]
+fn no_extension_or_file_name_is_claimed_twice() {
+    let mut claimed = std::collections::BTreeMap::new();
+    for language in languages() {
+        let keys = language.extensions.iter().chain(language.file_names);
+        for key in keys.map(|key| key.to_ascii_lowercase()) {
+            let other = claimed.insert(key.clone(), language.id);
+            if let Some(other) = other.filter(|&other| other != language.id) {
+                panic!("「{key}」同时属于 {other} 和 {}", language.id);
+            }
+        }
+    }
 }

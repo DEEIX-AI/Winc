@@ -10,6 +10,8 @@ mod commit;
 mod discover;
 pub(super) mod fixtures;
 mod history;
+#[cfg(unix)]
+mod identity;
 mod locate;
 mod pathspec;
 mod pending;

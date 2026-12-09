@@ -42,7 +42,7 @@ pub(super) fn read_servers(
 }
 
 /// 值都是字符串的对象转成映射；不是这样的对象时返回 `None`。
-fn string_map(value: &Json) -> Option<BTreeMap<String, String>> {
+pub(super) fn string_map(value: &Json) -> Option<BTreeMap<String, String>> {
     (value.as_object()?.iter())
         .map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
         .collect()

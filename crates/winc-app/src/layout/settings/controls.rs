@@ -14,6 +14,8 @@ impl Setting {
                 | Setting::EditorRulers
                 | Setting::FilesExclude
                 | Setting::AiHeader(_)
+                | Setting::HostServerDir
+                | Setting::HostEnv(_)
         ) || self.is_ai_text()
             || self.is_markdown_image()
     }
@@ -34,6 +36,15 @@ impl Setting {
     /// 是否为「请求头」一组中填写的一行：某个请求头，或「添加请求头…」。
     pub fn is_ai_header(self) -> bool {
         matches!(self, Setting::AiHeader(_) | Setting::AddAiHeader)
+    }
+
+    /// 是否为打开的目录所在主机的一项设置：默认 shell、服务程序的目录、某个环境变量，或「添加
+    /// 变量…」。
+    pub fn is_host_setting(self) -> bool {
+        matches!(
+            self,
+            Setting::HostShell | Setting::HostServerDir | Setting::HostEnv(_) | Setting::AddHostEnv
+        )
     }
 
     /// 是否为调用模型的一项文本设置：接口地址、模型名、推理强度或密钥。
@@ -150,6 +161,7 @@ impl Setting {
             | Setting::RemoteModule
             | Setting::LspModule
             | Setting::RemoteRememberPasswords
+            | Setting::RemoteGitIdentity
             | Setting::TerminalCursorBlinking
             | Setting::TerminalCopyOnSelect
             | Setting::TerminalConfirmClose
@@ -175,7 +187,10 @@ impl Setting {
             | Setting::AiModel
             | Setting::AiReasoningEffort
             | Setting::AiApiKey
-            | Setting::AiHeader(_) => SettingControl::Command,
+            | Setting::AiHeader(_)
+            | Setting::HostShell
+            | Setting::HostServerDir
+            | Setting::HostEnv(_) => SettingControl::Command,
             Setting::SkipOnSave
             | Setting::Language
             | Setting::BackgroundImage
@@ -212,6 +227,7 @@ impl Setting {
             | Setting::AddFixLanguage
             | Setting::AddLspLanguage
             | Setting::AddAiHeader
+            | Setting::AddHostEnv
             | Setting::NewTheme(_)
             | Setting::ImportTheme
             | Setting::SaveTheme
@@ -332,8 +348,10 @@ pub(super) fn segmented_width() -> f32 {
 /// 返回一行中控件的位置：靠右、垂直居中；主题缩略图占满控件区的高度。
 pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
     let (w, h) = match setting.control() {
-        // 「添加请求头…」输入时排在组内，换成与命令同宽的输入框。
-        SettingControl::Action if editing && setting == Setting::AddAiHeader => {
+        // 「添加请求头…」「添加变量…」输入时排在组内，换成与命令同宽的输入框。
+        SettingControl::Action
+            if editing && matches!(setting, Setting::AddAiHeader | Setting::AddHostEnv) =>
+        {
             (SETTINGS_COMMAND_W, SETTINGS_CONTROL_H)
         }
         // 整行都可点击。

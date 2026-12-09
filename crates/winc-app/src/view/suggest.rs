@@ -2,16 +2,22 @@
 //! 目录（按目录补全时只有名字），命令行为名字和快捷键，候选行为名称和类型；下方放不下时显示在
 //! 光标上方。语言服务器候选的说明卡片见 `doc`。
 
-use super::popup_menu::{MARGIN, ROW_INSET, band_ink};
+use super::popup_menu::{
+    GRID_CELL, GRID_GAP, GRID_PAD_X, GRID_PAD_Y, MARGIN, ROW_INSET, SEPARATOR, SEPARATOR_INSET,
+    band_ink, grid_height_for, grid_width,
+};
 use super::*;
+use crate::app::preview::markdown::slash::QUICK_COUNT;
 use crate::app::preview::markdown::suggest::Hit;
 use crate::app::preview::markdown::suggest::SUGGEST_VISIBLE;
-use crate::app::{MenuIcon, POPUP_PAD, ScrollArea};
+use crate::app::{GRID_COLS, MenuIcon, POPUP_PAD, ScrollArea};
 
 mod doc;
 
 /// 列表的最小、最大宽度（逻辑像素）。
 const WIDTH: (f32, f32) = (240.0, 420.0);
+/// 顶部快捷网格与下方列表之间分隔区域的高度（逻辑像素）。
+const QUICK_SEP: f32 = SEPARATOR;
 /// 每行的高度（逻辑像素）：比菜单的行高一些，带图标的各行之间留出间隙。
 const LIST_ROW: f32 = 28.0;
 /// 每行底色上下各缩进的距离（逻辑像素）：相邻两行的底色之间相隔两倍于此。
@@ -43,11 +49,14 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
     }
     let n = suggest.hits.len();
     let commands = matches!(suggest.hits.first(), Some(Hit::Command(_)));
+    let quick = suggest.quick_strip();
+    let list_offset = if quick { QUICK_COUNT } else { 0 };
+    let list_len = n - list_offset;
     let headings = matches!(suggest.hits.first(), Some(Hit::Heading(..)));
     let language = matches!(suggest.hits.first(), Some(Hit::LanguageServer(_)));
     let (size, small) = (app.fonts.ui, app.fonts.ui_small);
     let text_x = ROW_INSET + PAD + ICON + ICON_GAP;
-    let widest = (suggest.hits.iter())
+    let widest = (suggest.hits.iter().skip(list_offset))
         .map(|hit| {
             let (name, suffix, dir) = row_texts(hit);
             let dir = if dir.is_empty() {
@@ -63,12 +72,23 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
         })
         .fold(0.0, f32::max);
     let area = app.layout.editor;
+    let min_w = if quick { grid_width() } else { WIDTH.0 };
     let w = (text_x + widest + PAD + ROW_INSET)
-        .clamp(WIDTH.0, WIDTH.1)
+        .clamp(min_w, WIDTH.1)
         .min(area.w - 2.0 * MARGIN);
-    let shown = n.min(SUGGEST_VISIBLE);
-    let scrolls = n > shown;
-    let h = 2.0 * POPUP_PAD + shown as f32 * LIST_ROW;
+    let shown = list_len.min(SUGGEST_VISIBLE);
+    let scrolls = list_len > shown;
+    let grid_h = if quick {
+        grid_height_for(QUICK_COUNT)
+    } else {
+        0.0
+    };
+    let strip_h = if quick {
+        grid_h + if shown > 0 { QUICK_SEP } else { 0.0 }
+    } else {
+        0.0
+    };
+    let h = 2.0 * POPUP_PAD + strip_h + shown as f32 * LIST_ROW;
     let x = (caret.x - text_x)
         .min(area.right() - MARGIN - w)
         .max(area.x + MARGIN);
@@ -83,18 +103,74 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
     let p = &*palette;
     draw_card(frame, p, card, RADIUS_POPUP, p.popup_bg);
     let clip = card.inset(0.0, POPUP_PAD);
-    let first = app.preview.markdown.suggest.first.min(n - shown);
+    let first = app
+        .preview
+        .markdown
+        .suggest
+        .first
+        .min(list_len.saturating_sub(shown));
     app.preview.markdown.suggest.first = first;
     let app_ref = &*app;
     let suggest = &app_ref.preview.markdown.suggest;
     let selected = suggest.selected;
-    let mut hits = Vec::with_capacity(shown);
-    for (i, hit) in suggest.hits.iter().enumerate().skip(first).take(shown) {
-        let top = card.y + POPUP_PAD + (i - first) as f32 * LIST_ROW;
+    let mut hits = Vec::with_capacity(list_offset + shown);
+    let mut quick_tip: Option<(Rect, &'static str)> = None;
+    if quick {
+        let strip_top = card.y + POPUP_PAD;
+        let inner_w =
+            GRID_COLS as f32 * GRID_CELL.0 + (GRID_COLS.saturating_sub(1)) as f32 * GRID_GAP;
+        let start_x = card.x + ((card.w - inner_w) / 2.0).max(GRID_PAD_X);
+        let start_y = strip_top + GRID_PAD_Y;
+        for (i, hit) in suggest.hits.iter().take(QUICK_COUNT).enumerate() {
+            let Hit::Command(command) = hit else {
+                continue;
+            };
+            let col = i % GRID_COLS;
+            let row = i / GRID_COLS;
+            let bx = start_x + col as f32 * (GRID_CELL.0 + GRID_GAP);
+            let by = start_y + row as f32 * (GRID_CELL.1 + GRID_GAP);
+            let btn = Rect::new(bx.round(), by.round(), GRID_CELL.0, GRID_CELL.1);
+            let hovered = app_ref.pointer.hover == Hover::Suggest(i);
+            let icon_color = if i == selected {
+                frame.rect_clipped(btn, RADIUS_ROW, p.accent_fill, clip);
+                band_ink(p).0
+            } else if hovered {
+                frame.rect_clipped(btn, RADIUS_ROW, p.hover, clip);
+                p.text
+            } else {
+                p.text_muted
+            };
+            let center = (btn.x + btn.w / 2.0, btn.y + btn.h / 2.0);
+            crate::icons::writing(frame, center, command.glyph(), icon_color, clip);
+            hits.push((btn, i));
+            if hovered {
+                quick_tip = Some((btn, command.label()));
+            }
+        }
+        if shown > 0 {
+            let sep_y = (strip_top + grid_h + (QUICK_SEP - 1.0) / 2.0).round();
+            let line = Rect::new(
+                card.x + SEPARATOR_INSET,
+                sep_y,
+                (card.w - 2.0 * SEPARATOR_INSET).max(0.0),
+                1.0,
+            );
+            frame.rect_clipped(line, 0.0, p.separator, clip);
+        }
+    }
+    let list_top = card.y + POPUP_PAD + strip_h;
+    for (i, hit) in suggest
+        .hits
+        .iter()
+        .enumerate()
+        .skip(list_offset + first)
+        .take(shown)
+    {
+        let top = list_top + (i - list_offset - first) as f32 * LIST_ROW;
         let row = Rect::new(card.x, top, card.w, LIST_ROW);
         let band = row.inset(ROW_INSET, BAND_INSET);
         // 不同类的命令之间画一道分隔线，位于两行之间，不占高度。
-        if i > first && group_of(app_ref, i) != group_of(app_ref, i - 1) {
+        if i > list_offset + first && group_of(app_ref, i) != group_of(app_ref, i - 1) {
             let line = Rect::new(band.x + PAD, row.y - 0.5, band.w - PAD * 2.0, 1.0);
             frame.rect_clipped(line, 0.0, p.separator, clip);
         }
@@ -150,7 +226,7 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
         let room = right - end - DIR_GAP;
         if !dir.is_empty() && room > MIN_DETAIL {
             let dir = ellipsize(frame, &dir, small, room);
-            // 命令的快捷键和候选的类型靠右对齐。
+            // 候选的类型靠右对齐。
             let width = frame.measure(Font::ui(small), &dir);
             let at = match commands || language {
                 true => right - width,
@@ -162,8 +238,8 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
     }
     // 项数多于可见行数时画滚动条，样式与其他列表相同。
     if scrolls {
-        let track = Rect::new(card.x, card.y + POPUP_PAD, card.w, shown as f32 * LIST_ROW);
-        let (scroll, content) = (first as f32 * LIST_ROW, n as f32 * LIST_ROW);
+        let track = Rect::new(card.x, list_top, card.w, shown as f32 * LIST_ROW);
+        let (scroll, content) = (first as f32 * LIST_ROW, list_len as f32 * LIST_ROW);
         let owner = app.editor.active().map_or(0, |doc| doc.id.0);
         draw_scrollbar(
             app,
@@ -180,10 +256,12 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
     if language {
         doc::draw_completion_doc(app, frame, card, caret);
     }
+    if let Some((btn, label)) = quick_tip {
+        tooltip::draw_instant_tip(app, frame, btn, label);
+    }
 }
 
-/// 返回一项在列表中的名称、紧随名称的补充和淡色的说明（文件的目录、标题的级别、命令的快捷键、
-/// 候选的类型）。
+/// 返回一项在列表中的名称、紧随名称的补充和淡色的说明（文件的目录、标题的级别、候选的类型）。
 fn row_texts(hit: &Hit) -> (Cow<'_, str>, &str, Cow<'_, str>) {
     match hit {
         Hit::File(path, _) => match path.rsplit_once('/') {
@@ -197,10 +275,7 @@ fn row_texts(hit: &Hit) -> (Cow<'_, str>, &str, Cow<'_, str>) {
             row.suffix.as_str(),
             row.detail.as_str().into(),
         ),
-        Hit::Command(command) => {
-            let key = command.action().and_then(crate::keymap::shortcut);
-            (command.label().into(), "", key.unwrap_or_default().into())
-        }
+        Hit::Command(command) => (command.label().into(), "", "".into()),
     }
 }
 

@@ -98,6 +98,8 @@ struct Loaded {
     list: Vec<RunEntry>,
     /// 遇到的问题，每项是一条完整的提示。
     problems: Vec<String>,
+    /// 读取之前新建了哪个目录的配置文件，以及结果（是否新建）：见 [`App::edit_run_configs`]。
+    created: Option<(PathBuf, std::io::Result<bool>)>,
 }
 
 impl RunConfigs {
@@ -241,7 +243,8 @@ fn banner(config: &RunConfig, kind: ShellKind) -> Vec<u8> {
 /// 返回运行 `config` 的启动方式和完整的环境变量；`env` 是继承的环境。
 ///
 /// 命令由用户的 shell 执行，和在终端里输入一样可以使用别名、管道和配置文件设置的 `PATH`。环境变量
-/// 不经 `wsl.exe` 传递，在发行版内的命令行中设置。
+/// 不经 `wsl.exe` 传递，在发行版内的命令行中设置。`root` 在远端主机上时命令在那台主机上运行，
+/// 环境变量也在那里设置（见 [`remote::remote_run`]），`env` 原样交给本机的 `ssh`。
 fn run_launch(
     config: &RunConfig,
     root: &Path,
@@ -249,6 +252,9 @@ fn run_launch(
     windows: bool,
     mut env: Env,
 ) -> (Launch, Env) {
+    if let Some(launch) = remote::remote_run(config, root) {
+        return (launch, env);
+    }
     let dir = config
         .cwd
         .as_ref()
@@ -308,22 +314,37 @@ impl App {
     /// 同 [`App::reload_run_configs`]，配置读好换上后在界面线程上调用 `after`；期间换了目录时
     /// 不调用。
     fn reload_run_configs_then(&mut self, after: impl FnOnce(&mut App) + 'static) {
+        self.load_run_configs_then(None, after);
+    }
+
+    /// 同 [`App::reload_run_configs_then`]，给出 `create` 时先在后台为这个目录新建配置文件
+    /// （[`create_run_configs`]）再读取。目录可能在远端主机上，读写都不在界面线程上进行。
+    fn load_run_configs_then(
+        &mut self,
+        create: Option<PathBuf>,
+        after: impl FnOnce(&mut App) + 'static,
+    ) {
         self.run.loads += 1;
         self.run.after.push(Box::new(after));
         let load = self.run.loads;
         let folders = self.run_folders();
-        if folders.is_empty() {
+        if folders.is_empty() && create.is_none() {
             self.run_configs_loaded(Vec::new(), Vec::new());
             return;
         }
         let sender = self.run.results.0.clone();
         self.spawn_then(UserEvent::RunConfigsLoaded, move || {
+            let created = create.map(|folder| {
+                let result = create_run_configs(&folder);
+                (folder, result)
+            });
             let (list, problems) = load_folders(&folders);
             let _ = sender.send(Loaded {
                 load,
                 folders,
                 list,
                 problems,
+                created,
             });
         });
     }
@@ -337,9 +358,13 @@ impl App {
             .collect()
     }
 
-    /// 收取后台读好的运行配置：只采用最后一次读取的，期间换了目录的丢弃。
+    /// 收取后台读好的运行配置：只采用最后一次读取的，期间换了目录的丢弃。新建配置文件的结果
+    /// 总是处理（[`App::run_configs_created`]）。
     pub(in crate::app) fn poll_run_configs(&mut self) {
         while let Ok(loaded) = self.run.results.1.try_recv() {
+            if let Some((folder, result)) = loaded.created {
+                self.run_configs_created(folder, result);
+            }
             if loaded.load != self.run.loads {
                 continue;
             }
@@ -445,9 +470,6 @@ impl App {
 
     /// 运行当前选中的配置，已在运行时结束后重新运行；还没有配置时打开配置文件。
     pub(in crate::app) fn run_current_config(&mut self) {
-        if self.remote_has_no_run_configs() {
-            return;
-        }
         self.reload_run_configs_then(Self::run_loaded_config);
     }
 
@@ -538,7 +560,8 @@ impl App {
         let shell = self.config.terminal_shell.as_deref();
         let config = &entry.config;
         let (launch, env) = run_launch(config, &entry.folder, shell, cfg!(windows), env);
-        let banner = banner(config, launch_kind(&launch, cfg!(windows)));
+        let kind = remote::host_kind(&entry.folder);
+        let banner = banner(config, kind.unwrap_or(launch_kind(&launch, cfg!(windows))));
         let label = self.run.label(&entry);
         self.terminal.run_queue.push(RunStart {
             entry,
@@ -609,34 +632,28 @@ impl App {
         }
     }
 
-    /// 打开的目录在远端主机上时提示没有运行配置并返回 `true`：配置中的命令只在本机的终端里运行。
-    fn remote_has_no_run_configs(&mut self) -> bool {
-        let remote = self.editor.root().is_some_and(winc_backend::is_remote);
-        if remote {
-            self.notify(NoticeKind::Warning, t!("terminal-run-remote"));
-        }
-        remote
-    }
-
     /// 打开当前配置所属目录（没有配置时是打开的目录）的运行配置文件，不存在时先用示例新建：这是
-    /// 唯一往项目里写文件的地方，由用户的操作触发。
+    /// 唯一往项目里写文件的地方，由用户的操作触发。文件在后台新建（目录可能在远端主机上），建好
+    /// 后打开（[`App::run_configs_created`]）。
     pub(in crate::app) fn edit_run_configs(&mut self) {
-        if self.remote_has_no_run_configs() {
-            return;
-        }
         let current = self.run.current().map(|entry| entry.folder.clone());
         let Some(folder) = current.or_else(|| self.editor.root().map(Path::to_path_buf)) else {
             return;
         };
-        match create_run_configs(&folder) {
+        self.load_run_configs_then(Some(folder), |_| {});
+    }
+
+    /// 后台为目录 `folder` 新建配置文件的结果 `result`（是否新建）：打开文件，新建的文件中的配置
+    /// 在读好后记为已同意，失败时提示。
+    fn run_configs_created(&mut self, folder: PathBuf, result: std::io::Result<bool>) {
+        match result {
             Ok(created) => {
                 self.open_path(&run_configs_path(&folder));
                 // 刚生成的命令来自 Winc，文件也已打开在用户面前。
-                self.reload_run_configs_then(move |app| {
-                    if created {
-                        app.trust_run_configs(&folder);
-                    }
-                });
+                if created {
+                    let trust = move |app: &mut App| app.trust_run_configs(&folder);
+                    self.run.after.push(Box::new(trust));
+                }
             }
             Err(error) => {
                 self.notify(
@@ -723,6 +740,7 @@ impl super::TerminalPanel {
     }
 }
 
+mod remote;
 mod script;
 
 #[cfg(test)]

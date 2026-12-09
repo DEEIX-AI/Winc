@@ -4,7 +4,10 @@
 
 use super::popover::{edge_above, edge_below, rule_y, text_box};
 use super::*;
-use crate::app::{CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, PopupLevel, PopupMenu, PopupRow};
+use crate::app::{
+    CHECK_COLUMN, GRID_COLS, ICON_COLUMN, MenuIcon, POPUP_PAD, PopupCell, PopupLevel, PopupMenu,
+    PopupRow,
+};
 use crate::icons::Direction;
 
 /// 一行的高度（逻辑像素）。
@@ -13,6 +16,14 @@ pub(super) const ROW: f32 = 24.0;
 const ROW_TALL: f32 = 40.0;
 /// 分隔线那一行的高度（逻辑像素）。
 pub(super) const SEPARATOR: f32 = 9.0;
+/// 图标网格单个按钮的宽高（逻辑像素）。
+pub(super) const GRID_CELL: (f32, f32) = (30.0, 28.0);
+/// 图标网格按钮之间的行/列间距（逻辑像素）。
+pub(super) const GRID_GAP: f32 = 4.0;
+/// 图标网格左右两侧的内边距（逻辑像素）。
+pub(super) const GRID_PAD_X: f32 = 12.0;
+/// 图标网格上下两侧的内边距（逻辑像素）。
+pub(super) const GRID_PAD_Y: f32 = 4.0;
 /// 文字右边到快捷键、箭头的最小间距（逻辑像素）。
 const KEY_GAP: f32 = 28.0;
 /// 右边留白（逻辑像素）。
@@ -45,6 +56,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         return;
     };
     let window = app.layout.window;
+    let mut grid_tip: Option<(Rect, String)> = None;
     for l in 0..popup.levels.len() {
         let lead = lead(&popup, l);
         let (w, content) = measure(app, frame, &popup.levels[l].rows, lead.0 + lead.1);
@@ -109,7 +121,13 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
                 rect
             })
             .collect();
-        draw_level(app, frame, level, lead);
+        level.cell_rects.clear();
+        if let Some(tip) = draw_level(app, frame, level, lead) {
+            grid_tip = Some(tip);
+        }
+    }
+    if let Some((anchor, label)) = grid_tip {
+        tooltip::draw_instant_tip(app, frame, anchor, &label);
     }
     if let Some(menu) = app.overlays.context_menu.as_mut() {
         menu.popup = Some(popup);
@@ -137,17 +155,36 @@ pub(super) fn check_column(rows: &[PopupRow]) -> f32 {
     }
 }
 
-/// 一行是否可以打勾：选项或开关、目录菜单的一项，以及（各级）含有这类行的子菜单；当前打勾的行
-/// 同样算作可以打勾。
+/// 一行是否可以打勾：本级中的选项或开关、目录菜单的一项，以及本级自己带勾选的子菜单行。
+///
+/// 子菜单内部的可勾选行只在该子菜单（下一级）留出打勾列，不拖累父级菜单。
 fn can_check(row: &PopupRow) -> bool {
     match row {
         PopupRow::Item {
             checked, checkable, ..
         } => *checked || *checkable,
-        PopupRow::Submenu { checked, rows, .. } => *checked || rows.iter().any(can_check),
+        PopupRow::Submenu { checked, .. } => *checked,
         PopupRow::Entry { .. } => true,
-        PopupRow::Separator | PopupRow::Query(_) => false,
+        PopupRow::Separator | PopupRow::Query(_) | PopupRow::Grid(_) => false,
     }
+}
+
+/// 图标网格需要的宽度（固定容纳 `GRID_COLS` 列）。
+pub(super) fn grid_width() -> f32 {
+    2.0 * GRID_PAD_X
+        + GRID_COLS as f32 * GRID_CELL.0
+        + (GRID_COLS.saturating_sub(1)) as f32 * GRID_GAP
+}
+
+/// 容纳 `count` 个按钮的图标网格需要的高度。
+pub(super) fn grid_height_for(count: usize) -> f32 {
+    let rows = count.div_ceil(GRID_COLS).max(1) as f32;
+    2.0 * GRID_PAD_Y + rows * GRID_CELL.1 + (rows - 1.0) * GRID_GAP
+}
+
+/// 图标网格需要的高度。
+fn grid_height(cells: &[PopupCell]) -> f32 {
+    grid_height_for(cells.len())
 }
 
 /// 一级菜单需要的宽度和内容高度（逻辑像素）；`lead` 为文字左侧两列的宽度。
@@ -160,6 +197,10 @@ fn measure(app: &App, frame: &mut Frame<'_>, rows: &[PopupRow], lead: f32) -> (f
         h += row_height(row);
         let text = match row {
             PopupRow::Separator => continue,
+            PopupRow::Grid(_) => {
+                w = w.max(grid_width());
+                continue;
+            }
             PopupRow::Item { label, key, .. } => {
                 let title = frame.measure(Font::ui(size), &label.title);
                 let subtitle = label
@@ -204,6 +245,7 @@ fn icon_column(rows: &[PopupRow]) -> f32 {
 fn row_height(row: &PopupRow) -> f32 {
     match row {
         PopupRow::Separator => SEPARATOR,
+        PopupRow::Grid(cells) => grid_height(cells),
         PopupRow::Item { label, .. } if label.subtitle.is_some() => ROW_TALL,
         _ => ROW,
     }
@@ -214,7 +256,7 @@ fn row_height(row: &PopupRow) -> f32 {
 fn text_line(app: &App, row: Option<(&PopupRow, &Rect)>, last: bool) -> Option<(Rect, Font)> {
     let (row, rect) = row?;
     match row {
-        PopupRow::Separator => None,
+        PopupRow::Separator | PopupRow::Grid(_) => None,
         PopupRow::Item { label, .. } if last && label.subtitle.is_some() => {
             let line = Rect::new(rect.x, rect.y + ROW - 6.0, rect.w, ROW - 4.0);
             Some((line, Font::ui(app.fonts.ui_small)))
@@ -239,23 +281,67 @@ fn separator_y(app: &App, frame: &Frame<'_>, level: &PopupLevel, i: usize, rect:
     rule_y(above, below, frame.scale())
 }
 
-/// 绘制一级菜单：卡片、各行的悬停底色、勾、文字、快捷键和子菜单箭头；`(check, icons)` 为文字
-/// 左侧打勾一列和图标一列的宽度。
-fn draw_level(app: &App, frame: &mut Frame<'_>, level: &PopupLevel, (check, icons): (f32, f32)) {
+/// 绘制一级菜单：卡片、图标网格、各行的悬停底色、勾、文字、快捷键和子菜单箭头。`(check, icons)`
+/// 为文字左侧打勾一列和图标一列的宽度。悬停在图标网格按钮上时返回其提示锚点与标题。
+fn draw_level(
+    app: &App,
+    frame: &mut Frame<'_>,
+    level: &mut PopupLevel,
+    (check, icons): (f32, f32),
+) -> Option<(Rect, String)> {
     let p = &*app.palette;
     let card = level.rect;
     draw_card(frame, p, card, RADIUS_POPUP, p.popup_bg);
     let clip = card.inset(0.0, POPUP_PAD);
+    let mut grid_tip: Option<(Rect, String)> = None;
+    let mut cell_rects = Vec::new();
     for (i, (row, rect)) in level.rows.iter().zip(&level.row_rects).enumerate() {
         if rect.bottom() < clip.y || rect.y > clip.bottom() {
             continue;
         }
-        let (title, subtitle, icon, checked, enabled, key, submenu) = match row {
+        let (title, subtitle, icon, checked, enabled, danger, key, submenu) = match row {
             PopupRow::Separator => {
                 let y = separator_y(app, frame, level, i, *rect);
                 let width = rect.w - 2.0 * SEPARATOR_INSET;
                 let line = Rect::new(rect.x + SEPARATOR_INSET, y, width, 1.0);
                 frame.rect_clipped(line, 0.0, p.separator, clip);
+                continue;
+            }
+            PopupRow::Grid(cells) => {
+                let inner_w = GRID_COLS as f32 * GRID_CELL.0
+                    + (GRID_COLS.saturating_sub(1)) as f32 * GRID_GAP;
+                let start_x = rect.x + ((rect.w - inner_w) / 2.0).max(GRID_PAD_X);
+                let start_y = rect.y + GRID_PAD_Y;
+                for (ci, cell) in cells.iter().enumerate() {
+                    let col = ci % GRID_COLS;
+                    let r = ci / GRID_COLS;
+                    let cx = start_x + col as f32 * (GRID_CELL.0 + GRID_GAP);
+                    let cy = start_y + r as f32 * (GRID_CELL.1 + GRID_GAP);
+                    let cell_rect = Rect::new(cx.round(), cy.round(), GRID_CELL.0, GRID_CELL.1);
+                    cell_rects.push((i, ci, cell_rect));
+                    let cell_hovered = level.hover == Some(i) && level.hover_cell == Some(ci);
+                    let tint = if cell_hovered {
+                        frame.rect_clipped(cell_rect, RADIUS_ROW, p.accent_fill, clip);
+                        p.text_on_accent
+                    } else if cell.checked {
+                        let fill = p.accent.alpha(p.accent.a * 0.16);
+                        frame.rect_clipped(cell_rect, RADIUS_ROW, fill, clip);
+                        p.accent
+                    } else {
+                        p.text_muted
+                    };
+                    if let Some(icon) = cell.icon {
+                        let (iw, ih) = icon.size();
+                        let at = (
+                            cell_rect.x + (cell_rect.w - iw) / 2.0,
+                            cell_rect.y + (cell_rect.h - ih) / 2.0,
+                        );
+                        app.draw_menu_icon_tinted(frame, icon, at, Some(tint), clip);
+                    }
+                    if cell_hovered {
+                        grid_tip = Some((cell_rect, cell.label.title.clone()));
+                    }
+                }
                 continue;
             }
             PopupRow::Item {
@@ -264,6 +350,7 @@ fn draw_level(app: &App, frame: &mut Frame<'_>, level: &PopupLevel, (check, icon
                 key,
                 enabled,
                 checked,
+                danger,
                 ..
             } => (
                 label.title.as_str(),
@@ -271,6 +358,7 @@ fn draw_level(app: &App, frame: &mut Frame<'_>, level: &PopupLevel, (check, icon
                 *icon,
                 *checked,
                 *enabled,
+                *danger,
                 key.as_str(),
                 false,
             ),
@@ -279,7 +367,16 @@ fn draw_level(app: &App, frame: &mut Frame<'_>, level: &PopupLevel, (check, icon
                 icon,
                 checked,
                 ..
-            } => (label.title.as_str(), None, *icon, *checked, true, "", true),
+            } => (
+                label.title.as_str(),
+                None,
+                *icon,
+                *checked,
+                true,
+                false,
+                "",
+                true,
+            ),
             PopupRow::Entry {
                 name, dir, checked, ..
             } => {
@@ -289,7 +386,16 @@ fn draw_level(app: &App, frame: &mut Frame<'_>, level: &PopupLevel, (check, icon
                     let (glyph, colors) = crate::theme::file_kind(name);
                     MenuIcon::File(glyph, colors)
                 };
-                (name.as_str(), None, Some(icon), *checked, true, "", *dir)
+                (
+                    name.as_str(),
+                    None,
+                    Some(icon),
+                    *checked,
+                    true,
+                    false,
+                    "",
+                    *dir,
+                )
             }
             // 键入的文字：搜索图标放在打勾的一列，不留这一列时放在右端；文字与各行的名称对齐，
             // 下面一条分隔线。
@@ -312,14 +418,18 @@ fn draw_level(app: &App, frame: &mut Frame<'_>, level: &PopupLevel, (check, icon
         let hovered = level.hover == Some(i);
         if hovered {
             let band = rect.inset(ROW_INSET, 1.0);
-            frame.rect_clipped(band, RADIUS_ROW, p.accent_fill, clip);
+            let fill = if danger { p.error } else { p.accent_fill };
+            frame.rect_clipped(band, RADIUS_ROW, fill, clip);
         }
-        let (ink, dim) = if hovered {
-            band_ink(p)
+        let (ink, dim, icon_tint) = if hovered {
+            let (ink, dim) = band_ink(p);
+            (ink, dim, Some(ink))
+        } else if danger && enabled {
+            (p.error, p.error, Some(p.error))
         } else if enabled {
-            (p.text, p.text_dim)
+            (p.text, p.text_dim, None)
         } else {
-            (p.text_dim, p.text_dim)
+            (p.text_dim, p.text_dim, Some(p.text_dim))
         };
         let title_row = Rect::new(rect.x, rect.y, rect.w, ROW);
         if checked {
@@ -330,7 +440,7 @@ fn draw_level(app: &App, frame: &mut Frame<'_>, level: &PopupLevel, (check, icon
             let (w, h) = icon.size();
             let cy = icon_center_y(app, title_row, app.fonts.ui);
             let at = (rect.x + check + (ICON_COLUMN - 6.0 - w) / 2.0, cy - h / 2.0);
-            app.draw_menu_icon(frame, icon, at, clip);
+            app.draw_menu_icon_tinted(frame, icon, at, icon_tint, clip);
         }
         let text_x = rect.x + check + icons;
         let right = rect.right() - RIGHT_PAD;
@@ -353,4 +463,6 @@ fn draw_level(app: &App, frame: &mut Frame<'_>, level: &PopupLevel, (check, icon
             ui_text_small(frame, app, text_x, line, &subtitle, dim, clip);
         }
     }
+    level.cell_rects = cell_rects;
+    grid_tip
 }

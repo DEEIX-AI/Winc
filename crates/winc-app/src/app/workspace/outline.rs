@@ -481,7 +481,7 @@ impl App {
         o.anchor_tops.replace(None);
         o.kind = OutlineKind::Symbols;
         let pdf = doc.unsupported == Some(winc_editor::Unsupported::Pdf);
-        if pdf && winc_preview::pdf::supported() {
+        if pdf {
             let path = doc.path.clone();
             let outline = self.preview.pdf.outline_of(path.as_deref());
             let empty = match outline.as_deref() {

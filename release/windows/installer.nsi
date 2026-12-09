@@ -69,6 +69,7 @@ LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 
 !macro ForEachFileType Action
   !insertmacro ${Action} ASD code
   !insertmacro ${Action} ASH script
+  !insertmacro ${Action} ASM code
   !insertmacro ${Action} ASTRO markup
   !insertmacro ${Action} ATOM markup
   !insertmacro ${Action} AXAML markup
@@ -89,6 +90,7 @@ LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 
   !insertmacro ${Action} CLS markup
   !insertmacro ${Action} CMAKE code
   !insertmacro ${Action} CODE-WORKSPACE project
+  !insertmacro ${Action} COMP code
   !insertmacro ${Action} CONF config
   !insertmacro ${Action} CPP c
   !insertmacro ${Action} CPPM c
@@ -119,13 +121,18 @@ LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 
   !insertmacro ${Action} EX code
   !insertmacro ${Action} EXS code
   !insertmacro ${Action} FISH script
+  !insertmacro ${Action} FRAG code
   !insertmacro ${Action} FS code
   !insertmacro ${Action} FSI code
   !insertmacro ${Action} FSPROJ markup
   !insertmacro ${Action} FSX code
+  !insertmacro ${Action} FX code
+  !insertmacro ${Action} FXH code
   !insertmacro ${Action} GD code
   !insertmacro ${Action} GEMSPEC code
   !insertmacro ${Action} GEOJSON json
+  !insertmacro ${Action} GEOM code
+  !insertmacro ${Action} GLSL code
   !insertmacro ${Action} GO go
   !insertmacro ${Action} GODOT config
   !insertmacro ${Action} GQL code
@@ -137,6 +144,8 @@ LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 
   !insertmacro ${Action} HAML markup
   !insertmacro ${Action} HCL code
   !insertmacro ${Action} HH c
+  !insertmacro ${Action} HLSL code
+  !insertmacro ${Action} HLSLI code
   !insertmacro ${Action} HPP c
   !insertmacro ${Action} HRL code
   !insertmacro ${Action} HS code
@@ -152,9 +161,12 @@ LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 
   !insertmacro ${Action} IPP c
   !insertmacro ${Action} IPR project
   !insertmacro ${Action} IXX c
+  !insertmacro ${Action} J2 markup
   !insertmacro ${Action} JAI code
   !insertmacro ${Action} JAVA code
   !insertmacro ${Action} JBUILDER code
+  !insertmacro ${Action} JINJA markup
+  !insertmacro ${Action} JINJA2 markup
   !insertmacro ${Action} JL code
   !insertmacro ${Action} JS javascript
   !insertmacro ${Action} JSON json
@@ -162,6 +174,7 @@ LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 
   !insertmacro ${Action} JSONC json
   !insertmacro ${Action} JSONL json
   !insertmacro ${Action} JSX javascript
+  !insertmacro ${Action} JUST script
   !insertmacro ${Action} KML markup
   !insertmacro ${Action} KSH script
   !insertmacro ${Action} KT code
@@ -179,6 +192,7 @@ LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 
   !insertmacro ${Action} MARKDOWN markdown
   !insertmacro ${Action} MD markdown
   !insertmacro ${Action} MDOWN markdown
+  !insertmacro ${Action} MDX markdown
   !insertmacro ${Action} MERMAID code
   !insertmacro ${Action} MJS javascript
   !insertmacro ${Action} MK script
@@ -191,7 +205,9 @@ LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 
   !insertmacro ${Action} MM code
   !insertmacro ${Action} MMD code
   !insertmacro ${Action} MTS typescript
+  !insertmacro ${Action} NASM code
   !insertmacro ${Action} NDJSON json
+  !insertmacro ${Action} NGINX config
   !insertmacro ${Action} NIX code
   !insertmacro ${Action} NJK markup
   !insertmacro ${Action} NOMAD code
@@ -212,6 +228,7 @@ LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 
   !insertmacro ${Action} PM code
   !insertmacro ${Action} POD code
   !insertmacro ${Action} PODSPEC code
+  !insertmacro ${Action} PRISMA code
   !insertmacro ${Action} PROPERTIES config
   !insertmacro ${Action} PROPS markup
   !insertmacro ${Action} PROTO code
@@ -233,6 +250,8 @@ LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 
   !insertmacro ${Action} RPROFILE code
   !insertmacro ${Action} RS rust
   !insertmacro ${Action} RSS markup
+  !insertmacro ${Action} RST text
+  !insertmacro ${Action} S code
   !insertmacro ${Action} SASS style
   !insertmacro ${Action} SBT code
   !insertmacro ${Action} SC code
@@ -240,6 +259,7 @@ LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 
   !insertmacro ${Action} SCSS style
   !insertmacro ${Action} SERVICE config
   !insertmacro ${Action} SH script
+  !insertmacro ${Action} SOL code
   !insertmacro ${Action} SQL code
   !insertmacro ${Action} STAR python
   !insertmacro ${Action} STORYBOARD markup
@@ -254,6 +274,8 @@ LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 
   !insertmacro ${Action} TAB table
   !insertmacro ${Action} TARGETS markup
   !insertmacro ${Action} TCL code
+  !insertmacro ${Action} TESC code
+  !insertmacro ${Action} TESE code
   !insertmacro ${Action} TEX markup
   !insertmacro ${Action} TEXTILE markup
   !insertmacro ${Action} TF code
@@ -271,9 +293,12 @@ LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 
   !insertmacro ${Action} V code
   !insertmacro ${Action} VBPROJ markup
   !insertmacro ${Action} VCXPROJ markup
+  !insertmacro ${Action} VERT code
   !insertmacro ${Action} VH code
+  !insertmacro ${Action} VIM script
   !insertmacro ${Action} VUE markup
   !insertmacro ${Action} WEBMANIFEST json
+  !insertmacro ${Action} WGSL code
   !insertmacro ${Action} WINC-PROJECT project
   !insertmacro ${Action} WSDL markup
   !insertmacro ${Action} WXML markup

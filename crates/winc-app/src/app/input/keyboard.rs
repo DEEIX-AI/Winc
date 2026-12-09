@@ -75,7 +75,7 @@ impl App {
 
     /// [`Self::on_key`] 中按键本身的处理。
     fn key_pressed(&mut self, event: &KeyEvent) {
-        self.track_tap(event);
+        self.track_tap(&event.logical_key, event.state, event.repeat);
         if event.state != ElementState::Pressed {
             return;
         }

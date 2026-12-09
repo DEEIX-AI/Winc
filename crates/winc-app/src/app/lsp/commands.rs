@@ -38,7 +38,7 @@ impl App {
         let language = doc.highlighter.language().id;
         self.lsp_enabled()
             && !self.lsp_off(language)
-            && (self.config.lsp_commands.contains_key(language)
+            && (self.lsp_commands_for(language).is_some()
                 || winc_lsp::servers_for(language).next().is_some())
     }
 

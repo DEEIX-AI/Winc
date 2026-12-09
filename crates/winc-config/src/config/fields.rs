@@ -801,10 +801,12 @@ mod commands;
 mod editor;
 use commands::{commands_json, read_commands, read_server_commands, server_commands_json};
 use editor::EDITOR;
+mod hosts;
+use hosts::{hosts_json, read_hosts};
 mod network;
 use network::NETWORK;
 mod servers;
-use servers::{read_servers, servers_json};
+use servers::{read_servers, servers_json, string_map};
 
 /// 挪过位置或改名的设置：（旧的节，旧的键，新的节，新的键）。旧的位置仍然读入，写回时只写新的
 /// 位置；同一节中的旧键须按字母顺序排在新键之前，两者都写了时以新键为准。
@@ -850,6 +852,14 @@ const REMOTE: &[Field] = &[
                 .map(|(remote, local)| (remote.as_str(), Json::String(local.clone())));
             (!folders.is_empty()).then(|| Json::object(pairs))
         },
+    },
+    bool_field!("gitIdentity", remote_git_identity),
+    Field {
+        key: "hosts",
+        read: |config, value, name, problems| {
+            read_hosts(value, name, &mut config.remote_hosts, problems)
+        },
+        write: |config| hosts_json(&config.remote_hosts),
     },
 ];
 

@@ -1170,12 +1170,14 @@ impl App {
     ) {
         let (tool, shell) = (self.git.tool.clone(), self.format.formatter.shell().clone());
         let program = self.config.git_path.clone();
-        // 共用的 `git` 只在这里取得：按当前设置决定是否信任所有仓库，各副本共用该状态。
+        // 共用的 `git` 只在这里取得：是否信任所有仓库、是否借用本机的提交者身份由各副本共用。
         let trust_all = self.config.git_trust_all_repositories == Some(true);
+        let identity = self.config.remote_git_identity == Some(true);
         self.spawn_blocking_then(done, move || {
             let git = tool.resolve(&shell, program.as_deref());
             if let Ok(git) = &git {
                 git.trust_all(trust_all);
+                git.borrow_identity(identity);
             }
             work(git)
         });

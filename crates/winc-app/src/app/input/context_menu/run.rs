@@ -168,6 +168,10 @@ impl App {
                 }
                 _ => {}
             },
+            // 块把手菜单里的各项：作用于被点击把手的那个单元。
+            MenuTarget::MarkdownBlock(element, stamp) => {
+                super::block::run(self, command, element, stamp)
+            }
             MenuTarget::Terminal(id, block) => {
                 if self.activate_terminal_menu_target(id).is_some() {
                     self.run_terminal_command(command, block);
@@ -448,6 +452,16 @@ impl App {
                 MenuCommand::DefaultShellCustom => {
                     self.settings_start_editing(Setting::TerminalShell)
                 }
+                _ => {}
+            },
+            MenuTarget::HostShell => match command {
+                MenuCommand::DefaultShell(None) => self.set_host_shell(None),
+                MenuCommand::DefaultShell(Some(i)) => {
+                    if let Some(shell) = self.host_shells().into_iter().nth(i) {
+                        self.set_host_shell(Some(shell.command));
+                    }
+                }
+                MenuCommand::DefaultShellCustom => self.settings_start_editing(Setting::HostShell),
                 _ => {}
             },
             MenuTarget::DefaultLanguage => {

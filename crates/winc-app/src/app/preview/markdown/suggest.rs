@@ -54,6 +54,8 @@ pub(crate) struct Suggest {
     pub(crate) hits: Vec<Hit>,
     /// 选中的一项。
     pub(crate) selected: usize,
+    /// 按 ↓ 离开快捷网格时所在的列，按 ↑ 回到网格时回到这一列。
+    grid_column: usize,
     /// 算出 `hits` 时的依据：已输入的地址和文件表的文件数；变了才重新筛选。
     basis: Option<(String, usize)>,
     /// 按 Esc 关掉的地址：光标离开这个地址之前不再列出。
@@ -70,6 +72,18 @@ pub(crate) struct Suggest {
     folder: Option<(PathBuf, Option<Vec<winc_editor::DirEntry>>)>,
     /// 后台读好的目录，等界面线程取走。
     listed: folder::Listed,
+}
+
+impl Suggest {
+    /// 顶部是否展示 10 格快捷网格（2 行 × 6 列）：`/` 写作命令列表且尚未输入筛选词时激活。
+    pub(crate) fn quick_strip(&self) -> bool {
+        matches!(self.at, Some((_, _, Kind::Command)))
+            && self
+                .basis
+                .as_ref()
+                .is_some_and(|(query, _)| query.is_empty())
+            && self.hits.len() >= super::slash::QUICK_COUNT
+    }
 }
 
 impl App {
@@ -252,7 +266,54 @@ impl App {
         if n == 0 {
             return false;
         }
+        let quick = suggest.quick_strip();
+        let quick_n = super::slash::QUICK_COUNT;
+        let cols = crate::app::GRID_COLS;
         match key {
+            Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight)
+                if quick && suggest.selected < quick_n =>
+            {
+                let right = matches!(key, Key::Named(NamedKey::ArrowRight));
+                let step = if right { 1 } else { quick_n - 1 };
+                suggest.selected = (suggest.selected + step) % quick_n;
+            }
+            Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp) if quick => {
+                let down = matches!(key, Key::Named(NamedKey::ArrowDown));
+                let list_len = n - quick_n;
+                let shown = SUGGEST_VISIBLE.min(list_len);
+                if down {
+                    if suggest.selected < quick_n {
+                        if let Some(below) = crate::app::grid_below(suggest.selected, quick_n) {
+                            suggest.selected = below;
+                        } else if list_len > 0 {
+                            suggest.grid_column = suggest.selected % cols;
+                            suggest.selected = quick_n;
+                            suggest.first = 0;
+                        } else {
+                            suggest.selected = 0;
+                        }
+                    } else if suggest.selected + 1 < n {
+                        suggest.selected += 1;
+                        let row = suggest.selected - quick_n;
+                        suggest.first = suggest.first.min(row).max((row + 1).saturating_sub(shown));
+                    } else {
+                        suggest.selected = 0;
+                        suggest.first = 0;
+                    }
+                } else if suggest.selected < cols {
+                    suggest.selected = n - 1;
+                    suggest.first = list_len.saturating_sub(shown);
+                } else if suggest.selected < quick_n {
+                    suggest.selected -= cols;
+                } else if suggest.selected == quick_n {
+                    suggest.selected = crate::app::grid_from_below(suggest.grid_column, quick_n);
+                    suggest.first = 0;
+                } else {
+                    suggest.selected -= 1;
+                    let row = suggest.selected - quick_n;
+                    suggest.first = suggest.first.min(row).max((row + 1).saturating_sub(shown));
+                }
+            }
             Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp) => {
                 let down = matches!(key, Key::Named(NamedKey::ArrowDown));
                 let step = if down { 1 } else { n - 1 };
@@ -296,13 +357,18 @@ impl App {
         if !over {
             return false;
         }
-        if n <= SUGGEST_VISIBLE {
+        let list_len = if suggest.quick_strip() {
+            n - super::slash::QUICK_COUNT
+        } else {
+            n
+        };
+        if list_len <= SUGGEST_VISIBLE {
             return true;
         }
         let Some(row) = self
             .hits
             .suggest
-            .first()
+            .last()
             .map(|(r, _)| r.h)
             .filter(|h| *h > 0.0)
         else {
@@ -312,7 +378,7 @@ impl App {
         let steps = (suggest.wheel / row).trunc();
         suggest.wheel -= steps * row;
         let first = suggest.first as isize + steps as isize;
-        suggest.first = first.clamp(0, (n - SUGGEST_VISIBLE) as isize) as usize;
+        suggest.first = first.clamp(0, (list_len - SUGGEST_VISIBLE) as isize) as usize;
         self.request_redraw();
         true
     }

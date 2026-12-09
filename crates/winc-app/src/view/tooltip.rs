@@ -496,6 +496,18 @@ fn draw_tip(
     });
 }
 
+/// 立即在 `anchor` 下方（放不下时在上方）绘制悬停提示卡片，不等待悬停延迟。
+pub(super) fn draw_instant_tip(app: &App, frame: &mut Frame<'_>, anchor: Rect, label: &str) {
+    draw_tip_card(
+        app,
+        frame,
+        anchor,
+        label,
+        crate::app::animation::TipPlace::Below,
+        None,
+    );
+}
+
 /// 绘制一张常规悬停提示。
 fn draw_tip_card(
     app: &App,

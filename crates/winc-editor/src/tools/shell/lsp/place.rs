@@ -165,16 +165,17 @@ impl Shell {
         language: &str,
         root: &Path,
         configured: Option<&str>,
+        failed: &[PathBuf],
     ) -> io::Result<(PathBuf, Vec<String>)> {
         let place = LspPlace::of(root);
         if place == LspPlace::Local {
-            let command = self.lsp_command(language, root, configured)?;
+            let command = self.lsp_command_skipping(language, root, configured, failed)?;
             let args = command
                 .get_args()
                 .map(|arg| arg.to_string_lossy().into_owned());
             return Ok((PathBuf::from(command.get_program()), args.collect()));
         }
-        let resolved = resolve_at(&place, root, language, configured)?
+        let resolved = resolve_at(&place, root, language, configured, failed)?
             .ok_or_else(|| io::Error::other(t!("lsp-host-unavailable")))?;
         Ok((resolved.program, resolved.args))
     }
@@ -183,8 +184,9 @@ impl Shell {
     /// 加上环境变量 `env`。
     ///
     /// 本机为以格式化工具的登录环境运行的命令；发行版内经 `wsl.exe` 运行；远端经连接运行，标准
-    /// 输入保持打开，`PATH` 取用户登录 shell 的。`env` 在登录环境之后设置，同名时以它为准。要
-    /// 等待远端应答，应在后台线程调用。
+    /// 输入保持打开，`PATH` 取用户登录 shell 的，再加上用户为那台主机设置的变量（见
+    /// [`remote_env::tool_env`]）。`env` 在这些之后设置，同名时以它为准。要等待远端应答，应在
+    /// 后台线程调用。
     ///
     /// # Errors
     ///
@@ -219,10 +221,8 @@ impl Shell {
                 let mut exec = args
                     .iter()
                     .fold(Exec::new(bytes), |exec, arg| exec.arg(arg));
-                if let Some(path) = remote_env::login_path(root) {
-                    exec = exec.env("PATH", path);
-                }
-                exec = env.iter().fold(exec, |exec, (k, v)| exec.env(k, v));
+                let host = remote_env::tool_env(root, true);
+                exec = (host.iter().chain(env)).fold(exec, |exec, (k, v)| exec.env(k, v));
                 remote_spawn(root, &exec.keep_stdin())
             }
         }
@@ -243,6 +243,7 @@ fn resolve_at(
     root: &Path,
     language: &str,
     configured: Option<&str>,
+    failed: &[PathBuf],
 ) -> io::Result<Option<Resolved>> {
     let candidates: Vec<Resolved> = match configured {
         Some(configured) => {
@@ -285,13 +286,19 @@ fn resolve_at(
         return Ok(None);
     };
     let first = names.first().map(String::as_str).unwrap_or_default();
-    (found.into_iter().zip(candidates))
-        .find_map(|(program, candidate)| {
+    let installed: Vec<Resolved> = (found.into_iter().zip(candidates))
+        .filter_map(|(program, candidate)| {
             Some(Resolved {
                 program: program?,
                 ..candidate
             })
         })
+        .collect();
+    // 此前启动失败的程序排在其他候选之后：没有别的候选时仍选它，让失败的原因保持可见。
+    let at = (installed.iter())
+        .position(|candidate| !failed.contains(&candidate.program))
+        .unwrap_or(0);
+    (installed.into_iter().nth(at))
         .map(Some)
         .ok_or_else(|| missing(configured, first))
 }
@@ -313,7 +320,7 @@ pub(super) fn check_at(
         server,
         version: VersionCheck::Skipped,
     };
-    let resolved = match resolve_at(place, root, language, configured) {
+    let resolved = match resolve_at(place, root, language, configured, &[]) {
         Ok(Some(resolved)) => resolved,
         Ok(None) => {
             let server = configured.and_then(|c| winc_lsp::server_with_command(language, c));

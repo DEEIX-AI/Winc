@@ -19,6 +19,9 @@ mod credentials;
 mod elevated;
 mod field;
 mod frame_log;
+// 桌面的窗口按钮排布只在 Linux 上读取；解析部分在测试中也编译，各平台都能测。
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+mod gnome;
 mod icons;
 mod instance;
 mod keymap;
@@ -129,6 +132,7 @@ pub fn run() {
     set_locale(config.language.unwrap_or_default().resolve());
     problems.extend(keymap::install_from(&config));
     app::install_extension_languages(&config);
+    app::remote::hosts::install(&config);
     for problem in &problems {
         eprintln!("winc: {problem}");
     }
@@ -304,6 +308,18 @@ pub fn run() {
             let _ = proxy.send_event(Envelope {
                 to: winc::Recipient::Active,
                 event: app::UserEvent::SystemThemeChanged(theme),
+            });
+        });
+    }
+
+    // Linux 上经门户读取桌面的窗口按钮排布（GNOME 的 `button-layout`），同样在建窗口之前开始。
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let proxy = event_loop.create_proxy();
+        gnome::watch(move |controls| {
+            let _ = proxy.send_event(Envelope {
+                to: winc::Recipient::Active,
+                event: app::UserEvent::WindowControlsChanged(controls),
             });
         });
     }

@@ -143,6 +143,15 @@ impl Feature {
         Some(lane)
     }
 
+    /// 被服务器以 `ContentModified` 拒绝时是否重新发出：出错会让结果落到文本查找或空白的查询。
+    /// 语义标记和拉取诊断有各自的重试。
+    fn retries_content_modified(&self) -> bool {
+        matches!(
+            self,
+            Self::Hover | Self::Signature | Self::Navigate { .. } | Self::Symbols
+        )
+    }
+
     /// 返回未指定服务器时请求的分派方式。
     fn mode(&self) -> Mode {
         match self {
@@ -194,6 +203,11 @@ pub(super) struct Group {
     order: Vec<ServerKey>,
 }
 
+/// 服务器因文本刚修改（`ContentModified`）拒绝了请求时，同一个请求最多再发的次数。
+///
+/// 服务器加载项目或分析刚结束时，头几个请求常被拒绝；重新发出的请求通常立即得到结果。
+const CONTENT_RETRIES: u8 = 2;
+
 /// 一次待处理的查询及其对应的编辑器状态。
 pub(super) struct Pending {
     /// 服务器分配空间内的请求编号。
@@ -212,6 +226,10 @@ pub(super) struct Pending {
     pub(super) group: Option<u64>,
     /// 结果为空或出错时改问的服务器（按顺序）及构造请求的方式；不改问时为 `None`。
     retry: Option<(Vec<ServerKey>, Make)>,
+    /// 构造请求的方式，被服务器以 `ContentModified` 拒绝时据此重新发出。
+    make: Make,
+    /// 这是同一个请求第几次发出，首次为 0。
+    attempt: u8,
 }
 
 impl App {
@@ -351,7 +369,7 @@ impl App {
     ) -> bool {
         let keys = self.lsp.keys(id).cloned().collect();
         let mode = feature.mode();
-        self.send_lsp(id, keys, mode, feature, Rc::new(make))
+        self.send_lsp(id, keys, mode, feature, Rc::new(make), 0)
     }
 
     /// 只向服务器 `key` 发出文档 `id` 的请求，例如补充该服务器给出的候选或操作。
@@ -363,10 +381,11 @@ impl App {
         make: impl Fn(&Document, &Capabilities) -> Option<Request> + 'static,
     ) -> bool {
         let mode = Mode::One { retry: false };
-        self.send_lsp(id, vec![key], mode, feature, Rc::new(make))
+        self.send_lsp(id, vec![key], mode, feature, Rc::new(make), 0)
     }
 
-    /// 按 `mode` 把请求交给 `keys` 中的服务器，返回是否至少发出一个。
+    /// 按 `mode` 把请求交给 `keys` 中的服务器，返回是否至少发出一个。`attempt` 是这个请求第几次
+    /// 发出（见 [`CONTENT_RETRIES`]）。
     ///
     /// 临时修改不发给服务器：处于临时编辑中的文档只发出确认重命名的请求，且不同步修改，服务器的
     /// 文本仍是开始重命名之前的内容。
@@ -377,6 +396,7 @@ impl App {
         mode: Mode,
         feature: Feature,
         make: Make,
+        attempt: u8,
     ) -> bool {
         let owner = self.lsp_owner();
         let hub = self.lsp_hub();
@@ -458,6 +478,8 @@ impl App {
                 feature: feature.clone(),
                 group,
                 retry,
+                make: Rc::clone(&make),
+                attempt,
             };
             if let Some(session) = self.lsp.sessions.get_mut(&keys[index]) {
                 session
@@ -498,6 +520,9 @@ impl App {
             }
             return;
         }
+        if self.resend_content_modified(&key, &pending, &result) {
+            return;
+        }
         if let Some((rest, make)) = &pending.retry
             && unanswered(&result)
             && (self.editor.document(pending.doc))
@@ -505,7 +530,7 @@ impl App {
         {
             let mode = Mode::One { retry: true };
             let feature = pending.feature.clone();
-            if self.send_lsp(pending.doc, rest.clone(), mode, feature, Rc::clone(make)) {
+            if self.send_lsp(pending.doc, rest.clone(), mode, feature, Rc::clone(make), 0) {
                 return;
             }
         }
@@ -516,6 +541,42 @@ impl App {
             result,
         };
         self.lsp_response(pending, part);
+    }
+
+    /// 服务器 `key` 因文本刚修改拒绝了 `pending` 时，在文档和光标都没有变化的前提下向它重新发出
+    /// 同一个请求，返回是否已重发。按当前文档重新构造请求，不沿用旧位置；用尽 [`CONTENT_RETRIES`]
+    /// 次后按失败处理（改问其他服务器或文本查找）。
+    fn resend_content_modified(
+        &mut self,
+        key: &ServerKey,
+        pending: &Pending,
+        result: &Result<Response, RequestError>,
+    ) -> bool {
+        let Err(RequestError::Server(error)) = result else {
+            return false;
+        };
+        let unchanged = (self.editor.document(pending.doc)).is_some_and(|doc| {
+            (doc.revision, doc.selection) == (pending.revision, pending.selection)
+        });
+        if error.code != winc_lsp::CONTENT_MODIFIED
+            || pending.attempt >= CONTENT_RETRIES
+            || !pending.feature.retries_content_modified()
+            || !unchanged
+        {
+            return false;
+        }
+        // 之后还要改问的服务器仍排在后面。
+        let mut keys = vec![key.clone()];
+        let mode = match &pending.retry {
+            Some((rest, _)) => {
+                keys.extend(rest.iter().cloned());
+                Mode::One { retry: true }
+            }
+            None => Mode::One { retry: false },
+        };
+        let feature = pending.feature.clone();
+        let make = Rc::clone(&pending.make);
+        self.send_lsp(pending.doc, keys, mode, feature, make, pending.attempt + 1)
     }
 
     /// 处理合并组的全部应答：`parts` 按服务器在文档中的顺序排列，`pending` 是最后一份的请求。

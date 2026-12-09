@@ -17,13 +17,47 @@ use winc_i18n::t;
 use super::*;
 use crate::app::status::breadcrumb::{FolderEntry, folder_entries};
 
+/// 顶部横排图标网格每行的列数。
+pub(crate) const GRID_COLS: usize = 6;
+
+/// 共 `count` 格的网格中，在第 `cell` 格按 ↓ 到达的格：正下方有格时为那一格，正下方没有但还有
+/// 下一行时为最后一格。已在最后一行时为 `None`，由调用方离开网格。
+pub(crate) fn grid_below(cell: usize, count: usize) -> Option<usize> {
+    if cell + GRID_COLS < count {
+        Some(cell + GRID_COLS)
+    } else if cell / GRID_COLS < (count - 1) / GRID_COLS {
+        Some(count - 1)
+    } else {
+        None
+    }
+}
+
+/// 从网格下方按 ↑ 回到共 `count` 格的网格时停的格：最后一行的第 `column` 列，这一行没有该列时
+/// 为最后一格。
+pub(crate) fn grid_from_below(column: usize, count: usize) -> usize {
+    ((count - 1) / GRID_COLS * GRID_COLS + column).min(count - 1)
+}
+
+/// 图标网格中的一个按钮。
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PopupCell {
+    /// 标题（悬停时作为提示文字显示）。
+    pub label: MenuLabel,
+    /// 图标。
+    pub icon: Option<MenuIcon>,
+    /// 是否匹配当前块的激活状态。
+    pub checked: bool,
+    /// 编号（同系统菜单的 tag）。
+    pub tag: isize,
+}
+
 /// 菜单中的一行。
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PopupRow {
     /// 分隔线。
     Separator,
     /// 一条命令：文字、左边的图标、快捷键的显示文字、是否可用、是否打勾、是否为可以打勾的选项
-    /// 或开关、编号（同系统菜单的 tag）。
+    /// 或开关、是否危险样式、编号（同系统菜单的 tag）。
     Item {
         label: MenuLabel,
         icon: Option<MenuIcon>,
@@ -31,8 +65,11 @@ pub(crate) enum PopupRow {
         enabled: bool,
         checked: bool,
         checkable: bool,
+        danger: bool,
         tag: isize,
     },
+    /// 顶部横排图标网格。
+    Grid(Vec<PopupCell>),
     /// 子菜单：标题、图标、是否打勾、子项。
     Submenu {
         label: MenuLabel,
@@ -59,6 +96,7 @@ impl PopupRow {
         match self {
             PopupRow::Separator | PopupRow::Query(_) => false,
             PopupRow::Item { enabled, .. } => *enabled,
+            PopupRow::Grid(cells) => !cells.is_empty(),
             PopupRow::Submenu { .. } | PopupRow::Entry { .. } => true,
         }
     }
@@ -81,12 +119,18 @@ pub(crate) struct PopupLevel {
     pub parent: Option<usize>,
     /// 鼠标或键盘停在的那一行。
     pub hover: Option<usize>,
+    /// 停在 [`PopupRow::Grid`] 行时，具体悬停或选中的格下标。
+    pub hover_cell: Option<usize>,
+    /// 按 ↓ 离开网格时所在的列，按 ↑ 回到网格时回到这一列。
+    pub grid_column: usize,
     /// 内容比菜单高时向下滚动的距离（逻辑像素）。
     pub scroll: f32,
     /// 绘制时记下的外框；还没有绘制过时为空。
     pub rect: Rect,
     /// 绘制时记下的各行位置（已减去滚动距离），与 `rows` 一一对应。
     pub row_rects: Vec<Rect>,
+    /// 绘制时记下的网格各格位置：`(行下标, 格下标, 矩形)`。
+    pub cell_rects: Vec<(usize, usize, Rect)>,
     /// 内容的总高度（逻辑像素），绘制时记下，滚动时限制范围。
     pub content: f32,
     /// 目录菜单：尚未读好的远端目录，以及是否已在后台读取；读好后换上各行。
@@ -153,13 +197,17 @@ impl PopupMenu {
         }
     }
 
-    /// 是否可以键入文字筛选：不是目录菜单，只展开着第一级，且其中没有子菜单。
+    /// 是否可以键入文字筛选：不是目录菜单，只展开着第一级，且其中没有子菜单或图标网格。
     fn filterable(&self) -> bool {
         let rows = self.all.as_ref().unwrap_or(&self.levels[0].rows);
         self.current.is_none()
             && self.levels.len() == 1
-            && !(rows.iter())
-                .any(|r| matches!(r, PopupRow::Submenu { .. } | PopupRow::Entry { .. }))
+            && !(rows.iter()).any(|r| {
+                matches!(
+                    r,
+                    PopupRow::Submenu { .. } | PopupRow::Entry { .. } | PopupRow::Grid(_)
+                )
+            })
     }
 
     /// 把筛选文字换成 `query`，按它重新列出第一级的各行，停在第一个能选的行上。
@@ -216,6 +264,7 @@ fn filtered(all: &[PopupRow], typed: &str) -> Vec<PopupRow> {
             enabled: false,
             checked: false,
             checkable: false,
+            danger: false,
             tag: 0,
         });
     }
@@ -240,11 +289,27 @@ impl PopupMenu {
         })
     }
 
+    /// 返回点 `(x, y)` 落在第 `level` 级菜单第 `row` 行（网格行）的第几格。
+    pub(crate) fn hit_cell(&self, level: usize, row: usize, x: f32, y: f32) -> Option<usize> {
+        let level = self.levels.get(level)?;
+        level
+            .cell_rects
+            .iter()
+            .find(|(r, _, rect)| {
+                *r == row
+                    && rect.contains(x, y)
+                    && rect.y >= level.rect.y
+                    && rect.bottom() <= level.rect.bottom() + 0.5
+            })
+            .map(|(_, c, _)| *c)
+    }
+
     /// 停在第 `level` 级的第 `row` 行：更深的子菜单收起；这一行是子菜单时展开它。
     fn hover(&mut self, level: usize, row: Option<usize>) {
         self.levels.truncate(level + 1);
         let current = &mut self.levels[level];
         current.hover = row.filter(|&r| current.rows[r].selectable());
+        current.hover_cell = None;
         let Some(r) = current.hover else {
             return;
         };
@@ -281,7 +346,18 @@ impl PopupMenu {
             }
         }
         if current.rows[i].selectable() {
+            let cell = match &current.rows[i] {
+                PopupRow::Grid(cells) if !cells.is_empty() => {
+                    if down {
+                        Some(0)
+                    } else {
+                        Some(grid_from_below(current.grid_column, cells.len()))
+                    }
+                }
+                _ => None,
+            };
             self.levels[level].hover = Some(i);
+            self.levels[level].hover_cell = cell;
             self.reveal(level, i);
         }
     }
@@ -346,6 +422,7 @@ fn entry_rows(entries: Vec<FolderEntry>) -> Vec<PopupRow> {
                 enabled: false,
                 checked: false,
                 checkable: false,
+                danger: false,
                 tag: 0,
             },
         })
@@ -417,6 +494,7 @@ impl App {
                         .map(|s| s.label(keymap::Os::CURRENT))
                         .unwrap_or_default();
                     let check = self.menu_check(*command);
+                    let danger = matches!(command, MenuCommand::MarkdownBlock(BlockOp::Delete));
                     rows.push(PopupRow::Item {
                         label: self.menu_label(*command),
                         icon: self.menu_icon_kind(*command),
@@ -424,8 +502,24 @@ impl App {
                         enabled: *enabled,
                         checked: check == Some(true),
                         checkable: check.is_some(),
+                        danger,
                         tag: *numbered,
                     });
+                }
+                MenuEntry::Grid(commands) => {
+                    let cells = commands
+                        .iter()
+                        .map(|&command| {
+                            *numbered += 1;
+                            PopupCell {
+                                label: self.menu_label(command),
+                                icon: self.menu_icon_kind(command),
+                                checked: self.menu_check(command) == Some(true),
+                                tag: *numbered,
+                            }
+                        })
+                        .collect();
+                    rows.push(PopupRow::Grid(cells));
                 }
                 // 按住 `⌥` 才出现的备选项不显示，只占一个编号。
                 MenuEntry::Alternate(..) => *numbered += 1,
@@ -433,8 +527,7 @@ impl App {
                     let children = self.popup_rows(items, context, numbered);
                     rows.push(PopupRow::Submenu {
                         label: self.submenu_label(title, items),
-                        icon: super::present::submenu_lead(items)
-                            .and_then(|c| self.menu_icon_kind(c)),
+                        icon: self.submenu_icon(items),
                         checked: false,
                         rows: children,
                     });
@@ -514,16 +607,27 @@ impl App {
             return false;
         };
         if let Some((level, row)) = popup.hit(x, y) {
-            let same = popup.levels.len() > level + 1
-                && popup.levels[level + 1].parent == row
-                && row.is_some();
-            // 停在已经展开的子菜单的那一行上：子菜单不动。
-            if !same {
-                popup.hover(level, row);
+            if let Some(r) = row
+                && matches!(popup.levels[level].rows[r], PopupRow::Grid(_))
+            {
+                let cell = popup.hit_cell(level, r, x, y);
+                popup.levels.truncate(level + 1);
+                let current = &mut popup.levels[level];
+                current.hover = cell.map(|_| r);
+                current.hover_cell = cell;
+            } else {
+                let same = popup.levels.len() > level + 1
+                    && popup.levels[level + 1].parent == row
+                    && row.is_some();
+                // 停在已经展开的子菜单的那一行上：子菜单不动。
+                if !same {
+                    popup.hover(level, row);
+                }
             }
         } else if let Some(last) = popup.levels.last_mut() {
             // 移出菜单：最深一级的停留取消，已经展开的子菜单留着。
             last.hover = None;
+            last.hover_cell = None;
         }
         self.load_folder_levels();
         self.request_redraw();
@@ -548,6 +652,13 @@ impl App {
                 PopupRow::Item {
                     enabled: true, tag, ..
                 } => Outcome::Choose(*tag),
+                PopupRow::Grid(cells) => match popup
+                    .hit_cell(level, row, x, y)
+                    .and_then(|ci| cells.get(ci))
+                {
+                    Some(cell) => Outcome::Choose(cell.tag),
+                    None => Outcome::Redraw,
+                },
                 PopupRow::Entry {
                     path, dir: false, ..
                 } => Outcome::Open(path.clone()),
@@ -631,6 +742,60 @@ impl App {
         }
         let level = popup.levels.len() - 1;
         let hovered = popup.levels[level].hover;
+        let hover_cell = popup.levels[level].hover_cell;
+        let grid_len = hovered.and_then(|r| match &popup.levels[level].rows[r] {
+            PopupRow::Grid(cells) if !cells.is_empty() => Some(cells.len()),
+            _ => None,
+        });
+        if let (Some(r), Some(count)) = (hovered, grid_len) {
+            let ci = hover_cell.unwrap_or(0).min(count - 1);
+            let outcome = match key {
+                Key::Named(NamedKey::ArrowRight) => {
+                    popup.levels[level].hover_cell = Some((ci + 1) % count);
+                    Outcome::Redraw
+                }
+                Key::Named(NamedKey::ArrowLeft) => {
+                    if level > 0 && ci == 0 {
+                        popup.levels.pop();
+                    } else {
+                        popup.levels[level].hover_cell = Some((ci + count - 1) % count);
+                    }
+                    Outcome::Redraw
+                }
+                Key::Named(NamedKey::ArrowDown) => {
+                    if let Some(below) = grid_below(ci, count) {
+                        popup.levels[level].hover_cell = Some(below);
+                    } else {
+                        popup.levels[level].grid_column = ci % GRID_COLS;
+                        popup.step(true);
+                    }
+                    Outcome::Redraw
+                }
+                Key::Named(NamedKey::ArrowUp) => {
+                    if ci >= GRID_COLS {
+                        popup.levels[level].hover_cell = Some(ci - GRID_COLS);
+                    } else {
+                        popup.step(false);
+                    }
+                    Outcome::Redraw
+                }
+                Key::Named(NamedKey::Enter | NamedKey::Space) => {
+                    if let PopupRow::Grid(cells) = &popup.levels[level].rows[r] {
+                        Outcome::Choose(cells[ci].tag)
+                    } else {
+                        Outcome::Redraw
+                    }
+                }
+                Key::Named(NamedKey::Escape) if level > 0 => {
+                    popup.levels.pop();
+                    Outcome::Redraw
+                }
+                Key::Named(NamedKey::Escape) => Outcome::Dismiss,
+                _ => Outcome::Redraw,
+            };
+            self.popup_outcome(outcome);
+            return true;
+        }
         let row = hovered.map(|r| &popup.levels[level].rows[r]);
         let outcome = match key {
             Key::Named(NamedKey::ArrowDown) => {

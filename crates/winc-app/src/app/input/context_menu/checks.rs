@@ -23,6 +23,14 @@ impl App {
     pub(in crate::app) fn menu_check(&self, command: MenuCommand) -> Option<bool> {
         // 设置中的默认语言：当前的设置打勾。
         let target = self.overlays.context_menu.as_ref().map(|menu| &menu.target);
+        if let Some(&MenuTarget::MarkdownBlock(element, _)) = target {
+            return match command {
+                MenuCommand::MarkdownBlock(BlockOp::Convert(want)) => {
+                    Some(self.markdown_block_current(element) == Some(want))
+                }
+                _ => None,
+            };
+        }
         if let Some(&MenuTarget::LspServer(id, slot)) = target {
             return Some(self.lsp_menu_checked(id, slot, command));
         }
@@ -166,9 +174,8 @@ impl App {
             }) => Some(*c),
             _ => None,
         };
-        let configured = tool.and_then(|(task, id)| {
-            crate::app::editor::format::task_commands(&self.config, task).get(id)
-        });
+        let configured = tool.and_then(|(task, id)| self.user_command(task, id));
+        let configured = configured.as_deref();
         Some(match command {
             MenuCommand::SkipOnSave(i) => winc_syntax::languages().get(i).is_some_and(|l| {
                 self.config
@@ -248,13 +255,14 @@ impl App {
             }
             MenuCommand::ProxyMode(mode) => self.proxy_mode() == mode,
             MenuCommand::DefaultShell(i) => {
-                let configured = self.configured_shell().map(|shell| shell.command);
-                let listed = i.and_then(|i| self.terminal.shells.get(i));
-                configured == listed.map(|shell| shell.command.clone())
+                let listed = i.and_then(|i| self.menu_shells().into_iter().nth(i));
+                self.menu_shell_command() == listed.map(|shell| shell.command)
             }
-            MenuCommand::DefaultShellCustom => self.configured_shell().is_some_and(|configured| {
-                (self.terminal.shells.iter()).all(|shell| shell.command != configured.command)
-            }),
+            MenuCommand::DefaultShellCustom => {
+                self.menu_shell_command().is_some_and(|configured| {
+                    (self.menu_shells().iter()).all(|shell| shell.command != configured)
+                })
+            }
             MenuCommand::SplitPreviewPosition(position) => self.split_position() == position,
             MenuCommand::OutlinePosition(position) => {
                 self.config.outline_position.unwrap_or_default() == position

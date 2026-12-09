@@ -1,0 +1,53 @@
+//! 各台远端主机的设置（`remote.hosts` 中的一项），以及按主机取得生效命令的方法。
+
+use std::collections::BTreeMap;
+
+use super::Config;
+
+/// 一台远端主机的设置，键是连接时输入的主机写法（见 `winc_backend::Target::as_str`）。
+///
+/// 每一项都是可选的，没写的项沿用全局设置或默认值。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RemoteHost {
+    /// 这台主机上各语言的服务器命令，按语言代替 [`Config::lsp_commands`] 中的同一项，写法相同。
+    pub lsp_commands: BTreeMap<String, Vec<String>>,
+    /// 这台主机上各语言的格式化命令，按语言代替 [`Config::format_commands`] 中的同一项，写法
+    /// 相同。
+    pub format_commands: BTreeMap<String, String>,
+    /// 这台主机上终端默认使用的 shell 程序，没写时使用用户的登录 shell。
+    pub shell: Option<String>,
+    /// 在这台主机上启动的每个进程（语言服务器、格式化工具、`git`、终端）加上的环境变量。
+    ///
+    /// 只有 `PATH` 的值中的 `$PATH` 换成那台主机上登录 shell 的 `PATH`，其余的值按字面使用。
+    pub env: BTreeMap<String, String>,
+    /// 服务程序的安装目录，开头的 `~/` 指那台主机上用户的主目录，没写时为 `~/.winc-server`。
+    pub server_dir: Option<String>,
+}
+
+impl RemoteHost {
+    /// 环境变量名 `name` 是否可用：不能为空，也不能含 `=` 或空字符。
+    pub fn env_name_valid(name: &str) -> bool {
+        !name.is_empty() && !name.contains(['=', '\0'])
+    }
+}
+
+impl Config {
+    /// 返回主机 `host`（连接时输入的写法，首尾空白不计）的设置，没有为它写设置时返回 `None`。
+    pub fn host(&self, host: &str) -> Option<&RemoteHost> {
+        self.remote_hosts.get(host.trim())
+    }
+
+    /// 返回在主机 `host` 上运行时 `language` 的服务器命令：主机的设置写了这种语言时用它，否则用
+    /// 全局的设置。`host` 为 `None` 表示本机。都没写时返回 `None`，自动选择服务器。
+    pub fn lsp_command(&self, language: &str, host: Option<&str>) -> Option<&Vec<String>> {
+        let own = host.and_then(|host| self.host(host)?.lsp_commands.get(language));
+        own.or_else(|| self.lsp_commands.get(language))
+    }
+
+    /// 返回在主机 `host` 上运行时 `language` 的格式化命令，选法同 [`Config::lsp_command`]。值为
+    /// [`super::NO_TOOL`] 时表示不格式化。
+    pub fn format_command(&self, language: &str, host: Option<&str>) -> Option<&String> {
+        let own = host.and_then(|host| self.host(host)?.format_commands.get(language));
+        own.or_else(|| self.format_commands.get(language))
+    }
+}

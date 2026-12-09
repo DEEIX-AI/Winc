@@ -26,7 +26,7 @@ fn defaults_preserve_python_priority_and_share_language_servers() {
     assert_eq!(names("cpp"), names("c"));
     assert_eq!(
         names("javascript"),
-        ["typescript-language-server", "oxlint"]
+        ["typescript-language-server", "tsc", "oxlint"]
     );
     let auto: Vec<_> = auto_servers("javascript").map(|s| s.name).collect();
     assert_eq!(auto, ["typescript-language-server"]);

@@ -1,6 +1,6 @@
 //! 语言的元数据：文件类型识别、注释符与编辑行为，以及全部语言的列表。
 //!
-//! 各语言的元数据由 `languages/` 中的定义生成到 `generated.rs`。
+//! 各语言的元数据由 `languages/` 中的定义生成到 `generated.rs` 与 `generated/`。
 //! 本模块提供查找与识别。
 
 use std::collections::BTreeMap;
@@ -94,12 +94,13 @@ const RELATED: &[&[&str]] = &[
         "astro",
         "liquid",
         "nunjucks",
+        "jinja",
         "wxml",
         "wxs",
     ],
     &[
         "css", "scss", "sass", "less", "html", "vue", "svelte", "astro", "liquid", "nunjucks",
-        "wxml", "wxss",
+        "jinja", "wxml", "wxss",
     ],
     &["java", "kotlin", "scala", "groovy"],
     &["shell", "dockerfile", "makefile"],

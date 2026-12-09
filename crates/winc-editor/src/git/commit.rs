@@ -287,14 +287,17 @@ impl Git {
         Ok(())
     }
 
-    /// 运行 `git commit`，提交信息由标准输入传入。
+    /// 运行 `git commit`，提交信息由标准输入传入。远端的仓库没有提交者身份时按需借用本机的
+    /// （见 [`Git::borrow_identity`]）。
     pub(super) fn run_commit(
         &self,
         root: &Path,
         command: &mut Command,
         message: &str,
     ) -> Result<(), String> {
-        command.stderr(Stdio::piped());
+        command
+            .stderr(Stdio::piped())
+            .envs(self.borrowed_identity(root));
         // 钩子可能运行很久：命令一开始就记下，钩子的输出随到随记。
         let live = output::begin(root, &["commit"]);
         let watch: process::Watch = {

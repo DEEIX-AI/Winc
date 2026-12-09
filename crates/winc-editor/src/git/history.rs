@@ -54,6 +54,21 @@ impl Git {
     ///
     /// 文件不在仓库里、`git` 无法启动时返回原因；`git` 报的错在读第一批时返回。
     pub fn log_stream(&self, root: &Path, query: &LogQuery) -> Result<LogStream, String> {
+        self.log_stream_cancellable(root, query, &Cancel::default())
+    }
+
+    /// 同 [`Git::log_stream`]，`cancel` 取消时终止本机的 `git log`：另一个线程上正在读的一批随即
+    /// 返回错误。远端仓库的 `git log` 不随之终止，读完这一批为止。
+    ///
+    /// # Errors
+    ///
+    /// 同 [`Git::log_stream`]，已经取消时同样返回原因。
+    pub fn log_stream_cancellable(
+        &self,
+        root: &Path,
+        query: &LogQuery,
+        cancel: &Cancel,
+    ) -> Result<LogStream, String> {
         // 固定的提交优先；否则筛选文字形如提交号时，按提交号找到的提交排在最前面。
         let pinned = match &query.pin {
             Some(oid) => self.commit_by_hash(root, oid),
@@ -95,10 +110,11 @@ impl Git {
         }
         // 按提交号找到的提交固定排在最前面，打乱了父子顺序，不画图。
         let links = match query.skips_commits() && !query.graphless() && pinned.is_none() {
-            true => self.filtered_links(root, query),
+            true => self.filtered_links(root, query, cancel),
             false => HashMap::new(),
         };
-        let stream = process::Stream::spawn(&mut command).map_err(|e| describe(&e))?;
+        let stream =
+            process::Stream::spawn_cancellable(&mut command, cancel).map_err(|e| describe(&e))?;
         Ok(LogStream {
             stream,
             pinned,
@@ -111,7 +127,12 @@ impl Git {
     ///
     /// 历史超过 `GRAPH_LIMIT`（远端仓库为 `REMOTE_GRAPH_LIMIT`）个提交或查询失败时返回空表，
     /// 日志照常列出而不画提交图。
-    fn filtered_links(&self, root: &Path, query: &LogQuery) -> HashMap<String, Box<[Link]>> {
+    fn filtered_links(
+        &self,
+        root: &Path,
+        query: &LogQuery,
+        cancel: &Cancel,
+    ) -> HashMap<String, Box<[Link]>> {
         let limit = match winc_backend::is_remote(root) {
             true => REMOTE_GRAPH_LIMIT,
             false => GRAPH_LIMIT,
@@ -129,9 +150,7 @@ impl Git {
             }
             add_revisions(&mut command, query);
             command.arg("--").args(&query.paths);
-            let out = self
-                .run(&mut command, LOG_TIMEOUT, &Cancel::default())
-                .ok()?;
+            let out = self.run(&mut command, LOG_TIMEOUT, cancel).ok()?;
             Some(String::from_utf8_lossy(&out).into_owned())
         };
         let Some(all) = list(false) else {

@@ -1164,18 +1164,18 @@ fn local_only_actions_are_not_offered_on_a_remote_host() {
         Some(winc_i18n::t!("workspace-remote-terminal"))
     );
 
-    // 远端的目录没有运行配置：按钮不显示，命令说明原因，不在本机新建配置文件。
+    // 远端的目录有自己的运行配置：「编辑运行配置」在那台主机上新建配置文件，读出其中的配置。
     app.config.terminal_enabled = Some(true);
-    for action in [Action::RunConfiguration, Action::EditRunConfigurations] {
-        app.run_action(action);
-        let notice = app.notices.take_text();
-        assert_eq!(
-            notice.as_deref(),
-            Some(winc_i18n::t!("terminal-run-remote"))
-        );
-    }
-    assert!(app.run.list.is_empty());
-    assert!(!dir.join(".winc").exists());
+    app.run_action(Action::EditRunConfigurations);
+    assert!(app.notices.is_empty(), "{:?}", app.notices.text());
+    assert!(dir.join(".winc/run.json").is_file());
+    assert!(!app.run.list.is_empty());
+    let list = &app.run.list;
+    assert!(
+        list.iter().all(|e| e.folder == root && !e.detected),
+        "{list:?}"
+    );
+    std::fs::remove_dir_all(dir.join(".winc")).unwrap();
     app.config.terminal_enabled = Some(false);
 
     // 远端的网页文件没有「在浏览器中打开」；本机的有。

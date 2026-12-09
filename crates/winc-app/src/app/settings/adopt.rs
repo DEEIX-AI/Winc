@@ -75,6 +75,9 @@ impl App {
         let lsp_servers = old.lsp_servers != new.lsp_servers;
         let extension_languages = old.extension_languages != new.extension_languages;
         let terminal_position = old.terminal_right != new.terminal_right;
+        if old.remote_hosts != new.remote_hosts {
+            crate::app::remote::hosts::install(new);
+        }
 
         if fonts || glyph_language {
             // 别的窗口已经用上了这些字体，这里也用得上；万一用不上，留着原来的字体。
@@ -139,6 +142,9 @@ impl App {
         }
         if old.ai_headers != self.config.ai_headers {
             self.refresh_ai_header_rows();
+        }
+        if old.remote_hosts != self.config.remote_hosts {
+            self.refresh_host_rows();
         }
         if old.system_proxy != self.config.system_proxy
             || old.network_proxy != self.config.network_proxy

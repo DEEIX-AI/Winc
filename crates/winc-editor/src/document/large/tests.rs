@@ -340,6 +340,68 @@ fn byte_helpers() {
     assert_eq!(char_count("a中".as_bytes()), 2);
 }
 
+/// `take_chars` 只检查前缀，结果与先数完整块再定位的算法一致，含非法字节和被截断的多字节字符。
+#[test]
+fn taking_characters_matches_counting_the_whole_block() {
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let mut next = move |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n) as usize
+    };
+    let pieces: [&[u8]; 7] = [
+        b"a",
+        b"\n",
+        "é".as_bytes(),
+        "中".as_bytes(),
+        "😀".as_bytes(),
+        b"\xff",
+        b"\xe4\xb8",
+    ];
+    for _ in 0..4000 {
+        let bytes: Vec<u8> = (0..next(60))
+            .flat_map(|_| pieces[next(7)].iter().copied())
+            .collect();
+        let max = next(40);
+        let chars = char_count(&bytes) as usize;
+        let expected = if chars > max {
+            (byte_of_char(&bytes, max), max)
+        } else {
+            (bytes.len(), chars)
+        };
+        assert_eq!(take_chars(&bytes, max), expected, "{bytes:?} {max}");
+    }
+}
+
+/// 记住的字符位置不改变换算的结果：以任意顺序、反复查找，都与不带缓存的查找一致。
+#[test]
+fn remembered_positions_match_cold_lookups() {
+    // 含多字节字符、非法字节和长短不一的行。
+    let mut text = sample(600).into_bytes();
+    text.extend_from_slice(b"\xff\xfe tail \xe4\xb8 \n");
+    text.extend_from_slice("末行：中文😀\n".as_bytes());
+    let (large, path) = open("memo", &text);
+    let total = large.end_pos() as u64;
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut at = 0u64;
+    for step in 0..3000 {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        // 一半的查找落在上一次附近，一半是随机跳转；偶尔超出末尾。
+        at = if step % 2 == 0 {
+            (at + seed % 40).min(total + 5)
+        } else {
+            seed % (total + 5)
+        };
+        // 克隆出的 `Original` 没有记住任何位置。
+        let cold = large.original.try_clone().unwrap();
+        assert_eq!(large.original.locate_char(at), cold.locate_char(at), "{at}");
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
 #[test]
 fn batched_edits_match_one_at_a_time() {
     let content = sample(400);
