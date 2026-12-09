@@ -240,27 +240,18 @@ const UI: &[Field] = &[
     },
 ];
 
-/// 复制绝对路径和相对路径的分隔符选项共用读写规则。
-macro_rules! copy_path_separator_field {
-    ($key:literal, $field:ident) => {
-        Field {
-            key: $key,
-            read: |config, value, name, problems| {
-                let value = value.as_str();
-                config.$field = CopyPathSeparator::ALL
-                    .into_iter()
-                    .find(|choice| Some(choice.key()) == value);
-                if config.$field.is_none() {
-                    problems.push(t!("config-copy-path-separator-invalid", name = name));
-                }
-            },
-            write: |config| {
-                config
-                    .$field
-                    .map(|choice| Json::String(choice.key().into()))
-            },
-        }
-    };
+fn read_copy_path_separator(
+    value: &Json,
+    name: &str,
+    problems: &mut Vec<String>,
+) -> Option<CopyPathSeparator> {
+    let separator = CopyPathSeparator::ALL
+        .into_iter()
+        .find(|choice| Some(choice.key()) == value.as_str());
+    if separator.is_none() {
+        problems.push(t!("config-copy-path-separator-invalid", name = name));
+    }
+    separator
 }
 
 /// `tree` 一节。
@@ -290,11 +281,25 @@ const TREE: &[Field] = &[
             Some(Json::String(value.to_owned()))
         },
     },
-    copy_path_separator_field!("copyPathSeparator", tree_copy_path_separator),
-    copy_path_separator_field!(
-        "copyRelativePathSeparator",
-        tree_copy_relative_path_separator
-    ),
+    Field {
+        key: "copyPathSeparator",
+        read: |config, value, name, problems| {
+            config.tree_copy_path_separator = read_copy_path_separator(value, name, problems);
+        },
+        write: |config| Some(Json::String(config.tree_copy_path_separator?.key().into())),
+    },
+    Field {
+        key: "copyRelativePathSeparator",
+        read: |config, value, name, problems| {
+            config.tree_copy_relative_path_separator =
+                read_copy_path_separator(value, name, problems);
+        },
+        write: |config| {
+            Some(Json::String(
+                config.tree_copy_relative_path_separator?.key().into(),
+            ))
+        },
+    },
 ];
 
 /// `markdown` 一节。

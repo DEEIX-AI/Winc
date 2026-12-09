@@ -1,5 +1,7 @@
 //! 对文件和目录的操作：复制路径与引用、在目录中查找、改名、删除。菜单、快捷键和文件树共用。
 
+use std::borrow::Cow;
+
 use winc_i18n::t;
 
 use super::*;
@@ -29,18 +31,30 @@ impl App {
     /// 相对路径时不在已打开目录里的跳过，一个都不剩时不复制。
     pub(in crate::app) fn copy_paths(&mut self, paths: &[PathBuf], relative: bool) {
         let separator = self.copy_path_separator(relative);
-        let lines: Vec<String> = if relative {
-            paths
-                .iter()
-                .filter_map(|path| {
-                    let text = self.relative_path(path)?;
-                    let windows_path = cfg!(windows) && !winc_backend::is_remote(path);
-                    Some(with_copy_separator(text, separator, windows_path))
+        let lines = paths
+            .iter()
+            .filter_map(|path| {
+                let text = if relative {
+                    Cow::Owned(self.relative_path(path)?)
+                } else {
+                    path_to_copy(path)
+                };
+                // POSIX 路径中的反斜杠是文件名的一部分，不是分隔符。
+                Some(match separator {
+                    CopyPathSeparator::Slash
+                        if cfg!(windows)
+                            && text.contains('\\')
+                            && !winc_backend::is_remote(path) =>
+                    {
+                        text.replace('\\', "/").into()
+                    }
+                    CopyPathSeparator::Backslash if text.contains('/') => {
+                        text.replace('/', "\\").into()
+                    }
+                    _ => text,
                 })
-                .collect()
-        } else {
-            paths.iter().map(|p| path_to_copy(p, separator)).collect()
-        };
+            })
+            .collect();
         let notice = if relative {
             t!("menu-copied-relative-path")
         } else {
@@ -53,12 +67,11 @@ impl App {
     /// 时不复制。
     pub(in crate::app) fn copy_file_names(&mut self, paths: &[PathBuf]) {
         let names = paths.iter().filter_map(|path| winc_editor::file_name(path));
-        let lines = names.map(std::borrow::Cow::into_owned).collect();
-        self.copy_path_lines(lines, t!("menu-copied-file-name"));
+        self.copy_path_lines(names.collect(), t!("menu-copied-file-name"));
     }
 
     /// 把 `lines` 按行复制到剪贴板并显示提示 `notice`，`lines` 为空时不复制。
-    fn copy_path_lines(&mut self, lines: Vec<String>, notice: &str) {
+    fn copy_path_lines(&mut self, lines: Vec<Cow<'_, str>>, notice: &str) {
         if lines.is_empty() {
             return;
         }
@@ -91,7 +104,7 @@ impl App {
         let path = (!absolute)
             .then(|| self.relative_path(&path))
             .flatten()
-            .unwrap_or_else(|| path_to_copy(&path, CopyPathSeparator::Auto));
+            .map_or_else(|| path_to_copy(&path), Cow::Owned);
         let reference = if last > first {
             format!("{path}:{}-{}", first + 1, last + 1)
         } else {
@@ -426,29 +439,10 @@ impl App {
     }
 }
 
-/// 返回复制路径时给出的文字。WSL 路径先转为发行版内的路径；`auto` 保留路径原有的分隔符。
-fn path_to_copy(path: &Path, separator: CopyPathSeparator) -> String {
-    if let Some(place) = winc_editor::wsl::locate_here(path) {
-        return with_copy_separator(place.path, separator, false);
-    }
-    let windows_path = cfg!(windows) && !winc_backend::is_remote(path);
-    with_copy_separator(
-        winc_backend::native_lossy(path).into_owned(),
-        separator,
-        windows_path,
-    )
-}
-
-fn with_copy_separator(text: String, separator: CopyPathSeparator, windows_path: bool) -> String {
-    // POSIX 路径中的反斜杠是文件名的一部分，不是分隔符。
-    let (from, to) = match separator {
-        CopyPathSeparator::Slash if windows_path => ('\\', "/"),
-        CopyPathSeparator::Backslash => ('/', "\\"),
-        _ => return text,
-    };
-    if text.contains(from) {
-        text.replace(from, to)
-    } else {
-        text
+/// WSL 路径使用发行版内的写法，其余路径保留所在机器上的写法。
+fn path_to_copy(path: &Path) -> Cow<'_, str> {
+    match winc_editor::wsl::locate_here(path) {
+        Some(place) => Cow::Owned(place.path),
+        None => winc_backend::native_lossy(path),
     }
 }

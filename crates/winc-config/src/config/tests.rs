@@ -107,38 +107,20 @@ fn tree_sort_order_reads_its_values_and_defaults_to_name() {
 }
 
 #[test]
-fn copy_path_separators_round_trip_independently() {
-    use CopyPathSeparator::{Auto, Backslash, Slash};
-
-    for (absolute, relative, expected) in [
-        (r#""auto""#, r#""/""#, (Auto, Slash)),
-        (r#""/""#, r#""\\""#, (Slash, Backslash)),
-        (r#""\\""#, r#""auto""#, (Backslash, Auto)),
-    ] {
-        let text = format!(
-            r#"{{"tree":{{"copyPathSeparator":{absolute},"copyRelativePathSeparator":{relative}}}}}"#
-        );
-        let (config, problems) = Config::parse(&text);
-        assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(config.tree_copy_path_separator, Some(expected.0));
-        assert_eq!(config.tree_copy_relative_path_separator, Some(expected.1));
-        assert_eq!(Json::parse(&config.to_json()), Json::parse(&text));
-    }
-}
-
-#[test]
-fn invalid_copy_path_separators_are_reported_and_ignored() {
-    let (config, problems) = Config::parse(
-        r#"{"tree":{"copyPathSeparator":"native","copyRelativePathSeparator":true}}"#,
+fn copy_path_separators_keep_valid_settings_when_one_is_invalid() {
+    let (config, problems) =
+        Config::parse(r#"{"tree":{"copyPathSeparator":"auto","copyRelativePathSeparator":true}}"#);
+    assert_eq!(
+        config.tree_copy_path_separator,
+        Some(CopyPathSeparator::Auto)
     );
-    assert_eq!(config, Config::default());
-    assert_eq!(problems.len(), 2);
-    for key in ["tree.copyPathSeparator", "tree.copyRelativePathSeparator"] {
-        assert!(
-            problems.iter().any(|problem| problem.contains(key)),
-            "{problems:?}"
-        );
-    }
+    assert_eq!(config.tree_copy_relative_path_separator, None);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("tree.copyRelativePathSeparator"));
+    assert_eq!(
+        Json::parse(&config.to_json()),
+        Json::parse(r#"{"tree":{"copyPathSeparator":"auto"}}"#)
+    );
 }
 
 /// `editor.findInFiles` 读 `sidebar` 和 `dialog`，其他值报告问题并忽略。

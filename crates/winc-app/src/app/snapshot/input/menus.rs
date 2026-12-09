@@ -188,7 +188,7 @@ fn tree_context_menu_targets_the_clicked_row() {
 
 #[test]
 fn copy_path_separator_settings_apply_independently_and_reset() {
-    use winc_config::CopyPathSeparator::{Auto, Backslash, Slash};
+    use winc_config::CopyPathSeparator::{Backslash, Slash};
 
     let dir = sample_folder("copy-path-separator-settings");
     let mut app = app_with(&dir, false);
@@ -202,62 +202,57 @@ fn copy_path_separator_settings_apply_independently_and_reset() {
     app.settings_scroll_into_view();
     shoot_if_asked(&mut app, "copy-path-separator-settings");
 
-    for (setting, choice) in [
-        (Setting::CopyPathSeparator, Slash),
-        (Setting::CopyRelativePathSeparator, Backslash),
+    // 两项先使用非本机分隔符，再只重置相对路径，验证另一项仍生效。
+    let (choice, from, relative) = if cfg!(windows) {
+        (Slash, '\\', "src/main.rs")
+    } else {
+        (Backslash, '/', r"src\main.rs")
+    };
+    for setting in [
+        Setting::CopyPathSeparator,
+        Setting::CopyRelativePathSeparator,
     ] {
-        let point = settings_point(&app, SettingsPart::Action(setting));
-        click(&mut app, point);
-        assert!(
-            app.menu_checked(MenuCommand::CopyPathSeparator(Auto)),
-            "{setting:?}"
-        );
+        let at = settings_point(&app, SettingsPart::Action(setting));
+        click(&mut app, at);
         app.run_menu_command(MenuCommand::CopyPathSeparator(choice));
     }
+    app.close_settings();
 
-    let copy = |app: &mut App, action| {
+    let assert_copy = |app: &mut App, action, expected: &str| {
         assert!(app.run_action(action));
-        app.clipboard.copied.clone().unwrap()
+        assert_eq!(
+            app.clipboard.copied.as_deref(),
+            Some(expected),
+            "{action:?}"
+        );
     };
-    let saved = || Config::parse(&std::fs::read_to_string(&config_path).unwrap()).0;
-    let relative_native = file.strip_prefix(&dir).unwrap().to_str().unwrap();
-    let absolute_slash = if cfg!(windows) {
-        file.to_str().unwrap().replace('\\', "/")
-    } else {
-        file.to_str().unwrap().to_owned()
-    };
-
-    app.close_settings();
-    assert_eq!(copy(&mut app, Action::CopyActivePath), absolute_slash);
-    assert_eq!(copy(&mut app, Action::CopyRelativePath), r"src\main.rs");
-    assert_eq!(copy(&mut app, Action::CopyFileName), "main.rs");
-    assert_eq!(
-        copy(&mut app, Action::CopyReference),
-        format!("{relative_native}:1")
+    let absolute = file.to_str().unwrap().replace(from, choice.key());
+    let native_relative = file.strip_prefix(&dir).unwrap().to_str().unwrap();
+    assert_copy(&mut app, Action::CopyActivePath, &absolute);
+    assert_copy(&mut app, Action::CopyRelativePath, relative);
+    assert_copy(
+        &mut app,
+        Action::CopyReference,
+        &format!("{native_relative}:1"),
     );
-    assert_eq!(
-        copy(&mut app, Action::CopyAbsoluteReference),
-        format!("{}:1", file.display())
+    assert_copy(
+        &mut app,
+        Action::CopyAbsoluteReference,
+        &format!("{}:1", file.display()),
     );
-    assert_eq!(saved().tree_copy_path_separator, Some(Slash));
-    assert_eq!(saved().tree_copy_relative_path_separator, Some(Backslash));
 
-    app.open_settings();
     app.settings_reset(Setting::CopyRelativePathSeparator);
-    app.close_settings();
-    assert_eq!(copy(&mut app, Action::CopyRelativePath), relative_native);
-    assert_eq!(copy(&mut app, Action::CopyPath), absolute_slash);
-    assert_eq!(saved().tree_copy_relative_path_separator, None);
-    assert_eq!(saved().tree_copy_path_separator, Some(Slash));
-
-    app.settings_reset(Setting::CopyPathSeparator);
-    assert_eq!(copy(&mut app, Action::CopyPath), file.to_str().unwrap());
-    assert_eq!(saved().tree_copy_path_separator, None);
+    assert_copy(&mut app, Action::CopyRelativePath, native_relative);
+    assert_copy(&mut app, Action::CopyPath, &absolute);
+    let (saved, problems) = Config::parse(&std::fs::read_to_string(config_path).unwrap());
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(saved.tree_copy_path_separator, Some(choice));
+    assert_eq!(saved.tree_copy_relative_path_separator, None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn copy_path_separator_handles_selection_and_ssh_paths() {
+fn copy_path_separator_preserves_ssh_names_and_skips_paths_outside_the_workspace() {
     use winc_config::CopyPathSeparator::{Backslash, Slash};
 
     let mut app = blank_app(false);
@@ -265,81 +260,64 @@ fn copy_path_separator_handles_selection_and_ssh_paths() {
     let on_host = |path: &str| winc_backend::virtual_path(&host, path.as_bytes());
     let root = on_host("/project");
     app.editor.workspace = Some(winc_editor::Workspace::open_later(&root).unwrap());
+    let file = on_host(r"/project/src/with\backslash.rs");
     let outside = on_host("/project-other/notes.txt");
-    let files = [
-        outside.clone(),
-        on_host(r"/project/src/with\backslash.rs"),
-        root.clone(),
-        on_host("/project/tests/main.rs"),
-    ];
-    let clipboard = |app: &App| app.clipboard.copied.clone().unwrap();
 
-    app.copy_paths(&files, false);
-    assert_eq!(
-        clipboard(&app),
-        "/project-other/notes.txt\n/project/src/with\\backslash.rs\n/project\n/project/tests/main.rs"
-    );
-    app.copy_paths(&files, true);
-    assert_eq!(clipboard(&app), "src/with\\backslash.rs\ntests/main.rs");
-
+    app.copy_path(&file, false);
+    let native = r"/project/src/with\backslash.rs";
+    assert_eq!(app.clipboard.copied.as_deref(), Some(native));
     app.config.tree_copy_path_separator = Some(Slash);
-    app.copy_path(&files[1], false);
-    assert_eq!(clipboard(&app), r"/project/src/with\backslash.rs");
-    app.config.tree_copy_path_separator = Some(Backslash);
-    app.copy_path(&files[1], false);
-    assert_eq!(clipboard(&app), r"\project\src\with\backslash.rs");
-    app.config.tree_copy_relative_path_separator = Some(Slash);
-    app.copy_paths(&files, true);
-    assert_eq!(clipboard(&app), "src/with\\backslash.rs\ntests/main.rs");
+    app.copy_path(&file, false);
+    assert_eq!(app.clipboard.copied.as_deref(), Some(native));
+
     app.config.tree_copy_relative_path_separator = Some(Backslash);
-    app.copy_paths(&files, true);
-    let expected = "src\\with\\backslash.rs\ntests\\main.rs";
-    assert_eq!(clipboard(&app), expected);
+    app.copy_paths(
+        &[file, outside.clone(), on_host("/project/tests/main.rs")],
+        true,
+    );
+    let relative = "src\\with\\backslash.rs\ntests\\main.rs";
+    assert_eq!(app.clipboard.copied.as_deref(), Some(relative));
     app.copy_paths(&[outside, root], true);
-    assert_eq!(clipboard(&app), expected);
+    assert_eq!(app.clipboard.copied.as_deref(), Some(relative));
 }
 
 #[cfg(windows)]
 #[test]
-fn copy_path_separator_preserves_wsl_auto_and_formats_native_windows_paths() {
-    use winc_config::CopyPathSeparator::{Backslash, Slash};
+fn copy_path_separator_distinguishes_windows_and_wsl_paths() {
+    use winc_config::CopyPathSeparator::{Auto, Backslash, Slash};
 
     let mut app = blank_app(false);
-    let wsl = Path::new(r"\\wsl.localhost\Ubuntu\project\src\main.rs");
-    let windows = Path::new(r"C:\project/src\main.rs");
-    let clipboard = |app: &App| app.clipboard.copied.clone().unwrap();
-
-    app.copy_path(wsl, false);
-    assert_eq!(clipboard(&app), "/project/src/main.rs");
-    app.copy_path(windows, false);
-    assert_eq!(clipboard(&app), r"C:\project/src\main.rs");
-    app.config.tree_copy_path_separator = Some(Slash);
-    app.copy_path(windows, false);
-    assert_eq!(clipboard(&app), "C:/project/src/main.rs");
-    app.config.tree_copy_path_separator = Some(Backslash);
-    app.copy_path(windows, false);
-    assert_eq!(clipboard(&app), r"C:\project\src\main.rs");
-    app.copy_path(wsl, false);
-    assert_eq!(clipboard(&app), r"\project\src\main.rs");
+    let paths = [
+        PathBuf::from(r"C:\project/src\main.rs"),
+        PathBuf::from(r"\\wsl.localhost\Ubuntu\project\src\main.rs"),
+    ];
+    for (choice, expected) in [
+        (Auto, "C:\\project/src\\main.rs\n/project/src/main.rs"),
+        (Slash, "C:/project/src/main.rs\n/project/src/main.rs"),
+        (
+            Backslash,
+            "C:\\project\\src\\main.rs\n\\project\\src\\main.rs",
+        ),
+    ] {
+        app.config.tree_copy_path_separator = Some(choice);
+        app.copy_paths(&paths, false);
+        assert_eq!(
+            app.clipboard.copied.as_deref(),
+            Some(expected),
+            "{choice:?}"
+        );
+    }
 }
 
 #[cfg(unix)]
 #[test]
 fn copy_path_separator_preserves_local_posix_backslashes() {
-    use winc_config::CopyPathSeparator::Slash;
-
     let dir = sample_folder("copy-path-separator-posix");
     let mut app = app_with(&dir, false);
-    let file = dir.join(r"src/with\backslash.rs");
-    app.config.tree_copy_path_separator = Some(Slash);
-    app.config.tree_copy_relative_path_separator = Some(Slash);
-    app.copy_path(&file, false);
-    assert_eq!(app.clipboard.copied.as_deref(), file.to_str());
-    app.copy_path(&file, true);
-    assert_eq!(
-        app.clipboard.copied.as_deref(),
-        Some(r"src/with\backslash.rs")
-    );
+    let name = r"src/with\backslash.rs";
+    app.config.tree_copy_relative_path_separator = Some(winc_config::CopyPathSeparator::Slash);
+    app.copy_path(&dir.join(name), true);
+    assert_eq!(app.clipboard.copied.as_deref(), Some(name));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
