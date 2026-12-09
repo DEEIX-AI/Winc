@@ -251,9 +251,21 @@ impl App {
 
     /// 按系统窗口更新 [`WindowState::fullscreen`]；进入、退出全屏都会改变窗口大小，在窗口大小
     /// 改变时调用。
+    ///
+    /// Windows 上窗口从全屏变为非全屏时，进入全屏前取消过的最大化在这里恢复，与退出全屏的途径
+    /// 无关。进入全屏前取消最大化引起的大小改变不是这种变化，不恢复。
     pub(in crate::app) fn sync_fullscreen(&mut self) {
         let window = self.window.handle.as_ref();
-        self.window.fullscreen = window.is_some_and(|window| window.fullscreen().is_some());
+        let fullscreen = window.is_some_and(|window| window.fullscreen().is_some());
+        #[cfg(windows)]
+        if self.window.fullscreen
+            && !fullscreen
+            && std::mem::take(&mut self.window.fullscreen_was_maximized)
+            && let Some(window) = window
+        {
+            window.set_maximized(true);
+        }
+        self.window.fullscreen = fullscreen;
     }
 
     /// 让窗口进入全屏；macOS 上窗口独占一个桌面空间。
@@ -312,10 +324,6 @@ impl App {
         if self.is_fullscreen() {
             if let Some(window) = &self.window.handle {
                 window.set_fullscreen(None);
-                #[cfg(windows)]
-                if std::mem::take(&mut self.window.fullscreen_was_maximized) {
-                    window.set_maximized(true);
-                }
             }
         } else {
             self.enter_fullscreen();
