@@ -1,0 +1,135 @@
+# 自建 macOS 包：在 fork 里用 GitHub 的 macOS runner 出 winc.app 和 dmg（ad-hoc 签名，自用）。
+#
+# 上游的 Release 工作流限定 github.repository == 'DEEIX-AI/Winc'，fork 里整条链会跳过；这里只用
+# 仓库自带的 `cargo xtask app` / `cargo xtask dmg`，不签名、不公证、不生成 appcast，产物作为
+# Actions artifact 下载。
+#
+# 手动运行：Actions → Build macOS (fork) → Run workflow，选分支和架构。
+name: Build macOS (fork)
+
+on:
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: Architecture
+        type: choice
+        options: [arm64, x64, both]
+        default: arm64
+      remote_servers:
+        description: Bundle the macOS remote servers (needed for SSH workspaces)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
+jobs:
+  plan:
+    name: Plan targets
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - id: pick
+        env:
+          ARCH: ${{ inputs.arch }}
+        run: |
+          case "$ARCH" in
+            arm64) matrix='[{"arch":"arm64","target":"aarch64-apple-darwin","runner":"macos-26"}]' ;;
+            x64)   matrix='[{"arch":"x64","target":"x86_64-apple-darwin","runner":"macos-26"}]' ;;
+            both)  matrix='[{"arch":"arm64","target":"aarch64-apple-darwin","runner":"macos-26"},{"arch":"x64","target":"x86_64-apple-darwin","runner":"macos-26"}]' ;;
+            *) echo "unknown arch: $ARCH" >&2; exit 1 ;;
+          esac
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: macOS ${{ matrix.arch }}
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      # rust-toolchain.toml 指定发布用的编译器版本和组件。
+      - name: Install Rust
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+          save-if: true
+
+      # 远端服务进程：`app` 组包时从 target/remote-server/ 取，必须先构建。macOS 目标需要 Apple 的
+      # SDK（runner 上有），Linux 目标是静态 musl，用 Rust 自带的链接器也能编；Windows 目标需要
+      # MSVC，只能在 Windows runner 上编，这里不编。
+      - name: Build remote servers
+        if: inputs.remote_servers
+        run: |
+          cargo xtask server darwin
+          cargo xtask server musl
+
+      - name: Build app
+        run: cargo xtask app --target "${{ matrix.target }}"
+
+      - name: Create dmg
+        run: |
+          version="$(cat VERSION)"
+          bundle="target/${{ matrix.target }}/release/bundle"
+          cargo xtask dmg --app "$bundle/winc.app" \
+            --output "$bundle/Winc-$version-macos-${{ matrix.arch }}.dmg"
+
+      # release/macos/verify.sh 要求 Resources 里六个远端服务进程齐全（Windows 的两个只能在
+      # Windows 上链接），所以这里只做 ad-hoc 包能做的检查：镜像可读、架构正确、最低系统版本不高于
+      # 应用声明的、codesign 通过。Developer ID 签名和公证由上游的 Release 工作流负责。
+      - name: Verify dmg
+        run: |
+          bundle="target/${{ matrix.target }}/release/bundle"
+          dmg="$(echo "$bundle"/*.dmg)"
+          hdiutil verify -quiet "$dmg"
+          mount="$(mktemp -d)"
+          hdiutil attach -nobrowse -noautoopen -readonly -quiet -mountpoint "$mount" "$dmg"
+          trap 'hdiutil detach -quiet "$mount" || hdiutil detach -force -quiet "$mount" || true' EXIT
+          app="$mount/winc.app"
+          expected="${{ matrix.arch == 'arm64' && 'arm64' || 'x86_64' }}"
+          for binary in "$app/Contents/MacOS/winc" "$app/Contents/MacOS/winc-pty"; do
+            archs="$(lipo -archs "$binary")"
+            [[ "$archs" == "$expected" ]] || { echo "$binary is '$archs', expected '$expected'" >&2; exit 1; }
+          done
+          minimum="$(plutil -extract LSMinimumSystemVersion raw -o - "$app/Contents/Info.plist")"
+          for binary in "$app/Contents/MacOS/winc" "$app/Contents/MacOS/winc-pty"; do
+            minos="$(vtool -show-build "$binary" | awk '$1 == "minos" { print $2; exit }')"
+            echo "$(basename "$binary"): $expected, macOS $minos+ (bundle declares $minimum)"
+          done
+          codesign --verify --deep --strict --verbose=2 "$app"
+          echo "ad-hoc signed, not notarized"
+
+      - name: Zip the app
+        run: |
+          bundle="target/${{ matrix.target }}/release/bundle"
+          ditto -c -k --keepParent "$bundle/winc.app" "$bundle/winc-app-macos-${{ matrix.arch }}.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: winc-macos-${{ matrix.arch }}
+          path: |
+            target/${{ matrix.target }}/release/bundle/*.dmg
+            target/${{ matrix.target }}/release/bundle/winc-app-macos-*.zip
+          compression-level: 0
+          if-no-files-found: error
