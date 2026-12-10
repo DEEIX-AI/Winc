@@ -3,6 +3,7 @@
 use winc_config::plugin::{self, KeybindingTarget, Menu, Permission, Platform, Platforms, Tool};
 
 use super::*;
+use crate::keymap::{self, Action, Context, Keys, Os, When};
 use crate::layout::ProvidesLine;
 
 /// 一类贡献最多列出的名称数，其余只给出数目。
@@ -28,6 +29,32 @@ fn listed<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
         Some(rest) => t!("settings-plugin-provides-more", names = shown, count = rest),
         None => shown,
     }
+}
+
+/// 快捷键 `binding` 在本机占用了另一个命令的键时，返回键的写法和原来的命令。`user` 是用户自定义
+/// 的键，它们优先于插件的键。代码片段只在编辑区中插入，其余目标在各区域生效。
+fn replaced_binding(binding: &plugin::Keybinding, user: &[Keys]) -> Option<(String, Action)> {
+    if !binding.platforms.contains(Platform::LOCAL) {
+        return None;
+    }
+    let keys = keymap::parse_spec(&binding.key)?;
+    if user.iter().any(|&own| keymap::clashes(keys, own)) {
+        return None;
+    }
+    let (own, snippet) = match &binding.target {
+        KeybindingTarget::Command(id) => (Action::from_id(id), false),
+        KeybindingTarget::Dialog(_) => (None, false),
+        KeybindingTarget::NamedSnippet(_) | KeybindingTarget::InlineSnippet(_) => (None, true),
+    };
+    let table = keymap::current();
+    let taken = table.iter().find(|taken| {
+        let scoped = match snippet {
+            true => taken.when.covers(Context::Editor),
+            false => taken.when.overlaps(When::Global),
+        };
+        scoped && keymap::clashes(keys, (taken.first, taken.second)) && Some(taken.action) != own
+    })?;
+    Some((keymap::keys_label(keys, Os::CURRENT), taken.action))
 }
 
 /// 返回工具命令启动的程序名，不含目录。
@@ -136,11 +163,12 @@ impl Names<'_> {
 
 /// 返回插件 `plugin` 提供的各类贡献，没有的种类不列出，一类中没有可显示的名称时只给出种类和
 /// 数目。启动的程序见 [`programs`]。`assets` 是读取插件目录时载入的主题与片段，`others` 是插件
-/// 目录中的全部插件，用于查找其他插件提供的目标。
+/// 目录中的全部插件，用于查找其他插件提供的目标。`user` 是用户自定义的键。
 pub(in crate::app) fn provides(
     plugin: &Plugin,
     assets: &CatalogAssets,
     others: &[InstalledPlugin],
+    user: &[Keys],
 ) -> Vec<ProvidesLine> {
     let lookup = Names {
         plugin,
@@ -201,6 +229,23 @@ pub(in crate::app) fn provides(
         count,
         t!("settings-plugin-provides-keys", count = count),
         listed(keys),
+    );
+    // 改变现有快捷键作用的项逐一列出，不按 [`NAMES`] 省略。
+    let replaced: Vec<String> = (plugin.keybindings.iter())
+        .filter_map(|binding| {
+            let (key, action) = replaced_binding(binding, user)?;
+            let title = action.title();
+            Some(t!(
+                "settings-plugin-provides-replaced-key",
+                key = key,
+                title = title
+            ))
+        })
+        .collect();
+    push(
+        replaced.len(),
+        t!("settings-plugin-provides-replaced", count = replaced.len()),
+        replaced.join(t!("settings-list-separator")),
     );
     let inline = (plugin.keybindings.iter())
         .filter(|binding| matches!(binding.target, KeybindingTarget::InlineSnippet(_)))
@@ -480,9 +525,12 @@ impl App {
         let others = (self.plugins.as_ref())
             .and_then(|plugins| plugins.catalog.as_ref())
             .map_or(&[][..], |catalog| catalog.plugins.as_slice());
+        let user: Vec<Keys> = (self.config.shortcuts.values().flatten())
+            .filter_map(|spec| keymap::parse_spec(spec))
+            .collect();
         match &installed.manifest {
             Ok(plugin) => (
-                provides(plugin, &installed.assets, others),
+                provides(plugin, &installed.assets, others, &user),
                 programs(plugin),
             ),
             Err(_) => (Vec::new(), Vec::new()),

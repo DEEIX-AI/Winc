@@ -44,18 +44,26 @@ fn provides_lists_menu_items_by_the_text_the_menu_shows() {
             ]}
         }"#,
     );
+    let save = if cfg!(target_os = "macos") {
+        "cmd+s"
+    } else {
+        "ctrl+s"
+    };
     manifest(
         &plugins,
         "inline",
-        r#"{
+        &format!(
+            r#"{{
             "id":"acme.inline","name":"Inline","version":"1.0.0","winc":">=0.2.0",
-            "contributes":{"keybindings":[{"key":"ctrl+alt+shift+f3","snippet":"hello $0"}]}
-        }"#,
+            "contributes":{{"keybindings":[{{"key":"ctrl+alt+shift+f3","snippet":"hello $0"}},
+                {{"key":"{save}","command":"selectAll"}}]}}
+        }}"#
+        ),
     );
     let mut app = app_with(&dir, false);
     app.config.plugins_enabled = Some(true);
     app.receive_plugins(Some(Arc::new(PluginCatalog::load(plugins, &[], || true))));
-    let value = |index: usize, label: &str| {
+    let value = |app: &App, index: usize, label: &str| {
         let lines = &app.settings.listed.plugin_provides[index];
         let line = lines.iter().find(|line| line.label == label);
         line.map(|line| line.value.clone())
@@ -71,11 +79,27 @@ fn provides_lists_menu_items_by_the_text_the_menu_shows() {
     ];
     let menus = t!("settings-plugin-provides-menus", count = 5);
     let expected = names.join(t!("settings-list-separator"));
-    assert_eq!(value(1, &menus), Some(expected));
+    assert_eq!(value(&app, 1, &menus), Some(expected));
+
+    // 占用现有快捷键的项单独列出原来的命令。
+    let replaced = t!("settings-plugin-provides-replaced", count = 1);
+    let listed = value(&app, 0, &replaced).unwrap();
+    let original = crate::keymap::Action::from_id("save").unwrap().title();
+    assert!(listed.contains(original), "{listed}");
+    // 用户自定义的键优先于插件的键，这时没有被替换的项。
+    app.config
+        .shortcuts
+        .insert("selectAll".into(), vec![save.into()]);
+    app.refresh_plugins();
+    assert!(
+        app.settings.listed.plugin_provides[0]
+            .iter()
+            .all(|line| line.label != replaced)
+    );
 
     // 只有内联片段时没有语言可列，这一类只写种类和数目。
     let snippets = t!("settings-plugin-provides-snippets", count = 1);
-    assert_eq!(value(0, &snippets), Some(String::new()));
+    assert_eq!(value(&app, 0, &snippets), Some(String::new()));
     app.open_settings();
     app.settings_show_page(SettingsPage::Plugins);
     app.settings_toggle(Setting::Plugin(0));
