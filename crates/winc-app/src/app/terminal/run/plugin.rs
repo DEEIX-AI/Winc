@@ -6,7 +6,8 @@ use winc_config::plugin::{ContextVariable, Platform, Reference, relative_path, s
 use winc_core::Lines;
 use winc_editor::shell::Feed;
 
-use super::super::helper::{bytes_path, terminal_ssh_args};
+use super::super::helper::{bytes_path, host_env, terminal_ssh_args};
+use super::super::shells::program_path;
 use crate::app::plugins::background::{
     BackgroundCommand, Destination, PluginCommandFinished, StartedRun, command_input,
 };
@@ -1070,6 +1071,10 @@ const READ_SECRETS_POWERSHELL: &str = concat!(
 const READ_SECRETS_SH: &str =
     r#"IFS= read -r winc_line && eval "$(printf "$winc_line")" && unset winc_line && "#;
 
+/// PowerShell 脚本的第一行：关掉进度信息。以 `-EncodedCommand` 运行而输出被接走时，进度信息会以
+/// CLIXML 写进标准错误，混进命令的输出。
+pub(super) const QUIET_PROGRESS: &str = "$ProgressPreference = 'SilentlyContinue'\n";
+
 pub(super) fn remote_run_launch(
     at: &winc_backend::Location,
     config: &RunConfig,
@@ -1092,11 +1097,17 @@ pub(super) fn remote_run_launch(
     let line = if settings_shell {
         let kind = ShellKind::PowerShell;
         let mut script = format!(
-            "Set-Location -ErrorAction Stop -LiteralPath {}\n",
+            "{QUIET_PROGRESS}Set-Location -ErrorAction Stop -LiteralPath {}\n",
             quoted(&dir, kind)
         );
         if !secrets.is_empty() {
             script.push_str(READ_SECRETS_POWERSHELL);
+        }
+        // 用户为这台主机设置的变量在前，命令自己的变量在后，同名时后者生效。
+        let host_env = host_env::powershell_env(&at.target, &[]);
+        if !host_env.is_empty() {
+            script.push_str(host_env.trim_end());
+            script.push('\n');
         }
         for (key, value) in plain() {
             script.push_str(&format!(
@@ -1122,6 +1133,8 @@ pub(super) fn remote_run_launch(
             READ_SECRETS_SH
         };
         let mut run = format!("{read}cd {} && exec env --", quoted(&dir, kind));
+        // 用户为这台主机设置的变量在前，命令自己的变量在后，同名时后者生效。
+        run.push_str(&host_env::posix_env_words(&at.target, &[]));
         for (key, value) in plain() {
             run.push(' ');
             run.push_str(&quoted(&format!("{key}={value}"), kind));
@@ -1140,7 +1153,13 @@ pub(super) fn remote_run_launch(
             quoted(&line, kind)
         };
         let flags = if terminal { "-lic" } else { "-lc" };
-        run.push_str(&format!(" \"${{SHELL:-/bin/sh}}\" {flags} {command}"));
+        // 为这台主机设置了 shell 时用它，否则用那里的 `$SHELL`。
+        let own = crate::app::remote::hosts::shell(&at.target);
+        let shell = (own.as_deref().and_then(program_path))
+            .map_or(r#""${SHELL:-/bin/sh}""#.to_owned(), |shell| {
+                quoted(&shell, kind)
+            });
+        run.push_str(&format!(" {shell} {flags} {command}"));
         format!(
             r#"exec /bin/sh -c 'eval "$(printf "{}")"'"#,
             printf_literal(&run)
