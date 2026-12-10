@@ -35,6 +35,13 @@ pub struct Stop {
     pub transform: Option<Transform>,
 }
 
+/// 展开文本的字节数上限（1 MiB）。镜像的默认内容逐层引用时展开量按层数指数增长，到达上限后
+/// 不再继续展开。
+const MAX_TEXT: usize = 1 << 20;
+
+/// 制表位出现次数的上限，取值依据同 [`MAX_TEXT`]。
+const MAX_STOPS: usize = 1000;
+
 type DefaultText<'a> = (Option<&'a [Part]>, &'a [String]);
 
 #[derive(Default)]
@@ -100,6 +107,9 @@ impl<'a, F: FnMut(&str) -> Variable> Builder<'a, F> {
 
     fn render(&mut self, parts: &'a [Part]) {
         for part in parts {
+            if self.text.len() >= MAX_TEXT || self.stops.len() >= MAX_STOPS {
+                return;
+            }
             let start = self.chars;
             match part {
                 Part::Group(parts) => self.render(parts),
