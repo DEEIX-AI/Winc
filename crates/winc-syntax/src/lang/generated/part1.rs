@@ -75,6 +75,8 @@ pub(in crate::lang) static CANGJIE: Language = Language {
     id: "cangjie",
     name: "Cangjie",
     extensions: &["cj"],
+    limn: Some(limn::lang::cangjie),
+    capitalized_types: true,
     line_comments: &["//"],
     block_comments: &[("/*", "*/")],
     nested_comments: true,

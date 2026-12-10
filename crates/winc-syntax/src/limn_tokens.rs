@@ -312,7 +312,7 @@ fn variable(language: &Language, source: &str, span: &Range<usize>) -> Option<To
     if language.id == "julia" && token.starts_with('@') {
         return Some(TokenKind::Decorator);
     }
-    if language.id == "arkts" && token.starts_with('@') {
+    if matches!(language.id, "arkts" | "cangjie") && token.starts_with('@') {
         return Some(TokenKind::Decorator);
     }
     (token.starts_with(['$', '@', '%', '&', '*'])
