@@ -318,6 +318,7 @@ fn variable(language: &Language, source: &str, span: &Range<usize>) -> Option<To
     (token.starts_with(['$', '@', '%', '&', '*'])
         || language.id == "rust" && prefix.ends_with("#[")
         || language.id == "batch" && token.starts_with('!')
+        || language.id == "sparql" && token.starts_with('?')
         || matches!(
             language.id,
             "dockerfile"
@@ -327,6 +328,7 @@ fn variable(language: &Language, source: &str, span: &Range<usize>) -> Option<To
                 | "nushell"
                 | "perl"
                 | "php"
+                | "prolog"
                 | "shell"
                 | "typst"
         ))
