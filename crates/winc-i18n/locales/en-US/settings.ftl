@@ -793,6 +793,7 @@ settings-plugin-permission-detail = This plugin can start programs with your acc
 settings-plugin-project-controlled = This plugin is controlled by the project settings.
 settings-plugin-requires-winc = Requires Winc { $version }
 settings-plugin-no-manifest = The plugin folder needs a regular plugin.json file.
+settings-plugin-manifest-too-large = plugin.json is larger than 1 MiB and cannot be read.
 settings-plugin-duplicate = Another installed plugin has the ID { $id }.
 settings-plugin-invalid-package = The plugin package contains an invalid path or entry.
 settings-plugin-entry-name = { $path } has a name that doesn’t work on every system. Rename it and try again.

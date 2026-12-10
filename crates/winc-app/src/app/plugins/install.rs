@@ -275,6 +275,9 @@ fn inspect_zip(zip: &Archive<'_>, prefix: &str) -> Result<Plugin, String> {
         .read_exact(&format!("{prefix}plugin.json"))
         .ok_or_else(invalid)?
         .map_err(|_| invalid())?;
+    if manifest.len() > super::MAX_MANIFEST_BYTES {
+        return Err(t!("settings-plugin-manifest-too-large").to_owned());
+    }
     let manifest = std::str::from_utf8(&manifest).map_err(|_| invalid())?;
     let mut plugin = Plugin::parse(manifest, winc_version::VERSION)?;
     let locales = locales::load_locales_from_zip(zip, prefix);

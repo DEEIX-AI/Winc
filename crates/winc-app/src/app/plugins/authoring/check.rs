@@ -217,16 +217,10 @@ fn inspect(folder: &Path) -> Result<Report, String> {
         findings: Vec::new(),
     };
     check_overview(&mut report);
-    let manifest = report.root.join(MANIFEST_FILE);
-    if !fs::symlink_metadata(&manifest).is_ok_and(|metadata| metadata.is_file()) {
-        let message = t!("settings-plugin-no-manifest").to_owned();
-        report.push(MANIFEST_FILE, None, true, message);
-        return Ok(report);
-    }
-    let text = match fs::read_to_string(&manifest) {
+    let text = match crate::app::plugins::manifest_text(&report.root.join(MANIFEST_FILE)) {
         Ok(text) => text,
-        Err(error) => {
-            report.push(MANIFEST_FILE, None, true, error.to_string());
+        Err(message) => {
+            report.push(MANIFEST_FILE, None, true, message);
             return Ok(report);
         }
     };

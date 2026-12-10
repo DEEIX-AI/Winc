@@ -269,6 +269,19 @@ fn plugin_pack_is_reproducible_and_installs_through_the_installer() {
     assert!(out.lines().any(|text| text == line), "{out}");
     fs::write(folder.join("Overview.md"), b"intro").unwrap();
 
+    // 超过 1 MiB 的清单不读入，检查直接报告。
+    let padded = format!("{manifest}{}", " ".repeat(1 << 20));
+    fs::write(folder.join("plugin.json"), padded.as_bytes()).unwrap();
+    let (code, out, _) = run(&Command::Check {
+        folder: Some(folder.clone()),
+    });
+    assert_eq!(code, 1);
+    assert!(
+        out.contains(t!("settings-plugin-manifest-too-large")),
+        "{out}"
+    );
+    fs::write(folder.join("plugin.json"), manifest.as_bytes()).unwrap();
+
     // 清单引用的文件位于符号链接之后时不打包，即使链接指向插件目录之内。
     #[cfg(unix)]
     {

@@ -784,6 +784,7 @@ settings-plugin-permission-detail = 此插件可以使用您的账户启动程�
 settings-plugin-project-controlled = 此插件由项目设置控制。
 settings-plugin-requires-winc = 需要 Winc { $version }
 settings-plugin-no-manifest = 插件文件夹需要包含普通的 plugin.json 文件。
+settings-plugin-manifest-too-large = plugin.json 超过 1 MiB，无法读取。
 settings-plugin-duplicate = 另一个已安装的插件使用了标识 { $id }。
 settings-plugin-invalid-package = 插件包包含无效的路径或条目。
 settings-plugin-entry-name = { $path } 的名称无法在所有系统上使用，请重命名后再试。

@@ -6,6 +6,7 @@
 //! 插件目录没有变化的不算更新，记录的提交号改为远端的提交号。
 //! 检查时刻与结果保存在状态文件中，多个窗口和重新启动之间共用。
 
+use super::MAX_MANIFEST_BYTES;
 use std::cmp::Ordering;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -44,9 +45,6 @@ type RemoteTrees = Arc<dyn Fn(&str) -> Result<PluginTrees, String> + Send + Sync
 
 /// 读取仓库地址中给出路径的插件清单的版本，可在线程之间共享。
 type RemoteVersion = Arc<dyn Fn(&str, &str) -> Option<String> + Send + Sync>;
-
-/// 远端插件清单在检查时读取的最大字节数（1 MiB），更大的清单不读出版本。
-const MAX_MANIFEST_BYTES: usize = 1 << 20;
 
 /// 一个插件清单的查看结果：清单文件的对象号（远端提交中没有清单时为 `None`）与读到的版本。
 type Read = (Option<String>, Option<String>);

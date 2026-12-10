@@ -219,12 +219,27 @@ impl InstalledPlugin {
     }
 }
 
-fn read_manifest(folder: &Path) -> Result<Plugin, String> {
-    let path = folder.join("plugin.json");
-    if !fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file()) {
-        return Err(t!("settings-plugin-no-manifest").to_owned());
+/// 清单文件的字节数上限（1 MiB）：清单在后台和安装时整个读入并解析，实际的清单为几十 KiB。
+const MAX_MANIFEST_BYTES: usize = 1 << 20;
+
+/// 读取清单文件 `path` 的文字。
+///
+/// # Errors
+///
+/// 没有这个普通文件、超过 [`MAX_MANIFEST_BYTES`] 或无法按 UTF-8 读取时返回说明。
+fn manifest_text(path: &Path) -> Result<String, String> {
+    let size = (fs::symlink_metadata(path).ok())
+        .filter(|metadata| metadata.is_file())
+        .map(|metadata| metadata.len)
+        .ok_or_else(|| t!("settings-plugin-no-manifest").to_owned())?;
+    if size > MAX_MANIFEST_BYTES as u64 {
+        return Err(t!("settings-plugin-manifest-too-large").to_owned());
     }
-    let text = fs::read_to_string(&path).map_err(|error| error.to_string())?;
+    fs::read_to_string(path).map_err(|error| error.to_string())
+}
+
+fn read_manifest(folder: &Path) -> Result<Plugin, String> {
+    let text = manifest_text(&folder.join("plugin.json"))?;
     Plugin::parse(&text, winc_version::VERSION)
 }
 
