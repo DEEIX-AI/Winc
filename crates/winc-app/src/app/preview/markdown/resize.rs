@@ -161,10 +161,49 @@ impl App {
         let Some((range, new)) = resize::resize(&text, width, standalone) else {
             return false;
         };
-        let (a, b) = (
-            rope.byte_to_char(start + range.start),
-            rope.byte_to_char(start + range.end),
-        );
+        self.replace_image_source(start + range.start, start + range.end, new)
+    }
+
+    fn image_alignment_edit(&self, image: ImageAt, center: bool) -> Option<(usize, usize, String)> {
+        let (_, end, _) = self.image_source(image)?;
+        let start = self
+            .preview
+            .markdown
+            .layout
+            .as_ref()?
+            .ranges
+            .get(image.block)?
+            .start;
+        let rope = self.editor.active()?.text().rope()?;
+        let block = rope.byte_slice(start..end).to_string();
+        let new = resize::align_image(&block, center)?;
+        (new != block).then_some((start, end, new))
+    }
+
+    pub(crate) fn can_align_menu_image(&self, center: bool) -> bool {
+        self.preview
+            .markdown
+            .menu_image
+            .and_then(|image| self.image_alignment_edit(image, center))
+            .is_some()
+    }
+
+    pub(crate) fn align_menu_image(&mut self, center: bool) {
+        if let Some(image) = self.preview.markdown.menu_image.take()
+            && let Some((start, end, new)) = self.image_alignment_edit(image, center)
+        {
+            self.replace_image_source(start, end, new);
+        }
+    }
+
+    fn replace_image_source(&mut self, start: usize, end: usize, new: String) -> bool {
+        let Some(doc) = self.editor.active_mut() else {
+            return false;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let (a, b) = (rope.byte_to_char(start), rope.byte_to_char(end));
         let delta = new.chars().count() as isize - (b - a) as isize;
         // 改写范围之后的位置随长度变化移动，范围之内的移到范围开头。
         let keep = |pos: usize| match pos {

@@ -68,6 +68,9 @@ impl App {
             Setting::MarkdownStrictBreaks => self.config.markdown_strict_breaks == Some(true),
             Setting::MarkdownOutline => self.config.markdown_outline != Some(false),
             Setting::MarkdownNumberHeadings => self.config.markdown_number_headings == Some(true),
+            Setting::MarkdownCenterPastedImages => {
+                self.config.markdown_center_pasted_images == Some(true)
+            }
             Setting::MarkdownDrag => self.config.markdown_drag == Some(true),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts != Some(false),
             Setting::MarkdownFocus => self.config.markdown_focus == Some(true),
@@ -213,6 +216,9 @@ impl App {
             Setting::MarkdownStrictBreaks => self.config.markdown_strict_breaks = Some(on),
             Setting::MarkdownOutline => self.config.markdown_outline = Some(on),
             Setting::MarkdownNumberHeadings => self.config.markdown_number_headings = Some(on),
+            Setting::MarkdownCenterPastedImages => {
+                self.config.markdown_center_pasted_images = Some(on)
+            }
             Setting::MarkdownDrag => {
                 self.config.markdown_drag = Some(on);
                 if !on {

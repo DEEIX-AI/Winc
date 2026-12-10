@@ -33,6 +33,9 @@ menu-tab-size = 制表符长度
 
 menu-table = 表格
 menu-image-size = 图片大小
+menu-image-alignment = 图片对齐
+menu-image-align-left = 靠左
+menu-image-align-center = 居中
 menu-image-original-size = 原始大小
 menu-paste-plain = 粘贴为纯文本
 menu-open-image = 在新标签中打开图片

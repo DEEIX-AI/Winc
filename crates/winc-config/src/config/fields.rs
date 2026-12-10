@@ -319,6 +319,7 @@ const MARKDOWN: &[Field] = &[
     bool_field!("selectionToolbar", markdown_selection_toolbar),
     string_field!("imageFolder", markdown_image_folder),
     string_field!("imageName", markdown_image_name),
+    bool_field!("centerPastedImages", markdown_center_pasted_images),
     Field {
         key: "textWidth",
         read: |config, value, name, problems| {

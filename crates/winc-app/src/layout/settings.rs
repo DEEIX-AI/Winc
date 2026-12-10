@@ -243,6 +243,8 @@ pub enum Setting {
     MarkdownOutline,
     /// Markdown 预览为标题显示层级编号（`markdown.numberHeadings`）。
     MarkdownNumberHeadings,
+    /// 居中粘贴的独立图片。
+    MarkdownCenterPastedImages,
     /// Markdown 预览显示块把手：拖动排序、在上下插入新块（`markdown.drag`）。
     MarkdownDrag,
     /// Markdown 文件的源代码也使用写作快捷键（`markdown.shortcuts`）。

@@ -102,6 +102,7 @@ impl Setting {
             S::MarkdownStrictBreaks => "markdown.strictLineBreaks",
             S::MarkdownOutline => "markdown.outline",
             S::MarkdownNumberHeadings => "markdown.numberHeadings",
+            S::MarkdownCenterPastedImages => "markdown.centerPastedImages",
             S::MarkdownDrag => "markdown.drag",
             S::MarkdownShortcuts => "markdown.shortcuts",
             S::MarkdownFocus => "markdown.focusMode",
@@ -291,6 +292,7 @@ impl Setting {
             Setting::MarkdownStrictBreaks => t!("settings-markdown-strict-breaks"),
             Setting::MarkdownOutline => t!("settings-markdown-outline"),
             Setting::MarkdownNumberHeadings => t!("settings-markdown-number-headings"),
+            Setting::MarkdownCenterPastedImages => t!("settings-markdown-center-pasted-images"),
             Setting::MarkdownDrag => t!("settings-markdown-drag"),
             Setting::MarkdownShortcuts => t!("settings-markdown-shortcuts"),
             Setting::MarkdownFocus | Setting::LatexFocus => t!("settings-markdown-focus"),
@@ -495,6 +497,9 @@ impl Setting {
             Setting::MarkdownStrictBreaks => Some(t!("settings-markdown-strict-breaks-desc")),
             Setting::MarkdownOutline => Some(t!("settings-markdown-outline-desc")),
             Setting::MarkdownNumberHeadings => Some(t!("settings-markdown-number-headings-desc")),
+            Setting::MarkdownCenterPastedImages => {
+                Some(t!("settings-markdown-center-pasted-images-desc"))
+            }
             Setting::MarkdownDrag => Some(t!("settings-markdown-drag-desc")),
             Setting::MarkdownShortcuts => Some(t!("settings-markdown-shortcuts-desc")),
             Setting::MarkdownFocus => Some(t!("settings-markdown-focus-desc")),

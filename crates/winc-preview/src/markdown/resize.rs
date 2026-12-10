@@ -26,14 +26,14 @@ pub fn resize(
     standalone: bool,
 ) -> Option<(Range<usize>, String)> {
     if text.starts_with("![") {
-        return markdown(text, width);
+        return markdown(text, width, false);
     }
     let at = img_tags(text).next().filter(|at| at.start == 0)?;
     html(text, at, width, standalone)
 }
 
 /// 改写 `![alt](src "title")`：写宽度时改为 `<img>`，去掉大小时只去掉替代文字末尾的 `|W`。
-fn markdown(text: &str, width: Option<Width>) -> Option<(Range<usize>, String)> {
+fn markdown(text: &str, width: Option<Width>, align: bool) -> Option<(Range<usize>, String)> {
     let (mut alt, mut range, mut found) = (String::new(), 0..0, None);
     let input = super::emphasis::Input::new(text);
     for (event, at) in input.events() {
@@ -52,14 +52,12 @@ fn markdown(text: &str, width: Option<Width>) -> Option<(Range<usize>, String)> 
     }
     let (src, title) = found?;
     let raw_alt = alt_source(&text[range.clone()])?;
-    let width = match width {
-        Some(width) => width,
-        None => {
-            let (kept, ..) = split_alt_size(&text[raw_alt.clone()])?;
-            return Some((raw_alt.start..raw_alt.end, kept.to_owned()));
-        }
-    };
-    let alt = split_alt_size(&alt).map_or(alt.as_str(), |(alt, ..)| alt);
+    if width.is_none() && !align {
+        let (kept, ..) = split_alt_size(&text[raw_alt.clone()])?;
+        return Some((raw_alt, kept.to_owned()));
+    }
+    let size = split_alt_size(&alt);
+    let alt = size.map_or(alt.as_str(), |(alt, ..)| alt);
     let mut out = format!(
         "<img src=\"{}\" alt=\"{}\"",
         html_attr(&src),
@@ -68,8 +66,47 @@ fn markdown(text: &str, width: Option<Width>) -> Option<(Range<usize>, String)> 
     if !title.is_empty() {
         out.push_str(&format!(" title=\"{}\"", html_attr(&title)));
     }
-    out.push_str(&format!(" width=\"{}\">", value(width)));
+    if let Some(width) = width {
+        out.push_str(&format!(" width=\"{}\"", value(width)));
+    } else if let Some((_, w, h)) = size {
+        out.push_str(&format!(" width=\"{w}\""));
+        if let Some(h) = h {
+            out.push_str(&format!(" height=\"{h}\""));
+        }
+    }
+    out.push('>');
     Some((range, out))
+}
+
+/// 设置仅含一张图片的块的对齐。保留图片属性与块后的换行。
+pub fn align_image(block: &str, center: bool) -> Option<String> {
+    let body = block.trim_end();
+    let image = ["center", "left"]
+        .into_iter()
+        .find_map(|align| {
+            body.strip_prefix(&format!("<p align=\"{align}\">"))
+                .and_then(|s| s.strip_suffix("</p>"))
+                .map(str::trim)
+        })
+        .unwrap_or(body);
+    let tag = if image.starts_with("![") {
+        let (range, tag) = markdown(image, None, true)?;
+        if range != (0..image.len()) {
+            return None;
+        }
+        tag
+    } else {
+        let range = img_tags(image).next()?;
+        if range != (0..image.len()) {
+            return None;
+        }
+        image.to_owned()
+    };
+    let align = if center { "center" } else { "left" };
+    Some(format!(
+        "<p align=\"{align}\">{tag}</p>{}",
+        &block[body.len()..]
+    ))
 }
 
 /// 返回 `![alt](…)` 中替代文字的字节范围。
@@ -297,3 +334,17 @@ pub(super) fn split_alt_size(alt: &str) -> Option<(&str, u32, Option<u32>)> {
 
 #[cfg(test)]
 mod tests;
+
+#[test]
+fn alignment_preserves_image_size_and_only_wraps_standalone_images() {
+    let centered = r#"<p align="center"><img src="a.png" alt="图" width="120" height="60"></p>"#;
+    assert_eq!(
+        align_image("![图|120x60](a.png)", true).as_deref(),
+        Some(centered)
+    );
+    assert_eq!(
+        align_image(centered, false),
+        Some(centered.replace("center", "left"))
+    );
+    assert_eq!(align_image("![图](a.png) and text", true), None);
+}

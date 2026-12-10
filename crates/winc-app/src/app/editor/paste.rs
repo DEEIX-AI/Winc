@@ -333,10 +333,32 @@ impl App {
     /// 文件写好后插入链接 `snippet`。远端的文件在后台读写，其间文档或选区变了时不插入（旧的
     /// 粘贴会替换掉新的选区），只提示文件已保存；文档变得不能编辑时由
     /// [`Self::can_paste_into_document`] 提示原因。
-    fn finish_markdown_paste(&mut self, target: &PasteTarget, snippet: Snippet) {
+    fn finish_markdown_paste(&mut self, target: &PasteTarget, mut snippet: Snippet) {
         if !self.editor.active().is_some_and(|doc| target.matches(doc)) {
             self.notify(NoticeKind::Warning, t!("editor-paste-link-skipped"));
         } else if self.can_paste_into_document() {
+            if self.config.markdown_center_pasted_images == Some(true)
+                && target.extra.is_empty()
+                && let Some(doc) = self.editor.active()
+                && let Some(rope) = doc.text().rope()
+            {
+                let a = target.selection.from();
+                let b = target.selection.to();
+                let start = rope.line_to_char(rope.char_to_line(a));
+                let end = rope.line_to_char(rope.char_to_line(b) + 1);
+                if start == a
+                    && rope.slice(b..end).chars().all(|c| matches!(c, '\r' | '\n'))
+                    && let Some(html) =
+                        winc_preview::markdown::resize::align_image(&snippet.text, true)
+                {
+                    snippet.placeholder = html.find(" alt=\"").and_then(|at| {
+                        let start = at + 6;
+                        let end = start + html[start..].find('"')?;
+                        Some(html[..start].chars().count()..html[..end].chars().count())
+                    });
+                    snippet.text = html;
+                }
+            }
             self.insert_snippet(snippet);
         }
     }

@@ -334,6 +334,8 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::PastePlain => t!("menu-paste-plain"),
         MenuCommand::OpenImage => t!("menu-open-image"),
         MenuCommand::CopyImage => t!("menu-copy-image"),
+        MenuCommand::ImageCenter(true) => t!("menu-image-align-center"),
+        MenuCommand::ImageCenter(false) => t!("menu-image-align-left"),
         MenuCommand::CopyLinkText => t!("menu-copy-link-text"),
         MenuCommand::CopyLinkUrl => t!("menu-copy-link-url"),
         MenuCommand::ImageWidth(percent) => match percent {

@@ -329,7 +329,11 @@ impl SettingsPage {
                 ),
                 group(
                     t!("settings-group-images"),
-                    vec![S::MarkdownImageFolder, S::MarkdownImageName],
+                    vec![
+                        S::MarkdownImageFolder,
+                        S::MarkdownImageName,
+                        S::MarkdownCenterPastedImages,
+                    ],
                 ),
                 group(
                     t!("settings-group-latex"),
@@ -629,6 +633,7 @@ impl Setting {
             | S::MarkdownStrictBreaks
             | S::MarkdownOutline
             | S::MarkdownNumberHeadings
+            | S::MarkdownCenterPastedImages
             | S::MarkdownDrag => SettingsPage::Markdown,
             S::RemoteImages | S::MarkdownShortcuts | S::MarkdownFocus | S::MarkdownTypewriter => {
                 SettingsPage::Markdown

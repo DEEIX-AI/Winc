@@ -731,6 +731,8 @@ pub enum MenuCommand {
     Table(&'static str),
     /// 把右键点击的图片的宽度改为正文宽度的百分比，0 表示去掉写明的大小。
     ImageWidth(u32),
+    /// 独立图片在正文栏内靠左或居中。
+    ImageCenter(bool),
     /// 可编辑的预览：粘贴为纯文本。
     PastePlain,
     /// 在新标签中打开右键点击的本地图片。

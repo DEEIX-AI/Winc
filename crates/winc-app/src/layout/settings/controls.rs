@@ -133,6 +133,7 @@ impl Setting {
             | Setting::MarkdownStrictBreaks
             | Setting::MarkdownOutline
             | Setting::MarkdownNumberHeadings
+            | Setting::MarkdownCenterPastedImages
             | Setting::MarkdownDrag
             | Setting::MarkdownShortcuts
             | Setting::MarkdownFocus

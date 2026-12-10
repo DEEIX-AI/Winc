@@ -166,6 +166,27 @@ fn images_resize_by_dragging_the_handle_or_from_the_menu() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn pasted_standalone_image_can_be_centered_and_aligned_left() {
+    use crate::app::input::context_menu::MenuCommand;
+    let (mut app, dir) = source_doc("md-paste-centered", "");
+    app.config.markdown_center_pasted_images = Some(true);
+    let png = winc_editor::paste::encode_png(100, 50, &[90; 100 * 50 * 4]).unwrap();
+    app.paste_image(png);
+    let centered = r#"<p align="center"><img src="image.png" alt="image"></p>"#;
+    assert_eq!(doc_text(&app), centered);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let rect = app.hits.markdown_images[0].rect;
+    right_click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+    assert!(menu_commands(&app).contains(&(MenuCommand::ImageCenter(false), true)));
+    app.run_menu_command(MenuCommand::ImageCenter(false));
+    assert_eq!(doc_text(&app), centered.replace("center", "left"));
+    app.run(winc_editor::Command::Undo);
+    assert_eq!(doc_text(&app), centered);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// 粘贴的图片按设置的目录和名字保存，链接写成相对文档的路径。
 #[test]
 fn pasted_images_follow_the_folder_and_name_settings() {

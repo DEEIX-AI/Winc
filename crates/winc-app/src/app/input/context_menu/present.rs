@@ -503,6 +503,21 @@ impl App {
                         t!("menu-image-size").into(),
                         sizes.into(),
                     ));
+                    let alignments = [false, true].map(|center| {
+                        MenuEntry::Item(
+                            MenuCommand::ImageCenter(center),
+                            self.can_align_menu_image(center),
+                        )
+                    });
+                    if alignments
+                        .iter()
+                        .any(|entry| matches!(entry, MenuEntry::Item(_, true)))
+                    {
+                        menu.push(MenuEntry::Submenu(
+                            t!("menu-image-alignment").into(),
+                            alignments.into(),
+                        ));
+                    }
                 }
                 // 光标位于表格中时提供「表格」子菜单，集中列出行、列的编辑操作。
                 if let Some(table) = self.live_table_menu() {
