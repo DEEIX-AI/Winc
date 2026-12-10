@@ -40,7 +40,7 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>) {
 
     // 标题行：标题、结果统计，右端是范围、「在底部显示」和关闭按钮；标题与输入框的边框左对齐。
     let header = parts.bar;
-    let x = card.x + SIDE;
+    let x = header.x + SIDE;
     let end = ui_text(frame, app, x, header, t!("cmd-find-in-files"), p.text, card);
     let (count, count_color) = summary(app);
     let room = (parts.track.x - 12.0 - end - 10.0).max(0.0);

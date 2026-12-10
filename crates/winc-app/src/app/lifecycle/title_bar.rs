@@ -83,6 +83,12 @@ pub(crate) fn resize_cursor(direction: ResizeDirection) -> CursorIcon {
 }
 
 impl App {
+    /// 浮层自带的关闭按钮是否放在左端：跟随窗口的关闭按钮；窗口不画自己的标题栏或全屏时窗口
+    /// 按钮不在屏幕上，浮层仍放在右端。
+    pub(crate) fn overlay_close_on_left(&self) -> bool {
+        self.window.controls && !self.window.fullscreen && self.window.buttons.close_on_left()
+    }
+
     /// 按配置决定是否由应用绘制标题栏，并相应地打开或关闭系统的边框和标题栏。
     pub(in crate::app) fn sync_title_bar(&mut self) {
         self.window.controls =

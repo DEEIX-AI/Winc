@@ -423,7 +423,7 @@ impl App {
         };
         SettingsLayout::compute(
             self.layout.window,
-            self.window.controls && !self.window.fullscreen && self.window.buttons.close_on_left(),
+            self.overlay_close_on_left(),
             &view,
             &self.themes,
             measure,

@@ -933,9 +933,27 @@ impl App {
         let header = row(card.y, INSET + BUTTON);
         let bar = row(card.y + INSET, BUTTON);
         let button = |right: f32| Rect::new(right - BUTTON, bar.y, BUTTON, BUTTON);
-        // 叉的右边对齐在 `SIDE`，按钮的悬停底色伸进边距。
-        let close = button(card.right() - SIDE + (BUTTON - CLOSE_MARK) / 2.0);
-        let dock = button(close.x - BUTTON_GAP);
+        // 叉的右边对齐在 `SIDE`，按钮的悬停底色伸进边距。桌面把窗口的关闭按钮放在左边时，叉在
+        // 卡片的左上角，标题让到它右边，「在底部显示」仍在卡片的右端。
+        let close_right = button(card.right() - SIDE + (BUTTON - CLOSE_MARK) / 2.0);
+        let dock = button(close_right.x - BUTTON_GAP);
+        let close_left = self.overlay_close_on_left();
+        let close = if close_left {
+            Rect::new(
+                card.x + SIDE - (BUTTON - CLOSE_MARK) / 2.0,
+                bar.y,
+                BUTTON,
+                BUTTON,
+            )
+        } else {
+            close_right
+        };
+        let bar = if close_left {
+            let x = close.right() + 12.0 - SIDE;
+            Rect::new(x, bar.y, (bar.right() - x).max(0.0), bar.h)
+        } else {
+            bar
+        };
         let track_w = SEGMENT_W * 2.0 + 4.0;
         let track = Rect::new(
             dock.x - 8.0 - track_w,

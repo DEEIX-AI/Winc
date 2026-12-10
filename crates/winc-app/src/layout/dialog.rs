@@ -478,6 +478,20 @@ impl DialogLayout {
         self.location.map(|(_, change)| change).or(self.choose)
     }
 
+    /// 把关闭按钮移到卡片的左上角，标题让到它右边（桌面把窗口的关闭按钮放在左边时）。
+    ///
+    /// 标题由视图在 `header.x` 之后加 `SETTINGS_PAD` 绘制，因此 `header` 的左边缘随之后移。
+    pub fn follow_close_side(&mut self, close_on_left: bool) {
+        if !close_on_left {
+            return;
+        }
+        let card = self.card;
+        let y = self.header.y + (self.header.h - BUTTON) / 2.0;
+        self.close = Rect::new(card.x + 12.0, y, BUTTON, BUTTON);
+        let x = self.close.right() + 12.0 - SETTINGS_PAD;
+        self.header = Rect::new(x, self.header.y, (card.right() - x).max(0.0), self.header.h);
+    }
+
     /// 返回 `(x, y)` 处可点击的部件；落在部件之外时返回 `None`。
     pub fn part_at(&self, x: f32, y: f32) -> Option<DialogPart> {
         let change = self.change().map(|change| (change, DialogPart::Change));

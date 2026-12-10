@@ -422,7 +422,7 @@ impl App {
     pub(crate) fn dialog_layout(&self) -> DialogLayout {
         let window = self.layout.window;
         let dialog = self.overlays.form_dialog.as_ref();
-        match dialog.map(|d| &d.kind) {
+        let mut layout = match dialog.map(|d| &d.kind) {
             Some(FormKind::Clone(_)) => {
                 DialogLayout::clone_form(window, dialog.map_or(0.0, confirm_shown))
             }
@@ -458,7 +458,9 @@ impl App {
                 DialogLayout::compute(window, true, &[DialogPart::NewWindow])
             }
             _ => DialogLayout::compute(window, true, &[DialogPart::Copy, DialogPart::NewWindow]),
-        }
+        };
+        layout.follow_close_side(self.overlay_close_on_left());
+        layout
     }
 
     /// 返回「基于」一行要显示的文字：选了起点时是它的名字，否则是当前分支或当前提交。

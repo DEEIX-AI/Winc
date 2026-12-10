@@ -434,3 +434,66 @@ fn an_unread_tab_moved_to_a_new_window_is_read_there() {
     assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "笔记");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 对话框的关闭按钮与窗口的关闭按钮在同一侧：桌面把窗口按钮放在左端时，连接主机、克隆仓库
+/// 等在表单对话框里的关闭按钮在卡片的左上角，标题让到它右边；在文件中查找的对话框同样。
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn dialogs_put_the_close_where_the_window_close_sits() {
+    use crate::app::{WindowControl, WindowControls};
+    use crate::layout::DialogPart;
+    use crate::theme::SETTINGS_PAD;
+
+    let dir = search_folder("dialog-close-side");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    app.sync_title_bar();
+    app.relayout();
+
+    // 默认窗口按钮都在右端：对话框的关闭按钮在卡片的右上角。
+    app.open_connect_dialog("example.com", "22", false);
+    let layout = app.dialog_layout();
+    assert!(layout.close.x > layout.card.x + layout.card.w / 2.0);
+    assert_eq!(
+        layout.part_at(layout.close.x + 1.0, layout.close.y + 1.0),
+        Some(DialogPart::Close)
+    );
+    app.close_form_dialog();
+
+    app.open_clone_dialog();
+    let layout = app.dialog_layout();
+    assert!(layout.close.x > layout.card.x + layout.card.w / 2.0);
+    app.close_form_dialog();
+
+    let parts = app.search_dialog_parts();
+    assert!(parts.close.x > parts.card.x + parts.card.w / 2.0);
+    assert!(parts.bar.x <= parts.card.x + 1.0);
+
+    // 桌面把窗口按钮放在左端：关闭按钮在卡片的左上角，标题让到它右边，点击仍命中关闭。
+    app.window.buttons = WindowControls {
+        left: WindowControl::ALL.to_vec(),
+        right: Vec::new(),
+    };
+
+    app.open_connect_dialog("example.com", "22", false);
+    let layout = app.dialog_layout();
+    assert_eq!(layout.close.x, layout.card.x + 12.0);
+    assert!(layout.header.x + SETTINGS_PAD > layout.close.right());
+    assert_eq!(
+        layout.part_at(layout.close.x + 1.0, layout.close.y + 1.0),
+        Some(DialogPart::Close)
+    );
+    app.close_form_dialog();
+
+    app.open_clone_dialog();
+    let layout = app.dialog_layout();
+    assert_eq!(layout.close.x, layout.card.x + 12.0);
+    assert!(layout.header.x + SETTINGS_PAD > layout.close.right());
+    app.close_form_dialog();
+
+    let parts = app.search_dialog_parts();
+    assert!(parts.close.x < parts.card.x + parts.card.w / 2.0);
+    assert!(parts.bar.x > parts.close.x);
+    assert!(parts.dock.x > parts.card.x + parts.card.w / 2.0);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
