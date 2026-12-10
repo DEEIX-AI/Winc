@@ -162,11 +162,13 @@ fn a_finished_run_does_not_hand_its_row_to_the_next_run() {
     let first = app.plugin_command_runs.background.pop_front().unwrap();
     let output = BackgroundOutput {
         stdout: String::new(),
-        stderr: String::new(),
+        cut: false,
         failure: None,
         exit: BackgroundExit::Code(0),
     };
-    let done = first.command.finish("Watch".into(), first.problems, output);
+    let done = first
+        .command
+        .finish("Watch".into(), first.problems.as_ref(), output);
     app.finish_background_plugin_command(done);
     assert_eq!(app.settings.selected, Setting::PluginLog(0));
     app.settings_activate();
@@ -190,13 +192,13 @@ fn finish_queued(app: &mut App, index: usize, exit: BackgroundExit) {
     let run = app.plugin_command_runs.background.remove(index).unwrap();
     let output = BackgroundOutput {
         stdout: String::new(),
-        stderr: String::new(),
+        cut: false,
         failure: None,
         exit,
     };
     let done = run
         .command
-        .finish(run.entry.config.name, run.problems, output);
+        .finish(run.entry.config.name, run.problems.as_ref(), output);
     app.finish_background_plugin_command(done);
 }
 

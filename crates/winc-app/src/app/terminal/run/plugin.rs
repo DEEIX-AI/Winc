@@ -1,6 +1,7 @@
 //! 使用运行配置启动插件命令。
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use winc_config::plugin::{ContextVariable, Platform, Reference, relative_path, substitute};
 use winc_core::Lines;
@@ -496,9 +497,17 @@ pub(in crate::app) fn run_background(
     let input = std::mem::take(&mut command.input);
     let cancel = command.started.cancel.clone();
     let (mut process, feed) = background_process(tools, &entry, command.program.take(), input);
-    let live = command.started.on_output();
-    let output = winc_editor::shell::capture_background(&mut process, feed, &cancel, live);
-    command.finish(entry.config.name, problems, output)
+    let problems = problems.map(Arc::new);
+    let (log, scan) = (command.started.on_output(), problems.clone());
+    let live = move |pipe, data: &[u8]| {
+        if let Some(scan) = &scan {
+            scan.push(pipe, data);
+        }
+        log(pipe, data);
+    };
+    let kept = command.destination.kept();
+    let output = winc_editor::shell::capture_background(&mut process, feed, &cancel, kept, live);
+    command.finish(entry.config.name, problems.as_deref(), output)
 }
 
 pub(in crate::app) struct PluginCommandContext<'a> {

@@ -56,8 +56,10 @@ struct Pending {
     partial: [Vec<u8>; 2],
     /// 标准输出和标准错误当前的一行是否已截断写出，为真时读到换行前的内容都丢弃。
     cut: [bool; 2],
-    /// 已读完、等待写入记录的各行，按读完的先后排列。
+    /// 已读完、等待写入记录的各行，按读完的先后排列，不超过 [`LOG_LIMIT`] 字节。
     lines: Vec<u8>,
+    /// 是否因超出上限删去过最早的待写入的行。
+    dropped: bool,
     /// 是否已请求界面线程取走而尚未取走。
     woken: bool,
 }
@@ -79,13 +81,15 @@ impl LiveOutput {
 
     /// 存入从第 `pipe` 路（0 为标准输出，1 为标准错误）读到的 `data`，读完的行移入待写入的
     /// 各行。一行超过 [`LINE_LIMIT`] 字节时只保留开头、末尾加省略号，随即移入待写入的各行，
-    /// 这一行其余的内容丢弃。有了待写入的行且尚未请求界面线程取走时返回真。
+    /// 这一行其余的内容丢弃。待写入的各行超过 [`LOG_LIMIT`] 字节时删去最早的整行：记录本身
+    /// 也只留这么多。有了待写入的行且尚未请求界面线程取走时返回真。
     pub(in crate::app) fn push(&self, pipe: usize, data: &[u8]) -> bool {
         let mut pending = self.0.lock();
         let Pending {
             partial,
             cut,
             lines,
+            dropped,
             woken,
         } = &mut *pending;
         let (partial, cut) = (&mut partial[pipe], &mut cut[pipe]);
@@ -113,16 +117,23 @@ impl LiveOutput {
             lines.append(partial);
             lines.push(b'\n');
         }
+        if let Some(excess) = lines.len().checked_sub(LOG_LIMIT + 1) {
+            let newline = lines[excess..].iter().position(|&byte| byte == b'\n');
+            lines.drain(..newline.map_or(lines.len(), |at| excess + at + 1));
+            *dropped = true;
+        }
         let wake = !lines.is_empty() && !*woken;
         *woken |= wake;
         wake
     }
 
     /// 取走待写入的各行，`all` 为真时连同两路尚未读完的行一起取走。返回的文本末尾不带换行，
-    /// 无法解码的字节换成替换字符，机密值换成圆点。没有可取走的行时为 `None`。
-    pub(in crate::app) fn take(&self, all: bool) -> Option<String> {
+    /// 无法解码的字节换成替换字符，机密值换成圆点。第二项为这些行之前是否有因超出上限删去
+    /// 的行。没有可取走的行时为 `None`。
+    pub(in crate::app) fn take(&self, all: bool) -> Option<(String, bool)> {
         let mut pending = self.0.lock();
         pending.woken = false;
+        let dropped = std::mem::take(&mut pending.dropped);
         let mut bytes = std::mem::take(&mut pending.lines);
         if all {
             pending.cut = [false; 2];
@@ -143,7 +154,7 @@ impl LiveOutput {
         let mut text = String::from_utf8(bytes)
             .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
         super::secrets::mask(&mut text, &self.0.mask, false);
-        Some(text)
+        Some((text, dropped))
     }
 }
 
@@ -238,6 +249,12 @@ impl PluginLogs {
         log.push(more)
     }
 
+    /// 记下插件 `plugin` 的记录在写入之前就删去过最早的内容，此前未曾删去时返回真。
+    fn mark_trimmed(&mut self, plugin: &str) -> bool {
+        let log = self.logs.get_mut(plugin);
+        log.is_some_and(|log| !std::mem::replace(&mut log.trimmed, true))
+    }
+
     /// 返回插件 `plugin` 记录过几次运行。
     pub(in crate::app) fn runs(&self, plugin: &str) -> usize {
         self.logs.get(plugin).map_or(0, |log| log.runs)
@@ -319,13 +336,13 @@ impl App {
     }
 
     /// 在插件 `plugin` 的输出记录中写入运行 `run`（命令标题为 `title`）的各行 `text`，记录
-    /// 标签开着时随即更新。
+    /// 标签开着时随即更新。`dropped` 为这些行之前是否有读取途中删去的行。
     pub(in crate::app) fn write_plugin_log(
         &mut self,
         plugin: &str,
         run: u64,
         title: &str,
-        text: &str,
+        (text, dropped): (&str, bool),
     ) {
         if plugin.is_empty() {
             return;
@@ -334,10 +351,12 @@ impl App {
             let line = t!("plugin-log-resumed", title = title);
             format!("[{}] {line}", date_time(SystemTime::now()))
         };
-        let change = self
-            .plugin_command_runs
-            .logs
-            .write(plugin, run, text, resumed);
+        let logs = &mut self.plugin_command_runs.logs;
+        let mut change = logs.write(plugin, run, text, resumed);
+        // 开头的说明是第一次出现，整个记录需要重新显示。
+        if dropped && logs.mark_trimmed(plugin) {
+            change = LogChange::Replaced;
+        }
         self.show_plugin_log_change(plugin, change);
     }
 
@@ -353,7 +372,7 @@ impl App {
             })
             .collect();
         for ((plugin, run, title), text) in taken {
-            self.write_plugin_log(&plugin, run, &title, &text);
+            self.write_plugin_log(&plugin, run, &title, (&text.0, text.1));
         }
     }
 
@@ -457,6 +476,23 @@ mod tests {
         assert!(text.ends_with(&format!("[运行 8]\n{body}")));
     }
 
+    /// 界面线程来不及取走时，待写入的各行只留最新的一段，取走时说明删去过内容。
+    #[test]
+    fn pending_lines_keep_only_the_latest_within_the_limit() {
+        let live = LiveOutput::new(Vec::new());
+        let chunk = format!("{}\n", "x".repeat(99)).repeat(1000);
+        for _ in 0..4 {
+            live.push(0, chunk.as_bytes());
+            assert!(live.0.lock().lines.len() <= LOG_LIMIT);
+        }
+        live.push(1, b"last\n");
+        let (text, dropped) = live.take(false).unwrap();
+        assert!(dropped && text.len() > LOG_LIMIT - 101);
+        assert!(text.starts_with(&"x".repeat(99)) && text.ends_with("\nlast"));
+        live.push(0, b"next\n");
+        assert_eq!(live.take(false), Some(("next".to_owned(), false)));
+    }
+
     /// 没有换行的一行只保留开头，读取途中不会积攒，写入记录后也不会删去之前的运行。
     #[test]
     fn a_long_line_is_cut_and_keeps_earlier_runs() {
@@ -471,7 +507,7 @@ mod tests {
             assert!(live.0.lock().partial[0].len() <= LINE_LIMIT);
         }
         live.push(0, b"\nnext\n");
-        let text = live.take(false).unwrap();
+        let (text, _) = live.take(false).unwrap();
         let (long, next) = text.split_once('\n').unwrap();
         assert!(long.len() <= LINE_LIMIT + CUT_MARK.len());
         assert!(long.ends_with('…') && !long.contains('\u{FFFD}'));

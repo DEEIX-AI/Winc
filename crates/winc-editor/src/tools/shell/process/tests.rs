@@ -171,6 +171,33 @@ fn runaway_output_is_cut_off() {
     assert!(matches!(result, Err(RunError::TooLarge)), "{result:?}");
 }
 
+/// 后台命令只留末尾时输出多少都不终止，标准错误不计上限；要全部输出时超过上限即失败。
+#[test]
+fn background_output_is_bounded_only_when_all_of_it_is_kept() {
+    // 两路各写 17 MiB，超过标准输出 16 MiB 的上限。
+    let script = "head -c 17825792 /dev/zero | tr '\\0' a; \
+                  head -c 17825792 /dev/zero | tr '\\0' b >&2; printf '中end'";
+    let capture = |kept| {
+        let cancel = Cancel::default();
+        capture_background(
+            &mut sh(script),
+            Feed::Once(Vec::new()),
+            &cancel,
+            kept,
+            |_, _| {},
+        )
+    };
+    let tail = capture(Kept::Tail(5));
+    assert_eq!(tail.exit, BackgroundExit::Code(0));
+    assert_eq!((tail.stdout.as_str(), tail.cut), ("end", true));
+    let whole = capture(Kept::Whole);
+    assert!(
+        matches!(whole.exit, BackgroundExit::Failed(_)),
+        "{:?}",
+        whole.exit
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn remote_questions_are_answered_by_the_local_askpass_program() {

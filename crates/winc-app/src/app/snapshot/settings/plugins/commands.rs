@@ -33,10 +33,10 @@ fn finish(app: &mut App, stdout: &str) {
     let run = app.plugin_command_runs.background.pop_front().unwrap();
     let done = run.command.finish(
         run.entry.config.name,
-        run.problems,
+        run.problems.as_ref(),
         BackgroundOutput {
             stdout: stdout.into(),
-            stderr: String::new(),
+            cut: false,
             failure: None,
             exit: winc_editor::shell::BackgroundExit::Code(0),
         },

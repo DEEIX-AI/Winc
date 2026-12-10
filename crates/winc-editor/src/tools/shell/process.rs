@@ -170,7 +170,8 @@ pub(crate) fn run_watched(
     }
     let watch = [watch.clone(), watch];
     let feed = Feed::Once(input);
-    let (status, [stdout, stderr]) = run_local(command, feed, timeout, cancel, watch, MAX_OUTPUT);
+    let (status, [stdout, stderr]) =
+        run_local(command, feed, timeout, cancel, watch, [Some(MAX_OUTPUT); 2]);
     Ok(Output {
         status: status?,
         stdout,
@@ -195,8 +196,9 @@ pub(crate) fn run_limited(
         return Err(RunError::Cancelled);
     }
     let feed = Feed::Once(input);
+    let limits = [Some(stdout_limit), Some(MAX_OUTPUT)];
     let (status, [stdout, stderr]) =
-        run_local(command, feed, timeout, cancel, [None, None], stdout_limit);
+        run_local(command, feed, timeout, cancel, [None, None], limits);
     Ok(Output {
         status: status?,
         stdout,
@@ -220,7 +222,7 @@ fn run_local(
     timeout: Duration,
     cancel: &Cancel,
     watch: [Option<Watch>; 2],
-    stdout_limit: usize,
+    limits: [Option<usize>; 2],
 ) -> (Result<ExitStatus, RunError>, [Vec<u8>; 2]) {
     let failed = |error| (Err(error), Default::default());
     #[cfg(unix)]
@@ -287,7 +289,7 @@ fn run_local(
             .map(|p| Box::new(p) as Box<dyn Read + Send>),
     ]
     .into_iter()
-    .zip([stdout_limit, MAX_OUTPUT])
+    .zip(limits)
     .zip(watch)
     .map(|((pipe, limit), watch)| {
         let (sender, receiver) = mpsc::channel();
@@ -486,13 +488,14 @@ fn exit_status(code: Option<i32>) -> ExitStatus {
 
 /// 读取管道直到关闭，最多读 `limit` 字节，返回已读到的内容。每读到一段先交给 `watch`。
 ///
-/// 超过上限时设置 `too_large` 并终止进程组 `pid`。
+/// 超过上限时设置 `too_large` 并终止进程组 `pid`。`limit` 为 `None` 时不保留读到的内容，也
+/// 没有上限，返回空。
 fn read_capped(
     mut pipe: impl Read,
     pid: u32,
     too_large: &AtomicBool,
     watch: Option<&Watch>,
-    limit: usize,
+    limit: Option<usize>,
 ) -> Vec<u8> {
     let mut out = Vec::new();
     // 每次读 64 KiB，与常见的管道缓冲区大小相当，读满一次的等待即可返回。
@@ -500,17 +503,20 @@ fn read_capped(
     loop {
         match pipe.read(&mut buffer) {
             Ok(0) => break,
-            Ok(n) if out.len() + n > limit => {
-                out.extend_from_slice(&buffer[..limit - out.len()]);
-                too_large.store(true, Ordering::Relaxed);
-                kill_group(pid);
-                break;
-            }
             Ok(n) => {
-                if let Some(watch) = watch {
-                    watch(&buffer[..n]);
+                let data = &buffer[..n];
+                if let Some(limit) = limit {
+                    if out.len() + n > limit {
+                        out.extend_from_slice(&data[..limit - out.len()]);
+                        too_large.store(true, Ordering::Relaxed);
+                        kill_group(pid);
+                        break;
+                    }
+                    out.extend_from_slice(data);
                 }
-                out.extend_from_slice(&buffer[..n]);
+                if let Some(watch) = watch {
+                    watch(data);
+                }
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(_) => break,
@@ -572,20 +578,57 @@ pub enum BackgroundExit {
     Failed(String),
 }
 
-/// 后台插件命令捕获的输出与失败原因。
+/// 后台插件命令结束后要用到的标准输出。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kept {
+    /// 全部内容，超过 [`PLUGIN_TEXT_LIMIT`] 时终止程序并以失败结束。
+    Whole,
+    /// 只要末尾这么多字节，输出的长度不受限制。
+    Tail(usize),
+    /// 不需要，输出的长度不受限制。
+    Nothing,
+}
+
+/// 后台插件命令保留的标准输出与失败原因。
 pub struct BackgroundOutput {
-    /// 标准输出，无法解码的字节替换为 Unicode 替换字符。
+    /// 按 [`Kept`] 保留的标准输出，无法解码的字节替换为 Unicode 替换字符。
     pub stdout: String,
-    /// 标准错误。
-    pub stderr: String,
+    /// 只保留末尾时，之前是否还有输出。
+    pub cut: bool,
     /// 失败时的原因及输出末尾。
     pub failure: Option<String>,
     /// 命令的结束方式。
     pub exit: BackgroundExit,
 }
 
-/// 运行已配置的后台插件命令，写入标准输入 `feed` 并分别收集两路输出。`cancel` 取消时终止
-/// 程序及其启动的子进程。
+/// 一路或两路输出的末尾，最多 `limit` 字节。
+struct Tail {
+    bytes: std::collections::VecDeque<u8>,
+    limit: usize,
+    /// 是否删去过更早的内容。
+    cut: bool,
+}
+
+impl Tail {
+    fn new(limit: usize) -> Self {
+        Self {
+            bytes: std::collections::VecDeque::with_capacity(limit),
+            limit,
+            cut: false,
+        }
+    }
+
+    fn push(&mut self, data: &[u8]) {
+        let tail = &data[data.len().saturating_sub(self.limit)..];
+        let excess = (self.bytes.len() + tail.len()).saturating_sub(self.limit);
+        self.cut |= excess > 0 || tail.len() < data.len();
+        self.bytes.drain(..excess);
+        self.bytes.extend(tail);
+    }
+}
+
+/// 运行已配置的后台插件命令，写入标准输入 `feed`，标准输出按 `kept` 保留，标准错误不保留。
+/// `cancel` 取消时终止程序及其启动的子进程。
 ///
 /// 运行途中每读到一段输出就在读取的线程上交给 `live`，第一个参数为 0 表示标准输出，为 1 表示
 /// 标准错误。
@@ -593,38 +636,34 @@ pub fn capture_background(
     command: &mut Command,
     feed: Feed,
     cancel: &Cancel,
+    kept: Kept,
     live: impl Fn(usize, &[u8]) + Send + Sync + 'static,
 ) -> BackgroundOutput {
-    use std::collections::VecDeque;
     use std::sync::{Mutex, PoisonError};
 
-    const TAIL: usize = 4096;
-    let last = Arc::new(Mutex::new(VecDeque::with_capacity(TAIL)));
+    // 失败说明所附的两路输出末尾的字节数。
+    const FAILURE_TAIL: usize = 4096;
+    let last = Arc::new(Mutex::new(Tail::new(FAILURE_TAIL)));
+    let end = Arc::new(Mutex::new(Tail::new(match kept {
+        Kept::Tail(limit) => limit,
+        Kept::Whole | Kept::Nothing => 0,
+    })));
     let live = Arc::new(live);
     let watch = [0, 1].map(|pipe| {
-        let observed = Arc::clone(&last);
-        let live = Arc::clone(&live);
+        let (last, end, live) = (Arc::clone(&last), Arc::clone(&end), Arc::clone(&live));
         let watch: Watch = Arc::new(move |data: &[u8]| {
-            {
-                let mut last = observed.lock().unwrap_or_else(PoisonError::into_inner);
-                let tail = &data[data.len().saturating_sub(TAIL)..];
-                let excess = (last.len() + tail.len()).saturating_sub(TAIL);
-                last.drain(..excess);
-                last.extend(tail);
+            (last.lock().unwrap_or_else(PoisonError::into_inner)).push(data);
+            if pipe == 0 && matches!(kept, Kept::Tail(_)) {
+                (end.lock().unwrap_or_else(PoisonError::into_inner)).push(data);
             }
             live(pipe, data);
         });
         Some(watch)
     });
     command.stderr(Stdio::piped());
-    let (status, [stdout, stderr]) = run_local(
-        command,
-        feed,
-        Duration::from_secs(3600),
-        cancel,
-        watch,
-        PLUGIN_TEXT_LIMIT,
-    );
+    let limits = [(kept == Kept::Whole).then_some(PLUGIN_TEXT_LIMIT), None];
+    let timeout = Duration::from_secs(3600);
+    let (status, [mut stdout, _]) = run_local(command, feed, timeout, cancel, watch, limits);
     let exit = match &status {
         Ok(status) => match status.code() {
             Some(code) => BackgroundExit::Code(code),
@@ -635,7 +674,7 @@ pub fn capture_background(
             None => BackgroundExit::Failed(status.to_string()),
         },
         Err(RunError::Cancelled) => BackgroundExit::Cancelled,
-        Err(RunError::TooLarge) if stdout.len() == PLUGIN_TEXT_LIMIT => {
+        Err(RunError::TooLarge) => {
             BackgroundExit::Failed(t!("settings-plugin-command-output-too-large").to_owned())
         }
         Err(error) => BackgroundExit::Failed(error.to_string()),
@@ -649,7 +688,7 @@ pub fn capture_background(
                 (Err(error), _) => error.to_string(),
             };
             let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
-            let text = String::from_utf8_lossy(last.make_contiguous());
+            let text = String::from_utf8_lossy(last.bytes.make_contiguous());
             let text = text.trim();
             Some(if text.is_empty() {
                 reason
@@ -658,13 +697,18 @@ pub fn capture_background(
             })
         }
     };
-    let decode = |bytes| {
-        String::from_utf8(bytes)
-            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
-    };
+    let mut end = end.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Kept::Tail(_) = kept {
+        stdout = std::mem::take(&mut end.bytes).into();
+        // 删去的位置落在字符中间时，开头是这个字符余下的字节，一并删去。
+        let lead = stdout.iter().take_while(|&&byte| byte & 0xC0 == 0x80);
+        let lead = if end.cut { lead.count().min(3) } else { 0 };
+        stdout.drain(..lead);
+    }
     BackgroundOutput {
-        stdout: decode(stdout),
-        stderr: decode(stderr),
+        stdout: String::from_utf8(stdout)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+        cut: end.cut,
         failure,
         exit,
     }
@@ -685,8 +729,8 @@ pub fn capture_listing(
         return Vec::new();
     }
     command.stderr(Stdio::null());
-    let (status, [mut stdout, _]) =
-        run_local(command, feed, timeout, cancel, [None, None], LISTING_LIMIT);
+    let limits = [Some(LISTING_LIMIT), Some(MAX_OUTPUT)];
+    let (status, [mut stdout, _]) = run_local(command, feed, timeout, cancel, [None, None], limits);
     match status {
         Err(RunError::Cancelled) => Vec::new(),
         Err(RunError::TooLarge) => {

@@ -64,15 +64,18 @@ fn env(app: &App, name: &str) -> String {
 /// 以失败结束最早的后台运行，标准错误为 `stderr`，失败说明为 `failure`。
 fn fail(app: &mut App, stderr: &str, failure: &str) {
     let run = app.plugin_command_runs.background.pop_front().unwrap();
+    if let Some(problems) = &run.problems {
+        problems.push(1, stderr.as_bytes());
+    }
     let output = BackgroundOutput {
         stdout: String::new(),
-        stderr: stderr.into(),
+        cut: false,
         failure: Some(failure.into()),
         exit: winc_editor::shell::BackgroundExit::Code(1),
     };
     let done = run
         .command
-        .finish(run.entry.config.name, run.problems, output);
+        .finish(run.entry.config.name, run.problems.as_ref(), output);
     app.finish_background_plugin_command(done);
 }
 

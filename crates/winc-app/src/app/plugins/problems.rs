@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, hash_map::Entry};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use winc_config::plugin::{Platform, ProblemMatch, ProblemPattern};
 use winc_core::Lines;
@@ -10,6 +10,7 @@ use winc_editor::{DocumentId, FolderLinks};
 use winc_lsp::{Diagnostic, Position, Range, Severity};
 
 use super::App;
+use super::logs::LINE_LIMIT;
 use crate::app::terminal::{reported_path, run::RunEntry};
 
 const MAX_PROBLEMS: usize = 1000;
@@ -32,7 +33,8 @@ struct Published {
     files: Files,
 }
 
-/// 某个后台命令开始时记录的匹配规则和诊断来源。
+/// 某个后台命令开始时记录的匹配规则和诊断来源，运行途中逐行匹配读到的输出。两路输出各在
+/// 读取它的线程上匹配，不保留输出本身。
 pub(in crate::app) struct PluginProblemRun {
     command: String,
     source: Arc<str>,
@@ -42,6 +44,8 @@ pub(in crate::app) struct PluginProblemRun {
     platform: Option<Platform>,
     links: FolderLinks,
     patterns: Vec<ProblemPattern>,
+    /// 依次为标准输出和标准错误。
+    pipes: [Mutex<Scanned>; 2],
 }
 
 /// 后台命令的诊断匹配结果，返回窗口后替换同一命令此前发布的结果。
@@ -73,44 +77,87 @@ impl PluginProblemsResult {
     }
 }
 
+/// 一路输出中尚未读完的一行和已匹配到的问题。
+#[derive(Default)]
+struct Scanned {
+    /// 尚未读完的一行，不超过 [`LINE_LIMIT`] 字节，超出的部分丢弃。
+    line: Vec<u8>,
+    /// 程序报告的路径和对应的诊断，按出现的先后排列，最多 [`MAX_PROBLEMS`] 项。
+    found: Vec<(String, Diagnostic)>,
+}
+
 impl PluginProblemRun {
-    pub(in crate::app) fn collect(self, stdout: &str, stderr: &str) -> PluginProblemsResult {
-        let stdout = winc_pty::strip_ansi(stdout);
-        let stderr = winc_pty::strip_ansi(stderr);
-        let mut paths = HashMap::new();
-        let items = stdout.lines().chain(stderr.lines()).flat_map(|line| {
-            self.patterns
-                .iter()
-                .filter_map(move |pattern| pattern.captures(line))
+    /// 匹配从第 `pipe` 路（0 为标准输出，1 为标准错误）读到的 `data` 中读完的各行。
+    pub(in crate::app) fn push(&self, pipe: usize, data: &[u8]) {
+        let mut scanned = self.pipes[pipe]
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Scanned { line, found } = &mut *scanned;
+        if found.len() == MAX_PROBLEMS {
+            return;
+        }
+        let mut rest = data;
+        while let Some(newline) = rest.iter().position(|&byte| byte == b'\n') {
+            let room = LINE_LIMIT - line.len();
+            line.extend_from_slice(&rest[..newline.min(room)]);
+            rest = &rest[newline + 1..];
+            self.match_line(line, found);
+            line.clear();
+        }
+        let room = LINE_LIMIT - line.len();
+        line.extend_from_slice(&rest[..rest.len().min(room)]);
+    }
+
+    /// 匹配两路尚未读完的行并返回结果：标准输出的问题在前，共 [`MAX_PROBLEMS`] 项为止。
+    pub(in crate::app) fn finish(&self) -> PluginProblemsResult {
+        let run = self;
+        let found = self.pipes.each_ref().map(|pipe| {
+            let mut scanned = pipe.lock().unwrap_or_else(PoisonError::into_inner);
+            let Scanned { line, found } = &mut *scanned;
+            run.match_line(line, found);
+            line.clear();
+            std::mem::take(found)
         });
+        let mut paths = HashMap::new();
         let mut files = Files::new();
         let mut count = 0;
-        for item in items {
-            let path = match paths.entry(item.file) {
+        for (file, diagnostic) in found.into_iter().flatten() {
+            let path = match paths.entry(file) {
                 Entry::Occupied(found) => found.into_mut(),
                 Entry::Vacant(missing) => {
-                    let Some(path) = resolve_path(&self.cwd, self.platform, item.file) else {
+                    let Some(path) = resolve_path(&run.cwd, run.platform, missing.key()) else {
                         continue;
                     };
-                    missing.insert(self.links.document_path(&path))
+                    missing.insert(run.links.document_path(&path))
                 }
             };
-            files
-                .entry(path.clone())
-                .or_default()
-                .push(diagnostic(item, &self.source));
+            files.entry(path.clone()).or_default().push(diagnostic);
             count += 1;
             if count == MAX_PROBLEMS {
                 break;
             }
         }
         PluginProblemsResult {
-            command: self.command,
-            instance: self.instance,
-            started: self.started,
+            command: run.command.clone(),
+            instance: Arc::clone(&run.instance),
+            started: run.started,
             files,
             count,
         }
+    }
+
+    /// 用各条规则匹配一行输出 `line`，匹配到的问题接在 `found` 末尾。
+    fn match_line(&self, line: &[u8], found: &mut Vec<(String, Diagnostic)>) {
+        let line = String::from_utf8_lossy(line);
+        let line = winc_pty::strip_ansi(&line);
+        let line = line.strip_suffix('\r').unwrap_or(&line);
+        let items = (self.patterns.iter()).filter_map(|pattern| pattern.captures(line));
+        let room = MAX_PROBLEMS - found.len();
+        found.extend(
+            items
+                .take(room)
+                .map(|item| (item.file.to_owned(), diagnostic(item, &self.source))),
+        );
     }
 }
 
@@ -147,6 +194,7 @@ impl App {
             cwd,
             links: self.editor.folder_links(),
             patterns: command.command.problem_patterns.clone(),
+            pipes: Default::default(),
         })
     }
 

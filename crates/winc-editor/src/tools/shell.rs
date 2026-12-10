@@ -18,7 +18,7 @@ pub use lsp::{
     validate_lsp_command,
 };
 pub use process::{
-    BackgroundExit, BackgroundOutput, Cancel, Feed, LISTING_LIMIT, PLUGIN_TEXT_LIMIT,
+    BackgroundExit, BackgroundOutput, Cancel, Feed, Kept, LISTING_LIMIT, PLUGIN_TEXT_LIMIT,
     capture_background, capture_listing,
 };
 

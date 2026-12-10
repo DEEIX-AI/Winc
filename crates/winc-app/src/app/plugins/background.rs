@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use winc_config::plugin::{CommandOutput, CommandStdin};
-use winc_editor::shell::{BackgroundExit, Cancel, PLUGIN_TEXT_LIMIT};
+use winc_editor::shell::{BackgroundExit, Cancel, Kept, PLUGIN_TEXT_LIMIT};
 
 use super::logs::LiveOutput;
 use super::problems::{PluginProblemRun, PluginProblemsResult};
@@ -192,17 +192,24 @@ impl Destination {
         })
     }
 
-    /// 返回成功时对输出 `text` 的处理，`mask` 是要遮盖的机密值。
-    fn finish(self, text: String, mask: &[String]) -> Effect {
+    /// 返回命令结束后要用到的标准输出：通知只显示末尾，打开文件不用输出，其余用全部内容。
+    pub(in crate::app) fn kept(&self) -> Kept {
+        match self {
+            Self::Notify => Kept::Tail(NOTIFY_TAIL),
+            Self::Open { .. } => Kept::Nothing,
+            Self::Edit(_) | Self::NewDocument(_) | Self::Clipboard | Self::OpenFolder(_) => {
+                Kept::Whole
+            }
+        }
+    }
+
+    /// 返回成功时对按 [`Self::kept`] 保留的输出 `text` 的处理，`cut` 为之前是否还有输出，
+    /// `mask` 是要遮盖的机密值。
+    fn finish(self, text: String, cut: bool, mask: &[String]) -> Effect {
         match self {
             Self::Notify => {
-                let text = text.trim();
-                let mut start = text.len().saturating_sub(NOTIFY_TAIL);
-                while !text.is_char_boundary(start) {
-                    start += 1;
-                }
-                let mut tail = text[start..].trim_start().to_owned();
-                super::secrets::mask(&mut tail, mask, start > 0);
+                let mut tail = text.trim().to_owned();
+                super::secrets::mask(&mut tail, mask, cut);
                 Effect::Notify(tail)
             }
             Self::Edit(edit) => Effect::Edit {
@@ -244,7 +251,7 @@ impl BackgroundCommand {
     pub(in crate::app) fn finish(
         self,
         title: String,
-        problems: Option<PluginProblemRun>,
+        problems: Option<&PluginProblemRun>,
         output: winc_editor::shell::BackgroundOutput,
     ) -> PluginCommandFinished {
         let stopped = output.exit == BackgroundExit::Cancelled;
@@ -252,7 +259,7 @@ impl BackgroundCommand {
         let status = super::logs::exit_text(&output.exit);
         // 停止的运行只有部分输出，不据此更新诊断。
         let problems = problems.filter(|_| !stopped).map(|run| {
-            let mut found = run.collect(&output.stdout, &output.stderr);
+            let mut found = run.finish();
             found.mask(&self.mask);
             found
         });
@@ -270,7 +277,7 @@ impl BackgroundCommand {
             super::secrets::mask(text, &self.mask, true);
         }
         let effect = if failure.is_none() {
-            self.destination.finish(output.stdout, &self.mask)
+            (self.destination).finish(output.stdout, output.cut, &self.mask)
         } else {
             Effect::None
         };
@@ -320,11 +327,11 @@ fn replace_text(
 impl App {
     pub(in crate::app) fn finish_background_plugin_command(&mut self, done: PluginCommandFinished) {
         let running = self.plugin_command_runs.running.finish(done.run);
-        let text = match running.and_then(|running| running.live.take(true)) {
-            Some(rest) => format!("{rest}\n{}", done.end),
-            None => done.end,
+        let (text, dropped) = match running.and_then(|running| running.live.take(true)) {
+            Some((rest, dropped)) => (format!("{rest}\n{}", done.end), dropped),
+            None => (done.end, false),
         };
-        self.write_plugin_log(&done.plugin, done.run, &done.title, &text);
+        self.write_plugin_log(&done.plugin, done.run, &done.title, (&text, dropped));
         self.refresh_plugin_runs();
         self.request_redraw();
         let count = done.problems.as_ref().map(PluginProblemsResult::count);

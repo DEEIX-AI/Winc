@@ -4,7 +4,15 @@ use winc_config::plugin::Permission;
 use winc_lsp::{Diagnostic, Position, PositionEncoding, Range, Severity, SyncKind};
 
 use super::*;
+use crate::app::plugins::problems::{PluginProblemRun, PluginProblemsResult};
 use crate::app::terminal::run::RunEntry;
+
+/// 把标准输出 `stdout` 和标准错误 `stderr` 交给 `run` 匹配，返回结果。
+fn collect(run: PluginProblemRun, stdout: &str, stderr: &str) -> PluginProblemsResult {
+    run.push(0, stdout.as_bytes());
+    run.push(1, stderr.as_bytes());
+    run.finish()
+}
 
 #[test]
 fn plugin_command_problems_replace_only_their_previous_diagnostics() {
@@ -45,7 +53,7 @@ fn plugin_command_problems_replace_only_their_previous_diagnostics() {
     };
 
     let first = app.begin_plugin_problems(&entry).unwrap();
-    let first = first.collect("", "\x1b[31ma.txt|2|2|5|WARN|W12|Check this\x1b[0m");
+    let first = collect(first, "", "\x1b[31ma.txt|2|2|5|WARN|W12|Check this\x1b[0m");
     assert_eq!(first.count(), 1);
     app.finish_plugin_problems(first);
     let doc = app.editor.active_mut().unwrap();
@@ -79,8 +87,8 @@ fn plugin_command_problems_replace_only_their_previous_diagnostics() {
 
     let older = app.begin_plugin_problems(&entry).unwrap();
     let newer = app.begin_plugin_problems(&entry).unwrap();
-    app.finish_plugin_problems(newer.collect("a.txt|1|2|3|note|N20|A note", ""));
-    app.finish_plugin_problems(older.collect("", "a.txt|2|1|2|error|E12|Old result"));
+    app.finish_plugin_problems(collect(newer, "a.txt|1|2|3|note|N20|A note", ""));
+    app.finish_plugin_problems(collect(older, "", "a.txt|2|1|2|error|E12|Old result"));
     let doc = app.editor.active().unwrap();
     let diagnostic = doc.plugin_diagnostics(0..2).next().unwrap();
     assert_eq!(diagnostic.0, 1..2);
@@ -88,7 +96,7 @@ fn plugin_command_problems_replace_only_their_previous_diagnostics() {
     assert_eq!(doc.diagnostics(0..2).count(), 2);
 
     let clear = app.begin_plugin_problems(&entry).unwrap();
-    app.finish_plugin_problems(clear.collect("No problems", ""));
+    app.finish_plugin_problems(collect(clear, "No problems", ""));
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.diagnostics(0..2).count(), 1);
     assert_eq!(
@@ -97,13 +105,13 @@ fn plugin_command_problems_replace_only_their_previous_diagnostics() {
     );
 
     let last = app.begin_plugin_problems(&entry).unwrap();
-    app.finish_plugin_problems(last.collect("a.txt|1|2|3|hint|H12|Current", ""));
+    app.finish_plugin_problems(collect(last, "a.txt|1|2|3|hint|H12|Current", ""));
     assert_eq!(app.editor.active().unwrap().diagnostics(0..2).count(), 2);
     let late = app.begin_plugin_problems(&entry).unwrap();
     app.config.plugins_active.insert("example".into(), false);
     app.refresh_plugins();
     assert_eq!(app.editor.active().unwrap().diagnostics(0..2).count(), 1);
-    app.finish_plugin_problems(late.collect("a.txt|1|2|3|hint|H12|Disabled", ""));
+    app.finish_plugin_problems(collect(late, "a.txt|1|2|3|hint|H12|Disabled", ""));
     assert_eq!(app.editor.active().unwrap().diagnostics(0..2).count(), 1);
     delete_for_test(&dir).unwrap();
 }
@@ -138,7 +146,7 @@ fn terminal_commands_run_in_the_background_publish_problems_when_the_terminal_is
     assert!(app.run_plugin_command(0));
     let run = app.plugin_command_runs.background.pop_front().unwrap();
     let problems = run.problems.expect("后台运行的终端命令应发布诊断");
-    let problems = problems.collect("", "a.txt:2: broken");
+    let problems = collect(problems, "", "a.txt:2: broken");
     assert_eq!(problems.count(), 1);
     app.finish_plugin_problems(problems);
     let doc = app.editor.active_mut().unwrap();
@@ -180,7 +188,10 @@ fn plugin_problem_columns_count_bytes() {
     };
 
     let run = app.begin_plugin_problems(&entry).unwrap();
-    app.finish_plugin_problems(run.collect("a.txt:1:8:10:at x\na.txt:1:2:3:inside\n", ""));
+    // 一行分两次读到时仍按整行匹配。
+    run.push(0, b"a.txt:1:8:10:at x\na.txt:1:");
+    run.push(0, b"2:3:inside\n");
+    app.finish_plugin_problems(run.finish());
     let doc = app.editor.active().unwrap();
     let ranges: Vec<_> = doc.diagnostics(0..8).map(|(range, _)| range).collect();
     assert_eq!(ranges, [0..0, 3..5]);
