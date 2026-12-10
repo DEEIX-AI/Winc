@@ -1,10 +1,14 @@
 //! Windows 上交由系统的操作，读取的系统设置，任务栏的跳转列表，在文件管理器中显示文件，
 //! 文件对话框的拥有者，按屏幕刷新绘制动画的显示链接，启动时的窗口遮蔽，拖过缩放比例不同的
-//! 显示器时窗口的位置，以及文件拖进拖出时的鼠标位置、鼠标下的窗口和系统拖放。
+//! 显示器时窗口的位置，读剪贴板中的图片，以及文件拖进拖出时的鼠标位置、鼠标下的窗口和系统拖放。
 
 mod browser;
+// 测试不访问系统剪贴板，`Clipboard` 在测试中改用自己保存的内容，这里的读取在测试中不用。
+#[cfg_attr(test, allow(dead_code))]
+mod clipboard;
 mod cloak;
 mod corners;
+mod dib;
 mod display_link;
 mod dpi;
 // 测试中以 `TreeState::dragged_out` 代替系统的拖放。
@@ -17,8 +21,12 @@ mod reveal;
 mod touch;
 
 pub(crate) use browser::open_in_browser;
+#[cfg_attr(test, allow(unused_imports))]
+pub(crate) use clipboard::{ClipboardImage, clipboard_has_image, clipboard_image};
 pub use cloak::{set_cloaked, show_cloaked};
 pub use corners::{corner_radius, keep_shadow, request_round_corners};
+#[cfg_attr(test, allow(unused_imports))]
+pub(crate) use dib::to_rgba as dib_to_rgba;
 pub use display_link::DisplayLink;
 #[cfg_attr(test, allow(unused_imports))]
 pub use drag::drag_files;

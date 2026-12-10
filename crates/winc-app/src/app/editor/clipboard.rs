@@ -11,8 +11,11 @@ use winc_preview::image::Pixels;
 
 /// 剪贴板中的图片。大图编码为 PNG 需要时间，可以留到后台线程上再编码（[`Self::into_png`]）。
 pub(crate) enum ClipImage {
-    /// 已经是 PNG。
-    #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+    /// 已经是 PNG。macOS 与 Windows 上直接取到系统的 PNG，其他平台由 [`Self::into_png`] 编码。
+    #[cfg_attr(
+        all(not(test), not(target_os = "macos"), not(target_os = "windows")),
+        allow(dead_code)
+    )]
     Png(Vec<u8>),
     /// RGBA 像素，每像素 4 字节，逐行排列。
     #[cfg_attr(any(test, target_os = "macos"), allow(dead_code))]
@@ -336,7 +339,23 @@ impl Clipboard {
         {
             crate::macos::pasteboard_png().map(ClipImage::Png)
         }
-        #[cfg(all(not(test), not(target_os = "macos")))]
+        #[cfg(all(not(test), target_os = "windows"))]
+        {
+            use crate::windows::ClipboardImage;
+
+            match crate::windows::clipboard_image()? {
+                ClipboardImage::Png(png) => Some(ClipImage::Png(png)),
+                ClipboardImage::Dib(dib) => {
+                    let (width, height, bytes) = crate::windows::dib_to_rgba(&dib)?;
+                    Some(ClipImage::Rgba {
+                        width,
+                        height,
+                        bytes,
+                    })
+                }
+            }
+        }
+        #[cfg(all(not(test), not(target_os = "macos"), not(target_os = "windows")))]
         {
             let image = self.system()?.get_image().ok()?;
             Some(ClipImage::Rgba {
@@ -359,7 +378,11 @@ impl Clipboard {
         {
             crate::macos::pasteboard_has_image()
         }
-        #[cfg(all(not(test), not(target_os = "macos")))]
+        #[cfg(all(not(test), target_os = "windows"))]
+        {
+            crate::windows::clipboard_has_image()
+        }
+        #[cfg(all(not(test), not(target_os = "macos"), not(target_os = "windows")))]
         {
             self.system()
                 .is_some_and(|system| system.get_image().is_ok())
