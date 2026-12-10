@@ -555,11 +555,30 @@ fn unpack(source: &Path, into: &Path, prefix: &str) -> Result<(), String> {
                 .read_at(index)
                 .ok_or_else(invalid)?
                 .map_err(|_| invalid())?;
-            fs::create_new(dest, &bytes).map_err(io_problem)?;
+            fs::create_new(&dest, &bytes).map_err(io_problem)?;
+            if zip.is_executable(index) {
+                make_executable(&dest).map_err(io_problem)?;
+            }
         } else {
             fs::create_dir_all(dest).map_err(io_problem)?;
         }
     }
+    Ok(())
+}
+
+/// 给可以读取文件 `path` 的各类用户加上执行权限。Windows 上没有可执行位。
+#[allow(clippy::disallowed_methods, reason = "只修改本机插件目录")]
+fn make_executable(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = std::fs::metadata(path)?.permissions();
+        let mode = permissions.mode();
+        permissions.set_mode(mode | ((mode & 0o444) >> 2));
+        std::fs::set_permissions(path, permissions)?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
     Ok(())
 }
 

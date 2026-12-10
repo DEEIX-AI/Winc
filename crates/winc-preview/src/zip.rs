@@ -49,6 +49,8 @@ struct Entry {
     size: usize,
     /// 本地文件头的偏移（字节，从包的起点算起）。
     offset: usize,
+    /// 记录的 Unix 权限位中是否有可执行位。
+    executable: bool,
 }
 
 /// 打开的 zip 压缩包。
@@ -105,6 +107,9 @@ impl<'a> Archive<'a> {
             let (compressed, size) = (field(20)?, field(24)?);
             let (name_len, extra_len, comment_len) = (short(28)?, short(30)?, short(32)?);
             let offset = field(42)?;
+            // 外部属性的高 16 位只在由 Unix（3）或 macOS（19）写出时是权限位。
+            let host = short(4)? >> 8;
+            let executable = matches!(host, 3 | 19) && (field(38)? >> 16) & 0o111 != 0;
             if compressed == u32::MAX || size == u32::MAX || offset == u32::MAX {
                 return Err(Error::Unsupported);
             }
@@ -121,6 +126,7 @@ impl<'a> Archive<'a> {
                 compressed: compressed as usize,
                 size: size as usize,
                 offset: offset as usize,
+                executable,
             });
             at += 46 + name_len + extra_len + comment_len;
         }
@@ -169,6 +175,13 @@ impl<'a> Archive<'a> {
     /// 压缩方法不支持、数据损坏或超过解压上限时返回对应错误。
     pub fn read_at(&self, index: usize) -> Option<Result<Vec<u8>, Error>> {
         Some(self.extract(self.entries.get(index)?))
+    }
+
+    /// 中央目录中第 `index` 个文件是否记录为可执行。
+    pub fn is_executable(&self, index: usize) -> bool {
+        self.entries
+            .get(index)
+            .is_some_and(|entry| entry.executable)
     }
 
     /// 测试用：把累计解压量的上限改为 `budget` 字节。

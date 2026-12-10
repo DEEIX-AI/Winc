@@ -202,6 +202,9 @@ fn plugin_pack_is_reproducible_and_installs_through_the_installer() {
     }
     #[cfg(unix)]
     std::os::unix::fs::symlink(dir.join("a.txt"), folder.join("CHANGELOG.md")).unwrap();
+    // 清单引用之外的文件中只有说明文件进包，用其中一个检查可执行位的往返。
+    #[cfg(unix)]
+    set_mode(&folder.join("README.md"), 0o755);
 
     let pack = |name: &str| {
         let output = dir.join(name);
@@ -239,6 +242,11 @@ fn plugin_pack_is_reproducible_and_installs_through_the_installer() {
     for name in names {
         let source = fs::read(folder.join(name)).unwrap();
         assert_eq!(fs::read(installed.join(name)).unwrap(), source, "{name}");
+    }
+    #[cfg(unix)]
+    for (name, executable) in [("README.md", true), ("LICENSE", false)] {
+        let mode = fs::symlink_metadata(installed.join(name)).unwrap().unix;
+        assert_eq!(mode.unwrap().mode & 0o100 != 0, executable, "{name}");
     }
     app.receive_plugins(Some(load(&root)));
     assert_eq!(app.plugin_row(0).unwrap().0, "Acme Pack");
@@ -418,4 +426,11 @@ fn plugin_new_writes_a_clean_plugin_named_after_its_id() {
     assert_eq!(code, 2);
     assert!(!err.is_empty());
     delete_for_test(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[allow(clippy::disallowed_methods, reason = "只修改本机临时目录")]
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
 }

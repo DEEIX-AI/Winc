@@ -261,12 +261,12 @@ fn a_zip_with_two_plugin_folders_installs_both_and_a_duplicate_id_refuses_the_so
     // 两个插件位于唯一顶层目录之下的子目录中，包中的其他文件不解压。访达附带的 `__MACOSX`
     // 目录和 `._` 文件不影响查找，也不解压。
     let bytes = winc_preview::zip::write(&[
-        ("bundle/README.md", b"readme"),
-        ("bundle/za/plugin.json", first.as_bytes()),
-        ("bundle/za/marker.txt", b"za"),
-        ("bundle/za/._marker.txt", b"meta"),
-        ("bundle/zb/plugin.json", second.as_bytes()),
-        ("__MACOSX/bundle/za/._plugin.json", b"meta"),
+        ("bundle/README.md", b"readme", false),
+        ("bundle/za/plugin.json", first.as_bytes(), false),
+        ("bundle/za/marker.txt", b"za", false),
+        ("bundle/za/._marker.txt", b"meta", false),
+        ("bundle/zb/plugin.json", second.as_bytes(), false),
+        ("__MACOSX/bundle/za/._plugin.json", b"meta", false),
     ])
     .unwrap();
     fs::write(dir.join("bundle.zip"), &bytes).unwrap();

@@ -6,6 +6,8 @@ use super::{END_SIGNATURE, ENTRY_SIGNATURE, LOCAL_SIGNATURE};
 
 /// 解压所需的格式版本：2.0 支持 deflate 和目录结构。
 const VERSION: u16 = 20;
+/// 写出方的系统与版本：高字节 3 表示 Unix，外部属性的高 16 位据此记录权限位。
+const MADE_BY: u16 = (3 << 8) | VERSION;
 /// 通用标志位中表示文件名为 UTF-8 的位（第 11 位）。
 const UTF8_NAME: u16 = 1 << 11;
 /// 固定的修改日期 1980-01-01：年份从 1980 起算，按 `年 << 9 | 月 << 5 | 日` 排列。
@@ -15,16 +17,16 @@ const LEVEL: u8 = 9;
 /// 条目数的上限：读取时 `0xffff` 表示 zip64。
 const MAX_ENTRIES: usize = 0xfffe;
 
-/// 按给定顺序把 `files`（包中路径、内容）写成 zip。
+/// 按给定顺序把 `files`（包中路径、内容、是否可执行）写成 zip。
 ///
 /// 条目数、文件名长度、文件大小或包的总大小超出不使用 zip64 时的上限时返回 `None`。
-pub fn write(files: &[(&str, &[u8])]) -> Option<Vec<u8>> {
+pub fn write(files: &[(&str, &[u8], bool)]) -> Option<Vec<u8>> {
     if files.len() > MAX_ENTRIES {
         return None;
     }
     let mut out = Vec::new();
     let mut central = Vec::new();
-    for (name, content) in files {
+    for &(name, content, executable) in files {
         let deflated = miniz_oxide::deflate::compress_to_vec(content, LEVEL);
         let (method, data): (u16, &[u8]) = if deflated.len() < content.len() {
             (8, &deflated)
@@ -53,12 +55,14 @@ pub fn write(files: &[(&str, &[u8])]) -> Option<Vec<u8>> {
         out.extend(data);
 
         central.extend(ENTRY_SIGNATURE.to_le_bytes());
-        central.extend(VERSION.to_le_bytes());
+        central.extend(MADE_BY.to_le_bytes());
         central.extend(VERSION.to_le_bytes());
         central.extend(flags.to_le_bytes());
         central.extend(&shared);
-        // 附加字段、注释的长度，起始磁盘号，内部与外部属性。
-        central.extend([0; 12]);
+        // 附加字段、注释的长度，起始磁盘号，内部属性。
+        central.extend([0; 8]);
+        let mode: u32 = if executable { 0o100_755 } else { 0o100_644 };
+        central.extend((mode << 16).to_le_bytes());
         central.extend(offset.to_le_bytes());
         central.extend(name.as_bytes());
     }
@@ -118,20 +122,18 @@ mod tests {
     fn written_archives_read_back_with_standard_checksums() {
         assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
         let repeated = "night ".repeat(200);
-        let files: [(&str, &[u8]); 3] = [
-            ("plugin.json", b"{}"),
-            ("themes/night.json", repeated.as_bytes()),
-            ("locales/zh-CN.json", "{\"name\":\"夜间\"}".as_bytes()),
+        let files: [(&str, &[u8], bool); 3] = [
+            ("plugin.json", b"{}", false),
+            ("themes/night.json", repeated.as_bytes(), false),
+            ("run.sh", "# 夜间".as_bytes(), true),
         ];
         let bytes = write(&files).unwrap();
         let zip = Archive::open(&bytes).unwrap();
         let names: Vec<&str> = zip.names().collect();
-        assert_eq!(
-            names,
-            ["plugin.json", "themes/night.json", "locales/zh-CN.json"]
-        );
-        for (index, (_, content)) in files.iter().enumerate() {
-            assert_eq!(zip.read_at(index).unwrap().unwrap(), *content);
+        assert_eq!(names, ["plugin.json", "themes/night.json", "run.sh"]);
+        for (index, &(name, content, executable)) in files.iter().enumerate() {
+            assert_eq!(zip.read_at(index).unwrap().unwrap(), content);
+            assert_eq!(zip.is_executable(index), executable, "{name}");
         }
         // 重复内容按 deflate 存放，过短的内容原样存放。
         assert!(bytes.len() < repeated.len());

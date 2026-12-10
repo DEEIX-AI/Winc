@@ -174,12 +174,12 @@ fn archive(root: &Path, names: &[String]) -> Result<Vec<u8>, String> {
                 error = error.to_string()
             )
         })?;
-        contents.push(bytes);
+        let executable = fs::symlink_metadata(root.join(name))
+            .is_ok_and(|metadata| metadata.unix.is_some_and(|unix| unix.mode & 0o111 != 0));
+        contents.push((bytes, executable));
     }
-    let entries: Vec<(&str, &[u8])> = names
-        .iter()
-        .map(String::as_str)
-        .zip(contents.iter().map(Vec::as_slice))
+    let entries: Vec<(&str, &[u8], bool)> = (names.iter().zip(&contents))
+        .map(|(name, (bytes, executable))| (name.as_str(), bytes.as_slice(), *executable))
         .collect();
     winc_preview::zip::write(&entries).ok_or_else(|| t!("cmd-cli-plugin-pack-too-large").to_owned())
 }
