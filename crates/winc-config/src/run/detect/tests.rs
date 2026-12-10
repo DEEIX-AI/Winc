@@ -172,6 +172,52 @@ fn only_markers_in_the_root_count() {
     let root = Path::new("/p");
     assert!(is_marker(root, Path::new("/p/pom.xml")));
     assert!(is_marker(root, Path::new("/p/App.csproj")));
+    assert!(is_marker(root, Path::new("/p/meson.build")));
     assert!(!is_marker(root, Path::new("/p/sub/pom.xml")));
     assert!(!is_marker(root, Path::new("/p/readme.md")));
+}
+
+/// 根目录下的 `meson.build` 识别为 Meson 构建命令；出现 `test(...)` 时列出测试命令。
+#[test]
+fn meson_detects_setup_compile_and_optional_test() {
+    let plain = commands_in(
+        "meson-plain",
+        &[("meson.build", "project('demo', 'vala')\n")],
+    );
+    assert_eq!(plain, ["meson setup build", "meson compile -C build"]);
+
+    let tested = commands_in(
+        "meson-test",
+        &[(
+            "meson.build",
+            "project('demo', 'vala')\ntest('unit', executable('demo', 'main.vala'))\n",
+        )],
+    );
+    assert_eq!(
+        tested,
+        [
+            "meson setup build",
+            "meson compile -C build",
+            "meson test -C build"
+        ]
+    );
+
+    let subdir_tested = commands_in(
+        "meson-subdir-test",
+        &[
+            ("meson.build", "project('demo', 'vala')\nsubdir('tests')\n"),
+            (
+                "tests/meson.build",
+                "test('unit', executable('demo', 'main.vala'))\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        subdir_tested,
+        [
+            "meson setup build",
+            "meson compile -C build",
+            "meson test -C build"
+        ]
+    );
 }

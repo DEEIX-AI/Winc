@@ -132,10 +132,10 @@ pub fn file_kind(name: &str) -> (FileGlyph, [u32; 2]) {
         | "pom.xml" => Some((Package, PURPLE)),
         // 构建脚本：与 Makefile 同一个提示符。
         "makefile" | "gnumakefile" | "justfile" | "rakefile" | "vagrantfile" | "brewfile"
-        | "procfile" | "jenkinsfile" | "cmakelists.txt" | "meson.build" | "meson_options.txt"
-        | "build" | "build.bazel" | "workspace" | "workspace.bazel" | "module.bazel" | "buck"
-        | "sconstruct" | "sconscript" | "dune" | "configure" | "gradlew" | "mvnw" | "tiltfile"
-        | "earthfile" => Some((Shell, SHELL)),
+        | "procfile" | "jenkinsfile" | "cmakelists.txt" | "meson.build" | "meson.options"
+        | "meson_options.txt" | "build" | "build.bazel" | "workspace" | "workspace.bazel"
+        | "module.bazel" | "buck" | "sconstruct" | "sconscript" | "dune" | "configure"
+        | "gradlew" | "mvnw" | "tiltfile" | "earthfile" => Some((Shell, SHELL)),
         // 指定工具版本的文件。
         ".python-version" | ".node-version" | ".ruby-version" | ".java-version" | ".go-version"
         | ".terraform-version" | ".tool-versions" | "rust-toolchain" => Some((Config, GREY)),
@@ -239,7 +239,7 @@ fn by_extension(ext: &str) -> Option<(FileGlyph, [u32; 2])> {
         "ex" | "exs" | "heex" | "erl" | "hrl" | "gleam" => (Code, PURPLE),
         "hs" | "lhs" | "elm" | "purs" | "ml" | "mli" | "re" | "res" => (Code, PURPLE),
         "clj" | "cljs" | "cljc" | "edn" | "lisp" | "el" | "scm" | "rkt" => (Code, GREEN),
-        "zig" | "jai" | "nim" | "odin" | "d" | "di" | "cj" => (Code, YELLOW),
+        "zig" | "jai" | "nim" | "odin" | "d" | "di" | "cj" | "vala" | "vapi" => (Code, YELLOW),
         "pl" | "pm" | "tcl" | "awk" | "sed" => (Code, BLUE),
         "proto" | "thrift" | "capnp" | "fbs" => (Code, TEAL),
         "tf" | "tfvars" | "hcl" | "nix" | "dhall" | "bicep" => (Code, PURPLE),

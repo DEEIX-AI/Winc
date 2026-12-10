@@ -44,7 +44,7 @@ pub const TYPESCRIPT_SERVER: &str = "typescript-language-server";
 /// TypeScript 5、6 的同名程序不支持这两个参数。
 pub const TYPESCRIPT_NATIVE: &str = "tsc";
 
-/// 内置服务器（项，14）。未配置命令时，同一语言按表中顺序选取第一个已安装且参与自动选择的
+/// 内置服务器（项，15）。未配置命令时，同一语言按表中顺序选取第一个已安装且参与自动选择的
 /// 命令。
 ///
 /// 共用服务器的语言列在同一项中。为 Python 保留多个候选，可使用已安装的实现；Ruff 只检查和
@@ -170,6 +170,14 @@ pub const SERVERS: &[Server] = &[
         auto: true,
         section: Some("Lua"),
     },
+    Server {
+        name: "vala-language-server",
+        args: &[],
+        languages: &["vala"],
+        version: Some(&["--version"]),
+        auto: true,
+        section: None,
+    },
 ];
 
 /// 返回名为 `server` 的内置服务器的设置节（见 [`Server::section`]）。不是内置服务器或没有已知
@@ -253,6 +261,8 @@ pub fn root_markers(language: &str) -> &'static [&'static str] {
             ".latexmkrc",
             "latexmkrc",
         ],
+        // vala-language-server 以 Meson 构建文件所在目录为工作区根目录。
+        "vala" => &["meson.build", "meson.options", "meson_options.txt"],
         _ => &[],
     }
 }

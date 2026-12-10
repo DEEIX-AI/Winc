@@ -230,6 +230,8 @@ pub(super) const FILE_TYPES: &[&str] = &[
     "TXT",
     "TYP",
     "V",
+    "VALA",
+    "VAPI",
     "VBPROJ",
     "VCXPROJ",
     "VERT",

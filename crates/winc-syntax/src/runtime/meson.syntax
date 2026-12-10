@@ -1,0 +1,38 @@
+# Meson
+language meson
+name Meson
+files meson.build meson.options meson_options.txt
+comment line "#"
+
+keywords keyword
+  and break continue elif else endif foreach endforeach if in not or
+keywords builtin
+  true false build_machine host_machine target_machine meson project executable library
+  static_library shared_library both_libraries dependency find_program test benchmark subdir
+  subproject option get_option set_variable get_variable is_variable files include_directories
+  declare_dependency custom_target configure_file install_data install_headers install_man
+  run_command message warning error assert summary
+role word before ( -> function
+
+mode code
+  @spaces
+  /#.*/   comment
+  /'''/   string push triple-single
+  /'/   string push single
+  /0[xX][0-9a-fA-F]+/   number
+  /0[bB][01]+/   number
+  /0[oO][0-7]+/   number
+  /[0-9]+/   number
+  /[A-Za-z_][A-Za-z0-9_]*/   word
+
+mode single kind string eol-pop
+  /\\(?:u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|x[0-9a-fA-F]{2}|[0-7]{1,3}|.|$)/   escape
+  /'/   string pop
+  /[^'\\]+/   string
+
+mode triple-single kind string
+  /'''/   string pop
+  /[^']+/   string
+
+fragment spaces
+  /[ \t]+/   skip

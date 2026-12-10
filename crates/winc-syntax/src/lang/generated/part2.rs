@@ -356,6 +356,19 @@ pub(in crate::lang) static MERMAID: Language = Language {
     ..crate::lang::DEFAULT
 };
 
+/// `meson` 的元数据。
+pub(in crate::lang) static MESON: Language = Language {
+    id: "meson",
+    name: "Meson",
+    file_names: &["meson.build", "meson.options", "meson_options.txt"],
+    line_comments: &["#"],
+    single_quote_string: true,
+    triple_quotes: true,
+    indent_after: &['{', '(', '['],
+    indent_unit: "  ",
+    ..crate::lang::DEFAULT
+};
+
 /// `nginx` 的元数据。
 pub(in crate::lang) static NGINX: Language = Language {
     id: "nginx",
@@ -475,23 +488,6 @@ pub(in crate::lang) static PERL: Language = Language {
     ],
     single_quote_string: true,
     backtick_string: true,
-    indent_after: &['{', '(', '['],
-    ..crate::lang::DEFAULT
-};
-
-/// `php` 的元数据。
-pub(in crate::lang) static PHP: Language = Language {
-    id: "php",
-    name: "PHP",
-    extensions: &["php", "phtml", "php3", "php4", "php5", "php8", "phps"],
-    interpreters: &["php"],
-    limn: Some(limn::lang::php),
-    capitalized_types: true,
-    ignore_case: true,
-    line_comments: &["//", "#"],
-    block_comments: &[("/*", "*/")],
-    single_quote_string: true,
-    name_sigils: &['$'],
     indent_after: &['{', '(', '['],
     ..crate::lang::DEFAULT
 };

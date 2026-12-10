@@ -26,6 +26,7 @@ dart
 solidity
 zig
 d
+vala
 assembly
 glsl
 hlsl
@@ -48,6 +49,7 @@ dockerfile
 makefile
 justfile
 cmake
+meson
 hcl
 protobuf
 graphql

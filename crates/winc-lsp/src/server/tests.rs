@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// 验证 Vala 的内置语言服务器及其 Meson 根标记。
+#[test]
+fn vala_server_and_root_markers() {
+    let names: Vec<_> = servers_for("vala").map(|server| server.name).collect();
+    assert_eq!(names, ["vala-language-server"]);
+    assert_eq!(
+        root_markers("vala"),
+        ["meson.build", "meson.options", "meson_options.txt"]
+    );
+}
+
 /// 在临时目录中创建样本目录树：以 `/` 结尾的项为目录，其余为空文件。
 ///
 /// 测试把返回的目录作为主目录传入，查找不会越出样本，结果不受测试机上级目录中的文件影响。

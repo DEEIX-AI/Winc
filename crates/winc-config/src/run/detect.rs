@@ -58,6 +58,7 @@ const MARKERS: &[&str] = &[
     "mix.exs",
     "build.zig",
     "CMakeLists.txt",
+    "meson.build",
     "Makefile",
     "makefile",
     "justfile",
@@ -81,7 +82,7 @@ pub(super) fn is_marker(root: &Path, path: &Path) -> bool {
 pub(super) fn detect_commands(root: &Path) -> Vec<(String, String)> {
     let sources = [
         node, deno, rust, go, python, maven, gradle, dotnet, ruby, php, swift, dart, elixir, zig,
-        cmake, make, just,
+        cmake, meson, make, just,
     ];
     let project = Project::new(root);
     let mut commands: Vec<(String, String)> = Vec::new();
@@ -623,6 +624,23 @@ fn cmake(project: &Project) -> Vec<(String, String)> {
     ];
     if lists.contains("enable_testing") || lists.contains("add_test") {
         commands.push(entry("test", "ctest --test-dir build"));
+    }
+    commands
+}
+
+fn meson(project: &Project) -> Vec<(String, String)> {
+    let Some(build) = project.read("meson.build") else {
+        return Vec::new();
+    };
+    let mut commands = vec![
+        entry("configure", "meson setup build"),
+        entry("build", "meson compile -C build"),
+    ];
+    if build.contains("test(")
+        || project.exists("tests/meson.build")
+        || project.exists("test/meson.build")
+    {
+        commands.push(entry("test", "meson test -C build"));
     }
     commands
 }

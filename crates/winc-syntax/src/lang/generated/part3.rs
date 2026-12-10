@@ -2,6 +2,23 @@
 
 use crate::lang::Language;
 
+/// `php` 的元数据。
+pub(in crate::lang) static PHP: Language = Language {
+    id: "php",
+    name: "PHP",
+    extensions: &["php", "phtml", "php3", "php4", "php5", "php8", "phps"],
+    interpreters: &["php"],
+    limn: Some(limn::lang::php),
+    capitalized_types: true,
+    ignore_case: true,
+    line_comments: &["//", "#"],
+    block_comments: &[("/*", "*/")],
+    single_quote_string: true,
+    name_sigils: &['$'],
+    indent_after: &['{', '(', '['],
+    ..crate::lang::DEFAULT
+};
+
 /// `powershell` 的元数据。
 pub(in crate::lang) static POWERSHELL: Language = Language {
     id: "powershell",
@@ -395,6 +412,18 @@ pub(in crate::lang) static TYPST: Language = Language {
     ..crate::lang::DEFAULT
 };
 
+/// `vala` 的元数据。
+pub(in crate::lang) static VALA: Language = Language {
+    id: "vala",
+    name: "Vala",
+    extensions: &["vala", "vapi"],
+    line_comments: &["//"],
+    block_comments: &[("/*", "*/")],
+    triple_quotes: true,
+    indent_after: &['{', '(', '['],
+    ..crate::lang::DEFAULT
+};
+
 /// `verilog` 的元数据。
 pub(in crate::lang) static VERILOG: Language = Language {
     id: "verilog",
@@ -494,58 +523,6 @@ pub(in crate::lang) static WXSS: Language = Language {
     name_chars: &['-'],
     name_sigils: &['-'],
     indent_after: &['{'],
-    indent_unit: "  ",
-    ..crate::lang::DEFAULT
-};
-
-/// `xml` 的元数据。
-pub(in crate::lang) static XML: Language = Language {
-    id: "xml",
-    name: "XML",
-    extensions: &[
-        "xml",
-        "plist",
-        "xsd",
-        "xsl",
-        "xslt",
-        "xaml",
-        "axaml",
-        "csproj",
-        "fsproj",
-        "vbproj",
-        "vcxproj",
-        "props",
-        "targets",
-        "nuspec",
-        "resx",
-        "storyboard",
-        "xib",
-        "xcscheme",
-        "wsdl",
-        "rss",
-        "atom",
-        "kml",
-    ],
-    limn: Some(limn::lang::xml),
-    block_comments: &[("<!--", "-->")],
-    names_in_strings: true,
-    name_chars: &['-'],
-    indent_after: &['{'],
-    tag_indent: true,
-    indent_unit: "  ",
-    ..crate::lang::DEFAULT
-};
-
-/// `yaml` 的元数据。
-pub(in crate::lang) static YAML: Language = Language {
-    id: "yaml",
-    name: "YAML",
-    extensions: &["yaml", "yml"],
-    file_names: &["yarn.lock", ".clang-format", ".clang-tidy", ".yamllint"],
-    limn: Some(limn::lang::yaml),
-    line_comments: &["#"],
-    single_quote_string: true,
-    indent_after: &[':'],
     indent_unit: "  ",
     ..crate::lang::DEFAULT
 };

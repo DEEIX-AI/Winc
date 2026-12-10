@@ -292,6 +292,8 @@ LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 
   !insertmacro ${Action} TXT text
   !insertmacro ${Action} TYP code
   !insertmacro ${Action} V code
+  !insertmacro ${Action} VALA code
+  !insertmacro ${Action} VAPI code
   !insertmacro ${Action} VBPROJ markup
   !insertmacro ${Action} VCXPROJ markup
   !insertmacro ${Action} VERT code

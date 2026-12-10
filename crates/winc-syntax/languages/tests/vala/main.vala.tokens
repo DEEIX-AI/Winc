@@ -1,0 +1,83 @@
+  1 | namespace Demo {
+    | ^^^^^^^^^ keyword
+    |           ^^^^ type
+  2 |     /* block comment */
+    |     ^^^^^^^^^^^^^^^^^^^ comment
+  3 |     public errordomain ParseError {
+    |     ^^^^^^ keyword
+    |            ^^^^^^^^^^^ keyword
+    |                        ^^^^^^^^^^ type
+  4 |         INVALID
+  5 |     }
+  6 | 
+  7 |     public class Counter : Object {
+    |     ^^^^^^ keyword
+    |            ^^^^^ keyword
+    |                  ^^^^^^^ type
+    |                            ^^^^^^ type
+  8 |         private int value = 0x10;
+    |         ^^^^^^^ keyword
+    |                 ^^^ builtin
+    |                             ^^^^ number
+  9 |         public signal void changed (int next);
+    |         ^^^^^^ keyword
+    |                ^^^^^^ keyword
+    |                       ^^^^ keyword
+    |                            ^^^^^^^ function
+    |                                     ^^^ builtin
+ 10 | 
+ 11 |         public string format_msg (string label) throws ParseError {
+    |         ^^^^^^ keyword
+    |                ^^^^^^ builtin
+    |                       ^^^^^^^^^^ function
+    |                                   ^^^^^^ builtin
+    |                                                 ^^^^^^ keyword
+    |                                                        ^^^^^^^^^^ type
+ 12 |             // line comment
+    |             ^^^^^^^^^^^^^^^ comment
+ 13 |             var count = 1.5f;
+    |             ^^^ keyword
+    |                         ^^^^ number
+ 14 |             var flags = 10LU;
+    |             ^^^ keyword
+    |                         ^^^^ number
+ 15 |             var ch = '\n';
+    |             ^^^ keyword
+    |                      ^^^^ string
+ 16 |             var greeting = @"$$hello $label ($(int.parse("1")))";
+    |             ^^^ keyword
+    |                            ^^ string
+    |                              ^^ escape
+    |                                ^^^^^^ string
+    |                                      ^^^^^^ interpolation
+    |                                            ^^ string
+    |                                              ^^ interpolation
+    |                                                ^^^ builtin
+    |                                                    ^^^^^ function
+    |                                                         ^ interpolation
+    |                                                          ^^^ string
+    |                                                             ^ interpolation
+    |                                                              ^ interpolation
+    |                                                               ^^ string
+ 17 |             var raw = """multiline
+    |             ^^^ keyword
+    |                       ^^^^^^^^^^^^ string
+ 18 | text""";
+    | ^^^^^^^ string
+ 19 |             if (value < 0) {
+    |             ^^ keyword
+    |                         ^ number
+ 20 |                 throw new ParseError.INVALID ("bad\n");
+    |                 ^^^^^ keyword
+    |                       ^^^ keyword
+    |                           ^^^^^^^^^^ type
+    |                                      ^^^^^^^ function
+    |                                               ^^^^ string
+    |                                                   ^^ escape
+    |                                                     ^ string
+ 21 |             }
+ 22 |             return greeting + raw;
+    |             ^^^^^^ keyword
+ 23 |         }
+ 24 |     }
+ 25 | }

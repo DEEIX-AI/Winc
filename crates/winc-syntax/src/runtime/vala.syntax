@@ -1,0 +1,60 @@
+# Vala
+language vala
+name Vala
+extensions vala vapi
+comment line "//"
+comment block "/*" "*/"
+
+keywords keyword
+  abstract as async base break case catch class const construct continue default delegate delete do
+  dynamic else ensure enum errordomain extern finally for foreach get global if in inline interface
+  internal is lock namespace new null out override owned params private protected public ref
+  requires return sealed set signal sizeof static struct switch this throw throws try typeof unowned
+  using var virtual void weak while yield
+keywords builtin
+  true false bool char double float int int8 int16 int32 int64 long short size_t ssize_t string
+  uchar uint uint8 uint16 uint32 uint64 ulong unichar ushort
+role word capitalized -> type
+role word before ( -> function
+role word after class struct interface enum errordomain namespace -> type
+
+mode code
+  @spaces
+  /\/\*/   comment push block-comment
+  /\/\/.*/   comment
+  /"""/   string push triple-double
+  /@"/   string push template
+  /"/   string push double
+  /'(?:\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[0-7]{1,3}|.)|[^'\\\x80-\xff]|[\xc0-\xff][\x80-\xbf]+)'/   string
+  /0[xX][0-9a-fA-F_]+(?:[uU]?[lL]{0,2}|[lL]{1,2}[uU]?)?/   number
+  /0[bB][01_]+(?:[uU]?[lL]{0,2}|[lL]{1,2}[uU]?)?/   number
+  /[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9_]+)?(?:[fFdDuU]|[uU]?[lL]{0,2}|[lL]{1,2}[uU]?)?/   number
+  /[A-Za-z_][A-Za-z0-9_]*/   word
+
+mode block-comment kind comment
+  /\*\//   comment pop
+  /[^*]+/   comment
+
+mode double kind string eol-pop
+  /\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[0-7]{1,3}|.|$)/   escape
+  /"/   string pop
+  /[^"\\]+/   string
+
+mode template kind string eol-pop
+  /\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[0-7]{1,3}|.|$)/   escape
+  /\$\$/   escape
+  /\$\(/   interpolation push template-expr
+  /\$[A-Za-z_][A-Za-z0-9_]*/   interpolation
+  /"/   string pop
+  /[^"\\$]+/   string
+
+mode template-expr base code
+  /\(/   interpolation open
+  /\)/   interpolation close
+
+mode triple-double kind string
+  /"""/   string pop
+  /[^"]+/   string
+
+fragment spaces
+  /[ \t]+/   skip

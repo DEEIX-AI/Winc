@@ -2,6 +2,58 @@
 
 use crate::lang::Language;
 
+/// `xml` 的元数据。
+pub(in crate::lang) static XML: Language = Language {
+    id: "xml",
+    name: "XML",
+    extensions: &[
+        "xml",
+        "plist",
+        "xsd",
+        "xsl",
+        "xslt",
+        "xaml",
+        "axaml",
+        "csproj",
+        "fsproj",
+        "vbproj",
+        "vcxproj",
+        "props",
+        "targets",
+        "nuspec",
+        "resx",
+        "storyboard",
+        "xib",
+        "xcscheme",
+        "wsdl",
+        "rss",
+        "atom",
+        "kml",
+    ],
+    limn: Some(limn::lang::xml),
+    block_comments: &[("<!--", "-->")],
+    names_in_strings: true,
+    name_chars: &['-'],
+    indent_after: &['{'],
+    tag_indent: true,
+    indent_unit: "  ",
+    ..crate::lang::DEFAULT
+};
+
+/// `yaml` 的元数据。
+pub(in crate::lang) static YAML: Language = Language {
+    id: "yaml",
+    name: "YAML",
+    extensions: &["yaml", "yml"],
+    file_names: &["yarn.lock", ".clang-format", ".clang-tidy", ".yamllint"],
+    limn: Some(limn::lang::yaml),
+    line_comments: &["#"],
+    single_quote_string: true,
+    indent_after: &[':'],
+    indent_unit: "  ",
+    ..crate::lang::DEFAULT
+};
+
 /// `zig` 的元数据。
 pub(in crate::lang) static ZIG: Language = Language {
     id: "zig",

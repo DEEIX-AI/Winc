@@ -907,6 +907,8 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "txt",
     "typ",
     "v",
+    "vala",
+    "vapi",
     "vbproj",
     "vcxproj",
     "vert",

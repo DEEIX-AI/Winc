@@ -1,0 +1,42 @@
+  1 | # Meson build file
+    | ^^^^^^^^^^^^^^^^^^ comment
+  2 | project('demo', 'vala', 'c',
+    | ^^^^^^^ builtin
+    |         ^^^^^^ string
+    |                 ^^^^^^ string
+    |                         ^^^ string
+  3 |   version : '0.1.0',
+    |             ^^^^^^^ string
+  4 |   default_options : ['warning_level=2'],
+    |                      ^^^^^^^^^^^^^^^^^ string
+  5 | )
+  6 | 
+  7 | deps = [
+  8 |   dependency('glib-2.0'),
+    |   ^^^^^^^^^^ builtin
+    |              ^^^^^^^^^^ string
+  9 |   dependency('gobject-2.0'),
+    |   ^^^^^^^^^^ builtin
+    |              ^^^^^^^^^^^^^ string
+ 10 | ]
+ 11 | 
+ 12 | exe = executable('demo',
+    |       ^^^^^^^^^^ builtin
+    |                  ^^^^^^ string
+ 13 |   files('main.vala'),
+    |   ^^^^^ builtin
+    |         ^^^^^^^^^^^ string
+ 14 |   dependencies : deps,
+ 15 |   install : true,
+    |             ^^^^ builtin
+ 16 | )
+ 17 | 
+ 18 | if get_option('tests')
+    | ^^ keyword
+    |    ^^^^^^^^^^ builtin
+    |               ^^^^^^^ string
+ 19 |   test('unit', exe)
+    |   ^^^^ builtin
+    |        ^^^^^^ string
+ 20 | endif
+    | ^^^^^ keyword

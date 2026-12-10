@@ -1,0 +1,8 @@
+language vala
+name Vala
+extensions vala vapi
+comment line "//"
+comment block "/*" "*/"
+indent-after "{(["
+editor triple-quotes
+limn embedded
