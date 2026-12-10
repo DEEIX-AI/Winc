@@ -361,3 +361,36 @@ fn plugin_highlighting_rejects_a_link_outside_the_plugin_folder() {
     assert!(plugin_has_problem(&app, 0, "link.syntax:1:"));
     delete_for_test(&dir).unwrap();
 }
+
+#[test]
+fn plugin_file_types_apply_to_usages_and_comparisons() {
+    let dir = search_folder("plugin-file-types");
+    let root = dir.join("plugins");
+    manifest(
+        &root,
+        "rsx",
+        r#"{"id":"rsx","name":"RSX","version":"1.0.0","winc":">=0.2.0",
+        "contributes":{"languages":[{"language":"rust","extensions":["rsx"]}]}}"#,
+    );
+    let project = dir.join("project");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join("a.rs"), b"pub fn helper() {}\n").unwrap();
+    fs::write(project.join("b.rsx"), b"fn run() { helper(); }\n").unwrap();
+    fs::write(project.join("c.rsx"), b"fn go() { helper(); }\n").unwrap();
+    let mut app = app_with(&project, false);
+    let catalog = Arc::new(PluginCatalog::load(root, &[], || true));
+    enable(&mut app, &["rsx"], catalog);
+
+    // 光标在定义处时列出用法。
+    app.open_path(&project.join("a.rs"));
+    app.select(8, 8);
+    app.go_to_definition();
+    let places = app.overlays.picker.places.as_ref().unwrap();
+    let listed: Vec<&str> = places.items.iter().map(|p| p.relative.as_str()).collect();
+    assert_eq!(listed, ["b.rsx", "c.rsx"]);
+
+    app.compare_files(&project.join("a.rs"), &project.join("b.rsx"));
+    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    assert_eq!(view.new.highlighter.language().id, "rust");
+    delete_for_test(&dir).unwrap();
+}

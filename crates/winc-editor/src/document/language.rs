@@ -144,7 +144,7 @@ impl Document {
     }
 }
 
-fn make_highlighter(
+pub(crate) fn make_highlighter(
     language: &'static Language,
     associations: Option<&FileAssociations>,
 ) -> Highlighter {

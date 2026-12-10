@@ -474,7 +474,7 @@ impl App {
             },
             MenuTarget::DefaultLanguage => {
                 let language = match command {
-                    MenuCommand::UseLanguage(i) => winc_syntax::languages().get(i).copied(),
+                    MenuCommand::UseLanguage(i) => self.editor.languages().get(i).copied(),
                     _ => None,
                 };
                 self.config.default_language = language.map(|language| language.id.to_owned());

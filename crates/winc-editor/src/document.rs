@@ -52,6 +52,7 @@ mod edits;
 pub mod encoding;
 mod indentation;
 mod language;
+pub(crate) use language::make_highlighter;
 pub(crate) mod lsp;
 mod parked;
 pub(crate) use parked::Parked;

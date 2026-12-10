@@ -527,6 +527,7 @@ impl Editor {
     ) -> usize {
         view.set_unified(self.diff_unified);
         view.set_collapse(self.diff_collapse, 0);
+        self.apply_file_types(&mut view);
         let index = slot.filter(|&id| Some(id) != except).and_then(|id| {
             self.documents
                 .iter()
@@ -556,9 +557,10 @@ impl Editor {
             .documents
             .iter()
             .position(|d| d.id == id && d.diff.is_some())?;
+        let mut view = view;
+        self.apply_file_types(&mut view);
         let doc = &mut self.documents[index];
         let (scroll, scroll_x) = (doc.scroll_line, doc.scroll_x);
-        let mut view = view;
         if let Some(old) = doc.diff.as_deref() {
             view.inherit(old);
         }
@@ -704,6 +706,59 @@ impl Editor {
         self.file_associations
             .as_deref()
             .map_or_else(|| winc_syntax::find(name), |types| types.find(name))
+    }
+
+    /// 返回当前窗口额外识别的文件类型。
+    pub fn file_associations(&self) -> Option<&winc_syntax::FileAssociations> {
+        self.file_associations.as_deref()
+    }
+
+    /// 返回本窗口按 `language` 着色的高亮器，插件语言使用其词法规则。
+    pub fn highlighter(
+        &self,
+        language: &'static winc_syntax::Language,
+    ) -> winc_syntax::Highlighter {
+        document::make_highlighter(language, self.file_associations())
+    }
+
+    /// 按本窗口的文件类型更新差异两侧的语言和词法规则。沿用打开文档语言的一侧不改语言。
+    pub fn apply_file_types(&self, view: &mut diff_view::DiffView) {
+        let Some(types) = self.file_associations() else {
+            return;
+        };
+        let pair = view.file_pair.as_ref().map(|pair| pair.paths[1].as_path());
+        let name = (view.file_path().or(pair))
+            .and_then(file_name)
+            .map(Cow::into_owned);
+        for side in 0..2 {
+            let side = view.side_mut(side);
+            let current = side.highlighter.language();
+            let language = match &name {
+                Some(name) if std::ptr::eq(current, winc_syntax::detect(name)) => {
+                    types.detect(name, "")
+                }
+                _ => current,
+            };
+            if !std::ptr::eq(language, current) || types.registry(language).is_some() {
+                side.highlighter = self.highlighter(language);
+            }
+        }
+    }
+
+    /// 按文件名 `name` 和首行重新识别文档 `id` 的语言，返回识别结果；没有这个文档时只按文件名。
+    pub fn redetect_document_language(
+        &mut self,
+        id: DocumentId,
+        name: &str,
+    ) -> &'static winc_syntax::Language {
+        let types = self.file_associations.as_deref();
+        match self.documents.iter_mut().find(|doc| doc.id == id) {
+            Some(doc) => {
+                doc.reset_detected_language(name, types);
+                doc.highlighter.language()
+            }
+            None => self.detect_language(name),
+        }
     }
 
     /// 在当前窗口中按文件名识别语言。

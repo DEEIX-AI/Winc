@@ -280,7 +280,7 @@ impl App {
                 .map(|position| MenuEntry::Item(MenuCommand::OutlinePosition(position), true))
                 .collect(),
             MenuTarget::DefaultLanguage => {
-                document_language_menu(winc_syntax::languages(), false, &[])
+                document_language_menu(self.editor.languages(), false, &[])
             }
             MenuTarget::TerminalPosition => terminal_position_menu(),
             MenuTarget::TerminalTabPosition => terminal_tab_position_menu(),

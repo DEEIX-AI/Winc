@@ -719,9 +719,8 @@ impl App {
     pub(in crate::app) fn new_file(&mut self) {
         self.editor.new_untitled();
         // 新建的未命名文件使用设置的默认语言（`editor.defaultLanguage`）。
-        let language = self.default_language();
-        if let (Some(language), Some(doc)) = (language, self.editor.active_mut()) {
-            doc.choose_language(language);
+        if let Some(language) = self.default_language() {
+            self.editor.choose_active_language(language);
         }
         self.set_focus(Focus::Editor);
         self.relayout();
@@ -751,10 +750,7 @@ impl App {
     /// 返回设置的新建文件的默认语言；未设置或没有这种语言时为 `None`。
     pub(crate) fn default_language(&self) -> Option<&'static winc_syntax::Language> {
         let id = self.config.default_language.as_deref()?;
-        winc_syntax::languages()
-            .iter()
-            .copied()
-            .find(|l| l.id == id)
+        (self.editor.languages().iter().copied()).find(|l| l.id == id)
     }
 
     /// 循环切换标签：`forward` 为 `true` 时切到下一个，否则切到上一个；到两端后绕回。
