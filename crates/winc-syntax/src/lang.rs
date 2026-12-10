@@ -275,6 +275,11 @@ const FENCE_ALIASES: &[(&str, &str)] = &[
     ("terraform", "hcl"),
     ("console", "shell"),
     ("octave", "matlab"),
+    ("racket", "scheme"),
+    ("delphi", "pascal"),
+    ("lean4", "lean"),
+    ("vbnet", "vb"),
+    ("apacheconf", "apache"),
 ];
 
 /// 返回 Markdown 代码块信息字符串指明的语言。认不出时返回 `None`。
