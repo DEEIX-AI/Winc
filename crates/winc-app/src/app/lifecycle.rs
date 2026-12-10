@@ -138,6 +138,8 @@ impl TextMetrics {
 
 /// 创建窗口或切到前台时使用一次的参数：位置、是否全屏、激活令牌和等着合成器发来的令牌。
 pub(crate) struct Opening {
+    #[cfg(target_os = "macos")]
+    pub(crate) tab_source: Option<std::sync::Arc<winit::window::Window>>,
     /// 新窗口的位置（外框左上角，物理像素）与来源窗口的缩放比例；新窗口相对来源窗口向右下错开。
     ///
     /// 创建窗口时按当前显示器校验后使用一次，见 `App::cascade_from`。

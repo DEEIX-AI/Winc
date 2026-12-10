@@ -22,6 +22,8 @@ pub enum Pick {
     Open,
     /// 只能选择目录。
     OpenFolder,
+    #[cfg(target_os = "macos")]
+    OpenFolderInNewTab,
     /// 只能选择目录，从参数指定的目录开始。
     FolderOf(PathBuf),
     /// 选择目录，初始位置是参数指定的 WSL 发行版的根目录。
@@ -194,6 +196,8 @@ impl App {
                 Pick::OpenFolder
                 | Pick::PluginFolder
                 | Pick::DevelopmentPluginFolder
+                #[cfg(target_os = "macos")]
+                | Pick::OpenFolderInNewTab
                 | Pick::FolderOf(_)
                 | Pick::WslFolder(_)
                 | Pick::WorktreeFolder
@@ -558,6 +562,14 @@ impl App {
 
         match kind {
             Pick::Open => self.open_picked_file(&path),
+            #[cfg(target_os = "macos")]
+            Pick::OpenFolderInNewTab => {
+                if let Some(key) = self.link.key {
+                    self.link
+                        .shared
+                        .request(crate::winc::Request::NewWindowTab(key, path));
+                }
+            }
             Pick::OpenFolder | Pick::FolderOf(_) | Pick::WslFolder(_) => self.open_path(&path),
             Pick::WorktreeFolder => self.worktree_folder_picked(path),
             Pick::AddFolder => self.add_folder(&path),

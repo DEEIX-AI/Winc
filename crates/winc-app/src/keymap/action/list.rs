@@ -61,6 +61,8 @@ pub const ACTIONS: &[Action] = {
         ReloadFromDisk,
         OpenFile,
         OpenFolder,
+        #[cfg(target_os = "macos")]
+        OpenFolderInNewTab,
         OpenProject,
         AddFolder,
         SaveProjectAs,

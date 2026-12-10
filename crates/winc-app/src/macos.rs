@@ -68,7 +68,7 @@ use block2::RcBlock;
 use cpui_render::Snapshot;
 use objc2::ffi;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{class, msg_send, sel};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -117,6 +117,31 @@ fn ns_window(window: &Window) -> Option<&AnyObject> {
         ns_window.as_ref()
     }
 }
+
+/// 将项目窗口加入来源窗口的原生标签组。原生标题栏为系统标签栏留出空间。
+pub(crate) fn add_project_tab(source: &Window, tab: &Window) {
+    let (Some(source), Some(tab)) = (ns_window(source), ns_window(tab)) else {
+        return;
+    };
+    // SAFETY: 两个 NSWindow 都由调用方持有且在主线程上使用。样式、标题和标签组使用 AppKit 的公开 API。
+    unsafe {
+        for window in [source, tab] {
+            let style: usize = msg_send![window, styleMask];
+            if style & FULL_SIZE_CONTENT_VIEW != 0 {
+                let () = msg_send![window, setStyleMask: style & !FULL_SIZE_CONTENT_VIEW];
+                let () = msg_send![window, setTitlebarAppearsTransparent: Bool::NO];
+                let () = msg_send![window, setTitleVisibility: 0_isize];
+            }
+            // NSWindowTabbingModeAutomatic：允许显式归组，也允许从标签栏拖出窗口。
+            let () = msg_send![window, setTabbingMode: 0_isize];
+        }
+        // NSWindowAbove：插在来源标签后面。
+        let () = msg_send![source, addTabbedWindow: tab, ordered: 1_isize];
+    }
+}
+
+/// NSWindowStyleMaskFullSizeContentView。
+const FULL_SIZE_CONTENT_VIEW: usize = 1 << 15;
 
 /// 为 `class` 添加实例方法 `sel`，实现为 `imp`、类型编码为 `types`，返回是否添加成功。
 ///

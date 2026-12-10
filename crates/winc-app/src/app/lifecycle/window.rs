@@ -310,6 +310,24 @@ impl App {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn can_open_folder_in_new_tab(&self) -> bool {
+        self.config.open_folder_in_project_tab == Some(true)
+            && self.link.key.is_some()
+            && !self.window.hidden
+            && !self.window.always_on_top
+            && self
+                .window
+                .handle
+                .as_ref()
+                .is_some_and(|window| window.fullscreen().is_none())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn native_window(&self) -> Option<std::sync::Arc<winit::window::Window>> {
+        self.window.handle.clone()
+    }
+
     /// 窗口是否处于全屏；隐藏的窗口不算。
     pub(crate) fn is_fullscreen(&self) -> bool {
         self.window.fullscreen && !self.window.hidden

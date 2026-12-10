@@ -37,6 +37,8 @@ impl Action {
             NewWindow => t!("cmd-new-window"),
             ReloadFromDisk => t!("cmd-reload-from-disk"),
             OpenFile => t!("cmd-open-file"),
+            #[cfg(target_os = "macos")]
+            OpenFolderInNewTab => t!("cmd-open-folder-in-new-tab"),
             OpenFolder => t!("cmd-open-folder"),
             AddFolder => t!("cmd-add-folder"),
             SaveProjectAs => t!("cmd-save-project-as"),

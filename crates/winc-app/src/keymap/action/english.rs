@@ -35,6 +35,8 @@ impl Action {
             NewWindow => "New Window",
             ReloadFromDisk => "Reload All from Disk",
             OpenFile => "Open",
+            #[cfg(target_os = "macos")]
+            OpenFolderInNewTab => "Open Folder in New Window Tab",
             OpenFolder => "Open Folder",
             AddFolder => "Add Folder to Project",
             SaveProjectAs => "Save Project As…",

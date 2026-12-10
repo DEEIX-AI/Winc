@@ -156,6 +156,8 @@ pub struct Config {
     ///
     /// 提示框上勾选「不再询问」后写入当时的选择。
     pub open_folder_in_new_window: Option<bool>,
+    /// macOS 上启用「在新项目标签页中打开目录」命令。
+    pub open_folder_in_project_tab: Option<bool>,
     /// 从窗口外（系统、命令行、「打开」面板）打开不在任何窗口目录中的文件时，是否不加入当前
     /// 窗口，改在没有打开目录的窗口或新窗口中打开，默认为否。在某个窗口目录中的文件总是在该窗口
     /// 打开。

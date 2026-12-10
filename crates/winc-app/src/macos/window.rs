@@ -248,27 +248,39 @@ enum Step {
 }
 
 impl Lights {
+    fn uses_custom_title_bar(&self) -> bool {
+        // SAFETY: 本结构持有主线程上的 NSWindow，styleMask 是其公开属性。
+        let style: usize = unsafe { msg_send![&*self.window, styleMask] };
+        style & FULL_SIZE_CONTENT_VIEW != 0
+    }
+
     /// 处理全屏过渡中的一个时刻（见 [`TrafficLights`]），之后通知应用重新布局。
     fn transition(&self, step: Step) {
         let end = match step {
             Step::WillEnter => {
                 self.fullscreen.set(true);
                 self.exiting.set(false);
-                self.set_hidden(false);
-                self.restore();
-                Some(0.0)
+                if self.uses_custom_title_bar() {
+                    self.set_hidden(false);
+                    self.restore();
+                }
+                self.uses_custom_title_bar().then_some(0.0)
             }
             Step::WillExit => {
                 self.fullscreen.set(false);
                 self.exiting.set(true);
-                self.set_hidden(true);
+                if self.uses_custom_title_bar() {
+                    self.set_hidden(true);
+                }
                 self.place()
             }
             Step::DidExit => {
                 self.fullscreen.set(false);
                 self.exiting.set(false);
                 let end = self.place();
-                self.set_hidden(false);
+                if self.uses_custom_title_bar() {
+                    self.set_hidden(false);
+                }
                 end
             }
         };
@@ -284,6 +296,9 @@ impl Lights {
     /// 全屏时不移动按钮，返回 0：系统不在窗口内绘制红绿灯，布局按无红绿灯处理，顶栏左侧不保留
     /// 其位置。取不到按钮时返回 `None`，调用方保留现有布局。
     fn place(&self) -> Option<f64> {
+        if !self.uses_custom_title_bar() {
+            return None;
+        }
         if self.fullscreen.get() {
             return Some(0.0);
         }

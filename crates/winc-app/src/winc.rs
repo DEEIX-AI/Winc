@@ -109,6 +109,8 @@ pub enum SettingsTarget {
 pub enum Request {
     /// 新建一个窗口；带目录时在里面打开它，目录已经开在某个窗口里时切到那个窗口。
     NewWindow(Option<PathBuf>),
+    #[cfg(target_os = "macos")]
+    NewWindowTab(WindowKey, PathBuf),
     /// 新建一个窗口并在其中打开指定文件。
     NewWindowFile(PathBuf),
     /// 打开或聚焦全局单例的独立「设置」窗口。
@@ -905,6 +907,20 @@ impl Winc {
                     Request::NewWindow(folder) => {
                         self.new_window(event_loop, folder, None, true);
                     }
+                    #[cfg(target_os = "macos")]
+                    Request::NewWindowTab(source, folder) => {
+                        if let Some(app) = self.by_key(source)
+                            && app.can_open_folder_in_new_tab()
+                        {
+                            self.new_project_window(
+                                event_loop,
+                                Some(folder),
+                                None,
+                                false,
+                                Some(source),
+                            );
+                        }
+                    }
                     Request::NewWindowFile(file) => {
                         if let Some(key) = self.new_window(event_loop, None, None, true)
                             && let Some(app) = self.by_key(key)
@@ -1247,6 +1263,17 @@ impl Winc {
         token: Option<String>,
         cascade: bool,
     ) -> Option<WindowKey> {
+        self.new_project_window(event_loop, folder, token, cascade, None)
+    }
+
+    fn new_project_window(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        folder: Option<PathBuf>,
+        token: Option<String>,
+        cascade: bool,
+        tab_source: Option<WindowKey>,
+    ) -> Option<WindowKey> {
         let folder = folder.map(|f| winc_editor::given_path(&f));
         if let Some(key) = folder
             .as_ref()
@@ -1265,16 +1292,17 @@ impl Winc {
             return None;
         };
         // 当前窗口处于全屏时，新窗口同样进入全屏。
-        let fullscreen = (self.windows.iter())
-            .find(|slot| Some(slot.key) == self.active_key())
-            .is_some_and(|slot| slot.app.is_fullscreen());
+        let fullscreen = tab_source.is_none()
+            && (self.windows.iter())
+                .find(|slot| Some(slot.key) == self.active_key())
+                .is_some_and(|slot| slot.app.is_fullscreen());
         // 关着的窗口在开始页上，拿来用，不再建一个。
         let hidden = self
             .windows
             .iter()
             .find(|s| s.app.window.hidden)
             .map(|s| s.key);
-        if let Some(key) = hidden {
+        if let Some(key) = hidden.filter(|_| tab_source.is_none()) {
             if let Some(app) = self.by_key(key) {
                 match &folder {
                     Some(folder) => app.open_folder_now(folder),
@@ -1292,7 +1320,7 @@ impl Winc {
         }
 
         // 配置用当前窗口的（和配置文件一样，各窗口之间已同步），最近列表重新读。
-        let from = self.active_key().and_then(|key| {
+        let from = tab_source.or_else(|| self.active_key()).and_then(|key| {
             let slot = self.windows.iter().find(|s| s.key == key)?;
             let app = &slot.app;
             let from = app.cascade_from().filter(|_| cascade);
@@ -1333,6 +1361,12 @@ impl Winc {
         app.backup.root = template.backup_root;
         app.opening.cascade = cascade;
         app.opening.fullscreen = fullscreen;
+        #[cfg(target_os = "macos")]
+        {
+            app.opening.tab_source = tab_source
+                .and_then(|key| self.by_key(key))
+                .and_then(|app| app.native_window());
+        }
         self.add(key, app);
         self.activate(key);
         let app = self.by_key(key)?;

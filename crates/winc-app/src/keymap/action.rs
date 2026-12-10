@@ -53,6 +53,8 @@ pub enum Action {
     ReloadFromDisk,
     OpenFile,
     OpenFolder,
+    #[cfg(target_os = "macos")]
+    OpenFolderInNewTab,
     /// 把一个目录加为窗口的附加目录。
     AddFolder,
     /// 把窗口中的目录另存为项目文件。

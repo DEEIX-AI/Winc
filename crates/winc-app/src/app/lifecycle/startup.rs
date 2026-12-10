@@ -275,6 +275,8 @@ impl App {
                 shared: Default::default(),
             },
             opening: crate::app::lifecycle::Opening {
+                #[cfg(target_os = "macos")]
+                tab_source: None,
                 cascade: None,
                 fullscreen: false,
                 terminal: false,

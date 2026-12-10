@@ -122,6 +122,8 @@ impl App {
             NewWindow => self.new_window(None),
             ReloadFromDisk => self.reload_from_disk(),
             OpenFile => self.pick(Pick::Open),
+            #[cfg(target_os = "macos")]
+            OpenFolderInNewTab => self.pick(Pick::OpenFolderInNewTab),
             OpenFolder => self.choose_folder_to_open(),
             AddFolder => self.ask_add_folder(),
             SaveProjectAs => self.ask_save_project(),
@@ -842,6 +844,8 @@ impl App {
             {
                 return false;
             }
+            #[cfg(target_os = "macos")]
+            Action::OpenFolderInNewTab => return self.can_open_folder_in_new_tab(),
             Action::ToggleAlwaysOnTop => return self.can_toggle_always_on_top(),
             // 焦点不在文件树或没有选中项时不可用：快捷键不被占用，交给其他控件处理。
             Action::CopyAsPrompt => {

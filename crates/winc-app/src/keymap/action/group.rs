@@ -7,6 +7,8 @@ impl Action {
     pub fn group(self) -> Group {
         use Action::*;
         match self {
+            #[cfg(target_os = "macos")]
+            OpenFolderInNewTab => Group::File,
             ShowCommands
             | QuickOpen
             | GoToSymbol

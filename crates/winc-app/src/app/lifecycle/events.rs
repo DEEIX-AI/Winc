@@ -291,6 +291,11 @@ impl ApplicationHandler<UserEvent> for App {
         // 恢复的视口可以不包含光标；命令行指定的位置由首帧的 run_when_loaded 定位。
         self.clamp_scroll();
 
+        #[cfg(target_os = "macos")]
+        if let Some(source) = self.opening.tab_source.take() {
+            crate::macos::add_project_tab(&source, &window);
+        }
+
         // 先在尚未显示（Windows 上为遮蔽）的窗口上绘制第一帧，再显示窗口，避免出现一帧白屏。
         self.redraw();
         #[cfg(windows)]
