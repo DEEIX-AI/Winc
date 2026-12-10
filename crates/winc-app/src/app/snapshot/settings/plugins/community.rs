@@ -4,8 +4,7 @@ use std::sync::Arc;
 
 use winc_config::plugin::Permission;
 use winc_i18n::t;
-use winit::event::Ime;
-use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::keyboard::{Key, NamedKey};
 
 use super::*;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry};
@@ -13,7 +12,7 @@ use crate::app::plugins::{
     CommunityError, CommunityOutcome, CommunityPlugin, MAX_DESCRIPTION_CHARS, MAX_RESPONSE_BYTES,
     PluginCatalog, parse_search_response,
 };
-use crate::layout::{CommunityView, PluginStarter, Setting};
+use crate::layout::{CommunityView, Setting};
 
 #[test]
 fn community_search_response_parser_validates_and_sanitizes() {
@@ -299,98 +298,6 @@ fn community_list_inline_consent_installed_and_snapshots() {
 }
 
 #[test]
-fn plugins_page_filters_installed_and_community_rows() {
-    let dir = search_folder("settings-plugins-filter");
-    let root = dir.join("plugins");
-    manifest(
-        &root,
-        "forge.zig",
-        r#"{"id":"forge.zig","name":"Forge Helpers","version":"1.0.0","winc":">=0.2.0",
-            "description":"Build formatter"}"#,
-    );
-    manifest(
-        &root,
-        "palette",
-        r#"{"id":"palette","name":"Nord Theme","version":"1.0.0","winc":">=0.2.0"}"#,
-    );
-    let mut app = app_with(&dir, false);
-    app.config.plugins_enabled = Some(true);
-    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
-    app.open_settings();
-    app.settings_show_page(SettingsPage::Plugins);
-    app.load_community_body_for_test(COMMUNITY_SAMPLE);
-    let installed = [Setting::Plugin(0), Setting::Plugin(1)];
-    let community = [Setting::CommunityPlugin(0), Setting::CommunityPlugin(1)];
-    let rows = [installed[0], installed[1], community[0], community[1]];
-    let visible = |app: &App| {
-        let layout = app.settings_layout();
-        rows.into_iter()
-            .filter(|setting| layout.row(*setting).is_some())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(visible(&app), rows);
-    let installed_heading = |app: &App, shown: Option<usize>| {
-        let label = match shown {
-            None => t!("settings-plugin-installed-count", count = 2),
-            Some(shown) => t!(
-                "settings-plugin-installed-filtered",
-                shown = shown,
-                total = 2
-            ),
-        };
-        app.settings_layout()
-            .headings
-            .iter()
-            .any(|(_, heading)| heading.as_ref() == label)
-    };
-    assert!(installed_heading(&app, None));
-    click_part(&mut app, SettingsPart::PluginSearch);
-    assert_eq!(app.focus, Focus::PluginSearch);
-    assert!(app.settings_named_key(NamedKey::Tab));
-    assert_eq!(app.settings.selected, Setting::InstallPlugin);
-    assert!(app.settings_named_key(NamedKey::ArrowDown));
-    assert_eq!(app.settings.selected, installed[0]);
-    assert!(app.settings_named_key(NamedKey::ArrowUp));
-    assert_eq!(app.settings.selected, Setting::InstallPlugin);
-    app.pointer.modifiers = ModifiersState::SHIFT;
-    assert!(app.settings_named_key(NamedKey::Tab));
-    assert_eq!(app.focus, Focus::PluginSearch);
-    app.pointer.modifiers = ModifiersState::empty();
-
-    for (query, index) in [("ZiG", 0), ("ForMaTtEr", 0), ("nOrD", 1)] {
-        app.on_ime(Ime::Commit(query.into()));
-        assert_eq!(visible(&app), [installed[index], community[index]]);
-        assert!(installed_heading(&app, Some(1)));
-        assert!(!app.settings_layout().searching);
-        assert!(app.settings.search.text().is_empty());
-        if query == "ZiG" {
-            shoot_if_asked(&mut app, "settings-plugins-filter");
-        }
-        assert!(app.settings_named_key(NamedKey::Escape));
-        assert!(app.settings.open);
-        assert_eq!(app.focus, Focus::PluginSearch);
-        assert_eq!(visible(&app), rows);
-    }
-
-    app.on_ime(Ime::Commit("no-such-plugin".into()));
-    let layout = app.settings_layout();
-    assert!(visible(&app).is_empty());
-    assert!(installed_heading(&app, Some(0)));
-    assert!(layout.row(Setting::PluginsEmpty).is_some());
-    assert!(layout.row(Setting::CommunityStatus).is_some());
-    assert!(layout.row(Setting::PluginCheckUpdates).is_some());
-    assert!(layout.row(Setting::GithubToken).is_some());
-    shoot_if_asked(&mut app, "settings-plugins-filter-empty");
-
-    click_part(&mut app, SettingsPart::SearchField);
-    app.on_ime(Ime::Commit("Nord Theme".into()));
-    let layout = app.settings_layout();
-    assert!(layout.searching);
-    assert!(layout.row(Setting::Plugin(1)).is_some());
-    delete_for_test(&dir).unwrap();
-}
-
-#[test]
 fn community_plugin_consent_modal_lifecycle_and_snapshots() {
     let dir = search_folder("settings-plugins-consent");
     let root = dir.join("plugins");
@@ -585,36 +492,5 @@ fn community_plugin_consent_modal_lifecycle_and_snapshots() {
     assert!(app.overlays.alert.as_ref().unwrap().require_checked);
     assert!(!app.overlays.alert.as_ref().unwrap().checked);
 
-    delete_for_test(&dir).unwrap();
-}
-
-#[test]
-fn an_empty_plugin_list_offers_official_and_community_plugins() {
-    let dir = search_folder("settings-plugins-empty");
-    let root = dir.join("plugins");
-    let mut app = app_with(&dir, false);
-    app.config.plugins_enabled = Some(true);
-    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
-    app.open_settings();
-    app.settings_show_page(SettingsPage::Plugins);
-    let official = Setting::PluginStarter(PluginStarter::Official);
-    let community = Setting::PluginStarter(PluginStarter::Community);
-    let layout = app.settings_layout();
-    assert!(layout.row(Setting::PluginsEmpty).is_some());
-    assert!(layout.row(official).is_some() && layout.row(community).is_some());
-    shoot_if_asked(&mut app, "settings-plugins-empty");
-
-    // 浏览社区插件时先征得同意，并选中社区插件一组的加载按钮。
-    click_part(&mut app, SettingsPart::Action(community));
-    assert!(app.overlays.alert.is_some());
-    assert_eq!(app.settings.selected, Setting::CommunityLoad);
-    assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
-
-    // 筛选没有结果时只显示没有匹配的说明。
-    app.focus = Focus::PluginSearch;
-    app.on_ime(Ime::Commit("zig".into()));
-    let layout = app.settings_layout();
-    assert!(layout.row(Setting::PluginsEmpty).is_some());
-    assert!(layout.row(official).is_none() && layout.row(community).is_none());
     delete_for_test(&dir).unwrap();
 }

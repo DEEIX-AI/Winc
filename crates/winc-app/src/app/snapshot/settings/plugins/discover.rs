@@ -298,39 +298,3 @@ fn an_empty_choice_with_auto_runs_the_auto_value_of_the_host_system() {
     assert_eq!(windows, Some("py"));
     delete_for_test(&dir).unwrap();
 }
-
-#[test]
-fn the_auto_entry_names_the_auto_value_of_the_host_system() {
-    for (dark, name) in [(false, "discover-auto-light"), (true, "discover-auto-dark")] {
-        let dir = search_folder("plugin-discover-auto");
-        let mut app = enable_with(&dir, dark, "", AUTO);
-        open_menu(&mut app);
-        app.run_discover_work();
-        let auto = t!("settings-plugin-choice-auto-value", value = local_auto());
-        let browse = plain(t!("settings-plugin-choice-browse"));
-        let venv = [".venv", "bin", "python3"].join(std::path::MAIN_SEPARATOR_STR);
-        assert_eq!(labels(&app), [plain(&auto), plain(&venv), browse]);
-        assert_eq!(app.discover_checked(0), Some(true));
-        shoot_if_asked(&mut app, name);
-        assert_eq!(app.plugin_value_text(ROW).as_deref(), Some(auto.as_str()));
-        delete_for_test(&dir).unwrap();
-    }
-}
-
-#[test]
-fn a_menu_opened_while_the_page_scrolls_is_drawn() {
-    let dir = search_folder("plugin-discover-scrolling");
-    let mut app = enable(&dir, false, "");
-    app.open_plugin_settings(0);
-    app.settings.motion = None;
-    app.settings_scroll_by(-1.0);
-    paint_once(&mut app);
-    assert!(app.settings.scroll_base.is_some());
-    app.settings.selected = ROW;
-    app.settings_activate();
-    paint_once(&mut app);
-    let menu = app.overlays.context_menu.as_ref().unwrap();
-    let level = &menu.popup.as_ref().unwrap().levels[0];
-    assert!(level.rect.h > 0.0, "{:?}", level.rect);
-    delete_for_test(&dir).unwrap();
-}

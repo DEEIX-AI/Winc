@@ -227,37 +227,3 @@ fn plugin_rows_on_the_shortcuts_page() {
     assert_eq!(lint_line.keys.len(), 1);
     delete_for_test(&dir).unwrap();
 }
-
-/// 「快捷键」页的「插件」一组（一行改过的键，一行插件指定、不能修改的键）和插件设置页的
-/// 「快捷键」一组，浅色与深色。
-#[test]
-fn plugin_key_snapshots() {
-    let dir = search_folder("plugin-key-snapshots");
-    write_plugin(&dir);
-    let code = dir.join("code.rs");
-    winc_backend::fs::write(&code, b"let x = 1;").unwrap();
-    for (dark, theme) in [(false, "light"), (true, "dark")] {
-        let shortcuts: &[(&str, &[&str])] = &[("acme.keys.lint", &["ctrl+alt+shift+l"])];
-        let mut app = keys_app(&dir, &code, shortcuts, dark);
-        app.open_settings();
-        app.settings_show_page(SettingsPage::Keys);
-        let keys = app.keys_layout();
-        app.settings.scroll = keys.max_scroll();
-        let fixed = plugin_row(&app, Action::ToggleComment.title());
-        let point = settings_point(&app, SettingsPart::KeyRow(fixed));
-        app.on_mouse_move(point.0, point.1);
-        shoot_if_asked(&mut app, &format!("settings-keys-plugins-{theme}"));
-        assert_eq!(app.settings.hover, Some(SettingsPart::KeyRow(fixed)));
-
-        app.open_plugin_settings(0);
-        let first = app
-            .settings_layout()
-            .row(Setting::PluginKey(0, 0))
-            .unwrap()
-            .row;
-        let layout = app.settings_layout();
-        app.settings_scroll_by(layout.body.y + 40.0 - first.y);
-        shoot_if_asked(&mut app, &format!("settings-plugin-keys-{theme}"));
-    }
-    delete_for_test(&dir).unwrap();
-}

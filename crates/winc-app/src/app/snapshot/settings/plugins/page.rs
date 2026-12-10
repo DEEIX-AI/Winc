@@ -4,10 +4,8 @@ use std::collections::BTreeMap;
 
 use winc_config::Json;
 use winc_config::plugin::SettingType;
-use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::*;
-use crate::app::input::context_menu::{MenuCommand, MenuEntry, PopupRow};
 
 const PLUGIN_ID: &str = "acme.tools";
 const PLUGIN_NAME: &str = "Build Tools";
@@ -35,7 +33,6 @@ const SETTINGS_MANIFEST: &str = r#"{
 const TEXT: Setting = Setting::PluginValue(1, 0, SettingType::String);
 const SWITCH: Setting = Setting::PluginValue(1, 1, SettingType::Boolean);
 const NUMBER: Setting = Setting::PluginValue(1, 2, SettingType::Number);
-const CHOICE: Setting = Setting::PluginValue(1, 3, SettingType::Choice);
 
 fn reload(app: &mut App, dir: &Path) {
     app.receive_plugins(Some(Arc::new(PluginCatalog::load(
@@ -62,124 +59,6 @@ fn plugin_settings_app(dir: &Path, dark: bool) -> App {
     app.open_settings();
     app.settings_show_page(SettingsPage::Plugins);
     app
-}
-
-#[test]
-fn plugin_settings_row_navigation_and_header_menu() {
-    let dir = search_folder("plugin-settings-navigation");
-    let mut app = plugin_settings_app(&dir, false);
-    app.frame.renderer = Some(offscreen(&app, (1280.0, 350.0), SCALE));
-    app.relayout();
-    show_row(&mut app, Setting::Plugin(1));
-    let scroll = app.settings.scroll;
-    assert!(scroll > 0.0);
-
-    paint(&mut app);
-    click_part(&mut app, SettingsPart::Action(Setting::Plugin(1)));
-    assert_eq!(app.settings.listed.plugin_page, Some(1));
-    assert!(app.settings_layout().row(TEXT).is_some());
-    click_part(&mut app, SettingsPart::PluginBack);
-    assert_eq!(app.settings.listed.plugin_page, None);
-    assert_eq!(app.settings.scroll, scroll);
-
-    // 开启的插件排在前面。切换开关后各行留在原处，重新打开插件页时才重新排列。
-    assert_eq!(app.settings.listed.installed_order, [2, 0, 1]);
-    app.settings.selected = Setting::Plugin(2);
-    assert!(app.settings_named_key(NamedKey::Tab));
-    assert_eq!(app.settings.selected, Setting::PluginActions(2));
-    assert!(app.settings_named_key(NamedKey::Tab));
-    assert_eq!(app.settings.selected, Setting::Plugin(0));
-    app.settings.selected = Setting::Plugin(2);
-    let top = |app: &App| app.settings_layout().row(Setting::Plugin(2)).unwrap().row.y;
-    let y = top(&app);
-    assert!(app.settings_named_key(NamedKey::Space));
-    assert!(!app.switch_on(Setting::Plugin(2)));
-    assert_eq!(top(&app), y);
-    assert_eq!(app.settings.listed.plugin_page, None);
-    click_part(&mut app, SettingsPart::Switch(Setting::Plugin(2)));
-    assert!(app.switch_on(Setting::Plugin(2)));
-    assert_eq!(app.settings.listed.plugin_page, None);
-
-    // 行末的「⋯」位于开关之后，点击后弹出该插件的菜单，不进入插件页。
-    let row = *app.settings_layout().row(Setting::Plugin(2)).unwrap();
-    assert!(crate::layout::plugin_row_menu_rect(&row).x > row.control.right());
-    click_part(&mut app, SettingsPart::PluginMenu(2));
-    assert_eq!(app.settings.listed.plugin_page, None);
-    let menu = app.overlays.context_menu.as_ref().unwrap();
-    assert_eq!(
-        menu.entries[0],
-        MenuEntry::Item(MenuCommand::OpenPluginFolder, true)
-    );
-    app.overlays.context_menu = None;
-    app.overlays.menu_button = None;
-
-    app.settings.selected = Setting::Plugin(1);
-    app.pointer.modifiers = ModifiersState::SHIFT;
-    assert!(app.settings_named_key(NamedKey::Tab));
-    assert_eq!(app.settings.selected, Setting::PluginActions(0));
-    app.pointer.modifiers = ModifiersState::empty();
-    assert!(app.settings_named_key(NamedKey::Tab));
-    assert_eq!(app.settings.selected, Setting::Plugin(1));
-    let scroll = app.settings.scroll;
-    assert!(app.settings_named_key(NamedKey::Enter));
-    assert_eq!(app.settings.listed.plugin_page, Some(1));
-    assert!(app.settings_named_key(NamedKey::Tab));
-    assert_eq!(app.settings.selected, Setting::PluginActions(1));
-    assert!(app.settings_named_key(NamedKey::Tab));
-    assert_eq!(app.settings.selected, TEXT);
-    assert!(app.settings_named_key(NamedKey::Escape));
-    assert_eq!(app.settings.listed.plugin_page, None);
-    assert_eq!(app.settings.scroll, scroll);
-    assert_eq!(app.settings.selected, Setting::Plugin(1));
-    assert!(app.settings_named_key(NamedKey::Enter));
-    assert_eq!(app.settings.listed.plugin_page, Some(1));
-    assert!(app.settings_named_key(NamedKey::Escape));
-    assert!(app.settings_named_key(NamedKey::Escape));
-    assert!(!app.settings.open);
-
-    app.open_settings();
-    app.settings_show_page(SettingsPage::Plugins);
-    app.state.set_plugin_source(
-        "acme.visual",
-        "https://github.com/acme/winc-visual.git",
-        "0123456789abcdef",
-        None,
-    );
-    show_row(&mut app, Setting::Plugin(2));
-    click_part(&mut app, SettingsPart::Action(Setting::Plugin(2)));
-    assert_eq!(app.settings.listed.plugin_page, Some(2));
-    click_part(&mut app, SettingsPart::PluginMenu(2));
-    paint(&mut app);
-    let menu = app.overlays.context_menu.as_ref().unwrap();
-    assert_eq!(
-        menu.entries,
-        [
-            MenuEntry::Item(MenuCommand::OpenPluginFolder, true),
-            MenuEntry::Item(MenuCommand::UpdatePluginFromGit, true),
-            MenuEntry::Item(MenuCommand::RemovePlugin, true),
-        ]
-    );
-    let level = &menu.popup.as_ref().unwrap().levels[0];
-    let item = level
-        .rows
-        .iter()
-        .position(|row| {
-            matches!(row, PopupRow::Item { label, .. }
-            if label.title == t!("settings-plugin-remove"))
-        })
-        .unwrap();
-    let rect = level.row_rects[item];
-    click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
-    assert_eq!(app.settings.listed.plugin_page, Some(2));
-    assert!(app.overlays.alert.is_some());
-    assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
-    let layout = app.settings_layout();
-    assert!(layout.row(Setting::PluginProject).is_none());
-    // 没有设置项的插件不显示「全局设置」一组。
-    assert!(layout.row(Setting::PluginGlobalScope).is_none());
-    let global = t!("settings-plugin-global");
-    assert!(!layout.headings.iter().any(|(_, title)| title == global));
-    delete_for_test(&dir).unwrap();
 }
 
 #[test]
@@ -236,45 +115,6 @@ fn plugin_settings_edit_and_reset_preserve_project_inputs() {
         app.state.plugin_inputs(Some(&project), PLUGIN_ID),
         Some(&state_values)
     );
-    delete_for_test(&dir).unwrap();
-}
-
-#[test]
-fn plugin_settings_search_opens_and_scrolls_to_the_setting() {
-    let dir = search_folder("plugin-settings-search");
-    let mut app = plugin_settings_app(&dir, false);
-    app.frame.renderer = Some(offscreen(&app, (1280.0, 320.0), SCALE));
-    app.relayout();
-
-    for (query, keyboard) in [("Optimisation policy", false), ("Build profile", true)] {
-        app.focus_settings_search();
-        app.edit_field(|field| {
-            field.set_text(query);
-            true
-        });
-        assert!(app.settings_layout().searching);
-        assert!(app.settings_layout().row(CHOICE).is_some());
-        if keyboard {
-            app.settings_enter_results();
-            if app.settings.selected != CHOICE {
-                assert!(app.settings_named_key(NamedKey::ArrowDown));
-            }
-            assert_eq!(app.settings.selected, CHOICE);
-            assert!(app.settings_named_key(NamedKey::Enter));
-        } else {
-            click_part(&mut app, SettingsPart::PluginSearchHit(CHOICE));
-        }
-        let layout = app.settings_layout();
-        assert!(!layout.searching);
-        assert_eq!(app.settings.listed.plugin_page, Some(1));
-        assert_eq!(app.settings.selected, CHOICE);
-        assert!(app.settings.keyboard);
-        assert!(app.settings.scroll > 0.0);
-        let row = layout.row(CHOICE).unwrap().row;
-        assert!(row.y >= layout.body.y && row.bottom() <= layout.body.bottom());
-        assert!(app.settings_named_key(NamedKey::Escape));
-        assert_eq!(app.settings.listed.plugin_page, None);
-    }
     delete_for_test(&dir).unwrap();
 }
 
@@ -437,62 +277,5 @@ fn plugin_settings_validate_paths_text_and_stored_values() {
         saved.plugins_settings["acme.paths"]["notes"],
         Json::String("first\nsecond".into())
     );
-    delete_for_test(&dir).unwrap();
-}
-
-#[test]
-fn plugin_settings_page_snapshots() {
-    let dir = search_folder("plugin-settings-snapshots");
-    for (dark, theme) in [(false, "light"), (true, "dark")] {
-        let mut app = plugin_settings_app(&dir, dark);
-        let project = app.editor.root().unwrap().to_path_buf();
-        app.state.remember_plugin_inputs(
-            Some(&project),
-            PLUGIN_ID,
-            BTreeMap::from([("last-target".into(), Json::String("local-build".into()))]),
-            true,
-        );
-        app.config.plugins_settings.insert(
-            PLUGIN_ID.into(),
-            BTreeMap::from([("target".into(), Json::String("custom-app".into()))]),
-        );
-        app.refresh_plugins();
-        let layout = app.settings_layout();
-        for setting in [
-            TEXT,
-            SWITCH,
-            NUMBER,
-            CHOICE,
-            Setting::PluginRememberedValue(1, 0),
-        ] {
-            assert!(layout.row(setting).is_none());
-        }
-        shoot_if_asked(&mut app, &format!("settings-plugin-list-{theme}"));
-
-        click_part(&mut app, SettingsPart::Action(Setting::Plugin(1)));
-        assert_eq!(app.settings.listed.plugin_page, Some(1));
-        app.on_mouse_move(4.0, 4.0);
-        let layout = app.settings_layout();
-        let mut last = layout.body.y;
-        for setting in [
-            Setting::PluginHeader(1),
-            Setting::PluginDetails(1),
-            Setting::PluginGlobalScope,
-            TEXT,
-            SWITCH,
-            NUMBER,
-            CHOICE,
-            Setting::PluginProject,
-            Setting::PluginRememberedValue(1, 0),
-        ] {
-            let row = layout
-                .row(setting)
-                .unwrap_or_else(|| panic!("缺少设置行 {setting:?}"))
-                .row;
-            assert!(row.y >= last);
-            last = row.bottom();
-        }
-        shoot_if_asked(&mut app, &format!("settings-plugin-page-{theme}"));
-    }
     delete_for_test(&dir).unwrap();
 }

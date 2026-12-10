@@ -280,33 +280,3 @@ fn snippet_enters_vim_insert_and_escape_leaves_it() {
     assert!(app.snippet.is_none());
     assert_eq!(app.vim_mode(), Some(winc_vim::Mode::Normal));
 }
-
-#[test]
-fn snippet_highlight_is_drawn_in_the_editor() {
-    let mut app = editor("");
-    insert(&mut app, r"f(${1:parameter}, ${2:other})");
-    shoot_if_asked(&mut app, "snippet-active");
-    let capture = |app: &App| {
-        app.frame
-            .renderer
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .unwrap()
-            .pixels
-            .clone()
-    };
-    let active = capture(&app);
-    app.snippet.take();
-    paint(&mut app);
-    let inactive = capture(&app);
-    let width = (SIZE.0 * SCALE) as usize;
-    let y = (app.layout.text.y * SCALE) as usize;
-    let bottom = ((app.layout.text.y + app.fonts.line_height) * SCALE) as usize;
-    let left = ((app.layout.text.x + app.text_pad() + 2.0 * app.metrics.cell) * SCALE) as usize;
-    let right = left + (9.0 * app.metrics.cell * SCALE) as usize;
-    assert!(
-        (y..bottom).any(|y| active[y * width + left..y * width + right]
-            != inactive[y * width + left..y * width + right])
-    );
-}

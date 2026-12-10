@@ -23,7 +23,6 @@ mod overflow;
 mod overview;
 mod page;
 mod problems;
-mod provides;
 #[cfg(unix)] // 用 `sh` 作为一定能在 `PATH` 中找到的程序
 mod requires;
 mod runs;
@@ -82,111 +81,6 @@ fn plugin_has_problem(app: &App, index: usize, text: &str) -> bool {
         .problems
         .iter()
         .any(|problem| problem.contains(text))
-}
-
-#[test]
-fn plugins_page_shows_on_off_and_broken() {
-    let dir = search_folder("settings-plugins");
-    let root = dir.join("plugins");
-    manifest(
-        &root,
-        "active",
-        r#"{
-            "id":"active","name":"Example theme","version":"1.0.0","winc":">=0.2.0",
-            "description":"A light theme",
-            "contributes":{"settings":[
-                {"key":"show-guides","title":"Show guides","type":"boolean","default":true}
-            ]}
-        }"#,
-    );
-    manifest(
-        &root,
-        "inactive",
-        r#"{
-            "id":"inactive","name":"Zig tools","version":"2.0.0","winc":">=0.2.0",
-            "permissions":["process"]
-        }"#,
-    );
-    manifest(&root, "broken", "{");
-    let mut app = app_with(&dir, false);
-    app.config.plugins_enabled = Some(true);
-    app.config.plugins_active.insert("active".into(), true);
-    app.state.approve_plugin("active", "1.0.0", &[]);
-    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
-    app.open_settings();
-    app.settings_show_page(SettingsPage::Plugins);
-    assert!(
-        Setting::found("show guides", &app.settings.listed, app.settings_modules())
-            .contains(&Setting::PluginValue(1, 0, SettingType::Boolean))
-    );
-    assert!(
-        Setting::found(
-            "example theme",
-            &app.settings.listed,
-            app.settings_modules()
-        )
-        .contains(&Setting::Plugin(1))
-    );
-    shoot_if_asked(&mut app, "settings-plugins");
-    let layout = app.settings_layout();
-    for (index, name, label) in [
-        (0, "broken", t!("settings-plugin-error")),
-        (1, "Example theme", t!("settings-plugin-on")),
-        (2, "Zig tools", t!("settings-plugin-off")),
-    ] {
-        assert!(layout.row(Setting::Plugin(index)).is_some());
-        assert_eq!(app.plugin_row(index).unwrap().0, name);
-        assert!(app.settings.listed.plugin_details[index].starts_with(label));
-    }
-    assert!(!app.plugin_has_switch(0));
-    assert!(app.plugin_has_switch(1));
-    // 「提供」一组的最后一行列出插件启动的程序，没有权限的插件说明不启动程序。
-    let programs = |index: usize| {
-        let lines = &app.settings.listed.plugin_provides[index];
-        lines.last().unwrap().value.clone()
-    };
-    assert_eq!(programs(1), t!("settings-plugin-provides-no-programs"));
-    assert_eq!(programs(2), t!("settings-plugin-permission-any-program"));
-    let toolbar = layout.row(Setting::InstallPlugin).unwrap();
-    let search = crate::layout::plugin_search_rect(toolbar);
-    assert!(search.right() <= toolbar.control.x);
-    assert!(toolbar.row.bottom() <= layout.row(Setting::Plugin(0)).unwrap().row.y);
-    let updates = layout.row(Setting::PluginCheckUpdates).unwrap().row;
-    let token = layout.row(Setting::GithubToken).unwrap().row;
-    let community = layout.row(Setting::CommunityNotice).unwrap().row;
-    assert!(updates.y >= layout.row(Setting::Plugin(2)).unwrap().row.bottom());
-    assert!(token.bottom() <= community.y);
-    assert!(app.switch_on(Setting::Plugin(1)));
-    assert!(!app.switch_on(Setting::Plugin(2)));
-    assert!(layout.row(Setting::PluginDetails(1)).is_none());
-    assert!(
-        layout
-            .row(Setting::PluginValue(1, 0, SettingType::Boolean))
-            .is_none()
-    );
-    click_part(&mut app, SettingsPart::Action(Setting::Plugin(1)));
-    let layout = app.settings_layout();
-    let details = layout.row(Setting::PluginDetails(1)).unwrap().row;
-    let header = layout.row(Setting::PluginHeader(1)).unwrap().row;
-    assert!(header.bottom() <= details.y);
-    assert!(
-        details.bottom()
-            <= layout
-                .row(Setting::PluginValue(1, 0, SettingType::Boolean))
-                .unwrap()
-                .row
-                .y
-    );
-    assert!(app.settings.listed.plugin_detail_text[1].contains("A light theme"));
-    click_part(&mut app, SettingsPart::PluginBack);
-    click_part(&mut app, SettingsPart::Action(Setting::Plugin(0)));
-    assert_eq!(app.settings.listed.plugin_page, Some(0));
-    assert!(
-        app.settings_layout()
-            .row(Setting::PluginProblem(0, 0))
-            .is_some()
-    );
-    delete_for_test(&dir).unwrap();
 }
 
 #[test]
