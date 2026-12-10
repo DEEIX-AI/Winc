@@ -637,22 +637,20 @@ impl App {
         let request = resolve
             .then(|| converted(item.clone(), &origin.text, origin.encoding, source.1))
             .flatten();
-        if snippet {
-            if let Some(request) = request {
-                let pending = ResolvingSnippet {
-                    origin: origin.clone(),
-                    cursor,
-                    item: item.clone(),
-                };
-                let feature = Feature::ResolveSnippet(Box::new(pending));
-                if self.request_lsp_to(cursor.doc, source.0, feature, move |_, _| {
-                    Some(Request::Resolve(Box::new(request.clone())))
-                }) {
-                    return;
-                }
+        // 缺少插入文本的片段须等服务器补齐；其余候选立即插入，附加修改随后应用，应答之前继续
+        // 输入不影响插入。
+        if needs_insert && let Some(request) = request.clone() {
+            let pending = ResolvingSnippet {
+                origin: origin.clone(),
+                cursor,
+                item: item.clone(),
+            };
+            let feature = Feature::ResolveSnippet(Box::new(pending));
+            if self.request_lsp_to(cursor.doc, source.0.clone(), feature, move |_, _| {
+                Some(Request::Resolve(Box::new(request.clone())))
+            }) {
+                return;
             }
-            self.apply_lsp_completion(&origin, cursor, item);
-            return;
         }
         let Some((accepted, span, applied)) = self.apply_lsp_completion(&origin, cursor, item)
         else {
@@ -801,10 +799,12 @@ impl App {
         }
         let encoding = resolving.origin.encoding;
         let item = converted(item, &resolving.origin.text, from, encoding)?;
+        // 片段的镜像制表位同时有多个光标，随附加修改一起移动。
+        let mirrored = self.snippet_active(resolving.doc);
         let doc = self.editor.document_mut(resolving.doc).filter(|doc| {
             doc.lsp_attached()
                 && doc.readonly_reason().is_none()
-                && doc.extra_selections().is_empty()
+                && (mirrored || doc.extra_selections().is_empty())
         })?;
         let rope = doc.text().rope()?;
         let since = doc.byte_edits_since(resolving.revision)?;
@@ -821,8 +821,13 @@ impl App {
         if changes.is_empty() {
             return None;
         }
-        let after = winc_core::edit::shift_selection(doc.selection, &changes);
-        let transaction = Transaction::new(changes, doc.selection, after, EditKind::Other);
+        let shift = |selection| winc_core::edit::shift_selection(selection, &changes);
+        let after = shift(doc.selection);
+        let extra_before = doc.extra_selections().to_vec();
+        let extra_after = extra_before.iter().copied().map(shift).collect();
+        let mut transaction = Transaction::new(changes, doc.selection, after, EditKind::Other);
+        transaction.extra_before = extra_before;
+        transaction.extra_after = extra_after;
         if resolving.applied == Some(doc.revision) {
             doc.amend(transaction);
         } else {

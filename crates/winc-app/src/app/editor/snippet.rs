@@ -400,6 +400,13 @@ impl App {
         self.snippet_reveal();
     }
 
+    /// 文档 `id` 是否正在填写片段的制表位。
+    pub(in crate::app) fn snippet_active(&self, id: DocumentId) -> bool {
+        self.snippet
+            .as_ref()
+            .is_some_and(|session| session.doc == id)
+    }
+
     /// 返回当前绘制文档的活动制表位范围。
     pub(crate) fn snippet_highlights(&self, id: DocumentId) -> impl Iterator<Item = &Range<usize>> {
         self.snippet

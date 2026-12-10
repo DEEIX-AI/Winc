@@ -82,6 +82,32 @@ fn snippet_lsp_resolve_fills_insert_replace_and_additional_edits() {
 }
 
 #[test]
+fn snippet_lsp_inserts_before_resolve_and_adds_late_imports() {
+    let resolved = r#"{"label":"mainland","additionalTextEdits":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"newText":"// imported\n"}]}"#;
+    // 单个制表位时应答到达前继续输入；镜像制表位时应答不改变各光标选中的文字。
+    for (name, snippet, typed, expected) in [
+        ("typed", "mainland(${1:a})", true, "fn mainland(x)"),
+        ("mirror", "mainland(${1:a}, $1)", false, "fn mainland(a, a)"),
+    ] {
+        let item = format!(
+            r#"{{"label":"mainland","insertTextFormat":2,"insertText":"{snippet}","data":9}}"#
+        );
+        let (mut app, dir, _) = fixture(&format!("lsp-snippet-{name}"), &item, Some(resolved));
+        accept(&mut app);
+        assert!(text(&app).starts_with("fn mainland("), "{name}");
+        if typed {
+            app.run(Command::Insert("x".into()));
+        }
+        wait_for(&mut app, |app| text(app).starts_with("// imported\n"));
+        assert!(text(&app).contains(expected), "{name}: {}", text(&app));
+        let doc = app.editor.active().unwrap();
+        assert_eq!(doc.extra_selections().len(), usize::from(!typed), "{name}");
+        assert!(app.snippet.is_some(), "{name}");
+        finish_server_fixture(app, dir);
+    }
+}
+
+#[test]
 fn snippet_lsp_format_one_keeps_literal_dollar_text() {
     let item = r#"{"label":"mainland","insertTextFormat":1,"insertText":"mainland($1)",
         "additionalTextEdits":[{"range":{"start":{"line":0,"character":0},
