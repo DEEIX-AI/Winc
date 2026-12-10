@@ -604,7 +604,7 @@
           "$ref": "#/$defs/localized"
         },
         "command": {
-          "description": "Program and arguments. It may contain variables such as ${file:path}. With \"shell\": false it is a single program. An object gives a value per system.",
+          "description": "Program and arguments. It may contain variables such as ${file:path}. With \"shell\": false it is a single program. Otherwise, while the line has variables, the rest cannot contain backslashes, backticks, #, ((, [[, $ followed by anything but a name, or line breaks; use \"shell\": false with args instead. An object gives a value per system.",
           "anyOf": [
             { "type": "string", "minLength": 1 },
             { "$ref": "#/$defs/platformCommand" }

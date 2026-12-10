@@ -406,6 +406,8 @@ pub(crate) enum Reason {
     FilesReference(&'static str),
     /// 只能作为整个参数引用的设置或输入出现在其他位置，值为引用的写法。
     WholeArgument(String),
+    /// 交给 shell 的命令行同时含有变量和不允许的文字，值为这段文字。
+    ShellText(String),
     /// 按原文传递的参数中引用了变量，值为引用的写法。
     FlagVariable(String),
     /// 工作目录不是相对路径，也不以目录变量开头。
@@ -863,6 +865,9 @@ impl Reason {
                     key = key,
                     value = name.as_str()
                 )
+            }
+            Self::ShellText(text) => {
+                t!("config-plugin-shell-text", key = key, value = text.as_str())
             }
             Self::FlagVariable(name) => {
                 t!(

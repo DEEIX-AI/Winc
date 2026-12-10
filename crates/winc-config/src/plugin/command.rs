@@ -15,7 +15,7 @@ use variants::variants;
 mod variants;
 use super::{
     ContextVariable, Input, Permission, Platforms, ProblemPattern, Reference, Requirement, Setting,
-    When, changes_program_lookup, references, relative_path, requires, substitute,
+    When, changes_program_lookup, references, relative_path, requires, shell_forbidden, substitute,
 };
 
 /// 命令 `confirm` 文字的字符数上限，按翻译前后的文字分别检查。
@@ -297,6 +297,11 @@ impl Command {
         } else {
             Place::Text
         };
+        if self.shell
+            && let Some(text) = shell_forbidden(&self.run.command)
+        {
+            return Err(Issue::from(Reason::ShellText(text)).at("command"));
+        }
         check(&self.run.command, false, words).map_err(|issue| issue.at("command"))?;
         for (index, arg) in self.run.args.iter().enumerate() {
             check(arg, false, Place::Item).map_err(|issue| issue.index(index).at("args"))?;

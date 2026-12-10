@@ -1,5 +1,9 @@
 //! 插件命令和工具命令中的变量。
 
+mod shell;
+
+pub use shell::{ShellSpot, shell_forbidden, shell_spots, shell_words};
+
 /// 插件命令可使用的当前文件与项目变量。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContextVariable {
@@ -120,136 +124,6 @@ pub fn whole_reference(text: &str) -> Option<Reference<'_>> {
         (Some(("", Some(reference))), None) if text == written(reference) => Some(reference),
         _ => None,
     }
-}
-
-/// 执行命令行的 shell 识别引号与转义的写法。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ShellSyntax {
-    /// POSIX shell，WSL 发行版与远程主机上执行插件命令的 `/bin/sh` 也按这种写法。
-    Posix,
-    /// PowerShell：转义符是 `` ` ``，弯引号与对应的直引号相同。
-    PowerShell,
-    /// Windows 命令提示符：只有双引号，引号外的转义符是 `^`。
-    Cmd,
-    /// fish：单引号内的 `\` 也是转义符。
-    Fish,
-    /// Nushell：只在双引号内用 `\` 转义，反引号也是引号。
-    Nu,
-}
-
-impl ShellSyntax {
-    /// 插件命令可能用到的全部写法。
-    pub const ALL: [Self; 5] = [
-        Self::Posix,
-        Self::PowerShell,
-        Self::Cmd,
-        Self::Fish,
-        Self::Nu,
-    ];
-
-    /// 在引号 `delimiter` 之内（为 `None` 时在引号之外）时 `c` 是否为转义符。
-    fn escapes(self, c: char, delimiter: Option<char>) -> bool {
-        match self {
-            Self::Posix => c == '\\' && delimiter != Some('\''),
-            Self::PowerShell => c == '`' && delimiter != Some('\''),
-            Self::Cmd => c == '^' && delimiter.is_none(),
-            Self::Fish => c == '\\',
-            Self::Nu => c == '\\' && delimiter == Some('"'),
-        }
-    }
-
-    /// 返回 `c` 作为引号时的写法，PowerShell 的弯引号换成对应的直引号。不是引号时为 `None`。
-    fn quote(self, c: char) -> Option<char> {
-        match (self, c) {
-            (_, '"') | (Self::PowerShell, '\u{201c}'..='\u{201e}') => Some('"'),
-            (Self::Cmd, '\'') => None,
-            (_, '\'') | (Self::PowerShell, '\u{2018}'..='\u{201b}') => Some('\''),
-            (Self::Nu, '`') => Some('`'),
-            _ => None,
-        }
-    }
-
-    /// `rest` 是否以结束一个词的空白开头，或为空：空格、制表符或换行。换行前的回车只在
-    /// PowerShell、cmd 与 Nushell 中随换行结束一个词，其余写法把它当作词中的字符。
-    fn ends_word(self, rest: &str) -> bool {
-        rest.is_empty()
-            || rest.starts_with([' ', '\t', '\n'])
-            || rest.starts_with("\r\n") && matches!(self, Self::PowerShell | Self::Cmd | Self::Nu)
-    }
-}
-
-/// 命令行中一个引用所在的位置。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ShellSpot {
-    /// 引用所在的引号，写作对应的直引号，不在引号内时为 `None`。
-    pub delimiter: Option<char>,
-    /// 引用是否紧跟在转义符之后。
-    pub escaped: bool,
-    /// 引用是否单独构成一个词：不在引号内，没有被转义，前后是命令的开头、结尾或没有被转义的
-    /// 空格、制表符、换行。
-    pub word: bool,
-}
-
-/// 按出现顺序返回 shell 命令行 `text` 中各引用在 `syntax` 的写法下所在的位置。
-pub fn shell_spots(text: &str, syntax: ShellSyntax) -> Vec<ShellSpot> {
-    let mut spots = Vec::new();
-    let (mut delimiter, mut escaped, mut offset) = (None, false, 0);
-    for (before, reference) in references(text) {
-        // 引用前的一个字符是否被转义：转义的空白不分隔参数。
-        let mut last_escaped = false;
-        for c in before.chars() {
-            last_escaped = escaped;
-            if escaped {
-                escaped = false;
-            } else if syntax.escapes(c, delimiter) {
-                escaped = true;
-            } else if delimiter.is_some() {
-                if syntax.quote(c) == delimiter {
-                    delimiter = None;
-                }
-            } else {
-                delimiter = syntax.quote(c);
-            }
-        }
-        offset += before.len();
-        if reference.is_none() {
-            continue;
-        }
-        let end = offset
-            + text[offset..]
-                .find('}')
-                .map_or(text.len() - offset, |at| at + 1);
-        let starts =
-            (text[..offset].chars().next_back()).is_none_or(|c| matches!(c, ' ' | '\t' | '\n'));
-        spots.push(ShellSpot {
-            delimiter,
-            escaped,
-            word: delimiter.is_none()
-                && !escaped
-                && !last_escaped
-                && starts
-                && syntax.ends_word(&text[end..]),
-        });
-        (escaped, offset) = (false, end);
-    }
-    spots
-}
-
-/// 按出现顺序返回 shell 命令行中各引用是否在 [`ShellSyntax::ALL`] 的每种写法下都单独构成一个词，
-/// 见 [`ShellSpot::word`]。插件命令可能由其中任何一种 shell 执行，只有这样的引用才能在运行时
-/// 展开为几个参数。
-pub fn shell_words(text: &str) -> Vec<bool> {
-    let mut words: Vec<bool> = Vec::new();
-    for syntax in ShellSyntax::ALL {
-        let spots = shell_spots(text, syntax);
-        if words.is_empty() {
-            words = spots.iter().map(|spot| spot.word).collect();
-        }
-        for (word, spot) in words.iter_mut().zip(spots) {
-            *word &= spot.word;
-        }
-    }
-    words
 }
 
 /// 返回文本中是否包含运行时输入引用。

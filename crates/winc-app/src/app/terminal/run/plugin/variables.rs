@@ -1,6 +1,6 @@
 //! 展开插件命令的设置值、文件路径和项目路径。
 
-use winc_config::plugin::{ShellSpot, ShellSyntax, shell_spots, whole_reference};
+use winc_config::plugin::{ShellSpot, shell_spots, whole_reference};
 
 use super::*;
 
@@ -205,26 +205,19 @@ fn shell_command<'a>(
     targets: impl Iterator<Item = &'a Path> + Clone,
 ) -> Result<String, Unresolved> {
     let mut result = String::with_capacity(text.len());
-    let syntax = match kind {
-        ShellKind::Posix | ShellKind::Wsl => ShellSyntax::Posix,
-        ShellKind::PowerShell => ShellSyntax::PowerShell,
-        ShellKind::Cmd => ShellSyntax::Cmd,
-        ShellKind::Fish => ShellSyntax::Fish,
-        ShellKind::Nu => ShellSyntax::Nu,
-    };
-    let mut spots = shell_spots(text, syntax).into_iter();
+    // 清单加载时已经检查过命令行，这里再确认一次。命令提示符不把单引号当作引号，
+    // `%`、`!` 和 `^` 也另有读法。
+    let mut spots = shell_spots(text).map(Vec::into_iter);
+    let unquoted = kind == ShellKind::Cmd && text.contains(['\'', '%', '!', '^']);
     for (before, reference) in named_references(text) {
         result.push_str(before);
         if let Some((reference, name)) = reference {
             let unsafe_value = || Unresolved::Unsafe(name.to_owned());
-            let ShellSpot {
-                delimiter,
-                escaped,
-                word,
-            } = spots.next().ok_or_else(unsafe_value)?;
-            if escaped {
-                return Err(unsafe_value());
-            }
+            let ShellSpot { delimiter, word } = spots
+                .as_mut()
+                .and_then(Iterator::next)
+                .filter(|_| !unquoted)
+                .ok_or_else(unsafe_value)?;
             if let Some(values) = items(reference) {
                 if word {
                     for (index, value) in values.iter().enumerate() {
@@ -333,11 +326,11 @@ mod tests {
             Reference::Context(ContextVariable::FilePath) => Some(file.to_owned()),
             _ => None,
         };
-        let source = r#"tool --label=${setting:label} ${file:path} ${HOME}"#;
+        let source = r#"tool --label=${setting:label} ${file:path} $HOME"#;
         let shell =
             shell_command(source, ShellKind::Posix, (get, text), std::iter::empty()).unwrap();
         let expected = format!(
-            "tool --label={} {} ${{HOME}}",
+            "tool --label={} {} $HOME",
             quoted(setting, ShellKind::Posix),
             quoted(file, ShellKind::Posix)
         );
@@ -406,6 +399,26 @@ mod tests {
             ),
             Err(Unresolved::Cwd("../out".into()))
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn accepted_positions_pass_hostile_values_to_sh_unchanged() {
+        let value = "a b;$(echo x)`echo y`'\"\\|&>z";
+        let get = |_: Reference<'_>| Some(value.to_owned());
+        for line in [
+            "printf %s ${file:path}",
+            "printf %s \"${file:path}\"",
+            "printf %s '${file:path}'",
+        ] {
+            let command =
+                shell_command(line, ShellKind::Posix, (get, text), std::iter::empty()).unwrap();
+            let output = std::process::Command::new("/bin/sh")
+                .args(["-c", &command])
+                .output()
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&output.stdout), value, "{line}");
+        }
     }
 
     #[test]
@@ -588,43 +601,39 @@ mod tests {
             ShellKind::PowerShell,
             ShellKind::Cmd,
         ];
+        let unsafe_opt = Err(Unresolved::Unsafe("${setting:opt}".into()));
         for (line, accepted) in [
             ("cc ${setting:opt}", true),
             ("cc\t${setting:opt} x", true),
-            (r"cc a\\ ${setting:opt}", true),
-            (r"cc a\ ${setting:opt}", false),
-            ("cc a` ${setting:opt}", false),
-            ("cc a^ ${setting:opt}", false),
-            (r"cc 'a\' ${setting:opt}", false),
-            ("cc `a ${setting:opt}`", false),
-            ("cc \u{2018}a ${setting:opt}\u{2019}", false),
-            (r#"cc "a\" ${setting:opt}"#, false),
+            (r#"cc "a b" ${setting:opt} 'c'"#, true),
+            ("cc %s ${setting:opt} a^b !x", true),
+            ("cc a${setting:opt}", false),
+            ("cc ${setting:opt}b", false),
             ("cc a\u{a0}${setting:opt}", false),
-            ("cc ${setting:opt}\nnext", true),
-            ("cc\n${setting:opt} x", true),
-            ("cc \\\n${setting:opt}", false),
-            ("cc ${setting:opt}\r\nnext", false),
+            ("cc 'a ${setting:opt}'", false),
+            (r#"cc "a ${setting:opt}""#, false),
         ] {
             assert_eq!(winc_config::plugin::shell_words(line), [accepted], "{line}");
-            for kind in kinds.into_iter().filter(|_| accepted) {
+            for kind in kinds {
                 let command = shell_command(line, kind, (get, items), std::iter::empty());
-                assert!(command.is_ok(), "{line} {kind:?}");
+                // 命令提示符另有读法的字符。
+                let quoted = kind == ShellKind::Cmd && line.contains(['\'', '%', '!', '^']);
+                assert_eq!(command.is_ok(), accepted && !quoted, "{line} {kind:?}");
             }
         }
-        // POSIX shell 中转义的空格属于前一个词，引用不展开为几个词。
-        let line = r"cc a\ ${setting:opt}";
-        let command = shell_command(line, ShellKind::Posix, (get, items), std::iter::empty());
-        assert_eq!(command, Err(Unresolved::Unsafe("${setting:opt}".into())));
-        // 行尾的引用展开后，下一行照常开始。
-        let line = "cc ${setting:opt}\nnext";
-        let command = shell_command(line, ShellKind::Posix, (get, items), std::iter::empty());
-        assert_eq!(command.as_deref(), Ok("cc '-O2' '-g'\nnext"));
-        // 换行前的回车在 POSIX shell 与 fish 中属于前一个词，在其余 shell 中随换行结束一个词。
-        let line = "cc ${setting:opt}\r\nnext";
-        for kind in kinds {
-            let command = shell_command(line, kind, (get, items), std::iter::empty());
-            let separate = !matches!(kind, ShellKind::Posix | ShellKind::Wsl | ShellKind::Fish);
-            assert_eq!(command.is_ok(), separate, "{kind:?}");
+        // 清单检查拒绝的写法没有位置信息，运行时同样拒绝。
+        for line in [
+            r"cc a\ ${setting:opt}",
+            "cc a` ${setting:opt}",
+            "cc ${setting:opt}\nnext",
+            "cc ${setting:opt}\r\nnext",
+            "cc \u{2018}a ${setting:opt}\u{2019}",
+        ] {
+            assert!(winc_config::plugin::shell_words(line).is_empty(), "{line}");
+            for kind in kinds {
+                let command = shell_command(line, kind, (get, items), std::iter::empty());
+                assert_eq!(command, unsafe_opt, "{line} {kind:?}");
+            }
         }
     }
 

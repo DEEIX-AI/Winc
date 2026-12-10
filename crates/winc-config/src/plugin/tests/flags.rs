@@ -27,6 +27,10 @@ fn parse(commands: &str) -> Plugin {
     Plugin::parse(&text, "0.2.500").unwrap()
 }
 
+fn shell_text(text: &str) -> Issue {
+    Issue::from(Reason::ShellText(text.to_owned()))
+}
+
 fn whole(name: &str) -> Issue {
     Issue::from(Reason::WholeArgument(name.to_owned()))
 }
@@ -135,15 +139,15 @@ fn whole_arguments_stand_alone_in_args_and_shell_words() {
         ),
         (
             r#""command":"cc \\${setting:opt}""#,
-            whole(opt).at("command"),
+            shell_text(r"\\").at("command"),
         ),
         (
             r#""command":"cc a\\ ${setting:opt}""#,
-            whole(opt).at("command"),
+            shell_text(r"\\").at("command"),
         ),
         (
             r#""command":"cc a` ${setting:opt}""#,
-            whole(opt).at("command"),
+            shell_text("`").at("command"),
         ),
         (
             r#""command":"${setting:opt}","shell":false"#,
