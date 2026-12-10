@@ -386,3 +386,131 @@ fn a_binary_file_can_be_reopened_with_an_encoding() {
     assert!(doc.readonly_reason().is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 标签页右键「重命名…」：对右键点中的磁盘文件弹窗改名（不切换活动标签、保留未保存修改并同步
+/// 文件树），没有打开工作区时的单文件同样可用，未命名与差异标签灰显。
+#[test]
+fn tab_context_menu_renames_clicked_tab_in_workspace_and_standalone() {
+    use crate::app::git::form::FormKind;
+
+    let dir = search_folder("ctx-tab-rename");
+    let mut app = app_with(&dir, false);
+    let root = app.editor.workspace.as_ref().unwrap().root.clone();
+    let main_path = root.join("src/main.rs");
+    app.open_path(&main_path);
+    let target = app.editor.active().unwrap().id;
+    app.run(Command::Insert("// edit\n".into()));
+    app.open_path(&root.join("Cargo.toml"));
+    let active = app.editor.active().unwrap().id;
+    assert_ne!(active, target);
+    paint(&mut app);
+
+    // 右键非活动标签：重命名可用，打开表单对话框并选中扩展名之前的部分。
+    app.open_context_menu(MenuTarget::Tab(target), (20.0, 20.0));
+    assert!(menu_commands(&app).contains(&(MenuCommand::Rename, true)));
+    app.run_menu_command(MenuCommand::Rename);
+    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    assert_eq!(dialog.kind, FormKind::RenameFile(main_path.clone()));
+    assert_eq!(dialog.name.text(), "main.rs");
+    assert_eq!(dialog.name.selected_text(), "main");
+    assert_eq!(app.focus, Focus::Dialog);
+
+    // 非法名称：立即在对话框内提示，主按钮不可用。
+    app.overlays
+        .form_dialog
+        .as_mut()
+        .unwrap()
+        .name
+        .set_text("../escape.rs");
+    let plan = app.form_plan(app.overlays.form_dialog.as_ref().unwrap());
+    assert!(!plan.enabled && plan.problem.is_some());
+
+    // 与同目录已有文件重名：提交后保留对话框并显示原因。
+    app.overlays
+        .form_dialog
+        .as_mut()
+        .unwrap()
+        .name
+        .set_text("config.rs");
+    app.submit_form_dialog();
+    assert_eq!(
+        app.overlays
+            .form_dialog
+            .as_ref()
+            .and_then(|d| d.error.as_deref()),
+        Some("已存在同名项")
+    );
+
+    // 改为新名称：磁盘文件与目标标签路径同步更新，未保存修改保留，活动标签不变，文件树刷新。
+    app.overlays
+        .form_dialog
+        .as_mut()
+        .unwrap()
+        .name
+        .set_text("entry.rs");
+    app.submit_form_dialog();
+    let entry_path = root.join("src/entry.rs");
+    assert!(app.overlays.form_dialog.is_none());
+    assert!(entry_path.is_file() && !main_path.exists());
+    let doc = app.editor.document(target).unwrap();
+    assert_eq!(doc.path.as_deref(), Some(entry_path.as_path()));
+    assert!(doc.is_dirty());
+    assert_eq!(app.editor.active().unwrap().id, active);
+    assert!(
+        app.editor
+            .workspace
+            .as_ref()
+            .unwrap()
+            .rows()
+            .iter()
+            .any(|row| row.path == entry_path)
+    );
+
+    // 差异标签没有自身路径：重命名灰显。
+    app.compare_files(&root.join("short.rs"), &entry_path);
+    let diff = app.editor.active().unwrap().id;
+    app.open_context_menu(MenuTarget::Tab(diff), (20.0, 20.0));
+    assert!(menu_commands(&app).contains(&(MenuCommand::Rename, false)));
+
+    // 未打开工作区时的单文件标签：同样可以直接从标签右键重命名；未命名标签灰显。
+    let solo_dir = search_folder("ctx-tab-rename-solo");
+    let solo = solo_dir.join("fc2.py");
+    std::fs::write(&solo, "print('hi')\n").unwrap();
+    let mut standalone = blank_app(false);
+    standalone.open_path(&solo);
+    assert!(standalone.editor.workspace.is_none());
+    let solo_id = standalone.editor.active().unwrap().id;
+    let solo_path = standalone
+        .editor
+        .document(solo_id)
+        .unwrap()
+        .path
+        .clone()
+        .unwrap();
+    standalone.open_context_menu(MenuTarget::Tab(solo_id), (20.0, 20.0));
+    assert!(menu_commands(&standalone).contains(&(MenuCommand::Rename, true)));
+    standalone.run_menu_command(MenuCommand::Rename);
+    standalone
+        .overlays
+        .form_dialog
+        .as_mut()
+        .unwrap()
+        .name
+        .set_text("fc3.py");
+    standalone.submit_form_dialog();
+    let renamed_solo = solo_path.with_file_name("fc3.py");
+    assert!(standalone.overlays.form_dialog.is_none());
+    assert!(renamed_solo.is_file() && !solo_path.exists());
+    assert_eq!(
+        standalone.editor.document(solo_id).unwrap().path.as_deref(),
+        Some(renamed_solo.as_path())
+    );
+
+    standalone.new_file();
+    let untitled = standalone.editor.active().unwrap().id;
+    standalone.open_context_menu(MenuTarget::Tab(untitled), (20.0, 20.0));
+    assert!(menu_commands(&standalone).contains(&(MenuCommand::Rename, false)));
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&solo_dir);
+}

@@ -1047,6 +1047,11 @@ impl App {
                     self.copy_file_names(&[path]);
                 }
             }
+            MenuCommand::Rename => {
+                if let Some(path) = path {
+                    self.ask_rename_file(path);
+                }
+            }
             MenuCommand::OpenWithDefaultApp => {
                 if let Some(path) = path {
                     self.open_with_default_app(&path);

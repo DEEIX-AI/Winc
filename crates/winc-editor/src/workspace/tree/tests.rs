@@ -403,3 +403,29 @@ fn sort_entries_orders_folders_first_by_name_or_modified_with_name_tie_breaker()
         ]
     );
 }
+
+/// 不依赖已打开工作区的改名：校验名称、同目录改名、拒绝重名，以及原名不变时不改磁盘。
+#[test]
+fn rename_entry_renames_standalone_files_and_validates_names() {
+    let dir = crate::test_util::scratch("rename-entry");
+    fs::create_dir_all(&dir).unwrap();
+    let first = dir.join("fc2.py");
+    let taken = dir.join("taken.py");
+    fs::write(&first, "print(1)\n").unwrap();
+    fs::write(&taken, "print(2)\n").unwrap();
+
+    for bad in ["", "   ", ".", "..", "sub/a.py", "../a.py"] {
+        assert!(!is_valid_rename(&first, bad), "{bad:?}");
+        assert!(rename_entry(&first, bad).is_err(), "{bad:?}");
+    }
+    assert!(is_valid_rename(&first, "fc3.py"));
+    assert!(rename_entry(&first, "taken.py").is_err());
+    assert_eq!(rename_entry(&first, "fc2.py").unwrap(), first);
+
+    let renamed = rename_entry(&first, "fc3.py").unwrap();
+    assert_eq!(renamed, dir.join("fc3.py"));
+    assert!(renamed.is_file() && !first.exists());
+    assert_eq!(fs::read_to_string(&renamed).unwrap(), "print(1)\n");
+
+    let _ = fs::remove_dir_all(&dir);
+}

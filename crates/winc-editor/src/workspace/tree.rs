@@ -1118,33 +1118,44 @@ fn below(base: &Path, path: &Path) -> Option<usize> {
     (depth > 0).then_some(depth)
 }
 
-/// 把工作区 `root` 中的 `path` 改名为同一目录下的 `name`，返回新路径；规则见
-/// [`Workspace::rename`]。名字没有变化时不访问磁盘，返回原路径。
+/// 检查把 `path` 改名为同一目录下的 `name` 时，名字是否合法；不访问磁盘。
 ///
-/// 只访问磁盘、不改文件树，可以在后台线程上调用；完成后把两个路径交给
-/// [`Workspace::relocated`]。
+/// 空白、`"."`、`".."` 或包含路径分隔符（会离开原目录）的名字不合法。
+pub fn is_valid_rename(path: &Path, name: &str) -> bool {
+    let name = name.trim();
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') {
+        return false;
+    }
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    let target = winc_backend::join(parent, name);
+    below(parent, &target) == Some(1)
+}
+
+/// 把磁盘上的 `path` 改名为同一目录下的 `name`，返回新路径；名字没有变化时不访问磁盘，返回原路径。
+///
+/// 只访问磁盘、不改文件树，可以在后台线程上调用；不要求 `path` 位于某个已打开的工作区内。
 ///
 /// # Errors
 ///
-/// 同 [`Workspace::rename`]。
-pub fn rename_at(root: &Path, path: &Path, name: &str) -> io::Result<PathBuf> {
+/// 名字不合法、没有上级目录、目标名称已被另一项占用，或底层改名失败时返回错误。
+pub fn rename_entry(path: &Path, name: &str) -> io::Result<PathBuf> {
     let name = name.trim();
     let invalid = name.is_empty() || name == "." || name == ".." || name.contains('/');
-
     if invalid {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             t!("workspace-tree-invalid-name"),
         ));
     }
-    if path == root || !path.starts_with(root) {
+
+    let Some(parent) = path.parent() else {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             t!("workspace-tree-cannot-rename"),
         ));
-    }
-
-    let parent = path.parent().unwrap_or(root);
+    };
     let target = winc_backend::join(parent, name);
     // 改名不换目录：新路径必须是同一目录下的一项。
     if below(parent, &target) != Some(1) {
@@ -1171,6 +1182,34 @@ pub fn rename_at(root: &Path, path: &Path, name: &str) -> io::Result<PathBuf> {
         winc_backend::fs::rename(path, &target)?;
     }
     Ok(target)
+}
+
+/// 把工作区 `root` 中的 `path` 改名为同一目录下的 `name`，返回新路径；规则见
+/// [`Workspace::rename`]。名字没有变化时不访问磁盘，返回原路径。
+///
+/// 只访问磁盘、不改文件树，可以在后台线程上调用；完成后把两个路径交给
+/// [`Workspace::relocated`]。
+///
+/// # Errors
+///
+/// 同 [`Workspace::rename`]。
+pub fn rename_at(root: &Path, path: &Path, name: &str) -> io::Result<PathBuf> {
+    let trimmed = name.trim();
+    let invalid = trimmed.is_empty() || trimmed == "." || trimmed == ".." || trimmed.contains('/');
+    if invalid {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            t!("workspace-tree-invalid-name"),
+        ));
+    }
+    if path == root || !path.starts_with(root) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            t!("workspace-tree-cannot-rename"),
+        ));
+    }
+
+    rename_entry(path, name)
 }
 
 /// 把 `path` 移动到工作区 `root` 里的目录 `dir` 中，名字不变，返回新路径；规则见

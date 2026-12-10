@@ -53,6 +53,8 @@ pub(crate) enum FormKind {
     AddRepository,
     /// 为指定的最近目录或项目设置别名。
     RenameGroup(PathBuf),
+    /// 把磁盘上的指定文件重命名为同一目录下的新名称。
+    RenameFile(PathBuf),
     /// 交互式变基。
     Rebase(Box<RebaseForm>),
     /// 连接远端主机：主机、端口，见 [`crate::app::remote`]。
@@ -119,6 +121,7 @@ impl FormKind {
             FormKind::LogPath => Some(QuestionView::log_path()),
             FormKind::AddRepository => Some(QuestionView::add_repository()),
             FormKind::RenameGroup(_) => Some(QuestionView::rename_group()),
+            FormKind::RenameFile(_) => Some(QuestionView::rename_file()),
             FormKind::Worktree
             | FormKind::Branch { .. }
             | FormKind::Clone(_)
@@ -511,6 +514,19 @@ impl App {
                 base_enabled: false,
                 dir: None,
             },
+            FormKind::RenameFile(path) => {
+                let name = dialog.name.text().trim();
+                let invalid = !name.is_empty() && !winc_editor::is_valid_rename(path, name);
+                FormPlan {
+                    problem: invalid.then(|| t!("workspace-tree-invalid-name").to_owned()),
+                    problem_in: None,
+                    confirm: t!("workspace-group-rename-button"),
+                    enabled: !name.is_empty() && !invalid,
+                    base: String::new(),
+                    base_enabled: false,
+                    dir: None,
+                }
+            }
             FormKind::AddRepository => FormPlan {
                 problem: None,
                 problem_in: None,
@@ -732,6 +748,10 @@ impl App {
             self.rename_recent(folder, name);
             return;
         }
+        if matches!(dialog.kind, FormKind::RenameFile(_)) {
+            self.submit_rename_file();
+            return;
+        }
         if matches!(dialog.kind, FormKind::AddRepository) {
             let path = self.repository_input_path(dialog.name.text());
             self.close_form_dialog();
@@ -774,6 +794,7 @@ impl App {
             | FormKind::GoToRevision
             | FormKind::CompareRevision { .. }
             | FormKind::RenameGroup(_)
+            | FormKind::RenameFile(_)
             | FormKind::LogPath
             | FormKind::AddRepository => {}
             FormKind::Clone(_) => self.submit_clone(),

@@ -2,7 +2,26 @@
 
 use winc_i18n::t;
 
+use crate::app::git::form::FormKind;
+use crate::layout::DialogPart;
+
 use super::*;
+
+/// 正在执行标签页触发的文件改名时，写入表单对话框 `running` 字段的占位编号。
+const RENAMING_FILE: u64 = 1;
+
+/// 构造重命名输入框：填入原名称，文件时选中扩展名之前的部分，目录时选中整个名称。
+fn rename_name_field(name: &str, file: bool) -> TextField {
+    let mut field = TextField::default();
+    field.set_text(name);
+    let stem = match name.rfind('.') {
+        Some(dot) if dot > 0 && file => dot,
+        _ => name.len(),
+    };
+    field.set_caret(0, false);
+    field.set_caret(stem, true);
+    field
+}
 
 impl App {
     /// Git 模块开着、`path` 在某个已知仓库里（见 [`App::repo_of`]），不一定是当前仓库。
@@ -137,14 +156,7 @@ impl App {
         let (kind, expanded) = (entry.kind, entry.expanded);
         ws.select_segment(index, Some(path));
 
-        let mut field = TextField::default();
-        field.set_text(&name);
-        let stem = match name.rfind('.') {
-            Some(dot) if dot > 0 && kind == EntryKind::File => dot,
-            _ => name.len(),
-        };
-        field.set_caret(0, false);
-        field.set_caret(stem, true);
+        let field = rename_name_field(&name, kind == EntryKind::File);
 
         self.panels.name_input = Some(NameInput {
             dir: path.parent().map(Path::to_path_buf).unwrap_or_default(),
@@ -218,6 +230,93 @@ impl App {
             }
         }
 
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 打开文件重命名对话框（标签页右键「重命名…」）：填入原文件名，选中扩展名之前的部分。
+    pub(in crate::app) fn ask_rename_file(&mut self, path: PathBuf) {
+        if self.overlays.form_dialog.is_some() {
+            return;
+        }
+        let name = winc_editor::segment_name(&path);
+        let field = rename_name_field(&name, true);
+        self.show_form_dialog(FormKind::RenameFile(path), field, DialogPart::Branch);
+    }
+
+    /// 提交文件重命名对话框：在磁盘上改名，成功后关闭对话框并同步文件树和已打开文档，失败时
+    /// 保留对话框并显示原因。
+    pub(in crate::app) fn submit_rename_file(&mut self) {
+        let Some(dialog) = &mut self.overlays.form_dialog else {
+            return;
+        };
+        let FormKind::RenameFile(path) = &dialog.kind else {
+            return;
+        };
+        let (path, name) = (path.clone(), dialog.name.text().to_owned());
+        dialog.running = Some(RENAMING_FILE);
+        dialog.error = None;
+        if !winc_backend::is_remote(&path) {
+            self.wait_for_saves();
+        }
+        let from = path.clone();
+        self.file_work(
+            &path.clone(),
+            move || winc_editor::rename_entry(&from, &name),
+            move |app, renamed| app.file_renamed(&path, renamed),
+        );
+        self.request_redraw();
+    }
+
+    /// 对话框发起的文件改名完成：同步工作区文件树、已打开文档、窗口标题与会话；失败时保留等待
+    /// 中的对话框并显示原因，对话框已关闭时以通知提示。
+    fn file_renamed(&mut self, path: &Path, renamed: std::io::Result<PathBuf>) {
+        let waiting = self.overlays.form_dialog.as_ref().is_some_and(|dialog| {
+            matches!(&dialog.kind, FormKind::RenameFile(p) if p == path)
+                && dialog.running == Some(RENAMING_FILE)
+        });
+        match renamed {
+            Ok(target) => {
+                if waiting {
+                    self.close_form_dialog();
+                }
+                if target != path {
+                    if winc_backend::is_remote(path) {
+                        self.rescan_tree_paths(&[path.to_path_buf(), target.clone()]);
+                    } else if let Some(ws) = &mut self.editor.workspace
+                        && ws.folder_of(path).is_some()
+                    {
+                        let selected = ws.current_path() == Some(path);
+                        ws.refresh_paths(&[path.to_path_buf(), target.clone()]);
+                        if selected {
+                            ws.reveal(&target);
+                        }
+                    }
+                    self.paths_moved(path, &target);
+                    self.update_window_title();
+                    self.remember_session();
+                }
+            }
+            Err(e) => {
+                if waiting {
+                    if let Some(dialog) = &mut self.overlays.form_dialog {
+                        dialog.running = None;
+                        dialog.error = Some(e.to_string());
+                        dialog.focus = DialogPart::Branch;
+                    }
+                } else {
+                    let name = winc_editor::display_name(path);
+                    self.notify(
+                        NoticeKind::Error,
+                        t!(
+                            "workspace-file-rename-failed",
+                            name = name,
+                            error = e.to_string()
+                        ),
+                    );
+                }
+            }
+        }
         self.relayout();
         self.request_redraw();
     }

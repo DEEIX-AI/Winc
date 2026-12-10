@@ -338,7 +338,7 @@ pub struct TabFileActions {
     pub save: bool,
     /// 右键点击的文档可以选择新的保存路径。
     pub save_as: bool,
-    /// 标签就是磁盘上的文件：可以用默认应用打开、在文件树中显示。
+    /// 标签就是磁盘上的文件：可以重命名、用默认应用打开、在文件树中显示。
     pub opened: bool,
     /// 有可复制的路径：文件本身，或差异所比较的文件。
     pub copy: bool,
@@ -385,6 +385,7 @@ pub fn tab_menu(
         Item(CopyRelativePath, file.relative),
         Item(CopyFileName, file.copy),
         Separator,
+        Item(Rename, file.opened),
         Item(OpenWithDefaultApp, file.opened),
         Item(Reveal, file.reveal),
         Item(RevealInTree, file.opened && file.relative),
