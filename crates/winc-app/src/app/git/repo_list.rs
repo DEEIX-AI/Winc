@@ -217,9 +217,19 @@ impl App {
             let next = self.git.repositories.first().cloned();
             self.git_set_root(next);
         }
+        self.forget_summary_of_removed_repository(root);
         self.location_picker_refreshed();
         let name = winc_editor::display_name(root).into_owned();
         self.flash(t!("git-repository-removed", name = name));
         self.request_redraw();
+    }
+
+    fn forget_summary_of_removed_repository(&mut self, root: &Path) {
+        let removed = (self.git.summaries.lock())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(root);
+        if removed.is_some() {
+            self.git.summaries_changed();
+        }
     }
 }

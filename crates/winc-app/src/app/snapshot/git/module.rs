@@ -123,6 +123,10 @@ fn git_module_is_off_until_switched_on_and_clears_when_off() {
         app.git.change_of(&app.editor.root().unwrap().join("src")),
         Some(Change::Modified)
     );
+    assert_eq!(
+        app.git.change_of(app.git.root.as_ref().unwrap()),
+        Some(Change::Modified)
+    );
 
     // 绘制一帧：文件树和状态栏都能正常绘制，不会因为装饰出错。
     paint(&mut app);

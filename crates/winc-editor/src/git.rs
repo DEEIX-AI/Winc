@@ -579,7 +579,7 @@ fn git_common_dir(root: &Path) -> Option<PathBuf> {
 }
 
 impl Status {
-    /// 文件树要用的状态：每个有变化的文件，以及它们所在的各级目录（直到 `root`，不含 `root`）。
+    /// 文件树要用的状态：每个有变化的文件，以及它们所在的各级目录（直到 `root`，含 `root`）。
     ///
     /// 目录取子项里最显眼的状态，但删除不传给目录：目录里删掉一个文件，目录本身不显示异常。
     pub fn decorations(&self, root: &Path) -> HashMap<PathBuf, Change> {
@@ -591,7 +591,7 @@ impl Status {
                 continue;
             }
             for dir in entry.path.ancestors().skip(1) {
-                if dir == root || !dir.starts_with(root) {
+                if !dir.starts_with(root) {
                     break;
                 }
                 match map.entry(dir.to_path_buf()) {

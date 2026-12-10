@@ -47,7 +47,7 @@ impl App {
         let entry = match entries.find(|e| e.path == path) {
             Some(entry) if entry.untracked() => entry,
             Some(_) => return Vec::new(),
-            None if path != root && self.git.change_of(path) == Some(Change::Untracked) => {
+            None if path != root && self.git.decorations.get(path) == Some(&Change::Untracked) => {
                 return vec![IgnoreKind::Directory];
             }
             None => return Vec::new(),

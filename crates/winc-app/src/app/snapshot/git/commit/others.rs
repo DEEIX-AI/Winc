@@ -213,3 +213,21 @@ fn inline_blame_follows_the_repository_of_the_file() {
     assert!(app.status.message.is_none());
     let _ = std::fs::remove_dir_all(a.parent().unwrap());
 }
+
+#[test]
+fn the_tree_marks_changes_in_repositories_other_than_the_current_one() {
+    let Some((mut app, a, b)) = two_repositories("git-tree-marks-other-repositories", false) else {
+        return;
+    };
+    app.git_refresh();
+    app.git_read_summaries();
+    app.poll_git();
+    assert_eq!(app.git.root.as_ref(), Some(&a));
+    assert_eq!(app.git.change_of(&a), Some(Change::Modified));
+    assert_eq!(
+        app.git.change_of(&b.join("src/new.rs")),
+        Some(Change::Untracked)
+    );
+    assert!(app.git.change_of(&b).is_some());
+    let _ = std::fs::remove_dir_all(a.parent().unwrap());
+}

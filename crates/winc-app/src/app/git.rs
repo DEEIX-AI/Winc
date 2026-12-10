@@ -26,6 +26,7 @@ mod repo_list;
 mod repository;
 pub(super) mod rewrite;
 mod stepping;
+mod tree_marks;
 mod web;
 pub(crate) mod worktree;
 
@@ -338,6 +339,7 @@ pub(crate) struct GitState {
     pub generation: u64,
     /// 文件树使用的各路径状态（[`Status::decorations`]）。
     pub decorations: HashMap<PathBuf, Change>,
+    other_repository_marks: tree_marks::OtherRepositoryMarks,
     /// 被忽略且未跟踪的文件和目录（[`Status::ignored`]）。
     ///
     /// 文件树以淡色绘制这些路径，其下的变化不触发状态刷新。
@@ -467,6 +469,7 @@ impl Default for GitState {
             missing: false,
             generation: 0,
             decorations: HashMap::new(),
+            other_repository_marks: tree_marks::OtherRepositoryMarks::default(),
             ignored_paths: HashSet::new(),
             running: None,
             recheck_due: None,
@@ -519,22 +522,6 @@ impl GitState {
     pub(crate) fn summaries_version(&self) -> u64 {
         self.summaries_version
             .load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    /// 返回文件树中 `path` 显示的状态。
-    pub fn change_of(&self, path: &Path) -> Option<Change> {
-        self.decorations.get(path).copied()
-    }
-
-    /// `path` 是否被 Git 忽略：`path` 本身或任一上级目录位于最近一次状态的忽略列表中。
-    pub fn is_ignored(&self, path: &Path) -> bool {
-        if self.ignored_paths.is_empty() {
-            return false;
-        }
-        let root = self.root.as_deref();
-        path.ancestors()
-            .take_while(|p| Some(*p) != root)
-            .any(|p| self.ignored_paths.contains(p))
     }
 
     /// 切换到仓库 `next` 之前清空状态。
@@ -1003,6 +990,7 @@ impl App {
         let Some(root) = self.git.root.as_deref() else {
             return;
         };
+        let touches_another_repository = self.git.paths_touch_another_repository(paths, root);
         if rescan || git {
             self.git_refresh();
         } else if paths
@@ -1010,6 +998,9 @@ impl App {
             .any(|p| p.starts_with(root) && !self.git.is_ignored(p))
         {
             self.git_refresh_status();
+        }
+        if touches_another_repository {
+            self.git_read_summaries();
         }
     }
 
