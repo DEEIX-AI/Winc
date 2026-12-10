@@ -706,3 +706,25 @@ fn a_commit_finishing_after_a_folder_switch_does_not_push_the_new_repo() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 透明圆角窗口绘制后，四角外侧的像素完全透明，窗口内部保持不透明。
+#[test]
+fn transparent_window_masks_outer_corners() {
+    let dir = sample_folder("rounded-corners");
+    let mut app = app_with(&dir, true);
+    app.relayout();
+    app.window.corner_radii = [8.0; 4];
+    let mut renderer = app.frame.renderer.take().unwrap();
+    renderer.set_transparent(true);
+    assert!(app.draw_scrolled(&mut renderer));
+    let image = renderer.snapshot().unwrap();
+    let (w, h) = (image.width as usize, image.height as usize);
+    let alpha = |x: usize, y: usize| image.pixels[y * w + x] >> 24;
+    assert_eq!(alpha(0, 0), 0);
+    assert_eq!(alpha(w - 1, 0), 0);
+    assert_eq!(alpha(0, h - 1), 0);
+    assert_eq!(alpha(w - 1, h - 1), 0);
+    assert_eq!(alpha(w / 2, h / 2), 255);
+    app.frame.renderer = Some(renderer);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

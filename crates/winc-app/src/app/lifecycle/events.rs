@@ -91,9 +91,12 @@ impl ApplicationHandler<UserEvent> for App {
         #[cfg(all(unix, not(target_os = "macos")))]
         {
             use winit::platform::startup_notify::WindowAttributesExtStartupNotify;
-            use winit::platform::wayland::WindowAttributesExtWayland;
+            use winit::platform::wayland::{ActiveEventLoopExtWayland, WindowAttributesExtWayland};
             use winit::platform::x11::ActiveEventLoopExtX11;
             attributes = attributes.with_name("winc", "winc");
+            if event_loop.is_wayland() {
+                attributes = attributes.with_transparent(true);
+            }
             // X11 的停靠栏找不到桌面项（AppImage 不安装桌面项）时显示窗口自身的图标。Wayland 上
             // 图标只由桌面项按 app_id 提供，不设置，也就不必解码。
             if event_loop.is_x11()
