@@ -52,6 +52,7 @@ fn file_kinds_follow_whole_names_then_extensions() {
     assert_eq!(file_kind("build.zon"), file_kind("build.zig"));
     assert_eq!(file_kind("main.tftest"), file_kind("main.tf"));
     assert_eq!(file_kind("index.php5"), file_kind("index.php"));
+    assert_eq!(file_kind("page.ecr"), file_kind("main.cr"));
     assert_eq!(glyph("data.tab"), Table);
     assert_eq!(glyph("notes.mkd"), Markdown);
     // 界面文字的翻译、私钥、direnv 的脚本。

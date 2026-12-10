@@ -103,6 +103,33 @@ fn unsafe_names_are_skipped() {
 
 const MEMBER: &str = "[package]\nname = \"NAME\"\n\n[dependencies]\nname = \"x\"\n";
 
+/// Crystal 项目的入口取自 `shard.yml` 的 `name`，测试与构建以 `spec/`、`targets:` 为证据。
+#[test]
+fn crystal_commands_follow_the_shard_entry_and_specs() {
+    let shard = "name: demo\ntargets:\n  demo:\n    main: src/demo.cr\n";
+    assert_eq!(
+        commands_in(
+            "crystal",
+            &[
+                ("shard.yml", shard),
+                ("src/demo.cr", ""),
+                ("spec/demo_spec.cr", ""),
+            ]
+        ),
+        ["crystal run src/demo.cr", "crystal spec", "shards build"]
+    );
+    // 没有入口、`spec/` 和 `targets:` 时不列命令。
+    assert!(commands_in("crystal-lib", &[("shard.yml", "name: lib\n")]).is_empty());
+    // 名字不安全的 `name` 不拼进命令，其余仍按证据列出。
+    assert_eq!(
+        commands_in(
+            "crystal-unsafe",
+            &[("shard.yml", "name: a;b\n"), ("spec/a_spec.cr", "")]
+        ),
+        ["crystal spec"]
+    );
+}
+
 /// 工作区列出可运行的成员，通配符和多行写法都能读，库不列。
 #[test]
 fn workspaces_list_their_runnable_members() {

@@ -19,6 +19,7 @@ groovy
 csharp
 php
 ruby
+crystal
 lua
 perl
 r

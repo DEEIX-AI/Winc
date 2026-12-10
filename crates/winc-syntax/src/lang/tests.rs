@@ -100,6 +100,9 @@ fn detects_common_languages_and_names() {
         ("index.php", "PHP"),
         ("Gemfile", "Ruby"),
         ("config.ru", "Ruby"),
+        ("shard.yml", "YAML"),
+        ("main.cr", "Crystal"),
+        ("page.ecr", "Crystal"),
         ("init.lua", "Lua"),
         ("a.pl", "Perl"),
         ("latexmkrc", "Perl"),
@@ -171,6 +174,7 @@ fn detects_scripts_by_shebang() {
     assert_eq!(by_shebang("#!/usr/bin/env ts-node"), "TypeScript");
     assert_eq!(by_shebang("#!/usr/bin/env tsx"), "TypeScript");
     assert_eq!(by_shebang("#!/usr/bin/ruby -w"), "Ruby");
+    assert_eq!(by_shebang("#!/usr/bin/env crystal"), "Crystal");
     assert_eq!(by_shebang("#!/usr/bin/env pwsh"), "PowerShell");
     assert_eq!(by_shebang("not a shebang"), "Plain Text");
     // 按文件名认得出时不看首行。

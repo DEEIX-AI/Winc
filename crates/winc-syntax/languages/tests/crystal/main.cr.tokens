@@ -1,0 +1,132 @@
+  1 | # Crystal syntax sample
+    | ^^^^^^^^^^^^^^^^^^^^^^^ comment
+  2 | require "json"
+    | ^^^^^^^ keyword
+    |         ^^^^^^ string
+  3 | 
+  4 | module Demo
+    | ^^^^^^ keyword
+    |        ^^^^ type
+  5 |   VERSION = "1.0.0"
+    |   ^^^^^^^ type
+    |             ^^^^^^^ string
+  6 | 
+  7 |   @[JSON::Field(key: "total")]
+    |   ^^ decorator
+    |     ^^^^ type
+    |         ^^^^^^^ type
+    |                      ^^^^^^^ string
+    |                              ^ decorator
+  8 |   class Counter(T)
+    |   ^^^^^ keyword
+    |         ^^^^^^^ type
+    |                 ^ type
+  9 |     @@instances = 0
+    |     ^^^^^^^^^^^ variable
+    |                   ^ number
+ 10 |     getter total : Int32
+    |     ^^^^^^ keyword
+    |                    ^^^^^ type
+ 11 | 
+ 12 |     def initialize(@total : Int32 = 0)
+    |     ^^^ keyword
+    |         ^^^^^^^^^^ function
+    |                    ^^^^^^ variable
+    |                             ^^^^^ type
+    |                                     ^ number
+ 13 |       @@instances += 1
+    |       ^^^^^^^^^^^ variable
+    |                      ^ number
+ 14 |     end
+    |     ^^^ keyword
+ 15 | 
+ 16 |     def add!(amount : Int32) : Int32
+    |     ^^^ keyword
+    |         ^^^^ function
+    |                       ^^^^^ type
+    |                                ^^^^^ type
+ 17 |       @total += amount
+    |       ^^^^^^ variable
+ 18 |     end
+    |     ^^^ keyword
+ 19 | 
+ 20 |     def empty? : Bool
+    |     ^^^ keyword
+    |         ^^^^^^ function
+    |                  ^^^^ type
+ 21 |       @total.zero?
+    |       ^^^^^^ variable
+ 22 |     end
+    |     ^^^ keyword
+ 23 |   end
+    |   ^^^ keyword
+ 24 | end
+    | ^^^ keyword
+ 25 | 
+ 26 | counter = Demo::Counter(Int32).new
+    |           ^^^^ type
+    |               ^^^^^^^^^ type
+    |                         ^^^^^ type
+ 27 | numbers = [0x1F_u8, 0b1010, 1_000, 1.5e2_f64]
+    |            ^^^^^^^ number
+    |                     ^^^^^^ number
+    |                             ^^^^^ number
+    |                                    ^^^^^^^^^ number
+ 28 | puts "total: #{counter.add!(2)}"
+    | ^^^^ function
+    |      ^^^^^^^^ string
+    |              ^^ interpolation
+    |                        ^^^^ function
+    |                             ^ number
+    |                               ^ interpolation
+    |                                ^ string
+ 29 | 
+ 30 | text = <<-SQL
+    |        ^^^^^^ string
+ 31 |   SELECT * FROM users WHERE id = #{counter.total}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ string
+    |                                  ^^ interpolation
+    |                                                 ^ interpolation
+ 32 | SQL
+    | ^^^ string
+ 33 | 
+ 34 | regex = /user\/\d+/i
+    |         ^^^^^ string
+    |              ^^ escape
+    |                ^^ escape
+    |                  ^^^ string
+ 35 | chars = /[a-z\/]+/
+    |         ^^^^^ string
+    |              ^^ escape
+    |                ^^^ string
+ 36 | words = %w[one two three]
+    |         ^^^^^^^^^^^^^^^^^ string
+ 37 | raw = %q(no #{interpolation})
+    |       ^^^^^^^^^^^^^^^^^^^^^^^ string
+ 38 | char = 'a'
+    |        ^^^ string
+ 39 | symbol = :name
+    |          ^^^^^ builtin
+ 40 | macro_name = {{ @type }}
+    |              ^^ decorator
+    |                 ^^^^^ variable
+    |                       ^^ decorator
+ 41 | 
+ 42 | if counter.total > 0
+    | ^^ keyword
+    |                    ^ number
+ 43 |   puts "positive"
+    |   ^^^^ function
+    |        ^^^^^^^^^^ string
+ 44 | elsif counter.empty?
+    | ^^^^^ keyword
+ 45 |   puts "empty"
+    |   ^^^^ function
+    |        ^^^^^^^ string
+ 46 | else
+    | ^^^^ keyword
+ 47 |   puts `date`
+    |   ^^^^ function
+    |        ^^^^^^ string
+ 48 | end
+    | ^^^ keyword

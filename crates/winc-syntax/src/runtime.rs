@@ -18,8 +18,9 @@ use crate::{Highlighter, TokenKind};
 pub const MAX_DEFINITION_BYTES: usize = 64 * 1024;
 const MAX_LANGUAGES: usize = 64;
 /// limn 没有语法、用内嵌规则着色的内置语言：id 与规则。
-const BUILTIN: [(&str, &str); 2] = [
+const BUILTIN: [(&str, &str); 3] = [
     ("cangjie", include_str!("runtime/cangjie.syntax")),
+    ("crystal", include_str!("runtime/crystal.syntax")),
     ("d", include_str!("runtime/d.syntax")),
 ];
 

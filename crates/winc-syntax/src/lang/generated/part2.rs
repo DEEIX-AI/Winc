@@ -2,6 +2,20 @@
 
 use crate::lang::Language;
 
+/// `hcl` 的元数据。
+pub(in crate::lang) static HCL: Language = Language {
+    id: "hcl",
+    name: "HCL",
+    extensions: &["tf", "tfvars", "hcl", "nomad", "tftest"],
+    file_names: &[".terraformrc", "terraform.rc"],
+    limn: Some(limn::lang::hcl),
+    line_comments: &["#", "//"],
+    block_comments: &[("/*", "*/")],
+    indent_after: &['{', '(', '['],
+    indent_unit: "  ",
+    ..crate::lang::DEFAULT
+};
+
 /// `hlsl` 的元数据。
 pub(in crate::lang) static HLSL: Language = Language {
     id: "hlsl",
@@ -475,23 +489,6 @@ pub(in crate::lang) static PERL: Language = Language {
     ],
     single_quote_string: true,
     backtick_string: true,
-    indent_after: &['{', '(', '['],
-    ..crate::lang::DEFAULT
-};
-
-/// `php` 的元数据。
-pub(in crate::lang) static PHP: Language = Language {
-    id: "php",
-    name: "PHP",
-    extensions: &["php", "phtml", "php3", "php4", "php5", "php8", "phps"],
-    interpreters: &["php"],
-    limn: Some(limn::lang::php),
-    capitalized_types: true,
-    ignore_case: true,
-    line_comments: &["//", "#"],
-    block_comments: &[("/*", "*/")],
-    single_quote_string: true,
-    name_sigils: &['$'],
     indent_after: &['{', '(', '['],
     ..crate::lang::DEFAULT
 };

@@ -152,6 +152,22 @@ pub(in crate::lang) static CPP: Language = Language {
     ..crate::lang::DEFAULT
 };
 
+/// `crystal` 的元数据。
+pub(in crate::lang) static CRYSTAL: Language = Language {
+    id: "crystal",
+    name: "Crystal",
+    extensions: &["cr", "ecr"],
+    interpreters: &["crystal"],
+    line_comments: &["#"],
+    single_quote_string: true,
+    backtick_string: true,
+    name_sigils: &['@', '$'],
+    name_suffixes: &['?', '!'],
+    indent_after: &['{', '(', '['],
+    indent_unit: "  ",
+    ..crate::lang::DEFAULT
+};
+
 /// `csharp` 的元数据。
 pub(in crate::lang) static CSHARP: Language = Language {
     id: "csharp",
@@ -430,20 +446,6 @@ pub(in crate::lang) static HASKELL: Language = Language {
     block_comments: &[("{-", "-}")],
     nested_comments: true,
     name_chars: &['\''],
-    indent_unit: "  ",
-    ..crate::lang::DEFAULT
-};
-
-/// `hcl` 的元数据。
-pub(in crate::lang) static HCL: Language = Language {
-    id: "hcl",
-    name: "HCL",
-    extensions: &["tf", "tfvars", "hcl", "nomad", "tftest"],
-    file_names: &[".terraformrc", "terraform.rc"],
-    limn: Some(limn::lang::hcl),
-    line_comments: &["#", "//"],
-    block_comments: &[("/*", "*/")],
-    indent_after: &['{', '(', '['],
     indent_unit: "  ",
     ..crate::lang::DEFAULT
 };

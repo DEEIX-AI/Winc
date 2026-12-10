@@ -1,0 +1,177 @@
+# Crystal
+language crystal
+name Crystal
+extensions cr ecr
+interpreters crystal
+comment line "#"
+name-sigils "@$"
+name-suffixes "?!"
+indent-after "{(["
+indent-unit "  "
+editor single-quotes backticks
+
+keywords keyword
+  abstract alias annotation as asm begin break case class def do else elsif end ensure enum
+  extend for fun getter if in include instance_sizeof is_a? lib macro module next of offsetof out
+  pointerof private property protected previous_def require rescue respond_to? return select self
+  setter sizeof struct super then try type typeof uninitialized union unless until verbatim when
+  while with yield
+keywords builtin
+  true false nil __DIR__ __END_LINE__ __FILE__ __LINE__ __ENV__
+keywords function
+  gets loop print puts raise sleep spawn record
+
+role word capitalized -> type
+role word before ( -> function
+role word after def fun macro -> function
+role word after class module struct enum lib union annotation alias -> type
+
+mode code
+  @spaces
+  /#.*/   comment
+  /@\[/   decorator push annotation
+  /@@[A-Za-z_][A-Za-z0-9_]*/   variable
+  /@[A-Za-z_][A-Za-z0-9_]*/   variable
+  /\$[A-Za-z_][A-Za-z0-9_]*/   variable
+  /\$[~?0-9!@&`'+]+/   variable
+  /:"(?:\\.|[^"\\])*"/   string
+  /:'(?:\\.|[^'\\])*'/   string
+  /::[A-Za-z_][A-Za-z0-9_]*/   type
+  /:[A-Za-z_][A-Za-z0-9_]*[?!=]?/   builtin
+  /"/   string push double
+  /'/   string push single
+  /`/   string push command
+  /%q\(/   string push literal-paren
+  /%q\[/   string push literal-bracket
+  /%q\{/   string push literal-brace
+  /%q</   string push literal-angle
+  /%[wix]\(/   string push literal-paren
+  /%[wix]\[/   string push literal-bracket
+  /%[wix]\{/   string push literal-brace
+  /%[wix]</   string push literal-angle
+  /%[Qr]?\(/   string push percent-paren
+  /%[Qr]?\[/   string push percent-bracket
+  /%[Qr]?\{/   string push percent-brace
+  /%[Qr]?</   string push percent-angle
+  /<<[-~]?[A-Z][A-Z0-9_]*/   string push heredoc next-line delim "<-~" "$"
+  /\{%/   decorator push macro
+  /\{\{/   decorator push macro-expr
+  /\x2F/   string push regex if-not-value
+  /0[xX][0-9a-fA-F_]+(?:\.[0-9a-fA-F_]*)?(?:[pP][+-]?[0-9_]+)?(?:_[iu](?:8|16|32|64|128))?/   number
+  /0[bB][01_]+(?:_[iu](?:8|16|32|64|128))?/   number
+  /0[oO][0-7_]+(?:_[iu](?:8|16|32|64|128))?/   number
+  /[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9_]+)?(?:_f(?:32|64)|_[iu](?:8|16|32|64|128))?/   number
+  /[A-Z][A-Z0-9_]*/   type
+  /[A-Za-z_\xc0-\xff][A-Za-z0-9_\x80-\xff]*[?!]?/   word
+
+mode double kind string
+  /#\{/   interpolation push interpolation
+  /\\./   escape
+  /"/   string pop
+  /[^"\\#]+/   string
+  /#/   string
+
+mode single kind string eol-pop
+  /\\(?:u\{[0-9a-fA-F]+\}|[0-7]{1,3}|x[0-9a-fA-F]{1,2}|.)/   escape
+  /'/   string pop
+  /[^'\\]+/   string
+
+mode command kind string
+  /#\{/   interpolation push interpolation
+  /\\./   escape
+  /`/   string pop
+  /[^`\\#]+/   string
+  /#/   string
+
+mode heredoc kind string until-delim line indent
+  /#\{/   interpolation push interpolation
+
+mode regex kind string eol-pop
+  /#\{/   interpolation push interpolation
+  /\\./   escape
+  /\[/   string push regex-class
+  /\/(?:[imx]*)/   string pop
+  /[^\[\/\\#]+/   string
+  /#/   string
+
+mode regex-class kind string eol-pop
+  /\\./   escape
+  /\]/   string pop
+  /[^\]\\]+/   string
+
+mode percent-paren kind string
+  /#\{/   interpolation push interpolation
+  /\\./   escape
+  /\(/   string open
+  /\)/   string close
+  /[^()\\#]+/   string
+  /#/   string
+
+mode percent-bracket kind string
+  /#\{/   interpolation push interpolation
+  /\\./   escape
+  /\[/   string open
+  /\]/   string close
+  /[^\[\]\\#]+/   string
+  /#/   string
+
+mode percent-brace kind string
+  /#\{/   interpolation push interpolation
+  /\\./   escape
+  /\{/   string open
+  /\}/   string close
+  /[^{}\\#]+/   string
+  /#/   string
+
+mode percent-angle kind string
+  /#\{/   interpolation push interpolation
+  /\\./   escape
+  /</   string open
+  />/   string close
+  /[^<>\\#]+/   string
+  /#/   string
+
+mode literal-paren kind string
+  /\\./   escape
+  /\(/   string open
+  /\)/   string close
+  /[^()\\]+/   string
+
+mode literal-bracket kind string
+  /\\./   escape
+  /\[/   string open
+  /\]/   string close
+  /[^\[\]\\]+/   string
+
+mode literal-brace kind string
+  /\\./   escape
+  /\{/   string open
+  /\}/   string close
+  /[^{}\\]+/   string
+
+mode literal-angle kind string
+  /\\./   escape
+  /</   string open
+  />/   string close
+  /[^<>\\]+/   string
+
+mode annotation kind text base code eol-pop
+  /\[/   text open
+  /\]/   decorator close
+
+mode interpolation base code
+  /\{/   text push interpolation-group
+  /\}/   interpolation pop
+
+mode interpolation-group base code
+  /\{/   text push interpolation-group
+  /\}/   text pop
+
+mode macro base code
+  /%\}/   decorator pop
+
+mode macro-expr base code
+  /\}\}/   decorator pop
+
+fragment spaces
+  /[ \t]+/   skip

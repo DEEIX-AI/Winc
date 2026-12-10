@@ -51,6 +51,7 @@ const MARKERS: &[&str] = &[
     "gradlew",
     "Gemfile",
     "Rakefile",
+    "shard.yml",
     "composer.json",
     "artisan",
     "Package.swift",
@@ -80,8 +81,8 @@ pub(super) fn is_marker(root: &Path, path: &Path) -> bool {
 /// 返回项目 `root` 的常用命令，每项是（名字，命令）。
 pub(super) fn detect_commands(root: &Path) -> Vec<(String, String)> {
     let sources = [
-        node, deno, rust, go, python, maven, gradle, dotnet, ruby, php, swift, dart, elixir, zig,
-        cmake, make, just,
+        node, deno, rust, go, python, maven, gradle, dotnet, ruby, crystal, php, swift, dart,
+        elixir, zig, cmake, make, just,
     ];
     let project = Project::new(root);
     let mut commands: Vec<(String, String)> = Vec::new();
@@ -527,6 +528,33 @@ fn ruby(project: &Project) -> Vec<(String, String)> {
         .is_some_and(|text| text.contains("test"))
     {
         commands.push(entry("test", "bundle exec rake test"));
+    }
+    commands
+}
+
+fn crystal(project: &Project) -> Vec<(String, String)> {
+    let Some(shard) = project.read("shard.yml") else {
+        return Vec::new();
+    };
+    // `name:` 决定入口 `src/<name>.cr`，与 `shards` 的约定一致。
+    let name = shard.lines().find_map(|line| {
+        let value = line.trim().strip_prefix("name:")?;
+        let name = value.trim().trim_matches(['"', '\'']);
+        safe_name(name).then(|| name.to_owned())
+    });
+    let mut commands = Vec::new();
+    if let Some(main) = name
+        .map(|name| format!("src/{name}.cr"))
+        .filter(|main| project.exists(main))
+    {
+        commands.push(entry("run", format!("crystal run {main}")));
+    }
+    if project.is_dir("spec") {
+        commands.push(entry("test", "crystal spec"));
+    }
+    // 可执行文件由 `targets:` 声明，`shards build` 逐个构建。
+    if shard.contains("targets:") {
+        commands.push(entry("build", "shards build"));
     }
     commands
 }

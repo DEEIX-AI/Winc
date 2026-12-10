@@ -94,6 +94,7 @@ LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 
   !insertmacro ${Action} CONF config
   !insertmacro ${Action} CPP c
   !insertmacro ${Action} CPPM c
+  !insertmacro ${Action} CR code
   !insertmacro ${Action} CS code
   !insertmacro ${Action} CSPROJ markup
   !insertmacro ${Action} CSS style
@@ -112,6 +113,7 @@ LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 
   !insertmacro ${Action} DTS code
   !insertmacro ${Action} DTSI code
   !insertmacro ${Action} DTX markup
+  !insertmacro ${Action} ECR code
   !insertmacro ${Action} EDN code
   !insertmacro ${Action} EL code
   !insertmacro ${Action} ENV config

@@ -1,0 +1,11 @@
+language crystal
+name Crystal
+extensions cr ecr
+interpreters crystal
+comment line "#"
+name-sigils "@$"
+name-suffixes "?!"
+indent-after "{(["
+indent-unit "  "
+editor single-quotes backticks
+limn embedded

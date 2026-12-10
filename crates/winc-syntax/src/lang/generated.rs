@@ -33,6 +33,7 @@ pub(super) static LANGUAGES: &[&Language] = &[
     &CSHARP,
     &PHP,
     &RUBY,
+    &CRYSTAL,
     &LUA,
     &PERL,
     &R,
