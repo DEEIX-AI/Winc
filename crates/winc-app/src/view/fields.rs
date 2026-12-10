@@ -62,7 +62,7 @@ pub(crate) fn wrap_area_field(
     let pl = preedit.len();
     // 排版用的文字：组字中的文字插在光标处。记下的边界都换回输入框文字里的位置。
     let display = {
-        let text = field.text();
+        let text = tabs_as_spaces(field.text());
         format!("{}{preedit}{}", &text[..caret], &text[caret..])
     };
     let to_field = |pos: usize| if pos <= caret { pos } else { pos - pl };
@@ -360,7 +360,7 @@ pub(super) fn draw_bar_field(
         stops.push((0, 0.0));
         let widths = match masked {
             true => Vec::new(),
-            false => grapheme_widths(frame, font, field.text()),
+            false => grapheme_widths(frame, font, &tabs_as_spaces(field.text())),
         };
         for (k, (start, grapheme)) in field.text().grapheme_indices(true).enumerate() {
             width += widths.get(k).copied().unwrap_or(MASK_W);
@@ -405,7 +405,8 @@ pub(super) fn draw_bar_field(
         ..FieldView::default()
     };
 
-    let text = field.text();
+    let text = tabs_as_spaces(field.text());
+    let text = text.as_ref();
     let caret_rect = |x: f32| Rect::new(x, area.y + (area.h - 16.0) / 2.0, 2.0, 16.0);
 
     if text.is_empty() && preedit.is_empty() {
@@ -473,6 +474,14 @@ pub(super) fn draw_bar_field(
     }
 
     focused.then(|| caret_rect(caret.unwrap_or(x)))
+}
+
+/// 返回绘制用的文字：制表符换成空格。两者都占一个字节，字素边界的字节偏移不变。
+fn tabs_as_spaces(text: &str) -> std::borrow::Cow<'_, str> {
+    match text.contains('\t') {
+        true => text.replace('\t', " ").into(),
+        false => text.into(),
+    }
 }
 
 /// 返回 `text` 中每个字素按字体 `font` 绘制时所占的宽度（逻辑像素），换行符为 0。

@@ -182,3 +182,26 @@ fn joined_empty_matches_use_document_offsets_without_duplicates() {
         ]
     );
 }
+
+/// 含换行符的纯文本查询按行拆成几段：首段延伸到行尾，中间各段与整行相同，末段从行首开始；
+/// 查询中的 `\r\n` 与 `\n` 一样，不区分大小写时逐段折叠，全字匹配只看匹配的两端。
+#[test]
+fn multiline_plain_queries_are_compared_piece_by_piece() {
+    let pieces = Pieces::new("Foo\r\nBar\nbaz", false, false).unwrap();
+    assert_eq!(pieces.span(), 2);
+    assert_eq!(pieces.first("xx FOO", 0), Some(3));
+    assert_eq!(pieces.first("FOO x", 0), None);
+    assert!(pieces.middle(1, "BAR") && !pieces.middle(1, "BARS"));
+    assert_eq!(pieces.last("BAZ!"), Some(3));
+    assert_eq!(pieces.last("!baz"), None);
+
+    assert_eq!(
+        Pieces::new("a\nb", true, false).unwrap().first("xA", 0),
+        None
+    );
+    let word = Pieces::new("foo\nbar", false, true).unwrap();
+    assert_eq!(word.first("afoo", 0), None);
+    assert_eq!(word.first("a foo", 0), Some(2));
+    assert_eq!(word.last("barn"), None);
+    assert!(Pieces::new("one line", false, false).is_none());
+}

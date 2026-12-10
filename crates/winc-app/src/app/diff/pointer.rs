@@ -30,7 +30,7 @@ impl App {
         }
         let index = self.editor.active?;
         let id = self.editor.documents[index].id;
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.ime.preedit.clear();
         let editable = self.over_diff_editable(x, y);
         if !editable || !self.diff_source_open(index) {
@@ -162,7 +162,7 @@ impl App {
         let parts = self.diff_parts(view);
         let editable = view.new.path.is_some();
         let (unified, has_new) = (view.is_unified(), view.new.text.len_chars() > 0);
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         // 点击后光标不再停在跳转到的那一段，因此清除当前段标记。
         if let Some(view) = self.editor.documents[index].diff.as_deref_mut() {
             view.focus = None;
@@ -407,7 +407,7 @@ impl App {
 
     /// 在右侧开始列选择（`⇧⌥` 拖动、中键拖动）：先在按下处放置一个光标，拖动时选择一列。
     pub(in crate::app) fn start_diff_columns(&mut self, x: f32, y: f32) {
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.ime.preedit.clear();
         let Some(spot) = self.diff_line_cell_at(x, y, true) else {
             return;

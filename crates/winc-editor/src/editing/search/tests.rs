@@ -630,3 +630,23 @@ fn visible_range_refills_without_changing_the_current_match_or_filter() {
     assert_eq!(search.base, 0);
     assert_eq!(search.matches_in(0, 10).len(), 5);
 }
+
+/// 含换行符的纯文本查询：`\r\n` 和 `\n` 的行都能匹配，一处匹配跨过换行；替换文字中的换行符按
+/// 文档的换行符写入。
+#[test]
+fn a_query_with_line_breaks_matches_any_line_ending() {
+    let mut doc = Document::from_text(DocumentId(1), "x\r\nfoo\r\nBar\r\ny\nfoo\nbar\nz");
+    doc.line_ending = winc_core::LineEnding::CrLf;
+    let mut search = query("foo\nbar");
+    search.update(&doc);
+    assert!(search.is_complete());
+    assert_eq!(search.matches(), &[(3, 11), (15, 22)]);
+    assert_eq!(search.lines(), &[1, 2, 4, 5]);
+
+    search.replacement = "1\n2".into();
+    assert_eq!(search.replace_all(&mut doc), Ok(2));
+    assert_eq!(
+        doc.text().rope().unwrap().to_string(),
+        "x\r\n1\r\n2\r\ny\n1\r\n2\nz"
+    );
+}

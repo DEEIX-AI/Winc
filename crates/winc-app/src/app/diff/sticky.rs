@@ -63,7 +63,7 @@ impl App {
         };
         let before = doc.scroll_line;
         set_scroll_line(doc, top.clamp(0.0, max.max(0.0)));
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.glide_scroll(before);
         self.reset_blink();
     }

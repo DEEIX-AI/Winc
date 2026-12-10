@@ -154,8 +154,8 @@ pub(crate) struct TipKey {
     pub(crate) width: f32,
     /// 界面字体与等宽字体的上伸高度和字符宽度（逻辑像素），代表当前使用的字体。
     pub(crate) fonts: [f32; 4],
-    /// 卡片是否位于光标上方（签名帮助）。
-    pub(crate) above: bool,
+    /// 是否为签名帮助：首行代码不折行，首行之后的文字以次要颜色绘制。
+    pub(crate) signature: bool,
     /// 是否强调活动参数。强调时首行不做词法着色。
     pub(crate) emphasis: bool,
     /// 没有围栏语言时使用的当前文档语言。

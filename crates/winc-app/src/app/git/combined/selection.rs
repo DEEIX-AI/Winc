@@ -18,6 +18,17 @@ impl CombinedTab {
 }
 
 impl App {
+    /// 鼠标在 `(x, y)` 下面的那一段成为当前段（见 [`Self::combined_pointer_section`]），之后
+    /// 按键、编辑的命令交给它。不在某一段的差异正文上时不变。
+    pub(in crate::app) fn select_combined_section_at(&mut self, x: f32, y: f32) {
+        let Some(i) = self.combined_pointer_section(x, y) else {
+            return;
+        };
+        if let Some(tab) = self.git.combined.as_mut() {
+            tab.select_section(i);
+        }
+    }
+
     /// 正在按着鼠标拖选的合并差异段：所在的区域、差异，以及整页还能否上下滚动。
     pub(in crate::app) fn combined_drag_diff_view(&self) -> Option<crate::app::diff::DragView<'_>> {
         if !self.combined_active() {

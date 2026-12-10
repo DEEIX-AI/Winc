@@ -142,7 +142,7 @@ impl App {
         picker.open = true;
         picker.doc = self.editor.active().map(|d| d.id);
         picker.input.set_text("");
-        self.focus = Focus::Picker;
+        self.set_focus(Focus::Picker);
         self.picker_refresh();
         let at = self.overlays.picker.hits.iter().position(|&hit| {
             let list = self.overlays.picker.python.as_ref();
@@ -221,7 +221,7 @@ impl App {
             PythonRow::Interpreter(interpreter) => Some(interpreter.python.clone()),
         };
         self.close_picker();
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.choose_python(python);
         self.flash(t!("terminal-python-chosen", name = title));
     }

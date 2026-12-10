@@ -12,6 +12,7 @@ impl Action {
             | GoToSymbol
             | GoToLine
             | GoToDefinition
+            | GoToImplementation
             | OpenLink
             | FindReferences
             | GoBack
@@ -33,6 +34,7 @@ impl Action {
             | SaveProjectAs
             | RemoteConnect
             | RemoteDisconnect
+            | RemoteForwardPort
             | Save
             | SaveWithoutFormatting
             | SaveAs
@@ -118,6 +120,10 @@ impl Action {
             | CursorEnd
             | CursorLineStart
             | CursorLineEnd
+            | CursorParagraphUp
+            | CursorParagraphDown
+            | SelectParagraphUp
+            | SelectParagraphDown
             | DeleteLeft
             | DeleteRight
             | DeleteAllRight
@@ -428,8 +434,11 @@ impl Action {
             | Action::NextError
             | Action::PreviousError
             | Action::SendToTerminal => Some(Module::Terminal),
-            Action::RemoteConnect | Action::RemoteDisconnect => Some(Module::Remote),
-            Action::LspStart
+            Action::RemoteConnect | Action::RemoteDisconnect | Action::RemoteForwardPort => {
+                Some(Module::Remote)
+            }
+            Action::GoToImplementation
+            | Action::LspStart
             | Action::LspStop
             | Action::LspRestart
             | Action::LspNextProblem

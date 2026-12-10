@@ -1,6 +1,15 @@
-//! `pdf` 的测试（macOS）：打开手写的 PDF，读出各页大小和旋转，按指定大小渲染。
+//! `pdf` 的测试（macOS、Linux、BSD）：打开手写的 PDF，读出各页大小和旋转，按指定大小渲染。
 
 use super::*;
+
+/// 本机能否渲染 PDF：macOS 自带渲染器，其他平台要装了 poppler-utils；没有时需要渲染的测试跳过。
+fn can_render() -> bool {
+    cfg!(target_os = "macos")
+        || std::process::Command::new("pdftoppm")
+            .arg("-v")
+            .output()
+            .is_ok()
+}
 
 /// 写一份 PDF：每页一个 `(宽, 高, 旋转)`，内容是在左下角 (72, 72) 处填一个 100 × 100 的红色
 /// 方块。交叉引用表按各对象的实际偏移写出。
@@ -59,6 +68,9 @@ fn write(name: &str, bytes: &[u8]) -> std::path::PathBuf {
 
 #[test]
 fn a_page_renders_at_the_requested_size_on_white() {
+    if !can_render() {
+        return;
+    }
     let path = write("render.pdf", &sample_pdf(&[(200, 200, 0)]));
     let doc = Document::open(&path).unwrap();
     // 2 倍：方块占 (144, 144) 到 (344, 344)，位图的第 0 行是页面顶部。
@@ -88,6 +100,9 @@ fn a_page_renders_at_the_requested_size_on_white() {
 
 #[test]
 fn broken_files_report_why() {
+    if !can_render() {
+        return;
+    }
     let path = write("broken.pdf", b"not a pdf");
     assert_eq!(
         Document::open(&path).err().as_deref(),
@@ -96,7 +111,6 @@ fn broken_files_report_why() {
     let _ = std::fs::remove_file(&path);
     assert!(is_pdf(Path::new("报告.PDF")));
     assert!(!is_pdf(Path::new("报告.pdfx")));
-    assert!(supported());
 }
 
 /// 管道和超过大小上限的文件不读入，说明原因。

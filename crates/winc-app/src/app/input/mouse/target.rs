@@ -290,7 +290,8 @@ impl App {
             Target::Scrollbar(bar, _) => Hover::Scrollbar(bar),
             Target::Minimap => Hover::Minimap,
             Target::Panel(hover) => hover,
-            Target::Search => SearchParts::new(l.search)
+            Target::Search => l
+                .search_parts()
                 .button_at(x, y)
                 .map_or(Hover::None, Hover::Search),
             Target::Splitter => Hover::Splitter,

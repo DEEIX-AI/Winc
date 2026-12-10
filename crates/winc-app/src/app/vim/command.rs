@@ -789,7 +789,7 @@ impl App {
         self.overlays.picker.input.set_text("");
         self.overlays.picker.selected = 0;
         self.overlays.picker.scroll = 0.0;
-        self.focus = Focus::Picker;
+        self.set_focus(Focus::Picker);
         self.picker_refresh();
         self.relayout();
         self.reset_blink();
@@ -864,7 +864,7 @@ impl App {
             }
             return;
         }
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.vim_feed(keys);
         if keys == ":" {
             self.edit_field(|field| field.insert("s/e/E/g"));

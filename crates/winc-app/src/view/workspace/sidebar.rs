@@ -646,10 +646,10 @@ fn draw_tree_entry(
         row_color(p, selected, focused, hovered)
     };
     if !selected && shows_current(app, entry) {
-        frame.rect_corners(pill.0, pill.1, p.current_file, clip);
+        frame.rect_clipped(pill.0, pill.1, p.current_file, clip);
     }
     if let Some(color) = background {
-        frame.rect_corners(pill.0, pill.1, color, clip);
+        frame.rect_clipped(pill.0, pill.1, color, clip);
     }
 
     let indent = row.x + 14.0 + shift;
@@ -836,12 +836,12 @@ fn draw_name_input(
     let (pill, radii) = tree_row_pill(row, false);
     if error.is_some() {
         let ring = radii.map(|r| r + 1.0);
-        frame.rect_corners(pill.inset(-1.0, -1.0), ring, p.error, row_clip);
+        frame.rect_clipped(pill.inset(-1.0, -1.0), ring, p.error, row_clip);
     }
     // 用悬停的浅色而不是选中色：重命名时文件名主干是选中的，选中色底上看不出文字的选区。
     // 先和侧栏底色混合成不透明的颜色，遮住底下的红线。
     let fill = super::panel::over(p.sidebar_bg, p.hover);
-    frame.rect_corners(pill, radii, fill, row_clip);
+    frame.rect_clipped(pill, radii, fill, row_clip);
 
     // 缩进和图标按普通行的位置放置，与上下相邻的条目对齐。
     let indent = row.x + 14.0 + shift;
@@ -1093,9 +1093,9 @@ fn draw_overflow_band(
     let focused = app.focus == Focus::Tree;
 
     // 底层先垫一层侧栏底色，再叠半透明的当前文件、选中色，使颜色与文件树中的那一段一致。
-    frame.rect_corners(rect, radii, p.sidebar_bg, clip);
+    frame.rect_clipped(rect, radii, p.sidebar_bg, clip);
     if !selected && shows_current(app, entry) {
-        frame.rect_corners(rect, radii, p.current_file, clip);
+        frame.rect_clipped(rect, radii, p.current_file, clip);
     }
 
     // 收回时与侧栏内的那一段用同一个底色，一起淡出，两段不割裂。
@@ -1104,7 +1104,7 @@ fn draw_overflow_band(
         None => row_color(p, selected, focused, true),
     };
     if let Some(color) = tint {
-        frame.rect_corners(rect, radii, color, clip);
+        frame.rect_clipped(rect, radii, color, clip);
     }
 
     let color = tree_entry_color(app, entry);

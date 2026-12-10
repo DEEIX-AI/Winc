@@ -235,7 +235,7 @@ impl App {
                 }
             }
             self.clear_log_compare();
-            self.focus = self.log_focus();
+            self.set_focus(self.log_focus());
             self.select_log_row(row);
             return true;
         }

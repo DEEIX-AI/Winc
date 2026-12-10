@@ -526,15 +526,15 @@ dependencies = [
 
 [[package]]
 name = "cpui-icons"
-version = "0.1.4"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fcf1f2b1813495e3b59b2f0a92f5004bd5a9e072d6591eb5b36a5039ff3cd671"
+checksum = "9b30192abe70ffd5f0fea03fe13b13be61fd63aab9ff8aa74e0f0b16cd83fe27"
 
 [[package]]
 name = "cpui-render"
-version = "0.1.4"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0fb06242112e4dd945b1ec8752e1b9fbd3a80f36d4f4481607daf9f371b4caa3"
+checksum = "ed5aadd704bcb0c08b2dfb1caef88f214a5d409433f13c32b27cbc8a002dff68"
 dependencies = [
  "fontconfig",
  "harfrust",
@@ -550,6 +550,7 @@ dependencies = [
  "objc2-quartz-core 0.3.2",
  "skrifa",
  "softbuffer",
+ "sys-locale",
  "unicode-bidi",
  "unicode-properties",
  "unicode-segmentation",

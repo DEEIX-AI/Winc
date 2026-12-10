@@ -253,8 +253,7 @@ pub enum Unsupported {
     Docx,
     /// EPUB 电子书：与 [`Unsupported::Docx`] 相同，显示转换成 Markdown 后排版的阅读视图。
     Epub,
-    /// PDF（只在能预览 PDF 的平台上，见 `winc_preview::pdf::supported`）：
-    /// 编辑区逐页显示，由界面读取和渲染。
+    /// PDF：编辑区逐页显示，由界面读取和渲染。
     Pdf,
     /// 二进制文件或不支持的文本编码，值为文件大小（字节）。
     Binary(u64),

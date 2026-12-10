@@ -182,9 +182,9 @@ pub(in crate::view) fn draw_result_overflow(app: &App, frame: &mut Frame<'_>) {
     let selected = app.panels.global.selected_row().map(|i| rows[i]) == Some(ResultRow::File(f));
     let focused = app.focus == Focus::Results;
     // 先垫一层侧栏底色，再叠半透明的悬停色，与列表里那一行的底色相同。
-    frame.rect_corners(band, radii, p.sidebar_bg, band);
+    frame.rect_clipped(band, radii, p.sidebar_bg, band);
     if let Some(color) = row_color(p, selected, focused, true) {
-        frame.rect_corners(band, radii, color, band);
+        frame.rect_clipped(band, radii, color, band);
     }
     let clip = Rect::new(band.x, row.y, band.w, row.h);
     let first = replace.unwrap_or(dismiss);
@@ -237,10 +237,10 @@ pub(in crate::view) fn draw_result_overflow_closing(app: &App, frame: &mut Frame
         let left = area.right() - SCROLLBAR_HIT;
         let rect = Rect::new(left, row.y + 1.0, right - left, row.h - 2.0);
         let radii = [0.0, RADIUS_ROW, RADIUS_ROW, 0.0];
-        frame.rect_corners(rect, radii, p.sidebar_bg, rect);
+        frame.rect_clipped(rect, radii, p.sidebar_bg, rect);
         let chosen = selected == Some(ResultRow::File(f));
         if let Some(color) = retracting_color(p, chosen, focused, view.progress) {
-            frame.rect_corners(rect, radii, color, rect);
+            frame.rect_clipped(rect, radii, color, rect);
         }
         let clip = Rect::new(rect.x, row.y, rect.w, row.h);
         draw_text(app, frame, (x, row), &text, clip);

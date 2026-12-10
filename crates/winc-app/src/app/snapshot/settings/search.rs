@@ -71,15 +71,10 @@ fn search_finds_settings_on_every_page() {
     );
     assert_eq!(titles, ["编辑器"]);
 
-    search(&mut app, "光标与编辑");
+    search(&mut app, "诊断与悬停");
     assert_eq!(
         listed(&app).0,
-        [
-            Setting::CursorStyle,
-            Setting::CursorBlinking,
-            Setting::SmoothCaret,
-            Setting::DragAndDrop,
-        ]
+        [Setting::InlineDiagnostics, Setting::HoverAbove]
     );
 
     // 页名也参与匹配：搜到该页的全部设置项，以及名称中含有页名的其他设置项。

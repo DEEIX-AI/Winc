@@ -108,6 +108,7 @@ impl Setting {
             | Setting::RenderLineEndings
             | Setting::ColorDecorators
             | Setting::InlineDiagnostics
+            | Setting::HoverAbove
             | Setting::HighlightActiveBracketPair
             | Setting::CursorBlinking
             | Setting::EditorLigatures
@@ -125,9 +126,11 @@ impl Setting {
             | Setting::Animations
             | Setting::SmoothScrolling
             | Setting::RemoteImages
+            | Setting::MarkdownFitTables
             | Setting::MarkdownLineNumbers
             | Setting::MarkdownStrictBreaks
             | Setting::MarkdownOutline
+            | Setting::MarkdownNumberHeadings
             | Setting::MarkdownDrag
             | Setting::MarkdownShortcuts
             | Setting::MarkdownFocus

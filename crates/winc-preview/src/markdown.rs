@@ -1478,6 +1478,7 @@ pub(crate) use html::named_entity;
 use syntax::{link_url, options};
 pub mod math;
 pub mod mermaid;
+pub mod numbers;
 pub mod paragraph;
 pub mod resize;
 mod sections;

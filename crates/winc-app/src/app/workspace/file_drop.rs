@@ -222,9 +222,10 @@ impl App {
             return;
         }
         ws.reveal(path);
+        let selected = ws.selected;
         self.panels.tree.motion = None;
-        self.focus = Focus::Tree;
-        if let Some(index) = ws.selected {
+        self.set_focus(Focus::Tree);
+        if let Some(index) = selected {
             self.scroll_tree_to(index, false);
         }
         self.relayout();

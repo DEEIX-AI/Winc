@@ -856,7 +856,7 @@ impl App {
             return;
         };
         self.editor.show_output(t!("format-install-title"), &text);
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.relayout();
         self.ensure_caret_visible();
         self.request_redraw();

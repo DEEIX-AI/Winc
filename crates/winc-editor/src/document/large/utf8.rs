@@ -62,6 +62,21 @@ pub(crate) fn char_count(bytes: &[u8]) -> u64 {
         .sum()
 }
 
+/// 从字节串开头数起至多 `max` 个字符，返回（这些字符所占的字节数，字符数）；字节串不足 `max` 个
+/// 字符时数完整个字节串。字符的计数规则同 [`char_count`]。
+///
+/// 只检查装得下 `max` 个字符的前缀（每个字符至多 4 字节），目标靠近开头时不必校验整块。
+pub(super) fn take_chars(bytes: &[u8], max: usize) -> (usize, usize) {
+    let window = &bytes[..bytes.len().min(max.saturating_mul(4))];
+    let chars = char_count(window) as usize;
+
+    if chars >= max {
+        (byte_of_char(window, max), max)
+    } else {
+        (window.len(), chars)
+    }
+}
+
 /// 返回第 `n` 个字符（从 0 起）在字节串中的字节偏移。
 ///
 /// 字符的计数规则同 [`char_count`]；`n` 超出字符总数时返回字节串的长度。

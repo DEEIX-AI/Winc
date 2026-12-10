@@ -176,7 +176,7 @@ impl Winc {
     /// 退出时记下其他窗口开着的目录（`State::others`），下次启动时各开一个窗口；当前窗口打开了
     /// 目录时由它自己记入 `State::last`，没有打开目录时记下其中的标签（`State::standalone`）。
     ///
-    /// 设置里关掉了「恢复上次的窗口」时不记。
+    /// 设置里关掉了「恢复上次的会话」时不记。
     pub(super) fn remember_windows(&mut self) {
         let Some(path) = self.template.as_ref().and_then(|t| t.state_path.clone()) else {
             return;

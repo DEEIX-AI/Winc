@@ -26,7 +26,7 @@ impl App {
             .filter
             .get_or_insert_with(TextField::default);
         field.select_all();
-        self.focus = Focus::TreeFilter;
+        self.set_focus(Focus::TreeFilter);
         self.relayout();
         self.request_redraw();
     }
@@ -40,7 +40,7 @@ impl App {
             ws.set_filter("");
         }
         if self.focus == Focus::TreeFilter {
-            self.focus = Focus::Tree;
+            self.set_focus(Focus::Tree);
         }
         self.relayout();
         if let Some(index) = self.editor.workspace.as_ref().and_then(|ws| ws.selected) {
@@ -115,7 +115,7 @@ impl App {
             }
             Key::Named(NamedKey::Escape) => self.close_tree_filter(),
             Key::Named(NamedKey::Enter | NamedKey::ArrowDown) => {
-                self.focus = Focus::Tree;
+                self.set_focus(Focus::Tree);
                 if let Some(ws) = &mut self.editor.workspace
                     && ws.selected.is_none()
                     && !ws.rows().is_empty()

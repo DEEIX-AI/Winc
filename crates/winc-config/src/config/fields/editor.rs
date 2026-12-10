@@ -198,6 +198,7 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("markUnsavedChanges", mark_unsaved_changes),
     bool_field!("renderLineEndings", render_line_endings),
     bool_field!("inlineDiagnostics", inline_diagnostics),
+    bool_field!("hoverAbove", hover_above),
     bool_field!("colorDecorators", color_decorators),
     Field {
         key: "bracketPairGuides",

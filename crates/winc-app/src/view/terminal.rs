@@ -675,8 +675,10 @@ fn draw_sticky(
             draw_outcome(app, frame, block, line, row, clip);
         }
         None => {
+            // 命令行还没取到时用块里记的命令，字体与取到后的一行相同，不在两者之间跳变。
             let text = format!("$ {}", block.text);
-            ui_text(frame, app, grid.x, row, &text, p.text_muted, clip);
+            let font = Font::new(crate::theme::TERMINAL_FONT, app.fonts.terminal);
+            frame.text(font, (grid.x, baseline), &text, p.text_muted, clip);
         }
     }
 }

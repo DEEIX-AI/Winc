@@ -185,7 +185,7 @@ impl App {
             .set_text(seed.as_deref().unwrap_or_default());
         self.overlays.picker.selected = 0;
         self.overlays.picker.scroll = 0.0;
-        self.focus = Focus::Picker;
+        self.set_focus(Focus::Picker);
         self.picker_refresh();
         self.relayout();
         self.reset_blink();
@@ -237,7 +237,7 @@ impl App {
         }
 
         if self.focus == Focus::Picker {
-            self.focus = if form { Focus::Dialog } else { Focus::Editor };
+            self.set_focus(if form { Focus::Dialog } else { Focus::Editor });
         }
         if form {
             self.pointer.drag = crate::app::Drag::None;
@@ -773,7 +773,7 @@ impl App {
             (None, Some(goto)) if self.editor.active.is_some() => {
                 self.end_goto_preview(true);
                 self.close_picker();
-                self.focus = Focus::Editor;
+                self.set_focus(Focus::Editor);
                 self.go_to_target(goto);
             }
             (None, _) => return,

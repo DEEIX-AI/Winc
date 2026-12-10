@@ -2,6 +2,9 @@
 //!
 //! 书签按文件保存：关闭标签、退出程序后再次打开该文件，书签仍然存在；
 //! 一个工作区目录的书签随该目录的现场保存。数据结构见 `winc_editor::bookmarks`。
+//! 列出书签时列出整个工作区的书签，包括未打开的文件，切换、跳转和清除只作用于当前文档。
+
+use std::hash::{Hash, Hasher};
 
 use winc_i18n::t;
 
@@ -66,16 +69,17 @@ impl App {
         }
     }
 
-    /// 在快速打开的卡片中列出当前文档的书签（`⌥⌘L`）。
+    /// 在位置浮窗中列出整个工作区的书签（`⌥⌘L`），当前文档的书签在前（见
+    /// [`App::bookmark_places`]）。
     ///
-    /// 输入内容可筛选，回车跳转到选中的书签所在行；没有书签时在状态栏提示。
+    /// 输入内容可筛选，回车打开选中的书签所在的文件并跳转到该行。哪里都没有书签时在状态栏提示。
     pub(in crate::app) fn list_bookmarks(&mut self) {
         let Some(doc) = self.editor.active() else {
             return;
         };
-        let items = bookmark_places(doc);
+        let items = self.bookmark_places(Some(doc.id));
         if items.is_empty() {
-            self.flash(t!("editor-bookmark-none"));
+            self.flash(t!("editor-bookmark-none-workspace"));
             return;
         }
 
@@ -97,19 +101,103 @@ impl App {
         self.flash(t!("editor-bookmark-cleared", count = count));
         self.request_redraw();
     }
-}
 
-/// 返回文档 `doc` 的各个书签，按行号排列，供位置浮窗和辅助栏列出。
-pub(in crate::app) fn bookmark_places(doc: &winc_editor::Document) -> Vec<Place> {
-    (doc.bookmark_lines().iter())
-        .map(|&line| Place {
-            path: doc.path.clone().unwrap_or_default(),
-            relative: doc.name().into_owned(),
-            line,
-            col: None,
-            protocol_range: None,
-            preview: doc.bookmark_preview(line),
-            marks: Vec::new(),
-        })
-        .collect()
+    /// 返回整个工作区的书签，供位置浮窗和辅助栏列出。
+    ///
+    /// 包括本窗口中各个已打开文档的书签（按当前的行号）和本工作区中未打开的文件保存在现场里的
+    /// 书签（[`winc_editor::Editor::bookmarks`]），不读取文件。文档 `first` 的书签排在最前，
+    /// 其余按路径排列，同一文件内按行号排列。未命名的文档只在它是 `first` 时列出，其条目的路径
+    /// 为空。没有读入文字的文件，条目没有预览。
+    pub(in crate::app) fn bookmark_places(&self, first: Option<DocumentId>) -> Vec<Place> {
+        let mut all = self.editor.all_bookmarks();
+        let mut places = Vec::new();
+        if let Some(doc) = first.and_then(|id| self.editor.document(id)) {
+            match &doc.path {
+                Some(path) => {
+                    if let Some(marks) = all.remove(path) {
+                        self.push_bookmarks(&mut places, path, marks.lines());
+                    }
+                }
+                None => places.extend(doc.bookmark_lines().iter().map(|&line| Place {
+                    path: PathBuf::new(),
+                    relative: doc.name().into_owned(),
+                    line,
+                    col: None,
+                    protocol_range: None,
+                    preview: doc.bookmark_preview(line),
+                    marks: Vec::new(),
+                })),
+            }
+        }
+        for (path, marks) in &all {
+            self.push_bookmarks(&mut places, path, marks.lines());
+        }
+        places
+    }
+
+    /// 把文件 `path` 中第 `lines` 各行的书签加入 `places`。文件已打开且读入了文字时取该行作为
+    /// 预览，否则预览为空。
+    fn push_bookmarks(&self, places: &mut Vec<Place>, path: &Path, lines: &[usize]) {
+        let relative = match self.editor.workspace.as_ref() {
+            Some(workspace) => workspace.labelled_path(path),
+            None => winc_editor::display_name(path).into_owned(),
+        };
+        let doc = (self.editor.documents.iter()).find(|doc| {
+            doc.path.as_deref() == Some(path) && doc.unsupported.is_none() && !doc.is_pending()
+        });
+        places.extend(lines.iter().map(|&line| {
+            Place {
+                path: path.to_path_buf(),
+                relative: relative.clone(),
+                line,
+                col: None,
+                protocol_range: None,
+                preview: doc
+                    .map(|doc| doc.bookmark_preview(line))
+                    .unwrap_or_default(),
+                marks: Vec::new(),
+            }
+        }));
+    }
+
+    /// 返回整个工作区书签的摘要：书签增删、移动，或有书签的已打开文档修改了文字（预览随之改变）
+    /// 之后，摘要不同。辅助栏据此判断是否重新列出，每次唤醒时调用，因此不分配内存。
+    pub(in crate::app) fn bookmarks_digest(&self) -> u64 {
+        let mut hasher = std::hash::DefaultHasher::new();
+        for (path, marks) in &self.editor.bookmarks {
+            path.hash(&mut hasher);
+            marks.lines().hash(&mut hasher);
+        }
+        for doc in &self.editor.documents {
+            if doc.bookmark_lines().is_empty() {
+                continue;
+            }
+            doc.id.hash(&mut hasher);
+            doc.revision.hash(&mut hasher);
+            doc.path.hash(&mut hasher);
+            doc.bookmark_lines().hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    /// 打开书签所在的文件 `path`（已打开时切换过去）并跳转到第 `line` 行（从 0 起），不选中
+    /// 文字。路径为空的是未命名文档 `first` 的书签，在该文档中跳转。
+    ///
+    /// 未打开的文件在保存书签之后可能变短，行号超出末尾时停在最后一行。
+    pub(in crate::app) fn open_bookmark(
+        &mut self,
+        first: Option<DocumentId>,
+        path: &Path,
+        line: usize,
+    ) {
+        if !path.as_os_str().is_empty() {
+            self.open_path_then(path, move |app| app.jump_to(line, 0, 0));
+            return;
+        }
+        let Some(index) = first.and_then(|id| self.editor.index_of(id)) else {
+            return;
+        };
+        self.activate_tab(index);
+        self.jump_to(line, 0, 0);
+    }
 }

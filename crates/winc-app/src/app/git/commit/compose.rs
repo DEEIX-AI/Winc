@@ -222,7 +222,7 @@ impl App {
         };
         self.git.commit.message.set_text(&message);
         self.git.commit.message.set_caret(message.len(), false);
-        self.focus = Focus::CommitMessage;
+        self.set_focus(Focus::CommitMessage);
     }
 
     /// 选了第 `i` 个共同作者：在信息末尾加一行 `Co-authored-by`，已经有这一行时不重复加。
@@ -236,7 +236,7 @@ impl App {
         // 还没写首行时光标留在首行，继续写。
         let caret = if subject_end == 0 { 0 } else { message.len() };
         self.git.commit.message.set_caret(caret, false);
-        self.focus = Focus::CommitMessage;
+        self.set_focus(Focus::CommitMessage);
     }
 }
 

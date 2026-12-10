@@ -1151,7 +1151,7 @@ impl App {
         self.preview.markdown.drag.gutter = None;
         self.preview.markdown.drag.dismissed_at = None;
         self.preview.markdown.selection = None;
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.pointer.drag = Drag::MarkdownBlock;
         self.request_redraw();
     }

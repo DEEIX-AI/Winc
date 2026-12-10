@@ -126,7 +126,7 @@ impl App {
             self.close_terminal_find();
             return;
         }
-        self.focus = Focus::TerminalFind;
+        self.set_focus(Focus::TerminalFind);
         let Some(options) = self.terminal.find.as_mut().map(|find| &mut find.options) else {
             return;
         };
@@ -171,7 +171,7 @@ impl App {
         if let Some(find) = &mut t.find {
             find.field.select_all();
         }
-        self.focus = Focus::TerminalFind;
+        self.set_focus(Focus::TerminalFind);
         self.terminal_find_changed();
         self.request_redraw();
     }
@@ -183,7 +183,7 @@ impl App {
         self.terminal
             .requests
             .retain(|r| r.2 != super::Request::Find);
-        self.focus = Focus::Terminal;
+        self.set_focus(Focus::Terminal);
         self.request_redraw();
     }
 

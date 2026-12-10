@@ -292,8 +292,8 @@ fn clearing_a_custom_primary_keeps_the_other_servers() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 验证「编辑服务器设置…」：按找到的程序命名，在配置文件中写入空的一项，打开配置文件并选中
-/// 这一项的名字。
+/// 验证「编辑服务器设置…」：按找到的程序命名，在配置文件中写入只含空 `settings` 的一项，打开
+/// 配置文件并把光标放在 `settings` 的 `{}` 之间。
 #[test]
 fn lsp_server_settings_open_in_the_settings_file() {
     let (mut app, dir, _) = lsp_settings_app("lsp-settings-edit", &[("my-ls", "exit 0")]);
@@ -312,6 +312,10 @@ fn lsp_server_settings_open_in_the_settings_file() {
     assert_eq!(doc.path.as_deref(), Some(path.as_path()));
     let (from, to) = (doc.selection.from(), doc.selection.to());
     let rope = doc.text().rope().unwrap();
-    assert_eq!(rope.slice(from..to).to_string(), "\"my-ls\"");
+    assert_eq!(from, to);
+    assert_eq!(
+        rope.slice(from - 13..from + 1).to_string(),
+        "\"settings\": {}"
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }

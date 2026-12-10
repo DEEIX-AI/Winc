@@ -55,6 +55,8 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
     let headings = matches!(suggest.hits.first(), Some(Hit::Heading(..)));
     let language = matches!(suggest.hits.first(), Some(Hit::LanguageServer(_)));
     let (size, small) = (app.fonts.ui, app.fonts.ui_small);
+    // 语言服务器的候选是代码里的名称和类型，用编辑区字体；文件、标题、命令是界面文字。
+    let font: fn(f32) -> Font = if language { Font::mono } else { Font::ui };
     let text_x = ROW_INSET + PAD + ICON + ICON_GAP;
     let widest = (suggest.hits.iter().skip(list_offset))
         .map(|hit| {
@@ -62,13 +64,13 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
             let dir = if dir.is_empty() {
                 0.0
             } else {
-                DIR_GAP + frame.measure(Font::ui(small), &dir)
+                DIR_GAP + frame.measure(font(small), &dir)
             };
             let suffix = match suffix {
                 "" => 0.0,
-                suffix => frame.measure(Font::ui(size), suffix),
+                suffix => frame.measure(font(size), suffix),
             };
-            frame.measure(Font::ui(size), &name) + suffix + dir
+            frame.measure(font(size), &name) + suffix + dir
         })
         .fold(0.0, f32::max);
     let area = app.layout.editor;
@@ -217,22 +219,26 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
         }
         let x = row.x + text_x;
         let right = band.right() - PAD;
-        let shown_name = ellipsize(frame, &name, size, (right - x).max(0.0));
-        let mut end = ui_text(frame, app_ref, x, row, &shown_name, ink, clip);
+        let draw = |frame: &mut Frame<'_>, x, size, text: &str, color| match language {
+            true => mono_label(frame, app_ref, size, (x, row), text, color, clip),
+            false => label(frame, app_ref, size, (x, row), text, color, clip),
+        };
+        let shown_name = fit_with(frame, &name, size, font, (right - x).max(0.0), true);
+        let mut end = draw(frame, x, size, &shown_name, ink);
         if !suffix.is_empty() && right - end > MIN_DETAIL {
-            let suffix = ellipsize(frame, suffix, size, right - end);
-            end = ui_text(frame, app_ref, end, row, &suffix, dim, clip);
+            let suffix = fit_with(frame, suffix, size, font, right - end, true);
+            end = draw(frame, end, size, &suffix, dim);
         }
         let room = right - end - DIR_GAP;
         if !dir.is_empty() && room > MIN_DETAIL {
-            let dir = ellipsize(frame, &dir, small, room);
+            let dir = fit_with(frame, &dir, small, font, room, true);
             // 候选的类型靠右对齐。
-            let width = frame.measure(Font::ui(small), &dir);
+            let width = frame.measure(font(small), &dir);
             let at = match commands || language {
                 true => right - width,
                 false => end + DIR_GAP,
             };
-            ui_text_small(frame, app_ref, at, row, &dir, dim, clip);
+            draw(frame, at, small, &dir, dim);
         }
         hits.push((row, i));
     }

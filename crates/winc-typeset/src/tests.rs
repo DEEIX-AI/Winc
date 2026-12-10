@@ -57,6 +57,7 @@ fn lay_in(
             repeat: 0,
             toggles: HashMap::new(),
             bleed,
+            heading_number: None,
         };
         let env = Env {
             color: TEXT,

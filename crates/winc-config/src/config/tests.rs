@@ -546,6 +546,7 @@ fn round_trips_through_json() {
         editor_rulers: vec![80, 120],
         render_line_endings: Some(true),
         inline_diagnostics: Some(true),
+        hover_above: Some(true),
         color_decorators: Some(false),
         cursor_style: Some(CursorStyle::Underline),
         cursor_blinking: Some(false),
@@ -604,12 +605,14 @@ fn round_trips_through_json() {
         language: Some(LocaleChoice::Fixed(winc_i18n::Locale::EnUs)),
         markdown_remote_images: Some(false),
         markdown_text_width: Some(TextWidth::Wide),
+        markdown_fit_tables: Some(true),
         split_preview_position: Some(SplitPosition::Top),
         markdown_font: Some("LXGW Neo XiHei".to_string()),
         markdown_size: Some(14.0),
         markdown_line_numbers: Some(false),
         markdown_strict_breaks: Some(true),
         markdown_outline: Some(false),
+        markdown_number_headings: Some(true),
         markdown_drag: Some(true),
         markdown_shortcuts: Some(false),
         markdown_focus: Some(true),
@@ -707,6 +710,11 @@ fn round_trips_through_json() {
                     shell: Some("/bin/zsh".to_owned()),
                     env: BTreeMap::from([("PATH".to_owned(), "/opt/x/bin:$PATH".to_owned())]),
                     server_dir: Some("/scratch/winc".to_owned()),
+                    forward_ports: vec![ForwardPort {
+                        host: "db.internal".to_owned(),
+                        port: 5432,
+                        local: Some(15432),
+                    }],
                 },
             ),
             ("devbox".to_owned(), RemoteHost::default()),
@@ -1368,4 +1376,32 @@ fn remote_hosts_report_each_mistake_and_keep_the_rest() {
     assert_eq!(host.shell.as_deref(), Some("/bin/zsh"));
     assert_eq!(host.env.keys().collect::<Vec<_>>(), ["JAVA_HOME"]);
     assert_eq!(config.remote_hosts.len(), 1);
+}
+
+/// 转发的端口写法：端口、主机加端口、方括号中的 IPv6 地址；不合法的写法认不出，且不能含可以
+/// 改变 `-L` 参数的字符。
+#[test]
+fn forwarded_ports_are_parsed_from_their_remote_side() {
+    let parsed = |text: &str| ForwardPort::parse(text).map(|p| (p.host, p.port));
+    assert_eq!(parsed("5173"), Some(("localhost".into(), 5173)));
+    assert_eq!(
+        parsed(" db.internal:5432 "),
+        Some(("db.internal".into(), 5432))
+    );
+    assert_eq!(parsed("[::1]:80"), Some(("::1".into(), 80)));
+    for bad in [
+        "",
+        "0",
+        "65536",
+        "::1:80",
+        "a b:1",
+        "a/b:1",
+        "me@host:1",
+        "host:",
+        ":80",
+    ] {
+        assert_eq!(parsed(bad), None, "{bad:?}");
+    }
+    assert_eq!(ForwardPort::parse("[::1]:80").unwrap().remote(), "[::1]:80");
+    assert_eq!(ForwardPort::parse("localhost:80").unwrap().remote(), "80");
 }

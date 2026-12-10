@@ -92,13 +92,13 @@ impl App {
     /// 处理对行号栏中第 `line` 行（从 0 起）箭头的点击：切换该行的折叠状态。
     pub(in crate::app) fn click_fold(&mut self, line: usize) {
         let tab_width = self.editor.active_tab_width();
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.keep_top_line(|doc| doc.toggle_fold_at(line, tab_width));
     }
 
     /// 处理对已折叠行末尾 `⋯` 的点击：展开第 `line` 行（从 0 起）的折叠块。
     pub(in crate::app) fn click_folded(&mut self, line: usize) {
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.keep_top_line(|doc| doc.unfold_at(line));
     }
 

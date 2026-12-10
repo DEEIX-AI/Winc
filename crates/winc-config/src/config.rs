@@ -17,7 +17,8 @@ use fields::*;
 use winc_i18n::{LocaleChoice, t};
 
 pub use auto_pairs::{AutoPair, AutoPairs};
-pub use remote_host::RemoteHost;
+pub use fields::set_settings_sections;
+pub use remote_host::{ForwardPort, RemoteHost};
 pub use transfer::{Imported, export_config, import_config};
 
 /// [`Config::format_commands`]、[`Config::fix_commands`] 中表示这种语言不用工具的值，配置文件中
@@ -166,6 +167,8 @@ pub struct Config {
     pub render_line_endings: Option<bool>,
     /// 在错误和警告所在行的行尾显示说明，并为该行铺一层浅色，默认为否。
     pub inline_diagnostics: Option<bool>,
+    /// 悬停说明和诊断卡片优先放在所在行的上方，上方放不下时放在下方，默认为否。
+    pub hover_above: Option<bool>,
     /// 在颜色字面量（`#rrggbb`、`rgb()`、`hsl()` 等）之前显示该颜色的色块，默认为是。
     pub color_decorators: Option<bool>,
     /// 显示长行参考线的列：每一项 N 在第 N 列之后（距行首 N 个字符宽处）画一条竖线；为空时不显示。
@@ -211,6 +214,9 @@ pub struct Config {
     pub markdown_remote_images: Option<bool>,
     /// Markdown 预览正文的最大宽度，默认为 [`TextWidth::Standard`]。
     pub markdown_text_width: Option<TextWidth>,
+    /// Markdown 预览中比正文宽的表格是否限制在正文宽度以内，默认为否：占用两侧留白。为是时
+    /// 单元格在正文宽度内折行，仍放不下的列在表格内横向滚动。
+    pub markdown_fit_tables: Option<bool>,
     /// 分栏时预览的位置。配置中写作 `markdown.splitPreviewPosition`，取值为 `right`、
     /// `left`、`bottom` 或 `top`，默认为右侧。
     pub split_preview_position: Option<SplitPosition>,
@@ -229,6 +235,9 @@ pub struct Config {
     /// Markdown 预览左侧是否显示标题目录（每个标题一条横线，鼠标停留时展开为标题列表），默认
     /// 为是。
     pub markdown_outline: Option<bool>,
+    /// Markdown 预览是否为标题显示层级编号（1、1.1、1.1.1），默认为否：标题、标题目录和
+    /// `[TOC]` 目录中显示，原文不变。
+    pub markdown_number_headings: Option<bool>,
     /// Markdown 预览是否允许拖动块和列表项调整顺序，默认为否。
     pub markdown_drag: Option<bool>,
     /// Markdown 文件的源代码是否也使用写作快捷键（标题、列表、链接等），默认为是；可编辑的

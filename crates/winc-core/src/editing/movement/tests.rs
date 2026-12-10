@@ -164,3 +164,19 @@ fn bracket_scans_count_empty_lines() {
     assert_eq!(matching_bracket(&text, end + 1, 50), None);
     assert_eq!(matching_bracket(&text, 0, 300), Some((0, end)));
 }
+
+/// 按段落移动：先离开出发行，经过有文字的行，停在下一个空白行（含只有空白的行）的行首；
+/// 没有时移到文本的开头或末尾；折叠起来的行整体越过。
+#[test]
+fn paragraph_edges_stop_at_blank_lines() {
+    let text = Rope::from_str("a\nb\n\nc\n  \nd");
+    let edge = |pos, forward| paragraph_edge(&text, pos, forward, |_| None);
+    assert_eq!(edge(0, true), 4);
+    assert_eq!(edge(4, true), 7);
+    assert_eq!(edge(10, true), 11);
+    assert_eq!(edge(10, false), 7);
+    assert_eq!(edge(0, false), 0);
+
+    let folded = |line: usize| (2..=4).contains(&line).then_some((2, 4));
+    assert_eq!(paragraph_edge(&text, 0, true, folded), 11);
+}

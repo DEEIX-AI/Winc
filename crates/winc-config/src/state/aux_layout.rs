@@ -13,7 +13,7 @@ pub struct AuxSession {
     pub tabs: Vec<(AuxKind, bool)>,
     /// 「搜索」标签的查询和选项；没有这个标签时为 `None`。
     pub search: Option<AuxSearch>,
-    /// 书签标签列出的是哪个文件的书签；没有这个标签时为 `None`。
+    /// 书签标签中哪个文件的书签排在最前，没有这个标签或没有这样的文件时为 `None`。
     pub bookmarks: Option<PathBuf>,
     /// 下方的辅助栏。
     pub bottom: AuxPanel,
@@ -128,8 +128,8 @@ pub(super) fn aux_json(aux: &AuxSession) -> Json {
     Json::object(fields)
 }
 
-/// 读出现场 `s` 中的辅助栏；没有记录时为 `None`。认不出的标签跳过；没有记下查询或文件的「搜索」
-/// 和书签标签一并跳过。
+/// 读出现场 `s` 中的辅助栏，没有记录时为 `None`。认不出的标签跳过，没有记下查询的「搜索」标签
+/// 一并跳过。
 pub(super) fn read_aux(s: &BTreeMap<String, Json>) -> Option<AuxSession> {
     let a = s.get("aux").and_then(Json::as_object)?;
     let flag =
@@ -181,7 +181,7 @@ pub(super) fn read_aux(s: &BTreeMap<String, Json>) -> Option<AuxSession> {
         .filter(|&(kind, _)| match kind {
             AuxKind::Outline => false,
             AuxKind::Search => search.is_some(),
-            AuxKind::Bookmarks => bookmarks.is_some(),
+            AuxKind::Bookmarks => true,
         })
         .collect();
     Some(AuxSession {

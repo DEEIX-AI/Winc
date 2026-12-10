@@ -90,7 +90,7 @@ impl App {
         let rebasing = status.operation == Some(Operation::Rebase);
         if self.git.commit.message_unwritten() && !rebasing {
             self.flash(t!("git-commit-message-required"));
-            self.focus = Focus::CommitMessage;
+            self.set_focus(Focus::CommitMessage);
             return;
         }
         let checked: Vec<PathBuf> = (self.git.commit.picked_entries(status))

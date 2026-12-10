@@ -8,6 +8,7 @@
 //! 图标以左上角定位，具体见各函数的参数说明。
 
 mod files;
+mod place;
 mod search;
 mod settings;
 mod symbols;
@@ -263,14 +264,39 @@ fn grid(extent: f32) -> f32 {
 
 /// 返回图标 `icon` 的笔画：网格中心在 `(cx, cy)`，网格边长为 `size` 逻辑像素，绕中心顺时针转过
 /// `angle` 弧度。
-fn shape(icon: Icon, (cx, cy): (f32, f32), size: f32, angle: f32) -> Strokes<40> {
-    let unit = size / cpui_icons::GRID;
+///
+/// 未转动的图标按 [`place::placement`] 摆放：网格左上角先落到物理像素上，再按笔宽 `width`（逻辑
+/// 像素）与屏幕缩放 `scale` 微调位置和大小，使横线与竖线落在整数物理像素上。转动中的图标不再有
+/// 与像素对齐的直线，按原位绘制。
+fn shape(
+    icon: Icon,
+    (cx, cy): (f32, f32),
+    size: f32,
+    angle: f32,
+    width: f32,
+    scale: f32,
+) -> Strokes<40> {
+    let (mut unit, mut origin) = (size / cpui_icons::GRID, (cx - size / 2.0, cy - size / 2.0));
+    if angle == 0.0 {
+        let place = place::placement(&icon.shapes(), size * scale, width * scale);
+        // 网格左上角取整到物理像素，微调量以物理像素计。
+        let corner = |v: f32, by: f32| ((v * scale).round() + by) / scale;
+        origin = (
+            corner(origin.0, place.offset.0),
+            corner(origin.1, place.offset.1),
+        );
+        unit *= place.scale;
+    }
     let half = cpui_icons::GRID / 2.0;
     let (sin, cos) = angle.sin_cos();
-    // 屏幕坐标的 `y` 轴向下，该旋转在屏幕上表现为顺时针。
+    // 转动绕图标的中心；屏幕坐标的 `y` 轴向下，该旋转在屏幕上表现为顺时针。
+    let center = (origin.0 + half * unit, origin.1 + half * unit);
     let at = |(x, y): (f32, f32)| {
         let (dx, dy) = ((x - half) * unit, (y - half) * unit);
-        (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos)
+        (
+            center.0 + dx * cos - dy * sin,
+            center.1 + dx * sin + dy * cos,
+        )
     };
     let mut out = Strokes::new();
     for part in &icon.shapes() {
@@ -323,7 +349,7 @@ fn draw_turned(
     color: Color,
     clip: Rect,
 ) {
-    let strokes = shape(icon, center, grid(extent), angle);
+    let strokes = shape(icon, center, grid(extent), angle, width, frame.scale());
     frame.stroke(strokes.as_slice(), width, color, clip);
 }
 
@@ -810,7 +836,7 @@ pub fn bookmark(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip:
     let (w, h, notch) = (7.0, 11.0, 3.0);
     let (x, y) = (cx - w / 2.0, cy - h / 2.0);
     let tail = (w - 2.0) / 2.0;
-    frame.rect_corners(
+    frame.rect_clipped(
         Rect::new(x, y, w, h - notch),
         [1.5, 1.5, 0.0, 0.0],
         color,
@@ -831,7 +857,7 @@ pub fn bookmark(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip:
 pub fn pin(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
     // 实心的图钉，和行号栏的书签一致，因此不用图标集。
     let head = Rect::new(cx - 2.5, cy - 6.0, 5.0, 5.0);
-    frame.rect_corners(head, [1.5, 1.5, 0.0, 0.0], color, clip);
+    frame.rect_clipped(head, [1.5, 1.5, 0.0, 0.0], color, clip);
     frame.rect_clipped(Rect::new(cx - 4.5, cy - 1.0, 9.0, 1.5), 0.75, color, clip);
     frame.rect_clipped(Rect::new(cx - 0.6, cy + 0.5, 1.2, 5.5), 0.6, color, clip);
 }

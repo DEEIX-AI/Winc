@@ -7,9 +7,10 @@
 
 use std::collections::HashSet;
 
+use winc_config::{Json, LspServer};
 use winc_core::Lines;
 use winc_editor::shell::{LspCheck, VersionCheck};
-use winc_lsp::{SERVERS, Server};
+use winc_lsp::{SERVERS, Server, settings_section};
 use winc_syntax::Language;
 
 use crate::app::Focus;
@@ -408,8 +409,11 @@ impl App {
         })
     }
 
-    /// 在配置文件中编辑语言 `id` 第 `slot` 个服务器的设置：还没有这一项时先写入一个空的，再打开
-    /// 配置文件，选中这个服务器的名字。
+    /// 在配置文件中编辑语言 `id` 第 `slot` 个服务器的设置，再打开配置文件。
+    ///
+    /// 已有这一项时选中这个服务器的名字。还没有时先写入只含 `settings` 的一项：内置服务器有
+    /// 设置节（[`Server::section`]）时写成 `{"settings": {"<设置节>": {}}}`，否则写成
+    /// `{"settings": {}}`，光标放在最内层的 `{}` 之间，可以直接填写服务器的选项。
     fn settings_edit_lsp_server(&mut self, id: &'static str, slot: usize) {
         let (Some(name), Some(path)) = (
             self.lsp_server_name(id, slot),
@@ -417,10 +421,19 @@ impl App {
         ) else {
             return;
         };
-        if !self.config.lsp_servers.contains_key(&name) {
-            self.config
-                .lsp_servers
-                .insert(name.clone(), Default::default());
+        let section = settings_section(&name);
+        let created = !self.config.lsp_servers.contains_key(&name);
+        if created {
+            let empty = || Json::Object(Default::default());
+            let settings = match section {
+                Some(section) => Json::object([(section, empty())]),
+                None => empty(),
+            };
+            let server = LspServer {
+                settings: Some(settings),
+                ..Default::default()
+            };
+            self.config.lsp_servers.insert(name.clone(), server);
             self.save_config();
         }
         self.close_settings();
@@ -430,13 +443,25 @@ impl App {
             };
             let text = doc.text().substring(0, doc.text().end_pos());
             let key = format!("\"{name}\"");
-            let found = ["\"lsp\"", "\"servers\"", key.as_str()]
-                .iter()
+            let section = section.map(|section| format!("\"{section}\""));
+            let mut words = vec!["\"lsp\"", "\"servers\"", key.as_str()];
+            if created {
+                words.push("\"settings\"");
+                words.extend(section.as_deref());
+                words.push("{");
+            }
+            let found = (words.iter())
                 .try_fold(0, |from, word| text[from..].find(word).map(|at| from + at));
             if let Some(at) = found {
+                // 新写入的一项把光标放在 `{` 之后，已有的一项选中服务器的名字。
+                let (at, len) = if created {
+                    (at + 1, 0)
+                } else {
+                    (at, key.chars().count())
+                };
                 let start = text[..at].chars().count();
                 let (line, col) = doc.text().pos_to_line_col(start);
-                app.go_to(line, col, key.chars().count());
+                app.go_to(line, col, len);
             }
         });
     }
@@ -464,7 +489,7 @@ impl App {
         self.settings.editing = None;
         self.settings.editing_original = None;
         self.settings.error = None;
-        self.focus = Focus::Settings;
+        self.set_focus(Focus::Settings);
         let default = self.lsp_default_server(id).map(Server::command_line);
         let mut list = match self.lsp_commands_for(id) {
             Some(list) => list.clone(),
@@ -567,7 +592,7 @@ impl App {
         let fallback = self.lsp_fallback(id, default);
         self.write_lsp_commands(id, (Some(&rest) != fallback.as_ref()).then_some(rest));
         self.settings.selected = Setting::LspCommand(id, 0);
-        self.focus = Focus::Settings;
+        self.set_focus(Focus::Settings);
         self.refresh_lsp_rows();
         // 已打开的这种语言的文件随即与不再使用的服务器解除关联。
         self.lsp_documents_changed();
@@ -589,7 +614,7 @@ impl App {
                 Setting::LspCommand(next, slot)
             });
         self.settings_forget_row(Setting::LspCommand(id, 0));
-        self.focus = Focus::Settings;
+        self.set_focus(Focus::Settings);
         self.refresh_lsp_rows();
         let max = self.settings_layout().max_scroll();
         self.settings.scroll = self.settings.scroll.min(max);
@@ -640,7 +665,7 @@ impl App {
         }
         (self.settings.listed.lsp).retain(|&(row, slot)| row != id || slot < kept);
         self.settings.selected = Setting::LspCommand(id, 0);
-        self.focus = Focus::Settings;
+        self.set_focus(Focus::Settings);
         self.refresh_lsp_rows();
         self.lsp_documents_changed();
         self.request_redraw();

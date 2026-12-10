@@ -87,7 +87,7 @@ impl App {
         md.goal = None;
         md.line_end = None;
         md.slide = true;
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.set_hover(Hover::None);
         if self.markdown_live() {
             self.preview.markdown.focused = true;

@@ -116,7 +116,7 @@ preview-epub-chapter-damaged = 无法读取「{ $name }」：文件已损坏
 
 ## PDF 预览
 
-preview-pdf-unsupported = 当前系统不支持预览 PDF
+preview-pdf-needs-poppler = 安装 poppler-utils 后才能预览 PDF
 preview-pdf-invalid = 不是有效的 PDF 文件
 preview-pdf-zoom = PDF 缩放 { $zoom }%
 preview-pdf-page = 第 { $page } / { $total } 页

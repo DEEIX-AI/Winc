@@ -1,8 +1,9 @@
 //! 窗口里画出来的提示框（没有系统提示框时，见 `app/lifecycle/alert.rs`）：窗口上铺一层遮罩，
 //! 中间一张卡片，上面是主句和说明，下面左边是「不再询问」这样的勾选框，右边一排按钮。
-//! 第一个按钮是默认按钮（↩），排在最右边、铺强调色；危险操作的按钮文字用错误色。卡片的宽度、
-//! 内边距，按钮和勾选框的样式，以及出现、消失时连同遮罩一起淡入淡出，都与功能对话框
-//! （`view/dialog.rs`）相同。各部分的位置记回提示框，悬停和点击按它判断。
+//! 第一个按钮是默认按钮（↩），排在最右边、铺强调色；危险操作的按钮文字用错误色。一行放不下
+//! 按钮时先把卡片略微加宽，还不够再改为纵向排列，每个按钮占满内容区的宽度，默认按钮在最上面，
+//! 过长的按钮文字截短。卡片的内边距，按钮和勾选框的样式，以及出现、消失时连同遮罩一起淡入淡出，
+//! 都与功能对话框（`view/dialog.rs`）相同。各部分的位置记回提示框，悬停和点击按它判断。
 
 use super::*;
 use crate::app::{AlertPart, AlertParts, InAppAlert};
@@ -17,6 +18,8 @@ const BUTTON_GAP: f32 = 8.0;
 const LINE: f32 = 20.0;
 /// 卡片的最小宽度（逻辑像素）；内容更宽时加宽，最宽与功能对话框相同（`DIALOG_W`）。
 const MIN_W: f32 = 320.0;
+/// 为放下一行按钮，卡片最多加宽到的宽度（逻辑像素）。
+const WIDE_W: f32 = 560.0;
 
 /// 绘制窗口内的提示框（打开着时），并把各部分的位置记回提示框；关闭后淡出期间绘制最后一帧。
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
@@ -33,11 +36,17 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     let p = &*app.palette;
     let window = app.layout.window;
     let (size, small) = (app.fonts.ui, app.fonts.ui_small);
-    let width = (natural_width(frame, (size, small), alert) + 2.0 * PAD)
-        .clamp(MIN_W, DIALOG_W)
-        .min(window.w - 32.0)
-        .max(160.0)
-        .round();
+    let (buttons, checkbox) = row_widths(frame, size, alert);
+    // 一行按钮比 `DIALOG_W` 的内容区宽一点时（英文的按钮文字较长），卡片加宽到刚好放下，
+    // 再宽就纵向排列。
+    let regular = (natural_width(frame, (size, small), alert) + 2.0 * PAD).clamp(MIN_W, DIALOG_W);
+    let row = buttons.ceil() + 2.0 * PAD;
+    let widened = if row <= WIDE_W {
+        regular.max(row)
+    } else {
+        regular
+    };
+    let width = widened.min(window.w - 32.0).max(160.0).round();
     let text_w = width - 2.0 * PAD;
 
     let message: Vec<String> = lines(frame, size, &alert.message, text_w);
@@ -52,11 +61,11 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         } else {
             6.0 + detail.len() as f32 * (LINE - 2.0)
         };
-    // 勾选框与按钮排不下时另起一行，长标签不被截短。
-    let (buttons, checkbox) = row_widths(frame, size, alert);
-    let stacked = checkbox > 0.0 && buttons + checkbox > text_w;
+    // 按钮一行放不下时纵向排列；勾选框与按钮排不下时另起一行，长标签不被截短。
+    let vertical = buttons > text_w;
+    let stacked = checkbox > 0.0 && (vertical || buttons + checkbox > text_w);
     let extra = if stacked { BUTTON_H + BUTTON_GAP } else { 0.0 };
-    let height = PAD + text_h + PAD + extra + BUTTON_H + PAD;
+    let height = PAD + text_h + PAD + extra + buttons_h(alert.buttons.len(), vertical) + PAD;
     let card = Rect::new(
         (window.x + (window.w - width) / 2.0).round(),
         (window.y + (window.h - height) / 2.0).round(),
@@ -70,7 +79,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     };
     frame.rect(window, p.scrim.alpha(p.scrim.a * fade));
     draw_moving_card(app, frame, Card::Alert, card, |app, frame| {
-        draw_contents(app, frame, card, (&message, &detail), stacked);
+        draw_contents(app, frame, card, (&message, &detail), (vertical, stacked));
     });
 }
 
@@ -80,7 +89,7 @@ fn draw_contents(
     frame: &mut Frame<'_>,
     card: Rect,
     (message, detail): (&[String], &[String]),
-    stacked: bool,
+    (vertical, stacked): (bool, bool),
 ) {
     let Some(alert) = app.overlays.alert.as_ref() else {
         return;
@@ -106,14 +115,24 @@ fn draw_contents(
         }
     }
 
-    // 按钮：第一个在最右边，其余依次向左。
-    let row_y = card.bottom() - PAD - BUTTON_H;
+    // 按钮：一行时第一个在最右边，其余依次向左；纵向时第一个在最上面，其余依次向下。
+    let top = card.bottom() - PAD - buttons_h(alert.buttons.len(), vertical);
     let mut right = card.right() - PAD;
     let mut buttons = Vec::with_capacity(alert.buttons.len());
     for (i, button) in alert.buttons.iter().enumerate() {
-        let w = fitted_button_w(frame, size, &button.title);
-        let rect = Rect::new(right - w, row_y, w, BUTTON_H);
-        right = rect.x - BUTTON_GAP;
+        let rect = if vertical {
+            let y = top + i as f32 * (BUTTON_H + BUTTON_GAP);
+            Rect::new(card.x + PAD, y, text_w, BUTTON_H)
+        } else {
+            let w = fitted_button_w(frame, size, &button.title);
+            let rect = Rect::new(right - w, top, w, BUTTON_H);
+            right = rect.x - BUTTON_GAP;
+            rect
+        };
+        let title = match vertical {
+            true => truncate_end(frame, &button.title, size, rect.w - 2.0 * DIALOG_BUTTON_PAD),
+            false => Cow::Borrowed(button.title.as_str()),
+        };
         let hovered = alert.hover == Some(AlertPart::Button(i));
         let role = if i == 0 && button.key.is_none() {
             ButtonRole::Primary
@@ -122,16 +141,16 @@ fn draw_contents(
         } else {
             ButtonRole::Normal
         };
-        draw_action_button(app, frame, rect, &button.title, role, true, hovered);
+        draw_action_button(app, frame, rect, &title, role, true, hovered);
         buttons.push(rect);
     }
 
-    // 勾选框在按钮那一行的左边；排不下时在按钮上方占一行。
+    // 勾选框在按钮那一行的左边；排不下时在所有按钮上方占一行。
     let checkbox = alert.suppression.as_ref().map(|text| {
         let w = frame.measure(Font::ui(size), text) + 20.0;
         let (y, room) = match stacked {
-            true => (row_y - BUTTON_GAP - BUTTON_H, text_w),
-            false => (row_y, right - card.x - PAD),
+            true => (top - BUTTON_GAP - BUTTON_H, text_w),
+            false => (top, right - card.x - PAD),
         };
         let row = Rect::new(card.x + PAD, y, w.min(room), BUTTON_H);
         let label = truncate_end(frame, text, size, row.w - 20.0);
@@ -142,6 +161,12 @@ fn draw_contents(
     if let Some(alert) = app.overlays.alert.as_mut() {
         alert.parts = AlertParts { buttons, checkbox };
     }
+}
+
+/// 返回 `count` 个按钮占的高度（逻辑像素）：纵向时一个一行，否则都在一行。
+fn buttons_h(count: usize, vertical: bool) -> f32 {
+    let rows = if vertical { count } else { 1 };
+    rows as f32 * (BUTTON_H + BUTTON_GAP) - BUTTON_GAP
 }
 
 /// 返回不折行时提示框内容的宽度（逻辑像素）：主句、说明各段与按钮一行（含勾选框）中最宽的。

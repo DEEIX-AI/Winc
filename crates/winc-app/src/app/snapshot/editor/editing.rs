@@ -963,3 +963,44 @@ fn unicode_escapes_convert_both_ways() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 列出书签：当前文档的书签在前，其余文件（已打开的和只在现场里保存的）按路径排列；选中没有打开
+/// 的文件的书签时打开该文件并跳转，行号超出末尾时停在最后一行。
+#[test]
+fn listed_bookmarks_cover_the_workspace_and_open_closed_files() {
+    let dir = search_folder("workspace-bookmarks");
+    let (main, config) = (dir.join("src/main.rs"), dir.join("src/config.rs"));
+    let mut app = app_with(&main, false);
+    let mark = |app: &mut App, line: usize| {
+        let at = app.editor.active().unwrap().text().line_start(line);
+        app.select(at, at);
+        app.run_action(Action::ToggleBookmark);
+    };
+    // config.rs 的书签在关闭标签后保存在现场里。
+    app.open_path(&config);
+    mark(&mut app, 2);
+    let tab = app
+        .editor
+        .index_of(app.editor.active().unwrap().id)
+        .unwrap();
+    app.close_tab(tab);
+    mark(&mut app, 3);
+    mark(&mut app, 1);
+
+    let first = app.editor.active().map(|doc| doc.id);
+    let places = app.bookmark_places(first);
+    let rows: Vec<_> = places
+        .iter()
+        .map(|p| (p.relative.as_str(), p.line))
+        .collect();
+    assert_eq!(rows, [("main.rs", 1), ("main.rs", 3), ("config.rs", 2)]);
+
+    app.open_bookmark(first, &config, 99);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.path.as_deref(), Some(config.as_path()));
+    assert_eq!(
+        doc.text().line_of(doc.selection.head),
+        doc.text().line_count() - 1
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

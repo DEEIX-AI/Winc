@@ -652,6 +652,39 @@ fn an_applied_edit_reply_follows_the_pending_full_sync() {
     );
 }
 
+/// `window/showDocument`：请求交给应用，应用回复后才应答服务器；缺少 `uri` 的请求不交给应用，
+/// 直接回复没有显示。
+#[test]
+fn show_document_requests_wait_for_the_apps_answer() {
+    let (client, mut server, wakes) = Fake::start();
+    server.initialize("{}");
+    events(&client, &wakes);
+    server.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":5,"method":"window/showDocument","params":{{"uri":"{URI}","takeFocus":true,"selection":{{"start":{{"line":1,"character":2}},"end":{{"line":1,"character":4}}}}}}}}"#
+    ));
+    let Some(Event::ShowDocument { id, request }) = events(&client, &wakes).into_iter().next()
+    else {
+        panic!("expected a show document request");
+    };
+    assert_eq!(request.uri, URI);
+    assert!(request.take_focus && !request.external);
+    let selection = request.selection.unwrap();
+    assert_eq!((selection.start.line, selection.end.character), (1, 4));
+    client.reply_show_document(id, true);
+    let reply = server.response("5");
+    assert_eq!(
+        Value::parse(&reply).unwrap().field("result").unwrap().0,
+        r#"{"success":true}"#
+    );
+
+    server.send(r#"{"jsonrpc":"2.0","id":6,"method":"window/showDocument","params":{}}"#);
+    let reply = server.response("6");
+    assert_eq!(
+        Value::parse(&reply).unwrap().field("result").unwrap().0,
+        r#"{"success":false}"#
+    );
+}
+
 /// 验证文档通知的内容，以及全文同步合并同一文档的连续变更。
 #[test]
 fn document_notifications_and_debounced_full_sync() {

@@ -37,11 +37,12 @@ fn pasting_without_text_sends_an_empty_bracketed_paste() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// 剪贴板中的图片存为本机文件后粘贴：程序收到一次括号粘贴，内容是文件的路径（按需加引号），
-/// 文件是剪贴板中的 PNG；粘贴期间换了标签时不粘贴，提示存到了哪里。只在 Windows 上由粘贴触发，
-/// 其他平台上粘贴仍是一次空的括号粘贴，由程序自己读取剪贴板。
+/// 本机的标签里粘贴图片和文件：图片存为本机文件，程序收到一次括号粘贴，内容是文件的路径（按需
+/// 加引号），文件是剪贴板中的 PNG；复制的文件粘贴它们的路径，先于剪贴板中的文字（文件管理器
+/// 复制文件时也放了文件名）；有文字时不动图片；粘贴期间换了标签时不粘贴，提示存到了哪里。
+/// 各平台相同。
 #[test]
-fn clipboard_images_saved_as_files_paste_their_path() {
+fn files_and_images_paste_their_local_path() {
     let dir = sample_folder("terminal image paste");
     *crate::app::terminal::local_paste::DIR.lock().unwrap() = Some(dir.join("saved"));
     let mut app = blank_app(true);
@@ -49,20 +50,25 @@ fn clipboard_images_saved_as_files_paste_their_path() {
     let log = app.attach_recording_helper(&dir);
     let id = app.terminal.tab().unwrap().id;
     let png = winc_editor::paste::encode_png(1, 1, &[255, 0, 0, 255]).unwrap();
-    app.clipboard.copied = None;
-    app.clipboard.copied_image = Some(png.clone());
+    let pasted = |app: &App, before: usize| {
+        let sent = String::from_utf8(sent_input(app, &log)[before..].to_vec()).unwrap();
+        (sent.strip_prefix("\x1b[200~"))
+            .and_then(|text| text.strip_suffix("\x1b[201~"))
+            .unwrap_or_else(|| panic!("{sent:?}"))
+            .to_owned()
+    };
 
-    if !cfg!(windows) {
-        app.terminal_paste();
-        assert_eq!(sent_input(&app, &log), b"\x1b[200~\x1b[201~");
-    }
+    // 有文字时按文字粘贴，图片留在剪贴板里。
+    app.clipboard.copied = Some("text".into());
+    app.clipboard.copied_image = Some(png.clone());
+    app.terminal_paste();
+    assert_eq!(pasted(&app, 0), "text");
+
+    // 只有图片：存为文件，粘贴它的路径。存放目录的名字里有空格，路径加了引号。
+    app.clipboard.copied = None;
     let before = sent_input(&app, &log).len();
-    assert!(app.save_clipboard_image(id));
-    let sent = String::from_utf8(sent_input(&app, &log)[before..].to_vec()).unwrap();
-    let quoted = (sent.strip_prefix("\x1b[200~"))
-        .and_then(|text| text.strip_suffix("\x1b[201~"))
-        .unwrap_or_else(|| panic!("{sent:?}"));
-    // 存放目录的名字里有空格，路径加了引号。
+    app.terminal_paste();
+    let quoted = pasted(&app, before);
     let path = quoted.trim_matches(['\'', '"']);
     assert_ne!(path, quoted);
     assert!(
@@ -71,13 +77,23 @@ fn clipboard_images_saved_as_files_paste_their_path() {
     );
     assert_eq!(std::fs::read(path).unwrap(), png);
 
+    // 复制的文件：粘贴各自的路径，文件名的文字不粘贴。
+    let (a, b) = (dir.join("a b.txt"), dir.join("c.txt"));
+    app.clipboard.copied = Some("a b.txt\nc.txt".into());
+    app.clipboard.copied_files = vec![a.clone(), b.clone()];
+    let before = sent_input(&app, &log).len();
+    app.terminal_paste();
+    let q = if cfg!(windows) { '"' } else { '\'' };
+    let expected = format!("{q}{}{q} {q}{}{q}", a.display(), b.display());
+    assert_eq!(pasted(&app, before), expected);
+    app.clipboard.copied_files.clear();
+
+    // 存好时已不在原来的标签：不粘贴，提示存到了哪里。
     let before = sent_input(&app, &log).len();
     app.terminal_image_saved(id + 1, Ok(path.into()));
     assert_eq!(sent_input(&app, &log).len(), before);
     let notice = app.notices.take_text().unwrap();
     assert!(notice.contains("已存为"), "{notice}");
-    app.clipboard.copied_image = None;
-    assert!(!app.save_clipboard_image(id));
 
     *crate::app::terminal::local_paste::DIR.lock().unwrap() = None;
     std::fs::remove_dir_all(&dir).unwrap();

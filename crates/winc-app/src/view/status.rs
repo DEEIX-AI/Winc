@@ -497,8 +497,10 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         let (pill, center) = icon_slot(bar, &mut right, BOX_INK, share);
         let connected = app.editor.root().is_some_and(winc_backend::is_remote);
         let hovered = enabled && app.pointer.hover == Hover::Status(item);
+        // 转发的菜单开着时按钮画成按下的样子。
+        let pressed = app.overlays.menu_button == Some(MenuButton::Status(item));
         frame.with_opacity(opacity, |frame| {
-            draw_button(frame, p, pill, bar, hovered, false);
+            draw_button(frame, p, pill, bar, hovered, pressed);
         });
         // 打开着远端目录而连接已断开、或对端迟迟没有响应时用提醒色。
         let troubled = (app.editor.root().and_then(winc_backend::locate)).is_some_and(|at| {

@@ -971,11 +971,12 @@ impl App {
                 self.set_sidebar_view(SidebarView::Files);
             }
             if matches!(self.focus, Focus::CommitMessage | Focus::CommitList) {
-                self.focus = if self.editor.active.is_some() {
+                let focus = if self.editor.active.is_some() {
                     Focus::Editor
                 } else {
                     Focus::Tree
                 };
+                self.set_focus(focus);
             }
         }
         self.git_refresh();

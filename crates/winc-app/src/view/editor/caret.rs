@@ -236,7 +236,7 @@ pub(super) fn draw_wrapped_selection(
             radius(covers(below, x1 - 1.0)),
             radius(covers(below, x0 + 1.0)),
         ];
-        frame.rect_corners(Rect::new(x0, y, x1 - x0, lh), radii, color, clip);
+        frame.rect_clipped(Rect::new(x0, y, x1 - x0, lh), radii, color, clip);
     }
 }
 
@@ -378,7 +378,7 @@ pub(super) fn draw_selection(
             radius(covers(below, x0 + 1.0)),
         ];
         let rect = Rect::new(x0, row_y(line), x1 - x0, app.fonts.line_height);
-        frame.rect_corners(rect, radii, color, clip);
+        frame.rect_clipped(rect, radii, color, clip);
     }
 }
 

@@ -16,6 +16,7 @@ use winc_i18n::t;
 use winc_search::{JoinedCursor, MatchCursor};
 
 use crate::document::{Document, DocumentId};
+use crate::editing::command::normalize_newlines;
 
 /// 匹配窗口最多保存的范围数（处），也用于限制多选和全部替换。
 pub const MAX_MATCHES: usize = 10_000;
@@ -83,7 +84,8 @@ pub struct Search {
     ///
     /// 正则模式下，`$1`、`${name}` 和 `\1` 至 `\9` 引用分组，`\0` 引用整个匹配。
     /// 反斜杠引用只读取一位数字，分组不存在时保留原文。`\\` 表示单个反斜杠。
-    /// `\n` 换成文档的换行符，`\t` 换成制表符。纯文本模式按字面替换。
+    /// `\n` 换成文档的换行符，`\t` 换成制表符。纯文本模式按字面替换。两种模式下文字中的换行符
+    /// 都按文档的换行符写入。
     pub replacement: String,
     /// 是否区分大小写。
     pub case_sensitive: bool,
@@ -427,9 +429,9 @@ impl Search {
 
     /// 按当前条件更新匹配结果；变化后的第一次最多耗时 [`FIRST_SLICE`]，续查最多 [`SLICE`]。
     ///
-    /// 查询或选项变化时从头搜索；文档改动只丢弃改动所在行起的结果，从那一行继续搜索（见
-    /// [`Document::unchanged_lines_since`]）；上次未搜完时从断点继续一个时间片。跨行查找（正则
-    /// 含 `\n` 等）不分片，一次搜完，文档改动后从头搜索。
+    /// 查询或选项变化时从头搜索。文档改动只丢弃改动所在行起的结果，从那一行继续搜索（见
+    /// [`Document::unchanged_lines_since`]）。上次未搜完时从断点继续一个时间片。跨行查找（查询
+    /// 含换行符，或正则含 `\n` 等）在文档改动后从头搜索。
     pub fn update(&mut self, doc: &Document) {
         // 仅文档内容变化时，已编译的匹配器仍然有效，不必重新编译。
         self.ensure_matcher();
@@ -477,7 +479,7 @@ impl Search {
         self.scan(text, true);
     }
 
-    /// 从上次的断点起继续搜索，跨行计数需要一次取得整篇文本。
+    /// 从上次的断点起继续搜索。含换行符的纯文本查询逐行比较，其余跨行查找需要取得整篇文本。
     fn scan(&mut self, text: &impl Lines, multiline: bool) {
         if self.holding && !self.fresh {
             return;
@@ -491,7 +493,9 @@ impl Search {
             return;
         };
         self.scanned = true;
-        if matcher.is_multiline() {
+        if matcher.pieces().is_some() {
+            self.scan_pieces(text, from, slice);
+        } else if matcher.is_multiline() {
             if multiline {
                 self.scan_joined(text, from, slice);
             } else {
@@ -806,13 +810,19 @@ impl Search {
         let Some(matcher) = &self.matcher else {
             return Vec::new();
         };
+        let line_ending = doc.line_ending.as_str();
         let regex = matcher.template_regex();
-        let template = regex.map(|_| Replacement::new(&self.replacement, doc.line_ending.as_str()));
+        let template = regex.map(|_| Replacement::new(&self.replacement, line_ending));
+        // 替换文字中的换行符按文档的换行符写入。
+        let plain = normalize_newlines(&self.replacement, line_ending);
         let text = doc.text();
+        if let Some(pieces) = matcher.pieces() {
+            return Self::piece_edits(pieces, text, ranges, &plain);
+        }
         let mut edits = Vec::new();
 
         // 跨行查找：在整篇文本上重新匹配，只替换 `ranges` 中仍恰好是匹配的位置；
-        // 大文件不支持跨行查找，返回空结果。
+        // 大文件不支持正则的跨行查找，返回空结果。
         if matcher.is_multiline() {
             if text.rope().is_none() {
                 return edits;
@@ -833,9 +843,10 @@ impl Search {
                         let Some(replaced) = regex.expand_at(&joined, (s, e), template) else {
                             continue;
                         };
-                        replaced
+                        // 连接文本中的换行都是 `\n`，分组引用的跨行文字同样换成文档的换行符。
+                        with_line_ending(replaced, line_ending)
                     }
-                    _ => self.replacement.clone(),
+                    _ => plain.to_string(),
                 };
                 edits.push((range, inserted));
             }
@@ -876,9 +887,9 @@ impl Search {
                         let Some(replaced) = regex.expand_at(&content, found[i].1, template) else {
                             continue;
                         };
-                        replaced
+                        with_line_ending(replaced, line_ending)
                     }
-                    _ => self.replacement.clone(),
+                    _ => plain.to_string(),
                 };
                 edits.push((range, inserted));
             }
@@ -1005,6 +1016,14 @@ impl SliceBudget {
     }
 }
 
+/// 把 `text` 中的换行符换成文档的换行符 `line_ending`，无需改动时原样返回，不另行分配。
+fn with_line_ending(text: String, line_ending: &str) -> String {
+    match normalize_newlines(&text, line_ending) {
+        std::borrow::Cow::Borrowed(_) => text,
+        std::borrow::Cow::Owned(normalized) => normalized,
+    }
+}
+
 /// 构造替换 `edits`（按位置排序、互不重叠）的事务；变更从后往前排列，使前面的位置不受影响。
 fn replace_transaction(
     doc: &Document,
@@ -1032,5 +1051,6 @@ fn replace_transaction(
     ))
 }
 
+mod pieces;
 #[cfg(test)]
 mod tests;

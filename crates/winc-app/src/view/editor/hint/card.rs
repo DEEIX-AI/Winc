@@ -15,8 +15,8 @@ use crate::view::popover::{
 };
 use crate::view::popup_menu::{ROW, ROW_INSET, SEPARATOR_INSET, band_ink};
 use crate::view::tooltip::{
-    TIP_LINE, draw_tip_rows, draw_tip_selection, language_anchor, language_rect, tip_font,
-    tip_layout, tip_span,
+    TIP_LINE, draw_tip_rows, draw_tip_selection, hover_above, language_anchor, language_rect,
+    tip_font, tip_layout, tip_span,
 };
 
 /// 来源与编号一行的高度（逻辑像素，18）：小号字，与悬停说明的行高 [`TIP_LINE`] 相同。
@@ -29,8 +29,9 @@ const ENTRY_GAP: f32 = 4.0;
 
 /// 绘制挂在 `card.at` 处的诊断卡片，返回卡片的位置和命中范围；位置不在屏幕上时不绘制。
 ///
-/// 位置、宽度上限、圆角和阴影与悬停说明相同（见 `tooltip::language_rect`）。`hover` 为合并
-/// 显示的名字说明，`fix` 为是否有可用的快速修复，`tip` 为卡片的种类，`opacity` 为不透明度。
+/// 位置、宽度上限、圆角和阴影与悬停说明相同（见 `tooltip::language_rect`），开启
+/// `editor.hoverAbove` 时优先放在所在行的上方。`hover` 为合并显示的名字说明，`fix` 为是否有
+/// 可用的快速修复，`tip` 为卡片的种类，`opacity` 为不透明度。
 /// 内容高于文字区域的一半时在卡片内滚动，「快速修复」固定在底部。
 pub(super) fn draw_diagnostic_card(
     app: &App,
@@ -106,7 +107,7 @@ pub(super) fn draw_diagnostic_card(
     let bottom_pad = if fix { footer } else { pad_y(last) };
     let w = (width + 2.0 * PAD_X).min(max_w).ceil();
     let h = top_pad + view_h + bottom_pad;
-    let rect = language_rect(app, anchor, false, (w, h));
+    let rect = language_rect(app, anchor, hover_above(app), (w, h));
     let view = Rect::new(rect.x, rect.y + top_pad, rect.w, view_h);
     let fix_rect = Rect::new(rect.x, rect.bottom() - FOOTER_PAD - ROW, rect.w, ROW);
     let text_x = rect.x + PAD_X + mark;

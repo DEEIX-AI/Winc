@@ -22,6 +22,55 @@ pub struct RemoteHost {
     pub env: BTreeMap<String, String>,
     /// 服务程序的安装目录，开头的 `~/` 指那台主机上用户的主目录，没写时为 `~/.winc-server`。
     pub server_dir: Option<String>,
+    /// 连上这台主机后转发到本机的端口，按写的先后排列。
+    pub forward_ports: Vec<ForwardPort>,
+}
+
+/// 连上一台主机后要转发到本机的一个端口（`forwardPorts` 中的一项）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForwardPort {
+    /// 远端一侧的主机：回环地址，或远端主机能连到的其他主机，没写时为 `localhost`。
+    pub host: String,
+    /// 远端一侧的端口。
+    pub port: u16,
+    /// 本机的端口，没写时与远端相同，被占用时另选一个。
+    pub local: Option<u16>,
+}
+
+impl ForwardPort {
+    /// 认出远端一侧的写法：端口（`5432`），或主机和端口（`db.internal:5432`，IPv6 地址写在
+    /// 方括号中，如 `[::1]:5432`）。主机不能含空白、`/` 或 `@`，端口在 1 到 65535 之间，其他
+    /// 写法返回 `None`。本机的端口为 `None`。
+    pub fn parse(text: &str) -> Option<ForwardPort> {
+        let text = text.trim();
+        let (host, port) = match text.strip_prefix('[') {
+            Some(rest) => rest.split_once("]:")?,
+            None => match text.rsplit_once(':') {
+                // 不带方括号的 IPv6 地址分不出端口。
+                Some((host, _)) if host.contains(':') => return None,
+                Some(pair) => pair,
+                None => ("localhost", text),
+            },
+        };
+        let valid = !host.is_empty()
+            && !host.contains(|c: char| c.is_whitespace() || matches!(c, '[' | ']' | '/' | '@'));
+        let digits = !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit());
+        let port = port.parse().ok().filter(|&port| port > 0)?;
+        (valid && digits).then(|| ForwardPort {
+            host: host.to_owned(),
+            port,
+            local: None,
+        })
+    }
+
+    /// 远端一侧的写法，[`ForwardPort::parse`] 能认出：主机是 `localhost` 时只写端口。
+    pub fn remote(&self) -> String {
+        match self.host.as_str() {
+            "localhost" => self.port.to_string(),
+            host if host.contains(':') => format!("[{host}]:{}", self.port),
+            host => format!("{host}:{}", self.port),
+        }
+    }
 }
 
 impl RemoteHost {

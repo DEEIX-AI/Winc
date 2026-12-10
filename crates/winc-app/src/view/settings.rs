@@ -114,7 +114,7 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     // 分为两栏：左侧用分组的底色，右侧用编辑区底色，中间不绘制分隔线。阴影和细边另行绘制。
     frame.rounded(layout.card, RADIUS_CARD, p.editor_bg);
     let r = RADIUS_CARD;
-    frame.rect_corners(layout.nav, [r, 0.0, 0.0, r], p.group_bg, layout.card);
+    frame.rect_clipped(layout.nav, [r, 0.0, 0.0, r], p.group_bg, layout.card);
 
     let search_caret = draw_search(app, frame, layout);
     frame.within(layout.nav_body, |frame| draw_nav(app, frame, layout));

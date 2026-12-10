@@ -126,6 +126,9 @@ pub fn run() {
         winc_config::files::import_into_portable();
     }
 
+    // 配置中某个服务器的一项写了无法识别的键时，按内置服务器的设置节提示应写入的位置。
+    winc_config::set_settings_sections(winc_lsp::settings_section);
+
     // 配置必须在加载字体之前读出，第一帧即使用用户指定的字体和字号。读入配置时的问题按系统语言
     // 描述（语言已在处理参数之前设定），界面语言随后按配置设定。
     let (config, mut problems) = Config::load();

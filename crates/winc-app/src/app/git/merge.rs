@@ -705,7 +705,7 @@ impl App {
         doc.unfold_at(conflict.start);
         let pos = doc.text().line_start(conflict.start + 1);
         self.select(pos, pos);
-        self.focus = crate::app::Focus::Editor;
+        self.set_focus(crate::app::Focus::Editor);
     }
 
     /// 审阅三栏中 (`x`, `y`) 落在哪一栏：左 0、结果 1、右 2。

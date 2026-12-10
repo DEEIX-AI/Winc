@@ -51,7 +51,7 @@ impl App {
         }
         let index = self.result_row_at(y)?;
         self.panels.global.select_row(index);
-        self.focus = Focus::Results;
+        self.set_focus(Focus::Results);
         self.panels.global.selected.clone()
     }
 
@@ -108,7 +108,7 @@ impl App {
                 if !files.iter().all(|f| self.commit_is_selected(f)) {
                     self.select_commit_files(files);
                 }
-                self.focus = Focus::CommitList;
+                self.set_focus(Focus::CommitList);
                 return Some(first);
             }
             // 组标题的处理方式同目录：菜单作用于组内的各个文件，组收起时同样适用。
@@ -126,7 +126,7 @@ impl App {
                 if !files.iter().all(|f| self.commit_is_selected(f)) {
                     self.select_commit_files(files);
                 }
-                self.focus = Focus::CommitList;
+                self.set_focus(Focus::CommitList);
                 return Some(first);
             }
             _ => return None,
@@ -137,7 +137,7 @@ impl App {
             self.set_commit_cursor(&path, self.commit_file_row_at(y, index));
             self.git.commit.selected = Some(path.clone());
         }
-        self.focus = Focus::CommitList;
+        self.set_focus(Focus::CommitList);
         Some(path)
     }
 
@@ -173,7 +173,7 @@ impl App {
         }
         let id = doc.id;
 
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.ime.preedit.clear();
         Some(id)
     }
@@ -196,6 +196,10 @@ impl App {
 
     pub(super) fn terminal_tab_context_target(&mut self, x: f32, y: f32) -> Option<u16> {
         use crate::app::terminal::HeaderHit;
+        // 右键点在正在改名的输入框上：焦点和输入框都不动，也没有标签菜单。
+        if self.field_at(x, y) == Some(Focus::TerminalRename) {
+            return None;
+        }
         let index = match crate::layout::hit(self.terminal_hits_at(x, y), x, y)? {
             HeaderHit::Tab(i) | HeaderHit::Close(i) => i,
             // 拆分出的终端：先换到前台，菜单作用于它。
@@ -206,7 +210,7 @@ impl App {
             _ => return None,
         };
         self.activate_terminal_tab(index);
-        self.focus = Focus::Terminal;
+        self.set_focus(Focus::Terminal);
         self.terminal.tabs.get(index).map(|t| t.id)
     }
 
@@ -220,7 +224,7 @@ impl App {
         if !hit {
             return None;
         }
-        self.focus = Focus::Terminal;
+        self.set_focus(Focus::Terminal);
         Some((self.terminal.tab()?.id, self.terminal_block_under(x, y)))
     }
 }

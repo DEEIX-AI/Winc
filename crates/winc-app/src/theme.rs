@@ -882,7 +882,7 @@ pub const SETTINGS_VALUE_W: f32 = 36.0;
 pub const SETTINGS_SWITCH_W: f32 = 32.0;
 /// 开关的高度。
 pub const SETTINGS_SWITCH_H: f32 = 18.0;
-/// 「模式」分段控件（跟随系统、浅色、深色）每一段的宽度：按字数定，名字左右各留 10 左右，
+/// 「颜色模式」分段控件（跟随系统、浅色、深色）每一段的宽度：按字数定，名字左右各留 10 左右，
 /// 不是三段一样宽（一样宽时两个字的那两段左右空得太多）。
 pub const SETTINGS_SEGMENT_W: [f32; 3] = [68.0, 44.0, 44.0];
 

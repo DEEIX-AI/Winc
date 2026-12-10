@@ -430,7 +430,7 @@ impl App {
                             self.open_path(path);
                         }
                     }
-                    self.focus = Focus::Editor;
+                    self.set_focus(Focus::Editor);
                 }
                 MenuCommand::GitRollbackFile => self.confirm_commit_rollback(paths),
                 MenuCommand::GitStashFiles => self.ask_stash_files(paths),
@@ -447,7 +447,7 @@ impl App {
             MenuCommand::GitOpenFile => {
                 if self.may_be_file(&path) {
                     self.open_path(&path);
-                    self.focus = Focus::Editor;
+                    self.set_focus(Focus::Editor);
                 }
             }
             MenuCommand::GitRollbackFile => self.confirm_commit_rollback(vec![path]),

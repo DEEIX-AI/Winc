@@ -206,7 +206,7 @@ impl App {
                         self.panels.sidebar.width = start_width;
                         self.set_sidebar(false);
                         if self.focus_in_sidebar() {
-                            self.focus = Focus::Editor;
+                            self.set_focus(Focus::Editor);
                         }
                     }
                     return;

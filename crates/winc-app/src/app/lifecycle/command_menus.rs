@@ -226,6 +226,13 @@ impl App {
             .and_then(|m| MENUS.get(m))
             .and_then(|(_, actions)| actions.get(usize::try_from(item).ok()?).copied()?);
         if let Some(action) = action {
+            // 设置、对话框、提示框是模态的：菜单栏的命令不作用于它们下方的内容。
+            let modal = self.settings.open
+                || self.overlays.form_dialog.is_some()
+                || self.overlays.alert.is_some();
+            if modal && !matches!(action, Action::KeyboardShortcuts | Action::ReleaseNotes) {
+                return;
+            }
             self.run_action(self.keyboard_action(action));
             self.request_redraw();
         }

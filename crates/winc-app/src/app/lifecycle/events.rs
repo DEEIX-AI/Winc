@@ -250,7 +250,7 @@ impl ApplicationHandler<UserEvent> for App {
             && self.editor.workspace.is_some()
             && self.panels.sidebar.visible
         {
-            self.focus = Focus::Tree;
+            self.set_focus(Focus::Tree);
         }
 
         self.announce_readonly();
@@ -310,9 +310,18 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
         self.handle_event(event);
+        self.settle_focus();
     }
 
     fn window_event(&mut self, _event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        self.handle_window_event(event);
+        self.settle_focus();
+    }
+}
+
+impl App {
+    /// 处理窗口事件 `event`。
+    fn handle_window_event(&mut self, event: WindowEvent) {
         if matches!(
             event,
             WindowEvent::KeyboardInput { .. }
@@ -494,6 +503,38 @@ impl ApplicationHandler<UserEvent> for App {
 }
 
 impl App {
+    /// 把焦点移到 `focus`，并核对焦点与输入框的对应。
+    ///
+    /// `App` 的焦点只在这里改写，不直接赋值给 `focus` 字段。
+    pub(in crate::app) fn set_focus(&mut self, focus: Focus) {
+        self.focus = focus;
+        self.settle_focus();
+    }
+
+    /// 核对焦点与输入框，两者必须对应：开着的输入框持有焦点，持有焦点的输入框仍然开着。
+    ///
+    /// 焦点移走时，文件树里输入名字的一行和终端标签的改名框随之收尾；输入框已不在时，焦点
+    /// 回到文件树和终端。日志已不显示时，日志的输入框把焦点交还编辑区。每个事件处理完之后
+    /// 也核对一次，兜住后台任务的完成。
+    pub(in crate::app) fn settle_focus(&mut self) {
+        if self.panels.name_input.is_some() && !self.name_input_holds_focus() {
+            self.finish_name_input();
+        }
+        if self.terminal.rename.is_some() && self.focus != Focus::TerminalRename {
+            self.finish_terminal_rename(true);
+        }
+        let prompt = self.panels.name_input.is_some() || self.bars.goto_input.is_some();
+        if self.focus == Focus::Prompt && !prompt {
+            self.focus = Focus::Tree;
+        }
+        if self.focus == Focus::TerminalRename && self.terminal.rename.is_none() {
+            self.focus = Focus::Terminal;
+        }
+        if matches!(self.focus, Focus::LogFilter | Focus::LogBranchSearch) && !self.log_active() {
+            self.focus = Focus::Editor;
+        }
+    }
+
     /// 按下的修饰键变为 `state`：按下新的修饰键时收起悬停卡片，指针在语言提示卡片上或其中有
     /// 选区时保留。
     pub(in crate::app) fn modifiers_changed(&mut self, state: winit::keyboard::ModifiersState) {

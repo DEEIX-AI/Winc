@@ -18,6 +18,7 @@ mod pull;
 mod rename;
 mod semantic;
 mod settings;
+mod show;
 mod signature;
 mod symbols;
 pub(crate) mod tip;
@@ -149,6 +150,9 @@ pub(crate) struct Manager {
     elsewhere: std::collections::HashSet<DocumentId>,
     /// 上一次为它查找服务器的活动文档。
     active: Option<DocumentId>,
+    /// 自动选择的服务器启动失败、正在改选后面候选的文档：失败的程序名和原因，新的查找结果到达时
+    /// 一并提示。
+    fell_back: HashMap<DocumentId, (String, String)>,
     /// 打开问题菜单时固定的条目。
     problems: Vec<commands::Problem>,
     /// 超过菜单上限而未列出的诊断条数。
@@ -263,6 +267,7 @@ impl App {
         self.lsp.pending.insert(id, (path.clone(), language));
         let shell = self.format.formatter.shell().clone();
         let settings = self.config.lsp_servers.clone();
+        let failed = self.lsp_hub().borrow().failed_programs();
         let work = move || {
             // 主目录按文件所在的主机取：远端的文件不受本机主目录的限制。
             let home = match winc_backend::is_remote(&path) {
@@ -279,8 +284,9 @@ impl App {
                 .map(|command| {
                     let root = root.clone().ok_or_else(|| t!("lsp-unavailable").to_owned());
                     let server = root.and_then(|root| {
-                        let (program, args) = (shell.lsp_program(language, &root, command))
-                            .map_err(|error| error.to_string())?;
+                        let (program, args) = (shell
+                            .lsp_program(language, &root, command, &failed))
+                        .map_err(|error| error.to_string())?;
                         let key = ServerKey {
                             root,
                             program,
@@ -342,6 +348,7 @@ impl App {
     /// 接收后台查找结果。文档、语言和配置均未改变时才使用。
     pub(in crate::app) fn lsp_probed(&mut self, probe: Probe) {
         let id = probe.id;
+        let fell_back = self.lsp.fell_back.remove(&id);
         if self
             .lsp
             .pending
@@ -366,8 +373,23 @@ impl App {
             return;
         }
         let start = probe.start;
+        let chosen = probe
+            .keys()
+            .next()
+            .map(|key| (key.name(), key.program.clone()));
         self.lsp.probes.insert(id, probe);
         self.link_lsp_probes();
+        // 改选了别的候选时说明原来的为什么不能用；没有别的候选（选中的仍是失败过的）时仍显示
+        // 原来的失败状态。
+        if let (Some((from, reason)), Some((to, program))) = (fell_back, chosen)
+            && !self.lsp_hub().borrow().failed_programs().contains(&program)
+        {
+            let (from, reason, to) = (from.as_str(), reason.as_str(), to.as_str());
+            self.notify(
+                crate::app::NoticeKind::Warning,
+                t!("lsp-fell-back", from = from, reason = reason, to = to),
+            );
+        }
         if start {
             self.lsp_start_found(id);
         } else {
@@ -426,6 +448,23 @@ impl App {
             {
                 found.server = Ok(own);
             }
+        }
+    }
+
+    /// 自动选择的服务器 `key` 没来得及就绪就退出了（原因为 `reason`）：用它的文档重新查找，改选
+    /// 后面的候选（见 `Shell::lsp_command_skipping`）。配置了命令的语言不改选；新的候选仍先问
+    /// 用户是否启用。
+    fn fall_back_lsp(&mut self, key: &ServerKey, reason: &str) {
+        let ids: Vec<_> = (self.lsp.probes.iter())
+            .filter(|(_, probe)| probe.configured.is_none() && probe.keys().any(|k| k == key))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in ids {
+            self.lsp.probes.remove(&id);
+            self.lsp
+                .fell_back
+                .insert(id, (key.name(), reason.to_owned()));
+            self.probe_lsp(id, false);
         }
     }
 
@@ -821,7 +860,9 @@ impl App {
         let mut redraw = false;
         let mut responses = Vec::new();
         let mut edits = Vec::new();
+        let mut shows = Vec::new();
         let mut detached = Vec::new();
+        let mut failed = Vec::new();
         let mut exited = false;
         let visible: Vec<_> = self
             .editor
@@ -841,6 +882,10 @@ impl App {
                     exited = true;
                     redraw |= active.is_some_and(|id| self.lsp.uses(id, &key));
                     self.unlink_lsp_probes(&key);
+                    let reason = (hub.borrow().get(&key)).and_then(|s| s.failed_start.clone());
+                    if let Some(reason) = reason {
+                        failed.push((key.clone(), reason));
+                    }
                     let Some(session) = self.lsp.sessions.remove(&key) else {
                         continue;
                     };
@@ -897,6 +942,7 @@ impl App {
                     responses.push((key, wake, pending, result));
                 }
                 Delivery::ApplyEdit { wake, ticket, edit } => edits.push((wake, ticket, edit)),
+                Delivery::ShowDocument { wake, id, request } => shows.push((wake, id, request)),
                 Delivery::SemanticRefresh(key) => {
                     let docs: Vec<_> = (self.lsp.sessions.get(&key))
                         .map(|session| session.documents.keys().copied().collect())
@@ -919,6 +965,9 @@ impl App {
         for id in detached {
             self.forget_lsp_features(id);
         }
+        for (key, reason) in failed {
+            self.fall_back_lsp(&key, &reason);
+        }
         if exited {
             self.close_lsp_problems();
         }
@@ -929,6 +978,9 @@ impl App {
         self.sync_lsp_documents();
         for (key, wake, pending, result) in responses {
             self.lsp_answered(key, wake, pending, result);
+        }
+        for (wake, id, request) in shows {
+            self.lsp_show_document(wake, id, request);
         }
         if redraw {
             self.request_redraw();

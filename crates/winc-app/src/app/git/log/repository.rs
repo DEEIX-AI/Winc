@@ -113,6 +113,9 @@ impl LogState {
     /// 日志标签 `id` 换了仓库：结束它打开的 `git log`，不再在其中查找提交、查所在分支。
     fn restarted(&mut self, id: DocumentId) {
         self.streams.remove(&id);
+        if let Some(cancel) = self.reading.remove(&id) {
+            cancel.cancel();
+        }
         if self.seek.as_ref().is_some_and(|(doc, _)| *doc == id) {
             self.seek = None;
         }

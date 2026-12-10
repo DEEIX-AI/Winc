@@ -1368,6 +1368,15 @@ impl LogStream {
         Ok(commits)
     }
 
+    /// 取出按提交号找到的提交，不等 `git log` 的输出即可显示。
+    ///
+    /// 取出后 [`LogStream::next`] 不再把它排在第一批的最前面，`git log` 再次输出它时跳过。
+    pub fn take_pinned(&mut self) -> Option<Commit> {
+        let pinned = self.pinned.take()?;
+        self.skip = Some(pinned.oid.clone());
+        Some(*pinned)
+    }
+
     fn read(&mut self, max: usize) -> Result<Vec<Commit>, String> {
         let (bytes, _) = self
             .stream

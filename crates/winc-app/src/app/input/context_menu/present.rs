@@ -124,8 +124,9 @@ impl App {
             if let Some(i) = row.filter(|_| !ws.multi_selected()) {
                 ws.select_segment(i, segment.as_deref());
             }
-            self.focus = Focus::Tree;
-            MenuTarget::Tree(row.map(|i| segment.unwrap_or_else(|| ws.rows()[i].path.clone())))
+            let path = row.map(|i| segment.unwrap_or_else(|| ws.rows()[i].path.clone()));
+            self.set_focus(Focus::Tree);
+            MenuTarget::Tree(path)
         } else if let Some((path, m)) = self.search_context_target(x, y) {
             MenuTarget::SearchResult(path, m)
         } else if let Some(i) = self.stash_context_target(x, y) {
@@ -430,6 +431,14 @@ impl App {
                     doc.path.is_some(),
                     in_repo,
                 );
+                // 当前文档有支持查找实现的服务器时，「转到实现」紧随「转到定义」。
+                let active = self.editor.active().is_some_and(|doc| doc.id == *id);
+                if active && self.lsp_implementation_available() {
+                    let definition = (menu.iter())
+                        .position(|e| matches!(e, MenuEntry::Item(MenuCommand::GoToDefinition, _)));
+                    let at = definition.map_or(0, |i| i + 1);
+                    menu.insert(at, MenuEntry::Item(MenuCommand::GoToImplementation, true));
+                }
                 // 光标在链接上时第一项是「打开链接」。
                 if self.link_at_caret().is_some() {
                     menu.insert(0, MenuEntry::Item(MenuCommand::OpenLink, true));
@@ -889,6 +898,7 @@ impl App {
                 .map(|i| MenuEntry::Item(MenuCommand::NewTerminalShell(i), true))
                 .collect(),
             MenuTarget::StatusPlaces(_) => self.location_menu(),
+            MenuTarget::Ports(_, forwards, pending) => App::ports_menu(forwards, pending),
             MenuTarget::RebaseAction(_) => (crate::app::git::rebase::REBASE_ACTIONS.iter())
                 .map(|&action| MenuEntry::Item(MenuCommand::RebaseAction(action), true))
                 .collect(),

@@ -181,7 +181,7 @@ impl App {
         if self.bars.find.vim.is_some() {
             self.close_search();
         }
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.vim_prompt_submit(text);
     }
 

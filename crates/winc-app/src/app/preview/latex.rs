@@ -155,7 +155,7 @@ impl App {
     /// 返回当前标签里能编译成 PDF 的 LaTeX 文档和它的路径。
     fn latex_doc(&self) -> Option<(DocumentId, PathBuf)> {
         let doc = self.editor.active()?;
-        if doc.preview_kind() != Some(PreviewKind::Latex) || !winc_preview::pdf::supported() {
+        if doc.preview_kind() != Some(PreviewKind::Latex) {
             return None;
         }
         let path = doc.path.clone().filter(|p| latex::compiles_here(p))?;
@@ -744,7 +744,7 @@ impl App {
             let text = doc.text();
             let line = line.min(text.line_count().saturating_sub(1));
             let pos = text.line_col_to_pos(line, 0);
-            app.focus = crate::app::Focus::Editor;
+            app.set_focus(crate::app::Focus::Editor);
             app.scroll_to_line(line, 1.0 / 3.0, true);
             app.select(pos, pos);
             app.request_redraw();

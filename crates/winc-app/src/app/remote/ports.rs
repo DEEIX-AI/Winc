@@ -3,6 +3,7 @@
 
 use winc_backend::Target;
 use winc_backend::remote;
+use winc_config::ForwardPort;
 use winc_i18n::t;
 
 use super::passwords::Passwords;
@@ -49,14 +50,12 @@ impl Loopback {
             port => port.parse().ok().filter(|&p| p > 0)?,
         };
         let host = host.to_ascii_lowercase();
-        ["localhost", "127.0.0.1", "0.0.0.0", "::1", "::"]
-            .contains(&host.as_str())
-            .then(|| Loopback {
-                scheme,
-                host,
-                port,
-                rest: rest.to_owned(),
-            })
+        remote::is_loopback(&host).then(|| Loopback {
+            scheme,
+            host,
+            port,
+            rest: rest.to_owned(),
+        })
     }
 
     /// 转发到本机端口 `local` 之后，浏览器打开的地址：主机不变，监听所有地址的写成
@@ -71,24 +70,41 @@ impl Loopback {
     }
 }
 
-/// 一次转发的结果，交回界面线程打开。
+/// 为什么转发。
+#[derive(Debug)]
+pub(crate) enum PortJob {
+    /// 打开远端终端里的网址。
+    Open(Loopback),
+    /// 用户要求转发：远端的主机、端口和指定的本机端口。
+    Manual(ForwardPort),
+    /// 连上主机后恢复记住的转发。
+    Restore(ForwardPort),
+}
+
+/// 一次转发的结果，交回界面线程处理。
 #[derive(Debug)]
 pub(crate) struct Forwarded {
     target: Target,
-    url: Loopback,
+    job: PortJob,
     /// 本机的端口，或失败的原因。
     local: std::io::Result<u16>,
 }
 
 impl App {
     /// 打开远端终端里的网址 `url`：指向回环地址时先在后台把端口从 `target` 转发到本机，完成后
-    /// 打开本机的地址（[`App::port_forwarded`]），返回真；其他网址返回假，由调用方直接打开。
+    /// 打开本机的地址（[`App::port_forwarded`]），返回真。其他网址返回假，由调用方直接打开。
     pub(in crate::app) fn open_remote_url(&mut self, target: Target, url: &str) -> bool {
         let Some(url) = Loopback::parse(url) else {
             return false;
         };
+        self.start_forward(target, PortJob::Open(url));
+        true
+    }
+
+    /// 在后台把 `target` 上的端口转发到本机，完成后交给 [`App::port_forwarded`]。
+    pub(in crate::app) fn start_forward(&mut self, target: Target, job: PortJob) {
         let allowed = self.config.remote_remember_passwords == Some(true);
-        let job = move || {
+        let work = move || {
             // 不复用连接时另起的 `ssh` 只用保存的密码登录，不再弹出对话框。
             let passwords = Passwords::new(target.as_str(), allowed);
             let listener = match passwords.saved() {
@@ -109,25 +125,37 @@ impl App {
                         .env(winc_editor::git::ASKPASS_ENDPOINT, &askpass.endpoint);
                 }
             };
-            let local = remote::forward_port(&target, &url.host, url.port, options, &prepare);
-            Forwarded { target, url, local }
+            let local = match &job {
+                PortJob::Open(url) => {
+                    remote::forward_port(&target, &url.host, url.port, options, &prepare)
+                }
+                PortJob::Manual(port) | PortJob::Restore(port) => {
+                    let (host, local) = (&port.host, port.local);
+                    remote::forward_manual(&target, host, port.port, local, options, &prepare)
+                }
+            };
+            Forwarded { target, job, local }
         };
         match self.link.proxy.clone() {
             Some(proxy) => winc_editor::background::spawn_blocking(move || {
-                let _ = proxy.send_event(UserEvent::PortForwarded(Box::new(job())));
+                let _ = proxy.send_event(UserEvent::PortForwarded(Box::new(work())));
             }),
             None => {
-                let done = remote::allow_blocking(job);
+                let done = remote::allow_blocking(work);
                 self.port_forwarded(done);
             }
         }
-        true
     }
 
-    /// 端口转发完成：打开本机的地址；本机的端口与远端不同时说明一声，失败时报告原因，远端没有
-    /// 服务在监听时直接说明。
+    /// 端口转发完成。打开网址的转发打开本机的地址，本机的端口与远端不同时说明一声，失败时报告
+    /// 原因，远端没有服务在监听时直接说明。其他转发见 [`App::manual_forwarded`]。
     pub(in crate::app) fn port_forwarded(&mut self, done: Forwarded) {
-        let Forwarded { target, url, local } = done;
+        let Forwarded { target, job, local } = done;
+        let url = match job {
+            PortJob::Open(url) => url,
+            PortJob::Manual(port) => return self.manual_forwarded(target, port, true, local),
+            PortJob::Restore(port) => return self.manual_forwarded(target, port, false, local),
+        };
         let (host, remote) = (target.as_str(), url.port.to_string());
         match local {
             Ok(local) => {

@@ -77,6 +77,13 @@ fn lsp_commands_use_formatter_environment_and_override_arguments() {
     let command = shell.lsp_command("python", &root, None).unwrap();
     assert_eq!(command.get_program(), preferred);
     assert_eq!(command.get_args().collect::<Vec<_>>(), ["--stdio"]);
+    // 此前启动失败的程序排在其他候选之后；没有别的候选时仍选它，失败的原因才看得到。
+    let skipping = |failed: &[PathBuf]| {
+        let command = shell.lsp_command_skipping("python", &root, None, failed);
+        command.unwrap().get_program().to_owned()
+    };
+    assert_eq!(skipping(std::slice::from_ref(&preferred)), pyright);
+    assert_eq!(skipping(&[preferred.clone(), pyright.clone()]), preferred);
     std::fs::remove_file(preferred).unwrap();
     assert_eq!(
         shell
@@ -263,4 +270,52 @@ fn drive_relative_lsp_commands_are_rejected() {
         .lsp_command("python", &root, Some("C:server"))
         .unwrap_err();
     assert_eq!(error.to_string(), winc_i18n::t!("lsp-command-relative"));
+}
+
+/// 自动选择 TypeScript 的服务器：typescript-language-server 能找到 `tsserver.js` 时仍使用它；
+/// 找不到（TypeScript 7）时改用项目的 `tsc`；也没有时说明原因。
+#[cfg(unix)]
+#[test]
+fn typescript_7_replaces_a_server_that_cannot_find_tsserver() {
+    use std::io::ErrorKind;
+
+    let root = scratch("lsp-typescript");
+    let package = |dir: &Path, tsserver: bool| {
+        std::fs::create_dir_all(dir.join("lib")).unwrap();
+        std::fs::write(dir.join("package.json"), "{}").unwrap();
+        if tsserver {
+            std::fs::write(dir.join("lib/tsserver.js"), "").unwrap();
+        }
+    };
+    // 全局安装：`bin` 中的程序链接到包内，包的旁边没有 TypeScript。
+    let package_dir = root.join("global/lib/node_modules/typescript-language-server");
+    package(&package_dir, false);
+    let cli = fake_tool(&package_dir.join("lib"), "cli.mjs", "cat");
+    let bin = root.join("global/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let server = bin.join("typescript-language-server");
+    std::os::unix::fs::symlink(cli, &server).unwrap();
+    let shell = Shell::with_vars(vec![("PATH".into(), bin.into())]);
+    let pick = |project: &str| shell.lsp_command("typescript", &root.join(project), None);
+
+    package(&root.join("old/node_modules/typescript"), true);
+    let command = pick("old").unwrap();
+    assert_eq!(command.get_program(), server);
+    assert_eq!(command.get_args().collect::<Vec<_>>(), ["--stdio"]);
+
+    let new = root.join("new/node_modules");
+    package(&new.join("typescript"), false);
+    let tsc = fake_tool(&new.join(".bin"), "tsc", "cat");
+    let command = pick("new").unwrap();
+    assert_eq!(command.get_program(), tsc);
+    assert_eq!(command.get_args().collect::<Vec<_>>(), ["--lsp", "--stdio"]);
+
+    std::fs::create_dir_all(root.join("none")).unwrap();
+    let error = pick("none").unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Unsupported);
+    assert_eq!(
+        error.to_string(),
+        winc_i18n::t!("lsp-typescript-no-tsserver")
+    );
+    std::fs::remove_dir_all(root).unwrap();
 }

@@ -71,7 +71,7 @@ impl App {
         let index = self.editor.show_reading(title, Reading::Loading);
         self.release_notes.tab = Some(self.editor.documents[index].id);
         self.release_notes.scope = scope.clone();
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.relayout();
         self.request_redraw();
         let Some(proxy) = self.link.proxy.clone() else {

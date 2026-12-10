@@ -19,6 +19,11 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         &["editor.action.revealDefinition"],
     ),
     (
+        GoToImplementation,
+        &["GotoImplementation"],
+        &["editor.action.goToImplementation"],
+    ),
+    (
         FindReferences,
         &["FindUsages", "ShowUsages"],
         &[
@@ -307,6 +312,18 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         CursorLineEnd,
         &[],
         &["cursorLineEnd", "cursorLineEndSelect"],
+    ),
+    (CursorParagraphUp, &["EditorBackwardParagraph"], &[]),
+    (CursorParagraphDown, &["EditorForwardParagraph"], &[]),
+    (
+        SelectParagraphUp,
+        &["EditorBackwardParagraphWithSelection"],
+        &[],
+    ),
+    (
+        SelectParagraphDown,
+        &["EditorForwardParagraphWithSelection"],
+        &[],
     ),
     (
         DeleteAllRight,

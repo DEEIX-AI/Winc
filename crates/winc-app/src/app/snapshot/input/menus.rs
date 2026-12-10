@@ -736,6 +736,45 @@ fn menus_and_alerts_drawn_in_the_window_cover_what_is_below() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 提示框的按钮一行比卡片的常规宽度宽一点时，卡片加宽到放下这一行，按钮仍排成一行；再宽就纵向
+/// 排列，按钮占满内容区的宽度，默认按钮在最上面，都不超出卡片。
+#[test]
+fn alert_widens_for_a_slightly_wide_button_row_and_stacks_beyond() {
+    use crate::app::AlertButton;
+    use winit::keyboard::{Key, NamedKey};
+
+    let dir = sample_folder("alert-buttons");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    paint(&mut app);
+    let window = app.layout.window;
+    let centre = window.x + window.w / 2.0;
+    let mut show = |titles: &[&str]| {
+        let buttons = titles.iter().map(|title| AlertButton::new(title)).collect();
+        assert!(app.show_alert("在哪里打开？", "", buttons, None, |_, _| None));
+        paint(&mut app);
+        let rects = app.overlays.alert.as_ref().unwrap().parts.buttons.clone();
+        assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+        rects
+    };
+
+    let row = show(&["This Window", "New Window", "Add to This Project", "Cancel"]);
+    let (left, right) = (row[3].x, row[0].right());
+    assert!(row.iter().all(|r| r.y == row[0].y));
+    // 按钮都在卡片里：左右对称地看，最左边的按钮没有越过卡片的左边。
+    assert!(left >= 2.0 * centre - right);
+
+    let stack = show(&[
+        "在当前窗口中打开此目录并保留标签",
+        "在新窗口中打开此目录并关闭当前窗口",
+        "添加到当前工作区并同步设置",
+        "取消",
+    ]);
+    assert!(stack.windows(2).all(|w| w[0].bottom() < w[1].y));
+    assert!(stack.iter().all(|r| (r.x, r.w) == (stack[0].x, stack[0].w)));
+    assert!(stack[0].w <= crate::theme::DIALOG_W);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 命令「更改文件的语言」在面板中列出语言，键入文字筛选：查询恰好是扩展名的语言排在最前，名字
 /// 中分散出现的也能找到；没有匹配时列表为空。
 #[test]

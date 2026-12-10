@@ -364,7 +364,7 @@ impl App {
         self.dismiss_hover_card();
         self.dismiss_lsp_hover();
         self.dismiss_hint();
-        self.focus = crate::app::Focus::Editor;
+        self.set_focus(crate::app::Focus::Editor);
         if (self.editor.active()).is_some_and(|active| active.selection.range() != (at..at)) {
             self.select(at, at);
         }

@@ -85,6 +85,9 @@ impl App {
                 MenuCommand::NewWorktree => self.open_worktree_dialog(),
                 _ => {}
             },
+            MenuTarget::Ports(target, forwards, pending) => {
+                self.run_ports_command(command, &target, (&forwards, &pending));
+            }
             MenuTarget::LogColumns => {
                 if let MenuCommand::LogColumn(column) = command {
                     self.toggle_log_column(column);
@@ -888,6 +891,7 @@ impl App {
             MenuCommand::CompareWithSaved => self.compare_with_saved(),
             MenuCommand::CompareWithBranch => self.git_compare_active_with_branch(),
             MenuCommand::GoToDefinition => self.go_to_definition(),
+            MenuCommand::GoToImplementation => self.go_to_implementation(),
             MenuCommand::OpenLink => self.open_caret_link(),
             MenuCommand::FindReferences => self.find_references(),
             MenuCommand::LspCodeActions => self.show_lsp_actions(),
@@ -1101,7 +1105,7 @@ impl App {
         if let (Some(ws), Some(selection)) = (&mut self.editor.workspace, selection) {
             ws.select_paths(&selection);
         }
-        self.focus = Focus::Tree;
+        self.set_focus(Focus::Tree);
     }
 }
 

@@ -1119,3 +1119,22 @@ fn only_a_leading_block_between_dashes_is_front_matter() {
     assert!(matches!(&doc.blocks[2], Block::Heading(2, h) if h.text == "正文"));
     assert_eq!(paragraph(&doc.blocks[3]).text, "尾");
 }
+
+/// 标题按嵌套编号：同层依次加一，回到上层后下层重新编起，跳过的级别不占一层；从二级标题开始的
+/// 文档按 1、2 编号；只有图片的标题不编号。
+#[test]
+fn headings_are_numbered_by_nesting() {
+    let labels = |text: &str| {
+        let doc = parse(text);
+        let numbers = numbers::HeadingNumbers::new(&doc);
+        (0..doc.blocks.len())
+            .filter_map(|i| numbers.heading(i).map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        labels("# A\n## B\n## C\n### D\n# E\n### F\n"),
+        ["1", "1.1", "1.2", "1.2.1", "2", "2.1"]
+    );
+    assert_eq!(labels("## A\n## B\n"), ["1", "2"]);
+    assert_eq!(labels("# ![](a.png)\n# B\n"), ["1"]);
+}

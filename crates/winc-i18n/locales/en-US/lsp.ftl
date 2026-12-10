@@ -61,7 +61,10 @@ lsp-command-invalid = Invalid language server command: { $error }
 lsp-command-not-found = Language server command “{ $command }” not found
 lsp-host-unavailable = Cannot query the language server’s host
 lsp-start-failed = Could not start the language server: { $error }
+lsp-fell-back = “{ $from }” could not start: { $reason }. “{ $to }” is available instead
+lsp-typescript-no-tsserver = TypeScript 7 no longer includes the tsserver.js that “typescript-language-server” needs. Install typescript 7 in the project or globally to use its own language server (“tsc --lsp --stdio”), or install typescript 5.x or 6.x
 lsp-vue-typescript-missing = Vue script features need “typescript-language-server”; install it first
+lsp-vue-typescript-7 = Vue script features need “typescript-language-server” with typescript 5.x or 6.x. TypeScript 7’s language server can’t load the Vue plugin
 lsp-vue-plugin-missing = Could not find “@vue/typescript-plugin”; reinstall “@vue/language-server”
 
 ## Command status on the settings page.

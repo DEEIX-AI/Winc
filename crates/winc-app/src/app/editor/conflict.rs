@@ -118,7 +118,7 @@ impl App {
 
         self.editor
             .show_diff(&t!("git-disk-conflict-compare-title", name = name), view);
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.relayout();
         self.clamp_scroll();
     }

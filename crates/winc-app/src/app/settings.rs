@@ -120,7 +120,7 @@ pub struct SettingsState {
     ///
     /// 消失期间 `open` 已经是 `false`，键盘和鼠标已经交回主界面，此时仍需绘制最后一帧。
     pub motion: Option<(bool, super::animation::Clock)>,
-    /// 「模式」换了以后，凸起的那一段从原来那一段（`ThemeChoice`）滑过去。
+    /// 「颜色模式」换了以后，凸起的那一段从原来那一段（`ThemeChoice`）滑过去。
     pub mode_slide: Option<(ThemeChoice, super::animation::Clock)>,
     /// 刚切换的开关（`Setting`）：圆钮滑到另一侧，底色渐变到新状态的颜色。
     pub switch_slide: Option<(Setting, super::animation::Clock)>,
@@ -258,7 +258,7 @@ impl App {
                 let _ = proxy.send_event(UserEvent::FormatterReady);
             });
         }
-        self.focus = Focus::Settings;
+        self.set_focus(Focus::Settings);
         self.set_hover(Hover::None);
         self.request_redraw();
     }
@@ -313,7 +313,7 @@ impl App {
             self.focus,
             Focus::Settings | Focus::Setting | Focus::KeySearch | Focus::SettingsSearch
         ) {
-            self.focus = Focus::Editor;
+            self.set_focus(Focus::Editor);
         }
 
         self.request_redraw();
@@ -460,7 +460,7 @@ impl App {
         self.settings_leave_field();
         self.set_recording(false);
         self.settings.search.select_all();
-        self.focus = Focus::SettingsSearch;
+        self.set_focus(Focus::SettingsSearch);
         self.reset_blink();
         self.request_redraw();
     }
@@ -497,7 +497,7 @@ impl App {
         self.settings.before_search = None;
         self.settings.selected = first;
         self.settings.keyboard = true;
-        self.focus = Focus::Settings;
+        self.set_focus(Focus::Settings);
         self.settings_scroll_into_view();
         self.request_redraw();
     }
@@ -524,11 +524,12 @@ impl App {
             self.settings.error = self.broken_font(page);
         }
         self.set_recording(false);
-        self.focus = if page == SettingsPage::Keys {
+        let focus = if page == SettingsPage::Keys {
             Focus::KeySearch
         } else {
             Focus::Settings
         };
+        self.set_focus(focus);
         self.settings_nav_into_view();
         self.reset_blink();
         self.request_redraw();
@@ -602,7 +603,7 @@ impl App {
             self.settings.keys_recorded = false;
             self.settings.scroll = 0.0;
         }
-        self.focus = Focus::KeySearch;
+        self.set_focus(Focus::KeySearch);
         self.reset_blink();
         self.request_redraw();
     }
@@ -635,11 +636,12 @@ impl App {
         }
         self.settings.selected = all[next];
         self.set_recording(false);
-        self.focus = if all[next] == Setting::KeySearch {
+        let focus = if all[next] == Setting::KeySearch {
             Focus::KeySearch
         } else {
             Focus::Settings
         };
+        self.set_focus(focus);
         self.settings_nav_into_view();
         self.settings_scroll_into_view();
         self.request_redraw();
@@ -789,7 +791,7 @@ impl App {
             SettingControl::Stepper | SettingControl::Themes | SettingControl::ThemeList => {
                 self.settings_step(true)
             }
-            SettingControl::Search => self.focus = Focus::KeySearch,
+            SettingControl::Search => self.set_focus(Focus::KeySearch),
         }
     }
 

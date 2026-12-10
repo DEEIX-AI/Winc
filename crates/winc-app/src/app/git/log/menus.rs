@@ -69,7 +69,7 @@ impl App {
         else {
             return None;
         };
-        self.focus = self.log_focus();
+        self.set_focus(self.log_focus());
         self.select_log_row(row);
         let view = self.log_view()?;
         Some(view.commits.get(row)?.oid.clone())
@@ -98,7 +98,7 @@ impl App {
             .iter()
             .map(|c| c.oid.clone())
             .collect();
-        self.focus = self.log_focus();
+        self.set_focus(self.log_focus());
         Some(oids)
     }
 

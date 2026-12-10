@@ -93,7 +93,7 @@ impl App {
         self.focus_terminal_group(group);
         let text = dropped_path_text(path);
         self.terminal_input(text.into_bytes());
-        self.focus = Focus::Terminal;
+        self.set_focus(Focus::Terminal);
         self.request_redraw();
     }
 
@@ -188,7 +188,7 @@ impl App {
                 self.terminal_input(bytes);
             }
         }
-        self.focus = focus;
+        self.set_focus(focus);
         self.request_redraw();
     }
 }

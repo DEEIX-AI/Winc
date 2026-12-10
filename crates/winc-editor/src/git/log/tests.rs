@@ -181,3 +181,37 @@ fn commits_on_head_follow_the_parents() {
     view.commits[0].refs.clear();
     assert_eq!(view.on_head("b"), None);
 }
+
+/// 重取时先到的按提交号找到的提交换掉旧提交；其余提交随后接在它后面，仍是第一批。作废的重取
+/// 先到的提交丢弃。
+#[test]
+fn a_pinned_commit_replaces_the_old_rows_before_the_first_batch() {
+    let oids = |view: &LogView| {
+        view.commits
+            .iter()
+            .map(|c| c.oid.clone())
+            .collect::<Vec<_>>()
+    };
+    let mut view = LogView::new();
+    load(&mut view, vec![commit("c", &["b"]), commit("b", &[])]);
+    view.reset();
+    let request = view.begin().unwrap();
+    assert_eq!(
+        view.finish_pinned(request.generation, commit("p", &[])),
+        Arrival::Applied { first: true }
+    );
+    assert!(!view.stale);
+    assert_eq!(oids(&view), ["p"]);
+    // 同一次重取只有一个按提交号找到的提交。
+    let again = view.finish_pinned(request.generation, commit("q", &[]));
+    assert_eq!(again, Arrival::Dropped);
+    let rest = view.finish(request.generation, Ok(vec![commit("b", &[])]));
+    assert_eq!(rest, Arrival::Applied { first: true });
+    assert_eq!(oids(&view), ["p", "b"]);
+
+    view.reset();
+    let request = view.begin().unwrap();
+    view.reset();
+    let late = view.finish_pinned(request.generation, commit("p", &[]));
+    assert_eq!(late, Arrival::Dropped);
+}

@@ -193,6 +193,8 @@ pub const SEARCH_WIDTH: f32 = 488.0;
 /// 「只显示匹配的行」、关闭。
 ///
 /// 展开时有第二行：替换文字、「替换」「全部替换」两个按钮。收起时第二行的部件尺寸为 0。
+///
+/// 查找或替换文字有多行时，所在的一行随之增高，按钮留在这一行的顶部。
 #[derive(Debug, Clone, Copy)]
 pub struct SearchParts {
     /// 展开或收起替换的按钮。
@@ -224,8 +226,9 @@ pub struct SearchParts {
 }
 
 impl SearchParts {
-    /// 根据查找条的矩形 `bar` 计算各部件的位置；`bar` 高度超过一行时才有第二行的部件。
-    pub fn new(bar: Rect) -> SearchParts {
+    /// 根据查找条的矩形 `bar` 和第一行的高度 `find_h` 计算各部件的位置。`bar` 比第一行高时
+    /// 才有第二行的部件。
+    pub fn new(bar: Rect, find_h: f32) -> SearchParts {
         const B: f32 = BUTTON_SMALL;
 
         let y = bar.y + (BAR_HEIGHT - B) / 2.0;
@@ -239,20 +242,22 @@ impl SearchParts {
         let word_toggle = Rect::new(regex_toggle.x - BUTTON_GAP - TOGGLE_W, y, TOGGLE_W, B);
         let case_toggle = Rect::new(word_toggle.x - BUTTON_GAP - TOGGLE_W, y, TOGGLE_W, B);
         let field_x = expand.right() + 6.0;
+        let find_h = find_h.max(BAR_HEIGHT);
         let field = Rect::new(
             field_x,
             bar.y,
             (case_toggle.x - 8.0 - field_x).max(0.0),
-            BAR_HEIGHT,
+            find_h,
         );
 
         // 第二行的两个图标按钮在「只显示匹配的行」「关闭」正下方。
-        let (replace_field, replace_one, replace_all) = if bar.h > BAR_HEIGHT + 1.0 {
-            let y = bar.y + BAR_HEIGHT + (BAR_HEIGHT - B) / 2.0;
+        let (replace_field, replace_one, replace_all) = if bar.h > find_h + 1.0 {
+            let y = bar.y + find_h + (BAR_HEIGHT - B) / 2.0;
             let all = Rect::new(close.x, y, B, B);
             let one = Rect::new(filter.x, y, B, B);
-            let y = bar.y + BAR_HEIGHT;
-            let field = Rect::new(field_x, y, (one.x - 8.0 - field_x).max(0.0), BAR_HEIGHT);
+            let y = bar.y + find_h;
+            let w = (one.x - 8.0 - field_x).max(0.0);
+            let field = Rect::new(field_x, y, w, bar.bottom() - y);
             (field, one, all)
         } else {
             Default::default()

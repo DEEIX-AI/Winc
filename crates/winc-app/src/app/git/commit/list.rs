@@ -659,7 +659,7 @@ impl App {
                     .and_then(|doc| doc.diff.as_deref())
                     .is_some_and(|view| view.repo_path.as_deref() == Some(current.as_path()));
                 if shown {
-                    self.focus = Focus::Editor;
+                    self.set_focus(Focus::Editor);
                 } else {
                     self.select_commit_file(current);
                 }
@@ -672,7 +672,7 @@ impl App {
                     self.open_path(path);
                 }
                 if !files.is_empty() {
-                    self.focus = Focus::Editor;
+                    self.set_focus(Focus::Editor);
                 }
             }
             _ => self.confirm_commit_rollback(paths),
@@ -810,12 +810,12 @@ impl App {
                     && self.may_be_file(&path)
                 {
                     self.open_path(&path);
-                    self.focus = Focus::Editor;
+                    self.set_focus(Focus::Editor);
                 }
             }
             // 没有提交卡片（没有更改）时提交信息不在屏幕上，焦点留在列表里。
             Key::Named(NamedKey::Tab) if self.commit_compose_shown() => {
-                self.focus = Focus::CommitMessage;
+                self.set_focus(Focus::CommitMessage);
             }
             Key::Named(NamedKey::Escape) if self.commit_multi_selected() => {
                 if let Some(path) = self.git.commit.selected.clone() {
@@ -823,7 +823,7 @@ impl App {
                 }
             }
             Key::Named(NamedKey::Escape) if self.editor.active.is_some() => {
-                self.focus = Focus::Editor;
+                self.set_focus(Focus::Editor);
             }
             _ => {}
         }

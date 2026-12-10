@@ -6,7 +6,7 @@ impl App {
     /// 开始编辑文本设置，输入框中是当前的设置并全选，直接键入即替换。
     pub(in crate::app) fn settings_start_editing(&mut self, setting: Setting) {
         if matches!(&self.settings.editing, Some((s, _)) if *s == setting) {
-            self.focus = Focus::Setting;
+            self.set_focus(Focus::Setting);
             return;
         }
 
@@ -40,7 +40,7 @@ impl App {
         self.settings.editing = Some((setting, field));
         self.settings.editing_original = current;
         self.settings.error = None;
-        self.focus = Focus::Setting;
+        self.set_focus(Focus::Setting);
         self.reset_blink();
         self.request_redraw();
     }
@@ -93,7 +93,7 @@ impl App {
         self.settings.error = None;
 
         if self.focus == Focus::Setting {
-            self.focus = Focus::Settings;
+            self.set_focus(Focus::Settings);
         }
 
         self.request_redraw();
@@ -116,7 +116,7 @@ impl App {
                 self.settings.editing = None;
                 self.settings.editing_original = None;
                 self.settings.error = None;
-                self.focus = Focus::Settings;
+                self.set_focus(Focus::Settings);
                 self.set_terminal_shell(value);
             }
             // 地址无效时留在输入框中并说明原因，配置不变。
@@ -136,14 +136,14 @@ impl App {
                 self.settings.editing = None;
                 self.settings.editing_original = None;
                 self.settings.error = None;
-                self.focus = Focus::Settings;
+                self.set_focus(Focus::Settings);
                 self.set_git_path(value);
             }
             None if setting == Setting::LatexPath => {
                 self.settings.editing = None;
                 self.settings.editing_original = None;
                 self.settings.error = None;
-                self.focus = Focus::Settings;
+                self.set_focus(Focus::Settings);
                 self.set_latex_path(value);
             }
             None if setting == Setting::EditorRulers => self.settings_commit_rulers(value),
@@ -154,7 +154,7 @@ impl App {
                 self.settings.editing = None;
                 self.settings.editing_original = None;
                 self.settings.error = None;
-                self.focus = Focus::Settings;
+                self.set_focus(Focus::Settings);
                 let field = plain_text(&mut self.config, setting);
                 if *field != value {
                     *field = value;
@@ -180,7 +180,7 @@ impl App {
         self.settings.editing = None;
         self.settings.editing_original = None;
         self.settings.error = None;
-        self.focus = Focus::Settings;
+        self.set_focus(Focus::Settings);
         if task == Task::Format && self.settings.listed.remote_host.is_some() {
             self.update_host(|host| {
                 match command {

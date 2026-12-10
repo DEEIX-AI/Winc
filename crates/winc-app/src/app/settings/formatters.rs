@@ -775,7 +775,7 @@ impl App {
         {
             self.save_config();
         }
-        self.focus = Focus::Settings;
+        self.set_focus(Focus::Settings);
         self.refresh_format_rows(false);
         let max = self.settings_layout().max_scroll();
         self.settings.scroll = self.settings.scroll.min(max);

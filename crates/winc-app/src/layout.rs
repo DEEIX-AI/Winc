@@ -87,6 +87,8 @@ pub struct Layout {
     pub minimap_row_height: f32,
     /// 悬浮在编辑区右上角的查找条，展开替换时为两行高；关闭时尺寸为 0。
     pub search: Rect,
+    /// 查找条第一行（查找输入框所在的一行）的高度，随查找文字的行数增高，关闭时为 0。
+    pub search_find_h: f32,
     /// 快速打开面板（⌘P）：输入框加结果列表；关闭时尺寸为 0。
     pub picker: Rect,
     /// 窗口底部的状态栏。
@@ -117,7 +119,8 @@ impl Layout {
     /// - `width`、`height`：窗口的逻辑大小。
     /// - `panel_width`：侧栏完全展开时的宽度。
     /// - `shown`：侧栏露出的比例，0 为隐藏，1 为完全展开，动画中介于两者之间。
-    /// - `search_rows`：查找条的行数，0 为关闭，1 为只有查找，2 为查找加替换。
+    /// - `search_rows`：查找条两行的高度（查找一行，替换一行），关闭时都为 0，不展开替换时
+    ///   第二项为 0。
     /// - `picker_rows`：快速打开面板的结果行数，0 为关闭。
     /// - `gutter_width`：行号栏的宽度。
     /// - `status_height`：窗口底部留给状态栏的高度。
@@ -128,7 +131,7 @@ impl Layout {
         height: f32,
         panel_width: f32,
         shown: f32,
-        search_rows: usize,
+        search_rows: (f32, f32),
         picker_rows: usize,
         gutter_width: f32,
         status_height: f32,
@@ -201,13 +204,13 @@ impl Layout {
             editor.h,
         );
 
-        let search = if search_rows > 0 {
+        let search = if search_rows.0 > 0.0 {
             let w = SEARCH_WIDTH.min(editor.w - 48.0).max(0.0);
             Rect::new(
                 editor.right() - SCROLLBAR_HIT - 8.0 - w,
                 editor.y + 8.0,
                 w,
-                search_rows as f32 * BAR_HEIGHT,
+                search_rows.0 + search_rows.1,
             )
         } else {
             Rect::default()
@@ -248,6 +251,7 @@ impl Layout {
             minimap: Rect::default(),
             minimap_row_height: MINIMAP_ROW,
             search,
+            search_find_h: search_rows.0,
             picker,
             status,
             terminal: Rect::default(),
@@ -258,6 +262,11 @@ impl Layout {
             git_panel: Rect::default(),
             git_divider: Rect::default(),
         }
+    }
+
+    /// 返回查找条中各部件的位置（见 [`SearchParts`]）。
+    pub fn search_parts(&self) -> SearchParts {
+        SearchParts::new(self.search, self.search_find_h)
     }
 
     /// 返回缩略图容纳的显示行数，包含底部部分可见的一行。

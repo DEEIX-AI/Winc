@@ -12,6 +12,7 @@ use winc_i18n::t;
 use winc_lsp::Server;
 
 mod place;
+mod typescript;
 
 pub use place::{LspPlace, lsp_local_path, lsp_native_path, lsp_path, lsp_uri};
 
@@ -126,8 +127,10 @@ fn split_command(
 impl Shell {
     /// 在后台准备语言服务器的命令，使用格式化工具的命令语法和登录环境。
     ///
-    /// 未指定命令时，按语言的内置顺序在 `PATH` 中查找参与自动选择的服务器。指定的命令须是绝对
-    /// 路径或 `PATH` 中的程序名：相对路径会解析到各个项目自带的可执行文件。
+    /// 未指定命令时，按语言的内置顺序在 `PATH` 中查找参与自动选择的服务器。
+    /// typescript-language-server 要加载的 TypeScript 没有 `tsserver.js` 时改用 TypeScript 7 的
+    /// 服务器。指定的命令须是绝对路径或 `PATH` 中的程序名：相对路径会解析到各个项目自带的可执行
+    /// 文件。
     ///
     /// # Errors
     ///
@@ -138,10 +141,26 @@ impl Shell {
         root: &Path,
         configured: Option<&str>,
     ) -> std::io::Result<Command> {
+        self.lsp_command_skipping(language, root, configured, &[])
+    }
+
+    /// 同 [`Shell::lsp_command`]，自动选择时不选 `failed` 中的程序（此前启动失败的），改选后面的
+    /// 候选；没有别的候选时仍选它们，让失败的原因保持可见。配置的命令不受影响。
+    ///
+    /// # Errors
+    ///
+    /// 同 [`Shell::lsp_command`]。
+    pub fn lsp_command_skipping(
+        &self,
+        language: &str,
+        root: &Path,
+        configured: Option<&str>,
+        failed: &[PathBuf],
+    ) -> std::io::Result<Command> {
         if !root.is_absolute() || winc_backend::is_remote(root) {
             return Err(Error::new(ErrorKind::InvalidInput, t!("lsp-unavailable")));
         }
-        let resolved = self.resolve_lsp(language, configured)?;
+        let resolved = self.resolve_lsp(language, root, configured, failed)?;
         let mut command = self.command(&resolved.program);
         command.args(resolved.args);
         Ok(command)
@@ -158,7 +177,7 @@ impl Shell {
         if place != LspPlace::Local {
             return place::check_at(&place, root, language, configured);
         }
-        let resolved = match self.resolve_lsp(language, configured) {
+        let resolved = match self.resolve_lsp(language, root, configured, &[]) {
             Ok(resolved) => resolved,
             Err(error) => {
                 return LspCheck::failed(language, configured, &error);
@@ -175,23 +194,19 @@ impl Shell {
         }
     }
 
-    /// 解析 `language` 的服务器命令：`configured` 为配置的命令，`None` 时按内置顺序查找参与自动
-    /// 选择的服务器。
+    /// 解析根目录为 `root` 的 `language` 服务器命令：`configured` 为配置的命令，`None` 时按内置
+    /// 顺序查找参与自动选择的服务器（见 [`Shell::resolve_auto`]）。
     ///
     /// 会在 `PATH` 中查找程序，应在后台线程调用。
-    fn resolve_lsp(&self, language: &str, configured: Option<&str>) -> std::io::Result<Resolved> {
+    fn resolve_lsp(
+        &self,
+        language: &str,
+        root: &Path,
+        configured: Option<&str>,
+        failed: &[PathBuf],
+    ) -> std::io::Result<Resolved> {
         let Some(configured) = configured else {
-            return (winc_lsp::auto_servers(language))
-                .find_map(|server| {
-                    let program = self.find(server.name)?;
-                    let args = server.args.iter().map(|&arg| arg.to_owned()).collect();
-                    Some(Resolved {
-                        program,
-                        args,
-                        server: Some(server),
-                    })
-                })
-                .ok_or_else(|| Error::new(ErrorKind::NotFound, t!("lsp-missing")));
+            return self.resolve_auto(language, root, failed);
         };
         let (name, args) = split_command(configured, &LspPlace::Local, local_home().as_deref())?;
         let path = Path::new(&name);
@@ -210,6 +225,57 @@ impl Shell {
             program,
             args,
             server: winc_lsp::server_with_command(language, configured),
+        })
+    }
+
+    /// 按内置顺序选取根目录为 `root` 的 `language` 服务器：第一个已安装、参与自动选择且能够使用的。
+    ///
+    /// typescript-language-server 找不到 `tsserver.js`（TypeScript 7 不再提供）时跳过。没有可用的
+    /// 服务器时改用 TypeScript 7 的原生服务器（[`winc_lsp::TYPESCRIPT_NATIVE`]），只适用于它支持的
+    /// 语言，也只接受确认属于 TypeScript 7 的程序。`failed` 中的程序（此前启动失败的）排在其他
+    /// 候选之后，只在没有别的候选时选用。
+    ///
+    /// # Errors
+    ///
+    /// 都找不到时返回 [`ErrorKind::NotFound`]。跳过了 typescript-language-server 且没有原生服务器
+    /// 时返回 [`ErrorKind::Unsupported`]，说明 TypeScript 7 没有 `tsserver.js` 及解决办法。
+    fn resolve_auto(
+        &self,
+        language: &str,
+        root: &Path,
+        failed: &[PathBuf],
+    ) -> std::io::Result<Resolved> {
+        let resolved = |program, server: &'static Server| Resolved {
+            program,
+            args: server.args.iter().map(|&arg| arg.to_owned()).collect(),
+            server: Some(server),
+        };
+        let (mut skipped, mut first_failed) = (false, None);
+        let found = winc_lsp::auto_servers(language).find_map(|server| {
+            let program = self.find(server.name)?;
+            if server.name == winc_lsp::TYPESCRIPT_SERVER
+                && !typescript::tsserver_usable(root, &program)
+            {
+                skipped = true;
+                return None;
+            }
+            let candidate = resolved(program, server);
+            if failed.contains(&candidate.program) {
+                first_failed.get_or_insert(candidate);
+                return None;
+            }
+            Some(candidate)
+        });
+        if let Some(found) = found {
+            return Ok(found);
+        }
+        let native = winc_lsp::servers_for(language)
+            .find(|server| server.name == winc_lsp::TYPESCRIPT_NATIVE)
+            .and_then(|server| Some(resolved(typescript::native_program(self, root)?, server)))
+            .filter(|native| !failed.contains(&native.program));
+        native.or(first_failed).ok_or_else(|| match skipped {
+            true => Error::new(ErrorKind::Unsupported, t!("lsp-typescript-no-tsserver")),
+            false => Error::new(ErrorKind::NotFound, t!("lsp-missing")),
         })
     }
 

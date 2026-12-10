@@ -1,5 +1,5 @@
 //! 标签栏的测试：按序号与最近使用切换、拖动调整顺序、把未命名文档拖到文件树上另存、多选与关闭、
-//! 双击关闭，以及图片和 SVG 的预览标签。
+//! 双击关闭、窗口变窄时留住当前标签，以及图片和 SVG 的预览标签。
 
 use super::*;
 
@@ -790,5 +790,33 @@ fn recent_items_are_not_recorded_when_disabled() {
     app.note_opened_file(&dir.join("short.rs"));
     assert!(app.state.recent.is_empty() && app.state.recent_files.is_empty());
     assert_eq!(app.state.last.as_deref(), Some(dir.as_path()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 回归：标签放不下时窗口变窄，当前标签仍在可见范围内，不被右端让出空间的按钮挤出去。
+#[test]
+fn narrowing_the_window_keeps_the_active_tab_in_view() {
+    let dir = sample_folder("tab-narrow");
+    let files: Vec<PathBuf> = (0..14)
+        .map(|i| dir.join(format!("a_fairly_long_file_name_{i}.txt")))
+        .collect();
+    for file in &files {
+        std::fs::write(file, "x\n").unwrap();
+    }
+    let mut app = app_with(&files[0], false);
+    for file in &files[1..] {
+        app.open_path(file);
+    }
+    paint(&mut app);
+    let in_view = |app: &App| {
+        let active = app.editor.active.unwrap();
+        let hit = app.hits.tabs.iter().find(|h| h.index == active);
+        hit.is_some_and(|h| h.tab.x >= app.tabs.view.x && h.tab.right() <= app.tabs.view.right())
+    };
+    assert!(in_view(&app));
+
+    app.frame.renderer = Some(offscreen(&app, (700.0, 820.0), SCALE));
+    paint(&mut app);
+    assert!(in_view(&app));
     let _ = std::fs::remove_dir_all(&dir);
 }

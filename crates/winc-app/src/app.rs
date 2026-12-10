@@ -361,7 +361,7 @@ pub enum UserEvent {
     WatcherStarted,
     /// 到远端主机的连接意外中断。
     RemoteClosed(winc_backend::Target),
-    /// 后台把远端终端里网址的端口转发到了本机，或者没能转发。
+    /// 后台把远端主机上的端口转发到了本机，或者没能转发。
     PortForwarded(Box<remote::ports::Forwarded>),
     /// 一台远端主机的集成脚本和 shell 列表已经准备完；各窗口都收到。
     RemoteShells,

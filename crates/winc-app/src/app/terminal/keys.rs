@@ -40,18 +40,16 @@ impl App {
     ///
     /// 程序没有开启括号粘贴、要粘贴的文字不止一行时先弹出确认框（[`input::paste_needs_confirm`]）。
     ///
-    /// 剪贴板中没有文字（如只有图片）时按空文字粘贴，只有开启了括号粘贴的程序收到一次空的粘贴。
-    /// 例外是远端的标签先传复制的文件和图片、再粘贴那里的路径（[`App::upload_paste`]），以及
-    /// Windows 上本机的标签把图片存为文件后粘贴其路径（[`App::paste_image_file`]）。
+    /// 剪贴板里有复制的文件、或者没有文字而有图片时，粘贴的是它们在程序所在位置的路径
+    /// （[`App::paste_files_or_image`]）；什么都没有时按空文字粘贴，只有开启了括号粘贴的程序收到
+    /// 一次空的粘贴。
     pub(in crate::app) fn terminal_paste(&mut self) {
         let text = self.clipboard_text().unwrap_or_default();
         let Some(tab) = self.terminal.tab().map(|t| (t.id, t.modes, t.cwd.clone())) else {
             return;
         };
         let (id, modes, cwd) = tab;
-        if self.upload_paste(id, &cwd, text.is_empty())
-            || self.paste_image_file(id, &cwd, text.is_empty())
-        {
+        if self.paste_files_or_image(id, &cwd, text.is_empty()) {
             return;
         }
         if input::paste_needs_confirm(&text, modes) {
@@ -267,7 +265,7 @@ impl App {
     }
 
     /// 在正在看的标签里按了 ⌃V：标签在远端主机上、本机剪贴板里有复制的文件或只有图片时，传到
-    /// 那台主机再粘贴路径（见 [`App::upload_paste`]），返回 `true`，不再把 ⌃V 发给程序。
+    /// 那台主机再粘贴路径（见 [`App::paste_files_or_image`]），返回 `true`，不再把 ⌃V 发给程序。
     ///
     /// 用 ⌃V 粘贴图片的程序读的是远端的剪贴板，按了也读不到本机的截图；这里让这个习惯的键仍然
     /// 可用。只在有程序运行（[`TermTab::busy`]）、在主屏上、开启了括号粘贴时这样做：shell 的
@@ -285,7 +283,7 @@ impl App {
             return false;
         }
         let empty = self.clipboard_text().is_none_or(|text| text.is_empty());
-        self.upload_paste(id, &cwd, empty)
+        self.paste_files_or_image(id, &cwd, empty)
     }
 
     /// 返回编码终端按键和鼠标上报时使用的修饰键。

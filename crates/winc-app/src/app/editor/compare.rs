@@ -317,7 +317,7 @@ impl App {
     /// 返回该标签的序号。
     pub(in crate::app) fn show_compare(&mut self, title: &str, view: DiffView) -> usize {
         let index = self.editor.show_diff(title, view);
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.relayout();
         // 固定在顶部的行按刚排好的版面计算。
         if let Some(top) = self.diff_hunk_scroll(index, 0) {

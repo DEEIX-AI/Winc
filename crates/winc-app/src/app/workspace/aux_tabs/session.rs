@@ -134,7 +134,7 @@ impl App {
         // 现场里记成开着的空面板不打开；上一个目录的辅助标签关掉后空了的面板收起。
         self.collapse_empty_docks(false);
         if self.focus_in_docked_search() && !self.docked_search_shown() {
-            self.focus = Focus::Editor;
+            self.set_focus(Focus::Editor);
         }
         self.relayout();
         self.request_redraw();

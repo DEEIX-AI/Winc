@@ -258,7 +258,7 @@ impl App {
             self.load_log(id);
         }
         self.sync_log_filter();
-        self.focus = self.log_focus();
+        self.set_focus(self.log_focus());
         self.follow_panel_history();
         self.relayout();
         self.leave_unshown_panel();
@@ -339,7 +339,7 @@ impl App {
                 });
             }
             Key::Named(NamedKey::Escape | NamedKey::Enter | NamedKey::ArrowDown) => {
-                self.focus = self.log_focus();
+                self.set_focus(self.log_focus());
                 self.request_redraw();
             }
             _ => self.on_key_field(event, base, cmd),

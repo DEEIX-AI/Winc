@@ -19,6 +19,8 @@ pub enum Action {
     GoToSymbol,
     GoToLine,
     GoToDefinition,
+    /// 转到光标处符号的实现，只由语言服务器查找。
+    GoToImplementation,
     OpenLink,
     FindReferences,
     GoBack,
@@ -45,6 +47,8 @@ pub enum Action {
     OpenProject,
     RemoteConnect,
     RemoteDisconnect,
+    /// 把打开的目录所在主机上的一个端口转发到本机。
+    RemoteForwardPort,
     OpenRecent,
     /// 清空最近列表。
     ClearRecent,
@@ -177,6 +181,11 @@ pub enum Action {
     /// 光标移到这一行的第 0 列、末尾：不按折行分段，也不停在首个非空白字符处。
     CursorLineStart,
     CursorLineEnd,
+    /// 光标移到上一个、下一个段落边界（空行或只含空白的行），以及扩展选区的两个方向。
+    CursorParagraphUp,
+    CursorParagraphDown,
+    SelectParagraphUp,
+    SelectParagraphDown,
     DeleteLeft,
     DeleteRight,
     DeleteAllRight,

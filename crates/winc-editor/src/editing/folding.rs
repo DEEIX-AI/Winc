@@ -268,7 +268,7 @@ impl Folds {
     }
 
     /// 返回包含 `line` 的一段不显示的行（含两端）；`line` 处于显示状态时返回 `None`。
-    fn hidden_span(&self, line: usize) -> Option<(usize, usize)> {
+    pub(crate) fn hidden_span(&self, line: usize) -> Option<(usize, usize)> {
         let i = self.hidden.partition_point(|&(_, b)| b < line);
         self.hidden.get(i).copied().filter(|&(a, _)| a <= line)
     }

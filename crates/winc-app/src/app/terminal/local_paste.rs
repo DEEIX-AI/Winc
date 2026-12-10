@@ -1,8 +1,5 @@
-//! 粘贴到本机终端的图片：存为本机的 PNG 文件，再把文件的路径作为一次粘贴发给程序。
-//!
-//! 只在 Windows 上这样处理：Ctrl+V 是终端的粘贴键，不发给程序，程序读取剪贴板图片所用的按键
-//! 各不相同，读取也可能失败。终端读取图片并存为文件，粘贴的内容与把该文件拖进终端相同，远端
-//! 标签的做法见 `upload`。其他平台上 ⌃V 发给程序，剪贴板中的图片由程序自己读取。
+//! 粘贴到本机终端的图片：存为本机的 PNG 文件，再把文件的路径作为一次粘贴发给程序，与把该文件
+//! 拖进终端相同；什么时候这样做见 `paste`，远端标签的做法见 `upload`。
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -17,9 +14,6 @@ use super::*;
 use crate::app::NoticeKind;
 use crate::app::editor::clipboard::ClipImage;
 
-/// 是否把剪贴板中只有的图片存为文件后粘贴路径，见模块文档。
-const IMAGE_AS_FILE: bool = cfg!(windows);
-
 /// 存放的图片保留的时间（7 天）：程序可能在发送消息时才读取文件；与远端存放目录
 /// （`upload::PREPARE`）的保留时间相同。
 const KEEP: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -29,27 +23,6 @@ const KEEP: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 pub(crate) static DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
 impl App {
-    /// Windows 上本机的标签 `id`（当前目录为 `cwd`）中粘贴、剪贴板中没有文字（`text_empty`
-    /// 为真）时，把剪贴板中的图片存为文件后粘贴其路径（[`App::save_clipboard_image`]）。
-    ///
-    /// 返回是否这样处理了；其他平台上、标签在远端或 WSL 中、剪贴板里没有图片时返回 `false`，
-    /// 按原来的方式粘贴。
-    pub(super) fn paste_image_file(&mut self, id: u16, cwd: &[u8], text_empty: bool) -> bool {
-        if !IMAGE_AS_FILE || !text_empty {
-            return false;
-        }
-        // 当前目录是 Unix 路径时（在标签里 `ssh` 到了其他主机），程序打不开本机的文件；WSL 中的
-        // 程序同样不认 Windows 的路径。
-        let path = bytes_path(cwd);
-        if cwd.starts_with(b"/")
-            || winc_backend::is_remote(&path)
-            || winc_editor::wsl::locate(&path).is_some()
-        {
-            return false;
-        }
-        self.save_clipboard_image(id)
-    }
-
     /// 在后台把剪贴板中的图片存为 PNG 文件（[`save`]），存好后把路径粘贴到标签 `id`
     /// （[`App::terminal_image_saved`]）；剪贴板中没有图片时返回 `false`。
     ///
@@ -97,14 +70,15 @@ impl App {
     }
 }
 
-/// 返回存放图片的目录：系统临时目录下的 `winc/paste`。Windows 的临时目录位于用户目录中，只有
-/// 本人可以访问。
+/// 返回存放图片的目录：用户缓存目录下的 `paste`（见 [`winc_config::files::cache_dir`]），
+/// 无法确定时为系统临时目录下的 `winc/paste`。
 fn paste_dir() -> PathBuf {
     #[cfg(test)]
     if let Some(dir) = DIR.lock().unwrap().clone() {
         return dir;
     }
-    std::env::temp_dir().join("winc").join("paste")
+    let base = winc_config::files::cache_dir().unwrap_or_else(|| std::env::temp_dir().join("winc"));
+    base.join("paste")
 }
 
 /// 把 `image` 编码为 PNG，存入 `dir`，返回文件的路径；名字是 `<毫秒时间戳>-paste.png`，重名时
@@ -120,6 +94,9 @@ pub(super) fn save(dir: &Path, image: ClipImage) -> io::Result<PathBuf> {
         .into_png()
         .ok_or_else(|| io::Error::other(t!("terminal-upload-no-image")))?;
     fs::create_dir_all(dir)?;
+    // 截图里可能有不想给同一台机器上其他用户看的内容，目录只给本人。
+    #[cfg(unix)]
+    fs::set_mode(dir, 0o700)?;
     let now = SystemTime::now();
     remove_old(dir, now.checked_sub(KEEP).unwrap_or(UNIX_EPOCH));
     let stamp = now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());

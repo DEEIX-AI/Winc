@@ -165,16 +165,17 @@ impl Shell {
         language: &str,
         root: &Path,
         configured: Option<&str>,
+        failed: &[PathBuf],
     ) -> io::Result<(PathBuf, Vec<String>)> {
         let place = LspPlace::of(root);
         if place == LspPlace::Local {
-            let command = self.lsp_command(language, root, configured)?;
+            let command = self.lsp_command_skipping(language, root, configured, failed)?;
             let args = command
                 .get_args()
                 .map(|arg| arg.to_string_lossy().into_owned());
             return Ok((PathBuf::from(command.get_program()), args.collect()));
         }
-        let resolved = resolve_at(&place, root, language, configured)?
+        let resolved = resolve_at(&place, root, language, configured, failed)?
             .ok_or_else(|| io::Error::other(t!("lsp-host-unavailable")))?;
         Ok((resolved.program, resolved.args))
     }
@@ -242,6 +243,7 @@ fn resolve_at(
     root: &Path,
     language: &str,
     configured: Option<&str>,
+    failed: &[PathBuf],
 ) -> io::Result<Option<Resolved>> {
     let candidates: Vec<Resolved> = match configured {
         Some(configured) => {
@@ -284,13 +286,19 @@ fn resolve_at(
         return Ok(None);
     };
     let first = names.first().map(String::as_str).unwrap_or_default();
-    (found.into_iter().zip(candidates))
-        .find_map(|(program, candidate)| {
+    let installed: Vec<Resolved> = (found.into_iter().zip(candidates))
+        .filter_map(|(program, candidate)| {
             Some(Resolved {
                 program: program?,
                 ..candidate
             })
         })
+        .collect();
+    // 此前启动失败的程序排在其他候选之后：没有别的候选时仍选它，让失败的原因保持可见。
+    let at = (installed.iter())
+        .position(|candidate| !failed.contains(&candidate.program))
+        .unwrap_or(0);
+    (installed.into_iter().nth(at))
         .map(Some)
         .ok_or_else(|| missing(configured, first))
 }
@@ -312,7 +320,7 @@ pub(super) fn check_at(
         server,
         version: VersionCheck::Skipped,
     };
-    let resolved = match resolve_at(place, root, language, configured) {
+    let resolved = match resolve_at(place, root, language, configured, &[]) {
         Ok(Some(resolved)) => resolved,
         Ok(None) => {
             let server = configured.and_then(|c| winc_lsp::server_with_command(language, c));

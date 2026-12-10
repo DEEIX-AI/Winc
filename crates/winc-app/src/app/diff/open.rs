@@ -25,7 +25,7 @@ impl App {
         }
         let Some((line, col, at)) = self.diff_spot(index) else {
             self.open_path(&path);
-            self.focus = Focus::Editor;
+            self.set_focus(Focus::Editor);
             return;
         };
         self.open_path_then(&path, move |app| {
@@ -36,7 +36,7 @@ impl App {
             let line = line.min(text.line_count().saturating_sub(1));
             let col = col.min(text.line_content(line).slice().len_chars());
             let pos = text.line_col_to_pos(line, col);
-            app.focus = Focus::Editor;
+            app.set_focus(Focus::Editor);
             app.scroll_to_line(line, at, false);
             app.select(pos, pos);
         });

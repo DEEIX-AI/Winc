@@ -1257,7 +1257,7 @@ impl App {
     /// 进到看不见的输入框。
     pub(in crate::app) fn settle_commit_focus(&mut self) {
         if self.focus == Focus::CommitMessage && !self.commit_compose_shown() {
-            self.focus = Focus::CommitList;
+            self.set_focus(Focus::CommitList);
         }
     }
 
@@ -1450,7 +1450,7 @@ impl App {
         }
         self.set_sidebar_view(crate::layout::SidebarView::Commit);
         self.git_refresh();
-        self.focus = self.commit_view_focus();
+        self.set_focus(self.commit_view_focus());
         self.request_redraw();
     }
 }

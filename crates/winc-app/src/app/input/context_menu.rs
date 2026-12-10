@@ -266,6 +266,18 @@ pub enum MenuCommand {
     RemoteOther,
     /// 项目菜单：关闭打开的远端目录并断开到该主机的连接。
     RemoteDisconnect,
+    /// 转发菜单：把远端主机上的一个端口转发到本机。
+    ForwardPort,
+    /// 转发菜单中第几个转发：在浏览器中打开本机的地址。
+    PortOpen(usize),
+    /// 转发菜单中第几个转发：复制本机的地址。
+    PortCopy(usize),
+    /// 转发菜单中第几个转发：停止转发，连接保留。
+    PortStop(usize),
+    /// 转发菜单中第几个没能恢复的转发：重新转发。
+    PortRetry(usize),
+    /// 转发菜单中第几个没能恢复的转发：不再为这台主机记住它。
+    PortForget(usize),
     CloseFolder,
     /// 提交视图「⋯」：新建工作树（输入新分支的名字）。
     NewWorktree,
@@ -289,6 +301,8 @@ pub enum MenuCommand {
     /// 远端的文件树：把这一项（多选时选中的各项）下载到本机的一个目录。
     Download,
     GoToDefinition,
+    /// 转到光标处符号的实现，只在当前文档有支持查找实现的语言服务器时列出。
+    GoToImplementation,
     /// 打开光标处的链接。
     OpenLink,
     FindReferences,
@@ -810,6 +824,7 @@ impl MenuCommand {
             MenuCommand::GitOpenFile => Action::ChangesOpenSource,
             MenuCommand::GitRollbackFile => Action::ChangesRollback,
             MenuCommand::GoToDefinition => Action::GoToDefinition,
+            MenuCommand::GoToImplementation => Action::GoToImplementation,
             MenuCommand::OpenLink => Action::OpenLink,
             MenuCommand::FindReferences => Action::FindReferences,
             MenuCommand::LspCodeActions => Action::LspCodeActions,
@@ -1061,6 +1076,13 @@ pub enum MenuTarget {
     StashList,
     /// 状态栏的位置菜单：弹出时的各个位置，菜单项按下标对应。
     StatusPlaces(Vec<Place>),
+    /// 状态栏远程按钮的转发菜单：打开的目录所在的主机，弹出时的各个转发，以及没能恢复的转发，
+    /// 菜单项按下标对应。
+    Ports(
+        winc_backend::Target,
+        Vec<winc_backend::remote::PortForward>,
+        Vec<winc_config::ForwardPort>,
+    ),
     /// 日志标题栏的「作者」下拉。
     LogAuthor,
     /// 日志标题栏的「⋯」：显示哪几列。

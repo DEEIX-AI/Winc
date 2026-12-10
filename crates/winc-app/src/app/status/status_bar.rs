@@ -38,7 +38,8 @@ pub enum StatusItem {
     OtherTerminal,
     /// Git 面板的开关（日志在 Git 面板中时在终端开关左边）。
     GitPanel,
-    /// 连接远端主机的按钮（远程模块开着时在终端开关左边）：点击打开主机面板。
+    /// 连接远端主机的按钮（远程模块开着时在终端开关左边）：点击打开主机面板，打开着远端目录时
+    /// 弹出端口转发的菜单。
     Remote,
     /// 设置按钮（始终在最右边）：点击打开设置。
     Settings,
@@ -76,7 +77,7 @@ impl App {
             return self.click_git_panel_button();
         }
         if item == StatusItem::Remote {
-            return self.open_remote_picker();
+            return self.open_remote_status();
         }
         if item == StatusItem::Notices {
             return self.open_notice_history();

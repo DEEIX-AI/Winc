@@ -306,6 +306,7 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
     assert_eq!(app.editor.workspace.as_ref().unwrap().selected, Some(made));
     // 同名的再建一次：原因显示在输入行上。
     app.panels.name_input = Some(new_input(&root.join("src"), "made.rs"));
+    app.focus = Focus::Prompt;
     app.submit_name_input();
     assert!(
         app.panels
@@ -920,7 +921,7 @@ fn folders_on_a_remote_host_are_not_taken_for_files() {
 }
 
 /// 远端主机上的终端里粘贴剪贴板中的图片或本机文件：先传到那台主机上的缓存目录，再粘贴那里的
-/// 路径（那里的程序读不到本机的剪贴板）。本机的终端不变。
+/// 路径（那里的程序读不到本机的剪贴板）。
 #[test]
 fn clipboard_images_pasted_into_a_remote_terminal_are_sent_there_first() {
     let _connections = remote_test();
@@ -1028,15 +1029,6 @@ fn clipboard_images_pasted_into_a_remote_terminal_are_sent_there_first() {
     assert_eq!(app.input_sent_to(&log, id).len(), before);
     let notice = app.notices.take_text().unwrap();
     assert!(notice.contains("太大"), "{notice}");
-
-    // 本机的终端不变：仍是一次空的括号粘贴，由程序自己读剪贴板；⌃V 也仍然发给程序。
-    app.clipboard.copied_files.clear();
-    app.clipboard.copied_image = Some(png);
-    app.terminal.tab_mut().unwrap().cwd = dir.as_os_str().as_bytes().to_vec();
-    let before = app.input_sent_to(&log, id).len();
-    app.terminal_paste();
-    assert_eq!(pasted(&app, before), "");
-    assert!(!app.ctrl_v_uploads());
 
     *crate::app::terminal::upload::CACHE.lock().unwrap() = None;
     remote::disconnect(&target);
@@ -1345,4 +1337,42 @@ fn files_copied_in_a_remote_tree_are_pasted_there() {
     remote::disconnect(&target);
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(stale.parent().unwrap());
+}
+
+/// 连上主机后没能恢复的转发留在转发菜单里，可以重试或不再记住；不再记住时从这台主机的设置中
+/// 移除。
+#[test]
+fn a_forward_that_could_not_be_restored_stays_in_the_menu_until_forgotten() {
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+    use winc_config::{ForwardPort, RemoteHost};
+
+    let mut app = blank_app(false);
+    let target = winc_backend::Target::new("me@build").unwrap();
+    let port = ForwardPort::parse("db.internal:5432").unwrap();
+    let host = RemoteHost {
+        forward_ports: vec![port.clone()],
+        ..RemoteHost::default()
+    };
+    app.config.remote_hosts.insert("me@build".into(), host);
+
+    let refused = std::io::Error::other("refused");
+    app.manual_forwarded(target.clone(), port.clone(), false, Err(refused));
+    assert_eq!(app.remote.unrestored, [(target.clone(), port.clone())]);
+    let pending = std::slice::from_ref(&port);
+    let menu = App::ports_menu(&[], pending);
+    let Some(MenuEntry::Submenu(title, items)) = menu.first() else {
+        panic!("the unrestored forward is the first entry");
+    };
+    assert!(title.contains("db.internal:5432"), "{title}");
+    assert!(matches!(
+        items[..],
+        [
+            MenuEntry::Item(MenuCommand::PortRetry(0), _),
+            MenuEntry::Item(MenuCommand::PortForget(0), _)
+        ]
+    ));
+
+    app.run_ports_command(MenuCommand::PortForget(0), &target, (&[], pending));
+    assert!(app.remote.unrestored.is_empty());
+    assert!(app.config.host("me@build").is_none());
 }

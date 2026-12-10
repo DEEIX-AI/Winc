@@ -575,7 +575,7 @@ impl App {
             self.hits.terminal.clone_from(hits);
         }
         self.terminal_activated();
-        self.focus = Focus::Terminal;
+        self.set_focus(Focus::Terminal);
         self.relayout();
         self.request_redraw();
     }
@@ -701,7 +701,7 @@ impl App {
         self.reveal_terminal_dock(dock);
         self.set_dock_open(dock, true);
         self.terminal_activated();
-        self.focus = Focus::Terminal;
+        self.set_focus(Focus::Terminal);
         self.relayout();
         self.remember_session();
         self.request_redraw();
@@ -826,7 +826,7 @@ impl App {
         }
         if dropped {
             if self.focus.in_terminal() && !self.terminal.group_shown(self.terminal.group_at) {
-                self.focus = Focus::Editor;
+                self.set_focus(Focus::Editor);
             }
             self.terminal_activated();
             self.relayout();

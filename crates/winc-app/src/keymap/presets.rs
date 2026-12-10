@@ -355,6 +355,7 @@ pub(super) const IDEA: &[PresetRow] = &[
     row(GoToSymbol, Global, &["cmd+f12"], &["ctrl+f12"]),
     row(GoToLine, Global, &["cmd+l"], &["ctrl+g"]),
     row(GoToDefinition, Editor, &["cmd+b"], &["ctrl+b"]),
+    row(GoToImplementation, Editor, &["alt+cmd+b"], &["ctrl+alt+b"]),
     row(FindReferences, Editor, &["alt+f7"], &["alt+f7"]),
     row(
         GoBack,
@@ -618,6 +619,7 @@ pub(super) const VSCODE: &[PresetRow] = &[
         &["shift+f3"],
     ),
     row(GoToDefinition, Editor, &["f12"], &["f12"]),
+    row(GoToImplementation, Editor, &["cmd+f12"], &["ctrl+f12"]),
     row(FindReferences, Editor, &["shift+f12"], &["shift+f12"]),
     row(Undo, Editor, &["cmd+z"], &["ctrl+z"]),
     row(Redo, Editor, &["shift+cmd+z"], &["ctrl+y", "ctrl+shift+z"]),

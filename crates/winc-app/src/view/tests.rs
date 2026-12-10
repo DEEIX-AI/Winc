@@ -1,4 +1,5 @@
-//! 文本截短的测试：`fit` 保留的字数与宽度上限，以及路径截短后保留文件名。
+//! 文本截短的测试：`fit` 保留的字数与宽度上限，以及路径截短后保留文件名；说明卡片放在所在行的
+//! 哪一侧。
 
 use cpui_render::{Font, Renderer};
 
@@ -35,4 +36,26 @@ fn fit_never_splits_a_grapheme() {
             }
         }
     });
+}
+
+/// 说明卡片放在要求的一侧；那一侧放不下时改放另一侧，不要求优先上方时下方放得下就放下方。
+#[test]
+fn a_card_prefers_the_requested_side_and_flips_when_it_does_not_fit() {
+    let mut app = App::for_test(winc_editor::Editor::default(), Default::default());
+    app.layout.window = Rect::new(0.0, 0.0, 800.0, 600.0);
+    app.layout.text = Rect::new(0.0, 40.0, 800.0, 500.0);
+    let size = (200.0, 80.0);
+    let line = |y| Rect::new(100.0, y, 8.0, 20.0);
+    let rect = |anchor, above| tooltip::language_rect(&app, anchor, above, size);
+
+    // 行在中部，两侧都放得下。
+    let middle = line(300.0);
+    assert!(rect(middle, true).bottom() <= middle.y);
+    assert!(rect(middle, false).y >= middle.bottom());
+    // 首行：上方放不下，要求优先上方时也放在下方。
+    let first = line(40.0);
+    assert!(rect(first, true).y >= first.bottom());
+    // 末行：下方放不下，不要求优先上方时改放上方。
+    let last = line(520.0);
+    assert!(rect(last, false).bottom() <= last.y);
 }

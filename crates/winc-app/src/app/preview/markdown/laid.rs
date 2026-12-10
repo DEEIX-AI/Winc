@@ -172,6 +172,8 @@ pub(crate) struct Key {
     /// 比正文宽的表格可以占用的两侧留白（逻辑像素，见 `Cx::bleed`）。
     /// 计入表格可用宽度，影响列宽和单元格的折行。
     pub(crate) bleed: (f32, f32),
+    /// 是否为标题显示编号（`markdown.numberHeadings`）。
+    pub(crate) headings: bool,
 }
 
 /// 重排之前各顶层块的排版和绘制位置，重排后据此计算过渡动画（见 `BlockMotion`）。
@@ -468,6 +470,7 @@ pub(crate) fn lay_out(
     let folded = (app.editor.active()).and_then(|d| app.preview.markdown.folds.get(&d.id));
     let hidden = hidden_blocks(&sections, folded, live.map(|l| l.block));
     let near = near.filter(|_| parsed.blocks.len() > SHED_BLOCKS);
+    let numbers = key.headings.then(|| app.heading_numbers(parsed, source));
     let (blocks, tops, starts, chars, y, stale, wanted) = with_cx(app, frame, key, |cx, env| {
         let mut blocks = Vec::with_capacity(parsed.blocks.len());
         let mut tops = Vec::with_capacity(parsed.blocks.len());
@@ -488,6 +491,18 @@ pub(crate) fn lay_out(
                 n => winc_typeset::memo_key(|h| std::hash::Hash::hash(&(hash, n), h)),
             };
             cx.repeat = repeat;
+            // 编号的标题、目录按加上编号的样子排版，键带上编号：编号变了的块才重新排版。
+            let number = numbers.as_ref().and_then(|n| n.heading(i));
+            let contents = numbers.as_ref().and_then(|n| n.contents(i));
+            let hash = match (number, contents) {
+                (Some(number), _) => {
+                    winc_typeset::memo_key(|h| std::hash::Hash::hash(&(hash, number), h))
+                }
+                (None, Some(_)) => {
+                    winc_typeset::memo_key(|h| std::hash::Hash::hash(&(hash, "[TOC]"), h))
+                }
+                (None, None) => hash,
+            };
             // 收起的一节里的块不排版，占一个高度为 0 的空块，换一个键存：展开时重新排。
             if hidden[i] {
                 starts.push(chars);
@@ -536,7 +551,8 @@ pub(crate) fn lay_out(
                 if near.is_some() && fresh.is_multiple_of(SHED_BLOCKS) {
                     cx.memo.keep_only(std::iter::empty());
                 }
-                Arc::new(lay_block(cx, block, key.width, env, raw))
+                let block = contents.unwrap_or(block);
+                Arc::new(lay_block(cx, block, key.width, env, raw, number))
             });
             // 不在需要保留的范围内的块释放要画的项；显示原文的块（光标所在）总是保留。
             let far = near
@@ -652,15 +668,22 @@ impl Laid {
             .collect();
         if !entering.is_empty() {
             let key = self.key;
+            let numbers = key
+                .headings
+                .then(|| app.heading_numbers(parsed, self.source));
             let wanted = with_cx(app, frame, key, |cx, env| {
                 for i in entering {
                     let (block, hash) = (&parsed.blocks[i], parsed.hashes[i]);
+                    let number = numbers.as_ref().and_then(|n| n.heading(i));
+                    let contents = numbers.as_ref().and_then(|n| n.contents(i));
                     // 与整篇排版相同：有开合状态的块取它在内容相同的块中的序号。
                     cx.repeat = match has_toggles(block) {
                         true => parsed.hashes[..i].iter().filter(|&&h| h == hash).count() as u32,
                         false => 0,
                     };
-                    self.blocks[i].block = Arc::new(lay_block(cx, block, key.width, env, None));
+                    let block = contents.unwrap_or(block);
+                    let laid = lay_block(cx, block, key.width, env, None, number);
+                    self.blocks[i].block = Arc::new(laid);
                 }
                 std::mem::take(&mut cx.wanted)
             });

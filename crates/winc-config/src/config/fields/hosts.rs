@@ -1,5 +1,5 @@
 //! 各台远端主机的设置（`remote.hosts`）：按主机给出语言服务器和格式化命令、终端的 shell、环境
-//! 变量和服务程序的安装目录。
+//! 变量、服务程序的安装目录和连上后转发的端口。
 
 use super::*;
 
@@ -47,6 +47,7 @@ pub(super) fn read_hosts(
                 "shell" => read.shell = read_trimmed(value, &item, problems),
                 "env" => read.env = read_env(value, &item, problems),
                 "serverDir" => read.server_dir = read_trimmed(value, &item, problems),
+                "forwardPorts" => read.forward_ports = read_forward_ports(value, &item, problems),
                 _ => problems.push(t!("config-unknown-key", key = item)),
             }
         }
@@ -80,6 +81,70 @@ fn read_env(value: &Json, name: &str, problems: &mut Vec<String>) -> BTreeMap<St
         .collect()
 }
 
+/// 读取要转发的端口的数组。每一项是端口号、[`ForwardPort::parse`] 认得的字符串，或写着
+/// `remote`（前两种写法之一）和可选的 `local`（本机的端口）的对象。写错的项略过，记入
+/// `problems`，同一个远端端口只取第一项。整个值不是数组时返回空的列表。
+fn read_forward_ports(value: &Json, name: &str, problems: &mut Vec<String>) -> Vec<ForwardPort> {
+    let Some(items) = value.as_array() else {
+        problems.push(t!("config-not-array", name = name));
+        return Vec::new();
+    };
+    let mut ports: Vec<ForwardPort> = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        let Some(port) = forward_port(item) else {
+            let item = format!("{name}[{i}]");
+            problems.push(t!("config-forward-port-invalid", name = item));
+            continue;
+        };
+        if !(ports.iter()).any(|p| p.host == port.host && p.port == port.port) {
+            ports.push(port);
+        }
+    }
+    ports
+}
+
+/// 读取要转发的端口中的一项，写法见 [`read_forward_ports`]，写错时返回 `None`。
+fn forward_port(value: &Json) -> Option<ForwardPort> {
+    let remote = |value: &Json| match value {
+        Json::String(text) => ForwardPort::parse(text),
+        Json::Number(_) => ForwardPort::parse(&port_number(value)?.to_string()),
+        _ => None,
+    };
+    let Some(fields) = value.as_object() else {
+        return remote(value);
+    };
+    let local = match fields.get("local") {
+        Some(local) => Some(port_number(local)?),
+        None => None,
+    };
+    let known = fields.keys().all(|key| key == "remote" || key == "local");
+    let port = remote(fields.get("remote")?)?;
+    known.then_some(ForwardPort { local, ..port })
+}
+
+/// 读取端口号：1 到 65535 之间的整数，其他值返回 `None`。
+fn port_number(value: &Json) -> Option<u16> {
+    let number = value.as_number()?;
+    let valid = number.fract() == 0.0 && (1.0..=65535.0).contains(&number);
+    valid.then_some(number as u16)
+}
+
+/// 返回要转发的端口写出的值：没有指定本机的端口时只写远端一侧，主机是 `localhost` 时写端口号。
+fn forward_ports_json(ports: &[ForwardPort]) -> Json {
+    let remote = |port: &ForwardPort| match port.host.as_str() {
+        "localhost" => Json::Number(f64::from(port.port)),
+        _ => Json::String(port.remote()),
+    };
+    let item = |port: &ForwardPort| match port.local {
+        Some(local) => Json::object([
+            ("remote", remote(port)),
+            ("local", Json::Number(f64::from(local))),
+        ]),
+        None => remote(port),
+    };
+    Json::Array(ports.iter().map(item).collect())
+}
+
 /// 返回 `remote.hosts` 要写出的值，没有任何一台主机时不写出。
 pub(super) fn hosts_json(hosts: &BTreeMap<String, RemoteHost>) -> Option<Json> {
     let entry = |host: &RemoteHost| {
@@ -93,6 +158,8 @@ pub(super) fn hosts_json(hosts: &BTreeMap<String, RemoteHost>) -> Option<Json> {
             (host.shell.clone()).map(|shell| ("shell", Json::String(shell))),
             env.map(|value| ("env", value)),
             (host.server_dir.clone()).map(|dir| ("serverDir", Json::String(dir))),
+            (!host.forward_ports.is_empty())
+                .then(|| ("forwardPorts", forward_ports_json(&host.forward_ports))),
         ];
         Json::object(fields.into_iter().flatten())
     };

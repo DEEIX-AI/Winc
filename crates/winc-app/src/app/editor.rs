@@ -13,6 +13,7 @@ pub(super) mod cursors;
 pub(crate) mod definition;
 pub(super) mod editing;
 pub(super) mod find;
+pub(super) mod find_field;
 pub(super) mod folding;
 pub(super) mod format;
 pub(crate) mod hex;
