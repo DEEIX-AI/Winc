@@ -805,6 +805,7 @@ settings-plugin-update-incompatible = { $name } { $version } requires Winc { $wi
 settings-plugin-restore-failed = Could not restore the previous plugin from { $path }: { $error }
 settings-plugin-replace = Replace { $name }?
 settings-plugin-replace-detail = Installed version { $old } · Selected version { $new }
+settings-plugin-replace-reapprove = If the contents differ, the plugin has to be turned on again.
 settings-plugin-remove-confirm = Remove { $name }?
 settings-plugin-remove-detail = This deletes the plugin folder at { $path }.
 settings-plugin-conflict = Another plugin already provides { $target } in { $field }.

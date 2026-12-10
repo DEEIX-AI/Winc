@@ -796,6 +796,7 @@ settings-plugin-update-incompatible = 「{ $name }」{ $version } 需要 Winc { 
 settings-plugin-restore-failed = 无法从 { $path } 恢复旧版插件：{ $error }
 settings-plugin-replace = 要替换「{ $name }」吗？
 settings-plugin-replace-detail = 已安装版本 { $old } · 所选版本 { $new }
+settings-plugin-replace-reapprove = 内容有变化时，替换后需重新开启此插件。
 settings-plugin-remove-confirm = 要移除「{ $name }」吗？
 settings-plugin-remove-detail = 将删除 { $path } 下的插件文件夹。
 settings-plugin-conflict = 另一插件已在 { $field } 中提供 { $target }。

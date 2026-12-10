@@ -103,8 +103,8 @@ fn an_update_that_needs_a_newer_winc_is_refused() {
     delete_for_test(&dir).unwrap();
 }
 
-/// 以同一来源替换插件时保留批准记录与机密设置。以不同的来源替换同一标识的插件时两者都删除，
-/// 插件须重新确认。
+/// 以同一来源、相同内容替换插件时保留批准记录与机密设置，本地来源的内容变化时只删除批准记录。
+/// 以不同的来源替换同一标识的插件时两者都删除。
 #[test]
 fn replacing_a_plugin_from_another_source_asks_for_approval_again() {
     use winit::keyboard::{Key, NamedKey};
@@ -125,6 +125,13 @@ fn replacing_a_plugin_from_another_source_asks_for_approval_again() {
     app.prepare_plugin(source.clone(), false);
     assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
     assert!(approved(&app) && secret());
+
+    winc_backend::fs::write(source.join("extra.txt"), b"new").unwrap();
+    reload(&mut app, &root);
+    app.prepare_plugin(source.clone(), false);
+    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+    assert!(!approved(&app) && secret());
+    app.state.approve_plugin(id, "1.0.0", &[]);
 
     let url = "https://example.com/moved.git";
     app.state.set_plugin_source(id, url, COMMIT, None);

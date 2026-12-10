@@ -87,6 +87,8 @@ impl InstallPlugin {
 pub enum PluginOperation {
     /// 安装成功，附带插件标识、可选的 Git 来源与插件目录的树对象号。
     Installed {
+        /// 本地目录或压缩包是否以不同的内容替换了已安装的插件：没有可核对的来源，须重新开启。
+        replaced_locally: bool,
         id: String,
         source: Option<PluginSource>,
         tree: Option<String>,
@@ -656,6 +658,7 @@ fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
         if plugin.id != id || plugin.version != version {
             return Err(t!("settings-plugin-install-changed").to_owned());
         }
+        let replaced_locally = old.is_some() && git_source.is_none() && !same_content(&data, &dest);
         if old.is_some() {
             let name = dest.file_name().and_then(std::ffi::OsStr::to_str);
             let marker = name.unwrap_or_default().as_bytes();
@@ -676,6 +679,7 @@ fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
             return Err(io_problem(error));
         }
         Ok(PluginOperation::Installed {
+            replaced_locally,
             id,
             source: git_source,
             tree: git_tree,
@@ -756,11 +760,15 @@ impl App {
                     .and_then(|(_, version)| version.as_deref())
                     .unwrap_or_else(|| t!("settings-plugin-error"));
                 let message = t!("settings-plugin-replace", name = plugin.name.as_str());
-                let detail = t!(
+                let mut detail = t!(
                     "settings-plugin-replace-detail",
                     old = old,
                     new = plugin.version.as_str()
                 );
+                if plugin.git_source.is_none() {
+                    detail.push('\n');
+                    detail.push_str(t!("settings-plugin-replace-reapprove"));
+                }
                 let sequenced = self.plugin_update_confirming(&plugin.id);
                 let changelog = plugin.changelog.clone().map(|text| {
                     let title = t!(
@@ -807,6 +815,7 @@ impl App {
         }
         self.plugin_update_installing(&plugin.id);
         self.plugin_operation(Ok(PluginOperation::Installed {
+            replaced_locally: false,
             id: plugin.id,
             source: plugin.git_source,
             tree: plugin.git_tree,
@@ -958,7 +967,12 @@ impl App {
 
     pub(in crate::app) fn plugin_operation(&mut self, result: Result<PluginOperation, String>) {
         match result {
-            Ok(PluginOperation::Installed { id, source, tree }) => {
+            Ok(PluginOperation::Installed {
+                id,
+                source,
+                tree,
+                replaced_locally,
+            }) => {
                 self.forget_plugin_update(&id);
                 let installed = id.clone();
                 // 来源改变后须重新批准，机密设置只留给同一来源的插件。开发插件的批准另行记录，
@@ -971,7 +985,7 @@ impl App {
                     self.forget_all_plugin_secrets(&id);
                 }
                 self.update_state(move |state| {
-                    if moved {
+                    if moved || replaced_locally {
                         state.forget_plugin_approval(&id);
                     }
                     match source {
