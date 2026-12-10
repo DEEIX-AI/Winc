@@ -62,7 +62,7 @@ fn wsl_plugin_lines_reach_the_login_shell_only_through_the_environment() {
         ..config()
     };
     let root = Path::new(r"\\wsl.localhost\Ubuntu\home\me\project");
-    let (launch, _) = run_launch_mode(&hostile, root, None, true, Vec::new(), false, true);
+    let (launch, _) = run_launch_mode(&hostile, root, None, true, Vec::new(), false, Some(&[]));
     let args = texts(&launch.args);
     let tool = format!("tool {}", quote(r"\'(id)#.md", ShellKind::Posix));
     let line = format!("{}={}", plugin::RUN_LINE, plugin::watched_line(&tool));

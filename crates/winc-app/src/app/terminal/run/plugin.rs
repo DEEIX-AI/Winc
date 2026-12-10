@@ -122,6 +122,11 @@ impl App {
                     return false;
                 }
             };
+        if command.command.terminal && self.terminal_enabled() && background.is_some() {
+            let name = entry.config.name.as_str();
+            let message = t!("settings-plugin-command-secret-background", name = name);
+            self.notify(NoticeKind::Info, message.to_owned());
+        }
         let keys = secrets::env_secret_settings(command);
         if keys.is_empty() {
             self.dispatch_plugin_run(entry, background)
@@ -152,6 +157,15 @@ impl App {
         let folder = command_folder(at.folder);
         let terminal = command.command.terminal && self.terminal_enabled();
         let kind = self.plugin_command_shell(command, &folder);
+        let secrets = secrets::secret_env(command);
+        if (kind == ShellKind::Wsl || winc_backend::locate(&folder).is_some())
+            && let Some(name) = secrets.iter().find(|name| !shell_name(name))
+        {
+            let message = t!("settings-plugin-command-unsafe", name = *name);
+            return Err(Halt::Failed(message.to_owned()));
+        }
+        // 远程终端的标准输入由键盘占用，机密值无法经命令行之外的途径传入，命令改在后台运行。
+        let terminal = terminal && (secrets.is_empty() || winc_backend::locate(&folder).is_none());
         if !command.broad
             && command.command.shell
             && matches!(kind, ShellKind::Posix | ShellKind::Fish | ShellKind::Wsl)
@@ -429,6 +443,7 @@ pub(in crate::app) fn background_process(
         process.current_dir(run_working_directory(&entry.config, &entry.folder));
         return (process, Feed::Once(input));
     }
+    let secrets = (entry.plugin.as_deref()).map_or_else(Vec::new, secrets::secret_env);
     let (launch, env) = run_launch_mode(
         &entry.config,
         &entry.folder,
@@ -436,7 +451,7 @@ pub(in crate::app) fn background_process(
         cfg!(windows),
         Vec::new(),
         false,
-        true,
+        Some(&secrets),
     );
     // 本机 Windows 上不指定 shell，启动方式中没有程序，由 PowerShell 执行。
     let program =
@@ -450,16 +465,22 @@ pub(in crate::app) fn background_process(
     if !launch.cwd.is_empty() {
         process.current_dir(bytes_path(&launch.cwd));
     }
-    let watched = match winc_backend::locate(&run_working_directory(&entry.config, &entry.folder)) {
-        Some(at) => remote_shell(&at) != ShellKind::PowerShell,
+    let remote = winc_backend::locate(&run_working_directory(&entry.config, &entry.folder));
+    let watched = match &remote {
+        Some(at) => remote_shell(at) != ShellKind::PowerShell,
         None => launch_kind(&launch, cfg!(windows)) == ShellKind::Wsl,
     };
+    // 远程主机的启动脚本先从标准输入读取机密值，其后才是命令的输入。
+    let mut bytes = remote.map_or_else(Vec::new, |at| {
+        secret_input(&entry.config, &secrets, remote_shell(&at))
+    });
     let feed = if watched {
-        let mut bytes = format!("{}\n", input.len()).into_bytes();
+        bytes.extend_from_slice(format!("{}\n", input.len()).as_bytes());
         bytes.extend_from_slice(&input);
         Feed::Held(bytes)
     } else {
-        Feed::Once(input)
+        bytes.extend_from_slice(&input);
+        Feed::Once(bytes)
     };
     (process, feed)
 }
@@ -1004,12 +1025,60 @@ fn printf_literal(script: &str) -> String {
     literal
 }
 
+/// 返回 `name` 能否作为 shell 的变量名，传递机密值的变量须如此。
+fn shell_name(name: &str) -> bool {
+    !name.starts_with(|c: char| c.is_ascii_digit())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// 返回运行远程插件命令时先写入标准输入的一行，给出 `names` 中各变量的值；没有时为空。
+///
+/// POSIX 主机上是赋值语句的 `printf` 格式，Windows 主机上是各变量的名称和编码后的值。
+fn secret_input(config: &RunConfig, names: &[&str], kind: ShellKind) -> Vec<u8> {
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let values = (config.env.iter()).filter(|(key, _)| names.contains(&key.as_str()));
+    let mut line = if kind == ShellKind::PowerShell {
+        let encode = winc_backend::remote::encode_powershell;
+        let pairs: Vec<_> = values
+            .map(|(key, value)| format!("{key}:{}", encode(value)))
+            .collect();
+        pairs.join(" ")
+    } else {
+        let assignments: Vec<_> = values
+            .map(|(key, value)| format!("{key}={}", quoted(value, kind)))
+            .collect();
+        printf_literal(&format!("export {}", assignments.join(" ")))
+    };
+    line.push('\n');
+    line.into_bytes()
+}
+
+/// 读取 [`secret_input`] 写出的一行并设置变量。逐字节读取，其后的输入留给命令。
+const READ_SECRETS_POWERSHELL: &str = concat!(
+    "$in = [Console]::OpenStandardInput(); $line = ''\n",
+    "while (($byte = $in.ReadByte()) -ge 0 -and $byte -ne 10) { $line += [char]$byte }\n",
+    "foreach ($pair in $line.Split(' ')) {\n",
+    "  $name, $value = $pair.Split(':')\n",
+    "  $value = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($value))\n",
+    "  [Environment]::SetEnvironmentVariable($name, $value)\n",
+    "}\n",
+);
+
+/// 同 [`READ_SECRETS_POWERSHELL`]，用于 POSIX 主机。暂存这一行的变量取不与插件变量重名的名字。
+const READ_SECRETS_SH: &str =
+    r#"IFS= read -r winc_line && eval "$(printf "$winc_line")" && unset winc_line && "#;
+
 pub(super) fn remote_run_launch(
     at: &winc_backend::Location,
     config: &RunConfig,
     terminal: bool,
     plugin: bool,
+    secrets: &[&str],
 ) -> Launch {
+    // 终端中运行的命令不带机密值，见 [`App::prepare_plugin_run`]。
+    let plain = || (config.env.iter()).filter(|(key, _)| !secrets.contains(&key.as_str()));
     let host = winc_backend::remote::host(&at.target);
     let settings_shell = remote_shell(at) == ShellKind::PowerShell;
     let dir = host
@@ -1026,7 +1095,10 @@ pub(super) fn remote_run_launch(
             "Set-Location -ErrorAction Stop -LiteralPath {}\n",
             quoted(&dir, kind)
         );
-        for (key, value) in &config.env {
+        if !secrets.is_empty() {
+            script.push_str(READ_SECRETS_POWERSHELL);
+        }
+        for (key, value) in plain() {
             script.push_str(&format!(
                 "[Environment]::SetEnvironmentVariable({}, {})\n",
                 quoted(key, kind),
@@ -1044,8 +1116,13 @@ pub(super) fn remote_run_launch(
         // 脚本本身编码后由 `/bin/sh` 解码执行。插件的命令行再交给 `/bin/sh`，项目的运行配置交给
         // 登录 shell。
         let kind = ShellKind::Posix;
-        let mut run = format!("cd {} && exec env --", quoted(&dir, kind));
-        for (key, value) in &config.env {
+        let read = if secrets.is_empty() {
+            ""
+        } else {
+            READ_SECRETS_SH
+        };
+        let mut run = format!("{read}cd {} && exec env --", quoted(&dir, kind));
+        for (key, value) in plain() {
             run.push(' ');
             run.push_str(&quoted(&format!("{key}={value}"), kind));
         }

@@ -233,6 +233,19 @@ pub(in crate::app) fn env_secret_settings(command: &PluginCommand) -> Vec<String
     keys
 }
 
+/// 返回命令中引用了机密设置或机密输入的环境变量名。这些变量的值不写进任何进程的命令行。
+pub(in crate::app) fn secret_env(command: &PluginCommand) -> Vec<&str> {
+    let secret = |reference: Reference<'_>| match reference {
+        Reference::Setting(key) => command.secret_settings.contains(key),
+        Reference::Input(key) => (command.inputs.iter()).any(|i| i.key == key && i.is_secret()),
+        _ => false,
+    };
+    (command.command.run.env.iter())
+        .filter(|(_, value)| plugin::references(value).any(|(_, r)| r.is_some_and(secret)))
+        .map(|(name, _)| name.as_str())
+        .collect()
+}
+
 /// 返回本次运行中机密输入的值，用于遮盖输出。
 pub(in crate::app) fn input_secrets(
     command: &PluginCommand,

@@ -913,6 +913,7 @@ settings-plugin-new-occupied = { $path } 已存在且不为空。
 settings-plugin-command-missing = 命令需要「{ $name }」的值。
 settings-plugin-command-nearest = 当前文件的上级目录中没有「{ $name }」，命令不可用。
 settings-plugin-command-unsafe = 「{ $name }」的值无法安全传给当前 shell。
+settings-plugin-command-secret-background = 「{ $name }」使用机密值，在远程项目中改为后台运行
 settings-plugin-command-cwd = 工作目录「{ $cwd }」不符合路径规则。
 settings-plugin-command-backslash = 程序名「{ $program }」含有反斜杠，当前 shell 会将其视为转义符。
 settings-plugin-command-program = 「{ $command }」开头的程序无法在 Windows 上安全启动。

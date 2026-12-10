@@ -331,11 +331,12 @@ fn run_launch(
     windows: bool,
     env: Env,
 ) -> (Launch, Env) {
-    run_launch_mode(config, root, shell, windows, env, true, false)
+    run_launch_mode(config, root, shell, windows, env, true, None)
 }
 
 /// 返回运行 `config` 的启动方式和完整的环境变量。`terminal` 为假时 POSIX shell 以 `-c` 运行，
-/// 不读取登录脚本，环境由调用方给出。`plugin` 表示插件命令。
+/// 不读取登录脚本，环境由调用方给出。`plugin` 在运行插件命令时给出取机密值的环境变量名：它们
+/// 经 `WSLENV` 传入发行版，在远程主机上由标准输入给出，见 [`plugin::secret_input`]。
 fn run_launch_mode(
     config: &RunConfig,
     root: &Path,
@@ -343,10 +344,10 @@ fn run_launch_mode(
     windows: bool,
     mut env: Env,
     terminal: bool,
-    plugin: bool,
+    plugin: Option<&[&str]>,
 ) -> (Launch, Env) {
     // 项目的运行配置在远端主机上由那里的登录 shell 执行。
-    if !plugin
+    if plugin.is_none()
         && terminal
         && let Some(launch) = remote::remote_run(config, root)
     {
@@ -355,10 +356,18 @@ fn run_launch_mode(
     let dir = run_working_directory(config, root);
     if let Some(at) = winc_backend::locate(&dir) {
         return (
-            plugin::remote_run_launch(&at, config, terminal, plugin),
+            plugin::remote_run_launch(
+                &at,
+                config,
+                terminal,
+                plugin.is_some(),
+                plugin.unwrap_or_default(),
+            ),
             env,
         );
     }
+    let secrets = plugin.unwrap_or_default();
+    let plugin = plugin.is_some();
     let dir = os_bytes(dir.as_os_str());
     // 默认 shell 是本机的命令：目录在 WSL 发行版中时命令在发行版内运行。
     let shell = shell.filter(|_| default_shell_applies(&dir, windows));
@@ -407,9 +416,8 @@ fn run_launch_mode(
                 .map(str::to_owned)
                 .chain([command])
                 .chain(
-                    config
-                        .env
-                        .iter()
+                    (config.env.iter())
+                        .filter(|(key, _)| !secrets.contains(&key.as_str()))
                         .map(|(key, value)| format!("{key}={value}")),
                 )
                 .chain(line)
@@ -429,19 +437,40 @@ fn run_launch_mode(
         env.retain(|(old, _)| !old.eq_ignore_ascii_case(key));
         env.push((key.to_vec(), b"1".to_vec()));
     }
-    if kind != ShellKind::Wsl {
-        for (key, value) in &config.env {
-            env.retain(|(old, _)| {
-                if windows {
-                    !old.eq_ignore_ascii_case(key.as_bytes())
-                } else {
-                    old != key.as_bytes()
-                }
-            });
-            env.push((key.clone().into_bytes(), value.clone().into_bytes()));
-        }
+    let forwarded = |key: &str| kind != ShellKind::Wsl || secrets.contains(&key);
+    for (key, value) in config.env.iter().filter(|(key, _)| forwarded(key)) {
+        env.retain(|(old, _)| {
+            if windows {
+                !old.eq_ignore_ascii_case(key.as_bytes())
+            } else {
+                old != key.as_bytes()
+            }
+        });
+        env.push((key.clone().into_bytes(), value.clone().into_bytes()));
+    }
+    if kind == ShellKind::Wsl && !secrets.is_empty() {
+        share_with_wsl(&mut env, secrets);
     }
     (launch, env)
+}
+
+/// 在 `WSLENV` 中列出 `names`，使 `wsl.exe` 把这些变量传入发行版。`env` 中没有 `WSLENV` 时沿用
+/// 本进程的值。
+fn share_with_wsl(env: &mut Env, names: &[&str]) {
+    let at = (env.iter()).position(|(key, _)| key.eq_ignore_ascii_case(b"WSLENV"));
+    let mut list = match at {
+        Some(at) => env.remove(at).1,
+        None => std::env::var("WSLENV").unwrap_or_default().into_bytes(),
+    };
+    for name in names {
+        if !list.is_empty() {
+            list.push(b':');
+        }
+        list.extend_from_slice(name.as_bytes());
+        // `u`：只在从 Windows 进入发行版时传递。
+        list.extend_from_slice(b"/u");
+    }
+    env.push((b"WSLENV".to_vec(), list));
 }
 
 fn run_working_directory(config: &RunConfig, root: &Path) -> PathBuf {
@@ -735,6 +764,7 @@ impl App {
             .as_ref()
             .and_then(|_| plugin::plugin_local_shell(&entry.folder, shell));
         let shell = plugin_shell.as_deref().or(shell);
+        let secrets = (entry.plugin.as_deref()).map(crate::app::plugins::secrets::secret_env);
         let (launch, env) = run_launch_mode(
             config,
             &entry.folder,
@@ -742,7 +772,7 @@ impl App {
             cfg!(windows),
             env,
             true,
-            entry.plugin.is_some(),
+            secrets.as_deref(),
         );
         let mut display;
         let shown = match &entry.plugin {

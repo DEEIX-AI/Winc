@@ -930,6 +930,7 @@ settings-plugin-new-occupied = { $path } already exists and isn’t empty.
 settings-plugin-command-missing = The command needs a value for { $name }.
 settings-plugin-command-nearest = The command is unavailable because no folder above the current file contains “{ $name }”.
 settings-plugin-command-unsafe = The value of { $name } cannot be passed safely to this shell.
+settings-plugin-command-secret-background = “{ $name }” uses secrets and runs in the background in remote projects
 settings-plugin-command-cwd = The working directory { $cwd } does not follow the path rules.
 settings-plugin-command-backslash = The program { $program } contains a backslash, which this shell treats as an escape character.
 settings-plugin-command-program = The program at the start of “{ $command }” cannot be started safely on Windows.

@@ -242,9 +242,63 @@ fn cmd_plugin_runs_quote_the_program_and_skip_the_current_folder() {
         env: Vec::new(),
     };
     let root = Path::new(r"C:\code\project");
-    let (launch, env) = run_launch_mode(&run, root, Some("cmd.exe"), true, Vec::new(), true, true);
+    let (launch, env) = run_launch_mode(
+        &run,
+        root,
+        Some("cmd.exe"),
+        true,
+        Vec::new(),
+        true,
+        Some(&[]),
+    );
     let last = String::from_utf8_lossy(launch.args.last().unwrap()).into_owned();
     assert_eq!(last, r#"""cmd,/zig.exe"""#);
     let key = b"NoDefaultCurrentDirectoryInExePath".to_vec();
     assert!(env.contains(&(key, b"1".to_vec())));
+}
+
+#[test]
+fn secret_values_stay_out_of_launch_arguments() {
+    let secret = "s3cret '$(id)\nline";
+    let run = RunConfig {
+        name: "Deploy".to_owned(),
+        command: "deploy".to_owned(),
+        args: Vec::new(),
+        cwd: None,
+        env: vec![
+            ("MODE".to_owned(), "fast".to_owned()),
+            ("TOKEN".to_owned(), secret.to_owned()),
+        ],
+    };
+    let hidden = |args: &[Vec<u8>]| !args.iter().any(|a| a.windows(6).any(|w| w == b"s3cret"));
+    let root = Path::new("/p");
+    let (launch, env) = run_launch_mode(
+        &run,
+        root,
+        Some("wsl.exe"),
+        true,
+        vec![(b"WSLENV".to_vec(), b"OLD/p".to_vec())],
+        true,
+        Some(&["TOKEN"]),
+    );
+    assert!(hidden(&launch.args) && launch.args.contains(&b"MODE=fast".to_vec()));
+    assert!(env.contains(&(b"TOKEN".to_vec(), secret.as_bytes().to_vec())));
+    assert!(env.contains(&(b"WSLENV".to_vec(), b"OLD/p:TOKEN/u".to_vec())));
+
+    // 远程主机从标准输入读取机密值，其后的内容仍留给命令。
+    #[cfg(unix)]
+    {
+        let mut input = secret_input(&run, &["TOKEN"], ShellKind::Posix);
+        input.extend_from_slice(b"rest");
+        let script = format!("{READ_SECRETS_SH}printf %s \"$TOKEN\" && cat");
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", &script])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), &input).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.stdout, format!("{secret}rest").into_bytes());
+    }
 }
