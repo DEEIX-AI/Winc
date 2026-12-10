@@ -677,6 +677,14 @@ pub fn capture_background(
         Err(RunError::TooLarge) => {
             BackgroundExit::Failed(t!("settings-plugin-command-output-too-large").to_owned())
         }
+        // 工作目录不存在时系统报告的也是找不到文件，那时保留系统的说明。
+        Err(RunError::Spawn(error))
+            if error.kind() == io::ErrorKind::NotFound
+                && command.get_current_dir().is_none_or(Path::is_dir) =>
+        {
+            let program = command.get_program().to_string_lossy();
+            BackgroundExit::Failed(t!("terminal-start-not-found", program = program))
+        }
         Err(error) => BackgroundExit::Failed(error.to_string()),
     };
     let failure = match status {

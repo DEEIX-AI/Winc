@@ -198,6 +198,22 @@ fn background_output_is_bounded_only_when_all_of_it_is_kept() {
     );
 }
 
+/// 后台命令的程序不存在时说明找不到哪个程序，不显示系统的原始错误。
+#[test]
+fn a_missing_background_program_is_named() {
+    let mut command = Command::new("winc-no-such-program");
+    let feed = Feed::Once(Vec::new());
+    let output = capture_background(
+        &mut command,
+        feed,
+        &Cancel::default(),
+        Kept::Whole,
+        |_, _| {},
+    );
+    let expected = t!("terminal-start-not-found", program = "winc-no-such-program");
+    assert_eq!(output.exit, BackgroundExit::Failed(expected));
+}
+
 #[cfg(unix)]
 #[test]
 fn remote_questions_are_answered_by_the_local_askpass_program() {
