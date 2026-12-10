@@ -39,9 +39,12 @@ fn file_state(app: &App, path: &Path) -> Option<bool> {
 fn picks(app: &App) -> Vec<winc_core::diff::Pick> {
     let view = app.editor.active().unwrap().diff.as_deref().unwrap();
     let entry = app.diff_entry(view).unwrap();
-    app.git
-        .commit
-        .hunk_inclusions(entry, view, app.active_diff_kind())
+    app.git.commit.hunk_inclusions(
+        entry,
+        view,
+        app.active_diff_kind(),
+        app.editor.indent_heuristic,
+    )
 }
 
 #[test]

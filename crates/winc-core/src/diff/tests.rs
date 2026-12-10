@@ -230,8 +230,8 @@ fn picking_ignores_line_ending_style() {
             Pick::Skip
         }
     };
-    assert_eq!(pick_changes(head, disk, added), "a\r\nb\r\nc\r\nd\n");
-    assert_eq!(pick_changes(head, disk, |_, _| Pick::Skip), head);
+    assert_eq!(pick_changes(head, disk, true, added), "a\r\nb\r\nc\r\nd\n");
+    assert_eq!(pick_changes(head, disk, true, |_, _| Pick::Skip), head);
 }
 
 /// 块的键与逐行比较一致：换行符写法不同的同一段改动得到相同的键；有无换行符不同、或相邻
@@ -287,18 +287,18 @@ fn pick_changes_applies_only_the_chosen_changes() {
     let first = key(&hunks[0]);
     let only = |keep: bool| if keep { Pick::Apply } else { Pick::Skip };
     assert_eq!(
-        pick_changes(old, new, |k, _| only(k == first)),
+        pick_changes(old, new, true, |k, _| only(k == first)),
         "a\nB\nc\nd\ne\n"
     );
     assert_eq!(
-        pick_changes(old, new, |k, _| only(k != first)),
+        pick_changes(old, new, true, |k, _| only(k != first)),
         "a\nb\nc\nd\nx\ne\n"
     );
-    assert_eq!(pick_changes(old, new, |_, _| Pick::Apply), new);
-    assert_eq!(pick_changes(old, new, |_, _| Pick::Skip), old);
+    assert_eq!(pick_changes(old, new, true, |_, _| Pick::Apply), new);
+    assert_eq!(pick_changes(old, new, true, |_, _| Pick::Skip), old);
     // 按旧文本的行区间认：第二段在旧文本里是插在第 4 行的位置。
     assert_eq!(
-        pick_changes(old, new, |_, o| only(o != (4..4))),
+        pick_changes(old, new, true, |_, o| only(o != (4..4))),
         "a\nB\nc\nd\ne\n"
     );
     // 插入与删除互换后是不同的改动，键也不同。
@@ -318,7 +318,7 @@ fn pick_changes_applies_single_lines_of_a_change() {
     let old = "a\nb\nc\nz\n";
     let new = "a\nB\nC\nD\nz\n";
     let apply = |old_lines: &[usize], new_lines: &[usize]| {
-        pick_changes(old, new, |_, _| skipping(old_lines, new_lines))
+        pick_changes(old, new, true, |_, _| skipping(old_lines, new_lines))
     };
     // 不跳过任何行等于应用整段；跳过全部行等于不应用。
     assert_eq!(apply(&[], &[]), new);
@@ -337,11 +337,9 @@ fn drop_changes_keeps_only_the_unchosen_changes() {
     let new = "a\r\nB\r\nC\r\nD\r\nz\r\nY\r\n";
     let last = |o: &Range<usize>| o.start == 4;
     let drop = |pick: Pick| {
-        drop_changes(
-            old,
-            new,
-            |_, o| if last(&o) { Pick::Skip } else { pick.clone() },
-        )
+        drop_changes(old, new, true, |_, o| {
+            if last(&o) { Pick::Skip } else { pick.clone() }
+        })
     };
     assert_eq!(drop(Pick::Apply), "a\r\nb\nc\nz\r\nY\r\n");
     assert_eq!(drop(Pick::Skip), new);
@@ -356,16 +354,105 @@ fn drop_changes_keeps_only_the_unchosen_changes() {
 fn pick_changes_keeps_kept_lines_apart_at_the_end_of_the_file() {
     // 旧文本末尾没有换行符，保留它之后再接新行时需要补上。
     assert_eq!(
-        pick_changes("a\nb", "a\nc\n", |_, _| skipping(&[0], &[])),
+        pick_changes("a\nb", "a\nc\n", true, |_, _| skipping(&[0], &[])),
         "a\nb\nc\n"
     );
     assert_eq!(
-        pick_changes("a\r\nb", "a\r\nc\r\n", |_, _| skipping(&[0], &[])),
+        pick_changes("a\r\nb", "a\r\nc\r\n", true, |_, _| skipping(&[0], &[])),
         "a\r\nb\r\nc\r\n"
     );
     // 新文本末尾没有换行符，未加入最后一行时前面的行保持原样。
     assert_eq!(
-        pick_changes("a\n", "a\nb\nc", |_, _| skipping(&[], &[1])),
+        pick_changes("a\n", "a\nb\nc", true, |_, _| skipping(&[], &[1])),
         "a\nb\n"
+    );
+}
+
+/// 缩进启发式：开启时把纯新增/纯删除的改动组挪到缩进更自然的位置。
+#[test]
+fn indent_heuristic_moves_insertions_over_duplicate_lines() {
+    // Myers 把插入放在第一个 `a` 之后，开启启发式后挪到第二个 `a` 之后。
+    let old = "a\nb\na\nc\n";
+    let new = "a\nb\na\nnew\nc\n";
+    assert_eq!(
+        line_hunks_with(old, new, true),
+        vec![LineHunk {
+            old: 3..3,
+            new: 3..4
+        }]
+    );
+    // 关闭时保持 Myers 的原始切分。
+    assert_eq!(line_hunks_with(old, new, false), line_hunks(old, new));
+}
+
+#[test]
+fn indent_heuristic_is_a_no_op_without_duplicate_lines() {
+    // 无重复行时组滑不动，开不开启发式结果一样。
+    let old = "a\nb\nc\n";
+    let new = "a\nB\nc\n";
+    assert_eq!(line_hunks_with(old, new, true), line_hunks(old, new));
+    assert_eq!(line_hunks_with(old, new, false), line_hunks(old, new));
+}
+
+#[test]
+fn indent_heuristic_matches_line_hunks_for_edits() {
+    // 普通编辑（两侧都有改动行）时 compact 不改变切分位置，开不开启发式一样。
+    let old = "a\nb\nc\nd\ne\n";
+    let new = "a\nB\nc\nd\nx\ny\ne\n";
+    assert_eq!(line_hunks_with(old, new, true), line_hunks(old, new));
+    assert_eq!(line_hunks_with(old, new, false), line_hunks(old, new));
+}
+
+#[test]
+fn indent_heuristic_ignores_eol_styles_and_missing_trailing_newline() {
+    // 换行符写法不影响缩进（缩进只看行内容）；有无尾换行也不影响。
+    let old = "a\nb\na\nc\r\n";
+    let new = "a\nb\na\nnew\r\nc\r\n";
+    // 写死数值而不是只比较段数与行数，否则启发式完全失效时这个测试照样通过。
+    let want = [LineHunk {
+        old: 3..3,
+        new: 3..4,
+    }];
+    assert_eq!(line_hunks_with(old, new, true), want);
+    assert_eq!(line_hunks_with(old, new, false), want);
+    assert!(line_hunks_with("", "", true).is_empty());
+    // 只有一行、整行删掉：这是纯删除，不是「没有改动」。
+    assert_eq!(
+        line_hunks_with("a\n", "", true),
+        [LineHunk {
+            old: 0..1,
+            new: 0..0,
+        }]
+    );
+}
+
+#[test]
+fn indent_heuristic_pure_deletion_over_duplicate_lines() {
+    // 两处 `a` 等价，删哪个结果相同，所以切分位置不动。
+    let old = "a\nb\na\nc\n";
+    let new = "a\nb\nc\n";
+    let want = [LineHunk {
+        old: 2..3,
+        new: 2..2,
+    }];
+    assert_eq!(line_hunks_with(old, new, true), want);
+    assert_eq!(line_hunks_with(old, new, false), want);
+}
+
+#[test]
+fn compact_hunks_survives_one_sided_empty_ranges() {
+    // 扫描游标在两侧独立递减：一侧走穿文件头（降到 -1）而另一侧还在往前走时，那一侧的负下标
+    // 必须挡住，否则 `flags[i as usize]` 会以 `usize::MAX` 越界 panic。Myers 自己很少产出这种
+    // 形态，但 `compact_hunks` 是公开接口，合法输入上不该 panic。
+    let old: Vec<&str> = vec!["    }", "", "    fn b() {"];
+    let new: Vec<&str> = vec!["    }", "    x();", "    fn b() {"];
+    // 结果只要是个合法区间对就算过。
+    let got = compact_hunks(&old, &new, &[(1..1, 1..2)], true);
+    assert_eq!(got.len(), 1);
+    assert!(got[0].0.start <= got[0].0.end && got[0].1.start <= got[0].1.end);
+    let got = compact_hunks(&old, &new, &[(0..0, 0..0)], true);
+    assert!(
+        got.iter()
+            .all(|(o, n)| o.start <= o.end && n.start <= n.end)
     );
 }

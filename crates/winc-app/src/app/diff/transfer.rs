@@ -121,8 +121,9 @@ impl App {
             return;
         }
         let sender = self.diff.rediff.pairs.0.clone();
+        let indent_heuristic = view.indent_heuristic();
         background::spawn(move || {
-            let compared = Compared::new(&texts[LEFT], &texts[RIGHT]);
+            let compared = Compared::new_with(&texts[LEFT], &texts[RIGHT], indent_heuristic);
             let _ = sender.send(PairRediffed {
                 id,
                 base,

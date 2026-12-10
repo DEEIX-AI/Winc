@@ -50,6 +50,24 @@ pub fn line_hunks(old: &str, new: &str) -> Vec<LineHunk> {
         .collect()
 }
 
+/// 返回从 `old` 到 `new` 的各段改动，`indent_heuristic` 为真时按缩进挑选切分位置。
+pub fn line_hunks_with(old: &str, new: &str, indent_heuristic: bool) -> Vec<LineHunk> {
+    if !indent_heuristic {
+        return line_hunks(old, new);
+    }
+    let (a, b) = (lines(old), lines(new));
+    let (ea, eb) = (eol_free(&a), eol_free(&b));
+    let found = hunks(&ea, &eb);
+    // 缩进只看行的内容，换行符有没有、写成什么都不影响缩进。
+    fn contents<'a>(eol: &'a [(&'a str, bool)]) -> Vec<&'a str> {
+        eol.iter().map(|(text, _)| *text).collect()
+    }
+    compact_hunks(&contents(&ea), &contents(&eb), &found, indent_heuristic)
+        .into_iter()
+        .map(|(old, new)| LineHunk { old, new })
+        .collect()
+}
+
 /// 返回一段改动的旧内容 `old` 和新内容 `new` 之间按词比较的结果：两侧各自改动了的字符区间
 /// （按字符计，从 0 起，左闭右开，按位置排列，相邻的区间已合并）。
 ///
@@ -458,23 +476,35 @@ pub enum Pick {
 /// `pick` 的参数是这段改动的 [`hunk_key`] 和它在 `old` 里的行区间。改动的划分与 [`line_hunks`]
 /// 相同，只差换行符写法的行不算改动，取 `old` 中的写法。全部不应用时结果是 `old`；全部应用时
 /// 除这类行的换行符外与 `new` 相同。按行应用时，保留的旧行排在加入的新行之前。
-pub fn pick_changes(old: &str, new: &str, pick: impl Fn(u64, Range<usize>) -> Pick) -> String {
-    rebuild(old, new, false, |key, o, _| pick(key, o))
+pub fn pick_changes(
+    old: &str,
+    new: &str,
+    indent_heuristic: bool,
+    pick: impl Fn(u64, Range<usize>) -> Pick,
+) -> String {
+    rebuild(old, new, false, indent_heuristic, |key, o, _| pick(key, o))
 }
 
 /// 返回从 `new` 出发、撤去 `pick` 所选的那部分改动之后得到的文本：`pick` 的含义与
 /// [`pick_changes`] 相同，结果是 `old` 加上没有选的改动。
 ///
 /// 没有改动的行取 `new` 中的写法，换行符写法不同的行保持原样。
-pub fn drop_changes(old: &str, new: &str, pick: impl Fn(u64, Range<usize>) -> Pick) -> String {
-    rebuild(old, new, true, |key, o, n| match pick(key, o.clone()) {
-        Pick::Apply => Pick::Skip,
-        Pick::Skip => Pick::Apply,
-        // 只撤去选中的行：选中删除的旧行恢复，没有选中的新行留下。
-        Pick::Lines(skipped) => Pick::Lines(LineSet {
-            old: (0..o.len()).filter(|i| !skipped.old.contains(i)).collect(),
-            new: (0..n.len()).filter(|i| !skipped.new.contains(i)).collect(),
-        }),
+pub fn drop_changes(
+    old: &str,
+    new: &str,
+    indent_heuristic: bool,
+    pick: impl Fn(u64, Range<usize>) -> Pick,
+) -> String {
+    rebuild(old, new, true, indent_heuristic, |key, o, n| {
+        match pick(key, o.clone()) {
+            Pick::Apply => Pick::Skip,
+            Pick::Skip => Pick::Apply,
+            // 只撤去选中的行：选中删除的旧行恢复，没有选中的新行留下。
+            Pick::Lines(skipped) => Pick::Lines(LineSet {
+                old: (0..o.len()).filter(|i| !skipped.old.contains(i)).collect(),
+                new: (0..n.len()).filter(|i| !skipped.new.contains(i)).collect(),
+            }),
+        }
     })
 }
 
@@ -484,6 +514,7 @@ fn rebuild(
     old: &str,
     new: &str,
     keep_new: bool,
+    indent_heuristic: bool,
     pick: impl Fn(u64, Range<usize>, Range<usize>) -> Pick,
 ) -> String {
     let (a, b) = (lines(old), lines(new));
@@ -493,7 +524,8 @@ fn rebuild(
         lines.iter().for_each(|line| out.push_str(line));
     };
     let (mut at, mut bt) = (0, 0);
-    for (o, n) in hunks(&eol_free(&a), &eol_free(&b)) {
+    for hunk in line_hunks_with(old, new, indent_heuristic) {
+        let (o, n) = (hunk.old, hunk.new);
         same(&mut out, at..o.start, bt..n.start);
         let key = hunk_key(a[o.clone()].iter().copied(), b[n.clone()].iter().copied());
         match pick(key, o.clone(), n.clone()) {
@@ -644,6 +676,10 @@ fn diff<T: PartialEq>(a: &[T], b: &[T]) -> Option<Vec<Hunk>> {
     }
     Some(hunks)
 }
+
+mod compact;
+
+pub use compact::compact_hunks;
 
 mod staging;
 

@@ -153,10 +153,11 @@ impl App {
         on: bool,
     ) {
         let [head, index, work] = texts;
+        let indent_heuristic = self.editor.indent_heuristic;
         let next = if on {
-            stage(head, index, work, &hunk, line)
+            stage(head, index, work, indent_heuristic, &hunk, line)
         } else {
-            unstage(head, index, work, &hunk, line)
+            unstage(head, index, work, indent_heuristic, &hunk, line)
         };
         if next == index {
             return;
@@ -169,6 +170,8 @@ impl App {
         };
         // `HEAD` 中没有的文件：暂存区中有内容时是新增，全部取消暂存后恢复为未跟踪。
         let fresh = entry.untracked() || entry.staged == Some(Change::Added);
+        // 这里只问「有没有改动」，不问改动切在哪里，所以用不带缩进启发式的 `line_hunks`
+        // 就够：启发式只挪动切分位置，不会把有改动变成没有改动。
         let staged = !line_hunks(head, &next).is_empty();
         let unstaged = !line_hunks(&next, work).is_empty();
         shown.staged = match (staged, fresh) {
@@ -212,10 +215,11 @@ impl App {
         };
         let (old, new) = (view.old.text.to_string(), view.new.text.to_string());
         let staging = kind == DiffKind::Unstaged;
+        let indent_heuristic = self.editor.indent_heuristic;
         let next = if staging {
-            take_hunk(&old, &new, &hunk, line)
+            take_hunk(&old, &new, indent_heuristic, &hunk, line)
         } else {
-            drop_hunk(&old, &new, &hunk, line)
+            drop_hunk(&old, &new, indent_heuristic, &hunk, line)
         };
         // 暂存区是「更改」的左侧、「暂存的更改」的右侧。
         let current = if staging { &old } else { &new };
@@ -389,6 +393,7 @@ impl App {
         };
         self.git.commit.staging_running = true;
         let sender = self.git.commit.results.0.clone();
+        let indent_heuristic = self.editor.indent_heuristic;
         self.run_git_job(move |git, root| {
             let result = git.and_then(|git| match job {
                 StageJob::Add(paths) => git.stage(root, &paths).map(drop),
@@ -399,7 +404,14 @@ impl App {
                     line,
                     on,
                     kind,
-                } => write_part(git, root, &path, (&hunk, line), (on, kind)),
+                } => write_part(
+                    git,
+                    root,
+                    &path,
+                    (&hunk, line),
+                    (on, kind),
+                    indent_heuristic,
+                ),
             });
             let _ = sender.send(Outcome::Staged(result, root.to_path_buf()));
         });
@@ -528,6 +540,7 @@ fn write_part(
     path: &Path,
     (hunk, line): (&LineHunk, Option<StageLine>),
     (on, kind): (bool, DiffKind),
+    indent_heuristic: bool,
 ) -> Result<(), String> {
     let cancel = Cancel::default();
     let name = winc_editor::display_name(path).into_owned();
@@ -545,10 +558,10 @@ fn write_part(
         None => String::new(),
     };
     let next = match (kind, on) {
-        (DiffKind::Whole, true) => stage(&head, &index, &disk, hunk, line),
-        (DiffKind::Whole, false) => unstage(&head, &index, &disk, hunk, line),
-        (DiffKind::Unstaged, _) => take_hunk(&index, &disk, hunk, line),
-        (DiffKind::Staged, _) => drop_hunk(&head, &index, hunk, line),
+        (DiffKind::Whole, true) => stage(&head, &index, &disk, indent_heuristic, hunk, line),
+        (DiffKind::Whole, false) => unstage(&head, &index, &disk, indent_heuristic, hunk, line),
+        (DiffKind::Unstaged, _) => take_hunk(&index, &disk, indent_heuristic, hunk, line),
+        (DiffKind::Staged, _) => drop_hunk(&head, &index, indent_heuristic, hunk, line),
     };
     if fresh && next.is_empty() {
         return git.unstage(root, &[path.to_path_buf()]);

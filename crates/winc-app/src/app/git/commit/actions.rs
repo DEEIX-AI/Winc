@@ -931,6 +931,7 @@ impl App {
         let sender = self.git.commit.results.0.clone();
         self.git.commit.busy |= current;
         let unchecked: Vec<PathBuf> = partial.iter().map(|(path, _)| path.clone()).collect();
+        let indent_heuristic = self.editor.indent_heuristic;
         self.spawn_git(UserEvent::GitCommit, move |tool| {
             let result = tool.as_ref().map_err(unusable).and_then(|git| {
                 match to {
@@ -938,7 +939,7 @@ impl App {
                     RollbackTo::Index => git.discard_unstaged(&root, &restore)?,
                 }
                 for (path, skipped) in &partial {
-                    let content = discarded_content(git, &root, path, skipped)?;
+                    let content = discarded_content(git, &root, path, skipped, indent_heuristic)?;
                     // 留下的改动只在这个文件里：写入中途失败时不能只剩部分内容。
                     let options = winc_backend::fs::SaveOptions {
                         in_memory: true,

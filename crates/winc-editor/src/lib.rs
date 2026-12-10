@@ -97,6 +97,8 @@ pub struct Editor {
     pub diff_unified: bool,
     /// 新打开的差异是否折叠较长的未更改内容。
     pub diff_collapse: bool,
+    /// 新打开的差异是否把纯新增/纯删除挪到缩进更自然的位置（`editor.indentHeuristic`）。
+    pub indent_heuristic: bool,
     /// 未打开文件的书签，键为文件的规范路径。
     ///
     /// 打开文件时移入对应文档，关闭标签时从文档取回。无法打开的文件（占位标签）没有文本，
@@ -125,6 +127,7 @@ impl Default for Editor {
             tab_width: 4,
             diff_unified: false,
             diff_collapse: true,
+            indent_heuristic: true,
             bookmarks: BookmarkMap::new(),
             folds: FoldMap::new(),
             preview_defaults: [PreviewMode::Source; PreviewKind::ALL.len()],

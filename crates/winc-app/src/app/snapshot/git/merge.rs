@@ -370,7 +370,7 @@ fn an_older_alignment_never_replaces_a_newer_one() {
     paint(&mut app);
     let align = || {
         let rope = ropey::Rope::from_str("x\n");
-        let side = |pick| SideAlign::new(&rope, &[], "x\n", pick);
+        let side = |pick| SideAlign::new(&rope, &[], "x\n", pick, true);
         [side(Pick::Ours), side(Pick::Theirs)]
     };
     let panes = app.git.merge.panes.as_mut().unwrap();
