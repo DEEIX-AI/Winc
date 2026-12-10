@@ -32,7 +32,6 @@ editor-replace-none = 无可替换的匹配项
 editor-replaced = 已替换 { $count } 处
 editor-find-large-multiline = 大文件不支持正则跨行查找
 editor-replace-all-pending = 查找尚未完成，请稍后再全部替换
-editor-replace-all-too-many = 匹配超过 10000 处，无法全部替换
 editor-replace-all-gave-up = 正则表达式在部分行上回溯过多，查找结果不完整，无法全部替换
 editor-replace-too-long = 匹配的文本过长，无法替换
 editor-large-no-multi-cursor = 文件过大，不支持多光标查找

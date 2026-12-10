@@ -18,7 +18,7 @@ use winc_search::{JoinedCursor, MatchCursor};
 use crate::document::{Document, DocumentId};
 use crate::editing::command::normalize_newlines;
 
-/// 匹配窗口最多保存的范围数（处），也用于限制多选和全部替换。
+/// 匹配窗口最多保存的范围数（处），也用于限制多选。
 pub const MAX_MATCHES: usize = 10_000;
 /// 相邻检查点之间的匹配数，使窗口能覆盖两个检查点之间的匹配。
 const CHECKPOINT_INTERVAL: usize = MAX_MATCHES / 2;
@@ -489,6 +489,10 @@ impl Search {
         } else {
             SLICE
         };
+        self.scan_slice(text, multiline, slice);
+    }
+
+    fn scan_slice(&mut self, text: &impl Lines, multiline: bool, slice: Duration) {
         let (Some(from), Some(matcher)) = (self.resume.take(), &self.matcher) else {
             return;
         };
@@ -956,7 +960,7 @@ impl Search {
     ///
     /// # Errors
     ///
-    /// 文档只读、搜索尚未完成、匹配数超过 [`MAX_MATCHES`]，或被替换的文字超过复制上限而无法取出时，
+    /// 文档只读、搜索尚未完成或因正则回溯放弃，或被替换的文字超过复制上限而无法取出时，
     /// 返回错误说明。
     pub fn replace_all(&mut self, doc: &mut Document) -> Result<usize, &'static str> {
         if let Some(reason) = doc.readonly_reason() {
@@ -969,16 +973,20 @@ impl Search {
             return Err(t!("editor-replace-all-pending"));
         }
 
-        if self.exceeds_match_limit() {
-            return Err(t!("editor-replace-all-too-many"));
-        }
-
         // 放弃查找的行里可能还有匹配，只替换找到的会留下一部分没换。
         if self.gave_up() {
             return Err(t!("editor-replace-all-gave-up"));
         }
 
-        let ranges = self.matches.clone();
+        // 计数已完成。从首个窗口按顺序取齐范围，再对同一版本的文档做一次替换。
+        let mut ranges = Vec::with_capacity(self.total);
+        for base in (0..self.total).step_by(MAX_MATCHES) {
+            if self.base != base || !self.is_complete() {
+                self.refill(base / CHECKPOINT_INTERVAL);
+                self.scan_slice(doc.text(), !doc.text().is_large(), Duration::MAX);
+            }
+            ranges.extend_from_slice(&self.matches);
+        }
         self.replace_ranges(doc, &ranges)
     }
 }
