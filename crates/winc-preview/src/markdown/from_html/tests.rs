@@ -69,3 +69,44 @@ fn online_documents_and_code_editors() {
         <img src=\"data:image/png;base64,AAAA\" alt=\"嵌入\"></p>";
     assert_eq!(md(noise), "顶部嵌入\n");
 }
+
+#[test]
+fn literal_html_brackets_stay_in_a_paragraph() {
+    use super::super::{Block, parse};
+
+    let html = "<h2>References</h2><p>Compare [47] and [Example et al., 2020].</p>";
+    let text = md(html);
+    assert_eq!(
+        text,
+        "## References\n\nCompare &#91;47&#93; and &#91;Example et al., 2020&#93;.\n"
+    );
+    assert!(
+        matches!(&parse(&text).blocks[..], [Block::Heading(..), Block::Paragraph(p)]
+            if p.text == "Compare [47] and [Example et al., 2020].")
+    );
+
+    let html = r#"<p><a href="https://example.org">[47]</a> and <code>[47]</code></p>"#;
+    assert_eq!(md(html), "[&#91;47&#93;](https://example.org) and `[47]`\n");
+}
+
+#[test]
+fn standalone_display_math_survives_rich_paste() {
+    use super::super::{Block, parse};
+
+    let out = from_html(r"<p>$$E_{i} = \frac{a}{b}$$</p><p>It costs $5.</p>");
+    assert!(out.rich);
+    assert_eq!(out.plain, r"$$E_{i}=\frac{a}{b}$$Itcosts$5.");
+    assert_eq!(out.text, "$$\nE_{i} = \\frac{a}{b}\n$$\n\nIt costs \\$5.\n");
+    assert!(
+        matches!(&parse(&out.text).blocks[..], [Block::Math(tex, _), Block::Paragraph(p)]
+            if tex == r"E_{i} = \frac{a}{b}" && p.text == "It costs $5.")
+    );
+    assert_eq!(
+        md("<p><code>$$literal$$ [47]</code></p>"),
+        "`$$literal$$ [47]`\n"
+    );
+    assert_eq!(
+        md("<p>$$x$$ follows as text.</p>"),
+        "\\$\\$x\\$\\$ follows as text.\n"
+    );
+}

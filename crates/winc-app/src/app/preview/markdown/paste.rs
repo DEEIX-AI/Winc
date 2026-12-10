@@ -64,21 +64,25 @@ impl App {
         Some(winc_preview::markdown::paragraph::link(text, Some(url), image).0)
     }
 
-    /// 返回可编辑的预览中粘贴剪贴板 HTML 时写成的 Markdown；不在可编辑的预览中、HTML 没有结构，
-    /// 或不如同时放在剪贴板里的纯文本 `text` 完整时为 `None`。
+    /// 在可编辑的预览中把剪贴板 HTML 转成 Markdown。设置关闭、HTML 没有带来可以保留的结构，
+    /// 或 HTML 比同时复制的文字短时，粘贴原文字。
     ///
     /// 只有一段文字时就地插入，有多块时单独成块。编辑区中按原文编辑，粘贴纯文本。
     pub(in crate::app) fn markdown_html_paste(&mut self, text: &str) -> Option<String> {
-        if !self.markdown_live() {
+        if self.config.markdown_rich_paste == Some(false) || !self.markdown_live() {
             return None;
         }
         let spot = self.prose_spot()?;
         let html = self.clipboard.html()?;
         let converted = winc_preview::markdown::from_html::from_html(&html);
-        if !converted.rich || cut_short(&converted.plain, text) {
+        let body = converted.text.trim_end();
+        if !converted.rich
+            || body == text.trim_end()
+            || same_markdown_heading(text, body)
+            || cut_short(&converted.plain, text)
+        {
             return None;
         }
-        let body = converted.text.trim_end();
         let starts_block = ["#", "- ", "> ", "|", "```", "---", "!["]
             .iter()
             .any(|p| body.starts_with(p))
@@ -139,6 +143,21 @@ impl App {
             blank_above,
         })
     }
+}
+
+/// 如果纯文本已带有 HTML 转换后相同的文首 Markdown 标题，则保留 Markdown 原文。
+fn same_markdown_heading(text: &str, markdown: &str) -> bool {
+    let Some(heading) = markdown.lines().next() else {
+        return false;
+    };
+    let marks = heading.bytes().take_while(|&c| c == b'#').count();
+    (1..=6).contains(&marks)
+        && heading[marks..].starts_with(' ')
+        && text
+            .trim_start_matches(['\r', '\n'])
+            .lines()
+            .next()
+            .is_some_and(|line| line.trim_end() == heading.trim_end())
 }
 
 /// HTML 中的文字 `html`（已去掉空白）是否只是纯文本 `text` 的开头一段。

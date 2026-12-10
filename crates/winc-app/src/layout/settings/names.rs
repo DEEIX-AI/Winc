@@ -104,6 +104,7 @@ impl Setting {
             S::MarkdownNumberHeadings => "markdown.numberHeadings",
             S::MarkdownDrag => "markdown.drag",
             S::MarkdownShortcuts => "markdown.shortcuts",
+            S::MarkdownRichPaste => "markdown.richPaste",
             S::MarkdownFocus => "markdown.focusMode",
             S::MarkdownTypewriter => "markdown.typewriterMode",
             S::MarkdownSelectionToolbar => "markdown.selectionToolbar",
@@ -293,6 +294,7 @@ impl Setting {
             Setting::MarkdownNumberHeadings => t!("settings-markdown-number-headings"),
             Setting::MarkdownDrag => t!("settings-markdown-drag"),
             Setting::MarkdownShortcuts => t!("settings-markdown-shortcuts"),
+            Setting::MarkdownRichPaste => t!("settings-markdown-rich-paste"),
             Setting::MarkdownFocus | Setting::LatexFocus => t!("settings-markdown-focus"),
             Setting::MarkdownTypewriter => t!("settings-markdown-typewriter"),
             Setting::MarkdownSelectionToolbar => t!("settings-markdown-selection-toolbar"),
@@ -497,6 +499,7 @@ impl Setting {
             Setting::MarkdownNumberHeadings => Some(t!("settings-markdown-number-headings-desc")),
             Setting::MarkdownDrag => Some(t!("settings-markdown-drag-desc")),
             Setting::MarkdownShortcuts => Some(t!("settings-markdown-shortcuts-desc")),
+            Setting::MarkdownRichPaste => Some(t!("settings-markdown-rich-paste-desc")),
             Setting::MarkdownFocus => Some(t!("settings-markdown-focus-desc")),
             Setting::MarkdownTypewriter => Some(t!("settings-markdown-typewriter-desc")),
             Setting::MarkdownSelectionToolbar => {

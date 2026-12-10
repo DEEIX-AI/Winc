@@ -135,6 +135,7 @@ impl Setting {
             | Setting::MarkdownNumberHeadings
             | Setting::MarkdownDrag
             | Setting::MarkdownShortcuts
+            | Setting::MarkdownRichPaste
             | Setting::MarkdownFocus
             | Setting::LatexFocus
             | Setting::MarkdownTypewriter

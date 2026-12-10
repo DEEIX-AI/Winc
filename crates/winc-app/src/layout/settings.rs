@@ -247,6 +247,8 @@ pub enum Setting {
     MarkdownDrag,
     /// Markdown 文件的源代码也使用写作快捷键（`markdown.shortcuts`）。
     MarkdownShortcuts,
+    /// 可编辑的 Markdown 预览中粘贴时转换剪贴板 HTML。
+    MarkdownRichPaste,
     /// 编辑 Markdown 时淡化光标所在段落以外的文字（`markdown.focusMode`）。
     MarkdownFocus,
     /// 编辑 Markdown 时光标所在的行停在中间（`markdown.typewriterMode`）。

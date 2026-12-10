@@ -70,6 +70,7 @@ impl App {
             Setting::MarkdownNumberHeadings => self.config.markdown_number_headings == Some(true),
             Setting::MarkdownDrag => self.config.markdown_drag == Some(true),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts != Some(false),
+            Setting::MarkdownRichPaste => self.config.markdown_rich_paste != Some(false),
             Setting::MarkdownFocus => self.config.markdown_focus == Some(true),
             Setting::LatexFocus => self.config.latex_focus == Some(true),
             Setting::MarkdownTypewriter => self.config.markdown_typewriter == Some(true),
@@ -224,6 +225,7 @@ impl App {
                 self.relayout();
             }
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts = Some(on),
+            Setting::MarkdownRichPaste => self.config.markdown_rich_paste = Some(on),
             Setting::MarkdownFocus => self.config.markdown_focus = Some(on),
             Setting::LatexFocus => self.config.latex_focus = Some(on),
             Setting::MarkdownTypewriter => self.config.markdown_typewriter = Some(on),

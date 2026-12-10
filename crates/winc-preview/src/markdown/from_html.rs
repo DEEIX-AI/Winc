@@ -19,8 +19,10 @@ pub struct Converted {
 /// 把 HTML `html` 转换为 Markdown。
 pub fn from_html(html: &str) -> Converted {
     let mut w = Writer::default();
-    for token in Tokens(html) {
+    let mut tokens = Tokens(html);
+    while let Some(token) = tokens.next() {
         match token {
+            Token::Open(name, _) if name == "p" && w.math_paragraph(&mut tokens) => {}
             Token::Open(name, attrs) => w.open(&name, attrs),
             Token::Close(name) => w.close(&name),
             Token::Text(text) => w.text(&super::html::decode_entities(text)),
@@ -156,6 +158,44 @@ struct Table {
 }
 
 impl Writer {
+    /// 保留独立 HTML 段落中的配对块公式定界符及其 TeX 内容。
+    fn math_paragraph(&mut self, tokens: &mut Tokens<'_>) -> bool {
+        if self.skip > 0
+            || self.pre.is_some()
+            || self.table.is_some()
+            || self.heading.is_some()
+            || !self.spans.is_empty()
+        {
+            return false;
+        }
+        let mut rest = Tokens(tokens.0);
+        let Some(Token::Text(raw)) = rest.next() else {
+            return false;
+        };
+        let text = super::html::decode_entities(raw);
+        let Some(tex) = text
+            .trim()
+            .strip_prefix("$$")
+            .and_then(|s| s.strip_suffix("$$"))
+        else {
+            return false;
+        };
+        if tex.trim().is_empty()
+            || tex.contains("$$")
+            || escaped(tex)
+            || !matches!(rest.next(), Some(Token::Close(name)) if name == "p")
+        {
+            return false;
+        }
+        self.flush();
+        self.emit(&format!("$$\n{}\n$$", tex.trim()));
+        self.plain
+            .extend(text.chars().filter(|c| !c.is_whitespace()));
+        self.rich = true;
+        *tokens = rest;
+        true
+    }
+
     fn open(&mut self, name: &str, attrs: &str) {
         // 只按同类的开始、结束标签计层数，其中的其他标签不计入。
         if is_skipped(name) {
@@ -698,7 +738,12 @@ fn escape(text: &str) -> String {
         let underscore = c == '_'
             && !(inside_word(i.checked_sub(1).and_then(|k| chars.get(k)))
                 && inside_word(chars.get(i + 1)));
-        if matches!(c, '\\' | '*' | '`' | '[' | ']' | '<' | '~' | '$') || underscore {
+        // 字符引用保留方括号的显示，避免 \[ 和 \] 被识别为块公式定界符。
+        if matches!(c, '[' | ']') {
+            out.push_str(if c == '[' { "&#91;" } else { "&#93;" });
+            continue;
+        }
+        if matches!(c, '\\' | '*' | '`' | '<' | '~' | '$') || underscore {
             out.push('\\');
         }
         out.push(c);

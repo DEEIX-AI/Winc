@@ -314,6 +314,7 @@ const MARKDOWN: &[Field] = &[
     bool_field!("numberHeadings", markdown_number_headings),
     bool_field!("drag", markdown_drag),
     bool_field!("shortcuts", markdown_shortcuts),
+    bool_field!("richPaste", markdown_rich_paste),
     bool_field!("focusMode", markdown_focus),
     bool_field!("typewriterMode", markdown_typewriter),
     bool_field!("selectionToolbar", markdown_selection_toolbar),

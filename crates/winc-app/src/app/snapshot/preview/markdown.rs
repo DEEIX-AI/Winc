@@ -80,3 +80,50 @@ fn a_cut_short_html_copy_pastes_the_whole_text() {
     assert!(doc_text(&app).ends_with(&format!("```\n{text}\n```\n")));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn clipboard_html_requires_an_editable_markdown_preview_and_additional_structure() {
+    let (mut app, dir) = live_doc("md-paste-rich", "前文\n");
+    put_caret(&mut app, "前文", true);
+    let plain = "References\nSee [47].";
+    let html = "<h2>References</h2><p>See [47].</p>";
+    app.clipboard.copied_html = Some(html.to_owned());
+    assert_eq!(
+        app.markdown_html_paste(plain).as_deref(),
+        Some("\n\n## References\n\nSee &#91;47&#93;.")
+    );
+
+    // 已有正确的 Markdown 源文，即使 HTML 转换的排版与原文不同，也原样粘贴。
+    assert!(
+        app.markdown_html_paste("## References\nSee [47].")
+            .is_none()
+    );
+
+    app.clipboard.copied_html = Some("<p>plain text</p>".to_owned());
+    assert!(app.markdown_html_paste("plain text").is_none());
+
+    app.clipboard.copied_html = Some(html.to_owned());
+    app.set_preview_mode(PreviewMode::Source);
+    settle(&mut app);
+    assert!(app.markdown_html_paste(plain).is_none());
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+
+    let setting = crate::layout::Setting::MarkdownRichPaste;
+    assert!(app.switch_on(setting));
+    app.settings_toggle(setting);
+    assert!(!app.switch_on(setting));
+    app.clipboard.copied = Some(plain.to_owned());
+    app.paste();
+    assert!(doc_text(&app).contains(plain));
+    assert!(!doc_text(&app).contains("## References"));
+
+    let path = dir.join("plain.txt");
+    std::fs::write(&path, "").unwrap();
+    let mut plain_app = app_with(&path, false);
+    plain_app.clipboard.copied = Some(plain.to_owned());
+    plain_app.clipboard.copied_html = Some(html.to_owned());
+    plain_app.paste();
+    assert_eq!(doc_text(&plain_app), plain);
+    let _ = std::fs::remove_dir_all(&dir);
+}

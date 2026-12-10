@@ -322,6 +322,7 @@ impl SettingsPage {
                     t!("settings-group-writing"),
                     vec![
                         S::MarkdownShortcuts,
+                        S::MarkdownRichPaste,
                         S::MarkdownFocus,
                         S::MarkdownTypewriter,
                         S::MarkdownSelectionToolbar,
@@ -634,6 +635,7 @@ impl Setting {
                 SettingsPage::Markdown
             }
             S::MarkdownSelectionToolbar
+            | S::MarkdownRichPaste
             | S::LatexPath
             | S::LatexFocus
             | S::SplitPreviewPosition => SettingsPage::Markdown,

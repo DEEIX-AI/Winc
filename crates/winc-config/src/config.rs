@@ -243,6 +243,8 @@ pub struct Config {
     /// Markdown 文件的源代码是否也使用写作快捷键（标题、列表、链接等），默认为是；可编辑的
     /// 预览总是使用。
     pub markdown_shortcuts: Option<bool>,
+    /// 可编辑的 Markdown 预览中是否把剪贴板 HTML 转为 Markdown，默认为是。
+    pub markdown_rich_paste: Option<bool>,
     /// 编辑 Markdown 时是否淡化光标所在段落以外的文字（专注模式），默认为否。
     pub markdown_focus: Option<bool>,
     /// 编辑 Markdown 时是否让光标所在的行停在编辑区中间（打字机模式），默认为否。
