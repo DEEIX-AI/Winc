@@ -35,6 +35,7 @@ pub(crate) mod nearest;
 mod platforms;
 pub(in crate::app) mod problems;
 mod provides;
+mod reads;
 pub(crate) mod requires;
 pub(crate) mod running;
 pub(crate) mod save_commands;
@@ -80,6 +81,7 @@ pub(crate) use git::{PluginGitForm, PluginGitOutcome};
 pub(in crate::app) use inputs::ResolvedInput;
 pub(crate) use install::{TEMP_PREFIX, cleanup_stale_temps};
 pub(in crate::app) use platforms::{matches_platform, program_arch, program_platform};
+pub(crate) use reads::ReadDirs;
 #[cfg(test)]
 pub(in crate::app) use shortcuts::PluginKey;
 pub(in crate::app) use snippets::SnippetEntry;
@@ -118,6 +120,8 @@ pub struct InstalledPlugin {
     overridden: bool,
     duplicate: Option<String>,
     docs: docs::PluginDocs,
+    /// 读取时读过的各目录。
+    reads: Arc<ReadDirs>,
 }
 
 impl InstalledPlugin {
@@ -135,6 +139,11 @@ impl InstalledPlugin {
         let mut assets = CatalogAssets::default();
         if let Ok(plugin) = &mut raw {
             assets.load(&folder, plugin);
+        }
+        let (reads, partial) = ReadDirs::of(&folder, raw.as_ref().ok());
+        if let (true, Ok(plugin)) = (partial, &mut raw) {
+            let limit = reads::MAX_READ_DIRS;
+            (plugin.problems).push(t!("settings-plugin-watch-limit", limit = limit));
         }
         let locales = Arc::new(loaded_locales);
         let docs = docs::PluginDocs::find(&folder);
@@ -155,6 +164,7 @@ impl InstalledPlugin {
             overridden: false,
             duplicate: None,
             docs,
+            reads: Arc::new(reads),
         }
     }
 
@@ -180,6 +190,7 @@ impl InstalledPlugin {
             overridden: self.overridden,
             duplicate,
             docs: self.docs.clone(),
+            reads: Arc::clone(&self.reads),
         }
     }
 
@@ -341,6 +352,16 @@ impl PluginCatalog {
             plugins,
             problem,
         }
+    }
+
+    /// 返回读取时读过的各目录：插件目录本身和各插件读过的目录。
+    pub(crate) fn reads(&self) -> ReadDirs {
+        let mut dirs = ReadDirs::default();
+        dirs.list(&self.folder);
+        for plugin in &self.plugins {
+            dirs.merge(&plugin.reads);
+        }
+        dirs
     }
 
     /// 返回标识为 `id` 的开发插件所在的目录。

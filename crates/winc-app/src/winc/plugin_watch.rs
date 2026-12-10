@@ -1,13 +1,15 @@
-//! 在后台监视插件目录，将清单更新交给所有窗口。
+//! 在后台监视读取插件时读过的目录，将清单更新交给所有窗口。
 
+use std::collections::BTreeMap;
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
 use notify::{RecommendedWatcher, RecursiveMode, Watcher as _};
 
 use super::*;
-use crate::app::plugins::PluginCatalog;
+use crate::app::plugins::{PluginCatalog, ReadDirs};
 
 const QUIET: Duration = Duration::from_millis(180);
 
@@ -32,48 +34,46 @@ impl PluginWatch {
             }
             let dir = watch_path(&dir);
             crate::app::plugins::cleanup_stale_temps(&dir);
-            let dev = dev_dirs;
-            // 每个目标单独登记，避免共用上级目录时互相解除监视。
-            let mut watches: Vec<_> = std::iter::once((&dir, true))
-                .chain(dev.iter().map(|path| (path, false)))
-                .map(|(path, root)| {
-                    let path = watch_path(path);
-                    let event_dir = path.clone();
-                    let notify = notify.clone();
-                    let watcher = RecommendedWatcher::new(
-                        move |event: notify::Result<notify::Event>| {
-                            if event.as_ref().is_ok_and(|event| {
-                                !theme_watch::theme_event(&event_dir, event)
-                                    || (root && only_temp(&event_dir, event))
-                            }) {
-                                return;
-                            }
-                            let _ = notify.try_send(());
-                        },
-                        notify::Config::default().with_follow_symlinks(false),
-                    );
-                    (path, watcher, Vec::new())
-                })
+            // 插件目录和各开发插件的目录尚不存在时，由最近的现有上级目录得知它们的出现。
+            let targets: Vec<PathBuf> = std::iter::once(dir.clone())
+                .chain(dev_dirs.iter().map(|path| watch_path(path)))
                 .collect();
+            let reads = Arc::new(Mutex::new(ReadDirs::default()));
+            let mut watcher = RecommendedWatcher::new(
+                {
+                    let (dir, targets, reads) = (dir.clone(), targets.clone(), Arc::clone(&reads));
+                    move |event: notify::Result<notify::Event>| {
+                        if event.as_ref().is_ok_and(|event| {
+                            let reads = reads.lock().unwrap_or_else(PoisonError::into_inner);
+                            !relevant(&targets, &reads, event) || only_temp(&dir, event)
+                        }) {
+                            return;
+                        }
+                        let _ = notify.try_send(());
+                    }
+                },
+                notify::Config::default().with_follow_symlinks(false),
+            );
+            let mut watched = BTreeMap::new();
+            let mut load = || {
+                let active = || !stopping.load(Ordering::Acquire);
+                let catalog = PluginCatalog::load(dir.clone(), &dev_dirs, active);
+                let next = catalog.reads();
+                let changed = (watcher.as_mut())
+                    .is_ok_and(|watcher| update_watches(watcher, &targets, &next, &mut watched));
+                *reads.lock().unwrap_or_else(PoisonError::into_inner) = next;
+                (catalog, changed)
+            };
             loop {
                 if stopping.load(Ordering::Acquire) {
                     return;
                 }
-                for (path, watcher, watched) in &mut watches {
-                    if let Ok(watcher) = watcher
-                        && let Err(error) = theme_watch::update_watches(
-                            watcher,
-                            path,
-                            watched,
-                            RecursiveMode::Recursive,
-                        )
-                    {
-                        eprintln!("winc: {error}");
-                    }
+                // 监视的目录有增减时再读一遍：登记之前和重新登记期间的改动没有事件。
+                let (mut catalog, changed) = load();
+                if changed {
+                    catalog = load().0;
                 }
-                let catalog = Arc::new(PluginCatalog::load(dir.clone(), &dev, || {
-                    !stopping.load(Ordering::Acquire)
-                }));
+                let catalog = Arc::new(catalog);
                 if stopping.load(Ordering::Acquire)
                     || proxy
                         .send_event(Envelope {
@@ -113,6 +113,77 @@ impl Drop for PluginWatch {
         self.stop.store(true, Ordering::Release);
         let _ = self.wake.try_send(());
     }
+}
+
+/// 事件 `event` 是否可能改变读取的结果：涉及 `reads` 中读取的内容，或是某个目标目录及其
+/// 上级目录的出现、消失和改名。
+fn relevant(targets: &[PathBuf], reads: &ReadDirs, event: &notify::Event) -> bool {
+    use notify::event::{EventKind, ModifyKind};
+
+    if event.need_rescan() {
+        return true;
+    }
+    if matches!(event.kind, EventKind::Access(_)) {
+        return false;
+    }
+    let structural = matches!(
+        event.kind,
+        EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+    );
+    event.paths.iter().any(|path| {
+        reads.concerns(path, structural)
+            || (structural && targets.iter().any(|dir| dir.starts_with(path)))
+    })
+}
+
+/// 按读过的目录 `reads` 调整监视，返回监视的目录是否有增减。
+///
+/// 各目标目录最近的现有上级目录只登记直接变化。读过的各目录同样只登记直接变化。Windows 上
+/// 目录被监视时它的上级目录不能移动和改名，更新和卸载插件都要移动插件的目录，因此改为登记
+/// 各目标目录连同其下各级：那里这只占一个句柄，与目录的多少无关。
+fn update_watches(
+    watcher: &mut RecommendedWatcher,
+    targets: &[PathBuf],
+    reads: &ReadDirs,
+    watched: &mut BTreeMap<PathBuf, RecursiveMode>,
+) -> bool {
+    let direct = |dir: &Path| (dir.to_path_buf(), RecursiveMode::NonRecursive);
+    let roots = (targets.iter()).filter_map(|dir| theme_watch::watch_root(dir).ok());
+    let mut next: BTreeMap<_, _> = roots.map(direct).collect();
+    if cfg!(windows) {
+        let present = targets.iter().filter(|dir| winc_backend::fs::is_dir(dir));
+        next.extend(present.map(|dir| (dir.clone(), RecursiveMode::Recursive)));
+    } else {
+        next.extend(reads.dirs().map(direct));
+    }
+    if next == *watched {
+        return false;
+    }
+    // 一次提交全部增减：部分系统上每次增减都要重新建立监视。
+    let mut paths = watcher.paths_mut();
+    let mut now = BTreeMap::new();
+    for (path, mode) in watched.iter() {
+        if next.get(path) == Some(mode) {
+            now.insert(path.clone(), *mode);
+        } else {
+            let _ = paths.remove(path);
+        }
+    }
+    for (path, mode) in &next {
+        if now.contains_key(path) {
+            continue;
+        }
+        match paths.add(path, *mode) {
+            Ok(()) => drop(now.insert(path.clone(), *mode)),
+            Err(error) => eprintln!("winc: {error}"),
+        }
+    }
+    if let Err(error) = paths.commit() {
+        eprintln!("winc: {error}");
+    }
+    let changed = now != *watched;
+    *watched = now;
+    changed
 }
 
 /// 事件是否只涉及插件目录 `dir` 中的临时目录：克隆的仓库和安装的中间内容不改变已安装的插件，
@@ -232,5 +303,29 @@ mod tests {
         let moved = [dir.join("~winc-plugin-1-0/data"), dir.join("acme")];
         assert!(!only_temp(dir, &event(rename, &[&moved[0], &moved[1]])));
         assert!(!only_temp(dir, &event(create, &[])));
+    }
+
+    /// 尚不存在的目标目录由上级目录的出现、消失和改名得知，上级目录中的其他变化不算。
+    #[test]
+    fn a_missing_target_is_noticed_through_its_parents() {
+        use notify::event::{CreateKind, DataChange, EventKind, ModifyKind};
+
+        let targets = [PathBuf::from("/home/me/winc/plugins")];
+        let reads = ReadDirs::default();
+        let event = |kind, path: &str| notify::Event::new(kind).add_path(path.into());
+        let create = EventKind::Create(CreateKind::Folder);
+        let write = EventKind::Modify(ModifyKind::Data(DataChange::Content));
+        assert!(relevant(&targets, &reads, &event(create, "/home/me/winc")));
+        assert!(relevant(
+            &targets,
+            &reads,
+            &event(create, "/home/me/winc/plugins")
+        ));
+        assert!(!relevant(&targets, &reads, &event(write, "/home/me/winc")));
+        assert!(!relevant(
+            &targets,
+            &reads,
+            &event(create, "/home/me/winc/themes")
+        ));
     }
 }

@@ -51,6 +51,11 @@ fn doc_name(name: &str) -> Option<(PluginDoc, bool)> {
     }
 }
 
+/// `name` 是否为读取插件时查找的文档的文件名。
+pub(super) fn is_doc_name(name: &str) -> bool {
+    doc_name(name).is_some()
+}
+
 impl PluginDocs {
     /// 查找 `folder` 顶层的 `OVERVIEW.md`、`README.md`（或 `README`）与 `CHANGELOG.md`，文件名
     /// 不区分大小写。

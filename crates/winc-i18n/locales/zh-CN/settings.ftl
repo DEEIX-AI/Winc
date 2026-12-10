@@ -947,6 +947,7 @@ settings-plugin-invalid-inline-snippet = 快捷键 { $key } 的片段正文无�
 settings-plugin-interface-target = { $key }的值 { $command } 既不是内置命令，也不是已启用插件的命令
 settings-plugin-button-limit = 每个插件在同一栏上最多提供 { $limit } 个按钮，已忽略 { $title }。
 settings-plugin-file-missing = { $path } 不存在
+settings-plugin-watch-limit = 清单引用的文件分布在 { $limit } 个以上的目录中，其余目录中的文件改动后不会自动重新读取。
 settings-plugin-button-icon = 无法加载插件图标 { $path }：{ $reason }。
 settings-plugin-icon-missing = 文件不存在
 settings-plugin-icon-not-file = 不是插件目录中的普通文件

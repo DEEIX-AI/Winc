@@ -353,3 +353,83 @@ fn pending_permissions_of_a_development_plugin_are_asked_when_it_is_turned_on() 
     );
     delete_for_test(&dir).unwrap();
 }
+
+/// 监视只登记读取插件时读过的目录：清单、译文、文档和清单引用的各类文件有变化才重新读取，
+/// 插件目录中的其他内容和超出上限的目录不算。
+#[test]
+fn only_what_reading_a_plugin_reads_is_watched() {
+    let dir = search_folder("plugin-reads");
+    let root = winc_config::files::canonicalize(&dir)
+        .unwrap()
+        .join("plugins");
+    let json = r#"{"id":"acme","name":"Acme","version":"1.0.0","winc":">=0.2.0","contributes":{
+        "themes":["themes/night.json"],
+        "languages":[{"id":"acme-zed","grammar":"syntax/zed.json"}],
+        "grammarFragments":["syntax/parts/common.json"],
+        "snippets":[{"language":"*","path":"snippets/all.json"}],
+        "buttons":[{"command":"selectAll","where":"toolbar","title":"All","icon":"icons/a.svg"}]
+    }}"#;
+    manifest(&root, "acme", json);
+    let folder = root.join("acme");
+    let read = ["locales", "themes", "syntax/parts", "snippets", "icons"];
+    for sub in read.into_iter().chain(["node_modules/dep"]) {
+        winc_backend::fs::create_dir_all(folder.join(sub)).unwrap();
+    }
+    // 引用的文件分布在过多的目录中时只登记到上限为止：每个插件 64 个。
+    let themes: Vec<String> = (0..80).map(|n| format!(r#""{n}/t.json""#)).collect();
+    let json = format!(
+        r#"{{"id":"wide","name":"Wide","version":"1.0.0","winc":">=0.2.0",
+        "contributes":{{"themes":[{}]}}}}"#,
+        themes.join(",")
+    );
+    manifest(&root, "wide", &json);
+    for n in 0..80 {
+        winc_backend::fs::create_dir_all(root.join(format!("wide/{n}"))).unwrap();
+    }
+
+    let catalog = PluginCatalog::load(root.clone(), &[root.join("absent")], || true);
+    let reads = catalog.reads();
+    let dirs: Vec<&Path> = reads.dirs().collect();
+    assert_eq!(dirs.len(), 1 + 7 + 64);
+    let watched = read.into_iter().chain(["", "syntax"]);
+    assert!(
+        watched
+            .into_iter()
+            .all(|sub| dirs.contains(&&*folder.join(sub)))
+    );
+    assert!(dirs.contains(&&*root) && !dirs.contains(&&*folder.join("node_modules")));
+    for path in [
+        "plugin.json",
+        "README.md",
+        "locales/zh-CN.json",
+        "themes/night.json",
+        "syntax/zed.json",
+        "syntax/parts/common.json",
+        "snippets/all.json",
+        "icons/a.svg",
+    ] {
+        assert!(reads.concerns(&folder.join(path), false), "{path}");
+    }
+    for path in [
+        "notes.txt",
+        "node_modules",
+        "node_modules/dep/a.js",
+        "icons/draft.svg",
+    ] {
+        assert!(!reads.concerns(&folder.join(path), true), "{path}");
+    }
+    // 目录只看出现、消失和改名：其中有增减时，部分系统会报告目录本身有改动。
+    for path in [folder.join("icons"), root.join("another")] {
+        assert!(reads.concerns(&path, true) && !reads.concerns(&path, false));
+    }
+
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(catalog)));
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Plugins);
+    // 排在最前的是尚不存在的开发插件。
+    let problems = &app.settings.listed.plugin_details_page[2].problems;
+    assert!(problems.contains(&t!("settings-plugin-watch-limit", limit = 64)));
+    delete_for_test(&dir).unwrap();
+}

@@ -964,6 +964,7 @@ settings-plugin-invalid-inline-snippet = Invalid snippet body for shortcut { $ke
 settings-plugin-interface-target = { $key } is { $command }, which is neither a built-in command nor a command of an enabled plugin
 settings-plugin-button-limit = A plugin can add at most { $limit } buttons to each bar. { $title } was skipped.
 settings-plugin-file-missing = { $path } does not exist
+settings-plugin-watch-limit = The manifest refers to files in more than { $limit } folders. Changes to files in the remaining folders are not picked up automatically.
 settings-plugin-button-icon = Could not load plugin icon { $path }: { $reason }.
 settings-plugin-icon-missing = the file does not exist
 settings-plugin-icon-not-file = it is not a regular file inside the plugin folder
