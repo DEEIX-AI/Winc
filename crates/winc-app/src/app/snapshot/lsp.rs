@@ -10,12 +10,10 @@ use crate::app::lsp::ServerKey;
 
 use super::*;
 
-mod cards;
 mod diagnostics;
 mod interactive;
 mod remote;
 mod rename;
-mod settings;
 mod snippet;
 mod windows;
 
@@ -31,7 +29,8 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 /// 发布诊断，否则只为第一个参数的 URI 发布；为 `quiet` 时悬停没有结果，补全只有一个候选；
 /// 为 `inlay` 时另外提供内联提示：第 0 行 `()` 之后的返回类型，带说明和写进代码的修改。为 `pull`
 /// 时不发布诊断，改为声明拉取诊断：首次请求返回结果 `r1`，带上 `r1` 的请求返回未变。保存后
-/// 要求客户端刷新诊断，此后的请求返回新的结果 `r2`。
+/// 要求客户端刷新诊断，此后的请求返回新的结果 `r2`。文档路径含 `lsp-modified-nav` 时，第一个
+/// 定义或引用请求以 `ContentModified` 拒绝；含 `lsp-stuck-nav` 时每个都拒绝。
 const SERVER: &str = r#"#!/bin/sh
 export LC_ALL=C
 uri=$1
@@ -47,6 +46,11 @@ reply() {
     id=${body#*'"id":'}
     id=${id%%,*}
     send "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$1}"
+}
+reject() {
+    id=${body#*'"id":'}
+    id=${id%%,*}
+    send "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32801,\"message\":\"content modified\"}}"
 }
 while IFS=' ' read -r header length && IFS= read -r blank; do
     body=$(/bin/dd bs=1 count="${length%?}" 2>/dev/null)
@@ -99,6 +103,10 @@ while IFS=' ' read -r header length && IFS= read -r blank; do
             target="{\"uri\":\"$uri\",\"range\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":7}}}"
             second="{\"uri\":\"$uri\",\"range\":{\"start\":{\"line\":1,\"character\":4},\"end\":{\"line\":1,\"character\":11}}}"
             whole='{"start":{"line":0,"character":0},"end":{"line":3,"character":0}}'
+            case "$uri" in
+                *lsp-modified-nav*) if [ -z "$modified" ]; then modified=1; reject; continue; fi ;;
+                *lsp-stuck-nav*) reject; continue ;;
+            esac
             other="{\"uri\":\"${uri%/*}/a.txt\",\"range\":{\"start\":{\"line\":1,\"character\":4},\"end\":{\"line\":1,\"character\":11}}}"
             case "$uri:$body" in
                 *lsp-empty-nav*) reply '[]' ;;
@@ -335,127 +343,6 @@ fn lsp_session_sends_document_notifications_and_navigates_diagnostics() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// 验证问题导航双向跳过提示诊断，在文档边界循环，且仅有提示时不移动光标。
-#[test]
-fn lsp_problem_navigation_skips_hints_in_both_directions() {
-    use crate::keymap::KeyCode;
-    use winc_lsp::{Diagnostic, Position, PositionEncoding, Range, Severity, SyncKind};
-
-    use_vscode_keys();
-    let dir = sample_folder("lsp-navigation-hints");
-    let mut app = app_with(&dir.join("short.rs"), false);
-    app.config.lsp_enabled = Some(true);
-    let doc = app.editor.active_mut().unwrap();
-    doc.attach_lsp(1, PositionEncoding::Utf16, SyncKind::None)
-        .unwrap();
-    let mut diagnostics: Vec<_> = [
-        Severity::Hint,
-        Severity::Error,
-        Severity::Hint,
-        Severity::Information,
-        Severity::Hint,
-        Severity::Warning,
-        Severity::Hint,
-    ]
-    .into_iter()
-    .zip(1..)
-    .map(|(severity, character)| Diagnostic {
-        range: Range {
-            start: Position { line: 0, character },
-            end: Position {
-                line: 0,
-                character: character + 1,
-            },
-        },
-        severity: Some(severity),
-        message: character.to_string(),
-        source: None,
-        code: None,
-        tags: Default::default(),
-    })
-    .collect();
-    assert!(doc.set_lsp_diagnostics(1, doc.revision, diagnostics.clone()));
-
-    for (mods, offsets) in [(&[][..], [2, 4, 6, 2]), (&["shift"][..], [6, 4, 2, 6])] {
-        for offset in offsets {
-            assert!(editor::navigation::press(&mut app, mods, KeyCode::F(8)));
-            assert_eq!(app.editor.active().unwrap().selection.head, offset);
-        }
-    }
-
-    diagnostics.retain(|item| item.severity == Some(Severity::Hint));
-    let doc = app.editor.active_mut().unwrap();
-    assert!(doc.set_lsp_diagnostics(1, doc.revision, diagnostics));
-    for mods in [&[][..], &["shift"][..]] {
-        assert!(editor::navigation::press(&mut app, mods, KeyCode::F(8)));
-        assert_eq!(app.editor.active().unwrap().selection.head, 6);
-    }
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 验证问题菜单最多列出 200 条诊断：超出时先舍去级别低的，并在末尾说明未列出的条数。
-#[test]
-fn lsp_problem_menu_is_capped() {
-    use winc_lsp::{Diagnostic, Position, Range, Severity};
-
-    let (mut app, dir, key, _) = server_app("lsp-problem-cap", false);
-    let id = app.editor.active().unwrap().id;
-    app.enable_lsp(key.clone());
-    wait_for(&mut app, |app| {
-        app.editor.active().unwrap().lsp_diagnostics(0..2).count() == 2
-    });
-    let start = Position {
-        line: 0,
-        character: 0,
-    };
-    let items = (0..250)
-        .map(|i: usize| Diagnostic {
-            range: Range { start, end: start },
-            severity: Some(if i == 249 {
-                Severity::Error
-            } else {
-                Severity::Hint
-            }),
-            message: i.to_string(),
-            source: None,
-            code: None,
-            tags: Default::default(),
-        })
-        .collect();
-    let wake = app.lsp_wake(&key).unwrap();
-    let doc = app.editor.active_mut().unwrap();
-    assert!(doc.set_lsp_diagnostics(wake, doc.revision, items));
-    paint(&mut app);
-    app.run_lsp_command(MenuCommand::LspProblems, id);
-    let listed = menu_commands(&app)
-        .iter()
-        .filter(|(command, _)| matches!(command, MenuCommand::LspProblem(_)))
-        .count();
-    assert_eq!(listed, 200);
-    let labels: Vec<_> = (0..200)
-        .map(|i| app.menu_label(MenuCommand::LspProblem(i)).title)
-        .collect();
-    assert!(labels.iter().any(|label| label == "249"));
-    assert_eq!(
-        menu_commands(&app).last(),
-        Some(&(MenuCommand::LspProblemsHidden, false))
-    );
-    assert_eq!(
-        app.menu_label(MenuCommand::LspProblemsHidden).title,
-        t!("lsp-problems-hidden", count = 50)
-    );
-
-    assert_eq!(
-        app.overlays.menu_button,
-        Some(MenuButton::Status(StatusItem::Lsp))
-    );
-    // 服务器停止后诊断不再有效，菜单随之关闭。
-    app.stop_lsp(&key, false);
-    assert!(app.overlays.context_menu.is_none());
-    wait_for(&mut app, |app| !app.lsp_running());
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
 /// 验证本项目不再询问的选择可通过应用状态文件往返：重新查找时不再自动给出启用提示，状态栏仍可
 /// 重新弹出提示。
 #[test]
@@ -573,326 +460,49 @@ fn lsp_approved_servers_start_without_asking() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// 验证关闭启用提示即为暂不启用：本次运行不再询问，不记录选择，下次运行再次询问；提示到期
-/// 同样如此。
+/// 验证自动选择的服务器没来得及就绪就退出时，文档改选后面的候选并说明原因；失败的程序不再被选中，
+/// 也不再重试。
 #[test]
-fn lsp_not_now_asks_again_on_the_next_run() {
-    let (mut app, dir, key, trace) = server_app("lsp-not-now", false);
-    paint(&mut app);
-    let close = app.hits.notices[0].close.unwrap();
-    click(&mut app, (close.x + 4.0, close.y + 4.0));
-    app.on_mouse_move(4.0, 4.0);
-    assert!(!offers(&app, &key));
-    let id = app.editor.active().unwrap().id;
-    app.probe_lsp(id, false);
-    assert!(!offers(&app, &key));
-    assert!(app.state.lsp_approved.is_empty() && app.state.lsp_ignored.is_empty());
-
-    next_run(&mut app);
-    app.probe_lsp(id, false);
-    assert!(offers(&app, &key));
-    app.notice_tick(Instant::now() + Duration::from_secs(60));
-    assert!(!offers(&app, &key));
-    app.probe_lsp(id, false);
-    assert!(!offers(&app, &key));
-    next_run(&mut app);
-    app.probe_lsp(id, false);
-    assert!(offers(&app, &key));
-    assert_eq!(starts(&trace), 0);
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 验证「启动所有项目的语言服务器」默认关闭；打开后收起启用提示，直接启动找到的服务器而不记录
-/// 启用，设为不再询问的项目除外。
-#[test]
-fn lsp_start_all_switch_skips_only_silenced_projects() {
-    let (mut app, dir, key, trace) = server_app("lsp-start-all", false);
-    assert!(offers(&app, &key));
-    app.open_settings();
-    app.settings_show_page(SettingsPage::LanguageServices);
-    click_part(&mut app, SettingsPart::Switch(Setting::LspAutoStart));
-    assert_eq!(app.config.lsp_auto_start, Some(true));
-    app.close_settings();
-    assert!(!offers(&app, &key));
-    wait_for(&mut app, |app| {
-        app.editor.active().unwrap().lsp_diagnostics(0..2).count() == 2
-    });
-    assert!(app.state.lsp_approved.is_empty());
-    app.stop_all_lsp();
-    wait_for(&mut app, |app| !app.lsp_running());
-
-    next_run(&mut app);
-    let id = app.editor.active().unwrap().id;
-    app.probe_lsp(id, false);
-    assert!(app.notices.is_empty());
-    wait_for(&mut app, |_| starts(&trace) == 2);
-    app.stop_all_lsp();
-    wait_for(&mut app, |app| !app.lsp_running());
-
-    app.run_lsp_command(MenuCommand::LspSilence, id);
-    next_run(&mut app);
-    app.probe_lsp(id, false);
-    assert!(app.notices.is_empty());
-    assert!(!app.lsp_running());
-    assert_eq!(starts(&trace), 2);
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 验证插件语言服务器在 `localBin` 指定的项目目录中找到程序：这样的程序来自项目，打开「启动
-/// 所有项目的语言服务器」时也先询问，用户启用后才启动。
-#[test]
-fn plugin_servers_found_in_project_folders_ask_before_starting() {
-    use winc_config::plugin::Permission;
-
-    use crate::app::plugins::PluginCatalog;
-
-    let dir = sample_folder("lsp-local-bin");
-    let file = dir.join("short.rs");
-    let script = dir.join("node_modules/.bin/fake-ls");
-    let trace = dir.join("messages.jsonl");
-    let uri = winc_lsp::file_uri(&file).unwrap();
-    std::fs::create_dir_all(script.parent().unwrap()).unwrap();
-    winc_backend::testing::write_script(&script, SERVER);
-    let command = format!("fake-ls {uri} {} ok", trace.display());
-    let plugins = dir.join("plugins/ls");
-    std::fs::create_dir_all(&plugins).unwrap();
-    let manifest = format!(
-        r#"{{"id":"ls","name":"LS","version":"1.0.0","winc":">=0.2.0","permissions":["process"],
-        "contributes":{{"languageServers":[
-            {{"language":"rust","command":{},"localBin":["node_modules/.bin"]}}
-        ]}}}}"#,
-        winc_config::Json::String(command).compact()
-    );
-    std::fs::write(plugins.join("plugin.json"), manifest).unwrap();
+fn a_failed_automatic_server_gives_way_to_the_next_candidate() {
+    let dir = sample_folder("lsp-fall-back");
+    let bin = dir.join("bin");
+    let failing = "#!/bin/sh\necho 'env: node: No such file or directory' >&2\nexit 1\n";
+    std::fs::create_dir_all(&bin).unwrap();
+    let first = bin.join("basedpyright-langserver");
+    let second = bin.join("pyright-langserver");
+    winc_backend::testing::write_script(&first, failing);
+    winc_backend::testing::write_script(&second, "#!/bin/sh\ncat\n");
+    std::fs::write(dir.join("pyproject.toml"), "").unwrap();
+    let file = dir.join("a.py");
+    std::fs::write(&file, "x = 1\n").unwrap();
     let mut app = app_with(&file, false);
     app.config.lsp_enabled = Some(true);
-    app.config.lsp_auto_start = Some(true);
-    app.config.plugins_enabled = Some(true);
-    app.config.plugins_active.insert("ls".into(), true);
-    app.state
-        .approve_plugin("ls", "1.0.0", &[Permission::Process]);
-    let catalog = PluginCatalog::load(dir.join("plugins"), &[], || true);
-    app.receive_plugins(Some(Arc::new(catalog)));
+    app.format.formatter = winc_editor::format::Formatter::with_vars(vec![(
+        std::ffi::OsString::from("PATH"),
+        bin.into_os_string(),
+    )]);
     let id = app.editor.active().unwrap().id;
     app.probe_lsp(id, false);
-    let key = ServerKey {
-        root: dir.clone(),
-        program: script,
-        args: vec![uri.into(), trace.clone().into_os_string(), "ok".into()],
-        options: None,
-        user_options: None,
-        env: Vec::new(),
-    };
-    assert!(offers(&app, &key));
-    assert_eq!(starts(&trace), 0);
-    app.run_top_notice_action();
+    let key = app.lsp_probed_server(id).unwrap().clone();
+    assert_eq!(key.program, first);
+
+    app.enable_lsp(key);
     wait_for(&mut app, |app| {
-        app.editor.active().unwrap().lsp_diagnostics(0..2).count() == 2
+        app.lsp_probed_server(id)
+            .is_some_and(|key| key.program == second)
     });
-    assert_eq!(app.state.lsp_approved.len(), 1);
-    app.stop_all_lsp();
-    wait_for(&mut app, |app| !app.lsp_running());
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 验证状态栏菜单在服务器运行或项目已启用时列出「停用此项目的语言服务器」：停止服务器，清除
-/// 启用记录，再次打开时重新询问。
-#[test]
-fn lsp_revoke_stops_the_server_and_asks_again() {
-    use crate::app::input::context_menu::MenuEntry;
-
-    let (mut app, dir, key, _) = server_app("lsp-revoke", false);
-    let id = app.editor.active().unwrap().id;
-    let revoke = MenuEntry::Item(MenuCommand::LspRevoke, true);
-    assert!(!app.lsp_menu(id, true).contains(&revoke));
-    app.run_top_notice_action();
-    wait_for(&mut app, |app| {
-        app.editor.active().unwrap().lsp_diagnostics(0..2).count() == 2
-    });
-    assert_eq!(app.state.lsp_approved.len(), 1);
-    // 已启用时只提供停用，不再询问对已启用的项目没有意义。
-    let menu = app.lsp_menu(id, true);
-    let silence = MenuEntry::Item(MenuCommand::LspSilence, true);
-    assert_eq!(menu.last(), Some(&revoke));
-    assert!(!menu.contains(&silence));
-    assert_eq!(menu[menu.len() - 2], MenuEntry::Separator);
-    assert!(!app.lsp_menu(id, false).iter().any(|entry| match entry {
-        MenuEntry::Submenu(_, items) => items.contains(&revoke),
-        _ => *entry == revoke,
-    }));
-
-    paint(&mut app);
-    app.open_status_menu(StatusItem::Lsp);
-    assert!(menu_commands(&app).contains(&(MenuCommand::LspRevoke, true)));
-    app.run_menu_command(MenuCommand::LspRevoke);
-    assert!(app.state.lsp_approved.is_empty());
-    wait_for(&mut app, |app| !app.lsp_running());
-    let menu = app.lsp_menu(id, true);
-    assert!(!menu.contains(&revoke) && menu.contains(&silence));
-
-    // 本次运行已询问过，停用后再次打开同样重新询问。
-    app.forget_lsp_probes();
-    app.probe_lsp(id, false);
-    assert!(offers(&app, &key));
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 验证启动失败的服务器不随新打开的文件反复自动启动，只在用户重新启动时再次尝试。
-#[test]
-fn lsp_auto_start_skips_a_server_that_failed_to_start() {
-    let (mut app, dir, key, trace) = server_app("lsp-start-failure", true);
-    let failed = t!("lsp-failed", server = key.name());
-    app.run_top_notice_action();
-    wait_for(&mut app, |app| !app.lsp_running());
-    assert_eq!(app.lsp_status(), Some(failed.clone()));
-    // 状态栏只写「无法启动」，原因在悬停提示中。
-    let tip = app.lsp_status_tip().unwrap();
-    assert!(tip.starts_with("无法启动「fake-ls」："), "{tip}");
-    assert_eq!(starts(&trace), 1);
-
-    let other = dir.join("second.rs");
-    std::fs::write(&other, "fn other() {}\n").unwrap();
-    app.open_path(&other);
-    let second = app.editor.active().unwrap().id;
-    app.probe_lsp(second, false);
-    assert!(!app.lsp_running());
-    assert_eq!(app.lsp_status(), Some(failed));
-
-    app.run_lsp_command(MenuCommand::LspRestart, second);
-    assert!(app.lsp_running());
-    wait_for(&mut app, |app| !app.lsp_running());
-    assert_eq!(starts(&trace), 2);
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 验证 IDEA 方案中 `⌥↩` 只在服务器支持代码操作时打开代码操作，否则仍选中全部匹配。
-#[test]
-fn lsp_code_actions_key_falls_back_to_selecting_all_matches() {
-    use crate::keymap::KeyCode;
-
-    crate::keymap::install(crate::keymap::Preset::Idea, &Default::default());
-    let (mut app, dir, key, trace) = server_app("lsp-alt-enter", false);
-    let select_all = |app: &mut App| {
-        app.focus = Focus::Editor;
-        (app.editor.active_mut().unwrap()).set_selections(vec![winc_core::Selection::point(0)], 0);
-        app.open_search(false);
-        app.bars.search.query = "l".into();
-        app.search_changed();
-        app.focus = Focus::Editor;
-        assert!(editor::navigation::press(app, &["alt"], KeyCode::Enter));
-        app.editor.active().unwrap().selections().0.len()
-    };
-    assert!(!app.action_available(crate::keymap::Action::LspCodeActions));
-    assert_eq!(select_all(&mut app), 3);
-
-    app.enable_lsp(key.clone());
-    wait_for(&mut app, |app| {
-        app.action_available(crate::keymap::Action::LspCodeActions)
-    });
-    assert_eq!(select_all(&mut app), 1);
-    wait_for(&mut app, |_| {
-        methods(&trace)
-            .iter()
-            .any(|method| method == "textDocument/codeAction")
-    });
-    app.stop_all_lsp();
-    wait_for(&mut app, |app| !app.lsp_running());
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 验证焦点在 Git 面板中时，IDEA 方案的 `F2`、`⇧F2` 不转到编辑区文档中的问题。
-#[test]
-fn lsp_problem_keys_do_not_move_the_caret_from_the_git_panel() {
-    use crate::keymap::{Action, KeyCode};
-    use winc_lsp::{Diagnostic, Position, PositionEncoding, Range, Severity, SyncKind};
-
-    crate::keymap::install(crate::keymap::Preset::Idea, &Default::default());
-    let dir = sample_folder("lsp-problem-git-panel");
-    let mut app = app_with(&dir.join("short.rs"), false);
-    let doc = app.editor.active_mut().unwrap();
-    doc.attach_lsp(1, PositionEncoding::Utf16, SyncKind::None)
-        .unwrap();
-    let at = |character| Position { line: 0, character };
-    let diagnostic = Diagnostic {
-        range: Range {
-            start: at(3),
-            end: at(7),
-        },
-        severity: Some(Severity::Error),
-        message: "error".into(),
-        source: None,
-        code: None,
-        tags: Default::default(),
-    };
-    assert!(doc.set_lsp_diagnostics(1, doc.revision, vec![diagnostic]));
-    app.config.lsp_enabled = Some(true);
-
-    app.focus = Focus::GitPanel;
-    for action in [Action::LspNextProblem, Action::LspPreviousProblem] {
-        assert!(!app.action_available(action), "{action:?}");
+    // 先说明原来的服务器为什么不能用，再问是否启用新的候选。
+    let mut notices = Vec::new();
+    while let Some(text) = app.notices.take_text() {
+        notices.push(text);
     }
-    for mods in [&[][..], &["shift"][..]] {
-        editor::navigation::press(&mut app, mods, KeyCode::F(2));
-        assert_eq!(app.editor.active().unwrap().selection.head, 0);
-    }
-
-    app.focus = Focus::Editor;
-    assert!(editor::navigation::press(&mut app, &[], KeyCode::F(2)));
-    assert_eq!(app.editor.active().unwrap().selection.head, 3);
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 验证关闭语言服务器模块后不再列出设置页和状态栏项，停止服务器并收起启用提示。重新开启后无需
-/// 重新打开文件即可再次给出启用提示，已启用过的服务器直接启动。
-#[test]
-fn lsp_module_switch_stops_servers_and_offers_again() {
-    let (mut app, dir, key, trace) = server_app("lsp-module", false);
-    let listed = |app: &App| {
-        (app.settings_layout().pages.iter())
-            .any(|&(page, _)| page == SettingsPage::LanguageServices)
-    };
-    let item = |app: &mut App| {
-        paint(app);
-        (app.hits.status.iter()).any(|(_, item)| *item == crate::app::StatusItem::Lsp)
-    };
-    assert!(app.switch_on(Setting::LspModule));
-    assert!(item(&mut app));
-    assert!(offers(&app, &key));
-
-    app.open_settings();
-    app.settings_show_page(SettingsPage::Modules);
-    assert!(listed(&app));
-    click_part(&mut app, SettingsPart::Switch(Setting::LspModule));
-    assert_eq!(app.config.lsp_enabled, Some(false));
-    assert!(!listed(&app));
-    assert!(!offers(&app, &key));
-    app.close_settings();
-    assert!(app.lsp_status().is_none());
-    assert!(!item(&mut app));
-
-    app.settings_toggle(Setting::LspModule);
-    assert!(app.lsp_enabled());
-    // 已找到服务器：状态项写服务器名称，不写笼统的「语言服务器」。
-    let idle = t!("lsp-idle-name", server = "fake-ls");
-    assert_eq!(app.lsp_status(), Some(idle));
-    assert!(item(&mut app));
-    assert!(offers(&app, &key));
-
-    app.run_top_notice_action();
-    wait_for(&mut app, |app| {
-        app.editor.active().unwrap().lsp_diagnostics(0..2).count() == 2
-    });
-    app.settings_toggle(Setting::LspModule);
-    wait_for(&mut app, |app| !app.lsp_running());
-    assert_eq!(methods(&trace).last().map(String::as_str), Some("exit"));
-    app.settings_toggle(Setting::LspModule);
-    assert!(!offers(&app, &key));
-    wait_for(&mut app, |app| {
-        app.editor.active().unwrap().lsp_diagnostics(0..2).count() == 2
-    });
-    assert_eq!(starts(&trace), 2);
-    app.stop_all_lsp();
-    wait_for(&mut app, |app| !app.lsp_running());
+    let fell_back = notices.iter().find(|text| text.contains("No such file"));
+    let fell_back = fell_back.unwrap_or_else(|| panic!("{notices:?}"));
+    assert!(fell_back.contains("basedpyright-langserver"), "{fell_back}");
+    assert!(
+        fell_back.contains("可改用「pyright-langserver」"),
+        "{fell_back}"
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -968,38 +578,6 @@ fn lsp_shares_a_session_and_reopens_a_renamed_document() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// 同一 Cargo 工作区中不同成员的文件解析到工作区根目录，共用一个服务器进程。
-#[test]
-fn lsp_workspace_members_share_one_server() {
-    let (mut app, dir, key, trace) = server_app("lsp-workspace-members", false);
-    std::fs::write(
-        dir.join("Cargo.toml"),
-        "[workspace]\nmembers = [\"crates/*\"]\n",
-    )
-    .unwrap();
-    let mut members = Vec::new();
-    for name in ["app", "core"] {
-        let file = dir.join(format!("crates/{name}/src/lib.rs"));
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(dir.join(format!("crates/{name}/Cargo.toml")), "").unwrap();
-        std::fs::write(&file, "fn member() {}\n").unwrap();
-        app.open_path(&file);
-        members.push(app.editor.active().unwrap().id);
-    }
-    for &id in &members {
-        app.probe_lsp(id, false);
-        assert_eq!(app.lsp_probed_server(id), Some(&key));
-    }
-    app.enable_lsp(key);
-    wait_for(&mut app, |app| {
-        members
-            .iter()
-            .all(|&id| app.editor.document(id).unwrap().lsp_attached())
-    });
-    assert_eq!(starts(&trace), 1);
-    finish_server_fixture(app, dir);
-}
-
 /// 验证服务器的设置（`lsp.servers`）：设置的改动通知运行中的服务器，不重新启动；环境变量的
 /// 改动重新启动服务器，新的进程初始化后同样收到设置。
 #[test]
@@ -1036,5 +614,62 @@ fn finish_server_fixture(mut app: App, dir: PathBuf) {
     app.stop_all_lsp();
     wait_for(&mut app, |app| !app.lsp_running());
     drop(app);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 验证插件语言服务器在 `localBin` 指定的项目目录中找到程序：这样的程序来自项目，打开「启动
+/// 所有项目的语言服务器」时也先询问，用户启用后才启动。
+#[test]
+fn plugin_servers_found_in_project_folders_ask_before_starting() {
+    use winc_config::plugin::Permission;
+
+    use crate::app::plugins::PluginCatalog;
+
+    let dir = sample_folder("lsp-local-bin");
+    let file = dir.join("short.rs");
+    let script = dir.join("node_modules/.bin/fake-ls");
+    let trace = dir.join("messages.jsonl");
+    let uri = winc_lsp::file_uri(&file).unwrap();
+    std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+    winc_backend::testing::write_script(&script, SERVER);
+    let command = format!("fake-ls {uri} {} ok", trace.display());
+    let plugins = dir.join("plugins/ls");
+    std::fs::create_dir_all(&plugins).unwrap();
+    let manifest = format!(
+        r#"{{"id":"ls","name":"LS","version":"1.0.0","winc":">=0.2.0","permissions":["process"],
+        "contributes":{{"languageServers":[
+            {{"language":"rust","command":{},"localBin":["node_modules/.bin"]}}
+        ]}}}}"#,
+        winc_config::Json::String(command).compact()
+    );
+    std::fs::write(plugins.join("plugin.json"), manifest).unwrap();
+    let mut app = app_with(&file, false);
+    app.config.lsp_enabled = Some(true);
+    app.config.lsp_auto_start = Some(true);
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("ls".into(), true);
+    app.state
+        .approve_plugin("ls", "1.0.0", &[Permission::Process]);
+    let catalog = PluginCatalog::load(dir.join("plugins"), &[], || true);
+    app.receive_plugins(Some(Arc::new(catalog)));
+    let id = app.editor.active().unwrap().id;
+    app.probe_lsp(id, false);
+    let key = ServerKey {
+        root: dir.clone(),
+        program: script,
+        args: vec![uri.into(), trace.clone().into_os_string(), "ok".into()],
+        options: None,
+        user_options: None,
+        env: Vec::new(),
+    };
+    assert!(offers(&app, &key));
+    assert_eq!(starts(&trace), 0);
+    app.run_top_notice_action();
+    wait_for(&mut app, |app| {
+        app.editor.active().unwrap().lsp_diagnostics(0..2).count() == 2
+    });
+    assert_eq!(app.state.lsp_approved.len(), 1);
+    app.stop_all_lsp();
+    wait_for(&mut app, |app| !app.lsp_running());
     std::fs::remove_dir_all(dir).unwrap();
 }

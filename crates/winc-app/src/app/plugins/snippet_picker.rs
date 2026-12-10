@@ -18,7 +18,7 @@ impl App {
         picker.input.set_text("");
         picker.selected = 0;
         picker.scroll = 0.0;
-        self.focus = Focus::Picker;
+        self.set_focus(Focus::Picker);
         self.picker_refresh();
         self.relayout();
         self.reset_blink();

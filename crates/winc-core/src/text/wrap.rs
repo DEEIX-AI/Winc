@@ -457,7 +457,7 @@ fn is_wide(c: char) -> bool {
 /// 是否为不能放在一行开头的字符（行首禁则），即不能断在该字符之前。
 ///
 /// 依据中文排版的避头尾规则：收尾标点、后引号、后括号不能出现在行首；小假名同理。
-fn no_line_start(c: char) -> bool {
+pub fn no_line_start(c: char) -> bool {
     matches!(
         c,
         '，' | '。'
@@ -499,7 +499,7 @@ fn no_line_start(c: char) -> bool {
 /// 是否为不能放在一行末尾的字符（行尾禁则），即不能断在该字符之后。
 ///
 /// 依据中文排版的避头尾规则：开引号、开括号不能留在行末。
-fn no_line_end(c: char) -> bool {
+pub fn no_line_end(c: char) -> bool {
     matches!(
         c,
         '（' | '【' | '「' | '『' | '《' | '〈' | '“' | '‘' | '(' | '[' | '{' | '$' | '￥' | '#'

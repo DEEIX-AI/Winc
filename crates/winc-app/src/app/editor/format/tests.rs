@@ -15,11 +15,6 @@ impl App {
         }
     }
 
-    /// 保存文档 `id` 时是否先格式化。
-    pub(in crate::app) fn formats_on_save(&self, id: DocumentId) -> bool {
-        self.on_save(Task::Format, id)
-    }
-
     /// 模拟后台已为文档 `id` 的格式化选好工具 `plan`、结果尚未处理，此时标签可能已经关闭。
     #[cfg_attr(not(unix), allow(dead_code))] // 只有 Unix 上的格式化测试用到
     pub(in crate::app) fn plan_formatting(&mut self, id: DocumentId, plan: Plan) {

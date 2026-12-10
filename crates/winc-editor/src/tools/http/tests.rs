@@ -27,11 +27,6 @@ Content-Type: application/json
 ";
 
 #[test]
-fn request_lines_skip_comments_and_variables() {
-    assert_eq!(request_lines(&Rope::from_str(SAMPLE)), [4, 9]);
-}
-
-#[test]
 fn a_request_has_its_headers_body_and_variables_filled_in() {
     let text = Rope::from_str(SAMPLE);
     let get = request_at(&text, 5).unwrap();

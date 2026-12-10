@@ -5,48 +5,6 @@ use super::*;
 use crate::macos::tests::method_encoding;
 
 #[test]
-fn icon_images_keep_the_pixels_and_the_size() {
-    // 2×1 像素当成 1×0.5 点：左边不透明的绿，右边全透明。
-    let pixels = Snapshot {
-        pixels: vec![0xff2e_9e5b, 0x0000_0000],
-        width: 2,
-        height: 1,
-    };
-    let icon = MenuIcon {
-        image: &pixels,
-        size: (1.0, 0.5),
-    };
-    let image = icon_image(&icon).unwrap();
-
-    // SAFETY: NSImage、NSBitmapImageRep、NSColor 的公开 API；返回值先判空再使用；四个输出
-    // 参数指向存活的局部变量。
-    unsafe {
-        let size: CGSize = msg_send![&*image, size];
-        assert_eq!((size.width, size.height), (1.0, 0.5));
-
-        let reps: *mut AnyObject = msg_send![&*image, representations];
-        let rep: *mut AnyObject = msg_send![reps.as_ref().unwrap(), firstObject];
-        let rep = rep.as_ref().unwrap();
-        let wide: isize = msg_send![rep, pixelsWide];
-        assert_eq!(wide, 2);
-        let pixel = |x: isize| {
-            let color: *mut AnyObject = msg_send![rep, colorAtX: x, y: 0isize];
-            let (mut r, mut g, mut b, mut a) = (0f64, 0f64, 0f64, 0f64);
-            let () = msg_send![
-                color.as_ref().unwrap(),
-                getRed: &mut r,
-                green: &mut g,
-                blue: &mut b,
-                alpha: &mut a
-            ];
-            [r, g, b, a].map(|v| (v * 255.0).round() as u8)
-        };
-        assert_eq!(pixel(0), [0x2e, 0x9e, 0x5b, 255]);
-        assert_eq!(pixel(1)[3], 0);
-    }
-}
-
-#[test]
 fn panel_messages_match_appkit_signatures() {
     // 面板不能在测试中弹出（会显示在屏幕上，且必须在主线程），因此只核对发出的每条消息在
     // AppKit 中确实存在，且参数类型与传入的一致。

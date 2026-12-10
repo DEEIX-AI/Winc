@@ -570,6 +570,29 @@ pub(in crate::view) fn tree_name_cut(
     x + label_width(app, frame, entry) > name_limit(app, entry)
 }
 
+/// 在父目录箭头的正下方绘制缩进参考线，各行的线段首尾相接。
+fn draw_tree_indent_guides(
+    app: &App,
+    frame: &mut Frame<'_>,
+    indent: f32,
+    depth: usize,
+    row: Rect,
+    clip: Rect,
+) {
+    if app.config.tree_show_indent_guides == Some(false) {
+        return;
+    }
+    for level in 0..depth {
+        let x = (indent + level as f32 * TREE_INDENT + 4.0).round();
+        frame.rect_clipped(
+            Rect::new(x, row.y, 1.0, row.h),
+            0.0,
+            app.palette.indent_guide,
+            clip,
+        );
+    }
+}
+
 /// 绘制文件树的一行：选中或悬停的底色、缩进参考线、箭头、图标和名称。
 ///
 /// `open` 是目录箭头已转过的比例（0 为收起，1 为展开）。返回从行左边缘到名称末尾的宽度（逻辑像素，
@@ -646,20 +669,16 @@ fn draw_tree_entry(
         row_color(p, selected, focused, hovered)
     };
     if !selected && shows_current(app, entry) {
-        frame.rect_corners(pill.0, pill.1, p.current_file, clip);
+        frame.rect_clipped(pill.0, pill.1, p.current_file, clip);
     }
     if let Some(color) = background {
-        frame.rect_corners(pill.0, pill.1, color, clip);
+        frame.rect_clipped(pill.0, pill.1, color, clip);
     }
 
     let indent = row.x + 14.0 + shift;
     let cy = icon_center_y(app, row, app.fonts.ui);
 
-    // 缩进参考线：每级一条，位于父目录箭头的正下方，相邻行的参考线连成竖线。
-    for level in 0..entry.depth {
-        let x = (indent + level as f32 * TREE_INDENT + 4.0).round();
-        frame.rect_clipped(Rect::new(x, row.y, 1.0, row.h), 0.0, p.indent_guide, clip);
-    }
+    draw_tree_indent_guides(app, frame, indent, entry.depth, row, clip);
 
     let mut x = indent + entry.depth as f32 * TREE_INDENT;
 
@@ -836,27 +855,18 @@ fn draw_name_input(
     let (pill, radii) = tree_row_pill(row, false);
     if error.is_some() {
         let ring = radii.map(|r| r + 1.0);
-        frame.rect_corners(pill.inset(-1.0, -1.0), ring, p.error, row_clip);
+        frame.rect_clipped(pill.inset(-1.0, -1.0), ring, p.error, row_clip);
     }
     // 用悬停的浅色而不是选中色：重命名时文件名主干是选中的，选中色底上看不出文字的选区。
     // 先和侧栏底色混合成不透明的颜色，遮住底下的红线。
     let fill = super::panel::over(p.sidebar_bg, p.hover);
-    frame.rect_corners(pill, radii, fill, row_clip);
+    frame.rect_clipped(pill, radii, fill, row_clip);
 
     // 缩进和图标按普通行的位置放置，与上下相邻的条目对齐。
     let indent = row.x + 14.0 + shift;
     let x = indent + depth as f32 * TREE_INDENT + 14.0;
 
-    // 缩进参考线：与普通行相同，每级一条。
-    for level in 0..depth {
-        let guide = (indent + level as f32 * TREE_INDENT + 4.0).round();
-        frame.rect_clipped(
-            Rect::new(guide, row.y, 1.0, row.h),
-            0.0,
-            p.indent_guide,
-            row_clip,
-        );
-    }
+    draw_tree_indent_guides(app, frame, indent, depth, row, row_clip);
 
     // 重命名目录时仍然绘制箭头，使该行看起来就是原来的那一行变成了输入框。
     let open = match entry.rename {
@@ -1093,9 +1103,9 @@ fn draw_overflow_band(
     let focused = app.focus == Focus::Tree;
 
     // 底层先垫一层侧栏底色，再叠半透明的当前文件、选中色，使颜色与文件树中的那一段一致。
-    frame.rect_corners(rect, radii, p.sidebar_bg, clip);
+    frame.rect_clipped(rect, radii, p.sidebar_bg, clip);
     if !selected && shows_current(app, entry) {
-        frame.rect_corners(rect, radii, p.current_file, clip);
+        frame.rect_clipped(rect, radii, p.current_file, clip);
     }
 
     // 收回时与侧栏内的那一段用同一个底色，一起淡出，两段不割裂。
@@ -1104,7 +1114,7 @@ fn draw_overflow_band(
         None => row_color(p, selected, focused, true),
     };
     if let Some(color) = tint {
-        frame.rect_corners(rect, radii, color, clip);
+        frame.rect_clipped(rect, radii, color, clip);
     }
 
     let color = tree_entry_color(app, entry);

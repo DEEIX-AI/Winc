@@ -278,10 +278,15 @@ fn files_changed_or_gone_meanwhile_are_still_restored() {
     assert_eq!(doc.path.as_deref(), Some(gone.as_path()));
     assert_eq!(doc.text().rope().unwrap(), "kept x\n");
     assert!(doc.is_dirty());
+    // 磁盘文件已删除时没有磁盘基线，撤销不会清空恢复出的内容。
+    doc.execute(crate::Command::Undo, 10, 4);
+    assert_eq!(doc.text().rope().unwrap(), "kept x\n");
+    assert!(doc.is_dirty());
     // 已删除的文件（例如期间切换了分支）不由自动保存重建，用户手动保存时才写入。
     assert!(doc.deleted_on_disk() && !doc.can_save_quietly());
     doc.save().unwrap();
     assert!(!doc.deleted_on_disk() && doc.can_save_quietly());
+    assert!(!doc.is_dirty());
     assert_eq!(fs::read_to_string(&gone).unwrap(), "kept x\n");
 
     // 文件被替换成二进制而无法打开：内容放进一个未命名的标签，不丢失。

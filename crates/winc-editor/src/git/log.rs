@@ -5,11 +5,14 @@
 //! [`LogView::finish`] 接上交回来的），提交图从上一批继续往下算。取提交、取详情都在后台线程
 //! 里完成，本模块只保存结果和取提交的进度。
 
+mod merge;
+
 use std::path::PathBuf;
 
 use winc_core::graph::{Graph, GraphRow};
 
 use crate::git::{Commit, CommitFile, LogQuery, Ref};
+pub use merge::{Recount, Staged};
 
 impl Ref {
     /// 返回分支或标签的名称，远程分支带远程名；分离的 `HEAD` 为 `None`。
@@ -91,6 +94,9 @@ pub struct LogView {
     /// 按住 `Shift` 选中一段提交时，这一段的另一端（`commits` 的下标）；与 `selected` 之间的
     /// 提交（含两端）都选中。只选中一个提交时为 `None`。
     pub anchor: Option<usize>,
+    /// 按住 `⌘`（Windows、Linux 上是 `Ctrl`）单击选中的各个提交（`commits` 的下标，从上到下，
+    /// 含 `selected`）。只在选中的提交不相连时有值，相连的按一段处理（`anchor`）。
+    pub marked: Vec<usize>,
     /// 选中的提交的详情；取回来之前只有提交号。
     pub details: Option<Details>,
     /// 换选中项之前已经取齐的详情。
@@ -115,6 +121,8 @@ pub struct LogView {
     /// `commits`、`graph` 还是重取之前的内容，仍然可以显示和点击，第一批到达时整体替换
     /// （`LogView::append`）。
     pub stale: bool,
+    /// 重取之后先接上了按提交号找到的提交（[`LogView::finish_pinned`]），第一批的其余提交还没到。
+    pinned_first: bool,
     /// 最近看过或预取过的提交详情，新的在后面，最多 [`DETAILS_CACHE`] 个；来回选择、用键盘
     /// 上下移动时不必再等后台。
     cache: Vec<Details>,
@@ -201,12 +209,37 @@ pub struct Compare {
     pub to_name: Option<String>,
     /// 分支比较的两方：`from` 是两者的分叉点，`to` 是改动所属一方的提交。
     pub branches: Option<BranchSides>,
-    /// 合并查看选中的一段提交时的个数：`from` 是其中最早一个的父提交，`to` 是最新的。
+    /// 合并查看选中的几个提交时的个数。选中的是一段时，`from` 是其中最早一个的父提交，`to` 是
+    /// 最新的；不相连的几个提交见 [`Compare::picked`]。
     pub commits: Option<usize>,
+    /// 合并查看按住 `⌘` 单击选中的几个提交时，它们的提交号，新的在前；其他时候为空。`from`、
+    /// `to` 只用来标识这一次合并，取最早和最新的所选提交。
+    pub picked: Vec<String>,
+    /// `picked` 中已经取回改动文件的提交；齐了就合并（[`Compare::add_part`]）。
+    pub parts: Vec<Part>,
+    /// 合并后各文件对照的两个版本，与 `files` 一一对应；不相连的几个提交里，各文件最早、最晚
+    /// 被改动的提交不同，没有统一的两个版本。其他时候为空。
+    pub spans: Vec<Span>,
     /// 改了的文件；取回来之前为 `None`。
     pub files: Option<Vec<CommitFile>>,
     /// 取文件列表失败的原因。
     pub error: Option<String>,
+    /// 已合并、等着按真实差异重算行数的文件（[`Compare::take_recounts`]），重算好之前不列出。
+    pub staged: Option<Staged>,
+}
+
+/// 合并后的文件对照的两个版本：旧的一侧（根提交没有，为 `None`）和新的一侧。
+pub type Span = (Option<String>, String);
+
+/// 一个所选提交改动的文件。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Part {
+    /// 提交号。
+    pub oid: String,
+    /// 改动的文件对照的版本：第一个父提交，根提交为 `None`（[`Details::base`]）。
+    pub base: Option<String>,
+    /// 改动的文件。
+    pub files: Vec<CommitFile>,
 }
 
 /// 选中的提交的详情。
@@ -283,7 +316,7 @@ impl LogView {
                 Arrival::Dropped
             };
         }
-        let first = self.stale || self.commits.is_empty();
+        let first = self.stale || self.commits.is_empty() || std::mem::take(&mut self.pinned_first);
         match result {
             Ok(commits) => self.append(commits, max),
             Err(e) => {
@@ -295,14 +328,34 @@ impl LogView {
         Arrival::Applied { first }
     }
 
-    /// 接上取回来的一批提交，算好它们的提交图（见 [`crate::git::LogQuery::graphless`]）。
+    /// 后台在第 `generation` 次重取的第一批之前先交回了按提交号找到的提交
+    /// （[`crate::git::LogStream::take_pinned`]）：没有作废时换掉重取之前的提交，把它接成第一行。
+    ///
+    /// 这一批仍在读取，其余的提交之后交给 [`LogView::finish`]，届时同样算作第一批。
+    pub fn finish_pinned(&mut self, generation: u64, commit: Commit) -> Arrival {
+        let running = matches!(self.fetch, Fetch::Running { generation: g, .. } if g == generation);
+        if !running || generation != self.generation || self.next_skip() != 0 {
+            return Arrival::Dropped;
+        }
+        self.pinned_first = true;
+        self.push(vec![commit]);
+        Arrival::Applied { first: true }
+    }
+
+    /// 接上取回来的一批提交，见 [`LogView::push`]。
     ///
     /// 取回的条数不满 `max` 个时说明已经取完了。
     fn append(&mut self, commits: Vec<Commit>, max: usize) {
+        self.complete = commits.len() < max;
+        self.push(commits);
+    }
+
+    /// 接上提交（重取之后的第一批先换掉重取之前的提交），算好它们的提交图（见
+    /// [`crate::git::LogQuery::graphless`]）。
+    fn push(&mut self, commits: Vec<Commit>) {
         if std::mem::take(&mut self.stale) {
             self.drop_stale();
         }
-        self.complete = commits.len() < max;
         let graphless = self.query.graphless();
         for (i, commit) in commits.iter().enumerate() {
             if self.head.is_none()
@@ -334,8 +387,12 @@ impl LogView {
         self.stale = !self.commits.is_empty();
         self.complete = false;
         self.error = None;
-        // 重取后各提交的下标会变，选中的一段只按选中的提交重新选上。
+        // 重取后各提交的下标会变，选中的几个提交只按选中的那一个重新选上，合并的改动随之作废。
         self.anchor = None;
+        self.marked.clear();
+        if self.compare.as_ref().is_some_and(|c| c.commits.is_some()) {
+            self.compare = None;
+        }
         if self.selected.is_none() {
             self.details = None;
         }
@@ -379,6 +436,7 @@ impl LogView {
         self.lanes = Graph::default();
         self.selected = None;
         self.anchor = None;
+        self.marked.clear();
     }
 
     /// 下一批从第几个提交继续取；重取时从头。
@@ -455,6 +513,34 @@ impl LogView {
     pub fn selected_range(&self) -> Option<(usize, usize)> {
         let (anchor, selected) = (self.anchor?, self.selected?);
         (anchor != selected).then(|| (anchor.min(selected), anchor.max(selected)))
+    }
+
+    /// 选中的各行（`commits` 的下标，从上到下）：一段、不相连的几个，或者只有选中的那一个。
+    pub fn selected_rows(&self) -> Vec<usize> {
+        if !self.marked.is_empty() {
+            return self.marked.clone();
+        }
+        match self.selected_range() {
+            Some((top, bottom)) => (top..=bottom).collect(),
+            None => self.selected.into_iter().collect(),
+        }
+    }
+
+    /// 是否选中了不止一个提交。
+    pub fn multi_selected(&self) -> bool {
+        self.anchor.is_some() || !self.marked.is_empty()
+    }
+
+    /// 按住 `⌘` 单击第 `row` 行之后选中的各行（从上到下）：已选中的取消选中，否则加入；只剩
+    /// 的一个不取消。
+    pub fn toggled_rows(&self, row: usize) -> Vec<usize> {
+        let mut rows = self.selected_rows();
+        match rows.binary_search(&row) {
+            Ok(at) if rows.len() > 1 => _ = rows.remove(at),
+            Ok(_) => {}
+            Err(at) => rows.insert(at, row),
+        }
+        rows
     }
 
     /// 选中的提交号。

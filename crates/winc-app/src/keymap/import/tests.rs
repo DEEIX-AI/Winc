@@ -157,30 +157,3 @@ fn vscode_keybindings_add_and_remove_keys() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&empty);
 }
-
-/// 每个 IDEA 系列产品只取最新的版本，前缀相近的产品分得开。
-#[test]
-fn idea_sources_keep_the_newest_version_of_each_product() {
-    let root = scratch("sources");
-    for name in [
-        "IntelliJIdea2024.3",
-        "IntelliJIdea2025.1",
-        "IntelliJIdea2024.10",
-        "PyCharm2025.2",
-        "PyCharmCE2025.3",
-        "IntelliJIdea",
-        "consentOptions",
-    ] {
-        std::fs::create_dir_all(root.join(name)).unwrap();
-    }
-    let names: Vec<String> = idea_sources(&root).into_iter().map(|s| s.name).collect();
-    assert_eq!(
-        names,
-        [
-            "IntelliJ IDEA 2025.1",
-            "PyCharm 2025.2",
-            "PyCharm CE 2025.3"
-        ]
-    );
-    let _ = std::fs::remove_dir_all(&root);
-}

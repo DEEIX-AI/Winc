@@ -116,7 +116,8 @@ impl App {
     /// 上一次输入的位置。位置没有变化时不重复设置。窗口按系统的逻辑坐标接收位置，界面的逻辑
     /// 像素乘以界面缩放倍数后传入。
     pub(in crate::app) fn update_ime_area(&mut self) {
-        let allowed = self.takes_text();
+        // 等待两段组合键的第二段时同样停用：第二段的字母键不进入组字。
+        let allowed = self.takes_text() && self.pending_chord.is_none();
         if self.ime.allowed != Some(allowed)
             && let Some(window) = &self.window.handle
         {

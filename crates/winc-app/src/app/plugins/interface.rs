@@ -602,7 +602,7 @@ impl App {
             Target::Snippet(id) if self.can_insert_plugin_snippet() => {
                 if let Some(body) = self.named_snippet_body(&id) {
                     self.dismiss_lsp_completion();
-                    self.focus = Focus::Editor;
+                    self.set_focus(Focus::Editor);
                     self.insert_parsed_snippet(&body.0, None, Vec::new());
                     self.request_redraw();
                 }

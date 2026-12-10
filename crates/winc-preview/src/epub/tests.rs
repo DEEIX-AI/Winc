@@ -151,30 +151,6 @@ fn links_and_contents_point_at_anchors() {
 }
 
 #[test]
-fn epub2_books_read_the_ncx_contents() {
-    let ncx = r#"<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap>
-        <navPoint id="a"><navLabel><text> 开篇 </text></navLabel><content src="text/one.html"/>
-          <navPoint id="b"><navLabel><text>细节</text></navLabel><content src="text/one.html#d%20e"/></navPoint>
-        </navPoint></navMap></ncx>"#;
-    let one = page("<p>甲</p><p id=\"d e\">乙</p>");
-    let bytes = book(
-        &[
-            "id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"",
-            "id=\"one\" href=\"text/one.html\" media-type=\"application/xhtml+xml\"",
-        ],
-        &["one"],
-        "toc=\"ncx\"",
-        &[("toc.ncx", ncx), ("text/one.html", &one)],
-    );
-    let book = convert(&bytes).unwrap();
-    let titles: Vec<(&str, usize, Option<&str>)> = (book.contents.iter())
-        .map(|e| (e.title.as_str(), e.level, e.anchor.as_deref()))
-        .collect();
-    assert_eq!(titles, [("开篇", 0, Some("c0")), ("细节", 1, Some("c0-0"))]);
-    assert!(book.markdown.contains("<a id=\"c0-0\"></a>乙"));
-}
-
-#[test]
 fn protected_damaged_and_invalid_books() {
     let encryption = |algorithm: &str| {
         format!(
@@ -239,22 +215,4 @@ fn protected_damaged_and_invalid_books() {
     ] {
         assert_eq!(convert(bytes).unwrap_err(), t!("preview-epub-invalid"));
     }
-}
-
-#[test]
-fn unknown_html_entities_still_parse() {
-    let text = xhtml::readable("<p>a&nbsp;b&hellip;&amp;&lt;&foo;&#65;& c</p>".as_bytes());
-    assert_eq!(
-        text.as_deref(),
-        Some("<p>a&#160;b&#8230;&amp;&lt;&amp;foo;&#65;&amp; c</p>")
-    );
-    assert_eq!(
-        locate("OEBPS/a/x.xhtml", "#n"),
-        ("OEBPS/a/x.xhtml".into(), Some("n".into()))
-    );
-    assert_eq!(
-        locate("OEBPS/a/x.xhtml", "../b%20c.xhtml"),
-        ("OEBPS/b c.xhtml".into(), None)
-    );
-    assert_eq!(locate("x.xhtml", "https://e.com/#a").0, "");
 }

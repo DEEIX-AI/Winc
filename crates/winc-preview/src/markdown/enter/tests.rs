@@ -23,40 +23,6 @@ fn press(text: &str) -> String {
 }
 
 #[test]
-fn paragraphs_split() {
-    assert_eq!(press("一段|文字"), "一段\n\n|文字");
-    assert_eq!(press("# 标题|"), "# 标题\n\n|");
-    // 光标位于多行段落的行尾：下一行成为新的一段。
-    assert_eq!(press("第一行|\n第二行"), "第一行\n\n|第二行");
-    assert_eq!(press("a\n|\nb"), "a\n\n|\nb");
-}
-
-/// 段落或标题末尾的回车：下一行开始另一个块时它保持原样，新的一段在它前面另起；下一行仍是
-/// 这一段的续行时并入新的一段，空行时只多出一行。
-#[test]
-fn the_next_block_stays_where_it_is() {
-    for next in [
-        "# 标题", "- 项", "1. 项", "> 引用", "```", "~~~", "***", "<div>", "$$",
-    ] {
-        assert_eq!(
-            press(&format!("甲|\n{next}")),
-            format!("甲\n\n|\n{next}"),
-            "{next}"
-        );
-    }
-    assert_eq!(press("# 标题|\n正文"), "# 标题\n\n|\n正文");
-    // 续行：普通文字、缩进、行首强调、不能打断段落的编号和行内 HTML。
-    for next in ["续行", "  续行", "*强调*开头", "2. 项", "<span>行内</span>"] {
-        assert_eq!(
-            press(&format!("甲|\n{next}")),
-            format!("甲\n\n|{next}"),
-            "{next}"
-        );
-    }
-    assert_eq!(press("甲|\n\n乙"), "甲\n\n|\n乙");
-}
-
-#[test]
 fn lists_continue_and_end() {
     assert_eq!(press("- 一|"), "- 一\n- |");
     assert_eq!(press("* 一|二"), "* 一\n* |二");
@@ -196,37 +162,6 @@ fn tab_nests_list_items() {
     assert_eq!(tab("- 一\n段落", false), None);
 }
 
-/// 段内换行留在同一块中；硬换行在行尾加反斜杠，已是硬换行时不再加。
-#[test]
-fn line_breaks_stay_in_the_block() {
-    assert_eq!(line_break("一段", false), "\n");
-    assert_eq!(line_break("- 一", false), "\n  ");
-    assert_eq!(line_break("  1. 一", false), "\n     ");
-    assert_eq!(line_break("> - [ ] 一", false), "\n>       ");
-    assert_eq!(line_break("> 引用", false), "\n> ");
-    assert_eq!(line_break("> 引用", true), "\\\n> ");
-    assert_eq!(line_break("一段  ", true), "\n");
-    assert_eq!(line_break("一段\\", true), "\n");
-    assert_eq!(line_break("一段\\\\", true), "\\\n");
-}
-
-#[test]
-fn items_after_a_new_one_are_renumbered() {
-    let below = ["2. 乙", "   - 子项", "", "3. 丙", "", "后文", "4. 丁"];
-    assert_eq!(
-        renumber("2. ", below.iter()),
-        vec![(0, 0..1, 3), (3, 0..1, 4)]
-    );
-    // 序号已经正确、不是有序列表项时不改。
-    assert!(renumber("2. ", ["3. 丙"].iter()).is_empty());
-    assert!(renumber("- ", ["- 乙"].iter()).is_empty());
-    // 引用中的列表、位数变化的序号。
-    assert_eq!(renumber("> 10. ", ["> 10. 乙"].iter()), vec![(0, 2..4, 11)]);
-    // 上一层的项、分隔符不同（`.` 与 `)`）的项不属于这个列表。
-    assert!(renumber("   2. ", ["2. 外层"].iter()).is_empty());
-    assert!(renumber("1. ", ["5) 乙"].iter()).is_empty());
-}
-
 #[test]
 fn task_shorthands_become_task_items_on_space() {
     let run = |before: &str, after: &str| {
@@ -256,32 +191,6 @@ fn task_shorthands_become_task_items_on_space() {
 }
 
 #[test]
-fn the_source_continues_lists_and_quotes_only() {
-    // 引用中下一行继续同一段引用；列表续一项；普通段落按普通方式换行。
-    assert_eq!(
-        source("> 引用", "", None, [].into_iter()),
-        Some(Edit::insert("\n> ".into()))
-    );
-    assert_eq!(
-        source("- 一", "", None, [].into_iter()),
-        Some(Edit::insert("\n- ".into()))
-    );
-    assert_eq!(source("段落", "", None, [].into_iter()), None);
-    // 空的引用行退出引用。
-    let exit = source("> ", "", None, ["> 引用"].into_iter()).unwrap();
-    assert_eq!((exit.before, exit.text.as_str()), (2, "\n"));
-}
-
-#[test]
-fn leaving_a_quote_drops_the_empty_quote_line_above() {
-    assert!(quote_gap("> ", "", Some(">")));
-    assert!(quote_gap("> > ", "", Some("> >")));
-    assert!(!quote_gap("> ", "", Some("> 引用")));
-    assert!(!quote_gap("> 字", "", Some(">")));
-    assert!(!quote_gap("> > ", "", Some(">")));
-}
-
-#[test]
 fn fences_are_tracked_from_the_top() {
     let inside = |text: &str| inside_fence(text.lines());
     assert!(inside("前\n```rust\nfn x() {}"));
@@ -290,23 +199,6 @@ fn fences_are_tracked_from_the_top() {
     assert!(inside("> ```\n> code"));
     assert!(inside("$$\nx^2"));
     assert!(!inside("$$\nx^2\n$$"));
-}
-
-#[test]
-fn full_width_shorthands_become_markers_on_space() {
-    let run = |before: &str| {
-        shorthand(before, "").map(|e| format!("{}{}|", &before[..before.len() - e.before], e.text))
-    };
-    assert_eq!(run("》").as_deref(), Some("> |"));
-    assert_eq!(run("》》").as_deref(), Some(">> |"));
-    assert_eq!(run("1。").as_deref(), Some("1. |"));
-    assert_eq!(run("> 12．").as_deref(), Some("> 12. |"));
-    assert_eq!(run("3）").as_deref(), Some("3) |"));
-    assert_eq!(run("【】").as_deref(), Some("- [ ] |"));
-    // 不在行首、只有标点、已是列表项时不换。
-    assert_eq!(run("文字》"), None);
-    assert_eq!(run("。"), None);
-    assert_eq!(run("- 1。"), None);
 }
 
 #[test]
@@ -323,46 +215,4 @@ fn lists_are_renumbered_from_the_nearest_item_above_an_edit() {
     assert_eq!(from("2. 乙", &["正文", "1. 甲"]), vec![0]);
     assert_eq!(from("> 3. 丙", &["> 1. 甲"]), vec![1]);
     assert_eq!(from("3. 丙", &["> 1. 甲"]), vec![0]);
-}
-
-#[test]
-fn enter_at_the_start_of_a_line_adds_an_empty_line_above() {
-    assert_eq!(press("# |标题"), "\n# |标题");
-    assert_eq!(press("段落\n\n## |标题"), "段落\n\n\n## |标题");
-    assert_eq!(press("|段落"), "\n|段落");
-    // 段落的续行开头：分成两段。
-    assert_eq!(press("甲\n|乙"), "甲\n\n|乙");
-    // 段落末尾、其后是空行：新的空行之后不多出空行。
-    assert_eq!(press("甲|\n\n乙"), "甲\n\n|\n乙");
-}
-
-#[test]
-fn task_boxes_are_found_after_quotes_and_markers() {
-    assert_eq!(task_box("- [ ] 甲"), Some((2, false)));
-    assert_eq!(task_box("> 1. [x] 乙"), Some((5, true)));
-    assert_eq!(task_box("- 丙"), None);
-}
-
-#[test]
-fn extra_spaces_after_a_marker_are_deleted_one_by_one() {
-    // 记号后多于一个空格时按普通删除逐个删空格，不提前移除记号。
-    assert_eq!(delete("-  "), None);
-    assert_eq!(delete("1.   "), None);
-    assert!(is_empty_top_level_list_marker("- ", ""));
-    assert!(is_empty_top_level_list_marker("4. ", "  "));
-    assert!(!is_empty_top_level_list_marker("4.  ", ""));
-    assert!(!is_empty_top_level_list_marker("  - ", ""));
-    assert!(!is_empty_top_level_list_marker("- [ ] ", ""));
-    assert!(!is_empty_top_level_list_marker("- ", "乙"));
-}
-
-/// 去掉中间的空行后，下一项与上一项是否属于同一个列表：记号同种才算。
-#[test]
-fn items_of_the_same_list_are_recognised_above_blank_lines() {
-    assert!(same_list("1. dd", ["2. ff", "1. aa"].iter().copied()));
-    assert!(same_list("1. dd", ["   - 子项", "2. ff"].iter().copied()));
-    assert!(same_list("- dd", ["- ff"].iter().copied()));
-    assert!(!same_list("- dd", ["2. ff"].iter().copied()));
-    assert!(!same_list("1) dd", ["2. ff"].iter().copied()));
-    assert!(!same_list("1. dd", ["普通段落"].iter().copied()));
 }

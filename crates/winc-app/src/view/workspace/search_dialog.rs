@@ -14,9 +14,6 @@ use crate::view::editor::places::{
     PlacesView, draw_code_from, draw_rows, draw_title, places_count,
 };
 
-/// 新的搜索还没有结果时，上一次的结果的不透明度。
-const STALE_ALPHA: f32 = 0.45;
-
 /// 绘制对话框，与其他对话框一样淡入；关闭后淡出期间绘制最后一帧。
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.track_card(Card::Search, app.search_dialog.open);
@@ -424,7 +421,7 @@ fn draw_pinned_title(app: &App, frame: &mut Frame<'_>, row: Rect, places: &Place
 }
 
 /// 在 `area` 中居中绘制没有结果时的提示：没有查询时是一句说明和几个按键，查过没有匹配时是
-/// 「没有匹配」，搜索途中和查询有误时不绘制；列出的书签都已移除时是「此文件中暂无书签」。
+/// 「没有匹配」，搜索途中和查询有误时不绘制。列出的书签都已移除时是「此工作区中暂无书签」。
 /// `dialog` 为真时按键中有「在底部显示」。
 fn draw_empty(app: &App, frame: &mut Frame<'_>, area: Rect, dialog: bool) {
     use crate::keymap::{KeyCode, Mods, Os, Stroke};
@@ -434,7 +431,7 @@ fn draw_empty(app: &App, frame: &mut Frame<'_>, area: Rect, dialog: bool) {
     // 查询有误时标题行已经显示错误，这里不再说「没有匹配」。
     let failed = d.engine.error().is_some();
     let message = if d.pinned.is_some() {
-        t!("editor-bookmark-none")
+        t!("editor-bookmark-none-workspace")
     } else if d.query.text().is_empty() {
         t!("workspace-search-empty")
     } else if !searching && !failed && d.engine.remote_failed() {

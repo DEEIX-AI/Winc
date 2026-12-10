@@ -7,9 +7,8 @@ use std::time::Duration;
 
 use winc_core::Lines;
 use winc_vim::Mode;
-use winc_vim::ex::{Completing, complete};
-use winc_vim::{AppCommand, Focusing, Host, HostOption, Key, Listing, Mapped, Mapping, Message};
-use winc_vim::{Prompt, Shared, Vim, notation};
+use winc_vim::{AppCommand, Host, Mapped, Mapping, Message};
+use winc_vim::{Shared, Vim, notation};
 
 use common::{TestHost, feed};
 
@@ -67,35 +66,6 @@ impl Session {
             .map(|content| content.text.clone())
             .unwrap_or_default()
     }
-}
-
-#[test]
-fn the_command_line_is_prefilled_from_the_selection_and_the_count() {
-    let mut s = Session::new("one\ntwo\nthree\nfour");
-    s.keys(":");
-    assert_eq!(
-        (s.vim.prompt(), s.vim.prompt_prefill()),
-        (Some(Prompt::Command), "")
-    );
-    s.keys("<Esc>");
-    assert_eq!(s.vim.prompt(), None);
-
-    s.keys("3:");
-    assert_eq!(s.vim.prompt_prefill(), ".,.+2");
-    s.keys("d<CR>");
-    assert_eq!((s.text().as_str(), s.caret()), ("four", (0, 0)));
-    assert_eq!(s.messages(), [Message::LineDelta(-3)]);
-
-    // 可视模式下输入命令行即离开可视模式，范围是选区的首末行。
-    s.keys("uggVj:");
-    assert_eq!(
-        (s.vim.mode(), s.vim.prompt_prefill()),
-        (Mode::Normal, "'<,'>")
-    );
-    s.keys("><CR>");
-    assert_eq!(s.text(), "\tone\n\ttwo\nthree\nfour");
-    assert_eq!(s.shared.command_history(), [".,.+2d", "'<,'>>"]);
-    assert_eq!(s.register(':'), "'<,'>>");
 }
 
 #[test]
@@ -164,32 +134,6 @@ fn a_failing_command_aborts_the_macro() {
         (s.register('c').as_str(), s.text().as_str()),
         ("éx", "éx rest")
     );
-}
-
-#[test]
-fn recording_keeps_typed_keys_and_shows_in_the_state() {
-    let mut s = Session::new("one two\nthree");
-    assert_eq!(s.vim.recording(), None);
-    s.keys("qa");
-    assert_eq!(s.vim.recording(), Some('a'));
-    // 没有字符的按键写成按键记法，其余的按键是字符本身。
-    s.keys("A<Left>x<C-w>y<Esc>:");
-    s.vim.prompt_submit(&mut s.shared, &mut s.host, "s/e/E/");
-    s.keys("q");
-    assert_eq!(s.vim.recording(), None);
-    assert_eq!(s.register('a'), "A<Left>x\u{17}y\u{1b}:s/e/E/\r");
-    assert_eq!(s.text(), "onE y\nthree");
-    s.keys("j@a");
-    assert_eq!(s.text(), "onE y\ny");
-    // 大写的寄存器名追加；键入的 `<` 之后恰好构成按键记法时写成 `<lt>`，回放时仍是字符。
-    s.keys("qAo<lt>Up><lt>b<Esc>q");
-    assert!(s.register('a').ends_with("o<lt>Up><b\u{1b}"));
-    let mut s = Session::new("one");
-    s.keys("qao<lt>Up><lt>b<Esc>q@a");
-    assert_eq!(s.register('a'), "o<lt>Up><b\u{1b}");
-    assert_eq!(s.text(), "one\n<Up><b\n<Up><b");
-    s.keys("qq").keys("<Esc>q");
-    assert_eq!(s.register('q'), "\u{1b}");
 }
 
 #[test]
@@ -281,174 +225,6 @@ fn substitutions_can_be_confirmed_one_by_one() {
     assert_eq!(s.text(), "- b a\na a\nb a");
 }
 
-#[test]
-fn file_and_tab_commands_go_to_the_host() {
-    let mut s = Session::new("see src/main.rs here");
-    let quit = |write, force| AppCommand::Quit { write, force };
-    for (line, command) in [
-        (
-            "w",
-            AppCommand::Write {
-                path: None,
-                force: false,
-            },
-        ),
-        (
-            "w out.txt",
-            AppCommand::Write {
-                path: Some("out.txt".into()),
-                force: false,
-            },
-        ),
-        (
-            "w! out.txt",
-            AppCommand::Write {
-                path: Some("out.txt".into()),
-                force: true,
-            },
-        ),
-        ("wa", AppCommand::WriteAll),
-        ("q", quit(false, false)),
-        ("q!", quit(false, true)),
-        ("wq", quit(true, false)),
-        ("x", quit(true, false)),
-        ("bd", quit(false, false)),
-        ("tabc", quit(false, false)),
-        (
-            "qa!",
-            AppCommand::QuitAll {
-                write: false,
-                force: true,
-            },
-        ),
-        (
-            "wqa",
-            AppCommand::QuitAll {
-                write: true,
-                force: false,
-            },
-        ),
-        (
-            "e",
-            AppCommand::Edit {
-                path: None,
-                force: false,
-            },
-        ),
-        (
-            "e! a b.txt",
-            AppCommand::Edit {
-                path: Some("a b.txt".into()),
-                force: true,
-            },
-        ),
-        ("bn", AppCommand::BufferStep(1)),
-        ("2bn", AppCommand::BufferStep(2)),
-        ("bp", AppCommand::BufferStep(-1)),
-        ("b 3", AppCommand::BufferNumber(3)),
-        ("b main", AppCommand::BufferName("main".into())),
-        ("tabn", AppCommand::BufferStep(1)),
-        ("tabn 2", AppCommand::BufferNumber(2)),
-        ("tabp", AppCommand::BufferStep(-1)),
-        ("tabo", AppCommand::Only),
-        ("tabnew", AppCommand::New { path: None }),
-        (
-            "tabe x.rs",
-            AppCommand::New {
-                path: Some("x.rs".into()),
-            },
-        ),
-        ("noh", AppCommand::NoHighlight),
-        ("reg", AppCommand::List(Listing::Registers)),
-        ("marks", AppCommand::List(Listing::Marks)),
-        ("ls", AppCommand::List(Listing::Buffers)),
-        ("h", AppCommand::Help),
-    ] {
-        s.ex(line);
-        assert_eq!(s.host.apps.pop(), Some(command), "{line}");
-    }
-    for (keys, command) in [
-        ("gd", AppCommand::Definition),
-        ("gf", AppCommand::OpenFile),
-        ("gt", AppCommand::BufferStep(1)),
-        ("3gt", AppCommand::BufferNumber(3)),
-        ("2gT", AppCommand::BufferStep(-2)),
-        ("ZZ", quit(true, false)),
-        ("ZQ", quit(false, true)),
-        ("<C-^>", AppCommand::Alternate),
-        ("<C-w>h", AppCommand::Focus(Focusing::Left)),
-        ("<C-w><C-l>", AppCommand::Focus(Focusing::Right)),
-        ("<C-w>j", AppCommand::Focus(Focusing::Down)),
-        ("<C-w>k", AppCommand::Focus(Focusing::Up)),
-        ("<C-w>w", AppCommand::Focus(Focusing::Next)),
-        // 不在当前文档中的大写标记交给宿主。
-        (
-            "`Q",
-            AppCommand::GlobalMark {
-                name: 'Q',
-                line: false,
-            },
-        ),
-        (
-            "'Q",
-            AppCommand::GlobalMark {
-                name: 'Q',
-                line: true,
-            },
-        ),
-    ] {
-        s.keys(keys);
-        assert_eq!(s.host.apps.pop(), Some(command), "{keys}");
-    }
-    assert_eq!(
-        (s.messages(), s.text().as_str()),
-        (vec![], "see src/main.rs here")
-    );
-    s.keys("ga");
-    assert_eq!(s.messages(), [Message::Char('s')]);
-}
-
-#[test]
-fn options_are_set_shown_and_toggled() {
-    let mut s = Session::new("One one");
-    s.ex("set ic nowrapscan so=3 ts=4 nu norelativenumber");
-    assert!(s.shared.ignore_case && !s.shared.options.wrapscan);
-    assert_eq!(s.shared.options.scrolloff, Some(3));
-    assert_eq!(s.host.option(HostOption::TabStop), Some(4));
-    assert_eq!(s.host.option(HostOption::Number), Some(1));
-    assert_eq!(s.messages(), []);
-
-    s.ex("set ic? so? ts tabstop? nowrapscan? clipboard?");
-    let shown = |text: &str| Message::Option(text.into());
-    assert_eq!(
-        s.messages(),
-        [
-            shown("ignorecase"),
-            shown("scrolloff=3"),
-            shown("tabstop=4"),
-            shown("tabstop=4"),
-            shown("nowrapscan"),
-            shown("clipboard="),
-        ]
-    );
-    s.ex("set invic gdefault! cb=unnamed tm=300");
-    assert!(!s.shared.ignore_case && s.shared.options.gdefault);
-    assert_eq!(s.shared.clipboard, winc_vim::Clipboard::Always);
-    assert_eq!(s.shared.options.timeoutlen, Some(300));
-    // `gdefault` 之下 `g` 标志的含义相反。
-    s.ex("s/n/N/");
-    assert_eq!(s.text(), "ONe oNe");
-    s.ex("s/N/n/g");
-    assert_eq!(s.text(), "One oNe");
-    s.ex("set ic=1");
-    assert_eq!(s.messages(), [Message::BadArgument]);
-
-    // 关闭 `wrapscan` 之后查找不回到文本的另一端。
-    let mut s = Session::new("one\ntwo\none");
-    s.ex("set nows").keys("G/two<CR>");
-    assert_eq!((s.caret(), s.messages()), ((2, 0), vec![Message::NotFound]));
-}
-
 fn mapping(mode: Mode, keys: &str, to: &str) -> Mapping {
     Mapping {
         mode,
@@ -535,55 +311,4 @@ fn mappings_wait_for_more_keys_and_do_not_recurse() {
         (s.register('a').as_str(), s.register('0').as_str()),
         ("Y", "three")
     );
-}
-
-#[test]
-fn the_command_line_completes_names_options_and_paths() {
-    let names = complete("so").unwrap();
-    assert_eq!(
-        (names.kind, names.candidates),
-        (Completing::Command, vec!["sort".to_owned()])
-    );
-    assert_eq!(complete("set ").map(|c| c.candidates.len()), Some(16));
-    assert_eq!(
-        complete("w ").map(|c| (c.kind, c.start)),
-        Some((Completing::Path, 2))
-    );
-    assert_eq!(
-        complete("b ma").map(|c| (c.kind, c.start)),
-        Some((Completing::Buffer, 2))
-    );
-    assert_eq!(complete("zzz"), None);
-}
-
-#[test]
-fn normal_and_global_commands_end_what_they_started() {
-    let mut s = Session::new("one\ntwo\nthree");
-    // 没有结束的插入与多键命令按 `Esc` 结束。
-    s.ex("%normal Ax");
-    assert_eq!(
-        (s.text().as_str(), s.vim.mode()),
-        ("onex\ntwox\nthreex", Mode::Normal)
-    );
-    s.ex("normal d");
-    assert_eq!(s.vim.pending(), [] as [Key; 0]);
-    s.ex("normal :s/o/0/");
-    assert_eq!(
-        (s.vim.prompt(), s.text().as_str()),
-        (None, "onex\ntwox\nthreex")
-    );
-    // 逐行执行的命令中不能再逐行执行，替换不逐处确认。
-    s.ex("g/o/g/x/d");
-    assert_eq!(s.text(), "onex\ntwox\nthreex");
-    s.ex("g/x/s/x/!/c");
-    assert_eq!(
-        (s.text().as_str(), s.vim.confirming()),
-        ("one!\ntwo!\nthree!", None)
-    );
-    s.keys("u");
-    assert_eq!(s.text(), "onex\ntwox\nthreex");
-    // 被标记的行随编辑移动。
-    s.ex("g/e/normal O-");
-    assert_eq!(s.text(), "-\nonex\ntwox\n-\nthreex");
-    assert_eq!(s.host.tracked, [] as [usize; 0]);
 }

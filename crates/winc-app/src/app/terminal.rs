@@ -17,9 +17,11 @@ mod helper;
 pub(in crate::app) use helper::reported_path;
 mod keys;
 pub(crate) mod link;
+mod list_edge;
 pub(crate) mod local_paste;
 mod locate;
 pub(crate) mod output;
+mod paste;
 mod pointer;
 mod problems;
 pub(crate) mod python;
@@ -29,6 +31,7 @@ mod session;
 pub(crate) mod shells;
 mod shortcuts;
 mod split;
+mod start;
 pub(crate) mod strip;
 mod tab;
 pub(crate) mod upload;
@@ -64,8 +67,6 @@ pub(crate) use pointer::BlockHit;
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub(crate) use tab::Point;
 pub(crate) use tab::{SETTLE, TabEnd, TabMark, TermSplit, TermTab, ViewRow};
-#[cfg(all(test, unix))]
-pub(crate) use tab::{Selection, Unit};
 
 /// 面板在下面时的默认高度（逻辑像素，含标签栏）。
 pub(crate) const DEFAULT_HEIGHT: f32 = 242.0;
@@ -192,6 +193,8 @@ pub(crate) struct TerminalPanel {
     pub height: f32,
     /// 面板在编辑区右边时的宽度（逻辑像素）。0 表示还没拖过，用默认值。
     pub width: f32,
+    /// 竖向标签列表的宽度（逻辑像素）。0 表示还没拖过，用默认值（见 [`list_edge::list_width`]）。
+    pub list_width: f32,
     /// 测试里没有窗口、没有时钟：设置后面板的动画都停在这一时刻。
     #[cfg(test)]
     pub frozen: Option<Duration>,
@@ -588,7 +591,7 @@ impl App {
             t.want.push(Vec::new());
             t.want_active = None;
         }
-        self.focus = Focus::Terminal;
+        self.set_focus(Focus::Terminal);
         self.start_terminal();
     }
 
@@ -637,7 +640,7 @@ impl App {
             self.detach_terminal_editor_document(document);
         }
         if self.focus.in_terminal() {
-            self.focus = Focus::Editor;
+            self.set_focus(Focus::Editor);
         }
     }
 
@@ -808,7 +811,7 @@ impl App {
         t.want.push(cwd);
         // 新建的这一个就是要看的，不再切回恢复时记着的那一个。
         self.terminal.want_active = None;
-        self.focus = Focus::Terminal;
+        self.set_focus(Focus::Terminal);
         self.start_terminal();
         self.relayout();
         self.request_redraw();
@@ -961,7 +964,7 @@ impl App {
             self.tidy_terminal_groups();
         }
         if last {
-            self.focus = Focus::Editor;
+            self.set_focus(Focus::Editor);
         }
         self.terminal_activated();
         self.relayout();
@@ -976,9 +979,10 @@ impl App {
         if t.find.as_ref().is_some_and(|f| f.tab == id) {
             t.find = None;
             if self.focus == Focus::TerminalFind {
-                self.focus = Focus::Terminal;
+                self.set_focus(Focus::Terminal);
             }
         }
+        let t = &mut self.terminal;
         if t.errors.as_ref().is_some_and(|e| e.tab == id) {
             t.errors = None;
         }
@@ -993,7 +997,7 @@ impl App {
         if t.rename.as_ref().is_some_and(|(tab, _)| *tab == id) {
             t.rename = None;
             if self.focus == Focus::TerminalRename {
-                self.focus = Focus::Terminal;
+                self.set_focus(Focus::Terminal);
             }
         }
     }
@@ -1038,7 +1042,7 @@ impl App {
             t.find = None;
             t.requests.retain(|r| r.2 != Request::Find);
             if self.focus == Focus::TerminalFind {
-                self.focus = Focus::Terminal;
+                self.set_focus(Focus::Terminal);
             }
         }
         let t = &mut self.terminal;

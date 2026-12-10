@@ -173,6 +173,8 @@ pub(crate) struct TermTab {
     pub ended: Option<TabEnd>,
     /// 从菜单选的 shell 的启动命令；`None` 是默认 shell。
     pub shell: Option<String>,
+    /// 是否向其中输入过内容。
+    pub typed: bool,
     /// 保存最近输出的文件名（见 `App::terminal_outputs_dir`）；不保存时为 `None`。
     pub output: Option<String>,
     /// 启动此终端时连接的 SSH 主机；本机、WSL 和任务终端为 `None`。
@@ -334,6 +336,7 @@ impl TermTab {
             process: String::new(),
             ended: None,
             shell: None,
+            typed: false,
             output: None,
             remote_target: None,
             run: None,

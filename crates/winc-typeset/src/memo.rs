@@ -211,11 +211,13 @@ impl Item {
                 text,
                 diagram,
                 command,
+                source,
             } => Item::Code {
                 rect: rect(r),
                 text: Arc::clone(text),
                 diagram: *diagram,
                 command: *command,
+                source: *source,
             },
             Item::Path {
                 rect: r,

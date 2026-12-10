@@ -79,6 +79,16 @@ pub enum Command {
         /// 是否扩展选区（按住 Shift）。
         extend: bool,
     },
+    /// 光标移到上一个段落边界：空行或只含空白的行的行首，没有时移到文档开头。
+    ParagraphUp {
+        /// 是否扩展选区（按住 Shift）。
+        extend: bool,
+    },
+    /// 光标移到下一个段落边界：空行或只含空白的行的行首，没有时移到文档末尾。
+    ParagraphDown {
+        /// 是否扩展选区（按住 Shift）。
+        extend: bool,
+    },
     /// 光标移到文档开头。
     DocStart {
         /// 是否扩展选区（按住 Shift）。
@@ -121,6 +131,8 @@ pub enum Command {
     Outdent,
     /// 切换行注释：全部已注释时取消注释，否则加上注释前缀。
     ToggleComment,
+    /// 切换块注释：选区已包在块注释中时去掉注释符，否则用块注释包住选区。
+    ToggleBlockComment,
     /// 删除当前行（或选区覆盖的行），包括换行符。
     DeleteLine,
     /// 选中的行与上一行（`down` 为真时为下一行）交换位置（`⌥↑`、`⌥↓`）。
@@ -205,6 +217,8 @@ impl Command {
                 | Command::LineEnd { .. }
                 | Command::WholeLineStart { .. }
                 | Command::WholeLineEnd { .. }
+                | Command::ParagraphUp { .. }
+                | Command::ParagraphDown { .. }
                 | Command::DocStart { .. }
                 | Command::DocEnd { .. }
                 | Command::SelectAll
@@ -310,6 +324,7 @@ impl Document {
                     marks: &mut self.marks,
                     parked: &mut self.parked,
                     lsp: &mut self.lsp,
+                    inlays: &mut self.inlays,
                     run: &mut self.run,
                     snippet: &mut self.snippet_edits,
                 };
@@ -331,12 +346,14 @@ impl Document {
             }
             command => {
                 let before = self.selection.head;
-                // 左右移动、移到文件末尾时跳过折叠隐藏的行；跳到配对括号、全选不跳过，
-                // 目标在哪里就展开到哪里。
+                // 左右移动、按段落移动、移到文件末尾时跳过折叠隐藏的行。跳到配对括号、全选
+                // 不跳过，目标在哪里就展开到哪里。
                 let steps = matches!(
                     command,
                     Command::MoveLeft { .. }
                         | Command::MoveRight { .. }
+                        | Command::ParagraphUp { .. }
+                        | Command::ParagraphDown { .. }
                         | Command::DocEnd { extend: false }
                 );
                 self.selection = self.moved(command);
@@ -371,10 +388,8 @@ impl Document {
                     tab_width,
                 },
             ),
-            // 内联提示的宽度因行而异，按各行自己的显示列换算。
-            None if self.lsp.as_ref().is_some_and(|lsp| !lsp.inlays.is_empty()) => {
-                self.inlay_vertical(delta, tab_width)
-            }
+            // 内联提示和色块的宽度因行而异，按各行自己的显示列换算。
+            None if !self.inlays.is_empty() => self.inlay_vertical(delta, tab_width),
             None => movement::vertical(
                 &self.text,
                 self.selection.head,
@@ -469,6 +484,14 @@ impl Document {
             Command::WholeLineEnd { extend } => {
                 sel.moved_to(text.line_end(text.line_of(sel.head)), extend)
             }
+            Command::ParagraphUp { extend } | Command::ParagraphDown { extend } => {
+                let forward = matches!(command, Command::ParagraphDown { .. });
+                let hidden = |line| self.folds.hidden_span(line);
+                sel.moved_to(
+                    movement::paragraph_edge(text, sel.head, forward, hidden),
+                    extend,
+                )
+            }
             Command::DocStart { extend } => sel.moved_to(0, extend),
             Command::DocEnd { extend } => sel.moved_to(text.end_pos(), extend),
             Command::SelectAll => Selection::new(0, text.end_pos()),
@@ -501,6 +524,7 @@ impl Document {
         }
         let (comment_target, code) = match command {
             Command::ToggleComment
+            | Command::ToggleBlockComment
             | Command::Newline
             | Command::LineBreakInsert
             | Command::OpenLine { .. } => self.highlighter.comment_scope(text, sel, STATE_SCAN),
@@ -546,6 +570,9 @@ impl Document {
                     transaction.after = edit::shift_selection(sel, &transaction.changes);
                 }
                 Some(transaction)
+            }
+            Command::ToggleBlockComment => {
+                edit::toggle_selection_block_comment(text, sel, options.block_comment)
             }
             Command::DeleteLine => edit::delete_lines(text, sel),
             &Command::MoveLines { down } => edit::move_lines(text, sel, down),

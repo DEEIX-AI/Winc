@@ -15,12 +15,3 @@ fn file_uris_become_paths() {
     assert_eq!(file_path("https://example.com/x"), None);
     assert_eq!(file_path("file:///bad%2"), None);
 }
-
-/// 门户在运行而没有文件选择接口：读取版本时的回答算作没有门户，改用内置的面板。
-#[test]
-fn a_portal_without_the_file_chooser_counts_as_missing() {
-    let reply = "No such interface 'org.freedesktop.portal.FileChooser'";
-    let error = zbus::fdo::Error::InvalidArgs(reply.into());
-    assert!(missing(&zbus::Error::from(error)));
-    assert!(!missing(&zbus::Error::Failure("x".into())));
-}

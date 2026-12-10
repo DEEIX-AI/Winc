@@ -1051,10 +1051,8 @@ impl Builder<'_> {
             Tag::CodeBlock(kind) => {
                 self.finish_inline();
                 let lang = match kind {
-                    CodeBlockKind::Fenced(info) => info
-                        .split(|c: char| c.is_whitespace() || c == ',' || c == '{')
-                        .next()
-                        .unwrap_or_default()
+                    CodeBlockKind::Fenced(info) => winc_core::text::fence::language_in_info(&info)
+                        .map_or("", |range| &info[range])
                         .to_owned(),
                     CodeBlockKind::Indented => String::new(),
                 };
@@ -1478,6 +1476,7 @@ pub(crate) use html::named_entity;
 use syntax::{link_url, options};
 pub mod math;
 pub mod mermaid;
+pub mod numbers;
 pub mod paragraph;
 pub mod resize;
 mod sections;

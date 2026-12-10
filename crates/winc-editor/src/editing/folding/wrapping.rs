@@ -305,7 +305,7 @@ impl Document {
             let limits = Limits {
                 base: self.wrap_limit(),
                 whole: Some(&self.whole),
-                inlays: self.lsp.as_deref().map(|lsp| &lsp.inlays),
+                inlays: Some(&self.inlays),
             };
             self.folds
                 .set_wrap(&self.text, width.map(|w| (w, tab_width)), limits, revision);

@@ -110,7 +110,7 @@ fn convert(
     let markup = markup::embeds(language) || language.id == "xml";
     let regex_flags: &[u8] = match grammar.name() {
         "js" | "jsx" | "ts" | "tsx" | "arkts" | "html" | "astro" | "vue" | "svelte" | "svg"
-        | "wxml" | "liquid" | "nunjucks" => b"dgimsuvy",
+        | "wxml" | "liquid" | "nunjucks" | "jinja" | "mdx" => b"dgimsuvy",
         "rb" => b"imxouesn",
         _ => b"",
     };

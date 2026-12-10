@@ -12,6 +12,9 @@ use memchr::memmem::Finder;
 use regex::{Regex, RegexBuilder};
 use winc_core::Lines;
 
+mod pieces;
+pub use pieces::Pieces;
+
 /// 查找选项。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Options {
@@ -105,6 +108,8 @@ pub struct Matcher {
     include_empty: bool,
     /// 是否跨行查找（见 `is_multiline`）：在整篇文本上匹配，不逐行匹配。
     multiline: bool,
+    /// 含换行符的纯文本查询按换行符拆成的各段，供逐行比较（见 [`Pieces`]），其余查询为 `None`。
+    pieces: Option<Pieces>,
     /// 在多行文本块上预先查找候选位置的正则（见 [`Self::block_find`]）。
     ///
     /// `^`、`$` 按行首、行尾匹配，换行识别 `\n`、`\r\n`、`\r`。查询含 `\A`、`\z`（无法放宽），
@@ -339,12 +344,18 @@ impl Matcher {
             Kind::Regex(regex)
         };
 
+        let pieces = match options.regex {
+            true => None,
+            false => Pieces::new(query, options.case_sensitive, options.whole_word),
+        };
+
         Ok(Self {
             kind,
             whole_word: options.whole_word,
             regex: options.regex,
             include_empty: false,
             multiline,
+            pieces,
             block,
             gave_up: Arc::default(),
         })
@@ -393,6 +404,12 @@ impl Matcher {
     /// 是否跨行查找。
     pub fn is_multiline(&self) -> bool {
         self.multiline
+    }
+
+    /// 返回含换行符的纯文本查询拆成的各段，可以逐行查找，不必连接整篇文本。其余查询返回
+    /// `None`。
+    pub fn pieces(&self) -> Option<&Pieces> {
+        self.pieces.as_ref()
     }
 
     /// 返回正则模式下的 [`Pattern`]，替换时用该正则展开分组引用；非正则模式返回 `None`。

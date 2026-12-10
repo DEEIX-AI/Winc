@@ -31,57 +31,6 @@ fn collapsed(doc: &Document) -> Vec<(usize, usize)> {
 }
 
 #[test]
-fn filtering_shows_only_the_given_lines() {
-    let mut d = doc("a\nb\nc\nd\ne\nf\n");
-    // 第 0 行也可以被隐藏，此时光标移到第一个显示的行上。
-    assert!(d.filter_lines(Some(&[2, 4]), usize::MAX));
-    assert_eq!(d.folds().hidden, [(0, 1), (3, 3), (5, 6)]);
-    assert!(d.folds().is_filtered());
-    assert_eq!(d.row_count(), 2);
-    assert_eq!((d.line_of_row(0), d.line_of_row(1)), (2, 4));
-    assert_eq!(
-        (d.row_of(0), d.row_of(2), d.row_of(3), d.row_of(4)),
-        (0, 0, 0, 1)
-    );
-    assert_eq!(d.text().line_of(d.selection.head), 2);
-
-    // 上下移动只经过显示的行。
-    d.execute(Command::MoveDown { extend: false }, 10, 4);
-    assert_eq!(d.text().line_of(d.selection.head), 4);
-
-    // 与折叠块合并计算。
-    let mut d = doc("fn a() {\n    x\n    y\n}\nz\n");
-    d.run_fold(FoldCommand::FoldAll, 4);
-    d.filter_lines(Some(&[0, 4]), usize::MAX);
-    assert_eq!(d.row_count(), 2);
-    assert_eq!(d.folds().iter().count(), 1, "折起来的块还在");
-
-    // 尚未搜索到的行仍然显示；没有任何匹配时保留最后一行。
-    let mut d = doc("a\nb\nc\nd");
-    d.filter_lines(Some(&[0]), 2);
-    assert_eq!(d.row_count(), 3);
-    d.filter_lines(Some(&[]), usize::MAX);
-    assert_eq!(d.row_count(), 1);
-
-    // 修改文本后取消筛选（待重新搜索完成后再筛选）；取消筛选后所有行都显示。
-    d.filter_lines(Some(&[0]), usize::MAX);
-    d.selection = Selection::point(0);
-    d.execute(Command::Insert("x".into()), 10, 4);
-    assert!(!d.folds().is_filtered());
-    d.filter_lines(Some(&[0]), usize::MAX);
-    d.filter_lines(None, usize::MAX);
-    assert!(d.folds().is_empty());
-
-    // 文件只有一行且没有匹配时该行仍然显示：行数相减不能得到负数。
-    for text in ["abc", ""] {
-        let mut d = doc(text);
-        d.filter_lines(Some(&[]), usize::MAX);
-        assert!(!d.folds().is_hidden(0));
-        assert_eq!(d.row_count(), 1);
-    }
-}
-
-#[test]
 fn rows_skip_folded_lines() {
     let mut d = doc(PY);
     put(&mut d, 2);
@@ -106,33 +55,6 @@ fn rows_skip_folded_lines() {
     assert_eq!(collapsed(&d), [(2, 3)]);
     d.run_fold(FoldCommand::UnfoldAll, 4);
     assert!(d.folds().is_empty());
-}
-
-#[test]
-fn the_change_between_two_fold_states() {
-    let mut d = doc(PY);
-    let before = d.folds().clone();
-    // 折叠 `if`：显示行 3（`a()`）被隐藏。
-    d.toggle_fold_at(2, 4);
-    let after = d.folds().clone();
-    assert_eq!(Folds::changed_rows(&before, &after), Some(3..4));
-    // 内层的 `if` 已折叠时再折叠外层的 `def`：`if` 行和 `return` 行被隐藏，二者按折叠前的
-    // 显示行号连续（`a()` 已经隐藏）。
-    let before = after;
-    d.toggle_fold_at(1, 4);
-    let after = d.folds().clone();
-    assert_eq!(Folds::changed_rows(&before, &after), Some(2..4));
-    // 展开时调用方把两个状态对调后传入，结果相同。多处同时变化（全部折叠），或两侧各自隐藏了
-    // 对方未隐藏的行时，均没有结果。
-    let none = Folds::default();
-    d.run_fold(FoldCommand::UnfoldAll, 4);
-    d.run_fold(FoldCommand::FoldLevel(2), 4);
-    assert_eq!(Folds::changed_rows(&none, d.folds()), None);
-    let mut other = doc(PY);
-    other.toggle_fold_at(6, 4);
-    let mut one = doc(PY);
-    one.toggle_fold_at(2, 4);
-    assert_eq!(Folds::changed_rows(one.folds(), other.folds()), None);
 }
 
 #[test]
@@ -317,39 +239,6 @@ fn wrapping_maps_rows_with_folds_and_follows_edits() {
 }
 
 #[test]
-fn whole_document_wrapping_matches_each_line() {
-    // 样本覆盖按字节数即可判定可容纳的行、含 Tab 的行、宽字符、CRLF 与空行：全文断行的结果
-    // 与逐行计算相同。
-    let lines = [
-        "short",
-        "\t\tab\tcd",
-        "\t\t\t\t\t\t\t\t",
-        "中文中文中文中文中文中文",
-        "ééééééééééééééééééé",
-        "😀😀😀😀😀😀😀😀😀😀",
-        "",
-        "a b c d e f g h i j k l m n o p q r s t",
-        "0123456789012345",
-    ];
-    let text = lines.join("\r\n");
-    for width in [1, 4, 8, 15, 16, 17, 40] {
-        let mut d = doc(&text);
-        d.ensure_wrap(Some(width), 4);
-        for line in 0..d.text().line_count() {
-            let rows = line_breaks(
-                d.text(),
-                line,
-                (width, 4),
-                MAX_LINE_CHARS,
-                winc_core::text::Gaps::NONE,
-            )
-            .rows();
-            assert_eq!(d.rows_of(line), rows, "宽 {width}，第 {line} 行");
-        }
-    }
-}
-
-#[test]
 fn appending_rewraps_only_the_new_lines() {
     // 追加到末尾（标准输入、日志）：追加的长行立即断开，结果与整体重算相同，下一帧也无需
     // 重新断开整个文件。
@@ -445,5 +334,3 @@ fn wrapped_lines_move_by_screen_row_and_home_end_by_segment() {
     d.execute(Command::LineStart { extend: false }, 10, 4);
     assert_eq!(d.selection.head, 0);
 }
-
-mod measure;

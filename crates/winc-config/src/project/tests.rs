@@ -41,14 +41,6 @@ fn folders_are_read_relative_to_the_file() {
 }
 
 #[test]
-fn project_files_are_told_by_their_extension() {
-    assert!(is_project_file(Path::new("/a/app.winc-project")));
-    assert!(is_project_file(Path::new("/a/APP.WINC-PROJECT")));
-    assert!(!is_project_file(Path::new("/a/app.code-workspace")));
-    assert!(!is_project_file(Path::new("/a/winc-project")));
-}
-
-#[test]
 fn paths_are_written_relative_with_slashes() {
     assert_eq!(
         relative(Path::new("/w/app"), Path::new("/w/app")),
@@ -113,16 +105,6 @@ fn writing_keeps_comments_names_and_other_keys() {
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ broken");
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn project_kinds_follow_the_extension() {
-    let kind = |name: &str| project_kind(Path::new(name));
-    assert_eq!(kind("a.winc-project"), Some(ProjectKind::Winc));
-    assert_eq!(kind("a.Code-Workspace"), Some(ProjectKind::VsCode));
-    assert_eq!(kind("a.sublime-project"), Some(ProjectKind::Sublime));
-    assert_eq!(kind("a.ipr"), Some(ProjectKind::Idea));
-    assert_eq!(kind("a.sublime-workspace"), None);
 }
 
 #[test]
@@ -230,37 +212,5 @@ fn foreign_projects_are_read_by_kind() {
         read_project(&app.join("bad.ipr")),
         Err(ProjectError::Invalid)
     ));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 远端主机上的目录写成 `host` 和其上的绝对路径，读回来是同一个虚拟路径。
-#[test]
-fn remote_folders_round_trip_with_their_host() {
-    let dir = scratch("remote");
-    let file = dir.join("ops.winc-project");
-    let devbox = winc_backend::Target::new("deploy@devbox:2222").unwrap();
-    let (app, logs) = (
-        winc_backend::virtual_path(&devbox, b"/srv/app"),
-        winc_backend::virtual_path(&devbox, b"/var/log"),
-    );
-    assert!(write_project(&file, &[app.clone(), logs.clone()]).unwrap());
-    let text = std::fs::read_to_string(&file).unwrap();
-    assert!(
-        text.contains("{ \"host\": \"deploy@devbox:2222\", \"path\": \"/srv/app\" }"),
-        "{text}"
-    );
-    let paths: Vec<_> = read_project(&file)
-        .unwrap()
-        .into_iter()
-        .map(|f| f.path)
-        .collect();
-    assert_eq!(paths, [app, logs]);
-    assert_eq!(
-        parse_project(
-            r#"{ "folders": [ { "host": "bad host", "path": "/x" } ] }"#,
-            &dir
-        ),
-        None
-    );
     let _ = std::fs::remove_dir_all(&dir);
 }

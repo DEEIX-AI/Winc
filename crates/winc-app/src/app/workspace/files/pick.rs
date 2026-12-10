@@ -516,7 +516,7 @@ impl App {
         let Some(path) = path else { return };
 
         match kind {
-            Pick::Open => self.open_from_outside(&path),
+            Pick::Open => self.open_picked_file(&path),
             Pick::OpenFolder | Pick::FolderOf(_) | Pick::WslFolder(_) => self.open_path(&path),
             Pick::WorktreeFolder => self.worktree_folder_picked(path),
             Pick::AddFolder => self.add_folder(&path),

@@ -137,7 +137,7 @@ impl App {
             && (self.terminal.editor_document())
                 .is_some_and(|id| self.editor.active().is_none_or(|doc| doc.id != id))
         {
-            self.focus = Focus::Editor;
+            self.set_focus(Focus::Editor);
             self.leave_editor_terminal();
         }
         self.sync_terminal_editor_visibility();
@@ -168,7 +168,7 @@ impl App {
         if !self.bind_editor_terminal() {
             return false;
         }
-        self.focus = Focus::Terminal;
+        self.set_focus(Focus::Terminal);
         self.terminal_activated();
         true
     }
@@ -380,7 +380,7 @@ impl App {
         self.reveal_terminal_dock(dock);
         self.set_dock_open(dock, true);
         self.terminal.drag_opened = false;
-        self.focus = Focus::Terminal;
+        self.set_focus(Focus::Terminal);
         self.terminal_activated();
         self.relayout();
         self.remember_session();

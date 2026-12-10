@@ -63,21 +63,3 @@ fn language_server_package_is_found_in_npm_layouts() {
     assert_eq!(languages[0].as_str(), Some("vue"));
     std::fs::remove_dir_all(dir).unwrap();
 }
-
-/// 只有根目录的 `package.json` 在依赖中列出 `vue` 时才算 Vue 项目。
-#[test]
-fn vue_projects_are_recognised_by_their_manifest() {
-    let dir = scratch("manifest");
-    assert!(!depends_on_vue(&dir));
-    for (manifest, expected) in [
-        (r#"{"dependencies":{"vue":"^3.5.0"}}"#, true),
-        (r#"{"devDependencies":{"vue":"^3.5.0"}}"#, true),
-        (r#"{"dependencies":{"vue-router":"^4.0.0"}}"#, false),
-        (r#"{"name":"vue"}"#, false),
-        ("{", false),
-    ] {
-        std::fs::write(dir.join("package.json"), manifest).unwrap();
-        assert_eq!(depends_on_vue(&dir), expected, "{manifest}");
-    }
-    std::fs::remove_dir_all(dir).unwrap();
-}

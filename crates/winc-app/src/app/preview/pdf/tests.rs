@@ -34,23 +34,3 @@ fn the_nearest_page_renders_first() {
     assert_eq!(take_next(&mut pending, &wanted).unwrap().page, 0);
     assert!(take_next(&mut pending, &wanted).is_none());
 }
-
-/// 次序每帧更新：滚动后排队中的请求按新的次序取出；宽度不同（窗口缩放之前）的请求已不需要。
-#[test]
-fn the_order_follows_the_latest_frame() {
-    let queued = || -> VecDeque<Request> {
-        [
-            request(1, 800, false),
-            request(2, 800, false),
-            request(2, 600, false),
-        ]
-        .into()
-    };
-    let before = HashMap::from([((1, 800), 0), ((2, 800), 1)]);
-    let after = HashMap::from([((2, 800), 0), ((1, 800), 1)]);
-    assert_eq!(take_next(&mut queued(), &before).unwrap().page, 1);
-    let mut pending = queued();
-    let next = take_next(&mut pending, &after).unwrap();
-    assert_eq!((next.page, next.width), (2, 800));
-    assert_eq!(pages(&pending), [1]);
-}

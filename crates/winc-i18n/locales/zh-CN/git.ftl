@@ -313,11 +313,12 @@ git-log-hint-open-diff = 打开差异
 git-log-hint-return = 返回
 git-log-hint-file-list = 文件列表
 git-log-hint-exit-compare = 退出比较
+git-log-hint-exit-multi = 退出多选
 git-log-hint-click = 单击
 git-log-hint-view-commit = 查看单个提交
 git-log-hint-double-click = 双击
 git-log-hint-cmd-click = { $key } 单击
-git-log-hint-compare = 比较
+git-log-hint-multi-select = 多选
 git-log-hint-go-back = 后退
 
 ## 提交时间

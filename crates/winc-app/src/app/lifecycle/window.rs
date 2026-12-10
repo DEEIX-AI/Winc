@@ -256,14 +256,32 @@ impl App {
 
     /// 按系统窗口更新 [`WindowState::fullscreen`]；进入、退出全屏都会改变窗口大小，在窗口大小
     /// 改变时调用。
+    ///
+    /// Windows 上窗口从全屏变为非全屏时，进入全屏前取消过的最大化在这里恢复，与退出全屏的途径
+    /// 无关。进入全屏前取消最大化引起的大小改变不是这种变化，不恢复。
     pub(in crate::app) fn sync_fullscreen(&mut self) {
         let window = self.window.handle.as_ref();
-        self.window.fullscreen = window.is_some_and(|window| window.fullscreen().is_some());
+        let fullscreen = window.is_some_and(|window| window.fullscreen().is_some());
+        #[cfg(windows)]
+        if self.window.fullscreen
+            && !fullscreen
+            && std::mem::take(&mut self.window.fullscreen_was_maximized)
+            && let Some(window) = window
+        {
+            window.set_maximized(true);
+        }
+        self.window.fullscreen = fullscreen;
     }
 
     /// 让窗口进入全屏；macOS 上窗口独占一个桌面空间。
-    pub(crate) fn enter_fullscreen(&self) {
+    pub(crate) fn enter_fullscreen(&mut self) {
         if let Some(window) = &self.window.handle {
+            // winit#4756：最大化的无装饰窗口直接全屏时，客户区仍被限制在工作区。
+            #[cfg(windows)]
+            if window.is_maximized() {
+                self.window.fullscreen_was_maximized = true;
+                window.set_maximized(false);
+            }
             window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
         }
     }
@@ -307,7 +325,7 @@ impl App {
     ///
     /// macOS 上「窗口」菜单的「进入全屏幕」（`⌃⌘F`）先于键位表收到按键，由 `AppKit` 切换，
     /// 不经过这里；命令面板和自定义的快捷键经过这里。
-    pub(in crate::app) fn toggle_fullscreen(&self) {
+    pub(in crate::app) fn toggle_fullscreen(&mut self) {
         if self.is_fullscreen() {
             if let Some(window) = &self.window.handle {
                 window.set_fullscreen(None);
@@ -392,7 +410,7 @@ impl App {
         if self.bars.find.replace_open && !self.can_replace() {
             self.bars.find.replace_open = false;
             if self.focus == Focus::Replace {
-                self.focus = Focus::Search;
+                self.set_focus(Focus::Search);
             }
         }
         let Some(renderer) = &self.frame.renderer else {
@@ -408,16 +426,21 @@ impl App {
         } else {
             ISLAND_MARGIN
         };
-        let rows = match (
-            self.bars.find.open && self.editor.active.is_some(),
-            self.bars.find.replace_open,
-        ) {
-            (false, _) => 0,
-            (true, false) => 1,
-            (true, true) => 2,
+        let rows = match self.bars.find.open && self.editor.active.is_some() {
+            true => self.bars.find.row_heights(),
+            false => (0.0, 0.0),
         };
         let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
-        self.layout = Layout::compute(w, h, panel, shown, rows, self.gutter_width(), status_height);
+        self.layout = Layout::compute(
+            w,
+            h,
+            panel,
+            shown,
+            rows,
+            self.gutter_width(),
+            status_height,
+            self.left_controls_end(),
+        );
         // 缩略图的行高取整到物理像素，行与行之间不出现半个像素的接缝；至少两个物理像素，微缩
         // 字形才有笔画可见。
         self.layout.minimap_row_height = (MINIMAP_ROW * scale).floor().max(2.0) / scale;
@@ -1132,6 +1155,10 @@ pub struct WindowState {
     pub(in crate::app) handle: Option<Arc<Window>>,
     /// 是否由应用绘制标题栏和窗口按钮（见 `lifecycle::title_bar`）。
     pub(crate) controls: bool,
+    /// 顶栏两端窗口按钮的排布：各按钮在哪一端、按什么顺序（见 `WindowControls`）。
+    ///
+    /// 建窗口时按桌面的设置确定（Linux 上见 `crate::gnome`），设置变化时更新。
+    pub(in crate::app) buttons: WindowControls,
     pub(crate) focused: bool,
     /// 窗口是否已关闭（隐藏）而应用仍在运行。
     ///
@@ -1155,7 +1182,7 @@ pub struct WindowState {
     #[cfg(target_os = "macos")]
     pub(in crate::app) published: Option<crate::app::selected::Picked>,
     /// 最近一次写入 PRIMARY 选区的选区（见 `App::share_primary_selection`）；尚未写入时为 `None`。
-    #[cfg(any(target_os = "linux", test))]
+    #[cfg(target_os = "linux")]
     pub(in crate::app) primary: Option<crate::app::selected::Picked>,
     /// 窗口是否仍处于启动时的遮蔽状态（见 `crate::windows::show_cloaked`）；第一帧提交后解除。
     #[cfg(windows)]
@@ -1163,6 +1190,9 @@ pub struct WindowState {
     /// 窗口是否全屏，窗口大小改变时更新（见 `App::sync_fullscreen`）。全屏时应用绘制的标题栏
     /// 不显示窗口按钮，也不能拖动窗口或改变窗口大小。
     pub(in crate::app) fullscreen: bool,
+    /// 为进入全屏临时还原了最大化窗口；退出全屏时取出并清零，以恢复最大化。
+    #[cfg(windows)]
+    pub(in crate::app) fullscreen_was_maximized: bool,
     /// 窗口是否置顶（见 `App::toggle_always_on_top`）。
     always_on_top: bool,
     /// 系统窗口四角的圆角半径（系统逻辑像素，不含界面缩放；顺序为左上、右上、右下、左下）。
@@ -1179,6 +1209,7 @@ impl Default for WindowState {
         Self {
             handle: None,
             controls: false,
+            buttons: WindowControls::default(),
             focused: true,
             hidden: false,
             frame: None,
@@ -1189,11 +1220,13 @@ impl Default for WindowState {
             hide_after_fullscreen: false,
             #[cfg(target_os = "macos")]
             published: None,
-            #[cfg(any(target_os = "linux", test))]
+            #[cfg(target_os = "linux")]
             primary: None,
             #[cfg(windows)]
             cloaked: false,
             fullscreen: false,
+            #[cfg(windows)]
+            fullscreen_was_maximized: false,
             always_on_top: false,
             corner_radii: [0.0; 4],
             #[cfg(windows)]

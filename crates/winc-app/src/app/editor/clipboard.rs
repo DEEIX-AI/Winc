@@ -56,7 +56,7 @@ pub(crate) struct Clipboard {
     #[cfg(test)]
     pub copied_image: Option<Vec<u8>>,
     /// 测试中代替 PRIMARY 选区的文本。
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub primary: Option<String>,
     /// 测试中让写入失败，原有内容不变，如同无法访问系统剪贴板。
     #[cfg(test)]
@@ -297,7 +297,7 @@ impl Clipboard {
 
     /// 把 `text` 写入 PRIMARY 选区（X11 与 Wayland 上选中即可中键粘贴的那份），不改变剪贴板；
     /// 返回是否写入。合成器不支持该选区时不写入。
-    #[cfg(any(target_os = "linux", test))]
+    #[cfg(target_os = "linux")]
     pub(in crate::app) fn set_primary(&mut self, text: String) -> bool {
         #[cfg(test)]
         {

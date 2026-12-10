@@ -1,13 +1,14 @@
 //! 应用自己绘制的标题栏（macOS 以外的平台，配置 `ui.titleBarStyle` 不是 `native` 时）：窗口
-//! 不要系统的边框和标题栏，顶栏右端放最小化、最大化（还原）、关闭三个按钮，顶栏空白处仍然可以
-//! 拖动窗口、双击最大化；窗口没有最大化时，四边和四角各留一条细边，按下拖动改变窗口大小。全屏时
-//! 窗口占满屏幕：不显示窗口按钮，顶栏不拖动窗口，四边也不改变窗口大小。
+//! 不要系统的边框和标题栏，顶栏两端放最小化、最大化（还原）、关闭三个按钮，各按钮在哪一端、按什么
+//! 顺序跟随桌面的设置（Linux 上见 `crate::gnome`），取不到设置时都在右端；顶栏空白处仍然可以拖动
+//! 窗口、双击最大化；窗口没有最大化时，四边和四角各留一条细边，按下拖动改变窗口大小。全屏时窗口
+//! 占满屏幕：不显示窗口按钮，顶栏不拖动窗口，四边也不改变窗口大小。
 
 use winit::window::ResizeDirection;
 
 use super::*;
 
-/// 顶栏右端的一个窗口按钮。
+/// 顶栏两端的一个窗口按钮。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowControl {
     /// 最小化。
@@ -19,7 +20,7 @@ pub enum WindowControl {
 }
 
 impl WindowControl {
-    /// 从左到右的顺序。
+    /// 默认的排布，也是右端从左到右的顺序：最小化、最大化、关闭。
     pub const ALL: [WindowControl; 3] = [
         WindowControl::Minimize,
         WindowControl::Maximize,
@@ -27,8 +28,42 @@ impl WindowControl {
     ];
 }
 
-/// 窗口按钮一组的宽度（逻辑像素）：三个按钮，彼此相隔 `BUTTON_GAP`。
-pub(crate) const WINDOW_CONTROLS_W: f32 = 3.0 * BUTTON + 2.0 * BUTTON_GAP;
+/// 顶栏两端由应用绘制的窗口按钮：各按钮在哪一端、按什么顺序，跟随桌面的设置（Linux 上见
+/// `crate::gnome`）。
+///
+/// 默认三个按钮都在右端，依次为最小化、最大化、关闭。一端可以没有按钮：桌面的设置把三个都放在
+/// 左边时右端为空。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowControls {
+    /// 左端的一组，从左到右。
+    pub left: Vec<WindowControl>,
+    /// 右端的一组，从左到右。
+    pub right: Vec<WindowControl>,
+}
+
+impl Default for WindowControls {
+    fn default() -> Self {
+        Self {
+            left: Vec::new(),
+            right: WindowControl::ALL.to_vec(),
+        }
+    }
+}
+
+impl WindowControls {
+    /// 关闭按钮是否在顶栏左端：浮层自带的关闭按钮与它放在同一侧。
+    pub fn close_on_left(&self) -> bool {
+        self.left.contains(&WindowControl::Close)
+    }
+}
+
+/// 一组窗口按钮占据的宽度（逻辑像素）：`count` 个按钮，彼此相隔 `BUTTON_GAP`；没有按钮时为 0。
+fn controls_width(count: usize) -> f32 {
+    match count {
+        0 => 0.0,
+        n => n as f32 * BUTTON + (n - 1) as f32 * BUTTON_GAP,
+    }
+}
 
 /// 窗口边缘可以拖动改变大小的宽度（逻辑像素）。
 pub(in crate::app) const RESIZE_EDGE: f32 = 4.0;
@@ -64,60 +99,135 @@ impl App {
         self.sync_window_corners();
     }
 
-    /// 在顶栏右端放置窗口按钮，标签栏让出这一块；终端面板在右边时它的标签栏也让出。
+    /// 在顶栏两端放置窗口按钮：右端的一组让标签栏让出这一块，左端的一组让侧栏开关和标签让到它们
+    /// 右边。
     ///
     /// 不由应用绘制标题栏或窗口全屏时为空矩形。
     pub(in crate::app) fn place_window_controls(&mut self) {
-        let l = &mut self.layout;
-        l.controls = Rect::default();
-        if !self.window.controls || self.window.fullscreen {
-            return;
-        }
+        let window = self.layout.window;
         let top = ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0;
-        let right = l.window.right() - ISLAND_MARGIN - 6.0;
-        l.controls = Rect::new(right - WINDOW_CONTROLS_W, top, WINDOW_CONTROLS_W, BUTTON);
-        let end = l.controls.x - TAB_GAP;
-        if l.tabs.right() > end {
-            l.tabs.w = (end - l.tabs.x).max(0.0);
+        // 一组按钮的矩形：`x` 是这一组最左边一个按钮的左边缘。
+        let group = |controls: &[WindowControl], x: f32| {
+            Rect::new(x, top, controls_width(controls.len()), BUTTON)
+        };
+        let shown = self.window.controls && !self.window.fullscreen;
+        let buttons = &self.window.buttons;
+        let right = (shown && !buttons.right.is_empty()).then(|| {
+            let x = window.right() - ISLAND_MARGIN - 6.0 - controls_width(buttons.right.len());
+            group(&buttons.right, x)
+        });
+        // 左端的按钮贴着窗口左上角，与右端到窗口右边缘的距离相同。
+        let left = (shown && !buttons.left.is_empty())
+            .then(|| group(&buttons.left, window.x + ISLAND_MARGIN + 6.0));
+
+        let l = &mut self.layout;
+        l.controls = right.unwrap_or_default();
+        l.controls_left = left.unwrap_or_default();
+        // 标签栏延伸到右端按钮的左边。
+        if l.controls.w > 0.0 {
+            let end = l.controls.x - TAB_GAP;
+            if l.tabs.right() > end {
+                l.tabs.w = (end - l.tabs.x).max(0.0);
+            }
         }
     }
 
-    /// 每个窗口按钮的绘制位置。
-    pub(crate) fn window_control_rects(&self) -> [(Rect, WindowControl); 3] {
-        let c = self.layout.controls;
-        std::array::from_fn(|i| {
-            let x = c.x + i as f32 * (BUTTON + BUTTON_GAP);
-            (Rect::new(x, c.y, BUTTON, BUTTON), WindowControl::ALL[i])
-        })
+    /// 顶栏左端一组窗口按钮的右端距窗口左边缘的距离（逻辑像素），与 `place_window_controls`
+    /// 放置的位置一致。左端没有按钮、不由应用绘制标题栏或窗口全屏时为 0。
+    ///
+    /// 只取决于本窗口的状态，`Layout::compute` 据此让出侧栏开关和标签的位置。
+    pub(in crate::app) fn left_controls_end(&self) -> f32 {
+        let left = &self.window.buttons.left;
+        if !self.window.controls || self.window.fullscreen || left.is_empty() {
+            return 0.0;
+        }
+        ISLAND_MARGIN + 6.0 + controls_width(left.len())
+    }
+
+    /// 本窗口侧栏的最小宽度：左端有窗口按钮时比 [`MIN_PANEL_WIDTH`] 宽，见
+    /// [`crate::layout::min_panel_width`]。
+    pub(in crate::app) fn min_panel_width(&self) -> f32 {
+        crate::layout::min_panel_width(self.left_controls_end())
+    }
+
+    /// 顶栏两端各一组窗口按钮及其位置：左端一组在前。不绘制标题栏、全屏或那一端没有按钮时，该组的
+    /// 矩形宽度为 0。
+    fn control_groups(&self) -> [(Rect, &[WindowControl], bool); 2] {
+        [
+            (self.layout.controls_left, &self.window.buttons.left, true),
+            (self.layout.controls, &self.window.buttons.right, false),
+        ]
+    }
+
+    /// 每个窗口按钮的绘制位置：左端一组在前、右端一组在后，各组从左到右。
+    ///
+    /// 每帧绘制时调用，逐个产出而不分配内存。
+    pub(crate) fn window_control_rects(&self) -> impl Iterator<Item = (Rect, WindowControl)> + '_ {
+        self.control_groups()
+            .into_iter()
+            .filter(|(group, _, _)| group.w > 0.0)
+            .flat_map(|(group, controls, _)| {
+                controls.iter().enumerate().map(move |(i, &control)| {
+                    let x = group.x + i as f32 * (BUTTON + BUTTON_GAP);
+                    (Rect::new(x, group.y, BUTTON, BUTTON), control)
+                })
+            })
     }
 
     /// 每个窗口按钮的可点击范围。
     ///
-    /// 窗口最大化时各按钮向上延伸到窗口顶部，关闭按钮另向右延伸到窗口右缘：指针移到屏幕右上角
-    /// 即可关闭窗口。
-    pub(in crate::app) fn window_control_areas(&self) -> [(Rect, WindowControl); 3] {
-        let mut areas = self.window_control_rects();
-        if self.window_maximized() {
-            let window = self.layout.window;
-            for (area, control) in &mut areas {
-                area.h = area.bottom() - window.y;
-                area.y = window.y;
-                if *control == WindowControl::Close {
-                    area.w = window.right() - area.x;
-                }
-            }
-        }
-        areas
+    /// 窗口最大化时各按钮向上延伸到窗口顶部，关闭按钮另向所在的那一端延伸到窗口边缘：指针移到
+    /// 屏幕的右上角（按钮在右端时）或左上角即可关闭窗口。
+    pub(in crate::app) fn window_control_areas(
+        &self,
+    ) -> impl Iterator<Item = (Rect, WindowControl)> + '_ {
+        let maximized = self.window_maximized();
+        let window = self.layout.window;
+        self.control_groups()
+            .into_iter()
+            .filter(|(group, _, _)| group.w > 0.0)
+            .flat_map(move |(group, controls, on_left)| {
+                controls.iter().enumerate().map(move |(i, &control)| {
+                    let x = group.x + i as f32 * (BUTTON + BUTTON_GAP);
+                    let mut area = Rect::new(x, group.y, BUTTON, BUTTON);
+                    if maximized {
+                        area.h = area.bottom() - window.y;
+                        area.y = window.y;
+                        // 关闭按钮不在这一组的最外侧时不向外延伸，否则会盖住外侧的按钮。
+                        let outermost = if on_left {
+                            i == 0
+                        } else {
+                            i + 1 == controls.len()
+                        };
+                        if control == WindowControl::Close && outermost {
+                            let right = area.right();
+                            if on_left {
+                                area.x = window.x;
+                                area.w = right - window.x;
+                            } else {
+                                area.w = window.right() - area.x;
+                            }
+                        }
+                    }
+                    (area, control)
+                })
+            })
     }
 
     /// `(x, y)` 处的窗口按钮。
     pub(in crate::app) fn window_control_at(&self, x: f32, y: f32) -> Option<WindowControl> {
-        // 只有右上角可能命中，其他位置不查询窗口状态；不绘制窗口按钮时 `controls` 为空矩形。
-        let controls = self.layout.controls;
-        if controls.w <= 0.0 || x < controls.x || y >= controls.bottom() {
+        // 只有顶栏两端可能命中，其他位置不查询窗口状态；不绘制窗口按钮时两组都是空矩形。最大化的
+        // 关闭按钮向外延伸到窗口边缘，因此两端各只限制朝里的那一侧：右端一组不限右边界，左端一组
+        // 不限左边界。
+        let (left, right) = (self.layout.controls_left, self.layout.controls);
+        let inside = (right.w > 0.0 && x >= right.x && y < right.bottom())
+            || (left.w > 0.0 && x < left.right() && y < left.bottom());
+        if !inside {
             return None;
         }
-        crate::layout::hit(&self.window_control_areas(), x, y)
+        self.window_control_areas()
+            .find(|(area, _)| area.contains(x, y))
+            .map(|(_, control)| control)
     }
 
     /// `(x, y)` 处可以拖动改变窗口大小的方向：只在应用绘制标题栏、窗口没有最大化或全屏时有。
@@ -166,6 +276,16 @@ impl App {
             WindowControl::Maximize => self.toggle_maximized(),
             WindowControl::Close => self.request_close_window(),
         }
+    }
+
+    /// 换成桌面设置给出的窗口按钮排布（见 `crate::gnome`）；排布变了就重新排布并重绘。
+    pub(crate) fn set_window_controls(&mut self, controls: WindowControls) {
+        if controls == self.window.buttons {
+            return;
+        }
+        self.window.buttons = controls;
+        self.relayout();
+        self.request_redraw();
     }
 
     /// 窗口是否最大化（没有窗口时为否）。

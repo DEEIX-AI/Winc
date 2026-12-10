@@ -11,8 +11,10 @@ mod about;
 mod choices;
 mod controls;
 mod descriptions;
+mod header;
 mod keys;
 mod listed;
+mod names;
 mod nav;
 mod pages;
 mod parts;
@@ -73,6 +75,8 @@ pub enum Setting {
     AutoSave,
     /// 热退出：退出时不逐个询问是否保存，下次打开时恢复未保存的修改。
     HotExit,
+    /// 关闭标签时不询问保存，直接放弃未保存的修改（`editor.closeWithoutSaving`）。
+    CloseWithoutSaving,
     /// 关闭窗口或退出前先确认。
     ConfirmClose,
     /// macOS 上关闭最后一个窗口时退出应用（`editor.quitOnLastWindowClose`）。
@@ -83,6 +87,10 @@ pub enum Setting {
     RestoreFolder,
     /// 启动且无可恢复的内容时打开的页面（`editor.startupView`）。
     StartupView,
+    /// 打开的目录记入最近列表（`editor.recordRecentFolders`）。
+    RecordRecentFolders,
+    /// 打开的文件记入最近列表（`editor.recordRecentFiles`）。
+    RecordRecentFiles,
     /// 新建文件的默认语言（`editor.defaultLanguage`）。
     DefaultLanguage,
     /// 粘贴时按内容识别语言（`editor.detectLanguageOnPaste`）。
@@ -118,8 +126,12 @@ pub enum Setting {
     EditorRulers,
     /// 在行尾标出换行符（`editor.renderLineEndings`）。
     RenderLineEndings,
+    /// 在颜色字面量之前显示色块（`editor.colorDecorators`）。
+    ColorDecorators,
     /// 在错误和警告所在行的行尾显示说明并为该行着色（`editor.inlineDiagnostics`）。
     InlineDiagnostics,
+    /// 悬停说明和诊断卡片优先显示在所在行的上方（`editor.hoverAbove`）。
+    HoverAbove,
     /// CSV、TSV 按列对齐显示。
     AlignColumns,
     /// 超长行显示全部内容（`wholeLines`）。
@@ -156,6 +168,8 @@ pub enum Setting {
     NewFileOnDoubleClick,
     /// 记住窗口大小和位置。
     RestoreWindow,
+    /// 从窗口外打开的不在任何窗口目录中的文件不加入当前窗口（`editor.openFilesInNewWindow`）。
+    OpenFilesInNewWindow,
     /// 播放界面的过渡动画。
     Animations,
     /// 鼠标滚轮平滑滚动（`editor.smoothScrolling`）。
@@ -172,6 +186,10 @@ pub enum Setting {
     TreeSortOrder,
     /// 鼠标停在文件树的文件上时显示大小和修改时间（`tree.showDetails`）。
     TreeDetails,
+    /// 滚动文件树时将上级目录固定在顶部（`tree.stickyScroll`）。
+    TreeStickyScroll,
+    /// 显示文件树的缩进参考线（`tree.showIndentGuides`）。
+    TreeIndentGuides,
     /// 侧栏中放不下的名称悬停时是否展开（`ui.expandLongNames`）。
     ExpandLongNames,
     /// 文件树、快速打开和全局搜索排除的条目（`files.exclude`）。
@@ -184,6 +202,8 @@ pub enum Setting {
     RemoteImages,
     /// Markdown 预览正文的最大宽度（`markdown.textWidth`）。
     TextWidth,
+    /// Markdown 预览中比正文宽的表格限制在正文宽度以内（`markdown.fitTablesToTextWidth`）。
+    MarkdownFitTables,
     /// 分栏模式下预览所在的一侧。
     SplitPreviewPosition,
     /// Markdown 预览正文的字体（`markdown.font`）。
@@ -196,6 +216,8 @@ pub enum Setting {
     MarkdownStrictBreaks,
     /// Markdown 预览左侧显示标题目录（`markdown.outline`）。
     MarkdownOutline,
+    /// Markdown 预览为标题显示层级编号（`markdown.numberHeadings`）。
+    MarkdownNumberHeadings,
     /// Markdown 预览显示块把手：拖动排序、在上下插入新块（`markdown.drag`）。
     MarkdownDrag,
     /// Markdown 文件的源代码也使用写作快捷键（`markdown.shortcuts`）。
@@ -284,6 +306,8 @@ pub enum Setting {
     CancelTheme,
     /// 新建终端时运行的 shell（`terminal.shell`）。
     TerminalShell,
+    /// 没有打开目录时新终端的启动目录（`terminal.startFolder`）。
+    TerminalStartFolder,
     /// 终端面板的位置：编辑区下方或右侧。
     TerminalPosition,
     /// 终端标签的位置：顶部或右侧。
@@ -459,6 +483,16 @@ pub enum Setting {
     GithubToken,
     /// 允许记住远程连接的 SSH 登录密码（`remote.rememberPasswords`）。
     RemoteRememberPasswords,
+    /// 在远端主机上提交时，主机上没有的 Git 用户名和邮箱取本机的设置（`remote.gitIdentity`）。
+    RemoteGitIdentity,
+    /// 打开的目录所在主机上终端默认使用的 shell（`remote.hosts` 中这台主机的 `shell`）。
+    HostShell,
+    /// 打开的目录所在主机上服务程序的安装目录（这台主机的 `serverDir`）。
+    HostServerDir,
+    /// 「环境变量」一组中名为该值的变量（这台主机的 `env` 中的一项），右侧填写值。
+    HostEnv(&'static str),
+    /// 「环境变量」一组末尾的「添加变量…」：按「名称=值」填写一项。
+    AddHostEnv,
     /// 资源管理器的右键菜单（Windows），记在注册表里。
     ExplorerMenu,
     /// 把 Winc 列为各文件类型的候选程序（Windows 上由安装程序装在当前用户之下时）。
@@ -513,422 +547,6 @@ impl Setting {
                     .collect(),
             })
             .collect()
-    }
-
-    /// 返回该设置项在配置文件中的名字（节名加键名，如 `editor.size`）；不是配置文件中单独
-    /// 一项的（各语言的工具命令、记在状态文件里的、按钮和链接）为 `None`。
-    pub fn key(self) -> Option<&'static str> {
-        use Setting as S;
-        Some(match self {
-            S::Theme => "theme",
-            S::LightTheme => "lightTheme",
-            S::DarkTheme => "darkTheme",
-            S::Language => "language",
-            S::EditorFont => "editor.font",
-            S::EditorSize => "editor.size",
-            S::EditorLineHeight => "editor.lineHeight",
-            S::EditorFontWeight => "editor.fontWeight",
-            S::EditorLigatures => "editor.fontLigatures",
-            S::ItalicComments => "editor.italicComments",
-            S::TabWidth => "editor.tabWidth",
-            S::AutoSave => "editor.autoSave",
-            S::HotExit => "editor.hotExit",
-            S::ConfirmClose => "editor.confirmClose",
-            S::QuitOnLastWindowClose => "editor.quitOnLastWindowClose",
-            S::CloseWhenEmpty => "editor.closeWhenEmpty",
-            S::RestoreFolder => "editor.restoreFolder",
-            S::StartupView => "editor.startupView",
-            S::DefaultLanguage => "editor.defaultLanguage",
-            S::DetectLanguageOnPaste => "editor.detectLanguageOnPaste",
-            S::DragAndDrop => "editor.dragAndDrop",
-            S::AutoPair(pair) => pair.key(),
-            S::StickyScroll => "editor.stickyScroll",
-            S::CursorStyle => "editor.cursorStyle",
-            S::CursorBlinking => "editor.cursorBlinking",
-            S::SmoothCaret => "editor.smoothCaretMovement",
-            S::WordWrap => "editor.wordWrap",
-            S::EditorRulers => "editor.rulers",
-            S::AlignColumns => "editor.alignColumns",
-            S::WholeLines => "editor.wholeLines",
-            S::Minimap => "editor.minimap",
-            S::UnsavedChanges => "editor.markUnsavedChanges",
-            S::RenderLineEndings => "editor.renderLineEndings",
-            S::InlineDiagnostics => "editor.inlineDiagnostics",
-            S::Outline => "editor.outline",
-            S::OutlinePosition => "editor.outlinePosition",
-            S::LineNumbers => "editor.lineNumbers",
-            S::DiffInline => "editor.diffInline",
-            S::DiffCollapse => "editor.diffCollapseUnchanged",
-            S::RenderWhitespace => "editor.renderWhitespace",
-            S::BracketGuides => "editor.bracketPairGuides",
-            S::BracketGuidesHorizontal => "editor.bracketPairGuidesHorizontal",
-            S::HighlightActiveBracketPair => "editor.highlightActiveBracketPair",
-            S::StatusBar => "editor.statusBar",
-            S::FullTabNames => "editor.fullTabNames",
-            S::CloseTabOnDoubleClick => "editor.closeTabOnDoubleClick",
-            S::NewFileOnDoubleClick => "editor.newFileOnDoubleClick",
-            S::RestoreWindow => "editor.restoreWindow",
-            S::SmoothScrolling => "editor.smoothScrolling",
-            S::DropFolder => "editor.dropFolder",
-            S::FindInFiles => "editor.findInFiles",
-            S::VimMode => "vim.enabled",
-            S::VimClipboard => "vim.clipboard",
-            S::VimRelativeNumber => "vim.relativeNumber",
-            S::VimFindBar => "vim.findBar",
-            S::VimYankHighlight => "vim.yankHighlight",
-            S::UiFont => "ui.font",
-            S::UiSize => "ui.size",
-            S::FontWeight => "ui.fontWeight",
-            S::Zoom => "ui.zoom",
-            S::Animations => "ui.animations",
-            S::SystemTitleBar => "ui.titleBarStyle",
-            S::BackgroundImage => "ui.backgroundImage",
-            S::BackgroundFit => "ui.backgroundFit",
-            S::BackgroundOpacity => "ui.backgroundOpacity",
-            S::CompactFolders => "tree.compactFolders",
-            S::TreeSortOrder => "tree.sortOrder",
-            S::TreeDetails => "tree.showDetails",
-            S::ExpandLongNames => "ui.expandLongNames",
-            S::FilesExclude => "files.exclude",
-            S::AutoReveal => "tree.autoReveal",
-            S::PreviewOnClick => "tree.previewOnClick",
-            S::RemoteImages => "markdown.remoteImages",
-            S::TextWidth => "markdown.textWidth",
-            S::SplitPreviewPosition => "markdown.splitPreviewPosition",
-            S::MarkdownFont => "markdown.font",
-            S::MarkdownSize => "markdown.size",
-            S::MarkdownLineNumbers => "markdown.lineNumbers",
-            S::MarkdownStrictBreaks => "markdown.strictLineBreaks",
-            S::MarkdownOutline => "markdown.outline",
-            S::MarkdownDrag => "markdown.drag",
-            S::MarkdownShortcuts => "markdown.shortcuts",
-            S::MarkdownFocus => "markdown.focusMode",
-            S::MarkdownTypewriter => "markdown.typewriterMode",
-            S::MarkdownSelectionToolbar => "markdown.selectionToolbar",
-            S::MarkdownImageFolder => "markdown.imageFolder",
-            S::MarkdownImageName => "markdown.imageName",
-            S::LatexPath => "latex.path",
-            S::LatexFocus => "latex.focusMode",
-            S::CheckUpdates => "update.autoCheck",
-            S::Proxy => "network.proxy",
-            S::TrimTrailingWhitespace => "files.trimTrailingWhitespace",
-            S::InsertFinalNewline => "files.insertFinalNewline",
-            S::FormatOnSave => "format.onSave",
-            S::LspAutoStart => "lsp.autoStart",
-            S::LspInlayHints => "lsp.inlayHints",
-            S::FixOnSave => "format.fixOnSave",
-            S::SkipOnSave => "format.onSaveExclude",
-            S::TerminalShell => "terminal.shell",
-            S::TerminalPosition => "terminal.position",
-            S::TerminalTabPosition => "terminal.verticalTabs",
-            S::TerminalFont => "terminal.font",
-            S::TerminalSize => "terminal.size",
-            S::TerminalFontWeight => "terminal.fontWeight",
-            S::TerminalCursorStyle => "terminal.cursorStyle",
-            S::TerminalCursorBlinking => "terminal.cursorBlinking",
-            S::TerminalCopyOnSelect => "terminal.copyOnSelect",
-            S::TerminalRightClick => "terminal.rightClick",
-            S::TerminalConfirmClose => "terminal.confirmClose",
-            S::TerminalRestoreOutput => "terminal.restoreOutput",
-            S::TerminalPrompt => "terminal.prompt",
-            S::TerminalGitEditor => "terminal.gitEditor",
-            S::TerminalShellIntegration => "terminal.shellIntegration",
-            S::TerminalMarkErrors => "terminal.markErrors",
-            S::TerminalApplicationPriority => "terminal.applicationPriority",
-            S::TerminalOptionAsMeta => "terminal.optionAsMeta",
-            S::GitModule => "git.enabled",
-            S::GitConfirmPush => "git.confirmPush",
-            S::GitRememberCredentials => "git.rememberCredentials",
-            S::GitTrustAllRepositories => "git.trustAllRepositories",
-            S::GitInlineBlame => "git.inlineBlame",
-            S::GitCommitHistory => "git.commitHistory",
-            S::GitLineCounts => "git.lineCounts",
-            S::GitAutoFetch => "git.autoFetch",
-            S::GitStagingArea => "git.stagingArea",
-            S::GitConfirmCommitAll => "git.confirmCommitAll",
-            S::GitCombinedDiff => "git.combinedDiff",
-            S::GitOpenWorktree => "git.openWorktree",
-            S::GitLogPlacement => "git.logPlacement",
-            S::GitScanDepth => "git.repositoryScanDepth",
-            S::GitPullMode => "git.pull",
-            S::GitPath => "git.path",
-            S::GitGenerateCommitMessage => "git.generateCommitMessage",
-            S::AiBaseUrl => "ai.baseUrl",
-            S::AiApiKey => "ai.apiKey",
-            S::AiProtocol => "ai.protocol",
-            S::AiModel => "ai.model",
-            S::AiReasoningEffort => "ai.reasoningEffort",
-            S::AiTimeout => "ai.timeout",
-            S::AiVerifyCertificate => "ai.verifyCertificate",
-            S::TerminalModule => "terminal.enabled",
-            S::RemoteModule => "remote.enabled",
-            S::LspModule => "lsp.enabled",
-            S::PluginsModule => "plugins.enabled",
-            S::PluginCheckUpdates => "plugins.checkUpdates",
-            S::RemoteRememberPasswords => "remote.rememberPasswords",
-            S::GitTree
-            | S::FormatCommand(_)
-            | S::FixCommand(_)
-            | S::AddLanguage
-            | S::AddLspLanguage
-            | S::LspCommand(..) => return None,
-            // 各请求头合在 `ai.headers` 一项中，清空值即移除这一项。
-            S::AiHeader(_) | S::AddAiHeader => return None,
-            // 各键的归属合在 `vim.handleKeys` 一项中，逐键改写和恢复默认。
-            S::VimKey(_) => return None,
-            S::AddFixLanguage | S::Version | S::Updates | S::ReleaseNotes => return None,
-            S::Website | S::Repository | S::Community | S::Sponsor | S::License => return None,
-            S::KeySearch => return None,
-            S::Keymap
-            | S::KeyMatches
-            | S::NewTheme(_)
-            | S::ImportTheme
-            | S::ThemePreview
-            | S::SaveTheme
-            | S::ReplaceTheme
-            | S::CancelTheme => return None,
-            S::ExplorerMenu | S::FileAssociations => return None,
-            S::ExportSettings | S::ImportSettings | S::InstallPlugin | S::PluginSearch => {
-                return None;
-            }
-            S::PluginActions(_) | S::PluginHeader(_) | S::PluginBreadcrumb | S::PluginReset(..) => {
-                return None;
-            }
-            S::PluginResetAll(_) | S::PluginGlobalScope | S::PluginProject => return None,
-            S::PluginProblem(..) | S::PluginRequired(..) | S::PluginValue(..) => return None,
-            S::PluginDetails(_) | S::PluginProvides(_) | S::PluginRememberedEmpty(_) => {
-                return None;
-            }
-            S::PluginRun(..) | S::PluginLog(_) | S::PluginShown(..) => return None,
-            S::PluginRememberedValue(..) | S::PluginEditInputs(_) => return None,
-            S::PluginForgetInputs(_) | S::PluginUpdateAll => return None,
-            S::PluginKeysNote(_) | S::PluginKey(..) | S::PluginStarter(_) => return None,
-            S::Plugin(_) | S::PluginsEmpty | S::CommunityLoad | S::CommunityRefresh => return None,
-            S::CommunityNotice | S::CommunityStatus | S::CommunityRetry | S::CommunityPlugin(_) => {
-                return None;
-            }
-            // 令牌保存在系统凭据存储中，不写入配置文件。
-            S::GithubToken => return None,
-            // 提示词保存在单独的文件中。
-            S::AiCommitPrompt => return None,
-        })
-    }
-
-    /// 返回设置项左侧显示的名称。
-    pub fn label(self) -> &'static str {
-        match self {
-            Setting::Theme => t!("settings-theme"),
-            Setting::Language => t!("settings-language"),
-            Setting::LightTheme => t!("settings-light-theme"),
-            Setting::DarkTheme => t!("settings-dark-theme"),
-            Setting::UiFont => t!("settings-ui-font"),
-            Setting::UiSize => t!("settings-ui-size"),
-            Setting::FontWeight => t!("settings-font-weight"),
-            Setting::Zoom => t!("settings-ui-zoom"),
-            Setting::SystemTitleBar => t!("settings-system-title-bar"),
-            Setting::EditorFont => t!("settings-editor-font"),
-            Setting::EditorSize => t!("settings-editor-size"),
-            Setting::EditorLineHeight => t!("settings-editor-line-height"),
-            Setting::EditorFontWeight => t!("settings-editor-font-weight"),
-            Setting::EditorLigatures => t!("settings-editor-ligatures"),
-            Setting::ItalicComments => t!("settings-italic-comments"),
-            Setting::TabWidth => t!("settings-tab-width"),
-            Setting::AutoSave => t!("settings-auto-save"),
-            Setting::HotExit => t!("settings-hot-exit"),
-            Setting::ConfirmClose => t!("settings-confirm-close"),
-            Setting::QuitOnLastWindowClose => t!("settings-quit-on-last-window-close"),
-            Setting::CloseWhenEmpty => t!("settings-close-when-empty"),
-            Setting::RestoreFolder => t!("settings-restore-folder"),
-            Setting::StartupView => t!("settings-startup-view"),
-            Setting::DefaultLanguage => t!("settings-default-language"),
-            Setting::DetectLanguageOnPaste => t!("settings-detect-language-on-paste"),
-            Setting::DragAndDrop => t!("settings-drag-and-drop"),
-            Setting::AutoPair(pair) => auto_pair_label(pair),
-            Setting::DropFolder => t!("settings-drop-folder"),
-            Setting::FindInFiles => t!("settings-find-in-files"),
-            Setting::StickyScroll => t!("settings-sticky-scroll"),
-            Setting::CursorStyle | Setting::TerminalCursorStyle => t!("settings-cursor-style"),
-            Setting::CursorBlinking => t!("settings-cursor-blinking"),
-            Setting::SmoothCaret => t!("settings-smooth-caret"),
-            Setting::VimMode => t!("settings-vim-mode"),
-            Setting::VimClipboard => t!("settings-vim-clipboard"),
-            Setting::VimRelativeNumber => t!("settings-vim-relative-number"),
-            Setting::VimFindBar => t!("settings-vim-find-bar"),
-            Setting::VimYankHighlight => t!("settings-vim-yank-highlight"),
-            Setting::WordWrap => t!("settings-word-wrap"),
-            Setting::AlignColumns => t!("settings-align-columns"),
-            Setting::WholeLines => t!("settings-whole-lines"),
-            Setting::Minimap => t!("settings-minimap"),
-            Setting::UnsavedChanges => t!("settings-unsaved-changes"),
-            Setting::RenderLineEndings => t!("settings-render-line-endings"),
-            Setting::InlineDiagnostics => t!("settings-inline-diagnostics"),
-            Setting::LineNumbers => t!("settings-line-numbers"),
-            Setting::DiffInline => t!("settings-diff-inline"),
-            Setting::DiffCollapse => t!("settings-diff-collapse"),
-            Setting::RenderWhitespace => t!("settings-render-whitespace"),
-            Setting::BracketGuides => t!("settings-bracket-guides"),
-            Setting::BracketGuidesHorizontal => t!("settings-bracket-guides-horizontal"),
-            Setting::HighlightActiveBracketPair => t!("settings-highlight-active-bracket-pair"),
-            Setting::EditorRulers => t!("settings-editor-rulers"),
-            Setting::StatusBar => t!("settings-status-bar"),
-            Setting::FullTabNames => t!("settings-full-tab-names"),
-            Setting::CloseTabOnDoubleClick => t!("settings-close-tab-on-double-click"),
-            Setting::NewFileOnDoubleClick => t!("settings-new-file-on-double-click"),
-            Setting::RestoreWindow => t!("settings-restore-window"),
-            Setting::Animations => t!("settings-animations"),
-            Setting::SmoothScrolling => t!("settings-smooth-scrolling"),
-            Setting::BackgroundImage => t!("settings-background-image"),
-            Setting::BackgroundFit => t!("settings-background-fit"),
-            Setting::BackgroundOpacity => t!("settings-background-opacity"),
-            Setting::Outline => t!("settings-outline"),
-            Setting::OutlinePosition => t!("settings-outline-position"),
-            Setting::CompactFolders => t!("settings-compact-folders"),
-            Setting::TreeSortOrder => t!("settings-tree-sort-order"),
-            Setting::TreeDetails => t!("settings-tree-details"),
-            Setting::ExpandLongNames => t!("settings-expand-long-names"),
-            Setting::FilesExclude => t!("settings-files-exclude"),
-            Setting::AutoReveal => t!("settings-auto-reveal"),
-            Setting::PreviewOnClick => t!("settings-preview-on-click"),
-            Setting::RemoteImages => t!("settings-remote-images"),
-            Setting::TextWidth => t!("settings-text-width"),
-            Setting::SplitPreviewPosition => t!("settings-split-preview-position"),
-            Setting::MarkdownFont => t!("settings-markdown-font"),
-            Setting::MarkdownSize => t!("settings-markdown-size"),
-            Setting::MarkdownLineNumbers => t!("settings-markdown-line-numbers"),
-            Setting::MarkdownStrictBreaks => t!("settings-markdown-strict-breaks"),
-            Setting::MarkdownOutline => t!("settings-markdown-outline"),
-            Setting::MarkdownDrag => t!("settings-markdown-drag"),
-            Setting::MarkdownShortcuts => t!("settings-markdown-shortcuts"),
-            Setting::MarkdownFocus | Setting::LatexFocus => t!("settings-markdown-focus"),
-            Setting::MarkdownTypewriter => t!("settings-markdown-typewriter"),
-            Setting::MarkdownSelectionToolbar => t!("settings-markdown-selection-toolbar"),
-            Setting::MarkdownImageFolder => t!("settings-markdown-image-folder"),
-            Setting::MarkdownImageName => t!("settings-markdown-image-name"),
-            Setting::CheckUpdates => t!("settings-check-updates"),
-            Setting::Version => t!("settings-version"),
-            Setting::Website => t!("settings-website"),
-            Setting::Repository => "GitHub",
-            Setting::Community => "Telegram",
-            Setting::Sponsor => t!("settings-sponsor"),
-            Setting::License => t!("settings-license"),
-            Setting::Updates => t!("settings-updates"),
-            Setting::ReleaseNotes => t!("settings-release-notes"),
-            Setting::TrimTrailingWhitespace => t!("settings-trim-trailing-whitespace"),
-            Setting::InsertFinalNewline => t!("settings-insert-final-newline"),
-            Setting::FormatOnSave => t!("settings-format-on-save"),
-            Setting::FixOnSave => t!("settings-fix-on-save"),
-            Setting::SkipOnSave => t!("settings-skip-on-save"),
-            Setting::LspAutoStart => t!("settings-lsp-auto-start"),
-            Setting::LspInlayHints => t!("settings-lsp-inlay-hints"),
-            Setting::FormatCommand(id) | Setting::FixCommand(id) | Setting::LspCommand(id, _) => {
-                winc_syntax::find(id).map_or(id, |l| l.name)
-            }
-            Setting::VimKey(c) => ctrl_label(c),
-            Setting::AiHeader(name) => name,
-            Setting::AddAiHeader => t!("settings-ai-add-header"),
-            Setting::AddLanguage | Setting::AddFixLanguage | Setting::AddLspLanguage => {
-                t!("settings-add-language")
-            }
-            Setting::ImportTheme => t!("theme-import"),
-            Setting::ThemePreview => t!("theme-import-preview"),
-            Setting::SaveTheme => t!("theme-import-save"),
-            Setting::ReplaceTheme => t!("theme-import-replace"),
-            Setting::CancelTheme => t!("common-cancel"),
-            Setting::NewTheme(_) => t!("settings-theme-new"),
-            Setting::TerminalShell => t!("settings-terminal-shell"),
-            Setting::TerminalPosition => t!("settings-terminal-position"),
-            Setting::TerminalTabPosition => t!("settings-terminal-tab-position"),
-            Setting::TerminalFont => t!("settings-terminal-font"),
-            Setting::TerminalSize => t!("settings-terminal-size"),
-            Setting::TerminalFontWeight => t!("settings-terminal-font-weight"),
-            Setting::TerminalCursorBlinking => t!("settings-terminal-cursor-blinking"),
-            Setting::TerminalCopyOnSelect => t!("settings-terminal-copy-on-select"),
-            Setting::TerminalRightClick => t!("settings-terminal-right-click"),
-            Setting::TerminalConfirmClose => t!("settings-terminal-confirm-close"),
-            Setting::TerminalRestoreOutput => t!("settings-terminal-restore-output"),
-            Setting::TerminalPrompt => t!("settings-terminal-prompt"),
-            Setting::TerminalGitEditor => t!("settings-terminal-git-editor"),
-            Setting::TerminalShellIntegration => t!("settings-terminal-shell-integration"),
-            Setting::TerminalMarkErrors => t!("settings-terminal-mark-errors"),
-            Setting::TerminalApplicationPriority => t!("settings-terminal-application-priority"),
-            Setting::TerminalOptionAsMeta => t!("settings-terminal-option-as-meta"),
-            Setting::GitModule => "Git",
-            Setting::GitConfirmPush => t!("settings-git-confirm-push"),
-            Setting::GitRememberCredentials => t!("settings-git-remember-credentials"),
-            Setting::GitTrustAllRepositories => t!("settings-git-trust-all"),
-            Setting::Proxy => t!("settings-proxy"),
-            Setting::GitInlineBlame => t!("settings-git-inline-blame"),
-            Setting::GitCommitHistory => t!("settings-git-commit-history"),
-            Setting::GitLineCounts => t!("settings-git-line-counts"),
-            Setting::GitAutoFetch => t!("settings-git-auto-fetch"),
-            Setting::GitTree => t!("settings-git-tree"),
-            Setting::GitStagingArea => t!("settings-git-staging-area"),
-            Setting::GitConfirmCommitAll => t!("settings-git-confirm-commit-all"),
-            Setting::GitCombinedDiff => t!("settings-git-combined-diff"),
-            Setting::GitOpenWorktree => t!("settings-git-open-worktree"),
-            Setting::GitLogPlacement => t!("settings-git-log-placement"),
-            Setting::GitScanDepth => t!("settings-git-scan-depth"),
-            Setting::GitPullMode => t!("settings-git-pull"),
-            Setting::GitPath => t!("settings-git-path"),
-            Setting::GitGenerateCommitMessage => t!("settings-git-generate-commit-message"),
-            Setting::AiBaseUrl => t!("settings-ai-base-url"),
-            Setting::AiApiKey => t!("settings-ai-api-key"),
-            Setting::AiProtocol => t!("settings-ai-protocol"),
-            Setting::AiModel => t!("settings-ai-model"),
-            Setting::AiReasoningEffort => t!("settings-ai-effort"),
-            Setting::AiCommitPrompt => t!("settings-ai-commit-prompt"),
-            Setting::AiTimeout => t!("settings-ai-timeout"),
-            Setting::AiVerifyCertificate => t!("settings-ai-verify-certificate"),
-            Setting::LatexPath => t!("settings-latex-path"),
-            Setting::TerminalModule => t!("settings-terminal-module"),
-            Setting::RemoteModule => t!("settings-remote-module"),
-            Setting::LspModule => t!("settings-lsp-module"),
-            Setting::PluginsModule => t!("settings-plugins-module"),
-            Setting::InstallPlugin => t!("settings-plugin-install"),
-            Setting::PluginSearch => t!("settings-plugin-search"),
-            Setting::PluginUpdateAll => t!("settings-plugin-update-all-title"),
-            Setting::PluginCheckUpdates => t!("settings-plugin-check-updates"),
-            Setting::GithubToken => t!("settings-plugin-github-token"),
-            Setting::Plugin(_)
-            | Setting::PluginHeader(_)
-            | Setting::PluginBreadcrumb
-            | Setting::PluginDetails(_)
-            | Setting::PluginValue(..) => t!("settings-page-plugins"),
-            Setting::PluginActions(_) => t!("settings-plugin-settings"),
-            Setting::PluginReset(..) => t!("settings-reset"),
-            Setting::PluginResetAll(_) => t!("settings-plugin-reset-all"),
-            Setting::PluginGlobalScope => t!("settings-plugin-global-scope"),
-            Setting::PluginProject => t!("settings-plugin-project-none"),
-            Setting::PluginProblem(..) => t!("settings-plugin-problems"),
-            Setting::PluginRequired(..) => t!("settings-plugin-required"),
-            Setting::PluginProvides(_) => t!("settings-plugin-provides"),
-            Setting::PluginRun(..) => t!("settings-plugin-run-stop"),
-            Setting::PluginLog(_) => t!("settings-plugin-log"),
-            Setting::PluginShown(..) => t!("settings-plugin-shown"),
-            Setting::PluginRememberedEmpty(_) => t!("settings-plugin-remembered-empty"),
-            Setting::PluginRememberedValue(..) => t!("settings-plugin-remembered-title"),
-            Setting::PluginEditInputs(_) => t!("settings-plugin-remembered-edit"),
-            Setting::PluginForgetInputs(_) => t!("settings-plugin-remembered-forget"),
-            Setting::PluginKeysNote(false) => t!("settings-plugin-keys-note"),
-            Setting::PluginKeysNote(true) => t!("settings-plugin-keys-off"),
-            Setting::PluginKey(..) => t!("settings-plugin-keys"),
-            Setting::PluginsEmpty => t!("settings-plugins-empty"),
-            Setting::PluginStarter(starter) => starter.label(),
-            Setting::CommunityLoad => t!("settings-plugin-community-load"),
-            Setting::CommunityRefresh => t!("settings-plugin-community-refresh"),
-            Setting::CommunityNotice | Setting::CommunityStatus | Setting::CommunityRetry => {
-                t!("settings-plugin-community-title")
-            }
-            Setting::CommunityPlugin(_) => t!("settings-plugin-community-title"),
-            Setting::RemoteRememberPasswords => t!("settings-remote-remember-passwords"),
-            Setting::ExplorerMenu => t!("settings-explorer-menu"),
-            Setting::FileAssociations => t!("settings-file-associations"),
-            Setting::ExportSettings => t!("settings-export"),
-            Setting::ImportSettings => t!("settings-import"),
-            Setting::KeySearch => t!("settings-key-search"),
-            Setting::Keymap => t!("settings-keys-keymap"),
-            Setting::KeyMatches => t!("settings-key-matches"),
-        }
     }
 }
 
@@ -1045,12 +663,14 @@ pub struct SettingRow {
 }
 
 impl SettingsLayout {
-    /// 计算设置浮层的几何。
+    /// 计算设置浮层的几何。`close_on_left` 为真时关闭按钮放在卡片的左上角（桌面把窗口的关闭按钮
+    /// 放在左边时），分类栏的搜索框让到它右边。
     ///
     /// `measure` 按文字的种类返回其宽度（逻辑像素）：说明放不下一行时折行，该行随之加高；
     /// 文字按钮随标签加宽。
     pub fn compute(
         window: Rect,
+        close_on_left: bool,
         view: &SettingsView<'_>,
         themes: &Themes,
         measure: &mut dyn FnMut(&str, SettingsText) -> f32,
@@ -1073,6 +693,8 @@ impl SettingsLayout {
         let card = settings_card(window, offset);
 
         let nav = Rect::new(card.x, card.y, SETTINGS_NAV_W.min(card.w), card.h);
+        let right = Rect::new(nav.right(), card.y, (card.w - nav.w).max(0.0), card.h);
+        let (header, close, search_x) = header::parts(card, right, close_on_left);
         // 「语言服务器」「Git」「终端」「远程」四项的高度按显示比例收放，下方各项随之滑动。
         let nav::NavParts {
             search,
@@ -1080,7 +702,7 @@ impl SettingsLayout {
             scroll: nav_scroll,
             max_scroll: nav_max_scroll,
             pages,
-        } = nav::NavParts::compute(nav, nav_scroll, |page| match page {
+        } = nav::NavParts::compute(nav, search_x, nav_scroll, |page| match page {
             SettingsPage::Terminal => terminal,
             SettingsPage::Git => git,
             SettingsPage::Remote => remote,
@@ -1088,15 +710,6 @@ impl SettingsLayout {
             SettingsPage::Plugins => f32::from(u8::from(plugins)),
             _ => 1.0,
         });
-
-        let right = Rect::new(nav.right(), card.y, (card.w - nav.w).max(0.0), card.h);
-        let header = Rect::new(right.x, right.y, right.w, SETTINGS_HEADER.min(right.h));
-        let close = Rect::new(
-            header.right() - 12.0 - BUTTON,
-            header.y + (header.h - BUTTON) / 2.0,
-            BUTTON,
-            BUTTON,
-        );
         let plugin_back = listed
             .plugin_page
             .filter(|_| page == SettingsPage::Plugins && !searching)

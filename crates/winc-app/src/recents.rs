@@ -3,7 +3,10 @@
 //! 条目取自状态文件的最近列表（`State::recent`、`State::recent_files`），顺序相同。与平台接口
 //! 无关的部分放在这里，在各平台上都能测试。
 
-use std::path::{Path, PathBuf};
+#[cfg(any(windows, test, target_os = "macos"))]
+use std::path::Path;
+#[cfg(any(windows, target_os = "macos"))]
+use std::path::PathBuf;
 
 /// 程序坞菜单最多列出的最近目录数（个）。
 #[cfg(target_os = "macos")]
@@ -37,7 +40,7 @@ pub(crate) fn dock_entries(
 ///
 /// 标题为目录名；多个目录同名时在其后附上所在目录（用户主目录缩写为 `~`），使各条目可以区分。
 /// 没有目录名的路径（如根目录）显示完整路径。
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 pub(crate) fn labels(folders: &[PathBuf]) -> Vec<String> {
     let name = |folder: &Path| folder.file_name().map(|n| n.to_string_lossy().into_owned());
     let names: Vec<Option<String>> = folders.iter().map(|f| name(f)).collect();

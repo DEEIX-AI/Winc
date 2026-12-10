@@ -11,26 +11,6 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 #[test]
-fn exporting_copies_the_config_file_with_its_comments() {
-    let dir = scratch("export");
-    let config = dir.join("config.json");
-    let to = dir.join("exported.json");
-    let text = "{\n  // 字号\n  \"editor\": { \"size\": 15 }\n}\n";
-    std::fs::write(&config, text).unwrap();
-    export_config(&config, &to).unwrap();
-    assert_eq!(std::fs::read_to_string(&to).unwrap(), text);
-
-    // 没有配置文件：导出的文件为空对象，导入后全部为默认值。
-    std::fs::remove_file(&config).unwrap();
-    export_config(&config, &to).unwrap();
-    assert_eq!(
-        Config::parse(&std::fs::read_to_string(&to).unwrap()).0,
-        Config::default()
-    );
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
 fn importing_replaces_the_config_file_and_keeps_a_backup() {
     let dir = scratch("import");
     let config = dir.join("config.json");

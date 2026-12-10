@@ -869,6 +869,8 @@ pub(crate) struct CommitState {
     index_version: u64,
     /// 这次合并（拣选、还原）的提交信息草稿已经填进去过了：用户清空以后不再填。
     pub(super) prefilled: bool,
+    /// 当前仓库的提交信息模板（`commit.template`）。
+    template: compose::Template,
     /// 收起的组（下标是 `CommitGroup as usize`）。
     collapsed: [bool; CommitGroup::COUNT],
     /// 平铺显示（不按目录排成树）：每个文件一行，名字后面淡色写所在目录。默认平铺；用标题行的
@@ -1059,6 +1061,7 @@ impl Default for CommitState {
             index: HashMap::new(),
             index_version: 0,
             prefilled: false,
+            template: compose::Template::default(),
             collapsed: [false; CommitGroup::COUNT],
             flat: true,
             sort: CommitSort::Path,
@@ -1254,7 +1257,7 @@ impl App {
     /// 进到看不见的输入框。
     pub(in crate::app) fn settle_commit_focus(&mut self) {
         if self.focus == Focus::CommitMessage && !self.commit_compose_shown() {
-            self.focus = Focus::CommitList;
+            self.set_focus(Focus::CommitList);
         }
     }
 
@@ -1447,7 +1450,7 @@ impl App {
         }
         self.set_sidebar_view(crate::layout::SidebarView::Commit);
         self.git_refresh();
-        self.focus = self.commit_view_focus();
+        self.set_focus(self.commit_view_focus());
         self.request_redraw();
     }
 }

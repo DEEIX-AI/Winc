@@ -128,10 +128,14 @@ pub struct Setup {
     /// 是否由客户端监视服务器登记的文件模式。服务器与文件不在同一台主机上时为假：客户端不声明
     /// 这项能力，由服务器自己监视。
     pub watch: bool,
+    /// 初始化请求中告知服务器的客户端进程号（`processId`）。服务器在其他主机或其他进程号空间中
+    /// 运行时为 `None`：服务器在它所在的系统中查不到这个进程号，会认为客户端已退出而自行结束。
+    pub process_id: Option<u32>,
 }
 
 impl Setup {
-    /// 创建本机项目 `root`（绝对路径）的设置，由客户端监视文件；路径不能表示为 URI 时返回 `None`。
+    /// 创建本机项目 `root`（绝对路径）的设置，由客户端监视文件并告知服务器本进程号。路径不能表示
+    /// 为 URI 时返回 `None`。
     pub fn local(root: PathBuf, options: Option<String>) -> Option<Self> {
         let uri = crate::file_uri(&root)?;
         Some(Self {
@@ -140,6 +144,7 @@ impl Setup {
             options,
             settings: None,
             watch: true,
+            process_id: Some(std::process::id()),
         })
     }
 }

@@ -42,12 +42,14 @@ pub(crate) fn link_target(url: &str) -> String {
 }
 
 /// 返回写在 Markdown 链接、图片 `(…)` 中的地址 `url`；含空白、括号或尖括号时用 `<…>` 包裹。
+///
+/// 反斜杠写成 `\\`：Markdown 把 `\` 加标点当作转义，地址以 `\` 结尾时 `\)` 会吞掉右括号。
 pub(crate) fn destination(url: &str) -> String {
-    let url = url.trim();
+    let url = url.trim().replace('\\', "\\\\");
     if url.contains(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>')) {
-        format!("<{}>", link_target(url))
+        format!("<{}>", link_target(&url))
     } else {
-        url.to_owned()
+        url
     }
 }
 
@@ -66,3 +68,6 @@ pub(crate) fn previewable_image(ext: &str) -> bool {
         "png" | "jpg" | "jpeg" | "jpe" | "gif" | "webp" | "bmp" | "ico" | "svg"
     )
 }
+
+#[cfg(test)]
+mod tests;

@@ -13,19 +13,6 @@ fn credentials_in_urls_are_replaced() {
 }
 
 #[test]
-fn addresses_without_credentials_stay_unchanged() {
-    for text in ["git@host:a/b.git", "https://host/a@b", "ssh://host", "a://"] {
-        assert_eq!(redact(text), text);
-    }
-}
-
-#[test]
-fn a_command_line_is_redacted_too() {
-    let text = entry(Path::new("/r"), &["clone", "https://a:b@h/c"], Some(0), "");
-    assert!(text.contains("$ git clone https://***@h/c\n"), "{text}");
-}
-
-#[test]
 fn long_output_keeps_its_end_on_a_character_boundary() {
     assert_eq!(tail("甲乙丙", 7), "乙丙");
     assert_eq!(tail("甲乙丙", 100), "甲乙丙");

@@ -46,9 +46,6 @@ pub(crate) struct DiagnosticHit {
 pub(crate) struct DiagnosticCardHit {
     /// 卡片及其与诊断所在行之间的空隙；指针在其中时卡片保持显示。
     pub(crate) zone: Rect,
-    /// 卡片的矩形，不含细边框；只供语言服务器的测试（只在 Unix 上运行）核对版式。
-    #[cfg(all(test, unix))]
-    pub(crate) card: Rect,
     /// 「快速修复」的点击区域；该处没有快速修复时为 `None`。
     pub(crate) fix: Option<Rect>,
     /// 右上角复制按钮的点击区域；指针不在卡片上时不显示，为 `None`。

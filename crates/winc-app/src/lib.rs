@@ -19,6 +19,9 @@ mod credentials;
 mod elevated;
 mod field;
 mod frame_log;
+// 桌面的窗口按钮排布只在 Linux 上读取；解析部分在测试中也编译，各平台都能测。
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+mod gnome;
 mod icons;
 mod instance;
 mod keymap;
@@ -138,6 +141,9 @@ pub fn run() {
         winc_config::files::import_into_portable();
     }
 
+    // 配置中某个服务器的一项写了无法识别的键时，按内置服务器的设置节提示应写入的位置。
+    winc_config::set_settings_sections(winc_lsp::settings_section);
+
     // 配置必须在加载字体之前读出，第一帧即使用用户指定的字体和字号。读入配置时的问题显示在
     // 界面中，按系统语言描述，界面语言随后按配置设定。
     winc_i18n::set_locale(winc_i18n::Locale::system());
@@ -145,6 +151,7 @@ pub fn run() {
     set_locale(config.language.unwrap_or_default().resolve());
     problems.extend(keymap::install_from(&config));
     app::install_extension_languages(&config);
+    app::remote::hosts::install(&config);
     for problem in &problems {
         eprintln!("winc: {problem}");
     }
@@ -193,17 +200,26 @@ pub fn run() {
             && !args.targets.is_empty()
             && !(args.targets.iter()).any(|t| winc_backend::fs::is_dir(&t.path))
     });
-    if (!args.one_off() || owner.is_some())
-        && !args.new_instance
-        && !bench.silent()
-        && hand_over(&args, &tokens, owner.as_deref().map(Path::new))
-    {
+    let shares = (!args.one_off() || owner.is_some()) && !args.new_instance && !bench.silent();
+    let handoff = shares.then(|| hand_over(&args, &tokens, owner.as_deref().map(Path::new)));
+    if handoff == Some(instance::Handoff::Accepted) {
         std::process::exit(i32::from(failed));
     }
     // 从终端启动时窗口进程转到后台，命令立即返回。
     if !bench.silent() && shell_command::detach(&args, &tokens) {
         std::process::exit(i32::from(failed));
     }
+    // 没有连上任何 winc：几乎同时启动的几个进程中只有一个成为整个应用，其余的等它开始等待后把
+    // 目标交给它（见 `instance::claim`）。
+    let app_lock = match handoff {
+        Some(instance::Handoff::Unreachable) if owner.is_none() => {
+            match instance::claim(|| hand_over(&args, &tokens, None)) {
+                instance::Claim::Forwarded => std::process::exit(i32::from(failed)),
+                instance::Claim::Own(lock) => lock,
+            }
+        }
+        _ => None,
+    };
 
     // 现场不再记着的终端输出在后台删掉；设置中关闭了保存时全部删掉。
     if let Some(dir) = state_path
@@ -311,6 +327,18 @@ pub fn run() {
             let _ = proxy.send_event(Envelope {
                 to: winc::Recipient::Active,
                 event: app::UserEvent::SystemThemeChanged(theme),
+            });
+        });
+    }
+
+    // Linux 上经门户读取桌面的窗口按钮排布（GNOME 的 `button-layout`），同样在建窗口之前开始。
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let proxy = event_loop.create_proxy();
+        gnome::watch(move |controls| {
+            let _ = proxy.send_event(Envelope {
+                to: winc::Recipient::Active,
+                event: app::UserEvent::WindowControlsChanged(controls),
             });
         });
     }
@@ -428,7 +456,7 @@ pub fn run() {
     winc.restore_windows(&others);
     // 指定了 `--new-instance` 的进程不接收之后启动的 winc 交来的目录和文件，这些仍交给原来
     // 运行着的 winc。
-    winc.listen_for_launches(!args.new_instance);
+    winc.listen_for_launches(!args.new_instance, app_lock);
     if let Err(e) = event_loop.run_app(&mut winc) {
         eprintln!("winc: {e}");
         std::process::exit(1);
@@ -546,9 +574,13 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
     }
 }
 
-/// 是否已将要打开的目录和文件交给正在运行的 winc，由该进程切到打开该目录的窗口、新建窗口或
-/// 切到前台。
-fn hand_over(args: &cli::Args, tokens: &instance::LaunchTokens, owner: Option<&Path>) -> bool {
+/// 把要打开的目录和文件交给正在运行的 winc（`owner` 为内置终端所属进程的地址，没有时交给整个
+/// 应用），由该进程切到打开该目录的窗口、新建窗口或切到前台，返回转交的结果。
+fn hand_over(
+    args: &cli::Args,
+    tokens: &instance::LaunchTokens,
+    owner: Option<&Path>,
+) -> instance::Handoff {
     let targets = args.targets.iter().map(|t| cli::Target {
         path: instance::absolute(&t.path),
         ..t.clone()

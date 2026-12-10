@@ -665,7 +665,7 @@ fn draw_result_row(
             let solid = over(p.sidebar_bg, background);
             let cover = Rect::new(left, pill.y, pill.right() - left, pill.h);
             let r = RADIUS_ROW;
-            frame.rect_corners(cover, [0.0, r, r, 0.0], solid, area);
+            frame.rect_clipped(cover, [0.0, r, r, 0.0], solid, area);
             fade(
                 frame,
                 Rect::new(left - COVER_FADE, pill.y, COVER_FADE, pill.h),
@@ -1269,7 +1269,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                     t!("settings-git-combined-diff"),
                     Some(Action::GitToggleCombinedDiff),
                 ),
-                _ if app.editor.active()?.diff.as_deref()?.collapses() => {
+                _ if app.editor.active()?.diff.as_deref()?.shows_folds() => {
                     t!("workspace-tip-expand-unchanged").to_owned()
                 }
                 _ => t!("workspace-tip-collapse-unchanged").to_owned(),

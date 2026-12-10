@@ -368,7 +368,7 @@ impl App {
     /// 在详情里按下鼠标（没按在可以点的东西上）：按在字上开始选字，`count` 为 2（双击）时选中
     /// 这一整行；按在空白处清掉选中。
     pub(in crate::app) fn press_log_text(&mut self, x: f32, y: f32, count: u8) -> bool {
-        self.focus = self.log_focus();
+        self.set_focus(self.log_focus());
         let Some(at) = self.log_text_at(x, y, false) else {
             self.git.log.text_sel = None;
             self.request_redraw();
@@ -436,7 +436,7 @@ impl App {
             return None;
         };
         let path = self.log_file(i)?.path.clone();
-        self.focus = self.log_focus();
+        self.set_focus(self.log_focus());
         self.git.log.file = Some(i);
         Some((i, path))
     }
@@ -453,7 +453,7 @@ impl App {
             MenuCommand::GitOpenFile => {
                 if self.may_be_file(&path) {
                     self.open_path(&path);
-                    self.focus = Focus::Editor;
+                    self.set_focus(Focus::Editor);
                 }
             }
             MenuCommand::FileHistory => self.git_file_history(&path),

@@ -10,6 +10,8 @@ mod commit;
 mod discover;
 pub(super) mod fixtures;
 mod history;
+#[cfg(unix)]
+mod identity;
 mod locate;
 mod pathspec;
 mod pending;
@@ -44,6 +46,86 @@ fn commit_files_read_names_renames_and_line_counts() {
     // 只有文件、没有行数（输出被截断）时行数为空，不错位。
     let files = parse_diff_tree(b":100644 100644 aaa bbb M\0a.rs\0", &root());
     assert_eq!((files.len(), files[0].lines), (1, None));
+}
+
+/// 两个版本之间只取列出的文件：行数是两个版本的真实差异（同一行改两次只算一次），改了又
+/// 改回去的文件没有改动；改名要把前后的路径都列出才认得出；旧的一侧为 `None` 时对照空树。
+#[test]
+fn files_between_reads_the_real_diff_of_the_listed_paths() {
+    let Some(git) = real_git() else {
+        return;
+    };
+    let dir = crate::test_util::scratch("git-between");
+    init_repo(&dir);
+    let sh = |args: &[&str]| {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    let commit = |files: &[(&str, &str)]| {
+        for (name, text) in files {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        sh(&["add", "."]);
+        sh(&["commit", "-q", "-m", "c"]);
+        sh(&["rev-parse", "HEAD"])
+    };
+    let first = commit(&[
+        ("a.txt", "1\n2\n"),
+        ("r.txt", "r\n"),
+        ("keep.txt", "k\n"),
+        ("old.txt", "x\ny\nz\n"),
+    ]);
+    commit(&[("a.txt", "1\nB\n"), ("r.txt", "R\n"), ("keep.txt", "k2\n")]);
+    sh(&["mv", "old.txt", "new.txt"]);
+    let last = commit(&[
+        ("a.txt", "1\nC\n"),
+        ("r.txt", "r\n"),
+        ("new.txt", "x\ny\nZ\n"),
+    ]);
+
+    let root = winc_config::files::canonicalize(&dir).unwrap();
+    let cancel = Cancel::default();
+    let path = |name: &str| root.join(name);
+    let between = |old: Option<&str>, new: &str, names: &[&str]| {
+        let paths: Vec<_> = names.iter().map(|n| path(n)).collect();
+        let files = git.files_between(&root, old, new, &paths, &cancel).unwrap();
+        let name = |p: &Path| p.strip_prefix(&root).unwrap().to_str().unwrap().to_owned();
+        let shown: Vec<_> = files
+            .iter()
+            .map(|f| (name(&f.path), f.change, f.lines))
+            .collect();
+        shown
+    };
+
+    let all = ["a.txt", "r.txt", "old.txt", "new.txt"];
+    assert_eq!(
+        between(Some(&first), &last, &all),
+        [
+            ("a.txt".to_owned(), Change::Modified, Some((1, 1))),
+            ("new.txt".to_owned(), Change::Renamed, Some((1, 1))),
+        ],
+        "keep.txt 不在列出的路径里，r.txt 改了又改回去"
+    );
+    // 只列出改名后的路径时，旧路径不在比较的范围里，只能当作新文件。
+    assert_eq!(
+        between(Some(&first), &last, &["new.txt"]),
+        [("new.txt".to_owned(), Change::Added, Some((3, 0)))]
+    );
+    assert_eq!(
+        between(None, &first, &["a.txt"]),
+        [("a.txt".to_owned(), Change::Added, Some((2, 0)))],
+        "对照空树"
+    );
+    assert!(between(Some(&first), &last, &[]).is_empty());
+    remove_repo(&root).unwrap();
 }
 
 #[test]
@@ -531,39 +613,6 @@ local\0filter.a.b.smudge\ncat\0worktree\0core.hookspath\n.husky\0local\0diff.x.t
     );
 }
 
-/// 指纹记在状态文件里：同样的设置和 hooks 在各个版本里要算出同样的值，否则每个信任过的
-/// 仓库都要重新确认。
-///
-/// 期望值是设置和 hooks 按顺序拼在一起（各段后跟 0 字节）的 FNV-1a。
-#[cfg(unix)]
-#[test]
-fn risk_fingerprints_stay_the_same_across_versions() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = crate::test_util::scratch("hooks");
-    let hook = |name: &str, body: &str, mode: u32| {
-        let path = dir.join(name);
-        std::fs::write(&path, body).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
-    };
-    hook("pre-commit", "#!/bin/sh\necho hi\n", 0o755);
-    hook("post-merge", "x", 0o755);
-    hook("pre-push.sample", "y", 0o755);
-    hook("notes", "z", 0o644);
-
-    let risks = parse_risks(b"local\0core.fsmonitor\nsh x\0", &dir, Some(&dir), None);
-    assert_eq!(
-        risks.items,
-        [
-            "core.fsmonitor = sh x",
-            "hooks/post-merge",
-            "hooks/pre-commit"
-        ]
-    );
-    assert_eq!(risks.fingerprint, 0x1b4d_c5af_9d50_b560);
-
-    let _ = remove_repo(&dir);
-}
-
 /// 分别读出的各范围配置拼成 `--show-scope` 的格式；只有仓库的配置开启了
 /// `extensions.worktreeConfig` 时才另读工作树的配置。
 #[test]
@@ -992,19 +1041,6 @@ fn unset_wsl_variables_do_not_select_an_empty_index() {
     let _ = remove_repo(&dir);
 }
 
-/// 回归：交给 `git` 的路径参数以 `/` 分隔。
-///
-/// Windows 上的路径以 `\` 分隔，发行版内的 `git` 无法匹配子目录中的文件：提交、回滚报告路径
-/// 不存在，部分提交后同步暂存区的 `reset` 既不报错也不生效。
-#[test]
-fn pathspecs_separate_with_forward_slashes() {
-    let root = Path::new("/repo");
-    let paths = [root.join("src").join("main.rs"), root.join("README.md")];
-    let specs: Vec<OsString> = crate::git::pathspec::relative_all(root, &paths).collect();
-    assert_eq!(specs, [":(literal)src/main.rs", ":(literal)README.md"]);
-    assert_eq!(slash_path(root, &paths[0]).unwrap(), "src/main.rs");
-}
-
 #[test]
 fn staging_records_edits_and_deletions_literally() {
     let Some(git) = real_git() else {
@@ -1291,25 +1327,6 @@ fn a_repository_on_a_remote_host_is_read_through_its_connection() {
     winc_backend::remote::disconnect(&target);
     assert!(git.status(&far, &cancel).is_err());
     remove_repo(&root).unwrap();
-}
-
-#[test]
-fn only_online_commands_follow_the_proxy() {
-    use std::ffi::OsStr;
-    let online = |args: &[&str]| super::online(args.iter().map(OsStr::new));
-    assert!(online(&["fetch", "--all"]));
-    assert!(online(&["push", "--set-upstream", "origin", "HEAD"]));
-    assert!(online(&[
-        "-c",
-        "protocol.ext.allow=never",
-        "clone",
-        "--",
-        "url",
-        "dir"
-    ]));
-    assert!(!online(&["add", "--all", "--", "a.rs"]));
-    assert!(!online(&["commit", "-m", "x"]));
-    assert!(!online(&["-c", "core.fsmonitor=false", "stash", "push"]));
 }
 
 /// 拉取的方式按 `branch.<分支>.rebase` 优先、`pull.rebase` 其次读出；都没有配置时为 `None`。

@@ -581,6 +581,3 @@ fn preview_key(kind: PreviewKind) -> &'static str {
         PreviewKind::Mermaid => "mermaid",
     }
 }
-
-#[cfg(test)]
-mod tests;

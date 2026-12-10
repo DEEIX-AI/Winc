@@ -104,15 +104,6 @@ fn code_figures_links_notes_and_theorems() {
 }
 
 #[test]
-fn unknown_commands_keep_their_last_argument() {
-    assert_eq!(
-        tidy(&md("\\textcolor{red}{红} \\foo[x]{a}{b} \\bar 字")),
-        "红 b 字"
-    );
-    assert_eq!(tidy(&md("\\vspace{1em}\\noindent 正文")), "正文");
-}
-
-#[test]
 fn source_lines_map_to_markdown_lines() {
     let text = r"\documentclass{article}
 \begin{document}

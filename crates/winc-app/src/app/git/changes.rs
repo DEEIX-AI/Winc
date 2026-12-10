@@ -718,7 +718,7 @@ impl App {
         let pos = doc.text().line_start(line);
         let visible = self.visible_lines() as f64;
         self.git.changes.popup = None;
-        self.focus = crate::app::Focus::Editor;
+        self.set_focus(crate::app::Focus::Editor);
         if let Some(doc) = self.editor.active_mut() {
             let rows = ruler_rows(doc, &h);
             let (top, bottom) = (rows.start as f64, rows.end.max(rows.start + 1) as f64);

@@ -198,18 +198,19 @@ impl App {
                 // 宽度拖到最小宽度的一半以下时收起侧栏，拖回该阈值以上时重新打开。
                 // 收起时宽度恢复为拖动前的值，之后用 `⌘B` 打开时仍为拖动前的宽度。
                 let width = start_width + x - start_x;
-                if width < MIN_PANEL_WIDTH / 2.0 {
+                let min = self.min_panel_width();
+                if width < min / 2.0 {
                     if self.panels.sidebar.visible {
                         self.panels.sidebar.width = start_width;
                         self.set_sidebar(false);
                         if self.focus_in_sidebar() {
-                            self.focus = Focus::Editor;
+                            self.set_focus(Focus::Editor);
                         }
                     }
                     return;
                 }
-                let max = (self.layout.window.w - 320.0).max(MIN_PANEL_WIDTH);
-                self.panels.sidebar.width = width.clamp(MIN_PANEL_WIDTH, max);
+                let max = (self.layout.window.w - 320.0).max(min);
+                self.panels.sidebar.width = width.clamp(min, max);
                 if self.panels.sidebar.visible {
                     self.relayout();
                     self.request_redraw();
@@ -282,6 +283,9 @@ impl App {
             Drag::PaneDivider { index } => self.drag_pane_divider(index, (x, y)),
             Drag::TerminalSplit { index } => self.drag_terminal_split(index, (x, y)),
             Drag::TerminalGroupSplit { index } => self.drag_terminal_group_split(index, (x, y)),
+            Drag::TerminalListEdge { group, start, size } => {
+                self.drag_terminal_list_edge(group, (start, size), x);
+            }
             Drag::SplitDivider { start, first } => {
                 // 比例按分栏前编辑区的总宽度（上下分栏为总高度）计算，排版时再限制在两边的最小
                 // 尺寸之间。

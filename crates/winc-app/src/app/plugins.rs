@@ -67,7 +67,7 @@ pub(crate) use community::{
 };
 use contributions::Contributions;
 pub(crate) use contributions::PluginCommand;
-pub(in crate::app) use contributions::{Bins, lsp_commands_for};
+pub(in crate::app) use contributions::{Bins, effective_lsp_commands};
 pub(crate) use discover::choice_text;
 pub use docs::PluginDocEvent;
 #[cfg(test)]
@@ -704,7 +704,7 @@ impl App {
                 Setting::PluginSearch
             } else {
                 if self.focus == Focus::PluginSearch {
-                    self.focus = Focus::Settings;
+                    self.set_focus(Focus::Settings);
                 }
                 Setting::PluginsModule
             };

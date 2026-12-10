@@ -73,7 +73,7 @@ impl App {
         if self.settings.selected.page() == crate::layout::SettingsPage::Keys
             && !self.settings_searching()
         {
-            self.focus = Focus::KeySearch;
+            self.set_focus(Focus::KeySearch);
             self.on_key_search_keys(event, base, cmd);
             return;
         }
@@ -84,7 +84,7 @@ impl App {
             _ if cmd && base == "f" => self.focus_settings_search(),
             // 直接打字即开始搜索：焦点移到搜索框，这个字写进去。
             Key::Character(_) if !cmd && !self.pointer.modifiers.control_key() => {
-                self.focus = Focus::SettingsSearch;
+                self.set_focus(Focus::SettingsSearch);
                 self.on_key_field(event, base, cmd);
             }
             _ => {}
@@ -149,7 +149,7 @@ impl App {
                 && !self.settings.plugin_query.text().is_empty()
             {
                 self.settings.plugin_query.set_text("");
-                self.focus = Focus::PluginSearch;
+                self.set_focus(Focus::PluginSearch);
                 self.plugin_search_changed();
                 self.reset_blink();
                 return;

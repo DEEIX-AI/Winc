@@ -11,7 +11,7 @@ impl App {
         self.git.panel.docked
             && !self.git.panel.full
             && self.log_view().is_some_and(|view| {
-                view.query.path.is_some() && view.compare.is_none() && view.anchor.is_none()
+                view.query.path.is_some() && view.compare.is_none() && !view.multi_selected()
             })
     }
 

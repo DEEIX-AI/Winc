@@ -16,9 +16,11 @@ const LINE_MAX: usize = 4096;
 
 /// 没有可转到定义的名字的语言：纯文本、文档、数据和配置格式。接入语言服务器时不受此限。
 const NAMELESS: &[&str] = &[
+    "codeowners",
     "csv",
     "diff",
     "dotenv",
+    "gitattributes",
     "http",
     "ignore",
     "ini",
@@ -26,8 +28,11 @@ const NAMELESS: &[&str] = &[
     "latex",
     "log",
     "markdown",
+    "mdx",
     "mermaid",
+    "nginx",
     "properties",
+    "restructuredtext",
     "svg",
     "text",
     "toml",

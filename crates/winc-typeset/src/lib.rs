@@ -479,6 +479,8 @@ pub enum Item {
         diagram: bool,
         /// 是否为在终端里运行的命令（见 [`runs_in_terminal`]）。
         command: bool,
+        /// 代码在所在顶层块原文中的位置（字节偏移）；没有对照时（HTML 的 `<pre>`）为 `None`。
+        source: Option<u32>,
     },
     /// 表格的范围和单元格。
     ///
@@ -692,6 +694,8 @@ pub struct Cx<'a, 'f> {
     ///
     /// 留白计入列宽分配及横向滚动的显示区域。左侧只用于不缩进的表格。
     pub bleed: (f32, f32),
+    /// 下一个排出的标题前显示的编号（如 `1.2`），排这个标题时取走，不编号时为 `None`。
+    pub heading_number: Option<Box<str>>,
 }
 
 /// 解析之后的改动：解析结果中的原文位置换算为当前文字中的位置（字节偏移）。
@@ -810,15 +814,13 @@ impl Raw {
     /// 按叶子块原文的第一行识别其种类（仅用于非正文的块）。
     pub fn guess(&self) -> RawKind {
         let text = self.block.get(self.leaf.clone()).unwrap_or_default();
+        if let Some(lang) = winc_core::text::fence::language_at(text) {
+            return RawKind::Fenced(text[lang].into());
+        }
         let first = text.split('\n').next().unwrap_or_default();
         let line = first.trim_start_matches(' ');
         if first.len() - line.len() > 3 {
             return RawKind::Plain;
-        }
-        if let Some(info) = ["```", "~~~"].iter().find_map(|f| line.strip_prefix(f)) {
-            let info = info.trim_start_matches(['`', '~']).trim();
-            let lang = info.split_whitespace().next().unwrap_or_default();
-            return RawKind::Fenced(lang.into());
         }
         if line.starts_with("$$") {
             return RawKind::Fenced("latex".into());

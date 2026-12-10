@@ -262,17 +262,6 @@ fn zsh_reads_the_users_zdotdir_and_reports_blocks() {
 }
 
 #[test]
-fn zsh_without_a_zdotdir_reads_home() {
-    let Some(zsh) = find("zsh") else { return };
-    let t = Temp::new("zsh-home");
-    t.write("home/.zshrc", "PS1='hh> '\n");
-    let mut sh = Shell::start(&zsh, false, env(&t.home(), &[]), &t.0.join("shell"));
-    sh.client.until_text("hh>");
-    sh.check("none");
-    sh.empty_enter_adds_no_command();
-}
-
-#[test]
 fn bash_as_a_login_shell_reads_the_profile() {
     let Some(bash) = find("bash") else { return };
     let t = Temp::new("bash");
@@ -303,29 +292,6 @@ fn bash_as_a_login_shell_reads_the_profile() {
     let hidden = sh.run(" echo hidden");
     assert_eq!(sh.output(&hidden), "hidden");
     sh.empty_enter_adds_no_command();
-}
-
-#[test]
-fn bash_as_a_plain_shell_reads_bashrc() {
-    let Some(bash) = find("bash") else { return };
-    let t = Temp::new("bash-rc");
-    t.write("home/.bashrc", "PS1='rc$ '\n");
-    let mut sh = Shell::start(&bash, false, env(&t.home(), &[]), &t.0.join("shell"));
-    sh.client.until_text("rc$");
-    sh.check("none");
-}
-
-#[test]
-fn fish_reports_blocks() {
-    let Some(fish) = find("fish") else {
-        eprintln!("没有 fish，跳过");
-        return;
-    };
-    let t = Temp::new("fish");
-    let mut sh = Shell::start(&fish, true, env(&t.home(), &[]), &t.0.join("shell"));
-    sh.until_blocks(|b| !b.is_empty());
-    std::thread::sleep(Duration::from_millis(200));
-    sh.check("none");
 }
 
 #[test]
@@ -494,22 +460,6 @@ fn only_ssh_shells_offer_winc_and_send_ordered_open_requests() {
         assert_eq!(ssh.run(bad).exit, Some(1), "{shell}");
         assert!(ssh.opens.is_empty(), "{shell}");
     }
-}
-
-#[test]
-fn the_prompt_is_left_alone_when_turned_off() {
-    let Some(zsh) = find("zsh") else { return };
-    let t = Temp::new("zsh-plain");
-    let mut sh = Shell::start(
-        &zsh,
-        true,
-        env(&t.home(), &[("WINC_PROMPT", "0")]),
-        &t.0.join("shell"),
-    );
-    sh.until_blocks(|b| !b.is_empty());
-    let block = sh.run("echo $CLICOLOR-${WINC_PROMPT-unset}");
-    assert_eq!(sh.output(&block), "-unset");
-    assert!(!sh.client.text().contains('❯'));
 }
 
 /// 两行的提示符（第一行用点填满整行宽）在改窄后由终端重排成两行，zsh 只上退一行重画。

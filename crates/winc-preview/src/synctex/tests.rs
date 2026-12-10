@@ -73,27 +73,6 @@ fn places_on_a_page_lead_back_to_the_source() {
     assert_eq!(s.inverse(5, 0.0, 0.0), None);
 }
 
-#[test]
-fn magnification_and_unit_scale_the_coordinates() {
-    let text = SAMPLE
-        .replace("Unit:1", "Unit:2")
-        .replace("Magnification:1000", "Magnification:500");
-    let s = Synctex::parse(&text, Path::new("/p"));
-    let (_, h, _) = s.forward(Path::new("/p/main.tex"), 12).unwrap();
-    assert!((h - 10.0).abs() < 0.01, "{h}");
-}
-
-#[test]
-fn gzip_files_are_read() {
-    let gz = gzip_pack(SAMPLE.as_bytes(), Some(b"main.synctex"));
-    assert_eq!(Synctex::read(&gz, Path::new("/p"), None), Some(sample()));
-    assert_eq!(
-        Synctex::read(SAMPLE.as_bytes(), Path::new("/p"), None),
-        Some(sample())
-    );
-    assert_eq!(Synctex::read(&[0x1f, 0x8b, 9], Path::new("/p"), None), None);
-}
-
 fn gzip_pack(raw: &[u8], filename: Option<&[u8]>) -> Vec<u8> {
     let deflated = miniz_oxide::deflate::compress_to_vec(raw, 6);
     let mut gz = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3];

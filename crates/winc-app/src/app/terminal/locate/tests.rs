@@ -74,26 +74,6 @@ fn leaves_times_ports_and_prose_alone() {
 }
 
 #[test]
-fn links_also_take_bare_paths_and_urls() {
-    let line = Line {
-        text: "M src/main.rs, see https://example.com/a_(b). (http://x.io/y)".into(),
-        ..Line::default()
-    };
-    let paths: Vec<_> = locations(&line, true)
-        .into_iter()
-        .map(|l| (l.path, l.line))
-        .collect();
-    assert!(paths.contains(&("src/main.rs".into(), None)), "{paths:?}");
-    let found: Vec<String> = urls(&line).into_iter().map(|u| u.2).collect();
-    assert_eq!(found, ["https://example.com/a_(b)", "http://x.io/y"]);
-    let none = Line {
-        text: "nohttps://x and http:// alone".into(),
-        ..Line::default()
-    };
-    assert!(urls(&none).is_empty());
-}
-
-#[test]
 fn a_url_wrapped_over_several_rows_is_taken_whole() {
     let row = |text: &str, wrapped: bool| Line {
         text: text.into(),

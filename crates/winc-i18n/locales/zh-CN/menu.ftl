@@ -193,6 +193,7 @@ menu-log-fixup = 修正到此提交…
 menu-log-squash-into = 压缩到此提交…
 menu-log-squash-commits = 压缩提交…
 menu-log-squash-count = 压缩 { $count } 个提交…
+menu-log-compare-commits = 比较这两个提交
 menu-log-drop-commit = 删除提交…
 menu-log-undo-commit = 撤销提交…
 menu-log-push-up-to = 推送此前所有提交…
@@ -276,3 +277,20 @@ menu-recent-rename = 重命名…
 
 menu-customize-snippet = 自定义此片段
 menu-customize-snippet-project = 自定义到项目
+## 块把手菜单
+
+menu-md-block-copy = 复制
+menu-md-block-cut = 剪切
+menu-md-block-paste = 粘贴
+menu-md-block-delete = 删除
+menu-md-block-move-up = 上移
+menu-md-block-move-down = 下移
+menu-md-block-insert-above = 在上方插入块
+menu-md-block-insert-below = 在下方插入块
+menu-md-block-paragraph = 正文
+menu-md-block-callout = 转换为提示块
+menu-md-block-callout-note = 说明
+menu-md-block-callout-tip = 技巧
+menu-md-block-callout-important = 重要
+menu-md-block-callout-warning = 警告
+menu-md-block-callout-caution = 注意

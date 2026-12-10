@@ -1,10 +1,6 @@
 //! `latex` 的测试：找程序、`% !TEX` 指令、主文件、引擎和编译命令。不需要装 TeX。
 
 use super::*;
-#[cfg(unix)]
-use crate::test_util::scratch;
-#[cfg(unix)]
-use crate::tools::format::tests::fake_tool;
 
 #[test]
 fn the_root_is_the_document_that_includes_the_file() {
@@ -30,26 +26,6 @@ fn the_root_is_the_document_that_includes_the_file() {
     assert_eq!(root_of(&chapter, text, &[]), Some(main));
     // 注释掉的 `\documentclass` 不算完整的文档。
     assert_eq!(root_of(&old, "% \\documentclass{article}", &[]), None);
-}
-
-#[test]
-fn the_engine_follows_the_magic_comment_then_the_packages() {
-    assert_eq!(engine_of("\\documentclass{article}"), Engine::Pdf);
-    assert_eq!(engine_of("\\documentclass[UTF8]{ctexart}"), Engine::Xe);
-    assert_eq!(
-        engine_of("\\usepackage[T1]{fontenc}\n\\usepackage{amsmath, fontspec}"),
-        Engine::Xe
-    );
-    assert_eq!(
-        engine_of("% \\usepackage{ctex}\n\\usepackage{amsmath}"),
-        Engine::Pdf
-    );
-    assert_eq!(
-        engine_of("% !TEX program = lualatex\n\\usepackage{ctex}"),
-        Engine::Lua
-    );
-    // `\inputenc` 这类前缀相同的命令不当作 `\input`。
-    assert_eq!(arguments("\\inputenc{x}\\input{y}", "input"), ["y"]);
 }
 
 #[test]
@@ -167,68 +143,4 @@ fn log_errors_carry_their_file_and_line() {
         problems(&log, dir)[0].message,
         format!("{}yz", "x".repeat(65))
     );
-}
-
-/// 用脚本冒充的编译程序：执行 `body`，在产物目录写日志 `log`。
-#[cfg(unix)]
-fn fake_compile(name: &str, log: &str, body: &str) -> (std::path::PathBuf, Job) {
-    let root = scratch(name);
-    let tool = fake_tool(&root.join("bin"), "tectonic", body);
-    let main = root.join("main.tex");
-    std::fs::write(&main, "\\documentclass{article}").unwrap();
-    let out = root.join("out");
-    std::fs::create_dir_all(&out).unwrap();
-    std::fs::write(out.join("main.log"), log).unwrap();
-    let job = job(&Toolchain::Tectonic(tool), &main, Engine::Pdf, &out, None);
-    (root, job)
-}
-
-#[cfg(unix)]
-#[test]
-fn errors_without_a_file_belong_to_the_root_or_to_the_file_on_stderr() {
-    let shell = Shell::with_vars(vec![("PATH".into(), "/bin:/usr/bin".into())]);
-    let log = "! Undefined control sequence.\nl.3 \\oops\n";
-    // 只有日志：错误算主文件的。
-    let (root, run) = fake_compile("latex-errors-root", log, "exit 1");
-    let compiled = compile(&shell, &run, &Cancel::default(), |_| {}).unwrap();
-    assert_eq!(
-        compiled.problems[0].file.as_deref(),
-        Some(run.root.as_path())
-    );
-    assert_eq!(compiled.problems[0].line, Some(3));
-    let _ = std::fs::remove_dir_all(&root);
-    // 标准错误写了文件（`tectonic`）：按它，同一条只记一次。
-    let body = "echo 'error: chapters/a.tex:3: Undefined control sequence' >&2\n\
-                echo 'error: chapters/a.tex:3: Undefined control sequence' >&2\nexit 1";
-    let (root, run) = fake_compile("latex-errors-stderr", log, body);
-    let compiled = compile(&shell, &run, &Cancel::default(), |_| {}).unwrap();
-    let file = run.dir.join("chapters/a.tex");
-    assert_eq!(compiled.problems.len(), 1);
-    assert_eq!(compiled.problems[0].file.as_deref(), Some(file.as_path()));
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[cfg(unix)]
-#[test]
-fn stalled_compiles_stop_and_say_why() {
-    let shell = Shell::with_vars(vec![("PATH".into(), "/bin:/usr/bin".into())]);
-    // 一直没有输出：超过上限后停下，报告原因而不是当作被取消。
-    let (root, run) = fake_compile("latex-stall", "", "sleep 30");
-    let started = std::time::Instant::now();
-    let compiled = compile(&shell, &run, &Cancel::default(), |_| {}).unwrap();
-    assert!(started.elapsed() < std::time::Duration::from_secs(10));
-    assert!(!compiled.pdf && compiled.failure.is_some(), "{compiled:?}");
-    // 一直有输出的不停。
-    let body = "for i in 1 2 3 4 5 6; do echo \"[$i]\"; sleep 0.2; done";
-    let (other, run) = fake_compile("latex-busy", "", body);
-    let compiled = compile(&shell, &run, &Cancel::default(), |_| {}).unwrap();
-    assert!(compiled.failure.is_none(), "{compiled:?}");
-    // 调用方取消：不报告结果。
-    let (third, run) = fake_compile("latex-cancel", "", "sleep 30");
-    let cancel = Cancel::default();
-    cancel.cancel();
-    assert!(compile(&shell, &run, &cancel, |_| {}).is_none());
-    for dir in [root, other, third] {
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

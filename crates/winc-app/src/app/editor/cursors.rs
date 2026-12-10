@@ -122,7 +122,7 @@ impl App {
             let count = winc_editor::MAX_MATCHES;
             self.flash(t!("editor-too-many-matches", count = count));
         }
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.cursors_changed();
         true
     }

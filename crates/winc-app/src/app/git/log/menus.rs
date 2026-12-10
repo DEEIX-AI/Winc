@@ -69,14 +69,14 @@ impl App {
         else {
             return None;
         };
-        self.focus = self.log_focus();
+        self.set_focus(self.log_focus());
         self.select_log_row(row);
         let view = self.log_view()?;
         Some(view.commits.get(row)?.oid.clone())
     }
 
-    /// 右键点在日志里选中的一段提交上：返回这一段的提交号，新的在前；点在这一段以外时返回
-    /// `None`（由 [`Self::log_context_target`] 改选被点击的提交）。
+    /// 右键点在日志里选中的一段或几个提交上：返回它们的提交号，新的在前；点在选中的提交以外
+    /// 时返回 `None`（由 [`Self::log_context_target`] 改选被点击的提交）。
     pub(in crate::app) fn log_range_context_target(
         &mut self,
         x: f32,
@@ -91,27 +91,27 @@ impl App {
             return None;
         };
         let view = self.log_view()?;
-        let (top, bottom) = view
-            .selected_range()
-            .filter(|(a, b)| (*a..=*b).contains(&row))?;
-        let oids = view.commits[top..=bottom]
-            .iter()
-            .map(|c| c.oid.clone())
-            .collect();
-        self.focus = self.log_focus();
+        let rows = view.selected_rows();
+        if rows.len() < 2 || !rows.contains(&row) {
+            return None;
+        }
+        let oids = rows.iter().map(|&i| view.commits[i].oid.clone()).collect();
+        self.set_focus(self.log_focus());
         Some(oids)
     }
 
-    /// 选中的一段提交 `oids` 能否压缩：没有别的 Git 操作在进行，日志与提交视图是同一个仓库，
-    /// 而且都在当前分支上。是否在当前分支上连续，读出变基范围时再查（见
-    /// [`App::start_squash_commits`]）。
+    /// 选中的提交 `oids` 能否压缩：它们在日志里连成一段（`⌘` 单击选中的不相连的几个提交不能），
+    /// 没有别的 Git 操作在进行，日志与提交视图是同一个仓库，而且都在当前分支上。是否在当前
+    /// 分支上连续，读出变基范围时再查（见 [`App::start_squash_commits`]）。
     pub(in crate::app) fn log_commits_squashable(&self, oids: &[String]) -> bool {
         let Some(view) = self.log_view() else {
             return false;
         };
         let actions = self.log_commit_actions(oids.first().map_or("", String::as_str), true);
         let same = self.active_log_root() == self.git.root.as_deref();
-        actions.enabled && same && oids.iter().all(|oid| view.on_head(oid) != Some(false))
+        let contiguous = view.marked.is_empty();
+        let on_head = oids.iter().all(|oid| view.on_head(oid) != Some(false));
+        actions.enabled && same && contiguous && on_head
     }
 
     /// 提交号是 `oid` 的提交：`in_log` 时在显示着的日志里找，否则在提交视图的提交历史里找。

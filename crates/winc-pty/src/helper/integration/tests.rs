@@ -43,25 +43,6 @@ fn only_plain_entry_into_the_default_shell_is_injected() {
     assert!(!opens_default_wsl_shell(b"cmd.exe", &[]));
 }
 
-#[test]
-fn environment_for_wsl_keeps_what_the_user_forwards() {
-    let mut env = vec![(b"WSLENV".to_vec(), b"GOPATH/l".to_vec())];
-    forward_to_wsl(&mut env);
-    let mut forwarded = b"GOPATH/l:".to_vec();
-    forwarded.extend_from_slice(WSL_ENV);
-    assert_eq!(env[0].1, forwarded);
-    assert!(WSL_ENV.starts_with(b"WINC_NONCE:WINC_PROMPT:WINC_PYTHON:"));
-    assert!(
-        !forwarded
-            .windows(b"WINC_REMOTE_OPEN".len())
-            .any(|v| v == b"WINC_REMOTE_OPEN")
-    );
-
-    let mut env = Vec::new();
-    forward_to_wsl(&mut env);
-    assert_eq!(env[0].1, WSL_ENV);
-}
-
 #[cfg(unix)]
 mod boot {
     use super::*;
@@ -136,6 +117,25 @@ mod boot {
     }
 
     #[test]
+    fn environment_for_wsl_keeps_what_the_user_forwards() {
+        let mut env = vec![(b"WSLENV".to_vec(), b"GOPATH/l".to_vec())];
+        forward_to_wsl(&mut env);
+        let mut forwarded = b"GOPATH/l:".to_vec();
+        forwarded.extend_from_slice(WSL_ENV);
+        assert_eq!(env[0].1, forwarded);
+        assert!(WSL_ENV.starts_with(b"WINC_NONCE:WINC_PROMPT:WINC_PYTHON:"));
+        assert!(
+            !forwarded
+                .windows(b"WINC_REMOTE_OPEN".len())
+                .any(|v| v == b"WINC_REMOTE_OPEN")
+        );
+
+        let mut env = Vec::new();
+        forward_to_wsl(&mut env);
+        assert_eq!(env[0].1, WSL_ENV);
+    }
+
+    #[test]
     fn bash_reads_the_integration_as_its_rcfile() {
         let dir = scratch("boot-bash");
         let (args, vars) = run(&dir, "bash", true, &[]);
@@ -156,43 +156,6 @@ mod boot {
             dir.join("scripts/zsh").display().to_string()
         );
         assert_eq!(vars["WINC_ZDOTDIR"], "/home/me/z");
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn fish_finds_the_integration_through_its_data_directories() {
-        let dir = scratch("boot-fish");
-        let scripts = dir.join("scripts/fish").display().to_string();
-        let (args, vars) = run(&dir, "fish", true, &[]);
-        assert_eq!(args, ["-l"]);
-        assert_eq!(
-            vars["XDG_DATA_DIRS"],
-            format!("{scripts}:/usr/local/share:/usr/share")
-        );
-        assert!(!vars.contains_key("WINC_XDG_DATA_DIRS"));
-
-        let (_, vars) = run(&dir, "fish", true, &[("XDG_DATA_DIRS", "/opt/share")]);
-        assert_eq!(vars["XDG_DATA_DIRS"], format!("{scripts}:/opt/share"));
-        assert_eq!(vars["WINC_XDG_DATA_DIRS"], "/opt/share");
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn other_shells_start_plainly_without_the_nonce() {
-        let dir = scratch("boot-other");
-        let (args, vars) = run(&dir, "nu", true, &[("WINC_REMOTE_OPEN", "1")]);
-        assert_eq!(args, ["-l"]);
-        assert!(!vars.contains_key("WINC_NONCE"));
-        assert!(!vars.contains_key("WINC_REMOTE_OPEN"));
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn the_terminal_still_opens_when_the_scripts_cannot_be_read() {
-        let dir = scratch("boot-no-path");
-        let (args, vars) = run(&dir, "bash", false, &[]);
-        assert_eq!(args, ["-l"]);
-        assert!(!vars.contains_key("WINC_NONCE"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

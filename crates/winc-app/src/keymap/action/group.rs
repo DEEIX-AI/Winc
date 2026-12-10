@@ -12,6 +12,7 @@ impl Action {
             | GoToSymbol
             | GoToLine
             | GoToDefinition
+            | GoToImplementation
             | OpenLink
             | FindReferences
             | GoBack
@@ -36,6 +37,7 @@ impl Action {
             | SaveProjectAs
             | RemoteConnect
             | RemoteDisconnect
+            | RemoteForwardPort
             | Save
             | SaveWithoutFormatting
             | SaveAs
@@ -85,6 +87,7 @@ impl Action {
             | Paste
             | SelectAll
             | ToggleComment
+            | ToggleBlockComment
             | MarkdownBold
             | MarkdownItalic
             | MarkdownCode
@@ -120,6 +123,10 @@ impl Action {
             | CursorEnd
             | CursorLineStart
             | CursorLineEnd
+            | CursorParagraphUp
+            | CursorParagraphDown
+            | SelectParagraphUp
+            | SelectParagraphDown
             | DeleteLeft
             | DeleteRight
             | DeleteAllRight
@@ -431,12 +438,15 @@ impl Action {
             | Action::NextError
             | Action::PreviousError
             | Action::SendToTerminal => Some(Module::Terminal),
-            Action::RemoteConnect | Action::RemoteDisconnect => Some(Module::Remote),
+            Action::RemoteConnect | Action::RemoteDisconnect | Action::RemoteForwardPort => {
+                Some(Module::Remote)
+            }
             Action::InsertSnippet
             | Action::NewPlugin
             | Action::EditSnippets
             | Action::EditProjectSnippets => Some(Module::Plugins),
-            Action::LspStart
+            Action::GoToImplementation
+            | Action::LspStart
             | Action::LspStop
             | Action::LspRestart
             | Action::LspNextProblem

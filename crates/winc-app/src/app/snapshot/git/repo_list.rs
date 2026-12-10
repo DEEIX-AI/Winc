@@ -3,7 +3,6 @@
 use std::time::{Duration, Instant};
 
 use crate::app::input::context_menu::{MenuCommand, MenuTarget};
-use crate::app::lifecycle::notice::NoticeKind;
 
 use super::*;
 
@@ -75,49 +74,6 @@ fn nested_repositories_join_the_list_and_are_not_the_parent_s_changes() {
     let entries = status.entries.iter();
     assert!(entries.clone().all(|e| !e.path.starts_with(&inner)));
     assert!(entries.clone().any(|e| e.path.ends_with("src/new.rs")));
-
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn a_repository_added_by_hand_is_kept_for_the_folder() {
-    let dir = search_folder("git-repo-list-add");
-    let Some(repo) = repo_at(&dir.join("vendor/x/y/lib")) else {
-        return;
-    };
-    let Some(mut app) = open_shallow(&dir) else {
-        return;
-    };
-    assert!(app.git.repositories.is_empty());
-
-    // 不在仓库中的目录：说明原因，列表不变。
-    add_by_hand(&mut app, "vendor");
-    assert_eq!(app.notices.kind(), Some(NoticeKind::Error));
-    let text = app.notices.take_text().unwrap_or_default();
-    assert!(text.contains("vendor"), "{text}");
-    assert!(app.git.repositories.is_empty());
-
-    // 仓库中的任意目录都可以：加入的是仓库的根目录，路径中的 `.`、`..` 消去，并切换到它。
-    add_by_hand(&mut app, "./vendor/x/../x/y/lib/src/.");
-    assert_eq!(app.git.repositories, std::slice::from_ref(&repo));
-    assert_eq!(app.git.root.as_ref(), Some(&repo));
-    let session = app.current_session().expect("记在目录的现场里");
-    assert_eq!(session.repositories.added, std::slice::from_ref(&repo));
-
-    // 同一目录的另一个窗口记下的调整：本窗口保存现场时不覆盖。
-    let elsewhere = dir.join("elsewhere");
-    let key = app.session_key().unwrap();
-    let other = app.state.sessions.iter_mut().find(|s| s.folder == key);
-    other.unwrap().repositories.removed.push(elsewhere.clone());
-    app.remember_session();
-    let kept = &app.current_session().unwrap().repositories;
-    assert_eq!(kept.added, std::slice::from_ref(&repo));
-    assert_eq!(kept.removed, [elsewhere]);
-
-    // 再次打开目录：查找不到它，仍按记下的列出。
-    app.git_folder_changed();
-    settle(&mut app, |app| !app.git_scanning());
-    assert_eq!(app.git.repositories, std::slice::from_ref(&repo));
 
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -115,7 +115,7 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     // 分为两栏：左侧用分组的底色，右侧用编辑区底色，中间不绘制分隔线。阴影和细边另行绘制。
     frame.rounded(layout.card, RADIUS_CARD, p.editor_bg);
     let r = RADIUS_CARD;
-    frame.rect_corners(layout.nav, [r, 0.0, 0.0, r], p.group_bg, layout.card);
+    frame.rect_clipped(layout.nav, [r, 0.0, 0.0, r], p.group_bg, layout.card);
 
     let search_caret = draw_search(app, frame, layout);
     frame.within(layout.nav_body, |frame| draw_nav(app, frame, layout));
@@ -247,9 +247,15 @@ fn draw_nav_row(
 fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let p = &*app.palette;
     let header = layout.header;
-    let x = header.x + SETTINGS_PAD;
-    let title = t!("settings-title");
-    let x = ui_text(frame, app, x, header, title, p.text_muted, header);
+    let x = ui_text(
+        frame,
+        app,
+        header.x + SETTINGS_PAD,
+        header,
+        t!("settings-title"),
+        p.text_muted,
+        header,
+    );
     let arrow = (x + 10.0, header.y + header.h / 2.0);
     icons::chevron(frame, arrow, 6.5, Direction::Right, p.text_dim, header);
     let page = if layout.searching {
@@ -537,6 +543,7 @@ fn draw_row(
                     Some(shell) => (shell.name, false),
                     None => (t!("settings-terminal-shell-default").to_owned(), false),
                 },
+                None if row.setting == Setting::HostShell => (app.host_shell_text(), false),
                 None => (t!("format-tool-auto").to_owned(), false),
             };
             let hovered = app.settings.hover == Some(SettingsPart::Field(row.setting));
@@ -973,12 +980,21 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
             (None, t!("settings-command-placeholder"))
         }
         Setting::LspCommand(..) => (None, t!("settings-lsp-command-placeholder")),
-        Setting::TerminalShell => (None, t!("settings-terminal-shell-placeholder")),
+        Setting::TerminalShell | Setting::HostShell => {
+            (None, t!("settings-terminal-shell-placeholder"))
+        }
+        Setting::HostServerDir => (app.host_value(row.setting), "~/.winc-server"),
+        Setting::HostEnv(_) => (app.host_value(row.setting), ""),
+        Setting::AddHostEnv => (None, t!("settings-host-env-placeholder")),
         Setting::Proxy => (None, t!("settings-proxy-placeholder")),
         Setting::AiHeader(name) => (app.config.ai_headers.get(name).cloned(), ""),
         Setting::AddAiHeader => (None, t!("settings-ai-header-placeholder")),
         Setting::GitPath => (app.config.git_path.clone(), t!("settings-git-path-auto")),
         Setting::LatexPath => (app.config.latex_path.clone(), latex_auto.as_str()),
+        Setting::TerminalStartFolder => (
+            app.config.terminal_start_folder.clone(),
+            t!("settings-terminal-start-folder-default"),
+        ),
         Setting::MarkdownImageFolder => (
             app.config.markdown_image_folder.clone(),
             t!("settings-markdown-image-folder-default"),

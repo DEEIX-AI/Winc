@@ -9,9 +9,9 @@ request needs before it can be merged.
 - Every pull request resolves an issue. If there is none yet, open one first; for a larger change,
   such as a new feature, a new module, or a change to the rendering pipeline, discuss it there
   before writing code.
-- Report security problems privately as described in [SECURITY.md](SECURITY.md), not in a public
+- Report security problems privately as described in [SECURITY.md](https://github.com/DEEIX-AI/Winc/blob/HEAD/.github/SECURITY.md), not in a public
   issue.
-- Read and sign the [Contributor License Agreement](CLA.md). On your first pull request, a bot asks
+- Read and sign the [Contributor License Agreement](https://github.com/DEEIX-AI/Winc/blob/HEAD/.github/CLA.md). On your first pull request, a bot asks
   you to sign it by commenting on the pull request.
 
 ## Issues
@@ -84,7 +84,7 @@ include the results in the pull request.
   changes with before and after screenshots in the pull request rather than tests for colors,
   animations, or layout details.
 - Follow the structure of the surrounding code: put logic in the crate that owns it (see the crate
-  table in the [README](../README.md)), and keep platform-specific code behind the existing platform
+  table in the [README](https://github.com/DEEIX-AI/Winc/blob/HEAD/README.md)), and keep platform-specific code behind the existing platform
   modules.
 - Avoid new dependencies unless they are clearly needed. winc keeps its binary small and its startup
   fast, so every dependency is weighed against that.
@@ -146,5 +146,5 @@ it when it is ready; it is closed again if it stays a draft for another 7 days.
 
 ## License
 
-By contributing, you agree to the [Contributor License Agreement](CLA.md), and your contributions
-are licensed under the [GNU General Public License, version 3 or later](../LICENSE).
+By contributing, you agree to the [Contributor License Agreement](https://github.com/DEEIX-AI/Winc/blob/HEAD/.github/CLA.md), and your contributions
+are licensed under the [GNU General Public License, version 3 or later](https://github.com/DEEIX-AI/Winc/blob/HEAD/LICENSE).

@@ -148,9 +148,9 @@ pub struct SearchDialog {
     /// 列出的不是查找结果，而是从位置浮窗放进面板的书签、用法或定义（见
     /// [`App::pin_places`]）；再次查找时换回查找结果。
     pub(crate) pinned: Option<PlacesKind>,
-    /// 列出的是书签时，书签所在的文档、列出时文档的版本号和书签所在的行：文档修改或书签增删后
-    /// 重新列出（见 [`App::refresh_pinned_bookmarks`]）。
-    pinned_bookmarks: Option<(DocumentId, u64, Vec<usize>)>,
+    /// 列出的是书签时，排在最前的文档和列出时书签的摘要：书签增删或文档修改后重新列出（见
+    /// [`App::refresh_pinned_bookmarks`]）。
+    pinned_bookmarks: Option<PinnedBookmarks>,
     /// 放进面板的各种条目，每种一个标签，按放进来的先后排列。正在列出的一种的条目在上面各字段中，
     /// 它在这里的一项存着换下来的查找结果的列表；切换时互换（见 [`Listed`]）。
     pins: Vec<(PlacesKind, Listed)>,
@@ -169,7 +169,7 @@ pub struct SearchDialog {
 /// 面板里的一个结果标签：`None` 是「搜索」标签，其余是放进来的某一种条目。
 pub(crate) type ResultTab = Option<PlacesKind>;
 
-/// 一份列表：条目、选中项、滚动量，以及列出书签时书签所在的文档（见
+/// 一份列表：条目、选中项、滚动量，以及列出书签时排在最前的文档和书签的摘要（见
 /// [`SearchDialog::pinned_bookmarks`]）。
 #[derive(Default)]
 struct Listed {
@@ -178,7 +178,15 @@ struct Listed {
     lens: Vec<usize>,
     selected: usize,
     scroll: f32,
-    bookmarks: Option<(DocumentId, u64, Vec<usize>)>,
+    bookmarks: Option<PinnedBookmarks>,
+}
+
+/// 辅助栏列出的书签：哪个文档的书签排在最前（见 [`App::bookmark_places`]），以及列出时整个
+/// 工作区书签的摘要（见 [`App::bookmarks_digest`]）。摘要为 `None` 时下次唤醒就重新列出。
+#[derive(Clone, Copy)]
+struct PinnedBookmarks {
+    first: Option<DocumentId>,
+    digest: Option<u64>,
 }
 
 impl SearchDialog {
@@ -316,7 +324,7 @@ impl App {
             });
         d.query.select_all();
         d.vim_normal = false;
-        self.focus = Focus::SearchDialog;
+        self.set_focus(Focus::SearchDialog);
         self.list_results();
         let d = &self.search_dialog;
         if changed || d.engine.query().is_none() {
@@ -350,7 +358,7 @@ impl App {
         self.search_dialog.open = false;
         self.search_dialog.query.remember();
         if matches!(self.focus, Focus::SearchDialog | Focus::SearchMask) {
-            self.focus = Focus::Editor;
+            self.set_focus(Focus::Editor);
         }
         self.request_redraw();
     }
@@ -493,12 +501,8 @@ impl App {
         };
         let (path, line, col) = (place.path.clone(), place.line, place.col.unwrap_or(0));
         let len = d.lens.get(d.selected).copied().unwrap_or(0);
-        // 书签按文档切换：未命名的文档没有路径。
-        if let Some((id, ..)) = d.pinned_bookmarks
-            && let Some(index) = self.editor.index_of(id)
-        {
-            self.activate_tab(index);
-            return self.jump_to(line, col, len);
+        if let Some(pinned) = d.pinned_bookmarks {
+            return self.open_bookmark(pinned.first, &path, line);
         }
         if self.search_dialog.open {
             self.close_search_dialog();
@@ -540,7 +544,7 @@ impl App {
         }
         self.reveal_aux_panel(dock);
         self.search_dialog.in_panel = true;
-        self.focus = Focus::SearchDock;
+        self.set_focus(Focus::SearchDock);
         self.relayout();
         let selected = self.search_dialog.selected;
         self.search_dialog_select(selected);
@@ -557,11 +561,11 @@ impl App {
             return;
         };
         let kind = places.kind;
-        let bookmarks = (kind == PlacesKind::Bookmarks)
-            .then_some(self.overlays.picker.doc)
-            .flatten()
-            .and_then(|id| self.editor.document(id))
-            .map(|doc| (doc.id, doc.revision, doc.bookmark_lines().to_vec()));
+        // 浮窗中的书签按打开浮窗时的当前文档排列。
+        let bookmarks = (kind == PlacesKind::Bookmarks).then(|| PinnedBookmarks {
+            first: self.overlays.picker.doc,
+            digest: Some(self.bookmarks_digest()),
+        });
         self.close_picker();
         let list = Listed {
             // 用法和定义标出名字；书签没有标记，预览中只铺选中行的底色。
@@ -583,20 +587,22 @@ impl App {
         self.reveal_result_tab();
     }
 
-    /// 辅助栏列出的是书签时，书签所在的文档修改或书签增删后重新列出：行号随修改移动，选中项
-    /// 超出范围时停在最后一条。没有变化时不做任何事，每次唤醒时调用。
+    /// 辅助栏列出的是书签时，工作区中的书签增删、有书签的文档修改，或文件打开、关闭之后重新
+    /// 列出：行号随修改移动，选中项超出范围时停在最后一条。没有变化时不做任何事，每次唤醒时
+    /// 调用。
     fn refresh_pinned_bookmarks(&mut self) {
-        let Some((id, revision, lines)) = &self.search_dialog.pinned_bookmarks else {
+        let Some(pinned) = self.search_dialog.pinned_bookmarks else {
             return;
         };
-        let Some(doc) = self.editor.document(*id) else {
-            return;
-        };
-        if doc.revision == *revision && doc.bookmark_lines() == lines.as_slice() {
+        let digest = self.bookmarks_digest();
+        if pinned.digest == Some(digest) {
             return;
         }
-        let items = crate::app::editor::bookmarks::bookmark_places(doc);
-        let now = (doc.id, doc.revision, doc.bookmark_lines().to_vec());
+        let items = self.bookmark_places(pinned.first);
+        let now = PinnedBookmarks {
+            digest: Some(digest),
+            ..pinned
+        };
         let d = &mut self.search_dialog;
         d.lens = vec![0; items.len()];
         d.hits = (0..items.len()).collect();
@@ -690,7 +696,7 @@ impl App {
         }
         if shown || !self.has_aux_tabs_in(dock) {
             if self.focus_in_docked_search() {
-                self.focus = Focus::Editor;
+                self.set_focus(Focus::Editor);
             }
             if !self.terminal.dock_has_tabs(dock) && !self.has_aux_tabs_in(dock) {
                 self.set_dock_open(dock, false);
@@ -796,7 +802,7 @@ impl App {
                 if self.search_dialog.open {
                     self.close_search_dialog();
                 }
-                self.focus = Focus::SearchDialog;
+                self.set_focus(Focus::SearchDialog);
                 self.click_field(x, y);
                 return self.request_redraw();
             }
@@ -806,14 +812,14 @@ impl App {
                 return;
             }
             DialogPart::Row(i) => {
-                self.focus = Focus::SearchDock;
+                self.set_focus(Focus::SearchDock);
                 let double = self.click_count(x, y) == 2;
                 self.search_dialog_select(i);
                 if double {
                     self.search_dialog_accept();
                 }
             }
-            _ => self.focus = Focus::SearchDock,
+            _ => self.set_focus(Focus::SearchDock),
         }
         self.request_redraw();
     }
@@ -1085,11 +1091,12 @@ impl App {
         let d = &mut self.search_dialog;
         d.mask_on ^= true;
         let filtered = !d.mask.text().is_empty();
-        self.focus = if d.mask_on {
+        let focus = if d.mask_on {
             Focus::SearchMask
         } else {
             Focus::SearchDialog
         };
+        self.set_focus(focus);
         self.reset_blink();
         if filtered {
             self.search_dialog_changed(true);
@@ -1123,18 +1130,18 @@ impl App {
                 let double = self.click_count(x, y) == 2;
                 self.search_dialog_select(i);
                 if double {
-                    self.focus = Focus::SearchDialog;
+                    self.set_focus(Focus::SearchDialog);
                     return self.search_dialog_accept();
                 }
             }
             DialogPart::Query => {
                 self.search_dialog.vim_normal = false;
-                self.focus = Focus::SearchDialog;
+                self.set_focus(Focus::SearchDialog);
                 self.click_field(x, y);
             }
             DialogPart::Mask => {
                 self.search_dialog.vim_normal = false;
-                self.focus = Focus::SearchMask;
+                self.set_focus(Focus::SearchMask);
                 self.click_field(x, y);
                 return self.request_redraw();
             }
@@ -1151,7 +1158,7 @@ impl App {
         }
         // 焦点已在查询或文件掩码中时留在原处。
         if !matches!(self.focus, Focus::SearchDialog | Focus::SearchMask) {
-            self.focus = Focus::SearchDialog;
+            self.set_focus(Focus::SearchDialog);
         }
         self.reset_blink();
         self.request_redraw();
@@ -1195,11 +1202,13 @@ impl App {
         let d = &self.search_dialog;
         let place = d.places.as_ref()?.items.get(d.selected)?;
         let key = (place.path.clone(), place.line);
-        let bookmarks = d.pinned_bookmarks.as_ref().map(|(id, ..)| *id);
+        // 路径为空的书签属于排在最前的未命名文档。
+        let untitled = (d.pinned_bookmarks)
+            .filter(|_| key.0.as_os_str().is_empty())
+            .map(|pinned| pinned.first);
         let count = self.search_dialog_preview_lines();
-        // 列出的是书签时按书签所在的文档取：未命名的文档没有路径。
-        let open = match bookmarks {
-            Some(id) => self.editor.document_mut(id),
+        let open = match untitled {
+            Some(first) => Some(first.and_then(|id| self.editor.document_mut(id))?),
             None => {
                 (self.editor.documents.iter_mut()).find(|doc| doc.path.as_ref() == Some(&key.0))
             }

@@ -262,6 +262,10 @@ pub(in crate::view) fn draw_title(
     let (title, kind) = match places.kind {
         PlacesKind::Usages => (places.name.as_str(), t!("editor-places-usages-suffix")),
         PlacesKind::Definitions => (places.name.as_str(), t!("editor-places-definitions-suffix")),
+        PlacesKind::Implementations => {
+            let kind = t!("editor-places-implementations-suffix");
+            (places.name.as_str(), kind)
+        }
         PlacesKind::Bookmarks => (t!("editor-places-bookmarks"), ""),
         PlacesKind::Search => (places.name.as_str(), ""),
     };
@@ -288,10 +292,9 @@ pub(in crate::view) fn draw_rows(
         .filter_map(|i| Some((i, view.places.items.get(*view.hits.get(i)?)?)))
         .collect();
 
-    // 书签都在同一个文件里，只显示行号；其余显示文件名和行号。各行的代码从同一列开始，
-    // 这一列按全部条目中最宽的「文件名 + 行号」定（如果只看可见行，滚动时这一列会左右跳），
-    // 最多占整行的 `LABEL_SHARE`。条目和字号不变时只量一次（`Places::widest_label`）。
-    let bookmarks = view.places.kind == PlacesKind::Bookmarks;
+    // 各行显示文件名和行号。各行的代码从同一列开始，这一列按全部条目中最宽的「文件名 + 行号」
+    // 定（如果只看可见行，滚动时这一列会左右跳），最多占整行的 `LABEL_SHARE`。条目和字号不变时
+    // 只量一次（`Places::widest_label`）。
     // 行号写进同一个缓冲区，不必每条分配一个字符串。
     let mut number = String::new();
     let line_of = |number: &mut String, place: &Place| {
@@ -301,7 +304,7 @@ pub(in crate::view) fn draw_rows(
     let sizes = (app.fonts.ui, app.fonts.ui_small);
     let widest = view.places.widest_label(sizes, |items| {
         items.iter().fold(0.0, |widest: f32, place| {
-            let name = if bookmarks { "" } else { file_name(place) };
+            let name = file_name(place);
             let name_w = frame.measure(Font::ui(app.fonts.ui), name);
             let gap = if name.is_empty() { 0.0 } else { 6.0 };
             line_of(&mut number, place);
@@ -326,7 +329,7 @@ pub(in crate::view) fn draw_rows(
         draw_file_icon(frame, p, icon, file_name(place), clip);
 
         // 文件名平时用次要色，选中的那一行用正文色。
-        let name = if bookmarks { "" } else { file_name(place) };
+        let name = file_name(place);
         line_of(&mut number, place);
         let line = number.as_str();
         let label_clip =

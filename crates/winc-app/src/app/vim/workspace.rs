@@ -287,7 +287,7 @@ impl App {
         let editor = self.editor.active.is_some();
         let to_editor = |app: &mut App| {
             if editor {
-                app.focus = Focus::Editor;
+                app.set_focus(Focus::Editor);
             }
         };
         let in_terminal = self.focus.in_terminal();
@@ -458,7 +458,7 @@ impl App {
             None => return self.flash(t!("editor-vim-no-file")),
         }
         self.jumps.navigation.mark_jump();
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.when_loaded(move |app| {
             let Some(doc) = app.editor.active_mut() else {
                 return;
@@ -493,7 +493,7 @@ impl App {
     pub(super) fn vim_show_help(&mut self) {
         let text = help_text();
         self.editor.show_output(t!("editor-vim-help-title"), &text);
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.relayout();
         self.ensure_caret_visible();
     }

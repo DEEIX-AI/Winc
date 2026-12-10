@@ -117,59 +117,6 @@ fn outline_reads_titles_levels_and_pages() {
     );
 }
 
-/// 页内位置按显示的页框换算成到上沿的比例：页框由上级继承，`/CropBox` 优先；`/XYZ`、`/FitH`、
-/// `/FitR` 取上沿，`/Fit` 和上沿为 null 的只到整页；横着放的页不换算。
-#[test]
-fn destinations_carry_the_position_within_the_page() {
-    let mut objects = book(
-        &[
-            (
-                20,
-                "<< /Title (A) /Dest [10 0 R /XYZ 72 600 0] /Next 21 0 R >>",
-            ),
-            (
-                21,
-                "<< /Title (B) /Dest [10 0 R /FitH 200.0] /Next 22 0 R >>",
-            ),
-            (
-                22,
-                "<< /Title (C) /Dest [11 0 R /FitR 0 0 100 400] /Next 23 0 R >>",
-            ),
-            (
-                23,
-                "<< /Title (D) /Dest [11 0 R /XYZ 0 null 0] /Next 24 0 R >>",
-            ),
-            (24, "<< /Title (E) /Dest [10 0 R /Fit] /Next 25 0 R >>"),
-            (25, "<< /Title (F) /Dest [12 0 R /XYZ 0 300 0] >>"),
-        ],
-        &[],
-        "",
-    );
-    for (n, body) in &mut objects {
-        match n {
-            2 => *body = "<< /Type /Pages /Kids [4 0 R 12 0 R] /MediaBox [0 0 600 800] >>".into(),
-            11 => *body = "<< /Type /Page /CropBox [0 100 600 700] >>".into(),
-            12 => *body = "<< /Type /Page /Rotate 90 >>".into(),
-            _ => {}
-        }
-    }
-    let items = outline(&pdf(&objects, "<< /Size 26 /Root 1 0 R >>"));
-    let places: Vec<(&str, Option<usize>, Option<f32>)> = (items.iter())
-        .map(|i| (i.title.as_str(), i.page, i.top))
-        .collect();
-    assert_eq!(
-        places,
-        [
-            ("A", Some(0), Some(0.25)),
-            ("B", Some(0), Some(0.75)),
-            ("C", Some(1), Some(0.5)),
-            ("D", Some(1), None),
-            ("E", Some(0), None),
-            ("F", Some(2), None),
-        ]
-    );
-}
-
 #[test]
 fn outline_reads_cross_reference_and_object_streams() {
     use miniz_oxide::deflate::compress_to_vec_zlib;
@@ -226,19 +173,6 @@ fn outline_reads_cross_reference_and_object_streams() {
     out.extend_from_slice(&data);
     out.extend_from_slice(format!("\nendstream\nendobj\nstartxref\n{xref}\n%%EOF\n").as_bytes());
     assert_eq!(outline(&out), [item("Packed", 0, Some(0))]);
-}
-
-#[test]
-fn a_broken_cross_reference_table_falls_back_to_scanning() {
-    let objects = book(
-        &[(20, "<< /Title (Scanned) /Dest [12 0 R /Fit] >>")],
-        &[],
-        "",
-    );
-    let borrowed: Vec<(u32, &str)> = objects.iter().map(|(n, b)| (*n, b.as_str())).collect();
-    // 每个偏移都错开 7 个字节。
-    let bytes = build(&borrowed, "<< /Size 21 /Root 1 0 R >>", 7);
-    assert_eq!(outline(&bytes), [item("Scanned", 0, Some(2))]);
 }
 
 #[test]

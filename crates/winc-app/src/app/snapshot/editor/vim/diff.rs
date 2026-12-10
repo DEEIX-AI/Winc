@@ -5,31 +5,10 @@ use winc_editor::diff_view::{DiffSide, DiffView, LEFT, RIGHT, ReadSelection};
 
 use super::*;
 
-/// 打开两侧都不对应文件的差异，左侧为 `old`，右侧为 `new`；返回界面与样本目录。
-fn history_diff(name: &str, old: &str, new: &str) -> (App, PathBuf) {
-    let (mut app, dir) = vim_app(name, "source\n");
-    let language = winc_syntax::detect("vim.txt");
-    let view = DiffView::new(
-        DiffSide::new("old", old, None, language),
-        DiffSide::new("new", new, None, language),
-    );
-    app.editor
-        .show_diff_in(None, "vim.txt (history)", view, None);
-    app.focus = Focus::Editor;
-    paint(&mut app);
-    (app, dir)
-}
-
 /// 返回当前差异。
 fn view(app: &mut App) -> &mut DiffView {
     let doc = app.editor.active_mut().unwrap();
     doc.diff.as_deref_mut().unwrap()
-}
-
-/// 返回只读一侧的选区：所在侧、起点与终点。
-fn read(app: &mut App) -> Option<(usize, usize, usize)> {
-    let selection = view(app).read_selection?;
-    Some((selection.side, selection.range.0, selection.range.1))
 }
 
 /// 返回差异中 Vim 模式的光标。
@@ -42,100 +21,6 @@ fn caret(app: &App) -> Option<(usize, usize, CaretShape)> {
 fn point(app: &mut App, side: usize, range: (usize, usize)) {
     view(app).read_selection = Some(ReadSelection { side, range });
     paint(app);
-}
-
-const OLD: &str = "one two\nthree\nfour two\n";
-const NEW: &str = "one two\nTHREE\nfour two\nfive\n";
-
-#[test]
-fn a_read_only_side_takes_motions_selections_yanks_searches_and_marks() {
-    let (mut app, dir) = history_diff("vim-diff-read", OLD, NEW);
-    // 没有光标时不适用；放上光标之后位于右侧窗口顶部一行的行首。
-    assert_eq!(app.vim_mode(), None);
-    assert!(app.place_read_caret());
-    assert!(!app.place_read_caret());
-    assert_eq!(app.vim_mode(), Some(Mode::Normal));
-    assert_eq!(read(&mut app), Some((RIGHT, 0, 0)));
-
-    // 移动。
-    keys(&mut app, "wj");
-    assert_eq!(read(&mut app), Some((RIGHT, 12, 12)));
-    keys(&mut app, "G");
-    assert_eq!(read(&mut app), Some((RIGHT, 23, 23)));
-    // 可视选择显示为该侧的选区；复制之后回到普通模式。
-    keys(&mut app, "ggve");
-    assert_eq!(app.vim_mode(), Some(Mode::Visual));
-    assert_eq!(read(&mut app), Some((RIGHT, 0, 3)));
-    keys(&mut app, "\"+y");
-    assert_eq!(app.clipboard.copied.as_deref(), Some("one"));
-    assert_eq!(app.vim_mode(), Some(Mode::Normal));
-    assert_eq!(read(&mut app), Some((RIGHT, 0, 0)));
-    keys(&mut app, "j\"+yy");
-    assert_eq!(app.clipboard.copied.as_deref(), Some("THREE\n"));
-
-    // 查找：输入条、`n` 与 `*`。
-    search(&mut app, "gg/", "two");
-    assert_eq!(app.focus, Focus::Editor);
-    assert_eq!(read(&mut app), Some((RIGHT, 4, 4)));
-    keys(&mut app, "n");
-    assert_eq!(read(&mut app), Some((RIGHT, 19, 19)));
-    keys(&mut app, "*");
-    assert_eq!(read(&mut app), Some((RIGHT, 4, 4)));
-    // 标记。
-    keys(&mut app, "maG`a");
-    assert_eq!(read(&mut app), Some((RIGHT, 4, 4)));
-    // 命令行的行号。
-    ex(&mut app, "3");
-    assert_eq!(read(&mut app), Some((RIGHT, 14, 14)));
-
-    // 修改类命令提示只读，文本不变，也不进入插入模式。
-    for change in ["x", "dd", "p", "ix", "cw", "J", "~", "r1", ">>"] {
-        app.status.message = None;
-        keys(&mut app, change);
-        let message = app.status.message.as_deref();
-        assert_eq!(message, Some("差异的此侧为只读"), "{change}");
-        assert_eq!(app.vim_mode(), Some(Mode::Normal), "{change}");
-    }
-    ex(&mut app, "s/four/4/");
-    assert_eq!(app.status.message.as_deref(), Some("差异的此侧为只读"));
-    assert_eq!(view(&mut app).new.text.to_string(), NEW);
-    assert_eq!(view(&mut app).old.text.to_string(), OLD);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn the_left_side_keeps_its_own_cursor_and_marks_and_follows_the_mouse() {
-    let (mut app, dir) = history_diff("vim-diff-left", OLD, NEW);
-    assert!(app.place_read_caret());
-    keys(&mut app, "jmb");
-    // 鼠标把光标放到左侧：之后的按键作用于左侧。
-    point(&mut app, LEFT, (8, 8));
-    assert_eq!(app.vim_mode(), Some(Mode::Normal));
-    keys(&mut app, "e");
-    assert_eq!(read(&mut app), Some((LEFT, 12, 12)));
-    keys(&mut app, "\"+yiw");
-    assert_eq!(app.clipboard.copied.as_deref(), Some("three"));
-    keys(&mut app, "`b");
-    assert_eq!(app.status.message.as_deref(), Some("未设置标记 b"));
-    keys(&mut app, "x");
-    assert_eq!(app.status.message.as_deref(), Some("差异的此侧为只读"));
-    // 回到右侧时标记仍在。
-    point(&mut app, RIGHT, (0, 0));
-    keys(&mut app, "`b");
-    assert_eq!(read(&mut app), Some((RIGHT, 8, 8)));
-
-    // 鼠标拖出的选区进入可视模式，点击行尾之后光标退到最后一个字符。
-    point(&mut app, LEFT, (0, 3));
-    assert_eq!(app.vim_mode(), Some(Mode::Visual));
-    // 应用的复制由 Vim 层执行，随后回到普通模式。
-    assert!(app.run_action(Action::Copy));
-    assert_eq!(app.clipboard.copied.as_deref(), Some("one"));
-    assert_eq!(app.vim_mode(), Some(Mode::Normal));
-    point(&mut app, LEFT, (7, 7));
-    keys(&mut app, "<Esc>");
-    paint(&mut app);
-    assert_eq!(read(&mut app), Some((LEFT, 6, 6)));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

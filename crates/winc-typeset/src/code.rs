@@ -34,7 +34,8 @@ impl Cx<'_, '_> {
             false => 0.0,
         };
         let room = (width - pad * 2.0 - gutter).max(size);
-        let language = winc_syntax::find(lang);
+        // 与语言按钮的标签用同一套识别（`fence`）：别名、扩展名写法的代码块同样着色。
+        let language = winc_syntax::fence(lang);
         let tokens = language.map_or_else(Vec::new, |l| winc_syntax::highlight_block(l, text));
         let bg_at = out.len();
         let mut top = y + pad;
@@ -88,6 +89,7 @@ impl Cx<'_, '_> {
             text: text.into(),
             diagram: false,
             command: runs_in_terminal(lang),
+            source: map.source(0).and_then(|at| u32::try_from(at).ok()),
         });
         Flow {
             height,

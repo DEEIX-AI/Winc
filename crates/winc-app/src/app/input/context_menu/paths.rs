@@ -155,7 +155,7 @@ impl App {
             contents: None,
             save: None,
         });
-        self.focus = Focus::Prompt;
+        self.set_focus(Focus::Prompt);
         self.ime.field_preedit.clear();
         self.scroll_tree_to(index, false);
         self.relayout();
@@ -188,7 +188,7 @@ impl App {
     }
 
     /// 改名完成：成功时更新文件树和已打开文档的路径，失败时恢复输入行并显示原因。
-    fn entry_renamed(
+    pub(in crate::app) fn entry_renamed(
         &mut self,
         mut entry: NameInput,
         path: &Path,
@@ -202,15 +202,19 @@ impl App {
                     ws.relocated(path, &target);
                 }
                 self.paths_moved(path, &target);
-                self.focus = Focus::Tree;
+                if self.name_input_holds_focus() {
+                    self.set_focus(Focus::Tree);
+                }
                 if let Some(index) = self.editor.workspace.as_ref().and_then(|w| w.selected) {
                     self.scroll_tree_to(index, false);
                 }
             }
+            // 焦点已移到别处：放弃这次输入，只提示原因。
+            Err(e) if !self.name_input_holds_focus() => self.flash(e.to_string()),
             Err(e) => {
                 entry.error = Some(e.to_string());
                 self.panels.name_input = Some(entry);
-                self.focus = Focus::Prompt;
+                self.set_focus(Focus::Prompt);
             }
         }
 

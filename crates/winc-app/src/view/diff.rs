@@ -392,7 +392,7 @@ fn draw_header(
             DiffTarget::Layout => icons::single_column(frame, c, p.text_muted, rect),
             DiffTarget::Combined if combined_on => icons::files(frame, c, 1.0, p.text, rect),
             DiffTarget::Combined => icons::files(frame, c, 1.0, p.text_muted, rect),
-            _ if view.collapses() => icons::expand_all(frame, c, p.text_muted, rect),
+            _ if view.shows_folds() => icons::expand_all(frame, c, p.text_muted, rect),
             _ => icons::collapse_all(frame, c, p.text_muted, rect),
         }
         hits.push((rect, target));
@@ -584,8 +584,7 @@ fn edit_state(app: &App, view: &DiffView, lines: Range<usize>) -> EditState {
         read,
         read_caret,
         modal,
-        searched: (app.layout.search.h > 0.0 && app.bars.search.document() == Some(source.id))
-            .then_some((RIGHT, 0)),
+        searched: snapshot.map(|side| (side, 0)),
     }
 }
 
@@ -986,7 +985,7 @@ fn draw_body(
         let at = |col: usize| cells(col.clamp(range.start, range.end)) as f32 + lead;
         let origin_x = pane.text.x + DIFF_TEXT_PAD - scroll.x;
 
-        // 改动的字符：行首缩进和仅含空白的部分不标记。
+        // 改动的字符：含文字的改动不带首尾的空白，只含空白的改动照常标出。
         if let (Some(h), Some(shade)) = (hunk, shade)
             && let Some(marks) = view.inline[h].as_ref()
         {
@@ -1004,15 +1003,14 @@ fn draw_body(
                 marks
             };
             for mark in marks {
-                let end = mark.end.min(chars.len());
-                let from = (mark.start..end)
-                    .find(|&c| !chars[c].is_whitespace())
-                    .unwrap_or(end);
-                let to = (from..end)
-                    .rev()
-                    .find(|&c| !chars[c].is_whitespace())
-                    .map_or(from, |c| c + 1);
-                if from >= to || to <= range.start || from >= range.end {
+                let Some(Range {
+                    start: from,
+                    end: to,
+                }) = winc_editor::diff_view::mark_span(&chars, mark)
+                else {
+                    continue;
+                };
+                if to <= range.start || from >= range.end {
                     continue;
                 }
                 let x0 = origin_x + at(from) * app.metrics.cell;

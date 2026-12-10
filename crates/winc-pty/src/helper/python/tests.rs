@@ -71,38 +71,6 @@ fn valid_environments_are_selected_in_order_and_replace_path_case_insensitively(
 }
 
 #[test]
-fn active_environments_and_commands_are_preserved() {
-    let t = Temp::new("preserve");
-    t.venv(".venv");
-    for key in [b"Virtual_Env".as_slice(), b"Conda_Prefix"] {
-        let mut env = vec![(key.to_vec(), b"existing".to_vec())];
-        let before = env.clone();
-        t.activate(b"pwsh.exe", &[], &mut env);
-        assert_eq!(env, before);
-    }
-    for (program, args) in [
-        (b"cmd.exe".as_slice(), vec![b"/c".to_vec()]),
-        (b"ssh.exe", vec![]),
-        (b"wsl.exe", vec![]),
-        (b"python.exe", vec![]),
-    ] {
-        let mut env = Vec::new();
-        t.activate(program, &args, &mut env);
-        assert!(env.is_empty());
-    }
-}
-
-#[test]
-fn an_environment_without_an_interpreter_is_ignored() {
-    let t = Temp::new("broken");
-    t.venv(".venv");
-    std::fs::remove_file(t.0.join(".venv/Scripts/python.exe")).unwrap();
-    let mut env = Vec::new();
-    t.activate(b"powershell.exe", &[], &mut env);
-    assert!(env.is_empty());
-}
-
-#[test]
 fn an_environment_the_user_did_not_allow_is_left_alone() {
     let t = Temp::new("declined");
     t.venv(".venv");

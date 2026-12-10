@@ -32,7 +32,7 @@ impl CommitState {
             if unresolved > 0 {
                 return Some(t!("git-commit-blocker-conflicts", count = unresolved));
             }
-            if self.message.text().trim().is_empty() && !rebasing {
+            if self.message_unwritten() && !rebasing {
                 return Some(t!("git-commit-message-required").to_owned());
             }
             return None;
@@ -49,16 +49,16 @@ impl CommitState {
         if nothing && !self.amend && status.operation.is_none() {
             return Some(t!("git-commit-nothing-staged").to_owned());
         }
-        if self.message.text().trim().is_empty() && !rebasing {
+        if self.message_unwritten() && !rebasing {
             return Some(t!("git-commit-message-required").to_owned());
         }
         None
     }
 
-    /// 把正在写的提交信息记到位置 `root` 名下；什么都没写时清掉记录。
+    /// 把正在写的提交信息记到位置 `root` 名下。什么都没写（只有没改过的模板）时清掉记录。
     pub(in crate::app) fn keep_draft(&mut self, root: PathBuf) {
         let text = self.draft_text();
-        if text.trim().is_empty() {
+        if self.unwritten_text(&text) {
             self.drafts.remove(&root);
         } else {
             self.drafts.insert(root, text);

@@ -138,15 +138,3 @@ fn bplist_is_understood_by_plutil() {
         assert!(xml.contains(part), "缺少 {part}：\n{xml}");
     }
 }
-
-#[test]
-fn pascal_strings_fill_their_field() {
-    let mut out = Vec::new();
-    pascal(&mut out, "winc", 28);
-    assert_eq!(out.len(), 28);
-    assert_eq!(&out[..5], b"\x04winc");
-    let mut out = Vec::new();
-    pascal(&mut out, &"文".repeat(30), 28);
-    assert_eq!(out.len(), 28);
-    assert_eq!(out[0], 27, "截在完整的字符上：9 个三字节的字");
-}

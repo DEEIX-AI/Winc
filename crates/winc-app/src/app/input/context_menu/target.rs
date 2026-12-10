@@ -31,6 +31,10 @@ pub enum MenuTarget {
     Picture,
     /// Markdown 预览（分栏右边，或只看预览时整个编辑区），可带有点中的链接。
     Markdown(Option<MarkdownMenuLink>),
+    /// Markdown 预览中块把手上的单元：一个顶层块，或顶层列表中的一项。带着弹出菜单时的文档
+    /// 标识与版本号：菜单打开期间文档变了（外部重新读入、后台改动）时，块序号可能已经指向别的
+    /// 块，菜单里的命令不再执行。
+    MarkdownBlock(Element, DocStamp),
     /// 差异标签里的文字：`true` 是右侧（工作区，可以编辑），`false` 是左侧。
     Diff(DocumentId, bool),
     /// 差异标签中两侧的行号栏、逐行追溯一栏。
@@ -95,6 +99,8 @@ pub enum MenuTarget {
     DefaultLanguage,
     /// 设置的终端页中的「默认 Shell」。
     DefaultShell,
+    /// 设置的远程页中打开的目录所在主机的「默认 shell」，菜单项与 [`Self::DefaultShell`] 相同。
+    HostShell,
     /// 设置中的「代理」菜单。
     Proxy,
     /// 设置的终端页中的「位置」。
@@ -131,6 +137,8 @@ pub enum MenuTarget {
     Keymap,
     /// 状态栏中一个文档的语言。
     Language(DocumentId),
+    /// 可编辑的预览中，原文位置（字节偏移）所在的围栏代码块的语言。
+    CodeLanguage(usize),
     /// 分支选择器里第几个分支（[`crate::app::git::GitState::branches`] 的下标）的操作。
     BranchOps(usize),
     /// 分支选择器中第几个标签（`GitState::tags` 的下标）行尾的「⋯」。
@@ -177,6 +185,13 @@ pub enum MenuTarget {
     StashList,
     /// 状态栏的位置菜单：弹出时的各个位置，菜单项按下标对应。
     StatusPlaces(Vec<Place>),
+    /// 状态栏远程按钮的转发菜单：打开的目录所在的主机，弹出时的各个转发，以及没能恢复的转发，
+    /// 菜单项按下标对应。
+    Ports(
+        winc_backend::Target,
+        Vec<winc_backend::remote::PortForward>,
+        Vec<winc_config::ForwardPort>,
+    ),
     /// 日志标题栏的「作者」下拉。
     LogAuthor,
     /// 日志标题栏的「⋯」：显示哪几列。

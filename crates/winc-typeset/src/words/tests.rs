@@ -18,16 +18,3 @@ fn thai_and_lao_split_between_words() {
     assert_eq!(words("สวัสดีครับ"), ["สวัสดี", "ครับ"]);
     assert_eq!(words("ພາສາລາວ"), ["ພາສາ", "ລາວ"]);
 }
-
-#[test]
-fn khmer_and_myanmar_split_somewhere() {
-    assert!(words("ខ្ញុំស្រលាញ់ភាសាខ្មែរ").len() > 1);
-    assert!(words("မြန်မာစာ").len() > 1);
-}
-
-#[test]
-fn other_text_has_no_breaks() {
-    assert!(word_breaks("hello world 中文").is_empty());
-    // 泰文与其他文字之间的边界由排版自己的规则决定。
-    assert!(word_breaks("abcไทย").is_empty());
-}

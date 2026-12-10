@@ -216,21 +216,42 @@ pub fn create_temporary(
 ///
 /// macOS 上标准库的 `sync_all` 使用 `F_FULLFSYNC`，要等磁盘控制器清空写缓存，外置磁盘和网络卷上
 /// 明显更慢，因此改用只保证写入顺序的 `F_BARRIERFSYNC`：断电后磁盘上是完整的旧文件或新文件。
+/// SMB 等网络卷不支持这两个命令时改用 `fsync`。
 ///
 /// # Errors
 ///
-/// `sync_all` 失败时返回对应的 `io::Error`。
+/// 同步失败（不支持完整同步的卷除外）时返回对应的 `io::Error`。
 #[cfg(target_vendor = "apple")]
-// 本函数只有对 `libc::fcntl` 的一次调用需要 `unsafe`，因此只在此处放开 `unsafe_code`。
+// 本函数只有对 `libc::fcntl` 和 `libc::fsync` 的调用需要 `unsafe`，因此只在此处放开 `unsafe_code`。
 #[allow(unsafe_code)]
 pub fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
     use std::os::fd::AsRawFd;
+    let fd = file.as_raw_fd();
     // SAFETY: 参数是 `file` 持有的有效文件描述符和整数命令，不涉及指针；`file` 在调用期间被借用，
     // 描述符不会被关闭。调用失败时只返回 -1。
-    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_BARRIERFSYNC) } == 0 {
+    if unsafe { libc::fcntl(fd, libc::F_BARRIERFSYNC) } == 0 {
         return Ok(());
     }
-    file.sync_all()
+    sync_fallback(file.sync_all(), || {
+        // SAFETY: 同上，`fsync` 只接收有效的文件描述符，失败时返回 -1 并设置 `errno`。
+        match unsafe { libc::fsync(fd) } {
+            0 => Ok(()),
+            _ => Err(std::io::Error::last_os_error()),
+        }
+    })
+}
+
+/// `full` 是 `sync_all`（`F_FULLFSYNC`）的结果：文件系统不支持它（`ENOTSUP`）时改用 `fsync`；
+/// 其他错误（如 `EIO`）照常返回。
+#[cfg(target_vendor = "apple")]
+fn sync_fallback(
+    full: std::io::Result<()>,
+    fsync: impl FnOnce() -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    match full {
+        Err(e) if e.raw_os_error() == Some(libc::ENOTSUP) => fsync(),
+        other => other,
+    }
 }
 
 /// 把文件内容写入磁盘，保证其后的 `rename` 不会先于文件内容持久化。

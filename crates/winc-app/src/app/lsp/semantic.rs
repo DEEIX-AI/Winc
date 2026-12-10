@@ -600,13 +600,15 @@ fn decode(
     })
 }
 
-/// 将服务器的标准标记类别映射到现有主题槽位。
+/// 将服务器的标记类别映射到现有主题槽位，包括标准类别和常用扩展类别中含义明确的几种。
+///
+/// 类型别名、联合、概念和内置类型按类型着色。其余扩展类别没有对应的槽位，保留词法着色：
+/// `bracket` 与词法着色中的其他括号一致，`label`、`unknown` 没有固定的含义。
 fn token_kind(name: &str) -> Option<TokenKind> {
     use TokenKind as K;
     Some(match name {
-        "namespace" | "type" | "class" | "enum" | "interface" | "struct" | "typeParameter" => {
-            K::Type
-        }
+        "namespace" | "type" | "class" | "enum" | "interface" | "struct" | "typeParameter"
+        | "typeAlias" | "typedef" | "union" | "concept" | "builtinType" => K::Type,
         "parameter" | "variable" => K::Variable,
         "property" | "event" => K::Property,
         "enumMember" => K::Builtin,

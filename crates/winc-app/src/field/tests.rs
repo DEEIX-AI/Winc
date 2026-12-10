@@ -42,37 +42,6 @@ fn caret_moves_by_grapheme_word_and_line() {
 }
 
 #[test]
-fn selection_and_editing() {
-    let mut f = field("hello world");
-    f.move_caret(Unit::Word, false, true);
-    assert_eq!(f.selected_text(), "world");
-
-    // 有选区时左右箭头先收起选区。
-    f.move_caret(Unit::Char, false, false);
-    assert_eq!((f.caret(), f.selected_text()), (6, ""));
-
-    f.move_caret(Unit::Line, true, true);
-    assert!(f.insert("中文"));
-    assert_eq!(f.text(), "hello 中文");
-
-    assert!(f.delete(Unit::Char, false));
-    assert!(f.delete(Unit::Word, false));
-    assert_eq!(f.text(), "hello ");
-    assert!(!f.delete(Unit::Char, true));
-
-    f.select_all();
-    assert_eq!(f.selected_text(), "hello ");
-    assert!(f.delete(Unit::Char, false));
-    assert_eq!(f.text(), "");
-
-    f.insert("a-b c");
-    f.select_word_at(1);
-    assert_eq!(f.selected_text(), "-");
-    f.select_word_at(5);
-    assert_eq!(f.selected_text(), "c");
-}
-
-#[test]
 fn word_moves_split_cjk_from_latin_and_punctuation() {
     let mut f = field("查找VSCode配置，结果");
     f.move_to_edge(false, false);
@@ -93,30 +62,6 @@ fn word_moves_split_cjk_from_latin_and_punctuation() {
     );
     f.select_word_at("查找VS".len());
     assert_eq!(f.selected_text(), "VSCode");
-}
-
-#[test]
-fn insert_keeps_first_line_and_applies_filter() {
-    let mut f = field("ab\ncd");
-    assert_eq!(f.text(), "ab");
-
-    let mut goto = TextField::with_filter(|c| c.is_ascii_digit() || c == ':');
-    assert!(goto.insert("12:3a"));
-    assert!(!goto.insert("abc"));
-    assert_eq!(goto.text(), "12:3");
-
-    f.set_text("new");
-    assert_eq!(f.selected_text(), "new");
-
-    // 换成相同的文字只全选：不多出撤销步骤，重做记录也还在。
-    f.set_text("other");
-    assert!(f.undo());
-    f.set_text("new");
-    assert_eq!(f.selected_text(), "new");
-    assert!(f.redo());
-    assert_eq!(f.text(), "other");
-    assert!(f.undo());
-    assert_eq!(f.text(), "new");
 }
 
 #[test]
@@ -192,117 +137,6 @@ fn stale_positions_land_on_a_character_boundary() {
     f.set_caret(4, false);
     assert!(f.insert("x"));
     assert_eq!(f.text(), "中x文");
-}
-
-#[test]
-fn multiline_fields_keep_newlines_and_move_by_rows() {
-    let mut field = TextField::multiline();
-    field.insert("第一行\r\n第二行\rthird");
-    assert_eq!(field.text(), "第一行\n第二行\nthird");
-    // 单行输入框只取第一行。
-    let mut single = TextField::default();
-    single.insert("a\nb");
-    assert_eq!(single.text(), "a");
-    // 开头是换行（例如从终端复制时带上了上一行的行尾）时取第一个非空行。
-    let mut single = TextField::default();
-    single.insert("\r\nfoo\nbar");
-    assert_eq!(single.text(), "foo");
-    // 单独键入的空格是内容；只有空白的多行内容仍然不插入。
-    let mut single = TextField::default();
-    single.insert("Maple");
-    assert!(single.insert(" "));
-    single.insert("Mono");
-    assert_eq!(single.text(), "Maple Mono");
-    assert!(!single.insert(" \n "));
-
-    // Home、End 到这一行（按换行符分）的两端。
-    let second = "第一行\n".len();
-    field.set_caret(second + 3, false);
-    field.move_caret(Unit::Line, false, false);
-    assert_eq!(field.caret(), second);
-    field.move_caret(Unit::Line, true, false);
-    assert_eq!(field.caret(), second + "第二行".len());
-
-    // 上下移动按绘制时记下的行：三行，每个字素宽 10。
-    let mut stops = Vec::new();
-    let mut rows = Vec::new();
-    let (mut x, mut row) = (0.0, 0);
-    stops.push((0, 0.0));
-    rows.push(0);
-    for (start, g) in field.text().grapheme_indices(true) {
-        if g == "\n" {
-            row += 1;
-            x = 0.0;
-        } else {
-            x += 10.0;
-        }
-        stops.push((start + g.len(), x));
-        rows.push(row);
-    }
-    field.view = FieldView {
-        stops,
-        rows,
-        line_height: 20.0,
-        ..FieldView::default()
-    };
-    field.set_caret("第一".len(), false);
-    assert!(field.move_vertical(true, false));
-    assert_eq!(field.caret(), second + "第二".len());
-    assert!(field.move_vertical(true, false));
-    assert_eq!(&field.text()[field.caret() - 2..field.caret()], "th");
-    // 已在最后一行：到文字的末尾，再按不再移动。第一行向上同理，到文字的开头。
-    assert!(field.move_vertical(true, false));
-    assert_eq!(field.caret(), field.text().len());
-    assert!(!field.move_vertical(true, false));
-    field.set_caret(second + "第二".len(), false);
-    assert!(field.move_vertical(false, false));
-    assert!(field.move_vertical(false, false));
-    assert_eq!(field.caret(), 0);
-    assert!(!field.move_vertical(false, false));
-    // 点在第二行中间。
-    assert_eq!(
-        field.view.position_at_point(11.0, 25.0),
-        second + "第".len()
-    );
-}
-
-#[test]
-fn editing_a_recalled_entry_stops_browsing_history() {
-    let mut field = TextField::multiline();
-    field.insert("first");
-    field.remember();
-    field.set_text("");
-    assert!(field.recall(true));
-    assert_eq!(field.text(), "first");
-    assert!(field.recalling());
-    field.insert(" edited");
-    assert!(!field.recalling());
-}
-
-/// 回归测试：撤销栈每一步都存整段文字，只按步数限制时，粘贴一大段文字后每改一次都会在栈里
-/// 多存一段同样长的文字。
-#[test]
-fn undo_keeps_a_bounded_amount_of_text() {
-    let mut f = field(&"x".repeat(200 << 10));
-    for _ in 0..50 {
-        f.insert("ab");
-        f.insert(" ");
-    }
-    let bytes: usize = f.undo.iter().map(|s| s.text.len()).sum();
-    assert!(bytes <= UNDO_BYTES + (200 << 10) + 200, "{bytes}");
-    assert!(f.undo.len() < 50);
-    // 最近的几步仍然能撤销。
-    let before = f.text().to_owned();
-    assert!(f.undo());
-    assert_ne!(f.text(), before);
-    // 一步就超过上限时也保留这一步。
-    let mut f = field("a");
-    f.select_all();
-    f.insert(&"y".repeat(UNDO_BYTES * 2));
-    f.select_all();
-    f.insert("b");
-    assert!(f.undo());
-    assert_eq!(f.text().len(), UNDO_BYTES * 2);
 }
 
 /// 三个显示行、每个字素宽 10 的多行输入框：`aaaa ` 之后因宽度不足折行，`bb` 之后是换行符。

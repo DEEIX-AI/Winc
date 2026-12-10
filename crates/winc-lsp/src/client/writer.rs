@@ -47,9 +47,10 @@ pub(super) fn process(
         options,
         settings: _,
         watch: watching,
+        process_id,
     } = setup;
     let folder = folder(&root, &uri);
-    let initialize = initialize(&uri, &folder, options.as_deref(), watching);
+    let initialize = initialize(&uri, &folder, options.as_deref(), watching, process_id);
     if lock(&shared.state).stopping {
         return Ok(());
     }
@@ -456,6 +457,7 @@ fn supports(caps: &Capabilities, request: &Request) -> bool {
         Request::Interactive(request) => request.supported(&caps.interactive),
         Request::Hover(_) => caps.hover,
         Request::Definition(_) => caps.definition,
+        Request::Implementation(_) => caps.implementation,
         Request::References { .. } => caps.references,
         Request::Completion { .. } => caps.completion.is_some(),
         Request::Resolve(item) => {
@@ -610,6 +612,7 @@ fn encode_request(out: &mut String, id: RequestId, uri: &str, request: Request) 
         }
         Request::Hover(pos) => ("textDocument/hover", *pos),
         Request::Definition(pos) => ("textDocument/definition", *pos),
+        Request::Implementation(pos) => ("textDocument/implementation", *pos),
         Request::References { position, .. } => ("textDocument/references", *position),
         Request::Completion { position, .. } => ("textDocument/completion", *position),
         Request::Resolve(item) => {
@@ -689,13 +692,25 @@ fn folder(root: &Path, uri: &str) -> String {
     out
 }
 
-/// 构造初始化请求，声明客户端支持的位置编码、工作区请求和文档功能；`options` 是服务器的初始化
-/// 选项的 JSON 原文，`watch` 为是否由客户端监视文件。
-pub(super) fn initialize(uri: &str, folder: &str, options: Option<&str>, watch: bool) -> String {
-    let mut out = format!(
-        r#"{{"jsonrpc":"2.0","id":0,"method":"initialize","params":{{"processId":{},"rootUri":"#,
-        std::process::id()
-    );
+/// 构造初始化请求，声明客户端支持的位置编码、工作区请求和文档功能。`options` 是服务器的初始化
+/// 选项的 JSON 原文，`watch` 为是否由客户端监视文件，`process_id` 为告知服务器的客户端进程号，
+/// 为 `None` 时写为 `null`。
+pub(super) fn initialize(
+    uri: &str,
+    folder: &str,
+    options: Option<&str>,
+    watch: bool,
+    process_id: Option<u32>,
+) -> String {
+    let mut out =
+        String::from(r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"processId":"#);
+    match process_id {
+        Some(id) => {
+            let _ = write!(out, "{id}");
+        }
+        None => out.push_str("null"),
+    }
+    out.push_str(r#","rootUri":"#);
     json::string(&mut out, uri);
     let _ = write!(out, r#","workspaceFolders":[{folder}]"#);
     if let Some(options) = options {
@@ -710,15 +725,15 @@ pub(super) fn initialize(uri: &str, folder: &str, options: Option<&str>, watch: 
     out.push_str(concat!(
         r#","relativePatternSupport":true},"#,
         r#""semanticTokens":{"refreshSupport":true},"inlayHint":{"refreshSupport":true},"diagnostics":{"refreshSupport":true}},"#,
-        r#""window":{"workDoneProgress":true},"#,
+        r#""window":{"workDoneProgress":true,"showDocument":{"support":true}},"#,
         r#""textDocument":{"publishDiagnostics":{"versionSupport":true,"tagSupport":{"valueSet":[1,2]}},"#,
         r#""diagnostic":{"dynamicRegistration":false,"relatedDocumentSupport":false},"#,
-        r#""definition":{"linkSupport":true},"#,
+        r#""definition":{"linkSupport":true},"implementation":{"linkSupport":true},"#,
         r#""documentSymbol":{"hierarchicalDocumentSymbolSupport":true},"#,
         r#""rename":{"prepareSupport":true},"documentHighlight":{},"#,
         r#""signatureHelp":{"contextSupport":true,"signatureInformation":{"documentationFormat":["plaintext","markdown"],"parameterInformation":{"labelOffsetSupport":true},"activeParameterSupport":true}},"#,
         r#""codeAction":{"isPreferredSupport":true,"disabledSupport":true,"dataSupport":true,"resolveSupport":{"properties":["edit"]},"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["","quickfix","refactor","refactor.extract","refactor.inline","refactor.rewrite","source","source.organizeImports","source.fixAll"]}}},"#,
-        r#""semanticTokens":{"requests":{"range":true,"full":{"delta":true}},"tokenTypes":["namespace","type","class","enum","interface","struct","typeParameter","parameter","variable","property","enumMember","event","function","method","macro","keyword","modifier","comment","string","number","regexp","operator","decorator"],"tokenModifiers":["declaration","definition","readonly","static","deprecated","abstract","async","modification","documentation","defaultLibrary"],"formats":["relative"]},"#,
+        r#""semanticTokens":{"requests":{"range":true,"full":{"delta":true}},"tokenTypes":["namespace","type","class","enum","interface","struct","typeParameter","parameter","variable","property","enumMember","event","function","method","macro","keyword","modifier","comment","string","number","regexp","operator","decorator","typeAlias","typedef","union","concept","builtinType"],"tokenModifiers":["declaration","definition","readonly","static","deprecated","abstract","async","modification","documentation","defaultLibrary"],"formats":["relative"]},"#,
         r#""hover":{"contentFormat":["markdown","plaintext"]},"#,
         r#""inlayHint":{"resolveSupport":{"properties":["tooltip","label.tooltip","label.location","textEdits"]}},"#,
         r#""completion":{"contextSupport":true,"completionItem":{"snippetSupport":true,"insertReplaceSupport":true,"labelDetailsSupport":true,"#,

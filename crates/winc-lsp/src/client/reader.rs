@@ -104,6 +104,14 @@ pub(super) fn run(
                                 Err("Invalid workspace edit".to_owned()),
                             ));
                         }
+                    } else if method == "window/showDocument" {
+                        let id = crate::ServerRequestId(id.0.to_owned());
+                        match protocol::show_document(params) {
+                            Some(request) => shared.push(Event::ShowDocument { id, request }),
+                            None => {
+                                let _ = send.send(Input::Reply(show_reply(&id, false)));
+                            }
+                        }
                     } else {
                         let settings = lock(&shared.settings);
                         let reply = answer(id, &method, params, folder, settings.as_deref());
@@ -224,6 +232,7 @@ fn decode(value: Value<'_>, kind: ResponseKind, resolve: bool) -> Option<Respons
         ResponseKind::Hover if value.is_null() => Response::Hover(None),
         ResponseKind::Hover => Response::Hover(Some(protocol::hover(value)?)),
         ResponseKind::Definition => Response::Definition(protocol::locations(value)?),
+        ResponseKind::Implementation => Response::Implementation(protocol::locations(value)?),
         ResponseKind::References => Response::References(protocol::locations(value)?),
         ResponseKind::Completion if value.is_null() => Response::Completion(None),
         ResponseKind::Completion if resolve => {

@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::app::NoticeKind;
+use crate::app::input::context_menu::MenuTarget;
 use winc_preview::markdown::syntax::WIKI;
 
 /// 正文链接无法打开的原因。
@@ -101,12 +102,14 @@ impl App {
     /// 第 `index` 个链接是否为预览自身的控件（代码块的复制、运行按钮，图的全屏按钮、折叠块的
     /// 标题、勾选框），而非正文中的链接。
     pub(crate) fn markdown_link_is_control(&self, index: usize) -> bool {
-        use crate::app::preview::markdown::laid::{COPY, DETAILS, EXPAND, FOLD, RUN, TABLE, TASK};
+        use crate::app::preview::markdown::laid::{
+            CODE_LANGUAGE, COPY, DETAILS, EXPAND, FOLD, RUN, TABLE, TASK,
+        };
         self.hits
             .markdown_links
             .get(index)
             .is_some_and(|(_, url, _)| {
-                [COPY, DETAILS, EXPAND, FOLD, RUN, TABLE, TASK]
+                [COPY, DETAILS, EXPAND, FOLD, RUN, TABLE, TASK, CODE_LANGUAGE]
                     .iter()
                     .any(|prefix| url.starts_with(prefix))
             })
@@ -114,9 +117,16 @@ impl App {
 
     /// 处理预览中链接的点击：网址交给浏览器，`#标题` 滚动到该标题，本地文件在编辑器中打开。
     pub(crate) fn open_markdown_link(&mut self, index: usize) {
-        let Some((_, url, _)) = self.hits.markdown_links.get(index).cloned() else {
+        let Some((rect, url, _)) = self.hits.markdown_links.get(index).cloned() else {
             return;
         };
+        if let Some(at) = url.strip_prefix(crate::app::preview::markdown::laid::CODE_LANGUAGE) {
+            // 代码块的语言按钮：弹出与状态栏相同的语言菜单，作用于按钮所在的代码块。
+            if let Ok(at) = at.parse() {
+                self.open_context_menu(MenuTarget::CodeLanguage(at), (rect.x, rect.bottom()));
+            }
+            return;
+        }
         if url == crate::app::preview::markdown::laid::EXPAND {
             self.open_diagram_view();
             return;

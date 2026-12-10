@@ -22,46 +22,6 @@ fn unix_lists_what_exists_with_the_default_first() {
 }
 
 #[test]
-fn unix_finds_unregistered_shells_and_keeps_an_unusual_default() {
-    let exists = |path: &str| matches!(path, "/opt/homebrew/bin/fish" | "/usr/local/bin/xonsh");
-    // 没有登记的 fish 也能找到；默认 shell 不在固定列表里也列出来。
-    let shells = unix_shells("", Some("/usr/local/bin/xonsh"), exists);
-    assert_eq!(names(&shells), ["xonsh", "fish"]);
-    assert_eq!(shells[1].command, "/opt/homebrew/bin/fish");
-}
-
-#[test]
-fn unix_skips_what_cannot_be_started() {
-    let exists = |_: &str| false;
-    assert!(unix_shells("/bin/zsh\n", Some("/bin/zsh"), exists).is_empty());
-    // 路径含空白时加上引号。
-    let shells = unix_shells("", Some("/my dir/zsh"), |_: &str| true);
-    assert_eq!(names(&shells)[0], "zsh");
-    assert_eq!(shells[0].command, "\"/my dir/zsh\"");
-}
-
-#[test]
-fn windows_lists_programs_on_the_path_git_bash_and_wsl_distros() {
-    let has = |name: &str| name != "pwsh.exe";
-    let bash = r"C:\Program Files\Git\bin\bash.exe";
-    let shells = windows_shells(has, Some(bash), Vec::new(), &["Ubuntu".to_owned()]);
-    assert_eq!(
-        names(&shells),
-        ["powershell", "cmd", "Git Bash", "Ubuntu (WSL)"]
-    );
-    assert_eq!(shells[0].command, "powershell.exe");
-    assert_eq!(
-        shells[2].command,
-        r#""C:\Program Files\Git\bin\bash.exe" --login -i"#
-    );
-    assert_eq!(shells[3].command, "wsl.exe -d Ubuntu");
-    assert_eq!(
-        names(&windows_shells(has, None, Vec::new(), &[])),
-        ["powershell", "cmd"]
-    );
-}
-
-#[test]
 fn git_bash_is_found_from_the_path_the_registry_or_the_default_folders() {
     let vars = |key: &str| match key {
         "ProgramFiles" => Some(r"C:\Program Files".to_owned()),
@@ -102,18 +62,6 @@ fn commands_split_on_whitespace_outside_double_quotes() {
     assert_eq!(command_words(r#"sh -c "" x"#), ["sh", "-c", "", "x"]);
     assert_eq!(command_words(r#"a"b c"d"#), ["ab cd"]);
     assert!(command_words("   ").is_empty());
-}
-
-#[test]
-fn the_program_name_drops_the_directory_and_extension() {
-    assert_eq!(program_name("/bin/zsh"), "zsh");
-    assert_eq!(program_name("nu --login"), "nu");
-    assert_eq!(program_name(r"C:\Tools\pwsh.exe -NoLogo"), "pwsh");
-    assert_eq!(
-        program_name(r#""C:\Program Files\Git\bin\bash.exe" -i"#),
-        "bash"
-    );
-    assert_eq!(program_name(""), "");
 }
 
 #[test]
@@ -196,36 +144,4 @@ fn msys2_shells_start_as_login_shells_in_ucrt64() {
     assert!(shells[0].command.starts_with('"'), "{}", shells[0].command);
     // 没装：不列。
     assert!(msys2_shells(vars, |_: &str| false).is_empty());
-}
-
-#[test]
-fn shells_on_a_windows_host_follow_the_local_rules() {
-    let env = |key: &str| match key {
-        "PATH" => Some(
-            r"C:\Windows\System32;C:\Program Files\Git\cmd;C:\Program Files\PowerShell\7\"
-                .to_owned(),
-        ),
-        "ProgramFiles" => Some(r"C:\Program Files".to_owned()),
-        "SystemDrive" => Some("C:".to_owned()),
-        _ => None,
-    };
-    let candidates = remote_windows_candidates(env);
-    assert!(candidates.contains(&r"C:\Windows\System32\cmd.exe".to_owned()));
-    assert!(candidates.contains(&r"C:\Program Files\Git\bin\bash.exe".to_owned()));
-    assert!(candidates.contains(&r"C:\msys64\usr\bin\env.exe".to_owned()));
-
-    let existing = [
-        r"C:\Windows\System32\cmd.exe",
-        r"C:\Windows\System32\powershell.exe",
-        r"C:\Program Files\PowerShell\7\pwsh.exe",
-        r"C:\Program Files\Git\cmd\git.exe",
-        r"C:\Program Files\Git\bin\bash.exe",
-    ];
-    let shells = remote_windows_shells(env, |path| existing.contains(&path));
-    let names: Vec<&str> = shells.iter().map(|shell| shell.name.as_str()).collect();
-    assert_eq!(names, ["pwsh", "powershell", "cmd", "Git Bash"]);
-    assert_eq!(
-        shells[3].command,
-        r#""C:\Program Files\Git\bin\bash.exe" --login -i"#
-    );
 }

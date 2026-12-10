@@ -719,6 +719,8 @@ pub const DEFAULT_PANEL_WIDTH: f32 = 300.0;
 /// 的分段控件，由 `layout::view_tabs` 计算）：开关右端 118，隔 `SEGMENT_GAP` 6，底槽
 /// 3 × `SEGMENT_W` + 2 × `SEGMENT_SPACING` + 4 = 92，离侧栏右边 8，再加 `ISLAND_GAP` / 2，
 /// 合计 227；取 230 留出余量。
+///
+/// 应用在顶栏左端绘制窗口按钮的窗口按 [`crate::layout::min_panel_width`] 另行加宽。
 pub const MIN_PANEL_WIDTH: f32 = 230.0;
 /// 专注模式中光标所在段落以外的内容的不透明度：文字仍能看清，又明显淡于正在写的段落。
 pub const FOCUS_DIM: f32 = 0.35;
@@ -882,7 +884,7 @@ pub const SETTINGS_VALUE_W: f32 = 36.0;
 pub const SETTINGS_SWITCH_W: f32 = 32.0;
 /// 开关的高度。
 pub const SETTINGS_SWITCH_H: f32 = 18.0;
-/// 「模式」分段控件（跟随系统、浅色、深色）每一段的宽度：按字数定，名字左右各留 10 左右，
+/// 「颜色模式」分段控件（跟随系统、浅色、深色）每一段的宽度：按字数定，名字左右各留 10 左右，
 /// 不是三段一样宽（一样宽时两个字的那两段左右空得太多）。
 pub const SETTINGS_SEGMENT_W: [f32; 3] = [68.0, 44.0, 44.0];
 
@@ -893,8 +895,8 @@ pub const DIALOG_W: f32 = 460.0;
 /// 输入框、分支菜单、位置的高度，与提交信息框、侧栏搜索框相同
 /// （一行文字 20，上下各留 2）。
 pub const DIALOG_FIELD_H: f32 = 24.0;
-/// 左边名称列的宽度：名称都是两个字（分支、基于、位置），右对齐。
-pub const DIALOG_LABEL_W: f32 = 40.0;
+/// 左边名称列的宽度，名称右对齐：容纳英文名称中最长的 `Based On`，名称左缘与标题对齐。
+pub const DIALOG_LABEL_W: f32 = 64.0;
 /// 名称列和框之间的距离。
 pub const DIALOG_LABEL_GAP: f32 = 12.0;
 /// 框内文字到框左右边缘的距离，与提交信息框相同。
@@ -941,11 +943,11 @@ pub const TRAFFIC_LIGHTS_END: f32 = if cfg!(target_os = "macos") {
 } else {
     0.0
 };
-/// 红绿灯与右侧第一个图标之间的距离（逻辑像素，按两者可见的边缘计算）。
+/// 窗口左端的窗口按钮与右侧第一个图标之间的距离（逻辑像素，按两者可见的边缘计算）。
 ///
 /// 与顶栏上并排的两个图标之间的距离相同：14 宽的图标在 `BUTTON` 宽的按钮里两侧各留 7，
 /// 加上按钮间的 `BUTTON_GAP`，共 16。
-pub const LIGHTS_GAP: f32 = (BUTTON - 14.0) + BUTTON_GAP;
+pub const LEFT_BUTTONS_GAP: f32 = (BUTTON - 14.0) + BUTTON_GAP;
 
 #[cfg(test)]
 mod tests;

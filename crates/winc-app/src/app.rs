@@ -57,7 +57,8 @@ pub(crate) use git::commit::{
 };
 pub use hover::Hover;
 pub(crate) use input::context_menu::{
-    CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, PopupLevel, PopupMenu, PopupRow, folder_level,
+    CHECK_COLUMN, GRID_COLS, ICON_COLUMN, MenuIcon, POPUP_PAD, PopupCell, PopupLevel, PopupMenu,
+    PopupRow, folder_level, grid_below, grid_from_below,
 };
 pub use input::context_menu::{ContextMenu, MenuButton, MenuCommand};
 pub use input::palette::palette;
@@ -73,8 +74,8 @@ pub(crate) use lifecycle::backup::{
 pub use lifecycle::closing::{CloseRequest, SaveChoice, SavePrompt};
 pub(crate) use lifecycle::notice::NoticeHit;
 pub use lifecycle::notice::{Notice, NoticeAction, NoticeKey, NoticeKind};
-pub use lifecycle::title_bar::WindowControl;
 pub(crate) use lifecycle::title_bar::resize_cursor;
+pub use lifecycle::title_bar::{WindowControl, WindowControls};
 pub(crate) use lifecycle::wallpaper::Layer as WallpaperLayer;
 use lifecycle::window::frame_interval;
 pub(crate) use plugins::rulers;
@@ -215,6 +216,9 @@ pub enum UserEvent {
     /// X11、Wayland 上系统的深浅色外观变了，交给每个窗口（见 `crate::color_scheme`）。
     #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
     SystemThemeChanged(Theme),
+    /// Linux 上桌面的窗口按钮排布变了，参数是新的排布（见 `crate::gnome`）。
+    #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
+    WindowControlsChanged(WindowControls),
     /// 后台读取主题目录的开始时刻、主题列表和读取中遇到的问题。
     ThemesLoaded(Instant, Box<(Themes, Vec<String>)>),
     /// 后台已读取本机插件目录。
@@ -411,7 +415,7 @@ pub enum UserEvent {
     WatcherStarted,
     /// 到远端主机的连接意外中断。
     RemoteClosed(winc_backend::Target),
-    /// 后台把远端终端里网址的端口转发到了本机，或者没能转发。
+    /// 后台把远端主机上的端口转发到了本机，或者没能转发。
     PortForwarded(Box<remote::ports::Forwarded>),
     /// 一台远端主机的集成脚本和 shell 列表已经准备完；各窗口都收到。
     RemoteShells,
@@ -475,8 +479,8 @@ pub enum UserEvent {
     LatexRc(Box<(DocumentId, PathBuf, String)>),
     /// 后台读好了运行配置。
     RunConfigsLoaded,
-    /// 后台读好了远端目录项目配置中的排除规则。
-    ProjectExcludeRead,
+    /// 后台读好了远端目录的项目配置。
+    ProjectConfigRead,
     /// 后台读好了恢复标签要用的备份和文件信息。
     TabsPrepared,
     /// 后台读写完了状态文件：第几次请求，和文件里现在的状态。
@@ -726,6 +730,12 @@ enum Drag {
     TerminalGroupSplit {
         index: usize,
     },
+    /// 拖动第 `group` 栏竖向终端列表的左边缘：按下时的横坐标、列表当时的宽度（逻辑像素）。
+    TerminalListEdge {
+        group: usize,
+        start: f32,
+        size: f32,
+    },
     /// 拖动日志标签中列表与详情之间的分隔线：按下时的横坐标、详情栏当时的宽度。
     LogDivider {
         start_x: f32,
@@ -863,8 +873,8 @@ pub struct App {
     pub(crate) terminal: terminal::TerminalPanel,
     /// 当前目录的运行配置。
     pub(crate) run: terminal::run::RunConfigs,
-    /// 远端目录项目配置中的排除规则。
-    pub(crate) remote_exclude: workspace::exclude::RemoteExclude,
+    /// 远端目录的项目配置（排除规则和格式化设置）。
+    pub(crate) remote_projects: workspace::exclude::RemoteProjects,
     /// 当前生效的配置。
     pub config: Config,
     /// 本窗口的插件状态，模块关闭时为空。
@@ -1137,7 +1147,7 @@ impl App {
             UserEvent::Reread => self.poll_rereads(),
             UserEvent::TreeScanned => self.poll_tree_scans(),
             UserEvent::RunConfigsLoaded => self.poll_run_configs(),
-            UserEvent::ProjectExcludeRead => self.poll_remote_exclude(),
+            UserEvent::ProjectConfigRead => self.poll_remote_projects(),
             UserEvent::TabsPrepared => self.poll_prepared_tabs(),
             UserEvent::Saved => self.poll_saves(),
             UserEvent::Loaded => self.poll_loads(),
@@ -1277,11 +1287,6 @@ impl App {
             self.bars.find.open || self.bars.find.pending_jump.is_some() || self.vim_highlights();
         if searching && let Some((id, _)) = self.update_diff_find() {
             self.advance_find_jump(id);
-            self.apply_line_filter();
-            self.follow_find_viewport();
-            return;
-        }
-        if searching && self.advance_editable_diff_find() {
             self.apply_line_filter();
             self.follow_find_viewport();
             return;

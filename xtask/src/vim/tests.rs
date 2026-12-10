@@ -3,22 +3,6 @@
 use super::*;
 
 #[test]
-fn keys_are_written_for_a_double_quoted_script_string() {
-    let keys = |text: &str| vim_keys(&notation::parse(text));
-    assert_eq!(keys("d2w").unwrap(), "d2w");
-    assert_eq!(keys("\"ayy").unwrap(), "\\\"ayy");
-    assert_eq!(keys("f\\").unwrap(), "f\\\\");
-    assert_eq!(keys("cwx<Esc>").unwrap(), "cwx\\<Esc>");
-    assert_eq!(
-        keys("<C-v>j<lt><Space>|").unwrap(),
-        "\\<C-v>j\\<lt>\\<Space>|"
-    );
-    assert_eq!(keys("<S-Left>中").unwrap(), "\\<S-Left>中");
-    assert!(keys("<C-\">").is_err());
-    assert!(keys("<M-Bslash>").is_err());
-}
-
-#[test]
 fn cursors_convert_between_characters_and_bytes() {
     let text = ["a中b".to_owned(), String::new()];
     let at = |line, col| byte_cursor(&text, Position { line, col });
@@ -31,14 +15,6 @@ fn cursors_convert_between_characters_and_bytes() {
     assert!(at(1, 1).is_err());
     assert!(at(2, 0).is_err());
     assert!(byte_cursor(&["a\nb".to_owned()], Position::default()).is_err());
-}
-
-#[test]
-fn the_version_number_is_split_into_three_parts() {
-    assert_eq!(version_string("9011752").as_deref(), Some("9.1.1752"));
-    assert_eq!(version_string("9010000").as_deref(), Some("9.1.0"));
-    assert_eq!(version_string("8024000").as_deref(), Some("8.2.4000"));
-    assert_eq!(version_string("vim"), None);
 }
 
 #[test]

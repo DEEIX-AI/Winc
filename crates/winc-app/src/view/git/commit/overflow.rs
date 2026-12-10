@@ -158,9 +158,9 @@ pub(in crate::view) fn draw_commit_overflow(app: &App, frame: &mut Frame<'_>) {
     let radii = [0.0, RADIUS_ROW, RADIUS_ROW, 0.0];
     // 先垫一层侧栏底色，再叠当前仓库一节的底色（多仓库时）和半透明的悬停色，与列表里那一行的
     // 底色相同。
-    frame.rect_corners(spill, radii, row_base(app), spill);
+    frame.rect_clipped(spill, radii, row_base(app), spill);
     if let Some(color) = text.shade {
-        frame.rect_corners(spill, radii, color, spill);
+        frame.rect_clipped(spill, radii, color, spill);
     }
     let clip = Rect::new(spill.x, y, spill.w, COMMIT_ROW);
     // 名字超出窗口时按钮停在窗口右边缘，名字画到按钮之前。
@@ -218,7 +218,7 @@ pub(in crate::view) fn draw_commit_overflow_closing(app: &App, frame: &mut Frame
         let left = list.right() - SCROLLBAR_HIT;
         let rect = Rect::new(left, y + 1.0, right - left, COMMIT_ROW - 2.0);
         let radii = [0.0, RADIUS_ROW, RADIUS_ROW, 0.0];
-        frame.rect_corners(rect, radii, row_base(app), rect);
+        frame.rect_clipped(rect, radii, row_base(app), rect);
         let selected = match &rows[row] {
             CommitRow::File { index, .. } => {
                 app.commit_file_row_selected(&rows, row, *index, &status.entries[*index])
@@ -226,7 +226,7 @@ pub(in crate::view) fn draw_commit_overflow_closing(app: &App, frame: &mut Frame
             _ => false,
         };
         if let Some(color) = retracting_color(p, selected, focused, view.progress) {
-            frame.rect_corners(rect, radii, color, rect);
+            frame.rect_clipped(rect, radii, color, rect);
         }
         let clip = Rect::new(rect.x, y, rect.w, COMMIT_ROW);
         // 收回前的全名：相同的前缀不淡，其余随过渡淡出。内容没变（只是宽度在收）时照写全名。

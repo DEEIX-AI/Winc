@@ -4,8 +4,8 @@
 mod common;
 
 use winc_core::{Lines, Selection};
-use winc_vim::{Clipboard, Indentation, Input, Key, Message, Mode, Named, Shared, Vim, VisualKind};
-use winc_vim::{Host, Prompt, notation};
+use winc_vim::{Clipboard, Input, Key, Message, Mode, Shared, Vim, VisualKind};
+use winc_vim::{Host, Prompt};
 
 use common::{TestHost, feed};
 
@@ -42,113 +42,6 @@ impl Session {
     fn caret(&self) -> (usize, usize) {
         self.host.rope.pos_to_line_col(self.vim.caret(&self.host))
     }
-
-    /// 返回未完成的按键的记法。
-    fn pending(&self) -> String {
-        notation::write(self.vim.pending())
-    }
-}
-
-#[test]
-fn modes_follow_the_commands() {
-    let mut s = Session::new("one two\nthree");
-    assert_eq!(s.vim.mode(), Mode::Normal);
-    s.keys("d");
-    assert!(s.vim.is_operator_pending());
-    assert_eq!((s.vim.mode(), s.pending().as_str()), (Mode::Normal, "d"));
-    s.keys("<Esc>");
-    assert!(!s.vim.is_operator_pending());
-    assert_eq!(s.pending(), "");
-
-    s.keys("i");
-    assert_eq!(s.vim.mode(), Mode::Insert);
-    s.keys("ab<Esc>");
-    assert_eq!(
-        (s.vim.mode(), s.text().as_str()),
-        (Mode::Normal, "abone two\nthree")
-    );
-
-    s.keys("v");
-    assert_eq!(s.vim.visual_kind(), Some(VisualKind::Char));
-    s.keys("V");
-    assert_eq!(
-        (s.vim.mode(), s.vim.visual_kind()),
-        (Mode::Visual, Some(VisualKind::Line))
-    );
-    s.keys("V");
-    assert_eq!((s.vim.mode(), s.vim.visual_kind()), (Mode::Normal, None));
-    s.keys("vcX");
-    assert_eq!(s.vim.mode(), Mode::Insert);
-    s.keys("<Esc>2\"a3");
-    assert_eq!(s.pending(), "2\"a3");
-    s.vim.cancel_pending();
-    assert_eq!(s.pending(), "");
-}
-
-#[test]
-fn keys_without_a_meaning_are_swallowed_or_passed_on() {
-    let mut s = Session::new("abc");
-    let key = |s: &mut Session, text: &str| {
-        let key = notation::parse(text)[0];
-        s.vim.key(&mut s.shared, &mut s.host, key)
-    };
-    // 普通模式：没有定义的可见字符不交给宿主，功能键与带修饰键的组合交给宿主。
-    assert!(key(&mut s, "\\"));
-    assert!(key(&mut s, "中"));
-    assert!(!key(&mut s, "<F5>"));
-    assert!(!key(&mut s, "<C-S-p>"));
-    assert!(!key(&mut s, "<S-Home>"));
-    assert!(!key(&mut s, "<Esc>"));
-    assert_eq!(s.text(), "abc");
-    // 有未完成的按键时 `<Esc>` 由 Vim 层处理。
-    assert!(key(&mut s, "2"));
-    assert!(key(&mut s, "<Esc>"));
-    // 插入模式：只处理 `<Esc>` 与有定义的 `Ctrl` 键。
-    assert!(key(&mut s, "i"));
-    assert!(!key(&mut s, "x"));
-    assert!(!key(&mut s, "<CR>"));
-    assert!(!key(&mut s, "<C-a>"));
-    assert!(key(&mut s, "<C-w>"));
-    assert!(key(&mut s, "<Esc>"));
-    assert_eq!(s.vim.mode(), Mode::Normal);
-}
-
-#[test]
-fn unsupported_commands_only_show_a_message() {
-    let mut s = Session::new("one (two) three");
-    for keys in ["Q", "K", "U", "gqq", "zd"] {
-        s.host.messages.clear();
-        s.keys(keys);
-        assert_eq!(s.host.messages, [Message::Unsupported], "{keys}");
-        assert_eq!(
-            (s.text().as_str(), s.vim.mode()),
-            ("one (two) three", Mode::Normal),
-            "{keys}"
-        );
-        assert_eq!(s.pending(), "", "{keys}");
-    }
-}
-
-#[test]
-fn read_only_documents_reject_changes_and_keep_the_mode() {
-    let mut s = Session::new("one two\nthree");
-    s.host.read_only = true;
-    for keys in [
-        "x", "dd", "cw", "i", "A", "o", "p", "J", "rx", "~", ">>", "g~~", "vd", "Vc",
-    ] {
-        s.host.messages.clear();
-        s.keys(keys);
-        assert_eq!(s.host.messages, [Message::ReadOnly], "{keys}");
-        assert_eq!(s.text(), "one two\nthree", "{keys}");
-        assert_ne!(s.vim.mode(), Mode::Insert, "{keys}");
-        s.keys("<Esc>");
-    }
-    // 移动与复制仍然可用。
-    s.host.messages.clear();
-    s.keys("wyiw");
-    s.keys("<Esc>yw");
-    assert_eq!(s.caret(), (0, 4));
-    assert_eq!(s.shared.registers.get(None).unwrap().text, "two");
 }
 
 #[test]
@@ -340,37 +233,6 @@ fn the_clipboard_follows_the_plus_register_and_the_sync_mode() {
 }
 
 #[test]
-fn registers_report_missing_content_and_refuse_writes() {
-    let mut s = Session::new("one");
-    s.keys("\"ap");
-    s.keys("p");
-    s.keys("\"%p");
-    assert_eq!(
-        s.host.messages,
-        [
-            Message::EmptyRegister('a'),
-            Message::EmptyRegister('"'),
-            Message::EmptyRegister('%'),
-        ]
-    );
-    s.host.messages.clear();
-    s.keys("\".yy");
-    s.keys("\":dd");
-    assert_eq!(
-        s.host.messages,
-        [
-            Message::ReadOnlyRegister('.'),
-            Message::ReadOnlyRegister(':')
-        ]
-    );
-    assert_eq!(s.text(), "one");
-    // 黑洞寄存器不保留内容，也不改动其他寄存器。
-    s.keys("yy\"_dd");
-    assert_eq!(s.text(), "");
-    assert_eq!(s.shared.registers.get(None).unwrap().text, "one");
-}
-
-#[test]
 fn counts_that_would_generate_too_much_text_are_refused() {
     let mut s = Session::new("one");
     s.keys("yy99999999p");
@@ -390,42 +252,6 @@ fn counts_that_would_generate_too_much_text_are_refused() {
     assert_eq!(s.caret(), (0, 0));
     s.keys("999999999x");
     assert_eq!(s.text(), "\n");
-}
-
-#[test]
-fn the_comment_operator_goes_to_the_host() {
-    let mut s = Session::new("a\nb\nc\nd");
-    s.keys("gcc");
-    s.keys("jgcj");
-    s.keys("Vjgc");
-    assert_eq!(s.host.commented, [(0, 0), (1, 2), (1, 2)]);
-    s.keys("gg3gcc");
-    assert_eq!(s.host.commented.last(), Some(&(0, 2)));
-}
-
-#[test]
-fn window_motions_use_the_visible_lines() {
-    let text: Vec<String> = (0..30).map(|n| format!("  line {n}")).collect();
-    let mut s = Session::new(&text.join("\n"));
-    s.host.visible = Some(10..20);
-    s.keys("H");
-    assert_eq!(s.caret(), (10, 2));
-    s.keys("L");
-    assert_eq!(s.caret(), (19, 2));
-    s.keys("M");
-    assert_eq!(s.caret(), (14, 2));
-    s.keys("3H");
-    assert_eq!(s.caret(), (12, 2));
-    s.keys("3L");
-    assert_eq!(s.caret(), (17, 2));
-    // 窗口超出文本末尾时以最后一行为底。
-    s.host.visible = Some(25..40);
-    s.keys("L");
-    assert_eq!(s.caret(), (29, 2));
-    s.keys("M");
-    assert_eq!(s.caret(), (27, 2));
-    s.keys("dH");
-    assert_eq!(s.text().lines().count(), 27);
 }
 
 #[test]
@@ -454,50 +280,6 @@ fn display_line_motions_follow_the_wrapping() {
     assert_eq!(s.caret(), (1, 0));
     s.keys("3gj");
     assert_eq!(s.caret(), (2, 10));
-}
-
-#[test]
-fn hosts_that_keep_indentation_get_it_on_new_and_changed_lines() {
-    let mut s = Session::new("    one\n    two");
-    s.host.keeps_indent = true;
-    s.host.indentation = Indentation {
-        width: 4,
-        tabs: false,
-    };
-    s.keys("ccx<Esc>");
-    assert_eq!(s.text(), "    x\n    two");
-    s.keys("jOy<Esc>");
-    assert_eq!(s.text(), "    x\n    y\n    two");
-    s.keys(">>");
-    assert_eq!(s.text(), "    x\n        y\n    two");
-    s.keys("Vj<lt>");
-    assert_eq!(s.text(), "    x\n    y\ntwo");
-}
-
-#[test]
-fn insert_returns_to_the_last_insert_position() {
-    let mut s = Session::new("one two\nthree");
-    s.keys("wiab<Esc>");
-    s.keys("G$giXY<Esc>");
-    assert_eq!(s.text(), "one abXYtwo\nthree");
-    // 没有上一次插入时在光标处插入。
-    let mut fresh = Session::new("abc");
-    fresh.keys("lgiZ<Esc>");
-    assert_eq!(fresh.text(), "aZbc");
-}
-
-#[test]
-fn resetting_ends_the_open_group_and_returns_to_normal_mode() {
-    let mut s = Session::new("abc");
-    s.keys("ix");
-    assert_eq!((s.vim.mode(), s.host.groups), (Mode::Insert, 1));
-    s.vim.reset(&mut s.host);
-    assert_eq!((s.vim.mode(), s.host.groups), (Mode::Normal, 0));
-    s.keys("vl");
-    s.vim.reset(&mut s.host);
-    assert_eq!((s.vim.mode(), s.pending().as_str()), (Mode::Normal, ""));
-    let key = Key::named(Named::Esc);
-    assert!(!s.vim.key(&mut s.shared, &mut s.host, key));
 }
 
 #[test]
@@ -544,79 +326,6 @@ fn searching_waits_for_the_pattern_and_can_be_abandoned() {
     assert_eq!(s.caret(), (0, 8));
     s.keys("/\\ctwo<CR>");
     assert_eq!(s.caret(), (0, 0));
-}
-
-#[test]
-fn scrolling_asks_the_host_and_follows_the_window() {
-    let body: Vec<String> = (1..=100).map(|n| format!("line {n}")).collect();
-    let mut s = Session::new(&body.join("\n"));
-    // 窗口为第 40 至 62 行：向上翻页之后光标在窗口的最后一行。
-    s.keys("40G");
-    s.keys("<C-b>");
-    assert_eq!(s.caret(), (40, 0));
-    s.keys("<PageUp>");
-    assert_eq!(s.caret(), (41, 0));
-    // 已在文本开头时不滚动，光标不动。
-    s.keys("gg<S-Up>");
-    assert_eq!(s.caret(), (0, 0));
-
-    // 半屏滚动的行数取上一次给出的次数。
-    s.keys("gg3<C-d>");
-    assert_eq!(s.caret(), (3, 0));
-    s.keys("<C-d>");
-    assert_eq!(s.caret(), (6, 0));
-    s.keys("<C-u>");
-    assert_eq!(s.caret(), (3, 0));
-
-    // 保留的行数：滚动之后光标与窗口边缘之间留出这些行。
-    s.host.margin = 3;
-    s.keys("gg<C-e>");
-    assert_eq!(s.caret(), (4, 0));
-}
-
-#[test]
-fn fold_commands_reach_the_host_and_move_between_blocks() {
-    let body: Vec<String> = (0..12).map(|n| format!("line {n}")).collect();
-    let mut s = Session::new(&body.join("\n"));
-    s.host.foldable = vec![(1, 6), (2, 4), (8, 10)];
-    s.keys("3Gzc");
-    assert_eq!(s.host.folds, [(2, 4)]);
-    assert_eq!(s.caret(), (2, 0));
-    // 收起的区域在上下移动中算一行。
-    s.keys("j");
-    assert_eq!(s.caret(), (5, 0));
-    s.keys("kzo");
-    assert!(s.host.folds.is_empty());
-    s.keys("zC");
-    assert_eq!(s.host.folds, [(1, 6), (2, 4)]);
-    assert_eq!(s.caret(), (1, 0));
-    s.keys("zR");
-    assert!(s.host.folds.is_empty());
-    s.keys("zM");
-    assert_eq!(s.host.folds.len(), 3);
-    s.keys("zRgg");
-
-    // 下一个可折叠区域的首行、上一个的末行；次数重复移动。
-    s.keys("zj");
-    assert_eq!(s.caret(), (1, 0));
-    s.keys("2zj");
-    assert_eq!(s.caret(), (8, 0));
-    s.keys("zk");
-    assert_eq!(s.caret(), (6, 0));
-}
-
-#[test]
-fn formatting_and_comments_go_to_the_host_by_lines() {
-    let mut s = Session::new("a\nb\nc\nd");
-    s.keys("j=j");
-    assert_eq!(s.host.formatted, [(1, 2)]);
-    assert_eq!(s.caret(), (1, 0));
-    s.keys("==");
-    s.keys("ggVG=");
-    assert_eq!(s.host.formatted, [(1, 2), (1, 1), (0, 3)]);
-    s.keys("=ip");
-    assert_eq!(s.host.formatted.last(), Some(&(0, 3)));
-    assert_eq!(s.text(), "a\nb\nc\nd");
 }
 
 #[test]

@@ -46,17 +46,16 @@ impl Binding {
     /// 改由绑定 `new` 使用同一个键时，这条绑定是否让出该键：两者抢同一个键，且这条绑定会在 `new`
     /// 生效的区域里挡住它。
     ///
-    /// 终端专用的绑定只在终端里生效，并在终端里优先于其他范围的同一个键。因此 `new` 是终端专用的
-    /// 绑定时，其他范围的绑定不让出，在终端以外照常执行；`new` 在终端里不执行时，终端专用的绑定
-    /// 也不让出。
+    /// 终端专用的绑定只在终端里生效，并在终端里优先于其他范围的同一个键（见 [`lookup_allowed`]）。
+    /// 因此终端专用的绑定与其他范围的绑定互不让出：焦点在终端里时执行终端专用的绑定，在终端以外
+    /// 执行其他范围的绑定。
     pub fn yields_to(&self, new: &Binding) -> bool {
         let clash = clashes((self.first, self.second), (new.first, new.second));
         clash
             && match (self.when == When::Terminal, new.when == When::Terminal) {
                 (true, true) => true,
-                (false, true) => false,
-                (true, false) => new.runs_in_terminal(),
                 (false, false) => self.when.overlaps(new.when),
+                _ => false,
             }
     }
 

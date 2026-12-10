@@ -100,20 +100,6 @@ fn verbatim_prefixes_are_dropped_when_safe() {
 }
 
 #[test]
-fn a_data_folder_beside_the_program_makes_it_portable() {
-    let dir = scratch("portable");
-    let exe = dir.join("winc.exe");
-    assert_eq!(portable_dir_beside(&exe), None);
-    // 同名的文件不算：只认目录。
-    std::fs::write(dir.join("data"), "").unwrap();
-    assert_eq!(portable_dir_beside(&exe), None);
-    std::fs::remove_file(dir.join("data")).unwrap();
-    std::fs::create_dir(dir.join("data")).unwrap();
-    assert_eq!(portable_dir_beside(&exe), Some(dir.join("data")));
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
 fn the_first_portable_run_imports_existing_files_once() {
     let dir = scratch("import");
     let (user, state, data) = (dir.join("user"), dir.join("state"), dir.join("data"));

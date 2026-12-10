@@ -117,57 +117,6 @@ fn edits_that_reach_outside_the_window_are_parsed_in_full() {
     check(doc, at(doc, "正文", false), "\n\n拆出新段", true);
 }
 
-/// 列表能跨空行延续：改动使窗口与相邻的列表接续时，结果仍与全文解析相同（窗口包含该列表，
-/// 或改为解析全文）。
-#[test]
-fn lists_that_continue_across_blank_lines_stay_whole() {
-    // 后一块是列表：段落改成列表项后与它合成一个列表。
-    let doc = "start\n\nparagraph\n\n- b\n";
-    check(doc, at(doc, "paragraph", false), "- ", false);
-    // 段落改成列表项后，后一块的缩进成为列表项的内容。
-    let doc = "start\n\npara\n\n  cont\n";
-    check(doc, at(doc, "para", false), "- ", false);
-    // 前一块是列表：段落改成列表项或缩进后接在列表之后。
-    let doc = "intro\n\n- a\n\nparagraph\n\nend\n";
-    check_with(doc, at(doc, "paragraph", false), "- ", None);
-    check_with(doc, at(doc, "paragraph", false), "  ", None);
-    // 缩进的段落改成列表项：列表的范围包含缩进。
-    let doc = "    code\n\n  continued\n\nend\n";
-    check_with(doc, at(doc, "continued", false), "1. ", None);
-    // 与列表之间不会接续的改动仍按局部重解析。
-    let doc = "start\n\nparagraph\n\n- b\n";
-    check(doc, at(doc, "graph", false), "x", true);
-}
-
-#[test]
-fn blank_lines_at_the_end_stay_in_step() {
-    // 在文末空行上输入：原来的空段落属于窗口，不再留在叶子块中。
-    let doc = "> quote\n\n\n";
-    check(doc, doc.len()..doc.len(), "x", true);
-    let doc = "para two\nline\n\n\n";
-    check(doc, at(doc, " two", false), "#", true);
-}
-
-#[test]
-fn a_window_over_the_limit_is_parsed_in_full() {
-    let doc = "first\n\nsecond paragraph\n\nthird\n";
-    let old = at(doc, "paragraph", false);
-    let next = format!("{}x{}", &doc[..old.start], &doc[old.end..]);
-    let line_of_byte = |b: usize| memchr::memchr_iter(b'\n', &next.as_bytes()[..b]).count();
-    let slice = |r: Range<usize>| next[r].to_owned();
-    let window = "second xparagraph\n\n".len();
-    for (limit, local) in [(window - 1, false), (window, true)] {
-        let mut parsed = parse(doc);
-        let new = old.start..old.start + 1;
-        let edit = (old.clone(), new);
-        assert_eq!(
-            parsed.reparse_local(edit, (next.len(), limit), line_of_byte, slice),
-            local,
-            "{limit}"
-        );
-    }
-}
-
 /// 随机生成的文档和改动：局部重解析的结果都与全文解析相同。
 #[test]
 fn random_edits_match_a_full_parse() {

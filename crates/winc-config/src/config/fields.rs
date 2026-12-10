@@ -248,6 +248,8 @@ const TREE: &[Field] = &[
     bool_field!("previewOnClick", preview_on_click),
     bool_field!("autoReveal", tree_auto_reveal),
     bool_field!("showDetails", tree_show_details),
+    bool_field!("stickyScroll", tree_sticky_scroll),
+    bool_field!("showIndentGuides", tree_show_indent_guides),
     Field {
         key: "sortOrder",
         read: |config, value, name, problems| {
@@ -310,6 +312,7 @@ const MARKDOWN: &[Field] = &[
     bool_field!("lineNumbers", markdown_line_numbers),
     bool_field!("strictLineBreaks", markdown_strict_breaks),
     bool_field!("outline", markdown_outline),
+    bool_field!("numberHeadings", markdown_number_headings),
     bool_field!("drag", markdown_drag),
     bool_field!("shortcuts", markdown_shortcuts),
     bool_field!("focusMode", markdown_focus),
@@ -339,6 +342,7 @@ const MARKDOWN: &[Field] = &[
             Some(Json::String(value.into()))
         },
     },
+    bool_field!("fitTablesToTextWidth", markdown_fit_tables),
 ];
 
 /// `latex` 一节。
@@ -569,6 +573,7 @@ const TERMINAL: &[Field] = &[
     cursor_style_field!(terminal_cursor_style),
     bool_field!("cursorBlinking", terminal_cursor_blinking),
     string_field!("shell", terminal_shell),
+    string_field!("startFolder", terminal_start_folder),
     bool_field!("shellIntegration", terminal_shell_integration),
     bool_field!("markErrors", terminal_mark_errors),
     bool_field!("confirmClose", terminal_confirm_close),
@@ -801,10 +806,13 @@ mod commands;
 mod editor;
 use commands::{commands_json, read_commands, read_server_commands, server_commands_json};
 use editor::EDITOR;
+mod hosts;
+use hosts::{hosts_json, read_hosts};
 mod network;
 use network::NETWORK;
 mod servers;
-use servers::{read_servers, servers_json};
+pub use servers::set_settings_sections;
+use servers::{read_servers, servers_json, string_map};
 
 /// 挪过位置或改名的设置：（旧的节，旧的键，新的节，新的键）。旧的位置仍然读入，写回时只写新的
 /// 位置；同一节中的旧键须按字母顺序排在新键之前，两者都写了时以新键为准。
@@ -850,6 +858,14 @@ const REMOTE: &[Field] = &[
                 .map(|(remote, local)| (remote.as_str(), Json::String(local.clone())));
             (!folders.is_empty()).then(|| Json::object(pairs))
         },
+    },
+    bool_field!("gitIdentity", remote_git_identity),
+    Field {
+        key: "hosts",
+        read: |config, value, name, problems| {
+            read_hosts(value, name, &mut config.remote_hosts, problems)
+        },
+        write: |config| hosts_json(&config.remote_hosts),
     },
 ];
 

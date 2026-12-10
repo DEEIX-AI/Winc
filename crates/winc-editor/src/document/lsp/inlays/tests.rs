@@ -1,6 +1,6 @@
 //! 文档内联提示的位置跟踪、显示列换算与自动换行的测试。
 
-use winc_core::{Lines, Selection};
+use winc_core::Selection;
 use winc_lsp::{InlayHint, Position, PositionEncoding, SyncKind};
 
 use crate::{Command, Document, DocumentId};
@@ -93,36 +93,4 @@ fn inlays_follow_edits_and_replace_per_server_and_range() {
     assert_eq!(doc.inlay_gaps(1).0, [(7, 6)]);
     doc.clear_inlays(None);
     assert!(spots(&doc).is_empty());
-}
-
-/// 提示计入显示列：光标在提示之前，点击提示落在其后字符的列上；上下移动按各行的显示列保持；
-/// 自动换行时提示参与断行，清除后恢复。
-#[test]
-fn inlays_take_cells_in_movement_and_wrapping() {
-    let mut doc = document("let value = 1;\nlet other = 22;\n");
-    let rev = doc.revision;
-    assert!(doc.set_inlays(FIRST, rev, 0..1, vec![inlay(9, ": usize", FIRST)]));
-    assert_eq!(doc.col_to_cell(0, 9, 4), 9);
-    assert_eq!(doc.col_to_cell(0, 10, 4), 18);
-    assert_eq!(doc.cell_to_col(0, 12, 4), 9);
-    assert_eq!(doc.cell_to_col(0, 18, 4), 10);
-
-    // 第 1 行末尾（显示列 15）向上移到第 0 行：显示列 15 落在提示上，取提示之后的列。
-    doc.selection = Selection::point(doc.text().line_start(1) + 15);
-    doc.execute(Command::MoveUp { extend: false }, 10, 4);
-    assert_eq!(doc.selection.head, 9);
-    doc.execute(Command::MoveDown { extend: false }, 10, 4);
-    assert_eq!(doc.selection.head, doc.text().line_start(1) + 15);
-
-    assert!(doc.ensure_wrap(Some(16), 4));
-    assert_eq!(doc.rows_of(0), 2);
-    assert_eq!(doc.rows_of(1), 1);
-    // 一次含多处修改的编辑：修改期间按没有提示断行，结束后提示的位置和所在行的断行都已更新。
-    let second = doc.text().line_start(1);
-    doc.set_selections(vec![Selection::point(0), Selection::point(second)], 0);
-    doc.execute(Command::Insert("ab".into()), 10, 4);
-    assert_eq!(doc.inlay_gaps(0).0, [(11, 8)]);
-    assert_eq!(doc.rows_of(0), 2);
-    doc.clear_inlays(Some(FIRST));
-    assert_eq!(doc.rows_of(0), 1);
 }

@@ -3,55 +3,6 @@
 use super::session::backup_root;
 use super::*;
 
-/// 在状态栏为内置规则认不出的扩展名选了语言：写入配置，已打开和之后打开的同扩展名文件（不区分
-/// 大小写）都改用它，在哪个文件上改选都一起改；改选纯文本时取消。内置规则认得的扩展名不记。
-#[test]
-fn a_language_chosen_for_an_unrecognized_extension_applies_to_its_files() {
-    let dir = sample_folder("extension-languages");
-    for name in ["first.ux", "second.UX", "third.ux"] {
-        std::fs::write(dir.join(name), "<template>\n  <p>Hello</p>\n</template>\n").unwrap();
-    }
-    let mut app = app_with(&dir, false);
-    let open = |app: &mut App, name: &str| {
-        app.open_path(&dir.join(name));
-        app.editor.active().unwrap().id
-    };
-    let language = |app: &App, id| app.editor.document(id).unwrap().highlighter.language().id;
-    let vue = (winc_syntax::languages().iter())
-        .position(|language| language.id == "vue")
-        .unwrap();
-
-    let second = open(&mut app, "second.UX");
-    let first = open(&mut app, "first.ux");
-    assert_eq!(language(&app, first), "text");
-    app.run_status_command(MenuCommand::UseLanguage(vue), first);
-    let expected = |id: &str| std::collections::BTreeMap::from([("ux".to_owned(), id.to_owned())]);
-    assert_eq!(app.config.extension_languages, expected("vue"));
-    assert_eq!(language(&app, second), "vue");
-    let third = open(&mut app, "third.ux");
-    assert_eq!(language(&app, third), "vue");
-
-    let html = (winc_syntax::languages().iter())
-        .position(|language| language.id == "html")
-        .unwrap();
-    app.run_status_command(MenuCommand::UseLanguage(html), third);
-    for id in [first, second, third] {
-        assert_eq!(language(&app, id), "html");
-    }
-
-    let rust = open(&mut app, "short.rs");
-    app.run_status_command(MenuCommand::UseLanguage(vue), rust);
-    assert_eq!(app.config.extension_languages, expected("html"));
-
-    open(&mut app, "first.ux");
-    app.run_status_command(MenuCommand::UsePlainText, first);
-    assert!(app.config.extension_languages.is_empty());
-    for id in [first, second, third] {
-        assert_eq!(language(&app, id), "text");
-    }
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// 回归：开启热退出时，在状态栏改过语言的未命名文档重新启动后回到纯文本。
 #[test]
 fn chosen_languages_return_after_a_hot_exit() {

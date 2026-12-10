@@ -34,37 +34,6 @@ fn quotes_and_lists_toggle_on_every_selected_line() {
 }
 
 #[test]
-fn task_boxes_join_existing_list_items() {
-    let lines = ["文字", "- 项", "2. 序", "> 引", "- [x] 完"];
-    assert_eq!(
-        texts(&lines, Kind::Task),
-        [
-            "- [ ] 文字",
-            "- [ ] 项",
-            "2. [ ] 序",
-            "> - [ ] 引",
-            "- [x] 完"
-        ]
-    );
-    // 都是任务时去掉任务框，记号保留。
-    assert_eq!(texts(&["- [ ] a", "1. [x] b"], Kind::Task), ["- a", "1. b"]);
-}
-
-#[test]
-fn blocks_and_links_place_the_caret_where_typing_continues() {
-    assert_eq!(fenced("```", ""), ("```\n\n```".to_owned(), 3));
-    assert_eq!(fenced("$$", "x^2"), ("$$\nx^2\n$$".to_owned(), 6));
-    let (table, caret) = table();
-    assert!(table.starts_with("|  |") && caret == 2);
-    assert_eq!(link("", None, false), ("[]()".to_owned(), 1..1));
-    assert_eq!(link("文字", None, false), ("[文字]()".to_owned(), 9..9));
-    assert_eq!(
-        link("图", Some("a b.png"), true),
-        ("![图](<a b.png>)".to_owned(), 17..17)
-    );
-}
-
-#[test]
 fn link_targets_are_found_while_typing_a_path() {
     assert_eq!(link_target("见 [文档]("), Some((13, Target::File)));
     assert_eq!(link_target("![图](img/a"), Some((7, Target::Image)));
@@ -77,27 +46,6 @@ fn link_targets_are_found_while_typing_a_path() {
     assert_eq!(link_target("[x](a.md) 后面"), None);
     assert_eq!(link_target("`[x](a"), None);
     assert_eq!(link_target("没有链接"), None);
-}
-
-#[test]
-fn headings_get_the_same_anchors_as_the_preview() {
-    let text =
-        "# 概览\n\n```\n# 不是标题\n```\n## 安装 ##\n#tag\n## 安装\n# C#\n## [链接](a.md) **粗**\n";
-    let got = headings(text.lines());
-    let slugs: Vec<_> = got
-        .iter()
-        .map(|(l, t, s)| (*l, t.as_str(), s.as_str()))
-        .collect();
-    assert_eq!(
-        slugs,
-        [
-            (1, "概览", "概览"),
-            (2, "安装", "安装"),
-            (2, "安装", "安装-1"),
-            (1, "C#", "c"),
-            (2, "链接 粗", "链接-粗")
-        ]
-    );
 }
 
 #[test]

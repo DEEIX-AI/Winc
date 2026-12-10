@@ -476,7 +476,7 @@ impl App {
             self.set_sidebar(true);
         }
 
-        self.focus = Focus::Tree;
+        self.set_focus(Focus::Tree);
         self.request_redraw();
     }
 
@@ -514,12 +514,13 @@ impl App {
             self.panels.global.replace_open = true;
         }
 
-        self.focus = if replace && !self.panels.global.query.text().is_empty() {
+        let focus = if replace && !self.panels.global.query.text().is_empty() {
             self.panels.global.replace.select_all();
             Focus::GlobalReplace
         } else {
             Focus::GlobalQuery
         };
+        self.set_focus(focus);
         self.ime.field_preedit.clear();
         self.relayout();
         self.reset_blink();
@@ -685,18 +686,19 @@ impl App {
                 g.selected = None;
                 g.scroll = 0.0;
                 g.due = None;
-                self.focus = Focus::GlobalQuery;
+                self.set_focus(Focus::GlobalQuery);
             }
             PanelButton::Tool(PanelTool::OpenDialog) => self.open_search_dialog_from_panel(),
             PanelButton::Tool(PanelTool::Layout) => self.toggle_search_tree(),
             PanelButton::Tool(PanelTool::CollapseAll) => self.toggle_all_results(),
             PanelButton::Expand => {
                 g.replace_open = !g.replace_open;
-                self.focus = if g.replace_open {
+                let focus = if g.replace_open {
                     Focus::GlobalReplace
                 } else {
                     Focus::GlobalQuery
                 };
+                self.set_focus(focus);
             }
             PanelButton::Case => {
                 g.case_sensitive = !g.case_sensitive;
@@ -722,7 +724,7 @@ impl App {
                 g.details_open = !g.details_open;
 
                 if g.details_open {
-                    self.focus = Focus::GlobalInclude;
+                    self.set_focus(Focus::GlobalInclude);
                 }
             }
             PanelButton::ReplaceAll => self.ask_replace_all(),
@@ -1110,7 +1112,7 @@ impl App {
     /// 处理对第 `index` 个结果行的单击：目录、文件行折叠或展开（按住 ⌥ 时目录里的各级一起），
     /// 匹配行打开文件并选中该处。
     pub(in crate::app) fn click_result(&mut self, index: usize, double: bool) {
-        self.focus = Focus::Results;
+        self.set_focus(Focus::Results);
         self.panels.global.select_row(index);
 
         match self.panels.global.rows().get(index) {
@@ -1170,11 +1172,12 @@ impl App {
             self.preview_path_then(&path, then);
         }
 
-        self.focus = if focus_editor {
+        let focus = if focus_editor {
             Focus::Editor
         } else {
             Focus::Results
         };
+        self.set_focus(focus);
         self.request_redraw();
     }
 
@@ -1273,7 +1276,7 @@ impl App {
             return;
         };
         self.ime.field_preedit.clear();
-        self.focus = focus;
+        self.set_focus(focus);
         if focus == Focus::Results && self.panels.global.selected_row().is_none() {
             let rows = self.panels.global.rows();
             let first = rows.iter().position(|r| matches!(r, ResultRow::Match(..)));
@@ -1339,7 +1342,7 @@ impl App {
 
         let focus = self.focus;
         self.next_result(backwards);
-        self.focus = focus;
+        self.set_focus(focus);
     }
 
     /// 处理替换输入框中的 `↩`：选中的是一处匹配时替换它并跳到下一处；没有选中匹配时只选中下一处，
@@ -1372,7 +1375,7 @@ impl App {
             _ => self.next_result(false),
         }
 
-        self.focus = focus;
+        self.set_focus(focus);
     }
 
     /// 执行结果行菜单里的命令 `command`：作用于文件 `path` 的文件行（`m` 为 `None`），或其中
@@ -1472,7 +1475,7 @@ impl App {
         let at = fields.iter().position(|&f| f == self.focus).unwrap_or(0);
         let n = fields.len() as isize;
         let next = (at as isize + if backwards { -1 } else { 1 }).rem_euclid(n);
-        self.focus = fields[next as usize];
+        self.set_focus(fields[next as usize]);
 
         if self.focus == Focus::Results && self.panels.global.selected.is_none() {
             self.panels.global.select_row(0);

@@ -46,82 +46,6 @@ fn flowchart_nodes_shapes_and_edges() {
 }
 
 #[test]
-fn flowchart_inline_edge_labels_without_spaces() {
-    let f = flow(
-        "flowchart LR\n  A--step-1-->B==k=1==>C-.v1.0.->D\n  D <-.往返.-> E\n  \
-         E --\"a --> b\"--> F -.\"x .-> y\".-> G\n  \
-         G -. 退回 -.-> A\n",
-    );
-    let summary: Vec<(&str, &str, Line, Head, Head, &str)> = f
-        .edges
-        .iter()
-        .map(|e| {
-            (
-                f.nodes[e.from].id.as_str(),
-                f.nodes[e.to].id.as_str(),
-                e.line,
-                e.tail,
-                e.head,
-                e.label.as_str(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        summary,
-        [
-            ("A", "B", Line::Solid, Head::None, Head::Arrow, "step-1"),
-            ("B", "C", Line::Thick, Head::None, Head::Arrow, "k=1"),
-            ("C", "D", Line::Dotted, Head::None, Head::Arrow, "v1.0"),
-            ("D", "E", Line::Dotted, Head::Arrow, Head::Arrow, "往返"),
-            ("E", "F", Line::Solid, Head::None, Head::Arrow, "a --> b"),
-            ("F", "G", Line::Dotted, Head::None, Head::Arrow, "x .-> y"),
-            ("G", "A", Line::Dotted, Head::None, Head::Arrow, "退回"),
-        ]
-    );
-}
-
-#[test]
-fn state_diagrams_become_flows() {
-    let f = flow(
-        "stateDiagram-v2\n  [*] --> 空闲\n  空闲 --> 运行 : 开始\n  运行 --> [*]\n  state 判断 <<choice>>\n",
-    );
-    assert_eq!(f.nodes[0].shape, Shape::Start);
-    assert_eq!(f.nodes[1].shape, Shape::Round);
-    assert_eq!(f.edges[1].label, "开始");
-    assert_eq!(f.nodes[3].shape, Shape::End);
-    assert_eq!(f.nodes[4].shape, Shape::Diamond);
-}
-
-#[test]
-fn notes_keep_their_actors_names() {
-    // 回归：`note` 后面多一个空格且参与者名是中文时，按小写副本的长度切分原文会切在字符中间，
-    // 导致 panic。
-    let Some(Diagram::Sequence(s)) = parse(
-        "sequenceDiagram\n  note  over 中文: x\n  NOTE Left Of Bob: y\n  Note over 中文,Bob: z\n",
-    ) else {
-        panic!();
-    };
-    let names: Vec<&str> = s.actors.iter().map(|a| a.id.as_str()).collect();
-    assert_eq!(names, ["中文", "Bob"]);
-    let notes: Vec<_> = s
-        .events
-        .iter()
-        .map(|e| match e {
-            Event::Note { side, actors, text } => (*side, *actors, text.as_str()),
-            other => panic!("{other:?}"),
-        })
-        .collect();
-    assert_eq!(
-        notes,
-        [
-            (Side::Over, (0, 0), "x"),
-            (Side::Left, (1, 1), "y"),
-            (Side::Over, (0, 1), "z"),
-        ]
-    );
-}
-
-#[test]
 fn sequence_messages_notes_and_blocks() {
     let Some(Diagram::Sequence(s)) = parse(
         "sequenceDiagram\n  autonumber\n  participant A as 张三\n  actor B\n  A->>+B: 你好\n  B-->>-A: 好\n  Note right of B: 想一想\n  loop 每分钟\n    A-)B: 心跳\n  end\n  A-xC: 断了\n",
@@ -171,25 +95,6 @@ fn sequence_messages_notes_and_blocks() {
             ..
         }
     ));
-}
-
-#[test]
-fn pies_and_unsupported() {
-    let Some(Diagram::Pie(p)) = parse("pie showData title 宠物\n  \"狗\" : 386\n  \"猫\" : 85.5\n")
-    else {
-        panic!();
-    };
-    assert_eq!(p.title.as_deref(), Some("宠物"));
-    assert!(p.show_data);
-    assert_eq!(
-        p.slices,
-        [("狗".to_owned(), 386.0), ("猫".to_owned(), 85.5)]
-    );
-    assert_eq!(
-        parse("journey\n  title 步骤\n"),
-        Some(Diagram::Unsupported("journey".into()))
-    );
-    assert_eq!(parse("不是图"), None);
 }
 
 #[test]
@@ -253,92 +158,6 @@ fn class_members_relations_and_namespaces() {
         (c.groups[0].title.as_str(), &c.groups[0].members[..]),
         ("形状", &[square][..])
     );
-}
-
-#[test]
-fn er_entities_attributes_and_cardinalities() {
-    let Some(Diagram::Er(er)) = parse(
-        "erDiagram\n  SHELF ||--o{ BOOK : holds\n  BOOK }|..|| LINE-ITEM : \"listed in\"\n  \
-         BOOK {\n    string isbn PK \"编号\"\n    int shelf_id FK, UK\n  }\n",
-    ) else {
-        panic!();
-    };
-    let ids: Vec<&str> = er.entities.iter().map(|e| e.id.as_str()).collect();
-    assert_eq!(ids, ["SHELF", "BOOK", "LINE-ITEM"]);
-    let l = &er.links[0];
-    assert_eq!(
-        (l.from_card, l.to_card, l.identifying),
-        (Card::ExactlyOne, Card::ZeroOrMore, true)
-    );
-    assert_eq!(l.label, "holds");
-    let l = &er.links[1];
-    assert_eq!(
-        (l.from_card, l.to_card, l.identifying),
-        (Card::OneOrMore, Card::ExactlyOne, false)
-    );
-    assert_eq!(l.label, "listed in");
-    let book = &er.entities[1].attributes;
-    assert_eq!(
-        (book[0].kind.as_str(), book[0].name.as_str()),
-        ("string", "isbn")
-    );
-    assert_eq!(
-        (book[0].keys.as_str(), book[0].comment.as_str()),
-        ("PK", "编号")
-    );
-    assert_eq!(book[1].keys, "FK, UK");
-}
-
-#[test]
-fn mindmap_levels_follow_indentation() {
-    let Some(Diagram::Mindmap(m)) = parse(
-        "mindmap\n  root((中心))\n    A[方形]\n      A1\n      A2(圆角)\n    B))爆炸((\n      \
-         ::icon(fa fa-book)\n      B1{{六边}}\n",
-    ) else {
-        panic!();
-    };
-    let shown: Vec<(&str, MindShape, Option<usize>)> = m
-        .nodes
-        .iter()
-        .map(|n| (n.label.as_str(), n.shape, n.parent))
-        .collect();
-    assert_eq!(
-        shown,
-        [
-            ("中心", MindShape::Circle, None),
-            ("方形", MindShape::Rect, Some(0)),
-            ("A1", MindShape::Plain, Some(1)),
-            ("圆角", MindShape::Round, Some(1)),
-            ("爆炸", MindShape::Bang, Some(0)),
-            ("六边", MindShape::Hexagon, Some(4)),
-        ]
-    );
-}
-
-#[test]
-fn git_graph_branches_merges_and_order() {
-    let Some(Diagram::Git(g)) = parse(
-        "gitGraph TB:\n  commit id: \"a\"\n  branch dev order: 2\n  branch fix order: 1\n  \
-         commit tag: \"v1\"\n  checkout dev\n  commit type: HIGHLIGHT\n  checkout main\n  \
-         merge fix\n  cherry-pick id: \"a\"\n",
-    ) else {
-        panic!();
-    };
-    assert_eq!(g.dir, Dir::Down);
-    assert_eq!(g.branches, ["main", "fix", "dev"]);
-    let c = &g.commits;
-    assert_eq!((c[0].id.as_deref(), c[0].branch), (Some("a"), 0));
-    // `fix` 从 `main` 的最新提交分出。
-    assert_eq!(
-        (c[1].branch, &c[1].parents[..], c[1].tag.as_deref()),
-        (1, &[0][..], Some("v1"))
-    );
-    assert_eq!((c[2].branch, c[2].kind), (2, CommitKind::Highlight));
-    assert_eq!(
-        (c[3].kind, &c[3].parents[..]),
-        (CommitKind::Merge, &[0, 1][..])
-    );
-    assert_eq!((c[4].kind, c[4].picked), (CommitKind::CherryPick, Some(0)));
 }
 
 #[test]

@@ -293,7 +293,7 @@ impl App {
             tabs.retain(|(tab, _)| *tab != id && documents.iter().any(|doc| doc.id == *tab));
             tabs.extend(source.map(|source| (id, source)));
         }
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.relayout();
         self.request_redraw();
         id

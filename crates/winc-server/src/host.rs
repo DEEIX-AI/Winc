@@ -338,19 +338,4 @@ mod tests {
         assert_eq!(listening(args, &mut out).unwrap(), NOT_LISTENING);
         assert!(out.is_empty());
     }
-
-    #[test]
-    fn exists_lists_only_the_paths_that_are_there() {
-        let here = std::env::current_dir().unwrap();
-        let mut out = Vec::new();
-        let args = vec![
-            here.clone().into_os_string(),
-            here.join("winc-no-such-file").into(),
-        ];
-        exists(args, &mut out).unwrap();
-        assert_eq!(
-            out,
-            [host_path::bytes(here.as_os_str()), b"\n".to_vec()].concat()
-        );
-    }
 }

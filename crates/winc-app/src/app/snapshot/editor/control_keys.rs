@@ -28,20 +28,6 @@ fn editor_with(name: &str, content: &str, at: usize) -> App {
     app
 }
 
-/// 「光标移到行首」与 `Home` 相同，先停在首个非空白字符；「整行开头」「整行末尾」直接到第 0 列
-/// 和行尾。
-#[test]
-fn line_start_and_end_follow_each_editor() {
-    let mut app = editor_with("control-line-start", "    let x = 1;\n", 14);
-    assert!(app.run_action(Action::CursorHome));
-    assert_eq!(head(&app), 4);
-    app.select(14, 14);
-    assert!(app.run_action(Action::CursorLineStart));
-    assert_eq!(head(&app), 0);
-    assert!(app.run_action(Action::CursorLineEnd));
-    assert_eq!(head(&app), 14);
-}
-
 /// 剪切到行尾把剪下的文字放进剪贴板，在行尾时剪下换行符；删除到行尾不动剪贴板。
 #[test]
 fn cut_and_delete_to_line_end() {

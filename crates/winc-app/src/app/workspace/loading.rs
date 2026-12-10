@@ -200,7 +200,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 当前标签读取完成后执行 `then`；当前标签已经读好时立即执行。
+    /// 当前标签读取完成后执行 `then`；当前标签已经读好时立即执行，此前为它记录的动作先执行。
     ///
     /// 跳转、选中都针对当前标签：读取完成时已切到其他标签的（例如命令行一次打开多个带行号的
     /// 文件），留到再次切到该标签时执行；标签已关闭的不执行。
@@ -212,7 +212,10 @@ impl App {
             .map(|d| d.id)
         {
             Some(id) => self.disk.loads.then.push((id, Box::new(then))),
-            None => then(self),
+            None => {
+                self.run_when_loaded();
+                then(self);
+            }
         }
     }
 

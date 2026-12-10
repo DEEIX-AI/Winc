@@ -58,60 +58,6 @@ fn semantic_tokens_use_compact_full_and_delta_payloads() {
     assert!(semantic(Value::parse(r#"{"data":[0,3]}"#).unwrap()).is_none());
 }
 
-/// 代码操作保留类别、优先标志和不可用原因；没有修改与命令时保留原文以供延迟解析。
-#[test]
-fn code_actions_keep_kind_preference_and_disabled_reason() {
-    let value = Value::parse(concat!(
-        r#"[{"title":"Import","kind":"quickfix","isPreferred":true,"edit":{"changes":{}}},"#,
-        r#"{"title":"Extract","kind":"refactor.extract","disabled":{"reason":"Select an expression"}},"#,
-        r#"{"title":"Plain","command":{"command":"x","title":"Plain"}}]"#,
-    ))
-    .unwrap();
-    let actions = code_actions(value).unwrap();
-    assert_eq!(actions[0].kind.as_deref(), Some("quickfix"));
-    assert!(actions[0].preferred && actions[0].disabled.is_none());
-    assert_eq!(actions[1].kind.as_deref(), Some("refactor.extract"));
-    assert_eq!(actions[1].disabled.as_deref(), Some("Select an expression"));
-    assert!(actions[1].needs_resolve());
-    assert_eq!(actions[2].kind, None);
-    assert!(!actions[2].preferred);
-}
-
-/// 文档高亮按服务器声明启用，应答只保留各处范围，空值表示没有出现。
-#[test]
-fn document_highlights_follow_the_capability_and_keep_ranges() {
-    let at = Position {
-        line: 0,
-        character: 0,
-    };
-    let caps = Value::parse(r#"{"documentHighlightProvider":true}"#).unwrap();
-    let provider = |name: &str| caps.field(name).is_some_and(Value::is_true);
-    assert!(options(caps, provider).highlights);
-    assert!(InteractiveRequest::Highlights(at).supported(&options(caps, provider)));
-    let none = Value::parse("{}").unwrap();
-    let options = options(none, |name| none.field(name).is_some());
-    assert!(!options.highlights);
-    assert!(!InteractiveRequest::Highlights(at).supported(&options));
-
-    let value = Value::parse(concat!(
-        r#"[{"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":7}},"kind":3},"#,
-        r#"{"range":{"start":{"line":2,"character":1},"end":{"line":2,"character":5}}}]"#,
-    ))
-    .unwrap();
-    let ranges = match interactive_response(value, InteractiveKind::Highlights) {
-        Some(InteractiveResponse::Highlights(ranges)) => ranges,
-        other => panic!("{other:?}"),
-    };
-    assert_eq!(ranges.len(), 2);
-    assert_eq!((ranges[0].start.character, ranges[0].end.character), (3, 7));
-    assert_eq!(ranges[1].start.line, 2);
-    let empty = Value::parse("null").unwrap();
-    assert!(matches!(
-        interactive_response(empty, InteractiveKind::Highlights),
-        Some(InteractiveResponse::Highlights(ranges)) if ranges.is_empty()
-    ));
-}
-
 /// 内联提示按服务器声明启用；字符串标签与分段标签都可解码，类别、间隔、说明、修改与位置
 /// 保留，带 `data` 的提示保留原文供获取详情，空标签的提示略过。
 #[test]

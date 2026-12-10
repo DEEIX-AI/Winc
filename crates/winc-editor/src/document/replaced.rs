@@ -66,6 +66,7 @@ impl Document {
             parked: &mut self.parked,
             lsp: &mut self.lsp,
             run: &mut self.run,
+            inlays: &mut self.inlays,
             snippet: &mut self.snippet_edits,
         }
         .replace(range.start, range.len(), &inserted);
@@ -128,6 +129,7 @@ impl Document {
             marks: &mut self.marks,
             parked: &mut self.parked,
             lsp: &mut self.lsp,
+            inlays: &mut self.inlays,
             run: &mut self.run,
             snippet: &mut self.snippet_edits,
         };

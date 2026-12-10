@@ -26,8 +26,8 @@ use crate::app::{
     resize_cursor, tree_max_scroll,
 };
 use crate::layout::{
-    RowAction, Scrollbar, SearchParts, SettingControl, SettingsPart, SidebarView, hit,
-    hscrollbar_thumb, scroll_for_thumb, scrollbar_thumb, settings_thumb, settings_track,
+    RowAction, Scrollbar, SettingControl, SettingsPart, SidebarView, hit, hscrollbar_thumb,
+    scroll_for_thumb, scrollbar_thumb, settings_thumb, settings_track,
 };
 use crate::theme::*;
 
@@ -119,6 +119,7 @@ impl App {
                 | Drag::PaneDivider { .. }
                 | Drag::TerminalSplit { .. }
                 | Drag::TerminalGroupSplit { .. }
+                | Drag::TerminalListEdge { .. }
                 | Drag::OutlineDivider { .. }
         );
         if matches!(self.pointer.drag, Drag::TerminalDivider { .. }) {

@@ -38,7 +38,7 @@ impl App {
     pub(super) fn stage_all_first(&mut self) -> bool {
         let state = self.git.commit.stage_all;
         let wanted = matches!(self.commit_scope(), Some(CommitScope::All(_)))
-            && !self.git.commit.message.text().trim().is_empty()
+            && !self.git.commit.message_unwritten()
             && (self.git.status.as_ref()).is_some_and(|s| s.unresolved.is_empty());
         if !wanted || state == StageAll::Done {
             return false;

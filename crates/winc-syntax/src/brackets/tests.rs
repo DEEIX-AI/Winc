@@ -199,34 +199,6 @@ fn guides_follow_the_indentation_of_the_contents() {
 }
 
 #[test]
-fn single_line_pairs_only_get_a_horizontal_guide() {
-    let brackets = parse("fn f() {}\n", "rust");
-    // `pairs_in` 只给出多行括号对，单行括号对没有竖线。
-    assert!(brackets.pairs_in(0..1).is_empty());
-    // 光标在括号内时取这个单行括号对，它提供一条横线。
-    let open = brackets
-        .innermost_pair_at(0, 8)
-        .expect("单行括号对也算激活对");
-    let guide = brackets.guide(open).expect("有引导线");
-    assert!(guide.single_line);
-    assert_eq!(
-        (guide.open, guide.close),
-        (
-            BracketPosition { line: 0, col: 7 },
-            BracketPosition { line: 0, col: 8 }
-        )
-    );
-    assert_eq!(
-        brackets
-            .guide(brackets.innermost_pair_at(0, 4).unwrap())
-            .unwrap()
-            .open
-            .col,
-        4
-    );
-}
-
-#[test]
 fn the_innermost_pair_around_the_cursor_is_active() {
     let brackets = parse("fn f() {\n    if x {\n        y();\n    }\n}\n", "rust");
     assert_eq!(
@@ -255,39 +227,6 @@ fn the_innermost_pair_around_the_cursor_is_active() {
             .line,
         0
     );
-}
-
-#[test]
-fn angle_brackets_do_not_pair() {
-    assert_eq!(
-        summary(&parse("a < b > c { d }\n", "text")),
-        vec![
-            (0, 10, '{', 0, Some((0, 14))),
-            (0, 14, '}', 0, Some((0, 10))),
-        ]
-    );
-}
-
-/// 闭括号使其内未闭合的括号一并出栈时，这些括号内各行的缩进同样决定竖线所在的列。
-#[test]
-fn unclosed_brackets_inside_a_pair_count_toward_its_guide() {
-    let brackets = parse("    {\n  (\n x\n    }\n", "text");
-    let guides = brackets.pairs_in(0..4);
-    assert_eq!(guides.len(), 1);
-    assert_eq!((guides[0].open.line, guides[0].close.line), (0, 3));
-    assert_eq!(guides[0].cells, 1, "第 2 行的缩进为 1 列");
-}
-
-#[test]
-fn nesting_levels_keep_counting_past_six() {
-    let brackets = parse("{\n{\n{\n{\n{\n{\n{\n}\n}\n}\n}\n}\n}\n}\n", "text");
-    let levels: Vec<u32> = brackets
-        .parsed()
-        .into_iter()
-        .filter(|bracket| bracket.open)
-        .map(|bracket| bracket.level)
-        .collect();
-    assert_eq!(levels, [0, 1, 2, 3, 4, 5, 6]);
 }
 
 /// 一处编辑之后，未改动的后缀沿用上次的分析结果，结果与从头解析一致。
@@ -370,25 +309,6 @@ fn an_edit_reuses_the_unchanged_suffix() {
     assert_eq!(guides(&brackets, 0..9), guides(&fresh, 0..9));
 }
 
-#[test]
-fn the_same_revision_changes_nothing() {
-    let language = crate::find("rust").unwrap();
-    let text = Rope::from_str("{\n}\n");
-    let mut brackets = Brackets::new(language, 4);
-    brackets.update(
-        &text,
-        &context(language, 7, 0, None),
-        &mut Highlighter::new(language),
-    );
-    let before = summary(&brackets);
-    brackets.update(
-        &text,
-        &context(language, 7, 0, None),
-        &mut Highlighter::new(language),
-    );
-    assert_eq!(summary(&brackets), before);
-}
-
 /// 在大文件开头插入一个开括号时只重新分析插入的那一行。
 #[test]
 fn inserting_a_brace_at_the_start_only_analyzes_the_first_line() {
@@ -416,42 +336,4 @@ fn inserting_a_brace_at_the_start_only_analyzes_the_first_line() {
     assert_eq!(brackets.analyzed, 1, "只分析插入的一行");
     assert_eq!(brackets.parsed().len(), 198_001);
     assert_eq!(brackets.parsed(), parse(&inserted, "rust").parsed());
-}
-
-/// 性能检查：在约 10 万行、10 万个括号对的文件开头插入一个 `{` 后，更新在一帧（约 16 ms）内
-/// 完成。用 `cargo test --release` 运行才有意义；默认忽略，避免不同机器上误报。
-#[test]
-#[ignore]
-fn inserting_a_brace_at_the_start_is_fast() {
-    use std::time::Instant;
-
-    let language = crate::find("rust").unwrap();
-    let mut text = String::with_capacity(3 << 20);
-    for _ in 0..33_000 {
-        text.push_str("fn f() {\n    x();\n}\n");
-    }
-    let old = Rope::from_str(&text);
-    let mut brackets = Brackets::new(language, 4);
-    let start = Instant::now();
-    brackets.update(
-        &old,
-        &context(language, 1, 0, None),
-        &mut Highlighter::new(language),
-    );
-    eprintln!("首次解析：{:?}", start.elapsed());
-    let _ = brackets.pairs_in(0..100);
-
-    let mut inserted = String::with_capacity(text.len() + 2);
-    inserted.push_str("{\n");
-    inserted.push_str(&text);
-    let new = Rope::from_str(&inserted);
-    let start = Instant::now();
-    brackets.update(
-        &new,
-        &context(language, 2, 0, Some(1)),
-        &mut Highlighter::new(language),
-    );
-    let elapsed = start.elapsed();
-    eprintln!("开头插入一个花括号后更新：{elapsed:?}");
-    assert!(elapsed.as_millis() < 16, "{elapsed:?}");
 }

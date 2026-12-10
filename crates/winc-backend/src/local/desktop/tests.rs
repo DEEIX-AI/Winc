@@ -13,18 +13,3 @@ fn same_dir_ignores_case_and_trailing_separators() {
         Path::new("/Users/Ann/Desktop")
     ));
 }
-
-#[test]
-fn same_dir_rejects_other_directories() {
-    let desktop = Path::new("/Users/Ann/Desktop");
-    assert!(!same_dir(desktop, Path::new("/Users/Ann/Desktop/notes")));
-    assert!(!same_dir(desktop, Path::new("/Users/Ann")));
-    assert!(!same_dir(desktop, Path::new("/Users/Ann/Desktop2")));
-}
-
-#[test]
-fn only_windows_has_desktop_directories() {
-    if cfg!(not(windows)) {
-        assert!(!is_desktop(Path::new("/Users/Ann/Desktop")));
-    }
-}

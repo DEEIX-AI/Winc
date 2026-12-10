@@ -19,10 +19,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsZoomed, MF_BYCOMMAND,
     MF_ENABLED, MF_GRAYED, PostMessageW, SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE,
     SM_MENUDROPALIGNMENT, SetClassLongW, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTALIGN,
-    TPM_RIGHTBUTTON, TrackPopupMenu, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MBUTTONDBLCLK,
-    WM_MBUTTONDOWN, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
-    WM_NCRBUTTONUP, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_SYSCOMMAND, WM_XBUTTONDBLCLK,
-    WM_XBUTTONDOWN,
+    TPM_RIGHTBUTTON, TrackPopupMenu, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_NCDESTROY, WM_NCHITTEST,
+    WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCRBUTTONUP, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
+    WM_SYSCOMMAND, WM_WINDOWPOSCHANGING, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN,
 };
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
@@ -211,7 +211,8 @@ fn promoted_from_touch() -> bool {
     info & SIGNATURE_MASK == PROMOTED
 }
 
-/// 窗口子类回调：为客户区补充顶栏命中测试，并把客户区双击还原为按下。
+/// 窗口子类回调：为客户区补充顶栏命中测试，把客户区双击还原为按下，并让拖动跨过缩放比例不同
+/// 的显示器的窗口停在系统建议的位置（见 [`super::dpi`]）。
 ///
 /// `data` 是 [`WindowInput::new`] 转出的 `Arc<Mutex<WindowHitTest>>` 引用。
 unsafe extern "system" fn window_proc(
@@ -251,7 +252,20 @@ unsafe extern "system" fn window_proc(
         // SAFETY: 参数原样来自系统传给当前回调的消息，`hwnd` 是当前回调所属的有效窗口。
         return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
     }
+    match message {
+        WM_ENTERSIZEMOVE | WM_EXITSIZEMOVE => {
+            super::dpi::set_moving(hwnd, message == WM_ENTERSIZEMOVE);
+        }
+        WM_WINDOWPOSCHANGING => super::dpi::keep_suggested_position(hwnd, lparam),
+        WM_DPICHANGED => {
+            // SAFETY: 参数原样来自系统传给当前回调的消息，`hwnd` 是当前回调所属的有效窗口。
+            let next = || unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
+            return super::dpi::dpi_changed(hwnd, lparam, next);
+        }
+        _ => {}
+    }
     if message == WM_NCDESTROY {
+        super::dpi::set_moving(hwnd, false);
         // SAFETY: `data` 是安装时转交给该窗口的唯一 `Arc` 引用。先移除回调，此后不再访问
         // `data`；每个窗口只收到一次 `WM_NCDESTROY`，因此引用只释放一次。
         unsafe {

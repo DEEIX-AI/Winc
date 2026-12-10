@@ -188,16 +188,13 @@ pub(super) fn paste_text(paths: &[String]) -> String {
 }
 
 impl App {
-    /// 正在看的标签在远端主机上时，把剪贴板里的本机文件，或者（`text_empty` 为真，剪贴板里
+    /// 标签 `id` 在远端主机 `target` 上：把剪贴板里的本机文件，或者（`text_empty` 为真，剪贴板里
     /// 没有文字时）图片传到那台主机，传好后把那里的路径粘贴给程序（[`App::terminal_uploaded`]）。
-    /// 返回是否这样处理了；标签在本机、或剪贴板里没有可传的内容时返回 `false`，按原来的方式粘贴。
+    /// 返回是否这样处理了；剪贴板里没有可传的内容时返回 `false`，按原来的方式粘贴。
     ///
     /// 文件先于文字：从文件管理器复制文件时剪贴板里也有文件名的文字。复制的是目录、或文件总共
     /// 超过 [`MAX_UPLOAD`] 时说明原因，不传。传输在后台进行；测试中没有事件循环，就地完成。
-    pub(super) fn upload_paste(&mut self, id: u16, cwd: &[u8], text_empty: bool) -> bool {
-        let Some(target) = winc_backend::locate(&bytes_path(cwd)).map(|at| at.target) else {
-            return false;
-        };
+    pub(super) fn upload_paste(&mut self, id: u16, target: Target, text_empty: bool) -> bool {
         let files = self.clipboard.files();
         let payload = if !files.is_empty() {
             if let Some(folder) = files.iter().find(|file| winc_backend::fs::is_dir(file)) {

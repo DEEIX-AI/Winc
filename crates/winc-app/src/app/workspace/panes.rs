@@ -385,7 +385,7 @@ impl App {
     /// 把前台换成窗格 `pane`（点击、快捷键）：换完重新排版，焦点回到编辑区。
     pub(in crate::app) fn focus_pane(&mut self, pane: PaneId) {
         if self.switch_pane(pane) {
-            self.focus = Focus::Editor;
+            self.set_focus(Focus::Editor);
             self.activate_editor_terminal();
             self.relayout();
             self.request_redraw();
@@ -451,7 +451,7 @@ impl App {
         );
         let under = self.background_pane_at(x, y);
         for pane in self.background_panes() {
-            self.focus = Focus::Tree;
+            self.set_focus(Focus::Tree);
             let inside = !dragging && under == Some(pane);
             self.with_pane(pane, |app| {
                 elsewhere |= inside;
@@ -468,7 +468,7 @@ impl App {
         }
         let fx = &mut self.motion.module_fx;
         (fx.preview, fx.browser, fx.run_file, fx.preview_mode) = buttons;
-        self.focus = focus;
+        self.set_focus(focus);
         self.pointer.drag = drag;
         self.pointer.hover = if elsewhere { Hover::None } else { hover };
         draw(self, true);
@@ -688,7 +688,7 @@ impl App {
         }
         self.forget_closed_panes();
         self.panes.dropped_into = Some(self.editor.panes.focused);
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.relayout();
         self.request_redraw();
     }
@@ -767,7 +767,7 @@ impl App {
         if let Some(index) = self.editor.index_of(shown) {
             self.activate_tab(index);
         }
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.activate_editor_terminal();
         self.relayout();
         self.request_redraw();
@@ -857,7 +857,7 @@ impl App {
         }
         // 编辑器已经把新窗格换到前台；标签栏和滚动条跟着换。
         self.park_pane_ui(old);
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.relayout();
         self.request_redraw();
     }

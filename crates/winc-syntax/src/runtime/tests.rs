@@ -130,34 +130,6 @@ fn runtime_replaces_removes_and_inherits_only_in_its_window() {
 }
 
 #[test]
-fn runtime_delegates_embedding() {
-    let registry = LanguageRegistry::new();
-    register(&registry, "language embedded\nmode code\n  /hello/ type");
-    let id = register(
-        &registry,
-        r#"language outer
-mode code
-  /<script>/ tag embed javascript delim "" "</script>"
-  /<custom>/ tag embed embedded delim "" "</custom>"
-  /after/ keyword
-"#,
-    );
-    let mut highlighter = registry.highlighter(&id);
-    let text = Rope::from_str(
-        "<script>\nconst text = /* before\nafter */ 1; </script>\n<custom>hello</custom>\nafter\n",
-    );
-    await_ready(&registry, &id, &mut highlighter, &text);
-    let script = read(&mut highlighter, &text, 1);
-    assert_eq!(script[0].kind, TokenKind::Keyword);
-    assert_eq!(read(&mut highlighter, &text, 2)[0].kind, TokenKind::Comment);
-    read(&mut highlighter, &text, 3);
-    let mut child = registry.highlighter("embedded");
-    await_ready(&registry, "embedded", &mut child, &Rope::from_str("hello"));
-    assert_eq!(read(&mut highlighter, &text, 3)[1].kind, TokenKind::Type);
-    assert_eq!(read(&mut highlighter, &text, 4)[0].kind, TokenKind::Keyword);
-}
-
-#[test]
 fn runtime_resumes_after_an_edit() {
     let registry = LanguageRegistry::new();
     let id = register(

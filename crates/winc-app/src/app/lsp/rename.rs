@@ -256,7 +256,7 @@ impl App {
         self.dismiss_lsp_hover();
         self.dismiss_lsp_completion();
         self.dismiss_lsp_signature();
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         // 临时修改不发给服务器，确认时按服务器已有的文本发出请求：开始前先同步之前的修改。
         self.flush_lsp_document(state.doc);
         let Some(doc) = self.editor.active_mut() else {

@@ -38,14 +38,14 @@ impl App {
             .max(2.0) as usize
             - 1;
         let at = view.selected.unwrap_or(0);
-        let ranged = view.anchor.is_some();
+        let ranged = view.multi_selected();
         let row = match key {
             Key::Named(NamedKey::ArrowUp) => at.saturating_sub(1),
             Key::Named(NamedKey::ArrowDown) => (at + 1).min(count - 1),
             Key::Named(NamedKey::PageUp) => at.saturating_sub(page),
             Key::Named(NamedKey::PageDown) => (at + page).min(count - 1),
             Key::Named(NamedKey::Home) => 0,
-            // `Esc` 退出比较，详情区域恢复显示选中的提交；选中一段时只留下当前的提交。
+            // `Esc` 退出比较，详情区域恢复显示选中的提交；选中几个时只留下当前的提交。
             Key::Named(NamedKey::Escape) => {
                 self.clear_log_compare();
                 if ranged {
@@ -66,7 +66,7 @@ impl App {
             self.clear_log_compare();
             self.extend_log_selection(row);
         } else {
-            // 离开选中的一段时，它的合并差异一起退出。
+            // 离开选中的几个提交时，它们的合并差异一起退出。
             if ranged {
                 self.clear_log_compare();
             }
@@ -75,7 +75,7 @@ impl App {
     }
 
     /// 把选中的一段提交延伸到第 `row` 行：一端留在原来选中的提交（已选中一段时留在这一段的
-    /// 起点），另一端是 `row`，详情显示 `row` 的提交。
+    /// 起点；`⌘` 单击选中了几个时留在最后点的一个），另一端是 `row`，详情显示 `row` 的提交。
     pub(in crate::app) fn extend_log_selection(&mut self, row: usize) {
         let view = self.log_view();
         let anchor = view.and_then(|v| v.anchor.or(v.selected));
@@ -235,7 +235,7 @@ impl App {
                 }
             }
             self.clear_log_compare();
-            self.focus = self.log_focus();
+            self.set_focus(self.log_focus());
             self.select_log_row(row);
             return true;
         }

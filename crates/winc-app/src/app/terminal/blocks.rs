@@ -617,7 +617,7 @@ impl App {
         self.open_path(&spot.path);
         self.jump_to(spot.line, spot.col, 0);
         if self.editor.active().is_none() {
-            self.focus = Focus::Terminal;
+            self.set_focus(Focus::Terminal);
         }
         true
     }

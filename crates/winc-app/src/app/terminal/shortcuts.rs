@@ -13,7 +13,7 @@ impl App {
         if index < self.terminal.tabs.len() {
             self.finish_terminal_rename(true);
             self.activate_terminal_tab(index);
-            self.focus = Focus::Terminal;
+            self.set_focus(Focus::Terminal);
             self.terminal.strip.revealed = None;
             let dock = self.terminal.group_dock(self.terminal.group_at);
             // 面板正显示辅助标签时换回终端，辅助标签仍留在面板中。

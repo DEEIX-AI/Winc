@@ -1191,7 +1191,7 @@ impl App {
             return;
         }
         self.open_path(&path);
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
     }
 
     /// 在单独的差异标签中打开第 `i` 段（段头上的按钮）：可以在那里编辑、按块暂存和逐行追溯。
@@ -1440,7 +1440,7 @@ impl App {
                 if let Some(tab) = self.git.combined.as_mut() {
                     tab.select_section(i);
                 }
-                self.focus = Focus::Editor;
+                self.set_focus(Focus::Editor);
                 if self.pointer.modifiers.alt_key() {
                     // 按住 ⌥ 点段头：全部折叠或全部展开，跟着这一段要变成的样子。
                     self.finish_combined_fold(true);
@@ -1472,6 +1472,3 @@ fn arrange(view: &mut DiffView, unified: bool, collapse: bool) {
     view.set_unified(unified);
     view.set_collapse(collapse, 0);
 }
-
-#[cfg(test)]
-mod tests;

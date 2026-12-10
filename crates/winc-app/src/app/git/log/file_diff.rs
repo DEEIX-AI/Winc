@@ -15,16 +15,18 @@ pub(in crate::app) enum Prepared {
     Review(Box<DiffView>, Box<MergeReview>),
 }
 
-/// 在后台准备日志里 `source` 打开的那个文件。
+/// 在后台准备日志里 `source` 打开的第 `file` 个文件。
 ///
 /// 合并提交里合并结果既不同于第一个父提交、也不同于第二个父提交的文件给出三栏审阅；其余文件
 /// （以及读不到、二进制、超大的文件）仍是两栏差异。
 pub(in crate::app) fn prepare_log_file(
     git: &Git,
     source: &LogDiffSource,
-    file: &CommitFile,
+    file: usize,
 ) -> Result<Prepared, String> {
-    let view = commit_diff(git, &source.root, source.old.as_deref(), &source.new, file)?;
+    let (old, new) = source.revs(file);
+    let file = &source.files[file];
+    let view = commit_diff(git, &source.root, old, new, file)?;
     Ok(match merge_review(git, source, file) {
         Some(review) => Prepared::Review(Box::new(view), Box::new(review)),
         None => Prepared::Diff(Box::new(view)),

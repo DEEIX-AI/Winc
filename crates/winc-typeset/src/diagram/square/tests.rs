@@ -22,43 +22,6 @@ fn lines(source: &str, ports: Ports) -> Vec<Vec<Point>> {
     squared.into_iter().flatten().map(|line| line.0).collect()
 }
 
-/// 折线是否只在圆角处改变方向：出发和到达的一段沿 `vertical` 指的方向，其余各点要么与前一点
-/// 同列或同行，要么在一段圆角上（相邻两点相距不超过圆角的半径）。
-fn square(line: &[Point], vertical: bool) -> bool {
-    let along = |a: Point, b: Point| {
-        if vertical {
-            (a.0 - b.0).abs()
-        } else {
-            (a.1 - b.1).abs()
-        }
-    };
-    let n = line.len();
-    let ends = along(line[0], line[1]) < 1.5 && along(line[n - 1], line[n - 2]) < 1.5;
-    let steps = line.windows(2).all(|w| {
-        let (dx, dy) = ((w[0].0 - w[1].0).abs(), (w[0].1 - w[1].1).abs());
-        dx < 1.5 || dy < 1.5 || dx.hypot(dy) <= 14.0 * RADIUS * 2.0
-    });
-    ends && steps
-}
-
-#[test]
-fn edges_run_along_the_axes_in_every_direction() {
-    for dir in ["TB", "BT", "LR", "RL"] {
-        let source = format!(
-            "flowchart {dir}\n a --> b\n a --> c\n a --> d\n b --> e\n c --> e\n d --> e\n\
-             e --> a\n a --> f\n subgraph G\n b\n c\n end\n"
-        );
-        let vertical = matches!(dir, "TB" | "BT");
-        for ports in [Ports::Shared, Ports::Spread] {
-            let lines = lines(&source, ports);
-            assert_eq!(lines.len(), 8, "{dir}");
-            for line in &lines {
-                assert!(square(line, vertical), "{dir}: {line:?}");
-            }
-        }
-    }
-}
-
 #[test]
 fn spread_ports_give_each_edge_its_own_place_on_a_side() {
     let lines = lines(

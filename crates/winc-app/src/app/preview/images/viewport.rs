@@ -325,7 +325,7 @@ impl App {
     /// 处理在图片预览的 (`x`, `y`)（窗口坐标）按下左键：双击还原为适应预览区域；图片超出预览
     /// 区域时开始拖动。
     pub(in crate::app) fn click_picture(&mut self, x: f32, y: f32) {
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         if self.click_count(x, y) == 2 {
             self.zoom_picture(None, None);
         } else if self.picture_pannable() {

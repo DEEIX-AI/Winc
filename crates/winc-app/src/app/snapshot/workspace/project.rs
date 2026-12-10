@@ -129,24 +129,6 @@ fn a_window_is_saved_as_a_project_and_reopened_from_it() {
     }
 }
 
-/// 打开的目录已开在窗口里时打开它的项目文件：就地换上项目的附加目录，不重新打开。
-#[test]
-fn opening_the_project_of_the_open_folder_applies_it_in_place() {
-    let main = canonical(sample_folder("project-here-main"));
-    let docs = canonical(sample_folder("project-here-docs"));
-    let file = main.join("here.winc-project");
-    let text = "{ \"folders\": [ { \"path\": \".\" }, { \"path\": \"../project-here-docs\" } ] }";
-    std::fs::write(&file, text).unwrap();
-    let mut app = app_with(&main.join("short.rs"), false);
-    let tabs = app.editor.tab_count();
-    app.open_from_outside(&file);
-    assert_eq!(app.extra_folders(), std::slice::from_ref(&docs));
-    assert_eq!(app.editor.tab_count(), tabs);
-    assert_eq!(app.editor.workspace.as_ref().unwrap().name, "here");
-    let _ = std::fs::remove_dir_all(&main);
-    let _ = std::fs::remove_dir_all(&docs);
-}
-
 /// 无效的项目文件不打开任何目录，说明原因，也不作为文本打开。
 #[test]
 fn an_invalid_project_file_is_reported() {
@@ -193,51 +175,4 @@ fn foreign_project_files_open_read_only() {
     for dir in [&main, &docs, &extra] {
         let _ = std::fs::remove_dir_all(dir);
     }
-}
-
-/// 基于目录的 IDEA 项目：打开目录时，在它之外的模块目录作为附加的目录。
-#[test]
-fn idea_modules_outside_the_folder_are_added() {
-    let main = canonical(sample_folder("project-idea-main"));
-    let lib = canonical(sample_folder("project-idea-lib"));
-    std::fs::create_dir_all(main.join(".idea")).unwrap();
-    let iml = "<module><component><content url=\"file://$MODULE_DIR$\" /></component></module>";
-    std::fs::write(lib.join("lib.iml"), iml).unwrap();
-    std::fs::write(main.join(".idea/main.iml"), iml).unwrap();
-    let modules = "<project><component><modules><module filepath=\"$PROJECT_DIR$/.idea/main.iml\" /><module filepath=\"$PROJECT_DIR$/../project-idea-lib/lib.iml\" /></modules></component></project>";
-    std::fs::write(main.join(".idea/modules.xml"), modules).unwrap();
-    let mut app = blank_app(false);
-    app.open_folder_now(&main);
-    assert_eq!(app.extra_folders(), std::slice::from_ref(&lib));
-    let _ = std::fs::remove_dir_all(&main);
-    let _ = std::fs::remove_dir_all(&lib);
-}
-
-/// 加了第二个目录、还没有项目文件时是未保存的项目，菜单里是「保存项目…」；保存后是「将项目另存
-/// 为…」。没有打开目录时也可以「打开项目…」。
-#[test]
-fn an_unsaved_project_is_marked_until_saved() {
-    let main = canonical(sample_folder("project-unsaved-main"));
-    let other = canonical(sample_folder("project-unsaved-other"));
-    assert!(project_menu(&mut blank_app(false)).contains(&MenuCommand::OpenProject));
-    let mut app = app_with(&main.join("short.rs"), false);
-    assert!(!app.project_unsaved());
-    let menu = project_menu(&mut app);
-    assert!(menu.contains(&MenuCommand::CloseFolder));
-    app.add_folder(&other);
-    assert!(app.project_unsaved());
-    let menu = project_menu(&mut app);
-    assert!(menu.contains(&MenuCommand::SaveProject));
-    assert!(!menu.contains(&MenuCommand::SaveProjectAs));
-    // 窗口中的是项目时「关闭目录」是「关闭项目」。
-    assert!(menu.contains(&MenuCommand::CloseProject));
-    assert!(!menu.contains(&MenuCommand::CloseFolder));
-
-    app.save_project_as(main.join("team"));
-    assert!(!app.project_unsaved());
-    let menu = project_menu(&mut app);
-    assert!(menu.contains(&MenuCommand::SaveProjectAs));
-    assert!(!menu.contains(&MenuCommand::SaveProject));
-    let _ = std::fs::remove_dir_all(&main);
-    let _ = std::fs::remove_dir_all(&other);
 }

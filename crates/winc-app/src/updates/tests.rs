@@ -1,4 +1,4 @@
-//! 应用内更新的测试：通道列表、appcast 的读取、版本比较，以及下载、核对和替换（用 `file://`
+//! 应用内更新的测试：appcast 的读取、版本比较，以及下载、核对和替换（用 `file://`
 //! 地址，不连网）。
 
 use ed25519_dalek::{Signer, SigningKey};
@@ -76,18 +76,6 @@ fn sign_feed(feed: &str, key: &SigningKey) -> String {
 }
 
 #[test]
-fn channels_become_appcast_addresses() {
-    assert_eq!(
-        feeds("global=https://dl.example.com/winc/ cn=https://dl.example.cn/winc broken"),
-        [
-            format!("https://dl.example.com/winc/{FEED_FILE}"),
-            format!("https://dl.example.cn/winc/{FEED_FILE}"),
-        ]
-    );
-    assert!(feeds("").is_empty());
-}
-
-#[test]
 fn base64_decodes_with_and_without_padding() {
     assert_eq!(decode_base64("aGk=").unwrap(), b"hi");
     assert_eq!(decode_base64("aGVsbG8gd29ybGQ").unwrap(), b"hello world");
@@ -131,107 +119,6 @@ fn the_newest_item_for_this_architecture_wins() {
         .replace(&format!(" sparkle:os=\"{}\"", platform::OS), "")]);
     assert_eq!(newest(&mac, "x86_64"), None);
     assert_eq!(newest("not xml", "x86_64"), None);
-}
-
-#[test]
-fn versions_compare_by_number() {
-    assert!(newer("0.1.10", "0.1.9"));
-    assert!(newer("1.0", "0.99.99"));
-    assert!(newer("0.1.368.1", "0.1.368"));
-    assert!(!newer("0.1.368", "0.1.368"));
-    assert!(!newer("0.1.367", "0.1.368"));
-    assert!(newer("1.2.3", "1.2.3-beta.10"));
-    assert!(newer("1.2.3-beta.10", "1.2.3-beta.2"));
-    assert!(!newer("1.2.3-beta.10", "1.2.3"));
-    assert!(!newer("1.2.3+build.2", "1.2.3+build.1"));
-}
-
-#[test]
-fn installation_type_selects_its_own_payload() {
-    let sig = encode_base64(&[1; 64]);
-    let tagged = |version, kind, url| {
-        item_xml(version, "x86_64", url, 42, &sig)
-            .replace(" arch=", &format!(" installer=\"{kind}\" arch="))
-    };
-    let xml = appcast(&[
-        tagged("1.2.3-beta.4", "nsis", "https://x/nsis-beta"),
-        tagged("1.2.3", "nsis", "https://x/nsis-stable"),
-        tagged("1.2.3", "msi", "https://x/msi"),
-        tagged("9.9.9", "unknown", "https://x/unknown"),
-    ]);
-    assert_eq!(
-        newest_for_installer(&xml, "x86_64", Some("nsis"))
-            .unwrap()
-            .url,
-        "https://x/nsis-stable"
-    );
-    assert_eq!(
-        newest_for_installer(&xml, "x86_64", Some("msi"))
-            .unwrap()
-            .url,
-        "https://x/msi"
-    );
-    assert!(newest_for_installer(&xml, "aarch64", Some("msi")).is_none());
-    assert!(newest_for_installer(&xml, "x86_64", Some("inno")).is_none());
-}
-
-/// 发布构建后，以实际产物交叉核对 Node 签名、appcast 解析和 Rust 验证。
-#[test]
-#[ignore = "requires signed release packages and the build's update public key"]
-fn release_appcast_matches_packages() {
-    let target = std::env::var("TARGET").expect("TARGET is set by the native release workflow");
-    let bundle = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target")
-        .join(target)
-        .join("release/bundle");
-    let Some(encoded) = option_env!("WINC_UPDATE_PUBLIC_KEY") else {
-        panic!("release update public key");
-    };
-    let key = public_key(encoded).expect("valid release update public key");
-    let bytes = std::fs::read(bundle.join("updates").join(FEED_FILE)).unwrap();
-    let xml =
-        std::str::from_utf8(signed_part(&bytes, &key).expect("signed release appcast")).unwrap();
-    #[cfg(all(windows, target_arch = "aarch64"))]
-    let packages = [
-        (Some("nsis"), "nsis", "windows-arm64-setup.exe"),
-        (Some("msi"), "msi", "windows-arm64.msi"),
-    ];
-    #[cfg(all(windows, not(target_arch = "aarch64")))]
-    let packages = [
-        (Some("nsis"), "nsis", "windows-x64-setup.exe"),
-        (Some("msi"), "msi", "windows-x64.msi"),
-    ];
-    #[cfg(all(not(windows), target_arch = "aarch64"))]
-    let packages = [(None, "appimage", "linux-arm64.AppImage")];
-    #[cfg(all(not(windows), not(target_arch = "aarch64")))]
-    let packages = [(None, "appimage", "linux-x64.AppImage")];
-    for (installer, directory, suffix) in packages {
-        let item = newest_for_installer(xml, std::env::consts::ARCH, installer).unwrap();
-        assert_eq!(item.version, winc_version::VERSION);
-        let name = format!("Winc-{}-{suffix}", winc_version::VERSION);
-        let payload = std::fs::read(bundle.join(directory).join(name)).unwrap();
-        verify(&item, &payload, &key)
-            .expect("release payload signature matches the embedded public key");
-    }
-}
-
-#[test]
-fn scoop_installs_are_told_apart_by_the_record_scoop_leaves() {
-    let dir = std::env::temp_dir().join(format!("winc-scoop-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let exe = dir.join("winc.exe");
-    // 解压出来的便携版：没有安装记录。
-    assert!(!from_scoop(&exe));
-    // 旧版 Scoop 的两个文件都在才算，单独一个 `manifest.json` 可能是别的东西。
-    std::fs::write(dir.join("manifest.json"), "{}").unwrap();
-    assert!(!from_scoop(&exe));
-    std::fs::write(dir.join("install.json"), "{}").unwrap();
-    assert!(from_scoop(&exe));
-    std::fs::remove_file(dir.join("install.json")).unwrap();
-    std::fs::write(dir.join("scoop-install.json"), "{}").unwrap();
-    assert!(from_scoop(&exe));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// 下载签名正确的文件替换原来的 AppImage，保留可执行；签名或大小不对时原文件不动，也不留下

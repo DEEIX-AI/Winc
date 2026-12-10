@@ -1,7 +1,12 @@
-//! 合并不同窗口在配置文件中写入的插件设置。
+//! 插件目录的位置，以及合并不同窗口在配置文件中写入的插件设置。
 
 use super::fields::read_bool;
 use super::*;
+
+/// 返回配置文件旁的插件目录。无法确定配置目录时返回 `None`。
+pub fn plugins_dir() -> Option<PathBuf> {
+    config_dir().map(|dir| dir.join("plugins"))
+}
 
 const PLUGIN_ACTIVE: Field = Field {
     key: "active",

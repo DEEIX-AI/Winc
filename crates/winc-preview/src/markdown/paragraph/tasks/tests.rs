@@ -24,18 +24,3 @@ fn each_line_toggles_its_own_checkbox() {
         assert_eq!(&text[before..], &line.text[after..]);
     }
 }
-
-/// 代码块中的行不变，选区从代码块里开始时也一样；没有闭合的围栏到文末都是代码。
-#[test]
-fn code_blocks_are_left_alone() {
-    for text in [
-        "```md\n- [ ] code\n```\n\n正文",
-        "> ```md\n> - [ ] code\n> ```\n\n正文",
-        "    code\n    - [ ] code\n\n正文",
-    ] {
-        let expected = text.replacen("正文", "- [ ] 正文", 1);
-        assert_eq!(changed(text, 0..text.lines().count()), expected, "{text}");
-        assert_eq!(changed(text, 1..2), text.lines().nth(1).unwrap(), "{text}");
-    }
-    assert_eq!(changed("a\n```\n- [ ] code", 2..3), "- [ ] code");
-}

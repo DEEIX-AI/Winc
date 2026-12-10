@@ -271,6 +271,54 @@ impl App {
         self.preview.markdown.scroll_to(y);
     }
 
+    /// 当前标签只看预览时记下跳转到的位置 `pos`（字符偏移），排版完成后预览滚动到该处（见
+    /// [`App::scroll_to_pending_target`]）。
+    ///
+    /// 只看预览时预览的滚动位置与文字的滚动位置各自独立，刚打开的文档尚未排版，跳转时滚动
+    /// 文字不能使预览显示目标。不是只看预览时不记录。
+    pub(in crate::app) fn reveal_in_preview(&mut self, pos: usize) {
+        let alone = shown_area(self).is_some_and(|a| a == self.layout.editor);
+        let id = self.editor.active().map(|d| d.id).filter(|_| alone);
+        self.preview.markdown.target = id.map(|id| (id, pos));
+    }
+
+    /// 将预览滚动到待跳转的位置（见 [`App::reveal_in_preview`]），只执行一次：该处已在屏幕内
+    /// 时不滚动，否则滚动使其位于预览中间。排版结果属于其他文档时保留，待目标文档排版后执行。
+    ///
+    /// 原文与预览按字对应的 Markdown 按字定位，由 LaTeX、Mermaid 转换得到的预览按行定位，
+    /// 两者均与分栏同步滚动的映射一致。
+    ///
+    /// 排版完成之后、绘制之前调用。
+    pub(crate) fn scroll_to_pending_target(&mut self) {
+        let md = &mut self.preview.markdown;
+        let Some((_, pos)) = md.target.take_if(|(id, _)| md.doc == Some(*id)) else {
+            return;
+        };
+        let (Some(laid), Some(doc)) = (md.layout.as_ref(), self.editor.active()) else {
+            return;
+        };
+        let text = doc.text();
+        let pos = pos.min(text.end_pos());
+        let current = md.checked == Some(doc.revision);
+        let exact = (doc.preview_kind() == Some(PreviewKind::Markdown) && current)
+            .then(|| text.rope())
+            .flatten()
+            .and_then(|rope| laid.caret_point(rope.char_to_byte(pos)))
+            .map(|(_, y, h)| (y, h));
+        // 块的排版结果已释放、或预览由转换得到时，按原文的行在两侧的对应位置估算。
+        let (y, h) = exact.unwrap_or_else(|| {
+            let row = doc.row_of(text.line_of(pos)) as f64;
+            let (line, total) = preview_line(doc, md.lines.as_deref(), row);
+            (laid.y_of_line(line, total), 0.0)
+        });
+        let md = &mut self.preview.markdown;
+        let (scroll, view) = (md.scroll(), md.area.h);
+        if y < scroll || y + h > scroll + view {
+            md.scroll_to(y + h / 2.0 - view / 2.0);
+            self.request_redraw();
+        }
+    }
+
     /// 分栏时源代码滚动或预览重排后，将预览滚动到对应位置。
     ///
     /// 绘制预览之前调用。

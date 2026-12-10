@@ -719,16 +719,19 @@ fn draw_list(
         true => Vec::new(),
         false => long_cuts(view, rows.clone(), line),
     };
-    // 比较两个版本时两端的提交均视为选中；选中一段时其中的提交都选中。
+    // 比较两个版本时两端的提交均视为选中；选中一段或几个时其中的提交都选中。
     let range = view.selected_range();
     let is_selected = |i: usize| {
         let Some(commit) = view.commits.get(i) else {
             return false;
         };
-        // 合并查看一段提交时比较的左端是没有选中的父提交，仍按所选的段标出。
+        // 合并查看几个提交时比较的左端是没有选中的父提交，仍按所选的提交标出。
         match view.compare.as_ref().filter(|c| c.commits.is_none()) {
             Some(c) => rev_matches(commit, &c.from) || rev_matches(commit, &c.to),
-            None => view.selected == Some(i) || range.is_some_and(|(a, b)| (a..=b).contains(&i)),
+            None => {
+                let in_range = range.is_some_and(|(a, b)| (a..=b).contains(&i));
+                view.selected == Some(i) || in_range || view.marked.binary_search(&i).is_ok()
+            }
         }
     };
     for i in rows.clone() {
@@ -745,7 +748,7 @@ fn draw_list(
             let down = selected && is_selected(i + 1);
             let upper = if up { 0.0 } else { RADIUS_ROW };
             let lower = if down { 0.0 } else { RADIUS_ROW };
-            frame.rect_corners(band, [upper, upper, lower, lower], color, list);
+            frame.rect_clipped(band, [upper, upper, lower, lower], color, list);
         }
 
         if let Some(graph) = view.graph.get(i).filter(|_| !graphless) {
@@ -825,6 +828,11 @@ fn draw_list(
             );
         }
         hits.push((band.intersect(list), LogTarget::Row(i)));
+    }
+    // 重新读取超过 `LOADING_DELAY` 仍未返回时，重取之前的提交按 `STALE_ALPHA` 淡化（盖一层底色），
+    // 与标题栏的「正在刷新」一起表明它们不是新条件下的结果。
+    if view.stale && !app.log_list_quiet() {
+        frame.rect(list, p.editor_bg.alpha(1.0 - STALE_ALPHA));
     }
 
     // 详情栏收起时不画分隔线，在列表下方时画一道横线且不可拖动。
@@ -987,11 +995,7 @@ pub(in crate::view) fn mono(
     color: Color,
     clip: Rect,
 ) -> f32 {
-    let (ascent, descent) = (app.metrics.mono.ascent, app.metrics.mono.descent);
-    let size = app.fonts.ui_small;
-    let scale = size / app.fonts.code;
-    let baseline = baseline_in(row, ascent * scale, descent * scale);
-    frame.text(Font::mono(size), (x, baseline), text, color, clip)
+    mono_label(frame, app, app.fonts.ui_small, (x, row), text, color, clip)
 }
 
 /// 把一段文字按宽度 `width`（逻辑像素）折行，返回各行的文字；折行规则见

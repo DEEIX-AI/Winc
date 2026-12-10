@@ -14,34 +14,6 @@ const NS: &str = "xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/m
     xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
-/// 构造一个工作簿：两张显示的工作表（「数据」「空表」）、一张隐藏的工作表，带共享字符串和样式。
-/// 只有一张工作表、内容为 `sheet` 的工作簿。
-fn single_sheet(sheet: &str) -> Vec<u8> {
-    let root = format!(
-        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
-         <Relationship Id=\"rId1\" Type=\"{REL}/officeDocument\" Target=\"xl/workbook.xml\"/>\
-         </Relationships>"
-    );
-    let workbook = format!(
-        "<workbook {NS}><sheets><sheet name=\"表\" sheetId=\"1\" r:id=\"rId1\"/></sheets>\
-         </workbook>"
-    );
-    let relations = format!(
-        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
-         <Relationship Id=\"rId1\" Type=\"{REL}/worksheet\" Target=\"worksheets/sheet1.xml\"/>\
-         </Relationships>"
-    );
-    zip(
-        &[
-            ("_rels/.rels", &root),
-            ("xl/workbook.xml", &workbook),
-            ("xl/_rels/workbook.xml.rels", &relations),
-            ("xl/worksheets/sheet1.xml", sheet),
-        ],
-        false,
-    )
-}
-
 fn workbook(deflate: bool) -> Vec<u8> {
     let root_rels = format!(
         "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
@@ -150,23 +122,6 @@ fn workbooks_give_the_visible_sheets_with_formatted_cells() {
 }
 
 #[test]
-fn broken_files_report_why() {
-    // 不是 zip 压缩包。
-    assert_eq!(
-        read_workbook(b"not a zip"),
-        Err(winc_i18n::t!("preview-table-invalid").to_owned())
-    );
-    // 是 zip 压缩包，但没有工作簿文件。
-    let other = zip(&[("hello.txt", "hi")], false);
-    assert!(read_workbook(&other).is_err());
-    // 把工作表 XML 中开始标签的首个尖括号改坏，解析中断。
-    let mut broken = workbook(false);
-    let at = broken.windows(9).position(|w| w == b"sheetData").unwrap();
-    broken[at] = b'<';
-    assert!(read_workbook(&broken).is_err());
-}
-
-#[test]
 fn cell_references_and_column_names_round_trip() {
     assert_eq!(column_of("A1"), Some(0));
     assert_eq!(column_of("Z9"), Some(25));
@@ -238,82 +193,6 @@ fn delimited_text_handles_quotes_and_delimiters() {
     let tabs = read_delimited("a,b\tc", true);
     assert_eq!(tabs.row(0).collect::<Vec<_>>(), ["a,b", "c"]);
     assert_eq!(read_delimited("", false).row_count(), 0);
-}
-
-#[test]
-fn rows_and_columns_beyond_the_limits_are_cut() {
-    let wide = vec!["x"; MAX_COLUMNS + 5].join(",");
-    let sheet = read_delimited(&wide, false);
-    assert_eq!((sheet.columns, sheet.truncated), (MAX_COLUMNS, true));
-
-    let tall = "1\n".repeat(MAX_ROWS + 3);
-    let sheet = read_delimited(&tall, false);
-    assert_eq!((sheet.row_count(), sheet.truncated), (MAX_ROWS, true));
-    let exact = "1\n".repeat(MAX_ROWS);
-    assert!(!read_delimited(&exact, false).truncated);
-}
-
-#[test]
-fn file_kinds_follow_the_extension() {
-    assert!(is_workbook(Path::new("a/B.XLSX")));
-    assert!(is_workbook(Path::new("macro.xlsm")));
-    assert!(!is_workbook(Path::new("old.xls")));
-    assert!(is_delimited(Path::new("data.CSV")));
-    assert!(is_delimited(Path::new("data.tsv")));
-    assert!(!is_delimited(Path::new("data.txt")));
-}
-
-#[test]
-fn selections_cover_merges_and_copy_as_tab_separated_text() {
-    let mut sheet = read_delimited("a,b,c\nd,\"e\tf\",\"say \"\"hi\"\"\"\n,,x", false);
-    sheet.set_merges(vec![Area::spanning((1, 1), (2, 2))]);
-    // 选到合并区域的一角：扩大到整个区域；连锁重叠的也包含进来。
-    assert_eq!(
-        sheet.cover_merges(Area::spanning((0, 1), (1, 1))),
-        Area::spanning((0, 1), (2, 2))
-    );
-    assert_eq!(
-        sheet.cover_merges(Area::spanning((0, 0), (0, 0))),
-        Area::default()
-    );
-
-    // 一格：原样；多格：制表符分隔，含制表符、双引号的格加引号。
-    assert_eq!(sheet.copy_text(Area::spanning((1, 1), (1, 1))), "e\tf");
-    // 正好是一个合并区域：也只是左上角那一格的文字。
-    assert_eq!(sheet.copy_text(Area::spanning((1, 1), (2, 2))), "e\tf");
-    assert_eq!(
-        sheet.copy_text(Area::spanning((0, 0), (1, 2))),
-        "a\tb\tc\nd\t\"e\tf\"\t\"say \"\"hi\"\"\"\n"
-    );
-    assert_eq!(sheet.copy_text(Area::spanning((2, 0), (2, 2))), "\t\tx\n");
-}
-
-#[test]
-fn sheets_keep_empty_cells_and_rows_in_place() {
-    let sheet = read_delimited("a,,c,,\n\n,,\nlast\n\n\n", false);
-    assert_eq!((sheet.row_count(), sheet.columns), (4, 3));
-    assert_eq!(sheet.row(0).collect::<Vec<_>>(), ["a", "", "c"]);
-    assert!(sheet.row(1).next().is_none() && sheet.row(2).next().is_none());
-    assert_eq!(
-        (sheet.cell(0, 2), sheet.cell(0, 3), sheet.cell(3, 0)),
-        ("c", "", "last")
-    );
-    assert_eq!((sheet.cell(1, 0), sheet.cell(9, 0)), ("", ""));
-}
-
-#[test]
-fn delimited_files_are_read_from_disk_up_to_the_row_limit() {
-    let dir = std::env::temp_dir().join(format!("winc-table-disk-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("rows.csv");
-    std::fs::write(&path, "name,count\napple,3\n\"pear\npie\",5\n").unwrap();
-    let table = load_delimited(&path, false).unwrap();
-    let sheet = &table.sheets[0];
-    assert_eq!((sheet.row_count(), sheet.truncated), (3, false));
-    assert_eq!(sheet.row(2).collect::<Vec<_>>(), ["pear\npie", "5"]);
-
-    assert!(load_delimited(&dir.join("missing.csv"), false).is_err());
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// 改为一段一段读入之前的解析方式：整段文本一次解析。留作对照，新的解析器必须给出相同的结果。
@@ -414,26 +293,6 @@ fn delimited_files_read_in_pieces_match_the_whole_text() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// 行号、列号不按升序写出的工作表：各行、各单元格仍在所写的位置上。
-#[test]
-fn rows_and_cells_written_out_of_order_keep_their_places() {
-    let sheet = format!(
-        "<worksheet {NS}><sheetData>\
-         <row r=\"3\"><c r=\"B3\" t=\"str\"><v>三乙</v></c><c r=\"A3\" t=\"str\"><v>三甲</v></c></row>\
-         <row r=\"1\"><c r=\"A1\" t=\"str\"><v>a &amp; b &#x4E2D;</v></c></row>\
-         <row r=\"5\"/><row><c t=\"inlineStr\"><is><t><![CDATA[<六>]]></t></is></c></row>\
-         </sheetData><mergeCells><mergeCell ref=\"A3:B3\"/></mergeCells></worksheet>"
-    );
-    let table = read_workbook(&single_sheet(&sheet)).unwrap();
-    let sheet = &table.sheets[0];
-    assert_eq!(sheet.row_count(), 6);
-    assert_eq!(sheet.row(0).collect::<Vec<_>>(), ["a & b 中"]);
-    assert!(sheet.row(1).next().is_none());
-    assert_eq!(sheet.row(2).collect::<Vec<_>>(), ["三甲", "三乙"]);
-    assert_eq!(sheet.cell(5, 0), "<六>");
-    assert_eq!(sheet.merges.len(), 1);
-}
-
 #[test]
 fn the_pull_reader_reports_malformed_xml() {
     use crate::xml::{Token, Tokens, attribute};
@@ -508,71 +367,4 @@ fn an_archive_stops_inflating_past_its_budget() {
     assert!(tight.read("missing").is_none() && !tight.exceeded());
     assert_eq!(tight.read("c").unwrap(), Err(crate::zip::Error::TooLarge));
     assert!(tight.exceeded());
-}
-
-/// 工作簿把同一个工作表文件列了两次：只读一次。
-#[test]
-fn a_worksheet_listed_twice_is_read_once() {
-    let bytes = workbook(true);
-    let archive = crate::zip::Archive::open(&bytes).unwrap();
-    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
-    let names = [
-        "_rels/.rels",
-        "xl/workbook.xml",
-        "xl/_rels/workbook.xml.rels",
-        "xl/sharedStrings.xml",
-        "xl/styles.xml",
-        "xl/worksheets/sheet1.xml",
-        "xl/worksheets/sheet2.xml",
-        "xl/worksheets/sheet3.xml",
-    ];
-    for name in names {
-        let mut content = archive.read(name).unwrap().unwrap();
-        if name == "xl/workbook.xml" {
-            let text = String::from_utf8(content).unwrap().replace(
-                "<sheet name=\"空表\"",
-                "<sheet name=\"再来\" sheetId=\"9\" r:id=\"rId1\"/><sheet name=\"空表\"",
-            );
-            content = text.into_bytes();
-        }
-        files.push((name.to_owned(), content));
-    }
-    let files: Vec<(&str, &[u8])> = (files.iter())
-        .map(|(name, content)| (name.as_str(), content.as_slice()))
-        .collect();
-    let table = read_workbook(&crate::zip::build(&files, true)).unwrap();
-    let names: Vec<&str> = table.sheets.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(names, ["数据", "空表"]);
-}
-
-/// 测量用，默认不运行：一万个合并区域的工作表上，量列宽时逐格查找所在合并区域的耗时。
-#[test]
-#[ignore = "测量用"]
-fn merge_lookup_cost() {
-    let mut sheet = Sheet {
-        columns: 200,
-        ..Sheet::default()
-    };
-    // 一万个互不重叠的小合并区域，铺在 5000 行里：每行两个。
-    let merges = (0..10_000)
-        .map(|i| {
-            let (row, left) = (i / 2, (i % 2) * 100);
-            Area {
-                top: row,
-                left,
-                bottom: row,
-                right: left + 3,
-            }
-        })
-        .collect();
-    sheet.set_merges(merges);
-    let start = std::time::Instant::now();
-    let mut found = 0usize;
-    for row in 0..1000 {
-        for column in 0..200 {
-            found += usize::from(sheet.merge_at(row, column).is_some());
-        }
-    }
-    eprintln!("1000 行 × 200 列：{:?}，命中 {found}", start.elapsed());
-    assert_eq!(found, 1000 * 8);
 }

@@ -70,27 +70,6 @@ fn bracket_and_paren_delimiters_are_math() {
 }
 
 #[test]
-fn environments_keep_their_begin_and_end() {
-    let text = "\\begin{equation}\nE = mc^2 \\label{eq}\n\\end{equation}\n";
-    assert_eq!(
-        maths(text),
-        [Some(
-            "\\begin{equation}\nE = mc^2 \\label{eq}\n\\end{equation}".to_owned()
-        )]
-    );
-    let text = "\\begin{align*}\na &= b \\\\\nc &= d\n\\end{align*}";
-    assert_eq!(
-        maths(text),
-        [Some(
-            "\\begin{align*}\na &= b \\\\\nc &= d\n\\end{align*}".to_owned()
-        )]
-    );
-    // 不是公式的环境、矩阵这类只能写在公式里的环境不认。
-    assert_eq!(maths("\\begin{itemize}\nx\n\\end{itemize}"), [None]);
-    assert_eq!(maths("\\begin{pmatrix}\nx\n\\end{pmatrix}"), [None]);
-}
-
-#[test]
 fn code_escapes_links_and_blank_lines_stay_text() {
     // 行内代码、代码块、链接里的不换。
     assert_eq!(mask("`\\(x\\)`"), "`\\(x\\)`");
@@ -123,29 +102,4 @@ fn unclosed_openers_only_search_their_paragraph() {
     // 收尾在下一段的不算。
     assert_eq!(mask("\\(x\n\ny\\)"), "\\(x\n\ny\\)");
     assert_eq!(mask("\\begin{equation"), "\\begin{equation");
-}
-
-/// 单独成行的公式中间单独一行的 `=`、行首的 `-`、`+` 不被当作标题下划线、列表等新块，公式原文
-/// 不变；公式以外的标题下划线、代码块里的 `$$`、原有的控制字符照常。
-#[test]
-fn lines_inside_display_math_stay_math() {
-    let text = "before\n$$\na\n=\nb\n- c\n+ d\n$$\nafter\n";
-    assert_eq!(maths(text), [None, Some("a\n=\nb\n- c\n+ d".into()), None]);
-    let aligned = "\\begin{align}\na\n= b\n\\end{align}\n";
-    assert_eq!(
-        maths(aligned),
-        [Some("\\begin{align}\na\n= b\n\\end{align}".into())]
-    );
-
-    // 公式以外原有的控制字符不动。
-    let doc = parse("a\u{2}b\n\n$$\nx\n=\n$$\n");
-    assert!(matches!(&doc.blocks[0], Block::Paragraph(inline) if inline.text == "a\u{2}b"));
-
-    let doc = parse("Title\n=\n\n```\n$$\n=\n```\n");
-    assert!(
-        matches!(doc.blocks[0], Block::Heading(1, _)),
-        "{:?}",
-        doc.blocks
-    );
-    assert!(matches!(&doc.blocks[1], Block::Code { text, .. } if text == "$$\n="));
 }

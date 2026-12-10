@@ -676,11 +676,12 @@ thread_local! {
 /// 暂停（`suspend` 为 `true`）或恢复菜单栏中各菜单项的快捷键。
 ///
 /// 菜单项的快捷键（如「设置…」的 ⌘,、「退出」的 ⌘Q）先于窗口收到按键，不会作为键盘事件送到
-/// 窗口。录制按键时暂停这些快捷键，按键仍然送到窗口；恢复时按原样放回。重复暂停或恢复不做任何
-/// 事。只能在主线程调用。
+/// 窗口。录制按键时暂停这些快捷键，按键仍然送到窗口。结束时恢复原样，再按组合键的按键去掉
+/// 相应的快捷键（见 [`release_chord_keys`]）。重复暂停或恢复不做任何事。只能在主线程调用。
 pub fn suspend_menu_shortcuts(suspend: bool) {
-    SUSPENDED.with_borrow_mut(|saved| {
+    let resumed = SUSPENDED.with_borrow_mut(|saved| {
         if !suspend {
+            let resumed = !saved.is_empty();
             for (item, key, mask) in saved.drain(..) {
                 // SAFETY: `item` 是暂停时持有引用的 `NSMenuItem`，`key` 是它原来的按键
                 // （`NSString`），两者都仍然有效；在主线程调用公开的 setter。
@@ -689,17 +690,17 @@ pub fn suspend_menu_shortcuts(suspend: bool) {
                     let () = msg_send![&*item, setKeyEquivalentModifierMask: mask];
                 }
             }
-            return;
+            return resumed;
         }
         if !saved.is_empty() {
-            return;
+            return false;
         }
         // SAFETY: `sharedApplication`、`mainMenu` 和 `+[NSString string]` 是公开 API，在主线程
         // 调用；返回值先判空再使用，菜单由 `NSApplication` 持有，空字符串是自动释放的常量。
         unsafe {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let Some(app) = app.as_ref() else {
-                return;
+                return false;
             };
             let menu: *mut AnyObject = msg_send![app, mainMenu];
             let empty: *mut AnyObject = msg_send![class!(NSString), string];
@@ -707,7 +708,11 @@ pub fn suspend_menu_shortcuts(suspend: bool) {
                 clear_shortcuts(menu, empty, saved);
             }
         }
+        false
     });
+    if resumed {
+        apply_chord_keys();
+    }
 }
 
 /// 去掉 `menu` 及其各级子菜单中菜单项的快捷键（换成空字符串 `empty`），把菜单项、原来的按键
@@ -740,6 +745,115 @@ unsafe fn clear_shortcuts(menu: &AnyObject, empty: &AnyObject, saved: &mut Short
                 continue;
             }
             let mask: usize = msg_send![&*item, keyEquivalentModifierMask];
+            let () = msg_send![&*item, setKeyEquivalent: empty];
+            saved.push((item, key, mask));
+        }
+    }
+}
+
+thread_local! {
+    /// 组合键中即将按下的按键（`AppKit` 的键字符和修饰键位），以及因此去掉了快捷键的菜单项：
+    /// 菜单项、原来的按键和修饰键。只在主线程上使用。
+    static CHORD_KEYS: std::cell::RefCell<(Vec<(String, usize)>, Shortcuts)> =
+        const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+}
+
+/// 使组合键的按键 `keys`（见 [`dialogs::key_equivalent`]）送到窗口，由键位表处理。
+///
+/// 按键与 `keys` 之一相同的菜单项去掉快捷键，否则「退出」等系统动作会在组合键完成之前执行；
+/// 不再属于 `keys` 的恢复原样。命令菜单的项已将按键交回窗口，保持不变。录制按键期间（见
+/// [`suspend_menu_shortcuts`]）只记录 `keys`，结束录制时处理。只能在主线程调用。
+pub fn release_chord_keys(keys: &[(String, usize)]) {
+    let changed = CHORD_KEYS.with_borrow_mut(|(wanted, _)| {
+        if wanted.as_slice() == keys {
+            return false;
+        }
+        *wanted = keys.to_vec();
+        true
+    });
+    if changed && SUSPENDED.with_borrow(Vec::is_empty) {
+        apply_chord_keys();
+    }
+}
+
+/// 按记录的组合键按键重新处理菜单项的快捷键：先恢复之前去掉的，再去掉按键相同的。
+fn apply_chord_keys() {
+    CHORD_KEYS.with_borrow_mut(|(keys, released)| {
+        for (item, key, mask) in released.drain(..) {
+            // SAFETY: `item` 是去掉快捷键时持有引用的 `NSMenuItem`，`key` 是它原来的按键
+            // （`NSString`），两者都仍然有效。在主线程调用公开的 setter。
+            unsafe {
+                let () = msg_send![&*item, setKeyEquivalent: &*key];
+                let () = msg_send![&*item, setKeyEquivalentModifierMask: mask];
+            }
+        }
+        if keys.is_empty() {
+            return;
+        }
+        // SAFETY: `sharedApplication`、`mainMenu` 和 `+[NSString string]` 是公开 API，在主线程
+        // 调用。返回值先判空再使用，菜单由 `NSApplication` 持有，空字符串是自动释放的常量。
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let Some(app) = app.as_ref() else {
+                return;
+            };
+            let menu: *mut AnyObject = msg_send![app, mainMenu];
+            let empty: *mut AnyObject = msg_send![class!(NSString), string];
+            if let (Some(menu), Some(empty)) = (menu.as_ref(), empty.as_ref()) {
+                release_keys(menu, keys, empty, released);
+            }
+        }
+    });
+}
+
+/// 去掉 `menu` 及其各级子菜单中按键属于 `keys` 的菜单项的快捷键（换成空字符串 `empty`），把
+/// 菜单项、原来的按键和修饰键记入 `saved`。命令菜单的项跳过。
+///
+/// 菜单项的按键是大写字母时表示带 Shift，按小写字母加 Shift 比较，与 `keys` 的写法一致。
+///
+/// # Safety
+///
+/// `menu` 必须是有效的 `NSMenu`，`empty` 必须是有效的 `NSString`，只能在主线程调用。
+unsafe fn release_keys(
+    menu: &AnyObject,
+    keys: &[(String, usize)],
+    empty: &AnyObject,
+    saved: &mut Shortcuts,
+) {
+    const MODIFIERS: usize =
+        dialogs::MOD_SHIFT | dialogs::MOD_CONTROL | dialogs::MOD_OPTION | dialogs::MOD_COMMAND;
+    let command = Sel::register(command_menus::COMMAND_ACTION);
+    // SAFETY: 由调用方保证 `menu` 有效、在主线程。用到的都是 `NSMenu`、`NSMenuItem` 的公开方法。
+    // 取出的菜单项、子菜单和按键先判空再使用。保存的菜单项和按键由 `Retained` 各持有一个引用，
+    // 菜单项换掉按键后原来的字符串仍然有效。
+    unsafe {
+        let count: isize = msg_send![menu, numberOfItems];
+        for i in 0..count {
+            let item: *mut AnyObject = msg_send![menu, itemAtIndex: i];
+            let Some(item) = Retained::retain(item) else {
+                continue;
+            };
+            let submenu: *mut AnyObject = msg_send![&*item, submenu];
+            if let Some(submenu) = submenu.as_ref() {
+                release_keys(submenu, keys, empty, saved);
+            }
+            let action: Option<Sel> = msg_send![&*item, action];
+            if action == Some(command) {
+                continue;
+            }
+            let key: *mut AnyObject = msg_send![&*item, keyEquivalent];
+            let Some(key) = Retained::retain(key) else {
+                continue;
+            };
+            let Some(text) = rust_string(&key).filter(|text| !text.is_empty()) else {
+                continue;
+            };
+            let mask: usize = msg_send![&*item, keyEquivalentModifierMask];
+            let lower = text.to_lowercase();
+            let shift = if lower != text { dialogs::MOD_SHIFT } else { 0 };
+            if !keys.contains(&(lower, (mask | shift) & MODIFIERS)) {
+                continue;
+            }
             let () = msg_send![&*item, setKeyEquivalent: empty];
             saved.push((item, key, mask));
         }

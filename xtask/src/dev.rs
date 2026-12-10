@@ -74,7 +74,7 @@ const LAYERS: &[(&str, &[&str])] = &[
         ],
     ),
     ("winc-config", &["winc-backend", "winc-i18n", "winc-syntax"]),
-    ("winc-preview", &["winc-backend", "winc-i18n"]),
+    ("winc-preview", &["winc-backend", "winc-core", "winc-i18n"]),
     ("winc-syntax", &["winc-core"]),
     ("winc-vim", &["winc-core"]),
     ("winc-pty", &["winc-emoji", "winc-version"]),

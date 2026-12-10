@@ -47,6 +47,28 @@ pub struct Listed {
     pub ai_headers: Vec<&'static str>,
     /// 插件为某些语言开启了保存时格式化时「保存时格式化」一行的说明。
     pub(crate) format_on_save_note: Option<String>,
+    /// 打开的目录所在的远端主机（连接时输入的写法），在本机时为 `None`。为 `Some` 时远程页列出
+    /// 这台主机的设置，格式化页和语言服务器页编辑这台主机的命令。
+    pub remote_host: Option<&'static str>,
+    /// 「环境变量」一组列出的变量名，即 `remote_host` 的 `env` 中的各项，按名称排列。
+    pub host_env: Vec<&'static str>,
+}
+
+/// 设置项和组标题只保存 `&'static str`，[`kept`] 交出的文字记在这里，同一文字只保留一份。
+static KEPT: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+
+/// 返回与 `text` 相同、在程序运行期间一直有效的文字。用于随配置变化的名称（请求头、环境变量、
+/// 主机），数量以用户填写过的文字为限。
+pub(crate) fn kept(text: &str) -> &'static str {
+    let mut known = KEPT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(&found) = known.iter().find(|&&found| found == text) {
+        return found;
+    }
+    let found: &'static str = text.to_owned().leak();
+    known.push(found);
+    found
 }
 
 impl Listed {

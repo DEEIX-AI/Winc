@@ -30,16 +30,6 @@ pub struct Copies {
     due: Option<Instant>,
 }
 
-// 用到它的测试只在 Unix 上编译。
-#[cfg(all(test, unix))]
-impl Copies {
-    /// 把 `copying` 记为正在进行、已到显示进度的时刻的一次复制；`download` 表示是下载。
-    pub(in crate::app) fn track(&mut self, copying: Arc<Copying>, download: bool) {
-        self.running.push((copying, download));
-        self.due = Some(Instant::now());
-    }
-}
-
 /// 复制 `copying` 的进度说明：正在复制的一项的名字和已复制的大小，单个文件时还有总大小；
 /// `download` 时说下载。
 fn progress_label(copying: &Copying, download: bool) -> String {

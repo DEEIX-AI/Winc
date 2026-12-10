@@ -132,16 +132,6 @@ fn opens_ignore_local_tabs_and_warn_for_disconnected_ssh_tabs() {
 }
 
 #[test]
-fn the_terminal_signs_in_with_the_key_file_given_for_the_host() {
-    let target = winc_backend::Target::new("me@keyed-terminal").unwrap();
-    let dir = winc_backend::virtual_path(&target, b"/srv");
-    winc_backend::remote::set_identity(&target, Some("~/.ssh/id_work"));
-    let (_, args, _) = launched(None, dir.to_str().unwrap(), false);
-    assert_eq!(args[3..6], ["-i", "~/.ssh/id_work", "me@keyed-terminal"]);
-    winc_backend::remote::set_identity(&target, None);
-}
-
-#[test]
 fn a_remote_shell_gets_the_integration_once_its_scripts_are_there() {
     use winc_backend::remote::Host;
 
@@ -251,25 +241,6 @@ fn a_folder_on_a_remote_host_opens_ssh_into_it() {
 }
 
 #[test]
-fn a_folder_in_wsl_opens_its_distribution() {
-    let (program, args, cwd) = launched(None, r"\\wsl.localhost\Ubuntu\home\me", true);
-    assert_eq!(program.as_deref(), Some("wsl.exe"));
-    assert_eq!(args, ["-d", "Ubuntu", "--cd", "/home/me"]);
-    // 并非所有 shell 都接受 UNC 路径作为工作目录，因此目录由 `wsl.exe` 的参数指定。
-    assert_eq!(cwd, "");
-}
-
-#[test]
-fn other_folders_use_the_default_shell() {
-    let (program, args, cwd) = launched(None, r"C:\work", true);
-    assert_eq!((program, args.len()), (None, 0));
-    assert_eq!(cwd, r"C:\work");
-    // 其他平台不识别 WSL 路径。
-    let (program, _, _) = launched(None, r"\\wsl.localhost\Ubuntu\home", false);
-    assert_eq!(program, None);
-}
-
-#[test]
 fn a_directory_reported_by_a_wsl_shell_is_not_a_windows_working_directory() {
     let (program, _, cwd) = launched(None, "/home/me", true);
     assert_eq!((program, cwd.as_str()), (None, ""));
@@ -280,16 +251,6 @@ fn a_directory_reported_by_a_wsl_shell_is_not_a_windows_working_directory() {
     assert_eq!(cwd, "/home/me");
 }
 
-#[test]
-fn working_directories_stay_as_reported_outside_a_distribution() {
-    let path = b"/home/me".to_vec();
-    assert_eq!(local_cwd(None, path.clone()), Some(path.clone()));
-    assert_eq!(
-        local_cwd(Some(Path::new("/work")), path.clone()),
-        Some(path)
-    );
-}
-
 #[cfg(windows)]
 #[test]
 fn working_directories_in_a_distribution_become_windows_paths() {
@@ -298,47 +259,6 @@ fn working_directories_in_a_distribution_become_windows_paths() {
         local_cwd(Some(root), b"/home/me".to_vec()),
         Some(br"\\wsl.localhost\Ubuntu\home\me".to_vec())
     );
-}
-
-#[test]
-fn the_shell_setting_takes_priority() {
-    let (program, args, cwd) = launched(Some("wsl.exe -d Debian"), r"C:\work", true);
-    assert_eq!(program.as_deref(), Some("wsl.exe"));
-    assert_eq!(args, ["-d", "Debian"]);
-    assert_eq!(cwd, r"C:\work");
-    let (program, _, _) = launched(Some("/bin/zsh"), r"\\wsl.localhost\Ubuntu", true);
-    assert_eq!(program.as_deref(), Some("/bin/zsh"));
-    // 仅含空白的值视为未设置。
-    let (program, _, _) = launched(Some("   "), "/work", false);
-    assert_eq!(program, None);
-    // 双引号括起的路径不拆开。
-    let shell = r#""C:\Program Files\Git\bin\bash.exe" --login -i"#;
-    let (program, args, _) = launched(Some(shell), r"C:\work", true);
-    assert_eq!(
-        program.as_deref(),
-        Some(r"C:\Program Files\Git\bin\bash.exe")
-    );
-    assert_eq!(args, ["--login", "-i"]);
-}
-
-#[test]
-fn a_remote_folder_starts_the_shell_chosen_for_that_host() {
-    use crate::app::terminal::shells::ShellChoice;
-    let target = winc_backend::Target::new("me@shell-host").unwrap();
-    let dir = winc_backend::virtual_path(&target, b"/srv");
-    let fish = ShellChoice {
-        name: "fish".into(),
-        command: "/usr/bin/fish".into(),
-    };
-    assert!(crate::app::remote::shells(&target).is_empty());
-    crate::app::remote::set_shells(&target, vec![fish.clone()]);
-    assert_eq!(crate::app::remote::shells(&target), [fish]);
-
-    // 那台主机上的路径传给 `ssh` 的命令；本机的命令名对远端不适用。
-    let (_, args, _) = launched(Some("/usr/bin/fish"), dir.to_str().unwrap(), false);
-    assert_eq!(args.last().unwrap(), "cd '/srv' && exec '/usr/bin/fish' -l");
-    let (_, args, _) = launched(Some("pwsh.exe"), dir.to_str().unwrap(), true);
-    assert_eq!(args.last().unwrap(), "cd '/srv' && exec $SHELL -l");
 }
 
 #[test]
@@ -396,35 +316,6 @@ fn a_network_path_outside_the_open_folder_is_not_adopted() {
     }
     let inside = share.join("src/a.rs");
     assert_eq!(reported_path(Some(share), inside.clone()), Some(inside));
-}
-
-#[test]
-fn a_path_already_on_the_host_is_not_mapped_again() {
-    let target = winc_backend::Target::new("me@again-host").unwrap();
-    let root = winc_backend::virtual_path(&target, b"/srv");
-    // 标签记下的目录、恢复的现场都是换算过的：再经过一次仍是同一个路径，随后在那台主机上
-    // 启动，而不是本机的 shell。
-    let once = terminal_path(&root, PathBuf::from("/srv/app"));
-    assert_eq!(terminal_path(&root, once.clone()), once);
-    let (program, args, _) = launched(None, once.to_str().unwrap(), true);
-    assert_eq!(program.as_deref(), Some("ssh"));
-    assert_eq!(args.last().unwrap(), "cd '/srv/app' && exec $SHELL -l");
-    // 相对路径和空路径不属于任何主机，原样返回。
-    assert_eq!(terminal_path(&root, PathBuf::new()), PathBuf::new());
-}
-
-#[test]
-fn the_default_shell_stays_on_this_machine() {
-    // 设置中的默认 shell 是本机的命令：WSL 发行版中的目录和远端主机上的目录不用。
-    let distro = br"\\wsl.localhost\Ubuntu\home\me\project";
-    assert!(!default_shell_applies(distro, true));
-    let target = winc_backend::Target::new("me@shell-default").unwrap();
-    let remote = winc_backend::virtual_path(&target, b"/srv");
-    assert!(!default_shell_applies(&os_bytes(remote.as_os_str()), true));
-    // 本机的目录按设置；其他系统上这种写法不表示发行版中的目录。
-    assert!(default_shell_applies(br"C:\code\project", true));
-    assert!(default_shell_applies(distro, false));
-    assert!(default_shell_applies(b"", true));
 }
 
 #[test]

@@ -3,7 +3,7 @@
 //! 段落以空行分隔；节以第一列是 `{` 或 `}` 的行分隔，换页符开头的行同时是段落与节的边界。
 //! 句子止于 `.`、`!`、`?`，其后可以跟 `)`、`]`、`"`、`'`，再后是空白或行尾。
 
-use winc_core::Lines;
+use winc_core::{Lines, movement};
 
 use super::{Env, Moved, Span};
 use crate::command::Motion;
@@ -75,34 +75,11 @@ fn boundary_line<H: Host>(
 ) -> Option<(usize, bool)> {
     let text = env.host.text();
     let last = text::last_line(text);
-    let mut line = text::line_of(text, env.from);
-    let count = env.steps();
-    for remaining in (0..count).rev() {
-        let mut seen_text = false;
-        let mut first = true;
-        loop {
-            if text.line_len(line) > 0 {
-                seen_text = true;
-            }
-            // 折叠起来的区域整体跳过。
-            if first && let Some((start, end)) = env.host.fold(line) {
-                line = if forward { end } else { start };
-            } else if !first && seen_text && boundary(text, line, mark, both) {
-                break;
-            }
-            first = false;
-            let next = if forward {
-                (line < last).then(|| line + 1)
-            } else {
-                line.checked_sub(1)
-            };
-            match next {
-                Some(next) => line = next,
-                None if remaining > 0 => return None,
-                None => break,
-            }
-        }
-    }
+    let from = text::line_of(text, env.from);
+    let classify = |line| (text.line_len(line) > 0, boundary(text, line, mark, both));
+    // 只有出发行所在的折叠整体跳过。
+    let fold = |line, first: bool| if first { env.host.fold(line) } else { None };
+    let mut line = movement::paragraph_line(last, from, forward, env.steps(), classify, fold)?;
     if both && text.char_at(text.line_start(line)) == Some('}') && text.line_len(line) > 0 {
         line = (line + 1).min(last);
     }

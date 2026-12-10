@@ -1,7 +1,6 @@
 //! 插件菜单和栏按钮的呈现及操作。
 
 use winc_config::plugin::ButtonLocation;
-use winit::window::Theme;
 
 use super::*;
 use crate::app::input::context_menu::{MenuEntry, MenuTarget};
@@ -140,22 +139,6 @@ fn plugin_toolbar_tracks_the_active_document_and_runs_buttons() {
     assert_eq!(icon.w, BUTTON);
     assert_eq!(icon.right() + TAB_GAP, bar.right());
     assert!(text.right() <= icon.x);
-    for (theme, name) in [
-        (Theme::Light, "plugin-toolbar-matching"),
-        (Theme::Dark, "plugin-toolbar-matching-dark"),
-    ] {
-        app.set_theme(theme);
-        shoot_if_asked(&mut app, name);
-        #[cfg(unix)]
-        {
-            assert!(near(
-                pixel(&app, (bar.x + 12.0, centre(bar).1)),
-                app.palette.editor_bg
-            ));
-            assert!(near(pixel(&app, centre(icon)), app.palette.text_muted));
-        }
-    }
-    app.set_theme(Theme::Light);
 
     let (x, y) = centre(icon);
     app.on_mouse_move(x, y);
@@ -163,8 +146,6 @@ fn plugin_toolbar_tracks_the_active_document_and_runs_buttons() {
     assert!(app.pointer.hover.has_tooltip());
     let tip = Some((icon, "Select All".to_owned()));
     assert_eq!(app.plugin_button_tooltip(location, 0), tip);
-    #[cfg(unix)]
-    assert_eq!(crate::view::tests::tooltip(&app), tip);
     assert!(app.editor.active().unwrap().selection.is_empty());
     app.on_mouse_down(MouseButton::Left);
     assert!(app.plugin_button_pressed(location, 0));

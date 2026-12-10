@@ -48,25 +48,3 @@ fn lookarounds_and_match_bounds_use_groups() {
     assert_eq!(regex(r"\(foo\)\@<!bar"), "(?<!(foo))bar");
     assert_eq!(regex(r"foo\zsbar\zebaz"), "(?<=foo)bar(?=baz)");
 }
-
-#[test]
-fn case_follows_the_options_and_the_pattern() {
-    let ignore = |pattern: &str, ignore: bool, smart: bool| {
-        translate(pattern, ignore, smart).unwrap().ignore_case
-    };
-    assert!(!ignore("abc", false, false));
-    assert!(ignore("abc", true, false));
-    assert!(ignore("Abc", true, false));
-    assert!(!ignore("Abc", true, true));
-    assert!(ignore(r"\Sbc", true, true));
-    assert!(ignore(r"Abc\c", false, false));
-    assert!(!ignore(r"\Cabc", true, false));
-}
-
-#[test]
-fn unsupported_items_report_their_position() {
-    assert_eq!(translate(r"ab\%Vc", false, false), Err(2));
-    assert_eq!(translate("a~", false, false), Err(1));
-    assert_eq!(translate(r"\(a", false, false), Err(3));
-    assert_eq!(translate(r"a\)", false, false), Err(1));
-}

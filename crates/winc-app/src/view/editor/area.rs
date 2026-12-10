@@ -58,9 +58,19 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
     let rows = (layout.text.h / app.fonts.line_height).ceil() as usize
         + 1
         + motion_ref.map_or(0, |m| m.rows.len());
-    let segments = doc
+    let mut segments = doc
         .folds()
         .segments(first_row, rows, doc.text().line_count());
+    // 颜色色块改变所在行的宽度：有变化时按新的断行重新确定可见的行，新进入视口的行再扫描一次。折叠
+    // 动画中的折叠状态是临时换入的，不在其上重新断行，动画结束后再扫描。
+    let swatches = app.config.color_decorators != Some(false);
+    let passes = if motion_ref.is_none() { 2 } else { 0 };
+    for _ in 0..passes {
+        if !doc.update_swatches(&segments, swatches) {
+            break;
+        }
+        segments = (doc.folds()).segments(first_row, rows, doc.text().line_count());
+    }
     // CSV 按列对齐时需要每一列的起始位置。
     let tab_width = doc.tab_width(app.editor.tab_width);
     let columns = doc.columns(tab_width);

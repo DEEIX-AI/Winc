@@ -394,7 +394,7 @@ impl App {
         logs.tabs.insert(plugin.to_owned(), tab);
         // 失败通知的「查看输出」打开的正是这份记录，从别处打开后同样收起这些通知。
         self.dismiss_notices_with(&NoticeAction::PluginLog(plugin.to_owned()));
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.close_settings();
         self.relayout();
         self.request_redraw();

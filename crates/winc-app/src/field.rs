@@ -53,6 +53,8 @@ pub struct TextField {
     accept: fn(char) -> bool,
     /// 是否允许多行（文字中可以包含 `\n`）。
     multiline: bool,
+    /// 是否保留粘贴的文字中的制表符。为 `false` 时制表符与其他控制字符一样被过滤。
+    tabs: bool,
     /// 是否遮盖文字：绘制为圆点，不允许复制和剪切。
     masked: bool,
     /// 撤销栈，最近的一步在末尾。
@@ -287,7 +289,8 @@ impl TextField {
         self.view.wheeled = Some((self.caret(), self.text().len()));
     }
 
-    /// 创建只接受 `accept` 返回 `true` 的字符的输入框；控制字符和换行符始终不接受。
+    /// 创建只接受 `accept` 返回 `true` 的字符的输入框。控制字符和换行符不接受（多行输入框见
+    /// [`Self::multiline`]，制表符见 [`Self::keeping_tabs`]）。
     pub fn with_filter(accept: fn(char) -> bool) -> Self {
         Self {
             text: String::new(),
@@ -302,8 +305,15 @@ impl TextField {
             goal_x: None,
             view: FieldView::default(),
             multiline: false,
+            tabs: false,
             masked: false,
         }
+    }
+
+    /// 保留键入、粘贴的文字中的制表符，例如查找缩进的代码时。绘制时制表符显示为空格。
+    pub fn keeping_tabs(mut self) -> Self {
+        self.tabs = true;
+        self
     }
 
     /// 创建遮盖文字的输入框，用于密码和口令。
@@ -518,16 +528,19 @@ impl TextField {
     /// 键入或粘贴 `text`：按 `accept` 过滤后替换选区。
     ///
     /// 单行输入框只取第一个非空行；多行输入框保留换行符，`\r\n` 和单独的 `\r` 都转换为 `\n`。
+    /// 制表符只在 [`Self::keeping_tabs`] 之后保留。
     ///
     /// 返回文字是否发生变化。
     pub fn insert(&mut self, text: &str) -> bool {
         let accept = self.accept;
+        let tabs = self.tabs;
+        let keep = |c: char| (c == '\t' && tabs) || (!c.is_control() && accept(c));
         let filtered: String = if self.multiline {
-            text.replace("\r\n", "\n")
-                .replace('\r', "\n")
-                .chars()
-                .filter(|&c| c == '\n' || (!c.is_control() && accept(c)))
-                .collect()
+            let unified = match text.contains('\r') {
+                true => std::borrow::Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n")),
+                false => std::borrow::Cow::Borrowed(text),
+            };
+            unified.chars().filter(|&c| c == '\n' || keep(c)).collect()
         } else {
             // 含换行时取第一个非空行；不含换行时原样使用，键入的空格本身就是内容。
             let line = if text.contains(['\n', '\r']) {
@@ -536,9 +549,7 @@ impl TextField {
             } else {
                 text
             };
-            line.chars()
-                .filter(|&c| !c.is_control() && accept(c))
-                .collect()
+            line.chars().filter(|&c| keep(c)).collect()
         };
 
         if filtered.is_empty() {

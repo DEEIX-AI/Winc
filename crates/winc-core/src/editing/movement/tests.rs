@@ -32,7 +32,8 @@ fn words() {
     assert_eq!(next_word(&text, 0), 3);
     assert_eq!(next_word(&text, 3), 11);
     assert_eq!(next_word(&text, 11), 13);
-    assert_eq!(next_word(&text, 17), 18);
+    // 单个标点右侧紧邻词时连同该词一起跳过，连续多个标点仍作为一段停靠。
+    assert_eq!(next_word(&text, 17), 19);
     assert_eq!(next_word(&text, 19), 21);
     assert_eq!(prev_word(&text, 12), 4);
     assert_eq!(prev_word(&text, 4), 0);
@@ -62,13 +63,13 @@ fn words_split_cjk_latin_and_full_width_punctuation() {
     while let Some(&last) = stops.last().filter(|&&p| p < 18) {
         stops.push(next_word(&text, last));
     }
-    assert_eq!(stops, [0, 2, 8, 10, 11, 13, 17, 18]);
+    assert_eq!(stops, [0, 2, 8, 10, 13, 17, 18]);
 
     let mut stops = vec![18];
     while let Some(&last) = stops.last().filter(|&&p| p > 0) {
         stops.push(prev_word(&text, last));
     }
-    assert_eq!(stops, [18, 17, 14, 11, 10, 8, 2, 0]);
+    assert_eq!(stops, [18, 14, 11, 8, 2, 0]);
 
     assert_eq!(word_at(&text, 3), (2, 8));
     assert_eq!(word_at(&text, 9), (8, 10));
@@ -162,4 +163,20 @@ fn bracket_scans_count_empty_lines() {
     let end = text.len_chars() - 1;
     assert_eq!(matching_bracket(&text, end + 1, 50), None);
     assert_eq!(matching_bracket(&text, 0, 300), Some((0, end)));
+}
+
+/// 按段落移动：先离开出发行，经过有文字的行，停在下一个空白行（含只有空白的行）的行首；
+/// 没有时移到文本的开头或末尾；折叠起来的行整体越过。
+#[test]
+fn paragraph_edges_stop_at_blank_lines() {
+    let text = Rope::from_str("a\nb\n\nc\n  \nd");
+    let edge = |pos, forward| paragraph_edge(&text, pos, forward, |_| None);
+    assert_eq!(edge(0, true), 4);
+    assert_eq!(edge(4, true), 7);
+    assert_eq!(edge(10, true), 11);
+    assert_eq!(edge(10, false), 7);
+    assert_eq!(edge(0, false), 0);
+
+    let folded = |line: usize| (2..=4).contains(&line).then_some((2, 4));
+    assert_eq!(paragraph_edge(&text, 0, true, folded), 11);
 }

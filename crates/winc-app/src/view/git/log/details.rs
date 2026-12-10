@@ -12,7 +12,7 @@ use winc_i18n::t;
 use super::*;
 use crate::app::git::log::{AUTHOR_BLOCK, DETAILS_FOOTER, Wrapped};
 
-/// 提示中「单击比较」所按修饰键的写法（见 `App::command_held`）。
+/// 提示中「单击多选」所按修饰键的写法（见 `App::command_held`）。
 const COMMAND: &str = if cfg!(target_os = "macos") {
     "⌘"
 } else {
@@ -535,6 +535,11 @@ fn draw_compare(
         },
     }
     let row = Rect::new(x, y, width, 20.0);
+    // 选中几个提交时 `Esc` 只留下当前的提交，不是退出一个比较。
+    let esc = match compare.commits {
+        Some(_) => t!("git-log-hint-exit-multi"),
+        None => t!("git-log-hint-exit-compare"),
+    };
     let items: [(String, &str); 3] = if app.git.log.file.is_some() {
         [
             ("↑↓".into(), t!("git-log-hint-select-file")),
@@ -544,7 +549,7 @@ fn draw_compare(
     } else {
         [
             ("Tab".into(), t!("git-log-hint-file-list")),
-            ("Esc".into(), t!("git-log-hint-exit-compare")),
+            ("Esc".into(), esc),
             (
                 t!("git-log-hint-click").into(),
                 t!("git-log-hint-view-commit"),
@@ -597,12 +602,11 @@ fn draw_compare(
     }
 }
 
-/// 绘制详情一栏最下面一行快捷键提示：如何用键盘进入文件列表，以及 `⌘` 单击另一个提交进入
-/// 比较。
+/// 绘制详情一栏最下面一行快捷键提示：如何用键盘进入文件列表，以及 `⌘` 单击逐个选中几个
+/// 提交。
 ///
-/// 不写这一行时，`⌘` 单击这一操作不容易被发现。不画在 `draw_details` 里：换选中的提交时详情
-/// 的内容淡入（`DETAILS_FADE`），这一行和提交无关，跟着一起淡入会使每次点击都闪烁一次。
-/// 比较两个版本时提示在比较的内容里，这里不画。
+/// 不画在 `draw_details` 里：换选中的提交时详情的内容淡入（`DETAILS_FADE`），这一行和提交
+/// 无关，跟着淡入会使每次点击都闪烁一次。比较、合并查看时提示在比较的内容里，这里不画。
 pub(super) fn draw_details_footer(
     app: &App,
     frame: &mut Frame<'_>,
@@ -641,7 +645,7 @@ pub(super) fn draw_details_footer(
             ),
             (
                 t!("git-log-hint-cmd-click", key = COMMAND),
-                t!("git-log-hint-compare"),
+                t!("git-log-hint-multi-select"),
             ),
         ]
     };

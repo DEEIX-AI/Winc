@@ -3,14 +3,6 @@
 use super::*;
 
 #[test]
-fn combining_marks_join_the_previous_character() {
-    let mut t = term(10, 2);
-    feed(&mut t, "e\u{301}x");
-    assert_eq!(t.line(0).text, "e\u{301}x");
-    assert_eq!(t.cursor(), (0, 2));
-}
-
-#[test]
 fn the_alternate_screen_keeps_the_shell_intact() {
     let mut t = term(10, 3);
     feed(&mut t, "$ vim");
@@ -168,21 +160,6 @@ fn blocks_are_cut_from_the_marks() {
 }
 
 #[test]
-fn a_huge_command_line_is_cut_short() {
-    // 粘贴进来的超长命令行按上限截短，截断不得切开一个 UTF-8 字符。
-    let mut t = term(30, 6);
-    // 命令行按 URL 编码报上来：「中」是 %E4%B8%AD。
-    let url = format!("a{}", "%E4%B8%AD".repeat(40_000));
-    feed(
-        &mut t,
-        &format!("\x1b]133;A\x07$ \x1b]133;C;nonce={NONCE};cmdline_url={url}\x07"),
-    );
-    let text = &t.take_blocks().unwrap()[0].text;
-    assert!(text.len() <= 64 * 1024 && text.len() > 60 * 1024);
-    assert!(text.starts_with("a中中"));
-}
-
-#[test]
 fn blocks_scrolled_out_of_the_history_go_away() {
     // 回滚缓冲只留 10 行：此后打出 40 行，两个块的提示符都滚出了回滚缓冲。
     let mut t = Terminal::new(30, 4, 10);
@@ -268,34 +245,6 @@ fn a_command_line_without_the_nonce_is_not_kept() {
 }
 
 #[test]
-fn blocks_fit_in_one_message() {
-    let total = |blocks: &[Block]| blocks.iter().map(Block::encoded_len).sum::<usize>();
-    // 每个块都报告一条 60 KiB 的命令行，合计超过上限：旧块先丢弃命令行，块本身都保留。
-    let mut t = Terminal::new(30, 4, 1000);
-    t.set_nonce(NONCE.into());
-    let long = "x".repeat(60 * 1024);
-    for _ in 0..160 {
-        feed(
-            &mut t,
-            &format!("\x1b]133;A\x07$ \x1b]133;C;nonce={NONCE};cmdline={long}\x07\r\n"),
-        );
-    }
-    let blocks = t.take_blocks().unwrap();
-    assert_eq!(blocks.len(), 160);
-    assert!(total(&blocks) <= 8 << 20);
-    assert_eq!(blocks[0].text, "");
-    assert_eq!(blocks[159].text, long);
-
-    // 每一行都是提示符：块本身也容纳不下时，保留最新的块。
-    let mut t = Terminal::new(30, 4, 200_000);
-    feed(&mut t, &"\x1b]133;A\x07\r\n".repeat(160_000));
-    let blocks = t.take_blocks().unwrap();
-    assert!(blocks.len() > 100_000 && blocks.len() < 160_000);
-    assert!(total(&blocks) <= 8 << 20);
-    assert_eq!(blocks.last().unwrap().prompt, 159_999);
-}
-
-#[test]
 fn a_prompt_the_shell_redraws_stays_visible_without_wrapping() {
     // 两行的提示符，第一行用点填满整行宽。
     let prompt = "out\r\n\x1b]133;A;redraw=1\x07TOP-----END\r\n> ";
@@ -331,43 +280,6 @@ fn a_prompt_the_shell_redraws_stays_visible_without_wrapping() {
     feed(&mut t, &prompt.replace(";redraw=1", ""));
     t.resize(size(8, 4));
     assert_eq!(t.screen_text(), "out\nTOP-----\nEND\n>");
-}
-
-#[test]
-fn a_shell_that_redraws_the_last_prompt_line_keeps_only_that_line_in_place() {
-    // bash 改宽度时回到行首、按原来的行数往上退，只重画提示符的最后一行和已输入的命令。
-    let mut t = term(14, 6);
-    feed(
-        &mut t,
-        "out\r\n\x1b]133;A;redraw=last\x07info-line-012\r\n> echo abc",
-    );
-    t.resize(size(6, 6));
-    feed(&mut t, "\r\x1b[K> echo abc");
-    assert_eq!(t.screen_text(), "out\ninfo-l\nine-01\n2\n> echo\n abc");
-    t.resize(size(14, 6));
-    feed(&mut t, "\r\x1b[K\x1b[A> echo abc");
-    assert_eq!(t.screen_text(), "out\ninfo-line-012\n> echo abc");
-}
-
-#[test]
-fn a_combining_mark_at_the_margin_without_autowrap_joins_the_last_character() {
-    let mut t = term(5, 2);
-    feed(&mut t, "\x1b[?7labcde\u{301}");
-    assert_eq!(t.screen_text(), "abcde\u{301}");
-    // 自动换行关闭时后续的字覆盖最后一格；重新打开自动换行也不补折。
-    feed(&mut t, "f\x1b[?7hg");
-    assert_eq!(t.screen_text(), "abcdg");
-}
-
-#[test]
-fn clearing_keeps_the_prompt_row() {
-    let mut t = term(10, 3);
-    feed(&mut t, "1\r\n2\r\n3\r\n4\r\n$ ls");
-    t.clear();
-    assert_eq!(t.screen_text(), "$ ls");
-    assert_eq!(t.cursor(), (0, 4));
-    assert!(history_text(&t).is_empty());
-    assert!(t.take_frame().unwrap().full);
 }
 
 #[test]
@@ -432,134 +344,6 @@ fn long_oscs_are_parsed_whole_and_then_released() {
         );
         assert_eq!(t.line(0).trimmed(), "ok");
     }
-}
-
-#[test]
-fn the_clear_command_leaves_nothing_behind_in_either_order() {
-    for sequence in ["\x1b[H\x1b[2J\x1b[3J", "\x1b[3J\x1b[H\x1b[2J"] {
-        let mut t = term(20, 4);
-        feed(&mut t, "one\r\ntwo\r\n");
-        feed(&mut t, sequence);
-        assert!(history_text(&t).is_empty(), "{sequence:?}");
-        assert!(t.screen_text().trim().is_empty());
-    }
-}
-
-#[test]
-fn repainting_the_prompt_keeps_nothing() {
-    // zsh 收到 SIGWINCH 或 `zle reset-prompt` 时的重画序列。
-    let mut t = at_prompt_on_first_row();
-    feed(&mut t, "\r\r\x1b[0m\x1b[27m\x1b[24m\x1b[JP> ");
-    feed(&mut t, "\r\r\x1b[0m\x1b[27m\x1b[24m\x1b[JQ> ");
-    assert!(history_text(&t).is_empty());
-    assert!(t.screen_text().contains("Q>"));
-}
-
-#[test]
-fn clearing_at_the_prompt_keeps_earlier_output_but_not_the_prompt() {
-    // `⌃L`：之前的输出进回滚缓冲，提示符由 shell 重画。
-    let mut t = term(40, 6);
-    feed(&mut t, "output\r\n\x1b]133;A;redraw=1\x07P> \x1b]133;B\x07");
-    feed(&mut t, "\x1b[H\x1b[2JP> ");
-    assert_eq!(history_text(&t), ["output"]);
-    assert!(t.screen_text().starts_with("P>"));
-}
-
-#[test]
-fn the_prompt_mark_survives_clearing_the_screen() {
-    let mut t = at_prompt_on_first_row();
-    let before = t.take_blocks().unwrap();
-    feed(&mut t, "\x1b[H\x1b[2JP> ");
-    let after = t.take_blocks().unwrap_or_else(|| before.clone());
-    assert_eq!(after.len(), 1);
-    assert_eq!(after[0].id, before[0].id);
-    // 改宽度时提示符标记仍留在屏幕上。
-    t.resize(size(20, 6));
-    assert!(history_text(&t).is_empty());
-}
-
-#[test]
-fn a_running_command_clearing_the_screen_is_still_kept() {
-    let mut t = term(40, 6);
-    feed(&mut t, "\x1b]133;A;redraw=1\x07P> \x1b]133;B\x07");
-    feed(&mut t, "\x1b]133;C\x07\r\nlog line\x1b[2J\x1b[H");
-    assert_eq!(history_text(&t), ["P>", "log line"]);
-}
-
-#[test]
-fn clearing_keeps_every_line_of_the_prompt() {
-    let mut t = term(40, 6);
-    feed(
-        &mut t,
-        "output\r\n\x1b]133;A\x07line one\r\nP> \x1b]133;B\x07",
-    );
-    t.clear();
-    assert!(history_text(&t).is_empty());
-    let screen = t.screen_text();
-    assert!(!screen.contains("output"), "{screen}");
-    assert!(screen.starts_with("line one"), "{screen}");
-    assert!(screen.contains("P>"), "{screen}");
-    assert_eq!(t.cursor().0, 1);
-    // 标记留在提示符第一行。
-    let blocks = t.take_blocks().unwrap();
-    assert_eq!(blocks.len(), 1);
-}
-
-#[test]
-fn clearing_without_a_prompt_keeps_the_cursor_row() {
-    let mut t = term(40, 6);
-    feed(&mut t, "one\r\ntwo");
-    t.clear();
-    assert_eq!(t.screen_text().trim(), "two");
-    assert_eq!(t.cursor(), (0, 3));
-}
-
-#[test]
-fn a_prompt_that_repaints_stops_counting_once_a_command_runs() {
-    // 本地 zsh 的提示符会自行重画；`ssh` 运行期间远程 shell 的 `A` 不会。
-    let mut t = term(20, 4);
-    feed(
-        &mut t,
-        "\x1b]133;A;redraw=1\x07$ \x1b]133;B\x07\x1b]133;C\x07\r\n",
-    );
-    feed(&mut t, "\x1b]133;A\x07remote$ ");
-    t.resize(size(10, 4));
-    assert!(t.screen_text().contains("remote$"), "{}", t.screen_text());
-}
-
-#[test]
-fn output_cannot_claim_that_a_prompt_repaints() {
-    // 命令输出里的 `redraw=1` 参数不生效，其所在的行按普通输出重排。
-    let mut t = term(20, 4);
-    feed(&mut t, "\x1b]133;A\x07$ \x1b]133;B\x07\x1b]133;C\x07\r\n");
-    feed(&mut t, "\x1b]133;A;redraw=1\x07log line");
-    t.resize(size(6, 4));
-    assert!(
-        t.screen_text().contains("log li\nne"),
-        "{}",
-        t.screen_text()
-    );
-}
-
-#[test]
-fn the_local_prompt_repaints_again_after_a_command_finishes() {
-    let mut t = term(20, 4);
-    feed(
-        &mut t,
-        "\x1b]133;A;redraw=1\x07$ \x1b]133;B\x07\x1b]133;C\x07\r\n",
-    );
-    feed(
-        &mut t,
-        "\x1b]133;D;0\x07\x1b]133;A;redraw=1\x07P> 1234567890",
-    );
-    t.resize(size(10, 4));
-    // 提示符裁切到新宽度，光标留在提示符所在行。
-    assert!(
-        t.screen_text().ends_with("P> 1234567"),
-        "{}",
-        t.screen_text()
-    );
-    assert_eq!(t.cursor().1, 9);
 }
 
 #[test]

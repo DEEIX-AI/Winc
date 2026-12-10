@@ -69,11 +69,6 @@ impl MinimapCache {
             self.panes.clear();
         }
     }
-
-    #[cfg(test)]
-    pub(crate) fn prepared_rows(&self, pane: PaneId) -> Option<usize> {
-        self.panes.get(&pane).map(|rows| rows.prepared)
-    }
 }
 
 /// 一个窗格的缩略图行：按文档行号缓存的绘制内容，以及拼成整个缩略图的像素缓冲区。

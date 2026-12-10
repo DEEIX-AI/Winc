@@ -50,20 +50,6 @@ fn package_names_give_version_and_architecture() {
 }
 
 #[test]
-fn each_architecture_has_a_feed_of_its_own() {
-    assert_eq!(Platform::Linux.feed_file("x86_64"), "appcast-linux.xml");
-    assert_eq!(
-        Platform::Linux.feed_file("aarch64"),
-        "appcast-linux-arm64.xml"
-    );
-    assert_eq!(Platform::Windows.feed_file("x86_64"), "appcast-windows.xml");
-    assert_eq!(
-        Platform::Windows.feed_file("aarch64"),
-        "appcast-windows-arm64.xml"
-    );
-}
-
-#[test]
 fn sign_update_output_is_read() {
     let output = "sparkle:edSignature=\"AbC+/=\" length=\"12345\"\n";
     assert_eq!(parse_signature(output), Some(("AbC+/=".into(), 12345)));

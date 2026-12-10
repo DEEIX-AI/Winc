@@ -8,7 +8,7 @@ impl App {
     ///
     /// 固定在最前面的提交（见 `LogQuery::pin`）不在按时间排列的位置上，总是作为旧的一侧：
     /// 它通常是转到的、已不在任何分支上的较早版本。
-    pub(super) fn compare_log_rows(&mut self, a: usize, b: usize) {
+    fn compare_log_rows(&mut self, a: usize, b: usize) {
         let Some(view) = self.log_view() else {
             return;
         };
@@ -28,12 +28,27 @@ impl App {
         self.start_log_compare(from, to);
     }
 
+    /// 比较选中的两个提交 `oids`（右键菜单「比较这两个提交」）：较旧的在左；不是两个提交，或
+    /// 不在日志里时不做事。
+    pub(in crate::app) fn compare_log_commits(&mut self, oids: &[String]) {
+        let Some(view) = self.log_view() else {
+            return;
+        };
+        let rows: Vec<usize> = (oids.iter())
+            .filter_map(|oid| view.commits.iter().position(|c| &c.oid == oid))
+            .collect();
+        if let [a, b] = rows[..] {
+            self.compare_log_rows(a, b);
+        }
+    }
+
     /// 在当前日志标签里比较 `from`（旧）和 `to`（新），在后台取两者之间改了的文件。
     pub(super) fn start_log_compare(&mut self, from: String, to: String) {
         self.git.log.file = None;
-        // 比较两个版本时不再选中一段提交。
+        // 比较两个版本时不再选中一段或几个提交。
         if let Some(view) = self.log_doc_mut().and_then(|d| d.log.as_deref_mut()) {
             view.anchor = None;
+            view.marked.clear();
         }
         let Some(root) = self.active_log_root().map(Path::to_path_buf) else {
             return;
@@ -160,8 +175,9 @@ impl App {
     pub(in crate::app) fn clear_log_compare(&mut self) {
         self.git.log.file = None;
         if let Some(view) = self.log_view_mut() {
-            // 尚未返回的「与指定版本比较」随之作废。
+            // 尚未返回的「与指定版本比较」随之作废；合并查看的几个提交退出后不再选中。
             view.compare_request += 1;
+            view.marked.clear();
             if view.compare.take().is_none() {
                 return;
             }

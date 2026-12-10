@@ -195,7 +195,7 @@ impl Clock {
     }
 
     /// 返回已用时间固定为 `at` 的时钟，测试中的进度不随实际时间变化。
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn stopped(duration: Duration, at: Duration) -> Clock {
         Clock {
             frozen: Some(at),

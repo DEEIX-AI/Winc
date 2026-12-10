@@ -53,8 +53,8 @@ impl App {
         if let Some((_, _, name, _)) = self.next_log_file(forward) {
             return Some(name);
         }
-        let (path, _, _) = self.next_changed_file(forward)?;
-        Some(winc_editor::display_name(&path).into_owned())
+        let step = self.next_changed_file(forward)?;
+        Some(winc_editor::display_name(&step.path).into_owned())
     }
 
     /// 处理导航到达首尾时的按键：第一次提示「再按一次」，提示仍在显示时第二次按键才切换文件。

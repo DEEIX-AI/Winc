@@ -203,6 +203,7 @@ menu-log-fixup = Fixup…
 menu-log-squash-into = Squash Into…
 menu-log-squash-commits = Squash Commits…
 menu-log-squash-count = Squash { $count } Commits…
+menu-log-compare-commits = Compare These Commits
 menu-log-drop-commit = Drop Commit…
 menu-log-undo-commit = Undo Commit…
 menu-log-push-up-to = Push All up to Here…
@@ -286,3 +287,20 @@ menu-recent-rename = Rename…
 
 menu-customize-snippet = Customize Snippet
 menu-customize-snippet-project = Customize in Project
+## Block handle menu
+
+menu-md-block-copy = Copy
+menu-md-block-cut = Cut
+menu-md-block-paste = Paste
+menu-md-block-delete = Delete
+menu-md-block-move-up = Move Up
+menu-md-block-move-down = Move Down
+menu-md-block-insert-above = Insert Block Above
+menu-md-block-insert-below = Insert Block Below
+menu-md-block-paragraph = Paragraph
+menu-md-block-callout = Convert to Callout
+menu-md-block-callout-note = Note
+menu-md-block-callout-tip = Tip
+menu-md-block-callout-important = Important
+menu-md-block-callout-warning = Warning
+menu-md-block-callout-caution = Caution

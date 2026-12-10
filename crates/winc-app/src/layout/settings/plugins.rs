@@ -120,10 +120,16 @@ pub(super) fn plugin_back_rect(
     let x = header.x + SETTINGS_PAD + measure(t!("settings-title"), SettingsText::Label) + 16.0;
     let w = 8.0 + measure(SettingsPage::Plugins.title(), SettingsText::Label);
     let h = SETTINGS_CONTROL_H.min(header.h);
+    // 关闭按钮在卡片左上角时不占标题行，返回按钮可以用到标题行的右端。
+    let right = if close.x >= header.x {
+        close.x
+    } else {
+        header.right()
+    };
     Rect::new(x, header.y + (header.h - h) / 2.0, w, h).intersect(Rect::new(
         header.x,
         header.y,
-        close.x - header.x,
+        right - header.x,
         header.h,
     ))
 }

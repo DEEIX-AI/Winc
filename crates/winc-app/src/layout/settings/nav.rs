@@ -17,13 +17,19 @@ pub(super) struct NavParts {
 }
 
 impl NavParts {
-    /// 计算分类栏 `nav` 中各部分的位置：列表滚动到 `scroll`，`share` 返回每一页的显示比例
-    /// （模块开关时按比例收放，为 0 时不列出）。
-    pub(super) fn compute(nav: Rect, scroll: f32, share: impl Fn(SettingsPage) -> f32) -> Self {
+    /// 计算分类栏 `nav` 中各部分的位置：搜索框的左边缘在 `search_x`（关闭按钮在左上角时让到它
+    /// 右边），列表滚动到 `scroll`，`share` 返回每一页的显示比例（模块开关时按比例收放，为 0 时
+    /// 不列出）。
+    pub(super) fn compute(
+        nav: Rect,
+        search_x: f32,
+        scroll: f32,
+        share: impl Fn(SettingsPage) -> f32,
+    ) -> Self {
         let search = Rect::new(
-            nav.x + 8.0,
+            search_x,
             nav.y + (SETTINGS_HEADER - SETTINGS_CONTROL_H) / 2.0,
-            (nav.w - 16.0).max(0.0),
+            (nav.right() - 8.0 - search_x).max(0.0),
             SETTINGS_CONTROL_H,
         );
         let top = (search.bottom() + 4.0).min(nav.bottom());

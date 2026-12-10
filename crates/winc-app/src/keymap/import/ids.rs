@@ -19,6 +19,11 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         &["editor.action.revealDefinition"],
     ),
     (
+        GoToImplementation,
+        &["GotoImplementation"],
+        &["editor.action.goToImplementation"],
+    ),
+    (
         FindReferences,
         &["FindUsages", "ShowUsages"],
         &[
@@ -264,6 +269,11 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         &["editor.action.commentLine"],
     ),
     (
+        ToggleBlockComment,
+        &["CommentByBlockComment"],
+        &["editor.action.blockComment"],
+    ),
+    (
         MarkdownBold,
         &["org.intellij.plugins.markdown.ui.actions.styling.ToggleBoldAction"],
         &[],
@@ -302,6 +312,18 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         CursorLineEnd,
         &[],
         &["cursorLineEnd", "cursorLineEndSelect"],
+    ),
+    (CursorParagraphUp, &["EditorBackwardParagraph"], &[]),
+    (CursorParagraphDown, &["EditorForwardParagraph"], &[]),
+    (
+        SelectParagraphUp,
+        &["EditorBackwardParagraphWithSelection"],
+        &[],
+    ),
+    (
+        SelectParagraphDown,
+        &["EditorForwardParagraphWithSelection"],
+        &[],
     ),
     (
         DeleteAllRight,

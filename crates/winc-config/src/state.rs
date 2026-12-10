@@ -295,6 +295,8 @@ pub struct TerminalSession {
     pub height: f32,
     /// 面板在编辑区右边时的宽度（逻辑像素），0 表示默认值。
     pub width: f32,
+    /// 终端标签排在右侧时竖向列表的宽度（逻辑像素），0 表示默认值。
+    pub list_width: f32,
     /// 面板是否最大化（铺满编辑区）。
     pub maximized: bool,
     /// 另一侧面板的展开状态。
@@ -1130,8 +1132,7 @@ pub(crate) fn user_state_dir() -> Option<PathBuf> {
             .or_else(home)
             .map(|dir| dir.join("winc"))
     } else {
-        std::env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
+        crate::files::xdg_dir("XDG_STATE_HOME")
             .or_else(|| home().map(|home| home.join(".local").join("state")))
             .map(|dir| dir.join("winc"))
     }

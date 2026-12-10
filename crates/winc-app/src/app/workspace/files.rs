@@ -83,10 +83,10 @@ pub struct TabBar {
     pub width_lock: Option<(usize, f32)>,
     /// 横向滚动位置（逻辑像素）。
     pub scroll: f32,
-    /// 上次滚入可见范围的标签。
+    /// 上次滚入可见范围的标签，以及当时标签栏可见部分的宽度（逻辑像素）。
     ///
-    /// 当前标签变化时才自动滚动，避免打断手动滚动；刚打开的标签展开完成后才记入。
-    pub revealed: Option<DocumentId>,
+    /// 当前标签或可见宽度变化时才自动滚动，避免打断手动滚动；刚打开的标签展开完成后才记入。
+    pub revealed: Option<(DocumentId, f32)>,
     /// 按住的标签的拖动状态。
     pub drag: Option<TabDrag>,
     /// 拖到文件树上的未命名文档此刻松开时另存进的目录（见 `App::tab_save_dir_at`）。
@@ -172,8 +172,11 @@ impl App {
     }
 
     /// 从窗口外（命令行、文件管理器、程序坞、拖入、「打开」面板）或最近列表打开了文件
-    /// `path`：立即记入最近打开的文件；目录不记。
+    /// `path`：立即记入最近打开的文件。目录不记，设置中停用了记录最近打开的文件时也不记。
     pub(in crate::app) fn note_opened_file(&mut self, path: &Path) {
+        if !self.records_recent_files() {
+            return;
+        }
         let path = self.editor.document_path(path);
         if self.is_folder(&path) || !self.may_be_file(&path) {
             return;
@@ -343,7 +346,7 @@ impl App {
         }
 
         self.make_room_for_editor();
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.note_recent_file();
         if let Some(active) = self.editor.active {
             self.queue_recent_file(active);
@@ -615,7 +618,7 @@ impl App {
         self.editor.active = Some(index);
         self.load_active_in_background();
         self.make_room_for_editor();
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.activate_editor_terminal();
         self.note_recent_file();
         self.relayout();
@@ -720,7 +723,7 @@ impl App {
         if let (Some(language), Some(doc)) = (language, self.editor.active_mut()) {
             doc.choose_language(language);
         }
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.relayout();
         self.request_redraw();
     }
@@ -740,7 +743,7 @@ impl App {
         if let Some(language) = language.or_else(|| self.default_language()) {
             self.editor.choose_active_language(language);
         }
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.relayout();
         self.request_redraw();
     }

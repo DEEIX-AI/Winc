@@ -185,7 +185,7 @@ impl App {
         let clock = self.clock(crate::app::animation::SIDEBAR_ANIMATION);
         self.git.log.branches_motion = clock.map(|clock| (from, clock));
         if !shown && self.focus == Focus::LogBranchSearch {
-            self.focus = self.log_focus();
+            self.set_focus(self.log_focus());
         }
         self.relayout();
     }

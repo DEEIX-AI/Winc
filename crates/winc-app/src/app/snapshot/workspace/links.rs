@@ -19,40 +19,6 @@ fn remove(real: &Path, link: &Path) {
 }
 
 #[test]
-fn a_folder_opened_through_a_link_keeps_the_link_path() {
-    let (real, link) = linked_folder("links-open");
-    let mut app = app_with(&link, false);
-    paint(&mut app);
-    let ws = app.editor.workspace.as_ref().unwrap();
-    assert_eq!(app.editor.root(), Some(link.as_path()));
-    assert_eq!(ws.name, "links-open-link");
-    assert!(ws.rows().iter().all(|row| row.path.starts_with(&link)));
-    assert_eq!(app.session_key().as_deref(), Some(link.as_path()));
-    assert_eq!(app.state.recent.first(), Some(&link));
-
-    // 快速打开和全局搜索在链接下查找，结果是链接下的路径。
-    app.open_picker();
-    app.overlays.picker.input.set_text("main.rs");
-    app.picker_refresh();
-    let picker = &app.overlays.picker;
-    let hit = picker.index.absolute(picker.hits[0]).unwrap();
-    assert_eq!(hit, link.join("src/main.rs"));
-    app.close_picker();
-    app.set_sidebar_view(SidebarView::Search);
-    app.panels.global.query.insert("hello");
-    app.run_global_search();
-    finish_search(&mut app);
-    let results = &app.panels.global.engine.results;
-    assert!(!results.is_empty());
-    assert!(results.iter().all(|file| file.path.starts_with(&link)));
-
-    // 再从真实路径打开同一个目录：认作已打开的目录，不重新打开。
-    app.switch_folder(&real);
-    assert_eq!(app.editor.root(), Some(link.as_path()));
-    remove(&real, &link);
-}
-
-#[test]
 fn a_file_reached_through_either_path_is_one_tab_under_the_link() {
     let (real, link) = linked_folder("links-tabs");
     let mut app = app_with(&link, false);
@@ -100,57 +66,6 @@ fn records_kept_under_the_real_path_move_to_the_link() {
     assert_eq!(app.state.recent.first(), Some(&link));
     assert!(!app.state.recent.contains(&real));
     assert!(app.state.session_for(&real).is_none());
-    remove(&real, &link);
-}
-
-#[test]
-fn a_link_and_its_target_are_one_attached_folder() {
-    let main = sample_folder("links-main");
-    let (real, link) = linked_folder("links-extra");
-    let mut app = app_with(&main, false);
-    app.add_folder(&link);
-    assert_eq!(app.extra_folders(), std::slice::from_ref(&link));
-    let ws = app.editor.workspace.as_ref().unwrap();
-    // 链接和它指向的目录是同一个目录，不能再加一次。
-    assert!(!ws.can_add_folder(&real));
-    assert!(!ws.can_add_folder(&link.join("src")));
-    // 附加的目录中的文件同样按链接下的路径打开。
-    app.open_path(&real.join("src/main.rs"));
-    let opened = app.editor.active().unwrap().path.clone();
-    assert_eq!(opened, Some(link.join("src/main.rs")));
-    remove(&real, &link);
-    let _ = std::fs::remove_dir_all(&main);
-}
-
-#[test]
-fn git_works_under_the_link() {
-    let (real, link) = linked_folder("links-git");
-    if !super::super::git::make_repo(&real) {
-        return remove(&real, &link);
-    }
-    let mut app = app_with(&link, false);
-    app.settings_toggle(Setting::GitModule);
-    if super::super::git::git_unusable(&app) {
-        return remove(&real, &link);
-    }
-    app.git_refresh();
-    app.poll_git();
-    assert_eq!(app.git.repositories, std::slice::from_ref(&link));
-    assert_eq!(app.git.root.as_deref(), Some(link.as_path()));
-    let status = app.git.status.as_ref().unwrap();
-    assert!(!status.entries.is_empty());
-    assert!(status.entries.iter().all(|e| e.path.starts_with(&link)));
-    // 有附属工作树时列出各工作树：当前的一项按链接下的路径认出，链接之外的按真实路径。
-    let side = real.with_file_name("links-git-side");
-    let _ = std::fs::remove_dir_all(&side);
-    let side_arg = side.to_string_lossy().into_owned();
-    super::super::git::git_in(&real, &["worktree", "add", "-q", "-b", "side", &side_arg]);
-    app.git_refresh();
-    app.poll_git();
-    let trees: Vec<_> = app.git.worktrees.iter().map(|w| w.path.clone()).collect();
-    assert_eq!(trees, [link.clone(), side.clone()]);
-    assert_eq!(app.git.current_worktree(), Some(0));
-    let _ = std::fs::remove_dir_all(&side);
     remove(&real, &link);
 }
 

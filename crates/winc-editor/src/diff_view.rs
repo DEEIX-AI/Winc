@@ -207,6 +207,21 @@ pub fn marks_cover_line(chars: &[char], marks: &[Range<usize>]) -> bool {
     true
 }
 
+/// 返回改动 `mark` 在行 `chars` 中实际绘制的字符区间；没有可绘制的部分时返回 `None`。
+///
+/// 改动含非空白字符时去掉首尾的空白，底色只衬在文字下面，不拖着相邻的空白；只含空白的改动
+/// （新增、删除了空格或缩进）原样绘制，否则这类改动没有任何标记。区间超出行尾的部分截去。
+pub fn mark_span(chars: &[char], mark: &Range<usize>) -> Option<Range<usize>> {
+    let end = mark.end.min(chars.len());
+    let text = chars.get(mark.start..end)?;
+    let first = text.iter().position(|c| !c.is_whitespace());
+    let last = text.iter().rposition(|c| !c.is_whitespace());
+    match first.zip(last) {
+        Some((first, last)) => Some(mark.start + first..mark.start + last + 1),
+        None => (!text.is_empty()).then_some(mark.start..end),
+    }
+}
+
 /// 一段改动中两侧逐行的逐词标记：`old[i]` 是该段改动左侧第 `i` 行中改动的字符区间。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InlineMarks {
@@ -1003,6 +1018,13 @@ impl DiffView {
     /// 是否折叠长段未改动的内容。
     pub fn collapses(&self) -> bool {
         self.collapse
+    }
+
+    /// 折叠长段未改动的内容、且各段并未全部逐段展开，标题栏上的开关据此显示「展开」。
+    ///
+    /// 可折叠的段已全部展开时为 `false`：此时界面上没有折叠的内容。
+    pub fn shows_folds(&self) -> bool {
+        self.collapse && (!self.fold_rows.is_empty() || self.open_folds.is_empty())
     }
 
     /// 设置是否折叠长段未改动的内容，返回切换前右侧显示行 `row` 的内容

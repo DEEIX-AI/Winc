@@ -2,6 +2,7 @@
 //! 详情缓存的上限。
 
 use super::*;
+use crate::git::Change;
 
 fn commit(oid: &str, parents: &[&str]) -> Commit {
     Commit {
@@ -180,4 +181,230 @@ fn commits_on_head_follow_the_parents() {
     view.query.authors.clear();
     view.commits[0].refs.clear();
     assert_eq!(view.on_head("b"), None);
+}
+
+/// 重取时先到的按提交号找到的提交换掉旧提交；其余提交随后接在它后面，仍是第一批。作废的重取
+/// 先到的提交丢弃。
+#[test]
+fn a_pinned_commit_replaces_the_old_rows_before_the_first_batch() {
+    let oids = |view: &LogView| {
+        view.commits
+            .iter()
+            .map(|c| c.oid.clone())
+            .collect::<Vec<_>>()
+    };
+    let mut view = LogView::new();
+    load(&mut view, vec![commit("c", &["b"]), commit("b", &[])]);
+    view.reset();
+    let request = view.begin().unwrap();
+    assert_eq!(
+        view.finish_pinned(request.generation, commit("p", &[])),
+        Arrival::Applied { first: true }
+    );
+    assert!(!view.stale);
+    assert_eq!(oids(&view), ["p"]);
+    // 同一次重取只有一个按提交号找到的提交。
+    let again = view.finish_pinned(request.generation, commit("q", &[]));
+    assert_eq!(again, Arrival::Dropped);
+    let rest = view.finish(request.generation, Ok(vec![commit("b", &[])]));
+    assert_eq!(rest, Arrival::Applied { first: true });
+    assert_eq!(oids(&view), ["p", "b"]);
+
+    view.reset();
+    let request = view.begin().unwrap();
+    view.reset();
+    let late = view.finish_pinned(request.generation, commit("p", &[]));
+    assert_eq!(late, Arrival::Dropped);
+}
+
+/// `⌘` 单击逐个切换选中的提交，只剩的一个不取消；重取之后只留选中的那一个。
+#[test]
+fn clicking_with_the_command_key_toggles_commits_one_by_one() {
+    let mut view = LogView::new();
+    view.selected = Some(2);
+    assert_eq!(view.toggled_rows(4), [2, 4]);
+    assert_eq!(view.toggled_rows(2), [2]);
+    view.marked = vec![1, 2, 4];
+    assert_eq!(view.toggled_rows(2), [1, 4]);
+    assert_eq!(view.toggled_rows(0), [0, 1, 2, 4]);
+    assert_eq!(view.selected_rows(), [1, 2, 4]);
+    assert!(view.multi_selected());
+
+    // 一段里再点一个，把这一段拆开。
+    view.marked.clear();
+    (view.selected, view.anchor) = (Some(1), Some(3));
+    assert_eq!(view.selected_rows(), [1, 2, 3]);
+    assert_eq!(view.toggled_rows(2), [1, 3]);
+
+    view.marked = vec![1, 3];
+    view.compare = Some(Compare::merging(vec!["b".into(), "a".into()]));
+    view.reset();
+    assert!(view.marked.is_empty() && !view.multi_selected());
+    assert_eq!(view.compare, None, "合并的改动随选中的提交作废");
+}
+
+/// 几个不相连的提交合并成一个文件列表：同一个文件合成一项，沿着改名接上，先加入又删除的不
+/// 列出；各提交的改动取齐之前不合并，被几个提交改动的文件重算行数之后才列出。
+#[test]
+fn picked_commits_merge_into_one_list_of_files() {
+    let file = |path: &str, from: Option<&str>, change, lines| CommitFile {
+        path: path.into(),
+        from: from.map(Into::into),
+        change,
+        lines,
+    };
+    let part = |oid: &str, base: &str, files| Part {
+        oid: oid.into(),
+        base: Some(base.into()),
+        files,
+    };
+    let picked = ["c3", "c2", "c1"].map(String::from).to_vec();
+    let mut compare = Compare::merging(picked);
+    assert_eq!((compare.from.as_str(), compare.to.as_str()), ("c1", "c3"));
+    assert_eq!(compare.commits, Some(3));
+
+    // 各提交的改动到达的先后不影响合并，合并按 `picked` 的顺序；重复的、不是所选的忽略。
+    let a = |lines| file("a", None, Change::Modified, lines);
+    compare.add_part(part(
+        "c3",
+        "p3",
+        vec![a(Some((2, 1))), file("d", Some("c"), Change::Renamed, None)],
+    ));
+    compare.add_part(part("c3", "p3", Vec::new()));
+    compare.add_part(part("x", "px", vec![a(None)]));
+    compare.add_part(part(
+        "c1",
+        "p1",
+        vec![
+            a(Some((1, 0))),
+            file("b", None, Change::Added, Some((3, 0))),
+            file("c", None, Change::Modified, Some((1, 1))),
+        ],
+    ));
+    assert_eq!(compare.files, None, "c2 还没有取回");
+    compare.add_part(part(
+        "c2",
+        "p2",
+        vec![
+            file("b", None, Change::Deleted, Some((0, 3))),
+            file("e", None, Change::Added, Some((5, 0))),
+            file("c", Some("c"), Change::Modified, Some((1, 0))),
+        ],
+    ));
+
+    // 被几个所选提交改动的文件（a、c→d）要重算行数：对照的两个版本相同的归为一组，只交出
+    // 一次；重算好之前不列出。
+    assert_eq!(compare.files, None);
+    let path = std::path::PathBuf::from;
+    assert_eq!(
+        compare.take_recounts(),
+        [Recount {
+            old: Some("p1".into()),
+            new: "c3".into(),
+            paths: vec![path("a"), path("c"), path("d")],
+        }]
+    );
+    assert!(compare.take_recounts().is_empty());
+
+    let counted = vec![file("a", None, Change::Modified, Some((1, 1)))];
+    compare.apply_counts(Ok(counted));
+    let files = compare.files.as_ref().unwrap();
+    let got: Vec<_> = files
+        .iter()
+        .map(|f| {
+            (
+                f.path.to_str().unwrap(),
+                f.from.as_deref(),
+                f.change,
+                f.lines,
+            )
+        })
+        .collect();
+    // 重算的 a 取真实差异，不是各提交的相加 (3, 1)；c→d 两个版本之间没有改动，不再列出；只被
+    // c2 改动的 e 不重算。
+    assert_eq!(
+        got,
+        [
+            ("a", None, Change::Modified, Some((1, 1))),
+            ("e", None, Change::Added, Some((5, 0))),
+        ]
+    );
+    let spans: Vec<_> = compare
+        .spans
+        .iter()
+        .map(|(old, new)| (old.as_deref(), new.as_str()))
+        .collect();
+    assert_eq!(spans, [(Some("p1"), "c3"), (Some("p2"), "c2")]);
+
+    let mut failed = Compare::merging(vec!["c2".into(), "c1".into()]);
+    failed.fail("超时".into());
+    failed.add_part(part("c1", "p1", Vec::new()));
+    assert_eq!(failed.files, Some(Vec::new()));
+    assert!(failed.parts.is_empty());
+}
+
+/// 重算行数时认不出对应的文件就保留相加的行数，不会把文件丢掉或列错：取回失败，或者改名没有
+/// 配上（比如只取回了旧路径的删除）。
+#[test]
+fn recounting_keeps_the_sums_it_cannot_replace() {
+    let file = |path: &str, from: Option<&str>, change, lines| CommitFile {
+        path: path.into(),
+        from: from.map(Into::into),
+        change,
+        lines: Some(lines),
+    };
+    let merged = || {
+        let mut compare = Compare::merging(vec!["c2".into(), "c1".into()]);
+        let part = |oid: &str, base: &str, files| Part {
+            oid: oid.into(),
+            base: Some(base.into()),
+            files,
+        };
+        let c1 = vec![
+            file("a", None, Change::Modified, (1, 0)),
+            file("x", None, Change::Modified, (2, 0)),
+        ];
+        let c2 = vec![
+            file("a", None, Change::Modified, (1, 1)),
+            file("y", Some("x"), Change::Renamed, (0, 0)),
+        ];
+        compare.add_part(part("c1", "p1", c1));
+        compare.add_part(part("c2", "p2", c2));
+        compare
+    };
+    let lines = |compare: &Compare| {
+        let files = compare.files.as_ref().unwrap();
+        let shown: Vec<_> = files
+            .iter()
+            .map(|f| (f.path.to_str().unwrap().to_owned(), f.lines))
+            .collect();
+        shown
+    };
+    let kept = [
+        ("a".to_owned(), Some((2, 1))),
+        ("y".to_owned(), Some((2, 0))),
+    ];
+
+    let mut compare = merged();
+    assert_eq!(compare.take_recounts().len(), 1);
+    compare.apply_counts(Err("超时".into()));
+    assert_eq!(lines(&compare), kept);
+    assert_eq!(compare.error, None, "只是没能重算，列表照常显示");
+
+    let mut compare = merged();
+    let counted = vec![
+        file("a", None, Change::Modified, (1, 1)),
+        file("x", None, Change::Deleted, (0, 3)),
+        file("y", None, Change::Added, (3, 0)),
+    ];
+    compare.apply_counts(Ok(counted));
+    assert_eq!(
+        lines(&compare),
+        [("a".to_owned(), Some((1, 1))), kept[1].clone()],
+        "y 取回的是新文件，与改名对不上"
+    );
+
+    // 没有等着重算的合并时忽略。
+    compare.apply_counts(Ok(Vec::new()));
+    assert_eq!(compare.files.as_ref().map(Vec::len), Some(2));
 }

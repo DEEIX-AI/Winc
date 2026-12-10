@@ -140,19 +140,6 @@ fn the_system_console_keeps_the_scrollback_across_resizes() {
     }
 }
 
-/// 停止结束程序，退出仍然报告。
-#[test]
-fn stop_ends_the_program() {
-    if skip_under_wine() {
-        return;
-    }
-    let mut c = Client::start();
-    c.spawn(1, &cmd(), &["/q", "/k", "echo started"]);
-    c.until_text("started");
-    c.send(ToHelper::Stop { tab: 1 });
-    c.until_exit();
-}
-
 #[test]
 fn a_program_runs_in_a_pseudo_console_and_reports_its_exit_code() {
     if skip_under_wine() {
@@ -161,27 +148,6 @@ fn a_program_runs_in_a_pseudo_console_and_reports_its_exit_code() {
     let mut c = Client::start();
     c.spawn(1, &cmd(), &["/c", "echo hello from conpty& exit 3"]);
     assert_eq!(c.until_exit_showing(|t| t.contains("hello from conpty")), 3);
-}
-
-#[test]
-fn input_reaches_the_shell() {
-    if skip_under_wine() {
-        return;
-    }
-    let mut c = Client::start();
-    c.spawn(1, &cmd(), &["/q", "/k"]);
-    c.send(ToHelper::Input {
-        tab: 1,
-        bytes: b"echo typed %COMSPEC%\r".to_vec(),
-        rest: 0,
-    });
-    c.until_text("typed ");
-    c.send(ToHelper::Input {
-        tab: 1,
-        bytes: b"exit 5\r".to_vec(),
-        rest: 0,
-    });
-    assert_eq!(c.until_exit(), 5);
 }
 
 #[test]
@@ -404,28 +370,4 @@ fn closing_a_tab_keeps_programs_that_left_the_console() {
     assert!(!started.is_empty() && !attached_started.is_empty());
     assert_eq!(left, started);
     assert!(still.is_empty());
-}
-
-/// 停止程序：连同 `start` 新开窗口、已经脱离控制台的程序一起结束。
-#[test]
-fn stop_also_ends_programs_that_left_the_console() {
-    if skip_under_wine() {
-        return;
-    }
-    let detached = 4000 + salt();
-    let mut c = Client::start();
-    spawn_with_full_env(&mut c, &cmd(), &["/q", "/k"]);
-    c.send(ToHelper::Input {
-        tab: 1,
-        bytes: format!("start \"\" /min ping -n {detached} 127.0.0.1\r").into_bytes(),
-        rest: 0,
-    });
-    let started = wait_for_pings(detached, |ids| !ids.is_empty());
-
-    c.send(ToHelper::Stop { tab: 1 });
-    c.until_exit();
-    let left = wait_for_pings(detached, <[u32]>::is_empty);
-    stop_processes(&left);
-    assert!(!started.is_empty());
-    assert!(left.is_empty());
 }

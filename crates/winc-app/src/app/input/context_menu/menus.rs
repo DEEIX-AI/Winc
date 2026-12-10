@@ -3,7 +3,73 @@
 use winc_editor::Encoding;
 use winc_i18n::t;
 
+use super::BlockOp;
 use super::*;
+use crate::app::App;
+use crate::app::preview::markdown::drag::{
+    Element, InsertSide, MoveDir, can_insert, can_move_markdown_block,
+};
+use crate::app::preview::markdown::{BlockTarget, CALLOUT_ALERTS};
+
+/// 返回块把手菜单的菜单项：
+/// 顶部横排快捷转换网格 ｜ 转换为提示块子菜单 ｜ 剪切、复制、粘贴、删除 ｜ 上移、下移 ｜
+/// 在上方 / 下方插入块。
+///
+/// 转换按钮的显示与隐藏按块的类型决定（见 `block_menu::turn_options`）。
+/// 「粘贴」在剪贴板为空时置灰，上移、下移与插入块在不可操作时置灰。
+pub fn block_menu(app: &mut App, element: Element) -> Vec<MenuEntry> {
+    use MenuCommand::MarkdownBlock;
+    use MenuEntry::{Grid, Item, Separator, Submenu};
+
+    let item = |op, enabled| Item(MarkdownBlock(op), enabled);
+    let mut menu = Vec::new();
+    let (quick, callout) = app.markdown_block_turn_options(element);
+    if !quick.is_empty() {
+        let cells = quick
+            .into_iter()
+            .map(|target| MarkdownBlock(BlockOp::Convert(target)))
+            .collect();
+        menu.push(Grid(cells));
+        menu.push(Separator);
+    }
+    if callout {
+        let items = CALLOUT_ALERTS
+            .into_iter()
+            .map(|alert| item(BlockOp::Convert(BlockTarget::Callout(alert)), true))
+            .collect();
+        menu.push(Submenu(t!("menu-md-block-callout").to_owned(), items));
+        menu.push(Separator);
+    }
+    menu.extend([
+        item(BlockOp::Cut, true),
+        item(BlockOp::Copy, true),
+        item(
+            BlockOp::Paste,
+            app.clipboard_text()
+                .is_some_and(|text| !text.trim().is_empty()),
+        ),
+        item(BlockOp::Delete, true),
+        Separator,
+        item(
+            BlockOp::MoveUp,
+            can_move_markdown_block(app, element, MoveDir::Up),
+        ),
+        item(
+            BlockOp::MoveDown,
+            can_move_markdown_block(app, element, MoveDir::Down),
+        ),
+        Separator,
+        item(
+            BlockOp::InsertAbove,
+            can_insert(app, element, InsertSide::Above),
+        ),
+        item(
+            BlockOp::InsertBelow,
+            can_insert(app, element, InsertSide::Below),
+        ),
+    ]);
+    menu
+}
 
 /// 返回插件设置页「添加插件」按钮的菜单项。
 pub(super) fn install_plugin_menu_entries() -> Vec<MenuEntry> {
@@ -1122,10 +1188,18 @@ pub fn skip_menu(all: &[&winc_syntax::Language], listed: &[&str]) -> Vec<MenuEnt
 
 /// 返回一种语言的格式化（修复）工具菜单的菜单项：自动、该语言的预设、自定义命令。
 ///
-/// 没有可自动使用的预设（没有预设，或预设都不自动使用）时不列出「自动」，选了也不会生效。
-/// `install` 为 `true`（工具没装且知道安装方法）时有「安装方法…」；`removable` 为 `true`
-/// （用户自己加的语言）时最后一项是「移除」。
-pub fn tool_menu(task: Task, language: &str, install: bool, removable: bool) -> Vec<MenuEntry> {
+/// 没有可自动使用的预设（没有预设，或预设都不自动使用）或 `auto` 为 `false` 时不列出「自动」，
+/// 选了也不会生效。`global` 为 `true`（打开的目录所在主机写了这种语言的命令）时有「使用全局
+/// 设置」。`install` 为 `true`（工具没装且知道安装方法）时有「安装方法…」。`removal` 是最后一项
+/// （见 `FormatRow::removal`）。
+pub fn tool_menu(
+    task: Task,
+    language: &str,
+    auto: bool,
+    global: bool,
+    install: bool,
+    removal: Option<MenuCommand>,
+) -> Vec<MenuEntry> {
     use MenuEntry::{Item, Separator};
 
     // 各组之间用分隔线隔开。
@@ -1146,7 +1220,7 @@ pub fn tool_menu(task: Task, language: &str, install: bool, removable: bool) -> 
             .enumerate()
             .filter(|(_, p)| p.task == task && p.languages.contains(&language))
     };
-    if presets().any(|(_, p)| !matches!(p.auto, Auto::Never)) {
+    if auto && presets().any(|(_, p)| !matches!(p.auto, Auto::Never)) {
         group(&mut menu, vec![Item(MenuCommand::ToolAuto, true)]);
     }
     let items = presets()
@@ -1154,11 +1228,14 @@ pub fn tool_menu(task: Task, language: &str, install: bool, removable: bool) -> 
         .collect();
     group(&mut menu, items);
     group(&mut menu, vec![Item(MenuCommand::ToolCustom, true)]);
+    if global {
+        group(&mut menu, vec![Item(MenuCommand::HostUseGlobal, true)]);
+    }
     if install {
         group(&mut menu, vec![Item(MenuCommand::ToolInstall, true)]);
     }
-    if removable {
-        group(&mut menu, vec![Item(MenuCommand::ToolRemove, true)]);
+    if let Some(removal) = removal {
+        group(&mut menu, vec![Item(removal, true)]);
     }
     menu
 }
@@ -1180,7 +1257,7 @@ pub fn move_group_command(right: bool) -> MenuCommand {
     }
 }
 
-/// 菜单中的一行：一条命令（带是否可用），分隔线，或悬停时展开的子菜单。
+/// 菜单中的一行：一条命令（带是否可用），分隔线，图标网格，或悬停时展开的子菜单。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuEntry {
     /// 一条命令，布尔值表示是否可用。
@@ -1191,11 +1268,13 @@ pub enum MenuEntry {
     Separator,
     /// 子菜单，参数为标题和子项。
     Submenu(String, Vec<MenuEntry>),
+    /// 顶部横排图标网格，每项为一条可用命令。
+    Grid(Vec<MenuCommand>),
 }
 
 impl MenuEntry {
-    /// 菜单 `entries` 里第 `tag` 个命令：按显示顺序从 1 起数，子菜单里的也数进去，分隔线和子
-    /// 菜单的标题不算；0 和超出的编号是「没有」。
+    /// 菜单 `entries` 里第 `tag` 个命令：按显示顺序从 1 起数，子菜单与网格里的也数进去，分隔线和
+    /// 子菜单的标题不算，0 和超出的编号是「没有」。
     ///
     /// 系统菜单上每一项的编号（`NSMenuItem` 的 tag）就是该序号（`App::prepare_menu` 按同样
     /// 的顺序编）。选中以后按弹出时记下的这份菜单（[`ContextMenu`]）找回命令，编号只在这一个
@@ -1215,6 +1294,14 @@ impl MenuEntry {
                             return Some(command);
                         }
                     }
+                    MenuEntry::Grid(commands) => {
+                        for command in commands {
+                            *seen += 1;
+                            if *seen == tag {
+                                return Some(*command);
+                            }
+                        }
+                    }
                     MenuEntry::Separator => {}
                 }
             }
@@ -1223,13 +1310,14 @@ impl MenuEntry {
         walk(entries, &mut 0, tag)
     }
 
-    /// `entries`（含子菜单）中是否包含可用的 `command`。
+    /// `entries`（含子菜单与图标网格）中是否包含可用的 `command`。
     pub(super) fn offers(entries: &[MenuEntry], command: MenuCommand) -> bool {
         entries.iter().any(|entry| match entry {
             MenuEntry::Item(c, enabled) | MenuEntry::Alternate(c, enabled) => {
                 *c == command && *enabled
             }
             MenuEntry::Submenu(_, items) => MenuEntry::offers(items, command),
+            MenuEntry::Grid(commands) => commands.contains(&command),
             MenuEntry::Separator => false,
         })
     }

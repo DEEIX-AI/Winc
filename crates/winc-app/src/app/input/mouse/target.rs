@@ -233,6 +233,7 @@ impl App {
                 | Target::PaneDivider(_)
                 | Target::TerminalSplit(_)
                 | Target::TerminalGroupSplit(_)
+                | Target::TerminalListEdge(_)
                 | Target::Log(crate::app::git::log::LogTarget::Divider)
                 | Target::Log(crate::app::git::log::LogTarget::BranchesEdge)
                 | Target::Log(crate::app::git::log::LogTarget::AuthorEdge)
@@ -290,7 +291,8 @@ impl App {
             Target::Scrollbar(bar, _) => Hover::Scrollbar(bar),
             Target::Minimap => Hover::Minimap,
             Target::Panel(hover) => hover,
-            Target::Search => SearchParts::new(l.search)
+            Target::Search => l
+                .search_parts()
                 .button_at(x, y)
                 .map_or(Hover::None, Hover::Search),
             Target::Splitter => Hover::Splitter,
@@ -365,6 +367,7 @@ impl App {
             Target::PaneDivider(index) => Hover::PaneDivider(index),
             Target::TerminalSplit(index) => Hover::TerminalSplit(index),
             Target::TerminalGroupSplit(index) => Hover::TerminalGroupSplit(index),
+            Target::TerminalListEdge(group) => Hover::TerminalListEdge(group),
             Target::TerminalHeader(hit) => Hover::TerminalHeader(hit),
             Target::TerminalBlock(hit) => Hover::TerminalBlock(hit),
             Target::Terminal => (self.terminal.pointed.as_ref()).map_or(Hover::None, |link| {
@@ -419,7 +422,7 @@ impl App {
         if self.modal_open() {
             return Target::Blocked;
         }
-        // 窗口最外圈的细边用于改变窗口大小，位于所有部件之上；窗口按钮位于顶栏右端。
+        // 窗口最外圈的细边用于改变窗口大小，位于所有部件之上；窗口按钮位于顶栏两端。
         if let Some(direction) = self.resize_edge_at(x, y) {
             return Target::ResizeEdge(direction);
         }
@@ -682,6 +685,9 @@ impl App {
         }
         if let Some(hit) = hit(self.terminal_hits_at(x, y), x, y) {
             return Target::TerminalHeader(hit);
+        }
+        if let Some(group) = self.terminal_list_edge_at(x, y) {
+            return Target::TerminalListEdge(group);
         }
         if y < TOP_BAR_END {
             // 前台以外窗格的标签栏控件：按下时先切换到该窗格（见 `on_mouse_down`）。
@@ -1260,6 +1266,8 @@ pub(super) enum Target {
     TerminalSplit(usize),
     /// 终端分栏之间的第几条分隔线。
     TerminalGroupSplit(usize),
+    /// 第几栏竖向终端列表的左边缘。
+    TerminalListEdge(usize),
     /// 编辑区右侧的缩略图。
     Minimap,
     /// 终端面板标签栏上的按钮。

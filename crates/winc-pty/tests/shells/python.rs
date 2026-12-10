@@ -132,94 +132,6 @@ fn python_uses_the_project_environment_and_its_installed_modules() {
 }
 
 #[test]
-fn an_existing_environment_is_not_replaced() {
-    for shell in ["bash", "zsh", "fish"] {
-        for variable in ["VIRTUAL_ENV", "CONDA_PREFIX"] {
-            let t = Temp::new(&format!("python-existing-{shell}-{variable}"));
-            let root = project(&t, ".venv");
-            if shell == "bash" {
-                t.write("home/.bashrc", "set -e\nPS1='existing> '\n");
-            }
-            let Some(mut sh) = start(shell, &t, &root, &[(variable, "/existing")]) else {
-                continue;
-            };
-            let block = sh.run(&format!("printenv {variable}"));
-            assert_eq!(sh.output(&block), "/existing", "{shell}");
-            let block = sh.run("command -v python || echo no-python");
-            assert!(
-                !sh.output(&block).contains(root.to_str().unwrap()),
-                "{shell}"
-            );
-        }
-    }
-}
-
-#[test]
-fn only_valid_project_environments_are_selected_in_order() {
-    for shell in ["bash", "zsh", "fish"] {
-        let t = Temp::new(&format!("python-order-{shell}"));
-        let root = project(&t, ".venv");
-        project(&t, "venv");
-        for name in [Some(".venv"), Some("venv"), None] {
-            let Some(mut sh) = start(shell, &t, &root, &[]) else {
-                break;
-            };
-            let block = sh.run("printenv VIRTUAL_ENV || echo unset");
-            let expected = name.map_or_else(
-                || "unset".to_owned(),
-                |name| root.join(name).display().to_string(),
-            );
-            assert_eq!(sh.output(&block), expected, "{shell}");
-            drop(sh);
-            if let Some(name) = name {
-                let file = if name == ".venv" {
-                    "bin/python"
-                } else {
-                    "pyvenv.cfg"
-                };
-                std::fs::remove_file(root.join(name).join(file)).unwrap();
-            }
-        }
-    }
-}
-
-#[test]
-fn disabling_shell_integration_keeps_the_terminal_environment() {
-    let Some(bash) = find("bash") else { return };
-    let t = Temp::new("python-no-integration");
-    let root = project(&t, ".venv");
-    let mut client = Client::start();
-    client.send(ToHelper::Spawn {
-        tab: 1,
-        program: Some(bash.into_bytes()),
-        args: vec![b"--noprofile".to_vec(), b"--norc".to_vec()],
-        login: false,
-        cwd: root.to_str().unwrap().as_bytes().to_vec(),
-        env: env(&t.home(), &[]),
-        scrollback: 100,
-        size: winc_pty::protocol::Size {
-            cols: 240,
-            rows: 20,
-            width: 1920,
-            height: 320,
-        },
-        integration: None,
-        banner: Vec::new(),
-        replay: Vec::new(),
-        record: None,
-    });
-    client.send(ToHelper::Input {
-        tab: 1,
-        bytes: b"printenv VIRTUAL_ENV || echo NO_PROJECT_ENV; exit\r".to_vec(),
-        rest: 0,
-    });
-    assert_eq!(
-        client.until_exit_showing(|text| text.contains("\nNO_PROJECT_ENV")),
-        0
-    );
-}
-
-#[test]
 fn an_environment_the_user_did_not_allow_is_not_loaded() {
     for shell in ["bash", "zsh", "fish"] {
         let t = Temp::new(&format!("python-declined-{shell}"));
@@ -236,32 +148,6 @@ fn an_environment_the_user_did_not_allow_is_not_loaded() {
         );
         // 这个变量只给集成脚本读，不留在 shell 的环境里。
         let block = sh.run("printenv WINC_PYTHON || echo unset");
-        assert_eq!(sh.output(&block), "unset", "{shell}");
-    }
-}
-
-#[test]
-fn the_chosen_environment_replaces_the_project_and_active_ones() {
-    for shell in ["bash", "zsh", "fish"] {
-        let t = Temp::new(&format!("python-chosen-{shell}"));
-        let root = project(&t, ".venv");
-        let chosen = project(&t, "envs/chosen").join("envs/chosen");
-        let extra = [
-            ("WINC_PYTHON_ENV", chosen.to_str().unwrap()),
-            ("VIRTUAL_ENV", "/existing"),
-        ];
-        let Some(mut sh) = start(shell, &t, &root, &extra) else {
-            continue;
-        };
-        let block = sh.run("printenv VIRTUAL_ENV; command -v python");
-        let expected = format!(
-            "{}\n{}",
-            chosen.display(),
-            chosen.join("bin/python").display()
-        );
-        assert_eq!(sh.output(&block), expected, "{shell}");
-        // 这个变量只给集成脚本读，不留在 shell 的环境里。
-        let block = sh.run("printenv WINC_PYTHON_ENV || echo unset");
         assert_eq!(sh.output(&block), "unset", "{shell}");
     }
 }

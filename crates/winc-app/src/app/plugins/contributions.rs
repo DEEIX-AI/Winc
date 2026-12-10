@@ -911,7 +911,7 @@ impl App {
     }
 
     fn plugin_lsp_place_at(&self, id: &str, path: Option<&Path>) -> Option<(Bins, Requires)> {
-        if self.config.lsp_commands.contains_key(id) {
+        if self.lsp_commands_for(id).is_some() {
             return None;
         }
         place_on(&self.contributions()?.lsp, id, program_platform(path))
@@ -923,20 +923,24 @@ impl App {
             .or_else(|| self.editor.active()?.path.as_deref()?.parent())
     }
 
-    pub(in crate::app) fn lsp_commands_for(&self, id: &str) -> Option<&Vec<String>> {
+    /// 返回 `id` 在打开的目录中生效的服务器命令：用户的设置优先，没有时用插件提供的。
+    pub(in crate::app) fn effective_lsp_commands(&self, id: &str) -> Option<&Vec<String>> {
         self.lsp_commands_at(id, self.plugin_folder())
     }
 
+    /// 同 [`App::effective_lsp_commands`]，插件按 `path` 所在的位置选用。
     pub(in crate::app) fn lsp_commands_at(
         &self,
         id: &str,
         path: Option<&Path>,
     ) -> Option<&Vec<String>> {
-        lsp_commands_for(&self.config, self.contributions(), id, path)
+        let host = self.workspace_host();
+        let host = host.as_ref().map(winc_backend::Target::as_str);
+        effective_lsp_commands(&self.config, host, self.contributions(), id, path)
     }
 
     pub(in crate::app) fn plugin_lsp_at(&self, id: &str, path: Option<&Path>) -> bool {
-        !self.config.lsp_commands.contains_key(id)
+        self.lsp_commands_for(id).is_none()
             && self
                 .contributions()
                 .and_then(|active| active.lsp_tool(id, path))
@@ -1040,7 +1044,7 @@ impl App {
             .chain(current.into_iter().flat_map(|map| map.keys()))
             .copied()
             .filter(|id| {
-                !self.config.lsp_commands.contains_key(*id)
+                self.lsp_commands_for(id).is_none()
                     && old.lsp.get(id) != current.and_then(|map| map.get(id))
             })
             .collect::<std::collections::BTreeSet<_>>()
@@ -1092,13 +1096,14 @@ impl App {
     }
 }
 
-pub(in crate::app) fn lsp_commands_for<'a>(
+pub(in crate::app) fn effective_lsp_commands<'a>(
     config: &'a Config,
+    host: Option<&str>,
     contributions: Option<&'a Contributions>,
     id: &str,
     path: Option<&Path>,
 ) -> Option<&'a Vec<String>> {
-    config.lsp_commands.get(id).or_else(|| {
+    config.lsp_command(id, host).or_else(|| {
         contributions?
             .lsp_tool(id, path)
             .map(|(commands, _)| commands)

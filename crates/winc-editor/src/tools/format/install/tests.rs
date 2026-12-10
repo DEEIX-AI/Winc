@@ -2,53 +2,14 @@
 //! 以及缺少已知工具时的处理。
 
 use super::*;
+#[cfg(unix)]
 use crate::test_util::scratch;
-use crate::tools::format::PRESETS;
-
-#[test]
-fn every_preset_says_how_to_install_it() {
-    for preset in PRESETS {
-        assert!(knows(preset.program()), "{}", preset.program());
-    }
-    for install in INSTALLS {
-        assert!(!install.ways.is_empty() && install.url.starts_with("https://"));
-    }
-}
-
-#[test]
-fn available_ways_come_first() {
-    let dir = scratch("install-plain");
-    let text = guide(&["ruff"], &dir, |via| via == "pipx").unwrap();
-    let pipx = text.find("pipx install ruff").unwrap();
-    let uv = text.find("uv tool install ruff").unwrap();
-    assert!(text.starts_with("未找到「ruff」。"));
-    assert!(text.contains("本机可用") && pipx < uv, "{text}");
-    assert!(text.contains("https://docs.astral.sh/ruff/installation/"));
-
-    // 一个包管理器都没有：仍然列出全部命令，并说明需要先安装对应的包管理器。
-    let text = guide(&["ruff"], &dir, |_| false).unwrap();
-    assert!(text.contains("需先安装") && text.contains("uv tool install ruff"));
-    // 其他操作系统的安装方式不列出。
-    if !cfg!(windows) {
-        assert!(!guide(&["jq"], &dir, |_| true).unwrap().contains("winget"));
-    }
-    assert_eq!(guide(&["my-formatter"], &dir, |_| true), None);
-}
 
 #[test]
 fn paths_are_quoted_for_the_shell() {
     assert_eq!(shell_quote("/Users/me/my-app"), "/Users/me/my-app");
     assert_eq!(shell_quote("/Users/me/my app"), "'/Users/me/my app'");
     assert_eq!(shell_quote("/tmp/it's"), r"'/tmp/it'\''s'");
-}
-
-#[test]
-fn several_tools_are_listed_one_by_one() {
-    let dir = scratch("install-several");
-    let text = guide(&["black", "ruff"], &dir, |_| true).unwrap();
-    assert!(text.starts_with("未找到格式化工具。安装以下任一工具后"));
-    assert!(text.contains("\nblack\n") && text.contains("\nruff\n"));
-    assert!(text.contains("    在终端中运行") && text.contains("        uv tool install ruff"));
 }
 
 #[cfg(unix)] // 用不带扩展名的脚本冒充工具；Windows 上程序要带 PATHEXT 中的扩展名

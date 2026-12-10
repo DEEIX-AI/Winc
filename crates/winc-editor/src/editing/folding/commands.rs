@@ -256,7 +256,7 @@ impl Document {
     /// 否则日志每追加一行、标准输入每读到一段，下一帧都要把整个文件重新断行。
     pub(crate) fn appended(&mut self, first: usize) {
         let last = self.text.line_count() - 1;
-        let inlays = self.lsp.as_deref().map(|lsp| &lsp.inlays);
+        let inlays = Some(&self.inlays);
         (self.folds).edit_wrap(&self.text, (first, first, last), (&self.whole, inlays));
         self.refresh_folds();
     }

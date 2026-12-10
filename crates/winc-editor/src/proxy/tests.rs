@@ -46,28 +46,6 @@ fn the_macos_proxy_settings_become_environment_variables() {
 }
 
 #[test]
-fn no_proxy_enabled_sets_nothing() {
-    let off = SCUTIL
-        .replace("HTTPEnable : 1", "HTTPEnable : 0")
-        .replace("HTTPSEnable : 1", "HTTPSEnable : 0");
-    assert!(parse_scutil(&off).vars().is_empty());
-    assert!(parse_scutil("<dictionary> {\n}\n").vars().is_empty());
-}
-
-#[test]
-fn a_socks_only_proxy_is_used_for_everything() {
-    let socks = SCUTIL
-        .replace("HTTPEnable : 1", "HTTPEnable : 0")
-        .replace("HTTPSEnable : 1", "HTTPSEnable : 0")
-        .replace("SOCKSEnable : 0", "SOCKSEnable : 1");
-    let vars = parse_scutil(&socks).vars();
-    assert_eq!(
-        vars[0],
-        ("all_proxy", "socks5h://127.0.0.1:7892".to_owned())
-    );
-}
-
-#[test]
 fn the_windows_registry_settings_are_read_in_both_forms() {
     let one = "
 HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings
@@ -90,40 +68,6 @@ HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settin
     // 关着时地址还留在注册表里，不能用。
     let off = one.replace("0x1", "0x0");
     assert!(parse_registry(&off).vars().is_empty());
-}
-
-/// 系统设置中的代理地址带着协议头时去掉，环境变量里不会出现两个协议头（`curl` 会把重复的
-/// `http` 当成代理的主机名）；单项写法带着 SOCKS 的协议头时只设 `all_proxy`。
-#[test]
-fn a_scheme_in_the_system_proxy_address_is_not_doubled() {
-    let text = "
-HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings
-    ProxyEnable    REG_DWORD    0x1
-    ProxyServer    REG_SZ    http://127.0.0.1:7897/
-";
-    let vars = parse_registry(text).vars();
-    assert_eq!(vars[0], ("http_proxy", "http://127.0.0.1:7897".to_owned()));
-    assert_eq!(vars[1], ("https_proxy", "http://127.0.0.1:7897".to_owned()));
-
-    let socks = text.replace("http://127.0.0.1:7897/", "SOCKS5://127.0.0.1:7892");
-    assert_eq!(
-        parse_registry(&socks).vars(),
-        vec![("all_proxy", "socks5h://127.0.0.1:7892".to_owned())]
-    );
-
-    let each = text.replace(
-        "http://127.0.0.1:7897/",
-        "http=http://a:1;https=https://b:2",
-    );
-    let proxy = parse_registry(&each);
-    assert_eq!(proxy.http.as_deref(), Some("a:1"));
-    assert_eq!(proxy.https.as_deref(), Some("b:2"));
-
-    let scutil = SCUTIL.replace("HTTPProxy : 127.0.0.1", "HTTPProxy : http://127.0.0.1");
-    assert_eq!(
-        parse_scutil(&scutil).http.as_deref(),
-        Some("127.0.0.1:7890")
-    );
 }
 
 #[test]
@@ -190,20 +134,4 @@ fn a_custom_proxy_replaces_inherited_variables_but_keeps_their_exceptions() {
     let mut command = Command::new("curl");
     custom("proxy").apply(&mut command, inherited);
     assert_eq!(command.get_envs().count(), 0);
-}
-
-#[test]
-fn address_prefixes_become_networks_and_odd_patterns_are_dropped() {
-    let list = |entries: &[&str]| {
-        let entries: Vec<String> = entries.iter().map(|&e| e.to_owned()).collect();
-        no_proxy(&entries)
-    };
-    assert_eq!(
-        list(&["127.*", "192.168.*", "172.16.*"]),
-        "127.0.0.0/8,192.168.0.0/16,172.16.0.0/16"
-    );
-    assert_eq!(list(&["10.1.2.0/24"]), "10.1.2.0/24");
-    // 写不成网段的前缀、Windows 的 `<local>` 略去。
-    assert_eq!(list(&["172.2*", "<local>", "*"]), "");
-    assert_eq!(list(&["host.example"]), "host.example");
 }

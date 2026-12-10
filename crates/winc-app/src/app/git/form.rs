@@ -61,6 +61,8 @@ pub(crate) enum FormKind {
     Rebase(Box<RebaseForm>),
     /// 连接远端主机：主机、端口，见 [`crate::app::remote`]。
     Connect,
+    /// 把这台远端主机上的端口转发到本机：远端的端口、本机的端口。
+    ForwardPort(winc_backend::Target),
     /// 推送或拉取：远程、分支、会送出或带来的提交；推送可一并推送标签，拉取可选变基。
     Transfer(Box<TransferForm>),
 }
@@ -115,6 +117,7 @@ impl FormKind {
             FormKind::Question(prompt, origin) => Some(QuestionView::of(prompt, origin.as_deref())),
             FormKind::Remote { editing } => Some(QuestionView::remote(editing.as_deref())),
             FormKind::Connect => Some(QuestionView::connect()),
+            FormKind::ForwardPort(target) => Some(QuestionView::forward_port(target.as_str())),
             FormKind::GoToRevision => Some(QuestionView::go_to_revision()),
             FormKind::CompareRevision { commit } => Some(QuestionView::compare_revision(commit)),
             FormKind::LogPath => Some(QuestionView::log_path()),
@@ -371,7 +374,7 @@ impl App {
             confirm_motion: None,
             back,
         });
-        self.focus = Focus::Dialog;
+        self.set_focus(Focus::Dialog);
         self.set_hover(Hover::None);
         self.request_redraw();
     }
@@ -399,7 +402,7 @@ impl App {
         }
         self.ime.field_preedit.clear();
         if self.focus == Focus::Dialog {
-            self.focus = dialog.back;
+            self.set_focus(dialog.back);
         }
         self.update_cursor_icon();
         self.request_redraw();
@@ -493,6 +496,7 @@ impl App {
                 self.remote_plan(editing.as_deref(), dialog.name.text(), dialog.second.text())
             }
             FormKind::Connect => self.connect_plan(dialog),
+            FormKind::ForwardPort(_) => self.forward_port_plan(dialog),
             FormKind::Transfer(form) => self.transfer_plan(dialog, form),
             FormKind::GoToRevision | FormKind::CompareRevision { .. } => {
                 let revision = dialog.name.text().trim();
@@ -727,6 +731,10 @@ impl App {
             self.submit_new_plugin();
             return;
         }
+        if matches!(dialog.kind, FormKind::ForwardPort(_)) {
+            self.submit_forward_port();
+            return;
+        }
         if matches!(dialog.kind, FormKind::GoToRevision) {
             let revision = dialog.name.text().trim().to_owned();
             self.close_form_dialog();
@@ -786,6 +794,7 @@ impl App {
             | FormKind::Connect
             | FormKind::PluginGit(_)
             | FormKind::NewPlugin
+            | FormKind::ForwardPort(_)
             | FormKind::GoToRevision
             | FormKind::CompareRevision { .. }
             | FormKind::RenameGroup(_)
@@ -1013,7 +1022,7 @@ impl App {
         }
         match self.dialog_part_at(x, y) {
             Some(part @ (DialogPart::Branch | DialogPart::Second | DialogPart::Third)) => {
-                self.focus = Focus::Dialog;
+                self.set_focus(Focus::Dialog);
                 if let Some(dialog) = &mut self.overlays.form_dialog {
                     dialog.focus = part;
                 }

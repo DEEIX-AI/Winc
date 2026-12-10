@@ -7,7 +7,7 @@ use super::*;
 ///
 /// 每个事务有唯一的版本号，用来判断当前内容是否已保存。撤销栈占用的内存上限为 64 MB
 /// （`MAX_UNDO_BYTES`），超过时丢弃最早的事务；最近一次事务总会保留。
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct History {
     /// 撤销栈，栈顶是最近一次事务。
     pub(super) undo: Vec<Transaction>,
@@ -22,8 +22,8 @@ pub struct History {
     next_version: u64,
     /// 最近一次保存（或重新加载）时的版本号；与 [`History::version`] 相等表示内容未修改。
     ///
-    /// 保存时的内容已无法撤回到时为 `u64::MAX`，不会与任何版本号相等。
-    saved_version: u64,
+    /// 保存时的内容已无法撤回到，或不存在已保存的版本时为 `None`。
+    saved_version: Option<u64>,
     /// 封口标记：为真时，下一次键入不与栈顶事务合并。
     ///
     /// 保存、撤销、重做和清空之后置为真。
@@ -68,6 +68,24 @@ pub(super) const MERGE_WINDOW: Duration = Duration::from_millis(1000);
 /// 该值取自调参：64 MB 足以撤回普通文件上很长一段时间的编辑。
 const MAX_UNDO_BYTES: usize = 64 << 20;
 
+impl Default for History {
+    /// 创建空的撤销与重做栈，打开时的原始内容（版本 0）视为已保存。
+    fn default() -> Self {
+        Self {
+            undo: Vec::new(),
+            redo: Vec::new(),
+            undo_bytes: 0,
+            base_version: 0,
+            next_version: 0,
+            saved_version: Some(0),
+            sealed: false,
+            groups: 0,
+            grouped: false,
+            provisional: None,
+        }
+    }
+}
+
 impl History {
     /// 返回当前内容对应的版本号；撤到底时为 `base_version`（打开时的原始内容为 0）。
     pub fn version(&self) -> u64 {
@@ -82,12 +100,21 @@ impl History {
 
     /// 是否有未保存的修改，即当前版本号与保存时的版本号不一致。
     pub fn is_dirty(&self) -> bool {
-        self.version() != self.saved_version
+        self.saved_version != Some(self.version())
     }
 
     /// 把当前版本记为已保存，并封口，使下一次键入另起一个撤销单元。
     pub fn mark_saved(&mut self) {
-        self.saved_version = self.version();
+        self.saved_version = Some(self.version());
+        self.sealed = true;
+    }
+
+    /// 把当前内容标记为未保存，且不存在可撤回到的已保存版本。
+    ///
+    /// 用于从备份恢复没有磁盘基线的文档（未命名文档或磁盘文件已删除）：撤销栈保持为空，
+    /// 撤销不会清空恢复出的内容，同时文档仍保持未保存状态直到手动保存。
+    pub fn mark_unsaved(&mut self) {
+        self.saved_version = None;
         self.sealed = true;
     }
 
@@ -104,7 +131,7 @@ impl History {
     ///
     /// 后台保存写出的是发起保存那一刻的内容，写完时内容可能已经又改过了。
     pub fn mark_saved_version(&mut self, version: u64) {
-        self.saved_version = version;
+        self.saved_version = Some(version);
     }
 
     /// 开始一个分组：到对应的 [`History::end_group`] 为止，入栈的事务合并成一个撤销单元。
@@ -140,7 +167,7 @@ impl History {
         self.redo.clear();
         self.undo_bytes = 0;
         self.base_version = 0;
-        self.saved_version = 0;
+        self.saved_version = Some(0);
         self.sealed = true;
     }
 
@@ -230,8 +257,11 @@ impl History {
         self.base_version = self.undo[dropped - 1].version;
         self.undo.drain(..dropped);
         // 撤销栈中的版本号自底向上递增：保存时的版本比撤到底时的还早，说明那时的内容已撤回不到。
-        if self.saved_version < self.base_version {
-            self.saved_version = u64::MAX;
+        if self
+            .saved_version
+            .is_some_and(|saved| saved < self.base_version)
+        {
+            self.saved_version = None;
         }
     }
 
@@ -361,9 +391,10 @@ impl History {
 
     /// 临时编辑开始时是否有未保存的修改；不在临时编辑中时同 [`History::is_dirty`]。
     pub fn was_dirty(&self) -> bool {
-        self.provisional
-            .as_ref()
-            .map_or_else(|| self.is_dirty(), |p| p.current != self.saved_version)
+        self.provisional.as_ref().map_or_else(
+            || self.is_dirty(),
+            |p| Some(p.current) != self.saved_version,
+        )
     }
 
     /// 返回下一次重做的撤销单元执行之前的主选区；重做栈为空时返回 `None`。

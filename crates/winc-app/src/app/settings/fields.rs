@@ -6,20 +6,17 @@ impl App {
     /// 开始编辑文本设置，输入框中是当前的设置并全选，直接键入即替换。
     pub(in crate::app) fn settings_start_editing(&mut self, setting: Setting) {
         if matches!(&self.settings.editing, Some((s, _)) if *s == setting) {
-            self.focus = Focus::Setting;
+            self.set_focus(Focus::Setting);
             return;
         }
 
         self.settings_leave_field();
 
         let current = match tool_setting(setting) {
-            Some((task, id)) => task_commands(&self.config, task).get(id).cloned(),
-            None if let Setting::LspCommand(id, slot) = setting => self
-                .config
-                .lsp_commands
-                .get(id)
-                .and_then(|list| list.get(slot))
-                .cloned(),
+            Some((task, id)) => self.user_command(task, id),
+            None if let Setting::LspCommand(id, slot) = setting => {
+                (self.lsp_commands_for(id)).and_then(|list| list.get(slot).cloned())
+            }
             None if self.plugin_value_secret(setting).is_some() => None,
             None if setting == Setting::GithubToken => None,
             None if matches!(setting, Setting::PluginValue(..)) => self.plugin_value_text(setting),
@@ -29,10 +26,9 @@ impl App {
             None if setting == Setting::LatexPath => self.config.latex_path.clone(),
             None if setting == Setting::EditorRulers => rulers_text(&self.config.editor_rulers),
             None if setting == Setting::FilesExclude => exclude_text(&self.config.files_exclude),
-            None if setting.is_ai_text() || setting.is_markdown_image() => {
-                plain_text(&mut self.config, setting).clone()
-            }
+            None if setting.is_plain_text() => plain_text(&mut self.config, setting).clone(),
             None if setting.is_ai_header() => self.ai_header_value(setting),
+            None if setting.is_host_setting() => self.host_value(setting),
             None => self.font_setting(setting).clone(),
         };
         // 输入密钥和机密设置时以圆点代替明文，输入框从空白开始。
@@ -49,7 +45,7 @@ impl App {
         self.settings.editing = Some((setting, field));
         self.settings.editing_original = current;
         self.settings.error = None;
-        self.focus = Focus::Setting;
+        self.set_focus(Focus::Setting);
         self.reset_blink();
         self.request_redraw();
     }
@@ -102,7 +98,7 @@ impl App {
         self.settings.error = None;
 
         if self.focus == Focus::Setting {
-            self.focus = Focus::Settings;
+            self.set_focus(Focus::Settings);
         }
 
         self.request_redraw();
@@ -129,7 +125,7 @@ impl App {
                 self.settings.editing = None;
                 self.settings.editing_original = None;
                 self.settings.error = None;
-                self.focus = Focus::Settings;
+                self.set_focus(Focus::Settings);
                 self.set_terminal_shell(value);
             }
             // 地址无效时留在输入框中并说明原因，配置不变。
@@ -149,24 +145,25 @@ impl App {
                 self.settings.editing = None;
                 self.settings.editing_original = None;
                 self.settings.error = None;
-                self.focus = Focus::Settings;
+                self.set_focus(Focus::Settings);
                 self.set_git_path(value);
             }
             None if setting == Setting::LatexPath => {
                 self.settings.editing = None;
                 self.settings.editing_original = None;
                 self.settings.error = None;
-                self.focus = Focus::Settings;
+                self.set_focus(Focus::Settings);
                 self.set_latex_path(value);
             }
             None if setting == Setting::EditorRulers => self.settings_commit_rulers(value),
             None if setting == Setting::FilesExclude => self.settings_commit_exclude(value),
             None if setting.is_ai_header() => self.settings_commit_ai_header(setting, value),
-            None if setting.is_ai_text() || setting.is_markdown_image() => {
+            None if setting.is_host_setting() => self.settings_commit_host(setting, value),
+            None if setting.is_plain_text() => {
                 self.settings.editing = None;
                 self.settings.editing_original = None;
                 self.settings.error = None;
-                self.focus = Focus::Settings;
+                self.set_focus(Focus::Settings);
                 let field = plain_text(&mut self.config, setting);
                 if *field != value {
                     *field = value;
@@ -180,31 +177,42 @@ impl App {
 
     /// 提交格式化（修复）命令并写回配置；`command` 为 `None`（清空）表示自动选择。
     ///
-    /// 命令对应的程序找不到时同样保存（工具可能只装在其他项目里，或稍后才安装），
-    /// 提醒显示在名字下方。
+    /// 打开的目录在远端主机上时格式化命令写入这台主机的 `formatCommands`，清空即去掉主机的这一
+    /// 项，改用全局的设置。命令对应的程序找不到时同样保存（工具可能只装在其他项目里，或稍后才
+    /// 安装），提醒显示在名字下方。
     pub(super) fn settings_commit_command(
         &mut self,
         task: Task,
         id: &'static str,
         command: Option<String>,
     ) {
-        let commands = task_commands_mut(&mut self.config, task);
-        match command {
-            Some(command) => commands.insert(id.to_owned(), command),
-            None => commands.remove(id),
-        };
         self.settings.editing = None;
         self.settings.editing_original = None;
         self.settings.error = None;
-        self.focus = Focus::Settings;
-        self.save_config();
+        self.set_focus(Focus::Settings);
+        if task == Task::Format && self.settings.listed.remote_host.is_some() {
+            self.update_host(|host| {
+                match command {
+                    Some(command) => host.format_commands.insert(id.to_owned(), command),
+                    None => host.format_commands.remove(id),
+                };
+            });
+        } else {
+            let commands = task_commands_mut(&mut self.config, task);
+            match command {
+                Some(command) => commands.insert(id.to_owned(), command),
+                None => commands.remove(id),
+            };
+            self.save_config();
+        }
         self.refresh_format_rows(false);
         self.request_redraw();
     }
 }
 
 /// 返回照原样保存的一项文本设置在配置中的值：调用模型的接口地址、模型名、推理强度或密钥
-/// （见 [`Setting::is_ai_text`]），或粘贴图片的目录、文件名（见 [`Setting::is_markdown_image`]）。
+/// （见 [`Setting::is_ai_text`]），粘贴图片的目录、文件名（见 [`Setting::is_markdown_image`]），
+/// 或终端的启动目录。
 fn plain_text(config: &mut Config, setting: Setting) -> &mut Option<String> {
     match setting {
         Setting::AiBaseUrl => &mut config.ai_base_url,
@@ -212,6 +220,7 @@ fn plain_text(config: &mut Config, setting: Setting) -> &mut Option<String> {
         Setting::AiReasoningEffort => &mut config.ai_reasoning_effort,
         Setting::MarkdownImageFolder => &mut config.markdown_image_folder,
         Setting::MarkdownImageName => &mut config.markdown_image_name,
+        Setting::TerminalStartFolder => &mut config.terminal_start_folder,
         _ => &mut config.ai_api_key,
     }
 }

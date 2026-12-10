@@ -72,7 +72,7 @@ impl App {
             self.focus,
             Focus::Settings | Focus::SettingsSearch | Focus::Setting | Focus::PluginSearch
         ) {
-            self.focus = Focus::Settings;
+            self.set_focus(Focus::Settings);
         }
         self.request_redraw();
     }

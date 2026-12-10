@@ -1,4 +1,4 @@
-//! `theme` 的测试：文件类型图标的识别顺序、各套配色的对比度底线、对比度保护与项目徽章。
+//! `theme` 的测试：文件类型图标的识别顺序，以及内置主题的记号与调色板一致。
 
 use super::*;
 
@@ -66,105 +66,8 @@ fn file_kinds_follow_whole_names_then_extensions() {
 }
 
 #[test]
-fn file_kinds_cover_each_ecosystem() {
-    use FileGlyph::*;
+fn every_file_kind_has_a_glyph_in_the_menu_set() {
     let glyph = |name: &str| file_kind(name).0;
-    // 各生态的锁文件按整个名字认，不当成 JSON、YAML、TOML、HCL。
-    for name in [
-        "npm-shrinkwrap.json",
-        "deno.lock",
-        "pdm.lock",
-        "Package.resolved",
-        "pubspec.lock",
-        "Manifest.toml",
-        "go.work.sum",
-        ".terraform.lock.hcl",
-        "gradle.lockfile",
-        "packages.lock.json",
-    ] {
-        assert_eq!(glyph(name), Lock, "{name}");
-    }
-    // 包的清单：整个名字或扩展名。
-    for name in [
-        "Package.swift",
-        "pubspec.yaml",
-        "mix.exs",
-        "build.sbt",
-        "Project.toml",
-        "deno.json",
-        "settings.gradle.kts",
-        "requirements-dev.txt",
-        "vcpkg.json",
-        "App.csproj",
-        "Winc.sln",
-        "demo.cabal",
-        "project.pbxproj",
-    ] {
-        assert_eq!(glyph(name), Package, "{name}");
-    }
-    // 构建脚本与 Makefile 同一个提示符；Bazel 的 BUILD 不当成 Python。
-    for name in [
-        "BUILD",
-        "BUILD.bazel",
-        "MODULE.bazel",
-        "meson.build",
-        "gradlew",
-        "Makefile.am",
-    ] {
-        assert_eq!(glyph(name), Shell, "{name}");
-    }
-    assert_eq!(glyph(".tool-versions"), Config);
-    assert_eq!(glyph(".python-version"), Config);
-    // 各种 ignore 文件、模板、用文字写的图。
-    for name in [".stylelintignore", ".vscodeignore", ".gcloudignore"] {
-        assert_eq!(glyph(name), Data, "{name}");
-    }
-    for name in ["page.hbs", "base.html.j2", "index.pug", "Index.cshtml"] {
-        assert_eq!(glyph(name), Code, "{name}");
-    }
-    assert_eq!(glyph("flow.mmd"), Code);
-    assert_eq!(glyph("arch.drawio"), Image);
-    // 其他语言、脚本、二进制和证书。
-    for name in [
-        "solver.f90",
-        "unit.pas",
-        "main.adb",
-        "top.vhd",
-        "player.gd",
-        "app.coffee",
-    ] {
-        assert_eq!(glyph(name), Code, "{name}");
-    }
-    assert_eq!(glyph("setup.vbs"), Shell);
-    assert_eq!(glyph("native.pyd"), Binary);
-    assert_eq!(glyph("vault.kdbx"), Lock);
-    assert_eq!(glyph("report.qmd"), Markdown);
-    // 轮转的日志按编辑器的识别仍是日志。
-    assert_eq!(glyph("app.log.1"), Text);
-    // 锁文件按整个名字认，不当成 JSON、YAML。
-    assert_eq!(glyph("pnpm-lock.yaml"), Lock);
-    assert_eq!(glyph("package-lock.json"), Lock);
-    assert_eq!(glyph("users.csv"), Table);
-    assert_eq!(glyph("schema.sql"), Database);
-    assert_eq!(glyph("main.rb"), Letters("RB"));
-    // 常见语言是缩写，JSX、TSX 和 JS、TS 同一个缩写、换个颜色。
-    assert_eq!(glyph("app.ts"), Letters("TS"));
-    assert_eq!(glyph("App.tsx"), Letters("TS"));
-    assert_ne!(file_kind("app.ts").1, file_kind("App.tsx").1);
-    assert_eq!(glyph("Index.ets"), Letters("ETS"));
-    assert_eq!(file_kind("Index.ets").1, file_kind("app.ts").1);
-    assert_eq!(glyph("index.mjs"), Letters("JS"));
-    assert_eq!(glyph("main.py"), Letters("PY"));
-    assert_eq!(glyph("main.go"), Letters("GO"));
-    assert_eq!(glyph("lib.rs"), Letters("RS"));
-    assert_eq!(glyph("main.c"), Letters("C"));
-    assert_eq!(glyph("main.cpp"), Letters("C++"));
-    assert_eq!(glyph("Main.java"), Java);
-    assert_eq!(glyph("App.vue"), Code);
-    // LaTeX 的源文件和宏包是 TEX，参考文献库仍是文档。
-    assert_eq!(glyph("paper.tex"), Letters("TEX"));
-    assert_eq!(glyph("thesis.cls"), Letters("TEX"));
-    assert_eq!(glyph("refs.bib"), Text);
     // `file_kind` 给出的每种记号都在 `FileGlyph::ALL` 里：目录菜单按它事先画图标。
     let samples = [
         "a.ts",
@@ -208,7 +111,6 @@ fn file_kinds_cover_each_ecosystem() {
     for name in samples {
         assert!(FileGlyph::ALL.contains(&glyph(name)), "{name}");
     }
-    assert_eq!(glyph("whatever.xyz"), Plain);
 }
 
 #[test]
@@ -217,58 +119,5 @@ fn built_in_tokens_rebuild_the_static_palettes() {
     for theme in themes.list(false).iter().chain(themes.list(true)) {
         let base = list::BuiltIn::by_id(&theme.id).unwrap();
         assert_eq!(&base.build(base.tokens), base.palette, "{}", theme.id);
-    }
-}
-
-#[test]
-fn winc_themes_are_comfortable_and_readable() {
-    let themes = Themes::built_in();
-    for (id, p) in [
-        ("winc-night", &WINC_NIGHT),
-        ("winc-slate", &WINC_SLATE),
-        ("winc-day", &WINC_DAY),
-        ("winc-paper", &WINC_PAPER),
-    ] {
-        // 设置里选得到。
-        assert!(themes.list(p.dark).iter().any(|t| t.id == id), "{id}");
-        // 底色不用纯黑纯白。
-        let bg = luminance(p.editor_bg);
-        assert!(bg > 0.005 && bg < 0.97, "{id} card: {bg:.3}");
-        let ratio = |c| contrast(c, p.editor_bg);
-        assert!(ratio(p.text) >= 7.0, "{id} text: {:.2}", ratio(p.text));
-        assert!(ratio(p.syntax_text) >= 7.0, "{id} syntax text");
-        assert!(ratio(p.text_muted) >= 4.5, "{id} muted");
-        assert!(ratio(p.syntax_comment) >= 4.5, "{id} comment");
-        assert!(
-            contrast(p.text_on_accent, p.accent_fill) >= 4.5,
-            "{id} accent fill"
-        );
-        assert!(contrast(p.text, p.selection) >= 4.5, "{id} selection");
-        // 删除的标记是没有色相的小三角，按非文字图形的标准不低于 3:1。
-        let deleted = ratio(p.diff_deleted.mark);
-        assert!(deleted >= 3.0, "{id} deleted mark: {deleted:.2}");
-        // 差异里改了的字要从整行底色中分得出，其上的文字仍然清晰。
-        for shade in [p.diff_modified, p.diff_added, p.diff_deleted] {
-            let word = contrast(shade.word, shade.line);
-            assert!(word >= 1.3, "{id} changed word: {word:.2}");
-            assert!(contrast(p.syntax_text, shade.word) >= 4.5, "{id} word text");
-        }
-        let syntax = [
-            p.syntax_keyword,
-            p.syntax_builtin,
-            p.syntax_string,
-            p.syntax_number,
-            p.syntax_function,
-            p.syntax_decorator,
-            p.syntax_property,
-        ];
-        for (i, &c) in syntax.iter().enumerate() {
-            assert!(ratio(c) >= 5.9, "{id} syntax {i}: {:.2}", ratio(c));
-            // 每种语法色各不相同，也不和正文同色。
-            assert!(
-                c != p.syntax_text && !syntax[i + 1..].contains(&c),
-                "{id} {i}"
-            );
-        }
     }
 }

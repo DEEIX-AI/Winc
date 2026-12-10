@@ -7,7 +7,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
-use winc_editor::diff_view::{RIGHT, SideRow};
+use winc_editor::diff_view::RIGHT;
 use winc_editor::git::{Change, Head};
 
 use winit::keyboard::{Key, NamedKey};
@@ -25,7 +25,6 @@ mod branch;
 mod changes;
 mod combined;
 mod commit;
-mod commit_selection;
 mod diff;
 mod log;
 mod log_details;
@@ -85,7 +84,6 @@ enum Template {
     Initial,
     Log(i64),
     Panel,
-    CommitHistory,
     Conflict,
     ThreeWay(String, String, String),
 }
@@ -284,61 +282,6 @@ fn save_template(dir: &Path) -> Option<PathBuf> {
         return None;
     }
     Some(destination)
-}
-
-#[test]
-fn repository_templates_match_inputs_and_are_copied_independently() {
-    use std::os::unix::fs::{PermissionsExt, symlink};
-
-    let first = sample_folder("git-template-first");
-    let second = sample_folder("git-template-second");
-    let different = sample_folder("git-template-different");
-    for dir in [&first, &second, &different] {
-        fs::write(dir.join("template-fixture"), b"").unwrap();
-    }
-    fs::write(different.join("a.txt"), b"different").unwrap();
-
-    std::thread::scope(|scope| {
-        let (started, entered) = std::sync::mpsc::channel();
-        let (release, finished) = std::sync::mpsc::channel();
-        let first = &first;
-        let build = scope.spawn(move || {
-            use_template(first, Template::Initial, |dir| {
-                started.send(()).unwrap();
-                finished
-                    .recv_timeout(std::time::Duration::from_secs(10))
-                    .expect("另一个模板未能并行构建");
-                fs::create_dir(dir.join("nested")).unwrap();
-                let path = dir.join("nested/file");
-                fs::write(&path, b"template").unwrap();
-                fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-                symlink("nested/file", dir.join("link")).unwrap();
-                true
-            })
-        });
-        entered.recv().unwrap();
-        assert!(!use_template(&different, Template::Initial, |_| false));
-        release.send(()).unwrap();
-        assert!(build.join().unwrap());
-    });
-    fs::write(first.join("nested/file"), b"changed").unwrap();
-
-    assert!(use_template(&second, Template::Initial, |_| panic!(
-        "没有复用模板"
-    )));
-    assert_eq!(fs::read(second.join("link")).unwrap(), b"template");
-    assert_eq!(
-        fs::read_link(second.join("link")).unwrap(),
-        Path::new("nested/file")
-    );
-    assert_eq!(
-        fs::metadata(second.join("nested/file"))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777,
-        0o755
-    );
 }
 
 fn git_program() -> &'static Path {

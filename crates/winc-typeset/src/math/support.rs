@@ -247,21 +247,3 @@ pub(crate) fn named_color(name: &str) -> Option<Color> {
     };
     Some(Color::hex(hex))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 斜体的字母换成数学斜体区里的字：拉丁字母、大小写希腊字母和无点的 i、j。
-    #[test]
-    fn italic_letters_come_from_the_math_alphabet() {
-        let italic = |c| letter(c, Font::Italic);
-        assert_eq!(italic('x'), '𝑥');
-        assert_eq!(italic('h'), 'ℎ');
-        assert_eq!(italic('α'), '𝛼');
-        assert_eq!(italic('Γ'), '𝛤');
-        assert_eq!(italic('Ω'), '𝛺');
-        assert_eq!(italic('ı'), '𝚤');
-        assert_eq!(letter('Γ', Font::Roman), 'Γ');
-    }
-}

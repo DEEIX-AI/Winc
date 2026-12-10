@@ -8,7 +8,7 @@
 use ropey::Rope;
 use winc_editor::{COPY_LIMIT, DocumentId};
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 use crate::app::Drag;
 use crate::app::terminal::Point;
 use crate::app::{App, Focus};
@@ -192,7 +192,7 @@ impl App {
     }
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 impl App {
     /// 选区变化并确定之后，把选中的文字写入 PRIMARY 选区，供划词工具读取和中键粘贴；不改变
     /// 剪贴板。每帧绘制之后调用。

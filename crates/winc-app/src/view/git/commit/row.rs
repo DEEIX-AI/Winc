@@ -93,7 +93,7 @@ impl RowBox<'_> {
         if self.spill.is_some() || wide {
             let r = RADIUS_ROW;
             let wide = Rect::new(shade.x, shade.y, list.right() - shade.x, shade.h);
-            frame.rect_corners(wide, [r, 0.0, 0.0, r], color, list);
+            frame.rect_clipped(wide, [r, 0.0, 0.0, r], color, list);
         } else {
             frame.rect_clipped(shade, RADIUS_ROW, color, list);
         }

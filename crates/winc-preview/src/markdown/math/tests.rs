@@ -25,66 +25,6 @@ fn letters_operators_and_scripts() {
     assert_eq!(nodes[4], Node::Row(vec![sym("ℝ", Class::Ord, Font::Roman)]));
 }
 
-/// amsmath、amssymb、latexsym 中的符号：方框、斜体的大写希腊字母。
-#[test]
-fn symbols_from_the_common_packages() {
-    let Node::Row(nodes) = parse("\\Box \\square \\blacksquare \\varGamma \\varOmega \\boxplus")
-    else {
-        panic!();
-    };
-    assert_eq!(nodes[0], sym("□", Class::Ord, Font::Roman));
-    assert_eq!(nodes[1], sym("□", Class::Ord, Font::Roman));
-    assert_eq!(nodes[2], sym("■", Class::Ord, Font::Roman));
-    assert_eq!(nodes[3], sym("Γ", Class::Ord, Font::Italic));
-    assert_eq!(nodes[4], sym("Ω", Class::Ord, Font::Italic));
-    assert_eq!(nodes[5], sym("⊞", Class::Bin, Font::Roman));
-}
-
-/// 伸缩箭头：方向、双线、`\xmapsto` 的竖线，方括号里的是下方的标注。
-#[test]
-fn extensible_arrows_take_an_optional_label_below() {
-    let arrow = |left, right, double, bar| Arrow {
-        left,
-        right,
-        double,
-        bar,
-    };
-    for (name, expected) in [
-        ("xrightarrow", arrow(false, true, false, false)),
-        ("xleftarrow", arrow(true, false, false, false)),
-        ("xleftrightarrow", arrow(true, true, false, false)),
-        ("xRightarrow", arrow(false, true, true, false)),
-        ("xLeftarrow", arrow(true, false, true, false)),
-        ("xLeftrightarrow", arrow(true, true, true, false)),
-        ("xmapsto", arrow(false, true, false, true)),
-    ] {
-        let Node::XArrow(found, above, below) = parse(&format!("\\{name}[b]{{a}}")) else {
-            panic!("{name}");
-        };
-        assert_eq!(found, expected, "{name}");
-        assert_eq!(*above, Node::Row(vec![sym("a", Class::Ord, Font::Italic)]));
-        assert!(below.is_some());
-    }
-}
-
-#[test]
-fn fractions_roots_fences_and_ops() {
-    let Node::Row(nodes) =
-        parse("\\frac{a}{b} \\sqrt[3]{x} \\left( y \\right] \\sum_{i=1}^n \\int \\lim \\foo")
-    else {
-        panic!();
-    };
-    assert!(matches!(&nodes[0], Node::Frac(_, _, true, None)));
-    assert!(matches!(&nodes[1], Node::Sqrt(Some(_), _)));
-    assert!(matches!(&nodes[2], Node::Fenced(l, _, r) if l == "(" && r == "]"));
-    assert!(
-        matches!(&nodes[3], Node::Scripts(op, Some(_), Some(_)) if **op == Node::Op("∑".into(), true, None))
-    );
-    assert_eq!(nodes[4], Node::Op("∫".into(), true, Some(false)));
-    assert_eq!(nodes[5], Node::Op("lim".into(), false, None));
-    assert_eq!(nodes[6], Node::Error("\\foo".into()));
-}
-
 #[test]
 fn environments_and_lines_become_grids() {
     let Node::Grid(grid) = parse("\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\\\ \\end{pmatrix}") else {

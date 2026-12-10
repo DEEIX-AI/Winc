@@ -114,14 +114,13 @@ impl PluginInputDialog {
 
     /// 切换对话框内部焦点，并在离开文本输入框时收起其选区。
     pub(crate) fn set_focus(&mut self, next: PluginInputPart) {
-        if self.focus != next {
-            if let PluginInputPart::Field(prev) = self.focus
-                && let Some(field) = self.fields.get_mut(prev)
-            {
-                let caret = field.text.caret();
-                field.text.set_caret(caret, false);
-            }
-            self.focus = next;
+        let prev = std::mem::replace(&mut self.focus, next);
+        if prev != next
+            && let PluginInputPart::Field(prev) = prev
+            && let Some(field) = self.fields.get_mut(prev)
+        {
+            let caret = field.text.caret();
+            field.text.set_caret(caret, false);
         }
         if let PluginInputPart::Field(row) = next {
             self.row = row;
@@ -411,7 +410,7 @@ impl App {
             hover: None,
             back,
         });
-        self.focus = Focus::PluginInput;
+        self.set_focus(Focus::PluginInput);
         self.set_hover(Hover::None);
         self.reset_blink();
         self.request_redraw();
@@ -432,7 +431,7 @@ impl App {
         };
         self.ime.field_preedit.clear();
         if self.focus == Focus::PluginInput {
-            self.focus = dialog.back;
+            self.set_focus(dialog.back);
         }
         self.update_cursor_icon();
         self.request_redraw();
@@ -546,7 +545,7 @@ impl App {
         }
         self.ime.field_preedit.clear();
         if self.focus == Focus::PluginInput {
-            self.focus = dialog.back;
+            self.set_focus(dialog.back);
         }
         let project = dialog.project.clone();
         let plugin_id = dialog.plugin_id.clone();
@@ -760,7 +759,7 @@ impl App {
             dialog.set_focus(PluginInputPart::Field(field_index));
         }
         dialog.refresh_rows();
-        self.focus = Focus::PluginInput;
+        self.set_focus(Focus::PluginInput);
         self.reset_blink();
         self.request_redraw();
     }
@@ -889,7 +888,7 @@ impl App {
                 if let Some(dialog) = self.overlays.plugin_input.as_mut() {
                     dialog.set_focus(PluginInputPart::Field(index));
                 }
-                self.focus = Focus::PluginInput;
+                self.set_focus(Focus::PluginInput);
                 match target {
                     Some((true, _)) => self.trigger_plugin_dialog_row_button(index),
                     Some((false, InputType::Boolean)) => self.toggle_plugin_input_bool(index),

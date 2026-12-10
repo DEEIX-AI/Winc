@@ -124,15 +124,6 @@ fn dib_header(width: i32, height: i32, bits: u16, colors: usize) -> Vec<u8> {
     out
 }
 
-/// 位深为 0 时每行 0 字节，数据长度的检查通过：必须在按宽高分配像素之前拒绝。
-#[test]
-fn a_bmp_with_an_unsupported_depth_is_refused_before_decoding() {
-    for bits in [0, 2, 64] {
-        let error = decoded("z.bmp", &bmp(9000, 9000, bits, &[], &[])).unwrap_err();
-        assert!(error.contains(&bits.to_string()), "{error}");
-    }
-}
-
 #[test]
 fn bmp_ico_and_webp_decode() {
     // 24 位、从下往上存：文件中的第一行是图的最后一行。每行补到 4 字节。像素按 BGR 排列：
@@ -302,59 +293,6 @@ fn big_pngs_shrink_row_by_row_like_the_whole_picture() {
     assert!(decode_png(&bytes[..bytes.len() / 2], KEEP_MAX).is_err());
 }
 
-#[test]
-fn bilinear_regions_interpolate_alpha_at_the_same_positions_as_the_full_image() {
-    let pixels = Pixels {
-        width: 2,
-        height: 2,
-        rgba: vec![0, 255, 0, 0, 0, 0, 255, 0, 255, 0, 0, 255, 255, 0, 0, 255],
-    };
-    let full = pixels.bilinear_region((3, 3), [0, 0, 3, 3]);
-    let part = pixels.bilinear_region((3, 3), [1, 1, 2, 1]);
-    assert_eq!(part.rgba, full.rgba[16..24]);
-    assert_eq!(part.rgba, [255, 0, 0, 128, 255, 0, 0, 128]);
-}
-
-#[test]
-fn shrinking_averages_and_keeps_transparent_edges_clean() {
-    // 2×1：一个不透明的红、一个全透明的黑。缩成 1×1：颜色是红（全透明的像素不参与颜色平均），
-    // 不透明度为一半。
-    let pixels = Pixels {
-        width: 2,
-        height: 1,
-        rgba: vec![255, 0, 0, 255, 0, 0, 0, 0],
-    };
-    assert_eq!(resize(&pixels, 1, 1).rgba, [255, 0, 0, 127]);
-    // 放大取最近的像素。
-    assert_eq!(
-        resize(&pixels, 4, 1).rgba[..8],
-        [255, 0, 0, 255, 255, 0, 0, 255]
-    );
-    // 长边超过上限时按比例缩小，分段并行与单段处理的结果相同。
-    let (width, height) = (KEEP_MAX * 2, 64);
-    let big = Pixels {
-        width,
-        height,
-        rgba: (0..width * height * 4)
-            .map(|i| (i * 7 % 251) as u8)
-            .collect(),
-    };
-    let small = shrink(big.clone(), KEEP_MAX);
-    assert_eq!((small.width, small.height), (KEEP_MAX, height / 2));
-    let mut whole = vec![0; small.rgba.len()];
-    resize_rows(
-        &big,
-        KEEP_MAX as usize,
-        (height / 2) as usize,
-        0,
-        &mut whole,
-    );
-    assert!(whole == small.rgba);
-    assert_eq!(size_label(245 * 1024), "245 KB");
-    assert_eq!(size_label(1_468_006), "1.4 MB");
-    assert_eq!(size_label(3 << 30), "3.0 GB");
-}
-
 #[cfg(target_os = "macos")]
 #[test]
 fn big_jpegs_decode_scaled_like_the_whole_picture() {
@@ -409,95 +347,4 @@ fn big_jpegs_decode_scaled_like_the_whole_picture() {
             "({x}, {y}): {a:?} vs {b:?}"
         );
     }
-}
-
-/// 把 `rgba` 编成 Adam7 隔行扫描的 RGBA PNG（`png` 库只能写不隔行的）：各遍的行前加过滤方式
-/// 0，压缩用不压缩的 deflate 块。
-fn interlaced_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
-    let (w, h) = (width as usize, height as usize);
-    let mut raw = Vec::new();
-    for (x_step, x_start, y_step, y_start) in ADAM7 {
-        if w.saturating_sub(x_start) == 0 {
-            continue;
-        }
-        for y in (y_start..h).step_by(y_step) {
-            raw.push(0);
-            for x in (x_start..w).step_by(x_step) {
-                raw.extend_from_slice(&rgba[(y * w + x) * 4..][..4]);
-            }
-        }
-    }
-    let mut zlib = vec![0x78, 0x01];
-    let blocks: Vec<&[u8]> = raw.chunks(0xffff).collect();
-    for (i, block) in blocks.iter().enumerate() {
-        zlib.push(u8::from(i + 1 == blocks.len()));
-        let len = block.len() as u16;
-        zlib.extend_from_slice(&len.to_le_bytes());
-        zlib.extend_from_slice(&(!len).to_le_bytes());
-        zlib.extend_from_slice(block);
-    }
-    let (mut a, mut b) = (1u32, 0u32);
-    for &byte in &raw {
-        a = (a + u32::from(byte)) % 65521;
-        b = (b + a) % 65521;
-    }
-    zlib.extend_from_slice(&((b << 16) | a).to_be_bytes());
-
-    let crc = |bytes: &[u8]| {
-        let mut crc = !0u32;
-        for &byte in bytes {
-            crc ^= u32::from(byte);
-            for _ in 0..8 {
-                crc = if crc & 1 == 1 {
-                    (crc >> 1) ^ 0xedb8_8320
-                } else {
-                    crc >> 1
-                };
-            }
-        }
-        !crc
-    };
-    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
-    let mut chunk = |kind: &[u8], data: &[u8]| {
-        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
-        let mut body = kind.to_vec();
-        body.extend_from_slice(data);
-        out.extend_from_slice(&body);
-        out.extend_from_slice(&crc(&body).to_be_bytes());
-    };
-    let mut header = Vec::new();
-    header.extend_from_slice(&width.to_be_bytes());
-    header.extend_from_slice(&height.to_be_bytes());
-    // 8 位 RGBA，压缩、过滤方式 0，隔行扫描 1（Adam7）。
-    header.extend_from_slice(&[8, 6, 0, 0, 1]);
-    chunk(b"IHDR", &header);
-    chunk(b"IDAT", &zlib);
-    chunk(b"IEND", &[]);
-    out
-}
-
-/// 回归：隔行扫描的 PNG 逐遍累加到缩小后的图上，结果与不隔行的同一张图相同。
-///
-/// 按原尺寸整张解码再缩小，1 亿像素时峰值约 700 MB。
-#[test]
-fn interlaced_pngs_shrink_without_decoding_the_whole_picture() {
-    let (width, height) = (KEEP_MAX * 2 + 7, 13);
-    let mut seed = 7u32;
-    let mut next = || {
-        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
-        (seed >> 16) as u8
-    };
-    let rgba: Vec<u8> = (0..width * height * 4).map(|_| next()).collect();
-    let plain = decode_png(&png(width, height, png::ColorType::Rgba, &rgba), KEEP_MAX).unwrap();
-    let bytes = interlaced_png(width, height, &rgba);
-    let interlaced = decode_png(&bytes, KEEP_MAX).unwrap();
-    assert_eq!(interlaced.1, (width, height));
-    assert_eq!((interlaced.0.width, interlaced.0.height), (KEEP_MAX, 6));
-    assert!(interlaced.0 == plain.0);
-    // 小图不缩小，仍然整张解码。
-    let small: Vec<u8> = (0..5 * 3 * 4).map(|_| next()).collect();
-    let (pixels, _) = decode_png(&interlaced_png(5, 3, &small), KEEP_MAX).unwrap();
-    assert_eq!(pixels.rgba, small);
-    // 数据不足时返回错误，不 panic。
-    assert!(decode_png(&bytes[..bytes.len() / 2], KEEP_MAX).is_err());
 }

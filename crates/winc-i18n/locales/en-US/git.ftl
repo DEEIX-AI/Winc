@@ -342,11 +342,12 @@ git-log-hint-open-diff = Open Diff
 git-log-hint-return = Back
 git-log-hint-file-list = File List
 git-log-hint-exit-compare = Exit Compare
+git-log-hint-exit-multi = Exit Multi-Select
 git-log-hint-click = Click
 git-log-hint-view-commit = View Single Commit
 git-log-hint-double-click = Double-Click
 git-log-hint-cmd-click = { $key }-Click
-git-log-hint-compare = Compare
+git-log-hint-multi-select = Select Multiple
 git-log-hint-go-back = Back
 
 ## Commit times

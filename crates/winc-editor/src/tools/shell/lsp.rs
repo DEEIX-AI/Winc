@@ -12,6 +12,7 @@ use winc_i18n::t;
 use winc_lsp::Server;
 
 mod place;
+mod typescript;
 
 pub use place::{LspPlace, lsp_local_path, lsp_native_path, lsp_path, lsp_uri};
 
@@ -36,6 +37,24 @@ pub struct LspCheck {
     pub version: VersionCheck,
 }
 
+impl LspCheck {
+    /// 解析命令失败时的检查结果，`error` 为失败的原因。
+    fn failed(language: &str, configured: Option<&str>, error: &Error) -> Self {
+        let server =
+            configured.and_then(|command| winc_lsp::server_with_command(language, command));
+        // 设置页的说明行已写出配置的命令，找不到程序时不在提醒中再写一遍。
+        let reason = match (error.kind(), configured) {
+            (ErrorKind::NotFound, Some(_)) => t!("lsp-command-missing").to_owned(),
+            _ => error.to_string(),
+        };
+        Self {
+            program: Err(reason),
+            server,
+            version: VersionCheck::Skipped,
+        }
+    }
+}
+
 /// 运行内置服务器的版本参数（[`Server::version`]）的结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VersionCheck {
@@ -57,60 +76,61 @@ struct Resolved {
     server: Option<&'static Server>,
 }
 
-/// 检查配置的服务器命令能否解析，不访问磁盘，可以在界面线程上调用。
+/// 检查配置的服务器命令能否在项目根目录 `root` 所在的主机上解析，不访问磁盘，可以在界面线程上
+/// 调用。程序的路径按那台主机的写法判断（见 [`LspPlace`]）。
 ///
 /// # Errors
 ///
 /// 命令无法拆分、为空，或以相对路径指定程序时返回原因，按当前界面语言写出。
-pub fn validate_lsp_command(configured: &str) -> Result<(), String> {
-    split_command(configured)
+pub fn validate_lsp_command(configured: &str, root: &Path) -> Result<(), String> {
+    let place = LspPlace::of(root);
+    // 发行版和远端主机的主目录要等待查询，检查写法时保留 `~/`，按那台主机上的绝对路径接受。
+    let home = match place {
+        LspPlace::Local => local_home(),
+        _ => None,
+    };
+    split_command(configured, &place, home.as_deref())
         .map(drop)
         .map_err(|error| error.to_string())
 }
 
-/// 将配置的命令拆分为程序名和参数，并拒绝相对路径：相对路径会解析到各个项目自带的程序。
-fn split_command(configured: &str) -> std::io::Result<(String, Vec<String>)> {
-    split_for_host(configured, None)
+/// 返回本机用户的主目录，用于展开本机命令中的 `~/`。
+fn local_home() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from)
 }
 
-fn split_for_host(
+/// 将配置的命令拆分为程序名和参数，参数开头的 `~/` 替换为 `home`（为 `None` 时保留）。
+///
+/// 程序按服务器所在的主机 `place` 的写法换算（见 [`LspPlace::program_name`]），并拒绝相对路径：
+/// 相对路径会解析到各个项目自带的程序。
+fn split_command(
     configured: &str,
-    remote_windows: Option<bool>,
+    place: &LspPlace,
+    home: Option<&Path>,
 ) -> std::io::Result<(String, Vec<String>)> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let args =
-        crate::tools::format::command::split(configured, home.as_deref()).map_err(|error| {
-            Error::new(
-                ErrorKind::InvalidInput,
-                t!("lsp-command-invalid", error = error.as_str()),
-            )
-        })?;
+    let args = crate::tools::format::command::split(configured, home).map_err(|error| {
+        Error::new(
+            ErrorKind::InvalidInput,
+            t!("lsp-command-invalid", error = error.as_str()),
+        )
+    })?;
     let mut args = args.into_iter();
     let name = (args.next())
         .filter(|name| !name.is_empty())
         .ok_or_else(|| Error::new(ErrorKind::InvalidInput, t!("lsp-command-empty")))?;
-    let windows = remote_windows.unwrap_or(cfg!(windows));
-    let absolute = match remote_windows {
-        Some(true) => {
-            winc_backend::host_path::from_windows_text(&name).is_some() || name.starts_with('/')
-        }
-        Some(false) => name.starts_with('/'),
-        None => Path::new(&name).is_absolute(),
-    };
-    if names_a_path(&name, windows) && !absolute {
-        return Err(Error::new(
-            ErrorKind::InvalidInput,
-            t!("lsp-command-relative"),
-        ));
-    }
+    let name = place
+        .program_name(name)
+        .ok_or_else(|| Error::new(ErrorKind::InvalidInput, t!("lsp-command-relative")))?;
     Ok((name, args.collect()))
 }
 
 impl Shell {
     /// 在后台准备语言服务器的命令，使用格式化工具的命令语法和登录环境。
     ///
-    /// 未指定命令时，按语言的内置顺序在 `PATH` 中查找参与自动选择的服务器。指定的命令须是绝对
-    /// 路径或 `PATH` 中的程序名：相对路径会解析到各个项目自带的可执行文件。
+    /// 未指定命令时，按语言的内置顺序在 `PATH` 中查找参与自动选择的服务器。
+    /// typescript-language-server 要加载的 TypeScript 没有 `tsserver.js` 时改用 TypeScript 7 的
+    /// 服务器。指定的命令须是绝对路径或 `PATH` 中的程序名：相对路径会解析到各个项目自带的可执行
+    /// 文件。
     ///
     /// # Errors
     ///
@@ -121,36 +141,46 @@ impl Shell {
         root: &Path,
         configured: Option<&str>,
     ) -> std::io::Result<Command> {
+        self.lsp_command_skipping(language, root, configured, &[])
+    }
+
+    /// 同 [`Shell::lsp_command`]，自动选择时不选 `failed` 中的程序（此前启动失败的），改选后面的
+    /// 候选；没有别的候选时仍选它们，让失败的原因保持可见。配置的命令不受影响。
+    ///
+    /// # Errors
+    ///
+    /// 同 [`Shell::lsp_command`]。
+    pub fn lsp_command_skipping(
+        &self,
+        language: &str,
+        root: &Path,
+        configured: Option<&str>,
+        failed: &[PathBuf],
+    ) -> std::io::Result<Command> {
         if !root.is_absolute() || winc_backend::is_remote(root) {
             return Err(Error::new(ErrorKind::InvalidInput, t!("lsp-unavailable")));
         }
-        let resolved = self.resolve_lsp(language, configured, false)?;
+        let resolved = self.resolve_lsp(language, root, configured, failed, false)?;
         let mut command = self.command(&resolved.program);
         command.args(resolved.args);
         Ok(command)
     }
 
-    /// 检查 `language` 的服务器命令能否运行：解析方式与 [`Shell::lsp_command`] 相同，内置服务器
-    /// 另外运行其版本参数，配置的其他命令只检查程序是否存在。
+    /// 检查项目根目录 `root` 所在主机上 `language` 的服务器命令能否运行。
     ///
-    /// 版本查询在临时目录中运行，不读取项目中的工具链设置，最多等待 10 秒（`VERSION_TIMEOUT`），
-    /// 超时后终止整个进程组。会访问磁盘并等待进程结束，应在后台线程调用。
-    pub fn check_lsp(&self, language: &str, configured: Option<&str>) -> LspCheck {
-        let resolved = match self.resolve_lsp(language, configured, false) {
+    /// 本机的解析方式与 [`Shell::lsp_command`] 相同，内置服务器另外运行其版本参数，配置的其他
+    /// 命令只检查程序是否存在。版本查询在临时目录中运行，不读取项目中的工具链设置，最多等待 10 秒
+    /// （`VERSION_TIMEOUT`），超时后终止整个进程组。发行版和远端主机见 [`LspPlace`]，在那台主机
+    /// 上查找程序，不查询版本。会访问磁盘并等待进程结束或远端应答，应在后台线程调用。
+    pub fn check_lsp(&self, language: &str, root: &Path, configured: Option<&str>) -> LspCheck {
+        let place = LspPlace::of(root);
+        if place != LspPlace::Local {
+            return place::check_at(&place, root, language, configured);
+        }
+        let resolved = match self.resolve_lsp(language, root, configured, &[], false) {
             Ok(resolved) => resolved,
             Err(error) => {
-                let server =
-                    configured.and_then(|command| winc_lsp::server_with_command(language, command));
-                // 设置页的说明行已写出配置的命令，找不到程序时不在提醒中再写一遍。
-                let reason = match (error.kind(), configured) {
-                    (ErrorKind::NotFound, Some(_)) => t!("lsp-command-missing").to_owned(),
-                    _ => error.to_string(),
-                };
-                return LspCheck {
-                    program: Err(reason),
-                    server,
-                    version: VersionCheck::Skipped,
-                };
+                return LspCheck::failed(language, configured, &error);
             }
         };
         let version = match resolved.server.and_then(|server| server.version) {
@@ -164,30 +194,23 @@ impl Shell {
         }
     }
 
-    /// 解析 `language` 的服务器命令：`configured` 为配置的命令，`None` 时按内置顺序查找参与自动
-    /// 选择的服务器。
+    /// 解析根目录为 `root` 的 `language` 服务器命令：`configured` 为配置的命令，`None` 时按内置
+    /// 顺序查找参与自动选择的服务器（见 [`Shell::resolve_auto`]）。
     ///
     /// 会在 `PATH` 中查找程序，应在后台线程调用。
     fn resolve_lsp(
         &self,
         language: &str,
+        root: &Path,
         configured: Option<&str>,
+        failed: &[PathBuf],
         plugin: bool,
     ) -> std::io::Result<Resolved> {
         let Some(configured) = configured else {
-            return (winc_lsp::auto_servers(language))
-                .find_map(|server| {
-                    let program = self.find(server.name)?;
-                    let args = server.args.iter().map(|&arg| arg.to_owned()).collect();
-                    Some(Resolved {
-                        program,
-                        args,
-                        server: Some(server),
-                    })
-                })
-                .ok_or_else(|| Error::new(ErrorKind::NotFound, t!("lsp-missing")));
+            return self.resolve_auto(language, root, failed);
         };
-        let (mut name, args) = split_command(configured)?;
+        let (mut name, args) =
+            split_command(configured, &LspPlace::Local, local_home().as_deref())?;
         if plugin && cfg!(windows) {
             name = winc_config::plugin::windows_program(&name).into_owned();
         }
@@ -209,6 +232,57 @@ impl Shell {
             program,
             args,
             server: winc_lsp::server_with_command(language, configured),
+        })
+    }
+
+    /// 按内置顺序选取根目录为 `root` 的 `language` 服务器：第一个已安装、参与自动选择且能够使用的。
+    ///
+    /// typescript-language-server 找不到 `tsserver.js`（TypeScript 7 不再提供）时跳过。没有可用的
+    /// 服务器时改用 TypeScript 7 的原生服务器（[`winc_lsp::TYPESCRIPT_NATIVE`]），只适用于它支持的
+    /// 语言，也只接受确认属于 TypeScript 7 的程序。`failed` 中的程序（此前启动失败的）排在其他
+    /// 候选之后，只在没有别的候选时选用。
+    ///
+    /// # Errors
+    ///
+    /// 都找不到时返回 [`ErrorKind::NotFound`]。跳过了 typescript-language-server 且没有原生服务器
+    /// 时返回 [`ErrorKind::Unsupported`]，说明 TypeScript 7 没有 `tsserver.js` 及解决办法。
+    fn resolve_auto(
+        &self,
+        language: &str,
+        root: &Path,
+        failed: &[PathBuf],
+    ) -> std::io::Result<Resolved> {
+        let resolved = |program, server: &'static Server| Resolved {
+            program,
+            args: server.args.iter().map(|&arg| arg.to_owned()).collect(),
+            server: Some(server),
+        };
+        let (mut skipped, mut first_failed) = (false, None);
+        let found = winc_lsp::auto_servers(language).find_map(|server| {
+            let program = self.find(server.name)?;
+            if server.name == winc_lsp::TYPESCRIPT_SERVER
+                && !typescript::tsserver_usable(root, &program)
+            {
+                skipped = true;
+                return None;
+            }
+            let candidate = resolved(program, server);
+            if failed.contains(&candidate.program) {
+                first_failed.get_or_insert(candidate);
+                return None;
+            }
+            Some(candidate)
+        });
+        if let Some(found) = found {
+            return Ok(found);
+        }
+        let native = winc_lsp::servers_for(language)
+            .find(|server| server.name == winc_lsp::TYPESCRIPT_NATIVE)
+            .and_then(|server| Some(resolved(typescript::native_program(self, root)?, server)))
+            .filter(|native| !failed.contains(&native.program));
+        native.or(first_failed).ok_or_else(|| match skipped {
+            true => Error::new(ErrorKind::Unsupported, t!("lsp-typescript-no-tsserver")),
+            false => Error::new(ErrorKind::NotFound, t!("lsp-missing")),
         })
     }
 

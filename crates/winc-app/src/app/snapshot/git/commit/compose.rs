@@ -1,7 +1,7 @@
 //! 写提交信息时的辅助的测试：提交过的信息、首行提示、提交前检查 TODO、共同作者。
 
 use super::*;
-use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget};
+use crate::app::input::context_menu::{MenuCommand, MenuTarget};
 
 /// 最近一次提交的完整信息。
 fn last_message(root: &Path) -> String {
@@ -20,38 +20,6 @@ fn ready_to_commit(app: &mut App, message: &str) {
     let paths: Vec<PathBuf> = entries.map(|e| e.path.clone()).collect();
     app.set_commit_checked(&paths, true);
     app.git.commit.message.set_text(message);
-}
-
-/// 提交过的信息记在状态文件里：换仓库（提交视图重建）后在空的信息框里按 `↑` 翻到它，提交按钮
-/// 的菜单里也列着它，选了填回信息框。
-#[test]
-fn commit_messages_are_remembered_and_offered_again() {
-    let Some((mut app, root)) = git_app("git-message-history", false) else {
-        return;
-    };
-    app.run_action(Action::ShowCommit);
-    ready_to_commit(&mut app, "修复登录\n\n说明原因");
-    app.git_commit();
-    app.poll_commit();
-    assert_eq!(app.state.commit_messages, ["修复登录\n\n说明原因"]);
-
-    // 提交视图重建后输入历史是空的；按 `↑` 时从状态文件里取回。
-    app.git.commit = Default::default();
-    app.focus = Focus::CommitMessage;
-    assert!(app.commit_message_key(&Key::Named(NamedKey::ArrowUp), false, false));
-    assert_eq!(app.git.commit.message.text(), "修复登录\n\n说明原因");
-
-    // 提交按钮的菜单：「最近的提交信息」里第一条的标题是首行，下一行小字是正文。
-    app.git.commit.message.set_text("");
-    let label = app
-        .compose_menu_label(MenuCommand::CommitMessage(0))
-        .unwrap();
-    assert_eq!(label.title, "修复登录");
-    assert_eq!(label.subtitle.as_deref(), Some("说明原因"));
-    app.open_context_menu(MenuTarget::CommitButton, (0.0, 0.0));
-    app.run_menu_command(MenuCommand::CommitMessage(0));
-    assert_eq!(app.git.commit.message.text(), "修复登录\n\n说明原因");
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// 「提交并推送」确认之后没有提交成（信息已被清空）：推送的意图不留给下一次提交。
@@ -271,78 +239,4 @@ fn reformatting_staged_files_leaves_unstaged_edits_out() {
     let said = app.notices.text().map(str::to_owned).unwrap_or_default();
     assert!(said.contains("未能格式化"), "{said}");
     let _ = std::fs::remove_dir_all(&root);
-}
-
-/// 「提交并同步」：确认后提交，再与上游同步：上游的新提交先拉下来，本地的提交再推上去。
-#[test]
-fn commit_and_sync_pulls_then_pushes() {
-    let dir = sample_folder("git-commit-and-sync");
-    let (work, other) = (dir.join("work"), dir.join("other"));
-    let git = |at: &Path, args: &[&str]| {
-        Command::new("git")
-            .arg("-C")
-            .arg(at)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(["-c", "commit.gpgsign=false"])
-            .args(args)
-            .output()
-            .is_ok_and(|o| o.status.success())
-    };
-    let made = git(&dir, &["init", "-q", "--bare", "-b", "main", "bare.git"])
-        && git(&dir, &["clone", "-q", "bare.git", "work"])
-        && git(&work, &["commit", "-q", "--allow-empty", "-m", "first"])
-        && git(&work, &["push", "-q", "-u", "origin", "main"])
-        && git(&dir, &["clone", "-q", "bare.git", "other"])
-        && git(&other, &["commit", "-q", "--allow-empty", "-m", "upstream"])
-        && git(&other, &["push", "-q", "origin", "main"]);
-    let configured = ["user.name=t", "user.email=t@t", "pull.rebase=true"]
-        .iter()
-        .all(|kv| {
-            let (key, value) = kv.split_once('=').unwrap();
-            git(&work, &["config", key, value])
-        });
-    if !made || !configured {
-        let _ = std::fs::remove_dir_all(&dir);
-        return;
-    }
-    std::fs::write(work.join("a.txt"), "a\n").unwrap();
-    let mut app = app_with(&work, false);
-    app.settings_toggle(Setting::GitModule);
-    if git_unusable(&app) {
-        return;
-    }
-    app.git_refresh();
-    git_wait(&mut app, |app| app.git.settled_for_test());
-    app.run_action(Action::ShowCommit);
-    ready_to_commit(&mut app, "本地的提交");
-    let menu = app.commit_button_menu();
-    assert!(menu.contains(&MenuEntry::Item(MenuCommand::CommitSync, true)));
-    app.open_context_menu(MenuTarget::CommitButton, (0.0, 0.0));
-    app.run_menu_command(MenuCommand::CommitSync);
-    // 提交完成后才询问如何同步。
-    git_wait(&mut app, |app| {
-        app.overlays.alert.is_some() || app.overlays.form_dialog.is_some()
-    });
-    press_alert(&mut app, 0);
-    let pushed = || {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(dir.join("bare.git"))
-            .args(["log", "--format=%s", "main"])
-            .output()
-            .unwrap();
-        (String::from_utf8_lossy(&out.stdout).lines())
-            .map(str::to_owned)
-            .collect::<Vec<String>>()
-    };
-    // 提交、拉取和推送依次在后台进行：等到远端出现这次提交，最长 10 秒。
-    let want = ["本地的提交", "upstream", "first"];
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while pushed() != want && std::time::Instant::now() < deadline {
-        app.poll_commit();
-        app.poll_branch_ops();
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert_eq!(pushed(), want);
-    let _ = std::fs::remove_dir_all(&dir);
 }

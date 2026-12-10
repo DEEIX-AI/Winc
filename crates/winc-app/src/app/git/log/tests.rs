@@ -2,10 +2,6 @@
 
 use super::*;
 
-/// 日志标签的标题，测试中与 [`log_title`] 在默认语言下的结果比较。
-#[cfg(unix)]
-pub(crate) const LOG_TITLE: &str = "Git 日志";
-
 #[test]
 fn local_text_converts_with_the_offset() {
     let at = naive_seconds("2026-10-26 14:32").unwrap() - 8 * 3600;

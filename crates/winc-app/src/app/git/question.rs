@@ -570,7 +570,7 @@ impl App {
         };
         self.editor.show_output(t!("git-output-title"), &shown);
         self.git.output_shown = written;
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.relayout();
         self.ensure_caret_visible();
         self.request_redraw();

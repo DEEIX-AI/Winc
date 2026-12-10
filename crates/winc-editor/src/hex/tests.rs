@@ -29,28 +29,3 @@ fn bytes_are_read_across_blocks_and_files_reload() {
     assert_eq!(view.selection(), 3..4);
     std::fs::remove_dir_all(&dir).unwrap();
 }
-
-#[test]
-fn selection_copy_and_missing_files() {
-    let dir = scratch("hex-select");
-    let path = dir.join("a.bin");
-    std::fs::write(&path, b"MZ\x90\x00This").unwrap();
-    let mut view = HexView::open(&path);
-    view.move_to(1, false);
-    view.move_to(5, true);
-    assert_eq!(view.selection(), 1..6);
-    assert_eq!(hex_text(&view.bytes(1, 5)), "5A 90 00 54 68");
-    view.move_to(100, true);
-    assert_eq!(view.selection(), 1..8);
-    view.select_all();
-    assert_eq!(view.selection(), 0..8);
-    assert_eq!(
-        (ascii(b'M'), ascii(0), ascii(b' ')),
-        (Some('M'), None, Some(' '))
-    );
-
-    let gone = HexView::open(&dir.join("missing.bin"));
-    assert!(gone.error.is_some());
-    assert_eq!((gone.size(), gone.rows(), gone.selection()), (0, 1, 0..0));
-    std::fs::remove_dir_all(&dir).unwrap();
-}

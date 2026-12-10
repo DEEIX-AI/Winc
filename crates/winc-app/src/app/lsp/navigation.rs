@@ -1,4 +1,4 @@
-//! 在诊断之间跳转，以及转到定义、查找引用的协议结果。
+//! 在诊断之间跳转，以及转到定义、转到实现、查找引用的协议结果。
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -54,6 +54,8 @@ impl App {
 pub(super) enum Goal {
     /// 转到定义。
     Definition,
+    /// 转到实现：只以服务器的结果为准，没有结果时提示，不回退到文本查找。
+    Implementation,
     /// 查找引用（`⇧F12`）。
     References,
     /// 光标原本就在定义上时转到定义：列出用法，没有用法时提示，不回退到文本查找。
@@ -82,7 +84,21 @@ impl App {
         })
     }
 
-    /// 按 `goal` 向服务器查询光标处名字的定义或引用，返回是否已发出请求。
+    /// 转到光标处符号的实现。只由语言服务器查找，同名但无关的文本不算实现。
+    pub(in crate::app) fn go_to_implementation(&mut self) {
+        if !self.lsp_implementation_available() {
+            self.hint_at_name(t!("editor-implementation-unavailable"));
+        } else if !self.lsp_request_places(Goal::Implementation) {
+            self.hint_at_name(t!("editor-definition-no-name"));
+        }
+    }
+
+    /// 当前文档是否关联了支持查找实现的已就绪服务器。
+    pub(in crate::app) fn lsp_implementation_available(&self) -> bool {
+        self.lsp_any(|caps| caps.implementation)
+    }
+
+    /// 按 `goal` 向服务器查询光标处名字的定义、实现或引用，返回是否已发出请求。
     fn lsp_request_places(&mut self, goal: Goal) -> bool {
         use features::Feature;
 
@@ -109,6 +125,9 @@ impl App {
                 Goal::Definition if caps.definition => {
                     Some(winc_lsp::Request::Definition(position))
                 }
+                Goal::Implementation if caps.implementation => {
+                    Some(winc_lsp::Request::Implementation(position))
+                }
                 _ => None,
             }
         })
@@ -117,7 +136,7 @@ impl App {
     /// 处理服务器报告的位置：只有一处时直接跳转，多处时列出供选择。
     ///
     /// 定义只指向光标所在的名字时改为查询用法。查询失败或没有结果时，定义和引用回退到文本查找；
-    /// 从定义上发起的用法查询以服务器为准，只提示没有用法。
+    /// 实现和从定义上发起的用法查询以服务器为准，只提示没有结果。
     pub(super) fn lsp_navigation_result(
         &mut self,
         goal: Goal,
@@ -129,7 +148,11 @@ impl App {
 
         self.lsp.previews = None;
         let mut locations = match result {
-            Ok(Response::Definition(locations) | Response::References(locations)) => locations,
+            Ok(
+                Response::Definition(locations)
+                | Response::Implementation(locations)
+                | Response::References(locations),
+            ) => locations,
             _ => Vec::new(),
         };
         // 服务器可能重复报告同一位置，列表中只保留首次出现的一项。
@@ -154,11 +177,16 @@ impl App {
             (Goal::Usages, []) => {
                 return self.hint_at_name(t!("editor-usages-not-found", name = name.as_str()));
             }
+            (Goal::Implementation, []) => {
+                let hint = t!("editor-implementation-not-found", name = name.as_str());
+                return self.hint_at_name(hint);
+            }
             (_, [only]) => return self.open_place(only, &name),
             _ => {}
         }
         let kind = match goal {
             Goal::Definition => PlacesKind::Definitions,
+            Goal::Implementation => PlacesKind::Implementations,
             Goal::References | Goal::Usages => PlacesKind::Usages,
         };
         if items.iter().all(|place| place.col.is_some()) {
@@ -210,7 +238,7 @@ impl App {
     /// 列出协议导航的多处结果。
     ///
     /// 用法按当前文件在前、其余按路径和行号排列，同一行的几处合并成一项；合并后只剩一处时直接
-    /// 跳转。定义保持服务器给出的顺序。
+    /// 跳转。定义和实现保持服务器给出的顺序。
     fn list_lsp_places(&mut self, kind: PlacesKind, name: String, mut items: Vec<Place>) {
         if kind == PlacesKind::Usages {
             let from = self.editor.active().and_then(|doc| doc.path.clone());

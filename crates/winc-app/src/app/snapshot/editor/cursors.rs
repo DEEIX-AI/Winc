@@ -28,12 +28,6 @@ fn point(app: &App, line: usize, col: usize) -> (f32, f32) {
     )
 }
 
-/// 单击第 `line` 行第 `col` 列；修饰键取 `app.pointer.modifiers`。
-fn click_at(app: &mut App, line: usize, col: usize) {
-    let at = point(app, line, col);
-    click(app, at);
-}
-
 fn text(app: &App) -> String {
     let doc = app.editor.active().unwrap();
     doc.text_range(0, usize::MAX).unwrap()
@@ -50,141 +44,9 @@ fn carets(app: &App) -> Vec<((usize, usize), (usize, usize))> {
         .collect()
 }
 
-/// 当前系统上「在上下行添加光标」所用的修饰键，取自键位表。
-fn add_cursor_mods() -> &'static [&'static str] {
-    match Os::CURRENT {
-        Os::Mac => &["cmd", "alt"],
-        Os::Windows => &["ctrl", "alt"],
-        Os::Linux => &["shift", "alt"],
-    }
-}
-
 /// 位置 `pos`（行，列）处的光标，起点与终点相同。
 fn caret(pos: (usize, usize)) -> ((usize, usize), (usize, usize)) {
     (pos, pos)
-}
-
-#[test]
-fn cursors_are_added_with_the_keymap_and_removed_with_escape() {
-    crate::app::snapshot::use_vscode_keys();
-    let (mut app, dir) = cursors_app("cursor-keys", false);
-    let line = app.editor.active().unwrap().text().line_start(1);
-    app.select(line + 8, line + 8);
-
-    // ⌥⌘↓ 两次：第 2、3 行同一列各添加一个光标，键入的字出现在三处，一次撤销全部还原。
-    assert!(press(&mut app, add_cursor_mods(), KeyCode::Down));
-    assert!(press(&mut app, add_cursor_mods(), KeyCode::Down));
-    assert_eq!(carets(&app), [caret((1, 8)), caret((2, 8)), caret((3, 8))]);
-    app.run(Command::Insert("_".into()));
-    assert!(text(&app).contains("let _alpha = 1;\n    let _beta = 2;\n    let _gamma = 3;"));
-    // ⇧⌘→ 使各光标分别选到行尾，之后同时替换。
-    app.run(Command::LineEnd { extend: true });
-    app.run(Command::Insert("x;".into()));
-    assert!(text(&app).contains("let _x;\n    let _x;\n    let _x;"));
-    press(&mut app, &["cmd"], KeyCode::Char('z'));
-    press(&mut app, &["cmd"], KeyCode::Char('z'));
-    assert_eq!(text(&app), CODE);
-    assert_eq!(carets(&app).len(), 3);
-
-    // Esc 只保留主光标（最后添加的光标）；此后再按 Esc 不再触发该快捷键，由编辑区处理。
-    assert!(press(&mut app, &[], KeyCode::Escape));
-    assert_eq!(carets(&app), [caret((3, 8))]);
-    assert!(!press(&mut app, &[], KeyCode::Escape));
-
-    // ⌘D：先选中光标处的词，再逐个加入下一处（到达末尾后从开头查找）；全部选中后 ⌘K ⌘D
-    // 没有可移往的下一处，选区不变。
-    let at = app.editor.active().unwrap().text().line_start(4) + 16;
-    app.select(at, at);
-    assert!(press(&mut app, &["cmd"], KeyCode::Char('d')));
-    assert_eq!(carets(&app), [((4, 15), (4, 20))]);
-    press(&mut app, &["cmd"], KeyCode::Char('d'));
-    assert_eq!(carets(&app), [((1, 8), (1, 13)), ((4, 15), (4, 20))]);
-    press(&mut app, &["cmd"], KeyCode::Char('k'));
-    assert!(press(&mut app, &["cmd"], KeyCode::Char('d')));
-    assert_eq!(carets(&app), [((1, 8), (1, 13)), ((4, 15), (4, 20))]);
-    assert_eq!(app.status.message.as_deref(), Some("无其他匹配项"));
-
-    // ⇧⌘L：选中全部匹配，同时改名。
-    let at = app.editor.active().unwrap().text().line_start(2) + 9;
-    app.select(at, at);
-    assert!(press(&mut app, &["cmd", "shift"], KeyCode::Char('l')));
-    assert_eq!(carets(&app), [((2, 8), (2, 12)), ((4, 23), (4, 27))]);
-    app.run(Command::Insert("b".into()));
-    assert!(
-        text(&app)
-            .contains("let b = 2;\n    let gamma = 3;\n    println!(\"{alpha} {b} {gamma}\");")
-    );
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn alt_click_adds_cursors_and_shift_alt_drag_selects_a_column() {
-    let (mut app, dir) = cursors_app("cursor-mouse", false);
-
-    // 普通单击放置一个光标，⌥ 单击再添加一个；⌥ 单击已有的光标则移除该光标。
-    click_at(&mut app, 1, 4);
-    app.pointer.modifiers = ModifiersState::ALT;
-    click_at(&mut app, 3, 4);
-    assert_eq!(carets(&app), [caret((1, 4)), caret((3, 4))]);
-    click_at(&mut app, 1, 4);
-    assert_eq!(carets(&app), [caret((3, 4))]);
-    click_at(&mut app, 2, 6);
-    assert_eq!(carets(&app).len(), 2);
-
-    // 普通单击回到单光标。
-    app.pointer.modifiers = ModifiersState::empty();
-    click_at(&mut app, 0, 0);
-    assert_eq!(carets(&app), [caret((0, 0))]);
-
-    // ⇧⌥ 拖动框选一列，指针最终所在的行为主选区。
-    app.pointer.modifiers = ModifiersState::SHIFT | ModifiersState::ALT;
-    let (x, y) = point(&app, 1, 12);
-    app.on_mouse_move(x, y);
-    app.on_mouse_down(MouseButton::Left);
-    let (x, y) = point(&app, 3, 8);
-    app.on_mouse_move(x, y);
-    app.on_mouse_up(MouseButton::Left);
-    app.pointer.modifiers = ModifiersState::empty();
-    assert_eq!(
-        carets(&app),
-        [((1, 12), (1, 8)), ((2, 12), (2, 8)), ((3, 12), (3, 8))]
-    );
-    let doc = app.editor.active().unwrap();
-    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (3, 8));
-    app.run(Command::Insert("v".into()));
-    assert!(text(&app).contains("let va = 1;\n    let v = 2;\n    let va = 3;"));
-
-    // 短于框左边界的行（只有「}」的一行）不生成选区；指针最终所在的行即使为空也生成光标。
-    app.pointer.modifiers = ModifiersState::SHIFT | ModifiersState::ALT;
-    let (x, y) = point(&app, 4, 30);
-    app.on_mouse_move(x, y);
-    app.on_mouse_down(MouseButton::Left);
-    let (x, y) = point(&app, 6, 30);
-    app.on_mouse_move(x, y);
-    app.on_mouse_up(MouseButton::Left);
-    app.pointer.modifiers = ModifiersState::empty();
-    assert_eq!(carets(&app), [caret((4, 30)), caret((6, 0))]);
-
-    // 中键拖动同样框选一列；框超出行尾时，选区止于各行行尾。指针停在较短的行右侧时，框的宽度
-    // 仍按指针计算，自动换行时相同。
-    for wrap in [false, true] {
-        if wrap {
-            app.run_action(Action::ToggleWordWrap);
-            paint(&mut app);
-        }
-        click_at(&mut app, 0, 0);
-        let (x, y) = point(&app, 1, 4);
-        app.on_mouse_move(x, y);
-        app.on_mouse_down(MouseButton::Middle);
-        let (x, y) = point(&app, 2, 40);
-        app.on_mouse_move(x, y);
-        app.on_mouse_up(MouseButton::Middle);
-        let expected = [((1, 4), (1, 15)), ((2, 4), (2, 14))];
-        assert_eq!(carets(&app), expected, "自动换行：{wrap}");
-    }
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

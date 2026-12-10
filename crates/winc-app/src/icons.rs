@@ -265,14 +265,40 @@ fn grid(extent: f32) -> f32 {
 
 /// 返回笔画 `parts`（以网格的格为单位）在屏幕上的笔画：网格中心在 `(cx, cy)`，网格边长为
 /// `size` 逻辑像素，绕中心顺时针转过 `angle` 弧度。
-fn shape(parts: &[cpui_icons::Shape], (cx, cy): (f32, f32), size: f32, angle: f32) -> Strokes<40> {
-    let unit = size / cpui_icons::GRID;
+///
+/// `icon` 是这些笔画所属的内置图标，未转动时按 [`Icon::placement`] 摆放：网格左上角先落到物理
+/// 像素上，再按笔宽 `width`（逻辑像素）与屏幕缩放 `scale` 微调位置和大小，使横线与竖线落在整数
+/// 物理像素上。转动中的图标和插件自带的图标（`icon` 为 `None`）按原位绘制。
+fn shape(
+    parts: &[cpui_icons::Shape],
+    icon: Option<Icon>,
+    (cx, cy): (f32, f32),
+    size: f32,
+    angle: f32,
+    width: f32,
+    scale: f32,
+) -> Strokes<40> {
+    let (mut unit, mut origin) = (size / cpui_icons::GRID, (cx - size / 2.0, cy - size / 2.0));
+    if let Some(icon) = icon.filter(|_| angle == 0.0) {
+        let place = icon.placement(size * scale, width * scale);
+        // 网格左上角取整到物理像素，微调量以物理像素计。
+        let corner = |v: f32, by: f32| ((v * scale).round() + by) / scale;
+        origin = (
+            corner(origin.0, place.offset.0),
+            corner(origin.1, place.offset.1),
+        );
+        unit = place.side / scale / cpui_icons::GRID;
+    }
     let half = cpui_icons::GRID / 2.0;
     let (sin, cos) = angle.sin_cos();
-    // 屏幕坐标的 `y` 轴向下，该旋转在屏幕上表现为顺时针。
+    // 转动绕图标的中心；屏幕坐标的 `y` 轴向下，该旋转在屏幕上表现为顺时针。
+    let center = (origin.0 + half * unit, origin.1 + half * unit);
     let at = |(x, y): (f32, f32)| {
         let (dx, dy) = ((x - half) * unit, (y - half) * unit);
-        (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos)
+        (
+            center.0 + dx * cos - dy * sin,
+            center.1 + dx * sin + dy * cos,
+        )
     };
     let mut out = Strokes::new();
     for part in parts {
@@ -325,7 +351,16 @@ fn draw_turned(
     color: Color,
     clip: Rect,
 ) {
-    let strokes = shape(&icon.shapes(), center, grid(extent), angle);
+    let parts = icon.shapes();
+    let strokes = shape(
+        &parts,
+        Some(icon),
+        center,
+        grid(extent),
+        angle,
+        width,
+        frame.scale(),
+    );
     frame.stroke(strokes.as_slice(), width, color, clip);
 }
 
@@ -797,9 +832,10 @@ pub fn split_scaled(
 /// 绘制菜单项中的线条图标 `icon`：外形和笔宽与终端图标相同。
 pub fn menu(frame: &mut Frame<'_>, icon: LineIcon, center: (f32, f32), color: Color, clip: Rect) {
     let (center, size) = (frame_center(center), grid(FRAME));
+    let scale = frame.scale();
     let strokes = match icon {
-        LineIcon::Set(icon) => shape(&icon.shapes(), center, size, 0.0),
-        LineIcon::Own(own) => shape(own.shapes(), center, size, 0.0),
+        LineIcon::Set(icon) => shape(&icon.shapes(), Some(icon), center, size, 0.0, STROKE, scale),
+        LineIcon::Own(own) => shape(own.shapes(), None, center, size, 0.0, STROKE, scale),
     };
     frame.stroke(strokes.as_slice(), STROKE, color, clip);
 }
@@ -828,7 +864,7 @@ pub fn bookmark(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip:
     let (w, h, notch) = (7.0, 11.0, 3.0);
     let (x, y) = (cx - w / 2.0, cy - h / 2.0);
     let tail = (w - 2.0) / 2.0;
-    frame.rect_corners(
+    frame.rect_clipped(
         Rect::new(x, y, w, h - notch),
         [1.5, 1.5, 0.0, 0.0],
         color,
@@ -849,7 +885,7 @@ pub fn bookmark(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip:
 pub fn pin(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
     // 实心的图钉，和行号栏的书签一致，因此不用图标集。
     let head = Rect::new(cx - 2.5, cy - 6.0, 5.0, 5.0);
-    frame.rect_corners(head, [1.5, 1.5, 0.0, 0.0], color, clip);
+    frame.rect_clipped(head, [1.5, 1.5, 0.0, 0.0], color, clip);
     frame.rect_clipped(Rect::new(cx - 4.5, cy - 1.0, 9.0, 1.5), 0.75, color, clip);
     frame.rect_clipped(Rect::new(cx - 0.6, cy + 0.5, 1.2, 5.5), 0.6, color, clip);
 }
@@ -869,4 +905,9 @@ pub fn shrink(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rec
 /// 绘制「复制」图标，约 12×12：两张错开叠放的圆角方块，前面一张完整，后面一张只露出左上角。
 pub fn copy(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     draw(frame, Icon::Copy, center, 11.5, STROKE, color, clip);
+}
+
+/// 绘制图标集里的一个图标：外形约 12 逻辑像素见方，中心在 `center`。
+pub fn stroke(frame: &mut Frame<'_>, icon: Icon, center: (f32, f32), color: Color, clip: Rect) {
+    draw(frame, icon, center, 12.0, STROKE, color, clip);
 }

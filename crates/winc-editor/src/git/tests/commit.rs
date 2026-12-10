@@ -80,6 +80,18 @@ fn added_lines_run_no_textconv_program() {
     let _ = remove_repo(&dir);
 }
 
+/// 内容以 `++` 开头的新增行在差异里以 `+++` 开头，与文件头 `+++ b/…` 要区分开。
+#[test]
+fn added_lines_keep_content_that_starts_with_plus_signs() {
+    let diff = "diff --git a/a.c b/a.c\nindex 1..2 100644\n--- a/a.c\n+++ b/a.c\n\
+                @@ -1,0 +2,2 @@\n+++i; // TODO\n+two\n@@ -9 +10 @@\n-old\n+++x\n\
+                diff --git a/b b/b\n--- a/b\n+++ b/b\n@@ -1 +1 @@\n-x\n+y\n";
+    assert_eq!(
+        crate::git::commit::added_in_diff(diff).collect::<Vec<_>>(),
+        ["++i; // TODO", "two", "++x", "y"]
+    );
+}
+
 #[test]
 fn status_keeps_only_the_first_ignored_paths_past_the_limit() {
     let mut output = String::from("# branch.oid (initial)\0# branch.head main\0");

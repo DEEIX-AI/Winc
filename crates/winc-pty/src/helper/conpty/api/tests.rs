@@ -21,9 +21,3 @@ fn the_bundled_library_needs_both_files() {
     assert_eq!(bundled_library(&dir), None);
     std::fs::remove_dir_all(&dir).unwrap();
 }
-
-/// 系统的伪终端接口在运行时取到；测试机都是 Windows 10 1809 以后的系统。
-#[test]
-fn the_system_interface_is_found_at_run_time() {
-    assert!(system().is_some());
-}

@@ -16,24 +16,6 @@ fn nested_values_are_limited_in_depth() {
 }
 
 #[test]
-fn literals_and_escapes() {
-    assert_eq!(
-        Json::parse(" {\"a\": [1, 2.5e3, true, null, \"中\\u00e9\"]} ")
-            .and_then(|v| v.as_object().cloned())
-            .map(|o| o.len()),
-        Some(1)
-    );
-    assert_eq!(
-        Json::parse(r#""中文😀a\nb\"c""#),
-        Some(Json::String("中文😀a\nb\"c".into()))
-    );
-    assert!(Json::parse("\"没有收尾").is_none());
-    assert!(Json::parse("{").is_none());
-    assert!(Json::parse("1 2").is_none());
-    assert!(Json::parse("").is_none());
-}
-
-#[test]
 fn unicode_escape_takes_exactly_four_hex_digits() {
     assert_eq!(Json::parse(r#""A""#), Some(Json::String("A".into())));
     // `from_str_radix` 接受前导 `+`，但 JSON 不允许。

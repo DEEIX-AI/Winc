@@ -407,7 +407,7 @@ impl App {
             Target::Problem { path, line, col } => {
                 self.open_path(&path);
                 if self.editor.active().is_some() {
-                    self.focus = Focus::Editor;
+                    self.set_focus(Focus::Editor);
                     self.when_loaded(move |app| {
                         let byte = col.unwrap_or(1) - 1;
                         let col = (app.editor.active())

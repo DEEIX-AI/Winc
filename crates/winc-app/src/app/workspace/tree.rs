@@ -394,12 +394,13 @@ impl App {
         if self.focus.in_terminal() {
             return;
         }
-        self.focus = match (self.panels.sidebar.visible, self.panels.sidebar.view) {
+        let focus = match (self.panels.sidebar.visible, self.panels.sidebar.view) {
             (true, SidebarView::Files) => Focus::Tree,
             (true, SidebarView::Search) => Focus::GlobalQuery,
             (true, SidebarView::Commit) => self.commit_view_focus(),
             (false, _) => Focus::Editor,
         };
+        self.set_focus(focus);
     }
 
     /// 侧栏中放不下的名称是否用提示框显示，而不是悬停时展开（`ui.expandLongNames`）。
@@ -540,6 +541,9 @@ impl App {
 
     /// 返回文件树顶部最多固定的层数：不超过树高的 40%，也不超过 [`STICKY_MAX`]。
     fn tree_sticky_max(&self) -> usize {
+        if self.config.tree_sticky_scroll == Some(false) {
+            return 0;
+        }
         ((self.layout.tree.h * 0.4 / TREE_ROW).floor() as usize).min(STICKY_MAX)
     }
 
@@ -902,7 +906,7 @@ impl App {
             contents,
             save,
         });
-        self.focus = Focus::Prompt;
+        self.set_focus(Focus::Prompt);
         self.ime.field_preedit.clear();
         if let Some((index, depth)) = self.name_input_row() {
             self.scroll_tree_to_slot(index, depth, false);
@@ -918,10 +922,17 @@ impl App {
         // 焦点不能留在已经不存在的输入框上；跳转条同样使用 `Focus::Prompt`，
         // 跳转条打开时保持焦点不变。
         if self.focus == Focus::Prompt && self.bars.goto_input.is_none() {
-            self.focus = Focus::Tree;
+            self.set_focus(Focus::Tree);
         }
         self.relayout();
         self.request_redraw();
+    }
+
+    /// 焦点是否仍在名字输入框或文件树上。
+    ///
+    /// 名字在后台提交完成时按它判断：焦点已移到别处则保持不变。
+    pub(in crate::app) fn name_input_holds_focus(&self) -> bool {
+        matches!(self.focus, Focus::Prompt | Focus::Tree)
     }
 
     /// 其他输入部件要获得焦点时调用（跳转条、查找条、快速打开、搜索面板、设置）。
@@ -986,7 +997,7 @@ impl App {
     }
 
     /// 新建完成：成功时更新文件树并打开新建的文件，失败时恢复输入行并显示原因。
-    fn entry_created(
+    pub(in crate::app) fn entry_created(
         &mut self,
         mut entry: NameInput,
         input: &str,
@@ -1001,11 +1012,15 @@ impl App {
                     }
                 }
 
-                self.focus = if entry.kind == EntryKind::Dir {
-                    Focus::Tree
-                } else {
-                    Focus::Editor
-                };
+                // 提交期间焦点已移到别处时保持不变。
+                if self.name_input_holds_focus() {
+                    let focus = if entry.kind == EntryKind::Dir {
+                        Focus::Tree
+                    } else {
+                        Focus::Editor
+                    };
+                    self.set_focus(focus);
+                }
 
                 if let Some(id) = entry.save {
                     // 新建的空文件由文档的内容写入：新建时已确认名字没有被占用。
@@ -1027,10 +1042,12 @@ impl App {
                     .map(|first| entry.dir.join(first));
                 self.picker_touched(top.into_iter().collect());
             }
+            // 焦点已移到别处：放弃这次输入，只提示原因。
+            Err(e) if !self.name_input_holds_focus() => self.flash(e.to_string()),
             Err(e) => {
                 entry.error = Some(e.to_string());
                 self.panels.name_input = Some(entry);
-                self.focus = Focus::Prompt;
+                self.set_focus(Focus::Prompt);
             }
         }
 

@@ -192,7 +192,13 @@ impl App {
                     self.request_close(request);
                 }
             }
-            None => self.open_folder_now(&target),
+            // 没有打开目录时启动、尚未输入过内容的终端由该目录的终端替换，用过的保留。
+            None => {
+                if self.terminals_untouched() {
+                    self.close_all_terminal_tabs();
+                }
+                self.open_folder_now(&target);
+            }
         }
     }
 
@@ -250,11 +256,12 @@ impl App {
             self.update_state(move |state| state.rename_folder(&real, &root));
         }
         self.folder_opened();
-        self.focus = match self.panels.sidebar.view {
+        let focus = match self.panels.sidebar.view {
             SidebarView::Files => Focus::Tree,
             SidebarView::Search => Focus::GlobalQuery,
             SidebarView::Commit => self.commit_view_focus(),
         };
+        self.set_focus(focus);
 
         let Some(root) = self.editor.root().map(Path::to_path_buf) else {
             return;
@@ -335,13 +342,13 @@ impl App {
         {
             self.set_sidebar(false);
             if self.focus_in_sidebar() {
-                self.focus = Focus::Editor;
+                self.set_focus(Focus::Editor);
             }
         }
         // 当前标签在后台读取：上次的当前标签可能是很大的文件或在很慢的磁盘上。
         self.load_active_in_background();
         if self.editor.active.is_some() {
-            self.focus = Focus::Editor;
+            self.set_focus(Focus::Editor);
             self.note_recent_file();
         }
         self.switch_terminal(session.as_ref().and_then(|s| s.terminal.as_ref()));
@@ -401,7 +408,7 @@ impl App {
         self.reset_folder_views();
         self.watch_folder();
         self.set_sidebar(false);
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.set_window_title(crate::layout::PRODUCT_NAME);
         self.relayout();
         self.request_redraw();
@@ -442,8 +449,11 @@ impl App {
         self.jumps.navigation.clear();
     }
 
-    /// 把当前项目（见 [`App::session_key`]）移到最近列表的最前面并立即写入状态文件，避免进程
-    /// 异常中止后丢失。
+    /// 把当前项目（见 [`App::session_key`]）记为上次的目录，移到最近列表的最前面，并立即写入
+    /// 状态文件，避免进程异常中止后丢失。
+    ///
+    /// 设置中停用了记录最近打开的目录（`editor.recordRecentFolders`）时不动最近列表，上次的
+    /// 目录和现场仍然记下，启动时仍能恢复。
     pub(crate) fn remember_workspace(&mut self) {
         let Some(root) = self.session_key() else {
             return;
@@ -452,8 +462,11 @@ impl App {
         // 退出时会再记录一次；此处先设置 `last`，使进程异常中止后下次启动仍能回到该目录，
         // 并找回未保存的内容。还没有现场的目录先记一个空现场：`last` 只认有现场的目录。
         let time = super::recent::recent_time();
+        let recent = self.config.record_recent_folders != Some(false);
         self.update_state(move |state| {
-            state.remember_recent_folder(&root, time);
+            if recent {
+                state.remember_recent_folder(&root, time);
+            }
             if state.session_for(&root).is_none() {
                 state.set_session(Session {
                     folder: root.clone(),
@@ -510,7 +523,7 @@ impl App {
 
     /// 退出前调用：记录当前目录的现场，以及下次启动时要打开的目录。
     ///
-    /// 没有打开目录（例如 macOS 上先关闭了窗口），或设置中关掉了「恢复上次的窗口」时，
+    /// 没有打开目录（例如 macOS 上先关闭了窗口），或设置中关掉了「恢复上次的会话」时，
     /// 下次启动显示开始页；只是 `last` 指向的目录正开在另一个窗口里时不清，那是它记下的。
     /// 目录的现场仍然记下，以后打开它时恢复标签和未保存的内容。
     pub(in crate::app) fn save_session(&mut self) {

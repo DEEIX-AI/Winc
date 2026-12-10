@@ -62,11 +62,11 @@ impl App {
                 }
             }
             MenuTarget::LogCommit(oid) => self.run_log_commit_command(command, &oid, true),
-            MenuTarget::LogCommits(oids) => {
-                if command == MenuCommand::LogSquashCommits {
-                    self.start_squash_commits(oids);
-                }
-            }
+            MenuTarget::LogCommits(oids) => match command {
+                MenuCommand::LogSquashCommits => self.start_squash_commits(oids),
+                MenuCommand::LogCompareCommits => self.compare_log_commits(&oids),
+                _ => {}
+            },
             MenuTarget::HistoryCommit(oid) => self.run_log_commit_command(command, &oid, false),
             MenuTarget::LogFile(i, path) => self.run_log_file_command(command, i, path),
             MenuTarget::SearchResult(path, m) => self.run_search_result_command(command, path, m),
@@ -90,6 +90,9 @@ impl App {
                 MenuCommand::NewWorktree => self.open_worktree_dialog(),
                 _ => {}
             },
+            MenuTarget::Ports(target, forwards, pending) => {
+                self.run_ports_command(command, &target, (&forwards, &pending));
+            }
             MenuTarget::LogColumns => {
                 if let MenuCommand::LogColumn(column) = command {
                     self.toggle_log_column(column);
@@ -173,6 +176,10 @@ impl App {
                 }
                 _ => {}
             },
+            // 块把手菜单里的各项：作用于被点击把手的那个单元。
+            MenuTarget::MarkdownBlock(element, stamp) => {
+                super::block::run(self, command, element, stamp)
+            }
             MenuTarget::Terminal(id, block) => {
                 if self.activate_terminal_menu_target(id).is_some() {
                     self.run_terminal_command(command, block);
@@ -455,6 +462,16 @@ impl App {
                 }
                 _ => {}
             },
+            MenuTarget::HostShell => match command {
+                MenuCommand::DefaultShell(None) => self.set_host_shell(None),
+                MenuCommand::DefaultShell(Some(i)) => {
+                    if let Some(shell) = self.host_shells().into_iter().nth(i) {
+                        self.set_host_shell(Some(shell.command));
+                    }
+                }
+                MenuCommand::DefaultShellCustom => self.settings_start_editing(Setting::HostShell),
+                _ => {}
+            },
             MenuTarget::DefaultLanguage => {
                 let language = match command {
                     MenuCommand::UseLanguage(i) => winc_syntax::languages().get(i).copied(),
@@ -577,6 +594,19 @@ impl App {
                 MenuCommand::ShortcutAdd => self.start_key_edit(row, true),
                 MenuCommand::ShortcutRemove => self.remove_shortcuts(row),
                 MenuCommand::ShortcutReset => self.reset_shortcuts(row),
+                _ => {}
+            },
+            MenuTarget::CodeLanguage(at) => match command {
+                MenuCommand::UseLanguage(i) => {
+                    if let Some(&language) = winc_syntax::languages().get(i)
+                        && self.set_code_language(at, Some(language.id))
+                    {
+                        self.update_state(move |state| state.remember_language(language.id));
+                    }
+                }
+                MenuCommand::UsePlainText => {
+                    self.set_code_language(at, None);
+                }
                 _ => {}
             },
             MenuTarget::Indent(id)
@@ -873,6 +903,7 @@ impl App {
             MenuCommand::CompareWithSaved => self.compare_with_saved(),
             MenuCommand::CompareWithBranch => self.git_compare_active_with_branch(),
             MenuCommand::GoToDefinition => self.go_to_definition(),
+            MenuCommand::GoToImplementation => self.go_to_implementation(),
             MenuCommand::OpenLink => self.open_caret_link(),
             MenuCommand::FindReferences => self.find_references(),
             MenuCommand::LspCodeActions => self.show_lsp_actions(),
@@ -1086,6 +1117,6 @@ impl App {
         if let (Some(ws), Some(selection)) = (&mut self.editor.workspace, selection) {
             ws.select_paths(&selection);
         }
-        self.focus = Focus::Tree;
+        self.set_focus(Focus::Tree);
     }
 }

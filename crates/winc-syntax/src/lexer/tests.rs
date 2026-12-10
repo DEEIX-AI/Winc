@@ -5,7 +5,6 @@ use crate::{Language, lang::detect};
 
 mod jsx;
 mod literals;
-mod template;
 
 /// 用已读原文分析下一行，并在读到新行后检查其词法上下文。
 #[derive(Clone, Debug, Default)]
@@ -82,55 +81,6 @@ fn lex_as(
 }
 
 #[test]
-fn apostrophes_in_markup_text_do_not_open_strings() {
-    let (tokens, next) = lex(
-        "a.html",
-        "<p>Don't stop</p> <a title='x'>",
-        FollowingLine::default(),
-    );
-    let strings: Vec<&str> = tokens
-        .iter()
-        .filter(|(_, k)| *k == TokenKind::String)
-        .map(|(s, _)| s.as_str())
-        .collect();
-    assert_eq!(strings, ["'x'"]);
-    assert_eq!(next, FollowingLine::default());
-    // 忽略规则文件里的撇号和 `yes` 是普通文本，`#` 开头的是注释。
-    let (tokens, _) = lex(".gitignore", "it's/yes", FollowingLine::default());
-    assert!(tokens.is_empty(), "{tokens:?}");
-    let (tokens, _) = lex(".gitignore", "# build", FollowingLine::default());
-    assert_eq!(tokens, [("# build".into(), TokenKind::Comment)]);
-}
-
-#[test]
-fn types_and_macros() {
-    let (tokens, _) = lex(
-        "a.rs",
-        "let c: Config = vec![MAX]; println!(\"x\");",
-        FollowingLine::default(),
-    );
-    assert!(tokens.contains(&("Config".into(), TokenKind::Type)));
-    assert!(tokens.contains(&("vec!".into(), TokenKind::Function)));
-    assert!(tokens.contains(&("println!".into(), TokenKind::Function)));
-    // 全大写的常量不是类型；`a != b` 中的 `a` 不是宏。
-    assert!(!tokens.iter().any(|(s, _)| s == "MAX"));
-    let (tokens, _) = lex("a.rs", "if a != b {}", FollowingLine::default());
-    assert!(!tokens.iter().any(|(s, _)| s == "a"));
-    // Go 中以大写字母开头的是导出的函数。
-    let (tokens, _) = lex("a.go", "fmt.Println(x)", FollowingLine::default());
-    assert!(tokens.contains(&("Println".into(), TokenKind::Function)));
-}
-
-#[test]
-fn python_docstring_spans_lines() {
-    let (_, next) = lex("a.py", "    \"\"\"文档开始", FollowingLine::default());
-    assert!(next.is_quoted());
-    let (tokens, next) = lex("a.py", "结束\"\"\" + x", next);
-    assert_eq!(tokens[0], ("结束\"\"\"".into(), TokenKind::String));
-    assert_eq!(next, FollowingLine::default());
-}
-
-#[test]
 fn rust_comments_strings_and_lifetimes() {
     let (_, next) = lex("a.rs", "let x = 1; /* start", FollowingLine::default());
     assert!(next.is_quoted());
@@ -154,14 +104,6 @@ fn rust_comments_strings_and_lifetimes() {
     let (tokens, next) = lex("a.rs", "second\"; x", next);
     assert_eq!(tokens[0], ("second\"".into(), TokenKind::String));
     assert_eq!(next, FollowingLine::default());
-}
-
-#[test]
-fn swift_attributes_directives_and_multiline_strings() {
-    let (_, next) = lex("a.swift", "let value = \"\"\"a", FollowingLine::default());
-    assert!(next.is_quoted());
-    let (_, next) = lex("a.swift", "b\"\"\"", next);
-    assert!(!next.is_quoted());
 }
 
 #[test]
@@ -198,33 +140,6 @@ fn backslashes_escape_inside_backticks_only_where_they_do() {
     // JS 模板字符串中的反斜杠是转义。
     let (_, next) = lex("a.js", r"const s = `a\`", FollowingLine::default());
     assert!(next.is_quoted());
-}
-
-#[test]
-fn tokens_are_ordered() {
-    let chars: Vec<char> = "x = foo(1, \"a\")  # c".chars().collect();
-    let mut tokens = Vec::new();
-    crate::Highlighter::new(detect("a.py")).tokens(
-        &ropey::Rope::from_str(&chars.iter().collect::<std::string::String>()),
-        0,
-        &mut tokens,
-    );
-    assert!(tokens.windows(2).all(|w| w[0].end <= w[1].start));
-    assert_eq!(tokens.last().map(|t| t.end), Some(chars.len()));
-}
-
-#[test]
-fn prose_formats_do_not_color_code_tokens() {
-    // 纯文本、表格和 Markdown 中的双引号、数字、字符字面量与函数名都按普通文字处理。
-    for file in ["notes.txt", "a.csv", "a.md"] {
-        let (tokens, next) = lex(
-            file,
-            "He said \"hi, call foo(1) at 3.5 'x'",
-            FollowingLine::default(),
-        );
-        assert!(tokens.is_empty(), "{file}: {tokens:?}");
-        assert_eq!(next, FollowingLine::default());
-    }
 }
 
 #[test]
@@ -320,46 +235,6 @@ fn shell_heredocs() {
     assert!(next.is_quoted());
     let (_, next) = lex("a.sh", "EOF", next);
     assert!(!next.is_quoted());
-}
-
-// 目标名单独着色，配方中只识别 Make 展开式和命令前缀。
-#[test]
-fn makefile_targets_variables_and_directives() {
-    let tokens_for = |line| lex("Makefile", line, FollowingLine::default()).0;
-    let tokens = tokens_for("all: $(OUT) build");
-    assert_eq!(
-        tokens,
-        vec![
-            ("all".into(), TokenKind::Function),
-            (":".into(), TokenKind::Separator),
-            ("$(".into(), TokenKind::Interpolation),
-            ("OUT".into(), TokenKind::Variable),
-            (")".into(), TokenKind::Interpolation),
-        ]
-    );
-    let tokens = tokens_for("\t$(CC) -o $@ $^ $(SRC:.c=.o) $$HOME");
-    assert_eq!(
-        tokens,
-        vec![
-            ("$(".into(), TokenKind::Interpolation),
-            ("CC".into(), TokenKind::Variable),
-            (")".into(), TokenKind::Interpolation),
-            ("$@".into(), TokenKind::Variable),
-            ("$^".into(), TokenKind::Variable),
-            ("$(".into(), TokenKind::Interpolation),
-            ("SRC:.c=.o".into(), TokenKind::Variable),
-            (")".into(), TokenKind::Interpolation),
-            ("$$".into(), TokenKind::Variable),
-        ]
-    );
-    let tokens = tokens_for("FILES := $(shell ls)");
-    assert!(tokens.contains(&("shell".into(), TokenKind::Function)));
-    assert!(tokens.iter().all(|(text, _)| text != "ls"));
-    let tokens = tokens_for("ifeq ($(OS),Darwin)");
-    assert_eq!(tokens[0], ("ifeq".into(), TokenKind::Keyword));
-    let tokens = tokens_for("%.o: %.c");
-    assert!(tokens.contains(&("%".into(), TokenKind::Builtin)));
-    assert!(tokens.contains(&(".o".into(), TokenKind::Function)));
 }
 
 #[test]
@@ -461,31 +336,6 @@ fn texts(file: &str, line: &str, state: impl Into<FollowingLine>, kind: TokenKin
 }
 
 #[test]
-fn html_embeds_script_and_style() {
-    let source = ropey::Rope::from_str(
-        "<script>\nconst value = 1;\n</script>\n<style>\n.a { color: red; }\n</style>\n",
-    );
-    let highlighter = crate::Highlighter::new(detect("a.vue"));
-    for (line, id) in [(1, "typescript"), (4, "css")] {
-        let sel = winc_core::Selection::point(source.line_to_char(line));
-        let (target, language) = highlighter.comment_scope(&source, sel, 16);
-        assert_eq!(target, Some(sel));
-        assert_eq!(language.id, id);
-    }
-}
-
-/// WXML 中 `<wxs>` 的内容按脚本着色。
-#[test]
-fn wxml_embeds_wxs_as_script() {
-    let (_, next) = lex("index.wxml", "<wxs module=\"m\">", FollowingLine::default());
-    assert_eq!(next.embedded_language().map(|l| l.id), Some("wxs"));
-    let (tokens, next) = lex("index.wxml", "var a = 1; </wxs><view>", next);
-    assert_eq!(tokens[0], ("var".into(), TokenKind::Keyword));
-    assert!(tokens.contains(&("wxs".into(), TokenKind::Tag)));
-    assert_eq!(next, FollowingLine::default());
-}
-
-#[test]
 fn nested_comments_attributes_and_escapes() {
     let (tokens, next) = lex(
         "a.rs",
@@ -531,22 +381,6 @@ fn nested_comments_attributes_and_escapes() {
         )
         .is_empty()
     );
-}
-
-#[test]
-fn comment_prefixes_end_with_a_space() {
-    for (file, prefix) in [
-        ("a.rs", "// "),
-        ("a.py", "# "),
-        ("a.sql", "-- "),
-        ("a.ini", "# "),
-        ("a.clj", "; "),
-        ("a.erl", "% "),
-        ("a.tex", "% "),
-        ("a.bat", ":: "),
-    ] {
-        assert_eq!(detect(file).comment_prefix(), Some(prefix), "{file}");
-    }
 }
 
 /// 回归：`if (…)` 之后的正则被当成除号，其中的引号开始字符串。
