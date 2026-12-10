@@ -148,6 +148,7 @@ preview-slash-heading-2 = 二级标题
 preview-slash-heading-3 = 三级标题
 preview-slash-heading-4 = 四级标题
 preview-slash-heading-5 = 五级标题
+preview-slash-heading-6 = 六级标题
 preview-slash-bullet = 无序列表
 preview-slash-ordered = 有序列表
 preview-slash-task = 任务列表

@@ -14,7 +14,7 @@ pub enum WritingGlyph {
     Link,
     /// 正文段落（¶）。
     Paragraph,
-    /// 标题，带级别（1–5）。
+    /// 标题，带级别（1–6）。
     Heading(u8),
     Bullet,
     Ordered,
@@ -96,7 +96,7 @@ pub fn writing(
             });
             return;
         }
-        WritingGlyph::Heading(5) => {
+        WritingGlyph::Heading(level @ (5 | 6)) => {
             draw_custom(frame, center, 12.0, color, clip, |s, at, unit| {
                 let line = |s: &mut Strokes<16>, a: (f32, f32), b: (f32, f32)| {
                     let ((x0, y0), (x1, y1)) = (at(a.0, a.1), at(b.0, b.1));
@@ -106,6 +106,12 @@ pub fn writing(
                 line(s, (3.75, 3.75), (3.75, 20.25));
                 line(s, (11.25, 3.75), (11.25, 20.25));
                 line(s, (3.75, 12.0), (11.25, 12.0));
+                if level == 6 {
+                    line(s, (19.5, 11.25), (16.0, 16.5));
+                    let (x, y) = at(18.25, 17.75);
+                    s.push(Stroke::Arc(x, y, 2.5 * unit, 0.0, 2.0 * std::f32::consts::PI));
+                    return;
+                }
                 // 5（x = 15.75..20.625, y = 11.25..20.25）
                 line(s, (20.25, 11.25), (16.125, 11.25));
                 line(s, (16.125, 11.25), (16.125, 15.25));

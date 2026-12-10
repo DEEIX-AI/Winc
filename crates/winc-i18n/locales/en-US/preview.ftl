@@ -152,6 +152,7 @@ preview-slash-heading-2 = Heading 2
 preview-slash-heading-3 = Heading 3
 preview-slash-heading-4 = Heading 4
 preview-slash-heading-5 = Heading 5
+preview-slash-heading-6 = Heading 6
 preview-slash-bullet = Bulleted List
 preview-slash-ordered = Numbered List
 preview-slash-task = Task List

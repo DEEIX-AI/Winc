@@ -563,6 +563,21 @@ fn links_into_folded_sections_unfold_them() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn slash_six_inserts_a_level_six_heading_on_enter() {
+    use winit::keyboard::{Key, NamedKey};
+    let (mut app, dir) = source_doc("md-slash-six", "");
+    app.track_suggest();
+    for key in ["/", "6"] {
+        app.run(winc_editor::Command::Insert(key.into()));
+        app.track_suggest();
+    }
+    assert_eq!(doc_text(&app), "/6");
+    assert!(app.suggest_key(&Key::Named(NamedKey::Enter)));
+    assert_eq!(marked(&app), "###### |");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// 回归：源代码中写作命令的列表覆盖在文字上方，鼠标位于列表上时显示箭头。
 #[test]
 fn the_text_cursor_leaves_the_slash_list_in_the_source() {

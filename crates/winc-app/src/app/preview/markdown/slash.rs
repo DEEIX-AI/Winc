@@ -10,8 +10,8 @@ use crate::app::preview::line_text;
 /// 命令为空时排在最前的最近使用的命令个数。
 const RECENT: usize = 3;
 
-/// 命令为空时顶部快捷网格固定展示的命令个数（前 10 项，2 行 × 6 列）。
-pub(crate) const QUICK_COUNT: usize = 10;
+/// 命令为空时顶部快捷网格固定展示的命令个数（2 行 × 6 列）。
+pub(crate) const QUICK_COUNT: usize = 11;
 
 /// 光标位置的标记，写入前从块中移除。
 const CARET: char = '\u{1}';
@@ -57,12 +57,13 @@ pub(crate) enum Chart {
 }
 
 /// 列表中的命令，按显示顺序排列。
-const ALL: [Slash; 27] = [
+const ALL: [Slash; 28] = [
     Slash::Heading(1),
     Slash::Heading(2),
     Slash::Heading(3),
     Slash::Heading(4),
     Slash::Heading(5),
+    Slash::Heading(6),
     Slash::Ordered,
     Slash::Bullet,
     Slash::Task,
@@ -95,6 +96,7 @@ impl Slash {
             Slash::Heading(2) => t!("preview-slash-heading-2"),
             Slash::Heading(3) => t!("preview-slash-heading-3"),
             Slash::Heading(4) => t!("preview-slash-heading-4"),
+            Slash::Heading(6) => t!("preview-slash-heading-6"),
             Slash::Heading(_) => t!("preview-slash-heading-5"),
             Slash::Bullet => t!("preview-slash-bullet"),
             Slash::Ordered => t!("preview-slash-ordered"),
@@ -169,6 +171,7 @@ impl Slash {
             Slash::Heading(2) => "2 h2 heading title biaoti bt",
             Slash::Heading(3) => "3 h3 heading title biaoti bt",
             Slash::Heading(4) => "4 h4 heading title biaoti bt",
+            Slash::Heading(6) => "6 h6 heading title biaoti bt",
             Slash::Heading(_) => "5 h5 heading title biaoti bt",
             Slash::Bullet => "ul bullet list liebiao lb",
             Slash::Ordered => "ol ordered numbered list liebiao lb",
@@ -195,11 +198,11 @@ impl Slash {
         }
     }
 
-    /// 是否属于顶部快捷网格的 10 项常用块命令。
+    /// 是否属于顶部快捷网格的常用块命令。
     pub(crate) fn is_quick(self) -> bool {
         matches!(
             self,
-            Slash::Heading(1..=5)
+            Slash::Heading(1..=6)
                 | Slash::Ordered
                 | Slash::Bullet
                 | Slash::Task
@@ -288,7 +291,7 @@ impl App {
         };
         let mut hits: Vec<Slash> = ALL.into_iter().filter(matches).collect();
         if query.is_empty() {
-            // 前 10 项固定在顶部快捷网格，不参与最近使用重排，仅对后续纵向列表项按最近使用排序。
+            // 快捷网格固定在顶部，仅对后续纵向列表项按最近使用排序。
             let recent = &self.preview.markdown.suggest.recent;
             let rank = |c: &Slash| recent.iter().position(|r| r == c).unwrap_or(RECENT);
             if hits.len() > QUICK_COUNT {
