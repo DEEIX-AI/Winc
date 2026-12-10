@@ -392,3 +392,40 @@ fn platform_status_warns_locally_and_keeps_the_plugin_switch() {
     assert!(app.switch_on(Setting::Plugin(0)));
     delete_for_test(&dir).unwrap();
 }
+
+#[test]
+fn a_project_turns_on_a_disabled_plugin_only_after_consent() {
+    let dir = search_folder("plugin-project-consent");
+    let root = dir.join("plugins");
+    manifest(
+        &root,
+        "tool",
+        r#"{"id":"tool","name":"Tool","version":"1.0.0","winc":">=0.2.0"}"#,
+    );
+    let project = dir.join("project");
+    winc_backend::fs::create_dir_all(project.join(".winc")).unwrap();
+    winc_backend::fs::write(
+        project.join(".winc/config.json"),
+        br#"{"plugins":{"active":{"tool":true}}}"#,
+    )
+    .unwrap();
+    let mut app = app_with(&project, false);
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("tool".into(), false);
+    app.state.approve_plugin("tool", "1.0.0", &[]);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(root, &[], || true))));
+
+    assert!(!app.plugin_on(0));
+    let request = t!("settings-plugin-project-request", name = "Tool");
+    assert_eq!(app.notices.take_text(), Some(request));
+    app.set_plugin(0, true);
+    assert!(app.plugin_on(0));
+    assert_eq!(app.config.plugins_active.get("tool"), Some(&false));
+
+    // 关闭后记下决定，不再开启，也不再提示。
+    app.set_plugin(0, false);
+    app.load_project_plugins();
+    assert!(!app.plugin_on(0));
+    assert_eq!(app.notices.take_text(), None);
+    delete_for_test(&dir).unwrap();
+}

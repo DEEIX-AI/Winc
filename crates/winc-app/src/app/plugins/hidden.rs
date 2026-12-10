@@ -1,6 +1,7 @@
 //! 插件按钮与命令不显示的原因。决定显示与否的各处判断直接给出这些原因，插件设置页据此说明
 //! 每个按钮和命令为何不显示。
 
+use std::path::{Path, PathBuf};
 use winc_config::plugin::{Platform, Platforms, When};
 
 use super::*;
@@ -82,6 +83,8 @@ pub(in crate::app) enum Blocked {
     ProjectLoading,
     /// 插件全局开启，在当前项目中关闭。
     ProjectOff,
+    /// 插件全局关闭，项目请求开启而用户没有允许。
+    ProjectPending,
     /// 插件没有开启。
     Off,
 }
@@ -151,13 +154,29 @@ pub(super) fn blocked(
         return Some(Blocked::ProjectLoading);
     }
     let global = global.get(&manifest.id).copied().unwrap_or(false);
-    match project.and_then(|project| project.active.get(&manifest.id)) {
-        Some(true) => None,
-        Some(false) if global => Some(Blocked::ProjectOff),
-        Some(false) => Some(Blocked::Off),
+    let requested = project.and_then(|project| {
+        let active = project.active.get(&manifest.id)?;
+        Some((&project.root, *active))
+    });
+    match requested {
+        Some((root, true)) => {
+            let key = project_switch_key(root, &manifest.id);
+            let allowed = global || state.command_approved(&key, PROJECT_ALLOWED);
+            (!allowed).then_some(Blocked::ProjectPending)
+        }
+        Some((_, false)) if global => Some(Blocked::ProjectOff),
         None if global => None,
-        None => Some(Blocked::Off),
+        _ => Some(Blocked::Off),
     }
+}
+
+/// 用户允许项目开启插件时记下的值。
+pub(super) const PROJECT_ALLOWED: &str = "on";
+
+/// 返回记录用户是否允许项目 `root` 开启插件 `id` 的键。项目设置来自目录中的文件，开启用户已
+/// 关闭的插件须经用户同意。
+pub(super) fn project_switch_key(root: &Path, id: &str) -> PathBuf {
+    root.join(".winc").join("plugins").join(id)
 }
 
 /// 返回系统集合 `platforms` 中各系统的名称，用列表分隔符连接。
@@ -257,6 +276,7 @@ fn blocked_text(blocked: Blocked) -> &'static str {
         Blocked::NotApproved => t!("settings-plugin-hidden-not-approved"),
         Blocked::ProjectLoading => t!("settings-plugin-hidden-project-loading"),
         Blocked::ProjectOff => t!("settings-plugin-hidden-project-off"),
+        Blocked::ProjectPending => t!("settings-plugin-hidden-project-pending"),
         Blocked::Off => t!("settings-plugin-hidden-off"),
     }
 }

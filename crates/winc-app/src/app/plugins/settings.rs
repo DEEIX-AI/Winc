@@ -142,7 +142,10 @@ impl App {
             .is_some_and(|status| {
                 matches!(
                     status,
-                    PluginStatus::On | PluginStatus::Off | PluginStatus::ProjectOff
+                    PluginStatus::On
+                        | PluginStatus::Off
+                        | PluginStatus::ProjectOff
+                        | PluginStatus::ProjectPending
                 )
             })
     }

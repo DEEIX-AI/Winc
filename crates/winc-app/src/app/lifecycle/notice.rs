@@ -55,6 +55,8 @@ pub enum NoticeAction {
     NewTerminal,
     /// 「安装方法」：在浏览器中打开插件为需要的程序给出的 `https://` 页面。
     OpenUrl(String),
+    /// 「允许」：允许当前项目开启用户已关闭的插件，参数为记录决定的键。
+    AllowProjectPlugin(std::path::PathBuf),
     /// 「允许」：授予开发中的插件新声明的权限。
     GrantPluginPermissions(
         Box<(
@@ -114,7 +116,9 @@ impl NoticeAction {
             NoticeAction::OpenProject(_) => t!("workspace-notice-open-project"),
             NoticeAction::TrustGitRepository(_) => t!("workspace-notice-trust-repository"),
             NoticeAction::NewTerminal => t!("cmd-new-terminal"),
-            NoticeAction::GrantPluginPermissions(_) => t!("settings-plugin-allow"),
+            NoticeAction::GrantPluginPermissions(_) | NoticeAction::AllowProjectPlugin(_) => {
+                t!("settings-plugin-allow")
+            }
         }
     }
 }
@@ -406,6 +410,7 @@ impl App {
             NoticeAction::VimKey(c) => self.show_setting(Setting::VimKey(c)),
             NoticeAction::ShowSetting(setting) => self.show_setting(setting),
             NoticeAction::NewTerminal => self.new_terminal_tab(),
+            NoticeAction::AllowProjectPlugin(key) => self.allow_project_plugin(key),
             NoticeAction::GrantPluginPermissions(grant) => {
                 let (approval, added) = *grant;
                 self.grant_plugin_permissions(approval, added);

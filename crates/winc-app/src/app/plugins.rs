@@ -407,6 +407,8 @@ pub(crate) struct Plugins {
     user_snippets: user_snippets::UserSnippets,
     /// 本窗口中用户为各语言切换的自动换行，键为语言标识。
     wraps: BTreeMap<&'static str, bool>,
+    /// 本窗口已经提示过的项目开启请求，见 [`hidden::project_switch_key`]。
+    asked: std::collections::BTreeSet<PathBuf>,
     /// 打开着的带 `discover` 的选项菜单及其查找。
     discover: Option<Box<discover::DiscoverMenu>>,
     /// 最近一次查找得到的 WSL 或远端主机上用户的主目录，用于把路径写短。
@@ -433,6 +435,7 @@ enum PluginStatus {
     On,
     Off,
     ProjectOff,
+    ProjectPending,
     Incompatible,
     Overridden,
     Error,
@@ -444,6 +447,7 @@ impl PluginStatus {
             Self::On => t!("settings-plugin-on"),
             Self::Off => t!("settings-plugin-off"),
             Self::ProjectOff => t!("settings-plugin-project-off"),
+            Self::ProjectPending => t!("settings-plugin-project-pending"),
             Self::Overridden => t!("settings-plugin-overridden"),
             Self::Incompatible => t!("settings-plugin-incompatible"),
             Self::Error => t!("settings-plugin-error"),
@@ -465,6 +469,7 @@ fn status(
         Some(Blocked::Incompatible) => PluginStatus::Incompatible,
         Some(Blocked::NotApproved | Blocked::ProjectLoading | Blocked::Off) => PluginStatus::Off,
         Some(Blocked::ProjectOff) => PluginStatus::ProjectOff,
+        Some(Blocked::ProjectPending) => PluginStatus::ProjectPending,
     }
 }
 
@@ -687,6 +692,7 @@ impl App {
             self.refresh_plugin_details();
             self.refresh_community_view();
             self.refresh_format_on_save_note();
+            self.ask_about_project_plugins();
         } else {
             self.settings.listed.plugins = 0;
             self.settings.listed.plugin_details.clear();
@@ -736,6 +742,46 @@ impl App {
                 )
             });
             self.request_redraw();
+        }
+    }
+
+    /// 允许项目开启插件，`key` 来自 [`hidden::project_switch_key`]。只对该项目生效。
+    pub(in crate::app) fn allow_project_plugin(&mut self, key: PathBuf) {
+        self.update_state(move |state| {
+            state.approve_command_only(&key, hidden::PROJECT_ALLOWED);
+        });
+        self.refresh_plugins();
+        self.request_redraw();
+    }
+
+    /// 项目请求开启用户已关闭的插件、且用户没有对此做过决定时提示一次。
+    fn ask_about_project_plugins(&mut self) {
+        let Some(plugins) = &mut self.plugins else {
+            return;
+        };
+        let (Some(project), Some(catalog)) = (&plugins.project, &plugins.catalog) else {
+            return;
+        };
+        let decided =
+            |key: &Path| (self.state.approved_commands().iter()).any(|(path, _)| path == key);
+        let pending: Vec<(PathBuf, String)> = (catalog.plugins.iter().zip(&plugins.on))
+            .filter(|(_, status)| **status == PluginStatus::ProjectPending)
+            .filter_map(|(plugin, _)| {
+                let id = &plugin.manifest.as_ref().ok()?.id;
+                let key = hidden::project_switch_key(&project.root, id);
+                (!decided(&key)).then(|| (key, plugin.name().to_owned()))
+            })
+            .collect();
+        let mut notices = Vec::new();
+        for (key, name) in pending {
+            if plugins.asked.insert(key.clone()) {
+                let message = t!("settings-plugin-project-request", name = name);
+                let action = NoticeAction::AllowProjectPlugin(key);
+                notices.push((message, action));
+            }
+        }
+        for (message, action) in notices {
+            self.notify_with(NoticeKind::Warning, message, action);
         }
     }
 
@@ -910,16 +956,17 @@ impl App {
         let Some(approval) = plugin.approval() else {
             return;
         };
-        if self
-            .plugins
-            .as_ref()
-            .and_then(|plugins| plugins.project.as_ref())
-            .is_some_and(|project| !on && project.active.get(&approval.id) == Some(&true))
-        {
-            self.flash(t!("settings-plugin-project-controlled"));
-            return;
-        }
+        // 项目请求开启本插件时，开关记录用户对此项目的决定。
+        let requested = self.plugins.as_ref().and_then(|plugins| {
+            let project = plugins.project.as_ref()?;
+            (project.active.get(&approval.id) == Some(&true))
+                .then(|| hidden::project_switch_key(&project.root, &approval.id))
+        });
         if !on {
+            if let Some(key) = &requested {
+                let key = key.clone();
+                self.update_state(move |state| state.approve_command_only(&key, "off"));
+            }
             self.config.plugins_active.insert(approval.id, false);
             self.refresh_plugins();
             self.save_config();
@@ -929,6 +976,10 @@ impl App {
             .state
             .plugin_grants(approval.key(), &approval.version, &approval.permissions)
             .is_some();
+        if approved && let Some(key) = requested {
+            self.allow_project_plugin(key);
+            return;
+        }
         if approved {
             let folder = approval.folder.clone();
             self.approve_plugin(approval);
