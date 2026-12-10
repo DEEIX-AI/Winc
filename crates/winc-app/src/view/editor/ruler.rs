@@ -52,11 +52,23 @@ pub(super) fn draw_editor_scrollbar(app: &mut App, frame: &mut Frame<'_>, index:
     }
 
     // 诊断绘制在查找结果和书签之下：查找是当前的操作，书签由用户设置。错误绘制在警告之上。
-    if let Some(problems) = doc.lsp_problem_lines() {
-        let step = ruler.rows_per_pixel();
-        for (lines, color) in [(&problems.warnings, p.warning), (&problems.errors, p.error)] {
-            ruler.runs(frame, MARK_LANE, sampled_rows(doc, lines, step), color);
-        }
+    // 服务器和运行命令的诊断分组统计：先画各组的警告，再画各组的错误。
+    let step = ruler.rows_per_pixel();
+    for problems in doc.problem_lines() {
+        ruler.runs(
+            frame,
+            MARK_LANE,
+            sampled_rows(doc, &problems.warnings, step),
+            p.warning,
+        );
+    }
+    for problems in doc.problem_lines() {
+        ruler.runs(
+            frame,
+            MARK_LANE,
+            sampled_rows(doc, &problems.errors, step),
+            p.error,
+        );
     }
 
     // 按行号换算为显示行并直接绘制，不另行收集：查找结果的数量可能很大。

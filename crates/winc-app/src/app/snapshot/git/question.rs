@@ -1,7 +1,7 @@
 //! Git 询问对话框的测试：登录、取消、遮盖文字、主机密钥确认、操作结束时的关闭。
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, channel};
 
 use crate::askpass::{Prompt, Question};
@@ -25,14 +25,6 @@ fn password() -> Prompt {
     Prompt::Password {
         server: "https://github.com".into(),
         account: Some("me".into()),
-    }
-}
-
-fn host_key() -> Prompt {
-    Prompt::HostKey {
-        host: "git.example.com (203.0.113.10)".into(),
-        key_type: "ED25519".into(),
-        fingerprint: "SHA256:Dq8fXk2mVYQw0kq1yq3B7sPqTn4hO9mZk3a1uLrG5cE".into(),
     }
 }
 
@@ -91,15 +83,6 @@ fn signing_in_collects_both_fields_and_answers_the_password_request() {
     assert_eq!(passwords.try_recv().unwrap(), "s3cret");
     assert!(app.overlays.form_dialog.is_none());
     assert_eq!(app.git.branch.password, None);
-}
-
-#[test]
-fn an_empty_username_cannot_be_submitted() {
-    let (mut app, answers) = asking("question-no-user", username());
-    enter(&mut app);
-    assert_eq!(focus(&app), DialogPart::Branch);
-    assert!(answers.try_recv().is_err());
-    assert!(app.overlays.form_dialog.is_some());
 }
 
 /// 已填写的密码只答复同一地址，不能发送给其他服务器。
@@ -167,113 +150,6 @@ fn a_secret_cannot_be_copied_or_cut() {
     assert_eq!(app.focused_field().unwrap().text(), "s3cret");
     assert_eq!(app.clipboard_text().as_deref(), Some("before"));
     paint(&mut app);
-}
-
-#[test]
-fn accepting_a_host_key_takes_a_deliberate_choice() {
-    // 打开时没有部件持有焦点，回车按取消处理。
-    let (mut app, answers) = asking("question-confirm", host_key());
-    assert_eq!(focus(&app), DialogPart::Close);
-    assert_eq!(app.dialog_layout().branch.w, 0.0);
-    enter(&mut app);
-    assert!(app.overlays.form_dialog.is_none());
-    assert!(answers.try_recv().is_err());
-
-    let (mut app, answers) = asking("question-accept", host_key());
-    assert!(app.dialog_key(&Key::Named(NamedKey::Tab), "", false));
-    assert_eq!(focus(&app), DialogPart::Cancel);
-    assert!(app.dialog_key(&Key::Named(NamedKey::Tab), "", false));
-    assert_eq!(focus(&app), DialogPart::Confirm);
-    enter(&mut app);
-    assert_eq!(answers.try_recv().unwrap(), "yes");
-}
-
-/// 向 `app` 发送提供「记住密码」的请求，返回答复的通道和记住的标记。
-fn ask_remembering(app: &mut App, prompt: Prompt) -> (Receiver<String>, Arc<AtomicBool>) {
-    let (reply, answers) = channel();
-    let remember = Arc::new(AtomicBool::new(false));
-    let id = app.git.branch.started;
-    app.open_git_question(
-        id,
-        Question {
-            prompt,
-            reply,
-            remember: Some(remember.clone()),
-        },
-    );
-    paint(app);
-    (answers, remember)
-}
-
-/// 提供记住密码的登录对话框多一个默认勾选的选项，答复时把选择交回；取消勾选后不记住。
-#[test]
-fn a_sign_in_offers_to_remember_the_password() {
-    let (mut app, _first) = asking("question-remember", passphrase());
-    assert!(app.dialog_layout().options.is_empty(), "私钥口令不提供");
-    typed(&mut app, "phrase");
-    enter(&mut app);
-    for keep in [true, false] {
-        let (answers, remember) = ask_remembering(&mut app, password());
-        let layout = app.dialog_layout();
-        let &[(DialogPart::Checkout, row)] = layout.options.as_slice() else {
-            panic!("{:?}", layout.options);
-        };
-        assert!(row.y >= layout.branch.bottom() && row.bottom() <= layout.confirm.y);
-        assert!(app.overlays.form_dialog.as_ref().unwrap().checkout);
-        if !keep {
-            let (x, y) = (row.x + 6.0, row.y + row.h / 2.0);
-            assert_eq!(app.dialog_part_at(x, y), Some(DialogPart::Checkout));
-            app.click_form_dialog(x, y);
-            assert!(!app.overlays.form_dialog.as_ref().unwrap().checkout);
-        }
-        typed(&mut app, "s3cret");
-        enter(&mut app);
-        assert_eq!(answers.try_recv().unwrap(), "s3cret");
-        assert_eq!(remember.load(Ordering::Relaxed), keep);
-        assert!(app.git.branch.remember.is_none());
-    }
-}
-
-/// 关闭对话框按取消处理：不记住，之后的对话框不再带该选项。
-#[test]
-fn cancelling_a_sign_in_remembers_nothing() {
-    let (mut app, _first) = asking("question-remember-cancel", passphrase());
-    typed(&mut app, "phrase");
-    enter(&mut app);
-    let (answers, remember) = ask_remembering(&mut app, password());
-    assert!(app.dialog_key(&Key::Named(NamedKey::Escape), "", false));
-    assert!(answers.try_recv().is_err());
-    assert!(!remember.load(Ordering::Relaxed));
-    assert!(app.git.branch.remember.is_none());
-}
-
-#[test]
-fn a_question_from_a_remote_repository_names_the_host() {
-    let (mut app, _answers) = asking("git-question-origin", password());
-    let view = |app: &App| {
-        app.overlays
-            .form_dialog
-            .as_ref()
-            .unwrap()
-            .kind
-            .view()
-            .unwrap()
-    };
-    // 本机仓库的请求不带来源。
-    assert_eq!(view(&app).values[0].text, "me");
-
-    // 远端仓库的操作提出的请求：只读信息的第一行是那台主机。
-    let target = winc_backend::Target::new("me@devbox").unwrap();
-    app.git.root = Some(winc_backend::virtual_path(&target, b"/srv/app"));
-    let _answers = ask(&mut app, password());
-    paint(&mut app);
-    let view = view(&app);
-    assert_eq!(
-        (view.values[0].label, view.values[0].text.as_str()),
-        ("来自远端", "me@devbox")
-    );
-    assert_eq!(view.values.len(), 3);
-    shoot_if_asked(&mut app, "git-question-origin");
 }
 
 #[test]

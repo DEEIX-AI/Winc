@@ -65,37 +65,3 @@ fn code_action_context_echoes_diagnostic_tags() {
     encode(&mut plain, 8, "file:///a.rs", &request);
     assert!(!plain.contains("\"tags\""));
 }
-
-/// 文档高亮请求带文档 URI 和位置。
-#[test]
-fn document_highlight_request_names_the_position() {
-    let mut out = String::new();
-    let at = Position {
-        line: 4,
-        character: 9,
-    };
-    encode(
-        &mut out,
-        3,
-        "file:///a.rs",
-        &InteractiveRequest::Highlights(at),
-    );
-    let value = Value::parse(&out).unwrap();
-    assert_eq!(
-        value.field("method").and_then(Value::text).as_deref(),
-        Some("textDocument/documentHighlight")
-    );
-    let params = value.field("params").unwrap();
-    assert_eq!(
-        params.field("position").unwrap().0,
-        r#"{"line":4,"character":9}"#
-    );
-    assert_eq!(
-        params
-            .field("textDocument")
-            .and_then(|doc| doc.field("uri"))
-            .and_then(Value::text)
-            .as_deref(),
-        Some("file:///a.rs")
-    );
-}

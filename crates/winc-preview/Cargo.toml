@@ -22,6 +22,7 @@ zeno.workspace = true
 encoding_rs.workspace = true
 chardetng.workspace = true
 winc-backend.workspace = true
+winc-core.workspace = true
 winc-i18n.workspace = true
 
 # macOS：要缩小的 JPEG 交给 ImageIO 按目标大小解码（见 src/image/imageio.rs），PDF 由 CoreGraphics

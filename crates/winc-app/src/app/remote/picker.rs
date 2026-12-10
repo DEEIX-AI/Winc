@@ -402,7 +402,7 @@ impl App {
         });
         self.overlays.picker.open = true;
         self.overlays.picker.doc = self.editor.active().map(|doc| doc.id);
-        self.focus = Focus::Picker;
+        self.set_focus(Focus::Picker);
         self.picker_refresh();
         self.relayout();
         self.reset_blink();

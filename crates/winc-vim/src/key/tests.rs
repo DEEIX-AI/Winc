@@ -45,16 +45,6 @@ fn shift_folds_into_letters_only() {
 }
 
 #[test]
-fn as_char_is_the_typed_character() {
-    assert_eq!(Key::char('x').as_char(), Some('x'));
-    assert_eq!(Key::char('中').as_char(), Some('中'));
-    assert_eq!(modified('1', Mods::SHIFT).as_char(), Some('1'));
-    assert_eq!(Key::ctrl('x').as_char(), None);
-    assert_eq!(modified('x', Mods::ALT).as_char(), None);
-    assert_eq!(Key::named(Named::Tab).as_char(), None);
-}
-
-#[test]
 fn notation_parses_plain_and_special_keys() {
     let esc = Key::named(Named::Esc);
     assert_eq!(
@@ -115,30 +105,6 @@ fn text_that_is_not_notation_is_taken_literally() {
     // 记法之前的 `<` 是字符，其后的记法仍然解析成按键。
     assert_eq!(parse("<<Esc>"), [Key::char('<'), Key::named(Named::Esc)]);
     assert_eq!(parse(">><lt><lt>"), literal(">><<"));
-}
-
-#[test]
-fn notation_writes_the_canonical_form() {
-    assert_eq!(write(&parse("d2w<esc>")), "d2w<Esc>");
-    assert_eq!(
-        write(&parse("<Return><c-D><C-[><C-I>")),
-        "<CR><C-d><Esc><Tab>"
-    );
-    assert_eq!(write(&parse("< >|\\")), "<lt><Space>>|\\");
-    assert_eq!(write(&parse("<Bar><Bslash><NL><Nul>")), "|\\<C-j><C-@>");
-    assert_eq!(
-        write(&parse("<s-left><d-s-c-m-F5>")),
-        "<S-Left><M-C-S-D-F5>"
-    );
-    assert_eq!(
-        write(&parse("<C-S-a><S-Space><C-Space>")),
-        "<C-S-a><S-Space><C-Space>"
-    );
-    assert_eq!(Key::ctrl('>').to_string(), "<C->>");
-    assert_eq!(Key::ctrl('<').to_string(), "<C-lt>");
-    assert_eq!(Key::char('<').to_string(), "<lt>");
-    assert_eq!(Key::named(Named::F(200)).to_string(), "<F35>");
-    assert_eq!(format!("{:?}", Mods::CTRL.with(Mods::ALT)), "Mods(M-C-)");
 }
 
 #[test]

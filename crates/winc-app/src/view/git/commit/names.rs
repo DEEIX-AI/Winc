@@ -75,13 +75,14 @@ pub(in crate::view::git) fn dir_parts<'a>(
 
 /// 画目录行名字的各部分 `parts`（见 [`dir_parts`]），之间是「/」，样式与文件树中合并显示的目录
 /// 相同。第 k 部分的不透明度是 `alpha(k)`，它前面的「/」取两边较淡的一个，为 0 的不画；返回
-/// 名字末尾的 x 坐标（逻辑像素）。
+/// 名字末尾的 x 坐标（逻辑像素）。`query` 是要在各部分中标出匹配的查找内容，空串不标。
 pub(super) fn draw_dir_parts<S: AsRef<str>>(
     app: &App,
     frame: &mut Frame<'_>,
     (x, band): (f32, Rect),
     parts: &[S],
     alpha: impl Fn(usize) -> f32,
+    query: &str,
     clip: Rect,
 ) -> f32 {
     let p = &*app.palette;
@@ -106,7 +107,8 @@ pub(super) fn draw_dir_parts<S: AsRef<str>>(
         };
         let a = alpha(k);
         x = if a > 0.0 {
-            ui_text(frame, app, x, band, part, color.alpha(color.a * a), clip)
+            let ink = color.alpha(color.a * a);
+            name_part(app, frame, (x, band), part, (query, ink, a), clip)
         } else {
             x + frame.measure(Font::ui(size), part)
         };
@@ -163,12 +165,14 @@ pub(super) fn nearest_dirs<'a>(
 
 /// 画文件行名字的各部分 `parts`（见 [`file_parts`]）：文件名用 `color`，后面的目录用小一号的
 /// 淡色；不透明度和 [`draw_dir_parts`] 一样由 `alpha` 给出。返回名字末尾的 x 坐标（逻辑像素）。
+/// `query` 是要在文件名中标出匹配的查找内容，空串不标。
 pub(super) fn draw_file_parts<S: AsRef<str>>(
     app: &App,
     frame: &mut Frame<'_>,
     (x, band): (f32, Rect),
     parts: &[S],
     (color, alpha): (Color, impl Fn(usize) -> f32),
+    query: &str,
     clip: Rect,
 ) -> f32 {
     let p = &*app.palette;
@@ -182,12 +186,50 @@ pub(super) fn draw_file_parts<S: AsRef<str>>(
         let a = alpha(k);
         let ink = ink.alpha(ink.a * a);
         x = match (k, a > 0.0) {
-            (0, true) => ui_text(frame, app, start, band, part.as_ref(), ink, clip),
+            (0, true) => name_part(
+                app,
+                frame,
+                (start, band),
+                part.as_ref(),
+                (query, ink, a),
+                clip,
+            ),
             (_, true) => ui_text_small(frame, app, start, band, part.as_ref(), ink, clip),
             (_, false) => start + frame.measure(Font::ui(size), part.as_ref()),
         };
     }
     x
+}
+
+/// 画名字的一部分 `part`，其中与 `query` 匹配的字符用强调色；`ink` 与 `alpha` 是这一部分的颜色
+/// 和不透明度。返回末尾的 x 坐标（逻辑像素）。
+fn name_part(
+    app: &App,
+    frame: &mut Frame<'_>,
+    (x, band): (f32, Rect),
+    part: &str,
+    (query, ink, alpha): (&str, Color, f32),
+    clip: Rect,
+) -> f32 {
+    let marked = match query.is_empty() {
+        true => Vec::new(),
+        false => crate::app::git::log::name_matches(query, part),
+    };
+    if marked.is_empty() {
+        return ui_text(frame, app, x, band, part, ink, clip);
+    }
+    let accent = app.palette.accent;
+    let inks = (ink, accent.alpha(accent.a * alpha));
+    crate::view::tinted_label(
+        frame,
+        app,
+        app.fonts.ui,
+        (x, band),
+        part,
+        &marked,
+        inks,
+        clip,
+    )
 }
 
 /// 改动行名字各部分 `parts` 画出来的宽度（逻辑像素）；`folder` 为真时是目录行。
@@ -237,6 +279,7 @@ pub(in crate::view::git) fn draw_name<S: AsRef<str>>(
     frame: &mut Frame<'_>,
     (x, band, folder, color): (f32, Rect, bool, Color),
     (parts, view): (&[S], &LabelView),
+    query: &str,
     clip: Rect,
 ) -> f32 {
     let common = view.common;
@@ -244,10 +287,10 @@ pub(in crate::view::git) fn draw_name<S: AsRef<str>>(
     let old = |k: usize| if k < common { 0.0 } else { old_alpha };
     let new = |k: usize| if k < common { 1.0 } else { new_alpha };
     if folder {
-        draw_dir_parts(app, frame, (x, band), &view.old, old, clip);
-        draw_dir_parts(app, frame, (x, band), parts, new, clip)
+        draw_dir_parts(app, frame, (x, band), &view.old, old, query, clip);
+        draw_dir_parts(app, frame, (x, band), parts, new, query, clip)
     } else {
-        draw_file_parts(app, frame, (x, band), &view.old, (color, old), clip);
-        draw_file_parts(app, frame, (x, band), parts, (color, new), clip)
+        draw_file_parts(app, frame, (x, band), &view.old, (color, old), query, clip);
+        draw_file_parts(app, frame, (x, band), parts, (color, new), query, clip)
     }
 }

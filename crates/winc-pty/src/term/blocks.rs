@@ -56,10 +56,21 @@ pub(super) struct Blocks {
     sent: Vec<Block>,
     /// shell 是否停在提示符上，即收到 `A` 之后、`C` 之前。
     pub at_prompt: bool,
-    /// shell 是否在终端改宽度时自行重画整个提示符。
-    ///
-    /// 由 `A` 的 `redraw=1` 参数置位。为真时只调整提示符各行的宽度，保留行数供 shell 重画。
-    pub redraws_prompt: bool,
+    /// shell 在终端改宽度时自行重画提示符的哪些行，由 `A` 的 `redraw` 参数设置。这些行只调整
+    /// 宽度，保留行数供 shell 重画。
+    pub redraw: Redraw,
+}
+
+/// shell 在终端改宽度时自行重画的提示符行。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Redraw {
+    /// 不重画，提示符按普通内容重排（`redraw=0`）。
+    #[default]
+    None,
+    /// 重画整个提示符（`redraw=1`）。
+    All,
+    /// 只重画光标所在的逻辑行，即提示符的最后一行和已输入的命令（`redraw=last`）。
+    Last,
 }
 
 impl Blocks {
@@ -101,7 +112,7 @@ impl Blocks {
         }
         self.at_prompt = false;
         // 该参数只对发送它的提示符有效：命令运行期间可能进入其他 shell（如 ssh），它们不会重画。
-        self.redraws_prompt = false;
+        self.redraw = Redraw::None;
         self.dirty = true;
     }
 

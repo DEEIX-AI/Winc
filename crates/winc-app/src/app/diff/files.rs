@@ -21,6 +21,7 @@ impl App {
     pub(super) fn enter_diff_file(&mut self, forward: bool, last: bool) -> bool {
         self.diff.land = Some(last);
         let entered = self.step_peek_file(forward)
+            || self.step_history_commit(forward)
             || self.step_log_file(forward)
             || self.step_changed_file(forward);
         if !entered {
@@ -52,8 +53,8 @@ impl App {
         if let Some((_, _, name, _)) = self.next_log_file(forward) {
             return Some(name);
         }
-        let (path, _, _) = self.next_changed_file(forward)?;
-        Some(winc_editor::display_name(&path).into_owned())
+        let step = self.next_changed_file(forward)?;
+        Some(winc_editor::display_name(&step.path).into_owned())
     }
 
     /// 处理导航到达首尾时的按键：第一次提示「再按一次」，提示仍在显示时第二次按键才切换文件。
@@ -79,16 +80,18 @@ impl App {
         {
             return;
         }
-        let Some(name) = self.next_diff_file_name(forward) else {
+        let commit = self.next_history_commit(forward);
+        let Some(name) = commit.clone().or_else(|| self.next_diff_file_name(forward)) else {
             self.flash(none);
             return;
         };
         self.diff.cross = Some((Instant::now(), cross));
         let name = name.as_str();
-        self.flash(if forward {
-            t!("git-press-again-next-file", name = name)
-        } else {
-            t!("git-press-again-previous-file", name = name)
+        self.flash(match (commit.is_some(), forward) {
+            (true, true) => t!("git-press-again-older-commit", name = name),
+            (true, false) => t!("git-press-again-newer-commit", name = name),
+            (false, true) => t!("git-press-again-next-file", name = name),
+            (false, false) => t!("git-press-again-previous-file", name = name),
         });
     }
 

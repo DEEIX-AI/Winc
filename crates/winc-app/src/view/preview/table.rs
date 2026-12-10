@@ -592,7 +592,7 @@ fn draw_bar(app: &mut App, frame: &mut Frame<'_>, bar: Rect, index: usize, table
         tabs.push(visible);
         let selected = i == current;
         if selected {
-            frame.rect_corners(tab, [RADIUS_ROW; 4], p.selected, strip);
+            frame.rect_clipped(tab, [RADIUS_ROW; 4], p.selected, strip);
         }
         let color = if selected { p.text } else { p.text_muted };
         let baseline = ui_baseline(app, tab, size);

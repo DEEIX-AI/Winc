@@ -298,8 +298,9 @@ pub(crate) fn restore_tabs(
 ///
 /// 标签按原来的顺序重新打开，激活当时的标签；现场中没有记录的备份（进程中止前来不及记录现场）
 /// 也会恢复，排在已记录的标签之后。现场中已不存在的文件跳过，除非该文件还有未保存的内容。恢复
-/// 之前已打开的标签（命令行给出、双击打开或恢复期间打开的文件）排在恢复的标签之后，其中原来的
-/// 当前标签仍是当前标签。文件树是否展开到当前文件由调用方按设置决定（[`App::reveal_restored`]）。
+/// 之前已打开的标签（命令行给出、双击打开或恢复期间打开的文件）中，现场里有的留在现场中的位置，
+/// 其余排在恢复的标签之后；原来的当前标签仍是当前标签。文件树是否展开到当前文件由调用方按设置
+/// 决定（[`App::reveal_restored`]）。
 pub(crate) fn restore_prepared(
     editor: &mut Editor,
     session: Option<&Session>,
@@ -408,9 +409,10 @@ pub(crate) fn restore_prepared(
             .map(|(group, id)| (group.share, id))
             .collect();
     }
-    // 恢复之前已打开的标签依次移到前台窗格的末尾，相对顺序不变。
+    // 恢复之前已打开、现场中没有的标签依次移到前台窗格的末尾，相对顺序不变；现场中有的留在
+    // 现场中的位置。
     let tabs = editor.tab_count();
-    for id in &earlier {
+    for id in earlier.iter().filter(|id| !opened.contains(&Some(**id))) {
         if let Some(at) = editor.index_of(*id).filter(|&at| at < tabs) {
             editor.move_document(at, tabs - 1);
         }

@@ -213,3 +213,57 @@ fn three_files_merge_with_marked_conflicts() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 审阅历史合并时的对齐：结果与一个父提交之间按逐行差异对应，没有冲突可依据。
+#[test]
+fn a_revision_aligns_with_the_merge_result_by_diff() {
+    let result = Rope::from_str("a\nb\nc\n");
+    let align = SideAlign::between(&result, "a\nB\nc\n");
+    assert!(align.blocks.is_empty());
+    assert_eq!(align.side_line(0), 0);
+    // 结果中的改动行对应这一侧的改动行，之后的行走这一侧对应的行。
+    assert_eq!(align.side_line(1), 1);
+    assert_eq!(align.side_line(2), 2);
+    let segments = align.segments();
+    assert_eq!(segments.len(), 1);
+    assert_eq!(
+        (segments[0].file.clone(), segments[0].side.clone()),
+        (1..2, 1..2)
+    );
+    assert!(segments[0].conflict.is_none() && !segments[0].resolved);
+
+    // 结果多出的行：这一侧在插入位置上是空区间。
+    let align = SideAlign::between(&Rope::from_str("a\nx\nc\n"), "a\nc\n");
+    let segments = align.segments();
+    assert_eq!(
+        (segments[0].file.clone(), segments[0].side.clone()),
+        (1..2, 1..1)
+    );
+    assert_eq!(align.side_line(1), 1);
+}
+
+/// 两侧都改过结果中的同一处时，两边的这一段都算手工解决的冲突。
+#[test]
+fn overlapping_changes_on_both_sides_are_marked_resolved() {
+    let result = Rope::from_str("a\nX\nc\n");
+    let mut left = SideAlign::between(&result, "a\nL\nc\n");
+    let mut right = SideAlign::between(&result, "a\nR\nc\n");
+    left.mark_resolved(&right);
+    right.mark_resolved(&left);
+    assert!(left.segments().iter().all(|s| s.resolved));
+    assert!(right.segments().iter().all(|s| s.resolved));
+
+    // 两侧改的是相隔一行以上的不同行：只是自动合并，不当成冲突。
+    let apart = Rope::from_str("a\nX\nkeep\nC\n");
+    let mut left = SideAlign::between(&apart, "a\nL\nkeep\nC\n");
+    let right = SideAlign::between(&apart, "a\nX\nkeep\nCC\n");
+    left.mark_resolved(&right);
+    assert!(!left.segments()[0].resolved);
+
+    // 两侧在同一位置各插一段：结果中的那段也不是任何一侧的原文。
+    let result = Rope::from_str("a\nX\nc\n");
+    let mut left = SideAlign::between(&result, "a\nc\n");
+    let right = SideAlign::between(&result, "a\nc\n");
+    left.mark_resolved(&right);
+    assert!(left.segments().iter().all(|s| s.resolved));
+}

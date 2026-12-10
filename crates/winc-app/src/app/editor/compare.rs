@@ -71,7 +71,7 @@ impl Default for Comparing {
 
 /// 文档 `doc` 是否有可以比较的文字：已读取的文本，不是图片、表格工作簿、差异、日志、阅读或
 /// 终端标签。
-fn comparable(doc: &Document) -> bool {
+pub(in crate::app) fn comparable(doc: &Document) -> bool {
     let workbook = doc.table.is_some() && doc.preview_kind() != Some(PreviewKind::Table);
     doc.holds_file_text()
         && doc.picture.is_none()
@@ -125,7 +125,8 @@ impl App {
         self.open_compare_branch_picker(path);
     }
 
-    /// 打开分支选择器，选择要与文件 `path` 比较的本地分支、远程分支或标签。
+    /// 打开分支选择器，选择要与 `path` 比较的本地分支、远程分支或标签；`path` 是文件时比较该
+    /// 文件，是仓库根目录时比较当前分支。
     pub(in crate::app) fn open_compare_branch_picker(&mut self, path: PathBuf) {
         let Some((root, path)) = self.repo_of(&path) else {
             self.flash(match self.git.root {
@@ -316,7 +317,7 @@ impl App {
     /// 返回该标签的序号。
     pub(in crate::app) fn show_compare(&mut self, title: &str, view: DiffView) -> usize {
         let index = self.editor.show_diff(title, view);
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.relayout();
         // 固定在顶部的行按刚排好的版面计算。
         if let Some(top) = self.diff_hunk_scroll(index, 0) {

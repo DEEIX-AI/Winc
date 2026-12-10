@@ -29,9 +29,6 @@ pub(super) fn draw(
         Hover::Diff(DiffTarget::Blame(side, line)) => Some((side, line)),
         _ => None,
     };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
     let unified = view.is_unified();
     for &DrawnRow {
         side,
@@ -56,13 +53,13 @@ pub(super) fn draw(
         let hover = hovered
             .filter(|&(s, _)| s == owner)
             .and_then(|(_, l)| blame.lines.get(l).copied());
-        // 上方紧挨着显示的是前一行时，同一次提交只在第一行写作者和时间。
+        // 上方紧挨着显示的是前一行时，同一次提交的这一行淡显。
         let above = row.checked_sub(1).and_then(|r| match view.rows[side][r] {
             SideRow::Line { line: l, .. } if l + 1 == line => owned.checked_sub(1),
             _ => None,
         });
         let label = (part == 0).then_some((y, above));
-        let cx = (&**blame, ages, hover, now);
+        let cx = (&**blame, ages, hover);
         draw_blame_cell(app, frame, cx, owned, column, (y, lh, label));
         if part == 0 {
             let cell = Rect::new(column.x, y, column.w, lh).intersect(parts.body);

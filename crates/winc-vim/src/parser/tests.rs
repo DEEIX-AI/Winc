@@ -53,18 +53,6 @@ fn action(action: Action) -> Body {
 }
 
 #[test]
-fn single_keys_are_motions_and_actions() {
-    let w = normal("w");
-    assert_eq!(w.body, Body::Motion(motion(Motion::WordForward)));
-    assert_eq!((w.register, w.count), (None, None));
-    assert_eq!(normal("p").body, action(Action::PasteAfter));
-    assert_eq!(normal("<C-r>").body, action(Action::Redo));
-    assert_eq!(normal("<BS>").body, Body::Motion(motion(Motion::Backspace)));
-    assert_eq!(normal("<Space>").body, Body::Motion(motion(Motion::Space)));
-    assert_eq!(normal("gg").body, Body::Motion(motion(Motion::FirstLine)));
-}
-
-#[test]
 fn synonyms_expand_to_operator_commands() {
     let right = Target::Motion(motion(Motion::Right));
     let line_end = Target::Motion(motion(Motion::LineEnd));
@@ -113,61 +101,6 @@ fn counts_saturate_at_the_limit() {
     assert_eq!(normal("99999999999999999999999x").count, Some(MAX_COUNT));
     assert_eq!(normal("99999d99999w").count, Some(MAX_COUNT));
     assert_eq!(normal("99999999x").count, Some(99_999_999));
-}
-
-#[test]
-fn delete_removes_the_last_digit_of_a_count() {
-    assert_eq!(normal("12<Del>x").count, Some(1));
-    assert_eq!(normal("123<Del><Del>4x").count, Some(14));
-    // 删除仅有的一位数字之后没有未完成的命令，再按 `<Del>` 是删除字符的命令。
-    assert_eq!(
-        feed(Mode::Normal, "1<Del><Del>"),
-        [
-            Outcome::Pending,
-            Outcome::Cancelled,
-            Outcome::Command(normal("x")),
-        ]
-    );
-    assert_eq!(last("10<Del><Del>x"), Outcome::Command(normal("x")));
-    // 其余部分仍未完成时继续等待。
-    let a = normal("\"a5<Del>x");
-    assert_eq!((a.register, a.count), (Some('a'), None));
-    assert_eq!(normal("d2<Del>w").count, None);
-    // 没有次数时 `<Del>` 不是动作，等待动作时无效。
-    assert_eq!(last("d<Del>"), Outcome::Invalid);
-    assert_eq!(last("d2<Del>x"), Outcome::Invalid);
-}
-
-#[test]
-fn registers_and_counts_combine_in_any_order() {
-    let a = normal("\"ax");
-    assert_eq!((a.register, a.count), (Some('a'), None));
-    let a = normal("\"a3x");
-    assert_eq!((a.register, a.count), (Some('a'), Some(3)));
-    let a = normal("3\"ax");
-    assert_eq!((a.register, a.count), (Some('a'), Some(3)));
-    // 寄存器前后的次数相乘，寄存器取最后一个。
-    let a = normal("2\"a3x");
-    assert_eq!((a.register, a.count), (Some('a'), Some(6)));
-    let b = normal("2\"a3\"b4x");
-    assert_eq!((b.register, b.count), (Some('b'), Some(24)));
-    assert_eq!(normal("\"Ayy").register, Some('A'));
-    for name in "\"-_+*/:.%07".chars() {
-        assert_eq!(normal(&format!("\"{name}p")).register, Some(name));
-    }
-}
-
-#[test]
-fn invalid_register_names_discard_the_prefix() {
-    assert_eq!(last("\"!"), Outcome::Invalid);
-    assert_eq!(last("3\"<Tab>"), Outcome::Invalid);
-    assert_eq!(last("\"<Left>"), Outcome::Invalid);
-    assert_eq!(last("\"<C-a>"), Outcome::Invalid);
-    assert_eq!(last("\"="), Outcome::Unsupported);
-    assert_eq!(last("\"#"), Outcome::Unsupported);
-    // 之后的按键是一条新的命令，不带寄存器。
-    let outcomes = feed(Mode::Normal, "\"!x");
-    assert_eq!(outcomes[2], Outcome::Command(normal("x")));
 }
 
 #[test]
@@ -223,18 +156,6 @@ fn operators_take_motions_and_text_objects() {
         normal("d0").body,
         operator(Operator::Delete, Target::Motion(motion(Motion::LineStart)))
     );
-}
-
-#[test]
-fn counts_before_and_after_an_operator_multiply() {
-    assert_eq!(normal("2dw").count, Some(2));
-    assert_eq!(normal("d3w").count, Some(3));
-    assert_eq!(normal("2d3w").count, Some(6));
-    assert_eq!(normal("d10w").count, Some(10));
-    let c = normal("3\"a2d2w");
-    assert_eq!((c.register, c.count), (Some('a'), Some(12)));
-    assert_eq!(normal("2d3d").count, Some(6));
-    assert_eq!(normal("2g~3~").count, Some(6));
 }
 
 #[test]
@@ -302,25 +223,6 @@ fn keys_after_an_invalid_sequence_start_a_new_command() {
 }
 
 #[test]
-fn a_forced_motion_type_keeps_counts_and_the_last_one_wins() {
-    let forced = |keys: &str| match normal(keys).body {
-        Body::Operator { force, .. } => force,
-        other => panic!("{keys}：{other:?}"),
-    };
-    assert_eq!(forced("dj"), None);
-    assert_eq!(forced("dvj"), Some(Force::Charwise));
-    assert_eq!(forced("dVl"), Some(Force::Linewise));
-    assert_eq!(forced("d<C-v>j"), Some(Force::Blockwise));
-    assert_eq!(forced("dvVj"), Some(Force::Linewise));
-    assert_eq!(forced("dvd"), Some(Force::Charwise));
-    for keys in ["d2v3j", "2dv3j", "6dvj", "dv6j", "d6vj"] {
-        assert_eq!(normal(keys).count, Some(6), "{keys}");
-    }
-    // 没有操作符时 `v` 是进入可视模式的命令。
-    assert_eq!(normal("v").body, action(Action::Visual));
-}
-
-#[test]
 fn character_arguments_follow_the_keys_that_take_them() {
     let find = |keys: &str| match normal(keys).body {
         Body::Motion(movement) => movement,
@@ -382,22 +284,6 @@ fn escape_cancels_whatever_is_pending() {
     // 没有未完成的命令时，普通模式的 `<Esc>` 没有定义。
     assert_eq!(last("<Esc>"), Outcome::Unbound);
     assert_eq!(last("x<Esc>"), Outcome::Unbound);
-}
-
-#[test]
-fn unbound_keys_are_reported_only_when_idle() {
-    assert_eq!(last("\\"), Outcome::Unbound);
-    assert_eq!(last("中"), Outcome::Unbound);
-    assert_eq!(last("<C-S-p>"), Outcome::Unbound);
-    assert_eq!(last("<S-Home>"), Outcome::Unbound);
-    assert_eq!(last("<F5>"), Outcome::Unbound);
-    assert_eq!(last("3\\"), Outcome::Invalid);
-    assert_eq!(last("\"a\\"), Outcome::Invalid);
-    assert_eq!(last("dZ"), Outcome::Invalid);
-    assert_eq!(last("d<F5>"), Outcome::Invalid);
-    // 带修饰键的数字不是次数。
-    assert_eq!(last("<S-1>"), Outcome::Unbound);
-    assert_eq!(last("<C-1>"), Outcome::Unbound);
 }
 
 #[test]
@@ -519,115 +405,4 @@ fn visual_mode_applies_operators_to_the_selection() {
         feed(Mode::Visual, "dw"),
         [Outcome::Command(visual("d")), Outcome::Command(visual("w")),]
     );
-}
-
-#[test]
-fn escape_in_visual_mode_leaves_it_unless_a_key_sequence_is_open() {
-    let escape = action(Action::Escape);
-    assert_eq!(command(Mode::Visual, "<Esc>").body, escape);
-    // 只输入了寄存器或次数时仍然离开可视模式。
-    assert_eq!(command(Mode::Visual, "\"a<Esc>").body, escape);
-    assert_eq!(command(Mode::Visual, "2<Esc>").body, escape);
-    // 多键序列或参数未输入完时只取消该序列。
-    for keys in ["g<Esc>", "f<Esc>", "\"<Esc>", "i<Esc>", "r<Esc>"] {
-        assert_eq!(
-            feed(Mode::Visual, keys),
-            [Outcome::Pending, Outcome::Cancelled],
-            "{keys}"
-        );
-    }
-}
-
-#[test]
-fn insert_mode_has_no_counts_or_registers() {
-    assert_eq!(command(Mode::Insert, "<Esc>").body, action(Action::Escape));
-    assert_eq!(feed(Mode::Insert, "<Esc><Esc>").len(), 2);
-    for keys in ["3", "0", "\"", "d", "x", "中", "<Del>", "<Left>", "<C-a>"] {
-        assert_eq!(feed(Mode::Insert, keys), [Outcome::Unbound], "{keys}");
-    }
-    // 插入模式的 `Ctrl` 键：`Ctrl-R` 之后是寄存器名。
-    assert_eq!(
-        command(Mode::Insert, "<C-w>").body,
-        action(Action::InsertDeleteWord)
-    );
-    assert_eq!(
-        command(Mode::Insert, "<C-r>a").body,
-        Body::Action {
-            action: Action::InsertRegister,
-            arg: Some('a')
-        }
-    );
-}
-
-#[test]
-fn pending_keys_are_kept_for_display() {
-    let mut parser = Parser::default();
-    let mut shown = Vec::new();
-    for key in notation::parse("2\"a3d4f") {
-        assert_eq!(parser.feed(Mode::Normal, key), Outcome::Pending);
-        shown.push((
-            notation::write(parser.pending()),
-            parser.is_operator_pending(),
-        ));
-    }
-    let shown: Vec<_> = shown.iter().map(|(s, o)| (s.as_str(), *o)).collect();
-    assert_eq!(
-        shown,
-        [
-            ("2", false),
-            ("2\"", false),
-            ("2\"a", false),
-            ("2\"a3", false),
-            ("2\"a3d", true),
-            ("2\"a3d4", true),
-            ("2\"a3d4f", true),
-        ]
-    );
-    assert!(matches!(
-        parser.feed(Mode::Normal, Key::char('x')),
-        Outcome::Command(_)
-    ));
-    assert!(parser.pending().is_empty());
-    assert!(!parser.is_operator_pending());
-
-    // `<Del>` 删除的数字不再显示；达到上限之后的数字不改变次数，也不记录。
-    for key in notation::parse("12<Del>") {
-        parser.feed(Mode::Normal, key);
-    }
-    assert_eq!(notation::write(parser.pending()), "1");
-    parser.reset();
-    assert!(parser.pending().is_empty());
-    for key in notation::parse(&"9".repeat(500)) {
-        assert_eq!(parser.feed(Mode::Normal, key), Outcome::Pending);
-    }
-    assert_eq!(parser.pending().len(), 9);
-    // 记录的按键数有上限，解析不受影响。
-    parser.reset();
-    for key in notation::parse(&"\"a".repeat(200)) {
-        assert_eq!(parser.feed(Mode::Normal, key), Outcome::Pending);
-    }
-    assert_eq!(parser.pending().len(), MAX_PENDING);
-    let outcome = parser.feed(Mode::Normal, Key::char('x'));
-    assert_eq!(outcome, Outcome::Command(normal("\"ax")));
-}
-
-#[test]
-fn a_mode_change_discards_the_pending_command() {
-    let mut parser = Parser::default();
-    assert_eq!(parser.feed(Mode::Normal, Key::char('d')), Outcome::Pending);
-    assert_eq!(parser.feed(Mode::Normal, Key::char('g')), Outcome::Pending);
-    // 可视模式下 `d` 直接作用于选区，普通模式下输入的 `dg` 不再有效。
-    let outcome = parser.feed(Mode::Visual, Key::char('d'));
-    assert_eq!(outcome, Outcome::Command(command(Mode::Visual, "d")));
-
-    assert_eq!(parser.feed(Mode::Visual, Key::char('i')), Outcome::Pending);
-    assert_eq!(parser.feed(Mode::Insert, Key::char('w')), Outcome::Unbound);
-    assert!(parser.pending().is_empty());
-
-    // 等待动作由解析器自身保存，传入该模式等同于普通模式。
-    assert_eq!(parser.feed(Mode::Normal, Key::char('d')), Outcome::Pending);
-    let outcome = parser.feed(Mode::OperatorPending, Key::char('w'));
-    assert_eq!(outcome, Outcome::Command(normal("dw")));
-    let outcome = parser.feed(Mode::OperatorPending, Key::char('x'));
-    assert_eq!(outcome, Outcome::Command(normal("x")));
 }

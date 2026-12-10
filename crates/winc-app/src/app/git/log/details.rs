@@ -284,45 +284,38 @@ impl App {
         self.git.log.shown = oid;
     }
 
+    /// 返回鼠标 `(x, y)` 所在的那一行（`LogState::runs` 的下标）。同一高度上可能有几段（作者、
+    /// 邮箱）：取开头在鼠标左边的最后一段。
+    fn log_run_at(&self, x: f32, y: f32) -> Option<usize> {
+        (self.git.log.runs.iter())
+            .rposition(|r| r.row.y <= y && y < r.row.bottom() && r.x - 2.0 <= x)
+    }
+
     /// 详情里 `(x, y)` 处的字的位置。
     ///
     /// `near` 为 `true` 时（拖着选的时候）不在任何一行上也取
     /// 最近的一行，拖到头尾以外时停在头尾；否则只认正落在某一行上的位置。
     pub(crate) fn log_text_at(&self, x: f32, y: f32, near: bool) -> Option<TextPoint> {
         let runs = &self.git.log.runs;
-        // 同一行上可能有几段（作者、邮箱）：取开头在鼠标左边的最后一段。
-        let on = runs
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| r.row.y <= y && y < r.row.bottom())
-            .filter(|(_, r)| r.x - 2.0 <= x)
-            .map(|(i, _)| i)
-            .next_back()
-            .or_else(|| {
-                runs.iter()
-                    .position(|r| r.row.y <= y && y < r.row.bottom())
-                    .filter(|_| near)
-            });
+        let on = self.log_run_at(x, y).or_else(|| {
+            runs.iter()
+                .position(|r| r.row.y <= y && y < r.row.bottom())
+                .filter(|_| near)
+        });
         let run = match on {
             Some(i) => i,
             None if near => {
                 let first = runs.first()?;
                 if y < first.row.y {
-                    return Some(TextPoint { run: 0, ch: 0 });
+                    return Some(first.point(0));
                 }
-                let last = runs.len() - 1;
-                if y >= runs[last].row.bottom() {
-                    return Some(TextPoint {
-                        run: last,
-                        ch: runs[last].edges.len(),
-                    });
+                let last = runs.last()?;
+                if y >= last.row.bottom() {
+                    return Some(last.point(last.edges.len()));
                 }
                 // 两行之间的空隙：算上面那一行的行尾。
                 let above = runs.iter().rposition(|r| r.row.bottom() <= y)?;
-                return Some(TextPoint {
-                    run: above,
-                    ch: runs[above].edges.len(),
-                });
+                return Some(runs[above].point(runs[above].edges.len()));
             }
             None => return None,
         };
@@ -332,21 +325,19 @@ impl App {
         if !near && (x < r.x - 2.0 || x > end + 4.0) {
             return None;
         }
-        Some(TextPoint {
-            run,
-            ch: r.index_at(x),
-        })
+        Some(r.point(r.index_at(x)))
     }
 
-    /// 第 `run` 行选中了第几个字到第几个字（`len` 是这一行的字数）；这一行没选中时为 `None`。
-    pub(crate) fn log_selected_chars(&self, run: usize, len: usize) -> Option<(usize, usize)> {
+    /// 返回行 `run` 中选中了第几个字到第几个字（均不超过该行的字数）；没有选中时为 `None`。
+    pub(crate) fn log_selected_chars(&self, run: &TextRun) -> Option<(usize, usize)> {
         let (a, b) = self.git.log.text_sel?;
-        let (from, to) = (a.min(b), a.max(b));
-        if run < from.run || run > to.run {
-            return None;
-        }
-        let start = if run == from.run { from.ch } else { 0 };
-        let end = if run == to.run { to.ch } else { len };
+        let len = run.edges.len();
+        let within = |at: TextPoint| match at.block.cmp(&run.block) {
+            std::cmp::Ordering::Less => 0,
+            std::cmp::Ordering::Equal => at.ch.saturating_sub(run.start).min(len),
+            std::cmp::Ordering::Greater => len,
+        };
+        let (start, end) = (within(a.min(b)), within(a.max(b)));
         (start < end).then_some((start, end))
     }
 
@@ -357,11 +348,13 @@ impl App {
         let (a, b) = self.git.log.text_sel?;
         let (from, to) = (a.min(b), a.max(b));
         let mut out = String::new();
-        for run in from.run..=to.run.min(self.git.log.runs.len().saturating_sub(1)) {
-            let r = self.git.log.runs.get(run)?;
+        // 选区首尾之间的各行，空行也算在内。
+        let covered = (self.git.log.runs.iter())
+            .filter(|r| r.point(r.edges.len()) >= from && r.point(0) <= to);
+        for (i, r) in covered.enumerate() {
             let len = r.edges.len();
-            let (start, end) = self.log_selected_chars(run, len).unwrap_or((0, 0));
-            if run > from.run && !r.soft {
+            let (start, end) = self.log_selected_chars(r).unwrap_or((0, 0));
+            if i > 0 && !r.soft {
                 out.push('\n');
             }
             match &r.full {
@@ -375,24 +368,16 @@ impl App {
     /// 在详情里按下鼠标（没按在可以点的东西上）：按在字上开始选字，`count` 为 2（双击）时选中
     /// 这一整行；按在空白处清掉选中。
     pub(in crate::app) fn press_log_text(&mut self, x: f32, y: f32, count: u8) -> bool {
-        self.focus = self.log_focus();
+        self.set_focus(self.log_focus());
         let Some(at) = self.log_text_at(x, y, false) else {
             self.git.log.text_sel = None;
             self.request_redraw();
             return false;
         };
-        self.git.log.text_sel = Some(if count >= 2 {
-            let len = self.git.log.runs[at.run].edges.len();
-            (
-                TextPoint { run: at.run, ch: 0 },
-                TextPoint {
-                    run: at.run,
-                    ch: len,
-                },
-            )
-        } else {
-            (at, at)
-        });
+        // 双击按鼠标所在的行取：折行处上一行的末尾与下一行的开头是同一个原文位置。
+        let line = (self.log_run_at(x, y).filter(|_| count >= 2)).map(|i| &self.git.log.runs[i]);
+        self.git.log.text_sel =
+            Some(line.map_or((at, at), |r| (r.point(0), r.point(r.edges.len()))));
         self.request_redraw();
         count < 2
     }
@@ -451,7 +436,7 @@ impl App {
             return None;
         };
         let path = self.log_file(i)?.path.clone();
-        self.focus = self.log_focus();
+        self.set_focus(self.log_focus());
         self.git.log.file = Some(i);
         Some((i, path))
     }
@@ -468,7 +453,7 @@ impl App {
             MenuCommand::GitOpenFile => {
                 if self.may_be_file(&path) {
                     self.open_path(&path);
-                    self.focus = Focus::Editor;
+                    self.set_focus(Focus::Editor);
                 }
             }
             MenuCommand::FileHistory => self.git_file_history(&path),

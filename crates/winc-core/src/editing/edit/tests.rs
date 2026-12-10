@@ -294,7 +294,8 @@ fn word_deletion_stops_at_cjk_latin_and_punctuation_boundaries() {
     let (out, _, _) = run(text, Selection::point(3), |t, s| {
         backspace(t, s, true, &OPTIONS)
     });
-    assert_eq!(out, "说明使用VSCode编辑  文本");
+    // 光标左侧是单个标点且其左侧紧邻词时，连同该词一起删除。
+    assert_eq!(out, "使用VSCode编辑  文本");
 }
 
 #[test]
@@ -373,7 +374,7 @@ fn languages_without_line_comments_toggle_a_block_comment() {
         toggle("  /* a {\n    b: 1; */  \n\n", Selection::new(0, 23)),
         "  a {\n    b: 1;  \n\n"
     );
-    // 没有空格的注释同样能去掉；只有空行时不做任何事。
+    // 没有空格的注释同样能去掉。只有一行空行时在行末插入一对注释符，光标落在中间。
     let html = EditOptions {
         block_comment: Some(("<!--", "-->")),
         ..css
@@ -382,8 +383,10 @@ fn languages_without_line_comments_toggle_a_block_comment() {
         toggle_comment(t, s, &html)
     });
     assert_eq!(out, "x");
-    let blank = Rope::from_str("   \n");
-    assert!(toggle_comment(&blank, Selection::point(0), &css).is_none());
+    let (out, sel, _) = run("   \n", Selection::point(0), |t, s| {
+        toggle_comment(t, s, &css)
+    });
+    assert_eq!((out.as_str(), sel), ("   /*  */\n", Selection::point(6)));
     let none = EditOptions {
         block_comment: None,
         ..css
@@ -712,6 +715,50 @@ fn a_group_is_one_undo_unit_whatever_the_kinds_and_intervals() {
     assert_eq!(history.undo_bytes, history.undo[0].bytes);
 }
 
+/// 整体替换在分组中也是独立的撤销单元，占用计入撤销栈；撤销、重做都报告它的版本号，有了新的
+/// 修改、不能再重做或超过撤销栈的上限之后不再保留。
+#[test]
+fn a_replacement_stays_its_own_undo_unit() {
+    let mut rope = Rope::from_str("abc");
+    let mut history = History::default();
+    history.begin_group();
+    replaced(&mut history, &mut rope, 3, 0, "d", EditKind::Other);
+    let bytes = history.undo_bytes;
+    history.push(Transaction::replaced(
+        Selection::new(0, 4),
+        Selection::point(0),
+        100,
+    ));
+    assert_eq!(history.undo_bytes, bytes + 100);
+    let version = history.version();
+    replaced(&mut history, &mut rope, 0, 0, "x", EditKind::Other);
+    history.end_group();
+    assert_eq!(history.undo.len(), 3);
+
+    assert_eq!(history.undo(&mut rope).unwrap().replaced, None);
+    let restored = history.undo(&mut rope).unwrap();
+    assert_eq!(
+        (restored.replaced, restored.selection),
+        (Some(version), Selection::new(0, 4))
+    );
+    assert_eq!(history.redo(&mut rope).unwrap().replaced, Some(version));
+    assert!(history.holds(version));
+    history.undo(&mut rope).unwrap();
+    replaced(&mut history, &mut rope, 0, 0, "y", EditKind::Other);
+    assert!(!history.holds(version));
+
+    // 计入撤销栈的上限：超过时与其他事务一样从最早的丢弃。
+    history.push(Transaction::replaced(
+        Selection::point(0),
+        Selection::point(0),
+        100,
+    ));
+    let version = history.version();
+    replaced(&mut history, &mut rope, 0, 0, "z", EditKind::Other);
+    history.trim(50);
+    assert!(!history.holds(version));
+}
+
 #[test]
 fn a_group_does_not_merge_with_typing_around_it() {
     let mut rope = Rope::new();
@@ -999,4 +1046,22 @@ fn kept_provisional_edits_become_ordinary_undo_units() {
     assert_eq!(rope.to_string(), "bar\n");
     history.undo(&mut rope).unwrap();
     assert_eq!(rope.to_string(), "foo\n");
+}
+
+/// 切换选区块注释；每个用例为（原文，选区两端，结果）。
+#[test]
+fn block_comment_wraps_and_unwraps_the_selection() {
+    for (text, from, to, expected) in [
+        ("a bc d", 2, 4, "a /* bc */ d"),
+        ("a /* bc */ d", 5, 7, "a bc d"),
+        ("ab", 1, 1, "a/*  */b"),
+        ("x\ny", 0, 3, "/* x\ny */"),
+        // 两端分属两段注释时不拆开已有的注释。
+        ("/* a */ b /* c */", 3, 14, "/* /* a */ b /* c */ */"),
+    ] {
+        let (out, _, _) = run(text, Selection::new(from, to), |t, s| {
+            toggle_selection_block_comment(t, s, Some(("/*", "*/")))
+        });
+        assert_eq!(out, expected, "{text:?} {from}..{to}");
+    }
 }

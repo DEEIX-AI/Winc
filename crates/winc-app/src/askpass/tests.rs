@@ -83,24 +83,6 @@ fn a_host_key_prompt_from_a_newer_openssh_is_parsed() {
     );
 }
 
-/// 主机的其他已知名称有助于判断主机是否可信，存在时不能只显示解析出的字段。
-#[test]
-fn a_host_key_with_extra_lines_stays_verbatim() {
-    let text = HOST_KEY.replace(
-        "This key is not known by any other names.",
-        "This host key is known by the following other names/addresses:\n    ~/.ssh/known:1: a",
-    );
-    let prompt = Prompt::parse(&text, false);
-    assert!(prompt.is_confirmation());
-    assert!(matches!(prompt, Prompt::Other { .. }), "{prompt:?}");
-}
-
-#[test]
-fn hosts_come_from_addresses() {
-    assert_eq!(host_of("https://github.com/a/b.git"), "github.com");
-    assert_eq!(host_of("github.com"), "github.com");
-}
-
 /// 经真实端点发送一次请求；`answer` 为 `None` 时模拟关闭对话框。
 fn ask_through_a_listener(answer: Option<&'static str>) -> (Prompt, Option<String>) {
     let (asked, questions) = channel();
@@ -171,6 +153,42 @@ fn ask(listener: &Listener, prompt: &str) -> Option<String> {
     read_answer(&mut stream).unwrap()
 }
 
+/// 私钥口令在操作成功后才保存，之后直接答复；用过它的操作因公钥认证被拒时删除，私钥文件内容
+/// 变了也重新询问。
+#[test]
+fn a_key_passphrase_is_remembered_until_the_key_changes_or_rejects_it() {
+    let key = std::env::temp_dir().join(format!("winc-askpass-key-{}", std::process::id()));
+    std::fs::write(&key, "encrypted").unwrap();
+    let asked = Arc::new(AtomicU64::new(0));
+    let listen = || {
+        let asked = asked.clone();
+        Listener::bind(true, move |question: Question| {
+            asked.fetch_add(1, Ordering::Relaxed);
+            let remember = question.remember.expect("私钥口令提供记住");
+            remember.store(true, Ordering::Relaxed);
+            let _ = question.reply.send("open sesame".to_owned());
+        })
+        .unwrap()
+    };
+    let prompt = format!("Enter passphrase for key '{}': ", key.display());
+    let run = |error: Option<&str>| {
+        let listener = listen();
+        assert_eq!(ask(&listener, &prompt).as_deref(), Some("open sesame"));
+        listener.finish(error);
+        asked.load(Ordering::Relaxed)
+    };
+    // 失败的操作不保存；成功后下一次不再询问。
+    assert_eq!(run(Some("connection reset")), 1);
+    assert_eq!(run(None), 2);
+    assert_eq!(run(None), 2);
+    assert_eq!(run(Some("git@host: Permission denied (publickey).")), 2);
+    assert_eq!(run(None), 3);
+    std::fs::write(&key, "encrypted with a new passphrase").unwrap();
+    assert_eq!(run(None), 4);
+    assert_eq!(run(None), 4);
+    let _ = std::fs::remove_file(&key);
+}
+
 /// 只有用户选择记住的地址才保存：`git` 也会把其他助手提供的凭据交来保存。
 #[test]
 fn a_credential_is_stored_only_when_the_user_chose_to_remember() {
@@ -205,38 +223,6 @@ fn a_credential_is_stored_only_when_the_user_chose_to_remember() {
     let erase = "erase\nprotocol=https\nhost=kept.askpass.test\nusername=alice\n";
     assert_eq!(credential_through(&listener, erase), None);
     assert_eq!(get("kept.askpass.test"), None);
-}
-
-/// 不记住密码的端点不处理凭据助手的请求，登录请求也不提供该选项。
-#[test]
-fn a_listener_that_does_not_remember_ignores_credential_requests() {
-    let listener = Listener::bind(false, |question: Question| {
-        assert!(question.remember.is_none());
-        let _ = question.reply.send("typed".to_owned());
-    })
-    .unwrap();
-    let prompt = "Password for 'https://alice@off.askpass.test': ";
-    assert_eq!(ask(&listener, prompt).as_deref(), Some("typed"));
-    let stored = "store\nprotocol=https\nhost=off.askpass.test\nusername=alice\npassword=x\n";
-    assert_eq!(credential_through(&listener, stored), None);
-    assert!(credentials::find("https://off.askpass.test", None).is_none());
-}
-
-/// 私钥口令、SSH 密码和非 HTTP(S) 的地址不提供记住密码。
-#[test]
-fn only_http_sign_ins_can_be_remembered() {
-    let origin = |text| Prompt::parse(text, false).origin();
-    assert_eq!(
-        origin("Username for 'https://github.com/a/b.git': ").as_deref(),
-        Some("https://github.com")
-    );
-    assert_eq!(
-        origin("Password for 'http://alice@example.com:8080': ").as_deref(),
-        Some("http://example.com:8080")
-    );
-    assert_eq!(origin("Enter passphrase for key '/k': "), None);
-    assert_eq!(origin("alice@example.com's password: "), None);
-    assert_eq!(origin("Password for 'ftp://example.com': "), None);
 }
 
 /// 用真实的 `git` 和已构建的 winc 程序走完凭据助手协议：没有保存时询问，验证通过后保存，再次

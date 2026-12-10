@@ -24,12 +24,12 @@ fn pending_patch_and_recent_subjects_follow_the_commit() {
     assert_eq!(git.recent_subjects(&root, 10, &cancel), Ok(Vec::new()));
     let picked = git.pending_patch(&root, false, std::slice::from_ref(&a), limits, &cancel);
     assert!(picked.unwrap().files[0].text.contains("+one"));
-    git.commit(&root, "first", false, false).unwrap();
+    git.commit(&root, "first", false).unwrap();
 
     std::fs::write(&a, "one\ntwo\n").unwrap();
     std::fs::write(&b, "b\n").unwrap();
     git.stage(&root, std::slice::from_ref(&b)).unwrap();
-    git.commit(&root, "second", false, false).unwrap();
+    git.commit(&root, "second", false).unwrap();
     let picked = git.pending_patch(&root, false, std::slice::from_ref(&a), limits, &cancel);
     let picked = picked.unwrap();
     assert!(picked.stat.contains("a.rs | 1 +"), "{}", picked.stat);
@@ -66,7 +66,7 @@ fn pending_patch_keeps_only_the_start_of_each_file() {
         std::fs::write(file, "start\n").unwrap();
     }
     git.stage(&root, &files).unwrap();
-    git.commit(&root, "first", false, false).unwrap();
+    git.commit(&root, "first", false).unwrap();
     let body: String = (0..2000).map(|i| format!("line {i}\n")).collect();
     for file in &files {
         std::fs::write(file, &body).unwrap();

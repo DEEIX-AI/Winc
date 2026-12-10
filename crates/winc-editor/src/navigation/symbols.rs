@@ -98,7 +98,7 @@ const ANNOTATIONS: &str = r"(?:@IDENT(?:\.IDENT)*(?:\([^()]*\))?\s+)*";
 /// 声明语句：关键字（`fn`、`def`、`class`、`struct` 等）后跟名字，关键字前可以有注解和修饰词。
 static DECLARATION: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r#"^\s*ANNOTATIONS(?:(?:pub(?:\s*\([^)]*\))?|export|default|declare|abstract|final|sealed|open|data|inline|value|private|public|protected|internal|static|async|unsafe|extern(?:\s+"[^"]*")?|const|override|suspend|partial|enum|annotation|companion)\s+)*(?P<kw>fn|def|func|function\*?|fun|class|struct|enum|trait|interface|type|union|mod|module|namespace|protocol|extension|object|record|macro_rules!)\s+(?:<[^>]*>\s*)?(?:IDENT\.)*(?P<name>IDENT)"#,
+        r#"^\s*ANNOTATIONS(?:(?:pub(?:\s*\([^)]*\))?|export|default|declare|abstract|final|sealed|open|data|inline|value|private|public|protected|internal|static|async|unsafe|extern(?:\s+"[^"]*")?|const|override|suspend|partial|enum|annotation|companion|mut|redef|foreign)\s+)*(?P<kw>fn|def|func|function\*?|fun|class|struct|enum|trait|interface|type|union|mod|module|namespace|protocol|extension|object|record|macro_rules!)\s+(?:<[^>]*>\s*)?(?:IDENT\.)*(?P<name>IDENT)"#,
     )
 });
 
@@ -283,13 +283,29 @@ pub fn symbols(text: &Rope, language: &Language) -> Vec<Symbol> {
     let mut line = String::new();
     let mut c = CContext::default();
     let c_family = is_c_family(language);
+    let mut jai = (language.id == "jai")
+        .then(|| winc_syntax::by_id("jai").map(winc_syntax::Highlighter::new))
+        .flatten();
+    let mut tokens = Vec::new();
 
     for (i, slice) in text.lines().enumerate() {
         line.clear();
         line.extend(slice.chunks());
         let content = line.trim_end_matches(['\n', '\r']);
 
-        if skip.line(content, language) {
+        if let Some(highlighter) = &mut jai {
+            highlighter.tokens(text, i, &mut tokens);
+            if highlighter.known_quoted(i) == Some(true)
+                || tokens.first().is_some_and(|token| {
+                    matches!(
+                        token.kind,
+                        winc_syntax::TokenKind::String | winc_syntax::TokenKind::Comment
+                    ) && content.chars().take(token.start).all(char::is_whitespace)
+                })
+            {
+                continue;
+            }
+        } else if skip.line(content, language) {
             continue;
         }
         let recognized = if c_family {
@@ -362,8 +378,6 @@ pub fn symbols(text: &Rope, language: &Language) -> Vec<Symbol> {
 /// `--[[…]]`）、Python 的三引号字符串、Markdown 的围栏代码块。
 #[derive(Default)]
 struct Skip {
-    /// Jai 的嵌套注释和 `#string` 定界符由高亮器跟踪。
-    jai: winc_syntax::LineState,
     /// 位于块注释内时，结束它的写法。
     block_comment: Option<&'static str>,
     /// 位于长括号内时，结束它的写法（`]`、若干个 `=`、`]`）。
@@ -377,11 +391,6 @@ struct Skip {
 impl Skip {
     /// 是否应跳过 `content` 这一行（位于注释、多行字符串或代码块内）；同时更新跨行状态。
     fn line(&mut self, content: &str, language: &Language) -> bool {
-        if language.id == "jai" {
-            let quoted = self.jai.is_quoted();
-            self.jai = winc_syntax::scan(language, content, self.jai);
-            return quoted;
-        }
         let trimmed = content.trim_start();
 
         if language.id == "markdown" {
@@ -472,7 +481,7 @@ fn long_bracket_left_open(content: &str, comment: &str) -> Option<String> {
 }
 
 /// 是否是 C 系语言（C、C++、Objective-C）。
-fn is_c_family(language: &Language) -> bool {
+pub(super) fn is_c_family(language: &Language) -> bool {
     matches!(language.id, "c" | "cpp" | "objective-c" | "objective-cpp")
 }
 
@@ -705,7 +714,7 @@ fn recognize(
             };
             return found(&caps, kind);
         }
-        "markdown" => {
+        "markdown" | "mdx" => {
             let caps = HEADING.captures(content)?;
             let level = caps["hashes"].len();
             let (name, kind, col, _, _) = found(&caps, SymbolKind::Heading)?;
@@ -744,7 +753,8 @@ fn recognize(
             ));
         }
         "text" | "json" | "html" | "xml" | "svg" | "css" | "scss" | "sass" | "less" | "wxss"
-        | "dockerfile" | "dotenv" | "ignore" => return None,
+        | "dockerfile" | "dotenv" | "ignore" | "gitattributes" | "codeowners" | "nginx"
+        | "restructuredtext" => return None,
         _ => {}
     }
 

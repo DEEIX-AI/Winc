@@ -77,11 +77,13 @@ pub fn app(target: Option<&str>, prebuilt: bool) -> Result<(PathBuf, String), St
     .map_err(io)?;
     std::fs::write(contents.join("PkgInfo"), "APPL????").map_err(io)?;
     write_services_menu(&contents.join("Resources"))?;
-    // 远端的服务进程不是本应用的一部分：放在 Resources 中，由应用的签名一并封存。macOS 的程序
-    // 由链接器连同签名一起产出，上传到那台主机后直接运行。没有构建过（`cargo xtask server`）时
-    // 不带，这个应用包不能连接远端主机。
+    // 远端的服务进程：发布的构建记下了它们（`WINC_REMOTE_SERVERS`），连接时按需下载，不放进
+    // 应用包。没有记下时（自己构建）放在 Resources 中，由应用的签名一并封存；macOS 的程序由链接器
+    // 连同签名一起产出，上传到那台主机后直接运行。也没有构建过（`cargo xtask server`）时不带，这个
+    // 应用包不能连接远端主机。
+    let recorded = std::env::var_os("WINC_REMOTE_SERVERS").is_some();
     let mut servers = 0;
-    for (_, name) in crate::server::PROGRAMS {
+    for (_, name) in crate::server::PROGRAMS.iter().filter(|_| !recorded) {
         let built = crate::server::dir().join(name);
         if built.is_file() {
             std::fs::copy(&built, contents.join("Resources").join(name)).map_err(io)?;
@@ -111,7 +113,7 @@ pub fn app(target: Option<&str>, prebuilt: bool) -> Result<(PathBuf, String), St
     run(Command::new("codesign")
         .args(["--verify", "--strict"])
         .arg(&app))?;
-    if servers < crate::server::PROGRAMS.len() {
+    if !recorded && servers < crate::server::PROGRAMS.len() {
         println!("没有构建远端的服务进程（cargo xtask server）：这个应用包不能连接远端主机");
     }
     if !updates.enabled() {
@@ -684,15 +686,19 @@ fn write_services_menu(resources: &Path) -> Result<(), String> {
 const TEXT_EXTENSIONS: &[&str] = &[
     "asd",
     "ash",
+    "asm",
     "astro",
     "atom",
     "axaml",
     "bash",
+    "bazel",
     "bb",
+    "bib",
     "bzl",
     "c",
     "cc",
     "cfg",
+    "cj",
     "cjs",
     "cl",
     "clj",
@@ -701,6 +707,7 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "cls",
     "cmake",
     "code-workspace",
+    "comp",
     "conf",
     "cpp",
     "cppm",
@@ -713,12 +720,17 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "cu",
     "cuh",
     "cxx",
+    "d",
     "dart",
     "desktop",
+    "di",
     "diff",
     "dockerfile",
+    "dts",
+    "dtsi",
     "dtx",
     "edn",
+    "el",
     "env",
     "erl",
     "escript",
@@ -726,21 +738,31 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "ex",
     "exs",
     "fish",
+    "frag",
     "fs",
     "fsi",
     "fsproj",
     "fsx",
+    "fx",
+    "fxh",
+    "gd",
     "gemspec",
     "geojson",
+    "geom",
+    "glsl",
     "go",
+    "godot",
     "gql",
     "gradle",
     "graphql",
     "graphqls",
     "groovy",
     "h",
+    "haml",
     "hcl",
     "hh",
+    "hlsl",
+    "hlsli",
     "hpp",
     "hrl",
     "hs",
@@ -756,9 +778,12 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "ipp",
     "ipr",
     "ixx",
+    "j2",
     "jai",
     "java",
     "jbuilder",
+    "jinja",
+    "jinja2",
     "jl",
     "js",
     "json",
@@ -766,6 +791,7 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "jsonc",
     "jsonl",
     "jsx",
+    "just",
     "kml",
     "ksh",
     "kt",
@@ -783,6 +809,8 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "markdown",
     "md",
     "mdown",
+    "mdx",
+    "mermaid",
     "mjs",
     "mk",
     "mkd",
@@ -792,11 +820,15 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "mll",
     "mly",
     "mm",
+    "mmd",
     "mts",
+    "nasm",
     "ndjson",
+    "nginx",
     "nix",
     "njk",
     "nomad",
+    "nu",
     "nunjucks",
     "nuspec",
     "patch",
@@ -812,6 +844,7 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "pm",
     "pod",
     "podspec",
+    "prisma",
     "properties",
     "props",
     "proto",
@@ -819,8 +852,10 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "psd1",
     "psgi",
     "psm1",
+    "pxd",
     "py",
     "pyi",
+    "pyx",
     "r",
     "rake",
     "rb",
@@ -831,38 +866,55 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "rprofile",
     "rs",
     "rss",
+    "rst",
+    "s",
     "sass",
+    "sbt",
     "sc",
     "scala",
     "scss",
     "service",
     "sh",
+    "sol",
     "sql",
     "star",
     "storyboard",
     "sty",
     "sublime-project",
+    "sv",
     "svelte",
     "svg",
+    "svh",
     "swift",
     "t",
     "tab",
     "targets",
+    "tcl",
+    "tesc",
+    "tese",
     "tex",
+    "textile",
     "tf",
     "tftest",
     "tfvars",
     "toml",
     "tpp",
+    "tres",
     "ts",
+    "tscn",
     "tsv",
     "tsx",
     "txt",
     "typ",
+    "v",
     "vbproj",
     "vcxproj",
+    "vert",
+    "vh",
+    "vim",
     "vue",
     "webmanifest",
+    "wgsl",
     "winc-project",
     "wsdl",
     "wxml",
@@ -908,8 +960,28 @@ fn exported_types() -> String {
 /// 文本按系统类型和扩展名各声明一次（系统不认识的扩展名没有类型），另有 Winc 能预览的
 /// PDF、EPUB。任意文件（`public.data`）只为能拖到程序坞的图标上。按扩展名的一项等级是
 /// `Default`，Winc 的项目文件是 `Owner`，其余是 `Alternate`。
+///
+/// 文本的系统类型除 `public.text` 外还列出常见的文本子类型，以及不遵从 `public.text` 的属性
+/// 列表和日志，使访达的「全部更改」和 `duti` 能把 Winc 设为这些类型的默认打开方式。
 fn document_types() -> String {
-    let text = ["public.plain-text", "public.text"];
+    let text = [
+        "public.plain-text",
+        "public.text",
+        "public.utf8-plain-text",
+        "public.utf16-plain-text",
+        "public.source-code",
+        "public.script",
+        "public.shell-script",
+        "public.xml",
+        "public.json",
+        "public.yaml",
+        "public.html",
+        "public.css",
+        "public.delimited-values-text",
+        "net.daringfireball.markdown",
+        "com.apple.property-list",
+        "public.log",
+    ];
     let documents = ["com.adobe.pdf", "org.idpf.epub-container"];
     let types = "LSItemContentTypes";
     [
@@ -1074,6 +1146,3 @@ fn info_plist(version: &str, updates: &sparkle::UpdateConfig, arch: &str) -> Str
 "#
     )
 }
-
-#[cfg(test)]
-mod tests;

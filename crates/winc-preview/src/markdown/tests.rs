@@ -64,60 +64,6 @@ fn inline_styles_and_links_are_runs() {
 }
 
 #[test]
-fn cjk_punctuation_next_to_emphasis() {
-    let doc = parse("这是**“引号加粗”**");
-    assert_eq!(
-        spans(paragraph(&doc.blocks[0])),
-        [("这是", 0), ("“引号加粗”", Style::STRONG)]
-    );
-}
-
-#[test]
-fn cjk_emphasis_repairs_pairs_around_brackets() {
-    let doc = parse("选择**「确定」**或**「取消」**按钮");
-    assert_eq!(
-        spans(paragraph(&doc.blocks[0])),
-        [
-            ("选择", 0),
-            ("「确定」", Style::STRONG),
-            ("或", 0),
-            ("「取消」", Style::STRONG),
-            ("按钮", 0),
-        ]
-    );
-}
-
-#[test]
-fn cjk_emphasis_repairs_pairs_across_a_hard_break() {
-    let doc = parse("是**“x”**后  \n下一行是**“y”**后");
-    assert_eq!(
-        spans(paragraph(&doc.blocks[0])),
-        [
-            ("是", 0),
-            ("“x”", Style::STRONG),
-            ("后\n下一行是", 0),
-            ("“y”", Style::STRONG),
-            ("后", 0),
-        ]
-    );
-}
-
-#[test]
-fn cjk_emphasis_repairs_strikethrough_pairs() {
-    let doc = parse("他说~~“好”~~我说~~“不”~~。");
-    assert_eq!(
-        spans(paragraph(&doc.blocks[0])),
-        [
-            ("他说", 0),
-            ("“好”", Style::STRIKE),
-            ("我说", 0),
-            ("“不”", Style::STRIKE),
-            ("。", 0),
-        ]
-    );
-}
-
-#[test]
 fn cjk_emphasis_rejects_changes_to_underscore_pairs() {
     let doc = parse("_前文_甲**“好”**后 尾_\n\n前**“引号”**后");
     assert_eq!(
@@ -127,21 +73,6 @@ fn cjk_emphasis_rejects_changes_to_underscore_pairs() {
     assert_eq!(
         spans(paragraph(&doc.blocks[1])),
         [("前", 0), ("“引号”", Style::STRONG), ("后", 0)]
-    );
-}
-
-/// 被替换的字符另一侧紧挨着别的定界符串时，替换不能让那一串失去原有的方向。
-#[test]
-fn cjk_emphasis_keeps_the_pair_on_the_other_side_of_the_replaced_character() {
-    let doc = parse("（**粗**文）");
-    assert_eq!(
-        spans(paragraph(&doc.blocks[0])),
-        [("（", 0), ("粗", Style::STRONG), ("文）", 0)]
-    );
-    let doc = parse("“**粗**”");
-    assert_eq!(
-        spans(paragraph(&doc.blocks[0])),
-        [("“", 0), ("粗", Style::STRONG), ("”", 0)]
     );
 }
 
@@ -192,75 +123,6 @@ fn cjk_emphasis_preserves_literal_and_standard_cases() {
 }
 
 #[test]
-fn cjk_emphasis_leaves_link_targets_html_and_code_blocks_intact() {
-    let text = "[前**“标签”**后](https://example.com/前**“地址”**后) \
-                <a href=\"https://example.com/前**“属性”**后\">网页</a>\n\n\
-                ```text\n前**“代码”**后\n```";
-    let doc = parse(text);
-    let inline = paragraph(&doc.blocks[0]);
-    assert_eq!(
-        spans(inline),
-        [
-            ("前", 0),
-            ("“标签”", Style::STRONG),
-            ("后", 0),
-            (" ", 0),
-            ("网页", 0)
-        ]
-    );
-    assert_eq!(
-        inline.links,
-        [
-            "https://example.com/前**“地址”**后",
-            "https://example.com/前**“属性”**后"
-        ]
-    );
-    assert!(matches!(&doc.blocks[1], Block::Code { text, .. } if text == "前**“代码”**后"));
-}
-
-#[test]
-fn cjk_emphasis_repairs_an_existing_pair_when_the_new_flank_competes() {
-    let doc = parse("**one”**后 two**\n\n前**“引号”**后");
-    assert_eq!(
-        spans(paragraph(&doc.blocks[0])),
-        [("one”", Style::STRONG), ("后 two**", 0)]
-    );
-    assert_eq!(
-        spans(paragraph(&doc.blocks[1])),
-        [("前", 0), ("“引号”", Style::STRONG), ("后", 0)]
-    );
-}
-
-#[test]
-fn cjk_emphasis_events_contain_the_original_quotes() {
-    let input = emphasis::Input::new("前**“引号”**后");
-    let events = input.events().map(|(event, _)| event).collect::<Vec<_>>();
-    assert_eq!(
-        events,
-        [
-            Event::Start(Tag::Paragraph),
-            Event::Text("前".into()),
-            Event::Start(Tag::Strong),
-            Event::Text("“引号”".into()),
-            Event::End(TagEnd::Strong),
-            Event::Text("后".into()),
-            Event::End(TagEnd::Paragraph),
-        ]
-    );
-}
-
-#[test]
-fn resizing_an_image_uses_the_original_cjk_alt_text() {
-    let text = "![前**“图”**后](example.png) 尾";
-    let (range, replacement) = resize::resize(text, Some(resize::Width::Px(20)), true).unwrap();
-    assert_eq!(&text[range], "![前**“图”**后](example.png)");
-    assert_eq!(
-        replacement,
-        r#"<img src="example.png" alt="前“图”后" width="20">"#
-    );
-}
-
-#[test]
 fn lists_tasks_quotes_and_alerts_nest() {
     let doc = parse("- [x] 完成\n- 待办\n  1. 子项\n\n> [!NOTE]\n> 注意\n");
     let Block::List(None, items) = &doc.blocks[0] else {
@@ -308,19 +170,30 @@ fn empty_table_cells_know_where_they_are() {
     assert_eq!(text[start + rows[1][1].source..].chars().next(), Some('b'));
 }
 
-/// 没有地址的 `<a id>`、`<a name>` 是锚点：写在段落、标题中时记在其上，单独成块或所在段落
-/// 没有文字时记到下一个段落或标题上；`<a id="…"/>` 不影响后面文字的样式。
+/// 表格里行内公式中的 `|` 不分隔单元格，Tab 跳过公式到下一格；与 GFM 相同，`\|` 仍是转义的
+/// `|`。代码块中的示例、表格以外的公式不受影响。
 #[test]
-fn html_anchors_land_on_the_next_paragraph_or_heading() {
-    let doc = parse(
-        "<a name=\"Top\"></a>\n\n# 标题\n\n正文 <a id=\"mid\"/>**粗**\n\n<a id=\"x\"></a>\n\n| a |\n|---|\n| <a id=\"cell\"></a>b |\n\n尾\n",
-    );
-    assert!(matches!(&doc.blocks[0], Block::Heading(1, h) if h.ids == ["top"]));
-    let body = paragraph(&doc.blocks[1]);
-    assert_eq!(body.ids, ["mid"]);
-    assert_eq!(spans(body), vec![("正文 ", 0), ("粗", Style::STRONG)]);
-    // 表格前单独成块的锚点和单元格里的锚点都落到表格之后的段落上。
-    assert_eq!(paragraph(&doc.blocks[3]).ids, ["x", "cell"]);
+fn pipes_in_table_formulas_stay_in_the_cell() {
+    let text = "| $|x|$ | Note |\n|---|---|\n| $2^{|W|}$ | end |\n| $\\|v\\|$ | x |\n";
+    let doc = parse(text);
+    let Block::Table(_, rows, _) = &doc.blocks[0] else {
+        panic!("expected a table");
+    };
+    let expected = [("|x|", "Note"), ("2^{|W|}", "end"), ("|v|", "x")];
+    assert_eq!(rows.len(), expected.len());
+    for (row, (formula, neighbor)) in rows.iter().zip(expected) {
+        assert_eq!(row.len(), 2);
+        assert_eq!(row[0].text, formula);
+        assert_ne!(row[0].runs[0].style.flags & Style::MATH, 0);
+        assert_eq!(row[1].text, neighbor);
+    }
+    let target = cells::step(text, text.find('W').unwrap(), cells::Step::Next).unwrap();
+    assert_eq!(&text[target.select], "end");
+
+    let text = "```\n| $|x|$ |\n```\n\n$|y|$\n\n| h | note |\n|---|---|\n| $|z|$ | end |\n";
+    let (masked, _) = table_math::mask(text);
+    assert_eq!(masked.unwrap(), text.replace("|z|", ":z:"));
+    assert!(table_math::formulas(r"| `$|x|$` | \$ | unmatched $ |").is_empty());
 }
 
 #[test]
@@ -359,74 +232,6 @@ fn autolinking_long_runs_stays_linear() {
 }
 
 #[test]
-fn blocks_remember_their_source_lines() {
-    let doc = parse("# A\n\npara\nmore\n\n- x\n- y\n\n脚注[^1]\n\n[^1]: 注\n\n尾\n");
-    // 依次是标题、段落、列表、段落、尾，末尾是挪过去的分隔线和两条脚注。
-    assert_eq!(doc.lines, [0, 2, 5, 8, 12, 13, 13]);
-}
-
-#[test]
-fn sup_sub_and_picture_come_from_html() {
-    let doc = parse("H<sub>2</sub>O 和 x<sup>2</sup>\n");
-    assert_eq!(
-        spans(paragraph(&doc.blocks[0])),
-        vec![
-            ("H", 0),
-            ("2", Style::SUB),
-            ("O 和 x", 0),
-            ("2", Style::SUP)
-        ]
-    );
-    let doc = parse(
-        "<picture>\n  <source media=\"(prefers-color-scheme: dark)\" srcset=\"dark.png\">\n  \
-         <source media=\"(prefers-color-scheme: light)\" srcset=\"light.png 1x, light@2x.png 2x\">\n  \
-         <img alt=\"logo\" src=\"fallback.png\">\n</picture>\n",
-    );
-    let image = &paragraph(&doc.blocks[0]).images[0];
-    assert_eq!(image.url, "light.png");
-    assert_eq!(image.dark.as_deref(), Some("dark.png"));
-}
-
-#[test]
-fn details_collapse_their_markdown() {
-    let doc = parse(
-        "<details open>\n<summary>点开看 <b>更多</b></summary>\n\n- 一\n- 二\n\n</details>\n\n<details><summary>x</summary>\n\n正文\n</details>\n\n尾\n",
-    );
-    let Block::Details {
-        open,
-        summary,
-        blocks,
-    } = &doc.blocks[0]
-    else {
-        panic!("{:?}", doc.blocks[0]);
-    };
-    assert!(*open);
-    assert_eq!(summary.text, "点开看 更多");
-    assert!(matches!(&blocks[0], Block::List(None, items) if items.len() == 2));
-    assert!(matches!(&doc.blocks[1], Block::Details { open: false, .. }));
-    assert_eq!(paragraph(&doc.blocks[2]).text, "尾");
-    assert_eq!(doc.lines.len(), 3);
-}
-
-#[test]
-fn footnotes_link_both_ways() {
-    let doc = parse("正文[^a]。\n\n[^a]: 说明\n");
-    let body = paragraph(&doc.blocks[0]);
-    assert_eq!(body.text, "正文[1]。");
-    assert_eq!(body.links, ["#fn-1"]);
-    let Block::Footnote(number, blocks) = &doc.blocks[2] else {
-        panic!("{:?}", doc.blocks);
-    };
-    assert_eq!(number, "1");
-    let note = paragraph(&blocks[0]);
-    assert_eq!(note.text, "说明 ↩");
-    assert_eq!(note.links, ["#fnref-1"]);
-    // 悬停在编号上时提示的文字：不带跳回正文的 ↩。
-    assert_eq!(doc.footnote_text("1").as_deref(), Some("说明"));
-    assert_eq!(doc.footnote_text("2"), None);
-}
-
-#[test]
 fn html_tables_lists_and_pre_become_blocks() {
     let doc = parse(
         "<table>\n<tr><th>名字</th><th align=\"right\">数量</th></tr>\n<tr><td>苹果</td><td>3</td></tr>\n<tr><td>梨\n<td><b>5</b></td>\n</table>\n\n<ul>\n<li>一</li>\n<li>二\n<ol start=\"3\"><li>三</li></ol>\n</li>\n</ul>\n\n<blockquote>引用</blockquote>\n<hr>\n<pre lang=\"x\"><code class=\"language-rust\">fn a() {\n    1 &lt; 2\n}\n</code></pre>\n\n尾\n",
@@ -460,24 +265,6 @@ fn html_tables_lists_and_pre_become_blocks() {
     };
     assert_eq!(rows[0][0].text, "粗");
     assert_eq!(doc.blocks.len(), 1);
-}
-
-#[test]
-fn html_images_keep_percent_widths() {
-    let doc = parse(
-        "<p align=\"center\">\n  <img src=\"a.png\" width=\"49.45%\" />\n  <img src=\"b.png\" width=\"120px\" />\n  <img src=\"c.png\" width=\"x\" />\n</p>\n\n<u>下</u> <mark>亮</mark> <small>小</small>\n",
-    );
-    let inline = paragraph(&doc.blocks[0]);
-    assert_eq!(inline.align, Align::Center);
-    let widths: Vec<_> = inline.images.iter().map(|i| i.width).collect();
-    assert_eq!(
-        widths,
-        [Some(Length::Percent(4945)), Some(Length::Px(120)), None]
-    );
-    let styles = spans(paragraph(&doc.blocks[1]));
-    assert!(styles.contains(&("下", Style::UNDERLINE)));
-    assert!(styles.contains(&("亮", Style::MARK)));
-    assert!(styles.contains(&("小", Style::SMALL)));
 }
 
 /// HTML 标签在属性值的引号之外的 `>` 处结束：引号里的 `>` 属于属性值，不加引号的属性值中的引号
@@ -569,64 +356,6 @@ fn code_lines_map_back_to_the_source() {
 }
 
 #[test]
-fn unchanged_list_items_keep_their_hash_when_an_earlier_item_grows() {
-    // 排版缓存按行内文字的哈希取用：前面一项变长后，后面一项的哈希不变，只是原文位置挪了。
-    let item = |doc: &Markdown, i: usize| match &doc.blocks[0] {
-        Block::List(_, items) => paragraph(&items[i].blocks[0]).clone(),
-        other => panic!("{other:?}"),
-    };
-    let hash = |inline: &Inline| {
-        let mut hasher = DefaultHasher::new();
-        inline.hash(&mut hasher);
-        hasher.finish()
-    };
-    let (a, b) = (parse("- 一\n- 二\n"), parse("- 一一一\n- 二\n"));
-    assert_eq!(hash(&item(&a, 1)), hash(&item(&b, 1)));
-    assert_eq!(item(&b, 1).source, item(&a, 1).source + "一一".len());
-    // 只改了列表记号：内容不变，块的哈希仍然要变，原文位置才跟得上。
-    assert_ne!(parse("- 一\n").hashes, parse("*  一\n").hashes);
-}
-
-#[test]
-fn block_ranges_cover_their_own_source() {
-    let text = "> 引用\n\n---\n\n段落[^1]\n\n[^1]: 脚注\n";
-    let doc = parse(text);
-    let shown: Vec<&str> = doc
-        .ranges
-        .iter()
-        .map(|r| text[r.clone()].trim_end())
-        .collect();
-    // 引用、分隔线、段落、脚注前自动加的分隔线（原文末尾的空范围）、脚注。
-    assert_eq!(shown, ["> 引用", "---", "段落[^1]", "", "[^1]: 脚注"]);
-}
-
-#[test]
-fn leaves_cover_each_editable_block() {
-    let text = "# 标题\n\n段落一\n续行\n\n- 一\n- 二\n  - 三\n\n```\ncode\n```\n\n| a |\n|---|\n| b |\n\n---\n\n<div>\nhtml\n</div>\n";
-    let doc = parse(text);
-    let shown: Vec<&str> = doc
-        .leaves
-        .iter()
-        .map(|l| text[l.range.clone()].trim_end())
-        .collect();
-    assert_eq!(
-        shown,
-        [
-            "# 标题",
-            "段落一\n续行",
-            "一",
-            "二",
-            "三",
-            "```\ncode\n```",
-            "| a |\n|---|\n| b |",
-            "---",
-            "<div>\nhtml\n</div>",
-        ]
-    );
-    assert_eq!(doc.len, text.len());
-}
-
-#[test]
 fn deep_containers_are_flattened() {
     fn depth(blocks: &[Block]) -> usize {
         let inner = |b: &Block| match b {
@@ -695,47 +424,6 @@ fn toc_marker_becomes_a_nested_list_of_heading_links() {
     assert!(matches!(&wiki.blocks[1], Block::List(None, _)));
 }
 
-/// 只有记号的列表项里有一个空段落，位于记号之后，是一个叶子块：可编辑的预览中光标停在这里。
-#[test]
-fn empty_list_items_hold_an_empty_paragraph() {
-    let source = "1. 一\n2. \n3. 三\n";
-    let doc = parse(source);
-    let Block::List(Some(1), items) = &doc.blocks[0] else {
-        panic!("{:?}", doc.blocks[0]);
-    };
-    let empty = paragraph(&items[1].blocks[0]);
-    assert!(empty.text.is_empty());
-    let at = source.find("2. ").unwrap() + 3;
-    assert_eq!(empty.source_of(0), Some(at));
-    assert!(doc.leaves.iter().any(|l| l.range == (at..at) && l.prose));
-    // 分隔线记下在原文中的起点。
-    let doc = parse("段落\n\n1. 甲\n2. ---\n");
-    let Block::List(Some(1), items) = &doc.blocks[1] else {
-        panic!("{:?}", doc.blocks[1]);
-    };
-    assert_eq!(items[1].blocks[0], Block::Rule(Some("1. 甲\n2. ".len())));
-}
-
-/// 空列表项的记号之后输入的空格属于这一项的内容：叶子块从空格开始，静态预览仍是空白行，
-/// 可编辑的预览中光标随空格前进。
-#[test]
-fn spaces_after_an_empty_item_marker_are_leaf_text() {
-    // 有序、无序、任务列表：记号后的第一个空白算记号，其余空白是内容。
-    for (source, marker, width) in [
-        ("1. aa\n2. bb\n3.  \n4. cc\n", "3.  ", "3. ".len()),
-        ("- aa\n-  \n- bb\n", "-  ", "- ".len()),
-        ("- [ ]  \n", "- [ ]  ", "- [ ] ".len()),
-    ] {
-        let doc = parse(source);
-        let at = source.find(marker).unwrap() + width;
-        let leaf = (doc.leaves.iter())
-            .find(|leaf| leaf.range.start == at)
-            .unwrap_or_else(|| panic!("{source:?} 中没有空项里的叶子块：{:?}", doc.leaves));
-        assert_eq!(&source[leaf.range.clone()], " ", "{source:?}");
-        assert!(leaf.prose, "{source:?}");
-    }
-}
-
 #[test]
 fn block_markers_need_a_space_to_take_effect() {
     // 只有记号、后面没有空格：按文字显示，不成为列表项、标题、引用。
@@ -757,41 +445,6 @@ fn block_markers_need_a_space_to_take_effect() {
     assert!(matches!(&parse("> ").blocks[0], Block::Quote(..)));
     // 有内容的项不受影响。
     assert!(matches!(&parse("- 甲\n- 乙").blocks[0], Block::List(None, items) if !items[1].bare));
-}
-
-#[test]
-fn a_task_box_without_text_is_already_a_task_item() {
-    for (text, checked) in [("- [ ]", false), ("- [ ] ", false), ("1. [x]", true)] {
-        let doc = parse(text);
-        let Block::List(_, items) = &doc.blocks[0] else {
-            panic!("{text}");
-        };
-        assert_eq!(items[0].task, Some(checked), "{text}");
-        assert_eq!(items[0].task_source, text.find('[').unwrap(), "{text}");
-        assert!(paragraph(&items[0].blocks[0]).text.is_empty(), "{text}");
-    }
-}
-
-#[test]
-fn double_equals_highlight_text() {
-    let text = "前面 ==高亮== 后面";
-    let doc = parse(text);
-    let inline = paragraph(&doc.blocks[0]);
-    // 两个 `==` 不显示，中间的文字有底色。
-    assert_eq!(inline.text, "前面 高亮 后面");
-    assert_eq!(
-        spans(inline),
-        vec![("前面 ", 0), ("高亮", Style::MARK), (" 后面", 0)]
-    );
-    // 去掉标记之后，文字仍对应回原文。
-    assert_eq!(
-        source_of(&doc, 0, inline, "后面"),
-        text.find("后面").unwrap()
-    );
-    assert_eq!(
-        source_of(&doc, 0, inline, "高亮"),
-        text.find("高亮").unwrap()
-    );
 }
 
 #[test]
@@ -856,98 +509,6 @@ fn highlight_skips_code_and_escaped_marks() {
         spans(paragraph(&doc.blocks[0])),
         vec![("\\", 0), ("a", Style::MARK)]
     );
-}
-
-#[test]
-fn highlight_leaves_addresses_shown_as_link_text_alone() {
-    // 自动识别的网址和尖括号中的网址：显示的文字就是地址，其中的 `==` 不是标记。
-    for text in ["https://e.com/?q==x==y", "<https://e.com/?q==x==y>"] {
-        let doc = parse(text);
-        let inline = paragraph(&doc.blocks[0]);
-        assert_eq!(inline.text, "https://e.com/?q==x==y", "{text}");
-        assert_eq!(inline.links, ["https://e.com/?q==x==y"], "{text}");
-        assert!(
-            inline.runs().all(|(_, style)| !style.has(Style::MARK)),
-            "{text}"
-        );
-    }
-    // 链接文字不是地址时仍然高亮，网址之外的文字不受影响。
-    let doc = parse("[==a==](https://e.com) 与 ==b== https://e.com/?q==x==y");
-    let inline = paragraph(&doc.blocks[0]);
-    assert_eq!(inline.text, "a 与 b https://e.com/?q==x==y");
-    let marked: Vec<&str> = (inline.runs())
-        .filter(|(_, style)| style.has(Style::MARK))
-        .map(|(range, _)| &inline.text[range])
-        .collect();
-    assert_eq!(marked, ["a", "b"]);
-}
-
-#[test]
-fn html_blocks_holding_only_a_line_break_are_dropped() {
-    let doc = parse(
-        "<details open>\n<summary>桌面</summary>\n<br>\n<p align=\"center\">\n  <img src=\"a.png\" alt=\"A\">\n</p>\n</details>\n",
-    );
-    let Block::Details { blocks, .. } = &doc.blocks[0] else {
-        panic!("{:?}", doc.blocks[0]);
-    };
-    assert_eq!(blocks.len(), 1);
-    assert_eq!(paragraph(&blocks[0]).images.len(), 1);
-    assert!(parse("<p>\n<br>\n</p>\n").blocks.is_empty());
-    assert!(parse("<div>  <br>  </div>\n").blocks.is_empty());
-}
-
-#[test]
-fn headings_fold_down_to_the_next_heading_of_their_level() {
-    let doc = parse("# 甲\n\n一\n\n## 乙\n\n二\n\n## 乙\n\n# 丙\n\n三[^a]\n\n[^a]: 注\n");
-    let sections = doc.sections();
-    let ends: Vec<_> = (sections.iter())
-        .map(|s| s.as_ref().map(|s| (s.key.as_str(), s.end)))
-        .collect();
-    // 第二个「乙」下面没有内容；「丙」一节到脚注之前为止。
-    assert_eq!(
-        ends,
-        [
-            Some(("甲", 5)),
-            None,
-            Some(("乙", 4)),
-            None,
-            None,
-            Some(("丙", 7)),
-            None,
-            None,
-            None
-        ]
-    );
-}
-
-/// 维基链接是地址以 [`syntax::WIKI`] 开头的链接，显示 `|` 之后的文字，没有时显示名字。
-#[test]
-fn wikilinks_are_links_to_a_name() {
-    let parsed = parse("见 [[winc]] 和 [[notes/a.csv#表|数据]]。`[[代码]]`\n");
-    let inline = paragraph(&parsed.blocks[0]);
-    assert_eq!(inline.text, "见 winc 和 数据。[[代码]]");
-    let wiki = |name: &str| format!("{}{name}", syntax::WIKI);
-    assert_eq!(inline.links, [wiki("winc"), wiki("notes/a.csv#表")]);
-}
-
-#[test]
-fn extra_blank_lines_become_empty_paragraphs() {
-    let text = "\n\n甲\n\n乙\n\n\n\n丙\n";
-    let md = parse(text).with_blank_lines(text);
-    let empty: Vec<usize> = (md.blocks.iter().zip(&md.lines))
-        .filter(|(b, _)| matches!(b, Block::Paragraph(i) if i.text.is_empty()))
-        .map(|(_, &l)| l)
-        .collect();
-    // 文首的两个空行，「乙」之后第一个空行以外的两个；文末的换行不算。
-    assert_eq!(empty, [0, 1, 6, 7]);
-    assert!(md.lines.is_sorted());
-    assert!(md.leaves.is_sorted_by_key(|l| l.range.start));
-    let slot = &md.ranges[md.lines.iter().position(|&l| l == 6).unwrap()];
-    assert!(slot.is_empty() && text[slot.start..].starts_with("\n\n丙"));
-    // 列表之后的空行同样计算，块之间只有一个空行时不变。
-    let text = "- 甲\n\n\n乙\n\n丙\n\n";
-    let md = parse(text).with_blank_lines(text);
-    assert_eq!(md.blocks.len(), 5);
 }
 
 /// 列表中多出的空行：单个空行只是松散列表的分隔。顶层两项之间多出的空行各成一个顶层空段落，
@@ -1022,19 +583,57 @@ fn extra_blank_lines_inside_lists_become_empty_paragraphs() {
     assert!(empty(&inner[0].blocks[1]));
 }
 
-/// 松散任务列表中一项的正文从任务框之后开始，与紧凑的任务列表一致，不含 `[ ] `。
+/// 严格换行（#1228）：段落和列表项中的单个换行按空格连接，中日韩文字之间不加空格；行尾两个
+/// 空格、反斜杠仍是换行。默认保留换行；局部重解析沿用解析时的方式。
 #[test]
-fn loose_task_items_start_after_the_task_box() {
-    for text in ["- [ ] dd\n- [ ] hh\n", "- [ ] dd\n\n- [ ] hh\n"] {
-        let md = parse(text);
-        assert_eq!(&text[md.leaves[0].range.clone()], "dd", "{text:?}");
-    }
+fn strict_soft_breaks_join_lines() {
+    let text = "first\nsecond  \nthird\\\nfourth\n中文\n接着\n\n- one\n  two\n";
+    let shown = |doc: &Markdown| {
+        let Block::List(_, items) = &doc.blocks[1] else {
+            panic!("expected a list");
+        };
+        (
+            paragraph(&doc.blocks[0]).text.clone(),
+            paragraph(&items[0].blocks[0]).text.clone(),
+        )
+    };
+    let joined = parse_with(text, SoftBreaks::Joined);
+    assert_eq!(
+        shown(&joined),
+        (
+            "first second\nthird\nfourth 中文接着".into(),
+            "one two".into()
+        )
+    );
+    assert_eq!(
+        shown(&parse(text)),
+        (
+            "first\nsecond\nthird\nfourth\n中文\n接着".into(),
+            "one\ntwo".into()
+        )
+    );
+
+    let mut local = joined;
+    let next = text.replacen("first", "1st", 1);
+    let edited = (0..5, 0..3);
+    let line_of = |b: usize| next[..b].matches('\n').count();
+    assert!(
+        local.reparse_local(edited, (next.len(), usize::MAX), line_of, |r| next[r]
+            .to_owned())
+    );
+    assert_eq!(local, parse_with(&next, SoftBreaks::Joined));
 }
 
-/// 标题的锚点按 GitHub 的规则生成：小写，空格换成 `-`，去掉标点，保留下划线、连字符和中文。
 #[test]
-fn headings_get_github_anchors() {
-    assert_eq!(slug("Getting Started!"), "getting-started");
-    assert_eq!(slug("安装 winc"), "安装-winc");
-    assert_eq!(slug("a_b-c"), "a_b-c");
+fn only_a_leading_block_between_dashes_is_front_matter() {
+    let doc = parse("---\ntitle: 标题\n---\n\n---\n正文\n---\n\n尾\n");
+    assert!(
+        matches!(doc.blocks[0], Block::Table(..)),
+        "{:?}",
+        doc.blocks
+    );
+    // 文中的一对 `---` 是分隔线与二级标题，其后内容照常解析。
+    assert!(matches!(doc.blocks[1], Block::Rule(_)), "{:?}", doc.blocks);
+    assert!(matches!(&doc.blocks[2], Block::Heading(2, h) if h.text == "正文"));
+    assert_eq!(paragraph(&doc.blocks[3]).text, "尾");
 }

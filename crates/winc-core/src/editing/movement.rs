@@ -1,10 +1,14 @@
-//! 光标移动：按字素、按词、按行，上下移动时保持目标显示列。
+//! 光标移动：按字素、按词、按行、按段落，上下移动时保持目标显示列。
 //!
 //! 位置都是 `char` 偏移，行号从 0 起。
 
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::text::{CellLayout, Lines, leading_whitespace};
+
+mod paragraph;
+
+pub use paragraph::{is_blank_line, paragraph_edge, paragraph_line};
 
 /// 查找字素边界时向前或向后最多读取的字符数（字符）。
 ///
@@ -138,7 +142,8 @@ pub fn word_class(c: char) -> WordClass {
 
 /// 返回 `pos` 向左移动一个词后的位置：先跳过空白，再跳过同一类字符，停在词首。
 ///
-/// 类别见 [`WordClass`]。在行首时等同于 [`prev_grapheme`]，即跳到上一行行末。
+/// 类别见 [`WordClass`]。跳过空白后紧邻的是单个标点、且标点左侧紧邻词时，连同该词一起跳过，
+/// 停在词首。在行首时等同于 [`prev_grapheme`]，即跳到上一行行末。
 pub fn prev_word(text: &impl Lines, pos: usize) -> usize {
     let (line, col) = text.pos_to_line_col(pos);
 
@@ -147,7 +152,8 @@ pub fn prev_word(text: &impl Lines, pos: usize) -> usize {
     }
 
     let content = text.line_content(line);
-    let mut chars = content.slice().chars_at(col).reversed().peekable();
+    let slice = content.slice();
+    let mut chars = slice.chars_at(col).reversed().peekable();
     let mut i = col;
 
     while chars
@@ -158,7 +164,16 @@ pub fn prev_word(text: &impl Lines, pos: usize) -> usize {
     }
 
     if let Some(&c) = chars.peek() {
-        let class = word_class(c);
+        let mut class = word_class(c);
+
+        if class == WordClass::Punct && i >= 2 {
+            let beyond = word_class(slice.char(i - 2));
+            if beyond.is_word() {
+                chars.next();
+                i -= 1;
+                class = beyond;
+            }
+        }
 
         while chars.next_if(|&c| word_class(c) == class).is_some() {
             i -= 1;
@@ -170,14 +185,15 @@ pub fn prev_word(text: &impl Lines, pos: usize) -> usize {
 
 /// 返回 `pos` 向右移动一个词后的位置：先跳过空白，再跳过同一类字符，停在词尾。
 ///
-/// 类别见 [`WordClass`]。行中其后只有空白时停在行末；在行末时等同于 [`next_grapheme`]，
-/// 即跳到下一行行首。
+/// 类别见 [`WordClass`]。跳过空白后紧邻的是单个标点、且标点右侧紧邻词时，连同该词一起跳过，
+/// 停在词尾。行中其后只有空白时停在行末。在行末时等同于 [`next_grapheme`]，即跳到下一行行首。
 pub fn next_word(text: &impl Lines, pos: usize) -> usize {
     let (line, col) = text.pos_to_line_col(pos);
     let content = text.line_content(line);
     let slice = content.slice();
+    let len = slice.len_chars();
 
-    if col >= slice.len_chars() {
+    if col >= len {
         return next_grapheme(text, pos);
     }
 
@@ -192,7 +208,16 @@ pub fn next_word(text: &impl Lines, pos: usize) -> usize {
     }
 
     if let Some(&c) = chars.peek() {
-        let class = word_class(c);
+        let mut class = word_class(c);
+
+        if class == WordClass::Punct && i + 1 < len {
+            let beyond = word_class(slice.char(i + 1));
+            if beyond.is_word() {
+                chars.next();
+                i += 1;
+                class = beyond;
+            }
+        }
 
         while chars.next_if(|&c| word_class(c) == class).is_some() {
             i += 1;

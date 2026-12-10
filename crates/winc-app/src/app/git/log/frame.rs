@@ -19,6 +19,7 @@ pub(crate) struct LogFrame {
     details_max: f32,
     branches_max: f32,
     author_fit: Option<(AuthorFitKey, f32)>,
+    author_room: f32,
     date_fit: Option<((u32, winc_i18n::Locale), f32)>,
 }
 
@@ -48,6 +49,7 @@ impl LogState {
         swap(&mut self.details_max, &mut other.details_max);
         swap(&mut self.branches_max, &mut other.branches_max);
         swap(&mut self.author_fit, &mut other.author_fit);
+        swap(&mut self.author_room, &mut other.author_room);
         swap(&mut self.date_fit, &mut other.date_fit);
     }
 }

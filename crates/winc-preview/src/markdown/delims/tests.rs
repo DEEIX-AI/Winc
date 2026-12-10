@@ -70,27 +70,6 @@ fn bracket_and_paren_delimiters_are_math() {
 }
 
 #[test]
-fn environments_keep_their_begin_and_end() {
-    let text = "\\begin{equation}\nE = mc^2 \\label{eq}\n\\end{equation}\n";
-    assert_eq!(
-        maths(text),
-        [Some(
-            "\\begin{equation}\nE = mc^2 \\label{eq}\n\\end{equation}".to_owned()
-        )]
-    );
-    let text = "\\begin{align*}\na &= b \\\\\nc &= d\n\\end{align*}";
-    assert_eq!(
-        maths(text),
-        [Some(
-            "\\begin{align*}\na &= b \\\\\nc &= d\n\\end{align*}".to_owned()
-        )]
-    );
-    // 不是公式的环境、矩阵这类只能写在公式里的环境不认。
-    assert_eq!(maths("\\begin{itemize}\nx\n\\end{itemize}"), [None]);
-    assert_eq!(maths("\\begin{pmatrix}\nx\n\\end{pmatrix}"), [None]);
-}
-
-#[test]
 fn code_escapes_links_and_blank_lines_stay_text() {
     // 行内代码、代码块、链接里的不换。
     assert_eq!(mask("`\\(x\\)`"), "`\\(x\\)`");

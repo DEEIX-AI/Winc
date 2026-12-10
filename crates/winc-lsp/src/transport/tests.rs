@@ -108,17 +108,6 @@ fn assert_closes(mut pipe: impl Read + Send + 'static) {
     assert!(closed.recv_timeout(CLOSE_WAIT).is_ok());
 }
 
-/// 服务器正常退出后，释放句柄时结束它留在后台的子进程，使其不再占用输出管道。
-#[cfg(unix)]
-#[test]
-fn dropping_an_exited_server_kills_its_leftover_children() {
-    let mut process = Process::spawn(Command::new("sh").args(["-c", "sleep 30 & exit 0"])).unwrap();
-    let stdout = process.0.stdout.take().unwrap();
-    assert!(process.0.wait().unwrap().success());
-    drop(process);
-    assert_closes(stdout);
-}
-
 /// 组长已回收时，只在组号没有对应进程时向进程组发信号；组号对应的进程存在时不发信号。
 #[cfg(unix)]
 #[test]

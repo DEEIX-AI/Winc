@@ -23,12 +23,34 @@ pub fn text_width_label(choice: winc_config::TextWidth) -> &'static str {
     }
 }
 
-/// 返回「分栏预览位置」中选项 `left` 对应的名称。
-pub fn split_preview_position_label(left: bool) -> &'static str {
-    if left {
-        t!("settings-split-preview-position-left")
-    } else {
-        t!("settings-split-preview-position-right")
+/// 返回「分栏预览位置」中选项 `position` 对应的名称。
+pub fn split_preview_position_label(position: winc_config::SplitPosition) -> &'static str {
+    use winc_config::SplitPosition::{Bottom, Left, Right, Top};
+    match position {
+        Right => t!("settings-split-preview-position-right"),
+        Left => t!("settings-split-preview-position-left"),
+        Bottom => t!("settings-split-preview-position-bottom"),
+        Top => t!("settings-split-preview-position-top"),
+    }
+}
+
+/// 返回「大纲位置」设置中选项 `position` 的名字。
+pub fn outline_position_label(position: winc_config::OutlinePosition) -> &'static str {
+    use winc_config::OutlinePosition::{Bottom, Right, Sidebar};
+    match position {
+        Sidebar => t!("settings-outline-position-sidebar"),
+        Bottom => t!("settings-outline-position-bottom"),
+        Right => t!("settings-outline-position-right"),
+    }
+}
+
+/// 返回把大纲移到 `position` 的菜单项的名字。
+pub fn outline_move_label(position: winc_config::OutlinePosition) -> &'static str {
+    use winc_config::OutlinePosition::{Bottom, Right, Sidebar};
+    match position {
+        Sidebar => t!("workspace-outline-move-sidebar"),
+        Bottom => t!("workspace-aux-move-bottom"),
+        Right => t!("workspace-aux-move-right"),
     }
 }
 
@@ -119,6 +141,16 @@ pub fn log_placement_label(choice: winc_config::LogPlacement) -> &'static str {
     }
 }
 
+/// 返回启动页面 `choice` 在设置中显示的名称。
+pub fn startup_view_label(choice: winc_config::StartupView) -> &'static str {
+    use winc_config::StartupView::{NewFile, StartPage, Terminal};
+    match choice {
+        StartPage => t!("settings-startup-view-start-page"),
+        NewFile => t!("settings-startup-view-new-file"),
+        Terminal => t!("settings-startup-view-terminal"),
+    }
+}
+
 /// 返回拉取方式 `choice` 在设置中显示的名称。
 pub fn pull_mode_label(choice: winc_config::PullMode) -> &'static str {
     use winc_config::PullMode::{Config, Merge, Rebase};
@@ -141,9 +173,10 @@ pub fn vim_clipboard_label(choice: winc_config::VimClipboard) -> &'static str {
 
 /// 返回「空白符」设置中选项 `choice` 的名字。
 pub fn whitespace_label(choice: winc_config::RenderWhitespace) -> &'static str {
-    use winc_config::RenderWhitespace::{All, Leading, None, Selection, Trailing};
+    use winc_config::RenderWhitespace::{All, Boundary, Leading, None, Selection, Trailing};
     match choice {
         None => t!("settings-render-whitespace-none"),
+        Boundary => t!("settings-render-whitespace-boundary"),
         Selection => t!("settings-render-whitespace-selection"),
         Leading => t!("settings-render-whitespace-leading"),
         Trailing => t!("settings-render-whitespace-trailing"),

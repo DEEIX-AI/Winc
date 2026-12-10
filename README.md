@@ -50,11 +50,11 @@ Measured on macOS; results vary with hardware and system load.
 | Editing | Multiple cursors, find and replace, split panes, native input methods, smooth scrolling in gigabyte-sized files, and a Vim mode that also works in previews, the file tree, and Git logs |
 | Syntax | Highlighting for common programming, markup, data, and configuration languages, with lightweight go-to-definition and find usages that need no language server |
 | Formatting | Whole-file formatting through rustfmt, Prettier, Black, Ruff, gofmt, and other external tools |
-| Preview | Markdown with math and Mermaid diagrams, images, SVG, PDF and LaTeX (macOS and Windows), Word documents, and spreadsheets, with the source one click away |
+| Preview | Markdown with math and Mermaid diagrams, images, SVG, PDF and LaTeX (macOS and Windows, and PDF on Linux with poppler-utils), Word documents, and spreadsheets, with the source one click away |
 | Git | Side-by-side diffs with word-level highlights, all uncommitted changes in one tab, staging by hunk, committing selected lines, push, a commit graph, and blame |
 | Project | A file tree, quick open, and project search that follows `.gitignore`, in the sidebar or a dialog, with results as a list or a tree |
 | Terminal | An integrated terminal with split panes and tab groups that loads project Python environments automatically; save run configurations in `.winc/run.json`, or run the current Python or shell script in the terminal |
-| Remote | Experimental SSH remote: edit, search, format, use Git, and open terminals in folders on Linux, macOS and Windows hosts; on Windows, open folders in WSL distributions |
+| Remote | SSH remote: edit, search, format, use Git, and open terminals in folders on Linux, macOS and Windows hosts; on Windows, open folders in WSL distributions |
 | Interface | Sixteen built-in light and dark themes, your own themes from JSON files, and a complete interface in English and Simplified Chinese |
 | Modules | Git, the terminal, and SSH remote can each be turned off; the start page sets up appearance, theme, language, and modules on first launch |
 | Updates | Signed in-app updates on all three platforms, with the release notes shown after each update |
@@ -67,11 +67,17 @@ Image, SVG, and PDF previews zoom with Ctrl (⌘ on macOS) and the wheel, a pinc
 
 | Platform | Requirements | Package |
 | --- | --- | --- |
-| macOS | macOS 11 or later, Apple silicon or Intel | Disk image |
+| macOS | macOS 11 or later, Apple silicon or Intel | Disk image, Homebrew |
 | Linux | x86_64 or ARM64, glibc 2.28 or later, X11 or Wayland | AppImage, deb, rpm, Arch repository |
 | Windows | Windows 10 1809 or later, x86_64 or ARM64 | NSIS, MSI, portable ZIP, winget, Scoop |
 
 Download winc from [winc.si](https://winc.si/downloads); every version is on [GitHub Releases](https://github.com/DEEIX-AI/Winc/releases). winc is developed and tested mainly on macOS.
+
+On macOS, winc is also available through Homebrew, and Homebrew installs update in the app.
+
+```sh
+brew install --cask winc
+```
 
 On Windows, winc is also available through winget and Scoop. winget installs update in the app; Scoop installs update with `scoop update winc`.
 
@@ -104,7 +110,7 @@ winc --wait file        # wait until the tab closes, for example as the Git edit
 cargo build 2>&1 | winc -   # read standard input
 ```
 
-The Windows installers, winget, Scoop, and the deb, rpm, and Arch packages put `winc` on `PATH`; the portable ZIP does not. On macOS, choose **Winc → Install winc Command…** in the menu bar or run **Shell Command: Install winc Command** from the command palette; for the AppImage, use the command palette.
+Homebrew, the Windows installers, winget, Scoop, and the deb, rpm, and Arch packages put `winc` on `PATH`; the portable ZIP does not. On macOS, choose **Winc → Install winc Command…** in the menu bar or run **Shell Command: Install winc Command** from the command palette; for the AppImage, use the command palette.
 
 On macOS the app is launched by the system and does not inherit the environment of your shell. Run `winc --new-instance` to keep it.
 

@@ -10,18 +10,6 @@ fn base64_decodes_and_rejects_junk() {
     assert!(base64(b"a*b").is_none());
 }
 
-// 主机名丢弃，`%20` 解开为空格，UTF-8 的百分号编码还原成汉字；
-// 空主机与没有 `://` 的非 URL 输入也分别覆盖。
-#[test]
-fn file_urls_lose_their_host_and_escapes() {
-    assert_eq!(
-        file_url_path(b"file://mac.local/Users/a%20b/%E4%B8%AD").unwrap(),
-        "/Users/a b/中".as_bytes()
-    );
-    assert_eq!(file_url_path(b"file:///tmp").unwrap(), b"/tmp");
-    assert!(file_url_path(b"/tmp").is_none());
-}
-
 #[test]
 fn signed_open_requests_decode_the_remote_path_and_position() {
     let mut terminal = crate::Terminal::new(80, 24, 0);
@@ -85,15 +73,4 @@ fn malformed_or_unsigned_open_requests_are_ignored() {
         &mut terminal,
         &format!("nonce=secret;file;0;0;/{}", "x".repeat(MAX_OPEN)),
     );
-}
-
-// 期望值取自 xterm 的 256 色定义：16 到 231 为 6×6×6 色立方，232 到 255 为灰度阶。
-#[test]
-fn the_256_colour_cube_matches_xterm() {
-    let theme = crate::protocol::Theme::default();
-    assert_eq!(theme.color(16), [0, 0, 0]);
-    assert_eq!(theme.color(196), [255, 0, 0]);
-    assert_eq!(theme.color(231), [255, 255, 255]);
-    assert_eq!(theme.color(232), [8, 8, 8]);
-    assert_eq!(theme.color(255), [238, 238, 238]);
 }

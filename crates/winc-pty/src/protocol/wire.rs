@@ -164,6 +164,19 @@ impl<'a> Writer<'a> {
                     }
                 }
             }
+            Event::Status(status) => {
+                self.u8(8);
+                self.bool(status.is_some());
+                if let Some(status) = status {
+                    self.u8(status.state as u8);
+                    self.u8(status.kind.map_or(0, |k| k as u8 + 1));
+                    self.u8(status.progress.unwrap_or(u8::MAX));
+                    for text in [&status.app, &status.title, &status.msg] {
+                        self.bool(text.is_some());
+                        self.bytes(text.as_deref().unwrap_or_default().as_bytes());
+                    }
+                }
+            }
             Event::Open {
                 path,
                 directory,
@@ -462,6 +475,42 @@ impl<'a> Reader<'a> {
                 line: self.u64()?,
                 col: self.u64()?,
             },
+            8 => Event::Status(match self.bool()? {
+                false => None,
+                true => {
+                    use crate::protocol::{ProgramStatus, StatusKind, StatusState};
+                    let state = match self.u8()? {
+                        0 => StatusState::Idle,
+                        1 => StatusState::Done,
+                        2 => StatusState::Working,
+                        3 => StatusState::Error,
+                        4 => StatusState::Blocked,
+                        _ => return Err(DecodeError("程序状态无效")),
+                    };
+                    let kind = match self.u8()? {
+                        0 => None,
+                        1 => Some(StatusKind::Permission),
+                        2 => Some(StatusKind::Question),
+                        3 => Some(StatusKind::Auth),
+                        _ => return Err(DecodeError("程序状态无效")),
+                    };
+                    let progress = Some(self.u8()?).filter(|&p| p <= 100);
+                    let mut text = || -> Result<Option<String>, DecodeError> {
+                        let has = self.bool()?;
+                        let text = self.string()?;
+                        Ok(has.then_some(text))
+                    };
+                    let (app, title, msg) = (text()?, text()?, text()?);
+                    Some(ProgramStatus {
+                        state,
+                        kind,
+                        progress,
+                        app,
+                        title,
+                        msg,
+                    })
+                }
+            }),
             _ => return Err(DecodeError("未知的事件")),
         })
     }

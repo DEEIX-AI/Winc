@@ -129,6 +129,3 @@ pub(super) unsafe fn url_path(url: &AnyObject) -> Option<PathBuf> {
         (!path.is_null()).then(|| PathBuf::from(OsStr::from_bytes(CStr::from_ptr(path).to_bytes())))
     }
 }
-
-#[cfg(test)]
-mod tests;

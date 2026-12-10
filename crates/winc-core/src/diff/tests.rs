@@ -329,6 +329,29 @@ fn pick_changes_applies_single_lines_of_a_change() {
     assert_eq!(apply(&[1], &[1, 2]), "a\nc\nB\nz\n");
 }
 
+/// 撤去选中的改动后，结果是旧文本加上没有选中的部分：整段与按行都与 [`pick_changes`] 互补；
+/// 没有改动的行保持新文本中的换行符写法。
+#[test]
+fn drop_changes_keeps_only_the_unchosen_changes() {
+    let old = "a\nb\nc\nz\ny\n";
+    let new = "a\r\nB\r\nC\r\nD\r\nz\r\nY\r\n";
+    let last = |o: &Range<usize>| o.start == 4;
+    let drop = |pick: Pick| {
+        drop_changes(
+            old,
+            new,
+            |_, o| if last(&o) { Pick::Skip } else { pick.clone() },
+        )
+    };
+    assert_eq!(drop(Pick::Apply), "a\r\nb\nc\nz\r\nY\r\n");
+    assert_eq!(drop(Pick::Skip), new);
+    // 只提交了 c 的删除和 B 的加入：撤去它们，c 回来，B 去掉。
+    assert_eq!(
+        drop(skipping(&[0], &[1, 2])),
+        "a\r\nc\nC\r\nD\r\nz\r\nY\r\n"
+    );
+}
+
 #[test]
 fn pick_changes_keeps_kept_lines_apart_at_the_end_of_the_file() {
     // 旧文本末尾没有换行符，保留它之后再接新行时需要补上。

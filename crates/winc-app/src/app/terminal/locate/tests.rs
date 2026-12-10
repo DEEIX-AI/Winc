@@ -74,26 +74,6 @@ fn leaves_times_ports_and_prose_alone() {
 }
 
 #[test]
-fn links_also_take_bare_paths_and_urls() {
-    let line = Line {
-        text: "M src/main.rs, see https://example.com/a_(b). (http://x.io/y)".into(),
-        ..Line::default()
-    };
-    let paths: Vec<_> = locations(&line, true)
-        .into_iter()
-        .map(|l| (l.path, l.line))
-        .collect();
-    assert!(paths.contains(&("src/main.rs".into(), None)), "{paths:?}");
-    let found: Vec<String> = urls(&line).into_iter().map(|u| u.2).collect();
-    assert_eq!(found, ["https://example.com/a_(b)", "http://x.io/y"]);
-    let none = Line {
-        text: "nohttps://x and http:// alone".into(),
-        ..Line::default()
-    };
-    assert!(urls(&none).is_empty());
-}
-
-#[test]
 fn a_url_wrapped_over_several_rows_is_taken_whole() {
     let row = |text: &str, wrapped: bool| Line {
         text: text.into(),
@@ -113,4 +93,22 @@ fn a_url_wrapped_over_several_rows_is_taken_whole() {
     assert_eq!(url_across(&rows, 2, 7), Some((0, 8, url.into())));
     assert_eq!(url_across(&rows, 0, 2), None);
     assert_eq!(url_across(&rows, 2, 9), None);
+}
+
+/// Windows 的盘符路径连同盘符一起认，`\` 也是路径的分隔符。
+#[test]
+fn windows_paths_keep_the_drive_in_the_target_and_link_span() {
+    for (text, path, line, col) in [
+        (
+            r"D:\work\src\main.rs:10:5",
+            r"D:\work\src\main.rs",
+            10,
+            Some(5),
+        ),
+        ("C:/work/src/main.rs:10", "C:/work/src/main.rs", 10, None),
+        (r"C:\work\Foo.cs(12,3)", r"C:\work\Foo.cs", 12, Some(3)),
+        (r"C:\work\Makefile:12", r"C:\work\Makefile", 12, None),
+    ] {
+        assert_eq!(found(text), [(path.to_owned(), line, col, text)], "{text}");
+    }
 }

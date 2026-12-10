@@ -301,8 +301,9 @@ pub(in crate::view) fn draw_history_card(app: &App, frame: &mut Frame<'_>, i: us
     let lines = card_lines(frame, size, message, room);
     let stats = card_stats(app, state);
     let short = crate::app::git::log::short(&commit.oid);
+    // 提交号是标识符，用等宽字体，与日志和对话框里的提交号一致。
+    let short_w = frame.measure(Font::mono(size), short);
     let mut measure = |text: &str| frame.measure(Font::ui(size), text);
-    let short_w = measure(short);
     let header = measure(&commit.author) + measure(&byline) + 2.0 * CARD_GAP + short_w;
     let stats_w = stats.iter().map(|(text, _)| measure(text)).sum::<f32>()
         + STATS_GAP * stats.len().saturating_sub(1) as f32;
@@ -357,11 +358,11 @@ pub(in crate::view) fn draw_history_card(app: &App, frame: &mut Frame<'_>, i: us
             rect,
         );
         let at = rect.right() - CARD_PAD - short_w;
-        ui_text_small(
+        mono_label(
             frame,
             app,
-            at,
-            line(y, CARD_LINE),
+            size,
+            (at, line(y, CARD_LINE)),
             short,
             p.text_muted,
             rect,

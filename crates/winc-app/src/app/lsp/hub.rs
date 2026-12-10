@@ -11,11 +11,12 @@ use std::rc::Rc;
 use winc_editor::DocumentId;
 use winc_i18n::t;
 use winc_lsp::{
-    Capabilities, Client, Diagnostics, Event, InteractiveRequest, ProgressToken, Request,
-    RequestError, RequestId, Response, ServerRequestId, WorkspaceEdit,
+    Capabilities, Client, Diagnostics, Event, InteractiveRequest, InteractiveResponse,
+    ProgressToken, Request, RequestError, RequestId, Response, ServerRequestId, ShowDocument,
+    TsserverRequest, WorkspaceEdit,
 };
 
-use super::{LOG_LINES, ServerKey, track_progress};
+use super::{LOG_LINES, ServerKey, track_progress, vue};
 use crate::app::UserEvent;
 
 /// 窗口在 [`Hub`] 中的标识：应用层分配的窗口编号，测试中单独创建的窗口为 `None`。
@@ -28,6 +29,8 @@ pub(super) struct Launch {
     pub(super) shell: winc_editor::shell::Shell,
     /// 进程有事件待取时用于唤醒事件循环；测试中没有事件循环，为 `None`。
     pub(super) proxy: Option<crate::winc::WindowProxy>,
+    /// 服务器查询的设置的 JSON 原文（见 [`winc_lsp::Setup::settings`]）。
+    pub(super) settings: Option<String>,
 }
 
 /// 一个服务器进程及各窗口共用的会话状态。
@@ -48,6 +51,8 @@ pub(super) struct Server {
     restart: Option<Owner>,
     /// 启动、传输或退出错误。
     pub(super) error: Option<String>,
+    /// 进程没来得及就绪就退出或无法启动时的原因（有错误输出时取其第一行）；就绪过的为 `None`。
+    pub(super) failed_start: Option<String>,
     /// 最近的协议日志。
     pub(super) log: Vec<String>,
     /// 使用该服务器的窗口：启动它或向它关联过文档的窗口，窗口关闭时移除。
@@ -61,6 +66,8 @@ pub(super) struct Server {
     editor: Option<Owner>,
     /// 已交给窗口、尚未回应的编辑请求：按编号保存协议标识和处理它的窗口。
     edits: HashMap<u64, (ServerRequestId, Owner)>,
+    /// 代 Vue 服务器执行、尚未应答的 tsserver 命令：按请求标识保存发出命令的 Vue 服务器和原请求。
+    bridged: HashMap<RequestId, (ServerKey, TsserverRequest)>,
     /// 启动进程所用的环境。
     launch: Launch,
 }
@@ -97,8 +104,21 @@ pub(super) enum Delivery {
         /// 已解码的编辑。
         edit: WorkspaceEdit,
     },
+    /// 服务器请求显示文档或网址，窗口处理后以 [`Hub::reply_show`] 回复。
+    ShowDocument {
+        /// 服务器此次运行的唤醒标识。
+        wake: u64,
+        /// 回复所用的协议标识。
+        id: ServerRequestId,
+        /// 请求的参数。
+        request: ShowDocument,
+    },
     /// 服务器要求重新请求语义标记：窗口作废该服务器文档的标记。
     SemanticRefresh(ServerKey),
+    /// 服务器要求重新请求内联提示：窗口重新请求该服务器文档的提示。
+    InlayRefresh(ServerKey),
+    /// 服务器要求重新请求诊断：窗口重新拉取该服务器文档的诊断。
+    DiagnosticRefresh(ServerKey),
     /// 本窗口发起的重新启动未能启动进程，附带原因。
     Failed(String),
 }
@@ -118,6 +138,8 @@ pub(crate) struct Hub {
     inbox: HashMap<Owner, Vec<Delivery>>,
     /// 当前窗口，服务器的编辑请求没有明确的发起窗口时交给它。
     focused: Owner,
+    /// 等待 TypeScript 服务器就绪的 tsserver 命令：（目标服务器，发出命令的 Vue 服务器，原请求）。
+    queued: Vec<(ServerKey, ServerKey, TsserverRequest)>,
 }
 
 impl std::fmt::Debug for Hub {
@@ -167,8 +189,9 @@ impl Hub {
         self.focused = owner;
     }
 
-    /// 返回可以代替 `key` 的运行中服务器：`key` 尚未运行，另一个服务器的命令和参数与之相同，
-    /// 根目录包含 `path`。有几个时取根目录最深的。只比较路径前缀，不访问磁盘。
+    /// 返回可以代替 `key` 的运行中服务器：`key` 尚未运行，另一个服务器的命令、参数和用户设置的
+    /// 启动方式（初始化选项、环境变量）与之相同，根目录包含 `path`。有几个时取根目录最深的。只
+    /// 比较路径前缀，不访问磁盘。
     pub(super) fn containing(&self, key: &ServerKey, path: &Path) -> Option<ServerKey> {
         if self.servers.get(key).is_some_and(Server::live) {
             return None;
@@ -177,6 +200,8 @@ impl Hub {
             server.live()
                 && other.program == key.program
                 && other.args == key.args
+                && other.user_options == key.user_options
+                && other.env == key.env
                 && path.starts_with(&other.root)
         });
         let deepest = found.max_by_key(|(other, _)| other.root.components().count());
@@ -227,12 +252,14 @@ impl Hub {
             stopping: false,
             restart: None,
             error: None,
+            failed_start: None,
             log: Vec::new(),
             users,
             owners: HashMap::new(),
             askers: HashMap::new(),
             editor: None,
             edits: HashMap::new(),
+            bridged: HashMap::new(),
             launch,
         };
         if !server.users.contains(&owner) {
@@ -246,12 +273,36 @@ impl Hub {
             }
             Err(error) => {
                 server.error = Some(error.clone());
+                server.failed_start = Some(error.clone());
                 Err(error)
             }
         };
         self.servers.insert(key.clone(), server);
         self.broadcast(key, || Delivery::Changed(key.clone()));
         result
+    }
+
+    /// 返回没来得及就绪就退出、目前没有运行的服务器的程序：自动选择时排在其他候选之后（见
+    /// `winc_editor::shell::Shell::lsp_command_skipping`）。重新启动后不再计入。
+    pub(in crate::app) fn failed_programs(&self) -> Vec<std::path::PathBuf> {
+        (self.servers.iter())
+            .filter(|(_, server)| server.client.is_none() && server.failed_start.is_some())
+            .map(|(key, _)| key.program.clone())
+            .collect()
+    }
+
+    /// 各服务器改用设置 `servers` 中的 `settings`：有变化的通知运行中的进程，之后重新启动时
+    /// 同样使用。
+    pub(super) fn configure(&mut self, servers: &super::configured::Servers) {
+        for (key, server) in &mut self.servers {
+            let settings = super::configured::settings_of(servers, key);
+            if server.launch.settings != settings {
+                if let Some(client) = &server.client {
+                    client.configure(settings.clone());
+                }
+                server.launch.settings = settings;
+            }
+        }
     }
 
     /// 开始关闭 `key`，使用它的窗口和 `by` 都收到解除关联的事件。
@@ -270,11 +321,17 @@ impl Hub {
         for id in server.askers.drain().map(|(id, _)| id) {
             client.cancel(id);
         }
+        let bridged: Vec<_> = server.bridged.drain().map(|(_, bridged)| bridged).collect();
         server.stopping = true;
         server.restart = restart.then_some(by);
         server.diagnostics.clear();
         client.shutdown();
-        if !server.users.contains(&by) {
+        let user = server.users.contains(&by);
+        for (from, request) in bridged {
+            self.answer(&from, &request, None);
+        }
+        self.unqueue(key);
+        if !user {
             self.post(by, Delivery::Detached(key.clone()));
         }
         self.broadcast(key, || Delivery::Detached(key.clone()));
@@ -378,6 +435,15 @@ impl Hub {
         }
     }
 
+    /// 向此次运行的唤醒标识为 `wake` 的服务器回复显示文档请求 `id` 的结果。
+    pub(super) fn reply_show(&self, wake: u64, id: ServerRequestId, success: bool) {
+        if let Some((_, server)) = self.find(wake)
+            && let Some(client) = &server.client
+        {
+            client.reply_show_document(id, success);
+        }
+    }
+
     /// 移除已经退出的服务器记录，之后重新查找时可以再次给出启用提示。
     pub(super) fn forget_exited(&mut self) {
         self.servers.retain(|_, server| server.client.is_some());
@@ -459,7 +525,9 @@ impl Hub {
         );
         let timeout = match &request {
             Request::Interactive(
-                InteractiveRequest::Execute(_) | InteractiveRequest::Rename { .. },
+                InteractiveRequest::Execute(_)
+                | InteractiveRequest::Rename { .. }
+                | InteractiveRequest::Diagnostics(_),
             ) => super::features::WORKSPACE_REQUEST_TIMEOUT,
             _ => super::features::REQUEST_TIMEOUT,
         };
@@ -542,13 +610,20 @@ impl Hub {
         let mut mail = Vec::new();
         let mut changed = false;
         let mut refresh = false;
+        let mut inlay_refresh = false;
+        let mut diagnostic_refresh = false;
         let mut stopped = false;
+        let mut ready = false;
+        let mut asked = Vec::new();
+        let mut answered = Vec::new();
         for event in client.drain() {
             match event {
                 Event::Ready(caps) => {
                     server.caps = Some(Rc::new(caps));
                     changed = true;
+                    ready = true;
                 }
+                Event::TsserverRequest(request) if !server.stopping => asked.push(request),
                 Event::Diagnostics(diagnostics) if !server.stopping => {
                     match server.owners.get(&diagnostics.uri) {
                         Some(&(owner, _)) => {
@@ -562,6 +637,8 @@ impl Hub {
                     }
                 }
                 Event::SemanticRefresh if !server.stopping => refresh = true,
+                Event::InlayRefresh if !server.stopping => inlay_refresh = true,
+                Event::DiagnosticRefresh if !server.stopping => diagnostic_refresh = true,
                 Event::Progress(progress) => {
                     track_progress(&mut server.progress, progress);
                     changed = true;
@@ -574,12 +651,25 @@ impl Hub {
                 }
                 Event::Stopped { error } => {
                     let stderr = client.stderr();
+                    let first = (stderr.lines().map(str::trim))
+                        .find(|line| !line.is_empty())
+                        .map(str::to_owned);
                     if !stderr.is_empty() {
                         server.log.push(stderr);
                     }
                     server.error =
                         error.or_else(|| (!server.stopping).then(|| t!("lsp-exited").to_owned()));
+                    if server.caps.is_none() && !server.stopping {
+                        server.failed_start = first.or_else(|| server.error.clone());
+                    }
                     stopped = true;
+                }
+                Event::Response { id, result, .. } if server.bridged.contains_key(&id) => {
+                    let body = match result {
+                        Ok(Response::Interactive(InteractiveResponse::Tsserver(body))) => body,
+                        _ => None,
+                    };
+                    answered.extend(server.bridged.remove(&id).map(|b| (b, body)));
                 }
                 Event::Response {
                     id,
@@ -618,17 +708,53 @@ impl Hub {
                         None => client.reply_edit(id, Err(t!("lsp-edit-failed").to_owned())),
                     }
                 }
+                // 打开该文件的窗口优先，其次是当前窗口。
+                Event::ShowDocument { id, request } if !server.stopping => {
+                    let users = &server.users;
+                    let owner = (server.owners.get(&request.uri).map(|&(owner, _)| owner))
+                        .filter(|owner| users.contains(owner))
+                        .or_else(|| users.contains(&self.focused).then_some(self.focused))
+                        .or_else(|| users.first().copied());
+                    match owner {
+                        Some(owner) => {
+                            let wake = server.wake;
+                            mail.push((owner, Delivery::ShowDocument { wake, id, request }));
+                        }
+                        None => client.reply_show_document(id, false),
+                    }
+                }
                 _ => {}
             }
         }
         for (owner, delivery) in mail {
             self.post(owner, delivery);
         }
+        for ((from, request), body) in answered {
+            self.answer(&from, &request, body.as_deref());
+        }
+        for request in asked {
+            self.bridge(key, request);
+        }
+        if ready {
+            let queued = self
+                .queued
+                .extract_if(.., |(to, ..)| to == key)
+                .collect::<Vec<_>>();
+            for (to, from, request) in queued {
+                self.send_bridged(&to, from, request);
+            }
+        }
         if changed {
             self.broadcast(key, || Delivery::Changed(key.clone()));
         }
         if refresh {
             self.broadcast(key, || Delivery::SemanticRefresh(key.clone()));
+        }
+        if inlay_refresh {
+            self.broadcast(key, || Delivery::InlayRefresh(key.clone()));
+        }
+        if diagnostic_refresh {
+            self.broadcast(key, || Delivery::DiagnosticRefresh(key.clone()));
         }
         if stopped {
             self.exited(key);
@@ -649,12 +775,17 @@ impl Hub {
         server.askers.clear();
         server.editor = None;
         server.edits.clear();
+        let bridged: Vec<_> = server.bridged.drain().map(|(_, bridged)| bridged).collect();
         let restart = server.restart.take();
         let users = &server.users;
         let empty = users.is_empty();
         // 要求重新启动的窗口已不再使用该服务器时，由其余使用者中的一个启动。
         let restart =
             restart.and_then(|by| users.contains(&by).then_some(by).or(users.first().copied()));
+        for (from, request) in bridged {
+            self.answer(&from, &request, None);
+        }
+        self.unqueue(key);
         self.broadcast(key, || Delivery::Detached(key.clone()));
         if empty {
             self.servers.remove(key);
@@ -669,19 +800,83 @@ impl Hub {
     }
 }
 
+impl Hub {
+    /// 把 Vue 服务器 `from` 的 tsserver 命令交给同一根目录下加载了 Vue 插件的 TypeScript 服务器；
+    /// 该服务器正在启动时排队等待，未运行时立即以空结果回复：Vue 服务器等到回复才继续处理。
+    fn bridge(&mut self, from: &ServerKey, request: TsserverRequest) {
+        let target = (self.servers.iter())
+            .find(|(key, server)| key.root == from.root && vue::hosts_plugin(key) && server.live())
+            .map(|(key, server)| (key.clone(), server.caps.is_some()));
+        match target {
+            Some((to, true)) => self.send_bridged(&to, from.clone(), request),
+            Some((to, false)) => self.queued.push((to, from.clone(), request)),
+            None => self.answer(from, &request, None),
+        }
+    }
+
+    /// 向 TypeScript 服务器 `to` 发出 `from` 的 tsserver 命令；无法发出时以空结果回复。
+    fn send_bridged(&mut self, to: &ServerKey, from: ServerKey, request: TsserverRequest) {
+        let call = Request::Interactive(InteractiveRequest::Tsserver(request.clone()));
+        let timeout = super::features::WORKSPACE_REQUEST_TIMEOUT;
+        let server = self.servers.get_mut(to).filter(|server| !server.stopping);
+        let sent = server.and_then(|server| {
+            let id = server
+                .client
+                .as_mut()?
+                .request(String::new(), 0, call, timeout)?;
+            Some((server, id))
+        });
+        match sent {
+            Some((server, id)) => {
+                server.bridged.insert(id, (from, request));
+            }
+            None => self.answer(&from, &request, None),
+        }
+    }
+
+    /// 以 `body` 回复 Vue 服务器 `from` 的 tsserver 命令；该服务器已退出时不做操作。
+    fn answer(&self, from: &ServerKey, request: &TsserverRequest, body: Option<&str>) {
+        if let Some(client) = self.servers.get(from).and_then(|s| s.client.as_ref()) {
+            client.tsserver_response(request, body);
+        }
+    }
+
+    /// TypeScript 服务器 `to` 不再运行：等待它就绪的命令以空结果回复。
+    fn unqueue(&mut self, to: &ServerKey) {
+        let queued = self
+            .queued
+            .extract_if(.., |(key, ..)| key == to)
+            .collect::<Vec<_>>();
+        for (_, from, request) in queued {
+            self.answer(&from, &request, None);
+        }
+    }
+}
+
 /// 在后台启动 `key` 的进程，事件到达时以 `wake` 唤醒事件循环。
+///
+/// 服务器运行在根目录所在的主机上（见 [`winc_editor::shell::LspPlace`]），只在本机时由客户端
+/// 监视文件并告知服务器本进程号。
 fn spawn(key: &ServerKey, wake: u64, launch: &Launch) -> Result<Client, String> {
     let proxy = launch.proxy.clone();
     let shell = launch.shell.clone();
-    let program = key.program.clone();
-    let args = key.args.clone();
+    let (root, program, env) = (key.root.clone(), key.program.clone(), key.env.clone());
+    let args: Vec<String> = (key.args.iter())
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let place = winc_editor::shell::LspPlace::of(&root);
+    let uri = winc_editor::shell::lsp_uri(&root).ok_or_else(|| t!("lsp-unavailable").to_owned())?;
+    let setup = winc_lsp::Setup {
+        root: root.clone(),
+        uri,
+        options: key.initialization_options(),
+        settings: launch.settings.clone(),
+        watch: place.watches(),
+        process_id: (place == winc_editor::shell::LspPlace::Local).then(std::process::id),
+    };
     Client::start(
-        key.root.clone(),
-        move || {
-            let mut command = shell.command(&program);
-            command.args(args);
-            Ok(command)
-        },
+        setup,
+        move || shell.lsp_launch(&root, &program, &args, &env),
         move || {
             if let Some(proxy) = &proxy {
                 let _ = proxy.send_event(UserEvent::Lsp(wake));

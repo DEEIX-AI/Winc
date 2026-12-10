@@ -57,6 +57,44 @@ fn uses_are_not_definitions() {
 }
 
 #[test]
+fn keywords_that_only_mention_a_name_are_not_definitions() {
+    for line in [
+        "import type Branded from './brand';",
+        "import { brandString, type Branded } from './brand';",
+        "export { type Branded } from './brand';",
+        "export { type Branded as Other };",
+        "    type Branded,",
+        "    type Branded",
+        "using namespace Branded;",
+        "    friend class Branded;",
+        "template <class Branded>",
+        "template <typename A, class Branded>",
+        "x = sizeof(struct Branded);",
+        "import static Branded;",
+        "use function Branded;",
+        "DROP TYPE Branded;",
+        "fn name() -> &'static Branded {",
+        "let p: *const Branded = null();",
+        "    data Branded",
+    ] {
+        assert_eq!(finds("Branded", line), None, "{line}");
+    }
+    for line in [
+        "export type Branded = string;",
+        "type Branded struct {",
+        "export default class Branded {",
+        "    pub static Branded: u8 = 0;",
+        "data Branded = Branded Int",
+        "public Delete Branded() {",
+    ] {
+        assert!(finds("Branded", line).is_some(), "{line}");
+    }
+    let shell = Rope::from_str("type git\n");
+    let finder = Finder::new("git", false, false).unwrap();
+    assert_eq!(finder.in_text(&shell, winc_syntax::detect("a.sh")), []);
+}
+
+#[test]
 fn whole_text_is_searched_line_by_line() {
     let python = winc_syntax::detect("a.py");
     let text = Rope::from_str("x = run()\r\ndef run():\r\n    run = 2\r\nrun = 1\r\n");
@@ -478,6 +516,28 @@ fn untyped_functions_are_macro_calls_in_c() {
         ("else\neach_index(i, n) {\n", "main.c", false),
     ] {
         let finder = Finder::new("each_index", false, false).unwrap();
+        let found = finder.in_text(&Rope::from_str(text), winc_syntax::detect(file));
+        assert_eq!(!found.is_empty(), defined, "{file}: {text:?}");
+    }
+}
+
+/// 返回类型单独写在上一行的 C 系函数定义和原型：左花括号和形参可以在下一行，返回类型可以是
+/// 任意类型，行末可以带注释。非 C 系语言中不算。
+#[test]
+fn c_functions_with_the_return_type_above() {
+    for (text, file, defined) in [
+        ("int\nadd(int a, int b)\n{\n", "main.c", true),
+        (
+            "static uart_err_t\nadd(uart_ctx_t *ctx,\n    void *buf)\n{\n",
+            "uart.c",
+            true,
+        ),
+        ("const std::string &\nadd(void)\n{\n", "widget.cpp", true),
+        ("std::vector<int>\nadd(int n)\n{\n", "widget.cpp", true),
+        ("int /* 导出 */\nadd(int a, int b);\n", "math.h", true),
+        ("int\nadd(a, b)\n", "main.py", false),
+    ] {
+        let finder = Finder::new("add", false, false).unwrap();
         let found = finder.in_text(&Rope::from_str(text), winc_syntax::detect(file));
         assert_eq!(!found.is_empty(), defined, "{file}: {text:?}");
     }

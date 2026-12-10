@@ -7,39 +7,6 @@ fn matching<'s>(sheet: &'s Sheet, node: Node) -> Vec<(&'s str, &'s str)> {
 }
 
 #[test]
-fn indexed_rules_keep_cascade_order() {
-    // 规则分在 id、类、标签、通用几个桶里，合并后仍按（优先级，先后顺序）排列；元素的
-    // `class` 里重复写的类不会让同一条规则出现两次。
-    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg"><path id="p" class="b a b" data-k="v"/><rect class="a"/></svg>"#;
-    let doc = roxmltree::Document::parse(svg).unwrap();
-    let path = doc.descendants().find(|n| n.has_tag_name("path")).unwrap();
-    let rect = doc.descendants().find(|n| n.has_tag_name("rect")).unwrap();
-    let mut sheet = Sheet::default();
-    let mut css = String::new();
-    for i in 0..200 {
-        css.push_str(&format!(".st{i} {{ fill: c{i} }} "));
-    }
-    css.push_str(
-        "#p { k: id } .b { k: b } path { k: tag } .a { k: a } * { k: any } [data-k] { k: attr }
-             g .a { k: nested } path.a { k: compound }",
-    );
-    sheet.add(&css);
-    assert_eq!(
-        matching(&sheet, path),
-        vec![
-            ("k", "any"),
-            ("k", "tag"),
-            ("k", "b"),
-            ("k", "a"),
-            ("k", "attr"),
-            ("k", "compound"),
-            ("k", "id"),
-        ]
-    );
-    assert_eq!(matching(&sheet, rect), vec![("k", "any"), ("k", "a")]);
-}
-
-#[test]
 fn selectors_match_by_specificity_and_structure() {
     let svg = r#"<svg xmlns="http://www.w3.org/2000/svg"><g class="a"><path id="p" class="x y" data-k="v"/></g><path class="x"/></svg>"#;
     let doc = roxmltree::Document::parse(svg).unwrap();

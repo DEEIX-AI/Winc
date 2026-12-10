@@ -58,6 +58,9 @@ impl App {
         } else if setting == Setting::GitLogPlacement {
             let choice = self.config.git_log_placement.unwrap_or_default();
             (crate::layout::log_placement_label(choice).to_owned(), false)
+        } else if setting == Setting::StartupView {
+            let choice = self.startup_view();
+            (crate::layout::startup_view_label(choice).to_owned(), false)
         } else if setting == Setting::GitPullMode {
             let choice = self.config.git_pull.unwrap_or_default();
             (crate::layout::pull_mode_label(choice).to_owned(), false)
@@ -87,10 +90,14 @@ impl App {
             };
             (name.to_owned(), false)
         } else if setting == Setting::SplitPreviewPosition {
-            let text = crate::layout::split_preview_position_label(
-                self.config.split_preview_left == Some(true),
-            );
+            let text = crate::layout::split_preview_position_label(self.split_position());
             (text.to_owned(), false)
+        } else if setting == Setting::OutlinePosition {
+            let position = self.config.outline_position.unwrap_or_default();
+            (
+                crate::layout::outline_position_label(position).to_owned(),
+                false,
+            )
         } else if setting == Setting::TextWidth {
             let choice = self.config.markdown_text_width.unwrap_or_default();
             (crate::layout::text_width_label(choice).to_owned(), false)
@@ -108,6 +115,14 @@ impl App {
                 name.unwrap_or_else(|| t!("settings-background-none").to_owned()),
                 none,
             )
+        } else if setting == Setting::AiCommitPrompt {
+            let custom = self.settings.custom_commit_prompt;
+            let text = if custom {
+                t!("settings-ai-commit-prompt-custom")
+            } else {
+                t!("settings-ai-commit-prompt-builtin")
+            };
+            (text.to_owned(), !custom)
         } else if setting == Setting::TerminalPosition {
             let text = if self.terminal_right() {
                 t!("settings-terminal-position-right")

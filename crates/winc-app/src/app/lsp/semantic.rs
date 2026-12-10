@@ -86,7 +86,8 @@ impl DocumentTokens {
             })
     }
 
-    /// 返回 `cache` 的版本之后文档经过的修改。无法换算为一处连续修改时返回 `None`。
+    /// 返回 `cache` 的版本之后文档经过的修改，多处修改取覆盖各处的范围；改动日志不足以换算时
+    /// 返回 `None`。
     fn shift(&self, cache: &Cache, doc: &Document) -> Option<Shift> {
         let key = (cache.revision, doc.revision);
         if let Some((seen, shift)) = self.shift.get()
@@ -95,7 +96,7 @@ impl DocumentTokens {
             return shift;
         }
         let shift = doc
-            .byte_edit_since(cache.revision)
+            .byte_span_since(cache.revision)
             .and_then(|edit| Shift::new(doc.text().rope()?, &edit, cache.lines));
         self.shift.set(Some((key, shift)));
         shift
@@ -188,9 +189,11 @@ pub(crate) struct SemanticResult {
 impl App {
     /// 编辑时更新全文请求的计时，滚动时仅请求新的可见范围。
     pub(super) fn lsp_semantic_tick(&mut self, now: Instant) -> Option<Instant> {
-        let caps = self.lsp_caps()?;
-        let options = caps.interactive.semantic.as_ref()?;
-        let (full, supports_range, delta) = (options.full, options.range, options.delta);
+        // 语义标记只取第一个支持的服务器：各服务器的标记类型表不同，增量依赖同一服务器的结果。
+        let (key, (full, supports_range, delta)) = self.lsp_find(|key, caps| {
+            let options = caps.interactive.semantic.as_ref()?;
+            Some((key.clone(), (options.full, options.range, options.delta)))
+        })?;
         let doc = self.editor.active()?;
         let source = (doc.id, doc.revision);
         let first = doc.scroll_line.max(0.0).floor() as usize;
@@ -218,7 +221,8 @@ impl App {
         }
         if self.lsp.semantic.range_due.is_some_and(|due| now >= due) {
             self.lsp.semantic.range_due = None;
-            self.request_lsp(Feature::SemanticRange(visible.clone()), |doc, caps| {
+            let feature = Feature::SemanticRange(visible.clone());
+            self.request_lsp_to(source.0, key.clone(), feature, move |doc, caps| {
                 let rope = doc.text().rope()?;
                 let start = Position {
                     line: visible.start,
@@ -248,9 +252,9 @@ impl App {
                         .clone()
                 })
                 .flatten();
-            self.request_lsp(Feature::SemanticFull, |_, _| {
+            self.request_lsp_to(source.0, key, Feature::SemanticFull, move |_, _| {
                 Some(Request::Interactive(InteractiveRequest::SemanticFull(
-                    previous,
+                    previous.clone(),
                 )))
             });
         }
@@ -533,6 +537,11 @@ fn decode(
     let mut out: Vec<LineToken> = Vec::with_capacity(raw.len() / 5);
     for [down, offset, len, kind, bits] in raw.as_chunks::<5>().0 {
         line = line.checked_add(*down as usize)?;
+        // 标记按行排列：行号超出当前文本（结果已经过时）时其后的也都超出。`offset` 此时取文末，
+        // 不能据此判断。
+        if line >= rope.len_lines() {
+            break;
+        }
         col = if *down == 0 {
             col.checked_add(*offset as usize)?
         } else {
@@ -591,13 +600,15 @@ fn decode(
     })
 }
 
-/// 将服务器的标准标记类别映射到现有主题槽位。
+/// 将服务器的标记类别映射到现有主题槽位，包括标准类别和常用扩展类别中含义明确的几种。
+///
+/// 类型别名、联合、概念和内置类型按类型着色。其余扩展类别没有对应的槽位，保留词法着色：
+/// `bracket` 与词法着色中的其他括号一致，`label`、`unknown` 没有固定的含义。
 fn token_kind(name: &str) -> Option<TokenKind> {
     use TokenKind as K;
     Some(match name {
-        "namespace" | "type" | "class" | "enum" | "interface" | "struct" | "typeParameter" => {
-            K::Type
-        }
+        "namespace" | "type" | "class" | "enum" | "interface" | "struct" | "typeParameter"
+        | "typeAlias" | "typedef" | "union" | "concept" | "builtinType" => K::Type,
         "parameter" | "variable" => K::Variable,
         "property" | "event" => K::Property,
         "enumMember" => K::Builtin,
@@ -670,6 +681,36 @@ fn merge(
     }
     merged.extend(lexer);
     std::mem::swap(tokens, merged);
+}
+
+/// 回归：行号超出当前文本的标记（结果已经过时）略去，此前的照常解码，不因行号越界而崩溃。
+#[cfg(test)]
+#[test]
+fn tokens_beyond_the_text_are_dropped() {
+    let options = SemanticOptions {
+        types: vec!["function".into()],
+        modifiers: vec![],
+        full: true,
+        delta: false,
+        range: false,
+    };
+    let rope = Rope::from_str("fn alpha() {}");
+    let tokens = SemanticTokens::Full {
+        id: None,
+        data: vec![0, 3, 5, 0, 0, 39, 0, 4, 0, 0],
+    };
+    let cache = decode(
+        tokens,
+        None,
+        &options,
+        &rope,
+        PositionEncoding::Utf16,
+        1,
+        false,
+    )
+    .unwrap();
+    assert_eq!(cache.tokens.len(), 1);
+    assert_eq!(cache.tokens[0].line, 0);
 }
 
 /// 检查连续绘制时复用两个缓冲区，并保留可见范围内的词法颜色。

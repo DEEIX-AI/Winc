@@ -272,6 +272,18 @@ pub struct Pie {
     pub show_data: bool,
 }
 
+/// 把整个 mermaid 文件包成 `mermaid` 代码块，按代码块的方式排版成图。
+///
+/// 围栏比源码中最长的一串反引号多一个，源码中的反引号不会提前结束代码块。
+pub fn to_markdown(source: &str) -> String {
+    let longest = source.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest.max(2) + 1);
+    format!(
+        "{fence}mermaid\n{}\n{fence}\n",
+        source.trim_end_matches(['\r', '\n'])
+    )
+}
+
 /// 解析一段 mermaid 源码，源码中第一个非空、非注释的行决定图的种类。
 ///
 /// 无法识别的图返回 `None`，包括连线数超过上限而拒绝绘制的流程图。

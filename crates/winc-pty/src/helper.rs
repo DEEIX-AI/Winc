@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use std::io::{self, Write};
 #[cfg(unix)]
 use std::os::fd::{AsRawFd, OwnedFd};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use pty::{Command, Pty};
@@ -103,6 +104,8 @@ struct Tab {
     /// 启动时写入过 `banner`（运行配置的标签）：程序退出时写入命令结束标记，见
     /// [`ToHelper::Spawn`] 的 `banner`。
     banner: bool,
+    /// 保存最近输出的文件，见 [`ToHelper::Spawn`] 的 `record`。
+    record: Option<PathBuf>,
 }
 
 /// 已经关掉、等进程组退出的终端。
@@ -196,11 +199,13 @@ impl Helper {
         });
     }
 
-    /// 主程序已退出或连接已断开：挂断所有终端，并等待它们退出，不留下孤儿进程。
+    /// 主程序已退出或连接已断开：保存各终端最近的输出，挂断所有终端，并等待它们退出，不留下
+    /// 孤儿进程。
     ///
     /// 最多等待 [`FINISH_WAIT`]：进程组在 SIGKILL 之后仍未退出时（如处于不可中断的睡眠）不再等待。
     fn finish(&mut self) {
         let tabs = std::mem::take(&mut self.tabs);
+        tabs.values().for_each(record);
         for pty in tabs.into_values().filter_map(|tab| tab.pty) {
             self.close(pty);
         }
@@ -397,6 +402,8 @@ impl Helper {
                 size,
                 integration,
                 banner,
+                replay,
+                record,
             } => self.spawn(
                 tab,
                 program,
@@ -408,6 +415,8 @@ impl Helper {
                 size,
                 integration,
                 &banner,
+                &replay,
+                record.map(path_of),
             ),
             ToHelper::Input { tab, bytes, rest } => {
                 let Some(tab) = self.tabs.get_mut(&tab) else {
@@ -424,10 +433,7 @@ impl Helper {
             }
             ToHelper::Resize { tab, size } => {
                 if let Some(tab) = self.tabs.get_mut(&tab) {
-                    tab.term.resize(size);
-                    if let Some(pty) = &tab.pty {
-                        pty.resize(size);
-                    }
+                    resize(tab, size, &mut self.buf);
                 }
             }
             ToHelper::Credit { tab } => {
@@ -440,23 +446,25 @@ impl Helper {
                 id: request,
                 start,
                 end,
-            } => {
-                if let Some(tab) = self.tabs.get(&id) {
-                    let (start, lines) = tab.term.history(start, end);
-                    for (start, lines, more) in history_chunks(start, lines) {
-                        self.send(&FromHelper::History {
-                            tab: id,
-                            id: request,
-                            start,
-                            lines,
-                            more,
-                        });
-                    }
-                }
-            }
+            } => self.send_lines(id, request, |term| term.history(start, end)),
+            ToHelper::Output {
+                tab: id,
+                id: request,
+                start,
+                end,
+            } => self.send_lines(id, request, |term| term.lines_between(start, end)),
             ToHelper::Clear { tab } => {
                 if let Some(tab) = self.tabs.get_mut(&tab) {
                     tab.term.clear();
+                }
+            }
+            ToHelper::Record { tab, save } => {
+                if let Some(tab) = self.tabs.get_mut(&tab) {
+                    if save {
+                        record(tab);
+                    } else if let Some(path) = tab.record.take() {
+                        remove(&path);
+                    }
                 }
             }
             ToHelper::Close { tab } => {
@@ -505,6 +513,8 @@ impl Helper {
         size: Size,
         integration: Option<Vec<u8>>,
         banner: &[u8],
+        replay: &[u8],
+        record: Option<PathBuf>,
     ) {
         if self.tabs.contains_key(&id) {
             self.send(&FromHelper::Failed {
@@ -587,6 +597,7 @@ impl Helper {
                 );
                 term.resize(size);
                 term.set_theme(self.theme);
+                term.feed(replay);
                 term.feed(banner);
                 if let Some(nonce) = nonce {
                     term.set_nonce(nonce);
@@ -609,6 +620,7 @@ impl Helper {
                         process_until: None,
                         stopping: None,
                         banner: !banner.is_empty(),
+                        record,
                     },
                 );
                 self.spawned = true;
@@ -636,6 +648,7 @@ impl Helper {
                 if tab.banner {
                     tab.term.feed(format!("\x1b]133;D;{code}\x07").as_bytes());
                 }
+                tab.term.process_exited();
                 // shell 退出后，留在后台、还占着这个终端的进程一起挂断。
                 if let Some(pty) = tab.pty.take() {
                     pty.hang_up_group();
@@ -699,6 +712,28 @@ impl Helper {
                 }
                 tab.stopping = None;
             }
+        }
+    }
+
+    /// 回答取行的请求 `request`：`read` 从标签 `id` 的终端读出第一行的行号和各行。
+    fn send_lines(
+        &mut self,
+        id: u16,
+        request: u32,
+        read: impl FnOnce(&Terminal) -> (u64, Vec<Line>),
+    ) {
+        let Some(tab) = self.tabs.get(&id) else {
+            return;
+        };
+        let (start, lines) = read(&tab.term);
+        for (start, lines, more) in history_chunks(start, lines) {
+            self.send(&FromHelper::History {
+                tab: id,
+                id: request,
+                start,
+                lines,
+                more,
+            });
         }
     }
 
@@ -792,6 +827,51 @@ fn check_process(id: u16, tab: &mut Tab, now: Instant, messages: &mut Vec<FromHe
     }
 }
 
+/// 把终端最近的输出写进新建时给的文件（[`ToHelper::Spawn`] 的 `record`）；没给文件时什么也不做。
+///
+/// 先写临时文件再改名，读的一方不会读到写了一半的内容；没有可写的内容时删掉文件。失败时只在
+/// 标准错误上说明，不影响终端。
+fn record(tab: &Tab) {
+    let Some(path) = &tab.record else {
+        return;
+    };
+    let bytes = tab.term.recent_output();
+    if bytes.is_empty() {
+        remove(path);
+        return;
+    }
+    let partial = path.with_extension("partial");
+    let parent = path.parent().map_or(Ok(()), std::fs::create_dir_all);
+    let result = parent
+        .and_then(|()| std::fs::write(&partial, &bytes))
+        .and_then(|()| std::fs::rename(&partial, path));
+    if let Err(error) = result {
+        eprintln!("winc-pty: {}: {error}", path.display());
+    }
+}
+
+/// 删掉保存的输出；本来就没有时不算失败。
+fn remove(path: &std::path::Path) {
+    if let Err(error) = std::fs::remove_file(path)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        eprintln!("winc-pty: {}: {error}", path.display());
+    }
+}
+
+/// 主程序发来的路径：Unix 上按原样的字节，Windows 上是 UTF-8。
+fn path_of(bytes: Vec<u8>) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        PathBuf::from(std::ffi::OsString::from_vec(bytes))
+    }
+    #[cfg(not(unix))]
+    {
+        PathBuf::from(String::from_utf8_lossy(&bytes).into_owned())
+    }
+}
+
 /// 返回是否收下一条输入；`rest` 是同一次输入后面还剩的字节数。
 ///
 /// 整次输入一起收下或者一起丢弃：只丢弃中间几段时粘贴的内容会出现缺口，缺少结尾的
@@ -846,6 +926,7 @@ fn coalesce(mut events: Vec<Event>) -> Vec<Event> {
                 | Event::Cwd(_)
                 | Event::Clipboard(_)
                 | Event::Notify { .. }
+                | Event::Status(_)
                 | Event::Bell
         )
     };
@@ -896,27 +977,31 @@ fn feed(term: &mut Terminal, bytes: &[u8], total: &mut usize) -> usize {
     fed
 }
 
-/// 把伪终端里现有的输出交给终端仿真，一轮的工作量最多 [`READ_BUDGET`]；读到了还没处理的
-/// 留在 [`Tab::unfed`]，下一轮先处理。
+/// 把伪终端里现有的输出交给终端仿真，读到结尾时标记 [`Tab::eof`]。
 fn read_output(tab: &mut Tab, buf: &mut [u8]) {
+    if feed_output(tab, buf) {
+        // 没人读了，没写进去的输入也不用再写；不再放进 poll，避免反复报告挂断。
+        tab.eof = true;
+        tab.input.clear();
+    }
+}
+
+/// 把伪终端里现有的输出交给终端仿真，一轮的工作量最多 [`READ_BUDGET`]；读到了还没处理的
+/// 留在 [`Tab::unfed`]，下一轮先处理。返回是否读到了结尾。
+fn feed_output(tab: &mut Tab, buf: &mut [u8]) -> bool {
     let mut total = 0;
     if !tab.unfed.is_empty() {
         let pending = std::mem::take(&mut tab.unfed);
         let fed = feed(&mut tab.term, &pending, &mut total);
         if fed < pending.len() {
             tab.unfed = pending[fed..].to_vec();
-            return;
+            return false;
         }
     }
-    let Some(pty) = &tab.pty else { return };
+    let Some(pty) = &tab.pty else { return false };
     while total < READ_BUDGET {
         match pty.read(buf) {
-            Ok(0) => {
-                // 没人读了，没写进去的输入也不用再写；不再放进 poll，避免反复报告挂断。
-                tab.eof = true;
-                tab.input.clear();
-                break;
-            }
+            Ok(0) => return true,
             Ok(n) => {
                 let fed = feed(&mut tab.term, &buf[..n], &mut total);
                 tab.unfed.extend_from_slice(&buf[fed..n]);
@@ -924,6 +1009,28 @@ fn read_output(tab: &mut Tab, buf: &mut [u8]) {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             Err(_) => break,
         }
+    }
+    false
+}
+
+/// 改尺寸：终端仿真和伪终端一起改。
+///
+/// Windows 系统的 ConPTY 改完尺寸后按新尺寸重画整个视口，终端仿真拉回屏幕的回滚行会被盖掉：
+/// 先把按旧尺寸输出、已经读到的内容交给终端仿真，再改尺寸，回滚缓冲中的行留在原处（见
+/// [`Terminal::resize_keeping_history`]）。读到结尾的情况留给下一轮的 [`read_output`] 报告。
+fn resize(tab: &mut Tab, size: Size, buf: &mut [u8]) {
+    #[cfg(windows)]
+    let repaints = tab.pty.as_ref().is_some_and(Pty::repaints_on_resize);
+    #[cfg(not(windows))]
+    let repaints = false;
+    if repaints {
+        feed_output(tab, buf);
+        tab.term.resize_keeping_history(size);
+    } else {
+        tab.term.resize(size);
+    }
+    if let Some(pty) = &tab.pty {
+        pty.resize(size);
     }
 }
 
@@ -1024,6 +1131,8 @@ fn environment(env: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<(Vec<u8>, Vec<u8>)> {
     ];
     // 集成脚本（以及 Windows 原生 shell 的环境加载）读取的设置。
     const SCRIPT_VARS: &[&[u8]] = &[b"WINC_PROMPT", b"WINC_PYTHON", b"WINC_PYTHON_ENV"];
+    // 开出终端的应用的地址，终端中的 `winc --wait` 据此交给它打开。
+    const OWNER: &[u8] = b"WINC_TERMINAL";
     const REPLACED: &[&[u8]] = &[
         b"TERM",
         b"COLORTERM",
@@ -1032,12 +1141,12 @@ fn environment(env: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<(Vec<u8>, Vec<u8>)> {
     ];
     let mut env: Vec<_> = env
         .into_iter()
-        // winc 自己用的变量不给 shell；`SCRIPT_VARS` 留给集成脚本，脚本读完即删除。
+        // winc 自己用的变量不给 shell；`OWNER` 和 `SCRIPT_VARS` 除外，后者由集成脚本读完即删除。
         .filter(|(key, _)| {
             !REPLACED.contains(&&key[..])
                 && !SESSION.contains(&&key[..])
                 && !SESSION_PREFIXES.iter().any(|p| key.starts_with(p))
-                && (!key.starts_with(b"WINC_") || SCRIPT_VARS.contains(&&key[..]))
+                && (!key.starts_with(b"WINC_") || SCRIPT_VARS.contains(&&key[..]) || key == OWNER)
         })
         .collect();
     // 只声明编码的区域名：macOS 上是 `UTF-8`，其他系统上是 `C.UTF-8`。

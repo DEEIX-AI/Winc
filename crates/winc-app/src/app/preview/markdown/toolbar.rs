@@ -1,9 +1,10 @@
 //! 可编辑的预览中用鼠标选中文字后显示的格式工具栏（`markdown.selectionToolbar`）：选区不变时
 //! 显示，按钮执行对应的写作命令。
 
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::Key;
 
 use super::*;
+use crate::app::input::keyboard::is_modifier;
 use crate::keymap::{Action, Lookup, Stroke};
 
 /// 显示格式工具栏的选区，以及工具栏固定的位置。
@@ -127,10 +128,7 @@ impl App {
         key: &Key,
         stroke: Option<Stroke>,
     ) -> bool {
-        let modifier = matches!(
-            key,
-            Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super)
-        );
+        let modifier = is_modifier(key);
         let copies = stroke.is_some_and(|stroke| {
             let found = self.lookup_shortcut(stroke, None);
             matches!(found, Lookup::Run(actions) if actions.first() == Some(&Action::Copy))

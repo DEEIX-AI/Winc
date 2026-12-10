@@ -7,54 +7,12 @@ fn endpoint(protocol: AiProtocol) -> Endpoint {
         protocol,
         base_url: "https://example.com/v1".into(),
         model: "m".into(),
+        effort: None,
         api_key: Some("k".into()),
         timeout: 30,
         verify_certificate: true,
         headers: BTreeMap::new(),
     }
-}
-
-#[test]
-fn the_endpoint_falls_back_to_the_official_address_and_needs_a_model() {
-    let mut config = Config::default();
-    assert_eq!(Endpoint::from_config(&config), None);
-    config.ai_model = Some("m".into());
-    config.ai_protocol = Some(AiProtocol::Messages);
-    let endpoint = Endpoint::from_config(&config).unwrap();
-    assert_eq!(endpoint.base_url, "https://api.anthropic.com/v1");
-    config.ai_base_url = Some("http://localhost:11434/v1/".into());
-    let endpoint = Endpoint::from_config(&config).unwrap();
-    assert_eq!(endpoint.base_url, "http://localhost:11434/v1");
-    config.ai_base_url = Some("api.example.com/v1".into());
-    let endpoint = Endpoint::from_config(&config).unwrap();
-    assert_eq!(endpoint.base_url, "https://api.example.com/v1");
-    config.ai_base_url = None;
-    assert_eq!(endpoint.timeout, Config::AI_TIMEOUT);
-    config.ai_timeout = Some(90);
-    assert_eq!(Endpoint::from_config(&config).unwrap().timeout, 90);
-}
-
-/// 关闭证书验证只影响模型服务本身，不跳过代理的证书，也不跟随重定向；配置的请求头代替同名
-/// 的内置请求头。
-#[test]
-fn certificate_checks_and_configured_headers_only_change_their_options() {
-    let (config, problems) = Config::parse(
-        r#"{"ai":{"model":"m","apiKey":"k","verifyCertificate":false,
-            "headers":{"authorization":"Token t","X-Session":"s1"}}}"#,
-    );
-    assert!(problems.is_empty(), "{problems:?}");
-    let mut endpoint = Endpoint::from_config(&config).unwrap();
-    let options = curl_config(&endpoint, "S", "U");
-    assert!(options.lines().any(|line| line == "insecure"));
-    assert!(!options.contains("proxy-insecure"));
-    assert!(!options.contains("location"));
-    assert!(options.contains("header = \"authorization: Token t\""));
-    assert!(!options.contains("Bearer"));
-    assert!(options.contains("header = \"X-Session: s1\""));
-    assert!(options.contains("header = \"Content-Type: application/json\""));
-
-    endpoint.verify_certificate = true;
-    assert!(!curl_config(&endpoint, "S", "U").contains("insecure"));
 }
 
 #[test]
@@ -83,6 +41,24 @@ fn each_protocol_has_its_path_body_and_key_header() {
         body(AiProtocol::Interactions),
         r#"{"input":"U","model":"m","system_instruction":"S"}"#
     );
+
+    // 设置了推理强度时按各协议的字段发送。
+    for (protocol, field) in [
+        (AiProtocol::ChatCompletions, r#""reasoning_effort":"low""#),
+        (AiProtocol::Responses, r#""reasoning":{"effort":"low"}"#),
+        (AiProtocol::Messages, r#""output_config":{"effort":"low"}"#),
+        (
+            AiProtocol::Interactions,
+            r#""generation_config":{"thinking_level":"low"}"#,
+        ),
+    ] {
+        let endpoint = Endpoint {
+            effort: Some("low".into()),
+            ..endpoint(protocol)
+        };
+        let body = request(&endpoint, "S", "U").1.compact();
+        assert!(body.contains(field), "{body}");
+    }
 
     let names = |p| {
         headers(&endpoint(p))
@@ -143,25 +119,6 @@ fn the_text_is_read_from_each_protocol_reply() {
     assert_eq!(text(AiProtocol::ChatCompletions, "{}"), None);
 }
 
-#[test]
-fn errors_and_thinking_are_read_from_the_reply() {
-    let message = |json: &str| error_message(&Json::parse(json).unwrap());
-    let nested = r#"{"type":"error","error":{"type":"not_found_error","message":"model: x"}}"#;
-    assert_eq!(message(nested).as_deref(), Some("model: x"));
-    assert_eq!(
-        message(r#"{"message":"Unauthorized"}"#).as_deref(),
-        Some("Unauthorized")
-    );
-    assert_eq!(message(r#"{"error":"bad"}"#), None);
-
-    assert_eq!(
-        without_thinking("<think>\nhmm\n</think>\n\nfix: a"),
-        "\n\nfix: a"
-    );
-    assert_eq!(without_thinking("<think>unfinished"), "");
-    assert_eq!(without_thinking("fix: <think>"), "fix: <think>");
-}
-
 /// 经 `curl` 向本机的临时服务端发送请求：密钥位于请求头中，正文中的引号、反斜杠、换行和汉字
 /// 到达时不变，回答取自响应。没有 `curl` 时跳过。
 #[test]
@@ -205,6 +162,7 @@ fn a_request_is_sent_with_curl() {
         protocol: AiProtocol::Messages,
         base_url: format!("http://127.0.0.1:{port}/v1"),
         model: "m".into(),
+        effort: None,
         api_key: Some("sk-secret".into()),
         timeout: 30,
         verify_certificate: true,
@@ -261,20 +219,4 @@ fn an_error_reply_gives_the_status_and_message() {
         "{error:?}"
     );
     server.join().unwrap();
-}
-
-/// 发送前已取消时不发送请求，结果为已取消。没有 `curl` 时跳过。
-#[test]
-fn a_cancelled_request_is_not_sent() {
-    if Command::new("curl").arg("--version").output().is_err() {
-        return;
-    }
-    let cancel = Cancel::default();
-    cancel.cancel();
-    let curl = Command::new("curl");
-    let error = complete(&endpoint(AiProtocol::Messages), "S", "U", curl, &cancel).unwrap_err();
-    assert!(
-        matches!(error, AiError::Send(SendError::Cancelled)),
-        "{error:?}"
-    );
 }

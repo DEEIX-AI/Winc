@@ -7,6 +7,7 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
+use winc_core::Lines;
 use winc_core::edit::Change;
 
 use super::Document;
@@ -24,6 +25,55 @@ impl Document {
     /// 覆盖各处的最小范围，其余规则同 [`Document::byte_edit_since`]。
     pub fn byte_span_since(&self, revision: u64) -> Option<ByteEdit> {
         self.edits.span_since(revision, self.revision)
+    }
+
+    /// 在改动文本之前量取 `changes` 影响的范围；`reverted` 表示即将撤回这些改动。
+    ///
+    /// 没有改动、文本不是 `rope` 或范围超出文本时返回 `None`。
+    pub(crate) fn measure_change(&self, changes: &[Change], reverted: bool) -> Option<Measured> {
+        let mut span = chars_span(changes)?;
+        if reverted {
+            std::mem::swap(&mut span.old, &mut span.new);
+        }
+        let rope = (self.text.rope()).filter(|rope| span.old.end <= rope.len_chars())?;
+        Some(Measured {
+            bytes: rope.len_bytes(),
+            lines: rope.char_to_line(span.old.start)..rope.char_to_line(span.old.end) + 1,
+            single: changes.len() == 1,
+            span,
+        })
+    }
+
+    /// 处理一次改动之后的工作：`first` 是第一处改动的位置（字符偏移），`measured` 为改动前量取
+    /// 的范围。有范围时只让受影响的高亮失效，并记录字节改动。
+    pub(crate) fn changed(&mut self, first: usize, measured: Option<Measured>) {
+        let Some(measured) = measured else {
+            self.after_change(first);
+            return;
+        };
+        let Measured {
+            bytes,
+            lines,
+            span,
+            single,
+        } = measured;
+        let line = self.text.line_of(first);
+        let new_end = self.text.line_of(span.new.end) + 1;
+        self.highlighter
+            .invalidate_edit(&self.text, line.min(lines.start), lines.end, new_end);
+        self.finish_change(first, line);
+        if let Some(rope) = self.text.rope() {
+            let start = rope.char_to_byte(span.old.start.min(rope.len_chars()));
+            let new_end = rope.char_to_byte(span.new.end.min(rope.len_chars()));
+            let old_end = (new_end + bytes).checked_sub(rope.len_bytes());
+            if let Some(old_end) = old_end.filter(|&end| end >= start) {
+                let edit = ByteEdit {
+                    old: start..old_end,
+                    new: start..new_end,
+                };
+                self.edits.set_bytes(self.revision, edit, single);
+            }
+        }
     }
 
     /// 记录最近一次改动（`revision` 已递增）的起始行 `line` 和起始位置 `offset`（字符偏移）。
@@ -51,6 +101,18 @@ impl Document {
 ///
 /// 一次连续输入与随后的滚动查询通常只涉及几十次改动，64 条足以覆盖；记录更多只会增加内存开销。
 const EDIT_LOG: usize = 64;
+
+/// 改动之前量取的受影响范围。
+pub(crate) struct Measured {
+    /// 改动前文本的字节数：改动之后按覆盖范围之后未变的后缀换算出旧文本中的结束位置。
+    bytes: usize,
+    /// 改动前受影响的行。
+    lines: Range<usize>,
+    /// 覆盖各处改动的字符范围。
+    span: ByteEdit,
+    /// 是否只有一处改动。
+    single: bool,
+}
 
 /// 一处连续改动在 UTF-8 文本中的字节范围。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,7 +154,7 @@ impl ByteEdit {
 
 /// 返回按应用顺序排列的各处改动 `changes` 合并成的一处改动，范围以字符偏移表示；没有改动或
 /// 范围超出 `usize` 时返回 `None`。
-pub(super) fn chars_span(changes: &[Change]) -> Option<ByteEdit> {
+fn chars_span(changes: &[Change]) -> Option<ByteEdit> {
     let each = |change: &Change| ByteEdit {
         old: change.start..change.start + change.removed.chars().count(),
         new: change.start..change.start + change.inserted.chars().count(),

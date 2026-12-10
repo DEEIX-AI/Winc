@@ -51,7 +51,8 @@ impl Document {
         }
         // 先把高亮状态推进到文件末尾，才能知道哪些行在多行字符串里。
         let last = self.text.line_count().saturating_sub(1);
-        self.highlight_state(last, usize::MAX);
+        self.highlighter
+            .prepare_exact_range(&self.text, 0..last + 1);
         let language = self.highlighter.language();
         let (text, highlighter) = (&self.text, &mut self.highlighter);
         let mut quoted = |line| crate::document::starts_quoted(highlighter, text, line);
@@ -255,7 +256,8 @@ impl Document {
     /// 否则日志每追加一行、标准输入每读到一段，下一帧都要把整个文件重新断行。
     pub(crate) fn appended(&mut self, first: usize) {
         let last = self.text.line_count() - 1;
-        (self.folds).edit_wrap(&self.text, (first, first, last), &self.whole);
+        let inlays = Some(&self.inlays);
+        (self.folds).edit_wrap(&self.text, (first, first, last), (&self.whole, inlays));
         self.refresh_folds();
     }
 

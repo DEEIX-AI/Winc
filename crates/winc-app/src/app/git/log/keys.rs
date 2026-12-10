@@ -7,9 +7,10 @@ use crate::app::scroll::set_scroll_line;
 impl App {
     /// 处理日志标签有焦点时的按键。
     ///
-    /// `↑` `↓` 选择提交，`PageUp` `PageDown` 翻页，`Home` `End` 移到首尾，回车打开第一个改动文件
-    /// 的差异，`Tab` 进入详情中的文件列表（见 [`App::log_file_key`]）。`←` `→` 转到子提交、父提交
-    /// 是可改键的命令，见 [`App::go_to_log_relative`]。
+    /// `↑` `↓` 选择提交，`PageUp` `PageDown` 翻页，`Home` `End` 移到首尾，按住 `Shift` 时选中经过
+    /// 的一段提交；回车打开第一个改动文件的差异，`Tab` 进入详情中的文件列表（见
+    /// [`App::log_file_key`]）。`←` `→` 转到子提交、父提交是可改键的命令，见
+    /// [`App::go_to_log_relative`]。
     pub(in crate::app) fn log_key(&mut self, key: &Key) {
         if self.git.log.file.is_some() {
             self.log_file_key(key);
@@ -37,15 +38,19 @@ impl App {
             .max(2.0) as usize
             - 1;
         let at = view.selected.unwrap_or(0);
+        let ranged = view.multi_selected();
         let row = match key {
             Key::Named(NamedKey::ArrowUp) => at.saturating_sub(1),
             Key::Named(NamedKey::ArrowDown) => (at + 1).min(count - 1),
             Key::Named(NamedKey::PageUp) => at.saturating_sub(page),
             Key::Named(NamedKey::PageDown) => (at + page).min(count - 1),
             Key::Named(NamedKey::Home) => 0,
-            // `Esc` 退出比较，详情区域恢复显示选中的提交。
+            // `Esc` 退出比较，详情区域恢复显示选中的提交；选中几个时只留下当前的提交。
             Key::Named(NamedKey::Escape) => {
                 self.clear_log_compare();
+                if ranged {
+                    self.select_log_row(at);
+                }
                 return;
             }
             Key::Named(NamedKey::End) => count - 1,
@@ -57,7 +62,29 @@ impl App {
             }
             _ => return,
         };
+        if self.pointer.modifiers.shift_key() {
+            self.clear_log_compare();
+            self.extend_log_selection(row);
+        } else {
+            // 离开选中的几个提交时，它们的合并差异一起退出。
+            if ranged {
+                self.clear_log_compare();
+            }
+            self.browse_log_row(row);
+        }
+    }
+
+    /// 把选中的一段提交延伸到第 `row` 行：一端留在原来选中的提交（已选中一段时留在这一段的
+    /// 起点；`⌘` 单击选中了几个时留在最后点的一个），另一端是 `row`，详情显示 `row` 的提交。
+    pub(in crate::app) fn extend_log_selection(&mut self, row: usize) {
+        let view = self.log_view();
+        let anchor = view.and_then(|v| v.anchor.or(v.selected));
         self.select_log_row(row);
+        if let Some(view) = self.log_doc_mut().and_then(|d| d.log.as_deref_mut()) {
+            view.anchor = anchor.filter(|&anchor| anchor != row);
+        }
+        self.compare_selected_range();
+        self.request_redraw();
     }
 
     /// 处理焦点位于详情文件列表时的按键。
@@ -208,7 +235,7 @@ impl App {
                 }
             }
             self.clear_log_compare();
-            self.focus = self.log_focus();
+            self.set_focus(self.log_focus());
             self.select_log_row(row);
             return true;
         }

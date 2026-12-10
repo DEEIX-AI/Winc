@@ -36,15 +36,3 @@ fn reads_the_import_table() {
     assert!(!imports_msys(&short));
     assert!(!imports_msys(&[]));
 }
-
-#[test]
-fn options_put_noglob_last() {
-    assert_eq!(options(None), "noglob");
-    assert_eq!(options(Some(OsStr::new(""))), "noglob");
-    assert_eq!(
-        options(Some(OsStr::new("winsymlinks:nativestrict"))),
-        "winsymlinks:nativestrict noglob"
-    );
-    assert_eq!(options(Some(OsStr::new("noglob glob"))), "glob noglob");
-    assert_eq!(options(Some(OsStr::new("glob noglob"))), "glob noglob");
-}

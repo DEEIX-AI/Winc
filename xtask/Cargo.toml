@@ -16,10 +16,8 @@ winc-preview.workspace = true
 png.workspace = true
 # 录制 Vim 模式的对照用例：按键记法与录制文件的格式。
 winc-vim.workspace = true
-# 编译语法定义：生成 DFA 与规则表。
+# 读取语言定义，生成文件类型和编辑元数据。
 winc-syntax.workspace = true
-regex-automata = { workspace = true, features = ["syntax", "dfa-build"] }
-miniz_oxide.workspace = true
 
 [lints]
 workspace = true

@@ -7,6 +7,72 @@ use crate::app::git::panel::PanelHit;
 impl App {
     /// 处理鼠标按键 `button` 在当前鼠标位置按下。
     pub(in crate::app) fn on_mouse_down(&mut self, button: MouseButton) {
+        self.mouse_pressed(button);
+        self.settle_tree();
+    }
+
+    /// 这次按下落在 `target` 上，是否在快速打开、名字输入框以外，需要先把它们收尾。
+    ///
+    /// 快速打开和名字输入框自己的部件、先于它们处理的提示与按钮不算在外。
+    fn settles_outside_press(&self, target: &Target) -> bool {
+        let first = matches!(
+            target,
+            Target::Blocked
+                | Target::Notice(_)
+                | Target::NoticeButton(_)
+                | Target::NoticeClose(_)
+                | Target::LspFix
+                | Target::LspCopy
+                | Target::LspTip(_)
+                | Target::BlameCard
+                | Target::BlameOpen(_)
+                | Target::Change(_)
+                | Target::Merge(_)
+                | Target::Conflict(_)
+                | Target::None
+        );
+        let picker = matches!(
+            target,
+            Target::Picker
+                | Target::Scrollbar(Scrollbar::Picker | Scrollbar::SearchResults, _)
+                | Target::SearchDialog(_)
+                | Target::SearchDock(_)
+        );
+        if first || picker {
+            return false;
+        }
+        if self.overlays.picker.open {
+            return true;
+        }
+        let name = matches!(
+            target,
+            Target::Scrollbar(
+                Scrollbar::Panel
+                    | Scrollbar::Commit
+                    | Scrollbar::Outline
+                    | Scrollbar::CommitHistory
+                    | Scrollbar::GitPanel
+                    | Scrollbar::LogBranches,
+                _
+            ) | Target::Panel(_)
+                | Target::Prompt
+        );
+        self.panels.name_input.is_some() && !name
+    }
+
+    /// 收尾 [`Self::settles_outside_press`] 所说的输入：快速打开关闭，名字照输入的提交。
+    ///
+    /// 名字在远端主机上于后台提交，完成时按 [`App::name_input_holds_focus`] 决定是否改动焦点。
+    fn settle_outside_press(&mut self) {
+        if self.overlays.picker.open {
+            self.close_picker();
+            return;
+        }
+        self.finish_name_input();
+    }
+
+    /// [`Self::on_mouse_down`] 中按下本身的处理。
+    fn mouse_pressed(&mut self, button: MouseButton) {
         // 同一个键上一次按下没有收到松开：它保持的布局和待切换的展开在命中测试之前结束。
         if button == MouseButton::Left {
             self.pointer.expand_tab = None;
@@ -19,7 +85,10 @@ impl App {
         if self.lsp_renaming() {
             self.lsp_rename_mouse_down(button, (x, y));
             if self.lsp_renaming()
-                && matches!(self.target_at(x, y), Target::LspFix | Target::LspTip(_))
+                && matches!(
+                    self.target_at(x, y),
+                    Target::LspCopy | Target::LspFix | Target::LspTip(_)
+                )
             {
                 return;
             }
@@ -34,14 +103,26 @@ impl App {
                 }
                 return;
             }
-            Target::LspFix => return,
+            Target::LspCopy if button == MouseButton::Left => {
+                if let Some(card) = self.hits.lsp_diagnostic_card {
+                    self.copy_lsp_diagnostics(card.slot);
+                }
+                return;
+            }
+            Target::LspFix | Target::LspCopy => return,
             Target::LspTip(index) => {
                 self.lsp_tip_mouse_down(index, button);
                 return;
             }
+            Target::BlameOpen(line) if button == MouseButton::Left => {
+                self.dismiss_hover_card();
+                self.click_blame(line);
+                return;
+            }
+            Target::BlameCard | Target::BlameOpen(_) => return,
             _ => self.clear_lsp_tip_selection(),
         }
-        self.dismiss_lsp_tooltip();
+        self.dismiss_hover_card();
         self.dismiss_lsp_hover();
         self.scroll.keyed = false;
         // 选择面板的动画期间高度还在变，而点击按最终的布局：先取消动画，使显示直接到位。
@@ -79,17 +160,29 @@ impl App {
             && button == MouseButton::Left
             && self.pointer.modifiers.control_key();
         if self.picker_chooses_form_base() {
-            if button == MouseButton::Left && !control_click {
-                self.click_picker(x, y);
-            } else if !self.layout.picker.contains(x, y) {
-                self.close_picker();
+            let left = button == MouseButton::Left && !control_click;
+            match self.target_at(x, y) {
+                Target::Scrollbar(bar, grab) if left => self.grab_scrollbar(bar, grab),
+                _ if left => _ = self.click_picker(x, y),
+                _ if !self.layout.picker.contains(x, y) => self.close_picker(),
+                _ => {}
             }
             return;
         }
 
-        // 「未提交的更改」中点在某一段的差异上：交给那一段，按差异标签处理。
-        if self.combined_takes_pointer(x, y) && self.combined_mouse_down(button) {
-            return;
+        // 「未提交的更改」中点在某一段的差异上：中键、侧键先按快捷键查找，命令作用于整个标签
+        // （如跨文件跳到上一处、下一处更改），同按键。侧键没有别的用途，其余交给那一段，按差异
+        // 标签处理。
+        if self.combined_takes_pointer(x, y) {
+            if self.combined_active()
+                && (self.mouse_shortcut(button, x, y)
+                    || matches!(button, MouseButton::Back | MouseButton::Forward))
+            {
+                return;
+            }
+            if self.combined_mouse_down(button) {
+                return;
+            }
         }
 
         // 点在前台以外的窗格里：先把它换到前台，这次按下按它的位置处理。
@@ -106,11 +199,10 @@ impl App {
         }
         let l = self.layout;
 
-        // 鼠标侧面的两个键：后退、前进。
-        if matches!(button, MouseButton::Back | MouseButton::Forward) {
-            if !self.settings.open && self.overlays.form_dialog.is_none() {
-                self.navigate_history(button == MouseButton::Forward);
-            }
+        // 中键和侧面的两个键可以绑定命令（侧键默认是后退、前进）；侧键没有别的用途。
+        if self.mouse_shortcut(button, x, y)
+            || matches!(button, MouseButton::Back | MouseButton::Forward)
+        {
             return;
         }
 
@@ -120,7 +212,7 @@ impl App {
         }
 
         // 终端网格上的中键、右键：程序要了鼠标时上报给它（左键在下面按部件分发时处理）。网格被
-        // 底部面板的「搜索」标签、在文件中查找的对话框等部件遮挡时不上报。
+        // 辅助栏的「搜索」标签、在文件中查找的对话框等部件遮挡时不上报。
         if matches!(button, MouseButton::Middle | MouseButton::Right)
             && !self.settings.open
             && self.overlays.form_dialog.is_none()
@@ -170,7 +262,7 @@ impl App {
             use crate::app::terminal::HeaderHit;
             match hit {
                 HeaderHit::Tab(index) | HeaderHit::Close(index) => {
-                    self.close_terminal_tab(index);
+                    self.close_terminal_tab_shown(index);
                     return;
                 }
                 // 列表里拆分出的一个终端：只关掉它。
@@ -251,6 +343,10 @@ impl App {
             }
             target => target,
         };
+        // 点在快速打开、名字输入框以外：先收尾，再按点到的部件处理这次按下。
+        if self.settles_outside_press(&target) {
+            self.settle_outside_press();
+        }
         let keeps_preview = matches!(
             target,
             Target::MarkdownText(_)
@@ -272,13 +368,15 @@ impl App {
         }
 
         // 点击的目标由 `target_at` 决定（与悬停同一个顺序）；只有点击才有的规则写成前面的
-        // 分支：快速打开面板开着时点其他位置关掉快速打开面板，正在输入名字时点其他位置
-        // 先提交名字。
+        // 分支。
         match target {
             Target::Blocked
             | Target::Notice(_)
             | Target::LspFix
+            | Target::LspCopy
             | Target::LspTip(_)
+            | Target::BlameCard
+            | Target::BlameOpen(_)
             | Target::None => {}
             Target::NoticeButton(id) => self.run_notice_action(id),
             Target::NoticeClose(id) => self.close_notice(id),
@@ -288,9 +386,11 @@ impl App {
             Target::Picker => {
                 self.click_picker(x, y);
             }
+            Target::Scrollbar(bar @ (Scrollbar::Picker | Scrollbar::SearchResults), grab) => {
+                self.grab_scrollbar(bar, grab);
+            }
             Target::SearchDialog(part) => self.press_search_dialog(part, x, y),
             Target::SearchDock(part) => self.press_docked_search(part, x, y),
-            _ if self.overlays.picker.open => self.close_picker(),
             Target::Scrollbar(
                 bar @ (Scrollbar::Panel
                 | Scrollbar::Commit
@@ -306,10 +406,9 @@ impl App {
                 self.click_panel(x, y);
             }
             Target::Prompt => {
-                self.focus = Focus::Prompt;
+                self.set_focus(Focus::Prompt);
                 self.click_field(x, y);
             }
-            _ if self.panels.name_input.is_some() => self.submit_name_input(),
             Target::Search => self.click_search(x, y),
             // 双击分隔条恢复默认宽度。
             Target::Splitter if self.click_count(x, y) == 2 => {
@@ -320,10 +419,11 @@ impl App {
             }
             // 从看到的宽度开始拖：记下的宽度可能比这个窗口放得下的大，否则开头一段拖了没有反应。
             Target::Splitter => {
-                let most = (self.layout.window.w - 320.0).max(crate::theme::MIN_PANEL_WIDTH);
+                let least = self.min_panel_width();
+                let most = (self.layout.window.w - 320.0).max(least);
                 self.pointer.drag = Drag::Splitter {
                     start_x: x,
-                    start_width: self.panels.sidebar.width.min(most),
+                    start_width: self.panels.sidebar.width.clamp(least, most),
                 };
             }
             Target::TreeTool(tool) => self.run_tree_tool(tool),
@@ -437,6 +537,16 @@ impl App {
                     };
                 }
             }
+            // 拉取之后列表重新排序，同一处可能换成别的分支行或按钮：连击只执行第一下，其后的按下
+            // 算第三击，不签出也不拉取指针下的分支。
+            Target::Log(target @ crate::app::git::log::LogTarget::PullBranch(_)) => {
+                if self.click_count(x, y) == 1 {
+                    self.press_log(target);
+                }
+                if let Some(click) = &mut self.pointer.last_click {
+                    click.count = 2;
+                }
+            }
             // 分支面板里的分支：单击筛选，双击签出（第一次点击已经按它筛选了），
             // 再连续点击不做别的。
             Target::Log(target @ crate::app::git::log::LogTarget::BranchRow(i)) => {
@@ -453,7 +563,8 @@ impl App {
                 if let (
                     2,
                     crate::app::git::log::LogTarget::Row(row)
-                    | crate::app::git::log::LogTarget::Avatar(row),
+                    | crate::app::git::log::LogTarget::Avatar(row)
+                    | crate::app::git::log::LogTarget::Refs(row),
                 ) = (count, target)
                 {
                     self.open_log_row_first_file(row);
@@ -472,10 +583,12 @@ impl App {
                 self.send_http_request(Some(line));
             }
             Target::LongLine(line) => {
-                self.focus = Focus::Editor;
+                self.set_focus(Focus::Editor);
                 self.show_whole_line(line);
             }
-            Target::Blame(line) | Target::InlineBlame(line) => self.click_blame(line),
+            Target::Blame(line) => self.click_blame(line),
+            // 行尾标注只在按住主修饰键时查看提交，普通点击与点行尾空白相同。
+            Target::InlineBlame(line) if self.command_held() => self.click_blame(line),
             Target::ChangeMark(_) => {
                 self.click_change_mark(x, y);
             }
@@ -491,10 +604,10 @@ impl App {
                     self.pointer.drag = Drag::LogText;
                 }
             }
-            Target::Editor => self.click_editor(x, y),
+            Target::Editor | Target::InlineBlame(_) => self.click_editor(x, y),
             Target::Picture => self.click_picture(x, y),
             Target::Table => {
-                self.focus = Focus::Editor;
+                self.set_focus(Focus::Editor);
                 self.preview.table_layout.focused = true;
                 self.click_table(x, y);
             }
@@ -502,19 +615,19 @@ impl App {
                 if self.terminal_view().contains(x, y) {
                     self.terminal_mouse_down(x, y, MouseButton::Left);
                 } else {
-                    self.focus = Focus::Terminal;
+                    self.set_focus(Focus::Terminal);
                     self.reset_blink();
                     self.request_redraw();
                 }
             }
             Target::TerminalBlock(_) => self.terminal_mouse_down(x, y, MouseButton::Left),
             Target::TerminalHeader(_) if self.field_at(x, y) == Some(Focus::TerminalRename) => {
-                self.focus = Focus::TerminalRename;
+                self.set_focus(Focus::TerminalRename);
                 self.click_field(x, y);
                 self.request_redraw();
             }
             Target::TerminalHeader(_) if self.field_at(x, y) == Some(Focus::TerminalFind) => {
-                self.focus = Focus::TerminalFind;
+                self.set_focus(Focus::TerminalFind);
                 self.click_field(x, y);
                 self.request_redraw();
             }
@@ -527,13 +640,23 @@ impl App {
             }
             Target::TerminalHeader(hit) => {
                 use crate::app::terminal::HeaderHit;
-                if matches!(hit, HeaderHit::Tab(_) | HeaderHit::New) {
-                    self.search_dialog.in_panel = false;
+                if matches!(hit, HeaderHit::Tab(_) | HeaderHit::New)
+                    && self.aux_tab_group(self.terminal.group_at)
+                {
+                    self.hide_aux_tab(self.terminal.group_dock(self.terminal.group_at));
                 }
-                self.focus = Focus::Terminal;
+                self.set_focus(Focus::Terminal);
                 match hit {
-                    HeaderHit::SearchTab => self.show_docked_search(),
-                    HeaderHit::SearchClose => self.close_docked_search(),
+                    HeaderHit::AuxTab(tab) => {
+                        self.show_aux_tab(tab);
+                        self.pointer.drag = Drag::AuxTab {
+                            tab,
+                            from: (x, y),
+                            moving: false,
+                        };
+                    }
+                    HeaderHit::AuxClose(tab) => self.close_aux_tab(tab),
+                    HeaderHit::OutlineFold => self.fold_all_outline(),
                     HeaderHit::SearchDialog => self.open_search_dialog_with(None),
                     // 双击标签重命名。
                     HeaderHit::Tab(i) if self.click_count(x, y) == 2 => {
@@ -544,7 +667,7 @@ impl App {
                         let at = self.terminal.strip.along((x, y));
                         self.press_terminal_tab(i, at);
                     }
-                    HeaderHit::Close(i) => self.close_terminal_tab(i),
+                    HeaderHit::Close(i) => self.close_terminal_tab_shown(i),
                     // 双击列表里拆分出的终端：换到前台并重命名它。
                     HeaderHit::Pane(i, at) if self.click_count(x, y) == 2 => {
                         self.select_terminal_pane(i, at);
@@ -555,6 +678,12 @@ impl App {
                     HeaderHit::New => self.new_terminal_tab(),
                     HeaderHit::ShellMenu => self.open_terminal_shell_menu(),
                     HeaderHit::Restart => self.request_terminal_restart(),
+                    HeaderHit::Position if self.aux_tab_shown_in_group(self.terminal.group_at) => {
+                        let dock = self.terminal.group_dock(self.terminal.group_at);
+                        if let Some(tab) = self.shown_aux_tab_in(dock) {
+                            self.move_aux_tab(tab, !self.aux_tab_right(tab));
+                        }
+                    }
                     HeaderHit::Position => self.toggle_terminal_position(),
                     HeaderHit::Maximize => self.toggle_terminal_maximized(),
                     HeaderHit::Split => self.split_terminal(),
@@ -570,6 +699,11 @@ impl App {
             Target::TerminalGroupSplit(index) => {
                 self.pointer.drag = Drag::TerminalGroupSplit { index };
             }
+            // 双击竖向终端列表的左边缘恢复默认宽度，单击按住开始拖动。
+            Target::TerminalListEdge(_) if self.click_count(x, y) >= 2 => {
+                self.reset_terminal_list_width();
+            }
+            Target::TerminalListEdge(group) => self.press_terminal_list_edge(group, x),
             Target::TerminalSplit(index) if self.click_count(x, y) >= 2 => {
                 self.reset_terminal_split(index);
             }
@@ -582,25 +716,28 @@ impl App {
             Target::PaneDivider(index) => {
                 self.pointer.drag = Drag::PaneDivider { index };
             }
-            // 双击分隔线恢复为左右各占一半，单击按住开始拖动。
+            // 双击分隔线恢复为两边各占一半，单击按住开始拖动。
             Target::SplitDivider if self.click_count(x, y) >= 2 => {
                 self.preview.split_share = None;
                 self.relayout();
                 self.request_redraw();
             }
             Target::SplitDivider => {
+                let position = self.split_position();
+                let (l, vertical) = (&self.layout, position.vertical());
+                let first = if position.preview_first() {
+                    l.split
+                } else {
+                    l.editor
+                };
                 self.pointer.drag = Drag::SplitDivider {
-                    start_x: x,
-                    start_left: if self.layout.split.x < self.layout.editor.x {
-                        self.layout.split.w
-                    } else {
-                        self.layout.editor.w
-                    },
+                    start: if vertical { y } else { x },
+                    first: if vertical { first.h } else { first.w },
                 };
             }
             Target::OutlineDivider => {
-                let size = self.outline_list().h;
-                self.pointer.drag = Drag::OutlineDivider { start: y, size };
+                let (start, size) = self.outline_drag_start(y);
+                self.pointer.drag = Drag::OutlineDivider { start, size };
             }
             Target::GitPanel(PanelHit::Divider) if self.click_count(x, y) == 2 => {
                 self.reset_git_panel_height();
@@ -636,27 +773,28 @@ impl App {
 
     /// 点在查找条上：点按钮时焦点留在原来的输入框里；点在第二行时编辑替换文字。
     fn click_search(&mut self, x: f32, y: f32) {
-        let search = self.layout.search;
-        match SearchParts::new(search).button_at(x, y) {
+        let parts = self.layout.search_parts();
+        match parts.button_at(x, y) {
             Some(button) => {
                 if !matches!(self.focus, Focus::Search | Focus::Replace) {
-                    self.focus = Focus::Search;
+                    self.set_focus(Focus::Search);
                 }
                 self.press_search_button(button);
             }
             None => {
-                self.focus = if y >= search.y + BAR_HEIGHT {
+                let focus = if parts.replace_field.h > 0.0 && y >= parts.replace_field.y {
                     Focus::Replace
                 } else {
                     Focus::Search
                 };
+                self.set_focus(focus);
                 self.click_field(x, y);
             }
         }
     }
 
-    /// 处理顶栏空白处的点击：拖动窗口；双击时按系统设置缩放或最小化窗口，全屏时都不做。双击
-    /// 标签区的空白处新建未命名文件（见 [`Self::title_bar_new_file`]）。
+    /// 处理顶栏空白处的点击：拖动窗口；双击时按系统设置缩放或最小化窗口，全屏时都不做。开启
+    /// 设置时双击标签区的空白处新建未命名文件（见 [`Self::title_bar_new_file`]）。
     fn click_title_bar(&mut self, x: f32, y: f32) {
         let double = self.title_bar_pressed(x, y);
         if double && self.title_bar_new_file(x, y) {
@@ -688,11 +826,13 @@ impl App {
         }
     }
 
-    /// 双击顶栏空白处 (`x`, `y`) 时，落在当前窗格标签区的空白处则新建未命名文件，返回是否新建。
+    /// 双击顶栏空白处 (`x`, `y`) 时，开启了 `editor.newFileOnDoubleClick` 且落在当前窗格标签区的
+    /// 空白处则新建未命名文件，返回是否新建。
     ///
-    /// 标签区以外的顶栏（侧栏上方、窗口按钮旁）仍执行标题栏的双击动作。
+    /// 设置关闭时（默认），以及标签区以外的顶栏（侧栏上方、窗口按钮旁），仍执行标题栏的双击动作。
     pub(in crate::app) fn title_bar_new_file(&mut self, x: f32, y: f32) -> bool {
-        let inside = self.layout.tabs.contains(x, y);
+        let inside =
+            self.config.new_file_on_double_click == Some(true) && self.layout.tabs.contains(x, y);
         if inside {
             self.new_file();
         }

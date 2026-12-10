@@ -11,7 +11,7 @@ use super::*;
 
 impl App {
     /// 是否给菜单项 `command` 打勾；系统菜单和测试使用。
-    #[cfg(any(test, target_os = "macos"))]
+    #[cfg(any(all(test, unix), target_os = "macos"))]
     pub(in crate::app) fn menu_checked(&self, command: MenuCommand) -> bool {
         self.menu_check(command) == Some(true)
     }
@@ -23,8 +23,35 @@ impl App {
     pub(in crate::app) fn menu_check(&self, command: MenuCommand) -> Option<bool> {
         // 设置中的默认语言：当前的设置打勾。
         let target = self.overlays.context_menu.as_ref().map(|menu| &menu.target);
-        if let Some(&MenuTarget::LspServer(id)) = target {
-            return Some(self.lsp_menu_checked(id, command));
+        if let Some(&MenuTarget::MarkdownBlock(element, _)) = target {
+            return match command {
+                MenuCommand::MarkdownBlock(BlockOp::Convert(want)) => {
+                    Some(self.markdown_block_current(element) == Some(want))
+                }
+                _ => None,
+            };
+        }
+        if let Some(&MenuTarget::LspServer(id, slot)) = target {
+            return Some(self.lsp_menu_checked(id, slot, command));
+        }
+        if let Some(&MenuTarget::CodeLanguage(at)) = target {
+            // 开围栏上写的那一种语言打勾；显式写着 `text`、`plaintext`、`txt` 时「纯文本」同样打勾。
+            let info = self.code_language_at(at);
+            let current = info.as_deref().and_then(winc_syntax::fence);
+            return Some(match command {
+                MenuCommand::UsePlainText => info.as_deref().is_some_and(|s| {
+                    s.is_empty()
+                        || s.eq_ignore_ascii_case("text")
+                        || s.eq_ignore_ascii_case("plaintext")
+                        || s.eq_ignore_ascii_case("txt")
+                }),
+                MenuCommand::UseLanguage(i) => current.is_some_and(|c| {
+                    winc_syntax::languages()
+                        .get(i)
+                        .is_some_and(|l| l.id == c.id)
+                }),
+                _ => false,
+            });
         }
         if let Some(MenuTarget::DefaultLanguage) = target {
             let chosen = self.default_language().map(|language| language.id);
@@ -42,6 +69,11 @@ impl App {
         if let MenuCommand::RunSelect(i) = command {
             let current = self.run.current();
             return Some(current.is_some_and(|c| self.run.list.get(i) == Some(c)));
+        }
+        if let MenuCommand::MergeBlame(part) = command {
+            let id = self.editor.active()?.id;
+            let panes = self.review_panes(id)?;
+            return Some(*panes.blamed.get(part)?);
         }
         if command == MenuCommand::ToggleBlame {
             let doc = self.editor.active();
@@ -88,6 +120,9 @@ impl App {
         }
         if command == MenuCommand::CommitReformat {
             return Some(self.state.commit_reformat);
+        }
+        if command == MenuCommand::CommitFix {
+            return Some(self.state.commit_fix);
         }
         if command == MenuCommand::TerminalMaximize {
             return Some(self.terminal.dock(self.terminal_action_dock()).maximized);
@@ -158,9 +193,8 @@ impl App {
             }) => Some(*c),
             _ => None,
         };
-        let configured = tool.and_then(|(task, id)| {
-            crate::app::editor::format::task_commands(&self.config, task).get(id)
-        });
+        let configured = tool.and_then(|(task, id)| self.user_command(task, id));
+        let configured = configured.as_deref();
         Some(match command {
             MenuCommand::SkipOnSave(i) => winc_syntax::languages().get(i).is_some_and(|l| {
                 self.config
@@ -194,6 +228,9 @@ impl App {
             MenuCommand::OpenWorktree(i) => {
                 winc_config::WorktreeOpen::ALL.get(i)
                     == Some(&self.config.git_open_worktree.unwrap_or_default())
+            }
+            MenuCommand::StartupView(i) => {
+                winc_config::StartupView::ALL.get(i) == Some(&self.startup_view())
             }
             MenuCommand::PullMode(i) => {
                 winc_config::PullMode::ALL.get(i) == Some(&self.config.git_pull.unwrap_or_default())
@@ -237,15 +274,17 @@ impl App {
             }
             MenuCommand::ProxyMode(mode) => self.proxy_mode() == mode,
             MenuCommand::DefaultShell(i) => {
-                let configured = self.configured_shell().map(|shell| shell.command);
-                let listed = i.and_then(|i| self.terminal.shells.get(i));
-                configured == listed.map(|shell| shell.command.clone())
+                let listed = i.and_then(|i| self.menu_shells().into_iter().nth(i));
+                self.menu_shell_command() == listed.map(|shell| shell.command)
             }
-            MenuCommand::DefaultShellCustom => self.configured_shell().is_some_and(|configured| {
-                (self.terminal.shells.iter()).all(|shell| shell.command != configured.command)
-            }),
-            MenuCommand::SplitPreviewPosition(left) => {
-                (self.config.split_preview_left == Some(true)) == left
+            MenuCommand::DefaultShellCustom => {
+                self.menu_shell_command().is_some_and(|configured| {
+                    (self.menu_shells().iter()).all(|shell| shell.command != configured)
+                })
+            }
+            MenuCommand::SplitPreviewPosition(position) => self.split_position() == position,
+            MenuCommand::OutlinePosition(position) => {
+                self.config.outline_position.unwrap_or_default() == position
             }
             MenuCommand::TerminalPosition(right) => self.terminal_right() == right,
             MenuCommand::TerminalTabPosition(right) => {
@@ -295,9 +334,9 @@ impl App {
             MenuCommand::ToolPreset(i) => {
                 configured.is_some_and(|c| PRESETS.get(i).is_some_and(|p| p.command == c))
             }
-            MenuCommand::ToolCustom => {
-                configured.is_some_and(|c| PRESETS.iter().all(|p| p.command != c))
-            }
+            MenuCommand::ToolCustom => configured.is_some_and(|c| {
+                c != winc_config::NO_TOOL && PRESETS.iter().all(|p| p.command != c)
+            }),
             _ => return None,
         })
     }

@@ -1,8 +1,15 @@
-//! Git 的 HTTP(S) 凭据和远程连接的 SSH 登录密码的保存位置：操作系统的凭据存储，不写入文件。
+//! Git 的 HTTP(S) 凭据、私钥口令和远程连接的 SSH 登录密码的保存位置：操作系统的凭据存储，不写入
+//! 文件。
 //!
-//! macOS 为钥匙串，Windows 为凭据管理器，其他 Unix 平台为 Secret Service（D-Bus）。两类条目分属
-//! 两个服务名（[`GIT`]、[`SSH`]），内容都是用户名、换行符和密码。Git 条目的名称是 `协议://主机`
-//! 或 `协议://用户名@主机`，SSH 条目的名称是连接目标。测试中使用进程内的表，不访问系统的凭据存储。
+//! macOS 为钥匙串，Windows 为凭据管理器，其他 Unix 平台为 Secret Service（D-Bus）。三类条目分属
+//! 三个服务名（[`GIT`]、[`KEY`]、[`SSH`]）。Git 条目的名称是 `协议://主机` 或
+//! `协议://用户名@主机`，SSH 条目的名称是连接目标，两者的内容都是用户名、换行符和密码；私钥
+//! 口令条目的名称是密钥文件的路径，内容是文件摘要、换行符和口令。测试中使用进程内的表，不访问
+//! 系统的凭据存储。
+
+use std::borrow::Cow;
+
+use sha2::{Digest, Sha256};
 
 #[cfg(all(target_os = "macos", not(test)))]
 #[path = "credentials/macos.rs"]
@@ -55,6 +62,8 @@ mod imp {
 
 /// Git 的 HTTP(S) 凭据在系统凭据存储中所属的服务名，用户在系统的钥匙串工具中按此名称查找。
 const GIT: &str = "Winc Git";
+/// Git 操作用到的私钥口令所属的服务名。
+const KEY: &str = "Winc SSH Key";
 /// 远程连接的 SSH 登录密码所属的服务名，与 [`GIT`] 分开：关闭其中一类时只清除这一类。
 const SSH: &str = "Winc SSH";
 
@@ -134,13 +143,69 @@ pub(crate) fn forget(origin: &str, username: Option<&str>) {
     imp::delete(GIT, &shared);
 }
 
-/// 删除全部已保存的 Git 凭据，返回涉及的地址数（个）。
+/// 删除全部已保存的 Git 凭据和私钥口令，返回涉及的地址与密钥数（个）。
 pub(crate) fn forget_all() -> usize {
     let names = imp::names(GIT);
     for name in &names {
         imp::delete(GIT, name);
     }
-    hosts(&names)
+    let keys = imp::names(KEY);
+    for name in &keys {
+        imp::delete(KEY, name);
+    }
+    hosts(&names) + keys.len()
+}
+
+/// 返回为私钥文件 `key` 保存的口令。保存后文件内容变了（改了口令或换了密钥）时删除条目并返回
+/// `None`。访问系统的凭据存储，应在后台线程调用（见 [`find_ssh`]）。
+pub(crate) fn find_passphrase(key: &str) -> Option<String> {
+    let saved = imp::get(KEY, key)?;
+    match saved.split_once('\n') {
+        Some((digest, passphrase)) if digest == key_digest(key) => Some(passphrase.to_owned()),
+        _ => {
+            imp::delete(KEY, key);
+            None
+        }
+    }
+}
+
+/// 保存私钥文件 `key` 的口令和文件摘要，返回是否成功。应在后台线程调用。
+pub(crate) fn save_passphrase(key: &str, passphrase: &str) -> bool {
+    imp::set(KEY, key, &format!("{}\n{passphrase}", key_digest(key)))
+}
+
+/// 返回私钥文件内容的 SHA-256（小写十六进制）。
+///
+/// 读不到文件时返回空串，条目只按路径匹配：`ssh` 的提示会截断超过 100 字节的路径。
+#[allow(
+    clippy::disallowed_methods,
+    reason = "只访问本机：本机 `ssh` 使用的私钥文件"
+)]
+fn key_digest(key: &str) -> String {
+    let Ok(bytes) = std::fs::read(&*key_path(key)) else {
+        return String::new();
+    };
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// 把 `ssh` 提示中的路径换成本系统可打开的写法：Windows 上 Git 附带的 `ssh` 把 `C:/` 写作
+/// `/c/`。
+fn key_path(key: &str) -> Cow<'_, str> {
+    if cfg!(windows)
+        && let [b'/', drive, b'/', ..] = key.as_bytes()
+        && drive.is_ascii_alphabetic()
+    {
+        return Cow::Owned(format!("{}:{}", char::from(*drive), &key[2..]));
+    }
+    Cow::Borrowed(key)
+}
+
+/// 删除私钥文件 `key` 的口令。应在后台线程调用。
+pub(crate) fn forget_passphrase(key: &str) {
+    imp::delete(KEY, key);
 }
 
 /// 返回为连接目标 `target` 保存的 SSH 登录密码；`username` 是保存时 `ssh` 提示中的

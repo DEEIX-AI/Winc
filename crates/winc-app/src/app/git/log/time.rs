@@ -128,6 +128,12 @@ pub(crate) fn local_text(time: i64, offset: i64) -> String {
     )
 }
 
+/// 返回时间 `time`（Unix 秒）按时区偏移 `offset`（秒）换算的日期，写作 `2026/10/26`。
+pub(crate) fn date_text(time: i64, offset: i64) -> String {
+    let (y, m, d) = civil_from_days((time + offset).div_euclid(86_400));
+    format!("{y:04}/{m:02}/{d:02}")
+}
+
 /// 1970-01-01 之后第 `days` 天的（年，月，日）（Howard Hinnant 的算法）。
 pub(super) fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;

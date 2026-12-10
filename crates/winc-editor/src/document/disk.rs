@@ -620,6 +620,7 @@ impl Document {
         let (line, col) = self.text.pos_to_line_col(self.selection.head);
         self.set_content(loaded);
         self.history.clear();
+        self.forget_replaced();
         self.selection = Selection::point(self.text.line_col_to_pos(line, col));
         self.goal_cell = None;
         self.after_change(0);
@@ -820,10 +821,15 @@ impl Document {
 
     /// 和 [`Document::set_path`] 一样，但用已经读好的 `.editorconfig` 设置 `config`，不访问磁盘。
     fn set_path_with(&mut self, path: PathBuf, config: FileConfig) {
+        self.editorconfig = config;
+        self.set_file_path(path);
+    }
+
+    /// 记录路径并按文件名和已有的首行内容识别语言。
+    pub(super) fn set_file_path(&mut self, path: PathBuf) {
         if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
             self.set_language(name);
         }
-        self.editorconfig = config;
         self.path = Some(path);
     }
 
@@ -875,8 +881,7 @@ impl Document {
                 OpenedContent::Docx(mtime())
             } else if !as_text && winc_preview::epub::is_epub(path) {
                 OpenedContent::Epub(mtime())
-            } else if !as_text && winc_preview::pdf::supported() && winc_preview::pdf::is_pdf(path)
-            {
+            } else if !as_text && winc_preview::pdf::is_pdf(path) {
                 OpenedContent::Pdf(mtime())
             } else {
                 let loaded = load_chosen(path, encoding, as_text, Encoding::Utf8, progress);
@@ -894,7 +899,7 @@ impl Document {
     /// [`Document::open_any`] 相同。
     pub fn from_opened(id: DocumentId, path: PathBuf, opened: Opened) -> Self {
         let mut document = Document::empty(id);
-        document.set_path_with(path, opened.config);
+        document.editorconfig = opened.config;
         match opened.content {
             OpenedContent::Image(mtime) => {
                 document.readonly = true;
@@ -933,6 +938,7 @@ impl Document {
                 document.unsupported = Some(e.into());
             }
         }
+        document.set_file_path(path);
         document
     }
 
@@ -948,18 +954,27 @@ impl Document {
             let kind = PreviewKind::of(self.highlighter.language());
             self.readonly |= kind != Some(PreviewKind::Markdown);
         }
-        self.text = loaded.text;
-        self.reset_lsp_text();
-        self.whole.forget();
-        self.clear_folds();
+        self.replace_text(loaded.text, loaded.line_ending);
         self.encoding = loaded.encoding;
         self.escape_origin = loaded.origin;
-        self.line_ending = loaded.line_ending;
         self.disk_mtime = loaded.mtime;
         self.disk_len = loaded.len;
         self.conflict = false;
+    }
+
+    /// 把文本整体换成 `text`，换行风格记为 `line_ending`，并重置依赖原文位置的状态。
+    ///
+    /// 不改动撤销记录、选区、编码和磁盘信息，由调用方处理。
+    pub(super) fn replace_text(&mut self, text: Content, line_ending: LineEnding) {
+        self.text = text;
+        // 运行命令的诊断按原文的位置记录，换入其他内容后不再对应。
+        self.run = None;
+        self.reset_lsp_text();
+        self.whole.forget();
+        self.clear_folds();
+        self.line_ending = line_ending;
         self.detected_indent = indent::detect(&self.text);
-        // 尚不含换行符的文件（例如新建的空文件）使用 `.editorconfig` 指定的换行风格。
+        // 尚不含换行符的文本（例如新建的空文件）使用 `.editorconfig` 指定的换行风格。
         if let Some(eol) = self.editorconfig.end_of_line
             && self.text.line_count() <= 1
         {

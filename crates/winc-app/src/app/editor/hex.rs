@@ -114,7 +114,7 @@ impl App {
 
     /// 在十六进制视图的 (`x`, `y`) 处按下：选中那个字节，按住 `⇧` 时扩大选区；之后拖动继续选。
     pub(in crate::app) fn hex_press(&mut self, x: f32, y: f32) {
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         // 列标题一行不对应字节。
         if y < self.hex_parts().body.y {
             return self.request_redraw();
@@ -264,7 +264,7 @@ impl App {
         };
         self.hex_view_mut(|view| view.move_to(at, false));
         self.reveal_hex();
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
     }
 
     /// 滚动到光标所在的字节那一行可见。
@@ -325,7 +325,7 @@ impl App {
             if self.editor.active == Some(index) {
                 self.load_active_in_background();
             }
-            self.focus = Focus::Editor;
+            self.set_focus(Focus::Editor);
             self.relayout();
             self.request_redraw();
         }

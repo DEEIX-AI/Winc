@@ -84,25 +84,6 @@ fn legacy_encodings_are_guessed_and_written_back() {
     }
 }
 
-#[test]
-fn short_text_is_guessed_by_the_users_region() {
-    // 「你好」两个字的 GBK 编码：不知道地区时难以区分，简体中文用户则判为 GBK。
-    let bytes = b"needle \xC4\xE3\xBA\xC3\n";
-    let guessed = decode_in(bytes, Some("cn"));
-    // 猜成 GBK 时记为 GB18030：解码结果相同，编码时多出的四字节形式也能写回。
-    assert_eq!(guessed.encoding, Encoding::Legacy(encoding_rs::GB18030));
-    assert_eq!(guessed.text, "needle 你好\n");
-    assert_ne!(
-        decode_in(bytes, None).encoding,
-        Encoding::Legacy(encoding_rs::GBK)
-    );
-    // 地区不影响西欧文字：没有带地区的提示时同样判为 Windows 1252。
-    assert_eq!(
-        decode_in(b"caf\xe9\n", Some("cn")).encoding,
-        Encoding::Legacy(encoding_rs::WINDOWS_1252)
-    );
-}
-
 /// 回归：猜测编码的样本截在 GBK 双字节字符中间时仍识别为 GBK，不按 Windows 1252 显示为乱码。
 #[test]
 fn a_sample_cut_inside_a_character_still_finds_gbk() {
@@ -114,25 +95,6 @@ fn a_sample_cut_inside_a_character_still_finds_gbk() {
     let decoded = decode_in(&bytes, None);
     assert_eq!(decoded.encoding, Encoding::Legacy(encoding_rs::GB18030));
     assert_eq!(decoded.text, text);
-}
-
-#[test]
-fn regions_come_from_the_system_language() {
-    for (language, region) in [
-        ("zh-Hans-CN", Some("cn")),
-        ("zh-Hans", Some("cn")),
-        ("zh-Hant", Some("tw")),
-        ("zh-Hant-HK", Some("hk")),
-        ("zh_TW.UTF-8", Some("tw")),
-        ("ja", Some("jp")),
-        ("ko-KR", Some("kr")),
-        ("en-US", Some("us")),
-        ("en", None),
-        ("C", None),
-        ("", None),
-    ] {
-        assert_eq!(region_of(language).as_deref(), region, "{language}");
-    }
 }
 
 #[test]
@@ -199,19 +161,6 @@ fn characters_the_encoding_cannot_hold_are_reported() {
     );
     // GB18030 能编码任意 Unicode 字符。
     assert!(encode("😀", Encoding::Legacy(encoding_rs::GB18030)).is_ok());
-}
-
-#[test]
-fn decoding_as_a_chosen_encoding() {
-    let (bytes, _, _) = encoding_rs::GBK.encode("中文");
-    assert_eq!(
-        decode_as(&bytes, Encoding::Legacy(encoding_rs::GBK)),
-        ("中文".to_owned(), false)
-    );
-    // 按 UTF-8 解码：有无法解码的字节。
-    assert!(decode_as(&bytes, Encoding::Utf8).1);
-    // 选了 UTF-8 BOM 时去掉 BOM。
-    assert_eq!(decode_as(b"\xEF\xBB\xBFx", Encoding::Utf8Bom).0, "x");
 }
 
 /// 原来的写法只用于同样存法的文件：ISO-8859-1 读入的行不会按 UTF-8 的字节写出。

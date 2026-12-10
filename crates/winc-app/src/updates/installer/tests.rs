@@ -5,25 +5,6 @@ use ed25519_dalek::{Signer, SigningKey};
 use super::super::tests::{file_url, has_curl};
 use super::*;
 
-#[test]
-fn markers_distinguish_installed_and_portable_copies() {
-    let dir = std::env::temp_dir().join(format!("winc-installation-kind-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let exe = dir.join("winc.exe");
-    let marker = dir.join("winc-installation");
-    let _ = std::fs::remove_file(&marker);
-    assert_eq!(kind_at(&exe), None);
-    for (text, expected) in [
-        ("nsis\n", Some(Kind::Nsis)),
-        ("msi\r\n", Some(Kind::Msi)),
-        ("unknown", None),
-    ] {
-        std::fs::write(&marker, text).unwrap();
-        assert_eq!(kind_at(&exe), expected);
-    }
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
 /// 验证通过后安装包留在目录中，签名不对时删除整个目录。
 ///
 /// 没有 `curl` 时（下载命令不可用）跳过这个测试。

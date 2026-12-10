@@ -28,6 +28,11 @@ fn line_text(rope: &ropey::Rope, line: usize) -> String {
 }
 
 impl App {
+    /// 分栏时预览所在的位置（`markdown.splitPreviewPosition`），没有设置时在右侧。
+    pub(crate) fn split_position(&self) -> winc_config::SplitPosition {
+        self.config.split_preview_position.unwrap_or_default()
+    }
+
     /// 当前标签是否在编辑 `kind` 类文件的源代码：可以修改，显示着源代码（纯源码或分栏）。
     pub(crate) fn writes_source(&self, kind: PreviewKind) -> bool {
         self.editor.active().is_some_and(|d| {
@@ -109,7 +114,8 @@ pub(crate) struct PreviewState {
     pub(crate) pdf: pdf::PdfPreview,
     /// LaTeX 文档的编译，各窗格共用。
     pub(crate) latex: latex::LatexBuilds,
-    /// 分栏预览时左侧占分栏前宽度的比例，取值 0 到 1，`None` 表示各占一半。
+    /// 分栏预览时在前的一边（左边或上边）占分栏前宽度或高度的比例，取值 0 到 1，`None` 表示
+    /// 各占一半。
     ///
     /// 拖动中间的分隔线时改变，所有分栏预览的标签共用该值。
     pub(in crate::app) split_share: Option<f32>,

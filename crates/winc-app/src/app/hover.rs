@@ -20,7 +20,7 @@ pub enum Hover {
     PickerRow(usize),
     /// 在文件中查找的对话框中的部位。
     SearchDialog(workspace::search_dialog::DialogPart),
-    /// 底部面板「搜索」标签中的部位。
+    /// 辅助栏的「搜索」标签中的部位。
     SearchDock(workspace::search_dialog::DialogPart),
     /// 选择面板里的一个按钮。
     PickerPart(PickerPart),
@@ -43,6 +43,8 @@ pub enum Hover {
     SelectionTool(crate::app::preview::markdown::toolbar::Tool),
     /// 可编辑的 Markdown 预览中鼠标下的链接（单击放置光标，`⌘` 单击才打开）。
     MarkdownLinkText(usize),
+    /// 终端中鼠标下的链接：（绝对行号，起始格）。
+    TerminalLink(u64, usize),
     /// 可编辑的 Markdown 预览中图片的把手。
     ImageHandle,
     /// Markdown 预览中拖动把手上方或下方的插入块按钮。
@@ -60,6 +62,8 @@ pub enum Hover {
     LatexProblem(usize),
     /// 悬停在诊断的波浪线或行号标记上。
     LspDiagnostic(usize),
+    /// 悬停在内联提示的一部分上。
+    Inlay(crate::app::hits::InlaySpot),
     Search(SearchButton),
     TreeRow(usize),
     /// 标签序号，以及是否悬停在该标签的关闭按钮上。
@@ -79,6 +83,8 @@ pub enum Hover {
     TerminalSplit(usize),
     /// 终端分栏之间第几条分隔线（见 `App::terminal_group_split_at`）。
     TerminalGroupSplit(usize),
+    /// 第几栏竖向终端列表的左边缘（见 `App::terminal_list_edge_at`）。
+    TerminalListEdge(usize),
     /// 「未提交的更改」标签上的段头、按钮。
     Combined(git::combined::CombinedHit),
     /// 终端面板标签栏上的标签、关闭按钮、「+」和位置按钮。
@@ -165,6 +171,7 @@ impl Hover {
                 | Hover::Status(
                     StatusItem::Position
                         | StatusItem::Terminal
+                        | StatusItem::OtherTerminal
                         | StatusItem::GitPanel
                         | StatusItem::Remote
                         | StatusItem::Notices
@@ -174,6 +181,12 @@ impl Hover {
                 | Hover::StatusMessage
                 | Hover::Start(StartAction::Recent(_) | StartAction::RecentFile(_))
                 | Hover::TreeMore
+                // 文件树、搜索结果和改动列表的行：文件详情，或放不下的完整路径。
+                | Hover::TreeRow(_)
+                | Hover::Result(_)
+                | Hover::Commit(
+                    CommitTarget::File(_) | CommitTarget::Dir(_) | CommitTarget::Sticky(..)
+                )
                 | Hover::GitPanel(
                     git::panel::PanelHit::ToEditor
                         | git::panel::PanelHit::ToPanel
@@ -193,6 +206,7 @@ impl Hover {
                 | Hover::MarkdownInsert(..)
                 | Hover::MarkdownLink(_)
                 | Hover::MarkdownLinkText(_)
+                | Hover::TerminalLink(..)
                 | Hover::Search(_)
                 | Hover::Panel(
                     PanelButton::OpenFolder
@@ -219,18 +233,30 @@ impl Hover {
                 | Hover::RulerChange(_)
                 | Hover::Log(
                     git::log::LogTarget::CopyOid
+                        | git::log::LogTarget::CompareTarget
+                        | git::log::LogTarget::CompareSwap
+                        | git::log::LogTarget::ToggleMessage
                         | git::log::LogTarget::Refresh
                         | git::log::LogTarget::DetailsToggle
                         | git::log::LogTarget::FilesFoldAll
                         | git::log::LogTarget::Avatar(_)
+                        | git::log::LogTarget::Refs(_)
+                        | git::log::LogTarget::CopyRef(_)
                         | git::log::LogTarget::Row(_)
                         | git::log::LogTarget::File(_)
                         | git::log::LogTarget::Line(..)
                         | git::log::LogTarget::BranchRow(_)
+                        | git::log::LogTarget::PullBranch(_)
                 )
                 | Hover::Blame(_)
                 | Hover::InlineBlame(_)
-                | Hover::PickerPart(PickerPart::Pull | PickerPart::Push | PickerPart::Fetch)
+                | Hover::PickerPart(
+                    PickerPart::Pull
+                        | PickerPart::PullRow(_)
+                        | PickerPart::Push
+                        | PickerPart::Fetch
+                        | PickerPart::DockPlaces
+                )
                 | Hover::Combined(
                     git::combined::CombinedHit::OpenFile(_)
                         | git::combined::CombinedHit::OpenDiff(_)
@@ -287,7 +313,11 @@ impl Hover {
                         | DiffTarget::Include(_)
                         | DiffTarget::IncludeLine(..)
                 )
-                | Hover::Merge(git::merge::MergeTarget::Previous | git::merge::MergeTarget::Next)
+                | Hover::Merge(
+                    git::merge::MergeTarget::Previous
+                        | git::merge::MergeTarget::Next
+                        | git::merge::MergeTarget::BlameCell(..)
+                )
                 | Hover::LatexStatus
                 | Hover::LatexProblem(_)
                 | Hover::LspDiagnostic(_)

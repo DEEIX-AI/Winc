@@ -65,6 +65,10 @@ fn copy_sync(root: &Path, three_lines: bool) {
 fn init_bare(root: &Path) {
     copy_template(root, Template::Bare, |dir| {
         sh(dir, &["init", "-q", "--bare", "-b", "main"]);
+        // 推到本机路径时 `git` 不把 `-c` 的设置传给接收端，接收端随后在后台运行自动维护
+        // （`git maintenance run --auto --detach`），推送返回后仍可能在仓库中建立、删除文件，
+        // 复制模板或删除目录时读到的条目随即消失。在仓库的配置中关掉。
+        sh(dir, &["config", "receive.autoGc", "false"]);
     });
 }
 
@@ -456,4 +460,135 @@ fn a_differently_named_upstream_is_pushed_to_explicitly() {
         sh(&mine, &["rev-parse", "pr/1"]),
         sh(&work, &["rev-parse", "HEAD"])
     );
+}
+
+/// 推送的引用规则（`remote.<名字>.push`）只取对应当前分支的一项；推送去的远程配置了时
+/// `push.default` 不起作用（与 `git` 相同），别的远程的配置不算。
+#[test]
+fn a_push_refspec_maps_only_the_current_branch() {
+    let map = |specs: &[&str], branch| refspec_target(specs.iter().copied(), branch);
+    let specs = ["+refs/heads/dev:refs/for/dev", "HEAD:refs/for/main"];
+    assert_eq!(map(&specs, "x").as_deref(), Some("refs/for/main"));
+    assert_eq!(map(&specs, "dev").as_deref(), Some("refs/for/dev"));
+    let glob = ["refs/heads/*:refs/for/*"];
+    assert_eq!(map(&glob, "feat/x").as_deref(), Some("refs/for/feat/x"));
+    // 没有 `:` 的推到同名引用，与不配置相同；排除规则和删除规则不对应分支。
+    let none = ["refs/heads/main", "^refs/heads/main", ":refs/for/main"];
+    assert_eq!(map(&none, "main"), None);
+
+    let config = |extra: (&str, &str)| {
+        [
+            ("branch.main.remote", "origin"),
+            ("branch.main.merge", "refs/heads/main"),
+            extra,
+        ]
+        .map(|(k, v)| format!("{k}\n{v}\0"))
+        .concat()
+    };
+    let review = config(("remote.origin.push", "HEAD:refs/for/main")) + "push.default\ncurrent\0";
+    assert!(upstream_target(&review, "main").is_some());
+    let other = config(("remote.fork.push", "HEAD:refs/for/main"));
+    assert_eq!(upstream_target(&other, "main"), None);
+}
+
+/// 推到代码评审：对话框里写的完整引用名按原样推送；远程配置了通配的规则时，推送、发布都只把
+/// 当前分支推到规则给出的引用，不推其他分支、不建同名的分支，发布也不设上游。
+#[test]
+fn review_refs_are_pushed_without_touching_branches() {
+    let Some(git) = real_git() else {
+        return;
+    };
+    let (work, remote) = cloned("push-review");
+    sh(&work, &["commit", "-q", "--allow-empty", "-m", "two"]);
+    git.push_to(&work, ("HEAD", "origin", "refs/for/dev"), false, true)
+        .unwrap();
+    // 没有配置推送的引用时去向是上游分支。
+    let target = git.push_destination(&work, None);
+    assert_eq!(target, Some(("origin".into(), "main".into())));
+
+    sh(
+        &work,
+        &["config", "remote.origin.push", "refs/heads/*:refs/for/*"],
+    );
+    sh(&work, &["branch", "other"]);
+    let target = git.push_destination(&work, None);
+    assert_eq!(target, Some(("origin".into(), "refs/for/main".into())));
+    git.push(&work, true).unwrap();
+    sh(&work, &["switch", "-q", "-c", "fix"]);
+    sh(&work, &["commit", "-q", "--allow-empty", "-m", "fix"]);
+    git.push(&work, false).unwrap();
+
+    let refs = sh(&remote, &["for-each-ref", "--format=%(refname)"]);
+    assert_eq!(
+        refs,
+        "refs/for/dev\nrefs/for/fix\nrefs/for/main\nrefs/heads/main"
+    );
+    let upstream = fixture_command(&work)
+        .args(["rev-parse", "--abbrev-ref", "@{upstream}"])
+        .output()
+        .unwrap();
+    assert!(!upstream.status.success(), "发布到代码评审不设上游");
+}
+
+/// 推送不签出的分支：按推送去的远程、远程配置的推送的引用和 `push.default` 算出签出后推到的
+/// 目标；没有上游时不推送。
+#[test]
+fn another_branch_is_pushed_where_its_checkout_would_push() {
+    let target = |extra: &[(&str, &str)]| {
+        let lines = [
+            ("branch.pr.remote", "fork"),
+            ("branch.pr.merge", "refs/heads/feat"),
+        ];
+        let config = (lines.iter().chain(extra))
+            .map(|(k, v)| format!("{k}\n{v}\0"))
+            .collect::<String>();
+        branch_target(&config, "pr")
+    };
+    let to = |remote: &str, target: &str| Some((remote.to_owned(), target.to_owned()));
+    assert_eq!(target(&[]), to("fork", "refs/heads/feat"));
+    assert_eq!(
+        target(&[("push.default", "current")]),
+        to("fork", "refs/heads/pr")
+    );
+    assert_eq!(target(&[("push.default", "nothing")]), None);
+    let mine = ("branch.pr.pushremote", "mine");
+    assert_eq!(target(&[mine]), to("mine", "refs/heads/pr"));
+    let review = ("remote.fork.push", "refs/heads/*:refs/for/*");
+    assert_eq!(target(&[review]), to("fork", "refs/for/pr"));
+    assert_eq!(branch_target("", "pr"), None);
+}
+
+/// 不签出的分支：拉取快进到上游，与上游分叉时拒绝、不改分支；推送到上游，没有上游时发布并设为
+/// 上游。
+#[test]
+fn other_branches_are_pulled_and_pushed_without_a_checkout() {
+    let Some(git) = real_git() else {
+        return;
+    };
+    let (work, remote) = cloned("other-branches");
+    sh(&work, &["branch", "side"]);
+    sh(&work, &["push", "-q", "-u", "origin", "side"]);
+    sh(&work, &["commit", "-q", "--allow-empty", "-m", "two"]);
+    sh(&work, &["push", "-q", "origin", "HEAD:side"]);
+    git.fast_forward(&work, "side").unwrap();
+    let head = || sh(&work, &["rev-parse", "HEAD"]);
+    assert_eq!(sh(&work, &["rev-parse", "side"]), head());
+
+    sh(&work, &["commit", "-q", "--allow-empty", "-m", "three"]);
+    sh(&work, &["branch", "-f", "side", "HEAD"]);
+    git.push_branch(&work, "side", false).unwrap();
+    assert_eq!(sh(&remote, &["rev-parse", "side"]), head());
+
+    sh(&work, &["branch", "fresh"]);
+    git.push_branch(&work, "fresh", true).unwrap();
+    assert_eq!(sh(&remote, &["rev-parse", "fresh"]), head());
+    let merge = sh(&work, &["config", "branch.fresh.merge"]);
+    assert_eq!(merge, "refs/heads/fresh");
+
+    let local = head();
+    sh(&work, &["reset", "-q", "--hard", "HEAD~1"]);
+    sh(&work, &["commit", "-q", "--allow-empty", "-m", "elsewhere"]);
+    sh(&work, &["push", "-q", "-f", "origin", "HEAD:side"]);
+    assert!(git.fast_forward(&work, "side").is_err());
+    assert_eq!(sh(&work, &["rev-parse", "side"]), local);
 }

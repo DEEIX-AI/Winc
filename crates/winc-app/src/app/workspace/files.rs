@@ -14,6 +14,7 @@ use crate::system;
 
 mod pick;
 mod reveal;
+mod save;
 pub use pick::Pick;
 
 /// 「停止输入后」自动保存时，最后一次修改之后等待的时间。
@@ -83,12 +84,14 @@ pub struct TabBar {
     pub width_lock: Option<(usize, f32)>,
     /// 横向滚动位置（逻辑像素）。
     pub scroll: f32,
-    /// 上次滚入可见范围的标签。
+    /// 上次滚入可见范围的标签，以及当时标签栏可见部分的宽度（逻辑像素）。
     ///
-    /// 当前标签变化时才自动滚动，避免打断手动滚动；刚打开的标签展开完成后才记入。
-    pub revealed: Option<DocumentId>,
+    /// 当前标签或可见宽度变化时才自动滚动，避免打断手动滚动；刚打开的标签展开完成后才记入。
+    pub revealed: Option<(DocumentId, f32)>,
     /// 按住的标签的拖动状态。
     pub drag: Option<TabDrag>,
+    /// 拖到文件树上的未命名文档此刻松开时另存进的目录（见 `App::tab_save_dir_at`）。
+    pub save_into: Option<std::path::PathBuf>,
     /// 正在滑动的标签。
     pub slides: Vec<TabSlide>,
     /// 刚关掉、正在原地淡出的标签（右边的标签同时滑过来补上它的位置）。
@@ -166,8 +169,11 @@ impl App {
     }
 
     /// 从窗口外（命令行、文件管理器、程序坞、拖入、「打开」面板）或最近列表打开了文件
-    /// `path`：立即记入最近打开的文件；目录不记。
+    /// `path`：立即记入最近打开的文件。目录不记，设置中停用了记录最近打开的文件时也不记。
     pub(in crate::app) fn note_opened_file(&mut self, path: &Path) {
+        if !self.records_recent_files() {
+            return;
+        }
         let path = self.editor.document_path(path);
         if self.is_folder(&path) || !self.may_be_file(&path) {
             return;
@@ -327,7 +333,7 @@ impl App {
         self.load_active_in_background();
 
         self.make_room_for_editor();
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.note_recent_file();
         if let Some(active) = self.editor.active {
             self.queue_recent_file(active);
@@ -335,7 +341,8 @@ impl App {
         self.relayout();
         self.auto_reveal_active();
         self.announce_readonly();
-        self.ensure_caret_visible();
+        // 打开文件保留原视口；指定位置的跳转在读取后单独执行。
+        self.clamp_scroll();
         self.reset_blink();
         self.request_redraw();
     }
@@ -595,7 +602,7 @@ impl App {
         self.editor.active = Some(index);
         self.load_active_in_background();
         self.make_room_for_editor();
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.activate_editor_terminal();
         self.note_recent_file();
         self.relayout();
@@ -700,7 +707,7 @@ impl App {
         if let (Some(language), Some(doc)) = (language, self.editor.active_mut()) {
             doc.choose_language(language);
         }
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.relayout();
         self.request_redraw();
     }
@@ -712,29 +719,6 @@ impl App {
             .iter()
             .copied()
             .find(|l| l.id == id)
-    }
-
-    /// 启动或新建窗口时没有目录和标签的，按设置（`editor.newFileOnStartup`）新建一个未命名
-    /// 文件，代替开始页。之后打开的第一个文件或目录替换它（见 [`App::startup_file_index`]）。
-    pub(crate) fn start_with_new_file(&mut self) {
-        let empty = self.editor.root().is_none() && self.editor.tab_count() == 0;
-        if self.config.new_file_on_startup == Some(true) && empty {
-            self.new_file();
-            self.startup_file = self.editor.active().map(|doc| doc.id);
-        }
-    }
-
-    /// 返回启动时新建的文件的序号；它不是唯一的标签、已关闭或已修改时为 `None`。
-    pub(crate) fn startup_file_index(&self) -> Option<usize> {
-        let index = self.editor.index_of(self.startup_file?)?;
-        let doc = &self.editor.documents[index];
-        (self.editor.tab_count() == 1 && !doc.history.has_changes()).then_some(index)
-    }
-
-    /// 窗口是否什么都没开：没有目录，标签至多是启动时新建、尚未修改的那个文件。
-    pub(crate) fn is_blank(&self) -> bool {
-        let unused = self.editor.documents.is_empty() || self.startup_file_index().is_some();
-        self.editor.root().is_none() && unused
     }
 
     /// 循环切换标签：`forward` 为 `true` 时切到下一个，否则切到上一个；到两端后绕回。
@@ -755,41 +739,6 @@ impl App {
     pub(in crate::app) fn focus_tab_number(&mut self, index: usize) {
         if index < self.editor.tab_count() {
             self.activate_tab(index);
-        }
-    }
-
-    /// 保存当前文档（`⌘S`）。
-    ///
-    /// 未命名的文档和仍在读取的标准输入标签弹出「另存为」面板；开启了「保存时格式化」时先格式化
-    /// 再保存。
-    pub(in crate::app) fn save_active(&mut self) {
-        let Some(doc) = self.editor.active() else {
-            return;
-        };
-        let id = doc.id;
-
-        if self.reading_stdin(id) {
-            self.pick(Pick::SaveAs(id));
-        } else if doc.title.is_some() {
-            // 格式化工具的输出标签只用于查看，不可保存。
-            if let Some(reason) = doc.unwritable_reason() {
-                self.flash(reason);
-            }
-        } else if doc.path.is_none() {
-            self.pick(Pick::SaveAs(id));
-        } else if !self.confirm_overwrite(id) {
-            self.save_by_id(id);
-        }
-    }
-
-    /// 保存有路径的文档 `id`：开启了「保存时格式化」时先格式化再保存。
-    ///
-    /// 不检查磁盘冲突，调用方已确认可以覆盖。
-    pub(in crate::app) fn save_by_id(&mut self, id: DocumentId) {
-        if self.prepares_on_save(id) {
-            self.format_then_save(id);
-        } else {
-            self.write_document_with(id, None, false, true);
         }
     }
 
@@ -855,9 +804,9 @@ impl App {
     /// 开启「自动保存」时，保存 `ids` 中有修改的文档。
     ///
     /// 只保存有路径且可写的文档，跳过几种情况：不格式化，因为用户不在操作，不应产生额外改动；正在
-    /// 格式化的文档，格式化结果返回时会修改内容；磁盘上已被其他程序修改的文档，避免未经提示覆盖；
-    /// 窗口上有提示框时也不保存，提示框会使窗口失去焦点，用户随后点「不保存」就不再有效。保存成功
-    /// 时不提示，失败时仍然提示。
+    /// 格式化的文档，格式化结果返回时会修改内容；磁盘上已被其他程序修改的文档，避免未经提示覆盖。
+    /// 窗口上有提示框或已同意退出时也不保存：提示框和退出都会使窗口失去焦点，用户选择「不保存」
+    /// 的内容不能因此写入。保存成功时不提示，失败时仍然提示。
     pub(in crate::app) fn auto_save(&mut self, ids: &[DocumentId]) {
         if self.config.auto_save.unwrap_or_default() == AutoSave::Off {
             return;
@@ -872,7 +821,7 @@ impl App {
             return;
         }
         // 窗口内绘制的提示框，以及尚未答复的关闭询问，与系统的提示框同样处理。
-        if self.overlays.alert.is_some() || self.closing_pending() {
+        if self.overlays.alert.is_some() || self.closing_pending() || self.closing.quit_requested {
             return;
         }
         for &id in ids {
@@ -933,6 +882,19 @@ impl App {
         quiet: bool,
         background: bool,
     ) -> bool {
+        self.write_document_as(id, to, quiet, background, false)
+    }
+
+    /// 同 [`Self::write_document_with`]；`as_is` 为真时不做保存前的整理（见
+    /// `Document::tidy_for_save`），原样写出。
+    fn write_document_as(
+        &mut self,
+        id: DocumentId,
+        to: Option<PathBuf>,
+        quiet: bool,
+        background: bool,
+        as_is: bool,
+    ) -> bool {
         // 就地重命名尚未结束：文本中是临时修改，结束时撤回或由服务器的编辑替换。
         if self.editor.document(id).is_some_and(|d| d.in_provisional()) {
             if !quiet {
@@ -943,7 +905,8 @@ impl App {
         // 后台还在存上一次：需要在后台再存的，等这次存完再存一次；需要马上存的，先等这次保存完成，
         // 两次写入不会先后颠倒。
         if self.saving(id) {
-            if background && to.is_none() {
+            // 排队再存的一次按普通保存整理：原样写出的不排队，等这次存完马上写。
+            if background && to.is_none() && !as_is {
                 self.disk.saves.again.insert(id, quiet);
                 return true;
             }
@@ -989,10 +952,23 @@ impl App {
             );
             return false;
         }
+        // 项目配置（`.winc/config.json`）写了的以它为准，其次是用户设置；原样写出时不整理。
+        let defaults = (!as_is).then(|| {
+            let project = self.project_format();
+            let pick = |get: fn(&winc_config::Config) -> Option<bool>| {
+                project.as_ref().and_then(get).or(get(&self.config)) == Some(true)
+            };
+            winc_editor::editorconfig::SaveDefaults {
+                trim_trailing_whitespace: pick(|c| c.files_trim_trailing_whitespace),
+                insert_final_newline: pick(|c| c.files_insert_final_newline),
+            }
+        });
         let Some(doc) = self.editor.document_mut(id) else {
             return false;
         };
-        doc.tidy_for_save(to.as_deref(), quiet);
+        if let Some(defaults) = defaults {
+            doc.tidy_for_save(to.as_deref(), quiet, defaults);
+        }
         // 远端主机上的文档总是由后台线程写出：界面线程不发出远端的请求。必须等写完的保存在此
         // 等待后台完成。
         let remote = doc.path.as_deref().is_some_and(winc_backend::is_remote);
@@ -1049,6 +1025,7 @@ impl App {
                 self.lsp_saved(id);
                 self.run_file_saved(id);
                 self.exclude_file_saved(id);
+                self.config_file_saved(id);
                 if saved_as {
                     if let Some((other, _)) = other {
                         self.close_documents(&[other]);
@@ -1063,7 +1040,7 @@ impl App {
                         .editor
                         .workspace
                         .as_ref()
-                        .is_some_and(|ws| ws.sort_order() == winc_config::TreeSortOrder::Modified)
+                        .is_some_and(|ws| ws.listing().metadata())
                 {
                     self.rescan_tree_paths(std::slice::from_ref(&path));
                 }
@@ -1410,7 +1387,7 @@ impl App {
         let Some(path) = path else { return };
 
         match kind {
-            Pick::Open => self.open_from_outside(&path),
+            Pick::Open => self.open_picked_file(&path),
             Pick::OpenFolder | Pick::FolderOf(_) | Pick::WslFolder(_) => self.open_path(&path),
             Pick::WorktreeFolder => self.worktree_folder_picked(path),
             Pick::AddFolder => self.add_folder(&path),

@@ -89,14 +89,6 @@ impl Default for WallpaperState {
     }
 }
 
-impl WallpaperState {
-    /// 是否还在等后台生成的背景图（测试中等待用）。
-    #[cfg(test)]
-    pub(crate) fn is_busy(&self) -> bool {
-        self.loading.is_some() && self.arrived.is_empty()
-    }
-}
-
 /// 返回 `source` 在窗口 `window` 中所需的图层大小；`full` 是原图解码后的大小。
 ///
 /// 图片按显示方式缩小到在窗口中显示的大小，不放大，按物理像素计，长边不超过 [`PHYSICAL_SIDE`]；
@@ -306,17 +298,6 @@ impl App {
         self.config.markdown_text_width = Some(width);
         self.save_config();
         self.request_redraw();
-    }
-
-    /// 测试中等后台生成完背景图。
-    #[cfg(test)]
-    pub(crate) fn wait_for_wallpaper(&mut self) {
-        let wait = std::time::Duration::from_secs(10);
-        if self.wallpaper.is_busy()
-            && let Ok(done) = self.wallpaper.receiver.recv_timeout(wait)
-        {
-            self.wallpaper.arrived.push(done);
-        }
     }
 }
 

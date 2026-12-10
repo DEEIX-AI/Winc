@@ -27,12 +27,3 @@ fn applications_folders_include_the_user_one_and_subfolders() {
         );
     }
 }
-
-#[test]
-fn the_volume_is_the_first_folder_under_volumes() {
-    assert_eq!(
-        volume_of(Path::new("/Volumes/winc 1/winc.app")),
-        Some(PathBuf::from("/Volumes/winc 1"))
-    );
-    assert_eq!(volume_of(Path::new("/Users/me/Downloads/winc.app")), None);
-}

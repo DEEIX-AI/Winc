@@ -195,11 +195,12 @@ impl App {
         links.map(|row| row.path.clone()).collect()
     }
 
-    /// 附加目录或项目名称变化后：重新监视，写回项目文件，记录现场和最近列表，更新窗口标题并重新
-    /// 布局。
+    /// 附加目录或项目名称变化后：重新监视，写回项目文件，记录现场和最近列表，重新读取运行配置，
+    /// 更新窗口标题并重新布局。
     pub(in crate::app) fn folders_changed(&mut self) {
         self.refresh_exclude();
         self.watch_extra_folders();
+        self.reload_run_configs();
         self.write_back_project();
         self.remember_workspace();
         self.git_discover();

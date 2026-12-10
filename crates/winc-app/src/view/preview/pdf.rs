@@ -27,6 +27,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let p = &*app.palette;
     frame.surface(area, p.editor_bg);
     app.preview.pdf.area = area;
+    // 终端最大化后编辑区零宽：不按零宽重排页面，也不据此改变阅读位置。
+    if area.w <= 0.0 || area.h <= 0.0 {
+        return;
+    }
     let Some(Ok(pages)) = app.preview.pdf.pages.clone() else {
         return;
     };

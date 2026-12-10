@@ -490,6 +490,10 @@ impl App {
         }
         if changed {
             self.panels.tree.motion = None;
+            // 正在输入名字的目标目录或原条目已被删除：关闭输入行。
+            if self.panels.name_input.is_some() && self.name_input_row().is_none() {
+                self.close_name_input();
+            }
             self.clamp_tree_scroll();
             // 换入的目录中可能又露出尚未读取的目录，随重绘的请求一并读取。
             self.request_redraw();
@@ -520,6 +524,7 @@ impl App {
         let mut rereads = Vec::new();
         let mut reencoded = Vec::new();
         let mut taken = Vec::new();
+        let mut reloaded = Vec::new();
         let active = self.editor.active().map(|d| d.id);
 
         while let Ok((id, ticket, back)) = self.disk.rereads.results.1.try_recv() {
@@ -539,6 +544,7 @@ impl App {
                         DiskSync::Reread(reread) => rereads.push((id, reread)),
                         DiskSync::Done(DiskChange::Reloaded) => {
                             report.reloaded.push(doc.name().into_owned());
+                            reloaded.push(id);
                         }
                         DiskSync::Done(DiskChange::Conflict) => {
                             report.marked = true;
@@ -569,7 +575,10 @@ impl App {
             let at_end = doc.selection.is_empty()
                 && doc.text().line_of(doc.selection.head) + 1 == doc.text().line_count();
             match doc.apply_reread(read) {
-                Ok(DiskChange::Reloaded) => report.reloaded.push(doc.name().into_owned()),
+                Ok(DiskChange::Reloaded) => {
+                    report.reloaded.push(doc.name().into_owned());
+                    reloaded.push(id);
+                }
                 Ok(DiskChange::Appended) => {
                     report.changed = true;
                     if at_end {
@@ -593,6 +602,12 @@ impl App {
         }
         for (id, read) in taken {
             self.finish_take_disk_version(id, read);
+        }
+        // 重读的内容正是命令看到的那一版时（命令自己改写了文件），装回它的报错。
+        for id in reloaded {
+            if let Some(index) = self.editor.index_of(id) {
+                self.run_problems_opened(index);
+            }
         }
         self.sync_lsp_documents();
         self.report_disk(report);

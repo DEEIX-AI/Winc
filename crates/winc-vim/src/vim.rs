@@ -975,6 +975,7 @@ impl Vim {
                 self.repeat_substitute(shared, host, action == Action::RepeatSubstituteAll);
             }
             Action::Definition
+            | Action::SearchFiles
             | Action::OpenFile
             | Action::TabNext
             | Action::TabPrevious
@@ -999,6 +1000,7 @@ impl Vim {
         let step = isize::try_from(number.unwrap_or(1)).unwrap_or(isize::MAX);
         let command = match action {
             Action::Definition => AppCommand::Definition,
+            Action::SearchFiles => AppCommand::SearchFiles,
             Action::OpenFile => AppCommand::OpenFile,
             Action::Focus(focusing) => AppCommand::Focus(focusing),
             Action::Alternate => AppCommand::Alternate,

@@ -442,6 +442,8 @@ pub enum Action {
     RepeatSubstituteAll,
     /// `gd`：转到光标处名字的定义。
     Definition,
+    /// `g/`：在打开的目录中查找。
+    SearchFiles,
     /// `gf`：打开光标处的路径。
     OpenFile,
     /// `gt`：切换到下一个标签，带次数时切换到该序号的标签。

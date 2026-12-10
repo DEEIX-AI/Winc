@@ -32,6 +32,9 @@ pub fn stroke_spec(stroke: Stroke, os: Os) -> String {
             c => format!("numpad{c}"),
         },
         KeyCode::F(n) => format!("f{n}"),
+        KeyCode::MouseMiddle => "mouse_middle".to_owned(),
+        KeyCode::MouseBack => "mouse_back".to_owned(),
+        KeyCode::MouseForward => "mouse_forward".to_owned(),
         named => format!("{named:?}").to_lowercase(),
     };
     parts.push(key);
@@ -143,6 +146,9 @@ fn key_code(name: &str) -> Option<KeyCode> {
         "home" => KeyCode::Home,
         "end" => KeyCode::End,
         "insert" | "ins" => KeyCode::Insert,
+        "mouse_middle" => KeyCode::MouseMiddle,
+        "mouse_back" => KeyCode::MouseBack,
+        "mouse_forward" => KeyCode::MouseForward,
         _ => return None,
     })
 }

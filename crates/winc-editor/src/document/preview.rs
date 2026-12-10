@@ -37,7 +37,7 @@ impl Document {
         self.shows_text() || self.rendered
     }
 
-    /// 是否可以切换到预览：语言是 SVG、Markdown、LaTeX、CSV 或 TSV 的文本，且不是大文件。
+    /// 是否可以切换到预览：语言是 SVG、Markdown、LaTeX、Mermaid、CSV 或 TSV 的文本，且不是大文件。
     pub fn can_preview(&self) -> bool {
         self.preview_kind().is_some()
     }
@@ -111,7 +111,9 @@ impl Document {
             }
             match kind {
                 PreviewKind::Svg => self.picture = Some(PictureState::Loading),
-                PreviewKind::Markdown | PreviewKind::Latex => self.rendered = true,
+                PreviewKind::Markdown | PreviewKind::Latex | PreviewKind::Mermaid => {
+                    self.rendered = true
+                }
                 PreviewKind::Table => self.table = Some(TableView::loading(self.revision)),
             }
         }

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use winc_config::RunConfig;
 
-use super::{ShellKind, launch_kind, quote};
+use super::{RunEntry, ShellKind, launch_kind, quote};
 use crate::app::App;
 use crate::app::terminal::helper::{Integration, default_shell_applies, launch, os_bytes};
 
@@ -130,7 +130,7 @@ fn script_command(
     })
 }
 
-/// 返回运行脚本 `path` 的配置：名字是文件名，工作目录是脚本所在的目录（在打开的目录 `root` 中
+/// 返回运行脚本 `path` 的配置：名字是文件名，工作目录是脚本所在的目录（在所属的目录 `root` 中
 /// 时写成相对路径）。`system` 是（`windows`，`direct`），见 [`script_kind`]；`python` 只在
 /// `path` 是 Python 脚本时调用。不是能运行的脚本时为 `None`。
 pub(super) fn script_config(
@@ -217,7 +217,7 @@ impl App {
 
     /// 返回在终端中运行文件 `path` 的配置（见 [`script_config`]）；不能运行时为 `None`，条件见
     /// [`App::script_shell`]。读取文件开头的两个字节，Python 脚本另见 [`python_for`]。
-    fn script_run(&self, path: &Path) -> Option<RunConfig> {
+    fn script_run(&self, path: &Path) -> Option<RunEntry> {
         let (kind, root) = self.script_shell(path)?;
         let windows = cfg!(windows);
         let direct = !windows && runs_directly(path);
@@ -225,7 +225,12 @@ impl App {
         let folder = ws.and_then(|ws| ws.folder_of(path)).unwrap_or(root);
         let chosen = self.chosen_python();
         let python = || python_for(path, folder, windows, chosen.as_deref());
-        script_config(path, root, kind, (windows, direct), python)
+        let config = script_config(path, folder, kind, (windows, direct), python)?;
+        Some(RunEntry {
+            folder: folder.to_path_buf(),
+            config,
+            detected: false,
+        })
     }
 
     /// 文件树中的文件 `path` 是否列出「在终端中运行」。
@@ -279,7 +284,7 @@ impl App {
 
     /// 在终端中运行脚本 `path`：它开着且有未保存的修改时先保存，保存不了就不运行。
     pub(in crate::app) fn run_script(&mut self, path: &Path) {
-        let Some(config) = self.script_run(path) else {
+        let Some(entry) = self.script_run(path) else {
             return;
         };
         let file = self.editor.document_path(path);
@@ -290,6 +295,6 @@ impl App {
         {
             return;
         }
-        self.start_run(config);
+        self.start_run(entry);
     }
 }

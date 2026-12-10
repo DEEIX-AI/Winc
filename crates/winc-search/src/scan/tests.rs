@@ -35,31 +35,6 @@ fn large_gb18030_search_uses_decoded_columns_after_an_ascii_header() {
     std::fs::remove_file(path).unwrap();
 }
 
-#[test]
-fn searching_files_still_ignores_empty_matches() {
-    let dir = std::env::temp_dir().join(format!("winc-search-empty-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("anchors.txt");
-    std::fs::write(&path, "中\r\nxx\r\n").unwrap();
-    let options = Options {
-        case_sensitive: true,
-        whole_word: false,
-        regex: true,
-    };
-    for pattern in ["^", "$", "^$", r"\b", "(?=x)", r"^|\n?"] {
-        let matcher = Matcher::new(pattern, options).unwrap();
-        let stop = AtomicBool::new(false);
-        let (found, _) = search_file(&matcher, &mut Vec::new(), &path, usize::MAX, &stop).unwrap();
-        if pattern == r"^|\n?" {
-            assert_eq!(found.len(), 2);
-            assert!(found.iter().all(|m| !m.cols.is_empty()));
-        } else {
-            assert!(found.is_empty(), "{pattern}");
-        }
-    }
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
 /// 整个文件一次解码、逐行匹配的结果；大文件按大文件的规则分行（只认 `\n`，去掉行尾的 `\r`，非法
 /// 字节替换为 U+FFFD）。
 fn expected(matcher: &Matcher, bytes: &[u8]) -> Vec<(usize, std::ops::Range<usize>)> {

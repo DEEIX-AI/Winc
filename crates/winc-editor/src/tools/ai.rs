@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use winc_config::{AiProtocol, Config, Json};
 
-use super::http::{SendError, parse_response};
+use super::http::{RESPONSE_ARGS, SendError, parse_response};
 use super::shell::Cancel;
 use super::shell::process::{self, RunError};
 
@@ -33,6 +33,8 @@ pub struct Endpoint {
     pub base_url: String,
     /// 模型名。
     pub model: String,
+    /// 推理强度（`ai.reasoningEffort`）；为 `None` 时请求中不包含。
+    pub effort: Option<String>,
     /// 密钥；为 `None` 时不发送认证请求头。
     pub api_key: Option<String>,
     /// 一次请求最长的等待时间（秒），同时作为 `curl` 的 `--max-time`。
@@ -58,6 +60,9 @@ impl Endpoint {
             protocol,
             base_url,
             model: config.ai_model.as_deref()?.trim().to_owned(),
+            effort: (config.ai_reasoning_effort.as_deref())
+                .map(|effort| effort.trim().to_owned())
+                .filter(|effort| !effort.is_empty()),
             api_key: (config.ai_api_key.as_deref()).map(|key| key.trim().to_owned()),
             timeout: config.ai_timeout.unwrap_or(Config::AI_TIMEOUT),
             verify_certificate: config.ai_verify_certificate != Some(false),
@@ -95,7 +100,7 @@ pub fn complete(
 ) -> Result<String, AiError> {
     let config = curl_config(endpoint, system, input);
 
-    curl.args(["--silent", "--show-error", "--include"])
+    curl.args(RESPONSE_ARGS)
         .args(["--max-time", &endpoint.timeout.to_string()])
         .args(["--proto", "=http,https"])
         .args(["--config", "-"])
@@ -159,46 +164,55 @@ fn curl_config(endpoint: &Endpoint, system: &str, input: &str) -> String {
     config
 }
 
-/// 返回请求的路径（接在接口地址之后）和正文。
+/// 返回请求的路径（接在接口地址之后）和正文；`system` 为空时不带系统指示。
 fn request(endpoint: &Endpoint, system: &str, input: &str) -> (&'static str, Json) {
     let text = |s: &str| Json::String(s.to_owned());
     let model = ("model", text(&endpoint.model));
     let message = |role: &str, content: &str| {
         Json::object([("role", text(role)), ("content", text(content))])
     };
+    let instructed = !system.is_empty();
+    // 推理强度在各协议中的字段名和层级不同；值原样发送，由服务器校验。
+    let nested = |outer, inner| {
+        let value = endpoint.effort.as_deref()?;
+        Some((outer, Json::object([(inner, text(value))])))
+    };
     match endpoint.protocol {
         AiProtocol::ChatCompletions => {
-            let messages = Json::Array(vec![message("system", system), message("user", input)]);
+            let system = instructed.then(|| message("system", system));
+            let messages =
+                Json::Array(system.into_iter().chain([message("user", input)]).collect());
+            let effort = (endpoint.effort.as_deref()).map(|v| ("reasoning_effort", text(v)));
+            let fields = [model, ("messages", messages)];
             (
                 "/chat/completions",
-                Json::object([model, ("messages", messages)]),
+                Json::object(fields.into_iter().chain(effort)),
             )
         }
         AiProtocol::Responses => {
             // 不要求服务器保存对话：只请求一次，保存的内容只有仓库的改动。
-            let fields = [
-                model,
-                ("instructions", text(system)),
-                ("input", text(input)),
-                ("store", Json::Bool(false)),
-            ];
+            let system = instructed.then(|| ("instructions", text(system)));
+            let fields = [model, ("input", text(input)), ("store", Json::Bool(false))];
+            let fields = fields.into_iter().chain(system);
+            let fields = fields.chain(nested("reasoning", "effort"));
             ("/responses", Json::object(fields))
         }
         AiProtocol::Messages => {
+            let system = instructed.then(|| ("system", text(system)));
             let fields = [
                 model,
                 ("max_tokens", Json::Number(MAX_TOKENS)),
-                ("system", text(system)),
                 ("messages", Json::Array(vec![message("user", input)])),
             ];
+            let fields = fields.into_iter().chain(system);
+            let fields = fields.chain(nested("output_config", "effort"));
             ("/messages", Json::object(fields))
         }
         AiProtocol::Interactions => {
-            let fields = [
-                model,
-                ("system_instruction", text(system)),
-                ("input", text(input)),
-            ];
+            let system = instructed.then(|| ("system_instruction", text(system)));
+            let fields = [model, ("input", text(input))];
+            let fields = fields.into_iter().chain(system);
+            let fields = fields.chain(nested("generation_config", "thinking_level"));
             ("/interactions", Json::object(fields))
         }
     }

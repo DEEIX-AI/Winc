@@ -15,6 +15,17 @@ pub use install::{guide as install_guide, knows as knows_how_to_install};
 pub use place::ToolPlace;
 pub use tools::{Auto, PRESETS, Preset, Survey, presets, presets_for};
 
+/// 把可以任选其一的工具名写成一句话中的并列项：最后两个之间写「或」，其余用顿号（英文逗号）。
+pub fn tool_list(names: &[&str]) -> String {
+    match names {
+        [rest @ .., last] if !rest.is_empty() => {
+            let rest = rest.join(t!("format-tool-list-comma"));
+            format!("{rest}{}{last}", t!("format-tool-list-separator"))
+        }
+        _ => names.concat(),
+    }
+}
+
 use std::borrow::Cow;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -241,7 +252,7 @@ impl Plan {
         survey: Option<&mut Survey>,
     ) -> Result<Plan, FormatError> {
         let dir = file.parent().unwrap_or(Path::new("/"));
-        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let home = command_home(command, file);
         let args = command::split(command, home.as_deref()).map_err(FormatError::Failed)?;
         let Some(name) = args.first() else {
             return Err(FormatError::Failed(t!("format-command-empty").to_owned()));
@@ -311,7 +322,7 @@ impl Plan {
             }
         }
         let names: Vec<&str> = self.guesses.iter().map(|p| p.name).collect();
-        let (language, names) = (self.language, names.join(t!("format-tool-list-separator")));
+        let (language, names) = (self.language, tool_list(&names));
         Some(Err(FormatError::NoTool {
             message: t!(
                 "format-no-formatter-installed",
@@ -421,6 +432,12 @@ impl Survey {
         }
         let dir = file.parent().unwrap_or(Path::new("/"));
         let (command, auto, guesses) = match configured {
+            // 设置中停用了这种语言的工具：与无法执行一样，保存时不提示。
+            Some(winc_config::NO_TOOL) => {
+                let (language, task) = (language.name, task.key());
+                let message = t!("format-tool-turned-off", language = language, task = task);
+                return Err(FormatError::Unavailable(message));
+            }
             Some(command) => (command, None, Vec::new()),
             None => match tools::detect(self, task, language.id, dir) {
                 Detected::Preset(preset, reason) => {
@@ -432,7 +449,7 @@ impl Survey {
                 }
                 Detected::NoSign(presets) => {
                     let names: Vec<&str> = presets.iter().map(|p| p.name).collect();
-                    let names = names.join(t!("format-tool-list-separator"));
+                    let names = tool_list(&names);
                     let language = language.name;
                     let message = t!(
                         "format-no-fixer-configured",
@@ -456,6 +473,22 @@ impl Survey {
         plan.guesses = guesses;
         Ok(plan)
     }
+}
+
+/// 返回展开命令 `command` 中开头的 `~/` 所用的主目录：文件 `file` 在远端主机上时是那台主机上
+/// 用户的主目录（那台主机上的写法），否则是本机的 `HOME`。
+///
+/// 远端的主目录只在命令中有 `~` 时查询，第一次要等远端应答。不允许等待的线程上、Windows 主机
+/// 上或问不出来时返回 `None`，`~` 原样保留。
+fn command_home(command: &str, file: &Path) -> Option<PathBuf> {
+    if !winc_backend::is_remote(file) {
+        return std::env::var_os("HOME").map(PathBuf::from);
+    }
+    if !command.contains('~') || !winc_backend::remote::may_block() {
+        return None;
+    }
+    let home = winc_backend::locate(&crate::remote_env::home_dir(file)?)?;
+    String::from_utf8(home.path).ok().map(PathBuf::from)
 }
 
 /// 拆分后的命令 `args` 是否把 `{file}` 当成要处理的文件，见 [`Plan::reads_file_from_disk`]。
@@ -780,13 +813,12 @@ impl Formatter {
                 command
             }
             // 远端的工具在那台主机上运行（工作目录在远端时由 `process::run` 交给远端）：不带
-            // 本机的环境，`PATH` 用那台主机上登录 shell 的，工具由此找到它依赖的程序。
+            // 本机的环境，`PATH` 用那台主机上登录 shell 的，工具由此找到它依赖的程序。用户为
+            // 那台主机设置的变量随后加上。
             None if remote => {
                 let mut command = std::process::Command::new(&program);
                 command.current_dir(cwd);
-                if let Some(path) = crate::remote_env::login_path(cwd) {
-                    command.env("PATH", path);
-                }
+                command.envs(crate::remote_env::tool_env(cwd, true));
                 command
             }
             None => {

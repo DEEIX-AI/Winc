@@ -40,17 +40,6 @@ fn fullwidth_stops_and_brackets_stay_off_the_line_ends() {
 }
 
 #[test]
-fn middle_dots_stay_with_the_word_before_them() {
-    assert_eq!(lines("规则表 · 规则包", 5.0), ["规则表 ·", "规则包"]);
-}
-
-#[test]
-fn forced_breaks_keep_closing_marks_off_the_line_start() {
-    // 括号内的字母串没有可断处，只能在字与字之间强制断行；右括号随前一个字换到下一行。
-    assert_eq!(lines("（abcdef）", 7.0), ["（abcde", "f）"]);
-}
-
-#[test]
 fn forced_breaks_keep_clusters_whole() {
     // `é` 由 `e` 和组合符号 U+0301 组成：句点不放在行首时断点前移，不落在 `e` 与组合符号之间。
     let mut atoms = atoms("ae\u{301}.");

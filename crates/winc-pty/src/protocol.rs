@@ -19,7 +19,7 @@ pub const MAGIC: [u8; 8] = *b"winc-pty";
 /// 协议版本号。
 ///
 /// 消息的格式每变化一次加一。
-pub const VERSION: u32 = 10;
+pub const VERSION: u32 = 12;
 /// 一条消息的长度上限（字节，64 MiB）。
 ///
 /// 超过上限的消息视为对方出错并断开连接，避免一个错误的长度使对端分配数 GB 内存。
@@ -177,7 +177,8 @@ impl Marks {
 ///
 /// 宽字符的后半格和组合字符都不单独出现在 `text` 中：宽字符占两格，组合字符跟在前一个字符之后
 /// 且不占格（宽度见 [`crate::term::width::char_width`]）。非软换行的行去掉行尾默认样式的空格，
-/// 软换行的行保留全部格子，重排时逐格拼回。
+/// 软换行的行保留全部格子，重排时逐格拼回；回滚缓冲留在原处改尺寸时（见
+/// [`crate::Terminal::resize_keeping_history`]），在屏幕分界处断开的那一行只保留到最后一个字。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Line {
     /// 这一行的文字。
@@ -328,6 +329,49 @@ pub enum CommandMark {
     Done(Option<i32>),
 }
 
+/// 程序报告的状态（OSC 7501）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StatusState {
+    /// 空闲，等用户的下一个指令。
+    Idle,
+    /// 已完成，用户还没看结果。
+    Done,
+    /// 正在运行。
+    Working,
+    /// 失败并停止。
+    Error,
+    /// 要用户处理才能继续（批准、回答、登录）。
+    Blocked,
+}
+
+/// 停在 [`StatusState::Blocked`] 的程序要用户做什么。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusKind {
+    /// 批准一项操作。
+    Permission,
+    /// 回答一个问题。
+    Question,
+    /// 登录或提供凭据。
+    Auth,
+}
+
+/// 终端里程序报告的状态（OSC 7501）：多条记录中最要紧的一条，见 `term::status`。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgramStatus {
+    /// 状态。
+    pub state: StatusState,
+    /// 停住时要用户做什么。
+    pub kind: Option<StatusKind>,
+    /// 进度（0 至 100）；没有或不确定时为 `None`。
+    pub progress: Option<u8>,
+    /// 程序的名字。
+    pub app: Option<String>,
+    /// 简短的标题。
+    pub title: Option<String>,
+    /// 一行说明。
+    pub msg: Option<String>,
+}
+
 /// 终端中发生、不属于屏幕内容的事件。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
@@ -352,6 +396,8 @@ pub enum Event {
     Link(u16, String),
     /// shell 集成的命令边界标记。
     Command(CommandMark),
+    /// 程序报告的状态变了（OSC 7501）；没有记录时为 `None`。
+    Status(Option<ProgramStatus>),
     /// 远端终端请求在本机打开目录或文件（OSC 777）。
     Open {
         /// 已经解开百分号转义的远端绝对路径。
@@ -498,6 +544,10 @@ pub enum ToHelper {
         /// 不为空时，程序退出后辅助进程在终端里写入命令结束标记（OSC 133 `D`，带退出码），
         /// `banner` 中开始的命令块随之结束。
         banner: Vec<u8>,
+        /// 上次的输出：程序启动前先写进终端，不经过程序，也不开始命令块；为空时不写。
+        replay: Vec<u8>,
+        /// 保存最近输出的文件：收到 [`ToHelper::Record`] 或主程序退出时写入；为 `None` 时不保存。
+        record: Option<Vec<u8>>,
     },
     /// 写进伪终端的字节（按键已经编码好）。
     Input {
@@ -533,10 +583,32 @@ pub enum ToHelper {
         /// 结束行号（不含，绝对行号）。
         end: u64,
     },
+    /// 请求绝对行号 `start..end` 的行，回滚缓冲和主屏上的都包含，以 [`FromHelper::History`] 回答。
+    ///
+    /// 命令块先于含输出的一帧发出：要一条命令的完整输出时用它。
+    Output {
+        /// 标签号。
+        tab: u16,
+        /// 请求编号，回答时原样带回。
+        id: u32,
+        /// 起始行号（含，绝对行号）。
+        start: u64,
+        /// 结束行号（不含，绝对行号）。
+        end: u64,
+    },
     /// 清空屏幕和回滚缓冲（⌘K），保留光标所在行（一般是提示符）并移到第一行。
     Clear {
         /// 标签号。
         tab: u16,
+    },
+    /// 保存终端最近的输出（`Spawn` 的 `record`）：`save` 为真时立即写进文件，终端随后关闭、以后
+    /// 恢复；为假时删掉文件，以后也不再保存（用户关掉了这个终端或关闭了保存）。没给文件时什么
+    /// 也不做。
+    Record {
+        /// 标签号。
+        tab: u16,
+        /// 写入还是删掉。
+        save: bool,
     },
     /// 关闭一个终端：挂断它的进程组。
     Close {

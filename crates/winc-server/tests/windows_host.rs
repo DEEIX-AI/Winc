@@ -50,15 +50,18 @@ fn the_server_is_deployed_and_carries_binary_content() {
         .as_nanos();
     let deployment = Deploy {
         dir: "~/.winc-server-test".to_owned(),
-        programs: vec![Program {
-            system: format!("Windows-{}", std::env::consts::ARCH),
-            digest: format!("{nanos:x}"),
-            content: std::fs::read(env!("CARGO_BIN_EXE_winc-server")).unwrap(),
-        }],
+        programs: vec![Program::with_content(
+            format!("Windows-{}", std::env::consts::ARCH),
+            format!("{nanos:x}"),
+            std::fs::read(env!("CARGO_BIN_EXE_winc-server")).unwrap(),
+        )],
     };
 
     // 第一次连接上传程序，再次连接直接启动。
-    for expected in [&[Stage::Uploading, Stage::Starting][..], &[Stage::Starting]] {
+    for expected in [
+        &[Stage::Fetching, Stage::Uploading, Stage::Starting][..],
+        &[Stage::Starting],
+    ] {
         let (connection, stages) = deploy(&target, &deployment);
         assert_eq!(stages, expected);
         remote::register(target.clone(), connection);

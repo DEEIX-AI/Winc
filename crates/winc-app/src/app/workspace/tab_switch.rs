@@ -4,7 +4,6 @@
 //! 修饰键，按回车切换。
 
 use winit::keyboard::{Key, ModifiersState, NamedKey};
-use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 
 use super::*;
 use crate::keymap::{self, Action, Context, Lookup};
@@ -149,10 +148,7 @@ impl App {
     ///
     /// 按编辑区的范围查找：列表打开期间，从哪个区域打开的都按同一组键移动。
     fn switch_key(&self, key: &Key, event: &winit::event::KeyEvent) -> Option<bool> {
-        let base = match event.key_without_modifiers() {
-            Key::Character(s) => s.to_lowercase(),
-            _ => String::new(),
-        };
+        let base = self.key_base(event);
         let stroke = self.stroke_of(key, &base, event.physical_key, event.location)?;
         let table = keymap::current();
         let Lookup::Run(actions) = keymap::lookup(&table, stroke, None, Context::Editor) else {

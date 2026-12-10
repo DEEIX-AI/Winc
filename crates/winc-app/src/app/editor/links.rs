@@ -1,9 +1,10 @@
 //! 源代码中的链接：`⌘` 单击（其他平台为 `Ctrl` 单击）、右键菜单和命令打开光标处的网址、
-//! Markdown 链接或维基链接；按住修饰键时鼠标下的链接加下划线。接入语言服务器的文档中，鼠标下
-//! 可以转到定义的名字同样加下划线。
+//! Markdown 链接、维基链接，或引号中指向现有文件的路径；按住修饰键时鼠标下的链接加下划线，
+//! 代码中可以转到定义的名字同样加下划线。
 
 use super::*;
-use winc_editor::links::{Target as LinkTarget, link_at};
+use crate::app::preview::markdown::local_target;
+use winc_editor::links::{Link, Target as LinkTarget, link_at, quoted_at};
 use winc_i18n::t;
 use winc_preview::markdown::syntax::WIKI;
 use winc_syntax::TokenKind;
@@ -12,6 +13,37 @@ use winc_syntax::TokenKind;
 ///
 /// 取自调参：远长于常见的网址和 Markdown 行，限制鼠标每次移动时读取的文字。
 const LINE_MAX: usize = 4096;
+
+/// 没有可转到定义的名字的语言：纯文本、文档、数据和配置格式。接入语言服务器时不受此限。
+const NAMELESS: &[&str] = &[
+    "codeowners",
+    "csv",
+    "diff",
+    "dotenv",
+    "gitattributes",
+    "http",
+    "ignore",
+    "ini",
+    "json",
+    "latex",
+    "log",
+    "markdown",
+    "mdx",
+    "mermaid",
+    "nginx",
+    "properties",
+    "restructuredtext",
+    "svg",
+    "text",
+    "toml",
+    "tsv",
+    "typst",
+    "xml",
+    "yaml",
+];
+
+/// 判断标记文档中的一行是否属于内嵌代码时，高亮状态未缓存的情况下最多推算的行数。
+const EMBED_SCAN: usize = 2000;
 
 /// 源代码中的一处链接。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,7 +81,8 @@ impl App {
         let start = pos - col;
         let content = doc.text_range(start, start + len)?;
         let markdown = doc.highlighter.language().id == "markdown";
-        let link = link_at(&content, col, markdown)?;
+        let link = link_at(&content, col, markdown)
+            .or_else(|| self.quoted_file_at(doc.path.as_deref()?, &content, col))?;
         let url = match link.target {
             LinkTarget::Address(address) => address,
             LinkTarget::Wiki(name) => format!("{WIKI}{name}"),
@@ -63,10 +96,39 @@ impl App {
         })
     }
 
-    /// 返回接入语言服务器的文档中位置 `pos` 处的名字；关键字、注释、字符串和数字中的不算。
+    /// 返回文档 `from` 中一行 `line` 第 `col` 列处引号内指向现有文件的路径，相对路径按文档
+    /// 所在目录解析。远端只认文件树和已打开的文档中已知的文件。
+    fn quoted_file_at(&self, from: &Path, line: &str, col: usize) -> Option<Link> {
+        let link = quoted_at(line, col)?;
+        let LinkTarget::Address(address) = &link.target else {
+            return None;
+        };
+        let path = local_target(from, address)?;
+        let exists = if winc_backend::is_remote(&path) {
+            self.known_folder(&path) == Some(false)
+        } else {
+            winc_backend::fs::is_file(&path)
+        };
+        exists.then_some(link)
+    }
+
+    /// 返回代码中位置 `pos` 处可以转到定义的名字；关键字、注释、字符串和数字中的不算。
+    ///
+    /// 未接入语言服务器时，标记语言只在内嵌的脚本和样式中查找，标签和正文不算。
     fn definition_name_at(&self, pos: usize) -> Option<TextLink> {
-        let doc = (self.editor.active()).filter(|doc| doc.shows_text() && doc.lsp_attached())?;
+        let doc = self.editor.active().filter(|doc| doc.shows_text())?;
+        let language = doc.highlighter.language();
         let text = doc.text();
+        if !doc.lsp_attached() {
+            if NAMELESS.contains(&language.id) {
+                return None;
+            }
+            let caret = Selection::new(pos, pos);
+            let code = || (doc.highlighter).comment_scope(text, caret, EMBED_SCAN).1;
+            if language.tag_indent && code().id == language.id {
+                return None;
+            }
+        }
         let (line, col) = text.pos_to_line_col(pos);
         let len = text.line_len(line);
         if len > LINE_MAX {
@@ -74,15 +136,11 @@ impl App {
         }
         let start = pos - col;
         let chars: Vec<char> = doc.text_range(start, start + len)?.chars().collect();
-        let language = doc.highlighter.language();
         let range = language.name_range(&chars, col)?;
         let mut tokens = Vec::new();
-        winc_syntax::highlight_line(
-            language,
-            &chars,
-            doc.known_highlight_state(line)?,
-            &mut tokens,
-        );
+        if !doc.highlighter.known_code_tokens(line, &mut tokens) {
+            return None;
+        }
         let kind = tokens
             .iter()
             .find(|t| (t.start..t.end).contains(&range.start));
@@ -129,17 +187,31 @@ impl App {
         }
     }
 
-    /// 记下按住修饰键时鼠标下的链接或名字，供绘制下划线；鼠标移动、修饰键变化时调用。
+    /// 记下按住修饰键时鼠标下的链接或名字，供绘制下划线和切换指针；鼠标移动、修饰键变化时
+    /// 调用，按住修饰键期间每绘制完一帧也调用（滚动、输入会改变鼠标下的文字）。
     pub(in crate::app) fn update_text_link(&mut self) {
-        let (x, y) = self.pointer.mouse;
-        let link = (self.link_modifier() && self.over_editor_text())
-            .then(|| self.pos_at(x, y))
-            .flatten()
-            .and_then(|pos| (self.text_link_at(pos)).or_else(|| self.definition_name_at(pos)));
+        let link = (self.link_modifier())
+            .then(|| self.in_hovered_pane(|app| app.link_under_mouse()))
+            .flatten();
         if self.pointer.link != link {
             self.pointer.link = link;
+            self.update_cursor_icon();
             self.request_redraw();
         }
+    }
+
+    /// 返回前台窗格中鼠标指着的链接或名字；鼠标在行尾之后的空白处时没有。
+    fn link_under_mouse(&self) -> Option<TextLink> {
+        let (x, y) = self.pointer.mouse;
+        if !self.over_editor_text() {
+            return None;
+        }
+        // `pos_at` 取最近的光标位置；左移半格后得到鼠标所在的字符，用于排除链接之外的点。
+        let pos = self.pos_at(x, y)?;
+        let under = self.pos_at(x - self.metrics.cell / 2.0, y)?;
+        (self.text_link_at(pos))
+            .or_else(|| self.definition_name_at(pos))
+            .filter(|link| (link.from..link.to).contains(&under))
     }
 
     /// 在源代码中跳到锚点 `anchor` 对应的标题行，返回是否找到；锚点的算法同预览。

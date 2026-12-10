@@ -581,7 +581,7 @@ impl App {
             _ => 0.0,
         };
         self.git.commit.scroll = (scroll + moved).max(0.0);
-        self.focus = Focus::CommitList;
+        self.set_focus(Focus::CommitList);
         self.request_redraw();
     }
 
@@ -596,14 +596,14 @@ impl App {
         let Some((root, path, conflicted)) = self.other_status(repo, read).flatten() else {
             return;
         };
-        self.focus = Focus::CommitList;
+        self.set_focus(Focus::CommitList);
         let (x, y) = self.pointer.mouse;
         if self.click_count(x, y) >= 2 && self.may_be_file(&path) {
             if conflicted {
                 self.cancel_conflict_preview(&path);
             }
             self.open_path(&path);
-            self.focus = Focus::Editor;
+            self.set_focus(Focus::Editor);
             return;
         }
         self.git.commit.clear_selection();
@@ -652,7 +652,7 @@ impl App {
             CommitTarget::OtherOpen(..) => {
                 if self.may_be_file(&paths[0]) {
                     self.open_path(&paths[0]);
-                    self.focus = Focus::Editor;
+                    self.set_focus(Focus::Editor);
                 } else {
                     self.flash(t!("git-commit-open-deleted"));
                 }

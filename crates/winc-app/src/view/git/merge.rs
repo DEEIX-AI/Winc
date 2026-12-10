@@ -8,9 +8,10 @@
 use winc_editor::git::merge::{AlignSegment, Conflict, Pick};
 use winc_i18n::t;
 
-use crate::app::git::merge::{MergePanes, MergeTarget, PANE_HEADER};
+use crate::app::git::merge::{MergePanes, MergeTarget, PANE_HEADER, PanesKind};
 use crate::theme::DiffShade;
 use crate::view::diff::draw_ribbon;
+use crate::view::editor::{blame_ages, draw_blame_cell};
 use crate::view::*;
 
 /// 标记行上的按钮，从左到右排列；冲突序号以 `usize::MAX` 占位，绘制时替换为当前冲突的序号。
@@ -39,6 +40,8 @@ fn label(target: MergeTarget) -> &'static str {
         MergeTarget::MarkResolved => t!("git-merge-mark-resolved"),
         MergeTarget::ThreePane => t!("git-merge-three-pane"),
         MergeTarget::EditConflict(_) => t!("git-merge-edit-conflict"),
+        // 追溯一栏的一格不画成按钮，标题只用于悬停提示。
+        MergeTarget::BlameCell(..) => "",
     }
 }
 
@@ -78,21 +81,21 @@ pub(in crate::view) fn draw_marker(
     };
     let (color, title) = if line == conflict.start {
         (
-            p.diff_modified.word,
+            p.diff_modified.head,
             side(t!("git-merge-side-current"), &conflict.ours_label),
         )
     } else if Some(line) == conflict.base {
-        (p.diff_deleted.word, t!("git-merge-side-base").to_owned())
+        (p.diff_deleted.head, t!("git-merge-side-base").to_owned())
     } else if line == conflict.middle {
         (
-            p.diff_added.word,
+            p.diff_added.head,
             side(t!("git-merge-side-incoming"), &conflict.theirs_label),
         )
     } else {
         // `>>>>>>>`：覆盖标记文字，只绘制一道收尾的细线。
         frame.surface_clipped(band, 0.0, p.editor_bg, band);
         let rule = Rect::new(band.x, (band.y + band.h / 2.0 - 1.0).round(), band.w, 2.0);
-        frame.rect_clipped(rule, 0.0, p.diff_added.word, band);
+        frame.rect_clipped(rule, 0.0, p.diff_added.head, band);
         return;
     };
     frame.rect_clipped(band, 0.0, color, band);
@@ -275,6 +278,7 @@ pub(in crate::view) fn conflict_shade(p: &Palette) -> DiffShade {
     DiffShade {
         line: p.error.alpha(0.12),
         word: p.error.alpha(0.24),
+        head: p.error.alpha(0.24),
         edge: p.error.alpha(0.45),
         mark: p.error,
     }
@@ -323,6 +327,27 @@ fn draw_folded_conflict(
     }
 }
 
+/// 返回三栏合并中悬停部件 `target` 的提示：上一处、下一处冲突带快捷键，追溯一栏的一格是
+/// 那一行的提交。
+pub(in crate::view) fn tooltip(app: &App, target: MergeTarget) -> Option<(Rect, String)> {
+    use crate::layout::with_key;
+    if let MergeTarget::BlameCell(part, line) = target {
+        return app.merge_blame_tip(part, line);
+    }
+    let rect = app.hits.merge.iter().find(|(_, t)| *t == target)?.0;
+    let label = match target {
+        MergeTarget::Previous => with_key(
+            t!("workspace-tip-previous-conflict"),
+            Some(Action::PreviousDifference),
+        ),
+        _ => with_key(
+            t!("workspace-tip-next-conflict"),
+            Some(Action::NextDifference),
+        ),
+    };
+    Some((rect, label))
+}
+
 /// 绘制三栏合并的两侧、连接带、标题行和底部操作栏。
 ///
 /// 两侧随结果一栏滚动，同一高度的行相互对应；结果一栏的一行对应该侧多行时，该侧滚动得更快。
@@ -333,9 +358,13 @@ pub(in crate::view) fn draw_side_panes(app: &mut App, frame: &mut Frame<'_>) {
     let Some(index) = app.editor.active else {
         return;
     };
-    let count = app.conflicts(index).len();
     let Some(mut panes) = app.git.merge.panes.take() else {
         return;
+    };
+    // 审阅的中间是提交里的合并结果，没有冲突标记可数。
+    let count = match panes.kind {
+        PanesKind::Review => 0,
+        PanesKind::Conflict => app.conflicts(index).len(),
     };
     let lh = app.fonts.line_height;
     let text_y = app.layout.text.y;
@@ -369,11 +398,17 @@ pub(in crate::view) fn draw_side_panes(app: &mut App, frame: &mut Frame<'_>) {
             let (start, end) = (aligned[side].side_line(line), aligned[side].side_line(next));
             start as f64 + fraction * (end as f64 - start as f64)
         });
+        let doc = doc.id;
         for side in 0..2 {
+            let part = MergePanes::part_of(side);
+            let blamed = panes.blamed[part];
             draw_side_pane(
                 app,
                 frame,
                 side,
+                doc,
+                part,
+                blamed,
                 &mut panes.sides[side],
                 tops[side],
                 &spans[side],
@@ -392,10 +427,17 @@ pub(in crate::view) fn draw_side_panes(app: &mut App, frame: &mut Frame<'_>) {
 
 /// 绘制三栏合并的一侧及其与结果一栏之间的连接带：`top` 是第一行的行号（可以是小数），`spans` 是
 /// 要连接的各段及其在结果一栏中的上下边。
+///
+/// `part` 是这一侧在三栏里的编号（左 0、右 2），`blamed` 是这一侧的逐行追溯开关；开着时在行号
+/// 栏与连接带之间再画一栏（与并排差异的排法相同）。
+#[allow(clippy::too_many_arguments)]
 fn draw_side_pane(
     app: &mut App,
     frame: &mut Frame<'_>,
     side: usize,
+    doc: winc_editor::DocumentId,
+    part: usize,
+    blamed: bool,
     source: &mut winc_editor::diff_view::DiffSide,
     top: f64,
     spans: &[(&AlignSegment, (f32, f32))],
@@ -414,27 +456,51 @@ fn draw_side_pane(
     let total = source.text.len_lines();
     let gutter_w = pane_gutter_width(app, total);
     // 行号靠近中间一栏：左栏的行号在右侧，右栏的行号在左侧。
-    let (gutter, text) = if side == 0 {
-        let gutter = Rect::new(rect.right() - gutter_w, body.y, gutter_w, body.h);
+    let row_y = |line: usize| body.y + (line as f64 - top) as f32 * lh;
+
+    // 追溯一栏：两侧都放在行号栏与连接带之间（左栏的行号在右侧，追溯一栏再往右；
+    // 右栏的追溯一栏在行号栏左边）。没有打开追溯时宽为 0，下面的排法与原来相同。
+    let blame = blamed
+        .then(|| {
+            let key = crate::app::git::blame::BlameKey::Side(doc, side);
+            app.blame_of_key(key)
+        })
+        .flatten();
+    // 开着时留出追溯一栏，宽度与结果一栏的相同。
+    let blame_w = match blamed {
+        true => crate::app::git::blame::REVIEW_BLAME_W,
+        false => 0.0,
+    };
+    let (blame_col, gutter, text) = if side == 0 {
+        let blame_col = Rect::new(rect.right() - blame_w, body.y, blame_w, body.h);
+        let gutter = Rect::new(blame_col.x - gutter_w, body.y, gutter_w, body.h);
         (
+            blame_col,
             gutter,
             Rect::new(rect.x, body.y, (gutter.x - rect.x).max(0.0), body.h),
         )
     } else {
-        let gutter = Rect::new(rect.x, body.y, gutter_w, body.h);
-        let x = gutter.right();
+        let blame_col = Rect::new(rect.x, body.y, blame_w, body.h);
+        let gutter = Rect::new(blame_col.right(), body.y, gutter_w, body.h);
         (
+            blame_col,
             gutter,
-            Rect::new(x, body.y, (rect.right() - x).max(0.0), body.h),
+            Rect::new(
+                gutter.right(),
+                body.y,
+                (rect.right() - gutter.right()).max(0.0),
+                body.h,
+            ),
         )
     };
-    let row_y = |line: usize| body.y + (line as f64 - top) as f32 * lh;
 
     // 各段的底色和连接带：左栏的连接带从该侧连接到结果，右栏的连接带从结果连接到该侧。
+    // 「两侧都改过」的段是审阅出来的冲突解决结果，与冲突本身同样用醒目的颜色。
     for (segment, file) in spans {
-        let shade = match segment.conflict {
-            Some(_) => conflict_shade(p),
-            None => merged_shade(p, segment),
+        let shade = if segment.conflict.is_some() || segment.resolved {
+            conflict_shade(p)
+        } else {
+            merged_shade(p, segment)
         };
         let this = (row_y(segment.side.start), row_y(segment.side.end));
         if segment.side.is_empty() {
@@ -466,7 +532,11 @@ fn draw_side_pane(
     let visible = (body.h / lh).ceil() as usize + 1;
     let (mut chars, mut tokens) = (Vec::with_capacity(128), Vec::with_capacity(16));
     let tab_width = app.editor.tab_width;
-    for line in first..(first + visible).min(total) {
+    let end = (first + visible).min(total);
+    if first < end {
+        app.caches.highlight_pending |= !source.highlighter.prepare(&source.text, end - 1);
+    }
+    for line in first..end {
         let band = Rect::new(rect.x, row_y(line), rect.w, lh);
         let baseline = baseline_in(band, ascent, descent);
         let number = (line + 1).to_string();
@@ -479,18 +549,7 @@ fn draw_side_pane(
             gutter,
         );
         crate::view::diff::line_chars(source, line, &mut chars);
-        let state =
-            source
-                .highlighter
-                .state_at(&source.text, line, crate::view::editor::HIGHLIGHT_BUDGET);
-        app.caches.highlight_pending |= state.is_none();
-        tokens.clear();
-        let _ = winc_syntax::highlight_line(
-            source.highlighter.language(),
-            &chars,
-            state.unwrap_or_default(),
-            &mut tokens,
-        );
+        source.highlighter.tokens(&source.text, line, &mut tokens);
         crate::view::editor::draw_glyphs(
             app,
             frame,
@@ -501,6 +560,31 @@ fn draw_side_pane(
             tab_width,
             text,
         );
+    }
+
+    // 逐行追溯一栏：色条按提交新旧深浅，每行写日期和作者，画法与编辑区相同。
+    if let Some(blame) = &blame {
+        let ages = blame_ages(blame);
+        let hover = match app.pointer.hover {
+            Hover::Merge(MergeTarget::BlameCell(at, line)) if at == part => {
+                blame.lines.get(line).copied()
+            }
+            _ => None,
+        };
+        for line in first..(first + visible).min(total) {
+            let y = row_y(line);
+            let label = Some((y, line.checked_sub(1)));
+            draw_blame_cell(
+                app,
+                frame,
+                (blame, ages, hover),
+                line,
+                blame_col,
+                (y, lh, label),
+            );
+            let cell = Rect::new(blame_col.x, y, blame_col.w, lh).intersect(body);
+            hits.push((cell, MergeTarget::BlameCell(part, line)));
+        }
     }
 
     // 连接带上的采用按钮，与该侧冲突的第一行同高。
@@ -526,8 +610,7 @@ fn draw_side_pane(
         } else {
             icons::line_replace_back(frame, c, hover, p.accent, clip);
         }
-        let rect = Rect::new(c.0 - 10.0, c.1 - 10.0, 20.0, 20.0).intersect(clip);
-        hits.push((rect, target));
+        hits.push((icons::line_button_rect(c).intersect(clip), target));
     }
 
     // 文字和行号之间的分隔线。
@@ -563,6 +646,7 @@ fn draw_merge_chrome(
         p.separator,
     );
 
+    let review = panes.kind == PanesKind::Review;
     // 两侧的标题与代码左对齐，标题前的锁图标表示只读。
     let code_x = [
         left.x + PANE_PAD,
@@ -577,11 +661,17 @@ fn draw_merge_chrome(
         ui_text(frame, app, title_x, whole, &title, p.text, whole);
     }
 
-    // 结果一栏：标题、剩余冲突数、上一处、下一处。
+    // 结果一栏：标题、剩余冲突数、上一处、下一处。审阅时只有标题。
     let result = app.layout.editor;
     let bar = Rect::new(result.x, whole.y, result.w, whole.h);
-    let title = t!("git-merge-side-result");
+    let title = match review {
+        true => t!("git-merge-review-result"),
+        false => t!("git-merge-side-result"),
+    };
     ui_text(frame, app, app.layout.text.x, bar, title, p.text, bar);
+    if review {
+        return;
+    }
     let mut x = bar.right() - 8.0;
     for (target, direction) in [
         (MergeTarget::Next, icons::Direction::Down),

@@ -123,6 +123,12 @@ pub trait Lines {
     /// 文本以换行符结尾时，末尾多出一个空行，光标可以停在该行。
     fn line_count(&self) -> usize;
 
+    /// 返回第 `line` 行末尾的字节偏移（含换行符）。按需读取的文本返回 `None`。
+    fn line_byte_end(&self, line: usize) -> Option<usize> {
+        let _ = line;
+        None
+    }
+
     /// 返回第 `line` 行行首的位置；`line` 超过最后一行时按最后一行计算。
     fn line_start(&self, line: usize) -> usize;
 
@@ -233,6 +239,15 @@ pub trait Lines {
         (line, col)
     }
 
+    /// 返回位置范围 `range` 跨过的行数，用于状态栏显示选中了几行。
+    ///
+    /// 止于行首的范围不计入那一行：选中几个整行时，选区停在下一行的行首。空范围算一行。
+    fn lines_spanned(&self, range: Range<usize>) -> usize {
+        let first = self.line_of(range.start.min(self.end_pos()));
+        let (last, col) = self.pos_to_line_col(range.end);
+        last.saturating_sub(first) + usize::from(col > 0 || last <= first)
+    }
+
     /// 把（行号，列号）转换为位置；行号超过末行时取末行，列号超过行长时取行末。
     fn line_col_to_pos(&self, line: usize, col: usize) -> usize {
         let line = line.min(self.line_count() - 1);
@@ -264,6 +279,10 @@ pub trait EditBuffer {
 }
 
 impl Lines for Rope {
+    fn line_byte_end(&self, line: usize) -> Option<usize> {
+        Some(self.line_to_byte(line.saturating_add(1).min(self.len_lines())))
+    }
+
     fn line_count(&self) -> usize {
         self.len_lines()
     }
@@ -308,14 +327,16 @@ impl Lines for Rope {
         let mut start = self.line_start(from);
 
         for (index, line) in self.lines_at(from).enumerate() {
-            text.clear();
-            push_prefix(
-                &mut text,
-                line.slice(..line.len_chars() - ending_of(line)),
-                max_bytes,
-            );
+            let content = line.slice(..line.len_chars() - ending_of(line));
+            let content = if let Some(short) = content.as_str().filter(|s| s.len() <= max_bytes) {
+                short
+            } else {
+                text.clear();
+                push_prefix(&mut text, content, max_bytes);
+                &text
+            };
 
-            if f(from + index, start, &text).is_break() {
+            if f(from + index, start, content).is_break() {
                 return Some(from + index);
             }
 

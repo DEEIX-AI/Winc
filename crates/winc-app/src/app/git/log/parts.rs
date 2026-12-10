@@ -50,8 +50,9 @@ pub(crate) fn details_top(line_height: f32) -> f32 {
 /// 左侧分支面板的默认宽度（逻辑像素）：小号字约 24 个字符，常见的分支名（含远程名）写得下，
 /// 更长的截短，可拖动右边缘加宽。
 pub(crate) const BRANCHES_W: f32 = 200.0;
-/// 拖动后分支面板的最小、最大宽度（逻辑像素）。
-const BRANCHES_RANGE: (f32, f32) = (140.0, 480.0);
+/// 分支面板的最小宽度（逻辑像素）。没有固定的上限：长分支名可以一直拖宽，直到提交列表和详情
+/// 只剩各自的最小宽度（见 [`log_parts`]）。
+const BRANCHES_MIN: f32 = 140.0;
 
 /// 日志标签的几何。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -200,15 +201,18 @@ pub(crate) fn log_parts(
 ) -> LogParts {
     let header = Rect::new(editor.x, editor.y, editor.w, LOG_HEADER);
     let body_h = (editor.h - LOG_HEADER).max(0.0);
-    let (min, max) = BRANCHES_RANGE;
     let details_need = if details_shown > 0.0 {
         DETAILS_MIN
     } else {
         0.0
     };
-    let width =
-        (branches_w.unwrap_or(BRANCHES_W).clamp(min, max)).min(editor.w - LIST_MIN - details_need);
-    let branches_w = if width >= min { width.round() } else { 0.0 };
+    let width = (branches_w.unwrap_or(BRANCHES_W).max(BRANCHES_MIN))
+        .min(editor.w - LIST_MIN - details_need);
+    let branches_w = if width >= BRANCHES_MIN {
+        width.round()
+    } else {
+        0.0
+    };
     let side = branches_w * branches;
     let branches = Rect::new(editor.x, header.bottom(), side, body_h);
     let editor = Rect::new(editor.x + side, editor.y, editor.w - side, editor.h);

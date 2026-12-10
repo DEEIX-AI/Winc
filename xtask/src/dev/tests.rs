@@ -180,3 +180,54 @@ fn scroll_line_is_written_only_by_the_scroll_module() {
     scan(&src, &src.join("app/scroll"), &mut found);
     assert_eq!(found, Vec::<String>::new());
 }
+
+/// `winc-app` 只在 `set_focus` 中改写 `App` 的焦点 `focus`，其余各处都经它移动焦点。
+#[test]
+fn focus_is_written_only_by_set_focus() {
+    fn scan(dir: &Path, skip: &Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if path.is_dir() {
+                if name != "snapshot" && name != "tests" {
+                    scan(&path, skip, found);
+                }
+            } else if name.ends_with(".rs") && name != "tests.rs" && path != skip {
+                scan_file(&path, found);
+            }
+        }
+    }
+    fn writes(code: &str) -> bool {
+        ["self.focus", "app.focus"].iter().any(|field| {
+            code.match_indices(field).any(|(at, _)| {
+                let before = code[..at].chars().next_back();
+                let after = code[at + field.len()..].trim_start();
+                !before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.')
+                    && after.starts_with('=')
+                    && !after.starts_with("==")
+                    && !after.starts_with("=>")
+            })
+        })
+    }
+    fn scan_file(path: &Path, found: &mut Vec<String>) {
+        let text = std::fs::read_to_string(path).unwrap();
+        for (number, line) in text.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or(line);
+            if writes(code) {
+                found.push(format!("{}:{}", path.display(), number + 1));
+            }
+        }
+    }
+    assert!(writes("self.focus = Focus::Tree;"));
+    assert!(writes("Key::Tab => app.focus = Focus::Editor,"));
+    assert!(!writes("if self.focus == Focus::Tree {"));
+    assert!(!writes("Focus::Tree if self.focus => 1,"));
+    assert!(!writes("self.set_focus(Focus::Tree);"));
+    assert!(!writes("self.dialog.focus = DialogPart::Third;"));
+
+    let src = root().join("crates/winc-app/src");
+    let mut found = Vec::new();
+    scan(&src, &src.join("app/lifecycle/events.rs"), &mut found);
+    assert_eq!(found, Vec::<String>::new());
+}

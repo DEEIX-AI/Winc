@@ -51,6 +51,17 @@ jobs:
           WINC_UPDATE_PRIVATE_KEY: ${{ secrets.WINC_UPDATE_PRIVATE_KEY }}
         run: |
           node release/common/config.mjs --output "$RUNNER_TEMP/build-config.json"
+      # The packages do not carry the remote servers. The build records their sizes and SHA-256
+      # (WINC_REMOTE_SERVERS), and the app downloads the one an SSH host needs; the remote-servers
+      # and windows-servers jobs build them once, and the server-assets job publishes them.
+      - name: Download remote servers
+        uses: actions/download-artifact@v8
+        with:
+          pattern: remote-servers*
+          merge-multiple: true
+          path: target/remote-server
+      - name: Record remote servers
+        run: node release/common/servers.mjs manifest --dir target/remote-server
       # Compiled against the oldest supported glibc (release/linux/baseline.env), not the runner's.
       - name: Compile
         run: |
@@ -58,18 +69,6 @@ jobs:
           bash release/linux/baseline.sh cargo xtask icons "target/$TARGET/release/bundle/icons"
       - name: Verify glibc baseline
         run: bash release/linux/verify-baseline.sh "target/$TARGET/release/winc" "target/$TARGET/release/winc-pty"
-      # The remote servers for every host system ship in every package. The remote-servers and
-      # windows-servers jobs build them once: the macOS ones need Apple's SDK, the Windows ones
-      # need MSVC, and a runner for one platform cannot build the others'.
-      - name: Download remote servers
-        uses: actions/download-artifact@v8
-        with:
-          pattern: remote-servers*
-          merge-multiple: true
-          path: target/remote-server
-      # Artifacts do not keep file modes, and some packages copy the servers as they are.
-      - name: Restore executable bits
-        run: chmod +x target/remote-server/winc-server-*
       - name: Bundle and verify Arch package
         run: bash release/linux/arch/package.sh "$TARGET"
       - name: Bundle and verify RPM package
@@ -102,12 +101,10 @@ jobs:
           trap 'rm -rf "$workdir"' EXIT
           (cd "$workdir" && "$GITHUB_WORKSPACE/${images[0]}" --appimage-extract >/dev/null 2>&1)
           test -d "$workdir/squashfs-root/usr/lib"
-          test -f "$workdir/squashfs-root/usr/lib/winc/winc-server-Linux-x86_64"
-          test -f "$workdir/squashfs-root/usr/lib/winc/winc-server-Linux-aarch64"
-          test -f "$workdir/squashfs-root/usr/lib/winc/winc-server-Darwin-arm64"
-          test -f "$workdir/squashfs-root/usr/lib/winc/winc-server-Darwin-x86_64"
-          test -f "$workdir/squashfs-root/usr/lib/winc/winc-server-Windows-x86_64"
-          test -f "$workdir/squashfs-root/usr/lib/winc/winc-server-Windows-aarch64"
+          # The remote servers are downloaded when a host needs one; the app records them.
+          test ! -e "$workdir/squashfs-root/usr/lib/winc"
+          LC_ALL=C grep -aqE 'Linux-x86_64:[0-9]+:[0-9a-f]{64}' \
+            "$workdir/squashfs-root/usr/bin/winc"
           if find "$workdir/squashfs-root/usr/lib" -name 'libwayland*' -print -quit | grep -q .; then
             echo "::error::AppImage still bundles Wayland libraries"
             exit 1
@@ -118,12 +115,11 @@ jobs:
           dpkg-deb --contents target/"$TARGET"/release/bundle/deb/*.deb | tee "$RUNNER_TEMP/deb-contents"
           grep -q ./usr/bin/winc-pty "$RUNNER_TEMP/deb-contents"
           grep -q ./usr/bin/winc "$RUNNER_TEMP/deb-contents"
-          grep -q ./usr/lib/winc/winc-server-Linux-x86_64 "$RUNNER_TEMP/deb-contents"
-          grep -q ./usr/lib/winc/winc-server-Linux-aarch64 "$RUNNER_TEMP/deb-contents"
-          grep -q ./usr/lib/winc/winc-server-Darwin-arm64 "$RUNNER_TEMP/deb-contents"
-          grep -q ./usr/lib/winc/winc-server-Darwin-x86_64 "$RUNNER_TEMP/deb-contents"
-          grep -q ./usr/lib/winc/winc-server-Windows-x86_64 "$RUNNER_TEMP/deb-contents"
-          grep -q ./usr/lib/winc/winc-server-Windows-aarch64 "$RUNNER_TEMP/deb-contents"
+          # The remote servers are downloaded when a host needs one, as in the AppImage.
+          if grep -q ./usr/lib/winc "$RUNNER_TEMP/deb-contents"; then
+            echo "::error::Debian package still bundles the remote servers"
+            exit 1
+          fi
       - name: Stage release assets
         run: |
           node release/common/collect-assets.mjs --platform "$PLATFORM" \

@@ -31,7 +31,25 @@ pub(super) fn foldable_lines(
     let (x, y) = app.mouse_position();
     let tab_width = app.editor.tab_width;
     [LEFT, RIGHT].map(|side| {
-        if !parts.panes[side].gutter.contains(x, y) {
+        let pane = parts.panes[side];
+        let margin = if view.is_unified() {
+            pane.gutter
+        } else if side == LEFT {
+            Rect::new(
+                pane.text.right(),
+                pane.gutter.y,
+                (pane.gutter.right() - pane.text.right()).max(0.0),
+                pane.gutter.h,
+            )
+        } else {
+            Rect::new(
+                pane.gutter.x,
+                pane.gutter.y,
+                (pane.text.x - pane.gutter.x).max(0.0),
+                pane.gutter.h,
+            )
+        };
+        if !margin.contains(x, y) {
             return Vec::new();
         }
         let mut lines: Vec<usize> = (drawn.iter())
@@ -60,10 +78,16 @@ pub(super) fn draw_arrow(
     }
     let lh = app.fonts.line_height;
     let pad = crate::app::diff::DIFF_GUTTER_PAD;
-    let x = if side == LEFT {
-        pane.gutter.x
+    let x = if view.is_unified() {
+        if side == LEFT {
+            pane.gutter.x
+        } else {
+            pane.gutter.right() - pad
+        }
+    } else if side == LEFT {
+        pane.text.right()
     } else {
-        pane.gutter.right() - pad
+        pane.text.x - pad
     };
     let target = DiffTarget::CodeFold(side, line);
     let mark = Rect::new(x, y, pad, lh);
@@ -79,7 +103,7 @@ pub(super) fn draw_arrow(
         std::f32::consts::FRAC_PI_2
     };
     let center = (mark.x + mark.w / 2.0, y + lh / 2.0);
-    icons::chevron_turned(frame, center, 5.0, angle, color, pane.gutter);
+    icons::chevron_turned(frame, center, 5.0, angle, color, body);
     hits.push((mark.intersect(body), target));
 }
 

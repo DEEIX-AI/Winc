@@ -15,10 +15,11 @@ mod version;
 
 pub use config::{
     AiProtocol, AutoPair, AutoPairs, AutoSave, BackgroundFit, Backup, BracketGuides, Config,
-    CursorStyle, FolderDrop, Imported, LogPlacement, OptionAsMeta, PullMode, RenderWhitespace,
-    Saved, SearchStyle, SmoothCaret, TerminalRightClick, TextWidth, ThemeChoice, TreeSortOrder,
+    CursorStyle, FolderDrop, ForwardPort, Imported, LogPlacement, LspServer, NO_TOOL, OptionAsMeta,
+    OutlinePosition, PullMode, RemoteHost, RenderWhitespace, Saved, SearchStyle, SmoothCaret,
+    SplitPosition, StartupView, TerminalRightClick, TextWidth, ThemeChoice, TreeSortOrder,
     VimClipboard, VimMapMode, VimMapping, WorktreeOpen, config_path, export_config, import_config,
-    project_config_path, themes_dir,
+    project_config_path, set_settings_sections, themes_dir,
 };
 pub use font::{FontRequest, font_list, resolve_font, resolve_font_list};
 pub use json::Json;
@@ -32,9 +33,9 @@ pub use run::{
 };
 pub use state::writer as state_writer;
 pub use state::{
-    BADGE_COLORS, FilePlace, MAX_COMMIT_MESSAGES, MAX_PLACES, MAX_RECENT, MAX_RECENT_FILES,
-    MAX_SESSIONS, PaneNode, RECENT_IN_MENU, Session, SessionPane, SessionPanes,
-    SessionRepositories, State, Tab, TerminalEditor, TerminalGroup, TerminalSession, WindowFrame,
-    state_path,
+    AuxKind, AuxPanel, AuxSearch, AuxSession, BADGE_COLORS, FilePlace, MAX_COMMIT_MESSAGES,
+    MAX_PLACES, MAX_RECENT, MAX_RECENT_FILES, MAX_SESSIONS, PaneNode, RECENT_IN_MENU, Session,
+    SessionPane, SessionPanes, SessionRepositories, State, Tab, TerminalEditor, TerminalGroup,
+    TerminalSession, WindowFrame, state_path, terminal_outputs_dir,
 };
 pub use version::compare_versions;

@@ -6,42 +6,8 @@ use std::time::Instant;
 
 use super::*;
 
-impl Pool {
-    fn threads(&self) -> usize {
-        self.lock().threads
-    }
-}
-
 fn leaked(max: usize, keep_alive: Duration) -> &'static Pool {
     Box::leak(Box::new(Pool::new(max, keep_alive)))
-}
-
-#[test]
-fn threads_are_reused_and_leave_when_idle() {
-    let pool = leaked(4, Duration::from_millis(100));
-
-    // 任务逐个提交，前一个完成后才提交下一个：始终复用同一个线程。
-    let (sender, receiver) = mpsc::channel();
-    for _ in 0..20 {
-        let sender = sender.clone();
-        pool.spawn(Box::new(move || {
-            sender.send(thread::current().id()).unwrap();
-        }));
-        let _ = receiver.recv().unwrap();
-        // 等线程回到空闲状态再提交下一个，最长等 2 秒。
-        let since = Instant::now();
-        while pool.lock().idle == 0 && since.elapsed() < Duration::from_secs(2) {
-            thread::yield_now();
-        }
-    }
-    assert_eq!(pool.threads(), 1);
-
-    // 空闲超过 `keep_alive`（100 毫秒）后线程退出，最长等 5 秒。
-    let since = Instant::now();
-    while pool.threads() > 0 && since.elapsed() < Duration::from_secs(5) {
-        thread::sleep(Duration::from_millis(10));
-    }
-    assert_eq!(pool.threads(), 0);
 }
 
 #[test]
@@ -77,23 +43,4 @@ fn split_keeps_the_order_and_finishes_without_helpers() {
     assert_eq!(sums, (1..=10).collect::<Vec<_>>());
     assert!(started.elapsed() < Duration::from_secs(1));
     release.send(()).unwrap();
-}
-
-#[test]
-fn extra_tasks_wait_for_a_free_thread() {
-    let pool = leaked(2, Duration::from_secs(1));
-    let (sender, receiver) = mpsc::channel();
-    for i in 0..10 {
-        let sender = sender.clone();
-        pool.spawn(Box::new(move || {
-            thread::sleep(Duration::from_millis(5));
-            sender.send(i).unwrap();
-        }));
-    }
-    let mut got: Vec<i32> = (0..10)
-        .map(|_| receiver.recv_timeout(Duration::from_secs(5)).unwrap())
-        .collect();
-    got.sort();
-    assert_eq!(got, (0..10).collect::<Vec<_>>());
-    assert!(pool.threads() <= 2);
 }

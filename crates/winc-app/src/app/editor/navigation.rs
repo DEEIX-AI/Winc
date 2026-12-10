@@ -202,7 +202,7 @@ impl App {
         if self.editor.active().is_none() {
             return false;
         }
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
 
         // 标签还没读（刚重新打开、恢复现场后没去过）时，读好再放回光标（`loading.rs`）。
         let (line, col) = (spot.line, spot.col);

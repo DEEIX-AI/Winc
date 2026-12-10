@@ -16,8 +16,7 @@ use super::definition::{Finder, is_text};
 use super::symbols::{self, SymbolKind};
 use crate::editing::scopes::FoldRange;
 
-/// 返回 `text` 中各位置（行号，列号，均从 0 起，列是字符偏移）所在 token 的类别；位置不在任何
-/// token 中时为 `None`。
+/// 返回各位置所在的词法类别。正则按字符串计，行号与字符列从 0 起。
 ///
 /// 按 `language` 从文本开头推算各行的行首状态，跨行的块注释和字符串同样识别；`positions` 不必
 /// 有序。
@@ -31,8 +30,10 @@ pub(crate) fn token_kinds(
     let mut kinds = vec![None; positions.len()];
     let mut highlighter = Highlighter::new(language);
     let mut tokens: Vec<Token> = Vec::new();
-    let mut chars: Vec<char> = Vec::new();
     let mut lexed = None;
+    if let Some(&i) = order.last() {
+        highlighter.prepare_exact_range(text, 0..positions[i].0.saturating_add(1));
+    }
 
     for i in order {
         let (line, col) = positions[i];
@@ -40,12 +41,7 @@ pub(crate) fn token_kinds(
             continue;
         }
         if lexed != Some(line) {
-            let Some(state) = highlighter.state_at(text, line, usize::MAX) else {
-                continue;
-            };
-            chars.clear();
-            chars.extend(text.line(line).chars().filter(|&c| c != '\n' && c != '\r'));
-            winc_syntax::highlight_line(language, &chars, state, &mut tokens);
+            highlighter.code_tokens(text, line, &mut tokens);
             lexed = Some(line);
         }
         kinds[i] = tokens
@@ -139,7 +135,7 @@ impl Filter {
     /// 局部变量；尚未剔除注释、字符串和定义，交给 [`Filter::usages`] 判断。
     pub fn occurrences(&self, text: &Rope) -> Vec<(usize, usize)> {
         let mut found = Vec::new();
-        let mut chars: Vec<char> = Vec::new();
+        let mut chars = Vec::new();
         let first = self.name[0];
         for (line, slice) in text.lines().enumerate() {
             chars.clear();

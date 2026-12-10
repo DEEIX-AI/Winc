@@ -1,6 +1,7 @@
 //! 输入框：找出有焦点的单行输入框，编辑、复制和剪切其中的文字。
 
 use super::*;
+use crate::keymap::Action;
 
 impl App {
     /// 返回 `Focus::Prompt` 对应的输入框：文件树中正在输入名字的那一行，或跳转条；都没有时
@@ -11,6 +12,34 @@ impl App {
         }
 
         self.bars.goto_input.as_mut()
+    }
+
+    /// 焦点在输入框中时，由输入框执行编辑命令 `action`，返回是否已处理。
+    ///
+    /// 从菜单栏选取命令与按快捷键的目标相同。终端的输入框沿用终端键位，复制、粘贴键对应终端的
+    /// 复制、粘贴命令。
+    pub(super) fn run_field_action(&mut self, action: Action) -> bool {
+        use Action::*;
+
+        let edits = matches!(
+            action,
+            Copy | Cut | Paste | TerminalCopy | TerminalPaste | SelectAll | Undo | Redo
+        );
+        if !edits || self.focused_field().is_none() {
+            return false;
+        }
+        match action {
+            Copy | TerminalCopy => self.copy_field(false),
+            Cut => self.copy_field(true),
+            Paste | TerminalPaste => self.paste(),
+            SelectAll => self.edit_field(|field| {
+                field.select_all();
+                false
+            }),
+            Undo => self.edit_field(TextField::undo),
+            _ => self.edit_field(TextField::redo),
+        }
+        true
     }
 
     /// 返回当前持有焦点的输入框；焦点不在输入框上时返回 `None`。
@@ -31,6 +60,7 @@ impl App {
             Focus::KeySearch => Some(&mut self.settings.keys_query),
             Focus::SettingsSearch => Some(&mut self.settings.search),
             Focus::LogFilter => Some(&mut self.git.log.filter),
+            Focus::TreeFilter => self.panels.tree.filter.as_mut(),
             Focus::LogBranchSearch => Some(&mut self.git.log.branch_filter),
             Focus::Dialog => self.overlays.form_dialog.as_mut().map(|d| match d.focus {
                 crate::layout::DialogPart::Second => &mut d.second,
@@ -81,6 +111,7 @@ impl App {
                 }
                 Focus::Setting => self.settings_live_font(),
                 Focus::LogFilter => self.log_filter_changed(),
+                Focus::TreeFilter => self.tree_filter_changed(),
                 Focus::LogBranchSearch => self.log_branch_search_changed(),
                 Focus::TerminalFind => self.terminal_find_changed(),
                 Focus::SettingsSearch => self.settings_search_changed(),

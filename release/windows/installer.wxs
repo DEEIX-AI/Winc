@@ -6,22 +6,22 @@
      list the same as ForEachFileType in installer.nsi. The types are grouped by the document
      icon they show (release/windows/icons); FileTypes is all of them.
      Registry keys ignore case; upper case gives the "JSON File" name the shell shows for a type. -->
-<?define MarkdownTypes = MARKDOWN;MD;MDOWN;MKD;MKDN?>
+<?define MarkdownTypes = MARKDOWN;MD;MDOWN;MDX;MKD;MKDN?>
 <?define JsonTypes = GEOJSON;JSON;JSON5;JSONC;JSONL;NDJSON;WEBMANIFEST?>
-<?define ConfigTypes = CFG;CONF;DESKTOP;DOCKERFILE;ENV;INF;INI;PROPERTIES;SERVICE;TOML;YAML;YML?>
-<?define MarkupTypes = ASTRO;ATOM;AXAML;CLS;CSPROJ;DTX;FSPROJ;HTM;HTML;KML;LIQUID;LTX;NJK;NUNJUCKS;NUSPEC;PLIST;PROPS;RESX;RSS;STORYBOARD;STY;SVELTE;SVG;TARGETS;TEX;VBPROJ;VCXPROJ;VUE;WSDL;WXML;XAML;XCSCHEME;XHTML;XIB;XML;XSD;XSL;XSLT?>
+<?define ConfigTypes = CFG;CONF;DESKTOP;DOCKERFILE;ENV;GODOT;INF;INI;NGINX;PROPERTIES;SERVICE;TOML;TRES;TSCN;YAML;YML?>
+<?define MarkupTypes = ASTRO;ATOM;AXAML;BIB;CLS;CSPROJ;DTX;FSPROJ;HAML;HTM;HTML;J2;JINJA;JINJA2;KML;LIQUID;LTX;NJK;NUNJUCKS;NUSPEC;PLIST;PROPS;RESX;RSS;STORYBOARD;STY;SVELTE;SVG;TARGETS;TEX;TEXTILE;VBPROJ;VCXPROJ;VUE;WSDL;WXML;XAML;XCSCHEME;XHTML;XIB;XML;XSD;XSL;XSLT?>
 <?define StyleTypes = CSS;LESS;SASS;SCSS;WXSS?>
-<?define ScriptTypes = ASH;BASH;FISH;KSH;MAK;MK;PS1;PSD1;PSM1;SH;ZSH?>
+<?define ScriptTypes = ASH;BASH;FISH;JUST;KSH;MAK;MK;NU;PS1;PSD1;PSM1;SH;VIM;ZSH?>
 <?define TableTypes = CSV;TAB;TSV?>
-<?define TextTypes = DIFF;EPUB;LOG;PATCH;PDF;TXT?>
+<?define TextTypes = DIFF;EPUB;LOG;PATCH;PDF;RST;TXT?>
 <?define JavascriptTypes = CJS;JS;JSX;MJS?>
 <?define TypescriptTypes = CTS;MTS;TS;TSX?>
-<?define PythonTypes = BZL;PY;PYI;STAR?>
+<?define PythonTypes = BAZEL;BZL;PXD;PY;PYI;PYX;STAR?>
 <?define RustTypes = RS?>
 <?define GoTypes = GO?>
 <?define CTypes = C;CC;CPP;CPPM;CU;CUH;CXX;H;HH;HPP;HXX;INL;INO;IPP;IXX;TPP?>
 <?define ProjectTypes = CODE-WORKSPACE;IPR;SUBLIME-PROJECT;WINC-PROJECT?>
-<?define CodeTypes = ASD;BB;CL;CLJ;CLJC;CLJS;CMAKE;CS;CSX;DART;EDN;ERL;ESCRIPT;ETS;EX;EXS;FS;FSI;FSX;GEMSPEC;GQL;GRADLE;GRAPHQL;GRAPHQLS;GROOVY;HCL;HRL;HS;HSC;HTTP;JAI;JAVA;JBUILDER;JL;KT;KTS;LISP;LSP;LUA;LUAU;M;ML;MLI;MLL;MLY;MM;NIX;NOMAD;PHP;PHP3;PHP4;PHP5;PHP8;PHPS;PHTML;PL;PM;POD;PODSPEC;PROTO;PSGI;R;RAKE;RB;RBI;REST;ROCKSPEC;RPROFILE;SC;SCALA;SQL;SWIFT;T;TF;TFTEST;TFVARS;TYP;WXS;ZIG;ZON?>
+<?define CodeTypes = ASD;ASM;BB;CJ;CL;CLJ;CLJC;CLJS;CMAKE;COMP;CS;CSX;D;DART;DI;DTS;DTSI;EDN;EL;ERL;ESCRIPT;ETS;EX;EXS;FRAG;FS;FSI;FSX;FX;FXH;GD;GEMSPEC;GEOM;GLSL;GQL;GRADLE;GRAPHQL;GRAPHQLS;GROOVY;HCL;HLSL;HLSLI;HRL;HS;HSC;HTTP;JAI;JAVA;JBUILDER;JL;KT;KTS;LISP;LSP;LUA;LUAU;M;MERMAID;ML;MLI;MLL;MLY;MM;MMD;NASM;NIX;NOMAD;PHP;PHP3;PHP4;PHP5;PHP8;PHPS;PHTML;PL;PM;POD;PODSPEC;PRISMA;PROTO;PSGI;R;RAKE;RB;RBI;REST;ROCKSPEC;RPROFILE;S;SBT;SC;SCALA;SOL;SQL;SV;SVH;SWIFT;T;TCL;TESC;TESE;TF;TFTEST;TFVARS;TYP;V;VERT;VH;WGSL;WXS;ZIG;ZON?>
 <?define IconNames = markdown;json;config;markup;style;script;table;text;javascript;typescript;python;rust;go;c;code;project;file?>
 <?define FileTypes = $(var.MarkdownTypes);$(var.JsonTypes);$(var.ConfigTypes);$(var.MarkupTypes);$(var.StyleTypes);$(var.ScriptTypes);$(var.TableTypes);$(var.TextTypes);$(var.JavascriptTypes);$(var.TypescriptTypes);$(var.PythonTypes);$(var.RustTypes);$(var.GoTypes);$(var.CTypes);$(var.CodeTypes);$(var.ProjectTypes)?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
@@ -55,24 +55,6 @@
           <Component Id="WslWatcher" Guid="*" Win64="yes">
             <File Id="WincWatch" Source="$(var.Source)\winc-watch" KeyPath="yes"/>
           </Component>
-          <Component Id="RemoteServerX64" Guid="*" Win64="yes">
-            <File Id="WincServerX64" Source="$(var.Source)\winc-server-Linux-x86_64" KeyPath="yes"/>
-          </Component>
-          <Component Id="RemoteServerArm64" Guid="*" Win64="yes">
-            <File Id="WincServerArm64" Source="$(var.Source)\winc-server-Linux-aarch64" KeyPath="yes"/>
-          </Component>
-          <Component Id="RemoteServerDarwinArm64" Guid="*" Win64="yes">
-            <File Id="WincServerDarwinArm64" Source="$(var.Source)\winc-server-Darwin-arm64" KeyPath="yes"/>
-          </Component>
-          <Component Id="RemoteServerDarwinX64" Guid="*" Win64="yes">
-            <File Id="WincServerDarwinX64" Source="$(var.Source)\winc-server-Darwin-x86_64" KeyPath="yes"/>
-          </Component>
-          <Component Id="RemoteServerWindowsX64" Guid="*" Win64="yes">
-            <File Id="WincServerWindowsX64" Source="$(var.Source)\winc-server-Windows-x86_64" KeyPath="yes"/>
-          </Component>
-          <Component Id="RemoteServerWindowsArm64" Guid="*" Win64="yes">
-            <File Id="WincServerWindowsArm64" Source="$(var.Source)\winc-server-Windows-aarch64" KeyPath="yes"/>
-          </Component>
           <Component Id="InstallationKind" Guid="*" Win64="yes">
             <File Source="$(var.Source)\msi\winc-installation" KeyPath="yes"/>
           </Component>
@@ -80,7 +62,9 @@
             <RegistryValue Root="HKLM" Key="Software\Classes\Applications\winc.exe" Name="FriendlyAppName" Value="Winc" Type="string" KeyPath="yes"/>
             <!-- .winc-project is Winc's own project file: the extension opens with winc by default. -->
             <RegistryValue Root="HKLM" Key="Software\Classes\.winc-project" Value="winc.WINC-PROJECT" Type="string"/>
-            <RegistryValue Root="HKLM" Key="Software\Classes\Applications\winc.exe\DefaultIcon" Value="[#WincExe],0" Type="string"/>
+            <!-- Files opened with winc through "Open with" show this plain document icon, not the
+                 program icon. -->
+            <RegistryValue Root="HKLM" Key="Software\Classes\Applications\winc.exe\DefaultIcon" Value="[#Icon_file]" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\Applications\winc.exe\shell\open\command" Value="&quot;[#WincExe]&quot; &quot;%1&quot;" Type="string"/>
             <!-- The shell reads only the value names of SupportedTypes. An empty value means Null to
                  Windows Installer, so these hold a placeholder. The winc.<type> ProgID is not listed
@@ -251,7 +235,6 @@
       <ComponentRef Id="ConptyLibrary"/><ComponentRef Id="ConsoleHost"/>
       <ComponentRef Id="FileAssociations"/><ComponentRef Id="UrlScheme"/><ComponentRef Id="AppPath"/>
       <ComponentRef Id="CommandLine"/><ComponentRef Id="CommandLineCmd"/><ComponentRef Id="WslWatcher"/>
-      <ComponentRef Id="RemoteServerX64"/><ComponentRef Id="RemoteServerArm64"/><ComponentRef Id="RemoteServerDarwinArm64"/><ComponentRef Id="RemoteServerDarwinX64"/><ComponentRef Id="RemoteServerWindowsX64"/><ComponentRef Id="RemoteServerWindowsArm64"/>
       <ComponentRef Id="License"/><ComponentRef Id="Notice"/><ComponentRef Id="StartMenu"/>
       <ComponentRef Id="Icon_markdown"/><ComponentRef Id="Icon_json"/><ComponentRef Id="Icon_config"/><ComponentRef Id="Icon_markup"/><ComponentRef Id="Icon_style"/><ComponentRef Id="Icon_script"/><ComponentRef Id="Icon_table"/><ComponentRef Id="Icon_text"/><ComponentRef Id="Icon_javascript"/><ComponentRef Id="Icon_typescript"/><ComponentRef Id="Icon_python"/><ComponentRef Id="Icon_rust"/><ComponentRef Id="Icon_go"/><ComponentRef Id="Icon_c"/><ComponentRef Id="Icon_code"/><ComponentRef Id="Icon_project"/><ComponentRef Id="Icon_file"/>
     </Feature>

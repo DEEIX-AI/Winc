@@ -47,10 +47,13 @@ pub fn is_delimiter(line: &str) -> bool {
         })
 }
 
-/// 依次返回 `line` 中各单元格两个 `|` 之间的范围（字节偏移），不分配内存。
+/// 依次返回 `line` 中各单元格两个 `|` 之间的范围（字节偏移）。
 ///
-/// 开头没有 `|` 时第一格从左侧空白之后起，末尾没有 `|` 时最后一格到右侧空白之前止。
+/// 开头没有 `|` 时第一格从左侧空白之后起，末尾没有 `|` 时最后一格到右侧空白之前止。行内公式
+/// 中的 `|` 不分隔单元格（见 [`super::table_math`]）。
 fn segments(line: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+    let formulas = super::table_math::formulas(line);
+    let mut math = formulas.into_iter().peekable();
     let bytes = line.as_bytes();
     let lead = line.len() - line.trim_start().len();
     let trail = line.trim_end().len();
@@ -62,7 +65,8 @@ fn segments(line: &str) -> impl Iterator<Item = Range<usize>> + '_ {
         let from = start?;
         while let Some(&b) = bytes.get(at) {
             at += 1;
-            if b == b'|' && !escaped {
+            while math.next_if(|r| r.end < at).is_some() {}
+            if b == b'|' && !escaped && !math.peek().is_some_and(|r| r.contains(&(at - 1))) {
                 (start, piped) = (Some(at), true);
                 return Some(from..at - 1);
             }

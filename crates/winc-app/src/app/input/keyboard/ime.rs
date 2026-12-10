@@ -12,7 +12,7 @@ impl App {
     /// 所在的编辑区或输入框。
     pub(in crate::app) fn on_ime(&mut self, ime: Ime) {
         if matches!(ime, Ime::Preedit(..) | Ime::Commit(_)) {
-            self.dismiss_lsp_tooltip();
+            self.dismiss_hover_card();
             self.dismiss_lsp_hover();
         }
         // 输入法每次启用时清除此前告知的候选窗位置（Wayland 上窗口获得键盘焦点即重新启用），
@@ -89,9 +89,11 @@ impl App {
     /// 焦点所在的位置是否可以输入文字：输入框、未结束的终端，或者可以编辑文字的文档（含光标
     /// 位于差异中）。输入法只在这些位置生效。
     ///
-    /// Vim 模式下只有插入模式可以输入文字：其余模式停用输入法，按键以字符送达。
+    /// Vim 模式下只有插入模式可以输入文字：其余模式停用输入法，按键以字符送达。查找对话框处于
+    /// 普通模式时同样如此。
     pub(in crate::app) fn takes_text(&self) -> bool {
         match self.focus {
+            Focus::SearchDialog | Focus::SearchMask if self.search_dialog_normal() => false,
             Focus::Terminal => self.terminal.tab().is_some_and(|t| t.ended.is_none()),
             Focus::Editor
                 if self

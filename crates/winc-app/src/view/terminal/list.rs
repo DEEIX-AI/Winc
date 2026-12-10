@@ -13,12 +13,12 @@ pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let clip = list.intersect(app.active_terminal_dock_card());
-    frame.rect_clipped(
-        Rect::new(list.x, list.y, 1.0, list.h),
-        0.0,
-        p.separator,
-        clip,
-    );
+    // 左边缘悬停或拖动时加深，与终端分栏的分隔线相同。
+    let edge = match app.active_terminal_list_edge() == Some(app.terminal.group_at) {
+        true => p.accent,
+        false => p.separator,
+    };
+    frame.rect_clipped(Rect::new(list.x, list.y, 1.0, list.h), 0.0, edge, clip);
     draw_new(app, frame, list, clip);
     let Some(rows) = app.terminal_tab_rows() else {
         return;
@@ -338,11 +338,7 @@ fn draw_pane_row(
         text.intersect(clip),
     );
     // 有没看过的输出或程序在运行：名字后面一个小圆点，同没有拆分的条目。
-    let dot = match pane.unseen {
-        Some(true) => Some(p.error),
-        Some(false) => Some(p.accent),
-        None => pane.busy().map(|_| p.text_dim),
-    };
+    let dot = pane.mark().map(|mark| super::mark_color(p, mark));
     if let Some(color) = dot.filter(|_| !hovered) {
         let w = frame.measure(Font::ui(app.fonts.ui), &label);
         let dot = Rect::new(text.x + w + 6.0, cy - 2.0, 4.0, 4.0);
@@ -425,11 +421,7 @@ fn draw_row(
             color,
             text.intersect(clip),
         );
-        let dot = match tab.unseen {
-            Some(true) => Some(p.error),
-            Some(false) => Some(p.accent),
-            None => tab.busy().map(|_| p.text_dim),
-        };
+        let dot = tab.group_mark().map(|mark| super::mark_color(p, mark));
         if let Some(color) = dot {
             frame.rect_clipped(
                 Rect::new(row.x + 5.0, row.y + row.h / 2.0 - 2.0, 4.0, 4.0),

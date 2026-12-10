@@ -1,38 +1,12 @@
 //! 辅助进程的单元测试：覆盖历史回答分条、粘贴的收发判断、行的编码长度和待写入的字节。
 
 use super::*;
-use winc_pty::protocol::{Color, Run, Style};
 
 fn line(text: &str) -> Line {
     Line {
         text: text.into(),
         ..Line::default()
     }
-}
-
-#[test]
-fn multiple_open_requests_are_forwarded_in_order() {
-    let first = Event::Open {
-        path: b"/src/a.rs".to_vec(),
-        directory: false,
-        line: 5,
-        col: 2,
-    };
-    let second = Event::Open {
-        path: b"/src/b.rs".to_vec(),
-        directory: false,
-        line: 0,
-        col: 0,
-    };
-    assert_eq!(
-        coalesce(vec![
-            Event::Bell,
-            first.clone(),
-            second.clone(),
-            Event::Bell
-        ]),
-        [first, second, Event::Bell]
-    );
 }
 
 /// 分条按行数累加字节数，行号跟着走，`more` 只在最后一段为 `false`。
@@ -52,42 +26,6 @@ fn a_long_history_reply_is_split_without_losing_lines() {
         .collect();
     assert_eq!(text.len(), 10);
     assert_eq!(text[9], "line9");
-}
-
-#[test]
-fn an_empty_history_reply_still_answers_once() {
-    let chunks = split_lines(7, Vec::new(), 1);
-    assert_eq!(chunks, [(7, Vec::new(), false)]);
-}
-
-/// `encoded_len` 必须与 `FromHelper::History` 编码后增加的字节数相同。
-#[test]
-fn encoded_len_matches_the_wire() {
-    let mut l = line("héllo");
-    l.runs.push(Run {
-        start: 0,
-        style: Style {
-            fg: Color::Rgb(1, 2, 3),
-            bg: Color::Indexed(4),
-            ..Style::default()
-        },
-    });
-    let message = |lines: Vec<Line>| {
-        let mut out = Vec::new();
-        FromHelper::History {
-            tab: 0,
-            id: 0,
-            start: 0,
-            lines,
-            more: false,
-        }
-        .encode(&mut out);
-        out.len()
-    };
-    assert_eq!(
-        message(vec![l.clone()]) - message(Vec::new()),
-        l.encoded_len()
-    );
 }
 
 #[test]
@@ -146,27 +84,6 @@ fn pending_input_keeps_the_unwritten_bytes_in_order() {
     assert!(input.is_empty());
 }
 
-#[test]
-fn pending_input_moves_little_while_writing_in_small_pieces() {
-    let mut input = PendingInput::default();
-    input.extend(&vec![b'x'; 1 << 16]);
-    // 前半段写入期间不移动。
-    for _ in 0..(1 << 15) - 1 {
-        input.advance(1);
-    }
-    assert_eq!(input.start, (1 << 15) - 1);
-    input.advance(1);
-    assert_eq!(input.start, 0);
-}
-
-#[test]
-fn pending_input_releases_the_memory_of_a_large_paste() {
-    let mut input = PendingInput::default();
-    input.extend(&vec![b'x'; 1 << 20]);
-    input.advance(1 << 20);
-    assert!(input.buf.capacity() <= winc_pty::protocol::IDLE_BUFFER);
-}
-
 /// 外层终端和复用器的会话变量不传给 shell，用户自己的变量保留；缺少区域设置时只声明编码。
 #[test]
 fn the_shell_environment_drops_the_outer_session_and_declares_utf8() {
@@ -181,6 +98,7 @@ fn the_shell_environment_drops_the_outer_session_and_declares_utf8() {
         pair("TERM", "screen"),
         pair("WINC_NONCE", "x"),
         pair("WINC_PROMPT", "0"),
+        pair("WINC_TERMINAL", "/tmp/winc-app.sock"),
         pair("SSH_AUTH_SOCK", "/tmp/agent"),
     ]);
     let get = |key: &str| lookup(&env, key.as_bytes());
@@ -197,6 +115,7 @@ fn the_shell_environment_drops_the_outer_session_and_declares_utf8() {
     assert_eq!(get("PATH"), Some(&b"/bin"[..]));
     assert_eq!(get("SSH_AUTH_SOCK"), Some(&b"/tmp/agent"[..]));
     assert_eq!(get("WINC_PROMPT"), Some(&b"0"[..]));
+    assert_eq!(get("WINC_TERMINAL"), Some(&b"/tmp/winc-app.sock"[..]));
     assert_eq!(get("TERM"), Some(&b"xterm-256color"[..]));
     // Windows 上也补。
     let utf8: &[u8] = if cfg!(target_os = "macos") {

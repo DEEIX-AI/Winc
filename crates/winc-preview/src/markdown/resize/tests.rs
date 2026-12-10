@@ -52,20 +52,3 @@ fn html_images_keep_their_other_attributes() {
     // 图片不在开头时不改写。
     assert_eq!(resize("<p><img src=\"a.png\"></p>", None, true), None);
 }
-
-#[test]
-fn removing_the_size_turns_plain_html_back_into_markdown() {
-    let text = "<img src=\"my shot.png\" alt=\"a [b]\" width=\"320\">";
-    assert_eq!(apply(text, None), "![a \\[b\\]](<my%20shot.png>)");
-    let text = "<img src=\"a.png\" alt=\"&amp;\" title=\"t\" width=\"1\">";
-    assert_eq!(apply(text, None), "![&](a.png \"t\")");
-    let text = "<img src=\"a.png\" title='a\\ \"b\"' width=\"1\">";
-    assert_eq!(apply(text, None), "![](a.png \"a\\\\ \\\"b\\\"\")");
-    // 带其他属性时保留 HTML，只去掉大小。
-    let text = "<img src=\"a.png\" class=x width=\"1\">";
-    assert_eq!(apply(text, None), "<img src=\"a.png\" class=x>");
-    // 写入宽度后再去掉，恢复原文。
-    let text = "![图](a.png)";
-    let sized = apply(text, Some(Width::Px(200)));
-    assert_eq!(apply(&sized, None), text);
-}

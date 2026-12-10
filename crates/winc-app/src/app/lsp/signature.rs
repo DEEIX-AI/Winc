@@ -70,10 +70,12 @@ impl App {
                 old.is_some_and(|old| old.doc == position.doc && old.revision != position.revision);
             let retrigger =
                 self.lsp.signature.call.is_some() && old.is_some_and(|old| old.doc == position.doc);
-            let caps = self.lsp_caps()?;
-            let options = caps.interactive.signature.as_ref()?;
+            if !self.lsp_any(|caps| caps.interactive.signature.is_some()) {
+                return None;
+            }
             let doc = self.editor.active()?;
             let rope = doc.text().rope()?;
+            // 任一服务器声明的触发字符都可以触发，请求交给第一个支持签名帮助的服务器。
             let trigger = position
                 .head
                 .checked_sub(1)
@@ -81,8 +83,12 @@ impl App {
                 .filter(|ch| {
                     let matches = |item: &String| item.as_str() == ch.encode_utf8(&mut [0; 4]);
                     typed
-                        && (options.triggers.iter().any(matches)
-                            || retrigger && options.retriggers.iter().any(matches))
+                        && self.lsp_any(|caps| {
+                            caps.interactive.signature.as_ref().is_some_and(|options| {
+                                options.triggers.iter().any(matches)
+                                    || retrigger && options.retriggers.iter().any(matches)
+                            })
+                        })
                 });
             let call = if (retrigger || trigger.is_some()) && doc.selection.is_empty() {
                 enclosing_call(rope, position.head)
@@ -114,7 +120,8 @@ impl App {
             return Some(due);
         }
         self.lsp.signature.due = None;
-        self.request_lsp(Feature::Signature, |doc, caps| {
+        self.request_lsp(Feature::Signature, move |doc, caps| {
+            caps.interactive.signature.as_ref()?;
             let position = caps
                 .encoding
                 .position(doc.text().rope()?, doc.selection.head)?;

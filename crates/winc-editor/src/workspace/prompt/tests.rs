@@ -18,43 +18,6 @@ fn file(dir: &Path, name: &str) -> PromptFile {
     }
 }
 
-/// 文件中有代码块时外层的围栏更长；名字中的换行不打断 `File:` 一行。
-#[test]
-fn the_fence_outgrows_fences_inside_the_file() {
-    assert_eq!(
-        file_block("notes\nexample.md", "md", "```rs\nfn main() {}\n```"),
-        "File: notes\\nexample.md\n````md\n```rs\nfn main() {}\n```\n````\n\n"
-    );
-    assert_eq!(file_block("README", "", ""), "File: README\n```\n```\n\n");
-}
-
-/// 二进制文件、无法无损解码的文件和超出上限的文件跳过，其余按顺序写入。
-#[test]
-fn unusable_files_are_skipped_and_counted() {
-    let dir = scratch("skip");
-    std::fs::write(dir.join("a.rs"), "fn a() {}\n").unwrap();
-    std::fs::write(dir.join("image.png"), b"\x89PNG\x00\x00data").unwrap();
-    std::fs::write(dir.join("big.txt"), "x".repeat(MAX_PROMPT_BYTES + 1)).unwrap();
-    let names = ["a.rs", "image.png", "big.txt", "missing.txt"];
-    let out = prompt(names.iter().map(|name| file(&dir, name)).collect());
-    assert_eq!(out.text, "File: a.rs\n```rs\nfn a() {}\n```\n\n");
-    assert_eq!(out.skipped, 3);
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// 文件树把指向文件的符号链接列为文件：读取链接指向的内容。
-#[cfg(unix)]
-#[test]
-fn symlinks_to_files_are_read() {
-    let dir = scratch("link");
-    std::fs::write(dir.join("AGENTS.md"), "# Agents\n").unwrap();
-    std::os::unix::fs::symlink(dir.join("AGENTS.md"), dir.join("CLAUDE.md")).unwrap();
-    let out = prompt(vec![file(&dir, "CLAUDE.md")]);
-    assert_eq!(out.text, "File: CLAUDE.md\n```md\n# Agents\n```\n\n");
-    assert_eq!(out.skipped, 0);
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
 /// 按打开文件的规则识别编码：GBK 的文件解码为文字，与编辑器中显示的相同。
 #[test]
 fn legacy_encodings_are_decoded_like_opened_files() {

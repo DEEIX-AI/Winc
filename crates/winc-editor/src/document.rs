@@ -20,7 +20,7 @@ use winc_core::text::{Aligned, CellLayout, ColumnWidths, Columns};
 use winc_core::transform::{JsonError, JsonLayout};
 use winc_core::{History, Indent, LineEnding, Lines, Selection, diff, indent, transform};
 use winc_i18n::t;
-use winc_syntax::{Highlighter, LineState};
+use winc_syntax::{Highlighter, Token};
 
 use crate::Command;
 use crate::diff_view::DiffView;
@@ -34,13 +34,16 @@ use content::Content;
 use editorconfig::FileConfig;
 pub use edits::ByteEdit;
 use edits::EditLog;
+pub(crate) use edits::Measured;
 use encoding::{self as charset, Encoding, UTF8_BOM, utf16_text, utf16_unmarked};
 use large::LargeText;
 use winc_preview::image::Picture;
 use winc_preview::table::Table;
 
 mod brackets;
+mod changed;
 pub(crate) mod content;
+pub(crate) mod diagnostics;
 pub(crate) mod disk;
 pub mod editorconfig;
 mod edits;
@@ -53,6 +56,8 @@ pub(crate) mod large;
 mod preview;
 pub(crate) mod progress;
 mod provisional;
+mod replaced;
+pub(crate) mod swatches;
 #[cfg(test)]
 mod tests;
 
@@ -189,20 +194,26 @@ pub enum PreviewKind {
     Table,
     /// LaTeX：预览只读。
     Latex,
+    /// Mermaid：整个文件按一张图排版，预览只读。
+    Mermaid,
 }
 
 impl PreviewKind {
     /// 全部种类。
-    pub const ALL: [PreviewKind; 4] = [
+    pub const ALL: [PreviewKind; 5] = [
         PreviewKind::Svg,
         PreviewKind::Markdown,
         PreviewKind::Table,
         PreviewKind::Latex,
+        PreviewKind::Mermaid,
     ];
 
-    /// 是否按 Markdown 预览排版（Markdown，以及转换成 Markdown 的 LaTeX）。
+    /// 是否按 Markdown 预览排版（Markdown，以及转换成 Markdown 的 LaTeX、Mermaid）。
     pub fn typeset(self) -> bool {
-        matches!(self, PreviewKind::Markdown | PreviewKind::Latex)
+        matches!(
+            self,
+            PreviewKind::Markdown | PreviewKind::Latex | PreviewKind::Mermaid
+        )
     }
 
     /// 返回语言 `language` 的文本可以预览成哪一种；不能预览的语言返回 `None`。
@@ -212,6 +223,7 @@ impl PreviewKind {
             "markdown" => Some(PreviewKind::Markdown),
             "csv" | "tsv" => Some(PreviewKind::Table),
             "latex" => Some(PreviewKind::Latex),
+            "mermaid" => Some(PreviewKind::Mermaid),
             _ => None,
         }
     }
@@ -241,8 +253,7 @@ pub enum Unsupported {
     Docx,
     /// EPUB 电子书：与 [`Unsupported::Docx`] 相同，显示转换成 Markdown 后排版的阅读视图。
     Epub,
-    /// PDF（只在能预览 PDF 的平台上，见 `winc_preview::pdf::supported`）：
-    /// 编辑区逐页显示，由界面读取和渲染。
+    /// PDF：编辑区逐页显示，由界面读取和渲染。
     Pdf,
     /// 二进制文件或不支持的文本编码，值为文件大小（字节）。
     Binary(u64),
@@ -343,73 +354,7 @@ type FoldCache = ((u64, usize), Rc<[FoldRange]>);
 /// 整个文件，耗时随文件大小线性增长，2 MiB 的文件约需数毫秒。超过上限的文件只着色、不对齐。
 const ALIGN_MAX: usize = 2 << 20;
 
-/// 返回 `old` 改为 `new` 时涉及的行 `(head, old_end, new_end)`。
-///
-/// `old` 的 `head..old_end` 行替换为 `new` 的 `head..new_end` 行，其余行不变。从两端逐块比较
-/// 相同的字节，不逐行比较。
-fn changed_lines(old: &ropey::Rope, new: &ropey::Rope) -> (usize, usize, usize) {
-    let same = |a: ropey::iter::Chunks<'_>, b: ropey::iter::Chunks<'_>, back: bool| {
-        let (mut a, mut b) = (a.map(str::as_bytes), b.map(str::as_bytes));
-        let (mut x, mut y): (&[u8], &[u8]) = (&[], &[]);
-        let mut same = 0;
-        loop {
-            if x.is_empty() {
-                match a.next() {
-                    Some(c) => x = c,
-                    None => return same,
-                }
-            }
-            if y.is_empty() {
-                match b.next() {
-                    Some(c) => y = c,
-                    None => return same,
-                }
-            }
-            let n = x.len().min(y.len());
-            let (p, q) = if back {
-                (&x[x.len() - n..], &y[y.len() - n..])
-            } else {
-                (&x[..n], &y[..n])
-            };
-            if p != q {
-                let pairs = p.iter().zip(q);
-                return same
-                    + if back {
-                        pairs.rev().take_while(|(u, v)| u == v).count()
-                    } else {
-                        pairs.take_while(|(u, v)| u == v).count()
-                    };
-            }
-            same += n;
-            (x, y) = if back {
-                (&x[..x.len() - n], &y[..y.len() - n])
-            } else {
-                (&x[n..], &y[n..])
-            };
-        }
-    };
-    let prefix = same(old.chunks(), new.chunks(), false);
-    let head = old.byte_to_line(prefix).min(new.byte_to_line(prefix));
-    fn tail_of(text: &ropey::Rope) -> ropey::iter::Chunks<'_> {
-        text.chunks_at_byte(text.len_bytes()).0.reversed()
-    }
-    let suffix = same(tail_of(old), tail_of(new), true);
-    // 完全落在相同结尾部分内的行数。
-    let full = |text: &ropey::Rope| {
-        let at = text.len_bytes() - suffix.min(text.len_bytes());
-        let line = text.byte_to_line(at);
-        let first = if text.line_to_byte(line) == at {
-            line
-        } else {
-            line + 1
-        };
-        text.len_lines() - first.min(text.len_lines())
-    };
-    let (old_n, new_n) = (old.len_lines(), new.len_lines());
-    let tail = full(old).min(full(new)).min(old_n - head).min(new_n - head);
-    (head, old_n - tail, new_n - tail)
-}
-
+use changed::changed_lines;
 pub(crate) use winc_search::OPEN_LIMIT;
 pub use winc_search::{LARGE_FILE, looks_binary};
 
@@ -431,37 +376,26 @@ const SHEBANG_CHARS: usize = 256;
 ///
 /// 删除的内容要保存在撤销记录里，选区过大会使内存占用随之增长。
 pub const EDIT_LIMIT: u64 = 16 << 20;
-/// 大文件高亮的回看行数（行，256）。
-///
-/// 高亮状态从可见区域上方 256 行处开始推算，推算的代价因此与文件长度无关；高亮状态的传播不能
-/// 跨过这一距离，起始位置以上 256 行内没有未闭合的块注释或字符串时结果才与从头推算相同。
-const HIGHLIGHT_LOOKBACK: usize = 256;
-
-/// 返回文字 `text` 中各行 `lines`（从 0 起，从小到大）行首的高亮状态，按 `language` 推算；供
-/// 不打开文件、只显示其中几行的预览和搜索结果使用。
-///
-/// 从文件开头推算，结果与打开文件后相同，各行共用推算的结果；推算到某一行要再推算的行数超过
-/// `budget` 时，该行从上方 `HIGHLIGHT_LOOKBACK` 行处推算，与打开大文件时相同。
-pub fn line_highlight_states(
+/// 分析文档中指定的行，供搜索结果和文件预览显示。
+pub fn line_highlight_tokens(
     text: &ropey::Rope,
     language: &'static winc_syntax::Language,
     lines: &[usize],
-    budget: usize,
-) -> Vec<LineState> {
+) -> Vec<Vec<Token>> {
     let mut highlighter = Highlighter::new(language);
-    (lines.iter())
+    if let Some(&last) = lines.last() {
+        highlighter.prepare_exact_range(text, 0..last.saturating_add(1));
+    }
+    lines
+        .iter()
         .map(|&line| {
-            (highlighter.state_at(text, line, budget))
-                .unwrap_or_else(|| highlighter.state_near(text, line, HIGHLIGHT_LOOKBACK))
+            let mut tokens = Vec::new();
+            highlighter.tokens(text, line, &mut tokens);
+            tokens
         })
         .collect()
 }
 
-/// 粘滞滚动每帧最多向后推算的高亮行数（行，4000）。
-///
-/// 与编辑区绘制时的每帧预算取同一个值：推算不完时本次结果不缓存，下一帧重新计算。该值取自调参，
-/// 上限越大，跳到文件靠后位置时粘滞块能更早算出，单帧耗时也随之增长。
-pub(crate) const STICKY_HIGHLIGHT_BUDGET: usize = 4_000;
 pub(crate) use winc_search::BINARY_SNIFF;
 
 /// 一个打开的文档：文本、选区、撤销历史、高亮状态，以及对应的磁盘文件。
@@ -484,6 +418,8 @@ pub struct Document {
     pub goal_cell: Option<usize>,
     /// 撤销与重做栈，同时记录内容是否已保存。
     pub history: History,
+    /// 撤销历史中各个整体替换的版本号和为它保存的文本（见 `replaced` 模块）。
+    replaced: Vec<(u64, Content)>,
     /// 逐行的词法高亮状态。
     pub highlighter: Highlighter,
     /// 括号对解析结果。只在需要绘制括号对引导线时构建（见 [`Document::update_brackets`]）。
@@ -549,6 +485,14 @@ pub struct Document {
     pub revision: u64,
     /// 接入语言服务器时的待同步改动与诊断。未接入时为 `None`。
     pub(crate) lsp: Option<Box<lsp::Attached>>,
+    /// 语言服务器的内联提示与颜色色块，随修改移动。
+    pub(crate) inlays: lsp::Inlays,
+    /// 颜色色块已扫描的行及当时的版本号。
+    pub(crate) swatch_scan: swatches::SwatchScan,
+    /// 运行命令得到的诊断，与语言服务器的状态分开保存。没有时为 `None`。
+    pub(crate) run: Option<Box<diagnostics::RunDiagnostics>>,
+    /// 内联提示每变化一次加 1：提示改变行宽而不改变文本，按版本号缓存的行宽据此一并失效。
+    inlay_epoch: u64,
     /// 滚动位置的首行（行，从 0 起，可以是小数，用于平滑滚动）。
     pub scroll_line: f64,
     /// 横向滚动的偏移（像素）。
@@ -653,6 +597,7 @@ impl Document {
             selection: Selection::default(),
             goal_cell: None,
             history: History::default(),
+            replaced: Vec::new(),
             highlighter: Highlighter::new(winc_syntax::detect("")),
             brackets: None,
             line_ending: LineEnding::default(),
@@ -680,6 +625,10 @@ impl Document {
             reading: None,
             revision: 0,
             lsp: None,
+            inlays: Default::default(),
+            swatch_scan: Default::default(),
+            run: None,
+            inlay_epoch: 0,
             scroll_line: 0.0,
             scroll_x: 0.0,
             extra: Default::default(),
@@ -734,11 +683,29 @@ impl Document {
         Self::open_with(id, path, true)
     }
 
+    /// 读取搜索预览的文字，只建立内容和着色缓存。
+    ///
+    /// # Errors
+    ///
+    /// 文件无法读取、超出大小限制或为二进制文件时返回错误。
+    pub fn read_search_preview(path: &Path) -> Result<Self, OpenError> {
+        let text = load(path, false)?.text;
+        let first = text.line_prefix(0, SHEBANG_CHARS * 4);
+        let first: String = first.slice().chars().take(SHEBANG_CHARS).collect();
+        let name = crate::display_name(path);
+        let language = winc_syntax::detect_with_first_line(&name, &first);
+        let mut preview = Self::empty(DocumentId(0));
+        preview.text = text;
+        preview.highlighter = Highlighter::new(language);
+        Ok(preview)
+    }
+
     fn open_with(id: DocumentId, path: PathBuf, allow_binary: bool) -> Result<Self, OpenError> {
         let loaded = load(&path, allow_binary)?;
         let mut document = Document::empty(id);
-        document.set_path(path);
+        document.editorconfig = editorconfig::lookup(&path);
         document.set_content(loaded);
+        document.set_file_path(path);
         Ok(document)
     }
 
@@ -880,7 +847,7 @@ impl Document {
     }
 
     /// 把第 `line` 行的行内列 `col`（字符偏移，从 0 起）换算为显示列；
-    /// 按列对齐的 CSV 返回对齐后的位置。
+    /// 按列对齐的 CSV 返回对齐后的位置，有内联提示的行计入该列之前的提示宽度。
     ///
     /// # Panics
     ///
@@ -905,13 +872,15 @@ impl Document {
             return cells;
         }
         let content = self.text.line_content(line);
+        let gaps = self.inlay_gaps(line);
         match columns {
             Some(columns) => Aligned { columns, tab_width }.col_to_cell(content.slice(), col),
-            None => winc_core::text::col_to_cell(content.slice(), col, tab_width),
+            None => winc_core::text::col_to_cell_gapped(content.slice(), col, tab_width, gaps),
         }
     }
 
-    /// 把第 `line` 行的显示列 `cell` 换算为行内列；按列对齐的 CSV 按列起点查找，其余按 Tab 宽度。
+    /// 把第 `line` 行的显示列 `cell` 换算为行内列；按列对齐的 CSV 按列起点查找，其余按 Tab 宽度，
+    /// 落在内联提示上时取提示之后字符的列。
     ///
     /// # Panics
     ///
@@ -935,9 +904,10 @@ impl Document {
             return col;
         }
         let content = self.text.line_content(line);
+        let gaps = self.inlay_gaps(line);
         match columns {
             Some(columns) => Aligned { columns, tab_width }.cell_to_col(content.slice(), cell),
-            None => winc_core::text::cell_to_col(content.slice(), cell, tab_width),
+            None => winc_core::text::cell_to_col_gapped(content.slice(), cell, tab_width, gaps),
         }
     }
 
@@ -1143,16 +1113,7 @@ impl Document {
         if matches!(command, Command::Undo | Command::Redo) {
             return None;
         }
-        // 多光标时每个选区都会被改写，被删除的文字都要记入撤销历史，按全部选区的总和计算。
-        // 光标（空选区）不占字节，不必逐个计算。
-        let mut total = 0;
-        for selection in self.all_selections().filter(|s| !s.is_empty()) {
-            total += self.text.byte_len(selection.from(), selection.to());
-            if total > EDIT_LIMIT {
-                return Some(t!("editor-selection-too-large-to-edit"));
-            }
-        }
-        None
+        self.oversized_blocked(command)
     }
 
     /// 返回按 `layout` 美化或压缩 JSON（[`Command::ReformatJson`]）时第一个无法转换的选区的原因，
@@ -1172,53 +1133,32 @@ impl Document {
         !self.is_large() && self.text.byte_len(0, self.text.end_pos()) <= EDIT_LIMIT
     }
 
-    /// 返回第 `line` 行（从 0 起）开头的高亮状态。
-    ///
-    /// 普通文档从头推算并缓存，每次最多向后推算 `budget` 行；尚未推算到 `line` 时返回 `None`。
-    ///
-    /// 大文件不从头推算，只从 `line` 上方 `HIGHLIGHT_LOOKBACK` 行处开始推算，因此跳到文件末尾时
-    /// 无需扫描全文；推算出的一段状态保留下来，滚动时继续使用
-    /// （见 [`winc_syntax::Highlighter::state_near`]）。
-    pub fn highlight_state(&mut self, line: usize, budget: usize) -> Option<LineState> {
-        match &self.text {
-            Content::Rope(rope) => self.highlighter.state_at(rope, line, budget),
-            Content::Large(large) => Some(self.highlighter.state_near(
-                &**large,
-                line,
-                HIGHLIGHT_LOOKBACK,
-            )),
-        }
+    /// 将词法分析推进到第 `line` 行。运行时语言仍在编译、高亮暂不可用时返回 `false`。
+    pub fn prepare_highlight(&mut self, line: usize) -> bool {
+        self.highlighter.prepare(&self.text, line)
     }
 
-    /// 返回第 `line` 行（从 0 起）开头的近似高亮状态：从上方 `HIGHLIGHT_LOOKBACK` 行处推算。
-    ///
-    /// 供 [`Self::highlight_state`] 尚未推算到时绘制使用，远距离跳转后不先按普通文本着色；跨度
-    /// 超过回看行数的块注释和多行字符串仍可能着色错误，直到精确的状态推算完成。
-    pub fn approx_highlight_state(&mut self, line: usize) -> LineState {
-        match &self.text {
-            Content::Rope(rope) => self.highlighter.state_near(rope, line, HIGHLIGHT_LOOKBACK),
-            Content::Large(large) => {
-                self.highlighter
-                    .state_near(&**large, line, HIGHLIGHT_LOOKBACK)
-            }
-        }
+    /// 分析绘制范围内可以从文档开头精确推算的行，返回值同 [`Self::prepare_highlight`]。
+    pub fn prepare_highlight_range(&mut self, range: Range<usize>) -> bool {
+        self.highlighter.prepare_exact_range(&self.text, range)
     }
 
-    /// 返回已推算出的第 `line` 行（从 0 起）开头的高亮状态，不触发新的推算；尚未推算到时返回
-    /// `None`。
-    ///
-    /// 供只需近似着色的调用方（缩略图）使用：大文件只保留一段推算结果，另行推算会使该段
-    /// 在编辑区与缩略图之间反复重建。
-    pub fn known_highlight_state(&self, line: usize) -> Option<LineState> {
-        self.highlighter.known_state(line)
+    /// 按需分析第 `line` 行，将行内着色范围写入 `out`。
+    pub fn highlight_tokens(&mut self, line: usize, out: &mut Vec<Token>) {
+        self.highlighter.tokens(&self.text, line, out);
+    }
+
+    /// 将已分析的行内着色范围写入 `out`，尚未分析时返回 `false`。
+    pub fn known_highlight_tokens(&self, line: usize, out: &mut Vec<Token>) -> bool {
+        self.highlighter.known_tokens(line, out)
     }
 
     /// 返回编辑区显示 `rows` 各行时固定在顶部的块（粘滞滚动，从外层到内层，最多 `max` 个），
     /// 以及高亮是否已推算到位。
     ///
     /// `rows` 是编辑区从上到下显示的行号（从 0 起）；`partial` 表示滚动停在某一行的中间。
-    /// 第二个返回值为 `false` 时，高亮尚未推算到需要的位置，字符串中的行可能被当作代码，
-    /// 需要在下一帧重新计算。
+    /// 第二个返回值为 `false` 时，高亮尚不可用（例如运行时语言仍在编译），字符串中的行可能被当作
+    /// 代码，需要在下一帧重新计算。
     pub fn sticky_scopes(
         &mut self,
         rows: &[usize],
@@ -1227,12 +1167,10 @@ impl Document {
         tab_width: usize,
     ) -> (Vec<Scope>, bool) {
         // 判断块是否在字符串中，需要 `rows` 及其下方 `SCAN_DOWN` 行（查找块末尾的范围）的高亮状态，
-        // 因此先把高亮推算到那里；编辑区绘制时只推算到第一行。预算内推算不完时
-        // （例如刚跳到长文件靠后的位置）`settled` 为 `false`，下一帧重新计算。
+        // 因此先把高亮推算到那里；编辑区绘制时只推算到第一行。高亮尚不可用时 `settled` 为
+        // `false`，下一帧重新计算。
         let last = rows.last().copied().unwrap_or(0) + scopes::SCAN_DOWN;
-        let settled = self
-            .highlight_state(last, STICKY_HIGHLIGHT_BUDGET)
-            .is_some();
+        let settled = self.prepare_highlight(last);
         let language = self.highlighter.language();
         let (text, highlighter) = (&self.text, &mut self.highlighter);
         let mut quoted = |line| starts_quoted(highlighter, text, line);
@@ -1276,7 +1214,7 @@ impl Document {
         // `#!` 行通常很短，只取开头 `SHEBANG_CHARS` 个字符，超长的首行无需整行复制。
         let first_line: String = self
             .text
-            .line_content(0)
+            .line_prefix(0, SHEBANG_CHARS * 4)
             .slice()
             .chars()
             .take(SHEBANG_CHARS)
@@ -1287,9 +1225,7 @@ impl Document {
 
     /// 改用状态栏中选择的语言 `language`：重建高亮状态，并使按内容缓存的结果失效，见
     /// [`Document::set_language`]。
-    ///
-    /// 文件重命名或另存为之后按新文件名重新识别。
-    /// 预览或分栏中的文档换成预览方式不同的语言时先回到源代码。
+    /// 换用预览方式不同的语言时回到源代码。
     pub fn choose_language(&mut self, language: &'static winc_syntax::Language) {
         self.language_chosen = true;
         if self.preview_mode() != PreviewMode::Source
@@ -1303,6 +1239,13 @@ impl Document {
         self.revision += 1;
         self.columns = None;
         self.follow_unicode_escapes();
+    }
+
+    /// 为文档选择窗口注册的词法定义。
+    pub fn choose_runtime_language(&mut self, registry: &winc_syntax::LanguageRegistry, id: &str) {
+        let highlighter = registry.highlighter(id);
+        self.choose_language(highlighter.language());
+        self.highlighter = highlighter;
     }
 
     /// 返回经 [`Document::choose_language`] 指定的语言；语言按文件名识别时返回 `None`。
@@ -1374,6 +1317,39 @@ impl Document {
         Some(changed && self.is_dirty())
     }
 
+    /// 恢复没有磁盘基线的备份内容（未命名文档或磁盘文件已删除的文档），返回是否冲突。
+    ///
+    /// 直接将 `text` 设为当前内容并保持撤销栈为空，撤销不会清空恢复出的内容，同时标记为未保存，
+    /// 直到用户手动保存（或清空未命名文档）。`conflict` 表示备份时已处于冲突中，恢复后有未保存的
+    /// 修改时标记为冲突并返回 `Some(true)`。只读或大文件时不做改动并返回 `None`。
+    pub fn restore_draft(
+        &mut self,
+        text: &str,
+        selection: Selection,
+        conflict: bool,
+    ) -> Option<bool> {
+        if self.readonly || self.is_large() {
+            return None;
+        }
+
+        let rope = Rope::from_str(text);
+        let line_ending = LineEnding::detect(&rope);
+        self.replace_text(Content::Rope(rope), line_ending);
+        self.history.clear();
+        self.forget_replaced();
+        if !text.is_empty() || self.path.is_some() {
+            self.history.mark_unsaved();
+        }
+        self.selection = selection.clamped(self.text.end_pos());
+        self.goal_cell = None;
+        self.after_change(0);
+        let conflict = conflict && self.is_dirty();
+        if conflict {
+            self.conflict = true;
+        }
+        Some(conflict)
+    }
+
     /// 应用一个事务并记入撤销栈。
     ///
     /// 只读文档忽略。
@@ -1395,10 +1371,7 @@ impl Document {
         }
         let transaction = self.leave_provisional_for(transaction);
 
-        // 改动前的总字节数：改动之后按覆盖范围之后未变的后缀换算出旧文本中的结束位置。
-        let old_bytes = self.text.rope().map(|rope| rope.len_bytes());
-        let span = edits::chars_span(&transaction.changes);
-        let single = transaction.changes.len() == 1;
+        let measured = self.measure_change(&transaction.changes, false);
 
         transaction.apply(&mut Tracked {
             text: &mut self.text,
@@ -1408,6 +1381,8 @@ impl Document {
             marks: &mut self.marks,
             parked: &mut self.parked,
             lsp: &mut self.lsp,
+            inlays: &mut self.inlays,
+            run: &mut self.run,
         });
         self.selection = transaction.after.clamped(self.text.end_pos());
         let extra = transaction.extra_after.clone();
@@ -1419,19 +1394,8 @@ impl Document {
             } else {
                 self.history.push(transaction);
             }
-            self.after_change(first);
-            if let (Some(old_bytes), Some(span), Some(rope)) = (old_bytes, span, self.text.rope()) {
-                let start = rope.char_to_byte(span.old.start.min(rope.len_chars()));
-                let new_end = rope.char_to_byte(span.new.end.min(rope.len_chars()));
-                let old_end = (new_end + old_bytes).checked_sub(rope.len_bytes());
-                if let Some(old_end) = old_end.filter(|&end| end >= start) {
-                    let bytes = ByteEdit {
-                        old: start..old_end,
-                        new: start..new_end,
-                    };
-                    self.edits.set_bytes(self.revision, bytes, single);
-                }
-            }
+            self.forget_replaced();
+            self.changed(first, measured);
         }
         // 事务不含其余选区时，文本改动后其余选区随版本号变化自动失效；含其余选区时按事务恢复。
         if !extra.is_empty() {
@@ -1445,6 +1409,10 @@ impl Document {
     pub(crate) fn after_change(&mut self, first_offset: usize) {
         let line = self.text.line_of(first_offset);
         self.highlighter.invalidate_from(line);
+        self.finish_change(first_offset, line);
+    }
+
+    fn finish_change(&mut self, first_offset: usize, line: usize) {
         self.sticky_memo.edited(self.revision, line);
         self.revision += 1;
         self.note_edit(line, first_offset);
@@ -1456,23 +1424,18 @@ impl Document {
     }
 }
 
-/// 是否第 `line` 行（从 0 起）的开头处于跨行的非普通代码结构中（见
-/// [`LineState::is_quoted`]）。
-///
-/// 普通文档只使用已经推算好的高亮状态，不向后推算，尚未推算到的行视为不在其中；大文件按
-/// `HIGHLIGHT_LOOKBACK` 回看推算。
+/// 行首是否处于跨行结构中。
 pub(crate) fn starts_quoted(highlighter: &mut Highlighter, text: &Content, line: usize) -> bool {
-    match text {
-        Content::Rope(rope) => rope_starts_quoted(highlighter, rope, line),
-        Content::Large(large) => highlighter
-            .state_near(&**large, line, HIGHLIGHT_LOOKBACK)
-            .is_quoted(),
+    if highlighter.known_quoted(line).is_none() {
+        highlighter.prepare(text, line);
     }
+    highlighter.known_quoted(line).unwrap_or(false)
 }
 
 /// 同 [`starts_quoted`]，文本为整体载入内存的 `rope`。
 pub(crate) fn rope_starts_quoted(highlighter: &mut Highlighter, rope: &Rope, line: usize) -> bool {
-    highlighter
-        .state_at(rope, line, 0)
-        .is_some_and(LineState::is_quoted)
+    if highlighter.known_quoted(line).is_none() {
+        highlighter.prepare(rope, line);
+    }
+    highlighter.known_quoted(line).unwrap_or(false)
 }

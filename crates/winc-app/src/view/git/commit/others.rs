@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::{OtherGroup, OtherRow};
+use crate::view::git::track;
 
 /// 绘制多仓库时当前仓库改动列表以外的各行，记下可点击的位置。
 ///
@@ -93,7 +94,7 @@ pub(super) fn draw_other_rows(
                     let end = strip.map_or(band.right() - 6.0, |s| s.first.x - 4.0);
                     let room = (end - text_x).max(0.0);
                     let parts = dir_parts(app, frame, label, Some(room));
-                    draw_dir_parts(app, frame, (text_x, band), &parts, |_| 1.0, list);
+                    draw_dir_parts(app, frame, (text_x, band), &parts, |_| 1.0, "", list);
                     if let Some(strip) = strip {
                         draw_row_actions(app, frame, (strip, actions), list, hits);
                     }
@@ -405,7 +406,7 @@ fn draw_repository_row(
 /// 在仓库标题行 `band` 中仓库名之后（名字结束于 `x`）画所在的分支和与上游的差异，只画在
 /// `clip` 之内。
 ///
-/// 分支是一个可以点的小块，命中目标为 `target`；有提交可推送或拉取时差异用强调色。
+/// 分支是一个可以点的小块，命中目标为 `target`；后面是和上游差的提交数，落后蓝色、领先绿色。
 fn draw_branch_sync(
     app: &App,
     frame: &mut Frame<'_>,
@@ -429,13 +430,10 @@ fn draw_branch_sync(
         x = ui_text_small(frame, app, x + BRANCH_TEXT, band, head, ink, clip);
         hits.push((chip.intersect(clip), target));
     }
-    let sync = match (state.behind, state.ahead) {
-        (0, 0) => return,
-        (0, ahead) => format!("↑{ahead}"),
-        (behind, 0) => format!("↓{behind}"),
-        (behind, ahead) => format!("↓{behind} ↑{ahead}"),
-    };
-    ui_text_small(frame, app, x + 8.0, band, &sync, p.accent, clip);
+    let counts = track::counts(state.ahead, state.behind);
+    track::draw(frame, app, (x + 8.0, band), &counts, clip, |side| {
+        track::ink(p, side)
+    });
 }
 
 /// 画「没有更改的仓库」一组的标题行：折叠箭头、组名，右端是仓库数。点这一行展开或收起。
@@ -671,6 +669,7 @@ fn draw_other_file(
         (text_x, band),
         &parts,
         (file_color(change, p), |_| 1.0),
+        "",
         clip,
     );
     // 和当前仓库使用相同的名称排版与截断渐隐，底色随这一行的悬停状态变化。

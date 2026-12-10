@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use winc_editor::Copying;
 use winc_editor::paste::{CopyError, DownloadOutcome};
 use winc_i18n::t;
+use winc_preview::image::size_label;
 
 use super::*;
 
@@ -27,32 +28,6 @@ pub struct Copies {
     running: Vec<(Arc<Copying>, bool)>,
     /// 下一次显示或更新进度的时刻；没有复制在进行时为 `None`。
     due: Option<Instant>,
-}
-
-// 用到它的测试只在 Unix 上编译。
-#[cfg(all(test, unix))]
-impl Copies {
-    /// 把 `copying` 记为正在进行、已到显示进度的时刻的一次复制；`download` 表示是下载。
-    pub(in crate::app) fn track(&mut self, copying: Arc<Copying>, download: bool) {
-        self.running.push((copying, download));
-        self.due = Some(Instant::now());
-    }
-}
-
-/// 把字节数 `bytes` 写成便于阅读的大小：不足 1 KB 时写字节数，其余取一位小数（1 KB 为 1024
-/// 字节）。
-fn size_label(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    let mut size = bytes as f64 / 1024.0;
-    let mut unit = 0;
-    while size >= 1024.0 && unit + 1 < UNITS.len() {
-        size /= 1024.0;
-        unit += 1;
-    }
-    format!("{size:.1} {}", UNITS[unit])
 }
 
 /// 复制 `copying` 的进度说明：正在复制的一项的名字和已复制的大小，单个文件时还有总大小；

@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 
 use super::app_menu::{Action, DELEGATE, add_method, app_delegate};
-use super::dialogs::{MenuIcon, add_separator, icon_image, menu_item, new_menu, pop_up};
+use super::dialogs::{MenuIcon, add_separator, menu_item, new_menu, pop_up, set_menu_icon};
 use super::files::{file_url, url_path};
 use super::*;
 
@@ -127,14 +127,9 @@ unsafe fn fill(menu: &AnyObject, dir: &Path) -> Option<Retained<AnyObject>> {
                     let () = msg_send![&*entry, setEnabled: false];
                 }
                 Some(path) => {
-                    let icon = item.icon.as_ref().and_then(|image| {
-                        icon_image(&MenuIcon {
-                            image,
-                            size: (16.0, 16.0),
-                        })
-                    });
-                    if let Some(icon) = icon {
-                        let () = msg_send![&*entry, setImage: &*icon];
+                    if let Some(image) = item.icon.as_ref() {
+                        let size = (16.0, 16.0);
+                        set_menu_icon(&entry, &MenuIcon { image, size });
                     }
                     if let Some(url) = file_url(path, item.is_dir) {
                         let () = msg_send![&*entry, setRepresentedObject: &*url];

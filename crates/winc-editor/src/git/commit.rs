@@ -6,6 +6,9 @@
 
 use super::*;
 
+/// 提交信息模板的大小上限（字节）。取自调参：远大于常见的模板，限制的是读入提交信息框的内容。
+const TEMPLATE_LIMIT: u64 = 64 * 1024;
+
 impl Git {
     /// 把已跟踪的 `paths` 在工作区中恢复为暂存区中的版本（`git restore --worktree`）。
     ///
@@ -57,20 +60,13 @@ impl Git {
         Ok(())
     }
 
-    /// 提交暂存区的内容，返回新提交号的前 7 位；`all`、`amend` 的含义见 [`CommitOptions`]。
+    /// 提交暂存区的内容，返回新提交号的前 7 位；`amend` 的含义见 [`CommitOptions`]。
     ///
     /// # Errors
     ///
     /// 同 [`Git::commit_with`]。
-    pub fn commit(
-        &self,
-        root: &Path,
-        message: &str,
-        all: bool,
-        amend: bool,
-    ) -> Result<String, String> {
+    pub fn commit(&self, root: &Path, message: &str, amend: bool) -> Result<String, String> {
         let options = CommitOptions {
-            all,
             amend,
             ..CommitOptions::default()
         };
@@ -89,7 +85,6 @@ impl Git {
         options: CommitOptions,
     ) -> Result<String, String> {
         let CommitOptions {
-            all,
             amend,
             sign_off,
             no_verify,
@@ -99,9 +94,6 @@ impl Git {
         // `whitespace` 只去掉首尾空行和行尾空白；`strip` 还会删掉 `#` 开头的行，
         // 「#42 修复登录」这样的信息会被整段删除。
         command.args(["commit", "--file=-", "--cleanup=whitespace"]);
-        if all {
-            command.arg("--all");
-        }
         if amend {
             command.arg("--amend");
         }
@@ -163,11 +155,7 @@ impl Git {
             command.arg(if staged { "--cached" } else { "HEAD" });
             command.arg("--").args(batch);
             let stdout = self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
-            let text = String::from_utf8_lossy(&stdout);
-            let lines = text
-                .lines()
-                .filter(|l| l.starts_with('+') && !l.starts_with("+++"));
-            added.extend(lines.map(|l| l[1..].to_owned()));
+            added.extend(added_in_diff(&String::from_utf8_lossy(&stdout)).map(str::to_owned));
         }
         Ok(added)
     }
@@ -226,6 +214,30 @@ impl Git {
         Ok(history)
     }
 
+    /// 返回配置项 `commit.template` 所指文件的内容，即提交信息模板。没有配置、读不到文件或文件
+    /// 只有空白时为 `None`。
+    ///
+    /// 取值规则同 `git commit`：仓库的配置优先于全局配置，`~/` 展开为仓库所在主机上用户的主目录，
+    /// 相对路径相对于仓库的根目录。文件在仓库所在的主机上读取。
+    pub fn commit_template(&self, root: &Path, cancel: &Cancel) -> Option<String> {
+        let mut command = self.command(root);
+        command.args(["config", "--path", "--get", "commit.template"]);
+        let stdout = self.run(&mut command, STATUS_TIMEOUT, cancel).ok()?;
+        let text = String::from_utf8_lossy(&stdout);
+        let path = text.trim_end_matches(['\n', '\r']);
+        if path.is_empty() {
+            return None;
+        }
+        // 路径由仓库配置指定：只读大小有限的普通文件。
+        let path = crate::host::resolve(root, path);
+        let found = winc_backend::fs::metadata(&path).ok()?;
+        if !found.is_file() || found.len > TEMPLATE_LIMIT {
+            return None;
+        }
+        let template = winc_backend::fs::read_to_string(path).ok()?;
+        (!template.trim().is_empty()).then_some(template)
+    }
+
     /// 是否工作区里的文件 `path` 与暂存区中的内容相同；`git` 运行失败时按不同处理。
     pub fn matches_index(&self, root: &Path, path: &Path) -> bool {
         let mut command = self.command(root);
@@ -271,14 +283,17 @@ impl Git {
         Ok(())
     }
 
-    /// 运行 `git commit`，提交信息由标准输入传入。
+    /// 运行 `git commit`，提交信息由标准输入传入。远端的仓库没有提交者身份时按需借用本机的
+    /// （见 [`Git::borrow_identity`]）。
     pub(super) fn run_commit(
         &self,
         root: &Path,
         command: &mut Command,
         message: &str,
     ) -> Result<(), String> {
-        command.stderr(Stdio::piped());
+        command
+            .stderr(Stdio::piped())
+            .envs(self.borrowed_identity(root));
         // 钩子可能运行很久：命令一开始就记下，钩子的输出随到随记。
         let live = output::begin(root, &["commit"]);
         let watch: process::Watch = {
@@ -417,4 +432,22 @@ pub(super) fn commit_parents(commit: &str) -> Vec<String> {
         .filter_map(|line| line.strip_prefix("parent "))
         .map(|oid| oid.trim().to_owned())
         .collect()
+}
+
+/// 返回 `git diff` 输出 `diff` 中新增的行（不含开头的 `+`）。
+///
+/// 只读第一个 `@@` 之后的行：文件头里的 `+++ b/…` 不是新增的内容，而内容以 `++` 开头的新增行
+/// 在差异里同样以 `+++` 开头，不能按前缀区分。
+pub(super) fn added_in_diff(diff: &str) -> impl Iterator<Item = &str> {
+    let mut in_hunk = false;
+    diff.lines().filter_map(move |line| {
+        if line.starts_with("diff ") {
+            in_hunk = false;
+        } else if line.starts_with("@@") {
+            in_hunk = true;
+        } else if in_hunk {
+            return line.strip_prefix('+');
+        }
+        None
+    })
 }

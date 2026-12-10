@@ -14,6 +14,10 @@ fn rope_lines_strip_endings() {
     assert_eq!(text.line_span(0), 0..4);
     assert_eq!(text.line_span(2), 7..9);
     assert_eq!(text.pos_to_line_col(3), (0, 2));
+    // 止于行首的范围不计入那一行，空范围算一行。
+    assert_eq!(text.lines_spanned(1..1), 1);
+    assert_eq!(text.lines_spanned(0..4), 1);
+    assert_eq!(text.lines_spanned(0..5), 2);
     assert_eq!(text.line_col_to_pos(1, 99), 6);
     assert_eq!(text.end_pos(), 9);
 }

@@ -51,6 +51,8 @@ pub enum NoticeAction {
     VimKey(char),
     /// 「打开设置」：在设置中定位到该设置项。
     ShowSetting(Setting),
+    /// 「新建终端」：用于只对新终端生效的设置。
+    NewTerminal,
 }
 
 /// 提示的种类，决定提示条左侧的图标和颜色。
@@ -95,6 +97,7 @@ impl NoticeAction {
             NoticeAction::SaveAsAdmin(_) => t!("workspace-save-admin"),
             NoticeAction::OpenProject(_) => t!("workspace-notice-open-project"),
             NoticeAction::TrustGitRepository(_) => t!("workspace-notice-trust-repository"),
+            NoticeAction::NewTerminal => t!("cmd-new-terminal"),
         }
     }
 }
@@ -321,7 +324,7 @@ impl App {
             NoticeAction::ShowOutput(text) => {
                 self.editor
                     .show_output(t!("workspace-format-output-title"), &text);
-                self.focus = Focus::Editor;
+                self.set_focus(Focus::Editor);
                 self.relayout();
                 self.ensure_caret_visible();
             }
@@ -345,6 +348,7 @@ impl App {
             NoticeAction::OpenProject(file) => self.open_project_file(&file),
             NoticeAction::VimKey(c) => self.show_setting(Setting::VimKey(c)),
             NoticeAction::ShowSetting(setting) => self.show_setting(setting),
+            NoticeAction::NewTerminal => self.new_terminal_tab(),
         }
         self.request_redraw();
     }

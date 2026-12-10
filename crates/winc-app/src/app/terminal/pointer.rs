@@ -192,7 +192,7 @@ impl App {
 
     /// 在终端的网格上按下鼠标键。
     pub(in crate::app) fn terminal_mouse_down(&mut self, x: f32, y: f32, button: MouseButton) {
-        self.focus = Focus::Terminal;
+        self.set_focus(Focus::Terminal);
         self.reset_blink();
         self.request_redraw();
         // ⌘ 单击链接（程序要了鼠标时也是）。

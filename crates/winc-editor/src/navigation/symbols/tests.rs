@@ -192,6 +192,10 @@ fn headings_sections_and_others() {
         ),
         ["users", "v"]
     );
+    assert_eq!(
+        names("cj", "struct P {\n    public mut func move() {}\n}\n"),
+        ["P", "move"]
+    );
     assert!(names("json", "{\"a\": 1}").is_empty());
 }
 

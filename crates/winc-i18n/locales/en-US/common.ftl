@@ -1,5 +1,6 @@
 ## Text shared across areas: common buttons and options.
 
+common-button-mnemonic = { $title } ({ $key })
 common-cancel = Cancel
 common-dont-ask = Don’t ask again
 common-open = Open

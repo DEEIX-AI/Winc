@@ -127,12 +127,13 @@ impl App {
                 self.lsp_saved(id);
                 self.run_file_saved(id);
                 self.exclude_file_saved(id);
+                self.config_file_saved(id);
                 if let Some(path) = &path
                     && self
                         .editor
                         .workspace
                         .as_ref()
-                        .is_some_and(|ws| ws.sort_order() == winc_config::TreeSortOrder::Modified)
+                        .is_some_and(|ws| ws.listing().metadata())
                 {
                     self.rescan_tree_paths(std::slice::from_ref(path));
                 }

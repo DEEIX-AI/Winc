@@ -1,7 +1,7 @@
 //! 终端里的查找（⌘F）：在回滚缓冲加屏幕里找文字。
 //!
 //! 打开查找条时向辅助进程要整个回滚缓冲的文字（辅助进程不带正则库，查找在主程序这边做），只留文字，
-//! 关掉查找条时释放。查找的词每改一次就从最下面一行往上重新找，每帧只找一个时间片（[`SLICE`]）。
+//! 关掉查找条时释放。查找的词每改一次就从最下面一行往上重新找，时间片与编辑区查找相同。
 //! 区分大小写、全字匹配和正则的语义与编辑区的查找相同（[`TextSearch`]）。软换行的各行拼接后查找；
 //! 查找条打开期间有新输出时重新查找，当前匹配和滚动位置保持不变。
 //!
@@ -13,7 +13,7 @@ use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
 
 use cpui_render::Rect;
-use winc_editor::TextSearch;
+use winc_editor::{FIRST_SEARCH_SLICE, SEARCH_SLICE, TextSearch};
 use winc_pty::protocol::Line;
 
 use super::tab::{Point, Selection, Unit, col_at, logical_text};
@@ -21,8 +21,6 @@ use super::{App, Focus, Request, header_height};
 use crate::field::TextField;
 use crate::theme::TAB_HEIGHT;
 
-/// 每次查找最多连续占用的时间（8 ms），与编辑区查找大文件的时间片相同。
-const SLICE: Duration = Duration::from_millis(8);
 /// 查找条的宽度（逻辑像素）：选项和按钮之外可容纳计数和约 25 个字符的查找词；面板更窄时同步收窄。
 const FIND_W: f32 = 400.0;
 /// 显示三个选项所需的最小宽度（逻辑像素）：低于该值时输入框不足约 10 个字符，只保留输入框和按钮，
@@ -128,7 +126,7 @@ impl App {
             self.close_terminal_find();
             return;
         }
-        self.focus = Focus::TerminalFind;
+        self.set_focus(Focus::TerminalFind);
         let Some(options) = self.terminal.find.as_mut().map(|find| &mut find.options) else {
             return;
         };
@@ -173,7 +171,7 @@ impl App {
         if let Some(find) = &mut t.find {
             find.field.select_all();
         }
-        self.focus = Focus::TerminalFind;
+        self.set_focus(Focus::TerminalFind);
         self.terminal_find_changed();
         self.request_redraw();
     }
@@ -185,7 +183,7 @@ impl App {
         self.terminal
             .requests
             .retain(|r| r.2 != super::Request::Find);
-        self.focus = Focus::Terminal;
+        self.set_focus(Focus::Terminal);
         self.request_redraw();
     }
 
@@ -245,7 +243,7 @@ impl App {
     /// 这里先找一个时间片，没找完的部分在之后的帧里由 [`App::continue_terminal_find`] 继续。
     pub(in crate::app) fn terminal_find_changed(&mut self) {
         self.restart_terminal_find();
-        self.continue_terminal_find(SLICE);
+        self.continue_terminal_find(FIRST_SEARCH_SLICE);
     }
 
     /// 清掉旧的匹配，把查找的位置放回最下面一行之后，不开始找。
@@ -339,7 +337,7 @@ impl App {
     /// 画完一帧以后再找一个时间片，返回是否还没找完。
     pub(in crate::app) fn terminal_find_tick(&mut self) -> bool {
         self.refresh_terminal_find();
-        self.continue_terminal_find(SLICE);
+        self.continue_terminal_find(SEARCH_SLICE);
         // 等待重新查找的间隔由 [`App::terminal_find_wake`] 唤醒，这里只在还有行没找完时继续。
         self.terminal
             .find

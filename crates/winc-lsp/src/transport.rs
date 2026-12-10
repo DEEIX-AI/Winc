@@ -1,6 +1,10 @@
 //! 标准输入输出的帧格式与服务器进程的管道。
+//!
+//! 服务器可以是本机的子进程（[`Process`]），也可以是调用方启动的其他进程，例如经连接在远端
+//! 运行的命令（[`Spawned`]）；两者都经 [`Control`] 检查退出和终止。
 
 use std::io::{self, BufRead, Read, Write};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
 /// 接收的单帧消息头上限（8 KiB）。
@@ -109,6 +113,100 @@ pub(crate) fn write(writer: &mut impl Write, body: &str) -> io::Result<()> {
     writer.flush()
 }
 
+/// 客户端连接服务器所需的设置。
+#[derive(Debug, Clone)]
+pub struct Setup {
+    /// 项目根目录：本机命令的工作目录，以及客户端监视文件的起点。
+    pub root: PathBuf,
+    /// 发给服务器的根目录 URI。
+    pub uri: String,
+    /// 初始化请求中 `initializationOptions` 的 JSON 原文，调用方保证其为合法的 JSON。
+    pub options: Option<String>,
+    /// 服务器查询的设置（`workspace/configuration`）的 JSON 原文，为对象；调用方保证其为合法的
+    /// JSON。运行中可以改用 [`crate::Client::configure`] 更新。
+    pub settings: Option<String>,
+    /// 是否由客户端监视服务器登记的文件模式。服务器与文件不在同一台主机上时为假：客户端不声明
+    /// 这项能力，由服务器自己监视。
+    pub watch: bool,
+    /// 初始化请求中告知服务器的客户端进程号（`processId`）。服务器在其他主机或其他进程号空间中
+    /// 运行时为 `None`：服务器在它所在的系统中查不到这个进程号，会认为客户端已退出而自行结束。
+    pub process_id: Option<u32>,
+}
+
+impl Setup {
+    /// 创建本机项目 `root`（绝对路径）的设置，由客户端监视文件并告知服务器本进程号。路径不能表示
+    /// 为 URI 时返回 `None`。
+    pub fn local(root: PathBuf, options: Option<String>) -> Option<Self> {
+        let uri = crate::file_uri(&root)?;
+        Some(Self {
+            root,
+            uri,
+            options,
+            settings: None,
+            watch: true,
+            process_id: Some(std::process::id()),
+        })
+    }
+}
+
+/// 启动服务器的方式。
+pub enum Launch {
+    /// 以项目根目录为工作目录启动的本机命令。
+    Command(Command),
+    /// 调用方已启动的进程。
+    Spawned(Spawned),
+}
+
+/// 调用方已启动的服务器：三个管道与进程的控制。
+pub struct Spawned {
+    /// 服务器的标准输入。
+    pub stdin: Box<dyn Write + Send>,
+    /// 服务器的标准输出。
+    pub stdout: Box<dyn Read + Send>,
+    /// 服务器的标准错误。
+    pub stderr: Box<dyn Read + Send>,
+    /// 检查退出与终止。
+    pub control: Box<dyn Control>,
+}
+
+/// 服务器进程的退出与终止。
+pub trait Control: Send {
+    /// 本机进程号；不在本机运行时为 `None`。
+    fn id(&self) -> Option<u32>;
+    /// 已退出时返回退出状态，仍在运行时返回 `None`。
+    ///
+    /// # Errors
+    ///
+    /// 无法查询时返回错误。
+    fn try_wait(&mut self) -> io::Result<Option<Exit>>;
+    /// 等待退出并返回退出状态。
+    ///
+    /// # Errors
+    ///
+    /// 无法等待时返回错误。
+    fn wait(&mut self) -> io::Result<Exit>;
+    /// 终止服务器及其派生的进程；已终止时没有效果。
+    fn kill(&mut self);
+}
+
+/// 服务器的退出状态。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exit {
+    /// 是否正常退出（退出码为 0）。
+    pub success: bool,
+    /// 用于错误说明的状态描述，例如 `exit status: 1`。
+    pub text: String,
+}
+
+impl From<std::process::ExitStatus> for Exit {
+    fn from(status: std::process::ExitStatus) -> Self {
+        Self {
+            success: status.success(),
+            text: status.to_string(),
+        }
+    }
+}
+
 /// 服务器子进程及其派生的进程，释放时一并终止并回收服务器。
 ///
 /// Unix 上服务器自成一个进程组，终止时向整组发信号。Windows 上服务器位于作业对象中，
@@ -184,6 +282,24 @@ impl Process {
         if !reaped {
             let _ = self.0.kill();
         }
+    }
+}
+
+impl Control for Process {
+    fn id(&self) -> Option<u32> {
+        Some(self.0.id())
+    }
+
+    fn try_wait(&mut self) -> io::Result<Option<Exit>> {
+        Ok(self.0.try_wait()?.map(Exit::from))
+    }
+
+    fn wait(&mut self) -> io::Result<Exit> {
+        Ok(self.0.wait()?.into())
+    }
+
+    fn kill(&mut self) {
+        Process::kill(self);
     }
 }
 

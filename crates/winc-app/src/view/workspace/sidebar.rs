@@ -54,7 +54,9 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
 
     draw_project_header(app, frame);
     draw_tree(app, frame);
-    outline::draw_outline(app, frame);
+    if !app.outline_docked() {
+        outline::draw_outline(app, frame);
+    }
 }
 
 /// 绘制提交视图：标题行左边是上下文栏，右端是工具按钮，下面是工作区的改动。
@@ -336,6 +338,17 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     let p = &*palette;
     let tree = app.layout.tree;
 
+    // 过滤框画在文件树上方让出的一行里。
+    let filter = app.layout.tree_filter;
+    if filter.w > 0.0
+        && let Some(mut field) = app.panels.tree.filter.take()
+    {
+        let placeholder = t!("workspace-tree-filter-placeholder");
+        let (base, focus) = (p.sidebar_bg, Focus::TreeFilter);
+        crate::view::draw_search_field(app, frame, filter, base, &mut field, focus, placeholder);
+        app.panels.tree.filter = Some(field);
+    }
+
     let Some(ws) = app.editor.workspace.as_ref() else {
         // 顶部已经显示「未打开目录」，这里只提示打开方式，并与该文本左对齐。
         let row = Rect::new(tree.x, tree.y + 4.0, tree.w, TREE_ROW);
@@ -357,9 +370,11 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     };
 
     let rows = ws.rows();
+    let filtered = !ws.filter().is_empty();
 
     // 目录为空时居中显示一句提示，说明新建文件的方式，与搜索、提交视图的空列表相同；
-    // 双击空白处即在根目录新建文件（见 `click_tree`）。正在输入新建的名称时不显示提示。
+    // 双击空白处即在根目录新建文件（见 `click_tree`）。正在输入新建的名称时不显示提示。过滤后
+    // 没有剩下的行时说明查找的范围。
     let creating = app
         .panels
         .name_input
@@ -367,19 +382,24 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         .is_some_and(|e| e.rename.is_none());
     if rows.is_empty() && !creating {
         let span = (tree, sidebar_span(app));
-        let (title, hint) = (t!("workspace-tree-empty"), t!("workspace-tree-empty-hint"));
+        let (title, hint) = match filtered {
+            true => (
+                t!("workspace-tree-no-match"),
+                t!("workspace-tree-no-match-hint"),
+            ),
+            false => (t!("workspace-tree-empty"), t!("workspace-tree-empty-hint")),
+        };
         draw_empty_state(app, frame, span, title, Some(hint));
     }
 
     // 新建文件、目录时，在目标目录子树的第一行插入一行输入名称的输入行；重命名时输入框
     // 绘制在原条目所在的行上，不另插一行。输入框先从 `app` 中取出，绘制后放回，
     // 这样循环中读取 `app` 时不需要复制整棵文件树。
+    let placed = app.name_input_row();
     let mut name_input = app.panels.name_input.take();
-    let editing = name_input.as_ref().map(|e| e.index);
-    let inserted = name_input
-        .as_ref()
-        .filter(|e| e.rename.is_none())
-        .map(|e| e.index);
+    let editing = placed.map(|(index, _)| index);
+    let inserted = editing.filter(|_| creating);
+    let depth = placed.map_or(0, |(_, depth)| depth);
     let mut ime = None;
 
     // 目录展开或收起的动画中，按展开后的行序排布：收起时把正在收起的子行插回原位。子行区域
@@ -424,12 +444,12 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         }
     };
 
-    // 拖动时（也包括从系统文件管理器拖着文件经过），作为放置目标的目录连同其已展开的子行铺一层
-    // 底色；目标是根目录时覆盖整棵树。拖动期间的展开只会是停在目录上触发的自动展开，不存在正在
-    // 收起的子行，因此 `removed` 总是空的。
+    // 拖动时（也包括从系统文件管理器拖着文件经过、拖着未命名文档的标签另存），作为放置目标的
+    // 目录连同其已展开的子行铺一层底色；目标是根目录时覆盖整棵树。拖动期间的展开只会是停在目录上
+    // 触发的自动展开，不存在正在收起的子行，因此 `removed` 总是空的。
     let target = match app.file_hover() {
         Some(DropZone::Tree(dir)) => Some(dir),
-        _ => app.tree_dragging().and_then(|d| d.target.as_ref()),
+        _ => (app.tree_dragging().and_then(|d| d.target.as_ref())).or(app.tabs.save_into.as_ref()),
     };
     if let Some(dir) = target.filter(|_| removed.is_empty()) {
         let area = if *dir == ws.root {
@@ -474,7 +494,8 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         // 输入行（重命名时是原条目所在的行）改为绘制输入框，不绘制条目。
         if editing == Some(v) {
             if let Some(entry) = name_input.as_mut() {
-                draw_name_input(app, frame, entry, row, row_clip, shift, &mut ime);
+                let at = (row, depth, row_clip);
+                draw_name_input(app, frame, entry, at, shift, &mut ime);
             }
 
             continue;
@@ -496,6 +517,9 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
             _ if entry.expanded => 1.0,
             _ => 0.0,
         };
+        if index.is_some_and(|i| app.pointer.hover == Hover::TreeRow(i)) {
+            app.hits.tree_hovered = Some(row.intersect(row_clip));
+        }
         let parts = (row, row_clip, open);
         let width = draw_tree_entry(app, frame, entry, index, parts, &mut segments);
         widest = widest.max(width);
@@ -526,6 +550,49 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     }
 }
 
+/// 返回名称可以画到的横坐标：有 Git 状态时停在状态之前。
+fn name_limit(app: &App, entry: &Entry) -> f32 {
+    let right = app.layout.tree.right();
+    match app.git.change_of(&entry.path) {
+        Some(_) => right - 16.0 - GIT_DOT - 6.0,
+        None => right - 12.0,
+    }
+}
+
+/// 位于 `row` 的这一行名称是否放不下：超出侧栏，或被行尾的 Git 状态截住。
+pub(in crate::view) fn tree_name_cut(
+    app: &App,
+    frame: &mut Frame<'_>,
+    entry: &Entry,
+    row: Rect,
+) -> bool {
+    let x = tree_label_x(row, entry.depth, -app.panels.tree.scroll_x);
+    x + label_width(app, frame, entry) > name_limit(app, entry)
+}
+
+/// 在父目录箭头的正下方绘制缩进参考线，各行的线段首尾相接。
+fn draw_tree_indent_guides(
+    app: &App,
+    frame: &mut Frame<'_>,
+    indent: f32,
+    depth: usize,
+    row: Rect,
+    clip: Rect,
+) {
+    if app.config.tree_show_indent_guides == Some(false) {
+        return;
+    }
+    for level in 0..depth {
+        let x = (indent + level as f32 * TREE_INDENT + 4.0).round();
+        frame.rect_clipped(
+            Rect::new(x, row.y, 1.0, row.h),
+            0.0,
+            app.palette.indent_guide,
+            clip,
+        );
+    }
+}
+
 /// 绘制文件树的一行：选中或悬停的底色、缩进参考线、箭头、图标和名称。
 ///
 /// `open` 是目录箭头已转过的比例（0 为收起，1 为展开）。返回从行左边缘到名称末尾的宽度（逻辑像素，
@@ -548,21 +615,23 @@ fn draw_tree_entry(
             || app.panels.tree.overflow.is_some_and(|(_, o)| o == i)
     });
 
+    // 悬停时是否展开名称；合并显示的目录和拖动文件时总是展开。
+    let expand = hovered
+        && (!app.long_names_in_tooltip()
+            || !entry.chain().is_empty()
+            || app.tree_dragging().is_some());
+
     // 名称放不下时，底色一直铺到侧栏边缘、右侧不留圆角，看起来像被侧栏边缘截断；
     // 鼠标移上去时在编辑区上方继续绘制完整名称（见 `draw_tree_overflow`）。
     let label_x = tree_label_x(row, entry.depth, shift);
     let label = entry.label();
     // 合并显示的一行放不下时折叠中间的各级；鼠标在这一行上时展开完整路径，任意一级都点得到。
-    let room = if app.git.change_of(&entry.path).is_some() {
-        tree.right() - 16.0 - GIT_DOT - 6.0
-    } else {
-        tree.right() - 12.0
-    } - label_x;
+    let room = name_limit(app, entry) - label_x;
     let folded = chain_folded(app, frame, entry, room);
     let full = label_width(app, frame, entry);
     // 悬停和收回时名字的内容、宽度都缓动；放不下的普通名字收回到侧栏边缘。
     let shown: Vec<Cow<'_, str>> = match &folded {
-        Some((parts, _)) if !hovered => parts.iter().map(|&part| part_name(entry, part)).collect(),
+        Some((parts, _)) if !expand => parts.iter().map(|&part| part_name(entry, part)).collect(),
         Some(_) => entry
             .chain()
             .iter()
@@ -571,12 +640,12 @@ fn draw_tree_entry(
         None => vec![Cow::Borrowed(entry.name.as_str())],
     };
     let target = match &folded {
-        Some((_, width)) if !hovered => *width,
-        _ if hovered => full,
+        Some((_, width)) if !expand => *width,
+        _ if expand => full,
         _ => full.min(room.max(0.0)),
     };
     let cause = LabelCause {
-        hovered,
+        hovered: expand,
         levels: entry.chain().len(),
         current: chain_current(app, entry),
     };
@@ -586,34 +655,30 @@ fn draw_tree_entry(
         .labels
         .sync(label_key(entry), cause, &shown, target);
     let label_end = match &folded {
-        None if !hovered => label_x + full,
+        None if !expand => label_x + full,
         _ => label_x + view.width,
     };
     let overflows = label_overflows(tree, label_end);
     let pill = tree_row_pill(row, overflows);
 
     let focused = app.focus == Focus::Tree;
-    let retracting = !hovered && view.progress < 1.0 && label_x + view.width > tree.right() - 12.0;
+    let retracting = !expand && view.progress < 1.0 && label_x + view.width > tree.right() - 12.0;
     let background = if retracting {
         retracting_color(p, selected, focused, view.progress)
     } else {
         row_color(p, selected, focused, hovered)
     };
     if !selected && shows_current(app, entry) {
-        frame.rect_corners(pill.0, pill.1, p.current_file, clip);
+        frame.rect_clipped(pill.0, pill.1, p.current_file, clip);
     }
     if let Some(color) = background {
-        frame.rect_corners(pill.0, pill.1, color, clip);
+        frame.rect_clipped(pill.0, pill.1, color, clip);
     }
 
     let indent = row.x + 14.0 + shift;
     let cy = icon_center_y(app, row, app.fonts.ui);
 
-    // 缩进参考线：每级一条，位于父目录箭头的正下方，相邻行的参考线连成竖线。
-    for level in 0..entry.depth {
-        let x = (indent + level as f32 * TREE_INDENT + 4.0).round();
-        frame.rect_clipped(Rect::new(x, row.y, 1.0, row.h), 0.0, p.indent_guide, clip);
-    }
+    draw_tree_indent_guides(app, frame, indent, entry.depth, row, clip);
 
     let mut x = indent + entry.depth as f32 * TREE_INDENT;
 
@@ -648,7 +713,7 @@ fn draw_tree_entry(
         (None, None) => 0.0,
     };
     let mark_x = tree.right() - 16.0 - mark_w;
-    let change = change.filter(|_| !(hovered && label_end > mark_x - 6.0));
+    let change = change.filter(|_| !(expand && label_end > mark_x - 6.0));
     // 名字画到哪里为止：有状态时停在状态左边，没有时到侧栏边缘。
     let (text_right, cut) = match change {
         Some(_) => (mark_x - 6.0, label_end > mark_x - 6.0),
@@ -677,7 +742,7 @@ fn draw_tree_entry(
         let style = (color, selected);
         let parts = folded
             .as_ref()
-            .filter(|_| !hovered)
+            .filter(|_| !expand)
             .map(|(parts, _)| parts.as_slice());
         draw_chain(
             app,
@@ -698,7 +763,7 @@ fn draw_tree_entry(
     // （[`draw_tree_overflow`]），淡出会使两段接不上。
     // 收回途中名字还连着编辑区上方那一段，到最后才淡出，名字不会先变暗、再缩回来。
     let reach = NAME_FADE * stage(view.progress, FADE_FROM, 1.0);
-    if cut && !hovered && reach > 0.0 {
+    if cut && !expand && reach > 0.0 {
         let solid = background.map_or(p.sidebar_bg, |c| panel::over(p.sidebar_bg, c));
         let edge = Rect::new(text_right - reach, row.y, reach, row.h);
         frame.within(clip, |frame| fade(frame, edge, solid, false));
@@ -774,13 +839,11 @@ fn draw_name_input(
     app: &App,
     frame: &mut Frame<'_>,
     entry: &mut NameInput,
-    row: Rect,
-    row_clip: Rect,
+    (row, depth, row_clip): (Rect, usize, Rect),
     shift: f32,
     ime: &mut Option<Rect>,
 ) {
     let p = &*app.palette;
-    let depth = entry.depth;
     let kind = entry.kind;
     let error = entry.error.clone();
     let cy = icon_center_y(app, row, app.fonts.ui);
@@ -792,27 +855,18 @@ fn draw_name_input(
     let (pill, radii) = tree_row_pill(row, false);
     if error.is_some() {
         let ring = radii.map(|r| r + 1.0);
-        frame.rect_corners(pill.inset(-1.0, -1.0), ring, p.error, row_clip);
+        frame.rect_clipped(pill.inset(-1.0, -1.0), ring, p.error, row_clip);
     }
     // 用悬停的浅色而不是选中色：重命名时文件名主干是选中的，选中色底上看不出文字的选区。
     // 先和侧栏底色混合成不透明的颜色，遮住底下的红线。
     let fill = super::panel::over(p.sidebar_bg, p.hover);
-    frame.rect_corners(pill, radii, fill, row_clip);
+    frame.rect_clipped(pill, radii, fill, row_clip);
 
     // 缩进和图标按普通行的位置放置，与上下相邻的条目对齐。
     let indent = row.x + 14.0 + shift;
     let x = indent + depth as f32 * TREE_INDENT + 14.0;
 
-    // 缩进参考线：与普通行相同，每级一条。
-    for level in 0..depth {
-        let guide = (indent + level as f32 * TREE_INDENT + 4.0).round();
-        frame.rect_clipped(
-            Rect::new(guide, row.y, 1.0, row.h),
-            0.0,
-            p.indent_guide,
-            row_clip,
-        );
-    }
+    draw_tree_indent_guides(app, frame, indent, depth, row, row_clip);
 
     // 重命名目录时仍然绘制箭头，使该行看起来就是原来的那一行变成了输入框。
     let open = match entry.rename {
@@ -1000,7 +1054,7 @@ pub(in crate::view) fn draw_tree_overflow_closing(app: &App, frame: &mut Frame<'
 }
 
 /// 返回第 `index` 行在文件树中的矩形；固定在顶部的目录在固定的位置。
-fn overflow_row(app: &App, index: usize) -> Rect {
+pub(in crate::view) fn overflow_row(app: &App, index: usize) -> Rect {
     let tree = app.layout.tree;
     match app.tree_sticky().into_iter().find(|s| s.index == index) {
         Some(sticky) => sticky.rect,
@@ -1049,9 +1103,9 @@ fn draw_overflow_band(
     let focused = app.focus == Focus::Tree;
 
     // 底层先垫一层侧栏底色，再叠半透明的当前文件、选中色，使颜色与文件树中的那一段一致。
-    frame.rect_corners(rect, radii, p.sidebar_bg, clip);
+    frame.rect_clipped(rect, radii, p.sidebar_bg, clip);
     if !selected && shows_current(app, entry) {
-        frame.rect_corners(rect, radii, p.current_file, clip);
+        frame.rect_clipped(rect, radii, p.current_file, clip);
     }
 
     // 收回时与侧栏内的那一段用同一个底色，一起淡出，两段不割裂。
@@ -1060,7 +1114,7 @@ fn draw_overflow_band(
         None => row_color(p, selected, focused, true),
     };
     if let Some(color) = tint {
-        frame.rect_corners(rect, radii, color, clip);
+        frame.rect_clipped(rect, radii, color, clip);
     }
 
     let color = tree_entry_color(app, entry);

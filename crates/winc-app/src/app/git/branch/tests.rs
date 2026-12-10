@@ -1,4 +1,5 @@
-//! 分支操作的测试：提交视图「⋯」里的拉取、被占用的分支不能签出到新工作树。
+//! 分支操作的测试：提交视图「⋯」里的拉取、分支菜单里的拉取和推送、被占用的分支不能签出到
+//! 新工作树。
 
 use super::*;
 
@@ -45,7 +46,7 @@ fn branches_held_by_another_worktree_cannot_go_into_a_new_one() {
         branch("gone", false, false, None),
     ];
     let items: Vec<MenuEntry> = (0..branches.len())
-        .flat_map(|i| branch_ops(i, &branches, &["feat"], &["gone"], false))
+        .flat_map(|i| branch_ops(i, &branches, &["feat"], &["gone"], false, true, false))
         .collect();
     // 当前分支、被占用的（远程分支看同名的本地分支，`origin/main` 在 `main` 上）没有「在新
     // 工作树中签出」。
@@ -61,4 +62,84 @@ fn branches_held_by_another_worktree_cannot_go_into_a_new_one() {
         })
         .collect();
     assert_eq!(offered, [1]);
+}
+
+/// 本地分支有「拉取」「推送」：没有上游（含上游已被删除）、在其他工作树签出时不能拉取，没有
+/// 远程时没有拉取；远程分支没有这两项。
+#[test]
+fn local_branches_can_be_pulled_and_pushed() {
+    use MenuCommand::GitBranch;
+    let states = |b: Branch, held: &[&str], busy: bool, remotes: bool| {
+        let entries = branch_ops(0, &[b], held, &[], busy, remotes, false);
+        let state = |op| {
+            entries.iter().find_map(|e| match e {
+                MenuEntry::Item(GitBranch(o, _), on) if *o == op => Some(*on),
+                _ => None,
+            })
+        };
+        (state(BranchOp::Pull), state(BranchOp::Push))
+    };
+    let tracked = || branch("dev", false, false, Some("origin/dev"));
+    let mut gone = branch("old", false, false, None);
+    gone.gone = true;
+    let both = (Some(true), Some(true));
+    assert_eq!(states(tracked(), &[], false, true), both);
+    assert_eq!(
+        states(
+            branch("dev", false, true, Some("origin/dev")),
+            &[],
+            false,
+            true
+        ),
+        both
+    );
+    assert_eq!(states(gone, &[], false, true), (Some(false), Some(true)));
+    assert_eq!(
+        states(tracked(), &["dev"], false, true),
+        (Some(false), Some(true))
+    );
+    assert_eq!(
+        states(tracked(), &[], true, true),
+        (Some(false), Some(false))
+    );
+    assert_eq!(states(tracked(), &[], false, false), (None, Some(true)));
+    let remote = branch("origin/dev", true, false, None);
+    assert_eq!(states(remote, &[], false, true), (None, None));
+}
+
+#[test]
+fn split_upstream_picks_the_longest_remote_prefix() {
+    let remotes = ["origin".into(), "my/fork".into()];
+    assert_eq!(
+        split_upstream("my/fork/feat", &remotes),
+        Some(("my/fork", "feat"))
+    );
+    assert_eq!(
+        split_upstream("origin/dev", &remotes),
+        Some(("origin", "dev"))
+    );
+    assert_eq!(split_upstream("other/dev", &remotes), None);
+}
+
+/// 网页两项（#1226）：远程仓库有网页、分支在远程仓库里（远程分支，或有上游的本地分支）时才有。
+#[test]
+fn web_links_are_offered_for_branches_on_the_remote() {
+    use MenuCommand::GitBranch;
+    let offered = |b: Branch, web: bool| {
+        branch_ops(0, &[b], &[], &[], false, true, web)
+            .iter()
+            .any(|e| {
+                matches!(
+                    e,
+                    MenuEntry::Item(GitBranch(BranchOp::OpenInBrowser, _), true)
+                )
+            })
+    };
+    assert!(offered(
+        branch("dev", false, true, Some("origin/dev")),
+        true
+    ));
+    assert!(offered(branch("origin/dev", true, false, None), true));
+    assert!(!offered(branch("topic", false, false, None), true));
+    assert!(!offered(branch("origin/dev", true, false, None), false));
 }

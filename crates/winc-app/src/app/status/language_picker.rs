@@ -114,7 +114,7 @@ impl App {
         picker.open = true;
         picker.doc = self.editor.active().map(|d| d.id);
         picker.input.set_text("");
-        self.focus = Focus::Picker;
+        self.set_focus(Focus::Picker);
         self.picker_refresh();
         // 停在当前的语言上（纯文本停在「纯文本」）：回车不改变，上下移动即可换到相邻的语言。
         let current = self.editor.active().map(|d| d.highlighter.language().id);
@@ -182,7 +182,7 @@ impl App {
             return;
         };
         self.close_picker();
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         let command = match row {
             LanguageRow::Detect => MenuCommand::DetectLanguage,
             LanguageRow::Plain => MenuCommand::UsePlainText,

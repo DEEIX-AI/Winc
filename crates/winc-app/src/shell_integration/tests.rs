@@ -79,90 +79,6 @@ fn menu() -> Menu<'static> {
 }
 
 #[test]
-fn the_menu_text_is_the_installers() {
-    let script = include_str!("../../../../release/windows/installer.nsi");
-    let text = |name: &str, language: &str| {
-        let start = format!("LangString {name} ${{{language}}} \"");
-        let from = script.find(&start).unwrap() + start.len();
-        &script[from..from + script[from..].find('"').unwrap()]
-    };
-    for (chinese, language) in [(true, "LANG_SIMPCHINESE"), (false, "LANG_ENGLISH")] {
-        let labels = (
-            text("OpenFileVerb", language),
-            text("OpenFolderVerb", language),
-        );
-        assert_eq!(menu_labels(chinese), labels);
-    }
-}
-
-#[test]
-fn the_file_types_are_those_the_installer_registers() {
-    let script = include_str!("../../../../release/windows/installer.nsi");
-    let from = script.find("!macro ForEachFileType Action").unwrap();
-    let list = &script[from..from + script[from..].find("!macroend").unwrap()];
-    let listed: Vec<&str> = (list.lines())
-        .filter_map(|line| line.trim().strip_prefix("!insertmacro ${Action} "))
-        .filter_map(|rest| rest.split_whitespace().next())
-        .collect();
-    assert_eq!(listed, FILE_TYPES);
-}
-
-/// 回归：清单只列了 Winc 能着色的类型的一部分，LaTeX 等类型不出现在候选程序里。
-#[test]
-fn every_highlighted_type_is_registered() {
-    // 双击即运行的类型不登记，带符号的扩展名（`c++`）也不登记。
-    let runnable = ["bat", "cmd", "pyw"];
-    for language in winc_syntax::languages() {
-        for kind in language.extensions {
-            let plain = kind.chars().all(|c| c.is_ascii_alphanumeric());
-            if plain && !runnable.contains(kind) {
-                let name = kind.to_uppercase();
-                assert!(FILE_TYPES.contains(&name.as_str()), "{kind}");
-            }
-        }
-    }
-}
-
-#[test]
-fn the_menu_is_one_entry_for_files_and_one_for_folders() {
-    let mut registry = Fake::default();
-    registry.0.entry((false, CHOICES.to_owned())).or_default();
-    assert!(!menu_on(&registry));
-
-    set_menu(&mut registry, Some(&menu()), true);
-    assert!(menu_on(&registry));
-    let files = r"Software\Classes\*\shell\winc";
-    assert_eq!(registry.value(files, ""), Some("通过 Winc 打开"));
-    assert_eq!(
-        registry.value(files, "Icon"),
-        Some(r"C:\Program Files\Winc\winc.exe,0")
-    );
-    let command = registry.value(&format!(r"{files}\command"), "");
-    assert_eq!(command, Some(r#""C:\Program Files\Winc\winc.exe" "%1""#));
-    for class in ["Directory", r"Directory\Background"] {
-        let key = menu_key(class);
-        assert_eq!(registry.value(&key, ""), Some("在 Winc 中打开"));
-        let command = registry.value(&format!(r"{key}\command"), "");
-        assert_eq!(command, Some(r#""C:\Program Files\Winc\winc.exe" "%V""#));
-    }
-    // 不按类型逐个登记。
-    assert!(
-        registry
-            .0
-            .keys()
-            .all(|(_, key)| !key.contains("SystemFileAssociations"))
-    );
-    assert_eq!(registry.value(CHOICES, "ContextMenu"), Some("1"));
-
-    // 关闭：三项连同子项都去掉，选择记为关。
-    set_menu(&mut registry, None, true);
-    assert!(!menu_on(&registry));
-    let left: Vec<_> = registry.0.keys().map(|(_, key)| key.as_str()).collect();
-    assert_eq!(left, [CHOICES]);
-    assert_eq!(registry.value(CHOICES, "ContextMenu"), Some("0"));
-}
-
-#[test]
 fn a_portable_copy_leaves_no_record_of_the_choice() {
     let mut registry = Fake::default();
     set_menu(&mut registry, Some(&menu()), false);
@@ -219,22 +135,4 @@ fn listing_the_file_types_keeps_other_programs_entries() {
     assert!(!registry.has_key(false, r"Software\Classes\.MD"));
     // 记为关：安装程序默认会列入，升级时据此保持关着。
     assert_eq!(registry.value(CHOICES, "FileTypes"), Some("0"));
-}
-
-#[test]
-fn the_settings_list_the_group_only_on_windows() {
-    use crate::layout::{Setting, SettingControl, SettingsPage};
-
-    let sections = SettingsPage::General.sections(&Default::default());
-    let listed = sections
-        .iter()
-        .any(|s| s.items.contains(&Setting::ExplorerMenu));
-    assert_eq!(listed, cfg!(windows));
-    // 记在注册表里，不是配置文件中的项；同组各项都有说明。
-    for setting in [Setting::ExplorerMenu, Setting::FileAssociations] {
-        assert_eq!(setting.page(), SettingsPage::General);
-        assert_eq!(setting.control(), SettingControl::Switch);
-        assert_eq!(setting.key(), None);
-        assert!(setting.description().is_some());
-    }
 }

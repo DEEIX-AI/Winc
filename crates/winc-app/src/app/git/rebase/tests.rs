@@ -33,7 +33,7 @@ fn an_unchanged_list_has_nothing_to_do() {
 #[test]
 fn a_reword_changes_only_with_a_new_message() {
     let mut form = RebaseForm::new(plan(&["a", "b"]));
-    form.reword = true;
+    form.mode = RebaseMode::Reword;
     assert!(!form.changed("a\n"));
     assert!(form.changed("a2"));
 }

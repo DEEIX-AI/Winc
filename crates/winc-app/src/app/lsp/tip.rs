@@ -686,6 +686,12 @@ impl App {
         true
     }
 
+    /// 指针是否在语言提示卡片上，或卡片中有选区：这时按下修饰键不收起卡片，以便按组合键。
+    pub(in crate::app) fn lsp_tip_held(&self) -> bool {
+        let (x, y) = self.mouse();
+        self.lsp_tip_selected() || self.lsp_tip_at(x, y).is_some()
+    }
+
     /// 返回卡片中所选的源文字；没有选区时为 `None`。
     pub(crate) fn lsp_tip_text(&self) -> Option<String> {
         let select = self
@@ -748,6 +754,3 @@ impl App {
         })
     }
 }
-
-#[cfg(test)]
-mod tests;

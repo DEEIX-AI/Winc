@@ -140,7 +140,8 @@ pub fn request_at(text: &Rope, line: usize) -> Option<Request> {
 ///
 /// 无法运行 `curl`、超时、取消、`curl` 报错或输出中没有响应时返回 [`SendError`]。
 pub fn send(request: &Request, mut curl: Command, cancel: &Cancel) -> Result<Response, SendError> {
-    curl.args(["--silent", "--show-error", "--include", "--location"])
+    curl.args(RESPONSE_ARGS)
+        .arg("--location")
         .args(["--max-time", &TIMEOUT_SECS.to_string()]);
     match request.method.as_str() {
         // `-X HEAD` 会让 `curl` 等待不会到来的正文。
@@ -184,8 +185,18 @@ pub fn send(request: &Request, mut curl: Command, cancel: &Cancel) -> Result<Res
     Ok(response)
 }
 
-/// 从 `curl --include` 的输出中取出最终的响应：跳过 `1xx` 临时响应、重定向和代理的
-/// `Connection established`，它们的响应头之后紧跟着下一段响应。
+/// 供 [`parse_response`] 解析的 `curl` 参数：输出带响应头，不带代理对 `CONNECT` 的应答。
+///
+/// 代理的应答与目标服务器的响应形式相同（状态说明由代理任意填写），无法从输出中区分。
+pub(crate) const RESPONSE_ARGS: [&str; 4] = [
+    "--silent",
+    "--show-error",
+    "--include",
+    "--suppress-connect-headers",
+];
+
+/// 从按 [`RESPONSE_ARGS`] 运行的 `curl` 输出中取出最终的响应：跳过 `1xx` 临时响应和重定向，它们的
+/// 响应头之后紧跟着下一段响应。
 pub(crate) fn parse_response(out: &[u8]) -> Option<Response> {
     let mut rest = out;
     loop {
@@ -205,10 +216,7 @@ pub(crate) fn parse_response(out: &[u8]) -> Option<Response> {
             .filter_map(|l| l.split_once(':'))
             .map(|(name, value)| (name.trim().to_owned(), value.trim().to_owned()))
             .collect();
-        let established = status_line
-            .to_ascii_lowercase()
-            .contains("connection established");
-        let interim = (100..200).contains(&status) || (300..400).contains(&status) || established;
+        let interim = (100..200).contains(&status) || (300..400).contains(&status);
         if interim && body.starts_with(b"HTTP/") {
             rest = body;
             continue;

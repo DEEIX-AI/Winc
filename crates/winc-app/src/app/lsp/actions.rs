@@ -36,9 +36,12 @@ pub(super) struct Actions {
     due: Option<Instant>,
     /// 完成后是否应打开菜单。
     show: bool,
-    /// 最近一次查询的服务器以及操作，已经查询但没有操作时列表为空。
-    found: Option<(u64, Vec<CodeAction>)>,
+    /// 最近一次查询到的操作，已经查询但没有操作时列表为空。
+    found: Option<Found>,
 }
+
+/// 按菜单顺序排列的代码操作，每项带有给出它的服务器此次运行的唤醒标识。
+pub(super) type Found = Vec<(u64, CodeAction)>;
 
 impl App {
     /// 光标或文本变化后取消旧操作，停稳时请求目前位置的操作。
@@ -66,16 +69,12 @@ impl App {
 
     /// 当前文档是否关联了支持代码操作的已就绪服务器。
     pub(in crate::app) fn lsp_code_actions_available(&self) -> bool {
-        self.lsp_caps()
-            .is_some_and(|caps| caps.interactive.code_actions)
+        self.lsp_any(|caps| caps.interactive.code_actions)
     }
 
     /// 由快捷键、菜单或行号栏灯泡打开代码操作菜单。
     pub(in crate::app) fn show_lsp_actions(&mut self) {
-        if !self
-            .lsp_caps()
-            .is_some_and(|caps| caps.interactive.code_actions)
-        {
+        if !self.lsp_any(|caps| caps.interactive.code_actions) {
             self.hint_at_name(t!("lsp-no-actions"));
             return;
         }
@@ -112,6 +111,7 @@ impl App {
     /// 查询光标或选区，附上和该位置重叠的诊断。
     fn request_actions(&mut self) -> bool {
         self.request_lsp(Feature::Actions, |doc, caps| {
+            caps.interactive.code_actions.then_some(())?;
             actions_request(doc, caps, doc.selection.range())
         })
     }
@@ -122,7 +122,7 @@ impl App {
         doc: DocumentId,
         revision: u64,
         at: usize,
-    ) -> Option<&(u64, Vec<CodeAction>)> {
+    ) -> Option<&Found> {
         let anchor = self.lsp.actions.anchor?;
         let current = anchor.doc == doc
             && anchor.revision == revision
@@ -132,7 +132,7 @@ impl App {
     }
 
     /// 以已经查询到的操作作为光标处的结果，并打开代码操作菜单。
-    pub(super) fn show_found_actions(&mut self, found: (u64, Vec<CodeAction>)) {
+    pub(super) fn show_found_actions(&mut self, found: Found) {
         self.lsp.actions = Actions {
             anchor: self.actions_anchor(),
             due: None,
@@ -143,12 +143,12 @@ impl App {
     }
 
     /// 保留当前查询的操作，按菜单的分组和顺序排列。
-    pub(super) fn lsp_actions_result(&mut self, wake: u64, mut actions: Vec<CodeAction>) {
+    pub(super) fn lsp_actions_result(&mut self, mut actions: Found) {
         if self.lsp.actions.anchor != self.actions_anchor() {
             return;
         }
         sort_actions(&mut actions);
-        self.lsp.actions.found = Some((wake, actions));
+        self.lsp.actions.found = Some(actions);
         if std::mem::take(&mut self.lsp.actions.show) {
             self.open_action_menu();
         }
@@ -166,9 +166,8 @@ impl App {
                 .actions
                 .found
                 .as_ref()?
-                .1
                 .iter()
-                .any(|action| action.disabled.is_none())
+                .any(|(_, action)| action.disabled.is_none())
         {
             return None;
         }
@@ -180,13 +179,7 @@ impl App {
 
     /// 用鼠标或光标作为弹出菜单的定位基准。
     fn open_action_menu(&mut self) {
-        if self
-            .lsp
-            .actions
-            .found
-            .as_ref()
-            .is_none_or(|(_, items)| items.is_empty())
-        {
+        if self.lsp.actions.found.as_ref().is_none_or(Vec::is_empty) {
             self.hint_at_name(t!("lsp-no-actions"));
             return;
         }
@@ -216,7 +209,7 @@ impl App {
             .actions
             .found
             .as_ref()
-            .map_or(&[][..], |(_, items)| items);
+            .map_or(&[][..], Vec::as_slice);
         action_menu(items)
     }
 
@@ -227,7 +220,8 @@ impl App {
             .actions
             .found
             .as_ref()
-            .and_then(|(_, items)| items.get(index))
+            .and_then(|items| items.get(index))
+            .map(|(_, action)| action)
         {
             MenuLabel {
                 title: action.title.clone(),
@@ -241,8 +235,8 @@ impl App {
 
     /// 返回代码操作菜单中一组的名称，`index` 为该组第一项的下标。
     pub(in crate::app) fn lsp_action_group_label(&self, index: usize) -> MenuLabel {
-        let action = (self.lsp.actions.found.as_ref()).and_then(|(_, items)| items.get(index));
-        MenuLabel::plain(action.map_or("", |action| ActionGroup::of(action).label()))
+        let action = (self.lsp.actions.found.as_ref()).and_then(|items| items.get(index));
+        MenuLabel::plain(action.map_or("", |(_, action)| ActionGroup::of(action).label()))
     }
 
     /// 应用菜单中的操作，或在需要时先延迟解析它。
@@ -250,24 +244,28 @@ impl App {
         if self.lsp.actions.anchor != self.actions_anchor() {
             return;
         }
-        let Some((wake, items)) = &self.lsp.actions.found else {
-            return;
-        };
-        let wake = *wake;
-        let Some(action) = items
-            .get(index)
-            .filter(|action| action.disabled.is_none())
+        let Some((wake, action)) = (self.lsp.actions.found.as_ref())
+            .and_then(|items| items.get(index))
+            .filter(|(_, action)| action.disabled.is_none())
             .cloned()
         else {
             return;
         };
-        if action.needs_resolve() {
-            self.request_lsp(Feature::ResolveAction, |_, caps| {
-                caps.interactive
-                    .resolve_action
-                    .then_some(Request::Interactive(InteractiveRequest::ResolveAction(
-                        Box::new(action),
+        let key = self
+            .lsp_hub()
+            .borrow()
+            .find(wake)
+            .map(|(key, _)| key.clone());
+        if action.needs_resolve()
+            && let Some(key) = key
+            && let Some(doc) = self.editor.active().map(|doc| doc.id)
+        {
+            self.request_lsp_to(doc, key, Feature::ResolveAction, move |_, caps| {
+                caps.interactive.resolve_action.then(|| {
+                    Request::Interactive(InteractiveRequest::ResolveAction(Box::new(
+                        action.clone(),
                     )))
+                })
             });
         } else {
             self.apply_lsp_action(wake, action);
@@ -303,12 +301,11 @@ impl App {
         if self.editor.active().is_none_or(|active| active.id != doc) {
             return Vec::new();
         }
-        let Some(caps) = self.lsp_caps() else {
-            return Vec::new();
-        };
+        let actions = self.lsp_any(|caps| caps.interactive.code_actions);
+        let rename = self.lsp_any(|caps| caps.interactive.rename);
         [
-            (MenuCommand::LspCodeActions, caps.interactive.code_actions),
-            (MenuCommand::LspRename, caps.interactive.rename),
+            (MenuCommand::LspCodeActions, actions),
+            (MenuCommand::LspRename, rename),
         ]
         .into_iter()
         .filter_map(|(command, enabled)| enabled.then_some(MenuEntry::Item(command, true)))
@@ -386,13 +383,13 @@ impl ActionGroup {
 }
 
 /// 按分组排列操作，组内优先操作在前，其余保持服务器给出的顺序。
-pub(super) fn sort_actions(actions: &mut [CodeAction]) {
-    actions.sort_by_key(|action| (ActionGroup::of(action), !action.preferred));
+pub(super) fn sort_actions(actions: &mut Found) {
+    actions.sort_by_key(|(_, action)| (ActionGroup::of(action), !action.preferred));
 }
 
 /// 为已按 [`sort_actions`] 排列的操作生成菜单项；只有一组时不加组名。
-fn action_menu(items: &[CodeAction]) -> Vec<MenuEntry> {
-    let groups = items.chunk_by(|a, b| ActionGroup::of(a) == ActionGroup::of(b));
+fn action_menu(items: &[(u64, CodeAction)]) -> Vec<MenuEntry> {
+    let groups = items.chunk_by(|(_, a), (_, b)| ActionGroup::of(a) == ActionGroup::of(b));
     let titled = groups.clone().nth(1).is_some();
     let mut menu = Vec::with_capacity(items.len());
     let mut index = 0;
@@ -403,7 +400,7 @@ fn action_menu(items: &[CodeAction]) -> Vec<MenuEntry> {
             }
             menu.push(MenuEntry::Item(MenuCommand::LspActionGroup(index), false));
         }
-        for action in group {
+        for (_, action) in group {
             let enabled = action.disabled.is_none();
             menu.push(MenuEntry::Item(MenuCommand::LspApplyAction(index), enabled));
             index += 1;

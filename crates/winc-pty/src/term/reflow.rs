@@ -36,7 +36,7 @@ enum Item {
 /// `screen` 是屏幕上从第一行到最后一个有内容的行（光标所在行更靠下时到光标所在行），`cursor`
 /// 是光标在其中的行号和列号；返回的屏幕正好 `rows` 行。`pending` 为真时光标停在写满的行尾
 /// 等待折行，重排后该字仍在行尾时保持等待。`history` 开头的 `cleared` 行属于清屏之前的内容，
-/// 不拉回屏幕。
+/// 不拉回屏幕。`keep_history` 为真时，屏幕与回滚缓冲各自重排，已有的回滚行也不拉回屏幕。
 /// 从 `prompt` 开始的屏幕行只调整宽度，保留行数供 shell 重画。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reflow(
@@ -49,8 +49,11 @@ pub(super) fn reflow(
     cols: usize,
     rows: usize,
     prompt: Option<usize>,
+    keep_history: bool,
 ) -> Reflowed {
     let mut items: Vec<Item> = Vec::with_capacity(history.len() + screen.len());
+    let history_len = history.len();
+    let mut screen_start = 0;
     let mut group: Vec<Row> = Vec::new();
     let mut group_cursor = None;
     let mut cursor_at = None;
@@ -65,6 +68,20 @@ pub(super) fn reflow(
     );
 
     for (index, source) in sources.enumerate() {
+        if keep_history && index == history_len {
+            // 屏幕从这里开始：伪终端只重画屏幕，分界之前的文字留在回滚缓冲，跨过分界的逻辑行
+            // 从这里断开。
+            flush(
+                &mut group,
+                &mut group_cursor,
+                pending,
+                cols,
+                &mut items,
+                &mut cursor_at,
+                true,
+            );
+            screen_start = items.len();
+        }
         if index == cleared {
             floor = items.len();
         }
@@ -74,7 +91,12 @@ pub(super) fn reflow(
                     items.push(Item::Line(line));
                     continue;
                 }
-                Row::from_line(&line, old_cols)
+                let width = if keep_history && line.wrapped {
+                    line_cells(&line).min(old_cols)
+                } else {
+                    old_cols
+                };
+                Row::from_line(&line, width)
             }
             Source::Row(index, mut row) => {
                 if prompt.is_some_and(|start| index >= start) {
@@ -86,6 +108,7 @@ pub(super) fn reflow(
                         cols,
                         &mut items,
                         &mut cursor_at,
+                        false,
                     );
                     if index == cursor.0 {
                         cursor_at = Some((items.len(), cursor.1.min(cols - 1)));
@@ -110,6 +133,7 @@ pub(super) fn reflow(
                 cols,
                 &mut items,
                 &mut cursor_at,
+                false,
             );
         }
     }
@@ -120,13 +144,17 @@ pub(super) fn reflow(
         cols,
         &mut items,
         &mut cursor_at,
+        false,
     );
 
     // 屏幕放最后 `rows` 行，光标必须在里面。
     let total = items.len();
     let (cursor_item, cursor_col) = cursor_at.unwrap_or((total.saturating_sub(1), 0));
     let floor = floor.min(cursor_item);
-    let mut start = total.saturating_sub(rows).min(cursor_item).max(floor);
+    let mut start = total
+        .saturating_sub(rows)
+        .min(cursor_item)
+        .max(floor.max(screen_start));
     if cursor_item >= start + rows {
         start = cursor_item + 1 - rows;
     }
@@ -163,6 +191,7 @@ pub(super) fn reflow(
 /// 返回正好 `rows` 行的屏幕和光标，光标列等于 `cols` 表示等着折行。
 ///
 /// 绝对行号小于 `cleared` 的行属于清屏前的内容，不拉回屏幕。
+/// `keep_history` 为真时，原有的回滚行也不拉回屏幕。
 pub(super) fn resize_rows(
     history: &mut History,
     mut screen: Vec<Row>,
@@ -170,15 +199,20 @@ pub(super) fn resize_rows(
     cleared: u64,
     cols: usize,
     rows: usize,
+    keep_history: bool,
 ) -> (Vec<Row>, (usize, usize)) {
     let (first, last) = history.range();
     let kept = (last - first) as usize;
     let cursor_item = kept + cursor.0;
-    let floor = cleared.clamp(first, last) - first;
+    let floor = if keep_history {
+        kept
+    } else {
+        (cleared.clamp(first, last) - first) as usize
+    };
     let start = (kept + screen.len())
         .saturating_sub(rows)
         .min(cursor_item)
-        .max(floor as usize);
+        .max(floor);
     if start < kept {
         let mut pulled: Vec<Row> = (start..kept)
             .map_while(|_| history.pop())
@@ -205,10 +239,10 @@ enum Source {
     Row(usize, Row),
 }
 
-/// 把一个逻辑行（`group`，最后一行没有软换行）按 `cols` 重新折开，放进 `items`。
+/// 把一个逻辑行 `group` 按 `cols` 重新折开，放进 `items`。
 ///
 /// 逻辑行的标记合到折开后的第一行上。光标在逻辑行末尾且 `pending` 为真时停在最后一行的行尾
-/// （列等于 `cols`），不另起一行。
+/// （列等于 `cols`），不另起一行。`continues` 表示逻辑行跨过回滚缓冲与屏幕的分界。
 fn flush(
     group: &mut Vec<Row>,
     group_cursor: &mut Option<(usize, usize)>,
@@ -216,6 +250,7 @@ fn flush(
     cols: usize,
     items: &mut Vec<Item>,
     cursor_at: &mut Option<(usize, usize)>,
+    continues: bool,
 ) {
     if group.is_empty() {
         return;
@@ -240,10 +275,11 @@ fn flush(
     let last = group.len() - 1;
     for (i, row) in group.iter_mut().enumerate() {
         let cursor_col = cursor.filter(|&(r, _)| r == i).map(|(_, c)| c);
-        let mut end = if i == last {
-            row.content_len()
-        } else {
+        let wraps = i != last || continues;
+        let mut end = if wraps {
             row.cells.len()
+        } else {
+            row.content_len()
         };
         if let Some(col) = cursor_col {
             end = end.max(col.min(row.cells.len()));
@@ -253,7 +289,7 @@ fn flush(
                 cursor_offset = Some(cells.len());
             }
             let mut cell = row.cells[col];
-            if cell.attrs.has(Attrs::FILLER) && i != last {
+            if cell.attrs.has(Attrs::FILLER) && wraps {
                 continue;
             }
             let extra = (cell.extra != 0)
@@ -327,6 +363,11 @@ fn flush(
             col = 0;
         }
         out_cursor = Some((items.len() - first, col.min(cols)));
+    }
+    if continues {
+        row.wrapped = true;
+        // 此行只放回回滚缓冲，保留实际内容，复制时可与下一行直接拼接。
+        row.cells.truncate(col);
     }
     items.push(Item::Row(row));
 

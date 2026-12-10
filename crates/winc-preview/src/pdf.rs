@@ -1,11 +1,11 @@
 //! PDF 的逐页渲染：用系统的 PDF 渲染器（macOS 的 CoreGraphics、Windows 的
-//! `Windows.Data.Pdf`）把一页画成指定大小的位图，只做预览，不解析文字和链接；目录（书签）由
-//! [`outline`] 直接读文件得到。
+//! `Windows.Data.Pdf`）把一页画成指定大小的位图，只做预览，不解析文字和链接。其他平台（Linux、
+//! BSD）调用 poppler-utils 的命令行工具 `pdfinfo`、`pdftoppm`，没有安装时打开文档返回提示安装的
+//! 原因。目录（书签）由 [`outline`] 直接读文件得到。
 //!
-//! 按路径打开时只读取页数和各页大小；远端主机上的文件整份读进内存（[`read`]）后打开。Windows
+//! 按路径打开时只读取页数和各页大小。远端主机上的文件整份读进内存（[`read`]）后打开。Windows
 //! 按路径打开时，文档存续期间系统映射着整个文件，其他程序无法改写它。系统的 PDF 对象只能在打开
-//! 文档的线程上使用（[`Document`]），调用方通常为每个 PDF 启动一个渲染线程。其他平台不支持，
-//! [`supported`] 返回 `false`。
+//! 文档的线程上使用（[`Document`]），调用方通常为每个 PDF 启动一个渲染线程。
 
 use std::path::Path;
 
@@ -23,6 +23,10 @@ use mac as platform;
 mod win;
 #[cfg(windows)]
 use win as platform;
+#[cfg(not(any(target_os = "macos", windows)))]
+mod poppler;
+#[cfg(not(any(target_os = "macos", windows)))]
+use poppler as platform;
 
 /// 一页的大小（点，1/72 英寸）：已按页面的旋转换算，宽高是显示时的方向。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -41,11 +45,6 @@ pub const MAX_SIDE: u32 = 16384;
 
 /// 读进内存的 PDF 的大小上限（256 MiB），同 `table::MAX_FILE`。
 const MAX_FILE: u64 = crate::table::MAX_FILE;
-
-/// 当前平台能否预览 PDF：macOS 与 Windows 能，其他平台不能。
-pub fn supported() -> bool {
-    cfg!(any(target_os = "macos", windows))
-}
 
 /// `path` 是否是 PDF 文件（按扩展名判断）。
 pub fn is_pdf(path: &Path) -> bool {
@@ -73,7 +72,6 @@ pub fn read(path: &Path) -> Result<Vec<u8>, String> {
 
 /// 打开的 PDF 文档；只能在打开它的线程上使用。
 pub struct Document {
-    #[cfg(any(target_os = "macos", windows))]
     inner: platform::Document,
     /// 各页的大小，按页序排列。
     pages: Vec<PageSize>,
@@ -88,17 +86,10 @@ impl Document {
     ///
     /// # Errors
     ///
-    /// 当前平台不支持、文件无法读取、不是有效的 PDF、加密或没有页时返回给用户看的原因。
+    /// 文件无法读取、不是有效的 PDF、加密或没有页，或需要的 poppler-utils 没有安装时返回给用户看
+    /// 的原因。
     pub fn open(path: &Path) -> Result<Document, String> {
-        #[cfg(any(target_os = "macos", windows))]
-        {
-            Self::with_pages(platform::Document::open(path)?)
-        }
-        #[cfg(not(any(target_os = "macos", windows)))]
-        {
-            let _ = path;
-            Err(winc_i18n::t!("preview-pdf-unsupported").to_owned())
-        }
+        Self::with_pages(platform::Document::open(path)?)
     }
 
     /// 打开内存中的 PDF 内容 `bytes`，读出页数和各页大小。
@@ -107,19 +98,10 @@ impl Document {
     ///
     /// 同 [`Document::open`]。
     pub fn from_bytes(bytes: &[u8]) -> Result<Document, String> {
-        #[cfg(any(target_os = "macos", windows))]
-        {
-            Self::with_pages(platform::Document::from_bytes(bytes)?)
-        }
-        #[cfg(not(any(target_os = "macos", windows)))]
-        {
-            let _ = bytes;
-            Err(winc_i18n::t!("preview-pdf-unsupported").to_owned())
-        }
+        Self::with_pages(platform::Document::from_bytes(bytes)?)
     }
 
     /// 由系统打开的结果创建；没有页时返回原因。
-    #[cfg(any(target_os = "macos", windows))]
     fn with_pages((inner, pages): (platform::Document, Vec<PageSize>)) -> Result<Document, String> {
         if pages.is_empty() {
             return Err(winc_i18n::t!("preview-pdf-empty").to_owned());
@@ -148,21 +130,14 @@ impl Document {
         if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
             return Err(winc_i18n::t!("preview-pdf-render-failed").to_owned());
         }
-        #[cfg(any(target_os = "macos", windows))]
-        {
-            let pixels = self.inner.render(index, width, height)?;
-            let size = (width as usize) * (height as usize) * 4;
-            if (pixels.width, pixels.height) != (width, height) || pixels.rgba.len() != size {
-                return Err(winc_i18n::t!("preview-pdf-render-failed").to_owned());
-            }
-            Ok(pixels)
+        let pixels = self.inner.render(index, width, height)?;
+        let size = (width as usize) * (height as usize) * 4;
+        if (pixels.width, pixels.height) != (width, height) || pixels.rgba.len() != size {
+            return Err(winc_i18n::t!("preview-pdf-render-failed").to_owned());
         }
-        #[cfg(not(any(target_os = "macos", windows)))]
-        {
-            Err(winc_i18n::t!("preview-pdf-unsupported").to_owned())
-        }
+        Ok(pixels)
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, not(windows)))]
 mod tests;

@@ -76,6 +76,12 @@ pub const MATCHER_DIRS: usize = 1024;
 /// 快速打开和搜索视其为另一个根目录。只列出不被忽略的目录，不进入被忽略的目录，也不读文件；
 /// 嵌套版本库之中再嵌套的一并找出。`cancel` 置位时提前返回，结果不全。
 pub fn nested_repositories(dir: &Path, cancel: &AtomicBool) -> Vec<PathBuf> {
+    repositories_within(dir, None, cancel)
+}
+
+/// 同 [`nested_repositories`]，`dir` 之下只看到第 `layers` 层（为 `None` 时不限）；找到的嵌套
+/// 版本库内部不受层数限制。
+fn repositories_within(dir: &Path, layers: Option<usize>, cancel: &AtomicBool) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut roots = vec![dir.to_path_buf()];
     while let Some(root) = roots.pop() {
@@ -110,7 +116,11 @@ pub fn nested_repositories(dir: &Path, cancel: &AtomicBool) -> Vec<PathBuf> {
                 let ignored =
                     (matcher.as_mut()).is_some_and(|m| m.matched(&child, true).is_ignore());
                 if !ignored {
-                    frontier.push(child);
+                    let bounded = root == dir
+                        && layers.is_some_and(|layers| child.split('/').count() >= layers);
+                    if !bounded {
+                        frontier.push(child);
+                    }
                 } else if is_repository(&root.join(&child)) {
                     found.push(root.join(&child));
                     roots.push(root.join(&child));
@@ -188,12 +198,14 @@ pub fn probe(
             continue;
         };
         let (parent, name) = rel.rsplit_once('/').unwrap_or(("", rel));
+        let kind = metadata.kind;
         let allowed = rel.is_empty()
             || listed
                 .entry(parent)
                 .or_insert_with(|| listed_names(&root.join(parent)))
-                .contains(name);
-        let kind = metadata.kind;
+                .contains(name)
+            // 被上级忽略的版本库按自身的规则收录（见 [`nested_repositories`]），排除的除外。
+            || kind.is_dir() && !excluded(&path, true) && is_repository(&path);
         found.push(if !allowed {
             Probe::Unlisted
         } else if is_listed_file(kind, &path) {
@@ -224,6 +236,8 @@ fn listed_names(dir: &Path) -> HashSet<String> {
 /// 收录 `dir`（相对路径，空串是根目录）下面的文件和遍历过的目录，最多到第 `layers` 层（为
 /// `None` 时不限）；`dir` 自己也算遍历过的目录（根目录除外）。
 ///
+/// 其中被忽略的嵌套版本库按自身的规则一并收录，与整体遍历相同。
+///
 /// `dir` 所在的层数是其路径段数（从 1 起），已到第 `layers` 层时什么也不收录。名字不是有效
 /// UTF-8 的项不收录。`cancel` 置位时提前返回。
 pub fn gather(
@@ -241,18 +255,31 @@ pub fn gather(
     if layers.is_some_and(|layers| depth >= layers) {
         return;
     }
-    if !dir.is_empty() {
-        dirs.push(dir.to_owned());
-    }
     let base = if dir.is_empty() {
         root.to_path_buf()
     } else {
         root.join(dir)
     };
-    let walk = walker(&base)
-        .max_depth(layers.map(|layers| layers - depth))
-        .build();
-    for entry in walk.flatten() {
+    let within = layers.map(|layers| layers - depth);
+    walk_into(root, &base, within, (files, dirs), cancel);
+    for nested in repositories_within(&base, within, cancel) {
+        walk_into(root, &nested, None, (files, dirs), cancel);
+    }
+}
+
+/// 按 `base` 自身的忽略规则收录它和它下面 `within` 层以内（为 `None` 时不限）的内容，路径相对于
+/// `root`。
+fn walk_into(
+    root: &Path,
+    base: &Path,
+    within: Option<usize>,
+    (files, dirs): (&mut Vec<String>, &mut Vec<String>),
+    cancel: &AtomicBool,
+) {
+    if let Some(dir) = base.strip_prefix(root).ok().and_then(slashed) {
+        dirs.push(dir);
+    }
+    for entry in walker(base).max_depth(within).build().flatten() {
         if cancel.load(Relaxed) {
             return;
         }
@@ -267,7 +294,7 @@ pub fn gather(
         };
         if is_listed_file(kind, entry.path()) {
             files.push(path);
-        } else if kind.is_dir() && layers.is_none_or(|layers| depth + entry.depth() < layers) {
+        } else if kind.is_dir() && within.is_none_or(|within| entry.depth() < within) {
             dirs.push(path);
         }
     }

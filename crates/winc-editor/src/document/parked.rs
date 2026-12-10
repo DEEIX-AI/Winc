@@ -65,16 +65,20 @@ impl Parked {
 }
 
 impl Parked {
-    /// 文本修改以后，按改动重新计算各窗格保存的断行（见 `Wrap::edit`）。
+    /// 文本修改以后，按改动重新计算各窗格保存的断行（见 `Wrap::edit`）；`layout` 是显示整行的
+    /// 行与文档的内联提示。
     pub(crate) fn edit_wraps(
         &mut self,
         text: &impl winc_core::Lines,
         lines: (usize, usize, usize),
-        whole: &crate::editing::long_lines::WholeLines,
+        layout: (
+            &crate::editing::long_lines::WholeLines,
+            Option<&crate::document::lsp::Inlays>,
+        ),
     ) {
         for (_, view) in &mut self.views {
             if let Some(wrap) = &mut view.wrap {
-                wrap.edit(text, lines, whole);
+                wrap.edit(text, lines, layout);
             }
         }
     }

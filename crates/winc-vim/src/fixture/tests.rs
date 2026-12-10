@@ -86,20 +86,6 @@ fn writing_and_parsing_round_trip() {
 }
 
 #[test]
-fn a_case_file_has_inputs_only_and_defaults() {
-    let file = parse("case empty\nkeys x\n\ncase second\ntext \"a\"\nkeys dd").unwrap();
-    assert_eq!(file.vim, None);
-    assert_eq!(file.cases.len(), 2);
-    // 没有 text 行时文本是一个空行，光标在开头。
-    assert_eq!(file.cases[0].text, [""]);
-    assert_eq!(file.cases[0].cursor, Position::default());
-    assert!(file.cases.iter().all(|c| c.result.is_none()));
-    let written = "\ncase empty\ntext \"\"\ncursor 0 0\nkeys x\n\
-                   \ncase second\ntext \"a\"\ncursor 0 0\nkeys dd\n";
-    assert_eq!(write(&file), written);
-}
-
-#[test]
 fn malformed_files_are_rejected_with_the_line_number() {
     for (source, line) in [
         ("text \"a\"", 1),

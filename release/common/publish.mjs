@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { releaseAssets, releasePlatforms, requireFile } from "./collect-assets.mjs";
+import { serverAsset, serverSystems } from "./servers.mjs";
 import { workspaceVersion } from "./version.mjs";
 
 // SHA256SUMS uses the GNU coreutils format (`sha256sum -c SHA256SUMS`; on Windows compare with
@@ -39,10 +40,14 @@ function formatChecksums(entries) {
   return lines.map(({ line }) => `${line}\n`).join("");
 }
 
-// Every platform's files must be present, and nothing else.
+// Every platform's files and every remote server must be present, and nothing else.
 function releaseFiles({ version, tag, directory }) {
   if (tag !== `v${version}`) throw new Error(`Tag ${tag} does not match the VERSION file ${version}`);
-  const files = releasePlatforms.flatMap((platform) => releaseAssets(platform, version).map((spec) => spec.name));
+  const files = [
+    ...releasePlatforms.flatMap((platform) =>
+      releaseAssets(platform, version).map((spec) => spec.name)),
+    ...serverSystems.map((system) => serverAsset(version, system)),
+  ];
   for (const name of files) requireFile(join(directory, name));
   const allowed = new Set([...files, CHECKSUMS_FILE]);
   for (const name of readdirSync(directory)) {
@@ -84,7 +89,7 @@ ${archX64 ? `| Arch Linux · x86_64 | \`${archX64.name}\` |\n` : ""}${archArm64 
 | Windows · ARM64 · MSI | \`${stem}-windows-arm64.msi\` |
 | Windows · ARM64 · Portable | \`${stem}-windows-arm64-portable.zip\` |
 
-Checksums are in \`SHA256SUMS\`. The signed \`appcast-*.xml\` files are the in-app update feeds deployed to winc.si.
+Checksums are in \`SHA256SUMS\`. The signed \`appcast-*.xml\` files are the in-app update feeds deployed to winc.si, and the \`winc-server-*\` files are the remote servers Winc downloads from there for SSH hosts.
 `;
 }
 

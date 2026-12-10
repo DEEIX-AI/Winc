@@ -81,7 +81,7 @@ impl Tree {
 /// 新建一个关闭即结束其中进程的作业对象，把 `child` 放进去。
 #[cfg(windows)]
 #[allow(unsafe_code)]
-fn job_for(child: &Child) -> Option<std::os::windows::io::OwnedHandle> {
+pub(in crate::remote) fn job_for(child: &Child) -> Option<std::os::windows::io::OwnedHandle> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,

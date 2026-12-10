@@ -1,7 +1,7 @@
 //! 新建终端时可选的 shell：「+」右侧的下拉菜单，列出终端所在主机上存在的 shell，默认 shell
 //! 排在最前。打开的目录在远端主机上时列出那台主机的 shell（[`remote_shells`]），否则是本机的。
 //!
-//! 首次启动终端时在后台线程检测：Windows 上列出 WSL 发行版需要启动 `wsl.exe`，不能占用界面线程。
+//! 首次启动终端或打开设置时在后台线程检测：需要逐个查找 `PATH` 等目录中的程序。
 //! 启动命令按空白分词，双引号括起的部分不拆开（[`command_words`]），含空白的路径加上双引号。
 
 #![allow(
@@ -301,23 +301,6 @@ pub(crate) fn remote_windows_shells(
     windows_shells(has, git_bash.as_deref(), msys2, &[])
 }
 
-/// 解析 `wsl.exe -l -q` 的输出（UTF-16 小端）。
-///
-/// 不列出 `docker-desktop` 开头的内部发行版。
-#[cfg(any(windows, test))]
-fn parse_wsl_list(output: &[u8]) -> Vec<String> {
-    let (units, _) = output.as_chunks::<2>();
-    let units: Vec<u16> = units.iter().map(|&unit| u16::from_le_bytes(unit)).collect();
-    let text = String::from_utf16_lossy(&units);
-    let names = text
-        .lines()
-        .map(|line| line.trim_matches(['\u{feff}', '\0', ' ', '\r']));
-    names
-        .filter(|name| !name.is_empty() && !name.starts_with("docker-desktop"))
-        .map(str::to_owned)
-        .collect()
-}
-
 /// 检测本机的 shell。
 #[cfg(not(windows))]
 fn detect() -> Vec<ShellChoice> {
@@ -330,9 +313,6 @@ fn detect() -> Vec<ShellChoice> {
 /// 检测本机的 shell。
 #[cfg(windows)]
 fn detect() -> Vec<ShellChoice> {
-    use std::os::windows::process::CommandExt;
-    /// `CREATE_NO_WINDOW`：图形程序启动命令行程序时不弹出控制台窗口。
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let path = std::env::var_os("PATH").unwrap_or_default();
     let dirs: Vec<_> = std::env::split_paths(&path).collect();
     let has = |name: &str| dirs.iter().any(|dir| dir.join(name).is_file());
@@ -348,14 +328,7 @@ fn detect() -> Vec<ShellChoice> {
         exists,
     );
     let msys2 = msys2_shells(|key| std::env::var(key).ok(), exists);
-    let output = std::process::Command::new("wsl.exe")
-        .args(["-l", "-q"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
-    let distros = match output {
-        Ok(output) if output.status.success() => parse_wsl_list(&output.stdout),
-        _ => Vec::new(),
-    };
+    let distros = crate::system::read_wsl_distributions();
     windows_shells(has, git_bash.as_deref(), msys2, &distros)
 }
 

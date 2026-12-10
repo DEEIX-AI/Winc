@@ -48,6 +48,15 @@ const MAX_WORKERS: usize = 8;
 ///
 /// 相邻检查点通常相距不超过 [`CHECKPOINT_BYTES`]，一般读取数次即可到达目标位置。
 const PROBE: usize = 16 << 10;
+
+/// 按字符位置查找时一次读取的最少字节数（字节，64）：目标很近时不必读满一块。
+const MIN_LOCATE_READ: usize = 64;
+
+/// 记住的字符位置的个数上限（个，1024）：存满即清空重记。
+///
+/// 画面每帧为可见的各行换算同样的位置，而检查点相隔 64 行；记住换算过的位置，之后的查找直接命中，
+/// 或只从最近的一个位置往前读。一屏只有数十行，1024 个足够留住滚动时来回经过的位置。
+const MEMO_CAP: usize = 1024;
 /// 按顺序读取时第一次读取的字节数（字节，4 KiB），之后每次翻倍，直到 [`CHUNK`]。
 ///
 /// 读取短行时只需一次小规模读取。
@@ -378,6 +387,14 @@ impl LargeText {
         }];
         self.rebuild();
         Some(added_chars)
+    }
+
+    /// 内存中保存的内容占用的字节数：新增缓冲和片段表；磁盘上的原文不算。
+    pub(crate) fn held_bytes(&self) -> usize {
+        let pieces = self.pieces.capacity() * size_of::<Piece>();
+        let index =
+            (self.chars_before.capacity() + self.lines_before.capacity()) * size_of::<u64>();
+        self.added.capacity() + pieces + index
     }
 
     /// 返回 `from` 到 `to`（字符偏移）之间的字节数，用于复制之前判断是否超过上限。

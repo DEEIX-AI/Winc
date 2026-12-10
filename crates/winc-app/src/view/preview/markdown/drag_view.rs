@@ -1,6 +1,9 @@
 //! Markdown 预览中的拖动绘制：把手、插入位置框、浮动卡片，以及拖动对正文绘制的影响。
 
+use std::f32::consts::PI;
 use std::ops::Range;
+
+use cpui_render::{LineCap, StrokeStyle};
 
 use super::*;
 use crate::app::preview::markdown::MarkdownPreview;
@@ -305,8 +308,9 @@ fn draw_drag_card(
     );
     let origin = (view.left, view.top - view.offset);
     draw_card_items(frame, p, &md.images, &entry.block.items, origin, content);
-    let outline = Stroke::rounded_rect(card, CARD_RADIUS.min(card.h / 2.0));
-    frame.stroke(&outline, OUTLINE, p.accent.alpha(0.45), area);
+    let radius = CARD_RADIUS.min(card.h / 2.0);
+    let style = StrokeStyle::new(OUTLINE);
+    frame.stroke_rounded(card, radius, style, p.accent.alpha(0.45), area);
 }
 
 /// 以 `(left, top)` 为块的左上角绘制浮动卡片中的 `items`，裁剪到 `clip`。
@@ -343,7 +347,7 @@ fn draw_card_items(
                 radius,
             } => frame.rect_clipped(at(rect), *radius, *color, clip),
             Item::Corners { rect, color, radii } => {
-                frame.rect_corners(at(rect), *radii, *color, clip);
+                frame.rect_clipped(at(rect), *radii, *color, clip);
             }
             Item::Path {
                 strokes,
@@ -378,60 +382,20 @@ fn draw_card_items(
     }
 }
 
-/// 沿 `rect` 的圆角边框画一圈虚线，所有线段一次提交。
+/// 沿 `rect` 的圆角边框画一圈虚线。
 ///
-/// 线段两端是圆头，画出的长度扣除线宽，看到的线段和间隔接近 [`DASH`]、[`DASH_GAP`]。
+/// 线段两端是圆头，画出的长度扣除线宽，看到的线段和间隔接近 [`DASH`]、[`DASH_GAP`]；周期按整圈
+/// 放下整数个微调。
 fn dashed_frame(frame: &mut Frame<'_>, rect: Rect, radius: f32, color: Color, clip: Rect) {
     let radius = radius.min(rect.w / 2.0).min(rect.h / 2.0).max(0.0);
-    let sides = Stroke::rounded_rect(rect, radius);
-    let lengths = sides.map(stroke_length);
-    let total: f32 = lengths.iter().sum();
+    let total = 2.0 * (rect.w + rect.h - 4.0 * radius) + 2.0 * PI * radius;
     let period = total / (total / (DASH + DASH_GAP)).round().max(1.0);
     let dash = period * DASH / (DASH + DASH_GAP) - OUTLINE;
-    let mut dashes = Vec::new();
-    // 每条边与各线段重叠的部分各画一段；跨过边与圆角交界的线段分两段画，圆头相接。
-    let mut start = 0.0;
-    for (side, length) in sides.into_iter().zip(lengths) {
-        let end = start + length;
-        let mut at = (start / period).floor() * period;
-        while length > 0.0 && at < end {
-            let (from, to) = (at.max(start), (at + dash).min(end));
-            if to > from {
-                dashes.extend(stroke_part(
-                    side,
-                    (from - start) / length,
-                    (to - start) / length,
-                ));
-            }
-            at += period;
-        }
-        start = end;
-    }
-    frame.stroke(&dashes, OUTLINE, color, clip);
-}
-
-/// 返回直线段或圆弧的长度（逻辑像素）；其他图形返回 0。
-fn stroke_length(stroke: Stroke) -> f32 {
-    match stroke {
-        Stroke::Line(x0, y0, x1, y1) => (x1 - x0).hypot(y1 - y0),
-        Stroke::Arc(_, _, r, from, to) => r * (to - from),
-        _ => 0.0,
-    }
-}
-
-/// 返回直线段或圆弧上从比例 `from` 到 `to`（0 到 1）的一段；其他图形返回 `None`。
-fn stroke_part(stroke: Stroke, from: f32, to: f32) -> Option<Stroke> {
-    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
-    match stroke {
-        Stroke::Line(x0, y0, x1, y1) => Some(Stroke::Line(
-            lerp(x0, x1, from),
-            lerp(y0, y1, from),
-            lerp(x0, x1, to),
-            lerp(y0, y1, to),
-        )),
-        Stroke::Arc(x, y, r, a, b) => Some(Stroke::Arc(x, y, r, lerp(a, b, from), lerp(a, b, to))),
-        _ => None,
-    }
+    let dashes = [dash, period - dash];
+    let style = StrokeStyle::new(OUTLINE)
+        .cap(LineCap::Round)
+        .dash(&dashes, 0.0);
+    frame.stroke_rounded(rect, radius, style, color, clip);
 }
 
 /// 在 `rect` 中绘制拖动把手：两列三行的圆点；指针在把手上时铺一层悬停底色。

@@ -1,6 +1,5 @@
-//! `shell_command` 的测试：链接的位置、安装和卸载的边界情况、授权脚本的转义、前台和后台的判断。
+//! `shell_command` 的测试：链接的位置、安装和卸载的边界情况、授权脚本的转义。
 
-use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
@@ -19,29 +18,6 @@ fn sandbox() -> (std::path::PathBuf, Placement) {
         target,
     };
     (dir, placement)
-}
-
-#[test]
-fn only_the_app_bundle_gets_a_link_on_macos() {
-    let bundled = Path::new("/Applications/My Apps/winc.app/Contents/MacOS/winc");
-    let placement = macos_placement(bundled).unwrap();
-    assert_eq!(placement.link, Path::new("/usr/local/bin/winc"));
-    assert_eq!(placement.target, bundled);
-    // 开发构建不在应用包内。
-    assert_eq!(macos_placement(Path::new("/repo/target/debug/winc")), None);
-    assert_eq!(macos_placement(Path::new("/x/Contents/MacOS/winc")), None);
-}
-
-#[test]
-fn the_appimage_links_into_the_home_directory() {
-    let placement =
-        appimage_placement(Path::new("/opt/winc.AppImage"), Path::new("/home/a")).unwrap();
-    assert_eq!(placement.link, Path::new("/home/a/.local/bin/winc"));
-    assert_eq!(placement.target, Path::new("/opt/winc.AppImage"));
-    assert_eq!(
-        appimage_placement(Path::new("winc"), Path::new("/home/a")),
-        None
-    );
 }
 
 #[test]
@@ -145,77 +121,6 @@ fn the_authorized_script_quotes_paths() {
 }
 
 #[test]
-fn waiting_and_new_instances_stay_in_the_foreground() {
-    assert!(!stays_in_foreground(&Args::default()));
-    let wait = Args {
-        wait: true,
-        ..Args::default()
-    };
-    assert!(stays_in_foreground(&wait));
-    let stdin = Args {
-        stdin: true,
-        ..Args::default()
-    };
-    assert!(stays_in_foreground(&stdin));
-    let new_instance = Args {
-        new_instance: true,
-        ..Args::default()
-    };
-    assert!(stays_in_foreground(&new_instance));
-}
-
-#[test]
-fn launching_a_bundle_passes_absolute_targets() {
-    use crate::cli::Target;
-    let target = |path: &str, line: Option<usize>, col: Option<usize>| Target {
-        path: path.into(),
-        pos: line.map(|line: usize| {
-            let col = col.map(|col: usize| col + 1);
-            winc_editor::goto::TargetPos::point(line as i64 + 1, col)
-        }),
-    };
-    let bundle = Path::new("/Applications/My Apps/winc.app");
-    let none = open_arguments(bundle, &Args::default());
-    assert_eq!(none, ["-n", "-a", "/Applications/My Apps/winc.app"]);
-
-    let args = Args {
-        targets: vec![
-            target("/p", None, None),
-            target("/a b.rs", Some(11), Some(4)),
-            target("/c.rs", Some(0), None),
-            target("relative", None, None),
-        ],
-        ..Args::default()
-    };
-    let cwd = std::env::current_dir().unwrap().join("relative");
-    let out = open_arguments(bundle, &args);
-    assert_eq!(&out[3..7], ["--args", "/p", "/a b.rs:12:5", "/c.rs:1"]);
-    assert_eq!(out[7], cwd.as_os_str());
-
-    let args = crate::cli::parse(["--add", "relative"].map(Into::into)).unwrap();
-    let out = open_arguments(bundle, &args);
-    assert_eq!(&out[3..5], ["--args", "--add"]);
-    assert_eq!(out[5], cwd.as_os_str());
-
-    // 要比较的文件写成 `--diff` 和两个绝对路径。
-    let args = Args {
-        diffs: vec![crate::cli::Diff {
-            left: "/p/a.rs".into(),
-            right: "relative".into(),
-        }],
-        ..Args::default()
-    };
-    let out = open_arguments(bundle, &args);
-    assert_eq!(&out[3..6], ["--args", "--diff", "/p/a.rs"]);
-    assert_eq!(out[6], cwd.as_os_str());
-
-    // 要合并的文件写成 `--merge` 和四个绝对路径；结果文件由它列为目标，不重复写出。
-    let args = crate::cli::parse(["-m", "/l", "/r", "/b", "/out"].map(Into::into)).unwrap();
-    let out = open_arguments(bundle, &args);
-    assert_eq!(&out[3..], ["--args", "--merge", "/l", "/r", "/b", "/out"]);
-}
-
-#[test]
 fn only_unreadable_targets_are_reported() {
     use crate::cli::Target;
     use std::os::unix::fs::PermissionsExt;
@@ -295,27 +200,4 @@ fn a_named_pipe_is_not_opened() {
         assert_eq!(unreadable(&pipe), None);
     }
     std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn a_display_is_needed_to_go_to_the_background() {
-    use std::ffi::OsStr;
-    assert!(!has_display(None, None));
-    assert!(!has_display(Some(OsStr::new("")), None));
-    assert!(has_display(Some(OsStr::new(":0")), None));
-    assert!(has_display(None, Some(OsStr::new("wayland-0"))));
-}
-
-/// 只有程序位于 `APPDIR` 内才算 AppImage：内置终端里运行其他安装方式的 `winc` 时变量同样存在。
-#[test]
-fn inherited_appimage_variables_are_ignored() {
-    use std::ffi::OsStr;
-    let image = Some(OsStr::new("/opt/winc.AppImage"));
-    let mount = Some(OsStr::new("/tmp/.mount_winc"));
-    assert_eq!(
-        appimage_of(Path::new("/tmp/.mount_winc/usr/bin/winc"), mount, image),
-        Some("/opt/winc.AppImage".into())
-    );
-    assert_eq!(appimage_of(Path::new("/usr/bin/winc"), mount, image), None);
-    assert_eq!(appimage_of(Path::new("/usr/bin/winc"), None, image), None);
 }

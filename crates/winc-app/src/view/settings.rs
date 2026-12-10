@@ -114,7 +114,7 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     // 分为两栏：左侧用分组的底色，右侧用编辑区底色，中间不绘制分隔线。阴影和细边另行绘制。
     frame.rounded(layout.card, RADIUS_CARD, p.editor_bg);
     let r = RADIUS_CARD;
-    frame.rect_corners(layout.nav, [r, 0.0, 0.0, r], p.group_bg, layout.card);
+    frame.rect_clipped(layout.nav, [r, 0.0, 0.0, r], p.group_bg, layout.card);
 
     let search_caret = draw_search(app, frame, layout);
     frame.within(layout.nav_body, |frame| draw_nav(app, frame, layout));
@@ -245,9 +245,15 @@ fn draw_nav_row(
 fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let p = &*app.palette;
     let header = layout.header;
-    let x = header.x + SETTINGS_PAD;
-    let title = t!("settings-title");
-    let x = ui_text(frame, app, x, header, title, p.text_muted, header);
+    let x = ui_text(
+        frame,
+        app,
+        header.x + SETTINGS_PAD,
+        header,
+        t!("settings-title"),
+        p.text_muted,
+        header,
+    );
     let arrow = (x + 10.0, header.y + header.h / 2.0);
     icons::chevron(frame, arrow, 6.5, Direction::Right, p.text_dim, header);
     let page = if layout.searching {
@@ -381,7 +387,7 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                 // 编辑时用确认提示或错误原因代替设置说明。
                 Setting::FormatCommand(_)
                 | Setting::FixCommand(_)
-                | Setting::LspCommand(_)
+                | Setting::LspCommand(..)
                 | Setting::Proxy
                     if editing || (row.setting == Setting::Proxy && error.is_some()) =>
                 {
@@ -392,7 +398,7 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                     let hint = ellipsize(frame, hint, app.fonts.ui_small, room);
                     ui_text_small(frame, app, x, bottom, &hint, color, clip);
                 }
-                Setting::FormatCommand(_) | Setting::FixCommand(_) | Setting::LspCommand(_) => {
+                Setting::FormatCommand(_) | Setting::FixCommand(_) | Setting::LspCommand(..) => {
                     draw_tool_detail(app, frame, row.setting, bottom)
                 }
                 // Git 模块开着但用不了：说明换成原因。
@@ -459,6 +465,7 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                     Some(shell) => (shell.name, false),
                     None => (t!("settings-terminal-shell-default").to_owned(), false),
                 },
+                None if row.setting == Setting::HostShell => (app.host_shell_text(), false),
                 None => (t!("format-tool-auto").to_owned(), false),
             };
             let hovered = app.settings.hover == Some(SettingsPart::Field(row.setting));
@@ -520,10 +527,13 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
             None
         }
         SettingControl::Button => {
-            // 不支持应用内更新时说明行已写明原因，不显示按钮；正在检查、下载时按钮变淡。
-            if app.updates_supported() {
-                let enabled = app.can_check_updates();
-                let label = t!("settings-check-now");
+            // 不支持应用内更新时说明行已写明原因，不显示按钮；正在检查、下载时按钮变淡。找到
+            // 新版本以后按钮接着更新（见 `App::update_action`）。
+            use crate::app::UpdateAction;
+            let action = app.update_action();
+            if action != UpdateAction::None {
+                let enabled = !matches!(action, UpdateAction::Busy | UpdateAction::Downloading);
+                let label = action.label();
                 let role = ButtonRole::Normal;
                 draw_action_button(app, frame, row.control, label, role, enabled, hovered);
             }
@@ -859,13 +869,30 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         Setting::FormatCommand(_) | Setting::FixCommand(_) => {
             (None, t!("settings-command-placeholder"))
         }
-        Setting::LspCommand(_) => (None, t!("settings-lsp-command-placeholder")),
-        Setting::TerminalShell => (None, t!("settings-terminal-shell-placeholder")),
+        Setting::LspCommand(..) => (None, t!("settings-lsp-command-placeholder")),
+        Setting::TerminalShell | Setting::HostShell => {
+            (None, t!("settings-terminal-shell-placeholder"))
+        }
+        Setting::HostServerDir => (app.host_value(row.setting), "~/.winc-server"),
+        Setting::HostEnv(_) => (app.host_value(row.setting), ""),
+        Setting::AddHostEnv => (None, t!("settings-host-env-placeholder")),
         Setting::Proxy => (None, t!("settings-proxy-placeholder")),
         Setting::AiHeader(name) => (app.config.ai_headers.get(name).cloned(), ""),
         Setting::AddAiHeader => (None, t!("settings-ai-header-placeholder")),
         Setting::GitPath => (app.config.git_path.clone(), t!("settings-git-path-auto")),
         Setting::LatexPath => (app.config.latex_path.clone(), latex_auto.as_str()),
+        Setting::TerminalStartFolder => (
+            app.config.terminal_start_folder.clone(),
+            t!("settings-terminal-start-folder-default"),
+        ),
+        Setting::MarkdownImageFolder => (
+            app.config.markdown_image_folder.clone(),
+            t!("settings-markdown-image-folder-default"),
+        ),
+        Setting::MarkdownImageName => (
+            app.config.markdown_image_name.clone(),
+            t!("settings-markdown-image-name-default"),
+        ),
         Setting::EditorRulers => (
             crate::app::rulers_text(&app.config.editor_rulers),
             t!("settings-editor-rulers-none"),
@@ -879,6 +906,10 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
             t!("settings-ai-base-url-default"),
         ),
         Setting::AiModel => (app.config.ai_model.clone(), t!("settings-ai-model-unset")),
+        Setting::AiReasoningEffort => (
+            app.config.ai_reasoning_effort.clone(),
+            t!("settings-ai-effort-unset"),
+        ),
         // 密钥不显示明文，只显示末尾几位，用于区分不同的密钥。
         Setting::AiApiKey => (
             app.config.ai_api_key.as_deref().map(masked),

@@ -37,6 +37,8 @@ pub struct OneOff {
     ///
     /// 读取结束（或无法继续读取）后置为 `None`。
     stdin: Option<(DocumentId, mpsc::Receiver<Piece>)>,
+    /// 其他进程的 `winc --wait` 在等的标签，以及全部关闭后丢弃、使该进程退出的通道。
+    callers: Vec<(Vec<DocumentId>, mpsc::Sender<bool>)>,
 }
 
 /// 后台线程送回的一段标准输入。
@@ -211,9 +213,36 @@ impl App {
         saved
     }
 
-    /// 标签关闭后检查 `--wait` 等待的标签；全部关闭且 `--diff` 均有结果时记下，处理完当前事件
-    /// 后退出。
+    /// 记下另一个 `winc --wait` 在等的 `targets` 的标签：全部关闭后丢弃 `answer`，该进程随之
+    /// 退出。没有打开任何一个时当即丢弃。
+    pub(crate) fn wait_for_tabs(
+        &mut self,
+        targets: &[crate::cli::Target],
+        answer: mpsc::Sender<bool>,
+    ) {
+        let ids: Vec<DocumentId> = (targets.iter())
+            .filter_map(|target| {
+                let path = self.editor.document_path(&target.path);
+                let mut documents = self.editor.documents.iter();
+                let found = documents.find(|doc| doc.path.as_ref() == Some(&path));
+                found.map(|doc| doc.id)
+            })
+            .collect();
+        if !ids.is_empty() {
+            self.one_off.callers.push((ids, answer));
+        }
+    }
+
+    /// 标签关闭后检查 `--wait` 等待的标签。其他进程等的全部关闭时让它退出，焦点回到发起命令的
+    /// 终端；本进程以 `--wait` 启动时，全部关闭且 `--diff` 均有结果后记下，处理完当前事件后退出。
     pub(super) fn check_waiting(&mut self) {
+        let waited = self.one_off.callers.len();
+        let editor = &self.editor;
+        (self.one_off.callers)
+            .retain(|(ids, _)| ids.iter().any(|&id| editor.document(id).is_some()));
+        if self.one_off.callers.len() < waited && self.focus == Focus::Editor {
+            self.focus_shown_terminal();
+        }
         let Some(waiting) = &self.one_off.waiting else {
             return;
         };

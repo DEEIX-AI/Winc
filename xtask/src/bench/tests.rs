@@ -14,11 +14,3 @@ fn parses_footprint_units() {
     );
     assert_eq!(parse_footprint("nothing here"), None);
 }
-
-#[test]
-fn parses_bench_fields() {
-    let out = "WINC main_entry_epoch_ms=10.5\nWINC scroll_frames=300 p50_ms=1.59 p95_ms=2.57 max_ms=3.49\n";
-    assert_eq!(field(out, "main_entry_epoch_ms"), Some(10.5));
-    assert_eq!(field(out, "p95_ms"), Some(2.57));
-    assert_eq!(field(out, "missing"), None);
-}

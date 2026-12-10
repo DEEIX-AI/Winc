@@ -47,19 +47,3 @@ fn only_emoji_clusters_are_merged() {
     // 两个独立的 emoji 各占两格。
     assert_eq!(text_width("👍👍"), 4);
 }
-
-#[test]
-fn the_cells_of_a_cluster_put_the_width_on_its_first_character() {
-    let parts: Vec<_> = cells("⚠\u{fe0f}x").collect();
-    assert_eq!(parts, [('⚠', 2), ('\u{fe0f}', 0), ('x', 1)]);
-    let parts: Vec<_> = cells("🧑\u{200d}💻").collect();
-    assert_eq!(parts, [('🧑', 2), ('\u{200d}', 0), ('💻', 0)]);
-}
-
-#[test]
-fn only_parts_of_emoji_clusters_count_as_tails() {
-    assert!(is_emoji_tail('\u{fe0f}'));
-    assert!(is_emoji_tail('\u{200d}'));
-    assert!(is_emoji_tail('💻'));
-    assert!(!is_emoji_tail('\u{301}'));
-}

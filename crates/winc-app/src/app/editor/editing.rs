@@ -93,6 +93,14 @@ impl App {
         ((room / self.metrics.cell).floor() as usize).max(10)
     }
 
+    /// 编辑区是否被铺满的终端遮住（排版时宽度置零）。
+    ///
+    /// 这时按宽度排版的内容（自动换行、合并差异、三栏合并、PDF 页面）保持原状：按零宽重算只会
+    /// 得到极窄的结果，露出时还要沿用它直到过渡结束。
+    pub(in crate::app) fn editor_covered(&self) -> bool {
+        self.layout.editor.w <= 0.0
+    }
+
     /// 文本区宽度是否正在逐帧变化：侧栏或终端面板的动画进行中，或正在拖动两者的分隔条。
     pub(in crate::app) fn text_width_changing(&self) -> bool {
         self.panels.sidebar.motion.is_some()
@@ -113,7 +121,7 @@ impl App {
     ///
     /// 重新断行后，屏幕最上方的文字行保持在原位，不随其上方各行段数的变化而移动。
     pub(in crate::app) fn sync_wrap(&mut self) {
-        if self.sync_diff_wrap() {
+        if self.editor_covered() || self.sync_diff_wrap() {
             return;
         }
         let width = (self.config.word_wrap == Some(true)).then(|| self.wrap_cells());
@@ -219,6 +227,12 @@ impl App {
         self.scroll.glide = None;
         self.relayout();
         let message = match (self.config.word_wrap == Some(true), self.editor.active()) {
+            // 编辑区被遮住时尚未断行，无从得知结果。
+            (true, _) if self.editor_covered() => t!("editor-word-wrap-on"),
+            (true, _) if self.combined_active() && self.combined_wrap_refused() => {
+                t!("editor-word-wrap-on-large")
+            }
+            (true, _) if self.combined_active() => t!("editor-word-wrap-on"),
             (true, Some(doc)) if doc.diff.as_deref().is_some_and(|v| !v.is_wrapping()) => {
                 t!("editor-word-wrap-on-large")
             }
@@ -436,6 +450,7 @@ impl App {
             pad: pad.to_bits(),
             cell: cell.to_bits(),
             epoch: doc.long_lines_epoch(),
+            inlays: doc.inlay_epoch(),
         };
         if let Some((cached, max_x)) = &self.caches.max_scroll_x
             && *cached == key
@@ -452,11 +467,11 @@ impl App {
 
         // 行宽按行缓存：滚动时每帧通常只有少数行新进入可见范围。
         let widths = &mut self.caches.line_widths;
-        let widths_key = (doc.id, doc.revision, tab_width);
+        let widths_key = (doc.id, doc.revision, tab_width, doc.inlay_epoch());
         if widths.0 != widths_key {
             // 编辑不影响改动之上的行，这些行宽仍然有效：在超长行中输入时无需每次按键重新测量整屏。
-            let (id, revision, tab) = widths.0;
-            let kept = match (id, tab) == (doc.id, tab_width) {
+            let (id, revision, tab, inlays) = widths.0;
+            let kept = match (id, tab, inlays) == (doc.id, tab_width, doc.inlay_epoch()) {
                 true => doc.unchanged_lines_since(revision),
                 false => 0,
             };
@@ -491,7 +506,8 @@ impl App {
                             let slice = content.slice();
                             let cut = slice.len_chars() > MAX_LINE_CHARS;
                             let note = if cut { note_cells() } else { 0 };
-                            (head_cells(slice, tab_width) + note, true)
+                            let inlays = doc.inlay_gaps(line).before(usize::MAX);
+                            (head_cells(slice, tab_width) + inlays + note, true)
                         }
                     };
                     // 展开的行在列索引延伸到行尾之前只有估计的宽度，不缓存。
@@ -535,7 +551,7 @@ impl App {
             return;
         };
         let revision = doc.revision;
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.run(Command::DeleteToLineEnd);
         // 只读的文档不会改动，剪贴板也不动。
         if self.editor.active().is_some_and(|d| d.revision != revision) {
@@ -846,7 +862,7 @@ impl App {
             self.flash(message);
             return;
         }
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.run(command);
     }
 
@@ -860,6 +876,16 @@ impl App {
         self.ensure_caret_visible();
         self.reset_blink();
         self.request_redraw();
+    }
+
+    /// 选中跳转到的目标 `from..to`（搜索结果的匹配、定义处的名字）。
+    ///
+    /// Vim 模式中（插入模式除外）只把光标放在起点：选区会使 Vim 层进入可视模式，跳转之后应当
+    /// 停在原来的模式，与 Vim 中跳到匹配处相同。
+    pub(in crate::app) fn select_target(&mut self, from: usize, to: usize) {
+        let to = if self.vim_outside_insert() { from } else { to };
+        self.select(from, to);
+        self.reveal_in_preview(from);
     }
 }
 
@@ -908,6 +934,8 @@ pub(crate) struct MaxScrollKey {
     cell: u32,
     /// 超长行列索引的计数：展开的行的宽度随之变化，见 `Document::long_lines_epoch`。
     epoch: u64,
+    /// 内联提示的变化计数：提示改变行宽，见 `Document::inlay_epoch`。
+    inlays: u64,
 }
 
 /// [`App::text_max_scroll_x`] 缓存行宽的最大行数（行）；超出时清空。
@@ -915,5 +943,6 @@ pub(crate) struct MaxScrollKey {
 /// 只需覆盖近期滚动经过的行，取值远大于一屏的行数。
 const LINE_WIDTHS_MAX: usize = 8192;
 
-/// 各行的显示宽度（显示列），以行号为键；第一项为（文档，版本号，Tab 宽度），变化时清空。
-pub(crate) type LineWidths = ((DocumentId, u64, usize), HashMap<usize, usize>);
+/// 各行的显示宽度（显示列），以行号为键；第一项为（文档，版本号，Tab 宽度，内联提示的变化计数），
+/// 变化时清空。
+pub(crate) type LineWidths = ((DocumentId, u64, usize, u64), HashMap<usize, usize>);

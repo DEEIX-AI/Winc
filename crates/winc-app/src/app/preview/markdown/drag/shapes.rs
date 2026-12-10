@@ -91,7 +91,8 @@ pub(super) fn item_shapes(laid: &Laid, block: usize, items: &ListItems) -> Optio
         if shape.center.is_nan() {
             shape.center = top + (bottom - top) * 0.5;
         }
-        shape.width = shape.width.clamp(MIN_CARD, width);
+        // 正文比浮层的最小宽度还窄时以正文宽度为准。
+        shape.width = shape.width.clamp(MIN_CARD.min(width), width);
     }
     Some(shapes)
 }

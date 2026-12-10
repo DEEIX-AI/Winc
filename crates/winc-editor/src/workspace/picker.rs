@@ -272,6 +272,9 @@ pub struct FileIndex {
     files: Arc<Files>,
     /// 本窗口打开过、属于工作区但未被遍历收录的相对路径。排在索引文件的下标之后。
     opened: Vec<String>,
+    /// 快速打开中输入的工作区以外的文件：显示的路径（以 `/` 分隔）和完整路径，排在 `opened`
+    /// 之后，见 [`Self::outside`]。
+    outside: Option<(String, PathBuf)>,
     narrowing: Narrowing,
     /// 后台线程检查该标志，决定是否提前结束（换了工作区、关闭窗口、重新遍历时置位）。
     cancel: Option<Arc<AtomicBool>>,
@@ -586,6 +589,14 @@ impl FileIndex {
         self.opened = missing;
     }
 
+    /// 把工作区以外的文件 `path` 列为一项，返回它在快速打开结果中的下标；它不参与查找，
+    /// 下一次列出时换成新输入的。
+    pub fn outside(&mut self, path: PathBuf) -> usize {
+        let shown = path.to_string_lossy().replace('\\', "/");
+        self.outside = Some((shown, path));
+        self.quick_open_len()
+    }
+
     /// 快速打开可匹配的文件总数，包括索引外的已访问文件。
     pub fn quick_open_len(&self) -> usize {
         self.len() + self.opened.len()
@@ -668,6 +679,42 @@ impl FileIndex {
         Some(self.files.position(&relative).is_some())
     }
 
+    /// 返回名字中含有 `text`（小写，不区分大小写比较）的文件和目录的完整路径，至多 `limit` 个，按
+    /// 索引中的顺序。目录只来自索引中文件的路径。耗时与索引中的文件数成正比。
+    pub fn named(&self, text: &str, limit: usize) -> Vec<PathBuf> {
+        let Some(root) = &self.root else {
+            return Vec::new();
+        };
+        let matches = |name: &str| name.to_lowercase().contains(text);
+        let mut found = Vec::new();
+        // 同一目录中的文件在表中相邻，每个目录只比较一次。
+        let (mut last, mut seen) = ("", HashSet::new());
+        for i in 0..self.len() {
+            if found.len() >= limit {
+                break;
+            }
+            let Some(file) = self.file(i) else {
+                continue;
+            };
+            let dirs = &file.path[..file.path.len() - file.name.len()];
+            if dirs != last {
+                last = dirs;
+                for (end, _) in dirs.match_indices('/') {
+                    let dir = &dirs[..end];
+                    let name = dir.rsplit('/').next().unwrap_or(dir);
+                    if matches(name) && seen.insert(dir) {
+                        found.push(self.resolve(root, dir));
+                    }
+                }
+            }
+            if matches(file.name) {
+                found.push(self.resolve(root, file.path));
+            }
+        }
+        found.truncate(limit);
+        found
+    }
+
     /// 返回工作区文件在快速打开结果中使用的下标。
     pub fn position_of(&self, path: &Path) -> Option<usize> {
         let relative = self.relative(path)?;
@@ -684,22 +731,35 @@ impl FileIndex {
         if index < self.len() {
             return self.files.get(index);
         }
-        let path = self.opened.get(index - self.len())?.as_str();
+        let path = match self.opened.get(index - self.len()) {
+            Some(path) => path.as_str(),
+            None if index == self.quick_open_len() => self.outside.as_ref()?.0.as_str(),
+            None => return None,
+        };
         Some(IndexedFile {
             path,
             name: path.rsplit('/').next()?,
         })
     }
 
-    /// 返回文件表中第 `index` 个文件的绝对路径；越界或没有根目录时返回 `None`。
+    /// 返回快速打开结果中第 `index` 个文件的绝对路径；越界，或工作区里的文件而没有根目录时
+    /// 返回 `None`。
     pub fn absolute(&self, index: usize) -> Option<PathBuf> {
+        if index == self.quick_open_len() {
+            return self.outside.as_ref().map(|(_, path)| path.clone());
+        }
         let root = self.root.as_ref()?;
-        let file = self.file(index)?;
+        Some(self.resolve(root, self.file(index)?.path))
+    }
+
+    /// 返回表中的相对路径 `path` 对应的完整路径：以附加目录的前缀开头时在那个目录中，否则在根目录
+    /// `root` 中。
+    fn resolve(&self, root: &Path, path: &str) -> PathBuf {
         let inside = |(label, folder): &(String, PathBuf)| {
-            let rest = file.path.strip_prefix(label.as_str())?.strip_prefix('/')?;
+            let rest = path.strip_prefix(label.as_str())?.strip_prefix('/')?;
             Some(absolute_in(folder, rest))
         };
-        Some((self.extra.iter().find_map(inside)).unwrap_or_else(|| absolute_in(root, file.path)))
+        (self.extra.iter().find_map(inside)).unwrap_or_else(|| absolute_in(root, path))
     }
 }
 

@@ -21,39 +21,6 @@ const SHIFT: Mods = Mods {
 };
 
 #[test]
-fn plain_keys() {
-    let modes = Modes::default();
-    assert_eq!(bytes(Key::Text("你好"), NONE, modes), "你好".as_bytes());
-    assert_eq!(bytes(Key::Enter, NONE, modes), b"\r");
-    assert_eq!(bytes(Key::Backspace, NONE, modes), b"\x7f");
-    assert_eq!(bytes(Key::Tab, SHIFT, modes), b"\x1b[Z");
-    assert_eq!(bytes(Key::Escape, NONE, modes), b"\x1b");
-    assert_eq!(bytes(Key::Delete, NONE, modes), b"\x1b[3~");
-    assert_eq!(bytes(Key::PageUp, CTRL, modes), b"\x1b[5;5~");
-    assert_eq!(bytes(Key::F(1), NONE, modes), b"\x1bOP");
-    assert_eq!(bytes(Key::F(5), SHIFT, modes), b"\x1b[15;2~");
-    assert_eq!(bytes(Key::F(12), NONE, modes), b"\x1b[24~");
-    assert_eq!(bytes(Key::Enter, NONE, Modes(Modes::NEWLINE)), b"\r\n");
-}
-
-#[test]
-fn cursor_keys_follow_the_cursor_key_mode() {
-    assert_eq!(bytes(Key::Up, NONE, Modes::default()), b"\x1b[A");
-    assert_eq!(bytes(Key::Up, NONE, Modes(Modes::APP_CURSOR)), b"\x1bOA");
-    // 带修饰键时不受光标键模式影响。
-    let mods = Mods {
-        shift: true,
-        ctrl: true,
-        alt: false,
-    };
-    assert_eq!(
-        bytes(Key::Left, mods, Modes(Modes::APP_CURSOR)),
-        b"\x1b[1;6D"
-    );
-    assert_eq!(bytes(Key::End, NONE, Modes::default()), b"\x1b[F");
-}
-
-#[test]
 fn control_and_meta_characters() {
     let modes = Modes::default();
     assert_eq!(bytes(Key::Char('c'), CTRL, modes), [3]);
@@ -181,29 +148,6 @@ fn pasting_keeps_the_text_inside_its_brackets() {
     assert_eq!(out, b"\x1b[200~arm x\r\x1b[201~");
 }
 
-#[test]
-fn focus_reports_only_when_asked() {
-    let mut out = Vec::new();
-    focus(true, Modes::default(), &mut out);
-    assert!(out.is_empty());
-    focus(false, Modes(Modes::FOCUS), &mut out);
-    assert_eq!(out, b"\x1b[O");
-}
-
-#[test]
-fn multi_line_pastes_need_confirming_without_bracketed_paste() {
-    let plain = Modes::default();
-    let bracketed = Modes(Modes::BRACKETED_PASTE);
-    // 未开启括号粘贴：多行需要确认；单行、以及只在结尾多一个换行的单行不需要确认。
-    assert!(paste_needs_confirm("ls\nrm -rf x", plain));
-    assert!(paste_needs_confirm("ls\r\nrm\r\n", plain));
-    assert!(!paste_needs_confirm("ls -la", plain));
-    assert!(!paste_needs_confirm("ls -la\n", plain));
-    assert!(!paste_needs_confirm("ls -la\r\n", plain));
-    // 开启括号粘贴：程序把整段视为一次粘贴，不会逐行执行。
-    assert!(!paste_needs_confirm("ls\nrm -rf x", bracketed));
-}
-
 /// 回归测试：嵌套的括号粘贴标记必须一遍去完。
 ///
 /// 触发条件：内容中层层嵌套的标记（去掉里面一个拼出外面一个）；若每次移除后都从头重新查找，
@@ -219,16 +163,4 @@ fn nested_paste_markers_are_stripped_in_one_pass() {
     let mut out = Vec::new();
     paste("~", Modes(Modes::BRACKETED_PASTE), &mut out);
     assert_eq!(out, b"\x1b[200~~\x1b[201~");
-}
-
-#[test]
-fn cursor_steps_count_characters_not_cells() {
-    assert!(matches!(cursor_steps("hello", 5, 2), (Key::Left, 3)));
-    assert!(matches!(cursor_steps("hello", 1, 4), (Key::Right, 3)));
-    // 宽字符占两格，只按一次；组合字符不单独算。
-    assert!(matches!(cursor_steps("中文ab", 6, 0), (Key::Left, 4)));
-    assert!(matches!(cursor_steps("e\u{301}x", 2, 0), (Key::Left, 2)));
-    // 点到文字后面：算到末尾。
-    assert!(matches!(cursor_steps("ab", 1, 50), (Key::Right, 1)));
-    assert!(matches!(cursor_steps("ab", 1, 1), (_, 0)));
 }

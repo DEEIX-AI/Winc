@@ -301,7 +301,7 @@ impl App {
         if self.config.git_combined_diff == Some(true) {
             let focus = self.focus;
             self.open_combined(Some((path.to_path_buf(), kind)));
-            self.focus = focus;
+            self.set_focus(focus);
             return;
         }
         self.git.preview_seq += 1;

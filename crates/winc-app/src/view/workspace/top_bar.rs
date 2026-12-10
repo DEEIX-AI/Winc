@@ -1,4 +1,4 @@
-//! 顶栏绘制：标签栏和新建标签按钮，由应用绘制标题栏时右端还有窗口按钮。
+//! 顶栏绘制：标签栏和新建标签按钮，由应用绘制标题栏时两端还有窗口按钮。
 
 use super::sidebar::git_color;
 use super::*;
@@ -11,13 +11,14 @@ pub(in crate::view) fn draw_top_bar(app: &mut App, frame: &mut Frame<'_>) {
     draw_tabs(app, frame);
 }
 
-/// 绘制顶栏右端的窗口按钮（最小化、最大化或还原、关闭），由应用绘制标题栏时才有。
+/// 绘制顶栏两端的窗口按钮（最小化、最大化或还原、关闭），由应用绘制标题栏时才有。
 ///
-/// 和顶栏上其他按钮一样，悬停时铺浅色；关闭按钮悬停时铺错误色、图标换成白色，提示点击会
-/// 关掉窗口。终端面板在右边时按钮落在它的标签栏上。
+/// 按钮在哪一端、按什么顺序由桌面的设置决定（见 `crate::gnome`），默认都在右端。和顶栏上其他
+/// 按钮一样，悬停时铺浅色；关闭按钮悬停时铺错误色、图标换成白色，提示点击会关掉窗口。终端面板在
+/// 右边时按钮落在它的标签栏上。
 pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
     use crate::app::WindowControl;
-    if app.layout.controls.w <= 0.0 {
+    if app.layout.controls.w <= 0.0 && app.layout.controls_left.w <= 0.0 {
         return;
     }
     let p = &*app.palette;
@@ -201,6 +202,13 @@ fn tab_width_limit(app: &App) -> f32 {
 /// 同时更新 `app.tabs` 中的几何信息和各标签的命中区域。
 fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     let area = app.layout.tabs;
+    // 终端面板铺满编辑区一栏时标签栏没有宽度：不留下新建按钮和「⌄」的位置，否则它们落在面板的
+    // 标签栏上，接走面板的点击。
+    if area.w <= 0.0 {
+        let tabs = &mut app.tabs;
+        (tabs.view, tabs.new_tab, tabs.list) = (Rect::default(), Rect::default(), None);
+        return;
+    }
     let top = area.y + (area.h - TAB_HEIGHT) / 2.0;
     let button_y = area.y + (area.h - BUTTON) / 2.0;
 
@@ -267,12 +275,13 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     tabs.list = list;
     tabs.content = content;
 
-    // 当前标签改变后，将该标签滚动到可见范围内，并在两侧留出渐隐区域的宽度。刚打开的标签在
-    // 展开期间逐帧跟随其右边缘，展开完成后才记为已滚入，否则只有展开之初的窄条位于可见范围内。
+    // 当前标签或可见宽度改变后（右端按钮展开、收起，窗口缩放），将该标签滚动到可见范围内，
+    // 并在两侧留出渐隐区域的宽度。刚打开的标签在展开期间逐帧跟随其右边缘，展开完成后才记为
+    // 已滚入，否则只有展开之初的窄条位于可见范围内。
     if let Some(active) = app.editor.active {
         let id = app.editor.documents[active].id;
 
-        if tabs.revealed != Some(id) {
+        if tabs.revealed != Some((id, view.w)) {
             let start = offsets[active];
             let end = start + labels[active].width;
             let margin = if overflow { TAB_FADE } else { 0.0 };
@@ -284,7 +293,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
             }
 
             if grow[active] >= 1.0 {
-                tabs.revealed = Some(id);
+                tabs.revealed = Some((id, view.w));
             }
         }
     }
@@ -541,6 +550,8 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
     let share = app.motion.module_fx.preview.share(present);
     let opacity = app.motion.module_fx.preview.opacity(present);
     let segments = crate::layout::preview_segments(group);
+    // 分栏按钮的图标随分栏的方向画成左右或上下两半。
+    let rows = app.split_position().vertical();
     let hover = app.pointer.hover;
     // 按下底色与图标一同淡入淡出，宽度变化途中不显示随按钮移动的底色。
     frame.with_opacity(opacity, |frame| {
@@ -553,7 +564,7 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
             let clip = button.intersect(app.layout.top_bar);
             match mode {
                 Source => icons::code_scaled(frame, center(button), k, color, clip),
-                Split => icons::split_scaled(frame, center(button), k, color, clip),
+                Split => icons::split_scaled(frame, center(button), k, rows, color, clip),
                 Preview => icons::eye(frame, center(button), k, color, clip),
             }
         }

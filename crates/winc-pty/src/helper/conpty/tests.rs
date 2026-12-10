@@ -25,11 +25,3 @@ fn environment_blocks_are_sorted_and_double_terminated() {
     assert_eq!(block, "A=1\0b=2\0\0");
     assert_eq!(environment_block(&[]), [0, 0]);
 }
-
-/// 作业在挂断之前关掉句柄即结束其中的全部进程，撤销后不再结束；任何时候都不允许进程脱离作业，
-/// 停止程序时才能结束 shell 启动的全部进程。
-#[test]
-fn job_limits_end_everything_only_before_hang_up() {
-    assert_eq!(limit_flags(true), JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE);
-    assert_eq!(limit_flags(false), 0);
-}

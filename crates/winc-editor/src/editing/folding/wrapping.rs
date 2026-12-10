@@ -4,21 +4,27 @@ use super::*;
 
 use std::sync::Arc;
 
+use winc_core::text::{GapCursor, Gaps};
+
 use crate::LargeText;
 use crate::document::content::Content;
 
-/// 返回第 `line` 行按 `width` 个显示列断开的结果。
+/// 返回第 `line` 行按 `width` 个显示列断开的结果，各字符之前另有虚拟宽度 `gaps`。
 ///
 /// 只处理开头 `limit` 个字符（见 [`Document::wrap_limit`]）。
 pub(crate) fn line_breaks(
     text: &impl Lines,
     line: usize,
-    width: usize,
-    tab_width: usize,
+    (width, tab_width): (usize, usize),
     limit: usize,
+    gaps: Gaps<'_>,
 ) -> Breaks {
     let content = text.line_content(line);
     let slice = content.slice();
+    if !gaps.is_empty() {
+        let chars: Vec<char> = slice.chars().take(limit).collect();
+        return wrap::breaks_gapped(&chars, width, tab_width, gaps);
+    }
     breaks_of(slice.len_chars(), || slice.chars(), width, tab_width, limit)
 }
 
@@ -53,18 +59,17 @@ pub(super) fn breaks_of<I: Iterator<Item = char>>(
     wrap::breaks(&chars, width, tab_width)
 }
 
-/// 返回第 `line` 行按 `width` 个显示列断开的结果，以及参与断行的字符数（字符）。
+/// 返回第 `line` 行按 `width` 个显示列断开的结果，以及参与断行的字符数（字符）；各字符之前另有
+/// 虚拟宽度 `gaps`。
 pub(super) fn measure_line(
     text: &impl Lines,
     line: usize,
-    width: usize,
-    tab_width: usize,
+    (width, tab_width): (usize, usize),
     limit: usize,
+    gaps: Gaps<'_>,
 ) -> (Breaks, usize) {
-    let content = text.line_content(line);
-    let slice = content.slice();
-    let len = slice.len_chars();
-    let breaks = breaks_of(len, || slice.chars(), width, tab_width, limit);
+    let len = text.line_content(line).slice().len_chars();
+    let breaks = line_breaks(text, line, (width, tab_width), limit, gaps);
     (breaks, len.min(limit))
 }
 
@@ -90,11 +95,21 @@ pub(crate) fn wrapped_lines(
             return ControlFlow::Break(());
         }
         let limit = limits.of(line);
+        let gaps = limits.gaps(line);
         // 每个字符占的显示列数不超过它的 UTF-8 字节数（Tab 除外），
         // 按字节数可容纳的行无需逐字符测量。
         let tabs = content.bytes().filter(|&b| b == b'\t').count();
-        let cells = content.len() + tabs * tab_width.saturating_sub(1);
+        let cells = content.len() + tabs * tab_width.saturating_sub(1) + gaps.before(usize::MAX);
         if cells <= width {
+            return ControlFlow::Continue(());
+        }
+        // 有内联提示的行不超过 `MAX_LINE_CHARS` 个字符，按整行的字符表断开。
+        if !gaps.is_empty() {
+            let chars: Vec<char> = content.chars().take(limit).collect();
+            let count = wrap::breaks_gapped(&chars, width, tab_width, gaps).rows();
+            if count > 1 {
+                rows.extra.push((line, count - 1));
+            }
             return ControlFlow::Continue(());
         }
         // 只统计段数并记录行内索引需要的断点，不为整行建立字符表和全部断点。
@@ -196,6 +211,7 @@ impl WrapJob {
 const WHOLE: Limits<'static> = Limits {
     base: usize::MAX,
     whole: None,
+    inlays: None,
 };
 
 /// 后台断行时每个线程平均分到的份数（份）。
@@ -289,6 +305,7 @@ impl Document {
             let limits = Limits {
                 base: self.wrap_limit(),
                 whole: Some(&self.whole),
+                inlays: Some(&self.inlays),
             };
             self.folds
                 .set_wrap(&self.text, width.map(|w| (w, tab_width)), limits, revision);
@@ -521,14 +538,21 @@ impl Document {
         match self.folds.wrap() {
             Some(w) if w.revision == self.revision && !w.breaks_line(line) => Breaks::default(),
             Some(w) if w.revision == self.revision && line < count => {
-                line_breaks(text, line, w.width, w.tab_width, self.wrap_limit_of(line))
+                let gaps = self.inlay_gaps(line);
+                line_breaks(
+                    text,
+                    line,
+                    (w.width, w.tab_width),
+                    self.wrap_limit_of(line),
+                    gaps,
+                )
             }
             Some(w) if line < count => line_breaks(
                 text,
                 line,
-                w.width,
-                w.tab_width,
+                (w.width, w.tab_width),
                 w.limit.min(MAX_LINE_CHARS),
+                self.inlay_gaps(line),
             ),
             _ => Breaks::default(),
         }
@@ -573,7 +597,7 @@ impl Document {
         let window = self.window_at(line, part);
         let (range, indent) = window.row(part);
         let end = col.saturating_sub(window.col).clamp(range.start, range.end);
-        let cell = winc_core::text::slice_cells(&window.chars[range.start..end], indent, tab_width);
+        let cell = self.row_cells(line, &window, range.start..end, indent, tab_width);
         let last = self.row_count().saturating_sub(1);
         let row = (self.folds.row_of(line) + part)
             .saturating_add_signed(delta)
@@ -600,8 +624,10 @@ impl Document {
         let mut at = indent;
         let mut col = range.start;
         let mut behind = winc_core::text::Behind::before(chars, col);
+        let mut gaps = GapCursor::new(self.inlay_gaps(line), window.col + col);
         while col < range.end {
-            let w = behind.cells(chars[col], at, tab_width);
+            let gap = gaps.at(window.col + col);
+            let w = gap + behind.cells(chars[col], at + gap, tab_width);
             if at + w > cell {
                 if cell - at.min(cell) > (at + w - cell) && (last || col + 1 < range.end) {
                     col += 1;
@@ -618,6 +644,24 @@ impl Document {
         winc_core::movement::snap_to_grapheme(&self.text, pos)
     }
 
+    /// 返回第 `row` 个显示行中距行首 `cell` 个显示列处的（行号，整行中的显示列），用于列选择。
+    ///
+    /// 与 [`Self::pos_in_row`] 不同，行的最后一段中超出行尾的列予以保留。
+    pub fn column_in_row(&self, row: usize, cell: usize, tab_width: usize) -> (usize, usize) {
+        let (line, col) = self
+            .text
+            .pos_to_line_col(self.pos_in_row(row, cell, tab_width));
+        let at = self.col_to_cell(line, col, tab_width);
+        let (_, part) = self.line_and_part(row);
+        let window = self.window_at(line, part);
+        if !window.is_last(part) {
+            return (line, at);
+        }
+        let (range, indent) = window.row(part);
+        let end = self.row_cells(line, &window, range, indent, tab_width);
+        (line, at + cell.saturating_sub(end))
+    }
+
     /// 自动换行时上下移动 `delta` 个显示行，返回（新位置（字符偏移），目标显示列 `goal`），
     /// 保持在同一显示列上；不换行时返回 `None`。
     pub(crate) fn wrapped_vertical(&self, delta: isize) -> Option<(usize, usize)> {
@@ -630,7 +674,7 @@ impl Document {
             let window = self.window_at(line, part);
             let (range, indent) = window.row(part);
             let end = col.saturating_sub(window.col).clamp(range.start, range.end);
-            winc_core::text::slice_cells(&window.chars[range.start..end], indent, tab_width)
+            self.row_cells(line, &window, range.start..end, indent, tab_width)
         });
         let row = self.folds.row_of(line) as isize + part as isize + delta;
         if row < 0 {
@@ -640,6 +684,26 @@ impl Document {
             return Some((self.text.end_pos(), goal));
         }
         Some((self.pos_in_row(row as usize, goal, tab_width), goal))
+    }
+
+    /// 返回第 `line` 行窗口 `window` 中字符 `chars`（相对窗口开头）从段内显示列 `indent` 起排下
+    /// 之后到达的显示列，计入其间的内联提示。
+    fn row_cells(
+        &self,
+        line: usize,
+        window: &LineWindow,
+        chars: std::ops::Range<usize>,
+        indent: usize,
+        tab_width: usize,
+    ) -> usize {
+        let mut cell = indent;
+        let mut behind = winc_core::text::Behind::default();
+        let mut gaps = GapCursor::new(self.inlay_gaps(line), window.col + chars.start);
+        for col in chars {
+            cell += gaps.at(window.col + col);
+            cell += behind.cells(window.chars[col], cell, tab_width);
+        }
+        cell
     }
 
     /// 返回自动换行时「行首」「行尾」命令（`end` 为 `true` 时是行尾）的目标位置（字符偏移）。

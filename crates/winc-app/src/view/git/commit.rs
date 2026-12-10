@@ -95,6 +95,7 @@ pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Opti
         undo: frame.measure(Font::ui(size), t!("git-commit-undo")),
         push: frame.measure(Font::ui(size), t!("git-commit-push-button")),
     });
+    app.drop_outdated_commit_motion();
     let parts = app.commit_parts();
     // 改动变少（提交、外部的 `git` 操作）或列表变高后，滚动位置可能超出内容，所有行都画不出来。
     // 展开、收起的动画中列表按动画结束时的行计算，由动画自己处理。

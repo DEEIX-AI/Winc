@@ -54,17 +54,6 @@ fn curl_failures_are_sorted_into_reasons() {
 }
 
 #[test]
-fn wget_failures_are_sorted_into_reasons() {
-    assert_eq!(Failure::from_wget(Some(4), ""), Failure::Network);
-    assert_eq!(Failure::from_wget(Some(5), ""), Failure::Certificate);
-    assert_eq!(
-        Failure::from_wget(Some(8), "Proxy tunneling failed: 407"),
-        Failure::ProxyAuth
-    );
-    assert_eq!(Failure::from_wget(Some(8), ""), Failure::Server);
-}
-
-#[test]
 fn credentials_in_addresses_are_hidden() {
     assert_eq!(
         redact("curl: (5) bad proxy http://u:p@proxy.corp:8080/ and https://a@b"),

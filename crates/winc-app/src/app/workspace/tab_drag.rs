@@ -6,7 +6,8 @@
 //! 标签栏放不下全部标签时，拖到两端会自动滚动。
 //!
 //! 拖出标签栏后标签回到原位，一张卡片跟随鼠标；松开后放进鼠标下的窗格或拆出新窗格（见
-//! [`App::tab_drop_at`]），按着 `⌥` 松开时原窗格保留这些标签。
+//! [`App::tab_drop_at`]），按着 `⌥` 松开时原窗格保留这些标签。未命名文档的标签拖到文件树中的
+//! 目录上松开，在该目录中输入名字另存（见 [`App::start_save_entry`]）。
 
 use std::time::Instant;
 
@@ -136,8 +137,10 @@ impl App {
         drag.outside = outside;
         let drag = *drag;
         self.panes.drop = None;
+        self.tabs.save_into = None;
         if outside {
             let docs = self.dragged_block(drag);
+            self.tabs.save_into = self.tab_save_dir_at(&docs, (x, y));
             self.reveal_terminal_drag_panel(&docs);
             let copy = self.pointer.modifiers.alt_key()
                 && docs
@@ -173,9 +176,25 @@ impl App {
         }
     }
 
+    /// 拖出标签栏的 `docs` 在 (`x`, `y`) 松开时另存进的目录：只拖一个未命名的文档、鼠标在文件视图
+    /// 的文件树上时为鼠标处的目录（见 [`App::tree_dir_at`]），否则为 `None`。
+    fn tab_save_dir_at(&self, docs: &[DocumentId], (x, y): (f32, f32)) -> Option<PathBuf> {
+        let [id] = docs else {
+            return None;
+        };
+        let doc = self.editor.document(*id)?;
+        let untitled = doc.path.is_none() && doc.title.is_none() && !doc.terminal;
+        let files = self.panels.sidebar.view == SidebarView::Files;
+        let tree = files && self.layout.sidebar.right() > 0.0;
+        (untitled && tree && !self.reading_stdin(*id))
+            .then(|| self.tree_dir_at(x, y))
+            .flatten()
+    }
+
     /// 结束拖动但不放到其他窗格（切到其他应用时收不到松开）。
     pub(in crate::app) fn cancel_tab_drag(&mut self) {
         self.panes.drop = None;
+        self.tabs.save_into = None;
         self.tabs.drag = None;
         self.finish_terminal_drag_panel();
         self.request_redraw();
@@ -204,7 +223,10 @@ impl App {
                     .iter()
                     .any(|id| self.editor.document(*id).is_some_and(|doc| !doc.terminal));
             self.panes.drop = None;
-            if let Some((mut drop, _)) = self.editor_terminal_panel_drop(&docs) {
+            self.tabs.save_into = None;
+            if let Some(dir) = self.tab_save_dir_at(&docs, self.pointer.mouse) {
+                self.start_save_entry(drag.id, dir);
+            } else if let Some((mut drop, _)) = self.editor_terminal_panel_drop(&docs) {
                 for document in docs {
                     self.move_editor_terminal_tab_to_panel(document, drop);
                     drop = crate::app::terminal::groups::GroupDrop::Into {

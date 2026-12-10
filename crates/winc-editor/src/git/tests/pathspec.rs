@@ -121,7 +121,7 @@ fn stashing_many_files_makes_one_stash() {
     let (dir, files) = many_files("git-stash-many", 1500);
     git.stage(&dir, &[dir.join(".gitignore"), dir.join("a.rs")])
         .unwrap();
-    git.commit(&dir, "first", false, false).unwrap();
+    git.commit(&dir, "first", false).unwrap();
     git.stash_paths(&dir, "many", &files).unwrap();
     let list = Command::new("git")
         .arg("-C")

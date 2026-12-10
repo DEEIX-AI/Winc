@@ -128,19 +128,28 @@ impl Document {
         }
     }
 
-    /// 保存前按 `.editorconfig` 清理文本，返回是否有改动。
+    /// 保存前按 `.editorconfig` 清理文本，它没有写的项按设置 `defaults`；返回是否有改动。
     ///
     /// 清理包括删除行尾空白、统一换行符、末尾补换行，算一次修改，⌘Z 可以还原。`to` 是另存为
     /// 的新路径；`keep_caret` 为 `true` 时每个光标（选区）所在的行都不删除行尾空白，以免
     /// 自动保存时删掉用户正在输入的空格。多光标在清理后保留，撤销时也一并还原。
-    pub fn tidy_for_save(&mut self, to: Option<&Path>, keep_caret: bool) -> bool {
+    pub fn tidy_for_save(
+        &mut self,
+        to: Option<&Path>,
+        keep_caret: bool,
+        defaults: editorconfig::SaveDefaults,
+    ) -> bool {
         let Some(path) = to.or(self.path.as_deref()) else {
             return false;
         };
-        let config = editorconfig::lookup(path);
+        let mut config = editorconfig::lookup(path);
         if to.is_none() {
             self.editorconfig = config.clone();
         }
+        let markdown = self.highlighter.language().id == "markdown";
+        (config.trim_trailing_whitespace)
+            .get_or_insert(defaults.trim_trailing_whitespace && !markdown);
+        (config.insert_final_newline).get_or_insert(defaults.insert_final_newline);
         if !config.tidies() || self.readonly_reason().is_some() {
             return false;
         }

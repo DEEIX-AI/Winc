@@ -224,7 +224,7 @@ impl App {
             (doc.row_of(row.line) as f64 - row.depth as f64).clamp(0.0, max.max(0.0)),
         );
         self.glide_scroll(before);
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.reset_blink();
         self.request_redraw();
     }

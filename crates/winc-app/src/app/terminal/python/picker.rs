@@ -11,6 +11,7 @@ use winc_i18n::t;
 
 use super::found::{self, Env, Interpreter, Places};
 use crate::app::input::palette::{matched, needle, rate};
+use crate::app::workspace::picker::{home_dir, typed_path};
 use crate::app::{App, Focus};
 
 /// 面板中列出的解释器。
@@ -90,22 +91,6 @@ fn conda_name(root: &Path) -> String {
     }
 }
 
-/// 输入框中的文字 `query` 写的是存在的文件时返回其路径：绝对路径，或以 `~` 开头的路径。
-fn typed_path(query: &str, home: Option<&Path>) -> Option<PathBuf> {
-    let query = query.trim();
-    let path = match query.strip_prefix('~') {
-        Some(rest) => home?.join(rest.trim_start_matches(['/', '\\'])),
-        None => PathBuf::from(query),
-    };
-    (path.is_absolute() && winc_backend::fs::is_file(&path)).then_some(path)
-}
-
-/// 用户的主目录；相应的环境变量未设置时为 `None`。
-fn home_dir() -> Option<PathBuf> {
-    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    std::env::var_os(name).map(PathBuf::from)
-}
-
 impl App {
     /// 命令「选择 Python 解释器」：在面板中列出找到的解释器，停在当前的选择上。
     ///
@@ -157,7 +142,7 @@ impl App {
         picker.open = true;
         picker.doc = self.editor.active().map(|d| d.id);
         picker.input.set_text("");
-        self.focus = Focus::Picker;
+        self.set_focus(Focus::Picker);
         self.picker_refresh();
         let at = self.overlays.picker.hits.iter().position(|&hit| {
             let list = self.overlays.picker.python.as_ref();
@@ -236,12 +221,8 @@ impl App {
             PythonRow::Interpreter(interpreter) => Some(interpreter.python.clone()),
         };
         self.close_picker();
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.choose_python(python);
         self.flash(t!("terminal-python-chosen", name = title));
     }
 }
-
-// 测试中的路径按 Unix 的写法。
-#[cfg(all(test, unix))]
-mod tests;

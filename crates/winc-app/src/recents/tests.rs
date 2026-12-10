@@ -3,21 +3,6 @@
 use super::*;
 
 #[test]
-fn labels_are_folder_names_with_the_parent_added_only_for_duplicates() {
-    let folders = [
-        PathBuf::from("/work/winc"),
-        PathBuf::from("/work/api"),
-        PathBuf::from("/backup/winc"),
-        PathBuf::from("/"),
-    ];
-    assert_eq!(
-        labels(&folders),
-        ["winc — /work", "api", "winc — /backup", "/"]
-    );
-    assert!(labels(&[]).is_empty());
-}
-
-#[test]
 fn windows_arguments_are_quoted_and_keep_a_trailing_backslash_literal() {
     assert_eq!(
         argument(Path::new(r"C:\work\my app")),

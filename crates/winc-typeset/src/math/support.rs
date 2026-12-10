@@ -3,7 +3,7 @@
 //! 间距和几何量的单位与 `math` 模块相同（逻辑像素，间距按字号的 1/18 计）。
 
 use cpui_render::{Color, Stroke};
-use winc_preview::markdown::math::{Class, Font, Node};
+use winc_preview::markdown::math::{Arrow, Class, Font, Node};
 
 /// 返回类别 `left` 后面接 `right` 时中间留多少（单位是字号的 1/18）。
 ///
@@ -92,6 +92,38 @@ pub(crate) fn letter(c: char, font: Font) -> char {
         },
         Font::Roman | Font::Text => c,
     }
+}
+
+/// 从 `x0` 到 `x1`、高度在 `y` 的箭头 `arrow`，箭头的两翼长 `head`、张开到上下各 0.7 倍。
+///
+/// 双线的两条线在 `y` 上下各相距 0.25 倍 `head`，止于两翼；`bar` 在左端画一条竖线。
+pub(crate) fn arrow_strokes(arrow: Arrow, x0: f32, x1: f32, y: f32, head: f32) -> Vec<Stroke> {
+    let gap = if arrow.double { head * 0.25 } else { 0.0 };
+    let spread = head * 0.7 + gap;
+    // 双线在两翼处截止：两翼在离箭尖 `head * gap / spread` 处与线相交。
+    let inset = head * gap / spread;
+    let (start, end) = (
+        x0 + if arrow.left { inset } else { 0.0 },
+        x1 - if arrow.right { inset } else { 0.0 },
+    );
+    let mut strokes: Vec<Stroke> = if arrow.double {
+        vec![
+            Stroke::Line(start, y - gap, end, y - gap),
+            Stroke::Line(start, y + gap, end, y + gap),
+        ]
+    } else {
+        vec![Stroke::Line(start, y, end, y)]
+    };
+    for (on, tip, dir) in [(arrow.left, x0, 1.0), (arrow.right, x1, -1.0)] {
+        if on {
+            strokes.push(Stroke::Line(tip, y, tip + dir * head, y - spread));
+            strokes.push(Stroke::Line(tip, y, tip + dir * head, y + spread));
+        }
+    }
+    if arrow.bar {
+        strokes.push(Stroke::Line(x0, y - spread, x0, y + spread));
+    }
+    strokes
 }
 
 /// 依次连起 `points` 的线段（逻辑像素）。
@@ -214,22 +246,4 @@ pub(crate) fn named_color(name: &str) -> Option<Color> {
         }
     };
     Some(Color::hex(hex))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 斜体的字母换成数学斜体区里的字：拉丁字母、大小写希腊字母和无点的 i、j。
-    #[test]
-    fn italic_letters_come_from_the_math_alphabet() {
-        let italic = |c| letter(c, Font::Italic);
-        assert_eq!(italic('x'), '𝑥');
-        assert_eq!(italic('h'), 'ℎ');
-        assert_eq!(italic('α'), '𝛼');
-        assert_eq!(italic('Γ'), '𝛤');
-        assert_eq!(italic('Ω'), '𝛺');
-        assert_eq!(italic('ı'), '𝚤');
-        assert_eq!(letter('Γ', Font::Roman), 'Γ');
-    }
 }

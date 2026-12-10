@@ -391,9 +391,10 @@ impl App {
 
     /// 处理对路径第 `index` 段（从 0 起）的点击：弹出该段的目录菜单。
     ///
-    /// 当前文件及其上层目录项打勾，打勾项对准被点击的段；子目录展开时才读内容。在菜单中选中
-    /// 文件时打开它：系统菜单经事件循环回到 [`UserEvent::FolderItem`]，没有系统菜单时（macOS
-    /// 以外的平台，以及没有窗口的测试中）在窗口中画出同样的菜单（`PopupRow::Entry`）。
+    /// 当前文件及其上层目录项打勾；子目录展开时才读内容。系统菜单的打勾项对准被点击的段，窗口中
+    /// 画出的菜单附在状态栏上方。在菜单中选中文件时打开它：系统菜单经事件循环回到
+    /// [`UserEvent::FolderItem`]，没有系统菜单时（macOS 以外的平台、远端的目录，以及没有窗口的
+    /// 测试中）在窗口中画出同样的菜单（`PopupRow::Entry`）。
     pub(in crate::app) fn open_crumb_menu(&mut self, index: usize) {
         let Some(current) = self.crumb_path().map(Path::to_path_buf) else {
             return;
@@ -411,9 +412,7 @@ impl App {
         // 远端的目录在后台读取，系统菜单打开期间无法换上内容：在窗口中画出菜单。
         let own = winc_backend::is_remote(dir) || self.window.handle.is_none();
         if !cfg!(target_os = "macos") || own {
-            // 打勾那一行的文字对准被点击的段：文字前面是打勾和图标两列。
-            let at = (rect.x - POPUP_TEXT_X, rect.y + rect.h / 2.0);
-            let mut popup = PopupMenu::new(Vec::new(), at, (true, false));
+            let mut popup = PopupMenu::new(Vec::new(), (rect.x, rect.y), false);
             popup.levels[0] = folder_level(dir);
             popup.current = Some(current);
             self.overlays.context_menu = Some(ContextMenu {
@@ -425,6 +424,9 @@ impl App {
                 popup: Some(popup),
             });
             self.overlays.menu_button = Some(MenuButton::Crumb(index));
+            // 菜单附在状态栏上方，不遮挡状态栏；文字与被点击的段左对齐。
+            let bar = self.layout.status;
+            self.align_popup(rect.x, Some((bar.y, bar.bottom())));
             self.load_folder_levels();
             self.set_hover(Hover::None);
             self.update_cursor_icon();

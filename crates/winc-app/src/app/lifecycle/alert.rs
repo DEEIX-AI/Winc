@@ -6,7 +6,7 @@
 //! 模态的：悬停、点击、按键只给提示框。
 
 use winc_i18n::t;
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::*;
 
@@ -26,6 +26,8 @@ pub(crate) struct AlertButton {
     pub title: String,
     /// 快捷键；`None` 时第一个按钮按 ↩ 触发（默认按钮），其余没有快捷键。
     pub key: Option<AlertKey>,
+    /// Windows 上的 Alt 字母助记键，可以和默认的 ↩ 或 `key` 共存。
+    pub mnemonic: Option<char>,
     /// 是否为危险操作：文字用错误色（macOS 11 起系统画成红字）。
     pub destructive: bool,
 }
@@ -36,6 +38,7 @@ impl AlertButton {
         AlertButton {
             title: title.to_owned(),
             key: None,
+            mnemonic: None,
             destructive: false,
         }
     }
@@ -46,6 +49,20 @@ impl AlertButton {
             key: Some(AlertKey::Escape),
             ..AlertButton::new(title)
         }
+    }
+
+    /// Windows 上给按钮加 Alt 助记键 `key`，按系统对话框的习惯写在名称后；其他系统不变。
+    pub(crate) fn mnemonic(mut self, key: char) -> AlertButton {
+        if cfg!(windows) {
+            let letter = key.to_ascii_uppercase().to_string();
+            self.title = t!(
+                "common-button-mnemonic",
+                title = self.title.as_str(),
+                key = letter.as_str()
+            );
+            self.mnemonic = Some(key);
+        }
+        self
     }
 
     /// 危险操作的按钮。
@@ -119,8 +136,8 @@ impl InAppAlert {
             .map(|_| AlertPart::Checkbox)
     }
 
-    /// 按键 `key`（`command` 为按着 ⌘，其他平台是 Ctrl）对应的按钮。
-    fn button_for(&self, key: &Key, command: bool) -> Option<usize> {
+    /// 返回按键 `key` 对应的按钮。`command` 是 ⌘（其他平台是 Ctrl），`mnemonic` 是单独按着 Alt。
+    fn button_for(&self, key: &Key, command: bool, mnemonic: bool) -> Option<usize> {
         match key {
             Key::Named(NamedKey::Enter) => {
                 self.buttons.first().filter(|b| b.key.is_none()).map(|_| 0)
@@ -129,6 +146,10 @@ impl InAppAlert {
                 .buttons
                 .iter()
                 .position(|b| b.key == Some(AlertKey::Escape)),
+            Key::Character(c) if mnemonic => {
+                let c = c.chars().next()?.to_ascii_lowercase();
+                self.buttons.iter().position(|b| b.mnemonic == Some(c))
+            }
             Key::Character(c) if command => {
                 let c = c.chars().next()?.to_ascii_lowercase();
                 self.buttons
@@ -294,12 +315,13 @@ impl App {
     /// 按键：窗口内的提示框打开时返回 `true`，其他快捷键都不处理。
     ///
     /// ↩ 选中默认按钮，Esc 选中「取消」，⌘ 加字母（其他平台是 Ctrl）选中绑了该字母的按钮，
-    /// 空格切换勾选框。
+    /// Windows 上 Alt 加字母选中有对应助记键的按钮，空格切换勾选框。
     pub(in crate::app) fn alert_key(&mut self, key: &Key, command: bool) -> bool {
         let Some(alert) = &mut self.overlays.alert else {
             return false;
         };
-        if let Some(i) = alert.button_for(key, command) {
+        let mnemonic = cfg!(windows) && self.pointer.modifiers == ModifiersState::ALT;
+        if let Some(i) = alert.button_for(key, command, mnemonic) {
             self.press_alert(i);
         } else if *key == Key::Named(NamedKey::Space) && alert.suppression.is_some() {
             alert.checked = !alert.checked;
@@ -307,4 +329,21 @@ impl App {
         }
         true
     }
+}
+
+/// 助记键只在按着 Alt 时按下对应的按钮。
+#[cfg(test)]
+#[test]
+fn a_mnemonic_letter_presses_its_button_only_with_alt() {
+    let mut app = App::for_test(winc_editor::Editor::default(), Default::default());
+    let discard = AlertButton {
+        mnemonic: Some('n'),
+        ..AlertButton::new("Don't Save")
+    };
+    let buttons = vec![AlertButton::new("Save"), discard];
+    app.show_alert("Save?", "", buttons, None, |_, _| None);
+    let alert = app.overlays.alert.as_ref().unwrap();
+    let letter = Key::Character("N".into());
+    assert_eq!(alert.button_for(&letter, false, true), Some(1));
+    assert_eq!(alert.button_for(&letter, false, false), None);
 }

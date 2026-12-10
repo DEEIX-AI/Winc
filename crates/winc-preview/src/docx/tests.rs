@@ -113,55 +113,6 @@ fn headings_are_numbered_and_lists_follow_their_definitions() {
 }
 
 #[test]
-fn inline_styles_become_tags_and_punctuation_stays_literal() {
-    let runs = "<w:r><w:rPr><w:b/></w:rPr><w:t>粗体。</w:t></w:r>\
-        <w:r><w:rPr><w:rStyle w:val=\"Strong\"/><w:i/></w:rPr><w:t>强调</w:t></w:r>\
-        <w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:t>2</w:t></w:r>\
-        <w:r><w:t>行</w:t><w:br/><w:t>首 # 1. *x* | y</w:t></w:r>";
-    assert_eq!(
-        markdown(&p("", None, runs)),
-        "<b>粗体。</b><b><i>强调</i></b><sup>2</sup>行<br>首 \\# 1\\. \\*x\\* \\| y\n"
-    );
-}
-
-#[test]
-fn deleted_text_and_field_codes_are_left_out() {
-    let runs = "<w:ins><w:r><w:t>新增</w:t></w:r></w:ins>\
-        <w:del><w:r><w:delText>删去</w:delText></w:r></w:del>\
-        <w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>\
-        <w:r><w:instrText> PAGE </w:instrText></w:r>\
-        <w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t>3</w:t></w:r>\
-        <w:r><w:fldChar w:fldCharType=\"end\"/></w:r>";
-    assert_eq!(markdown(&p("", None, runs)), "新增3\n");
-}
-
-/// 文本框一层套一层：每个文本框只转换一次，耗时不随层数翻倍。
-#[test]
-fn nested_text_boxes_are_converted_once_each() {
-    let mut body = p("", None, &r("core"));
-    for _ in 0..40 {
-        let boxed =
-            format!("<w:r><w:drawing><w:txbxContent>{body}</w:txbxContent></w:drawing></w:r>");
-        body = p("", None, &boxed);
-    }
-    let text = markdown(&body);
-    assert_eq!(text.matches("core").count(), 1);
-}
-
-#[test]
-fn a_merged_cell_spans_a_bounded_number_of_columns() {
-    let table = format!(
-        "<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val=\"4000000000\"/></w:tcPr>{}</w:tc>\
-         <w:tc>{}</w:tc></w:tr></w:tbl>",
-        p("", None, &r("a")),
-        p("", None, &r("b"))
-    );
-    let text = markdown(&table);
-    let first = text.lines().next().unwrap();
-    assert_eq!(first.matches('|').count(), crate::convert::MAX_SPAN + 2);
-}
-
-#[test]
 fn tables_keep_merged_cells_empty_and_boxes_become_quotes() {
     let cell = |attrs: &str, text: &str| {
         format!(

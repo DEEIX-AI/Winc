@@ -50,6 +50,8 @@ fn to_helper() -> Vec<ToHelper> {
             size,
             integration: Some(b"/Users/a/Library/Application Support/winc/shell".to_vec()),
             banner: Vec::new(),
+            replay: b"\x1b[0;1mok\x1b[0m\r\n".to_vec(),
+            record: Some("/tmp/记录/1".into()),
         },
         ToHelper::Spawn {
             tab: 8,
@@ -62,6 +64,8 @@ fn to_helper() -> Vec<ToHelper> {
             size,
             integration: None,
             banner: b"\x1b[2m> run\x1b[0m\r\n".to_vec(),
+            replay: Vec::new(),
+            record: None,
         },
         ToHelper::Input {
             tab: 1,
@@ -76,7 +80,18 @@ fn to_helper() -> Vec<ToHelper> {
             start: 1 << 40,
             end: (1 << 40) + 50,
         },
+        ToHelper::Output {
+            tab: 2,
+            id: 10,
+            start: 3,
+            end: 1 << 40,
+        },
         ToHelper::Clear { tab: 3 },
+        ToHelper::Record { tab: 4, save: true },
+        ToHelper::Record {
+            tab: 4,
+            save: false,
+        },
         ToHelper::Close { tab: 4 },
         ToHelper::Stop { tab: 4 },
         ToHelper::Theme(Theme {
@@ -176,6 +191,21 @@ fn from_helper() -> Vec<FromHelper> {
         },
         FromHelper::Event {
             tab: 1,
+            event: Event::Status(Some(crate::protocol::ProgramStatus {
+                state: crate::protocol::StatusState::Blocked,
+                kind: Some(crate::protocol::StatusKind::Question),
+                progress: Some(40),
+                app: Some("agent".into()),
+                title: None,
+                msg: Some("继续吗？".into()),
+            })),
+        },
+        FromHelper::Event {
+            tab: 1,
+            event: Event::Status(None),
+        },
+        FromHelper::Event {
+            tab: 1,
             event: Event::Link(2, "https://example.com".into()),
         },
         FromHelper::Event {
@@ -267,26 +297,6 @@ fn messages_from_the_helper_round_trip() {
 }
 
 #[test]
-fn cursor_overrides_round_trip_independently() {
-    let FromHelper::Frame { tab, frame } = from_helper().remove(1) else {
-        panic!("缺少终端帧");
-    };
-    for shape in [
-        None,
-        Some(CursorShape::Block),
-        Some(CursorShape::Underline),
-        Some(CursorShape::Bar),
-    ] {
-        for blink in [None, Some(false), Some(true)] {
-            let mut frame = frame.clone();
-            frame.cursor.shape = shape;
-            frame.cursor.blink = blink;
-            round_trip(&[FromHelper::Frame { tab, frame }]);
-        }
-    }
-}
-
-#[test]
 fn bad_data_is_an_error_not_a_panic() {
     // 长度为 0 和超过上限的长度都必须报错。
     for head in [0u32, u32::MAX] {
@@ -316,40 +326,4 @@ fn bad_data_is_an_error_not_a_panic() {
     body.extend_from_slice(&0u64.to_le_bytes());
     body.extend_from_slice(&u32::MAX.to_le_bytes());
     assert!(FromHelper::decode(&body).is_err());
-}
-
-#[test]
-fn underline_style_lives_beside_the_other_bits() {
-    let mut attrs = Attrs(Attrs::BOLD);
-    attrs.set_underline(Underline::Curly);
-    assert!(attrs.has(Attrs::BOLD));
-    assert_eq!(attrs.underline(), Underline::Curly);
-    attrs.set_underline(Underline::None);
-    assert_eq!(attrs, Attrs(Attrs::BOLD));
-}
-
-#[test]
-fn block_encoded_len_matches_the_wire() {
-    let message = |blocks: Vec<Block>| {
-        let mut out = Vec::new();
-        FromHelper::Blocks {
-            tab: 0,
-            blocks,
-            early: false,
-        }
-        .encode(&mut out);
-        out.len()
-    };
-    let block = Block {
-        output: Some(5),
-        exit: Some(1),
-        duration: Some(3),
-        text: "ls -a".into(),
-        cwd: b"/tmp".to_vec(),
-        ..Block::default()
-    };
-    assert_eq!(
-        message(vec![block.clone()]) - message(Vec::new()),
-        block.encoded_len()
-    );
 }

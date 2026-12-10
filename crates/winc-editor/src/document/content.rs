@@ -57,6 +57,10 @@ impl Content {
 }
 
 impl Lines for Content {
+    fn line_byte_end(&self, line: usize) -> Option<usize> {
+        self.rope()?.line_byte_end(line)
+    }
+
     fn line_count(&self) -> usize {
         match self {
             Content::Rope(rope) => rope.line_count(),

@@ -19,6 +19,8 @@ pub enum Action {
     GoToSymbol,
     GoToLine,
     GoToDefinition,
+    /// 转到光标处符号的实现，只由语言服务器查找。
+    GoToImplementation,
     OpenLink,
     FindReferences,
     GoBack,
@@ -45,13 +47,19 @@ pub enum Action {
     OpenProject,
     RemoteConnect,
     RemoteDisconnect,
+    /// 把打开的目录所在主机上的一个端口转发到本机。
+    RemoteForwardPort,
     OpenRecent,
     /// 清空最近列表。
     ClearRecent,
     /// 列出本窗口在当前目录中最近打开过的文件。
     OpenRecentFile,
     Save,
+    /// 保存当前文档，这一次不做保存时的格式化、修复和整理。
+    SaveWithoutFormatting,
     SaveAs,
+    /// 依次保存所有有未保存修改的文档，未命名的逐个选择保存位置。
+    SaveAll,
     CloseTab,
     CloseOtherTabs,
     CloseAllTabs,
@@ -109,6 +117,7 @@ pub enum Action {
     Paste,
     SelectAll,
     ToggleComment,
+    ToggleBlockComment,
     /// Markdown 中切换粗体（`**`）。
     MarkdownBold,
     /// Markdown 中切换斜体（`*`）。
@@ -139,6 +148,8 @@ pub enum Action {
     MarkdownOrderedList,
     /// Markdown 中选中的各行改为无序列表，或去掉列表记号。
     MarkdownBulletList,
+    /// Markdown 中切换当前行或选中各行的任务勾选框，没有勾选框的行加上未勾选的勾选框。
+    MarkdownToggleTask,
     /// Markdown 中把选中的各行放进代码块，或插入一个空的代码块。
     MarkdownCodeBlock,
     /// Markdown 中把选中的各行放进公式块，或插入一个空的公式块。
@@ -170,6 +181,11 @@ pub enum Action {
     /// 光标移到这一行的第 0 列、末尾：不按折行分段，也不停在首个非空白字符处。
     CursorLineStart,
     CursorLineEnd,
+    /// 光标移到上一个、下一个段落边界（空行或只含空白的行），以及扩展选区的两个方向。
+    CursorParagraphUp,
+    CursorParagraphDown,
+    SelectParagraphUp,
+    SelectParagraphDown,
     DeleteLeft,
     DeleteRight,
     DeleteAllRight,
@@ -593,6 +609,7 @@ impl Action {
                 | MarkdownQuote
                 | MarkdownOrderedList
                 | MarkdownBulletList
+                | MarkdownToggleTask
                 | MarkdownCodeBlock
                 | MarkdownMathBlock
                 | MarkdownTable
@@ -612,7 +629,7 @@ impl Action {
     pub fn edits_in_diff(self) -> bool {
         use Action::*;
         match self {
-            Save | SelectAllMatches => true,
+            Save | SaveWithoutFormatting | SelectAllMatches => true,
             Fold
             | Unfold
             | ToggleFold
@@ -665,6 +682,7 @@ impl Action {
             | MarkdownQuote
             | MarkdownOrderedList
             | MarkdownBulletList
+            | MarkdownToggleTask
             | MarkdownCodeBlock
             | MarkdownMathBlock
             | MarkdownTable

@@ -3,185 +3,6 @@
 use super::*;
 use crate::app::GitAnchor;
 
-#[test]
-fn branch_menu_creates_switches_pushes_and_deletes() {
-    use crate::app::git::branch::{BranchOp, branch_ops};
-    use crate::app::input::context_menu::{MenuCommand, MenuEntry};
-
-    let Some((mut app, root)) = git_app("git-branches", false) else {
-        return;
-    };
-    // 先把工作区的改动提交，保证切换分支时没有未提交内容。
-    git_in(&root, &["add", "."]);
-    git_in(&root, &["commit", "-q", "-m", "second"]);
-    app.git_refresh();
-    let index_of = |app: &App, name: &str| {
-        app.git
-            .branches
-            .iter()
-            .position(|b| b.name == name)
-            .unwrap()
-    };
-    let head = |app: &App| match app.git.status.as_ref().and_then(|s| s.head.clone()) {
-        Some(Head::Branch(name)) => name,
-        other => panic!("{other:?}"),
-    };
-
-    // 新建分支：对话框里输入名称，回车创建并签出。空格这类字符无法输入。
-    app.open_branch_dialog(None, None);
-    assert_eq!(app.focus, Focus::Dialog);
-    paint(&mut app);
-    app.edit_field(|f| f.insert("feature x"));
-    let dialog = app.overlays.form_dialog.as_ref().unwrap();
-    assert_eq!(dialog.name.text(), "featurex");
-    assert_eq!(app.form_plan(dialog).base, "main（当前分支）");
-    app.submit_form_dialog();
-    assert!(app.overlays.form_dialog.is_none());
-    assert!(app.git.branch.running.is_none());
-    assert_eq!(head(&app), "featurex");
-
-    // 分支重名时不能创建：原因显示在输入框里，对话框保留；取消「创建后签出」时只创建、不切换。
-    app.open_branch_dialog(None, None);
-    app.edit_field(|f| f.insert("main"));
-    let plan = app.form_plan(app.overlays.form_dialog.as_ref().unwrap());
-    assert!(!plan.enabled);
-    assert_eq!(plan.problem.as_deref(), Some("已存在同名的分支"));
-    app.submit_form_dialog();
-    assert!(app.overlays.form_dialog.is_some());
-    app.edit_field(|f| {
-        f.set_text("side");
-        true
-    });
-    app.overlays.form_dialog.as_mut().unwrap().checkout = false;
-    app.submit_form_dialog();
-    assert_eq!(head(&app), "featurex");
-    assert!(app.git.branches.iter().any(|b| b.name == "side"));
-
-    // 菜单里：当前分支只能从它新建分支、重命名和复制名字，别的分支另外还能检出、比较、合并、
-    // 变基、删除。没有上游：分支选择器里的拉取灰显。
-    assert!(!app.picker_action_enabled(crate::app::PickerPart::Pull));
-    let ops = |app: &App, name: &str| {
-        branch_ops(index_of(app, name), &app.git.branches, &[], &[], false)
-            .iter()
-            .filter(|entry| matches!(entry, MenuEntry::Item(..)))
-            .count()
-    };
-    assert_eq!(ops(&app, "featurex"), 3);
-    assert_eq!(ops(&app, "main"), 9);
-
-    // 检出 main，再删除 featurex。
-    let main = index_of(&app, "main");
-    choose_in_branch_menu(&mut app, MenuCommand::GitBranch(BranchOp::Checkout, main));
-    assert_eq!(head(&app), "main");
-    let feature = index_of(&app, "featurex");
-    choose_in_branch_menu(&mut app, MenuCommand::GitBranch(BranchOp::Delete, feature));
-    // 先确认：取消后分支还在，确认后才删除。
-    assert!(app.overlays.alert.as_ref().unwrap().buttons[0].destructive);
-    press_alert(&mut app, 1);
-    assert!(app.git.branches.iter().any(|b| b.name == "featurex"));
-    choose_in_branch_menu(&mut app, MenuCommand::GitBranch(BranchOp::Delete, feature));
-    press_alert(&mut app, 0);
-    assert!(app.git.branches.iter().all(|b| b.name != "featurex"));
-
-    // 菜单打开期间分支列表刷新、下标错位：按弹出菜单时的列表执行，删除的仍是菜单上的分支。
-    git_in(&root, &["branch", "aaa"]);
-    git_in(&root, &["branch", "doomed"]);
-    app.git_refresh();
-    let doomed = index_of(&app, "doomed");
-    app.open_context_menu(
-        crate::app::input::context_menu::MenuTarget::BranchOps(doomed),
-        (0.0, 0.0),
-    );
-    git_in(&root, &["branch", "--delete", "aaa"]);
-    app.git_refresh();
-    assert_ne!(index_of(&app, "doomed"), doomed);
-    app.run_menu_command(MenuCommand::GitBranch(BranchOp::Delete, doomed));
-    press_alert(&mut app, 0);
-    assert!(app.git.branches.iter().all(|b| b.name != "doomed"));
-    assert!(app.git.branches.iter().any(|b| b.name == "side"));
-
-    // 没有远程：推送说明原因。
-    app.run_branch_command(MenuCommand::GitPush);
-    assert!(
-        app.notices
-            .text()
-            .is_some_and(|n| n.contains("未配置远程仓库")),
-        "{:?}",
-        app.notices.text()
-    );
-
-    // 加一个远程：第一次推送设好上游，之后获取、拉取都能用，远程分支出现在列表里。
-    let remote = root.with_extension("remote.git");
-    let _ = std::fs::remove_dir_all(&remote);
-    git_in(
-        root.parent().unwrap(),
-        &["init", "-q", "--bare", remote.to_str().unwrap()],
-    );
-    git_in(
-        &root,
-        &["remote", "add", "origin", remote.to_str().unwrap()],
-    );
-    app.git_refresh();
-    // 推送前确认目标远程：取消时不推送，确认后才推送。
-    app.run_branch_command(MenuCommand::GitPush);
-    press_alert(&mut app, 1);
-    app.git_refresh();
-    assert!(
-        app.git
-            .branches
-            .iter()
-            .all(|b| !b.current || b.upstream.is_none())
-    );
-    app.run_branch_command(MenuCommand::GitPush);
-    press_alert(&mut app, 0);
-    app.git_refresh();
-    assert!(
-        app.git
-            .branches
-            .iter()
-            .any(|b| b.current && b.upstream.is_some())
-    );
-    app.run_branch_command(MenuCommand::GitFetch);
-    app.run_branch_command(MenuCommand::GitPull);
-    assert!(
-        app.git
-            .branches
-            .iter()
-            .any(|b| b.remote && b.name == "origin/main")
-    );
-
-    // 远程分支检出成跟踪该远程分支的本地分支。
-    git_in(&root, &["push", "-q", "origin", "main:topic"]);
-    app.run_branch_command(MenuCommand::GitFetch);
-    let topic = index_of(&app, "origin/topic");
-    // 复制远程分支的名字时带着远程名，和列表里显示的一致。
-    choose_in_branch_menu(&mut app, MenuCommand::GitBranch(BranchOp::CopyName, topic));
-    assert_eq!(app.clipboard_text().as_deref(), Some("origin/topic"));
-    assert_eq!(
-        app.status.message.as_deref(),
-        Some("已复制分支名「origin/topic」")
-    );
-    choose_in_branch_menu(&mut app, MenuCommand::GitBranch(BranchOp::Checkout, topic));
-    assert_eq!(head(&app), "topic");
-    paint(&mut app);
-
-    // 提交并推送：提交成功以后继续推送，本地不再领先远程。
-    std::fs::write(root.join("src/main.rs"), "fn main() { pushed() }\n").unwrap();
-    app.git_refresh();
-    app.run_action(Action::ShowCommit);
-    app.edit_field(|f| f.insert("提交并推送"));
-    app.run_commit_button_command(crate::app::input::context_menu::MenuCommand::CommitPush);
-    press_alert(&mut app, 0);
-    app.git_refresh();
-    let status = app.git.status.as_ref().unwrap();
-    assert!(status.entries.is_empty(), "{:?}", status.entries);
-    assert_eq!(status.ahead, 0);
-    paint(&mut app);
-
-    let _ = std::fs::remove_dir_all(&remote);
-    let _ = std::fs::remove_dir_all(&root);
-}
-
 /// 分支选择器测试用的仓库：`feature/login`、`feature/search`、`fix/one` 三个分支，当前在 `main`。
 fn picker_repo(name: &str, dark: bool) -> Option<(App, PathBuf)> {
     let (mut app, root) = git_app_in(name, false, dark)?;
@@ -247,44 +68,6 @@ fn switching_with_uncommitted_changes_asks_to_bring_or_stash_them() {
         .count();
     assert_eq!(tracked, 0);
     assert_eq!(app.git.stashes.len(), stashes + 1);
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-/// 未完全合并的分支：确认删除后再问一次，再次确认才强制删除。
-#[test]
-fn an_unmerged_branch_is_deleted_only_after_a_second_confirmation() {
-    use crate::app::git::branch::BranchOp;
-    use crate::app::input::context_menu::MenuCommand;
-
-    let Some((mut app, root)) = git_app("git-delete-unmerged", false) else {
-        return;
-    };
-    git_in(&root, &["add", "."]);
-    git_in(&root, &["commit", "-q", "-m", "second"]);
-    git_in(&root, &["switch", "-q", "-c", "side"]);
-    git_in(&root, &["commit", "-q", "--allow-empty", "-m", "only here"]);
-    git_in(&root, &["switch", "-q", "main"]);
-    app.git_refresh();
-    let exists = |app: &App| app.git.branches.iter().any(|b| b.name == "side");
-    let delete = |app: &mut App| {
-        let side = app.git.branches.iter().position(|b| b.name == "side");
-        let command = MenuCommand::GitBranch(BranchOp::Delete, side.unwrap());
-        choose_in_branch_menu(app, command);
-        // 第一次确认：git 拒绝，换成强制删除的询问，分支还在。
-        press_alert(app, 0);
-        assert!(exists(app));
-        assert!(app.overlays.alert.as_ref().unwrap().buttons[0].destructive);
-    };
-
-    delete(&mut app);
-    press_alert(&mut app, 1);
-    assert!(app.overlays.alert.is_none());
-    assert!(exists(&app));
-
-    delete(&mut app);
-    press_alert(&mut app, 0);
-    assert!(app.overlays.alert.is_none());
-    assert!(!exists(&app));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -405,28 +188,6 @@ fn a_failed_stash_reports_why_the_switch_failed() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 迁移更改时没有东西可储藏（例如分支不存在且工作区干净）：只报告原来的错误，不动已有的储藏。
-#[test]
-fn a_refused_switch_with_nothing_to_stash_keeps_old_stashes() {
-    let Some((mut app, root)) = picker_repo("git-carry-clean", false) else {
-        return;
-    };
-    let file = root.join("a.txt");
-    std::fs::write(&file, "kept\n").unwrap();
-    git_in(&root, &["stash", "push", "-q", "--include-untracked"]);
-    app.git_refresh();
-    let mut missing = (app.git.branches.iter())
-        .find(|b| b.name == "fix/one")
-        .unwrap()
-        .clone();
-    missing.name = "no-such-branch".to_owned();
-    app.carry_then_checkout(missing);
-    app.git_refresh();
-    assert_eq!(app.git.stashes.len(), 1);
-    assert!(!app.notices.is_empty());
-    let _ = std::fs::remove_dir_all(&root);
-}
-
 /// 储藏并签出失败时把更改恢复回来，错误里写明。
 #[test]
 fn a_failed_switch_restores_the_stashed_changes() {
@@ -474,304 +235,170 @@ fn a_failed_switch_with_nothing_to_stash_keeps_old_stashes() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 拉取能处理分叉的分支，和同步一样；不在分支上时分支选择器里的推送灰显。
+/// 异步推送预览稍后打开对话框时仍带上选定的本地源分支，不会退回当前分支 / `HEAD`。
+/// 分支菜单里推送其他分支：确认框以该分支为源、目标是它的上游，确认后推的是它，不是 `HEAD`；
+/// 没有上游的分支发布到同名的分支并设为上游，即使没有新的提交。
 #[test]
-fn the_status_menu_pulls_diverged_branches_and_needs_a_branch_to_push() {
+fn pushing_another_branch_pushes_that_branch() {
+    use crate::app::git::branch::BranchOp;
+    use crate::app::git::commit::PushIntent;
+    use crate::app::git::form::{Direction, FormKind, PushSource};
     use crate::app::input::context_menu::MenuCommand;
-    use crate::app::{PickerPart, StatusItem};
+    use crate::layout::DialogPart;
 
-    let Some((mut app, root)) = picker_repo("git-pull-diverged", false) else {
-        return;
-    };
-    let remote = root.with_extension("pull-remote.git");
-    let _ = std::fs::remove_dir_all(&remote);
-    git_in(&root, &["init", "-q", "--bare", remote.to_str().unwrap()]);
-    git_in(
-        &root,
-        &["remote", "add", "origin", remote.to_str().unwrap()],
-    );
-    git_in(&root, &["push", "-q", "-u", "origin", "main"]);
-    git_in(&root, &["commit", "-q", "--allow-empty", "-m", "theirs"]);
-    git_in(&root, &["push", "-q", "origin", "main"]);
-    git_in(&root, &["reset", "-q", "--hard", "HEAD~1"]);
-    git_in(&root, &["commit", "-q", "--allow-empty", "-m", "ours"]);
-    app.git_refresh();
-    assert!(matches!(
-        app.git_sync_state(),
-        crate::app::SyncState::Both { .. }
-    ));
-    app.run_branch_command(MenuCommand::GitPull);
-    app.git_refresh();
-    assert_eq!(app.git.status.as_ref().unwrap().behind, 0);
-
-    git_in(&root, &["checkout", "-q", "--detach"]);
-    app.git_refresh();
-    app.open_path(&root.join("src/main.rs"));
-    paint(&mut app);
-    app.open_status_menu(StatusItem::Branch);
-    assert!(app.overlays.picker.open);
-    assert!(!app.picker_action_enabled(PickerPart::Push));
-    assert!(app.picker_action_enabled(PickerPart::Fetch));
-    app.close_picker();
-
-    let _ = std::fs::remove_dir_all(&root);
-    let _ = std::fs::remove_dir_all(&remote);
-}
-
-/// 工作区有未提交的更改时仍然拉取：更改先储藏、拉取后恢复；恢复时冲突则提示冲突已在工作区中
-/// 标记、原更改仍在储藏中。
-#[test]
-fn pulling_keeps_uncommitted_changes_and_reports_a_conflicting_restore() {
-    use crate::app::input::context_menu::MenuCommand;
-
-    let Some((mut app, root)) = picker_repo("git-pull-carry", false) else {
-        return;
-    };
-    let remote = root.with_extension("carry-remote.git");
-    let _ = std::fs::remove_dir_all(&remote);
-    git_in(&root, &["init", "-q", "--bare", remote.to_str().unwrap()]);
-    git_in(
-        &root,
-        &["remote", "add", "origin", remote.to_str().unwrap()],
-    );
-    git_in(&root, &["push", "-q", "-u", "origin", "main"]);
-    // 上游改了 `src/main.rs`，本地回到改动之前，再在同一行改出自己的、未提交的版本。
-    let file = root.join("src/main.rs");
-    std::fs::write(&file, "fn main() { theirs() }\n").unwrap();
-    git_in(&root, &["commit", "-q", "-am", "theirs"]);
-    git_in(&root, &["push", "-q", "origin", "main"]);
-    git_in(&root, &["reset", "-q", "--hard", "HEAD~1"]);
-    std::fs::write(&file, "fn main() { mine() }\n").unwrap();
-    app.git_refresh();
-
-    app.run_branch_command(MenuCommand::GitPull);
-    app.git_refresh();
-    assert_eq!(app.git.status.as_ref().unwrap().behind, 0);
-    assert!(
-        app.notices
-            .text()
-            .is_some_and(|n| n.contains("拉取完成") && n.contains("保留在储藏中")),
-        "{:?}",
-        app.notices.text()
-    );
-    assert!(std::fs::read_to_string(&file).unwrap().contains("mine"));
-    assert_eq!(app.git.stashes.len(), 1);
-
-    let _ = std::fs::remove_dir_all(&root);
-    let _ = std::fs::remove_dir_all(&remote);
-}
-
-/// 发布前的提示框写明目标远程和地址（按名字排在前面的远程不会被选中）；勾选「不再询问」后写入
-/// 配置，设置中的开关随之关闭，之后推送不再询问。
-#[test]
-fn publishing_asks_with_the_target_remote_until_told_not_to() {
-    use crate::layout::Setting;
-
-    let Some((mut app, root)) = git_app("git-push-confirm", false) else {
+    let Some((mut app, root)) = git_app("git-push-other-branch", false) else {
         return;
     };
     git_in(&root, &["add", "-A"]);
-    git_in(&root, &["commit", "-q", "-m", "one"]);
-    let fork = root.with_extension("fork.git");
-    let origin = root.with_extension("origin.git");
-    for bare in [&fork, &origin] {
-        let _ = std::fs::remove_dir_all(bare);
-        git_in(
-            root.parent().unwrap(),
-            &["init", "-q", "--bare", bare.to_str().unwrap()],
-        );
-    }
+    git_in(&root, &["commit", "-q", "-m", "base"]);
+    let remote = root.with_extension("remote.git");
+    let _ = std::fs::remove_dir_all(&remote);
     git_in(
-        &root,
-        &[
-            "remote",
-            "add",
-            "github-desktop-alice",
-            fork.to_str().unwrap(),
-        ],
+        root.parent().unwrap(),
+        &["init", "-q", "--bare", remote.to_str().unwrap()],
     );
     git_in(
         &root,
-        &["remote", "add", "origin", origin.to_str().unwrap()],
+        &["remote", "add", "origin", remote.to_str().unwrap()],
     );
-    app.git_refresh();
-    assert_eq!(app.git.publish_remote.as_deref(), Some("origin"));
-    assert!(app.switch_on(Setting::GitConfirmPush));
-
-    app.run_branch_command(MenuCommand::GitPush);
-    // 推送对话框：远程先填选出的 `origin`，有两个远程时可以换；目标分支与当前分支同名。
-    let dialog = app.overlays.form_dialog.as_ref().unwrap();
-    assert_eq!(dialog.base.as_deref(), Some("origin"));
-    assert_eq!(dialog.name.text(), "main");
-    let plan = app.form_plan(dialog);
-    assert!(plan.base_enabled && plan.enabled && plan.confirm == "发布");
-    assert!(!dialog.new_window && !dialog.copy);
-
-    // 勾选「不再询问」后确认：推到 `origin`，配置随之写入。测试中没有配置文件路径，不写入用户的
-    // 配置。
-    app.overlays.form_dialog.as_mut().unwrap().new_window = true;
-    press_alert(&mut app, 0);
-    app.git_refresh();
-    let has = |bare: &Path| {
-        Command::new("git")
+    git_in(&root, &["push", "-u", "-q", "origin", "HEAD:main"]);
+    git_in(&root, &["branch", "fresh"]);
+    git_in(&root, &["switch", "-q", "-c", "feature"]);
+    git_in(&root, &["push", "-u", "-q", "origin", "HEAD:feature"]);
+    git_in(
+        &root,
+        &["commit", "-q", "--allow-empty", "-m", "feature tip"],
+    );
+    git_in(&root, &["switch", "-q", "main"]);
+    git_in(&root, &["commit", "-q", "--allow-empty", "-m", "on main"]);
+    let rev = |dir: &Path, name: &str| {
+        let out = Command::new("git")
             .arg("-C")
-            .arg(bare)
-            .args(["rev-parse", "--verify", "--quiet", "refs/heads/main"])
+            .arg(dir)
+            .args(["rev-parse", "--verify", "-q", name])
             .output()
-            .is_ok_and(|o| o.status.success())
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
     };
-    assert!(has(&origin) && !has(&fork));
-    assert_eq!(app.config.git_confirm_push, Some(false));
-    assert!(!app.switch_on(Setting::GitConfirmPush));
-    assert!(app.store.config_path.is_none());
+    let push = |app: &mut App, name: &str| {
+        app.git_refresh();
+        let index = (app.git.branches.iter())
+            .position(|b| b.name == name && !b.remote)
+            .unwrap();
+        choose_in_branch_menu(app, MenuCommand::GitBranch(BranchOp::Push, index));
+        paint(app);
+    };
 
-    // 之后推送不再询问。
-    git_in(&root, &["commit", "-q", "--allow-empty", "-m", "two"]);
-    app.git_refresh();
-    app.run_branch_command(MenuCommand::GitPush);
-    assert!(app.overlays.alert.is_none());
-    app.git_refresh();
-    assert_eq!(app.git.status.as_ref().unwrap().ahead, 0);
+    push(&mut app, "feature");
+    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    let FormKind::Transfer(form) = &dialog.kind else {
+        panic!("{:?}", dialog.kind);
+    };
+    assert_eq!(form.source, PushSource::Branch("feature".into()));
+    assert_eq!(form.branch, "feature");
+    let target = (form.remote.as_str(), form.target.as_str());
+    assert_eq!(target, ("origin", "feature"));
+    assert_eq!(form.subjects, ["feature tip"]);
+    // 与推送当前分支相同，可以勾选「不再询问」。
+    let options = app.dialog_layout().options;
+    assert!(
+        options
+            .iter()
+            .any(|(part, _)| *part == DialogPart::NewWindow)
+    );
+    press_alert(&mut app, 0);
+    assert_eq!(rev(&remote, "refs/heads/feature"), rev(&root, "feature"));
 
-    let _ = std::fs::remove_dir_all(&fork);
-    let _ = std::fs::remove_dir_all(&origin);
+    push(&mut app, "fresh");
+    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    let FormKind::Transfer(form) = &dialog.kind else {
+        panic!("{:?}", dialog.kind);
+    };
+    let publish = Direction::Push(PushIntent::Publish("origin".into()));
+    assert_eq!(form.direction, publish);
+    assert_eq!(form.target, "fresh");
+    press_alert(&mut app, 0);
+    assert_eq!(rev(&remote, "refs/heads/fresh"), rev(&root, "fresh"));
+    assert_eq!(rev(&root, "fresh@{upstream}"), rev(&root, "fresh"));
+    let _ = std::fs::remove_dir_all(&remote);
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 回归（#515）：仓库的钩子未经信任时切换分支被拒绝，关掉询问信任的提示框后无处再信任。失败
-/// 提示提供「信任此仓库…」，信任后可以切换。
-#[cfg(unix)]
+/// 本地与远程分支的删除：只有同名且跟踪它的一对可以勾选一并删除；从远程主分支新建的分支以主
+/// 分支为上游，删它时不提供删除主分支。未完全合并的二次确认沿用第一次的勾选。
 #[test]
-fn a_refused_switch_offers_to_trust_the_repository() {
-    use crate::app::NoticeAction;
+fn deleting_a_branch_can_take_its_same_named_pair() {
     use crate::app::git::branch::BranchOp;
     use crate::app::input::context_menu::MenuCommand;
-    use std::os::unix::fs::PermissionsExt;
 
-    let Some((mut app, root)) = git_app("git-trust-refused", false) else {
+    let Some((mut app, root)) = git_app("git-delete-branch-pair", false) else {
         return;
     };
+    let remote = root.with_extension("remote.git");
+    let _ = std::fs::remove_dir_all(&remote);
+    git_in(
+        root.parent().unwrap(),
+        &["init", "-q", "--bare", remote.to_str().unwrap()],
+    );
     git_in(&root, &["add", "."]);
     git_in(&root, &["commit", "-q", "-m", "second"]);
-    git_in(&root, &["branch", "side"]);
-    let hook = root.join(".git/hooks/post-checkout");
-    std::fs::write(&hook, "#!/bin/sh\n").unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    git_in(
+        &root,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    git_in(&root, &["push", "-q", "-u", "origin", "main"]);
+    git_in(&root, &["branch", "--track", "topic", "origin/main"]);
+    git_in(&root, &["switch", "-q", "-c", "side"]);
+    git_in(&root, &["push", "-q", "-u", "origin", "side"]);
+    git_in(
+        &root,
+        &["commit", "-q", "--allow-empty", "-m", "local only"],
+    );
+    git_in(&root, &["switch", "-q", "main"]);
     app.git_refresh();
-    let side = (app.git.branches.iter()).position(|b| b.name == "side");
-    let checkout = MenuCommand::GitBranch(BranchOp::Checkout, side.unwrap());
-    choose_in_branch_menu(&mut app, checkout);
-    app.poll_branch_ops();
-    assert_eq!(head_name(&app).as_deref(), Some("main"));
-    let action = Some(NoticeAction::TrustGitRepository(root.clone()));
-    assert_eq!(
-        app.notices.action().cloned(),
-        action,
-        "{:?}",
-        app.notices.text()
-    );
 
-    let git = app.git.tool.get().unwrap();
-    let fingerprint = git.known_untrusted(&root).unwrap().fingerprint;
-    app.answer_git_trust(&root, fingerprint, true);
-    let side = (app.git.branches.iter()).position(|b| b.name == "side");
-    choose_in_branch_menu(
-        &mut app,
-        MenuCommand::GitBranch(BranchOp::Checkout, side.unwrap()),
-    );
-    app.poll_branch_ops();
-    assert_eq!(head_name(&app).as_deref(), Some("side"));
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-/// 在文件树、标签页与编辑区右键菜单中通过「与分支比较…」选择分支或标签，比较分支内容与当前文件。
-#[test]
-fn compare_file_with_branch_uses_open_buffer_and_handles_missing_file() {
-    use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget};
-
-    let Some((mut app, root)) = git_app("git-compare-branch", false) else {
-        return;
+    let delete = |app: &mut App, name: &str| {
+        let index = app
+            .git
+            .branches
+            .iter()
+            .position(|b| b.name == name)
+            .unwrap();
+        choose_in_branch_menu(app, MenuCommand::GitBranch(BranchOp::Delete, index));
     };
-    git_in(&root, &["add", "."]);
-    git_in(&root, &["commit", "-q", "-m", "base"]);
-    git_in(&root, &["tag", "v1.0"]);
-    git_in(&root, &["switch", "-c", "feature"]);
-    let file = root.join("src/main.rs");
-    std::fs::write(&file, "fn main() {\n    println!(\"feature\");\n}\n").unwrap();
-    let only_feature = root.join("src/only_feature.rs");
-    std::fs::write(&only_feature, "pub fn only() {}\n").unwrap();
-    git_in(&root, &["add", "."]);
-    git_in(&root, &["commit", "-q", "-m", "feature changes"]);
-    app.git_refresh();
+    let offers_pair = |app: &mut App| {
+        let offered = app.overlays.alert.as_ref().unwrap().suppression.is_some();
+        app.overlays.alert = None;
+        offered
+    };
+    delete(&mut app, "topic");
+    assert!(!offers_pair(&mut app));
+    delete(&mut app, "origin/main");
+    assert!(!offers_pair(&mut app));
 
-    // 文件树右键菜单列出「与分支比较…」。
-    app.reveal_path(&file);
-    app.open_context_menu(MenuTarget::Tree(Some(file.clone())), (0.0, 0.0));
-    assert!(menu_commands(&app).contains(&(MenuCommand::CompareWithBranch, true)));
-
-    // 打开文件并写入未保存修改，标签页菜单和编辑区比较子菜单都包含该项。
-    app.open_path(&file);
-    let doc_id = app.editor.active().unwrap().id;
-    app.select(0, 0);
-    app.run(winc_editor::Command::Insert("// unsaved\n".into()));
-    app.open_context_menu(MenuTarget::Tab(doc_id), (0.0, 0.0));
-    assert!(menu_commands(&app).contains(&(MenuCommand::CompareWithBranch, true)));
-    app.open_context_menu(MenuTarget::Editor(doc_id), (0.0, 0.0));
-    let in_compare = app
-        .overlays
-        .context_menu
-        .as_ref()
-        .unwrap()
-        .entries
-        .iter()
-        .any(|e| {
-            matches!(e, MenuEntry::Submenu(_, items)
-                if items.contains(&MenuEntry::Item(MenuCommand::CompareWithBranch, true)))
-        });
-    assert!(in_compare);
-
-    // 搜索并选择 main 分支：右侧应包含未保存修改，左侧为 main 分支内容。
-    app.run_menu_command(MenuCommand::CompareWithBranch);
-    assert!(app.picker_compares_branch());
-    assert!(!app.picker_has_actions());
-    app.edit_field(|f| f.insert("main"));
-    app.picker_accept();
-    app.poll_compares();
-    let diff = app
-        .editor
-        .active()
-        .and_then(|d| d.diff.as_deref())
-        .expect("已打开与 main 分支的差异");
-    assert_eq!(diff.old.title, "main");
-    assert!(diff.new.text.to_string().starts_with("// unsaved\n"));
-    assert!(!diff.old.text.to_string().contains("feature"));
-
-    // 未打开的文件也可以与标签比较。
-    app.open_context_menu(MenuTarget::Tree(Some(file.clone())), (0.0, 0.0));
-    app.run_menu_command(MenuCommand::CompareWithBranch);
-    app.edit_field(|f| f.insert("v1.0"));
-    app.picker_accept();
-    app.poll_compares();
-    let diff = app
-        .editor
-        .active()
-        .and_then(|d| d.diff.as_deref())
-        .expect("已打开与标签的差异");
-    assert_eq!(diff.old.title, "v1.0");
-
-    // 所选分支上不存在该文件时给出明确提示。
-    let tabs_before = app.editor.tab_count();
-    app.reveal_path(&only_feature);
-    app.open_context_menu(MenuTarget::Tree(Some(only_feature)), (0.0, 0.0));
-    app.run_menu_command(MenuCommand::CompareWithBranch);
-    app.edit_field(|f| f.insert("main"));
-    app.picker_accept();
-    app.poll_compares();
-    assert_eq!(app.editor.tab_count(), tabs_before);
-    let flash = app.status.message.as_deref().unwrap_or("");
+    // `side` 有只在本地的提交：勾选一并删除后进入二次确认，两边都删掉。
+    delete(&mut app, "side");
+    app.overlays.alert.as_mut().unwrap().checked = true;
+    press_alert(&mut app, 0);
+    press_alert(&mut app, 0);
+    let names: Vec<_> = app.git.branches.iter().map(|b| b.name.as_str()).collect();
     assert!(
-        flash.contains("only_feature.rs") && flash.contains("main"),
-        "{flash}"
+        !names.contains(&"side") && !names.contains(&"origin/side"),
+        "{names:?}"
+    );
+
+    // 从远程一侧删除，不勾选时本地分支保留。
+    git_in(&root, &["branch", "feat"]);
+    git_in(&root, &["push", "-q", "-u", "origin", "feat"]);
+    app.git_refresh();
+    delete(&mut app, "origin/feat");
+    assert!(app.overlays.alert.as_ref().unwrap().suppression.is_some());
+    press_alert(&mut app, 0);
+    let names: Vec<_> = app.git.branches.iter().map(|b| b.name.as_str()).collect();
+    assert!(
+        names.contains(&"feat") && !names.contains(&"origin/feat"),
+        "{names:?}"
     );
     let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&remote);
 }

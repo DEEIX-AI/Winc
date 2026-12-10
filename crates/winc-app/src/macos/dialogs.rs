@@ -2,6 +2,8 @@
 //!
 //! 面板和提示框以 sheet 形式挂在窗口上，不阻塞事件循环；弹出菜单在关闭后才返回。
 
+use objc2::runtime::Bool;
+
 use super::app_menu::{DELEGATE, MENU_ACTION, app_delegate};
 use super::files::{file_url, ns_string, url_path};
 use super::*;
@@ -248,8 +250,8 @@ unsafe fn fill_menu(
             if subtitles && let Some(subtitle) = item.subtitle.and_then(ns_string) {
                 let () = msg_send![&*entry, setSubtitle: &*subtitle];
             }
-            if let Some(image) = item.icon.as_ref().and_then(icon_image) {
-                let () = msg_send![&*entry, setImage: &*image];
+            if let Some(icon) = &item.icon {
+                set_menu_icon(&entry, icon);
             }
             if let Some(tooltip) = item.tooltip.and_then(ns_string) {
                 let () = msg_send![&*entry, setToolTip: &*tooltip];
@@ -284,11 +286,29 @@ unsafe fn fill_menu(
     checked
 }
 
+/// 为菜单项 `entry` 设置图标 `icon`；图标转换失败时菜单项只有文字。
+///
+/// macOS 27 起系统默认隐藏菜单项的图片，需要声明始终显示；更早的系统没有该属性。
+pub(super) fn set_menu_icon(entry: &AnyObject, icon: &MenuIcon<'_>) {
+    let Some(image) = icon_image(icon) else {
+        return;
+    };
+    // SAFETY: `entry` 是主线程上有效的 NSMenuItem；`setPreferredImageVisibility:` 的参数是
+    // `NSInteger`，1 为始终显示，仅在对象响应该选择子时发送。
+    unsafe {
+        let () = msg_send![entry, setImage: &*image];
+        let hides: Bool = msg_send![entry, respondsToSelector: sel!(setPreferredImageVisibility:)];
+        if hides.as_bool() {
+            let () = msg_send![entry, setPreferredImageVisibility: 1isize];
+        }
+    }
+}
+
 /// 把图标转成 NSImage：像素拷贝进一张 sRGB 位图，图片的大小取逻辑尺寸，Retina 屏上按位图的
 /// 像素绘制。
 ///
 /// 像素数与宽高不符，或创建失败时返回 `None`。
-pub(super) fn icon_image(icon: &MenuIcon<'_>) -> Option<Retained<AnyObject>> {
+fn icon_image(icon: &MenuIcon<'_>) -> Option<Retained<AnyObject>> {
     let (w, h) = (icon.image.width as usize, icon.image.height as usize);
     if icon.image.pixels.len() != w * h {
         return None;
@@ -549,14 +569,18 @@ pub fn alert(
 
 /// 把 `stroke` 转成菜单项的快捷键：AppKit 的键字符和修饰键位。
 ///
-/// 无法表示的键（如小键盘键）返回 `None`。
+/// 无法表示的键（如小键盘键、鼠标键）返回 `None`。
 pub fn key_equivalent(stroke: crate::keymap::Stroke) -> Option<(String, usize)> {
     use crate::keymap::{KeyCode, Mods};
 
     // 功能键使用 AppKit 定义在 Unicode 私有区的字符（如 `NSUpArrowFunctionKey` 为 U+F700）。
     let key: char = match stroke.key {
         KeyCode::Char(c) => c,
-        KeyCode::Numpad(_) | KeyCode::Tap => return None,
+        KeyCode::Numpad(_)
+        | KeyCode::Tap
+        | KeyCode::MouseMiddle
+        | KeyCode::MouseBack
+        | KeyCode::MouseForward => return None,
         KeyCode::F(n) => char::from_u32(0xF704 + u32::from(n) - 1)?,
         KeyCode::Enter => '\r',
         KeyCode::Backspace => '\u{8}',

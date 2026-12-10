@@ -47,6 +47,8 @@ pub enum GitAnchor {
 pub enum PickerPart {
     /// 第几行行尾的「⋯」。
     More(usize),
+    /// 第几行分支的拉取按钮。
+    PullRow(usize),
     /// 搜索框下面的「拉取」；按住 ⌥ 时是拉取并变基。
     Pull,
     /// 搜索框下面的「推送」。
@@ -61,6 +63,8 @@ pub enum PickerPart {
     ForgetFolder(usize),
     /// 连接远端主机的面板中第几行行尾的「✕」：从最近的记录中移除这个目录或主机。
     ForgetRemote(usize),
+    /// 位置浮窗标题行的「在辅助栏中显示」：列出的条目放进辅助栏（见 `App::pin_places`）。
+    DockPlaces,
 }
 
 /// 选择面板最小、最大的宽度（逻辑像素）：平时和 Git 上下文的行一样宽，两边对齐。最小宽度放得下
@@ -708,6 +712,12 @@ impl App {
     pub(in crate::app) fn press_picker_part(&mut self, part: PickerPart) {
         match part {
             PickerPart::More(row) => self.press_picker_more(row),
+            PickerPart::PullRow(row) => {
+                if let Some(index) = self.picker_branch_at(row) {
+                    self.close_picker();
+                    self.pull_listed_branch(index);
+                }
+            }
             PickerPart::Pull | PickerPart::Push | PickerPart::Fetch => {
                 if !self.picker_action_enabled(part) {
                     return;
@@ -728,19 +738,23 @@ impl App {
             }
             PickerPart::ForgetFolder(row) => self.forget_picker_folder(row),
             PickerPart::ForgetRemote(row) => self.forget_remote_row(row),
+            PickerPart::DockPlaces => self.pin_places(),
         }
         self.request_redraw();
+    }
+
+    /// 返回分支选择器第 `row` 行的分支在分支列表中的下标；该行不是分支时为 `None`。
+    pub(crate) fn picker_branch_at(&self, row: usize) -> Option<usize> {
+        match self.overlays.picker.branch_rows.as_ref()?.get(row)? {
+            BranchRow::Branch { index, .. } => Some(*index),
+            _ => None,
+        }
     }
 
     /// 点击第 `row` 行行尾的「⋯」。
     fn press_picker_more(&mut self, row: usize) {
         self.overlays.picker.selected = row;
-        let branch =
-            (self.overlays.picker.branch_rows.as_ref()).and_then(|rows| match rows.get(row) {
-                Some(BranchRow::Branch { index, .. }) => Some(*index),
-                _ => None,
-            });
-        if let Some(index) = branch {
+        if let Some(index) = self.picker_branch_at(row) {
             self.open_branch_row_menu(MenuTarget::BranchOps(index));
             return;
         }
@@ -780,7 +794,8 @@ impl App {
         self.branch_picker_from(GitAnchor::Log)
     }
 
-    /// 是否为文件与分支比较的选择器：选中的分支或标签用于与当前文件比较，不切换分支。
+    /// 是否为比较用的选择器：选中的分支或标签用于与文件比较，或作为分支比较的另一方（见
+    /// `PickerState::compare_file`），不切换分支。
     pub(crate) fn picker_compares_branch(&self) -> bool {
         self.branch_picker_from(GitAnchor::Compare)
     }
@@ -899,7 +914,7 @@ impl App {
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);
         self.overlays.picker.input.set_text("");
         self.overlays.picker.branch_rows = Some(Vec::new());
-        self.focus = Focus::Picker;
+        self.set_focus(Focus::Picker);
         self.picker_refresh();
         self.relayout();
         if anchor == GitAnchor::FormBase {
@@ -913,11 +928,24 @@ impl App {
     ///
     /// 没有查询（只有空白字符同样视为没有）时：日志的分支筛选选中已应用的筛选；其余情况在没有
     /// 单列最近使用时选中当前分支，选中的行记为自动选中（`Picker::default`）。其他情况选中第一个
-    /// 分支，没有分支时选中第一个能选中的行。
+    /// 分支，没有分支时选中第一个能选中的行。为分支比较选另一方时不自动选中当前分支。
     pub(in crate::app) fn branch_picker_refresh(&mut self) {
         let rows = self.current_branch_rows();
         let plain = needle(self.overlays.picker.input.text()).is_empty();
-        let current = if !plain {
+        let is_current = |row: &BranchRow| {
+            matches!(row, BranchRow::Branch { index, .. }
+                if self.git.branches.get(*index).is_some_and(|b| b.current))
+        };
+        let selectable = |row: &BranchRow| {
+            matches!(
+                row,
+                BranchRow::Branch { .. } | BranchRow::Tag(_) | BranchRow::CurrentHead(_)
+            )
+        };
+        // 当前分支与自己比较没有结果；与单个文件比较时可以看出尚未提交的改动，照常选中。
+        let skips_current = self.picker_compares_branch()
+            && (self.overlays.picker.compare_file.as_ref()).is_none_or(|(root, path)| root == path);
+        let current = if !plain || skips_current {
             None
         } else if self.picker_chooses_form_base() {
             self.applied_form_base_row(&rows)
@@ -926,20 +954,14 @@ impl App {
         } else if matches!(rows.first(), Some(BranchRow::Locals { recent: true, .. })) {
             None
         } else {
-            rows.iter().position(|row| {
-                matches!(row, BranchRow::Branch { index, .. }
-                    if self.git.branches.get(*index).is_some_and(|b| b.current))
-            })
+            rows.iter().position(is_current)
         };
         self.overlays.picker.selected = current
             .or_else(|| {
-                rows.iter().position(|row| {
-                    matches!(
-                        row,
-                        BranchRow::Branch { .. } | BranchRow::Tag(_) | BranchRow::CurrentHead(_)
-                    )
-                })
+                let skipped = |row: &BranchRow| skips_current && is_current(row);
+                rows.iter().position(|row| selectable(row) && !skipped(row))
             })
+            .or_else(|| rows.iter().position(selectable))
             .or_else(|| (!rows.is_empty()).then_some(0))
             .unwrap_or(0);
         self.overlays.picker.default = plain.then_some(self.overlays.picker.selected);
@@ -1136,7 +1158,7 @@ impl App {
                 return;
             }
         }
-        // 文件与分支比较：选分支或标签后与目标文件比较，分组和目录仍然展开或收起。读取时写出
+        // 比较：选分支或标签后与目标文件或当前分支比较，分组和目录仍然展开或收起。读取时写出
         // 完整的引用名：短名称在标签、本地分支、远程分支同名时按 Git 的顺序解析，可能指向别处。
         if self.picker_compares_branch() {
             let chosen = match &row {
@@ -1154,8 +1176,13 @@ impl App {
             if let Some((rev, label)) = chosen {
                 let target = self.overlays.picker.compare_file.take();
                 self.close_picker();
-                if let Some((root, path)) = target {
-                    self.compare_file_with_branch(root, path, rev, label);
+                match target {
+                    // 目标是仓库根目录时比较整个分支，从当前分支的改动看起。
+                    Some((root, path)) if root == path => {
+                        self.git_compare_branch(rev, label, false);
+                    }
+                    Some((root, path)) => self.compare_file_with_branch(root, path, rev, label),
+                    None => self.change_compare_target(rev, label),
                 }
                 return;
             }

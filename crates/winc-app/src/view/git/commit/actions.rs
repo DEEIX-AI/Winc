@@ -56,6 +56,11 @@ pub(super) fn actions_home(band: Rect, count: usize, tail: f32) -> ActionStrip {
     ActionStrip::ending_at(right, slot.y, ACTION, count)
 }
 
+/// 返回写全名的行的按钮：从原位 `home` 移到名字末尾 `name_end` 之后，不超出窗口。
+pub(super) fn actions_after(app: &App, home: ActionStrip, name_end: f32) -> ActionStrip {
+    home.after(name_end + 8.0, app.layout.window.right() - 12.0)
+}
+
 /// 返回行尾写着文件数 `count` 时占的宽度（逻辑像素），见 [`draw_count_pill`]。
 pub(super) fn count_tail(app: &App, frame: &mut Frame<'_>, count: &str) -> f32 {
     frame.measure(Font::ui(app.fonts.ui_small), count) + 12.0

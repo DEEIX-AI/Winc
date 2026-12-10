@@ -47,7 +47,8 @@ impl<'a> Message<'a> {
     }
 }
 
-/// 逐帧处理服务器的标准输出。应答经通道交给写入线程，通知和文档请求的结果交给应用。
+/// 逐帧处理服务器的标准输出。应答经通道交给写入线程，通知和文档请求的结果交给应用；`watch`
+/// 为客户端监视文件的起点，不监视时为 `None`，服务器登记的监视模式只作应答。
 ///
 /// # Errors
 ///
@@ -57,10 +58,11 @@ pub(super) fn run(
     stdout: impl Read,
     send: &Sender<Input>,
     shared: &Arc<Shared>,
-    root: &Path,
+    watch: Option<&Path>,
     folder: &str,
 ) -> io::Result<()> {
-    let mut files = files::FileWatch::new(root.to_path_buf(), send.clone(), Arc::clone(shared));
+    let mut files = watch
+        .map(|root| files::FileWatch::new(root.to_path_buf(), send.clone(), Arc::clone(shared)));
     let mut stdout = BufReader::new(stdout);
     let mut body = Vec::new();
     loop {
@@ -102,13 +104,35 @@ pub(super) fn run(
                                 Err("Invalid workspace edit".to_owned()),
                             ));
                         }
+                    } else if method == "window/showDocument" {
+                        let id = crate::ServerRequestId(id.0.to_owned());
+                        match protocol::show_document(params) {
+                            Some(request) => shared.push(Event::ShowDocument { id, request }),
+                            None => {
+                                let _ = send.send(Input::Reply(show_reply(&id, false)));
+                            }
+                        }
                     } else {
-                        let reply = answer(id, &method, params, folder);
+                        let settings = lock(&shared.settings);
+                        let reply = answer(id, &method, params, folder, settings.as_deref());
+                        drop(settings);
                         match method.as_ref() {
-                            "client/registerCapability" => files.register(params, reply),
-                            "client/unregisterCapability" => files.unregister(params, reply),
+                            "client/registerCapability" if let Some(files) = &mut files => {
+                                files.register(params, reply);
+                            }
+                            "client/unregisterCapability" if let Some(files) = &mut files => {
+                                files.unregister(params, reply);
+                            }
                             "workspace/semanticTokens/refresh" => {
                                 shared.push(Event::SemanticRefresh);
+                                let _ = send.send(Input::Reply(reply));
+                            }
+                            "workspace/inlayHint/refresh" => {
+                                shared.push(Event::InlayRefresh);
+                                let _ = send.send(Input::Reply(reply));
+                            }
+                            "workspace/diagnostic/refresh" => {
+                                shared.push(Event::DiagnosticRefresh);
                                 let _ = send.send(Input::Reply(reply));
                             }
                             _ => {
@@ -125,6 +149,9 @@ pub(super) fn run(
                     "$/progress" => protocol::progress(params).map(Event::Progress),
                     "window/logMessage" => protocol::log(params, false).map(Event::Log),
                     "window/showMessage" => protocol::log(params, true).map(Event::Log),
+                    "tsserver/request" => {
+                        protocol::tsserver_request(params).map(Event::TsserverRequest)
+                    }
                     _ => None,
                 };
                 if let Some(event) = event {
@@ -205,6 +232,7 @@ fn decode(value: Value<'_>, kind: ResponseKind, resolve: bool) -> Option<Respons
         ResponseKind::Hover if value.is_null() => Response::Hover(None),
         ResponseKind::Hover => Response::Hover(Some(protocol::hover(value)?)),
         ResponseKind::Definition => Response::Definition(protocol::locations(value)?),
+        ResponseKind::Implementation => Response::Implementation(protocol::locations(value)?),
         ResponseKind::References => Response::References(protocol::locations(value)?),
         ResponseKind::Completion if value.is_null() => Response::Completion(None),
         ResponseKind::Completion if resolve => {
@@ -224,18 +252,36 @@ fn decode(value: Value<'_>, kind: ResponseKind, resolve: bool) -> Option<Respons
     })
 }
 
-/// 以原始请求标识构造响应。配置查询的每一项返回 `null`，未知方法返回方法不存在错误。
-fn answer(id: Value<'_>, method: &str, params: Value<'_>, folder: &str) -> String {
+/// 返回设置 `settings` 中的一节：`name` 按 `.` 分成各级键（如 `python.analysis`），没有给出时为
+/// 全部设置。没有设置或没有这一节时返回 `None`。
+fn section<'a>(settings: Option<&'a str>, name: Option<&str>) -> Option<Value<'a>> {
+    let all = Value(settings?);
+    let Some(name) = name.filter(|name| !name.is_empty()) else {
+        return Some(all);
+    };
+    name.split('.').try_fold(all, |value, key| value.field(key))
+}
+
+/// 以原始请求标识构造响应。配置查询的每一项从设置 `settings`（JSON 原文）中取出（见
+/// [`section`]），未知方法返回方法不存在错误。
+fn answer(
+    id: Value<'_>,
+    method: &str,
+    params: Value<'_>,
+    folder: &str,
+    settings: Option<&str>,
+) -> String {
     let mut reply = format!(r#"{{"jsonrpc":"2.0","id":{},"#, id.0);
     match method {
         "workspace/configuration" => {
             if let Some(items) = params.field("items").and_then(Value::array) {
                 reply.push_str(r#""result":["#);
-                for (index, _) in items.enumerate() {
+                for (index, item) in items.enumerate() {
                     if index > 0 {
                         reply.push(',');
                     }
-                    reply.push_str("null");
+                    let name = item.field("section").and_then(Value::string);
+                    reply.push_str(section(settings, name.as_deref()).map_or("null", |v| v.0));
                 }
                 reply.push_str("]}");
             } else {
@@ -244,6 +290,8 @@ fn answer(id: Value<'_>, method: &str, params: Value<'_>, folder: &str) -> Strin
         }
         "window/workDoneProgress/create"
         | "workspace/semanticTokens/refresh"
+        | "workspace/inlayHint/refresh"
+        | "workspace/diagnostic/refresh"
         | "client/registerCapability"
         | "client/unregisterCapability" => {
             reply.push_str(r#""result":null}"#);

@@ -222,6 +222,11 @@ impl Pty {
         }
     }
 
+    /// 改完尺寸后伪终端是否按新尺寸重画整个视口（系统的 ConPTY），见 `api::Api`。
+    pub fn repaints_on_resize(&self) -> bool {
+        self.api.repaints_on_resize
+    }
+
     /// 挂断：关掉伪终端，连着它的程序收到关闭控制台的通知并随之结束。
     ///
     /// 没有调用过 [`Self::stop_all`] 时撤销作业的 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`：脱离

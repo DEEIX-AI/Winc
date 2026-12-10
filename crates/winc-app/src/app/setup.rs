@@ -57,7 +57,7 @@ pub(crate) struct SetupKeys {
     pub shown: bool,
     /// 本机可以导入快捷键的来源，进入这一页时查找。
     pub sources: Vec<crate::keymap::import::Source>,
-    /// 选中的一项：0 和 1 依次是 [`Preset::ALL`] 中的方案，其后依次是各来源。
+    /// 选中的一项：开头几项依次是 [`Preset::ALL`] 中的方案，其后依次是各来源。
     pub choice: usize,
     /// 是否在这一页点击了「完成」：「首次设置」淡出时绘制的是这一页。
     pub leaving: bool,

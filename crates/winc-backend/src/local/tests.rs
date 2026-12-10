@@ -52,22 +52,20 @@ fn files_held_open_are_replaced_by_moving_them_aside() {
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }
-
-/// 关闭后删除的临时文件可以读写；Unix 上新建后目录中即没有它，关闭后各平台上都不留下。
+/// 回归（macOS）：SMB 共享不支持 `F_FULLFSYNC`，`sync_all` 以 `ENOTSUP` 失败，保存曾因此报
+/// 「Operation not supported」。
+///
+/// 改用 `fsync`；其他错误仍然返回，且不再尝试 `fsync`。
+#[cfg(target_vendor = "apple")]
 #[test]
-fn scratch_files_leave_nothing_behind() {
-    use std::io::{Read, Seek, Write};
+fn volumes_without_full_sync_fall_back_to_fsync() {
+    use std::io::Error;
+    let unsupported = || Err(Error::from_raw_os_error(libc::ENOTSUP));
+    let failed = || Err(Error::from_raw_os_error(libc::EIO));
 
-    let dir = scratch("scratch");
-    let listed = || std::fs::read_dir(&dir).unwrap().count();
-    let mut file = scratch_file(&dir).unwrap();
-    file.write_all(b"cached").unwrap();
-    file.rewind().unwrap();
-    let mut read = String::new();
-    file.read_to_string(&mut read).unwrap();
-    assert_eq!(read, "cached");
-    assert_eq!(listed(), usize::from(cfg!(windows)));
-    drop(file);
-    assert_eq!(listed(), 0);
-    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(sync_fallback(unsupported(), || Ok(())).is_ok());
+    let error = sync_fallback(unsupported(), failed).unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(libc::EIO));
+    let error = sync_fallback(failed(), || panic!("不应改用 fsync")).unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(libc::EIO));
 }

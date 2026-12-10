@@ -50,6 +50,9 @@ pub enum PanelHit {
 pub(crate) struct GitPanel {
     /// 日志是否放在面板中（面板模式）；否则是编辑区的标签。
     pub(crate) docked: bool,
+    /// 日志经面板标题行或标签栏的按钮移到了与设置（`git.logPlacement`）不同的位置：日志都关闭
+    /// 后回到设置的位置（见 [`App::settle_log_placement`]）。
+    pub(crate) moved: bool,
     /// 面板中的日志文档：日志和文件历史，按标题行中的顺序。
     pub(crate) docs: Vec<Document>,
     /// 显示的是第几个日志（`docs` 的下标）。
@@ -68,6 +71,7 @@ impl Default for GitPanel {
     fn default() -> Self {
         GitPanel {
             docked: true,
+            moved: false,
             docs: Vec::new(),
             at: 0,
             open: false,
@@ -249,7 +253,7 @@ impl App {
             return;
         }
         self.set_git_panel_open(true);
-        self.focus = Focus::GitPanel;
+        self.set_focus(Focus::GitPanel);
         self.relayout();
         self.leave_unshown_panel();
         self.request_redraw();
@@ -258,7 +262,7 @@ impl App {
     /// 窗口太矮、面板排不下（见 [`App::place_git_panel`]）时，焦点不停在看不见的面板上。
     pub(in crate::app) fn leave_unshown_panel(&mut self) {
         if self.focus == Focus::GitPanel && !self.git_panel_shown() {
-            self.focus = Focus::Editor;
+            self.set_focus(Focus::Editor);
         }
     }
 
@@ -288,7 +292,7 @@ impl App {
             self.focus,
             Focus::GitPanel | Focus::LogFilter | Focus::LogBranchSearch
         ) {
-            self.focus = Focus::Editor;
+            self.set_focus(Focus::Editor);
         }
         self.relayout();
         self.request_redraw();
@@ -308,11 +312,12 @@ impl App {
         }
         if panel.docs.is_empty() {
             self.hide_git_panel();
+            self.settle_log_placement();
         }
         // 关掉的是显示着的日志：筛选输入框换成之后显示的日志的筛选文字。
         if shown {
             if matches!(self.focus, Focus::LogFilter | Focus::LogBranchSearch) {
-                self.focus = Focus::GitPanel;
+                self.set_focus(Focus::GitPanel);
             }
             self.git.log.file = None;
             self.git.log.text_sel = None;
@@ -341,6 +346,7 @@ impl App {
         self.git.panel.open = false;
         self.git.panel.motion = None;
         self.git.panel.full = false;
+        self.settle_log_placement();
     }
 
     /// 换到面板中的第 `i` 个日志。
@@ -352,7 +358,7 @@ impl App {
             self.sync_log_filter();
             self.follow_panel_history();
         }
-        self.focus = Focus::GitPanel;
+        self.set_focus(Focus::GitPanel);
         self.request_redraw();
     }
 
@@ -385,7 +391,7 @@ impl App {
         let open = !panel.docs.is_empty();
         self.set_git_panel_open(open);
         if open && focus {
-            self.focus = Focus::GitPanel;
+            self.set_focus(Focus::GitPanel);
         }
         self.relayout();
         self.request_redraw();
@@ -410,7 +416,7 @@ impl App {
             self.editor.active = Some(index);
         }
         if self.focus == Focus::GitPanel {
-            self.focus = Focus::Editor;
+            self.set_focus(Focus::Editor);
         }
         self.relayout();
         self.request_redraw();
@@ -446,11 +452,28 @@ impl App {
     /// 按配置的日志位置（`git.logPlacement`）放置日志：与现在的模式不同时，已打开的日志整体移过去。
     /// `focus` 见 [`Self::move_logs_to_panel`]。
     pub(in crate::app) fn apply_log_placement(&mut self, focus: bool) {
+        self.git.panel.moved = false;
         let docked = self.config.git_log_placement.unwrap_or_default() == LogPlacement::Panel;
         match (docked, self.git.panel.docked) {
             (true, false) => self.move_logs_to_panel(focus),
             (false, true) => self.move_logs_to_editor(),
             _ => {}
+        }
+    }
+
+    /// 记下日志经按钮移动后是否与设置的位置不同，见 [`GitPanel::moved`]。
+    fn note_log_move(&mut self) {
+        let placement = self.config.git_log_placement.unwrap_or_default();
+        self.git.panel.moved = self.git.panel.docked != (placement == LogPlacement::Panel);
+    }
+
+    /// 用按钮移过去的日志都已关闭时，日志的位置回到设置（`git.logPlacement`）：之后打开的日志和
+    /// 状态栏的 Git 面板开关按设置的位置。
+    pub(in crate::app) fn settle_log_placement(&mut self) {
+        if self.git.panel.moved && self.log_documents().next().is_none() {
+            let placement = self.config.git_log_placement.unwrap_or_default();
+            self.git.panel.docked = placement == LogPlacement::Panel;
+            self.git.panel.moved = false;
         }
     }
 
@@ -464,7 +487,7 @@ impl App {
         if self.git.panel.open {
             self.hide_git_panel();
         } else {
-            self.focus = Focus::GitPanel;
+            self.set_focus(Focus::GitPanel);
             self.toggle_git_panel();
         }
     }
@@ -474,11 +497,18 @@ impl App {
         match hit {
             PanelHit::Tab(i) => self.select_panel_log(i),
             PanelHit::Close(i) => self.close_panel_log(i),
-            PanelHit::ToEditor => self.set_log_placement(LogPlacement::Editor),
-            PanelHit::ToPanel => self.set_log_placement(LogPlacement::Panel),
+            // 只移动已打开的日志，不改设置中的日志位置：日志都关掉后回到设置的位置。
+            PanelHit::ToEditor => {
+                self.move_logs_to_editor();
+                self.note_log_move();
+            }
+            PanelHit::ToPanel => {
+                self.move_logs_to_panel(true);
+                self.note_log_move();
+            }
             PanelHit::Maximize => self.toggle_git_panel_full(),
             PanelHit::Hide => self.hide_git_panel(),
-            PanelHit::Body => self.focus = Focus::GitPanel,
+            PanelHit::Body => self.set_focus(Focus::GitPanel),
             PanelHit::Divider => {}
         }
         self.request_redraw();

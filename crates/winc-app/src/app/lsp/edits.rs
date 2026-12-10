@@ -44,18 +44,20 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return false;
         };
-        if !self.lsp_caps().is_some_and(|caps| {
+        let supported = move |caps: &Capabilities| {
             if selection {
                 caps.interactive.range_formatting
             } else {
                 caps.interactive.formatting
             }
-        }) || doc.readonly_reason().is_some()
-        {
+        };
+        if !self.lsp_any(supported) || doc.readonly_reason().is_some() {
             return false;
         }
         let lang = doc.highlighter.language().id;
-        if self.config.format_commands.contains_key(lang)
+        if self
+            .user_command(winc_editor::format::Task::Format, lang)
+            .is_some()
             || self
                 .project_format()
                 .is_some_and(|config| config.format_commands.contains_key(lang))
@@ -63,7 +65,8 @@ impl App {
             return false;
         }
         let tab_size = self.editor.active_tab_width();
-        self.request_lsp(Feature::Format, |doc, caps| {
+        self.request_lsp(Feature::Format, move |doc, caps| {
+            supported(caps).then_some(())?;
             let rope = doc.text().rope()?;
             let range = if selection {
                 Some(Range {

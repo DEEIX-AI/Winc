@@ -100,7 +100,7 @@ impl App {
             self.request_redraw();
             return;
         }
-        let full = self.log_author_full();
+        let full = self.log_author_full().min(self.git.log.author_room);
         let shown = log_author_width(full, self.log_author_show(self.log_parts().list.w));
         self.pointer.drag = crate::app::Drag::LogColumn {
             start_x: x,
@@ -113,14 +113,20 @@ impl App {
         matches!(self.pointer.drag, crate::app::Drag::LogColumn { .. })
     }
 
-    /// 拖着作者一列的左边缘到横坐标 `x`：往左拖变宽，限制在 [`AUTHOR_RANGE`] 之内。
+    /// 拖着作者一列的左边缘到横坐标 `x`：往左拖变宽，限制在 [`AUTHOR_RANGE`] 之内，且不超过列表
+    /// 当前放得下的宽度。
     pub(in crate::app) fn drag_log_author_edge(&mut self, x: f32, start: (f32, f32)) {
         let (start_x, start_width) = start;
         let (min, max) = AUTHOR_RANGE;
+        let max = max.min(self.git.log.author_room).max(min);
         self.git.log.author_w = Some((start_width - (x - start_x)).clamp(min, max));
         self.request_redraw();
     }
 }
+
+/// 列表变窄时说明一列至少保留的宽度（逻辑像素），作者一列让位于它。取自调参：带着一个分支标签时
+/// 说明仍能读出几个汉字；最窄的列表中作者只剩头像，与没拖过宽度时相同。
+pub(crate) const SUBJECT_MIN: f32 = 200.0;
 
 /// 作者一列按名字算出的宽度的上限（逻辑像素），更长的名字截短。
 pub(crate) const AUTHOR_DEFAULT: f32 = 150.0;

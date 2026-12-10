@@ -1,4 +1,5 @@
-//! 滚轮与触控板的滚动：换算滚动量、按手势锁定方向、鼠标滚轮的过渡，以及按屏幕刷新安排绘制。
+//! 滚轮与触控板的滚动：换算滚动量（按住 `Alt` 时鼠标滚轮加快）、按手势锁定方向、鼠标滚轮的
+//! 过渡，以及按屏幕刷新安排绘制。
 //!
 //! 按住主修饰键时的缩放与调整字号在 `input/mouse.rs` 中处理，其余的滚轮事件交给
 //! [`App::on_wheel`] 或带手势信息的 [`App::scroll_by_wheel`]。
@@ -20,6 +21,11 @@ const WHEEL_NOTCH: f32 = 120.0;
 /// macOS 没有每格行数的设置，系统已按滚动速度放大报告的格数；取 Windows 的默认设置 3。
 #[cfg(target_os = "macos")]
 const WHEEL_LINES: u32 = 3;
+
+/// 按住 `Alt`（`⌥`）转动鼠标滚轮时每格滚动距离的倍数。
+///
+/// 取自调参：每格 3 行时加倍为 15 行，仍少于一屏的行数，连续转动时经过的内容不会整屏跳过。
+const FAST_WHEEL: f32 = 5.0;
 
 /// 两次触控板滚动事件的间隔超过该值时视为新的手势（毫秒）。
 ///
@@ -178,7 +184,7 @@ impl App {
         if self.lsp_tip_wheel(delta) {
             return;
         }
-        self.dismiss_lsp_tooltip();
+        self.dismiss_hover_card();
         self.scroll_by_wheel(delta, false);
     }
 
@@ -198,7 +204,8 @@ impl App {
         let (dx, dy) = match delta {
             MouseScrollDelta::LineDelta(x, y) => {
                 let (step_x, step_y) = self.wheel_step();
-                (x * step_x, y * step_y)
+                let speed = self.wheel_speed();
+                (x * step_x * speed, y * step_y * speed)
             }
             MouseScrollDelta::PixelDelta(p) => (p.x as f32 / scale, p.y as f32 / scale),
         };
@@ -244,6 +251,19 @@ impl App {
         self.pointer.modifiers.shift_key() && dx == 0.0 && line
     }
 
+    /// 鼠标滚轮每格滚动距离的倍数：按住 `Alt`（`⌥`）时为 [`FAST_WHEEL`]，否则为 1。
+    ///
+    /// 只用于鼠标滚轮，触控板不加倍，原因同 [`Self::wheel_shift`]。终端中不加倍：滚轮可能上报给
+    /// 终端中的程序，修饰键的含义由程序决定。
+    fn wheel_speed(&self) -> f32 {
+        let (x, y) = self.pointer.mouse;
+        if self.pointer.modifiers.alt_key() && !self.terminal_contains(x, y) {
+            FAST_WHEEL
+        } else {
+            1.0
+        }
+    }
+
     /// 是否对滚动量 `delta` 使用过渡：仅限鼠标滚轮的整格滚动。
     ///
     /// 不足一格的滚动来自高精度设备，例如 Windows 的高精度触控板，事件已足够密集。鼠标位于终端时
@@ -253,7 +273,7 @@ impl App {
             return false;
         };
         let (mouse_x, mouse_y) = self.pointer.mouse;
-        (x.abs() >= 1.0 || y.abs() >= 1.0) && self.terminal_dock_at(mouse_x, mouse_y).is_none()
+        (x.abs() >= 1.0 || y.abs() >= 1.0) && !self.terminal_contains(mouse_x, mouse_y)
     }
 
     /// 鼠标滚轮滚动一格的距离（逻辑像素），依次为横向和竖直。
@@ -265,7 +285,7 @@ impl App {
     /// - 其他系统上为 `WHEEL_NOTCH`。
     pub(in crate::app) fn wheel_step(&self) -> (f32, f32) {
         let (x, y) = self.pointer.mouse;
-        if self.terminal_dock_at(x, y).is_some() {
+        if self.terminal_contains(x, y) {
             return (
                 self.metrics.terminal_cell * 3.0,
                 self.fonts.terminal_line_height * 3.0,

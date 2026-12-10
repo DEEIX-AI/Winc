@@ -143,6 +143,24 @@ impl App {
         self.note_opened_file(path);
     }
 
+    /// 打开「打开」面板选中的 `path`，同 [`Self::open_from_outside`]。
+    ///
+    /// 设置了 `editor.openFilesInNewWindow`、本窗口开着目录而 `path` 是不在其中的本机文件时，
+    /// 不加入本窗口，交给整个应用另选窗口（开着其所在目录的窗口、没有打开目录的窗口或新窗口）。
+    pub(in crate::app) fn open_picked_file(&mut self, path: &Path) {
+        let outside = self.config.open_files_in_new_window == Some(true)
+            && !winc_backend::is_remote(path)
+            && !is_project(path)
+            && !self.is_folder(path)
+            && (self.editor.workspace.as_ref()).is_some_and(|ws| ws.folder_of(path).is_none());
+        if outside {
+            let request = crate::winc::Request::OpenOutside(path.to_path_buf());
+            self.link.shared.request(request);
+            return;
+        }
+        self.open_from_outside(path);
+    }
+
     /// 返回打开 `path` 时要打开的目录；`path` 为项目文件时一并返回其目录。读取项目文件失败时
     /// 提示原因并返回 `None`。
     ///

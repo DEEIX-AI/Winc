@@ -1,8 +1,17 @@
-//! 终端现场：保存工作目录、标签位置和面板状态，恢复时重新启动 shell。
+//! 终端现场：保存工作目录、标签位置、面板状态和最近输出的文件名，恢复时重新启动 shell。
 
 use super::*;
 use winc_config::{Session, TerminalEditor};
 use winc_editor::DocumentId;
+
+/// 现场里的一个 shell：工作目录、名字、从菜单选的 shell 和保存最近输出的文件名（空的是没有）。
+#[derive(Clone)]
+struct SavedShell {
+    cwd: PathBuf,
+    name: String,
+    shell: Option<String>,
+    output: String,
+}
 
 impl App {
     /// `slots` 只包括会保存的文件和备份；终端位置不计算临时输出和无备份的新文件。
@@ -13,8 +22,7 @@ impl App {
         let t = &self.terminal;
         // 运行配置的标签不恢复；拆分出的终端各记成一个标签。还没建出来的（面板保存时恢复的）
         // 也算，放进各自要去的那一栏。
-        let mut columns: Vec<Vec<(PathBuf, String, Option<String>)>> =
-            vec![Vec::new(); t.group_count()];
+        let mut columns: Vec<Vec<SavedShell>> = vec![Vec::new(); t.group_count()];
         let mut active = None;
         let focused = t.tab().map(|tab| tab.id);
         for (at, column) in columns.iter_mut().enumerate() {
@@ -24,15 +32,23 @@ impl App {
                 if Some(tab.id) == focused {
                     active = Some((at, column.len()));
                 }
-                column.push((bytes_path(&tab.cwd), tab.name.clone(), tab.shell.clone()));
+                column.push(SavedShell {
+                    cwd: bytes_path(&tab.cwd),
+                    name: tab.name.clone(),
+                    shell: tab.shell.clone(),
+                    output: tab.output.clone().unwrap_or_default(),
+                });
             }
         }
         for (i, cwd) in t.want.iter().enumerate() {
             let at = t.want_groups.get(i).copied().unwrap_or(t.group_at);
-            let name = t.want_names.get(i).cloned().unwrap_or_default();
-            let shell = t.want_shells.get(i).cloned().flatten();
             if let Some(column) = columns.get_mut(at) {
-                column.push((bytes_path(cwd), name, shell));
+                column.push(SavedShell {
+                    cwd: bytes_path(cwd),
+                    name: t.want_names.get(i).cloned().unwrap_or_default(),
+                    shell: t.want_shells.get(i).cloned().flatten(),
+                    output: t.want_outputs.get(i).cloned().unwrap_or_default(),
+                });
             }
         }
         // 只有运行配置的那一栏不记。
@@ -80,17 +96,23 @@ impl App {
             })
             .collect();
         let all: Vec<_> = columns.into_iter().flatten().collect();
+        let saving = self.terminal_outputs_dir().is_some();
         (!all.is_empty()).then(|| TerminalSession {
             active: t.want_active.unwrap_or(active),
-            tabs: all.iter().map(|(cwd, _, _)| cwd.clone()).collect(),
-            names: all.iter().map(|(_, name, _)| name.clone()).collect(),
+            tabs: all.iter().map(|s| s.cwd.clone()).collect(),
+            names: all.iter().map(|s| s.name.clone()).collect(),
             shells: (all.iter())
-                .map(|(_, _, shell)| shell.clone().unwrap_or_default())
+                .map(|s| s.shell.clone().unwrap_or_default())
+                .collect(),
+            outputs: (all.iter())
+                .filter(|_| saving)
+                .map(|s| s.output.clone())
                 .collect(),
             open: t.primary.open,
             other_open: t.other.open && groups.iter().any(|g| g.other_dock),
             height: t.height,
             width: t.width,
+            list_width: t.list_width,
             maximized: t.primary.maximized,
             other_maximized: t.other.maximized && groups.iter().any(|g| g.other_dock),
             right: groups
@@ -106,7 +128,7 @@ impl App {
         })
     }
 
-    /// 打开目录时按现场重开上次的终端标签，各在原来的目录里（程序不恢复）。
+    /// 打开目录时按现场重开上次的终端标签，各在原来的目录里，先写回上次的输出（程序不恢复）。
     ///
     /// 已有 shell 时不动；面板保存时等打开面板再建，编辑器中的 shell 立即恢复。
     pub(in crate::app) fn restore_terminal(&mut self, session: &TerminalSession) {
@@ -180,6 +202,7 @@ impl App {
             .collect();
         t.want = dirs.iter().map(|p| os_bytes(p.as_os_str())).collect();
         t.want_names.clone_from(&session.names);
+        t.want_outputs.clone_from(&session.outputs);
         // 远端目录的 shell 是那台主机上的路径，无法在本机检查；建标签时按那台主机上检测到的
         // shell 确认。
         let saved = session.shells.iter().zip(&dirs);
@@ -221,6 +244,8 @@ impl App {
         if session.width > 0.0 {
             t.width = session.width;
         }
+        // 竖向列表的宽度按目录记：没有拖过的目录回到默认宽度。
+        t.list_width = session.list_width;
         let other = session
             .groups
             .iter()
@@ -254,9 +279,10 @@ impl App {
 
     /// 窗口建好时按现场恢复终端：启动时恢复的目录在窗口创建之前打开，当时还不能启动辅助进程。
     ///
-    /// 面板直接到位，没有打开动画；测量启动时间时不恢复。
+    /// 后台还在读取目录的标签时不在这里恢复：终端随标签一起恢复（见 `App::poll_prepared_tabs`），
+    /// 否则编辑区里的终端标签会建两次。面板直接到位，没有打开动画；测量启动时间时不恢复。
     pub(in crate::app) fn restore_terminal_for_window(&mut self) {
-        if self.frame.bench.silent() {
+        if self.frame.bench.silent() || self.restoring_tabs() {
             return;
         }
         let session = self.current_session();

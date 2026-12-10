@@ -3,12 +3,12 @@
 //!
 //! 范围和要推送的提交先在后台读出，读到以后再打开对话框或请用户确认。
 
-use winc_editor::git::{Outgoing, RebaseAction, RebasePlan, RebaseStep};
+use crate::app::git::PushPreview;
+use crate::app::git::commit::PushSource;
+use winc_editor::git::{RebaseAction, RebasePlan, RebaseStep};
 use winc_i18n::t;
 
 use super::branch::Then;
-use super::commit::{PUSH_PREVIEW, PushIntent};
-use super::form::FormKind;
 use super::log::{LogConfirmed, short};
 use crate::app::{App, NoticeKind};
 
@@ -35,17 +35,10 @@ pub(in crate::app) enum Loaded {
     Drop(RebasePlan),
     /// 修正（`false`）或压缩（`true`）到此提交的范围：打开提交卡片。
     Into(RebasePlan, bool),
-    /// 推送到提交 `oid` 为止：打开推送对话框，列出会送出的提交。
-    PushUpTo {
-        /// 推送还是发布。
-        intent: PushIntent,
-        /// 完整的提交号。
-        oid: String,
-        /// 会送出的提交的标题，最新的在前。
-        subjects: Vec<String>,
-        /// 会送出的提交数。
-        total: usize,
-    },
+    /// 压缩开头的这么多个提交的范围：打开编辑说明的对话框。
+    Squash(RebasePlan, usize),
+    /// 推送到某个提交为止：打开推送对话框，列出会送出的提交。
+    PushUpTo(PushPreview),
 }
 
 impl App {
@@ -54,6 +47,25 @@ impl App {
         self.git_operate_then(t!("git-op-rebase-load").into(), move |git, root| {
             let plan = git.reword_plan(root, &oid)?;
             Ok((String::new(), Then::History(Box::new(Loaded::Reword(plan)))))
+        });
+    }
+
+    /// 读取压缩日志里选中的一段提交 `oids`（新的在前）要重新应用的范围，打开编辑说明的对话框；
+    /// 这些提交须是当前分支上连续的一段。
+    pub(in crate::app) fn start_squash_commits(&mut self, oids: Vec<String>) {
+        let Some(oldest) = oids.last().cloned() else {
+            return;
+        };
+        self.git_operate_then(t!("git-op-rebase-load").into(), move |git, root| {
+            let plan = git.rebase_plan(root, &oldest)?;
+            // 范围从最早的一个开始：选中的提交须正好是开头的那几个。
+            let count = oids.len();
+            let head = plan.commits.get(..count).unwrap_or_default();
+            if head.len() < count || !head.iter().all(|c| oids.contains(&c.oid)) {
+                return Err(t!("git-squash-not-consecutive").to_owned());
+            }
+            let loaded = Loaded::Squash(plan, count);
+            Ok((String::new(), Then::History(Box::new(loaded))))
         });
     }
 
@@ -83,17 +95,8 @@ impl App {
         };
         self.git_operate_then(t!("git-op-rebase-load").into(), move |git, root| {
             git.on_branch(root, &oid)?;
-            let target = match intent {
-                PushIntent::Publish(_) => Outgoing::Publish,
-                _ => Outgoing::Upstream,
-            };
-            let (subjects, total) = git.outgoing(root, target, &oid, PUSH_PREVIEW)?;
-            let loaded = Loaded::PushUpTo {
-                intent,
-                oid,
-                subjects,
-                total,
-            };
+            let preview = PushPreview::read(git, root, intent, PushSource::Commit(oid))?;
+            let loaded = Loaded::PushUpTo(preview);
             Ok((String::new(), Then::History(Box::new(loaded))))
         });
     }
@@ -102,6 +105,7 @@ impl App {
     pub(super) fn history_loaded(&mut self, loaded: Loaded) {
         match loaded {
             Loaded::Reword(plan) => self.open_reword_dialog(plan),
+            Loaded::Squash(plan, count) => self.open_squash_dialog(plan, count),
             Loaded::Drop(plan) if plan.base.is_none() && plan.commits.len() == 1 => {
                 self.notify(NoticeKind::Warning, t!("git-rebase-all-dropped"));
             }
@@ -119,31 +123,7 @@ impl App {
                     pushed: plan.pushed,
                 });
             }
-            Loaded::PushUpTo {
-                intent,
-                oid,
-                subjects,
-                total,
-            } => self.open_push_up_to(intent, oid, subjects, total),
-        }
-    }
-
-    /// 打开推送到提交 `oid` 为止的推送对话框；`subjects`、`total` 是会送出的提交。
-    fn open_push_up_to(
-        &mut self,
-        intent: PushIntent,
-        oid: String,
-        subjects: Vec<String>,
-        total: usize,
-    ) {
-        if self.overlays.form_dialog.is_some() {
-            return;
-        }
-        self.open_push_dialog(intent, subjects, total);
-        if let Some(dialog) = &mut self.overlays.form_dialog
-            && let FormKind::Transfer(form) = &mut dialog.kind
-        {
-            form.upto = Some(oid);
+            Loaded::PushUpTo(preview) => self.open_push_dialog(preview),
         }
     }
 

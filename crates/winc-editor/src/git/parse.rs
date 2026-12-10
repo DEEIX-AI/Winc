@@ -232,27 +232,48 @@ pub(super) fn describe(error: &RunError) -> String {
 ///
 /// 每一行先是「提交号 原行号 现行号 [连着几行]」，同一提交第一次出现时后面跟着 `author`、
 /// `author-time`、`author-tz`、`summary`，最后是 Tab 开头的该行内容。行号从 1 起。
-pub(super) fn parse_blame(text: &str) -> Blame {
+pub(super) fn parse_blame(text: &[u8]) -> Blame {
     let mut blame = Blame::default();
     let mut index: HashMap<String, u32> = HashMap::new();
-    let mut current: Option<(u32, usize)> = None;
-    for line in text.lines() {
-        if line.starts_with('\t') {
-            if let Some((commit, at)) = current.take() {
+    let mut files: HashMap<(u32, BlameFile), u32> = HashMap::new();
+    let mut active_file = Vec::new();
+    let mut current = None;
+    let mut previous = None;
+    for raw in text.split(|&b| b == b'\n') {
+        if raw.starts_with(b"\t") {
+            if let Some((commit, at, original)) = current.take() {
                 if blame.lines.len() <= at {
                     blame.lines.resize(at + 1, commit);
+                    blame.origins.resize(at + 1, BlameOrigin::default());
                 }
                 blame.lines[at] = commit;
+                if let Some(file) = active_file[commit as usize]
+                    && !blame.commits[commit as usize].uncommitted
+                {
+                    blame.origins[at] = BlameOrigin {
+                        file,
+                        line: original,
+                    };
+                }
             }
             continue;
         }
+        let line = String::from_utf8_lossy(raw);
         let mut words = line.split(' ');
         let first = words.next().unwrap_or("");
         if object_id(first) {
-            let final_line = words
-                .nth(1)
+            current = None;
+            previous = None;
+            let Some(original) = words.next().and_then(|n| n.parse::<u32>().ok()) else {
+                continue;
+            };
+            let Some(at) = words
+                .next()
                 .and_then(|n| n.parse::<usize>().ok())
-                .unwrap_or(1);
+                .and_then(|n| n.checked_sub(1))
+            else {
+                continue;
+            };
             let next = blame.commits.len() as u32;
             let commit = *index.entry(first.to_owned()).or_insert_with(|| {
                 blame.commits.push(BlameCommit {
@@ -260,27 +281,80 @@ pub(super) fn parse_blame(text: &str) -> Blame {
                     uncommitted: first.bytes().all(|b| b == b'0'),
                     ..BlameCommit::default()
                 });
+                active_file.push(None);
                 next
             });
-            current = Some((commit, final_line.saturating_sub(1)));
+            current = Some((commit, at, original));
             continue;
         }
-        let Some((commit, _)) = current else {
+        let Some((commit, _, _)) = current else {
             continue;
         };
-        let Some(entry) = blame.commits.get_mut(commit as usize) else {
-            continue;
-        };
-        let (key, value) = line.split_once(' ').unwrap_or((line, ""));
-        match key {
-            "author" => entry.author = value.to_owned(),
-            "author-time" => entry.time = value.parse().unwrap_or(0),
-            "author-tz" => entry.offset = parse_tz(value),
-            "summary" => entry.summary = value.to_owned(),
-            _ => {}
+        if let Some(rest) = raw.strip_prefix(b"previous ")
+            && let Some(at) = rest.iter().position(|&b| b == b' ')
+            && let Ok(oid) = std::str::from_utf8(&rest[..at])
+            && object_id(oid)
+        {
+            previous = blame_path(&rest[at + 1..]).map(|path| (oid.to_owned(), path));
+        } else if let Some(path) = raw.strip_prefix(b"filename ") {
+            active_file[commit as usize] = blame_path(path).map(|path| {
+                let file = BlameFile {
+                    path,
+                    previous: previous.take(),
+                };
+                let next = blame.files.len() as u32;
+                *files.entry((commit, file.clone())).or_insert_with(|| {
+                    blame.files.push(file);
+                    next
+                })
+            });
+        } else {
+            let entry = &mut blame.commits[commit as usize];
+            let (key, value) = line.split_once(' ').unwrap_or((&line, ""));
+            match key {
+                "author" => entry.author = value.to_owned(),
+                "author-time" => entry.time = value.parse().unwrap_or(0),
+                "author-tz" => entry.offset = parse_tz(value),
+                "summary" => entry.summary = value.to_owned(),
+                _ => {}
+            }
         }
     }
     blame
+}
+
+/// 还原 Git 在 porcelain 输出中按 C 字符串规则转义的文件名。
+fn blame_path(raw: &[u8]) -> Option<PathBuf> {
+    let Some(quoted) = raw.strip_prefix(b"\"") else {
+        return (!raw.is_empty()).then(|| bytes_to_path(raw));
+    };
+    let mut quoted = quoted.strip_suffix(b"\"")?.iter().copied();
+    let mut bytes = Vec::new();
+    while let Some(b) = quoted.next() {
+        let b = if b != b'\\' {
+            b
+        } else {
+            match quoted.next()? {
+                b'a' => 7,
+                b'b' => 8,
+                b't' => b'\t',
+                b'n' => b'\n',
+                b'v' => 11,
+                b'f' => 12,
+                b'r' => b'\r',
+                b'\\' => b'\\',
+                b'"' => b'"',
+                hi @ b'0'..=b'3' => {
+                    let mid = quoted.next()?.checked_sub(b'0').filter(|&n| n < 8)?;
+                    let low = quoted.next()?.checked_sub(b'0').filter(|&n| n < 8)?;
+                    (hi - b'0') * 64 + mid * 8 + low
+                }
+                _ => return None,
+            }
+        };
+        bytes.push(b);
+    }
+    (!bytes.is_empty()).then(|| bytes_to_path(&bytes))
 }
 
 /// 把「+0800」「-0530」形式的时区换成相对 UTC 的偏移（秒）。
@@ -336,6 +410,7 @@ pub(super) fn parse_log(text: &str) -> Vec<Commit> {
                 local,
                 refs,
                 subject,
+                links: None,
             })
         })
         .collect()

@@ -1,7 +1,7 @@
-//! 比较两个文件：文件树中选中的两个文件，或命令行上 `--diff` 给出的文件。
+//! 比较两个文件：文件树中选中的两个文件、标签与当前标签，或命令行上 `--diff` 给出的文件。
 //!
-//! 在并排差异标签中打开：左栏是先选中的文件（显示顺序靠前者）或命令行上的第一个文件，右栏是
-//! 另一个文件。已打开的文本使用文档内容，其余文件在后台读取，结果由
+//! 在并排差异标签中打开：左栏是先选中的文件（显示顺序靠前者）、当前标签或命令行上的第一个
+//! 文件，右栏是另一个文件。已打开的文本使用文档内容，其余文件在后台读取，结果由
 //! [`App::poll_file_compares`] 打开。
 
 use std::path::{Path, PathBuf};
@@ -16,6 +16,8 @@ use winc_i18n::t;
 
 use super::*;
 use crate::app::NoticeKind;
+use crate::app::editor::compare::comparable;
+use crate::app::input::context_menu::{MenuCommand, MenuEntry};
 use crate::cli::Diff;
 
 /// 比较的来源，决定如何处理结果（见 [`App::poll_file_compares`]）。
@@ -30,8 +32,8 @@ enum Origin {
 /// 后台比较完成的结果。
 struct Compared {
     origin: Origin,
-    left: PathBuf,
-    right: PathBuf,
+    /// 两侧的名字：文件名，或未命名文档的名字。
+    names: [String; 2],
     /// 两个文件的差异，或无法比较的原因。
     view: Result<DiffView, String>,
 }
@@ -115,9 +117,9 @@ fn compare_view(
     Ok(view)
 }
 
-/// 返回比较两个文件时标签的标题，形式为「左 ↔ 右」。
-pub(crate) fn compare_title(left: &Path, right: &Path) -> String {
-    format!("{} ↔ {}", display_name(left), display_name(right))
+/// 返回两侧名字为 `names` 的比较标签的标题，形式为「左 ↔ 右」。
+fn title_of([left, right]: &[String; 2]) -> String {
+    format!("{left} ↔ {right}")
 }
 
 impl App {
@@ -127,6 +129,88 @@ impl App {
     pub(in crate::app) fn compare_files(&mut self, left: &Path, right: &Path) {
         let pair = (left.to_path_buf(), right.to_path_buf());
         self.compare_in_background(Origin::Tree, vec![pair]);
+    }
+
+    /// 标签 `id` 的菜单中比较的几项：与当前标签比较（只有一个标签时没有；`id` 就是当前标签时不可用），
+    /// 以及「与其他标签比较」子菜单，列出 `id` 和当前标签以外能比较的标签（没有时不出现）。
+    pub(in crate::app) fn compare_tab_entries(&self, id: DocumentId) -> Vec<MenuEntry> {
+        let docs = self.editor.tabs();
+        let active = self
+            .editor
+            .active()
+            .filter(|doc| comparable(doc))
+            .map(|doc| doc.id);
+        let others: Vec<MenuEntry> = (docs.iter().enumerate())
+            .filter(|(_, doc)| doc.id != id && Some(doc.id) != active && comparable(doc))
+            .map(|(i, _)| MenuEntry::Item(MenuCommand::CompareWithTab(i), true))
+            .collect();
+        let mut entries = vec![MenuEntry::Separator];
+        if let Some(active) = active.filter(|_| docs.len() > 1) {
+            entries.push(MenuEntry::Item(
+                MenuCommand::CompareWithActive,
+                active != id,
+            ));
+        }
+        if !others.is_empty() {
+            let title = t!("menu-compare-with-other-tab").to_owned();
+            entries.push(MenuEntry::Submenu(title, others));
+        }
+        if entries.len() == 1 {
+            entries.clear();
+        }
+        entries
+    }
+
+    /// 把标签 `id` 与第 `i` 个标签（`documents` 的下标）比较，左栏是第 `i` 个标签；见
+    /// [`App::compare_tabs`]。
+    pub(in crate::app) fn compare_with_tab(&mut self, i: usize, id: DocumentId) {
+        if let Some(base) = self.editor.documents.get(i).map(|doc| doc.id) {
+            self.compare_tabs(base, id);
+        }
+    }
+
+    /// 把标签 `id` 与当前标签比较，左栏是当前标签；见 [`App::compare_tabs`]。
+    pub(in crate::app) fn compare_with_active(&mut self, id: DocumentId) {
+        if let Some(active) = self.editor.active().map(|doc| doc.id) {
+            self.compare_tabs(active, id);
+        }
+    }
+
+    /// 把标签 `id` 与标签 `base` 比较：左栏是 `base`，右栏是 `id`；两者相同或不能比较时不做任何事。
+    ///
+    /// 都有路径时同 [`App::compare_files`]：已打开的文档用其内容，随编辑重新比较。有一侧未命名
+    /// 时比较发起时的两份快照，与同剪贴板比较未命名的文档相同。
+    fn compare_tabs(&mut self, base: DocumentId, id: DocumentId) {
+        let [Some(left), Some(right)] = [base, id].map(|id| self.editor.document(id)) else {
+            return;
+        };
+        if left.id == right.id || ![left, right].into_iter().all(comparable) {
+            return;
+        }
+        if let (Some(old), Some(new)) = (left.path.clone(), right.path.clone()) {
+            self.compare_files(&old, &new);
+            return;
+        }
+        let names = [left, right].map(|doc| doc.name().into_owned());
+        let [Some(old), Some(new)] = [left, right].map(|doc| doc.text().rope().cloned()) else {
+            return;
+        };
+        let language = right.highlighter.language();
+        let sender = self.disk.compares.results.0.clone();
+        let titles = names.clone();
+        self.spawn_then(UserEvent::FilesCompared, move || {
+            let [old_title, new_title] = titles;
+            let view = DiffView::new(
+                DiffSide::new(old_title, &old.to_string(), None, language),
+                DiffSide::new(new_title, &new.to_string(), None, language),
+            );
+            let origin = Origin::Tree;
+            let _ = sender.send(Compared {
+                origin,
+                names,
+                view: Ok(view),
+            });
+        });
     }
 
     /// 在后台比较命令行上要比较的各对文件 `diffs`，每对一个并排差异标签（见
@@ -159,10 +243,10 @@ impl App {
         self.spawn_then(UserEvent::FilesCompared, move || {
             for (left, right, titles, paths, opened) in titled {
                 let view = compare_view(paths, titles, opened);
+                let names = [&left, &right].map(|path| display_name(path).into_owned());
                 let compared = Compared {
                     origin,
-                    left,
-                    right,
+                    names,
                     view,
                 };
                 if sender.send(compared).is_err() {
@@ -180,21 +264,20 @@ impl App {
         while let Ok(compared) = self.disk.compares.results.1.try_recv() {
             let Compared {
                 origin,
-                left,
-                right,
+                names,
                 view,
             } = compared;
             let tree = origin == Origin::Tree;
             let opened = match view {
                 Ok(view) if tree && view.is_identical() => {
-                    self.flash(identical(&left, &right));
+                    self.flash(identical(&names));
                     None
                 }
                 Ok(view) => {
                     let same = view.is_identical();
-                    let index = self.show_compare(&compare_title(&left, &right), view);
+                    let index = self.show_compare(&title_of(&names), view);
                     if same {
-                        self.flash(identical(&left, &right));
+                        self.flash(identical(&names));
                     }
                     Some(self.editor.documents[index].id)
                 }
@@ -222,12 +305,7 @@ impl App {
     }
 }
 
-/// 返回 `left` 与 `right` 内容相同的提示。
-fn identical(left: &Path, right: &Path) -> String {
-    t!(
-        "workspace-compare-identical",
-        left = display_name(left),
-        right = display_name(right)
-    )
-    .to_owned()
+/// 返回两侧名字为 `names` 的内容相同的提示。
+fn identical([left, right]: &[String; 2]) -> String {
+    t!("workspace-compare-identical", left = left, right = right).to_owned()
 }

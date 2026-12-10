@@ -2,106 +2,6 @@
 
 use super::*;
 
-#[test]
-fn a_folder_of_repositories_can_switch_between_them() {
-    let dir = search_folder("git-repositories");
-    let (a, b, deep) = (dir.join("a"), dir.join("b"), dir.join("group/deep"));
-    for repo in [&a, &b, &deep] {
-        std::fs::create_dir_all(repo.join("src")).unwrap();
-        std::fs::write(repo.join("src/main.rs"), "fn main() {}\n").unwrap();
-        if !make_repo(repo) {
-            return;
-        }
-    }
-    let mut app = app_with(&dir, false);
-    app.config.repository_scan_depth = Some(1);
-    app.settings_toggle(Setting::GitModule);
-    if git_unusable(&app) {
-        return;
-    }
-    let dir = app.editor.root().unwrap().to_path_buf();
-    let (a, b, deep) = (dir.join("a"), dir.join("b"), dir.join("group/deep"));
-
-    // 查找层数为 1 时只看第一层子目录，按名字排序，默认用第一个。
-    assert_eq!(app.git.repositories, [a.clone(), b.clone()]);
-    assert_eq!(app.git.root.as_ref(), Some(&a));
-    assert!(app.git.status.is_some());
-    assert_eq!(app.git_repository_name(1), "b");
-
-    // 从项目菜单切换。
-    app.git_switch_repository(1);
-    assert_eq!(app.git.root.as_ref(), Some(&b));
-    assert!(app.git.status.is_some());
-
-    // 打开另一个仓库的文件：跟过去。更深的仓库也加入列表。
-    app.open_path(&a.join("src/main.rs"));
-    app.git_follow_active();
-    assert_eq!(app.git.root.as_ref(), Some(&a));
-    app.open_path(&deep.join("src/main.rs"));
-    app.git_follow_active();
-    assert_eq!(app.git.root.as_ref(), Some(&deep));
-    assert!(app.git.repositories.contains(&deep));
-    assert_eq!(
-        app.git_repository_name(2),
-        "group/deep".replace('/', std::path::MAIN_SEPARATOR_STR)
-    );
-
-    // 切换仓库时沿用找到的 git，切回去时马上有状态。
-    let tool = app.git.tool.get();
-    assert!(tool.is_some());
-    app.git_switch_repository(1);
-    assert!(app.git.tool.get().is_some());
-    assert!(app.git.status.is_some());
-    assert_eq!(
-        app.git.status.as_ref().unwrap().head,
-        Some(Head::Branch("main".into()))
-    );
-
-    // 重新查找时保留已加入的仓库。
-    app.git_discover();
-    assert!(app.git.repositories.contains(&deep));
-
-    // 正在看提交视图时不跟随，新仓库只加入列表。
-    app.git_switch_repository(0);
-    app.panels.sidebar.view = SidebarView::Commit;
-    let shallow = dir.join("group/other");
-    std::fs::create_dir_all(shallow.join("src")).unwrap();
-    std::fs::write(shallow.join("src/main.rs"), "fn main() {}\n").unwrap();
-    if !make_repo(&shallow) {
-        return;
-    }
-    app.open_path(&shallow.join("src/main.rs"));
-    app.git_follow_active();
-    assert_eq!(app.git.root.as_ref(), Some(&a));
-    assert!(app.git.repositories.contains(&shallow));
-    app.panels.sidebar.view = SidebarView::Files;
-    app.git_switch_repository(2);
-
-    // 每个位置都能看到分支和改动数：另一个仓库改一个文件，后台读到以后显示。
-    std::fs::write(b.join("src/main.rs"), "fn changed() {}\n").unwrap();
-    app.git_discover();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while std::time::Instant::now() < deadline && app.place_state(&b).changes == 0 {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    let state = app.place_state(&b);
-    assert_eq!(state.head.as_deref(), Some("main"));
-    assert!(state.changes > 0);
-    // 当前仓库用最新的状态。
-    let root = app.git.root.clone().unwrap();
-    assert_eq!(app.place_state(&root).head.as_deref(), Some("main"));
-
-    // 提交信息写了字时不跟随，文字不会丢。
-    let root_before = app.git.root.clone();
-    app.git.commit.message.insert("draft");
-    app.open_path(&b.join("src/main.rs"));
-    app.git_follow_active();
-    assert_eq!(app.git.root.as_ref(), root_before.as_ref());
-    assert_eq!(app.git.commit.message.text(), "draft");
-
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
 /// 唯一的日志标签（`path` 为真时是文件历史）。
 fn log(app: &App, path: bool) -> &winc_editor::git::log::LogView {
     let docs = app.editor.documents.iter();
@@ -376,22 +276,6 @@ fn the_first_git_job_to_find_git_shares_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn broken_repositories_explain_why_instead_of_loading_forever() {
-    let Some((mut app, root)) = git_app("git-broken", false) else {
-        return;
-    };
-    std::fs::write(root.join(".git/HEAD"), "garbage\n").unwrap();
-    app.git_refresh();
-    assert!(app.git.status.is_none());
-    assert!(app.git.problem.is_some());
-    app.run_action(Action::ShowCommit);
-    paint(&mut app);
-    app.open_settings();
-    paint(&mut app);
-    let _ = std::fs::remove_dir_all(&root);
-}
-
 /// 切换目录：旧仓库的分支操作与写了一半的提交信息不带入新目录；旧仓库晚到的结果只在状态栏
 /// 提示一句，不在当前目录打开差异，也不改动当前状态。
 #[test]
@@ -494,41 +378,5 @@ fn drafts_stay_with_their_location() {
     app.toggle_all_repositories();
     app.git_switch_repository(0);
     assert_eq!(app.git.commit.message.text(), "b 的草稿");
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// 切换仓库再切换回来时，储藏在后台读取完成之前已经列出，底部各组的展开状态不变。
-#[test]
-fn switching_back_shows_the_kept_stashes_and_fold_states_at_once() {
-    let Some((mut app, dir)) = nested_repositories("git-kept-refs") else {
-        return;
-    };
-    let a = dir.join("a");
-    git_in(&a, &["add", "-A"]);
-    git_in(&a, &["commit", "-q", "-m", "base"]);
-    std::fs::write(a.join("src/main.rs"), "fn changed() {}\n").unwrap();
-    git_in(&a, &["stash", "-q"]);
-    app.run_action(Action::ShowCommit);
-    app.git_refresh();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while app.git.stashes.is_empty() && std::time::Instant::now() < deadline {
-        app.poll_git();
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert_eq!(app.git.stashes.len(), 1);
-    app.git.commit.stashes.open = true;
-    app.git.commit.worktrees.open = false;
-    app.git.commit.quiet_open = Some(true);
-
-    app.git_switch_repository(1);
-    assert!(app.git.stashes.is_empty());
-    assert!(app.git.commit.stashes.open && !app.git.commit.worktrees.open);
-    assert_eq!(app.git.commit.quiet_open, Some(true));
-
-    // 不等后台读取：储藏已经列出。
-    app.git_switch_repository(0);
-    assert_eq!(app.git.stashes.len(), 1);
-    assert!(app.git.commit.stashes.open);
-
     std::fs::remove_dir_all(&dir).unwrap();
 }

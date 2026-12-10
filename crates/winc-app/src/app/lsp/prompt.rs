@@ -98,10 +98,8 @@ impl App {
         self.stop_all_lsp();
         self.close_lsp_offers(|_| true);
         let mut asked = self.link.shared.lsp_asked.borrow_mut();
-        for probe in self.lsp.probes.values() {
-            if let Ok(key) = &probe.server {
-                asked.remove(&key.record());
-            }
+        for key in self.lsp.probes.values().flat_map(Probe::keys) {
+            asked.remove(&key.record());
         }
         drop(asked);
         self.lsp.probes.clear();
@@ -131,12 +129,16 @@ impl App {
     /// 服务器的启用提示。
     pub(in crate::app) fn auto_start_lsp(&mut self) {
         let mut keys: Vec<ServerKey> = Vec::new();
-        for doc in &self.editor.documents {
-            if let Some(key) = self.lsp.key(doc.id).filter(|key| self.auto_starts_lsp(key))
-                && doc.supports_lsp()
-                && !keys.contains(key)
-            {
-                keys.push(key.clone());
+        for doc in self
+            .editor
+            .documents
+            .iter()
+            .filter(|doc| doc.supports_lsp())
+        {
+            for key in self.lsp.keys(doc.id) {
+                if self.auto_starts_lsp(key) && !keys.contains(key) {
+                    keys.push(key.clone());
+                }
             }
         }
         self.close_lsp_offers(|offered| keys.contains(offered));
@@ -145,28 +147,28 @@ impl App {
         }
     }
 
-    /// 点击状态栏时，为尚未启动服务器的文档重新给出启用提示。
+    /// 点击状态栏时，为文档尚未启动的服务器重新给出启用提示。
     ///
     /// 不受本次会话已询问和本项目不再询问的限制。提示已在显示时不重复添加。没有可启动的服务器时
     /// 返回 `false`，由调用方改为弹出状态菜单。
     pub(in crate::app) fn reoffer_lsp(&mut self, id: DocumentId) -> bool {
-        let Some(probe) = self.lsp.probes.get(&id) else {
-            return false;
-        };
-        let Ok(key) = probe.server.clone() else {
-            return false;
-        };
-        if self.link.shared.lsp.borrow().known(&key) {
+        let hub = self.lsp_hub();
+        let keys: Vec<ServerKey> = (self.lsp.keys(id))
+            .filter(|key| !hub.borrow().known(key))
+            .cloned()
+            .collect();
+        if keys.is_empty() {
             return false;
         }
-        let showing = self.notices.cards().iter().any(
-            |notice| matches!(&notice.action, Some(NoticeAction::EnableLsp(offered)) if *offered == key),
-        );
-        if showing {
-            return true;
+        for key in keys {
+            let showing = self.notices.cards().iter().any(|notice| {
+                matches!(&notice.action, Some(NoticeAction::EnableLsp(offered)) if *offered == key)
+            });
+            if !showing {
+                self.lsp.requested = Some(key.clone());
+                self.post_lsp_offer(key);
+            }
         }
-        self.lsp.requested = Some(key.clone());
-        self.post_lsp_offer(key);
         true
     }
 
@@ -185,7 +187,7 @@ impl App {
                 .editor
                 .documents
                 .iter()
-                .any(|doc| self.lsp.key(doc.id) == Some(&key))
+                .any(|doc| self.lsp.uses(doc.id, &key))
         {
             return;
         }
@@ -196,11 +198,13 @@ impl App {
         self.notify_detailed(NoticeKind::Info, text, trust, NoticeAction::EnableLsp(key));
     }
 
-    /// 返回文档 `id` 使用的服务器及其项目自身的服务器（改用包含它的服务器时两者不同）。
+    /// 返回文档 `id` 使用的各服务器及其项目自身的服务器（改用包含它的服务器时两者不同）。
     fn lsp_keys(&self, id: DocumentId) -> Vec<ServerKey> {
-        let mut keys: Vec<ServerKey> = self.lsp.key(id).into_iter().cloned().collect();
-        if let Some(own) = self.lsp.own_key(id).filter(|own| !keys.contains(own)) {
-            keys.push(own.clone());
+        let mut keys: Vec<ServerKey> = self.lsp.keys(id).cloned().collect();
+        for own in self.lsp.own_keys(id) {
+            if !keys.contains(own) {
+                keys.push(own.clone());
+            }
         }
         keys
     }
@@ -228,8 +232,11 @@ impl App {
                     .retain(|record| !records.contains(record));
             });
         }
-        if let Some(key) = keys.first() {
+        let used: Vec<ServerKey> = self.lsp.keys(id).cloned().collect();
+        for key in &used {
             self.lsp_hub().borrow_mut().revoke(key, self.lsp_owner());
+        }
+        if !used.is_empty() {
             self.receive_lsp();
         }
         self.request_redraw();

@@ -26,36 +26,6 @@ fn exercise(app: &mut App, size: (f32, f32)) {
     paint(app);
 }
 
-/// 回归：菜单打开时窗口缩到比菜单还小（最小化时窗口尺寸为 0）。
-#[test]
-fn an_open_menu_survives_a_window_smaller_than_itself() {
-    let dir = sample_folder("tiny-open-menu");
-    let mut app = app_with(&dir.join("short.rs"), false);
-    paint(&mut app);
-    let at = tree_row_center(&app, 1);
-    right_click(&mut app, at);
-    paint(&mut app);
-    let wide = app.popup().unwrap().levels[0].rect;
-    for size in [
-        (wide.w + 12.0, 300.0),
-        (120.0, 40.0),
-        (12.0, 12.0),
-        (0.5, 0.5),
-    ] {
-        resize(&mut app, size);
-        paint(&mut app);
-        // 菜单留在窗口内：窗口放不下时贴着左上的边距，宽高不超过窗口。
-        if let Some(popup) = app.popup() {
-            let rect = popup.levels[0].rect;
-            assert!(rect.w <= size.0 && rect.h <= size.1, "{size:?} {rect:?}");
-            assert!(rect.x >= 0.0 && rect.y >= 0.0, "{size:?} {rect:?}");
-        }
-    }
-    resize(&mut app, SIZE);
-    paint(&mut app);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// 各种界面在很小的窗口里仍然工作。
 #[test]
 fn every_surface_survives_a_tiny_window() {

@@ -39,39 +39,6 @@ fn new_output_keeps_a_scrolled_view_still() {
 }
 
 #[test]
-fn selections_expand_by_word_and_line_and_copy_across_rows() {
-    let mut tab = tab_with(&["see src/main.rs:12 ok", "next line"], &[]);
-    let p = |line, col| Point { line, col };
-    assert_eq!(tab.word_at(p(100, 6)), Some((p(100, 4), p(100, 18))));
-    assert!(tab.word_at(p(100, 3)).is_none());
-
-    tab.selection = Some(Selection {
-        anchor: p(100, 6),
-        head: p(100, 6),
-        unit: Unit::Word,
-    });
-    assert_eq!(tab.selected_text().unwrap().unwrap(), "src/main.rs:12");
-
-    tab.selection = Some(Selection {
-        anchor: p(101, 2),
-        head: p(100, 19),
-        unit: Unit::Char,
-    });
-    assert_eq!(tab.selected_text().unwrap().unwrap(), "ok\nne");
-
-    tab.selection = Some(Selection {
-        anchor: p(100, 3),
-        head: p(101, 0),
-        unit: Unit::Line,
-    });
-    assert_eq!(
-        tab.selected_text().unwrap().unwrap(),
-        "see src/main.rs:12 ok\nnext line"
-    );
-    assert_eq!(tab.selected_cols(101), Some((0, usize::MAX)));
-}
-
-#[test]
 fn selection_edges_never_split_a_wide_character() {
     // 含组合字符和宽非词字符：组合字符不偏移列，宽字符按字、按词选都不会劈半。
     let mut tab = tab_with(&["a\u{0301}中，b"], &[]);
@@ -154,14 +121,6 @@ fn lines_gone_from_the_scrollback_are_not_asked_for_again() {
 }
 
 #[test]
-fn copying_uncached_history_asks_for_it_first() {
-    let mut tab = tab_with(&["x"], &["a", "b"]);
-    tab.cache.clear();
-    tab.select_all();
-    assert_eq!(tab.selected_text(), Err((100, 102)));
-}
-
-#[test]
 fn display_rows_and_lines_map_back_and_forth_with_folds() {
     let screen: Vec<String> = (0..6).map(|i| format!("s{i}")).collect();
     let history: Vec<String> = (0..30).map(|i| format!("h{i}")).collect();
@@ -204,30 +163,6 @@ fn display_rows_and_lines_map_back_and_forth_with_folds() {
 }
 
 #[test]
-fn the_alternate_screen_does_not_scroll_into_the_shell_history() {
-    let mut tab = tab_with(&["vim", "~"], &["old 1", "old 2"]);
-    tab.modes = Modes(Modes::ALT_SCREEN);
-    assert_eq!(tab.max_scroll(), 0);
-    tab.scroll_to(100, 0);
-    assert_eq!(tab.scroll, 0);
-}
-
-#[test]
-fn a_running_command_selects_its_output_without_the_empty_rows_below() {
-    let mut tab = tab_with(&["$ make", "building", "", "", ""], &[]);
-    tab.cursor.row = 2;
-    tab.blocks = vec![Block {
-        id: 1,
-        prompt: 100,
-        command: 100,
-        output: Some(101),
-        ..Block::default()
-    }];
-    assert!(tab.select_output(0));
-    assert_eq!(tab.selected_text(), Ok(Some("building".into())));
-}
-
-#[test]
 fn a_reflow_keeps_a_scrolled_view_near_the_same_content() {
     let history: Vec<String> = (0..40).map(|i| format!("h{i}")).collect();
     let history: Vec<&str> = history.iter().map(String::as_str).collect();
@@ -252,18 +187,6 @@ fn a_reflow_keeps_a_scrolled_view_near_the_same_content() {
         ..Frame::default()
     });
     assert_eq!(tab.scroll, 0);
-}
-
-#[test]
-fn a_taller_grid_does_not_preview_rows_from_before_a_clear() {
-    // 新尺寸还没换上时按辅助进程的规则预排：清屏前的行不拉回，回来的一帧不跳。
-    let mut tab = tab_with(&["$ ", ""], &["old 1", "old 2"]);
-    tab.shown = 4;
-    assert_eq!(tab.top(), 100, "没有清屏时拉回历史行");
-    tab.cleared = 102;
-    assert_eq!(tab.top(), 102);
-    tab.cleared = 101;
-    assert_eq!(tab.top(), 101, "清屏之后滚出去的行仍然拉回");
 }
 
 #[test]

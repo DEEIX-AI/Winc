@@ -24,12 +24,19 @@ use winc_i18n::t;
 
 use super::log::{display_at, local_text, short};
 use super::unusable;
+use crate::app::git::merge::{MergePanes, MergeTarget, PanesKind};
 use crate::app::{App, Hover, NoticeKind, UserEvent};
 
 /// 逐行追溯一栏的宽度（逻辑像素）。
 ///
-/// 取自调参：可容纳 7 位提交号以及常见长度的作者名和日期。
+/// 取自调参：可容纳日期和常见长度的作者名。
 pub(crate) const BLAME_W: f32 = 176.0;
+
+/// 三栏审阅里追溯一栏的宽度（逻辑像素），三栏相同。
+///
+/// 每栏只有编辑区的三分之一宽，用编辑区平时的 [`BLAME_W`] 会把正文挤没；取固定值，排布时
+/// 不依赖上一帧的栏宽。
+pub(crate) const REVIEW_BLAME_W: f32 = 150.0;
 
 /// 停止输入后重新运行 `git blame` 的等待时长。
 ///
@@ -100,6 +107,7 @@ pub(crate) struct BlameState {
     /// 按完整提交号缓存的完整提交说明，供当前行追溯的悬停提示使用。
     messages: HashMap<String, BlameMessage>,
     message_results: (Sender<BlameMessageLoaded>, Receiver<BlameMessageLoaded>),
+    previews: PreviewCache,
 }
 
 impl Default for BlameState {
@@ -112,6 +120,7 @@ impl Default for BlameState {
             results: channel(),
             messages: HashMap::new(),
             message_results: channel(),
+            previews: PreviewCache::default(),
         }
     }
 }
@@ -151,17 +160,54 @@ impl BlameState {
         self.computing.clear();
         self.due.clear();
         self.messages.clear();
+        self.previews.clear();
     }
 }
 
 impl App {
+    /// 文档 `id` 正以三栏审阅合并提交时返回三栏；放不下三栏、显示两栏差异时为 `None`。
+    pub(in crate::app) fn review_panes(
+        &self,
+        id: DocumentId,
+    ) -> Option<&crate::app::git::merge::MergePanes> {
+        let shown = self.editor.document(id).is_some_and(|d| d.diff.is_none());
+        (self.git.merge.panes.as_ref())
+            .filter(|p| shown && p.doc == id && p.kind == PanesKind::Review)
+    }
+
+    /// 三栏中第 `part` 栏（左 0、结果 1、右 2）逐行追溯的键。
+    ///
+    /// 结果的追溯与普通文档共用 [`BlameKey::Doc`]，两侧与并排差异共用 [`BlameKey::Side`]：
+    /// 只按来源和开关区分，缓存、翻译、重算都沿用原来的逻辑。
+    pub(in crate::app) fn merge_blame_key(id: DocumentId, part: usize) -> BlameKey {
+        match part {
+            1 => BlameKey::Doc(id),
+            _ => BlameKey::Side(id, part / 2),
+        }
+    }
+
+    /// 文档 `id` 是否正在显示逐行追溯一栏：普通文档看自己的开关，审阅三栏看结果一栏的开关。
+    fn doc_blame_shown(&self, id: DocumentId) -> bool {
+        match self.review_panes(id) {
+            Some(panes) => panes.blamed[1],
+            None => self.git.blame.is_on(id),
+        }
+    }
+
     /// 返回当前文档的逐行追溯一栏的宽度（逻辑像素）；未开启时为 0。
     ///
-    /// 行号栏的宽度随之增加。
+    /// 行号栏的宽度随之增加。审阅三栏里结果一栏只有窗口的三分之一宽，追溯一栏用更窄的
+    /// [`REVIEW_BLAME_W`]，给正文留出位置。
     pub(crate) fn blame_width(&self) -> f32 {
-        match self.editor.active() {
-            Some(doc) if self.git.blame.is_on(doc.id) && doc.shows_text() => BLAME_W,
-            _ => 0.0,
+        let Some(doc) = self.editor.active() else {
+            return 0.0;
+        };
+        if !self.doc_blame_shown(doc.id) || !doc.shows_text() {
+            return 0.0;
+        }
+        match self.review_panes(doc.id) {
+            Some(_) => REVIEW_BLAME_W,
+            None => BLAME_W,
         }
     }
 
@@ -175,7 +221,11 @@ impl App {
     /// `key` 是否需要逐行追溯的结果：文档开着追溯一栏或用于当前行追溯，差异的一侧开着追溯。
     fn blame_wanted(&self, key: BlameKey) -> bool {
         match key {
-            BlameKey::Doc(id) => self.git.blame.is_on(id) || self.inline_blame_on(id),
+            // 审阅的结果一栏由三栏的开关决定；普通文档还可能是只为当前行追溯取结果。
+            BlameKey::Doc(id) => match self.review_panes(id) {
+                Some(panes) => panes.blamed[1],
+                None => self.git.blame.is_on(id) || self.inline_blame_on(id),
+            },
             BlameKey::Side(..) | BlameKey::Section(..) => self.blame_side(key).is_some(),
         }
     }
@@ -183,7 +233,16 @@ impl App {
     /// 差异一侧 `key` 开着追溯时它的文字、版本号和追溯来源；没有开着时为 `None`。
     fn blame_side(&self, key: BlameKey) -> Option<(&Rope, u64, &BlameSource)> {
         let (view, side) = match key {
-            BlameKey::Side(id, side) => (self.editor.document(id)?.diff.as_deref()?, side),
+            BlameKey::Side(id, side) => {
+                // 审阅三栏没有差异视图：两侧的开关记在三栏上，版本号取文档的（换文件时递增）。
+                if let Some(panes) = self.review_panes(id) {
+                    let half = panes.sides.get(side)?;
+                    let on = *panes.blamed.get(MergePanes::part_of(side))?;
+                    let source = half.blame.as_ref().filter(|_| on)?;
+                    return Some((&half.text, self.editor.document(id)?.revision, source));
+                }
+                (self.editor.document(id)?.diff.as_deref()?, side)
+            }
             BlameKey::Section(id, section, side) => (self.combined_view(id, section)?, side),
             BlameKey::Doc(_) => return None,
         };
@@ -224,6 +283,11 @@ impl App {
             self.toggle_diff_blame();
             return;
         }
+        // 三栏审阅：开关结果一栏，它说明每一行来自哪个父提交；两侧在各自的右键菜单中开关。
+        if self.review_panes(id).is_some() {
+            self.toggle_merge_blame(1);
+            return;
+        }
         if self.git.blame.on.remove(&id) {
             self.git.blame.drop_key(BlameKey::Doc(id));
             self.relayout();
@@ -238,6 +302,64 @@ impl App {
         self.relayout();
         self.update_blame(id);
         self.request_redraw();
+    }
+
+    /// 切换三栏审阅第 `part` 栏（左 0、结果 1、右 2）的逐行追溯。
+    pub(in crate::app) fn toggle_merge_blame(&mut self, part: usize) {
+        let Some(id) = self.editor.active().map(|d| d.id) else {
+            return;
+        };
+        let Some(panes) = self.git.merge.panes.as_mut().filter(|p| p.doc == id) else {
+            return;
+        };
+        let Some(slot) = panes.blamed.get_mut(part) else {
+            return;
+        };
+        let on = !*slot;
+        *slot = on;
+        self.update_merge_blame(id, part, on);
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 按开关收起或开始计算三栏审阅第 `part` 栏的逐行追溯。
+    fn update_merge_blame(&mut self, id: DocumentId, part: usize, on: bool) {
+        let key = Self::merge_blame_key(id, part);
+        if !on {
+            self.git.blame.drop_key(key);
+        }
+        self.update_blame_of(key);
+    }
+
+    /// 返回三栏审阅第 `part` 栏（左 0、结果 1、右 2）第 `line` 行的提交。
+    pub(crate) fn merge_blame_commit(&self, part: usize, line: usize) -> Option<BlameCommit> {
+        let id = self.editor.active()?.id;
+        let blame = self.blame_of_key(Self::merge_blame_key(id, part))?;
+        let index = *blame.lines.get(line)?;
+        blame.commits.get(index as usize).cloned()
+    }
+
+    /// 悬停在三栏审阅两侧的追溯一栏第 `line` 行时的提示：锚点矩形与提交说明。
+    pub(crate) fn merge_blame_tip(&self, part: usize, line: usize) -> Option<(Rect, String)> {
+        let target = MergeTarget::BlameCell(part, line);
+        let rect = (self.hits.merge.iter()).find(|(_, t)| *t == target)?.0;
+        let commit = self.merge_blame_commit(part, line)?;
+        Some((rect, blame_label(&commit)))
+    }
+
+    /// 点击三栏审阅两侧的追溯一栏第 `line` 行：在日志里选中对应的提交。
+    pub(in crate::app) fn click_merge_blame(&mut self, part: usize, line: usize) {
+        let Some(commit) = self.merge_blame_commit(part, line) else {
+            return;
+        };
+        let root = self.merge_review_root();
+        self.show_blamed_commit(&commit, root);
+    }
+
+    /// 审阅三栏所在仓库的根目录。
+    fn merge_review_root(&self) -> Option<PathBuf> {
+        let id = self.editor.active()?.id;
+        (self.review_panes(id)?.review.as_ref()).map(|source| source.root.clone())
     }
 
     /// 返回文档 `id` 所在的仓库与文件路径；不是仓库中的文本文件时返回 `None`。
@@ -362,6 +484,14 @@ impl App {
     fn blame_source(&self, key: BlameKey) -> Option<BlameSource> {
         match key {
             BlameKey::Doc(id) => {
+                // 审阅的结果一栏按合并提交追溯，不按工作区里的文件。
+                if let Some(source) = self.review_panes(id).and_then(|p| p.review.as_ref()) {
+                    return Some(BlameSource {
+                        root: source.root.clone(),
+                        path: source.path.clone(),
+                        rev: Some(source.rev.clone()),
+                    });
+                }
                 let (root, path) = self.blame_path(id)?;
                 Some(BlameSource {
                     root,
@@ -452,9 +582,11 @@ impl App {
             };
             self.git.blame.messages.insert(loaded.oid, state);
         }
-        // 悬停期间追溯结果更新或缓存被清空时，补读悬停中的提交的完整说明。
+        self.git.blame.previews.poll();
+        // 悬停期间追溯结果更新时，补读悬停中的提交说明和差异。
         if let Hover::InlineBlame(line) = self.pointer.hover {
             self.request_inline_blame_message(line);
+            self.request_inline_blame_preview(Instant::now());
         }
         self.request_redraw();
     }
@@ -514,7 +646,8 @@ impl App {
         };
         let root = (self.editor.active())
             .and_then(|doc| self.blame_path(doc.id))
-            .map(|(root, _)| root);
+            .map(|(root, _)| root)
+            .or_else(|| self.merge_review_root());
         self.show_blamed_commit(&commit, root);
     }
 
@@ -528,7 +661,11 @@ impl App {
         if self.git.blame.messages.contains_key(&commit.oid) {
             return;
         }
-        let Some((root, _)) = self.editor.active().and_then(|doc| self.blame_path(doc.id)) else {
+        let Some(root) = (self.editor.active())
+            .and_then(|doc| self.blame_path(doc.id))
+            .map(|(root, _)| root)
+            .or_else(|| self.merge_review_root())
+        else {
             return;
         };
         if self.git.blame.messages.len() >= MESSAGE_CACHE {
@@ -651,17 +788,33 @@ fn shifted(blame: &Blame, old: &Rope, new: &Rope) -> Blame {
             commits.len() - 1
         }
     } as u32;
-    let row = |line: usize| blame.lines.get(line).copied().unwrap_or(uncommitted);
-    let lines = (0..head)
+    let row = |line: usize| {
+        let commit = blame.lines.get(line).copied().unwrap_or(uncommitted);
+        let origin = blame.origins.get(line).copied().unwrap_or_default();
+        (commit, origin)
+    };
+    let (lines, origins) = (0..head)
         .map(row)
-        .chain(std::iter::repeat_n(uncommitted, new_n - head - tail))
+        .chain(std::iter::repeat_n(
+            (uncommitted, Default::default()),
+            new_n - head - tail,
+        ))
         .chain((old_n - tail..old_n).map(row))
         .take((blame.lines.len() + new_n).saturating_sub(old_n))
-        .collect();
-    Blame { commits, lines }
+        .unzip();
+    Blame {
+        commits,
+        lines,
+        origins,
+        files: blame.files.clone(),
+    }
 }
 
 mod diff;
+mod preview;
+
+pub(crate) use preview::BlameCardHit;
+use preview::PreviewCache;
 
 #[cfg(test)]
 mod tests;

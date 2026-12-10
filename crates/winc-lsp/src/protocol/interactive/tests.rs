@@ -58,56 +58,61 @@ fn semantic_tokens_use_compact_full_and_delta_payloads() {
     assert!(semantic(Value::parse(r#"{"data":[0,3]}"#).unwrap()).is_none());
 }
 
-/// 代码操作保留类别、优先标志和不可用原因；没有修改与命令时保留原文以供延迟解析。
+/// 内联提示按服务器声明启用；字符串标签与分段标签都可解码，类别、间隔、说明、修改与位置
+/// 保留，带 `data` 的提示保留原文供获取详情，空标签的提示略过。
 #[test]
-fn code_actions_keep_kind_preference_and_disabled_reason() {
-    let value = Value::parse(concat!(
-        r#"[{"title":"Import","kind":"quickfix","isPreferred":true,"edit":{"changes":{}}},"#,
-        r#"{"title":"Extract","kind":"refactor.extract","disabled":{"reason":"Select an expression"}},"#,
-        r#"{"title":"Plain","command":{"command":"x","title":"Plain"}}]"#,
-    ))
-    .unwrap();
-    let actions = code_actions(value).unwrap();
-    assert_eq!(actions[0].kind.as_deref(), Some("quickfix"));
-    assert!(actions[0].preferred && actions[0].disabled.is_none());
-    assert_eq!(actions[1].kind.as_deref(), Some("refactor.extract"));
-    assert_eq!(actions[1].disabled.as_deref(), Some("Select an expression"));
-    assert!(actions[1].needs_resolve());
-    assert_eq!(actions[2].kind, None);
-    assert!(!actions[2].preferred);
-}
-
-/// 文档高亮按服务器声明启用，应答只保留各处范围，空值表示没有出现。
-#[test]
-fn document_highlights_follow_the_capability_and_keep_ranges() {
-    let at = Position {
-        line: 0,
-        character: 0,
-    };
-    let caps = Value::parse(r#"{"documentHighlightProvider":true}"#).unwrap();
-    let provider = |name: &str| caps.field(name).is_some_and(Value::is_true);
-    assert!(options(caps, provider).highlights);
-    assert!(InteractiveRequest::Highlights(at).supported(&options(caps, provider)));
-    let none = Value::parse("{}").unwrap();
-    let options = options(none, |name| none.field(name).is_some());
-    assert!(!options.highlights);
-    assert!(!InteractiveRequest::Highlights(at).supported(&options));
+fn inlay_hints_decode_labels_kinds_and_resolve_data() {
+    let caps = Value::parse(r#"{"inlayHintProvider":{"resolveProvider":true}}"#).unwrap();
+    let provider = |name: &str| caps.field(name).is_some();
+    assert_eq!(options(caps, provider).inlay_hints, Some(true));
+    let caps = Value::parse(r#"{"inlayHintProvider":true}"#).unwrap();
+    assert_eq!(
+        options(caps, |name| caps.field(name).is_some()).inlay_hints,
+        Some(false)
+    );
 
     let value = Value::parse(concat!(
-        r#"[{"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":7}},"kind":3},"#,
-        r#"{"range":{"start":{"line":2,"character":1},"end":{"line":2,"character":5}}}]"#,
+        r#"[{"position":{"line":0,"character":5},"label":": i32","kind":1,"paddingLeft":true,"#,
+        r#""textEdits":[{"range":{"start":{"line":0,"character":5},"end":{"line":0,"character":5}},"newText":": i32"}]},"#,
+        r#"{"position":{"line":1,"character":4},"label":[{"value":"count"},{"value":":","tooltip":"name"},"#,
+        r#"{"value":"Vec","location":{"uri":"file:///v.rs","range":{"start":{"line":3,"character":0},"end":{"line":3,"character":3}}}}],"#,
+        r#""kind":2,"paddingRight":true,"tooltip":{"kind":"markdown","value":"**doc**"},"data":7},"#,
+        r#"{"position":{"line":2,"character":0},"label":""}]"#,
     ))
     .unwrap();
-    let ranges = match interactive_response(value, InteractiveKind::Highlights) {
-        Some(InteractiveResponse::Highlights(ranges)) => ranges,
-        other => panic!("{other:?}"),
+    let Some(InteractiveResponse::InlayHints(hints)) =
+        interactive_response(value, InteractiveKind::InlayHints)
+    else {
+        panic!("expected inlay hints");
     };
-    assert_eq!(ranges.len(), 2);
-    assert_eq!((ranges[0].start.character, ranges[0].end.character), (3, 7));
-    assert_eq!(ranges[1].start.line, 2);
-    let empty = Value::parse("null").unwrap();
+    assert_eq!(hints.len(), 2);
+    let (ty, param) = (&hints[0], &hints[1]);
+    assert_eq!(
+        (ty.text(), ty.kind, ty.padding_left),
+        (": i32".into(), Some(InlayKind::Type), true)
+    );
+    assert_eq!(ty.text_edits[0].new_text, ": i32");
+    assert!(!ty.resolvable());
+    assert_eq!(param.text(), "count:Vec");
+    assert_eq!(
+        (param.kind, param.padding_right),
+        (Some(InlayKind::Parameter), true)
+    );
+    assert_eq!(
+        param.label[1].tooltip.as_ref().map(|t| t.value.as_str()),
+        Some("name")
+    );
+    assert_eq!(
+        param.label[2].location.as_ref().map(|l| l.uri.as_str()),
+        Some("file:///v.rs")
+    );
+    assert_eq!(
+        param.tooltip.as_ref().map(|t| t.value.as_str()),
+        Some("**doc**")
+    );
+    assert!(param.resolvable());
     assert!(matches!(
-        interactive_response(empty, InteractiveKind::Highlights),
-        Some(InteractiveResponse::Highlights(ranges)) if ranges.is_empty()
+        interactive_response(Value::parse("null").unwrap(), InteractiveKind::InlayHints),
+        Some(InteractiveResponse::InlayHints(hints)) if hints.is_empty()
     ));
 }

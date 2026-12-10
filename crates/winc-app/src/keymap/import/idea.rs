@@ -90,16 +90,16 @@ pub(super) fn read(dir: &Path, os: Os) -> Result<Imported, String> {
     })
 }
 
-/// 返回内置方案 `name` 对应的键位方案：IDEA 的默认方案为 [`Preset::Idea`]，VS Code 方案为
-/// [`Preset::VsCode`]，其他内置方案为 `Some(None)`；不是内置方案时返回 `None`。
+/// 返回内置方案 `name` 对应的键位方案：IDEA 的默认方案为 [`Preset::Idea`]，VS Code、Eclipse
+/// 方案为 [`Preset::VsCode`]、[`Preset::Eclipse`]，其他内置方案为 `Some(None)`；不是内置方案
+/// 时返回 `None`。
 fn builtin(name: &str) -> Option<Option<Preset>> {
     match name {
         "$default" | "Mac OS X 10.5+" | "Mac OS X" | "Default for XWin" | "Default for GNOME"
         | "Default for KDE" => Some(Some(Preset::Idea)),
         "VSCode" | "VSCode OSX" => Some(Some(Preset::VsCode)),
-        "Eclipse"
-        | "Eclipse (Mac OS X)"
-        | "Emacs"
+        "Eclipse" | "Eclipse (Mac OS X)" => Some(Some(Preset::Eclipse)),
+        "Emacs"
         | "NetBeans 6.5"
         | "Sublime Text"
         | "Sublime Text (Mac OS X)"
@@ -194,6 +194,13 @@ fn parse_keymap(text: &str) -> Option<(String, Keymap)> {
                     shortcuts.push((first.into_owned(), second.map(|s| s.into_owned())));
                 }
             }
+            // 鼠标快捷键（如 `ctrl button2`）与按键同样写在一段里，见 [`key_code`]。
+            "mouse-shortcut" => {
+                let keystroke = attribute(attributes, "keystroke");
+                if let (Some((_, shortcuts)), Some(keystroke)) = (actions.last_mut(), keystroke) {
+                    shortcuts.push((keystroke.into_owned(), None));
+                }
+            }
             _ => {}
         }
     }
@@ -268,6 +275,10 @@ fn key_code(name: &str) -> Option<KeyCode> {
         "MULTIPLY" => KeyCode::Numpad('*'),
         "DIVIDE" => KeyCode::Numpad('/'),
         "DECIMAL" => KeyCode::Numpad('.'),
+        // 鼠标的中键和两个侧键；左键、右键和双击各有固定的用途，不导入。
+        "button2" => KeyCode::MouseMiddle,
+        "button4" => KeyCode::MouseBack,
+        "button5" => KeyCode::MouseForward,
         _ => return None,
     })
 }

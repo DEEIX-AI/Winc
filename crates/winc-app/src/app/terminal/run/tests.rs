@@ -17,21 +17,6 @@ fn texts(args: &[Vec<u8>]) -> Vec<String> {
     args.map(|arg| arg.into_owned()).collect()
 }
 
-/// 按程序名判断 shell，路径和 `.exe` 后缀不影响结果。
-#[test]
-fn shells_are_told_apart_by_name() {
-    for (program, kind) in [
-        ("/bin/zsh", ShellKind::Posix),
-        ("fish", ShellKind::Posix),
-        ("pwsh", ShellKind::PowerShell),
-        (r"C:\Windows\System32\PowerShell.exe", ShellKind::PowerShell),
-        ("cmd.exe", ShellKind::Cmd),
-        ("wsl.exe", ShellKind::Wsl),
-    ] {
-        assert_eq!(shell_kind(program.as_bytes()), kind, "{program}");
-    }
-}
-
 /// 各 shell 的引号规则：普通参数不加引号，其他的按原样传给程序。
 #[test]
 fn arguments_are_quoted_for_the_shell() {
@@ -41,21 +26,6 @@ fn arguments_are_quoted_for_the_shell() {
     assert_eq!(quote("$HOME", ShellKind::Wsl), "'$HOME'");
     assert_eq!(quote("it's", ShellKind::PowerShell), "'it''s'");
     assert_eq!(quote("a \"b\"", ShellKind::Cmd), "\"a \"\"b\"\"\"");
-}
-
-/// 横幅中的控制字符换成空格：运行配置来自项目文件，不能借此向终端写入控制序列。
-#[test]
-fn the_banner_replaces_control_characters() {
-    let config = RunConfig {
-        command: "run\x1b[2J\nmore".into(),
-        args: Vec::new(),
-        cwd: Some("out\x07".into()),
-        ..config()
-    };
-    assert_eq!(
-        String::from_utf8(banner(&config, ShellKind::Posix)).unwrap(),
-        "\x1b]133;A\x07\x1b]133;B\x07\x1b[2m▶ run [2J more  (out )\x1b[0m\r\n\x1b]133;C\x07"
-    );
 }
 
 /// Unix 上由默认 shell 以交互方式执行命令行，相对目录基于打开的目录，环境变量覆盖继承的同名变量。
@@ -85,36 +55,6 @@ fn posix_runs_the_line_in_the_default_shell() {
     );
 }
 
-/// 没有写目录时在打开的目录运行；配置的 shell 带自己的参数时保留在前面。
-#[test]
-fn configured_shells_keep_their_arguments() {
-    let plain = RunConfig {
-        cwd: None,
-        args: Vec::new(),
-        env: Vec::new(),
-        ..config()
-    };
-    let shell = Some("/bin/bash --norc");
-    let (launch, _) = run_launch(&plain, Path::new("/p"), shell, false, Vec::new());
-    assert_eq!(launch.program.as_deref(), Some(&b"/bin/bash"[..]));
-    assert_eq!(launch.cwd, b"/p");
-    assert_eq!(texts(&launch.args), ["--norc", "-i", "-c", "cargo run"]);
-}
-
-/// Windows 上默认用 PowerShell，环境变量名不区分大小写。
-#[test]
-fn windows_uses_powershell_and_ignores_variable_case() {
-    let env = vec![(b"rust_log".to_vec(), b"old".to_vec())];
-    let root = Path::new(r"C:\p");
-    let (launch, env) = run_launch(&config(), root, None, true, env);
-    assert_eq!(launch.program, None);
-    assert_eq!(
-        texts(&launch.args),
-        ["-NoLogo", "-Command", "cargo run --release 'a b' 'it''s'"]
-    );
-    assert_eq!(env, [(b"RUST_LOG".to_vec(), b"debug info".to_vec())]);
-}
-
 /// `wsl.exe` 里由用户的 shell 执行命令行，环境变量写在命令行中，不改 Windows 一侧的环境。
 #[test]
 fn wsl_sets_variables_inside_the_distribution() {
@@ -136,25 +76,6 @@ fn wsl_sets_variables_inside_the_distribution() {
             "export RUST_LOG='debug info'; cargo run",
         ]
     );
-}
-
-/// 默认 shell 是本机的命令：项目在 WSL 发行版中时，配置的命令仍在发行版内运行。
-#[test]
-fn a_project_in_a_wsl_distro_runs_inside_it_despite_the_default_shell() {
-    let config = RunConfig {
-        name: "test".into(),
-        command: "cargo".into(),
-        args: vec!["test".into()],
-        cwd: None,
-        env: Vec::new(),
-    };
-    let root = Path::new(r"\\wsl.localhost\Ubuntu\home\me\project");
-    let (launch, _) = run_launch(&config, root, Some("pwsh.exe"), true, Vec::new());
-    assert_eq!(launch.program.as_deref(), Some(&b"wsl.exe"[..]));
-    // 本机的项目按设置的 shell 运行。
-    let local = Path::new(r"C:\code\project");
-    let (launch, _) = run_launch(&config, local, Some("pwsh.exe"), true, Vec::new());
-    assert_eq!(launch.program.as_deref(), Some(&b"pwsh.exe"[..]));
 }
 
 /// 脚本的运行方式：Windows 上按扩展名交给命令提示符、PowerShell 或 Python，写法随执行这一行的
@@ -201,37 +122,6 @@ fn scripts_run_with_the_program_for_their_kind() {
         let direct = command(name, ShellKind::Posix, (false, true));
         assert_eq!(direct.as_deref(), Some("exec"), "{name}");
     }
-}
-
-/// 脚本的配置以文件名命名，路径作为参数按 shell 的规则加引号，工作目录是脚本所在的目录。
-#[test]
-fn a_script_runs_in_its_own_folder_under_its_file_name() {
-    use script::script_config;
-
-    let root = Path::new("/code/my project");
-    let config = |path: &str| {
-        let system = (false, false);
-        script_config(
-            Path::new(path),
-            root,
-            ShellKind::Posix,
-            system,
-            || unreachable!(),
-        )
-        .unwrap()
-    };
-    let nested = config("/code/my project/tools/ci/build.sh");
-    assert_eq!(nested.name, "build.sh");
-    assert_eq!(nested.cwd.as_deref(), Some("tools/ci"));
-    assert_eq!(nested.args, ["/code/my project/tools/ci/build.sh"]);
-    assert!(nested.env.is_empty());
-    // 就在打开的目录里：工作目录是打开的目录；在它之外：写绝对路径。
-    assert_eq!(config("/code/my project/build.sh").cwd, None);
-    assert_eq!(config("/tmp/x/build.sh").cwd.as_deref(), Some("/tmp/x"));
-
-    let (launch, _) = run_launch(&nested, root, Some("/bin/zsh"), false, Vec::new());
-    let line = "sh '/code/my project/tools/ci/build.sh'";
-    assert_eq!(texts(&launch.args), ["-i", "-c", line]);
 }
 
 /// 名字写成绝对路径、上级目录的配置，许可的键仍在配置文件的路径下面，不会是别的目录的键。

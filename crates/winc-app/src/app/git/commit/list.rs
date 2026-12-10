@@ -44,6 +44,18 @@ impl App {
         )
     }
 
+    /// 返回改动列表第 `row` 行的目录或文件相对仓库根目录的路径；组标题返回 `None`。
+    pub(crate) fn commit_row_path(&self, row: usize) -> Option<String> {
+        let root = self.git.root.as_deref()?;
+        let path = match self.commit_rows().get(row)? {
+            CommitRow::Dir { dir, .. } => return Some(dir.to_string_lossy().into_owned()),
+            CommitRow::File { index, .. } => &self.git.status.as_ref()?.entries.get(*index)?.path,
+            CommitRow::Group(_) => return None,
+        };
+        winc_backend::relative_lossy(path, root)
+            .or_else(|| Some(path.to_string_lossy().into_owned()))
+    }
+
     /// 返回改动列表缓存所用的仓库状态和布局版本。
     pub(crate) fn commit_rows_version(&self) -> (u64, u64) {
         (self.git.generation, self.git.commit.layout)
@@ -85,8 +97,20 @@ impl App {
 
     /// 只选中 `path`（清掉多选），在预览标签里打开它的差异；列表滚到让它露出来。
     pub(in crate::app::git) fn select_commit_file(&mut self, path: PathBuf) {
+        self.select_commit_file_in(path, None);
+    }
+
+    /// 同 [`Self::select_commit_file`]，选中 `group` 里的那一行；只暂存了一部分的文件有两行，
+    /// 打开的是这一行对应的差异。`group` 为 `None` 时沿用选区里记下的组。
+    pub(in crate::app::git) fn select_commit_file_in(
+        &mut self,
+        path: PathBuf,
+        group: Option<CommitGroup>,
+    ) {
+        // 换了文件，之前用按钮切换到的记录不再适用。
+        self.git.stepped = None;
         self.git.commit.other_selected = None;
-        let group = self.commit_preferred_group(&path);
+        let group = group.or_else(|| self.commit_preferred_group(&path));
         self.git.commit.cursor = group.map(|g| (path.clone(), g));
         self.git.commit.marked.clear();
         self.git.commit.anchor = Some(path.clone());
@@ -209,6 +233,23 @@ impl App {
             .iter()
             .filter_map(|r| match r {
                 CommitRow::File { index, .. } => Some(status.entries[*index].path.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// 列表里看得见的文件和各自所在的组，按显示顺序；暂存区视图中只暂存了一部分的文件在两组各
+    /// 有一行。
+    pub(crate) fn commit_file_rows(&self) -> Vec<(PathBuf, Option<CommitGroup>)> {
+        let Some(status) = self.git.status.as_ref() else {
+            return Vec::new();
+        };
+        let rows = self.commit_rows();
+        (rows.iter().enumerate())
+            .filter_map(|(row, r)| match r {
+                CommitRow::File { index, .. } => {
+                    Some((status.entries[*index].path.clone(), rows.group_of(row)))
+                }
                 _ => None,
             })
             .collect()
@@ -498,15 +539,26 @@ impl App {
         // 动画期间按行数较多的状态画：展开时画展开后的行，收起时画收起前的行（收回的行还在）。
         self.git.commit.fold_motion = None;
         let rows = if expanding { after } else { before };
+        let version = self.commit_rows_version();
         self.git.commit.motion = self
             .clock(crate::app::animation::TREE_ANIMATION)
             .map(|clock| CommitMotion {
                 rows,
+                version,
                 parent,
                 count,
                 expanding,
                 clock,
             });
+    }
+
+    /// 仓库状态或列表排列换过之后丢弃展开、收起的动画：它记录的行不能再按新的状态绘制。
+    pub(crate) fn drop_outdated_commit_motion(&mut self) {
+        let version = self.commit_rows_version();
+        let motion = &mut self.git.commit.motion;
+        if motion.as_ref().is_some_and(|m| m.version != version) {
+            *motion = None;
+        }
     }
 
     /// 最多固定几层：[`STICKY_MAX`]，也不超过列表高度的四成。
@@ -636,7 +688,7 @@ impl App {
                     .and_then(|doc| doc.diff.as_deref())
                     .is_some_and(|view| view.repo_path.as_deref() == Some(current.as_path()));
                 if shown {
-                    self.focus = Focus::Editor;
+                    self.set_focus(Focus::Editor);
                 } else {
                     self.select_commit_file(current);
                 }
@@ -649,7 +701,7 @@ impl App {
                     self.open_path(path);
                 }
                 if !files.is_empty() {
-                    self.focus = Focus::Editor;
+                    self.set_focus(Focus::Editor);
                 }
             }
             _ => self.confirm_commit_rollback(paths),
@@ -787,12 +839,12 @@ impl App {
                     && self.may_be_file(&path)
                 {
                     self.open_path(&path);
-                    self.focus = Focus::Editor;
+                    self.set_focus(Focus::Editor);
                 }
             }
             // 没有提交卡片（没有更改）时提交信息不在屏幕上，焦点留在列表里。
             Key::Named(NamedKey::Tab) if self.commit_compose_shown() => {
-                self.focus = Focus::CommitMessage;
+                self.set_focus(Focus::CommitMessage);
             }
             Key::Named(NamedKey::Escape) if self.commit_multi_selected() => {
                 if let Some(path) = self.git.commit.selected.clone() {
@@ -800,7 +852,7 @@ impl App {
                 }
             }
             Key::Named(NamedKey::Escape) if self.editor.active.is_some() => {
-                self.focus = Focus::Editor;
+                self.set_focus(Focus::Editor);
             }
             _ => {}
         }

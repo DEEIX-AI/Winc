@@ -9,11 +9,14 @@ use crate::app::lsp::card::{DiagnosticCard, EntryKey, EntryLayout, EntryLine};
 use crate::app::lsp::hover::{HoverLine, TipLayout};
 use crate::app::lsp::tip::{TipCard, TipHit, TipSection, TipSource};
 use crate::keymap::Action;
-use crate::view::popover::{EDGE, FOOTER_PAD, PAD_X, RULE_GAP, pad_y, rule_y, text_box};
+use crate::theme::{BUTTON_GAP, BUTTON_SMALL};
+use crate::view::popover::{
+    EDGE, FOOTER_PAD, LINE_CENTER, PAD_X, RULE_GAP, pad_y, rule_y, text_box,
+};
 use crate::view::popup_menu::{ROW, ROW_INSET, SEPARATOR_INSET, band_ink};
 use crate::view::tooltip::{
-    TIP_LINE, draw_tip_rows, draw_tip_selection, language_anchor, language_rect, tip_font,
-    tip_layout, tip_span,
+    TIP_LINE, draw_tip_rows, draw_tip_selection, hover_above, language_anchor, language_rect,
+    tip_font, tip_layout, tip_span,
 };
 
 /// 来源与编号一行的高度（逻辑像素，18）：小号字，与悬停说明的行高 [`TIP_LINE`] 相同。
@@ -26,8 +29,9 @@ const ENTRY_GAP: f32 = 4.0;
 
 /// 绘制挂在 `card.at` 处的诊断卡片，返回卡片的位置和命中范围；位置不在屏幕上时不绘制。
 ///
-/// 位置、宽度上限、圆角和阴影与悬停说明相同（见 `tooltip::language_rect`）。`hover` 为合并
-/// 显示的名字说明，`fix` 为是否有可用的快速修复，`tip` 为卡片的种类，`opacity` 为不透明度。
+/// 位置、宽度上限、圆角和阴影与悬停说明相同（见 `tooltip::language_rect`），开启
+/// `editor.hoverAbove` 时优先放在所在行的上方。`hover` 为合并显示的名字说明，`fix` 为是否有
+/// 可用的快速修复，`tip` 为卡片的种类，`opacity` 为不透明度。
 /// 内容高于文字区域的一半时在卡片内滚动，「快速修复」固定在底部。
 pub(super) fn draw_diagnostic_card(
     app: &App,
@@ -43,7 +47,10 @@ pub(super) fn draw_diagnostic_card(
     let max_w = TOOLTIP_MAX_WIDTH.min(app.layout.window.w - 8.0);
     let p = &*app.palette;
     let (font, small) = (Font::ui(app.fonts.ui), app.fonts.ui_small);
-    let room = (max_w - 2.0 * PAD_X - mark).max(1.0);
+    // 复制按钮位于右上角，与首行同高；说明的右侧为它留出位置，出现时不遮住文字。
+    let inset = LINE_CENTER - BUTTON_SMALL / 2.0;
+    let reserve = (inset + BUTTON_SMALL + BUTTON_GAP - PAD_X).max(0.0);
+    let room = (max_w - 2.0 * PAD_X - mark - reserve).max(1.0);
     let top_pad = pad_y(LINE_HEIGHT);
     // 有「快速修复」时末尾是一行菜单项，离卡片下边 `FOOTER_PAD`。
     let footer = if fix {
@@ -73,7 +80,7 @@ pub(super) fn draw_diagnostic_card(
             )
         })
         .filter(|layout| !layout.rows.is_empty());
-    let mut width = entries.width + mark;
+    let mut width = entries.width + mark + reserve;
     if let Some(layout) = &layout {
         width = width.max(layout.width);
     }
@@ -100,7 +107,7 @@ pub(super) fn draw_diagnostic_card(
     let bottom_pad = if fix { footer } else { pad_y(last) };
     let w = (width + 2.0 * PAD_X).min(max_w).ceil();
     let h = top_pad + view_h + bottom_pad;
-    let rect = language_rect(app, anchor, false, (w, h));
+    let rect = language_rect(app, anchor, hover_above(app), (w, h));
     let view = Rect::new(rect.x, rect.y + top_pad, rect.w, view_h);
     let fix_rect = Rect::new(rect.x, rect.bottom() - FOOTER_PAD - ROW, rect.w, ROW);
     let text_x = rect.x + PAD_X + mark;
@@ -123,6 +130,10 @@ pub(super) fn draw_diagnostic_card(
         ],
     };
     let top = view.y - app.lsp_tip_scroll(tip, stamp).min(hit.max_scroll());
+    let (mx, my) = app.mouse();
+    let button_x = rect.right() - inset - BUTTON_SMALL;
+    let button = Rect::new(button_x, rect.y + inset, BUTTON_SMALL, BUTTON_SMALL);
+    let copy = zone.contains(mx, my).then_some(button);
 
     frame.with_opacity(opacity, |frame| {
         draw_card(frame, p, rect, RADIUS_POPUP, p.popup_bg);
@@ -166,12 +177,15 @@ pub(super) fn draw_diagnostic_card(
             rule(frame, bounds, rect);
             draw_fix(app, frame, (rect, fix_rect), (label, key.as_deref()));
         }
+        if let Some(button) = copy {
+            draw_copy(app, frame, rect, button);
+        }
     });
     let card_hit = DiagnosticCardHit {
         zone,
-        #[cfg(all(test, unix))]
-        card: rect,
         fix: fix.then_some(fix_rect),
+        copy,
+        slot,
         doc: card.doc,
         at: card.at,
     };
@@ -242,6 +256,18 @@ fn draw_fix(
         let x = rect.right() - PAD_X - key_w;
         ui_text_small(frame, app, x, row, key, dim, rect);
     }
+}
+
+/// 在卡片 `rect` 的 `button` 处绘制复制按钮；内容滚动到其下时由卡片底色遮住。
+fn draw_copy(app: &App, frame: &mut Frame<'_>, rect: Rect, button: Rect) {
+    let p = &*app.palette;
+    let (mx, my) = app.mouse();
+    let hovered = button.contains(mx, my);
+    frame.rect_clipped(button, RADIUS_ROW, p.popup_bg, rect);
+    draw_button(frame, p, button, rect, hovered, false);
+    let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+    let ink = if hovered { p.text } else { p.text_muted };
+    icons::copy(frame, center, ink, rect);
 }
 
 /// 返回诊断末行字形框的下沿；`card` 为卡片，`top` 为第一行的上沿（窗口坐标）。没有诊断时
@@ -344,7 +370,7 @@ fn lay_out_entries(
     };
     for (i, entry) in card.entries.iter().enumerate() {
         let gap = if i > 0 { ENTRY_GAP } else { 0.0 };
-        let rows = add(layout, &entry.message, (font, LINE_HEIGHT, gap));
+        let rows = add(layout, entry.shown(), (font, LINE_HEIGHT, gap));
         for (j, row) in rows.into_iter().enumerate() {
             let dot = (j == 0).then_some(entry.severity);
             layout.lines.push(EntryLine::Message(row, dot));

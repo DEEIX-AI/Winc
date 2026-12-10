@@ -28,7 +28,7 @@ impl App {
         picker.open = true;
         picker.doc = self.editor.active().map(|d| d.id);
         picker.input.set_text("");
-        self.focus = Focus::Picker;
+        self.set_focus(Focus::Picker);
         self.notices.reviewed();
         self.picker_refresh();
         self.relayout();

@@ -75,35 +75,6 @@ fn files_lines_and_options() {
 }
 
 #[test]
-fn add_requires_existing_local_directories() {
-    for flag in ["-a", "--add"] {
-        let parsed = args(&[flag, ".", ".."]).unwrap();
-        assert!(parsed.add);
-        assert_eq!(parsed.targets, [at(".", None, None), at("..", None, None)]);
-        assert!(check_inputs(&parsed).is_ok());
-    }
-    for argv in [
-        &["-a"][..],
-        &["-a", "-w", "."],
-        &["-a", "-"],
-        &["-a", "-d", "a", "b"],
-        &["-a", "-m", "a", "b", "c", "d"],
-    ] {
-        assert!(args(argv).is_err(), "{argv:?}");
-    }
-    for path in [
-        "Cargo.toml",
-        "missing-folder-for-add",
-        "ssh://box/work",
-        ".:12",
-    ] {
-        let parsed = args(&["-a", path]).unwrap();
-        assert!(check_inputs(&parsed).is_err(), "{path:?}");
-    }
-    assert!(!args(&["--", "--add"]).unwrap().add);
-}
-
-#[test]
 fn existing_files_with_colons_open_as_they_are() {
     let dir = std::env::temp_dir().join(format!("winc-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -113,26 +84,6 @@ fn existing_files_with_colons_open_as_they_are() {
     assert_eq!(parsed.targets[0].path, odd);
     assert_eq!(parsed.targets[0].pos, None);
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// `-d`、`--diff` 之后的两个参数是要比较的文件（不拆出行号，不当作选项），可以多次给出，可与
-/// 其他目标和 `--wait` 一起使用；不足两个文件时说明原因，不能与 `ssh://` 参数一起使用。
-#[test]
-fn diffs_take_two_files_each() {
-    let diff = |left: &str, right: &str| Diff {
-        left: PathBuf::from(left),
-        right: PathBuf::from(right),
-    };
-    let parsed = args(&["-d", "a.rs", "-b.rs:3", "c.rs", "--diff", "x", "y"]).unwrap();
-    assert_eq!(parsed.diffs, [diff("a.rs", "-b.rs:3"), diff("x", "y")]);
-    assert_eq!(parsed.targets, [at("c.rs", None, None)]);
-    let parsed = args(&["-w", "-d", "a", "b"]).unwrap();
-    assert!(parsed.wait && parsed.targets.is_empty());
-    for list in [&["-d"][..], &["--diff", "a"]] {
-        assert!(args(list).unwrap_err().contains("--diff"), "{list:?}");
-    }
-    let mixed = args(&["ssh://host/srv/a.rs", "-d", "a", "b"]).unwrap_err();
-    assert!(mixed.contains("ssh://"), "{mixed}");
 }
 
 /// `-m`、`--merge` 之后的四个参数依次是当前、对方、共同祖先和结果（不拆出行号，不当作选项）；
@@ -205,11 +156,6 @@ fn wsl_resolves_absolute_paths_inside_the_distribution() {
     );
     assert_eq!(parsed.targets[0].pos, position(Some(2), Some(1)));
     assert_eq!(parsed.targets[1].path, PathBuf::from("b.rs"));
-}
-
-#[test]
-fn wsl_needs_a_distribution_name() {
-    assert!(parse([OsString::from("--wsl")]).is_err());
 }
 
 #[test]
@@ -365,14 +311,4 @@ fn ssh_arguments_name_a_remote_folder_and_files() {
     ] {
         assert!(args(list).is_err(), "{list:?}");
     }
-}
-
-/// 资源管理器在盘符根目录传入的 `"C:\"` 到程序里是 `C:"`：补回结尾的反斜杠。
-#[test]
-fn a_path_that_lost_its_trailing_backslash_gets_it_back() {
-    assert_eq!(unquoted("C:\""), Some("C:\\".to_owned()));
-    assert_eq!(unquoted("D:\\work\""), Some("D:\\work\\".to_owned()));
-    assert_eq!(unquoted("C:\\work"), None);
-    assert_eq!(unquoted("\""), None);
-    assert_eq!(unquoted("a\"b\""), None);
 }

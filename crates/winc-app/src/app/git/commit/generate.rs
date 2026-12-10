@@ -37,13 +37,29 @@ const MAX_FILES: usize = 64;
 /// 取自调参：每行约 80 字节，100 行约 8 KB，与补丁的篇幅相比较小。
 const STAT_FILES: usize = 100;
 
-/// 给模型的指示。
-const INSTRUCTIONS: &str = "You write the Git commit message for the changes below. Reply \
-with the message only: a subject line of at most 72 characters, then, only if the change needs \
-explaining, a blank line and a short body wrapped at 72 characters. Follow the language and \
-conventions of the recent commit subjects, such as a `type: subject` prefix; when there are \
-none, write in {language}. Say what changed and why rather than listing files. Do not use \
-Markdown, quotes or code fences.";
+/// 内置的指示。
+const INSTRUCTIONS: &str = "\
+You write the Git commit message for the changes below.
+Reply with the message only: a subject line of at most 72 characters, then, only if the change
+needs explaining, a blank line and a short body wrapped at 72 characters.
+Follow the language and conventions of the recent commit subjects, such as a `type: subject`
+prefix; when there are none, write in {language}.
+Say what changed and why rather than listing files. Do not use Markdown, quotes or code fences.";
+
+/// 内置提示词中指示之后的部分：编辑自定义提示词时，初始内容为指示加这一段。
+const CONTEXT: &str = "
+
+Branch: {branch}
+
+Recent commit subjects:
+{recent_commits}
+
+Changes to commit:
+{diff}
+";
+
+/// 自定义提示词的文件名，位于配置文件所在的目录。
+const PROMPT_FILE: &str = "commit-prompt.md";
 
 /// 生成提交信息的进度。
 #[derive(Debug, Default)]
@@ -78,6 +94,63 @@ impl App {
         self.config.git_generate_commit_message == Some(true)
     }
 
+    /// 返回自定义提示词的文件路径；没有配置目录时返回 `None`。
+    pub(crate) fn commit_prompt_path(&self) -> Option<PathBuf> {
+        let config = self.store.config_path.as_ref()?;
+        Some(config.with_file_name(PROMPT_FILE))
+    }
+
+    /// 返回自定义的提示词；没有文件、内容为空或与内置的相同时返回 `Ok(None)`。
+    #[allow(clippy::disallowed_methods, reason = "提示词文件只在本机的配置目录中")]
+    pub(crate) fn read_commit_prompt(&self) -> std::io::Result<Option<String>> {
+        let Some(path) = self.commit_prompt_path() else {
+            return Ok(None);
+        };
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                let builtin = format!("{INSTRUCTIONS}{CONTEXT}");
+                let own = !text.trim().is_empty() && text.trim() != builtin.trim();
+                Ok(own.then_some(text))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// 在编辑区打开自定义提示词；还没有文件时先写入内置的提示词。
+    #[allow(clippy::disallowed_methods, reason = "提示词文件只在本机的配置目录中")]
+    pub(crate) fn edit_commit_prompt(&mut self) {
+        let Some(path) = self.commit_prompt_path() else {
+            return;
+        };
+        if !path.exists() {
+            let made = path.parent().map_or(Ok(()), std::fs::create_dir_all);
+            let builtin = format!("{INSTRUCTIONS}{CONTEXT}");
+            if let Err(e) = made.and_then(|()| std::fs::write(&path, builtin)) {
+                let message = t!("git-generate-prompt-failed", error = e.to_string());
+                self.notify(NoticeKind::Error, message);
+                return;
+            }
+        }
+        self.close_settings();
+        self.open_path(&path);
+    }
+
+    /// 恢复内置的提示词：自定义文件移到废纸篓。
+    pub(crate) fn reset_commit_prompt(&mut self) {
+        let Some(path) = self.commit_prompt_path() else {
+            return;
+        };
+        match crate::system::move_to_trash(&path) {
+            Ok(()) => self.settings.custom_commit_prompt = false,
+            Err(e) => {
+                let message = t!("git-generate-prompt-failed", error = e.to_string());
+                self.notify(NoticeKind::Error, message);
+            }
+        }
+        self.request_redraw();
+    }
+
     /// 生成提交信息；正在生成时取消。未开启、未设置模型或未选择更改时提示原因，前两种提示附带
     /// 「打开设置」，定位到对应的设置项。
     pub(crate) fn generate_commit_message(&mut self) {
@@ -107,6 +180,18 @@ impl App {
             Some(Head::Branch(name)) => Some(name.clone()),
             _ => None,
         };
+        let template = match self.read_commit_prompt() {
+            Ok(template) => template,
+            Err(e) => {
+                let message = t!("git-generate-prompt-failed", error = e.to_string());
+                self.notify(NoticeKind::Error, message);
+                return;
+            }
+        };
+        let language = match winc_i18n::locale() {
+            winc_i18n::Locale::ZhCn => "Simplified Chinese",
+            winc_i18n::Locale::EnUs => "English",
+        };
         let generating = &mut self.git.commit.generating;
         let id = generating.next;
         generating.next += 1;
@@ -120,11 +205,13 @@ impl App {
                 let subjects = git
                     .recent_subjects(root, RECENT_SUBJECTS, &cancel)
                     .map_err(failed)?;
-                let input = prompt(branch.as_deref(), &subjects, &changes);
+                let branch = branch.as_deref();
+                let (system, input) =
+                    request(template.as_deref(), language, branch, &subjects, &changes);
                 // 以本应用的名称和版本表明客户端；`ai.headers` 中的同名请求头优先。
                 let mut curl = crate::web::curl();
                 curl.args(["--user-agent", &format!("Winc/{}", winc_version::VERSION)]);
-                let reply = ai::complete(&endpoint, &instructions(), &input, curl, &cancel);
+                let reply = ai::complete(&endpoint, &system, &input, curl, &cancel);
                 reply.map_err(|error| describe(error, endpoint.verify_certificate))
             });
             let _ = sender.send(Outcome::Generated(id, result.map(|r| message_from(&r))));
@@ -161,13 +248,55 @@ impl App {
     }
 }
 
-/// 返回给模型的指示：没有可参照的最近提交时，要求使用界面的语言。
-fn instructions() -> String {
-    let language = match winc_i18n::locale() {
-        winc_i18n::Locale::ZhCn => "Simplified Chinese",
-        winc_i18n::Locale::EnUs => "English",
+/// 返回发给模型的系统指示和内容。
+///
+/// 没有自定义模板时分别是内置指示和 [`prompt`]。有 `template` 时不发系统指示，内容就是模板
+/// 换入占位符后的全文；模板没有写 `{diff}` 时把改动附在末尾。
+fn request(
+    template: Option<&str>,
+    language: &str,
+    branch: Option<&str>,
+    subjects: &[String],
+    changes: &str,
+) -> (String, String) {
+    let Some(template) = template else {
+        let system = INSTRUCTIONS.replace("{language}", language);
+        return (system, prompt(branch, subjects, changes));
     };
-    INSTRUCTIONS.replace("{language}", language)
+    let recent: Vec<_> = subjects.iter().map(|s| format!("- {s}")).collect();
+    let values = [
+        ("{language}", language),
+        ("{branch}", branch.unwrap_or_default()),
+        ("{recent_commits}", &recent.join("\n")),
+        ("{diff}", changes),
+    ];
+    let mut text = fill(template, &values);
+    if !template.contains("{diff}") {
+        text = format!("{}\n\nChanges to commit:\n{changes}", text.trim_end());
+    }
+    (String::new(), text)
+}
+
+/// 把 `template` 中的占位符换成 `values` 中的对应值。一次扫描：换入内容中的同样写法不再处理。
+fn fill(template: &str, values: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(at) = rest.find('{') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        match values.iter().find(|(name, _)| rest.starts_with(name)) {
+            Some((name, value)) => {
+                out.push_str(value);
+                rest = &rest[name.len()..];
+            }
+            None => {
+                out.push('{');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// 返回发送给模型的内容：分支、最近提交的首行和将要提交的改动。

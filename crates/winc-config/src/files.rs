@@ -83,8 +83,6 @@ pub fn cache_dir() -> Option<PathBuf> {
         return Some(dir.join("cache"));
     }
     let home = || std::env::var_os("HOME").map(PathBuf::from);
-    // XDG 规范要求绝对路径，相对路径的设置按未设置处理。
-    let absolute = |dir: PathBuf| dir.is_absolute().then_some(dir);
     if cfg!(target_os = "macos") {
         home().map(|home| home.join("Library").join("Caches").join("winc"))
     } else if cfg!(target_os = "windows") {
@@ -93,12 +91,18 @@ pub fn cache_dir() -> Option<PathBuf> {
             .or_else(home)
             .map(|dir| dir.join("winc").join("cache"))
     } else {
-        std::env::var_os("XDG_CACHE_HOME")
-            .map(PathBuf::from)
-            .and_then(absolute)
+        xdg_dir("XDG_CACHE_HOME")
             .or_else(|| home().map(|home| home.join(".cache")))
             .map(|dir| dir.join("winc"))
     }
+}
+
+/// 环境变量 `var` 指定的 XDG 目录：XDG 规范要求绝对路径，相对路径的设置按未设置处理，否则
+/// 目录会随工作目录变化。
+pub(crate) fn xdg_dir(var: &str) -> Option<PathBuf> {
+    std::env::var_os(var)
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
 }
 
 /// 返回用户目录中 winc 的配置目录，不考虑便携版；无法确定用户目录时返回 `None`。
@@ -117,8 +121,7 @@ pub(crate) fn user_config_dir() -> Option<PathBuf> {
             .or_else(home)
             .map(|dir| dir.join("winc"))
     } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
+        xdg_dir("XDG_CONFIG_HOME")
             .or_else(|| home().map(|home| home.join(".config")))
             .map(|dir| dir.join("winc"))
     }
@@ -195,6 +198,20 @@ fn simplify_verbatim(path: PathBuf) -> PathBuf {
 ///
 /// 目录创建失败、临时文件写入或落盘失败、改名失败时返回对应的 `std::io::Error`。
 pub(crate) fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    write_atomic_as(path, text, false)
+}
+
+/// 同 [`write_atomic`]，但文件只有本人可以读写（Unix 上权限为 `0600`），无论原文件的权限如何：
+/// 用于含凭据的文件。权限在临时文件新建时就是 `0600`，改名之前其他用户读不到内容。
+///
+/// # Errors
+///
+/// 同 [`write_atomic`]。
+pub(crate) fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    write_atomic_as(path, text, true)
+}
+
+fn write_atomic_as(path: &Path, text: &str, private: bool) -> std::io::Result<()> {
     use std::io::Write;
 
     let path = canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -204,11 +221,11 @@ pub(crate) fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
         .file_name()
         .map_or(Cow::Borrowed("file"), |n| n.to_string_lossy());
     let existing = std::fs::metadata(&path).ok();
-    let (temp, mut file) = create_temporary(dir, &name, existing.is_some())?;
+    let (temp, mut file) = create_temporary(dir, &name, private || existing.is_some())?;
     let result = (|| {
         file.write_all(text.as_bytes())?;
         sync_file(&file)?;
-        if let Some(metadata) = &existing {
+        if let Some(metadata) = existing.as_ref().filter(|_| !private) {
             file.set_permissions(metadata.permissions())?;
         }
         replace_file(&temp, &path)?;

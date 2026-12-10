@@ -1,11 +1,11 @@
-# TSX：带 JSX 的 TypeScript。
 language tsx
 name TSX
-table dense
-extends typescript
 extensions tsx
 indent-after "{(["
-
-mode code replace base js
-  /<<=?|<=/                   text not-value
-  /</                         text if-not-value push jsx-open
+comment line //
+comment block /* */
+name-chars "$"
+indent-unit "  "
+editor single-quotes backticks
+limn tsx
+role word capitalized -> type

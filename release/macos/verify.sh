@@ -104,11 +104,12 @@ verify_app() {
     echo "  $(basename "$binary"): $archs, macOS $minos+"
   done
 
-  # The remote server for each host system, uploaded to hosts on connection.
-  for binary in winc-server-Linux-x86_64 winc-server-Linux-aarch64 winc-server-Darwin-arm64 \
-    winc-server-Darwin-x86_64 winc-server-Windows-x86_64 winc-server-Windows-aarch64; do
-    [[ -f "$app/Contents/Resources/$binary" ]] || fail "$binary is missing from Resources"
-  done
+  # The remote servers are not in the app: it records them (WINC_REMOTE_SERVERS) and downloads
+  # the one an SSH host needs.
+  ! compgen -G "$app/Contents/Resources/winc-server-*" >/dev/null \
+    || fail "the app carries remote servers"
+  LC_ALL=C grep -aqE 'Linux-x86_64:[0-9]+:[0-9a-f]{64}' "$app/Contents/MacOS/$executable" \
+    || fail "the app does not record the remote servers"
 
   # The license and the copyright notices, which include those of CPUI.
   for notice in LICENSE NOTICE; do

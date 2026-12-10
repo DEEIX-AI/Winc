@@ -100,6 +100,56 @@ pub(crate) struct VimList {
     pub rows: Vec<VimRow>,
 }
 
+/// 由 Vim 的 `/`、`?` 打开的查找条（见 `App::vim_open_find`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) struct VimFind {
+    /// 是否向后文查找。
+    pub forward: bool,
+    /// 打开时按 Vim 的选项设好的是否区分大小写。
+    pub case_sensitive: bool,
+}
+
+/// 把查找条中的查找内容和选项写成 Vim 的查找输入：纯文本中有 Vim 模式的特殊字符时用 `\V`
+/// （只有反斜杠有特殊含义），没有时原样；正则用 `\v`，其中在 `\v` 下另有含义的
+/// `< > = @ % & ~` 转义成字面；全字匹配时两端加词边界。大小写选项改过时加 `\C` 或 `\c`，
+/// 没改过时按 Vim 的选项（含 `vim.smartCase`）。查找方向的分隔符（`/` 或 `?`）转义，不被当作
+/// 偏移的开头。查找内容为空时为空，Vim 沿用上一次的模式。
+fn vim_pattern(search: &winc_editor::Search, find: VimFind) -> String {
+    let query = &search.query;
+    if query.is_empty() {
+        return String::new();
+    }
+    let separator = if find.forward { '/' } else { '?' };
+    let mut body = String::with_capacity(query.len() + 8);
+    let mut escaped = false;
+    for c in query.chars() {
+        let literal = if search.regex {
+            !escaped && "<>=@%&~".contains(c)
+        } else {
+            c == '\\'
+        };
+        if literal || (c == separator && !escaped) {
+            body.push('\\');
+        }
+        body.push(c);
+        escaped = search.regex && c == '\\' && !escaped;
+    }
+    let plain = !search.regex && !query.contains(['\\', '^', '$', '.', '*', '[', '~']);
+    let (magic, open, close) = match (search.regex, search.whole_word) {
+        (true, true) => ("\\v", "<(", ")>"),
+        (true, false) => ("\\v", "", ""),
+        (false, true) => ("\\V", "\\<", "\\>"),
+        (false, false) if plain => ("", "", ""),
+        (false, false) => ("\\V", "", ""),
+    };
+    let case = match search.case_sensitive {
+        _ if search.case_sensitive == find.case_sensitive => "",
+        true => "\\C",
+        false => "\\c",
+    };
+    format!("{magic}{case}{open}{body}{close}")
+}
+
 /// 返回文字 `text` 的第一行，过长时截短。
 fn preview(text: &str) -> String {
     let line = text.lines().next().unwrap_or("");
@@ -116,8 +166,15 @@ impl App {
         self.bars.goto_input.is_some() && self.bars.prompt_kind.is_vim()
     }
 
-    /// 打开命令行或查找模式的输入条。
+    /// 打开命令行或查找模式的输入条；开启 `vim.findBar` 时查找改用查找条，当前文档不能打开
+    /// 查找条时仍用输入条。
     pub(super) fn vim_open_prompt(&mut self, prompt: Prompt) {
+        if let Prompt::Search { forward } = prompt
+            && self.config.vim_find_bar == Some(true)
+            && self.vim_open_find(forward)
+        {
+            return;
+        }
         let mut field = TextField::default();
         let kind = match prompt {
             Prompt::Search { forward } => PromptKind::VimSearch { forward },
@@ -132,6 +189,48 @@ impl App {
             state.line = Line::default();
         }
         self.open_prompt(kind, field);
+    }
+
+    /// 为 Vim 的 `/`、`?` 打开查找条，返回是否已打开：输入时由查找条显示匹配，回车时把查找内容
+    /// 写成 Vim 的模式交给等着的查找，`n` `N`、`*`、操作符等照常按 Vim 的规则执行。
+    ///
+    /// 查找条与 Vim 的查找共用一份状态：每次从空白的纯文本查找开始，是否区分大小写按 Vim 的
+    /// 选项（`vim.ignoreCase`）。
+    fn vim_open_find(&mut self, forward: bool) -> bool {
+        self.open_find(false, false);
+        if !self.bars.find.open || self.focus != Focus::Search {
+            return false;
+        }
+        let case_sensitive = self.config.vim_ignore_case != Some(true);
+        let search = &mut self.bars.search;
+        (search.regex, search.whole_word, search.case_sensitive) = (false, false, case_sensitive);
+        self.bars.find.vim = Some(VimFind {
+            forward,
+            case_sensitive,
+        });
+        self.search_changed();
+        true
+    }
+
+    /// 处理由 Vim 打开的查找条中的按键，返回是否已处理：查找输入框中回车交给 Vim 查找，`Esc`
+    /// 放弃查找，光标回到原处；其余按键照常交给查找条。
+    pub(in crate::app) fn vim_find_key(&mut self, key: &Key, replacing: bool) -> bool {
+        let Some(find) = self.bars.find.vim else {
+            return false;
+        };
+        match key {
+            Key::Named(NamedKey::Enter) if !replacing => {
+                let pattern = vim_pattern(&self.bars.search, find);
+                self.close_search();
+                self.vim_prompt_submit(&pattern);
+            }
+            Key::Named(NamedKey::Escape) => {
+                self.close_search();
+                self.vim_prompt_cancel();
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// 把输入条的文字换成 `text`，光标放在末尾。
@@ -392,6 +491,7 @@ impl App {
             }
             AppCommand::List(listing) => self.vim_show_list(listing),
             AppCommand::Definition => self.go_to_definition(),
+            AppCommand::SearchFiles => _ = self.run_action(Action::FindInFiles),
             AppCommand::OpenFile => self.vim_open_file(),
             AppCommand::NoHighlight => {
                 if let Some(state) = &mut self.vim {
@@ -417,7 +517,7 @@ impl App {
         let active = self.editor.active().map(|doc| doc.id);
         match self.vim_document().map(|doc| doc.id) {
             Some(id) if Some(id) != active => {
-                if !self.confirm_overwrite(id) {
+                if !self.confirm_overwrite(id, false) {
                     self.save_by_id(id);
                 }
             }
@@ -476,7 +576,7 @@ impl App {
         self.wait_for_saves();
         let request = CloseRequest::Tabs(vec![id]);
         self.save_then_close(SavePrompt {
-            request,
+            request: Some(request),
             dirty: vec![id],
         });
     }
@@ -689,7 +789,7 @@ impl App {
         self.overlays.picker.input.set_text("");
         self.overlays.picker.selected = 0;
         self.overlays.picker.scroll = 0.0;
-        self.focus = Focus::Picker;
+        self.set_focus(Focus::Picker);
         self.picker_refresh();
         self.relayout();
         self.reset_blink();
@@ -733,25 +833,43 @@ impl App {
         }
     }
 
-    /// 测量用：开启 Vim 模式并执行第 `step` 个按键，依次为下移、按词移动、查找、删除一行、
-    /// 重复上一次修改、文本对象与替换。
+    /// 执行按键测量的第 `step` 个按键（见 [`crate::bench`]）：移动、查找、修改和命令行轮流进行。
     pub(in crate::app) fn vim_bench_key(&mut self, step: usize) {
-        const KEYS: [&str; 9] = ["j", "w", "/", "n", "dd", ".", "ciwx<Esc>", "yi(", ":"];
+        const KEYS: [&str; 11] = [
+            "j",
+            "w",
+            "/",
+            "let",
+            "<CR>",
+            "n",
+            "dd",
+            ".",
+            "ciwx<Esc>",
+            "yi(",
+            ":",
+        ];
         if self.vim.is_none() {
             self.config.vim_enabled = Some(true);
             self.vim_apply_config();
         }
-        self.focus = Focus::Editor;
+        // 测量默认的查找输入条，不受用户设置影响。
+        self.config.vim_find_bar = None;
         let keys = KEYS[step % KEYS.len()];
+        // `/` 打开输入条：之后的查找内容（样本中常见的词，匹配就在近处）和回车交给它。
+        if self.vim_prompt_open() {
+            if keys == "<CR>" {
+                self.submit_prompt();
+            } else {
+                self.edit_field(|field| field.insert(keys));
+            }
+            return;
+        }
+        self.set_focus(Focus::Editor);
         self.vim_feed(keys);
-        // 查找的是样本中常见的词：匹配就在近处。
-        let line = match keys {
-            ":" => "s/e/E/g",
-            "/" => "let",
-            _ => return,
-        };
-        self.edit_field(|field| field.insert(line));
-        self.submit_prompt();
+        if keys == ":" {
+            self.edit_field(|field| field.insert("s/e/E/g"));
+            self.submit_prompt();
+        }
     }
 
     /// 返回配置中的映射；`<Leader>` 换成配置的按键。

@@ -26,8 +26,8 @@ pub const REBASE_PILL_W: f32 = 84.0;
 const REBASE_ROWS: usize = 10;
 /// 交互式变基信息框的高度（逻辑像素）：容纳约四行文字。
 const REBASE_MESSAGE_H: f32 = 84.0;
-/// 编辑提交说明的信息框高度（逻辑像素）：容纳约六行文字。
-const REWORD_MESSAGE_H: f32 = 124.0;
+/// 编辑提交说明的信息框高度（逻辑像素）：容纳约十行文字，常见的提交说明无需滚动。
+const REWORD_MESSAGE_H: f32 = 212.0;
 /// 交互式变基上移、下移按钮的边长（逻辑像素）。
 const REBASE_MOVE: f32 = 28.0;
 

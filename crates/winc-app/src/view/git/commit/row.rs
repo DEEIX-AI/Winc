@@ -40,6 +40,21 @@ impl RowBox<'_> {
         self.band.x + ARROW + (level + self.base) as f32 * INDENT
     }
 
+    /// 返回按钮实际的位置：写全名时从原位 `home` 移到名字末尾 `name_end` 之后。
+    fn strip(&self, app: &App, home: ActionStrip, name_end: f32) -> ActionStrip {
+        match self.wanted {
+            true => actions_after(app, home, name_end),
+            false => home,
+        }
+    }
+
+    /// 返回按钮的裁剪范围：写全名的行连同伸出侧栏的那一段。
+    fn action_clip(&self) -> Rect {
+        let list = self.cx.list;
+        let right = self.spill.map_or(list.right(), |spill| spill.right());
+        Rect::new(list.x, list.y, right - list.x, list.h)
+    }
+
     /// 返回第 `level` 层勾选框中心的横坐标：目录的箭头在勾选框左边。
     fn check_x(&self, app: &App, level: usize) -> f32 {
         self.arrow_x(level) + check_gap(app)
@@ -78,7 +93,7 @@ impl RowBox<'_> {
         if self.spill.is_some() || wide {
             let r = RADIUS_ROW;
             let wide = Rect::new(shade.x, shade.y, list.right() - shade.x, shade.h);
-            frame.rect_corners(wide, [r, 0.0, 0.0, r], color, list);
+            frame.rect_clipped(wide, [r, 0.0, 0.0, r], color, list);
         } else {
             frame.rect_clipped(shade, RADIUS_ROW, color, list);
         }
@@ -258,7 +273,7 @@ fn draw_dir_row(
         );
     let targets = dir_row_actions(app, group, i);
     let actions = targets
-        .filter(|_| hovered && !wanted)
+        .filter(|_| hovered)
         .map(|t| actions_home(band, t.len(), 0.0));
     // 多选时下面的文件都选中了：画成选中状态。
     let members = rows.dir(group, dir);
@@ -283,7 +298,7 @@ fn draw_dir_row(
         cause,
         &parts,
         shown_width(width, room),
-        actions.is_none(),
+        wanted || actions.is_none(),
     );
     let retracting = !wanted && view.progress < 1.0 && text_x + view.width > text_end;
     let color = if retracting {
@@ -325,10 +340,12 @@ fn draw_dir_row(
         frame,
         (text_x, band, true, p.text),
         (&parts, &view),
+        "",
         name_clip,
     );
-    if let (Some(strip), Some(targets)) = (actions, targets) {
-        draw_row_actions(app, frame, (strip, targets), list, hits);
+    if let (Some(home), Some(targets)) = (actions, targets) {
+        let strip = r.strip(app, home, text_x + view.width);
+        draw_row_actions(app, frame, (strip, targets), r.action_clip(), hits);
     }
     if let Some(spill) = spill {
         // 显示全名的这一行覆盖列表右边的滚动条（见 `draw_commit_overflow`）：行底色右边到
@@ -382,7 +399,7 @@ fn draw_file_row(
         );
     let group = r.cx.rows.group_of(i);
     let targets = file_row_actions(app, group, index);
-    let actions = (hovered && !wanted).then(|| actions_home(band, targets.len(), 0.0));
+    let actions = hovered.then(|| actions_home(band, targets.len(), 0.0));
     // 文件没有箭头：勾选框和同一层目录的勾选框对齐；平铺时没有层级，和组标题的勾选框
     // 对齐。
     let file_check = r.check_x(app, file_column(app, depth));
@@ -433,7 +450,7 @@ fn draw_file_row(
         cause,
         &parts,
         shown_width(width, room),
-        actions.is_none(),
+        wanted || actions.is_none(),
     );
     let retracting = !wanted && view.progress < 1.0 && text_x + view.width > text_end;
     let shade_color = if retracting {
@@ -456,8 +473,9 @@ fn draw_file_row(
         let inset = (icons::FOLDER_WIDTH - icons::FILE_WIDTH) / 2.0;
         draw_file_icon(frame, p, (icon_x + inset, cy), &name, list);
     }
-    if let Some(strip) = actions {
-        draw_row_actions(app, frame, (strip, targets), list, hits);
+    if let Some(home) = actions {
+        let strip = r.strip(app, home, text_x + view.width);
+        draw_row_actions(app, frame, (strip, targets), r.action_clip(), hits);
     }
     if full.is_none() {
         // 收回途中名字还盖着状态字母和行数那一块：随过渡淡入，不和名字叠在一起。
@@ -481,6 +499,7 @@ fn draw_file_row(
         frame,
         (text_x, band, false, color),
         (&parts, &view),
+        "",
         name_clip,
     );
     // 放不下的名字和文件树一样在截断处淡出，不在半个字处直接切断；收回途中名字还连着侧栏

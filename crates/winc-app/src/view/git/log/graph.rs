@@ -4,6 +4,8 @@
 //! 同一组色。整行由 [`draw_graph_row`] 画出，可点击的范围一并写进 `hits`；跨很多行直着穿过的
 //! 长连线只画两头（见 [`long_cuts`]）。
 
+use std::borrow::Cow;
+
 use super::*;
 
 /// 直着穿过至少该行数的一段线算长连线，中间不画（行）。
@@ -131,7 +133,8 @@ fn straight_through(g: &GraphRow) -> Vec<(usize, u32)> {
 
 /// 一行的提交图：上半行、下半行的线，再在中间画圆点（普通提交实心、合并提交小一圈、`HEAD` 是圈）。
 ///
-/// 直着穿过的是竖线，换车道的线在圆点那一高度横着走，到那条车道时用半径 `CORNER` 圆角拐下去。
+/// 直着穿过的是竖线，换车道的线在圆点那一高度横着走，到那条车道时用半径 `CORNER` 圆角拐下去；
+/// 跨过未列出提交的线画成虚线。
 /// `line` 是选中提交所在的线，其余线的不透明度降到 `GRAPH_FADED`：淡色事先与行底色混好，否则
 /// 半透明的线每行各画一截，圆头会在行的交界处叠出深色。
 ///
@@ -195,7 +198,12 @@ pub(in crate::view::git) fn draw_graph_row(
                     _ => (top, bottom),
                 };
                 let edge = lane_edge((lane_x(s.from), top), (lane_x(s.to), bottom), upper);
-                frame.stroke(&edge, GRAPH_LINE, color(s.color, s.line), clip);
+                let drawn = if s.skips {
+                    Cow::Owned(dashed(&edge))
+                } else {
+                    Cow::Borrowed(edge.as_slice())
+                };
+                frame.stroke(&drawn, GRAPH_LINE, color(s.color, s.line), clip);
                 for rect in edge_hit_rects(&edge) {
                     line_hits.push((rect.intersect(row_rect), LogTarget::Line(row, s.line)));
                 }
@@ -287,6 +295,35 @@ pub(super) fn lane_edge(a: (f32, f32), b: (f32, f32), into_dot: bool) -> Vec<Str
         Stroke::Line(x0, y0, x1, y1)
     }));
     out.push(Stroke::Line(last.0, last.1, b.0, b.1));
+    out
+}
+
+/// 把一段线中的直线部分分成虚线段，拐角保持实线。
+///
+/// 每段直线按长度分成整数个周期，线段居中：相邻行的虚线间隔一致，且与滚动位置无关。
+fn dashed(edge: &[Stroke]) -> Vec<Stroke> {
+    // 一个周期的长度（逻辑像素）与其中实线所占的比例：取自调参，半行内可见两段。
+    const PERIOD: f32 = 6.0;
+    const INK: f32 = 0.45;
+    let mut out = Vec::new();
+    for &piece in edge {
+        let Stroke::Line(x0, y0, x1, y1) = piece else {
+            out.push(piece);
+            continue;
+        };
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let len = dx.hypot(dy);
+        if len < PERIOD {
+            out.push(piece);
+            continue;
+        }
+        let count = (len / PERIOD).round();
+        out.extend((0..count as usize).map(|i| {
+            let from = (i as f32 + (1.0 - INK) / 2.0) / count;
+            let to = from + INK / count;
+            Stroke::Line(x0 + dx * from, y0 + dy * from, x0 + dx * to, y0 + dy * to)
+        }));
+    }
     out
 }
 

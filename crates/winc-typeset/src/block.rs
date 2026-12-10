@@ -31,7 +31,10 @@ impl Cx<'_, '_> {
             align: Align::None,
         };
         out.anchors.push((slug(&inline.text), y));
-        let mut flow = self.flow(inline, x, y, width, para, &mut out.items);
+        let mut flow = match self.heading_number.take() {
+            Some(number) => self.numbered_heading(&number, inline, x, y, width, para, out),
+            None => self.flow(inline, x, y, width, para, &mut out.items),
+        };
         if level <= 2 {
             let line_y = y + flow.height + size * 0.3;
             out.items.push(Item::Fill {
@@ -41,6 +44,56 @@ impl Cx<'_, '_> {
             });
             flow.height += size * 0.3 + 1.0;
         }
+        flow
+    }
+
+    /// 排一个带编号 `number` 的标题的文字。
+    ///
+    /// 靠左的标题编号在左，文字在其右侧折行，各行与第一行对齐。居中、靠右的标题（HTML 写的
+    /// `align`）文字照常排，编号放在第一行文字的左侧。编号与文字同字体，基线与第一行对齐，
+    /// 不属于块文字，不能选中。
+    #[allow(clippy::too_many_arguments)]
+    fn numbered_heading(
+        &mut self,
+        number: &str,
+        inline: &Inline,
+        x: f32,
+        y: f32,
+        width: f32,
+        para: Para,
+        out: &mut Out,
+    ) -> Flow {
+        let font = Font::new(self.prose, para.size).bold();
+        let room = self.frame.measure(font, number) + para.size * 0.5;
+        let room = room.min(width * 0.5).round();
+        let first = out.items.len();
+        let left = inline.align == Align::None || inline.align == Align::Left;
+        let flow = match left {
+            true => self.flow(inline, x + room, y, width - room, para, &mut out.items),
+            false => self.flow(inline, x, y, width, para, &mut out.items),
+        };
+        let baseline = flow.first_baseline.unwrap_or_else(|| {
+            let m = self.frame.metrics(font);
+            y + (para.size * para.line - m.ascent - m.descent) / 2.0 + m.ascent
+        });
+        let at = match left {
+            true => x,
+            false => {
+                let line = out.items[first..].iter().filter_map(|item| match item {
+                    Item::Text { x, baseline: b, .. } if (b - baseline).abs() < 0.5 => Some(*x),
+                    _ => None,
+                });
+                (line.fold(x + width, f32::min) - room).max(x)
+            }
+        };
+        out.items.push(Item::Text {
+            x: at,
+            baseline,
+            text: number.into(),
+            font,
+            color: para.color,
+            span: None,
+        });
         flow
     }
 

@@ -83,11 +83,14 @@ impl WindowHitTest {
 }
 
 impl WindowHitTest {
-    /// 是否由系统在双击顶栏空白处横坐标 `x`（系统逻辑像素）的位置时切换最大化。
+    /// 是否由系统在双击标题栏空白处 `(x, y)`（客户区系统逻辑像素）时切换最大化。
     ///
-    /// 位于某个控件所在的列时不切换，见 [`in_control_column`](crate::layout::in_control_column)。
-    pub fn double_click_zooms(&self, x: f32) -> bool {
-        !crate::layout::in_control_column(&self.client, self.control_gap, x)
+    /// 自绘顶栏内位于控件所在的列时不切换，见
+    /// [`in_control_column`](crate::layout::in_control_column)。系统标题栏位于客户区上方。
+    pub fn double_click_zooms(&self, x: f32, y: f32) -> bool {
+        y < 0.0
+            || y >= self.caption_height
+            || !crate::layout::in_control_column(&self.client, self.control_gap, x)
     }
 }
 
@@ -222,12 +225,12 @@ unsafe extern "system" fn window_proc(
     let caption = wparam == HTCAPTION as usize;
     // SAFETY: `WM_NCDESTROY` 之前窗口始终持有该 `Arc` 引用，指针有效。
     let state = unsafe { &*(data as *const Mutex<WindowHitTest>) };
-    // 顶栏空白处的双击位于控件所在的列时还原为按下：仍可拖动窗口，不切换最大化。持锁期间不调用
+    // 自绘顶栏空白处的双击位于控件所在的列时还原为按下：仍可拖动窗口，不切换最大化。持锁期间不调用
     // 可能重入回调的 Win32 函数。
-    let zooms = |x: f32| state.lock().is_ok_and(|hit| hit.double_click_zooms(x));
+    let zooms = |x: f32, y: f32| state.lock().is_ok_and(|hit| hit.double_click_zooms(x, y));
     let beside_control = message == WM_NCLBUTTONDBLCLK
         && caption
-        && client_point(hwnd, lparam).is_some_and(|[x, ..]| !zooms(x));
+        && client_point(hwnd, lparam).is_some_and(|[x, y, ..]| !zooms(x, y));
     let message = if beside_control {
         WM_NCLBUTTONDOWN
     } else {

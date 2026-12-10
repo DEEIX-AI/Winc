@@ -55,6 +55,36 @@ impl App {
         let lines: Vec<String> = (first..=last).map(|l| line_text(rope, l)).collect();
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
         let changed = paragraph::change(&refs, kind);
+        self.replace_paragraphs(first, last, caret, &changed);
+    }
+
+    /// 切换当前行或选中各行的任务勾选状态；空行与代码块不变，整次操作占一步撤销。
+    pub(in crate::app) fn markdown_toggle_task(&mut self) {
+        let Some((first, last, caret)) = self.selected_lines() else {
+            return;
+        };
+        let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
+            return;
+        };
+        let changed = paragraph::toggle_tasks(&rope.to_string(), first..last + 1);
+        if changed
+            .iter()
+            .enumerate()
+            .all(|(i, line)| line.text == line_text(rope, first + i))
+        {
+            return;
+        }
+        self.replace_paragraphs(first, last, caret, &changed);
+    }
+
+    /// 写入段落命令的结果，单个光标跟随正文，选区覆盖改过的各行。
+    fn replace_paragraphs(
+        &mut self,
+        first: usize,
+        last: usize,
+        caret: Option<usize>,
+        changed: &[paragraph::Line],
+    ) {
         let text: Vec<&str> = changed.iter().map(|l| l.text.as_str()).collect();
         let text = text.join("\n");
         // 只有一行、没有选区时光标随内容移动，否则选中改过的各行。
@@ -251,6 +281,9 @@ impl App {
 
 /// 光标 `at`（字符位置）所在的段落：前后到空行为止的首行和末行，各方向最多看
 /// [`PARAGRAPH_LOOK`] 行。
+///
+/// 表格的各行之间没有空行：光标在表格中时只取它所在的一行。段中有表头下面那一行（`|---|`）
+/// 即为表格，表头之前的行仍是段落；只看原文，不依赖解析结果，输入快于后台解析时也正确。
 pub(crate) fn paragraph_lines(rope: &ropey::Rope, at: usize) -> (usize, usize) {
     let line = rope.char_to_line(at.min(rope.len_chars()));
     let blank = |l: usize| line_text(rope, l).trim().is_empty();
@@ -265,7 +298,20 @@ pub(crate) fn paragraph_lines(rope: &ropey::Rope, at: usize) -> (usize, usize) {
     let last = (line + 1..lines.min(line + 1 + PARAGRAPH_LOOK))
         .find(|&l| blank(l))
         .map_or((lines - 1).min(line + PARAGRAPH_LOOK), |l| l - 1);
-    (first, last)
+    // 引用中的表格去掉行首的 `>` 再判断。
+    let delimiter = |l: usize| {
+        let text = line_text(rope, l);
+        let mut rest = text.trim_start();
+        while let Some(inner) = rest.strip_prefix('>') {
+            rest = inner.trim_start();
+        }
+        winc_preview::markdown::cells::is_delimiter(rest)
+    };
+    match (first + 1..=last).find(|&l| delimiter(l)) {
+        Some(d) if line + 1 >= d => (line, line),
+        Some(d) => (first, d - 2),
+        None => (first, last),
+    }
 }
 
 impl App {

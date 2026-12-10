@@ -166,19 +166,54 @@ pub fn attach_console() {
 /// 返回显示器 `monitor`（`HMONITOR`）可用区域的宽度和高度（物理像素）；读取失败时返回 `None`。
 ///
 /// 可用区域是显示器减去任务栏等系统保留区域后的部分，最大化的窗口占满可用区域。
-#[allow(unsafe_code)] // GetMonitorInfoW
 pub fn work_size(monitor: isize) -> Option<(f64, f64)> {
+    let work = monitor_info(monitor as _)?.rcWork;
+    Some((
+        f64::from(work.right - work.left),
+        f64::from(work.bottom - work.top),
+    ))
+}
+
+/// 返回窗口 `window` 还原后外框左上角的位置（物理像素）：系统记录的还原位置；读取失败时返回
+/// `None`。
+///
+/// 记录的位置使用工作区坐标，与屏幕坐标相差窗口所在显示器上可用区域相对显示器的偏移（任务栏
+/// 在左侧或顶部时不为零），在此换成屏幕坐标。
+#[allow(unsafe_code)] // GetWindowPlacement、MonitorFromWindow
+pub fn normal_position(window: &winit::window::Window) -> Option<(f64, f64)> {
+    use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowPlacement, WINDOWPLACEMENT};
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else {
+        return None;
+    };
+    let hwnd = handle.hwnd.get() as _;
+    // SAFETY: `WINDOWPLACEMENT` 只含整数字段，全零是有效值。
+    let mut placement: WINDOWPLACEMENT = unsafe { std::mem::zeroed() };
+    placement.length = size_of::<WINDOWPLACEMENT>() as u32;
+    // SAFETY: 句柄属于仍然存活的 `window`；`placement` 是可写的栈变量，`length` 已按结构体
+    // 大小填写，失败时返回 0。
+    if unsafe { GetWindowPlacement(hwnd, &mut placement) } == 0 {
+        return None;
+    }
+    // SAFETY: 句柄属于仍然存活的 `window`；`MONITOR_DEFAULTTONEAREST` 总是返回一台显示器。
+    let info = monitor_info(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) })?;
+    let (normal, work, screen) = (placement.rcNormalPosition, info.rcWork, info.rcMonitor);
+    Some((
+        f64::from(normal.left + work.left - screen.left),
+        f64::from(normal.top + work.top - screen.top),
+    ))
+}
+
+/// 读取显示器 `monitor` 的范围和可用区域；读取失败时返回 `None`。
+#[allow(unsafe_code)] // GetMonitorInfoW
+fn monitor_info(
+    monitor: windows_sys::Win32::Graphics::Gdi::HMONITOR,
+) -> Option<windows_sys::Win32::Graphics::Gdi::MONITORINFO> {
     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
     // SAFETY: `MONITORINFO` 只含整数字段，全零是有效值。
     let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
     info.cbSize = size_of::<MONITORINFO>() as u32;
     // SAFETY: `info` 是可写的栈变量，`cbSize` 已按结构体大小填写；句柄无效时调用失败并返回 0。
-    if unsafe { GetMonitorInfoW(monitor as _, &mut info) } == 0 {
-        return None;
-    }
-    let work = info.rcWork;
-    Some((
-        f64::from(work.right - work.left),
-        f64::from(work.bottom - work.top),
-    ))
+    (unsafe { GetMonitorInfoW(monitor, &mut info) } != 0).then_some(info)
 }

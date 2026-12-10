@@ -5,6 +5,7 @@ lsp-idle-name = { $server } · 未启动
 lsp-status-searching = 语言服务器 · 正在查找…
 lsp-status-missing = 语言服务器 · 未找到
 lsp-unavailable-short = 语言服务器 · 不可用
+lsp-ready-more = { $server } +{ $count }
 lsp-starting = { $server } · 正在启动…
 lsp-stopping = { $server } · 正在停止…
 lsp-progress = { $server } · 正在处理…
@@ -16,7 +17,6 @@ lsp-elsewhere-short = { $server } · 另一个窗口
 
 lsp-searching = 正在查找语言服务器…
 lsp-missing = 未找到语言服务器
-lsp-local-only = 语言服务器仅支持本机文件
 lsp-large-file = 语言服务器不支持大文件
 lsp-unavailable = 此文档无法使用语言服务器
 lsp-ready = { $server } · { $errors } 个错误、{ $warnings } 个警告
@@ -50,7 +50,13 @@ lsp-command-empty = 语言服务器命令为空
 lsp-command-relative = 语言服务器命令须为绝对路径或程序名
 lsp-command-invalid = 语言服务器命令无效：{ $error }
 lsp-command-not-found = 未找到语言服务器命令「{ $command }」
+lsp-host-unavailable = 无法查询语言服务器所在的主机
 lsp-start-failed = 无法启动语言服务器：{ $error }
+lsp-fell-back = 「{ $from }」无法启动：{ $reason }。可改用「{ $to }」
+lsp-typescript-no-tsserver = TypeScript 7 不再提供「typescript-language-server」所需的 tsserver.js。请在项目中或全局安装 typescript 7 以使用它自带的语言服务器（「tsc --lsp --stdio」），或安装 5.x 或 6.x 版本的 typescript
+lsp-vue-typescript-missing = Vue 的脚本功能需要「typescript-language-server」，请先安装
+lsp-vue-typescript-7 = Vue 的脚本功能需要「typescript-language-server」与 5.x 或 6.x 版本的 typescript，TypeScript 7 的语言服务器无法加载 Vue 插件
+lsp-vue-plugin-missing = 未找到「@vue/typescript-plugin」，请重新安装「@vue/language-server」
 
 ## 设置页中的命令状态。
 
@@ -63,6 +69,7 @@ lsp-server-detail = { $path } · { $detail }
 lsp-format-failed = 语言服务器无法格式化此文本
 lsp-no-actions = 此位置无可用的代码操作
 lsp-quick-fix = 快速修复
+lsp-diagnostic-copied = 已复制诊断信息
 lsp-actions-refactor = 重构
 lsp-actions-other = 其他
 lsp-rename-hint = { common-key-enter } 重命名 · Esc 取消

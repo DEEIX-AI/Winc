@@ -6,7 +6,7 @@
 
 use ropey::RopeSlice;
 
-use crate::text::{Behind, char_cells};
+use crate::text::{Behind, GapCursor, Gaps, char_cells};
 
 /// 一行断开后的各段起止：后续各段的起始位置，以及后续各段的缩进宽度。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -73,12 +73,25 @@ const MAX_INDENT_SHARE: usize = 2;
 ///
 /// `chars` 含制表符且 `tab_width` 为 0 时 panic。
 pub fn breaks(chars: &[char], width: usize, tab_width: usize) -> Breaks {
+    breaks_gapped(chars, width, tab_width, Gaps::NONE)
+}
+
+/// 同 [`breaks`]，各字符之前另有虚拟宽度 `gaps`（见 [`Gaps`]）：虚拟内容与其后的字符在同一段。
+///
+/// 行尾的虚拟宽度不参与断行，可以超出行宽。
+///
+/// # Panics
+///
+/// `chars` 含制表符且 `tab_width` 为 0 时 panic。
+pub fn breaks_gapped(chars: &[char], width: usize, tab_width: usize, gaps: Gaps<'_>) -> Breaks {
     let width = width.max(1);
     // 整行放得下时无需分段，返回 `Breaks::default()`（缩进记为 0）。调用方通常已测量过行宽，
     // 此处仍测量到超出行宽为止，使结果不依赖调用方的判断；该测量的代价不超过一段的宽度。
     let mut total = 0;
     let mut behind = Behind::default();
-    for &c in chars {
+    let mut cursor = GapCursor::new(gaps, 0);
+    for (i, &c) in chars.iter().enumerate() {
+        total += cursor.at(i);
         total += behind.cells(c, total, tab_width);
         if total > width {
             break;
@@ -103,7 +116,7 @@ pub fn breaks(chars: &[char], width: usize, tab_width: usize) -> Breaks {
         indent,
         head: 0,
     };
-    cut_rows(chars, Some(lead), width, tab_width, &mut out);
+    cut_rows(chars, Some(lead), (width, tab_width), gaps, &mut out);
     out
 }
 
@@ -122,14 +135,21 @@ pub fn breaks_from(chars: &[char], width: usize, tab_width: usize, indent: usize
         indent,
         head: indent,
     };
-    cut_rows(chars, None, width.max(1), tab_width, &mut out);
+    cut_rows(chars, None, (width.max(1), tab_width), Gaps::NONE, &mut out);
     out
 }
 
-/// 从 `chars` 的开头起逐段断开，断点追加到 `out.starts`。
+/// 从 `chars` 的开头起逐段断开，断点追加到 `out.starts`；`(width, tab_width)` 为行宽与制表位
+/// 宽度，`gaps` 为各字符之前的虚拟宽度。
 ///
 /// `lead` 是行首缩进的字符数，表示 `chars` 从行首起；为 `None` 时 `chars` 从某个后续段的开头起。
-fn cut_rows(chars: &[char], lead: Option<usize>, width: usize, tab_width: usize, out: &mut Breaks) {
+fn cut_rows(
+    chars: &[char],
+    lead: Option<usize>,
+    (width, tab_width): (usize, usize),
+    gaps: Gaps<'_>,
+    out: &mut Breaks,
+) {
     let mut start = 0;
     while start < chars.len() {
         // 后续各段先留出缩进。
@@ -137,7 +157,17 @@ fn cut_rows(chars: &[char], lead: Option<usize>, width: usize, tab_width: usize,
             0 => (out.head, lead),
             _ => (out.indent, None),
         };
-        let cut = match row_cut(&chars[start..], offset, lead, width, tab_width) {
+        let cut = if gaps.is_empty() {
+            row_cut(&chars[start..], offset, lead, width, tab_width)
+        } else {
+            let rest = Spaced {
+                chars: &chars[start..],
+                gaps,
+                offset: start,
+            };
+            row_cut(&rest, offset, lead, width, tab_width)
+        };
+        let cut = match cut {
             RowCut::Rest => break,
             RowCut::At(cut) => start + cut,
             // 断在这串空白之后：空白留在上一段末尾，超出部分不可见，下一段从非空白字符开始。
@@ -263,6 +293,32 @@ impl RowChars for [char] {
 
     fn at(&self, i: usize) -> char {
         self[i]
+    }
+}
+
+/// 一行中部的若干字符及其前的虚拟宽度；第 `i` 个字符是该行的第 `offset + i` 列。
+struct Spaced<'a> {
+    /// 从第 `offset` 列起的字符。
+    chars: &'a [char],
+    /// 整行的虚拟宽度。
+    gaps: Gaps<'a>,
+    /// `chars` 开头在行内的列。
+    offset: usize,
+}
+
+impl RowChars for Spaced<'_> {
+    fn len(&self) -> usize {
+        self.chars.len()
+    }
+
+    fn at(&self, i: usize) -> char {
+        self.chars[i]
+    }
+
+    /// 虚拟宽度加上字符本身从虚拟内容之后起占的显示列数。
+    fn cells(&self, i: usize, cell: usize, tab_width: usize) -> usize {
+        let gap = self.gaps.at(self.offset + i);
+        gap + self.chars.cells(i, cell + gap, tab_width)
     }
 }
 
@@ -401,7 +457,7 @@ fn is_wide(c: char) -> bool {
 /// 是否为不能放在一行开头的字符（行首禁则），即不能断在该字符之前。
 ///
 /// 依据中文排版的避头尾规则：收尾标点、后引号、后括号不能出现在行首；小假名同理。
-fn no_line_start(c: char) -> bool {
+pub fn no_line_start(c: char) -> bool {
     matches!(
         c,
         '，' | '。'
@@ -443,7 +499,7 @@ fn no_line_start(c: char) -> bool {
 /// 是否为不能放在一行末尾的字符（行尾禁则），即不能断在该字符之后。
 ///
 /// 依据中文排版的避头尾规则：开引号、开括号不能留在行末。
-fn no_line_end(c: char) -> bool {
+pub fn no_line_end(c: char) -> bool {
     matches!(
         c,
         '（' | '【' | '「' | '『' | '《' | '〈' | '“' | '‘' | '(' | '[' | '{' | '$' | '￥' | '#'
@@ -455,12 +511,26 @@ fn no_line_end(c: char) -> bool {
 /// `chars` 与 `breaks` 对应同一段文字：整行及 [`breaks`] 的结果，或一行中部的若干段及
 /// [`breaks_from`] 的结果。
 pub fn cell_in_row(chars: RopeSlice<'_>, breaks: &Breaks, col: usize, tab_width: usize) -> usize {
+    cell_in_row_gapped(chars, breaks, col, tab_width, Gaps::NONE)
+}
+
+/// 同 [`cell_in_row`]，各字符之前另有虚拟宽度 `gaps`，`breaks` 须为按同一组虚拟宽度断开的结果
+/// （[`breaks_gapped`]）。返回光标位于第 `col` 列时的位置，不含该列之前的虚拟宽度。
+pub fn cell_in_row_gapped(
+    chars: RopeSlice<'_>,
+    breaks: &Breaks,
+    col: usize,
+    tab_width: usize,
+    gaps: Gaps<'_>,
+) -> usize {
     let row = breaks.row_of(col);
     let start = breaks.start_of(row);
     let mut cell = breaks.indent_of(row);
     // 从段首开始测量，不从行首逐个跳过前面各段的字符：长行靠后的各段每帧都需要测量。
     let mut behind = Behind::default();
-    for c in chars.chars_at(start).take(col - start) {
+    let mut cursor = GapCursor::new(gaps, start);
+    for (i, c) in chars.chars_at(start).take(col - start).enumerate() {
+        cell += cursor.at(start + i);
         cell += behind.cells(c, cell, tab_width);
     }
     cell

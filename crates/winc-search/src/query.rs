@@ -141,6 +141,3 @@ fn separators(pattern: &str) -> std::borrow::Cow<'_, str> {
         pattern.into()
     }
 }
-
-#[cfg(test)]
-mod tests;

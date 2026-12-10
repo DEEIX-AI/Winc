@@ -28,6 +28,8 @@ pub(crate) enum ScrollTarget {
     Tabs,
     /// 提交视图的提交信息框。
     CommitMessage,
+    /// 查找条中有多行文字的输入框：`true` 表示替换输入框，否则是查找输入框。
+    FindField(bool),
     /// 提交视图的更改列表。
     Commit,
     /// 提交视图中提交历史一组的各行。
@@ -151,7 +153,24 @@ impl App {
             .and_then(|at| self.terminal_group_cards().get(at).copied())
             .unwrap_or(l.terminal);
         let terminal_header = group.y + crate::app::terminal::header_height(group);
-        if self.overlays.picker.open && l.picker.contains(x, y) {
+        let on_picker = self.overlays.picker.open && l.picker.contains(x, y);
+        // 查找条浮在编辑区之上，滚轮落在有多行文字的输入框上时滚动输入框。
+        if !on_picker && l.search.contains(x, y) {
+            let replace = match self.field_at(x, y) {
+                Some(Focus::Search) => Some(false),
+                Some(Focus::Replace) => Some(true),
+                _ => None,
+            };
+            let find = &self.bars.find;
+            if let Some(replace) = replace
+                && [&find.input, &find.replace_input][usize::from(replace)]
+                    .text()
+                    .contains('\n')
+            {
+                return ScrollTarget::FindField(replace);
+            }
+        }
+        if on_picker {
             ScrollTarget::Picker
         } else if l.tabs.contains(x, y) {
             ScrollTarget::Tabs
@@ -255,6 +274,15 @@ impl App {
                 // 上限在绘制时按文字的行数收紧。
                 let view = &mut self.git.commit.message.view;
                 view.scroll = (view.scroll - dy).max(0.0);
+            }
+            ScrollTarget::FindField(replace) => {
+                let find = &mut self.bars.find;
+                let field = if replace {
+                    &mut find.replace_input
+                } else {
+                    &mut find.input
+                };
+                field.view.scroll = (field.view.scroll - dy).max(0.0);
             }
             ScrollTarget::Tree => {
                 self.scroll_pane_by(target, sy);

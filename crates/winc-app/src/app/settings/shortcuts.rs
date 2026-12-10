@@ -164,7 +164,7 @@ impl App {
             recorded: None,
         });
         self.suspend_menu_keys(true);
-        self.focus = Focus::Settings;
+        self.set_focus(Focus::Settings);
         self.reveal_key_row(action);
         self.request_redraw();
     }
@@ -206,7 +206,7 @@ impl App {
             && self.settings.selected.page() == SettingsPage::Keys
             && !self.settings_searching()
         {
-            self.focus = Focus::KeySearch;
+            self.set_focus(Focus::KeySearch);
             self.reset_blink();
         }
     }
@@ -325,7 +325,7 @@ impl App {
         let typing = !matches!(
             first.key,
             KeyCode::F(_) | KeyCode::Escape | KeyCode::Insert | KeyCode::Tap
-        );
+        ) && !first.key.is_mouse();
         let scopes = action_scopes(&keymap::current(), action);
         let input =
             (scopes.iter()).any(|w| w.overlaps(When::EditorOrFind) || w.overlaps(When::Panel));

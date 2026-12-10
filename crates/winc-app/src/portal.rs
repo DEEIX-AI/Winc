@@ -65,7 +65,11 @@ enum Answer {
 }
 
 /// `error` 是否表示门户不存在：总线上没有该服务，或服务没有文件选择接口。
+///
+/// 读取接口的版本（`Properties.Get`）时错误以 [`zbus::fdo::Error`] 返回；门户在运行而没有文件
+/// 选择接口（没有安装对应桌面的后端）时回答 `InvalidArgs`（`No such interface`）。
 fn missing(error: &zbus::Error) -> bool {
+    use zbus::fdo::Error as Fdo;
     match error {
         zbus::Error::MethodError(name, ..) => matches!(
             name.as_str(),
@@ -73,6 +77,14 @@ fn missing(error: &zbus::Error) -> bool {
                 | "org.freedesktop.DBus.Error.UnknownObject"
                 | "org.freedesktop.DBus.Error.UnknownInterface"
                 | "org.freedesktop.DBus.Error.UnknownMethod"
+        ),
+        zbus::Error::FDO(error) => matches!(
+            **error,
+            Fdo::ServiceUnknown(_)
+                | Fdo::UnknownObject(_)
+                | Fdo::UnknownInterface(_)
+                | Fdo::UnknownMethod(_)
+                | Fdo::InvalidArgs(_)
         ),
         _ => false,
     }

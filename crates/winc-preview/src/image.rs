@@ -1173,13 +1173,23 @@ fn average([r, g, b, a]: [u64; 4], n: u64) -> [u8; 4] {
     [channel(r), channel(g), channel(b), (a / n) as u8]
 }
 
-/// 把文件大小格式化为「245 KB」「1.4 MB」这样的文字（1 KB = 1024 字节）。
+/// 把文件大小格式化为「245 KB」「1.4 MB」「2.1 GB」这样的文字（1 KB = 1024 字节）：不足 1 KB
+/// 写字节数，KB 取整，更大的取一位小数。
 pub fn size_label(bytes: u64) -> String {
-    match bytes {
-        b if b < 1024 => format!("{b} B"),
-        b if b < 1 << 20 => format!("{} KB", (b + 512) >> 10),
-        b => format!("{:.1} MB", b as f64 / f64::from(1 << 20)),
+    const UNITS: [&str; 3] = ["MB", "GB", "TB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
     }
+    if bytes < 1 << 20 {
+        return format!("{} KB", (bytes + 512) >> 10);
+    }
+    let mut size = bytes as f64 / f64::from(1 << 20);
+    let mut unit = 0;
+    while size >= 1024.0 && unit + 1 < UNITS.len() {
+        size /= 1024.0;
+        unit += 1;
+    }
+    format!("{size:.1} {}", UNITS[unit])
 }
 
 #[cfg(test)]

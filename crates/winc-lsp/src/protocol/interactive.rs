@@ -27,6 +27,116 @@ pub struct InteractiveOptions {
     pub signature: Option<SignatureOptions>,
     /// 语义标记的编码和可请求的范围。
     pub semantic: Option<SemanticOptions>,
+    /// 内联提示：不支持时为 `None`，支持时为是否可以延迟获取提示的详情。
+    pub inlay_hints: Option<bool>,
+    /// 拉取诊断（`diagnosticProvider`）：不支持时为 `None`。
+    pub diagnostic: Option<DiagnosticOptions>,
+}
+
+/// 服务器声明的拉取诊断选项。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiagnosticOptions {
+    /// 请求时原样带上的标识，服务器未给出时为 `None`。
+    pub identifier: Option<String>,
+    /// 一个文档的诊断是否受其他文档影响。为真时，其他文档保存后应重新请求。
+    pub inter_file: bool,
+}
+
+/// 一次文档诊断请求（`textDocument/diagnostic`）的参数。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiagnosticQuery {
+    /// 服务器声明的标识（见 [`DiagnosticOptions::identifier`]）。
+    pub identifier: Option<String>,
+    /// 该文档上一次完整结果的标识，没有时为 `None`。
+    pub previous: Option<String>,
+}
+
+/// 服务器对一个文档的诊断结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiagnosticReport {
+    /// 完整的诊断，替换该服务器此前给出的全部诊断。
+    Full {
+        /// 下次请求时作为 `previousResultId` 发送的标识。
+        result_id: Option<String>,
+        /// 全部诊断。
+        items: Vec<Diagnostic>,
+    },
+    /// 与 `previousResultId` 对应的结果相比没有变化，保留现有的诊断。
+    Unchanged {
+        /// 下次请求时作为 `previousResultId` 发送的标识。
+        result_id: String,
+    },
+}
+
+/// 内联提示的类别。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InlayKind {
+    /// 类型，例如变量名之后的 `: i32`。
+    Type,
+    /// 参数名，例如实参之前的 `count:`。
+    Parameter,
+}
+
+/// 显示在代码中某个位置的一段提示，不属于文本。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlayHint {
+    /// 提示所在的位置：提示显示在该位置的字符之前。
+    pub position: Position,
+    /// 依次显示的各部分；服务器给出字符串时只有一部分。
+    pub label: Vec<InlayLabel>,
+    /// 类别；服务器未给出时为 `None`。
+    pub kind: Option<InlayKind>,
+    /// 是否在提示之前留出间隔。
+    pub padding_left: bool,
+    /// 是否在提示之后留出间隔。
+    pub padding_right: bool,
+    /// 悬停时显示的说明。
+    pub tooltip: Option<Markup>,
+    /// 接受提示时插入文本的修改，例如把类型写进代码；为空时不能接受。
+    pub text_edits: Vec<TextEdit>,
+    /// 供 `inlayHint/resolve` 原样发回的提示原文；服务器未附带 `data` 时为 `None`，无需获取详情。
+    pub(crate) original: Option<String>,
+}
+
+/// 内联提示的一部分。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlayLabel {
+    /// 显示的文字。
+    pub value: String,
+    /// 悬停在这一部分上时显示的说明。
+    pub tooltip: Option<Markup>,
+    /// 这一部分所指的位置，例如类型的定义。
+    pub location: Option<Location>,
+}
+
+impl InlayHint {
+    /// 创建位于 `position`、只有文字 `label` 的提示，没有类别、间隔、说明和修改。
+    pub fn new(position: Position, label: String) -> Self {
+        Self {
+            position,
+            label: vec![InlayLabel {
+                value: label,
+                tooltip: None,
+                location: None,
+            }],
+            kind: None,
+            padding_left: false,
+            padding_right: false,
+            tooltip: None,
+            text_edits: Vec::new(),
+            original: None,
+        }
+    }
+
+    /// 返回提示的完整文字。
+    pub fn text(&self) -> String {
+        self.label.iter().map(|part| part.value.as_str()).collect()
+    }
+
+    /// 是否可以向服务器获取说明或位置等详情。
+    pub fn resolvable(&self) -> bool {
+        self.original.is_some()
+    }
 }
 
 /// 签名帮助使用的触发字符。
@@ -105,6 +215,22 @@ pub struct ServerCommand {
     pub name: String,
     /// 供写入线程直接传回的参数数组原文。
     pub(crate) arguments: Option<String>,
+}
+
+/// Vue 语言服务器请求客户端代为执行的一条 tsserver 命令（`tsserver/request` 通知）。
+///
+/// 客户端把命令交给加载了 Vue 插件的 TypeScript 服务器执行（[`InteractiveRequest::Tsserver`]），
+/// 再以同一序号回复（[`Client::tsserver_response`](crate::Client::tsserver_response)）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TsserverRequest {
+    /// Vue 服务器分配的序号，JSON 原文，回复时原样写回。
+    pub(crate) id: String,
+    /// tsserver 命令名，例如 `_vue:projectInfo`。
+    pub command: String,
+    /// 命令参数的 JSON 原文；通知中没有参数时为 `null`。
+    pub(crate) args: String,
+    /// 请求是否为早期版本的写法（三者再包在一个数组中）：回复使用相同的写法。
+    pub(crate) nested: bool,
 }
 
 /// 可作为一次操作应用的修复或重构。
@@ -207,6 +333,17 @@ pub(super) fn options(caps: Value<'_>, provider: impl Fn(&str) -> bool) -> Inter
             .map(|v| SignatureOptions {
                 triggers: strings(v, "triggerCharacters"),
                 retriggers: strings(v, "retriggerCharacters"),
+            }),
+        inlay_hints: caps
+            .field("inlayHintProvider")
+            .filter(|v| v.is_true() || v.0.starts_with('{'))
+            .map(|v| flag(v, "resolveProvider")),
+        diagnostic: caps
+            .field("diagnosticProvider")
+            .filter(|v| v.0.starts_with('{'))
+            .map(|v| DiagnosticOptions {
+                identifier: v.field("identifier").and_then(Value::text),
+                inter_file: flag(v, "interFileDependencies"),
             }),
         semantic: caps.field("semanticTokensProvider").and_then(|v| {
             let legend = v.field("legend")?;
@@ -493,6 +630,14 @@ pub enum InteractiveRequest {
     SemanticFull(Option<String>),
     /// 读取可见范围内的语义标记。
     SemanticRange(Range),
+    /// 经 `workspace/executeCommand` 的 `typescript.tsserverRequest` 执行 tsserver 命令。
+    Tsserver(TsserverRequest),
+    /// 读取范围内的内联提示。
+    InlayHints(Range),
+    /// 获取内联提示的说明和位置。
+    ResolveInlay(Box<InlayHint>),
+    /// 拉取文档的诊断。
+    Diagnostics(DiagnosticQuery),
 }
 
 /// 其他交互请求的应答。
@@ -520,6 +665,14 @@ pub enum InteractiveResponse {
     SemanticFull(SemanticTokens),
     /// 可见范围的标记。
     SemanticRange(SemanticTokens),
+    /// tsserver 应答中 `body` 的 JSON 原文；没有应答体时为 `None`。
+    Tsserver(Option<String>),
+    /// 范围内的内联提示，无法解码的项略过。
+    InlayHints(Vec<InlayHint>),
+    /// 补全了详情的内联提示。
+    ResolvedInlay(Box<InlayHint>),
+    /// 文档的诊断结果。
+    Diagnostics(DiagnosticReport),
 }
 
 /// 服务器发起的请求标识，保留字符串或整数的协议写法。
@@ -551,6 +704,14 @@ pub(crate) enum InteractiveKind {
     SemanticFull,
     /// 范围标记。
     SemanticRange,
+    /// tsserver 命令的应答。
+    Tsserver,
+    /// 内联提示列表。
+    InlayHints,
+    /// 内联提示详情。
+    ResolvedInlay,
+    /// 文档诊断。
+    Diagnostics,
 }
 
 impl InteractiveRequest {
@@ -569,6 +730,10 @@ impl InteractiveRequest {
             Self::Signature(_) => K::Signature,
             Self::SemanticFull(_) => K::SemanticFull,
             Self::SemanticRange(_) => K::SemanticRange,
+            Self::Tsserver(_) => K::Tsserver,
+            Self::InlayHints(_) => K::InlayHints,
+            Self::ResolveInlay(_) => K::ResolvedInlay,
+            Self::Diagnostics(_) => K::Diagnostics,
         }
     }
 
@@ -590,6 +755,10 @@ impl InteractiveRequest {
                 .as_ref()
                 .is_some_and(|options| options.full && (id.is_none() || options.delta)),
             Self::SemanticRange(_) => caps.semantic.as_ref().is_some_and(|options| options.range),
+            Self::Tsserver(_) => caps.execute_command,
+            Self::InlayHints(_) => caps.inlay_hints.is_some(),
+            Self::ResolveInlay(hint) => caps.inlay_hints == Some(true) && hint.resolvable(),
+            Self::Diagnostics(_) => caps.diagnostic.is_some(),
         }
     }
 }
@@ -615,6 +784,87 @@ pub(crate) fn interactive_response(
         K::Signature => R::Signature(signature(value)),
         K::SemanticFull => R::SemanticFull(semantic(value)?),
         K::SemanticRange => R::SemanticRange(semantic(value)?),
+        K::Tsserver => R::Tsserver(value.field("body").map(|body| body.0.to_owned())),
+        K::InlayHints if value.is_null() => R::InlayHints(Vec::new()),
+        K::InlayHints => R::InlayHints(value.array()?.filter_map(inlay_hint).collect()),
+        K::ResolvedInlay => R::ResolvedInlay(Box::new(inlay_hint(value)?)),
+        K::Diagnostics => R::Diagnostics(report(value)?),
+    })
+}
+
+/// 解码文档诊断结果。`relatedDocuments` 不解码：客户端没有声明支持。
+fn report(value: Value<'_>) -> Option<DiagnosticReport> {
+    let result_id = value.field("resultId").and_then(Value::text);
+    match value.field("kind")?.string()?.as_ref() {
+        "full" => Some(DiagnosticReport::Full {
+            result_id,
+            items: list(value.field("items")?, diagnostic)?,
+        }),
+        "unchanged" => Some(DiagnosticReport::Unchanged {
+            result_id: result_id?,
+        }),
+        _ => None,
+    }
+}
+
+/// 解码一个内联提示；标签为空或无法解码时返回 `None`。带 `data` 的提示保留原文，供获取详情。
+pub(crate) fn inlay_hint(value: Value<'_>) -> Option<InlayHint> {
+    let label = value.field("label")?;
+    let label = match label.text() {
+        Some(text) => vec![InlayLabel {
+            value: text,
+            tooltip: None,
+            location: None,
+        }],
+        None => list(label, |part| {
+            Some(InlayLabel {
+                value: part.field("value")?.text()?,
+                tooltip: part.field("tooltip").and_then(super::markup),
+                location: part.field("location").and_then(super::location),
+            })
+        })?,
+    };
+    if label.iter().all(|part| part.value.is_empty()) {
+        return None;
+    }
+    let flag = |key| value.field(key).is_some_and(Value::is_true);
+    Some(InlayHint {
+        position: super::position(value.field("position")?)?,
+        label,
+        kind: match value.field("kind").and_then(Value::number::<u32>) {
+            Some(1) => Some(InlayKind::Type),
+            Some(2) => Some(InlayKind::Parameter),
+            _ => None,
+        },
+        padding_left: flag("paddingLeft"),
+        padding_right: flag("paddingRight"),
+        tooltip: value.field("tooltip").and_then(super::markup),
+        text_edits: value
+            .field("textEdits")
+            .and_then(text_edits)
+            .unwrap_or_default(),
+        original: value.field("data").map(|_| value.0.to_owned()),
+    })
+}
+
+/// 解析 `tsserver/request` 通知的参数 `[序号, 命令, 参数]`；早期版本把三者再包在一个数组中。
+pub(crate) fn tsserver_request(params: Value<'_>) -> Option<TsserverRequest> {
+    let mut items = params.array()?;
+    let first = items.next()?;
+    if first.0.starts_with('[') {
+        let request = tsserver_request(first)?;
+        return Some(TsserverRequest {
+            nested: true,
+            ..request
+        });
+    }
+    let command = items.next()?.text()?;
+    let args = items.next().map_or("null", |args| args.0);
+    (first.0.starts_with('"') || first.number::<f64>().is_some()).then(|| TsserverRequest {
+        id: first.0.to_owned(),
+        command,
+        args: args.to_owned(),
+        nested: false,
     })
 }
 

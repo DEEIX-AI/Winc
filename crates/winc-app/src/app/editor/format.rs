@@ -39,6 +39,20 @@ pub(in crate::app) fn task_commands(config: &Config, task: Task) -> &BTreeMap<St
     }
 }
 
+/// 返回设置 `config` 中在主机 `host`（`None` 为本机）上运行时 `language` 的 `task` 命令。格式化
+/// 命令中主机的设置（`remote.hosts`）优先于全局的设置，修复命令只有全局的设置。
+pub(in crate::app) fn host_command<'a>(
+    config: &'a Config,
+    task: Task,
+    language: &str,
+    host: Option<&str>,
+) -> Option<&'a String> {
+    match task {
+        Task::Format => config.format_command(language, host),
+        Task::Fix => config.fix_commands.get(language),
+    }
+}
+
 /// 返回设置 `config` 中 `task`（格式化或修复）的各语言命令的可变引用。
 pub(in crate::app) fn task_commands_mut(
     config: &mut Config,
@@ -119,8 +133,10 @@ impl FormatState {
     }
 }
 
-/// 提交前格式化一个文件所用工具的设置（见 [`App::commit_tool`]）。
+/// 提交前修复或格式化一个文件所用工具的设置（见 [`App::commit_tool`]）。
 pub(in crate::app) struct CommitTool {
+    /// 要做的事：修复或格式化。
+    task: Task,
     /// 文件的语言。
     language: &'static winc_syntax::Language,
     /// 设置中写的命令：项目设置优先于用户设置。
@@ -130,7 +146,8 @@ pub(in crate::app) struct CommitTool {
 }
 
 impl CommitTool {
-    /// 选择提交前格式化文件 `path` 的工具；需要先征得用户同意时返回 `None`，该文件按原样提交。
+    /// 选择提交前修复或格式化文件 `path` 的工具；没有可用的工具、或需要先征得用户同意时返回
+    /// `None`，该文件不做这一步。
     ///
     /// 尚未允许运行的项目工具或项目命令跳过，提交途中不弹出询问；用户此前的选择取自 `state`。
     /// `root` 是打开的目录。逐级检查项目中的文件，应在后台线程调用。
@@ -143,7 +160,7 @@ impl CommitTool {
     ) -> Option<(Plan, Duration)> {
         let configured = self.configured.as_deref();
         let mut plan = survey
-            .plan(Task::Format, self.language, path, root, configured)
+            .plan(self.task, self.language, path, root, configured)
             .ok()?;
         if let Some(approval) = approval(&plan, root, self.project.as_deref()) {
             match approval.choice(state) {
@@ -276,14 +293,16 @@ impl App {
         }
     }
 
-    /// 返回提交前格式化磁盘上的文件 `path` 所用工具的设置；该文件不格式化时返回 `None`。
+    /// 返回提交前对磁盘上的文件 `path` 执行 `task`（修复或格式化）所用工具的设置；该文件不做
+    /// 这一步时返回 `None`。
     ///
-    /// 工具的选法与手动格式化相同（项目设置 `project` 优先于用户设置）。保存时不格式化的语言、
-    /// 远端的文件都跳过。不访问磁盘，工具由 [`CommitTool::plan`] 在后台选择。
+    /// 工具的选法与手动修复、格式化相同（项目设置 `project` 优先于用户设置）。保存时不修复、
+    /// 不格式化的语言、远端的文件都跳过。不访问磁盘，工具由 [`CommitTool::plan`] 在后台选择。
     pub(in crate::app) fn commit_tool(
         &self,
         path: &Path,
         project: Option<&Config>,
+        task: Task,
     ) -> Option<CommitTool> {
         if winc_backend::is_remote(path) {
             return None;
@@ -295,18 +314,23 @@ impl App {
         if excluded(&self.config) || project.is_some_and(excluded) {
             return None;
         }
-        let command = |config: &Config| {
-            task_commands(config, Task::Format)
-                .get(language.id)
-                .cloned()
-        };
+        let command = |config: &Config| task_commands(config, task).get(language.id).cloned();
         let project = project.and_then(command);
         let configured = project.clone().or_else(|| command(&self.config));
         Some(CommitTool {
+            task,
             language,
             configured,
             project,
         })
+    }
+
+    /// 返回用户设置中 `language` 的 `task` 命令。格式化命令按打开的目录所在的主机选用，主机的
+    /// 设置（`remote.hosts`）优先于全局的设置。修复命令只有全局的设置。
+    pub(in crate::app) fn user_command(&self, task: Task, language: &str) -> Option<String> {
+        let host = self.workspace_host();
+        let host = host.as_ref().map(winc_backend::Target::as_str);
+        host_command(&self.config, task, language, host).cloned()
     }
 
     /// 是否需要在保存（`⌘S`）前先修复或格式化文档 `id`。
@@ -359,9 +383,15 @@ impl App {
 
     /// 返回已打开目录中的格式化设置（`.winc/config.json` 的 `format` 一节）。
     ///
-    /// 未打开目录或没有该文件时返回 `None`；无法识别的内容在标准错误输出中提示。
+    /// 未打开目录或没有该文件时返回 `None`，无法识别的内容在标准错误输出中提示。远端目录的项目
+    /// 配置经连接读取，不在界面线程上等待：用打开目录、保存项目配置时在后台读到的（见
+    /// [`App::remote_project`]）。
     pub(in crate::app) fn project_format(&self) -> Option<Config> {
-        let (config, problems) = Config::load_project(self.editor.root()?)?;
+        let root = self.editor.root()?;
+        if winc_backend::is_remote(root) {
+            return self.remote_project(root).cloned();
+        }
+        let (config, problems) = Config::load_project(root)?;
         for problem in problems {
             eprintln!("winc: .winc/config.json：{problem}");
         }
@@ -453,9 +483,11 @@ impl App {
         let language = doc.highlighter.language();
         let line_ending = doc.line_ending;
         let root = self.editor.root().map(Path::to_path_buf);
-        let command = |config: &Config| task_commands(config, task).get(language.id).cloned();
-        let project = project.as_ref().and_then(command);
-        let configured = project.clone().or_else(|| command(&self.config));
+        let project = (project.as_ref()).and_then(|p| task_commands(p, task).get(language.id));
+        let project = project.cloned();
+        let configured = project
+            .clone()
+            .or_else(|| self.user_command(task, language.id));
         let path = match doc.path.clone() {
             Some(path) => path,
             None if language.id == "text" => {
@@ -824,7 +856,7 @@ impl App {
             return;
         };
         self.editor.show_output(t!("format-install-title"), &text);
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.relayout();
         self.ensure_caret_visible();
         self.request_redraw();

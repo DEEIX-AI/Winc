@@ -26,14 +26,25 @@ const BASE_EDGE: u32 = 1024;
 ///
 /// 写到一半解析不了时仍然绘制上一张图，底下一行写出错在哪里；一张都还没绘制出来时只写原因。
 pub(in crate::view) fn draw_split(app: &mut App, frame: &mut Frame<'_>) {
-    let area = app.layout.split;
-    let divider_x = area.right().min(app.layout.editor.right());
+    let (area, editor) = (app.layout.split, app.layout.editor);
+    // 分隔线在两边之间：预览在前时紧接预览的右边或下边，否则紧接源代码的右边或下边。
+    let divider = if app.split_position().vertical() {
+        Rect::new(area.x, area.bottom().min(editor.bottom()), area.w, 1.0)
+    } else {
+        Rect::new(area.right().min(editor.right()), area.y, 1.0, area.h)
+    };
     // 裁剪范围包括一像素的分隔线，避免预览中的浮动工具栏遮住源代码。
-    let clip = Rect::new(area.x.min(divider_x), area.y, area.w + 1.0, area.h);
-    frame.within(clip, |frame| draw_split_content(app, frame, divider_x));
+    let (x, y) = (area.x.min(divider.x), area.y.min(divider.y));
+    let clip = Rect::new(
+        x,
+        y,
+        area.right().max(divider.right()) - x,
+        area.bottom().max(divider.bottom()) - y,
+    );
+    frame.within(clip, |frame| draw_split_content(app, frame, divider));
 }
 
-fn draw_split_content(app: &mut App, frame: &mut Frame<'_>, divider_x: f32) {
+fn draw_split_content(app: &mut App, frame: &mut Frame<'_>, divider: Rect) {
     let area = app.layout.split;
     let Some(doc) = app.editor.active().filter(|_| area.w > 0.0) else {
         return;
@@ -41,10 +52,10 @@ fn draw_split_content(app: &mut App, frame: &mut Frame<'_>, divider_x: f32) {
     let (id, kind) = (doc.id, doc.preview_kind());
     let p = &*app.palette;
     frame.surface(area, p.editor_bg);
-    // 悬停、拖动分隔线时用强调色，表示可以左右拖动。
+    // 悬停、拖动分隔线时用强调色，表示可以拖动。
     let active = app.split_divider_active();
     let line = if active { p.accent } else { p.border };
-    frame.rect(Rect::new(divider_x, area.y, 1.0, area.h), line);
+    frame.rect(divider, line);
     if kind == Some(winc_editor::PreviewKind::Latex) {
         crate::view::preview::latex::draw(app, frame, area);
         return;

@@ -58,7 +58,7 @@ fn blame_maps_every_line_to_its_commit() {
              {a} 2 2\n\tline two\n\
              {zero} 3 3 1\nauthor Not Committed Yet\nauthor-time 1800000000\nauthor-tz -0530\nsummary Version of f from -\nfilename f\n\tnew line\n"
     );
-    let blame = parse_blame(&text);
+    let blame = parse_blame(text.as_bytes());
     assert_eq!(blame.lines, [0, 0, 1]);
     assert_eq!(blame.commits[0].author, "Ann");
     assert_eq!(blame.commits[0].summary, "First");
@@ -66,6 +66,89 @@ fn blame_maps_every_line_to_its_commit() {
     assert!(!blame.commits[0].uncommitted);
     assert!(blame.commits[1].uncommitted);
     assert_eq!(blame.commits[1].offset, -(5 * 3600 + 30 * 60));
+    assert_eq!(blame.origin(0).map(|(_, line)| line), Some(1));
+    assert_eq!(blame.origin(1).map(|(_, line)| line), Some(2));
+    assert_eq!(blame.origin(2), None);
+}
+
+#[test]
+fn blame_tracks_paths_when_the_same_commit_appears_under_two_names() {
+    let oid = "a".repeat(40);
+    let parent = "b".repeat(40);
+    let text = format!(
+        "{oid} 5 1 2\nauthor Ann\nprevious {parent} first old.rs\nfilename first.rs\n\ta\n\
+         {oid} 6 2\nfilename first.rs\n\tb\n\
+         {oid} 3 3 1\nprevious {parent} second old.rs\nfilename second.rs\n\tc\n"
+    );
+    let blame = parse_blame(text.as_bytes());
+    let position = |line| {
+        let (file, original) = blame.origin(line).unwrap();
+        (file.path.as_path(), original)
+    };
+    assert_eq!(position(0), (Path::new("first.rs"), 5));
+    assert_eq!(position(1), (Path::new("first.rs"), 6));
+    assert_eq!(position(2), (Path::new("second.rs"), 3));
+    assert_eq!(
+        blame.origin(2).unwrap().0.previous,
+        Some((parent, "second old.rs".into()))
+    );
+}
+
+#[test]
+fn blame_patch_compares_renamed_files_and_selects_the_matching_hunk() {
+    let Some(git) = real_git() else { return };
+    let dir = crate::test_util::scratch("blame-patch-rename");
+    init_repo(&dir);
+    set_identity(&dir, "Blame Test", "blame@example.com");
+    let git_in = |args: &[&str]| {
+        let output = fixture_command(&dir).args(args).output().unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    };
+    git_in(&["config", "core.quotePath", "true"]);
+    let cancel = Cancel::default();
+    let old_path = "原 文件.txt";
+    let new_path = "新 文件.txt";
+    let text: String = (1..=24)
+        .map(|i| format!("original line {i:02}\n"))
+        .collect();
+    std::fs::write(dir.join(old_path), &text).unwrap();
+    git_in(&["add", "--", old_path]);
+    git_in(&["commit", "-qm", "root"]);
+    git_in(&["mv", "--", old_path, new_path]);
+    let next = text
+        .replace("original line 04", "modified near top")
+        .replace("original line 19", "modified near bottom");
+    std::fs::write(dir.join(new_path), next).unwrap();
+    git_in(&["commit", "-qam", "rename and edit"]);
+    let blame = git
+        .blame_revision(&dir, &dir.join(new_path), "HEAD", &cancel)
+        .unwrap();
+    let patch = |line: usize| {
+        let (file, _) = blame.origin(line).unwrap();
+        let oid = &blame.commits[blame.lines[line] as usize].oid;
+        git.blame_patch(&dir, oid, file, &cancel).unwrap().unwrap()
+    };
+    let (file, original) = blame.origin(3).unwrap();
+    assert_eq!(original, 4);
+    assert_eq!(file.path, Path::new(new_path));
+    assert_eq!(file.previous.as_ref().unwrap().1, Path::new(old_path));
+    let diff = patch(3);
+    let upper = diff.preview(4).unwrap();
+    let lower = diff.preview(19).unwrap();
+    assert!(upper.modified && !upper.truncated);
+    assert!(upper.lines.contains(&"-original line 04"));
+    assert!(upper.lines.contains(&"+modified near top"));
+    assert!(!upper.lines.contains(&"+modified near bottom"));
+    assert!(lower.lines.contains(&"-original line 19"));
+    assert!(lower.lines.contains(&"+modified near bottom"));
+    assert!(diff.preview(12).is_none());
+    let root_patch = patch(11);
+    let (_, original) = blame.origin(11).unwrap();
+    let root_preview = root_patch.preview(original).unwrap();
+    assert!(!root_preview.modified && root_preview.truncated);
+    assert_eq!(root_preview.lines.len(), 8);
+    assert!(root_preview.lines.contains(&"+original line 12"));
+    remove_repo(&dir).unwrap();
 }
 
 /// 合并冲突的处理：状态里识别出「合并中」和冲突的文件，文件里识别出冲突标记；在文件里
@@ -132,7 +215,7 @@ fn merge_conflicts_resolve_and_commit() {
 
     // 解决了的文件加入暂存区，提交以后合并完成。
     git.stage(&root, std::slice::from_ref(&m)).unwrap();
-    git.commit(&root, "merge other", false, false).unwrap();
+    git.commit(&root, "merge other", false).unwrap();
     let status = git.status(&root, &cancel).unwrap();
     assert_eq!(status.operation, None);
     assert!(status.entries.is_empty());
@@ -177,7 +260,7 @@ fn partial_commits_keep_other_staged_files_and_the_execute_bit() {
         sh(&["diff", "--cached", "--name-only"]),
         "run.sh\nstaged.txt"
     );
-    git.commit(&root, "part", false, false).unwrap();
+    git.commit(&root, "part", false).unwrap();
 
     assert_eq!(sh(&["diff", "--cached", "--name-only"]), "");
     assert!(sh(&["ls-tree", "HEAD", "run.sh"]).starts_with("100755 "));
@@ -214,7 +297,7 @@ fn partial_commits_failed_commits_and_missing_contents() {
     git.unstage(&root, std::slice::from_ref(&a)).unwrap();
     assert_eq!(git.index_content(&root, &a, &cancel), Ok(None));
     git.stage_content(&root, &a, b"1\n".to_vec()).unwrap();
-    git.commit(&root, "first", false, false).unwrap();
+    git.commit(&root, "first", false).unwrap();
     let head = git.head_content(&root, &a, &cancel).unwrap();
     assert_eq!(head.as_deref(), Some(&b"1\n"[..]));
     assert_eq!(std::fs::read_to_string(&a).unwrap(), "1\n2\n");
@@ -226,29 +309,18 @@ fn partial_commits_failed_commits_and_missing_contents() {
         Ok(None)
     );
 
-    // 提交被 hooks 拒绝：未跟踪的文件不留在暂存区。
+    // 提交被 hooks 拒绝时返回钩子的说明。
     let hook = root.join(".git/hooks/pre-commit");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
     winc_backend::testing::write_script(&hook, "#!/bin/sh\necho 不许提交 >&2\nexit 1\n");
     let risks = git.inspect(&root).unwrap();
     git.trust(&root, risks.fingerprint);
-    let b = root.join("b.txt");
-    std::fs::write(&b, "new\n").unwrap();
-    // 钩子拒绝「提交全部」时，暂存区保持原状：改过的文件仍是未暂存。
     std::fs::write(&a, "1\n2\n3\n").unwrap();
-    let refused = git.commit(&root, "second", true, false);
+    git.stage(&root, std::slice::from_ref(&a)).unwrap();
+    let refused = git.commit(&root, "second", false);
     assert!(refused.unwrap_err().contains("不许提交"));
-    let status = git.status(&root, &cancel).unwrap();
-    let entry = status.entries.iter().find(|e| e.path == a).unwrap();
-    assert_eq!(
-        (entry.staged, entry.unstaged),
-        (None, Some(Change::Modified)),
-        "{entry:?}"
-    );
-    assert!(status.entries.iter().any(|e| e.path == b && e.untracked()));
     // 跳过钩子时可以提交；签署行附加在提交信息末尾。
     let options = CommitOptions {
-        all: true,
         sign_off: true,
         no_verify: true,
         ..CommitOptions::default()
@@ -412,10 +484,82 @@ fn log_filter_also_finds_a_commit_by_its_hash() {
         subjects(&first[..7], 1),
         ["x0", &format!("revert {}", &first[..7])]
     );
+    // 先取出按提交号找到的提交：之后的批里不再重复它，只剩说明里含该提交号的提交。
+    let query = LogQuery {
+        text: first[..7].to_owned(),
+        ..LogQuery::default()
+    };
+    let mut stream = git.log_stream(&root, &query).unwrap();
+    assert_eq!(
+        stream.take_pinned().map(|c| c.subject).as_deref(),
+        Some("x0")
+    );
+    let rest = stream.next(10).unwrap();
+    let rest: Vec<_> = rest.iter().map(|c| c.subject.as_str()).collect();
+    assert_eq!(rest, [format!("revert {}", &first[..7])]);
     // 不形如提交号、或无法解析的文字仍按提交说明查找。
     // 无法解析的提交号取 40 位：没有提交以它开头，7 位提交号的提交说明里也不含这 40 位。
     assert_eq!(subjects("x3", 10), ["x3"]);
     assert_eq!(subjects(&"f".repeat(40), 10), Vec::<String>::new());
+    let _ = remove_repo(&dir);
+}
+
+/// 默认范围只含分支、标签和 `HEAD`；按作者筛选时提交图跨过省略的提交连接，父提交不改写。
+#[test]
+fn the_log_leaves_out_other_refs_and_links_across_filtered_commits() {
+    let Some(git) = real_git() else {
+        return;
+    };
+    let dir = crate::test_util::scratch("git-log-refs-and-links");
+    let sh = |args: &[&str]| {
+        let output = fixture_command(&dir).args(args).output().unwrap();
+        assert!(output.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    init_repo(&dir);
+    set_identity(&dir, "t", "t@t");
+    let root = winc_config::files::canonicalize(&dir).unwrap();
+    let log = |authors: &[&str]| {
+        let query = LogQuery {
+            authors: authors.iter().map(|a| (*a).to_owned()).collect(),
+            ..LogQuery::default()
+        };
+        git.log_stream(&root, &query).unwrap().next(10).unwrap()
+    };
+    let subjects =
+        |commits: &[Commit]| -> Vec<String> { commits.iter().map(|c| c.subject.clone()).collect() };
+    // 尚无提交的仓库。
+    assert!(log(&[]).is_empty());
+
+    // `a` 的作者经 `.mailmap` 归到 `me`，按作者筛选时同样列出并相连。
+    std::fs::write(dir.join(".mailmap"), "me <me@x> <old@x>\n").unwrap();
+    for (subject, author) in [("a", "old <old@x>"), ("b", "it <it@x>"), ("c", "me <me@x>")] {
+        let author = format!("--author={author}");
+        sh(&["commit", "-q", "--allow-empty", &author, "-m", subject]);
+    }
+    // 其他工具记录在自身命名空间中的提交。
+    let hidden = sh(&[
+        "commit-tree",
+        "HEAD^{tree}",
+        "-p",
+        "HEAD",
+        "-m",
+        "checkpoint",
+    ]);
+    sh(&["update-ref", "refs/tool/checkpoint", &hidden]);
+    assert_eq!(subjects(&log(&[])), ["c", "b", "a"]);
+    assert!(!git.in_log(&root, &hidden, &Cancel::default()).unwrap());
+
+    let mine = log(&["me"]);
+    assert_eq!(subjects(&mine), ["c", "a"]);
+    // 列出的作者是映射后的名字：作者菜单中选取它能筛出这些提交。
+    assert_eq!(mine[1].author, "me");
+    let link = winc_core::graph::Link {
+        oid: mine[1].oid.clone(),
+        skips: true,
+    };
+    assert_eq!(mine[0].links.as_deref(), Some([link].as_slice()));
+    assert_ne!(mine[0].parents, [mine[1].oid.clone()]);
     let _ = remove_repo(&dir);
 }
 

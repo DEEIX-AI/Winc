@@ -13,7 +13,10 @@ pub(crate) mod environment;
 mod lsp;
 pub(crate) mod process;
 
-pub use lsp::{LspCheck, VersionCheck, validate_lsp_command};
+pub use lsp::{
+    LspCheck, LspPlace, VersionCheck, lsp_local_path, lsp_native_path, lsp_path, lsp_uri,
+    validate_lsp_command,
+};
 pub use process::Cancel;
 
 use std::ffi::{OsStr, OsString};

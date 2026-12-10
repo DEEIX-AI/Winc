@@ -19,6 +19,7 @@ pub(super) const AI: &[Field] = &[
         write: |config| Some(Json::String(config.ai_protocol?.key().into())),
     },
     string_field!("model", ai_model),
+    string_field!("reasoningEffort", ai_reasoning_effort),
     Field {
         key: "timeout",
         read: |config, value, name, problems| {

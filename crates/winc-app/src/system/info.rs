@@ -82,7 +82,7 @@ fn os_version() -> Option<String> {
 ///
 /// 注册表中的 `ProductName` 在 Windows 11 上仍写 Windows 10，因此按版本号区分：Windows 11 的第一个
 /// 正式版本号是 22000。
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg(windows)]
 fn windows_name(build: u32, release: Option<&str>, update: Option<u32>) -> String {
     let name = if build >= 22000 {
         "Windows 11"

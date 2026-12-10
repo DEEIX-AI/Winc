@@ -71,22 +71,21 @@ jobs:
             args+=(--thumbprint "$WINDOWS_CERTIFICATE_THUMBPRINT")
           fi
           node release/common/config.mjs "${args[@]}" --output "$RUNNER_TEMP/build-config.json"
-      - name: Compile
-        run: |
-          cargo build --release --locked --target "$TARGET" -p winc -p winc-pty
-          cargo xtask icons "target/$TARGET/release/bundle/icons"
-      # The remote servers for every host system ship in every package. The remote-servers and
-      # windows-servers jobs build them once: the macOS ones need Apple's SDK, the Windows ones
-      # need MSVC, and a runner for one platform cannot build the others'.
+      # The packages do not carry the remote servers. The build records their sizes and SHA-256
+      # (WINC_REMOTE_SERVERS), and the app downloads the one an SSH host needs; the remote-servers
+      # and windows-servers jobs build them once, and the server-assets job publishes them.
       - name: Download remote servers
         uses: actions/download-artifact@v8
         with:
           pattern: remote-servers*
           merge-multiple: true
           path: target/remote-server
-      # Artifacts do not keep file modes, and some packages copy the servers as they are.
-      - name: Restore executable bits
-        run: chmod +x target/remote-server/winc-server-*
+      - name: Record remote servers
+        run: node release/common/servers.mjs manifest --dir target/remote-server
+      - name: Compile
+        run: |
+          cargo build --release --locked --target "$TARGET" -p winc -p winc-pty
+          cargo xtask icons "target/$TARGET/release/bundle/icons"
       # The file watcher runs inside WSL distributions. It is static and has no C code, so the
       # linker bundled with Rust is enough to build it on Windows.
       - name: Compile WSL file watcher

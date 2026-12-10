@@ -4,9 +4,13 @@ use super::*;
 use crate::layout::PanelButton;
 
 impl App {
-    /// 返回侧栏顶部切换按钮和搜索面板中的悬停目标；不在这些位置时返回 `None`。
+    /// 返回侧栏顶部切换按钮、搜索面板和大纲（含编辑区右侧的大纲）中的悬停目标；不在这些位置
+    /// 时返回 `None`。
     pub(super) fn panel_hover_at(&self, x: f32, y: f32) -> Option<Hover> {
         let sidebar = self.layout.sidebar;
+        if self.outline_tab_shown() && self.layout.outline.contains(x, y) {
+            return Some(hit(&self.hits.outline, x, y).map_or(Hover::None, Hover::Outline));
+        }
 
         let spilled = self.in_commit_overflow(x, y) || self.in_result_overflow(x, y);
         if sidebar.right() <= 0.0 || !(sidebar.contains(x, y) || spilled) {
@@ -176,7 +180,7 @@ impl App {
                 self.settings.selected = setting;
                 if editing == Some(setting) {
                     // 已经在编辑这一项时：点击定位光标，拖动选择文字。
-                    self.focus = Focus::Setting;
+                    self.set_focus(Focus::Setting);
                     self.click_field(x, y);
                 } else if setting.control() == SettingControl::Command {
                     self.settings_open_menu(setting);
@@ -223,13 +227,13 @@ impl App {
             ) => self.click_keys_part(part),
             Some(SettingsPart::KeySearch) => {
                 self.set_recording(false);
-                self.focus = Focus::KeySearch;
+                self.set_focus(Focus::KeySearch);
                 self.click_field(x, y);
             }
             Some(SettingsPart::SearchField) => {
                 self.settings_leave_field();
                 self.set_recording(false);
-                self.focus = Focus::SettingsSearch;
+                self.set_focus(Focus::SettingsSearch);
                 self.click_field(x, y);
             }
             Some(SettingsPart::Copy(setting)) => self.settings_copy_value(setting),
@@ -243,7 +247,7 @@ impl App {
                     self.settings.selected = row.setting;
                 }
                 if self.focus == Focus::Setting {
-                    self.focus = Focus::Settings;
+                    self.set_focus(Focus::Settings);
                 }
             }
         }
@@ -273,7 +277,7 @@ impl App {
             .iter()
             .find(|(r, _)| r.contains(x, y))
         {
-            self.focus = Focus::Picker;
+            self.set_focus(Focus::Picker);
             self.press_picker_part(part);
             return true;
         }
@@ -281,7 +285,7 @@ impl App {
         let parts = crate::app::workspace::picker::picker_parts(self, rect);
 
         if parts.bar.contains(x, y) {
-            self.focus = Focus::Picker;
+            self.set_focus(Focus::Picker);
             // 位置浮窗的标题行没有输入框：筛选文字直接打字输入。
             if self.overlays.picker.places.is_none() {
                 self.click_field(x, y);
@@ -289,7 +293,7 @@ impl App {
             return true;
         }
 
-        self.focus = Focus::Picker;
+        self.set_focus(Focus::Picker);
 
         if let Some(index) = parts.row_at(y, self.overlays.picker.scroll)
             && index < self.overlays.picker.hits.len()
@@ -317,9 +321,33 @@ impl App {
             && !self.over_result_overflow_row(y)
     }
 
-    /// 是否已处理对侧栏顶部切换按钮或搜索面板的点击。
+    /// 按下大纲中的一处：标题行、箭头、符号行按绘制时记下的位置处理，列表的空白处把焦点交给
+    /// 大纲。
+    fn click_outline(&mut self, x: f32, y: f32) {
+        if let Some(target) = hit(&self.hits.outline, x, y) {
+            // 标题行：松开时（没有拖到辅助栏）才展开或收起，按住拖动可以移到辅助栏。
+            if target == crate::app::OutlineTarget::Header {
+                self.pointer.drag = Drag::AuxTab {
+                    tab: crate::app::AuxTab::Outline,
+                    from: (x, y),
+                    moving: false,
+                };
+                return;
+            }
+            self.press_outline(target);
+        } else if self.outline_list().contains(x, y) {
+            self.set_focus(Focus::Outline);
+        }
+        self.request_redraw();
+    }
+
+    /// 是否已处理对侧栏顶部切换按钮、搜索面板或大纲（含编辑区右侧的大纲）的点击。
     pub(super) fn click_panel(&mut self, x: f32, y: f32) -> bool {
         let sidebar = self.layout.sidebar;
+        if self.outline_tab_shown() && self.layout.outline.contains(x, y) {
+            self.click_outline(x, y);
+            return true;
+        }
 
         let spilled = self.in_commit_overflow(x, y) || self.in_result_overflow(x, y);
         if sidebar.right() <= 0.0 || !(sidebar.contains(x, y) || spilled) {
@@ -345,12 +373,7 @@ impl App {
             if self.panels.sidebar.visible && self.layout.splitter.contains(x, y) {
                 return false;
             }
-            if let Some(target) = hit(&self.hits.outline, x, y) {
-                self.press_outline(target);
-            } else if self.outline_list().contains(x, y) {
-                self.focus = Focus::Outline;
-            }
-            self.request_redraw();
+            self.click_outline(x, y);
             return true;
         }
 
@@ -359,7 +382,7 @@ impl App {
                 return false;
             }
             if let Some(focus) = self.field_at(x, y) {
-                self.focus = focus;
+                self.set_focus(focus);
                 self.click_field(x, y);
             } else if let Some(target) = hit(&self.hits.commit, x, y) {
                 self.press_commit(target);
@@ -386,7 +409,7 @@ impl App {
             }
             _ => {
                 if let Some(focus) = self.field_at(x, y) {
-                    self.focus = focus;
+                    self.set_focus(focus);
                     self.click_field(x, y);
                 }
             }
@@ -433,6 +456,8 @@ impl App {
         });
         let terminal_find =
             (self.terminal.find.as_ref()).map(|f| (Focus::TerminalFind, true, &f.field));
+        let tree_filter = (self.panels.tree.filter.as_ref())
+            .map(|f| (Focus::TreeFilter, self.layout.tree_filter.w > 0.0, f));
         let shown = self.panel_shown();
         let g = &self.panels.global;
         let panel = [
@@ -452,6 +477,7 @@ impl App {
             .chain(prompt)
             .chain(rename)
             .chain(terminal_find)
+            .chain(tree_filter)
             .chain(panel)
             .find(|(_, shown, f)| *shown && f.view.area.contains(x, y))
             .map(|(focus, ..)| focus)
@@ -487,7 +513,7 @@ impl App {
     /// 不打开文件、不拖动。按在已经多选的一行上时先保留选区，好拖动全部；松开时没有拖动才只选
     /// 这一行。
     pub(super) fn click_tree(&mut self, x: f32, y: f32) {
-        self.focus = Focus::Tree;
+        self.set_focus(Focus::Tree);
         let (command, shift) = (self.command_held(), self.pointer.modifiers.shift_key());
 
         // 点在最后一行下面的空白处：不选中任何一项，此时新建的内容放在根目录；
@@ -545,7 +571,7 @@ impl App {
         if self.hex_active() {
             return self.hex_press(x, y);
         }
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.ime.preedit.clear();
 
         // 差异、图片、表格这类不显示文本的标签：点击只拿焦点，表格底部的工作表标签例外，点它会换工
@@ -568,6 +594,10 @@ impl App {
         } else {
             self.pointer.modifiers.control_key()
         };
+        // 内联提示：`⌘` 单击转到提示所指的位置，双击把提示写进代码。
+        if !l.gutter.contains(x, y) && self.click_lsp_inlay((x, y), jump, count) {
+            return;
+        }
         if jump && count == 1 && !l.gutter.contains(x, y) {
             self.select(pos, pos);
             // 链接先于名字：不在链接上时转到定义。
@@ -645,7 +675,7 @@ impl App {
 
     /// 在窗口坐标 (`x`, `y`)（逻辑像素）处开始列选择：先在这里放一个光标，拖动时框出一列。
     pub(super) fn start_column_drag(&mut self, x: f32, y: f32) {
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.ime.preedit.clear();
         let x = x.max(self.layout.text.x);
         if let Some(anchor) = self.line_cell_at(x, y) {
@@ -660,7 +690,7 @@ impl App {
     /// 在窗口坐标 (`x`, `y`)（逻辑像素）处进行 `⇧⌥` 列选择：单击时从主光标（或上次列选择）框出列，
     /// 拖动时从按下处框出一列。
     pub(super) fn start_column_select(&mut self, x: f32, y: f32) {
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.ime.preedit.clear();
         let text_x = x.max(self.layout.text.x);
         let Some(press) = self.line_cell_at(text_x, y) else {

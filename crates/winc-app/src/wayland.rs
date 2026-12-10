@@ -1,7 +1,8 @@
 //! Wayland 上凭激活令牌把已有窗口切到前台（xdg-activation-v1）。
 //!
 //! 合成器只接受附带激活令牌的切换请求。令牌由新启动的 winc 随目标交来（见
-//! `crate::instance::LaunchTokens`）；`winit` 只在新建窗口时使用令牌，已有窗口由本模块激活。
+//! `crate::instance::LaunchTokens`），或由用户正在操作的窗口申请（见
+//! `App::focus_window_with`）；`winit` 只在新建窗口时使用令牌，已有窗口由本模块激活。
 //! 本模块接入 `winit` 的 `wl_display`，在自己的事件队列上绑定 `xdg_activation_v1`。
 
 // 范围：本模块；每个 `unsafe` 块都有 `// SAFETY:` 说明。
@@ -62,6 +63,11 @@ impl Dispatch<XdgActivationV1, ()> for State {
         _: &QueueHandle<Self>,
     ) {
     }
+}
+
+/// `window` 是否是 Wayland 窗口。
+pub fn is_wayland(window: &Window) -> bool {
+    (window.display_handle()).is_ok_and(|h| matches!(h.as_raw(), RawDisplayHandle::Wayland(_)))
 }
 
 /// 凭激活令牌 `token` 请合成器把 `window` 切到前台，返回请求是否已发出。

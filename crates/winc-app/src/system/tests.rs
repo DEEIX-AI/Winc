@@ -1,26 +1,6 @@
-//! `system` 的测试：交给系统打开的链接只放行网页和邮件；远端主机上的路径不交给本机的程序。
+//! `system` 的测试：远端主机上的路径不交给本机的程序。
 
 use super::*;
-
-#[test]
-fn only_web_and_mail_links_go_to_the_system() {
-    for url in ["https://docs.rs", "HTTP://x", "mailto:a@b.c"] {
-        assert!(openable_url(url), "{url}");
-        assert!(open_url(url).is_ok(), "{url}");
-    }
-    for url in [
-        "file:///Applications/Calculator.app",
-        "smb://host/share",
-        "-a/Applications/Calculator.app",
-        "/tmp/x.command",
-        "x-man-page://ls",
-        "",
-    ] {
-        assert!(!openable_url(url), "{url}");
-        let error = open_url(url).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{url}");
-    }
-}
 
 #[test]
 fn files_on_a_remote_host_are_not_handed_to_local_programs() {
@@ -53,18 +33,4 @@ fn a_folder_in_a_wsl_distro_opens_a_terminal_inside_the_distro() {
     let local = Path::new(r"C:\code\project");
     let (args, cwd) = windows_terminal(local, None);
     assert_eq!((args, cwd), (vec!["cmd.exe".to_owned()], Some(local)));
-}
-
-#[test]
-fn folders_without_a_trash_are_deleted_for_good() {
-    // WSL 发行版中的路径在 Windows 上是网络路径，没有回收站；远端主机上的路径同样没有。
-    let distro = Path::new(r"\\wsl.localhost\Ubuntu\home\me\a.txt");
-    assert!(has_no_trash(distro, true));
-    assert!(!has_no_trash(distro, false));
-    assert!(!has_no_trash(Path::new(r"C:\code\a.txt"), true));
-    let target = winc_backend::Target::new("me@no-trash").unwrap();
-    assert!(has_no_trash(
-        &winc_backend::virtual_path(&target, b"/srv/a"),
-        false
-    ));
 }

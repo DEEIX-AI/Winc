@@ -25,28 +25,37 @@ impl Binding {
     /// 焦点在终端里时是否执行这条绑定，不考虑终端专用的绑定占用同一个键（见 [`lookup_allowed`]）。
     ///
     /// 终端专用的绑定和在所有区域生效的绑定执行；全局绑定只在按键不交给终端里的程序、且命令作用
-    /// 于终端时执行。
+    /// 于终端时执行。鼠标的侧键不交给程序。
+    ///
+    /// 运行、停止配置用带修饰键的功能键（`Ctrl+F5`、`Shift+F10` 等）时同样执行：终端里的程序
+    /// 很少用这类键，在终端里看输出时也要能重新运行。用 `Ctrl` 加字母的（macOS 上 IDEA 方案的
+    /// `Ctrl+R`）仍交给程序，不占用 shell 的历史搜索。
     pub fn runs_in_terminal(&self) -> bool {
+        let side = matches!(self.first.key, KeyCode::MouseBack | KeyCode::MouseForward);
+        let run = matches!(
+            self.action,
+            Action::RunConfiguration | Action::StopConfiguration
+        ) && matches!(self.first.key, KeyCode::F(_))
+            && self.first.mods != Mods::NONE;
         self.when.covers(Context::Terminal)
             && (self.when != When::Global
-                || (self.double_tap() || kept_from_terminal(self.first.mods))
+                || (self.double_tap() || side || run || kept_from_terminal(self.first.mods))
                     && self.action.reaches_terminal())
     }
 
     /// 改由绑定 `new` 使用同一个键时，这条绑定是否让出该键：两者抢同一个键，且这条绑定会在 `new`
     /// 生效的区域里挡住它。
     ///
-    /// 终端专用的绑定只在终端里生效，并在终端里优先于其他范围的同一个键。因此 `new` 是终端专用的
-    /// 绑定时，其他范围的绑定不让出，在终端以外照常执行；`new` 在终端里不执行时，终端专用的绑定
-    /// 也不让出。
+    /// 终端专用的绑定只在终端里生效，并在终端里优先于其他范围的同一个键（见 [`lookup_allowed`]）。
+    /// 因此终端专用的绑定与其他范围的绑定互不让出：焦点在终端里时执行终端专用的绑定，在终端以外
+    /// 执行其他范围的绑定。
     pub fn yields_to(&self, new: &Binding) -> bool {
         let clash = clashes((self.first, self.second), (new.first, new.second));
         clash
             && match (self.when == When::Terminal, new.when == When::Terminal) {
                 (true, true) => true,
-                (false, true) => false,
-                (true, false) => new.runs_in_terminal(),
                 (false, false) => self.when.overlaps(new.when),
+                _ => false,
             }
     }
 

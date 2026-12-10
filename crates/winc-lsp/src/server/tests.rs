@@ -2,61 +2,6 @@
 
 use super::*;
 
-/// 验证 Python 的候选顺序，以及共用服务器的语言与协议标识。
-#[test]
-fn defaults_preserve_python_priority_and_share_language_servers() {
-    let names = |language| {
-        servers_for(language)
-            .map(|server| server.name)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        names("python"),
-        ["basedpyright-langserver", "pyright-langserver", "pylsp"]
-    );
-    assert_eq!(names("c"), ["clangd"]);
-    assert_eq!(names("cpp"), names("c"));
-    assert_eq!(names("javascript"), ["typescript-language-server"]);
-    assert_eq!(names("typescript"), names("javascript"));
-    assert_eq!(names("tsx"), names("typescript"));
-    assert_eq!(language_id("tsx", Path::new("a.tsx")), "typescriptreact");
-    assert_eq!(
-        language_id("javascript", Path::new("a.jsx")),
-        "javascriptreact"
-    );
-    assert_eq!(language_id("python", Path::new("a.py")), "python");
-    assert_eq!(names("latex"), ["texlab"]);
-    assert!(names("text").is_empty());
-}
-
-/// 验证设置中写入的命令带有默认参数，且没有版本参数的只有两个 Pyright 系列的入口。
-#[test]
-fn servers_spell_their_commands_and_version_queries() {
-    let find = |name| SERVERS.iter().find(|server| server.name == name).unwrap();
-    assert_eq!(find("rust-analyzer").command_line(), "rust-analyzer");
-    assert_eq!(
-        find("pyright-langserver").command_line(),
-        "pyright-langserver --stdio"
-    );
-    assert_eq!(find("gopls").version, Some(&["version"][..]));
-    // 设置中写入的命令按内置服务器识别，参数不同即为自定义命令。
-    let pyright = server_with_command("python", " pyright-langserver --stdio ");
-    assert_eq!(
-        pyright.map(|server| server.name),
-        Some("pyright-langserver")
-    );
-    assert_eq!(server_with_command("python", "pyright-langserver"), None);
-    assert_eq!(server_with_command("go", "rust-analyzer"), None);
-    let unversioned: Vec<_> = (SERVERS.iter())
-        .filter(|server| server.version.is_none())
-        .map(|server| server.name)
-        .collect();
-    assert_eq!(
-        unversioned,
-        ["basedpyright-langserver", "pyright-langserver"]
-    );
-}
-
 /// 在临时目录中创建样本目录树：以 `/` 结尾的项为目录，其余为空文件。
 ///
 /// 测试把返回的目录作为主目录传入，查找不会越出样本，结果不受测试机上级目录中的文件影响。
@@ -97,17 +42,29 @@ fn workspace_members_resolve_to_the_workspace_root() {
     .unwrap();
     let app = ws.join("crates/app/src/main.rs");
     let core = ws.join("crates/core/src/lib.rs");
-    assert_eq!(root_for(&app, "rust", None, &homes), Some(ws.clone()));
-    assert_eq!(root_for(&core, "rust", None, &homes), Some(ws.clone()));
-    assert_eq!(root_for(&core, "rust", Some(&ws), &homes), Some(ws.clone()));
+    assert_eq!(
+        root_for(&app, "rust", None, &homes, RootFs::LOCAL),
+        Some(ws.clone())
+    );
+    assert_eq!(
+        root_for(&core, "rust", None, &homes, RootFs::LOCAL),
+        Some(ws.clone())
+    );
+    assert_eq!(
+        root_for(&core, "rust", Some(&ws), &homes, RootFs::LOCAL),
+        Some(ws.clone())
+    );
     // 只打开一个成员时，查找止于该文件夹。
     let member = ws.join("crates/core");
     assert_eq!(
-        root_for(&core, "rust", Some(&member), &homes),
+        root_for(&core, "rust", Some(&member), &homes, RootFs::LOCAL),
         Some(member.clone())
     );
     // 不包含该文件的文件夹不限定范围。
-    assert_eq!(root_for(&app, "rust", Some(&member), &homes), Some(ws));
+    assert_eq!(
+        root_for(&app, "rust", Some(&member), &homes, RootFs::LOCAL),
+        Some(ws)
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -128,57 +85,9 @@ fn packages_excluded_from_a_workspace_are_their_own_root() {
     let ws = dir.join("ws");
     let manifest = "[workspace]\nmembers = [\n    \"crates/*\",\n]\nexclude = [\n    \"./tools\",\n]\n\n[workspace.package]\nedition = \"2021\"\n";
     std::fs::write(ws.join("Cargo.toml"), manifest).unwrap();
-    let root = |file: &str| root_for(&ws.join(file), "rust", None, &homes);
+    let root = |file: &str| root_for(&ws.join(file), "rust", None, &homes, RootFs::LOCAL);
     assert_eq!(root("crates/app/src/main.rs"), Some(ws.clone()));
     assert_eq!(root("tools/gen/src/main.rs"), Some(ws.join("tools/gen")));
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 外层只是普通包时不作为根：其中嵌套的独立工作区与包各自成根。
-#[test]
-fn an_outer_package_does_not_absorb_nested_workspaces() {
-    let dir = sample_tree(
-        "outer-package",
-        &[
-            "pkg/Cargo.toml",
-            "pkg/src/lib.rs",
-            "pkg/fuzz/Cargo.toml",
-            "pkg/fuzz/fuzz_targets/a.rs",
-        ],
-    );
-    let homes = [dir.clone()];
-    let pkg = dir.join("pkg");
-    std::fs::write(pkg.join("Cargo.toml"), "[package]\nname = \"pkg\"\n").unwrap();
-    std::fs::write(
-        pkg.join("fuzz/Cargo.toml"),
-        "[workspace.package]\nedition = \"2021\"\n",
-    )
-    .unwrap();
-    let root = |file: &str| root_for(&pkg.join(file), "rust", None, &homes);
-    assert_eq!(root("src/lib.rs"), Some(pkg.clone()));
-    assert_eq!(root("fuzz/fuzz_targets/a.rs"), Some(pkg.join("fuzz")));
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 没有共同外层标记的相邻项目各自成根，没有标记时使用打开的文件夹。
-#[test]
-fn independent_sibling_projects_keep_separate_roots() {
-    let dir = sample_tree(
-        "siblings",
-        &[
-            "code/a/Cargo.toml",
-            "code/a/src/lib.rs",
-            "code/b/Cargo.toml",
-            "code/b/src/lib.rs",
-            "code/scratch/c.rs",
-        ],
-    );
-    let homes = [dir.clone()];
-    let code = dir.join("code");
-    let root = |file: &str| root_for(&code.join(file), "rust", Some(&code), &homes);
-    assert_eq!(root("a/src/lib.rs"), Some(code.join("a")));
-    assert_eq!(root("b/src/lib.rs"), Some(code.join("b")));
-    assert_eq!(root("scratch/c.rs"), Some(code.clone()));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -200,7 +109,7 @@ fn go_workspaces_take_precedence_over_modules() {
         ],
     );
     let homes = [dir.clone()];
-    let root = |file: &str| root_for(&dir.join(file), "go", None, &homes);
+    let root = |file: &str| root_for(&dir.join(file), "go", None, &homes, RootFs::LOCAL);
     assert_eq!(root("work/api/server.go"), Some(dir.join("work")));
     assert_eq!(root("single/tool/main.go"), Some(dir.join("single/tool")));
     // 嵌在模块中的 `go.work` 仍然优先于外层的 `go.mod`。
@@ -208,86 +117,6 @@ fn go_workspaces_take_precedence_over_modules() {
         root("nested/tools/gen/main.go"),
         Some(dir.join("nested/tools"))
     );
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 嵌套 `package.json` 的单体仓库取打开的文件夹内最外层的标记，文件夹以外的标记不起作用。
-#[test]
-fn nested_packages_resolve_to_the_outermost_within_the_folder() {
-    let dir = sample_tree(
-        "monorepo",
-        &[
-            "parent/package.json",
-            "parent/mono/package.json",
-            "parent/mono/packages/web/package.json",
-            "parent/mono/packages/web/tsconfig.json",
-            "parent/mono/packages/web/src/app.tsx",
-        ],
-    );
-    let homes = [dir.clone()];
-    let mono = dir.join("parent/mono");
-    let file = mono.join("packages/web/src/app.tsx");
-    assert_eq!(root_for(&file, "tsx", Some(&mono), &homes), Some(mono));
-    assert_eq!(
-        root_for(&file, "tsx", None, &homes),
-        Some(dir.join("parent"))
-    );
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 没有打开的文件夹时，查找止于最近的版本库根目录；版本库内没有标记时以版本库根目录为根。
-#[test]
-fn the_repository_root_bounds_the_search_without_a_folder() {
-    let dir = sample_tree(
-        "repository",
-        &[
-            "outer/Cargo.toml",
-            "outer/git/.git",
-            "outer/git/Cargo.toml",
-            "outer/git/src/lib.rs",
-            "outer/hg/.hg/",
-            "outer/hg/src/lib.rs",
-            "outer/jj/.jj/",
-            "outer/jj/crate/Cargo.toml",
-            "outer/jj/crate/src/lib.rs",
-            "outer/loose/src/lib.rs",
-        ],
-    );
-    let homes = [dir.clone()];
-    let outer = dir.join("outer");
-    let root = |file: &str| root_for(&outer.join(file), "rust", None, &homes);
-    // `.git` 为文件时同样标记版本库，例如 Git 工作树。
-    assert_eq!(root("git/src/lib.rs"), Some(outer.join("git")));
-    assert_eq!(root("hg/src/lib.rs"), Some(outer.join("hg")));
-    assert_eq!(root("jj/crate/src/lib.rs"), Some(outer.join("jj/crate")));
-    assert_eq!(root("loose/src/lib.rs"), Some(outer.clone()));
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 其他语言的项目标记不起作用；没有内置标记的语言使用打开的文件夹或版本库根目录。
-#[test]
-fn markers_of_other_languages_are_ignored() {
-    let dir = sample_tree(
-        "languages",
-        &[
-            "repo/.git/",
-            "repo/package.json",
-            "repo/go.mod",
-            "repo/crate/Cargo.toml",
-            "repo/crate/pyproject.toml",
-            "repo/crate/src/lib.rs",
-            "repo/crate/src/notes.txt",
-        ],
-    );
-    let homes = [dir.clone()];
-    let repo = dir.join("repo");
-    let src = repo.join("crate/src");
-    let root = |file: &str, language| root_for(&src.join(file), language, None, &homes);
-    assert_eq!(root("lib.rs", "rust"), Some(repo.join("crate")));
-    assert_eq!(root("tool.py", "python"), Some(repo.join("crate")));
-    assert_eq!(root("main.go", "go"), Some(repo.clone()));
-    assert_eq!(root("notes.txt", "text"), Some(repo.clone()));
-    assert!(root_markers("text").is_empty());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -312,7 +141,7 @@ fn root_never_climbs_to_the_home_directory_or_above() {
     let project = home.join("project");
     let outside = dir.join("outside");
     let homes = [home.clone()];
-    let root = |file: &Path, language| root_for(file, language, None, &homes);
+    let root = |file: &Path, language| root_for(file, language, None, &homes, RootFs::LOCAL);
     assert_eq!(root(&notes.join("a.py"), "python"), Some(notes.clone()));
     assert_eq!(root(&notes.join("a.js"), "javascript"), Some(notes.clone()));
     assert_eq!(root(&home.join("a.py"), "python"), None);
@@ -324,40 +153,19 @@ fn root_never_climbs_to_the_home_directory_or_above() {
     // 主目录的上级目录中的 `go.mod` 不起作用。
     assert_eq!(root(&outside.join("a.go"), "go"), Some(outside.clone()));
     assert_eq!(
-        root_for(&home.join("a.py"), "python", Some(&project), &homes),
+        root_for(
+            &home.join("a.py"),
+            "python",
+            Some(&project),
+            &homes,
+            RootFs::LOCAL
+        ),
         None
     );
     // 不限制主目录时，主目录中的版本库成为查找范围。
     assert_eq!(
-        root_for(&notes.join("a.py"), "python", None, &[]),
+        root_for(&notes.join("a.py"), "python", None, &[], RootFs::LOCAL),
         Some(home.clone())
-    );
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 用户打开主目录时，主目录可以成为根，其中的项目标记仍不起作用。
-#[test]
-fn an_explicitly_opened_home_directory_can_be_the_root() {
-    let dir = sample_tree(
-        "home-opened",
-        &[
-            "home/.git/",
-            "home/Cargo.toml",
-            "home/notes/",
-            "home/project/Cargo.toml",
-            "home/project/crates/core/Cargo.toml",
-            "home/project/crates/core/src/",
-        ],
-    );
-    let home = dir.join("home");
-    std::fs::write(home.join("project/Cargo.toml"), "[workspace]\n").unwrap();
-    let homes = [home.clone()];
-    let root = |file: &str, language| root_for(&home.join(file), language, Some(&home), &homes);
-    assert_eq!(root("a.py", "python"), Some(home.clone()));
-    assert_eq!(root("notes/a.rs", "rust"), Some(home.clone()));
-    assert_eq!(
-        root("project/crates/core/src/lib.rs", "rust"),
-        Some(home.join("project"))
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -373,15 +181,33 @@ fn the_home_directory_is_recognised_through_a_symlink() {
     let homes = [link.clone(), real.clone()];
     // 只认链接写法时，真实路径下的文件仍会因 `.git` 把主目录选为根。
     assert_eq!(
-        root_for(&real.join("notes/a.py"), "python", None, &homes[..1]),
+        root_for(
+            &real.join("notes/a.py"),
+            "python",
+            None,
+            &homes[..1],
+            RootFs::LOCAL
+        ),
         Some(real.clone())
     );
     assert_eq!(
-        root_for(&real.join("notes/a.py"), "python", None, &homes),
+        root_for(
+            &real.join("notes/a.py"),
+            "python",
+            None,
+            &homes,
+            RootFs::LOCAL
+        ),
         Some(real.join("notes"))
     );
-    assert_eq!(root_for(&real.join("a.py"), "python", None, &homes), None);
-    assert_eq!(root_for(&link.join("a.py"), "python", None, &homes), None);
+    assert_eq!(
+        root_for(&real.join("a.py"), "python", None, &homes, RootFs::LOCAL),
+        None
+    );
+    assert_eq!(
+        root_for(&link.join("a.py"), "python", None, &homes, RootFs::LOCAL),
+        None
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 

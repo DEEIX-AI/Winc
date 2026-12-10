@@ -59,12 +59,14 @@ struct List {
     cursor: Cursor,
     /// 请求时的全文。
     text: Rope,
-    /// 响应的位置编码。
+    /// 候选中范围的位置编码：各服务器的候选都已换算为此编码。
     encoding: PositionEncoding,
-    /// 服务器是否还可以返回更多候选。
+    /// 是否有服务器还可以返回更多候选。
     incomplete: bool,
     /// 候选按服务器给出的顺序字段排列。
     items: Vec<CompletionItem>,
+    /// 给出各候选的服务器及其位置编码，与候选按相同顺序保存。
+    sources: Vec<(ServerKey, PositionEncoding)>,
     /// 候选用于筛选的小写名称，与候选按相同顺序保存。
     filters: Vec<String>,
     /// 列表的序号，每次收到新的候选列表时递增；延迟获取的说明按此核对所属列表。
@@ -74,6 +76,7 @@ struct List {
 }
 
 /// 把服务器按请求时文本给出的范围换算到接受候选时文本所需的快照。
+#[derive(Clone)]
 struct Origin {
     /// 原请求的光标位置。
     cursor: Cursor,
@@ -104,6 +107,7 @@ impl Origin {
 }
 
 /// 已插入主编辑、等待服务器补充附加修改（例如自动导入）的候选。
+#[derive(Clone)]
 pub(super) struct Resolving {
     /// 请求时的快照。
     origin: Origin,
@@ -208,20 +212,19 @@ impl App {
                     .head
                     .checked_sub(1)
                     .and_then(|at| doc.text().rope()?.get_char(at));
-                let caps = self.lsp_caps()?;
-                let trigger = caps
-                    .completion
-                    .as_ref()?
-                    .trigger_characters
-                    .iter()
-                    .find(|trigger| {
-                        after.is_some_and(|ch| ch.encode_utf8(&mut [0; 4]) == trigger.as_str())
-                    });
+                let after = after.map(|ch| ch.to_string());
+                let trigger = self.lsp_find(|_, caps| {
+                    let triggers = &caps.completion.as_ref()?.trigger_characters;
+                    triggers
+                        .iter()
+                        .find(|t| after.as_ref() == Some(*t))
+                        .cloned()
+                });
                 if trigger.is_some() || cursor.head > cursor.start {
                     let trigger = if valid && incomplete {
                         CompletionTrigger::Incomplete
                     } else if let Some(trigger) = trigger {
-                        CompletionTrigger::Character(trigger.clone())
+                        CompletionTrigger::Character(trigger)
                     } else {
                         CompletionTrigger::Invoked
                     };
@@ -307,31 +310,38 @@ impl App {
 
     /// 以最新的文档和光标位置排入补全查询。
     fn request_completion(&mut self, trigger: CompletionTrigger) {
-        if !self
-            .lsp_caps()
-            .is_some_and(|caps| caps.completion.is_some())
-        {
+        if !self.lsp_any(|caps| caps.completion.is_some()) {
             return;
         }
         let Some(cursor) = self.completion_cursor() else {
             return;
         };
         self.lsp.completion.seen = Some((cursor.doc, cursor.revision, cursor.head));
-        self.request_lsp(Feature::Completion, |doc, caps| {
+        self.request_lsp(Feature::Completion, move |doc, caps| {
+            let options = caps.completion.as_ref()?;
             let position = caps
                 .encoding
                 .position(doc.text().rope()?, doc.selection.head)?;
+            // 触发字符只告诉声明了它的服务器，其余服务器按普通的请求处理。
+            let trigger = match &trigger {
+                CompletionTrigger::Character(c) if !options.trigger_characters.contains(c) => {
+                    CompletionTrigger::Invoked
+                }
+                trigger => trigger.clone(),
+            };
             Some(Request::Completion { position, trigger })
         });
     }
 
-    /// 保存可筛选的候选，并把匹配项交给现有补全列表。
+    /// 合并各服务器的候选（按服务器在文档中的顺序给出）并保存，再把匹配项交给现有补全列表。
+    ///
+    /// 候选中的范围换算为第一个服务器的位置编码；无法换算的候选舍去。
     pub(super) fn lsp_completion_result(
         &mut self,
-        encoding: PositionEncoding,
-        completion: Option<Completion>,
+        lists: Vec<(ServerKey, PositionEncoding, Completion)>,
     ) {
-        let (Some(cursor), Some(mut completion)) = (self.completion_cursor(), completion) else {
+        let (Some(cursor), Some(encoding)) = (self.completion_cursor(), lists.first().map(|l| l.1))
+        else {
             self.dismiss_lsp_completion();
             return;
         };
@@ -343,12 +353,20 @@ impl App {
         else {
             return;
         };
-        completion
-            .items
-            .retain(|item| item.insert_text_format != Some(2));
-        completion.items.sort_by(|a, b| order(a).cmp(order(b)));
-        let filters = completion
-            .items
+        let mut incomplete = false;
+        let mut items = Vec::new();
+        for (key, from, completion) in lists {
+            incomplete |= completion.incomplete;
+            let source = (key, from);
+            let usable = (completion.items.into_iter())
+                .filter(|item| item.insert_text_format != Some(2))
+                .filter_map(|item| converted(item, &text, from, encoding))
+                .map(|item| (item, source.clone()));
+            items.extend(usable);
+        }
+        items.sort_by(|(a, _), (b, _)| order(a).cmp(order(b)));
+        let (items, sources): (Vec<_>, Vec<_>) = items.into_iter().unzip();
+        let filters = items
             .iter()
             .map(|item| {
                 item.filter_text
@@ -363,9 +381,10 @@ impl App {
             cursor,
             text,
             encoding,
-            incomplete: completion.incomplete,
-            resolved: vec![false; completion.items.len()],
-            items: completion.items,
+            incomplete,
+            resolved: vec![false; items.len()],
+            items,
+            sources,
             filters,
             serial: self.lsp.completion.serial,
         });
@@ -415,6 +434,9 @@ impl App {
         else {
             return;
         };
+        let Some(source) = list.sources.get(index).cloned() else {
+            return;
+        };
         let Some(item) = list.items.into_iter().nth(index) else {
             return;
         };
@@ -424,12 +446,11 @@ impl App {
             encoding: list.encoding,
             extra,
         };
-        let resolve = self.lsp_caps().is_some_and(|caps| {
-            caps.completion
-                .as_ref()
-                .is_some_and(|options| options.resolve)
-        }) && item.additional_text_edits.is_empty();
-        let request = resolve.then(|| Request::Resolve(Box::new(item.clone())));
+        let resolve = self.lsp_server_resolves(&source.0) && item.additional_text_edits.is_empty();
+        // 候选已换算为列表的编码，补充时按服务器自己的编码发回。
+        let request = resolve
+            .then(|| converted(item.clone(), &origin.text, origin.encoding, source.1))
+            .flatten();
         let Some((accepted, span, applied)) = self.apply_lsp_completion(&origin, cursor, item)
         else {
             return;
@@ -443,8 +464,9 @@ impl App {
                 span,
                 applied,
             };
-            self.request_lsp(Feature::ResolveCompletion(Box::new(resolving)), |_, _| {
-                Some(request)
+            let feature = Feature::ResolveCompletion(Box::new(resolving));
+            self.request_lsp_to(cursor.doc, source.0, feature, move |_, _| {
+                Some(Request::Resolve(Box::new(request.clone())))
             });
         }
     }
@@ -505,7 +527,8 @@ impl App {
                 change.inserted.chars().count() as isize - change.removed.chars().count() as isize
             })
             .sum();
-        let target = span.start + inserted.chars().count();
+        let (inserted, caret) = without_placeholder(inserted, doc.highlighter.language());
+        let target = span.start + caret;
         combined.push(protocol_edit(&rope, encoding, span.clone(), inserted)?);
         let changes = edits::changes(&rope, encoding, combined)?;
         let after = Selection::point(target.saturating_add_signed(shift));
@@ -529,12 +552,14 @@ impl App {
     pub(super) fn lsp_completion_resolved(
         &mut self,
         resolving: Resolving,
+        from: PositionEncoding,
         item: CompletionItem,
     ) -> Option<()> {
         if item.additional_text_edits.is_empty() {
             return None;
         }
         let encoding = resolving.origin.encoding;
+        let item = converted(item, &resolving.origin.text, from, encoding)?;
         let doc = self.editor.document_mut(resolving.doc).filter(|doc| {
             doc.lsp_attached()
                 && doc.readonly_reason().is_none()
@@ -575,6 +600,48 @@ impl App {
         self.request_redraw();
         Some(())
     }
+}
+
+/// 把候选 `item` 中按编码 `from` 给出的范围改写为编码 `to` 的写法；范围不在请求时的文本 `text`
+/// 中时返回 `None`。
+fn converted(
+    mut item: CompletionItem,
+    text: &Rope,
+    from: PositionEncoding,
+    to: PositionEncoding,
+) -> Option<CompletionItem> {
+    if from == to {
+        return Some(item);
+    }
+    let convert = |range| from.convert(text, range, to);
+    match &mut item.text_edit {
+        Some(CompletionEdit::Replace(edit)) => edit.range = convert(edit.range)?,
+        Some(CompletionEdit::InsertReplace {
+            insert, replace, ..
+        }) => {
+            *insert = convert(*insert)?;
+            *replace = convert(*replace)?;
+        }
+        None => {}
+    }
+    for edit in &mut item.additional_text_edits {
+        edit.range = convert(edit.range)?;
+    }
+    Some(item)
+}
+
+/// 返回实际插入的文字，以及插入后光标在其中的位置（字符数），通常是末尾。
+///
+/// 客户端声明不支持代码片段时，部分服务器的指令候选仍带属性值占位符：标记语言中以 `="$1"`
+/// 结尾的文字去掉占位符，光标放在引号中。其他语言中 `$1` 是普通内容。
+fn without_placeholder(mut text: String, language: &winc_syntax::Language) -> (String, usize) {
+    let quoted = language.tag_indent && text.ends_with("=\"$1\"");
+    if quoted {
+        text.truncate(text.len() - "$1\"".len());
+        text.push('"');
+    }
+    let caret = text.chars().count() - usize::from(quoted);
+    (text, caret)
 }
 
 /// 把文本中的字符范围换算为协议编辑。
@@ -639,29 +706,102 @@ fn order(item: &CompletionItem) -> &str {
     item.sort_text.as_deref().unwrap_or(&item.label)
 }
 
-/// 返回列表行中紧随名称的补充和靠右的简短类型，均折叠为一行。
+/// 返回列表行中紧随名称的补充和靠右的类型，均折叠为一行。名称旁只放参数列表和附注，类型、
+/// 返回类型和来源一律靠右。
 ///
-/// 补充取 `labelDetails.detail`，协议规定其为紧随名称的简短补充（通常是参数）。类型取
-/// `labelDetails.description`；没有时取 `detail` 中的返回类型（见 [`short_type`]），完整的签名只在
-/// 说明卡片中显示。类型与补充相同时不重复显示。
+/// 靠右依次取 `labelDetails.description`、`labelDetails.detail` 中的类型（见 [`split_suffix`]）和
+/// `detail` 中的返回类型（见 [`short_type`]）；完整的签名只在说明卡片中显示。与名称旁相同时
+/// 不重复显示。
 fn row_texts(
     label_details: Option<&CompletionLabelDetails>,
     detail: Option<&str>,
 ) -> (String, String) {
-    let suffix = label_details
+    let (suffix, kind) = label_details
         .and_then(|details| details.detail.as_deref())
-        .map(|text| capped(collapse(text)))
+        .map(split_suffix)
         .unwrap_or_default();
     let description = label_details
         .and_then(|details| details.description.as_deref())
         .filter(|text| !text.trim().is_empty())
         .map(collapse);
+    let suffix = capped(suffix);
     let right = description
+        .or(Some(kind).filter(|text| !text.is_empty()))
         .or_else(|| detail.map(|text| short_type(&collapse(text)).to_owned()))
         .map(capped)
         .filter(|text| *text != suffix.trim())
         .unwrap_or_default();
     (suffix, right)
+}
+
+/// `labelDetails.detail` 中附注的开头：别名、引入路径、所属 trait、将补充的内容和常量的值。有的
+/// 服务器不写前导空格，且几条附注连写。
+const NOTES: [&str; 5] = ["(alias ", "(use ", "(as ", "(adds ", "= "];
+
+/// 把 `labelDetails.detail` 分为留在名称旁的部分和类型，两者都可能为空。
+///
+/// 附注（见 [`NOTES`]，或空格加圆括号开头）整段留在名称旁，与名称隔一个空格。以参数列表开头
+/// 时是签名：参数列表紧贴名称，其后是返回类型。`!`、`?` 起首的记号紧贴名称。其余是类型：服务器
+/// 按协议在名称后直接拼接，有无前导空格不一，放在名称旁难以与名称区分。
+fn split_suffix(text: &str) -> (String, String) {
+    let body = collapse(text);
+    let spaced = text.starts_with(char::is_whitespace) && body.starts_with('(');
+    if spaced || NOTES.iter().any(|note| body.starts_with(note)) {
+        return (format!(" {body}"), String::new());
+    }
+    if body.starts_with(['!', '?']) {
+        return (body, String::new());
+    }
+    match params_end(&body).filter(|_| !text.starts_with(char::is_whitespace)) {
+        Some(end) => {
+            let rest = body[end..].trim_start();
+            let rest = (["->", "=>", ":"].iter())
+                .find_map(|mark| rest.strip_prefix(mark))
+                .unwrap_or(rest);
+            (body[..end].to_owned(), rest.trim().to_owned())
+        }
+        None => {
+            let kind = body.strip_prefix(':').unwrap_or(&body);
+            (String::new(), kind.trim().to_owned())
+        }
+    }
+}
+
+/// 返回 `text` 开头的参数列表（连同其前的类型形参）的结束位置；不以参数列表开头时为 `None`。
+///
+/// `<…>` 单独出现时是类型实参，同样算作参数列表；`[…]` 之后紧接圆括号时才是类型形参，否则是
+/// 切片、数组等类型。
+fn params_end(text: &str) -> Option<usize> {
+    // 从开头的括号起找到与之配对的一个；`->`、`=>` 中的 `>` 不是括号。
+    let close = |text: &str, open: char, shut: char| {
+        let mut depth = 0usize;
+        let mut previous = ' ';
+        for (at, c) in text.char_indices() {
+            if c == open {
+                depth += 1;
+            } else if c == shut && !(shut == '>' && matches!(previous, '-' | '=')) {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(at + 1);
+                }
+            }
+            previous = c;
+        }
+        None
+    };
+    match text.chars().next()? {
+        '(' => close(text, '(', ')'),
+        open @ ('<' | '[') => {
+            let angle = open == '<';
+            let end = close(text, open, if angle { '>' } else { ']' })?;
+            let rest = &text[end..];
+            match rest.starts_with('(').then(|| close(rest, '(', ')')) {
+                Some(params) => params.map(|params| end + params),
+                None => angle.then_some(end),
+            }
+        }
+        _ => None,
+    }
 }
 
 /// 返回签名 `signature`（已折叠为一行）中的返回类型；不是签名时原样返回。
@@ -737,6 +877,48 @@ pub(crate) fn symbol_kind(kind: Option<u32>) -> SymbolKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parameters_stay_by_the_name_and_types_go_to_the_right() {
+        let cases = [
+            // (labelDetails.detail, description, 名称旁, 靠右)
+            (" any", None, "", "any"),
+            ("(ctx Context) error", None, "(ctx Context)", "error"),
+            ("() (int, error)", None, "()", "(int, error)"),
+            ("[T any](x T) T", None, "[T any](x T)", "T"),
+            (
+                "<F: Fn() -> u8>(f: F): u8",
+                None,
+                "<F: Fn() -> u8>(f: F)",
+                "u8",
+            ),
+            ("[]func() error", None, "", "[]func() error"),
+            (
+                "(alias Map) (use a::B)",
+                None,
+                " (alias Map) (use a::B)",
+                "",
+            ),
+            (" = 5", Some("u8"), " = 5", "u8"),
+            (" *Logger", Some("go.uber.org/zap"), "", "go.uber.org/zap"),
+        ];
+        for (sent, description, left, right) in cases {
+            let details = CompletionLabelDetails {
+                detail: Some(sent.into()),
+                description: description.map(Into::into),
+            };
+            let shown = row_texts(Some(&details), None);
+            assert_eq!((&*shown.0, &*shown.1), (left, right), "{sent:?}");
+        }
+    }
+
+    /// 指令候选的属性值占位符只在标记语言中去掉，光标落在引号中。
+    #[test]
+    fn an_attribute_placeholder_is_dropped_only_in_markup() {
+        let insert = |file| without_placeholder("v-if=\"$1\"".into(), winc_syntax::detect(file));
+        assert_eq!(insert("a.vue"), ("v-if=\"\"".into(), 6));
+        assert_eq!(insert("a.sh"), ("v-if=\"$1\"".into(), 9));
+    }
 
     #[test]
     fn map_through_keeps_moves_or_drops_ranges_around_later_edits() {

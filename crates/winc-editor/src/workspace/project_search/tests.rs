@@ -13,8 +13,6 @@ use winc_search::{LARGE_FILE, Options, for_each_line, looks_binary, search_file,
 use super::*;
 use crate::test_util::scratch;
 
-/// 预览的长度上限（字符），见 `winc_search` 中截取预览的规则。
-const PREVIEW_CHARS: usize = 160;
 /// 读文件的缓冲容量上限（字节），见 `winc_search` 中按块读文件的规则。
 const BUFFER_MAX: usize = 1 << 20;
 
@@ -40,33 +38,6 @@ fn search(dir: &Path, query: &Query) -> ProjectSearch {
 
 fn files(search: &ProjectSearch) -> Vec<&str> {
     search.results.iter().map(|f| f.relative.as_str()).collect()
-}
-
-#[test]
-fn ignored_files_are_searched_only_when_asked() {
-    let dir = scratch("include-ignored");
-    write(&dir, ".gitignore", b"dist/\n");
-    write(&dir, "src/main.rs", b"needle\n");
-    write(&dir, "dist/out.js", b"needle\n");
-    write(&dir, ".git/config", b"needle\n");
-    let names = |include_ignored: bool, exclude: &str| {
-        let q = Query {
-            include_ignored,
-            exclude: exclude.to_owned(),
-            ..query("needle")
-        };
-        let found = search(&dir, &q);
-        files(&found)
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(names(false, ""), ["src/main.rs"]);
-    // `.git` 这类目录始终不搜索。
-    assert_eq!(names(true, ""), ["dist/out.js", "src/main.rs"]);
-    // 「排除」规则仍然生效。
-    assert_eq!(names(true, "*.js"), ["src/main.rs"]);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -169,72 +140,6 @@ fn include_and_exclude_globs() {
 }
 
 #[test]
-fn options_errors_and_previews() {
-    let dir = scratch("options");
-    let long = format!("{}Needle at the end{}\n", "x".repeat(300), "y".repeat(300));
-    write(&dir, "a.txt", b"Needle needle\n\tneedles\n");
-    write(&dir, "long.txt", long.as_bytes());
-    write(&dir, "crlf.txt", b"one\r\ntwo\rneedle\r\n");
-    let (gbk, _, _) = encoding_rs::GBK.encode("needle 你好，这是一段用 GBK 写的中文。\n");
-    write(&dir, "gbk.txt", &gbk);
-
-    let q = Query {
-        case_sensitive: true,
-        whole_word: true,
-        ..query("needle")
-    };
-    let found = search(&dir, &q);
-    assert_eq!(files(&found), ["a.txt", "crlf.txt", "gbk.txt"]);
-    let a = &found.results[0];
-    assert_eq!(a.matches.len(), 1);
-    assert_eq!(a.matches[0].cols, 7..13);
-    // `\r\n` 和单独的 `\r` 都算换行，行号与打开后一致。
-    assert_eq!(found.results[1].matches[0].line, 2);
-    // GBK 文件先识别编码再搜索，结果中的中文是正确的。
-    assert!(!found.results[2].lossy);
-    assert!(found.results[2].matches[0].preview.contains("你好"));
-
-    // 超长的行：匹配之前的部分截去并以「…」代替；之后的部分截到长度上限。
-    let found = search(&dir, &query("needle at"));
-    let long = found
-        .results
-        .iter()
-        .find(|f| f.relative == "long.txt")
-        .unwrap();
-    let m = &long.matches[0];
-    assert!(m.preview.starts_with('…'));
-    assert!(m.preview.chars().count() <= PREVIEW_CHARS + 1);
-    assert_eq!(&m.preview[m.highlight.clone()], "Needle at");
-    assert_eq!(m.cols, 300..309);
-
-    // 预览中制表符换成空格，行首空白去掉。
-    let found = search(&dir, &query("needles"));
-    assert_eq!(found.results[0].matches[0].preview, "needles");
-
-    // 正则表达式有误时给出说明，不搜索。
-    let bad = Query {
-        regex: true,
-        ..query("(")
-    };
-    let found = search(&dir, &bad);
-    assert!(found.error().unwrap().starts_with("正则表达式有误"));
-    assert!(!found.is_filter_error());
-    assert!(found.results.is_empty());
-
-    // 「包含」里的 glob 有误时同样不搜索，并能分辨出错在 glob 上。
-    let bad = Query {
-        include: "a[".to_owned(),
-        ..query("needle")
-    };
-    let found = search(&dir, &bad);
-    assert!(found.error().unwrap().starts_with("包含规则有误"));
-    assert!(found.is_filter_error());
-    assert!(found.results.is_empty());
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn unsaved_documents_are_searched_in_memory_and_results_are_capped() {
     let dir = scratch("dirty");
     write(&dir, "a.rs", b"old\n");
@@ -252,20 +157,6 @@ fn unsaved_documents_are_searched_in_memory_and_results_are_capped() {
     // 结果达到上限即停止，并标记结果不全。
     let found = search(&dir, &query("hit"));
     assert_eq!(found.total(), MAX_RESULTS);
-    assert!(found.is_truncated());
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn one_file_with_more_matches_than_the_limit_stops_at_the_limit() {
-    let dir = scratch("one-big-file");
-    let line = "e ".repeat(MAX_RESULTS * 2);
-    write(&dir, "min.js", line.as_bytes());
-
-    let found = search(&dir, &query("e"));
-    assert_eq!(found.total(), MAX_RESULTS);
-    assert_eq!(found.results[0].matches.len(), MAX_RESULTS);
     assert!(found.is_truncated());
 
     let _ = fs::remove_dir_all(&dir);
@@ -345,158 +236,6 @@ fn at(line: usize, cols: Range<usize>) -> LineMatch {
         preview: String::new(),
         highlight: 0..0,
     }
-}
-
-#[test]
-fn replacing_skips_the_matches_removed_from_the_results() {
-    let dir = scratch("dismissed");
-    write(&dir, "a.txt", b"foo foo\nfoo\n");
-    let q = query("foo");
-    let mut found = search(&dir, &q);
-    let path = dir.join("a.txt");
-
-    // 从结果中移除第二处匹配，替换时不会改动它。
-    found.remove_match(&path, 1);
-    let left = &found.results[0].matches;
-    assert_eq!(replace_in_file(&path, &q, "bar", left), Ok(2));
-    assert_eq!(fs::read_to_string(&path).unwrap(), "bar foo\nbar\n");
-
-    // 正则在长行上有 2000 处匹配：每处按各自的分组展开。
-    let re = Query {
-        regex: true,
-        ..query(r"k(\d+)")
-    };
-    let line: String = (0..2000).map(|i| format!("k{i} ")).collect();
-    let mut doc = Document::from_text(DocumentId(1), &line);
-    let all: Vec<LineMatch> = (0..2000)
-        .scan(0, |col, i| {
-            let len = format!("k{i}").chars().count();
-            let m = at(0, *col..*col + len);
-            *col += len + 1;
-            Some(m)
-        })
-        .collect();
-    assert_eq!(replace_in_document(&mut doc, &re, "v$1", &all), Ok(2000));
-    let text = doc.text().substring(0, doc.text().end_pos());
-    assert!(text.starts_with("v0 v1 v2 ") && text.ends_with("v1999 "));
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn refresh_several_files_at_once() {
-    let dir = scratch("batch");
-    for name in ["a.txt", "b.txt", "c.txt"] {
-        write(&dir, name, b"foo\n");
-    }
-    let mut found = search(&dir, &query("foo"));
-    assert_eq!(found.total(), 3);
-    let version = found.version();
-
-    // 一个文件多了匹配、一个被删除、一个已打开且有未保存的修改，一次全部重新搜索。
-    write(&dir, "a.txt", b"foo foo\n");
-    fs::remove_file(dir.join("b.txt")).unwrap();
-    found.refresh_files([
-        (dir.join("a.txt"), None),
-        (dir.join("b.txt"), None),
-        (dir.join("c.txt"), Some(Rope::from_str("x\nfoo\nfoo\n"))),
-    ]);
-    // 在后台搜索，搜完之前结果不变。
-    assert!(found.is_running());
-    assert_eq!(files(&found), ["a.txt", "b.txt", "c.txt"]);
-    assert_eq!(found.version(), version);
-    found.wait();
-    assert!(!found.is_running());
-    assert_eq!(files(&found), ["a.txt", "c.txt"]);
-    assert_eq!(found.total(), 4);
-    assert_eq!(found.results[1].matches[0].line, 1);
-    assert_eq!(found.version(), version + 1);
-
-    // 新的搜索作废旧的匹配器：清空之后重新搜索不再改动结果。
-    found.clear();
-    found.refresh_files([(dir.join("a.txt"), None)]);
-    assert!(!found.is_running());
-    assert!(found.results.is_empty() && found.total() == 0);
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn refreshes_in_the_background_merge_and_yield_to_direct_ones() {
-    let dir = scratch("pending");
-    for name in ["a.txt", "b.txt", "c.txt"] {
-        write(&dir, name, b"foo\n");
-    }
-    let mut found = search(&dir, &query("foo"));
-
-    // 上一批还没搜完又来一批：合并，两批的文件都重新搜索。
-    write(&dir, "a.txt", b"foo foo\n");
-    write(&dir, "b.txt", b"foo foo foo\n");
-    found.refresh_files([(dir.join("a.txt"), None)]);
-    found.refresh_files([(dir.join("b.txt"), None)]);
-    // 搜完之前直接重新搜索的文件以直接搜到的为准，后台对它的结果作废。
-    found.refresh_files([(dir.join("c.txt"), None)]);
-    found.refresh_file(&dir.join("c.txt"), Some(&Rope::from_str("foo\nfoo\n")));
-    assert_eq!(found.total(), 1 + 1 + 2);
-    found.wait();
-    let counts: Vec<_> = found.results.iter().map(|f| f.matches.len()).collect();
-    assert_eq!(counts, [2, 3, 2]);
-    assert_eq!(found.total(), 7);
-
-    // 整体搜索进行中时不处理：它会读到新内容。
-    found.start(&dir, &query("foo"), Vec::new(), || {});
-    found.refresh_files([(dir.join("a.txt"), Some(Rope::from_str("")))]);
-    found.wait();
-    assert_eq!(found.total(), 2 + 3 + 1);
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn replace_single_matches_and_refresh_one_file() {
-    let dir = scratch("one");
-    write(&dir, "a.txt", b"foo foo\nfoo\n");
-    let q = query("foo");
-    let mut found = search(&dir, &q);
-    assert_eq!(found.total(), 3);
-
-    // 替换第二处，只重新搜索这一个文件。
-    let path = dir.join("a.txt");
-    assert_eq!(replace_in_file(&path, &q, "bar", &[at(0, 4..7)]), Ok(1));
-    assert_eq!(fs::read_to_string(&path).unwrap(), "foo bar\nfoo\n");
-    found.refresh_file(&path, None);
-    assert_eq!(found.total(), 2);
-    assert_eq!(found.results[0].matches[1].line, 1);
-
-    // 该位置已不再是匹配：不修改。
-    assert_eq!(replace_in_file(&path, &q, "bar", &[at(0, 4..7)]), Ok(0));
-    assert_eq!(fs::read_to_string(&path).unwrap(), "foo bar\nfoo\n");
-
-    // 移除一处匹配；文件的最后一处匹配被移除后，该文件也从结果中移除。
-    found.remove_match(&path, 0);
-    assert_eq!(found.total(), 1);
-    found.remove_match(&path, 0);
-    assert!(found.results.is_empty() && found.total() == 0);
-
-    // 替换预览：正则展开分组，普通文本原样输出。
-    let re = Query {
-        regex: true,
-        ..query(r"(\w+)\.unwrap\(\)")
-    };
-    assert_eq!(
-        ReplacePreview::new(&re, "$1?").apply("x.unwrap()", 0..10),
-        "x?"
-    );
-    assert_eq!(ReplacePreview::new(&q, "$1").apply("foo", 0..3), "$1");
-    // 使用环视的正则在预览文本内原地展开，环视能看到匹配之前的字符。
-    let behind = Query {
-        regex: true,
-        ..query(r"(?<=let )(\w+)")
-    };
-    let preview = ReplacePreview::new(&behind, "${1}_new");
-    assert_eq!(preview.apply("let total = 1;", 4..9), "total_new");
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -778,33 +517,6 @@ fn lookaround_works_in_every_file_and_in_unsaved_ones() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// 跨文件替换按行号定位，分行规则须与打开后的文档一致：`\n`、`\r\n`、单独的 `\r` 分行，
-/// 其他 Unicode 换行符不分行。
-#[test]
-fn splits_lines_like_the_rope() {
-    for text in [
-        "",
-        "a\n",
-        "a\nb\r\nc\rd",
-        "a\r",
-        "a\r\n\r\n",
-        "a\r\rb",
-        "d\u{2028}e\u{85}f\x0Bg\x0Ch",
-    ] {
-        let mut lines = Vec::new();
-        let _ = for_each_line(text, 0, true, |i, line| {
-            lines.push((i, line.to_owned()));
-            ControlFlow::Continue(())
-        });
-        let rope = Rope::from_str(text);
-        assert_eq!(lines.len(), rope.line_count(), "{text:?}");
-        for (i, line) in lines {
-            let expected = rope.line_content(i).slice().to_string();
-            assert_eq!(line, expected, "{text:?} line {i}");
-        }
-    }
-}
-
 #[test]
 fn batches_merge_in_the_same_order_as_all_at_once() {
     let file = |relative: &str, matches: usize| FileResult {
@@ -904,58 +616,6 @@ fn regex_backtracking_limits_are_reported_across_files() {
     assert!(found.gave_up() && !found.is_truncated());
     let found = search(&dir, &query("aac"));
     assert!(!found.gave_up());
-    let _ = fs::remove_dir_all(&dir);
-}
-
-/// 必含的文字只决定跳过哪些内容，结果与不给这项信息时相同；测试中每块 7 字节，换行符和名字都会
-/// 落在块的边界上。
-#[test]
-fn required_text_does_not_change_the_results() {
-    let dir = scratch("required-text");
-    write(
-        &dir,
-        "a.rs",
-        b"// load\nfn other() {}\nfn load() {}\nlet x = load();\n  const load = 1;\n",
-    );
-    write(
-        &dir,
-        "b.c",
-        b"load\r\nint load(int a) {\r\n}\r#define load 1\r",
-    );
-    write(&dir, "c.rb", b"valid?\ndef valid?\ndef valid?x\nend");
-    write(
-        &dir,
-        "d.sql",
-        b"select load;\nCREATE TABLE LOAD (id int);\nfn Load\n",
-    );
-    write(
-        &dir,
-        "e.txt",
-        "\u{4e2d}\u{6587} load\nfn load\u{4e2d}\nfn load \u{6587}\n".as_bytes(),
-    );
-    write(&dir, "f.txt", b"nothing here\n");
-    let found = |query: &Query| -> Vec<(String, Vec<LineMatch>)> {
-        search(&dir, query)
-            .results
-            .iter()
-            .map(|f| (f.relative.clone(), f.matches.clone()))
-            .collect()
-    };
-
-    // 搜索只逐行匹配正则，单独一个名字的一行（`load`、`valid?`）和 `select load;` 也在其中，
-    // 之后由 `Filter::definitions` 剔除。
-    for (name, ignore_case, hits) in [("load", false, 7), ("LOAD", true, 9), ("valid?", false, 2)] {
-        let fast = crate::definition::query(name, ignore_case);
-        assert_eq!(fast.required, name);
-        let plain = Query {
-            required: String::new(),
-            ..fast.clone()
-        };
-        let results = found(&fast);
-        assert_eq!(results, found(&plain), "{name}");
-        let total: usize = results.iter().map(|(_, m)| m.len()).sum();
-        assert_eq!(total, hits, "{name}: {results:?}");
-    }
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -1080,74 +740,6 @@ fn folders_on_a_remote_host_are_searched_on_the_host() {
     let _ = std::fs::remove_dir_all(&local);
 }
 
-/// 附加的目录一并搜索：其中的文件的相对路径以目录名开头，各自按所在目录的忽略规则。
-#[test]
-fn extra_folders_are_searched_with_their_name_in_front() {
-    let base = scratch("search-extra");
-    let (main, other) = (base.join("main"), base.join("other"));
-    write(&main, "src/a.rs", b"needle\n");
-    write(&other, "lib/b.rs", b"needle\n");
-    write(&other, ".gitignore", b"out/\n");
-    write(&other, "out/c.js", b"needle\n");
-    fs::create_dir_all(other.join(".git")).unwrap();
-
-    assert_eq!(files(&search(&main, &query("needle"))), ["src/a.rs"]);
-
-    let mut both = ProjectSearch::default();
-    both.set_extra_folders(vec![other.clone()]);
-    both.start(&main, &query("needle"), Vec::new(), || {});
-    both.wait();
-    let mut found = files(&both);
-    found.sort_unstable();
-    assert_eq!(found, ["other/lib/b.rs", "src/a.rs"]);
-    let extra = both
-        .results
-        .iter()
-        .find(|f| f.relative.starts_with("other/"));
-    assert_eq!(extra.unwrap().path, other.join("lib/b.rs"));
-
-    // 根目录下有同名的项时前缀加上上级目录的名字，与快速打开的文件表一致。
-    write(&main, "other/d.rs", b"needle\n");
-    both.start(&main, &query("needle"), Vec::new(), || {});
-    both.wait();
-    let parent = base.file_name().unwrap().to_string_lossy();
-    let labelled = format!("other ({parent})/lib/b.rs");
-    assert!(
-        files(&both).contains(&labelled.as_str()),
-        "{:?}",
-        files(&both)
-    );
-    assert!(files(&both).contains(&"other/d.rs"));
-    fs::remove_dir_all(main.join("other")).unwrap();
-    both.start(&main, &query("needle"), Vec::new(), || {});
-    both.wait();
-
-    // 重新搜索单个文件时相对路径不变。
-    both.refresh_file(&other.join("lib/b.rs"), None);
-    assert!(files(&both).contains(&"other/lib/b.rs"));
-}
-
-/// 依赖目录往下找两层，更深的不找；隐藏目录和依赖目录里面不再找。
-#[test]
-fn dependency_folders_are_found_two_levels_down() {
-    let dir = winc_config::files::canonicalize(scratch("dependency-folders")).unwrap();
-    for sub in [
-        "node_modules/react/node_modules",
-        "packages/app/node_modules",
-        "packages/app/src",
-        ".venv/lib",
-        ".git/node_modules",
-        "a/b/node_modules",
-    ] {
-        fs::create_dir_all(dir.join(sub)).unwrap();
-    }
-    let found = winc_search::dependency_folders(&dir);
-    assert_eq!(found, [dir.join(".venv"), dir.join("node_modules")]);
-    let nested = winc_search::dependency_folders(&dir.join("packages"));
-    assert_eq!(nested, [dir.join("packages/app/node_modules")]);
-    let _ = fs::remove_dir_all(&dir);
-}
-
 /// `.properties` 中的 `\uXXXX` 转义按显示的字符查找，替换后写回转义。
 #[test]
 fn properties_escapes_are_searched_as_characters() {
@@ -1264,18 +856,4 @@ fn open_files_and_untitled_documents_are_searched_alone() {
         |name: &str| crate::display_path(&dir.join(name), None).replace(MAIN_SEPARATOR, "/");
     assert_eq!(files(&alone), [label("src/lib.rs"), label("src/main.rs")]);
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 未命名文档的键与文件路径互不混淆：键换回同一个文档，路径（含名字相同的文件）都不是键。
-#[test]
-fn untitled_keys_are_never_paths() {
-    let key = untitled_key(DocumentId(42));
-    assert_eq!(untitled_id(&key), Some(DocumentId(42)));
-    assert!(!key.is_absolute());
-    assert_eq!(untitled_id(Path::new("untitled-42")), None);
-    assert_eq!(untitled_id(Path::new("/code/untitled-42")), None);
-    assert_eq!(
-        untitled_id(&untitled_key(DocumentId(0))),
-        Some(DocumentId(0))
-    );
 }

@@ -167,6 +167,11 @@ pub(super) fn draw_wrapped_selection(
             };
             let (first_part, first_col, ends) =
                 (window.as_deref()).map_or((0, 0, true), |w| (w.part, w.col, w.ends));
+            // 按窗口读取的长行和截断的行没有内联提示。
+            let gaps = match window.is_none() && !truncated {
+                true => doc.inlay_gaps(line),
+                false => text::Gaps::NONE,
+            };
             let line_start = line_start + first_col;
             let len = chars.len();
             let line_end = line_end(text, line, line_start, len, truncated);
@@ -181,10 +186,15 @@ pub(super) fn draw_wrapped_selection(
                 // 该段的末尾：最后一段为行尾，其他段到下一段的开头（不含）。
                 let end = if last { line_end } else { b };
                 let x_at = |pos: usize| {
-                    let col = (pos - line_start).min(len);
-                    let span = &chars[r.start..col.max(r.start)];
-                    origin_x
-                        + text::slice_cells(span, breaks.indent_of(part), tab_width) as f32 * cell
+                    let col = (pos - line_start).min(len).max(r.start);
+                    let mut cells = breaks.indent_of(part);
+                    let mut behind = text::Behind::default();
+                    let mut gap = text::GapCursor::new(gaps, r.start);
+                    for (i, &c) in chars[r.start..col].iter().enumerate() {
+                        cells += gap.at(r.start + i);
+                        cells += behind.cells(c, cells, tab_width);
+                    }
+                    origin_x + cells as f32 * cell
                 };
                 // 最后一段按行尾判断；其他段只检查该段内的字符。
                 let covered = if last {
@@ -226,7 +236,7 @@ pub(super) fn draw_wrapped_selection(
             radius(covers(below, x1 - 1.0)),
             radius(covers(below, x0 + 1.0)),
         ];
-        frame.rect_corners(Rect::new(x0, y, x1 - x0, lh), radii, color, clip);
+        frame.rect_clipped(Rect::new(x0, y, x1 - x0, lh), radii, color, clip);
     }
 }
 
@@ -317,7 +327,10 @@ pub(super) fn draw_selection(
                     let cells = match columns {
                         Some(_) => cells[col.min(cells.len() - 1)],
                         None if whole => doc.col_to_cell(line, col, tab_width),
-                        None => text::col_to_cell(slice, col, tab_width),
+                        None if truncated => text::col_to_cell(slice, col, tab_width),
+                        None => {
+                            text::col_to_cell_gapped(slice, col, tab_width, doc.inlay_gaps(line))
+                        }
                     };
                     // 展开的行可达数百万列，按 `f64` 相加。
                     (f64::from(origin_x) + cells as f64 * f64::from(cell)) as f32
@@ -365,7 +378,7 @@ pub(super) fn draw_selection(
             radius(covers(below, x0 + 1.0)),
         ];
         let rect = Rect::new(x0, row_y(line), x1 - x0, app.fonts.line_height);
-        frame.rect_corners(rect, radii, color, clip);
+        frame.rect_clipped(rect, radii, color, clip);
     }
 }
 

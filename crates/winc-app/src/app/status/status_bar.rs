@@ -34,9 +34,12 @@ pub enum StatusItem {
     Branch,
     /// 终端面板的开关（终端模块开着时在设置按钮左边）。
     Terminal,
+    /// 另一侧终端面板的开关（该面板中有终端时在终端面板的开关左边）。
+    OtherTerminal,
     /// Git 面板的开关（日志在 Git 面板中时在终端开关左边）。
     GitPanel,
-    /// 连接远端主机的按钮（远程模块开着时在终端开关左边）：点击打开主机面板。
+    /// 连接远端主机的按钮（远程模块开着时在终端开关左边）：点击打开主机面板，打开着远端目录时
+    /// 弹出端口转发的菜单。
     Remote,
     /// 设置按钮（始终在最右边）：点击打开设置。
     Settings,
@@ -67,11 +70,14 @@ impl App {
         if item == StatusItem::Terminal {
             return self.click_terminal_button();
         }
+        if item == StatusItem::OtherTerminal {
+            return self.toggle_other_terminal_dock();
+        }
         if item == StatusItem::GitPanel {
             return self.click_git_panel_button();
         }
         if item == StatusItem::Remote {
-            return self.open_remote_picker();
+            return self.open_remote_status();
         }
         if item == StatusItem::Notices {
             return self.open_notice_history();
@@ -90,7 +96,7 @@ impl App {
             #[cfg(target_os = "macos")]
             crate::macos::check_for_updates(true);
             #[cfg(not(target_os = "macos"))]
-            self.click_update();
+            self.update_now();
             return;
         }
         // 服务器尚未启动时，点击重新弹出启用提示，其他状态弹出服务器菜单。
@@ -117,6 +123,7 @@ impl App {
                 StatusItem::Position
                 | StatusItem::Branch
                 | StatusItem::Terminal
+                | StatusItem::OtherTerminal
                 | StatusItem::GitPanel
                 | StatusItem::Remote
                 | StatusItem::Notices
@@ -130,7 +137,9 @@ impl App {
             target,
             (rect.x - MENU_TITLE_INSET, rect.y),
         );
-        self.align_popup(rect.x, None);
+        // 窗口内的菜单附在状态栏上方，不遮挡状态栏。
+        let bar = self.layout.status;
+        self.align_popup(rect.x, Some((bar.y, bar.bottom())));
     }
 
     /// 执行状态栏菜单中选中的 `command`；`id` 不再是当前文档时忽略。
@@ -418,39 +427,6 @@ impl App {
         self.relayout();
         self.ensure_caret_visible();
         self.request_redraw();
-    }
-}
-
-impl App {
-    /// 点击状态栏上的更新提示（macOS 以外的平台）：新版本已经准备好时重新启动，正在下载时不
-    /// 处理，否则开始下载安装。不由应用自己更新的安装改为打开下载页，Arch 包和 Scoop 装的提示用
-    /// 各自的命令更新。
-    #[cfg(not(target_os = "macos"))]
-    fn click_update(&mut self) {
-        use crate::updates::Delivery;
-        use crate::winc::UpdateState;
-        let state = self.link.shared.update_state.borrow().clone();
-        match state {
-            UpdateState::Ready(_) => {
-                crate::updates::restart();
-                self.request_quit();
-            }
-            UpdateState::Downloading(..) => {}
-            _ => match crate::updates::delivery() {
-                Some(Delivery::Download) => {
-                    let page = crate::release_notes::downloads(winc_i18n::locale());
-                    if let Err(e) = crate::system::open_url(page) {
-                        self.notify(
-                            NoticeKind::Error,
-                            t!("preview-markdown-link-open-failed", error = e.to_string()),
-                        );
-                    }
-                }
-                Some(Delivery::Pacman) => self.flash(t!("workspace-status-update-pacman")),
-                Some(Delivery::Scoop) => self.flash(t!("workspace-status-update-scoop")),
-                _ => crate::updates::install(),
-            },
-        }
     }
 }
 

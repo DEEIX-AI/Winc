@@ -5,6 +5,9 @@
 //! 没有可用的语言服务器符号时在后台提取，结果到达前列表保持原样。切换文档时立即开始提取；
 //! 内容停止变化 [`OUTLINE_DELAY`] 后提取；尚未读完的文档（`Document::is_pending`）读完后再提取。
 //!
+//! 大纲也可以移到编辑区下方或右侧的辅助栏，成为其中的一个标签（`editor.outlinePosition`，见
+//! [`super::aux_tabs`]）：标签就是它的标题，没有标题行，列表铺满面板。
+//!
 //! 收起的符号按名字记录，已保存的文件按路径区分，状态随目录的现场（`Session::outline`）保存。
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -108,6 +111,8 @@ pub struct OutlineState {
     pub open: bool,
     /// 展开时符号列表的高度（逻辑像素），拖动标题行的上沿时改变。
     pub height: f32,
+    /// 大纲在辅助栏中时，面板正在显示它的标签（而不是终端或结果标签）。
+    pub in_panel: bool,
     /// 展开、收起的过渡：起点的列表高度与时钟；不在过渡中时为 `None`。
     pub motion: Option<(f32, Clock)>,
     /// 一个符号的下级正在展开或收起；没有时为 `None`。
@@ -153,6 +158,7 @@ impl Default for OutlineState {
         OutlineState {
             open: false,
             height: OUTLINE_HEIGHT,
+            in_panel: false,
             motion: None,
             fold: None,
             source: None,
@@ -252,16 +258,40 @@ pub(crate) fn has_children(items: &[Symbol], i: usize) -> bool {
 }
 
 impl App {
-    /// 符号列表是否正在显示：侧栏可见、在文件视图，且大纲展开着（含展开、收起的途中）。
+    /// 符号列表是否正在显示：在侧栏时侧栏可见、在文件视图，且大纲展开着（含展开、收起的途中）；
+    /// 在辅助栏时它的标签显示着。
     pub(crate) fn outline_shown(&self) -> bool {
-        self.layout.sidebar.right() > 0.0 && self.layout.outline.h > OUTLINE_HEADER
+        let o = self.layout.outline;
+        if self.outline_docked() {
+            return o.w > 0.0 && o.h > 0.0;
+        }
+        self.layout.sidebar.right() > 0.0 && o.h > OUTLINE_HEADER
     }
 
-    /// 在文件树下面排出大纲，文件树让出这一段；不在文件视图时没有大纲。
+    /// 大纲在辅助栏中显示时，列表铺满辅助标签所在面板标签栏以下的部分；在终端面板排好之后调用。
+    pub(in crate::app) fn place_docked_outline(&mut self) {
+        if !self.outline_docked() {
+            return;
+        }
+        self.layout.outline = Rect::default();
+        if !self.outline_tab_shown() {
+            return;
+        }
+        let dock = self.aux_tab_dock(super::aux_tabs::AuxTab::Outline);
+        let card = self.terminal_dock_card(dock);
+        let top = card.y + crate::app::terminal::header_height(card);
+        self.layout.outline = Rect::new(card.x, top, card.w, (card.bottom() - top).max(0.0));
+    }
+
+    /// 在文件树下面排出大纲，文件树让出这一段；不在文件视图时没有大纲。大纲在辅助栏时由
+    /// [`Self::place_docked_outline`] 排出。
     ///
     /// 展开时列表高度取 [`OutlineState::height`]，并为文件树至少留下 `OUTLINE_MIN`；过渡途中按
     /// 时钟从起点的高度变到终点。
     pub(in crate::app) fn place_outline(&mut self) {
+        if self.outline_docked() {
+            return;
+        }
         let l = &mut self.layout;
         l.outline = Rect::default();
         let off = self.config.outline == Some(false);
@@ -283,37 +313,53 @@ impl App {
         l.tree.h -= h;
     }
 
-    /// 大纲的标题行。
+    /// 大纲的标题行；在辅助栏中时没有标题行（标签就是标题），高度为 0。
     pub(crate) fn outline_header(&self) -> Rect {
         let o = self.layout.outline;
-        Rect::new(o.x, o.y, o.w, OUTLINE_HEADER.min(o.h))
+        let h = if self.outline_docked() {
+            0.0
+        } else {
+            OUTLINE_HEADER
+        };
+        Rect::new(o.x, o.y, o.w, h.min(o.h))
     }
 
-    /// 标题行上沿可以拖动调整高度的一条（逻辑像素，上下各 3）；大纲收起或不显示时为空。
+    /// 拖动调整大纲高度的一条：标题行的上沿（上下各 3 逻辑像素）；大纲收起、不显示或在辅助栏
+    /// 中（大小随面板）时为空。
     pub(crate) fn outline_divider(&self) -> Rect {
-        if !self.panels.outline.open || self.layout.outline.h <= 0.0 {
+        let o = self.layout.outline;
+        if !self.panels.outline.open || self.outline_docked() || o.h <= 0.0 || o.w <= 0.0 {
             return Rect::default();
         }
-        let o = self.layout.outline;
         Rect::new(o.x, o.y - 3.0, o.w, 6.0)
     }
 
-    /// 拖动标题行的上沿：按下时的纵坐标为 `start`、列表高度为 `size`，鼠标移到 `y`。
+    /// 开始拖动 [`Self::outline_divider`]：返回鼠标的纵坐标和符号列表现在的高度。
+    pub(in crate::app) fn outline_drag_start(&self, y: f32) -> (f32, f32) {
+        (y, self.outline_list().h)
+    }
+
+    /// 拖动 [`Self::outline_divider`]：按下时鼠标的纵坐标为 `start`、列表高度为 `size`，鼠标移到
+    /// 纵坐标 `y`。向上拖动使大纲变高。
     pub(in crate::app) fn drag_outline_divider(&mut self, start: f32, size: f32, y: f32) {
+        // 记下排版后实际的大小：超出范围时停在边界上，再往回拖立即生效。
         self.panels.outline.height = size - (y - start);
         self.relayout();
-        // 记下排版后实际的高度：超出范围时停在边界上，再往回拖立即生效。
         self.panels.outline.height = self.outline_list().h;
         self.request_redraw();
     }
 
-    /// 展开或收起大纲，从现在的高度过渡过去。收起时焦点在大纲上的，交给文件树。
+    /// 展开或收起文件树下方的大纲，从现在的高度过渡过去；收起时焦点在大纲上的交给文件树。大纲
+    /// 在辅助栏中时没有展开、收起。
     pub(in crate::app) fn toggle_outline_section(&mut self) {
+        if self.outline_docked() {
+            return;
+        }
         let from = self.outline_list().h;
         self.panels.outline.open = !self.panels.outline.open;
         self.panels.outline.motion = self.clock(TREE_ANIMATION).map(|clock| (from, clock));
         if !self.panels.outline.open && self.focus == Focus::Outline {
-            self.focus = Focus::Tree;
+            self.set_focus(Focus::Tree);
         }
         self.relayout();
         self.sync_outline(Instant::now());
@@ -326,6 +372,9 @@ impl App {
             self.flash(t!("workspace-outline-off"));
             return;
         }
+        if self.outline_docked() {
+            return self.show_outline_tab();
+        }
         self.set_sidebar_view(SidebarView::Files);
         if !self.panels.sidebar.visible {
             self.set_sidebar(true);
@@ -333,7 +382,7 @@ impl App {
         if !self.panels.outline.open {
             self.toggle_outline_section();
         }
-        self.focus = Focus::Outline;
+        self.set_focus(Focus::Outline);
         self.panels.outline.selected = None;
         self.sync_outline(Instant::now());
         self.request_redraw();
@@ -432,7 +481,7 @@ impl App {
         o.anchor_tops.replace(None);
         o.kind = OutlineKind::Symbols;
         let pdf = doc.unsupported == Some(winc_editor::Unsupported::Pdf);
-        if pdf && winc_preview::pdf::supported() {
+        if pdf {
             let path = doc.path.clone();
             let outline = self.preview.pdf.outline_of(path.as_deref());
             let empty = match outline.as_deref() {
@@ -695,10 +744,10 @@ impl App {
         selected.or_else(|| self.outline_current(rows))
     }
 
-    /// 符号列表的区域：标题行以下；大纲收起时高度为 0。
+    /// 符号列表的区域：标题行以下（在辅助栏中时没有标题行）；大纲收起时高度为 0。
     pub(crate) fn outline_list(&self) -> Rect {
         let o = self.layout.outline;
-        let header = OUTLINE_HEADER.min(o.h);
+        let header = self.outline_header().h;
         Rect::new(o.x, o.y + header, o.w, o.h - header)
     }
 
@@ -803,13 +852,13 @@ impl App {
             OutlineKind::Pages(tops) => {
                 if line != usize::MAX {
                     let top = tops.get(i).copied().unwrap_or(0.0);
-                    self.focus = Focus::Editor;
+                    self.set_focus(Focus::Editor);
                     self.scroll_pdf_to_place(line, top);
                 }
             }
             OutlineKind::Anchors(anchors) => {
                 if let Some(anchor) = anchors.get(i).cloned().flatten() {
-                    self.focus = Focus::Editor;
+                    self.set_focus(Focus::Editor);
                     self.jump_to_anchor(&anchor);
                 }
             }
@@ -821,7 +870,7 @@ impl App {
         match target {
             OutlineTarget::Row(i) => self.jump_to_outline(i),
             OutlineTarget::Arrow(i) => {
-                self.focus = Focus::Outline;
+                self.set_focus(Focus::Outline);
                 self.panels.outline.selected = Some(i);
                 self.toggle_outline(i);
             }
@@ -836,7 +885,7 @@ impl App {
         let rows = self.outline_rows();
         let Some(at) = self.outline_highlight(&rows) else {
             if matches!(key, Key::Named(NamedKey::Escape)) {
-                self.focus = Focus::Editor;
+                self.set_focus(Focus::Editor);
             }
             return;
         };
@@ -868,7 +917,7 @@ impl App {
                 return;
             }
             Key::Named(NamedKey::Escape) => {
-                self.focus = Focus::Editor;
+                self.set_focus(Focus::Editor);
                 self.request_redraw();
                 return;
             }

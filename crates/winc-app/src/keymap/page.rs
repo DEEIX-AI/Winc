@@ -67,7 +67,8 @@ pub(super) fn rows(table: &[Binding], os: Os) -> Vec<(Group, Vec<Row>)> {
 
 /// 返回 `row` 是否匹配「快捷键」页的搜索词 `query`。
 ///
-/// 普通搜索匹配命令的中英文名或键（如 `cmd k`、`ctrl+shift+p`），不区分大小写，忽略空格和加号。
+/// 普通搜索匹配命令的中英文名、别名（见 [`Action::aliases`]）或键（如 `cmd k`、`ctrl+shift+p`），
+/// 不区分大小写，键忽略空格和加号。
 /// `recorded` 为 `true` 时，`query` 是录制的键（`⌘K`、`⌘K ⌘S`），只匹配以所录各段开头的键，
 /// 不匹配名字。
 pub fn row_matches(row: &Row, query: &str, os: Os, recorded: bool) -> bool {
@@ -83,8 +84,12 @@ pub fn row_matches(row: &Row, query: &str, os: Os, recorded: bool) -> bool {
         });
     }
     let lower = query.to_lowercase();
-    if row.action.title().to_lowercase().contains(&lower)
-        || row.action.english().to_lowercase().contains(&lower)
+    let names = [row.action.title(), row.action.english()];
+    let aliases = row.action.aliases().iter().copied();
+    if names
+        .into_iter()
+        .chain(aliases)
+        .any(|name| name.to_lowercase().contains(&lower))
     {
         return true;
     }

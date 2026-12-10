@@ -20,7 +20,7 @@ use super::wire::{self, Frame, Reader, Writer, kind};
 use crate::host_path::{self, Wire};
 
 mod relay;
-mod tree;
+pub(super) mod tree;
 
 use relay::Relay;
 pub use relay::answer_from_server;
@@ -173,6 +173,11 @@ pub(super) struct Job {
     starved: AtomicBool,
     /// 命令提出、尚未得到答复的输入请求：编号对应等待答复的一方。
     asks: Mutex<HashMap<u32, mpsc::Sender<Option<Vec<u8>>>>>,
+    /// 写入标准输入的通道：随命令登记时建立，命令启动之前到达的输入在其中排队；关闭输入、
+    /// 命令不保持输入打开或命令结束时取走。
+    input: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
+    /// `input` 的接收端，由保持输入打开的命令在启动时取走。
+    queued: Mutex<Option<mpsc::Receiver<Vec<u8>>>>,
 }
 
 impl Job {
@@ -277,6 +282,24 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
                 start(frame, &output, &running);
                 Ok(())
             }
+            // 命令已经结束，或没有保持输入打开：丢弃。
+            kind::INPUT | kind::INPUT_END => {
+                let job = (running.lock().unwrap_or_else(PoisonError::into_inner))
+                    .get(&frame.id)
+                    .cloned();
+                if let Some(job) = job {
+                    let mut input = job.input.lock().unwrap_or_else(PoisonError::into_inner);
+                    match frame.kind {
+                        kind::INPUT => {
+                            if let Some(input) = input.as_ref() {
+                                let _ = input.send(frame.payload);
+                            }
+                        }
+                        _ => drop(input.take()),
+                    }
+                }
+                Ok(())
+            }
             kind::READ if reads_apart(&frame) => {
                 read_apart(frame, &output);
                 Ok(())
@@ -332,7 +355,12 @@ fn reply(output: &Output, id: u32, result: io::Result<Vec<u8>>) -> io::Result<()
 
 /// 在新线程上运行 `frame` 请求的命令，结束时写出应答。
 fn start(frame: Frame, output: &Output, running: &Running) {
-    let job = Arc::new(Job::default());
+    let (sender, receiver) = mpsc::channel();
+    let job = Arc::new(Job {
+        input: Mutex::new(Some(sender)),
+        queued: Mutex::new(Some(receiver)),
+        ..Job::default()
+    });
     running
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -872,6 +900,7 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
     let stdin = input.bytes()?.to_vec();
     let ask = input.u8()? != 0;
     let paced = input.u8()? != 0;
+    let open = input.u8()? != 0;
     input.finish()?;
     #[cfg(feature = "test-support")]
     if program == wire::SELF
@@ -910,10 +939,28 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
     if paced {
         *job.credit.lock().unwrap_or_else(PoisonError::into_inner) = wire::WINDOW;
     }
-    // 输入在单独的线程上写入并关闭：命令在读完输入之前就写满输出时，两边不会互相等待。
+    // 输入在单独的线程上写入并关闭：命令在读完输入之前就写满输出时，两边不会互相等待。保持
+    // 输入打开的命令此后接着写入随 `INPUT` 到达的内容，直到输入被关闭或命令结束。
+    let more = (job.queued.lock().unwrap_or_else(PoisonError::into_inner)).take();
+    let more = more.filter(|_| open);
+    if !open {
+        drop(
+            job.input
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
+    }
     let writer = child.stdin.take().map(|mut pipe| {
         thread::spawn(move || {
-            let _ = pipe.write_all(&stdin);
+            if pipe.write_all(&stdin).is_err() {
+                return;
+            }
+            for chunk in more.into_iter().flatten() {
+                if pipe.write_all(&chunk).and_then(|()| pipe.flush()).is_err() {
+                    return;
+                }
+            }
         })
     });
     let (progress, pumped) = mpsc::channel();
@@ -932,6 +979,12 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
     // 被要求结束时进程组由 `Job::cancel` 结束，这里随之返回。
     let status = child.wait();
     job.reaped.store(true, Ordering::Relaxed);
+    drop(
+        job.input
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take(),
+    );
     // 命令已退出，输出的管道可能仍被它遗留在后台的子进程占用：等 `GRACE`，仍未关闭就结束
     // 进程组，再等 `GRACE`。此后不再等待：脱离了进程组的子进程不能让这个请求一直不结束。
     // 读取的线程等着对端读走输出时不计时：输出还没有发完，不是管道被占着。

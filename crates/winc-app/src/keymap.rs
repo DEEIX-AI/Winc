@@ -129,6 +129,52 @@ pub enum KeyCode {
     Insert,
     /// 单按修饰键后松开，修饰键记在 [`Stroke::mods`] 中；连按两下构成组合键（如连按两下 Shift）。
     Tap,
+    /// 鼠标中键。
+    MouseMiddle,
+    /// 鼠标侧面的后退键。
+    MouseBack,
+    /// 鼠标侧面的前进键。
+    MouseForward,
+}
+
+impl KeyCode {
+    /// 是否是鼠标的键（见 [`Stroke::from_mouse`]）。
+    pub fn is_mouse(self) -> bool {
+        matches!(
+            self,
+            KeyCode::MouseMiddle | KeyCode::MouseBack | KeyCode::MouseForward
+        )
+    }
+}
+
+/// 返回按键不含修饰键时输入的字符 `plain`（小写），快捷键按它识别：按住 Ctrl、Alt 或 ⌘ 时
+/// 按物理键位 `physical` 换成美式键盘上的字符（见 [`latin`]），俄文、希腊文等键盘上 Ctrl+A
+/// 所在的键输入的是「ф」，按住修饰键时仍是 Ctrl+A。
+///
+/// Windows 上同时按住 Ctrl 和 Alt 时不换：`AltGr` 在那里报告为 Ctrl+Alt，是在输入键上的另一个
+/// 字符。`plain` 不是字符时返回空字符串。
+pub fn base_of(plain: &Key, physical: PhysicalKey, m: ModifiersState) -> String {
+    let Key::Character(text) = plain else {
+        return String::new();
+    };
+    let text = text.to_lowercase();
+    let altgr = cfg!(windows) && m.control_key() && m.alt_key();
+    let shortcut = (m.control_key() || m.alt_key() || m.super_key()) && !altgr;
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) if shortcut => latin(c, physical).to_string(),
+        _ => text,
+    }
+}
+
+/// 返回按住修饰键时键上的字符：键面不是 ASCII 时（俄文、希腊文等键盘，⌃C 所在的键印的是
+/// 「С」）按物理键位 `key` 换成美式键盘上的字符，字母、数字与标点同理；键面已经是 ASCII 或
+/// 键位没有对应的字符时原样返回。
+pub fn latin(c: char, key: PhysicalKey) -> char {
+    if c.is_ascii() {
+        return c;
+    }
+    us_char(key).unwrap_or(c)
 }
 
 /// 返回物理键 `key` 在美式键盘上的字符（字母为小写）；不是字母、数字或标点键时返回 `None`。
@@ -209,9 +255,25 @@ pub struct Stroke {
 }
 
 impl Stroke {
+    /// 返回按住修饰键 `m` 按下鼠标键 `button` 对应的按键；只有中键和两个侧键可以绑定，其余返回
+    /// `None`：左键、右键的点击各有固定的用途。
+    pub fn from_mouse(button: winit::event::MouseButton, m: ModifiersState) -> Option<Stroke> {
+        use winit::event::MouseButton;
+        let key = match button {
+            MouseButton::Middle => KeyCode::MouseMiddle,
+            MouseButton::Back => KeyCode::MouseBack,
+            MouseButton::Forward => KeyCode::MouseForward,
+            _ => return None,
+        };
+        Some(Stroke {
+            key,
+            mods: Mods::from_winit(m),
+        })
+    }
+
     /// 将一次按键事件转换为 `Stroke`。
     ///
-    /// `base` 是按下该键时输入的字符。单独按修饰键、`base` 含多个字符
+    /// `base` 是按下该键时输入的字符，已按 [`base_of`] 换算。单独按修饰键、`base` 含多个字符
     /// 或键无法识别时返回 `None`。
     ///
     /// 输入法接管的按键不携带字符，按住 Ctrl 时按物理键 `physical` 取字符，使快捷键仍然生效；
@@ -294,6 +356,9 @@ impl Stroke {
             KeyCode::End => "End".into(),
             KeyCode::Insert => "Insert".into(),
             KeyCode::Tap => String::new(),
+            KeyCode::MouseMiddle => t!("keymap-mouse-middle").into(),
+            KeyCode::MouseBack => t!("keymap-mouse-back").into(),
+            KeyCode::MouseForward => t!("keymap-mouse-forward").into(),
         };
         let m = self.mods;
         if os == Os::Mac {
@@ -530,11 +595,15 @@ impl Group {
     }
 }
 
-/// 当前的键位表及按分组列出的「快捷键」页的行。
+/// 「快捷键」页按分组列出的行。
+pub type PageRows = std::sync::Arc<[(Group, Vec<Row>)]>;
+
+/// 当前的键位表及「快捷键」页的行。
 struct Active {
     preset: Preset,
     table: std::sync::Arc<[Binding]>,
-    rows: std::sync::Arc<[(Group, Vec<Row>)]>,
+    /// 各界面语言的行，首次读取时生成：鼠标键的名称随语言不同。
+    rows: [std::sync::OnceLock<PageRows>; winc_i18n::Locale::COUNT],
 }
 
 /// 当前的键位表；尚未调用 [`install`] 时为默认方案。
@@ -551,11 +620,10 @@ thread_local! {
 /// 改用方案 `preset` 和用户改过的键 `custom` 合成的键位表；同一进程中的各窗口共用。
 pub fn install(preset: Preset, custom: &Custom) {
     let table: std::sync::Arc<[Binding]> = custom.apply(preset, Os::CURRENT).into();
-    let rows = rows(&table, Os::CURRENT).into();
     let active = std::sync::Arc::new(Active {
         preset,
         table,
-        rows,
+        rows: Default::default(),
     });
     #[cfg(not(test))]
     {
@@ -594,8 +662,11 @@ pub fn current_preset() -> Preset {
 }
 
 /// 返回当前的绑定表按分组列出的全部命令的快捷键（见 [`rows`]）。
-pub fn current_rows() -> std::sync::Arc<[(Group, Vec<Row>)]> {
-    active().rows.clone()
+pub fn current_rows() -> PageRows {
+    let active = active();
+    let slot = &active.rows[winc_i18n::locale().index()];
+    slot.get_or_init(|| rows(&active.table, Os::CURRENT).into())
+        .clone()
 }
 
 /// 一次按键查找的结果。
@@ -686,9 +757,11 @@ pub fn lookup_allowed(
 ///
 /// `action` 没有绑定时返回 `None`。
 pub fn shortcut(action: Action) -> Option<String> {
-    current()
-        .iter()
-        .find(|b| b.action == action)
+    // 键盘上的键优先：菜单和提示里写的是按键，鼠标键（如后退键）只在没有按键时写出。
+    let table = current();
+    let bound = |b: &&Binding| b.action == action;
+    let key = (table.iter().filter(bound)).find(|b| !b.first.key.is_mouse());
+    key.or_else(|| table.iter().find(bound))
         .map(|b| b.label(Os::CURRENT))
 }
 

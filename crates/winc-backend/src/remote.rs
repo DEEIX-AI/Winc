@@ -9,7 +9,9 @@
 
 mod deploy;
 mod files;
+mod forward;
 mod host;
+mod running;
 mod server;
 #[cfg(test)]
 mod tests;
@@ -27,7 +29,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub use deploy::{Abort, ConnectError, Deploy, Program, Stage};
+pub use forward::{
+    Origin, PortForward, forward_manual, forward_port, is_loopback, port_forwards,
+    stop_port_forward, stop_port_forwards,
+};
 pub use host::{Host, Shell, host};
+pub use running::{Feed, Running, Stopper, spawn};
 #[cfg(feature = "test-support")]
 pub use server::{Builtin, register_builtin};
 pub use server::{answer_from_server, serve};
@@ -764,6 +771,8 @@ pub struct Exec {
     limit: Option<usize>,
     /// 标准输出是否按需发送：对端发出 [`wire::WINDOW`] 之后等本机读走再发，见 [`spawn`]。
     paced: bool,
+    /// 写完 `stdin` 之后是否保持标准输入打开，见 [`Exec::keep_stdin`]。
+    open: bool,
 }
 
 /// 远端运行的命令提出的一次输入请求。
@@ -831,6 +840,14 @@ impl Exec {
         self
     }
 
+    /// 写完 [`Exec::stdin`] 之后保持标准输入打开：此后经 [`Running::input`] 继续写入，直到关闭或
+    /// 命令结束。只用于 [`spawn`]。
+    #[must_use]
+    pub fn keep_stdin(mut self) -> Self {
+        self.open = true;
+        self
+    }
+
     /// 编码为 [`kind::EXEC`] 的载荷。
     fn encode(&self) -> Vec<u8> {
         let mut out = Writer::default()
@@ -847,6 +864,7 @@ impl Exec {
         out.bytes(&self.stdin)
             .flag(self.ask)
             .flag(self.paced)
+            .flag(self.open)
             .finish()
     }
 }
@@ -896,203 +914,6 @@ pub fn exec_asking(
     connection(&at.target)?.exec(&exec, cancel, answer)
 }
 
-/// 在远端运行、输出随到随读的命令，由 [`spawn`] 启动。
-///
-/// 实现了 [`io::Read`]：读到的是标准输出，命令结束且输出读完时返回 0。标准错误另行累积，
-/// 见 [`Running::stderr`]。丢弃时命令若仍在运行，通知对端强制结束它。
-///
-/// 标准输出按需发送：对端发出 2 MiB（`wire::WINDOW`）之后等这里读走再发，尚未读取的部分不会
-/// 在本机的内存中越积越多。全部输出合计不超过 [`Exec::limit`] 设置的上限。
-pub struct Running {
-    connection: Arc<Connection>,
-    id: u32,
-    replies: mpsc::Receiver<Frame>,
-    /// 已收到、尚未读走的标准输出，以及其中已读走的字节数。
-    stdout: (Vec<u8>, usize),
-    stderr: Vec<u8>,
-    received: usize,
-    limit: Option<usize>,
-    /// 已读走、还没有告诉对端的标准输出字节数。
-    taken: usize,
-    /// 命令已结束时为其退出码（被信号结束时是 `None`）。
-    code: Option<Option<i32>>,
-    /// 读取等待的最后期限，见 [`Running::read_until`]。
-    deadline: Option<Instant>,
-}
-
-impl Running {
-    /// 设置此后读取的最后期限：到时仍没有输出时读取返回 [`io::ErrorKind::TimedOut`]。
-    pub fn read_until(&mut self, deadline: Option<Instant>) {
-        self.deadline = deadline;
-    }
-
-    /// 命令已结束时返回其退出码（被信号结束时是 `None`）；仍在运行时返回外层的 `None`。
-    pub fn code(&self) -> Option<Option<i32>> {
-        self.code
-    }
-
-    /// 返回到目前为止收到的标准错误。
-    pub fn stderr(&self) -> &[u8] {
-        &self.stderr
-    }
-
-    /// 返回可以在其他线程上结束这条命令的句柄：读取的线程正等待输出时，由它来结束。
-    pub fn stopper(&self) -> Stopper {
-        Stopper {
-            connection: Arc::clone(&self.connection),
-            id: self.id,
-        }
-    }
-
-    /// 读走了 `count` 字节的标准输出：累计到半个 [`wire::WINDOW`] 时告诉对端可以再发同样多的字节。
-    ///
-    /// 攒到一半再发：如果每读一次就发一帧，帧数与读取的次数一样多。
-    fn release(&mut self, count: usize) {
-        self.taken += count;
-        if self.taken < wire::WINDOW / 2 || self.code.is_some() {
-            return;
-        }
-        let credit = Writer::default().u32(self.taken as u32).finish();
-        if (self.connection.link)
-            .write(kind::CREDIT, self.id, &credit)
-            .is_ok()
-        {
-            self.taken = 0;
-        }
-    }
-
-    /// 收下一帧：输出累积起来，最后一帧记下退出码。
-    fn accept(&mut self, frame: Frame) -> io::Result<()> {
-        if frame.kind != kind::CHUNK {
-            let reply = match finish(frame) {
-                Ok(reply) => reply,
-                // 命令被结束（见 `Stopper`）：没有退出码，输出到此为止，不是读取的错误。
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => {
-                    self.code = Some(None);
-                    return Ok(());
-                }
-                Err(error) => return Err(error),
-            };
-            let mut reply = Reader::new(&reply);
-            let has_code = reply.u8()? != 0;
-            let code = reply.u32()?.cast_signed();
-            reply.finish()?;
-            self.code = Some(has_code.then_some(code));
-            return Ok(());
-        }
-        let mut chunk = Reader::new(&frame.payload);
-        let stream = chunk.u8()?;
-        let data = chunk.bytes()?;
-        chunk.finish()?;
-        self.received += data.len();
-        if self.limit.is_some_and(|limit| self.received > limit) {
-            return Err(io::ErrorKind::FileTooLarge.into());
-        }
-        match stream {
-            kind::STDOUT => self.stdout.0.extend_from_slice(data),
-            kind::STDERR => self.stderr.extend_from_slice(data),
-            _ => return Err(wire::invalid("unknown output stream")),
-        }
-        Ok(())
-    }
-}
-
-/// 结束一条由 [`spawn`] 启动的命令，见 [`Running::stopper`]。
-pub struct Stopper {
-    connection: Arc<Connection>,
-    id: u32,
-}
-
-impl Stopper {
-    /// 通知对端强制结束命令（连同它启动的子进程）；命令已经结束或连接已断开时没有效果。
-    /// 读取的一方随后读到输出结束。
-    ///
-    /// 不等待写出：连接的写入一端可能正被停滞的网络占着。
-    pub fn stop(&self) {
-        self.connection.link.cancel(self.id);
-    }
-}
-
-impl io::Read for Running {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        loop {
-            let (data, taken) = &mut self.stdout;
-            if *taken < data.len() {
-                let count = buf.len().min(data.len() - *taken);
-                buf[..count].copy_from_slice(&data[*taken..*taken + count]);
-                *taken += count;
-                if *taken == data.len() {
-                    data.clear();
-                    *taken = 0;
-                }
-                self.release(count);
-                return Ok(count);
-            }
-            if self.code.is_some() || buf.is_empty() {
-                return Ok(0);
-            }
-            let frame = match self.deadline {
-                None => self
-                    .replies
-                    .recv()
-                    .map_err(|_| unavailable(Unavailable::Lost))?,
-                Some(deadline) => {
-                    let left = deadline.saturating_duration_since(Instant::now());
-                    match self.replies.recv_timeout(left) {
-                        Ok(frame) => frame,
-                        Err(mpsc::RecvTimeoutError::Timeout) => {
-                            return Err(io::ErrorKind::TimedOut.into());
-                        }
-                        Err(mpsc::RecvTimeoutError::Disconnected) => {
-                            return Err(unavailable(Unavailable::Lost));
-                        }
-                    }
-                }
-            };
-            self.accept(frame)?;
-        }
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        if self.code.is_none() {
-            self.connection.link.forget(self.id);
-            self.connection.link.cancel(self.id);
-        }
-    }
-}
-
-/// 在目录 `dir` 所在的主机上以 `dir` 为工作目录启动 `exec`，返回按需读取其输出的 [`Running`]。
-///
-/// # Errors
-///
-/// 同 [`exec`]；命令启动之后的错误在读取时返回。
-pub fn spawn(dir: &Path, exec: &Exec) -> io::Result<Running> {
-    let Some(at) = crate::locate(dir) else {
-        return Err(io::ErrorKind::InvalidInput.into());
-    };
-    let mut exec = exec.clone();
-    exec.cwd = at.path;
-    // 输出随到随读的命令没有答复输入请求的一方。
-    exec.ask = false;
-    exec.paced = true;
-    let connection = connection(&at.target)?;
-    let (id, replies) = connection.link.send(kind::EXEC, &exec.encode())?;
-    Ok(Running {
-        connection,
-        id,
-        replies,
-        stdout: (Vec::new(), 0),
-        stderr: Vec::new(),
-        received: 0,
-        limit: exec.limit,
-        taken: 0,
-        code: None,
-        deadline: None,
-    })
-}
-
 /// 连接不可用的情形。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unavailable {
@@ -1131,8 +952,10 @@ pub(crate) fn unavailable(what: Unavailable) -> io::Error {
 /// 进程中已建立的连接，按连接目标登记。
 static CONNECTIONS: Mutex<Option<HashMap<Target, Arc<Connection>>>> = Mutex::new(None);
 
-/// 登记到 `target` 的连接，此后该目标的虚拟路径经它访问；已有的连接被替换并断开。
+/// 登记到 `target` 的连接，此后该目标的虚拟路径经它访问；已有的连接被替换并断开，经它的
+/// 端口转发随之停止。
 pub fn register(target: Target, connection: Connection) {
+    forward::stop_forwards(Some(&target));
     let mut connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
     let replaced = connections
         .get_or_insert_with(HashMap::new)
@@ -1143,11 +966,12 @@ pub fn register(target: Target, connection: Connection) {
     }
 }
 
-/// 断开到 `target` 的连接；没有连接时没有效果。
+/// 断开到 `target` 的连接并停止它的端口转发；没有连接时没有效果。
 ///
 /// 不等待断开完成。正在进行的请求随后以 [`io::ErrorKind::BrokenPipe`] 结束，远端仍在运行的
 /// 命令被强制结束。
 pub fn disconnect(target: &Target) {
+    forward::stop_forwards(Some(target));
     let mut connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
     let removed = connections.as_mut().and_then(|all| all.remove(target));
     drop(connections);
@@ -1158,6 +982,7 @@ pub fn disconnect(target: &Target) {
 
 /// 断开全部连接；其余同 [`disconnect`]。
 pub fn disconnect_all() {
+    forward::stop_forwards(None);
     let mut connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
     let removed = connections.take();
     drop(connections);
@@ -1274,6 +1099,36 @@ pub fn set_identity(target: &Target, key: Option<&str>) {
 pub fn identity(target: &Target) -> Option<String> {
     let keys = IDENTITIES.lock().unwrap_or_else(PoisonError::into_inner);
     keys.as_ref()?.get(target).cloned()
+}
+
+/// 各个目标上用户设置的环境变量（变量名和值）。
+type Envs = HashMap<Target, Vec<(String, String)>>;
+
+/// 各个目标上用户设置的环境变量，由 [`set_envs`] 登记。
+static ENVS: Mutex<Option<Envs>> = Mutex::new(None);
+
+/// [`env()`] 给出的 `PATH` 的值中代表那台主机上原有 `PATH` 的写法，由使用的一方展开。
+pub const PATH_REFERENCE: &str = "$PATH";
+
+/// 改为登记 `envs` 中各个目标的环境变量（变量名和值），此前的登记全部去掉。
+///
+/// 这里只保存，不加到命令上：启动用户工具（语言服务器、格式化工具、`git`、终端）的一方取得
+/// 它们（见 [`env()`]）再设置，本程序自己在远端运行的命令不受影响。
+pub fn set_envs(envs: impl IntoIterator<Item = (Target, Vec<(String, String)>)>) {
+    let envs: HashMap<_, _> = envs
+        .into_iter()
+        .filter(|(_, env)| !env.is_empty())
+        .collect();
+    *ENVS.lock().unwrap_or_else(PoisonError::into_inner) = Some(envs);
+}
+
+/// 返回为 `target` 登记的环境变量（见 [`set_envs`]），没有登记时为空。值原样返回，`PATH` 中的
+/// [`PATH_REFERENCE`] 没有展开。
+pub fn env(target: &Target) -> Vec<(String, String)> {
+    let envs = ENVS.lock().unwrap_or_else(PoisonError::into_inner);
+    (envs.as_ref())
+        .and_then(|all| all.get(target).cloned())
+        .unwrap_or_default()
 }
 
 /// 套接字地址中路径的最大长度（字节）：取所支持的系统中最小的一个（macOS 的 `sun_path` 为
@@ -1445,6 +1300,13 @@ pub fn ssh_command(target: &Target, server: &str, options: Ssh) -> Command {
 /// 返回连接 `target` 的 `ssh` 命令，其后追加的参数是在远端运行的命令；参数的含义见
 /// [`ssh_command`]。选项都写在主机之前：主机之后的参数属于远端的命令。
 fn ssh(target: &Target, options: Ssh) -> Command {
+    let mut command = ssh_options(target, options);
+    command.arg(&*target.host()).arg("--");
+    command
+}
+
+/// 返回连接 `target` 的 `ssh` 命令中主机之前的部分，见 [`ssh`]。
+fn ssh_options(target: &Target, options: Ssh) -> Command {
     let mut command = Command::new("ssh");
     hide_console(&mut command);
     command.args(["-T", "-o", "RemoteCommand=none"]);
@@ -1473,7 +1335,6 @@ fn ssh(target: &Target, options: Ssh) -> Command {
     if let Some(port) = target.port() {
         command.arg("-p").arg(port.to_string());
     }
-    command.arg(&*target.host()).arg("--");
     command
 }
 

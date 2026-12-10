@@ -1,70 +1,7 @@
-# MATLAB
 language matlab
 name MATLAB
 comment line %
 indent-after "{(["
 indent-unit "    "
 
-keywords keyword
-  break case catch classdef continue else elseif end enumeration events for function global if
-  methods otherwise parfor persistent properties return spmd switch try while arguments
-# 虚数单位 `i`、`j` 常用作循环变量，不按内置名着色。
-keywords builtin
-  true false pi Inf NaN eps disp fprintf sprintf zeros ones size length numel plot figure hold
-
-role word before ( -> function
-
-mode code
-  # `%{` 独占一行（可缩进）时开始块注释，同行有其他文字时按行注释处理。
-  /^[ \t]*%\{[ \t]*$/                                              comment lead-space push block-comment
-  # 空白清除前一个 token 为值的标记，仅紧接在值之后的 `'` 视为转置运算符。
-  /[ \t]+/                                                         skip not-value
-  /%.*/                                                            comment
-  /\.\.\..*/                                                       comment
-  /"/                                                              string push double
-  # `.'` 为非共轭转置，紧接在值、闭合括号或另一转置之后的 `'` 为共轭转置，其余 `'` 开始字符数组。
-  /\.'/                                                            text value
-  /'/                                                              text if-value value
-  /'/                                                              string if-not-value push single
-  /function\b/                                                     keyword push function-header
-  /0[xX][0-9a-fA-F_]+(?:[su](?:8|16|32|64))?/                      number
-  /0[bB][01_]+(?:[su](?:8|16|32|64))?/                             number
-  /[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9_]+)?[ij]?/      number
-  /\.[0-9][0-9_]*(?:[eE][+-]?[0-9_]+)?[ij]?/                       number
-  /[A-Za-z_][A-Za-z0-9_]*/                                         word
-
-# 块注释：`%{` 与 `%}` 独占一行时分别增加与减少嵌套深度。
-mode block-comment kind comment
-  /^[ \t]*%\{[ \t]*$/                                              comment lead-space open
-  /^[ \t]*%\}[ \t]*$/                                              comment lead-space close
-  /.+/                                                             comment
-
-# 函数声明行：区分输出变量（`y =`、`[a, b] =`）与函数名，使无括号声明也按函数着色。
-mode function-header fallthrough eol-pop
-  /[ \t]+/                                                         skip not-value
-  /\[/                                                             text push function-outputs
-  /=/                                                              text switch function-name
-  /[A-Za-z_][A-Za-z0-9_]*/                                         word ahead /[ \t]*=/
-  /[A-Za-z_][A-Za-z0-9_]*/                                         function pop
-
-mode function-outputs eol-pop
-  /\]/                                                             text pop
-  /%.*/                                                            comment pop
-  /\.\.\..*/                                                       comment pop
-  /[^\]%.]+/                                                       text
-
-mode function-name fallthrough eol-pop
-  /[ \t]+/                                                         skip not-value
-  /[A-Za-z_][A-Za-z0-9_]*/                                         function pop
-
-# 双引号字符串：`""` 表示字面的双引号，反斜杠不转义。
-mode double kind string eol-pop
-  /""/                                                             string
-  /"/                                                              string pop
-  /[^"]+/                                                          string
-
-# 单引号字符数组：`''` 表示字面的单引号，反斜杠不转义。
-mode single kind string eol-pop
-  /''/                                                             string
-  /'/                                                              string pop
-  /[^']+/                                                          string
+limn matlab

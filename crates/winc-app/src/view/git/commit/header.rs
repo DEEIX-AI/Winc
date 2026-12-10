@@ -1,6 +1,7 @@
 //! 提交视图顶部的绘制：位置与分支、同步状态、横幅和撤销条。
 
 use super::*;
+use crate::view::git::track::{self, Count};
 
 /// 绘制第二行右端的三个按钮（左边是共用的项目和分支）：「日志」「刷新」「⋯」。
 ///
@@ -235,47 +236,48 @@ fn sync_shown(app: &App) -> bool {
     app.git.status.is_some() && (active || app.git_sync_state() != SyncState::NoRemote)
 }
 
-/// 同步控件上写的文字：和上游差多少个提交，后面是点击会做的事（推送、拉取、同步、发布分支）；
-/// 没有事可做时为空。
+/// 同步控件上写的：和上游差的提交数，以及点击会做的事（推送、拉取、同步、发布分支）；没有事可
+/// 做时都为空。
 ///
 /// 没有待提交的更改时列表区的空状态已经显示同样的事并有一个按钮：这里只写提交数，不再写一遍。
-fn sync_counts(app: &App) -> String {
+fn sync_caption(app: &App) -> (Vec<Count>, Option<&'static str>) {
     let clean = (app.git.status.as_ref()).is_some_and(|s| s.entries.is_empty())
         && app.commit_other_rows().is_empty();
-    if clean {
-        return match app.git_sync_state() {
-            SyncState::Push(ahead) => format!("↑{ahead}"),
-            SyncState::Pull(behind) => format!("↓{behind}"),
-            SyncState::Both { ahead, behind } => format!("↓{behind} ↑{ahead}"),
-            _ => String::new(),
-        };
-    }
-    match app.git_sync_state() {
-        SyncState::Push(ahead) => format!("↑{ahead} {}", t!("git-commit-next-push")),
-        SyncState::Pull(behind) => format!("↓{behind} {}", t!("git-commit-next-pull")),
+    let (counts, next) = match app.git_sync_state() {
+        SyncState::Push(ahead) => (track::counts(ahead, 0), t!("git-commit-next-push")),
+        SyncState::Pull(behind) => (track::counts(0, behind), t!("git-commit-next-pull")),
         SyncState::Both { ahead, behind } => {
-            format!("↓{behind} ↑{ahead} {}", t!("git-commit-next-both"))
+            (track::counts(ahead, behind), t!("git-commit-next-both"))
         }
-        SyncState::Publish => t!("git-commit-next-publish").to_owned(),
-        SyncState::InSync | SyncState::NoRemote | SyncState::Hidden => String::new(),
-    }
+        SyncState::Publish => (Vec::new(), t!("git-commit-next-publish")),
+        SyncState::InSync | SyncState::NoRemote | SyncState::Hidden => return (Vec::new(), None),
+    };
+    (counts, (!clean).then_some(next))
 }
 
 /// 同步控件的宽度（逻辑像素）；没有同步控件时为 `None`。
 fn sync_width(app: &App, frame: &mut Frame<'_>) -> Option<f32> {
-    let counts = sync_counts(app);
-    let text = if counts.is_empty() {
-        0.0
-    } else {
-        SYNC_TEXT_LEFT + frame.measure(Font::ui(app.fonts.ui_small), &counts)
-    };
+    let (counts, next) = sync_caption(app);
+    let size = app.fonts.ui_small;
+    let font = Font::ui(size);
+    let mut text = 0.0;
+    if !counts.is_empty() || next.is_some() {
+        text = SYNC_TEXT_LEFT + track::width(frame, size, &counts);
+    }
+    if let Some(next) = next {
+        if !counts.is_empty() {
+            text += frame.measure(font, " ");
+        }
+        text += frame.measure(font, next);
+    }
     sync_shown(app).then_some(text + BUTTON_SMALL)
 }
 
 /// 绘制 `row` 右端宽 `width` 的同步控件，返回它的左边缘。
 ///
-/// 图标在行的最右端，左边写和上游差多少个提交和要做的事。有事可做时用强调色，其余时候用
-/// 淡色；运行时图标在原位旋转，成功后过渡到对勾，再过渡到当前状态的图标。要做什么写在提示里。
+/// 图标在行的最右端，左边写和上游差多少个提交（落后蓝色、领先绿色）和要做的事。有事可做时
+/// 要做的事和图标用强调色，其余时候用淡色；运行时整个控件用淡色，图标在原位旋转，成功后过渡
+/// 到对勾，再过渡到当前状态的图标。要做什么写在提示里。
 pub(super) fn draw_sync(
     app: &App,
     frame: &mut Frame<'_>,
@@ -286,7 +288,7 @@ pub(super) fn draw_sync(
 ) -> f32 {
     let p = &*app.palette;
     let state = app.git_sync_state();
-    let counts = sync_counts(app);
+    let (counts, next) = sync_caption(app);
     let button = Rect::new(row.right() - width, row.y, width, row.h);
     let running = app.git.branch.running.is_some();
     let hovered = !running && app.pointer.hover == Hover::Commit(CommitTarget::Sync);
@@ -295,18 +297,26 @@ pub(super) fn draw_sync(
     // 前半段换下的是刚停下的旋转图标，它继续转；后半段换上的是当前状态的图标。
     let leaving = running || done.is_some_and(|clock| clock.linear() < 0.5);
     let check = if running { 0.0 } else { app.sync_check() };
+    let busy = !counts.is_empty() || state == SyncState::Publish;
     let ink = if leaving {
         p.text_muted
-    } else if !counts.is_empty() || state == SyncState::Publish {
+    } else if busy {
         p.accent
     } else if hovered {
         p.text
     } else {
         p.text_muted
     };
-    if !counts.is_empty() {
-        let x = button.x + SYNC_TEXT_LEFT;
-        ui_text_small(frame, app, x, button, &counts, ink, clip);
+    let at = (button.x + SYNC_TEXT_LEFT, button);
+    let mut x = track::draw(frame, app, at, &counts, clip, |side| match leaving {
+        true => ink,
+        false => track::ink(p, side),
+    });
+    if let Some(next) = next {
+        if !counts.is_empty() {
+            x += frame.measure(Font::ui(app.fonts.ui_small), " ");
+        }
+        ui_text_small(frame, app, x, button, next, ink, clip);
     }
     let icon = (
         button.right() - BUTTON_SMALL / 2.0,

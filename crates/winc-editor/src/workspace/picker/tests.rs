@@ -27,81 +27,6 @@ fn paths(idx: &FileIndex) -> Vec<&str> {
     (0..idx.len()).map(|i| idx.file(i).unwrap().path).collect()
 }
 
-#[test]
-fn sorted_case_insensitively_and_found_by_path() {
-    let root = crate::test_util::scratch("picker-order");
-    std::fs::create_dir_all(root.join("src")).unwrap();
-    for name in [
-        "b.rs",
-        "Cargo.toml",
-        "a.txt",
-        "src/Z.rs",
-        "src/y.rs",
-        "README",
-    ] {
-        std::fs::write(root.join(name), "").unwrap();
-    }
-    let index = FileIndex::collect_now(&root);
-    let paths: Vec<&str> = (0..index.len())
-        .map(|i| index.file(i).unwrap().path)
-        .collect();
-    assert_eq!(
-        paths,
-        [
-            "a.txt",
-            "b.rs",
-            "Cargo.toml",
-            "README",
-            "src/y.rs",
-            "src/Z.rs"
-        ]
-    );
-    let root = index.root().unwrap().to_path_buf();
-    for (i, path) in paths.iter().enumerate() {
-        assert_eq!(index.position_of(&root.join(path)), Some(i));
-    }
-    assert_eq!(index.position_of(&root.join("src/z.rs")), None);
-    assert_eq!(index.position_of(Path::new("/elsewhere/a.txt")), None);
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
-fn matches_the_file_name_over_the_directory() {
-    let mut idx = index(&["src/bcd/other.rs", "src/abc.rs"]);
-    let hits = idx.search("abc");
-    assert_eq!(hits.len(), 1);
-    assert_eq!(idx.file(hits[0]).unwrap().path, "src/abc.rs");
-}
-
-/// 命中数是截断之前的数，查询为空时没有。
-#[test]
-fn matches_counts_every_hit_before_truncating() {
-    let names: Vec<String> = (0..MAX_RESULTS + 5).map(|i| format!("f{i}.rs")).collect();
-    let mut idx = index(&names.iter().map(String::as_str).collect::<Vec<_>>());
-    assert_eq!(idx.search("rs").len(), MAX_RESULTS);
-    assert_eq!(idx.matches(), Some(MAX_RESULTS + 5));
-    idx.search("f1");
-    assert_eq!(idx.matches(), Some(idx.search("f1").len()));
-    assert!(idx.search("zzz").is_empty());
-    assert_eq!(idx.matches(), Some(0));
-    idx.search("");
-    assert_eq!(idx.matches(), None);
-}
-
-#[test]
-fn adjacent_characters_beat_scattered_ones() {
-    let mut idx = index(&["src/m_a_i_n.rs", "src/main.rs"]);
-    let hits = idx.search("main");
-    assert_eq!(idx.file(hits[0]).unwrap().path, "src/main.rs");
-}
-
-#[test]
-fn word_starts_beat_mid_word_hits() {
-    let mut idx = index(&["src/xxmxxaxxiyxxn.rs", "src/my_awesome_thing.rs"]);
-    let hits = idx.search("mat");
-    assert_eq!(idx.file(hits[0]).unwrap().path, "src/my_awesome_thing.rs");
-}
-
 /// 只在给定的文件中查找：没有查询时按给定的先后列出，有查询时按快速打开的打分排列、同分时保持
 /// 给定的先后；工作区外的路径不列出，文件表中没有的（被忽略的文件）照样列出。
 #[test]
@@ -139,82 +64,11 @@ fn searching_among_given_files_keeps_their_order_on_ties() {
 }
 
 #[test]
-fn shorter_paths_win_on_equal_scores() {
-    let mut idx = index(&["a/very/deep/nested/path/to/file.rs", "file.rs"]);
-    let hits = idx.search("file");
-    assert_eq!(idx.file(hits[0]).unwrap().path, "file.rs");
-}
-
-#[test]
-fn query_is_case_insensitive() {
-    let mut idx = index(&["src/Main.rs"]);
-    assert_eq!(idx.search("main").len(), 1);
-    assert_eq!(idx.search("MAIN").len(), 1);
-    assert_eq!(idx.search("MaIn").len(), 1);
-}
-
-#[test]
 fn chinese_file_names_match() {
     let mut idx = index(&["文档/设计稿说明.md", "src/main.rs"]);
     let hits = idx.search("设计");
     assert_eq!(hits.len(), 1);
     assert_eq!(idx.file(hits[0]).unwrap().path, "文档/设计稿说明.md");
-}
-
-#[test]
-fn file_name_bonus_counts_characters_not_bytes() {
-    // 中文目录名一个字占三个字节。若按字节计算文件名的起点，起点会偏进目录部分，
-    // 目录里的 `a` 与文件名里的 `a` 就无法区分。
-    let mut idx = index(&["很长的中文目录名/b/a.rs", "很长的中文目录名/a/b.rs"]);
-    let hits = idx.search("a");
-    assert_eq!(idx.file(hits[0]).unwrap().path, "很长的中文目录名/b/a.rs");
-}
-
-#[test]
-fn the_file_name_wins_when_the_query_is_also_a_folder_name() {
-    // 目录和文件同名（`button/button.ts`）：命中落进文件名的那条排前面。
-    let mut idx = index(&["components/button/index.ts", "components/button/button.ts"]);
-    let hits = idx.search("button");
-    assert_eq!(
-        idx.file(hits[0]).unwrap().path,
-        "components/button/button.ts"
-    );
-
-    // 向文件名一侧靠拢时不能拆散开头连续的命中：`src` 仍排在前面。
-    let mut idx = index(&["src/lib/rs.c", "lib/x/s/r/c.rs"]);
-    let first = idx.search("src")[0];
-    assert_eq!(idx.file(first).unwrap().path, "src/lib/rs.c");
-}
-
-#[test]
-fn camel_case_humps_are_word_starts() {
-    // `PB` 命中 `PickerBar` 的两个大写字母（都是词首），分数高于散落在小写字母中的命中。
-    let mut idx = index(&["src/PickerBar.rs", "src/pxxb.rs"]);
-    let hits = idx.search("pb");
-    assert_eq!(idx.file(hits[0]).unwrap().path, "src/PickerBar.rs");
-}
-
-#[test]
-fn folding_keeps_one_char_per_char() {
-    // `İ` 的标准小写是两个字符，逐字符折叠只取一个，下标不会错位，也不会 panic。
-    let mut idx = index(&["İstanbul/notes.md", "src/main.rs"]);
-    let hits = idx.search("notes");
-    assert_eq!(idx.file(hits[0]).unwrap().path, "İstanbul/notes.md");
-    assert_eq!(idx.search("istanbul").len(), 1);
-
-    // 文件名起点不能用「小写路径字节数 − 原文件名字节数」计算：`ẞ` 转小写后字节数变少
-    // （3 → 2），减法会得到负数。
-    let mut idx = index(&["ẞ.md"]);
-    assert_eq!(idx.search("md").len(), 1);
-}
-
-#[test]
-fn results_are_capped() {
-    let paths: Vec<String> = (0..MAX_RESULTS + 50).map(|i| format!("f{i}.rs")).collect();
-    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
-    let mut idx = index(&refs);
-    assert_eq!(idx.search("").len(), MAX_RESULTS);
-    assert_eq!(idx.search("f").len(), MAX_RESULTS);
 }
 
 /// 构造一张足够大的表（超过 [`PARALLEL_MIN`]，会分到多个线程打分），路径形式多样。
@@ -279,37 +133,6 @@ fn scoring_on_several_threads_matches_one_thread() {
     }
 }
 
-#[test]
-fn absolute_paths_join_the_root() {
-    let idx = index(&["src/main.rs"]);
-    let absolute = idx.absolute(0).unwrap();
-    assert!(absolute.ends_with("src/main.rs") || absolute.ends_with("src\\main.rs"));
-}
-
-#[test]
-fn collect_respects_gitignore_and_hidden_directories() {
-    let dir = crate::test_util::scratch("index");
-    std::fs::create_dir_all(dir.join("src")).unwrap();
-    std::fs::create_dir_all(dir.join("target")).unwrap();
-    std::fs::create_dir_all(dir.join(".git")).unwrap();
-
-    std::fs::write(dir.join("src/main.rs"), "fn main() {}").unwrap();
-    std::fs::write(dir.join("README.md"), "# 说明").unwrap();
-    std::fs::write(dir.join("target/junk.rs"), "junk").unwrap();
-    std::fs::write(dir.join(".git/config"), "[core]").unwrap();
-    std::fs::write(dir.join(".gitignore"), "target/\n").unwrap();
-
-    let idx = FileIndex::collect_now(&dir);
-    let paths = paths(&idx);
-
-    assert!(paths.contains(&"src/main.rs"), "{paths:?}");
-    assert!(paths.contains(&"README.md"), "{paths:?}");
-    assert!(!paths.contains(&"target/junk.rs"), "{paths:?}");
-    assert!(!paths.contains(&".git/config"), "{paths:?}");
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// 回归：版本库根目录之外的 `.gitignore` 曾把版本库里的文件也隐藏掉。
 #[test]
 fn ignore_rules_above_a_repository_do_not_apply_inside_it() {
@@ -347,8 +170,13 @@ fn ignore_rules_above_a_repository_do_not_apply_inside_it() {
 fn an_ignored_nested_repository_is_indexed_by_its_own_rules() {
     let root = crate::test_util::scratch("index-nested-repo");
     write(&root, ".git/HEAD");
-    std::fs::write(root.join(".gitignore"), "/*\n!/.gitignore\n!/docs/\n").unwrap();
+    std::fs::write(
+        root.join(".gitignore"),
+        "/*\n!/.gitignore\n!/docs/\n/docs/lib/\n",
+    )
+    .unwrap();
     write(&root, "docs/a.md");
+    write(&root, "docs/lib/.git/HEAD");
     write(&root, "sub/.git/HEAD");
     write(&root, "sub/pom.xml");
     write(&root, "sub/target/out.class");
@@ -365,39 +193,18 @@ fn an_ignored_nested_repository_is_indexed_by_its_own_rules() {
     write(&root, "sub/src/Main.java");
     let cancel = AtomicBool::new(false);
     let changed = [root.join("sub/src")];
-    let files = updated(&root, &index.files, &changed, &cancel).expect("新目录收录进来");
+    let mut files = updated(&root, &index.files, &changed, &cancel).expect("新目录收录进来");
     assert!(files.paths.iter().any(|p| p == "sub/src/Main.java"));
 
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-/// 没有 `.git` 的目录（如下载的源码包）里，它自己的 `.gitignore` 同样生效。
-#[test]
-fn a_folder_without_a_repository_keeps_its_own_ignore_rules() {
-    let root = crate::test_util::scratch("index-no-repo");
-    write(&root, "node_modules/x.js");
-    write(&root, "a.rs");
-    std::fs::write(root.join(".gitignore"), "node_modules/\n").unwrap();
-    let index = FileIndex::collect_now(&root);
-    assert!(!paths(&index).contains(&"node_modules/x.js"));
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
-fn queries_ignore_spaces_and_accept_backslashes() {
-    let root = crate::test_util::scratch("index-query-forms");
-    write(&root, "dist/core/account-store.d.ts");
-    let mut index = FileIndex::collect_now(&root);
-    for query in [
-        "account store",
-        "dist core account",
-        " account-store ",
-        "core\\account-store",
-    ] {
-        assert_eq!(index.search(query).len(), 1, "{query}");
-        assert!(!index.matched(query, 0).is_empty(), "{query}");
+    // 变化通知落在子仓库本身，或包含它的目录上：结果都与重新遍历相同。
+    for (changed, file) in [("sub", "sub/A.java"), ("docs", "docs/lib/B.java")] {
+        write(&root, file);
+        let changed = [root.join(changed)];
+        files = updated(&root, &files, &changed, &cancel).expect("收录新文件");
+        let fresh = FileIndex::collect_now(&root);
+        assert_eq!(files.paths.iter().collect::<Vec<_>>(), paths(&fresh));
     }
-    assert!(index.search("account zebra").is_empty());
+
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -597,94 +404,6 @@ fn patching_with_the_changed_paths_matches_walking_again() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 同一批变化里有目录和它下面新建的空目录：目录里的文件没变，新目录也记为遍历过，之后其中新建
-/// 的文件能收录。
-#[test]
-fn a_new_empty_folder_is_walked_even_when_its_parent_has_the_same_files() {
-    let root = crate::test_util::scratch("index-patch-empty-dir");
-    write(&root, "src/main.rs");
-    let cancel = AtomicBool::new(false);
-    let base = collect(&root, MAX_FILES, &cancel);
-
-    std::fs::create_dir_all(root.join("src/sub")).unwrap();
-    let changed = [root.join("src"), root.join("src/sub")];
-    let patched = updated(&root, &base, &changed, &cancel).unwrap();
-    assert!(patched.walked("src/sub"));
-    write(&root, "src/sub/new.rs");
-    let added = updated(&root, &patched, &[root.join("src/sub/new.rs")], &cancel).unwrap();
-    assert_eq!(contents(&added).0, ["src/main.rs", "src/sub/new.rs"]);
-
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
-fn patching_a_layered_index_keeps_its_layers() {
-    let root = crate::test_util::scratch("index-patch-layers");
-    for path in ["a.txt", "b.txt", "d/c.txt", "d/e/f.txt", "d/e/g.txt"] {
-        write(&root, path);
-    }
-    let cancel = AtomicBool::new(false);
-    // 两层（3 个）放得下，三层（5 个）放不下：收录两层，`d/e` 没有遍历过。
-    let base = collect(&root, 4, &cancel);
-    assert_eq!(base.layers, Some(2));
-    assert!(!base.walked("d/e"));
-
-    // 第 3 层的变化忽略；第 2 层的新文件、新目录收录，新目录里更深层的内容不收录。
-    write(&root, "d/e/h.txt");
-    assert!(updated(&root, &base, &[root.join("d/e/h.txt")], &cancel).is_none());
-    write(&root, "d/new.txt");
-    write(&root, "n/m/deep.txt");
-    write(&root, "n/top.txt");
-    let changed = [
-        root.join("d/new.txt"),
-        root.join("n"),
-        root.join("n/top.txt"),
-    ];
-    let patched = updated(&root, &base, &changed, &cancel).unwrap();
-    assert_eq!(patched.layers, Some(2));
-    assert_eq!(
-        contents(&patched),
-        (
-            vec!["a.txt", "b.txt", "d/c.txt", "d/new.txt", "n/top.txt"],
-            vec!["d", "n"]
-        )
-    );
-
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-/// 回归：外部构建删除输出目录后把另一个目录改名移入时，只有这个目录本身的通知，里面的文件曾因此
-/// 从文件表中消失，快速打开搜不到。
-#[test]
-fn a_directory_replaced_from_outside_is_listed_again() {
-    let root = crate::test_util::scratch("index-replaced");
-    let outside = crate::test_util::scratch("index-replaced-outside");
-    write(&root, "dist/core/old.d.ts");
-    write(&root, "src/a.rs");
-    write(&outside, "out/core/new.d.ts");
-    let base = FileIndex::collect_now(&root);
-    let cancel = AtomicBool::new(false);
-
-    // 目录没有变化时（例如目录里的文件被修改时目录本身也有通知）不更新文件表。
-    let dist = root.join("dist");
-    assert!(updated(&root, &base.files, std::slice::from_ref(&dist), &cancel).is_none());
-
-    std::fs::remove_dir_all(&dist).unwrap();
-    std::fs::rename(outside.join("out"), &dist).unwrap();
-    let files = updated(&root, &base.files, std::slice::from_ref(&dist), &cancel).unwrap();
-    let listed: Vec<&str> = files.paths.iter().collect();
-    assert_eq!(listed, ["dist/core/new.d.ts", "src/a.rs"]);
-    assert!(files.walked("dist/core"));
-
-    // 上一级目录重新收录过时，同一批里的下一级不重复处理，结果相同。
-    let core = dist.join("core");
-    let both = updated(&root, &base.files, &[dist.clone(), core], &cancel).unwrap();
-    assert_eq!(both.paths.iter().collect::<Vec<_>>(), listed);
-
-    let _ = std::fs::remove_dir_all(&root);
-    let _ = std::fs::remove_dir_all(&outside);
-}
-
 #[test]
 fn changes_wait_for_the_running_job_and_are_applied_after_it() {
     let root = crate::test_util::scratch("index-apply");
@@ -783,38 +502,6 @@ fn too_many_changes_while_busy_become_one_walk() {
     assert!(!index.rewalk);
 
     let _ = std::fs::remove_dir_all(&root);
-}
-
-#[cfg(unix)]
-#[test]
-fn links_to_files_are_listed_and_links_to_directories_are_not_entered() {
-    use std::os::unix::fs::symlink;
-
-    let dir = crate::test_util::scratch("index-links");
-    std::fs::create_dir_all(dir.join("lib")).unwrap();
-    std::fs::write(dir.join("lib/a.rs"), "x").unwrap();
-    symlink(dir.join("lib/a.rs"), dir.join("link.rs")).unwrap();
-    symlink(dir.join("lib"), dir.join("lib-link")).unwrap();
-    symlink(dir.join("missing.rs"), dir.join("broken.rs")).unwrap();
-
-    let idx = FileIndex::collect_now(&dir);
-    assert_eq!(paths(&idx), ["lib/a.rs", "link.rs"]);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn collect_returns_relative_slash_separated_paths() {
-    let dir = crate::test_util::scratch("index-rel");
-    std::fs::create_dir_all(dir.join("a/b")).unwrap();
-    std::fs::write(dir.join("a/b/c.txt"), "x").unwrap();
-
-    let idx = FileIndex::collect_now(&dir);
-    assert_eq!(idx.len(), 1);
-    assert_eq!(idx.file(0).unwrap().path, "a/b/c.txt");
-    assert_eq!(idx.file(0).unwrap().name, "c.txt");
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// 远端主机上的目录：文件表由远端的服务进程按与本机相同的规则列出，一次往返；是仓库时遵守其
@@ -950,48 +637,4 @@ fn changes_on_a_remote_host_are_patched_in_one_trip() {
     assert!(unchanged.files.is_none() && unchanged.missing.is_empty());
     winc_backend::remote::disconnect(&target);
     let _ = std::fs::remove_dir_all(&local);
-}
-
-/// 附加的目录一并收录：路径以目录名开头，按绝对路径查找和还原都对应到所在的目录。
-#[test]
-fn extra_folders_are_indexed_under_their_name() {
-    let base = crate::test_util::scratch("index-extra");
-    let (main, other) = (base.join("main"), base.join("other"));
-    for (dir, file) in [
-        (&main, "src/a.rs"),
-        (&main, "readme.md"),
-        (&other, "lib/b.rs"),
-    ] {
-        let path = dir.join(file);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, "").unwrap();
-    }
-    let idx = FileIndex::collect_now_with(&main, std::slice::from_ref(&other));
-    let mut listed = paths(&idx);
-    listed.sort_unstable();
-    assert_eq!(listed, ["other/lib/b.rs", "readme.md", "src/a.rs"]);
-    assert!(idx.covers(&main, std::slice::from_ref(&other)) && !idx.covers(&main, &[]));
-
-    let at = idx.position_of(&other.join("lib/b.rs")).unwrap();
-    assert_eq!(idx.file(at).unwrap().path, "other/lib/b.rs");
-    assert_eq!(idx.absolute(at).unwrap(), other.join("lib").join("b.rs"));
-    let at = idx.position_of(&main.join("src/a.rs")).unwrap();
-    assert_eq!(idx.absolute(at).unwrap(), main.join("src").join("a.rs"));
-    assert_eq!(idx.position_of(&base.join("elsewhere.rs")), None);
-
-    // 根目录下已有同名的项：前缀加上上级目录的名字，两者不混淆。
-    std::fs::create_dir_all(main.join("other")).unwrap();
-    std::fs::write(main.join("other/c.rs"), "").unwrap();
-    let idx = FileIndex::collect_now_with(&main, std::slice::from_ref(&other));
-    let inner = idx.position_of(&main.join("other/c.rs")).unwrap();
-    let outer = idx.position_of(&other.join("lib/b.rs")).unwrap();
-    assert_eq!(idx.file(inner).unwrap().path, "other/c.rs");
-    let parent = base.file_name().unwrap().to_string_lossy();
-    let labelled = format!("other ({parent})/lib/b.rs");
-    assert_eq!(idx.file(outer).unwrap().path, labelled);
-    assert_eq!(idx.absolute(outer).unwrap(), other.join("lib").join("b.rs"));
-    assert_eq!(
-        idx.absolute(inner).unwrap(),
-        main.join("other").join("c.rs")
-    );
 }

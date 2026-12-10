@@ -37,6 +37,8 @@ pub(super) struct HoverState {
     lines: Vec<HoverLine>,
     /// 已缓存说明所属文档、版本、查询位置和显示位置。
     cached: Option<(DocumentId, u64, usize, usize)>,
+    /// 缓存的说明是否来自内联提示：同一位置上名字的说明须另行查询。
+    inlay: bool,
 }
 
 /// 语言服务器说明行的显示类别。
@@ -152,8 +154,8 @@ pub(crate) struct TipKey {
     pub(crate) width: f32,
     /// 界面字体与等宽字体的上伸高度和字符宽度（逻辑像素），代表当前使用的字体。
     pub(crate) fonts: [f32; 4],
-    /// 卡片是否位于光标上方（签名帮助）。
-    pub(crate) above: bool,
+    /// 是否为签名帮助：首行代码不折行，首行之后的文字以次要颜色绘制。
+    pub(crate) signature: bool,
     /// 是否强调活动参数。强调时首行不做词法着色。
     pub(crate) emphasis: bool,
     /// 没有围栏语言时使用的当前文档语言。
@@ -221,10 +223,7 @@ const NAME_WINDOW: usize = 256;
 impl App {
     /// 供键位表调用，立即查找光标处的说明。
     pub(in crate::app) fn show_lsp_hover(&mut self) {
-        if let Some((at, _)) = self
-            .name_span()
-            .filter(|_| self.lsp_caps().is_some_and(|caps| caps.hover))
-        {
+        if let Some((at, _)) = self.name_span().filter(|_| self.lsp_any(|caps| caps.hover)) {
             self.request_hover(at, None);
         }
     }
@@ -269,6 +268,9 @@ impl App {
         }
         self.lsp.hover.due = None;
         let (x, y) = point?;
+        if self.lsp_inlay_tip(x, y) {
+            return None;
+        }
         let at = self.pos_at(x, y)?;
         let range = name_range(self.editor.active()?, at)?;
         self.request_hover(range.start, Some((range.start, range.end)));
@@ -310,14 +312,16 @@ impl App {
             return;
         }
         self.dismiss_lsp_hover();
-        if self.lsp.hover.cached.is_some_and(|(doc, revision, at, _)| {
-            (doc, revision, at) == (anchor.doc, anchor.revision, anchor.at)
-        }) {
+        if !self.lsp.hover.inlay
+            && self.lsp.hover.cached.is_some_and(|(doc, revision, at, _)| {
+                (doc, revision, at) == (anchor.doc, anchor.revision, anchor.at)
+            })
+        {
             self.lsp.hover.anchor = Some(anchor);
             self.request_redraw();
             return;
         }
-        if self.request_lsp(Feature::Hover, |doc, caps| {
+        if self.request_lsp(Feature::Hover, move |doc, caps| {
             if !caps.hover {
                 return None;
             }
@@ -349,10 +353,34 @@ impl App {
             })
             .unwrap_or(anchor.at);
         self.lsp.hover.cached = Some((anchor.doc, anchor.revision, anchor.at, display));
+        self.lsp.hover.inlay = false;
         self.lsp.hover.lines = markup_lines(&hover.contents);
         if !self.lsp.hover.lines.is_empty() {
             self.request_redraw();
         }
+    }
+
+    /// 在字符位置 `at` 处的内联提示上显示其说明 `tooltip`，使用与名字的说明相同的卡片；鼠标离开
+    /// 该位置时随悬停计时收起。
+    pub(super) fn show_inlay_tip(&mut self, at: usize, tooltip: &Markup) {
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        let anchor = Anchor {
+            doc: doc.id,
+            revision: doc.revision,
+            at,
+            word: Some((at, at)),
+        };
+        if self.lsp.hover.anchor == Some(anchor) && self.lsp.hover.inlay {
+            return;
+        }
+        self.dismiss_lsp_hover();
+        self.lsp.hover.cached = Some((anchor.doc, anchor.revision, at, at));
+        self.lsp.hover.inlay = true;
+        self.lsp.hover.lines = markup_lines(std::slice::from_ref(tooltip));
+        self.lsp.hover.anchor = Some(anchor);
+        self.request_redraw();
     }
 
     /// 返回语言提示卡片的排版缓存。

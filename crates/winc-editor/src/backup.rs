@@ -442,7 +442,7 @@ impl Editor {
     /// 同 [`Editor::restore_backup`]，用已经读好的 `read`，不访问备份和对应的文件。
     pub fn restore_backup_with(&mut self, backup: &Backup, read: BackupRead) -> (usize, bool) {
         let BackupRead { text, file } = read;
-        let index = match (&backup.path, file) {
+        let (index, has_disk_baseline) = match (&backup.path, file) {
             (Some(path), Some((canonical, opened))) => {
                 let index = self.open_tab(path);
                 let doc = &self.documents[index];
@@ -465,22 +465,25 @@ impl Editor {
                 }
                 // 读好之后文件换了位置（规范化的路径变了）时标签仍未读取：就地读。
                 self.load(index);
-                Some(index)
+                (Some(index), true)
             }
             (Some(path), None) => {
                 let id = self.allocate_id();
                 self.documents
                     .push(Document::missing(id, path.clone(), backup.mtime));
-                Some(self.documents.len() - 1)
+                (Some(self.documents.len() - 1), false)
             }
-            (None, _) => None,
+            (None, _) => (None, false),
         };
 
         if let Some(index) = index {
             let doc = &mut self.documents[index];
-            if let Some(conflict) =
+            let restored = if has_disk_baseline {
                 doc.restore_unsaved(&text, backup.mtime, backup.selection, backup.conflict)
-            {
+            } else {
+                doc.restore_draft(&text, backup.selection, backup.conflict)
+            };
+            if let Some(conflict) = restored {
                 restore_format(doc, backup);
                 return (index, conflict);
             }
@@ -488,7 +491,7 @@ impl Editor {
 
         let index = self.new_untitled();
         let doc = &mut self.documents[index];
-        doc.restore_unsaved(&text, None, backup.selection, false);
+        doc.restore_draft(&text, backup.selection, false);
         restore_format(doc, backup);
         (index, false)
     }

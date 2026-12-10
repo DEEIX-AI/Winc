@@ -2,17 +2,26 @@
 
 use super::*;
 
-/// 差异视图中间一栏按钮的悬停底色：与工具栏的图标按钮相同，悬停时才铺一层中性的底，平时
-/// 只有图标；按钮叠在改动的底色上，一直铺淡色方块会与背景混同，看不出按钮边界。
-fn line_button_hover(
-    frame: &mut Frame<'_>,
-    (cx, cy): (f32, f32),
-    hover: Option<Color>,
-    clip: Rect,
-) {
+/// 差异、合并视图中行旁按钮（「»」、改动勾选框）的边长（逻辑像素）：悬停底色和点击区域
+/// 都是这么大，不超出一行的高度；与提交列表中勾选框的点击区域相同。
+pub const LINE_BUTTON: f32 = 16.0;
+
+/// 返回中心在 `center` 的行旁按钮所占的方块，悬停底色和点击区域共用。
+pub fn line_button_rect((cx, cy): (f32, f32)) -> Rect {
+    let half = LINE_BUTTON / 2.0;
+    Rect::new(
+        (cx - half).round(),
+        (cy - half).round(),
+        LINE_BUTTON,
+        LINE_BUTTON,
+    )
+}
+
+/// 行旁按钮的悬停底色：与工具栏的图标按钮相同，悬停时才铺一层中性的底，平时只有图标；按钮
+/// 叠在改动的底色上，一直铺淡色方块会与背景混同，看不出按钮边界。
+fn line_button_hover(frame: &mut Frame<'_>, center: (f32, f32), hover: Option<Color>, clip: Rect) {
     if let Some(hover) = hover {
-        let rect = Rect::new((cx - 10.0).round(), (cy - 10.0).round(), 20.0, 20.0);
-        frame.rect_clipped(rect, 4.0, hover, clip);
+        frame.rect_clipped(line_button_rect(center), 3.0, hover, clip);
     }
 }
 

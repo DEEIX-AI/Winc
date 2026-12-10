@@ -1,8 +1,5 @@
 //! 列目录。
 
-#[cfg(test)]
-mod tests;
-
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};

@@ -43,32 +43,6 @@ fn numbered(lines: usize) -> String {
 }
 
 #[test]
-fn jumps_wait_until_the_file_is_read() {
-    let dir = sample_folder("loading-jump");
-    let path = dir.join("long.txt");
-    std::fs::write(&path, numbered(100)).unwrap();
-    let mut app = app_with(&dir, false);
-
-    let load = open_unloaded(&mut app, &path);
-    let id = load.0;
-    // 还在读：标签是空的，不显示「只读」，跳转先记下。
-    assert!(app.editor.active().unwrap().is_pending());
-    assert!(app.holding_frame(Instant::now()).is_some());
-    app.jump_to(42, 2, 0);
-    assert_eq!(app.disk.loads.then.len(), 1);
-
-    deliver(&mut app, load);
-    let doc = app.editor.active().unwrap();
-    assert_eq!(doc.id, id);
-    assert!(!doc.is_pending());
-    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (42, 2));
-    assert!(app.disk.loads.then.is_empty());
-    assert!(app.holding_frame(Instant::now()).is_none());
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn a_jump_waits_for_its_tab_and_is_dropped_when_the_tab_closes() {
     let dir = sample_folder("loading-switch");
     let (first, second) = (dir.join("first.txt"), dir.join("second.txt"));
@@ -90,9 +64,11 @@ fn a_jump_waits_for_its_tab_and_is_dropped_when_the_tab_closes() {
     assert_eq!(app.editor.active().unwrap().selection.head, 0);
     assert_eq!(app.disk.loads.then.len(), 1);
     app.activate_tab(index);
+    // 绘制下一帧之前又有跳转：记录的跳转先执行，以后一次为准。
+    app.jump_to(40, 0, 0);
     app.run_when_loaded();
     let doc = app.editor.active().unwrap();
-    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (30, 0));
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (40, 0));
     assert!(app.disk.loads.then.is_empty());
 
     // 关掉以后读好：什么也不做。

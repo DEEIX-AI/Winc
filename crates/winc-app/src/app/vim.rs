@@ -19,6 +19,7 @@ use winc_editor::{Command, Document, DocumentId, ModalPattern};
 use winc_i18n::t;
 use winc_vim::{Clipboard, Input, Message, Mode, Place, Prompt, Query, Shared, Vim, VisualKind};
 
+pub(in crate::app) use command::VimFind;
 pub(crate) use command::VimList;
 use host::{Clip, Deferred, DocHost, View, visible_lines};
 use preview::{PreviewView, preview_row};
@@ -82,6 +83,8 @@ pub(crate) struct VimState {
     side_scrolled: f64,
     /// 列表中已输入的前缀键：`g` 或 `Ctrl-W`。
     list_prefix: Option<char>,
+    /// 文件树是否在可视选择中（`v`）。
+    tree_visual: bool,
 }
 
 /// 光标的形状。
@@ -351,6 +354,11 @@ impl App {
         self.editor.documents.get(self.vim_target()?)
     }
 
+    /// Vim 模式是否开着且不在插入模式：不论 Vim 层眼下是否作用于当前焦点。
+    pub(in crate::app) fn vim_outside_insert(&self) -> bool {
+        (self.vim.as_ref()).is_some_and(|state| state.vim.mode() != Mode::Insert)
+    }
+
     /// 返回 Vim 层的模式；Vim 模式关闭或不适用于当前文档时返回 `None`。
     pub(crate) fn vim_mode(&self) -> Option<Mode> {
         let state = self.vim.as_ref()?;
@@ -412,6 +420,9 @@ impl App {
     /// `None`。
     pub(crate) fn vim_status(&self) -> Option<String> {
         let state = self.vim.as_ref()?;
+        if self.focus == Focus::Tree && state.tree_visual {
+            return Some(t!("workspace-status-vim-visual").to_owned());
+        }
         if !self.vim_applies() {
             return None;
         }
@@ -608,9 +619,11 @@ impl App {
         if state.marked != active && self.vim_attach_marks() {
             state.marked = active;
         }
-        // 查找模式的输入条：输入的文本变化时即时跳转；输入条被其他操作关闭时放弃输入。
+        // 查找模式的输入条：输入的文本变化时即时跳转；输入条被其他操作关闭时放弃输入。由查找条
+        // 输入时匹配由查找条显示，回车时才交给 Vim。
         let prompting = self.vim_prompt_open() && self.focus == Focus::Prompt;
-        if state.vim.prompt().is_some() {
+        let finding = self.bars.find.vim.is_some() && self.focus == Focus::Search;
+        if state.vim.prompt().is_some() && !finding {
             if prompting {
                 let text = (self.bars.goto_input.as_ref()).map(|field| field.text().to_owned());
                 let searching = self.bars.prompt_kind != PromptKind::VimCommand;
@@ -636,6 +649,9 @@ impl App {
                 state.vim.prompt_abandon();
                 state.previewed = None;
             }
+        }
+        if !finding {
+            self.bars.find.vim = None;
         }
         if state.vim.prompt().is_some() {
             self.vim = Some(state);
@@ -664,13 +680,6 @@ impl App {
         // 差异中还没有光标时，交给 Vim 层的按键先在窗口顶部的一行放上只读光标。
         if in_diff && self.vim_places_caret(event) {
             self.place_read_caret();
-        }
-        // 差异中光标在可编辑的一侧时，不带修饰键的字符先让该侧对应的文档接手。
-        let plain = !(self.pointer.modifiers.control_key()
-            || self.pointer.modifiers.super_key()
-            || self.pointer.modifiers.alt_key());
-        if in_diff && plain && matches!(event.logical_key, Key::Character(_)) {
-            self.edit_at_read_caret();
         }
         self.vim_sync();
         let Some(mode) = self.vim_mode() else {
@@ -726,9 +735,18 @@ impl App {
             return false;
         };
         let lines = self.vim_document().map_or(0, |doc| doc.text().line_count());
+        if let Some(held) = &mut state.side {
+            held.record(key);
+        }
         let result = self.vim_with(&mut state, |vim, shared, host| vim.key(shared, host, key));
+        let replay = (result.as_ref())
+            .and_then(|(_, messages, _)| self.vim_side_refused(&mut state, messages));
         let prompt = state.vim.prompt();
         self.vim = Some(state);
+        if let Some((start, keys)) = replay {
+            self.vim_side_edit(start, &keys, None);
+            return true;
+        }
         let Some((claimed, messages, deferred)) = result else {
             return false;
         };
@@ -751,10 +769,16 @@ impl App {
         let result = self.vim_with(&mut state, |vim, shared, host| {
             vim.prompt_submit(shared, host, text);
         });
+        let replay = (result.as_ref())
+            .and_then(|(_, messages, _)| self.vim_side_refused(&mut state, messages));
         state.previewed = None;
         // 命令行中执行的宏可以再次等待输入。
         let prompt = state.vim.prompt();
         self.vim = Some(state);
+        if let Some((start, keys)) = replay {
+            self.vim_side_edit(start, &keys, Some(text));
+            return;
+        }
         if let Some(((), messages, deferred)) = result {
             self.vim_after(lines, messages, deferred);
         }

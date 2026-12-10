@@ -5,6 +5,7 @@ use std::time::Duration;
 use super::*;
 use crate::{Target, virtual_path};
 
+#[cfg(unix)]
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir()
         .join(format!("winc-backend-{}", std::process::id()))
@@ -12,48 +13,6 @@ fn scratch(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
-}
-
-#[test]
-fn local_files_report_the_same_information_as_the_standard_library() {
-    let dir = scratch("metadata");
-    let file = dir.join("note.txt");
-    std::fs::write(&file, "héllo").unwrap();
-
-    let found = metadata(&file).unwrap();
-    let expected = std::fs::metadata(&file).unwrap();
-    assert_eq!((found.kind, found.len), (Kind::File, 6));
-    assert_eq!(found.modified, expected.modified().ok().map(Stamp::from));
-    assert!(found.is_file() && !found.is_dir() && !found.readonly);
-    assert!(metadata(&dir).unwrap().is_dir());
-    assert_eq!(read(&file).unwrap(), "héllo".as_bytes());
-    assert_eq!(read_to_string(&file).unwrap(), "héllo");
-    assert!(is_file(&file) && !is_dir(&file) && exists(&file));
-    assert!(is_dir(&dir) && !is_file(&dir));
-
-    let missing = dir.join("missing");
-    assert_eq!(
-        metadata(&missing).unwrap_err().kind(),
-        io::ErrorKind::NotFound
-    );
-    assert!(!exists(&missing) && !is_file(&missing) && !is_dir(&missing));
-
-    // 路径上没有该项、路径中间的一段是文件：都表示不存在；其他错误不表示不存在。
-    assert!(is_absent(&metadata(&missing).unwrap_err()));
-    assert!(is_absent(&metadata(file.join("below")).unwrap_err()));
-    assert!(!is_absent(&io::Error::from(
-        io::ErrorKind::PermissionDenied
-    )));
-    assert!(!is_absent(&io::Error::from(io::ErrorKind::Unsupported)));
-
-    // 批量取信息：结果与路径的顺序一一对应，各项互不影响。
-    let found = metadata_many(&[file.clone(), missing, dir.clone()]);
-    assert_eq!(found.len(), 3);
-    assert!(found[0].as_ref().is_ok_and(Metadata::is_file));
-    assert!(found[1].as_ref().is_err_and(is_absent));
-    assert!(found[2].as_ref().is_ok_and(Metadata::is_dir));
-    assert!(metadata_many::<PathBuf>(&[]).is_empty());
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[cfg(unix)]

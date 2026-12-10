@@ -50,6 +50,18 @@ impl PickedCommit {
 }
 
 impl App {
+    /// 当前仓库中勾上的文件；在其中嵌套的仓库里的不算。
+    pub(super) fn checked_rollback_entries(&self) -> impl Iterator<Item = &Entry> {
+        self.git
+            .status
+            .iter()
+            .flat_map(|status| self.git.commit.picked_entries(status))
+            .filter(|entry| {
+                self.repo_of(&entry.path)
+                    .is_some_and(|(root, _)| self.git.root.as_ref() == Some(&root))
+            })
+    }
+
     /// 勾上或取消勾选 `paths` 中的文件：勾选式下记在界面中，暂存区视图中暂存或取消暂存。
     pub(in crate::app) fn set_commit_checked(&mut self, paths: &[PathBuf], on: bool) {
         if self.git.commit.staging {
@@ -71,14 +83,14 @@ impl App {
     /// 提交按磁盘上的内容：勾上的文件在编辑器中未保存的修改先保存。没写提交信息、一个都没勾时在
     /// 状态栏说明，不提交。
     pub(super) fn git_commit_picked(&mut self) {
-        let message = self.git.commit.message.text().trim().to_owned();
+        let message = self.git.commit.commit_message();
         let Some(status) = self.git.status.as_ref() else {
             return;
         };
         let rebasing = status.operation == Some(Operation::Rebase);
-        if message.is_empty() && !rebasing {
+        if self.git.commit.message_unwritten() && !rebasing {
             self.flash(t!("git-commit-message-required"));
-            self.focus = Focus::CommitMessage;
+            self.set_focus(Focus::CommitMessage);
             return;
         }
         let checked: Vec<PathBuf> = (self.git.commit.picked_entries(status))
@@ -144,7 +156,6 @@ impl App {
         self.git.commit.committed_with = committed;
         let state = &self.git.commit;
         let options = CommitOptions {
-            all: false,
             amend,
             sign_off: self.commit_signs_off(),
             no_verify: state.no_verify,
@@ -256,7 +267,36 @@ fn partial_content(
     path: &Path,
     skipped: &[Skip],
 ) -> Result<Vec<u8>, String> {
-    use winc_core::diff::{hunk_key, line_hunks, lines, pick_changes};
+    let not_utf8 = |name: &str| t!("git-commit-partial-not-utf8", name = name);
+    rebuild_picked(git, root, (path, skipped), not_utf8, |head, disk, pick| {
+        winc_core::diff::pick_changes(head, disk, pick)
+    })
+}
+
+/// 返回文件 `path` 放弃勾上的改动之后的内容：`HEAD` 中的版本加上勾掉的改动（`skipped`），
+/// 没有改动的行保持磁盘上的写法。
+pub(super) fn discarded_content(
+    git: &Git,
+    root: &Path,
+    path: &Path,
+    skipped: &[Skip],
+) -> Result<Vec<u8>, String> {
+    let not_utf8 = |name: &str| t!("git-discard-partial-not-utf8", name = name);
+    rebuild_picked(git, root, (path, skipped), not_utf8, |head, disk, pick| {
+        winc_core::diff::drop_changes(head, disk, pick)
+    })
+}
+
+/// 读出文件 `path` 在 `HEAD` 中的版本和磁盘上的内容，交给 `build` 按各段改动的提交方式（由勾掉
+/// 的记录 `skipped` 得出）组成新内容；不是 UTF-8 文本时返回 `not_utf8` 按文件名给出的原因。
+fn rebuild_picked(
+    git: &Git,
+    root: &Path,
+    (path, skipped): (&Path, &[Skip]),
+    not_utf8: impl FnOnce(&str) -> String,
+    build: impl FnOnce(&str, &str, &dyn Fn(u64, Range<usize>) -> Pick) -> String,
+) -> Result<Vec<u8>, String> {
+    use winc_core::diff::{hunk_key, line_hunks, lines};
     let name = winc_editor::display_name(path).into_owned();
     let head = git.head_content(root, path, &Cancel::default())?;
     let disk = winc_backend::fs::read(path)
@@ -266,9 +306,9 @@ fn partial_content(
         String::from_utf8(disk),
     );
     let (Ok(head), Ok(disk)) = texts else {
-        return Err(t!("git-commit-partial-not-utf8", name = name));
+        return Err(not_utf8(&name));
     };
-    // 各处改动和取消勾选的记录一一对应（见 `assign`），内容相同的几处各按各的勾选提交。
+    // 各处改动和取消勾选的记录一一对应（见 `assign`），内容相同的几处各按各的勾选处理。
     let (a, b) = (lines(&head), lines(&disk));
     let all: Vec<(u64, Range<usize>)> = (line_hunks(&head, &disk).into_iter())
         .map(|h| {
@@ -277,11 +317,11 @@ fn partial_content(
         })
         .collect();
     let picks = picks(skipped, &all);
-    let content = pick_changes(&head, &disk, |key, old| {
+    let pick = |key, old| {
         (all.iter().position(|(k, o)| *k == key && *o == old))
             .map_or(Pick::Apply, |h| picks[h].clone())
-    });
-    Ok(content.into_bytes())
+    };
+    Ok(build(&head, &disk, &pick).into_bytes())
 }
 
 impl CommitState {

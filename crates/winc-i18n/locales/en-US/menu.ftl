@@ -3,6 +3,16 @@
 menu-edit = Edit
 menu-emoji-symbols = Emoji & Symbols
 menu-settings = Settings…
+menu-about = About { $name }
+menu-services = Services
+menu-hide = Hide { $name }
+menu-hide-others = Hide Others
+menu-show-all = Show All
+menu-quit = Quit { $name }
+menu-file = File
+menu-find = Find
+menu-view = View
+menu-help = Help
 menu-install-command = Install winc Command…
 menu-release-notes = Release Notes
 menu-check-updates = Check for Updates
@@ -76,11 +86,12 @@ menu-git-abort-desc = Restore the state from before the operation started
 menu-git-skip = Skip This Commit
 menu-git-skip-desc = Discard this commit’s changes and continue with the rest
 menu-git-push-ahead = { $count ->
-        [one] { $count } commit → { $upstream }
-       *[other] { $count } commits → { $upstream }
+        [one] { $count } commit → { $target }
+       *[other] { $count } commits → { $target }
     }
-menu-git-push-up-to-date = To { $upstream }, nothing to push
+menu-git-push-up-to-date = To { $target }, nothing to push
 menu-git-push-set-upstream = Push “{ $branch }” and set it as upstream
+menu-git-push-publish-to = Push “{ $branch }” to { $target }
 menu-git-pull-behind = { $count ->
         [one] { $count } commit ← { $upstream }
        *[other] { $count } commits ← { $upstream }
@@ -110,10 +121,14 @@ menu-compare-with-clipboard = Compare with Clipboard
 menu-compare-selection-with-clipboard = Compare Selection with Clipboard
 menu-compare-with-saved = Compare with Saved Version
 menu-compare-with-branch = Compare with Branch…
+menu-compare-with-tab = Compare with “{ $name }”
+menu-compare-with-active-tab = Compare with Current Tab
+menu-compare-with-other-tab = Compare with Other Tab
 menu-download = Download…
 menu-reveal-in-tree = Reveal in File Tree
 menu-tree-collapse-all = Collapse All Folders
 menu-tree-locate = Reveal Active File
+menu-tree-filter = Filter by Name
 menu-reveal-source = Show in Source
 menu-filter-no-match = No matches
 menu-text-width = Text Width
@@ -186,6 +201,9 @@ menu-log-interactive-rebase = Interactively Rebase from Here…
 menu-log-reword = Edit Commit Message…
 menu-log-fixup = Fixup…
 menu-log-squash-into = Squash Into…
+menu-log-squash-commits = Squash Commits…
+menu-log-squash-count = Squash { $count } Commits…
+menu-log-compare-commits = Compare These Commits
 menu-log-drop-commit = Drop Commit…
 menu-log-undo-commit = Undo Commit…
 menu-log-push-up-to = Push All up to Here…
@@ -222,6 +240,7 @@ menu-commit-sort-name = Sort by Name
 menu-commit-sort-status = Sort by Status
 menu-commit-view = View and Sort
 menu-commit-discard-all = Discard All Changes…
+menu-commit-discard-checked = Discard Checked Changes…
 menu-commit-check-all = Check All
 menu-commit-uncheck-all = Uncheck All
 menu-commit-commits = Commit
@@ -265,3 +284,21 @@ menu-hex-go-to = Go to Offset…
 menu-clear-recent = Clear Recent…
 menu-remove-from-recent = Remove from Recent
 menu-recent-rename = Rename…
+
+## Block handle menu
+
+menu-md-block-copy = Copy
+menu-md-block-cut = Cut
+menu-md-block-paste = Paste
+menu-md-block-delete = Delete
+menu-md-block-move-up = Move Up
+menu-md-block-move-down = Move Down
+menu-md-block-insert-above = Insert Block Above
+menu-md-block-insert-below = Insert Block Below
+menu-md-block-paragraph = Paragraph
+menu-md-block-callout = Convert to Callout
+menu-md-block-callout-note = Note
+menu-md-block-callout-tip = Tip
+menu-md-block-callout-important = Important
+menu-md-block-callout-warning = Warning
+menu-md-block-callout-caution = Caution

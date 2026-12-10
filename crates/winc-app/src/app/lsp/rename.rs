@@ -20,6 +20,8 @@ use crate::app::Focus;
 pub(crate) struct Renaming {
     /// 所在文档。
     doc: DocumentId,
+    /// 负责重命名的服务器。
+    server: ServerKey,
     /// 原名称。
     name: String,
     /// 原名称的字符数。
@@ -96,12 +98,21 @@ impl App {
             self.flash(reason);
             return;
         }
-        let Some(caps) = self.lsp_caps().filter(|caps| caps.interactive.rename) else {
+        // 由第一个支持重命名的服务器负责：验证名称、查找各处出现和提交都只问它。
+        let found = self.lsp_find(|key, caps| {
+            let prepare = caps.interactive.prepare_rename;
+            caps.interactive
+                .rename
+                .then(|| (key.clone(), caps.encoding, prepare))
+        });
+        let (Some((key, encoding, prepare)), Some(id)) =
+            (found, self.editor.active().map(|doc| doc.id))
+        else {
             self.hint_at_name(t!("lsp-rename-unavailable"));
             return;
         };
-        if caps.interactive.prepare_rename {
-            self.request_lsp(Feature::PrepareRename, |doc, caps| {
+        if prepare {
+            self.request_lsp_to(id, key, Feature::PrepareRename, |doc, caps| {
                 let position = caps
                     .encoding
                     .position(doc.text().rope()?, doc.selection.head)?;
@@ -110,7 +121,7 @@ impl App {
                 )))
             });
         } else {
-            self.lsp_rename_target(caps.encoding, Some(RenameTarget::Default));
+            self.lsp_rename_target(key, encoding, Some(RenameTarget::Default));
         }
     }
 
@@ -119,6 +130,7 @@ impl App {
     /// 服务器给出的初始名称是范围内文字的一部分时（例如范围含引号），只编辑该部分。
     pub(super) fn lsp_rename_target(
         &mut self,
+        server: ServerKey,
         encoding: PositionEncoding,
         target: Option<RenameTarget>,
     ) {
@@ -153,8 +165,12 @@ impl App {
             self.hint_at_name(t!("lsp-rename-unavailable"));
             return;
         };
-        let start = span.start;
-        let requested = self.request_lsp(Feature::Highlights(span.clone()), |doc, caps| {
+        let (start, id) = (span.start, doc.id);
+        let feature = Feature::Highlights {
+            span: span.clone(),
+            server: server.clone(),
+        };
+        let requested = self.request_lsp_to(id, server.clone(), feature, move |doc, caps| {
             if !caps.interactive.highlights {
                 return None;
             }
@@ -164,13 +180,14 @@ impl App {
             )))
         });
         if !requested {
-            self.begin_lsp_rename(span, Vec::new());
+            self.begin_lsp_rename(server, span, Vec::new());
         }
     }
 
     /// 以服务器返回的文档高亮作为同步编辑的其他出现，开始重命名；查询失败时只编辑名称本身。
     pub(super) fn lsp_rename_highlights(
         &mut self,
+        server: ServerKey,
         span: Range<usize>,
         encoding: PositionEncoding,
         ranges: Vec<winc_lsp::Range>,
@@ -181,11 +198,16 @@ impl App {
         let ranges = (ranges.into_iter())
             .filter_map(|range| encoding.char_range(rope, range))
             .collect();
-        self.begin_lsp_rename(span, ranges);
+        self.begin_lsp_rename(server, span, ranges);
     }
 
     /// 选中名称 `span`，在 `linked` 中与名称文字相同的各处放置同步编辑的选区，进入临时编辑。
-    fn begin_lsp_rename(&mut self, span: Range<usize>, mut linked: Vec<Range<usize>>) {
+    fn begin_lsp_rename(
+        &mut self,
+        server: ServerKey,
+        span: Range<usize>,
+        mut linked: Vec<Range<usize>>,
+    ) {
         let Some(doc) = self.editor.active() else {
             return;
         };
@@ -216,6 +238,7 @@ impl App {
         lines.dedup();
         let state = Renaming {
             doc: doc.id,
+            server,
             len,
             name,
             starts: ranges.iter().map(|r| r.start).collect(),
@@ -233,7 +256,7 @@ impl App {
         self.dismiss_lsp_hover();
         self.dismiss_lsp_completion();
         self.dismiss_lsp_signature();
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         // 临时修改不发给服务器，确认时按服务器已有的文本发出请求：开始前先同步之前的修改。
         self.flush_lsp_document(state.doc);
         let Some(doc) = self.editor.active_mut() else {
@@ -349,7 +372,8 @@ impl App {
             return;
         };
         let start = state.starts[state.marks.primary];
-        let sent = self.request_lsp_in(state.doc, Feature::Rename, |doc, caps| {
+        let (id, server) = (state.doc, state.server.clone());
+        let sent = self.request_lsp_to(id, server, Feature::Rename, move |doc, caps| {
             if !caps.interactive.rename {
                 return None;
             }
@@ -358,7 +382,7 @@ impl App {
             let position = caps.encoding.position(&rope, start)?;
             Some(Request::Interactive(InteractiveRequest::Rename {
                 position,
-                name,
+                name: name.clone(),
             }))
         });
         if !sent {
@@ -466,7 +490,7 @@ impl App {
         };
         for session in self.lsp.sessions.values_mut() {
             if let Some(sent) = session.documents.get_mut(&id) {
-                doc.drain_lsp_changes();
+                doc.drain_lsp_changes(sent.server);
                 sent.revision = doc.revision;
             }
         }

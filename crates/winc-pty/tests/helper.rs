@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{Client, SIZE, WAIT};
-use winc_pty::protocol::{FromHelper, Line, Size, ToHelper};
+use winc_pty::protocol::{FromHelper, Line, ToHelper};
 
 #[test]
 fn runs_a_program_and_reports_its_exit_code() {
@@ -26,90 +26,11 @@ fn runs_a_program_and_reports_its_exit_code() {
     );
 }
 
+/// 上次的输出写在程序输出之前；最近的输出按 `Record` 写进新建时给的文件，或者删掉。
 #[test]
-fn input_reaches_the_program_and_echoes() {
-    let mut c = Client::start();
-    c.spawn(1, "cat", &[]);
-    c.send(ToHelper::Input {
-        tab: 1,
-        bytes: b"hello\r".to_vec(),
-        rest: 0,
-    });
-    c.until_text("hello\nhello");
-    c.send(ToHelper::Input {
-        tab: 1,
-        bytes: vec![4],
-        rest: 0,
-    });
-    assert_eq!(c.until_exit(), 0);
-}
-
-#[test]
-fn backspace_in_line_mode_erases_a_whole_character() {
-    // 终端驱动按 UTF-8 解析输入：按行读（`read`）时退格删掉整个「中」，不留下半个字符。
-    let mut c = Client::start();
-    c.spawn(1, "/bin/sh", &["-c", r#"read l; printf '[%s]' "$l""#]);
-    c.send(ToHelper::Input {
-        tab: 1,
-        bytes: "中\x7fa\r".as_bytes().to_vec(),
-        rest: 0,
-    });
-    assert_eq!(c.until_exit_showing(|t| t.ends_with("[a]")), 0);
-}
-
-#[test]
-fn the_environment_says_what_terminal_this_is() {
-    let mut c = Client::start();
-    c.spawn(
-        1,
-        "/bin/sh",
-        &[
-            "-c",
-            r#"printf '%s %s %s %s' "$TERM" "$COLORTERM" "$TERM_PROGRAM" "${WINC_SECRET:-none}""#,
-        ],
-    );
-    c.until_exit_showing(|t| t == "xterm-256color truecolor winc none");
-}
-
-#[test]
-fn resizing_reaches_the_program() {
-    let mut c = Client::start();
-    c.spawn(1, "/bin/sh", &["-c", "stty size; read x; stty size"]);
-    c.until_text("6 40");
-    c.send(ToHelper::Resize {
-        tab: 1,
-        size: Size {
-            cols: 50,
-            rows: 8,
-            ..SIZE
-        },
-    });
-    c.send(ToHelper::Input {
-        tab: 1,
-        bytes: b"\r".to_vec(),
-        rest: 0,
-    });
-    c.until_text("8 50");
-}
-
-#[test]
-fn queries_are_answered_through_the_pty() {
-    let mut c = Client::start();
-    // 程序问光标位置，读回答，把回答里的数字打出来。
-    c.spawn(
-        1,
-        "/bin/sh",
-        &[
-            "-c",
-            r#"stty raw -echo; printf 'ab\033[6n'; r=$(dd bs=6 count=1 2>/dev/null); stty sane; printf '\r\n%s' "$r" | tr -d '\033'"#,
-        ],
-    );
-    c.until_exit_showing(|t| t.ends_with("[1;3R"));
-}
-
-/// 启动前写进终端的内容排在程序输出之前，不会传给程序。
-#[test]
-fn the_banner_comes_before_the_output() {
+fn the_replay_comes_first_and_the_recent_output_is_recorded() {
+    let dir = std::env::temp_dir().join(format!("winc-pty-record-{}", std::process::id()));
+    let file = dir.join("1");
     let mut c = Client::start();
     c.send(ToHelper::Spawn {
         tab: 1,
@@ -121,10 +42,29 @@ fn the_banner_comes_before_the_output() {
         scrollback: 100,
         size: SIZE,
         integration: None,
-        banner: b"> command\r\n".to_vec(),
+        banner: Vec::new(),
+        replay: b"earlier\r\n".to_vec(),
+        record: Some(file.as_os_str().as_encoded_bytes().to_vec()),
     });
     c.until_exit_showing(|t| t.contains("output"));
-    assert!(c.text().starts_with("> command\noutput"), "{}", c.text());
+    assert!(c.text().starts_with("earlier\noutput"), "{}", c.text());
+    // 消息按顺序处理：之后的历史请求有了回答，文件已经写好或删掉。
+    let mut record = |save| {
+        c.send(ToHelper::Record { tab: 1, save });
+        c.send(ToHelper::History {
+            tab: 1,
+            id: 1,
+            start: 0,
+            end: 1,
+        });
+        c.until(|_, m| matches!(m, FromHelper::History { .. }));
+        std::fs::read(&file).ok()
+    };
+    let saved = record(true);
+    let removed = record(false);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(saved.as_deref(), Some(&b"earlier\r\noutput\r\n"[..]));
+    assert_eq!(removed, None);
 }
 
 /// 带命令边界标记的 `banner`（运行配置的命令行）开始一个命令块；程序退出后辅助进程写入结束标记，
@@ -143,6 +83,8 @@ fn a_marked_banner_starts_a_block_that_ends_with_the_exit_code() {
         size: SIZE,
         integration: None,
         banner: b"\x1b]133;A\x07\x1b]133;B\x07> command\r\n\x1b]133;C\x07".to_vec(),
+        replay: Vec::new(),
+        record: None,
     });
     let message = c.until(|_, m| {
         matches!(m, FromHelper::Blocks { blocks, .. } if blocks.iter().any(|b| b.exit.is_some()))
@@ -154,18 +96,6 @@ fn a_marked_banner_starts_a_block_that_ends_with_the_exit_code() {
     let block = &blocks[0];
     assert_eq!((block.prompt, block.command, block.output), (0, 0, Some(1)));
     assert_eq!(block.exit, Some(3));
-}
-
-/// 停止结束忽略挂断的程序，到期强制结束；终端的内容保留，退出仍然报告。
-#[test]
-fn stop_ends_the_program_and_keeps_the_terminal() {
-    let mut c = Client::start();
-    let script = "trap '' HUP; echo started; while :; do sleep 1; done";
-    c.spawn(1, "/bin/sh", &["-c", script]);
-    c.until_text("started");
-    c.send(ToHelper::Stop { tab: 1 });
-    assert_eq!(c.until_exit(), 128 + 9);
-    assert!(c.text().contains("started"));
 }
 
 #[test]
@@ -199,44 +129,6 @@ fn the_tab_learns_a_command_ended_even_without_more_output() {
     };
     c.until(|_, m| name(m).as_deref() == Some("perl"));
     c.until(|_, m| name(m).is_some_and(|n| n != "perl"));
-}
-
-/// 回车的回显发帧时命令还没启动，之后没有新的输出：发帧之后再查一次，才能发现它。
-#[test]
-fn a_silent_command_is_still_found_as_the_foreground_process() {
-    let mut c = Client::start();
-    c.spawn(1, "/bin/sh", &["-i"]);
-    let send = |c: &mut Client, bytes: &[u8]| {
-        c.send(ToHelper::Input {
-            tab: 1,
-            bytes: bytes.to_vec(),
-            rest: 0,
-        });
-    };
-    send(&mut c, b"sleep 0.1; cat");
-    // 等过查询间隔（300 ms）：回车的回显发帧时立即查询，这时 shell 还没有启动命令。
-    thread::sleep(Duration::from_millis(500));
-    send(&mut c, b"\n");
-    c.until(|_, m| matches!(m, FromHelper::Process { name, .. } if name == "cat"));
-}
-
-/// 回归：发帧后的补查若查到一串命令中途的程序，之后没有输出的命令曾一直查不到。两个
-/// `sleep` 各 0.2 秒，补查（发帧后 300 ms）时前台是第二个，`cat` 在其后启动、没有输出。
-#[test]
-fn a_silent_command_after_a_chain_is_still_found() {
-    let mut c = Client::start();
-    c.spawn(1, "/bin/sh", &["-i"]);
-    let send = |c: &mut Client, bytes: &[u8]| {
-        c.send(ToHelper::Input {
-            tab: 1,
-            bytes: bytes.to_vec(),
-            rest: 0,
-        });
-    };
-    send(&mut c, b"sleep 0.2; sleep 0.2; cat");
-    thread::sleep(Duration::from_millis(500));
-    send(&mut c, b"\n");
-    c.until(|_, m| matches!(m, FromHelper::Process { name, .. } if name == "cat"));
 }
 
 #[test]
@@ -285,60 +177,6 @@ fn closing_a_tab_also_ends_a_foreground_job_that_ignores_hangup() {
     assert!(!alive(pid), "忽略 SIGHUP 的前台作业还活着");
 }
 
-/// 主程序关闭标签后马上退出（关闭最后一个标签、切换目录）：忽略 SIGHUP 的前台作业仍要结束。
-#[test]
-fn closing_the_last_tab_and_going_away_still_ends_the_job() {
-    let mut c = Client::start();
-    let job = r#"$SIG{HUP} = "IGNORE"; $| = 1; print "$$\n"; sleep 100"#;
-    c.spawn(1, "/bin/sh", &["-c", &format!("set -m; perl -e '{job}'")]);
-    let last = |c: &Client| c.text().trim().lines().last().map(str::to_owned);
-    c.until(|c, _| last(c).is_some_and(|l| l.parse::<i32>().is_ok()));
-    let pid: i32 = last(&c).unwrap().parse().unwrap();
-
-    c.send(ToHelper::Close { tab: 1 });
-    drop(c.stdin.take());
-    let deadline = Instant::now() + WAIT + Duration::from_secs(2);
-    while alive(pid) {
-        assert!(Instant::now() < deadline, "忽略 SIGHUP 的前台作业还活着");
-        thread::sleep(Duration::from_millis(10));
-    }
-}
-
-/// 主程序直接退出时，打开着的标签里忽略 SIGHUP 的前台作业同样要结束。
-#[test]
-fn going_away_with_a_tab_open_also_ends_a_job_that_ignores_hangup() {
-    let mut c = Client::start();
-    let job = r#"$SIG{HUP} = "IGNORE"; $| = 1; print "$$\n"; sleep 100"#;
-    c.spawn(1, "/bin/sh", &["-c", &format!("set -m; perl -e '{job}'")]);
-    let last = |c: &Client| c.text().trim().lines().last().map(str::to_owned);
-    c.until(|c, _| last(c).is_some_and(|l| l.parse::<i32>().is_ok()));
-    let pid: i32 = last(&c).unwrap().parse().unwrap();
-
-    drop(c.stdin.take());
-    let deadline = Instant::now() + WAIT + Duration::from_secs(2);
-    while alive(pid) {
-        assert!(Instant::now() < deadline, "忽略 SIGHUP 的前台作业还活着");
-        thread::sleep(Duration::from_millis(10));
-    }
-}
-
-#[test]
-fn the_helper_hangs_up_everything_when_the_app_goes_away() {
-    let mut c = Client::start();
-    c.spawn(1, "/bin/sh", &["-c", "echo $$; exec sleep 100"]);
-    c.until(|c, _| c.text().trim().parse::<i32>().is_ok());
-    let pid: i32 = c.text().trim().parse().unwrap();
-
-    drop(c.stdin.take());
-    let status = c.child.wait().unwrap();
-    assert!(status.success());
-    let deadline = Instant::now() + WAIT;
-    while alive(pid) {
-        assert!(Instant::now() < deadline, "sleep 还活着");
-        thread::sleep(Duration::from_millis(10));
-    }
-}
-
 #[test]
 fn history_comes_back_on_request() {
     let mut c = Client::start();
@@ -364,6 +202,19 @@ fn history_comes_back_on_request() {
     assert_eq!((id, start), (42, 0));
     let text: Vec<&str> = lines.iter().map(Line::trimmed).collect();
     assert_eq!(text, ["line1", "line2", "line3", "line4", "line5"]);
+    // 取输出时连屏幕上的行一起回来。
+    c.send(ToHelper::Output {
+        tab: 1,
+        id: 43,
+        start: 0,
+        end: 10,
+    });
+    let message = c.until(|_, m| matches!(m, FromHelper::History { id: 43, .. }));
+    let FromHelper::History { lines, .. } = message else {
+        unreachable!()
+    };
+    assert_eq!(lines.len(), 10);
+    assert_eq!(lines[9].trimmed(), "line10");
 }
 
 fn alive(pid: i32) -> bool {

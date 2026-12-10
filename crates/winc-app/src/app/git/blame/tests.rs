@@ -1,7 +1,7 @@
 //! 逐行追溯的测试：改动前后的行沿袭，改过的行记为未提交。
 
 use ropey::Rope;
-use winc_editor::git::{Blame, BlameCommit};
+use winc_editor::git::{Blame, BlameCommit, BlameFile, BlameOrigin};
 
 use super::shifted;
 
@@ -14,6 +14,13 @@ fn blame() -> Blame {
     Blame {
         commits: vec![commit("a"), commit("b"), commit("c")],
         lines: vec![0, 1, 2],
+        origins: [10, 20, 30]
+            .map(|line| BlameOrigin { file: 0, line })
+            .to_vec(),
+        files: vec![BlameFile {
+            path: "old.rs".into(),
+            previous: None,
+        }],
     }
 }
 
@@ -43,6 +50,21 @@ fn shifting_keeps_untouched_lines_and_marks_edits_uncommitted() {
     for (new, want) in cases {
         let got = shifted(&blame(), &old, &Rope::from_str(new));
         assert_eq!(summaries(&got), want, "{new:?}");
+        let origins = want
+            .iter()
+            .map(|name| match *name {
+                "a" => Some(10),
+                "b" => Some(20),
+                "c" => Some(30),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            (0..got.lines.len())
+                .map(|i| got.origin(i).map(|(_, line)| line))
+                .collect::<Vec<_>>(),
+            origins
+        );
     }
 }
 

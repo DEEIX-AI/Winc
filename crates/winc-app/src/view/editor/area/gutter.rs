@@ -88,7 +88,7 @@ impl Screen<'_> {
         }
     }
 
-    /// 逐行追溯：同一次提交连着的几行只在第一行写作者和时间，每一行左边一道按新旧深浅的色条；
+    /// 逐行追溯：每一行写日期和作者，同一次提交连着的后几行淡显；左边一道按新旧深浅的色条，
     /// 鼠标指着的那一次提交的几行铺一层底色，字深一些。
     pub(super) fn draw_blame(&self, frame: &mut Frame<'_>, row: &Row<'_>) {
         let (Some(blame), Some(ages)) = (self.blame, self.ages) else {
@@ -97,7 +97,7 @@ impl Screen<'_> {
         let gutter = self.gutter;
         let column = Rect::new(gutter.x, gutter.y, self.blame_w, gutter.h);
         let height = self.lh * row.breaks.rows() as f32;
-        let cx = (blame, ages, self.blame_hover, self.now);
+        let cx = (blame, ages, self.blame_hover);
         let label = (row.gutter_y, row.line.checked_sub(1));
         draw_blame_cell(
             self.app,
@@ -126,7 +126,7 @@ impl Screen<'_> {
     pub(super) fn draw_quick_fix(&self, frame: &mut Frame<'_>, row: &Row<'_>) -> Rect {
         let at = self.bookmark_center(row);
         let line = row.line..row.line + 1;
-        let worst = (self.doc.lsp_diagnostics(line))
+        let worst = (self.doc.diagnostics(line))
             .map(|(_, diagnostic)| diagnostic.severity)
             .max_by_key(|&severity| severity_rank(severity));
         let p = &*self.app.palette;
@@ -251,13 +251,13 @@ pub(in crate::view) fn blame_ages(blame: &Blame) -> (i64, i64) {
 }
 
 /// 逐行追溯一栏 `column` 中第 `line` 行的一格：色条从 `bar_y` 起高 `bar_h`（自动换行时跨几个
-/// 显示行）；`label` 是（作者和时间写在哪一行，上方紧挨着显示的是哪一行），这一行与上方的行
-/// 不是同一次提交时才写，为 `None` 时不写（自动换行的后几段）。`cx` 是（追溯结果，提交时间的
-/// 范围，鼠标所指的提交，当前时间）。编辑区和差异的追溯一栏共用。
+/// 显示行）；`label` 是（日期和作者写在哪一行，上方紧挨着显示的是哪一行），与上方的行是同一次
+/// 提交时淡显，为 `None` 时不写（自动换行的后几段）。`cx` 是（追溯结果，提交时间的范围，鼠标
+/// 所指的提交）。编辑区和差异的追溯一栏共用。
 pub(in crate::view) fn draw_blame_cell(
     app: &App,
     frame: &mut Frame<'_>,
-    (blame, (oldest, newest), hover, now): (&Blame, (i64, i64), Option<u32>, i64),
+    (blame, (oldest, newest), hover): (&Blame, (i64, i64), Option<u32>),
     line: usize,
     column: Rect,
     (bar_y, bar_h, label): (f32, f32, Option<(f32, Option<usize>)>),
@@ -293,36 +293,25 @@ pub(in crate::view) fn draw_blame_cell(
     let Some((label_y, above)) = label else {
         return;
     };
-    if above.is_some_and(|above| blame.lines.get(above) == Some(&index)) {
+    let follows = above.is_some_and(|above| blame.lines.get(above) == Some(&index));
+    let color = match (hover == Some(index), follows) {
+        (true, _) => p.text,
+        (false, false) => p.text_muted,
+        (false, true) => p.text_dim,
+    };
+    let band = Rect::new(x, label_y, w, lh);
+    let clip = Rect::new(x + 14.0, label_y, w - 22.0, lh).intersect(column);
+    if commit.uncommitted {
+        let text = t!("editor-blame-uncommitted");
+        ui_text_small(frame, app, x + 14.0, band, text, color, clip);
         return;
     }
-    let hovered = hover == Some(index);
-    let band = Rect::new(x, label_y, w, lh);
-    let clip = Rect::new(x + 14.0, label_y, w - 22.0, lh);
-    let (who, color) = if commit.uncommitted {
-        (t!("editor-blame-uncommitted").to_owned(), p.text_dim)
-    } else if hovered {
-        (commit.author.clone(), p.text)
-    } else {
-        (commit.author.clone(), p.text_muted)
-    };
-    let when = if commit.uncommitted {
-        String::new()
-    } else {
-        crate::app::git::blame::blame_time(commit, now)
-    };
-    let when_w = frame.measure(Font::ui(app.fonts.ui_small), &when);
-    let when_x = x + w - 10.0 - when_w;
-    let who_clip = Rect::new(clip.x, clip.y, (when_x - 8.0 - clip.x).max(0.0), lh);
-    ui_text_small(
-        frame,
-        app,
-        clip.x,
-        band,
-        &who,
-        color,
-        who_clip.intersect(column),
-    );
-    let when_color = if hovered { p.text_muted } else { p.text_dim };
-    ui_text_small(frame, app, when_x, band, &when, when_color, column);
+    let date = crate::app::git::log::date_text(commit.time, commit.offset);
+    // 作者从固定的列开始，按最宽的数字留出日期的位置。
+    let date_w = frame.measure(Font::ui(app.fonts.ui_small), "0000/00/00");
+    ui_text_small(frame, app, x + 14.0, band, &date, color, clip);
+    let author_x = x + 14.0 + date_w + 8.0;
+    let room = (clip.right() - author_x).max(0.0);
+    let author = crate::view::ellipsize(frame, &commit.author, app.fonts.ui_small, room);
+    ui_text_small(frame, app, author_x, band, &author, color, clip);
 }

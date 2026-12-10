@@ -15,7 +15,7 @@ fn action(title: &str, kind: Option<&str>, preferred: bool, disabled: Option<&st
 /// 快速修复在前、重构其次、其他最后；组内优先操作在前，其余保持服务器的顺序。
 #[test]
 fn actions_sort_by_group_then_preference() {
-    let mut actions = vec![
+    let mut actions: Found = vec![
         action("organize", Some("source.organizeImports"), false, None),
         action(
             "extract",
@@ -27,9 +27,12 @@ fn actions_sort_by_group_then_preference() {
         action("inline", Some("refactor.inline"), false, None),
         action("fix a", Some("quickfix"), true, None),
         action("plain", None, false, None),
-    ];
+    ]
+    .into_iter()
+    .map(|action| (0, action))
+    .collect();
     sort_actions(&mut actions);
-    let titles: Vec<_> = actions.iter().map(|a| a.title.as_str()).collect();
+    let titles: Vec<_> = actions.iter().map(|(_, a)| a.title.as_str()).collect();
     assert_eq!(
         titles,
         ["fix a", "fix b", "extract", "inline", "organize", "plain"]

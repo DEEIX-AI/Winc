@@ -146,6 +146,38 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+  # The packages do not carry the remote servers: the app downloads the one an SSH host needs
+  # from the update channel. They become release assets here, deployed to winc.si with the rest.
+  server-assets:
+    name: Stage remote servers
+    needs: [prepare, remote-servers, windows-servers]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26.12.1"
+          package-manager-cache: false
+      - name: Download remote servers
+        uses: actions/download-artifact@v8
+        with:
+          pattern: remote-servers*
+          merge-multiple: true
+          path: target/remote-server
+      - name: Stage release assets
+        run: |
+          node release/common/servers.mjs stage --dir target/remote-server \
+            --out "$RUNNER_TEMP/release-assets"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-assets-servers
+          path: ${{ runner.temp }}/release-assets
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
   macos-arm64:
     name: macOS arm64
     needs: [prepare, remote-servers, windows-servers]
@@ -218,7 +250,7 @@ jobs:
 
   publish:
     name: Assemble draft release
-    needs: [prepare, macos-arm64, macos-x64, linux-x64, linux-arm64, windows-x64, windows-arm64]
+    needs: [prepare, server-assets, macos-arm64, macos-x64, linux-x64, linux-arm64, windows-x64, windows-arm64]
     if: needs.prepare.outputs.release-tag != ''
     runs-on: ubuntu-24.04
     permissions:

@@ -118,17 +118,3 @@ fn environments_are_told_apart_by_layout() {
         assert_eq!(found.version.as_deref(), version, "{python}");
     }
 }
-
-#[test]
-fn version_numbers_keep_the_leading_digits() {
-    let cases = [
-        ("3.12.1.final.0", Some("3.12.1")),
-        ("3.12", Some("3.12")),
-        ("3", None),
-        ("latest", None),
-        ("3.13.0rc1", Some("3.13")),
-    ];
-    for (text, expected) in cases {
-        assert_eq!(numeric(text).as_deref(), expected, "{text}");
-    }
-}

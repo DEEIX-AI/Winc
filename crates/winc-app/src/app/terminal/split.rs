@@ -215,7 +215,7 @@ impl App {
         self.blur_terminal_tab();
         self.rotate_terminal_pane(index, at);
         self.terminal.focus_sent = false;
-        self.focus = Focus::Terminal;
+        self.set_focus(Focus::Terminal);
         self.relayout();
         self.request_redraw();
     }
@@ -229,7 +229,7 @@ impl App {
             self.activate_terminal_tab(index);
         }
         self.focus_terminal_pane(at);
-        self.focus = Focus::Terminal;
+        self.set_focus(Focus::Terminal);
         self.request_redraw();
     }
 

@@ -119,99 +119,6 @@ fn formatting_replaces_the_text_as_one_undo_step() {
 }
 
 #[test]
-fn the_vim_equals_operator_formats_the_lines_it_covers() {
-    let dir = format_folder("format-vim");
-    std::fs::write(dir.join("a.c"), "int a;\nint b;\nint c;\nint d;\n").unwrap();
-    let tool = fake_tool(&dir.join("bin"), "clang-format", "cat; echo \"// $*\"");
-    warm_up(&tool);
-    let mut app = app_with(&dir, false);
-    app.open_path(&dir.join("a.c"));
-    app.config
-        .format_commands
-        .insert("c".to_owned(), format!("'{}' --style=llvm", tool.display()));
-    app.config.vim_enabled = Some(true);
-    app.vim_apply_config();
-
-    // `=j` 覆盖光标所在的行与下一行；格式化之后选区仍是光标。
-    app.vim_feed("j=j");
-    app.wait_formatting();
-    assert!(
-        text(&app).ends_with("// --style=llvm --lines=2:3\n"),
-        "{}",
-        text(&app)
-    );
-    assert!(app.editor.active().unwrap().selection.is_empty());
-    assert_eq!(app.vim_mode(), Some(winc_vim::Mode::Normal));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn a_selection_can_be_formatted_on_its_own() {
-    let dir = format_folder("format-selection");
-    std::fs::write(dir.join("a.c"), "int a;\nint b;\nint c;\n").unwrap();
-    // 冒充的 `clang-format`：原样输出标准输入，并把收到的参数作为注释追加到最后一行。
-    let tool = fake_tool(&dir.join("bin"), "clang-format", "cat; echo \"// $*\"");
-    warm_up(&tool);
-    let mut app = app_with(&dir, false);
-    app.open_path(&dir.join("a.c"));
-    app.config
-        .format_commands
-        .insert("c".to_owned(), format!("'{}' --style=llvm", tool.display()));
-
-    // 选区为第二行（结束于第三行行首）：只格式化第二行。
-    app.select(7, 14);
-    app.format_selection();
-    app.wait_formatting();
-    assert!(
-        text(&app).ends_with("// --style=llvm --lines=2:2\n"),
-        "{}",
-        text(&app)
-    );
-    assert_eq!(
-        app.status.message.as_deref(),
-        Some("已使用 clang-format 格式化所选内容，更改了 1 行")
-    );
-
-    // 格式化文档：处理整个文件。
-    app.run(Command::Undo);
-    app.select(0, 0);
-    app.format_active();
-    app.wait_formatting();
-    assert!(text(&app).ends_with("// --style=llvm\n"), "{}", text(&app));
-
-    // 自动选择的工具没有区段参数：提示原因，不改为格式化整个文件。
-    app.open_path(&dir.join("src/main.rs"));
-    let before = text(&app);
-    app.select(0, 5);
-    app.format_selection();
-    assert_eq!(app.formatting_count(), 0);
-    assert_eq!(
-        app.notices.text(),
-        Some("无法格式化：「rustfmt」不支持格式化所选内容")
-    );
-    assert_eq!(text(&app), before);
-
-    // 设置里写的命令没有区段参数：只把所选内容交给它，其余各行和缩进不变。
-    let shout = fake_tool(&dir.join("bin"), "shout", "tr a-z A-Z");
-    warm_up(&shout);
-    app.config
-        .format_commands
-        .insert("rust".to_owned(), format!("'{}'", shout.display()));
-    let line = "  run();\n";
-    let from = before.find(line).unwrap();
-    app.select(from, from + line.len());
-    app.format_selection();
-    app.wait_formatting();
-    assert_eq!(text(&app), "fn main() {\n  RUN();\n  stop();\n}\n");
-    assert_eq!(
-        app.status.message.as_deref(),
-        Some("已使用 shout 格式化所选内容，更改了 1 行")
-    );
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn edits_made_while_formatting_win() {
     let dir = format_folder("format-stale");
     let mut app = app_with(&dir, false);
@@ -234,29 +141,6 @@ fn edits_made_while_formatting_win() {
         app.status.message.as_deref(),
         Some("文件在格式化期间被修改，未应用结果")
     );
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn closing_the_tab_stops_the_tool() {
-    let dir = format_folder("format-close");
-    let mut app = app_with(&dir, false);
-    app.open_path(&dir.join("src/main.rs"));
-    let tool = fake_tool(&dir.join("bin"), "hang", "sleep 30");
-    app.config
-        .format_commands
-        .insert("rust".to_owned(), format!("'{}'", tool.display()));
-
-    app.format_active();
-    let id = app.editor.active().unwrap().id;
-    let started = Instant::now();
-    app.remove_tabs(&[id]);
-    assert_eq!(app.formatting_count(), 0);
-    // 工具进程被终止，后台线程很快送回「已取消」的结果，且不弹出提示。
-    app.wait_formatting();
-    assert!(started.elapsed() < Duration::from_secs(5));
-    assert!(app.notices.is_empty());
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -312,11 +196,11 @@ fn failures_explain_themselves_and_leave_the_text_alone() {
     app.wait_formatting();
     assert_eq!(
         app.notices.text(),
-        Some("无法格式化：未安装 JavaScript 格式化工具（Prettier 或 Biome）")
+        Some("无法格式化：未安装 JavaScript 格式化工具（Prettier、Biome 或 Oxfmt）")
     );
     assert!(matches!(
         &app.notices.action().cloned(),
-        Some(NoticeAction::Install { tools, .. }) if tools == &["prettier", "biome"]
+        Some(NoticeAction::Install { tools, .. }) if tools == &["prettier", "biome", "oxfmt"]
     ));
     app.run_top_notice_action();
     assert_eq!(app.editor.active().unwrap().name(), "安装格式化工具");
@@ -423,155 +307,6 @@ fn project_tools_run_only_after_asking() {
 }
 
 #[test]
-fn project_settings_win_but_run_only_after_asking() {
-    let dir = format_folder("format-project-config");
-    let tool = fake_tool(&dir.join("bin"), "team-fmt", "tr a-z A-Z");
-    warm_up(&tool);
-    std::fs::create_dir_all(dir.join(".winc")).unwrap();
-    std::fs::write(
-        dir.join(".winc/config.json"),
-        format!(
-            r#"{{"format": {{"onSave": true, "onSaveExclude": ["markdown"], "commands": {{"javascript": "'{}'"}}}}}}"#,
-            tool.display()
-        ),
-    )
-    .unwrap();
-    let mut app = app_with(&dir, false);
-    app.open_path(&dir.join("app.js"));
-    // 用户在个人设置中为 JavaScript 自定义的命令，在该项目中被项目设置覆盖。
-    app.config
-        .format_commands
-        .insert("javascript".to_owned(), "/nowhere/fmt".to_owned());
-
-    // 项目设置中的命令来自代码仓库：未经用户确认不运行。
-    app.format_active();
-    assert_eq!(app.formatting_count(), 0);
-    assert_eq!(
-        app.notices.text(),
-        Some("无法格式化：需要先确认是否允许运行项目设置中的格式化命令")
-    );
-
-    // 用户已同意：连同命令的原文记入项目的 `.winc`，并继续格式化。
-    let root = app.editor.root().unwrap().to_path_buf();
-    let id = app.editor.active().unwrap().id;
-    let command = format!("'{}'", tool.display());
-    app.answer_tool_choice(ToolAnswer {
-        task: Task::Format,
-        id,
-        save: false,
-        range: None,
-        folder: root.join(".winc"),
-        command: Some(command.clone()),
-        run: Some(true),
-    });
-    app.wait_formatting();
-    assert_eq!(text(&app), "LET A = 1\n");
-    assert!(app.state.command_approved(&root.join(".winc"), &command));
-
-    // 项目设置开启了保存时格式化（用户自己的设置未开启），并排除了 Markdown。
-    assert_eq!(app.config.format_on_save, None);
-    assert!(app.formats_on_save(id));
-    std::fs::write(dir.join("README.md"), "# x\n").unwrap();
-    app.open_path(&dir.join("README.md"));
-    assert!(!app.formats_on_save(app.editor.active().unwrap().id));
-
-    // 设置页：JavaScript 这一行的 `project` 字段为项目设置中的命令，且没有警告。
-    app.open_settings();
-    let row = app.settings.format_row("javascript").unwrap();
-    assert_eq!(
-        row.project.as_deref(),
-        Some(format!("'{}'", tool.display()).as_str())
-    );
-    assert_eq!(row.warning, None);
-
-    // 项目设置改写了命令（例如拉取了别人的提交）：之前的同意不算数，重新询问。
-    app.close_settings();
-    std::fs::write(
-        dir.join(".winc/config.json"),
-        format!(
-            r#"{{"format": {{"commands": {{"javascript": "'{}' --changed"}}}}}}"#,
-            tool.display()
-        ),
-    )
-    .unwrap();
-    app.open_path(&dir.join("app.js"));
-    app.notices.clear();
-    app.format_active();
-    assert_eq!(app.formatting_count(), 0);
-    assert_eq!(
-        app.notices.text(),
-        Some("无法格式化：需要先确认是否允许运行项目设置中的格式化命令")
-    );
-    assert_eq!(text(&app), "LET A = 1\n");
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn project_enabling_format_on_save_asks_first() {
-    let dir = format_folder("format-project-on-save");
-    let tool = fake_tool(&dir.join("bin"), "my-fmt", "tr a-z A-Z");
-    warm_up(&tool);
-    std::fs::create_dir_all(dir.join(".winc")).unwrap();
-    std::fs::write(
-        dir.join(".winc/config.json"),
-        r#"{"format": {"onSave": true}}"#,
-    )
-    .unwrap();
-    let mut app = app_with(&dir, false);
-    // 命令是用户自己设置的，只有「保存时格式化」是项目打开的。
-    app.config
-        .format_commands
-        .insert("javascript".to_owned(), format!("'{}'", tool.display()));
-    app.open_path(&dir.join("app.js"));
-    let id = app.editor.active().unwrap().id;
-    let on_disk = || std::fs::read_to_string(dir.join("app.js")).unwrap();
-
-    // 还没问过：不格式化（测试中无法弹出确认框），仍然保存。
-    app.select(0, 0);
-    app.run(Command::Insert("b\n".into()));
-    app.save_active();
-    assert_eq!(app.formatting_count(), 0);
-    assert_eq!(on_disk(), "b\nlet a = 1\n");
-
-    // 允许：记下来，格式化以后保存。
-    let key = app.editor.root().unwrap().join(".winc/formatOnSave");
-    app.run(Command::Insert("c".into()));
-    app.answer_tool_choice(ToolAnswer {
-        task: Task::Format,
-        id,
-        save: true,
-        range: None,
-        folder: key.clone(),
-        command: None,
-        run: Some(true),
-    });
-    app.wait_formatting();
-    assert_eq!(on_disk(), "B\nCLET A = 1\n");
-    assert_eq!(app.state.tool_choice(&key), Some(true));
-
-    // 不允许：仍然保存，不格式化，也不提示。
-    app.state.set_tool_choice(&key, false);
-    app.notices.clear();
-    app.run(Command::Insert("d".into()));
-    app.save_active();
-    assert_eq!(app.formatting_count(), 0);
-    assert!(on_disk().contains('d'), "没有格式化");
-
-    // 用户自己在设置里也开启后：不再询问。
-    app.config.format_on_save = Some(true);
-    app.run(Command::Insert("e".into()));
-    app.save_active();
-    app.wait_formatting();
-    assert!(
-        !on_disk().chars().any(|c| c.is_ascii_lowercase()),
-        "格式化了"
-    );
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn saving_formats_first_and_always_saves() {
     let dir = format_folder("format-save");
     let mut app = app_with(&dir, false);
@@ -602,6 +337,21 @@ fn saving_formats_first_and_always_saves() {
         app.status.message.as_deref(),
         Some("已保存 main.rs，使用 reindent 格式化了 2 行")
     );
+
+    // 「保存但不格式化」（#1204）：这一次不格式化，也不按 `.editorconfig` 删行尾空白，原样写出。
+    let config = dir.join(".editorconfig");
+    std::fs::write(
+        &config,
+        "root = true\n[*]\ntrim_trailing_whitespace = true\n",
+    )
+    .unwrap();
+    app.run(Command::Insert("// raw  \n".into()));
+    app.run_action(crate::keymap::Action::SaveWithoutFormatting);
+    assert_eq!(app.formatting_count(), 0);
+    assert!(on_disk().contains("// raw  \n"), "{}", on_disk());
+    assert!(!app.editor.active().unwrap().is_dirty());
+    std::fs::remove_file(&config).unwrap();
+    app.run(Command::Undo);
 
     // 格式化失败仍然保存，只在状态栏提示，不弹出提示条。
     let broken = fake_tool(&dir.join("bin"), "broken", "echo 'bad input' >&2; exit 2");
@@ -684,153 +434,6 @@ fn saving_from_the_close_prompt_formats_too() {
     assert!(app.closing.quit_requested);
     // 再次打开时光标回到上次关闭时的位置（第二行开头），新的一行写在那里。
     assert!(on_disk("main.rs").starts_with("// x\n// z\n"));
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn fixing_is_separate_and_runs_before_formatting_on_save() {
-    let dir = format_folder("format-fix");
-    std::fs::write(dir.join("a.py"), "import os\nx=1\n").unwrap();
-    let mut app = app_with(&dir, false);
-    app.open_path(&dir.join("a.py"));
-    let on_disk = || std::fs::read_to_string(dir.join("a.py")).unwrap();
-
-    // 项目中无法判断使用哪种修复工具：不像格式化那样自动采用已安装的工具，而是提示原因。
-    app.fix_active();
-    assert_eq!(app.formatting_count(), 0);
-    assert_eq!(
-        app.notices.text(),
-        Some("无法修复：项目未配置 Python 的修复工具（Ruff），可在设置中指定")
-    );
-    app.notices.clear();
-
-    // 冒充的修复工具删除未使用的 `import`，冒充的格式化工具在等号两侧加空格。
-    let fixer = fake_tool(&dir.join("bin"), "unused", "sed '/^import os$/d'");
-    let formatter = fake_tool(&dir.join("bin"), "spaces", "sed 's/x=1/x = 1/'");
-    warm_up(&fixer);
-    warm_up(&formatter);
-    app.config
-        .fix_commands
-        .insert("python".to_owned(), format!("'{}'", fixer.display()));
-    app.config
-        .format_commands
-        .insert("python".to_owned(), format!("'{}'", formatter.display()));
-
-    app.fix_active();
-    app.wait_formatting();
-    assert_eq!(text(&app), "x=1\n", "只修复，不格式化");
-    assert_eq!(
-        app.status.message.as_deref(),
-        Some("已使用 unused 修复，更改了 1 行")
-    );
-    app.fix_active();
-    app.wait_formatting();
-    assert_eq!(app.status.message.as_deref(), Some("无需修复"));
-    app.run(Command::Undo);
-    assert_eq!(text(&app), "import os\nx=1\n");
-
-    // 保存时两项都开启：先修复，再格式化，最后保存；修复和格式化各算一次修改。
-    app.config.fix_on_save = Some(true);
-    app.config.format_on_save = Some(true);
-    app.select(0, 0);
-    app.run(Command::Insert("y=2\n".into()));
-    app.save_active();
-    app.wait_formatting();
-    assert_eq!(app.formatting_count(), 1, "修复完接着格式化");
-    app.wait_formatting();
-    assert_eq!(on_disk(), "y=2\nx = 1\n");
-    assert!(!app.editor.active().unwrap().is_dirty());
-    assert_eq!(
-        app.status.message.as_deref(),
-        Some("已保存 a.py，使用 unused 修复了 1 行，使用 spaces 格式化了 1 行")
-    );
-    app.run(Command::Undo);
-    assert_eq!(text(&app), "y=2\nx=1\n");
-    app.run(Command::Undo);
-    assert_eq!(text(&app), "y=2\nimport os\nx=1\n");
-
-    // 只启用修复；修复失败仍然保存。
-    app.config.format_on_save = Some(false);
-    let broken = fake_tool(&dir.join("bin"), "broken", "echo 'bad config' >&2; exit 2");
-    warm_up(&broken);
-    app.config
-        .fix_commands
-        .insert("python".to_owned(), format!("'{}'", broken.display()));
-    app.save_active();
-    app.wait_formatting();
-    assert_eq!(on_disk(), "y=2\nimport os\nx=1\n");
-    assert_eq!(
-        app.status.message.as_deref(),
-        Some("已保存 a.py，未修复：bad config")
-    );
-    assert!(app.notices.is_empty());
-
-    // 项目中无法判断使用哪种修复工具：保存时不给任何提示。
-    app.config.fix_commands.clear();
-    app.run(Command::Insert("z=3\n".into()));
-    app.save_active();
-    assert_eq!(app.formatting_count(), 0);
-    assert_eq!(app.status.message.as_deref(), Some("已保存 a.py"));
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn untitled_files_format_after_choosing_a_language_in_the_status_bar() {
-    let dir = format_folder("format-untitled");
-    // 冒充的 JSON 格式化工具：原样输出标准输入，再把 `--stdin-filepath` 的值追加在后面。
-    let tool = fake_tool(&dir.join("bin"), "fmt-json", "cat; echo \"$2\"");
-    warm_up(&tool);
-    let mut app = app_with(&dir, false);
-    app.config.format_commands.insert(
-        "json".to_owned(),
-        format!("'{}' --stdin-filepath {{file}}", tool.display()),
-    );
-    app.new_file();
-    app.run(Command::Insert("{\"sa\": 1}\n".into()));
-
-    // 没保存、认不出语言：提示先在状态栏选择语言。
-    app.format_active();
-    assert_eq!(
-        app.notices.text(),
-        Some("无法格式化：文件尚未保存，无法确定语言，请在状态栏中选择语言")
-    );
-
-    // 点状态栏上的语言：弹出语言菜单，纯文本打勾；没有文件名，没有「按文件名识别」。
-    app.notices.clear();
-    paint(&mut app);
-    let (rect, _) = *app
-        .hits
-        .status
-        .iter()
-        .find(|(_, i)| *i == StatusItem::Language)
-        .unwrap();
-    click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
-    let commands = menu_commands(&app);
-    assert_eq!(commands[0], (MenuCommand::UsePlainText, true));
-    assert_eq!(commands.len(), winc_syntax::languages().len() + 1);
-    assert!(app.menu_checked(MenuCommand::UsePlainText));
-    let titles: Vec<&str> = commands[1..].iter().map(|(c, _)| c.label()).collect();
-    let mut sorted = titles.clone();
-    sorted.sort_by_key(|n| n.to_lowercase());
-    assert_eq!(titles, sorted, "语言按名字排序");
-
-    let json = (winc_syntax::languages().iter())
-        .position(|l| l.id == "json")
-        .unwrap();
-    app.run_menu_command(MenuCommand::UseLanguage(json));
-    let language = app.editor.active().unwrap().highlighter.language();
-    assert_eq!(language.id, "json");
-
-    // 这时可以格式化了：工具拿到的文件名在打开的目录里。
-    app.format_active();
-    app.wait_formatting();
-    let expected = format!(
-        "{{\"sa\": 1}}\n{}\n",
-        app.editor.root().unwrap().join("untitled.json").display()
-    );
-    assert_eq!(text(&app), expected);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

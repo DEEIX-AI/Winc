@@ -1,25 +1,28 @@
-//! 搜索结果各行的高亮状态：列出的行属于没有打开的文件时，在后台读出文件、从开头推算这些行行首
-//! 的状态，送回后各行按跨行的结构（块注释、Vue 的 `<script>`）着色。
-//!
-//! 只推算列表中看得到的行所在的文件；每个文件推算一次，换了查询后重新推算。已打开的文件由文档
-//! 推算并缓存，每帧最多推算一次预算内的行数。
+//! 在后台分析未打开文件的搜索结果行。
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
-use winc_syntax::LineState;
+use winc_core::Lines;
+use winc_editor::Document;
+use winc_syntax::Token;
 
-use super::CONTEXT_STATE_BUDGET;
 use crate::app::{App, PICKER_ROW, UserEvent};
 
-/// 后台推算好的一个文件：（查询的代次，文件，各行的行号与行首状态）。
-type Done = (u64, PathBuf, Vec<(usize, LineState)>);
+/// 后台已分析的文件及其查询代次。
+type Done = (u64, PathBuf, Option<Vec<(usize, RowTokens)>>);
 
-/// 搜索结果各行的高亮状态及其后台任务。
+/// 搜索结果所用的原文着色范围。
+pub(crate) struct RowTokens {
+    pub(crate) indent: usize,
+    pub(crate) tokens: Vec<Token>,
+}
+
+/// 搜索结果的着色数据及其后台任务。
 pub(crate) struct RowStates {
-    /// 各文件推算好的各行行首状态。
-    states: HashMap<PathBuf, HashMap<usize, LineState>>,
+    /// 各文件已分析的着色范围。
+    states: HashMap<PathBuf, HashMap<usize, RowTokens>>,
     /// 已交给后台、尚未送回的文件。
     pending: HashSet<PathBuf>,
     /// 查询的代次：换了查询后加 1，之前交给后台的结果送回时丢弃。
@@ -49,9 +52,9 @@ impl RowStates {
         self.generation += 1;
     }
 
-    /// 返回推算好的 `path` 第 `line` 行行首的状态；还没有推算时返回 `None`。
-    pub(crate) fn state(&self, path: &Path, line: usize) -> Option<LineState> {
-        self.states.get(path)?.get(&line).copied()
+    /// 返回 `path` 第 `line` 行的着色范围。
+    pub(crate) fn tokens(&self, path: &Path, line: usize) -> Option<&RowTokens> {
+        self.states.get(path)?.get(&line)
     }
 }
 
@@ -64,7 +67,9 @@ impl App {
         while let Ok((generation, path, lines)) = rows.receiver.try_recv() {
             if generation == rows.generation {
                 rows.pending.remove(&path);
-                rows.states.insert(path, lines.into_iter().collect());
+                if let Some(lines) = lines {
+                    rows.states.insert(path, lines.into_iter().collect());
+                }
                 received = true;
             }
         }
@@ -85,10 +90,8 @@ impl App {
             };
             let path = &place.path;
             let open = (self.editor.documents.iter()).find(|doc| doc.path.as_ref() == Some(path));
-            if let Some(doc) = open {
-                if !doc.is_large() && doc.known_highlight_state(place.line).is_none() {
-                    opened.push((path.clone(), place.line));
-                }
+            if open.is_some() {
+                opened.push((path.clone(), place.line));
                 continue;
             }
             let known = d.rows.states.contains_key(path) || d.rows.pending.contains(path);
@@ -111,7 +114,7 @@ impl App {
         for (path, line) in opened {
             let open =
                 (self.editor.documents.iter_mut()).find(|doc| doc.path.as_ref() == Some(&path));
-            if open.is_some_and(|doc| doc.highlight_state(line, CONTEXT_STATE_BUDGET).is_none()) {
+            if open.is_some_and(|doc| !doc.prepare_highlight(line)) {
                 self.request_redraw();
                 break;
             }
@@ -133,22 +136,38 @@ impl App {
     }
 }
 
-/// 读出文件 `path`，推算各行 `lines`（从小到大）行首的状态；过大或读不出的文件按 `Normal` 算。
-///
-/// 应在后台线程调用：耗时与文件大小成正比。
-fn row_states(path: &Path, lines: &[usize]) -> Vec<(usize, LineState)> {
-    let small = |m: winc_backend::fs::Metadata| m.len <= winc_editor::LARGE_FILE;
-    let bytes = (winc_backend::fs::metadata(path).is_ok_and(small))
-        .then(|| winc_backend::fs::read(path).ok())
-        .flatten();
-    let Some(bytes) = bytes else {
-        return lines
-            .iter()
-            .map(|&line| (line, LineState::Normal))
-            .collect();
+/// 以与编辑区相同的方式读取文件并分析指定行。
+fn row_states(path: &Path, lines: &[usize]) -> Option<Vec<(usize, RowTokens)>> {
+    let Ok(mut doc) = Document::read_search_preview(path) else {
+        return Some(Vec::new());
     };
-    let rope = ropey::Rope::from_str(&String::from_utf8_lossy(&bytes));
-    let language = winc_syntax::detect(&winc_editor::display_name(path));
-    let states = winc_editor::line_highlight_states(&rope, language, lines, CONTEXT_STATE_BUDGET);
-    lines.iter().copied().zip(states).collect()
+    let count = doc.text().line_count();
+    if let Some(&line) = lines.first().filter(|&&line| line < count)
+        && !doc.prepare_highlight(line)
+    {
+        return None;
+    }
+    Some(
+        lines
+            .iter()
+            .copied()
+            .filter(|&line| line < count)
+            .map(|line| {
+                let indent = indent(&doc, line);
+                let mut tokens = Vec::new();
+                doc.highlight_tokens(line, &mut tokens);
+                (line, RowTokens { indent, tokens })
+            })
+            .collect(),
+    )
+}
+
+/// 返回行首空白的字符数，最多检查着色所需的字符。
+pub(crate) fn indent(doc: &Document, line: usize) -> usize {
+    doc.text()
+        .line_prefix(line, winc_core::text::MAX_LINE_BYTES)
+        .slice()
+        .chars()
+        .take_while(|c| c.is_whitespace())
+        .count()
 }

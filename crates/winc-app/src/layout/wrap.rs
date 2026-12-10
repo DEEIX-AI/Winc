@@ -1,9 +1,12 @@
 //! 按宽度折行：对话框、提示、提交信息和设置说明共用。
 
+use winc_core::wrap::{no_line_end, no_line_start};
+
 /// 把一段文字按宽度 `width`（逻辑像素）折成几行，返回各行的文字。
 ///
 /// 中英文都按字符折：连着的英文字母、数字和符号算一个词，行与行之间从词边界断开，一个词
-/// 比一行还长时才按字拆开。
+/// 比一行还长时才按字拆开。结束标点（逗号、句号、结束括号等）不放在行首，开始括号和开始引号
+/// 不留在行尾：在这些位置断开时，断开处前移，前面的字随标点一起换到下一行。
 ///
 /// `measure` 返回一段文字的宽度（逻辑像素）。
 pub fn wrap_text(text: &str, width: f32, mut measure: impl FnMut(&str) -> f32) -> Vec<&str> {
@@ -27,6 +30,13 @@ pub fn wrap_text(text: &str, width: f32, mut measure: impl FnMut(&str) -> f32) -
         if w + piece_w <= width || start == end {
             end = to;
             w += piece_w;
+        } else if let Some((at, moved_w)) = earlier_break(text, start, from)
+            .map(|at| (at, measure(&text[at..from]) + piece_w))
+            .filter(|&(_, moved_w)| moved_w <= width)
+        {
+            // 断开处前移后，移到下一行的字连同本段须放得下，否则仍在本段之前断开。
+            lines.push(text[start..at].trim_end());
+            (start, end, w) = (at, to, moved_w);
         } else {
             lines.push(text[start..end].trim_end());
             let rest = piece.trim_start();
@@ -54,4 +64,34 @@ pub fn wrap_text(text: &str, width: f32, mut measure: impl FnMut(&str) -> f32) -
     }
     lines.push(&text[start..end]);
     lines
+}
+
+/// 当前行是 `text[start..at]`，在 `at` 处断开会使下一行以结束标点开头或本行以开始括号结尾时，
+/// 返回向前移过的断开处。
+///
+/// 前移时英文单词整个随标点换行，不从中间拆开。前移到 `start`（本行不剩字）或遇到空格时返回
+/// `None`，仍在 `at` 处断开。
+fn earlier_break(text: &str, start: usize, mut at: usize) -> Option<usize> {
+    let mut moved = false;
+    loop {
+        let before = text[..at].chars().next_back()?;
+        let after = text[at..].chars().next();
+        if !after.is_some_and(no_line_start) && !no_line_end(before) {
+            return moved.then_some(at);
+        }
+        if before.is_whitespace() {
+            return None;
+        }
+        at -= before.len_utf8();
+        if before.is_ascii_graphic() {
+            at = start
+                + text[start..at]
+                    .trim_end_matches(|c: char| c.is_ascii_graphic())
+                    .len();
+        }
+        if at <= start {
+            return None;
+        }
+        moved = true;
+    }
 }

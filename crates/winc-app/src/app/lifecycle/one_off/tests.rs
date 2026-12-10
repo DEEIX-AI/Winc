@@ -167,3 +167,18 @@ fn wait_fails_when_no_diff_opens() {
     assert!(!app.link.shared.fails_on_exit());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 另一个 `winc --wait` 交来的文件：标签关闭时丢弃答复通道，该进程随之退出。
+#[test]
+fn a_caller_waits_until_its_tabs_close() {
+    let folder = folder_with("caller", &[("COMMIT_EDITMSG", b"")]);
+    let path = folder.join("COMMIT_EDITMSG");
+    let mut app = App::for_test(Editor::default(), Config::default());
+    app.open_path(&path);
+    let (answer, answered) = mpsc::channel();
+    app.wait_for_tabs(&[crate::cli::Target::path(path)], answer);
+    assert_eq!(answered.try_recv(), Err(mpsc::TryRecvError::Empty));
+    app.close_tab(0);
+    assert_eq!(answered.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    let _ = std::fs::remove_dir_all(&folder);
+}

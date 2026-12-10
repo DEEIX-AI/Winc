@@ -36,9 +36,10 @@ const FIT_MAX: f32 = 2.0;
 fn view_area(app: &App) -> Rect {
     let l = app.layout;
     if l.split.w > 0.0 {
-        let left = l.editor.x.min(l.split.x);
+        let (x, y) = (l.editor.x.min(l.split.x), l.editor.y.min(l.split.y));
         let right = l.editor.right().max(l.split.right());
-        Rect::new(left, l.editor.y, right - left, l.editor.h)
+        let bottom = l.editor.bottom().max(l.split.bottom());
+        Rect::new(x, y, right - x, bottom - y)
     } else {
         l.editor
     }
@@ -179,6 +180,7 @@ fn lay_diagram(
         repeat: 0,
         toggles: HashMap::new(),
         bleed: (0.0, 0.0),
+        heading_number: None,
     };
     let env = Env {
         color: cx.colors.text,
@@ -227,7 +229,7 @@ fn draw_items(
             }
             Item::Corners { rect, color, radii } => {
                 let r = Rect::new(left + rect.x, top + rect.y, rect.w, rect.h);
-                frame.rect_corners(r, *radii, *color, clip);
+                frame.rect_clipped(r, *radii, *color, clip);
             }
             Item::Path {
                 strokes,

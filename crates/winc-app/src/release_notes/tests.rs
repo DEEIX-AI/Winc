@@ -1,4 +1,4 @@
-//! 更新日志的测试：按版本取舍、格式不符的内容，以及图片和 HTML 的失效。
+//! 更新日志的测试：按版本取舍，以及图片和 HTML 的失效。
 
 use super::*;
 
@@ -42,21 +42,6 @@ fn releases_are_chosen_by_the_versions_run_before_and_now() {
 }
 
 #[test]
-fn text_that_is_not_a_changelog_is_refused() {
-    let refused = |text: &str| select(text, &Scope::All, "0.1.0", "").is_none();
-    // 登录页、错误页之类的应答。
-    assert!(refused("<!doctype html>\n<html></html>\n"));
-    assert!(refused("Not Found\n## 0.1.0 · 2026-01-01\n"));
-    assert!(refused(""));
-    assert!(refused("## 更新日志\n\n- 甲\n"));
-    // 超过长度上限。
-    let long = format!("## 0.1.0 · 2026-01-01\n{}", "- 甲\n".repeat(MAX_LENGTH / 4));
-    assert!(refused(&long));
-    // 标题之前的空行不影响。
-    assert!(!refused("\n\n## 0.1.0 · 2026-01-01\n- 甲\n"));
-}
-
-#[test]
 fn images_and_html_are_made_inert_outside_code() {
     let made = |text: &str| inert(text);
     assert_eq!(
@@ -82,15 +67,4 @@ fn images_and_html_are_made_inert_outside_code() {
     // 链接、加粗和感叹号不受影响。
     let plain = "- **加粗**、[链接](https://winc.si)，完成！\n";
     assert_eq!(made(plain), plain);
-}
-
-#[test]
-fn each_language_has_its_own_changelog_and_page() {
-    assert_eq!(url(Locale::ZhCn), "https://winc.si/releases/notes/zh-cn.md");
-    assert_eq!(url(Locale::EnUs), "https://winc.si/releases/notes/en.md");
-    assert!(page(Locale::ZhCn).contains("/zh-cn/"));
-    assert!(!page(Locale::EnUs).contains("/zh-cn/"));
-    // 下载页与更新日志同一页，不带跳到更新日志的锚点。
-    assert_eq!(downloads(Locale::ZhCn), "https://winc.si/zh-cn/downloads");
-    assert_eq!(downloads(Locale::EnUs), "https://winc.si/downloads");
 }

@@ -199,13 +199,15 @@ pub struct Palette {
     pub ansi: [Color; 16],
 }
 
-/// 差异里一种改动的三层颜色，都是不透明的柔和色，长时间看也不刺眼。
+/// 差异里一种改动的各层颜色，都是不透明的柔和色，长时间看也不刺眼。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DiffShade {
     /// 改动的行和中间带子的底色。
     pub line: Color,
-    /// 行里改了的字的底色。
+    /// 行里改了的字的底色，要从整行底色中分得出。
     pub word: Color,
+    /// 合并冲突一方标题条的底色：整条铺开，比改了的字淡。
+    pub head: Color,
     /// 带子的边和一侧没有行时的插入线。
     pub edge: Color,
     /// 行号栏里的改动标记：比边线深一些，细细一条也看得出，但不像 Git 状态色那样刺眼。
@@ -378,15 +380,16 @@ const DELETED_LIGHT: Color = palettes::hex(0x70737D);
 
 const fn shade(mark: Color, card: Color, dark: bool) -> DiffShade {
     let t = if dark {
-        [0.21, 0.36, 0.46, 0.75]
+        [0.21, 0.36, 0.36, 0.46, 0.75]
     } else {
-        [0.16, 0.30, 0.42, 0.62]
+        [0.16, 0.40, 0.30, 0.48, 0.62]
     };
     DiffShade {
         line: mix(mark, card, t[0]),
         word: mix(mark, card, t[1]),
-        edge: mix(mark, card, t[2]),
-        mark: mix(mark, card, t[3]),
+        head: mix(mark, card, t[2]),
+        edge: mix(mark, card, t[3]),
+        mark: mix(mark, card, t[4]),
     }
 }
 
@@ -478,12 +481,15 @@ impl Palette {
             git_conflict: t.git[3],
             diff_modified: shade(t.git[0], t.card, dark),
             diff_added: shade(t.git[1], t.card, dark),
-            // 删除用中性灰，不随主题的 Git 状态色变红：红色留给合并冲突。
-            diff_deleted: shade(
-                if dark { DELETED_DARK } else { DELETED_LIGHT },
-                t.card,
-                dark,
-            ),
+            // 删除用中性灰，不随主题的 Git 状态色变红：红色留给合并冲突。行号栏标记直接用这种灰：
+            // 灰色没有色相，像彩色标记那样叠淡以后几乎看不出来。
+            diff_deleted: {
+                let gray = if dark { DELETED_DARK } else { DELETED_LIGHT };
+                DiffShade {
+                    mark: gray,
+                    ..shade(gray, t.card, dark)
+                }
+            },
             syntax_text: t.syntax[0],
             syntax_keyword: t.syntax[1],
             syntax_builtin: t.syntax[2],
@@ -713,6 +719,8 @@ pub const DEFAULT_PANEL_WIDTH: f32 = 300.0;
 /// 的分段控件，由 `layout::view_tabs` 计算）：开关右端 118，隔 `SEGMENT_GAP` 6，底槽
 /// 3 × `SEGMENT_W` + 2 × `SEGMENT_SPACING` + 4 = 92，离侧栏右边 8，再加 `ISLAND_GAP` / 2，
 /// 合计 227；取 230 留出余量。
+///
+/// 应用在顶栏左端绘制窗口按钮的窗口按 [`crate::layout::min_panel_width`] 另行加宽。
 pub const MIN_PANEL_WIDTH: f32 = 230.0;
 /// 专注模式中光标所在段落以外的内容的不透明度：文字仍能看清，又明显淡于正在写的段落。
 pub const FOCUS_DIM: f32 = 0.35;
@@ -874,7 +882,7 @@ pub const SETTINGS_VALUE_W: f32 = 36.0;
 pub const SETTINGS_SWITCH_W: f32 = 32.0;
 /// 开关的高度。
 pub const SETTINGS_SWITCH_H: f32 = 18.0;
-/// 「模式」分段控件（跟随系统、浅色、深色）每一段的宽度：按字数定，名字左右各留 10 左右，
+/// 「颜色模式」分段控件（跟随系统、浅色、深色）每一段的宽度：按字数定，名字左右各留 10 左右，
 /// 不是三段一样宽（一样宽时两个字的那两段左右空得太多）。
 pub const SETTINGS_SEGMENT_W: [f32; 3] = [68.0, 44.0, 44.0];
 
@@ -933,11 +941,11 @@ pub const TRAFFIC_LIGHTS_END: f32 = if cfg!(target_os = "macos") {
 } else {
     0.0
 };
-/// 红绿灯与右侧第一个图标之间的距离（逻辑像素，按两者可见的边缘计算）。
+/// 窗口左端的窗口按钮与右侧第一个图标之间的距离（逻辑像素，按两者可见的边缘计算）。
 ///
 /// 与顶栏上并排的两个图标之间的距离相同：14 宽的图标在 `BUTTON` 宽的按钮里两侧各留 7，
 /// 加上按钮间的 `BUTTON_GAP`，共 16。
-pub const LIGHTS_GAP: f32 = (BUTTON - 14.0) + BUTTON_GAP;
+pub const LEFT_BUTTONS_GAP: f32 = (BUTTON - 14.0) + BUTTON_GAP;
 
 #[cfg(test)]
 mod tests;

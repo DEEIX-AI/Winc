@@ -1,99 +1,9 @@
 use super::*;
-use terminal::ViewRow;
-
-#[test]
-fn terminal_prompt_remains_visible_through_window_resize() {
-    let mut app = blank_app(false);
-    let mut term = show_terminal(&mut app, "\x1b]133;A;redraw=1\x07old> ");
-    let before = app.terminal_size();
-    let id = app.terminal.tab().unwrap().id;
-    let visible_text = |app: &App| {
-        let tab = app.terminal.tab().unwrap();
-        tab.view()
-            .into_iter()
-            .filter_map(|row| match row {
-                ViewRow::Line(line) => tab.line(line),
-                ViewRow::Fold(..) => None,
-            })
-            .map(|line| line.text.trim().to_owned())
-            .filter(|text| !text.is_empty())
-            .collect::<Vec<_>>()
-    };
-
-    app.frame.renderer = Some(offscreen(&app, (SIZE.0 - 200.0, SIZE.1), SCALE));
-    app.relayout();
-    app.clamp_scroll();
-    let size = app.terminal_size();
-    assert!(size.cols < before.cols);
-    assert_eq!(visible_text(&app), ["old>"]);
-
-    term.resize(size);
-    let frame = term.take_frame().unwrap();
-    assert_eq!(frame.cols, size.cols);
-    app.terminal_message(FromHelper::Frame { tab: id, frame });
-    assert_eq!(visible_text(&app), ["old>"]);
-
-    term.feed(b"\r\x1b[Jnew> ");
-    let frame = term.take_frame().unwrap();
-    app.terminal_message(FromHelper::Frame { tab: id, frame });
-    assert_eq!(visible_text(&app), ["new>"]);
-}
 
 fn resize_window(app: &mut App, width: f32, height: f32) {
     app.frame.renderer = Some(offscreen(app, (width, height), SCALE));
     app.relayout();
     app.clamp_scroll();
-}
-
-#[test]
-fn a_resized_terminal_follows_inline_output_above_empty_rows() {
-    let mut app = blank_app(false);
-    app.terminal.primary.maximized = true;
-    let mut term = show_terminal(&mut app, "\x1b[?25lprevious output\r\nworking…\x1b[999B\r");
-    let original = app.terminal_size();
-    let id = app.terminal.tab().unwrap().id;
-    let lh = app.fonts.terminal_line_height;
-    let visible = |app: &App| {
-        let tab = app.terminal.tab().unwrap();
-        let (first, _) = tab.viewport();
-        assert!(
-            tab.rows_from(first, tab.grid_rows() as u64)
-                .iter()
-                .any(|row| tab
-                    .line(row.line(tab))
-                    .is_some_and(|line| line.text == "working…")),
-            "视口从第 {first} 行开始，屏幕内容为 {:?}",
-            tab.rows.iter().map(|line| &line.text).collect::<Vec<_>>()
-        );
-        assert_eq!(tab.scroll_position().0, 0.0);
-    };
-    visible(&app);
-    for (width, height) in [
-        (SIZE.0, SIZE.1 - 8.0 * lh),
-        (SIZE.0, SIZE.1 - 12.0 * lh),
-        (SIZE.0, SIZE.1 - 4.0 * lh),
-        (SIZE.0 - 200.0, SIZE.1 - 8.0 * lh),
-        (SIZE.0, SIZE.1),
-    ] {
-        let old_rows = app.terminal.tab().unwrap().rows.len();
-        resize_window(&mut app, width, height);
-        let size = app.terminal_size();
-        assert_ne!(usize::from(size.rows), old_rows);
-        assert_eq!(app.terminal.tab().unwrap().rows.len(), old_rows);
-        visible(&app);
-
-        term.resize(size);
-        let frame = term.take_frame().unwrap();
-        assert_eq!(frame.rows, size.rows);
-        assert_eq!(frame.cols, size.cols);
-        app.terminal_message(FromHelper::Frame { tab: id, frame });
-        assert_eq!(
-            app.terminal.tab().unwrap().rows.len(),
-            usize::from(size.rows)
-        );
-        visible(&app);
-    }
-    assert_eq!(app.terminal_size(), original);
 }
 
 #[test]

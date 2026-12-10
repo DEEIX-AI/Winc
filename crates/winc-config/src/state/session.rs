@@ -1,9 +1,16 @@
-//! 现场在状态文件中的写法。
+//! 现场在状态文件中的写法和读法。
 
 use std::path::PathBuf;
 
-use super::chosen::chosen_json;
-use super::{Json, Session, Tab, panes_json, repositories_json, terminal_groups_json, window_json};
+use super::aux_layout::{aux_json, read_aux};
+use super::chosen::{chosen_json, read_chosen};
+use super::places::read_views;
+use super::repositories::read_repositories;
+use super::terminal::read_terminal_groups;
+use super::{
+    Json, Session, Tab, TerminalSession, panes_json, read_panes, repositories_json,
+    terminal_groups_json, window_frame, window_json,
+};
 
 /// 返回现场 `session` 在状态文件中的写法。
 pub(super) fn session_json(session: &Session) -> Json {
@@ -12,10 +19,10 @@ pub(super) fn session_json(session: &Session) -> Json {
         Tab::File(file) => path(file),
         Tab::Untitled(name) => Json::object(vec![("untitled", Json::String(name.clone()))]),
     };
-    let mut items = vec![
-        ("folder", path(&session.folder)),
-        ("files", Json::Array(session.tabs.iter().map(tab).collect())),
-    ];
+    let mut items = vec![("files", Json::Array(session.tabs.iter().map(tab).collect()))];
+    if !session.folder.as_os_str().is_empty() {
+        items.insert(0, ("folder", path(&session.folder)));
+    }
     if let Some(active) = session.active {
         items.push(("active", Json::Number(active as f64)));
     }
@@ -62,6 +69,10 @@ pub(super) fn session_json(session: &Session) -> Json {
         if t.other_maximized {
             fields.push(("otherMaximized", Json::Bool(true)));
         }
+        // 竖向列表没有拖过时不写。
+        if t.list_width > 0.0 {
+            fields.push(("listWidth", number(t.list_width)));
+        }
         if let Some(right) = t.right {
             fields.push(("right", Json::Bool(right)));
         }
@@ -75,6 +86,11 @@ pub(super) fn session_json(session: &Session) -> Json {
             let shells = t.shells.iter().map(|s| Json::String(s.clone()));
             fields.push(("shells", Json::Array(shells.collect())));
         }
+        // 都没保存输出时不写。
+        if t.outputs.iter().any(|o| !o.is_empty()) {
+            let outputs = t.outputs.iter().map(|o| Json::String(o.clone()));
+            fields.push(("outputs", Json::Array(outputs.collect())));
+        }
         if let Some(groups) = terminal_groups_json(&t.groups) {
             fields.push(("groups", groups));
         }
@@ -82,6 +98,9 @@ pub(super) fn session_json(session: &Session) -> Json {
     }
     if let Some(run) = &session.run {
         items.push(("run", Json::String(run.clone())));
+    }
+    if let Some(folder) = &session.run_folder {
+        items.push(("runFolder", path(folder)));
     }
     if let Some(python) = &session.python {
         items.push(("python", path(python)));
@@ -118,5 +137,204 @@ pub(super) fn session_json(session: &Session) -> Json {
     if let Some(repositories) = repositories_json(&session.repositories) {
         items.push(("repositories", repositories));
     }
+    if let Some(aux) = &session.aux {
+        items.push(("aux", aux_json(aux)));
+    }
     Json::object(items)
+}
+
+/// 读出状态文件中的一个现场；`folder` 是它所属的目录，没有打开目录的窗口的现场为空路径。
+///
+/// 早先各目录的现场里记的阅读位置放进 `earlier`，由调用方并入 `places`。
+pub(super) fn read_session(
+    value: &Json,
+    folder: PathBuf,
+    earlier: &mut Vec<(PathBuf, (usize, f32))>,
+) -> Option<Session> {
+    let s = value.as_object()?;
+    let tabs: Vec<Tab> = s
+        .get("files")
+        .and_then(Json::as_array)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(read_tab)
+        .collect();
+    let active = s
+        .get("active")
+        .and_then(Json::as_number)
+        .filter(|n| *n >= 0.0 && n.fract() == 0.0)
+        .map(|n| n as usize)
+        .filter(|&i| i < tabs.len());
+    let bookmarks = s
+        .get("bookmarks")
+        .and_then(Json::as_object)
+        .map(|files| {
+            files
+                .iter()
+                .filter(|(path, _)| !path.is_empty())
+                .map(|(path, lines)| {
+                    let lines = lines
+                        .as_array()
+                        .unwrap_or_default()
+                        .iter()
+                        .filter_map(Json::as_number)
+                        .filter(|n| *n >= 0.0 && n.fract() == 0.0)
+                        .map(|n| n as usize)
+                        .collect();
+                    (PathBuf::from(path), lines)
+                })
+                .filter(|(_, lines): &(PathBuf, Vec<usize>)| !lines.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let folds = s
+        .get("folds")
+        .and_then(Json::as_object)
+        .map(|files| {
+            let line = |n: &Json| {
+                let n = n.as_number().filter(|n| *n >= 0.0 && n.fract() == 0.0)?;
+                Some(n as usize)
+            };
+            let block = |pair: &Json| match pair.as_array()? {
+                [start, end] => Some((line(start)?, line(end)?)),
+                _ => None,
+            };
+            files
+                .iter()
+                .filter(|(path, _)| !path.is_empty())
+                .map(|(path, blocks)| {
+                    let blocks = blocks.as_array().unwrap_or_default();
+                    let blocks = blocks.iter().filter_map(block);
+                    (PathBuf::from(path), blocks.filter(|(s, e)| s < e).collect())
+                })
+                .filter(|(_, blocks): &(PathBuf, Vec<(usize, usize)>)| !blocks.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let outline = s
+        .get("outline")
+        .and_then(Json::as_object)
+        .map(|files| {
+            files
+                .iter()
+                .filter(|(path, _)| !path.is_empty())
+                .map(|(path, symbols)| {
+                    let symbols = symbols
+                        .as_array()
+                        .unwrap_or_default()
+                        .iter()
+                        .filter_map(Json::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .collect();
+                    (PathBuf::from(path), symbols)
+                })
+                .filter(|(_, symbols): &(PathBuf, Vec<String>)| !symbols.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    // 早先各目录的现场里记的阅读位置：并入 `places`。
+    for key in ["pdfPlaces", "bookPlaces"] {
+        earlier.extend(read_views(s.get(key)));
+    }
+    let terminal = s.get("terminal").and_then(Json::as_object).and_then(|t| {
+        let number = |key| {
+            t.get(key)
+                .and_then(Json::as_number)
+                .filter(|n| n.is_finite() && *n >= 0.0)
+        };
+        let tabs: Vec<PathBuf> = t
+            .get("tabs")?
+            .as_array()?
+            .iter()
+            .filter_map(Json::as_str)
+            .map(PathBuf::from)
+            .collect();
+        let shells = t.get("shells").and_then(Json::as_array).map(|shells| {
+            let shells = shells.iter().map(|s| s.as_str().unwrap_or_default());
+            shells.map(str::to_owned).collect()
+        });
+        let names = t.get("names").and_then(Json::as_array).map(|names| {
+            let names = names.iter().map(|n| n.as_str().unwrap_or_default());
+            names.map(str::to_owned).collect()
+        });
+        // 只认由字母、数字和 `-` 组成的文件名：状态文件被改过时也不会指到目录外的文件。
+        let outputs = t.get("outputs").and_then(Json::as_array).map(|outputs| {
+            let plain = |o: &&str| o.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+            let outputs = outputs
+                .iter()
+                .map(|o| o.as_str().filter(plain).unwrap_or_default());
+            outputs.map(str::to_owned).collect()
+        });
+        let groups = read_terminal_groups(t, tabs.len());
+        (!tabs.is_empty()).then(|| TerminalSession {
+            active: number("active").map_or(0, |n| (n as usize).min(tabs.len() - 1)),
+            tabs,
+            names: names.unwrap_or_default(),
+            shells: shells.unwrap_or_default(),
+            outputs: outputs.unwrap_or_default(),
+            open: t.get("open").and_then(Json::as_bool).unwrap_or(false),
+            height: number("height").unwrap_or(0.0) as f32,
+            width: number("width").unwrap_or(0.0) as f32,
+            list_width: number("listWidth").unwrap_or(0.0) as f32,
+            maximized: t.get("maximized").and_then(Json::as_bool).unwrap_or(false),
+            other_open: t.get("otherOpen").and_then(Json::as_bool).unwrap_or(false),
+            other_maximized: t
+                .get("otherMaximized")
+                .and_then(Json::as_bool)
+                .unwrap_or(false),
+            right: t.get("right").and_then(Json::as_bool),
+            groups,
+        })
+    });
+    let folders = (s
+        .get("folders")
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten())
+    .filter_map(Json::as_str)
+    .map(PathBuf::from)
+    .collect();
+    let readonly = (s
+        .get("readOnly")
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten())
+    .filter_map(Json::as_str)
+    .map(PathBuf::from)
+    .collect();
+    Some(Session {
+        folder,
+        tabs,
+        active,
+        bookmarks,
+        outline,
+        folds,
+        terminal,
+        run: s.get("run").and_then(Json::as_str).map(str::to_owned),
+        run_folder: s.get("runFolder").and_then(Json::as_str).map(PathBuf::from),
+        python: s.get("python").and_then(Json::as_str).map(PathBuf::from),
+        folders,
+        readonly,
+        languages: read_chosen(s, "languages"),
+        encodings: read_chosen(s, "encodings"),
+        readonly_all: s.get("readOnlyAll").and_then(Json::as_bool) == Some(true),
+        name: s.get("name").and_then(Json::as_str).map(str::to_owned),
+        project: s.get("project").and_then(Json::as_str).map(PathBuf::from),
+        sidebar_hidden: (s.get("sidebarHidden").and_then(Json::as_bool)).unwrap_or(false),
+        window: (s.get("window").and_then(Json::as_object)).and_then(window_frame),
+        panes: s.get("panes").and_then(read_panes),
+        repositories: read_repositories(s),
+        aux: read_aux(s),
+    })
+}
+
+/// 读出现场中的一个标签：已保存的文件写成路径字符串，未保存过的新文件写成
+/// `{"untitled": 备份文件名}`。
+fn read_tab(value: &Json) -> Option<Tab> {
+    if let Some(path) = value.as_str() {
+        return (!path.is_empty()).then(|| Tab::File(PathBuf::from(path)));
+    }
+    let name = value.as_object()?.get("untitled")?.as_str()?;
+    (!name.is_empty()).then(|| Tab::Untitled(name.to_owned()))
 }

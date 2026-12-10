@@ -5,6 +5,7 @@ lsp-idle-name = { $server } · Not started
 lsp-status-searching = Language server · Searching…
 lsp-status-missing = Language server · Not found
 lsp-unavailable-short = Language server · Unavailable
+lsp-ready-more = { $server } +{ $count }
 lsp-starting = { $server } · Starting…
 lsp-stopping = { $server } · Stopping…
 lsp-progress = { $server } · Working…
@@ -16,7 +17,6 @@ lsp-elsewhere-short = { $server } · Another window
 
 lsp-searching = Finding a language server…
 lsp-missing = Language server not found
-lsp-local-only = Language servers support only local files
 lsp-large-file = Language servers don’t support large files
 lsp-unavailable = Language servers can’t be used with this document
 lsp-ready = { $server } · { $errors ->
@@ -59,7 +59,13 @@ lsp-command-empty = The language server command is empty
 lsp-command-relative = The language server command must be an absolute path or a program name
 lsp-command-invalid = Invalid language server command: { $error }
 lsp-command-not-found = Language server command “{ $command }” not found
+lsp-host-unavailable = Cannot query the language server’s host
 lsp-start-failed = Could not start the language server: { $error }
+lsp-fell-back = “{ $from }” could not start: { $reason }. “{ $to }” is available instead
+lsp-typescript-no-tsserver = TypeScript 7 no longer includes the tsserver.js that “typescript-language-server” needs. Install typescript 7 in the project or globally to use its own language server (“tsc --lsp --stdio”), or install typescript 5.x or 6.x
+lsp-vue-typescript-missing = Vue script features need “typescript-language-server”; install it first
+lsp-vue-typescript-7 = Vue script features need “typescript-language-server” with typescript 5.x or 6.x. TypeScript 7’s language server can’t load the Vue plugin
+lsp-vue-plugin-missing = Could not find “@vue/typescript-plugin”; reinstall “@vue/language-server”
 
 ## Command status on the settings page.
 
@@ -72,6 +78,7 @@ lsp-server-detail = { $path } · { $detail }
 lsp-format-failed = The language server could not format this text
 lsp-no-actions = No code actions available at this position
 lsp-quick-fix = Quick Fix
+lsp-diagnostic-copied = Copied the diagnostic
 lsp-actions-refactor = Refactor
 lsp-actions-other = Other
 lsp-rename-hint = { common-key-enter } Rename · Esc Cancel

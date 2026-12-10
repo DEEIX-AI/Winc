@@ -53,9 +53,15 @@ impl App {
         }
         self.lsp.completion.doc.due = None;
         let (serial, index) = self.lsp.completion.doc.watched?;
-        let item = self.lsp.completion.list.as_ref()?.items.get(index)?.clone();
-        let feature = Feature::CompletionDoc { serial, index };
-        if !self.request_lsp(feature, |_, _| Some(Request::Resolve(Box::new(item)))) {
+        let list = self.lsp.completion.list.as_ref()?;
+        let (key, from) = list.sources.get(index)?.clone();
+        // 只取说明，范围按服务器自己的编码发回；无法换算时同样请求，说明不依赖范围。
+        let item = list.items.get(index)?.clone();
+        let item = converted(item.clone(), &list.text, list.encoding, from).unwrap_or(item);
+        let (doc, feature) = (list.cursor.doc, Feature::CompletionDoc { serial, index });
+        let make =
+            move |_: &Document, _: &Capabilities| Some(Request::Resolve(Box::new(item.clone())));
+        if !self.request_lsp_to(doc, key, feature, make) {
             self.lsp_completion_doc_result(serial, index, None);
         }
         None
@@ -144,12 +150,7 @@ impl App {
             .get(index)
             .is_some_and(|item| item.documentation.is_none() && item.resolvable())
             && !list.resolved.get(index).copied().unwrap_or(true);
-        pending
-            && self.lsp_caps().is_some_and(|caps| {
-                caps.completion
-                    .as_ref()
-                    .is_some_and(|options| options.resolve)
-            })
+        pending && (list.sources.get(index)).is_some_and(|(key, _)| self.lsp_server_resolves(key))
     }
 
     /// 以第 `index` 项的签名和文档替换卡片内容。

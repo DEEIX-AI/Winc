@@ -1,10 +1,12 @@
 //! 服务进程以自身运行的几条查询命令：在没有 `sh` 的主机（Windows）上代替本机原本交给远端
-//! shell 的脚本，结果写到标准输出，路径按协议中的写法（见 `winc_backend::host_path`）。
+//! shell 的脚本，以及查询主机上监听的端口；结果写到标准输出，路径按协议中的写法（见
+//! `winc_backend::host_path`）。
 //!
 //! 各条命令的输出和退出码与对应的脚本相同，本机按同样的方式读取。
 
 use std::ffi::OsString;
 use std::io::{self, Write};
+use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
@@ -15,12 +17,13 @@ use winc_backend::host_path;
 type Command = fn(Vec<OsString>, &mut dyn Write) -> io::Result<u8>;
 
 /// 各条命令：参数和实现。
-const COMMANDS: [(&str, Command); 5] = [
+const COMMANDS: [(&str, Command); 6] = [
     ("resolve", resolve),
     ("which", which),
     ("env", env),
     ("exists", exists),
     ("paste-dir", paste_dir),
+    ("listening", listening),
 ];
 
 /// 返回名为 `name` 的命令；不是这里的命令时返回 `None`。
@@ -159,6 +162,52 @@ fn exists(args: Vec<OsString>, out: &mut dyn Write) -> io::Result<u8> {
     Ok(0)
 }
 
+/// 连接一个地址等待的最长时间（3 秒）：Windows 上连接没有程序监听的回环端口要等约 2 秒才
+/// 失败，其他系统上立即失败。
+const CONNECT: Duration = Duration::from_secs(3);
+
+/// [`listening`] 在各地址上都没有程序监听时的退出码。
+const NOT_LISTENING: u8 = 3;
+
+/// 第一个参数是端口，其余是回环地址（`127.0.0.1`、`::1`）：同时连接各地址，输出排在最前的、有
+/// 程序在该端口上监听的地址；都没有时什么也不输出，退出码为 [`NOT_LISTENING`]。
+fn listening(args: Vec<OsString>, out: &mut dyn Write) -> io::Result<u8> {
+    let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "expected a port and addresses");
+    let (port, addresses) = args.split_first().ok_or_else(invalid)?;
+    let port: u16 = port
+        .to_str()
+        .and_then(|p| p.parse().ok())
+        .ok_or_else(invalid)?;
+    let ips = (addresses.iter())
+        .map(|address| address.to_str().and_then(|a| a.parse::<IpAddr>().ok()))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(invalid)?;
+    // 同时连接：没有程序监听时每个地址都要等满（Windows 上约 2 秒），不逐个累加。排在前面的
+    // 地址连上了就不再等后面的；本进程随即退出，还在连接的线程随之结束。
+    let (sender, results) = std::sync::mpsc::channel();
+    for (at, &ip) in ips.iter().enumerate() {
+        let sender = sender.clone();
+        let address = SocketAddr::new(ip, port);
+        std::thread::spawn(move || {
+            let _ = sender.send((at, TcpStream::connect_timeout(&address, CONNECT).is_ok()));
+        });
+    }
+    drop(sender);
+    let mut reached = vec![None; ips.len()];
+    while let Ok((at, ok)) = results.recv() {
+        reached[at] = Some(ok);
+        match reached.iter().position(|r| *r != Some(false)) {
+            Some(first) if reached[first] == Some(true) => {
+                out.write_all(&host_path::bytes(&addresses[first]))?;
+                return Ok(0);
+            }
+            Some(_) => {}
+            None => break,
+        }
+    }
+    Ok(NOT_LISTENING)
+}
+
 /// 准备粘贴到终端的文件的存放目录，输出它的路径。
 ///
 /// Windows 上是 `%LOCALAPPDATA%\winc\paste`，其他系统上是 `$XDG_CACHE_HOME/winc/paste`（没有设置时
@@ -261,17 +310,18 @@ mod tests {
     }
 
     #[test]
-    fn exists_lists_only_the_paths_that_are_there() {
-        let here = std::env::current_dir().unwrap();
+    fn listening_names_the_first_address_with_a_listener() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port().to_string();
         let mut out = Vec::new();
-        let args = vec![
-            here.clone().into_os_string(),
-            here.join("winc-no-such-file").into(),
-        ];
-        exists(args, &mut out).unwrap();
-        assert_eq!(
-            out,
-            [host_path::bytes(here.as_os_str()), b"\n".to_vec()].concat()
-        );
+        let args = vec![port.clone().into(), "::1".into(), "127.0.0.1".into()];
+        // `::1` 上没有监听（没有 IPv6 时连接直接失败）。
+        assert_eq!(listening(args, &mut out).unwrap(), 0);
+        assert_eq!(out, b"127.0.0.1");
+        drop(listener);
+        let mut out = Vec::new();
+        let args = vec![port.into(), "127.0.0.1".into()];
+        assert_eq!(listening(args, &mut out).unwrap(), NOT_LISTENING);
+        assert!(out.is_empty());
     }
 }

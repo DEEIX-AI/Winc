@@ -35,14 +35,6 @@ impl Winc {
         self.settle()
     }
 
-    /// 测试用：返回打开 `targets` 的窗口，语义见 `window_for`。
-    pub(crate) fn window_for_test(
-        &mut self,
-        targets: &[Target],
-    ) -> Result<WindowKey, Option<PathBuf>> {
-        self.window_for(targets)
-    }
-
     /// 测试用：记下其他窗口开着的目录。
     pub(crate) fn remember_windows_for_test(&mut self) {
         self.remember_windows();

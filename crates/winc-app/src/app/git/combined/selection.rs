@@ -18,6 +18,44 @@ impl CombinedTab {
 }
 
 impl App {
+    /// 鼠标在 `(x, y)` 下面的那一段成为当前段（见 [`Self::combined_pointer_section`]），之后
+    /// 按键、编辑的命令交给它。不在某一段的差异正文上时不变。
+    pub(in crate::app) fn select_combined_section_at(&mut self, x: f32, y: f32) {
+        let Some(i) = self.combined_pointer_section(x, y) else {
+            return;
+        };
+        if let Some(tab) = self.git.combined.as_mut() {
+            tab.select_section(i);
+        }
+    }
+
+    /// 正在按着鼠标拖选的合并差异段：所在的区域、差异，以及整页还能否上下滚动。
+    pub(in crate::app) fn combined_drag_diff_view(&self) -> Option<crate::app::diff::DragView<'_>> {
+        if !self.combined_active() {
+            return None;
+        }
+        let tab = self.combined_tab()?;
+        let i = tab.pressed?;
+        let (area, pos, _) = self.combined_section_frame(i)?;
+        let Body::Ready(view) = &tab.sections.get(i)?.body else {
+            return None;
+        };
+        let page_scroll = self.combined_scroll();
+        let page_max = self.max_scroll_line();
+        let section_max = crate::layout::editor_max_scroll(
+            view.scroll_rows(),
+            (area.h - crate::app::diff::diff_top(view)).max(0.0),
+            self.fonts.line_height,
+        );
+        Some(crate::app::diff::DragView {
+            area,
+            view,
+            up: pos > 0.0 && page_scroll > 0.0,
+            down: pos < section_max && page_scroll < page_max,
+            scroll_x: self.editor.active()?.scroll_x,
+        })
+    }
+
     /// 指定标签里选中的文件。打开其他标签或滚动视口不会更改这个选区。
     pub(in crate::app) fn combined_current_path(&self, document: DocumentId) -> Option<&Path> {
         let tab = self.combined_tab().filter(|tab| tab.doc == document)?;

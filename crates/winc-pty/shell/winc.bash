@@ -135,7 +135,7 @@ if [[ -z $_winc_hooked ]]; then
       fi
     fi
     _winc_urlencode "$PWD"
-    builtin printf '\e]7;file://%s%s\a\e]133;A;signed=1\a' "$HOSTNAME" "$_winc_reply"
+    builtin printf '\e]7;file://%s%s\a\e]133;A;redraw=last;signed=1\a' "$HOSTNAME" "$_winc_reply"
     case $PS1 in
       *'\[\e]133;B\a\]'*) ;;
       *) PS1=$PS1'\[\e]133;B\a\]' ;;

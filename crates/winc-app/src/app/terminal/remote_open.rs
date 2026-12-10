@@ -1,4 +1,5 @@
-//! SSH 终端中 `winc` 命令发出的打开请求：在请求来源终端所连的主机上打开目录或文件。
+//! SSH 终端中 `winc` 命令发出的打开请求：在请求来源终端所连的主机上打开目录或文件；以及
+//! 终端所连的主机。
 //!
 //! 请求由集成脚本经 OSC 777 发出，辅助进程核对会话随机数和路径后转为 [`Event::Open`]。
 
@@ -6,6 +7,16 @@ use super::*;
 use crate::app::NoticeKind;
 
 impl App {
+    /// 终端 `id`（可以是拆分出的）启动时连接的 SSH 主机；本机、WSL 的终端为 `None`。
+    ///
+    /// 取来源终端的连接，不取活动终端或工作区：两者可能在另一台主机上。
+    pub(super) fn terminal_remote_target(&self, id: u16) -> Option<winc_backend::Target> {
+        (self.terminal.all_tabs())
+            .flat_map(TermTab::panes)
+            .find(|pane| pane.id == id)
+            .and_then(|pane| pane.remote_target.clone())
+    }
+
     /// 在终端 `id` 所连的主机上打开 `path`：目录按窗口设置打开，文件在本窗口打开并转到
     /// `line` 行 `col` 列（从 1 起，0 表示未指定）。
     ///
@@ -18,12 +29,7 @@ impl App {
         line: u64,
         col: u64,
     ) {
-        // 主机取自来源终端启动时的连接，不取活动终端或工作区：两者可能在另一台主机上。
-        let Some(target) = (self.terminal.all_tabs())
-            .flat_map(TermTab::panes)
-            .find(|pane| pane.id == id)
-            .and_then(|pane| pane.remote_target.clone())
-        else {
+        let Some(target) = self.terminal_remote_target(id) else {
             return;
         };
         // 辅助进程已校验路径；主程序仍逐项核对，不依赖对端的实现。

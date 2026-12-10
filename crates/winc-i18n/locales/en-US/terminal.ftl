@@ -4,8 +4,6 @@ terminal-dock-bottom = Dock to bottom
 terminal-dock-right = Dock to right
 terminal-maximize-panel = Maximize panel
 terminal-restore-panel = Restore panel
-terminal-hide-panel = Hide terminal panel
-terminal-show-panel = Show terminal panel
 terminal-move-to-editor = Move terminal to editor area
 terminal-move-to-panel = Move terminal to panel
 terminal-tab-default-name = Terminal
@@ -36,7 +34,9 @@ terminal-quoted-command = “{ $command }”
 terminal-command-failed = { $name } failed with exit code { $code } ({ $duration })
 terminal-command-finished = { $name } finished ({ $duration })
 terminal-command-copied = Command copied
+terminal-output-restored = Output from the previous session
 terminal-no-failed-commands = No failed commands
+terminal-run-failed-diagnostic = Command failed: { $command }
 terminal-no-error-location = No file locations found in the last failed command’s output
 terminal-error-position = Error { $index }/{ $total }: { common-key-enter } Open
 terminal-folded-lines-unit = { $count ->
@@ -45,7 +45,15 @@ terminal-folded-lines-unit = { $count ->
     }
 terminal-selection-copied = Selection copied
 terminal-link-open-failed = Couldn’t open link: { $error }
+terminal-port-forwarded = Port { $remote } on { $host } is forwarded to local port { $local }
+terminal-port-forward-failed = Couldn’t forward port { $remote } on { $host }: { $error }
+terminal-port-not-listening = Nothing is listening on port { $remote } on { $host }
 terminal-notification = { $title }: { $body }
+terminal-status-permission = Needs approval
+terminal-status-question = Needs an answer
+terminal-status-auth = Needs sign-in
+terminal-status-blocked = Needs attention
+terminal-status-error = Failed
 
 ## Find
 
@@ -124,9 +132,9 @@ terminal-python-auto-detail = The project’s virtual environment, uv or Poetry;
 terminal-python-chosen = Python interpreter: { $name }
 terminal-python-remote = Selecting a Python interpreter isn’t supported for remote folders
 terminal-run-config-problem = Run configurations (.winc/run.json): { $problem }
+terminal-run-config-problem-in = Run configurations in “{ $folder }” (.winc/run.json): { $problem }
 terminal-run-create-failed = Couldn’t create run configurations: { $error }
 terminal-run-add = Add Run Configuration
-terminal-run-remote = Folders on a remote host have no run configurations
 terminal-run-stopped = Stopped
 terminal-run-finished = Completed
 terminal-run-failed = “{ $name }” failed (exit code { $code })
@@ -136,3 +144,4 @@ terminal-split-group = { $count ->
     [one] { $count } terminal
    *[other] { $count } terminals
 }
+terminal-git-editor-new-only = Open terminals keep their previous git editor

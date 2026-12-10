@@ -1,0 +1,82 @@
+# 仓颉
+language cangjie
+name Cangjie
+extensions cj
+comment line "//"
+comment block "/*" "*/" nested
+
+keywords keyword
+  abstract as break case catch class const continue do else enum extend finally for foreign func
+  if import in init interface internal is let macro main match mut open operator override package
+  private prop protected public quote redef return sealed spawn static struct synchronized throw
+  try type unsafe var where while
+keywords builtin
+  true false this super This Bool Rune Unit Nothing Int8 Int16 Int32 Int64 IntNative UInt8 UInt16
+  UInt32 UInt64 UIntNative Float16 Float32 Float64 String Array VArray
+role word capitalized -> type
+role word before ( -> function
+role word after func macro -> function
+
+mode code
+  @spaces
+  /\/\*/   comment push block-comment
+  /\/\/.*/   comment
+  /#+"/   string push raw delim "\"" "\"$"
+  /#+'/   string push raw delim "'" "'$"
+  /"""/   string push triple-double
+  /'''/   string push triple-single
+  /r'(?:\\u\{[0-9a-fA-F]+\}|\\.|[^'\\\x80-\xff]|[\xc0-\xff][\x80-\xbf]+)'/   string
+  /r"(?:\\u\{[0-9a-fA-F]+\}|\\.|[^"\\\x80-\xff]|[\xc0-\xff][\x80-\xbf]+)"/   string
+  /b'(?:\\u\{[0-9a-fA-F]+\}|\\.|[^'\\\x80-\xff])'/   string
+  /b"(?:\\.|[^"\\])*"/   string
+  /"/   string push double
+  /'/   string push single
+  /@!?[A-Za-z_\xc0-\xff][A-Za-z0-9_.\x80-\xff]*/   decorator
+  /0[xX][0-9a-fA-F_]+(?:\.[0-9a-fA-F_]*)?(?:[pP][+-]?[0-9_]+)?(?:[iu](?:8|16|32|64))?/   number
+  /0[bB][01_]+(?:[iu](?:8|16|32|64))?/   number
+  /0[oO][0-7_]+(?:[iu](?:8|16|32|64))?/   number
+  /[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9_]+)?(?:[iu](?:8|16|32|64)|f(?:16|32|64))?/   number
+  /`[A-Za-z_\xc0-\xff][A-Za-z0-9_\x80-\xff]*`/   text
+  /[A-Za-z_\xc0-\xff][A-Za-z0-9_\x80-\xff]*/   word
+
+mode block-comment kind comment
+  /\/\*/   comment push block-comment
+  /\*\//   comment pop
+  /[^*\/]+/   comment
+
+mode raw kind string until-delim
+
+mode double kind string eol-pop
+  /\$\{/   interpolation push interpolation
+  /\\(?:u\{[0-9a-fA-F]+\}|.|$)/   escape
+  /"/   string pop
+  /[^"\\$]+/   string
+
+mode single kind string eol-pop
+  /\$\{/   interpolation push interpolation
+  /\\(?:u\{[0-9a-fA-F]+\}|.|$)/   escape
+  /'/   string pop
+  /[^'\\$]+/   string
+
+mode triple-double kind string
+  /\$\{/   interpolation push interpolation
+  /\\(?:u\{[0-9a-fA-F]+\}|.|$)/   escape
+  /"""/   string pop
+  /[^"\\$]+/   string
+
+mode triple-single kind string
+  /\$\{/   interpolation push interpolation
+  /\\(?:u\{[0-9a-fA-F]+\}|.|$)/   escape
+  /'''/   string pop
+  /[^'\\$]+/   string
+
+mode interpolation base code
+  /\{/   text push interpolation-group
+  /\}/   interpolation pop
+
+mode interpolation-group base code
+  /\{/   text push interpolation-group
+  /\}/   text pop
+
+fragment spaces
+  /[ \t]+/   skip

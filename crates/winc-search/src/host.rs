@@ -288,12 +288,21 @@ pub fn read_record(input: &mut impl Read) -> io::Result<Option<Record>> {
             // 每处至少占 44 字节，数量不会超过剩下的字节数。
             let mut matches = Vec::with_capacity((count as usize).min(input.0.len() / 44));
             for _ in 0..count {
-                matches.push(LineMatch {
+                let m = LineMatch {
                     line: input.usize()?,
                     cols: input.range()?,
                     preview: input.text()?,
                     highlight: input.range()?,
-                });
+                };
+                // 界面按这个范围切分预览，范围必须落在字符边界上。
+                let h = &m.highlight;
+                if h.start > h.end
+                    || !m.preview.is_char_boundary(h.start)
+                    || !m.preview.is_char_boundary(h.end)
+                {
+                    return Err(invalid());
+                }
+                matches.push(m);
             }
             Record::File {
                 path,

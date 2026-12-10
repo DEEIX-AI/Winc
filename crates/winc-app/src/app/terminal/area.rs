@@ -137,7 +137,7 @@ impl App {
             && (self.terminal.editor_document())
                 .is_some_and(|id| self.editor.active().is_none_or(|doc| doc.id != id))
         {
-            self.focus = Focus::Editor;
+            self.set_focus(Focus::Editor);
             self.leave_editor_terminal();
         }
         self.sync_terminal_editor_visibility();
@@ -168,7 +168,7 @@ impl App {
         if !self.bind_editor_terminal() {
             return false;
         }
-        self.focus = Focus::Terminal;
+        self.set_focus(Focus::Terminal);
         self.terminal_activated();
         true
     }
@@ -208,16 +208,20 @@ impl App {
         }
     }
 
-    /// 保证有停靠栏，返回上一次使用的栏；只有编辑器终端时新加一个空的面板栏。
+    /// 保证默认面板有停靠栏，返回上一次使用的栏；只有编辑器终端时新加一个空的面板栏。
     pub(in crate::app) fn ensure_terminal_panel_group(&mut self) -> usize {
+        self.ensure_terminal_dock_group(Dock::Primary)
+    }
+
+    /// 保证面板 `dock` 有停靠栏，返回其中上一次使用的栏；没有时新加一个空栏。
+    pub(in crate::app) fn ensure_terminal_dock_group(&mut self, dock: Dock) -> usize {
         let t = &mut self.terminal;
-        let at = t.last_dock_group(Dock::Primary);
-        if let Some(at) = at {
+        if let Some(at) = t.last_dock_group(dock) {
             return at;
         }
-        let at = t.groups.len();
-        t.groups.push(TermGroup::empty(1.0));
-        t.panel_at = at;
+        // 还没有分栏时现有的标签属于隐含的第一栏，新栏加在它后面。
+        let at = t.groups.len().max(1);
+        t.insert_group(at, dock);
         at
     }
 
@@ -376,7 +380,7 @@ impl App {
         self.reveal_terminal_dock(dock);
         self.set_dock_open(dock, true);
         self.terminal.drag_opened = false;
-        self.focus = Focus::Terminal;
+        self.set_focus(Focus::Terminal);
         self.terminal_activated();
         self.relayout();
         self.remember_session();
@@ -398,18 +402,19 @@ impl App {
         };
         self.terminal.cancel_group_wants(at);
         let ids = self.with_terminal_group(at, |app| {
-            let ids: Vec<u16> = app
-                .terminal
-                .tabs
-                .iter()
-                .flat_map(TermTab::panes)
-                .map(|tab| tab.id)
+            let all: Vec<(u16, bool)> = (app.terminal.tabs.iter().flat_map(TermTab::panes))
+                .map(|tab| (tab.id, tab.output.is_some()))
                 .collect();
             if let Some(client) = &app.terminal.client {
-                for &tab in &ids {
+                for &(tab, saved) in &all {
+                    // 用户关掉的终端以后不再恢复，保存的输出一并删掉。
+                    if saved {
+                        client.send(&ToHelper::Record { tab, save: false });
+                    }
                     client.send(&ToHelper::Close { tab });
                 }
             }
+            let ids: Vec<u16> = all.into_iter().map(|(id, _)| id).collect();
             app.terminal.tabs.clear();
             ids
         });

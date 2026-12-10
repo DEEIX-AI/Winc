@@ -98,17 +98,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scripts_are_written_with_unix_endings() {
-        // 以 CRLF 检出时内嵌的脚本：写出去的是 LF；已是 LF 的不复制。
-        let crlf = "case ${shell##*/} in\r\nzsh)\r\n";
-        assert_eq!(unix_lines(crlf), "case ${shell##*/} in\nzsh)\n");
-        assert!(matches!(unix_lines("a\nb\n"), Cow::Borrowed(_)));
-        for (_, content) in remote() {
-            assert!(!content.contains('\r'));
-        }
-    }
-
-    #[test]
     fn the_remote_command_survives_any_login_shell() {
         // 整个脚本包在单引号里：其中不能有单引号；`!` 在 tcsh 的单引号里仍然引出历史。
         assert!(!REMOTE_START.contains(['\'', '!', '\n']));

@@ -97,6 +97,11 @@ pub(in crate::view) fn draw_combined(app: &mut App, frame: &mut Frame<'_>, index
 
     draw_toolbar(app, frame, parts.toolbar, &mut hits);
     draw_combined_scrollbar(app, frame, index, parts.body, &starts);
+    if let Some(bars) = app.combined_hscroll() {
+        let doc = &app.editor.documents[index];
+        let (owner, scroll_x) = (doc.id.0, doc.scroll_x);
+        super::draw_diff_hscroll(app, frame, &bars, owner, scroll_x);
+    }
     // 段头上的按钮叠在差异上面：先列出的先命中。
     hits.reverse();
     app.hits.combined = hits;

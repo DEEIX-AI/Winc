@@ -23,6 +23,10 @@ pub(super) mod kind {
     pub const THEME: u8 = 8;
     /// 结束程序，保留终端。
     pub const STOP: u8 = 9;
+    /// 保存或删掉最近的输出。
+    pub const RECORD: u8 = 10;
+    /// 取一段输出。
+    pub const OUTPUT: u8 = 11;
 
     /// 握手，辅助进程启动后的第一条消息。
     pub const HELLO: u8 = 64;
@@ -62,6 +66,8 @@ impl Message for ToHelper {
                 size,
                 integration,
                 banner,
+                replay,
+                record,
             } => {
                 w.u8(kind::SPAWN);
                 w.u16(*tab);
@@ -83,6 +89,9 @@ impl Message for ToHelper {
                 w.bool(integration.is_some());
                 w.bytes(integration.as_deref().unwrap_or_default());
                 w.bytes(banner);
+                w.bytes(replay);
+                w.bool(record.is_some());
+                w.bytes(record.as_deref().unwrap_or_default());
             }
             ToHelper::Input { tab, bytes, rest } => {
                 w.u8(kind::INPUT);
@@ -111,9 +120,26 @@ impl Message for ToHelper {
                 w.u64(*start);
                 w.u64(*end);
             }
+            ToHelper::Output {
+                tab,
+                id,
+                start,
+                end,
+            } => {
+                w.u8(kind::OUTPUT);
+                w.u16(*tab);
+                w.u32(*id);
+                w.u64(*start);
+                w.u64(*end);
+            }
             ToHelper::Clear { tab } => {
                 w.u8(kind::CLEAR);
                 w.u16(*tab);
+            }
+            ToHelper::Record { tab, save } => {
+                w.u8(kind::RECORD);
+                w.u16(*tab);
+                w.bool(*save);
             }
             ToHelper::Close { tab } => {
                 w.u8(kind::CLOSE);
@@ -167,6 +193,12 @@ impl Message for ToHelper {
                         has.then_some(dir)
                     },
                     banner: r.bytes()?.to_vec(),
+                    replay: r.bytes()?.to_vec(),
+                    record: {
+                        let has = r.bool()?;
+                        let path = r.bytes()?.to_vec();
+                        has.then_some(path)
+                    },
                 }
             }
             kind::INPUT => ToHelper::Input {
@@ -185,7 +217,17 @@ impl Message for ToHelper {
                 start: r.u64()?,
                 end: r.u64()?,
             },
+            kind::OUTPUT => ToHelper::Output {
+                tab: r.u16()?,
+                id: r.u32()?,
+                start: r.u64()?,
+                end: r.u64()?,
+            },
             kind::CLEAR => ToHelper::Clear { tab: r.u16()? },
+            kind::RECORD => ToHelper::Record {
+                tab: r.u16()?,
+                save: r.bool()?,
+            },
             kind::CLOSE => ToHelper::Close { tab: r.u16()? },
             kind::STOP => ToHelper::Stop { tab: r.u16()? },
             kind::THEME => {

@@ -285,15 +285,9 @@ impl Git {
         if has_head {
             return self.numstat(root, &["-M", "HEAD"], paths, cancel);
         }
-        let mut command = self.command(root);
-        command.args(["hash-object", "-t", "tree", "--stdin"]);
-        let Ok(stdout) = self.run(&mut command, SHOW_TIMEOUT, cancel) else {
+        let Ok(empty) = self.empty_tree(root, cancel) else {
             return HashMap::new();
         };
-        let empty = String::from_utf8_lossy(&stdout).trim().to_owned();
-        if empty.is_empty() {
-            return HashMap::new();
-        }
         self.numstat(root, &["-M", empty.as_str()], paths, cancel)
     }
 }

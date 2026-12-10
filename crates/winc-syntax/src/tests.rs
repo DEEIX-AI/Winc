@@ -1,116 +1,175 @@
-//! [`Highlighter`] 的测试：行首状态的推算与失效、回看行数的限制、超长行的截断，
-//! 以及冷扫描的性能测量（默认忽略）。
+//! 文档高亮的失效、回看范围与嵌入区域。
 
 use ropey::Rope;
+use winc_core::text::MAX_LINE_BYTES;
 
 use super::*;
 
+mod repairs;
+pub(crate) mod snapshots;
+
 #[test]
-fn state_advances_within_budget_and_invalidates() {
-    let text = Rope::from_str("a = 1\n\"\"\"doc\nstill doc\n\"\"\"\nb = 2\n");
-    let mut highlighter = Highlighter::new(detect("a.py"));
-
-    assert_eq!(highlighter.state_at(&text, 3, 1), None);
-    assert!(
-        highlighter
-            .state_at(&text, 3, 10)
-            .is_some_and(LineState::is_quoted)
-    );
-    assert_eq!(highlighter.state_at(&text, 4, 10), Some(LineState::Normal));
-
+fn limn_cache_matches_fresh_scan_after_edits() {
+    let language = detect("a.rs");
+    let mut source = Rope::from_str("fn main() {\r\n\tlet 名字 = 1;\r\n\tlet y = 2;\r\n}\r\n");
+    let mut highlighter = Highlighter::new(language);
+    let check = |source: &Rope, highlighter: &mut Highlighter| {
+        let fresh = highlight_block(highlighter.language(), &source.to_string());
+        highlighter.prepare(source, source.len_lines() - 1);
+        let mut tokens = Vec::new();
+        for (line, expected) in fresh.iter().enumerate() {
+            assert!(highlighter.known_tokens(line, &mut tokens));
+            assert_eq!(&tokens, expected, "第 {line} 行");
+        }
+    };
+    check(&source, &mut highlighter);
+    let open = source.line_to_char(1) + 1;
+    source.insert(open, "/* ");
     highlighter.invalidate_from(1);
-    assert_eq!(highlighter.states.len(), 2);
-    assert_eq!(
-        highlighter.state_at(&text, 99, 100),
-        Some(LineState::Normal)
-    );
-}
-
-/// Astro 从文件第一行开始识别 frontmatter，关闭后的模板行恢复普通状态。
-#[test]
-fn astro_frontmatter_states() {
-    let text = Rope::from_str("---\nconst a = 1;\n---\n<p>{a}</p>\n");
-    let mut highlighter = Highlighter::new(detect("a.astro"));
-
-    assert_eq!(highlighter.known_state(0), Some(LineState::Start));
-    for line in [1, 2] {
-        let state = highlighter.state_at(&text, line, 10);
-        let language = state.and_then(|s| s.embedded_language()).map(|l| l.id);
-        assert_eq!(language, Some("typescript"), "line {line}");
-    }
-    assert_eq!(highlighter.state_at(&text, 3, 10), Some(LineState::Normal));
-}
-
-#[test]
-fn state_near_uses_only_nearby_lines() {
-    let text = Rope::from_str("x = 1\n\"\"\"doc\nstill doc\nmore\n\"\"\"\n");
-    let mut highlighter = Highlighter::new(detect("a.py"));
-
-    assert!(highlighter.state_near(&text, 3, 10).is_quoted());
-    assert_eq!(highlighter.states.len(), 1);
-    // 已推算的一段继续使用：只多推算一行，结果与从更早处重新推算相同。
-    assert_eq!(highlighter.near_from, 0);
-    assert!(highlighter.state_near(&text, 4, 1).is_quoted());
-    assert_eq!((highlighter.near_from, highlighter.near.len()), (0, 5));
-    // 编辑后从修改所在行起失效，`near` 只保留到该行。
+    check(&source, &mut highlighter);
+    assert_eq!(highlighter.known_quoted(2), Some(true));
+    let close = source.line_to_char(2) + 1;
+    source.insert(close, "*/ ");
     highlighter.invalidate_from(2);
-    assert_eq!(highlighter.near.len(), 3);
+    check(&source, &mut highlighter);
+    assert_eq!(highlighter.known_quoted(2), Some(true));
+    assert_eq!(highlighter.known_quoted(3), Some(false));
+    assert!(
+        highlight_block(language, &source.to_string())[2].contains(&Token {
+            start: 4,
+            end: 7,
+            kind: TokenKind::Keyword,
+        })
+    );
 
-    // 回看的行数不够，看不到文档字符串的开头，按普通内容处理。
-    let mut highlighter = Highlighter::new(detect("a.py"));
-    assert_eq!(highlighter.state_near(&text, 3, 1), LineState::Normal);
+    for (path, prefix, closing) in [
+        ("a.rb", "%w#first\nsecond\nthird\n", "#\n"),
+        ("a.ex", "~s|first\\\nsecond\\\nthird\\\n", "|\nvalue = 1\n"),
+        (
+            "a.rs",
+            "let value = build::</*\nfirst\nsecond\n",
+            "*/Type>();\n",
+        ),
+        (
+            "a.js",
+            "const func = (\n  first,\n  second\n",
+            ") => first;\n",
+        ),
+    ] {
+        let language = detect(path);
+        let prefix = match path {
+            "a.rb" => format!("{prefix}{}", "more\n".repeat(300)),
+            "a.ex" => format!("{prefix}{}", "more\\\n".repeat(300)),
+            _ => prefix.to_owned(),
+        };
+        let mut source = Rope::from_str(&prefix);
+        let mut highlighter = Highlighter::new(language);
+        let mut before = Vec::new();
+        highlighter.tokens(&source, 0, &mut before);
+        let line = source.len_lines() - 1;
+        source.insert(source.len_chars(), closing);
+        highlighter.invalidate_from(line);
+        let expected = highlight_block(language, &source.to_string());
+        if path == "a.ex" {
+            assert_eq!(before, expected[0]);
+            assert!(
+                expected[line + 1]
+                    .iter()
+                    .any(|token| token.kind == TokenKind::Number)
+            );
+        } else {
+            assert_ne!(before, expected[0], "{path}");
+        }
+        check(&source, &mut highlighter);
+    }
 }
 
 #[test]
-fn scan_sees_only_line_prefix() {
-    // 文档字符串开头恰好落在前 `MAX_LINE_CHARS` 个字符之内与之外，各测一组。
-    let inside = format!("{}\"\"\"", "a".repeat(MAX_LINE_CHARS - 3));
-    let outside = format!("{}\"\"\"", "a".repeat(MAX_LINE_CHARS));
-    let mut highlighter = Highlighter::new(detect("a.py"));
-
-    let text = Rope::from_str(&format!("{inside}\nx\n"));
-    assert!(
-        highlighter
-            .state_at(&text, 1, 10)
-            .is_some_and(LineState::is_quoted)
-    );
-    assert!(highlighter.state_near(&text, 1, 10).is_quoted());
-
-    highlighter.invalidate_from(0);
-    let text = Rope::from_str(&format!("{outside}\nx\n"));
-    assert_eq!(highlighter.state_at(&text, 1, 10), Some(LineState::Normal));
-    assert_eq!(highlighter.state_near(&text, 1, 10), LineState::Normal);
-
-    // 超长的行在文档字符串中间截断：原样返回进入该行时的状态，后续行不会全按字符串着色。
-    highlighter.invalidate_from(0);
-    let cut = format!("\"\"\"{}\"\"\"", "a".repeat(MAX_LINE_CHARS));
-    let text = Rope::from_str(&format!("{cut}\nx\n"));
-    assert_eq!(highlighter.state_at(&text, 1, 10), Some(LineState::Normal));
-    assert_eq!(highlighter.state_near(&text, 1, 10), LineState::Normal);
-}
-
-mod measure {
-    use ropey::Rope;
-
-    use super::*;
-
-    /// 测量从头推算 5 万行文件全部行首状态所需的时间。
-    ///
-    /// 运行方式为 `cargo test --release -p winc-syntax measure_cold_scan -- --ignored`。
-    #[test]
-    #[ignore]
-    fn measure_cold_scan() {
-        let text: String = (0..50_000)
-            .map(|i| format!("    let value_{i} = compute(value_{i}, \"text {i}\"); // note {i}\n"))
-            .collect();
-        let rope = Rope::from_str(&text);
-        let language = detect("a.rs");
-
-        for _ in 0..5 {
-            let mut highlighter = Highlighter::new(language);
-            let start = std::time::Instant::now();
-            let state = highlighter.state_at(&rope, usize::MAX, usize::MAX);
-            eprintln!("5 万行：{:?}（{state:?}）", start.elapsed());
+fn resumed_scan_reuses_shifted_rows_after_a_multiline_edit() {
+    let language = detect("a.rs");
+    let mut source = Rope::from_str(&"let value = compute(1);\n".repeat(700));
+    let mut highlighter = Highlighter::new(language);
+    highlighter.prepare(&source, 700);
+    let first = 350;
+    let start = source.line_to_char(first);
+    let original = source
+        .slice(start..source.line_to_char(first + 2))
+        .to_string();
+    for (old, new, replacement) in [
+        (
+            first + 2,
+            first + 3,
+            "/* 注释\nlet hidden = 2;\n*/ let visible = 3;\n",
+        ),
+        (first + 3, first + 2, original.as_str()),
+    ] {
+        source.remove(start..source.line_to_char(old));
+        source.insert(start, replacement);
+        highlighter.invalidate_edit(&source, first, old, new);
+        highlighter.prepare(&source, new);
+        let Some(cache) = &highlighter.cache else {
+            unreachable!();
+        };
+        let repaired = cache.repaired_range().unwrap();
+        assert_eq!(repaired.end, new);
+        let expected = highlight_block(language, &source.to_string());
+        let mut tokens = Vec::new();
+        for (line, row) in expected.iter().enumerate() {
+            assert!(highlighter.known_tokens(line, &mut tokens));
+            assert_eq!(&tokens, row, "第 {line} 行");
         }
     }
+}
+
+#[test]
+fn a_long_comment_line_does_not_color_following_code() {
+    for size in [
+        MAX_LINE_CHARS + 1,
+        MAX_LINE_BYTES + 1,
+        limn_cache::EXACT_LIMIT + 1,
+    ] {
+        let input = format!("/* comment\n{}*/\nconst x = 1;\n", "x".repeat(size));
+        let source = Rope::from_str(&input);
+        let mut highlighter = Highlighter::new(detect("a.js"));
+        let mut tokens = Vec::new();
+        highlighter.tokens(&source, 2, &mut tokens);
+        assert_eq!(highlighter.known_quoted(2), Some(false), "{size}");
+        assert!(
+            tokens.iter().any(|t| t.kind == TokenKind::Keyword),
+            "{size}"
+        );
+    }
+}
+
+#[test]
+fn embedded_limn_region_carries_comments_across_lines() {
+    let text = Rope::from_str("<style>.a { /* 注\r\n\t释 */ color: red; }</style><p>\n");
+    let mut highlighter = Highlighter::new(detect("a.html"));
+    assert!(highlighter.prepare(&text, 1));
+    let mut tokens = Vec::new();
+    assert!(highlighter.known_tokens(1, &mut tokens));
+    assert!(
+        tokens.contains(&Token {
+            start: 0,
+            end: 5,
+            kind: TokenKind::Comment,
+        }),
+        "{tokens:?}"
+    );
+    assert!(tokens.iter().any(|t| t.kind == TokenKind::Property));
+    assert!(tokens.iter().any(|t| t.kind == TokenKind::Tag));
+    assert_eq!(highlighter.known_quoted(1), Some(true));
+}
+
+#[test]
+fn unterminated_structures_carry_to_the_next_line() {
+    let rust = crate::lang::by_id("rust").unwrap();
+    let text = ropey::Rope::from_str("let s = r##\"a\nb\"# still\"## + 1\nx");
+    let mut highlighter = crate::Highlighter::new(rust);
+    let mut tokens = Vec::new();
+    highlighter.tokens(&text, 1, &mut tokens);
+    assert_eq!(highlighter.known_quoted(1), Some(true));
+    assert_eq!(tokens[0].end, 12, "{tokens:?}");
+    highlighter.tokens(&text, 2, &mut tokens);
+    assert_eq!(highlighter.known_quoted(2), Some(false));
 }

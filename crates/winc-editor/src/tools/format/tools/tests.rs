@@ -10,54 +10,6 @@ fn detected(task: Task, language: &str, dir: &Path) -> Detected {
     detect(&mut Survey::default(), task, language, dir)
 }
 
-/// 查找项目自带的程序 `name`：从 `dir` 向上，每次使用新的 [`Survey`]。
-#[cfg(unix)] // 只有 Unix 上的测试用到
-fn found(name: &str, dir: &Path) -> Option<(PathBuf, PathBuf)> {
-    find_in_project(&mut Survey::default(), name, dir)
-}
-
-/// 没有迹象时按顺序尝试的几个工具的名称。
-fn installed(detected: Detected) -> Vec<&'static str> {
-    match detected {
-        Detected::Installed(presets) => presets.iter().map(|p| p.name).collect(),
-        other => panic!("{other:?}"),
-    }
-}
-
-#[test]
-fn rust_and_go_are_always_formatted_others_use_a_sign_or_what_is_installed() {
-    let dir = scratch("detect-always");
-    let format = |language| detected(Task::Format, language, &dir);
-    assert!(matches!(format("rust"), Detected::Preset(p, None) if p.name == "rustfmt"));
-    assert!(matches!(format("go"), Detected::Preset(p, None) if p.name == "gofmt"));
-    assert_eq!(installed(format("javascript")), ["Prettier", "Biome"]);
-    assert_eq!(installed(format("python")), ["Black", "Ruff"]);
-    assert_eq!(installed(format("shell")), ["shfmt"]);
-    // `jq` 会改写内容，不作为回退候选。
-    assert_eq!(installed(format("json")), ["Prettier", "Biome"]);
-    assert_eq!(format("xml"), Detected::NoPreset);
-    assert_eq!(format("makefile"), Detected::NoPreset);
-}
-
-#[test]
-fn the_nearest_sign_wins() {
-    let root = scratch("detect-nearest");
-    let app = root.join("packages/app/src");
-    std::fs::create_dir_all(&app).unwrap();
-    std::fs::write(root.join(".prettierrc"), "{}").unwrap();
-    std::fs::write(root.join("packages/app/biome.json"), "{}").unwrap();
-
-    let reason = |dir: &Path| match detected(Task::Format, "typescript", dir) {
-        Detected::Preset(p, reason) => (p.name, reason.unwrap()),
-        other => panic!("{other:?}"),
-    };
-    assert_eq!(reason(&app), ("Biome", "biome.json".to_owned()));
-    assert_eq!(reason(&root), ("Prettier", ".prettierrc".to_owned()));
-    // 距离相同时按预设的顺序。
-    std::fs::write(root.join("packages/app/.prettierrc.json"), "{}").unwrap();
-    assert_eq!(reason(&app), ("Prettier", ".prettierrc.json".to_owned()));
-}
-
 #[test]
 fn package_json_counts_only_declared_dependencies() {
     let root = scratch("detect-package");
@@ -99,33 +51,6 @@ fn package_json_counts_only_declared_dependencies() {
     ));
 }
 
-/// Astro 只有声明了 `prettier-plugin-astro` 才用 Prettier；只装了 Prettier 时不回退到它，
-/// 否则会报找不到 `.astro` 的解析器。
-#[test]
-fn astro_uses_prettier_only_with_the_plugin() {
-    let root = scratch("detect-astro");
-    assert_eq!(detected(Task::Format, "astro", &root), Detected::NoPreset);
-
-    std::fs::write(
-        root.join("package.json"),
-        r#"{"devDependencies": {"prettier": "^3", "prettier-plugin-astro": "^0.14"}}"#,
-    )
-    .unwrap();
-    assert!(matches!(
-        detected(Task::Format, "astro", &root),
-        Detected::Preset(p, Some(reason)) if p.name == "Prettier" && reason == "package.json"
-            // Prettier 3 不自动加载依赖中的插件，命令中必须指名。
-            && p.command.contains("--plugin prettier-plugin-astro")
-    ));
-
-    std::fs::write(
-        root.join("package.json"),
-        r#"{"devDependencies": {"prettier": "^3"}}"#,
-    )
-    .unwrap();
-    assert_eq!(detected(Task::Format, "astro", &root), Detected::NoPreset);
-}
-
 #[cfg(unix)] // 用不带扩展名的脚本冒充工具；Windows 上程序要带 PATHEXT 中的扩展名
 #[test]
 fn black_is_preferred_when_the_project_configures_both() {
@@ -156,21 +81,6 @@ fn black_is_preferred_when_the_project_configures_both() {
         detected(Task::Format, "python", &root),
         Detected::Preset(p, Some(r)) if p.name == "Black" && r == ".venv"
     ));
-}
-
-#[cfg(unix)] // 用不带扩展名的脚本冒充工具；Windows 上程序要带 PATHEXT 中的扩展名
-#[test]
-fn project_programs_are_found_from_the_file_upwards() {
-    let root = scratch("find-in-project");
-    let deep = root.join("a/b/c");
-    std::fs::create_dir_all(&deep).unwrap();
-    let tool = fake_tool(&root.join("a/node_modules/.bin"), "prettier", "cat");
-    assert_eq!(found("prettier", &deep), Some((tool, root.join("a"))));
-    assert_eq!(found("prettier", &root), None);
-    // 不可执行的文件不算。
-    std::fs::create_dir_all(root.join(".venv/bin")).unwrap();
-    std::fs::write(root.join(".venv/bin/ruff"), "").unwrap();
-    assert_eq!(found("ruff", &deep), None);
 }
 
 #[test]

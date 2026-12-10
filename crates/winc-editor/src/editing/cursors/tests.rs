@@ -218,6 +218,11 @@ fn column_selection_skips_short_lines_and_types_on_each_line() {
     run(&mut d, Command::Insert("-".into()));
     assert_eq!(text(&d), "a-d\na-\n\na-d");
 
+    // 框整个在行尾右侧：每行在自己的行尾放一个光标。
+    let mut d = doc("1\n22\n\n333", &[0]);
+    d.select_columns((0, 8), (3, 8), 4);
+    assert_eq!(heads(&d), [1, 4, 5, 9]);
+
     // 宽度为 0 的框：每行一个光标，向上框选时主光标在上面一行。
     let mut d = doc("ab\nab\nab", &[0]);
     d.select_columns((2, 1), (0, 1), 4);

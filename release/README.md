@@ -22,7 +22,7 @@ of releasing it again. To retry a failed build, rerun the Release workflow on th
 | `release/linux/` | `package.sh` (AppImage and deb), the glibc baseline (`baseline.*`), pinned packaging tools, desktop entry and AppRun |
 | `release/linux/arch/` | Arch package recipe, repository staging and installer template |
 | `release/windows/` | `package.ps1` (NSIS, MSI, portable zip), `sign.ps1`, `verify.ps1`, installer templates |
-| `release/common/` | Shared by all platforms: version, build config, update signing, asset staging, publication |
+| `release/common/` | Shared by all platforms: version, build config, update signing, remote servers, asset staging, publication |
 
 ## Version and source
 
@@ -85,7 +85,15 @@ version (see below). Neither needs a repository Variable.
 | Windows x86_64 | `windows-x64-setup.exe`, `windows-x64.msi`, `windows-x64-portable.zip` |
 | Windows ARM64 | `windows-arm64-setup.exe`, `windows-arm64.msi`, `windows-arm64-portable.zip` |
 
-All packages include the terminal helper. macOS containers use the same final app and retain the
+All packages include the terminal helper. They do not include the remote servers, the programs
+Winc uploads to an SSH host. The **Remote servers** jobs build them once for every host system, each
+build records their sizes and SHA-256 (`WINC_REMOTE_SERVERS`, from `release/common/servers.mjs`),
+and they become six release assets of their own, `winc-server-<version>-<system>`
+(`Linux-x86_64`, `Linux-aarch64`, `Darwin-arm64`, `Darwin-x86_64`, `Windows-x86_64`,
+`Windows-aarch64`). When a host lacks the current server, the app looks for it in its install
+location (or `WINC_SERVER_DIR`, for a distribution that packages the servers itself), then in its
+cache, and otherwise downloads that one from the update channel and checks it against the record.
+macOS containers use the same final app and retain the
 macOS 11 minimum. Linux programs are compiled in a manylinux_2_28 image (`release/linux/baseline.sh`),
 so they need glibc 2.28 or newer whatever the runner has; `verify-baseline.sh` fails the build when
 a program needs a newer one, and the deb declares the same version. Each architecture is compiled
@@ -134,8 +142,10 @@ contract between the two:
 
 The app reads `<channel URL>/appcast-<platform>.xml`, and each appcast's download URLs are
 `<channel URL>/<file name>`. To ship a version, deploy its appcasts and the files they list to that
-URL. Appcasts are signed, so winc.si must serve them unchanged. The channel URL is defined once,
-in `channelBase` in `release/common/config.mjs`.
+URL, together with its six `winc-server-<version>-<system>` files. Keep the servers of every
+released version there: an installed version downloads its own servers whenever it meets a new
+kind of host, and cannot connect to one without them. Appcasts are signed, so winc.si must serve
+them unchanged. The channel URL is defined once, in `channelBase` in `release/common/config.mjs`.
 
 The in-app release notes are not part of a channel. The app reads
 `https://winc.si/releases/notes/<language>.md` (`en.md`, `zh-cn.md`) when the user opens them;

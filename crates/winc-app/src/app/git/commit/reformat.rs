@@ -1,4 +1,5 @@
-//! 提交前格式化：开着时（提交按钮的菜单），提交前先用格式化工具整理要提交的文件，再提交。
+//! 提交前修复和格式化：开着时（提交按钮的菜单），提交前先用修复工具、再用格式化工具整理要提交的
+//! 文件，再提交。
 //!
 //! 只整理整个文件都提交的：勾选式下有取消勾选的改动、暂存视图中只暂存了一部分的文件照原样
 //! 提交，否则整理后的内容与选好的改动对不上。工具与手动格式化相同；还没有允许运行的项目工具
@@ -7,7 +8,7 @@
 
 use ropey::Rope;
 use winc_core::LineEnding;
-use winc_editor::format::{Cancel as FormatCancel, Job, Survey};
+use winc_editor::format::{Cancel as FormatCancel, Job, Survey, Task};
 use winc_editor::git::Change;
 
 use super::*;
@@ -15,10 +16,17 @@ use crate::app::NoticeKind;
 use crate::app::editor::format::CommitTool;
 
 impl App {
-    /// 提交前格式化：开着、这次还没整理过时在后台整理要提交的文件，返回 `true`，提交等整理完
-    /// 再继续（[`App::reformatted`]）。整理过一次后放行这一次提交。
+    /// 提交前修复和格式化：开着其中一项、这次还没整理过时在后台整理要提交的文件，返回 `true`，
+    /// 提交等整理完再继续（[`App::reformatted`]）。整理过一次后放行这一次提交。
     pub(super) fn reformat_first(&mut self) -> bool {
-        if std::mem::take(&mut self.git.commit.reformat_passed) || !self.state.commit_reformat {
+        let tasks = [
+            (self.state.commit_fix, Task::Fix),
+            (self.state.commit_reformat, Task::Format),
+        ]
+        .into_iter()
+        .filter_map(|(on, task)| on.then_some(task))
+        .collect::<Vec<Task>>();
+        if std::mem::take(&mut self.git.commit.reformat_passed) || tasks.is_empty() {
             return false;
         }
         let Some(status) = self.git.status.as_ref() else {
@@ -43,7 +51,7 @@ impl App {
                 .map(|e| e.path.clone())
                 .collect()
         };
-        // 其他仓库里一并提交的文件同样先格式化，记下所在的仓库：暂存区视图中格式化后要重新暂存。
+        // 其他仓库里一并提交的文件同样先整理，记下所在的仓库：暂存区视图中整理后要重新暂存。
         let root = self.git.root.clone().unwrap_or_default();
         let mut targets: Vec<(PathBuf, PathBuf)> =
             paths.into_iter().map(|p| (p, root.clone())).collect();
@@ -62,11 +70,15 @@ impl App {
             }
         }
         let project = self.project_format();
-        let tools: Vec<(PathBuf, PathBuf, CommitTool)> = (targets.into_iter())
-            .filter_map(|(path, repo)| {
-                let tool = self.commit_tool(&path, project.as_ref())?;
-                Some((path, repo, tool))
+        // 每个文件依次修复、格式化，与保存时的先后相同。
+        let tools: Vec<(PathBuf, PathBuf, Vec<CommitTool>)> = (targets.into_iter())
+            .map(|(path, repo)| {
+                let tools: Vec<CommitTool> = (tasks.iter())
+                    .filter_map(|&task| self.commit_tool(&path, project.as_ref(), task))
+                    .collect();
+                (path, repo, tools)
             })
+            .filter(|(_, _, tools)| !tools.is_empty())
             .collect();
         if tools.is_empty() {
             return false;
@@ -83,17 +95,12 @@ impl App {
             let mut failed = 0;
             // 各文件共用一次查询：同一级目录中的同一个文件只检查一次。
             let mut survey = Survey::default();
-            for (path, repo, tool) in tools {
+            for (path, repo, tools) in tools {
                 // 状态可能已经过时：磁盘上的内容此刻与暂存区不同的文件照原样提交。
                 let matches = || (git.as_ref()).is_ok_and(|git| git.matches_index(&repo, &path));
                 if staging && !matches() {
                     continue;
                 }
-                let Some((plan, timeout)) =
-                    tool.plan(&mut survey, &path, workspace.as_deref(), &state)
-                else {
-                    continue;
-                };
                 let Ok(bytes) = winc_backend::fs::read(&path) else {
                     continue;
                 };
@@ -102,28 +109,39 @@ impl App {
                 };
                 let mut rope = Rope::from_str(&text);
                 let line_ending = LineEnding::detect(&rope);
-                let job = Job {
-                    plan,
-                    text: rope.clone(),
-                    line_ending,
-                    timeout,
-                };
-                let Ok(formatted) = formatter.run(job, &FormatCancel::default()) else {
-                    failed += 1;
-                    continue;
-                };
-                if formatted.changes.is_empty() {
-                    continue;
+                // 某一步没有成功：这个文件照原样提交，不写下其余几步的结果。
+                let (mut touched, mut broke) = (false, false);
+                for tool in tools {
+                    let Some((plan, timeout)) =
+                        tool.plan(&mut survey, &path, workspace.as_deref(), &state)
+                    else {
+                        continue;
+                    };
+                    let job = Job {
+                        plan,
+                        text: rope.clone(),
+                        line_ending,
+                        timeout,
+                    };
+                    let Ok(result) = formatter.run(job, &FormatCancel::default()) else {
+                        broke = true;
+                        break;
+                    };
+                    for change in &result.changes {
+                        change.apply(&mut rope);
+                    }
+                    touched |= !result.changes.is_empty();
                 }
-                for change in &formatted.changes {
-                    change.apply(&mut rope);
+                failed += usize::from(broke);
+                if broke || !touched {
+                    continue;
                 }
                 match winc_backend::fs::write(&path, rope.to_string()) {
                     Ok(()) => changed.push((path, repo)),
                     Err(_) => failed += 1,
                 }
             }
-            // 暂存区视图提交的是暂存区：格式化过的文件在各自的仓库里重新暂存。
+            // 暂存区视图提交的是暂存区：整理过的文件在各自的仓库里重新暂存。
             if staging && let Ok(git) = git {
                 let mut repos: Vec<&PathBuf> = changed.iter().map(|(_, r)| r).collect();
                 repos.sort();
@@ -140,24 +158,35 @@ impl App {
                 }
             }
             let done = changed.len().saturating_sub(failed);
-            let _ = sender.send(Outcome::Reformatted(done, failed, root.to_path_buf()));
+            let outcome = Outcome::Reformatted(done, failed, tasks, root.to_path_buf());
+            let _ = sender.send(outcome);
         });
         true
     }
 
-    /// 提交前的整理做完了：说明整理了 `count` 个文件、`failed` 个没能整理而照原样提交，随后提交。
-    pub(super) fn reformatted(&mut self, count: usize, failed: usize, root: &Path) {
+    /// 提交前的整理做完了：说明整理了 `count` 个文件、`failed` 个没能整理而照原样提交，随后提交；
+    /// `tasks` 是做了的几步（修复、格式化），说明中写明。
+    pub(super) fn reformatted(&mut self, count: usize, failed: usize, tasks: &[Task], root: &Path) {
         self.git.commit.busy = false;
         if self.git.root.as_deref() != Some(root) {
             self.git.commit.drop_push_intent();
             return;
         }
         // 用提示而不是状态栏：状态栏随后会换成提交完成的消息。
+        let (fix, format) = (tasks.contains(&Task::Fix), tasks.contains(&Task::Format));
         if failed > 0 {
-            let message = t!("git-commit-reformat-failed", count = failed);
+            let message = match (fix, format) {
+                (true, true) => t!("git-commit-fix-reformat-failed", count = failed),
+                (true, false) => t!("git-commit-fix-failed", count = failed),
+                _ => t!("git-commit-reformat-failed", count = failed),
+            };
             self.notify(NoticeKind::Warning, message);
         } else if count > 0 {
-            let message = t!("git-commit-reformatted", count = count);
+            let message = match (fix, format) {
+                (true, true) => t!("git-commit-fixed-reformatted", count = count),
+                (true, false) => t!("git-commit-fixed", count = count),
+                _ => t!("git-commit-reformatted", count = count),
+            };
             self.notify(NoticeKind::Done, message);
         }
         self.git.commit.reformat_passed = true;
@@ -167,5 +196,10 @@ impl App {
     /// 打开或关闭提交前格式化（提交按钮的菜单）。
     pub(super) fn toggle_reformat(&mut self) {
         self.update_state(move |state| state.commit_reformat = !state.commit_reformat);
+    }
+
+    /// 打开或关闭提交前修复（提交按钮的菜单）。
+    pub(super) fn toggle_commit_fix(&mut self) {
+        self.update_state(move |state| state.commit_fix = !state.commit_fix);
     }
 }

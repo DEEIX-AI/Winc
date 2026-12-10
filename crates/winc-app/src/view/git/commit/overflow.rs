@@ -4,8 +4,8 @@ use super::*;
 
 /// 计算鼠标停着的改动行写全名所需的溢出区域（见 [`CommitOverflow`]）。
 ///
-/// 显示全名时隐藏行尾的按钮、状态字母和增删行数。名字放得下、正在拖动或鼠标位于按钮原位时，
-/// 返回 `None`。
+/// 显示全名时隐藏状态字母和增删行数，行尾的按钮移到全名之后。名字放得下或正在拖动时返回
+/// `None`。
 /// 展开收起的动画途中，被展开、收起的行及其上方各行位置不变，仍显示全名；下方正在移动的行
 /// 返回 `None`。
 pub(in crate::view) fn commit_overflow(app: &App, frame: &mut Frame<'_>) -> Option<CommitOverflow> {
@@ -48,28 +48,23 @@ pub(in crate::view) fn commit_overflow(app: &App, frame: &mut Frame<'_>) -> Opti
     }
     let list = app.commit_parts().list;
     let y = row_top(app, &rows, row, list);
-    let (mouse_x, mouse_y) = app.mouse();
+    let mouse_y = app.mouse().1;
     if !(y..y + COMMIT_ROW).contains(&mouse_y) {
         return None;
     }
     let band = Rect::new(list.x + 8.0, y, list.w - 16.0, COMMIT_ROW);
-    let text_end = match row_actions(app, &rows, row) {
-        Some(targets) => {
-            let home = actions_home(band, targets.len(), 0.0);
-            // 按钮原位按鼠标坐标判断：命中区域是上一帧的，鼠标可能刚从名字移过来。
-            if (0..home.count).any(|i| home.rect(i).contains(mouse_x, mouse_y)) {
-                return None;
-            }
-            home.first.x - 4.0
-        }
-        None => band.right() - 6.0,
-    };
+    let home = row_actions(app, &rows, row).map(|t| actions_home(band, t.len(), 0.0));
+    let text_end = home.map_or(band.right() - 6.0, |home| home.first.x - 4.0);
     let text = row_text(app, status, root, (&rows, row))?;
     let end = name_end(app, frame, &text, band);
     if end <= text_end {
         return None;
     }
-    let right = (end + 8.0).min(app.layout.window.right() - 8.0);
+    let right = match home {
+        Some(home) => actions_after(app, home, end).right() + 4.0,
+        None => end + 8.0,
+    };
+    let right = right.min(app.layout.window.right() - 8.0);
     let spill = (right > list.right()).then(|| {
         Rect::new(
             list.right(),
@@ -144,7 +139,15 @@ pub(in crate::view) fn draw_commit_overflow(app: &App, frame: &mut Frame<'_>) {
     let list = app.commit_parts().list;
     let band = Rect::new(list.x + 8.0, y, list.w - 16.0, COMMIT_ROW);
     let x = band.x + text.offset;
-    let right = (x + view.width + 8.0).min(spill.right());
+    let actions = row_actions(app, &rows, row).map(|targets| {
+        let home = actions_home(band, targets.len(), 0.0);
+        (actions_after(app, home, x + view.width), targets)
+    });
+    let right = match actions {
+        Some((strip, _)) => strip.right() + 4.0,
+        None => x + view.width + 8.0,
+    };
+    let right = right.min(spill.right());
     if right <= spill.x {
         return;
     }
@@ -155,14 +158,21 @@ pub(in crate::view) fn draw_commit_overflow(app: &App, frame: &mut Frame<'_>) {
     let radii = [0.0, RADIUS_ROW, RADIUS_ROW, 0.0];
     // 先垫一层侧栏底色，再叠当前仓库一节的底色（多仓库时）和半透明的悬停色，与列表里那一行的
     // 底色相同。
-    frame.rect_corners(spill, radii, row_base(app), spill);
+    frame.rect_clipped(spill, radii, row_base(app), spill);
     if let Some(color) = text.shade {
-        frame.rect_corners(spill, radii, color, spill);
+        frame.rect_clipped(spill, radii, color, spill);
     }
     let clip = Rect::new(spill.x, y, spill.w, COMMIT_ROW);
+    // 名字超出窗口时按钮停在窗口右边缘，名字画到按钮之前。
+    let name_end = actions.map_or(spill.right(), |(strip, _)| strip.first.x - 4.0);
+    let name_clip = Rect::new(spill.x, y, (name_end - spill.x).max(0.0), COMMIT_ROW);
     let parts = full_parts(&text);
     let style = (x, band, text.folder, text.color);
-    draw_name(app, frame, style, (&parts, &view), clip);
+    draw_name(app, frame, style, (&parts, &view), "", name_clip);
+    if let Some(actions) = actions {
+        // 点击范围已由列表中的那一行登记。
+        draw_row_actions(app, frame, actions, clip, &mut Vec::new());
+    }
 }
 
 /// 绘制鼠标移开后正在收回、还伸在侧栏外面的改动行名字：不响应点击，收回到侧栏边缘时消失。
@@ -208,7 +218,7 @@ pub(in crate::view) fn draw_commit_overflow_closing(app: &App, frame: &mut Frame
         let left = list.right() - SCROLLBAR_HIT;
         let rect = Rect::new(left, y + 1.0, right - left, COMMIT_ROW - 2.0);
         let radii = [0.0, RADIUS_ROW, RADIUS_ROW, 0.0];
-        frame.rect_corners(rect, radii, row_base(app), rect);
+        frame.rect_clipped(rect, radii, row_base(app), rect);
         let selected = match &rows[row] {
             CommitRow::File { index, .. } => {
                 app.commit_file_row_selected(&rows, row, *index, &status.entries[*index])
@@ -216,7 +226,7 @@ pub(in crate::view) fn draw_commit_overflow_closing(app: &App, frame: &mut Frame
             _ => false,
         };
         if let Some(color) = retracting_color(p, selected, focused, view.progress) {
-            frame.rect_corners(rect, radii, color, rect);
+            frame.rect_clipped(rect, radii, color, rect);
         }
         let clip = Rect::new(rect.x, y, rect.w, COMMIT_ROW);
         // 收回前的全名：相同的前缀不淡，其余随过渡淡出。内容没变（只是宽度在收）时照写全名。
@@ -233,9 +243,9 @@ pub(in crate::view) fn draw_commit_overflow_closing(app: &App, frame: &mut Frame
             }
         };
         if text.folder {
-            draw_dir_parts(app, frame, (x, band), &parts, alpha, clip);
+            draw_dir_parts(app, frame, (x, band), &parts, alpha, "", clip);
         } else {
-            draw_file_parts(app, frame, (x, band), &parts, (text.color, alpha), clip);
+            draw_file_parts(app, frame, (x, band), &parts, (text.color, alpha), "", clip);
         }
     }
 }

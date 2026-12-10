@@ -140,6 +140,13 @@ impl App {
         self.request_redraw();
     }
 
+    /// 设置启动且无可恢复的内容时打开的页面。
+    pub(in crate::app) fn set_startup_view(&mut self, choice: winc_config::StartupView) {
+        self.config.startup_view = Some(choice);
+        self.save_config();
+        self.request_redraw();
+    }
+
     /// 设置拉取、同步时合并还是变基。
     pub(in crate::app) fn set_pull_mode(&mut self, choice: winc_config::PullMode) {
         self.config.git_pull = Some(choice);
@@ -186,9 +193,12 @@ impl App {
         self.request_redraw();
     }
 
-    /// 设置分栏时预览所在的一侧，并更新布局及配置文件。
-    pub(in crate::app) fn set_split_preview_position(&mut self, left: bool) {
-        self.config.split_preview_left = Some(left);
+    /// 设置分栏时预览所在的位置，并更新布局及配置文件。
+    pub(in crate::app) fn set_split_preview_position(
+        &mut self,
+        position: winc_config::SplitPosition,
+    ) {
+        self.config.split_preview_position = Some(position);
         self.relayout();
         self.save_config();
         self.request_redraw();

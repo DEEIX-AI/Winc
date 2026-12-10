@@ -98,5 +98,17 @@ fn the_prompt_lists_branch_subjects_and_changes() {
          Changes to commit:\ndiff --git a/x b/x\n"
     );
     assert_eq!(prompt(None, &[], "d"), "Changes to commit:\nd");
-    assert!(!instructions().contains("{language}"));
+    let (system, content) = request(None, "English", None, &[], "d");
+    assert!(system.ends_with("code fences.") && !system.contains("{language}"));
+    assert_eq!(content, "Changes to commit:\nd");
+    // 自定义模板整份替换；换入的改动中的占位符写法原样保留，缺 `{diff}` 时附在末尾。
+    let own = "{language} {branch} {other}\n{recent_commits}\n{diff}";
+    let (system, content) = request(Some(own), "English", Some("main"), &subjects, "+{branch}");
+    assert_eq!(system, "");
+    assert_eq!(
+        content,
+        "English main {other}\n- feat: b\n- fix: a\n+{branch}"
+    );
+    let (_, content) = request(Some("用中文\n"), "English", None, &[], "d");
+    assert_eq!(content, "用中文\n\nChanges to commit:\nd");
 }

@@ -331,3 +331,42 @@ fn the_unified_layout_lists_old_rows_before_new_rows() {
     assert_eq!(v.scroll_rows(), side_by_side.scroll_rows());
     assert_eq!(v.rows, side_by_side.rows);
 }
+
+/// 改动含文字时去掉首尾的空白；只含空白的改动（新增的空格、缩进）原样标出，超出行尾的截去。
+#[test]
+fn marks_keep_whitespace_only_changes_and_trim_the_edges_of_words() {
+    let chars: Vec<char> = "  a b  c ".chars().collect();
+    let cases = [
+        (0..3, Some(2..3)),
+        (1..6, Some(2..5)),
+        (3..4, Some(3..4)),
+        (0..2, Some(0..2)),
+        (5..7, Some(5..7)),
+        (7..20, Some(7..8)),
+        (8..20, Some(8..9)),
+        (9..20, None),
+        (4..4, None),
+        (30..40, None),
+    ];
+    for (mark, want) in cases {
+        assert_eq!(mark_span(&chars, &mark), want, "{mark:?}");
+    }
+}
+
+/// 一行里只多了一个空格：该行右侧有一处标记，绘制时不会被去掉。
+#[test]
+fn an_inserted_space_is_marked_on_the_new_side_only() {
+    let old = Rope::from_str("\"@/*\": [\"./src/*\"],\n\"#/*\": [\"./types/*\"]\n");
+    let new = Rope::from_str("\"@/*\": [\"./src/*\" ],\n\"#/*\": [\"./types/*\"]123\n");
+    let hunk = LineHunk {
+        old: 0..2,
+        new: 0..2,
+    };
+    let marks = inline_marks(&old, &new, &hunk).unwrap();
+    let chars: Vec<char> = new.line(0).chars().collect();
+    let drawn: Vec<_> = marks.new[0].iter().map(|m| mark_span(&chars, m)).collect();
+    // 第一个空格在 `:` 之后；多出来的在 `"` 与 `]` 之间。
+    let inserted = chars.iter().rposition(|c| *c == ' ').unwrap();
+    assert_eq!(drawn, [Some(inserted..inserted + 1)]);
+    assert!(marks.old[0].is_empty());
+}

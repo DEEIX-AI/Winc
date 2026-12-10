@@ -2,10 +2,13 @@
 //!
 //! 提交过的信息记在状态文件里，提交信息框里按 `↑` 翻阅，提交按钮的菜单里列出最近的几条。
 //! 首行的格式提示不阻止提交，写在提交按钮一行的右侧。共同作者从仓库最近的提交中读出，选中后在
-//! 信息末尾加一行 `Co-authored-by`。
+//! 信息末尾加一行 `Co-authored-by`。提交信息模板见 [`template`]。
+
+mod template;
 
 use super::*;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuLabel};
+pub(super) use template::Template;
 
 /// 首行的建议长度（显示列）：`git` 的惯例，也是常见编辑器提交信息检查的默认值。按终端里占的
 /// 列数计，汉字等全角字符占两列：这条惯例是为了在终端里一行写得下。
@@ -158,11 +161,12 @@ impl App {
         self.update_state(move |state| state.commit_check_todo = !state.commit_check_todo);
     }
 
-    /// 提交按钮菜单的最后几项：「提交检查」子菜单（格式化代码、检查 TODO 两个开关），以及最近的
-    /// 提交信息、共同作者两个子菜单（有内容时）。
+    /// 提交按钮菜单的最后几项：「提交检查」子菜单（修复问题、格式化代码、检查 TODO 三个开关，前两项
+    /// 按执行的先后排列），以及最近的提交信息、共同作者两个子菜单（有内容时）。
     pub(super) fn compose_menu_entries(&self) -> Vec<MenuEntry> {
         // 提交前的检查放在一个子菜单里逐项勾选，与签署、跳过钩子分开。
         let checks = vec![
+            MenuEntry::Item(MenuCommand::CommitFix, true),
             MenuEntry::Item(MenuCommand::CommitReformat, true),
             MenuEntry::Item(MenuCommand::CommitCheckTodo, true),
         ];
@@ -218,7 +222,7 @@ impl App {
         };
         self.git.commit.message.set_text(&message);
         self.git.commit.message.set_caret(message.len(), false);
-        self.focus = Focus::CommitMessage;
+        self.set_focus(Focus::CommitMessage);
     }
 
     /// 选了第 `i` 个共同作者：在信息末尾加一行 `Co-authored-by`，已经有这一行时不重复加。
@@ -232,7 +236,7 @@ impl App {
         // 还没写首行时光标留在首行，继续写。
         let caret = if subject_end == 0 { 0 } else { message.len() };
         self.git.commit.message.set_caret(caret, false);
-        self.focus = Focus::CommitMessage;
+        self.set_focus(Focus::CommitMessage);
     }
 }
 
@@ -291,10 +295,16 @@ impl App {
     /// 内容时返回 `None`。
     pub(super) fn commit_scopes(&self) -> Option<Vec<PendingScope>> {
         let status = self.git.status.as_ref()?;
-        let staged = self.git.commit.staging();
+        // 暂存区视图中没有暂存任何内容时，提交的是全部更改。
+        let everything = matches!(self.commit_scope(), Some(CommitScope::All(_)));
+        let staged = self.git.commit.staging() && !everything;
         let (mut tracked, mut untracked) = (Vec::new(), Vec::new());
         if !staged {
-            for entry in self.git.commit.picked_entries(status) {
+            let entries: Vec<&Entry> = match everything {
+                true => status.entries.iter().filter(|e| !e.conflicted()).collect(),
+                false => self.git.commit.picked_entries(status).collect(),
+            };
+            for entry in entries {
                 match entry.untracked() {
                     true => untracked.push(entry.path.clone()),
                     false => tracked.push(entry.path.clone()),

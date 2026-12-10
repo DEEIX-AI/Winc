@@ -40,6 +40,20 @@ pub fn link_at(line: &str, col: usize, markdown: bool) -> Option<Link> {
     })
 }
 
+/// 返回 `line` 中包住第 `col` 列的引号内容；范围不含引号。
+///
+/// 取左侧最近的 `"`、`'` 或反引号，以及右侧与之相同的一个。内容是否为路径由调用方判断。
+pub fn quoted_at(line: &str, col: usize) -> Option<Link> {
+    let chars: Vec<char> = line.chars().collect();
+    let open = (chars.get(..col)?.iter()).rposition(|c| matches!(c, '"' | '\'' | '`'))?;
+    let close = find(&chars, col, &[chars[open]])?;
+    let inner: String = chars[open + 1..close].iter().collect();
+    (!inner.is_empty()).then(|| Link {
+        cols: open + 1..close,
+        target: Target::Address(inner),
+    })
+}
+
 /// 返回 `chars` 中从 `from` 起第一处 `pattern` 的位置。
 fn find(chars: &[char], from: usize, pattern: &[char]) -> Option<usize> {
     let tail = chars.get(from..)?;

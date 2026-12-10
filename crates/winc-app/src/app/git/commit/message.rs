@@ -31,7 +31,7 @@ impl App {
             // 提交信息不接受制表符，因此 `Tab` 移到改动列表；列表中按 `Tab` 返回提交信息。
             Key::Named(NamedKey::Tab) if !cmd => {
                 self.ime.field_preedit.clear();
-                self.focus = Focus::CommitList;
+                self.set_focus(Focus::CommitList);
                 if self.git.commit.selected.is_none()
                     && let Some(first) = self.commit_files().into_iter().next()
                 {
@@ -41,7 +41,7 @@ impl App {
             Key::Named(NamedKey::Escape) => {
                 self.ime.field_preedit.clear();
                 if self.editor.active.is_some() {
-                    self.focus = Focus::Editor;
+                    self.set_focus(Focus::Editor);
                 }
             }
             // ↑ ↓ 在行之间移动。信息为空、或者正在翻阅此前的信息时，↑ ↓ 翻阅提交过的信息；
@@ -49,7 +49,7 @@ impl App {
             Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) if !cmd => {
                 let down = *key == Key::Named(NamedKey::ArrowDown);
                 let message = &self.git.commit.message;
-                let browse = !shift && (message.text().is_empty() || message.recalling());
+                let browse = !shift && (self.git.commit.message_unwritten() || message.recalling());
                 if browse {
                     self.seed_message_history();
                     self.edit_field(|f| f.recall(!down));

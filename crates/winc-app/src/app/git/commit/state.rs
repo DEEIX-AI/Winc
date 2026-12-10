@@ -32,7 +32,7 @@ impl CommitState {
             if unresolved > 0 {
                 return Some(t!("git-commit-blocker-conflicts", count = unresolved));
             }
-            if self.message.text().trim().is_empty() && !rebasing {
+            if self.message_unwritten() && !rebasing {
                 return Some(t!("git-commit-message-required").to_owned());
             }
             return None;
@@ -47,18 +47,18 @@ impl CommitState {
             && !status.entries.iter().any(Entry::conflicted)
             && others == 0;
         if nothing && !self.amend && status.operation.is_none() {
-            return Some(t!("git-commit-nothing-checked").to_owned());
+            return Some(t!("git-commit-nothing-staged").to_owned());
         }
-        if self.message.text().trim().is_empty() && !rebasing {
+        if self.message_unwritten() && !rebasing {
             return Some(t!("git-commit-message-required").to_owned());
         }
         None
     }
 
-    /// 把正在写的提交信息记到位置 `root` 名下；什么都没写时清掉记录。
+    /// 把正在写的提交信息记到位置 `root` 名下。什么都没写（只有没改过的模板）时清掉记录。
     pub(in crate::app) fn keep_draft(&mut self, root: PathBuf) {
         let text = self.draft_text();
-        if text.trim().is_empty() {
+        if self.unwritten_text(&text) {
             self.drafts.remove(&root);
         } else {
             self.drafts.insert(root, text);
@@ -439,7 +439,7 @@ type HunkIds = Vec<(u64, Range<usize>)>;
 pub(crate) enum CommitScope {
     /// 暂存区中 `n` 个文件的内容。
     Staged(usize),
-    /// 没有暂存任何内容：全部已跟踪文件的改动，共 `n` 个文件。
+    /// 没有暂存任何内容：先暂存全部更改（含未跟踪的文件）再提交，共 `n` 个文件。
     All(usize),
     /// 没有可以提交的内容。
     Nothing,
@@ -450,13 +450,26 @@ impl CommitScope {
     pub(crate) fn of(status: &Status) -> CommitScope {
         let plain = || status.entries.iter().filter(|e| !e.conflicted());
         let staged = plain().filter(|e| e.staged.is_some()).count();
-        let tracked = plain().filter(|e| !e.untracked()).count();
-        match (staged, tracked) {
+        match (staged, plain().count()) {
             (0, 0) => CommitScope::Nothing,
-            (0, tracked) => CommitScope::All(tracked),
+            (0, all) => CommitScope::All(all),
             (staged, _) => CommitScope::Staged(staged),
         }
     }
+}
+
+/// 一次提交中「暂存全部更改」进行到哪一步（见 [`CommitScope::All`]）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum StageAll {
+    /// 尚未询问。
+    #[default]
+    Unasked,
+    /// 确认框开着，等待回答。
+    Asking,
+    /// 已在确认框中同意。
+    Agreed,
+    /// 已经暂存过：写入后仍然没有可以提交的内容时不再重复。
+    Done,
 }
 
 /// 文件 `entry` 是否可以按段、按行暂存：冲突中的文件、被删除的文件和目录只能整个暂存。

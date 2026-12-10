@@ -125,6 +125,7 @@ pub(super) fn with_cx<R>(
         repeat: 0,
         toggles: HashMap::new(),
         bleed: key.bleed,
+        heading_number: None,
     };
     let env = Env {
         color: cx.colors.text,
@@ -133,7 +134,8 @@ pub(super) fn with_cx<R>(
     f(&mut cx, env)
 }
 
-/// 排一个宽 `width` 的顶层块 `block`；`raw` 是光标所在的这一块的原文，显示为原文。
+/// 排一个宽 `width` 的顶层块 `block`。`raw` 是光标所在的这一块的原文，显示为原文。`number` 是
+/// 标题前显示的编号，不编号时为 `None`。
 ///
 /// 调用前设好 `cx.repeat`。排出的块记下本次用到的缓存条目。
 pub(super) fn lay_block(
@@ -142,6 +144,7 @@ pub(super) fn lay_block(
     width: f32,
     env: Env,
     raw: Option<&LiveRaw>,
+    number: Option<&str>,
 ) -> LaidBlock {
     let mut out = Out::default();
     cx.text.clear();
@@ -162,7 +165,10 @@ pub(super) fn lay_block(
     });
     cx.preedit = false;
     cx.cell = None;
+    cx.heading_number = number.map(Box::from);
     let mut flow = cx.block(block, 0.0, 0.0, width, env, &mut out);
+    // 显示原文的标题不取走编号，编号不留给其他块。
+    cx.heading_number = None;
     // 光标所在的叶子块在块里没有找到（写在列表里的公式这类没有原文对照的块）：整个
     // 顶层块显示原文。
     if let Some(raw) = cx.raw.as_mut().filter(|r| !r.done) {

@@ -145,15 +145,16 @@ pub fn save(
     let result = (|| {
         let file = write_content(file, options.bom, write)?;
         if let Some(metadata) = &existing {
-            // 临时文件新建时只给自己读写，写完再换成原文件的权限，写的过程中其他用户读不到内容。
-            file.set_permissions(metadata.permissions())?;
             // 新文件的属组是当前用户的默认组（macOS 上是目录的属组），改回原文件的属组；当前用户
-            // 不在该组里时系统拒绝，沿用新文件的属组。
+            // 不在该组里时系统拒绝，沿用新文件的属组。改属组会清掉 setuid、setgid 位，所以要先于
+            // 恢复权限。
             #[cfg(unix)]
             {
                 use std::os::unix::fs::MetadataExt;
                 let _ = std::os::unix::fs::fchown(&file, None, Some(metadata.gid()));
             }
+            // 临时文件新建时只给自己读写，写完再换成原文件的权限，写的过程中其他用户读不到内容。
+            file.set_permissions(metadata.permissions())?;
             #[cfg(target_vendor = "apple")]
             copy_extended_attributes(path, &file);
             if let Some(before_replace) = options.before_replace {

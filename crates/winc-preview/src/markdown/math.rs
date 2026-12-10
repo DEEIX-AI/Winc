@@ -52,6 +52,19 @@ pub enum Font {
     Text,
 }
 
+/// 随上下的公式伸长的箭头（amsmath 的 `\xrightarrow`，mathtools 的 `\xRightarrow` 这类）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Arrow {
+    /// 左端有箭头。
+    pub left: bool,
+    /// 右端有箭头。
+    pub right: bool,
+    /// 双线（`⇒` 这类）。
+    pub double: bool,
+    /// 左端有竖线（`↦`）。
+    pub bar: bool,
+}
+
 /// 重音和上下的线。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Accent {
@@ -128,6 +141,8 @@ pub enum Node {
     Accent(Accent, Box<Node>),
     /// `\overset{上}{下}`、`\underset{下}{上}`：底、上面的、下面的。
     Stack(Box<Node>, Option<Box<Node>>, Option<Box<Node>>),
+    /// `\xrightarrow[下]{上}` 这类：箭头、上面的、下面的（方括号里的，可省略）。
+    XArrow(Arrow, Box<Node>, Option<Box<Node>>),
     /// 空白，单位为字号的倍数。
     Space(u16),
     /// 矩阵、`cases`、`aligned` 这类。
@@ -506,6 +521,20 @@ impl Parser {
                     _ => None,
                 };
                 Node::Frac(boxed(num), boxed(den), !name.ends_with("binom"), size)
+            }
+            "xrightarrow" | "xleftarrow" | "xleftrightarrow" | "xRightarrow" | "xLeftarrow"
+            | "xLeftrightarrow" | "xmapsto" => {
+                let shape = &name[1..];
+                let lower = shape.to_ascii_lowercase();
+                let left = lower.starts_with("left");
+                let arrow = Arrow {
+                    left,
+                    right: !left || lower.ends_with("rightarrow"),
+                    double: shape.starts_with(char::is_uppercase),
+                    bar: shape == "mapsto",
+                };
+                let below = self.optional().map(Box::new);
+                Node::XArrow(arrow, boxed(self.argument()), below)
             }
             "sqrt" => {
                 let index = self.optional().map(Box::new);

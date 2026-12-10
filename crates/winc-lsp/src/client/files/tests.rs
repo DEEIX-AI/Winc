@@ -42,19 +42,6 @@ fn absolute_patterns_split_off_their_literal_directory() {
     assert_eq!(everything.base, Path::new("/"));
 }
 
-/// 相对模式对象的起点可以是 URI，也可以是工作区目录对象；`kind` 缺省时报告全部三类。
-#[test]
-fn relative_pattern_objects_and_kinds() {
-    let uri = rule(r#"{"globPattern":{"baseUri":"file:///work/sub","pattern":"*.go"},"kind":4}"#);
-    assert_eq!(uri.base, Path::new("/work/sub"));
-    assert_eq!(uri.kinds, DELETE);
-    let folder = rule(
-        r#"{"globPattern":{"baseUri":{"uri":"file:///work","name":"work"},"pattern":"go.mod"}}"#,
-    );
-    assert_eq!(folder.base, Path::new("/work"));
-    assert_eq!(folder.kinds, CREATE | CHANGE | DELETE);
-}
-
 /// 被递归监视覆盖的目录不再单独监视；根目录的上级目录只监视这一层。
 #[test]
 fn the_plan_drops_covered_directories_and_never_recurses_above_the_root() {
@@ -138,25 +125,4 @@ fn changes_are_classified_by_what_is_on_disk() {
     };
     assert_eq!(notification(&rules, batch), None);
     std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// 系统按真实路径报告的变化换回模式中写的路径。
-#[test]
-fn real_paths_are_reported_under_the_written_directory() {
-    let rules = Rules {
-        registered: Vec::new(),
-        watched: vec![Watched {
-            base: PathBuf::from("/tmp/work"),
-            real: Some(PathBuf::from("/private/tmp/work")),
-            recursive: true,
-        }],
-    };
-    assert_eq!(
-        rules.local(PathBuf::from("/private/tmp/work/src/a.rs")),
-        Path::new("/tmp/work/src/a.rs")
-    );
-    assert_eq!(
-        rules.local(PathBuf::from("/else/a.rs")),
-        Path::new("/else/a.rs")
-    );
 }

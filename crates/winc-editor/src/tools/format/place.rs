@@ -265,20 +265,4 @@ impl Formatter {
             ToolPlace::Remote(target) => crate::remote_env::find_programs(target, names),
         }
     }
-
-    /// 返回本轮在发行版 `distro` 中查找程序 `name` 的结果。
-    #[cfg(test)]
-    pub(super) fn wsl_asked(&self, distro: &str, name: &str) -> Found {
-        let probes = self.probes();
-        let i = probes.index(&ToolPlace::Wsl(distro.to_owned()), name)?;
-        probes.entries[i].2.clone()
-    }
-
-    /// 记下在发行版 `distro` 中查找程序 `name` 的结果 `path`。
-    #[cfg(test)]
-    pub(super) fn wsl_found(&self, distro: &str, name: &str, path: Option<&Path>) {
-        let place = ToolPlace::Wsl(distro.to_owned());
-        let found = Some(path.map(Path::to_path_buf));
-        self.probes().remember(&place, name, found);
-    }
 }

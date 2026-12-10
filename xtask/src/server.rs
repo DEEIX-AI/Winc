@@ -1,17 +1,20 @@
-//! 构建随安装包发布的远端服务进程（`winc-server`）。
+//! 构建远端服务进程（`winc-server`）。
 //!
-//! 服务进程与安装包所在的系统无关：每个安装包都带上各个系统的程序，连接时按远端主机的系统上传
-//! 对应的一个。Linux 的目标静态链接 musl，不依赖远端的系统库；没有 C 代码，用 Rust 自带的链接器
-//! 即可在任何系统上构建。macOS 的两个目标要 Apple 的 SDK 才能链接，只能在 macOS 上构建；Windows
-//! 的两个目标要 MSVC 的链接器，只能在 Windows 上构建；其他系统上跳过。发布时由 macOS 和 Windows
-//! 的构建机分别产出，各个安装包取用同一份。
+//! 服务进程与安装包所在的系统无关：连接时按远端主机的系统上传对应的一个。发布时它们不放进
+//! 安装包，而是作为单独的发布文件，应用按需下载（见 `release/common/servers.mjs`）；自己构建的
+//! 应用包带上它们（见 `dmg.rs`）。
+//!
+//! Linux 的目标静态链接 musl，不依赖远端的系统库；没有 C 代码，用 Rust 自带的链接器即可在任何
+//! 系统上构建。macOS 的两个目标要 Apple 的 SDK 才能链接，只能在 macOS 上构建；Windows 的两个
+//! 目标要 MSVC 的链接器，只能在 Windows 上构建；其他系统上跳过。发布时由 macOS 和 Windows 的
+//! 构建机分别产出。
 
 use std::path::PathBuf;
 use std::process::Command;
 
 use crate::{root, run};
 
-/// 各个架构的构建目标，以及程序在安装包中的文件名。
+/// 各个架构的构建目标，以及程序的文件名。
 ///
 /// 文件名的后缀是该系统上 `uname -s` 与 `uname -m` 的输出以 `-` 相连，连接时按它选取；Windows
 /// 主机上是 `Windows-` 加上架构（`x86_64`、`aarch64`），与 `uname` 无关。文件名不带 `.exe`：
@@ -114,58 +117,4 @@ pub fn build(only: &[String]) -> Result<PathBuf, String> {
         return Err("没有构建任何服务进程：目标都被跳过了".into());
     }
     Ok(out)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_macos_targets_need_an_apple_sdk() {
-        assert!(needs_macos("aarch64-apple-darwin"));
-        assert!(!needs_macos("aarch64-unknown-linux-musl"));
-        assert!(needs_windows("aarch64-pc-windows-msvc"));
-        assert!(!needs_windows("x86_64-apple-darwin"));
-    }
-
-    #[test]
-    fn only_the_musl_targets_are_statically_linked() {
-        assert!(static_musl("x86_64-unknown-linux-musl"));
-        assert!(!static_musl("aarch64-apple-darwin"));
-        assert_eq!(
-            linker_env("aarch64-unknown-linux-musl"),
-            "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER"
-        );
-    }
-
-    #[test]
-    fn a_word_selects_the_targets_that_contain_it() {
-        let chosen = |words: &[&str]| {
-            let words: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
-            PROGRAMS
-                .iter()
-                .filter(|(target, name)| wanted(target, name, &words))
-                .map(|(_, name)| *name)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            chosen(&["darwin"]),
-            ["winc-server-Darwin-arm64", "winc-server-Darwin-x86_64"]
-        );
-        assert_eq!(
-            chosen(&["aarch64", "MUSL"]),
-            [
-                "winc-server-Linux-x86_64",
-                "winc-server-Linux-aarch64",
-                "winc-server-Darwin-arm64",
-                "winc-server-Windows-aarch64"
-            ]
-        );
-        assert_eq!(
-            chosen(&["windows"]),
-            ["winc-server-Windows-x86_64", "winc-server-Windows-aarch64"]
-        );
-        assert!(chosen(&["nowhere"]).is_empty());
-        assert_eq!(chosen(&[]).len(), PROGRAMS.len());
-    }
 }

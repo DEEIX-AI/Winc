@@ -34,6 +34,9 @@ pub(super) struct Api {
     pub(super) resize: Resize,
     pub(super) close: Close,
     flags: u32,
+    /// 改完尺寸后是否按新尺寸重画整个视口：系统接口会，盖掉终端拉回屏幕的回滚行；发布的版本
+    /// 不会。
+    pub(super) repaints_on_resize: bool,
 }
 
 /// 新建伪终端，返回它和创建它的接口；发布的版本创建失败时改用系统接口。
@@ -90,6 +93,7 @@ fn system() -> Option<Api> {
             resize: std::mem::transmute::<unsafe extern "system" fn() -> isize, Resize>(resize),
             close: std::mem::transmute::<unsafe extern "system" fn() -> isize, Close>(close),
             flags: 0,
+            repaints_on_resize: true,
         })
     }
 }
@@ -141,6 +145,7 @@ fn load() -> Option<Api> {
             resize: std::mem::transmute::<unsafe extern "system" fn() -> isize, Resize>(resize),
             close: std::mem::transmute::<unsafe extern "system" fn() -> isize, Close>(close),
             flags: PSEUDOCONSOLE_GLYPH_WIDTH_GRAPHEMES,
+            repaints_on_resize: false,
         })
     }
 }

@@ -72,7 +72,7 @@ pub(crate) fn placement() -> Option<Placement> {
 
 /// macOS：程序位于 `.app` 内时链接到 `/usr/local/bin/winc`，该目录在系统默认的 `PATH`
 /// （`/etc/paths`）中。
-#[cfg(any(target_os = "macos", all(test, unix)))]
+#[cfg(target_os = "macos")]
 fn macos_placement(exe: &std::path::Path) -> Option<Placement> {
     bundle_of(exe)?;
     Some(Placement {
@@ -82,7 +82,7 @@ fn macos_placement(exe: &std::path::Path) -> Option<Placement> {
 }
 
 /// 返回程序 `exe` 所在的应用包（`.app` 目录）；不在应用包内时返回 `None`。
-#[cfg(any(target_os = "macos", all(test, unix)))]
+#[cfg(target_os = "macos")]
 fn bundle_of(exe: &std::path::Path) -> Option<&std::path::Path> {
     let dir = exe.parent()?;
     let bundle = dir.ancestors().nth(2)?;
@@ -94,7 +94,7 @@ fn bundle_of(exe: &std::path::Path) -> Option<&std::path::Path> {
 ///
 /// 只有程序位于 `APPDIR`（AppImage 运行时挂载的目录）内才算：这两个变量会被子进程继承，在 AppImage
 /// 版的内置终端里运行其他安装方式的 `winc` 时同样存在。
-#[cfg(any(all(unix, not(target_os = "macos")), all(test, unix)))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn appimage_of(
     exe: &std::path::Path,
     appdir: Option<&std::ffi::OsStr>,
@@ -112,7 +112,7 @@ pub(crate) fn current_appimage() -> Option<std::path::PathBuf> {
 }
 
 /// AppImage：链接到用户目录的 `~/.local/bin/winc`（XDG 约定的用户可执行文件目录），不需要授权。
-#[cfg(any(target_os = "linux", all(test, unix)))]
+#[cfg(target_os = "linux")]
 fn appimage_placement(appimage: &std::path::Path, home: &std::path::Path) -> Option<Placement> {
     (appimage.is_absolute() && home.is_absolute()).then(|| Placement {
         link: home.join(".local/bin/winc"),
@@ -425,7 +425,7 @@ fn launch_bundle(args: &Args) -> Option<bool> {
 /// 文件写成 `--diff` 和两个绝对路径，要合并的文件写成 `--merge` 和四个绝对路径。
 ///
 /// 合并的结果文件由 `--merge` 再次列为目标，不另外写出。
-#[cfg(any(target_os = "macos", all(test, unix)))]
+#[cfg(target_os = "macos")]
 fn open_arguments(bundle: &std::path::Path, args: &Args) -> Vec<std::ffi::OsString> {
     use crate::instance::absolute;
 
@@ -454,7 +454,7 @@ fn open_arguments(bundle: &std::path::Path, args: &Args) -> Vec<std::ffi::OsStri
 }
 
 /// Linux 上是否有可以连接的图形环境。
-#[cfg(any(target_os = "linux", all(test, unix)))]
+#[cfg(target_os = "linux")]
 fn has_display(x11: Option<&std::ffi::OsStr>, wayland: Option<&std::ffi::OsStr>) -> bool {
     [x11, wayland]
         .iter()

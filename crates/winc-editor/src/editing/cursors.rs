@@ -560,7 +560,7 @@ impl Document {
     /// 行号与显示列均从 0 起。
     ///
     /// 比框的左边还短的行不放选区（框的宽度为 0 时同样跳过），但 `head` 所在的行总会有一个
-    /// 选区；折叠隐藏的行跳过。
+    /// 选区；整个框都在各行行尾右侧时，每行在自己的行尾放一个光标。折叠隐藏的行跳过。
     pub fn select_columns(
         &mut self,
         anchor: (usize, usize),
@@ -572,9 +572,15 @@ impl Document {
         let left = anchor.1.min(head.1);
         let columns = self.columns(tab_width);
         let columns = columns.as_deref();
+        let lines = anchor_line.min(head_line)..=anchor_line.max(head_line);
+        let short = |line: usize| {
+            let len = self.text.line_len(line);
+            self.col_to_cell_with(columns, line, len, tab_width) < left
+        };
+        let past_ends = (lines.clone()).all(|line| self.folds.is_hidden(line) || short(line));
         let mut all = Vec::new();
         let mut primary = 0;
-        for line in anchor_line.min(head_line)..=anchor_line.max(head_line) {
+        for line in lines {
             let is_head = line == head_line;
             // 超过上限的部分最终要舍弃（见 [`Self::set_selections`]），只留下 `head` 所在的行。
             if all.len() > MAX_CURSORS && !is_head {
@@ -583,10 +589,10 @@ impl Document {
             if !is_head && self.folds.is_hidden(line) {
                 continue;
             }
-            let len = self.text.line_len(line);
-            if !is_head && self.col_to_cell_with(columns, line, len, tab_width) < left {
+            if !is_head && !past_ends && short(line) {
                 continue;
             }
+            let len = self.text.line_len(line);
             let start = self.text.line_start(line);
             let at = |cell: usize| {
                 start
@@ -703,6 +709,8 @@ impl Document {
                 marks: &mut self.marks,
                 parked: &mut self.parked,
                 lsp: &mut self.lsp,
+                inlays: &mut self.inlays,
+                run: &mut self.run,
             });
             typing &= transaction.kind == EditKind::Typing;
             first = first.min(transaction.first_offset());

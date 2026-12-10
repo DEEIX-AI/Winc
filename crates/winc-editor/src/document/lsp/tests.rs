@@ -6,6 +6,9 @@ use winc_core::Selection;
 use winc_core::text::EditBuffer;
 use winc_lsp::{Position, Severity};
 
+/// 测试中服务器的标识。
+const SERVER: u64 = 1;
+
 /// 创建含给定文本和本机路径的测试文档。
 fn document(text: &str) -> Document {
     let mut doc = Document::from_text(DocumentId(1), text);
@@ -15,7 +18,7 @@ fn document(text: &str) -> Document {
 
 /// 取走并重放增量改动，确认独立的文本副本与文档一致。
 fn apply_changes(doc: &mut Document, shadow: &mut Rope, encoding: PositionEncoding) -> Vec<Change> {
-    let Some(DocumentChanges::Incremental(changes)) = doc.drain_lsp_changes() else {
+    let Some(DocumentChanges::Incremental(changes)) = doc.drain_lsp_changes(SERVER) else {
         panic!("expected incremental changes");
     };
     for change in &changes {
@@ -23,7 +26,7 @@ fn apply_changes(doc: &mut Document, shadow: &mut Rope, encoding: PositionEncodi
         shadow.replace(range.start, range.len(), &change.text);
     }
     assert_eq!(doc.text.rope(), Some(&*shadow));
-    assert!(doc.drain_lsp_changes().is_none());
+    assert!(doc.drain_lsp_changes(SERVER).is_none());
     changes
 }
 
@@ -33,7 +36,9 @@ fn multi_cursor_edits_undo_and_redo_keep_a_utf16_shadow_in_sync() {
     let initial = "中🙂a\r\n文🦀b\r\n尾";
     let mut doc = document(initial);
     let encoding = PositionEncoding::Utf16;
-    let mut shadow = doc.attach_lsp(encoding, SyncKind::Incremental).unwrap();
+    let mut shadow = doc
+        .attach_lsp(SERVER, encoding, SyncKind::Incremental)
+        .unwrap();
     doc.set_selections(vec![Selection::new(1, 2), Selection::new(6, 7)], 1);
     doc.execute(Command::Insert("新🙂".into()), 10, 4);
     let changes = apply_changes(&mut doc, &mut shadow, encoding);
@@ -56,7 +61,9 @@ fn multi_cursor_edits_undo_and_redo_keep_a_utf16_shadow_in_sync() {
 fn consecutive_utf32_edits_use_each_intermediate_text() {
     let mut doc = document("🙂a\r\n中");
     let encoding = PositionEncoding::Utf32;
-    let mut shadow = doc.attach_lsp(encoding, SyncKind::Incremental).unwrap();
+    let mut shadow = doc
+        .attach_lsp(SERVER, encoding, SyncKind::Incremental)
+        .unwrap();
     doc.selection = Selection::point(1);
     doc.execute(Command::Insert("语".into()), 10, 4);
     doc.execute(Command::Insert("🙂".into()), 10, 4);
@@ -83,7 +90,9 @@ fn consecutive_utf32_edits_use_each_intermediate_text() {
 fn utf16_insertion_emits_identical_endpoints_after_a_surrogate_pair() {
     let mut doc = document("a\r\n🙂文z");
     let encoding = PositionEncoding::Utf16;
-    let mut shadow = doc.attach_lsp(encoding, SyncKind::Incremental).unwrap();
+    let mut shadow = doc
+        .attach_lsp(SERVER, encoding, SyncKind::Incremental)
+        .unwrap();
     doc.selection = Selection::point(5);
     doc.execute(Command::Insert("字".into()), 10, 4);
     let position = Position {
@@ -108,7 +117,9 @@ fn utf16_insertion_emits_identical_endpoints_after_a_surrogate_pair() {
 fn full_sync_and_crlf_boundary_fallback_use_current_snapshot() {
     let mut doc = document("a\r\nb");
     let encoding = PositionEncoding::Utf16;
-    let original = doc.attach_lsp(encoding, SyncKind::Incremental).unwrap();
+    let original = doc
+        .attach_lsp(SERVER, encoding, SyncKind::Incremental)
+        .unwrap();
     let selection = Selection::point(2);
     let change = winc_core::Change {
         start: 2,
@@ -121,23 +132,23 @@ fn full_sync_and_crlf_boundary_fallback_use_current_snapshot() {
         selection,
         winc_core::EditKind::Typing,
     ));
-    let Some(DocumentChanges::Full(text)) = doc.drain_lsp_changes() else {
+    let Some(DocumentChanges::Full(text)) = doc.drain_lsp_changes(SERVER) else {
         panic!("expected a full snapshot");
     };
     assert_eq!(text, "a\r新\nb");
     assert_eq!(original, "a\r\nb");
 
-    doc.attach_lsp(encoding, SyncKind::Full).unwrap();
+    doc.attach_lsp(SERVER, encoding, SyncKind::Full).unwrap();
     doc.selection = Selection::point(0);
     doc.execute(Command::Insert("头".into()), 10, 4);
-    let Some(DocumentChanges::Full(text)) = doc.drain_lsp_changes() else {
+    let Some(DocumentChanges::Full(text)) = doc.drain_lsp_changes(SERVER) else {
         panic!("expected full synchronisation");
     };
     assert_eq!(text, "头a\r新\nb");
-    assert!(doc.drain_lsp_changes().is_none());
-    doc.detach_lsp();
+    assert!(doc.drain_lsp_changes(SERVER).is_none());
+    doc.detach_lsp(SERVER);
     doc.execute(Command::Insert("x".into()), 10, 4);
-    assert!(doc.drain_lsp_changes().is_none());
+    assert!(doc.drain_lsp_changes(SERVER).is_none());
 }
 
 /// 验证重读磁盘内容后以全文替换待发送的改动，并清除旧版本的诊断。
@@ -148,19 +159,19 @@ fn reload_supersedes_pending_edits_and_diagnostics() {
     std::fs::write(&path, "🙂old\r\n").unwrap();
     let mut doc = document("🙂old\r\n");
     doc.path = Some(path.clone());
-    doc.attach_lsp(PositionEncoding::Utf16, SyncKind::Incremental)
+    doc.attach_lsp(SERVER, PositionEncoding::Utf16, SyncKind::Incremental)
         .unwrap();
     doc.execute(Command::Insert("edit".into()), 10, 4);
     let previous = doc.revision;
-    assert!(doc.set_lsp_diagnostics(previous, vec![item(0, 0, 0, 4, "old")]));
+    assert!(doc.set_lsp_diagnostics(SERVER, previous, vec![item(0, 0, 0, 4, "old")]));
     std::fs::write(&path, "新🙂\r\n").unwrap();
     doc.reopen_with_encoding(Encoding::Utf8).unwrap();
-    let Some(DocumentChanges::Full(text)) = doc.drain_lsp_changes() else {
+    let Some(DocumentChanges::Full(text)) = doc.drain_lsp_changes(SERVER) else {
         panic!("expected a reload snapshot");
     };
     assert_eq!(text, "新🙂\r\n");
     assert_eq!(doc.lsp_diagnostics(0..3).count(), 0);
-    assert!(!doc.set_lsp_diagnostics(previous, Vec::new()));
+    assert!(!doc.set_lsp_diagnostics(SERVER, previous, Vec::new()));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -189,10 +200,11 @@ fn item(line: usize, start: usize, last: usize, end: usize, message: &str) -> Di
 #[test]
 fn diagnostics_shift_and_visible_queries_keep_overlapping_and_empty_ranges() {
     let mut doc = document("🙂a\r\n中文\r\nend");
-    doc.attach_lsp(PositionEncoding::Utf16, SyncKind::Incremental)
+    doc.attach_lsp(SERVER, PositionEncoding::Utf16, SyncKind::Incremental)
         .unwrap();
     let rev = doc.revision;
     assert!(doc.set_lsp_diagnostics(
+        SERVER,
         rev,
         vec![
             item(2, 3, 2, 3, "eof"),
@@ -219,7 +231,7 @@ fn diagnostics_shift_and_visible_queries_keep_overlapping_and_empty_ranges() {
 
     doc.selection = Selection::point(0);
     doc.execute(Command::Insert("前".into()), 10, 4);
-    assert!(!doc.set_lsp_diagnostics(rev, Vec::new()));
+    assert!(!doc.set_lsp_diagnostics(SERVER, rev, Vec::new()));
     assert_eq!(
         visible(&doc, 1..2),
         [(2..10, "spans".into()), (5..7, "middle".into())]
@@ -250,7 +262,7 @@ fn diagnostic_endpoint_index_matches_sequential_shifts() {
     let mut diagnostics = Diagnostics::new(
         expected
             .iter()
-            .map(|(range, message)| (range.clone(), item(0, 0, 0, 0, message))),
+            .map(|(range, message)| (range.clone(), item(0, 0, 0, 0, message), SERVER)),
     );
     for (start, end, replacement) in [
         (0, 0, "abc"),
@@ -304,7 +316,7 @@ fn fresh_problem_lines(doc: &Document) -> ProblemLines {
 #[test]
 fn problem_lines_cache_matches_a_fresh_count_after_edits() {
     let mut doc = document("a\r\nb\nc\nd\ne\n");
-    doc.attach_lsp(PositionEncoding::Utf16, SyncKind::Incremental)
+    doc.attach_lsp(SERVER, PositionEncoding::Utf16, SyncKind::Incremental)
         .unwrap();
     let with = |severity, line| Diagnostic {
         severity,
@@ -319,7 +331,7 @@ fn problem_lines_cache_matches_a_fresh_count_after_edits() {
         with(Some(Severity::Information), 4),
         with(Some(Severity::Warning), 4),
     ];
-    assert!(doc.set_lsp_diagnostics(doc.revision, items));
+    assert!(doc.set_lsp_diagnostics(SERVER, doc.revision, items));
     let lines = doc.lsp_problem_lines().unwrap();
     assert_eq!(lines.errors, [0]);
     assert_eq!(lines.warnings, [1, 4]);
@@ -346,6 +358,108 @@ fn problem_lines_cache_matches_a_fresh_count_after_edits() {
             doc.text.rope()
         );
     }
-    doc.detach_lsp();
+    doc.detach_lsp(SERVER);
     assert!(doc.lsp_problem_lines().is_none());
+}
+
+/// 验证两个服务器各按自己的编码收到改动，诊断合并查询，替换或解除一个服务器不影响另一个。
+#[test]
+fn servers_sync_and_publish_diagnostics_independently() {
+    let mut doc = document("🙂a\nb");
+    let other = SERVER + 1;
+    let mut utf16 = doc
+        .attach_lsp(SERVER, PositionEncoding::Utf16, SyncKind::Incremental)
+        .unwrap();
+    doc.attach_lsp(other, PositionEncoding::Utf32, SyncKind::Full)
+        .unwrap();
+    doc.selection = Selection::point(1);
+    doc.execute(Command::Insert("文".into()), 10, 4);
+    let changes = apply_changes(&mut doc, &mut utf16, PositionEncoding::Utf16);
+    assert_eq!(changes[0].range.start.character, 2);
+    let Some(DocumentChanges::Full(text)) = doc.drain_lsp_changes(other) else {
+        panic!("expected full synchronisation for the second server");
+    };
+    assert_eq!(text, "🙂文a\nb");
+
+    let messages = |doc: &Document| {
+        let items = doc
+            .lsp_diagnostics(0..2)
+            .map(|(range, item)| (range, item.message.clone()));
+        items.collect::<Vec<_>>()
+    };
+    let rev = doc.revision;
+    assert!(doc.set_lsp_diagnostics(SERVER, rev, vec![item(0, 2, 0, 3, "a")]));
+    assert!(doc.set_lsp_diagnostics(other, rev, vec![item(1, 0, 1, 1, "b")]));
+    assert_eq!(messages(&doc), [(1..2, "a".into()), (4..5, "b".into())]);
+    assert!(doc.set_lsp_diagnostics(other, rev, vec![item(0, 0, 0, 1, "c")]));
+    assert_eq!(messages(&doc), [(0..1, "c".into()), (1..2, "a".into())]);
+
+    doc.detach_lsp(other);
+    assert!(doc.lsp_attached() && !doc.lsp_attached_to(other));
+    assert_eq!(messages(&doc), [(1..2, "a".into())]);
+    doc.detach_lsp(SERVER);
+    assert!(!doc.lsp_attached());
+}
+
+/// 验证运行命令的诊断不创建语言服务器的状态，随编辑移动，与服务器诊断按起点合并，服务器报告了
+/// 同一行时让位，该行被改动时移除。
+#[test]
+fn run_diagnostics_stay_apart_from_language_servers() {
+    let mut doc = document("ab\ncd\nef");
+    assert!(doc.set_run_diagnostics(7, vec![item(1, 1, 1, 2, "run")]));
+    assert!(!doc.lsp_attached() && doc.has_diagnostics());
+    let messages = |doc: &Document| {
+        let items = (doc.diagnostics(0..9)).map(|(range, item)| (range, item.message.clone()));
+        items.collect::<Vec<_>>()
+    };
+    assert_eq!(messages(&doc), [(4..5, "run".into())]);
+
+    doc.attach_lsp(SERVER, PositionEncoding::Utf32, SyncKind::Full)
+        .unwrap();
+    assert!(doc.set_lsp_diagnostics(SERVER, doc.revision, vec![item(2, 0, 2, 1, "lsp")]));
+    // 在行首插入整行不改变各行的内容。
+    doc.selection = Selection::point(0);
+    doc.execute(Command::Insert("x\n".into()), 10, 4);
+    assert_eq!(messages(&doc), [(6..7, "run".into()), (8..9, "lsp".into())]);
+
+    assert!(doc.set_lsp_diagnostics(SERVER, doc.revision, vec![item(2, 0, 2, 1, "same")]));
+    assert_eq!(messages(&doc), [(5..6, "same".into())]);
+    let marks = |doc: &Document| {
+        let lines = doc
+            .problem_lines()
+            .map(|p| p.errors.len() + p.warnings.len());
+        lines.sum::<usize>()
+    };
+    assert_eq!(marks(&doc), 1);
+    doc.detach_all_lsp();
+    assert_eq!(messages(&doc), [(6..7, "run".into())]);
+
+    // 在行尾换行不改变该行；改动该行才移除。
+    doc.selection = Selection::point(7);
+    doc.execute(Command::Insert("\n".into()), 10, 4);
+    assert_eq!(messages(&doc).len(), 1);
+    doc.selection = Selection::point(5);
+    doc.execute(Command::Insert("y".into()), 10, 4);
+    assert!(messages(&doc).is_empty());
+}
+
+/// 验证同一服务器发布的和拉取的诊断分开替换，结果标识与拉取的诊断一同清除。
+#[test]
+fn published_and_pulled_diagnostics_replace_only_their_own() {
+    let mut doc = document("ab\ncd");
+    doc.attach_lsp(SERVER, PositionEncoding::Utf32, SyncKind::Full)
+        .unwrap();
+    let rev = doc.revision;
+    let id = Some("r1".to_owned());
+    assert!(doc.set_lsp_diagnostics(SERVER, rev, vec![item(0, 0, 0, 1, "published")]));
+    assert!(doc.set_pulled_diagnostics(SERVER, rev, id, vec![item(1, 0, 1, 1, "pulled")]));
+    assert_eq!(doc.lsp_diagnostics(0..2).count(), 2);
+    assert!(doc.set_pulled_diagnostics(SERVER, rev, Some("r2".into()), Vec::new()));
+    let left: Vec<_> = (doc.lsp_diagnostics(0..2))
+        .map(|(_, item)| item.message.as_str())
+        .collect();
+    assert_eq!(left, ["published"]);
+    assert_eq!(doc.pulled_result_id(SERVER), Some("r2"));
+    doc.reset_lsp_text();
+    assert_eq!(doc.pulled_result_id(SERVER), None);
 }

@@ -1,9 +1,12 @@
 //! LaTeX 的公式定界符（`\(…\)`、`\[…\]`、公式环境）：解析前原地换成等长的 `$$`，解析后还原。
+//!
+//! 单独成行的公式中间的各行同样在解析前保护起来（见 [`protect`]），免得其中的 `=`、`-` 等被
+//! 当作标题的下划线、列表等新块的开头，把公式拆开。
 
 use std::borrow::Cow;
 use std::ops::Range;
 
-use pulldown_cmark::{Event, Parser, Tag};
+use pulldown_cmark::{Event, Tag};
 
 /// 环境名最多几个字（`flalign*` 是 8 个）。
 const MAX_NAME: usize = 16;
@@ -70,6 +73,89 @@ pub(super) fn restore<'a>(source: &str, text: &'a str) -> (bool, Cow<'a, str>) {
     }
 }
 
+/// 单独成行的公式中，行首会被当作新块开头的字符（标题下划线、分隔线、标题、引用、列表、
+/// 围栏、HTML），和解析前替换它们的控制字符。控制字符在 Markdown 中不是空白，不开始任何块。
+const PROTECTED: [(u8, u8); 11] = [
+    (b'=', 0x01),
+    (b'-', 0x02),
+    (b'+', 0x03),
+    (b'*', 0x04),
+    (b'_', 0x05),
+    (b'#', 0x06),
+    (b'>', 0x07),
+    (b'<', 0x08),
+    (b'`', 0x0e),
+    (b'~', 0x0f),
+    (b'1', 0x10),
+];
+
+/// 把单独成行的公式中间各行的行首字符换成控制字符（见 [`PROTECTED`]），返回换过的文本和
+/// 换掉的位置（升序）；没有要换的时原样借用。解析后由 [`unprotect`] 换回。
+///
+/// 公式以只有 `$$`（或 [`mask`] 换成的 `$$` 开头、不在同一行收尾）的一行开始，到下一个含 `$$`
+/// 的行结束，中间有空行时不算公式。围栏代码块里的行不动。引用中的公式不处理：其中各行以引用的
+/// `>` 开头，开始的一行不只有 `$$`。
+pub(super) fn protect(text: &str) -> (Cow<'_, str>, Vec<usize>) {
+    let mut swapped = Vec::new();
+    if !text.contains("$$") {
+        return (Cow::Borrowed(text), swapped);
+    }
+    let mut out: Option<Vec<u8>> = None;
+    let mut fence: Option<(u8, usize)> = None;
+    let mut math = false;
+    let mut at = 0;
+    while at < text.len() {
+        let end = text[at..].find('\n').map_or(text.len(), |i| at + i + 1);
+        let line = &text[at..end];
+        let body = line.trim_start_matches(' ');
+        let indent = line.len() - body.len();
+        let content = body.trim_end();
+        let run = |mark: u8| body.bytes().take_while(|&b| b == mark).count();
+        if let Some((mark, len)) = fence {
+            if body.as_bytes().first() == Some(&mark) && run(mark) >= len {
+                fence = None;
+            }
+        } else if math {
+            if content.is_empty() || content.contains("$$") {
+                math = false;
+            } else if let Some(&(_, code)) =
+                (PROTECTED.iter()).find(|(from, _)| body.as_bytes().first() == Some(from))
+            {
+                out.get_or_insert_with(|| text.as_bytes().to_vec())[at + indent] = code;
+                swapped.push(at + indent);
+            }
+        } else if let Some(mark) = (body.as_bytes().first().copied())
+            .filter(|&b| (b == b'`' || b == b'~') && indent < 4 && run(b) >= 3)
+        {
+            fence = Some((mark, run(mark)));
+        } else {
+            math = content.starts_with("$$") && !content[2..].contains("$$");
+        }
+        at = end;
+    }
+    let text = match out {
+        Some(out) => Cow::Owned(String::from_utf8(out).unwrap_or_else(|_| text.to_owned())),
+        None => Cow::Borrowed(text),
+    };
+    (text, swapped)
+}
+
+/// 换回 [`protect`] 换掉的行首字符；`text` 中没有时为 `None`。只用于含有换掉的位置的事件：
+/// 原文中本来就有的控制字符不动。
+pub(super) fn unprotect(text: &str) -> Option<String> {
+    // 替换用的控制字符都在这两段里；先按范围判断。
+    let protected = |b: u8| matches!(b, 0x01..=0x08 | 0x0e..=0x10);
+    if !text.bytes().any(protected) {
+        return None;
+    }
+    let bytes = text.bytes().map(|b| {
+        (PROTECTED.iter())
+            .find(|&&(_, code)| code == b)
+            .map_or(b, |&(from, _)| from)
+    });
+    String::from_utf8(bytes.collect()).ok()
+}
+
 /// 返回从 `at` 开始的公式的开头和收尾定界符的范围。
 fn span(text: &str, at: usize, skip: &[Range<usize>]) -> Option<(Range<usize>, Range<usize>)> {
     let rest = &text[at..];
@@ -126,7 +212,7 @@ fn paragraph_end(text: &str, from: usize) -> usize {
 /// 返回不换定界符的范围（代码、HTML、链接、`$` 公式），按起点排列、互不重叠。
 fn verbatim(text: &str) -> Vec<Range<usize>> {
     let mut skip: Vec<Range<usize>> = Vec::new();
-    for (event, range) in Parser::new_ext(text, super::options()).into_offset_iter() {
+    for (event, range) in super::syntax::parse(text) {
         let whole = matches!(
             event,
             Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock | Tag::Link { .. } | Tag::Image { .. })

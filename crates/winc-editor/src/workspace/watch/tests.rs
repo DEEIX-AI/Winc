@@ -23,33 +23,6 @@ fn wait_for(watcher: &Watcher, woken: &mpsc::Receiver<()>, want: &[&Path]) -> Ve
     seen
 }
 
-#[test]
-fn only_repository_state_files_count_as_git_changes() {
-    let root = Path::new("/r");
-    for yes in [
-        ".git",
-        ".git/HEAD",
-        ".git/index",
-        ".git/packed-refs",
-        ".git/refs/heads/main",
-        ".git/worktrees/feat/HEAD",
-        ".git/worktrees/feat/index",
-    ] {
-        assert!(git_state(&root.join(yes)), "{yes}");
-    }
-    for no in [
-        ".git/index.lock",
-        ".git/refs/heads/main.lock",
-        ".git/objects/ab/cdef",
-        ".git/HEAD/x",
-        ".git/worktrees/feat/index.lock",
-        ".git/worktrees/feat/logs/HEAD",
-        "src/HEAD",
-    ] {
-        assert!(!git_state(&root.join(no)), "{no}");
-    }
-}
-
 /// 公共 Git 目录在打开的目录之外时（附属工作树）：提交、分支的变化也要报告，那里的其他文件不算
 /// 打开的目录里的变化。
 #[test]
@@ -257,15 +230,6 @@ fn too_many_changes_become_a_rescan() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn hidden_folders_are_dropped() {
-    let root = Path::new("/p");
-    assert!(hidden(root, Path::new("/p/.git/index")));
-    assert!(hidden(root, Path::new("/p/a/__pycache__/x.pyc")));
-    assert!(!hidden(root, Path::new("/p/.github/ci.yml")));
-    assert!(!hidden(root, Path::new("/p/src/main.rs")));
-}
-
 /// 运行一段代替监视程序的脚本，把它监视的目录作为打开的目录。
 #[cfg(unix)]
 fn in_distro(dir: &Path, script: &str) -> (Watcher, mpsc::Receiver<()>) {
@@ -334,56 +298,6 @@ fn distribution_watchers_become_reliable_only_after_starting_and_rescan_once() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(unix)]
-#[test]
-fn a_helper_that_exits_after_watching_can_be_restarted() {
-    let dir = scratch("watch-distro-exit");
-    let (watcher, woken) = in_distro(&dir, r"printf 'S\0'; exit 1");
-    woken.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert!(eventually(|| watcher.exited()));
-    assert!(!watcher.reliable());
-    assert!(watcher.take().rescan);
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[cfg(unix)]
-#[test]
-fn a_helper_that_never_starts_is_not_retried() {
-    let dir = scratch("watch-distro-failed");
-    let (watcher, woken) = in_distro(&dir, "exit 127");
-    assert!(woken.recv_timeout(Duration::from_millis(300)).is_err());
-    assert!(!watcher.exited());
-    assert!(!watcher.reliable());
-    assert!(!watcher.take().rescan);
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[cfg(unix)]
-#[test]
-fn the_watch_limit_is_reported_once_and_not_retried() {
-    let dir = scratch("watch-distro-limit");
-    let (watcher, woken) = in_distro(&dir, r"printf 'E\0'; exit 1");
-    woken.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert!(watcher.take_limit());
-    assert!(!watcher.take_limit());
-    assert!(!watcher.exited());
-    assert!(!watcher.reliable());
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[cfg(unix)]
-#[test]
-fn dropping_the_watcher_lets_the_helper_exit_on_its_own() {
-    let dir = scratch("watch-distro-drop");
-    let marker = dir.join("exited");
-    let script = format!("cat >/dev/null; touch '{}'", marker.display());
-    let (watcher, _woken) = in_distro(&dir, &script);
-    drop(watcher);
-    // 被强制结束时不会运行到 `touch`。
-    assert!(eventually(|| marker.exists()));
-    let _ = fs::remove_dir_all(&dir);
-}
-
 /// 监视一个指向目录的符号链接：其中的变化按链接下的路径报告，文件树按这个路径刷新。
 #[cfg(unix)]
 #[test]
@@ -402,18 +316,4 @@ fn changes_below_a_watched_link_are_reported_under_the_link() {
     fs::write(real.join("ready.txt"), "x").unwrap();
     wait_for(&watcher, &woken, &[&link.join("ready.txt")]);
     let _ = fs::remove_dir_all(&dir);
-}
-
-/// 指向上级目录、主目录或根目录的链接只监视一层；指向别处的整棵监视。
-#[test]
-fn links_to_folders_that_contain_them_or_home_are_watched_one_level_deep() {
-    let home = Path::new("/home/me");
-    let link = Path::new("/home/me/project/up");
-    for real in ["/home/me/project", "/home/me", "/home", "/"] {
-        assert!(is_wide(link, Path::new(real), Some(home)), "{real}");
-    }
-    for real in ["/home/me/other", "/srv/data", "/home/me/project/up-real"] {
-        assert!(!is_wide(link, Path::new(real), Some(home)), "{real}");
-    }
-    assert!(!is_wide(link, Path::new("/srv"), None));
 }

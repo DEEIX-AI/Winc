@@ -61,15 +61,12 @@ pub fn run_configs_path(root: &Path) -> PathBuf {
 
 /// 读取 `root` 的运行配置，返回可用的配置和遇到的问题。
 ///
-/// 文件不存在时两者都为空；单项无效时跳过该项，其余仍可使用。远端主机上的目录没有运行配置：
-/// 这里只读本机的文件，配置中的命令也只在本机的终端里运行。
+/// 文件不存在时两者都为空。单项无效时跳过该项，其余仍可使用。`root` 可以在远端主机上，这时读取
+/// 那台主机上的文件，要等待网络。
 pub fn load_run_configs(root: &Path) -> (Vec<RunConfig>, Vec<String>) {
-    if winc_backend::is_remote(root) {
-        return (Vec::new(), Vec::new());
-    }
-    match std::fs::read_to_string(run_configs_path(root)) {
+    match winc_backend::fs::read_to_string(run_configs_path(root)) {
         Ok(text) => parse(&text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Vec::new(), Vec::new()),
+        Err(e) if winc_backend::fs::is_absent(&e) => (Vec::new(), Vec::new()),
         Err(e) => {
             let problem = t!("config-run-read-failed", error = e.to_string());
             (Vec::new(), vec![problem])
@@ -77,17 +74,15 @@ pub fn load_run_configs(root: &Path) -> (Vec<RunConfig>, Vec<String>) {
     }
 }
 
-/// `path` 变化时是否要重新识别项目的命令：它是项目根目录 `root` 下的标记文件。
+/// `path` 变化时是否要重新识别项目的命令：它是项目根目录 `root` 下的标记文件。只比较路径，不
+/// 访问文件。
 pub fn affects_detected_configs(root: &Path, path: &Path) -> bool {
     detect::is_marker(root, path)
 }
 
-/// 返回从项目文件识别出的配置：没有配置文件时直接提供，不往项目里写文件。
+/// 返回从项目文件识别出的配置：没有配置文件时直接提供，不往项目里写文件。`root` 在远端主机上时
+/// 读取那台主机上的项目文件，要等待网络。
 pub fn detected_run_configs(root: &Path) -> Vec<RunConfig> {
-    // 识别到的命令在本机的终端里运行，远端主机上的目录没有。
-    if winc_backend::is_remote(root) {
-        return Vec::new();
-    }
     let commands = detect_commands(root).into_iter();
     commands
         .map(|(name, command)| RunConfig {
@@ -102,13 +97,26 @@ pub fn detected_run_configs(root: &Path) -> Vec<RunConfig> {
 
 /// 配置文件不存在时新建，内容按项目类型生成；已存在时不改动。返回是否新建了文件。
 ///
+/// `root` 在远端主机上时在那台主机上新建，要等待网络：文件由那台主机以不覆盖的方式创建，期间
+/// 有别处建好同名文件时同样不改动。
+///
 /// # Errors
 ///
-/// 无法创建目录或写入文件时返回对应的 `std::io::Error`。
+/// 无法创建目录或写入文件时返回对应的 `std::io::Error`。`root` 在远端主机上时还有连接的错误。
 pub fn create_run_configs(root: &Path) -> std::io::Result<bool> {
     let path = run_configs_path(root);
-    if path.exists() {
+    if winc_backend::fs::exists(&path) {
         return Ok(false);
+    }
+    if winc_backend::is_remote(root) {
+        if let Some(dir) = path.parent() {
+            winc_backend::fs::create_dir_all(dir)?;
+        }
+        return match winc_backend::fs::create_new(&path, template(root).as_bytes()) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+            Err(e) => Err(e),
+        };
     }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;

@@ -59,6 +59,34 @@ fn add_should_terminate(class: &AnyClass, imp: ShouldTerminate) -> bool {
     }
 }
 
+/// 菜单项的快捷键按键位表显示和触发，不由系统按键盘布局改写。
+///
+/// 系统默认把当前布局上不便输入的键换成别的键（`⌘\` 可能换成 `⌘,`），换出的键会与键位表中的
+/// 其他快捷键重合。系统只在启动时询问一次，必须在事件循环开始运行之前调用。
+pub fn keep_key_equivalents() {
+    /// 实现 `- (BOOL)applicationShouldAutomaticallyLocalizeKeyEquivalents:(NSApplication *)app`。
+    extern "C-unwind" fn should_localize(
+        _this: *mut AnyObject,
+        _cmd: Sel,
+        _app: *mut AnyObject,
+    ) -> Bool {
+        Bool::NO
+    }
+
+    let Some(delegate) = AnyClass::get(DELEGATE) else {
+        return;
+    };
+    let types = CString::new(format!("{}@:@", Bool::ENCODING)).expect("类型编码中没有 NUL");
+    type ShouldLocalize = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> Bool;
+    // SAFETY: `ShouldLocalize` 与 `Imp` 都是函数指针，大小相同，`transmute` 成立。类型编码与
+    // 实际签名一致：返回 BOOL，参数依次为 self（@）、_cmd（:）和 NSApplication（@）。
+    unsafe {
+        let imp = std::mem::transmute::<ShouldLocalize, Imp>(should_localize);
+        let selector = sel!(applicationShouldAutomaticallyLocalizeKeyEquivalents:);
+        add_raw_method(delegate, selector, imp, &types);
+    }
+}
+
 /// 没有可见窗口时点击程序坞中的图标调用的回调；只在主线程上设置和调用。
 type ReopenHandler = Box<dyn Fn() + Send + Sync>;
 
@@ -313,41 +341,8 @@ fn add_open_urls(class: &AnyClass, imp: OpenUrls) -> bool {
     }
 }
 
-/// 在应用菜单之后加入包含系统字符面板命令的编辑菜单。
-fn add_edit_menu() {
-    let (Some(edit), Some(item), Some(empty)) = (
-        ns_string(winc_i18n::t!("menu-edit")),
-        character_palette_item(),
-        ns_string(""),
-    ) else {
-        return;
-    };
-    // SAFETY: 调用方在主线程调用。菜单栏由应用持有，初始化的菜单和菜单项由 Retained 持有，
-    // 加入菜单层级后由上一级持有。系统字符面板的动作由 NSApplication 实现。
-    unsafe {
-        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-        let Some(app) = app.as_ref() else {
-            return;
-        };
-        let menu: *mut AnyObject = msg_send![app, mainMenu];
-        let Some(menu) = menu.as_ref() else {
-            return;
-        };
-        let submenu: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSMenu), alloc];
-        let submenu: Retained<AnyObject> = msg_send![submenu, initWithTitle: &*edit];
-        let heading: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSMenuItem), alloc];
-        let heading: Retained<AnyObject> =
-            msg_send![heading, initWithTitle: &*edit, action: None::<Sel>, keyEquivalent: &*empty];
-        let () = msg_send![&*item, setTarget: app];
-        let () = msg_send![&*submenu, addItem: &*item];
-        let () = msg_send![&*heading, setSubmenu: &*submenu];
-        let count: isize = msg_send![menu, numberOfItems];
-        let () = msg_send![menu, insertItem: &*heading, atIndex: count.min(1)];
-    }
-}
-
-/// 创建绑定到系统字符面板动作的菜单项。
-fn character_palette_item() -> Option<Retained<AnyObject>> {
+/// 创建绑定到系统字符面板动作的菜单项（放在命令菜单「编辑」的末尾）。
+pub(super) fn character_palette_item() -> Option<Retained<AnyObject>> {
     let title = ns_string(winc_i18n::t!("menu-emoji-symbols"))?;
     let key = ns_string(" ")?;
     // SAFETY: 在独立的 NSMenuItem 上调用公开的初始化和修饰键设置方法，字符串在调用期间有效。
@@ -372,7 +367,7 @@ type SettingsHandler = Box<dyn Fn() + Send + Sync>;
 static SETTINGS_HANDLER: OnceLock<SettingsHandler> = OnceLock::new();
 
 /// 在应用菜单（菜单栏上的「Winc」）中添加一项「设置…  ⌘,」，放在「关于」下面，选中时调用 `open`；
-/// 同时把菜单项里的进程名换成应用的显示名（见 [`use_display_name`]）。
+/// 同时把 `winit` 建的各项换成界面语言的标题（见 [`localize_app_menu`]）。
 ///
 /// 必须在事件循环开始之后（`winit` 已建好菜单和应用委托）调用；只有第一次调用生效。菜单项绑定
 /// `⌘,` 后，该按键先被菜单处理，不再作为键盘事件送到窗口，因此只由本函数注册的回调处理。
@@ -380,7 +375,6 @@ pub fn add_settings_menu(open: impl Fn() + Send + Sync + 'static) {
     if SETTINGS_HANDLER.set(Box::new(open)).is_err() {
         return;
     }
-    add_edit_menu();
 
     /// 实现 `- (void)wincOpenSettings:(id)sender`：菜单项「设置…」的动作。
     extern "C-unwind" fn open_settings(_this: *mut AnyObject, _cmd: Sel, _sender: *mut AnyObject) {
@@ -418,7 +412,7 @@ pub fn add_settings_menu(open: impl Fn() + Send + Sync + 'static) {
         let Some(app_menu) = app_menu.as_ref() else {
             return;
         };
-        use_display_name(app_menu);
+        localize_app_menu(app_menu);
 
         let Some(title) = ns_string(winc_i18n::t!("menu-settings")) else {
             return;
@@ -616,63 +610,59 @@ unsafe fn insert_install_item(app_menu: &AnyObject, target: &AnyObject) -> bool 
     }
 }
 
-/// 把应用菜单 `app_menu` 中以进程名结尾的项（`winit` 建菜单时按进程名写的「About winc」
-/// 「Hide winc」「Quit winc」）改用应用的显示名，与菜单栏上的应用名一致。
-///
-/// 显示名取自 `Info.plist` 的 `CFBundleDisplayName`；不在应用包中运行（例如 `cargo run`）时
-/// 显示名就是进程名，菜单项不变。
+/// 把应用菜单 `app_menu` 中 `winit` 按英文和进程名建的项（「About winc」「Hide Others」「Quit
+/// winc」等）换成界面语言的标题，其中的应用名用显示名（见 [`app_menu_title`]）。
 ///
 /// # Safety
 ///
 /// 只能在主线程调用；`app_menu` 必须是有效的 `NSMenu`。
-unsafe fn use_display_name(app_menu: &AnyObject) {
-    // SAFETY: `NSProcessInfo`、`NSRunningApplication`、`NSMenu`、`NSMenuItem` 是公开 API，由调用方
-    // 保证在主线程调用。取出的字符串和菜单项由 AppKit 持有，判空后在本块内使用；新标题由
+unsafe fn localize_app_menu(app_menu: &AnyObject) {
+    // SAFETY: `NSApplication`、`NSRunningApplication`、`NSMenu`、`NSMenuItem` 是公开 API，由调用方
+    // 保证在主线程调用。取出的字符串、菜单和菜单项由 AppKit 持有，判空后在本块内使用；新标题由
     // `ns_string` 创建并持有到 `setTitle:` 之后，菜单项会复制它。
     unsafe {
-        let info: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
-        let Some(info) = info.as_ref() else {
+        let running: *mut AnyObject = msg_send![class!(NSRunningApplication), currentApplication];
+        let shared: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let (Some(running), Some(shared)) = (running.as_ref(), shared.as_ref()) else {
             return;
         };
-        let process: *mut AnyObject = msg_send![info, processName];
-        let app: *mut AnyObject = msg_send![class!(NSRunningApplication), currentApplication];
-        let Some(app) = app.as_ref() else {
+        let name: *mut AnyObject = msg_send![running, localizedName];
+        let Some(name) = name.as_ref().and_then(|s| rust_string(s)) else {
             return;
         };
-        let name: *mut AnyObject = msg_send![app, localizedName];
-        let (Some(process), Some(name)) = (
-            process.as_ref().and_then(|s| rust_string(s)),
-            name.as_ref().and_then(|s| rust_string(s)),
-        ) else {
-            return;
-        };
-
+        let services: *mut AnyObject = msg_send![shared, servicesMenu];
         let count: isize = msg_send![app_menu, numberOfItems];
         for index in 0..count {
             let item: *mut AnyObject = msg_send![app_menu, itemAtIndex: index];
             let Some(item) = item.as_ref() else {
                 continue;
             };
-            let title: *mut AnyObject = msg_send![item, title];
-            let renamed = (title.as_ref())
-                .and_then(|t| rust_string(t))
-                .and_then(|t| renamed_title(&t, &process, &name))
-                .and_then(|t| ns_string(&t));
-            if let Some(renamed) = renamed {
-                let () = msg_send![item, setTitle: &*renamed];
+            let submenu: *mut AnyObject = msg_send![item, submenu];
+            let action: Option<Sel> = msg_send![item, action];
+            let title = if !submenu.is_null() && submenu == services {
+                Some(winc_i18n::t!("menu-services").to_owned())
+            } else {
+                action.and_then(|action| app_menu_title(action.name().to_str().ok()?, &name))
+            };
+            if let Some(title) = title.and_then(|t| ns_string(&t)) {
+                let () = msg_send![item, setTitle: &*title];
             }
         }
     }
 }
 
-/// 菜单项标题 `title` 以「空格 + 进程名 `process`」结尾时，返回把进程名换成显示名 `name` 后的
-/// 标题；不以进程名结尾或两个名字相同时返回 `None`。
-fn renamed_title(title: &str, process: &str, name: &str) -> Option<String> {
-    if process == name {
-        return None;
-    }
-    let head = title.strip_suffix(process)?.strip_suffix(' ')?;
-    Some(format!("{head} {name}"))
+/// 返回应用菜单中动作为 `action`（如 `terminate:`）的项在界面语言中的标题，应用名为 `name`；
+/// 不是 `winit` 建的这几项时返回 `None`。
+fn app_menu_title(action: &str, name: &str) -> Option<String> {
+    use winc_i18n::t;
+    Some(match action {
+        "orderFrontStandardAboutPanel:" => t!("menu-about", name = name),
+        "hide:" => t!("menu-hide", name = name),
+        "hideOtherApplications:" => t!("menu-hide-others").to_owned(),
+        "unhideAllApplications:" => t!("menu-show-all").to_owned(),
+        "terminate:" => t!("menu-quit", name = name),
+        _ => return None,
+    })
 }
 
 /// 暂停期间去掉了快捷键的菜单项：菜单项、原来的按键和修饰键。
@@ -686,11 +676,12 @@ thread_local! {
 /// 暂停（`suspend` 为 `true`）或恢复菜单栏中各菜单项的快捷键。
 ///
 /// 菜单项的快捷键（如「设置…」的 ⌘,、「退出」的 ⌘Q）先于窗口收到按键，不会作为键盘事件送到
-/// 窗口。录制按键时暂停这些快捷键，按键仍然送到窗口；恢复时按原样放回。重复暂停或恢复不做任何
-/// 事。只能在主线程调用。
+/// 窗口。录制按键时暂停这些快捷键，按键仍然送到窗口。结束时恢复原样，再按组合键的按键去掉
+/// 相应的快捷键（见 [`release_chord_keys`]）。重复暂停或恢复不做任何事。只能在主线程调用。
 pub fn suspend_menu_shortcuts(suspend: bool) {
-    SUSPENDED.with_borrow_mut(|saved| {
+    let resumed = SUSPENDED.with_borrow_mut(|saved| {
         if !suspend {
+            let resumed = !saved.is_empty();
             for (item, key, mask) in saved.drain(..) {
                 // SAFETY: `item` 是暂停时持有引用的 `NSMenuItem`，`key` 是它原来的按键
                 // （`NSString`），两者都仍然有效；在主线程调用公开的 setter。
@@ -699,17 +690,17 @@ pub fn suspend_menu_shortcuts(suspend: bool) {
                     let () = msg_send![&*item, setKeyEquivalentModifierMask: mask];
                 }
             }
-            return;
+            return resumed;
         }
         if !saved.is_empty() {
-            return;
+            return false;
         }
         // SAFETY: `sharedApplication`、`mainMenu` 和 `+[NSString string]` 是公开 API，在主线程
         // 调用；返回值先判空再使用，菜单由 `NSApplication` 持有，空字符串是自动释放的常量。
         unsafe {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let Some(app) = app.as_ref() else {
-                return;
+                return false;
             };
             let menu: *mut AnyObject = msg_send![app, mainMenu];
             let empty: *mut AnyObject = msg_send![class!(NSString), string];
@@ -717,7 +708,11 @@ pub fn suspend_menu_shortcuts(suspend: bool) {
                 clear_shortcuts(menu, empty, saved);
             }
         }
+        false
     });
+    if resumed {
+        apply_chord_keys();
+    }
 }
 
 /// 去掉 `menu` 及其各级子菜单中菜单项的快捷键（换成空字符串 `empty`），把菜单项、原来的按键
@@ -750,6 +745,115 @@ unsafe fn clear_shortcuts(menu: &AnyObject, empty: &AnyObject, saved: &mut Short
                 continue;
             }
             let mask: usize = msg_send![&*item, keyEquivalentModifierMask];
+            let () = msg_send![&*item, setKeyEquivalent: empty];
+            saved.push((item, key, mask));
+        }
+    }
+}
+
+thread_local! {
+    /// 组合键中即将按下的按键（`AppKit` 的键字符和修饰键位），以及因此去掉了快捷键的菜单项：
+    /// 菜单项、原来的按键和修饰键。只在主线程上使用。
+    static CHORD_KEYS: std::cell::RefCell<(Vec<(String, usize)>, Shortcuts)> =
+        const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+}
+
+/// 使组合键的按键 `keys`（见 [`dialogs::key_equivalent`]）送到窗口，由键位表处理。
+///
+/// 按键与 `keys` 之一相同的菜单项去掉快捷键，否则「退出」等系统动作会在组合键完成之前执行；
+/// 不再属于 `keys` 的恢复原样。命令菜单的项已将按键交回窗口，保持不变。录制按键期间（见
+/// [`suspend_menu_shortcuts`]）只记录 `keys`，结束录制时处理。只能在主线程调用。
+pub fn release_chord_keys(keys: &[(String, usize)]) {
+    let changed = CHORD_KEYS.with_borrow_mut(|(wanted, _)| {
+        if wanted.as_slice() == keys {
+            return false;
+        }
+        *wanted = keys.to_vec();
+        true
+    });
+    if changed && SUSPENDED.with_borrow(Vec::is_empty) {
+        apply_chord_keys();
+    }
+}
+
+/// 按记录的组合键按键重新处理菜单项的快捷键：先恢复之前去掉的，再去掉按键相同的。
+fn apply_chord_keys() {
+    CHORD_KEYS.with_borrow_mut(|(keys, released)| {
+        for (item, key, mask) in released.drain(..) {
+            // SAFETY: `item` 是去掉快捷键时持有引用的 `NSMenuItem`，`key` 是它原来的按键
+            // （`NSString`），两者都仍然有效。在主线程调用公开的 setter。
+            unsafe {
+                let () = msg_send![&*item, setKeyEquivalent: &*key];
+                let () = msg_send![&*item, setKeyEquivalentModifierMask: mask];
+            }
+        }
+        if keys.is_empty() {
+            return;
+        }
+        // SAFETY: `sharedApplication`、`mainMenu` 和 `+[NSString string]` 是公开 API，在主线程
+        // 调用。返回值先判空再使用，菜单由 `NSApplication` 持有，空字符串是自动释放的常量。
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let Some(app) = app.as_ref() else {
+                return;
+            };
+            let menu: *mut AnyObject = msg_send![app, mainMenu];
+            let empty: *mut AnyObject = msg_send![class!(NSString), string];
+            if let (Some(menu), Some(empty)) = (menu.as_ref(), empty.as_ref()) {
+                release_keys(menu, keys, empty, released);
+            }
+        }
+    });
+}
+
+/// 去掉 `menu` 及其各级子菜单中按键属于 `keys` 的菜单项的快捷键（换成空字符串 `empty`），把
+/// 菜单项、原来的按键和修饰键记入 `saved`。命令菜单的项跳过。
+///
+/// 菜单项的按键是大写字母时表示带 Shift，按小写字母加 Shift 比较，与 `keys` 的写法一致。
+///
+/// # Safety
+///
+/// `menu` 必须是有效的 `NSMenu`，`empty` 必须是有效的 `NSString`，只能在主线程调用。
+unsafe fn release_keys(
+    menu: &AnyObject,
+    keys: &[(String, usize)],
+    empty: &AnyObject,
+    saved: &mut Shortcuts,
+) {
+    const MODIFIERS: usize =
+        dialogs::MOD_SHIFT | dialogs::MOD_CONTROL | dialogs::MOD_OPTION | dialogs::MOD_COMMAND;
+    let command = Sel::register(command_menus::COMMAND_ACTION);
+    // SAFETY: 由调用方保证 `menu` 有效、在主线程。用到的都是 `NSMenu`、`NSMenuItem` 的公开方法。
+    // 取出的菜单项、子菜单和按键先判空再使用。保存的菜单项和按键由 `Retained` 各持有一个引用，
+    // 菜单项换掉按键后原来的字符串仍然有效。
+    unsafe {
+        let count: isize = msg_send![menu, numberOfItems];
+        for i in 0..count {
+            let item: *mut AnyObject = msg_send![menu, itemAtIndex: i];
+            let Some(item) = Retained::retain(item) else {
+                continue;
+            };
+            let submenu: *mut AnyObject = msg_send![&*item, submenu];
+            if let Some(submenu) = submenu.as_ref() {
+                release_keys(submenu, keys, empty, saved);
+            }
+            let action: Option<Sel> = msg_send![&*item, action];
+            if action == Some(command) {
+                continue;
+            }
+            let key: *mut AnyObject = msg_send![&*item, keyEquivalent];
+            let Some(key) = Retained::retain(key) else {
+                continue;
+            };
+            let Some(text) = rust_string(&key).filter(|text| !text.is_empty()) else {
+                continue;
+            };
+            let mask: usize = msg_send![&*item, keyEquivalentModifierMask];
+            let lower = text.to_lowercase();
+            let shift = if lower != text { dialogs::MOD_SHIFT } else { 0 };
+            if !keys.contains(&(lower, (mask | shift) & MODIFIERS)) {
+                continue;
+            }
             let () = msg_send![&*item, setKeyEquivalent: empty];
             saved.push((item, key, mask));
         }

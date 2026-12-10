@@ -41,73 +41,32 @@ const BADGE_MARK: f32 = 12.0;
 /// 当前分支铺强调色；和远程分支在同一个提交上（已经同步）的本地分支只画一个，后面写
 /// 远程名；远程分支、标签各一种淡色。每个徽章前面有表明种类的图标。
 pub(in crate::view::git) fn badges(p: &Palette, commit: &Commit) -> Vec<Badge> {
-    let local: Vec<&str> = commit
-        .refs
-        .iter()
-        .filter_map(|r| match r {
-            Ref::Head(n) | Ref::Branch(n) => Some(n.as_str()),
-            _ => None,
-        })
-        .collect();
-    let synced = |name: &str| {
-        commit.refs.iter().find_map(|r| match r {
-            Ref::Remote(remote) => remote
-                .split_once('/')
-                .filter(|(_, branch)| *branch == name)
-                .map(|(origin, _)| origin.to_owned()),
-            _ => None,
-        })
-    };
     let soft = |c: Color| c.alpha(c.a * 0.16);
-    let mut out = Vec::new();
-    for r in &commit.refs {
-        let (text, fill, ink, mark) = match r {
-            Ref::Detached => (
-                "HEAD".to_owned(),
-                p.accent_fill,
-                p.text_on_accent,
-                RefMark::Commit,
-            ),
-            Ref::Head(name) | Ref::Branch(name) => {
-                let text = match synced(name) {
-                    Some(origin) => format!("{name} · {origin}"),
-                    None => name.clone(),
-                };
-                if matches!(r, Ref::Head(_)) {
-                    (text, p.accent_fill, p.text_on_accent, RefMark::Branch)
-                } else {
-                    (text, soft(p.accent), p.accent, RefMark::Branch)
-                }
+    let labels = commit.labels().into_iter();
+    labels
+        .map(|(r, remote)| {
+            let (fill, ink, mark) = match r {
+                Ref::Detached => (p.accent_fill, p.text_on_accent, RefMark::Commit),
+                Ref::Head(_) => (p.accent_fill, p.text_on_accent, RefMark::Branch),
+                Ref::Branch(_) => (soft(p.accent), p.accent, RefMark::Branch),
+                Ref::Remote(_) => (soft(p.text_muted), p.text_muted, RefMark::Remote),
+                Ref::Tag(_) => (soft(p.warning), p.warning, RefMark::Tag),
+            };
+            Badge {
+                text: r.label(remote),
+                fill,
+                ink,
+                mark: Some(mark),
             }
-            Ref::Remote(name) => {
-                let branch = name.split_once('/').map_or(name.as_str(), |(_, b)| b);
-                if local.contains(&branch) {
-                    continue;
-                }
-                (
-                    name.clone(),
-                    soft(p.text_muted),
-                    p.text_muted,
-                    RefMark::Remote,
-                )
-            }
-            Ref::Tag(name) => (name.clone(), soft(p.warning), p.warning, RefMark::Tag),
-        };
-        let mark = Some(mark);
-        out.push(Badge {
-            text,
-            fill,
-            ink,
-            mark,
-        });
-    }
-    out
+        })
+        .collect()
 }
 
 /// 把一行引用徽章排进宽度 `room`（逻辑像素），返回排好的徽章。
 ///
-/// 每个徽章最宽 [`BADGE_MAX`]，放不下的从末尾截短；余下的连截短到 [`BADGE_MIN`] 都放不下
-/// 时，收成一个淡色的「+N」。第一个徽章总要排上。
+/// 全部放得下且各不超过 [`BADGE_CAP`] 时写全名。否则每个徽章最宽 [`BADGE_MAX`]（均分 `room`
+/// 更宽时取均分值，不超过 [`BADGE_CAP`]），从末尾截短；余下的连截短到 [`BADGE_MIN`] 都放不下
+/// 时收成一个淡色的「+N」。
 pub(in crate::view::git) fn fit_badges(
     app: &App,
     frame: &mut Frame<'_>,
@@ -116,6 +75,13 @@ pub(in crate::view::git) fn fit_badges(
 ) -> Vec<Badge> {
     let p = &*app.palette;
     let size = app.fonts.ui_small;
+    let capped = (badges.iter())
+        .any(|badge| badge.width(frame.measure(Font::ui(size), &badge.text)) > BADGE_CAP);
+    if !capped && badges_width(app, frame, badges) <= room {
+        return badges.to_vec();
+    }
+    let share = (room - BADGE_GAP * badges.len().saturating_sub(1) as f32) / badges.len() as f32;
+    let max = BADGE_MAX.max(share).min(BADGE_CAP);
     let more_w = |frame: &mut Frame<'_>, n: usize| {
         frame.measure(Font::ui(size), &format!("+{n}")) + BADGE_PAD
     };
@@ -129,9 +95,9 @@ pub(in crate::view::git) fn fit_badges(
         } else {
             0.0
         };
-        let fits = (room - used - reserve).min(BADGE_MAX);
+        let fits = (room - used - reserve).min(max);
         let full = badge.width(frame.measure(Font::ui(size), &badge.text));
-        if i > 0 && full.min(BADGE_MAX) > fits && fits < BADGE_MIN {
+        if i > 0 && full.min(max) > fits && fits < BADGE_MIN {
             let soft = p.text_muted.alpha(p.text_muted.a * 0.16);
             out.push(Badge {
                 text: format!("+{}", badges.len() - i),
@@ -142,7 +108,7 @@ pub(in crate::view::git) fn fit_badges(
             return out;
         }
         let fits = if i == 0 {
-            BADGE_MAX.min(room).max(BADGE_MIN)
+            max.min(room).max(BADGE_MIN)
         } else {
             fits
         };

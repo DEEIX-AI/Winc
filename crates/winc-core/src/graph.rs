@@ -3,6 +3,11 @@
 //! 提交按「孩子在前、父提交在后」的顺序（`git log --date-order`）交给 [`Graph::push`]，状态只有
 //! 「每条车道下面等着的是哪个提交」，因此日志分批取回时可以从上次的状态继续计算。一条线从出现
 //! 到合进别的线用同一种颜色（[`GraphRow::color`]，按 [`COLORS`] 种轮换），并有不重复的编号。
+//! 只列出部分提交时的连线由 [`links`] 计算，经 [`Graph::push_links`] 绘制。
+
+mod filtered;
+
+pub use filtered::links;
 
 /// 可用的颜色编号个数（个）。
 ///
@@ -21,6 +26,17 @@ pub struct Segment {
     pub color: u8,
     /// 这段线属于哪条线（[`GraphRow::line`]）。
     pub line: u32,
+    /// 两端的提交之间是否有未列出的提交（见 [`Link::skips`]）。
+    pub skips: bool,
+}
+
+/// 提交到下方一个提交的连线。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    /// 连到的提交。
+    pub oid: String,
+    /// 连到的提交是否不是直接的父提交，即中间有未列出的提交。
+    pub skips: bool,
 }
 
 /// 日志里一行的提交图。
@@ -54,6 +70,8 @@ struct Lane {
     color: u8,
     /// 这条线的编号，见 [`GraphRow::line`]。
     line: u32,
+    /// 见 [`Segment::skips`]。
+    skips: bool,
 }
 
 /// 增量计算的提交图。
@@ -75,6 +93,20 @@ impl Graph {
 
     /// 把提交 `oid` 接到图上，返回这一行的画法；`parents` 是提交 `oid` 的父提交，第一个是主线。
     pub fn push(&mut self, oid: &str, parents: &[impl AsRef<str>]) -> GraphRow {
+        self.row(oid, parents.iter().map(|p| (p.as_ref(), false)))
+    }
+
+    /// 同 [`Self::push`]，用于只列出部分提交的图：`links` 是该提交向下的连线。
+    pub fn push_links(&mut self, oid: &str, links: &[Link]) -> GraphRow {
+        self.row(oid, links.iter().map(|l| (l.oid.as_str(), l.skips)))
+    }
+
+    /// 接上提交 `oid`；`parents` 是向下连到的提交及该连线是否跳过了提交。
+    fn row<'a>(
+        &mut self,
+        oid: &str,
+        mut parents: impl Iterator<Item = (&'a str, bool)>,
+    ) -> GraphRow {
         let mut row = GraphRow::default();
 
         // 等着 `oid` 的车道：第一条是圆点所在的车道，其余几条（几个分支在这里汇合）合进来以后
@@ -106,6 +138,7 @@ impl Graph {
                     to,
                     color: l.color,
                     line: l.line,
+                    skips: l.skips,
                 });
             }
         }
@@ -118,17 +151,17 @@ impl Graph {
 
         // 圆点下面：第一个父提交继续使用原来的车道和颜色；别的父提交已经有车道等着的连过去，
         // 没有的开新车道、换新颜色。
-        let mut parents = parents.iter().map(AsRef::as_ref);
-        self.lanes[lane] = parents.next().map(|first| Lane {
+        self.lanes[lane] = parents.next().map(|(first, skips)| Lane {
             waiting: first.to_owned(),
             color,
             line,
+            skips,
         });
         let mut targets = Vec::new();
-        if self.lanes[lane].is_some() {
-            targets.push((lane, color, line));
+        if let Some(own) = &self.lanes[lane] {
+            targets.push((lane, color, line, own.skips));
         }
-        for parent in parents {
+        for (parent, skips) in parents {
             let existing = self
                 .lanes
                 .iter()
@@ -136,7 +169,8 @@ impl Graph {
             match existing {
                 Some(i) => {
                     let l = self.lanes[i].as_ref();
-                    targets.push((i, l.map_or(color, |l| l.color), l.map_or(line, |l| l.line)));
+                    let (color, line) = (l.map_or(color, |l| l.color), l.map_or(line, |l| l.line));
+                    targets.push((i, color, line, skips));
                 }
                 None => {
                     let i = self.free_lane();
@@ -148,8 +182,9 @@ impl Graph {
                         waiting: parent.to_owned(),
                         color: new,
                         line: new_line,
+                        skips,
                     });
-                    targets.push((i, new, new_line));
+                    targets.push((i, new, new_line, skips));
                 }
             }
         }
@@ -163,12 +198,13 @@ impl Graph {
             .copied()
             .collect();
         row.down.extend(straight);
-        for &(to, color, line) in &targets {
+        for &(to, color, line, skips) in &targets {
             row.down.push(Segment {
                 from: lane,
                 to,
                 color,
                 line,
+                skips,
             });
         }
 

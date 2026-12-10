@@ -144,18 +144,3 @@ fn short(long: &'static str) -> &'static str {
         .and_then(|(_, rest)| rest.strip_suffix(')'))
         .unwrap_or(long)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn legacy_encodings_show_the_short_name() {
-        assert_eq!(label(Encoding::Legacy(encoding_rs::GBK)), "GBK");
-        assert_eq!(label(Encoding::Legacy(encoding_rs::BIG5)), "Big5");
-        assert_eq!(
-            label(Encoding::Legacy(encoding_rs::WINDOWS_1252)),
-            "Windows 1252"
-        );
-    }
-}

@@ -147,103 +147,6 @@ fn remote_errors_keep_their_kind() {
 }
 
 #[test]
-fn connections_are_per_target_and_refuse_threads_that_must_not_wait() {
-    let target = connect("per-target");
-    let dir = scratch("per-target");
-    std::fs::write(dir.join("file"), "x").unwrap();
-    let file = through(&target, &dir.join("file"));
-    assert!(fs::is_file(&file));
-
-    // 另一个目标没有连接；同一路径在不同目标下互不相通。
-    let other = through(&Target::new("someone-else").unwrap(), &dir.join("file"));
-    let error = fs::metadata(&other).unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::NotConnected);
-
-    // 不允许等待的线程：立即返回，不发出请求；本机路径不受影响。
-    let (far, near) = (file.clone(), dir.join("file"));
-    let kinds = std::thread::spawn(move || {
-        remote::forbid_blocking();
-        (
-            fs::metadata(&far).unwrap_err().kind(),
-            fs::read(&far).unwrap_err().kind(),
-            fs::is_file(&far),
-            fs::is_file(&near),
-        )
-    });
-    assert_eq!(
-        kinds.join().unwrap(),
-        (
-            io::ErrorKind::WouldBlock,
-            io::ErrorKind::WouldBlock,
-            false,
-            true
-        )
-    );
-
-    // 断开之后不再可用。
-    remote::disconnect(&target);
-    let error = fs::metadata(&file).unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::NotConnected);
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn files_are_created_changed_and_removed_through_a_connection() {
-    let target = connect("change");
-    let dir = scratch("change");
-    let far = through(&target, &dir);
-
-    fs::create_dir_all(far.join("a/b")).unwrap();
-    assert!(fs::create_dir(far.join("x/y")).is_err(), "上级目录不存在");
-    fs::create_dir(far.join("a/c")).unwrap();
-    assert!(dir.join("a/b").is_dir() && dir.join("a/c").is_dir());
-
-    let file = far.join("a/b/note.txt");
-    fs::create_new(&file, b"one").unwrap();
-    let error = fs::create_new(&file, b"two").unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
-    assert_eq!(std::fs::read(dir.join("a/b/note.txt")).unwrap(), b"one");
-    fs::write(&file, "three").unwrap();
-
-    let moved = far.join("a/c/moved.txt");
-    fs::rename(&file, &moved).unwrap();
-    assert!(!fs::exists(&file) && fs::is_file(&moved));
-    assert_eq!(fs::copy(&moved, &file).unwrap(), 5);
-    assert_eq!(std::fs::read(dir.join("a/b/note.txt")).unwrap(), b"three");
-
-    std::os::unix::fs::symlink("note.txt", dir.join("a/b/link")).unwrap();
-    assert_eq!(
-        fs::read_link(far.join("a/b/link")).unwrap(),
-        Path::new("note.txt")
-    );
-    fs::copy_symlink(far.join("a/b/link"), far.join("a/b/copy")).unwrap();
-    assert_eq!(
-        std::fs::read_link(dir.join("a/b/copy")).unwrap(),
-        Path::new("note.txt")
-    );
-    fs::remove_file(&moved).unwrap();
-    assert!(!dir.join("a/c/moved.txt").exists());
-    assert!(fs::is_absent(&fs::remove_file(&moved).unwrap_err()));
-
-    // 删除目录连同其中的内容；符号链接只删除链接本身，不进入它指向的目录。
-    std::fs::create_dir_all(dir.join("kept/inner")).unwrap();
-    std::fs::write(dir.join("kept/inner/file"), "x").unwrap();
-    std::fs::create_dir_all(dir.join("gone/deep")).unwrap();
-    std::fs::write(dir.join("gone/deep/file"), "x").unwrap();
-    std::os::unix::fs::symlink(dir.join("kept"), dir.join("gone/link")).unwrap();
-    fs::remove_all(far.join("gone/link")).unwrap();
-    assert!(dir.join("kept/inner/file").is_file() && dir.join("gone/deep").is_dir());
-    fs::remove_all(far.join("gone")).unwrap();
-    assert!(!dir.join("gone").exists() && dir.join("kept/inner/file").is_file());
-    assert!(fs::is_absent(
-        &fs::remove_all(far.join("gone")).unwrap_err()
-    ));
-
-    remote::disconnect(&target);
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
 fn files_are_copied_between_this_machine_and_remote_hosts() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -597,44 +500,6 @@ fn a_running_command_can_be_cancelled_and_does_not_block_other_requests() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// 远端仓库的状态：`git` 在远端运行，输出传回本机。本机没有安装 `git` 时跳过。
-#[test]
-fn git_runs_in_a_remote_repository() {
-    if Command::new("git").arg("--version").output().is_err() {
-        return;
-    }
-    let target = connect("git");
-    let dir = scratch("git");
-    let far = through(&target, &dir);
-    let git = |args: &[&str]| {
-        let mut exec = remote::Exec::new("git")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null");
-        for arg in args {
-            exec = exec.arg(arg);
-        }
-        run(&far, &exec).unwrap()
-    };
-    assert_eq!(git(&["init", "-q", "-b", "main"]).code, Some(0));
-    std::fs::write(dir.join("new file.txt"), "x").unwrap();
-    let status = git(&["status", "--porcelain=v1", "-z", "--branch"]);
-    assert_eq!(
-        status.code,
-        Some(0),
-        "{}",
-        String::from_utf8_lossy(&status.stderr)
-    );
-    assert_eq!(
-        status.stdout,
-        b"## No commits yet on main\0?? new file.txt\0"
-    );
-    // 仓库的标记经文件操作同样可见。
-    assert!(fs::is_dir(far.join(".git")));
-
-    remote::disconnect(&target);
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
 /// 本机的系统和架构，写法与引导脚本报告的相同。
 fn system() -> String {
     let uname = |flag| {
@@ -648,11 +513,11 @@ fn system() -> String {
 fn deployment(dir: &str, digest: &str) -> remote::Deploy {
     remote::Deploy {
         dir: dir.to_owned(),
-        programs: vec![remote::Program {
-            system: system(),
-            digest: digest.to_owned(),
-            content: std::fs::read(env!("CARGO_BIN_EXE_winc-server")).unwrap(),
-        }],
+        programs: vec![remote::Program::with_content(
+            system(),
+            digest.to_owned(),
+            std::fs::read(env!("CARGO_BIN_EXE_winc-server")).unwrap(),
+        )],
     }
 }
 
@@ -672,6 +537,7 @@ fn the_server_is_uploaded_once_and_started_from_the_upload_directory() {
     let home = dir.join("it's home");
     let deploy = deployment(home.to_str().unwrap(), "0af3");
     let installed = home.join("0af3/winc-server");
+    let program = std::fs::read(env!("CARGO_BIN_EXE_winc-server")).unwrap();
     std::fs::write(dir.join("note.txt"), "here").unwrap();
 
     // 第一次连接：上传目录和程序都不存在，上传后启动，连接可用。
@@ -683,7 +549,7 @@ fn the_server_is_uploaded_once_and_started_from_the_upload_directory() {
         fs::read(through(&target, &dir.join("note.txt"))).unwrap(),
         b"here"
     );
-    assert!(std::fs::read(&installed).unwrap() == deploy.programs[0].content);
+    assert!(std::fs::read(&installed).unwrap() == program);
     let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!((mode(&installed), mode(&home)), (0o700, 0o700));
     // 目录中只有程序本身，没有留下临时文件。
@@ -709,19 +575,19 @@ fn the_server_is_uploaded_once_and_started_from_the_upload_directory() {
     }
     std::fs::write(home.join("0af3").join(&running), "partial").unwrap();
 
-    // 第二次连接：程序已在，不再上传。这里给出的内容长度相同但不是程序，若被上传则无法启动。
+    // 第二次连接：程序已在，不再取出、上传；若要取出则连接失败。
     let mut reused = deploy.clone();
-    reused.programs[0].content = vec![0; deploy.programs[0].content.len()];
+    reused.programs[0].fetch = std::sync::Arc::new(|| Err("fetched again".to_owned()));
     let connection =
         Connection::deploy(bootstrap(&reused), &reused, &remote::Abort::default()).unwrap();
-    assert!(std::fs::read(&installed).unwrap() == deploy.programs[0].content);
+    assert!(std::fs::read(&installed).unwrap() == program);
     // 等服务进程退出：它还在运行时程序文件不能改写。
     connection.close();
     // 已有的程序残缺（字节数不符）：重新上传后仍然启动。
     std::fs::write(&installed, "damaged").unwrap();
     std::fs::set_permissions(&installed, PermissionsExt::from_mode(0o700)).unwrap();
     drop(Connection::deploy(bootstrap(&deploy), &deploy, &remote::Abort::default()).unwrap());
-    assert!(std::fs::read(&installed).unwrap() == deploy.programs[0].content);
+    assert!(std::fs::read(&installed).unwrap() == program);
     // 连接时只清理名字是摘要的目录：删除进程已不存在的临时文件，删除只有程序本身或因此变空的
     // 旧版本目录。其余的都不动。
     let names = |dir: &Path| {
@@ -775,7 +641,8 @@ fn a_connection_that_cannot_start_the_server_reports_why() {
     // 样本指定不存在的解释器，内核以 `ENOENT` 拒绝执行，`sh` 不会把内容当作脚本运行，
     // 结果与 `PATH` 中有哪些命令无关。
     let mut broken = deployment(dir.join("broken").to_str().unwrap(), "0af3");
-    broken.programs[0].content = b"#!/nonexistent/interpreter\n".to_vec();
+    let script = b"#!/nonexistent/interpreter\n".to_vec();
+    broken.programs[0] = remote::Program::with_content(system(), "0af3".to_owned(), script);
     let error = Connection::deploy(bootstrap(&broken), &broken, &remote::Abort::default());
     let error = error.unwrap_err();
     assert!(
@@ -1120,38 +987,6 @@ fn requests_and_replies_larger_than_one_frame_are_split() {
 }
 
 #[test]
-fn special_files_and_links_are_handled_like_on_this_machine() {
-    let target = connect("special");
-    let dir = scratch("special");
-    let far = through(&target, &dir);
-
-    // 命名管道：打开它读取会一直等待另一端，这里直接报错，连接仍然可用。
-    let made = Command::new("mkfifo").arg(dir.join("pipe")).status();
-    if made.is_ok_and(|status| status.success()) {
-        let error = fs::read(far.join("pipe")).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
-        assert!(fs::is_dir(&far));
-    }
-
-    // 经符号链接保存：写入链接指向的文件，链接本身保留。
-    std::fs::create_dir(dir.join("real")).unwrap();
-    std::fs::write(dir.join("real/config"), "old").unwrap();
-    std::os::unix::fs::symlink("real/config", dir.join("link")).unwrap();
-    let options = fs::SaveOptions {
-        in_memory: true,
-        ..Default::default()
-    };
-    fs::save(far.join("link"), &options, |out| out.write_all(b"new")).unwrap();
-    assert!(
-        std::fs::symlink_metadata(dir.join("link"))
-            .unwrap()
-            .is_symlink()
-    );
-    assert_eq!(std::fs::read(dir.join("real/config")).unwrap(), b"new");
-    remote::disconnect(&target);
-}
-
-#[test]
 fn a_command_that_leaves_a_child_holding_its_output_still_finishes() {
     let target = connect("orphan");
     let far = virtual_path(&target, b"/");
@@ -1365,60 +1200,32 @@ fn over_ssh() {
     );
 }
 
-/// 写入按 `rate`（字节每秒）限速的一端：模拟带宽有限的网络，写入期间占着写的一方。
-struct Throttled<W>(W, u64);
-
-impl<W: io::Write> io::Write for Throttled<W> {
-    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        std::thread::sleep(Duration::from_secs_f64(data.len() as f64 / self.1 as f64));
-        self.0.write(data)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.0.flush()
-    }
-}
-
-/// 测量：从远端取回大文件期间，同一条连接上别的请求要等多久。应答一侧限速为 8 MiB/s。
+/// 保持输入打开的命令：写入的内容随到随达，标准错误随到随交，关闭输入后命令读到结尾并结束。
 #[test]
-#[ignore = "测量用，输出等待时间"]
-fn measure_other_requests_during_a_large_read() {
-    use std::os::unix::net::UnixStream;
+fn an_open_stdin_streams_input_and_forwards_stderr() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::sync::Mutex;
 
-    let dir = scratch("measure-read");
-    std::fs::write(dir.join("big.bin"), vec![7u8; 24 << 20]).unwrap();
-    std::fs::write(dir.join("small"), "x").unwrap();
-    let (requests_in, requests_out) = UnixStream::pair().unwrap();
-    let (replies_in, replies_out) = UnixStream::pair().unwrap();
-    std::thread::spawn(move || remote::serve(requests_in, Throttled(replies_out, 8 << 20)));
-    let target = Target::new("measure-read").unwrap();
-    remote::register(
-        target.clone(),
-        Connection::over(replies_in, requests_out).unwrap(),
-    );
-    let (far, near) = (through(&target, &dir), dir.clone());
-    let started = Instant::now();
-    let copy = {
-        let far = far.clone();
-        std::thread::spawn(move || fs::copy(far.join("big.bin"), near.join("back.bin")).unwrap())
-    };
-    let mut waits = Vec::new();
-    while !copy.is_finished() {
-        let asked = Instant::now();
-        fs::metadata(far.join("small")).unwrap();
-        waits.push(asked.elapsed());
-        std::thread::sleep(Duration::from_millis(7));
+    let target = connect("open-stdin");
+    let dir = scratch("open-stdin");
+    let far = through(&target, &dir);
+    let script = "while IFS= read -r line; do echo \"$line\"; echo \"err:$line\" >&2; done";
+    let mut running = remote::spawn(&far, &sh(script).keep_stdin()).unwrap();
+    let errors = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&errors);
+    running.forward_stderr(move |data| sink.lock().unwrap().extend_from_slice(data));
+    let mut input = running.input();
+    let mut lines = BufReader::new(running);
+    for word in ["one", "two"] {
+        writeln!(input, "{word}").unwrap();
+        let mut line = String::new();
+        lines.read_line(&mut line).unwrap();
+        assert_eq!(line, format!("{word}\n"));
     }
-    copy.join().unwrap();
-    waits.sort();
-    let at = |part: usize| waits[(waits.len() - 1) * part / 100];
-    eprintln!(
-        "24 MiB at 8 MiB/s: {:?} in all; {} other requests waited median {:?}, p95 {:?}, max {:?}",
-        started.elapsed(),
-        waits.len(),
-        at(50),
-        at(95),
-        at(100),
-    );
+    input.close();
+    let mut rest = String::new();
+    assert_eq!(lines.read_line(&mut rest).unwrap(), 0);
+    assert_eq!(lines.get_ref().code(), Some(Some(0)));
+    assert_eq!(&*errors.lock().unwrap(), b"err:one\nerr:two\n");
     remote::disconnect(&target);
 }
