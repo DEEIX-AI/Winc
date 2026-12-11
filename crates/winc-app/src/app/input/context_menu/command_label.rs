@@ -21,6 +21,8 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::RemoveFolder => t!("menu-remove-folder"),
         MenuCommand::RenameGroup => t!("menu-rename-group"),
         MenuCommand::RenameRecent => t!("menu-recent-rename"),
+        MenuCommand::PinRecent(true) => t!("menu-recent-pin"),
+        MenuCommand::PinRecent(false) => t!("menu-recent-unpin"),
         MenuCommand::OpenRecentEntry(false) => t!("common-open"),
         MenuCommand::OpenRecentEntry(true) => t!("menu-open-in-new-window"),
         MenuCommand::RemoveRecentEntry => t!("menu-remove-from-recent"),

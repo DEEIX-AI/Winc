@@ -925,8 +925,12 @@ impl State {
     ///
     /// 首次进入最近列表的目录会被分配一个徽章颜色。
     pub fn remember(&mut self, folder: &Path) {
-        self.recent.retain(|p| p != folder);
-        self.recent.insert(0, folder.to_path_buf());
+        // 置顶的目录留在原处，其余的排在置顶的目录之后。
+        if !self.recent_pinned(folder) {
+            self.recent.retain(|p| p != folder);
+            self.recent
+                .insert(self.pinned_count(), folder.to_path_buf());
+        }
         self.recent.truncate(MAX_RECENT);
         self.prune_recent_details();
         self.assign_badges();

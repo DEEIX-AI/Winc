@@ -245,6 +245,11 @@ fn draw_start(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
             BUTTON_SMALL,
             BUTTON_SMALL,
         );
+        // 置顶的目录在 ✕ 的位置显示图钉；悬停时换成 ✕。
+        let pinned = matches!(entry, Recent::Folder(folder) if app.state.recent_pinned(folder));
+        if pinned && !hovered {
+            icons::pin(frame, center(close), p.text_dim, editor);
+        }
         // 项目文件名称后加淡色标注，样式同侧栏的「未保存」。
         let tag_w = tag.map_or(0.0, |tag| 6.0 + frame.measure(Font::ui(app.fonts.ui), tag));
         let width = close.x - 8.0 - (row.x + 36.0);
@@ -316,7 +321,9 @@ fn recent_rows(state: &winc_config::State, limit: usize) -> Vec<(Recent<'_>, usi
             Recent::Folder(path) => state.recent_opened(path, true),
             Recent::File(path) => state.recent_opened(path, false),
         };
-        std::cmp::Reverse(time)
+        // 置顶的目录排在最前面，彼此保持列表中的先后（稳定排序）。
+        let pinned = matches!(entry, Recent::Folder(path) if state.recent_pinned(path));
+        (!pinned, std::cmp::Reverse(time.filter(|_| !pinned)))
     });
     if limit >= 2 && rows.len() > limit {
         let folder = matches!(rows[0].0, Recent::Folder(_));

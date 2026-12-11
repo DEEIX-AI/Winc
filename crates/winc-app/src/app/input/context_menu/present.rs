@@ -328,6 +328,8 @@ impl App {
                     MenuEntry::Separator,
                 ];
                 if *folder {
+                    let pinned = self.state.recent_pinned(path);
+                    entries.push(MenuEntry::Item(PinRecent(!pinned), true));
                     entries.push(MenuEntry::Item(RenameRecent, true));
                 }
                 if crate::app::recent_host(path).is_none() {

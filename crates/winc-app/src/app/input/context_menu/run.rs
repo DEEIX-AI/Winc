@@ -247,6 +247,7 @@ impl App {
                     self.close_picker();
                     self.ask_rename_recent(path);
                 }
+                MenuCommand::PinRecent(pinned) => self.pin_recent(path, pinned),
                 MenuCommand::RemoveRecentEntry => self.remove_recent(path, folder),
                 MenuCommand::Reveal => self.reveal_in_file_manager(&path),
                 MenuCommand::CopyPath => self.copy_path(&path, false),

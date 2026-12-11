@@ -164,6 +164,8 @@ pub enum MenuCommand {
     RenameGroup,
     /// 为最近目录设置别名。
     RenameRecent,
+    /// 置顶（`true`）或取消置顶右键点击的最近目录。
+    PinRecent(bool),
     /// 打开右键点击的最近条目。
     OpenRecentEntry(bool),
     /// 移除右键点击的最近条目。
