@@ -48,6 +48,8 @@ pub enum PanelButton {
     Ignored,
     /// 只在打开的文件中搜索。
     OpenOnly,
+    /// 应用「包含」里的文件掩码或暂时不应用。
+    Mask,
     /// 全部替换。
     ReplaceAll,
     /// 结果统计行右端的「过滤」按钮：展开或收起「包含」「排除」两个输入。
@@ -116,6 +118,8 @@ pub struct PanelParts {
     pub ignored_toggle: Rect,
     /// 「包含」输入框内的「仅在打开的文件中搜索」开关；收起或没有打开目录时宽度为 0。
     pub open_toggle: Rect,
+    /// 「包含」输入框内的「应用文件掩码」开关，在 `open_toggle` 左边；收起时尺寸为 0。
+    pub mask_toggle: Rect,
     /// 查找输入框最右端的「过滤」按钮：展开或收起「包含」「排除」。
     pub details: Rect,
     /// 「包含」输入框；收起时尺寸为 0。
@@ -199,23 +203,26 @@ impl PanelParts {
             Default::default()
         };
 
-        let (include, exclude, details_band, (open_toggle, ignored_toggle)) = if details_shown > 0.0
-        {
-            let (area, shift) = band(&mut y, details_shown, 2.0 * row);
-            let include = Rect::new(left, area.y + shift + PANEL_GAP, width, PANEL_FIELD);
-            let exclude = Rect::new(left, include.bottom() + PANEL_GAP, width, PANEL_FIELD);
-            let (mut open, mut ignored) = (
-                toggle(include.right() - inset, include.y),
-                toggle(exclude.right() - inset, exclude.y),
-            );
-            if !folder {
-                // 留在原处、宽度为 0：输入框的文字区域照常以它的左边缘为界。
-                (open.x, open.w, ignored.x, ignored.w) = (open.right(), 0.0, ignored.right(), 0.0);
-            }
-            (include, exclude, area, (open, ignored))
-        } else {
-            Default::default()
-        };
+        let (include, exclude, details_band, (open_toggle, ignored_toggle, mask_toggle)) =
+            if details_shown > 0.0 {
+                let (area, shift) = band(&mut y, details_shown, 2.0 * row);
+                let include = Rect::new(left, area.y + shift + PANEL_GAP, width, PANEL_FIELD);
+                let exclude = Rect::new(left, include.bottom() + PANEL_GAP, width, PANEL_FIELD);
+                let (mut open, mut ignored) = (
+                    toggle(include.right() - inset, include.y),
+                    toggle(exclude.right() - inset, exclude.y),
+                );
+                if !folder {
+                    // 留在原处、宽度为 0：输入框的文字区域照常以它的左边缘为界。
+                    (open.x, open.w, ignored.x, ignored.w) =
+                        (open.right(), 0.0, ignored.right(), 0.0);
+                }
+                let gap = if folder { BUTTON_GAP } else { 0.0 };
+                let mask = toggle(open.x - gap, include.y);
+                (include, exclude, area, (open, ignored, mask))
+            } else {
+                Default::default()
+            };
 
         // 统计行高 24 像素（与文件树一行同高）；没有内容时不占地方，结果列表紧接在输入框下方。
         let summary = if summary {
@@ -240,6 +247,7 @@ impl PanelParts {
             regex_toggle,
             ignored_toggle,
             open_toggle,
+            mask_toggle,
             replace,
             replace_all,
             replace_band,
@@ -263,6 +271,7 @@ impl PanelParts {
             (self.regex_toggle, PanelButton::Regex),
             (self.ignored_toggle, PanelButton::Ignored),
             (self.open_toggle, PanelButton::OpenOnly),
+            (self.mask_toggle, PanelButton::Mask),
             (self.details, PanelButton::Details),
         ]
         .into_iter()

@@ -144,6 +144,8 @@ pub struct GlobalSearch {
     pub include_ignored: bool,
     /// 是否只在打开的文件（包括未命名的文档）中搜索，见 `App::open_search_documents`。
     pub open_only: bool,
+    /// 「包含」里的文件掩码是否暂不应用：输入框里的文字保留，再打开即恢复。
+    pub mask_off: bool,
     /// 查找、替换输入框的文字折成的行数。
     pub field_lines: (usize, usize),
     /// 输入框高度的过渡：开始时查找、替换输入框的高度和时钟；不在过渡时为 `None`。
@@ -229,6 +231,11 @@ impl GlobalSearch {
         (height(self.field_lines.0), height(self.field_lines.1))
     }
 
+    /// 「包含」里有文件掩码且正在应用。
+    pub fn mask_applied(&self) -> bool {
+        !self.mask_off && !self.include.text().is_empty()
+    }
+
     /// 返回由输入框和选项组成的当前搜索条件。
     pub fn current_query(&self) -> Query {
         Query {
@@ -237,7 +244,11 @@ impl GlobalSearch {
             whole_word: self.whole_word,
             regex: self.regex,
             include_ignored: self.include_ignored,
-            include: self.include.text().to_owned(),
+            include: if self.mask_off {
+                String::new()
+            } else {
+                self.include.text().to_owned()
+            },
             exclude: self.exclude.text().to_owned(),
             required: String::new(),
         }
@@ -718,6 +729,10 @@ impl App {
             }
             PanelButton::OpenOnly => {
                 g.open_only = !g.open_only;
+                self.global_changed(true);
+            }
+            PanelButton::Mask => {
+                g.mask_off = !g.mask_off;
                 self.global_changed(true);
             }
             PanelButton::Details => {
