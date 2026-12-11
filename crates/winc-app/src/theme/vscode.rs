@@ -1,5 +1,6 @@
 //! 从本机 VS Code 配色文件读取基本颜色，交给现有主题格式生成预览和可独立使用的文件。
 
+mod colors;
 mod sources;
 #[cfg(test)]
 mod tests;
@@ -21,15 +22,12 @@ pub(crate) struct Import {
     pub(crate) palette: Palette,
     pub(crate) skipped: usize,
     tokens: Tokens,
+    base: &'static str,
 }
 
 impl Import {
     pub(crate) fn file(&self, name: &str) -> String {
-        custom::theme_file(
-            name,
-            BuiltIn::default_for(self.palette.dark).id,
-            &self.tokens,
-        )
+        custom::theme_file(name, self.base, &self.tokens)
     }
 }
 
@@ -83,6 +81,8 @@ fn relative(path: &Path, value: &str) -> Result<PathBuf, String> {
 
 #[derive(Default)]
 struct Layers {
+    /// 只允许读取这一目录（已规范化）之内的文件，`None` 时不限制。
+    root: Option<PathBuf>,
     colors: BTreeMap<String, Json>,
     rules: Vec<Json>,
     kind: Option<String>,
@@ -91,14 +91,27 @@ struct Layers {
 }
 
 impl Layers {
+    /// 规范化 `path`。限定了目录而文件在目录之外时返回错误。
+    fn confine(&self, path: &Path) -> Result<PathBuf, String> {
+        let canonical = winc_config::files::canonicalize(path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        match &self.root {
+            Some(root) if !canonical.starts_with(root) => Err(format!(
+                "{}: {}",
+                path.display(),
+                t!("cmd-cli-plugin-import-outside")
+            )),
+            _ => Ok(canonical),
+        }
+    }
+
     fn load(
         &mut self,
         path: &Path,
         parents: &mut Vec<PathBuf>,
         budget: &mut usize,
     ) -> Result<(), String> {
-        let canonical = winc_config::files::canonicalize(path)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let canonical = self.confine(path)?;
         if parents.len() >= 32 || parents.contains(&canonical) {
             return Err(format!(
                 "{}: {}",
@@ -139,7 +152,7 @@ impl Layers {
         }
         if let Some(tokens) = data.get("tokenColors") {
             if let Some(file) = tokens.as_str() {
-                let path = relative(path, file)?;
+                let path = self.confine(&relative(path, file)?)?;
                 self.rules.extend(sources::textmate(&path, budget)?);
             } else {
                 self.rules
@@ -189,42 +202,16 @@ fn over(color: Color, background: Color) -> Color {
     Color::hex(u32::from_be_bytes([0, byte(c.r), byte(c.g), byte(c.b)]))
 }
 
-const SCOPES: [&[&str]; 9] = [
-    &["keyword", "keyword.control", "storage.type"],
-    &[
-        "entity.name.type",
-        "support.type",
-        "entity.name.class",
-        "support.class",
-    ],
-    &["string", "string.quoted"],
-    &["constant.numeric", "constant.numeric.integer"],
-    &["comment", "comment.line", "comment.block"],
-    &["entity.name.function", "support.function"],
-    &[
-        "meta.annotation",
-        "entity.name.function.decorator",
-        "storage.type.annotation",
-    ],
-    &[
-        "variable.other.property",
-        "support.type.property-name",
-        "meta.object-literal.key",
-        "entity.other.attribute-name",
-    ],
-    &[
-        "punctuation.definition.variable.makefile",
-        "punctuation.definition.variable",
-        "string.interpolated.makefile",
-        "string.interpolated",
-        "string",
-    ],
-];
-
+/// 按作用域规则得出的语法色，下标同 `Tokens::syntax`。
+///
+/// 没有作用域的规则给出普通文字的颜色。没有前景色、不是任何语法色的生效规则或带字体样式的
+/// 规则计入跳过的数量。
 fn syntax(layers: &mut Layers) -> [Option<Color>; 10] {
     let mut colors = [None; 10];
-    let mut priority = [usize::MAX; SCOPES.len()];
-    for rule in &layers.rules {
+    // 每个语法色当前生效的规则：代表作用域的序号、选择器段数、规则序号和颜色。
+    let mut best: [Option<(usize, usize, usize, Color)>; 10] = [None; 10];
+    let mut scoped = Vec::new();
+    for (index, rule) in layers.rules.iter().enumerate() {
         let settings = rule.get("settings");
         let Some(fg) = settings
             .and_then(|s| s.get("foreground"))
@@ -238,27 +225,39 @@ fn syntax(layers: &mut Layers) -> [Option<Color>; 10] {
             colors[0] = Some(fg);
             continue;
         };
+        let styled = settings.and_then(|s| s.get("fontStyle")).is_some();
+        scoped.push((index, styled));
         let scopes = scope.as_array().unwrap_or(std::slice::from_ref(scope));
-        let mut used = false;
         for selector in scopes
             .iter()
             .filter_map(Json::as_str)
             .flat_map(|s| s.split(','))
             .map(str::trim)
         {
-            for (i, names) in SCOPES.iter().enumerate() {
-                if let Some(rank) = names.iter().position(|&name| name == selector) {
-                    if rank <= priority[i] {
-                        colors[i + 1] = Some(fg);
-                        priority[i] = rank;
+            for (key, names) in colors::SCOPES {
+                for (rank, name) in names.iter().enumerate() {
+                    let Some(depth) = colors::specificity(selector, name) else {
+                        continue;
+                    };
+                    // 规则按出现顺序处理，同样具体的匹配由后出现的规则替换。
+                    if best[key].is_none_or(|(r, d, ..)| rank < r || (rank == r && depth >= d)) {
+                        best[key] = Some((rank, depth, index, fg));
                     }
-                    used = true;
                 }
             }
         }
-        if !used || settings.and_then(|s| s.get("fontStyle")).is_some() {
+    }
+    for (index, styled) in scoped {
+        let used = best
+            .iter()
+            .flatten()
+            .any(|&(_, _, winner, _)| winner == index);
+        if !used || styled {
             layers.skipped += 1;
         }
+    }
+    for (color, found) in colors.iter_mut().zip(best).skip(1) {
+        *color = found.map(|(.., fg)| fg);
     }
     colors
 }
@@ -269,7 +268,26 @@ pub(crate) fn convert(
     source: Option<&Source>,
     fallback_dark: bool,
 ) -> Result<Import, String> {
-    let mut layers = Layers::default();
+    convert_in(Layers::default(), path, source, fallback_dark)
+}
+
+/// 同 [`convert`]，但主题文件及其引用的文件都须位于目录 `root` 之内，解析符号链接之后也是。
+pub(crate) fn convert_inside(root: &Path, path: &Path, source: &Source) -> Result<Import, String> {
+    let root =
+        winc_config::files::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let layers = Layers {
+        root: Some(root),
+        ..Layers::default()
+    };
+    convert_in(layers, path, Some(source), source.dark)
+}
+
+fn convert_in(
+    mut layers: Layers,
+    path: &Path,
+    source: Option<&Source>,
+    fallback_dark: bool,
+) -> Result<Import, String> {
     layers.load(path, &mut Vec::new(), &mut { BYTE_LIMIT })?;
     let syntax = syntax(&mut layers);
     let lookup = |key: &str| -> Result<Option<Color>, String> {
@@ -287,7 +305,7 @@ pub(crate) fn convert(
             )
         })
     };
-    let background = lookup("editor.background")?;
+    let background = lookup(colors::BACKGROUND)?;
     let dark = source
         .map(|s| s.dark)
         .or(match layers.kind.as_deref() {
@@ -297,90 +315,22 @@ pub(crate) fn convert(
         })
         .or_else(|| background.map(|c| luminance(c) < 0.35))
         .unwrap_or(fallback_dark);
-    let mut tokens = BuiltIn::default_for(dark).tokens;
+    let base = BuiltIn::closest(dark, background);
+    let mut tokens = base.tokens;
     if let Some(c) = background {
         tokens.card = over(c, tokens.card);
     }
     let card = tokens.card;
-    let set = |dest: &mut Color, keys: &[&str]| -> Result<(), String> {
-        for key in keys {
-            if let Some(c) = lookup(key)? {
-                *dest = over(c, card);
-                break;
-            }
-        }
-        Ok(())
-    };
-    for (dest, keys) in [
-        (
-            &mut tokens.frame,
-            &["titleBar.activeBackground", "sideBar.background"][..],
-        ),
-        (
-            &mut tokens.popup,
-            &["quickInput.background", "editorWidget.background"],
-        ),
-        (&mut tokens.text, &["foreground", "editor.foreground"]),
-        (
-            &mut tokens.text_muted,
-            &["descriptionForeground", "tab.inactiveForeground"],
-        ),
-        (
-            &mut tokens.text_dim,
-            &["disabledForeground", "input.placeholderForeground"],
-        ),
-        (&mut tokens.accent, &["textLink.foreground", "focusBorder"]),
-        (&mut tokens.accent_fill, &["button.background"]),
-        (
-            &mut tokens.error,
-            &["editorError.foreground", "errorForeground"],
-        ),
-        (&mut tokens.warning, &["editorWarning.foreground"]),
-        (&mut tokens.selection, &["editor.selectionBackground"]),
-    ] {
-        set(dest, keys)?;
-    }
-    for (target, key) in tokens
-        .gutter
-        .iter_mut()
-        .zip(["foreground", "activeForeground"])
-    {
-        set(target, &[&format!("editorLineNumber.{key}")])?;
-    }
-    for (target, keys) in tokens.git.iter_mut().zip([
-        &[
-            "gitDecoration.modifiedResourceForeground",
-            "editorGutter.modifiedBackground",
-        ][..],
-        &[
-            "gitDecoration.addedResourceForeground",
-            "gitDecoration.untrackedResourceForeground",
-            "editorGutter.addedBackground",
-        ],
-        &[
-            "gitDecoration.deletedResourceForeground",
-            "editorGutter.deletedBackground",
-        ],
-        &["gitDecoration.conflictingResourceForeground"],
-    ]) {
-        set(target, keys)?;
-    }
-    for (target, key) in tokens.ansi.iter_mut().zip(super::custom::ANSI_KEYS) {
-        let (first, rest) = key.split_at(1);
-        set(
-            target,
-            &[&format!(
-                "terminal.ansi{}{rest}",
-                first.to_ascii_uppercase()
-            )],
-        )?;
-    }
     for (target, color) in tokens.syntax.iter_mut().zip(syntax) {
         if let Some(c) = color {
             *target = over(c, card);
         }
     }
-    set(&mut tokens.syntax[0], &["editor.foreground"])?;
+    for &(slot, keys) in colors::WORKBENCH {
+        if let Some(c) = keys.iter().find_map(|key| lookup(key).transpose()) {
+            *slot.color(&mut tokens) = over(c?, card);
+        }
+    }
     let name = source
         .map(|s| s.name.as_str())
         .or(layers.name.as_deref())
@@ -390,8 +340,9 @@ pub(crate) fn convert(
         .to_owned();
     Ok(Import {
         name,
-        palette: Palette::build(tokens),
+        palette: base.build(tokens),
         tokens,
         skipped: layers.skipped,
+        base: base.id,
     })
 }

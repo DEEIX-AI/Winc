@@ -6,6 +6,7 @@
 //! 页面显示的服务器即为启动时使用的服务器。
 
 use std::collections::HashSet;
+use std::path::Path;
 
 use winc_config::{Json, LspServer};
 use winc_core::Lines;
@@ -15,24 +16,28 @@ use winc_syntax::Language;
 
 use crate::app::Focus;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuLabel, add_language_menu};
+use crate::app::plugins::Bins;
 use crate::app::settings::FormatRow;
 use crate::layout::{Setting, SettingsPage};
 
 use super::*;
 
-/// 一条服务器命令：（语言 ID，配置的命令）；未配置命令时为 `None`。
-type CheckKey = (&'static str, Option<String>);
+/// 插件服务器运行所在的目录、当时识别出的系统和插件指定的存放程序的目录。
+type PluginHost = (PathBuf, Option<winc_config::plugin::Platform>, Bins);
+
+/// 服务器检查按语言、配置的命令和插件运行的位置区分。
+type CheckKey = (&'static str, Option<String>, Option<PluginHost>);
 
 /// 检查结果必然相同的命令归为一类：未配置命令时按语言的内置候选（名称依次排列），配置了命令时
 /// 按候选与命令本身；候选不同时配置的同一命令也可能对应不同的内置服务器。
-type Same = (Vec<&'static str>, Option<String>);
+type Same = (Vec<&'static str>, Option<String>, Option<PluginHost>);
 
 /// 返回 `key` 所属的一类，见 [`Same`]。
 fn same_check(key: &CheckKey) -> Same {
     let servers = winc_lsp::servers_for(key.0)
         .map(|server| server.name)
         .collect();
-    (servers, key.1.clone())
+    (servers, key.1.clone(), key.2.clone())
 }
 
 /// 后台送回的一条检查结果：发出检查时的轮次（见 [`ServerChecks::round`]）、命令和结果。
@@ -56,8 +61,13 @@ pub(crate) struct ServerChecks {
 
 impl ServerChecks {
     /// 返回语言 `id` 使用命令 `configured` 时的检查结果；尚未得出时返回 `None`。
-    fn get(&self, id: &'static str, configured: Option<&String>) -> Option<&LspCheck> {
-        self.done.get(&(id, configured.cloned()))
+    fn get(
+        &self,
+        id: &'static str,
+        configured: Option<&String>,
+        plugin: Option<PluginHost>,
+    ) -> Option<&LspCheck> {
+        self.done.get(&(id, configured.cloned(), plugin))
     }
 }
 
@@ -101,14 +111,13 @@ impl App {
     /// 服务器另占末尾一行。不访问磁盘。
     pub(in crate::app) fn refresh_lsp_rows(&mut self) {
         let checks = &self.lsp.checks;
-        let host = self.workspace_host();
-        let host = host.as_ref().map(winc_backend::Target::as_str);
-        let config = &self.config;
         let old = std::mem::take(&mut self.settings.listed.lsp);
-        let mut languages: Vec<&'static str> = (winc_syntax::languages().iter())
+        let mut languages: Vec<&'static str> = (self.editor.languages().iter())
             .filter(|l| {
-                config.lsp_command(l.id, host).is_some()
-                    || checks.get(l.id, None).is_some_and(|c| c.program.is_ok())
+                self.effective_lsp_commands(l.id).is_some()
+                    || checks
+                        .get(l.id, None, None)
+                        .is_some_and(|c| c.program.is_ok())
                     || old.iter().any(|&(id, _)| id == l.id)
             })
             .map(|l| l.id)
@@ -117,7 +126,7 @@ impl App {
         let mut rows = Vec::new();
         for id in languages {
             // 关闭了服务器的语言（空列表）仍占一行，注明已关闭。
-            let count = config.lsp_command(id, host).map_or(1, Vec::len);
+            let count = self.effective_lsp_commands(id).map_or(1, Vec::len);
             rows.extend((0..count.max(1)).map(|slot| (id, slot)));
             // 添加的服务器在选定之前保留为末尾的一行。
             if old.contains(&(id, count)) && count > 0 && self.lsp_primary_known(id) {
@@ -137,20 +146,38 @@ impl App {
         }
     }
 
+    fn lsp_check_host(&self, id: &str, slot: usize) -> Option<PluginHost> {
+        let folder = self.plugin_folder();
+        (slot == 0 && self.plugin_lsp_at(id, folder)).then(|| {
+            (
+                folder.unwrap_or(Path::new(".")).to_path_buf(),
+                crate::app::plugins::program_platform(folder),
+                self.plugin_lsp_bins_at(id, folder),
+            )
+        })
+    }
+
     /// 把缺少的检查交给后台：有内置服务器的各语言不配置命令时的选择，以及列出的各行配置的命令。
     ///
     /// 检查要在 `PATH` 中查找并运行程序，不在界面线程上进行。结果逐条送回
     /// （[`App::lsp_checked`]），某个服务器查询版本较慢时不推迟其他行。
     fn check_lsp_servers(&mut self) {
-        let builtin = (winc_syntax::languages().iter())
+        let builtin = (self.editor.languages().iter())
             .filter(|l| winc_lsp::auto_servers(l.id).next().is_some())
-            .map(|l| (l.id, None));
-        // 按打开的目录所在主机上生效的命令检查（主机的设置优先于全局的设置）。
-        let host = self.workspace_host();
-        let host = host.as_ref().map(winc_backend::Target::as_str);
-        let config = &self.config;
-        let listed = (self.settings.listed.lsp.iter())
-            .map(|&(id, slot)| (id, configured(config.lsp_command(id, host), slot).cloned()));
+            .map(|l| (l.id, None, None));
+        let listed: Vec<_> = self
+            .settings
+            .listed
+            .lsp
+            .iter()
+            .map(|&(id, slot)| {
+                (
+                    id,
+                    self.lsp_configured(id, slot).cloned(),
+                    self.lsp_check_host(id, slot),
+                )
+            })
+            .collect();
         let checks = &mut self.lsp.checks;
         let wanted: Vec<CheckKey> = builtin
             .chain(listed)
@@ -169,7 +196,17 @@ impl App {
             let same = same_check(&key);
             let result = known
                 .entry(same)
-                .or_insert_with(|| shell.check_lsp(key.0, &dir, key.1.as_deref()))
+                .or_insert_with(|| match (&key.1, &key.2) {
+                    (Some(command), Some((folder, _, bins))) => LspCheck {
+                        program: shell
+                            .lsp_plugin_program(key.0, folder, command, bins.as_deref())
+                            .map(|(program, ..)| program)
+                            .map_err(|error| error.to_string()),
+                        server: winc_lsp::server_with_command(key.0, command),
+                        version: VersionCheck::Skipped,
+                    },
+                    _ => shell.check_lsp(key.0, &dir, key.1.as_deref()),
+                })
                 .clone();
             Background::Checked(Checked(round, key, result))
         };
@@ -209,21 +246,32 @@ impl App {
     /// 返回语言 `id` 不配置命令时使用的内置服务器：按顺序找到的第一个；尚未检查或都未安装时为
     /// 第一个候选，没有内置服务器时为 `None`。
     fn lsp_default_server(&self, id: &'static str) -> Option<&'static Server> {
-        let found = self.lsp.checks.get(id, None).and_then(|check| check.server);
+        let found = self
+            .lsp
+            .checks
+            .get(id, None, None)
+            .and_then(|check| check.server);
         found.or_else(|| winc_lsp::auto_servers(id).next())
     }
 
     /// 语言 `id` 的主服务器是否已确定：配置了命令，或内置服务器已找到。只有此时可以添加同时
     /// 运行的服务器。
     fn lsp_primary_known(&self, id: &'static str) -> bool {
-        self.lsp_commands_for(id).is_some()
-            || (self.lsp.checks.get(id, None)).is_some_and(|check| check.program.is_ok())
+        self.effective_lsp_commands(id).is_some()
+            || (self.lsp.checks.get(id, None, None)).is_some_and(|check| check.program.is_ok())
+    }
+
+    /// 返回语言 `id` 第 `slot` 个服务器生效的命令（用户配置或插件提供），没有或为空时返回 `None`。
+    fn lsp_configured(&self, id: &str, slot: usize) -> Option<&String> {
+        self.effective_lsp_commands(id)?
+            .get(slot)
+            .filter(|command| !command.is_empty())
     }
 
     /// 返回语言 `id` 第 `slot` 个服务器使用的内置服务器：配置的命令为某个内置服务器时为该
     /// 服务器，其他命令为 `None`；主服务器未配置时见 [`App::lsp_default_server`]。
     fn lsp_server_of(&self, id: &'static str, slot: usize) -> Option<&'static Server> {
-        match configured(self.lsp_commands_for(id), slot) {
+        match self.lsp_configured(id, slot) {
             Some(command) => winc_lsp::server_with_command(id, command),
             None if slot == 0 && !self.lsp_off(id) => self.lsp_default_server(id),
             None => None,
@@ -245,7 +293,7 @@ impl App {
                 removal: None,
             };
         }
-        let configured = configured(self.lsp_commands_for(id), slot);
+        let configured = self.lsp_configured(id, slot);
         let server = self.lsp_server_of(id, slot);
         let tool = match (configured, server) {
             (_, Some(server)) => server.name,
@@ -254,12 +302,24 @@ impl App {
         };
         let unset = configured.is_none() && server.is_none();
         let custom = configured.filter(|_| server.is_none());
-        let (detail, warning) = match self.lsp.checks.get(id, configured) {
-            _ if unset && slot > 0 => (t!("settings-lsp-extra-unset").to_owned(), None),
-            _ if unset => (t!("settings-lsp-no-server").to_owned(), None),
-            None => (t!("lsp-searching").to_owned(), None),
-            Some(check) => check_detail(custom, check),
-        };
+        let (detail, warning) =
+            match self
+                .lsp
+                .checks
+                .get(id, configured, self.lsp_check_host(id, slot))
+            {
+                _ if unset && slot > 0 => (t!("settings-lsp-extra-unset").to_owned(), None),
+                _ if unset => (t!("settings-lsp-no-server").to_owned(), None),
+                None => (t!("lsp-searching").to_owned(), None),
+                Some(check) => check_detail(custom, check),
+            };
+        let detail = self
+            .contributions()
+            .and_then(|contributions| contributions.lsp_tool(id, self.plugin_folder()))
+            .filter(|_| slot == 0 && self.lsp_commands_for(id).is_none())
+            .map_or(detail, |(_, name)| {
+                t!("settings-tool-from-plugin", name = name)
+            });
         FormatRow {
             tool: tool.to_owned(),
             unset,
@@ -318,7 +378,9 @@ impl App {
     /// 返回语言服务器页「添加语言…」的菜单：尚未列出的语言，有内置服务器的排在前面。
     pub(in crate::app) fn lsp_language_menu(&self) -> Vec<MenuEntry> {
         let listed: Vec<&'static str> = self.settings.listed.lsp.iter().map(|r| r.0).collect();
-        add_language_menu(&listed, |id| winc_lsp::servers_for(id).next().is_some())
+        add_language_menu(self.editor.languages(), &listed, |id| {
+            winc_lsp::servers_for(id).next().is_some()
+        })
     }
 
     /// 是否给语言 `id` 第 `slot` 个服务器的菜单中的 `command` 打勾：所用的内置服务器，或自定义
@@ -401,7 +463,10 @@ impl App {
             return None;
         }
         let configured = configured(self.lsp_commands_for(id), slot);
-        let check = self.lsp.checks.get(id, configured);
+        let check = self
+            .lsp
+            .checks
+            .get(id, configured, self.lsp_check_host(id, slot));
         let program = check.and_then(|check| check.program.as_ref().ok());
         (program.map(|program| super::configured::server_name(program))).or_else(|| {
             self.lsp_server_of(id, slot)

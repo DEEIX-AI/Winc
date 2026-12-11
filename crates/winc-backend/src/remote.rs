@@ -28,12 +28,12 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub use deploy::{Abort, ConnectError, Deploy, Program, Stage};
+pub use deploy::{Abort, ConnectError, Deploy, Program, Stage, encode_powershell};
 pub use forward::{
     Origin, PortForward, forward_manual, forward_port, is_loopback, port_forwards,
     stop_port_forward, stop_port_forwards,
 };
-pub use host::{Host, Shell, host};
+pub use host::{Host, Shell, arch, host};
 pub use running::{Feed, Running, Stopper, spawn};
 #[cfg(feature = "test-support")]
 pub use server::{Builtin, register_builtin};
@@ -53,6 +53,8 @@ pub struct Connection {
     reader: Option<thread::JoinHandle<()>>,
     /// 对端主机的系统和登录 shell；建立在其他字节流上的连接（见 [`Connection::over`]）为 Unix。
     host: Host,
+    /// 对端主机的处理器架构，写法与 `std::env::consts::ARCH` 相同，未识别时为 `None`。
+    arch: Option<&'static str>,
 }
 
 impl std::fmt::Debug for Connection {
@@ -381,6 +383,7 @@ impl Connection {
             link,
             reader: Some(reader),
             host: Host::Unix,
+            arch: None,
         }
     }
 

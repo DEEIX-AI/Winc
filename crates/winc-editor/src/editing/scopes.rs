@@ -691,8 +691,80 @@ pub fn fold_ranges(
         let level = open.len() + 1;
         close(o, level, &mut found);
     }
+    if is_component_language(language) {
+        add_component_blocks(text, &mut found);
+    }
     found.sort_by_key(|r| r.start);
     found
+}
+
+/// 单文件组件（Vue、Svelte、Astro）和网页：顶层的 `<script>`、`<style>`、`<template>` 块里的代码
+/// 常常不缩进，按缩进划分不出块，这些块按起止标签折叠。
+fn is_component_language(language: &Language) -> bool {
+    matches!(language.id, "vue" | "svelte" | "astro" | "html")
+}
+
+/// 顶格的 `<script>`、`<style>`、`<template>` 开始标签所在行的标签名；这一行内已写出结束标签
+/// 或自闭合时为 `None`。
+fn component_tag(slice: RopeSlice<'_>) -> Option<&'static str> {
+    let line: String = slice
+        .chars()
+        .take(256)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let tag = ["script", "style", "template"].into_iter().find(|tag| {
+        line.strip_prefix('<')
+            .and_then(|rest| rest.strip_prefix(tag))
+            .is_some_and(|rest| rest.starts_with(['>', ' ', '\t']) || rest.is_empty())
+    })?;
+    let closed = line.contains(&format!("</{tag}")) || line.trim_end().ends_with("/>");
+    (!closed).then_some(tag)
+}
+
+/// 某一行是否顶格写着标签 `tag` 的结束标签。
+fn closes_component(slice: RopeSlice<'_>, tag: &str) -> bool {
+    let line: String = slice
+        .chars()
+        .take(16)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    line.strip_prefix("</")
+        .and_then(|rest| rest.strip_prefix(tag))
+        .is_some_and(|rest| rest.starts_with(['>', ' ', '\t']) || rest.trim_end().is_empty())
+}
+
+/// 把 [`component_tag`] 找到的块加入 `found`：从开始标签的下一行折到结束标签的上一行；同一行已按
+/// 缩进找到更短的块时换成这个，嵌在块里的块层级加一。
+fn add_component_blocks(text: &impl Lines, found: &mut Vec<FoldRange>) {
+    let mut open: Option<(usize, &'static str)> = None;
+    for line in 0..text.line_count() {
+        let content = head(text, line);
+        let slice = content.slice();
+        let Some((start, tag)) = open else {
+            if let Some(tag) = component_tag(slice) {
+                open = Some((line, tag));
+            }
+            continue;
+        };
+        if !closes_component(slice, tag) {
+            continue;
+        }
+        open = None;
+        let Some(end) = line.checked_sub(1).filter(|&end| end > start) else {
+            continue;
+        };
+        for inner in found.iter_mut().filter(|r| r.start > start && r.end <= end) {
+            inner.level += 1;
+        }
+        match found.iter_mut().find(|r| r.start == start) {
+            Some(range) => range.end = range.end.max(end),
+            None => found.push(FoldRange {
+                start,
+                end,
+                level: 1,
+            }),
+        }
+    }
 }
 
 /// 是否为块的开头：`line` 之下第一个有内容的行缩进更深。
@@ -712,6 +784,15 @@ pub fn starts_block(
     let slice = content.slice();
     if text::is_blank(slice) || is_comment(line_head(slice).as_str(), language) || quoted(line) {
         return false;
+    }
+    // 顶格的 `<script>` 等块里的代码可以不缩进：下一行不是它的结束标签就是块。
+    if is_component_language(language)
+        && let Some(tag) = component_tag(slice)
+    {
+        let next = (line + 1 < text.line_count()).then(|| head(text, line + 1));
+        if next.is_some_and(|next| !closes_component(next.slice(), tag)) {
+            return true;
+        }
     }
     let indent = text::indent_cells(slice, tab_width);
     let limit = text.line_count().min(line + 1 + SCAN_DOWN);

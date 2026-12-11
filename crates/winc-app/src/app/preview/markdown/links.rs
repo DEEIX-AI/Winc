@@ -54,6 +54,20 @@ impl LinkChecks {
 }
 
 impl App {
+    /// 「已复制」提示到时收起；返回下次需要检查的时刻。
+    pub(crate) fn markdown_copied_tick(
+        &mut self,
+        now: std::time::Instant,
+    ) -> Option<std::time::Instant> {
+        let until = self.preview.markdown.copied.as_ref()?.1;
+        if now < until {
+            return Some(until);
+        }
+        self.preview.markdown.copied = None;
+        self.request_redraw();
+        None
+    }
+
     /// 返回正文链接 `url` 无法打开的原因，结果按文档版本号缓存；网址、脚注和远端文件不检查。
     pub(crate) fn check_markdown_link(&mut self, url: &str) -> Option<Broken> {
         let doc = self.editor.active()?;
@@ -136,7 +150,10 @@ impl App {
                 return;
             };
             self.set_clipboard(code.to_string(), false);
-            self.flash(t!("preview-markdown-code-copied"));
+            // 在代码块上就地提示，不占用状态栏；再点一次重新计时。
+            let until = std::time::Instant::now() + crate::theme::COPIED_PILL;
+            self.preview.markdown.copied = Some((code, until));
+            self.request_redraw();
             return;
         }
         if url == crate::app::preview::markdown::laid::RUN {
@@ -187,6 +204,16 @@ impl App {
                 self.jump_to_anchor(anchor);
             } else if !self.go_to_heading(anchor) {
                 self.flash(t!("preview-markdown-heading-not-found"));
+            }
+            return;
+        }
+        // 插件的说明标签：相对地址只在插件目录之内解析，不经过符号链接。
+        if let Some(root) = self.plugin_doc_root()
+            && !system::openable_url(url)
+        {
+            match crate::app::plugins::confined_file(&root, url) {
+                Some(path) => self.open_markdown_file(&path, url),
+                None => self.flash(t!("preview-markdown-link-file-not-found")),
             }
             return;
         }

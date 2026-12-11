@@ -6,7 +6,12 @@ use super::*;
 #[test]
 fn encodings_round_trip_line_ends_and_unicode() {
     let text = Rope::from_str("中🙂a\r\n🦀b\r末\n");
-    for encoding in [PositionEncoding::Utf32, PositionEncoding::Utf16] {
+    let all = [
+        PositionEncoding::Utf32,
+        PositionEncoding::Utf16,
+        PositionEncoding::Utf8,
+    ];
+    for encoding in all {
         for offset in [0, 1, 2, 3, 5, 6, 7, 8, 9, 10] {
             let pos = encoding.position(&text, offset).unwrap();
             assert_eq!(encoding.offset(&text, pos), Some(offset));
@@ -57,6 +62,9 @@ fn encodings_round_trip_line_ends_and_unicode() {
             character: 2
         })
     );
+    // 落在字符中间的字节列取该字符。
+    let byte = |character| PositionEncoding::Utf8.offset(&text, Position { line: 0, character });
+    assert_eq!((byte(2), byte(6), byte(7)), (Some(0), Some(1), Some(2)));
 }
 
 /// 行号不小于总行数的位置都表示全文末尾，常见于替换全文的编辑，列不影响结果。
@@ -65,7 +73,11 @@ fn lines_at_or_past_the_line_count_map_to_the_end_of_the_text() {
     for (text, lines) in [("ab\ncd", 2), ("ab\ncd\n", 3), ("", 1)] {
         let rope = Rope::from_str(text);
         let end = rope.len_chars();
-        for encoding in [PositionEncoding::Utf32, PositionEncoding::Utf16] {
+        for encoding in [
+            PositionEncoding::Utf32,
+            PositionEncoding::Utf16,
+            PositionEncoding::Utf8,
+        ] {
             let at = |line, character| encoding.offset(&rope, Position { line, character });
             assert_eq!(at(lines, 0), Some(end), "{text:?}");
             assert_eq!(at(lines, 1), Some(end), "{text:?}");

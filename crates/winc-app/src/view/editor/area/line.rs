@@ -575,6 +575,22 @@ impl Screen<'_> {
         let (app, p, lh, text_rect) = (self.app, &*self.app.palette, self.lh, self.text_rect);
         let (line_start, line_end) = (row.line_start, row.line_end);
         let shown = row.shown_cols();
+        if app.snippet.is_some() {
+            for range in app.snippet_highlights(self.doc.id) {
+                if range.end < line_start || range.start > line_end {
+                    continue;
+                }
+                self.spans(
+                    row,
+                    range.start.max(line_start),
+                    range.end.min(line_end),
+                    &mut |top, x0, x1| {
+                        let rect = Rect::new(x0, top + 1.0, (x1 - x0).max(2.0), lh - 2.0);
+                        frame.rect_clipped(rect, 3.0, p.search_match, text_rect);
+                    },
+                );
+            }
+        }
         if self.show_matches {
             let current = app.bars.search.current_match();
 

@@ -254,6 +254,14 @@ pub const PRESETS: &[Preset] = &[
         languages: &["java"],
         auto: Auto::Installed,
     },
+    // Fantomas 没有标准输入模式，只能改写文件：把内容写进临时文件，结果从中读回。
+    Preset {
+        name: "Fantomas",
+        task: Task::Format,
+        command: "fantomas {temp-file}",
+        languages: &["fsharp"],
+        auto: Auto::Installed,
+    },
     Preset {
         name: "jq",
         task: Task::Format,
@@ -388,8 +396,8 @@ pub struct Survey {
     listings: HashMap<PathBuf, Option<Names>>,
     /// 单个路径的查询结果和读过的配置文件。
     files: Files,
-    /// 查找过的项目自带程序，键为（程序名，起始目录），值同 `find_in_project`。
-    programs: HashMap<(String, PathBuf), Option<(PathBuf, PathBuf)>>,
+    /// 项目自带程序的查找结果，按程序名、起始目录、匹配模式和插件指定的目录缓存。
+    programs: HashMap<ProgramKey, Option<(PathBuf, PathBuf)>>,
 }
 
 impl Survey {
@@ -627,6 +635,58 @@ fn program_names(name: &str, dir: &Path) -> Vec<String> {
     }
 }
 
+/// 项目自带程序查找结果的缓存键：程序名、起始目录、匹配模式和插件指定的目录。
+type ProgramKey = (String, PathBuf, bool, Option<Vec<String>>);
+
+/// 返回插件指定的存放程序的目录：Windows 上最后一段为 `bin` 的目录同时按 `Scripts` 查找。
+fn local_bins(bins: &[String], windows: bool) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(bins.len());
+    for bin in bins {
+        let scripts = (windows && (bin == "bin" || bin.ends_with("/bin")))
+            .then(|| format!("{}Scripts", &bin[..bin.len() - 3]));
+        for bin in std::iter::once(bin.clone()).chain(scripts) {
+            if !out.contains(&bin) {
+                out.push(bin);
+            }
+        }
+    }
+    out
+}
+
+/// 返回插件指定目录中按 Windows 规则查找的文件名：程序名以 `.exe` 结尾时，同名的 `.cmd`、
+/// `.bat` 也各试一次。
+fn local_names(name: &str) -> Vec<String> {
+    match name
+        .len()
+        .checked_sub(4)
+        .filter(|&end| name[end..].eq_ignore_ascii_case(".exe"))
+    {
+        Some(end) => [".exe", ".cmd", ".bat"]
+            .iter()
+            .map(|suffix| format!("{}{suffix}", &name[..end]))
+            .collect(),
+        None => vec![name.to_owned()],
+    }
+}
+
+/// 在 `dir` 及其各级上级目录中，按插件指定的目录 `bins` 查找程序 `name`，返回程序的路径。
+///
+/// `exact` 为真时按 Windows 插件规则查找。供语言服务器使用，每次都重新询问文件系统。
+pub(crate) fn find_in_bins(
+    name: &str,
+    dir: &Path,
+    bins: &[String],
+    exact: bool,
+) -> Option<PathBuf> {
+    search_project(&mut Files::default(), name, dir, exact, Some(bins)).map(|(path, _)| path)
+}
+
+/// 在 `dir` 及其各级上级目录中，按默认的项目目录（见 [`project_bins`]）查找程序 `name`，返回
+/// 程序的路径。每次都重新询问文件系统。
+pub(crate) fn find_in_project(name: &str, dir: &Path) -> Option<PathBuf> {
+    search_project(&mut Files::default(), name, dir, false, None).map(|(path, _)| path)
+}
+
 /// 项目内存放可执行程序的目录（相对于每一级目录）。
 ///
 /// Windows 上 Python 虚拟环境的程序位于 `Scripts` 中。
@@ -642,29 +702,53 @@ fn project_bins(windows: bool) -> &'static [&'static str] {
 /// 一直找到文件系统根，因此 monorepo 中安装在上层的程序也能找到。
 ///
 /// 返回程序的路径，以及它所在的那一级项目目录。结果记在 `survey` 中，同一程序只查找一次。
-pub(super) fn find_in_project(
+///
+/// 插件给出 `bins` 时改为逐级查看其中的目录。
+pub(super) fn find_in_project_mode(
     survey: &mut Survey,
     name: &str,
     dir: &Path,
+    exact: bool,
+    bins: Option<&[String]>,
 ) -> Option<(PathBuf, PathBuf)> {
-    let key = (name.to_owned(), dir.to_path_buf());
+    let key = (
+        name.to_owned(),
+        dir.to_path_buf(),
+        exact,
+        bins.map(<[String]>::to_vec),
+    );
     if let Some(found) = survey.programs.get(&key) {
         return found.clone();
     }
-    let found = search_project(&mut survey.files, name, dir);
+    let found = search_project(&mut survey.files, name, dir, exact, bins);
     survey.programs.insert(key, found.clone());
     found
 }
 
-/// 执行 [`find_in_project`] 的查找，单个路径的查询结果记在 `files` 中。
-fn search_project(files: &mut Files, name: &str, dir: &Path) -> Option<(PathBuf, PathBuf)> {
-    let names = program_names(name, dir);
-    let bins = project_bins(windows_programs(dir));
+/// 执行 [`find_in_project_mode`] 的查找，单个路径的查询结果记在 `files` 中。
+fn search_project(
+    files: &mut Files,
+    name: &str,
+    dir: &Path,
+    exact: bool,
+    bins: Option<&[String]>,
+) -> Option<(PathBuf, PathBuf)> {
+    let windows = exact || windows_programs(dir);
+    let names = match bins {
+        Some(_) if exact => local_names(name),
+        _ if exact => vec![name.to_owned()],
+        _ => program_names(name, dir),
+    };
+    let custom = bins.map(|bins| local_bins(bins, windows));
+    let bins: Vec<&str> = match &custom {
+        Some(custom) => custom.iter().map(String::as_str).collect(),
+        None => project_bins(windows).to_vec(),
+    };
     // 远端的目录：各级的候选位置一次问完（一次往返），只看那台主机上的各级。
     if winc_backend::is_remote(dir) {
         let mut candidates: Vec<(PathBuf, &Path)> = Vec::new();
         for level in (dir.ancestors()).take_while(|level| winc_backend::is_remote(level)) {
-            for bin in bins {
+            for bin in &bins {
                 let found = names.iter().map(|name| (level.join(bin).join(name), level));
                 candidates.extend(found);
             }
@@ -673,15 +757,15 @@ fn search_project(files: &mut Files, name: &str, dir: &Path) -> Option<(PathBuf,
         let found = winc_backend::fs::metadata_many(&paths);
         return (candidates.iter().zip(found)).find_map(|((path, level), metadata)| {
             let metadata = metadata.ok()?;
-            let runs =
-                metadata.kind.is_file() && metadata.unix.is_some_and(|unix| unix.mode & 0o111 != 0);
+            let runs = metadata.kind.is_file()
+                && (exact || metadata.unix.is_some_and(|unix| unix.mode & 0o111 != 0));
             runs.then(|| (path.clone(), level.to_path_buf()))
         });
     }
     // 先确认存放程序的目录存在：多数目录中没有，不必逐个询问程序可能使用的文件名（Windows 上
     // 每个 `PATHEXT` 扩展名各一个）。
     for level in dir.ancestors() {
-        for bin in bins {
+        for bin in &bins {
             let bin = level.join(bin);
             if !files.check(&bin, Check::Dir) {
                 continue;

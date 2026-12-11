@@ -174,3 +174,20 @@ fn ends_far_below_are_not_looked_for() {
     let scopes = pin(&rope, language("a.rs"), &[480, 481], false, |_| false);
     assert_eq!(scopes[0].end, Some(500));
 }
+
+#[test]
+fn component_blocks_fold_between_their_tags() {
+    // 脚本和样式里的代码不缩进：按标签折叠；样式里按缩进找到的块在它里面一层。
+    let vue = "<template>\n  <div/>\n</template>\n\n<script setup>\nimport a from 'a'\nconst b = 1\n\
+        </script>\n\n<style>\n.a {\n  color: red;\n}\n</style>\n";
+    assert_eq!(
+        folds(vue, "a.vue"),
+        [(0, 1, 1), (4, 6, 1), (9, 12, 1), (10, 11, 2)]
+    );
+    let rope = Rope::from_str(vue);
+    let starts = |line| starts_block(&rope, language("a.vue"), line, 4, &mut |_| false);
+    assert!(starts(4) && starts(9));
+    // 其他语言里顶格的 `<script>` 不是块。
+    assert!(folds("<script>\nlet a;\n</script>\n", "a.txt").is_empty());
+    assert_eq!(folds("<script>\nlet a;\n</script>\n", "a.vue"), [(0, 1, 1)]);
+}

@@ -54,7 +54,7 @@ fn check_target(dir: &Path) -> CloneTarget {
 }
 
 /// 返回当前用户的主目录；相应的环境变量未设置时返回 `None`。
-fn home_dir() -> Option<PathBuf> {
+pub(in crate::app) fn home_dir() -> Option<PathBuf> {
     let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     std::env::var_os(name).map(PathBuf::from)
 }
@@ -262,7 +262,9 @@ impl App {
     /// 克隆报告了新的进度：对话框还在等克隆完成时重新绘制。
     pub(in crate::app) fn clone_progressed(&mut self) {
         let dialog = self.overlays.form_dialog.as_ref();
-        if dialog.is_some_and(|d| d.running.is_some() && matches!(d.kind, FormKind::Clone(_))) {
+        if dialog.is_some_and(|d| {
+            d.running.is_some() && matches!(d.kind, FormKind::Clone(_) | FormKind::PluginGit(_))
+        }) {
             self.request_redraw();
         }
     }

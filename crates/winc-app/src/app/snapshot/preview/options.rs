@@ -55,3 +55,127 @@ fn the_preview_follows_the_chosen_language() {
     assert_eq!(kind(&app), Some(PreviewKind::Markdown));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 按住修饰键在 Markdown 预览上滚动滚轮缩放预览的字号；`editor.wheelZoom` 关闭后只滚动。
+#[test]
+fn the_wheel_zooms_the_markdown_preview_unless_turned_off() {
+    use winit::event::{MouseScrollDelta, TouchPhase};
+    use winit::keyboard::ModifiersState;
+    let dir = sample_folder("preview-wheel-zoom");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    app.use_language(winc_syntax::find("markdown").unwrap());
+    app.run(Command::Insert("# 标题\n\n正文\n".into()));
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let area = app.preview.markdown.area;
+    app.on_mouse_move(area.x + area.w / 2.0, area.y + 40.0);
+    app.pointer.modifiers = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    let zoom = |app: &mut App| {
+        let up = MouseScrollDelta::LineDelta(0.0, 1.0);
+        app.on_wheel_event(up, TouchPhase::Moved);
+        crate::app::preview::markdown::laid::body_size(app)
+    };
+    let before = crate::app::preview::markdown::laid::body_size(&app);
+    assert!(zoom(&mut app) > before);
+
+    app.config.wheel_zoom = Some(false);
+    let zoomed = crate::app::preview::markdown::laid::body_size(&app);
+    assert_eq!(zoom(&mut app), zoomed);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 在 Markdown 预览上双指捏合调整预览的字号，放大的捏合放大字号。
+#[test]
+fn pinching_zooms_the_markdown_preview() {
+    let dir = sample_folder("preview-pinch-zoom");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    app.use_language(winc_syntax::find("markdown").unwrap());
+    app.run(Command::Insert("# 标题\n\n正文\n".into()));
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let area = app.preview.markdown.area;
+    app.on_mouse_move(area.x + area.w / 2.0, area.y + 40.0);
+    let before = crate::app::preview::markdown::laid::body_size(&app);
+    app.pinch(0.04);
+    assert_eq!(
+        crate::app::preview::markdown::laid::body_size(&app),
+        before,
+        "不足一档不调整"
+    );
+    app.pinch(0.08);
+    assert!(crate::app::preview::markdown::laid::body_size(&app) > before);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 点代码块的复制按钮后，按钮在原处换成「已复制」，鼠标移开仍在，到时收起。
+#[test]
+fn copying_a_code_block_is_confirmed_in_place() {
+    let dir = sample_folder("preview-copied-pill");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    app.use_language(winc_syntax::find("markdown").unwrap());
+    app.run(Command::Insert(
+        "# 标题\n\n```rust\nfn main() {}\n```\n".into(),
+    ));
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let code = |app: &mut App| {
+        paint(app);
+        app.hits.markdown_codes[0]
+    };
+    let block = code(&mut app);
+    app.on_mouse_move(block.x + block.w / 2.0, block.y + block.h / 2.0);
+    paint(&mut app);
+    let button = crate::view::preview::markdown::copy_button(block);
+    click(&mut app, (button.x + 4.0, button.y + 4.0));
+    assert!(app.preview.markdown.copied.is_some());
+    assert!(app.status.message.is_none(), "不再占用状态栏");
+
+    // 鼠标移出代码块后提示仍在，到时收起。
+    app.on_mouse_move(block.x - 2.0, block.bottom() + 40.0);
+    paint(&mut app);
+    assert!(app.preview.markdown.copied.is_some());
+    let until = app.preview.markdown.copied.as_ref().unwrap().1;
+    assert_eq!(app.markdown_copied_tick(until), None);
+    assert!(app.preview.markdown.copied.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 只看 Markdown 预览时，状态栏的只读开关锁定预览里的编辑；换到源代码就解除。
+#[test]
+fn the_status_lock_freezes_the_markdown_preview() {
+    let dir = sample_folder("preview-lock");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    app.use_language(winc_syntax::find("markdown").unwrap());
+    app.run(Command::Insert("# 标题\n\n正文\n".into()));
+    let lock_button = |app: &mut App| {
+        paint(app);
+        let found = app
+            .hits
+            .status
+            .iter()
+            .find(|(_, i)| *i == StatusItem::ReadOnly);
+        found.map(|(rect, _)| (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0))
+    };
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    assert!(app.markdown_live());
+
+    let at = lock_button(&mut app).expect("只看预览时也有开关");
+    click(&mut app, at);
+    assert!(!app.markdown_live());
+    let text = app.editor.active().unwrap().text_range(0, usize::MAX);
+    app.run(Command::Insert("x".into()));
+    assert_eq!(app.editor.active().unwrap().text_range(0, usize::MAX), text);
+
+    click(&mut app, at);
+    assert!(app.markdown_live());
+
+    click(&mut app, at);
+    app.set_preview_mode(PreviewMode::Source);
+    assert!(app.editor.active().unwrap().readonly_reason().is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}

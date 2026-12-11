@@ -92,8 +92,11 @@ windows-sys = { workspace = true, features = [
     "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
+    "Win32_System_DataExchange",
     "Win32_System_IO",
     "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
     "Win32_System_Pipes",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
@@ -107,8 +110,9 @@ windows-sys = { workspace = true, features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
-# 其他平台上读剪贴板中的图片：arboard 把图片解码成 RGBA 像素，再由 winc-editor 编码为 PNG。
-# macOS 上直接取系统剪贴板中的 PNG（TIFF 由系统转换），不开该项，不带进图片编解码库。
+# 写剪贴板中的图片要 arboard 的 `image-data`；读：Linux 上 arboard 把图片解码成 RGBA 像素，再由
+# winc-editor 编码为 PNG，Windows 上直接向系统要 PNG 或位图（`windows/clipboard.rs`）。macOS 上图片
+# 的读写都直接走系统剪贴板，不开该项，不带进图片编解码库。
 # 应用内更新（以 AppImage 运行或由安装包安装时，见 updates.rs）：核对更新包的 Ed25519 签名（与
 # macOS 的 Sparkle 同一把密钥），读 appcast。网络请求交给系统的 curl、wget，不带 TLS 实现。
 [target.'cfg(not(target_os = "macos"))'.dependencies]
@@ -117,6 +121,7 @@ ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 winc-backend = { workspace = true, features = ["test-support"] }
+winc-editor = { workspace = true, features = ["test-support"] }
 winc-search.workspace = true
 
 [lints]

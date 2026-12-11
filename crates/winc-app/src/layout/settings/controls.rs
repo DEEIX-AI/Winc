@@ -14,15 +14,38 @@ impl Setting {
                 | Setting::EditorRulers
                 | Setting::FilesExclude
                 | Setting::AiHeader(_)
+                | Setting::GithubToken
                 | Setting::HostServerDir
                 | Setting::HostEnv(_)
-        ) || self.is_ai_text()
+        ) || matches!(
+            self,
+            Setting::PluginValue(
+                _,
+                _,
+                winc_config::plugin::SettingType::String
+                    | winc_config::plugin::SettingType::Number
+                    | winc_config::plugin::SettingType::Secret
+            )
+        ) || self.is_plugin_path()
+            || self.is_ai_text()
             || self.is_markdown_image()
     }
 
     /// 是否为照原样保存在配置中、提交时不做检查的文本设置。
     pub fn is_plain_text(self) -> bool {
         self.is_ai_text() || self.is_markdown_image() || self == Setting::TerminalStartFolder
+    }
+
+    /// 是否为插件的文件或文件夹设置：输入框右端带「浏览」按钮。
+    pub fn is_plugin_path(self) -> bool {
+        matches!(
+            self,
+            Setting::PluginValue(
+                _,
+                _,
+                winc_config::plugin::SettingType::File | winc_config::plugin::SettingType::Folder
+            )
+        )
     }
 
     /// 是否为粘贴的图片在 Markdown 文件旁保存的位置：目录或文件名。
@@ -60,6 +83,12 @@ impl Setting {
     /// 返回设置项右侧的控件种类。
     pub fn control(self) -> SettingControl {
         match self {
+            Setting::PluginValue(_, _, kind) => match kind {
+                winc_config::plugin::SettingType::Boolean => SettingControl::Switch,
+                winc_config::plugin::SettingType::Choice => SettingControl::Choice,
+                winc_config::plugin::SettingType::Flags => SettingControl::Checks,
+                _ => SettingControl::Command,
+            },
             Setting::EditorFont
             | Setting::UiFont
             | Setting::TerminalFont
@@ -74,6 +103,7 @@ impl Setting {
             | Setting::TerminalFontWeight
             | Setting::MarkdownSize
             | Setting::TabWidth
+            | Setting::MaxTabs
             | Setting::GitScanDepth
             | Setting::AiTimeout => SettingControl::Stepper,
             Setting::Theme => SettingControl::Themes,
@@ -115,6 +145,8 @@ impl Setting {
             | Setting::CursorBlinking
             | Setting::EditorLigatures
             | Setting::ItalicComments
+            | Setting::WheelZoom
+            | Setting::HttpResponseBeside
             | Setting::Outline
             | Setting::LineNumbers
             | Setting::DiffInline
@@ -131,6 +163,7 @@ impl Setting {
             | Setting::MarkdownFitTables
             | Setting::MarkdownLineNumbers
             | Setting::MarkdownStrictBreaks
+            | Setting::MarkdownFrontVertical
             | Setting::MarkdownOutline
             | Setting::MarkdownNumberHeadings
             | Setting::MarkdownDrag
@@ -165,6 +198,10 @@ impl Setting {
             | Setting::TerminalModule
             | Setting::RemoteModule
             | Setting::LspModule
+            | Setting::PluginsModule
+            | Setting::PluginCheckUpdates
+            | Setting::Plugin(_)
+            | Setting::PluginHeader(_)
             | Setting::RemoteRememberPasswords
             | Setting::RemoteGitIdentity
             | Setting::TerminalCursorBlinking
@@ -192,6 +229,7 @@ impl Setting {
             | Setting::AiModel
             | Setting::AiReasoningEffort
             | Setting::AiApiKey
+            | Setting::GithubToken
             | Setting::AiHeader(_)
             | Setting::HostShell
             | Setting::HostServerDir
@@ -225,6 +263,8 @@ impl Setting {
             | Setting::GitLogPlacement
             | Setting::GitPullMode
             | Setting::StartupView
+            | Setting::CopyPathSeparator
+            | Setting::CopyRelativePathSeparator
             | Setting::AiProtocol
             | Setting::AiCommitPrompt
             | Setting::Keymap => SettingControl::Choice,
@@ -237,8 +277,29 @@ impl Setting {
             | Setting::ImportTheme
             | Setting::SaveTheme
             | Setting::ReplaceTheme
-            | Setting::CancelTheme => SettingControl::Action,
-            Setting::KeySearch => SettingControl::Search,
+            | Setting::CancelTheme
+            | Setting::PluginEditInputs(_)
+            | Setting::PluginForgetInputs(_)
+            | Setting::PluginResetAll(_) => SettingControl::Action,
+            Setting::PluginsEmpty
+            | Setting::CommunityNotice
+            | Setting::CommunityStatus
+            | Setting::PluginRememberedEmpty(_)
+            | Setting::PluginRememberedValue(..)
+            | Setting::PluginActions(_)
+            | Setting::PluginBreadcrumb
+            | Setting::PluginReset(..)
+            | Setting::PluginDetails(_)
+            | Setting::PluginProvides(_)
+            | Setting::PluginGlobalScope
+            | Setting::PluginKeysNote(_)
+            | Setting::PluginShownNote
+            | Setting::PluginKey(..)
+            | Setting::PluginProject
+            | Setting::PluginProblem(..)
+            | Setting::PluginRequired(..)
+            | Setting::PluginShown(..) => SettingControl::Search,
+            Setting::KeySearch | Setting::PluginSearch => SettingControl::Search,
             Setting::Version => SettingControl::Product,
             Setting::ThemePreview => SettingControl::Preview,
             Setting::ReleaseNotes
@@ -247,7 +308,17 @@ impl Setting {
             | Setting::Community
             | Setting::Sponsor
             | Setting::License => SettingControl::Link,
-            Setting::Updates | Setting::KeyMatches => SettingControl::Button,
+            Setting::Updates
+            | Setting::KeyMatches
+            | Setting::InstallPlugin
+            | Setting::CommunityLoad
+            | Setting::CommunityRefresh
+            | Setting::CommunityRetry
+            | Setting::PluginUpdateAll
+            | Setting::PluginStarter(_)
+            | Setting::PluginRun(..)
+            | Setting::PluginLog(_)
+            | Setting::CommunityPlugin(_) => SettingControl::Button,
             Setting::ExportSettings | Setting::ImportSettings => SettingControl::Button,
         }
     }
@@ -283,6 +354,8 @@ pub enum SettingControl {
     Link,
     /// 右侧的按钮（「检查更新」）。
     Button,
+    /// 插件多选设置的一列勾选框，在名称右边，每个选项一行。
+    Checks,
 }
 
 /// 布局中要量宽度的文字，决定测量所用的字号。
@@ -315,7 +388,12 @@ impl ActionButton {
         };
         let plus = !matches!(
             setting,
-            Setting::SaveTheme | Setting::ReplaceTheme | Setting::CancelTheme
+            Setting::SaveTheme
+                | Setting::ReplaceTheme
+                | Setting::CancelTheme
+                | Setting::PluginEditInputs(_)
+                | Setting::PluginForgetInputs(_)
+                | Setting::PluginResetAll(_)
         );
         Self { label, plus }
     }
@@ -335,6 +413,16 @@ impl ActionButton {
             .max(SETTINGS_LINK_MIN_W)
             .min(group_w)
     }
+}
+
+/// 返回插件开关旁的菜单按钮位置。
+pub(crate) fn plugin_menu_rect(control: Rect) -> Rect {
+    Rect::new(
+        control.x - SETTINGS_CONTROL_H - SETTINGS_INSET,
+        control.y + (control.h - SETTINGS_CONTROL_H) / 2.0,
+        SETTINGS_CONTROL_H,
+        SETTINGS_CONTROL_H,
+    )
 }
 
 /// 返回字体输入框 `control` 右端下拉按钮的位置。
@@ -384,6 +472,13 @@ pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
         }
         // 产品信息铺满整行。
         SettingControl::Product | SettingControl::Preview => return row,
+        SettingControl::Checks => return plugins::checks_rect(row),
+        SettingControl::Button if setting == Setting::CommunityRefresh => {
+            (SETTINGS_CONTROL_H, SETTINGS_CONTROL_H)
+        }
+        SettingControl::Button if setting == Setting::CommunityLoad => {
+            (SETTINGS_CHOICE_W, SETTINGS_CONTROL_H)
+        }
         SettingControl::Button => (SETTINGS_BUTTON_W, SETTINGS_CONTROL_H),
         SettingControl::Switch => (SETTINGS_SWITCH_W, SETTINGS_SWITCH_H),
         SettingControl::Stepper => (SETTINGS_STEP_W * 2.0 + SETTINGS_VALUE_W, SETTINGS_CONTROL_H),
@@ -401,6 +496,10 @@ pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
             SETTINGS_GLYPH_PAD
         }
         SettingControl::Font | SettingControl::Command if !editing => SETTINGS_GLYPH_PAD,
+        // 已安装插件行和插件设置页标题行的开关左移，行末留给操作菜单「⋯」。
+        _ if matches!(setting, Setting::Plugin(_) | Setting::PluginHeader(_)) => {
+            -(SETTINGS_CONTROL_H + SETTINGS_INSET)
+        }
         _ => 0.0,
     };
     Rect::new(
@@ -542,4 +641,41 @@ pub fn description_lines<'a>(
         lines.push(&text[start..]);
     }
     lines
+}
+
+/// 返回一行的高度。
+///
+/// 格式化命令行在名称下方显示所用的命令，因此总是两行高。写说明的行按说明折成的行数加高
+/// （见 [`description_lines`]）。主题一行是几排缩略图，高度按主题个数和组宽算。
+///
+/// `row` 给出该行的横向位置和宽度，`editing` 为该行是否正在输入，`described` 为所在的组是否写
+/// 说明，`measure` 量说明文字的宽度。
+pub(super) fn row_height(
+    setting: Setting,
+    (row, editing, described): (Rect, bool, bool),
+    themes: &Themes,
+    measure: &mut dyn FnMut(&str) -> f32,
+) -> f32 {
+    match setting.control() {
+        SettingControl::ThemeList => {
+            let count = themes.list(setting == Setting::DarkTheme).len();
+            theme_grid_height(count, (row.w - SETTINGS_INSET * 2.0).max(0.0))
+        }
+        SettingControl::Command
+            if !matches!(setting, Setting::TerminalShell | Setting::HostShell)
+                && !setting.is_text_field() =>
+        {
+            SETTINGS_ROW_TALL
+        }
+        SettingControl::Preview => 104.0,
+        SettingControl::Product => SETTINGS_PRODUCT_H,
+        _ => match setting.description().filter(|_| described) {
+            Some(text) => {
+                let room = description_room(row, control_rect(setting, row, editing));
+                let lines = description_lines(setting, &text, room, measure).len();
+                SETTINGS_ROW_TALL + lines.saturating_sub(1) as f32 * SETTINGS_DESC_LINE
+            }
+            None => SETTINGS_ROW,
+        },
+    }
 }

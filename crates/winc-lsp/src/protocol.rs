@@ -197,7 +197,7 @@ pub struct CompletionLabelDetails {
 }
 
 /// 补全列表中的一项。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct CompletionItem {
     /// 候选名称。
     pub label: String,

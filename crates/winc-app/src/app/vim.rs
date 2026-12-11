@@ -725,6 +725,19 @@ impl App {
         handled
     }
 
+    /// 由片段插入进入插入模式，保留参照的文本。
+    pub(in crate::app) fn vim_snippet_insert(&mut self) {
+        self.vim_sync();
+        if !self.vim_applies() {
+            return;
+        }
+        let Some(mut state) = self.vim.take() else {
+            return;
+        };
+        self.vim_with(&mut state, |vim, _, host| vim.insert_external(host));
+        self.vim = Some(state);
+    }
+
     /// 把按键 `key` 交给 Vim 层，返回是否已处理；不适用于当前文档时返回假。
     pub(in crate::app) fn vim_press(&mut self, key: winc_vim::Key) -> bool {
         self.vim_sync();

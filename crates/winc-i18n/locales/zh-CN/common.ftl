@@ -88,4 +88,5 @@ net-certificate = 无法验证服务器的证书
 net-timeout = 连接超时
 net-network = 连不上服务器
 net-server = 服务器返回了错误
+net-rate-limited = 请求过于频繁，请稍后再试
 net-invalid = 收到的内容无效

@@ -213,3 +213,24 @@ fn inline_blame_follows_the_repository_of_the_file() {
     assert!(app.status.message.is_none());
     let _ = std::fs::remove_dir_all(a.parent().unwrap());
 }
+
+/// 文件树不只标记当前仓库：其他仓库的文件夹和其中有变化的文件也显示状态，移除仓库后标记消失。
+#[test]
+fn the_tree_marks_changes_in_repositories_other_than_the_current_one() {
+    let Some((mut app, a, b)) = two_repositories("git-tree-marks-others", false) else {
+        return;
+    };
+    app.git_refresh();
+    app.git_read_summaries();
+    app.poll_git();
+    assert_eq!(app.git.root.as_ref(), Some(&a));
+    assert_eq!(app.git.change_of(&a.join("src")), Some(Change::Modified));
+    let untracked = b.join("src/new.rs");
+    assert_eq!(app.git.change_of(&untracked), Some(Change::Untracked));
+    assert!(app.git.change_of(&b).is_some(), "仓库的文件夹本身也标记");
+    assert!(app.git.change_of(&a).is_some(), "当前仓库的文件夹也一样");
+
+    app.remove_repository(&b);
+    assert_eq!(app.git.change_of(&untracked), None);
+    let _ = std::fs::remove_dir_all(a.parent().unwrap());
+}

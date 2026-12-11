@@ -343,3 +343,6 @@ editor-json-too-deep = Couldn’t { $action ->
         [compact] minify
        *[pretty] pretty-print
     } JSON: nesting is deeper than { $depth } levels
+editor-readonly-preview-locked = Editing in the preview is locked
+editor-lock-preview = Lock Editing
+editor-unlock-preview = Enable Editing

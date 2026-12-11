@@ -9,13 +9,12 @@ use winc_config::AutoSave;
 use winc_i18n::t;
 
 use super::*;
-use crate::app::settings::{EXPORTED_SETTINGS, SETTINGS_EXTENSIONS};
 use crate::system;
 
 mod pick;
 mod reveal;
 mod save;
-pub use pick::Pick;
+pub use pick::{Pick, PickField};
 
 /// 「停止输入后」自动保存时，最后一次修改之后等待的时间。
 const AUTO_SAVE_DELAY: Duration = Duration::from_secs(1);
@@ -153,19 +152,23 @@ impl App {
         Some((hit.index, hit.close.inset(-2.0, -2.0).contains(x, y)))
     }
 
+    pub(in crate::app) fn open_preloaded_path(&mut self, path: &Path, opened: winc_editor::Opened) {
+        self.open_file(path, false, false, Some(opened));
+    }
+
     /// 打开文件或目录 `path`（拖入窗口的，或在「打开」面板中选择的）。
     ///
     /// 文件总会打开一个标签，无法打开的在编辑区中说明原因；只打开该文件，还没有打开目录时
     /// 不把它所在的目录当作项目打开（那可能是「下载」或主目录）。目录见 [`Self::open_folder`]。
     /// 文件在预览标签中时，该标签成为普通标签。
     pub(crate) fn open_path(&mut self, path: &Path) {
-        self.open_file(path, false, false);
+        self.open_file(path, false, false, None);
     }
 
     /// 打开命令行给出的文件或目录 `path`，同 [`Self::open_path`]；文件不存在时打开对应该路径的
     /// 新文件，保存时才写入磁盘（见 [`winc_editor::Editor::open_tab_or_new`]）。
     pub(in crate::app) fn open_path_or_new(&mut self, path: &Path) {
-        self.open_file(path, false, true);
+        self.open_file(path, false, true, None);
     }
 
     /// 从窗口外（命令行、文件管理器、程序坞、拖入、「打开」面板）或最近列表打开了文件
@@ -187,7 +190,7 @@ impl App {
     ///
     /// 文件已打开时切换到其标签；否则替换现有的预览标签，没有预览标签时新建一个。
     pub(in crate::app) fn preview_path(&mut self, path: &Path) {
-        self.open_file(path, true, false);
+        self.open_file(path, true, false, None);
     }
 
     /// 设置中是否启用了预览标签（`tree.previewOnClick`）。
@@ -293,7 +296,13 @@ impl App {
 
     /// 打开文件或目录 `path`；`preview` 为真时在预览标签中打开文件（见 [`Self::preview_path`]），
     /// `new` 为真时文件不存在则打开新文件（见 [`Self::open_path_or_new`]）。
-    fn open_file(&mut self, path: &Path, preview: bool, new: bool) {
+    fn open_file(
+        &mut self,
+        path: &Path,
+        preview: bool,
+        new: bool,
+        opened: Option<winc_editor::Opened>,
+    ) {
         if self.is_folder(path) {
             self.open_folder(path);
             return;
@@ -330,7 +339,11 @@ impl App {
             }
             self.preview_tab = Some(id);
         }
-        self.load_active_in_background();
+        if let Some((opened, job)) = opened.zip(self.editor.begin_load(index)) {
+            self.accept_loaded_file(id, job.with_opened(opened));
+        } else {
+            self.load_active_in_background();
+        }
 
         self.make_room_for_editor();
         self.set_focus(Focus::Editor);
@@ -414,6 +427,14 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return;
         };
+        if doc.preview_lockable() {
+            let (id, lock) = (doc.id, !doc.is_preview_locked());
+            if let Some(doc) = self.editor.document_mut(id) {
+                doc.set_preview_locked(lock);
+            }
+            self.request_redraw();
+            return;
+        }
         match doc.unwritable_reason() {
             Some(reason) => self.flash(reason),
             None => self.set_read_only(doc.id, !doc.is_locked()),
@@ -480,6 +501,9 @@ impl App {
                 PlaceholderAction::OpenInBrowser => self.open_release_notes_page(),
                 _ => {}
             }
+            return;
+        }
+        if self.run_doc_tab_action(index, action) {
             return;
         }
         let Some(path) = self.editor.documents[index].path.clone() else {
@@ -703,9 +727,28 @@ impl App {
     pub(in crate::app) fn new_file(&mut self) {
         self.editor.new_untitled();
         // 新建的未命名文件使用设置的默认语言（`editor.defaultLanguage`）。
-        let language = self.default_language();
-        if let (Some(language), Some(doc)) = (language, self.editor.active_mut()) {
-            doc.choose_language(language);
+        if let Some(language) = self.default_language() {
+            self.editor.choose_active_language(language);
+        }
+        self.set_focus(Focus::Editor);
+        self.relayout();
+        self.request_redraw();
+    }
+
+    pub(in crate::app) fn new_file_with_text(
+        &mut self,
+        text: String,
+        language: Option<&'static winc_syntax::Language>,
+    ) {
+        let id = self.editor.allocate_id();
+        let mut doc = winc_editor::Document::empty(id);
+        doc.replace_text_range(0..0, text, Selection::point(0));
+        if let Some(rope) = doc.text().rope() {
+            doc.line_ending = winc_core::text::LineEnding::detect(rope);
+        }
+        self.editor.insert_document(doc);
+        if let Some(language) = language.or_else(|| self.default_language()) {
+            self.editor.choose_active_language(language);
         }
         self.set_focus(Focus::Editor);
         self.relayout();
@@ -715,10 +758,7 @@ impl App {
     /// 返回设置的新建文件的默认语言；未设置或没有这种语言时为 `None`。
     pub(crate) fn default_language(&self) -> Option<&'static winc_syntax::Language> {
         let id = self.config.default_language.as_deref()?;
-        winc_syntax::languages()
-            .iter()
-            .copied()
-            .find(|l| l.id == id)
+        (self.editor.languages().iter().copied()).find(|l| l.id == id)
     }
 
     /// 循环切换标签：`forward` 为 `true` 时切到下一个，否则切到上一个；到两端后绕回。
@@ -1026,6 +1066,7 @@ impl App {
                 self.run_file_saved(id);
                 self.exclude_file_saved(id);
                 self.config_file_saved(id);
+                self.snippet_file_saved(id);
                 if saved_as {
                     if let Some((other, _)) = other {
                         self.close_documents(&[other]);
@@ -1044,6 +1085,7 @@ impl App {
                 {
                     self.rescan_tree_paths(std::slice::from_ref(&path));
                 }
+                self.run_plugins_after_save(id);
                 true
             }
             // 另存为的新位置不以管理员身份重试：那是用户刚选的地方，可以换一个。
@@ -1082,335 +1124,6 @@ impl App {
             .map_or(Pick::OpenFolder, |dir| Pick::FolderOf(dir.to_path_buf()))
     }
 
-    /// 弹出系统的打开或另存为面板，选择完成后经事件循环回到 `on_picked`。
-    ///
-    /// macOS 上是系统的面板；Windows 上是系统的文件对话框；其他 Unix 平台通过 XDG 桌面门户由
-    /// 桌面环境显示面板（`portal.rs`），门户不可用时说明原因（`App::pick_failed`）。
-    pub(in crate::app) fn pick(&mut self, kind: Pick) {
-        let Some(proxy) = self.link.proxy.clone() else {
-            return;
-        };
-        // 另存为：默认使用原来的名字，从原来所在的目录开始；新文件的名字带上所用语言的扩展名，
-        // 从已打开的目录开始。
-        let (name, dir) = match &kind {
-            Pick::SaveAs(id) => {
-                let doc = self.editor.document(*id);
-                let name = self.save_name(*id);
-                let dir = doc
-                    .and_then(|d| d.path.as_ref()?.parent().map(Path::to_path_buf))
-                    .or_else(|| self.editor.root().map(Path::to_path_buf));
-                (name, dir)
-            }
-            Pick::FolderOf(dir) => (String::new(), Some(dir.clone())),
-            Pick::KeyFile => (String::new(), crate::app::remote::key_dir()),
-            Pick::SaveProject => self.project_save_place(),
-            Pick::ExportSettings => (EXPORTED_SETTINGS.to_owned(), None),
-            Pick::Open
-            | Pick::OpenFolder
-            | Pick::WslFolder(_)
-            | Pick::WorktreeFolder
-            | Pick::AddFolder
-            | Pick::BackgroundImage
-            | Pick::OpenProject
-            | Pick::ImportSettings
-            | Pick::ImportTheme
-            | Pick::Download(_) => (String::new(), None),
-        };
-
-        #[cfg(target_os = "macos")]
-        {
-            use crate::macos::{Panel, show_panel};
-
-            let Some(window) = self.window.handle.clone() else {
-                return;
-            };
-            let panel = match &kind {
-                Pick::Open | Pick::BackgroundImage | Pick::KeyFile => Panel::Open {
-                    files: true,
-                    dir: dir.as_deref(),
-                    types: &[],
-                },
-                Pick::OpenProject => Panel::Open {
-                    files: true,
-                    dir: None,
-                    types: winc_config::PROJECT_EXTENSIONS,
-                },
-                Pick::ImportTheme | Pick::ImportSettings => Panel::Open {
-                    files: true,
-                    dir: None,
-                    types: SETTINGS_EXTENSIONS,
-                },
-                Pick::OpenFolder
-                | Pick::FolderOf(_)
-                | Pick::WslFolder(_)
-                | Pick::WorktreeFolder
-                | Pick::AddFolder
-                | Pick::Download(_) => Panel::Open {
-                    files: false,
-                    dir: dir.as_deref(),
-                    types: &[],
-                },
-                Pick::SaveAs(_) | Pick::SaveProject | Pick::ExportSettings => Panel::Save {
-                    name: &name,
-                    dir: dir.as_deref(),
-                },
-            };
-
-            let unshown = kind.clone();
-            let shown = show_panel(&window, panel, move |path| {
-                let _ = proxy.send_event(UserEvent::Picked(kind.clone(), path));
-            });
-            // 没有弹出时按取消处理：关闭流程里等这次另存为的部分随之放弃，不一直等下去。
-            if !self.dialog_shown(shown) {
-                self.on_picked(unshown, None);
-            }
-        }
-
-        #[cfg(all(unix, not(target_os = "macos")))]
-        {
-            use crate::portal::Choose;
-            // 门户的面板只能选文件或者只能选目录：「打开…」选文件，目录从「打开目录…」选。
-            let (choose, title) = match &kind {
-                Pick::Open | Pick::BackgroundImage => {
-                    let choose = Choose::Open {
-                        directory: false,
-                        dir: None,
-                        types: None,
-                    };
-                    (choose, t!("cmd-open-file"))
-                }
-                Pick::OpenProject => {
-                    let choose = Choose::Open {
-                        directory: false,
-                        dir: None,
-                        types: Some((
-                            t!("workspace-project-files"),
-                            winc_config::PROJECT_EXTENSIONS,
-                        )),
-                    };
-                    (choose, t!("cmd-open-project"))
-                }
-                Pick::ImportTheme | Pick::ImportSettings => {
-                    let (title, filter) = if matches!(kind, Pick::ImportTheme) {
-                        (t!("theme-import-file"), t!("theme-import-files"))
-                    } else {
-                        (t!("cmd-import-settings"), t!("settings-files"))
-                    };
-                    let choose = Choose::Open {
-                        directory: false,
-                        dir: None,
-                        types: Some((filter, SETTINGS_EXTENSIONS)),
-                    };
-                    (choose, title)
-                }
-                Pick::KeyFile => {
-                    let choose = Choose::Open {
-                        directory: false,
-                        dir: dir.as_deref(),
-                        types: None,
-                    };
-                    (choose, t!("workspace-remote-dialog-key-choose"))
-                }
-                Pick::OpenFolder
-                | Pick::FolderOf(_)
-                | Pick::WslFolder(_)
-                | Pick::WorktreeFolder
-                | Pick::AddFolder => {
-                    let choose = Choose::Open {
-                        directory: true,
-                        dir: dir.as_deref(),
-                        types: None,
-                    };
-                    (choose, t!("cmd-open-folder"))
-                }
-                Pick::Download(_) => {
-                    let choose = Choose::Open {
-                        directory: true,
-                        dir: None,
-                        types: None,
-                    };
-                    (choose, t!("menu-download"))
-                }
-                Pick::SaveAs(_) => (
-                    Choose::Save {
-                        name: &name,
-                        dir: dir.as_deref(),
-                    },
-                    t!("cmd-save-as"),
-                ),
-                Pick::SaveProject => (
-                    Choose::Save {
-                        name: &name,
-                        dir: dir.as_deref(),
-                    },
-                    t!("cmd-save-project-as"),
-                ),
-                Pick::ExportSettings => (
-                    Choose::Save {
-                        name: &name,
-                        dir: dir.as_deref(),
-                    },
-                    t!("cmd-export-settings"),
-                ),
-            };
-            // 面板的标题不带省略号。
-            let title = title.trim_end_matches('…');
-            crate::portal::choose(choose, title, move |result| {
-                let event = match result {
-                    Ok(path) => UserEvent::Picked(kind, path),
-                    Err(error) => UserEvent::PickFailed(kind, error),
-                };
-                let _ = proxy.send_event(event);
-            });
-        }
-
-        #[cfg(windows)]
-        {
-            // 系统的对话框只能选文件或者只能选目录：「打开…」选文件，目录从「打开目录…」选。
-            let title = match &kind {
-                Pick::Open | Pick::BackgroundImage => t!("cmd-open-file"),
-                Pick::OpenProject => t!("cmd-open-project"),
-                Pick::KeyFile => t!("workspace-remote-dialog-key-choose"),
-                Pick::OpenFolder | Pick::FolderOf(_) | Pick::WorktreeFolder => {
-                    t!("cmd-open-folder")
-                }
-                Pick::AddFolder => t!("cmd-add-folder"),
-                Pick::WslFolder(_) => t!("cmd-open-wsl-folder"),
-                Pick::SaveAs(_) => t!("cmd-save-as"),
-                Pick::SaveProject => t!("cmd-save-project-as"),
-                Pick::ExportSettings => t!("cmd-export-settings"),
-                Pick::ImportTheme => t!("theme-import-file"),
-                Pick::ImportSettings => t!("cmd-import-settings"),
-                Pick::Download(_) => t!("menu-download"),
-            };
-            // 对话框的标题不带省略号；打开期间窗口不响应（`DialogOwner`）。
-            let mut dialog = rfd::FileDialog::new().set_title(title.trim_end_matches('…'));
-            let main = (self.window.handle.as_deref()).and_then(crate::windows::MainWindow::of);
-            if let Some(dir) = &dir {
-                dialog = dialog.set_directory(dir);
-            }
-            if matches!(kind, Pick::OpenProject) {
-                let name = t!("workspace-project-files");
-                dialog = dialog.add_filter(name, winc_config::PROJECT_EXTENSIONS);
-            }
-            if matches!(kind, Pick::ImportSettings | Pick::ImportTheme) {
-                let filter = if matches!(kind, Pick::ImportTheme) {
-                    t!("theme-import-files")
-                } else {
-                    t!("settings-files")
-                };
-                dialog = dialog.add_filter(filter, SETTINGS_EXTENSIONS);
-            }
-            // 对话框有自己的消息循环，在后台线程上等待关闭，事件循环正常运行。
-            std::thread::spawn(move || {
-                // 从发行版内用户的主目录开始，查不到时从根目录开始。查询可能要等发行版启动，
-                // 不在界面线程上进行。
-                if let Pick::WslFolder(distro) = &kind {
-                    let root = winc_editor::wsl::distro_root(distro);
-                    let home = winc_editor::wsl::home_dir(&root);
-                    dialog = dialog.set_directory(home.unwrap_or(root));
-                }
-                let owner = main.and_then(crate::windows::DialogOwner::new);
-                if let Some(owner) = &owner {
-                    dialog = dialog.set_parent(owner);
-                }
-                let path = match &kind {
-                    Pick::Open
-                    | Pick::BackgroundImage
-                    | Pick::KeyFile
-                    | Pick::OpenProject
-                    | Pick::ImportTheme
-                    | Pick::ImportSettings => dialog.pick_file(),
-                    Pick::OpenFolder
-                    | Pick::FolderOf(_)
-                    | Pick::WslFolder(_)
-                    | Pick::WorktreeFolder
-                    | Pick::AddFolder
-                    | Pick::Download(_) => dialog.pick_folder(),
-                    Pick::SaveAs(_) | Pick::SaveProject | Pick::ExportSettings => {
-                        dialog.set_file_name(&name).save_file()
-                    }
-                };
-                drop(owner);
-                let _ = proxy.send_event(UserEvent::Picked(kind, path));
-            });
-        }
-
-        #[cfg(not(any(unix, windows)))]
-        {
-            let _ = (kind, name, dir, proxy);
-            self.flash(t!("workspace-drop-to-open"));
-        }
-    }
-
-    /// 选择面板打不开：选目录时改在应用内的面板中选；其余按取消处理，并说明原因，没有门户
-    /// （`error` 为 `None`）时说明替代的办法。
-    #[cfg(all(unix, not(target_os = "macos")))]
-    pub(in crate::app) fn pick_failed(&mut self, kind: Pick, error: Option<&str>) {
-        // 选目录时系统的面板不可用：在应用内的面板中选（见 `App::browse_local_folders`）。
-        if error.is_none() && kind.chooses_folder() {
-            self.browse_local_folders(kind);
-            return;
-        }
-        self.on_picked(kind, None);
-        self.notify(
-            NoticeKind::Error,
-            match error {
-                Some(error) => t!("workspace-picker-failed", error = error),
-                None => t!("workspace-picker-unavailable").to_owned(),
-            },
-        );
-    }
-
-    /// 处理系统面板的选择结果：`path` 为选中的路径，用户取消时为 `None`。
-    pub(in crate::app) fn on_picked(&mut self, kind: Pick, path: Option<PathBuf>) {
-        // 关闭流程中的「保存」在等待这次另存为：保存成功后继续处理剩下的文档；
-        // 取消或保存失败时放弃整个关闭。
-        let continuation = match kind {
-            Pick::SaveAs(_) => self.closing.continuation.take(),
-            Pick::Open
-            | Pick::OpenFolder
-            | Pick::FolderOf(_)
-            | Pick::WslFolder(_)
-            | Pick::WorktreeFolder
-            | Pick::AddFolder
-            | Pick::BackgroundImage
-            | Pick::KeyFile
-            | Pick::Download(_)
-            | Pick::SaveProject
-            | Pick::OpenProject
-            | Pick::ExportSettings
-            | Pick::ImportTheme
-            | Pick::ImportSettings => None,
-        };
-
-        let Some(path) = path else { return };
-
-        match kind {
-            Pick::Open => self.open_picked_file(&path),
-            Pick::OpenFolder | Pick::FolderOf(_) | Pick::WslFolder(_) => self.open_path(&path),
-            Pick::WorktreeFolder => self.worktree_folder_picked(path),
-            Pick::AddFolder => self.add_folder(&path),
-            Pick::BackgroundImage => self.set_background_image(Some(path)),
-            Pick::KeyFile => self.key_file_picked(&path),
-            Pick::Download(paths) => self.download(paths, path),
-            Pick::SaveProject => self.save_project_as(path),
-            Pick::OpenProject => self.open_from_outside(&path),
-            Pick::ExportSettings => self.export_settings(&path),
-            Pick::ImportTheme => self.preview_theme_import(&path, None),
-            Pick::ImportSettings => self.import_settings(&path),
-            Pick::SaveAs(id) => {
-                if self.save_picked(id, path)
-                    && let Some(prompt) = continuation
-                {
-                    self.save_then_close(prompt);
-                }
-            }
-        }
-
-        self.request_redraw();
-    }
-
     /// 窗口重新获得焦点时检查外部修改。
     ///
     /// 所有已打开的文档都与磁盘比对，因为不在已打开目录中的文件不受监视。目录处于监视状态时，
@@ -1421,6 +1134,7 @@ impl App {
         self.sync_documents(|_| true);
         self.git_rediscover();
         self.restart_exited_watcher();
+        self.check_user_snippets();
         // `.git` 在监视范围内时分支、储藏的变化已由监视报告，只补查一次工作区状态；否则（打开的
         // 是仓库中的子目录、工作树或子模块，或没有监视）连同分支、储藏一起重读。
         if self.git_watched() {

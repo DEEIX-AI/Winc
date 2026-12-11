@@ -191,6 +191,20 @@ fn reader_validates_the_whole_frame_and_keeps_first_rpc_fields() {
     );
 }
 
+#[test]
+fn initialize_advertises_snippet_support() {
+    let message = writer::initialize("file:///work", FOLDER, None, true, None);
+    assert!(
+        params(&message)
+            .field("capabilities")
+            .and_then(|v| v.field("textDocument"))
+            .and_then(|v| v.field("completion"))
+            .and_then(|v| v.field("completionItem"))
+            .and_then(|v| v.field("snippetSupport"))
+            .is_some_and(Value::is_true)
+    );
+}
+
 /// 服务器登记监视模式后，其他程序新建、删除的匹配文件报告给服务器；撤销登记后不再监视。
 #[test]
 #[cfg(unix)]

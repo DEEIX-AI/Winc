@@ -25,10 +25,12 @@ pub enum Choose<'a> {
         /// 筛选：名称为 `.0`，扩展名（不含点）为 `.1`；为 `None` 时不筛选。
         types: Option<(&'a str, &'a [&'a str])>,
     },
-    /// 另存为：默认文件名 `name`，初始目录为 `dir`。
+    /// 另存为：默认文件名 `name`，初始目录为 `dir`，可选扩展名筛选。
     Save {
         name: &'a str,
         dir: Option<&'a Path>,
+        /// 筛选：名称为 `.0`，扩展名（不含点）为 `.1`，为 `None` 时不筛选。
+        types: Option<(&'a str, &'a [&'a str])>,
     },
 }
 
@@ -119,13 +121,16 @@ impl Request {
                     (name.to_owned(), globs)
                 }),
             },
-            Choose::Save { name, dir } => Request {
+            Choose::Save { name, dir, types } => Request {
                 method: "SaveFile",
                 title: title.to_owned(),
                 directory: false,
                 name: Some(name.to_owned()),
                 dir: dir.map(folder_bytes),
-                filter: None,
+                filter: types.map(|(name, types)| {
+                    let globs = types.iter().map(|t| (0, format!("*.{t}"))).collect();
+                    (name.to_owned(), globs)
+                }),
             },
         }
     }

@@ -1,7 +1,7 @@
 //! 文档的诊断：语言服务器发布的诊断和运行命令得到的诊断分开保存、分别替换，查询时按位置合并。
 //!
 //! 运行命令得到的诊断不属于语言服务器的状态：没有接入服务器的文档同样保存和显示，解除或重置
-//! 服务器时保留。
+//! 服务器时保留。插件报告的诊断与它们存放在同一个索引中，来源标识带有 `PLUGIN` 位。
 
 mod index;
 
@@ -13,6 +13,15 @@ use winc_lsp::{Diagnostic, PositionEncoding, Severity};
 
 use super::Document;
 pub(crate) use index::Diagnostics;
+
+/// 插件报告的诊断在运行命令诊断的索引中的来源标识为插件给出的标识加上这一位，与各次运行的标识
+/// 分开。
+const PLUGIN: u64 = 1 << 63;
+
+/// 来源标识是否属于插件报告的诊断。
+fn from_plugin(source: u64) -> bool {
+    source & PLUGIN != 0
+}
 
 /// 是否为错误或警告。未标明级别的诊断按警告处理。
 fn is_problem(severity: Option<Severity>) -> bool {
@@ -70,16 +79,17 @@ impl ProblemLines {
     }
 }
 
-/// 运行命令得到的诊断。文档没有这类诊断时不分配。
+/// 运行命令得到的诊断和插件报告的诊断。文档没有这类诊断时不分配。
 pub(crate) struct RunDiagnostics {
-    /// 各次运行的诊断，按运行的标识整体替换。
+    /// 各次运行和各插件来源的诊断，按来源的标识整体替换。
     index: Diagnostics,
     /// 错误和警告起点所在的行，首次查询时计算；诊断、服务器的诊断或行的划分改变时清空。
     problems: OnceCell<ProblemLines>,
 }
 
 impl RunDiagnostics {
-    /// 按修改前的文本移除被改动各行上的诊断（命令输出描述的已不是现在的文字），其余随修改移动。
+    /// 按修改前的文本移除被改动各行上运行命令的诊断（命令输出描述的已不是现在的文字），插件报告
+    /// 的诊断由插件重新报告，与其余诊断一样随修改移动。
     pub(crate) fn edit(
         &mut self,
         text: Option<&Rope>,
@@ -92,7 +102,9 @@ impl RunDiagnostics {
         }
         let end = start + removed;
         let edited = text.and_then(|text| edited_lines(text, start, end, inserted));
-        let dropped = edited.is_some_and(|span| self.index.remove_starting_in(span));
+        let dropped = edited.is_some_and(|span| {
+            (self.index).remove_starting_in(span, |source| !from_plugin(source))
+        });
         if dropped || lines_changed(text, start, end, inserted) {
             self.problems.take();
         }
@@ -164,8 +176,8 @@ fn merge<'a>(
 }
 
 impl Document {
-    /// 返回与行范围 `lines`（从 0 起，末端不含）相交的全部诊断及其当前字符范围：语言服务器发布的
-    /// 和运行命令得到的，按字符起点排序，起点相同时服务器的在前。
+    /// 返回与行范围 `lines`（从 0 起，末端不含）相交的全部诊断及其当前字符范围：语言服务器发布的、
+    /// 运行命令得到的和插件报告的，按字符起点排序，起点相同时服务器的在前。
     ///
     /// 同一参数下各项的先后在两次编辑之间不变，可按序号指认其中一条。
     pub fn diagnostics(
@@ -183,8 +195,8 @@ impl Document {
         self.run.is_some() || (self.lsp.as_ref()).is_some_and(|lsp| lsp.has_diagnostics())
     }
 
-    /// 依次返回服务器诊断和运行命令诊断中错误和警告起点所在的行，供概览标尺绘制。两组分别统计和
-    /// 缓存；服务器已报告的行不在运行命令一组中。
+    /// 依次返回服务器诊断和运行命令诊断（含插件报告的）中错误和警告起点所在的行，供概览标尺绘制。
+    /// 两组分别统计和缓存。服务器已报告的行只在插件报告了问题时出现在后一组中。
     pub fn problem_lines(&self) -> impl Iterator<Item = &ProblemLines> {
         let run = (self.run.as_ref().zip(self.text.rope())).map(|(run, text)| {
             (run.problems)
@@ -204,19 +216,40 @@ impl Document {
         ProblemLines::collect(text, items.filter(|(range, _)| range.start >= first))
     }
 
-    /// 返回与行范围相交的运行命令诊断，按字符起点排序。行范围从 0 起，末端不含。语言服务器已在
-    /// 同一行报告错误或警告时不列出，避免同一问题显示两次。
+    /// 返回与行范围相交的运行命令诊断和插件报告的诊断，按字符起点排序。行范围从 0 起，末端不含。
+    /// 语言服务器已在同一行报告错误或警告时不列出运行命令的诊断，避免同一问题显示两次。插件报告
+    /// 的诊断照常列出。
     fn run_diagnostics(
         &self,
         lines: Range<usize>,
     ) -> impl Iterator<Item = (Range<usize>, &Diagnostic)> {
+        let found = self
+            .run_sources(lines)
+            .filter(|(range, _, source)| from_plugin(*source) || !self.server_reports(range.start));
+        found.map(|(range, item, _)| (range, item))
+    }
+
+    /// 返回与行范围相交的插件报告的诊断，按字符起点排序。行范围从 0 起，末端不含。
+    pub fn plugin_diagnostics(
+        &self,
+        lines: Range<usize>,
+    ) -> impl Iterator<Item = (Range<usize>, &Diagnostic)> {
+        let found = self.run_sources(lines);
+        let found = found.filter(|(.., source)| from_plugin(*source));
+        found.map(|(range, item, _)| (range, item))
+    }
+
+    /// 返回与行范围相交的运行命令诊断和插件报告的诊断及其来源，按字符起点排序。
+    fn run_sources(
+        &self,
+        lines: Range<usize>,
+    ) -> impl Iterator<Item = (Range<usize>, &Diagnostic, u64)> {
         let visible =
             (self.run.as_ref().and(self.text.rope())).and_then(|text| char_span(text, &lines));
-        let found = self.run.iter().flat_map(move |run| {
+        self.run.iter().flat_map(move |run| {
             (visible.into_iter())
-                .flat_map(move |(start, end, eof)| run.index.intersect(start, end, eof))
-        });
-        found.filter(|(range, _)| !self.server_reports(range.start))
+                .flat_map(move |(start, end, eof)| run.index.intersect_sources(start, end, eof))
+        })
     }
 
     /// 服务器的诊断变化后，运行命令诊断的行需要重新统计：其中哪些让位随之改变。
@@ -272,6 +305,43 @@ impl Document {
         }
         if run.index.is_empty() {
             self.run = None;
+        }
+    }
+
+    /// 以 `items` 替换插件来源 `source` 报告的诊断，其他来源的诊断保留。位置的规则同
+    /// [`Document::set_run_diagnostics`]。尚未读取的文档不接收诊断。
+    pub fn set_plugin_diagnostics(&mut self, source: u64, items: &[Diagnostic]) {
+        if !self.is_pending() {
+            self.set_run_diagnostics(source | PLUGIN, items.to_vec());
+        }
+    }
+
+    /// 清除全部插件报告的诊断，例如文档换了路径时。没有其他诊断时释放存储。
+    pub(super) fn clear_plugin_diagnostics(&mut self) {
+        let Some(run) = &mut self.run else { return };
+        if run.index.remove_starting_in(0..usize::MAX, from_plugin) {
+            run.problems.take();
+        }
+        if run.index.is_empty() {
+            self.run = None;
+        }
+    }
+
+    /// 文本整体换新后，运行命令的诊断按原文的位置记录，不再对应，全部丢弃。插件报告的诊断按其
+    /// 报告的行和列在新文本中重新定位。
+    pub(super) fn reset_run_text(&mut self) {
+        let Some(run) = self.run.take() else { return };
+        let Some(text) = self.text.rope() else { return };
+        let kept = (run.index.intersect_sources(0, usize::MAX, true))
+            .filter(|(.., source)| from_plugin(*source))
+            .filter_map(|(_, item, source)| {
+                let range = PositionEncoding::Utf32.char_range(text, item.range)?;
+                Some((range, item.clone(), source))
+            });
+        let index = Diagnostics::new(kept);
+        if !index.is_empty() {
+            let problems = OnceCell::new();
+            self.run = Some(Box::new(RunDiagnostics { index, problems }));
         }
     }
 }

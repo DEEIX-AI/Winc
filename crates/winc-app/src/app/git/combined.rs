@@ -882,6 +882,7 @@ impl App {
                         self.editor.diff_unified,
                         self.editor.diff_collapse,
                     );
+                    self.editor.apply_file_types(&mut view);
                     if let Body::Ready(old) = &section.body {
                         view.inherit(old);
                     }

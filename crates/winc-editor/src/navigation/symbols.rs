@@ -754,7 +754,9 @@ fn recognize(
         }
         "text" | "json" | "html" | "xml" | "svg" | "css" | "scss" | "sass" | "less" | "wxss"
         | "dockerfile" | "dotenv" | "ignore" | "gitattributes" | "codeowners" | "nginx"
-        | "restructuredtext" => return None,
+        | "restructuredtext" | "asciidoc" | "apache" | "caddy" | "kdl" | "handlebars" => {
+            return None;
+        }
         _ => {}
     }
 

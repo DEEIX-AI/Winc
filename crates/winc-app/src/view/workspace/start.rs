@@ -19,7 +19,7 @@ const SECTION_TITLE: f32 = 28.0;
 /// 两段之间的空隙（逻辑像素）。
 const GAP: f32 = 20.0;
 /// 「首次设置」的行数：外观、主题、语言和四个模块。
-const SETUP_ROWS: f32 = 7.0;
+const SETUP_ROWS: f32 = 8.0;
 /// 「首次设置」中一行的高度（逻辑像素）：比开始操作的行高，容纳分段控件。
 const SETUP_ROW: f32 = 38.0;
 /// 分段控件的高度（逻辑像素），与设置中「模式」的分段控件相同。
@@ -245,6 +245,11 @@ fn draw_start(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
             BUTTON_SMALL,
             BUTTON_SMALL,
         );
+        // 置顶的目录在 ✕ 的位置显示图钉；悬停时换成 ✕。
+        let pinned = matches!(entry, Recent::Folder(folder) if app.state.recent_pinned(folder));
+        if pinned && !hovered {
+            icons::pin(frame, center(close), p.text_dim, editor);
+        }
         // 项目文件名称后加淡色标注，样式同侧栏的「未保存」。
         let tag_w = tag.map_or(0.0, |tag| 6.0 + frame.measure(Font::ui(app.fonts.ui), tag));
         let width = close.x - 8.0 - (row.x + 36.0);
@@ -316,7 +321,9 @@ fn recent_rows(state: &winc_config::State, limit: usize) -> Vec<(Recent<'_>, usi
             Recent::Folder(path) => state.recent_opened(path, true),
             Recent::File(path) => state.recent_opened(path, false),
         };
-        std::cmp::Reverse(time)
+        // 置顶的目录排在最前面，彼此保持列表中的先后（稳定排序）。
+        let pinned = matches!(entry, Recent::Folder(path) if state.recent_pinned(path));
+        (!pinned, std::cmp::Reverse(time.filter(|_| !pinned)))
     });
     if limit >= 2 && rows.len() > limit {
         let folder = matches!(rows[0].0, Recent::Folder(_));
@@ -512,7 +519,14 @@ fn draw_setup(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
         draw_switch(app, frame, row, app.lsp_enabled(), Module::Lsp);
     });
 
-    let (alpha, rise) = staging(intro, 9);
+    let (row, alpha, icon) = line(app, 7);
+    frame.with_opacity(alpha, |frame| {
+        named(app, frame, row, t!("settings-plugins-module"));
+        icons::modules(frame, icon, p.text_muted, clip);
+        draw_switch(app, frame, row, app.plugins_enabled(), Module::Plugins);
+    });
+
+    let (alpha, rise) = staging(intro, 10);
     let label = t!("workspace-start-setup-next");
     let width = (frame.measure(Font::ui(app.fonts.ui), label) + 32.0).round();
     let top = y + rows + GAP + rise;
@@ -735,6 +749,7 @@ fn draw_switch(
         Module::Terminal => Setting::TerminalModule,
         Module::Remote => Setting::RemoteModule,
         Module::Lsp => Setting::LspModule,
+        Module::Plugins => Setting::PluginsModule,
     };
     // 开启程度：0 为关闭，1 为开启，切换途中从原状态过渡到新状态。
     let end = if on { 1.0 } else { 0.0 };

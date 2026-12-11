@@ -12,7 +12,7 @@ pub enum SettingsPage {
     Appearance,
     /// 编辑器：编辑区的字体、文本、显示、括号、光标、自动配对、新建文件的语言和 Vim 模式。
     Editor,
-    /// 文件：标签页、文件树、大纲和在文件中查找。
+    /// 文件：标签页、文件树、路径与过滤、大纲和在文件中查找。
     Files,
     /// Markdown：预览的版式、渲染和侧边辅助，写作辅助、粘贴图片和 LaTeX 程序。
     Markdown,
@@ -20,6 +20,8 @@ pub enum SettingsPage {
     Format,
     /// 语言服务器：自动启动，以及各语言使用的服务器和检查结果。
     LanguageServices,
+    /// 插件：已安装的插件及其权限。
+    Plugins,
     /// Git：Git 模块的选项；模块关闭时不列出。
     Git,
     /// 终端：默认 shell、面板位置、字体、字号、字重和终端行为。
@@ -43,11 +45,13 @@ pub struct Modules {
     pub terminal: bool,
     pub remote: bool,
     pub lsp: bool,
+    /// 插件模块是否开启。
+    pub plugins: bool,
 }
 
 impl SettingsPage {
     /// 全部分类，顺序与分类栏从上到下的顺序一致。
-    pub const ALL: [SettingsPage; 14] = [
+    pub const ALL: [SettingsPage; 15] = [
         SettingsPage::General,
         SettingsPage::Appearance,
         SettingsPage::Editor,
@@ -58,6 +62,7 @@ impl SettingsPage {
         SettingsPage::Git,
         SettingsPage::Terminal,
         SettingsPage::Remote,
+        SettingsPage::Plugins,
         SettingsPage::Ai,
         SettingsPage::Modules,
         SettingsPage::Keys,
@@ -71,6 +76,7 @@ impl SettingsPage {
             SettingsPage::Terminal => modules.terminal,
             SettingsPage::Remote => modules.remote,
             SettingsPage::LanguageServices => modules.lsp,
+            SettingsPage::Plugins => modules.plugins,
             _ => true,
         })
     }
@@ -85,6 +91,7 @@ impl SettingsPage {
             SettingsPage::Markdown => t!("settings-page-markdown"),
             SettingsPage::Format => t!("settings-page-format"),
             SettingsPage::LanguageServices => t!("settings-page-language-services"),
+            SettingsPage::Plugins => t!("settings-page-plugins"),
             SettingsPage::Git => t!("settings-page-git"),
             SettingsPage::Terminal => t!("settings-page-terminal"),
             SettingsPage::Remote => t!("settings-page-remote"),
@@ -106,6 +113,7 @@ impl SettingsPage {
             items,
         };
         match self {
+            SettingsPage::Plugins => listed.plugin_sections(),
             SettingsPage::General => {
                 // 「随最后一个窗口退出」只在 macOS 上列出：其他平台上关闭最后一个窗口总是退出。
                 let mut window = vec![
@@ -199,6 +207,7 @@ impl SettingsPage {
                         S::EditorFontWeight,
                         S::EditorLigatures,
                         S::ItalicComments,
+                        S::WheelZoom,
                     ],
                 ),
                 group(
@@ -275,6 +284,8 @@ impl SettingsPage {
                         S::CloseTabOnDoubleClick,
                         S::NewFileOnDoubleClick,
                         S::FullTabNames,
+                        S::MaxTabs,
+                        S::HttpResponseBeside,
                     ],
                 ),
                 group(
@@ -287,6 +298,13 @@ impl SettingsPage {
                         S::ExpandLongNames,
                         S::CompactFolders,
                         S::AutoReveal,
+                    ],
+                ),
+                group(
+                    t!("settings-group-paths"),
+                    vec![
+                        S::CopyPathSeparator,
+                        S::CopyRelativePathSeparator,
                         S::FilesExclude,
                         S::DropFolder,
                     ],
@@ -310,6 +328,7 @@ impl SettingsPage {
                     t!("settings-group-rendering"),
                     vec![
                         S::MarkdownStrictBreaks,
+                        S::MarkdownFrontVertical,
                         S::MarkdownNumberHeadings,
                         S::RemoteImages,
                     ],
@@ -470,6 +489,7 @@ impl SettingsPage {
                 S::TerminalModule,
                 S::RemoteModule,
                 S::LspModule,
+                S::PluginsModule,
             ])],
             SettingsPage::Format => {
                 let tools = |ids: &[&'static str], make: fn(&'static str) -> Setting, add| {
@@ -542,6 +562,7 @@ impl SettingsPage {
     pub fn first(self) -> Setting {
         match self {
             SettingsPage::Keys => Setting::KeySearch,
+            SettingsPage::Plugins => Setting::PluginSearch,
             page => page.sections(&Listed::default())[0].items[0],
         }
     }
@@ -587,7 +608,9 @@ impl Setting {
             | S::EditorLineHeight
             | S::EditorFontWeight
             | S::TabWidth => SettingsPage::Editor,
-            S::EditorLigatures | S::ItalicComments => SettingsPage::Editor,
+            S::EditorLigatures | S::ItalicComments | S::WheelZoom | S::HttpResponseBeside => {
+                SettingsPage::Editor
+            }
             S::LineNumbers | S::WordWrap | S::EditorRulers => SettingsPage::Editor,
             S::AlignColumns => SettingsPage::Editor,
             S::Minimap | S::StickyScroll | S::RenderWhitespace | S::RenderLineEndings => {
@@ -600,7 +623,7 @@ impl Setting {
             S::HoverAbove => SettingsPage::Editor,
             S::WholeLines | S::CursorStyle | S::SmoothCaret => SettingsPage::Editor,
             S::CursorBlinking | S::DragAndDrop | S::AutoPair(_) => SettingsPage::Editor,
-            S::FullTabNames | S::CloseTabOnDoubleClick | S::NewFileOnDoubleClick => {
+            S::FullTabNames | S::CloseTabOnDoubleClick | S::NewFileOnDoubleClick | S::MaxTabs => {
                 SettingsPage::Files
             }
             S::DefaultLanguage | S::DetectLanguageOnPaste | S::VimMode | S::VimClipboard => {
@@ -617,6 +640,8 @@ impl Setting {
             | S::ExpandLongNames
             | S::FilesExclude
             | S::CompactFolders
+            | S::CopyPathSeparator
+            | S::CopyRelativePathSeparator
             | S::Outline
             | S::OutlinePosition
             | S::FindInFiles => SettingsPage::Files,
@@ -627,6 +652,7 @@ impl Setting {
             | S::MarkdownFitTables
             | S::MarkdownLineNumbers
             | S::MarkdownStrictBreaks
+            | S::MarkdownFrontVertical
             | S::MarkdownOutline
             | S::MarkdownNumberHeadings
             | S::MarkdownDrag => SettingsPage::Markdown,
@@ -691,9 +717,47 @@ impl Setting {
             | S::AddAiHeader => SettingsPage::Ai,
             S::ExplorerMenu | S::FileAssociations => SettingsPage::General,
             S::ExportSettings | S::ImportSettings => SettingsPage::General,
-            S::GitModule | S::TerminalModule | S::RemoteModule | S::LspModule => {
-                SettingsPage::Modules
-            }
+            S::InstallPlugin
+            | S::PluginSearch
+            | S::PluginUpdateAll
+            | S::PluginCheckUpdates
+            | S::GithubToken
+            | S::Plugin(_)
+            | S::PluginHeader(_)
+            | S::PluginActions(_)
+            | S::PluginBreadcrumb
+            | S::PluginReset(..)
+            | S::PluginResetAll(_)
+            | S::PluginGlobalScope
+            | S::PluginProject
+            | S::PluginProblem(..)
+            | S::PluginRequired(..)
+            | S::PluginDetails(_)
+            | S::PluginProvides(_)
+            | S::PluginRun(..)
+            | S::PluginLog(_)
+            | S::PluginShown(..)
+            | S::PluginValue(..)
+            | S::PluginRememberedEmpty(_)
+            | S::PluginRememberedValue(..)
+            | S::PluginEditInputs(_)
+            | S::PluginForgetInputs(_)
+            | S::PluginKeysNote(_)
+            | S::PluginShownNote
+            | S::PluginKey(..)
+            | S::PluginsEmpty
+            | S::PluginStarter(_)
+            | S::CommunityLoad
+            | S::CommunityNotice
+            | S::CommunityRefresh
+            | S::CommunityStatus
+            | S::CommunityRetry
+            | S::CommunityPlugin(_) => SettingsPage::Plugins,
+            S::GitModule
+            | S::TerminalModule
+            | S::RemoteModule
+            | S::LspModule
+            | S::PluginsModule => SettingsPage::Modules,
             S::RemoteRememberPasswords | S::RemoteGitIdentity => SettingsPage::Remote,
             S::HostShell | S::HostServerDir | S::HostEnv(_) | S::AddHostEnv => SettingsPage::Remote,
             S::Version | S::Updates | S::ReleaseNotes | S::Website | S::Repository => {
@@ -703,4 +767,36 @@ impl Setting {
             S::Keymap | S::KeyMatches | S::KeySearch => SettingsPage::Keys,
         }
     }
+}
+
+/// 返回搜索 `query` 时正文列出的各组：每页中名称或说明含有 `query` 的设置项
+/// （[`Setting::matches`]）合为一组，以页名为标题，页名或组标题含有 `query` 时是该页或该组的
+/// 全部设置项。
+pub fn search_sections(query: &str, listed: &Listed, modules: Modules) -> Vec<Section> {
+    let query = query.trim().to_lowercase();
+    let query = query.as_str();
+    let named = move |title: &str| title.to_lowercase().contains(query);
+    let found = SettingsPage::listed(modules).map(|page| {
+        let whole = named(page.title());
+        let items: Vec<Setting> = if page == SettingsPage::Keys {
+            let keymap = (whole || Setting::Keymap.matches(query)).then_some(Setting::Keymap);
+            let commands = (crate::keymap::count_matches(query) > 0).then_some(Setting::KeyMatches);
+            keymap.into_iter().chain(commands).collect()
+        } else if page == SettingsPage::Plugins {
+            listed.search_plugins(whole, named)
+        } else {
+            let items = page.sections(listed).into_iter().flat_map(|section| {
+                let whole = whole || section.title.is_some_and(named);
+                (section.items.into_iter())
+                    .filter(|s| s.control() != SettingControl::Action)
+                    .filter(move |s| whole || s.matches(query))
+            });
+            items.collect()
+        };
+        Section {
+            title: Some(page.title()),
+            items,
+        }
+    });
+    found.filter(|s| !s.items.is_empty()).collect()
 }

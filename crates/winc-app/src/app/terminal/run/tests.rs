@@ -26,6 +26,47 @@ fn arguments_are_quoted_for_the_shell() {
     assert_eq!(quote("$HOME", ShellKind::Wsl), "'$HOME'");
     assert_eq!(quote("it's", ShellKind::PowerShell), "'it''s'");
     assert_eq!(quote("a \"b\"", ShellKind::Cmd), "\"a \"\"b\"\"\"");
+    assert_eq!(quote(r"it's a\b", ShellKind::Fish), r"'it\'s a\\b'");
+    assert_eq!(quote(r#"it's "a\b""#, ShellKind::Nu), r#""it's \"a\\b\"""#);
+}
+
+/// 文件名、选区和输入中的特殊字符不能结束引号或改变参数的个数。
+#[test]
+fn hostile_arguments_stay_one_argument_in_each_shell() {
+    let powershell = |arg| quote(arg, ShellKind::PowerShell);
+    assert_eq!(powershell("notes’$(calc)’.md"), "'notes’’$(calc)’’.md'");
+    assert_eq!(powershell("‘$(calc)‛"), "'‘‘$(calc)‛‛'");
+    for word in ["a,--output=x.md", "@name", "--%", "-x"] {
+        assert_eq!(powershell(word), format!("'{word}'"));
+    }
+    let cmd = |arg| quote(arg, ShellKind::Cmd);
+    assert_eq!(cmd(r"C:\"), r#""C:\\""#);
+    assert_eq!(cmd(r"C:\out dir\"), r#""C:\out dir\\""#);
+    assert_eq!(cmd(r#"a\"b"#), r#""a\\""b""#);
+    assert_eq!(cmd(r"a\b"), r#""a\b""#);
+    for kind in [ShellKind::Posix, ShellKind::Wsl, ShellKind::Fish] {
+        assert_eq!(quote("=foo.txt", kind), "'=foo.txt'");
+    }
+    assert_eq!(quote(r"\'(id)#.md", ShellKind::Fish), r"'\\\'(id)#.md'");
+}
+
+/// WSL 中插件的命令行经环境变量交给 `/bin/sh`，登录 shell 只解释固定的一行。后台运行时命令行
+/// 守着标准输入，本机一端不在时结束。
+#[test]
+fn wsl_plugin_lines_reach_the_login_shell_only_through_the_environment() {
+    let hostile = RunConfig {
+        command: "tool".into(),
+        args: vec![r"\'(id)#.md".into()],
+        cwd: None,
+        env: vec![("A".into(), "1".into())],
+        ..config()
+    };
+    let root = Path::new(r"\\wsl.localhost\Ubuntu\home\me\project");
+    let (launch, _) = run_launch_mode(&hostile, root, None, true, Vec::new(), false, Some(&[]));
+    let args = texts(&launch.args);
+    let tool = format!("tool {}", quote(r"\'(id)#.md", ShellKind::Posix));
+    let line = format!("{}={}", plugin::RUN_LINE, plugin::watched_line(&tool));
+    assert_eq!(args[args.len() - 3..], [plugin::LOGIN_RUN, "A=1", &line]);
 }
 
 /// Unix 上由默认 shell 以交互方式执行命令行，相对目录基于打开的目录，环境变量覆盖继承的同名变量。
@@ -71,9 +112,10 @@ fn wsl_sets_variables_inside_the_distribution() {
             "--exec",
             "sh",
             "-c",
-            r#"exec "${SHELL:-/bin/sh}" -lic "$1""#,
+            r#"command=$1; shift; exec env -- "$@" "${SHELL:-/bin/sh}" -lic "$command""#,
             "sh",
-            "export RUST_LOG='debug info'; cargo run",
+            "cargo run",
+            "RUST_LOG=debug info",
         ]
     );
 }

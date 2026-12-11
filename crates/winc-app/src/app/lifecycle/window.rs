@@ -2,6 +2,8 @@
 
 use super::*;
 
+use winc_config::plugin::ButtonLocation;
+
 use crate::app::scroll::set_scroll_line;
 
 /// 预览滚动测量中每帧滚动的距离（逻辑像素）。
@@ -31,6 +33,9 @@ impl App {
     /// 处理光标离开窗口：清除悬停状态，并解除标签宽度的锁定。
     pub(crate) fn cursor_left(&mut self) {
         self.pointer.cursor_inside = false;
+        if self.settings.hover.take().is_some() {
+            self.request_redraw();
+        }
         self.dismiss_lsp_hover();
         self.overlays.tooltip.lsp_dismissed = false;
         if self.tabs.width_lock.take().is_some() || self.preview.markdown.drag.clear_hover() {
@@ -373,6 +378,9 @@ impl App {
     ///
     /// 窗口尺寸、面板宽度、标签或预览状态变化后调用；面板跟着焦点关闭也在这一步完成。
     pub(crate) fn relayout(&mut self) {
+        if self.snippet.is_some() {
+            self.sync_snippet();
+        }
         self.sync_editor_terminal_focus();
         self.track_recent_tabs();
         self.note_terminal_tab_position();
@@ -422,16 +430,6 @@ impl App {
             true => self.bars.find.row_heights(),
             false => (0.0, 0.0),
         };
-        // ⌘P 面板高度随结果数变化：至少一行（显示「正在整理文件…」「没有匹配」），最多
-        // `PICKER_MAX_ROWS` 行，且不能延伸到状态栏。
-        let picker_rows = if self.overlays.picker.open {
-            let room =
-                (h - status_height - TOP_BAR_END - BAR_HEIGHT - 2.0 * PICKER_PAD - 16.0).max(0.0);
-            let most = ((room / PICKER_ROW).floor() as usize).clamp(1, PICKER_MAX_ROWS);
-            self.overlays.picker.hits.len().clamp(1, most)
-        } else {
-            0
-        };
         let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
         self.layout = Layout::compute(
             w,
@@ -439,7 +437,6 @@ impl App {
             panel,
             shown,
             rows,
-            picker_rows,
             self.gutter_width(),
             status_height,
             self.left_controls_end(),
@@ -467,6 +464,28 @@ impl App {
         if let Some(top) = top.filter(|_| self.layout.search.h > 0.0) {
             self.layout.search.y += top;
         }
+        self.sync_plugin_selection();
+        self.sync_plugin_buttons();
+        if !self.showing_background_pane()
+            && !self
+                .visible_plugin_buttons(ButtonLocation::Toolbar)
+                .is_empty()
+        {
+            self.layout.reserve_plugin_toolbar();
+        }
+        // 快速打开面板至少显示一行，最多显示 `PICKER_MAX_ROWS` 行，且不能延伸到状态栏。
+        if self.overlays.picker.open {
+            let bar = self.layout.plugin_toolbar;
+            let top = if bar.y == TOP_BAR_END {
+                bar.bottom()
+            } else {
+                TOP_BAR_END
+            };
+            let room = (h - status_height - top - BAR_HEIGHT - 2.0 * PICKER_PAD - 16.0).max(0.0);
+            let most = ((room / PICKER_ROW).floor() as usize).clamp(1, PICKER_MAX_ROWS);
+            self.layout
+                .place_picker(self.overlays.picker.hits.len().clamp(1, most), top);
+        }
         self.place_editor_parts();
         // 依附于触发位置的浮层在终端、窗格都排好以后再放。
         self.place_places();
@@ -488,6 +507,8 @@ impl App {
         // 新建、重开的终端标签此时才有名字。
         self.sync_terminal_editor_titles();
         self.prepare_combined();
+        // 插件按钮已按当前标签排好，插件设置页「按钮与命令」一组随之更新。
+        self.refresh_plugin_shown();
     }
 
     /// 在编辑区里放置随当前标签变化的部分：标签栏右端的按钮、分栏预览、合并的两侧、缩略图。
@@ -496,6 +517,7 @@ impl App {
         self.place_preview_button();
         self.place_browser_button();
         self.place_run_button();
+        self.place_plugin_buttons();
         self.place_split();
         self.place_merge_panes();
         self.place_minimap();
@@ -894,6 +916,16 @@ impl App {
         let drawn = renderer.draw(|frame| view::draw(self, frame));
         self.end_scroll_frame(scrolled);
         drawn
+    }
+
+    /// 立即同步绘制一帧，不等待下一轮事件循环，画法与平常的一帧相同（见 `App::prepare_frame`）。
+    pub(in crate::app) fn paint_now(&mut self) {
+        self.prepare_frame();
+        if let Some(mut renderer) = self.frame.renderer.take() {
+            self.declare_base(&mut renderer);
+            self.draw_scrolled(&mut renderer);
+            self.frame.renderer = Some(renderer);
+        }
     }
 
     /// 绘制一帧并提交。

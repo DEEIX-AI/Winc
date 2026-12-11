@@ -26,6 +26,13 @@ pub const BADGE_COLORS: usize = 10;
 /// 记住的提交信息的条数上限，与输入框的输入历史相同。
 pub const MAX_COMMIT_MESSAGES: usize = 50;
 
+use plugin_inputs::{PluginProjectInputs, plugin_inputs_json, read_plugin_inputs};
+use plugin_updates::{PluginUpdates, plugin_updates_json, read_plugin_updates};
+use plugins::{
+    PluginApprovals, approved_plugins_json, plugin_sources_json, read_approved_plugins,
+    read_plugin_sources, read_plugin_trees,
+};
+
 impl State {
     /// 把提交过的信息 `message` 记为最新的一条：相同的旧条目移到最前，超过上限时丢掉最旧的。
     pub fn remember_commit_message(&mut self, message: &str) {
@@ -158,6 +165,18 @@ pub struct State {
     /// 每项为（所在的目录，原文）：项目设置（`.winc/config.json`）中的命令记在项目的 `.winc`
     /// 目录下，`latexmkrc` 记在它所在的目录下。同意只对这份原文有效，改写后重新询问。
     approved_commands: Vec<(PathBuf, String)>,
+    /// 用户批准的插件版本和权限：已安装的插件按标识保存，开发插件按目录保存。
+    approved_plugins: PluginApprovals,
+    /// 从 Git 安装的插件来源，按插件标识保存。
+    plugin_sources: BTreeMap<String, PluginSource>,
+    /// 从 Git 安装、位于仓库子目录的插件目录在已记录提交中的树对象号，按插件标识保存。
+    plugin_trees: BTreeMap<String, String>,
+    /// 从 Git 安装的插件的更新检查时间和结果。
+    plugin_updates: PluginUpdates,
+    /// 用户是否同意从 GitHub 加载社区插件列表。
+    pub community_plugins_allowed: bool,
+    /// 插件运行时输入的按项目记住值，最近使用的项目在前，最多 [`MAX_PLUGIN_INPUT_PROJECTS`] 项。
+    plugin_inputs: Vec<PluginProjectInputs>,
     /// 用户信任了配置的 Git 仓库（根目录）和当时配置的指纹，最近的在前，最多
     /// [`MAX_TOOL_CHOICES`] 项。
     ///
@@ -235,6 +254,8 @@ pub struct Session {
     pub project: Option<PathBuf>,
     /// 打开着的标签中用户设为只读的文件。
     pub readonly: Vec<PathBuf>,
+    /// 打开着的标签中固定的文件。
+    pub pinned: Vec<PathBuf>,
     /// 打开着的标签中用户选择了语言的文件，及所选语言的 id。
     pub languages: Vec<(PathBuf, String)>,
     /// 打开着的标签中用户经「通过编码重新打开」选择了编码的文件，及所选编码的名字。
@@ -413,6 +434,12 @@ impl State {
             .take(MAX_TOOL_CHOICES)
             .collect();
 
+        let approved_plugins = read_approved_plugins(root);
+        let plugin_sources = read_plugin_sources(root);
+        let plugin_trees = read_plugin_trees(root, &plugin_sources);
+        let plugin_updates = read_plugin_updates(root);
+        let plugin_inputs = read_plugin_inputs(root);
+
         // 指纹是 64 位，存成十六进制字符串：JSON 的数字按 f64 读，精度不够，装不下。
         let trusted_repos = root
             .get("trustedRepos")
@@ -450,6 +477,15 @@ impl State {
             badges,
             tool_choices,
             approved_commands,
+            approved_plugins,
+            plugin_sources,
+            plugin_trees,
+            plugin_updates,
+            community_plugins_allowed: root
+                .get("communityPluginsAllowed")
+                .and_then(Json::as_bool)
+                .unwrap_or(false),
+            plugin_inputs,
             trusted_repos,
             remote_keys,
             vim_marks,
@@ -801,6 +837,19 @@ impl State {
             });
             fields.push(("approvedCommands", Json::Array(commands.collect())));
         }
+        fields.extend(approved_plugins_json(&self.approved_plugins));
+        if let Some(sources) = plugin_sources_json(&self.plugin_sources, &self.plugin_trees) {
+            fields.push(("pluginSources", sources));
+        }
+        if let Some(updates) = plugin_updates_json(&self.plugin_updates) {
+            fields.push(("pluginUpdates", updates));
+        }
+        if self.community_plugins_allowed {
+            fields.push(("communityPluginsAllowed", Json::Bool(true)));
+        }
+        if let Some(inputs) = plugin_inputs_json(&self.plugin_inputs) {
+            fields.push(("pluginInputs", inputs));
+        }
         if !self.trusted_repos.is_empty() {
             let repos = self.trusted_repos.iter().map(|(folder, fingerprint)| {
                 Json::object(vec![
@@ -878,8 +927,12 @@ impl State {
     ///
     /// 首次进入最近列表的目录会被分配一个徽章颜色。
     pub fn remember(&mut self, folder: &Path) {
-        self.recent.retain(|p| p != folder);
-        self.recent.insert(0, folder.to_path_buf());
+        // 置顶的目录留在原处，其余的排在置顶的目录之后。
+        if !self.recent_pinned(folder) {
+            self.recent.retain(|p| p != folder);
+            self.recent
+                .insert(self.pinned_count(), folder.to_path_buf());
+        }
         self.recent.truncate(MAX_RECENT);
         self.prune_recent_details();
         self.assign_badges();
@@ -962,7 +1015,7 @@ impl State {
     /// 记录用户同意运行 `folder` 名下内容为 `command` 的那一项，取代它此前同意过的内容：
     /// 用于一个键只对应一项的情形（运行配置按名字各记一项）。
     pub fn approve_command_only(&mut self, folder: &Path, command: &str) {
-        self.approved_commands.retain(|(p, _)| p != folder);
+        self.approved_commands.retain(|(path, _)| path != folder);
         self.approve_command(folder, command);
     }
 
@@ -1329,6 +1382,9 @@ fn window_frame(json: &std::collections::BTreeMap<String, Json>) -> Option<Windo
 mod aux_layout;
 mod chosen;
 mod places;
+mod plugin_inputs;
+mod plugin_updates;
+mod plugins;
 mod recent;
 mod rename;
 mod repositories;
@@ -1338,6 +1394,9 @@ pub mod writer;
 pub use aux_layout::{AuxKind, AuxPanel, AuxSearch, AuxSession};
 pub use places::{FilePlace, MAX_PLACES};
 use places::{read_file_places, write_file_places};
+pub use plugin_inputs::MAX_PLUGIN_INPUT_PROJECTS;
+pub use plugin_updates::PluginUpdate;
+pub use plugins::{ApprovalKey, PluginSource};
 pub use repositories::SessionRepositories;
 use repositories::repositories_json;
 use session::read_session;

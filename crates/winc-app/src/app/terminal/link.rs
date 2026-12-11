@@ -11,8 +11,9 @@ use std::path::{Path, PathBuf};
 use super::App;
 use super::blocks::path_from_bytes;
 use super::locate::{locations, position, url_across};
-use super::tab::{TermTab, cells_text};
-use crate::app::NoticeKind;
+use super::tab::{TermTab, cells_text, col_at, logical_text};
+use crate::app::plugins::problems::char_column;
+use crate::app::{Focus, NoticeKind};
 use crate::system;
 use cpui_render::Rect;
 use winc_editor::goto::{self, TargetPos};
@@ -27,6 +28,12 @@ pub(crate) enum Target {
     File {
         path: PathBuf,
         line: Option<usize>,
+        col: Option<usize>,
+    },
+    /// 插件问题匹配器认出的文件位置。行号从 1 起，列号是行内从 1 起的 UTF-8 字节数。
+    Problem {
+        path: PathBuf,
+        line: usize,
         col: Option<usize>,
     },
 }
@@ -211,15 +218,35 @@ fn osc8_at(
     None
 }
 
+/// 终端输出里的路径 `text` 开头的 `~` 换成用户的主目录（提示符里常这样写）；远端的主目录这里
+/// 不知道，不换。
+fn expand_home(root: Option<&Path>, text: &str) -> Option<PathBuf> {
+    let rest = text.strip_prefix('~')?;
+    if !(rest.is_empty() || rest.starts_with(['/', '\\']))
+        || root.is_some_and(winc_backend::is_remote)
+    {
+        return None;
+    }
+    let home = crate::app::workspace::picker::home_dir()?;
+    Some(home.join(rest.trim_start_matches(['/', '\\'])))
+}
+
 /// 第 `line` 行第 `col` 格上的链接。
+///
+/// 不带分隔符和点的词（`src`、`Makefile`）只在 `held`（按住了打开链接的修饰键）时认：不按键时
+/// 鼠标停在任何一个词上都去查它是否存在，且提示会不停地冒出来。
 fn link_at(
     tab: &TermTab,
     line: u64,
     col: usize,
     root: Option<&Path>,
+    held: bool,
     exists: &dyn Fn(&Path, bool) -> bool,
 ) -> Option<(usize, usize, Target)> {
     let text = tab.line(line)?;
+    if let Some(link) = plugin_problem_at(tab, logical_text(text), col) {
+        return Some(link);
+    }
     if let Some(link) = osc8_at(tab, text, col, root) {
         return link;
     }
@@ -235,7 +262,14 @@ fn link_at(
     let found = locations(text, true)
         .into_iter()
         .find(|l| (l.start..l.end).contains(&col))?;
-    let path = in_project(root, PathBuf::from(&found.path))?;
+    let plain = !found.path.contains(['/', '\\', '.']);
+    if plain && !held {
+        return None;
+    }
+    let path = match expand_home(root, &found.path) {
+        Some(home) => home,
+        None => in_project(root, PathBuf::from(&found.path))?,
+    };
     let path = if path.is_absolute() {
         path
     } else {
@@ -265,6 +299,29 @@ fn link_at(
     ))
 }
 
+fn plugin_problem_at(tab: &TermTab, text: &str, col: usize) -> Option<(usize, usize, Target)> {
+    use crate::app::plugins::{problems::resolve_path, program_platform};
+
+    let run = tab.run.as_ref()?;
+    let patterns = &run.plugin.as_ref()?.command.problem_patterns;
+    let problem = patterns.iter().find_map(|pattern| pattern.captures(text))?;
+    let end = col_at(text, text.len());
+    if col >= end {
+        return None;
+    }
+    let cwd = run.working_directory();
+    let path = resolve_path(&cwd, program_platform(Some(&cwd)), problem.file)?;
+    Some((
+        0,
+        end,
+        Target::Problem {
+            path,
+            line: problem.line,
+            col: problem.column,
+        },
+    ))
+}
+
 impl App {
     /// 鼠标动了或者修饰键变了：鼠标在网格上时认鼠标下的链接；按住 ⌘（别的系统上是 Ctrl）时
     /// 它成为可以点开的链接。
@@ -283,7 +340,8 @@ impl App {
                 let tab = self.terminal.tab()?;
                 let exists = |path: &Path, numbered| self.terminal_target(path, numbered);
                 let root = root.as_deref();
-                let (start, end, target) = link_at(tab, point.line, point.col, root, &exists)?;
+                let (start, end, target) =
+                    link_at(tab, point.line, point.col, root, held, &exists)?;
                 Some(TermLink {
                     tab: tab.id,
                     line: point.line,
@@ -323,20 +381,19 @@ impl App {
         let top = origin + ((y - origin) / height).floor() * height;
         let left = self.terminal_grid().x + link.start as f32 * cell;
         let anchor = Rect::new(left, top, (link.end - link.start) as f32 * cell, height);
-        let text = match &link.target {
-            Target::Url(url) => url.clone(),
-            Target::File { path, line, col } => {
-                let relative = self.relative_path(path);
-                let mut text = relative.unwrap_or_else(|| path.display().to_string());
-                if let Some(line) = line {
-                    text += &format!(":{line}");
-                    if let Some(col) = col {
-                        text += &format!(":{col}");
-                    }
-                }
-                text
-            }
+        let (path, line, col) = match &link.target {
+            Target::Url(url) => return Some((anchor, url.clone())),
+            Target::File { path, line, col } => (path, *line, *col),
+            Target::Problem { path, line, col } => (path, Some(*line), *col),
         };
+        let relative = self.relative_path(path);
+        let mut text = relative.unwrap_or_else(|| path.display().to_string());
+        if let Some(line) = line {
+            text += &format!(":{line}");
+            if let Some(col) = col {
+                text += &format!(":{col}");
+            }
+        }
         Some((anchor, text))
     }
 
@@ -361,13 +418,27 @@ impl App {
                     );
                 }
             }
-            Target::File { path, .. } if reveal || self.is_folder(&path) => {
+            Target::File { path, .. } | Target::Problem { path, .. }
+                if reveal || self.is_folder(&path) =>
+            {
                 self.reveal_path(&path);
             }
             Target::File { path, line, col } => {
                 self.open_path(&path);
                 if let Some(line) = line {
                     self.jump_to(line - 1, col.unwrap_or(1) - 1, 0);
+                }
+            }
+            Target::Problem { path, line, col } => {
+                self.open_path(&path);
+                if self.editor.active().is_some() {
+                    self.set_focus(Focus::Editor);
+                    self.when_loaded(move |app| {
+                        let byte = col.unwrap_or(1) - 1;
+                        let col = (app.editor.active())
+                            .map_or(byte, |doc| char_column(doc.text(), line - 1, byte));
+                        app.go_to(line - 1, col, 0);
+                    });
                 }
             }
         }

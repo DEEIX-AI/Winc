@@ -3,6 +3,7 @@
 //! 列表只含前台窗格的标签页，按最近成为当前标签页的先后排列。从命令面板打开时没有按住的
 //! 修饰键，按回车切换。
 
+use winit::event::MouseButton;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::*;
@@ -51,6 +52,33 @@ impl App {
         recent.retain(|&other| other != id && editor.document(other).is_some());
         recent.insert(0, id);
         recent.truncate(RECENT_TABS);
+    }
+
+    /// 标签数超过 `editor.maxTabs` 时，关闭最久没有使用的标签，直到不超过上限。
+    ///
+    /// 当前的、固定的、有未保存修改的标签和没有文件的标签（终端、日志、差异）不关闭，因此
+    /// 这些标签多时仍可能超过上限。选择标签页或拖动标签期间不处理。
+    pub(in crate::app) fn enforce_tab_limit(&mut self) {
+        let limit = self.config.max_tabs.unwrap_or(0);
+        let tabs = self.editor.tabs();
+        if limit == 0 || tabs.len() <= limit || self.tab_switch.list.is_some() {
+            return;
+        }
+        if self.tabs.drag.is_some() {
+            return;
+        }
+        let active = self.editor.active().map(|d| d.id);
+        let recent = &self.tab_switch.recent;
+        // 越久没用排得越前；没有记录的最靠前，彼此保持标签栏中的顺序。
+        let rank = |id: &DocumentId| recent.iter().position(|r| r == id).unwrap_or(usize::MAX);
+        let mut closable: Vec<&winc_editor::Document> = tabs
+            .iter()
+            .filter(|d| d.path.is_some() && !d.is_pinned() && !d.is_dirty())
+            .filter(|d| Some(d.id) != active)
+            .collect();
+        closable.sort_by_key(|d| std::cmp::Reverse(rank(&d.id)));
+        let ids = closable.iter().take(tabs.len() - limit).map(|d| d.id);
+        self.close_tabs(ids.collect());
     }
 
     /// 打开标签页列表，或在已打开的列表中移动选中项；`forward` 为 `true` 时选向更早使用的。
@@ -161,14 +189,16 @@ impl App {
         })
     }
 
-    /// 列表打开时处理鼠标按下，返回是否已处理：点在某一行上切到该标签页，点在别处关闭列表。
-    pub(in crate::app) fn tab_switch_mouse_down(&mut self) -> bool {
+    /// 列表打开时处理鼠标按键 `button` 的按下，返回是否已处理：左键点在某一行上切到该标签页，
+    /// 其他键点在行上不起作用，点在别处关闭列表。
+    pub(in crate::app) fn tab_switch_mouse_down(&mut self, button: MouseButton) -> bool {
         if self.tab_switch.list.is_none() {
             return false;
         }
         let (x, y) = self.pointer.mouse;
         let hit = (self.hits.tab_switch.iter()).find(|(rect, _)| rect.contains(x, y));
         match hit.map(|&(_, row)| row) {
+            Some(_) if button != MouseButton::Left => {}
             Some(row) => {
                 if let Some(list) = &mut self.tab_switch.list {
                     list.selected = row;

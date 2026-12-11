@@ -20,10 +20,11 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     // 的字定宽，百分比变化时按钮不跟着伸缩。
     let confirm = (app.overlays.form_dialog.as_ref()).and_then(|dialog| match dialog.kind {
         FormKind::Connect => Some(app.form_plan(dialog).confirm.to_owned()),
-        FormKind::Clone(_) if dialog.running.is_some() => {
+        FormKind::Clone(_) | FormKind::PluginGit(_) if dialog.running.is_some() => {
             Some(t!("git-clone-progress", percent = 100))
         }
         FormKind::Clone(_) => Some(t!("git-clone-button").to_owned()),
+        FormKind::PluginGit(_) => Some(t!("settings-plugin-git-install-button").to_owned()),
         _ => None,
     });
     if let Some(text) = confirm {
@@ -127,11 +128,14 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         | FormKind::GoToRevision
         | FormKind::CompareRevision { .. }
         | FormKind::RenameGroup(_)
+        | FormKind::RenameFile(_)
         | FormKind::LogPath
         | FormKind::AddRepository => {
             return draw_question(app, frame, layout);
         }
-        FormKind::Clone(_) => return draw_clone(app, frame, layout),
+        FormKind::Clone(_) | FormKind::PluginGit(_) | FormKind::NewPlugin => {
+            return draw_clone(app, frame, layout);
+        }
         FormKind::Rebase(ref form) if form.message_only() => {
             return draw_reword(app, frame, layout);
         }
@@ -793,10 +797,32 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     };
     let (hover, focus, plan) = (dialog.hover, dialog.focus, app.form_plan(dialog));
     let (running, error) = (dialog.running.is_some(), dialog.error.clone());
+    let (title, placeholder, first) = match &dialog.kind {
+        FormKind::PluginGit(form) => (
+            if !form.update.is_empty() {
+                t!("settings-plugin-git-update-title")
+            } else {
+                t!("settings-plugin-git-title")
+            },
+            t!("settings-plugin-git-url-placeholder"),
+            t!("git-clone-url"),
+        ),
+        FormKind::NewPlugin => (
+            t!("settings-plugin-new-title"),
+            t!("settings-plugin-new-id-placeholder"),
+            t!("settings-plugin-new-id"),
+        ),
+        _ => (
+            t!("git-clone-title"),
+            t!("git-clone-url-placeholder"),
+            t!("git-clone-url"),
+        ),
+    };
+    let plugin_git = matches!(dialog.kind, FormKind::PluginGit(_));
+    let new_plugin = matches!(dialog.kind, FormKind::NewPlugin);
     let card = layout.card;
     frame.rounded(card, RADIUS_CARD, p.editor_bg);
     let header = layout.header;
-    let title = t!("git-clone-title");
     ui_text(
         frame,
         app,
@@ -811,7 +837,7 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     draw_button(frame, p, close, card, closing, false);
     icons::close(frame, center(close), 7.0, p.text_muted, close);
     let labels = [
-        t!("git-clone-url"),
+        first,
         t!("common-dialog-name"),
         t!("common-dialog-location"),
     ];
@@ -827,7 +853,6 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
             card,
         );
     }
-    let placeholder = t!("git-clone-url-placeholder");
     draw_field(
         app,
         frame,
@@ -836,8 +861,14 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         &plan,
         placeholder,
     );
-    let hint = app.clone_name_hint();
-    draw_field(app, frame, layout.second, DialogPart::Second, &plan, &hint);
+    if layout.second.w > 0.0 {
+        let hint = if new_plugin {
+            t!("settings-plugin-new-name-placeholder").to_owned()
+        } else {
+            app.clone_name_hint()
+        };
+        draw_field(app, frame, layout.second, DialogPart::Second, &plan, &hint);
+    }
     if let Some((rect, change)) = layout.location {
         draw_location(app, frame, layout, rect, change, &plan, false);
     }
@@ -851,14 +882,22 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         hover,
     );
     // 克隆中主按钮显示总进度：按比例铺强调色；进度还没开始（远端计数、压缩）时写「正在克隆…」。
-    match app.clone_progress().filter(|_| running) {
+    // 新建插件没有进度，生成期间主按钮置灰。
+    let progress = if new_plugin {
+        None
+    } else if plugin_git {
+        app.plugin_git_progress()
+    } else {
+        app.clone_progress()
+    };
+    match progress.filter(|_| running) {
         Some(percent) => {
             let text = t!("git-clone-progress", percent = percent);
             let fraction = f32::from(percent) / 100.0;
             draw_progress_button(app, frame, layout.confirm, &text, fraction);
         }
         None => {
-            let confirm = if running {
+            let confirm = if running && !new_plugin {
                 t!("git-clone-running")
             } else {
                 plan.confirm
@@ -888,7 +927,7 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
 }
 
 /// 沿 `rect` 绘制圆角半径为 `r` 的细线，用于表示键盘焦点。
-fn focus_outline(frame: &mut Frame<'_>, rect: Rect, r: f32, color: Color, clip: Rect) {
+pub(super) fn focus_outline(frame: &mut Frame<'_>, rect: Rect, r: f32, color: Color, clip: Rect) {
     let r = r.min(rect.w / 2.0).min(rect.h / 2.0);
     let (x0, y0, x1, y1) = (rect.x, rect.y, rect.right(), rect.bottom());
     let edges = [

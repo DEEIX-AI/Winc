@@ -34,6 +34,8 @@ pub(crate) enum Hit {
     Command(super::slash::Slash),
     /// 语言服务器候选。
     LanguageServer(crate::app::lsp::CompletionRow),
+    /// 片段制表位的可选文本。
+    SnippetChoice(String),
 }
 
 /// 补全的对象：链接地址，或 `/` 之后的命令名。
@@ -43,6 +45,8 @@ pub(crate) enum Kind {
     Command,
     /// 语言服务器补全。
     LanguageServer,
+    /// 片段制表位的选项。
+    SnippetChoice,
 }
 
 /// 补全地址的状态。
@@ -89,10 +93,18 @@ impl Suggest {
 impl App {
     /// 每帧绘制之前调用：光标在链接地址里输入时列出文件，离开地址时收起。
     pub(in crate::app) fn track_suggest(&mut self) {
+        if matches!(
+            self.preview.markdown.suggest.at,
+            Some((_, _, Kind::SnippetChoice))
+        ) {
+            return;
+        }
         let now = self.editor.active().map(|d| (d.id, d.revision));
         if let Some((id, _, Kind::LanguageServer)) = self.preview.markdown.suggest.at {
             if now.is_some_and(|(active, _)| active == id)
-                && self.editor.active().is_some_and(|doc| doc.lsp_attached())
+                && self.editor.active().is_some_and(|doc| {
+                    doc.lsp_attached() || self.snippets_for_language(doc.highlighter.language().id)
+                })
                 && self.focus == Focus::Editor
             {
                 return;
@@ -139,7 +151,7 @@ impl App {
         let refiltered = old.is_some_and(|(query, _)| *query != basis.0);
         let mut unread = None;
         let hits = match kind {
-            Kind::LanguageServer => return,
+            Kind::LanguageServer | Kind::SnippetChoice => return,
             Kind::Command => self.command_hits(&basis.0),
             Kind::Link(Target::Anchor) => self.heading_hits(&basis.0),
             Kind::Link(link) => match folder::split(&basis.0) {
@@ -394,6 +406,10 @@ impl App {
             return;
         };
         let hit = hit.clone();
+        if let Hit::SnippetChoice(text) = hit {
+            self.accept_snippet_choice(text);
+            return;
+        }
         if let Hit::LanguageServer(row) = hit {
             self.accept_lsp_completion(row.index);
             return;
@@ -436,7 +452,7 @@ impl App {
                 format!("{typed}{name}{}", if *folder { "/" } else { "" })
             }
             Hit::Heading(_, _, slug) => format!("#{slug}"),
-            Hit::Command(_) | Hit::LanguageServer(..) => return,
+            Hit::Command(_) | Hit::LanguageServer(..) | Hit::SnippetChoice(_) => return,
         };
         let open = matches!(hit, Hit::Entry(_, _, true));
         let caret = doc.selection.head.min(rope.len_chars());

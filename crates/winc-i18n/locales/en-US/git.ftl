@@ -5,6 +5,7 @@ git-unavailable-not-found = The configured Git program “{ $program }” was no
 git-unavailable-no-developer-tools = Command Line Developer Tools aren’t installed
 git-version-too-old = Git { $version } is too old; some operations need { $minimum } or later
 git-status-unreadable = Couldn’t read the output of git status
+git-remote-head-missing = The repository did not report a default branch
 git-status-truncated = Too many changed files in the repository; only the first { $count } are shown
 git-push-no-remote = This repository has no remote configured
 git-branch-no-upstream = “{ $name }” has no upstream branch
@@ -766,6 +767,7 @@ git-op-new-worktree = creating worktree “{ $name }”
 
 git-op-checkout-commit = checking out { $commit }
 git-op-cherry-pick = cherry-picking { $commit }
+git-op-cherry-pick-commits = cherry-picking { $count } commits
 git-op-revert = reverting { $commit }
 git-op-reset = resetting “{ $branch }” to { $commit }
 git-op-reset-hard = hard resetting “{ $branch }” to { $commit }

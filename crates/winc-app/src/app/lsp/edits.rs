@@ -59,6 +59,13 @@ impl App {
             .user_command(winc_editor::format::Task::Format, lang)
             .is_some()
             || self
+                .plugin_tool_at(
+                    winc_editor::format::Task::Format,
+                    lang,
+                    doc.path.as_deref().or(self.editor.root()),
+                )
+                .is_some()
+            || self
                 .project_format()
                 .is_some_and(|config| config.format_commands.contains_key(lang))
         {

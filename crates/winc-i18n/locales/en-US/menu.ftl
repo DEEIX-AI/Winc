@@ -284,7 +284,13 @@ menu-hex-go-to = Go to Offset…
 menu-clear-recent = Clear Recent…
 menu-remove-from-recent = Remove from Recent
 menu-recent-rename = Rename…
+menu-pin-tab = Pin Tab
+menu-unpin-tab = Unpin Tab
+menu-recent-pin = Pin to Top
+menu-recent-unpin = Unpin
 
+menu-customize-snippet = Customize Snippet
+menu-customize-snippet-project = Customize in Project
 ## Block handle menu
 
 menu-md-block-copy = Copy

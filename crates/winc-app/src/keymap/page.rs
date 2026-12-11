@@ -1,6 +1,17 @@
 //! 设置里「快捷键」一页的行：同一个命令的几个键合成一行，按名字和按键搜索。
 
+use std::sync::Arc;
+
 use super::*;
+
+/// 「快捷键」页中一行所属的对象。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RowId {
+    /// 内置命令。
+    Action(Action),
+    /// 当前窗口插件快捷键行列表中的第几行。
+    Plugin(usize),
+}
 
 /// 「快捷键」页的一行：一个命令在一个生效范围内的全部键。
 ///
@@ -8,12 +19,44 @@ use super::*;
 /// 相同时合并为一行。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
-    /// 命令。
-    pub action: Action,
+    /// 这一行所属的对象。
+    pub id: RowId,
     /// 这一行的生效范围。
     pub when: When,
     /// 该命令在此范围内的键的显示文字；没有键时为空。
     pub keys: Vec<String>,
+    /// 插件行的标题，内置命令的行为 `None`，标题随界面语言取自命令。
+    pub title: Option<Arc<str>>,
+}
+
+impl Row {
+    /// 返回这一行的标题。
+    pub fn title(&self) -> &str {
+        match (self.id, &self.title) {
+            (_, Some(title)) => title,
+            (RowId::Action(action), None) => action.title(),
+            (RowId::Plugin(_), None) => "",
+        }
+    }
+
+    /// 返回内置命令的行所属的命令。
+    pub fn action(&self) -> Option<Action> {
+        match self.id {
+            RowId::Action(action) => Some(action),
+            RowId::Plugin(_) => None,
+        }
+    }
+}
+
+/// 返回按键 `keys` 在 `os` 上的显示文字，两段组合键的两段之间用空格连接。
+pub fn keys_label((first, second): Keys, os: Os) -> String {
+    let binding = Binding {
+        action: Action::Settings,
+        first,
+        second,
+        when: When::Global,
+    };
+    binding.label(os)
 }
 
 /// 把 `os` 上的绑定表 `table` 按分组列出全部命令的快捷键，没有键的命令也列出。
@@ -33,9 +76,10 @@ pub(super) fn rows(table: &[Binding], os: Os) -> Vec<(Group, Vec<Row>)> {
                             }
                         }
                         None => mine.push(Row {
-                            action,
+                            id: RowId::Action(action),
                             when: b.when,
                             keys: vec![label],
+                            title: None,
                         }),
                     }
                 }
@@ -43,16 +87,18 @@ pub(super) fn rows(table: &[Binding], os: Os) -> Vec<(Group, Vec<Row>)> {
                 if mine.len() > 1 && mine.iter().all(|r| r.keys == mine[0].keys) {
                     let keys = mine[0].keys.clone();
                     mine = vec![Row {
-                        action,
+                        id: RowId::Action(action),
                         when: When::Global,
                         keys,
+                        title: None,
                     }];
                 }
                 if mine.is_empty() {
                     mine.push(Row {
-                        action,
+                        id: RowId::Action(action),
                         when: action.unbound_scope(),
                         keys: Vec::new(),
+                        title: None,
                     });
                 }
                 if mine.len() == 1 && group.implies_scope() {
@@ -84,8 +130,9 @@ pub fn row_matches(row: &Row, query: &str, os: Os, recorded: bool) -> bool {
         });
     }
     let lower = query.to_lowercase();
-    let names = [row.action.title(), row.action.english()];
-    let aliases = row.action.aliases().iter().copied();
+    let action = row.action();
+    let names = [row.title(), action.map_or("", Action::english)];
+    let aliases = action.map_or(&[][..], Action::aliases).iter().copied();
     if names
         .into_iter()
         .chain(aliases)

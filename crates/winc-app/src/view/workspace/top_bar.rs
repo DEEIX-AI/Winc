@@ -451,6 +451,12 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     draw_preview_button(app, frame);
     draw_browser_button(app, frame);
     draw_run_button(app, frame);
+    crate::view::plugin_buttons::draw_placed_buttons(
+        app,
+        frame,
+        winc_config::plugin::ButtonLocation::TabBar,
+        app.layout.top_bar,
+    );
     draw_terminal_return(app, frame);
 }
 
@@ -643,6 +649,14 @@ fn draw_tab(
     if doc.is_dirty() && !hovered {
         let dot = Rect::new(close.x + 5.0, close.y + 5.0, 6.0, 6.0);
         frame.rect_clipped(dot, 3.0, p.modified_dot, view);
+    } else if doc.is_pinned() {
+        // 固定的标签在关闭按钮的位置显示图钉，点击取消固定。
+        let on = app.pointer.hover == Hover::Tab(index, true);
+        if on {
+            frame.rect_clipped(close, close.h / 2.0, p.hover, view);
+        }
+        let color = if on { p.text_muted } else { p.text_dim };
+        icons::pin(frame, center(close), color, view);
     } else if hovered || active {
         draw_tab_close(
             frame,

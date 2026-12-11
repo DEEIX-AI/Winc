@@ -749,6 +749,8 @@ pub const BAR_HEIGHT: f32 = 36.0;
 pub const BUTTON: f32 = 28.0;
 /// 工具栏、查找条、列表行上的图标按钮。
 pub const BUTTON_SMALL: f32 = 24.0;
+/// 插件工具栏高度，按钮上下各留一个逻辑像素。
+pub const PLUGIN_TOOLBAR_HEIGHT: f32 = BUTTON_SMALL + BUTTON_GAP;
 /// 查找选项开关（Aa、ab、.*）和「过滤」按钮的宽度；图标有两个字符宽，因此比 `BUTTON_SMALL` 宽，
 /// 高度与 `BUTTON_SMALL` 相同。
 pub const TOGGLE_W: f32 = 26.0;
@@ -805,6 +807,9 @@ pub const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
 /// 取自调参：短于 [`TOOLTIP_DELAY`]，展开前的等待几乎不可察觉；长于鼠标横向移过指示条（宽约 34
 /// 逻辑像素）所需的时间，移过时列表不展开。
 pub const TOC_HOVER_DELAY: Duration = Duration::from_millis(200);
+
+/// 复制代码块后，代码块右上角「已复制」提示显示的时间。
+pub const COPIED_PILL: Duration = Duration::from_millis(1500);
 /// 悬停提示的最大宽度（逻辑像素，含内边距）。
 ///
 /// 较长的路径和说明在此宽度内折行，提示保持易读的行长，也不会横跨整个窗口；窗口更窄时以窗口

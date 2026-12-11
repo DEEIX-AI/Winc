@@ -106,6 +106,12 @@ impl App {
         {
             return;
         }
+        // 只看 Markdown 预览时，开关直接锁定或恢复预览里的编辑。
+        if item == StatusItem::ReadOnly
+            && self.editor.active().is_some_and(|d| d.preview_lockable())
+        {
+            return self.toggle_read_only();
+        }
         let Some(&(rect, _)) = self.hits.status.iter().find(|&&(_, i)| i == item) else {
             return;
         };
@@ -174,10 +180,12 @@ impl App {
                 }
             }
             MenuCommand::UseLanguage(i) => {
-                if let Some(&language) = winc_syntax::languages().get(i) {
+                if let Some(&language) = self.editor.languages().get(i) {
                     self.use_language(language);
                     self.update_state(move |state| state.remember_language(language.id));
-                    self.set_extension_language(Some(language));
+                    if winc_syntax::by_id(language.id).is_some() {
+                        self.set_extension_language(Some(language));
+                    }
                 }
             }
             MenuCommand::UsePlainText => {
@@ -187,16 +195,9 @@ impl App {
             MenuCommand::DetectLanguage => {
                 // 先取消扩展名所用的语言，再按文件名识别。
                 self.set_extension_language(None);
-                let name = self
-                    .editor
-                    .active()
-                    .and_then(|d| d.path.as_deref()?.file_name());
-                if let Some(name) = name.and_then(|n| n.to_str()).map(str::to_owned) {
-                    self.use_language(winc_syntax::detect(&name));
-                    // 回到按文件名识别（含首行的 `#!`），现场与备份不再记下语言。
-                    if let Some(doc) = self.editor.active_mut() {
-                        doc.set_language(&name);
-                    }
+                if self.editor.redetect_active_language() {
+                    self.relayout();
+                    self.request_redraw();
                 }
             }
             _ => {}
@@ -359,9 +360,7 @@ impl App {
         if leaves {
             self.set_preview_mode(PreviewMode::Source);
         }
-        if let Some(doc) = self.editor.active_mut() {
-            doc.choose_language(language);
-        }
+        self.editor.choose_active_language(language);
         self.relayout();
         self.request_redraw();
     }
@@ -374,10 +373,10 @@ impl App {
         let name = (self.editor.active())
             .and_then(|doc| winc_editor::file_name(doc.path.as_deref()?))
             .map(String::from);
-        let Some((name, extension)) = name.and_then(|name| {
-            let extension = winc_syntax::unrecognized_extension(&name)?;
-            Some((name, extension))
-        }) else {
+        let Some(extension) = name
+            .as_deref()
+            .and_then(winc_syntax::unrecognized_extension)
+        else {
             return;
         };
         let languages = &mut self.config.extension_languages;
@@ -394,9 +393,7 @@ impl App {
             self.extension_languages_changed();
             self.save_config();
         }
-        if let Some(doc) = self.editor.active_mut() {
-            doc.set_language(&name);
-        }
+        self.editor.redetect_active_language();
     }
 
     /// 按配置 `editor.extensionLanguages` 重新识别语言：没有手动选过语言、扩展名内置规则认不出的
@@ -412,6 +409,12 @@ impl App {
                 && winc_syntax::unrecognized_extension(&name).is_some()
             {
                 doc.set_language(&name);
+            }
+        }
+        if self.plugins_enabled() {
+            let ids: Vec<_> = self.editor.documents.iter().map(|doc| doc.id).collect();
+            for id in ids {
+                self.editor.refresh_file_association(id);
             }
         }
         self.relayout();

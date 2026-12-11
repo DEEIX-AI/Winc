@@ -160,7 +160,7 @@ impl Shell {
         if !root.is_absolute() || winc_backend::is_remote(root) {
             return Err(Error::new(ErrorKind::InvalidInput, t!("lsp-unavailable")));
         }
-        let resolved = self.resolve_lsp(language, root, configured, failed)?;
+        let resolved = self.resolve_lsp(language, root, configured, failed, false)?;
         let mut command = self.command(&resolved.program);
         command.args(resolved.args);
         Ok(command)
@@ -177,7 +177,7 @@ impl Shell {
         if place != LspPlace::Local {
             return place::check_at(&place, root, language, configured);
         }
-        let resolved = match self.resolve_lsp(language, root, configured, &[]) {
+        let resolved = match self.resolve_lsp(language, root, configured, &[], false) {
             Ok(resolved) => resolved,
             Err(error) => {
                 return LspCheck::failed(language, configured, &error);
@@ -204,14 +204,21 @@ impl Shell {
         root: &Path,
         configured: Option<&str>,
         failed: &[PathBuf],
+        plugin: bool,
     ) -> std::io::Result<Resolved> {
         let Some(configured) = configured else {
             return self.resolve_auto(language, root, failed);
         };
-        let (name, args) = split_command(configured, &LspPlace::Local, local_home().as_deref())?;
+        let (mut name, args) =
+            split_command(configured, &LspPlace::Local, local_home().as_deref())?;
+        if plugin && cfg!(windows) {
+            name = winc_config::plugin::windows_program(&name).into_owned();
+        }
         let path = Path::new(&name);
         let program = if names_a_path(&name, cfg!(windows)) {
             (!winc_backend::is_remote(path) && is_executable(path)).then(|| path.to_owned())
+        } else if plugin && cfg!(windows) {
+            self.find_exact(&name)
         } else {
             self.find(&name)
         };

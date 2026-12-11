@@ -26,6 +26,7 @@ mod repo_list;
 mod repository;
 pub(super) mod rewrite;
 mod stepping;
+mod tree_marks;
 mod web;
 pub(crate) mod worktree;
 
@@ -79,7 +80,11 @@ impl SharedGit {
     /// 返回共用的 `git`，尚未找到时就地查找并写入；两个任务同时找到时保留先写入的结果。
     ///
     /// 第一次查找需要等待读取用户 shell 的环境，因此只在后台线程上调用。
-    fn resolve(&self, shell: &Shell, program: Option<&str>) -> Result<Git, Unavailable> {
+    pub(in crate::app) fn resolve(
+        &self,
+        shell: &Shell,
+        program: Option<&str>,
+    ) -> Result<Git, Unavailable> {
         if let Some(git) = self.get() {
             return Ok(git);
         }
@@ -338,6 +343,8 @@ pub(crate) struct GitState {
     pub generation: u64,
     /// 文件树使用的各路径状态（[`Status::decorations`]）。
     pub decorations: HashMap<PathBuf, Change>,
+    /// 其他仓库的各路径状态，见 [`GitState::change_of`]。
+    other_marks: tree_marks::OtherMarks,
     /// 被忽略且未跟踪的文件和目录（[`Status::ignored`]）。
     ///
     /// 文件树以淡色绘制这些路径，其下的变化不触发状态刷新。
@@ -467,6 +474,7 @@ impl Default for GitState {
             missing: false,
             generation: 0,
             decorations: HashMap::new(),
+            other_marks: tree_marks::OtherMarks::default(),
             ignored_paths: HashSet::new(),
             running: None,
             recheck_due: None,
@@ -519,11 +527,6 @@ impl GitState {
     pub(crate) fn summaries_version(&self) -> u64 {
         self.summaries_version
             .load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    /// 返回文件树中 `path` 显示的状态。
-    pub fn change_of(&self, path: &Path) -> Option<Change> {
-        self.decorations.get(path).copied()
     }
 
     /// `path` 是否被 Git 忽略：`path` 本身或任一上级目录位于最近一次状态的忽略列表中。
@@ -1003,6 +1006,7 @@ impl App {
         let Some(root) = self.git.root.as_deref() else {
             return;
         };
+        let other = self.git.touches_other_repository(paths, root);
         if rescan || git {
             self.git_refresh();
         } else if paths
@@ -1010,6 +1014,10 @@ impl App {
             .any(|p| p.starts_with(root) && !self.git.is_ignored(p))
         {
             self.git_refresh_status();
+        }
+        // 其他仓库里的文件变了：重新读取它们的状态，文件树里的标记随之更新。
+        if other {
+            self.git_read_summaries();
         }
     }
 

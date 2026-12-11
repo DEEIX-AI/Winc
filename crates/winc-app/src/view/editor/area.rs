@@ -752,11 +752,11 @@ impl Screen<'_> {
         }
     }
 
-    /// 绘制长行参考线（`editor.rulers`）：第 N 列之后的竖线，位于文字的下层，颜色同光标所在
-    /// 代码块的缩进参考线。
+    /// 绘制长行参考线（`editor.rulers`，没有设置时取语言的编辑器默认值）：第 N 列之后的竖线，
+    /// 位于文字的下层，颜色同光标所在代码块的缩进参考线。
     fn draw_rulers(&self, frame: &mut Frame<'_>) {
         let color = self.app.palette.indent_guide_active;
-        for &column in &self.app.config.editor_rulers {
+        for &column in crate::app::rulers(&self.app.config, self.doc) {
             let x = (self.origin_x + column as f32 * self.cell).round();
             let line = Rect::new(x, self.text_rect.y, 1.0, self.text_rect.h);
             frame.rect_clipped(line, 0.0, color, self.text_rect);

@@ -14,6 +14,7 @@ mod hover;
 mod input;
 mod lifecycle;
 pub(crate) mod lsp;
+pub(crate) mod plugins;
 pub(crate) mod preview;
 mod release_notes;
 pub(crate) mod remote;
@@ -77,6 +78,7 @@ pub(crate) use lifecycle::title_bar::resize_cursor;
 pub use lifecycle::title_bar::{WindowControl, WindowControls};
 pub(crate) use lifecycle::wallpaper::Layer as WallpaperLayer;
 use lifecycle::window::frame_interval;
+pub(crate) use plugins::rulers;
 pub(crate) use scroll::ScrollTarget;
 pub(crate) use settings::about::UpdateAction;
 pub(crate) use settings::shortcuts::KeyEdit;
@@ -219,6 +221,50 @@ pub enum UserEvent {
     WindowControlsChanged(WindowControls),
     /// 后台读取主题目录的开始时刻、主题列表和读取中遇到的问题。
     ThemesLoaded(Instant, Box<(Themes, Vec<String>)>),
+    /// 后台已读取本机插件目录。
+    PluginsLoaded(Instant, Arc<plugins::PluginCatalog>),
+    /// 本机插件目录需要重新读取。
+    RefreshPlugins,
+    /// 后台插件命令已结束。
+    PluginCommandFinished(Box<plugins::background::PluginCommandFinished>),
+    /// 后台插件命令运行途中有了待写入输出记录的行。
+    PluginCommandOutput,
+    /// 凭据线程已完成插件机密设置的读写。
+    PluginSecrets(Box<plugins::secrets::SecretsDone>),
+    /// 项目根目录的名称表已读出。
+    PluginRootEntries(Box<plugins::RootEntries>),
+    /// 大文件的主选区已读出。
+    PluginLargeSelection(plugins::LargeSelection),
+    /// 插件按钮的图标已栅格化。
+    PluginIcons(plugins::IconResult),
+    /// 后台已读取当前项目中的插件设置。
+    ProjectPlugins(Box<plugins::ProjectPlugins>),
+    /// 后台已读出用户或项目的片段文件。
+    SnippetFiles(Box<plugins::SnippetFiles>),
+    /// 窗口中的插件词法状态已改变。
+    PluginSyntaxChanged,
+    /// 用户已确认插件的权限。
+    PluginApproved(Box<plugins::PluginApproval>),
+    /// 后台已检查选中的安装来源。
+    PluginPrepared(Box<Result<plugins::PluginFound, String>>),
+    /// 用户已确认替换已安装的插件。
+    PluginReplace(Box<plugins::InstallPlugin>),
+    /// 用户已确认移除插件。
+    PluginRemove(PathBuf),
+    /// 后台已完成插件目录中的操作。
+    PluginOperation(Box<Result<plugins::PluginOperation, String>>),
+    /// 后台已完成插件 Git 仓库克隆和校验。
+    PluginGitFinished(u64, Box<plugins::PluginGitOutcome>),
+    /// 用户已同意向 GitHub 请求社区插件列表。
+    CommunityPluginsAllowed,
+    /// 后台已完成社区插件列表的获取和解析。
+    CommunityPluginsLoaded(u64, Box<plugins::CommunityOutcome>),
+    /// 后台已完成从 Git 安装的插件的更新检查。
+    PluginUpdatesChecked(Box<plugins::PluginUpdateReport>),
+    /// 「全部更新」中的一个插件已结束，开始下一个。
+    PluginUpdateNext,
+    /// 社区插件仓库的说明已取回，或要在阅读标签中显示插件的更新日志。
+    PluginDoc(Box<plugins::PluginDocEvent>),
     /// 已读取导入主题的扩展清单或配色文件。
     ThemeImportReady,
     /// 右键菜单中选中一项，参数是 `AppKit` 菜单项的编号（`tag`）。
@@ -280,6 +326,14 @@ pub enum UserEvent {
     FocusFolder(PathBuf),
     /// 保存磁盘上已被修改的文档时，提示框上选择了是否覆盖。
     Overwrite(DocumentId, OverwriteChoice),
+    /// 插件命令准备保存时，用户已回应覆盖提示。
+    PluginCommandOverwrite(DocumentId, OverwriteChoice),
+    /// 用户已回答插件命令的运行确认，参数为是否运行。
+    PluginCommandConfirmed(bool),
+    /// 已在后台查找插件命令引用的最近目录。
+    PluginNearest(Box<plugins::nearest::NearestFound>),
+    /// 已在后台查找插件需要的程序。
+    PluginRequires(Box<plugins::requires::RequiresFound>),
     /// 用户确认放弃未保存的修改，按指定编码重新打开文档。
     ReopenEncoding(DocumentId, winc_editor::Encoding),
     /// 用户确认放弃未保存的修改，改按十六进制查看文档。
@@ -502,6 +556,8 @@ pub enum Focus {
     Settings,
     /// 设置中「快捷键」页的搜索框。
     KeySearch,
+    /// 设置中「插件」页的筛选框。
+    PluginSearch,
     /// 设置浮层分类栏顶部的搜索框。
     SettingsSearch,
     /// 侧栏提交视图的提交信息输入框。
@@ -518,6 +574,8 @@ pub enum Focus {
     GitPanel,
     /// 功能对话框（新建工作树）里的输入框。
     Dialog,
+    /// 插件运行时输入对话框。
+    PluginInput,
 }
 
 impl Focus {
@@ -808,6 +866,7 @@ pub struct App {
     // 编辑器、配置和历史
     /// 打开的文档、工作区、光标和选区。
     pub editor: Editor,
+    pub(crate) snippet: Option<Box<editor::snippet::Session>>,
     /// 本窗口的语言服务器和文档同步状态。
     pub(crate) lsp: lsp::Manager,
     /// 终端面板（终端模块）。
@@ -818,6 +877,11 @@ pub struct App {
     pub(crate) remote_projects: workspace::exclude::RemoteProjects,
     /// 当前生效的配置。
     pub config: Config,
+    /// 本窗口的插件状态，模块关闭时为空。
+    pub(crate) plugins: Option<Box<plugins::Plugins>>,
+    pub(crate) plugin_command_runs: plugins::save_commands::SaveCommands,
+    /// 插件机密设置是否已保存的缓存。
+    pub(crate) plugin_secrets: plugins::secrets::SecretCache,
     /// 配置与状态文件的写回：文件的路径、配置文件当前的内容和配置的版本号。
     pub(crate) store: settings::Store,
     /// 配置中的主题选择；`Auto` 时跟随系统外观。
@@ -1197,6 +1261,7 @@ impl App {
         self.pointer.drag = Drag::None;
         self.pointer.close_pressed = None;
         self.pointer.control_pressed = None;
+        self.pointer.settings_plugin_pressed = None;
         self.pointer.expand_tab = None;
         self.end_pane_hold_after_press();
     }

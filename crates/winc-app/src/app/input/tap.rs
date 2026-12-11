@@ -6,7 +6,7 @@ use winit::event::ElementState;
 use winit::keyboard::{Key, NamedKey};
 
 use super::*;
-use crate::keymap::{Action, KeyCode, Lookup, Mods, Stroke};
+use crate::keymap::{KeyCode, Lookup, Mods, RowId, Stroke};
 
 /// 连按两下修饰键的最长间隔，取常见的系统双击间隔。
 const DOUBLE_TAP: Duration = Duration::from_millis(500);
@@ -17,7 +17,7 @@ pub(crate) struct Taps {
     /// 正按着、此后还没有按过别的键的修饰键。
     down: Option<Mods>,
     /// 上一次单按的修饰键、松开的时刻及当时正在录入快捷键的命令。
-    last: Option<(Mods, Instant, Option<Action>)>,
+    last: Option<(Mods, Instant, Option<RowId>)>,
 }
 
 impl App {
@@ -50,10 +50,10 @@ impl App {
 
     /// 单按了一次修饰键 `bit`：同一处连按两次且间隔不超过 [`DOUBLE_TAP`] 时才构成快捷键。
     fn tap(&mut self, bit: Mods) {
-        let editing = self.settings.key_edit.as_ref().map(|edit| edit.action);
+        let editing = self.settings.key_edit.as_ref().map(|edit| edit.row);
         if self.overlays.alert.is_some()
             || self.overlays.context_menu.is_some()
-            || self.overlays.form_dialog.is_some()
+            || self.overlays.has_dialog()
             || (self.settings.open && editing.is_none())
         {
             self.taps.last = None;

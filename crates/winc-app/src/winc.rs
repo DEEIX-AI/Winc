@@ -5,6 +5,8 @@
 //! 送回的按发出它的窗口（[`WindowKey`]），属于整个应用的事件交给当前窗口。每处理完一个事件，
 //! 本层统一办理跨窗口的事情：新建窗口、切到前台（[`Request`]）、同步设置、去掉关掉的窗口。
 
+mod plugin_runs;
+mod plugin_watch;
 mod quit;
 mod theme_watch;
 
@@ -212,6 +214,8 @@ pub struct Shared {
     pub(crate) lsp_asked: RefCell<std::collections::HashSet<String>>,
     /// 各窗口共用的语言服务器进程：每个根目录和命令只启动一个进程。
     pub(crate) lsp: Rc<RefCell<crate::app::lsp::Hub>>,
+    /// 各窗口共用的保存后命令运行记录。
+    pub(crate) plugin_save_runs: RefCell<crate::app::plugins::save_commands::SaveRuns>,
     /// 各窗口打开的目录；每处理完一个事件刷新一次。
     roots: RefCell<Vec<(WindowKey, PathBuf)>>,
     /// 各窗口加入工作区的附加目录；与 `roots` 一同刷新。
@@ -416,6 +420,8 @@ pub struct Winc {
     theme_watcher: Option<theme_watch::ThemeWatcher>,
     /// 上一次读取主题目录时的问题，内容不变时不重复提示。
     theme_problems: Vec<String>,
+    plugin_watcher: Option<plugin_watch::PluginWatch>,
+    plugin_catalog: Option<Arc<crate::app::plugins::PluginCatalog>>,
     /// 正在进行的退出：当前在问的窗口和还没问的窗口；没有在退出时为 `None`。
     quitting: Option<Quitting>,
     /// 现场已经记下、窗口已经隐藏，进程只在等语言服务器退出（见 [`Winc::leave_screen`]）。
@@ -425,6 +431,8 @@ pub struct Winc {
     launches: Option<(Listener, Option<AppLock>)>,
     /// 文件树中拖动的各项此刻经过的其他窗口（见 [`Request::DragOver`]）；没有时为 `None`。
     dragged_over: Option<WindowKey>,
+    /// 运行期间上一次记入状态文件的各窗口的目录，当前窗口的在最前（见 [`Winc::record_windows`]）。
+    recorded_windows: Vec<PathBuf>,
 }
 
 impl Winc {
@@ -446,10 +454,13 @@ impl Winc {
             template,
             theme_watcher: None,
             theme_problems: Vec::new(),
+            plugin_watcher: None,
+            plugin_catalog: None,
             quitting: None,
             left_screen: false,
             launches: None,
             dragged_over: None,
+            recorded_windows: Vec::new(),
         }
     }
 
@@ -528,6 +539,11 @@ impl Winc {
 
     /// 加入编号为 `key` 的窗口，接上共用的状态；第一个窗口同时是当前窗口。
     pub fn add(&mut self, key: WindowKey, mut app: App) {
+        if app.plugins_enabled()
+            && let Some(catalog) = &self.plugin_catalog
+        {
+            app.receive_plugins(Some(Arc::clone(catalog)));
+        }
         app.link.key = Some(key);
         app.link.shared = Rc::clone(&self.shared);
         app.ask_on_quit = Arc::clone(&self.shared.ask_on_quit);
@@ -586,7 +602,8 @@ impl Winc {
     }
 
     /// 处理完一个事件后的收尾：同步设置、移除已关闭的窗口、`--wait` 等待结束时开始退出、推进
-    /// 退出流程，最后刷新共用的状态。
+    /// 退出流程，最后刷新共用的状态。没有要本层做的事时记下开着的窗口（见
+    /// [`Self::record_windows`]）。
     ///
     /// 返回窗口要本层做的事，和是否该结束事件循环。
     fn settle(&mut self) -> (Vec<Request>, bool) {
@@ -642,6 +659,10 @@ impl Winc {
             _ => true,
         });
         requests.extend(dropped.map(|key| Request::Focus(key, None)));
+        // 启动时恢复的窗口经请求建立：请求都做完后再记，不会只记下一部分窗口。
+        if requests.is_empty() && !exit {
+            self.record_windows();
+        }
         (requests, exit)
     }
 
@@ -697,6 +718,7 @@ impl Winc {
             }
             slot.config_rev = slot.app.store.config_rev;
         }
+        self.sync_plugin_watch();
     }
 
     /// 关掉（隐藏）的窗口在还有别的窗口时去掉：macOS 上只有最后一个窗口关掉时留着，点程序坞
@@ -1221,6 +1243,7 @@ impl ApplicationHandler<Envelope> for Winc {
         for slot in &mut self.windows {
             slot.app.resumed(event_loop);
         }
+        self.sync_plugin_watch();
         self.after_event(event_loop);
     }
 
@@ -1259,6 +1282,11 @@ impl ApplicationHandler<Envelope> for Winc {
             }
             // 语言服务器由各窗口共用：取出事件后在收尾时交给各窗口。
             UserEvent::Lsp(wake) => self.shared.lsp.borrow_mut().drain(Some(wake)),
+            UserEvent::PluginCommandFinished(done) => {
+                self.plugin_command_finished(event_loop, envelope.to, done);
+            }
+            UserEvent::PluginsLoaded(started, catalog) => self.apply_plugins(started, catalog),
+            UserEvent::RefreshPlugins => self.refresh_plugin_watch(),
             UserEvent::ThemesLoaded(started, loaded) => {
                 let (themes, problems) = *loaded;
                 self.apply_theme_reload(started, themes, problems);

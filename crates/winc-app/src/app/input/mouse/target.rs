@@ -143,6 +143,7 @@ impl App {
         let l = &self.layout;
         let mut controls = vec![self.tabs.new_tab];
         controls.extend(self.tabs.list);
+        controls.extend(self.plugin_button_rects(TabBar).iter().map(|&(r, _)| r));
         controls.extend(
             self.hits
                 .tabs
@@ -168,7 +169,7 @@ impl App {
     fn touch_intercepted(&self) -> bool {
         self.overlays.alert.is_some()
             || self.popup().is_some()
-            || self.overlays.form_dialog.is_some()
+            || self.overlays.has_dialog()
             || self.overlays.picker.open
             || self.panels.name_input.is_some()
     }
@@ -303,6 +304,7 @@ impl App {
             Target::Preview(mode) => Hover::Preview(mode),
             Target::Browser => Hover::Browser,
             Target::RunFile => Hover::RunFile,
+            Target::PluginButton(bar, index) => Hover::PluginButton(bar, index),
             Target::MarkdownLink(link) => Hover::MarkdownLink(link),
             Target::Suggest(row) => Hover::Suggest(row),
             Target::SelectionTool(tool) => Hover::SelectionTool(tool),
@@ -400,7 +402,7 @@ impl App {
             return true;
         }
         !self.settings.open
-            && self.overlays.form_dialog.is_none()
+            && !self.overlays.has_dialog()
             && matches!(self.target_at(x, y), Target::CombinedBody | Target::Diff(_))
     }
 
@@ -585,6 +587,9 @@ impl App {
         }
         if l.sidebar_button.contains(x, y) {
             return Target::SidebarButton;
+        }
+        if let Some((bar, index)) = self.plugin_button_at(x, y) {
+            return Target::PluginButton(bar, index);
         }
         if self.tabs.new_tab.contains(x, y) {
             return Target::NewTab;
@@ -1078,8 +1083,7 @@ impl App {
     /// 文字滚动）而鼠标未动时，原悬停目标可能已不存在或已换成其他部件；不重新判断时，下次打开
     /// 面板会高亮上次的行。判断依据刚绘制完的一帧记录的各矩形；悬停变化时再绘制一帧后即稳定。
     pub(in crate::app) fn refresh_hover(&mut self) {
-        if !self.pointer.cursor_inside || self.settings.open || self.overlays.form_dialog.is_some()
-        {
+        if !self.pointer.cursor_inside || self.settings.open || self.overlays.has_dialog() {
             return;
         }
         let (x, y) = self.pointer.mouse;
@@ -1120,7 +1124,7 @@ impl App {
 }
 
 /// 窗口中某一点上最上层的可交互目标，见 [`App::target_at`]。
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Target {
     /// 在文件中查找的对话框中的部位。
     SearchDialog(crate::app::workspace::search_dialog::DialogPart),
@@ -1172,6 +1176,7 @@ pub(super) enum Target {
     Browser,
     /// 标签栏右端「运行当前文件」。
     RunFile,
+    PluginButton(winc_config::plugin::ButtonLocation, usize),
     /// Markdown 预览中的链接，参数为其在本帧 `links` 中的下标。
     MarkdownLink(usize),
     /// 链接地址补全列表的一行，参数为行号。

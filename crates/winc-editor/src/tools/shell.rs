@@ -17,7 +17,10 @@ pub use lsp::{
     LspCheck, LspPlace, VersionCheck, lsp_local_path, lsp_native_path, lsp_path, lsp_uri,
     validate_lsp_command,
 };
-pub use process::Cancel;
+pub use process::{
+    BackgroundExit, BackgroundOutput, Cancel, Feed, Kept, LISTING_LIMIT, PLUGIN_TEXT_LIMIT,
+    capture_background, capture_listing,
+};
 
 use std::ffi::{OsStr, OsString};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -113,6 +116,12 @@ impl Shell {
         found
     }
 
+    /// 仅按给出的完整文件名查找 Windows 插件程序。
+    pub(crate) fn find_exact(&self, name: &str) -> Option<PathBuf> {
+        let path = path_value(self.vars(), true)?;
+        exact_in_dirs(name, std::env::split_paths(path), is_executable)
+    }
+
     /// 按 `PATH` 的清单找程序 `name`，不等待：尚未取到环境时返回 `None`。
     ///
     /// 清单已排除不存在的文件，只检查各目录中同名的文件是否可执行，耗时与 `PATH` 的目录数
@@ -183,6 +192,16 @@ fn find_in_path(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
         .filter(|dir| dir.is_absolute())
         .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
         .find(|candidate| is_executable(candidate))
+}
+
+fn exact_in_dirs(
+    name: &str,
+    dirs: impl Iterator<Item = PathBuf>,
+    exists: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    dirs.filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(name))
+        .find(|candidate| exists(candidate))
 }
 
 /// `PATH` 中各个绝对路径的目录及其文件名的散列（升序），按 `PATH` 的顺序排列，重复的目录只保留

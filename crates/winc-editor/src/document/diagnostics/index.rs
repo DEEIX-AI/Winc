@@ -70,10 +70,17 @@ impl Diagnostics {
         true
     }
 
-    /// 丢弃起点在字符范围 `span` 内的诊断，返回是否有变化。没有这样的诊断时不重建索引。
-    pub fn remove_starting_in(&mut self, span: Range<usize>) -> bool {
-        let found = (self.intersect(span.start, span.end, false))
-            .any(|(range, _)| span.contains(&range.start));
+    /// 丢弃起点在字符范围 `span` 内、来源满足 `dropped` 的诊断，返回是否有变化。没有这样的诊断
+    /// 时不重建索引。
+    pub fn remove_starting_in(
+        &mut self,
+        span: Range<usize>,
+        dropped: impl Fn(u64) -> bool,
+    ) -> bool {
+        let gone =
+            |range: &Range<usize>, source: u64| span.contains(&range.start) && dropped(source);
+        let found = (self.intersect_sources(span.start, span.end, false))
+            .any(|(range, _, source)| gone(&range, source));
         if !found {
             return false;
         }
@@ -85,7 +92,7 @@ impl Diagnostics {
         } = std::mem::take(self);
         let kept = (items.into_iter().enumerate())
             .map(|(index, (item, rank, from))| (starts.at(index)..ends.at(rank), item, from))
-            .filter(|(range, ..)| !span.contains(&range.start));
+            .filter(|(range, _, from)| !gone(range, *from));
         *self = Self::new(kept);
         true
     }
@@ -113,6 +120,16 @@ impl Diagnostics {
         end: usize,
         eof: bool,
     ) -> impl Iterator<Item = (Range<usize>, &Diagnostic)> {
+        (self.intersect_sources(start, end, eof)).map(|(range, item, _)| (range, item))
+    }
+
+    /// 同 [`Diagnostics::intersect`]，另外给出各诊断的来源。
+    pub fn intersect_sources(
+        &self,
+        start: usize,
+        end: usize,
+        eof: bool,
+    ) -> impl Iterator<Item = (Range<usize>, &Diagnostic, u64)> {
         let mut next = 0;
         let limit = self.starts.bound(end, eof).min(self.items.len());
         let first_inside = self.starts.bound(start, false).min(limit);
@@ -128,8 +145,8 @@ impl Diagnostics {
                 return None;
             }
             next = index + 1;
-            let (item, rank, _) = &self.items[index];
-            Some((self.starts.at(index)..self.ends.at(*rank), item))
+            let (item, rank, source) = &self.items[index];
+            Some((self.starts.at(index)..self.ends.at(*rank), item, *source))
         })
     }
 

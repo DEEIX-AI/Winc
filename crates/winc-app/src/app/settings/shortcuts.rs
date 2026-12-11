@@ -4,14 +4,14 @@
 //! 改动写入配置文件的 `keyboard` 一节，随即重新安装键位表（[`keymap::install_from`]）。
 
 use super::*;
-use crate::keymap::{Action, Custom, Keys, Preset};
+use crate::keymap::{Action, Custom, Keys, Preset, RowId};
 use crate::layout::KeyRows;
 
 /// 「快捷键」页中正在修改快捷键的一行。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct KeyEdit {
-    /// 修改的命令。
-    pub action: Action,
+    /// 修改的一行。
+    pub row: RowId,
     /// 保留的已有快捷键；点击键帽上的 × 去掉。
     pub keys: Vec<Keys>,
     /// 新按下的快捷键，保存时加在保留的键之后；还没有按时为 `None`。
@@ -21,6 +21,9 @@ pub(crate) struct KeyEdit {
 impl App {
     /// 键位表换过之后：重算与 Vim 冲突的键，重排「快捷键」页并重绘，菜单中的快捷键随之更新。
     pub(crate) fn keymap_changed(&mut self) {
+        if self.plugins_enabled() {
+            self.refresh_plugins();
+        }
         self.refresh_vim_key_rows();
         self.relayout();
         self.request_redraw();
@@ -48,20 +51,19 @@ impl App {
         }
         (keys.rows())
             .find(|(rect, _)| rect.contains(x, y))
-            .map(|(_, row)| SettingsPart::KeyRow(row.action))
+            .map(|(_, row)| SettingsPart::KeyRow(row.id))
     }
 
     /// 处理「快捷键」页列表中的点击 `part`：点击一行或「编辑」展开该行开始修改，展开后点击 ×
     /// 去掉一个已有的键，「保存」「取消」结束修改。
     pub(in crate::app) fn click_keys_part(&mut self, part: SettingsPart) {
-        let editing = self.settings.key_edit.as_ref().map(|edit| edit.action);
+        let editing = self.settings.key_edit.as_ref().map(|edit| edit.row);
+        self.settings.key_spot = None;
         match part {
-            SettingsPart::KeyRow(action) | SettingsPart::KeyEdit(action)
-                if editing != Some(action) =>
-            {
-                self.start_key_edit(action, true);
+            SettingsPart::KeyRow(row) | SettingsPart::KeyEdit(row) if editing != Some(row) => {
+                self.start_key_edit(row, true);
             }
-            SettingsPart::KeyReset(action) => self.reset_shortcuts(action),
+            SettingsPart::KeyReset(row) => self.reset_shortcuts(row),
             SettingsPart::KeyVim(_, c) => self.show_setting(Setting::VimKey(c)),
             SettingsPart::KeyRemove(index) => {
                 if let Some(edit) = &mut self.settings.key_edit
@@ -79,12 +81,12 @@ impl App {
 
     /// 点击 `part` 时是否保留正在进行的修改：点在展开的那一行和其中的按钮上。
     pub(in crate::app) fn keeps_key_edit(&self, part: Option<SettingsPart>) -> bool {
-        let editing = self.settings.key_edit.as_ref().map(|edit| edit.action);
+        let editing = self.settings.key_edit.as_ref().map(|edit| edit.row);
         match part {
             Some(SettingsPart::KeyRemove(_) | SettingsPart::KeySave | SettingsPart::KeyCancel) => {
                 true
             }
-            Some(SettingsPart::KeyRow(action)) => editing == Some(action),
+            Some(SettingsPart::KeyRow(row)) => editing == Some(row),
             _ => false,
         }
     }
@@ -144,40 +146,43 @@ impl App {
         self.config.shortcuts.contains_key(&action.id())
     }
 
-    /// 开始修改命令 `action` 的快捷键：`keep` 为真时保留已有的键，否则从空白开始。
+    /// 开始修改 `row` 一行的快捷键：`keep` 为真时保留已有的键，否则从空白开始。插件指定而不能
+    /// 修改的行不处理。
     ///
     /// 修改期间按键都记作新键，不执行；macOS 上菜单栏的快捷键暂停。
-    pub(in crate::app) fn start_key_edit(&mut self, action: Action, keep: bool) {
+    pub(in crate::app) fn start_key_edit(&mut self, row: RowId, keep: bool) {
+        if self.row_fixed(row) {
+            return;
+        }
         self.set_recording(false);
+        self.settings.key_spot = None;
         let closing = (self.settings.key_edit.as_ref())
-            .map(|edit| edit.action)
-            .filter(|&a| a != action);
+            .map(|edit| edit.row)
+            .filter(|&r| r != row);
         self.slide_key_rows(closing);
-        let keys = if keep {
-            self.current_keys(action)
-        } else {
-            Vec::new()
-        };
+        let keys = if keep { self.row_keys(row) } else { Vec::new() };
         self.settings.key_edit = Some(KeyEdit {
-            action,
+            row,
             keys,
             recorded: None,
         });
         self.suspend_menu_keys(true);
         self.set_focus(Focus::Settings);
-        self.reveal_key_row(action);
+        self.reveal_key_row(
+            row,
+            KeyRows {
+                open: Some(row),
+                closing: None,
+                t: 1.0,
+            },
+        );
         self.request_redraw();
     }
 
-    /// 滚动「快捷键」页的列表，使命令 `action` 展开后的一行整个可见。
-    fn reveal_key_row(&mut self, action: Action) {
-        let open = Some(action);
-        let keys = self.keys_layout_with(KeyRows {
-            open,
-            closing: None,
-            t: 1.0,
-        });
-        let Some((row, _)) = keys.rows().find(|(_, row)| row.action == action) else {
+    /// 滚动「快捷键」页的列表，使 `id` 一行按 `rows` 的高度整个可见。
+    pub(super) fn reveal_key_row(&mut self, id: RowId, rows: KeyRows) {
+        let keys = self.keys_layout_with(rows);
+        let Some((row, _)) = keys.rows().find(|(_, row)| row.id == id) else {
             return;
         };
         let list = keys.list;
@@ -192,7 +197,7 @@ impl App {
     /// 结束修改快捷键，不保存。
     pub(in crate::app) fn cancel_key_edit(&mut self) {
         if let Some(edit) = self.settings.key_edit.take() {
-            self.slide_key_rows(Some(edit.action));
+            self.slide_key_rows(Some(edit.row));
             self.suspend_menu_keys(false);
             self.return_to_key_search();
             self.request_redraw();
@@ -211,8 +216,8 @@ impl App {
         }
     }
 
-    /// 开始一行展开、收起的过渡，同时收起的是命令 `closing` 的一行。
-    fn slide_key_rows(&mut self, closing: Option<Action>) {
+    /// 开始一行展开、收起的过渡，同时收起的是 `closing` 一行。
+    fn slide_key_rows(&mut self, closing: Option<RowId>) {
         let clock = self.clock(super::super::animation::TREE_ANIMATION);
         self.settings.key_slide = clock.map(|clock| (closing, clock));
     }
@@ -239,13 +244,14 @@ impl App {
     }
 
     /// 保存正在修改的快捷键：保留的已有键加上新按下的键；没有变化时只结束修改。与新键冲突的
-    /// 命令中，改过的那些也在配置中去掉该键。
+    /// 命令和插件行中，改过的那些也在配置中去掉该键。
     fn commit_key_edit(&mut self) {
         let conflicts = self.key_edit_conflicts();
+        let plugin_conflicts = self.key_edit_plugin_targets();
         let Some(edit) = self.settings.key_edit.take() else {
             return;
         };
-        self.slide_key_rows(Some(edit.action));
+        self.slide_key_rows(Some(edit.row));
         self.suspend_menu_keys(false);
         self.return_to_key_search();
         self.request_redraw();
@@ -255,16 +261,25 @@ impl App {
         {
             keys.push(new);
         }
-        if keys != self.current_keys(edit.action) {
-            self.change_shortcuts(|custom| {
-                if let Some(new) = edit.recorded {
-                    for other in conflicts {
-                        custom.release(other, new);
-                    }
-                }
-                custom.set(edit.action, keys);
-            });
+        if keys == self.row_keys(edit.row) {
+            return;
         }
+        let target = self.row_target(edit.row);
+        self.change_shortcuts(|custom| {
+            if let Some(new) = edit.recorded {
+                for other in conflicts {
+                    custom.release(other, new);
+                }
+                for other in &plugin_conflicts {
+                    custom.release_plugin(other, new, Os::CURRENT);
+                }
+            }
+            match (edit.row, target) {
+                (RowId::Action(action), _) => custom.set(action, keys),
+                (RowId::Plugin(_), Some(target)) => custom.set_plugin(&target, &keys, Os::CURRENT),
+                (RowId::Plugin(_), None) => {}
+            }
+        });
     }
 
     /// 返回命令 `action` 当前的全部键（去掉重复）。
@@ -282,7 +297,7 @@ impl App {
     /// 不再使用该键。
     pub(crate) fn key_edit_conflicts(&self) -> Vec<Action> {
         let Some(KeyEdit {
-            action,
+            row,
             recorded: Some((first, second)),
             ..
         }) = self.settings.key_edit.as_ref().cloned()
@@ -290,8 +305,22 @@ impl App {
             return Vec::new();
         };
         let table = keymap::current();
-        let scopes = action_scopes(&table, action);
         let mut found = Vec::new();
+        let action = match row {
+            RowId::Action(action) => action,
+            // 插件行的键先于内置命令的键处理，在其生效范围内挡住同一个键。
+            RowId::Plugin(_) => {
+                let when = self.row_scope(row);
+                for b in table.iter() {
+                    let clash = keymap::clashes((b.first, b.second), (first, second));
+                    if clash && b.when.overlaps(when) && !found.contains(&b.action) {
+                        found.push(b.action);
+                    }
+                }
+                return found;
+            }
+        };
+        let scopes = action_scopes(&table, action);
         for b in table.iter() {
             let new = |when| keymap::Binding {
                 action,
@@ -312,7 +341,7 @@ impl App {
     pub(crate) fn key_edit_takes_typing(&self) -> bool {
         use keymap::{KeyCode, Mods, When};
         let Some(KeyEdit {
-            action,
+            row,
             recorded: Some((first, None)),
             ..
         }) = self.settings.key_edit.as_ref().cloned()
@@ -326,7 +355,10 @@ impl App {
             first.key,
             KeyCode::F(_) | KeyCode::Escape | KeyCode::Insert | KeyCode::Tap
         ) && !first.key.is_mouse();
-        let scopes = action_scopes(&keymap::current(), action);
+        let scopes = match row {
+            RowId::Action(action) => action_scopes(&keymap::current(), action),
+            RowId::Plugin(_) => vec![self.row_scope(row)],
+        };
         let input =
             (scopes.iter()).any(|w| w.overlaps(When::EditorOrFind) || w.overlaps(When::Panel));
         plain && typing && input
@@ -357,27 +389,47 @@ impl App {
         }
     }
 
-    /// 改用导入的键位方案和改过的键，写入配置文件并重新安装键位表。
+    /// 改用导入的键位方案和改过的键，写入配置文件并重新安装键位表。插件目标的条目保留。
     pub(in crate::app) fn adopt_imported_keymap(&mut self, imported: &keymap::import::Imported) {
         self.config.keymap = Some(imported.preset.key().to_owned());
-        self.config.shortcuts = imported.custom.to_config(Os::CURRENT);
+        let (old, _) = Custom::from_config(&self.config.shortcuts);
+        let mut shortcuts = imported.custom.to_config(Os::CURRENT);
+        shortcuts.extend(old.plugin_entries().to_config(Os::CURRENT));
+        self.config.shortcuts = shortcuts;
         self.save_config();
         self.reinstall_keymap();
     }
 
-    /// 移除命令 `action` 的全部快捷键。
-    pub(in crate::app) fn remove_shortcuts(&mut self, action: Action) {
-        self.change_shortcuts(|custom| custom.set(action, Vec::new()));
+    /// 移除 `row` 一行的全部快捷键。
+    pub(in crate::app) fn remove_shortcuts(&mut self, row: RowId) {
+        let target = self.row_target(row);
+        self.change_shortcuts(|custom| match (row, target) {
+            (RowId::Action(action), _) => custom.set(action, Vec::new()),
+            (RowId::Plugin(_), Some(target)) => custom.set_plugin(&target, &[], Os::CURRENT),
+            (RowId::Plugin(_), None) => {}
+        });
     }
 
-    /// 恢复命令 `action` 在键位方案中的快捷键。
-    pub(in crate::app) fn reset_shortcuts(&mut self, action: Action) {
-        self.change_shortcuts(|custom| custom.reset(action));
+    /// 恢复 `row` 一行的默认快捷键：内置命令为键位方案中的键，插件行为插件指定的键。
+    pub(in crate::app) fn reset_shortcuts(&mut self, row: RowId) {
+        let target = self.row_target(row);
+        self.change_shortcuts(|custom| match (row, target) {
+            (RowId::Action(action), _) => custom.reset(action),
+            (RowId::Plugin(_), Some(target)) => custom.reset_plugin(&target),
+            (RowId::Plugin(_), None) => {}
+        });
     }
 
-    /// 恢复全部命令在键位方案中的快捷键。
+    /// 恢复全部命令和「插件」一组各行的默认快捷键。未开启的插件的条目保留。
     pub(in crate::app) fn reset_all_shortcuts(&mut self) {
-        self.change_shortcuts(|custom| *custom = Custom::default());
+        let shown = self.plugin_row_targets();
+        self.change_shortcuts(|custom| {
+            let mut kept = custom.plugin_entries();
+            for target in &shown {
+                kept.reset_plugin(target);
+            }
+            *custom = kept;
+        });
     }
 
     /// 暂停（`on` 为真）或恢复 macOS 菜单栏中的快捷键，使按键送到窗口。

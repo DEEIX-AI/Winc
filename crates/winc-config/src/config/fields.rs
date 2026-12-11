@@ -108,6 +108,34 @@ macro_rules! cursor_style_field {
     };
 }
 
+/// 复制路径的分隔符设置的读写规则，各设置分别指定对应的字段。
+macro_rules! path_separator_field {
+    ($key:literal, $field:ident) => {
+        Field {
+            key: $key,
+            read: |config, value, name, problems| {
+                config.$field = match value.as_str() {
+                    Some("auto") => Some(PathSeparator::Auto),
+                    Some("slash") => Some(PathSeparator::Slash),
+                    Some("backslash") => Some(PathSeparator::Backslash),
+                    _ => {
+                        problems.push(t!("config-path-separator-invalid", name = name));
+                        None
+                    }
+                }
+            },
+            write: |config| {
+                let value = match config.$field? {
+                    PathSeparator::Auto => "auto",
+                    PathSeparator::Slash => "slash",
+                    PathSeparator::Backslash => "backslash",
+                };
+                Some(Json::String(value.to_owned()))
+            },
+        }
+    };
+}
+
 /// 配置文件中的各节（顶层值为对象的键）和其中的设置，按写出的顺序排列。
 pub(super) const SECTIONS: &[(&str, &[Field])] = &[
     ("editor", EDITOR),
@@ -126,6 +154,7 @@ pub(super) const SECTIONS: &[(&str, &[Field])] = &[
     ("format", FORMAT),
     ("files", FILES),
     ("lsp", LSP),
+    ("plugins", super::plugins::PLUGINS),
 ];
 
 /// 顶层的单值设置，写在各节之后。
@@ -249,6 +278,8 @@ const TREE: &[Field] = &[
     bool_field!("showDetails", tree_show_details),
     bool_field!("stickyScroll", tree_sticky_scroll),
     bool_field!("showIndentGuides", tree_show_indent_guides),
+    path_separator_field!("copyPathSeparator", copy_path_separator),
+    path_separator_field!("copyRelativePathSeparator", copy_relative_path_separator),
     Field {
         key: "sortOrder",
         read: |config, value, name, problems| {
@@ -310,6 +341,7 @@ const MARKDOWN: &[Field] = &[
     },
     bool_field!("lineNumbers", markdown_line_numbers),
     bool_field!("strictLineBreaks", markdown_strict_breaks),
+    bool_field!("frontVertical", markdown_front_vertical),
     bool_field!("outline", markdown_outline),
     bool_field!("numberHeadings", markdown_number_headings),
     bool_field!("drag", markdown_drag),
@@ -1202,7 +1234,7 @@ fn read_string(value: &Json, key: &str, problems: &mut Vec<String>) -> Option<St
 }
 
 /// 读取布尔设置，类型不符时向 `problems` 记录问题并返回 `None`。
-fn read_bool(value: &Json, key: &str, problems: &mut Vec<String>) -> Option<bool> {
+pub(super) fn read_bool(value: &Json, key: &str, problems: &mut Vec<String>) -> Option<bool> {
     let value = value.as_bool();
     if value.is_none() {
         problems.push(t!("config-not-bool", name = key));

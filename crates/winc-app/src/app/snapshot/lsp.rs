@@ -14,6 +14,7 @@ mod diagnostics;
 mod interactive;
 mod remote;
 mod rename;
+mod snippet;
 mod windows;
 
 /// 等待协议事件的测试时限（5 秒）。
@@ -613,5 +614,62 @@ fn finish_server_fixture(mut app: App, dir: PathBuf) {
     app.stop_all_lsp();
     wait_for(&mut app, |app| !app.lsp_running());
     drop(app);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 验证插件语言服务器在 `localBin` 指定的项目目录中找到程序：这样的程序来自项目，打开「启动
+/// 所有项目的语言服务器」时也先询问，用户启用后才启动。
+#[test]
+fn plugin_servers_found_in_project_folders_ask_before_starting() {
+    use winc_config::plugin::Permission;
+
+    use crate::app::plugins::PluginCatalog;
+
+    let dir = sample_folder("lsp-local-bin");
+    let file = dir.join("short.rs");
+    let script = dir.join("node_modules/.bin/fake-ls");
+    let trace = dir.join("messages.jsonl");
+    let uri = winc_lsp::file_uri(&file).unwrap();
+    std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+    winc_backend::testing::write_script(&script, SERVER);
+    let command = format!("fake-ls {uri} {} ok", trace.display());
+    let plugins = dir.join("plugins/ls");
+    std::fs::create_dir_all(&plugins).unwrap();
+    let manifest = format!(
+        r#"{{"id":"ls","name":"LS","version":"1.0.0","winc":">=0.2.0","permissions":["process"],
+        "contributes":{{"languageServers":[
+            {{"language":"rust","command":{},"localBin":["node_modules/.bin"]}}
+        ]}}}}"#,
+        winc_config::Json::String(command).compact()
+    );
+    std::fs::write(plugins.join("plugin.json"), manifest).unwrap();
+    let mut app = app_with(&file, false);
+    app.config.lsp_enabled = Some(true);
+    app.config.lsp_auto_start = Some(true);
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert("ls".into(), true);
+    app.state
+        .approve_plugin("ls", "1.0.0", &[Permission::Process]);
+    let catalog = PluginCatalog::load(dir.join("plugins"), &[], || true);
+    app.receive_plugins(Some(Arc::new(catalog)));
+    let id = app.editor.active().unwrap().id;
+    app.probe_lsp(id, false);
+    let key = ServerKey {
+        root: dir.clone(),
+        program: script,
+        args: vec![uri.into(), trace.clone().into_os_string(), "ok".into()],
+        options: None,
+        user_options: None,
+        env: Vec::new(),
+    };
+    assert!(offers(&app, &key));
+    assert_eq!(starts(&trace), 0);
+    app.run_top_notice_action();
+    wait_for(&mut app, |app| {
+        app.editor.active().unwrap().lsp_diagnostics(0..2).count() == 2
+    });
+    assert_eq!(app.state.lsp_approved.len(), 1);
+    app.stop_all_lsp();
+    wait_for(&mut app, |app| !app.lsp_running());
     std::fs::remove_dir_all(dir).unwrap();
 }

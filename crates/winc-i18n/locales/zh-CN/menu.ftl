@@ -274,7 +274,13 @@ menu-hex-go-to = 转到偏移…
 menu-clear-recent = 清空最近列表…
 menu-remove-from-recent = 从最近列表中移除
 menu-recent-rename = 重命名…
+menu-pin-tab = 固定标签页
+menu-unpin-tab = 取消固定标签页
+menu-recent-pin = 置顶
+menu-recent-unpin = 取消置顶
 
+menu-customize-snippet = 自定义此片段
+menu-customize-snippet-project = 自定义到项目
 ## 块把手菜单
 
 menu-md-block-copy = 复制

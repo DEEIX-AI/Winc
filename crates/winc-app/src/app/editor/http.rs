@@ -12,10 +12,12 @@ use std::time::Duration;
 
 use winc_editor::Document;
 use winc_editor::http::{self, Request, Response, SendError};
+use winc_editor::panes::{Axis, PaneId};
 use winc_editor::shell::Cancel;
 use winc_i18n::t;
 
 use super::*;
+use crate::app::workspace::panes::TabDrop;
 
 /// 正文超过该字节数（4 MiB）时，响应标签页只显示开头部分并注明总长度。
 ///
@@ -234,13 +236,65 @@ impl App {
         self.request_redraw();
     }
 
-    /// 在标题为 `title` 的只读标签页中显示响应 `response`，并在状态栏提示状态和用时。
-    fn show_response(&mut self, title: &str, response: &Response) {
-        let index = self.editor.show_output(title, &response_text(response));
-        if let Some(doc) = self.editor.documents.get_mut(index) {
-            doc.choose_language(winc_syntax::detect("response.http"));
+    /// 标题为 `title` 的响应标签在 `origin` 以外的窗格里打开着时，返回那个窗格。
+    fn output_beside(&self, title: &str, origin: PaneId) -> Option<PaneId> {
+        let doc = (self.editor.documents.iter())
+            .find(|d| !d.terminal && d.path.is_none() && d.title.as_deref() == Some(title))?;
+        let panes = self.editor.panes.tree.panes();
+        (panes.into_iter())
+            .find(|&pane| pane != origin && self.editor.pane_tabs(pane).0.contains(&doc.id))
+    }
+
+    /// 把前台窗格里刚显示的响应标签移到请求文件旁边：已经分屏时放进另一个窗格，否则向右拆出
+    /// 一个；再把焦点和当前标签还给请求文件所在的窗格 `origin`。
+    fn move_response_beside(&mut self, origin: PaneId, request: Option<DocumentId>) {
+        let Some(response) = self.editor.active().map(|doc| doc.id) else {
+            return;
+        };
+        let other = (self.editor.panes.tree.panes().into_iter()).find(|&pane| pane != origin);
+        let drop = match other {
+            Some(pane) => TabDrop::Into { pane, at: None },
+            None => TabDrop::Split {
+                pane: origin,
+                axis: Axis::Row,
+                before: false,
+            },
+        };
+        self.drop_tabs(&[response], response, drop, false);
+        self.focus_pane(origin);
+        if let Some(index) = request.and_then(|id| self.editor.index_of(id)) {
+            self.activate_tab(index);
         }
-        self.activate_tab(index);
+    }
+
+    /// 在标题为 `title` 的只读标签页中显示响应 `response`，并在状态栏提示状态和用时。
+    ///
+    /// 开启了 `editor.httpResponseBeside` 时，响应放在请求文件旁边的窗格里（没有分屏时向右拆分，
+    /// 再发送时更新那个窗格里的标签），焦点留在请求文件上。
+    pub(in crate::app) fn show_response(&mut self, title: &str, response: &Response) {
+        let text = response_text(response);
+        let beside = self.config.http_split_response == Some(true);
+        let origin = self.editor.panes.focused;
+        let request = self.editor.active().map(|doc| doc.id);
+        let language = winc_syntax::detect("response.http");
+        // 上一次的响应已在旁边的窗格里：只更新它的内容，不把它换到这个窗格里来。
+        let beside_already = beside && self.output_beside(title, origin).is_some();
+        if beside_already && self.editor.refresh_output(title, None, &text) {
+            let tab = (self.editor.documents.iter_mut())
+                .find(|d| !d.terminal && d.path.is_none() && d.title.as_deref() == Some(title));
+            if let Some(doc) = tab {
+                doc.choose_language(language);
+            }
+        } else {
+            let index = self.editor.show_output(title, &text);
+            if let Some(doc) = self.editor.documents.get_mut(index) {
+                doc.choose_language(language);
+            }
+            self.activate_tab(index);
+            if beside {
+                self.move_response_beside(origin, request);
+            }
+        }
         let millis = response.elapsed.as_millis() as u64;
         let status = response.status_line.as_str();
         self.flash(t!("editor-http-received", status = status, millis = millis));

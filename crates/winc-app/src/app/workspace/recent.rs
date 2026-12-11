@@ -130,6 +130,8 @@ pub enum RecentChange {
     File(PathBuf),
     /// 把目录（`.0`）的别名改为 `.1`，空白时清除。
     Alias(PathBuf, String),
+    /// 置顶（`.1` 为真）或取消置顶目录（`.0`）。
+    Pin(PathBuf, bool),
 }
 
 impl RecentChange {
@@ -139,6 +141,7 @@ impl RecentChange {
             Self::Folder(path) => state.remove_recent_folder(path),
             Self::File(path) => state.forget_file(path),
             Self::Alias(path, name) => state.set_recent_alias(path, name),
+            Self::Pin(path, pinned) => state.set_recent_pinned(path, *pinned),
         }
     }
 }
@@ -178,6 +181,11 @@ impl App {
         self.change_recent(change);
     }
 
+    /// 置顶（`pinned` 为真）或取消置顶最近目录 `path`。
+    pub(in crate::app) fn pin_recent(&mut self, path: PathBuf, pinned: bool) {
+        self.change_recent(RecentChange::Pin(path, pinned));
+    }
+
     /// 执行对最近列表的修改 `change` 并写入状态文件，再转给其他窗口（见
     /// [`Self::receive_recent_change`]）。
     pub(super) fn change_recent(&mut self, change: RecentChange) {
@@ -203,7 +211,7 @@ impl App {
         match change {
             RecentChange::Clear => pending.clear(),
             RecentChange::File(file) => pending.retain(|(path, _)| path != file),
-            RecentChange::Folder(_) | RecentChange::Alias(..) => {}
+            RecentChange::Folder(_) | RecentChange::Alias(..) | RecentChange::Pin(..) => {}
         }
     }
 
@@ -331,6 +339,7 @@ impl App {
         self.overlays.picker.location_rows = None;
         self.overlays.picker.remote = None;
         self.overlays.picker.languages = false;
+        self.overlays.picker.snippets = false;
         self.overlays.picker.python = None;
         self.overlays.picker.notices = false;
         self.overlays.picker.recent_files = false;

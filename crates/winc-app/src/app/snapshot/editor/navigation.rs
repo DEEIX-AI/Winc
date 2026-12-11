@@ -323,6 +323,40 @@ pub(in crate::app::snapshot) fn press(
 }
 
 #[test]
+fn side_buttons_go_back_and_forward_without_moving_the_caret_first() {
+    let dir = sample_folder("side-buttons");
+    let body: String = (0..60).map(|n| format!("line {n}\n")).collect();
+    std::fs::write(dir.join("lines.txt"), body).unwrap();
+    let mut app = app_with(&dir.join("lines.txt"), false);
+    app.focus = Focus::Editor;
+    paint(&mut app);
+    let line = |app: &App| {
+        let doc = app.editor.active().unwrap();
+        doc.text().line_of(doc.selection.head)
+    };
+    app.track_navigation();
+    let far = app.editor.active().unwrap().text().line_start(25);
+    app.select(far, far);
+    app.track_navigation();
+
+    // 鼠标停在远离光标的第 12 行上：侧键只在历史中后退、前进，不先把光标放到鼠标处。
+    let press = |app: &mut App, button: MouseButton| {
+        let t = app.layout.text;
+        let doc = app.editor.active().unwrap();
+        let y = t.y + ((12.0 - doc.scroll_line) as f32 + 0.5) * app.fonts.line_height;
+        app.on_mouse_move(t.x + TEXT_PAD + 4.0, y);
+        app.on_mouse_down(button);
+        app.on_mouse_up(button);
+        app.track_navigation();
+    };
+    press(&mut app, MouseButton::Back);
+    assert_eq!(line(&app), 0);
+    press(&mut app, MouseButton::Forward);
+    assert_eq!(line(&app), 25);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_member_call_goes_to_the_receiver_type_not_the_same_name_here() {
     let dir = winc_config::files::canonicalize(sample_folder("definition-receiver")).unwrap();
     let controller = "class LoginController {

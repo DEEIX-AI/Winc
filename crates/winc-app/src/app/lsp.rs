@@ -12,6 +12,7 @@ mod features;
 pub(crate) mod hover;
 mod hub;
 mod inlays;
+mod manifest;
 mod navigation;
 mod prompt;
 mod pull;
@@ -35,6 +36,7 @@ use winc_editor::{Document, DocumentId};
 use winc_i18n::t;
 use winc_lsp::{Capabilities, Client, Diagnostics, ProgressToken, ProgressValue, RequestError};
 
+use super::plugins::requires::{Need, missing_text, server_missing};
 use super::{App, UserEvent};
 pub(crate) use completion::{CompletionRow, symbol_kind};
 pub(crate) use hub::Hub;
@@ -84,10 +86,14 @@ pub struct Probe {
     folder: Option<PathBuf>,
     /// 查找时配置的命令；未配置时为 `None`，按内置顺序选取一个服务器。
     configured: Option<Vec<String>>,
+    plugin: bool,
+    platform: Option<winc_config::plugin::Platform>,
     /// 用户是否明确要求查找后启动。
     start: bool,
     /// 各条命令的查找结果，与配置的命令按相同顺序排列，第一项为主服务器；未配置命令时只有一项。
     servers: Vec<Found>,
+    /// 提供服务器的插件需要而找不到的程序，这时各条命令都不查找。
+    missing: Option<Need>,
 }
 
 /// 一条服务器命令的查找结果。
@@ -97,9 +103,19 @@ struct Found {
     server: Result<ServerKey, String>,
     /// 改用包含该文件的运行中服务器之前查找到的服务器；未改用时为 `None`。
     own: Option<ServerKey>,
+    /// 程序是在插件指定的存放程序的目录中找到的，来自项目。
+    project: bool,
 }
 
 impl Probe {
+    /// `key` 是否是在插件指定的存放程序的目录中找到的服务器。
+    fn found_in_project(&self, key: &ServerKey) -> bool {
+        (self.servers.iter()).any(|found| {
+            found.project
+                && (found.server.as_ref().ok() == Some(key) || found.own.as_ref() == Some(key))
+        })
+    }
+
     /// 按顺序返回查找到的服务器。
     fn keys(&self) -> impl Iterator<Item = &ServerKey> {
         self.servers
@@ -187,6 +203,8 @@ pub(crate) struct Manager {
     requested: Option<ServerKey>,
     /// 正在后台读取预览行的定义或引用列表。
     previews: Option<navigation::PlacePreviews>,
+    /// 按插件清单检查的文档。
+    manifests: manifest::Manifests,
 }
 
 impl Manager {
@@ -234,13 +252,17 @@ impl App {
             self.lsp.pending.remove(&id);
             return;
         }
-        let configured = self.lsp_commands_for(language);
-        if configured.is_none() && winc_lsp::auto_servers(language).next().is_none() {
-            return;
-        }
         let Some(path) = doc.path.as_ref() else {
             return;
         };
+        let configured = self.lsp_commands_at(language, Some(path));
+        let plugin = self.plugin_lsp_at(language, Some(path));
+        let platform = plugin
+            .then(|| super::plugins::program_platform(Some(path)))
+            .flatten();
+        if configured.is_none() && winc_lsp::auto_servers(language).next().is_none() {
+            return;
+        }
         let folder = self.editor.root();
         if !start
             && self.lsp.probes.get(&id).is_some_and(|p| {
@@ -248,6 +270,8 @@ impl App {
                     && p.language == language
                     && p.folder.as_deref() == folder
                     && p.configured.as_ref() == configured
+                    && p.plugin == plugin
+                    && p.platform == platform
             })
         {
             return;
@@ -262,6 +286,10 @@ impl App {
             return;
         }
         let configured = configured.cloned();
+        let bins = plugin.then(|| self.plugin_lsp_bins_at(language, Some(path)));
+        let bins = bins.flatten();
+        let needs = plugin.then(|| self.plugin_lsp_needs_at(language, Some(path)));
+        let (needs, formatter) = (needs.flatten(), self.format.formatter.clone());
         let path = path.clone();
         let folder = folder.map(PathBuf::from);
         self.lsp.pending.insert(id, (path.clone(), language));
@@ -276,17 +304,33 @@ impl App {
             };
             let homes = home_spellings(home);
             let root = winc_lsp::root_for(&path, language, folder.as_deref(), &homes, ROOT_FS);
+            let missing = needs.as_deref().and_then(|needs| {
+                let dir = root.as_deref().or(path.parent())?;
+                server_missing(&formatter, dir, needs, bins.as_deref())
+            });
             let commands: Vec<Option<&str>> = match &configured {
                 Some(list) => list.iter().map(|command| Some(command.as_str())).collect(),
                 None => vec![None],
             };
             let mut servers: Vec<Found> = (commands.into_iter())
                 .map(|command| {
-                    let root = root.clone().ok_or_else(|| t!("lsp-unavailable").to_owned());
+                    let root = match &missing {
+                        Some(need) => Err(missing_text(need)),
+                        None => root.clone().ok_or_else(|| t!("lsp-unavailable").to_owned()),
+                    };
+                    let mut project = false;
                     let server = root.and_then(|root| {
-                        let (program, args) = (shell
-                            .lsp_program(language, &root, command, &failed))
-                        .map_err(|error| error.to_string())?;
+                        let resolved = match command {
+                            Some(command) if plugin => {
+                                shell.lsp_plugin_program(language, &root, command, bins.as_deref())
+                            }
+                            _ => shell
+                                .lsp_program(language, &root, command, &failed)
+                                .map(|(program, args)| (program, args, false)),
+                        };
+                        let (program, args, from_project) =
+                            resolved.map_err(|error| error.to_string())?;
+                        project |= from_project;
                         let key = ServerKey {
                             root,
                             program,
@@ -304,7 +348,11 @@ impl App {
                             _ => key,
                         })
                     });
-                    Found { server, own: None }
+                    Found {
+                        server,
+                        own: None,
+                        project,
+                    }
                 })
                 .collect();
             // Vue 服务器的脚本功能由带插件的 TypeScript 服务器提供，与之同时运行。
@@ -324,7 +372,11 @@ impl App {
             {
                 let server = vue::companion(&shell, &key.root, &key.program)
                     .map(|key| key.configured(&settings));
-                servers.push(Found { server, own: None });
+                servers.push(Found {
+                    server,
+                    own: None,
+                    project: false,
+                });
             }
             Probe {
                 id,
@@ -332,8 +384,11 @@ impl App {
                 language,
                 folder,
                 configured,
+                plugin,
+                platform,
                 start,
                 servers,
+                missing,
             }
         };
         if let Some(proxy) = self.link.proxy.clone() {
@@ -365,14 +420,16 @@ impl App {
         if !matches
             || !self.lsp_enabled()
             || probe.folder.as_deref() != self.editor.root()
-            || probe.configured.as_ref() != self.lsp_commands_for(probe.language)
+            || probe.configured.as_ref() != self.lsp_commands_at(probe.language, Some(&probe.path))
+            || probe.plugin != self.plugin_lsp_at(probe.language, Some(&probe.path))
+            || probe.plugin && probe.platform != super::plugins::program_platform(Some(&probe.path))
             || !probe
                 .keys()
                 .all(|key| key.launches_with(&self.config.lsp_servers))
         {
             return;
         }
-        let start = probe.start;
+        let (start, missing) = (probe.start, probe.missing.clone());
         let chosen = probe
             .keys()
             .next()
@@ -390,15 +447,19 @@ impl App {
                 t!("lsp-fell-back", from = from, reason = reason, to = to),
             );
         }
-        if start {
-            self.lsp_start_found(id);
-        } else {
-            let keys: Vec<_> = self.lsp.keys(id).cloned().collect();
-            for key in keys {
-                if self.auto_starts_lsp(&key) {
-                    self.start_lsp(key);
-                } else {
-                    self.offer_lsp(key);
+        // 打开文件时自动查找的服务器对每个程序只提示一次，用户要求启动时每次都提示。
+        match missing {
+            Some(need) if start => self.notify_missing_program(&need),
+            Some(need) => self.notify_missing_program_once(&need),
+            None if start => self.lsp_start_found(id),
+            None => {
+                let keys: Vec<_> = self.lsp.keys(id).cloned().collect();
+                for key in keys {
+                    if self.auto_starts_lsp(&key) {
+                        self.start_lsp(key);
+                    } else {
+                        self.offer_lsp(key);
+                    }
                 }
             }
         }
@@ -611,6 +672,13 @@ impl App {
 
     /// 处理文件更名、关闭等结构变化。只在有进程时遍历已打开的文档。
     pub(in crate::app) fn lsp_documents_changed(&mut self) {
+        self.redecide_manifests();
+        if self.plugins_enabled() {
+            let ids: Vec<_> = self.editor.documents.iter().map(|doc| doc.id).collect();
+            for id in ids {
+                self.editor.refresh_file_association(id);
+            }
+        }
         self.lsp
             .probes
             .retain(|id, _| self.editor.index_of(*id).is_some());
@@ -717,6 +785,16 @@ impl App {
         let host = self.workspace_host();
         let host = host.as_ref().map(winc_backend::Target::as_str);
         let config = &self.config;
+        let contributions = self.plugins.as_ref().map(|plugins| plugins.contributions());
+        let command = |probe: &Probe| {
+            super::plugins::effective_lsp_commands(
+                config,
+                host,
+                contributions,
+                probe.language,
+                Some(&probe.path),
+            )
+        };
         let folder = self.editor.root().map(PathBuf::from);
         let keys: Vec<_> = (hub.servers())
             .filter(|(_, server)| server.live() && server.caps.is_some())
@@ -731,7 +809,16 @@ impl App {
                 probe.keys().any(|k| *k == key)
                     && doc.path.as_ref() == Some(&probe.path)
                     && doc.highlighter.language().id == probe.language
-                    && probe.configured.as_ref() == config.lsp_command(probe.language, host)
+                    && probe.configured.as_ref() == command(probe)
+                    && probe.plugin
+                        == (config.lsp_command(probe.language, host).is_none()
+                            && contributions
+                                .and_then(|active| {
+                                    active.lsp_tool(probe.language, Some(&probe.path))
+                                })
+                                .is_some())
+                    && (!probe.plugin
+                        || probe.platform == super::plugins::program_platform(Some(&probe.path)))
                     && probe.folder == folder
                     && doc.supports_lsp()
             };
@@ -807,6 +894,7 @@ impl App {
     /// 在保存通知之前同步该文档已捕获的改动，再通知各服务器。诊断依赖其他文件的服务器随后
     /// 重新拉取其他文档的诊断。
     pub(in crate::app) fn lsp_saved(&mut self, id: DocumentId) {
+        self.manifest_saved(id);
         if !self.lsp_running() {
             return;
         }
@@ -1105,6 +1193,8 @@ pub enum Background {
     Workspace(workspace::WorkspaceResult),
     /// 已从协议列换算为字符列的语义标记。
     Semantic(semantic::SemanticResult),
+    /// 插件清单文档的检查结果。
+    Manifest(manifest::ManifestResult),
 }
 
 #[cfg(all(test, unix))]

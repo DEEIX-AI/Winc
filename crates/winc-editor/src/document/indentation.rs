@@ -8,22 +8,27 @@ impl Document {
     /// 返回该文件的一级缩进。
     ///
     /// 优先级从高到低：状态栏中的选择、`.editorconfig`、从文件内容检测出的缩进、语言的默认值。
+    /// 语言的默认值取语言的缩进单位，编辑器默认值给出 `insertSpaces` 为 `false` 时改用 Tab。
     pub fn indent(&self) -> Indent {
         if let Some(indent) = self.indent_override {
             return indent;
         }
-        let found = self
-            .detected_indent
-            .unwrap_or_else(|| Indent::of_unit(self.highlighter.language().indent_unit));
+        let found =
+            self.detected_indent
+                .unwrap_or_else(|| match self.editor_defaults().insert_spaces {
+                    Some(false) => Indent::Tabs,
+                    _ => Indent::of_unit(self.highlighter.language().indent_unit),
+                });
         self.editorconfig.indent(found).unwrap_or(found)
     }
 
     /// 返回一个 Tab 的显示宽度（显示列）。
     ///
-    /// 优先级从高到低：状态栏中的选择、`.editorconfig`、调用方给出的默认值。
+    /// 优先级从高到低：状态栏中的选择、`.editorconfig`、语言的编辑器默认值、调用方给出的默认值。
     pub fn tab_width(&self, default: usize) -> usize {
         self.tab_width_override
             .or(self.editorconfig.tab_width())
+            .or(self.editor_defaults().tab_width)
             .unwrap_or(default)
     }
 

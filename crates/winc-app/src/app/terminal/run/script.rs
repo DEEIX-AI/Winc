@@ -48,14 +48,19 @@ impl Python {
             Python::Command(command) => return command.into(),
             Python::Chosen(python) => {
                 let quoted = quote(&python.to_string_lossy(), kind);
-                return match kind == ShellKind::PowerShell && quoted.starts_with('\'') {
-                    true => format!("& {quoted}").into(),
-                    false => quoted.into(),
-                };
+                return match kind {
+                    ShellKind::PowerShell if quoted.starts_with('\'') => format!("& {quoted}"),
+                    ShellKind::Nu if quoted.starts_with('"') => format!("^{quoted}"),
+                    _ => quoted,
+                }
+                .into();
             }
             Python::Venv(name, depth) => (name, depth),
         };
-        let separator = if kind == ShellKind::Posix { "/" } else { "\\" };
+        let separator = match kind {
+            ShellKind::Posix | ShellKind::Fish | ShellKind::Nu => "/",
+            _ => "\\",
+        };
         let up = match depth {
             0 => ".".to_owned(),
             _ => vec![".."; depth].join(separator),
@@ -119,7 +124,7 @@ fn script_command(
         Script::Batch => match kind {
             ShellKind::Cmd => "call",
             // MSYS 的 shell 把 `/C` 当作路径改写，写成 `//C` 才原样传给 `cmd`。
-            ShellKind::Posix => "cmd //C",
+            ShellKind::Posix | ShellKind::Fish => "cmd //C",
             _ => "cmd /C",
         }
         .into(),
@@ -229,6 +234,7 @@ impl App {
         Some(RunEntry {
             folder: folder.to_path_buf(),
             config,
+            plugin: None,
             detected: false,
         })
     }

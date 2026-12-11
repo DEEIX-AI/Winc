@@ -7,7 +7,9 @@
 //! 只有替换成的文字与选中的内容无关的命令这样执行：键入、粘贴、删除和换行。其余命令要读出
 //! 选中的文字，仍受上限限制。
 
-use winc_core::edit::Transaction;
+use std::ops::Range;
+
+use winc_core::edit::{Change, Transaction};
 use winc_core::text::EditBuffer;
 
 use super::*;
@@ -15,6 +17,75 @@ use crate::Command;
 use crate::editing::folding::Tracked;
 
 impl Document {
+    /// 替换一段文字并记入独立的撤销单元，完成后将主选区定位到 `after`。
+    ///
+    /// 文档只读或无法为大文件保留撤销快照时返回 `false`。
+    pub fn replace_text_range(
+        &mut self,
+        range: Range<usize>,
+        inserted: String,
+        after: Selection,
+    ) -> bool {
+        if self.readonly_reason().is_some()
+            || self.in_provisional()
+            || range.start > range.end
+            || range.end > self.text.end_pos()
+        {
+            return false;
+        }
+        let before = self.selection;
+        let size = self.text.byte_len(range.start, range.end);
+        let extra = self.all_selections().skip(1).collect();
+        if size <= EDIT_LIMIT {
+            let removed = self.text.substring(range.start, range.end);
+            if removed == inserted {
+                self.selection = after.clamped(self.text.end_pos());
+                return true;
+            }
+            let change = Change {
+                start: range.start,
+                removed,
+                inserted,
+            };
+            let mut transaction = Transaction::new(vec![change], before, after, EditKind::Other);
+            transaction.extra_before = extra;
+            self.history.seal();
+            self.apply(transaction);
+            self.history.seal();
+            return true;
+        }
+        let Some(saved) = snapshot(&self.text) else {
+            return false;
+        };
+        Tracked {
+            text: &mut self.text,
+            folds: &mut self.folds,
+            bookmarks: &mut self.bookmarks,
+            whole: &mut self.whole,
+            marks: &mut self.marks,
+            parked: &mut self.parked,
+            lsp: &mut self.lsp,
+            run: &mut self.run,
+            inlays: &mut self.inlays,
+            snippet: &mut self.snippet_edits,
+        }
+        .replace(range.start, range.len(), &inserted);
+
+        let held = match &saved {
+            Content::Large(large) => large.held_bytes(),
+            Content::Rope(_) => size as usize,
+        };
+        let mut transaction = Transaction::replaced(before, after, held);
+        transaction.extra_before = extra;
+        self.history.push(transaction);
+        self.history.seal();
+        self.replaced.push((self.history.version(), saved));
+        self.forget_replaced();
+        self.after_change(range.start);
+        self.selection = after.clamped(self.text.end_pos());
+        true
+    }
+
     /// 选区合计超过 [`EDIT_LIMIT`] 时不能执行 `command` 的原因；可以按整体替换执行，或没有
     /// 超过上限时返回 `None`。
     pub(super) fn oversized_blocked(&self, command: &Command) -> Option<&'static str> {
@@ -60,6 +131,7 @@ impl Document {
             lsp: &mut self.lsp,
             inlays: &mut self.inlays,
             run: &mut self.run,
+            snippet: &mut self.snippet_edits,
         };
         for &(from, to) in ranges.iter().rev() {
             text.replace(from, to - from, &inserted);
@@ -101,7 +173,7 @@ impl Document {
             return;
         };
         std::mem::swap(&mut self.text, saved);
-        self.run = None;
+        self.reset_run_text();
         self.reset_lsp_text();
         self.whole.forget();
         self.clear_folds();

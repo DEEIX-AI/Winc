@@ -254,7 +254,7 @@ impl Writer {
                 let alt = attr(attrs, "alt").unwrap_or_default();
                 match attr(attrs, "src").filter(|s| absolute(s)) {
                     Some(src) => {
-                        let alt = escape(alt.trim());
+                        let alt = escape(alt.trim()).replace('[', "\\[");
                         self.inline
                             .push_str(&format!("![{alt}]({})", destination(&src)));
                         self.rich = true;
@@ -423,7 +423,7 @@ impl Writer {
         if code {
             self.inline.push_str(&collapsed);
         } else {
-            self.inline.push_str(&escape(&collapsed));
+            self.inline.push_str(&escape_prose(&collapsed));
         }
     }
 
@@ -689,7 +689,26 @@ fn longest_run(text: &str, c: char) -> usize {
     best
 }
 
-/// 转义会被解析为标记的字符：反斜杠、`*`、反引号、方括号、`<`、`~`、`$`，以及不在词中的 `_`。
+/// 转义行文中的文字，写成 `$$…$$` 的公式原样保留：转义以后公式不再排版。
+fn escape_prose(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find("$$") {
+        let after = &rest[open + 2..];
+        let Some(close) = after.find("$$").filter(|&close| close > 0) else {
+            break;
+        };
+        out.push_str(&escape(&rest[..open]));
+        out.push_str(&rest[open..open + close + 4]);
+        rest = &after[close + 2..];
+    }
+    out.push_str(&escape(rest));
+    out
+}
+
+/// 转义会被解析为标记的字符：反斜杠、`*`、反引号、`]`、`<`、`~`、`$`，以及不在词中的 `_`。
+///
+/// 方括号只转义右边一个：`\[47\]` 会被当成公式的定界符，而左边没有对应的 `]` 的 `[` 不是链接。
 fn escape(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
@@ -698,7 +717,7 @@ fn escape(text: &str) -> String {
         let underscore = c == '_'
             && !(inside_word(i.checked_sub(1).and_then(|k| chars.get(k)))
                 && inside_word(chars.get(i + 1)));
-        if matches!(c, '\\' | '*' | '`' | '[' | ']' | '<' | '~' | '$') || underscore {
+        if matches!(c, '\\' | '*' | '`' | ']' | '<' | '~' | '$') || underscore {
             out.push('\\');
         }
         out.push(c);

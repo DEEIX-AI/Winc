@@ -371,53 +371,58 @@ impl Hub {
     pub(crate) fn leave(&mut self, owner: Owner) {
         let keys: Vec<_> = self.servers.keys().cloned().collect();
         for key in keys {
-            let Some(server) = self.servers.get_mut(&key) else {
-                continue;
-            };
-            let Some(i) = server.users.iter().position(|user| *user == owner) else {
-                continue;
-            };
-            server.users.remove(i);
-            if server.editor == Some(owner) {
-                server.editor = None;
-            }
-            // 重新启动交给其余使用者中的一个；没有其余使用者时下面关闭服务器，不再启动。
-            if server.restart == Some(owner) {
-                server.restart = server.users.first().copied();
-            }
-            let edits: Vec<_> = (server.edits.iter())
-                .filter(|(_, (_, o))| *o == owner)
-                .map(|(&ticket, _)| ticket)
-                .collect();
-            for ticket in edits {
-                if let Some((id, _)) = server.edits.remove(&ticket)
-                    && let Some(client) = &server.client
-                {
-                    client.reply_edit(id, Err(t!("lsp-edit-failed").to_owned()));
-                }
-            }
-            let mine: Vec<_> = (server.askers.iter())
-                .filter(|(_, asker)| **asker == owner)
-                .map(|(&id, _)| id)
-                .collect();
-            let opened: Vec<_> = (server.owners.iter())
-                .filter(|(_, (o, _))| *o == owner)
-                .map(|(uri, _)| uri.clone())
-                .collect();
-            let (empty, exited) = (server.users.is_empty(), server.client.is_none());
-            for id in mine {
-                self.cancel(&key, id);
-            }
-            for uri in opened {
-                self.close(&key, &uri, owner);
-            }
-            if empty && exited {
-                self.servers.remove(&key);
-            } else if empty {
-                self.stop(&key, owner, false);
-            }
+            self.leave_server(&key, owner);
         }
         self.inbox.remove(&owner);
+    }
+
+    /// 解除指定窗口与服务器的关联。其余窗口仍可使用该服务器。
+    pub(super) fn leave_server(&mut self, key: &ServerKey, owner: Owner) {
+        let Some(server) = self.servers.get_mut(key) else {
+            return;
+        };
+        let Some(i) = server.users.iter().position(|user| *user == owner) else {
+            return;
+        };
+        server.users.remove(i);
+        if server.editor == Some(owner) {
+            server.editor = None;
+        }
+        // 只有仍在使用服务器的窗口可以重新启动它。
+        if server.restart == Some(owner) {
+            server.restart = server.users.first().copied();
+        }
+        let edits: Vec<_> = (server.edits.iter())
+            .filter(|(_, (_, o))| *o == owner)
+            .map(|(&ticket, _)| ticket)
+            .collect();
+        for ticket in edits {
+            if let Some((id, _)) = server.edits.remove(&ticket)
+                && let Some(client) = &server.client
+            {
+                client.reply_edit(id, Err(t!("lsp-edit-failed").to_owned()));
+            }
+        }
+        let mine: Vec<_> = (server.askers.iter())
+            .filter(|(_, asker)| **asker == owner)
+            .map(|(&id, _)| id)
+            .collect();
+        let opened: Vec<_> = (server.owners.iter())
+            .filter(|(_, (o, _))| *o == owner)
+            .map(|(uri, _)| uri.clone())
+            .collect();
+        let (empty, exited) = (server.users.is_empty(), server.client.is_none());
+        for id in mine {
+            self.cancel(key, id);
+        }
+        for uri in opened {
+            self.close(key, &uri, owner);
+        }
+        if empty && exited {
+            self.servers.remove(key);
+        } else if empty {
+            self.stop(key, owner, false);
+        }
     }
 
     /// 是否有 `key` 的记录，且不是因无人使用而正在关闭的进程；有记录时不再给出启用提示。

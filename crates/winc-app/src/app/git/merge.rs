@@ -370,11 +370,8 @@ impl App {
             self.unfold_merge_conflicts();
         }
         let name = winc_editor::display_name(&review.path).into_owned();
-        let language = winc_syntax::detect(&name);
         // 差异标签的文字不着色（两栏各自着色）；三栏中间按文件的语言着色。
-        if let Some(doc) = self.editor.documents.iter_mut().find(|d| d.id == id) {
-            doc.set_language(&name);
-        }
+        let language = self.editor.redetect_document_language(id, &name);
         // 换了文件：上一份的逐行追溯不再适用。
         for part in 0..3 {
             self.git.blame.drop_key(Self::merge_blame_key(id, part));
@@ -387,7 +384,9 @@ impl App {
                 path: review.from.clone(),
                 rev: Some(rev.to_owned()),
             };
-            DiffSide::new(title, text, None, language).with_blame(blame)
+            let mut side = DiffSide::new(title, text, None, language).with_blame(blame);
+            side.highlighter = self.editor.highlighter(language);
+            side
         };
         let [first, second] = &review.texts;
         let sides = [

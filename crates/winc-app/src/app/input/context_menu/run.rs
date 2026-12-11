@@ -4,6 +4,8 @@ use winc_editor::panes::Axis;
 
 use super::*;
 
+mod plugins;
+
 impl App {
     /// 处理菜单中选中的命令 `command`：作用于弹出菜单时记录的目标。
     pub(in crate::app) fn run_menu_command(&mut self, command: MenuCommand) {
@@ -35,6 +37,9 @@ impl App {
             return;
         }
 
+        if command.runs_in_plugins() {
+            return self.run_plugin_menu_item(menu.target, command);
+        }
         // 选择器里的菜单选了一项：操作开始，选择器不再需要；取消时选择器留着。
         if matches!(
             menu.target,
@@ -58,6 +63,7 @@ impl App {
             }
             MenuTarget::LogCommit(oid) => self.run_log_commit_command(command, &oid, true),
             MenuTarget::LogCommits(oids) => match command {
+                MenuCommand::LogCherryPick => self.cherry_pick_commits(oids),
                 MenuCommand::LogSquashCommits => self.start_squash_commits(oids),
                 MenuCommand::LogCompareCommits => self.compare_log_commits(&oids),
                 _ => {}
@@ -241,6 +247,7 @@ impl App {
                     self.close_picker();
                     self.ask_rename_recent(path);
                 }
+                MenuCommand::PinRecent(pinned) => self.pin_recent(path, pinned),
                 MenuCommand::RemoveRecentEntry => self.remove_recent(path, folder),
                 MenuCommand::Reveal => self.reveal_in_file_manager(&path),
                 MenuCommand::CopyPath => self.copy_path(&path, false),
@@ -287,7 +294,7 @@ impl App {
             },
             MenuTarget::AddLanguage(task) => {
                 if let MenuCommand::Language(i) = command
-                    && let Some(&language) = winc_syntax::languages().get(i)
+                    && let Some(&language) = self.editor.languages().get(i)
                 {
                     self.settings_add_language(task, language);
                 }
@@ -303,7 +310,7 @@ impl App {
             },
             MenuTarget::SkipOnSave => {
                 if let MenuCommand::SkipOnSave(i) = command
-                    && let Some(&language) = winc_syntax::languages().get(i)
+                    && let Some(&language) = self.editor.languages().get(i)
                 {
                     self.settings_toggle_skip(language.id);
                 }
@@ -365,6 +372,19 @@ impl App {
                     && let Some(&choice) = winc_config::AutoSave::ALL.get(i)
                 {
                     self.set_auto_save(choice);
+                }
+            }
+            MenuTarget::PathSeparator(setting) => {
+                if let MenuCommand::PathSeparator(i) = command
+                    && let Some(&choice) = winc_config::PathSeparator::ALL.get(i)
+                {
+                    if setting == Setting::CopyRelativePathSeparator {
+                        self.config.copy_relative_path_separator = Some(choice);
+                    } else {
+                        self.config.copy_path_separator = Some(choice);
+                    }
+                    self.save_config();
+                    self.request_redraw();
                 }
             }
             MenuTarget::CursorStyle(setting) => {
@@ -469,7 +489,7 @@ impl App {
             },
             MenuTarget::DefaultLanguage => {
                 let language = match command {
-                    MenuCommand::UseLanguage(i) => winc_syntax::languages().get(i).copied(),
+                    MenuCommand::UseLanguage(i) => self.editor.languages().get(i).copied(),
                     _ => None,
                 };
                 self.config.default_language = language.map(|language| language.id.to_owned());
@@ -563,7 +583,7 @@ impl App {
             MenuTarget::LspServer(id, slot) => self.settings_choose_lsp(id, slot, command),
             MenuTarget::AddLspLanguage => {
                 if let MenuCommand::Language(i) = command
-                    && let Some(&language) = winc_syntax::languages().get(i)
+                    && let Some(&language) = self.editor.languages().get(i)
                 {
                     self.settings_add_lsp_language(language);
                 }
@@ -584,11 +604,11 @@ impl App {
                 }
                 _ => {}
             },
-            MenuTarget::Shortcut(action) => match command {
-                MenuCommand::ShortcutChange => self.start_key_edit(action, false),
-                MenuCommand::ShortcutAdd => self.start_key_edit(action, true),
-                MenuCommand::ShortcutRemove => self.remove_shortcuts(action),
-                MenuCommand::ShortcutReset => self.reset_shortcuts(action),
+            MenuTarget::Shortcut(row) => match command {
+                MenuCommand::ShortcutChange => self.start_key_edit(row, false),
+                MenuCommand::ShortcutAdd => self.start_key_edit(row, true),
+                MenuCommand::ShortcutRemove => self.remove_shortcuts(row),
+                MenuCommand::ShortcutReset => self.reset_shortcuts(row),
                 _ => {}
             },
             MenuTarget::CodeLanguage(at) => match command {
@@ -683,6 +703,11 @@ impl App {
                 MenuCommand::LatexRunRc => self.ask_skipped_latex_rc(),
                 _ => {}
             },
+            MenuTarget::InstallPlugin
+            | MenuTarget::Plugin(_)
+            | MenuTarget::CommunityPlugin(_)
+            | MenuTarget::PluginChoice(_)
+            | MenuTarget::PluginInputChoice(_) => self.run_plugin_target(menu.target, command),
             MenuTarget::RunConfigs => match command {
                 MenuCommand::RunSelect(i) => self.select_run_config(i),
                 MenuCommand::RunEdit => self.edit_run_configs(),
@@ -709,8 +734,8 @@ impl App {
                     self.run_tree_tool(tool);
                 }
             }
-            // 目录菜单没有命令，选中的文件直接打开（`PopupRow::Entry`）。
-            MenuTarget::Folder => {}
+            // 目录菜单的文件直接打开（`PopupRow::Entry`），片段与插件按钮菜单的命令在开头处理。
+            MenuTarget::Folder | MenuTarget::Snippet(_) | MenuTarget::PluginOverflow => {}
         }
 
         self.request_redraw();
@@ -956,11 +981,12 @@ impl App {
                 MenuCommand::CloseOthers => {
                     let ids = docs
                         .iter()
+                        .filter(|d| !d.is_pinned() && !selection.contains(&d.id))
                         .map(|d| d.id)
-                        .filter(|d| !selection.contains(d))
                         .collect();
                     return self.close_tabs(ids);
                 }
+                MenuCommand::PinTab(pinned) => return self.pin_tabs(&selection, pinned),
                 _ => {}
             }
         }
@@ -968,6 +994,11 @@ impl App {
         match command {
             MenuCommand::Save => self.save_tab(id, false),
             MenuCommand::SaveAs => self.pick(Pick::SaveAs(id)),
+            MenuCommand::Rename => {
+                if let Some(path) = path {
+                    self.ask_rename_file(path);
+                }
+            }
             MenuCommand::CompareWithActive => self.compare_with_active(id),
             MenuCommand::CompareWithTab(i) => self.compare_with_tab(i, id),
             MenuCommand::FileHistory => {
@@ -1013,29 +1044,27 @@ impl App {
                     self.run_script(&path);
                 }
             }
+            MenuCommand::PinTab(pinned) => self.pin_tabs(&[id], pinned),
+            // 批量关闭保留固定的标签。
             MenuCommand::CloseOthers => {
-                let ids = docs.iter().filter(|d| d.id != id).map(|d| d.id).collect();
-                self.close_tabs(ids);
+                let others = docs.iter().filter(|d| d.id != id && !d.is_pinned());
+                self.close_tabs(others.map(|d| d.id).collect());
             }
             MenuCommand::CloseRight => {
-                let ids = docs[last + 1..].iter().map(|d| d.id).collect();
-                self.close_tabs(ids);
+                let right = docs[last + 1..].iter().filter(|d| !d.is_pinned());
+                self.close_tabs(right.map(|d| d.id).collect());
             }
             MenuCommand::CloseLeft => {
-                let ids = docs[..first].iter().map(|d| d.id).collect();
-                self.close_tabs(ids);
+                let left = docs[..first].iter().filter(|d| !d.is_pinned());
+                self.close_tabs(left.map(|d| d.id).collect());
             }
             MenuCommand::CloseSaved => {
-                let ids = docs
-                    .iter()
-                    .filter(|d| !d.is_dirty())
-                    .map(|d| d.id)
-                    .collect();
-                self.close_tabs(ids);
+                let saved = docs.iter().filter(|d| !d.is_dirty() && !d.is_pinned());
+                self.close_tabs(saved.map(|d| d.id).collect());
             }
             MenuCommand::CloseAll => {
-                let ids = docs.iter().map(|d| d.id).collect();
-                self.close_tabs(ids);
+                let all = docs.iter().filter(|d| !d.is_pinned());
+                self.close_tabs(all.map(|d| d.id).collect());
             }
             MenuCommand::CopyPath | MenuCommand::CopyRelativePath => {
                 if let Some(path) = self.document_file_target(id).map(Path::to_owned) {
@@ -1065,6 +1094,24 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// 固定（`pinned` 为真）或取消固定 `ids` 里的标签，它们之间保持原有的先后。
+    fn pin_tabs(&mut self, ids: &[DocumentId], pinned: bool) {
+        let mut indices: Vec<usize> = ids
+            .iter()
+            .filter_map(|&id| self.editor.index_of(id))
+            .collect();
+        indices.sort_unstable();
+        // 取消固定的标签依次排到固定标签之后，倒着处理才不颠倒先后。
+        if !pinned {
+            indices.reverse();
+        }
+        for index in indices {
+            self.editor.pin_tab(index, pinned);
+        }
+        self.relayout();
+        self.request_redraw();
     }
 
     /// 右键点在第 `index` 个标签（文档 `id`）上时，菜单作用的标签范围：它在多选的选区里时是
@@ -1109,16 +1156,4 @@ impl App {
         }
         self.set_focus(Focus::Tree);
     }
-}
-
-/// 文件树工具栏「⋯」菜单里的命令对应的工具。
-fn tree_tool_of(command: MenuCommand) -> Option<TreeTool> {
-    Some(match command {
-        MenuCommand::NewFile => TreeTool::NewFile,
-        MenuCommand::NewFolder => TreeTool::NewFolder,
-        MenuCommand::TreeRefresh => TreeTool::Refresh,
-        MenuCommand::TreeCollapseAll => TreeTool::CollapseAll,
-        MenuCommand::TreeLocate => TreeTool::Locate,
-        _ => return None,
-    })
 }

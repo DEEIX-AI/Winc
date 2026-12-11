@@ -310,7 +310,7 @@ fn draw_panel_inputs(
     let folder = app.editor.workspace.is_some();
     let active = g.details_open
         || (folder && (g.include_ignored || g.open_only))
-        || !g.include.text().is_empty()
+        || g.mask_applied()
         || !g.exclude.text().is_empty();
     draw_button(
         frame,
@@ -397,12 +397,18 @@ fn draw_panel_inputs(
                     let right = if focus == Focus::GlobalExclude {
                         parts.ignored_toggle.x - 2.0
                     } else {
-                        parts.open_toggle.x - 2.0
+                        parts.mask_toggle.x - 2.0
                     };
                     let area = Rect::new(end + 8.0, rect.y, (right - end - 8.0).max(0.0), rect.h);
                     let c = draw_bar_field(app, frame, area, field, placeholder, focused);
                     caret = caret.or(c);
                 }
+                // 文件掩码开关：掩码有内容且应用时用强调色；关掉时文字留着，淡色。
+                let button = parts.mask_toggle;
+                let on = g.mask_applied();
+                draw_button(frame, p, button, panel, hovered(PanelButton::Mask), on);
+                let color = if on { p.accent } else { p.text_muted };
+                icons::wildcard(frame, center(button), color, panel);
                 // 没有打开目录时两个开关宽度为 0，不绘制（见 `PanelParts::new`）。
                 if folder {
                     let button = parts.ignored_toggle;
@@ -889,12 +895,14 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
     use crate::layout::with_key;
     match app.pointer.hover {
         Hover::TerminalHeader(hit) => terminal_tips::header_tip(app, hit),
+        Hover::PluginButton(bar, index) => app.plugin_button_tooltip(bar, index),
         Hover::Status(item @ crate::app::StatusItem::Notices) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            let label = with_key(
-                t!("workspace-tip-missed-notices"),
-                Some(Action::RecentNotices),
-            );
+            let tip = match app.notices.missed() {
+                Some(_) => t!("workspace-tip-missed-notices"),
+                None => t!("workspace-tip-notices"),
+            };
+            let label = with_key(tip, Some(Action::RecentNotices));
             Some((rect, label))
         }
         Hover::Start(_) | Hover::PickerRow(_) => super::start::recent_tooltip(app),
@@ -954,8 +962,12 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         }
         Hover::Status(item @ crate::app::StatusItem::ReadOnly) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            let label = with_key(t!("cmd-toggle-read-only"), Some(Action::ToggleReadOnly));
-            Some((rect, label))
+            let tip = match app.editor.active().filter(|d| d.preview_lockable()) {
+                Some(doc) if doc.is_preview_locked() => t!("editor-unlock-preview"),
+                Some(_) => t!("editor-lock-preview"),
+                None => t!("cmd-toggle-read-only"),
+            };
+            Some((rect, with_key(tip, Some(Action::ToggleReadOnly))))
         }
         Hover::Status(item @ crate::app::StatusItem::Update) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
@@ -1282,13 +1294,16 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 return None;
             }
             let hit = app.hits.tabs.iter().find(|h| h.index == index)?;
+            let doc = app.editor.documents.get(index)?;
+            if close && doc.is_pinned() {
+                return Some((hit.close, t!("workspace-tip-unpin-tab").to_owned()));
+            }
             if close {
                 return Some((
                     hit.close,
                     with_key(t!("workspace-tip-close-tab"), Some(Action::CloseTab)),
                 ));
             }
-            let doc = app.editor.documents.get(index)?;
             let title = doc.name();
             let path = (doc.path.as_deref()).or_else(|| {
                 doc.diff
@@ -1356,6 +1371,13 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             app.panel_parts().ignored_toggle,
             t!("workspace-search-include-ignored").to_owned(),
         )),
+        Hover::Panel(PanelButton::Mask) => {
+            let label = match app.panels.global.mask_off {
+                true => t!("workspace-search-mask-apply"),
+                false => t!("workspace-search-mask-pause"),
+            };
+            Some((app.panel_parts().mask_toggle, label.to_owned()))
+        }
         Hover::Panel(PanelButton::OpenOnly) => Some((
             app.panel_parts().open_toggle,
             t!("workspace-search-open-only").to_owned(),
