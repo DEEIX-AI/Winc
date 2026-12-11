@@ -236,12 +236,11 @@ impl App {
         self.new_window(Some(path.to_path_buf()));
     }
 
-    /// 按打开的目录设置窗口标题（程序坞、「窗口」菜单里的名字）：目录名；打开的是附属工作树时
-    /// 后面接主工作树的名字（「feat-x — winc」），便于区分同一仓库的各个窗口。
-    pub(in crate::app) fn update_window_title(&self) {
-        let Some(name) = self.editor.workspace.as_ref().map(|ws| ws.name.as_str()) else {
-            return;
-        };
+    /// 窗口标题（程序坞、任务栏、「窗口」菜单里的名字）：项目的名字（起过名的用起的名字）；打开的是
+    /// 附属工作树时后面接主工作树的名字（「feat-x — winc」），便于区分同一仓库的各个窗口。没有打开
+    /// 目录时为 `None`。
+    pub(in crate::app) fn window_title(&self) -> Option<String> {
+        let name = self.editor.workspace.as_ref().map(|ws| ws.name.as_str())?;
         let name = self
             .session_path()
             .and_then(|path| self.state.recent_alias(path))
@@ -251,9 +250,16 @@ impl App {
         } else {
             name.to_owned()
         };
-        match self.git.main_worktree() {
-            Some(main) => self.set_window_title(&format!("{name} — {}", worktree_name(main))),
-            None => self.set_window_title(&name),
+        Some(match self.git.main_worktree() {
+            Some(main) => format!("{name} — {}", worktree_name(main)),
+            None => name,
+        })
+    }
+
+    /// 按打开的目录设置窗口标题，见 [`App::window_title`]。
+    pub(in crate::app) fn update_window_title(&self) {
+        if let Some(title) = self.window_title() {
+            self.set_window_title(&title);
         }
     }
 
