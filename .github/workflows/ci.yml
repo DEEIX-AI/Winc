@@ -357,7 +357,11 @@ jobs:
               export PATH="/cargo/bin:$PATH"
               rustup toolchain install
               cargo build --locked -p winc
-              cargo test --workspace --locked --no-fail-fast
+              # The Markdown layout test guards a pathological document with a fixed ten-second
+              # budget. It takes 14.4 s on the Lichee Pi 4A in a debug build and more under QEMU,
+              # so it is skipped here; the native Linux job still runs it.
+              cargo test --workspace --locked --no-fail-fast -- \
+                --skip app::snapshot::preview::deeply_nested_documents_lay_out_and_paint
             '
 
   result:
