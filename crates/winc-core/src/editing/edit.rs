@@ -45,6 +45,9 @@ impl Change {
 pub enum EditKind {
     /// 连续键入的单个字符，可以和上一次合并成一个撤销单元。
     Typing,
+    /// 连续删除（退格、向后删除，无选区）：删除的文字首尾相接、不跨行时可以和上一次合并成一个
+    /// 撤销单元。
+    Deleting,
     /// 其他编辑，各自是独立的撤销单元。
     Other,
     /// 整体换成了另一份文本：事务不记录修改的文字，撤销、重做时由调用方换回自己保存的文本（见
@@ -232,7 +235,15 @@ pub fn backspace(
         movement::prev_grapheme(text, pos)
     };
 
-    delete_range(text, selection, from, pos)
+    deleting(delete_range(text, selection, from, pos))
+}
+
+/// 把没有选区时的删除标为 [`EditKind::Deleting`]，使连续的删除合并成一个撤销单元。
+fn deleting(transaction: Option<Transaction>) -> Option<Transaction> {
+    transaction.map(|transaction| Transaction {
+        kind: EditKind::Deleting,
+        ..transaction
+    })
 }
 
 /// 返回删除光标前后各一个字符的事务，用于删除空的括号或引号对；光标位于文档开头时返回 `None`。
@@ -289,7 +300,7 @@ pub fn delete_forward(text: &impl Lines, selection: Selection, word: bool) -> Op
     } else {
         movement::next_grapheme(text, pos)
     };
-    delete_range(text, selection, pos, to)
+    deleting(delete_range(text, selection, pos, to))
 }
 
 /// 返回回车（插入换行）的事务。
