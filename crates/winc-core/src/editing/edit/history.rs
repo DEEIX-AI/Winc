@@ -212,7 +212,21 @@ impl History {
             // 字符多占一个 `Change` 和一次堆分配，撤销栈随键入量线性增大。
             // 多光标的修改各在一处，只能整组追加。分组期间不经 `can_merge`，在此判断是否紧邻。
             let single = transaction.extra_after.is_empty();
+            // 连续的删除并成一处修改：删掉的文字接在一起，撤销时一次放回；接不上的按其他修改处理。
+            let merged = match (last.changes.last(), transaction.changes.as_slice()) {
+                (Some(prev), [next]) if !amend && transaction.kind == EditKind::Deleting => {
+                    merge_deletes(prev, next)
+                }
+                _ => None,
+            };
             let added = match (last.changes.last_mut(), transaction.changes.as_slice()) {
+                (Some(prev), _) if merged.is_some() => {
+                    let before = heap(&prev.removed);
+                    if let Some(merged) = merged {
+                        *prev = merged;
+                    }
+                    heap(&prev.removed).saturating_sub(before)
+                }
                 (Some(prev), [next]) if single && (!(grouping || amend) || extends(prev, next)) => {
                     let before = heap(&prev.inserted);
                     prev.inserted.push_str(&next.inserted);
@@ -479,14 +493,50 @@ fn extends(prev: &Change, next: &Change) -> bool {
     next.removed.is_empty() && next.start == prev.start + prev.inserted.chars().count()
 }
 
-/// 是否可以把 `next` 并入 `last`：两者都是键入，间隔不超过 [`MERGE_WINDOW`]，且插入位置首尾相接。
+/// 把紧接着的删除 `next` 并入 `prev`：向左删除（退格）时 `next` 删的文字紧挨在 `prev` 左边，向右
+/// 删除时紧挨在右边（删掉后落在同一位置）。两者都是纯删除、不含换行时合并成一处修改。
+fn merge_deletes(prev: &Change, next: &Change) -> Option<Change> {
+    let pure = |c: &Change| c.inserted.is_empty() && !c.removed.is_empty();
+    if !pure(prev) || !pure(next) || prev.removed.contains('\n') || next.removed.contains('\n') {
+        return None;
+    }
+    let width = next.removed.chars().count();
+    if next.start + width == prev.start {
+        let removed = format!("{}{}", next.removed, prev.removed);
+        Some(Change {
+            start: next.start,
+            removed,
+            inserted: String::new(),
+        })
+    } else if next.start == prev.start {
+        let removed = format!("{}{}", prev.removed, next.removed);
+        Some(Change {
+            start: prev.start,
+            removed,
+            inserted: String::new(),
+        })
+    } else {
+        None
+    }
+}
+
+/// 是否可以把 `next` 并入 `last`：两者都是键入或都是删除，间隔不超过 [`MERGE_WINDOW`]，且位置
+/// 首尾相接。
 fn can_merge(last: &Transaction, next: &Transaction) -> bool {
-    if last.kind != EditKind::Typing || next.kind != EditKind::Typing {
+    if last.kind != next.kind || !matches!(next.kind, EditKind::Typing | EditKind::Deleting) {
         return false;
     }
 
     if next.time.duration_since(last.time) > MERGE_WINDOW {
         return false;
+    }
+
+    if next.kind == EditKind::Deleting {
+        let single = last.extra_after.is_empty() && next.extra_before.is_empty();
+        let (Some(prev), [change]) = (last.changes.last(), next.changes.as_slice()) else {
+            return false;
+        };
+        return single && last.changes.len() == 1 && merge_deletes(prev, change).is_some();
     }
 
     // 多光标键入：各光标都只插入了不含空白的文字，且选区接在上一次键入之后继续输入。

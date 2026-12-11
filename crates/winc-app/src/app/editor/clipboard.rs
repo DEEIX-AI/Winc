@@ -9,10 +9,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use winc_preview::image::Pixels;
 
+// 位图转 RGBA 只有 Windows 的剪贴板用，其他平台上只在测试中编译。
+#[cfg(any(windows, test))]
+mod dib;
+
 /// 剪贴板中的图片。大图编码为 PNG 需要时间，可以留到后台线程上再编码（[`Self::into_png`]）。
 pub(crate) enum ClipImage {
     /// 已经是 PNG。
-    #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(not(any(test, target_os = "macos", windows)), allow(dead_code))]
     Png(Vec<u8>),
     /// RGBA 像素，每像素 4 字节，逐行排列。
     #[cfg_attr(any(test, target_os = "macos"), allow(dead_code))]
@@ -325,8 +329,8 @@ impl Clipboard {
 
     /// 返回剪贴板中的图片，还没有编码时不编码（见 [`ClipImage`]）；没有时返回 `None`。
     ///
-    /// macOS 上直接取出剪贴板中的 PNG（只有 TIFF 时由系统转换）；其他平台上 arboard 给出 RGBA
-    /// 像素。
+    /// macOS 上直接取出剪贴板中的 PNG（只有 TIFF 时由系统转换）；Windows 上优先取注册格式
+    /// `"PNG"`，没有时把位图转成 RGBA；其他平台上 arboard 给出 RGBA 像素。
     pub(in crate::app) fn image(&mut self) -> Option<ClipImage> {
         #[cfg(test)]
         {
@@ -336,7 +340,21 @@ impl Clipboard {
         {
             crate::macos::pasteboard_png().map(ClipImage::Png)
         }
-        #[cfg(all(not(test), not(target_os = "macos")))]
+        #[cfg(all(not(test), windows))]
+        {
+            match crate::windows::clipboard_image()? {
+                crate::windows::ClipboardImage::Png(png) => Some(ClipImage::Png(png)),
+                crate::windows::ClipboardImage::Dib(dib) => {
+                    let (width, height, bytes) = dib::to_rgba(&dib)?;
+                    Some(ClipImage::Rgba {
+                        width,
+                        height,
+                        bytes,
+                    })
+                }
+            }
+        }
+        #[cfg(all(not(test), not(target_os = "macos"), not(windows)))]
         {
             let image = self.system()?.get_image().ok()?;
             Some(ClipImage::Rgba {
@@ -349,7 +367,7 @@ impl Clipboard {
 
     /// 剪贴板中是否有图片。
     ///
-    /// macOS 上不取出数据；其他平台上需要解码一次。
+    /// macOS 和 Windows 上只问系统有没有图片的格式，不取出数据；其他平台上需要解码一次。
     pub(in crate::app) fn has_image(&mut self) -> bool {
         #[cfg(test)]
         {
@@ -359,7 +377,11 @@ impl Clipboard {
         {
             crate::macos::pasteboard_has_image()
         }
-        #[cfg(all(not(test), not(target_os = "macos")))]
+        #[cfg(all(not(test), windows))]
+        {
+            crate::windows::clipboard_has_image()
+        }
+        #[cfg(all(not(test), not(target_os = "macos"), not(windows)))]
         {
             self.system()
                 .is_some_and(|system| system.get_image().is_ok())

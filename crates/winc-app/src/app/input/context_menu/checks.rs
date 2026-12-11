@@ -280,6 +280,16 @@ impl App {
                 winc_config::AutoSave::ALL.get(i)
                     == Some(&self.config.auto_save.unwrap_or_default())
             }
+            MenuCommand::PathSeparator(i) => {
+                let Some(ContextMenu {
+                    target: MenuTarget::PathSeparator(setting),
+                    ..
+                }) = &self.overlays.context_menu
+                else {
+                    return Some(false);
+                };
+                winc_config::PathSeparator::ALL.get(i) == Some(&self.path_separator_of(*setting))
+            }
             MenuCommand::CursorStyle(i) => {
                 let Some(ContextMenu {
                     target: MenuTarget::CursorStyle(setting),

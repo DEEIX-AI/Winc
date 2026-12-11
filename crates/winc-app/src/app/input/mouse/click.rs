@@ -6,9 +6,60 @@ use crate::app::git::panel::PanelHit;
 
 impl App {
     /// 处理鼠标按键 `button` 在当前鼠标位置按下。
+    ///
+    /// 左键按在按钮上时先不执行，留到松开（见 [`App::release_button`]）。
     pub(in crate::app) fn on_mouse_down(&mut self, button: MouseButton) {
+        // 上一次按下没有收到松开：不再等它。
+        self.pointer.deferred_press = None;
+        if button == MouseButton::Left && self.defers_press() {
+            self.pointer.deferred_press = Some(self.pointer.mouse);
+            return;
+        }
         self.mouse_pressed(button);
         self.settle_tree();
+    }
+
+    /// 鼠标下是否是一个一次性的按钮，其操作应在松开时才执行。
+    ///
+    /// 只包括点一下就完成的按钮；打开菜单的按钮、可以拖动的部件（标签、文件树、滚动条、
+    /// 分隔条、文字）按下就开始响应。
+    fn defers_press(&self) -> bool {
+        if self.settings.open
+            || self.overlays.has_dialog()
+            || self.overlays.picker.open
+            || self.lsp_renaming()
+            || self.pointer.modifiers.control_key() && cfg!(target_os = "macos")
+        {
+            return false;
+        }
+        let (x, y) = self.pointer.mouse;
+        matches!(
+            self.target_at(x, y),
+            Target::NoticeButton(_)
+                | Target::NoticeClose(_)
+                | Target::TreeTool(_)
+                | Target::SidebarButton
+                | Target::NewTab
+                | Target::Preview(_)
+                | Target::Browser
+                | Target::RunFile
+                | Target::LatexStatus
+                | Target::Placeholder(_)
+                | Target::Start(_)
+                | Target::HttpRun(_)
+        )
+    }
+
+    /// 左键松开：按下时留待松开的按钮，鼠标仍在同一个按钮上才执行。
+    pub(in crate::app) fn release_button(&mut self) {
+        let Some((px, py)) = self.pointer.deferred_press.take() else {
+            return;
+        };
+        let (x, y) = self.pointer.mouse;
+        if self.target_at(px, py) == self.target_at(x, y) {
+            self.mouse_pressed(MouseButton::Left);
+            self.settle_tree();
+        }
     }
 
     /// 这次按下落在 `target` 上，是否在快速打开、名字输入框以外，需要先把它们收尾。

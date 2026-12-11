@@ -98,3 +98,30 @@ fn rewalking_keeps_a_selected_history_only_file() {
     assert_eq!(doc.path.as_deref(), Some(root.join(".env").as_path()));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 状态栏的提示按钮始终在原位：没有提示时也能点开历史，看过以后不消失。
+#[test]
+fn the_notices_button_stays_in_the_status_bar() {
+    let dir = sample_folder("picker-notices-button");
+    let mut app = app_with(&dir, false);
+    let button = |app: &mut App| {
+        paint(app);
+        let found = app
+            .hits
+            .status
+            .iter()
+            .find(|(_, i)| *i == StatusItem::Notices);
+        found.map(|(rect, _)| (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0))
+    };
+
+    let at = button(&mut app).expect("没有提示时按钮也在");
+    app.notify(NoticeKind::Error, "出错了".to_owned());
+
+    click(&mut app, at);
+    assert!(app.overlays.picker.notices);
+    app.close_picker();
+    assert_eq!(button(&mut app), Some(at), "看过以后按钮还在原位");
+    click(&mut app, at);
+    assert!(app.overlays.picker.notices);
+    assert_eq!(app.overlays.picker.hits.len(), 1);
+}

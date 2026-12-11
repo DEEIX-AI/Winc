@@ -216,6 +216,19 @@ pub fn ignored_files(frame: &mut Frame<'_>, center: (f32, f32), color: Color, cl
     );
 }
 
+/// 绘制「文件掩码」图标，约 12×12：一个星号，表示 `*.rs` 这样的通配。
+pub fn wildcard(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw(
+        frame,
+        Icon::Asterisk,
+        center,
+        12.0,
+        RING_STROKE,
+        color,
+        clip,
+    );
+}
+
 /// 绘制「仅在打开的文件中搜索」图标，约 12×12：打开的文件。
 pub fn open_files(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     draw(

@@ -164,6 +164,8 @@ pub enum MenuCommand {
     RenameGroup,
     /// 为最近目录设置别名。
     RenameRecent,
+    /// 置顶（`true`）或取消置顶右键点击的最近目录。
+    PinRecent(bool),
     /// 打开右键点击的最近条目。
     OpenRecentEntry(bool),
     /// 移除右键点击的最近条目。
@@ -209,6 +211,8 @@ pub enum MenuCommand {
     SaveAs,
     Close,
     CloseOthers,
+    /// 固定（`true`）或取消固定标签。
+    PinTab(bool),
     CloseRight,
     CloseLeft,
     /// 关闭所有没有未保存修改的标签。
@@ -428,6 +432,9 @@ pub enum MenuCommand {
     /// 设置中「光标样式」菜单的一项，参数为
     /// [`CursorStyle::ALL`](winc_config::CursorStyle::ALL) 中的序号（从 0 起）。
     CursorStyle(usize),
+    /// 设置中「复制路径的分隔符」菜单的一项，参数为
+    /// [`PathSeparator::ALL`](winc_config::PathSeparator::ALL) 中的序号（从 0 起）。
+    PathSeparator(usize),
     /// 设置中「光标移动」菜单的一项，参数为
     /// [`SmoothCaret::ALL`](winc_config::SmoothCaret::ALL) 中的序号（从 0 起）。
     SmoothCaret(usize),

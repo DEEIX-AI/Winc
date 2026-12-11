@@ -21,6 +21,8 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::RemoveFolder => t!("menu-remove-folder"),
         MenuCommand::RenameGroup => t!("menu-rename-group"),
         MenuCommand::RenameRecent => t!("menu-recent-rename"),
+        MenuCommand::PinRecent(true) => t!("menu-recent-pin"),
+        MenuCommand::PinRecent(false) => t!("menu-recent-unpin"),
         MenuCommand::OpenRecentEntry(false) => t!("common-open"),
         MenuCommand::OpenRecentEntry(true) => t!("menu-open-in-new-window"),
         MenuCommand::RemoveRecentEntry => t!("menu-remove-from-recent"),
@@ -47,6 +49,8 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::SaveAs => t!("cmd-save-as"),
         MenuCommand::Close => t!("common-close"),
         MenuCommand::CloseOthers => t!("cmd-close-other-tabs"),
+        MenuCommand::PinTab(true) => t!("menu-pin-tab"),
+        MenuCommand::PinTab(false) => t!("menu-unpin-tab"),
         MenuCommand::SplitRight => t!("cmd-split-right"),
         MenuCommand::SplitDown => t!("cmd-split-down"),
         MenuCommand::MoveToSplitRight => t!("cmd-move-to-split-right"),
@@ -335,6 +339,9 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::AutoSave(i) => winc_config::AutoSave::ALL
             .get(i)
             .map_or("", |&choice| crate::layout::auto_save_label(choice)),
+        MenuCommand::PathSeparator(i) => winc_config::PathSeparator::ALL
+            .get(i)
+            .map_or("", |&choice| crate::layout::path_separator_label(choice)),
         MenuCommand::CursorStyle(i) => winc_config::CursorStyle::ALL
             .get(i)
             .map_or("", |&choice| crate::layout::cursor_style_label(choice)),

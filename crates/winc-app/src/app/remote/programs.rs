@@ -185,11 +185,29 @@ fn fetch(listed: &Listed) -> Result<Vec<u8>, String> {
     {
         return Ok(content);
     }
-    let content = download(listed)?;
+    let content = download(listed).map_err(|reason| offline_hint(listed, &name, &reason))?;
     if let Some(path) = &cached {
         store(path, &content);
     }
     Ok(content)
+}
+
+/// 下载 `listed` 失败（`reason`）时给用户看的说明：在能联网的电脑上取得这个程序，放进 Winc 查找
+/// 服务进程的目录（`name` 是放进去的文件名），即可离线连接。
+fn offline_hint(listed: &Listed, name: &str, reason: &str) -> String {
+    let channels = option_env!("WINC_UPDATE_CHANNELS").unwrap_or_default();
+    let Some(url) = server_url(channels, &listed.system) else {
+        return reason.to_owned();
+    };
+    let dir = server_dirs().into_iter().next().unwrap_or_default();
+    t!(
+        "workspace-remote-server-offline",
+        reason = reason,
+        url = url,
+        name = name,
+        dir = dir.display().to_string()
+    )
+    .to_string()
 }
 
 /// 在后台整理本机缓存的服务进程：删除其他版本的（见 [`prune`]）；`prefetch` 时（SSH 远程模块

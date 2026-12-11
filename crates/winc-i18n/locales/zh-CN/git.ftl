@@ -616,6 +616,7 @@ git-op-new-worktree = 新建工作树「{ $name }」
 
 git-op-checkout-commit = 签出 { $commit }
 git-op-cherry-pick = 拣选 { $commit }
+git-op-cherry-pick-commits = 拣选 { $count } 个提交
 git-op-revert = 还原 { $commit }
 git-op-reset = 将「{ $branch }」重置到 { $commit }
 git-op-reset-hard = 将「{ $branch }」硬重置到 { $commit }

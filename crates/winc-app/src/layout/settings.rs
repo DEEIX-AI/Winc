@@ -70,8 +70,14 @@ pub enum Setting {
     EditorLigatures,
     /// 代码注释使用斜体（`editor.italicComments`）。
     ItalicComments,
+    /// 按住 Ctrl（macOS 为 ⌘）滚动滚轮时缩放（`editor.wheelZoom`）。
+    WheelZoom,
+    /// 在请求文件旁边的窗格里显示 HTTP 响应（`editor.httpResponseBeside`）。
+    HttpResponseBeside,
     /// Tab 宽度。
     TabWidth,
+    /// 标签数量上限（`editor.maxTabs`）。
+    MaxTabs,
     /// 自动保存。
     AutoSave,
     /// 热退出：退出时不逐个询问是否保存，下次打开时恢复未保存的修改。
@@ -185,6 +191,10 @@ pub enum Setting {
     CompactFolders,
     /// 文件树的排序方式（`tree.sortOrder`）。
     TreeSortOrder,
+    /// 复制完整路径的分隔符（`tree.copyPathSeparator`）。
+    CopyPathSeparator,
+    /// 复制相对路径的分隔符（`tree.copyRelativePathSeparator`）。
+    CopyRelativePathSeparator,
     /// 鼠标停在文件树的文件上时显示大小和修改时间（`tree.showDetails`）。
     TreeDetails,
     /// 滚动文件树时将上级目录固定在顶部（`tree.stickyScroll`）。
@@ -215,6 +225,8 @@ pub enum Setting {
     MarkdownLineNumbers,
     /// Markdown 预览中段落里的单个换行按空格连接（`markdown.strictLineBreaks`）。
     MarkdownStrictBreaks,
+    /// Markdown 预览中的 front matter 一键一行排成两列（`markdown.frontVertical`）。
+    MarkdownFrontVertical,
     /// Markdown 预览左侧显示标题目录（`markdown.outline`）。
     MarkdownOutline,
     /// Markdown 预览为标题显示层级编号（`markdown.numberHeadings`）。

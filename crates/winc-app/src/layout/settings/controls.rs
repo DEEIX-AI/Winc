@@ -103,6 +103,7 @@ impl Setting {
             | Setting::TerminalFontWeight
             | Setting::MarkdownSize
             | Setting::TabWidth
+            | Setting::MaxTabs
             | Setting::GitScanDepth
             | Setting::AiTimeout => SettingControl::Stepper,
             Setting::Theme => SettingControl::Themes,
@@ -144,6 +145,8 @@ impl Setting {
             | Setting::CursorBlinking
             | Setting::EditorLigatures
             | Setting::ItalicComments
+            | Setting::WheelZoom
+            | Setting::HttpResponseBeside
             | Setting::Outline
             | Setting::LineNumbers
             | Setting::DiffInline
@@ -160,6 +163,7 @@ impl Setting {
             | Setting::MarkdownFitTables
             | Setting::MarkdownLineNumbers
             | Setting::MarkdownStrictBreaks
+            | Setting::MarkdownFrontVertical
             | Setting::MarkdownOutline
             | Setting::MarkdownNumberHeadings
             | Setting::MarkdownDrag
@@ -259,6 +263,8 @@ impl Setting {
             | Setting::GitLogPlacement
             | Setting::GitPullMode
             | Setting::StartupView
+            | Setting::CopyPathSeparator
+            | Setting::CopyRelativePathSeparator
             | Setting::AiProtocol
             | Setting::AiCommitPrompt
             | Setting::Keymap => SettingControl::Choice,

@@ -233,7 +233,7 @@ impl App {
     }
 
     /// 处理触控板捏合 `delta`（放大为正）：鼠标位于查看区域内时以鼠标处为中心缩放。
-    pub(crate) fn diagram_view_pinch(&mut self, delta: f32) {
+    pub(crate) fn diagram_view_pinch(&mut self, delta: f32) -> bool {
         let (x, y) = self.pointer.mouse;
         if self
             .preview
@@ -243,7 +243,9 @@ impl App {
             .is_some_and(|v| v.area.contains(x, y))
         {
             self.zoom_diagram(1.0 + delta, Some((x, y)));
+            return true;
         }
+        false
     }
 
     /// 处理全屏查看时的按键：`Esc` 关闭，`+`、`-` 缩放，`0` 恢复适应查看区域的倍数；是否同时

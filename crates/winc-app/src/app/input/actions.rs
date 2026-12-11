@@ -152,13 +152,13 @@ impl App {
             }
             CloseOtherTabs => {
                 if let Some(id) = self.editor.active().map(|d| d.id) {
-                    let others = self.editor.tabs().iter().map(|d| d.id);
-                    self.close_tabs(others.filter(|&other| other != id).collect());
+                    let others = (self.editor.tabs().iter()).filter(|d| !d.is_pinned());
+                    self.close_tabs(others.map(|d| d.id).filter(|&other| other != id).collect());
                 }
             }
             CloseAllTabs => {
-                let all = self.editor.tabs().iter().map(|d| d.id).collect();
-                self.close_tabs(all);
+                let all = (self.editor.tabs().iter()).filter(|d| !d.is_pinned());
+                self.close_tabs(all.map(|d| d.id).collect());
             }
             ReopenClosed => self.reopen_closed(),
             SplitRight => self.split_editor(Axis::Row),

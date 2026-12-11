@@ -151,6 +151,16 @@ pub fn startup_view_label(choice: winc_config::StartupView) -> &'static str {
     }
 }
 
+/// 返回复制路径的分隔符 `choice` 在设置中显示的名称。
+pub fn path_separator_label(choice: winc_config::PathSeparator) -> &'static str {
+    use winc_config::PathSeparator::{Auto, Backslash, Slash};
+    match choice {
+        Auto => t!("settings-path-separator-auto"),
+        Slash => t!("settings-path-separator-slash"),
+        Backslash => t!("settings-path-separator-backslash"),
+    }
+}
+
 /// 返回拉取方式 `choice` 在设置中显示的名称。
 pub fn pull_mode_label(choice: winc_config::PullMode) -> &'static str {
     use winc_config::PullMode::{Config, Merge, Rebase};

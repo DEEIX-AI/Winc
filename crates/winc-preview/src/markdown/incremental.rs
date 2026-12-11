@@ -244,7 +244,7 @@ impl Markdown {
             return None;
         }
 
-        let mut local = parse_with(&window, self.soft_breaks);
+        let mut local = parse_with(&window, self.options);
         if self.blank_lines {
             local = local.with_blank_lines_inner(&window, end < body);
         }

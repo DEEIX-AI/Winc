@@ -218,12 +218,29 @@ fn osc8_at(
     None
 }
 
+/// 终端输出里的路径 `text` 开头的 `~` 换成用户的主目录（提示符里常这样写）；远端的主目录这里
+/// 不知道，不换。
+fn expand_home(root: Option<&Path>, text: &str) -> Option<PathBuf> {
+    let rest = text.strip_prefix('~')?;
+    if !(rest.is_empty() || rest.starts_with(['/', '\\']))
+        || root.is_some_and(winc_backend::is_remote)
+    {
+        return None;
+    }
+    let home = crate::app::workspace::picker::home_dir()?;
+    Some(home.join(rest.trim_start_matches(['/', '\\'])))
+}
+
 /// 第 `line` 行第 `col` 格上的链接。
+///
+/// 不带分隔符和点的词（`src`、`Makefile`）只在 `held`（按住了打开链接的修饰键）时认：不按键时
+/// 鼠标停在任何一个词上都去查它是否存在，且提示会不停地冒出来。
 fn link_at(
     tab: &TermTab,
     line: u64,
     col: usize,
     root: Option<&Path>,
+    held: bool,
     exists: &dyn Fn(&Path, bool) -> bool,
 ) -> Option<(usize, usize, Target)> {
     let text = tab.line(line)?;
@@ -245,7 +262,14 @@ fn link_at(
     let found = locations(text, true)
         .into_iter()
         .find(|l| (l.start..l.end).contains(&col))?;
-    let path = in_project(root, PathBuf::from(&found.path))?;
+    let plain = !found.path.contains(['/', '\\', '.']);
+    if plain && !held {
+        return None;
+    }
+    let path = match expand_home(root, &found.path) {
+        Some(home) => home,
+        None => in_project(root, PathBuf::from(&found.path))?,
+    };
     let path = if path.is_absolute() {
         path
     } else {
@@ -316,7 +340,8 @@ impl App {
                 let tab = self.terminal.tab()?;
                 let exists = |path: &Path, numbered| self.terminal_target(path, numbered);
                 let root = root.as_deref();
-                let (start, end, target) = link_at(tab, point.line, point.col, root, &exists)?;
+                let (start, end, target) =
+                    link_at(tab, point.line, point.col, root, held, &exists)?;
                 Some(TermLink {
                     tab: tab.id,
                     line: point.line,

@@ -286,6 +286,11 @@ impl App {
             None => {}
         }
         self.watch_extra_folders();
+        // 目录打开时已查过仓库（`folder_opened`），那时附加的目录还没有恢复，其中的仓库补查一遍。
+        if !self.extra_folders().is_empty() {
+            self.git_discover();
+            self.git_scan_repositories();
+        }
         // 备份和各标签的文件在后台读：要等备份锁，目录可能在很慢的磁盘上。
         self.disk.restoring = Some(root.clone());
         let backups = self.backup.root.clone();
@@ -643,6 +648,10 @@ impl App {
         let locked = (self.editor.documents.iter()).filter(|doc| doc.is_locked());
         let readonly = locked.filter_map(|doc| doc.path.clone()).collect();
         let readonly_all = self.editor.all_locked();
+        let pinned = (self.editor.documents.iter())
+            .filter(|doc| doc.is_pinned())
+            .filter_map(|doc| doc.path.clone())
+            .collect();
         let bookmarks = self
             .editor
             .all_bookmarks()
@@ -682,6 +691,7 @@ impl App {
                 name,
                 project,
                 readonly,
+                pinned,
                 languages,
                 encodings,
                 readonly_all,

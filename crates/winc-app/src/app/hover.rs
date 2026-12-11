@@ -221,6 +221,7 @@ impl Hover {
                         | PanelButton::Regex
                         | PanelButton::Ignored
                         | PanelButton::OpenOnly
+                        | PanelButton::Mask
                         | PanelButton::ReplaceAll
                 )
                 | Hover::RowAction(..)

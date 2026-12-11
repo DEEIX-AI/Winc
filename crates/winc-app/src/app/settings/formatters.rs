@@ -700,6 +700,8 @@ impl App {
             | Setting::GitLogPlacement
             | Setting::GitPullMode
             | Setting::StartupView
+            | Setting::CopyPathSeparator
+            | Setting::CopyRelativePathSeparator
             | Setting::AiProtocol
             | Setting::AiCommitPrompt
             | Setting::DropFolder
@@ -735,6 +737,9 @@ impl App {
                     Setting::GitOpenWorktree => MenuTarget::OpenWorktree,
                     Setting::GitPullMode => MenuTarget::PullMode,
                     Setting::StartupView => MenuTarget::StartupView,
+                    Setting::CopyPathSeparator | Setting::CopyRelativePathSeparator => {
+                        MenuTarget::PathSeparator(setting)
+                    }
                     Setting::AiProtocol => MenuTarget::AiProtocol,
                     Setting::GitLogPlacement => MenuTarget::LogPlacement,
                     Setting::DropFolder => MenuTarget::DropFolder,

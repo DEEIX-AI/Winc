@@ -98,6 +98,9 @@ impl Document {
             self.rendered = false;
             self.readonly = self.readonly_before_preview;
         }
+        if mode != PreviewMode::Preview {
+            self.preview_locked = false;
+        }
         // 表格在只看预览和分栏时都有，换显示方式时一律重新读。
         self.table = None;
         self.split = mode == PreviewMode::Split;

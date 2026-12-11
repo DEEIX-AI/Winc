@@ -59,7 +59,7 @@ fn file_urls_become_paths_and_positions() {
 /// 不算。
 #[test]
 fn osc8_links_span_their_text_and_take_the_nearby_position() {
-    let at = |tab: &TermTab, col| link_at(tab, 0, col, None, &|_, _| false);
+    let at = |tab: &TermTab, col| link_at(tab, 0, col, None, false, &|_, _| false);
     let file = |path: &str, line, col| Target::File {
         path: PathBuf::from(path),
         line,
@@ -92,4 +92,28 @@ fn osc8_links_span_their_text_and_take_the_nearby_position() {
     let url = Target::Url("https://example.com/".into());
     assert_eq!(at(&tab, 0), Some((0, 4, url)));
     assert_eq!(at(&tab, 5), None);
+}
+
+/// 不带分隔符的词（目录、没有扩展名的文件）按是否存在认，只在按住修饰键时；开头的 `~` 是主目录。
+#[test]
+fn plain_names_link_only_while_held_and_tilde_is_the_home_directory() {
+    let tab = terminal("ls: src ~/work ok");
+    let exists = |path: &Path, _: bool| path.ends_with("src") || path.ends_with("work");
+    let root = Some(Path::new("/w"));
+    let at = |col, held| link_at(&tab, 0, col, root, held, &exists);
+    assert_eq!(at(5, false), None, "不按键时不查词");
+    let Some((start, end, Target::File { path, .. })) = at(5, true) else {
+        panic!("按住修饰键时 `src` 是链接");
+    };
+    assert_eq!((start, end), (4, 7));
+    assert_eq!(path, Path::new("/w/src"));
+    assert_eq!(at(0, true), None, "不存在的词不是链接");
+
+    let home = crate::app::workspace::picker::home_dir().unwrap();
+    let Some((.., Target::File { path, .. })) = at(10, false) else {
+        panic!("`~/work` 不按键也是链接");
+    };
+    assert_eq!(path, home.join("work"));
+    assert_eq!(expand_home(None, "~"), Some(home));
+    assert_eq!(expand_home(None, "~user/x"), None);
 }

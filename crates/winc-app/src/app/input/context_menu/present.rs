@@ -256,6 +256,9 @@ impl App {
             MenuTarget::AutoSave => (0..winc_config::AutoSave::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::AutoSave(i), true))
                 .collect(),
+            MenuTarget::PathSeparator(_) => (0..winc_config::PathSeparator::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::PathSeparator(i), true))
+                .collect(),
             MenuTarget::CursorStyle(_) => (0..winc_config::CursorStyle::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::CursorStyle(i), true))
                 .collect(),
@@ -325,6 +328,8 @@ impl App {
                     MenuEntry::Separator,
                 ];
                 if *folder {
+                    let pinned = self.state.recent_pinned(path);
+                    entries.push(MenuEntry::Item(PinRecent(!pinned), true));
                     entries.push(MenuEntry::Item(RenameRecent, true));
                 }
                 if crate::app::recent_host(path).is_none() {
@@ -709,6 +714,7 @@ impl App {
                     },
                     docs.iter().any(|d| !d.is_dirty()),
                     movable,
+                    doc.is_pinned(),
                 );
                 // 与当前标签、其他标签比较：这个标签不能比较时都没有；右键的就是当前标签时前一项
                 // 不可用，其他标签列在子菜单中。
@@ -914,7 +920,11 @@ impl App {
             ),
             MenuTarget::LogCommits(oids) => {
                 let enabled = self.log_commits_squashable(oids);
-                let mut menu = vec![MenuEntry::Item(MenuCommand::LogSquashCommits, enabled)];
+                let pickable = self.log_commits_pickable(oids);
+                let mut menu = vec![
+                    MenuEntry::Item(MenuCommand::LogCherryPick, pickable),
+                    MenuEntry::Item(MenuCommand::LogSquashCommits, enabled),
+                ];
                 if oids.len() == 2 {
                     menu.extend([
                         MenuEntry::Separator,
@@ -1049,6 +1059,7 @@ impl App {
                 | MenuTarget::SearchStyle
                 | MenuTarget::AutoSave
                 | MenuTarget::CursorStyle(_)
+                | MenuTarget::PathSeparator(_)
                 | MenuTarget::SmoothCaret
                 | MenuTarget::Zoom
                 | MenuTarget::BackgroundImage
@@ -1084,6 +1095,7 @@ impl App {
             MenuTarget::SearchStyle => Some(Setting::FindInFiles),
             MenuTarget::AutoSave => Some(Setting::AutoSave),
             MenuTarget::CursorStyle(setting) => Some(setting),
+            MenuTarget::PathSeparator(setting) => Some(setting),
             MenuTarget::SmoothCaret => Some(Setting::SmoothCaret),
             MenuTarget::Zoom => Some(Setting::Zoom),
             MenuTarget::BackgroundImage => Some(Setting::BackgroundImage),

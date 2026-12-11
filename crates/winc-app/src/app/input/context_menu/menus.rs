@@ -376,7 +376,8 @@ pub struct TabFileActions {
 /// 两者相同；多选时是选中的最左、最右一个），其中 `selected` 个是菜单作用的（多选时选中的
 /// 个数，否则是 1），共 `count` 个。
 ///
-/// `any_saved` 表示是否有不含未保存修改的标签，`movable` 表示作用的标签都可以移到新窗口。
+/// `any_saved` 表示是否有不含未保存修改的标签，`movable` 表示作用的标签都可以移到新窗口，
+/// `pinned` 表示右键点击的标签已固定。
 pub fn tab_menu(
     (first, last): (usize, usize),
     selected: usize,
@@ -384,6 +385,7 @@ pub fn tab_menu(
     file: TabFileActions,
     any_saved: bool,
     movable: bool,
+    pinned: bool,
 ) -> Vec<MenuEntry> {
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
@@ -395,6 +397,8 @@ pub fn tab_menu(
         Item(CloseRight, last + 1 < count),
         Item(CloseSaved, any_saved),
         Item(CloseAll, true),
+        Separator,
+        Item(PinTab(!pinned), true),
         Separator,
         Item(Save, file.save),
         Item(SaveAs, file.save_as),
@@ -408,6 +412,7 @@ pub fn tab_menu(
         Item(CopyPath, file.copy),
         Item(CopyRelativePath, file.relative),
         Item(CopyFileName, file.copy),
+        Item(Rename, file.opened),
         Separator,
         Item(OpenWithDefaultApp, file.opened),
         Item(Reveal, file.reveal),

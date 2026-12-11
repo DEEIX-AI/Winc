@@ -27,11 +27,7 @@ impl ApplicationHandler<UserEvent> for App {
         let scale = screen.map_or(1.0, |screen| screen.scale_factor() as f32);
         self.request_wallpaper(((expected.0 as f32, expected.1 as f32), scale));
 
-        let title = self
-            .editor
-            .workspace
-            .as_ref()
-            .map_or(crate::layout::PRODUCT_NAME, |w| w.name.as_str());
+        let title = (self.window_title()).unwrap_or_else(|| crate::layout::PRODUCT_NAME.to_owned());
         let saved = self.saved_window_frame();
         // 从已有窗口打开的新窗口使用记录的大小（没有记录时使用默认大小），位置相对来源窗口向
         // 右下方偏移。偏移后的位置与记录的位置都按当前显示器校验，不在任何显示器上时由系统决定。
@@ -54,7 +50,7 @@ impl ApplicationHandler<UserEvent> for App {
         // 建窗口之前能定下的外观；X11、Wayland 上总能定下。
         let theme = forced_theme(&self.theme_choice).or_else(|| self.system_theme());
         let mut attributes = Window::default_attributes()
-            .with_title(title)
+            .with_title(&title)
             .with_inner_size(LogicalSize::new(width, height))
             .with_min_inner_size(LogicalSize::new(MIN_WIDTH, MIN_HEIGHT))
             .with_theme(theme)
@@ -485,11 +481,7 @@ impl App {
                 ..
             } => self.on_mouse_up(button),
             WindowEvent::MouseWheel { delta, phase, .. } => self.on_wheel_event(delta, phase),
-            WindowEvent::PinchGesture { delta, .. } => {
-                self.diagram_view_pinch(delta as f32);
-                self.pdf_pinch(delta as f32);
-                self.picture_pinch(delta as f32);
-            }
+            WindowEvent::PinchGesture { delta, .. } => self.pinch(delta as f32),
             WindowEvent::HoveredFile(_) => self.hover_file(),
             WindowEvent::HoveredFileCancelled => self.end_file_hover(),
             WindowEvent::DroppedFile(path) => self.drop_file(&path),
@@ -877,6 +869,7 @@ impl App {
             self.open_startup_terminal();
         }
         self.track_navigation();
+        self.enforce_tab_limit();
         self.check_lsp_rename();
         self.discover_tick();
 
@@ -919,6 +912,8 @@ impl App {
         earliest(&mut wake, mapping);
         let pdf_tools = self.pdf_tools_tick(now);
         earliest(&mut wake, pdf_tools);
+        let copied = self.markdown_copied_tick(now);
+        earliest(&mut wake, copied);
         let chord = self.chord_tick(now);
         earliest(&mut wake, chord);
         // 当前标签正在读取且保留上一帧未绘制时，到期仍未读取完成则绘制「正在读取」。

@@ -254,6 +254,8 @@ pub struct Session {
     pub project: Option<PathBuf>,
     /// 打开着的标签中用户设为只读的文件。
     pub readonly: Vec<PathBuf>,
+    /// 打开着的标签中固定的文件。
+    pub pinned: Vec<PathBuf>,
     /// 打开着的标签中用户选择了语言的文件，及所选语言的 id。
     pub languages: Vec<(PathBuf, String)>,
     /// 打开着的标签中用户经「通过编码重新打开」选择了编码的文件，及所选编码的名字。
@@ -925,8 +927,12 @@ impl State {
     ///
     /// 首次进入最近列表的目录会被分配一个徽章颜色。
     pub fn remember(&mut self, folder: &Path) {
-        self.recent.retain(|p| p != folder);
-        self.recent.insert(0, folder.to_path_buf());
+        // 置顶的目录留在原处，其余的排在置顶的目录之后。
+        if !self.recent_pinned(folder) {
+            self.recent.retain(|p| p != folder);
+            self.recent
+                .insert(self.pinned_count(), folder.to_path_buf());
+        }
         self.recent.truncate(MAX_RECENT);
         self.prune_recent_details();
         self.assign_badges();

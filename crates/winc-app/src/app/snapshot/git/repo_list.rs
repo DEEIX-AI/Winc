@@ -123,3 +123,30 @@ fn a_repository_removed_from_the_list_stays_out_until_added_again() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 回归：在窗口里切到另一个目录（如另一个工作树），恢复的附加目录里的仓库也在列表中。
+#[test]
+fn restored_extra_folders_bring_their_repositories_back() {
+    let dir = search_folder("git-repo-list-restored");
+    let (Some(other), Some(main), Some(extra)) = (
+        repo_at(&dir.join("other")),
+        repo_at(&dir.join("main")),
+        repo_at(&dir.join("extra")),
+    ) else {
+        return;
+    };
+    let Some(mut app) = open_shallow(&other) else {
+        return;
+    };
+    app.state.set_session(winc_config::Session {
+        folder: main.clone(),
+        folders: vec![extra.clone()],
+        ..winc_config::Session::default()
+    });
+    app.open_folder_now(&main);
+    settle(&mut app, |app| !app.git_scanning());
+    assert_eq!(app.git.repositories, [main.clone(), extra]);
+    assert_eq!(app.git.root.as_ref(), Some(&main));
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

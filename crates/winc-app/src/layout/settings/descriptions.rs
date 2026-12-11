@@ -35,6 +35,10 @@ impl Setting {
             Setting::CloseWhenEmpty => Some(t!("settings-close-when-empty-desc")),
             Setting::RestoreFolder => Some(t!("settings-restore-folder-desc")),
             Setting::StartupView => Some(t!("settings-startup-view-desc")),
+            Setting::CopyPathSeparator => Some(t!("settings-copy-path-separator-desc")),
+            Setting::CopyRelativePathSeparator => {
+                Some(t!("settings-copy-relative-path-separator-desc"))
+            }
             Setting::RecordRecentFolders => Some(t!("settings-record-recent-folders-desc")),
             Setting::RecordRecentFiles => Some(t!("settings-record-recent-files-desc")),
             Setting::DefaultLanguage => Some(t!("settings-default-language-desc")),
@@ -71,6 +75,9 @@ impl Setting {
             Setting::HoverAbove => Some(t!("settings-hover-above-desc")),
             Setting::EditorLigatures => Some(t!("settings-editor-ligatures-desc")),
             Setting::ItalicComments => Some(t!("settings-italic-comments-desc")),
+            Setting::WheelZoom => Some(t!("settings-wheel-zoom-desc")),
+            Setting::HttpResponseBeside => Some(t!("settings-http-response-beside-desc")),
+            Setting::MaxTabs => Some(t!("settings-max-tabs-desc")),
             Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),
             Setting::DiffInline => Some(t!("settings-diff-inline-desc")),
             Setting::DiffCollapse => Some(t!("settings-diff-collapse-desc")),
@@ -101,6 +108,7 @@ impl Setting {
             Setting::SplitPreviewPosition => Some(t!("settings-split-preview-position-desc")),
             Setting::MarkdownLineNumbers => Some(t!("settings-markdown-line-numbers-desc")),
             Setting::MarkdownStrictBreaks => Some(t!("settings-markdown-strict-breaks-desc")),
+            Setting::MarkdownFrontVertical => Some(t!("settings-markdown-front-vertical-desc")),
             Setting::MarkdownOutline => Some(t!("settings-markdown-outline-desc")),
             Setting::MarkdownNumberHeadings => Some(t!("settings-markdown-number-headings-desc")),
             Setting::MarkdownDrag => Some(t!("settings-markdown-drag-desc")),

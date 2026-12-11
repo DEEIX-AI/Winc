@@ -12,7 +12,7 @@ pub enum SettingsPage {
     Appearance,
     /// 编辑器：编辑区的字体、文本、显示、括号、光标、自动配对、新建文件的语言和 Vim 模式。
     Editor,
-    /// 文件：标签页、文件树、大纲和在文件中查找。
+    /// 文件：标签页、文件树、路径与过滤、大纲和在文件中查找。
     Files,
     /// Markdown：预览的版式、渲染和侧边辅助，写作辅助、粘贴图片和 LaTeX 程序。
     Markdown,
@@ -207,6 +207,7 @@ impl SettingsPage {
                         S::EditorFontWeight,
                         S::EditorLigatures,
                         S::ItalicComments,
+                        S::WheelZoom,
                     ],
                 ),
                 group(
@@ -283,6 +284,8 @@ impl SettingsPage {
                         S::CloseTabOnDoubleClick,
                         S::NewFileOnDoubleClick,
                         S::FullTabNames,
+                        S::MaxTabs,
+                        S::HttpResponseBeside,
                     ],
                 ),
                 group(
@@ -295,6 +298,13 @@ impl SettingsPage {
                         S::ExpandLongNames,
                         S::CompactFolders,
                         S::AutoReveal,
+                    ],
+                ),
+                group(
+                    t!("settings-group-paths"),
+                    vec![
+                        S::CopyPathSeparator,
+                        S::CopyRelativePathSeparator,
                         S::FilesExclude,
                         S::DropFolder,
                     ],
@@ -318,6 +328,7 @@ impl SettingsPage {
                     t!("settings-group-rendering"),
                     vec![
                         S::MarkdownStrictBreaks,
+                        S::MarkdownFrontVertical,
                         S::MarkdownNumberHeadings,
                         S::RemoteImages,
                     ],
@@ -597,7 +608,9 @@ impl Setting {
             | S::EditorLineHeight
             | S::EditorFontWeight
             | S::TabWidth => SettingsPage::Editor,
-            S::EditorLigatures | S::ItalicComments => SettingsPage::Editor,
+            S::EditorLigatures | S::ItalicComments | S::WheelZoom | S::HttpResponseBeside => {
+                SettingsPage::Editor
+            }
             S::LineNumbers | S::WordWrap | S::EditorRulers => SettingsPage::Editor,
             S::AlignColumns => SettingsPage::Editor,
             S::Minimap | S::StickyScroll | S::RenderWhitespace | S::RenderLineEndings => {
@@ -610,7 +623,7 @@ impl Setting {
             S::HoverAbove => SettingsPage::Editor,
             S::WholeLines | S::CursorStyle | S::SmoothCaret => SettingsPage::Editor,
             S::CursorBlinking | S::DragAndDrop | S::AutoPair(_) => SettingsPage::Editor,
-            S::FullTabNames | S::CloseTabOnDoubleClick | S::NewFileOnDoubleClick => {
+            S::FullTabNames | S::CloseTabOnDoubleClick | S::NewFileOnDoubleClick | S::MaxTabs => {
                 SettingsPage::Files
             }
             S::DefaultLanguage | S::DetectLanguageOnPaste | S::VimMode | S::VimClipboard => {
@@ -627,6 +640,8 @@ impl Setting {
             | S::ExpandLongNames
             | S::FilesExclude
             | S::CompactFolders
+            | S::CopyPathSeparator
+            | S::CopyRelativePathSeparator
             | S::Outline
             | S::OutlinePosition
             | S::FindInFiles => SettingsPage::Files,
@@ -637,6 +652,7 @@ impl Setting {
             | S::MarkdownFitTables
             | S::MarkdownLineNumbers
             | S::MarkdownStrictBreaks
+            | S::MarkdownFrontVertical
             | S::MarkdownOutline
             | S::MarkdownNumberHeadings
             | S::MarkdownDrag => SettingsPage::Markdown,

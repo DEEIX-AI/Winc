@@ -3,6 +3,7 @@
 //! 每一项设置的键名和读写规则由 `fields` 模块给出。
 
 mod auto_pairs;
+mod display;
 mod fields;
 mod plugins;
 mod proxy;
@@ -18,6 +19,10 @@ use fields::*;
 use winc_i18n::{LocaleChoice, t};
 
 pub use auto_pairs::{AutoPair, AutoPairs};
+pub use display::{
+    BackgroundFit, BracketGuides, CursorStyle, RenderWhitespace, SmoothCaret, SplitPosition,
+    TextWidth,
+};
 pub use fields::set_settings_sections;
 pub use plugins::plugins_dir;
 pub use remote_host::{ForwardPort, RemoteHost};
@@ -51,6 +56,15 @@ pub struct Config {
     pub editor_font_ligatures: Option<bool>,
     /// 代码注释是否使用斜体，默认为是。
     pub editor_italic_comments: Option<bool>,
+    /// 按住 Ctrl（macOS 为 ⌘）滚动滚轮时是否缩放编辑区、终端、Markdown 预览、PDF 和图片，
+    /// 默认为是。关闭后按住修饰键滚动仍是滚动。
+    pub wheel_zoom: Option<bool>,
+    /// 发送 `.http` 请求后是否把响应显示在请求文件旁边的窗格里（没有分屏时向右拆分），默认为否，
+    /// 响应在当前窗格的标签中显示。
+    pub http_split_response: Option<bool>,
+    /// 前台窗格最多同时打开的标签数；超出时关闭最久没有使用的、没有未保存修改且未固定的标签。
+    /// 0 或未设置为不限制。可用范围见 [`Config::MAX_TABS_RANGE`]。
+    pub max_tabs: Option<usize>,
     /// 界面字体（文件树、标签、状态栏）。
     pub ui_font: Option<String>,
     /// 界面字号（点）。
@@ -234,6 +248,9 @@ pub struct Config {
     /// Markdown 预览中段落、列表项里的单个换行是否按空格连接（严格换行），默认为否：保留原文的
     /// 换行。为是时行尾两个空格或反斜杠才换行。
     pub markdown_strict_breaks: Option<bool>,
+    /// Markdown 预览中文件开头的 front matter 是否排成一键一行的两列表，默认为否：键作表头、值在
+    /// 第二行。
+    pub markdown_front_vertical: Option<bool>,
     /// Markdown 预览左侧是否显示标题目录（每个标题一条横线，鼠标停留时展开为标题列表），默认
     /// 为是。
     pub markdown_outline: Option<bool>,
@@ -278,6 +295,10 @@ pub struct Config {
     pub tree_auto_reveal: Option<bool>,
     /// 文件树的排序方式，默认为按名称排序。
     pub tree_sort_order: Option<TreeSortOrder>,
+    /// 复制完整路径时用的分隔符，默认保持原样。
+    pub copy_path_separator: Option<PathSeparator>,
+    /// 复制相对路径时用的分隔符，默认保持原样。
+    pub copy_relative_path_separator: Option<PathSeparator>,
     /// 鼠标停在文件树的文件上时是否显示它的大小和修改时间；未设置时不显示。
     pub tree_show_details: Option<bool>,
     /// 滚动文件树时是否将上级目录固定在顶部，默认为是。
@@ -688,6 +709,32 @@ impl TreeSortOrder {
     pub const ALL: [Self; 2] = [Self::Name, Self::Modified];
 }
 
+/// 复制路径时用的分隔符。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PathSeparator {
+    /// 保持路径原有的分隔符：本机路径用系统的写法，远端和 WSL 路径用 `/`。
+    #[default]
+    Auto,
+    /// 全部写成 `/`。
+    Slash,
+    /// 全部写成 `\`。
+    Backslash,
+}
+
+impl PathSeparator {
+    /// 全部取值，按设置菜单中的顺序排列。
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Slash, Self::Backslash];
+
+    /// 把 `path` 里的分隔符换成这种写法；自动时原样返回。
+    pub fn apply(self, path: &str) -> String {
+        match self {
+            Self::Auto => path.to_owned(),
+            Self::Slash => path.replace('\\', "/"),
+            Self::Backslash => path.replace('/', "\\"),
+        }
+    }
+}
+
 /// 启动或新建窗口且无可恢复的内容时打开的页面。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StartupView {
@@ -850,180 +897,6 @@ pub struct VimMapping {
     pub to: String,
 }
 
-/// 何时显示空格和制表符。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum RenderWhitespace {
-    /// 不显示。
-    None,
-    /// 显示制表符和空格，但省略行内孤立的空格。
-    Boundary,
-    /// 只显示选中文字里的。
-    #[default]
-    Selection,
-    /// 只显示行首的。
-    Leading,
-    /// 只显示行尾的。
-    Trailing,
-    /// 全部显示。
-    All,
-}
-
-impl RenderWhitespace {
-    /// 全部选项，顺序与设置中菜单的顺序一致。
-    pub const ALL: [RenderWhitespace; 6] = [
-        RenderWhitespace::None,
-        RenderWhitespace::Boundary,
-        RenderWhitespace::Selection,
-        RenderWhitespace::Leading,
-        RenderWhitespace::Trailing,
-        RenderWhitespace::All,
-    ];
-}
-
-/// 括号对引导线显示哪些括号对。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum BracketGuides {
-    /// 不显示。
-    #[default]
-    Off,
-    /// 只显示光标所在的括号对。
-    Active,
-    /// 显示所有括号对。
-    All,
-}
-
-impl BracketGuides {
-    /// 全部取值，顺序与设置中菜单的顺序一致。
-    pub const ALL: [Self; 3] = [Self::Off, Self::Active, Self::All];
-}
-
-/// 编辑区光标的形状；开启 Vim 模式时只用于插入模式。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum CursorStyle {
-    /// 字符之间的竖线。
-    #[default]
-    Line,
-    /// 覆盖光标处字符的实心块。
-    Block,
-    /// 光标处字符下方的横线。
-    Underline,
-}
-
-impl CursorStyle {
-    /// 全部选项，顺序与设置中菜单的顺序一致。
-    pub const ALL: [CursorStyle; 3] = [
-        CursorStyle::Line,
-        CursorStyle::Block,
-        CursorStyle::Underline,
-    ];
-}
-
-/// 光标移动的动画方式。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SmoothCaret {
-    /// 不播放动画，光标直接出现在新位置。
-    #[default]
-    Off,
-    /// 几乎立即落到新位置，再缓缓停住；连续移动时也不显得滞后。
-    Snappy,
-    /// 沿整段距离平滑移动，远距离跳转时也看得清方向。
-    Gliding,
-}
-
-impl SmoothCaret {
-    /// 全部选项，顺序与设置中菜单的顺序一致。
-    pub const ALL: [SmoothCaret; 3] = [SmoothCaret::Off, SmoothCaret::Snappy, SmoothCaret::Gliding];
-
-    /// 返回配置文件中的写法。
-    pub fn as_str(self) -> &'static str {
-        match self {
-            SmoothCaret::Off => "off",
-            SmoothCaret::Snappy => "snappy",
-            SmoothCaret::Gliding => "gliding",
-        }
-    }
-
-    /// 读配置文件中的写法；不认识时返回 `None`。
-    pub fn from_value(value: &str) -> Option<Self> {
-        match value {
-            "off" => Some(SmoothCaret::Off),
-            "snappy" => Some(SmoothCaret::Snappy),
-            "gliding" => Some(SmoothCaret::Gliding),
-            _ => None,
-        }
-    }
-}
-
-/// Markdown 预览正文的最大宽度：更宽的预览中正文居中、两侧留白。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TextWidth {
-    /// 适合连续阅读的宽度。
-    #[default]
-    Standard,
-    /// 比标准宽，适合宽表格和代码较多的文档。
-    Wide,
-    /// 铺满预览区域。
-    Full,
-}
-
-impl TextWidth {
-    /// 全部选项，顺序与设置中菜单的顺序一致。
-    pub const ALL: [TextWidth; 3] = [TextWidth::Standard, TextWidth::Wide, TextWidth::Full];
-}
-
-/// 分栏时预览所在的位置：左右分栏时在右侧或左侧，上下分栏时在下方或上方。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SplitPosition {
-    /// 右侧。
-    #[default]
-    Right,
-    /// 左侧。
-    Left,
-    /// 下方。
-    Bottom,
-    /// 上方。
-    Top,
-}
-
-impl SplitPosition {
-    /// 全部选项，顺序与设置中菜单的顺序一致。
-    pub const ALL: [SplitPosition; 4] = [Self::Right, Self::Left, Self::Bottom, Self::Top];
-
-    /// 是否上下分栏。
-    pub fn vertical(self) -> bool {
-        matches!(self, Self::Bottom | Self::Top)
-    }
-
-    /// 预览是否在前（左侧或上方），源代码在后。
-    pub fn preview_first(self) -> bool {
-        matches!(self, Self::Left | Self::Top)
-    }
-}
-
-/// 背景图在窗口中的显示方式。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum BackgroundFit {
-    /// 等比缩放并裁剪，铺满窗口。
-    #[default]
-    Fill,
-    /// 等比缩放到整张可见。
-    Fit,
-    /// 拉伸到窗口的大小。
-    Stretch,
-    /// 按原始大小平铺。
-    Tile,
-}
-
-impl BackgroundFit {
-    /// 全部选项，顺序与设置中菜单的顺序一致。
-    pub const ALL: [BackgroundFit; 4] = [
-        BackgroundFit::Fill,
-        BackgroundFit::Fit,
-        BackgroundFit::Stretch,
-        BackgroundFit::Tile,
-    ];
-}
-
 /// 配色方案的选择。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThemeChoice {
@@ -1073,6 +946,10 @@ impl Config {
     ///
     /// 超出范围的值在读入时忽略并报告；上下限取自调参。
     pub const TAB_WIDTH_RANGE: std::ops::RangeInclusive<f32> = 1.0..=16.0;
+    /// 标签数量上限的合法范围（个）；0 为不限制。
+    ///
+    /// 超出范围的值在读入时忽略并报告；上限取自调参，足够多又不会让标签栏无法使用。
+    pub const MAX_TABS_RANGE: std::ops::RangeInclusive<f32> = 0.0..=99.0;
     /// Vim 模式下光标与窗口上下边缘之间保留行数的可用范围（行）。
     ///
     /// 超出范围的值在读入时忽略并报告；上限取自调参，超过窗口高度一半的值效果相同。

@@ -282,6 +282,48 @@ fn the_tab_menu_saves_the_clicked_tab_or_the_selection() {
 }
 
 #[test]
+fn the_tab_menu_renames_a_file_even_outside_the_open_folder() {
+    let dir = search_folder("ctx-tab-rename");
+    let outside = sample_folder("ctx-tab-rename-outside");
+    let other = outside.join("other.txt");
+    let file = outside.join("note.md");
+    std::fs::write(&other, "").unwrap();
+    std::fs::write(&file, "text").unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_path(&file);
+    app.run(Command::Insert("// edit\n".into()));
+    let id = app.editor.active().unwrap().id;
+
+    app.open_context_menu(MenuTarget::Tab(id), (20.0, 20.0));
+    app.run_menu_command(MenuCommand::Rename);
+    let dialog = app.overlays.form_dialog.as_mut().unwrap();
+    assert_eq!(dialog.name.selected_text(), "note");
+
+    // 重名时对话框保留并说明原因，文件不动。
+    dialog.name.set_text("other.txt");
+    app.submit_form_dialog();
+    assert!(app.overlays.form_dialog.as_ref().unwrap().error.is_some());
+    assert!(file.exists());
+
+    app.overlays
+        .form_dialog
+        .as_mut()
+        .unwrap()
+        .name
+        .set_text("renamed.md");
+    app.submit_form_dialog();
+    assert!(app.overlays.form_dialog.is_none());
+    let renamed = outside.join("renamed.md");
+    assert!(renamed.exists() && !file.exists());
+    // 打开的文档跟着换了路径，未保存的修改还在。
+    let doc = app.editor.document(id).unwrap();
+    assert_eq!(doc.path.as_deref(), Some(renamed.as_path()));
+    assert!(doc.is_dirty());
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&outside).unwrap();
+}
+
+#[test]
 fn tab_context_menu_closes_others_right_and_saved() {
     let dir = search_folder("ctx-tabs");
     let mut app = app_with(&dir, false);
@@ -384,5 +426,112 @@ fn a_binary_file_can_be_reopened_with_an_encoding() {
     assert_eq!(doc.encoding, Encoding::Utf16Le);
     assert_eq!(doc.text().rope().unwrap().to_string(), "中文 ok\n");
     assert!(doc.readonly_reason().is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 复制路径的分隔符分完整路径和相对路径两个设置，各自把路径里的分隔符换成选定的写法。
+#[test]
+fn copied_paths_use_the_chosen_separators() {
+    use winc_config::PathSeparator;
+    let dir = search_folder("copy-separators");
+    let mut app = app_with(&dir, false);
+    let file = dir.join("src").join("main.rs");
+    app.config.copy_path_separator = Some(PathSeparator::Backslash);
+    app.config.copy_relative_path_separator = Some(PathSeparator::Slash);
+    app.copy_path(&file, false);
+    assert_eq!(
+        app.clipboard.copied.as_deref(),
+        Some(&*file.to_string_lossy().replace('/', "\\"))
+    );
+    app.copy_path(&file, true);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("src/main.rs"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 固定的标签排在最左边，批量关闭时保留，重新打开目录后仍是固定的；取消固定后排到固定的标签之后。
+#[test]
+fn pinned_tabs_stay_left_and_survive_bulk_closes_and_restarts() {
+    let dir = search_folder("ctx-pinned-tabs");
+    let mut app = app_with(&dir, false);
+    app.open_path(&dir.join("src/main.rs"));
+    app.open_path(&dir.join("src/config.rs"));
+    app.open_path(&dir.join("Cargo.toml"));
+    paint(&mut app);
+    let names = |app: &App| -> Vec<String> {
+        (app.editor.documents.iter())
+            .map(|d| d.name().into_owned())
+            .collect()
+    };
+    let tab = |app: &App, i: usize| {
+        let rect = app.hits.tabs.iter().find(|h| h.index == i).unwrap().tab;
+        (rect.x + 20.0, rect.y + rect.h / 2.0)
+    };
+
+    let at = tab(&app, 2);
+    right_click(&mut app, at);
+    app.run_menu_command(MenuCommand::PinTab(true));
+    assert_eq!(names(&app), ["Cargo.toml", "main.rs", "config.rs"]);
+    // 拖不出固定标签的范围。
+    app.editor.move_document(0, 2);
+    assert_eq!(names(&app)[0], "Cargo.toml");
+    app.editor.move_document(2, 0);
+    assert_eq!(names(&app)[0], "Cargo.toml");
+
+    app.save_session();
+    let session = app.state.last_session().cloned().unwrap();
+    assert_eq!(session.pinned, [dir.join("Cargo.toml")]);
+    let mut editor = Editor::default();
+    assert!(crate::open_session_folder(&mut editor, &session));
+    crate::app::restore_at_launch(&mut editor, Some(&session), None);
+    assert!(editor.documents[0].is_pinned() && !editor.documents[1].is_pinned());
+
+    paint(&mut app);
+    let at = tab(&app, 1);
+    right_click(&mut app, at);
+    app.run_menu_command(MenuCommand::CloseAll);
+    assert_eq!(names(&app), ["Cargo.toml"]);
+
+    app.run_action(Action::CloseAllTabs);
+    assert_eq!(names(&app), ["Cargo.toml"]);
+    app.editor.pin_tab(0, false);
+    assert!(!app.editor.documents[0].is_pinned());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 标签数超过 `editor.maxTabs` 时关闭最久没用的标签；当前的、固定的和有未保存修改的标签保留。
+#[test]
+fn the_tab_limit_closes_the_least_recently_used_tabs() {
+    let dir = search_folder("ctx-tab-limit");
+    let mut app = app_with(&dir, false);
+    for name in ["src/main.rs", "src/config.rs", "Cargo.toml"] {
+        app.open_path(&dir.join(name));
+        paint(&mut app);
+    }
+    let names = |app: &App| -> Vec<String> {
+        (app.editor.documents.iter())
+            .map(|d| d.name().into_owned())
+            .collect()
+    };
+    // 最近使用的先后：Cargo.toml、config.rs、main.rs；固定最久没用的 main.rs。
+    app.editor.pin_tab(0, true);
+    app.config.max_tabs = Some(2);
+    app.enforce_tab_limit();
+    assert_eq!(names(&app), ["main.rs", "Cargo.toml"]);
+
+    // 有未保存修改的标签不关闭，关了别的仍超过上限时保持原样。
+    app.open_path(&dir.join("src/config.rs"));
+    paint(&mut app);
+    app.run(Command::Insert("// x\n".into()));
+    app.activate_tab(0);
+    paint(&mut app);
+    app.enforce_tab_limit();
+    assert_eq!(names(&app), ["main.rs", "config.rs"]);
+    app.config.max_tabs = Some(1);
+    app.enforce_tab_limit();
+    assert_eq!(names(&app).len(), 2);
+
+    app.config.max_tabs = Some(0);
+    app.enforce_tab_limit();
+    assert_eq!(names(&app).len(), 2);
     let _ = std::fs::remove_dir_all(&dir);
 }

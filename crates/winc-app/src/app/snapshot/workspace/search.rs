@@ -222,3 +222,29 @@ fn closing_the_last_tab_drops_a_pending_jump() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_file_mask_can_be_paused_without_losing_it() {
+    use crate::layout::PanelButton;
+    let dir = search_folder("global-mask-toggle");
+    let mut app = app_with(&dir, false);
+    app.open_global_search(true);
+    app.panels.global.query.set_text("config");
+    app.panels.global.include.set_text("*.rs");
+    app.run_global_search();
+    finish_search(&mut app);
+    let files = |app: &App| app.panels.global.engine.results.len();
+    let masked = files(&app);
+    assert!(masked > 0);
+
+    // 暂不应用：掩码文字还在，搜索范围恢复为全部文件。
+    app.press_panel_button(PanelButton::Mask);
+    finish_search(&mut app);
+    assert_eq!(app.panels.global.include.text(), "*.rs");
+    assert!(files(&app) > masked);
+
+    app.press_panel_button(PanelButton::Mask);
+    finish_search(&mut app);
+    assert_eq!(files(&app), masked);
+    let _ = std::fs::remove_dir_all(&dir);
+}

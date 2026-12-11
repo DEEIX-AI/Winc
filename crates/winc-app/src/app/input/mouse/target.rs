@@ -1124,7 +1124,7 @@ impl App {
 }
 
 /// 窗口中某一点上最上层的可交互目标，见 [`App::target_at`]。
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Target {
     /// 在文件中查找的对话框中的部位。
     SearchDialog(crate::app::workspace::search_dialog::DialogPart),

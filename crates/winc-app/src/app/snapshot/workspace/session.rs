@@ -970,3 +970,17 @@ fn switching_folders_recovers_file_edits_and_untitled_drafts() {
         std::fs::remove_dir_all(path).unwrap();
     }
 }
+
+/// 回归：窗口创建时的标题也用起过的名字，重启后任务栏不退回目录名。
+#[test]
+fn the_window_title_uses_the_name_given_to_the_project() {
+    let dir = sample_folder("session-title-alias");
+    let mut app = app_with(&dir, false);
+    let folder = app.editor.root().unwrap().to_path_buf();
+    let plain = app.window_title().unwrap();
+    assert_eq!(plain, app.editor.workspace.as_ref().unwrap().name);
+
+    app.rename_recent(folder, "Renamed".to_owned());
+    assert_eq!(app.window_title().as_deref(), Some("Renamed"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

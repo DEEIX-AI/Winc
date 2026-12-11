@@ -114,6 +114,47 @@ impl App {
         actions.enabled && same && contiguous && on_head
     }
 
+    /// 选中的提交 `oids` 能否一起拣选到当前分支：没有别的 Git 操作在进行，日志与提交视图是同一个
+    /// 仓库，都不在当前分支上，也都不是合并提交（合并提交要指定按哪个父提交算，须单个拣选）。
+    pub(in crate::app) fn log_commits_pickable(&self, oids: &[String]) -> bool {
+        let Some(view) = self.log_view() else {
+            return false;
+        };
+        let actions = self.log_commit_actions(oids.first().map_or("", String::as_str), true);
+        let same = self.active_log_root() == self.git.root.as_deref();
+        let plain = oids.iter().all(|oid| {
+            let commit = view.commits.iter().find(|c| c.oid == *oid);
+            commit.is_some_and(|c| c.parents.len() < 2) && view.on_head(oid) != Some(true)
+        });
+        actions.enabled && same && plain
+    }
+
+    /// 把选中的提交 `oids` 一起拣选到当前分支，按从旧到新的顺序应用；冲突时沿用单个提交拣选的
+    /// 继续、中止、跳过。
+    pub(in crate::app) fn cherry_pick_commits(&mut self, oids: Vec<String>) {
+        self.follow_log_root();
+        let Some(view) = self.log_view() else {
+            return;
+        };
+        let row = |oid: &String| view.commits.iter().position(|c| c.oid == *oid);
+        let mut picked: Vec<(usize, String)> = oids
+            .into_iter()
+            .filter_map(|o| Some((row(&o)?, o)))
+            .collect();
+        // 日志里新的提交在前：行号大的更旧，先应用。
+        picked.sort_by_key(|a| std::cmp::Reverse(a.0));
+        let oids: Vec<String> = picked.into_iter().map(|(_, oid)| oid).collect();
+        if oids.is_empty() {
+            return;
+        }
+        let what = t!("git-op-cherry-pick-commits", count = oids.len());
+        self.git_operate(what, move |git, root| {
+            let mut args = vec!["cherry-pick", "--end-of-options"];
+            args.extend(oids.iter().map(String::as_str));
+            git.operate(root, &args)
+        });
+    }
+
     /// 提交号是 `oid` 的提交：`in_log` 时在显示着的日志里找，否则在提交视图的提交历史里找。
     pub(in crate::app) fn log_commit(&self, oid: &str, in_log: bool) -> Option<Commit> {
         if !in_log {

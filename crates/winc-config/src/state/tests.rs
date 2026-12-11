@@ -247,6 +247,33 @@ fn recent_list_moves_to_front_and_is_capped() {
 }
 
 #[test]
+fn pinned_folders_stay_in_front_and_survive_a_reload() {
+    let mut state = State::default();
+    let [a, b, c] = ["/a", "/b", "/c"].map(PathBuf::from);
+    for folder in [&a, &b, &c] {
+        state.remember(folder);
+    }
+    // 最近的在前：c、b、a。置顶 a 后排到最前面。
+    state.set_recent_pinned(&a, true);
+    assert_eq!(state.recent, [a.clone(), c.clone(), b.clone()]);
+    // 打开别的目录排在置顶的之后；打开置顶的目录它仍在原处。
+    state.remember(&b);
+    state.remember(&a);
+    assert_eq!(state.recent, [a.clone(), b.clone(), c.clone()]);
+
+    let reloaded = State::parse(&state.to_json());
+    assert_eq!(reloaded.recent, state.recent);
+    assert!(reloaded.recent_pinned(&a) && !reloaded.recent_pinned(&b));
+
+    // 取消置顶：排到置顶的目录之后；移出最近列表时置顶一并去掉。
+    state.set_recent_pinned(&a, false);
+    assert_eq!(state.recent, [a.clone(), b.clone(), c.clone()]);
+    state.set_recent_pinned(&c, true);
+    state.remove_recent_folder(&c);
+    assert!(!state.recent_pinned(&c));
+}
+
+#[test]
 fn window_frames_need_a_usable_size_and_may_have_no_position() {
     let read = |text: &str| State::parse(text).window;
     let frame = read(r#"{"window":{"width":800,"height":600,"scale":1}}"#).unwrap();
