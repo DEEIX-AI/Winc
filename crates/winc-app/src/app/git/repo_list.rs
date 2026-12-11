@@ -217,6 +217,13 @@ impl App {
             let next = self.git.repositories.first().cloned();
             self.git_set_root(next);
         }
+        // 移除的仓库不再在文件树中显示状态。
+        let forgotten = (self.git.summaries.lock())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(root);
+        if forgotten.is_some() {
+            self.git.summaries_changed();
+        }
         self.location_picker_refreshed();
         let name = winc_editor::display_name(root).into_owned();
         self.flash(t!("git-repository-removed", name = name));
