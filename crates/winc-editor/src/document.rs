@@ -448,6 +448,8 @@ pub struct Document {
     pub readonly: bool,
     /// 用户是否把文档设为只读：不接受编辑，已有的修改仍可保存。
     locked: bool,
+    /// 用户是否锁定了 Markdown 预览里的编辑：只在只看预览时有效，换到源代码或分栏即解除。
+    preview_locked: bool,
     /// 所在的窗口是否把全部文档设为只读（见 [`Editor::set_all_locked`](crate::Editor)）。
     all_locked: bool,
     /// 无法显示的文件：标签中只显示原因。
@@ -619,6 +621,7 @@ impl Document {
             tab_width_override: None,
             readonly: false,
             locked: false,
+            preview_locked: false,
             all_locked: false,
             unsupported: None,
             picture: None,
@@ -1056,6 +1059,25 @@ impl Document {
         self.locked = locked;
     }
 
+    /// 是否正在只看 Markdown 的预览、可以锁定预览里的编辑：文档自身可以编辑，窗口也没有把全部
+    /// 文档设为只读。
+    pub fn preview_lockable(&self) -> bool {
+        self.rendered
+            && self.preview_kind() == Some(PreviewKind::Markdown)
+            && self.can_lock()
+            && !self.all_locked
+    }
+
+    /// 预览里的编辑是否被锁定（见 [`Document::preview_lockable`]）。
+    pub fn is_preview_locked(&self) -> bool {
+        self.preview_locked
+    }
+
+    /// 锁定或恢复预览里的编辑；换到源代码或分栏时自动恢复。
+    pub fn set_preview_locked(&mut self, locked: bool) {
+        self.preview_locked = locked;
+    }
+
     /// 所在的窗口是否把全部文档设为只读。
     pub(crate) fn all_locked(&self) -> bool {
         self.all_locked
@@ -1070,7 +1092,12 @@ impl Document {
     pub fn readonly_reason(&self) -> Option<&'static str> {
         let locked = || self.locked.then(|| t!("editor-readonly-locked"));
         let all = || self.all_locked.then(|| t!("editor-readonly-all"));
-        self.unwritable_reason().or_else(locked).or_else(all)
+        let preview =
+            || (self.preview_locked && self.rendered).then(|| t!("editor-readonly-preview-locked"));
+        self.unwritable_reason()
+            .or_else(locked)
+            .or_else(all)
+            .or_else(preview)
     }
 
     /// 应用不由用户发起的事务（磁盘上的新内容、备份中的内容），不受用户设置的只读限制。

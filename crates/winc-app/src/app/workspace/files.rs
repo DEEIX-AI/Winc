@@ -427,6 +427,14 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return;
         };
+        if doc.preview_lockable() {
+            let (id, lock) = (doc.id, !doc.is_preview_locked());
+            if let Some(doc) = self.editor.document_mut(id) {
+                doc.set_preview_locked(lock);
+            }
+            self.request_redraw();
+            return;
+        }
         match doc.unwritable_reason() {
             Some(reason) => self.flash(reason),
             None => self.set_read_only(doc.id, !doc.is_locked()),

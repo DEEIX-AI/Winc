@@ -524,7 +524,10 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let plugin_hits = crate::view::plugin_buttons::draw_status_buttons(app, frame, bar, &mut right);
 
     // 只读开关位于远程按钮左侧；文档因自身的状态而只读时不显示。
-    if let Some(doc) = shown.filter(|doc| doc.can_lock()) {
+    // 只看 Markdown 预览时没有文本，同一个开关锁定预览里的编辑。
+    let lock_doc = (shown.filter(|doc| doc.can_lock()))
+        .or_else(|| doc.filter(|doc| doc.preview_lockable() && !combined));
+    if let Some(doc) = lock_doc {
         let item = StatusItem::ReadOnly;
         let (pill, center) = icon_slot(bar, &mut right, LOCK_INK, 1.0);
         let locked = doc.readonly_reason().is_some();

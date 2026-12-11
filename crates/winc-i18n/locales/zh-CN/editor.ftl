@@ -304,3 +304,6 @@ editor-json-too-deep = 无法{ $action ->
         [compact] 压缩
        *[pretty] 美化
     } JSON：嵌套超过 { $depth } 层
+editor-readonly-preview-locked = 预览中的编辑已锁定
+editor-lock-preview = 锁定编辑
+editor-unlock-preview = 启用编辑
