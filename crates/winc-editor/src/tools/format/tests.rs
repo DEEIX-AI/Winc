@@ -59,6 +59,71 @@ fn format(
 
 #[cfg(unix)] // 用不带扩展名的脚本冒充工具；Windows 上程序要带 PATHEXT 中的扩展名
 #[test]
+fn in_place_tools_work_on_a_temp_file_and_leave_the_file_alone() {
+    let dir = scratch("temp-file");
+    let bin = dir.join("bin");
+    let file = dir.join("a.py");
+    std::fs::write(&file, "on disk\n").unwrap();
+    let formatter = formatter(&bin);
+    let leftovers = || {
+        let mut names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+
+    // 改写临时文件，标准输出里只有提示；用的是编辑器里的内容，临时文件有原文件的扩展名。
+    fake_tool(
+        &bin,
+        "inplace",
+        "case \"$1\" in *.py) ;; *) exit 1;; esac\n\
+         tr a-z A-Z < \"$1\" > \"$1.out\" && mv \"$1.out\" \"$1\"; echo \"Processed $1\"",
+    );
+    assert_eq!(
+        format(&formatter, &file, "inplace {temp-file}", "a=1\nb=2\n").unwrap(),
+        "A=1\nB=2\n"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "on disk\n");
+    assert_eq!(leftovers(), ["a.py", "bin"]);
+
+    // 工具失败时不留下临时文件。
+    fake_tool(&bin, "broken", "echo 'bad input' >&2; exit 1");
+    assert!(format(&formatter, &file, "broken {temp-file}", "a=1\n").is_err());
+    assert_eq!(leftovers(), ["a.py", "bin"]);
+
+    // 不支持只格式化所选内容。
+    let range = FormatRange::new(&Rope::from_str("a=1\n"), 0, 1);
+    let mut plan = Plan::new(language("python"), &file, None, Some("inplace {temp-file}")).unwrap();
+    assert!(matches!(
+        plan.restrict(&range),
+        Err(FormatError::Unavailable(_))
+    ));
+}
+
+#[cfg(unix)] // 用不带扩展名的脚本冒充工具；Windows 上程序要带 PATHEXT 中的扩展名
+#[test]
+fn a_tool_that_edits_the_file_on_disk_is_never_taken_for_the_result() {
+    let dir = scratch("in-place");
+    let bin = dir.join("bin");
+    let file = dir.join("a.py");
+    let text = "a=1\nb=2\nc=3\n";
+    std::fs::write(&file, text).unwrap();
+    let formatter = formatter(&bin);
+
+    // 改写文件后在标准输出里打印提示：报错并指出该用 `{temp-file}`，而不是把提示当作结果。
+    fake_tool(
+        &bin,
+        "inplace",
+        "printf 'a = 1\\n' > \"$1\"; echo \"Processing $1\"",
+    );
+    let error = format(&formatter, &file, "inplace {file}", text).unwrap_err();
+    assert!(error.to_string().contains("{temp-file}"), "{error}");
+}
+
+#[cfg(unix)] // 用不带扩展名的脚本冒充工具；Windows 上程序要带 PATHEXT 中的扩展名
+#[test]
 fn output_replaces_the_text_with_the_files_own_newlines() {
     let dir = scratch("run");
     let bin = dir.join("bin");

@@ -181,6 +181,13 @@ const INSTALLS: &[Install] = &[
         package: None,
     },
     Install {
+        program: "fantomas",
+        ways: &[way("dotnet", "dotnet tool install -g fantomas")],
+        note: None,
+        url: "https://fsprojects.github.io/fantomas/docs/end-users/GettingStarted.html",
+        package: None,
+    },
+    Install {
         program: "jq",
         ways: &[
             way("brew", "brew install jq"),

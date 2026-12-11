@@ -10,6 +10,7 @@ mod fragment;
 mod install;
 mod place;
 mod required;
+mod temp;
 mod tools;
 
 pub use crate::tools::shell::Cancel;
@@ -407,7 +408,8 @@ impl Plan {
     ///
     /// # Errors
     ///
-    /// 自动选择的工具没有区段参数、命令读磁盘上的文件，或命令的输出不是修好的全文时返回
+    /// 自动选择的工具没有区段参数、命令处理整个文件（读磁盘上的文件或用临时文件），或命令的
+    /// 输出不是修好的全文时返回
     /// [`FormatError::Unavailable`]。
     pub fn restrict(&mut self, range: &FormatRange) -> Result<(), FormatError> {
         if !self.is_guess()
@@ -416,7 +418,7 @@ impl Plan {
             if self.auto.is_some() || self.args.iter().any(|a| a == ESLINT_DRY_RUN) {
                 return Err(unsupported);
             }
-            if passes_file(&self.args) {
+            if passes_file(&self.args) || uses_temp_file(&self.args) {
                 let tool = self.tool();
                 let message = t!("format-range-reads-file", tool = tool.as_ref());
                 return Err(FormatError::Unavailable(message));
@@ -586,6 +588,11 @@ fn command_home(command: &str, file: &Path) -> Option<PathBuf> {
 fn passes_file(args: &[String]) -> bool {
     args.windows(2)
         .any(|pair| pair[1] == command::FILE && !pair[0].starts_with('-'))
+}
+
+/// 拆分后的命令 `args` 是否用了 `{temp-file}`：工具改写临时文件，结果从中读回。
+fn uses_temp_file(args: &[String]) -> bool {
+    args.iter().any(|arg| arg.contains(command::TEMP_FILE))
 }
 
 /// 只格式化文件的一部分时送进工具的区段。
@@ -891,6 +898,35 @@ impl Formatter {
             None if remote => PathBuf::from(winc_backend::native_lossy(&plan.file).into_owned()),
             None => plan.file.clone(),
         };
+        // 工具收到的内容统一为 LF，使只用 CR 换行的旧文件不会被当作一整行；输出再转换回文件
+        // 原有的换行符。`old` 留着和输出比较；送去格式化的输入直接移交给写标准输入的线程。
+        let old = job.text.to_string();
+        let unified = unify_newlines(&old, "\n");
+        let range = plan.range.as_ref().filter(|_| plan.fragment);
+        let fragment = range.map(|range| Fragment::cut(&unified, range));
+        // 只交出所选内容时留着全文，输出放回原处时要用。
+        let (input, whole) = match &fragment {
+            Some(fragment) => (fragment.sent.clone(), Some(unified)),
+            None => (unified.into_owned(), None),
+        };
+
+        // 用临时文件的命令把内容交给文件而不是标准输入，结果也从文件读回；只有本机的文件能这样
+        // 处理。
+        let temp = if uses_temp_file(&plan.args) {
+            if remote || place.is_some() {
+                let message = t!("format-temp-file-local-only", tool = tool.as_str());
+                return Err(FormatError::Failed(message));
+            }
+            let created = temp::TempFile::create(&plan.file, &input);
+            Some(created.map_err(|e| temp_file_failed(&e))?)
+        } else {
+            None
+        };
+        // 读磁盘文件的命令可能直接改写那个文件，并只在标准输出里打印提示。运行前记下文件内容，
+        // 运行后比较。
+        let on_disk = (passes_file(&plan.args) && !remote && place.is_none())
+            .then(|| winc_backend::fs::read(&plan.file).ok())
+            .flatten();
         let dir = plan.file.parent().unwrap_or(Path::new("/"));
         let edition = plan
             .args
@@ -901,7 +937,10 @@ impl Formatter {
         let args: Vec<_> = plan.args[1..]
             .iter()
             .chain(&range_args)
-            .map(|arg| command::expand(arg, &file, edition.as_deref()))
+            .map(|arg| {
+                let temp = temp.as_ref().map(temp::TempFile::path);
+                command::expand(arg, &file, temp, edition.as_deref())
+            })
             .collect();
         // 工作目录取文件所在的目录（工具从这里向上查找配置）；该目录已被删除时取向上第一个
         // 仍存在的目录。
@@ -938,18 +977,11 @@ impl Formatter {
             .env("WINC_FILE", &file)
             .stderr(Stdio::piped());
 
-        // 工具收到的内容统一为 LF，使只用 CR 换行的旧文件不会被当作一整行；输出再转换回文件
-        // 原有的换行符。`old` 留着和输出比较；送去格式化的输入直接移交给写标准输入的线程。
-        let old = job.text.to_string();
-        let unified = unify_newlines(&old, "\n");
-        let range = plan.range.as_ref().filter(|_| plan.fragment);
-        let fragment = range.map(|range| Fragment::cut(&unified, range));
-        // 只交出所选内容时留着全文，输出放回原处时要用。
-        let (input, whole) = match &fragment {
-            Some(fragment) => (fragment.sent.clone(), Some(unified)),
-            None => (unified.into_owned(), None),
+        let input = if temp.is_some() {
+            Vec::new()
+        } else {
+            input.into_bytes()
         };
-        let input = input.into_bytes();
         let output = match process::run(&mut command, input, job.timeout, cancel) {
             Ok(output) => output,
             Err(RunError::Spawn(e)) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -985,6 +1017,13 @@ impl Formatter {
             }
             Err(RunError::Cancelled) => return Err(FormatError::Cancelled),
         };
+
+        if on_disk.is_some_and(|before| winc_backend::fs::read(&plan.file).ok() != Some(before)) {
+            return Err(FormatError::Failed(t!(
+                "format-tool-edited-file",
+                tool = tool.as_str()
+            )));
+        }
 
         let stderr = String::from_utf8_lossy(&output.stderr);
         let name = display_name(&plan.file);
@@ -1026,7 +1065,12 @@ impl Formatter {
                 output: transcript(),
             });
         }
-        if output.stdout.is_empty() && !old.is_empty() {
+        // 用临时文件的命令在标准输出里只打印处理情况，结果在临时文件里。
+        let stdout = match &temp {
+            Some(temp) => temp.read().map_err(|e| temp_file_failed(&e))?,
+            None => output.stdout,
+        };
+        if stdout.is_empty() && !old.is_empty() {
             let message = t!("format-no-output", tool = tool.as_str());
             return Err(if stderr.trim().is_empty() {
                 FormatError::Failed(message)
@@ -1037,7 +1081,7 @@ impl Formatter {
                 }
             });
         }
-        let Ok(formatted) = String::from_utf8(output.stdout) else {
+        let Ok(formatted) = String::from_utf8(stdout) else {
             let message = t!("format-output-not-utf8", tool = tool.as_str());
             return Err(FormatError::Failed(message));
         };
@@ -1063,6 +1107,12 @@ impl Formatter {
             tool,
         })
     }
+}
+
+/// 创建或读取临时文件失败的错误。
+fn temp_file_failed(error: &std::io::Error) -> FormatError {
+    let error = error.to_string();
+    FormatError::Failed(t!("format-temp-file-failed", error = error))
 }
 
 /// 无法确认工具是否安装时的错误：查询失败不等于没有安装。
