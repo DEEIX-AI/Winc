@@ -254,6 +254,14 @@ pub const PRESETS: &[Preset] = &[
         languages: &["java"],
         auto: Auto::Installed,
     },
+    // Fantomas 没有标准输入模式，只能改写文件：把内容写进临时文件，结果从中读回。
+    Preset {
+        name: "Fantomas",
+        task: Task::Format,
+        command: "fantomas {temp-file}",
+        languages: &["fsharp"],
+        auto: Auto::Installed,
+    },
     Preset {
         name: "jq",
         task: Task::Format,

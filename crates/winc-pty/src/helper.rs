@@ -597,7 +597,11 @@ impl Helper {
                 );
                 term.resize(size);
                 term.set_theme(self.theme);
-                term.feed(replay);
+                #[cfg(windows)]
+                let repaints = pty.repaints_on_resize();
+                #[cfg(not(windows))]
+                let repaints = false;
+                restore_output(&mut term, replay, repaints);
                 term.feed(banner);
                 if let Some(nonce) = nonce {
                     term.set_nonce(nonce);
@@ -1011,6 +1015,18 @@ fn feed_output(tab: &mut Tab, buf: &mut [u8]) -> bool {
         }
     }
     false
+}
+
+/// 把上次的输出 `replay` 写回新终端 `term`。
+///
+/// `repaints` 为真（Windows 系统的 ConPTY）时，伪终端按绝对位置从视口第一行起画提示符，因此把
+/// 写回的内容移入回滚缓冲，让屏幕和光标回到起点，否则提示符和之后的输入会盖在上次的输出上。
+/// 其他伪终端从光标处接着输出，不必处理。
+fn restore_output(term: &mut Terminal, replay: &[u8], repaints: bool) {
+    term.feed(replay);
+    if repaints && !replay.is_empty() {
+        term.feed(b"\x1b[2J\x1b[H");
+    }
 }
 
 /// 改尺寸：终端仿真和伪终端一起改。
