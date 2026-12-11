@@ -232,3 +232,84 @@ fn edits_to_files_open_in_another_window_are_refused_even_when_not_attached() {
     assert!(text(winc.app(b)).starts_with("xfn main("));
     finish(winc, ws);
 }
+
+#[test]
+fn external_dependency_sources_reuse_the_running_server_without_spawning_another() {
+    let outside = sample_folder("lsp-windows-ext-deps");
+    let dep_dir = outside.join(".cargo/registry/src/pkg-1/src");
+    let dep_a = dep_dir.join("dep_a.rs");
+    let dep_b = outside
+        .join("Library/Caches/dep-cache/sources/pkg")
+        .join("dep_b.rs");
+    let other_proj = outside.join("other-project");
+    std::fs::create_dir_all(&dep_dir).unwrap();
+    std::fs::create_dir_all(dep_b.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(&other_proj).unwrap();
+    std::fs::write(
+        outside.join(".cargo/registry/src/pkg-1/Cargo.toml"),
+        "[package]\nname = \"pkg\"\n",
+    )
+    .unwrap();
+    std::fs::write(&dep_a, "fn dep_a() {}\n").unwrap();
+    std::fs::write(&dep_b, "fn dep_b() {}\n").unwrap();
+    std::fs::write(
+        other_proj.join("Cargo.toml"),
+        "[package]\nname = \"other\"\n",
+    )
+    .unwrap();
+    let other_file = other_proj.join("other.rs");
+    std::fs::write(&other_file, "fn other() {}\n").unwrap();
+
+    let ws = workspace("lsp-windows-ext-main");
+    let mut winc = Winc::new(None, None);
+    // 未启动任何工作区服务器时，打开外部依赖缓存目录既不弹窗提示也不会自动新起进程。
+    let pre = winc.add_detached(blank_app(false));
+    {
+        let app = winc.app(pre);
+        app.config.lsp_enabled = Some(true);
+        (app.config.lsp_commands).insert("rust".into(), vec![ws.command.clone()]);
+        app.open_path(&dep_a);
+        let pre_id = app.editor.active().unwrap().id;
+        app.probe_lsp(pre_id, false);
+        assert!(app.notices.cards().is_empty());
+        assert!(!app.reoffer_lsp(pre_id));
+    }
+    assert!(!winc.lsp_running_for_test());
+
+    // 启动工作区主服务器后，已打开和后续打开的依赖缓存源码（同窗口及跨窗口）均复用该服务器。
+    let a = window(&mut winc, &ws, &ws.dir, &ws.dir.join("short.rs"));
+    winc.app(a).enable_lsp(ws.key.clone());
+    wait(&mut winc, |winc| diagnosed(winc.app(a)));
+
+    let pre_id = winc.app(pre).editor.active().unwrap().id;
+    winc.app(pre).track_lsp();
+    wait(&mut winc, |winc| {
+        winc.app(pre).lsp_probed_server(pre_id) == Some(&ws.key)
+            && winc.app(pre).editor.active().unwrap().lsp_attached()
+    });
+
+    winc.app(a).open_path(&dep_b);
+    let dep_b_id = winc.app(a).editor.active().unwrap().id;
+    winc.app(a).probe_lsp(dep_b_id, false);
+    wait(&mut winc, |winc| {
+        winc.app(a).lsp_probed_server(dep_b_id) == Some(&ws.key)
+            && winc.app(a).editor.active().unwrap().lsp_attached()
+    });
+    assert_eq!(starts(&ws.trace), 1);
+
+    // 独立外部项目仍保留自己的根目录与启用提示，不会误复用工作区服务器。
+    winc.app(a).open_path(&other_file);
+    let other_id = winc.app(a).editor.active().unwrap().id;
+    winc.app(a).probe_lsp(other_id, false);
+    let own_other = ServerKey {
+        root: other_proj.clone(),
+        ..ws.key.clone()
+    };
+    assert_eq!(winc.app(a).lsp_probed_server(other_id), Some(&own_other));
+    assert_eq!(starts(&ws.trace), 1);
+
+    winc.app(pre).request_close_window();
+    winc.settle_for_test();
+    std::fs::remove_dir_all(outside).unwrap();
+    finish(winc, ws);
+}

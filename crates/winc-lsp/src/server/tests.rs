@@ -262,3 +262,92 @@ fn server_uris_are_rewritten_to_the_sent_form() {
     let sent = file_uri(&std::env::current_dir().unwrap().join("a b@中.rs")).unwrap();
     assert_eq!(canonical_uri(&sent), sent);
 }
+
+/// `resolve_root` 区分真实项目根、依赖缓存目录与落回文件目录的情况。
+#[test]
+fn resolve_root_distinguishes_project_roots_and_dependency_caches() {
+    let dir = sample_tree(
+        "dep-cache",
+        &[
+            "ws/Cargo.toml",
+            "ws/src/main.rs",
+            "Library/Caches/tool/sources/Lib.rs",
+            ".cargo/registry/src/serde-1.0/Cargo.toml",
+            ".cargo/registry/src/serde-1.0/src/lib.rs",
+            "scratch/a/Hello.rs",
+        ],
+    );
+    let homes = [dir.clone()];
+    let ws = dir.join("ws");
+    assert_eq!(
+        resolve_root(
+            &ws.join("src/main.rs"),
+            "rust",
+            Some(&ws),
+            &homes,
+            RootFs::LOCAL
+        ),
+        ResolvedRoot {
+            root: Some(ws.clone()),
+            has_project_root: true,
+            dependency_cache: false,
+        }
+    );
+    // 工作区之外的依赖缓存即使自带构建清单也标记为依赖缓存。
+    let serde = dir.join(".cargo/registry/src/serde-1.0/src/lib.rs");
+    assert_eq!(
+        resolve_root(&serde, "rust", Some(&ws), &homes, RootFs::LOCAL),
+        ResolvedRoot {
+            root: Some(dir.join(".cargo/registry/src/serde-1.0")),
+            has_project_root: true,
+            dependency_cache: true,
+        }
+    );
+    let cached = dir.join("Library/Caches/tool/sources/Lib.rs");
+    assert_eq!(
+        resolve_root(&cached, "rust", Some(&ws), &homes, RootFs::LOCAL),
+        ResolvedRoot {
+            root: cached.parent().map(Path::to_path_buf),
+            has_project_root: false,
+            dependency_cache: true,
+        }
+    );
+    // 明确作为文件夹打开时视为当前工作区，不再视作外部依赖。
+    let caches = dir.join("Library/Caches/tool");
+    assert!(!resolve_root(&cached, "rust", Some(&caches), &homes, RootFs::LOCAL).dependency_cache);
+    // 普通目录之外的无标记文件标记为无项目根、非依赖缓存。
+    let scratch = dir.join("scratch/a/Hello.rs");
+    assert_eq!(
+        resolve_root(&scratch, "rust", Some(&ws), &homes, RootFs::LOCAL),
+        ResolvedRoot {
+            root: scratch.parent().map(Path::to_path_buf),
+            has_project_root: false,
+            dependency_cache: false,
+        }
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 验证外部依赖缓存路径判定覆盖常见语言的包缓存与工具链目录。
+#[test]
+fn is_dependency_source_matches_ecosystem_caches() {
+    assert!(is_dependency_source(Path::new(
+        "/Users/dev/Library/Caches/lang-tool/sources/Lib.java"
+    )));
+    assert!(is_dependency_source(Path::new(
+        "/Users/dev/.cargo/registry/src/index.crates.io/serde-1.0/src/lib.rs"
+    )));
+    assert!(is_dependency_source(Path::new(
+        "/Users/dev/go/pkg/mod/github.com/example/pkg@v1.0.0/pkg.go"
+    )));
+    assert!(is_dependency_source(Path::new(
+        "/repo/node_modules/@acme/pkg/index.js"
+    )));
+    assert!(is_dependency_source(Path::new(
+        "/usr/lib/python3/site-packages/pkg/__init__.py"
+    )));
+    assert!(is_dependency_source(Path::new(
+        "/Users/dev/.m2/repository/org/example/lib/1.0/lib.java"
+    )));
+    assert!(!is_dependency_source(Path::new("/repo/src/main.rs")));
+}

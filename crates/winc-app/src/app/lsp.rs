@@ -90,6 +90,10 @@ pub struct Probe {
     platform: Option<winc_config::plugin::Platform>,
     /// 用户是否明确要求查找后启动。
     start: bool,
+    /// 是否找到了工作区文件夹、版本库或语言的项目标记。
+    has_project_root: bool,
+    /// 文件是否位于工作区文件夹之外的依赖缓存或工具链源码目录中。
+    dependency_cache: bool,
     /// 各条命令的查找结果，与配置的命令按相同顺序排列，第一项为主服务器；未配置命令时只有一项。
     servers: Vec<Found>,
     /// 提供服务器的插件需要而找不到的程序，这时各条命令都不查找。
@@ -121,6 +125,11 @@ impl Probe {
         self.servers
             .iter()
             .filter_map(|found| found.server.as_ref().ok())
+    }
+
+    /// 是否应尝试复用已有的兼容服务器：位于外部依赖缓存中，或既无工作区也无版本库与项目标记。
+    fn reuses_external(&self) -> bool {
+        self.dependency_cache || !self.has_project_root
     }
 }
 
@@ -223,6 +232,11 @@ impl Manager {
     fn uses(&self, id: DocumentId, key: &ServerKey) -> bool {
         self.keys(id).any(|k| k == key)
     }
+
+    /// 文档 `id` 是否位于工作区之外的依赖缓存或工具链源码目录中。
+    pub(super) fn is_dependency_cache(&self, id: DocumentId) -> bool {
+        self.probes.get(&id).is_some_and(|p| p.dependency_cache)
+    }
 }
 
 impl App {
@@ -303,7 +317,9 @@ impl App {
                 false => winc_editor::wsl::home_dir(&path),
             };
             let homes = home_spellings(home);
-            let root = winc_lsp::root_for(&path, language, folder.as_deref(), &homes, ROOT_FS);
+            let resolved =
+                winc_lsp::resolve_root(&path, language, folder.as_deref(), &homes, ROOT_FS);
+            let root = resolved.root;
             let missing = needs.as_deref().and_then(|needs| {
                 let dir = root.as_deref().or(path.parent())?;
                 server_missing(&formatter, dir, needs, bins.as_deref())
@@ -387,6 +403,8 @@ impl App {
                 plugin,
                 platform,
                 start,
+                has_project_root: resolved.has_project_root,
+                dependency_cache: resolved.dependency_cache,
                 servers,
                 missing,
             }
@@ -429,7 +447,8 @@ impl App {
         {
             return;
         }
-        let (start, missing) = (probe.start, probe.missing.clone());
+        let (start, missing, dependency_cache) =
+            (probe.start, probe.missing.clone(), probe.dependency_cache);
         let chosen = probe
             .keys()
             .next()
@@ -452,7 +471,7 @@ impl App {
             Some(need) if start => self.notify_missing_program(&need),
             Some(need) => self.notify_missing_program_once(&need),
             None if start => self.lsp_start_found(id),
-            None => {
+            None if !dependency_cache => {
                 let keys: Vec<_> = self.lsp.keys(id).cloned().collect();
                 for key in keys {
                     if self.auto_starts_lsp(&key) {
@@ -462,6 +481,7 @@ impl App {
                     }
                 }
             }
+            None => {}
         }
         self.sync_lsp_documents();
         self.request_redraw();
@@ -478,6 +498,8 @@ impl App {
         let mut hub = hub.borrow_mut();
         let ignored = &self.state.lsp_ignored;
         for probe in self.lsp.probes.values_mut() {
+            let reuses_external = probe.reuses_external();
+            let dependency_cache = probe.dependency_cache;
             for found in &mut probe.servers {
                 if let Some(own) = found.own.take_if(|own| ignored.contains(&own.root)) {
                     found.server = Ok(own);
@@ -487,7 +509,12 @@ impl App {
                 if found.own.is_some() || ignored.contains(&key.root) {
                     continue;
                 }
-                if let Some(running) = hub.containing(key, &probe.path) {
+                let running = hub.containing(key, &probe.path).or_else(|| {
+                    reuses_external
+                        .then(|| hub.reusable_for_external(key, owner, dependency_cache))
+                        .flatten()
+                });
+                if let Some(running) = running {
                     hub.join(&running, owner);
                     found.own = Some(std::mem::replace(key, running));
                 }
@@ -743,7 +770,7 @@ impl App {
             return;
         }
         let hub = hub.borrow();
-        let mut unsynced = false;
+        let mut unsynced = changed && probe.reuses_external() && !self.lsp.elsewhere.contains(&id);
         for key in probe.keys() {
             let Some(client) = (hub.get(key))
                 .filter(|s| s.live() && s.caps.is_some())

@@ -189,7 +189,7 @@ impl App {
             .editor
             .documents
             .iter()
-            .filter(|doc| doc.supports_lsp())
+            .filter(|doc| doc.supports_lsp() && !self.lsp.is_dependency_cache(doc.id))
         {
             for key in self.lsp.keys(doc.id) {
                 if self.auto_starts_lsp(key) && !keys.contains(key) {
@@ -208,6 +208,9 @@ impl App {
     /// 不受本次会话已询问和本项目不再询问的限制。提示已在显示时不重复添加。没有可启动的服务器时
     /// 返回 `false`，由调用方改为弹出状态菜单。
     pub(in crate::app) fn reoffer_lsp(&mut self, id: DocumentId) -> bool {
+        if self.lsp.is_dependency_cache(id) {
+            return false;
+        }
         let hub = self.lsp_hub();
         let keys: Vec<ServerKey> = (self.lsp.keys(id))
             .filter(|key| !hub.borrow().known(key))

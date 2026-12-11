@@ -208,6 +208,44 @@ impl Hub {
         deepest.map(|(other, _)| other.clone())
     }
 
+    /// 返回可供外部依赖或无项目根文档复用的运行中服务器：`key` 尚未运行，另一个运行中服务器的
+    /// 命令、参数和用户设置的启动方式与之相同，不要求其根目录包含该文件。
+    ///
+    /// 优先选用当前窗口 `owner` 已在使用的服务器；`allow_other_window` 为真（如包缓存或工具链
+    /// 目录中的依赖源码）时，当前窗口未运行兼容服务器也会复用其他窗口的同类服务器，避免每打开
+    /// 一个依赖包就新起进程。
+    pub(super) fn reusable_for_external(
+        &self,
+        key: &ServerKey,
+        owner: Owner,
+        allow_other_window: bool,
+    ) -> Option<ServerKey> {
+        if self.servers.get(key).is_some_and(Server::live) {
+            return None;
+        }
+        let matching = self
+            .servers
+            .iter()
+            .filter(|(_, server)| {
+                server.live() && (allow_other_window || server.users.contains(&owner))
+            })
+            .filter(|(other, _)| {
+                other.program == key.program
+                    && other.args == key.args
+                    && other.user_options == key.user_options
+                    && other.env == key.env
+            });
+        // 优先当前窗口正在使用的服务器，其次已有打开文档的服务器，最后取根目录最深的。
+        let best = matching.max_by_key(|(other, server)| {
+            (
+                server.users.contains(&owner),
+                !server.owners.is_empty(),
+                other.root.components().count(),
+            )
+        });
+        best.map(|(other, _)| other.clone())
+    }
+
     /// 把窗口 `owner` 记为 `key` 的使用者。
     pub(super) fn join(&mut self, key: &ServerKey, owner: Owner) {
         if let Some(server) = self.servers.get_mut(key)

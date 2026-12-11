@@ -285,12 +285,62 @@ impl RootFs {
 /// Git 工作树与子模块中的 `.git` 是文件；`.hg` 与 `.jj` 是 Mercurial 和 Jujutsu 的版本库目录。
 const REPOSITORY_MARKERS: &[&str] = &[".git", ".hg", ".jj"];
 
-/// 返回 `file` 的 `language` 服务器使用的项目根目录，按语言从查找范围内带项目标记的目录中选取
-/// （见 `choose_root`）。
-///
-/// 范围依次取包含该文件的打开的文件夹、最近的版本库根目录、主目录以下；没有标记时依次取前两者
-/// 和文件的目录。主目录及其上级目录只在作为打开的文件夹时成为根，否则返回 `None`。`homes` 是主目录
-/// 原样的和解析符号链接后的写法，为空时不限制。文件经 `fs` 访问，调用方应在后台线程调用。
+/// [`resolve_root`] 解析项目根目录的结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedRoot {
+    /// 选定的服务器根目录；文件位于主目录或其上级且未打开对应文件夹时为 `None`。
+    pub root: Option<PathBuf>,
+    /// 是否找到了工作区文件夹、版本库根目录或语言的项目标记（未落回文件所在目录）。
+    pub has_project_root: bool,
+    /// 文件是否位于工作区文件夹之外的依赖源码、包缓存或工具链目录中。
+    pub dependency_cache: bool,
+}
+
+/// 常见的依赖源码、包缓存或工具链目录中的单段路径名。
+const DEPENDENCY_DIR_NAMES: &[&str] = &[
+    ".cache",
+    "JavaVirtualMachines",
+    "dist-packages",
+    "node_modules",
+    "site-packages",
+];
+
+/// 常见的依赖源码或包缓存目录中的相邻两段路径名。
+const DEPENDENCY_DIR_PAIRS: &[(&str, &str)] = &[
+    (".cargo", "git"),
+    (".cargo", "registry"),
+    (".gradle", "caches"),
+    (".m2", "repository"),
+    (".rustup", "toolchains"),
+    ("Library", "Caches"),
+    ("pkg", "mod"),
+];
+
+/// 判断 `path` 是否位于依赖缓存、第三方包仓库或语言工具链源码目录中。
+pub fn is_dependency_source(path: &Path) -> bool {
+    let mut prev: Option<std::borrow::Cow<'_, str>> = None;
+    for component in path.components() {
+        let std::path::Component::Normal(part) = component else {
+            prev = None;
+            continue;
+        };
+        let name = part.to_string_lossy();
+        if DEPENDENCY_DIR_NAMES.contains(&name.as_ref()) {
+            return true;
+        }
+        if let Some(prev) = prev.as_deref()
+            && DEPENDENCY_DIR_PAIRS
+                .iter()
+                .any(|&(a, b)| prev == a && name == b)
+        {
+            return true;
+        }
+        prev = Some(name);
+    }
+    false
+}
+
+/// 返回 `file` 的 `language` 服务器使用的项目根目录（见 [`resolve_root`]）。
 pub fn root_for(
     file: &Path,
     language: &str,
@@ -298,8 +348,31 @@ pub fn root_for(
     homes: &[PathBuf],
     fs: RootFs,
 ) -> Option<PathBuf> {
-    let dir = file.parent().filter(|dir| dir.is_absolute())?;
+    resolve_root(file, language, folder, homes, fs).root
+}
+
+/// 解析 `file` 的 `language` 服务器使用的项目根目录，并说明是否命中真实项目根及是否为外部依赖源码
+/// （见 `choose_root`）。
+///
+/// 范围依次取包含该文件的打开的文件夹、最近的版本库根目录、主目录以下；没有标记时依次取前两者
+/// 和文件的目录。主目录及其上级目录只在作为打开的文件夹时成为根，否则返回 `None`。`homes` 是主目录
+/// 原样的和解析符号链接后的写法，为空时不限制。文件经 `fs` 访问，调用方应在后台线程调用。
+pub fn resolve_root(
+    file: &Path,
+    language: &str,
+    folder: Option<&Path>,
+    homes: &[PathBuf],
+    fs: RootFs,
+) -> ResolvedRoot {
+    let Some(dir) = file.parent().filter(|dir| dir.is_absolute()) else {
+        return ResolvedRoot {
+            root: None,
+            has_project_root: false,
+            dependency_cache: false,
+        };
+    };
     let folder = folder.filter(|folder| dir.starts_with(folder));
+    let dependency_cache = folder.is_none() && is_dependency_source(file);
     let in_home = |dir: &Path| homes.iter().any(|home| home.starts_with(dir));
     let has =
         |dir: &Path, markers: &[&str]| markers.iter().any(|name| (fs.exists)(&dir.join(name)));
@@ -316,11 +389,15 @@ pub fn root_for(
             break;
         }
     }
+    let project_root = choose_root(language, &marked, fs).or(bound);
+    let has_project_root = project_root.is_some();
     let fallback = (!in_home(dir)).then_some(dir);
-    (choose_root(language, &marked, fs))
-        .or(bound)
-        .or(fallback)
-        .map(Path::to_path_buf)
+    let root = project_root.or(fallback).map(Path::to_path_buf);
+    ResolvedRoot {
+        root,
+        has_project_root,
+        dependency_cache,
+    }
 }
 
 /// 从带项目标记的各级目录 `marked`（由近及远）中选出根目录。
