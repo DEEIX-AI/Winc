@@ -187,6 +187,7 @@ pub enum Setting {
     RestoreWindow,
     /// 从窗口外打开的不在任何窗口目录中的文件不加入当前窗口（`editor.openFilesInNewWindow`）。
     OpenFilesInNewWindow,
+    OpenFolderInProjectTab,
     /// 播放界面的过渡动画。
     Animations,
     /// 鼠标滚轮平滑滚动（`editor.smoothScrolling`）。

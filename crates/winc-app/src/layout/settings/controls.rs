@@ -164,6 +164,7 @@ impl Setting {
             | Setting::NewFileOnDoubleClick
             | Setting::RestoreWindow
             | Setting::OpenFilesInNewWindow
+            | Setting::OpenFolderInProjectTab
             | Setting::Animations
             | Setting::SmoothScrolling
             | Setting::RemoteImages

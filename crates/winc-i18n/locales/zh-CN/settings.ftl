@@ -1091,3 +1091,7 @@ settings-plugin-remembered-none = 无
 settings-plugin-dialog-project = 此项目
 settings-plugin-dialog-apply = 应用
 settings-plugin-dialog-palette = { $name }：{ $title }
+
+settings-open-folder-in-project-tab = 在项目标签页中打开目录
+settings-open-folder-in-project-tab-desc = 显示一个命令，可在新的 macOS 窗口标签页中打开目录。
+settings-group-project-tabs = 项目标签页

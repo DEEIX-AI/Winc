@@ -1108,3 +1108,7 @@ settings-plugin-remembered-none = None
 settings-plugin-dialog-project = This Project
 settings-plugin-dialog-apply = Apply
 settings-plugin-dialog-palette = { $name }: { $title }
+
+settings-open-folder-in-project-tab = Open folders in project tabs
+settings-open-folder-in-project-tab-desc = Show a separate command to open a folder in a new macOS window tab.
+settings-group-project-tabs = Project Tabs

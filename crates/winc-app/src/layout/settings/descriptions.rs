@@ -98,6 +98,7 @@ impl Setting {
             Setting::NewFileOnDoubleClick => Some(t!("settings-new-file-on-double-click-desc")),
             Setting::RestoreWindow => Some(t!("settings-restore-window-desc")),
             Setting::OpenFilesInNewWindow => Some(t!("settings-open-files-in-new-window-desc")),
+            Setting::OpenFolderInProjectTab => Some(t!("settings-open-folder-in-project-tab-desc")),
             Setting::Animations => Some(t!("settings-animations-desc")),
             Setting::SmoothScrolling => Some(t!("settings-smooth-scrolling-desc")),
             Setting::BackgroundImage => Some(t!("settings-background-image-desc")),

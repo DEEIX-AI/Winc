@@ -214,6 +214,7 @@ pub(super) const TOP_LEVEL: &[Field] = &[
     },
     string_field!("lightTheme", light_theme),
     string_field!("darkTheme", dark_theme),
+    bool_field!("openFolderInProjectTab", open_folder_in_project_tab),
     Field {
         key: "language",
         hint: Hint::String,

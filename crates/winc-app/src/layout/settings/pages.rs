@@ -133,6 +133,10 @@ impl SettingsPage {
                     ),
                     group(t!("settings-group-window"), window),
                     group(
+                        t!("settings-group-project-tabs"),
+                        vec![S::OpenFolderInProjectTab],
+                    ),
+                    group(
                         t!("settings-group-saving"),
                         vec![S::AutoSave, S::HotExit, S::CloseWithoutSaving],
                     ),
@@ -584,6 +588,7 @@ impl Setting {
             | S::StartupView
             | S::RestoreWindow
             | S::OpenFilesInNewWindow
+            | S::OpenFolderInProjectTab
             | S::RecordRecentFolders
             | S::RecordRecentFiles => SettingsPage::General,
             S::AutoSave

@@ -133,6 +133,8 @@ impl App {
                 (String::new(), dir.clone())
             }
             Pick::PluginInputSaveFile { dir, name, .. } => (name.to_string(), dir.clone()),
+            #[cfg(target_os = "macos")]
+            Pick::OpenFolderInNewTab => (String::new(), None),
             Pick::Open
             | Pick::OpenFolder
             | Pick::WslFolder(_)
@@ -196,14 +198,18 @@ impl App {
                 Pick::OpenFolder
                 | Pick::PluginFolder
                 | Pick::DevelopmentPluginFolder
-                #[cfg(target_os = "macos")]
-                | Pick::OpenFolderInNewTab
                 | Pick::FolderOf(_)
                 | Pick::WslFolder(_)
                 | Pick::WorktreeFolder
                 | Pick::AddFolder
                 | Pick::Download(_)
                 | Pick::PluginInputFolder { .. } => Panel::Open {
+                    files: false,
+                    dir: dir.as_deref(),
+                    types: &[],
+                },
+                #[cfg(target_os = "macos")]
+                Pick::OpenFolderInNewTab => Panel::Open {
                     files: false,
                     dir: dir.as_deref(),
                     types: &[],
@@ -535,6 +541,8 @@ impl App {
         // 关闭时等待另存为完成。保存成功后继续处理其余文档，取消或失败时停止关闭。
         let continuation = match kind {
             Pick::SaveAs(_) => self.closing.continuation.take(),
+            #[cfg(target_os = "macos")]
+            Pick::OpenFolderInNewTab => None,
             Pick::Open
             | Pick::OpenFolder
             | Pick::FolderOf(_)
