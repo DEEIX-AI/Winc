@@ -54,6 +54,9 @@ pub struct Config {
     /// 按住 Ctrl（macOS 为 ⌘）滚动滚轮时是否缩放编辑区、终端、Markdown 预览、PDF 和图片，
     /// 默认为是。关闭后按住修饰键滚动仍是滚动。
     pub wheel_zoom: Option<bool>,
+    /// 发送 `.http` 请求后是否把响应显示在请求文件旁边的窗格里（没有分屏时向右拆分），默认为否，
+    /// 响应在当前窗格的标签中显示。
+    pub http_split_response: Option<bool>,
     /// 前台窗格最多同时打开的标签数；超出时关闭最久没有使用的、没有未保存修改且未固定的标签。
     /// 0 或未设置为不限制。可用范围见 [`Config::MAX_TABS_RANGE`]。
     pub max_tabs: Option<usize>,

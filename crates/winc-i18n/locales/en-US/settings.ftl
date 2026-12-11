@@ -127,6 +127,7 @@ settings-editor-font-weight = Font Weight
 settings-editor-ligatures = Ligatures
 settings-italic-comments = Italic Comments
 settings-wheel-zoom = Wheel Zoom
+settings-http-response-beside = Show HTTP Responses Beside the Request
 settings-tab-width = Tab Width
 settings-max-tabs = Tab Limit
 settings-max-tabs-unlimited = Unlimited
@@ -419,6 +420,7 @@ settings-highlight-active-bracket-pair-desc = Draw the guides of the pair contai
 settings-editor-ligatures-desc = Show ->, === and similar as ligatures when the font has them
 settings-italic-comments-desc = Show code comments in italics
 settings-max-tabs-desc = Close the least recently used tab when this many are open; tabs with unsaved changes and pinned tabs are kept. 0 means no limit
+settings-http-response-beside-desc = Show the response of an .http request in a pane beside the request file instead of a new tab in the current pane; splits to the right when the editor is not split
 settings-wheel-zoom-desc = Zoom the editor, terminal, Markdown preview, PDFs, and images with Ctrl (⌘ on macOS) + scroll wheel
 settings-inline-diagnostics-desc = Show error and warning messages at the end of their lines and tint those lines
 settings-hover-above-desc = Place symbol info and problem cards above the line when they fit there

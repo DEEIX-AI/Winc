@@ -146,6 +146,7 @@ impl Setting {
             | Setting::EditorLigatures
             | Setting::ItalicComments
             | Setting::WheelZoom
+            | Setting::HttpResponseBeside
             | Setting::Outline
             | Setting::LineNumbers
             | Setting::DiffInline

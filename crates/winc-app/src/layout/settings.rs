@@ -72,6 +72,8 @@ pub enum Setting {
     ItalicComments,
     /// 按住 Ctrl（macOS 为 ⌘）滚动滚轮时缩放（`editor.wheelZoom`）。
     WheelZoom,
+    /// 在请求文件旁边的窗格里显示 HTTP 响应（`editor.httpResponseBeside`）。
+    HttpResponseBeside,
     /// Tab 宽度。
     TabWidth,
     /// 标签数量上限（`editor.maxTabs`）。

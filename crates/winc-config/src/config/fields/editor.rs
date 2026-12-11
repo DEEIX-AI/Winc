@@ -27,6 +27,7 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("fontLigatures", editor_font_ligatures),
     bool_field!("italicComments", editor_italic_comments),
     bool_field!("wheelZoom", wheel_zoom),
+    bool_field!("httpResponseBeside", http_split_response),
     Field {
         key: "rulers",
         read: |config, value, name, problems| {

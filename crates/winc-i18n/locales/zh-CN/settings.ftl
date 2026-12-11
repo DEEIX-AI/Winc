@@ -127,6 +127,7 @@ settings-editor-font-weight = 字重
 settings-editor-ligatures = 连字
 settings-italic-comments = 斜体注释
 settings-wheel-zoom = 滚轮缩放
+settings-http-response-beside = HTTP 响应并排显示
 settings-tab-width = 制表符长度
 settings-max-tabs = 标签数量上限
 settings-max-tabs-unlimited = 不限制
@@ -419,6 +420,7 @@ settings-highlight-active-bracket-pair-desc = 用更深的颜色绘制光标所�
 settings-editor-ligatures-desc = 字体支持时把 ->、=== 等显示为连字
 settings-italic-comments-desc = 以斜体显示代码注释
 settings-max-tabs-desc = 超出时自动关闭最久没有使用的标签；有未保存修改和固定的标签不会被关闭。0 为不限制
+settings-http-response-beside-desc = 发送 .http 请求后，响应显示在请求文件旁边的窗格里，而不是当前窗格的新标签中；没有分屏时向右拆分
 settings-wheel-zoom-desc = 按住 Ctrl（macOS 为 ⌘）滚动滚轮时缩放编辑区、终端、Markdown 预览、PDF 和图片
 settings-inline-diagnostics-desc = 在错误和警告所在行的行尾显示说明，并为该行铺一层浅色
 settings-hover-above-desc = 悬停说明和诊断卡片优先显示在所在行的上方，放不下时显示在下方
