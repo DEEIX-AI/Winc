@@ -652,18 +652,23 @@ impl App {
 
     /// 按下鼠标按键 `button`；这次按下由菜单处理时返回 `true`。
     ///
-    /// 点在可用的命令上执行它，点在子菜单上展开它；左键点在菜单外面关掉菜单，这次按下不再
-    /// 交给下面；右键点在菜单外面时先关掉菜单，再把事件交给下面，在新的位置弹出那里的菜单。
+    /// 左键、右键点在可用的命令上执行它，点在子菜单上展开它。中键和侧键在菜单上不起作用。
+    /// 右键点在菜单外面时先关掉菜单，再把事件交给下面，在新的位置弹出那里的菜单。其他键点在
+    /// 菜单外面关掉菜单，这次按下不再交给下面。
     pub(in crate::app) fn popup_mouse_down(&mut self, button: MouseButton) -> bool {
         let (x, y) = self.pointer.mouse;
         let Some(popup) = self.popup_mut() else {
             return false;
         };
-        if button == MouseButton::Right && popup.hit(x, y).is_none() {
+        let hit = popup.hit(x, y);
+        if button == MouseButton::Right && hit.is_none() {
             self.dismiss_popup();
             return false;
         }
-        let outcome = match popup.hit(x, y) {
+        if hit.is_some() && !matches!(button, MouseButton::Left | MouseButton::Right) {
+            return true;
+        }
+        let outcome = match hit {
             Some((level, Some(row))) => match &popup.levels[level].rows[row] {
                 PopupRow::Item {
                     enabled: true, tag, ..

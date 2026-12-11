@@ -152,7 +152,7 @@ impl App {
         if (button == MouseButton::Left && self.alert_mouse_down())
             || self.overlays.alert.is_some()
             || self.popup_mouse_down(button)
-            || self.tab_switch_mouse_down()
+            || self.tab_switch_mouse_down(button)
         {
             return;
         }
@@ -171,9 +171,15 @@ impl App {
             return;
         }
 
-        // 「未提交的更改」中点在某一段的差异上：中键、侧键先按快捷键查找，命令作用于整个标签
-        // （如跨文件跳到上一处、下一处更改），同按键。侧键没有别的用途，其余交给那一段，按差异
-        // 标签处理。
+        // 中键和侧面的两个键可以绑定命令（侧键默认是后退、前进）。全局的绑定先于下面切换窗格和
+        // 终端执行，不移动光标，也不改变焦点。
+        if self.global_mouse_shortcut(button, x, y) {
+            return;
+        }
+
+        // 「未提交的更改」中点在某一段的差异上：中键、侧键先按编辑区限定的快捷键查找，命令作用于
+        // 整个标签（如跨文件跳到上一处、下一处更改），同按键。侧键没有别的用途，其余交给那一段，
+        // 按差异标签处理。
         if self.combined_takes_pointer(x, y) {
             if self.combined_active()
                 && (self.mouse_shortcut(button, x, y)
@@ -200,7 +206,7 @@ impl App {
         }
         let l = self.layout;
 
-        // 中键和侧面的两个键可以绑定命令（侧键默认是后退、前进）；侧键没有别的用途。
+        // 限定区域的鼠标键绑定在切换窗格和终端之后执行，作用于按下处。侧键没有别的用途。
         if self.mouse_shortcut(button, x, y)
             || matches!(button, MouseButton::Back | MouseButton::Forward)
         {
