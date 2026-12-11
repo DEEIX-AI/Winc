@@ -8,8 +8,9 @@
 use cpui_render::{Color, Font, Frame, Rect, Stroke};
 use winc_i18n::t;
 
+use crate::app::Clock;
 use crate::app::Hover;
-use crate::app::animation::CaretTarget;
+use crate::app::animation::{CODE_COPIED_POP_SCALE, CaretTarget};
 use crate::app::preview::markdown::drag;
 use crate::app::preview::markdown::resize::ImageAt;
 use crate::app::preview::markdown::{ImageSlot, TableBar, TocTarget};
@@ -642,15 +643,37 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                     } => {
                         let r = at(rect);
                         app.hits.markdown_codes.push(r);
-                        if r.contains(mouse.0, mouse.1) && area.contains(mouse.0, mouse.1) {
+                        let hovered =
+                            r.contains(mouse.0, mouse.1) && area.contains(mouse.0, mouse.1);
+                        // 最近一次点了复制按钮的代码块；重新排版后文字换成新的 `Arc`，状态自然结束。
+                        let copied = (md.code_copied.as_ref())
+                            .filter(|c| std::sync::Arc::ptr_eq(&c.text, text));
+                        // 「已复制」药丸在鼠标移出代码块后仍然显示，直到停留结束；其余按钮只在
+                        // 鼠标位于代码块内时出现。
+                        if hovered || copied.is_some() {
                             let button = copy_button(r);
-                            code_button(frame, p, button, area, icons::copy);
-                            app.hits
-                                .markdown_links
-                                .push((button, COPY.to_owned(), None));
-                            app.hits.markdown_copy = Some(text.clone());
-                            // 其余按钮从复制按钮起向左依次排开。
-                            let mut left = button.x;
+                            // 其余按钮从复制按钮（或药丸）左边缘起向左依次排开。
+                            let mut left = match copied {
+                                Some(c) => {
+                                    // 命中范围用未缩放的药丸矩形，回弹期间点击区域不抖动。
+                                    let pill = copied_pill(frame, r, button);
+                                    draw_copied_pill(frame, p, pill, copied_pop_scale(c.pop), area);
+                                    app.hits.markdown_links.push((pill, COPY.to_owned(), None));
+                                    app.hits.markdown_copy = Some(text.clone());
+                                    pill.x
+                                }
+                                None => {
+                                    code_button(frame, p, button, area, icons::copy);
+                                    app.hits
+                                        .markdown_links
+                                        .push((button, COPY.to_owned(), None));
+                                    app.hits.markdown_copy = Some(text.clone());
+                                    button.x
+                                }
+                            };
+                            if !hovered {
+                                continue;
+                            }
                             // 图的复制按钮左侧另有全屏查看按钮。
                             if *diagram {
                                 let expand = Rect {
@@ -1463,6 +1486,92 @@ fn language_button(
 pub(crate) fn copy_button(code: Rect) -> Rect {
     const SIZE: f32 = 28.0;
     Rect::new(code.right() - SIZE - 6.0, code.y + 6.0, SIZE, SIZE)
+}
+
+/// 「已复制」药丸的字号（逻辑像素，取自调参）：与语言按钮（[`language_button`]）一致。
+const COPIED_SIZE: f32 = 12.0;
+/// 「已复制」药丸的左右内边距（逻辑像素，取自调参）。
+const COPIED_PAD: f32 = 8.0;
+/// 「已复制」药丸中对勾的宽度（逻辑像素，取自调参）。
+const COPIED_ICON: f32 = 12.0;
+/// 「已复制」药丸中对勾与文字的间隔（逻辑像素，取自调参）。
+const COPIED_GAP: f32 = 4.0;
+
+/// 返回代码块 `code` 右上角「已复制」药丸的范围：与复制按钮 `slot` 同高、右边缘对齐，
+/// 宽度按文字量出；代码块放不下时左边缘夹在 `code.x + 6.0`，不再向左伸出代码块。
+fn copied_pill(frame: &mut Frame<'_>, code: Rect, slot: Rect) -> Rect {
+    let label = t!("preview-markdown-code-copied");
+    let w =
+        COPIED_PAD * 2.0 + COPIED_ICON + COPIED_GAP + frame.measure(Font::ui(COPIED_SIZE), label);
+    let x = (slot.right() - w).max(code.x + 6.0);
+    Rect::new(x, slot.y, slot.right() - x, slot.h)
+}
+
+/// 返回「已复制」出现时回弹的放大倍数：半个正弦波，起点和终点都是 1，峰值在中间。
+///
+/// 没有回弹的时钟（动画关闭）或回弹已结束时为 1。
+fn copied_pop_scale(clock: Option<Clock>) -> f32 {
+    match clock {
+        Some(clock) if !clock.done() => {
+            1.0 + (CODE_COPIED_POP_SCALE - 1.0) * (std::f32::consts::PI * clock.linear()).sin()
+        }
+        _ => 1.0,
+    }
+}
+
+/// 返回「已复制」药丸的（叠在 `editor_bg` 上的半透明绿，文字与对勾的颜色）。
+///
+/// 底色是在 `editor_bg` 上叠一层半透明的绿；文字的绿按叠出来的实际底色校正，对比度至少
+/// 4.5:1——浅色主题的绿本身不够深，直接用只有 3.8:1 左右。
+fn copied_pill_colors(p: &Palette) -> (Color, Color) {
+    let tint = if p.dark { 0.22 } else { 0.16 };
+    let under = Color {
+        r: p.editor_bg.r + (p.git_added.r - p.editor_bg.r) * tint,
+        g: p.editor_bg.g + (p.git_added.g - p.editor_bg.g) * tint,
+        b: p.editor_bg.b + (p.git_added.b - p.editor_bg.b) * tint,
+        a: 1.0,
+    };
+    (
+        p.git_added.alpha(tint),
+        crate::theme::readable(p.git_added, under, 4.5),
+    )
+}
+
+/// 绘制代码块右上角的「已复制」药丸 `pill`：绿色对勾和文字，底色先铺一层不透明的
+/// `editor_bg` 遮住下方的代码（同 [`code_button`]）。
+///
+/// `scale` 是出现时回弹的放大倍数（见 [`copied_pop_scale`]）：以药丸中心为锚点整体缩放，
+/// 矩形、字号和对勾的尺寸都乘以它。
+fn draw_copied_pill(frame: &mut Frame<'_>, p: &Palette, pill: Rect, scale: f32, clip: Rect) {
+    let (cx, cy) = (pill.x + pill.w / 2.0, pill.y + pill.h / 2.0);
+    let scaled = Rect::new(
+        cx - pill.w * scale / 2.0,
+        cy - pill.h * scale / 2.0,
+        pill.w * scale,
+        pill.h * scale,
+    );
+    // 夹住时药丸比内容窄：内容裁剪到药丸之内，不画到代码块左边之外。
+    let clip = scaled.intersect(clip);
+    let (fill, ink) = copied_pill_colors(p);
+    frame.rect_clipped(scaled, 6.0 * scale, p.editor_bg, clip);
+    frame.rect_clipped(scaled, 6.0 * scale, fill, clip);
+    icons::check(
+        frame,
+        (scaled.x + (COPIED_PAD + COPIED_ICON / 2.0) * scale, cy),
+        COPIED_ICON * scale,
+        ink,
+        clip,
+    );
+    frame.text(
+        Font::ui(COPIED_SIZE * scale),
+        (
+            scaled.x + (COPIED_PAD + COPIED_ICON + COPIED_GAP) * scale,
+            cy + COPIED_SIZE * 0.35 * scale,
+        ),
+        t!("preview-markdown-code-copied"),
+        ink,
+        clip,
+    );
 }
 
 /// 任务列表的勾选框（逻辑像素）：选中时填强调色并画对勾，未选中时只画一个细边框。

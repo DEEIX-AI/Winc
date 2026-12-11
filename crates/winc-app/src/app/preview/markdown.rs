@@ -6,6 +6,7 @@
 //! （README 中的徽章、截图）在后台用系统的 `curl` 下载到临时目录缓存，关闭联网后显示替代文字。
 
 use crate::app::ScrollTarget;
+use crate::app::animation::{CODE_COPIED_HOLD, CODE_COPIED_POP};
 use crate::app::scroll::set_scroll_line;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -344,6 +345,22 @@ pub(crate) struct MarkdownPreview {
     pub(crate) resizing: Option<resize::Resizing>,
     /// 拖动：悬停的块或列表项、进行中的拖动和放下后的过渡。
     pub(crate) drag: drag::DragState,
+    /// 最近一次点了复制按钮的代码块；见 [`CodeCopied`]。
+    pub(crate) code_copied: Option<CodeCopied>,
+}
+
+/// 最近一次点了复制按钮的代码块：它的代码文字（与排版结果共用同一段 `Arc<str>`）、
+/// 「已复制」状态结束的时钟，以及出现时回弹的时钟（动画关闭时为 `None`）。
+///
+/// 字段对 `app` 内的各模块和 `view` 可见：绘制时按文字认出是哪个代码块，动画结束时由
+/// [`App::settle_animations`](crate::app::animation) 清除。
+pub(crate) struct CodeCopied {
+    /// 代码块的文字：重新排版后换成新的 `Arc`，状态随之自然结束，不会误标到别的代码块。
+    pub(crate) text: Arc<str>,
+    /// 「已复制」状态结束的时钟。
+    pub(crate) hold: crate::app::Clock,
+    /// 出现时放大回弹的时钟；动画关闭时为 `None`。
+    pub(crate) pop: Option<crate::app::Clock>,
 }
 
 /// 淡入的项：所在顶层块的序号及块内各项的序号，按块的序号排序。
@@ -489,6 +506,7 @@ impl Default for MarkdownPreview {
             menu_image: None,
             resizing: None,
             drag: drag::DragState::default(),
+            code_copied: None,
             folds: HashMap::new(),
             refold: false,
             clicked: None,

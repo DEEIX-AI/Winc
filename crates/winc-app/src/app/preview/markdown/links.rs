@@ -136,7 +136,15 @@ impl App {
                 return;
             };
             self.set_clipboard(code.to_string(), false);
-            self.flash(t!("preview-markdown-code-copied"));
+            // 就地反馈：按钮换成「已复制」并回弹，取代状态栏消息，避免两处提示。再次点击
+            // 覆盖状态、重新计时。
+            let pop = self.clock(CODE_COPIED_POP);
+            self.preview.markdown.code_copied = Some(CodeCopied {
+                text: code,
+                hold: crate::app::Clock::new(CODE_COPIED_HOLD),
+                pop,
+            });
+            self.request_redraw();
             return;
         }
         if url == crate::app::preview::markdown::laid::RUN {

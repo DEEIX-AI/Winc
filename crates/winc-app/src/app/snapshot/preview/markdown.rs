@@ -80,3 +80,33 @@ fn a_cut_short_html_copy_pastes_the_whole_text() {
     assert!(doc_text(&app).ends_with(&format!("```\n{text}\n```\n")));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 点下代码块的复制按钮后进入「已复制」状态，停留结束后恢复。
+#[cfg(unix)]
+#[test]
+fn copying_a_code_block_shows_the_copied_pill_until_it_expires() {
+    use crate::app::animation::CODE_COPIED_HOLD;
+    use crate::app::preview::markdown::CodeCopied;
+    use crate::view::preview::markdown::copy_button;
+
+    let (mut app, dir) = live_doc("md-code-copied", "文字\n\n```rust\nfn main() {}\n```\n");
+    let code = *app.hits.markdown_codes.first().expect("排版后有代码块");
+    let button = copy_button(code);
+    let at = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+    app.on_mouse_move(at.0, at.1);
+    paint(&mut app);
+    click(&mut app, at);
+    assert!(app.preview.markdown.code_copied.is_some());
+
+    // 停留结束后恢复为常态。
+    let text = app.hits.markdown_copy.clone().expect("已登记代码文字");
+    app.preview.markdown.code_copied = Some(CodeCopied {
+        text,
+        hold: Clock::stopped(CODE_COPIED_HOLD, CODE_COPIED_HOLD),
+        pop: None,
+    });
+    app.settle_animations();
+    assert!(app.preview.markdown.code_copied.is_none());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

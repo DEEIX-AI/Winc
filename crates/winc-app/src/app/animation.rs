@@ -86,6 +86,15 @@ pub(crate) const CONFIRM_MOTION: Duration = TREE_ANIMATION;
 pub(super) const DIALOG_IN: Duration = Duration::from_millis(220);
 /// 设置浮层消失的时长（取自调参），短于 [`DIALOG_IN`]。
 pub(super) const DIALOG_OUT: Duration = Duration::from_millis(150);
+/// 代码块复制按钮变成「已复制」后停留的时长（取自调参）：1.5 秒。
+pub(super) const CODE_COPIED_HOLD: Duration = Duration::from_millis(1500);
+/// 「已复制」出现时放大回弹的时长（取自调参）：约 180 毫秒。
+///
+/// 与 [`CODE_COPIED_POP_SCALE`] 一起由 `view::preview::markdown` 读取，因此比
+/// [`CODE_COPIED_HOLD`] 多放开一级可见性。
+pub(crate) const CODE_COPIED_POP: Duration = Duration::from_millis(180);
+/// 回弹的峰值放大倍数（取自调参）。
+pub(crate) const CODE_COPIED_POP_SCALE: f32 = 1.07;
 
 /// 返回浮层卡片（设置、`⌘P` 面板、输入条）出现、消失途中的（不透明度，缩放）。
 ///
@@ -483,6 +492,9 @@ impl App {
             settle(&mut state.grow, |c| *c);
         }
         settle(&mut self.preview.markdown.motion, |m| m.clock);
+        if (self.preview.markdown.code_copied.as_ref()).is_some_and(|c| c.hold.done()) {
+            self.preview.markdown.code_copied = None;
+        }
         settle(&mut self.http.finished, |f| f.clock);
         self.status.motion.settle();
     }
@@ -611,6 +623,7 @@ impl App {
             || self.motion.tool_fold.moving()
             || self.scrollbars_animating()
             || self.preview.markdown.motion.is_some()
+            || self.preview.markdown.code_copied.is_some()
             || self.preview.markdown.drag.item_motion.is_some()
             || self
                 .preview
