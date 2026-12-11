@@ -1,6 +1,7 @@
 # Build checks: rustfmt, and clippy (warnings fail), the tests, and the documentation build
 # (warnings fail) on macOS, Linux, and Windows, for pull requests into `dev` and for every push to
 # `dev`. Pull requests that change only documentation or repository templates skip the builds.
+# A riscv64 build and test also runs under QEMU; see the riscv64 job.
 #
 # Pull requests into `main` come only from `dev`, so they are not built again: a required check is
 # matched on the pull request's head commit, and the push to `dev` already checked that commit.
@@ -296,6 +297,67 @@ jobs:
           }
           if ($failed) { Write-Host "::error::Failed with login shells: $($failed -join ', ')"; exit 1 }
 
+  # RISC-V has no GitHub-hosted runner, and the Lichee Pi 4A cannot reach GitHub, so the native
+  # build runs in a riscv64 Ubuntu container under QEMU user emulation. The container installs the
+  # same system libraries as the Linux release build, so a missing dependency fails here as it
+  # would on real hardware. Emulation is slower than the Lichee Pi: the cache keeps the toolchain
+  # and compiled dependencies, and the timeout leaves room for a cold build.
+  riscv64:
+    name: riscv64 (QEMU)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: riscv64
+
+      - name: Restore build cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo-riscv/registry
+            ~/.cargo-riscv/git
+            ~/.rustup-riscv
+            target
+          key: riscv64-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: riscv64-
+
+      - name: Build and test on riscv64
+        run: |
+          mkdir -p "$HOME/.cargo-riscv" "$HOME/.rustup-riscv"
+          docker run --rm \
+            --platform linux/riscv64 \
+            --volume "$GITHUB_WORKSPACE:/work" \
+            --volume "$HOME/.cargo-riscv:/cargo" \
+            --volume "$HOME/.rustup-riscv:/rustup" \
+            --workdir /work \
+            --env CARGO_HOME=/cargo \
+            --env RUSTUP_HOME=/rustup \
+            --env CARGO_TERM_COLOR=always \
+            --env CARGO_PROFILE_DEV_DEBUG=line-tables-only \
+            --env CARGO_INCREMENTAL=0 \
+            ubuntu:24.04 \
+            bash -euxo pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                build-essential pkg-config git curl ca-certificates \
+                libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev \
+                libxrandr-dev libfontconfig1-dev zsh fish fonts-dejavu-core fonts-noto-cjk \
+                poppler-utils
+              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs \
+                | sh -s -- -y --profile minimal --default-toolchain none
+              . /cargo/env
+              rustup toolchain install
+              cargo build --locked -p winc
+              cargo test --workspace --locked --no-fail-fast
+            '
+
   result:
     name: >-
       ${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled')
@@ -304,7 +366,7 @@ jobs:
       always()
       && ((github.event.action != 'labeled' && github.event.action != 'unlabeled')
           || github.event.label.name == 'ci: macOS runner')
-    needs: [changes, format, lint, test]
+    needs: [changes, format, lint, test, riscv64]
     runs-on: ubuntu-24.04
     steps:
       - name: All checks passed
