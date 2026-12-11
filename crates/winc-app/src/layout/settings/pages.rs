@@ -321,6 +321,7 @@ impl SettingsPage {
                     t!("settings-group-rendering"),
                     vec![
                         S::MarkdownStrictBreaks,
+                        S::MarkdownFrontVertical,
                         S::MarkdownNumberHeadings,
                         S::RemoteImages,
                     ],
@@ -642,6 +643,7 @@ impl Setting {
             | S::MarkdownFitTables
             | S::MarkdownLineNumbers
             | S::MarkdownStrictBreaks
+            | S::MarkdownFrontVertical
             | S::MarkdownOutline
             | S::MarkdownNumberHeadings
             | S::MarkdownDrag => SettingsPage::Markdown,

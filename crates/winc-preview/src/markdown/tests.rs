@@ -637,3 +637,35 @@ fn only_a_leading_block_between_dashes_is_front_matter() {
     assert!(matches!(&doc.blocks[2], Block::Heading(2, h) if h.text == "正文"));
     assert_eq!(paragraph(&doc.blocks[3]).text, "尾");
 }
+
+#[test]
+fn front_matter_can_be_laid_out_one_key_per_row() {
+    let text = "---\ntitle: 标题\ntags: \"a, b\"\n---\n";
+    let table = |doc: &Markdown| match &doc.blocks[0] {
+        Block::Table(_, rows, header) => {
+            let cells = |row: &Vec<Inline>| row.iter().map(|c| c.text.clone()).collect();
+            (
+                rows.iter().map(cells).collect::<Vec<Vec<String>>>(),
+                *header,
+            )
+        }
+        other => panic!("{other:?}"),
+    };
+    // 横排：键是表头，值在第二行。
+    let (rows, header) = table(&parse(text));
+    assert!(header);
+    assert_eq!(rows, [["title", "tags"], ["标题", "a, b"]]);
+    // 竖排：一键一行，左列的键加粗。
+    let options = Options {
+        front_vertical: true,
+        ..Options::default()
+    };
+    let doc = parse_with(text, options);
+    let (rows, header) = table(&doc);
+    assert!(!header);
+    assert_eq!(rows, [["title", "标题"], ["tags", "a, b"]]);
+    let Block::Table(_, cells, _) = &doc.blocks[0] else {
+        unreachable!()
+    };
+    assert_eq!(cells[0][0].runs[0].style.flags, Style::STRONG);
+}

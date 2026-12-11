@@ -161,6 +161,7 @@ impl Setting {
             | Setting::MarkdownFitTables
             | Setting::MarkdownLineNumbers
             | Setting::MarkdownStrictBreaks
+            | Setting::MarkdownFrontVertical
             | Setting::MarkdownOutline
             | Setting::MarkdownNumberHeadings
             | Setting::MarkdownDrag

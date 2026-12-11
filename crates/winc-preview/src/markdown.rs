@@ -52,6 +52,24 @@ pub enum SoftBreaks {
     Joined,
 }
 
+/// 解析选项。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Options {
+    /// 段落、列表项中软换行的显示方式。
+    pub soft_breaks: SoftBreaks,
+    /// 文件开头的 front matter 排成一键一行的两列表，否则排成键为表头的两行表。
+    pub front_vertical: bool,
+}
+
+impl From<SoftBreaks> for Options {
+    fn from(soft_breaks: SoftBreaks) -> Self {
+        Self {
+            soft_breaks,
+            ..Self::default()
+        }
+    }
+}
+
 /// 解析完成的 Markdown 文档。
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Markdown {
@@ -81,8 +99,8 @@ pub struct Markdown {
     has_toc: bool,
     /// 是否已通过 [`Markdown::with_blank_lines`] 插入块间空行段落。
     blank_lines: bool,
-    /// 解析时软换行的显示方式，局部重解析沿用。
-    soft_breaks: SoftBreaks,
+    /// 解析选项，局部重解析沿用。
+    options: Options,
 }
 
 /// 文字与原文的对照：文字中的字节偏移对应原文中的哪个字节偏移。
@@ -580,11 +598,11 @@ pub fn parse(text: &str) -> Markdown {
     parse_with(text, SoftBreaks::Lines)
 }
 
-/// 解析 `text`，软换行按 `soft_breaks` 显示。
-pub fn parse_with(text: &str, soft_breaks: SoftBreaks) -> Markdown {
+/// 解析 `text`，按 `options` 显示；只给出软换行的显示方式时也可以直接传 [`SoftBreaks`]。
+pub fn parse_with(text: &str, options: impl Into<Options>) -> Markdown {
     let mut builder = Builder {
         source: text,
-        soft_breaks,
+        options: options.into(),
         ..Builder::default()
     };
     let input = emphasis::Input::new(text);
@@ -665,8 +683,8 @@ struct Builder<'s> {
     end: usize,
     /// 最近一个软换行在原文中的位置：换成的换行或空格对应这里。
     soft_at: usize,
-    /// 段落、列表项中软换行的显示方式。
-    soft_breaks: SoftBreaks,
+    /// 解析选项。
+    options: Options,
     /// 正在收集的代码块与原文的对照。
     code_map: SourceMap,
     root: Vec<Block>,
@@ -780,7 +798,7 @@ impl Builder<'_> {
         }
         let style = self.style();
         let soft_at = self.soft_at;
-        let lines = self.soft_breaks == SoftBreaks::Lines
+        let lines = self.options.soft_breaks == SoftBreaks::Lines
             && matches!(self.inline, Some((Leaf::Paragraph | Leaf::Loose, _)));
         let inline = self.inline();
         let joined =
@@ -1149,7 +1167,7 @@ impl Builder<'_> {
                     }
                     // front matter 是简单的「键: 值」时显示成一张表。
                     let table = std::mem::take(&mut self.front)
-                        .then(|| front::table(&text))
+                        .then(|| front::table(&text, self.options.front_vertical))
                         .flatten();
                     let block = match table {
                         Some(table) => table,
@@ -1339,7 +1357,7 @@ impl Builder<'_> {
             has_link_defs: incremental::has_link_ref_defs(source),
             has_toc,
             blank_lines: false,
-            soft_breaks: self.soft_breaks,
+            options: self.options,
         }
     }
 

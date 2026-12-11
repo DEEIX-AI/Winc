@@ -106,6 +106,7 @@ impl Setting {
             Setting::SplitPreviewPosition => Some(t!("settings-split-preview-position-desc")),
             Setting::MarkdownLineNumbers => Some(t!("settings-markdown-line-numbers-desc")),
             Setting::MarkdownStrictBreaks => Some(t!("settings-markdown-strict-breaks-desc")),
+            Setting::MarkdownFrontVertical => Some(t!("settings-markdown-front-vertical-desc")),
             Setting::MarkdownOutline => Some(t!("settings-markdown-outline-desc")),
             Setting::MarkdownNumberHeadings => Some(t!("settings-markdown-number-headings-desc")),
             Setting::MarkdownDrag => Some(t!("settings-markdown-drag-desc")),

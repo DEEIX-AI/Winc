@@ -237,6 +237,9 @@ pub struct Config {
     /// Markdown 预览中段落、列表项里的单个换行是否按空格连接（严格换行），默认为否：保留原文的
     /// 换行。为是时行尾两个空格或反斜杠才换行。
     pub markdown_strict_breaks: Option<bool>,
+    /// Markdown 预览中文件开头的 front matter 是否排成一键一行的两列表，默认为否：键作表头、值在
+    /// 第二行。
+    pub markdown_front_vertical: Option<bool>,
     /// Markdown 预览左侧是否显示标题目录（每个标题一条横线，鼠标停留时展开为标题列表），默认
     /// 为是。
     pub markdown_outline: Option<bool>,

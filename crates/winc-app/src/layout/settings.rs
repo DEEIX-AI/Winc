@@ -221,6 +221,8 @@ pub enum Setting {
     MarkdownLineNumbers,
     /// Markdown 预览中段落里的单个换行按空格连接（`markdown.strictLineBreaks`）。
     MarkdownStrictBreaks,
+    /// Markdown 预览中的 front matter 一键一行排成两列（`markdown.frontVertical`）。
+    MarkdownFrontVertical,
     /// Markdown 预览左侧显示标题目录（`markdown.outline`）。
     MarkdownOutline,
     /// Markdown 预览为标题显示层级编号（`markdown.numberHeadings`）。
