@@ -167,7 +167,7 @@ impl App {
                 .found
                 .as_ref()?
                 .iter()
-                .any(|(_, action)| action.disabled.is_none())
+                .any(|(_, action)| shows_lightbulb(action))
         {
             return None;
         }
@@ -385,6 +385,20 @@ impl ActionGroup {
 /// 按分组排列操作，组内优先操作在前，其余保持服务器给出的顺序。
 pub(super) fn sort_actions(actions: &mut Found) {
     actions.sort_by_key(|(_, action)| (ActionGroup::of(action), !action.preferred));
+}
+
+/// 是否为应在行号栏主动点亮小灯泡的局部代码操作。
+///
+/// `source` / `source.*`（如整理导入、生成类成员）属于整文件或整类级泛用动作，不主动抢占行号栏
+/// 注意力；用户仍可通过 `⌥↩` 快捷键或右键菜单使用完整列表。
+pub(super) fn shows_lightbulb(action: &CodeAction) -> bool {
+    if action.disabled.is_some() {
+        return false;
+    }
+    !action.kind.as_deref().is_some_and(|kind| {
+        kind.strip_prefix("source")
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    })
 }
 
 /// 为已按 [`sort_actions`] 排列的操作生成菜单项；只有一组时不加组名。

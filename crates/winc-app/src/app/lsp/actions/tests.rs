@@ -62,3 +62,39 @@ fn actions_sort_by_group_then_preference() {
         ]
     );
 }
+
+/// 仅整文件泛用 `source.*` 操作或已禁用项不会主动点亮行号栏灯泡；局部修复、重构或未分类项会点亮。
+#[test]
+fn lightbulb_ignores_source_actions_and_disabled_items() {
+    assert!(!shows_lightbulb(&action(
+        "Organize Imports",
+        Some("source.organizeImports"),
+        false,
+        None,
+    )));
+    assert!(!shows_lightbulb(&action(
+        "Source Action",
+        Some("source"),
+        false,
+        None,
+    )));
+    assert!(!shows_lightbulb(&action(
+        "Disabled Fix",
+        Some("quickfix"),
+        true,
+        Some("Unavailable"),
+    )));
+    assert!(shows_lightbulb(&action(
+        "Add import",
+        Some("quickfix"),
+        true,
+        None,
+    )));
+    assert!(shows_lightbulb(&action(
+        "Extract variable",
+        Some("refactor.extract"),
+        false,
+        None,
+    )));
+    assert!(shows_lightbulb(&action("Plain fix", None, false, None)));
+}
