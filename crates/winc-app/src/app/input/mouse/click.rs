@@ -193,17 +193,13 @@ impl App {
         }
 
         // 点在前台以外的窗格里：先把它换到前台，这次按下按它的位置处理。
-        if let Some(pane) = self.background_pane_at(x, y)
-            && self.pane_divider_at(x, y).is_none()
-        {
+        if let Some(pane) = self.pane_to_press(x, y) {
             self.press_pane(pane, button);
         }
         // 点在终端不在用的一栏上：先改用那一栏；按在分栏的分隔线上是调整大小，不换。
         self.focus_terminal_group_at(x, y);
-        // 点在终端标签里不在前台的终端上：同样先换到前台。按在分隔线上是调整大小，不换。
-        if self.terminal_split_at(x, y).is_none() {
-            self.focus_terminal_pane_at(x, y);
-        }
+        // 点在终端标签里不在前台的终端上：同样先换到前台。
+        self.focus_terminal_pane_at(x, y);
         let l = self.layout;
 
         // 限定区域的鼠标键绑定在切换窗格和终端之后执行，作用于按下处。侧键没有别的用途。

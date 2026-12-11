@@ -431,7 +431,7 @@ pub struct Winc {
     launches: Option<(Listener, Option<AppLock>)>,
     /// 文件树中拖动的各项此刻经过的其他窗口（见 [`Request::DragOver`]）；没有时为 `None`。
     dragged_over: Option<WindowKey>,
-    /// 运行期间上一次记入状态文件的各窗口的目录（见 [`Winc::record_windows`]）。
+    /// 运行期间上一次记入状态文件的各窗口的目录，当前窗口的在最前（见 [`Winc::record_windows`]）。
     recorded_windows: Vec<PathBuf>,
 }
 

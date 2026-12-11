@@ -543,6 +543,12 @@ impl App {
             .map(|r| r.id)
     }
 
+    /// 点在前台以外的窗格里时该窗格；按在分隔线上是调整大小，不换。
+    pub(in crate::app) fn pane_to_press(&self, x: f32, y: f32) -> Option<PaneId> {
+        self.background_pane_at(x, y)
+            .filter(|_| self.pane_divider_at(x, y).is_none())
+    }
+
     /// 各窗格的位置；没有拆分时是占满编辑区的唯一一个。
     fn pane_areas(&self) -> Vec<PaneRects> {
         if !self.panes.rects.is_empty() {

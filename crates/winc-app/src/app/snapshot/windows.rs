@@ -238,17 +238,26 @@ fn open_windows_are_recorded_while_running() {
         themes: Arc::new(Themes::built_in()),
     };
     let mut winc = Winc::new(None, Some(template));
-    let mut app = app_with(&first, false);
-    app.store.state_path = Some(state_path.clone());
-    winc.add_detached(app);
-    winc.settle_for_test();
+    let open = |winc: &mut Winc, folder: &Path| {
+        let mut app = app_with(folder, false);
+        app.store.state_path = Some(state_path.clone());
+        let key = winc.add_detached(app);
+        winc.settle_for_test();
+        key
+    };
+    let recorded = || {
+        let state = State::load_from(&state_path);
+        (state.last, state.others)
+    };
+    open(&mut winc, &first);
+    let b = open(&mut winc, &second);
+    assert_eq!(recorded(), (Some(first.clone()), vec![second.clone()]));
 
-    // 打开第二个窗口后不退出也记下它：进程被结束后下次启动仍打开两个窗口。
-    winc.add_detached(app_with(&second, false));
+    // 切到第二个窗口：下次启动先显示它。
+    winc.set_active(b);
     winc.settle_for_test();
-    let state = State::load_from(&state_path);
-    assert_eq!(state.last.as_deref(), Some(first.as_path()));
-    assert_eq!(state.others, [second.as_path()]);
+    assert_eq!(recorded(), (Some(second.clone()), vec![first.clone()]));
+
     let _ = std::fs::remove_dir_all(&first);
     let _ = std::fs::remove_dir_all(&second);
     let _ = std::fs::remove_file(&state_path);
