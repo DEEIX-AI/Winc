@@ -155,6 +155,9 @@ fn detects_common_languages_and_names() {
         ("tsconfig.json", "JSON"),
         ("App.xaml", "XML"),
         ("App.axaml", "XML"),
+        // 这两个扩展名别的类型在用（Qt 项目文件、各种 DSL），不归任何内置语言。
+        ("a.pro", "Plain Text"),
+        ("a.dsl", "Plain Text"),
     ] {
         assert_eq!(detect(file).name, name, "{file}");
     }
@@ -172,6 +175,15 @@ fn detects_scripts_by_shebang() {
     assert_eq!(by_shebang("#!/usr/bin/env tsx"), "TypeScript");
     assert_eq!(by_shebang("#!/usr/bin/ruby -w"), "Ruby");
     assert_eq!(by_shebang("#!/usr/bin/env pwsh"), "PowerShell");
+    for (line, name) in [
+        ("#!/usr/bin/gawk -f", "AWK"),
+        ("#!/usr/bin/env jq -f", "jq"),
+        ("#!/usr/bin/env swipl", "Prolog"),
+        ("#!/usr/bin/env racket", "Scheme"),
+        ("#!/usr/bin/env tclsh", "Tcl"),
+    ] {
+        assert_eq!(by_shebang(line), name, "{line}");
+    }
     assert_eq!(by_shebang("not a shebang"), "Plain Text");
     // 按文件名认得出时不看首行。
     assert_eq!(detect_with_first_line("a.py", "#!/bin/sh").name, "Python");

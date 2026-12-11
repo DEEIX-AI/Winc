@@ -59,11 +59,11 @@ impl State {
         {
             return Some(TokenKind::Decorator);
         }
-        // Handlebars 的定界符可以带有 `#`、`/`、`>`、`~` 等标记，如 `{{#`、`{{~/`、`}}}`。
+        // Handlebars 的定界符可以是三个、四个花括号，或带有空白控制符 `~`：`{{{`、`{{~`、`~}}`。
         if language.id == "handlebars"
             && self.embedded.is_none()
             && (token.starts_with("{{") || token.ends_with("}}"))
-            && token.bytes().all(|b| b"{}~#/^>&".contains(&b))
+            && token.bytes().all(|b| b"{}~".contains(&b))
         {
             return Some(TokenKind::Decorator);
         }
