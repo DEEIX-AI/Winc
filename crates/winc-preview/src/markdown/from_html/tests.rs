@@ -69,3 +69,14 @@ fn online_documents_and_code_editors() {
         <img src=\"data:image/png;base64,AAAA\" alt=\"嵌入\"></p>";
     assert_eq!(md(noise), "顶部嵌入\n");
 }
+
+#[test]
+fn brackets_stay_plain_and_display_formulas_are_kept() {
+    let html = "<h2>Demo</h2><p>Compare [47] and [Example et al., 2020].</p>\
+        <p>$$E_i = \\frac{a}{b}$$</p><p>Costs $5 and $6, link [a](b).</p>";
+    assert_eq!(
+        md(html),
+        "## Demo\n\nCompare [47\\] and [Example et al., 2020\\].\n\n\
+         $$E_i = \\frac{a}{b}$$\n\nCosts \\$5 and \\$6, link [a\\](b).\n"
+    );
+}
