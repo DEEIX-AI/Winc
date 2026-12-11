@@ -448,6 +448,8 @@ pub struct Document {
     pub readonly: bool,
     /// 用户是否把文档设为只读：不接受编辑，已有的修改仍可保存。
     locked: bool,
+    /// 标签是否固定：固定的标签排在最左边，批量关闭时保留。
+    pinned: bool,
     /// 用户是否锁定了 Markdown 预览里的编辑：只在只看预览时有效，换到源代码或分栏即解除。
     preview_locked: bool,
     /// 所在的窗口是否把全部文档设为只读（见 [`Editor::set_all_locked`](crate::Editor)）。
@@ -621,6 +623,7 @@ impl Document {
             tab_width_override: None,
             readonly: false,
             locked: false,
+            pinned: false,
             preview_locked: false,
             all_locked: false,
             unsupported: None,
@@ -1052,6 +1055,16 @@ impl Document {
     /// 用户能否切换文档的只读状态：因自身的状态而只读的文档不能。
     pub fn can_lock(&self) -> bool {
         !self.readonly
+    }
+
+    /// 标签是否固定。
+    pub fn is_pinned(&self) -> bool {
+        self.pinned
+    }
+
+    /// 固定或取消固定标签；标签的位置由 [`Editor::pin_tab`](crate::Editor) 调整。
+    pub fn set_pinned(&mut self, pinned: bool) {
+        self.pinned = pinned;
     }
 
     /// 由用户把文档设为只读或恢复为可以编辑。

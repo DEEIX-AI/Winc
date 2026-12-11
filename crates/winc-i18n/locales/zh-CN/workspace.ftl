@@ -396,6 +396,7 @@ workspace-tip-include-line = 提交时包含此行
 workspace-tip-expand-unchanged = 展开所有未更改的内容
 workspace-tip-collapse-unchanged = 折叠未更改的内容
 workspace-tip-close-tab = 关闭
+workspace-tip-unpin-tab = 取消固定
 workspace-tip-all-tabs = 显示所有标签页
 workspace-tip-commit-changes = 提交 · { $count } 个更改
 workspace-tip-log-go-to = 转到 { $commit } { $subject }

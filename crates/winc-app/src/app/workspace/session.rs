@@ -648,6 +648,10 @@ impl App {
         let locked = (self.editor.documents.iter()).filter(|doc| doc.is_locked());
         let readonly = locked.filter_map(|doc| doc.path.clone()).collect();
         let readonly_all = self.editor.all_locked();
+        let pinned = (self.editor.documents.iter())
+            .filter(|doc| doc.is_pinned())
+            .filter_map(|doc| doc.path.clone())
+            .collect();
         let bookmarks = self
             .editor
             .all_bookmarks()
@@ -687,6 +691,7 @@ impl App {
                 name,
                 project,
                 readonly,
+                pinned,
                 languages,
                 encodings,
                 readonly_all,

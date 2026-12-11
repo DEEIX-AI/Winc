@@ -900,12 +900,42 @@ impl Editor {
         };
     }
 
+    /// 前台窗格里固定的标签数；它们排在最左边。
+    pub fn pinned_tabs(&self) -> usize {
+        self.tabs().iter().filter(|doc| doc.is_pinned()).count()
+    }
+
+    /// 固定或取消固定前台窗格的第 `index` 个标签：固定的移到固定标签的末尾，取消固定的移到
+    /// 固定标签之后。
+    pub fn pin_tab(&mut self, index: usize, pinned: bool) {
+        let Some(doc) = self.documents[..self.panes.shown].get_mut(index) else {
+            return;
+        };
+        if doc.is_pinned() == pinned {
+            return;
+        }
+        doc.set_pinned(pinned);
+        // 移动到固定标签的末尾（取消固定时是最后一个固定标签之后）。
+        let to = self.pinned_tabs() - usize::from(pinned);
+        self.move_document(index, to);
+    }
+
     /// 把第 `from` 个标签移动到第 `to` 个的位置，活动标签仍然指向同一个文档。
     ///
+    /// 固定的标签只能在固定的标签之间移动，其余的标签排在它们之后；`to` 越过界线时停在界线上。
     /// `from` 或 `to` 越界，或二者相等时不做任何改动。
     pub fn move_document(&mut self, from: usize, to: usize) {
         let shown = self.panes.shown;
-        if from >= shown || to >= shown || from == to {
+        if from >= shown || to >= shown {
+            return;
+        }
+        let pins = self.pinned_tabs();
+        let to = if self.documents[from].is_pinned() {
+            to.min(pins.saturating_sub(1))
+        } else {
+            to.max(pins)
+        };
+        if from == to {
             return;
         }
 
@@ -1175,6 +1205,7 @@ fn replace_document(
         new.keep_blame(old);
     }
     fresh.set_locked(slot.is_locked());
+    fresh.set_pinned(slot.is_pinned());
     fresh.set_all_locked(slot.all_locked());
     fresh.set_align_columns(slot.aligns_columns());
     fresh.set_language_defaults(slot.language_defaults().cloned());

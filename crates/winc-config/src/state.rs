@@ -254,6 +254,8 @@ pub struct Session {
     pub project: Option<PathBuf>,
     /// 打开着的标签中用户设为只读的文件。
     pub readonly: Vec<PathBuf>,
+    /// 打开着的标签中固定的文件。
+    pub pinned: Vec<PathBuf>,
     /// 打开着的标签中用户选择了语言的文件，及所选语言的 id。
     pub languages: Vec<(PathBuf, String)>,
     /// 打开着的标签中用户经「通过编码重新打开」选择了编码的文件，及所选编码的名字。

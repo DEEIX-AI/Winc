@@ -49,6 +49,8 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::SaveAs => t!("cmd-save-as"),
         MenuCommand::Close => t!("common-close"),
         MenuCommand::CloseOthers => t!("cmd-close-other-tabs"),
+        MenuCommand::PinTab(true) => t!("menu-pin-tab"),
+        MenuCommand::PinTab(false) => t!("menu-unpin-tab"),
         MenuCommand::SplitRight => t!("cmd-split-right"),
         MenuCommand::SplitDown => t!("cmd-split-down"),
         MenuCommand::MoveToSplitRight => t!("cmd-move-to-split-right"),

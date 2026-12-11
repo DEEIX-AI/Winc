@@ -1294,13 +1294,16 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 return None;
             }
             let hit = app.hits.tabs.iter().find(|h| h.index == index)?;
+            let doc = app.editor.documents.get(index)?;
+            if close && doc.is_pinned() {
+                return Some((hit.close, t!("workspace-tip-unpin-tab").to_owned()));
+            }
             if close {
                 return Some((
                     hit.close,
                     with_key(t!("workspace-tip-close-tab"), Some(Action::CloseTab)),
                 ));
             }
-            let doc = app.editor.documents.get(index)?;
             let title = doc.name();
             let path = (doc.path.as_deref()).or_else(|| {
                 doc.diff

@@ -447,3 +447,53 @@ fn copied_paths_use_the_chosen_separators() {
     assert_eq!(app.clipboard.copied.as_deref(), Some("src/main.rs"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 固定的标签排在最左边，批量关闭时保留，重新打开目录后仍是固定的；取消固定后排到固定的标签之后。
+#[test]
+fn pinned_tabs_stay_left_and_survive_bulk_closes_and_restarts() {
+    let dir = search_folder("ctx-pinned-tabs");
+    let mut app = app_with(&dir, false);
+    app.open_path(&dir.join("src/main.rs"));
+    app.open_path(&dir.join("src/config.rs"));
+    app.open_path(&dir.join("Cargo.toml"));
+    paint(&mut app);
+    let names = |app: &App| -> Vec<String> {
+        (app.editor.documents.iter())
+            .map(|d| d.name().into_owned())
+            .collect()
+    };
+    let tab = |app: &App, i: usize| {
+        let rect = app.hits.tabs.iter().find(|h| h.index == i).unwrap().tab;
+        (rect.x + 20.0, rect.y + rect.h / 2.0)
+    };
+
+    let at = tab(&app, 2);
+    right_click(&mut app, at);
+    app.run_menu_command(MenuCommand::PinTab(true));
+    assert_eq!(names(&app), ["Cargo.toml", "main.rs", "config.rs"]);
+    // 拖不出固定标签的范围。
+    app.editor.move_document(0, 2);
+    assert_eq!(names(&app)[0], "Cargo.toml");
+    app.editor.move_document(2, 0);
+    assert_eq!(names(&app)[0], "Cargo.toml");
+
+    app.save_session();
+    let session = app.state.last_session().cloned().unwrap();
+    assert_eq!(session.pinned, [dir.join("Cargo.toml")]);
+    let mut editor = Editor::default();
+    assert!(crate::open_session_folder(&mut editor, &session));
+    crate::app::restore_at_launch(&mut editor, Some(&session), None);
+    assert!(editor.documents[0].is_pinned() && !editor.documents[1].is_pinned());
+
+    paint(&mut app);
+    let at = tab(&app, 1);
+    right_click(&mut app, at);
+    app.run_menu_command(MenuCommand::CloseAll);
+    assert_eq!(names(&app), ["Cargo.toml"]);
+
+    app.run_action(Action::CloseAllTabs);
+    assert_eq!(names(&app), ["Cargo.toml"]);
+    app.editor.pin_tab(0, false);
+    assert!(!app.editor.documents[0].is_pinned());
+    let _ = std::fs::remove_dir_all(&dir);
+}

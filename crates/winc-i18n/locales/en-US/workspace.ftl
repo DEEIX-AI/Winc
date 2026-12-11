@@ -468,6 +468,7 @@ workspace-tip-include-line = Include this line in the commit
 workspace-tip-expand-unchanged = Expand all unchanged regions
 workspace-tip-collapse-unchanged = Collapse unchanged regions
 workspace-tip-close-tab = Close
+workspace-tip-unpin-tab = Unpin
 workspace-tip-all-tabs = Show all tabs
 workspace-tip-commit-changes = { $count ->
     [one] Commit · 1 change

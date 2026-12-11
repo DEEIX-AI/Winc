@@ -211,6 +211,8 @@ pub enum MenuCommand {
     SaveAs,
     Close,
     CloseOthers,
+    /// 固定（`true`）或取消固定标签。
+    PinTab(bool),
     CloseRight,
     CloseLeft,
     /// 关闭所有没有未保存修改的标签。

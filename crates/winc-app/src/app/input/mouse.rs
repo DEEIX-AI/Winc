@@ -83,8 +83,15 @@ impl App {
             && let Some((index, _)) = self.tab_at(self.pointer.mouse.0, self.pointer.mouse.1)
             && self.editor.documents.get(index).is_some_and(|d| d.id == id)
         {
-            self.tabs.width_lock = self.tabs.widths.get(index).map(|&w| (index, w));
-            self.close_tab(index);
+            // 固定的标签上左键点图钉是取消固定。
+            if button == MouseButton::Left && self.editor.documents[index].is_pinned() {
+                self.editor.pin_tab(index, false);
+                self.relayout();
+                self.request_redraw();
+            } else {
+                self.tabs.width_lock = self.tabs.widths.get(index).map(|&w| (index, w));
+                self.close_tab(index);
+            }
         }
 
         if button == MouseButton::Left
