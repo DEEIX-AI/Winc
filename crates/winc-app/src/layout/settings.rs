@@ -187,6 +187,10 @@ pub enum Setting {
     CompactFolders,
     /// 文件树的排序方式（`tree.sortOrder`）。
     TreeSortOrder,
+    /// 复制完整路径的分隔符（`tree.copyPathSeparator`）。
+    CopyPathSeparator,
+    /// 复制相对路径的分隔符（`tree.copyRelativePathSeparator`）。
+    CopyRelativePathSeparator,
     /// 鼠标停在文件树的文件上时显示大小和修改时间（`tree.showDetails`）。
     TreeDetails,
     /// 滚动文件树时将上级目录固定在顶部（`tree.stickyScroll`）。

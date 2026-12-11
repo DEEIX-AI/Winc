@@ -13,6 +13,16 @@ impl App {
         }
     }
 
+    /// 返回「复制路径的分隔符」设置项 `setting` 当前的选择。
+    pub(in crate::app) fn path_separator_of(&self, setting: Setting) -> winc_config::PathSeparator {
+        let choice = if setting == Setting::CopyRelativePathSeparator {
+            self.config.copy_relative_path_separator
+        } else {
+            self.config.copy_path_separator
+        };
+        choice.unwrap_or_default()
+    }
+
     /// 返回点击后弹出菜单的设置项 `setting` 显示的文字，以及是否写成淡色（没有选择时）。
     pub(crate) fn choice_text(&self, setting: Setting) -> (String, bool) {
         if matches!(setting, Setting::PluginValue(..)) {
@@ -61,6 +71,15 @@ impl App {
         } else if setting == Setting::GitLogPlacement {
             let choice = self.config.git_log_placement.unwrap_or_default();
             (crate::layout::log_placement_label(choice).to_owned(), false)
+        } else if matches!(
+            setting,
+            Setting::CopyPathSeparator | Setting::CopyRelativePathSeparator
+        ) {
+            let choice = self.path_separator_of(setting);
+            (
+                crate::layout::path_separator_label(choice).to_owned(),
+                false,
+            )
         } else if setting == Setting::StartupView {
             let choice = self.startup_view();
             (crate::layout::startup_view_label(choice).to_owned(), false)

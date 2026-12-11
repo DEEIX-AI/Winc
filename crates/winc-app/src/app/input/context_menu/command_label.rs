@@ -335,6 +335,9 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::AutoSave(i) => winc_config::AutoSave::ALL
             .get(i)
             .map_or("", |&choice| crate::layout::auto_save_label(choice)),
+        MenuCommand::PathSeparator(i) => winc_config::PathSeparator::ALL
+            .get(i)
+            .map_or("", |&choice| crate::layout::path_separator_label(choice)),
         MenuCommand::CursorStyle(i) => winc_config::CursorStyle::ALL
             .get(i)
             .map_or("", |&choice| crate::layout::cursor_style_label(choice)),

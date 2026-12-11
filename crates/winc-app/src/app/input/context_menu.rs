@@ -428,6 +428,9 @@ pub enum MenuCommand {
     /// 设置中「光标样式」菜单的一项，参数为
     /// [`CursorStyle::ALL`](winc_config::CursorStyle::ALL) 中的序号（从 0 起）。
     CursorStyle(usize),
+    /// 设置中「复制路径的分隔符」菜单的一项，参数为
+    /// [`PathSeparator::ALL`](winc_config::PathSeparator::ALL) 中的序号（从 0 起）。
+    PathSeparator(usize),
     /// 设置中「光标移动」菜单的一项，参数为
     /// [`SmoothCaret::ALL`](winc_config::SmoothCaret::ALL) 中的序号（从 0 起）。
     SmoothCaret(usize),

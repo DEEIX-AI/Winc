@@ -260,6 +260,8 @@ impl Setting {
             | Setting::GitLogPlacement
             | Setting::GitPullMode
             | Setting::StartupView
+            | Setting::CopyPathSeparator
+            | Setting::CopyRelativePathSeparator
             | Setting::AiProtocol
             | Setting::AiCommitPrompt
             | Setting::Keymap => SettingControl::Choice,

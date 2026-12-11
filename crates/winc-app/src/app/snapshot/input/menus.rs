@@ -386,3 +386,22 @@ fn a_binary_file_can_be_reopened_with_an_encoding() {
     assert!(doc.readonly_reason().is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 复制路径的分隔符分完整路径和相对路径两个设置，各自把路径里的分隔符换成选定的写法。
+#[test]
+fn copied_paths_use_the_chosen_separators() {
+    use winc_config::PathSeparator;
+    let dir = search_folder("copy-separators");
+    let mut app = app_with(&dir, false);
+    let file = dir.join("src").join("main.rs");
+    app.config.copy_path_separator = Some(PathSeparator::Backslash);
+    app.config.copy_relative_path_separator = Some(PathSeparator::Slash);
+    app.copy_path(&file, false);
+    assert_eq!(
+        app.clipboard.copied.as_deref(),
+        Some(&*file.to_string_lossy().replace('/', "\\"))
+    );
+    app.copy_path(&file, true);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("src/main.rs"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

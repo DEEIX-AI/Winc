@@ -372,6 +372,19 @@ impl App {
                     self.set_auto_save(choice);
                 }
             }
+            MenuTarget::PathSeparator(setting) => {
+                if let MenuCommand::PathSeparator(i) = command
+                    && let Some(&choice) = winc_config::PathSeparator::ALL.get(i)
+                {
+                    if setting == Setting::CopyRelativePathSeparator {
+                        self.config.copy_relative_path_separator = Some(choice);
+                    } else {
+                        self.config.copy_path_separator = Some(choice);
+                    }
+                    self.save_config();
+                    self.request_redraw();
+                }
+            }
             MenuTarget::CursorStyle(setting) => {
                 if let MenuCommand::CursorStyle(i) = command
                     && let Some(&choice) = winc_config::CursorStyle::ALL.get(i)

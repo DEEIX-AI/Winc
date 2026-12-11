@@ -256,6 +256,9 @@ impl App {
             MenuTarget::AutoSave => (0..winc_config::AutoSave::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::AutoSave(i), true))
                 .collect(),
+            MenuTarget::PathSeparator(_) => (0..winc_config::PathSeparator::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::PathSeparator(i), true))
+                .collect(),
             MenuTarget::CursorStyle(_) => (0..winc_config::CursorStyle::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::CursorStyle(i), true))
                 .collect(),
@@ -1049,6 +1052,7 @@ impl App {
                 | MenuTarget::SearchStyle
                 | MenuTarget::AutoSave
                 | MenuTarget::CursorStyle(_)
+                | MenuTarget::PathSeparator(_)
                 | MenuTarget::SmoothCaret
                 | MenuTarget::Zoom
                 | MenuTarget::BackgroundImage
@@ -1084,6 +1088,7 @@ impl App {
             MenuTarget::SearchStyle => Some(Setting::FindInFiles),
             MenuTarget::AutoSave => Some(Setting::AutoSave),
             MenuTarget::CursorStyle(setting) => Some(setting),
+            MenuTarget::PathSeparator(setting) => Some(setting),
             MenuTarget::SmoothCaret => Some(Setting::SmoothCaret),
             MenuTarget::Zoom => Some(Setting::Zoom),
             MenuTarget::BackgroundImage => Some(Setting::BackgroundImage),

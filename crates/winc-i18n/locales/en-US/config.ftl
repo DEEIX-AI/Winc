@@ -48,6 +48,7 @@ config-auto-save-invalid = { $name } must be off, onFocusChange, or afterDelay; 
 config-drop-folder-invalid = { $name } must be ask, add, or open; ignored
 config-startup-view-invalid = { $name } must be startPage, newFile, or terminal; ignored
 config-find-in-files-invalid = { $name } must be sidebar or dialog; ignored
+config-path-separator-invalid = { $name } must be auto, slash, or backslash; ignored
 config-tree-sort-order-invalid = { $name } must be name or modified; ignored
 config-keymap-invalid = { $name } must be idea, vscode or eclipse; ignored
 config-shortcuts-invalid = { $name } should be an object whose values are arrays of keys; ignored

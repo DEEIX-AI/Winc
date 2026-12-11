@@ -79,6 +79,8 @@ pub enum MenuTarget {
     AutoSave,
     /// 设置中「光标样式」一行的选项菜单，编辑器页和终端页由所属的设置项区分。
     CursorStyle(Setting),
+    /// 设置中复制路径的分隔符一行的选项菜单，完整路径和相对路径由所属的设置项区分。
+    PathSeparator(Setting),
     /// 设置的编辑器页中的「光标移动」。
     SmoothCaret,
     /// 设置的外观页中的「界面缩放」。

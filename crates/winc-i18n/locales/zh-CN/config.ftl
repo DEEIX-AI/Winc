@@ -48,6 +48,7 @@ config-auto-save-invalid = { $name } 的值只能是 off、onFocusChange 或 aft
 config-drop-folder-invalid = { $name } 的值只能是 ask、add 或 open，已忽略
 config-startup-view-invalid = { $name } 的值只能是 startPage、newFile 或 terminal，已忽略
 config-find-in-files-invalid = { $name } 的值只能是 sidebar 或 dialog，已忽略
+config-path-separator-invalid = { $name } 的值只能是 auto、slash 或 backslash，已忽略
 config-tree-sort-order-invalid = { $name } 的值只能是 name 或 modified，已忽略
 config-keymap-invalid = { $name } 的值只能是 idea、vscode 或 eclipse，已忽略
 config-shortcuts-invalid = { $name } 应为对象，各项的值为按键写法的数组，已忽略

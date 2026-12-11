@@ -295,6 +295,8 @@ impl SettingsPage {
                         S::TreeIndentGuides,
                         S::ExpandLongNames,
                         S::CompactFolders,
+                        S::CopyPathSeparator,
+                        S::CopyRelativePathSeparator,
                         S::AutoReveal,
                         S::FilesExclude,
                         S::DropFolder,
@@ -628,6 +630,8 @@ impl Setting {
             | S::ExpandLongNames
             | S::FilesExclude
             | S::CompactFolders
+            | S::CopyPathSeparator
+            | S::CopyRelativePathSeparator
             | S::Outline
             | S::OutlinePosition
             | S::FindInFiles => SettingsPage::Files,

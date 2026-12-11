@@ -28,11 +28,17 @@ impl App {
     ///
     /// 相对路径时不在已打开目录里的跳过，一个都不剩时不复制。
     pub(in crate::app) fn copy_paths(&mut self, paths: &[PathBuf], relative: bool) {
+        let separator = self.path_separator_of(if relative {
+            Setting::CopyRelativePathSeparator
+        } else {
+            Setting::CopyPathSeparator
+        });
         let lines: Vec<String> = if relative {
             paths.iter().filter_map(|p| self.relative_path(p)).collect()
         } else {
             paths.iter().map(|p| path_to_copy(p)).collect()
         };
+        let lines = lines.iter().map(|line| separator.apply(line)).collect();
         let notice = if relative {
             t!("menu-copied-relative-path")
         } else {

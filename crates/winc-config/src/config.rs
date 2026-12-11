@@ -281,6 +281,10 @@ pub struct Config {
     pub tree_auto_reveal: Option<bool>,
     /// 文件树的排序方式，默认为按名称排序。
     pub tree_sort_order: Option<TreeSortOrder>,
+    /// 复制完整路径时用的分隔符，默认保持原样。
+    pub copy_path_separator: Option<PathSeparator>,
+    /// 复制相对路径时用的分隔符，默认保持原样。
+    pub copy_relative_path_separator: Option<PathSeparator>,
     /// 鼠标停在文件树的文件上时是否显示它的大小和修改时间；未设置时不显示。
     pub tree_show_details: Option<bool>,
     /// 滚动文件树时是否将上级目录固定在顶部，默认为是。
@@ -689,6 +693,32 @@ pub enum TreeSortOrder {
 impl TreeSortOrder {
     /// 全部取值，按设置菜单中的顺序排列。
     pub const ALL: [Self; 2] = [Self::Name, Self::Modified];
+}
+
+/// 复制路径时用的分隔符。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PathSeparator {
+    /// 保持路径原有的分隔符：本机路径用系统的写法，远端和 WSL 路径用 `/`。
+    #[default]
+    Auto,
+    /// 全部写成 `/`。
+    Slash,
+    /// 全部写成 `\`。
+    Backslash,
+}
+
+impl PathSeparator {
+    /// 全部取值，按设置菜单中的顺序排列。
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Slash, Self::Backslash];
+
+    /// 把 `path` 里的分隔符换成这种写法；自动时原样返回。
+    pub fn apply(self, path: &str) -> String {
+        match self {
+            Self::Auto => path.to_owned(),
+            Self::Slash => path.replace('\\', "/"),
+            Self::Backslash => path.replace('/', "\\"),
+        }
+    }
 }
 
 /// 启动或新建窗口且无可恢复的内容时打开的页面。
