@@ -431,6 +431,8 @@ pub struct Winc {
     launches: Option<(Listener, Option<AppLock>)>,
     /// 文件树中拖动的各项此刻经过的其他窗口（见 [`Request::DragOver`]）；没有时为 `None`。
     dragged_over: Option<WindowKey>,
+    /// 运行期间上一次记入状态文件的各窗口的目录（见 [`Winc::record_windows`]）。
+    recorded_windows: Vec<PathBuf>,
 }
 
 impl Winc {
@@ -458,6 +460,7 @@ impl Winc {
             left_screen: false,
             launches: None,
             dragged_over: None,
+            recorded_windows: Vec::new(),
         }
     }
 
@@ -599,7 +602,8 @@ impl Winc {
     }
 
     /// 处理完一个事件后的收尾：同步设置、移除已关闭的窗口、`--wait` 等待结束时开始退出、推进
-    /// 退出流程，最后刷新共用的状态。
+    /// 退出流程，最后刷新共用的状态。没有要本层做的事时记下开着的窗口（见
+    /// [`Self::record_windows`]）。
     ///
     /// 返回窗口要本层做的事，和是否该结束事件循环。
     fn settle(&mut self) -> (Vec<Request>, bool) {
@@ -655,6 +659,10 @@ impl Winc {
             _ => true,
         });
         requests.extend(dropped.map(|key| Request::Focus(key, None)));
+        // 启动时恢复的窗口经请求建立：请求都做完后再记，不会只记下一部分窗口。
+        if requests.is_empty() && !exit {
+            self.record_windows();
+        }
         (requests, exit)
     }
 

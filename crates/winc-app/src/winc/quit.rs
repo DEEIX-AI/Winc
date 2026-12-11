@@ -199,4 +199,50 @@ impl Winc {
             eprintln!("winc: 无法记下开着的窗口：{e}");
         }
     }
+
+    /// 运行期间记下开着的窗口：各窗口的目录变了（开了、关了窗口，窗口打开或换了目录）时写入
+    /// 状态文件，进程被结束或关机后下次启动仍打开这些窗口。
+    ///
+    /// `State::last` 指向的目录已不在任何窗口中时改为当前窗口的目录，没有时取第一个窗口的。
+    /// `State::others` 记下其余窗口的目录。设置里关掉了「恢复上次的会话」时记为空列表。
+    /// 每个事件处理完都调用，目录没变时不分配内存。写入在后台进行，退出时仍由
+    /// [`Self::remember_windows`] 记下最终的现场。
+    pub(super) fn record_windows(&mut self) {
+        let stored = self.template.as_ref().and_then(|t| t.state_path.as_ref());
+        if stored.is_none() || self.quitting.is_some() || self.left_screen {
+            return;
+        }
+        let active = self.active_key();
+        let Some(current) = self.windows.iter().find(|slot| Some(slot.key) == active) else {
+            return;
+        };
+        let reopen = current.app.config.restore_folder != Some(false);
+        let open = || {
+            (self.windows.iter())
+                .filter(|slot| reopen && !slot.app.window.hidden)
+                .filter_map(|slot| Some((slot.key, slot.app.session_path()?)))
+        };
+        let recorded = self.recorded_windows.iter().map(PathBuf::as_path);
+        if open().map(|(_, folder)| folder).eq(recorded) {
+            return;
+        }
+        let folders: Vec<PathBuf> = open().map(|(_, folder)| folder.to_path_buf()).collect();
+        let fallback = (open().find(|(key, _)| Some(*key) == active))
+            .or_else(|| open().next())
+            .map(|(_, folder)| folder.to_path_buf());
+        self.recorded_windows.clone_from(&folders);
+        let Some(app) = active.and_then(|key| self.by_key(key)) else {
+            return;
+        };
+        app.update_state(move |state| {
+            let gone = (state.last.as_ref()).is_none_or(|last| !folders.contains(last));
+            if gone && let Some(folder) = fallback {
+                state.last = Some(folder);
+            }
+            let last = state.last.as_ref();
+            state.others = (folders.into_iter())
+                .filter(|folder| Some(folder) != last)
+                .collect();
+        });
+    }
 }

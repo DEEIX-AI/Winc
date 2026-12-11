@@ -226,6 +226,35 @@ fn other_windows_are_remembered_at_quit_and_reopened_at_launch() {
 }
 
 #[test]
+fn open_windows_are_recorded_while_running() {
+    let first = search_folder("windows-running-a");
+    let second = search_folder("windows-running-b");
+    let state_path = first.with_file_name("windows-running-state.json");
+    let _ = std::fs::remove_file(&state_path);
+    let template = crate::winc::Template {
+        config_path: None,
+        state_path: Some(state_path.clone()),
+        backup_root: None,
+        themes: Arc::new(Themes::built_in()),
+    };
+    let mut winc = Winc::new(None, Some(template));
+    let mut app = app_with(&first, false);
+    app.store.state_path = Some(state_path.clone());
+    winc.add_detached(app);
+    winc.settle_for_test();
+
+    // 打开第二个窗口后不退出也记下它：进程被结束后下次启动仍打开两个窗口。
+    winc.add_detached(app_with(&second, false));
+    winc.settle_for_test();
+    let state = State::load_from(&state_path);
+    assert_eq!(state.last.as_deref(), Some(first.as_path()));
+    assert_eq!(state.others, [second.as_path()]);
+    let _ = std::fs::remove_dir_all(&first);
+    let _ = std::fs::remove_dir_all(&second);
+    let _ = std::fs::remove_file(&state_path);
+}
+
+#[test]
 fn standalone_tabs_reopen_in_order_and_keep_the_requested_file_active() {
     let dir = search_folder("windows-restore-standalone");
     let state_path = dir.join("state.json");
