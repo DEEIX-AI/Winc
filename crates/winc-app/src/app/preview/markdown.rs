@@ -42,6 +42,7 @@ pub(crate) mod laid;
 pub(crate) mod links;
 mod live;
 mod live_caret;
+mod lock;
 mod numbers;
 mod paste;
 pub(crate) mod resize;
@@ -344,6 +345,10 @@ pub(crate) struct MarkdownPreview {
     pub(crate) resizing: Option<resize::Resizing>,
     /// 拖动：悬停的块或列表项、进行中的拖动和放下后的过渡。
     pub(crate) drag: drag::DragState,
+    /// 由「锁定编辑」按钮锁住的文档：锁只在只看预览时有效，离开预览时自动解锁（见
+    /// [`App::release_markdown_lock`]）。由别处（状态栏、全部只读）锁住的不在其中，换了显示
+    /// 方式不会动它们。
+    pub(crate) button_locked: Vec<DocumentId>,
 }
 
 /// 淡入的项：所在顶层块的序号及块内各项的序号，按块的序号排序。
@@ -492,6 +497,7 @@ impl Default for MarkdownPreview {
             folds: HashMap::new(),
             refold: false,
             clicked: None,
+            button_locked: Vec::new(),
         }
     }
 }
@@ -501,6 +507,7 @@ impl MarkdownPreview {
     pub(crate) fn forget(&mut self, id: DocumentId) {
         self.scrolls.remove(&id);
         self.folds.remove(&id);
+        self.button_locked.retain(|d| *d != id);
     }
 
     /// 和 `other` 交换各本书的阅读位置。

@@ -1127,6 +1127,17 @@ impl App {
         }
     }
 
+    /// 悬停目标 `hover` 是否会显示提示。
+    ///
+    /// 状态栏的只读开关只在 Markdown 只看预览、充当「锁定编辑」时才有提示（见
+    /// [`App::markdown_lock_shown`]）；普通编辑下它弹出的是只读菜单，没有提示。
+    fn hover_has_tooltip(&self, hover: Hover) -> bool {
+        match hover {
+            Hover::Status(StatusItem::ReadOnly) => self.markdown_lock_shown(),
+            other => other.has_tooltip(),
+        }
+    }
+
     /// 设置悬停目标。
     ///
     /// 目标是带提示的按钮时记录悬停开始的时刻，悬停足够久后才显示提示。
@@ -1178,7 +1189,7 @@ impl App {
         // 指针下时不弹出。
         let dismissed = dismissed || matches!(hover, Hover::InlineBlame(_));
         self.overlays.tooltip.since =
-            ((hover.has_tooltip() || recent_row) && !dismissed).then(Instant::now);
+            ((self.hover_has_tooltip(hover) || recent_row) && !dismissed).then(Instant::now);
         self.overlays.tooltip.pointer_x = self.mouse().0;
         self.overlays.tooltip.shown = false;
         self.request_redraw();

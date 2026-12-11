@@ -69,6 +69,8 @@ preview-markdown-download-failed = Download failed
 preview-markdown-drop-restructures = Can’t move here: this would change the document structure
 preview-markdown-insert-above = Insert Block Above
 preview-markdown-insert-below = Insert Block Below
+preview-markdown-lock = Lock Editing
+preview-markdown-unlock = Enable Editing
 
 ## Markdown table toolbar
 

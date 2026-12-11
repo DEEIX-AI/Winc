@@ -106,6 +106,10 @@ impl App {
         {
             return;
         }
+        // Markdown 只看预览时这个开关就是「锁定编辑」：点击直接锁定或解锁，不弹菜单。
+        if item == StatusItem::ReadOnly && self.markdown_lock_shown() {
+            return self.toggle_markdown_lock();
+        }
         let Some(&(rect, _)) = self.hits.status.iter().find(|&&(_, i)| i == item) else {
             return;
         };

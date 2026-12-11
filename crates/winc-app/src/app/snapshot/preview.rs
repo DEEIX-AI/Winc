@@ -10,6 +10,7 @@ mod drag;
 mod drag_drop;
 mod images;
 mod live;
+mod lock;
 mod markdown;
 mod new_paragraphs;
 mod options;

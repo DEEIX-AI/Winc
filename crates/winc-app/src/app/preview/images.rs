@@ -507,6 +507,10 @@ impl App {
             }
             PreviewMode::Source => {}
         }
+        // 离开只看预览：锁按钮加上的锁只在预览里有效，换成源代码或分栏后自动解锁。
+        if mode != PreviewMode::Preview {
+            self.release_markdown_lock(id);
+        }
         self.relayout();
         // 从只看预览换回来：文字滚到预览顶上的那一处，不回到换走之前的位置。
         if let Some(line) = top {

@@ -923,7 +923,7 @@ impl App {
             .since
             .map(|since| since + TOOLTIP_DELAY);
 
-        if self.pointer.hover.has_tooltip() && !self.overlays.tooltip.shown {
+        if self.hover_has_tooltip(self.pointer.hover) && !self.overlays.tooltip.shown {
             let show = tooltip_at.is_none_or(|at| now >= at);
 
             if show {

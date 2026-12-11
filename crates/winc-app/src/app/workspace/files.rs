@@ -421,11 +421,15 @@ impl App {
     }
 
     /// 把文档 `id` 设为只读（`on`）或恢复为可以编辑，并记入会话。
+    ///
+    /// 这里的只读不再由「锁定编辑」按钮加上：之后离开只看预览时不会替用户解开（见
+    /// [`App::release_markdown_lock`]）；锁按钮自己调用时会在之后重新记下。
     pub(in crate::app) fn set_read_only(&mut self, id: DocumentId, on: bool) {
         let Some(doc) = self.editor.document_mut(id) else {
             return;
         };
         doc.set_locked(on);
+        self.preview.markdown.button_locked.retain(|d| *d != id);
         self.remember_session();
         self.request_redraw();
     }

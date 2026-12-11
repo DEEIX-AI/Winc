@@ -954,7 +954,18 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         }
         Hover::Status(item @ crate::app::StatusItem::ReadOnly) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            let label = with_key(t!("cmd-toggle-read-only"), Some(Action::ToggleReadOnly));
+            // Markdown 只看预览时这个开关锁定的是预览里的编辑：提示写明当前点击会做什么。
+            let label = if app.markdown_lock_shown() {
+                let locked = app.editor.active().is_some_and(|d| d.is_locked());
+                (if locked {
+                    t!("preview-markdown-unlock")
+                } else {
+                    t!("preview-markdown-lock")
+                })
+                .to_owned()
+            } else {
+                with_key(t!("cmd-toggle-read-only"), Some(Action::ToggleReadOnly))
+            };
             Some((rect, label))
         }
         Hover::Status(item @ crate::app::StatusItem::Update) => {

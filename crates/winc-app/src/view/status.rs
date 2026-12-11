@@ -522,8 +522,10 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
 
     draw_missed_notices(app, frame, bar, &mut right, &mut status_hits);
 
-    // 只读开关位于远程按钮左侧；文档因自身的状态而只读时不显示。
-    if let Some(doc) = shown.filter(|doc| doc.can_lock()) {
+    // 只读开关位于远程按钮左侧；文档因自身的状态而只读时不显示。Markdown 只看预览时不显示文本
+    // （`shows_text` 为假），但预览可以直接编辑，同样显示这个开关来锁定编辑（`markdown_lock_shown`）。
+    let lock_doc = shown.or_else(|| app.markdown_lock_shown().then_some(doc).flatten());
+    if let Some(doc) = lock_doc.filter(|doc| doc.can_lock()) {
         let item = StatusItem::ReadOnly;
         let (pill, center) = icon_slot(bar, &mut right, LOCK_INK, 1.0);
         let locked = doc.readonly_reason().is_some();
