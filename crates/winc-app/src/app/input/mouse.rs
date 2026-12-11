@@ -36,6 +36,11 @@ use crate::theme::*;
 /// 取自调参，只影响触控板调整字号的灵敏度。
 pub(in crate::app) const ZOOM_WHEEL_PIXELS: f32 = 48.0;
 
+/// 双指捏合调整字号时，每调整一档所需的相对缩放量。
+///
+/// 取自调参，只影响捏合调整字号的灵敏度。
+const FONT_PINCH_STEP: f32 = 0.1;
+
 impl App {
     /// 处理鼠标按键 `button` 松开：结束拖动，并在需要时关闭标签或执行窗口按钮。
     ///
@@ -297,28 +302,72 @@ impl App {
             let up = self.scroll.wheel.zoom > 0.0;
             self.scroll.wheel.zoom = 0.0;
             self.dismiss_hint();
-            // PDF 和图片缩放时鼠标处的内容保持在原位。
-            match zoomed {
-                Zoomed::Pdf => drop(self.zoom_pdf(Some(up), Some(self.pointer.mouse))),
-                Zoomed::Picture => drop(self.zoom_picture(Some(up), Some(self.pointer.mouse))),
-                Zoomed::Editor | Zoomed::Terminal | Zoomed::Markdown => {}
-            }
-            if zoomed == Zoomed::Markdown {
-                self.settings_adjust(crate::layout::Setting::MarkdownSize, up);
-                return true;
-            }
-            if matches!(zoomed, Zoomed::Pdf | Zoomed::Picture) {
-                return true;
-            }
-            // 调整字号会把光标滚入视野；这里保持编辑区顶部的行不变。
-            let top = self.editor.active().map(|doc| doc.scroll_line);
-            self.step_font_size_in(zoomed == Zoomed::Terminal, Some(up));
-            if let Some(top) = top {
-                self.set_active_scroll(top);
-                self.clamp_scroll();
-            }
+            self.zoom_target(zoomed, up);
         }
         true
+    }
+
+    /// 鼠标所在的编辑区、终端或 Markdown 预览，用于双指捏合调整字号；其他位置返回 `None`。
+    fn pinch_text_target(&self) -> Option<Zoomed> {
+        match self.target_at(self.pointer.mouse.0, self.pointer.mouse.1) {
+            Target::MarkdownText(_) => Some(Zoomed::Markdown),
+            Target::Editor if self.on_pdf_body() => None,
+            Target::Editor | Target::Gutter => Some(Zoomed::Editor),
+            Target::Terminal | Target::TerminalBlock(_) => Some(Zoomed::Terminal),
+            _ => None,
+        }
+    }
+
+    /// 处理双指捏合 `delta`（放大为正，相对变化）：交给鼠标所在的图、PDF、图片，或调整编辑区、
+    /// 终端、Markdown 预览的字号。
+    pub(in crate::app) fn pinch(&mut self, delta: f32) {
+        if self.diagram_view_pinch(delta) {
+            return;
+        }
+        self.pdf_pinch(delta);
+        self.picture_pinch(delta);
+        self.pinch_text(delta);
+    }
+
+    /// 鼠标在编辑区、终端或 Markdown 预览上时，累计满 [`FONT_PINCH_STEP`] 调整一档字号；
+    /// 返回事件是否已处理。
+    fn pinch_text(&mut self, delta: f32) -> bool {
+        let Some(zoomed) = self.pinch_text_target() else {
+            self.scroll.wheel.pinch = 0.0;
+            return false;
+        };
+        self.scroll.wheel.pinch += delta;
+        if self.scroll.wheel.pinch.abs() >= FONT_PINCH_STEP {
+            let up = self.scroll.wheel.pinch > 0.0;
+            self.scroll.wheel.pinch = 0.0;
+            self.dismiss_hint();
+            self.zoom_target(zoomed, up);
+        }
+        true
+    }
+
+    /// 把 `zoomed` 放大（`up`）或缩小一档。
+    fn zoom_target(&mut self, zoomed: Zoomed, up: bool) {
+        // PDF 和图片缩放时鼠标处的内容保持在原位。
+        match zoomed {
+            Zoomed::Pdf => drop(self.zoom_pdf(Some(up), Some(self.pointer.mouse))),
+            Zoomed::Picture => drop(self.zoom_picture(Some(up), Some(self.pointer.mouse))),
+            Zoomed::Editor | Zoomed::Terminal | Zoomed::Markdown => {}
+        }
+        if zoomed == Zoomed::Markdown {
+            self.settings_adjust(crate::layout::Setting::MarkdownSize, up);
+            return;
+        }
+        if matches!(zoomed, Zoomed::Pdf | Zoomed::Picture) {
+            return;
+        }
+        // 调整字号会把光标滚入视野；这里保持编辑区顶部的行不变。
+        let top = self.editor.active().map(|doc| doc.scroll_line);
+        self.step_font_size_in(zoomed == Zoomed::Terminal, Some(up));
+        if let Some(top) = top {
+            self.set_active_scroll(top);
+            self.clamp_scroll();
+        }
     }
 }
 

@@ -481,11 +481,7 @@ impl App {
                 ..
             } => self.on_mouse_up(button),
             WindowEvent::MouseWheel { delta, phase, .. } => self.on_wheel_event(delta, phase),
-            WindowEvent::PinchGesture { delta, .. } => {
-                self.diagram_view_pinch(delta as f32);
-                self.pdf_pinch(delta as f32);
-                self.picture_pinch(delta as f32);
-            }
+            WindowEvent::PinchGesture { delta, .. } => self.pinch(delta as f32),
             WindowEvent::HoveredFile(_) => self.hover_file(),
             WindowEvent::HoveredFileCancelled => self.end_file_hover(),
             WindowEvent::DroppedFile(path) => self.drop_file(&path),

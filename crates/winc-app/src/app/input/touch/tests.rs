@@ -160,6 +160,34 @@ fn multiple_contacts_cancel_until_every_finger_is_up() {
 }
 
 #[test]
+fn two_fingers_pinch_by_their_distance_until_one_lifts() {
+    let mut state = TouchState::default();
+    let now = Instant::now();
+    state.update(&event(1, TouchPhase::Started), (100.0, 100.0), now, false);
+    assert_eq!(
+        state.update(&event(2, TouchPhase::Started), (200.0, 100.0), now, false),
+        None
+    );
+    assert_eq!(state.deadline(), None, "不再判定为长按");
+    assert_eq!(
+        state.update(&event(2, TouchPhase::Moved), (300.0, 100.0), now, false),
+        Some(Action::Pinch {
+            center: (200.0, 100.0),
+            delta: 1.0
+        })
+    );
+    assert_eq!(
+        state.update(&event(1, TouchPhase::Ended), (100.0, 100.0), now, false),
+        None
+    );
+    assert_eq!(
+        state.update(&event(2, TouchPhase::Moved), (150.0, 100.0), now, false),
+        None,
+        "一个手指抬起后捏合结束"
+    );
+}
+
+#[test]
 fn direct_drags_release_and_cancel_without_turning_into_taps() {
     let mut state = TouchState::default();
     let now = Instant::now();

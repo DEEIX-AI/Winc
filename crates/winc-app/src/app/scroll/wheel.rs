@@ -140,6 +140,8 @@ pub struct Wheel {
     pub(crate) glide: Option<WheelGlide>,
     /// 调整字号时累计的滚动量（档），满一档调整一次。
     pub(in crate::app) zoom: f32,
+    /// 双指捏合调整字号时累计的缩放量（相对变化），满一档调整一次。
+    pub(in crate::app) pinch: f32,
     /// 当前的触控板手势是否用于调整字号。
     pub(in crate::app) zooming: bool,
     /// 上一次触控板滚动事件的时刻，用于区分两次手势。

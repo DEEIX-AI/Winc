@@ -88,6 +88,29 @@ fn the_wheel_zooms_the_markdown_preview_unless_turned_off() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 在 Markdown 预览上双指捏合调整预览的字号，放大的捏合放大字号。
+#[test]
+fn pinching_zooms_the_markdown_preview() {
+    let dir = sample_folder("preview-pinch-zoom");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    app.use_language(winc_syntax::find("markdown").unwrap());
+    app.run(Command::Insert("# 标题\n\n正文\n".into()));
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let area = app.preview.markdown.area;
+    app.on_mouse_move(area.x + area.w / 2.0, area.y + 40.0);
+    let before = crate::app::preview::markdown::laid::body_size(&app);
+    app.pinch(0.04);
+    assert_eq!(
+        crate::app::preview::markdown::laid::body_size(&app),
+        before,
+        "不足一档不调整"
+    );
+    app.pinch(0.08);
+    assert!(crate::app::preview::markdown::laid::body_size(&app) > before);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 点代码块的复制按钮后，按钮在原处换成「已复制」，鼠标移开仍在，到时收起。
 #[test]
 fn copying_a_code_block_is_confirmed_in_place() {
