@@ -207,6 +207,7 @@ impl SettingsPage {
                         S::EditorFontWeight,
                         S::EditorLigatures,
                         S::ItalicComments,
+                        S::WheelZoom,
                     ],
                 ),
                 group(
@@ -597,7 +598,7 @@ impl Setting {
             | S::EditorLineHeight
             | S::EditorFontWeight
             | S::TabWidth => SettingsPage::Editor,
-            S::EditorLigatures | S::ItalicComments => SettingsPage::Editor,
+            S::EditorLigatures | S::ItalicComments | S::WheelZoom => SettingsPage::Editor,
             S::LineNumbers | S::WordWrap | S::EditorRulers => SettingsPage::Editor,
             S::AlignColumns => SettingsPage::Editor,
             S::Minimap | S::StickyScroll | S::RenderWhitespace | S::RenderLineEndings => {

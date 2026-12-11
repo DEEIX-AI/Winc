@@ -126,6 +126,7 @@ settings-editor-line-height = Line Height
 settings-editor-font-weight = Font Weight
 settings-editor-ligatures = Ligatures
 settings-italic-comments = Italic Comments
+settings-wheel-zoom = Wheel Zoom
 settings-tab-width = Tab Width
 settings-auto-save = Auto Save
 settings-auto-save-off = Off
@@ -409,6 +410,7 @@ settings-bracket-guides-horizontal-desc = Connect guides to brackets in other co
 settings-highlight-active-bracket-pair-desc = Draw the guides of the pair containing the cursor in a stronger color
 settings-editor-ligatures-desc = Show ->, === and similar as ligatures when the font has them
 settings-italic-comments-desc = Show code comments in italics
+settings-wheel-zoom-desc = Zoom the editor, terminal, Markdown preview, PDFs, and images with Ctrl (⌘ on macOS) + scroll wheel
 settings-inline-diagnostics-desc = Show error and warning messages at the end of their lines and tint those lines
 settings-hover-above-desc = Place symbol info and problem cards above the line when they fit there
 settings-render-line-endings-desc = Mark line endings: ↓ LF, ↵ CRLF, ← CR

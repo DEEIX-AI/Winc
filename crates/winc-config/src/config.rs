@@ -51,6 +51,9 @@ pub struct Config {
     pub editor_font_ligatures: Option<bool>,
     /// 代码注释是否使用斜体，默认为是。
     pub editor_italic_comments: Option<bool>,
+    /// 按住 Ctrl（macOS 为 ⌘）滚动滚轮时是否缩放编辑区、终端、Markdown 预览、PDF 和图片，
+    /// 默认为是。关闭后按住修饰键滚动仍是滚动。
+    pub wheel_zoom: Option<bool>,
     /// 界面字体（文件树、标签、状态栏）。
     pub ui_font: Option<String>,
     /// 界面字号（点）。

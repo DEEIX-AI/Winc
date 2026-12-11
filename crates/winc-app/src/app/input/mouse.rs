@@ -241,13 +241,15 @@ impl App {
     /// 松开修饰键后余下的滚动量丢弃。每个事件至多调整一档。`fresh` 表示触控板开始了新的手势。
     fn wheel_zoom(&mut self, delta: MouseScrollDelta, fresh: bool) -> bool {
         let keys = self.pointer.modifiers;
-        let held = self.command_held()
+        let held = self.config.wheel_zoom != Some(false)
+            && self.command_held()
             && keys.control_key() != keys.super_key()
             && !keys.shift_key()
             && !keys.alt_key();
         let zoomed = match self.target_at(self.pointer.mouse.0, self.pointer.mouse.1) {
             Target::Editor if self.on_pdf_body() => Some(Zoomed::Pdf),
             Target::Picture => Some(Zoomed::Picture),
+            Target::MarkdownText(_) => Some(Zoomed::Markdown),
             Target::Editor | Target::Gutter => Some(Zoomed::Editor),
             Target::Terminal | Target::TerminalBlock(_) => Some(Zoomed::Terminal),
             _ => None,
@@ -296,7 +298,11 @@ impl App {
             match zoomed {
                 Zoomed::Pdf => drop(self.zoom_pdf(Some(up), Some(self.pointer.mouse))),
                 Zoomed::Picture => drop(self.zoom_picture(Some(up), Some(self.pointer.mouse))),
-                Zoomed::Editor | Zoomed::Terminal => {}
+                Zoomed::Editor | Zoomed::Terminal | Zoomed::Markdown => {}
+            }
+            if zoomed == Zoomed::Markdown {
+                self.settings_adjust(crate::layout::Setting::MarkdownSize, up);
+                return true;
             }
             if matches!(zoomed, Zoomed::Pdf | Zoomed::Picture) {
                 return true;
@@ -318,6 +324,7 @@ impl App {
 enum Zoomed {
     Editor,
     Terminal,
+    Markdown,
     Pdf,
     Picture,
 }

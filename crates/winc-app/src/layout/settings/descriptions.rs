@@ -71,6 +71,7 @@ impl Setting {
             Setting::HoverAbove => Some(t!("settings-hover-above-desc")),
             Setting::EditorLigatures => Some(t!("settings-editor-ligatures-desc")),
             Setting::ItalicComments => Some(t!("settings-italic-comments-desc")),
+            Setting::WheelZoom => Some(t!("settings-wheel-zoom-desc")),
             Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),
             Setting::DiffInline => Some(t!("settings-diff-inline-desc")),
             Setting::DiffCollapse => Some(t!("settings-diff-collapse-desc")),

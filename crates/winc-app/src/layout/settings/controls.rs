@@ -144,6 +144,7 @@ impl Setting {
             | Setting::CursorBlinking
             | Setting::EditorLigatures
             | Setting::ItalicComments
+            | Setting::WheelZoom
             | Setting::Outline
             | Setting::LineNumbers
             | Setting::DiffInline

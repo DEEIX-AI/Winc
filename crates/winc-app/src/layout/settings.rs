@@ -70,6 +70,8 @@ pub enum Setting {
     EditorLigatures,
     /// 代码注释使用斜体（`editor.italicComments`）。
     ItalicComments,
+    /// 按住 Ctrl（macOS 为 ⌘）滚动滚轮时缩放（`editor.wheelZoom`）。
+    WheelZoom,
     /// Tab 宽度。
     TabWidth,
     /// 自动保存。

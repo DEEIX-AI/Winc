@@ -55,3 +55,35 @@ fn the_preview_follows_the_chosen_language() {
     assert_eq!(kind(&app), Some(PreviewKind::Markdown));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 按住修饰键在 Markdown 预览上滚动滚轮缩放预览的字号；`editor.wheelZoom` 关闭后只滚动。
+#[test]
+fn the_wheel_zooms_the_markdown_preview_unless_turned_off() {
+    use winit::event::{MouseScrollDelta, TouchPhase};
+    use winit::keyboard::ModifiersState;
+    let dir = sample_folder("preview-wheel-zoom");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    app.use_language(winc_syntax::find("markdown").unwrap());
+    app.run(Command::Insert("# 标题\n\n正文\n".into()));
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let area = app.preview.markdown.area;
+    app.on_mouse_move(area.x + area.w / 2.0, area.y + 40.0);
+    app.pointer.modifiers = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    let zoom = |app: &mut App| {
+        let up = MouseScrollDelta::LineDelta(0.0, 1.0);
+        app.on_wheel_event(up, TouchPhase::Moved);
+        crate::app::preview::markdown::laid::body_size(app)
+    };
+    let before = crate::app::preview::markdown::laid::body_size(&app);
+    assert!(zoom(&mut app) > before);
+
+    app.config.wheel_zoom = Some(false);
+    let zoomed = crate::app::preview::markdown::laid::body_size(&app);
+    assert_eq!(zoom(&mut app), zoomed);
+    let _ = std::fs::remove_dir_all(&dir);
+}
