@@ -2,9 +2,6 @@
 
 use std::ops::Range;
 
-use winc_pty::input;
-use winc_pty::protocol::Modes;
-
 /// 接在同一缩进的块后面、属于同一条语句的子句。
 const CONTINUATIONS: [&str; 5] = ["else", "elif", "except", "finally", "case"];
 
@@ -56,20 +53,13 @@ pub(super) fn next_code_line(text: impl Fn(usize) -> Option<String>, from: usize
 
 /// 把 Python 代码 `code` 发给交互式解释器的字节，末尾带回车。
 ///
-/// 解释器开着括号粘贴（Python 3.13 起）时整段粘贴，多行或复合语句再补一个回车结束输入；没有
-/// 时逐行输入：去掉空行（块中间的空行会提前结束块），缩进的块结束处和末尾补一个空行。
-pub(super) fn python_bytes(code: &str, modes: Modes) -> Vec<u8> {
+/// 逐行输入：去掉空行（块中间的空行会提前结束块），缩进的块结束处和末尾补一个空行结束输入。
+/// 不用括号粘贴：Python 解释器收到粘贴内容后不会自动执行，还要再按一次回车（#1536）；逐行
+/// 发送则每行带回车，能直接运行。
+pub(super) fn python_bytes(code: &str) -> Vec<u8> {
     let lines: Vec<&str> = code.lines().filter(|l| !l.trim().is_empty()).collect();
     let compound = lines.len() > 1 || lines.first().is_some_and(|l| l.trim_end().ends_with(':'));
     let mut bytes = Vec::new();
-    if modes.has(Modes::BRACKETED_PASTE) {
-        input::paste(&lines.join("\n"), modes, &mut bytes);
-        bytes.push(b'\r');
-        if compound {
-            bytes.push(b'\r');
-        }
-        return bytes;
-    }
     for (i, line) in lines.iter().enumerate() {
         let word = line.trim_start();
         let closes = i > 0 && indent(line) == 0 && indent(lines[i - 1]) > 0 && !continues(word);

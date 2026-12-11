@@ -36,23 +36,23 @@ fn a_statement_spans_its_block_or_brackets() {
     assert_eq!(statement::statement(at, 0, false), 0..2);
 }
 
-/// Python 代码发给解释器（#1206）：开着括号粘贴时整段粘贴，复合语句多补一个回车结束输入；
-/// 没有时逐行输入，去掉空行，块结束处和末尾补空行。
+/// Python 代码发给解释器（#1206、#1536）：逐行输入，每行带回车，不用括号粘贴（解释器
+/// 收到粘贴内容后不会自动执行）；去掉空行，块结束处和末尾补空行结束输入。
 #[test]
 fn python_code_finishes_its_input_in_the_interpreter() {
     let code = "for i in range(2):\n\n    print(i)\nprint('done')";
-    let mut bracketed = Modes::default();
-    bracketed.set(Modes::BRACKETED_PASTE, true);
     assert_eq!(
-        statement::python_bytes(code, bracketed),
-        b"\x1b[200~for i in range(2):\r    print(i)\rprint('done')\x1b[201~\r\r"
-    );
-    assert_eq!(
-        statement::python_bytes(code, Modes::default()),
+        statement::python_bytes(code),
         b"for i in range(2):\r    print(i)\r\rprint('done')\r"
     );
+    // 单行：直接一行带回车，不会多出 `...`。
     assert_eq!(
-        statement::python_bytes("x = 1", bracketed),
-        b"\x1b[200~x = 1\x1b[201~\r"
+        statement::python_bytes("print('Hello')"),
+        b"print('Hello')\r"
+    );
+    // 末尾是缩进块：补一个空行结束块。
+    assert_eq!(
+        statement::python_bytes("def f():\n    return 1"),
+        b"def f():\r    return 1\r\r"
     );
 }

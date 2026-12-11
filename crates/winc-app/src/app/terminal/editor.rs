@@ -157,7 +157,7 @@ impl App {
         let modes = self.terminal.tab().map_or_else(Modes::default, |t| t.modes);
         let mut bytes = Vec::new();
         if python {
-            bytes = statement::python_bytes(text, modes);
+            bytes = statement::python_bytes(text);
         } else if text.contains('\n') {
             input::paste(text, modes, &mut bytes);
             bytes.push(b'\r');
