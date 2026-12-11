@@ -81,6 +81,7 @@ settings-group-text = 文本
 settings-group-tabs = 标签页
 settings-group-diagnostics = 诊断与悬停
 settings-group-tree = 文件树
+settings-group-paths = 路径与过滤
 settings-group-outline = 大纲
 settings-group-find = 查找
 settings-group-git-basics = 基本

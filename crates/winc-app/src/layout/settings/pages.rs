@@ -12,7 +12,7 @@ pub enum SettingsPage {
     Appearance,
     /// 编辑器：编辑区的字体、文本、显示、括号、光标、自动配对、新建文件的语言和 Vim 模式。
     Editor,
-    /// 文件：标签页、文件树、大纲和在文件中查找。
+    /// 文件：标签页、文件树、路径与过滤、大纲和在文件中查找。
     Files,
     /// Markdown：预览的版式、渲染和侧边辅助，写作辅助、粘贴图片和 LaTeX 程序。
     Markdown,
@@ -297,9 +297,14 @@ impl SettingsPage {
                         S::TreeIndentGuides,
                         S::ExpandLongNames,
                         S::CompactFolders,
+                        S::AutoReveal,
+                    ],
+                ),
+                group(
+                    t!("settings-group-paths"),
+                    vec![
                         S::CopyPathSeparator,
                         S::CopyRelativePathSeparator,
-                        S::AutoReveal,
                         S::FilesExclude,
                         S::DropFolder,
                     ],

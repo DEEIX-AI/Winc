@@ -81,6 +81,7 @@ settings-group-text = Text
 settings-group-tabs = Tabs
 settings-group-diagnostics = Diagnostics and Hover
 settings-group-tree = File Tree
+settings-group-paths = Paths and Filters
 settings-group-outline = Outline
 settings-group-find = Find
 settings-group-git-basics = Basics
