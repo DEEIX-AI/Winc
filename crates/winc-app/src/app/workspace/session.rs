@@ -712,7 +712,7 @@ impl App {
     /// 内存中的状态立即修改；文件由后台重新读出、在其上做同一个修改再写回（见
     /// [`State::update`]），不会盖掉别的 winc 进程刚写入的内容，写完后内存中的状态换成文件里
     /// 的（[`App::state_stored`]）。测试和测量时没有状态文件，只改内存；没有事件循环时当场写。
-    pub(in crate::app) fn update_state(
+    pub(crate) fn update_state(
         &mut self,
         change: impl FnOnce(&mut State) + Clone + Send + 'static,
     ) {

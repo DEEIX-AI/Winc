@@ -3,6 +3,7 @@
 //! 列表只含前台窗格的标签页，按最近成为当前标签页的先后排列。从命令面板打开时没有按住的
 //! 修饰键，按回车切换。
 
+use winit::event::MouseButton;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::*;
@@ -161,14 +162,16 @@ impl App {
         })
     }
 
-    /// 列表打开时处理鼠标按下，返回是否已处理：点在某一行上切到该标签页，点在别处关闭列表。
-    pub(in crate::app) fn tab_switch_mouse_down(&mut self) -> bool {
+    /// 列表打开时处理鼠标按键 `button` 的按下，返回是否已处理：左键点在某一行上切到该标签页，
+    /// 其他键点在行上不起作用，点在别处关闭列表。
+    pub(in crate::app) fn tab_switch_mouse_down(&mut self, button: MouseButton) -> bool {
         if self.tab_switch.list.is_none() {
             return false;
         }
         let (x, y) = self.pointer.mouse;
         let hit = (self.hits.tab_switch.iter()).find(|(rect, _)| rect.contains(x, y));
         match hit.map(|&(_, row)| row) {
+            Some(_) if button != MouseButton::Left => {}
             Some(row) => {
                 if let Some(list) = &mut self.tab_switch.list {
                     list.selected = row;
