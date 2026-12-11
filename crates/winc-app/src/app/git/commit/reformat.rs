@@ -113,7 +113,7 @@ impl App {
                 let (mut touched, mut broke) = (false, false);
                 for tool in tools {
                     let Some((plan, timeout)) =
-                        tool.plan(&mut survey, &path, workspace.as_deref(), &state)
+                        tool.plan(&mut survey, &formatter, &path, workspace.as_deref(), &state)
                     else {
                         continue;
                     };

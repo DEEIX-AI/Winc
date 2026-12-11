@@ -23,6 +23,7 @@ pub(crate) mod links;
 pub(super) mod navigation;
 pub(super) mod paste;
 pub(super) mod scrollbar;
+pub(super) mod snippet;
 pub(super) mod sticky;
 pub(super) mod symbols;
 

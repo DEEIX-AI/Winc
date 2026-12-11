@@ -71,6 +71,26 @@ pub fn block_menu(app: &mut App, element: Element) -> Vec<MenuEntry> {
     menu
 }
 
+/// 返回插件设置页「添加插件」按钮的菜单项。
+pub(super) fn install_plugin_menu_entries() -> Vec<MenuEntry> {
+    use MenuCommand::{
+        InstallPluginGit, NewPlugin, OpenPluginsFolder, PickDevelopmentPluginFolder,
+        PickPluginArchive, PickPluginFolder,
+    };
+    use MenuEntry::{Item, Separator};
+
+    vec![
+        Item(InstallPluginGit, true),
+        Item(PickPluginFolder, true),
+        Item(PickPluginArchive, true),
+        Separator,
+        Item(PickDevelopmentPluginFolder, true),
+        Item(NewPlugin, true),
+        Separator,
+        Item(OpenPluginsFolder, true),
+    ]
+}
+
 /// 返回预览菜单顶部的链接复制项及分隔线。
 pub(super) fn markdown_link_menu(link: Option<&MarkdownMenuLink>) -> Vec<MenuEntry> {
     use MenuCommand::{CopyLinkText, CopyLinkUrl};
@@ -187,10 +207,14 @@ pub fn keymap_menu(sources: usize, customized: bool) -> Vec<MenuEntry> {
 
 /// 返回状态栏语言菜单的菜单项：有文件名（`named`）时第一项是按文件名识别，然后是纯文本和
 /// 最近选择的语言 `recent`（语言的标识，最近的在前），其余语言按名字排序，不重复列出。
-pub fn document_language_menu(named: bool, recent: &[String]) -> Vec<MenuEntry> {
+pub fn document_language_menu(
+    all: &[&winc_syntax::Language],
+    named: bool,
+    recent: &[String],
+) -> Vec<MenuEntry> {
     use MenuEntry::{Item, Separator};
 
-    let mut languages: Vec<_> = winc_syntax::languages().iter().enumerate().collect();
+    let mut languages: Vec<_> = all.iter().enumerate().collect();
     languages.sort_by_key(|(_, l)| l.name.to_lowercase());
     let mut menu = Vec::new();
     if named {
@@ -868,18 +892,26 @@ pub fn project_menu(
 /// 预设工具的排在前面，与其余语言之间用分隔线隔开。
 ///
 /// `listed` 为这一组已列出的语言 ID。
-pub fn language_menu(task: Task, listed: &[&str]) -> Vec<MenuEntry> {
-    add_language_menu(listed, |id| {
+pub fn language_menu(
+    all: &[&winc_syntax::Language],
+    task: Task,
+    listed: &[&str],
+) -> Vec<MenuEntry> {
+    add_language_menu(all, listed, |id| {
         winc_editor::format::presets(task, id).next().is_some()
     })
 }
 
 /// 返回「添加语言…」菜单的菜单项：`listed` 以外的语言，`preferred` 为真的（有预设工具或内置
 /// 服务器的）排在前面，与其余语言之间用分隔线隔开。
-pub fn add_language_menu(listed: &[&str], preferred: impl Fn(&str) -> bool) -> Vec<MenuEntry> {
+pub fn add_language_menu(
+    all: &[&winc_syntax::Language],
+    listed: &[&str],
+    preferred: impl Fn(&str) -> bool,
+) -> Vec<MenuEntry> {
     use MenuEntry::{Item, Separator};
 
-    let (first, others): (Vec<_>, Vec<_>) = winc_syntax::languages()
+    let (first, others): (Vec<_>, Vec<_>) = all
         .iter()
         .enumerate()
         .filter(|(_, l)| !listed.contains(&l.id))
@@ -913,6 +945,20 @@ const MENU_GAP: f32 = 4.0;
 /// 返回在按钮下方弹出菜单时传给系统的位置：菜单外框的上沿与按钮相距 [`MENU_GAP`]，左边与按钮对齐。
 pub(in crate::app) fn menu_below(button: Rect) -> (f32, f32) {
     (button.x, button.bottom() + MENU_GAP + MENU_TOP_PADDING)
+}
+
+/// 「导入主题」菜单：先是选择文件，再按扩展分组列出找到的可导入主题。
+pub(super) fn import_theme_menu(sources: &[crate::theme::vscode::Source]) -> Vec<MenuEntry> {
+    let mut entries = vec![MenuEntry::Item(MenuCommand::ImportThemeFile, true)];
+    let mut offset = 0;
+    for group in sources.chunk_by(|a, b| a.extension == b.extension) {
+        let items = (offset..offset + group.len())
+            .map(|i| MenuEntry::Item(MenuCommand::ImportTheme(i), true))
+            .collect();
+        entries.push(MenuEntry::Submenu(group[0].extension.clone(), items));
+        offset += group.len();
+    }
+    entries
 }
 
 /// 返回「语言」菜单的菜单项：跟随系统和各种语言，当前的选择打勾。
@@ -1132,9 +1178,8 @@ pub fn fallback_font_menu(current: Option<&str>) -> Vec<MenuEntry> {
 /// 返回「排除的语言」菜单的菜单项：格式化页列出的语言，被排除的打勾。
 ///
 /// 点击一项即切换该语言是否被排除，菜单随即关闭。
-pub fn skip_menu(listed: &[&str]) -> Vec<MenuEntry> {
-    winc_syntax::languages()
-        .iter()
+pub fn skip_menu(all: &[&winc_syntax::Language], listed: &[&str]) -> Vec<MenuEntry> {
+    all.iter()
         .enumerate()
         .filter(|(_, l)| listed.contains(&l.id))
         .map(|(i, _)| MenuEntry::Item(MenuCommand::SkipOnSave(i), true))

@@ -293,6 +293,7 @@ impl App {
         let gutter = self.gutter_width();
         let l = &mut self.layout;
         l.tabs = rects.tabs;
+        l.plugin_toolbar = Rect::default();
         l.editor = rects.editor;
         l.gutter = Rect::new(rects.editor.x, rects.editor.y, gutter, rects.editor.h);
         l.text = Rect::new(
@@ -373,6 +374,12 @@ impl App {
         let alive = self.editor.panes.tree.panes();
         self.panes.parked.retain(|p| alive.contains(&p.id));
         self.caches.minimap.get_mut().retain_panes(&alive);
+    }
+
+    pub(in crate::app) fn showing_background_pane(&self) -> bool {
+        self.panes
+            .front
+            .is_some_and(|front| front != self.editor.panes.focused)
     }
 
     /// 把前台换成窗格 `pane`（点击、快捷键）：换完重新排版，焦点回到编辑区。
@@ -520,7 +527,7 @@ impl App {
     pub(in crate::app) fn overlay_covers(&self, x: f32, y: f32) -> bool {
         self.overlays.alert.is_some()
             || self.popup().is_some()
-            || self.overlays.form_dialog.is_some()
+            || self.overlays.has_dialog()
             || self.settings.open
             || (self.overlays.picker.open && self.layout.picker.contains(x, y))
     }

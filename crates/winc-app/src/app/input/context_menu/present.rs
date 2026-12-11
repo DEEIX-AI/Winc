@@ -35,10 +35,10 @@ impl App {
         // 审阅三栏：右键在哪一栏，菜单里就只给那一栏的「逐行追溯」；其他位置一律清掉。
         self.git.merge.menu_part = self.merge_review_part_at(x, y);
         if self.settings.open
-            && let Some(SettingsPart::KeyRow(action)) = self.settings_part_at(x, y)
+            && let Some(SettingsPart::KeyRow(row)) = self.key_menu_part_at(x, y)
         {
             self.cancel_key_edit();
-            self.open_context_menu(MenuTarget::Shortcut(action), (x, y));
+            self.open_context_menu(MenuTarget::Shortcut(row), (x, y));
             return;
         }
         // 仅用户主题提供文件管理菜单。
@@ -204,25 +204,19 @@ impl App {
                     Task::Format => &self.settings.listed.format,
                     Task::Fix => &self.settings.listed.fix,
                 };
-                language_menu(task, listed)
+                language_menu(self.editor.languages(), task, listed)
             }
-            MenuTarget::ImportTheme => {
-                let mut entries = vec![MenuEntry::Item(MenuCommand::ImportThemeFile, true)];
-                let mut offset = 0;
-                for group in self
-                    .settings
-                    .theme_sources
-                    .chunk_by(|a, b| a.extension == b.extension)
-                {
-                    let items = (offset..offset + group.len())
-                        .map(|i| MenuEntry::Item(MenuCommand::ImportTheme(i), true))
-                        .collect();
-                    entries.push(MenuEntry::Submenu(group[0].extension.clone(), items));
-                    offset += group.len();
-                }
-                entries
+            MenuTarget::InstallPlugin => install_plugin_menu_entries(),
+            MenuTarget::Plugin(path) => self.plugin_menu_entries(path),
+            MenuTarget::CommunityPlugin(index) => self.community_plugin_menu_entries(*index),
+            MenuTarget::PluginChoice(_)
+            | MenuTarget::PluginInputChoice(_)
+            | MenuTarget::PluginOverflow
+            | MenuTarget::Snippet(_) => self.plugin_choice_menu_entries(&target),
+            MenuTarget::ImportTheme => import_theme_menu(&self.settings.theme_sources),
+            MenuTarget::SkipOnSave => {
+                skip_menu(self.editor.languages(), &self.settings.listed.format)
             }
-            MenuTarget::SkipOnSave => skip_menu(&self.settings.listed.format),
             MenuTarget::Locale => locale_menu(),
             MenuTarget::NamedTheme(dark) => (0..self.themes.list(*dark).len())
                 .map(|i| MenuEntry::Item(MenuCommand::NamedTheme(*dark, i), true))
@@ -285,7 +279,9 @@ impl App {
             MenuTarget::OutlinePosition => (winc_config::OutlinePosition::ALL.into_iter())
                 .map(|position| MenuEntry::Item(MenuCommand::OutlinePosition(position), true))
                 .collect(),
-            MenuTarget::DefaultLanguage => document_language_menu(false, &[]),
+            MenuTarget::DefaultLanguage => {
+                document_language_menu(self.editor.languages(), false, &[])
+            }
             MenuTarget::TerminalPosition => terminal_position_menu(),
             MenuTarget::TerminalTabPosition => terminal_tab_position_menu(),
             MenuTarget::OptionAsMeta => option_as_meta_menu(),
@@ -785,18 +781,22 @@ impl App {
                 let Some(doc) = self.editor.document(*id) else {
                     return;
                 };
-                document_language_menu(doc.path.is_some(), &self.state.recent_languages)
+                document_language_menu(
+                    self.editor.languages(),
+                    doc.path.is_some(),
+                    &self.state.recent_languages,
+                )
             }
             // 代码块没有文件名，不列「按文件名识别」。
             MenuTarget::CodeLanguage(_) => {
-                document_language_menu(false, &self.state.recent_languages)
+                document_language_menu(self.editor.languages(), false, &self.state.recent_languages)
             }
             MenuTarget::ReadOnly(id) => {
                 let own = self.editor.document(*id).is_some_and(|doc| doc.is_locked());
                 read_only_menu(own, self.editor.all_locked())
             }
             MenuTarget::Keymap => {
-                let customized = !self.config.shortcuts.is_empty();
+                let customized = self.customized_shortcut_count() > 0;
                 keymap_menu(self.settings.import_sources.len(), customized)
             }
             MenuTarget::ThemeFile(..) => vec![
@@ -804,9 +804,9 @@ impl App {
                 MenuEntry::Item(MenuCommand::Reveal, true),
                 MenuEntry::Item(MenuCommand::DeleteTheme, true),
             ],
-            &MenuTarget::Shortcut(action) => {
-                let has_keys = !self.current_keys(action).is_empty();
-                shortcut_menu(has_keys, self.shortcut_customized(action))
+            &MenuTarget::Shortcut(row) => {
+                let has_keys = !self.row_keys(row).is_empty();
+                shortcut_menu(has_keys, self.row_customized(row))
             }
             MenuTarget::CommitFile(_) if self.commit_multi_selected() => {
                 let any_exists = (self.commit_selection().iter()).any(|path| self.may_exist(path));
@@ -990,13 +990,15 @@ impl App {
             | MenuTarget::Repository(path) => Some(path.as_path()),
             _ => None,
         };
-        let entries = match place {
+        let mut entries = match place {
             Some(path) if winc_backend::is_remote(path) => {
                 let mounted = self.local_folder(path).is_some();
                 without_local_only(entries, self.terminal_enabled(), mounted)
             }
             _ => entries,
         };
+
+        self.add_plugin_menu(&target, &mut entries);
 
         // 菜单上显示的快捷键按菜单弹出的位置取：文件树中取文件树的键位，编辑区中取编辑区的键位，
         // 编辑 Markdown 时取 Markdown 的键位（「粘贴为纯文本」只在这里有键）。
@@ -1135,9 +1137,10 @@ impl App {
         self.set_hover(Hover::None);
 
         // 没有系统菜单（macOS 以外的平台，以及没有窗口的测试中），或者需要顶部横排图标网格的
-        // 块把手菜单：统一在窗口里自绘，由应用自己处理悬停、点击和按键。
+        // 块把手菜单、正在查找候选值的选项菜单：统一在窗口里自绘，由应用自己处理悬停、点击和按键。
         let use_popup = !cfg!(target_os = "macos")
             || self.window.handle.is_none()
+            || self.discovering()
             || matches!(
                 self.overlays.context_menu.as_ref().map(|m| &m.target),
                 Some(MenuTarget::MarkdownBlock(..))
@@ -1222,15 +1225,5 @@ impl App {
             self.overlays.menu_button = None;
         }
         self.request_redraw();
-    }
-
-    /// 立即同步绘制一帧，不等待下一轮事件循环；画法与平常的一帧相同（见 `App::prepare_frame`）。
-    pub(in crate::app) fn paint_now(&mut self) {
-        self.prepare_frame();
-        if let Some(mut renderer) = self.frame.renderer.take() {
-            self.declare_base(&mut renderer);
-            self.draw_scrolled(&mut renderer);
-            self.frame.renderer = Some(renderer);
-        }
     }
 }

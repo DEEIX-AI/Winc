@@ -34,6 +34,8 @@ mod fields;
 mod find_bar;
 mod git;
 mod overlays;
+mod plugin_buttons;
+mod plugin_input;
 mod popover;
 mod popup_menu;
 pub(crate) mod preview;
@@ -65,11 +67,16 @@ const STALE_ALPHA: f32 = 0.45;
 /// 侧栏收起时其矩形位于窗口之外。
 pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
     let (l, p) = (&app.layout, &*app.palette);
+    let content = app.panes.card.unwrap_or_else(|| {
+        let editor = l.editor;
+        let h = l.plugin_toolbar.h;
+        Rect::new(editor.x, editor.y - h, editor.w, editor.h + h)
+    });
     [
         (l.sidebar, p.sidebar_bg),
         (l.top_bar, p.editor_bg),
         // 拆分后编辑区只是前台窗格的那一块：底色铺满整个卡片。
-        (app.panes.card.unwrap_or(l.editor), p.editor_bg),
+        (content, p.editor_bg),
     ]
 }
 
@@ -93,6 +100,7 @@ fn draw_editor(app: &mut App, frame: &mut Frame<'_>) {
 fn draw_pane(app: &mut App, frame: &mut Frame<'_>, front: bool) {
     draw_top_bar(app, frame);
     if front {
+        plugin_buttons::draw_toolbar(app, frame);
         app.sync_merge_panes();
     }
     draw_editor(app, frame);
@@ -145,7 +153,12 @@ fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
 /// 快速打开卡片、提示条等浮层；设置浮层打开时覆盖整个窗口并直接返回，其余情况最后绘制悬停提示。
 pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     // 设置浮层出现、消失的动画期间，下方的窗口和卡片内容不变，用动画开始时保存的快照绘制。
-    if settings::draw_cached(app, frame) || settings::draw_scrolling(app, frame) {
+    if settings::draw_cached(app, frame) {
+        return;
+    }
+    // 滚动期间只重绘卡片，卡片之上的输入对话框与窗口内菜单仍需每帧绘制。
+    if settings::draw_scrolling(app, frame) {
+        draw_over_settings(app, frame);
         return;
     }
     // 上一帧没有绘制或内容已改变的语言提示卡片回到顶部，其中的选区清除。
@@ -268,6 +281,11 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     // 关闭后淡出期间仍继续绘制（`SettingsState::motion`）。
     if app.settings.open {
         settings::draw(app, frame);
+        draw_over_settings(app, frame);
+        return;
+    }
+    if app.overlays.plugin_input.is_some() {
+        plugin_input::draw(app, frame);
         draw_modal(app, frame);
         return;
     }
@@ -318,6 +336,14 @@ fn draw_notices(app: &mut App, frame: &mut Frame<'_>) {
         hit.button = hit.button.map(|r| r.intersect(area));
         hit.close = hit.close.map(|r| r.intersect(area));
     }
+}
+
+/// 绘制设置浮层之上的输入对话框、窗口内菜单和提示框。
+fn draw_over_settings(app: &mut App, frame: &mut Frame<'_>) {
+    if app.overlays.plugin_input.is_some() {
+        plugin_input::draw(app, frame);
+    }
+    draw_modal(app, frame);
 }
 
 /// 绘制已打开的窗口内菜单和提示框；提示框覆盖在菜单之上。

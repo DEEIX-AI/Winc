@@ -774,7 +774,11 @@ impl App {
             .is_some_and(|path| state.recent_alias(path) != self.state.recent_alias(path));
         let recent_changed = alias_changed || state.recent_display_changed(&self.state);
         let system_changed = system_recents_changed(&self.state, &state);
+        let plugins_changed = self.plugins_enabled() && self.state.plugin_approvals_changed(&state);
         self.state = state;
+        if plugins_changed {
+            self.refresh_plugins();
+        }
         if system_changed {
             self.sync_system_recents();
         }
@@ -894,6 +898,7 @@ impl App {
                     Module::Terminal => Setting::TerminalModule,
                     Module::Remote => Setting::RemoteModule,
                     Module::Lsp => Setting::LspModule,
+                    Module::Plugins => Setting::PluginsModule,
                 });
             }
             StartAction::Recent(index) => {

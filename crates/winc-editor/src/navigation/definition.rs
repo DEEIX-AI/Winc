@@ -11,7 +11,7 @@ use ropey::Rope;
 use winc_syntax::Language;
 
 use super::symbols::is_c_family;
-use super::usages::token_kinds;
+use super::usages::{Filter, token_kinds};
 use crate::workspace::project_search::Query;
 
 /// 定义的类别。
@@ -807,13 +807,11 @@ pub fn named_after(path: &Path, type_name: &str) -> Option<bool> {
 
 /// 返回各处定义的排序键，键越小越靠前。
 ///
-/// `language` 是当前文件的语言，`dir` 是当前文件所在的目录。相关语言由 `Language`
-/// 的 `is_related` 判定，其中直接位于 `dir` 中的又排在前面。`path` 的语言按文件名检测。
-pub fn rank(path: &Path, language: &Language, dir: &Path) -> (bool, bool) {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let related = language.is_related(winc_syntax::detect(&name));
+/// 与发起查找的文件语言相关的排在前面（见 [`Filter::is_related`]），其中直接位于当前文件所在
+/// 目录 `dir` 的又排在前面。
+pub fn rank(path: &Path, filter: &Filter, dir: &Path) -> (bool, bool) {
     let same_dir = path.parent() == Some(dir);
-    (!related, !same_dir)
+    (!filter.is_related(path), !same_dir)
 }
 
 #[cfg(test)]

@@ -80,6 +80,30 @@ impl Locale {
             .find_map(|tag| Locale::matching(&tag))
             .unwrap_or(Locale::FALLBACK)
     }
+
+    /// 返回命令行输出使用的语言：环境变量 `LC_ALL`、`LC_MESSAGES`、`LANG` 中第一个非空的值所指的
+    /// 语言。该值为 `C` 或 `POSIX` 时返回 [`Locale::FALLBACK`]，不受支持或都未设置时返回
+    /// [`Locale::system`]。
+    ///
+    /// macOS 的系统语言来自偏好设置而不是这些变量，从终端运行时以变量为准，与其他命令行程序一致。
+    pub fn terminal() -> Locale {
+        let value = ["LC_ALL", "LC_MESSAGES", "LANG"]
+            .iter()
+            .find_map(|key| std::env::var(key).ok().filter(|value| !value.is_empty()));
+        Self::from_environment(value.as_deref())
+    }
+
+    /// 按语言环境变量的值 `value` 返回语言，规则见 [`Locale::terminal`]。
+    fn from_environment(value: Option<&str>) -> Locale {
+        let Some(value) = value else {
+            return Locale::system();
+        };
+        let name = value.split(['.', '@']).next().unwrap_or(value);
+        if matches!(name, "C" | "POSIX") {
+            return Locale::FALLBACK;
+        }
+        Locale::matching(name).unwrap_or_else(Locale::system)
+    }
 }
 
 /// 用户在设置中选择的界面语言。

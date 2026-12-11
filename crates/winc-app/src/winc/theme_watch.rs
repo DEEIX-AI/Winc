@@ -55,7 +55,12 @@ impl ThemeWatcher {
                         notify::Config::default().with_follow_symlinks(false),
                     )?;
                     let mut watched = Vec::new();
-                    update_watches(&mut watcher, &dir, &mut watched)?;
+                    update_watches(
+                        &mut watcher,
+                        &dir,
+                        &mut watched,
+                        RecursiveMode::NonRecursive,
+                    )?;
 
                     // 首次读取覆盖启动时读取列表与登记监视之间的改动。
                     while !stop.load(Ordering::Acquire) {
@@ -70,7 +75,12 @@ impl ThemeWatcher {
                         if stop.load(Ordering::Acquire) {
                             break;
                         }
-                        if let Err(error) = update_watches(&mut watcher, &dir, &mut watched) {
+                        if let Err(error) = update_watches(
+                            &mut watcher,
+                            &dir,
+                            &mut watched,
+                            RecursiveMode::NonRecursive,
+                        ) {
                             eprintln!("winc: {error}");
                         }
                         let started = Instant::now();
@@ -107,7 +117,7 @@ impl Drop for ThemeWatcher {
     }
 }
 
-fn theme_event(dir: &Path, event: &notify::Event) -> bool {
+pub(super) fn theme_event(dir: &Path, event: &notify::Event) -> bool {
     if event.need_rescan() {
         return true;
     }
@@ -125,22 +135,22 @@ fn theme_event(dir: &Path, event: &notify::Event) -> bool {
 }
 
 #[allow(clippy::disallowed_methods, reason = "只检查本机配置目录及其上级目录")]
-fn watch_root(dir: &Path) -> notify::Result<&Path> {
+pub(super) fn watch_root(dir: &Path) -> notify::Result<&Path> {
     dir.ancestors()
         .skip(1)
         .find(|path| path.is_dir())
         .ok_or_else(|| notify::Error::path_not_found().add_path(dir.to_path_buf()))
 }
 
-/// 按主题目录现在是否存在调整监视的目录，均不递归。
+/// 按目标目录现在是否存在调整监视的目录。
 ///
-/// 始终监视最近的现有上级目录，以得知主题目录（或尚未创建的配置目录）的建立和删除。主题目录
-/// 存在时另外监视它本身，只收到其中文件的变化，配置目录里其他文件和子目录的变化不登记监视。
+/// 最近的现有上级目录只登记直接变化。目标目录存在时，按 `mode` 登记目标目录。
 #[allow(clippy::disallowed_methods, reason = "只检查本机配置目录及其上级目录")]
-fn update_watches(
+pub(super) fn update_watches(
     watcher: &mut RecommendedWatcher,
     dir: &Path,
     watched: &mut Vec<PathBuf>,
+    mode: RecursiveMode,
 ) -> notify::Result<()> {
     let mut next = vec![watch_root(dir)?.to_path_buf()];
     if dir.is_dir() {
@@ -153,7 +163,12 @@ fn update_watches(
         let _ = watcher.unwatch(path);
     }
     for path in next.iter().filter(|path| !watched.contains(path)) {
-        watcher.watch(path, RecursiveMode::NonRecursive)?;
+        let mode = if path == dir {
+            mode
+        } else {
+            RecursiveMode::NonRecursive
+        };
+        watcher.watch(path, mode)?;
     }
     *watched = next;
     Ok(())

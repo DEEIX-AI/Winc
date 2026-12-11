@@ -126,6 +126,7 @@ pub(super) const SECTIONS: &[(&str, &[Field])] = &[
     ("format", FORMAT),
     ("files", FILES),
     ("lsp", LSP),
+    ("plugins", super::plugins::PLUGINS),
 ];
 
 /// 顶层的单值设置，写在各节之后。
@@ -1202,7 +1203,7 @@ fn read_string(value: &Json, key: &str, problems: &mut Vec<String>) -> Option<St
 }
 
 /// 读取布尔设置，类型不符时向 `problems` 记录问题并返回 `None`。
-fn read_bool(value: &Json, key: &str, problems: &mut Vec<String>) -> Option<bool> {
+pub(super) fn read_bool(value: &Json, key: &str, problems: &mut Vec<String>) -> Option<bool> {
     let value = value.as_bool();
     if value.is_none() {
         problems.push(t!("config-not-bool", name = key));

@@ -97,8 +97,13 @@ pub(super) fn with_cx<R>(
     let p = &*app.palette;
     let doc = app.editor.active().and_then(|d| d.path.clone());
     let remote = app.config.markdown_remote_images != Some(false);
-    let image_path =
-        |url: &str| crate::app::preview::markdown::image_path(doc.as_deref(), url, remote);
+    // 插件的说明标签没有路径：本地图片只在插件目录之内解析，网址的图片照常处理。
+    let root = app.plugin_doc_root();
+    let image_path = |url: &str| {
+        let found = crate::app::preview::markdown::image_path(doc.as_deref(), url, remote);
+        let confined = || crate::app::plugins::confined_path(root.as_deref()?, url);
+        found.or_else(confined)
+    };
     let token = |kind| p.token(kind);
     let markdown = &mut app.preview.markdown;
     let mut cx = Cx {

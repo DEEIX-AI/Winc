@@ -188,6 +188,8 @@ fn grid_height(cells: &[PopupCell]) -> f32 {
 }
 
 /// 一级菜单需要的宽度和内容高度（逻辑像素）；`lead` 为文字左侧两列的宽度。
+///
+/// 宽度向上取整到整数：绘制时按菜单的位置减出文字可用的宽度，舍入误差不会使最宽的一行被截短。
 fn measure(app: &App, frame: &mut Frame<'_>, rows: &[PopupRow], lead: f32) -> (f32, f32) {
     let size = app.fonts.ui;
     let small = app.fonts.ui_small;
@@ -225,7 +227,7 @@ fn measure(app: &App, frame: &mut Frame<'_>, rows: &[PopupRow], lead: f32) -> (f
         };
         w = w.max(lead + text + RIGHT_PAD);
     }
-    (w.clamp(WIDTH.0, WIDTH.1), h)
+    (w.ceil().clamp(WIDTH.0, WIDTH.1), h)
 }
 
 /// 图标那一列的宽度：有一行带图标时为 [`ICON_COLUMN`]，否则为 0，文字紧接打勾的一列。

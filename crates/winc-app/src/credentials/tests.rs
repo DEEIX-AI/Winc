@@ -33,3 +33,22 @@ fn malformed_input_is_not_stored() {
     assert!(find("https://bad.credentials.test", None).is_none());
     assert!(!save("bad.credentials.test", &credential("a")));
 }
+
+/// 插件机密设置按插件分开：列出和删除只涉及该插件的条目，标识互为前缀的插件不受影响。
+#[test]
+fn plugin_secrets_are_scoped_to_their_plugin() {
+    let (plugin, neighbour) = ("scope.credentials", "scope.credentialsx");
+    assert!(save_plugin_secret(plugin, "token", "t-1"));
+    assert!(save_plugin_secret(plugin, "other", "o-1"));
+    assert!(save_plugin_secret(neighbour, "token", "n-1"));
+    assert_eq!(plugin_secret_keys(plugin), ["other", "token"]);
+    assert_eq!(find_plugin_secret(plugin, "token").as_deref(), Some("t-1"));
+    assert_eq!(forget_plugin_secrets(plugin), 2);
+    assert!(plugin_secret_keys(plugin).is_empty());
+    assert_eq!(
+        find_plugin_secret(neighbour, "token").as_deref(),
+        Some("n-1")
+    );
+    forget_plugin_secret(neighbour, "token");
+    assert!(find_plugin_secret(neighbour, "token").is_none());
+}

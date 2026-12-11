@@ -474,7 +474,7 @@ fn chosen_languages_survive_a_restore() {
         backups.snapshot(doc, &name, tab).unwrap().write().unwrap();
     }
     let read = backups.read_all();
-    let ids: Vec<_> = read.iter().map(|b| b.language).collect();
+    let ids: Vec<_> = read.iter().map(|b| b.language.as_deref()).collect();
     assert_eq!(ids, [Some("markdown"), Some("json"), None]);
 
     let mut next = Editor::default();
@@ -498,10 +498,53 @@ fn chosen_languages_survive_a_restore() {
         let header = format!(r#"{{"anchor":0,"head":0,"tab":9{extra}}}"#);
         fs::write(&old, format!("{MAGIC}{header}\nbody")).unwrap();
         let backup = read_header(&old).unwrap();
-        assert_eq!(backup.language, None);
+        let language = (!extra.is_empty()).then_some("cobol");
+        assert_eq!(backup.language.as_deref(), language);
         let (i, _) = next.restore_backup(&backup).unwrap();
         assert_eq!(next.documents[i].highlighter.language().id, "text");
     }
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn plugin_language_is_restored_with_window_associations() {
+    let dir = scratch("plugin-language");
+    let backups = Backups::new(&dir, None);
+    let language = winc_syntax::LanguageDefinition {
+        id: "example-lang".to_owned(),
+        name: "Example".to_owned(),
+        ..Default::default()
+    }
+    .intern()
+    .unwrap();
+    let mut editor = Editor::default();
+    let index = editor.new_untitled();
+    let doc = &mut editor.documents[index];
+    doc.choose_language(language);
+    type_into(doc, 0, "content");
+    backups
+        .snapshot(doc, &untitled_name(), 0)
+        .unwrap()
+        .write()
+        .unwrap();
+
+    let saved = backups.read_all();
+    let backup = &saved[0];
+    assert_eq!(backup.language.as_deref(), Some(language.id));
+    let mut types = winc_syntax::FileAssociations::default();
+    types.register(language);
+
+    let mut next = Editor::default();
+    let (index, _) = next.restore_backup(backup).unwrap();
+    assert_eq!(next.documents[index].highlighter.language().id, "text");
+    assert!(next.set_file_associations(Some(types.clone())));
+    assert_eq!(next.documents[index].chosen_language(), Some(language));
+
+    let mut ready = Editor::default();
+    ready.set_file_associations(Some(types));
+    let (index, _) = ready.restore_backup(backup).unwrap();
+    assert_eq!(ready.documents[index].chosen_language(), Some(language));
 
     let _ = fs::remove_dir_all(&dir);
 }

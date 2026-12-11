@@ -17,6 +17,9 @@ impl App {
             None if let Setting::LspCommand(id, slot) = setting => {
                 (self.lsp_commands_for(id)).and_then(|list| list.get(slot).cloned())
             }
+            None if self.plugin_value_secret(setting).is_some() => None,
+            None if setting == Setting::GithubToken => None,
+            None if matches!(setting, Setting::PluginValue(..)) => self.plugin_value_text(setting),
             None if setting == Setting::TerminalShell => self.config.terminal_shell.clone(),
             None if setting == Setting::Proxy => self.config.network_proxy.clone(),
             None if setting == Setting::GitPath => self.config.git_path.clone(),
@@ -28,9 +31,11 @@ impl App {
             None if setting.is_host_setting() => self.host_value(setting),
             None => self.font_setting(setting).clone(),
         };
-        // 输入密钥时同样以圆点代替明文。
+        // 输入密钥和机密设置时以圆点代替明文，输入框从空白开始。
         let mut field = match setting {
-            Setting::AiApiKey => TextField::masked(),
+            Setting::AiApiKey | Setting::GithubToken => TextField::masked(),
+            _ if self.plugin_value_secret(setting).is_some() => TextField::masked(),
+            _ if self.plugin_value_multiline(setting) => TextField::multiline(),
             _ => TextField::default(),
         };
         field.set_text(current.as_deref().unwrap_or(""));
@@ -109,6 +114,10 @@ impl App {
 
         match tool_setting(setting) {
             Some((task, id)) => self.settings_commit_command(task, id, value),
+            None if matches!(setting, Setting::PluginValue(..)) => {
+                self.commit_plugin_field(setting)
+            }
+            None if setting == Setting::GithubToken => self.commit_github_token(),
             None if let Setting::LspCommand(id, slot) = setting => {
                 self.settings_commit_lsp(id, slot, value)
             }

@@ -275,6 +275,8 @@ menu-clear-recent = 清空最近列表…
 menu-remove-from-recent = 从最近列表中移除
 menu-recent-rename = 重命名…
 
+menu-customize-snippet = 自定义此片段
+menu-customize-snippet-project = 自定义到项目
 ## 块把手菜单
 
 menu-md-block-copy = 复制

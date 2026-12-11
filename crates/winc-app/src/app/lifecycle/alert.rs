@@ -90,6 +90,8 @@ pub(crate) struct InAppAlert {
     pub suppression: Option<String>,
     /// 勾选框是否勾上。
     pub checked: bool,
+    /// 为真时勾选框勾上后才允许点击或按 ↩ 触发第一个按钮。
+    pub require_checked: bool,
     /// 鼠标停在的部分。
     pub hover: Option<AlertPart>,
     /// 绘制时记下的几何。
@@ -125,6 +127,11 @@ pub(crate) struct AlertParts {
 }
 
 impl InAppAlert {
+    /// 第 `index` 个按钮当前是否可用。
+    pub(crate) fn button_enabled(&self, index: usize) -> bool {
+        !(self.require_checked && index == 0 && !self.checked)
+    }
+
     /// 点 `(x, y)` 落在哪个部分上。
     fn part_at(&self, x: f32, y: f32) -> Option<AlertPart> {
         if let Some(i) = self.parts.buttons.iter().position(|r| r.contains(x, y)) {
@@ -139,9 +146,11 @@ impl InAppAlert {
     /// 返回按键 `key` 对应的按钮。`command` 是 ⌘（其他平台是 Ctrl），`mnemonic` 是单独按着 Alt。
     fn button_for(&self, key: &Key, command: bool, mnemonic: bool) -> Option<usize> {
         match key {
-            Key::Named(NamedKey::Enter) => {
-                self.buttons.first().filter(|b| b.key.is_none()).map(|_| 0)
-            }
+            Key::Named(NamedKey::Enter) => self
+                .buttons
+                .first()
+                .filter(|b| b.key.is_none() && self.button_enabled(0))
+                .map(|_| 0),
             Key::Named(NamedKey::Escape) => self
                 .buttons
                 .iter()
@@ -229,6 +238,34 @@ impl App {
             );
         }
 
+        self.present_in_app_alert(message, detail, buttons, suppression, false, done)
+    }
+
+    /// 在所有平台上均使用应用内提示框，可要求先勾选勾选框才启用第一个按钮。
+    pub(in crate::app) fn show_in_app_alert(
+        &mut self,
+        message: &str,
+        detail: &str,
+        buttons: Vec<AlertButton>,
+        suppression: Option<(&str, bool)>,
+        require_checked: bool,
+        done: impl Fn(usize, bool) -> Option<UserEvent> + 'static,
+    ) -> bool {
+        let shown =
+            self.present_in_app_alert(message, detail, buttons, suppression, require_checked, done);
+        self.dialog_shown(shown)
+    }
+
+    /// 直接打开应用内提示框而不调用系统提示框。
+    fn present_in_app_alert(
+        &mut self,
+        message: &str,
+        detail: &str,
+        buttons: Vec<AlertButton>,
+        suppression: Option<(&str, bool)>,
+        require_checked: bool,
+        done: impl Fn(usize, bool) -> Option<UserEvent> + 'static,
+    ) -> bool {
         if self.overlays.alert.is_some() {
             return false;
         }
@@ -238,6 +275,7 @@ impl App {
             buttons,
             suppression: suppression.map(|(text, _)| text.to_owned()),
             checked: suppression.is_some_and(|(_, checked)| checked),
+            require_checked,
             hover: None,
             parts: AlertParts::default(),
             done: Box::new(done),
@@ -275,7 +313,9 @@ impl App {
         self.refresh_pointer_hover();
         self.update_cursor_icon();
         self.request_redraw();
-        if let Some(event) = (alert.done)(index, alert.checked) {
+        let event = (alert.done)(index, alert.checked);
+        drop(alert);
+        if let Some(event) = event {
             self.handle_event(event);
         }
     }
@@ -302,7 +342,8 @@ impl App {
             return false;
         };
         match alert.part_at(x, y) {
-            Some(AlertPart::Button(i)) => self.press_alert(i),
+            Some(AlertPart::Button(i)) if alert.button_enabled(i) => self.press_alert(i),
+            Some(AlertPart::Button(_)) => {}
             Some(AlertPart::Checkbox) => {
                 alert.checked = !alert.checked;
                 self.request_redraw();

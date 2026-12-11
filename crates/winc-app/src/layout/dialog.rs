@@ -446,6 +446,13 @@ impl DialogLayout {
         layout
     }
 
+    /// 计算从 Git 安装插件对话框的几何：只保留地址一行，样式与克隆仓库对话框一致。
+    pub fn plugin_git_form(window: Rect, confirm_w: f32) -> Self {
+        let mut layout = Self::question(window, 0, 0, 1, false);
+        layout.widen_confirm(confirm_w);
+        layout
+    }
+
     /// 计算连接远端主机对话框的几何：主机、端口和密钥文件三行，版式与克隆仓库相同；密钥
     /// 文件一行的右端有选文件的按钮，位置同「位置」一行的目录按钮。
     ///

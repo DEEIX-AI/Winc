@@ -7,6 +7,7 @@
 use super::*;
 use crate::app::input::context_menu::MenuCommand;
 use crate::app::input::palette::{matched, needle, rate};
+use winc_syntax::Language;
 
 /// 语言列表中的一行。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,8 +22,7 @@ pub(crate) enum LanguageRow {
 
 impl LanguageRow {
     /// 结果列表中的下标对应的行：语言之后的两个下标是「自动检测」和「纯文本」。
-    pub(crate) fn of(hit: usize) -> Option<LanguageRow> {
-        let count = winc_syntax::languages().len();
+    pub(crate) fn of(hit: usize, count: usize) -> Option<LanguageRow> {
         match hit {
             i if i < count => Some(LanguageRow::Language(i)),
             i if i == count => Some(LanguageRow::Detect),
@@ -32,8 +32,7 @@ impl LanguageRow {
     }
 
     /// 这一行在结果列表中的下标，见 [`LanguageRow::of`]。
-    fn hit(self) -> usize {
-        let count = winc_syntax::languages().len();
+    fn hit(self, count: usize) -> usize {
         match self {
             LanguageRow::Language(i) => i,
             LanguageRow::Detect => count,
@@ -42,31 +41,29 @@ impl LanguageRow {
     }
 
     /// 显示的名字。
-    pub(crate) fn title(self) -> &'static str {
+    pub(crate) fn title(self, languages: &[&'static Language]) -> &'static str {
         match self {
-            LanguageRow::Language(i) => winc_syntax::languages().get(i).map_or("", |l| l.name),
+            LanguageRow::Language(i) => languages.get(i).map_or("", |l| l.name),
             LanguageRow::Detect => MenuCommand::DetectLanguage.label(),
             LanguageRow::Plain => MenuCommand::UsePlainText.label(),
         }
     }
 
     /// 这一行选用的语言；「自动检测」没有。
-    pub(crate) fn language(self) -> Option<&'static winc_syntax::Language> {
+    pub(crate) fn language(self, languages: &[&'static Language]) -> Option<&'static Language> {
         match self {
-            LanguageRow::Language(i) => winc_syntax::languages().get(i).copied(),
+            LanguageRow::Language(i) => languages.get(i).copied(),
             LanguageRow::Plain => Some(winc_syntax::detect("")),
             LanguageRow::Detect => None,
         }
     }
 
     /// 名字后面淡色写出的扩展名（如 `.rs`）；不是具体语言或没有扩展名时为空。
-    pub(crate) fn extensions(self) -> String {
+    pub(crate) fn extensions(self, languages: &[&'static Language]) -> String {
         let LanguageRow::Language(i) = self else {
             return String::new();
         };
-        let exts = winc_syntax::languages()
-            .get(i)
-            .map_or(&[][..], |l| l.extensions);
+        let exts = languages.get(i).map_or(&[][..], |l| l.extensions);
         (exts.iter().take(3))
             .map(|e| format!(".{e}"))
             .collect::<Vec<_>>()
@@ -78,16 +75,16 @@ impl LanguageRow {
 ///
 /// 查询恰好是该语言的一个扩展名时排在最前（`ts`、`md`），其次是名字中连续出现，最后是分散出现
 /// （见 [`rate`]）。
-fn rank(needle: &[char], row: LanguageRow) -> Option<(u8, u32)> {
+fn rank(needle: &[char], row: LanguageRow, languages: &[&'static Language]) -> Option<(u8, u32)> {
     if let LanguageRow::Language(i) = row
-        && let Some(language) = winc_syntax::languages().get(i)
+        && let Some(language) = languages.get(i)
     {
         let query: String = needle.iter().collect();
         if language.extensions.iter().any(|e| *e == query) {
             return Some((0, 0));
         }
     }
-    let score = rate(needle, row.title())?;
+    let score = rate(needle, row.title(languages))?;
     Some((if score < 1000 { 1 } else { 2 }, score))
 }
 
@@ -109,6 +106,7 @@ impl App {
         picker.vim_list = None;
         picker.remote = None;
         picker.languages = true;
+        picker.snippets = false;
         picker.python = None;
         picker.notices = false;
         picker.open = true;
@@ -119,12 +117,13 @@ impl App {
         // 停在当前的语言上（纯文本停在「纯文本」）：回车不改变，上下移动即可换到相邻的语言。
         let current = self.editor.active().map(|d| d.highlighter.language().id);
         let plain = current == Some(winc_syntax::detect("").id);
-        let at = (self.overlays.picker.hits.iter()).position(|&hit| match LanguageRow::of(hit) {
-            Some(LanguageRow::Plain) => plain,
-            Some(LanguageRow::Language(i)) => {
-                winc_syntax::languages().get(i).map(|l| l.id) == current
+        let languages = self.editor.languages();
+        let at = (self.overlays.picker.hits.iter()).position(|&hit| {
+            match LanguageRow::of(hit, languages.len()) {
+                Some(LanguageRow::Plain) => plain,
+                Some(LanguageRow::Language(i)) => languages.get(i).map(|l| l.id) == current,
+                _ => false,
             }
-            _ => false,
         });
         self.overlays.picker.selected = at.unwrap_or(0);
         self.relayout();
@@ -140,7 +139,7 @@ impl App {
         let named = self.editor.active().is_some_and(|d| d.path.is_some());
         let mut rows: Vec<LanguageRow> = named.then_some(LanguageRow::Detect).into_iter().collect();
         rows.push(LanguageRow::Plain);
-        let all = winc_syntax::languages();
+        let all = self.editor.languages();
         let recent: Vec<usize> = (self.state.recent_languages.iter())
             .filter(|_| needle.is_empty())
             .filter_map(|id| all.iter().position(|l| l.id == id.as_str()))
@@ -150,16 +149,19 @@ impl App {
             .filter(|i| !recent.contains(i))
             .map(LanguageRow::Language)
             .collect();
-        languages.sort_by_key(|row| row.title().to_lowercase());
+        languages.sort_by_key(|row| row.title(all).to_lowercase());
         rows.extend(languages);
         let hits = if needle.is_empty() {
-            rows.into_iter().map(LanguageRow::hit).collect()
+            rows.into_iter().map(|row| row.hit(all.len())).collect()
         } else {
             let mut ranked: Vec<((u8, u32), usize, LanguageRow)> = (rows.into_iter().enumerate())
-                .filter_map(|(order, row)| Some((rank(&needle, row)?, order, row)))
+                .filter_map(|(order, row)| Some((rank(&needle, row, all)?, order, row)))
                 .collect();
             ranked.sort_by_key(|&(rank, order, _)| (rank, order));
-            ranked.into_iter().map(|(_, _, row)| row.hit()).collect()
+            ranked
+                .into_iter()
+                .map(|(_, _, row)| row.hit(all.len()))
+                .collect()
         };
         self.overlays.picker.hits = hits;
     }
@@ -167,15 +169,17 @@ impl App {
     /// 第 `row` 行（`Picker::hits` 中的下标）的名字中命中查询的字符下标，绘制时标出。
     pub(crate) fn language_matched(&self, row: usize) -> Vec<usize> {
         let needle = needle(self.overlays.picker.input.text());
+        let languages = self.editor.languages();
         (self.overlays.picker.hits.get(row))
-            .and_then(|&hit| LanguageRow::of(hit))
-            .map_or_else(Vec::new, |row| matched(&needle, row.title()))
+            .and_then(|&hit| LanguageRow::of(hit, self.editor.languages().len()))
+            .map_or_else(Vec::new, |row| matched(&needle, row.title(languages)))
     }
 
     /// 使用选中的语言，与状态栏语言菜单中选中同一项相同。
     pub(in crate::app) fn language_picker_accept(&mut self) {
         let hit = self.overlays.picker.hits.get(self.overlays.picker.selected);
-        let Some(row) = hit.and_then(|&hit| LanguageRow::of(hit)) else {
+        let Some(row) = hit.and_then(|&hit| LanguageRow::of(hit, self.editor.languages().len()))
+        else {
             return;
         };
         let Some(id) = self.editor.active().map(|d| d.id) else {

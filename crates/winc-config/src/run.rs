@@ -180,9 +180,19 @@ fn parse(text: &str) -> (Vec<RunConfig>, Vec<String>) {
 
 /// 解析一项配置；缺少名字或命令、字段类型不对时返回 `None`。
 fn config(item: &Json, problems: &mut Vec<String>) -> Option<RunConfig> {
+    let name = text(item.get("name")?).filter(|s| !s.trim().is_empty())?;
+    parse_fields(item, name, false, problems)
+}
+
+pub(crate) fn parse_fields(
+    item: &Json,
+    name: String,
+    plugin: bool,
+    problems: &mut Vec<String>,
+) -> Option<RunConfig> {
     let object = item.as_object()?;
     let mut config = RunConfig {
-        name: text(object.get("name")?).filter(|s| !s.trim().is_empty())?,
+        name,
         command: text(object.get("command")?).filter(|s| !s.trim().is_empty())?,
         args: Vec::new(),
         cwd: None,
@@ -191,6 +201,10 @@ fn config(item: &Json, problems: &mut Vec<String>) -> Option<RunConfig> {
     for (key, value) in object {
         match key.as_str() {
             "name" | "command" => {}
+            "id" | "title" | "in" | "platforms" | "stdin" | "output" | "save"
+            | "problemPattern" | "runOnSave"
+                if plugin => {}
+            "cwd" if plugin && *value == Json::Null => {}
             "args" => {
                 let args = value.as_array()?.iter().map(text);
                 config.args = args.collect::<Option<_>>()?;
@@ -211,12 +225,15 @@ fn config(item: &Json, problems: &mut Vec<String>) -> Option<RunConfig> {
 }
 
 /// 返回字符串的内容；不是字符串或含 NUL（无法传给操作系统）时返回 `None`。
-fn text(value: &Json) -> Option<String> {
+pub(crate) fn text(value: &Json) -> Option<String> {
     value
         .as_str()
         .filter(|s| !s.contains('\0'))
         .map(str::to_owned)
 }
+
+mod command;
+pub use command::split_tool_command;
 
 #[cfg(test)]
 mod tests;

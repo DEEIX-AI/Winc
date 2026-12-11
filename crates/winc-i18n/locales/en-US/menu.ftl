@@ -285,6 +285,8 @@ menu-clear-recent = Clear Recent…
 menu-remove-from-recent = Remove from Recent
 menu-recent-rename = Rename…
 
+menu-customize-snippet = Customize Snippet
+menu-customize-snippet-project = Customize in Project
 ## Block handle menu
 
 menu-md-block-copy = Copy

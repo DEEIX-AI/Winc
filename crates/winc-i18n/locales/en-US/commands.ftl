@@ -384,6 +384,14 @@ cmd-cli-usage =
       winc ssh://host/folder [ssh://host/file:line[:col]]
                             Open a folder on a remote host and files in it (needs the Remote module)
       winc -                Read standard input (e.g. cargo build 2>&1 | winc -)
+      winc plugin new plugin-id [-o folder]
+                            Create a plugin folder with a sample command, toolbar button and translations (named after the ID by default)
+      winc plugin check [folder]
+                            Check a plugin folder (the current folder by default) and list its problems
+      winc plugin pack [folder] [-o file.zip]
+                            Check a plugin folder and pack it into a zip that Winc can install (id-version.zip by default)
+      winc plugin import-vscode extension-folder [-o folder]
+                            Convert a VS Code extension’s snippets, languages and color themes into a new plugin folder (publisher.name-winc by default)
       -g, --goto file:line[:col]
                             Same as file:line[:col], for tools that call the editor this way
       -d, --diff file1 file2
@@ -415,6 +423,64 @@ cmd-cli-wait-folder = “{ $path }” is a folder; --wait can only open files
 cmd-cli-open-failed = Couldn’t open “{ $path }”: { $error }
 cmd-cli-no-such-folder = The folder doesn’t exist
 cmd-cli-event-loop-failed = Couldn’t create the event loop: { $error }
+cmd-cli-plugin-needs-command = winc plugin requires a command: new, check, pack or import-vscode
+cmd-cli-plugin-unknown-command = Unknown plugin command “{ $command }”: expected new, check, pack or import-vscode
+cmd-cli-plugin-extra-argument = Unexpected argument “{ $arg }”: give at most one plugin folder
+cmd-cli-plugin-output-needs-file = -o requires a file name
+cmd-cli-plugin-not-folder = Not a folder
+cmd-cli-plugin-unreadable = Can’t read the plugin folder “{ $path }”: { $error }
+cmd-cli-plugin-error = error
+cmd-cli-plugin-warning = warning
+cmd-cli-plugin-summary =
+    { $errors ->
+        [one] 1 error
+       *[other] { $errors } errors
+    }, { $warnings ->
+        [one] 1 warning
+       *[other] { $warnings } warnings
+    }
+cmd-cli-plugin-pack-stopped = The plugin has errors and wasn’t packed
+cmd-cli-plugin-pack-several = The folder contains several plugins. Pack each plugin folder separately
+cmd-cli-plugin-checking = Checking { $path }
+cmd-cli-plugin-pack-unpackable = Can’t pack “{ $file }”: dot files, symbolic links and files outside the plugin folder are left out
+cmd-cli-plugin-pack-case = “{ $file }” and “{ $other }” differ only in case, which the installer rejects
+cmd-cli-plugin-pack-too-large = The plugin is too large for a zip package
+cmd-cli-plugin-overview-not-file = Not a regular file
+cmd-cli-plugin-overview-too-large = Larger than 64 KiB
+cmd-cli-plugin-overview-not-utf8 = Not valid UTF-8 text
+cmd-cli-plugin-write-failed = Couldn’t write “{ $path }”: { $error }
+cmd-cli-plugin-packed =
+    { $count ->
+        [one] Packed 1 file into { $path }
+       *[other] Packed { $count } files into { $path }
+    }
+cmd-cli-plugin-new-needs-id = new requires a plugin ID, such as acme.tools
+cmd-cli-plugin-new-invalid-id = Invalid plugin ID “{ $id }”: use lowercase letters, digits, “.”, “-” and “_”, don’t end it with “.”, and don’t start it with a Windows device name such as con, aux or com1
+cmd-cli-plugin-new-extra-argument = Unexpected argument “{ $arg }”: new takes one plugin ID
+cmd-cli-plugin-new-created = Created { $path }. Load it in Winc with Settings → Plugins → Add Plugin → Load Development Plugin.
+cmd-cli-plugin-import-needs-folder = import-vscode requires a VS Code extension folder
+cmd-cli-plugin-import-unreadable = Can’t read the extension folder “{ $path }”: { $error }
+cmd-cli-plugin-import-no-manifest = package.json isn’t a JSON object
+cmd-cli-plugin-import-outside = Not a file inside the extension folder
+cmd-cli-plugin-import-too-large = Larger than { $limit } MiB
+cmd-cli-plugin-import-occupied = The output folder “{ $path }” isn’t empty
+cmd-cli-plugin-import-file-skipped = Skipped { $file }: { $error }
+cmd-cli-plugin-import-snippet-syntax = Skipped the snippet “{ $name }” in { $file }: it uses snippet syntax that Winc doesn’t support
+cmd-cli-plugin-import-snippet-fields = Skipped the snippet “{ $name }” in { $file }: its prefix or body is missing or invalid
+cmd-cli-plugin-import-language = Skipped { $file }: the language “{ $language }” is neither built in nor defined by the extension
+cmd-cli-plugin-import-extension = Skipped the extension “{ $extension }” of the language “{ $language }”: Winc matches single-part extensions only
+cmd-cli-plugin-import-not-converted = Not converted: { $items }
+cmd-cli-plugin-import-converted =
+    Wrote { $path } with { $snippets ->
+        [one] 1 snippet
+       *[other] { $snippets } snippets
+    }, { $languages ->
+        [one] 1 language entry
+       *[other] { $languages } language entries
+    } and { $themes ->
+        [one] 1 theme
+       *[other] { $themes } themes
+    }
 
 ## Keyboard Shortcuts page: command scopes and groups
 
@@ -435,5 +501,12 @@ cmd-group-edit = Edit
 cmd-group-find = Find
 cmd-group-tree = File Tree
 cmd-group-view = View
+cmd-group-plugins = Plugins
 
 cmd-clear-recent = Clear Recent
+
+cmd-insert-snippet = Insert Snippet…
+cmd-new-plugin = Plugins: New Plugin…
+cmd-edit-snippets = Edit Snippets
+cmd-edit-project-snippets = Edit Project Snippets
+completion-kind-snippet = Snippet

@@ -271,3 +271,28 @@ fn drive_relative_lsp_commands_are_rejected() {
         .unwrap_err();
     assert_eq!(error.to_string(), winc_i18n::t!("lsp-command-relative"));
 }
+
+#[test]
+fn windows_plugin_path_lookup_uses_only_the_effective_file_name() {
+    let root = std::env::temp_dir();
+    let first = root.join("first");
+    let second = root.join("second");
+    let fake = [
+        first.join("zls.bat"),
+        first.join("zls.cmd"),
+        second.join("zls.exe"),
+        first.join("prettier.cmd"),
+        first.join("missing.exe.cmd"),
+    ];
+    let lookup = |program: &str| {
+        let name = winc_config::plugin::windows_program(program);
+        exact_in_dirs(&name, [first.clone(), second.clone()].into_iter(), |path| {
+            fake.contains(&path.to_path_buf())
+        })
+    };
+    assert_eq!(lookup("zls"), Some(second.join("zls.exe")));
+    assert_eq!(lookup("zls.cmd"), Some(first.join("zls.cmd")));
+    assert_eq!(lookup("prettier.cmd"), Some(first.join("prettier.cmd")));
+    assert_eq!(lookup("prettier"), None);
+    assert_eq!(lookup("missing.exe"), None);
+}

@@ -2,64 +2,40 @@
 
 use super::*;
 
+use std::borrow::Cow;
+
 use winc_config::AutoPair;
 use winc_i18n::t;
 
 mod about;
 mod choices;
 mod controls;
+mod descriptions;
 mod header;
 mod keys;
+mod listed;
 mod names;
 mod nav;
 mod pages;
+mod parts;
+mod plugins;
+mod required;
+pub(crate) use plugins::{
+    CommunityPluginRow, CommunityView, PLUGIN_SETTING_INDENT, PROVIDES_GAP, PluginInputsListed,
+    PluginKeyLine, PluginKeysListed, PluginPageRow, PluginRunsListed, PluginShownLine,
+    PluginValueRow, ProvidesLine, ProvidesValue, plugin_check_rect, plugin_detail_lines,
+    plugin_header_menu_rect, plugin_row_menu_rect, plugin_search_rect, provides_layout,
+    shown_lines,
+};
 
 pub use about::*;
 pub use choices::*;
 pub use controls::*;
 pub use keys::*;
+pub use listed::*;
 pub use pages::*;
-
-/// 设置页中随状态列出的行：格式化页的各语言，Vim 分组下与快捷键冲突的键。
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Listed {
-    /// 「格式化工具」一组列出的语言 id。
-    pub format: Vec<&'static str>,
-    /// Some 表示有待导入的主题，值表示已有同名用户主题。
-    pub theme_import: Option<bool>,
-    /// 「修复工具」一组列出的语言 id。
-    pub fix: Vec<&'static str>,
-    /// 「服务器」一组列出的各行：（语言 id，该语言的第几个服务器）。语言包括配置了命令的、内置
-    /// 服务器已安装的，以及在设置中加入的。
-    pub lsp: Vec<(&'static str, usize)>,
-    /// 「快捷键冲突」一组列出的键：与 `Ctrl` 组合、Vim 有命令、编辑区也有快捷键的字符；Vim 模式
-    /// 关闭时为空，不列出这一组。
-    pub vim_keys: Vec<char>,
-    /// 「请求头」一组列出的请求头名称，即 `ai.headers` 中的各项，按名称排列。
-    pub ai_headers: Vec<&'static str>,
-    /// 打开的目录所在的远端主机（连接时输入的写法），在本机时为 `None`。为 `Some` 时远程页列出
-    /// 这台主机的设置，格式化页和语言服务器页编辑这台主机的命令。
-    pub remote_host: Option<&'static str>,
-    /// 「环境变量」一组列出的变量名，即 `remote_host` 的 `env` 中的各项，按名称排列。
-    pub host_env: Vec<&'static str>,
-}
-
-/// 设置项和组标题只保存 `&'static str`，[`kept`] 交出的文字记在这里，同一文字只保留一份。
-static KEPT: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
-
-/// 返回与 `text` 相同、在程序运行期间一直有效的文字。用于随配置变化的名称（请求头、环境变量、
-/// 主机），数量以用户填写过的文字为限。
-pub(crate) fn kept(text: &str) -> &'static str {
-    let mut known = KEPT
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(&found) = known.iter().find(|&&found| found == text) {
-        return found;
-    }
-    let found: &'static str = text.to_owned().leak();
-    known.push(found);
-    found
-}
+pub use parts::*;
+pub(crate) use required::*;
 
 /// 一页中的一组设置项，共用一块底色，可以带标题。
 #[derive(Debug, Clone, PartialEq)]
@@ -434,6 +410,80 @@ pub enum Setting {
     RemoteModule,
     /// 语言服务器模块的开关（`lsp.enabled`）。
     LspModule,
+    /// 插件模块的开关。
+    PluginsModule,
+    /// 选择安装来源。
+    InstallPlugin,
+    /// 插件列表的筛选框，供键盘导航定位。
+    PluginSearch,
+    /// 插件列表顶部的可用更新数与「全部更新」按钮。
+    PluginUpdateAll,
+    /// 定期检查从 Git 安装的插件有无更新（`plugins.checkUpdates`）。
+    PluginCheckUpdates,
+    /// 第几项已安装的插件。
+    Plugin(usize),
+    /// 插件设置页的名称、状态与开关。
+    PluginHeader(usize),
+    /// 插件设置页的操作菜单，供键盘导航定位。
+    PluginActions(usize),
+    /// 插件设置页返回列表的路径段，供键盘导航定位。
+    PluginBreadcrumb,
+    /// 指定插件设置的恢复默认按钮，供键盘导航定位。
+    PluginReset(usize, usize, winc_config::plugin::SettingType),
+    /// 恢复指定插件的全部全局设置。
+    PluginResetAll(usize),
+    /// 插件全局设置的生效范围。
+    PluginGlobalScope,
+    /// 插件记住值所属的项目。
+    PluginProject,
+    /// 插件设置页中的一条问题说明。
+    PluginProblem(usize, usize),
+    /// 插件设置页「需要的程序」一组中的一行（插件序号与行序号）。
+    PluginRequired(usize, usize),
+    /// 插件设置页的详细说明。
+    PluginDetails(usize),
+    /// 插件设置页「提供」一组：插件提供的各类贡献及启动的程序。
+    PluginProvides(usize),
+    /// 插件设置页「后台命令」一组中一个正在运行的命令（插件序号与运行编号），带「停止」按钮。
+    PluginRun(usize, u64),
+    /// 插件设置页「后台命令」一组中的输出记录，带「查看」按钮。
+    PluginLog(usize),
+    /// 插件设置页「按钮与命令」一组中的一行：插件与行的序号。
+    PluginShown(usize, usize),
+    /// 插件设置所在的插件、设置序号与类型。
+    PluginValue(usize, usize, winc_config::plugin::SettingType),
+    /// 插件记住的运行时输入为空时的提示行。
+    PluginRememberedEmpty(usize),
+    /// 插件记住的一条运行时输入（插件序号与列表序号）。
+    PluginRememberedValue(usize, usize),
+    /// 打开插件记住值编辑对话框的按钮。
+    PluginEditInputs(usize),
+    /// 清除当前项目插件记住值的按钮。
+    PluginForgetInputs(usize),
+    /// 插件设置页「快捷键」一组标题下方的说明，参数为插件是否未开启。
+    PluginKeysNote(bool),
+    /// 插件设置页「按钮与命令」一组标题下方的说明：插件未开启的原因。
+    PluginShownNote,
+    /// 插件设置页「快捷键」一组中的一行（插件序号与组内的行序号）。
+    PluginKey(usize, usize),
+    /// 没有安装插件时的说明。
+    PluginsEmpty,
+    /// 没有安装插件时的入门操作。
+    PluginStarter(PluginStarter),
+    /// 请求加载社区插件列表。
+    CommunityLoad,
+    /// 社区插件列表的说明。
+    CommunityNotice,
+    /// 刷新社区插件列表。
+    CommunityRefresh,
+    /// 社区插件列表加载中或空列表提示。
+    CommunityStatus,
+    /// 社区插件列表加载失败与重试按钮。
+    CommunityRetry,
+    /// 社区插件列表中的第几项仓库。
+    CommunityPlugin(usize),
+    /// 社区插件列表访问 GitHub 接口所用的令牌，保存在系统凭据存储中。
+    GithubToken,
     /// 允许记住远程连接的 SSH 登录密码（`remote.rememberPasswords`）。
     RemoteRememberPasswords,
     /// 在远端主机上提交时，主机上没有的 Git 用户名和邮箱取本机的设置（`remote.gitIdentity`）。
@@ -503,79 +553,6 @@ impl Setting {
     }
 }
 
-/// 设置浮层的滚动条轨道：贴着滚动区域 `area` 的右边，宽 4，上下各让出 4。
-pub fn settings_track(area: Rect) -> Rect {
-    Rect::new(area.right() - 7.0, area.y + 4.0, 4.0, area.h - 8.0)
-}
-
-/// 设置页滚动条的滑块：`area` 为滚动区域，`scroll`、`max` 为滚动量和最大滚动量；内容放得下时
-/// 返回 `None`。
-///
-/// 绘制、点击和拖动都用这份几何。滑块的长度和位置按轨道折算，滚到底时滑块到达轨道末端。
-pub fn settings_thumb(area: Rect, scroll: f32, max: f32) -> Option<Rect> {
-    if max <= 0.0 {
-        return None;
-    }
-    let track = settings_track(area);
-    let thumb = scrollbar_thumb(track, scroll, max + track.h)?;
-    Some(Rect::new(track.x, thumb.y, track.w, thumb.h))
-}
-
-/// 设置浮层中可以单独悬停和点击的部件。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettingsPart {
-    /// 右上角的关闭按钮。
-    Close,
-    /// 分类栏顶部的搜索框。
-    SearchField,
-    /// 分类栏中的一项。
-    Page(SettingsPage),
-    /// 名称后面的「恢复默认」，改过的项才有：点击后恢复默认。
-    Reset(Setting),
-    /// 字体名、格式化命令的输入框。
-    Field(Setting),
-    /// 字体输入框右端的下拉按钮。
-    FontMenu(Setting),
-    /// 开关。
-    Switch(Setting),
-    /// 整行是按钮的一行，或点击后弹出菜单的值。
-    Action(Setting),
-    /// 某种语言名称下方的「安装方法…」，参数是所在的设置行。
-    Install(Setting),
-    /// 点击后复制到剪贴板的值（版本号）。
-    Copy(Setting),
-    /// 点击后在浏览器中打开的链接。
-    Link(Setting),
-    /// 「快捷键」页的搜索框。
-    KeySearch,
-    /// 搜索框右端的「录制按键」。
-    Record,
-    /// 「快捷键」页「键位方案」一行的值：点击后弹出方案和导入的菜单。
-    Keymap,
-    /// 「快捷键」页列表中的一行，参数是该行的命令：点击后修改该命令的快捷键。
-    KeyRow(keymap::Action),
-    /// 悬停在一行上时出现的「编辑」。
-    KeyEdit(keymap::Action),
-    /// 悬停在改过的一行上时出现的「恢复默认」。
-    KeyReset(keymap::Action),
-    /// 悬停在被 Vim 占用的一行上时出现的「查看冲突」：打开设置中这个 `Ctrl` 键的归属。
-    KeyVim(keymap::Action, char),
-    /// 修改快捷键时第几个已有的键上的 ×。
-    KeyRemove(usize),
-    /// 修改快捷键时的「保存」。
-    KeySave,
-    /// 修改快捷键时的「取消」。
-    KeyCancel,
-    /// 数值的减号。
-    Decrease(Setting),
-    /// 数值的加号。
-    Increase(Setting),
-    /// 一张主题缩略图（连同下方的名称）。
-    Theme(ThemeChoice),
-    /// 深色（`true`）或浅色主题列表里的一张缩略图（连同下方的名称）。
-    NamedTheme(bool, usize),
-}
-
 /// 计算设置浮层布局所需的界面状态。
 #[derive(Debug, Clone, Copy)]
 pub struct SettingsView<'a> {
@@ -594,6 +571,8 @@ pub struct SettingsView<'a> {
     pub remote: f32,
     /// 分类栏中「语言服务器」一项的显示比例，同 [`Self::terminal`]。
     pub lsp: f32,
+    /// 是否显示插件页。
+    pub plugins: bool,
     /// 正在输入的设置项：输入格式化命令时换成更宽的输入框。
     pub editing: Option<Setting>,
     /// 分类列表的滚动量（像素）。
@@ -622,41 +601,6 @@ pub fn settings_card(window: Rect, (dx, dy): (f32, f32)) -> Rect {
         w,
         h,
     )
-}
-
-/// 返回搜索 `query` 时正文列出的各组：每页中名称或说明含有 `query` 的设置项
-/// （[`Setting::matches`]）合为一组，以页名为标题；页名或组标题含有 `query` 时是该页或该组的
-/// 全部设置项。
-///
-/// 各组按页的顺序排列，组内按页内的顺序；组下方的文字按钮不参与搜索。「快捷键」页列出键位方案
-/// （[`Setting::Keymap`]），以及有命令的名称或按键与 `query` 相符时的 [`Setting::KeyMatches`]。
-/// `modules` 为各模块是否开启（见 [`SettingsPage::listed`]）。
-pub fn search_sections(query: &str, listed: &Listed, modules: Modules) -> Vec<Section> {
-    let query = query.trim().to_lowercase();
-    let query = query.as_str();
-    let named = move |title: &str| title.to_lowercase().contains(query);
-    let found = SettingsPage::listed(modules).map(|page| {
-        let whole = named(page.title());
-        let items: Vec<Setting> = if page == SettingsPage::Keys {
-            let keymap = (whole || Setting::Keymap.matches(query)).then_some(Setting::Keymap);
-            let commands = (crate::keymap::count_matches(query) > 0).then_some(Setting::KeyMatches);
-            keymap.into_iter().chain(commands).collect()
-        } else {
-            let items = page.sections(listed).into_iter().flat_map(|section| {
-                let whole = whole || section.title.is_some_and(named);
-                (section.items.into_iter())
-                    .filter(|s| s.control() != SettingControl::Action)
-                    .filter(move |s| whole || s.matches(query))
-            });
-            items.collect()
-        };
-        Section {
-            title: Some(page.title()),
-            items,
-        }
-    });
-    let found: Vec<Section> = found.filter(|s| !s.items.is_empty()).collect();
-    found
 }
 
 /// 设置浮层的整套几何。
@@ -688,6 +632,8 @@ pub struct SettingsLayout {
     pub searching: bool,
     /// 右侧顶部：「设置 › 外观」和关闭按钮。
     pub header: Rect,
+    /// 插件设置页中用于返回列表的路径段。
+    pub plugin_back: Option<Rect>,
     /// 关闭按钮。
     pub close: Rect,
     /// 标题下方可以滚动的区域。
@@ -695,7 +641,7 @@ pub struct SettingsLayout {
     /// 每组的底色区域。
     pub groups: Vec<Rect>,
     /// 组上方的标题：标题所在行的位置和标题文字。
-    pub headings: Vec<(Rect, &'static str)>,
+    pub headings: Vec<(Rect, Cow<'static, str>)>,
     /// 组内行与行之间的细线。
     pub separators: Vec<Rect>,
     /// 各设置行。
@@ -740,6 +686,7 @@ impl SettingsLayout {
             git,
             remote,
             lsp,
+            plugins,
             editing,
             nav_scroll,
             scroll,
@@ -763,8 +710,13 @@ impl SettingsLayout {
             SettingsPage::Git => git,
             SettingsPage::Remote => remote,
             SettingsPage::LanguageServices => lsp,
+            SettingsPage::Plugins => f32::from(u8::from(plugins)),
             _ => 1.0,
         });
+        let plugin_back = listed
+            .plugin_page
+            .filter(|_| page == SettingsPage::Plugins && !searching)
+            .map(|_| plugins::plugin_back_rect(header, close, measure));
         let body = Rect::new(
             right.x,
             header.bottom(),
@@ -788,26 +740,35 @@ impl SettingsLayout {
                 terminal: terminal > 0.0,
                 remote: remote > 0.0,
                 lsp: lsp > 0.0,
+                plugins,
             };
             search_sections(query, listed, modules)
         } else {
             page.sections(listed)
         };
-        for (i, section) in sections.into_iter().enumerate() {
-            if i > 0 {
+        let mut placed = false;
+        for section in sections {
+            // 插件列表的搜索框和「添加插件」在标题行中，不随正文滚动。
+            if section.items == [Setting::InstallPlugin] {
+                rows.push(plugins::plugin_tools_row(header, close, measure));
+                continue;
+            }
+            if std::mem::replace(&mut placed, true) {
                 y += SETTINGS_GROUP_GAP;
             }
+            let mut items = section.items.into_iter().peekable();
             if let Some(title) = section.title {
                 // 与组的底色左对齐。
-                let line = Rect::new(x, y, group_w, SETTINGS_TITLE);
-                headings.push((line, title));
+                let mut line = Rect::new(x, y, group_w, SETTINGS_TITLE);
+                rows.extend(plugins::take_heading_action(
+                    &mut items, &mut line, listed, measure,
+                ));
+                headings.push((line, listed.section_heading(title)));
                 y += SETTINGS_TITLE;
             }
             // 正在输入的「添加请求头…」作为组的最后一行，右侧是输入框。
-            let (in_group, below): (Vec<Setting>, Vec<Setting>) = section
-                .items
-                .into_iter()
-                .partition(|&s| s.control() != SettingControl::Action || editing == Some(s));
+            let (in_group, below): (Vec<Setting>, Vec<Setting>) =
+                items.partition(|&s| s.control() != SettingControl::Action || editing == Some(s));
 
             // 一组里各项都有说明时才写说明：各行等高。
             let described = in_group.iter().all(|s| s.description().is_some());
@@ -819,9 +780,13 @@ impl SettingsLayout {
                 }
                 let editing = editing == Some(setting);
                 let place = (Rect::new(x, y, group_w, 0.0), editing, described);
-                let h = row_height(setting, place, themes, &mut |text| {
-                    measure(text, SettingsText::Description)
-                });
+                let h = listed
+                    .plugin_row_height(setting, place, searching, measure)
+                    .unwrap_or_else(|| {
+                        row_height(setting, place, themes, &mut |text| {
+                            measure(text, SettingsText::Description)
+                        })
+                    });
                 let row = Rect::new(x, y, group_w, h);
                 let control = control_rect(setting, row, editing);
                 rows.push(SettingRow {
@@ -869,6 +834,7 @@ impl SettingsLayout {
             page,
             searching,
             header,
+            plugin_back,
             close,
             body,
             groups,
@@ -893,99 +859,5 @@ impl SettingsLayout {
     /// 卡片顶部与标题行同高的一条，横跨两栏：其中没有部件的地方可以拖动卡片。
     pub fn title_strip(&self) -> Rect {
         Rect::new(self.card.x, self.card.y, self.card.w, self.header.h)
-    }
-
-    /// 返回 `(x, y)` 处可点击的部件；落在控件之外时返回 `None`。
-    pub fn part_at(&self, x: f32, y: f32, themes: &Themes) -> Option<SettingsPart> {
-        if self.close.contains(x, y) {
-            return Some(SettingsPart::Close);
-        }
-        if self.search.contains(x, y) {
-            return Some(SettingsPart::SearchField);
-        }
-
-        if self.nav_body.contains(x, y)
-            && let Some(&(page, _)) = self.pages.iter().find(|(_, r)| r.contains(x, y))
-        {
-            return Some(SettingsPart::Page(page));
-        }
-
-        if !self.body.contains(x, y) {
-            return None;
-        }
-
-        let row = self.rows.iter().find(|r| r.control.contains(x, y))?;
-
-        match row.setting.control() {
-            SettingControl::Font if font_menu_button(row.control).contains(x, y) => {
-                Some(SettingsPart::FontMenu(row.setting))
-            }
-            SettingControl::Font | SettingControl::Command => {
-                Some(SettingsPart::Field(row.setting))
-            }
-            // 「添加请求头…」输入时控件缩成输入框，按输入框处理。
-            SettingControl::Action if row.control != row.row => {
-                Some(SettingsPart::Field(row.setting))
-            }
-            SettingControl::Switch => Some(SettingsPart::Switch(row.setting)),
-            SettingControl::Action | SettingControl::Choice | SettingControl::Button => {
-                Some(SettingsPart::Action(row.setting))
-            }
-            SettingControl::Stepper => {
-                let parts = StepperParts::new(row.control);
-                if parts.minus.contains(x, y) {
-                    Some(SettingsPart::Decrease(row.setting))
-                } else if parts.plus.contains(x, y) {
-                    Some(SettingsPart::Increase(row.setting))
-                } else {
-                    None
-                }
-            }
-            SettingControl::Themes => (0..THEME_CHOICES.len())
-                .find(|&i| theme_segment(row.control, i).contains(x, y))
-                .map(|i| SettingsPart::Theme(THEME_CHOICES[i].0)),
-            SettingControl::ThemeList => theme_part(row, themes, x, y),
-            SettingControl::Product => (ProductParts::new(row.row).version.contains(x, y))
-                .then_some(SettingsPart::Copy(row.setting)),
-            SettingControl::Link => Some(SettingsPart::Link(row.setting)),
-            SettingControl::Search | SettingControl::Preview => None,
-        }
-    }
-}
-
-/// 返回一行的高度。
-///
-/// 格式化命令行在名称下方显示所用的命令，因此总是两行高；写说明的行按说明折成的行数加高
-/// （见 [`description_lines`]）；主题一行是几排缩略图，高度按主题个数和组宽算。
-///
-/// `row` 给出该行的横向位置和宽度，`editing` 为该行是否正在输入，`described` 为所在的组是否写
-/// 说明，`measure` 量说明文字的宽度。
-fn row_height(
-    setting: Setting,
-    (row, editing, described): (Rect, bool, bool),
-    themes: &Themes,
-    measure: &mut dyn FnMut(&str) -> f32,
-) -> f32 {
-    match setting.control() {
-        SettingControl::ThemeList => {
-            let count = themes.list(setting == Setting::DarkTheme).len();
-            theme_grid_height(count, (row.w - SETTINGS_INSET * 2.0).max(0.0))
-        }
-        SettingControl::Command
-            if !matches!(setting, Setting::TerminalShell | Setting::HostShell)
-                && !setting.is_text_field() =>
-        {
-            SETTINGS_ROW_TALL
-        }
-        SettingControl::Preview => 104.0,
-        SettingControl::Product => SETTINGS_PRODUCT_H,
-        _ => match setting.description().filter(|_| described) {
-            Some(text) => {
-                let room = description_room(row, control_rect(setting, row, editing));
-                let lines = description_lines(setting, &text, room, measure).len();
-                SETTINGS_ROW_TALL + lines.saturating_sub(1) as f32 * SETTINGS_DESC_LINE
-            }
-            None => SETTINGS_ROW,
-        },
     }
 }

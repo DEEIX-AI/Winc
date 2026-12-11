@@ -442,6 +442,7 @@ workspace-tip-commit-menu = More commit options
 workspace-tip-git-log = Git log
 workspace-tip-git-refresh = Refresh
 workspace-tip-more-actions = More actions
+workspace-tip-more-buttons = More Buttons
 workspace-tip-file-details = { $size } · Modified { $time }
 workspace-tip-missed-notices = Missed notices
 workspace-tip-show-as-tree = Show as Tree
@@ -655,3 +656,7 @@ workspace-recent-clear-title = Clear Recent?
 workspace-recent-clear-detail = Only recent records will be removed. Files and folders on disk will stay as they are.
 workspace-recent-more = More…
 workspace-recent-remote = { $name } ({ $host })
+
+workspace-picker-snippets = { $count } snippets
+workspace-picker-snippets-placeholder = Search snippets
+workspace-picker-no-matching-snippets = No matching snippets

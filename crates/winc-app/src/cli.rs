@@ -5,13 +5,15 @@
 //! 的目录和文件（见 [`remote_open`]）。`-w`、`--wait` 在给出的文件的标签
 //! 全部关闭后退出，供 `git` 等程序作为编辑器调用；`-d`、`--diff` 并排比较两个文件；`-` 读取标准
 //! 输入；`-n`、`--new-instance` 不转交正在运行的 winc，由当前进程新建实例；`-a`、`--add` 把
-//! 本机目录加到当前窗口的项目中。
+//! 本机目录加到当前窗口的项目中。插件编写工具的子命令 `winc plugin` 见 [`plugin`]。
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 
 use winc_editor::goto::{self, TargetPos};
 use winc_i18n::t;
+
+pub mod plugin;
 
 /// 命令行上要打开的一项目录或文件。
 #[derive(Debug, Clone, PartialEq, Eq)]

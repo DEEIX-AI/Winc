@@ -174,6 +174,15 @@ impl Opened {
         loaded.text.rope()
     }
 
+    /// 返回文件能否作为文本或内置预览打开。
+    pub fn can_open_in_editor(&self) -> bool {
+        match &self.content {
+            OpenedContent::Text(Ok(loaded)) => loaded.encoding != Encoding::Binary,
+            OpenedContent::Text(Err(_)) => false,
+            _ => true,
+        }
+    }
+
     /// 文件是否已不存在（其他读取错误不算）。
     pub(crate) fn missing(&self) -> bool {
         matches!(
@@ -316,6 +325,7 @@ impl Document {
                 self.language_chosen,
                 self.editorconfig,
             ) = before;
+            self.lookup_defaults();
             self.revision += 1;
             self.columns = None;
         } else {
@@ -830,7 +840,10 @@ impl Document {
         if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
             self.set_language(name);
         }
-        self.path = Some(path);
+        if self.path.as_ref() != Some(&path) {
+            self.clear_plugin_diagnostics();
+            self.path = Some(path);
+        }
     }
 
     /// 打开文件：图片作为预览打开，其余文件作为文本打开。
@@ -967,8 +980,7 @@ impl Document {
     /// 不改动撤销记录、选区、编码和磁盘信息，由调用方处理。
     pub(super) fn replace_text(&mut self, text: Content, line_ending: LineEnding) {
         self.text = text;
-        // 运行命令的诊断按原文的位置记录，换入其他内容后不再对应。
-        self.run = None;
+        self.reset_run_text();
         self.reset_lsp_text();
         self.whole.forget();
         self.clear_folds();

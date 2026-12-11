@@ -711,6 +711,7 @@ impl Document {
                 lsp: &mut self.lsp,
                 inlays: &mut self.inlays,
                 run: &mut self.run,
+                snippet: &mut self.snippet_edits,
             });
             typing &= transaction.kind == EditKind::Typing;
             first = first.min(transaction.first_offset());

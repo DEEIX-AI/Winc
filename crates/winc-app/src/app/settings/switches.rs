@@ -10,7 +10,8 @@ impl App {
                 self.config.files_trim_trailing_whitespace == Some(true)
             }
             Setting::InsertFinalNewline => self.config.files_insert_final_newline == Some(true),
-            Setting::FormatOnSave => self.config.format_on_save == Some(true),
+            Setting::FormatOnSave => (self.config.format_on_save)
+                .unwrap_or_else(|| !self.plugin_format_on_save_languages().is_empty()),
             Setting::FixOnSave => self.config.fix_on_save == Some(true),
             Setting::LspAutoStart => self.config.lsp_auto_start == Some(true),
             Setting::LspInlayHints => self.lsp_inlays_enabled(),
@@ -99,6 +100,14 @@ impl App {
             Setting::TerminalModule => self.terminal_enabled(),
             Setting::RemoteModule => self.remote_enabled(),
             Setting::LspModule => self.lsp_enabled(),
+            Setting::PluginsModule => self.plugins_enabled(),
+            Setting::PluginCheckUpdates => self.config.plugins_check_updates != Some(false),
+            Setting::Plugin(index) | Setting::PluginHeader(index) => self.plugin_on(index),
+            Setting::PluginValue(..) => {
+                self.plugin_value(setting)
+                    .and_then(winc_config::Json::as_bool)
+                    == Some(true)
+            }
             Setting::RemoteRememberPasswords => self.config.remote_remember_passwords == Some(true),
             Setting::RemoteGitIdentity => self.config.remote_git_identity == Some(true),
             Setting::ExplorerMenu => self.settings.integration.menu,
@@ -253,6 +262,14 @@ impl App {
             Setting::TerminalModule => self.config.terminal_enabled = Some(on),
             Setting::RemoteModule => self.config.remote_enabled = Some(on),
             Setting::LspModule => self.config.lsp_enabled = Some(on),
+            Setting::PluginsModule => self.config.plugins_enabled = Some(on),
+            Setting::PluginCheckUpdates => self.config.plugins_check_updates = Some(on),
+            Setting::Plugin(index) | Setting::PluginHeader(index) => {
+                return self.set_plugin(index, on);
+            }
+            Setting::PluginValue(..) => {
+                return self.set_plugin_value(setting, winc_config::Json::Bool(on));
+            }
             Setting::RemoteGitIdentity => self.config.remote_git_identity = Some(on),
             Setting::RemoteRememberPasswords => {
                 self.config.remote_remember_passwords = Some(on);
@@ -359,6 +376,12 @@ impl App {
                 true => self.prepare_remote_servers(false),
                 false => self.stop_remote(),
             }
+        }
+        if matches!(
+            setting,
+            Setting::PluginsModule | Setting::PluginCheckUpdates
+        ) {
+            self.plugins_config_changed();
         }
         if setting == Setting::LspModule {
             self.lsp_module_changed();

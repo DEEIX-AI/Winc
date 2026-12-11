@@ -37,6 +37,10 @@ impl App {
             old.sticky_scroll != new.sticky_scroll,
         );
         let align = (old.align_columns != new.align_columns).then_some(new.align_columns);
+        let defaults = old.tab_width != new.tab_width
+            || old.word_wrap != new.word_wrap
+            || old.editor_rulers != new.editor_rulers
+            || old.format_on_save != new.format_on_save;
         let images = old.markdown_remote_images != new.markdown_remote_images;
         let minimap = old.minimap != new.minimap
             || old.line_numbers != new.line_numbers
@@ -71,6 +75,11 @@ impl App {
         let stop_remote =
             old.remote_enabled != new.remote_enabled && new.remote_enabled != Some(true);
         let lsp_module = old.lsp_enabled != new.lsp_enabled;
+        let plugins = old.plugins_enabled != new.plugins_enabled
+            || old.plugins_active != new.plugins_active
+            || old.plugins_settings != new.plugins_settings
+            || old.plugins_dev != new.plugins_dev
+            || old.plugins_check_updates != new.plugins_check_updates;
         let inlays = old.lsp_inlay_hints != new.lsp_inlay_hints;
         let lsp_servers = old.lsp_servers != new.lsp_servers;
         let extension_languages = old.extension_languages != new.extension_languages;
@@ -103,6 +112,9 @@ impl App {
         }
         if extension_languages {
             self.extension_languages_changed();
+        }
+        if defaults {
+            self.refresh_language_defaults();
         }
         if wrap {
             self.word_wrap_changed();
@@ -181,6 +193,12 @@ impl App {
         if stop_remote {
             self.stop_remote();
         }
+        if plugins {
+            self.plugins_config_changed();
+            if self.plugins_enabled() {
+                self.reload_state();
+            }
+        }
         if lsp_module {
             self.lsp_module_changed();
         }
@@ -216,6 +234,9 @@ impl App {
     /// 界面语言改变后更新设置浮层中预先写好的文字：格式化页和语言服务器页的各行、出错提示，
     /// 以及含有旧文字的快照。
     pub(in crate::app) fn settings_locale_changed(&mut self) {
+        if self.plugins_enabled() {
+            self.relocalize_plugins();
+        }
         if !self.settings.open {
             return;
         }

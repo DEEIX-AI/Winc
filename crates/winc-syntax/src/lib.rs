@@ -30,8 +30,8 @@ use winc_core::text::Lines;
 pub use winc_core::text::MAX_LINE_CHARS;
 
 pub use lang::{
-    Language, by_id, detect, detect_with_first_line, fence, find, languages,
-    set_extension_languages, unrecognized_extension,
+    FileAssociations, Language, LanguageDefinition, by_id, detect, detect_with_first_line, fence,
+    find, languages, set_extension_languages, unrecognized_extension,
 };
 pub use lexer::{Token, TokenKind};
 
@@ -74,7 +74,7 @@ impl Highlighter {
         }
     }
 
-    /// 选用由调用方持有的运行时语言。内置元数据继续用于编辑功能。
+    /// 选用由调用方持有的运行时语言。传入的语言元数据继续用于编辑功能。
     pub fn with_runtime(language: &'static Language, registry: LanguageRegistry, id: &str) -> Self {
         Self {
             language,
@@ -123,6 +123,11 @@ impl Highlighter {
     /// 返回创建时传入的语言规则。
     pub fn language(&self) -> &'static Language {
         self.language
+    }
+
+    /// 检查词法缓存是否已使用指定的运行时注册表。
+    pub fn uses_runtime(&self, registry: Option<&LanguageRegistry>) -> bool {
+        self.runtime.as_ref().map(|runtime| &runtime.registry) == registry
     }
 
     /// 返回影响词法范围的运行时定义版本。
@@ -247,12 +252,16 @@ impl Highlighter {
         out: &mut Vec<Token>,
         read: limn_cache::Read,
     ) {
+        out.clear();
         if line >= text.line_count() {
-            out.clear();
             return;
         }
         self.prepare(text, line);
-        self.known_tokens_for(line, out, read);
+        // 直接读取 prepare 刚补齐的缓存。分析中遇到的嵌入语言会在后台开始编译，编译完成时注册表
+        // 版本号增加，此时缓存仍是本次分析的结果，下次分析时再按新版本重建。
+        if let Some(cache) = &self.cache {
+            cache.read(line, out, read);
+        }
     }
 
     /// 在第 `line` 行发生编辑后，丢弃可能受影响的状态与着色范围。

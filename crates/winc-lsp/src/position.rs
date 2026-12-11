@@ -12,6 +12,8 @@ pub enum PositionEncoding {
     /// 按 UTF-16 代码单元计列，服务器未声明编码时使用。
     #[default]
     Utf16,
+    /// 按 UTF-8 字节计列，插件命令的问题位置使用，不与服务器协商。落在字符中间的列取该字符。
+    Utf8,
 }
 
 /// 协议中的行和列，从 0 起。
@@ -56,6 +58,7 @@ impl PositionEncoding {
         let character = match self {
             Self::Utf32 => offset - start,
             Self::Utf16 => text.char_to_utf16_cu(offset) - text.char_to_utf16_cu(start),
+            Self::Utf8 => text.char_to_byte(offset) - text.char_to_byte(start),
         };
         Some(Position { line, character })
     }
@@ -84,6 +87,10 @@ impl PositionEncoding {
                 let units = base + pos.character.min(text.char_to_utf16_cu(end) - base);
                 let offset = text.utf16_cu_to_char(units);
                 (text.char_to_utf16_cu(offset) == units).then_some(offset)
+            }
+            Self::Utf8 => {
+                let base = text.char_to_byte(start);
+                Some(text.byte_to_char(base + pos.character.min(text.char_to_byte(end) - base)))
             }
         }
     }

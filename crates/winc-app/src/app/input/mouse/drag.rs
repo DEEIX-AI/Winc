@@ -77,6 +77,17 @@ impl App {
             return;
         }
         // 对话框和设置浮层覆盖整个窗口：下方的按钮和文件树不响应悬停，只判断浮层内的各部分。
+        if self.overlays.plugin_input.is_some() {
+            self.hover_plugin_input(x, y);
+            if self.pointer.drag == Drag::Field
+                && let Some(field) = self.focused_field()
+            {
+                let pos = field.view.position_at_point(x, y);
+                field.set_caret(pos, true);
+                self.request_redraw();
+            }
+            return;
+        }
         if self.overlays.form_dialog.is_some() {
             if self.picker_chooses_form_base() {
                 if let Drag::Scrollbar { bar, grab } = self.pointer.drag {
@@ -112,25 +123,12 @@ impl App {
                 }
                 _ => None,
             };
-            let part = hover
-                .is_none()
-                .then(|| self.settings_part_at(x, y))
-                .flatten();
-            if part != self.settings.hover {
-                self.settings.hover = part;
-                self.request_redraw();
+            if let Some(hover) = hover {
+                self.set_settings_pointer(None, hover);
+                self.update_cursor_icon();
+            } else {
+                self.update_settings_pointer(x, y);
             }
-            let hover = hover.unwrap_or_else(|| {
-                if part.is_none()
-                    && let Some((bar, _)) = self.settings_scrollbar_at(x, y)
-                {
-                    return Hover::Scrollbar(bar);
-                }
-                Hover::None
-            });
-            self.set_hover(hover);
-
-            self.update_cursor_icon();
 
             if self.pointer.drag == Drag::Field
                 && let Some(field) = self.focused_field()
@@ -577,6 +575,30 @@ impl App {
     }
 
     /// 拖动结果列表 `bar`（选择面板或「在文件中查找」）的滑块，选中项不变。
+    /// 更新指针下方的设置控件，以及其悬停提示和光标形状。
+    pub(in crate::app) fn update_settings_pointer(&mut self, x: f32, y: f32) {
+        if self.overlays.has_dialog() || self.modal_open() {
+            return;
+        }
+        let part = self.settings_part_at(x, y);
+        let hover = match part {
+            None => self
+                .settings_scrollbar_at(x, y)
+                .map_or(Hover::None, |(bar, _)| Hover::Scrollbar(bar)),
+            _ => Hover::None,
+        };
+        self.set_settings_pointer(part, hover);
+        self.set_settings_cursor(part);
+    }
+
+    fn set_settings_pointer(&mut self, part: Option<SettingsPart>, hover: Hover) {
+        if part != self.settings.hover {
+            self.settings.hover = part;
+            self.request_redraw();
+        }
+        self.set_hover(hover);
+    }
+
     fn drag_list_scrollbar(&mut self, bar: Scrollbar, y: f32, grab: f32) {
         let Some((list, _, content)) = self.list_extent(bar) else {
             return;

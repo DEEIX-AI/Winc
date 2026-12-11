@@ -1100,8 +1100,12 @@ impl App {
                 let folder = reached.into_folder();
                 self.remote.lost = false;
                 if self.editor.root() == Some(folder.as_path()) {
-                    // 重新连接到已打开的目录：按窗口重新获得焦点处理，重读文件树和文档。
+                    // 重新连接到已打开的目录：按窗口重新获得焦点处理，重读文件树和文档。断开期间
+                    // 主机的系统未知，插件按系统筛选的贡献也要重新收集。
                     self.check_disk();
+                    if self.plugins.is_some() {
+                        self.refresh_plugins();
+                    }
                 } else {
                     self.open_folder(&folder);
                 }

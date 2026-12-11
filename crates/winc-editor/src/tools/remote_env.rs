@@ -175,15 +175,38 @@ pub fn home_dir(dir: &Path) -> Option<PathBuf> {
     Some(winc_backend::virtual_path(&at.target, &home?))
 }
 
+/// 返回 `dir` 所在的 Windows 远端主机上服务进程的环境变量，名字换成大写；`dir` 不在远端或
+/// 问不出来时返回 `None`。要等远端应答，在后台线程上调用。
+pub fn windows_env(dir: &Path) -> Option<HashMap<String, String>> {
+    let at = winc_backend::locate(dir)?;
+    let root = winc_backend::virtual_path(&at.target, b"/");
+    let output = ask(&root, &Exec::this_server().arg("env"))?;
+    let pairs = output.lines().filter_map(|line| line.split_once('='));
+    Some(
+        pairs
+            .map(|(key, value)| (key.to_ascii_uppercase(), value.to_owned()))
+            .collect(),
+    )
+}
+
 /// 在远端主机 `target` 上按登录 shell 的 `PATH` 依次查找程序 `names`，返回各自在那台主机上
 /// 的路径，找不到的为 `None`；无法查询时返回 `None`。要等远端应答，在后台线程上调用。
 pub fn find_programs(target: &Target, names: &[String]) -> Option<Vec<Option<PathBuf>>> {
+    find_programs_mode(target, names, false)
+}
+
+pub(crate) fn find_programs_mode(
+    target: &Target,
+    names: &[String],
+    exact: bool,
+) -> Option<Vec<Option<PathBuf>>> {
     let root = winc_backend::virtual_path(target, b"/");
     // Windows 主机上没有 `sh`：由服务进程按 `PATH` 和 `PATHEXT` 逐个查找，没找到时以 1 退出。
     let path = search_path(&root);
     if on_windows(target) {
+        let helper = if exact { "which-exact" } else { "which" };
         let exec = |name: &String| {
-            let exec = Exec::this_server().arg("which").arg(name);
+            let exec = Exec::this_server().arg(helper).arg(name);
             path.iter().fold(exec, |exec, path| exec.env("PATH", path))
         };
         let which = |name: &String| match run(&root, &exec(name))? {

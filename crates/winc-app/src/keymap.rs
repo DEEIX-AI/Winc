@@ -17,6 +17,7 @@ mod page;
 mod presets;
 mod spec;
 mod table;
+mod target;
 #[cfg(test)]
 mod tests;
 
@@ -26,6 +27,7 @@ pub use page::*;
 pub use presets::Preset;
 pub use spec::*;
 pub use table::*;
+pub use target::*;
 
 /// 操作系统，决定快捷键的默认键位和显示写法。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +54,7 @@ impl Os {
 /// 修饰键的位集合。
 ///
 /// `META` 在 macOS 上是 ⌘，在其他系统上是 Win / Super 键。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Mods(u8);
 
 impl Mods {
@@ -104,7 +106,7 @@ impl std::ops::BitOr for Mods {
 /// （如 `=` 表示 Shift 加 `=`，而不是 `+`）。
 ///
 /// 没有参数的变体对应同名的非字符键（回车、退格、方向键等）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KeyCode {
     /// 字符键，字母为小写。
     Char(char),
@@ -246,7 +248,7 @@ pub fn us_char(key: PhysicalKey) -> Option<char> {
 }
 
 /// 一次按键：一个键加上修饰键。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Stroke {
     /// 不含修饰键的键。
     pub key: KeyCode,
@@ -562,10 +564,12 @@ pub enum Group {
     Tree,
     /// 视图。
     View,
+    /// 已启用插件提供的命令、片段和对话框，排在内置命令的各组之后。
+    Plugins,
 }
 
 impl Group {
-    /// 全部分组，顺序与页面中从上到下一致。
+    /// 内置命令的全部分组，顺序与页面中从上到下一致。
     pub const ALL: [Group; 6] = [
         Group::General,
         Group::File,
@@ -591,6 +595,7 @@ impl Group {
             Group::Find => t!("cmd-group-find"),
             Group::Tree => t!("cmd-group-tree"),
             Group::View => t!("cmd-group-view"),
+            Group::Plugins => t!("cmd-group-plugins"),
         }
     }
 }

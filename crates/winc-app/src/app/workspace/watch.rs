@@ -128,6 +128,13 @@ impl App {
     ///
     /// 没有事件循环（测试中）时不监视，测试直接把变化传给 [`App::apply_changes`]。
     pub(in crate::app) fn watch_folder(&mut self) {
+        if self.plugins_enabled() {
+            if self.plugins.is_none() {
+                self.plugins_config_changed();
+            } else {
+                self.load_project_plugins();
+            }
+        }
         let root = self.editor.root().map(Path::to_path_buf);
         if self.disk.watcher.as_ref().map(Watcher::root) == root.as_deref() {
             return;
@@ -207,6 +214,9 @@ impl App {
             };
             let watched = |w: &Watcher| w.root() == folder;
             if Some(folder.as_path()) == self.editor.root() {
+                if self.plugin_tracks_root() {
+                    watcher.track_root_entries(true);
+                }
                 self.disk.watcher = Some(watcher);
                 watching = true;
             } else if extra.contains(&folder) && !self.disk.extra_watchers.iter().any(watched) {
@@ -215,6 +225,7 @@ impl App {
             }
         }
         if watching {
+            self.plugin_root_changed(true, &[]);
             self.rescan_tree(|_| {});
             self.sync_documents(|_| true);
         }
@@ -245,8 +256,13 @@ impl App {
                 winc_i18n::t!("workspace-watch-limit", name = name),
             );
         }
-        if let Some(changes) = self.disk.watcher.as_ref().map(Watcher::take) {
-            self.apply_changes(changes);
+        if let Some((changes, root_changed)) = self
+            .disk
+            .watcher
+            .as_ref()
+            .map(Watcher::take_with_root_entries)
+        {
+            self.apply_workspace_changes(changes, root_changed);
         }
         let limited: Vec<PathBuf> = (self.disk.extra_watchers.iter())
             .filter(|watcher| watcher.take_limit())
@@ -305,6 +321,15 @@ impl App {
     /// - 已打开的文档：从磁盘重新读取；有未保存修改的文档提示冲突。
     /// - 全局搜索结果：重新搜索变化涉及的文件。
     pub(in crate::app) fn apply_changes(&mut self, changes: Changes) {
+        self.apply_workspace_changes(changes, false);
+    }
+
+    fn apply_workspace_changes(&mut self, changes: Changes, root_changed: bool) {
+        let git_hosts = changes.git && self.plugin_tracks_git_hosts();
+        self.plugin_root_changed(
+            root_changed || changes.rescan || changes.repository || git_hosts,
+            &changes.paths,
+        );
         if changes.is_empty() {
             return;
         }
@@ -317,6 +342,17 @@ impl App {
         }
 
         self.run_configs_changed(changes.rescan, &changes.paths);
+        if self.plugins_enabled()
+            && self.editor.root().is_some_and(|root| {
+                changes.rescan
+                    || changes
+                        .paths
+                        .contains(&winc_config::project_config_path(root))
+            })
+        {
+            self.load_project_plugins();
+        }
+        self.snippet_paths_changed(changes.rescan, &changes.paths);
         self.sync_documents(|path| changes.rescan || changes.paths.iter().any(|p| p == path));
         // 全局搜索只重搜变化涉及的文件：打开的目录较大（例如整个主目录）时，其他程序持续写入，
         // 每次都全部重搜的开销过大。只有系统报告丢失通知（`rescan`）时才全部重搜。
@@ -578,6 +614,7 @@ impl App {
                 Ok(DiskChange::Reloaded) => {
                     report.reloaded.push(doc.name().into_owned());
                     reloaded.push(id);
+                    self.editor.refresh_file_association(id);
                 }
                 Ok(DiskChange::Appended) => {
                     report.changed = true;

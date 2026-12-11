@@ -3,7 +3,8 @@
 //! 标题行右侧是搜索框（右端是「录制按键」按钮）。页面顶部是「键位方案」一行（点击值弹出方案、
 //! 导入和恢复全部默认的菜单），其下按分组列出每个命令及其快捷键。悬停在一行上时出现「编辑」，
 //! 改过的行还有「恢复默认」；点击一行或「编辑」后该行展开：已有的键各带 ×，按下的新键加在后面，
-//! 与其他命令冲突时说明。快捷键都来自当前的键位表，与按键处理使用同一份数据。
+//! 与其他命令冲突时说明。快捷键都来自当前的键位表，与按键处理使用同一份数据。内置命令的各组
+//! 之后是「插件」一组，插件为内置命令或内联片段指定的键只列出，不能修改。
 
 use std::borrow::Cow;
 
@@ -12,7 +13,7 @@ use winc_i18n::t;
 
 use super::*;
 use crate::app::Focus;
-use crate::keymap::{Action, Binding, Keys, Os, When};
+use crate::keymap::{Keys, Os};
 use crate::layout::{KeysHeader, KeysLayout, SettingsPart, settings_thumb};
 
 /// 绘制「快捷键」页，`body` 是标题下方的区域；返回搜索框内光标的矩形（供输入法候选框定位）。
@@ -82,7 +83,7 @@ fn draw_keymap_row(app: &App, frame: &mut Frame<'_>, header: &KeysHeader) {
     let x = row.x + SETTINGS_INSET;
     let (top, bottom) = super::two_lines(row);
     ui_text(frame, app, x, top, t!("settings-keys-keymap"), p.text, row);
-    let changed = app.config.shortcuts.len();
+    let changed = app.customized_shortcut_count();
     let description: Cow<'_, str> = if changed > 0 {
         Cow::Owned(t!("settings-keys-keymap-changed", count = changed))
     } else {
@@ -146,21 +147,12 @@ fn draw_list(
         if rect.bottom() < list.y || rect.y > list.bottom() {
             continue;
         }
-        // 被 Vim 层占用的键、改过的快捷键在生效范围之后标注。
+        // 被 Vim 层占用的键、改过的快捷键、插件指定而不能修改的键在生效范围之后标注。
+        let id = row.id;
+        let fixed = app.row_fixed(id);
         let taken = app.vim_takes_keys(&row.keys).then(|| t!("cmd-when-vim"));
-        let changed = (app.shortcut_customized(row.action)).then(|| t!("settings-keys-modified"));
-        let notes: Vec<&str> = [row.when.note(), taken, changed]
-            .into_iter()
-            .flatten()
-            .collect();
-        let note = (!notes.is_empty()).then(|| notes.join(" · "));
-        if let Some(edit) = editing.filter(|edit| edit.action == row.action) {
-            draw_editing_row(app, frame, rect, edit, note.as_deref(), list, parts);
-            continue;
-        }
-        // 整行可点击：悬停时铺浅色，键帽左边出现「编辑」，改过的行还有「恢复默认」。收起途中
-        // 的一行内容留在顶端。
-        let action = row.action;
+        let changed = (app.row_customized(id)).then(|| t!("settings-keys-modified"));
+        let assigned = fixed.then(|| t!("settings-keys-plugin-assigned"));
         let hovered = matches!(
             app.settings.hover,
             Some(
@@ -168,22 +160,48 @@ fn draw_list(
                     | SettingsPart::KeyEdit(a)
                     | SettingsPart::KeyReset(a)
                     | SettingsPart::KeyVim(a, _)
-            ) if a == action
+            ) if a == id
         );
-        if hovered {
+        // 不能修改的行在悬停时说明如何取代它的键。
+        let hint = (fixed && hovered).then(|| t!("settings-keys-plugin-override"));
+        let notes: Vec<&str> = [row.when.note(), taken, changed, assigned, hint]
+            .into_iter()
+            .flatten()
+            .collect();
+        let note = (!notes.is_empty()).then(|| notes.join(" · "));
+        if let Some(edit) = editing.filter(|edit| edit.row == id) {
+            draw_editing_row(
+                app,
+                frame,
+                rect,
+                (edit, row.title()),
+                note.as_deref(),
+                list,
+                parts,
+            );
+            continue;
+        }
+        // 整行可点击：悬停时铺浅色，键帽左边出现「编辑」，改过的行还有「恢复默认」。收起途中
+        // 的一行内容留在顶端。从插件设置页跳来时标出的一行铺选中色。
+        if app.settings.key_spot == Some(id) {
+            frame.rect_clipped(rect, RADIUS_ROW, p.selected_inactive, list);
+        } else if hovered && !fixed {
             frame.rect_clipped(rect, RADIUS_ROW, p.hover, list);
         }
         let top = Rect::new(rect.x, rect.y, rect.w, KEYS_ROW);
         let mut right = draw_keys(app, frame, top, &row.keys, hovered, list);
         if hovered {
-            let mut links = vec![(t!("settings-keys-edit"), SettingsPart::KeyEdit(action))];
-            if app.shortcut_customized(action) {
-                links.push((t!("settings-keys-reset"), SettingsPart::KeyReset(action)));
+            let mut links = Vec::new();
+            if !fixed {
+                links.push((t!("settings-keys-edit"), SettingsPart::KeyEdit(id)));
+            }
+            if app.row_customized(id) {
+                links.push((t!("settings-keys-reset"), SettingsPart::KeyReset(id)));
             }
             // 被 Vim 占用、列在「快捷键冲突」中的键：链到它的那一行。
             let listed = |c: &char| app.settings.listed.vim_keys.contains(c);
             if let Some(c) = app.vim_taken_key(&row.keys).filter(listed) {
-                links.push((t!("settings-keys-vim"), SettingsPart::KeyVim(action, c)));
+                links.push((t!("settings-keys-vim"), SettingsPart::KeyVim(id, c)));
             }
             for (label, part) in links {
                 let link = draw_link(app, frame, top, right, label, part, list);
@@ -191,7 +209,7 @@ fn draw_list(
                 right = link.x - 4.0;
             }
         }
-        draw_name(app, frame, top, action, note.as_deref(), right, list);
+        draw_name(app, frame, top, row.title(), note.as_deref(), right, list);
     }
 
     if let Some(thumb) = settings_thumb(list, app.settings.scroll, keys.max_scroll()) {
@@ -212,7 +230,7 @@ fn chip_rect(row: Rect, right: f32, w: f32) -> Rect {
 /// 在一行 `rect` 的右侧绘制各快捷键的键帽，从右向左排列；返回最左一个键帽左边的位置。
 ///
 /// `hovered` 时键帽再叠一层悬停色，以免与该行的悬停底色混在一起。
-fn draw_keys(
+pub(super) fn draw_keys(
     app: &App,
     frame: &mut Frame<'_>,
     rect: Rect,
@@ -270,7 +288,7 @@ fn draw_name(
     app: &App,
     frame: &mut Frame<'_>,
     rect: Rect,
-    action: Action,
+    title: &str,
     note: Option<&str>,
     right: f32,
     clip: Rect,
@@ -279,7 +297,7 @@ fn draw_name(
     let size = app.fonts.ui_small;
     let x = rect.x + SETTINGS_INSET;
     let room = (right - 10.0 - x).max(0.0);
-    let title = ellipsize(frame, action.title(), app.fonts.ui, room);
+    let title = ellipsize(frame, title, app.fonts.ui, room);
     let end = ui_text(frame, app, x, rect, &title, p.text, clip);
     if let Some(note) = note {
         let room = (right - 10.0 - end - 8.0).max(0.0);
@@ -290,15 +308,16 @@ fn draw_name(
     }
 }
 
-/// 绘制正在修改快捷键的一行 `rect`：铺选中底色；第一行是名称；第二行是保留的已有键（各带 ×）、
-/// 新键的录入框和「取消」「保存」；第三行说明怎样操作，新键与其他命令冲突时改为说明冲突。
+/// 绘制正在修改快捷键的一行 `rect`：铺选中底色。第一行是名称 `title`。第二行是保留的已有键
+/// （各带 ×）、新键的录入框和「取消」「保存」。第三行说明怎样操作，新键与其他命令冲突时改为
+/// 说明冲突。
 ///
 /// 展开途中第二、三行裁在该行之内并随之淡入。
 fn draw_editing_row(
     app: &App,
     frame: &mut Frame<'_>,
     rect: Rect,
-    edit: &crate::app::KeyEdit,
+    (edit, title): (&crate::app::KeyEdit, &str),
     note: Option<&str>,
     clip: Rect,
     parts: &mut Vec<(Rect, SettingsPart)>,
@@ -308,7 +327,7 @@ fn draw_editing_row(
     frame.rect_clipped(rect, RADIUS_ROW, p.selected_inactive, clip);
     let t = ((rect.h - KEYS_ROW) / (KEYS_EDIT_H - KEYS_ROW)).clamp(0.0, 1.0);
     let first = Rect::new(rect.x, rect.y, rect.w, KEYS_ROW);
-    draw_name(app, frame, first, edit.action, note, rect.right(), clip);
+    draw_name(app, frame, first, title, note, rect.right(), clip);
     let full = Rect::new(rect.x, rect.y, rect.w, KEYS_EDIT_H);
     frame.within(rect, |frame| {
         frame.with_opacity(t, |frame| {
@@ -336,7 +355,7 @@ fn draw_edit_controls(
     let y = (second.y + (second.h - KEYS_FIELD_H) / 2.0).round();
     let mut x = left;
     for (i, &keys) in edit.keys.iter().enumerate() {
-        let text = keys_label(edit.action, keys);
+        let text = keys_label(keys);
         let w = frame.measure(Font::ui(size), &text) + 14.0 + 18.0;
         let chip = Rect::new(x, y, w, KEYS_FIELD_H);
         frame.rect_clipped(chip, RADIUS_ROW, p.editor_bg, clip);
@@ -359,7 +378,7 @@ fn draw_edit_controls(
         x = chip.right() + 6.0;
     }
     let text = match edit.recorded {
-        Some(keys) => keys_label(edit.action, keys),
+        Some(keys) => keys_label(keys),
         None => t!("settings-keys-press").to_owned(),
     };
     let w = (frame.measure(Font::ui(size), &text) + 20.0).max(KEYS_FIELD_W);
@@ -408,18 +427,18 @@ fn draw_edit_controls(
 
     // 第三行：操作说明，或者新键与其他命令冲突时的说明。
     let third = line(KEYS_ROW + 38.0, KEYS_EDIT_H - KEYS_ROW - 38.0 - 4.0);
-    let conflicts = app.key_edit_conflicts();
+    let conflicts = app.key_edit_conflict_names();
     let (message, color) = match edit.recorded {
         Some(keys) if app.key_edit_takes_typing() => {
-            let key = keys_label(edit.action, keys);
+            let key = keys_label(keys);
             (t!("settings-keys-takes-typing", key = key), p.warning)
         }
         Some(keys) if !conflicts.is_empty() => {
             let names: Vec<String> = (conflicts.iter())
-                .map(|a| t!("workspace-quoted-name", name = a.title()))
+                .map(|name| t!("workspace-quoted-name", name = name.as_str()))
                 .collect();
             let names = names.join(t!("workspace-list-separator"));
-            let key = keys_label(edit.action, keys);
+            let key = keys_label(keys);
             (
                 t!("settings-keys-conflict", key = key, names = names),
                 p.warning,
@@ -433,12 +452,6 @@ fn draw_edit_controls(
 }
 
 /// 返回按键 `keys` 的显示文字。
-fn keys_label(action: Action, (first, second): Keys) -> String {
-    let binding = Binding {
-        action,
-        first,
-        second,
-        when: When::Global,
-    };
-    binding.label(Os::CURRENT)
+fn keys_label(keys: Keys) -> String {
+    crate::keymap::keys_label(keys, Os::CURRENT)
 }

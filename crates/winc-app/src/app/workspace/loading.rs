@@ -149,33 +149,7 @@ impl App {
             if self.disk.loads.since.is_some_and(|(s, _)| s == id) {
                 self.disk.loads.since = None;
             }
-            // 已不存在的文件不再留在最近打开的文件中：快速打开里点开的可能是别处删掉的文件。
-            if let Some(path) = loaded.missing() {
-                let path = path.to_path_buf();
-                self.forget_recent(&[path]);
-            }
-            let created = loaded.new_file();
-            let Some(index) = self.editor.finish_load(loaded) else {
-                continue;
-            };
-            self.wake_hex(index);
-            // 先回到上次的位置，为它记录的跳转（`run_when_loaded`）在后，以跳转为准。
-            self.restore_text_place(index);
-            self.lsp_opened(id);
-            self.run_problems_opened(index);
-            // 未读取的标签不参与磁盘同步，读取期间文件可能再次被修改：读完后按路径同步一次元数据。
-            if let Some(path) = self.editor.documents[index].path.clone() {
-                self.sync_documents(|p| p == path);
-            }
-            self.diff_source_loaded(index);
-            // 不是当前标签时记录的动作保留，再次切到该标签时由 `run_when_loaded` 执行。
-            if self.editor.active == Some(index) {
-                self.loaded_active();
-                self.run_when_loaded();
-                if created {
-                    self.announce_new_file();
-                }
-            }
+            self.accept_loaded_file(id, loaded);
         }
         // 已关闭的标签不再等待读取结果。
         let editor = &self.editor;
@@ -183,6 +157,38 @@ impl App {
             .loads
             .then
             .retain(|(id, _)| editor.index_of(*id).is_some());
+    }
+
+    pub(super) fn accept_loaded_file(&mut self, id: DocumentId, loaded: LoadedFile) {
+        // 已不存在的文件不再留在最近打开的文件中：快速打开里点开的可能是别处删掉的文件。
+        if let Some(path) = loaded.missing() {
+            let path = path.to_path_buf();
+            self.forget_recent(&[path]);
+        }
+        let created = loaded.new_file();
+        let Some(index) = self.editor.finish_load(loaded) else {
+            return;
+        };
+        self.wake_hex(index);
+        // 先回到上次的位置，为它记录的跳转（`run_when_loaded`）在后，以跳转为准。
+        self.restore_text_place(index);
+        self.lsp_opened(id);
+        self.run_problems_opened(index);
+        self.decide_manifest(id);
+        self.apply_plugin_problems_to_document(id);
+        // 未读取的标签不参与磁盘同步，读取期间文件可能再次被修改：读完后按路径同步一次元数据。
+        if let Some(path) = self.editor.documents[index].path.clone() {
+            self.sync_documents(|p| p == path);
+        }
+        self.diff_source_loaded(index);
+        // 不是当前标签时记录的动作保留，再次切到该标签时由 `run_when_loaded` 执行。
+        if self.editor.active == Some(index) {
+            self.loaded_active();
+            self.run_when_loaded();
+            if created {
+                self.announce_new_file();
+            }
+        }
     }
 
     /// 当前标签刚读取完成：重新布局、提示只读的原因并请求重绘，保留刚恢复的视口。

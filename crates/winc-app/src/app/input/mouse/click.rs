@@ -76,6 +76,7 @@ impl App {
         // 同一个键上一次按下没有收到松开：它保持的布局和待切换的展开在命中测试之前结束。
         if button == MouseButton::Left {
             self.pointer.expand_tab = None;
+            self.pointer.settings_plugin_pressed = None;
         }
         self.end_pane_hold_of(button);
         let pressed_tab = self.pointer.pressed_tab.take();
@@ -215,7 +216,7 @@ impl App {
         // 辅助栏的「搜索」标签、在文件中查找的对话框等部件遮挡时不上报。
         if matches!(button, MouseButton::Middle | MouseButton::Right)
             && !self.settings.open
-            && self.overlays.form_dialog.is_none()
+            && !self.overlays.has_dialog()
             && self.terminal_view().contains(x, y)
             && !self
                 .terminal_find_bar()
@@ -234,7 +235,7 @@ impl App {
         // 中键在编辑区的文字上拖动时进行列选择，效果等同于 `⇧⌥` 拖动。
         if button == MouseButton::Middle
             && !self.settings.open
-            && self.overlays.form_dialog.is_none()
+            && !self.overlays.has_dialog()
             && !self.overlays.picker.open
             && l.text.contains(x, y)
             && self.active_shows_text()
@@ -246,7 +247,7 @@ impl App {
         // 差异里可编辑一侧的文字上同样框出一列。
         if button == MouseButton::Middle
             && !self.settings.open
-            && self.overlays.form_dialog.is_none()
+            && !self.overlays.has_dialog()
             && !self.overlays.picker.open
             && self.over_diff_editable(x, y)
         {
@@ -320,6 +321,10 @@ impl App {
             self.git.changes.popup = None;
         }
 
+        if self.overlays.plugin_input.is_some() {
+            self.click_plugin_input(x, y);
+            return;
+        }
         // 设置浮层位于最上层，打开时所有点击都先交给它。
         if self.settings.open {
             self.click_settings(x, y);
@@ -435,6 +440,7 @@ impl App {
             Target::Preview(mode) => self.choose_preview_mode(mode),
             Target::Browser => self.open_in_browser(),
             Target::RunFile => self.run_active_file(),
+            Target::PluginButton(bar, index) => self.press_plugin_button(bar, index),
             Target::MarkdownLink(link) => self.open_markdown_link(link),
             Target::MarkdownToc(target) => self.press_toc(target),
             Target::MarkdownText(_) => self.click_markdown(x, y),

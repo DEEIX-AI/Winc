@@ -12,6 +12,8 @@ use winc_i18n::t;
 
 use super::*;
 
+use crate::app::plugins::Bins;
+use crate::app::plugins::requires::{Need, Needs, tool_missing};
 use crate::app::scroll::set_scroll_line;
 
 /// 手动格式化、修复的最长等待时间。
@@ -141,6 +143,11 @@ pub(in crate::app) struct CommitTool {
     language: &'static winc_syntax::Language,
     /// 设置中写的命令：项目设置优先于用户设置。
     configured: Option<String>,
+    plugin: bool,
+    /// 插件指定的存放程序的目录。
+    bins: Bins,
+    /// 提供工具的插件需要的程序。
+    needs: Option<Needs>,
     /// 项目设置中写的命令。
     project: Option<String>,
 }
@@ -150,18 +157,29 @@ impl CommitTool {
     /// `None`，该文件不做这一步。
     ///
     /// 尚未允许运行的项目工具或项目命令跳过，提交途中不弹出询问；用户此前的选择取自 `state`。
-    /// `root` 是打开的目录。逐级检查项目中的文件，应在后台线程调用。
+    /// 提供工具的插件需要的程序用 `formatter` 查找，找不到时同样跳过。`root` 是打开的目录。
+    /// 逐级检查项目中的文件，应在后台线程调用。
     pub(in crate::app) fn plan(
         &self,
         survey: &mut Survey,
+        formatter: &Formatter,
         path: &Path,
         root: Option<&Path>,
         state: &winc_config::State,
     ) -> Option<(Plan, Duration)> {
+        let bins = self.bins.as_deref();
+        let needs = self.needs.as_deref().unwrap_or_default();
+        if tool_missing(formatter, (path, root), needs, bins).is_some() {
+            return None;
+        }
         let configured = self.configured.as_deref();
-        let mut plan = survey
-            .plan(self.task, self.language, path, root, configured)
-            .ok()?;
+        let mut plan = match configured {
+            Some(command) if self.plugin => {
+                survey.plan_plugin(self.task, self.language, path, root, command, bins)
+            }
+            _ => survey.plan(self.task, self.language, path, root, configured),
+        }
+        .ok()?;
         if let Some(approval) = approval(&plan, root, self.project.as_deref()) {
             match approval.choice(state) {
                 Some(true) => {}
@@ -189,6 +207,10 @@ struct Launch {
     root: Option<PathBuf>,
     /// 项目设置中为这种语言写的命令。
     project: Option<String>,
+    /// 插件提供的工具：语言、命令和插件指定的存放程序的目录。
+    plugin: Option<(&'static str, String, Bins)>,
+    /// 插件需要而找不到的程序，这时不选择工具，也不运行。
+    missing: Option<Need>,
 }
 
 /// 后台为一次格式化选好的工具，或选不出的原因。
@@ -296,7 +318,7 @@ impl App {
     /// 返回提交前对磁盘上的文件 `path` 执行 `task`（修复或格式化）所用工具的设置；该文件不做
     /// 这一步时返回 `None`。
     ///
-    /// 工具的选法与手动修复、格式化相同（项目设置 `project` 优先于用户设置）。保存时不修复、
+    /// 工具的选法与手动修复和格式化相同。保存时不修复、
     /// 不格式化的语言、远端的文件都跳过。不访问磁盘，工具由 [`CommitTool::plan`] 在后台选择。
     pub(in crate::app) fn commit_tool(
         &self,
@@ -308,20 +330,25 @@ impl App {
             return None;
         }
         let name = path.file_name()?.to_string_lossy();
-        let language = winc_syntax::detect(&name);
+        let language = self.editor.detect_language(&name);
         let excluded =
             |config: &Config| (config.format_on_save_exclude.iter()).any(|l| l == language.id);
         if excluded(&self.config) || project.is_some_and(excluded) {
             return None;
         }
-        let command = |config: &Config| task_commands(config, task).get(language.id).cloned();
-        let project = project.and_then(command);
-        let configured = project.clone().or_else(|| command(&self.config));
+        let (configured, project, plugin) =
+            self.format_command_at(task, language.id, project, Some(path));
+        let (configured, project) = (configured.cloned(), project.cloned());
+        let bins = plugin.and_then(|_| self.plugin_bins_at(task, language.id, Some(path)));
+        let needs = plugin.and_then(|_| self.plugin_tool_needs_at(task, language.id, Some(path)));
         Some(CommitTool {
             task,
             language,
             configured,
             project,
+            plugin: plugin.is_some(),
+            bins,
+            needs,
         })
     }
 
@@ -348,14 +375,25 @@ impl App {
     /// 是否需要在保存（`⌘S`）前对文档 `id` 先执行 `task`；`project` 是项目设置。
     ///
     /// 条件是：开启了对应的开关，且该语言没有被排除（被排除的语言修复和格式化都不做）。
-    /// 项目设置（`.winc/config.json`）优先于用户设置，项目中排除的语言同样不做。
+    /// 项目设置（`.winc/config.json`）优先于用户设置，项目中排除的语言同样不做。两者都没有
+    /// 设置「保存时格式化」时，取文档语言的编辑器默认值，再取实际运行的插件格式化命令条目中的
+    /// `formatOnSave`。用户或项目为该语言设置了格式化命令时，插件条目不生效。
     fn on_save_with(&self, project: Option<&Config>, task: Task, id: DocumentId) -> bool {
         let Some(doc) = self.editor.document(id) else {
             return false;
         };
         let language = doc.highlighter.language().id;
         let switch = |config: &Config| save_switch(config, task);
-        let on = project.and_then(switch).or(switch(&self.config));
+        let plugin = || {
+            let path = doc.path.as_deref();
+            self.format_command_at(task, language, project, path).2?;
+            self.plugin_format_on_save_at(language, path)
+        };
+        let fallback = match task {
+            Task::Format => doc.editor_defaults().format_on_save.or_else(plugin),
+            Task::Fix => None,
+        };
+        let on = (project.and_then(switch).or(switch(&self.config))).or(fallback);
         let excluded =
             |config: &Config| config.format_on_save_exclude.iter().any(|l| l == language);
         on == Some(true) && !excluded(&self.config) && !project.is_some_and(excluded)
@@ -379,6 +417,36 @@ impl App {
                 .join(".winc")
                 .join(key)
         })
+    }
+
+    /// 返回生效的命令，以及它是否来自项目或插件。
+    pub(in crate::app) fn format_command<'a>(
+        &'a self,
+        task: Task,
+        language: &str,
+        project: Option<&'a Config>,
+    ) -> (Option<&'a String>, Option<&'a String>, Option<&'a String>) {
+        self.format_command_at(task, language, project, self.plugin_folder())
+    }
+
+    fn format_command_at<'a>(
+        &'a self,
+        task: Task,
+        language: &str,
+        project: Option<&'a Config>,
+        path: Option<&Path>,
+    ) -> (Option<&'a String>, Option<&'a String>, Option<&'a String>) {
+        let project = project.and_then(|config| task_commands(config, task).get(language));
+        let host = self.workspace_host();
+        let host = host.as_ref().map(winc_backend::Target::as_str);
+        let explicit = project.or_else(|| host_command(&self.config, task, language, host));
+        let plugin = if explicit.is_none() {
+            self.plugin_tool_at(task, language, path)
+                .map(|(command, _)| command)
+        } else {
+            None
+        };
+        (explicit.or(plugin), project, plugin)
     }
 
     /// 返回已打开目录中的格式化设置（`.winc/config.json` 的 `format` 一节）。
@@ -483,11 +551,18 @@ impl App {
         let language = doc.highlighter.language();
         let line_ending = doc.line_ending;
         let root = self.editor.root().map(Path::to_path_buf);
-        let project = (project.as_ref()).and_then(|p| task_commands(p, task).get(language.id));
+        let (configured, project, plugin) = self.format_command_at(
+            task,
+            language.id,
+            project.as_ref(),
+            doc.path.as_deref().or(root.as_deref()),
+        );
+        let place = doc.path.as_deref().or(root.as_deref());
+        let bins = plugin.and_then(|_| self.plugin_bins_at(task, language.id, place));
+        let needs = plugin.and_then(|_| self.plugin_tool_needs_at(task, language.id, place));
+        let plugin = plugin.map(|command| (language.id, command.clone(), bins));
+        let configured = configured.cloned();
         let project = project.cloned();
-        let configured = project
-            .clone()
-            .or_else(|| self.user_command(task, language.id));
         let path = match doc.path.clone() {
             Some(path) => path,
             None if language.id == "text" => {
@@ -520,15 +595,27 @@ impl App {
             remote: winc_backend::is_remote(&path),
             root,
             project,
+            plugin,
+            missing: None,
         };
         // 选择工具要逐级检查项目中的文件，在后台进行，选好后由 [`App::poll_formatting`] 继续处理。
         self.format.planning.push((id, save));
         let sender = self.format.planned.0.clone();
         let formatter = self.format.formatter.clone();
         self.spawn_blocking_then(UserEvent::FormatPlanned, move || {
+            let mut launch = launch;
+            let bins = launch.plugin.as_ref().and_then(|plugin| plugin.2.clone());
             let root = launch.root.as_deref();
-            let plan = Plan::for_task(task, language, &path, root, configured.as_deref())
-                .and_then(|plan| fit(plan, &launch, &formatter));
+            launch.missing = (needs.as_deref())
+                .and_then(|needs| tool_missing(&formatter, (&path, root), needs, bins.as_deref()));
+            let plan = match &launch.plugin {
+                _ if launch.missing.is_some() => Err(FormatError::Cancelled),
+                Some((_, command, bins)) => {
+                    Plan::for_plugin(task, language, &path, root, command, bins.as_deref())
+                }
+                None => Plan::for_task(task, language, &path, root, configured.as_deref()),
+            }
+            .and_then(|plan| fit(plan, &launch, &formatter));
             let _ = sender.send((launch, plan));
         });
         Ok(())
@@ -540,6 +627,21 @@ impl App {
     ///
     /// 用户不允许运行项目自带的工具或项目设置中的命令，或无法弹出询问时返回 [`FormatError`]。
     fn launch(&mut self, launch: Launch, mut plan: Plan) -> Result<(), FormatError> {
+        if let Some((language, command, _)) = &launch.plugin
+            && (launch.root.as_deref() != self.editor.root()
+                || self
+                    .plugin_tool_at(
+                        launch.task,
+                        language,
+                        self.editor
+                            .document(launch.id)
+                            .and_then(|doc| doc.path.as_deref())
+                            .or(launch.root.as_deref()),
+                    )
+                    .is_none_or(|(active, _)| active != command))
+        {
+            return Err(FormatError::Cancelled);
+        }
         let Launch {
             task,
             id,
@@ -709,6 +811,12 @@ impl App {
             };
             launch.save |= self.format.planning.swap_remove(at).1;
             let save = launch.save;
+            // 保存时自动执行的工具对每个程序只提示一次，不在每次保存时重复提示。
+            match launch.missing.take() {
+                Some(need) if save => self.notify_missing_program_once(&need),
+                Some(need) => self.notify_missing_program(&need),
+                None => {}
+            }
             if let Err(e) = plan.and_then(|plan| self.launch(launch, plan)) {
                 if save {
                     self.save_step_done(task, id, note_for(task, e));
@@ -875,9 +983,11 @@ impl App {
             .partition::<Vec<_>, _>(|(d, _)| *d == id);
         self.format.notes = others;
         let Some(name) = self.editor.document(id).map(|d| d.name().into_owned()) else {
+            self.plugin_command_save_done(id, false);
             return;
         };
         if !self.save_document(id, None) {
+            self.plugin_command_save_done(id, false);
             return;
         }
         if !notes.is_empty() {
@@ -885,6 +995,7 @@ impl App {
             let notes = notes.join(t!("format-note-separator"));
             self.flash(t!("format-saved-with-notes", name = name, notes = notes));
         }
+        self.plugin_command_save_done(id, true);
         if let Some(prompt) = closing {
             self.save_then_close(prompt);
         }
@@ -935,6 +1046,7 @@ impl App {
 
     /// 标签关闭时停止该标签的格式化并丢弃结果；正在后台选择工具的，选好后也不运行。
     pub(in crate::app) fn cancel_format(&mut self, id: DocumentId) {
+        self.plugin_command_save_done(id, false);
         if let Some(index) = self.format.running.iter().position(|r| r.id == id) {
             self.format.running.remove(index).cancel.cancel();
         }
