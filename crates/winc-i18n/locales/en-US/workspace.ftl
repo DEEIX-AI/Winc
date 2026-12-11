@@ -661,3 +661,7 @@ workspace-recent-remote = { $name } ({ $host })
 workspace-picker-snippets = { $count } snippets
 workspace-picker-snippets-placeholder = Search snippets
 workspace-picker-no-matching-snippets = No matching snippets
+workspace-file-rename-title = Rename File
+workspace-file-rename-label = File name
+workspace-file-rename-placeholder = New file name
+workspace-file-rename-button = Rename

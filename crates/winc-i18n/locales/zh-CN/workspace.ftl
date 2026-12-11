@@ -558,3 +558,7 @@ workspace-recent-remote = { $name }（{ $host }）
 workspace-picker-snippets = { $count } 个代码片段
 workspace-picker-snippets-placeholder = 搜索代码片段
 workspace-picker-no-matching-snippets = 没有匹配的代码片段
+workspace-file-rename-title = 重命名文件
+workspace-file-rename-label = 文件名
+workspace-file-rename-placeholder = 新的文件名
+workspace-file-rename-button = 重命名

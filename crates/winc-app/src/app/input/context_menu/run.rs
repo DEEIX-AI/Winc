@@ -992,6 +992,11 @@ impl App {
         match command {
             MenuCommand::Save => self.save_tab(id, false),
             MenuCommand::SaveAs => self.pick(Pick::SaveAs(id)),
+            MenuCommand::Rename => {
+                if let Some(path) = path {
+                    self.ask_rename_file(path);
+                }
+            }
             MenuCommand::CompareWithActive => self.compare_with_active(id),
             MenuCommand::CompareWithTab(i) => self.compare_with_tab(i, id),
             MenuCommand::FileHistory => {

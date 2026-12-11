@@ -282,6 +282,48 @@ fn the_tab_menu_saves_the_clicked_tab_or_the_selection() {
 }
 
 #[test]
+fn the_tab_menu_renames_a_file_even_outside_the_open_folder() {
+    let dir = search_folder("ctx-tab-rename");
+    let outside = sample_folder("ctx-tab-rename-outside");
+    let other = outside.join("other.txt");
+    let file = outside.join("note.md");
+    std::fs::write(&other, "").unwrap();
+    std::fs::write(&file, "text").unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_path(&file);
+    app.run(Command::Insert("// edit\n".into()));
+    let id = app.editor.active().unwrap().id;
+
+    app.open_context_menu(MenuTarget::Tab(id), (20.0, 20.0));
+    app.run_menu_command(MenuCommand::Rename);
+    let dialog = app.overlays.form_dialog.as_mut().unwrap();
+    assert_eq!(dialog.name.selected_text(), "note");
+
+    // 重名时对话框保留并说明原因，文件不动。
+    dialog.name.set_text("other.txt");
+    app.submit_form_dialog();
+    assert!(app.overlays.form_dialog.as_ref().unwrap().error.is_some());
+    assert!(file.exists());
+
+    app.overlays
+        .form_dialog
+        .as_mut()
+        .unwrap()
+        .name
+        .set_text("renamed.md");
+    app.submit_form_dialog();
+    assert!(app.overlays.form_dialog.is_none());
+    let renamed = outside.join("renamed.md");
+    assert!(renamed.exists() && !file.exists());
+    // 打开的文档跟着换了路径，未保存的修改还在。
+    let doc = app.editor.document(id).unwrap();
+    assert_eq!(doc.path.as_deref(), Some(renamed.as_path()));
+    assert!(doc.is_dirty());
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&outside).unwrap();
+}
+
+#[test]
 fn tab_context_menu_closes_others_right_and_saved() {
     let dir = search_folder("ctx-tabs");
     let mut app = app_with(&dir, false);
