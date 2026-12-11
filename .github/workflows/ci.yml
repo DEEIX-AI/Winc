@@ -344,6 +344,8 @@ jobs:
             ubuntu:24.04 \
             bash -euxo pipefail -c '
               export DEBIAN_FRONTEND=noninteractive
+              sed -i -E "s/^Components: .*/Components: main restricted universe multiverse/" \
+                /etc/apt/sources.list.d/ubuntu.sources
               apt-get update
               apt-get install -y --no-install-recommends \
                 build-essential pkg-config git curl ca-certificates \
@@ -352,7 +354,7 @@ jobs:
                 poppler-utils
               curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs \
                 | sh -s -- -y --profile minimal --default-toolchain none
-              . /cargo/env
+              export PATH="/cargo/bin:$PATH"
               rustup toolchain install
               cargo build --locked -p winc
               cargo test --workspace --locked --no-fail-fast
