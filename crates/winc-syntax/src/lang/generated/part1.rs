@@ -2,6 +2,43 @@
 
 use crate::lang::Language;
 
+/// `ada` 的元数据。
+pub(in crate::lang) static ADA: Language = Language {
+    id: "ada",
+    name: "Ada",
+    extensions: &["adb", "ads", "ada"],
+    limn: Some(limn::lang::ada),
+    ignore_case: true,
+    line_comments: &["--"],
+    indent_after: &['('],
+    ..crate::lang::DEFAULT
+};
+
+/// `antlr` 的元数据。
+pub(in crate::lang) static ANTLR: Language = Language {
+    id: "antlr",
+    name: "ANTLR",
+    extensions: &["g4"],
+    limn: Some(limn::lang::antlr),
+    line_comments: &["//"],
+    block_comments: &[("/*", "*/")],
+    single_quote_string: true,
+    indent_after: &['{', '(', '['],
+    ..crate::lang::DEFAULT
+};
+
+/// `apache` 的元数据。
+pub(in crate::lang) static APACHE: Language = Language {
+    id: "apache",
+    name: "Apache",
+    file_names: &[".htaccess", "httpd.conf", "apache.conf", "apache2.conf"],
+    limn: Some(limn::lang::apache),
+    line_comments: &["#"],
+    single_quote_string: true,
+    indent_unit: "  ",
+    ..crate::lang::DEFAULT
+};
+
 /// `arkts` 的元数据。
 pub(in crate::lang) static ARKTS: Language = Language {
     id: "arkts",
@@ -16,6 +53,30 @@ pub(in crate::lang) static ARKTS: Language = Language {
     name_chars: &['$'],
     indent_after: &['{', '(', '['],
     indent_unit: "  ",
+    ..crate::lang::DEFAULT
+};
+
+/// `asciidoc` 的元数据。
+pub(in crate::lang) static ASCIIDOC: Language = Language {
+    id: "asciidoc",
+    name: "AsciiDoc",
+    extensions: &["adoc", "asciidoc"],
+    limn: Some(limn::lang::asciidoc),
+    line_comments: &["//"],
+    block_comments: &[("////", "////")],
+    indent_unit: "  ",
+    ..crate::lang::DEFAULT
+};
+
+/// `asl` 的元数据。
+pub(in crate::lang) static ASL: Language = Language {
+    id: "asl",
+    name: "ASL",
+    extensions: &["asl"],
+    limn: Some(limn::lang::asl),
+    line_comments: &["//"],
+    block_comments: &[("/*", "*/")],
+    indent_after: &['{', '('],
     ..crate::lang::DEFAULT
 };
 
@@ -46,6 +107,18 @@ pub(in crate::lang) static ASTRO: Language = Language {
     ..crate::lang::DEFAULT
 };
 
+/// `awk` 的元数据。
+pub(in crate::lang) static AWK: Language = Language {
+    id: "awk",
+    name: "AWK",
+    extensions: &["awk", "gawk"],
+    interpreters: &["awk", "gawk", "mawk", "nawk"],
+    limn: Some(limn::lang::awk),
+    line_comments: &["#"],
+    indent_after: &['{', '(', '['],
+    ..crate::lang::DEFAULT
+};
+
 /// `batch` 的元数据。
 pub(in crate::lang) static BATCH: Language = Language {
     id: "batch",
@@ -70,11 +143,28 @@ pub(in crate::lang) static C: Language = Language {
     ..crate::lang::DEFAULT
 };
 
+/// `caddy` 的元数据。
+pub(in crate::lang) static CADDY: Language = Language {
+    id: "caddy",
+    name: "Caddyfile",
+    extensions: &["caddyfile"],
+    file_names: &["Caddyfile"],
+    name_prefixes: &["Caddyfile."],
+    limn: Some(limn::lang::caddy),
+    line_comments: &["#"],
+    backtick_string: true,
+    indent_after: &['{'],
+    indent_unit: "\t",
+    ..crate::lang::DEFAULT
+};
+
 /// `cangjie` 的元数据。
 pub(in crate::lang) static CANGJIE: Language = Language {
     id: "cangjie",
     name: "Cangjie",
     extensions: &["cj"],
+    limn: Some(limn::lang::cangjie),
+    capitalized_types: true,
     line_comments: &["//"],
     block_comments: &[("/*", "*/")],
     nested_comments: true,
@@ -191,6 +281,19 @@ pub(in crate::lang) static CSV: Language = Language {
     ..crate::lang::DEFAULT
 };
 
+/// `cue` 的元数据。
+pub(in crate::lang) static CUE: Language = Language {
+    id: "cue",
+    name: "CUE",
+    extensions: &["cue"],
+    limn: Some(limn::lang::cue),
+    line_comments: &["//"],
+    triple_quotes: true,
+    indent_after: &['{', '(', '['],
+    indent_unit: "\t",
+    ..crate::lang::DEFAULT
+};
+
 /// `d` 的元数据。
 pub(in crate::lang) static D: Language = Language {
     id: "d",
@@ -292,6 +395,22 @@ pub(in crate::lang) static ELIXIR: Language = Language {
     ..crate::lang::DEFAULT
 };
 
+/// `elm` 的元数据。
+pub(in crate::lang) static ELM: Language = Language {
+    id: "elm",
+    name: "Elm",
+    extensions: &["elm"],
+    limn: Some(limn::lang::elm),
+    capitalized_types: true,
+    line_comments: &["--"],
+    block_comments: &[("{-", "-}")],
+    nested_comments: true,
+    single_quote_string: true,
+    triple_quotes: true,
+    indent_after: &['=', '(', '[', '{'],
+    ..crate::lang::DEFAULT
+};
+
 /// `erlang` 的元数据。
 pub(in crate::lang) static ERLANG: Language = Language {
     id: "erlang",
@@ -317,133 +436,5 @@ pub(in crate::lang) static FISH: Language = Language {
     single_quote_string: true,
     backtick_string: true,
     indent_after: &['{'],
-    ..crate::lang::DEFAULT
-};
-
-/// `fsharp` 的元数据。
-pub(in crate::lang) static FSHARP: Language = Language {
-    id: "fsharp",
-    name: "F#",
-    extensions: &["fs", "fsi", "fsx"],
-    limn: Some(limn::lang::fsharp),
-    capitalized_types: true,
-    line_comments: &["//"],
-    block_comments: &[("(*", "*)")],
-    nested_comments: true,
-    triple_quotes: true,
-    name_chars: &['\''],
-    ..crate::lang::DEFAULT
-};
-
-/// `gdscript` 的元数据。
-pub(in crate::lang) static GDSCRIPT: Language = Language {
-    id: "gdscript",
-    name: "GDScript",
-    extensions: &["gd"],
-    limn: Some(limn::lang::gdscript),
-    capitalized_types: true,
-    line_comments: &["#"],
-    single_quote_string: true,
-    triple_quotes: true,
-    indent_after: &[':', '{', '(', '['],
-    indent_unit: "\t",
-    ..crate::lang::DEFAULT
-};
-
-/// `gitattributes` 的元数据。
-pub(in crate::lang) static GITATTRIBUTES: Language = Language {
-    id: "gitattributes",
-    name: "Git Attributes",
-    file_names: &[".gitattributes"],
-    limn: Some(limn::lang::gitattributes),
-    line_comments: &["#"],
-    ..crate::lang::DEFAULT
-};
-
-/// `glsl` 的元数据。
-pub(in crate::lang) static GLSL: Language = Language {
-    id: "glsl",
-    name: "GLSL",
-    extensions: &["glsl", "vert", "frag", "geom", "tesc", "tese", "comp"],
-    limn: Some(limn::lang::glsl),
-    line_comments: &["//"],
-    block_comments: &[("/*", "*/")],
-    indent_after: &['{', '(', '['],
-    ..crate::lang::DEFAULT
-};
-
-/// `go` 的元数据。
-pub(in crate::lang) static GO: Language = Language {
-    id: "go",
-    name: "Go",
-    extensions: &["go"],
-    limn: Some(limn::lang::go),
-    line_comments: &["//"],
-    block_comments: &[("/*", "*/")],
-    backtick_string: true,
-    indent_after: &['{', '(', '['],
-    indent_unit: "\t",
-    ..crate::lang::DEFAULT
-};
-
-/// `graphql` 的元数据。
-pub(in crate::lang) static GRAPHQL: Language = Language {
-    id: "graphql",
-    name: "GraphQL",
-    extensions: &["graphql", "gql", "graphqls"],
-    limn: Some(limn::lang::graphql),
-    capitalized_types: true,
-    line_comments: &["#"],
-    triple_quotes: true,
-    indent_after: &['{', '(', '['],
-    indent_unit: "  ",
-    ..crate::lang::DEFAULT
-};
-
-/// `groovy` 的元数据。
-pub(in crate::lang) static GROOVY: Language = Language {
-    id: "groovy",
-    name: "Groovy",
-    extensions: &["groovy", "gradle"],
-    file_names: &["Jenkinsfile"],
-    name_prefixes: &["Jenkinsfile."],
-    interpreters: &["groovy"],
-    limn: Some(limn::lang::groovy),
-    capitalized_types: true,
-    line_comments: &["//"],
-    block_comments: &[("/*", "*/")],
-    single_quote_string: true,
-    triple_quotes: true,
-    indent_after: &['{', '(', '['],
-    ..crate::lang::DEFAULT
-};
-
-/// `haskell` 的元数据。
-pub(in crate::lang) static HASKELL: Language = Language {
-    id: "haskell",
-    name: "Haskell",
-    extensions: &["hs", "hs-boot", "hsc"],
-    interpreters: &["runhaskell", "runghc"],
-    limn: Some(limn::lang::haskell),
-    capitalized_types: true,
-    line_comments: &["--"],
-    block_comments: &[("{-", "-}")],
-    nested_comments: true,
-    name_chars: &['\''],
-    indent_unit: "  ",
-    ..crate::lang::DEFAULT
-};
-
-/// `hcl` 的元数据。
-pub(in crate::lang) static HCL: Language = Language {
-    id: "hcl",
-    name: "HCL",
-    extensions: &["tf", "tfvars", "hcl", "nomad", "tftest"],
-    file_names: &[".terraformrc", "terraform.rc"],
-    limn: Some(limn::lang::hcl),
-    line_comments: &["#", "//"],
-    block_comments: &[("/*", "*/")],
-    indent_after: &['{', '(', '['],
-    indent_unit: "  ",
     ..crate::lang::DEFAULT
 };

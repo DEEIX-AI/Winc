@@ -6,4 +6,5 @@ comment block "/*" "*/" nested
 indent-after "{(["
 editor single-quotes triple-quotes
 string-prefixes r b
-limn embedded
+limn cangjie
+role word capitalized -> type

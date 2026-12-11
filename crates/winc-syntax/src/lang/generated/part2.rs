@@ -2,6 +2,175 @@
 
 use crate::lang::Language;
 
+/// `fortran` 的元数据。
+pub(in crate::lang) static FORTRAN: Language = Language {
+    id: "fortran",
+    name: "Fortran",
+    extensions: &["f90", "f95", "f03", "f08", "f18", "f", "for", "f77"],
+    limn: Some(limn::lang::fortran),
+    ignore_case: true,
+    line_comments: &["!"],
+    single_quote_string: true,
+    indent_after: &['('],
+    ..crate::lang::DEFAULT
+};
+
+/// `fsharp` 的元数据。
+pub(in crate::lang) static FSHARP: Language = Language {
+    id: "fsharp",
+    name: "F#",
+    extensions: &["fs", "fsi", "fsx"],
+    limn: Some(limn::lang::fsharp),
+    capitalized_types: true,
+    line_comments: &["//"],
+    block_comments: &[("(*", "*)")],
+    nested_comments: true,
+    triple_quotes: true,
+    name_chars: &['\''],
+    ..crate::lang::DEFAULT
+};
+
+/// `gdscript` 的元数据。
+pub(in crate::lang) static GDSCRIPT: Language = Language {
+    id: "gdscript",
+    name: "GDScript",
+    extensions: &["gd"],
+    limn: Some(limn::lang::gdscript),
+    capitalized_types: true,
+    line_comments: &["#"],
+    single_quote_string: true,
+    triple_quotes: true,
+    indent_after: &[':', '{', '(', '['],
+    indent_unit: "\t",
+    ..crate::lang::DEFAULT
+};
+
+/// `gitattributes` 的元数据。
+pub(in crate::lang) static GITATTRIBUTES: Language = Language {
+    id: "gitattributes",
+    name: "Git Attributes",
+    file_names: &[".gitattributes"],
+    limn: Some(limn::lang::gitattributes),
+    line_comments: &["#"],
+    ..crate::lang::DEFAULT
+};
+
+/// `gleam` 的元数据。
+pub(in crate::lang) static GLEAM: Language = Language {
+    id: "gleam",
+    name: "Gleam",
+    extensions: &["gleam"],
+    limn: Some(limn::lang::gleam),
+    capitalized_types: true,
+    line_comments: &["//"],
+    indent_after: &['{', '(', '['],
+    indent_unit: "  ",
+    ..crate::lang::DEFAULT
+};
+
+/// `glsl` 的元数据。
+pub(in crate::lang) static GLSL: Language = Language {
+    id: "glsl",
+    name: "GLSL",
+    extensions: &["glsl", "vert", "frag", "geom", "tesc", "tese", "comp"],
+    limn: Some(limn::lang::glsl),
+    line_comments: &["//"],
+    block_comments: &[("/*", "*/")],
+    indent_after: &['{', '(', '['],
+    ..crate::lang::DEFAULT
+};
+
+/// `go` 的元数据。
+pub(in crate::lang) static GO: Language = Language {
+    id: "go",
+    name: "Go",
+    extensions: &["go"],
+    limn: Some(limn::lang::go),
+    line_comments: &["//"],
+    block_comments: &[("/*", "*/")],
+    backtick_string: true,
+    indent_after: &['{', '(', '['],
+    indent_unit: "\t",
+    ..crate::lang::DEFAULT
+};
+
+/// `graphql` 的元数据。
+pub(in crate::lang) static GRAPHQL: Language = Language {
+    id: "graphql",
+    name: "GraphQL",
+    extensions: &["graphql", "gql", "graphqls"],
+    limn: Some(limn::lang::graphql),
+    capitalized_types: true,
+    line_comments: &["#"],
+    triple_quotes: true,
+    indent_after: &['{', '(', '['],
+    indent_unit: "  ",
+    ..crate::lang::DEFAULT
+};
+
+/// `groovy` 的元数据。
+pub(in crate::lang) static GROOVY: Language = Language {
+    id: "groovy",
+    name: "Groovy",
+    extensions: &["groovy", "gradle"],
+    file_names: &["Jenkinsfile"],
+    name_prefixes: &["Jenkinsfile."],
+    interpreters: &["groovy"],
+    limn: Some(limn::lang::groovy),
+    capitalized_types: true,
+    line_comments: &["//"],
+    block_comments: &[("/*", "*/")],
+    single_quote_string: true,
+    triple_quotes: true,
+    indent_after: &['{', '(', '['],
+    ..crate::lang::DEFAULT
+};
+
+/// `handlebars` 的元数据。
+pub(in crate::lang) static HANDLEBARS: Language = Language {
+    id: "handlebars",
+    name: "Handlebars",
+    extensions: &["hbs", "handlebars", "mustache"],
+    limn: Some(limn::lang::handlebars),
+    block_comments: &[("{{!--", "--}}"), ("<!--", "-->")],
+    names_in_strings: true,
+    name_chars: &['-'],
+    indent_after: &['{'],
+    tag_indent: true,
+    indent_unit: "  ",
+    ..crate::lang::DEFAULT
+};
+
+/// `haskell` 的元数据。
+pub(in crate::lang) static HASKELL: Language = Language {
+    id: "haskell",
+    name: "Haskell",
+    extensions: &["hs", "hs-boot", "hsc"],
+    interpreters: &["runhaskell", "runghc"],
+    limn: Some(limn::lang::haskell),
+    capitalized_types: true,
+    line_comments: &["--"],
+    block_comments: &[("{-", "-}")],
+    nested_comments: true,
+    name_chars: &['\''],
+    indent_unit: "  ",
+    ..crate::lang::DEFAULT
+};
+
+/// `hcl` 的元数据。
+pub(in crate::lang) static HCL: Language = Language {
+    id: "hcl",
+    name: "HCL",
+    extensions: &["tf", "tfvars", "hcl", "nomad", "tftest"],
+    file_names: &[".terraformrc", "terraform.rc"],
+    limn: Some(limn::lang::hcl),
+    line_comments: &["#", "//"],
+    block_comments: &[("/*", "*/")],
+    indent_after: &['{', '(', '['],
+    indent_unit: "  ",
+    ..crate::lang::DEFAULT
+};
+
 /// `hlsl` 的元数据。
 pub(in crate::lang) static HLSL: Language = Language {
     id: "hlsl",
@@ -145,6 +314,20 @@ pub(in crate::lang) static JINJA: Language = Language {
     ..crate::lang::DEFAULT
 };
 
+/// `jq` 的元数据。
+pub(in crate::lang) static JQ: Language = Language {
+    id: "jq",
+    name: "jq",
+    extensions: &["jq"],
+    interpreters: &["jq"],
+    limn: Some(limn::lang::jq),
+    line_comments: &["#"],
+    name_sigils: &['$'],
+    indent_after: &['{', '(', '['],
+    indent_unit: "  ",
+    ..crate::lang::DEFAULT
+};
+
 /// `json` 的元数据。
 pub(in crate::lang) static JSON: Language = Language {
     id: "json",
@@ -209,6 +392,20 @@ pub(in crate::lang) static JUSTFILE: Language = Language {
     ..crate::lang::DEFAULT
 };
 
+/// `kdl` 的元数据。
+pub(in crate::lang) static KDL: Language = Language {
+    id: "kdl",
+    name: "KDL",
+    extensions: &["kdl"],
+    limn: Some(limn::lang::kdl),
+    line_comments: &["//"],
+    block_comments: &[("/*", "*/")],
+    nested_comments: true,
+    name_chars: &['-'],
+    indent_after: &['{'],
+    ..crate::lang::DEFAULT
+};
+
 /// `kotlin` 的元数据。
 pub(in crate::lang) static KOTLIN: Language = Language {
     id: "kotlin",
@@ -233,6 +430,21 @@ pub(in crate::lang) static LATEX: Language = Language {
     limn: Some(limn::lang::tex),
     line_comments: &["%"],
     surround: &['$'],
+    indent_unit: "  ",
+    ..crate::lang::DEFAULT
+};
+
+/// `lean` 的元数据。
+pub(in crate::lang) static LEAN: Language = Language {
+    id: "lean",
+    name: "Lean",
+    extensions: &["lean"],
+    limn: Some(limn::lang::lean),
+    capitalized_types: true,
+    line_comments: &["--"],
+    block_comments: &[("/-", "-/")],
+    nested_comments: true,
+    name_chars: &['\'', '!', '?'],
     indent_unit: "  ",
     ..crate::lang::DEFAULT
 };
@@ -269,229 +481,16 @@ pub(in crate::lang) static LIQUID: Language = Language {
     ..crate::lang::DEFAULT
 };
 
-/// `log` 的元数据。
-pub(in crate::lang) static LOG: Language = Language {
-    id: "log",
-    name: "Log",
-    extensions: &["log"],
-    limn: Some(limn::lang::log),
-    ..crate::lang::DEFAULT
-};
-
-/// `lua` 的元数据。
-pub(in crate::lang) static LUA: Language = Language {
-    id: "lua",
-    name: "Lua",
-    extensions: &["lua", "luau", "rockspec"],
-    interpreters: &["lua", "luajit"],
-    limn: Some(limn::lang::lua),
-    line_comments: &["--"],
-    single_quote_string: true,
-    long_brackets: Some("--"),
-    indent_after: &['{', '(', '['],
-    ..crate::lang::DEFAULT
-};
-
-/// `makefile` 的元数据。
-pub(in crate::lang) static MAKEFILE: Language = Language {
-    id: "makefile",
-    name: "Makefile",
-    extensions: &["mk", "mak"],
-    file_names: &["Makefile", "makefile", "GNUmakefile", "OCamlMakefile"],
-    name_prefixes: &["Makefile."],
-    interpreters: &["make"],
-    limn: Some(limn::lang::make),
-    line_comments: &["#"],
-    single_quote_string: true,
-    backtick_string: true,
-    name_chars: &['-'],
-    indent_after: &['{'],
-    indent_unit: "\t",
-    ..crate::lang::DEFAULT
-};
-
-/// `markdown` 的元数据。
-pub(in crate::lang) static MARKDOWN: Language = Language {
-    id: "markdown",
-    name: "Markdown",
-    extensions: &["md", "markdown", "mdown", "mkd", "mkdn"],
-    limn: Some(limn::lang::md),
-    block_comments: &[("<!--", "-->")],
-    cjk_pairs: true,
-    surround: &['*', '_', '~', '$'],
-    indent_unit: "  ",
-    ..crate::lang::DEFAULT
-};
-
-/// `matlab` 的元数据。
-pub(in crate::lang) static MATLAB: Language = Language {
-    id: "matlab",
-    name: "MATLAB",
-    limn: Some(limn::lang::matlab),
-    line_comments: &["%"],
-    indent_after: &['{', '(', '['],
-    ..crate::lang::DEFAULT
-};
-
-/// `mdx` 的元数据。
-pub(in crate::lang) static MDX: Language = Language {
-    id: "mdx",
-    name: "MDX",
-    extensions: &["mdx"],
-    limn: Some(limn::lang::mdx),
-    block_comments: &[("{/*", "*/}")],
-    cjk_pairs: true,
-    surround: &['*', '_', '~', '$'],
-    indent_unit: "  ",
-    ..crate::lang::DEFAULT
-};
-
-/// `mermaid` 的元数据。
-pub(in crate::lang) static MERMAID: Language = Language {
-    id: "mermaid",
-    name: "Mermaid",
-    extensions: &["mmd", "mermaid"],
-    limn: Some(limn::lang::mermaid),
-    line_comments: &["%%"],
-    ..crate::lang::DEFAULT
-};
-
-/// `nginx` 的元数据。
-pub(in crate::lang) static NGINX: Language = Language {
-    id: "nginx",
-    name: "Nginx",
-    extensions: &["nginx"],
-    file_names: &["nginx.conf"],
-    limn: Some(limn::lang::nginx),
-    line_comments: &["#"],
-    single_quote_string: true,
-    indent_after: &['{'],
-    ..crate::lang::DEFAULT
-};
-
-/// `nix` 的元数据。
-pub(in crate::lang) static NIX: Language = Language {
-    id: "nix",
-    name: "Nix",
-    extensions: &["nix"],
-    limn: Some(limn::lang::nix),
-    line_comments: &["#"],
-    block_comments: &[("/*", "*/")],
-    name_chars: &['\'', '-'],
+/// `llvm` 的元数据。
+pub(in crate::lang) static LLVM: Language = Language {
+    id: "llvm",
+    name: "LLVM IR",
+    extensions: &["ll"],
+    limn: Some(limn::lang::llvm),
+    line_comments: &[";"],
+    name_chars: &['.'],
+    name_sigils: &['%', '@'],
     indent_after: &['{', '(', '['],
     indent_unit: "  ",
-    ..crate::lang::DEFAULT
-};
-
-/// `nunjucks` 的元数据。
-pub(in crate::lang) static NUNJUCKS: Language = Language {
-    id: "nunjucks",
-    name: "Nunjucks",
-    extensions: &["njk", "nunjucks"],
-    limn: Some(limn::lang::nunjucks),
-    block_comments: &[("{#", "#}"), ("<!--", "-->")],
-    names_in_strings: true,
-    name_chars: &['-'],
-    indent_after: &['{'],
-    tag_indent: true,
-    indent_unit: "  ",
-    ..crate::lang::DEFAULT
-};
-
-/// `nushell` 的元数据。
-pub(in crate::lang) static NUSHELL: Language = Language {
-    id: "nushell",
-    name: "Nushell",
-    extensions: &["nu"],
-    interpreters: &["nu"],
-    limn: Some(limn::lang::nu),
-    line_comments: &["#"],
-    single_quote_string: true,
-    backtick_string: true,
-    name_chars: &['-'],
-    indent_after: &['{', '(', '['],
-    indent_unit: "  ",
-    ..crate::lang::DEFAULT
-};
-
-/// `objective-c` 的元数据。
-pub(in crate::lang) static OBJECTIVE_C: Language = Language {
-    id: "objective-c",
-    name: "Objective-C",
-    extensions: &["m"],
-    limn: Some(limn::lang::objc),
-    line_comments: &["//"],
-    block_comments: &[("/*", "*/")],
-    string_prefixes: &["L", "u", "u8"],
-    indent_after: &['{', '(', '['],
-    ..crate::lang::DEFAULT
-};
-
-/// `objective-cpp` 的元数据。
-pub(in crate::lang) static OBJECTIVE_CPP: Language = Language {
-    id: "objective-cpp",
-    name: "Objective-C++",
-    extensions: &["mm"],
-    limn: Some(limn::lang::objcpp),
-    line_comments: &["//"],
-    block_comments: &[("/*", "*/")],
-    string_prefixes: &["L", "u", "u8", "R", "LR", "uR", "u8R"],
-    indent_after: &['{', '(', '['],
-    ..crate::lang::DEFAULT
-};
-
-/// `ocaml` 的元数据。
-pub(in crate::lang) static OCAML: Language = Language {
-    id: "ocaml",
-    name: "OCaml",
-    extensions: &["ml", "mli", "mll", "mly"],
-    interpreters: &["ocaml"],
-    limn: Some(limn::lang::ocaml),
-    capitalized_types: true,
-    block_comments: &[("(*", "*)")],
-    nested_comments: true,
-    name_chars: &['\''],
-    indent_unit: "  ",
-    ..crate::lang::DEFAULT
-};
-
-/// `perl` 的元数据。
-pub(in crate::lang) static PERL: Language = Language {
-    id: "perl",
-    name: "Perl",
-    extensions: &["pl", "pm", "t", "psgi", "pod"],
-    file_names: &["latexmkrc", ".latexmkrc", "LatexMk"],
-    interpreters: &["perl"],
-    limn: Some(limn::lang::perl),
-    line_comments: &["#"],
-    block_comments: &[
-        ("=pod", "=cut"),
-        ("=head", "=cut"),
-        ("=over", "=cut"),
-        ("=item", "=cut"),
-        ("=begin", "=cut"),
-        ("=for", "=cut"),
-        ("=encoding", "=cut"),
-    ],
-    single_quote_string: true,
-    backtick_string: true,
-    indent_after: &['{', '(', '['],
-    ..crate::lang::DEFAULT
-};
-
-/// `php` 的元数据。
-pub(in crate::lang) static PHP: Language = Language {
-    id: "php",
-    name: "PHP",
-    extensions: &["php", "phtml", "php3", "php4", "php5", "php8", "phps"],
-    interpreters: &["php"],
-    limn: Some(limn::lang::php),
-    capitalized_types: true,
-    ignore_case: true,
-    line_comments: &["//", "#"],
-    block_comments: &[("/*", "*/")],
-    single_quote_string: true,
-    name_sigils: &['$'],
-    indent_after: &['{', '(', '['],
     ..crate::lang::DEFAULT
 };

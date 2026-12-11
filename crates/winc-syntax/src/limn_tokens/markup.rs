@@ -59,6 +59,14 @@ impl State {
         {
             return Some(TokenKind::Decorator);
         }
+        // Handlebars 的定界符可以是三个、四个花括号，或带有空白控制符 `~`：`{{{`、`{{~`、`~}}`。
+        if language.id == "handlebars"
+            && self.embedded.is_none()
+            && (token.starts_with("{{") || token.ends_with("}}"))
+            && token.bytes().all(|b| b"{}~".contains(&b))
+        {
+            return Some(TokenKind::Decorator);
+        }
         let language = if language.id == "markdown" {
             if let Some(kind) = self.markdown(source, span, raw) {
                 return Some(kind);
@@ -163,6 +171,7 @@ pub(crate) fn embeds(language: &Language) -> bool {
             | "liquid"
             | "nunjucks"
             | "jinja"
+            | "handlebars"
             | "markdown"
             | "mdx"
     )

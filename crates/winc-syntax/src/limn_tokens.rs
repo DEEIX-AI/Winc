@@ -110,7 +110,7 @@ fn convert(
     let markup = markup::embeds(language) || language.id == "xml";
     let regex_flags: &[u8] = match grammar.name() {
         "js" | "jsx" | "ts" | "tsx" | "arkts" | "html" | "astro" | "vue" | "svelte" | "svg"
-        | "wxml" | "liquid" | "nunjucks" | "jinja" | "mdx" => b"dgimsuvy",
+        | "wxml" | "liquid" | "nunjucks" | "jinja" | "handlebars" | "mdx" => b"dgimsuvy",
         "rb" => b"imxouesn",
         _ => b"",
     };
@@ -312,12 +312,13 @@ fn variable(language: &Language, source: &str, span: &Range<usize>) -> Option<To
     if language.id == "julia" && token.starts_with('@') {
         return Some(TokenKind::Decorator);
     }
-    if language.id == "arkts" && token.starts_with('@') {
+    if matches!(language.id, "arkts" | "cangjie") && token.starts_with('@') {
         return Some(TokenKind::Decorator);
     }
     (token.starts_with(['$', '@', '%', '&', '*'])
         || language.id == "rust" && prefix.ends_with("#[")
         || language.id == "batch" && token.starts_with('!')
+        || language.id == "sparql" && token.starts_with('?')
         || matches!(
             language.id,
             "dockerfile"
@@ -327,6 +328,7 @@ fn variable(language: &Language, source: &str, span: &Range<usize>) -> Option<To
                 | "nushell"
                 | "perl"
                 | "php"
+                | "prolog"
                 | "shell"
                 | "typst"
         ))
