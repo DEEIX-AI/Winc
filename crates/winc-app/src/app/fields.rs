@@ -58,6 +58,7 @@ impl App {
             Focus::SearchMask => Some(&mut self.search_dialog.mask),
             Focus::Setting => self.settings.editing.as_mut().map(|(_, field)| field),
             Focus::KeySearch => Some(&mut self.settings.keys_query),
+            Focus::PluginSearch => Some(&mut self.settings.plugin_query),
             Focus::SettingsSearch => Some(&mut self.settings.search),
             Focus::LogFilter => Some(&mut self.git.log.filter),
             Focus::TreeFilter => self.panels.tree.filter.as_mut(),
@@ -66,6 +67,13 @@ impl App {
                 crate::layout::DialogPart::Second => &mut d.second,
                 crate::layout::DialogPart::Third => &mut d.third,
                 _ => &mut d.name,
+            }),
+            Focus::PluginInput => self.overlays.plugin_input.as_mut().and_then(|d| {
+                let crate::layout::PluginInputPart::Field(index) = d.focus else {
+                    return None;
+                };
+                let field = d.fields.get_mut(index)?;
+                field.is_text_input().then_some(&mut field.text)
             }),
             Focus::TerminalFind => self.terminal.find.as_mut().map(|f| &mut f.field),
             Focus::TerminalRename => self.terminal.rename.as_mut().map(|(_, field)| field),
@@ -115,14 +123,17 @@ impl App {
                 Focus::LogBranchSearch => self.log_branch_search_changed(),
                 Focus::TerminalFind => self.terminal_find_changed(),
                 Focus::SettingsSearch => self.settings_search_changed(),
+                Focus::PluginSearch => self.plugin_search_changed(),
                 Focus::Dialog => {
                     self.refresh_transfer_list();
                     self.refresh_clone_check();
                 }
+                Focus::PluginInput => self.plugin_input_field_changed(),
                 // 筛选后列表变短，滚动位置回到顶部。
                 Focus::KeySearch => {
                     self.settings.scroll = 0.0;
                     self.settings.keys_recorded = false;
+                    self.settings.key_spot = None;
                 }
                 _ => {}
             }

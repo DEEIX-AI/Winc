@@ -359,6 +359,7 @@ struct Parser<'a, 'input> {
     /// 正在展开的图案的层数，见 [`MAX_PATTERN_NESTING`]。
     patterns: usize,
     base: Option<PathBuf>,
+    external_images: bool,
     /// 已解码的位图，按 `href` 索引：同一张图被多次引用（`<use>`）时只解码一次，内存中也只
     /// 保留一个副本。
     images: HashMap<&'a str, Option<Arc<Pixels>>>,
@@ -384,6 +385,24 @@ impl Drawing {
         text: &str,
         base: Option<&Path>,
         glyphs: Option<Arc<dyn Glyphs>>,
+    ) -> Result<Drawing, String> {
+        Self::parse_with_images(text, base, glyphs, true)
+    }
+
+    /// 解析只允许引用内嵌位图的 SVG 图标。
+    ///
+    /// # Errors
+    ///
+    /// XML 语法错误或根元素不是 `<svg>` 时返回原因。
+    pub fn parse_icon(text: &str) -> Result<Drawing, String> {
+        Self::parse_with_images(text, None, None, false)
+    }
+
+    fn parse_with_images(
+        text: &str,
+        base: Option<&Path>,
+        glyphs: Option<Arc<dyn Glyphs>>,
+        external_images: bool,
     ) -> Result<Drawing, String> {
         // 先展开 DOCTYPE 中的实体，之后的 XML 解析不支持 DTD（见 `dtd`）。
         let text = dtd::expand(text)?;
@@ -444,6 +463,7 @@ impl Drawing {
             inside_effect: 0,
             patterns: 0,
             base: base.map(Path::to_path_buf),
+            external_images,
             images: HashMap::new(),
             image_bytes: 0,
             ramps: HashMap::new(),

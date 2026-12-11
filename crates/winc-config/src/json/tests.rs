@@ -65,3 +65,23 @@ fn numbers_json_cannot_hold_are_written_as_null() {
         Some(Json::Array(vec![Json::Null, Json::Null, Json::Number(1.5)]))
     );
 }
+
+#[test]
+fn jsonc_errors_tell_the_position_and_the_reason() {
+    let error = |text: &str| {
+        let error = Json::parse_jsonc_detailed(text).unwrap_err();
+        (error.line, error.column, error.kind)
+    };
+    assert_eq!(
+        error("{\n  \"a\": 1\n  \"b\": 2\n}"),
+        (3, 3, JsonErrorKind::ExpectedCommaOrBrace)
+    );
+    assert_eq!(
+        error("[1, 2"),
+        (1, 6, JsonErrorKind::ExpectedCommaOrBracket)
+    );
+    assert_eq!(error("{\"a\": \"中"), (1, 7, JsonErrorKind::UnclosedString));
+    assert_eq!(error("{a: 1}"), (1, 2, JsonErrorKind::ExpectedKey));
+    assert_eq!(error("{} {}"), (1, 4, JsonErrorKind::Trailing));
+    assert_eq!(error("\u{feff}{\"a\" 1}").2, JsonErrorKind::ExpectedColon);
+}

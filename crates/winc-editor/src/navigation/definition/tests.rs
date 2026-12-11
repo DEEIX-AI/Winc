@@ -124,7 +124,8 @@ fn same_language_and_folder_come_first() {
         Path::new("/p/lib/b.rs"),
         Path::new("/p/src/c.rs"),
     ];
-    paths.sort_by_key(|p| rank(p, winc_syntax::detect("a.rs"), dir));
+    let filter = crate::usages::Filter::new("run", winc_syntax::detect("a.rs")).unwrap();
+    paths.sort_by_key(|p| rank(p, &filter, dir));
     assert_eq!(
         paths,
         [

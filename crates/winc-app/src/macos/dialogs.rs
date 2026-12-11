@@ -19,13 +19,22 @@ pub enum Panel<'a> {
         /// 只能选这些扩展名（不含点）的文件，不能选目录；为空时不限。
         types: &'a [&'a str],
     },
-    /// 保存：默认文件名和起始目录。
+    /// 保存：默认文件名、起始目录和允许的扩展名。
     Save {
         /// 默认文件名。
         name: &'a str,
         /// 起始目录。
         dir: Option<&'a Path>,
+        /// 允许的扩展名（不含点），为空时不限。
+        types: &'a [&'a str],
     },
+}
+
+/// 返回系统当前是否按住 ⌥ 键。
+pub fn option_pressed() -> bool {
+    // SAFETY: `+[NSEvent modifierFlags]` 是只读类方法，无对象所有权转移。
+    let flags: usize = unsafe { msg_send![class!(NSEvent), modifierFlags] };
+    (flags & MOD_OPTION) != 0
 }
 
 /// 在窗口上弹出打开或保存面板（从标题栏滑下的 sheet），选择完成或取消后在主线程上调用 `done`；
@@ -85,7 +94,7 @@ pub fn show_panel(
                     let () = msg_send![&*object, setPrompt: &*prompt];
                 }
             }
-            Panel::Save { name, dir } => {
+            Panel::Save { name, dir, types } => {
                 if let Some(prompt) = ns_string(winc_i18n::t!("common-save")) {
                     let () = msg_send![&*object, setPrompt: &*prompt];
                 }
@@ -97,6 +106,18 @@ pub fn show_panel(
                 }
                 if let Some(url) = dir.and_then(|dir| file_url(dir, true)) {
                     let () = msg_send![&*object, setDirectoryURL: &*url];
+                }
+                let names: Vec<Retained<AnyObject>> =
+                    types.iter().filter_map(|name| ns_string(name)).collect();
+                if !names.is_empty() {
+                    let objects: Vec<*const AnyObject> =
+                        names.iter().map(Retained::as_ptr).collect();
+                    let array: *mut AnyObject = msg_send![
+                        class!(NSArray),
+                        arrayWithObjects: objects.as_ptr(),
+                        count: objects.len()
+                    ];
+                    let () = msg_send![&*object, setAllowedFileTypes: array];
                 }
             }
         }

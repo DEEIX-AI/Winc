@@ -11,7 +11,7 @@ use winc_i18n::t;
 use super::*;
 
 /// 主题的配置标识及其共享配色。
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ThemeEntry {
     /// 配置文件中的主题 id（如 `winc-night`）。
     pub id: Cow<'static, str>,
@@ -28,6 +28,47 @@ pub struct ThemeEntry {
 }
 
 impl ThemeEntry {
+    /// 从插件目录读取主题，插件主题的标识包含插件标识和主题路径。
+    ///
+    /// # Errors
+    ///
+    /// 路径超出插件目录、文件无法读取或主题无效时返回错误。
+    pub(crate) fn load_plugin(
+        root: &Path,
+        relative: &Path,
+        plugin: &str,
+    ) -> Result<(Self, Vec<String>), String> {
+        let path = winc_config::files::canonicalize(root.join(relative)).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                t!(
+                    "settings-plugin-file-missing",
+                    path = relative.to_string_lossy()
+                )
+            } else {
+                error.to_string()
+            }
+        })?;
+        let root = winc_config::files::canonicalize(root).map_err(|error| error.to_string())?;
+        if !path.starts_with(&root) || !winc_backend::fs::is_file(&path) {
+            return Err(t!("settings-plugin-invalid-package").to_owned());
+        }
+        let text = winc_backend::fs::read_to_string(&path).map_err(|error| error.to_string())?;
+        let id = format!(
+            "plugin:{plugin}/{}",
+            relative.to_string_lossy().replace('\\', "/")
+        );
+        let (theme, warnings) = super::custom::parse_theme(&id, &text)?;
+        let entry = Self {
+            id: Cow::Owned(theme.id),
+            palette: Arc::new(theme.palette),
+            display_name: Some(theme.name),
+            tokens: theme.tokens,
+            base: theme.base,
+            path: None,
+        };
+        Ok((entry, warnings))
+    }
+
     /// 返回用户主题的文件；内置主题返回 `None`。
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
@@ -88,6 +129,24 @@ impl BuiltIn {
             .iter()
             .find(|theme| theme.tokens.dark == dark)
             .expect("每种外观都应包含内置主题")
+    }
+
+    /// 返回外观为 `dark` 的内置主题中卡片底色与 `card` 最接近的一个。
+    ///
+    /// 为背景图设计的「幕」系列不参与比较。没有给出底色时返回该外观的默认主题。
+    pub(super) fn closest(dark: bool, card: Option<Color>) -> &'static Self {
+        let Some(card) = card else {
+            return Self::default_for(dark);
+        };
+        let distance = |theme: &Self| {
+            let c = theme.tokens.card;
+            (c.r - card.r).powi(2) + (c.g - card.g).powi(2) + (c.b - card.b).powi(2)
+        };
+        BUILT_INS
+            .iter()
+            .filter(|theme| theme.tokens.dark == dark && !theme.id.starts_with("veil-"))
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+            .unwrap_or_else(|| Self::default_for(dark))
     }
 
     /// 从给定的基本颜色生成配色，再应用此主题的调整。
@@ -152,7 +211,7 @@ static BUILT_INS: [BuiltIn; 16] = [
 ];
 
 /// 浅色和深色主题的有序列表，每组的首项为默认主题。
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Themes {
     /// 浅色主题：内置主题在前，用户主题按 id 排在其后。
     light: Vec<ThemeEntry>,
@@ -276,6 +335,20 @@ impl Themes {
             });
         }
         (themes, problems)
+    }
+
+    /// 返回加入插件主题的列表。用户主题在插件主题之前。
+    pub(crate) fn with_plugins(&self, entries: &[ThemeEntry]) -> Self {
+        let mut themes = self.clone();
+        for theme in entries {
+            let list = if theme.palette.dark {
+                &mut themes.dark
+            } else {
+                &mut themes.light
+            };
+            list.push(theme.clone());
+        }
+        themes
     }
 
     /// 返回对应外观的主题列表。

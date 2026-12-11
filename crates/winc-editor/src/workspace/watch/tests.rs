@@ -317,3 +317,24 @@ fn changes_below_a_watched_link_are_reported_under_the_link() {
     wait_for(&watcher, &woken, &[&link.join("ready.txt")]);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn plugin_root_watch_reports_excluded_entries_without_exposing_them_to_the_tree() {
+    let root = scratch("plugin-root-watch");
+    let excluded = root.join(".idea");
+    let mut untracked = Pending::default();
+    untracked.add_paths(&root, [excluded.clone()]);
+    assert!(!untracked.wake_due());
+
+    let mut tracked = Pending {
+        track_root_entries: true,
+        ..Pending::default()
+    };
+    tracked.add_paths(&root, [excluded.join("data")]);
+    assert!(!tracked.wake_due());
+    tracked.add_paths(&root, [excluded]);
+    assert!(tracked.root_entries_changed);
+    assert!(tracked.paths.is_empty());
+    assert!(tracked.wake_due());
+    fs::remove_dir_all(root).unwrap();
+}

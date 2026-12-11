@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use ropey::Rope;
-use winc_syntax::{Highlighter, Language, Token, TokenKind};
+use winc_syntax::{FileAssociations, Highlighter, Language, Token, TokenKind};
 
 use super::definition::{Finder, is_text};
 use super::symbols::{self, SymbolKind};
@@ -64,6 +64,8 @@ pub struct Filter {
     ignore_case: bool,
     /// 识别其他同名定义的查找器。
     finder: Finder,
+    /// 发起查找的窗口额外识别的文件类型。
+    types: Option<FileAssociations>,
 }
 
 impl Filter {
@@ -80,7 +82,14 @@ impl Filter {
             origin,
             ignore_case,
             finder: Finder::new(name, false, ignore_case)?,
+            types: None,
         })
+    }
+
+    /// 设置识别项目中各文件语言时使用的窗口文件类型。
+    pub fn with_file_types(mut self, types: Option<&FileAssociations>) -> Filter {
+        self.types = types.cloned();
+        self
     }
 
     /// 名字 `name` 在语言 `language` 中是否不区分大小写：语言的关键字不区分大小写（SQL、PHP、
@@ -157,7 +166,7 @@ impl Filter {
     /// 判断语言为 `language`、内容为 `text` 的文件中各处命中（行号，列号）是否是用法，返回与
     /// `matches` 一一对应的结果。
     ///
-    /// 剔除规则见模块说明；项目中其他文件的语言用 [`language_of`] 识别。
+    /// 剔除规则见模块说明；项目中其他文件的语言用 [`Filter::language_of`] 识别。
     pub fn usages(
         &self,
         language: &'static Language,
@@ -224,8 +233,25 @@ impl Filter {
 
     /// `path` 文件的语言是否与发起查找的文件相关（见 [`Language::is_related`]）。
     pub fn is_related(&self, path: &Path) -> bool {
+        self.origin.is_related(self.detect(path, ""))
+    }
+
+    /// 按文件名和首行（`#!`）识别内容为 `text` 的 `path` 文件的语言。
+    pub fn language_of(&self, path: &Path, text: &Rope) -> &'static Language {
+        let first: String = text
+            .lines()
+            .next()
+            .map(|l| l.chars().take(256).collect())
+            .unwrap_or_default();
+        self.detect(path, &first)
+    }
+
+    fn detect(&self, path: &Path, first: &str) -> &'static Language {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        self.origin.is_related(winc_syntax::detect(&name))
+        match &self.types {
+            Some(types) => types.detect(&name, first),
+            None => winc_syntax::detect_with_first_line(&name, first),
+        }
     }
 }
 
@@ -251,17 +277,6 @@ pub fn function_scope(
         .filter(|b| b.start < line && line <= b.end && functions.contains(&b.start))
         .max_by_key(|b| b.start)
         .map(|b| (b.start, b.end))
-}
-
-/// 按文件名和首行（`#!`）识别内容为 `text` 的 `path` 文件的语言。
-pub fn language_of(path: &Path, text: &Rope) -> &'static Language {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let first: String = text
-        .lines()
-        .next()
-        .map(|l| l.chars().take(256).collect())
-        .unwrap_or_default();
-    winc_syntax::detect_with_first_line(&name, &first)
 }
 
 #[cfg(test)]

@@ -16,6 +16,7 @@ use crate::theme::*;
 
 mod dialog;
 mod overlays;
+mod plugin_input;
 mod settings;
 #[cfg(test)]
 mod tests;
@@ -24,6 +25,7 @@ mod wrap;
 
 pub use dialog::*;
 pub use overlays::*;
+pub use plugin_input::*;
 pub use settings::*;
 pub use workspace::panel::*;
 pub use workspace::sidebar::*;
@@ -60,6 +62,8 @@ pub struct Layout {
     pub controls: Rect,
     /// 顶栏中放置标签和新建按钮的区域。
     pub tabs: Rect,
+    /// 前台窗格标签栏下方的插件工具栏，没有可见按钮时高度为 0。
+    pub plugin_toolbar: Rect,
     /// 标签栏右端切换「源代码 / 分栏 / 预览」的三个按钮（仅 SVG 等可预览的文件有，见
     /// [`preview_segments`]）；没有时为空矩形，由 `App::relayout` 放置。
     pub preview: Rect,
@@ -121,7 +125,6 @@ impl Layout {
     /// - `shown`：侧栏露出的比例，0 为隐藏，1 为完全展开，动画中介于两者之间。
     /// - `search_rows`：查找条两行的高度（查找一行，替换一行），关闭时都为 0，不展开替换时
     ///   第二项为 0。
-    /// - `picker_rows`：快速打开面板的结果行数，0 为关闭。
     /// - `gutter_width`：行号栏的宽度。
     /// - `status_height`：窗口底部留给状态栏的高度。
     /// - `left_end`：应用在顶栏左端绘制的窗口按钮的右端，左端没有按钮时为 0。
@@ -132,7 +135,6 @@ impl Layout {
         panel_width: f32,
         shown: f32,
         search_rows: (f32, f32),
-        picker_rows: usize,
         gutter_width: f32,
         status_height: f32,
         left_end: f32,
@@ -216,16 +218,6 @@ impl Layout {
             Rect::default()
         };
 
-        let picker = if picker_rows > 0 {
-            // 面板在窗口中居中，不随侧栏、终端移动；左右合计至少留出 48 像素，窄窗口下随之收窄。
-            let w = PICKER_WIDTH.min(window.w - 48.0).max(0.0);
-            let h = BAR_HEIGHT + picker_rows as f32 * PICKER_ROW + 2.0 * PICKER_PAD;
-            let x = (window.x + (window.w - w) / 2.0).round();
-            Rect::new(x, editor.y + 8.0, w, h)
-        } else {
-            Rect::default()
-        };
-
         Layout {
             window,
             sidebar,
@@ -239,6 +231,7 @@ impl Layout {
             controls: Rect::default(),
             controls_left: Rect::default(),
             tabs,
+            plugin_toolbar: Rect::default(),
             preview: Rect::default(),
             browser: Rect::default(),
             run_file: Rect::default(),
@@ -252,7 +245,7 @@ impl Layout {
             minimap_row_height: MINIMAP_ROW,
             search,
             search_find_h: search_rows.0,
-            picker,
+            picker: Rect::default(),
             status,
             terminal: Rect::default(),
             terminal_divider: Rect::default(),
@@ -262,6 +255,32 @@ impl Layout {
             git_panel: Rect::default(),
             git_divider: Rect::default(),
         }
+    }
+
+    /// 在前台窗格的编辑区上沿留出插件工具栏，保持编辑区下沿不变。
+    pub(crate) fn reserve_plugin_toolbar(&mut self) {
+        let editor = self.editor;
+        let h = PLUGIN_TOOLBAR_HEIGHT.min(editor.h);
+        if h <= 0.0 || editor.w <= 0.0 {
+            return;
+        }
+        self.plugin_toolbar = Rect::new(editor.x, editor.y, editor.w, h);
+        for content in [&mut self.editor, &mut self.gutter, &mut self.text] {
+            content.y += h;
+            content.h -= h;
+        }
+        if self.search.h > 0.0 {
+            self.search.y += h;
+        }
+    }
+
+    /// 将快速打开面板放在窗口中央，`top` 为上方栏位的下沿。
+    pub(crate) fn place_picker(&mut self, rows: usize, top: f32) {
+        let window = self.window;
+        let w = PICKER_WIDTH.min(window.w - 48.0).max(0.0);
+        let h = BAR_HEIGHT + rows as f32 * PICKER_ROW + 2.0 * PICKER_PAD;
+        let x = (window.x + (window.w - w) / 2.0).round();
+        self.picker = Rect::new(x, top + 8.0, w, h);
     }
 
     /// 返回查找条中各部件的位置（见 [`SearchParts`]）。

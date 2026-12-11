@@ -111,7 +111,11 @@ impl App {
         if setting == Setting::ReleaseNotes {
             return self.settings_open_release_notes();
         }
-        let Some(url) = crate::layout::about_link(setting) else {
+        let url = match setting {
+            Setting::PluginRequired(..) => self.plugin_required_url(setting),
+            _ => crate::layout::about_link(setting),
+        };
+        let Some(url) = url else {
             return;
         };
         if let Err(e) = crate::system::open_url(&url) {

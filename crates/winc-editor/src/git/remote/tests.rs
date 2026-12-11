@@ -153,6 +153,84 @@ fn cloning_refuses_the_ext_protocol() {
     let _ = remove_repo(&dir);
 }
 
+/// 插件克隆参数必须只允许 `https` 协议，测试中放开 `file` 时应执行浅克隆、不含标签且只取默认分支。
+#[test]
+fn plugin_clone_allows_only_https_and_shallow_clones_when_file_is_enabled() {
+    let args = plugin_clone_args("https://example.com/plugin.git", "repo");
+    assert!(args.windows(2).any(|w| w == ["-c", "protocol.allow=never"]));
+    assert!(
+        args.windows(2)
+            .any(|w| w == ["-c", "protocol.https.allow=always"])
+    );
+    assert!(
+        args.windows(2)
+            .any(|w| w == ["-c", "submodule.recurse=false"])
+    );
+    assert!(!args.iter().any(|arg| arg.contains("protocol.file.allow")));
+    for flag in [
+        "--progress",
+        "--depth=1",
+        "--single-branch",
+        "--no-tags",
+        "--no-recurse-submodules",
+    ] {
+        assert!(args.contains(&flag), "missing {flag}");
+    }
+
+    let Some(git) = git_with_shell(Shell::with_vars(std::env::vars_os().collect())) else {
+        return;
+    };
+    let dir = crate::test_util::scratch("remote-plugin-clone");
+    let root = winc_config::files::canonicalize(&dir).unwrap();
+    let source = root.join("source");
+    std::fs::create_dir(&source).unwrap();
+    git.init(&source).unwrap();
+    commit_first(&git, &source);
+    git.operate(&source, &["tag", "v1.0.0"]).unwrap();
+    git.operate(&source, &["branch", "extra"]).unwrap();
+    commit_first(&git, &source);
+    let expected_head = git.head_commit(&source, &Cancel::default()).unwrap();
+
+    let file_url = if cfg!(windows) {
+        format!("file:///{}", source.to_string_lossy().replace('\\', "/"))
+    } else {
+        format!("file://{}", source.display())
+    };
+    let cancel = Cancel::default();
+    assert!(
+        git.clone_plugin(&root, &file_url, "blocked", &cancel, |_| {})
+            .is_err()
+    );
+    assert!(!root.join("blocked/.git").exists());
+
+    let marker = root.join("ran");
+    let ext_url = format!("ext::sh -c touch% {}", marker.display());
+    assert!(
+        git.clone_plugin(&root, &ext_url, "ext", &cancel, |_| {})
+            .is_err()
+    );
+    assert!(!marker.exists());
+
+    let head = git
+        .clone_plugin_allowing_file(&root, &file_url, "shallow", &cancel, |_| {})
+        .unwrap();
+    assert_eq!(head, expected_head);
+    let cloned = root.join("shallow");
+    assert!(cloned.join(".git/shallow").is_file());
+    assert!(git.tags(&cloned, &cancel).unwrap().is_empty());
+    let branches = git.branches(&cloned, &cancel).unwrap();
+    assert!(!branches.iter().any(|b| b.name.ends_with("extra")));
+
+    let cancelled = Cancel::default();
+    cancelled.cancel();
+    assert!(
+        git.clone_plugin_allowing_file(&root, &file_url, "cancelled", &cancelled, |_| {})
+            .is_err()
+    );
+    assert!(!root.join("cancelled").exists());
+    let _ = remove_repo(&dir);
+}
+
 /// 回归：远程名来自仓库配置，以 `-` 开头时不能被当成 `git push` 的选项，否则能运行任意命令。
 #[cfg(unix)]
 #[test]
@@ -251,6 +329,46 @@ fn a_remote_branch_can_be_deleted() {
     );
     // 远程已无该分支：再删一次时改为 prune，不报错。
     git.delete_remote_branch(&source, "origin", "feat").unwrap();
+    let _ = remove_repo(&dir);
+}
+
+/// 只含目录树的插件仓库中，清单对象号从本地的目录树读出，新对象一次下载，超过上限的对象不读出。
+#[test]
+fn plugin_manifests_are_listed_then_fetched_at_once_and_capped() {
+    let Some(git) = git_with_shell(Shell::with_vars(std::env::vars_os().collect())) else {
+        return;
+    };
+    let dir = crate::test_util::scratch("remote-plugin-blobs");
+    let root = winc_config::files::canonicalize(&dir).unwrap();
+    let source = root.join("source");
+    std::fs::create_dir_all(source.join("a")).unwrap();
+    std::fs::create_dir_all(source.join("b")).unwrap();
+    git.init(&source).unwrap();
+    let small = br#"{"version":"1.2.0"}"#;
+    std::fs::write(source.join("a/plugin.json"), small).unwrap();
+    std::fs::write(source.join("b/plugin.json"), vec![b' '; 4096]).unwrap();
+    git.operate(&source, &["add", "-A"]).unwrap();
+    commit_first(&git, &source);
+    git.operate(&source, &["config", "uploadpack.allowFilter", "true"])
+        .unwrap();
+    let url = if cfg!(windows) {
+        format!("file:///{}", source.to_string_lossy().replace('\\', "/"))
+    } else {
+        format!("file://{}", source.display())
+    };
+    let cancel = Cancel::default();
+    git.plugin_remote_trees_allowing_file(&root, &url, "bare", &cancel)
+        .unwrap();
+    let repo = root.join("bare");
+    let paths = ["a/plugin.json", "b/plugin.json", "c/plugin.json"].map(str::to_owned);
+    let blobs = git.plugin_blobs(&repo, &paths, &cancel).unwrap();
+    let listed: Vec<&str> = blobs.iter().map(|(path, _)| path.as_str()).collect();
+    assert_eq!(listed, ["a/plugin.json", "b/plugin.json"]);
+    let oids: Vec<String> = blobs.into_iter().map(|(_, oid)| oid).collect();
+    let read = git
+        .plugin_remote_blobs_inner(&repo, &oids, 1024, true, &cancel)
+        .unwrap();
+    assert_eq!(read, [(oids[0].clone(), small.to_vec())]);
     let _ = remove_repo(&dir);
 }
 

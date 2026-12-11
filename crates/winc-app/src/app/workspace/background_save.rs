@@ -128,6 +128,7 @@ impl App {
                 self.run_file_saved(id);
                 self.exclude_file_saved(id);
                 self.config_file_saved(id);
+                self.snippet_file_saved(id);
                 if let Some(path) = &path
                     && self
                         .editor
@@ -137,6 +138,7 @@ impl App {
                 {
                     self.rescan_tree_paths(std::slice::from_ref(path));
                 }
+                self.run_plugins_after_save(id);
                 self.request_redraw();
             }
             Err(e) => self.save_failed(id, &name, &e),

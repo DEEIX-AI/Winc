@@ -513,6 +513,9 @@ impl Theme {
     }
 }
 
+/// 参数末尾原样传给 cmd 的标记，不能由设置中的 UTF-8 命令生成。
+pub const RAW_CMD_TAIL: &[u8] = &[0xff];
+
 /// 主程序发给辅助进程的消息。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToHelper {

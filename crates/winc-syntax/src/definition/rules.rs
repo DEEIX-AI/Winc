@@ -155,7 +155,7 @@ pub struct Rule {
 fn expand(
     items: &[Item],
     def: &Def,
-    shared: &HashMap<String, Vec<Item>>,
+    shared: &HashMap<String, impl AsRef<[Item]>>,
     depth: usize,
     out: &mut Vec<RuleDef>,
 ) -> Result<(), String> {
@@ -174,7 +174,8 @@ fn expand(
                 let f = def
                     .fragments
                     .get(name)
-                    .or_else(|| shared.get(name))
+                    .map(Vec::as_slice)
+                    .or_else(|| shared.get(name).map(AsRef::as_ref))
                     .ok_or_else(|| format!("{at}: unknown fragment `@{name}`"))?;
                 expand(f, def, shared, depth + 1, out)?;
             }
@@ -370,7 +371,14 @@ pub struct Program {
 
 impl Program {
     /// 检查模式、关键字与角色定义并展开片段。
-    pub fn from_definition(def: &Def, shared: &HashMap<String, Vec<Item>>) -> Result<Self, String> {
+    ///
+    /// # Errors
+    ///
+    /// 规则、引用或展开后的数量不合法时返回位置和原因。
+    pub fn from_definition(
+        def: &Def,
+        shared: &HashMap<String, impl AsRef<[Item]>>,
+    ) -> Result<Self, String> {
         let at = format!("{}:1", def.file.display());
         if def.modes.is_empty() {
             return Err(format!("{at}: a language needs at least one mode"));

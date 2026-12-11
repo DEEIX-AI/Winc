@@ -141,6 +141,10 @@ impl App {
 
     /// 替换共享主题列表，清除指向旧列表的界面状态并更新当前配色。
     pub(crate) fn reload_themes(&mut self, themes: Arc<Themes>) {
+        self.apply_plugin_themes(themes);
+    }
+
+    pub(in crate::app) fn replace_themes(&mut self, themes: Arc<Themes>) {
         use crate::app::input::context_menu::MenuTarget;
 
         self.themes = themes;

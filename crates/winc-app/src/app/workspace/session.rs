@@ -712,7 +712,7 @@ impl App {
     /// 内存中的状态立即修改；文件由后台重新读出、在其上做同一个修改再写回（见
     /// [`State::update`]），不会盖掉别的 winc 进程刚写入的内容，写完后内存中的状态换成文件里
     /// 的（[`App::state_stored`]）。测试和测量时没有状态文件，只改内存；没有事件循环时当场写。
-    pub(in crate::app) fn update_state(
+    pub(crate) fn update_state(
         &mut self,
         change: impl FnOnce(&mut State) + Clone + Send + 'static,
     ) {
@@ -774,7 +774,11 @@ impl App {
             .is_some_and(|path| state.recent_alias(path) != self.state.recent_alias(path));
         let recent_changed = alias_changed || state.recent_display_changed(&self.state);
         let system_changed = system_recents_changed(&self.state, &state);
+        let plugins_changed = self.plugins_enabled() && self.state.plugin_approvals_changed(&state);
         self.state = state;
+        if plugins_changed {
+            self.refresh_plugins();
+        }
         if system_changed {
             self.sync_system_recents();
         }
@@ -894,6 +898,7 @@ impl App {
                     Module::Terminal => Setting::TerminalModule,
                     Module::Remote => Setting::RemoteModule,
                     Module::Lsp => Setting::LspModule,
+                    Module::Plugins => Setting::PluginsModule,
                 });
             }
             StartAction::Recent(index) => {

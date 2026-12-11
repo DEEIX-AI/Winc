@@ -744,6 +744,8 @@ pub(crate) struct Tracked<'a> {
     pub inlays: &'a mut Inlays,
     /// 运行命令得到的诊断，随修改移动。没有时为 `None`。
     pub run: &'a mut Option<Box<crate::document::diagnostics::RunDiagnostics>>,
+    /// 活动片段使用的修改记录。
+    pub snippet: &'a mut Option<Vec<crate::snippet::Edit>>,
 }
 
 impl Drop for Tracked<'_> {
@@ -782,6 +784,13 @@ impl EditBuffer for Tracked<'_> {
         self.inlays.edit(start, removed, inserted);
         if let Some(run) = self.run {
             run.edit(self.text.rope(), start, removed, inserted);
+        }
+        if let Some(edits) = self.snippet {
+            edits.push(crate::snippet::Edit {
+                start,
+                removed,
+                inserted: inserted.chars().count(),
+            });
         }
         let before = self.text.line_count();
         // 书签和显示整行的行需要修改所在的行范围，该范围必须在修改之前计算。
@@ -852,6 +861,7 @@ impl EditBuffer for Tracked<'_> {
         if self.lsp.is_none()
             && self.inlays.is_empty()
             && self.run.is_none()
+            && self.snippet.is_none()
             && self.folds.is_empty()
             && self.folds.wrap.is_none()
             && !marked

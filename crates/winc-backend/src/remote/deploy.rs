@@ -226,7 +226,6 @@ impl Deploy {
         // 与引导脚本相同的检查。
         self.command()?;
         let script = self.windows_script();
-        let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
         let mut command = ssh(target, options);
         command
             .args(["powershell", "-NoLogo", "-NoProfile", "-NonInteractive"])
@@ -237,7 +236,7 @@ impl Deploy {
                 "Bypass",
                 "-EncodedCommand",
             ])
-            .arg(base64(&utf16));
+            .arg(encode_powershell(&script));
         Ok(command)
     }
 
@@ -311,6 +310,12 @@ $r=[Diagnostics.Process]::Start($s)
 $r.WaitForExit()
 exit $r.ExitCode
 "#;
+
+/// 返回 PowerShell 接受的 UTF-16LE 命令编码。
+pub fn encode_powershell(script: &str) -> String {
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    base64(&bytes)
+}
 
 /// 返回 `bytes` 的 Base64 编码（标准字母表，补齐 `=`），PowerShell 的 `-EncodedCommand` 用。
 fn base64(bytes: &[u8]) -> String {
@@ -554,7 +559,7 @@ impl Connection {
                 let step = follow(line, &mut input, &mut sending, deploy, &report)?;
                 // 脚本报告的是 Windows 的系统名；登录 shell 由调用方给出。
                 Ok(match step {
-                    Step::Ready(_) => Step::Ready(Host::Windows(shell)),
+                    Step::Ready(_, arch) => Step::Ready(Host::Windows(shell), arch),
                     other => other,
                 })
             }),
@@ -563,8 +568,8 @@ impl Connection {
             return Err(ConnectError::Aborted);
         };
         let mut child = child;
-        let host = match step {
-            Ok(Step::Ready(host)) => host,
+        let (host, arch) = match step {
+            Ok(Step::Ready(host, arch)) => (host, arch),
             Ok(Step::Unsupported(system)) => {
                 abandon(&mut child);
                 return Err(ConnectError::Unsupported(system));
@@ -590,6 +595,7 @@ impl Connection {
         // 引导阶段已读入缓冲区的内容属于服务进程的应答，连同缓冲区一起交出。
         let mut connection = Self::attach(input, output, Some(child));
         connection.host = host;
+        connection.arch = arch;
         {
             let mut state = abort.0.lock().unwrap_or_else(PoisonError::into_inner);
             if state.aborted {
@@ -624,8 +630,8 @@ pub enum Stage {
 
 /// 引导阶段的结果。
 enum Step {
-    /// 服务进程即将启动；内容是主机的系统和登录 shell。
-    Ready(Host),
+    /// 服务进程即将启动。内容是主机的系统和登录 shell，以及处理器架构（见 [`arch_name`]）。
+    Ready(Host, Option<&'static str>),
     /// 远端的系统没有对应的服务进程。
     Unsupported(String),
     /// 登录 shell 是 cmd 或 PowerShell 的 Windows 主机：要改用 [`Deploy::windows_ssh_command`]。
@@ -672,15 +678,20 @@ fn follow(
     deploy: &Deploy,
     report: &dyn Fn(Stage),
 ) -> io::Result<Step> {
-    let mut host = Host::Unix;
+    let (mut host, mut arch) = (Host::Unix, None);
     loop {
         let Some(text) = line.as_deref() else {
             return Ok(Step::Ended);
         };
         if let Some(system) = text.strip_prefix("host ") {
-            if system.starts_with("Windows-") {
-                host = Host::Windows(Shell::Posix);
-            }
+            let (name, machine) = system.split_once('-').unzip();
+            host = match name {
+                Some("Darwin") => Host::Macos,
+                Some("Linux") => Host::Linux,
+                Some("Windows") => Host::Windows(Shell::Posix),
+                _ => Host::Unix,
+            };
+            arch = machine.and_then(arch_name);
         } else if let Some(system) = text.strip_prefix("need ") {
             // 脚本只会要求它在参数中找到的系统。
             let Some(program) = deploy.programs.iter().find(|p| p.system == system) else {
@@ -697,13 +708,23 @@ fn follow(
             let _ = output.write_all(&content).and_then(|()| output.flush());
         } else if text == "ready" {
             report(Stage::Starting);
-            return Ok(Step::Ready(host));
+            return Ok(Step::Ready(host, arch));
         } else if let Some(system) = text.strip_prefix("unsupported ") {
             return Ok(Step::Unsupported(system.to_owned()));
         } else {
             return Ok(Step::Ended);
         }
         line = read_line(input)?;
+    }
+}
+
+/// 把 `uname -m` 或 Windows 脚本报告的架构名换成 `std::env::consts::ARCH` 的写法，只认
+/// `x86_64` 与 `aarch64` 两种。
+fn arch_name(machine: &str) -> Option<&'static str> {
+    match machine {
+        "x86_64" | "amd64" => Some("x86_64"),
+        "aarch64" | "arm64" => Some("aarch64"),
+        _ => None,
     }
 }
 
@@ -929,11 +950,16 @@ mod tests {
         assert!(matches!(step, Step::Windows(Shell::PowerShell)));
         // POSIX shell：原样输出一行，接着是脚本的输出；脚本先经标准输入送出。
         let (step, sent) = run(b"winc:os=%OS% winc:ps\nwinc:host Linux-x86_64\nwinc:ready\n");
-        assert!(matches!(step, Step::Ready(Host::Unix)));
+        assert!(matches!(step, Step::Ready(Host::Linux, Some("x86_64"))));
         assert_eq!(sent, [SCRIPT.as_bytes(), b"\n"].concat());
+        let (step, _) = run(b"winc:os=%OS% winc:ps\nwinc:host Darwin-arm64\nwinc:ready\n");
+        assert!(matches!(step, Step::Ready(Host::Macos, Some("aarch64"))));
         // Git Bash 等：脚本把系统名归为 Windows，登录 shell 是 POSIX shell。
         let (step, _) = run(b"winc:os=%OS% winc:ps\nwinc:host Windows-x86_64\nwinc:ready\n");
-        assert!(matches!(step, Step::Ready(Host::Windows(Shell::Posix))));
+        assert!(matches!(
+            step,
+            Step::Ready(Host::Windows(Shell::Posix), Some("x86_64"))
+        ));
     }
 
     #[test]
@@ -1015,10 +1041,10 @@ mod tests {
             let step = bootstrap(&mut &*script, &mut sent, &deploy, &|_| {}).unwrap();
             (step, sent.split_off(SCRIPT.len() + 1))
         };
-        assert!(matches!(run(b"winc:ready\n"), (Step::Ready(_), sent) if sent.is_empty()));
+        assert!(matches!(run(b"winc:ready\n"), (Step::Ready(..), sent) if sent.is_empty()));
         assert!(matches!(
             run(b"winc:need Linux-x86_64\nwinc:ready\n"),
-            (Step::Ready(_), sent) if sent == [0; 7]
+            (Step::Ready(..), sent) if sent == [0; 7]
         ));
         assert!(matches!(
             run(b"winc:need Linux-x86_64\nwinc:failed\n"),

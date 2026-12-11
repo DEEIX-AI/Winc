@@ -274,7 +274,7 @@ fn row_texts(hit: &Hit) -> (Cow<'_, str>, &str, Cow<'_, str>) {
             Some((dir, name)) => (name.into(), "", dir.into()),
             None => (path.as_str().into(), "", "".into()),
         },
-        Hit::Entry(name, ..) => (name.as_str().into(), "", "".into()),
+        Hit::Entry(name, ..) | Hit::SnippetChoice(name) => (name.as_str().into(), "", "".into()),
         Hit::Heading(level, text, _) => (text.as_str().into(), "", format!("H{level}").into()),
         Hit::LanguageServer(row) => (
             row.label.as_str().into(),

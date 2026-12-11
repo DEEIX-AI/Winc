@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::time::Instant;
 
-use winc_lsp::{CompletionItem, Markup, Request};
+use winc_lsp::{CompletionItem, Markup, MarkupKind, Request};
 
 use super::super::hover::{HoverLine, TipLayout, markup_lines, push_code_lines};
 use super::*;
@@ -16,11 +16,20 @@ use super::*;
 /// 与补全查询的防抖时间相同：连续按方向键经过的候选不发出请求，停下后很快显示说明。
 const DEBOUNCE: Duration = Duration::from_millis(120);
 
+/// 说明卡片正在跟踪的候选来源。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Watched {
+    /// 语言服务器候选：列表序号与候选下标。
+    Lsp(u64, usize),
+    /// 插件代码片段：片段列表代次与条目下标。
+    Snippet(u64, usize),
+}
+
 /// 说明卡片的内容及获取状态。
 #[derive(Default)]
 pub(super) struct DocState {
-    /// 选中候选所属列表的序号及其在完整列表中的下标；列表关闭时为 `None`。
-    watched: Option<(u64, usize)>,
+    /// 选中候选的来源标识，列表关闭时为 `None`。
+    watched: Option<Watched>,
     /// 请求获取选中候选说明的时间；无需获取时为 `None`。
     due: Option<Instant>,
     /// 卡片显示的说明行，为空时不显示卡片。
@@ -37,14 +46,21 @@ impl App {
             self.cancel_lsp(Lane::CompletionDoc);
             let doc = &mut self.lsp.completion.doc;
             (doc.watched, doc.due) = (selected, None);
-            let Some((_, index)) = selected else {
-                doc.lines.clear();
-                return None;
-            };
-            if self.completion_needs_resolve(index) {
-                self.lsp.completion.doc.due = Some(now + DEBOUNCE);
-            } else {
-                self.show_completion_doc(index);
+            match selected {
+                None => {
+                    doc.lines.clear();
+                    return None;
+                }
+                Some(Watched::Lsp(_, index)) => {
+                    if self.completion_needs_resolve(index) {
+                        self.lsp.completion.doc.due = Some(now + DEBOUNCE);
+                    } else {
+                        self.show_completion_doc(index);
+                    }
+                }
+                Some(Watched::Snippet(_, slot)) => {
+                    self.show_snippet_completion_doc(slot);
+                }
             }
         }
         let due = self.lsp.completion.doc.due?;
@@ -52,7 +68,9 @@ impl App {
             return Some(due);
         }
         self.lsp.completion.doc.due = None;
-        let (serial, index) = self.lsp.completion.doc.watched?;
+        let Some(Watched::Lsp(serial, index)) = self.lsp.completion.doc.watched else {
+            return None;
+        };
         let list = self.lsp.completion.list.as_ref()?;
         let (key, from) = list.sources.get(index)?.clone();
         // 只取说明，范围按服务器自己的编码发回；无法换算时同样请求，说明不依赖范围。
@@ -99,7 +117,7 @@ impl App {
                 *old = row.clone();
             }
         }
-        if self.lsp.completion.doc.watched == Some((serial, index)) {
+        if self.lsp.completion.doc.watched == Some(Watched::Lsp(serial, index)) {
             self.show_completion_doc(index);
         }
     }
@@ -128,8 +146,8 @@ impl App {
         doc.lines.clear();
     }
 
-    /// 返回补全列表中选中候选所属列表的序号及其在完整列表中的下标。
-    fn completion_selection(&self) -> Option<(u64, usize)> {
+    /// 返回补全列表中选中候选的来源标识。
+    fn completion_selection(&self) -> Option<Watched> {
         let suggest = &self.preview.markdown.suggest;
         if !matches!(suggest.at, Some((_, _, Kind::LanguageServer))) {
             return None;
@@ -137,7 +155,12 @@ impl App {
         let Some(Hit::LanguageServer(row)) = suggest.hits.get(suggest.selected) else {
             return None;
         };
-        Some((self.lsp.completion.list.as_ref()?.serial, row.index))
+        let list = self.lsp.completion.list.as_ref()?;
+        if let Some(slot) = row.index.checked_sub(list.items.len()) {
+            (slot < list.snippets.len()).then_some(Watched::Snippet(list.snippet_generation, slot))
+        } else {
+            (row.index < list.items.len()).then_some(Watched::Lsp(list.serial, row.index))
+        }
     }
 
     /// 是否需要向服务器获取第 `index` 项的说明：候选没有文档、尚未获取过，且服务器支持获取。
@@ -163,6 +186,45 @@ impl App {
         self.lsp.completion.doc.lines = lines;
         self.request_redraw();
     }
+
+    /// 以插件代码片段的说明和展开预览替换卡片内容。
+    fn show_snippet_completion_doc(&mut self, slot: usize) {
+        let Some(entry) = self
+            .lsp
+            .completion
+            .list
+            .as_ref()
+            .and_then(|list| list.snippets.get(slot))
+            .cloned()
+        else {
+            return;
+        };
+        let preview = self.preview_snippet(entry.body());
+        self.lsp.completion.doc.lines = snippet_doc_lines(&entry.description, &preview);
+        self.request_redraw();
+    }
+}
+
+/// 返回插件代码片段说明卡片的各行：先显示说明正文，再以分隔线隔出展开后的代码预览。
+fn snippet_doc_lines(description: &str, preview: &str) -> Vec<HoverLine> {
+    let mut lines = Vec::new();
+    let description = description.trim();
+    if !description.is_empty() {
+        lines.extend(markup_lines(&[Markup {
+            kind: MarkupKind::PlainText,
+            value: description.to_owned(),
+        }]));
+    }
+    if !preview.is_empty() {
+        if !lines.is_empty() {
+            lines.push(HoverLine::rule());
+        }
+        lines.extend(markup_lines(&[Markup {
+            kind: MarkupKind::Code(String::new()),
+            value: preview.to_owned(),
+        }]));
+    }
+    lines
 }
 
 /// 返回候选说明卡片的各行：签名 `detail` 作为代码行按当前文档的语言着色，`documentation` 按其

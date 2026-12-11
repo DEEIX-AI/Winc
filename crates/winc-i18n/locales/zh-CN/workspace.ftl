@@ -370,6 +370,7 @@ workspace-tip-commit-menu = 更多提交方式
 workspace-tip-git-log = Git 日志
 workspace-tip-git-refresh = 刷新
 workspace-tip-more-actions = 更多操作
+workspace-tip-more-buttons = 更多按钮
 workspace-tip-file-details = { $size } · 修改于 { $time }
 workspace-tip-missed-notices = 有未查看的提示
 workspace-tip-show-as-tree = 以树形显示
@@ -552,3 +553,7 @@ workspace-recent-clear-title = 清空最近列表？
 workspace-recent-clear-detail = 仅移除最近打开的记录，磁盘上的文件和目录不会更改。
 workspace-recent-more = 更多…
 workspace-recent-remote = { $name }（{ $host }）
+
+workspace-picker-snippets = { $count } 个代码片段
+workspace-picker-snippets-placeholder = 搜索代码片段
+workspace-picker-no-matching-snippets = 没有匹配的代码片段

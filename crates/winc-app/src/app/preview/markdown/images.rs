@@ -45,7 +45,10 @@ impl App {
         let path = path.to_path_buf();
         let remote = is_remote(url).then(|| url.to_owned());
         let embedded = self.preview.markdown.embedded.get(&path).cloned();
+        // 插件说明中的本地图片：读取前确认仍在插件目录之内且不经过符号链接。
+        let root = self.plugin_doc_root().filter(|_| remote.is_none());
         move || match (&remote, embedded) {
+            _ if let Some(root) = &root => crate::app::plugins::read_doc_image(root, &path),
             (_, Some(bytes)) if image::is_svg(&path) => std::str::from_utf8(&bytes)
                 .map_err(|e| e.to_string())
                 .and_then(|text| svg::load(text, None, Some(system_glyphs()))),

@@ -53,6 +53,21 @@ pub enum NoticeAction {
     ShowSetting(Setting),
     /// 「新建终端」：用于只对新终端生效的设置。
     NewTerminal,
+    /// 「安装方法」：在浏览器中打开插件为需要的程序给出的 `https://` 页面。
+    OpenUrl(String),
+    /// 「允许」：允许当前项目开启用户已关闭的插件，参数为记录决定的键。
+    AllowProjectPlugin(std::path::PathBuf),
+    /// 「允许」：授予开发中的插件新声明的权限。
+    GrantPluginPermissions(
+        Box<(
+            crate::app::plugins::PluginApproval,
+            Vec<winc_config::plugin::Permission>,
+        )>,
+    ),
+    /// 「查看输出」：在只读标签中打开该插件后台命令的输出记录，参数为插件标识。
+    PluginLog(String),
+    /// 「打开设置」：打开插件设置页并定位到该设置，参数为插件标识和设置的键。
+    ShowPluginSetting(Box<(String, String)>),
 }
 
 /// 提示的种类，决定提示条左侧的图标和颜色。
@@ -79,13 +94,16 @@ impl NoticeAction {
     pub fn label(&self) -> &'static str {
         match self {
             NoticeAction::EnableLsp(_) => t!("lsp-enable"),
-            NoticeAction::ShowOutput(_) | NoticeAction::GitOutput => {
+            NoticeAction::ShowOutput(_) | NoticeAction::GitOutput | NoticeAction::PluginLog(_) => {
                 t!("workspace-notice-show-output")
             }
-            NoticeAction::Install { .. } => t!("workspace-notice-install"),
+            NoticeAction::Install { .. } | NoticeAction::OpenUrl(_) => {
+                t!("workspace-notice-install")
+            }
             NoticeAction::FormatSettings
             | NoticeAction::VimKey(_)
-            | NoticeAction::ShowSetting(_) => {
+            | NoticeAction::ShowSetting(_)
+            | NoticeAction::ShowPluginSetting(_) => {
                 t!("workspace-notice-open-settings")
             }
             NoticeAction::Reconnect(_) => t!("workspace-notice-reconnect"),
@@ -98,6 +116,9 @@ impl NoticeAction {
             NoticeAction::OpenProject(_) => t!("workspace-notice-open-project"),
             NoticeAction::TrustGitRepository(_) => t!("workspace-notice-trust-repository"),
             NoticeAction::NewTerminal => t!("cmd-new-terminal"),
+            NoticeAction::GrantPluginPermissions(_) | NoticeAction::AllowProjectPlugin(_) => {
+                t!("settings-plugin-allow")
+            }
         }
     }
 }
@@ -243,6 +264,29 @@ impl App {
         });
     }
 
+    /// 显示提示，`detail` 是消息下方的次要文字，`action` 是提示条上的按钮。有按钮时显示时间为
+    /// [`NOTICE_ACTION_DURATION`]，否则为 [`NOTICE_DURATION`]。
+    pub(in crate::app) fn notify_optional(
+        &mut self,
+        kind: NoticeKind,
+        message: impl Into<String>,
+        detail: Option<String>,
+        action: Option<NoticeAction>,
+    ) {
+        let life = match action {
+            Some(_) => NOTICE_ACTION_DURATION,
+            None => NOTICE_DURATION,
+        };
+        self.post_notice(Posted {
+            key: None,
+            kind,
+            text: message.into(),
+            detail,
+            action,
+            life: Some(life),
+        });
+    }
+
     /// 显示来源为 `key`、带一个按钮的常驻提示：用于正在进行、不知道何时结束的事情。
     ///
     /// 该来源已有提示时原地替换文字和按钮；结束时由来源用 [`App::dismiss_notice`] 收起。
@@ -266,6 +310,14 @@ impl App {
     pub(in crate::app) fn dismiss_notice(&mut self, key: NoticeKey) {
         let clock = self.clock(POPUP_OUT);
         if self.notices.dismiss(key, clock) {
+            self.request_redraw();
+        }
+    }
+
+    /// 收起按钮为 `action` 的提示：按钮要做的事已经由别处做了，提示不再需要。
+    pub(in crate::app) fn dismiss_notices_with(&mut self, action: &NoticeAction) {
+        let clock = self.clock(POPUP_OUT);
+        if self.notices.dismiss_action(action, clock) {
             self.request_redraw();
         }
     }
@@ -318,7 +370,7 @@ impl App {
     }
 
     /// 执行提示上的按钮 `action` 对应的操作。
-    fn perform_notice_action(&mut self, action: NoticeAction) {
+    pub(in crate::app) fn perform_notice_action(&mut self, action: NoticeAction) {
         match action {
             NoticeAction::EnableLsp(key) => self.enable_lsp(key),
             NoticeAction::ShowOutput(text) => {
@@ -329,6 +381,15 @@ impl App {
                 self.ensure_caret_visible();
             }
             NoticeAction::Install { tools, dir } => self.show_install_guide(&tools, &dir),
+            NoticeAction::OpenUrl(url) => {
+                if let Err(e) = crate::system::open_url(&url) {
+                    let error = e.to_string();
+                    self.notify(
+                        NoticeKind::Error,
+                        t!("settings-link-open-failed", error = error),
+                    );
+                }
+            }
             NoticeAction::FormatSettings => {
                 self.open_settings();
                 self.settings_show_page(SettingsPage::Format);
@@ -349,6 +410,16 @@ impl App {
             NoticeAction::VimKey(c) => self.show_setting(Setting::VimKey(c)),
             NoticeAction::ShowSetting(setting) => self.show_setting(setting),
             NoticeAction::NewTerminal => self.new_terminal_tab(),
+            NoticeAction::AllowProjectPlugin(key) => self.allow_project_plugin(key),
+            NoticeAction::GrantPluginPermissions(grant) => {
+                let (approval, added) = *grant;
+                self.grant_plugin_permissions(approval, added);
+            }
+            NoticeAction::PluginLog(plugin) => self.show_plugin_log(&plugin),
+            NoticeAction::ShowPluginSetting(setting) => {
+                let (plugin, key) = *setting;
+                self.show_plugin_setting(&plugin, &key);
+            }
         }
         self.request_redraw();
     }

@@ -229,6 +229,22 @@ impl Notices {
         index.inspect(|&index| self.leave(index, clock)).is_some()
     }
 
+    /// 收起按钮为 `action` 的各条提示，`clock` 为淡出的时钟，返回是否有提示收起。
+    pub(in crate::app) fn dismiss_action(
+        &mut self,
+        action: &NoticeAction,
+        clock: Option<Clock>,
+    ) -> bool {
+        let mut changed = false;
+        while let Some(index) =
+            (self.cards.iter()).position(|card| card.live() && card.action.as_ref() == Some(action))
+        {
+            self.leave(index, clock);
+            changed = true;
+        }
+        changed
+    }
+
     /// 收起到期的提示，`clock` 为淡出的时钟；返回是否有提示收起。
     pub(in crate::app) fn expire(&mut self, now: Instant, clock: Option<Clock>) -> bool {
         let mut changed = false;

@@ -3,6 +3,9 @@
 mod colors;
 mod matcher;
 mod scanner;
+mod sources;
+
+pub use sources::{GrammarSources, ParsedFragments, ParsedLanguage};
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -18,10 +21,7 @@ use crate::{Highlighter, TokenKind};
 pub const MAX_DEFINITION_BYTES: usize = 64 * 1024;
 const MAX_LANGUAGES: usize = 64;
 /// limn 没有语法、用内嵌规则着色的内置语言：id 与规则。
-const BUILTIN: [(&str, &str); 2] = [
-    ("cangjie", include_str!("runtime/cangjie.syntax")),
-    ("d", include_str!("runtime/d.syntax")),
-];
+const BUILTIN: [(&str, &str); 1] = [("d", include_str!("runtime/d.syntax"))];
 
 /// 运行时语言的编译进度。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,14 +50,14 @@ enum Job {
 
 #[derive(Debug)]
 struct Entry {
-    definition: Def,
+    definition: Arc<Def>,
     job: Mutex<Job>,
 }
 
 #[derive(Default)]
 struct Data {
     entries: HashMap<String, Arc<Entry>>,
-    fragments: HashMap<String, Vec<Item>>,
+    fragments: HashMap<String, Arc<[Item]>>,
     grammars: Option<Arc<limn::Registry>>,
 }
 
@@ -70,8 +70,17 @@ struct Inner {
 }
 
 /// 一组可注册、替换和移除的语言。克隆的句柄共用同一组定义。
+/// 指向同一注册表的句柄相等。
 #[derive(Clone, Default)]
 pub struct LanguageRegistry(Arc<Inner>);
+
+impl PartialEq for LanguageRegistry {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for LanguageRegistry {}
 
 impl std::fmt::Debug for LanguageRegistry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -98,19 +107,8 @@ impl LanguageRegistry {
     ///
     /// 定义无法解析、没有有效的 id 或超过容量时，返回文件、行号和原因。
     pub fn register(&self, file: &Path, source: &str) -> Result<String, String> {
-        let definition = read_definition(file, source)?;
+        let definition = ParsedLanguage::parse(file, source)?.0;
         let id = definition.id.clone();
-        if id.is_empty()
-            || !id
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            || definition.limn.is_some()
-        {
-            return Err(format!(
-                "{}:1: expected a runtime language id and rules",
-                file.display()
-            ));
-        }
         let mut data = self.0.data.lock().unwrap_or_else(PoisonError::into_inner);
         if data.entries.len() >= MAX_LANGUAGES && !data.entries.contains_key(&id) {
             return Err(format!("{}:1: registry is full", file.display()));
@@ -138,16 +136,7 @@ impl LanguageRegistry {
     ///
     /// 文件无法解析、含有语言定义或超过容量时，返回文件、行号和原因。
     pub fn register_fragments(&self, file: &Path, source: &str) -> Result<(), String> {
-        let definition = read_definition(file, source)?;
-        if !definition.id.is_empty()
-            || definition.fragments.is_empty()
-            || !definition.modes.is_empty()
-        {
-            return Err(format!(
-                "{}:1: expected a file containing fragments",
-                file.display()
-            ));
-        }
+        let definition = sources::read_fragments(file, source)?;
         let mut data = self.0.data.lock().unwrap_or_else(PoisonError::into_inner);
         let new = definition
             .fragments
@@ -157,7 +146,12 @@ impl LanguageRegistry {
         if data.fragments.len() + new > MAX_LANGUAGES {
             return Err(format!("{}:1: too many shared fragments", file.display()));
         }
-        data.fragments.extend(definition.fragments);
+        data.fragments.extend(
+            definition
+                .fragments
+                .into_iter()
+                .map(|(name, rules)| (name, Arc::from(rules))),
+        );
         for entry in data.entries.values_mut() {
             let definition = entry.definition.clone();
             *entry.job.lock().unwrap_or_else(PoisonError::into_inner) = Job::Removed;
@@ -197,7 +191,9 @@ impl LanguageRegistry {
     /// 返回已注册语言的定义元数据。
     pub fn definition(&self, id: &str) -> Option<Def> {
         let data = self.0.data.lock().unwrap_or_else(PoisonError::into_inner);
-        data.entries.get(id).map(|entry| entry.definition.clone())
+        data.entries
+            .get(id)
+            .map(|entry| (*entry.definition).clone())
     }
 
     /// 建立文档缓存。首次请求分词时才编译所选语言。
@@ -342,7 +338,7 @@ impl Inner {
     fn compile(&self, entry: &Entry) -> Job {
         let (definitions, fragments) = {
             let data = self.data.lock().unwrap_or_else(PoisonError::into_inner);
-            let definitions = data
+            let definitions: HashMap<_, _> = data
                 .entries
                 .iter()
                 .map(|(id, entry)| (id.clone(), entry.definition.clone()))

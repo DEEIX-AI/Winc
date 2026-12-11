@@ -36,7 +36,7 @@ use windows_sys::Win32::System::Threading::{
     STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
-use winc_pty::protocol::Size;
+use winc_pty::protocol::{RAW_CMD_TAIL, Size};
 
 /// 进程号（Windows 上即进程 ID）。
 ///
@@ -718,9 +718,17 @@ fn wide(text: &str) -> Vec<u16> {
 /// 返回以 NUL 结尾的命令行：程序和各参数按 `CommandLineToArgvW` 的规则加引号后用空格连起来。
 fn command_line(command: &Command<'_>) -> Vec<u16> {
     let mut line = quote(&String::from_utf8_lossy(command.program));
-    for arg in command.args {
+    let (args, raw) = match command.args {
+        [args @ .., marker, script] if marker == RAW_CMD_TAIL => (args, Some(script)),
+        args => (args, None),
+    };
+    for arg in args {
         line.push(' ');
         line.push_str(&quote(&String::from_utf8_lossy(arg)));
+    }
+    if let Some(script) = raw {
+        line.push(' ');
+        line.push_str(&String::from_utf8_lossy(script));
     }
     wide(&line)
 }

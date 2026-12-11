@@ -320,7 +320,7 @@ fn draw_mask(frame: &mut Frame<'_>, x: f32, area: Rect, count: usize, color: Col
 /// 绘制浮动条中的一个输入框：选区、文本、输入法组字和光标。
 ///
 /// 文本比 `area` 宽时横向滚动，使光标始终可见。同时把本次绘制的几何信息写入 `field.view`，
-/// 供点击和拖选时使用。
+/// 供点击和拖选时使用。失去焦点时文字变淡并保留非活动选区。
 ///
 /// 有焦点时返回光标的矩形，供输入法候选框定位。
 pub(super) fn draw_bar_field(
@@ -330,6 +330,33 @@ pub(super) fn draw_bar_field(
     field: &mut TextField,
     placeholder: &str,
     focused: bool,
+) -> Option<Rect> {
+    draw_single_line_field(app, frame, area, field, placeholder, focused, true)
+}
+
+/// 绘制表单中的一个单行输入框：选区、文本、输入法组字和光标。
+///
+/// 复用单行输入框的测量、横向滚动、组字与光标逻辑，但失去焦点时不绘制选区，且已有取值
+/// 保持正文文字颜色，仅空输入框以淡色显示占位文字。
+pub(super) fn draw_form_field(
+    app: &App,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    field: &mut TextField,
+    placeholder: &str,
+    focused: bool,
+) -> Option<Rect> {
+    draw_single_line_field(app, frame, area, field, placeholder, focused, false)
+}
+
+fn draw_single_line_field(
+    app: &App,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    field: &mut TextField,
+    placeholder: &str,
+    focused: bool,
+    dim_unfocused: bool,
 ) -> Option<Rect> {
     let p = &*app.palette;
     let font = Font::ui(app.fonts.ui);
@@ -422,7 +449,7 @@ pub(super) fn draw_bar_field(
 
     let (from, to) = field.selection();
 
-    if from != to {
+    if from != to && (focused || dim_unfocused) {
         let (x0, x1) = (origin + field.view.x_of(from), origin + field.view.x_of(to));
         let rect = Rect::new(x0, area.y + (area.h - 20.0) / 2.0, x1 - x0, 20.0);
         let color = if focused {
@@ -434,7 +461,11 @@ pub(super) fn draw_bar_field(
     }
 
     // 输入法组字中的文本插在光标处，绘制在光标前后两段文本之间。
-    let color = if focused { p.text } else { p.text_muted };
+    let color = if focused || !dim_unfocused {
+        p.text
+    } else {
+        p.text_muted
+    };
     let (before, after) = text.split_at(field.caret());
     let mut x = if masked {
         draw_mask(frame, origin, area, count(before), color)

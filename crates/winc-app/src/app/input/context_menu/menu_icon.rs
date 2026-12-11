@@ -22,6 +22,10 @@ pub(crate) enum MenuIcon {
     /// 目录菜单中的文件、语言菜单中的语言：文件类型的记号和它在深色、浅色配色下的颜色（同
     /// 文件树）。
     File(icons::FileGlyph, [u32; 2]),
+    /// 插件菜单项声明的内置图标。
+    Plugin(icons::LineIcon),
+    /// 插件工具栏「更多」菜单第几项所指按钮的图标。
+    PluginButton(usize),
     /// 描边图标：图标集里的一个图标。
     Stroke(icons::Icon),
     /// 写作命令的图形：与斜杠命令列表里的一样。
@@ -36,6 +40,8 @@ impl MenuIcon {
             MenuIcon::Folder
             | MenuIcon::Folders
             | MenuIcon::Server
+            | MenuIcon::Plugin(_)
+            | MenuIcon::PluginButton(_)
             | MenuIcon::Stroke(..)
             | MenuIcon::Writing(..) => MENU_ICON,
         }
@@ -64,11 +70,15 @@ impl App {
             }
             MenuCommand::UseLanguage(_) | MenuCommand::UsePlainText => {
                 let language = match command {
-                    MenuCommand::UseLanguage(i) => winc_syntax::languages().get(i).copied()?,
+                    MenuCommand::UseLanguage(i) => self.editor.languages().get(i).copied()?,
                     _ => winc_syntax::detect(""),
                 };
                 let (glyph, colors) = crate::theme::language_kind(language);
                 Some(MenuIcon::File(glyph, colors))
+            }
+            MenuCommand::PluginContribution(i) => self.plugin_menu_icon(i).map(MenuIcon::Plugin),
+            MenuCommand::PluginButton(i) => {
+                (self.plugin_button_has_icon(i)).then_some(MenuIcon::PluginButton(i))
             }
             // 块把手菜单里的各项：复制、剪切、粘贴、删除、插入块与转换的目标。
             MenuCommand::MarkdownBlock(op) => op.icon(),
@@ -114,6 +124,12 @@ impl App {
         let monochrome = tint.unwrap_or(self.palette.text_muted);
         match icon {
             MenuIcon::Server => icons::server(frame, (x + w / 2.0, y + h / 2.0), monochrome, clip),
+            MenuIcon::Plugin(icon) => {
+                icons::menu(frame, icon, (x + w / 2.0, y + h / 2.0), monochrome, clip)
+            }
+            MenuIcon::PluginButton(index) => {
+                self.draw_plugin_button_icon(frame, index, Rect::new(x, y, w, h), clip);
+            }
             MenuIcon::Folder => icons::folder(frame, (x, y), false, self.palette.folder, clip),
             MenuIcon::Folders => icons::folders(frame, (x, y), self.palette.folder, clip),
             MenuIcon::File(glyph, [dark, light]) => {

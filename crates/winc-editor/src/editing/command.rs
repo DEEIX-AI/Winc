@@ -326,6 +326,7 @@ impl Document {
                     lsp: &mut self.lsp,
                     inlays: &mut self.inlays,
                     run: &mut self.run,
+                    snippet: &mut self.snippet_edits,
                 };
                 let result = if undo {
                     self.history.undo(&mut text)

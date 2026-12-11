@@ -560,6 +560,7 @@ impl App {
             self.terminal_window_focused();
             // 其他 winc 窗口可能修改了最近列表，重新读取后开始页和项目菜单显示最新内容。
             self.reload_state();
+            self.refresh_plugin_secrets();
         } else {
             self.cancel_chord();
             // 离开窗口时关掉窗口内画出来的菜单：回来时它已经不对应当前看到的位置。
@@ -719,6 +720,16 @@ impl App {
             UserEvent::QuitRequested => self.ask_quit(),
             UserEvent::SaveChoice(choice) => self.answer_save_prompt(choice),
             UserEvent::Overwrite(id, choice) => self.answer_overwrite(id, choice),
+            UserEvent::PluginCommandOverwrite(id, choice) => {
+                self.answer_plugin_command_overwrite(id, choice);
+            }
+            UserEvent::PluginCommandConfirmed(run) => self.answer_plugin_command_confirm(run),
+            UserEvent::PluginNearest(done) => {
+                self.receive_plugin_nearest(*done);
+            }
+            UserEvent::PluginRequires(done) => {
+                self.receive_plugin_requires(*done);
+            }
             UserEvent::FolderItem(path) => self.open_path(&path),
             // 提示框对应的窗口可能已经关闭：找不到目标窗口时不打开。
             UserEvent::FocusFolder(path) => _ = self.focus_window_with(&path),
@@ -733,7 +744,33 @@ impl App {
             | UserEvent::UpdateState(_)
             | UserEvent::SystemThemeChanged(_)
             | UserEvent::WindowControlsChanged(_)
-            | UserEvent::ThemesLoaded(..) => {}
+            | UserEvent::ThemesLoaded(..)
+            | UserEvent::PluginsLoaded(..)
+            | UserEvent::RefreshPlugins => {}
+            UserEvent::PluginRootEntries(entries) => self.receive_plugin_root(*entries),
+            UserEvent::PluginLargeSelection(selection) => {
+                self.receive_large_plugin_selection(selection)
+            }
+            UserEvent::PluginIcons(icons) => self.receive_plugin_icons(icons),
+            UserEvent::PluginCommandFinished(done) => self.finish_background_plugin_command(*done),
+            UserEvent::PluginCommandOutput => self.drain_plugin_output(),
+            UserEvent::PluginSecrets(done) => self.receive_plugin_secrets(*done),
+            UserEvent::ProjectPlugins(project) => self.project_plugins_loaded(*project),
+            UserEvent::SnippetFiles(files) => self.snippet_files_loaded(*files),
+            UserEvent::PluginSyntaxChanged => self.plugin_syntax_changed(),
+            UserEvent::PluginApproved(approval) => self.approve_plugin(*approval),
+            UserEvent::PluginPrepared(prepared) => self.plugin_found(*prepared),
+            UserEvent::PluginReplace(prepared) => self.install_plugin(*prepared),
+            UserEvent::PluginRemove(folder) => self.remove_plugin(folder),
+            UserEvent::PluginOperation(result) => self.plugin_operation(*result),
+            UserEvent::PluginGitFinished(id, outcome) => self.plugin_git_finished(id, *outcome),
+            UserEvent::PluginUpdatesChecked(report) => self.plugin_updates_checked(*report),
+            UserEvent::PluginUpdateNext => self.next_plugin_update(),
+            UserEvent::PluginDoc(event) => self.plugin_doc_event(*event),
+            UserEvent::CommunityPluginsAllowed => self.allow_community_plugins(),
+            UserEvent::CommunityPluginsLoaded(id, outcome) => {
+                self.community_plugins_loaded(id, *outcome);
+            }
             UserEvent::Move(paths, dir, never_ask) => self.confirm_move(&paths, &dir, never_ask),
             UserEvent::OpenFolderIn(path, new_window, never_ask) => {
                 self.open_folder_in(&path, new_window, never_ask);
@@ -841,6 +878,7 @@ impl App {
         }
         self.track_navigation();
         self.check_lsp_rename();
+        self.discover_tick();
 
         if self.status.until.is_some_and(|t| now >= t) {
             self.status.message = None;
@@ -1014,6 +1052,7 @@ impl App {
         earliest(&mut wake, self.blame_tick(now));
 
         earliest(&mut wake, self.auto_fetch_tick(now));
+        earliest(&mut wake, self.plugin_update_tick(now));
 
         // 停止绘制后处理空闲的呈现缓冲（每块与窗口大小相同）：
         // 标记为可清除或释放，无需等到下一次绘制。

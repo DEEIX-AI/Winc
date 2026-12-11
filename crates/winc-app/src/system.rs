@@ -431,6 +431,17 @@ fn spawn(command: &mut Command) -> io::Result<()> {
     Ok(())
 }
 
+/// 公历日期是 1970-01-01 之后第几天（Howard Hinnant 的算法）。
+pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
 /// 返回当前本地时间：年、月、日、时、分、秒。
 pub fn local_time() -> (i32, i32, i32, i32, i32, i32) {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);

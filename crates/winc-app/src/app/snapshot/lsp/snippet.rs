@@ -1,0 +1,136 @@
+use super::interactive::{attach, text};
+use super::*;
+use winc_editor::Command;
+use winit::keyboard::{Key, NamedKey};
+
+fn fixture(name: &str, item: &str, resolved: Option<&str>) -> (App, PathBuf, PathBuf) {
+    let (app, dir, key, trace) = server_app(name, false);
+    let mut script = String::new();
+    for line in SERVER.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("reply '{\"isIncomplete\":false,\"items\":[{\"label\":\"mainland\"")
+        {
+            script.push_str(&format!("            reply '[{item}]'\n"));
+        } else if let Some(resolved) = resolved
+            && trimmed.starts_with("reply '{\"label\":\"mainland\",\"documentation\":")
+        {
+            script.push_str(&format!("            reply '{resolved}'\n"));
+        } else {
+            script.push_str(line);
+            script.push('\n');
+        }
+    }
+    winc_backend::testing::write_script(&key.program, &script);
+    (attach(app, key), dir, trace)
+}
+
+fn accept(app: &mut App) {
+    app.show_lsp_completion();
+    wait_for(app, |app| app.preview.markdown.suggest.hits.len() == 1);
+    paint(app);
+    assert!(app.suggest_key(&Key::Named(NamedKey::Tab)));
+}
+
+#[test]
+fn snippet_lsp_text_edit_and_import_share_an_undo_step() {
+    let item = r#"{"label":"mainland","insertTextFormat":2,
+        "textEdit":{"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":9}},
+                    "newText":"mainland(${1:route})$0"},
+        "additionalTextEdits":[{"range":{"start":{"line":0,"character":0},
+                                        "end":{"line":0,"character":0}},"newText":"// imported\n"}]}"#
+        .lines().map(str::trim).collect::<String>();
+    let (mut app, dir, _) = fixture("lsp-snippet-edit", &item, None);
+    let before = text(&app);
+    accept(&mut app);
+    assert!(text(&app).starts_with("// imported\nfn mainland(route) {"));
+    let doc = app.editor.active().unwrap();
+    assert_eq!(
+        doc.text_range(doc.selection.from(), doc.selection.to())
+            .as_deref(),
+        Some("route")
+    );
+    assert!(app.snippet.is_some());
+    app.run(Command::Undo);
+    app.relayout();
+    assert_eq!(text(&app), before);
+    assert!(app.snippet.is_none());
+    finish_server_fixture(app, dir);
+}
+
+#[test]
+fn snippet_lsp_resolve_fills_insert_replace_and_additional_edits() {
+    let item = r#"{"label":"mainland","insertTextFormat":2,"data":9}"#;
+    let resolved = r#"{"label":"mainland","textEdit":{
+        "insert":{"start":{"line":0,"character":3},"end":{"line":0,"character":7}},
+        "replace":{"start":{"line":0,"character":3},"end":{"line":0,"character":9}},
+        "newText":"mainland(${1:arg})"},
+        "additionalTextEdits":[{"range":{"start":{"line":0,"character":0},
+                                        "end":{"line":0,"character":0}},"newText":"// imported\n"}]}"#
+        .lines().map(str::trim).collect::<String>();
+    let (mut app, dir, trace) = fixture("lsp-snippet-resolve", item, Some(&resolved));
+    accept(&mut app);
+    wait_for(&mut app, |app| {
+        text(app).starts_with("// imported\nfn mainland(arg)()")
+    });
+    assert!(app.snippet.is_some());
+    assert!(
+        methods(&trace)
+            .iter()
+            .any(|method| method == "completionItem/resolve")
+    );
+    finish_server_fixture(app, dir);
+}
+
+#[test]
+fn snippet_lsp_inserts_before_resolve_and_adds_late_imports() {
+    let resolved = r#"{"label":"mainland","additionalTextEdits":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"newText":"// imported\n"}]}"#;
+    // 单个制表位时应答到达前继续输入；镜像制表位时应答不改变各光标选中的文字。
+    for (name, snippet, typed, expected) in [
+        ("typed", "mainland(${1:a})", true, "fn mainland(x)"),
+        ("mirror", "mainland(${1:a}, $1)", false, "fn mainland(a, a)"),
+    ] {
+        let item = format!(
+            r#"{{"label":"mainland","insertTextFormat":2,"insertText":"{snippet}","data":9}}"#
+        );
+        let (mut app, dir, _) = fixture(&format!("lsp-snippet-{name}"), &item, Some(resolved));
+        accept(&mut app);
+        assert!(text(&app).starts_with("fn mainland("), "{name}");
+        if typed {
+            app.run(Command::Insert("x".into()));
+        }
+        wait_for(&mut app, |app| text(app).starts_with("// imported\n"));
+        assert!(text(&app).contains(expected), "{name}: {}", text(&app));
+        let doc = app.editor.active().unwrap();
+        assert_eq!(doc.extra_selections().len(), usize::from(!typed), "{name}");
+        assert!(app.snippet.is_some(), "{name}");
+        finish_server_fixture(app, dir);
+    }
+}
+
+#[test]
+fn snippet_lsp_format_one_keeps_literal_dollar_text() {
+    let item = r#"{"label":"mainland","insertTextFormat":1,"insertText":"mainland($1)",
+        "additionalTextEdits":[{"range":{"start":{"line":0,"character":0},
+                                        "end":{"line":0,"character":0}},"newText":"// imported\n"}]}"#
+        .lines().map(str::trim).collect::<String>();
+    let (mut app, dir, _) = fixture("lsp-snippet-format-one", &item, None);
+    accept(&mut app);
+    assert!(text(&app).starts_with("// imported\nfn mainland($1)()"));
+    assert!(app.snippet.is_none());
+    finish_server_fixture(app, dir);
+}
+
+#[test]
+fn snippet_lsp_insert_text_with_final_stop_leaves_no_session() {
+    let item = r#"{"label":"mainland","insertTextFormat":2,"insertText":"mainland$0"}"#;
+    let (mut app, dir, _) = fixture(
+        "lsp-snippet-insert-text",
+        item,
+        Some(r#"{"label":"mainland"}"#),
+    );
+    accept(&mut app);
+    wait_for(&mut app, |app| text(app).starts_with("fn mainland()"));
+    assert!(app.snippet.is_none());
+    assert_eq!(app.editor.active().unwrap().selection.head, 11);
+    finish_server_fixture(app, dir);
+}

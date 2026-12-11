@@ -100,6 +100,9 @@ impl App {
         if self.popup().is_some() {
             return ScrollTarget::Popup;
         }
+        if self.overlays.plugin_input.is_some() {
+            return ScrollTarget::Dialog;
+        }
         if self.overlays.form_dialog.is_some() {
             return if self.picker_chooses_form_base() {
                 if l.picker.contains(x, y) {
@@ -260,7 +263,13 @@ impl App {
                 self.popup_wheel(dy);
                 self.pointer.mouse = mouse;
             }
-            ScrollTarget::Dialog => self.rebase_wheel(dy),
+            ScrollTarget::Dialog => {
+                if self.overlays.plugin_input.is_some() {
+                    self.wheel_plugin_input(dy);
+                } else {
+                    self.rebase_wheel(dy);
+                }
+            }
             ScrollTarget::Settings => self.settings_scroll_by(dy),
             ScrollTarget::SettingsNav => self.settings_nav_scroll_by(dy),
             ScrollTarget::TerminalFind(on_field) => {

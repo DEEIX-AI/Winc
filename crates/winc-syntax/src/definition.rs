@@ -2,6 +2,7 @@
 //!
 //! 顶格的行是指令，缩进的行属于上一条 `mode`、`fragment` 或 `keywords`。
 
+use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -12,7 +13,7 @@ pub use rules::{
 };
 
 /// 定义中的一条规则。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuleDef {
     /// 正则。
     pub regex: String,
@@ -25,7 +26,7 @@ pub struct RuleDef {
 }
 
 /// 模式中的一项：规则，或展开的片段。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
     /// 一条规则。
     Rule(RuleDef),
@@ -34,7 +35,7 @@ pub enum Item {
 }
 
 /// 一个模式。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModeDef {
     /// 名字。
     pub name: String,
@@ -47,7 +48,7 @@ pub struct ModeDef {
 }
 
 /// 一条角色推断规则。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoleDef {
     /// 适用的类别。
     pub from: String,
@@ -72,7 +73,7 @@ impl RoleDef {
 }
 
 /// 编辑用的元数据（不影响着色）。
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Editing {
     /// 名字中除字母、数字、`_` 之外的字符。
     pub name_chars: String,
@@ -97,7 +98,7 @@ pub struct Editing {
 }
 
 /// 一种语言的定义。
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Def {
     /// 定义文件。
     pub file: PathBuf,
@@ -205,7 +206,7 @@ pub fn parse(path: &Path) -> Result<Def, String> {
 
 /// 读取定义文本，`path` 只用于报错与记录出处。
 pub fn parse_text(path: &Path, text: &str) -> Result<Def, String> {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let name = path.display();
     let mut def = Def {
         file: path.to_owned(),
         ..Def::default()
@@ -387,23 +388,63 @@ fn role(w: &[String], at: &str) -> Result<RoleDef, String> {
 /// 处理 `extends`：先取父语言的全部内容，再加上本语言的。
 ///
 /// 同名模式中本语言的规则排在父语言之前。关键字组与角色规则追加，片段可以覆盖。
-pub fn resolve(def: &Def, all: &HashMap<String, Def>) -> Result<Def, String> {
-    resolve_at(def, all, 0)
+///
+/// # Errors
+///
+/// 父语言缺失、继承成环或超过深度上限时返回位置和原因。
+pub fn resolve(def: &Def, all: &HashMap<String, impl Borrow<Def>>) -> Result<Def, String> {
+    resolve_at(def, all, &mut Vec::new(), true)
 }
 
-fn resolve_at(def: &Def, all: &HashMap<String, Def>, depth: usize) -> Result<Def, String> {
+pub(crate) fn resolve_metadata(
+    def: &Def,
+    all: &HashMap<String, impl Borrow<Def>>,
+) -> Result<Def, String> {
+    resolve_at(def, all, &mut Vec::new(), false)
+}
+
+fn resolve_at<'a>(
+    def: &'a Def,
+    all: &'a HashMap<String, impl Borrow<Def>>,
+    ancestors: &mut Vec<&'a str>,
+    rules: bool,
+) -> Result<Def, String> {
     let Some(parent) = &def.extends else {
-        return Ok(def.clone());
+        return Ok(if rules {
+            def.clone()
+        } else {
+            Def {
+                file: def.file.clone(),
+                id: def.id.clone(),
+                name: def.name.clone(),
+                extensions: def.extensions.clone(),
+                files: def.files.clone(),
+                prefixes: def.prefixes.clone(),
+                interpreters: def.interpreters.clone(),
+                line_comments: def.line_comments.clone(),
+                block_comments: def.block_comments.clone(),
+                nested_comments: def.nested_comments,
+                ignore_case: def.ignore_case,
+                first_line: def.first_line.clone(),
+                editing: def.editing.clone(),
+                ..Def::default()
+            }
+        });
     };
     let at = def.extends_at.as_deref().unwrap_or(&def.id);
-    if depth > 4 {
+    ancestors.push(&def.id);
+    if ancestors.contains(&parent.as_str()) {
+        return Err(format!("{at}: cycle in `extends`"));
+    }
+    if ancestors.len() > 5 {
         return Err(format!("{at}: `extends` nests too deeply"));
     }
     let parent = all
         .get(parent)
+        .map(Borrow::borrow)
         .filter(|parent| parent.limn.is_none())
         .ok_or_else(|| format!("{at}: unknown runtime language `{parent}` in `extends`"))?;
-    let mut out = resolve_at(parent, all, depth + 1)?;
+    let mut out = resolve_at(parent, all, ancestors, rules)?;
     out.file = def.file.clone();
     out.id = def.id.clone();
     out.extends = None;
@@ -418,6 +459,9 @@ fn resolve_at(def: &Def, all: &HashMap<String, Def>, depth: usize) -> Result<Def
         out.first_line = def.first_line.clone();
     }
     inherit_metadata(&mut out, def);
+    if !rules {
+        return Ok(out);
+    }
     for (kind, _, replace, _) in &def.keywords {
         if *replace {
             out.keywords.retain(|(k, ..)| k != kind);

@@ -171,6 +171,49 @@ fn runaway_output_is_cut_off() {
     assert!(matches!(result, Err(RunError::TooLarge)), "{result:?}");
 }
 
+/// 后台命令只留末尾时输出多少都不终止，标准错误不计上限；要全部输出时超过上限即失败。
+#[test]
+fn background_output_is_bounded_only_when_all_of_it_is_kept() {
+    // 两路各写 17 MiB，超过标准输出 16 MiB 的上限。
+    let script = "head -c 17825792 /dev/zero | tr '\\0' a; \
+                  head -c 17825792 /dev/zero | tr '\\0' b >&2; printf '中end'";
+    let capture = |kept| {
+        let cancel = Cancel::default();
+        capture_background(
+            &mut sh(script),
+            Feed::Once(Vec::new()),
+            &cancel,
+            kept,
+            |_, _| {},
+        )
+    };
+    let tail = capture(Kept::Tail(5));
+    assert_eq!(tail.exit, BackgroundExit::Code(0));
+    assert_eq!((tail.stdout.as_str(), tail.cut), ("end", true));
+    let whole = capture(Kept::Whole);
+    assert!(
+        matches!(whole.exit, BackgroundExit::Failed(_)),
+        "{:?}",
+        whole.exit
+    );
+}
+
+/// 后台命令的程序不存在时说明找不到哪个程序，不显示系统的原始错误。
+#[test]
+fn a_missing_background_program_is_named() {
+    let mut command = Command::new("winc-no-such-program");
+    let feed = Feed::Once(Vec::new());
+    let output = capture_background(
+        &mut command,
+        feed,
+        &Cancel::default(),
+        Kept::Whole,
+        |_, _| {},
+    );
+    let expected = t!("terminal-start-not-found", program = "winc-no-such-program");
+    assert_eq!(output.exit, BackgroundExit::Failed(expected));
+}
+
 #[cfg(unix)]
 #[test]
 fn remote_questions_are_answered_by_the_local_askpass_program() {
@@ -249,4 +292,46 @@ fn output_reaches_the_watcher_while_the_program_is_still_running() {
     assert!(seen.iter().any(|(text, _)| text.contains("second")));
     // 第一行比程序结束至少早半秒（程序中间睡了一秒）。
     assert!(finished.duration_since(first.1) > Duration::from_millis(500));
+}
+
+#[test]
+fn listing_keeps_whole_lines_within_the_limit_and_stops_on_timeout_or_cancel() {
+    let mut command = sh("while :; do echo 0123456789; done");
+    let output = capture_listing(
+        &mut command,
+        Feed::Once(Vec::new()),
+        Duration::from_secs(20),
+        &Cancel::default(),
+    );
+    assert!(output.len() <= LISTING_LIMIT && output.len() > LISTING_LIMIT - 11);
+    assert!(output.chunks(11).all(|line| line == b"0123456789\n"));
+
+    let started = Instant::now();
+    let mut command = sh("echo first; sleep 30");
+    let output = capture_listing(
+        &mut command,
+        Feed::Once(Vec::new()),
+        Duration::from_millis(300),
+        &Cancel::default(),
+    );
+    assert_eq!(output, b"first\n");
+    assert!(started.elapsed() < Duration::from_secs(10));
+
+    let cancel = Cancel::default();
+    let later = cancel.clone();
+    let stop = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(200));
+        later.cancel();
+    });
+    let started = Instant::now();
+    let mut command = sh("echo first; sleep 30");
+    let output = capture_listing(
+        &mut command,
+        Feed::Once(Vec::new()),
+        Duration::from_secs(60),
+        &cancel,
+    );
+    stop.join().unwrap();
+    assert!(output.is_empty());
+    assert!(started.elapsed() < Duration::from_secs(10));
 }

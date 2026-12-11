@@ -4,6 +4,7 @@
 
 mod auto_pairs;
 mod fields;
+mod plugins;
 mod proxy;
 mod remote_host;
 mod transfer;
@@ -18,6 +19,7 @@ use winc_i18n::{LocaleChoice, t};
 
 pub use auto_pairs::{AutoPair, AutoPairs};
 pub use fields::set_settings_sections;
+pub use plugins::plugins_dir;
 pub use remote_host::{ForwardPort, RemoteHost};
 pub use transfer::{Imported, export_config, import_config};
 
@@ -496,6 +498,16 @@ pub struct Config {
     pub fix_commands: BTreeMap<String, String>,
     /// 是否启用语言服务器模块（为打开的文件提供语言服务器），默认为否。
     pub lsp_enabled: Option<bool>,
+    /// 是否启用插件模块，默认为否。
+    pub plugins_enabled: Option<bool>,
+    /// 插件是否启用，按插件标识保存。项目中的值只在当前项目生效。
+    pub plugins_active: BTreeMap<String, bool>,
+    /// 插件设置的用户值，按插件和设置标识保存。
+    pub plugins_settings: BTreeMap<String, BTreeMap<String, Json>>,
+    /// 开发插件的本机目录。
+    pub plugins_dev: Vec<PathBuf>,
+    /// 是否定期检查从 Git 安装的插件有无更新，默认为是。
+    pub plugins_check_updates: Option<bool>,
     /// 是否为所有项目直接启动找到的语言服务器，不再询问，默认为否；为否时只直接启动用户为该
     /// 项目启用过的服务器。
     pub lsp_auto_start: Option<bool>,
@@ -1244,7 +1256,24 @@ impl Config {
             };
             let mut items: Vec<(&str, Json)> = fields
                 .iter()
-                .filter_map(|field| Some((field.key, value(field, old).or_else(|| moved(field))?)))
+                .filter_map(|field| {
+                    let current = if name == "plugins" && changed(field) {
+                        original.map_or_else(
+                            || (field.write)(self),
+                            |(_, base)| {
+                                plugins::merge(
+                                    field,
+                                    self,
+                                    base,
+                                    old.and_then(|old| old.get(field.key)),
+                                )
+                            },
+                        )
+                    } else {
+                        value(field, old)
+                    };
+                    Some((field.key, current.or_else(|| moved(field))?))
+                })
                 .collect();
             if let Some(old) = old {
                 let unknown = old
@@ -1280,8 +1309,8 @@ impl Config {
         out
     }
 
-    /// 读取项目配置（`root` 下的 `.winc/config.json`），只认 `format`、`files` 两节，其他内容
-    /// 报告后忽略。
+    /// 读取 `root` 下的 `.winc/config.json`，采用格式化和文件的项目设置。
+    /// 插件设置由 [`Config::load_project_plugins`] 读取。
     ///
     /// 文件不存在时返回 `None`；无法读取或无法理解的部分与用户配置相同，退回默认值并报告。
     /// `root` 在远端主机上时经连接读取，须在后台线程调用。
@@ -1295,6 +1324,38 @@ impl Config {
             }
         };
         Some(Config::parse_project(&text))
+    }
+
+    /// 读取项目配置中的插件开关。远端项目经文件后端读取。
+    pub fn load_project_plugins(root: &Path) -> (BTreeMap<String, bool>, Vec<String>) {
+        let path = project_config_path(root);
+        let text = match winc_backend::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if winc_backend::fs::is_absent(&error) => return Default::default(),
+            Err(error) => {
+                return (
+                    BTreeMap::new(),
+                    vec![t!("config-project-read-failed", error = error.to_string())],
+                );
+            }
+        };
+        let mut config = Config::default();
+        let mut problems = Vec::new();
+        match Json::parse_jsonc(&text) {
+            Some((Json::Object(root), _)) => {
+                if let Some(value) = root.get("plugins") {
+                    read_section(
+                        &mut config,
+                        "plugins",
+                        plugins::PROJECT_PLUGINS,
+                        value,
+                        &mut problems,
+                    );
+                }
+            }
+            _ => problems.push(t!("config-project-invalid-json").to_owned()),
+        }
+        (config.plugins_active, problems)
     }
 
     /// 解析项目配置的内容，规则见 [`Config::load_project`]。
@@ -1311,7 +1372,7 @@ impl Config {
                 read_section(&mut config, "format", FORMAT, value, &mut problems);
             } else if key == "files" {
                 read_section(&mut config, "files", FILES, value, &mut problems);
-            } else {
+            } else if key != "plugins" {
                 problems.push(t!("config-project-unsupported-key", key = key.as_str()));
             }
         }

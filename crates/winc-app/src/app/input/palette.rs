@@ -4,6 +4,8 @@
 //! 命令列表和快捷键都来自键位表。本模块同时提供命令、符号两种列表共用的模糊匹配函数
 //! [`needle`] 和 [`rate`]。
 
+use winc_i18n::t;
+
 use super::*;
 use crate::keymap::{self, Action};
 
@@ -82,6 +84,14 @@ pub(in crate::app) fn rate(needle: &[char], text: &str) -> Option<u32> {
     Some(1000 + first.unwrap_or(0) as u32)
 }
 
+fn palette_score(query: &[char], names: &[&str]) -> Option<u32> {
+    if query.is_empty() {
+        Some(0)
+    } else {
+        names.iter().filter_map(|text| rate(query, text)).min()
+    }
+}
+
 /// 返回 `needle` 在 `text` 里命中的字符下标，面板据此把这些字符标出来。
 ///
 /// 下标按 `text` 原文计算，升序排列。规则与 [`rate`] 相同：连续出现时是第一处那一段，否则
@@ -116,10 +126,13 @@ pub(in crate::app) fn matched(needle: &[char], text: &str) -> Vec<usize> {
 impl App {
     /// 命令面板里查询（去掉开头的 `>`）在命令名 `text` 里命中的字符下标：画的时候标出来。
     pub(crate) fn palette_matched(&self, text: &str) -> Vec<usize> {
-        matched(
-            &needle(self.overlays.picker.input.text().trim_start_matches('>')),
-            text,
-        )
+        let input = self.overlays.picker.input.text();
+        let input = if self.overlays.picker.snippets {
+            input
+        } else {
+            input.trim_start_matches('>')
+        };
+        matched(&needle(input), text)
     }
 
     /// 打开命令面板（`⇧⌘P`）。
@@ -133,6 +146,7 @@ impl App {
         self.overlays.picker.folders = false;
         self.overlays.picker.recent_files = false;
         self.overlays.picker.languages = false;
+        self.overlays.picker.snippets = false;
         self.overlays.picker.python = None;
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
@@ -190,21 +204,172 @@ impl App {
             self.overlays.picker.recent = recent.len();
             hits.splice(0..0, recent);
         }
+        let commands = self.plugin_commands();
+        let dialogs = self.plugin_dialogs();
+        let groups = self.plugin_input_groups();
+        let installed = self.settings.listed.plugins;
+        if !commands.is_empty() || !dialogs.is_empty() || !groups.is_empty() || installed != 0 {
+            let query = needle(&query);
+            let context = self.plugin_command_context();
+            let mut added: Vec<_> = commands
+                .iter()
+                .enumerate()
+                .filter(|(_, command)| context.available(command))
+                .filter_map(|(index, command)| {
+                    palette_score(
+                        &query,
+                        &[
+                            command.command.run.name.as_str(),
+                            &command.source,
+                            &command.id,
+                        ],
+                    )
+                    .map(|score| (score, palette().len() + index))
+                })
+                .collect();
+            let dialogs_base = palette().len() + commands.len();
+            for (index, dialog) in dialogs.iter().enumerate() {
+                if !crate::app::plugins::matches_platform(dialog.platforms, context.platform()) {
+                    continue;
+                }
+                let title = t!(
+                    "settings-plugin-dialog-palette",
+                    name = dialog.source.as_ref(),
+                    title = dialog.dialog.title.as_str()
+                );
+                let english = format!("{}: {}", dialog.source, dialog.dialog.title);
+                if let Some(score) = palette_score(
+                    &query,
+                    &[
+                        title.as_str(),
+                        english.as_str(),
+                        dialog.dialog.title.as_str(),
+                        dialog.source.as_ref(),
+                        dialog.id.as_str(),
+                    ],
+                ) {
+                    added.push((score, dialogs_base + index));
+                }
+            }
+            let base = dialogs_base + dialogs.len();
+            for (index, group) in groups.iter().enumerate() {
+                let title = t!(
+                    "settings-plugin-remembered-palette",
+                    name = group.name.as_ref()
+                );
+                let english = format!("{}: Edit Remembered Values", group.name);
+                if let Some(score) = palette_score(
+                    &query,
+                    &[
+                        title.as_str(),
+                        english.as_str(),
+                        group.name.as_ref(),
+                        group.plugin_id.as_str(),
+                    ],
+                ) {
+                    added.push((score, base + index));
+                }
+            }
+            for index in 0..installed {
+                if let Some((name, _)) = self.plugin_row(index) {
+                    let title = t!("settings-plugin-settings-palette", name = name);
+                    if let Some(score) = palette_score(&query, &[&title, name]) {
+                        added.push((score, base + groups.len() + index));
+                    }
+                }
+            }
+            added.sort_unstable();
+            hits.extend(added.into_iter().map(|(_, index)| index));
+        }
         self.overlays.picker.hits = hits;
+    }
+
+    /// 返回命令面板中插件条目的标题与副标题。
+    pub(crate) fn palette_plugin_row(
+        &self,
+        index: usize,
+    ) -> Option<(std::borrow::Cow<'_, str>, &str)> {
+        let offset = index.checked_sub(palette().len())?;
+        if let Some(command) = self.plugin_command(offset) {
+            return Some((
+                std::borrow::Cow::Borrowed(command.command.run.name.as_str()),
+                command.source.as_ref(),
+            ));
+        }
+        let offset = offset.checked_sub(self.plugin_commands().len())?;
+        let dialogs = self.plugin_dialogs();
+        if let Some(dialog) = dialogs.get(offset) {
+            let title = t!(
+                "settings-plugin-dialog-palette",
+                name = dialog.source.as_ref(),
+                title = dialog.dialog.title.as_str()
+            );
+            return Some((std::borrow::Cow::Owned(title), ""));
+        }
+        let offset = offset.checked_sub(dialogs.len())?;
+        let groups = self.plugin_input_groups();
+        let title = if let Some(group) = groups.get(offset) {
+            t!(
+                "settings-plugin-remembered-palette",
+                name = group.name.as_ref()
+            )
+        } else {
+            let (name, _) = self.plugin_row(offset - groups.len())?;
+            t!("settings-plugin-settings-palette", name = name)
+        };
+        Some((std::borrow::Cow::Owned(title), ""))
     }
 
     /// 执行选中的命令：关闭面板，并将该命令记为最近执行（最多保留 5 条）。
     pub(in crate::app) fn palette_accept(&mut self) {
-        let Some(&action) = self
-            .overlays
-            .picker
-            .hits
-            .get(self.overlays.picker.selected)
-            .and_then(|&i| palette().get(i))
-        else {
+        let Some(&index) = self.overlays.picker.hits.get(self.overlays.picker.selected) else {
+            return;
+        };
+        let Some(&action) = palette().get(index) else {
+            let Some(offset) = index.checked_sub(palette().len()) else {
+                return;
+            };
+            if let Some(command) = self.plugin_command(offset) {
+                if self.plugin_command_context().available(command) {
+                    let force = self.alt_held();
+                    self.close_picker();
+                    self.run_plugin_command_with(
+                        offset,
+                        crate::app::plugins::PluginTarget::Active,
+                        force,
+                    );
+                    self.request_redraw();
+                }
+                return;
+            }
+            let offset = offset - self.plugin_commands().len();
+            let dialogs_len = self.plugin_dialogs().len();
+            if offset < dialogs_len {
+                self.close_picker();
+                self.open_plugin_dialog(offset, crate::app::plugins::PluginTarget::Active);
+                self.request_redraw();
+                return;
+            }
+            let offset = offset - dialogs_len;
+            let groups = self.plugin_input_groups();
+            if let Some(plugin_id) = groups.get(offset).map(|group| group.plugin_id.clone()) {
+                self.close_picker();
+                self.open_plugin_input_save(&plugin_id);
+                self.request_redraw();
+            } else {
+                let plugin = offset - groups.len();
+                if self.plugin_row(plugin).is_some() {
+                    self.close_picker();
+                    self.open_plugin_settings(plugin);
+                }
+            }
             return;
         };
         self.close_picker();
+        self.run_palette_action(action);
+    }
+
+    pub(in crate::app) fn run_palette_action(&mut self, action: Action) {
         self.history.commands.retain(|&a| a != action);
         self.history.commands.insert(0, action);
         self.history.commands.truncate(5);

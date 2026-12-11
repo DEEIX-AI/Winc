@@ -14,3 +14,28 @@ pub mod term;
 pub use host::{client, input};
 pub use protocol::{Color, Event, Frame, Line, Marks, Run, Style};
 pub use term::{Terminal, width};
+
+/// 移除 ANSI 控制序列，保留文字、制表符和换行符。
+pub fn strip_ansi(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains('\x1b') {
+        return std::borrow::Cow::Borrowed(text);
+    }
+
+    struct Plain(String);
+
+    impl vte::Perform for Plain {
+        fn print(&mut self, ch: char) {
+            self.0.push(ch);
+        }
+
+        fn execute(&mut self, byte: u8) {
+            if matches!(byte, b'\t' | b'\r' | b'\n') {
+                self.0.push(char::from(byte));
+            }
+        }
+    }
+
+    let mut plain = Plain(String::with_capacity(text.len()));
+    vte::Parser::new().advance(&mut plain, text.as_bytes());
+    std::borrow::Cow::Owned(plain.0)
+}

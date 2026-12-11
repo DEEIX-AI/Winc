@@ -1,9 +1,13 @@
-//! 读 zip 压缩包中的文件：支持「存储」（不压缩）和 deflate 两种压缩方法，不支持 zip64 和加密。
+//! 读写 zip 压缩包。读取支持「存储」（不压缩）和 deflate 两种压缩方法，不支持 zip64 和加密。
 //!
 //! 按包末尾的中央目录找各文件的记录，再按记录的偏移找到本地文件头和数据；字段顺序与签名见
 //! ZIP 文件格式的 APPNOTE.TXT。
 
 use miniz_oxide::inflate::decompress_to_vec_with_limit;
+
+mod write;
+
+pub use write::write;
 
 /// 中央目录结束记录的签名（`0x06054b50`）。
 const END_SIGNATURE: u32 = 0x0605_4b50;
@@ -45,10 +49,12 @@ struct Entry {
     size: usize,
     /// 本地文件头的偏移（字节，从包的起点算起）。
     offset: usize,
+    /// 记录的 Unix 权限位中是否有可执行位。
+    executable: bool,
 }
 
 /// 打开的 zip 压缩包。
-pub(crate) struct Archive<'a> {
+pub struct Archive<'a> {
     bytes: &'a [u8],
     entries: Vec<Entry>,
     /// 各次读取累计可以解压出的字节数，见 [`budget`]。
@@ -61,12 +67,12 @@ pub(crate) struct Archive<'a> {
 
 /// 读 zip 时的错误。
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Error {
+pub enum Error {
     /// 不是 zip 压缩包，或者结构损坏。
     Invalid,
     /// zip64、加密的包，或者不支持的压缩方法。
     Unsupported,
-    /// 累计解压量超过了这个包的上限（见 [`budget`]）：压缩比异常，不再解压。
+    /// 累计解压量超过了该压缩包的上限。
     TooLarge,
 }
 
@@ -77,7 +83,7 @@ impl<'a> Archive<'a> {
     ///
     /// 找不到中央目录或结构损坏时返回 [`Error::Invalid`]；zip64 或加密的包返回
     /// [`Error::Unsupported`]。
-    pub(crate) fn open(bytes: &'a [u8]) -> Result<Self, Error> {
+    pub fn open(bytes: &'a [u8]) -> Result<Self, Error> {
         let end = find_end(bytes).ok_or(Error::Invalid)?;
         let count = usize::from(u16_at(bytes, end + 10).ok_or(Error::Invalid)?);
         let start = u32_at(bytes, end + 16).ok_or(Error::Invalid)?;
@@ -101,6 +107,9 @@ impl<'a> Archive<'a> {
             let (compressed, size) = (field(20)?, field(24)?);
             let (name_len, extra_len, comment_len) = (short(28)?, short(30)?, short(32)?);
             let offset = field(42)?;
+            // 外部属性的高 16 位只在由 Unix（3）或 macOS（19）写出时是权限位。
+            let host = short(4)? >> 8;
+            let executable = matches!(host, 3 | 19) && (field(38)? >> 16) & 0o111 != 0;
             if compressed == u32::MAX || size == u32::MAX || offset == u32::MAX {
                 return Err(Error::Unsupported);
             }
@@ -117,6 +126,7 @@ impl<'a> Archive<'a> {
                 compressed: compressed as usize,
                 size: size as usize,
                 offset: offset as usize,
+                executable,
             });
             at += 46 + name_len + extra_len + comment_len;
         }
@@ -141,6 +151,37 @@ impl<'a> Archive<'a> {
             .iter()
             .find(|e| e.name.eq_ignore_ascii_case(name))?;
         Some(self.extract(entry))
+    }
+
+    /// 返回包中的路径，顺序与中央目录相同。
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.entries.iter().map(|entry| entry.name.as_str())
+    }
+
+    /// 按原样匹配路径并解压文件。包中没有该文件时返回 `None`。
+    ///
+    /// # Errors
+    ///
+    /// 压缩方法不支持、数据损坏或超过解压上限时返回对应错误。
+    pub fn read_exact(&self, name: &str) -> Option<Result<Vec<u8>, Error>> {
+        let entry = self.entries.iter().find(|entry| entry.name == name)?;
+        Some(self.extract(entry))
+    }
+
+    /// 解压中央目录中第 `index` 个文件。超出范围时返回 `None`。
+    ///
+    /// # Errors
+    ///
+    /// 压缩方法不支持、数据损坏或超过解压上限时返回对应错误。
+    pub fn read_at(&self, index: usize) -> Option<Result<Vec<u8>, Error>> {
+        Some(self.extract(self.entries.get(index)?))
+    }
+
+    /// 中央目录中第 `index` 个文件是否记录为可执行。
+    pub fn is_executable(&self, index: usize) -> bool {
+        self.entries
+            .get(index)
+            .is_some_and(|entry| entry.executable)
     }
 
     /// 测试用：把累计解压量的上限改为 `budget` 字节。
