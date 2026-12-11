@@ -3,10 +3,10 @@
 
 use super::*;
 
-/// 返回第 `index` 个标签（从 0 起）内的一点：距标签左边缘 20 逻辑像素，垂直居中。
+/// Return a point in the tab body, away from its close button.
 fn tab_point(app: &App, index: usize) -> (f32, f32) {
     let rect = app.hits.tabs.iter().find(|h| h.index == index).unwrap().tab;
-    (rect.x + 20.0, rect.y + rect.h / 2.0)
+    (rect.x + 40.0, rect.y + rect.h / 2.0)
 }
 
 /// 未命名文档的标签拖到文件树中的目录上松开：在该目录中插入填好名字的输入行，确认后文档保存为

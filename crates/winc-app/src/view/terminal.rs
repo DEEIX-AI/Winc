@@ -63,7 +63,7 @@ fn draw_aux_drop(app: &App, frame: &mut Frame<'_>) {
     let (x, y) = app.mouse();
     if let Some((_, area)) = app.aux_drop_at(tab, x, y) {
         let area = area.inset(6.0, 6.0);
-        frame.rect_clipped(area, RADIUS_ISLAND - 4.0, p.drop_target, area);
+        frame.rect_clipped(area, 6.0, p.drop_target, area);
     }
     let (card, icon_x, cy) = super::draw_move_card(app, frame, tabs::aux_label(tab));
     icons::panel(frame, (icon_x + 6.0, cy), true, p.text_muted, card);
@@ -81,7 +81,7 @@ fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
         Some((GroupDrop::Into { at: Some(_), .. }, line)) => frame.rect(line, p.accent),
         Some((_, area)) => {
             let area = area.inset(6.0, 6.0);
-            frame.rect_clipped(area, RADIUS_ISLAND - 4.0, p.drop_target, area);
+            frame.rect_clipped(area, 6.0, p.drop_target, area);
         }
         None => {}
     }
@@ -92,7 +92,7 @@ fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
             }
             _ => {
                 let area = area.inset(6.0, 6.0);
-                frame.rect_clipped(area, RADIUS_ISLAND - 4.0, p.drop_target, area);
+                frame.rect_clipped(area, 6.0, p.drop_target, area);
             }
         }
     }
@@ -178,6 +178,21 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
     }
     if app.outline_tab_shown() {
         workspace::outline::draw_outline(app, frame);
+    }
+    // Separate each terminal panel header from its contents.
+    for &at in &groups {
+        let card = if aux_groups.contains(&at) {
+            app.terminal_dock_card(app.terminal.group_dock(at))
+        } else {
+            cards[at]
+        };
+        let header = header_height(card);
+        if card.h > header {
+            frame.rect(
+                Rect::new(card.x, card.y + header - 1.0, card.w, 1.0),
+                p.border,
+            );
+        }
     }
     // 分栏之间的分隔线，悬停或拖动时加深。
     let active = app.active_terminal_group_split();

@@ -18,3 +18,21 @@ fn wrapped_text_keeps_punctuation_with_its_neighbours() {
         assert_eq!(wrapped, lines, "{text}");
     }
 }
+
+#[test]
+fn main_panels_have_compact_spacing_and_a_wide_sidebar_grip() {
+    let layout = Layout::compute(1000.0, 700.0, 240.0, 1.0, (0.0, 0.0), 40.0, 26.0, 0.0);
+    assert_eq!(layout.sidebar.x, 1.0);
+    assert_eq!(layout.sidebar.y, 1.0);
+    assert_eq!(layout.top_bar.x - layout.sidebar.right(), 1.0);
+    assert_eq!(layout.window.right() - layout.top_bar.right(), 1.0);
+    assert_eq!(layout.status.y - layout.sidebar.bottom(), 1.0);
+    assert!(layout.splitter.w >= 6.0);
+}
+
+#[test]
+fn hidden_sidebar_leaves_only_the_outer_margin() {
+    let layout = Layout::compute(1000.0, 700.0, 240.0, 0.0, (0.0, 0.0), 40.0, 26.0, 0.0);
+    assert_eq!(layout.top_bar.x, 1.0);
+    assert_eq!(layout.splitter.w, 0.0);
+}

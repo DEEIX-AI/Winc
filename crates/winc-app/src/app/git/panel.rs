@@ -12,7 +12,7 @@ use winc_editor::{Document, DocumentId, Editor};
 
 use crate::app::scroll::set_scroll_line;
 use crate::app::{App, Clock, Focus};
-use crate::theme::{ISLAND_GAP, ISLAND_MARGIN};
+use crate::theme::{ISLAND_GAP, ISLAND_GRIP, ISLAND_MARGIN};
 
 /// 面板标题行的高度（逻辑像素）：与终端面板的标题行相同，容纳 24 像素高的按钮。
 pub(crate) const PANEL_HEADER: f32 = 32.0;
@@ -602,9 +602,14 @@ impl App {
             rect.h = (rect.h - cut).max(0.0);
         }
         l.git_panel = Rect::new(left, bottom - cut + ISLAND_GAP, right - left, h);
-        // 过渡中上沿不能拖。
+        // Disable dragging the top edge during transitions.
         if share >= 1.0 {
-            l.git_divider = Rect::new(left, bottom - cut, right - left, ISLAND_GAP);
+            l.git_divider = Rect::new(
+                left,
+                bottom - cut + ISLAND_GAP / 2.0 - ISLAND_GRIP / 2.0,
+                right - left,
+                ISLAND_GRIP,
+            );
         }
     }
 }

@@ -141,7 +141,7 @@ impl Layout {
     ) -> Layout {
         let window = Rect::new(0.0, 0.0, width, height);
         let status = Rect::new(0.0, height - status_height, width, status_height);
-        let body_h = status.y.max(0.0);
+        let body_h = (status.y - ISLAND_MARGIN).max(0.0);
 
         // 取整：拖动分隔条时宽度来自鼠标位置，可能是小数。`visible_w` 已取整；若 `full_w` 不取整，
         // 两者的小数差会计入侧栏起点，拖动时整个侧栏随鼠标左右抖动。
@@ -168,10 +168,9 @@ impl Layout {
             sidebar.w,
             (body_h - sidebar_header.bottom()).max(0.0),
         );
-        // 侧栏动画进行中（`shown` 小于 1）不显示分隔条，因此不能拖动；显示时宽 6 像素
-        // （`ISLAND_GAP`）。
-        let splitter_w = if shown >= 1.0 { 6.0 } else { 0.0 };
-        let splitter = Rect::new(visible_w - 3.0, 0.0, splitter_w, body_h);
+        // Disable dragging during the sidebar animation; the hit area is wider than the visible gap.
+        let splitter_w = if shown >= 1.0 { ISLAND_GRIP } else { 0.0 };
+        let splitter = Rect::new(visible_w - ISLAND_GRIP / 2.0, 0.0, splitter_w, body_h);
 
         // 编辑区卡片从侧栏卡片右侧的间距之后开始；侧栏隐藏时与窗口左边缘相隔 `ISLAND_MARGIN`。
         let main_x = (visible_w + ISLAND_GAP / 2.0).max(m);

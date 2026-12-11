@@ -725,7 +725,7 @@ impl App {
             );
         }
         let l = &mut self.layout;
-        let gap = if shown < 1.0 { 0.0 } else { ISLAND_GAP };
+        let grip = if shown < 1.0 { 0.0 } else { ISLAND_GRIP };
         let (card, divider) = if right {
             let room = l.editor.w - terminal::EDITOR_MIN_WIDTH - ISLAND_GAP;
             if room < terminal::MIN_WIDTH {
@@ -746,7 +746,12 @@ impl App {
             let h = l.editor.bottom() - top;
             (
                 Rect::new(l.editor.right() + ISLAND_GAP, top, w, h),
-                Rect::new(l.editor.right(), top, gap, h),
+                Rect::new(
+                    l.editor.right() + ISLAND_GAP / 2.0 - grip / 2.0,
+                    top,
+                    grip,
+                    h,
+                ),
             )
         } else {
             let room = l.editor.h - terminal::EDITOR_MIN - ISLAND_GAP;
@@ -764,7 +769,12 @@ impl App {
             }
             (
                 Rect::new(l.editor.x, l.editor.bottom() + ISLAND_GAP, l.editor.w, h),
-                Rect::new(l.editor.x, l.editor.bottom(), l.editor.w, gap),
+                Rect::new(
+                    l.editor.x,
+                    l.editor.bottom() + ISLAND_GAP / 2.0 - grip / 2.0,
+                    l.editor.w,
+                    grip,
+                ),
             )
         };
         // 最大化、还原途中：编辑区按平常的大小排好不动，面板在平常的位置和整栏之间伸缩，

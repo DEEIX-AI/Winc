@@ -412,8 +412,12 @@ impl Palette {
         Palette {
             dark,
             frame_bg: t.frame,
-            sidebar_bg: t.card,
-            editor_bg: t.card,
+            sidebar_bg: mix(BLACK, t.card, if dark { 0.20 } else { 0.025 }),
+            editor_bg: if dark {
+                mix(WHITE, t.card, 0.025)
+            } else {
+                t.card
+            },
             popup_bg: t.popup,
             tab_fill,
             tab_edge,
@@ -691,10 +695,12 @@ impl Default for ViewFonts {
 // 区域尺寸（逻辑像素）：按三档字号下的界面比例调参得出。
 /// 顶栏高度：红绿灯、侧栏开关和标签都在这一行，位于两张卡片的顶部。
 pub const TOP_BAR: f32 = 40.0;
-/// 窗口边缘到侧栏、编辑区两张卡片的留白；卡片底边贴着状态栏，下方不留。
-pub const ISLAND_MARGIN: f32 = 6.0;
-/// 侧栏卡片与编辑区卡片之间的间距，拖动调整侧栏宽度的分隔条就在这里。
-pub const ISLAND_GAP: f32 = 6.0;
+/// Margin around the main panels, including the space above the status bar.
+pub const ISLAND_MARGIN: f32 = 1.0;
+/// Visible gap between the sidebar and editor panels.
+pub const ISLAND_GAP: f32 = 1.0;
+/// Hit target width for panel dividers, independent of the visible gap.
+pub const ISLAND_GRIP: f32 = 6.0;
 /// 顶栏下边缘的纵坐标：卡片上方的留白加顶栏高度。
 pub const TOP_BAR_END: f32 = ISLAND_MARGIN + TOP_BAR;
 /// 状态栏高度。
@@ -768,8 +774,8 @@ pub const RADIUS_POPUP: f32 = RADIUS_ROW + 2.0;
 pub const RADIUS_BAR: f32 = 10.0;
 /// 设置等较大的浮动卡片的圆角半径（逻辑像素）。
 pub const RADIUS_CARD: f32 = 12.0;
-/// 侧栏、编辑区两张卡片的圆角半径。
-pub const RADIUS_ISLAND: f32 = 10.0;
+/// Corner radius of the main panels.
+pub const RADIUS_ISLAND: f32 = 0.0;
 /// 文本选区的圆角半径。
 pub const RADIUS_SELECTION: f32 = 4.0;
 

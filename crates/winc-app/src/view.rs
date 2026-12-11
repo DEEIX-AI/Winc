@@ -131,7 +131,7 @@ fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
             frame.rect(area, app.palette.accent);
         } else {
             let area = area.inset(6.0, 6.0);
-            frame.rect_clipped(area, RADIUS_ISLAND - 4.0, app.palette.drop_target, area);
+            frame.rect_clipped(area, 6.0, app.palette.drop_target, area);
         }
         return;
     }
@@ -141,7 +141,7 @@ fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
         }
         Some((_, area)) => {
             let area = area.inset(6.0, 6.0);
-            frame.rect_clipped(area, RADIUS_ISLAND - 4.0, app.palette.drop_target, area);
+            frame.rect_clipped(area, 6.0, app.palette.drop_target, area);
         }
         None => {}
     }
@@ -212,6 +212,31 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         }
     }
     git::panel::draw_git_panel(app, frame);
+    // Draw fine separators independently of the larger resize hit targets.
+    if layout.sidebar.right() > 0.0 && !git_full {
+        frame.rect(
+            Rect::new(
+                layout.sidebar.x,
+                layout.sidebar_header.y,
+                layout.sidebar.w,
+                1.0,
+            ),
+            app.palette.border,
+        );
+    }
+    for (card, grip) in [
+        (layout.terminal, layout.terminal_divider),
+        (layout.other_terminal, layout.other_terminal_divider),
+    ] {
+        if grip.h > 0.0 && grip.w > 0.0 {
+            let line = if grip.w > grip.h {
+                Rect::new(card.x, card.y - ISLAND_GAP, card.w, ISLAND_GAP)
+            } else {
+                Rect::new(card.x - ISLAND_GAP, card.y, ISLAND_GAP, card.h)
+            };
+            frame.rect(line, app.palette.border);
+        }
+    }
     // 侧栏开关和窗口按钮画在终端之上：面板在右边、最大化且侧栏收起时伸到它们下面。
     draw_sidebar_button(app, frame);
     draw_window_controls(app, frame);
@@ -402,7 +427,7 @@ fn draw_file_drop(app: &App, frame: &mut Frame<'_>) {
         Some(DropZone::Tree(_)) | None => return,
     };
     let area = area.inset(6.0, 6.0);
-    frame.rect_clipped(area, RADIUS_ISLAND - 4.0, app.palette.drop_target, area);
+    frame.rect_clipped(area, 6.0, app.palette.drop_target, area);
 }
 
 /// 绘制拖动文件树条目时跟随鼠标的小卡片，位于鼠标右下方，内容为被拖动条目的图标和名称。
