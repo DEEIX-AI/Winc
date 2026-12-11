@@ -87,6 +87,14 @@ impl SettingsLayout {
         if self.search.contains(x, y) {
             return Some(SettingsPart::SearchField);
         }
+        if let Some(tools) = self.row(Setting::InstallPlugin) {
+            if plugins::plugin_search_rect(tools).contains(x, y) {
+                return Some(SettingsPart::PluginSearch);
+            }
+            if tools.control.contains(x, y) {
+                return Some(SettingsPart::Action(tools.setting));
+            }
+        }
 
         if self.nav_body.contains(x, y)
             && let Some(&(page, _)) = self.pages.iter().find(|(_, r)| r.contains(x, y))

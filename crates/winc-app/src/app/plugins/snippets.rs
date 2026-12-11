@@ -102,25 +102,21 @@ pub(super) struct CatalogSnippets {
 }
 
 impl CatalogSnippets {
-    /// 返回片段文件中的片段数。
-    pub(super) fn count(&self) -> usize {
-        self.entries.len()
+    /// 返回各语言的片段数，按语言首次出现的顺序排列，`*` 表示所有语言。
+    pub(super) fn by_language(&self) -> Vec<(&str, usize)> {
+        let mut languages: Vec<(&str, usize)> = Vec::new();
+        for entry in &self.entries {
+            match languages.iter_mut().find(|(id, _)| **id == *entry.language) {
+                Some((_, count)) => *count += 1,
+                None => languages.push((&entry.language, 1)),
+            }
+        }
+        languages
     }
 
     /// 片段文件中是否有名为 `name` 的片段。
     pub(super) fn contains(&self, name: &str) -> bool {
         self.entries.iter().any(|entry| entry.snippet.name == name)
-    }
-
-    /// 返回片段适用的语言标识，按首次出现的顺序排列，`*` 表示所有语言。
-    pub(super) fn languages(&self) -> Vec<&str> {
-        let mut languages: Vec<&str> = Vec::new();
-        for entry in &self.entries {
-            if !languages.contains(&&*entry.language) {
-                languages.push(&entry.language);
-            }
-        }
-        languages
     }
 
     pub(super) fn load(folder: &Path, plugin: &mut Plugin) -> Self {

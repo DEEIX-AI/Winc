@@ -6,7 +6,7 @@ mod provides;
 mod runs;
 mod shown;
 
-pub(crate) use provides::{PROVIDES_GAP, ProvidesLine, provides_layout};
+pub(crate) use provides::{PROVIDES_GAP, ProvidesLine, ProvidesValue, provides_layout};
 pub(crate) use runs::PluginRunsListed;
 pub(crate) use shown::{PluginShownLine, shown_lines};
 
@@ -356,6 +356,18 @@ impl Listed {
             .is_some_and(|line| line.row.is_some())
     }
 
+    /// 返回插件设置页一组开头的说明文字，`setting` 不是说明行时为 `None`。
+    pub(crate) fn plugin_note(&self, setting: Setting) -> Option<&str> {
+        match setting {
+            Setting::PluginGlobalScope | Setting::PluginKeysNote(_) => Some(setting.label()),
+            Setting::PluginProject => {
+                Some((self.plugin_project.as_deref()).unwrap_or_else(|| setting.label()))
+            }
+            Setting::PluginShownNote => self.plugin_shown_note.as_deref(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn plugin_value(&self, setting: Setting) -> Option<&PluginValueRow> {
         let Setting::PluginValue(plugin, index, _) = setting else {
             return None;
@@ -540,6 +552,18 @@ impl Listed {
                         + 16.0,
                 )
             }
+            Setting::PluginGlobalScope
+            | Setting::PluginProject
+            | Setting::PluginKeysNote(_)
+            | Setting::PluginShownNote => {
+                let text = self.plugin_note(setting)?;
+                Some(
+                    plugin_detail_lines(row, text, |line| measure(line, SettingsText::Description))
+                        .len() as f32
+                        * SETTINGS_DESC_LINE
+                        + 16.0,
+                )
+            }
             Setting::PluginProblem(plugin, index) => {
                 let text = self.plugin_details_page.get(plugin)?.problems.get(index)?;
                 Some(
@@ -665,37 +689,38 @@ pub(super) fn take_heading_action(
     rows
 }
 
-/// 若下一项是插件作用域说明行，则取出并返回该行，同时把 `y` 下移一行说明的高度。
-pub(super) fn take_scope_row(
-    items: &mut std::iter::Peekable<std::vec::IntoIter<Setting>>,
-    x: f32,
-    w: f32,
-    y: &mut f32,
-) -> Option<SettingRow> {
-    let setting = items.next_if(|s| {
-        matches!(
-            s,
-            Setting::PluginGlobalScope | Setting::PluginProject | Setting::PluginKeysNote(_)
-        )
-    })?;
-    let row = Rect::new(x, *y - 2.0, w, SETTINGS_DESC_LINE);
-    *y += SETTINGS_DESC_LINE + 4.0;
-    Some(SettingRow {
-        setting,
-        row,
-        control: row,
-    })
+/// 返回插件列表在标题行中的工具行：搜索框在左，「添加插件」在右，右端在关闭按钮左边，左端
+/// 不越过标题文字。`row` 为两者合起来的区域，`control` 为按钮。
+pub(super) fn plugin_tools_row(
+    header: Rect,
+    close: Rect,
+    measure: &mut dyn FnMut(&str, SettingsText) -> f32,
+) -> SettingRow {
+    let title = measure(t!("settings-title"), SettingsText::Label)
+        + measure(SettingsPage::Plugins.title(), SettingsText::Label);
+    let left = header.x + SETTINGS_PAD + title + 20.0 + 16.0;
+    // 关闭按钮在卡片左上角时不占标题行。
+    let right = if close.x >= header.x {
+        close.x - 8.0
+    } else {
+        header.right() - 12.0
+    };
+    let y = header.y + (header.h - SETTINGS_CONTROL_H) / 2.0;
+    let button_w = SETTINGS_BUTTON_W.min((right - left).max(0.0));
+    let control = Rect::new(right - button_w, y, button_w, SETTINGS_CONTROL_H);
+    let search_w = KEYS_SEARCH_W.min((control.x - 8.0 - left).max(0.0));
+    let x = control.x - 8.0 - search_w;
+    SettingRow {
+        setting: Setting::InstallPlugin,
+        row: Rect::new(x, y, right - x, SETTINGS_CONTROL_H),
+        control,
+    }
 }
 
-/// 返回插件筛选框在工具行中的位置。
+/// 返回插件搜索框在标题行工具行中的位置。
 pub(crate) fn plugin_search_rect(row: &SettingRow) -> Rect {
-    let x = row.row.x + SETTINGS_INSET;
-    Rect::new(
-        x,
-        row.control.y,
-        (row.control.x - x - SETTINGS_INSET).max(0.0),
-        row.control.h,
-    )
+    let w = (row.control.x - 8.0 - row.row.x).max(0.0);
+    Rect::new(row.row.x, row.row.y, w, row.row.h)
 }
 
 /// 返回已安装插件行末尾操作菜单「⋯」的位置，位于开关之后。

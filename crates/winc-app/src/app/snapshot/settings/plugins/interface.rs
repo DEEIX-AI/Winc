@@ -135,7 +135,7 @@ fn plugin_menus_follow_locations_selection_and_platform() {
             "id":"menus","name":"Menus","version":"1.0.0","winc":">=0.2.0",
             "permissions":["process"],
             "contributes":{{
-                "commands":[{{"id":"foreign","title":"Foreign","command":"echo hidden",
+                "commands":[{{"id":"foreign","title":"Menus: Foreign","command":"echo hidden",
                               "platforms":["{foreign}"],"in":"background"}}],
                 "snippets":[{{"language":"*","path":"snippets.json"}}],
                 "menus":[
@@ -180,6 +180,18 @@ fn plugin_menus_follow_locations_selection_and_platform() {
         || true,
     ))));
     let doc = app.editor.active().unwrap().id;
+
+    // 「提供」中命令不重复插件名，运行本插件命令和目标不存在的菜单项不列出。
+    let provided = |label: &str| {
+        let lines = &app.settings.listed.plugin_provides[0];
+        let line = lines.iter().find(|line| line.label == label).unwrap();
+        line.items.join("|")
+    };
+    assert_eq!(provided(t!("settings-plugin-provides-commands")), "Foreign");
+    assert_eq!(
+        provided(t!("settings-plugin-provides-menus")),
+        "One|Wrap Selection|Three|Four|Project root"
+    );
 
     let mut entries = vec![MenuEntry::Item(MenuCommand::Copy, true)];
     app.add_plugin_menu(&MenuTarget::Editor(doc), &mut entries);

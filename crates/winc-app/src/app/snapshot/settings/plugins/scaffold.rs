@@ -78,7 +78,7 @@ fn new_plugin_refuses_bad_input_and_creates_a_loadable_development_plugin() {
     let provides = &app.settings.listed.plugin_provides[0];
     let programs = provides.last().unwrap();
     assert_eq!(programs.label, t!("settings-plugin-provides-programs"));
-    assert_eq!(programs.value, git, "{provides:?}");
+    assert_eq!(programs.items, [git], "{provides:?}");
     let zh = winc_backend::fs::read_to_string(folder.join("locales/zh-CN.json")).unwrap();
     assert!(zh.contains("Acme \\\"Fresh\\\""), "{zh}");
     delete_for_test(&dir).unwrap();

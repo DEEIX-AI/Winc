@@ -128,6 +128,8 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         frame.rounded(thumb, 2.0, color);
     }
     draw_header(app, frame, layout);
+    let tools_caret = (layout.row(Setting::InstallPlugin).copied())
+        .and_then(|row| plugins::draw_toolbar(app, frame, &row, layout.header));
 
     // 滚动内容被限制在标题下方的区域内：滚到上方的行不会压在标题上，滚到下方的行不会绘制到
     // 卡片之外。「快捷键」页的搜索框在标题行中，由该页自行裁剪。
@@ -136,7 +138,7 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     } else {
         frame.within(layout.body, |frame| draw_body(app, frame, layout))
     };
-    let caret = caret.or(search_caret);
+    let caret = caret.or(search_caret).or(tools_caret);
     if caret.is_some() {
         app.ime.cursor = caret;
     }
@@ -292,12 +294,6 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
         return None;
     }
 
-    // 插件详情页的组标题使用正文色，使下方的范围说明保持次要。
-    let heading_color = if layout.plugin_back.is_some() {
-        p.text
-    } else {
-        p.text_dim
-    };
     for (rect, title) in &layout.headings {
         ui_text_small(
             frame,
@@ -305,7 +301,7 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
             rect.x,
             *rect,
             title,
-            heading_color,
+            p.text_dim,
             rect.intersect(body),
         );
     }
@@ -367,9 +363,6 @@ fn draw_row(
     clip: Rect,
     searching: bool,
 ) -> Option<Rect> {
-    if row.setting == Setting::InstallPlugin {
-        return plugins::draw_toolbar(app, frame, row, clip);
-    }
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let selected = app.settings.keyboard

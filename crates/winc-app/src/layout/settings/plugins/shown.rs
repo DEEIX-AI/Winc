@@ -9,8 +9,8 @@ pub(crate) struct PluginShownLine {
     pub(crate) title: String,
     /// 种类，如「工具栏按钮」。
     pub(crate) kind: String,
-    /// 当前是否显示。
-    pub(crate) shown: bool,
+    /// 当前是否显示。插件未开启时为 `None`，原因写在组标题下方。
+    pub(crate) shown: Option<bool>,
     /// 显示时的补充说明或不显示的原因，没有时为空。
     pub(crate) detail: String,
 }
@@ -41,11 +41,12 @@ impl Listed {
         if self.plugin_page != Some(plugin) || self.plugin_shown.is_empty() {
             return None;
         }
+        let note = self.plugin_shown_note.as_ref();
+        let mut items: Vec<Setting> = note.map(|_| Setting::PluginShownNote).into_iter().collect();
+        items.extend((0..self.plugin_shown.len()).map(|index| Setting::PluginShown(plugin, index)));
         Some(Section {
             title: Some(t!("settings-plugin-shown")),
-            items: (0..self.plugin_shown.len())
-                .map(|index| Setting::PluginShown(plugin, index))
-                .collect(),
+            items,
         })
     }
 

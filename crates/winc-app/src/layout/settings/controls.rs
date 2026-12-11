@@ -287,6 +287,7 @@ impl Setting {
             | Setting::PluginProvides(_)
             | Setting::PluginGlobalScope
             | Setting::PluginKeysNote(_)
+            | Setting::PluginShownNote
             | Setting::PluginKey(..)
             | Setting::PluginProject
             | Setting::PluginProblem(..)

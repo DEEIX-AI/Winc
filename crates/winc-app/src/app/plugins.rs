@@ -310,13 +310,7 @@ impl PluginCatalog {
                 entries
                     .take_while(|_| active())
                     .filter_map(Result::ok)
-                    .filter(|entry| {
-                        entry.kind.is_dir()
-                            && !entry
-                                .name
-                                .to_string_lossy()
-                                .starts_with(install::TEMP_PREFIX)
-                    })
+                    .filter(|entry| entry.kind.is_dir() && install::holds_plugin(&entry.name))
                     .map(|entry| InstalledPlugin::read(entry.path(), false, locale))
                     .collect::<Vec<_>>(),
                 None,
@@ -721,6 +715,7 @@ impl App {
             self.settings.listed.plugin_provides.clear();
             self.settings.listed.plugin_runs.clear();
             self.settings.listed.plugin_shown.clear();
+            self.settings.listed.plugin_shown_note = None;
             self.settings.listed.plugin_details_page.clear();
             self.settings.listed.plugin_values.clear();
             self.settings.listed.plugin_inputs.clear();

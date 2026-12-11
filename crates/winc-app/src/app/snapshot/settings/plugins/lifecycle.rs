@@ -162,6 +162,23 @@ fn a_folder_named_after_a_new_plugin_but_holding_another_is_kept() {
     delete_for_test(&dir).unwrap();
 }
 
+/// 插件目录中以点开头的文件夹不是插件：不列出，其中的清单也不算已安装的版本。
+#[test]
+fn hidden_folders_in_the_plugins_folder_are_not_plugins() {
+    let dir = search_folder("plugin-hidden-folder");
+    let root = dir.join("plugins");
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    write_manifest(&root.join(".old"), "acme.new", "Old", "0.9.0");
+    let mut app = plugin_app(&dir, &root);
+    assert_eq!(app.settings.listed.plugins, 0);
+    write_manifest(&dir.join("new"), "acme.new", "New", "1.0.0");
+    app.prepare_plugin(dir.join("new"), false);
+    assert!(app.overlays.alert.is_none());
+    assert!(root.join("acme.new").join("plugin.json").is_file());
+    assert!(root.join(".old").join("plugin.json").is_file());
+    delete_for_test(&dir).unwrap();
+}
+
 /// 替换插件时异常退出、旧版本已移入临时目录而新版本尚未移入的，清理临时目录时放回旧版本。
 /// 插件文件夹已存在时不放回，标记为空时保留临时目录。
 #[test]

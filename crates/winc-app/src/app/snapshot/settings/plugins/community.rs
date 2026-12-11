@@ -454,11 +454,6 @@ fn community_plugin_consent_modal_lifecycle_and_snapshots() {
             .detail
             .contains("https://github.com/acme/nord-theme.git")
     );
-    assert!(
-        alert
-            .detail
-            .contains(t!("settings-plugin-provides-no-programs"))
-    );
     shoot_if_asked(&mut app, "settings-plugins-consent-declarative");
 
     assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));

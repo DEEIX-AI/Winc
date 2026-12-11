@@ -1,7 +1,7 @@
 //! 单个插件设置页的导航、焦点与命中区域。
 
 use super::*;
-use crate::layout::{plugin_header_menu_rect, plugin_row_menu_rect, plugin_search_rect};
+use crate::layout::{plugin_header_menu_rect, plugin_row_menu_rect};
 
 impl App {
     pub(in crate::app) fn open_plugin_settings(&mut self, index: usize) {
@@ -213,9 +213,6 @@ impl App {
         y: f32,
     ) -> Option<SettingsPart> {
         let row = layout.rows.iter().find(|row| row.row.contains(x, y))?;
-        if row.setting == Setting::InstallPlugin && plugin_search_rect(row).contains(x, y) {
-            return Some(SettingsPart::PluginSearch);
-        }
         if let Setting::PluginHeader(index) = row.setting {
             if plugin_header_menu_rect(row).contains(x, y) {
                 return Some(SettingsPart::PluginMenu(index));

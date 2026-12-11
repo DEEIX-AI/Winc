@@ -1,6 +1,6 @@
 //! 插件设置页「按钮与命令」一组说明每个按钮和命令为何不显示。
 
-use winc_config::plugin::{Permission, Platform, Platforms};
+use winc_config::plugin::{Permission, Platform};
 
 use super::*;
 use crate::keymap::Action;
@@ -16,7 +16,7 @@ fn plugin_index(app: &App, folder: &str) -> usize {
 }
 
 /// 打开目录名为 `folder` 的插件的设置页，返回「按钮与命令」各行的标题、是否显示和说明。
-fn shown(app: &mut App, folder: &str) -> Vec<(String, bool, String)> {
+fn shown(app: &mut App, folder: &str) -> Vec<(String, Option<bool>, String)> {
     paint(app);
     app.open_plugin_settings(plugin_index(app, folder));
     (app.settings.listed.plugin_shown.iter())
@@ -24,13 +24,13 @@ fn shown(app: &mut App, folder: &str) -> Vec<(String, bool, String)> {
         .collect()
 }
 
-fn row(title: &str, shown: bool, detail: &str) -> (String, bool, String) {
-    (title.to_owned(), shown, detail.to_owned())
+fn row(title: &str, shown: bool, detail: &str) -> (String, Option<bool>, String) {
+    (title.to_owned(), Some(shown), detail.to_owned())
 }
 
-/// 每个不显示的按钮和命令说明原因：插件未开启、未批准、被同一标识的插件覆盖，权限、重复、
-/// 目标、系统、数量上限，显示条件中不成立的一项，命令缺少的东西，栏已满，状态栏隐藏，以及
-/// 没有文档。显示的按钮说明是否收在「更多」菜单中。
+/// 每个不显示的按钮和命令说明原因：权限、重复、目标、系统、数量上限，显示条件中不成立的
+/// 一项，命令缺少的东西，栏已满，状态栏隐藏，以及没有文档。显示的按钮说明是否收在「更多」
+/// 菜单中。插件未开启、未批准或被同一标识的插件覆盖时，原因只在组标题下方说明一次。
 #[test]
 fn the_plugin_page_says_why_each_button_and_command_is_hidden() {
     let dir = search_folder("plugin-shown-reasons");
@@ -232,21 +232,17 @@ fn the_plugin_page_says_why_each_button_and_command_is_hidden() {
         ]
     );
     assert_eq!(shown(&mut app, "other")[0], row("toolbar 1", true, ""));
-    let x = |detail: &str| vec![row("X", false, detail)];
-    assert_eq!(shown(&mut app, "off"), x(t!("settings-plugin-hidden-off")));
-    assert_eq!(
-        shown(&mut app, "new"),
-        x(t!("settings-plugin-hidden-not-approved"))
-    );
-    assert_eq!(
-        shown(&mut app, "dup2"),
-        x(t!("settings-plugin-hidden-duplicate"))
-    );
     let installed = format!("plugins{}over", std::path::MAIN_SEPARATOR);
-    assert_eq!(
-        shown(&mut app, &installed),
-        x(t!("settings-plugin-hidden-overridden"))
-    );
+    for (folder, reason) in [
+        ("off", t!("settings-plugin-hidden-off")),
+        ("new", t!("settings-plugin-hidden-not-approved")),
+        ("dup2", t!("settings-plugin-hidden-duplicate")),
+        (installed.as_str(), t!("settings-plugin-hidden-overridden")),
+    ] {
+        assert_eq!(shown(&mut app, folder), [("X".into(), None, String::new())]);
+        let note = t!("settings-plugin-shown-blocked", reason = reason);
+        assert_eq!(app.settings.listed.plugin_shown_note, Some(note));
+    }
 
     // 隐藏状态栏后其中的按钮随之说明，没有文档时按钮都不显示。
     app.config.status_bar = Some(false);
@@ -262,9 +258,10 @@ fn the_plugin_page_says_why_each_button_and_command_is_hidden() {
     delete_for_test(&dir).unwrap();
 }
 
-/// 按系统分开写的命令在「按钮与命令」中只占一行，种类后写出各条合起来适用的系统。
+/// 按系统或条件分开写的同名命令在「按钮与命令」中只占一行：有一条显示就算显示，各条合起来
+/// 适用的系统少于插件支持的系统时写在种类之后。
 #[test]
-fn a_command_written_per_system_is_one_row_naming_the_systems() {
+fn commands_sharing_a_title_are_one_row() {
     let dir = search_folder("plugin-shown-variants");
     let plugins = dir.join("plugins");
     manifest(
@@ -273,9 +270,16 @@ fn a_command_written_per_system_is_one_row_naming_the_systems() {
         r#"{"id":"acme.open","name":"Open","version":"1.0.0","winc":">=0.2.0",
             "permissions":["process"],"contributes":{"commands":[
             {"id":"open","title":"Reveal","in":"background",
-             "command":{"macos":"open","windows":"explorer.exe","default":"xdg-open"}}]}}"#,
+             "command":{"macos":"open","windows":"explorer.exe","default":"xdg-open"}},
+            {"id":"py","title":"Lint","command":"lint","in":"background",
+             "when":{"languages":["python"]}},
+            {"id":"rs","title":"Lint","command":"lint","in":"background",
+             "when":{"languages":["rust"]}},
+            {"id":"mac","title":"Mac","command":"open","in":"background",
+             "platforms":["macos"]}]}}"#,
     );
     let mut app = app_with(&dir, false);
+    app.open_path(&dir.join("short.rs"));
     app.config.plugins_enabled = Some(true);
     app.config.plugins_active.insert("acme.open".into(), true);
     app.state
@@ -283,13 +287,21 @@ fn a_command_written_per_system_is_one_row_naming_the_systems() {
     app.receive_plugins(Some(Arc::new(PluginCatalog::load(plugins, &[], || true))));
 
     let palette = t!("settings-plugin-shown-palette");
-    assert_eq!(shown(&mut app, "open"), [row("Reveal", true, palette)]);
-    let names: Vec<_> = Platforms::ALL.iter().map(Platform::name).collect();
-    let kind = t!(
-        "settings-plugin-shown-systems",
-        kind = t!("settings-plugin-shown-command"),
-        platforms = names.join(t!("settings-list-separator"))
+    let rows = shown(&mut app, "open");
+    assert_eq!(
+        rows[..2],
+        [row("Reveal", true, palette), row("Lint", true, palette)]
     );
-    assert_eq!(app.settings.listed.plugin_shown[0].kind, kind);
+    assert_eq!(rows.len(), 3);
+    let command = t!("settings-plugin-shown-command");
+    let mac = t!(
+        "settings-plugin-shown-systems",
+        kind = command,
+        platforms = Platform::Macos.name()
+    );
+    let kinds: Vec<_> = (app.settings.listed.plugin_shown.iter())
+        .map(|line| line.kind.as_str())
+        .collect();
+    assert_eq!(kinds, [command, command, mac.as_str()]);
     delete_for_test(&dir).unwrap();
 }

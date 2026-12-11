@@ -92,8 +92,6 @@ pub(in crate::app) enum Blocked {
 /// 插件按钮或命令当前不显示的原因。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum Hidden {
-    /// 插件未开启。
-    Blocked(Blocked),
     /// 命令运行的程序不在插件的权限内。
     Permission,
     /// 同一标识的前一个命令已占用全部适用系统。
@@ -143,6 +141,16 @@ pub(super) fn blocked(
     if !manifest.compatible {
         return Some(Blocked::Incompatible);
     }
+    let global = global.get(&manifest.id).copied().unwrap_or(false);
+    let requested = project.and_then(|project| {
+        let active = project.active.get(&manifest.id)?;
+        Some((&project.root, *active))
+    });
+    // 没有任何一处要求开启的插件只是未开启，是否批准过与它不显示无关。
+    let loading = project.is_some_and(|project| !project.loaded);
+    if !global && !loading && !matches!(requested, Some((_, true))) {
+        return Some(Blocked::Off);
+    }
     let key = plugin.approval_key(&manifest.id);
     if state
         .plugin_grants(key, &manifest.version, &manifest.permissions)
@@ -150,14 +158,9 @@ pub(super) fn blocked(
     {
         return Some(Blocked::NotApproved);
     }
-    if project.is_some_and(|project| !project.loaded) {
+    if loading {
         return Some(Blocked::ProjectLoading);
     }
-    let global = global.get(&manifest.id).copied().unwrap_or(false);
-    let requested = project.and_then(|project| {
-        let active = project.active.get(&manifest.id)?;
-        Some((&project.root, *active))
-    });
     match requested {
         Some((root, true)) => {
             let key = project_switch_key(root, &manifest.id);
@@ -267,7 +270,7 @@ fn need_text(need: Need, command: &PluginCommand, languages: &[&winc_syntax::Lan
 }
 
 /// 返回插件未开启的原因 `blocked` 的说明。
-fn blocked_text(blocked: Blocked) -> &'static str {
+pub(super) fn blocked_text(blocked: Blocked) -> &'static str {
     match blocked {
         Blocked::Overridden => t!("settings-plugin-hidden-overridden"),
         Blocked::Duplicate => t!("settings-plugin-hidden-duplicate"),
@@ -285,7 +288,6 @@ impl App {
     /// 返回不显示的原因 `hidden` 的说明。`when` 为按钮或命令自身的显示条件。
     pub(super) fn hidden_text(&self, hidden: Hidden, when: &When) -> String {
         match hidden {
-            Hidden::Blocked(blocked) => blocked_text(blocked).to_owned(),
             Hidden::Permission => t!("settings-plugin-hidden-permission").to_owned(),
             Hidden::Repeated => t!("settings-plugin-hidden-repeated").to_owned(),
             Hidden::Target => t!("settings-plugin-hidden-target").to_owned(),

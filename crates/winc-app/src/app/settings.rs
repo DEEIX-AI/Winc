@@ -815,8 +815,11 @@ impl App {
             self.settings.scroll = 0.0;
             return;
         }
+        // 标题行中的搜索框和「添加插件」不随正文滚动。
+        if matches!(selected, Setting::PluginSearch | Setting::InstallPlugin) {
+            return;
+        }
         let row_setting = match selected {
-            Setting::PluginSearch => Setting::InstallPlugin,
             Setting::PluginActions(index) if self.settings.listed.plugin_page.is_some() => {
                 Setting::PluginHeader(index)
             }

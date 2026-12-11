@@ -39,19 +39,15 @@ pub(super) fn draw_plugin_row(
             };
             draw_muted(app, frame, row.row.inset(SETTINGS_INSET, 0.0), text, clip);
         }
-        Setting::PluginGlobalScope | Setting::PluginKeysNote(_) => {
-            draw_muted(app, frame, row.row, row.setting.label(), clip);
+        Setting::PluginGlobalScope
+        | Setting::PluginProject
+        | Setting::PluginKeysNote(_)
+        | Setting::PluginShownNote => {
+            if let Some(text) = app.settings.listed.plugin_note(row.setting) {
+                draw_details(app, frame, row.row, text, app.palette.text_muted, clip);
+            }
         }
         Setting::PluginKey(..) => draw_plugin_key(app, frame, row, clip),
-        Setting::PluginProject => {
-            let text = app
-                .settings
-                .listed
-                .plugin_project
-                .as_deref()
-                .unwrap_or_else(|| row.setting.label());
-            draw_muted(app, frame, row.row, text, clip);
-        }
         Setting::PluginProblem(plugin, index) => {
             if let Some(text) = app
                 .settings
@@ -409,9 +405,9 @@ fn draw_plugin_header(
     let font = app.fonts.ui_small;
     let mut left = x;
     for text in [
+        Some(info.status.as_str()),
         info.version.as_deref(),
         info.id.as_deref(),
-        Some(info.status.as_str()),
     ]
     .into_iter()
     .flatten()
@@ -419,8 +415,11 @@ fn draw_plugin_header(
         if left >= x + room {
             break;
         }
+        // 分隔与已安装插件行的说明相同：点的两侧各一个空格。
         if left != x {
-            left = ui_text_small(frame, app, left + 6.0, bottom, "·", p.text_dim, clip) + 6.0;
+            for piece in [" ", "·", " "] {
+                left = ui_text_small(frame, app, left, bottom, piece, p.text_muted, clip);
+            }
         }
         let color = if warning && text == info.status {
             p.warning

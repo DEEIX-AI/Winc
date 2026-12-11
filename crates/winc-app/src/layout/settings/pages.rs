@@ -727,6 +727,7 @@ impl Setting {
             | S::PluginEditInputs(_)
             | S::PluginForgetInputs(_)
             | S::PluginKeysNote(_)
+            | S::PluginShownNote
             | S::PluginKey(..)
             | S::PluginsEmpty
             | S::PluginStarter(_)

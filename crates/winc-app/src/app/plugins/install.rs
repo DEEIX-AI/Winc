@@ -11,6 +11,13 @@ use crate::layout::PluginDoc;
 
 /// 插件目录中临时目录名称的前缀：克隆的仓库和安装时的中间内容。
 pub(crate) const TEMP_PREFIX: &str = "~winc-plugin-";
+
+/// 插件目录中名为 `name` 的文件夹是否按插件读取：安装用的临时目录和以点开头的隐藏文件夹
+/// （例如版本库的元数据）不是插件。
+pub(crate) fn holds_plugin(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy();
+    !name.starts_with(TEMP_PREFIX) && !name.starts_with('.')
+}
 const TEMP_LOCK: &str = ".winc-lock";
 /// 替换插件期间写在临时目录中的标记，内容是被替换的插件文件夹名。异常退出后清理临时目录时，
 /// 插件文件夹已移入临时目录而新版本尚未移入的，据此放回旧版本。内容为空时保留临时目录。
@@ -308,7 +315,7 @@ fn installed(root: &Path, id: &str) -> Result<Option<(PathBuf, Option<String>)>,
     let mut matches = Vec::new();
     for entry in entries {
         let entry = entry.map_err(io_problem)?;
-        if entry.kind.is_dir() && !entry.name.to_string_lossy().starts_with(TEMP_PREFIX) {
+        if entry.kind.is_dir() && holds_plugin(&entry.name) {
             let path = entry.path();
             let plugin = read_manifest(&path).ok();
             // 按清单中的标识匹配。清单无法读取时，以标识命名的文件夹视为该插件，以便替换修复。

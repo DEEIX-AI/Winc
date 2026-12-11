@@ -23,8 +23,9 @@ mod required;
 pub(crate) use plugins::{
     CommunityPluginRow, CommunityView, PLUGIN_SETTING_INDENT, PROVIDES_GAP, PluginInputsListed,
     PluginKeyLine, PluginKeysListed, PluginPageRow, PluginRunsListed, PluginShownLine,
-    PluginValueRow, ProvidesLine, plugin_check_rect, plugin_detail_lines, plugin_header_menu_rect,
-    plugin_row_menu_rect, plugin_search_rect, provides_layout, shown_lines,
+    PluginValueRow, ProvidesLine, ProvidesValue, plugin_check_rect, plugin_detail_lines,
+    plugin_header_menu_rect, plugin_row_menu_rect, plugin_search_rect, provides_layout,
+    shown_lines,
 };
 
 pub use about::*;
@@ -461,6 +462,8 @@ pub enum Setting {
     PluginForgetInputs(usize),
     /// 插件设置页「快捷键」一组标题下方的说明，参数为插件是否未开启。
     PluginKeysNote(bool),
+    /// 插件设置页「按钮与命令」一组标题下方的说明：插件未开启的原因。
+    PluginShownNote,
     /// 插件设置页「快捷键」一组中的一行（插件序号与组内的行序号）。
     PluginKey(usize, usize),
     /// 没有安装插件时的说明。
@@ -743,8 +746,14 @@ impl SettingsLayout {
         } else {
             page.sections(listed)
         };
-        for (i, section) in sections.into_iter().enumerate() {
-            if i > 0 {
+        let mut placed = false;
+        for section in sections {
+            // 插件列表的搜索框和「添加插件」在标题行中，不随正文滚动。
+            if section.items == [Setting::InstallPlugin] {
+                rows.push(plugins::plugin_tools_row(header, close, measure));
+                continue;
+            }
+            if std::mem::replace(&mut placed, true) {
                 y += SETTINGS_GROUP_GAP;
             }
             let mut items = section.items.into_iter().peekable();
@@ -757,7 +766,6 @@ impl SettingsLayout {
                 headings.push((line, listed.section_heading(title)));
                 y += SETTINGS_TITLE;
             }
-            rows.extend(plugins::take_scope_row(&mut items, x, group_w, &mut y));
             // 正在输入的「添加请求头…」作为组的最后一行，右侧是输入框。
             let (in_group, below): (Vec<Setting>, Vec<Setting>) =
                 items.partition(|&s| s.control() != SettingControl::Action || editing == Some(s));

@@ -3,7 +3,7 @@
 use super::*;
 use crate::layout::shown_lines;
 
-/// 绘制「按钮与命令」第 `index` 行。不显示的状态用警告色。
+/// 绘制「按钮与命令」第 `index` 行。插件未开启时不画右侧的状态。
 pub(super) fn draw_shown(
     app: &App,
     frame: &mut Frame<'_>,
@@ -21,19 +21,18 @@ pub(super) fn draw_shown(
         h: SETTINGS_ROW_TALL,
         ..row.row
     });
-    let (state, color) = match line.shown {
-        true => (t!("settings-plugin-shown-yes"), p.text_muted),
-        false => (t!("settings-plugin-shown-no"), p.warning),
-    };
     let small = Font::ui(app.fonts.ui_small);
-    let state_x = right - frame.measure(small, state);
-    ui_text_small(frame, app, state_x, top, state, color, clip);
-    let title = ellipsize(
-        frame,
-        &line.title,
-        app.fonts.ui,
-        (state_x - 16.0 - x).max(0.0),
-    );
+    let mut title_right = right;
+    if let Some(shown) = line.shown {
+        let (state, color) = match shown {
+            true => (t!("settings-plugin-shown-yes"), p.text_muted),
+            false => (t!("settings-plugin-shown-no"), p.text_dim),
+        };
+        title_right = right - frame.measure(small, state);
+        ui_text_small(frame, app, title_right, top, state, color, clip);
+        title_right -= 16.0;
+    }
+    let title = ellipsize(frame, &line.title, app.fonts.ui, (title_right - x).max(0.0));
     ui_text(frame, app, x, top, &title, p.text, clip);
     let subtitle = line.subtitle();
     let lines = shown_lines(row.row, &subtitle, |text| frame.measure(small, text));

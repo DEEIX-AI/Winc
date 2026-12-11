@@ -18,27 +18,19 @@ fn button_kind(bar: ButtonLocation) -> &'static str {
     }
 }
 
-/// 同一按钮或命令按系统分开写的各条：清单中的序号与整组适用的系统。
+/// 同一按钮或命令按系统或条件分开写的各条：清单中的序号与整组适用的系统。
 struct Variants {
     rows: Vec<usize>,
     platforms: Platforms,
 }
 
-/// 把 `items` 中键相同、适用系统互不重叠的各条合成一组，各组按其第一条在清单中的顺序排列。
-/// `items` 依次给出每条的键和适用的系统，没有限定系统的条目自成一组。
-fn variants<K: PartialEq>(items: impl Iterator<Item = (K, Option<Platforms>)>) -> Vec<Variants> {
+/// 把 `items` 中键相同的各条合成一组，各组按其第一条在清单中的顺序排列。`items` 依次给出每条
+/// 的键和适用的系统。
+fn variants<K: PartialEq>(items: impl Iterator<Item = (K, Platforms)>) -> Vec<Variants> {
     let mut groups: Vec<(K, Variants)> = Vec::new();
     for (row, (key, platforms)) in items.enumerate() {
-        let joined = platforms.and_then(|platforms| {
-            let group = groups.iter_mut().find(|(seen, group)| {
-                *seen == key
-                    && !group.platforms.is_empty()
-                    && platforms.without(group.platforms) == platforms
-            });
-            group.map(|(_, group)| (group, platforms))
-        });
-        match joined {
-            Some((group, platforms)) => {
+        match groups.iter_mut().find(|(seen, _)| *seen == key) {
+            Some((_, group)) => {
                 group.rows.push(row);
                 group.platforms = group.platforms.union(platforms);
             }
@@ -46,7 +38,7 @@ fn variants<K: PartialEq>(items: impl Iterator<Item = (K, Option<Platforms>)>) -
                 key,
                 Variants {
                     rows: vec![row],
-                    platforms: platforms.unwrap_or_default(),
+                    platforms,
                 },
             )),
         }
@@ -72,96 +64,98 @@ impl App {
             .listed
             .plugin_page
             .filter(|_| self.settings.open);
-        let lines = page.map_or_else(Vec::new, |index| self.plugin_shown_lines(index));
-        if self.settings.listed.plugin_shown != lines {
-            self.settings.listed.plugin_shown = lines;
+        let (lines, note) = page
+            .and_then(|index| self.plugin_shown_lines(index))
+            .unwrap_or_default();
+        let listed = &mut self.settings.listed;
+        if listed.plugin_shown != lines || listed.plugin_shown_note != note {
+            listed.plugin_shown = lines;
+            listed.plugin_shown_note = note;
             self.request_redraw();
         }
     }
 
-    /// 返回插件目录中第 `index` 个插件的「按钮与命令」各行：先按清单顺序列出按钮，再列出命令。
-    /// 同一按钮或命令按系统分开写的各条合为一行，见 [`variants`]。
-    fn plugin_shown_lines(&self, index: usize) -> Vec<PluginShownLine> {
-        let Some(plugins) = &self.plugins else {
-            return Vec::new();
-        };
-        let Some(installed) = (plugins.catalog.as_ref()).and_then(|c| c.plugins.get(index)) else {
-            return Vec::new();
-        };
-        let Ok(plugin) = &installed.manifest else {
-            return Vec::new();
-        };
+    /// 返回插件目录中第 `index` 个插件的「按钮与命令」各行和插件未开启时的说明：先按清单顺序
+    /// 列出按钮，再列出命令。标题相同的各条合为一行，见 [`variants`]。插件未开启时各行只写种类。
+    fn plugin_shown_lines(&self, index: usize) -> Option<(Vec<PluginShownLine>, Option<String>)> {
+        let plugins = self.plugins.as_ref()?;
+        let installed = plugins.catalog.as_ref()?.plugins.get(index)?;
+        let plugin = installed.manifest.as_ref().ok()?;
         let global = &self.config.plugins_active;
         let blocked = hidden::blocked(installed, &self.state, global, plugins.project.as_ref());
-        let blocked = blocked.map(|blocked| Err(Hidden::Blocked(blocked)));
+        let all = plugin.platforms;
         let mut lines = Vec::new();
         let buttons = (plugin.buttons.iter()).map(|button| {
             (
                 (button.title.as_str(), button.location),
-                button.when.platforms,
+                button.when.platforms.unwrap_or(all),
             )
         });
         for group in variants(buttons) {
             let button = &plugin.buttons[group.rows[0]];
             let shown = (group.rows.iter()).filter_map(|&row| {
-                let location = plugin.buttons[row].location;
-                blocked.or_else(|| self.plugin_button_shown(index, row, location))
+                self.plugin_button_shown(index, row, plugin.buttons[row].location)
             });
-            if let Some(line) = self.variant_line(
-                &button.title,
-                button_kind(button.location),
-                (shown.collect(), &group),
-                &button.when,
-            ) {
-                lines.push(line);
-            }
+            let shown = blocked.is_none().then(|| shown.collect());
+            let kind = button_kind(button.location);
+            let line = self.variant_line(&button.title, kind, (shown, &group, all), &button.when);
+            lines.extend(line);
         }
         let commands =
-            (plugin.commands.iter()).map(|command| (command.id.as_str(), Some(command.platforms)));
+            (plugin.commands.iter()).map(|command| (command.run.name.as_str(), command.platforms));
         for group in variants(commands) {
             let command = &plugin.commands[group.rows[0]];
-            let shown = (group.rows.iter()).filter_map(|&row| {
-                blocked.or_else(|| self.plugin_command_shown(index, &plugin.id, row))
-            });
-            if let Some(line) = self.variant_line(
-                &command.run.name,
-                t!("settings-plugin-shown-command"),
-                (shown.collect(), &group),
-                &command.when,
-            ) {
-                lines.push(line);
-            }
+            let shown = (group.rows.iter())
+                .filter_map(|&row| self.plugin_command_shown(index, &plugin.id, row));
+            let shown = blocked.is_none().then(|| shown.collect());
+            let kind = t!("settings-plugin-shown-command");
+            let line =
+                self.variant_line(&command.run.name, kind, (shown, &group, all), &command.when);
+            lines.extend(line);
         }
-        lines
+        let note = blocked.map(|blocked| {
+            t!(
+                "settings-plugin-shown-blocked",
+                reason = hidden::blocked_text(blocked)
+            )
+        });
+        Some((lines, note))
     }
 
-    /// 返回一组按系统分开写的按钮或命令合成的一行。`shown` 为组中各条的显示情况：有一条显示时
-    /// 按这一条说明，否则按第一条不是因系统不符而不显示的说明。各条都因系统不符而不显示时，
-    /// 原因列出整组适用的系统。组中有多条时种类后写出整组适用的系统。没有可说明的条目时为
-    /// `None`。
+    /// 返回标题相同的一组按钮或命令合成的一行。`shown` 为组中各条的显示情况，插件未开启时为
+    /// `None`：有一条显示时按这一条说明，否则按第一条不是因系统不符而不显示的说明，各条都因
+    /// 系统不符而不显示时，原因列出整组适用的系统。整组适用的系统少于插件支持的系统 `all` 时
+    /// 写在种类之后。没有可说明的条目时为 `None`。
     fn variant_line(
         &self,
         title: &str,
         kind: &str,
-        (shown, group): (Vec<Result<Shown, Hidden>>, &Variants),
+        (shown, group, all): (Option<Vec<Result<Shown, Hidden>>>, &Variants, Platforms),
         when: &winc_config::plugin::When,
     ) -> Option<PluginShownLine> {
-        let first = *shown.first()?;
-        let chosen = (shown.iter().find(|shown| shown.is_ok()))
-            .or_else(|| (shown.iter()).find(|shown| !shown.is_err_and(other_system)))
-            .copied();
-        let several = group.rows.len() > 1;
         let names = hidden::platform_names(group.platforms);
-        let kind = match several {
-            true => t!(
+        let kind = match group.platforms == all {
+            true => kind.to_owned(),
+            false => t!(
                 "settings-plugin-shown-systems",
                 kind = kind,
                 platforms = names.as_str()
             ),
-            false => kind.to_owned(),
         };
+        let Some(shown) = shown else {
+            return Some(PluginShownLine {
+                title: title.to_owned(),
+                kind,
+                shown: None,
+                detail: String::new(),
+            });
+        };
+        let first = *shown.first()?;
+        let chosen = (shown.iter().find(|shown| shown.is_ok()))
+            .or_else(|| (shown.iter()).find(|shown| !shown.is_err_and(other_system)))
+            .copied();
         let mut line = self.shown_line(title, &kind, chosen.unwrap_or(first), when);
-        if several && chosen.is_none() {
+        if group.rows.len() > 1 && chosen.is_none() {
             line.detail = t!("settings-plugin-hidden-platform", platforms = names);
         }
         Some(line)
@@ -204,7 +198,7 @@ impl App {
         PluginShownLine {
             title: title.to_owned(),
             kind: kind.to_owned(),
-            shown: shown.is_ok(),
+            shown: Some(shown.is_ok()),
             detail,
         }
     }
