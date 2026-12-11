@@ -279,10 +279,7 @@ const TREE: &[Field] = &[
     bool_field!("stickyScroll", tree_sticky_scroll),
     bool_field!("showIndentGuides", tree_show_indent_guides),
     path_separator_field!("copyPathSeparator", copy_path_separator),
-    path_separator_field!(
-        "copyRelativePathSeparator",
-        copy_relative_path_separator
-    ),
+    path_separator_field!("copyRelativePathSeparator", copy_relative_path_separator),
     Field {
         key: "sortOrder",
         read: |config, value, name, problems| {

@@ -142,7 +142,7 @@ impl App {
             .filter_map(|o| Some((row(&o)?, o)))
             .collect();
         // 日志里新的提交在前：行号大的更旧，先应用。
-        picked.sort_by(|a, b| b.0.cmp(&a.0));
+        picked.sort_by_key(|a| std::cmp::Reverse(a.0));
         let oids: Vec<String> = picked.into_iter().map(|(_, oid)| oid).collect();
         if oids.is_empty() {
             return;

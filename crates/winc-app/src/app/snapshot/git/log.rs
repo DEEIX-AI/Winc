@@ -699,3 +699,22 @@ fn several_selected_commits_are_cherry_picked_together() {
     assert_eq!(String::from_utf8_lossy(&log.stdout), "two\none\n");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn the_panel_buttons_stay_put_while_the_panels_fold() {
+    use crate::app::git::log::log_parts;
+    use cpui_render::Rect;
+
+    let editor = Rect::new(0.0, 0.0, 1200.0, 600.0);
+    let at = |details: f32, branches: f32| log_parts(editor, (None, details), (None, branches));
+    let open = at(1.0, 1.0);
+    let (details, branches) = (open.details_toggle(), open.branches_button());
+    for t in [0.0, 0.02, 0.3, 0.7] {
+        let mid = at(t, t);
+        assert_eq!(mid.details_toggle(), details, "details at {t}");
+        assert_eq!(mid.branches_button(), branches, "branches at {t}");
+        // 随面板变窄的筛选框和刷新按钮不会压到它们。
+        assert!(mid.search().x >= branches.right());
+        assert!(mid.columns_button().right() <= details.x);
+    }
+}
