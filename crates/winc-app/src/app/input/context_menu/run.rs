@@ -63,6 +63,7 @@ impl App {
             }
             MenuTarget::LogCommit(oid) => self.run_log_commit_command(command, &oid, true),
             MenuTarget::LogCommits(oids) => match command {
+                MenuCommand::LogCherryPick => self.cherry_pick_commits(oids),
                 MenuCommand::LogSquashCommits => self.start_squash_commits(oids),
                 MenuCommand::LogCompareCommits => self.compare_log_commits(&oids),
                 _ => {}

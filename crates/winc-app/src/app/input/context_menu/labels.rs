@@ -250,6 +250,11 @@ impl App {
         let Some(ContextMenu { target, .. }) = &self.overlays.context_menu else {
             return MenuLabel::plain(command.label());
         };
+        // 多选的提交一起拣选：标题同单个提交的拣选。
+        if command == MenuCommand::LogCherryPick && matches!(target, MenuTarget::LogCommits(_)) {
+            let branch = self.current_branch_label();
+            return MenuLabel::plain(&t!("menu-log-cherry-pick-onto", branch = branch));
+        }
         let (oid, in_log) = match target {
             MenuTarget::LogCommit(oid) => (oid, true),
             MenuTarget::HistoryCommit(oid) => (oid, false),

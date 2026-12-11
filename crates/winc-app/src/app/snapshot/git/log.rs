@@ -465,7 +465,10 @@ fn command_clicks_select_commits_one_by_one_and_merge_their_changes() {
     app.open_context_menu(MenuTarget::LogCommits(oids.to_vec()), (0.0, 0.0));
     assert_eq!(
         menu_commands(&app),
-        [(MenuCommand::LogSquashCommits, false)]
+        [
+            (MenuCommand::LogCherryPick, false),
+            (MenuCommand::LogSquashCommits, false)
+        ]
     );
     app.overlays.context_menu = None;
 
@@ -656,5 +659,43 @@ fn the_branch_tree_search_does_not_change_the_log_query() {
     });
     assert_eq!(names(&app), ["main", "origin/main"]);
 
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 日志里选中别的分支上的几个提交，一起拣选到当前分支，按从旧到新的顺序应用；合并提交和已经在
+/// 当前分支上的提交不能一起拣选。
+#[test]
+fn several_selected_commits_are_cherry_picked_together() {
+    let Some((mut app, root)) = git_app("git-log-cherry-pick-many", false) else {
+        return;
+    };
+    let main = app.current_branch_label();
+    git_in(&root, &["switch", "-q", "-c", "side"]);
+    for name in ["one", "two"] {
+        std::fs::write(root.join(format!("{name}.txt")), name).unwrap();
+        git_in(&root, &["add", "."]);
+        git_in(&root, &["commit", "-q", "-m", name]);
+    }
+    git_in(&root, &["switch", "-q", &main]);
+    app.git_refresh();
+    assert!(show_all_log(&mut app));
+    paint(&mut app);
+    let oids: Vec<String> = {
+        let view = app.log_view().unwrap();
+        ["two", "one"]
+            .map(|subject| view.commits.iter().find(|c| c.subject == subject).unwrap())
+            .map(|c| c.oid.clone())
+            .to_vec()
+    };
+    app.open_context_menu(MenuTarget::LogCommits(oids.clone()), (0.0, 0.0));
+    assert_eq!(menu_commands(&app)[0], (MenuCommand::LogCherryPick, true));
+    app.run_menu_command(MenuCommand::LogCherryPick);
+    let log = Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["log", "--format=%s", "-2"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&log.stdout), "two\none\n");
     let _ = std::fs::remove_dir_all(&root);
 }

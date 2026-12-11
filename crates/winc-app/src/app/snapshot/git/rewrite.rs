@@ -129,6 +129,7 @@ fn squashing_selected_commits_folds_them_into_one() {
     assert_eq!(app.log_range_context_target(at.0, at.1), Some(oids.clone()));
     app.open_context_menu(MenuTarget::LogCommits(oids), (0.0, 0.0));
     let menu = [
+        (MenuCommand::LogCherryPick, false),
         (MenuCommand::LogSquashCommits, true),
         (MenuCommand::LogCompareCommits, true),
     ];
