@@ -289,6 +289,7 @@ workspace-remote-canceled = 已取消连接
 workspace-remote-failed = 无法连接 { $host }：{ $error }
 workspace-remote-not-project = 「{ $name }」不是目录或项目文件
 workspace-remote-no-server = 安装包中缺少远端服务程序，请重新安装 Winc
+workspace-remote-server-offline = 无法取得远端服务程序：{ $reason }。可在能联网的电脑上下载 { $url }，改名为 { $name } 放进 { $dir } 后重新连接。
 workspace-remote-unsupported-system = 不支持该主机的系统（{ $system }）
 workspace-remote-install-timed-out = 安装服务程序超时
 workspace-remote-download-failed = 无法下载服务程序：{ $error }

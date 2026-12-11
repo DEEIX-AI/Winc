@@ -340,6 +340,7 @@ workspace-remote-canceled = Connection canceled
 workspace-remote-failed = Couldn’t connect to { $host }: { $error }
 workspace-remote-not-project = “{ $name }” isn’t a folder or project file
 workspace-remote-no-server = the installation is missing the remote server program; reinstall Winc
+workspace-remote-server-offline = Cannot get the remote server program: { $reason }. On a computer with internet access, download { $url }, rename it to { $name } and put it in { $dir }, then connect again.
 workspace-remote-unsupported-system = the host’s system ({ $system }) is not supported
 workspace-remote-install-timed-out = installing the server program timed out
 workspace-remote-download-failed = Couldn’t download the server: { $error }
