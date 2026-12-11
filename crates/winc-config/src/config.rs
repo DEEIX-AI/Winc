@@ -54,6 +54,9 @@ pub struct Config {
     /// 按住 Ctrl（macOS 为 ⌘）滚动滚轮时是否缩放编辑区、终端、Markdown 预览、PDF 和图片，
     /// 默认为是。关闭后按住修饰键滚动仍是滚动。
     pub wheel_zoom: Option<bool>,
+    /// 前台窗格最多同时打开的标签数；超出时关闭最久没有使用的、没有未保存修改且未固定的标签。
+    /// 0 或未设置为不限制。可用范围见 [`Config::MAX_TABS_RANGE`]。
+    pub max_tabs: Option<usize>,
     /// 界面字体（文件树、标签、状态栏）。
     pub ui_font: Option<String>,
     /// 界面字号（点）。
@@ -1109,6 +1112,10 @@ impl Config {
     ///
     /// 超出范围的值在读入时忽略并报告；上下限取自调参。
     pub const TAB_WIDTH_RANGE: std::ops::RangeInclusive<f32> = 1.0..=16.0;
+    /// 标签数量上限的合法范围（个）；0 为不限制。
+    ///
+    /// 超出范围的值在读入时忽略并报告；上限取自调参，足够多又不会让标签栏无法使用。
+    pub const MAX_TABS_RANGE: std::ops::RangeInclusive<f32> = 0.0..=99.0;
     /// Vim 模式下光标与窗口上下边缘之间保留行数的可用范围（行）。
     ///
     /// 超出范围的值在读入时忽略并报告；上限取自调参，超过窗口高度一半的值效果相同。

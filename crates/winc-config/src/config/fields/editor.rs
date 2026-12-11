@@ -75,6 +75,23 @@ pub(super) const EDITOR: &[Field] = &[
         write: |config| config.tab_width.map(|width| Json::Number(width as f64)),
     },
     Field {
+        key: "maxTabs",
+        read: |config, value, name, problems| {
+            let label = t!("config-label-max-tabs");
+            config.max_tabs = read_number(value, name, Config::MAX_TABS_RANGE, label, problems)
+                .filter(|v| {
+                    let whole = v.fract() == 0.0;
+                    if !whole {
+                        let value = v.to_string();
+                        problems.push(t!("config-not-integer", name = name, value = value));
+                    }
+                    whole
+                })
+                .map(|v| v as usize)
+        },
+        write: |config| config.max_tabs.map(|count| Json::Number(count as f64)),
+    },
+    Field {
         key: "autoSave",
         // 早先的版本是开关：`true` 即切换焦点时保存。
         read: |config, value, name, problems| {

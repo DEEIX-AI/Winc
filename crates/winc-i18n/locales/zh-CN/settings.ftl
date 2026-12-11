@@ -128,6 +128,8 @@ settings-editor-ligatures = 连字
 settings-italic-comments = 斜体注释
 settings-wheel-zoom = 滚轮缩放
 settings-tab-width = 制表符长度
+settings-max-tabs = 标签数量上限
+settings-max-tabs-unlimited = 不限制
 settings-auto-save = 自动保存
 settings-auto-save-off = 关闭
 settings-auto-save-focus = 切换时
@@ -416,6 +418,7 @@ settings-bracket-guides-horizontal-desc = 用横线连接竖线与不在同一�
 settings-highlight-active-bracket-pair-desc = 用更深的颜色绘制光标所在括号对的引导线
 settings-editor-ligatures-desc = 字体支持时把 ->、=== 等显示为连字
 settings-italic-comments-desc = 以斜体显示代码注释
+settings-max-tabs-desc = 超出时自动关闭最久没有使用的标签；有未保存修改和固定的标签不会被关闭。0 为不限制
 settings-wheel-zoom-desc = 按住 Ctrl（macOS 为 ⌘）滚动滚轮时缩放编辑区、终端、Markdown 预览、PDF 和图片
 settings-inline-diagnostics-desc = 在错误和警告所在行的行尾显示说明，并为该行铺一层浅色
 settings-hover-above-desc = 悬停说明和诊断卡片优先显示在所在行的上方，放不下时显示在下方

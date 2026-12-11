@@ -497,3 +497,41 @@ fn pinned_tabs_stay_left_and_survive_bulk_closes_and_restarts() {
     assert!(!app.editor.documents[0].is_pinned());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 标签数超过 `editor.maxTabs` 时关闭最久没用的标签；当前的、固定的和有未保存修改的标签保留。
+#[test]
+fn the_tab_limit_closes_the_least_recently_used_tabs() {
+    let dir = search_folder("ctx-tab-limit");
+    let mut app = app_with(&dir, false);
+    for name in ["src/main.rs", "src/config.rs", "Cargo.toml"] {
+        app.open_path(&dir.join(name));
+        paint(&mut app);
+    }
+    let names = |app: &App| -> Vec<String> {
+        (app.editor.documents.iter())
+            .map(|d| d.name().into_owned())
+            .collect()
+    };
+    // 最近使用的先后：Cargo.toml、config.rs、main.rs；固定最久没用的 main.rs。
+    app.editor.pin_tab(0, true);
+    app.config.max_tabs = Some(2);
+    app.enforce_tab_limit();
+    assert_eq!(names(&app), ["main.rs", "Cargo.toml"]);
+
+    // 有未保存修改的标签不关闭，关了别的仍超过上限时保持原样。
+    app.open_path(&dir.join("src/config.rs"));
+    paint(&mut app);
+    app.run(Command::Insert("// x\n".into()));
+    app.activate_tab(0);
+    paint(&mut app);
+    app.enforce_tab_limit();
+    assert_eq!(names(&app), ["main.rs", "config.rs"]);
+    app.config.max_tabs = Some(1);
+    app.enforce_tab_limit();
+    assert_eq!(names(&app).len(), 2);
+
+    app.config.max_tabs = Some(0);
+    app.enforce_tab_limit();
+    assert_eq!(names(&app).len(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -128,6 +128,8 @@ settings-editor-ligatures = Ligatures
 settings-italic-comments = Italic Comments
 settings-wheel-zoom = Wheel Zoom
 settings-tab-width = Tab Width
+settings-max-tabs = Tab Limit
+settings-max-tabs-unlimited = Unlimited
 settings-auto-save = Auto Save
 settings-auto-save-off = Off
 settings-auto-save-focus = On Focus Change
@@ -416,6 +418,7 @@ settings-bracket-guides-horizontal-desc = Connect guides to brackets in other co
 settings-highlight-active-bracket-pair-desc = Draw the guides of the pair containing the cursor in a stronger color
 settings-editor-ligatures-desc = Show ->, === and similar as ligatures when the font has them
 settings-italic-comments-desc = Show code comments in italics
+settings-max-tabs-desc = Close the least recently used tab when this many are open; tabs with unsaved changes and pinned tabs are kept. 0 means no limit
 settings-wheel-zoom-desc = Zoom the editor, terminal, Markdown preview, PDFs, and images with Ctrl (⌘ on macOS) + scroll wheel
 settings-inline-diagnostics-desc = Show error and warning messages at the end of their lines and tint those lines
 settings-hover-above-desc = Place symbol info and problem cards above the line when they fit there

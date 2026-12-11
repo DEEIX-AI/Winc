@@ -284,6 +284,7 @@ impl SettingsPage {
                         S::CloseTabOnDoubleClick,
                         S::NewFileOnDoubleClick,
                         S::FullTabNames,
+                        S::MaxTabs,
                     ],
                 ),
                 group(
@@ -614,7 +615,7 @@ impl Setting {
             S::HoverAbove => SettingsPage::Editor,
             S::WholeLines | S::CursorStyle | S::SmoothCaret => SettingsPage::Editor,
             S::CursorBlinking | S::DragAndDrop | S::AutoPair(_) => SettingsPage::Editor,
-            S::FullTabNames | S::CloseTabOnDoubleClick | S::NewFileOnDoubleClick => {
+            S::FullTabNames | S::CloseTabOnDoubleClick | S::NewFileOnDoubleClick | S::MaxTabs => {
                 SettingsPage::Files
             }
             S::DefaultLanguage | S::DetectLanguageOnPaste | S::VimMode | S::VimClipboard => {

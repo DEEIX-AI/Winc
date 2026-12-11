@@ -74,6 +74,8 @@ pub enum Setting {
     WheelZoom,
     /// Tab 宽度。
     TabWidth,
+    /// 标签数量上限（`editor.maxTabs`）。
+    MaxTabs,
     /// 自动保存。
     AutoSave,
     /// 热退出：退出时不逐个询问是否保存，下次打开时恢复未保存的修改。

@@ -869,6 +869,7 @@ impl App {
             self.open_startup_terminal();
         }
         self.track_navigation();
+        self.enforce_tab_limit();
         self.check_lsp_rename();
         self.discover_tick();
 
