@@ -87,3 +87,36 @@ fn the_wheel_zooms_the_markdown_preview_unless_turned_off() {
     assert_eq!(zoom(&mut app), zoomed);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 点代码块的复制按钮后，按钮在原处换成「已复制」，鼠标移开仍在，到时收起。
+#[test]
+fn copying_a_code_block_is_confirmed_in_place() {
+    let dir = sample_folder("preview-copied-pill");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    app.use_language(winc_syntax::find("markdown").unwrap());
+    app.run(Command::Insert(
+        "# 标题\n\n```rust\nfn main() {}\n```\n".into(),
+    ));
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let code = |app: &mut App| {
+        paint(app);
+        app.hits.markdown_codes[0]
+    };
+    let block = code(&mut app);
+    app.on_mouse_move(block.x + block.w / 2.0, block.y + block.h / 2.0);
+    paint(&mut app);
+    let button = crate::view::preview::markdown::copy_button(block);
+    click(&mut app, (button.x + 4.0, button.y + 4.0));
+    assert!(app.preview.markdown.copied.is_some());
+    assert!(app.status.message.is_none(), "不再占用状态栏");
+
+    // 鼠标移出代码块后提示仍在，到时收起。
+    app.on_mouse_move(block.x - 2.0, block.bottom() + 40.0);
+    paint(&mut app);
+    assert!(app.preview.markdown.copied.is_some());
+    let until = app.preview.markdown.copied.as_ref().unwrap().1;
+    assert_eq!(app.markdown_copied_tick(until), None);
+    assert!(app.preview.markdown.copied.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}

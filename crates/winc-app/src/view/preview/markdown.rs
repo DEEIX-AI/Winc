@@ -327,6 +327,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         let at = app.preedit_cursor(preedit);
         at.map(|at| (preedit[..at].chars().count(), preedit.chars().count()))
     };
+    let copied_code = app
+        .preview
+        .markdown
+        .copied
+        .as_ref()
+        .map(|(code, _)| code.clone());
     let md = &mut app.preview.markdown;
     let selection = md
         .selection
@@ -642,15 +648,26 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                     } => {
                         let r = at(rect);
                         app.hits.markdown_codes.push(r);
-                        if r.contains(mouse.0, mouse.1) && area.contains(mouse.0, mouse.1) {
+                        let hovered =
+                            r.contains(mouse.0, mouse.1) && area.contains(mouse.0, mouse.1);
+                        let copied = (copied_code.as_ref())
+                            .is_some_and(|copied| std::sync::Arc::ptr_eq(copied, text));
+                        // 刚复制过的代码块，鼠标移开后「已复制」仍留在原处，直到到时收起。
+                        if copied && !hovered {
+                            copied_pill(frame, p, copy_button(r), area);
+                        }
+                        if hovered {
                             let button = copy_button(r);
-                            code_button(frame, p, button, area, icons::copy);
-                            app.hits
-                                .markdown_links
-                                .push((button, COPY.to_owned(), None));
+                            // 复制按钮换成「已复制」，右边缘不变，其余按钮从它起向左依次排开。
+                            let slot = if copied {
+                                copied_pill(frame, p, button, area)
+                            } else {
+                                code_button(frame, p, button, area, icons::copy);
+                                button
+                            };
+                            app.hits.markdown_links.push((slot, COPY.to_owned(), None));
                             app.hits.markdown_copy = Some(text.clone());
-                            // 其余按钮从复制按钮起向左依次排开。
-                            let mut left = button.x;
+                            let mut left = slot.x;
                             // 图的复制按钮左侧另有全屏查看按钮。
                             if *diagram {
                                 let expand = Rect {
@@ -1408,6 +1425,32 @@ fn code_button(
     frame.rect_clipped(button, 6.0, p.text.alpha(0.08), clip);
     let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
     icon(frame, center, p.text_muted, clip);
+}
+
+/// 绘制复制按钮 `button` 处的「已复制」提示：绿色底、对勾和文字，右边缘与按钮对齐，向左延伸；
+/// 返回提示的范围。文字颜色按底色调到对比度不低于 4.5。
+fn copied_pill(frame: &mut Frame<'_>, p: &Palette, button: Rect, clip: Rect) -> Rect {
+    const SIZE: f32 = 12.0;
+    const PAD: f32 = 8.0;
+    const CHECK: f32 = 10.0;
+    const GAP: f32 = 4.0;
+    let text = winc_i18n::t!("preview-markdown-copied");
+    let w = PAD * 2.0 + CHECK + GAP + frame.measure(Font::ui(SIZE), text);
+    let pill = Rect::new(button.right() - w, button.y, w, button.h);
+    let ink = crate::theme::readable(p.text_on_accent, p.git_added, 4.5);
+    frame.rect_clipped(pill, 6.0, p.editor_bg, clip);
+    frame.rect_clipped(pill, 6.0, p.git_added, clip);
+    let center_y = pill.y + pill.h / 2.0;
+    icons::check(
+        frame,
+        (pill.x + PAD + CHECK / 2.0, center_y),
+        CHECK,
+        ink,
+        clip,
+    );
+    let x = pill.x + PAD + CHECK + GAP;
+    frame.text(Font::ui(SIZE), (x, center_y + SIZE * 0.35), text, ink, clip);
+    pill
 }
 
 /// 绘制围栏代码块 `code` 的语言按钮：当前语言的名称和朝下的箭头，右边缘在 `right`，与按钮
