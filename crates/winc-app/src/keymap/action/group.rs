@@ -13,6 +13,7 @@ impl Action {
             | GoToLine
             | GoToDefinition
             | GoToImplementation
+            | GoToSuper
             | OpenLink
             | FindReferences
             | GoBack
@@ -446,6 +447,7 @@ impl Action {
             | Action::EditSnippets
             | Action::EditProjectSnippets => Some(Module::Plugins),
             Action::GoToImplementation
+            | Action::GoToSuper
             | Action::LspStart
             | Action::LspStop
             | Action::LspRestart

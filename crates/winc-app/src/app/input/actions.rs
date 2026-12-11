@@ -95,6 +95,7 @@ impl App {
             GoToLine => self.open_goto(),
             GoToDefinition => self.go_to_definition(),
             GoToImplementation => self.go_to_implementation(),
+            GoToSuper => self.go_to_super(),
             OpenLink => self.open_caret_link(),
             FindReferences => self.find_references(),
             GoBack => self.navigate_history(false),
@@ -892,6 +893,8 @@ impl App {
             Action::LspCodeActions if !self.lsp_code_actions_available() => return false,
             // 没有支持查找实现的服务器时不可用，命令面板中不列出。
             Action::GoToImplementation if !self.lsp_implementation_available() => return false,
+            // 没有支持跳转到接口或父类的服务器时不可用，命令面板中不列出。
+            Action::GoToSuper if !self.lsp_super_available() => return false,
             // Git 面板中的日志获得焦点时，编辑、查找文字的命令不作用于编辑区的文档；复制和查找
             // 按日志处理（复制提交号、筛选），日志自己的命令照常执行。
             _ if self.focus == Focus::GitPanel

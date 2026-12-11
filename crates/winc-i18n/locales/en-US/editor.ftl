@@ -89,6 +89,10 @@ editor-places-implementations-count = { $count ->
         [one] { $count } implementation
        *[other] { $count } implementations
     }
+editor-places-supertypes-count = { $count ->
+        [one] { $count } supertype
+       *[other] { $count } supertypes
+    }
 editor-places-bookmarks-count = { $count ->
         [one] { $count } bookmark
        *[other] { $count } bookmarks
@@ -101,8 +105,10 @@ editor-places-no-match = No matching locations
 editor-places-usages-suffix = { " " }usages
 editor-places-definitions-suffix = { " " }definitions
 editor-places-implementations-suffix = { " " }implementations
+editor-places-supertypes-suffix = { " " }supertypes
 editor-places-definitions = Definitions
 editor-places-implementations = Implementations
+editor-places-supertypes = Supertypes
 editor-places-usages = Usages
 editor-places-bookmarks = Bookmarks
 

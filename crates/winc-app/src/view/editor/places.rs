@@ -266,6 +266,7 @@ pub(in crate::view) fn draw_title(
             let kind = t!("editor-places-implementations-suffix");
             (places.name.as_str(), kind)
         }
+        PlacesKind::Supertypes => (places.name.as_str(), t!("editor-places-supertypes-suffix")),
         PlacesKind::Bookmarks => (t!("editor-places-bookmarks"), ""),
         PlacesKind::Search => (places.name.as_str(), ""),
     };

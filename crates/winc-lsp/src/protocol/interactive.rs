@@ -23,6 +23,8 @@ pub struct InteractiveOptions {
     pub resolve_action: bool,
     /// 是否允许执行服务器命令。
     pub execute_command: bool,
+    /// 是否支持类型层级（`typeHierarchyProvider`）。
+    pub type_hierarchy: bool,
     /// 签名帮助的触发条件。
     pub signature: Option<SignatureOptions>,
     /// 语义标记的编码和可请求的范围。
@@ -304,6 +306,37 @@ pub struct SemanticEdit {
     pub data: Vec<u32>,
 }
 
+/// 类型层级中的一项（`TypeHierarchyItem`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeHierarchyItem {
+    /// 类型名称。
+    pub name: String,
+    /// 协议中的符号类别。
+    pub kind: u32,
+    /// 附加说明（如模块或包路径）。
+    pub detail: Option<String>,
+    /// 所属文档 URI。
+    pub uri: String,
+    /// 类型的完整范围。
+    pub range: Range,
+    /// 用于跳转的名称范围。
+    pub selection: Range,
+    /// 供 `typeHierarchy/supertypes` 与 `typeHierarchy/subtypes` 原样发回的 JSON 原文。
+    pub(crate) original: Option<String>,
+}
+
+impl TypeHierarchyItem {
+    /// 将此类型层级条目转换为跳转位置。
+    pub fn into_location(self) -> Location {
+        Location {
+            uri: self.uri,
+            range: self.range,
+            selection: self.selection,
+            origin: None,
+        }
+    }
+}
+
 /// 解码声明的功能及其选项。
 pub(super) fn options(caps: Value<'_>, provider: impl Fn(&str) -> bool) -> InteractiveOptions {
     let flag = |value: Value<'_>, key| value.field(key).is_some_and(Value::is_true);
@@ -345,6 +378,7 @@ pub(super) fn options(caps: Value<'_>, provider: impl Fn(&str) -> bool) -> Inter
                 identifier: v.field("identifier").and_then(Value::text),
                 inter_file: flag(v, "interFileDependencies"),
             }),
+        type_hierarchy: provider("typeHierarchyProvider"),
         semantic: caps.field("semanticTokensProvider").and_then(|v| {
             let legend = v.field("legend")?;
             let enabled = |key| {
@@ -546,6 +580,24 @@ pub(crate) fn symbols(value: Value<'_>) -> Option<Vec<DocumentSymbol>> {
     })
 }
 
+/// 解码类型层级条目的数组，空值代表没有结果。
+pub(crate) fn type_hierarchy_items(value: Value<'_>) -> Option<Vec<TypeHierarchyItem>> {
+    if value.is_null() {
+        return Some(Vec::new());
+    }
+    list(value, |item| {
+        Some(TypeHierarchyItem {
+            name: item.field("name")?.text()?,
+            kind: item.field("kind")?.number()?,
+            detail: item.field("detail").and_then(Value::text),
+            uri: crate::server::canonical_uri(&item.field("uri")?.text()?),
+            range: range(item.field("range")?)?,
+            selection: range(item.field("selectionRange")?)?,
+            original: Some(item.0.to_owned()),
+        })
+    })
+}
+
 /// 解码全文、可见范围或增量的整数数组。
 pub(crate) fn semantic(value: Value<'_>) -> Option<SemanticTokens> {
     let id = value.field("resultId").and_then(Value::text);
@@ -638,6 +690,12 @@ pub enum InteractiveRequest {
     ResolveInlay(Box<InlayHint>),
     /// 拉取文档的诊断。
     Diagnostics(DiagnosticQuery),
+    /// 准备位置处的类型层级条目。
+    PrepareTypeHierarchy(Position),
+    /// 查询类型层级条目的父类型或实现的接口。
+    TypeHierarchySupertypes(Box<TypeHierarchyItem>),
+    /// 查询类型层级条目的子类型或实现类。
+    TypeHierarchySubtypes(Box<TypeHierarchyItem>),
 }
 
 /// 其他交互请求的应答。
@@ -673,6 +731,8 @@ pub enum InteractiveResponse {
     ResolvedInlay(Box<InlayHint>),
     /// 文档的诊断结果。
     Diagnostics(DiagnosticReport),
+    /// 类型层级条目的列表。
+    TypeHierarchy(Vec<TypeHierarchyItem>),
 }
 
 /// 服务器发起的请求标识，保留字符串或整数的协议写法。
@@ -712,6 +772,8 @@ pub(crate) enum InteractiveKind {
     ResolvedInlay,
     /// 文档诊断。
     Diagnostics,
+    /// 类型层级查询。
+    TypeHierarchy,
 }
 
 impl InteractiveRequest {
@@ -734,6 +796,9 @@ impl InteractiveRequest {
             Self::InlayHints(_) => K::InlayHints,
             Self::ResolveInlay(_) => K::ResolvedInlay,
             Self::Diagnostics(_) => K::Diagnostics,
+            Self::PrepareTypeHierarchy(_)
+            | Self::TypeHierarchySupertypes(_)
+            | Self::TypeHierarchySubtypes(_) => K::TypeHierarchy,
         }
     }
 
@@ -759,6 +824,10 @@ impl InteractiveRequest {
             Self::InlayHints(_) => caps.inlay_hints.is_some(),
             Self::ResolveInlay(hint) => caps.inlay_hints == Some(true) && hint.resolvable(),
             Self::Diagnostics(_) => caps.diagnostic.is_some(),
+            Self::PrepareTypeHierarchy(_) => caps.type_hierarchy,
+            Self::TypeHierarchySupertypes(item) | Self::TypeHierarchySubtypes(item) => {
+                caps.type_hierarchy && item.original.is_some()
+            }
         }
     }
 }
@@ -789,6 +858,7 @@ pub(crate) fn interactive_response(
         K::InlayHints => R::InlayHints(value.array()?.filter_map(inlay_hint).collect()),
         K::ResolvedInlay => R::ResolvedInlay(Box::new(inlay_hint(value)?)),
         K::Diagnostics => R::Diagnostics(report(value)?),
+        K::TypeHierarchy => R::TypeHierarchy(type_hierarchy_items(value)?),
     })
 }
 

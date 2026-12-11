@@ -6,6 +6,7 @@ cmd-go-to-symbol = 转到文件中的符号…
 cmd-go-to-line = 转到行…
 cmd-go-to-definition = 转到定义
 cmd-go-to-implementation = 转到实现
+cmd-go-to-super = 转到接口 / 父类
 cmd-open-link = 打开链接
 cmd-find-references = 查找引用
 cmd-go-back = 后退

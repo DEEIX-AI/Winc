@@ -674,3 +674,150 @@ fn crashing_server_reports_exit_status_and_stderr() {
     assert!(stopped.flatten().is_some());
     assert_eq!(client.stderr(), "crash-detail");
 }
+
+/// 验证实现跳转与类型层级能力解析、`textDocument/implementation` 与 `typeHierarchy/*` 编解码。
+#[test]
+fn implementation_and_type_hierarchy_roundtrip() {
+    use crate::{InteractiveRequest, InteractiveResponse, Position};
+
+    let (mut client, mut server, wakes) = Fake::start();
+    server.initialize(r#"{"implementationProvider":true,"typeHierarchyProvider":true}"#);
+    let ready = events(&client, &wakes);
+    assert!(ready.iter().any(|event| matches!(
+        event,
+        Event::Ready(caps) if caps.implementation && caps.interactive.type_hierarchy
+    )));
+
+    // 1. textDocument/implementation (LocationLink 返回)
+    let id = client
+        .request(
+            URI.into(),
+            1,
+            Request::Implementation(Position {
+                line: 2,
+                character: 10,
+            }),
+            WAIT,
+        )
+        .unwrap();
+    let req = server.receive("textDocument/implementation");
+    let p = params(&req);
+    assert_eq!(
+        p.field("textDocument")
+            .unwrap()
+            .field("uri")
+            .unwrap()
+            .text()
+            .as_deref(),
+        Some(URI)
+    );
+    assert_eq!(
+        p.field("position").unwrap().field("line").unwrap().number(),
+        Some(2)
+    );
+    server.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"result":[{{"targetUri":"file:///work/impl.rs","targetRange":{{"start":{{"line":10,"character":0}},"end":{{"line":12,"character":1}}}},"targetSelectionRange":{{"start":{{"line":10,"character":7}},"end":{{"line":10,"character":15}}}}}}]}}"#
+    ));
+    let items = events(&client, &wakes);
+    assert!(matches!(
+        &items[..],
+        [Event::Response {
+            result: Ok(Response::Implementation(locs)),
+            ..
+        }] if locs.len() == 1 && locs[0].selection.start.line == 10 && locs[0].selection.start.character == 7
+    ));
+
+    // 2. prepareTypeHierarchy + supertypes + subtypes
+    let prep_id = client
+        .request(
+            URI.into(),
+            1,
+            Request::Interactive(InteractiveRequest::PrepareTypeHierarchy(Position {
+                line: 10,
+                character: 7,
+            })),
+            WAIT,
+        )
+        .unwrap();
+    let prep_req = server.receive("textDocument/prepareTypeHierarchy");
+    assert_eq!(
+        params(&prep_req)
+            .field("position")
+            .unwrap()
+            .field("line")
+            .unwrap()
+            .number(),
+        Some(10)
+    );
+    let raw_item = r#"{"name":"ImplType","kind":5,"uri":"file:///work/impl.rs","range":{"start":{"line":10,"character":0},"end":{"line":12,"character":1}},"selectionRange":{"start":{"line":10,"character":7},"end":{"line":10,"character":15}},"data":"d1"}"#;
+    server.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":{prep_id},"result":[{raw_item}]}}"#
+    ));
+    let prep_events = events(&client, &wakes);
+    let item = match &prep_events[..] {
+        [
+            Event::Response {
+                result: Ok(Response::Interactive(InteractiveResponse::TypeHierarchy(items))),
+                ..
+            },
+        ] => {
+            assert_eq!(items.len(), 1);
+            items[0].clone()
+        }
+        other => panic!("unexpected prepareTypeHierarchy response: {other:?}"),
+    };
+
+    let sup_id = client
+        .request(
+            URI.into(),
+            1,
+            Request::Interactive(InteractiveRequest::TypeHierarchySupertypes(Box::new(
+                item.clone(),
+            ))),
+            WAIT,
+        )
+        .unwrap();
+    let sup_req = server.receive("typeHierarchy/supertypes");
+    assert_eq!(
+        params(&sup_req)
+            .field("item")
+            .unwrap()
+            .field("name")
+            .unwrap()
+            .text()
+            .as_deref(),
+        Some("ImplType")
+    );
+    server.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":{sup_id},"result":[{{"name":"BaseTrait","kind":11,"uri":"{URI}","range":{{"start":{{"line":0,"character":0}},"end":{{"line":4,"character":1}}}},"selectionRange":{{"start":{{"line":0,"character":6}},"end":{{"line":0,"character":15}}}}}}]}}"#
+    ));
+    let sup_events = events(&client, &wakes);
+    assert!(matches!(
+        &sup_events[..],
+        [Event::Response {
+            result: Ok(Response::Interactive(InteractiveResponse::TypeHierarchy(supers))),
+            ..
+        }] if supers.len() == 1 && supers[0].name == "BaseTrait" && supers[0].kind == 11
+    ));
+
+    let sub_id = client
+        .request(
+            URI.into(),
+            1,
+            Request::Interactive(InteractiveRequest::TypeHierarchySubtypes(Box::new(item))),
+            WAIT,
+        )
+        .unwrap();
+    let _sub_req = server.receive("typeHierarchy/subtypes");
+    server.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":{sub_id},"result":null}}"#
+    ));
+    let sub_events = events(&client, &wakes);
+    assert!(matches!(
+        &sub_events[..],
+        [Event::Response {
+            result: Ok(Response::Interactive(InteractiveResponse::TypeHierarchy(subs))),
+            ..
+        }] if subs.is_empty()
+    ));
+}

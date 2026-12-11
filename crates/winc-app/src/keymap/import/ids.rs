@@ -24,6 +24,14 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         &["editor.action.goToImplementation"],
     ),
     (
+        GoToSuper,
+        &["GotoSuperMethod"],
+        &[
+            "editor.action.goToSuperMethod",
+            "java.action.navigateToSuperImplementation",
+        ],
+    ),
+    (
         FindReferences,
         &["FindUsages", "ShowUsages"],
         &[

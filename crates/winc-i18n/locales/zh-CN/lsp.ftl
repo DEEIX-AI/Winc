@@ -76,3 +76,5 @@ lsp-rename-hint = { common-key-enter } 重命名 · Esc 取消
 lsp-renaming = 正在重命名…
 lsp-rename-unavailable = 语言服务器无法重命名此位置的符号
 lsp-edit-failed = 无法应用语言服务器返回的修改
+lsp-supertypes-not-found = 未找到「{ $name }」对应的接口或父类方法
+lsp-supertypes-unsupported = 当前语言服务器不支持查找父接口或父类

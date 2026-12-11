@@ -259,3 +259,134 @@ fn lsp_two_servers_merge_results_and_fall_back_in_order() {
     assert!(hovered(&quiet) && hovered(&trace));
     finish_server_fixture(app, dir);
 }
+
+/// 从实现类型与实现方法通过 `typeHierarchy` 向上跳转到接口与接口方法，并支持多实现回退。
+#[test]
+fn lsp_go_to_super_from_type_and_method() {
+    let server = r#"#!/bin/sh
+export LC_ALL=C
+uri=$1
+trace=$2
+send() {
+    printf 'Content-Length: %s\r\n\r\n%s' "${#1}" "$1"
+}
+reply() {
+    id=${body#*'"id":'}
+    id=${id%%,*}
+    send "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$1}"
+}
+line_num() {
+    after_pos=${body#*'"position":'}
+    val=${after_pos#*'"line":'}
+    val=${val%%,*}
+    val=${val%%\}*}
+    echo "$val"
+}
+while IFS=' ' read -r header length && IFS= read -r blank; do
+    body=$(/bin/dd bs=1 count="${length%?}" 2>/dev/null)
+    printf '%s\n' "$body" >> "$trace"
+    case "$body" in
+        *'"method":"initialize"'*)
+            send '{"jsonrpc":"2.0","id":0,"result":{"capabilities":{"positionEncoding":"utf-16","definitionProvider":true,"referencesProvider":true,"implementationProvider":true,"typeHierarchyProvider":true,"documentSymbolProvider":true,"textDocumentSync":{"openClose":true,"change":2}}}}'
+            ;;
+        *'"method":"textDocument/documentSymbol"'*)
+            reply '[{"name":"Greeter","kind":11,"range":{"start":{"line":0,"character":0},"end":{"line":2,"character":1}},"selectionRange":{"start":{"line":0,"character":6},"end":{"line":0,"character":13}},"children":[{"name":"greet","kind":6,"range":{"start":{"line":1,"character":4},"end":{"line":1,"character":20}},"selectionRange":{"start":{"line":1,"character":7},"end":{"line":1,"character":12}}}]},{"name":"HelloGreeter","kind":23,"range":{"start":{"line":3,"character":0},"end":{"line":3,"character":20}},"selectionRange":{"start":{"line":3,"character":7},"end":{"line":3,"character":19}}},{"name":"Greeter","kind":19,"range":{"start":{"line":4,"character":0},"end":{"line":6,"character":1}},"selectionRange":{"start":{"line":4,"character":5},"end":{"line":4,"character":12}},"children":[{"name":"greet","kind":6,"range":{"start":{"line":5,"character":4},"end":{"line":5,"character":22}},"selectionRange":{"start":{"line":5,"character":7},"end":{"line":5,"character":12}}}]}]'
+            ;;
+        *'"method":"textDocument/prepareTypeHierarchy"'*)
+            ln=$(line_num)
+            case "$ln" in
+                3|4|5)
+                    reply "[{\"name\":\"HelloGreeter\",\"kind\":23,\"uri\":\"$uri\",\"range\":{\"start\":{\"line\":3,\"character\":0},\"end\":{\"line\":6,\"character\":1}},\"selectionRange\":{\"start\":{\"line\":3,\"character\":7},\"end\":{\"line\":3,\"character\":19}}}]"
+                    ;;
+                *)
+                    reply '[]'
+                    ;;
+            esac
+            ;;
+        *'"method":"typeHierarchy/supertypes"'*)
+            reply "[{\"name\":\"Object\",\"kind\":5,\"uri\":\"$uri\",\"range\":{\"start\":{\"line\":3,\"character\":0},\"end\":{\"line\":3,\"character\":20}},\"selectionRange\":{\"start\":{\"line\":3,\"character\":7},\"end\":{\"line\":3,\"character\":19}}},{\"name\":\"Greeter\",\"kind\":11,\"uri\":\"$uri\",\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":2,\"character\":1}},\"selectionRange\":{\"start\":{\"line\":0,\"character\":6},\"end\":{\"line\":0,\"character\":13}}}]"
+            ;;
+        *'"method":"typeHierarchy/subtypes"'*)
+            reply '[]'
+            ;;
+        *'"method":"textDocument/implementation"'*)
+            reply "[{\"uri\":\"$uri\",\"range\":{\"start\":{\"line\":4,\"character\":5},\"end\":{\"line\":4,\"character\":12}}},{\"uri\":\"$uri\",\"range\":{\"start\":{\"line\":5,\"character\":7},\"end\":{\"line\":5,\"character\":12}}}]"
+            ;;
+        *'"method":"shutdown"'*)
+            reply 'null'
+            ;;
+        *'"method":"exit"'*)
+            exit 0
+            ;;
+        *'"id":'*)
+            reply 'null'
+            ;;
+    esac
+done
+"#;
+
+    let (mut app, dir, key, trace) = server_app("lsp-go-to-super", false);
+    winc_backend::testing::write_script(&key.program, server);
+    let source = concat!(
+        "trait Greeter {\n",
+        "    fn greet(&self);\n",
+        "}\n",
+        "struct HelloGreeter;\n",
+        "impl Greeter for HelloGreeter {\n",
+        "    fn greet(&self) {}\n",
+        "}\n",
+    );
+    app.run(Command::SelectAll);
+    app.run(Command::Insert(source.into()));
+    let mut app = attach(app, key);
+
+    assert!(app.lsp_super_available());
+    assert!(app.lsp_implementation_available());
+
+    // 先等待文档符号树就绪（用于方法向上跳转时查找所属外层类型）。
+    let mut now = Instant::now();
+    let until = now + TIMEOUT;
+    loop {
+        app.lsp_feature_tick(now);
+        app.poll_lsp(None);
+        let doc = app.editor.active().unwrap();
+        if app.lsp_symbols(doc).is_some() {
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "symbol tree timed out; trace={}",
+            std::fs::read_to_string(&trace).unwrap_or_default()
+        );
+        now += Duration::from_millis(500);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // 1. 从实现方法跳转到第 1 行接口方法（过滤掉不含该方法的 Object）。
+    app.jump_to(5, 8, 0);
+    app.go_to_super();
+    wait_for(&mut app, |app| {
+        let doc = app.editor.active().unwrap();
+        doc.text().pos_to_line_col(doc.selection.head).0 == 1
+    });
+
+    // 2. 从实现类型跳转到第 0 行接口声明。
+    app.jump_to(3, 8, 0);
+    app.go_to_super();
+    wait_for(&mut app, |app| {
+        let doc = app.editor.active().unwrap();
+        doc.text().pos_to_line_col(doc.selection.head).0 == 0
+    });
+
+    // 3. 多处实现时仍弹出 Implementations 列表。
+    app.go_to_implementation();
+    wait_for(&mut app, |app| {
+        app.overlays
+            .picker
+            .places
+            .as_ref()
+            .is_some_and(|p| p.kind == PlacesKind::Implementations && p.items.len() == 2)
+    });
+
+    finish_server_fixture(app, dir);
+}

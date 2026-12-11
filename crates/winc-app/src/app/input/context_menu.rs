@@ -354,6 +354,8 @@ pub enum MenuCommand {
     GoToDefinition,
     /// 转到光标处符号的实现，只在当前文档有支持查找实现的语言服务器时列出。
     GoToImplementation,
+    /// 转到当前符号对应的接口或父类/父方法。
+    GoToSuper,
     /// 打开光标处的链接。
     OpenLink,
     FindReferences,
@@ -886,6 +888,7 @@ impl MenuCommand {
             MenuCommand::GitRollbackFile => Action::ChangesRollback,
             MenuCommand::GoToDefinition => Action::GoToDefinition,
             MenuCommand::GoToImplementation => Action::GoToImplementation,
+            MenuCommand::GoToSuper => Action::GoToSuper,
             MenuCommand::OpenLink => Action::OpenLink,
             MenuCommand::FindReferences => Action::FindReferences,
             MenuCommand::LspCodeActions => Action::LspCodeActions,

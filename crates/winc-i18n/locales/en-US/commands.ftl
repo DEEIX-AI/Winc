@@ -6,6 +6,7 @@ cmd-go-to-symbol = Go to Symbol in File…
 cmd-go-to-line = Go to Line…
 cmd-go-to-definition = Go to Definition
 cmd-go-to-implementation = Go to Implementation
+cmd-go-to-super = Go to Super Method / Type
 cmd-open-link = Open Link
 cmd-find-references = Find References
 cmd-go-back = Back

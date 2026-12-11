@@ -27,6 +27,16 @@ struct Block {
     max_end: usize,
 }
 
+/// 供接口/父类跳转定位所属类型使用的原始语言服务器符号信息。
+pub(super) struct LspSymbol {
+    /// 协议中的符号类别（`SymbolKind`）。
+    pub(super) kind: u32,
+    /// 符号名称所在行（从 0 起）。
+    pub(super) line: usize,
+    /// 所属外层类型符号的 `(line, col)`；顶层符号或模块为 `None`。
+    pub(super) parent_type: Option<(usize, usize)>,
+}
+
 /// 某一文档版本的符号结果。
 struct Entry {
     /// 最近一次请求的版本。
@@ -37,6 +47,8 @@ struct Entry {
     lines: usize,
     /// 已返回且有效的符号。没有可用结果时由词法识别。
     symbols: Vec<Symbol>,
+    /// 保留了原始协议类别与所属外层类型关系的符号。
+    lsp_symbols: Vec<LspSymbol>,
     /// 按起点排序的块。
     blocks: Vec<Block>,
 }
@@ -101,9 +113,10 @@ pub(super) struct Symbols {
 }
 
 impl App {
-    /// 粘滞滚动或大纲可见时，停稳后查询当前文档的符号。
+    /// 粘滞滚动、大纲可见或存在支持类型层级的服务器时，停稳后查询当前文档的符号。
     pub(super) fn lsp_symbols_tick(&mut self, now: Instant) -> Option<Instant> {
-        if self.config.sticky_scroll == Some(false) && !self.outline_shown() {
+        let needs_super = self.lsp_any(|caps| caps.interactive.type_hierarchy);
+        if !needs_super && self.config.sticky_scroll == Some(false) && !self.outline_shown() {
             return None;
         }
         let doc = self.editor.active()?;
@@ -153,6 +166,7 @@ impl App {
                 revision,
                 lines: 0,
                 symbols: Vec::new(),
+                lsp_symbols: Vec::new(),
                 blocks: Vec::new(),
             });
             entry.requested = revision;
@@ -167,6 +181,14 @@ impl App {
         let entry = self.lsp.symbols.cache.get(&doc.id)?;
         (entry.revision == doc.revision && !entry.symbols.is_empty())
             .then_some(entry.symbols.as_slice())
+    }
+
+    /// 返回文档 `id` 最近缓存的原始符号树及其对应版本。
+    pub(super) fn lsp_symbol_tree(&self, id: DocumentId) -> Option<(u64, &[LspSymbol])> {
+        let doc = self.editor.document(id).filter(|doc| doc.lsp_attached())?;
+        let entry = self.lsp.symbols.cache.get(&id)?;
+        (entry.revision == doc.revision && !entry.lsp_symbols.is_empty())
+            .then_some((entry.revision, entry.lsp_symbols.as_slice()))
     }
 
     /// 接收与服务器及文档版本仍一致的符号，更新已打开的符号列表。
@@ -190,9 +212,10 @@ impl App {
             revision,
             lines: rope.len_lines(),
             symbols: Vec::new(),
+            lsp_symbols: Vec::new(),
             blocks: Vec::new(),
         };
-        collect(&mut entry, rope, encoding, symbols, 0, None);
+        collect(&mut entry, rope, encoding, symbols, 0, None, None);
         entry
             .symbols
             .sort_by_key(|symbol| (symbol.line, symbol.col));
@@ -276,6 +299,7 @@ fn collect(
     items: Vec<DocumentSymbol>,
     depth: usize,
     parent: Option<&str>,
+    parent_type: Option<(usize, usize)>,
 ) {
     for item in items {
         let line = item.selection.start.line;
@@ -286,6 +310,7 @@ fn collect(
         let Some(offset) = encoding.offset(rope, item.selection.start) else {
             continue;
         };
+        let col = offset - rope.line_to_char(line);
         let kind = match item.kind {
             2..=4 => SymbolKind::Module,
             5 | 10 | 11 | 23 | 26 => SymbolKind::Type,
@@ -304,15 +329,25 @@ fn collect(
                 max_end: end,
             });
         }
+        entry.lsp_symbols.push(LspSymbol {
+            kind: item.kind,
+            line,
+            parent_type,
+        });
         entry.symbols.push(Symbol {
             name: item.name.clone(),
             kind,
             line,
-            col: offset - rope.line_to_char(line),
+            col,
             container: parent.map(str::to_owned),
             depth,
             heading: 0,
         });
+        let next_type = if matches!(item.kind, 5 | 10 | 11 | 19 | 23) {
+            Some((line, col))
+        } else {
+            parent_type
+        };
         collect(
             entry,
             rope,
@@ -320,6 +355,7 @@ fn collect(
             item.children,
             depth + 1,
             Some(&item.name),
+            next_type,
         );
     }
 }
@@ -358,9 +394,18 @@ fn blocks_start_at_the_name_and_keep_the_impl() {
         revision: 0,
         lines: 0,
         symbols: Vec::new(),
+        lsp_symbols: Vec::new(),
         blocks: Vec::new(),
     };
-    collect(&mut entry, &rope, PositionEncoding::Utf16, items, 0, None);
+    collect(
+        &mut entry,
+        &rope,
+        PositionEncoding::Utf16,
+        items,
+        0,
+        None,
+        None,
+    );
     let names: Vec<&str> = entry.symbols.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["App", "alpha"]);
     let blocks: Vec<_> = entry.blocks.iter().map(|b| (b.start, b.end)).collect();

@@ -904,6 +904,7 @@ impl App {
             MenuCommand::CompareWithBranch => self.git_compare_active_with_branch(),
             MenuCommand::GoToDefinition => self.go_to_definition(),
             MenuCommand::GoToImplementation => self.go_to_implementation(),
+            MenuCommand::GoToSuper => self.go_to_super(),
             MenuCommand::OpenLink => self.open_caret_link(),
             MenuCommand::FindReferences => self.find_references(),
             MenuCommand::LspCodeActions => self.show_lsp_actions(),

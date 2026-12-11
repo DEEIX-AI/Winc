@@ -21,6 +21,8 @@ pub enum Action {
     GoToDefinition,
     /// 转到光标处符号的实现，只由语言服务器查找。
     GoToImplementation,
+    /// 跳转到当前实现类或实现方法对应的接口、父类或父方法。
+    GoToSuper,
     OpenLink,
     FindReferences,
     GoBack,

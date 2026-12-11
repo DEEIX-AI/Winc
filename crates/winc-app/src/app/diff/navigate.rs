@@ -38,6 +38,23 @@ impl App {
         true
     }
 
+    /// 当前标签是可编辑差异且光标在右侧文件时，转发 `action` 执行协议导航；返回是否为差异标签。
+    pub(in crate::app) fn navigate_in_diff_action(&mut self, action: fn(&mut App)) -> bool {
+        if self.combined_active() {
+            self.in_combined_current(|app| app.navigate_in_diff_action(action));
+            return true;
+        }
+        let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) else {
+            return false;
+        };
+        let on_file = view.new.path.is_some()
+            && (view.editing || view.read_caret().is_some_and(|(side, _)| side == RIGHT));
+        if on_file {
+            let _ = self.in_diff_navigation(action);
+        }
+        true
+    }
+
     /// 以差异右侧文件的文档为当前文档运行 `f`（转到定义、查找用法，及其后到达的结果）。右侧不是
     /// 工作区中的文件，或光标在左侧时不运行，返回 `None`。
     ///

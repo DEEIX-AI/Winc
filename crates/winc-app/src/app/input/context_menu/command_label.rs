@@ -395,6 +395,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::PortForget(_) => t!("workspace-port-forget"),
         MenuCommand::GoToDefinition => t!("cmd-go-to-definition"),
         MenuCommand::GoToImplementation => t!("cmd-go-to-implementation"),
+        MenuCommand::GoToSuper => t!("cmd-go-to-super"),
         MenuCommand::OpenLink => t!("cmd-open-link"),
         MenuCommand::FindReferences => t!("cmd-find-references"),
         MenuCommand::AddBookmark => t!("menu-add-bookmark"),

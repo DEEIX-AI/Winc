@@ -74,14 +74,17 @@ editor-open-folder-first = 请先打开一个目录
 editor-places-definitions-count = { $count } 处定义
 editor-places-usages-count = { $count } 个用法
 editor-places-implementations-count = { $count } 处实现
+editor-places-supertypes-count = { $count } 处接口 / 父类
 editor-places-bookmarks-count = { $count } 个书签
 editor-places-search-count = { $count } 个结果
 editor-places-no-match = 无匹配的位置
 editor-places-usages-suffix = { " " }的用法
 editor-places-definitions-suffix = { " " }的定义
 editor-places-implementations-suffix = { " " }的实现
+editor-places-supertypes-suffix = { " " }的接口 / 父类
 editor-places-definitions = 定义
 editor-places-implementations = 实现
+editor-places-supertypes = 接口 / 父类
 editor-places-usages = 用法
 editor-places-bookmarks = 书签
 

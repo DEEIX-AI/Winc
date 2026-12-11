@@ -120,13 +120,37 @@ pub(super) enum Feature {
         /// 发起请求时光标所在的名字。
         name: String,
     },
+    /// 收到 `typeHierarchy` 子类型或父类型结果后跳转或展示列表。
+    NavigateHierarchy {
+        /// 查询的目的（`Implementation` 或 `Super`）。
+        goal: super::navigation::Goal,
+        /// 发起请求时光标所在的名字。
+        name: String,
+    },
+    /// 从方法向上查找父接口方法时，先对所属类型准备类型层级。
+    SuperMethodPrep {
+        /// 目标方法名。
+        name: String,
+    },
+    /// 收到所属类型的父类型列表后，在父类型源码范围内定位同名方法（支持向上多层回溯）。
+    SuperMethodSupertypes {
+        /// 目标方法名。
+        name: String,
+        /// 剩余允许向上扩展的层级深度。
+        depth: u8,
+        /// 同层或下一层待扩展的父类型队列。
+        queue: Vec<winc_lsp::TypeHierarchyItem>,
+    },
 }
 
 impl Feature {
     /// 返回用于取消同类请求的类别。互不替换的请求返回 `None`，以 [`Lane::Each`] 为键保存。
     fn lane(&self) -> Option<Lane> {
         let lane = match self {
-            Self::Navigate { .. } => Lane::Navigation,
+            Self::Navigate { .. }
+            | Self::NavigateHierarchy { .. }
+            | Self::SuperMethodPrep { .. }
+            | Self::SuperMethodSupertypes { .. } => Lane::Navigation,
             Self::Format => Lane::Format,
             Self::Hover => Lane::Hover,
             Self::Signature => Lane::Signature,
@@ -163,9 +187,13 @@ impl Feature {
             Self::Completion | Self::Actions | Self::CardActions(_) | Self::InlayHints(_) => {
                 Mode::All
             }
-            Self::Hover | Self::Signature | Self::Navigate { .. } | Self::Symbols => {
-                Mode::One { retry: true }
-            }
+            Self::Hover
+            | Self::Signature
+            | Self::Navigate { .. }
+            | Self::NavigateHierarchy { .. }
+            | Self::SuperMethodPrep { .. }
+            | Self::SuperMethodSupertypes { .. }
+            | Self::Symbols => Mode::One { retry: true },
             _ => Mode::One { retry: false },
         }
     }
@@ -291,7 +319,7 @@ impl App {
             completion |= caps.completion.is_some();
             actions |= caps.interactive.code_actions;
             semantic |= caps.interactive.semantic.is_some();
-            symbols |= caps.interactive.symbols;
+            symbols |= caps.interactive.symbols || caps.interactive.type_hierarchy;
             None::<()>
         });
         let completion_active = completion
@@ -751,12 +779,36 @@ impl App {
         }
         // 从差异中发起的只有导航：结果在该文件的文档中处理。
         if from_diff {
-            if let Feature::Navigate { goal, name } = pending.feature {
-                self.in_active_diff(|app| {
-                    app.in_diff_navigation(|app| {
-                        app.lsp_navigation_result(goal, name, encoding, result)
-                    })
-                });
+            match pending.feature {
+                Feature::Navigate { goal, name } => {
+                    self.in_active_diff(|app| {
+                        app.in_diff_navigation(|app| {
+                            app.lsp_navigation_result(goal, name, encoding, result)
+                        })
+                    });
+                }
+                Feature::NavigateHierarchy { goal, name } => {
+                    self.in_active_diff(|app| {
+                        app.in_diff_navigation(|app| {
+                            app.lsp_hierarchy_result(goal, name, encoding, result)
+                        })
+                    });
+                }
+                Feature::SuperMethodPrep { name } => {
+                    self.in_active_diff(|app| {
+                        app.in_diff_navigation(|app| app.lsp_super_method_prep_result(name, result))
+                    });
+                }
+                Feature::SuperMethodSupertypes { name, depth, queue } => {
+                    self.in_active_diff(|app| {
+                        app.in_diff_navigation(|app| {
+                            app.lsp_super_method_supertypes_result(
+                                name, depth, queue, encoding, result,
+                            )
+                        })
+                    });
+                }
+                _ => {}
             }
             return;
         }
@@ -837,6 +889,15 @@ impl App {
             Feature::Navigate { goal, name } => {
                 self.lsp_navigation_result(goal, name, encoding, result);
             }
+            Feature::NavigateHierarchy { goal, name } => {
+                self.lsp_hierarchy_result(goal, name, encoding, result);
+            }
+            Feature::SuperMethodPrep { name } => {
+                self.lsp_super_method_prep_result(name, result);
+            }
+            Feature::SuperMethodSupertypes { name, depth, queue } => {
+                self.lsp_super_method_supertypes_result(name, depth, queue, encoding, result);
+            }
         }
     }
 }
@@ -856,6 +917,7 @@ fn unanswered(result: &Result<Response, RequestError>) -> bool {
         ) => places.is_empty(),
         Ok(Response::Interactive(InteractiveResponse::Signature(signature))) => signature.is_none(),
         Ok(Response::Interactive(InteractiveResponse::Symbols(symbols))) => symbols.is_empty(),
+        Ok(Response::Interactive(InteractiveResponse::TypeHierarchy(items))) => items.is_empty(),
         Ok(_) => false,
     }
 }
