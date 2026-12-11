@@ -445,6 +445,7 @@ workspace-tip-more-actions = More actions
 workspace-tip-more-buttons = More Buttons
 workspace-tip-file-details = { $size } · Modified { $time }
 workspace-tip-missed-notices = Missed notices
+workspace-tip-notices = Recent notices
 workspace-tip-show-as-tree = Show as Tree
 workspace-tip-show-as-list = Show as List
 workspace-tip-previous-conflict = Previous conflict

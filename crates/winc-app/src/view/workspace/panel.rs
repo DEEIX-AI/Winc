@@ -892,10 +892,11 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::PluginButton(bar, index) => app.plugin_button_tooltip(bar, index),
         Hover::Status(item @ crate::app::StatusItem::Notices) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            let label = with_key(
-                t!("workspace-tip-missed-notices"),
-                Some(Action::RecentNotices),
-            );
+            let tip = match app.notices.missed() {
+                Some(_) => t!("workspace-tip-missed-notices"),
+                None => t!("workspace-tip-notices"),
+            };
+            let label = with_key(tip, Some(Action::RecentNotices));
             Some((rect, label))
         }
         Hover::Start(_) | Hover::PickerRow(_) => super::start::recent_tooltip(app),

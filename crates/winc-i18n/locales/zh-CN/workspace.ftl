@@ -373,6 +373,7 @@ workspace-tip-more-actions = 更多操作
 workspace-tip-more-buttons = 更多按钮
 workspace-tip-file-details = { $size } · 修改于 { $time }
 workspace-tip-missed-notices = 有未查看的提示
+workspace-tip-notices = 最近的提示
 workspace-tip-show-as-tree = 以树形显示
 workspace-tip-show-as-list = 以列表显示
 workspace-tip-previous-conflict = 上一处冲突
