@@ -974,7 +974,7 @@ impl App {
 
     /// 删除选区时，若选区覆盖了某链接的全部可见文字，则连同隐藏的链接语法一并删除，避免残留
     /// 空壳 `[](url)`。未命中时返回 `false`，交由普通删除处理。
-    fn live_delete_selection(&mut self) -> bool {
+    pub(in crate::app) fn live_delete_selection(&mut self) -> bool {
         let Some(doc) = self.editor.active() else {
             return false;
         };

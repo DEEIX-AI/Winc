@@ -8,6 +8,7 @@ fn request(page: usize, width: u32, thumb: bool) -> Request {
         width,
         height: width,
         thumb,
+        dark: None,
     }
 }
 

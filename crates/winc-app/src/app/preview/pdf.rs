@@ -44,23 +44,25 @@ const MAX_PAGE_PIXELS: f64 = 17_000_000.0;
 /// 触控板捏合累计到该比例时缩放一档；PDF 预览与图片预览共用。
 pub(in crate::app::preview) const PINCH_STEP: f32 = 0.2;
 
+/// 深色主题重着色用的（底色 RGB，前景色 RGB）。
+type DarkTheme = ([u8; 3], [u8; 3]);
+
 /// 将颜色转为 8 位 RGB，用于在深色主题下重着色 PDF 页面。
 fn theme_rgb(color: cpui_render::Color) -> [u8; 3] {
     let ch = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     [ch(color.r), ch(color.g), ch(color.b)]
 }
 
-/// 按保持色相的亮度反转把 PDF 页面位图 `raw` 重着色到深色主题的底色 `bg` 与前景色 `fg`。
+/// 在后台渲染线程上按保持色相的亮度反转原地重着色 PDF 页面位图到深色主题的 `bg..fg`。
 ///
 /// 每个像素保留 HSL 色相与饱和度并反转亮度（`L' = 1 - L`，各通道偏移 `255 - max - min`），
 /// 再线性映射到 `bg..fg`，使白纸贴合编辑器底色、黑字贴合正文前景色，彩色内容保持原有色相。
-fn recolor_dark(raw: &Pixels, bg: [u8; 3], fg: [u8; 3]) -> Pixels {
-    let mut rgba = raw.rgba.clone();
+fn recolor_dark_in_place(pixels: &mut Pixels, bg: [u8; 3], fg: [u8; 3]) {
     let map = |c: i32, lo: u8, hi: u8| -> u8 {
         let (lo, hi) = (i32::from(lo), i32::from(hi));
         (lo + ((hi - lo) * c + 127) / 255).clamp(0, 255) as u8
     };
-    for px in rgba.as_chunks_mut::<4>().0 {
+    for px in pixels.rgba.as_chunks_mut::<4>().0 {
         let (r, g, b) = (i32::from(px[0]), i32::from(px[1]), i32::from(px[2]));
         let hi = r.max(g).max(b);
         let lo = r.min(g).min(b);
@@ -68,11 +70,6 @@ fn recolor_dark(raw: &Pixels, bg: [u8; 3], fg: [u8; 3]) -> Pixels {
         px[0] = map(r + delta, bg[0], fg[0]);
         px[1] = map(g + delta, bg[1], fg[1]);
         px[2] = map(b + delta, bg[2], fg[2]);
-    }
-    Pixels {
-        width: raw.width,
-        height: raw.height,
-        rgba,
     }
 }
 
@@ -180,12 +177,13 @@ pub(crate) struct ZoomMotion {
     pub(crate) anchor: (f32, f32),
 }
 
-/// 渲染线程的请求：页号（从 0 起）、位图大小（物理像素），以及是否为缩略图。
+/// 渲染线程的请求：页号（从 0 起）、位图大小（物理像素）、是否为缩略图及深色主题色。
 struct Request {
     page: usize,
     width: u32,
     height: u32,
     thumb: bool,
+    dark: Option<DarkTheme>,
 }
 
 /// 从排队的请求 `pending` 中取出最先要渲染的一个：在 `wanted`（当前需要的（页号，位图宽度）及其
@@ -198,7 +196,9 @@ fn take_next(
     pending.retain(|r| rank(r).is_some());
     let at = (0..pending.len()).min_by_key(|&i| rank(&pending[i]))?;
     let next = pending.remove(at)?;
-    pending.retain(|r| (r.page, r.width, r.thumb) != (next.page, next.width, next.thumb));
+    pending.retain(|r| {
+        (r.page, r.width, r.thumb, r.dark) != (next.page, next.width, next.thumb, next.dark)
+    });
     Some(next)
 }
 
@@ -206,8 +206,15 @@ fn take_next(
 enum Done {
     /// 打开的结果：各页大小，或失败的原因。
     Opened(u64, Result<Vec<PageSize>, String>),
-    /// 渲染完的一页：页号、请求的位图宽度、是否为缩略图，以及位图或失败的原因。
-    Rendered(u64, usize, u32, bool, Result<Arc<Pixels>, String>),
+    /// 渲染完的一页：页号、请求的位图宽度、是否为缩略图、深色主题色，以及位图或失败的原因。
+    Rendered(
+        u64,
+        usize,
+        u32,
+        bool,
+        Option<DarkTheme>,
+        Result<Arc<Pixels>, String>,
+    ),
     /// 读出的目录（书签）；没有目录、读不出来时为空。
     Outline(u64, Vec<OutlineItem>),
 }
@@ -245,10 +252,8 @@ pub(crate) struct PdfPreview {
     pub outline: Option<Arc<[OutlineItem]>>,
     /// 渲染好的页：页号到位图，只保留当前需要的页。
     pub rendered: HashMap<usize, Arc<Pixels>>,
-    /// 深色主题下重着色后的位图对应的主题色（背景、前景）；浅色主题时为 `None`。
-    dark_theme: Option<([u8; 3], [u8; 3])>,
-    /// 深色主题下重着色缓存：`(是否为缩略图, 页号)` 到 `(原始位图, 重着色位图)`。
-    dark_cache: HashMap<(bool, usize), (Arc<Pixels>, Arc<Pixels>)>,
+    /// 当前渲染所用的深色主题色（背景、前景）；浅色主题时为 `None`。
+    dark_theme: Option<DarkTheme>,
     /// 渲染失败的（页号，位图宽度）和原因：在页面上显示原因，不再重复请求；位图宽度改变（窗口
     /// 缩放）或重新打开文档时重试。
     pub failed: HashMap<(usize, u32), String>,
@@ -299,7 +304,6 @@ impl Default for PdfPreview {
             outline: None,
             rendered: HashMap::new(),
             dark_theme: None,
-            dark_cache: HashMap::new(),
             failed: HashMap::new(),
             scroll: 0.0,
             area: Rect::default(),
@@ -332,7 +336,7 @@ impl PdfPreview {
         std::mem::swap(&mut self.places, &mut other.places);
     }
 
-    /// 同步深色主题重着色缓存所用的背景色和前景色；主题变化或切回浅色时清空旧缓存。
+    /// 同步深色主题重着色所用的背景色和前景色；主题变化时清空已缓存位图，由渲染线程在后台重新着色。
     pub(crate) fn sync_dark_theme(
         &mut self,
         theme: Option<(cpui_render::Color, cpui_render::Color)>,
@@ -340,30 +344,10 @@ impl PdfPreview {
         let theme = theme.map(|(bg, fg)| (theme_rgb(bg), theme_rgb(fg)));
         if self.dark_theme != theme {
             self.dark_theme = theme;
-            self.dark_cache.clear();
+            self.rendered.clear();
+            self.thumbs.clear();
+            self.requested.clear();
         }
-    }
-
-    /// 返回用于绘制的第 `page` 页（或缩略图）位图；深色主题下按当前主题色缓存重着色结果。
-    pub(crate) fn display_page(&mut self, page: usize, thumb: bool) -> Option<Arc<Pixels>> {
-        let raw = if thumb {
-            self.thumbs.get(&page)?
-        } else {
-            self.rendered.get(&page)?
-        };
-        let Some((bg, fg)) = self.dark_theme else {
-            return Some(Arc::clone(raw));
-        };
-        let key = (thumb, page);
-        if let Some((source, themed)) = self.dark_cache.get(&key)
-            && Arc::ptr_eq(source, raw)
-        {
-            return Some(Arc::clone(themed));
-        }
-        let themed = Arc::new(recolor_dark(raw, bg, fg));
-        self.dark_cache
-            .insert(key, (Arc::clone(raw), Arc::clone(&themed)));
-        Some(themed)
     }
 
     /// 结束渲染线程，释放各页的位图，回到没有文档的状态；当前文档的阅读位置记入 `places`。
@@ -382,7 +366,6 @@ impl PdfPreview {
         self.pages = None;
         self.outline = None;
         self.rendered.clear();
-        self.dark_cache.clear();
         self.failed.clear();
         self.scroll = 0.0;
         self.height = 0.0;
@@ -573,9 +556,15 @@ impl App {
                     };
                     let pixels = document
                         .render(request.page, request.width, request.height)
-                        .map(Arc::new);
-                    let (page, width, thumb) = (request.page, request.width, request.thumb);
-                    let done = Done::Rendered(generation, page, width, thumb, pixels);
+                        .map(|mut pixels| {
+                            if let Some((bg, fg)) = request.dark {
+                                recolor_dark_in_place(&mut pixels, bg, fg);
+                            }
+                            Arc::new(pixels)
+                        });
+                    let (page, width, thumb, dark) =
+                        (request.page, request.width, request.thumb, request.dark);
+                    let done = Done::Rendered(generation, page, width, thumb, dark, pixels);
                     if sender.send(done).is_err() {
                         return;
                     }
@@ -624,8 +613,8 @@ impl App {
                     self.outline_source_changed();
                     changed = true;
                 }
-                Done::Rendered(generation, page, width, thumb, pixels)
-                    if generation == pdf.generation =>
+                Done::Rendered(generation, page, width, thumb, dark, pixels)
+                    if generation == pdf.generation && dark == pdf.dark_theme =>
                 {
                     pdf.requested.remove(&(page, width));
                     match pixels {
@@ -669,13 +658,6 @@ impl App {
         // 尺寸不符的旧位图留到新的渲染完成：缩放后先缩放显示旧位图，不出现空白。
         pdf.rendered
             .retain(|page, _| pages.iter().any(|(wanted, ..)| wanted == page));
-        pdf.dark_cache.retain(|&(thumb, page), _| {
-            if thumb {
-                pdf.thumbs.contains_key(&page)
-            } else {
-                pdf.rendered.contains_key(&page)
-            }
-        });
         let mut ranks: HashMap<(usize, u32), usize> = HashMap::with_capacity(pages.len());
         for (rank, entry) in pages.iter().chain(thumbs).enumerate() {
             ranks.entry(key(entry)).or_insert(rank);
@@ -701,6 +683,7 @@ impl App {
                     width,
                     height,
                     thumb,
+                    dark: pdf.dark_theme,
                 })
                 .is_ok()
             {

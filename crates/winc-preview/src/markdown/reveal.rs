@@ -148,6 +148,19 @@ pub fn expand_deleted_links(text: &str, selected: Range<usize>) -> Option<Range<
             _ => {}
         }
     }
+    // 引用式链接（`[文字][ref]` 或 `[文字][]`）的定义常在文末，单行切片解析不到时按语法补齐。
+    if out == selected {
+        let before = &text[..selected.start];
+        let after = &text[selected.end..];
+        if before.ends_with('[')
+            && !before.ends_with("![")
+            && let Some(rest) = after.strip_prefix("][")
+            && let Some(close) = rest.find(']')
+            && !rest[..close].contains(['[', '\n', '\r'])
+        {
+            return Some(selected.start - 1..selected.end + 2 + close + 1);
+        }
+    }
     (out != selected).then_some(out)
 }
 

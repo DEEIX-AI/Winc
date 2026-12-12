@@ -701,6 +701,9 @@ impl App {
         self.set_clipboard(content, whole_line);
 
         if cut {
+            if !whole_line && self.markdown_live() && self.live_delete_selection() {
+                return;
+            }
             // 剪切只删除选中的文字：空选区（光标）替换为空串不算修改。
             self.run(if whole_line {
                 Command::DeleteLine

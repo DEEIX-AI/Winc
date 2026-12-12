@@ -108,7 +108,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         // 页面四周一圈细边框与背景区分，裁剪到正文区域内：滚出顶部的页不画到标签栏上。
         frame.rect_clipped(page.inset(-1.0, -1.0), 0.0, border, body);
         frame.rect_clipped(page, 0.0, bg, body);
-        match app.preview.pdf.display_page(i, false) {
+        match app.preview.pdf.rendered.get(&i) {
             Some(pixels) if (pixels.width, pixels.height) == (dw, dh) => {
                 frame.pixels((page.x, page.y), dw, dh, &pixels.rgba, body);
             }
@@ -118,7 +118,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             None => {
                 if let Some(reason) = app.preview.pdf.failed.get(&(i, w)) {
                     draw_failure(app, frame, page.intersect(body), reason);
-                } else if let Some(thumb) = app.preview.pdf.display_page(i, true) {
+                } else if let Some(thumb) = app.preview.pdf.thumbs.get(&i) {
                     // 缩略图栏已有这一页：渲染完成前先放大显示，不显示空白底。
                     frame.pixels_scaled(page, thumb.width, thumb.height, &thumb.rgba, body);
                 }
@@ -219,8 +219,8 @@ fn draw_strip(
         frame.rect_clipped(thumb.inset(-line, -line), 0.0, color, visible);
         frame.rect_clipped(thumb, 0.0, thumb_bg, visible);
         let ready =
-            |px: &std::sync::Arc<winc_preview::image::Pixels>| px.width == w && px.height == h;
-        if let Some(pixels) = app.preview.pdf.display_page(i, true).filter(ready) {
+            |px: &&std::sync::Arc<winc_preview::image::Pixels>| px.width == w && px.height == h;
+        if let Some(pixels) = app.preview.pdf.thumbs.get(&i).filter(ready) {
             frame.pixels((thumb.x, thumb.y), w, h, &pixels.rgba, visible);
         }
         let text = (i + 1).to_string();
