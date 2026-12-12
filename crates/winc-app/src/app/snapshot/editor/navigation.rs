@@ -437,3 +437,62 @@ fn a_member_call_goes_to_the_receiver_type_not_the_same_name_here() {
     app.close_picker();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 同一文件 10 行以内的转到定义也记入导航历史，后退可回到发起跳转的位置（#1602）。
+#[test]
+fn short_same_file_go_to_definition_can_go_back() {
+    let dir = winc_config::files::canonicalize(sample_folder("short-jump")).unwrap();
+    let file = dir.join("main.rs");
+    std::fs::write(&file, "fn target() {}\nfn caller() {\n    target();\n}\n").unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_path(&file);
+
+    caret_on(&mut app, "target", 1);
+    app.track_navigation();
+    let origin = app.editor.active().unwrap().selection.head;
+    assert_eq!(app.editor.active().unwrap().text().line_of(origin), 2);
+
+    app.go_to_definition();
+    let landed = app.editor.active().unwrap().selection.head;
+    assert_eq!(app.editor.active().unwrap().text().line_of(landed), 0);
+
+    app.navigate(false);
+    let back = app.editor.active().unwrap().selection.head;
+    assert_eq!(app.editor.active().unwrap().text().line_of(back), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 开启「只显示匹配行」行过滤时停用粘性滚动，避免外层 JSON 层级遮挡搜索结果（#1622）。
+#[test]
+fn line_filter_hides_sticky_rows_and_restores_them_when_cleared() {
+    let dir = sample_folder("sticky-filter");
+    let file = dir.join("data.json");
+    let mut json = String::from("{\n  \"outer\": {\n    \"inner\": {\n");
+    for i in 0..40 {
+        json.push_str(&format!("      \"k{i}\": \"v{i}\",\n"));
+    }
+    json.push_str("      \"needle\": \"hit\"\n    }\n  }\n}\n");
+    std::fs::write(&file, json).unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_path(&file);
+    app.editor.active_mut().unwrap().scroll_line = 20.0;
+
+    assert!(
+        !app.sticky_rows().is_empty(),
+        "未过滤时深层 JSON 应显示粘性滚动行"
+    );
+    assert!(app.sticky_depth(25) > 0);
+
+    app.open_search(false);
+    app.bars.search.query = "needle".into();
+    app.search_changed();
+    app.press_search_button(SearchButton::Filter);
+    assert!(app.editor.active().unwrap().folds().is_filtered());
+    assert!(app.sticky_rows().is_empty());
+    assert_eq!(app.sticky_depth(25), 0);
+
+    app.press_search_button(SearchButton::Filter);
+    app.editor.active_mut().unwrap().scroll_line = 20.0;
+    assert!(!app.sticky_rows().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}

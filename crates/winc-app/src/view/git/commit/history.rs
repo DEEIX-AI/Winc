@@ -167,12 +167,12 @@ fn draw_history_fades(app: &App, frame: &mut Frame<'_>, rows: Rect) {
         let top = Rect::new(rows.x, rows.y, rows.w, height);
         let strength = (scroll / TAB_FADE).min(1.0);
         if strength > 0.0 {
-            frame.with_opacity(strength, |frame| fade_down(frame, top, color));
+            frame.with_opacity(strength, |frame| fade_down(app, frame, top, color));
         }
         let bottom = Rect::new(rows.x, rows.bottom() - height, rows.w, height);
         let strength = (below / TAB_FADE).min(1.0);
         if strength > 0.0 {
-            frame.with_opacity(strength, |frame| fade_up(frame, bottom, color));
+            frame.with_opacity(strength, |frame| fade_up(app, frame, bottom, color));
         }
     });
 }

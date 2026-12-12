@@ -732,6 +732,7 @@ impl App {
         };
         let (start, end) = target.resolve(doc.text());
         let line = doc.text().line_of(start);
+        self.jumps.navigation.mark_jump();
         self.scroll_to_line(line, 1.0 / 3.0, false);
         self.select(end, start);
         self.reveal_in_preview(start);
@@ -746,6 +747,7 @@ impl App {
             return;
         };
         let start = doc.text().line_col_to_pos(line, col);
+        self.jumps.navigation.mark_jump();
         self.scroll_to_line(line, 1.0 / 3.0, false);
         self.select_target(start, start + len);
     }

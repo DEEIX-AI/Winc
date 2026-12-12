@@ -5,6 +5,7 @@ use super::*;
 /// 画可横向滚动的表格被裁掉一侧的渐隐，提示可以横向滚动：`strip` 是显示区域（窗口坐标），
 /// `off` 是滚动位置。渐隐的强度随离该侧尽头的距离在 [`TABLE_FADE`] 内线性变化，裁剪到 `area` 内。
 pub(super) fn draw_table_fades(
+    wallpaper: bool,
     frame: &mut Frame<'_>,
     p: &Palette,
     scroller: &winc_typeset::Scroller,
@@ -27,11 +28,15 @@ pub(super) fn draw_table_fades(
     frame.within(table.intersect(area), |frame| {
         if left > 0.0 {
             let edge = Rect::new(table.x, table.y, TABLE_FADE, table.h);
-            frame.with_opacity(left, |f| crate::view::fade(f, edge, p.editor_bg, true));
+            frame.with_opacity(left, |f| {
+                crate::view::fade_along(wallpaper, f, edge, p.editor_bg, 90.0)
+            });
         }
         if right > 0.0 {
             let edge = Rect::new(table.right() - TABLE_FADE, table.y, TABLE_FADE, table.h);
-            frame.with_opacity(right, |f| crate::view::fade(f, edge, p.editor_bg, false));
+            frame.with_opacity(right, |f| {
+                crate::view::fade_along(wallpaper, f, edge, p.editor_bg, 270.0)
+            });
         }
     });
 }

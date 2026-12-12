@@ -185,3 +185,52 @@ fn switching_tabs_keeps_the_preview_at_the_top() {
     assert_eq!(app.preview.markdown.scroll(), 0.0);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 可编辑预览中全选链接的可见文字后删除，连同隐藏的 `[` 和 `](url)` 一并删掉；只选部分文字时
+/// 保留链接结构（#1632）。
+#[test]
+fn deleting_selected_link_label_in_live_preview_removes_whole_link() {
+    use winit::keyboard::{Key, NamedKey};
+    let dir = sample_folder("md-delete-link");
+    let path = dir.join("doc.md");
+    std::fs::write(
+        &path,
+        "# [标题](https://example.com)\n\n看 [文档](https://winc.dev) 吧\n",
+    )
+    .unwrap();
+    let mut app = app_with(&path, false);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+
+    let content = |app: &App| {
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string()
+    };
+
+    // 1. 全选标题中链接的全部可见文字「标题」后退格，不残留 `[](https://example.com)`。
+    let text = content(&app);
+    let start = text.find("标题").unwrap();
+    let (a, b) = (
+        text[..start].chars().count(),
+        text[..start + "标题".len()].chars().count(),
+    );
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::new(a, b);
+    assert!(app.markdown_key(&Key::Named(NamedKey::Backspace), false));
+    assert_eq!(content(&app), "# \n\n看 [文档](https://winc.dev) 吧\n");
+
+    // 2. 只选「文档」中的「文」后删除，仍保留链接结构。
+    let text = content(&app);
+    let start = text.find("文档").unwrap();
+    let (a, b) = (
+        text[..start].chars().count(),
+        text[..start + "文".len()].chars().count(),
+    );
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::new(a, b);
+    assert!(!app.markdown_key(&Key::Named(NamedKey::Delete), false));
+    let _ = std::fs::remove_dir_all(&dir);
+}

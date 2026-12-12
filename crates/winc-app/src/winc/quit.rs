@@ -231,6 +231,11 @@ impl Winc {
         let head = current.app.session_path().is_some();
         let folders: Vec<PathBuf> = ordered.map(|(_, folder)| folder.to_path_buf()).collect();
         self.recorded_windows.clone_from(&folders);
+        for slot in &mut self.windows {
+            if !slot.app.window.hidden {
+                slot.app.persist_window_frame();
+            }
+        }
         let Some(app) = active.and_then(|key| self.by_key(key)) else {
             return;
         };
