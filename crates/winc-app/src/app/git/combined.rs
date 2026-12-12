@@ -1007,6 +1007,7 @@ impl App {
         let tab_width = self.editor.active_tab_width();
         let (body, cell) = (self.combined_parts().body, self.metrics.cell);
         let anchor = self.combined_anchor();
+        let controls = self.render_control_characters();
         let Some(tab) = self.git.combined.as_mut() else {
             return;
         };
@@ -1015,6 +1016,7 @@ impl App {
             let Body::Ready(view) = &mut section.body else {
                 continue;
             };
+            view.set_render_controls(controls);
             let parts = diff_parts(body, view, cell, self.diff.split_share);
             let cols = parts.wrap_columns(cell);
             changed |= view.set_wrap(wrap.then_some((cols, tab_width)));

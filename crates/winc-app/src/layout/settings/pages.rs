@@ -230,6 +230,7 @@ impl SettingsPage {
                         S::UnsavedChanges,
                         S::RenderWhitespace,
                         S::RenderLineEndings,
+                        S::RenderControlCharacters,
                         S::ColorDecorators,
                     ],
                 ),
@@ -613,9 +614,11 @@ impl Setting {
             }
             S::LineNumbers | S::WordWrap | S::EditorRulers => SettingsPage::Editor,
             S::AlignColumns => SettingsPage::Editor,
-            S::Minimap | S::StickyScroll | S::RenderWhitespace | S::RenderLineEndings => {
-                SettingsPage::Editor
-            }
+            S::Minimap
+            | S::StickyScroll
+            | S::RenderWhitespace
+            | S::RenderLineEndings
+            | S::RenderControlCharacters => SettingsPage::Editor,
             S::BracketGuides | S::BracketGuidesHorizontal | S::HighlightActiveBracketPair => {
                 SettingsPage::Editor
             }

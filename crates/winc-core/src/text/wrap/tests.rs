@@ -126,12 +126,21 @@ fn each_break_matches_breaks() {
             text.push_str(pieces[next(kinds)]);
         }
         let chars: Vec<char> = text.chars().collect();
-        for width in [1, 2, 5, 16, 40, 97] {
-            let whole = breaks(&chars, width, 4);
-            let mut starts = Vec::new();
-            let indent = each_break(&text, width, 4, |start| starts.push(start));
-            assert_eq!(starts, whole.starts, "宽 {width}：{text:?}");
-            assert_eq!(indent, whole.indent, "宽 {width}：{text:?}");
+        for controls in [false, true] {
+            let rule = CellRule::new(4, controls);
+            for width in [1, 2, 5, 16, 40, 97] {
+                let whole = breaks(&chars, width, rule);
+                let mut starts = Vec::new();
+                let indent = each_break(&text, width, rule, |start| starts.push(start));
+                assert_eq!(
+                    starts, whole.starts,
+                    "宽 {width} controls={controls}：{text:?}"
+                );
+                assert_eq!(
+                    indent, whole.indent,
+                    "宽 {width} controls={controls}：{text:?}"
+                );
+            }
         }
     }
 }
@@ -140,13 +149,16 @@ fn each_break_matches_breaks() {
 #[test]
 fn ascii_cells_match_char_cells() {
     let bytes: Vec<u8> = (0..128).collect();
-    for cell in [0, 3, 8] {
-        for (i, &b) in bytes.iter().enumerate() {
-            assert_eq!(
-                Ascii(&bytes).cells(i, cell, 4),
-                char_cells(char::from(b), cell, 4),
-                "字符 {b:#x}"
-            );
+    for controls in [false, true] {
+        let rule = CellRule::new(4, controls);
+        for cell in [0, 3, 8] {
+            for (i, &b) in bytes.iter().enumerate() {
+                assert_eq!(
+                    Ascii(&bytes).cells(i, cell, rule),
+                    char_cells(char::from(b), cell, rule),
+                    "字符 {b:#x} controls={controls}"
+                );
+            }
         }
     }
 }

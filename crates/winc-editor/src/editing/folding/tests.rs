@@ -215,7 +215,7 @@ fn wrapping_maps_rows_with_folds_and_follows_edits() {
             line_breaks(
                 d.text(),
                 line,
-                (10, 4),
+                (10, winc_core::text::CellRule::plain(4)),
                 MAX_LINE_CHARS,
                 winc_core::text::Gaps::NONE
             )

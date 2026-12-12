@@ -128,9 +128,10 @@ impl Screen<'_> {
         let start = line_start + first_col;
         let line_end = line_end(self.doc.text(), line, start, chars.len(), truncated);
         // 按列对齐时，每个字符所在的单元格位置和所属的列。
+        let rule = self.doc.cell_rule(self.tab_width);
         let aligned = self.columns.map(|c| {
             let fields = Some(&mut *column_fields);
-            c.layout(slice, self.tab_width, chars.len(), column_cells, fields);
+            c.layout(slice, rule, chars.len(), column_cells, fields);
             (&column_cells[..], &column_fields[..], c.separator)
         });
 
@@ -284,26 +285,27 @@ impl Screen<'_> {
 
     /// 返回位置 `pos` 在本行中的段号（从 0 起）和 x 坐标。
     fn place(&self, row: &Row<'_>, pos: usize) -> (usize, f32) {
-        let (origin_x, cell, tab_width) = (self.origin_x, self.cell, self.tab_width);
+        let (origin_x, cell) = (self.origin_x, self.cell);
+        let rule = self.doc.cell_rule(self.tab_width);
         let col = (pos - row.line_start).min(row.chars.len());
         if row.breaks.rows() > 1 {
             let part = row.breaks.row_of(col);
             let gaps = row.gaps;
             let cells =
-                winc_core::wrap::cell_in_row_gapped(row.slice, &row.breaks, col, tab_width, gaps);
+                winc_core::wrap::cell_in_row_gapped(row.slice, &row.breaks, col, rule, gaps);
             return (part, origin_x + cells as f32 * cell);
         }
         let cells = match &row.aligned {
             Some((positions, ..)) => positions[col.min(positions.len() - 1)],
             None => row.prefix.get_or_init(|| {
-                let mut cells = text::prefix_cells_gapped(row.chars, tab_width, row.gaps);
+                let mut cells = text::prefix_cells_gapped(row.chars, rule, row.gaps);
                 // 制表符的宽度取决于所在的显示列，不从 0 起时逐个计算。
                 if row.base > 0 {
                     let mut at = row.base;
                     let mut behind = text::Behind::default();
                     cells[0] = at;
                     for (cell, &c) in cells[1..].iter_mut().zip(row.chars) {
-                        at += behind.cells(c, at, tab_width);
+                        at += behind.cells(c, at, rule);
                         *cell = at;
                     }
                 }
@@ -319,13 +321,14 @@ impl Screen<'_> {
             f(row.y, self.place(row, start).1, self.place(row, end).1);
             return;
         }
-        let (origin_x, cell, lh, tab_width) = (self.origin_x, self.cell, self.lh, self.tab_width);
+        let (origin_x, cell, lh) = (self.origin_x, self.cell, self.lh);
+        let rule = self.doc.cell_rule(self.tab_width);
         let (chars, breaks) = (row.chars, &row.breaks);
         let cols = (
             start.saturating_sub(row.line_start),
             end.saturating_sub(row.line_start),
         );
-        wrapped_spans(chars, breaks, cols, (tab_width, row.gaps), |part, a, b| {
+        wrapped_spans(chars, breaks, cols, (rule, row.gaps), |part, a, b| {
             let x = |cells: usize| origin_x + cells as f32 * cell;
             f(row.y + part as f32 * lh, x(a), x(b));
         });

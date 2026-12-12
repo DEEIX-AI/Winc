@@ -157,7 +157,7 @@ fn csv_columns_line_up() {
 
     let aligned = Aligned {
         columns: &columns,
-        tab_width: 4,
+        rule: CellRule::plain(4),
     };
     assert_eq!(aligned.col_to_cell(line, 2), 4);
     // 显示列落在第 0 列与第 1 列之间的空隙：距下一列起点更近时取逗号之后（列 2），否则取逗号
@@ -223,16 +223,26 @@ fn prefix_and_indent() {
 
 #[test]
 fn prefix_cells_match_slice_cells_for_every_column() {
-    for line in ["plain ascii", "a\tb\t\tc", "中文a好", "\u{1}x\u{301}y", ""] {
-        let chars: Vec<char> = line.chars().collect();
-        let prefix = prefix_cells(&chars, 4);
-        assert_eq!(prefix.len(), chars.len() + 1);
-        for col in 0..=chars.len() {
-            assert_eq!(
-                prefix[col],
-                slice_cells(&chars[..col], 0, 4),
-                "{line:?} {col}"
-            );
+    for controls in [false, true] {
+        let rule = CellRule::new(4, controls);
+        for line in [
+            "plain ascii",
+            "a\tb\t\tc",
+            "中文a好",
+            "\u{1}x\u{301}y",
+            "a\x0b\x1c\x02\x7f\u{85}b",
+            "",
+        ] {
+            let chars: Vec<char> = line.chars().collect();
+            let prefix = prefix_cells(&chars, rule);
+            assert_eq!(prefix.len(), chars.len() + 1);
+            for col in 0..=chars.len() {
+                assert_eq!(
+                    prefix[col],
+                    slice_cells(&chars[..col], 0, rule),
+                    "{line:?} {col} controls={controls}"
+                );
+            }
         }
     }
 }
