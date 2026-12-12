@@ -316,6 +316,16 @@ mod tests {
     }
 
     #[test]
+    fn missing_panel_colors_fall_back_to_card() {
+        let text = r##"{"dark":true,"colors":{"card":"#112233","editor":"#445566"}}"##;
+        let (theme, problems) = parse_theme("fallback", text).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(theme.palette.sidebar_bg, Color::hex(0x112233));
+        assert_eq!(theme.palette.editor_bg, Color::hex(0x445566));
+        assert_eq!(theme.palette.terminal_bg, Color::hex(0x112233));
+    }
+
+    #[test]
     fn older_themes_keep_their_existing_panel_backgrounds() {
         let (theme, warnings) = parse_theme("legacy", r#"{"dark":true}"#).unwrap();
         assert!(warnings.is_empty());

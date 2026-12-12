@@ -420,20 +420,15 @@ impl Palette {
             frame_bg: t.frame,
             sidebar_bg: match t.sidebar {
                 Some(color) => color,
-                None => mix(BLACK, t.card, if dark { 0.20 } else { 0.025 }),
+                None => t.card,
             },
             editor_bg: match t.editor {
                 Some(color) => color,
-                None if dark => mix(WHITE, t.card, 0.025),
                 None => t.card,
             },
             terminal_bg: match t.terminal {
                 Some(color) => color,
-                None => match t.editor {
-                    Some(color) => color,
-                    None if dark => mix(WHITE, t.card, 0.025),
-                    None => t.card,
-                },
+                None => t.card,
             },
             popup_bg: t.popup,
             tab_fill,
