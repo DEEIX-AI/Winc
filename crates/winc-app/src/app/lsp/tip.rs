@@ -337,8 +337,8 @@ struct TipDrag {
     unit: Unit,
     /// 按下时按单位选中的范围（起点不晚于终点）。
     origin: (TipPos, TipPos),
-    /// 按下处链接的地址；松开前没有拖动时打开该链接。
-    link: Option<String>,
+    /// 按下处的链接地址及提供文件链接的服务器唤醒标识。
+    link: Option<(String, Option<u64>)>,
     /// 按下后选区是否改变过。
     moved: bool,
 }
@@ -569,7 +569,16 @@ impl App {
         let (anchor, head) = self.tip_unit(&hit, pos, unit);
         let link = (unit == Unit::Char)
             .then(|| self.tip_link(&hit, x, y))
-            .flatten();
+            .flatten()
+            .map(|url| {
+                let wake = match hit.card {
+                    TipCard::Hover | TipCard::Diagnostic => Some(self.lsp.hover.wake),
+                    TipCard::Signature => Some(self.lsp.signature.wake),
+                    TipCard::Completion => self.lsp_completion_doc_wake(),
+                    TipCard::Hint => None,
+                };
+                (url, wake)
+            });
         self.lsp.tips.select = Some(Select {
             card: hit.card,
             stamp: hit.stamp,
@@ -640,11 +649,11 @@ impl App {
             return false;
         };
         if !drag.moved
-            && let Some(url) = drag.link
+            && let Some((url, wake)) = drag.link
         {
             self.clear_lsp_tip_selection();
             self.dismiss_lsp_hover();
-            self.open_link(&url);
+            self.open_link_from(&url, wake);
         }
         true
     }

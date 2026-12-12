@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use winc_editor::DocumentId;
 use winc_i18n::t;
@@ -127,7 +128,7 @@ pub(super) enum Delivery {
 #[derive(Default)]
 pub(crate) struct Hub {
     /// 已登记的服务器，包括已退出但保留错误与日志的。
-    servers: HashMap<ServerKey, Server>,
+    servers: HashMap<Arc<ServerKey>, Server>,
     /// 最近分配的唤醒标识。
     last_wake: u64,
     /// 最近分配的编辑请求编号（见 [`Delivery::ApplyEdit`]）。
@@ -176,12 +177,15 @@ impl Hub {
 
     /// 返回此次运行的唤醒标识为 `wake`、仍可使用的服务器。
     pub(super) fn find(&self, wake: u64) -> Option<(&ServerKey, &Server)> {
-        (self.servers.iter()).find(|(_, server)| server.wake == wake && server.live())
+        self.servers()
+            .find(|(_, server)| server.wake == wake && server.live())
     }
 
     /// 返回全部服务器。
     pub(super) fn servers(&self) -> impl Iterator<Item = (&ServerKey, &Server)> {
-        self.servers.iter()
+        self.servers
+            .iter()
+            .map(|(key, server)| (key.as_ref(), server))
     }
 
     /// 记下当前窗口。
@@ -189,23 +193,24 @@ impl Hub {
         self.focused = owner;
     }
 
-    /// 返回可以代替 `key` 的运行中服务器：`key` 尚未运行，另一个服务器的命令、参数和用户设置的
-    /// 启动方式（初始化选项、环境变量）与之相同，根目录包含 `path`。有几个时取根目录最深的。只
-    /// 比较路径前缀，不访问磁盘。
-    pub(super) fn containing(&self, key: &ServerKey, path: &Path) -> Option<ServerKey> {
+    /// 取得本窗口提供导航位置的服务器，根目录内的文件按通常方式关联。
+    pub(super) fn origin(&self, wake: u64, owner: Owner, path: &Path) -> Option<Arc<ServerKey>> {
+        let (key, _) = self.servers.iter().find(|(_, server)| {
+            server.wake == wake && server.live() && server.users.contains(&owner)
+        })?;
+        (!path.starts_with(&key.root)).then(|| Arc::clone(key))
+    }
+
+    /// 选取根目录包含文件且层级最深的同命令服务器。
+    pub(super) fn containing(&self, key: &ServerKey, path: &Path) -> Option<Arc<ServerKey>> {
         if self.servers.get(key).is_some_and(Server::live) {
             return None;
         }
         let found = self.servers.iter().filter(|(other, server)| {
-            server.live()
-                && other.program == key.program
-                && other.args == key.args
-                && other.user_options == key.user_options
-                && other.env == key.env
-                && path.starts_with(&other.root)
+            server.live() && other.same_command(key) && path.starts_with(&other.root)
         });
         let deepest = found.max_by_key(|(other, _)| other.root.components().count());
-        deepest.map(|(other, _)| other.clone())
+        deepest.map(|(other, _)| Arc::clone(other))
     }
 
     /// 把窗口 `owner` 记为 `key` 的使用者。
@@ -277,7 +282,7 @@ impl Hub {
                 Err(error)
             }
         };
-        self.servers.insert(key.clone(), server);
+        self.servers.insert(Arc::new(key.clone()), server);
         self.broadcast(key, || Delivery::Changed(key.clone()));
         result
     }
@@ -809,7 +814,8 @@ impl Hub {
     /// 把 Vue 服务器 `from` 的 tsserver 命令交给同一根目录下加载了 Vue 插件的 TypeScript 服务器；
     /// 该服务器正在启动时排队等待，未运行时立即以空结果回复：Vue 服务器等到回复才继续处理。
     fn bridge(&mut self, from: &ServerKey, request: TsserverRequest) {
-        let target = (self.servers.iter())
+        let target = self
+            .servers()
             .find(|(key, server)| key.root == from.root && vue::hosts_plugin(key) && server.live())
             .map(|(key, server)| (key.clone(), server.caps.is_some()));
         match target {
